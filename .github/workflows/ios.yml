@@ -21,7 +21,8 @@ permissions:
 
 concurrency:
   group: ios-${{ github.ref }}
-  cancel-in-progress: true
+  # main は TestFlight まで走り切らせる（並行スレッドのマージで取り消されないよう、待たせる）
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   UNITY_IMAGE: unityci/editor:ubuntu-6000.7.0f1-ios-4
