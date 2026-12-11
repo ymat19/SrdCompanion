@@ -22,6 +22,9 @@ final class SrdcVoiceEngine: @unchecked Sendable {
     private let player = AVAudioPlayerNode()
     private let ttsFormat = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 48000, channels: 1, interleaved: false)!
     private var callback: SrdcVoiceCallback?
+    /// start ごとに増やす。古い start の続きや古い認識結果を捨てるため（queue 上で読み書き）
+    private var session = 0
+    private var running = false
 
     // 認識
     private var analyzer: SpeechAnalyzer?
@@ -45,9 +48,15 @@ final class SrdcVoiceEngine: @unchecked Sendable {
     var outputLevel: Float { queue.sync { level } }
 
     func start(callback: SrdcVoiceCallback?) {
-        self.callback = callback
-        Task { await self.startAsync() }
+        let id: Int = queue.sync {
+            self.callback = callback
+            self.session += 1
+            return self.session
+        }
+        Task { await self.startAsync(session: id) }
     }
+
+    private func isCurrent(_ id: Int) -> Bool { queue.sync { self.session == id } }
 
     private func emit(_ kind: EventKind, reply: Int32 = 0, ms: Float = 0, id: String? = nil, text: String? = nil, final: Bool = false) {
         guard let cb = callback else { return }
@@ -58,7 +67,7 @@ final class SrdcVoiceEngine: @unchecked Sendable {
         free(textC)
     }
 
-    private func startAsync() async {
+    private func startAsync(session id: Int) async {
         do {
             let session = AVAudioSession.sharedInstance()
             try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetoothA2DP])
@@ -85,6 +94,7 @@ final class SrdcVoiceEngine: @unchecked Sendable {
             if let request = try await AssetInventory.assetInstallationRequest(supporting: [transcriber]) {
                 try await request.downloadAndInstall()
             }
+            guard isCurrent(id) else { return }
             let analyzer = SpeechAnalyzer(modules: [transcriber])
             let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [transcriber])
             let (stream, continuation) = AsyncStream<AnalyzerInput>.makeStream()
@@ -92,13 +102,16 @@ final class SrdcVoiceEngine: @unchecked Sendable {
             // 入力に voice processing を掛け、TTS を同じエンジンで鳴らす（自分の声を認識に入れない）
             let input = engine.inputNode
             try input.setVoiceProcessingEnabled(true)
-            engine.attach(player)
+            if player.engine == nil { engine.attach(player) }
             engine.connect(player, to: engine.mainMixerNode, format: ttsFormat)
             let micFormat = input.outputFormat(forBus: 0)
+            converter = nil
             if let format, format != micFormat {
                 converter = AVAudioConverter(from: micFormat, to: format)
             }
             analyzerFormat = format
+            input.removeTap(onBus: 0)
+            engine.mainMixerNode.removeTap(onBus: 0)
             input.installTap(onBus: 0, bufferSize: 2048, format: micFormat) { [weak self] buffer, _ in
                 self?.feed(buffer)
             }
@@ -111,17 +124,26 @@ final class SrdcVoiceEngine: @unchecked Sendable {
             self.inputContinuation = continuation
             try await analyzer.prepareToAnalyze(in: format)
             try await analyzer.start(inputSequence: stream)
+            guard isCurrent(id) else {
+                continuation.finish()
+                input.removeTap(onBus: 0)
+                engine.mainMixerNode.removeTap(onBus: 0)
+                return
+            }
             engine.prepare()
             try engine.start()
             player.play()
+            queue.sync { self.running = true }
 
             resultsTask = Task { [weak self] in
                 do {
                     for try await result in transcriber.results {
-                        self?.onResult(text: String(result.text.characters), isFinal: result.isFinal)
+                        self?.onResult(text: String(result.text.characters), isFinal: result.isFinal, session: id)
                     }
                 } catch {
-                    self?.emit(.error, text: "認識が止まった: \(error.localizedDescription)")
+                    if self?.isCurrent(id) == true, !Task.isCancelled {
+                        self?.emit(.error, text: "認識が止まった: \(error.localizedDescription)")
+                    }
                 }
             }
         } catch {
@@ -152,10 +174,13 @@ final class SrdcVoiceEngine: @unchecked Sendable {
         }
     }
 
-    private func onResult(text: String, isFinal: Bool) {
+    private func onResult(text: String, isFinal: Bool, session id: Int) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         queue.async {
+            guard id == self.session, self.running else { return }
             if trimmed.isEmpty && !isFinal { return }
+            // 発話が始まっていないのに空の確定結果だけ来たら無視する
+            if trimmed.isEmpty && !self.inUtterance { return }
             if !self.inUtterance {
                 self.inUtterance = true
                 self.utteranceSeq += 1
@@ -188,8 +213,15 @@ final class SrdcVoiceEngine: @unchecked Sendable {
             for i in 0..<frames { out[i] = Float(Int16(littleEndian: src[i])) / 32768 }
         }
         queue.async {
+            guard self.running else { return }
             if reply != self.currentReply {
-                self.finishReply(interrupted: true)
+                if self.currentReply >= 0 {
+                    // 前の返答がまだ鳴っていれば止めて新しい返答に替える
+                    self.generation += 1
+                    self.player.stop()
+                    self.player.play()
+                    self.finishReply(interrupted: true)
+                }
                 self.currentReply = reply
                 self.scheduledFrames = 0
                 self.playedFrames = 0
@@ -240,11 +272,17 @@ final class SrdcVoiceEngine: @unchecked Sendable {
     }
 
     func stop() {
-        queue.sync {
+        let wasRunning: Bool = queue.sync {
+            session += 1
             generation += 1
-            player.stop()
+            let r = running
+            running = false
+            inUtterance = false
+            if r { player.stop() }
             finishReply(interrupted: true)
+            return r
         }
+        guard wasRunning else { return }
         engine.inputNode.removeTap(onBus: 0)
         engine.mainMixerNode.removeTap(onBus: 0)
         engine.stop()

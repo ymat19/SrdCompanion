@@ -116,7 +116,9 @@ namespace SrdCompanion.Editor
                 srd.IsAutoConnectEnabled = false;
                 var display = appObject.AddComponent<DisplayModeController>();
                 display.srdManager = srd;
+                var voice = appObject.AddComponent<VoiceSession>();
                 var app = appObject.AddComponent<CompanionApp>();
+                app.voice = voice;
                 app.srdManager = srd;
                 app.displayMode = display;
 

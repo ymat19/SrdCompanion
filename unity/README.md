@@ -7,3 +7,5 @@ URP、UniVRM（VRM 1.0、v0.131.5）、Sony Spatial Reality Display プラグイ
 - 起動すると接続先（バックエンドの URL と共有トークン）を聞く。端末の PlayerPrefs に保存し、ビルドには入れない。
 - ビルドと配布は `.github/workflows/ios.yml`。Linux で Xcode プロジェクトを書き出し、macOS で App Store Connect API キーを使って自動署名し、TestFlight に上げる。
 - ELF-MN1 がつながっていなければ端末の画面に普通のカメラで描き、つなぐと自動で立体表示に切り替わる（外すと画面表示に戻る）。Sony プラグインの設定は「ELF-MN1 がなくても終了しない」にしてある。
+- 音声と接続は `Assets/Voice`（asmdef `SrdCompanion.Voice`）。`VoiceSession` がバックエンドとの WebSocket、Swift プラグイン（`Assets/Plugins/iOS/SrdcVoice.swift`: SpeechAnalyzer で認識、voice processing 付きの AVAudioEngine で TTS を再生）、接続先の設定画面を受け持つ。アバター側は `VoiceSession` のイベント（`Ready`、`StateChanged`、`ReplyStarted`、`CuesReceived`、`SpeechStarted`、`SpeechEnded`、`AudioReceived`、`ReplyEnded`、`Transcript`）と `LipSyncLevel` を読む。Cue の `atMs` は `SpeechStarted` からの相対時刻。利用者が話し始めると再生中の返答を止め、その返答の残りの音声と Cue は捨てる。
+- 認識が使えないときの確認用に、画面の入力欄から文字で話しかけられる。
