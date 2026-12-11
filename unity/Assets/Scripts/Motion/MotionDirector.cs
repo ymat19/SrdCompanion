@@ -170,6 +170,9 @@ namespace SrdCompanion.Motion
 
         public bool HasGestureClip(string clipName) => _vrma.Has(clipName);
 
+        /// <summary>再生中の身振りをフェードアウトさせる（利用者が話し始めたとき）</summary>
+        public void StopGestures() => _vrma.StopAll();
+
         /// <summary>
         /// 身振りを始める。clip（.vrma 名）があればそれを全身で、無ければ name で頭だけのクリップ、
         /// それも無ければ簡単な手続き的な動きで表す。表せたら true。

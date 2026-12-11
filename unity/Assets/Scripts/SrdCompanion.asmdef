@@ -3,6 +3,7 @@
   "rootNamespace": "SrdCompanion",
   "references": [
     "SrdCompanion.Voice",
+    "SrdCompanion.Motion",
     "VRM10",
     "UniGLTF",
     "UniGLTF.Utils",
