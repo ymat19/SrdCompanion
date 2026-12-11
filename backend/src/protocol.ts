@@ -15,6 +15,12 @@ export interface Cue {
   name: string
   durationMs: number
   intensity: number
+  /** emotion / sound: 表情の VRM プリセット名（happy など）。語彙で決める */
+  expression?: string
+  /** gesture: .vrma のクリップ名（クリップなしの身振りでは付けない） */
+  clip?: string
+  /** tone: 姿勢の名前（lean_forward など） */
+  pose?: string
 }
 
 export type Transport = { kind: 'native' } | { kind: 'livekit'; url: string; token: string }

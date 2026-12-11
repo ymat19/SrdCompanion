@@ -32,7 +32,7 @@ export class TagCueCompiler {
     let beats = 0
 
     const gesture = this.#gestureFor(spokenText(sentence))
-    if (gesture) cues.push({ atMs: start, kind: 'gesture', name: gesture.name, durationMs: gesture.durationMs, intensity: 1 })
+    if (gesture) cues.push(this.#gesture(gesture.name, start))
 
     for (const tok of tokenize(sentence)) {
       if (tok.kind === 'text') {
@@ -51,9 +51,10 @@ export class TagCueCompiler {
         if (s) {
           const at = start + beats * msPerBeat
           const dur = t.soundBeats * msPerBeat
-          cues.push({ atMs: at, kind: 'sound', name: tok.name, durationMs: dur, intensity: s.intensity ?? 1 })
-          const g = s.gesture ? this.#v.gesture[s.gesture] : undefined
-          if (g && s.gesture) cues.push({ atMs: at, kind: 'gesture', name: s.gesture, durationMs: g.durationMs, intensity: 1 })
+          const cue: Cue = { atMs: at, kind: 'sound', name: tok.name, durationMs: dur, intensity: s.intensity ?? 1 }
+          if (s.vrm) cue.expression = s.vrm
+          cues.push(cue)
+          if (s.gesture && this.#v.gesture[s.gesture]) cues.push(this.#gesture(s.gesture, at))
         }
         beats += t.soundBeats
       }
@@ -68,8 +69,17 @@ export class TagCueCompiler {
   }
 
   #span(kind: 'emotion' | 'tone', name: string, atMs: number, durationMs: number): Cue {
-    const intensity = kind === 'emotion' ? (this.#v.emotion[name]?.intensity ?? 1) : 1
-    return { atMs, kind, name, durationMs, intensity }
+    if (kind === 'tone') {
+      const pose = this.#v.tone[name]?.pose
+      return { atMs, kind, name, durationMs, intensity: 1, ...(pose ? { pose } : {}) }
+    }
+    const e = this.#v.emotion[name]
+    return { atMs, kind, name, durationMs, intensity: e?.intensity ?? 1, ...(e?.vrm ? { expression: e.vrm } : {}) }
+  }
+
+  #gesture(name: string, atMs: number): Cue {
+    const g = this.#v.gesture[name]
+    return { atMs, kind: 'gesture', name, durationMs: g.durationMs, intensity: 1, ...(g.clip ? { clip: g.clip } : {}) }
   }
 
   #gestureFor(text: string) {
