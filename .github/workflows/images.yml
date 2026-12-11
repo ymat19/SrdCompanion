@@ -1,0 +1,120 @@
+# backend と llm-gateway のコンテナイメージを作り、main では GHCR に出す。
+# 自宅 LXC の watchtower がこのイメージを自動で取り込む（deploy/README.md）。
+# Linux ランナーだけで完結する。
+name: images
+
+on:
+  push:
+    branches: [main]
+    paths: ['backend/**', 'llm-gateway/**', 'agent/**', 'deploy/**', '.github/workflows/images.yml']
+  pull_request:
+    paths: ['backend/**', 'llm-gateway/**', 'agent/**', 'deploy/**', '.github/workflows/images.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: images-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  REGISTRY: ghcr.io
+  PUSH: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        component: [backend, llm-gateway]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Image name
+        run: echo "IMAGE=${REGISTRY}/${GITHUB_REPOSITORY_OWNER,,}/srdcompanion-${{ matrix.component }}" >> "$GITHUB_ENV"
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        if: env.PUSH == 'true'
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.IMAGE }}
+          tags: |
+            type=raw,value=latest,enable={{is_default_branch}}
+            type=sha,format=short
+          labels: |
+            org.opencontainers.image.title=srdcompanion-${{ matrix.component }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ${{ matrix.component }}/Dockerfile
+          platforms: linux/amd64
+          push: ${{ env.PUSH == 'true' }}
+          load: ${{ env.PUSH != 'true' }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha,scope=${{ matrix.component }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.component }}
+      - name: Save image for the deploy check
+        if: env.PUSH != 'true'
+        run: |
+          docker tag "$(echo '${{ steps.meta.outputs.tags }}' | head -1)" "$IMAGE:latest"
+          docker save "$IMAGE:latest" -o /tmp/${{ matrix.component }}.tar
+      - uses: actions/upload-artifact@v4
+        if: env.PUSH != 'true'
+        with:
+          name: image-${{ matrix.component }}
+          path: /tmp/${{ matrix.component }}.tar
+          retention-days: 1
+
+  # deploy/ の compose で、出来たイメージ（PR ではビルドしたもの、main では GHCR のもの）が起動することを確かめる
+  deploy-check:
+    runs-on: ubuntu-latest
+    needs: [build]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        if: env.PUSH != 'true'
+        with: { pattern: image-*, path: /tmp/images, merge-multiple: true }
+      - uses: docker/login-action@v3
+        if: env.PUSH == 'true'
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Load images
+        if: env.PUSH != 'true'
+        run: for f in /tmp/images/*.tar; do docker load -i "$f"; done
+      - name: Start like the LXC does
+        working-directory: deploy
+        run: |
+          cp env.example .env
+          sed -i "s/^SHARED_TOKEN=.*/SHARED_TOKEN=ci-$(openssl rand -hex 8)/; s/^ANIWAFFLE_API_KEY=.*/ANIWAFFLE_API_KEY=unused/" .env
+          echo "IMAGE_PREFIX=${REGISTRY}/${GITHUB_REPOSITORY_OWNER,,}/srdcompanion" >> .env
+          if [ "$PUSH" = true ]; then docker compose pull backend llm-gateway; fi
+          docker compose up -d --pull never backend llm-gateway
+          for i in $(seq 1 30); do curl -fsS http://127.0.0.1:8080/healthz && break; sleep 2; done
+          curl -fsS http://127.0.0.1:8080/healthz
+          docker compose exec -T backend node -e "fetch('http://llm-gateway:8000/healthz').then(r=>r.text()).then(console.log)"
+          # llm-gateway はホストに出ていない
+          ! curl -fsS --max-time 2 http://127.0.0.1:8000/healthz
+      - name: Watchtower config is valid
+        working-directory: deploy
+        run: |
+          docker compose config --quiet
+          docker compose up -d watchtower
+          sleep 5
+          docker compose ps watchtower --format '{{.State}}' | grep -q running
+          docker compose logs --no-color watchtower | tail -20
+      - name: Logs
+        if: always()
+        working-directory: deploy
+        run: docker compose logs --no-color | tail -100
+      - if: always()
+        working-directory: deploy
+        run: docker compose down -v
