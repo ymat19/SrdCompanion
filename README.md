@@ -17,10 +17,10 @@ flowchart TB
         ELF["ELF-MN1（既製品）<br/>裸眼3D表示・視線センサー<br/>スピーカー・マイク"]:::existing
         APP["Unityアプリ（新規実装・iOS）<br/>VRM描画・リップシンク<br/>状態管理・Cue再生<br/>音声経路: local=端末上の音声認識と再生<br/>agents=LiveKit"]:::new
         BE["制御バックエンド（新規実装）<br/>Node.js / Docker<br/>セッション発行・VRM配信<br/>ConversationBackend（local / agents）<br/>APIキーを保持"]:::new
-        OCP["OCP（既製品・Docker）<br/>Claude CodeをOpenAI互換APIとして公開"]:::existing
+        GW["llm-gateway（新規実装・Docker）<br/>OpenAI互換API<br/>Hermes claude-subscription-directsdk で<br/>リクエストごとに claude -p を起動"]:::new
         ELF --- APP
         APP <-->|"WebSocket<br/>セッション情報 / Cue<br/>local: 認識テキスト / TTS音声"| BE
-        BE --- OCP
+        BE --- GW
     end
     subgraph ext["外部サービス"]
         CLAUDE["Claude（Proプラン）"]:::existing
@@ -33,7 +33,7 @@ flowchart TB
         AGENT --- HARNESS
         HARNESS --- LK2
     end
-    OCP --- CLAUDE
+    GW --- CLAUDE
     BE --- TTS
     APP <-.->|"WebRTC（音声）agents"| LK2
     BE <-.->|"制御（データのみ）+ API"| LK2
@@ -45,7 +45,7 @@ flowchart TB
 
 ### 音声・会話
 - 声はAniwaffle（Waffle Flash）。
-- local：音声認識はiOS端末上の SpeechAnalyzer（SpeechTranscriber、`ja_JP`）で行い、確定したテキストを制御バックエンドに送る。制御バックエンドがLLMとTTSをつなぐ。LLMはOpenAI互換APIで接続先を選べる（既定はOCP経由でClaude Codeを使う）。TTSはAniwaffleの `/v1/tts/stream` を使い、文ごとに読み上げを始める。
+- local：音声認識はiOS端末上の SpeechAnalyzer（SpeechTranscriber、`ja_JP`）で行い、確定したテキストを制御バックエンドに送る。制御バックエンドがLLMとTTSをつなぐ。LLMはOpenAI互換APIで接続先を選べる（既定は llm-gateway 経由で Claude Code を使う。llm-gateway は Hermes の claude-subscription-directsdk に準拠し、リクエストごとに `claude -p` を新しく起動する）。TTSはAniwaffleの `/v1/tts/stream` を使い、文ごとに読み上げを始める。
 - agents：AniwaffleのAgentハーネスを使う（記憶・状態遷移・Web検索込み）。ASRもAniwaffle側の提供を使う。
 - 長期記憶とWeb検索は agents でのみ使える。local では会話履歴だけを制御バックエンドが持ち、再接続時に引き継ぐ。agents へ移るときもその履歴を渡す。
 - 入力は常時聞き取り。利用者が話しかけると発話に割り込める。
@@ -67,7 +67,7 @@ flowchart TB
 - 長期記憶のため、利用者ごとに固定のUUID（`endUserId`）を使う。
 
 ### バックエンドの保護
-- バックエンドとOCPはローカルネットワーク内に置き、公開エンドポイントを持たない。OCPはComposeの内部ネットワークだけに開く。
+- バックエンドとllm-gatewayはローカルネットワーク内に置き、公開エンドポイントを持たない。llm-gatewayはComposeの内部ネットワークだけに開く。
 - APIキーを持ち、接続されると課金が発生するため、共有トークンによる認証を必須にする。
 
 ### アバター・表現
@@ -84,7 +84,7 @@ flowchart TB
 
 ### 開発・配布
 - 秘密情報・ネットワーク構成・VRM・アニメーション・Sony製Unityプラグイン（`Assets/SRDisplayUnityPlugin`）はリポジトリ外に置く。プラグインは各自で導入する。
-- キャラクター定義と語彙の定義はリポジトリに置き、ID・リージョン・`endUserId`・共有トークン・モード等は環境変数化する。バックエンドとOCPはDocker Composeで起動できる形にする。
+- キャラクター定義と語彙の定義はリポジトリに置き、ID・リージョン・`endUserId`・共有トークン・モード等は環境変数化する。バックエンドとllm-gatewayはDocker Composeで起動できる形にする。
 - Unityの描画はURPを使う。iOSビルドでは外部アクセサリとのバックグラウンド通信（External accessory communication）を有効にし、マイク・音声認識・ローカルネットワークの利用目的を記載する。
 - 自分のキーとVRMを用意すれば使える形を目指す（ベストエフォート）。
 
