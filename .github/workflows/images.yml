@@ -67,7 +67,10 @@ jobs:
           docker save "$IMAGE:latest" -o /tmp/${{ matrix.component }}.tar
       - uses: actions/upload-artifact@v4
         if: env.PUSH != 'true'
-        with: { name: image-${{ matrix.component }}, path: /tmp/${{ matrix.component }}.tar, retention-days: 1 }
+        with:
+          name: image-${{ matrix.component }}
+          path: /tmp/${{ matrix.component }}.tar
+          retention-days: 1
 
   # deploy/ の compose で、出来たイメージ（PR ではビルドしたもの、main では GHCR のもの）が起動することを確かめる
   deploy-check:
@@ -78,6 +81,12 @@ jobs:
       - uses: actions/download-artifact@v4
         if: env.PUSH != 'true'
         with: { pattern: image-*, path: /tmp/images, merge-multiple: true }
+      - uses: docker/login-action@v3
+        if: env.PUSH == 'true'
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
       - name: Load images
         if: env.PUSH != 'true'
         run: for f in /tmp/images/*.tar; do docker load -i "$f"; done
