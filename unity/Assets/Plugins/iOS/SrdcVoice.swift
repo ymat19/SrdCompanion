@@ -1,0 +1,288 @@
+// local モードの音声経路（iOS 26 以降）。
+// マイク入力と TTS 音声の再生を同じ AVAudioEngine で受け持ち、入力に voice processing（回り込み除去）を掛ける。
+// マイクは SpeechAnalyzer + SpeechTranscriber（ja_JP、途中結果あり）に流す。
+// Unity とは C 関数（srdc_voice_*）とコールバック1本でやり取りする。
+
+import AVFoundation
+import Foundation
+import Speech
+
+/// kind: 1=利用者が話し始めた 2=認識結果 3=相手の声が鳴り始めた 4=相手の声が止んだ 9=エラー
+public typealias SrdcVoiceCallback = @convention(c) (Int32, Int32, Float, UnsafePointer<CChar>?, UnsafePointer<CChar>?, Int32) -> Void
+
+enum EventKind: Int32 {
+    case userSpeechStart = 1, userText = 2, remoteStart = 3, remoteEnd = 4, error = 9
+}
+
+final class SrdcVoiceEngine: @unchecked Sendable {
+    static let shared = SrdcVoiceEngine()
+
+    private let queue = DispatchQueue(label: "srdc.voice")
+    private let engine = AVAudioEngine()
+    private let player = AVAudioPlayerNode()
+    private let ttsFormat = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 48000, channels: 1, interleaved: false)!
+    private var callback: SrdcVoiceCallback?
+
+    // 認識
+    private var analyzer: SpeechAnalyzer?
+    private var transcriber: SpeechTranscriber?
+    private var inputContinuation: AsyncStream<AnalyzerInput>.Continuation?
+    private var analyzerFormat: AVAudioFormat?
+    private var converter: AVAudioConverter?
+    private var resultsTask: Task<Void, Never>?
+    private var utteranceSeq = 0
+    private var inUtterance = false
+
+    // 再生
+    private var currentReply: Int32 = -1
+    private var scheduledFrames: AVAudioFramePosition = 0
+    private var playedFrames: AVAudioFramePosition = 0
+    private var replyEnded = false
+    private var pendingBuffers = 0
+    private var generation = 0
+    private var level: Float = 0
+
+    var outputLevel: Float { queue.sync { level } }
+
+    func start(callback: SrdcVoiceCallback?) {
+        self.callback = callback
+        Task { await self.startAsync() }
+    }
+
+    private func emit(_ kind: EventKind, reply: Int32 = 0, ms: Float = 0, id: String? = nil, text: String? = nil, final: Bool = false) {
+        guard let cb = callback else { return }
+        let idC = id.map { strdup($0) } ?? nil
+        let textC = text.map { strdup($0) } ?? nil
+        cb(kind.rawValue, reply, ms, idC, textC, final ? 1 : 0)
+        free(idC)
+        free(textC)
+    }
+
+    private func startAsync() async {
+        do {
+            let session = AVAudioSession.sharedInstance()
+            try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetoothA2DP])
+            try session.setActive(true)
+
+            guard await AVAudioApplication.requestRecordPermission() else {
+                emit(.error, text: "マイクが許可されていない")
+                return
+            }
+            let auth = await withCheckedContinuation { c in SFSpeechRecognizer.requestAuthorization { c.resume(returning: $0) } }
+            guard auth == .authorized else {
+                emit(.error, text: "音声認識が許可されていない")
+                return
+            }
+            guard SpeechTranscriber.isAvailable else {
+                emit(.error, text: "この端末では SpeechTranscriber が使えない")
+                return
+            }
+            guard let locale = await SpeechTranscriber.supportedLocale(equivalentTo: Locale(identifier: "ja_JP")) else {
+                emit(.error, text: "ja_JP の音声認識に対応していない")
+                return
+            }
+            let transcriber = SpeechTranscriber(locale: locale, transcriptionOptions: [], reportingOptions: [.volatileResults], attributeOptions: [])
+            if let request = try await AssetInventory.assetInstallationRequest(supporting: [transcriber]) {
+                try await request.downloadAndInstall()
+            }
+            let analyzer = SpeechAnalyzer(modules: [transcriber])
+            let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [transcriber])
+            let (stream, continuation) = AsyncStream<AnalyzerInput>.makeStream()
+
+            // 入力に voice processing を掛け、TTS を同じエンジンで鳴らす（自分の声を認識に入れない）
+            let input = engine.inputNode
+            try input.setVoiceProcessingEnabled(true)
+            engine.attach(player)
+            engine.connect(player, to: engine.mainMixerNode, format: ttsFormat)
+            let micFormat = input.outputFormat(forBus: 0)
+            if let format, format != micFormat {
+                converter = AVAudioConverter(from: micFormat, to: format)
+            }
+            analyzerFormat = format
+            input.installTap(onBus: 0, bufferSize: 2048, format: micFormat) { [weak self] buffer, _ in
+                self?.feed(buffer)
+            }
+            engine.mainMixerNode.installTap(onBus: 0, bufferSize: 1024, format: nil) { [weak self] buffer, _ in
+                self?.measure(buffer)
+            }
+
+            self.transcriber = transcriber
+            self.analyzer = analyzer
+            self.inputContinuation = continuation
+            try await analyzer.prepareToAnalyze(in: format)
+            try await analyzer.start(inputSequence: stream)
+            engine.prepare()
+            try engine.start()
+            player.play()
+
+            resultsTask = Task { [weak self] in
+                do {
+                    for try await result in transcriber.results {
+                        self?.onResult(text: String(result.text.characters), isFinal: result.isFinal)
+                    }
+                } catch {
+                    self?.emit(.error, text: "認識が止まった: \(error.localizedDescription)")
+                }
+            }
+        } catch {
+            emit(.error, text: "音声の開始に失敗: \(error.localizedDescription)")
+        }
+    }
+
+    private func feed(_ buffer: AVAudioPCMBuffer) {
+        guard let continuation = inputContinuation else { return }
+        if let converter, let format = analyzerFormat {
+            let ratio = format.sampleRate / buffer.format.sampleRate
+            let capacity = AVAudioFrameCount(Double(buffer.frameLength) * ratio) + 16
+            guard let out = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: capacity) else { return }
+            var consumed = false
+            var error: NSError?
+            converter.convert(to: out, error: &error) { _, status in
+                if consumed {
+                    status.pointee = .noDataNow
+                    return nil
+                }
+                consumed = true
+                status.pointee = .haveData
+                return buffer
+            }
+            if error == nil, out.frameLength > 0 { continuation.yield(AnalyzerInput(buffer: out)) }
+        } else {
+            continuation.yield(AnalyzerInput(buffer: buffer))
+        }
+    }
+
+    private func onResult(text: String, isFinal: Bool) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        queue.async {
+            if trimmed.isEmpty && !isFinal { return }
+            if !self.inUtterance {
+                self.inUtterance = true
+                self.utteranceSeq += 1
+                self.emit(.userSpeechStart)
+            }
+            let id = "u\(self.utteranceSeq)"
+            self.emit(.userText, id: id, text: trimmed, final: isFinal)
+            if isFinal { self.inUtterance = false }
+        }
+    }
+
+    private func measure(_ buffer: AVAudioPCMBuffer) {
+        guard let data = buffer.floatChannelData?[0] else { return }
+        let n = Int(buffer.frameLength)
+        if n == 0 { return }
+        var sum: Float = 0
+        for i in 0..<n { sum += data[i] * data[i] }
+        let rms = (sum / Float(n)).squareRoot()
+        queue.async { self.level = min(1, rms * 4) }
+    }
+
+    // MARK: 再生
+
+    func enqueue(reply: Int32, pcm: UnsafePointer<UInt8>, length: Int) {
+        let frames = length / 2
+        guard frames > 0, let buffer = AVAudioPCMBuffer(pcmFormat: ttsFormat, frameCapacity: AVAudioFrameCount(frames)) else { return }
+        buffer.frameLength = AVAudioFrameCount(frames)
+        let out = buffer.floatChannelData![0]
+        pcm.withMemoryRebound(to: Int16.self, capacity: frames) { src in
+            for i in 0..<frames { out[i] = Float(Int16(littleEndian: src[i])) / 32768 }
+        }
+        queue.async {
+            if reply != self.currentReply {
+                self.finishReply(interrupted: true)
+                self.currentReply = reply
+                self.scheduledFrames = 0
+                self.playedFrames = 0
+                self.replyEnded = false
+                self.emit(.remoteStart, reply: reply)
+            }
+            self.scheduledFrames += AVAudioFramePosition(frames)
+            self.pendingBuffers += 1
+            let gen = self.generation
+            self.player.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { [weak self] _ in
+                guard let self else { return }
+                self.queue.async {
+                    guard gen == self.generation, reply == self.currentReply else { return }
+                    self.pendingBuffers -= 1
+                    self.playedFrames += AVAudioFramePosition(frames)
+                    if self.replyEnded && self.pendingBuffers == 0 { self.finishReply(interrupted: false) }
+                }
+            }
+            if !self.player.isPlaying { self.player.play() }
+        }
+    }
+
+    func endOfReply(reply: Int32) {
+        queue.async {
+            guard reply == self.currentReply else { return }
+            self.replyEnded = true
+            if self.pendingBuffers == 0 { self.finishReply(interrupted: false) }
+        }
+    }
+
+    func interrupt() {
+        queue.async {
+            self.generation += 1
+            self.player.stop()
+            self.player.play()
+            self.finishReply(interrupted: true)
+        }
+    }
+
+    /// queue 上で呼ぶ
+    private func finishReply(interrupted: Bool) {
+        guard currentReply >= 0 else { return }
+        let ms = Float(playedFrames) / Float(ttsFormat.sampleRate) * 1000
+        emit(.remoteEnd, reply: currentReply, ms: ms, final: interrupted)
+        currentReply = -1
+        pendingBuffers = 0
+        level = 0
+    }
+
+    func stop() {
+        queue.sync {
+            generation += 1
+            player.stop()
+            finishReply(interrupted: true)
+        }
+        engine.inputNode.removeTap(onBus: 0)
+        engine.mainMixerNode.removeTap(onBus: 0)
+        engine.stop()
+        inputContinuation?.finish()
+        inputContinuation = nil
+        resultsTask?.cancel()
+        let analyzer = self.analyzer
+        self.analyzer = nil
+        Task { try? await analyzer?.finalizeAndFinishThroughEndOfInput() }
+    }
+}
+
+@_cdecl("srdc_voice_start")
+public func srdc_voice_start(_ callback: SrdcVoiceCallback?) {
+    SrdcVoiceEngine.shared.start(callback: callback)
+}
+
+@_cdecl("srdc_voice_stop")
+public func srdc_voice_stop() {
+    SrdcVoiceEngine.shared.stop()
+}
+
+@_cdecl("srdc_voice_enqueue")
+public func srdc_voice_enqueue(_ reply: Int32, _ pcm: UnsafePointer<UInt8>, _ length: Int32) {
+    SrdcVoiceEngine.shared.enqueue(reply: reply, pcm: pcm, length: Int(length))
+}
+
+@_cdecl("srdc_voice_end_of_reply")
+public func srdc_voice_end_of_reply(_ reply: Int32) {
+    SrdcVoiceEngine.shared.endOfReply(reply: reply)
+}
+
+@_cdecl("srdc_voice_interrupt")
+public func srdc_voice_interrupt() {
+    SrdcVoiceEngine.shared.interrupt()
+}
+
+@_cdecl("srdc_voice_output_level")
+public func srdc_voice_output_level() -> Float {
+    SrdcVoiceEngine.shared.outputLevel
+}
