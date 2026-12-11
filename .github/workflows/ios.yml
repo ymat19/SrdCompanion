@@ -47,14 +47,19 @@ jobs:
             --exclude Assets/SRDisplayUnityPlugin/Samples
           rm -rf private-assets
 
-      - name: Free disk space
-        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+      - name: Put Docker on the larger /mnt disk
+        run: |
+          sudo systemctl stop docker
+          echo '{"data-root":"/mnt/docker"}' | sudo tee /etc/docker/daemon.json
+          sudo systemctl start docker
+          df -h / /mnt
 
-      - uses: actions/cache@v4
+      - name: Restore Unity Library
+        uses: actions/cache/restore@v4
         with:
           path: unity/Library
-          key: unity-library-ios-${{ hashFiles('unity/Packages/manifest.json', 'unity/ProjectSettings/ProjectVersion.txt') }}
-          restore-keys: unity-library-ios-
+          key: unity-library-ios-${{ hashFiles('unity/Packages/manifest.json', 'unity/ProjectSettings/ProjectVersion.txt') }}-${{ github.run_id }}
+          restore-keys: unity-library-ios-${{ hashFiles('unity/Packages/manifest.json', 'unity/ProjectSettings/ProjectVersion.txt') }}-
 
       - name: Build Xcode project
         env:
@@ -69,10 +74,20 @@ jobs:
             -v "$PWD:/work" -w /work \
             "$UNITY_IMAGE" bash ci/unity-build-ios.sh
 
+      # コンパイルに失敗しても取り込み済みの Library は次回に使えるので、成否によらず保存する
+      - name: Fix ownership
+        if: always()
+        run: sudo chown -R "$(id -u):$(id -g)" unity/Library build 2>/dev/null || true
+
+      - name: Save Unity Library
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: unity/Library
+          key: unity-library-ios-${{ hashFiles('unity/Packages/manifest.json', 'unity/ProjectSettings/ProjectVersion.txt') }}-${{ github.run_id }}
+
       - name: Pack Xcode project
-        run: |
-          sudo chown -R "$(id -u):$(id -g)" build unity/Library || true
-          tar -czf xcode-project.tgz -C build ios
+        run: tar -czf xcode-project.tgz -C build ios
 
       - uses: actions/upload-artifact@v4
         with:
