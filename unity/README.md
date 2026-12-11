@@ -7,3 +7,11 @@ URP、UniVRM（VRM 1.0、v0.131.5）、Sony Spatial Reality Display プラグイ
 - 起動すると接続先（バックエンドの URL と共有トークン）を聞く。端末の PlayerPrefs に保存し、ビルドには入れない。
 - ビルドと配布は `.github/workflows/ios.yml`。Linux で Xcode プロジェクトを書き出し、macOS で App Store Connect API キーを使って自動署名し、TestFlight に上げる。
 - ELF-MN1 がつながっていなければ端末の画面に普通のカメラで描き、つなぐと自動で立体表示に切り替わる（外すと画面表示に戻る）。Sony プラグインの設定は「ELF-MN1 がなくても終了しない」にしてある。
+
+## 体の動き（`Assets/Scripts/Motion`、asmdef `SrdCompanion.Motion`）
+- `MotionDirector` がアイドル・身振り・視線をまとめる。表情と口は扱わない。`Vrm10Runtime.VrmAnimation` は使わず、ControlRig のボーンに直接書く（実行順 10000、`Vrm10Instance` の 11000 より前）。
+- アイドル: Anime Girl Idle Animations（Humanoid）を Playables で再生。状態（待機・聞き取り・思考・発話）、声の調子（tone の pose）、感情で切り替える。頭だけの層でうなずき・首かしげ。
+- 身振り: `.vrma`（VRoid の VRMA_MotionPack）をバックエンドから取って読み込み、フェードで重ねる。Cue の `clip` が無い身振りは頭だけのクリップ、それも無ければ手続き的な動き。
+- 視線: 目は VRM の LookAt、首と背骨は Final IK の `IKSolverLookAt`。相手は ELF-MN1 では Sony プラグインの `WatcherCamera`（顔の位置）、画面表示ではカメラ。ときどき目をそらし、考えるときは斜め上を見る。
+- Final IK と Anime Girl Idle Animations は再配布できないので、CI が `ci/import-motion-assets.sh` で非公開リポジトリから展開する。Final IK があればビルド前処理が `SRDC_FINALIK` を定義して `Assets/MotionFinalIK` が有効になり、Idle の FBX から `Resources/SrdcMotionLibrary` を作る。どちらも無ければ簡易の視線と手続き的な動きで動く。
+

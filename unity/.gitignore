@@ -16,3 +16,7 @@
 /Assets/Plugins/RootMotion/
 *.vrm
 *.vrma
+/Assets/Plugins/RootMotion.meta
+/Assets/AnimeGirlIdleAnimations/
+/Assets/AnimeGirlIdleAnimations.meta
+/Assets/Resources/SrdcMotionLibrary.asset*

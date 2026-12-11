@@ -93,3 +93,8 @@ flowchart TB
 - Aniwaffleは招待制。agents モードはNaryaによるAgentsの有効化が必要。
 - local モードは iOS 26 以上で、SpeechTranscriber が使える端末が必要（`SpeechTranscriber.isAvailable` で判定）。LLMには Claude Code の OAuth トークン（Proプラン）か、OpenAI互換APIのキーが必要。
 - iOS実機配布にはApple Developer登録が必要。
+
+## クレジット
+- アバター「イメリス」 ©ジンゴ
+- キャラクターアニメーション: ピクシブ株式会社 VRoidプロジェクト（VRMA_MotionPack）
+- Final IK（RootMotion）、Anime Girl Idle Animations（Clean Curve Studio）は Unity Asset Store の素材。いずれもリポジトリには含めない。

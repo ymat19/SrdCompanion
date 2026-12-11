@@ -1,0 +1,39 @@
+// Final IK（Asset Store、再配布不可）の IKSolverLookAt で首と背骨を回す。
+// Final IK は CI が非公開リポジトリから Assets/Plugins/RootMotion に入れたときだけあり、
+// そのときビルド前処理が SRDC_FINALIK を定義する（Editor/MotionAssetsBuildStep.cs）。
+// Final IK は Assembly-CSharp-firstpass に入るので、このファイルは asmdef の外（Assembly-CSharp）に置く。
+#if SRDC_FINALIK
+using RootMotion.FinalIK;
+using SrdCompanion.Motion;
+using UnityEngine;
+
+namespace SrdCompanion.MotionFinalIK
+{
+    public sealed class FinalIKGazeSolver : IGazeSolver
+    {
+        IKSolverLookAt _solver;
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
+        static void Register() => GazeSolvers.Factory = () => new FinalIKGazeSolver();
+
+        public void Initiate(Transform root, Transform[] spine, Transform head)
+        {
+            _solver = new IKSolverLookAt();
+            if (!_solver.SetChain(spine, head, new Transform[0], root))
+                throw new System.InvalidOperationException("IKSolverLookAt.SetChain failed");
+            // ControlRig のボーンは正規化済み（T ポーズで回転 0）なので、正面は常に +Z
+            foreach (var b in _solver.spine) b.axis = Vector3.forward;
+            _solver.head.axis = Vector3.forward;
+            _solver.clampSmoothing = 2;
+        }
+
+        public void Solve(Vector3 target, float weight, float bodyWeight)
+        {
+            if (_solver == null || weight <= 0f) return;
+            _solver.IKPosition = target;
+            _solver.SetLookAtWeight(weight, bodyWeight, 1f, 0f, 0.5f, 0.6f, 0.3f);
+            _solver.Update();
+        }
+    }
+}
+#endif
