@@ -9,6 +9,9 @@
 #   ASSETS_DEPLOY_KEY_FILE=/path     ymat19/SrdCompanion-assets のデプロイキー（既定: $SRDC_DIR/assets_deploy_key、無ければ作る）
 #   ASSETS_DEPLOY_KEY="$(cat key)"   デプロイキーの秘密鍵を中身で渡すとき（CI の ASSETS_REPO_SSH_KEY と同じものでよい）
 #   SRDC_SKIP_ASSETS=1               素材を扱わない
+#   SRDC_SRC=/path/to/deploy         compose.yaml などをネットから取らずにこのディレクトリから使う（srdc-sync.sh が使う）
+# 普段は srdc-sync.timer が5分ごとにリポジトリの deploy/ を取り、変わっていれば secrets.enc.env を SOPS で復号して
+# このスクリプトを実行する。secret は GitHub の secrets ワークフローが LXC の age 公開鍵宛てに暗号化してコミットする。
 set -eu
 
 DIR="${SRDC_DIR:-/opt/srdcompanion}"
@@ -27,11 +30,65 @@ if ! command -v docker >/dev/null 2>&1 || ! docker compose version >/dev/null 2>
 fi
 systemctl enable --now docker >/dev/null 2>&1 || true
 
+# 1b. 復号と取り込みに使う道具（age、git、SOPS）
+SOPS_VERSION="${SOPS_VERSION:-v3.12.2}"
+if ! command -v age >/dev/null 2>&1 || ! command -v git >/dev/null 2>&1; then
+  apt-get update -q && apt-get install -yq age git curl ca-certificates
+fi
+if ! command -v sops >/dev/null 2>&1; then
+  t=$(mktemp -d)
+  curl -fsSL -o "$t/sops-$SOPS_VERSION.linux.amd64" "https://github.com/getsops/sops/releases/download/$SOPS_VERSION/sops-$SOPS_VERSION.linux.amd64"
+  curl -fsSL -o "$t/checksums.txt" "https://github.com/getsops/sops/releases/download/$SOPS_VERSION/sops-$SOPS_VERSION.checksums.txt"
+  (cd "$t" && grep " sops-$SOPS_VERSION.linux.amd64\$" checksums.txt | sha256sum -c -)
+  install -m 755 "$t/sops-$SOPS_VERSION.linux.amd64" /usr/local/bin/sops
+  rm -rf "$t"
+  log "sops $SOPS_VERSION を入れた"
+fi
+
 # 2. compose と env の雛形
 mkdir -p "$DIR/assets"
 cd "$DIR"
-curl -fsSL "$RAW/compose.yaml" -o compose.yaml
-curl -fsSL "$RAW/env.example" -o env.example
+for f in compose.yaml env.example srdc-sync.sh; do
+  if [ -n "${SRDC_SRC:-}" ]; then
+    cp "$SRDC_SRC/$f" "$f"
+  else
+    curl -fsSL "$RAW/$f" -o "$f"
+  fi
+done
+chmod 755 srdc-sync.sh
+
+# 2b. secret の復号鍵（この LXC の中にだけある）。公開鍵はリポジトリの deploy/lxc-age.pub に置く
+if [ ! -f age.key ]; then
+  (umask 077; age-keygen -o age.key 2>/dev/null)
+  log "age の鍵を作った"
+fi
+log "age 公開鍵（deploy/lxc-age.pub に置く）: $(age-keygen -y age.key)"
+
+# 2c. 取り込みタイマー（5分ごとに srdc-sync.sh）
+if [ -d /run/systemd/system ] && [ ! -f /etc/systemd/system/srdc-sync.timer ]; then
+  cat > /etc/systemd/system/srdc-sync.service <<UNIT
+[Unit]
+Description=SrdCompanion: pull deploy/ from GitHub, decrypt secrets with SOPS, apply
+Wants=network-online.target
+After=network-online.target docker.service
+[Service]
+Type=oneshot
+Environment=SRDC_DIR=$DIR
+ExecStart=$DIR/srdc-sync.sh
+UNIT
+  cat > /etc/systemd/system/srdc-sync.timer <<UNIT
+[Unit]
+Description=SrdCompanion sync every 5 minutes
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=5min
+[Install]
+WantedBy=timers.target
+UNIT
+  systemctl daemon-reload
+  systemctl enable --now srdc-sync.timer
+  log "srdc-sync.timer を有効にした"
+fi
 
 # 3. .env（初回だけ雛形から作り、合言葉は自動生成する）
 if [ ! -f .env ]; then
