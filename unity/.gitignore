@@ -20,3 +20,8 @@
 /Assets/AnimeGirlIdleAnimations/
 /Assets/AnimeGirlIdleAnimations.meta
 /Assets/Resources/SrdcMotionLibrary.asset*
+
+# dotnet のテスト（Unity の外）
+!/Tests/**/*.csproj
+/Tests/**/bin/
+/Tests/**/obj/

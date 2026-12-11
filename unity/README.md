@@ -9,6 +9,9 @@ URP、UniVRM（VRM 1.0、v0.131.5）、Sony Spatial Reality Display プラグイ
 - ELF-MN1 がつながっていなければ端末の画面に普通のカメラで描き、つなぐと自動で立体表示に切り替わる（外すと画面表示に戻る）。Sony プラグインの設定は「ELF-MN1 がなくても終了しない」にしてある。
 - 音声と接続は `Assets/Voice`（asmdef `SrdCompanion.Voice`）。`VoiceSession` がバックエンドとの WebSocket、Swift プラグイン（`Assets/Plugins/iOS/SrdcVoice.swift`: SpeechAnalyzer で認識、voice processing 付きの AVAudioEngine で TTS を再生）、接続先の設定画面を受け持つ。アバター側は `VoiceSession` のイベント（`Ready`、`StateChanged`、`ReplyStarted`、`CuesReceived`、`SpeechStarted`、`SpeechEnded`、`AudioReceived`、`ReplyEnded`、`Transcript`）と `LipSyncLevel` を読む。Cue の `atMs` は `SpeechStarted` からの相対時刻。利用者が話し始めると再生中の返答を止め、その返答の残りの音声と Cue は捨てる。
 - 認識が使えないときの確認用に、画面の入力欄から文字で話しかけられる。
+- アバターは `Assets/Scripts/Avatar`。起動するとすぐ、端末に保存した前回の VRM（無ければ同梱の `StreamingAssets/avatar.vrm`）を出す。バックエンドの `ready` に `vrmUrl` があれば ETag で確かめ、変わっていたときだけ取り直して差し替える。同梱の VRM は再配布できないので、CI が非公開リポジトリから入れる（リポジトリには入れない）。`CompanionApp.AvatarLoaded` で読み込み・差し替えを知らせる。
+- `CueScheduler` が Cue を声の開始に合わせて `CueStarted` で発火する。`emotion` と `sound` は `AvatarExpression` が VRM の表情（Cue の `expression`）を出し入れし、まばたきも付ける。`gesture` と `tone` は身振り側が購読する（Cue の `clip`・`pose`）。
+- 口パクは `LipSync`。口の開きは `LipSyncLevel`（実際に鳴らしている音の音量）、口の形（あいうえお）は TTS の PCM から第1・第2フォルマントを推定して決める（`VowelAnalyzer`）。推定は Unity の外で確かめられる: `dotnet run --project unity/Tests/VowelAnalyzerTests`。
 
 ## 体の動き（`Assets/Scripts/Motion`、asmdef `SrdCompanion.Motion`）
 - `MotionDirector` がアイドル・身振り・視線をまとめる。表情と口は扱わない。`Vrm10Runtime.VrmAnimation` は使わず、ControlRig のボーンに直接書く（実行順 10000、`Vrm10Instance` の 11000 より前）。

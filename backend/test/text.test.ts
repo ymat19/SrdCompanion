@@ -54,7 +54,9 @@ describe('TagCueCompiler', () => {
     const c = new TagCueCompiler(vocab)
     const msPerBeat = 1000 / t.beatsPerSecond
     const first = c.addSentence('こんにちは！')
-    expect(first).toEqual([{ atMs: 0, kind: 'gesture', name: 'hello', durationMs: vocab.gesture.hello.durationMs, intensity: 1 }])
+    expect(first).toEqual([
+      { atMs: 0, kind: 'gesture', name: 'hello', durationMs: vocab.gesture.hello.durationMs, intensity: 1, clip: 'VRMA_02' },
+    ])
     const start = c.offsetMs
     expect(start).toBeCloseTo((5 + t.sentencePauseBeats) * msPerBeat, 0)
 
@@ -66,6 +68,19 @@ describe('TagCueCompiler', () => {
     const laugh = second.find((x) => x.kind === 'sound')!
     expect(laugh.atMs).toBe(Math.round(start + 6 * msPerBeat))
     expect(second.some((x) => x.kind === 'gesture' && x.name === 'laugh')).toBe(true)
+  })
+
+  it('表情・クリップ・姿勢を語彙から Cue に付ける', () => {
+    const c = new TagCueCompiler(vocab)
+    const cues = c.addSentence('<afraid><whispering>なるほど[sighing]</whispering></afraid>。')
+    const by = (kind: string) => cues.find((x) => x.kind === kind)!
+    expect(by('emotion')).toMatchObject({ name: 'afraid', expression: 'surprised', intensity: 0.5 })
+    expect(by('tone')).toMatchObject({ name: 'whispering', pose: 'lean_forward' })
+    expect(by('sound')).toMatchObject({ name: 'sighing', expression: 'relaxed' })
+    const nod = by('gesture')
+    expect(nod.name).toBe('nod')
+    expect(nod.clip).toBeUndefined()
+    expect(new TagCueCompiler(vocab).addSentence('[coughing]')[0].expression).toBeUndefined()
   })
 
   it('語彙にないタグは Cue にしない', () => {

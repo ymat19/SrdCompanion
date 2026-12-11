@@ -23,12 +23,12 @@ JSON は `{"v": 1, "type": ...}`。TTS 音声だけバイナリで、先頭4バ�
 | Unity → BE | `played` | `replyId`、`ms`、`interrupted`（履歴を話したところまでに切る） |
 | BE → Unity | `ready` | `vrmUrl`、`vocabularyVersion`、`motions` |
 | BE → Unity | `session` | `transport`（`{"kind":"native"}` か LiveKit の接続情報） |
-| BE → Unity | `reply_start` → 音声・`cues` → `cues`(`final: true`) → `reply_end` | 返答1件の順序（契約テスト `test/contract.test.ts`） |
+| BE → Unity | `reply_start` → 音声・`cues` → `cues`(`final: true`) → `reply_end` | 返答1件の順序（契約テスト `test/contract.test.ts`）。Cue は語彙から `expression`（VRM の表情）、`clip`（.vrma）、`pose` を付ける |
 | BE → Unity | `transcript` | 字幕とデバッグ用 |
 | BE → Unity | `session_end` | `reason`（`idle`、`client_stop`、`replaced` など） |
 | BE → Unity | `error` | `code`、`message` |
 
-`/assets/avatar.vrm` と `/assets/motions/<名前>.vrma` は `Authorization: Bearer <共有トークン>` で取得する。
+`/assets/avatar.vrm` と `/assets/motions/<名前>.vrma` は `Authorization: Bearer <共有トークン>` で取得する。ETag を返すので、`If-None-Match` が同じなら 304。
 
 ## 開発
 

@@ -71,7 +71,13 @@ async function handleHttp(o: ServerOptions, req: IncomingMessage, res: ServerRes
   }
   try {
     const s = await stat(file)
-    res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-length': s.size })
+    // 端末は前回の VRM を保存しておき、変わっていなければ取り直さない
+    const etag = `"${s.size.toString(16)}-${Math.floor(s.mtimeMs).toString(16)}"`
+    if (req.headers['if-none-match'] === etag) {
+      res.writeHead(304, { etag }).end()
+      return
+    }
+    res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-length': s.size, etag })
     createReadStream(file).pipe(res)
   } catch {
     res.writeHead(404).end()

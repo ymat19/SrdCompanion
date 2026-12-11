@@ -1,11 +1,11 @@
 // アプリの骨格: VRM を読み込んで ELF-MN1 の表示空間に置く。
-// 接続と音声は VoiceSession（Assets/Voice）が受け持ち、ここは ready で VRM を読むだけ。
+// 接続と音声は VoiceSession（Assets/Voice）、表情と口パクは AvatarRig（Scripts/Avatar）が受け持つ。
+// VRM は起動時に端末の保存分か同梱分をすぐ出し、ready でバックエンドの VRM が変わっていれば差し替える。
 using System;
 using System.Threading.Tasks;
 using SRD.Core;
 using UniVRM10;
 using UnityEngine;
-using UnityEngine.Networking;
 
 namespace SrdCompanion
 {
@@ -23,7 +23,15 @@ namespace SrdCompanion
         [Tooltip("接続と音声（無ければ付ける）")]
         public VoiceSession voice;
 
+        [Tooltip("表情と口パク（無ければ付ける）")]
+        public AvatarRig rig;
+
         public CompanionState State => voice != null ? voice.State : CompanionState.Idle;
+
+        /// <summary>今のアバター（読み込み前は null）</summary>
+        public Vrm10Instance Avatar => _avatar;
+        /// <summary>アバターを読み込んだ・差し替えた（身振りや視線はここで付ける）</summary>
+        public event Action<Vrm10Instance> AvatarLoaded;
 
         Vrm10Instance _avatar;
         bool _loadingAvatar;
@@ -43,6 +51,28 @@ namespace SrdCompanion
             if (voice == null) voice = GetComponent<VoiceSession>();
             if (voice == null) voice = gameObject.AddComponent<VoiceSession>();
             voice.Ready += OnReady;
+            if (rig == null) rig = GetComponent<AvatarRig>();
+            if (rig == null)
+            {
+                rig = gameObject.AddComponent<AvatarRig>();
+                rig.voice = voice;
+            }
+        }
+
+        async void Start()
+        {
+            // バックエンドを待たずに、前回の VRM か同梱の VRM を出す
+            var bytes = AvatarSource.LoadLocal(out var from);
+            if (bytes == null) return;
+            _loadingAvatar = true;
+            try
+            {
+                await ShowAvatarAsync(bytes, from);
+            }
+            finally
+            {
+                _loadingAvatar = false;
+            }
         }
 
         void OnDestroy()
@@ -52,11 +82,24 @@ namespace SrdCompanion
 
         async void OnReady(ServerMessage ready)
         {
-            if (_avatar != null || _loadingAvatar || string.IsNullOrEmpty(ready.vrmUrl)) return;
+            if (_loadingAvatar || string.IsNullOrEmpty(ready.vrmUrl)) return;
             _loadingAvatar = true;
             try
             {
-                await LoadAvatarAsync(ready.vrmUrl);
+                if (_avatar == null) _status = "VRM を読み込み中";
+                var r = await AvatarSource.FetchAsync(AppSettings.HttpUri(ready.vrmUrl), AppSettings.SharedToken);
+                if (r.error != null)
+                {
+                    // 手元の VRM が出ていればそのまま使う
+                    if (_avatar == null) _status = $"VRM を取得できない: {r.error}";
+                    return;
+                }
+                if (r.bytes != null) await ShowAvatarAsync(r.bytes, "バックエンド");
+                else if (_avatar == null && r.notModified)
+                {
+                    var bytes = AvatarSource.LoadLocal(out var from);
+                    if (bytes != null) await ShowAvatarAsync(bytes, from);
+                }
             }
             finally
             {
@@ -64,27 +107,30 @@ namespace SrdCompanion
             }
         }
 
-        async Task LoadAvatarAsync(string vrmPath)
+        async Task ShowAvatarAsync(byte[] bytes, string from)
         {
-            _status = "VRM を読み込み中";
-            using var req = UnityWebRequest.Get(AppSettings.HttpUri(vrmPath));
-            req.SetRequestHeader("Authorization", "Bearer " + AppSettings.SharedToken);
-            var op = req.SendWebRequest();
-            while (!op.isDone) await Task.Yield();
-            if (req.result != UnityWebRequest.Result.Success)
+            Vrm10Instance avatar;
+            try
             {
-                _status = $"VRM を取得できない: {req.error}";
+                avatar = await Vrm10.LoadBytesAsync(bytes, canLoadVrm0X: true, showMeshes: true);
+            }
+            catch (Exception e)
+            {
+                Debug.LogException(e);
+                avatar = null;
+            }
+            if (avatar == null)
+            {
+                _status = $"VRM を読めない（{from}）";
                 return;
             }
-            _avatar = await Vrm10.LoadBytesAsync(req.downloadHandler.data, canLoadVrm0X: true, showMeshes: true);
-            if (_avatar == null)
-            {
-                _status = "VRM を読めない";
-                return;
-            }
+            if (_avatar != null) Destroy(_avatar.gameObject);
+            _avatar = avatar;
             PlaceAvatar(_avatar.gameObject);
             displayMode.SetTarget(_avatar.transform);
+            rig.Attach(_avatar);
             _status = "";
+            AvatarLoaded?.Invoke(_avatar);
         }
 
         // ELF-MN1 のパネル（Sony プラグインの Portrait 仕様と同じ値）: 幅 6.804 cm、高さ 13.608 cm、25 度傾き
