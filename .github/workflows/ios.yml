@@ -62,7 +62,7 @@ jobs:
           UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
           UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
         run: |
-          docker run --rm \
+          docker run --rm --shm-size=2g \
             -e UNITY_LICENSE -e UNITY_EMAIL -e UNITY_PASSWORD \
             -e BUILD_NUMBER=${{ github.run_number }} -e APPLE_TEAM_ID \
             -e PROJECT_PATH=/work/unity -e BUILD_OUTPUT=/work/build/ios \
