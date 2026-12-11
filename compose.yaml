@@ -1,0 +1,43 @@
+# 制御バックエンドと llm-gateway。LAN 内で動かし、公開エンドポイントは持たない。
+# 使い方: cp .env.example .env して値を入れ、docker compose up -d --build
+services:
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+      args: { NODE_IMAGE: "${NODE_IMAGE:-node:22-bookworm-slim}" }
+    env_file: .env
+    environment:
+      LLM_BASE_URL: ${LLM_BASE_URL:-http://llm-gateway:8000/v1}
+      LLM_API_KEY: ${LLM_API_KEY:-${LLM_GATEWAY_API_KEY:-}}
+    ports:
+      - "${BACKEND_PORT:-8080}:8080"   # Unity アプリが LAN から繋ぐ
+    volumes:
+      - backend-data:/data
+      - ${ASSETS_HOST_DIR:-./assets}:/assets:ro   # avatar.vrm と motions/*.vrma（リポジトリには入れない）
+    depends_on:
+      - llm-gateway
+    networks: [default, internal]
+    restart: unless-stopped
+
+  llm-gateway:
+    build:
+      context: .
+      dockerfile: llm-gateway/Dockerfile
+      args: { NODE_IMAGE: "${NODE_IMAGE:-node:22-bookworm-slim}" }
+    environment:
+      CLAUDE_CODE_OAUTH_TOKEN: ${CLAUDE_CODE_OAUTH_TOKEN:-}
+      LLM_GATEWAY_API_KEY: ${LLM_GATEWAY_API_KEY:-}
+    # ホストにポートを出さない。backend からだけ届く
+    networks: [default, internal]
+    restart: unless-stopped
+
+networks:
+  # backend と llm-gateway の間。外には出られない内部ネットワーク
+  internal:
+    internal: true
+  # 外部 API（Aniwaffle、Anthropic）へ出るため
+  default: {}
+
+volumes:
+  backend-data:

@@ -1,0 +1,152 @@
+// Waffle タグ付きテキストの扱い: 文の切り出し、タグの分解、拍数による発話時間の推定。
+
+import type { Timing } from '../vocabulary.js'
+
+export type Token =
+  | { kind: 'text'; text: string }
+  | { kind: 'open'; name: string }
+  | { kind: 'close'; name: string }
+  | { kind: 'sound'; name: string }
+
+const TAG = /<(\/?)([a-z][a-z:]*)>|\[([a-z]+)\]/g
+
+export function tokenize(text: string): Token[] {
+  const out: Token[] = []
+  let last = 0
+  for (const m of text.matchAll(TAG)) {
+    if (m.index > last) out.push({ kind: 'text', text: text.slice(last, m.index) })
+    if (m[3]) out.push({ kind: 'sound', name: m[3] })
+    else out.push({ kind: m[1] ? 'close' : 'open', name: m[2] })
+    last = m.index + m[0].length
+  }
+  if (last < text.length) out.push({ kind: 'text', text: text.slice(last) })
+  return out
+}
+
+/** タグを除いた言葉（字幕・身振りの判定用） */
+export function spokenText(text: string): string {
+  return text.replace(TAG, '')
+}
+
+/** 末尾で開いたままの囲みタグの数 */
+export function openSpanDepth(text: string): number {
+  let depth = 0
+  for (const t of tokenize(text)) {
+    if (t.kind === 'open') depth++
+    else if (t.kind === 'close') depth = Math.max(0, depth - 1)
+  }
+  return depth
+}
+
+const SMALL_KANA = /[ぁぃぅぇぉゃゅょゎァィゥェォャュョヮ]/u
+const KANA = /[\p{Script=Hiragana}\p{Script=Katakana}ー]/u
+const KANJI = /\p{Script=Han}/u
+const LATIN = /[\p{Script=Latin}\p{Nd}]/u
+const COMMA = /[、,，]/u
+const STOP = /[。．.！!？?…♪]/u
+
+/** タグなしの言葉の拍数 */
+export function beatsOf(text: string, t: Timing): number {
+  let beats = 0
+  for (const ch of text) {
+    if (SMALL_KANA.test(ch)) continue
+    if (KANA.test(ch)) beats += t.kanaBeats
+    else if (KANJI.test(ch)) beats += t.kanjiBeats
+    else if (LATIN.test(ch)) beats += t.latinBeats
+    else if (COMMA.test(ch)) beats += t.commaPauseBeats
+    else if (STOP.test(ch)) beats += t.sentencePauseBeats
+  }
+  return beats
+}
+
+/** タグ付きテキストの推定発話時間（ms） */
+export function durationMs(text: string, t: Timing): number {
+  let beats = 0
+  for (const tok of tokenize(text)) {
+    if (tok.kind === 'text') beats += beatsOf(tok.text, t)
+    else if (tok.kind === 'sound') beats += t.soundBeats
+  }
+  return (beats / t.beatsPerSecond) * 1000
+}
+
+/**
+ * 話し始めから ms までに話し終えたテキスト（タグ付きのまま、開いた囲みは閉じる）。
+ * 割り込まれた返答の履歴を、話したところまでに切るのに使う。
+ */
+export function truncateAtMs(text: string, ms: number, t: Timing): string {
+  const budget = (ms / 1000) * t.beatsPerSecond
+  let beats = 0
+  let out = ''
+  const open: string[] = []
+  for (const tok of tokenize(text)) {
+    if (tok.kind === 'open') {
+      out += `<${tok.name}>`
+      open.push(tok.name)
+    } else if (tok.kind === 'close') {
+      out += `</${tok.name}>`
+      open.pop()
+    } else if (tok.kind === 'sound') {
+      if (beats + t.soundBeats > budget) break
+      beats += t.soundBeats
+      out += `[${tok.name}]`
+    } else {
+      let done = false
+      for (const ch of tok.text) {
+        const b = beatsOf(ch, t)
+        if (b > 0 && beats + b > budget) {
+          done = true
+          break
+        }
+        beats += b
+        out += ch
+      }
+      if (done) break
+    }
+  }
+  while (open.length) out += `</${open.pop()}>`
+  return out.replace(/<([a-z][a-z:]*)><\/\1>/g, '')
+}
+
+const SENTENCE_END = /[。！？!?…♪\n]+/gu
+
+/**
+ * LLM の出力を文に切る。囲みタグが閉じた文末だけで切るので、切り出した文はそのまま TTS に flush できる。
+ */
+export class SentenceSplitter {
+  #pending = ''
+
+  push(delta: string): string[] {
+    this.#pending += delta
+    const out: string[] = []
+    for (;;) {
+      const cut = this.#findCut()
+      if (cut <= 0) break
+      const s = this.#pending.slice(0, cut)
+      this.#pending = this.#pending.slice(cut)
+      if (s.trim()) out.push(s)
+    }
+    return out
+  }
+
+  /** 残りを全部返す（返答の終わり） */
+  flush(): string[] {
+    const rest = this.#pending
+    this.#pending = ''
+    return rest.trim() ? [rest] : []
+  }
+
+  #findCut(): number {
+    const p = this.#pending
+    for (const m of p.matchAll(SENTENCE_END)) {
+      let at = m.index + m[0].length
+      // 文末記号の直後に続く閉じタグは同じ文に含める
+      const closing = /^(\s*<\/[a-z][a-z:]*>)+/.exec(p.slice(at))
+      if (closing) at += closing[0].length
+      const rest = p.slice(at).trimStart()
+      // 文末記号や閉じタグがまだ続くかもしれないときは、次の文字が来るまで待つ
+      if (rest === '' || /^<\/?[a-z:]*$/.test(rest)) return -1
+      if (openSpanDepth(p.slice(0, at)) === 0) return at
+    }
+    return -1
+  }
+}
