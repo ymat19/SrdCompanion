@@ -12,3 +12,11 @@ URP、UniVRM（VRM 1.0、v0.131.5）、Sony Spatial Reality Display プラグイ
 - アバターは `Assets/Scripts/Avatar`。起動するとすぐ、端末に保存した前回の VRM（無ければ同梱の `StreamingAssets/avatar.vrm`）を出す。バックエンドの `ready` に `vrmUrl` があれば ETag で確かめ、変わっていたときだけ取り直して差し替える。同梱の VRM は再配布できないので、CI が非公開リポジトリから入れる（リポジトリには入れない）。`CompanionApp.AvatarLoaded` で読み込み・差し替えを知らせる。
 - `CueScheduler` が Cue を声の開始に合わせて `CueStarted` で発火する。`emotion` と `sound` は `AvatarExpression` が VRM の表情（Cue の `expression`）を出し入れし、まばたきも付ける。`gesture` と `tone` は身振り側が購読する（Cue の `clip`・`pose`）。
 - 口パクは `LipSync`。口の開きは `LipSyncLevel`（実際に鳴らしている音の音量）、口の形（あいうえお）は TTS の PCM から第1・第2フォルマントを推定して決める（`VowelAnalyzer`）。推定は Unity の外で確かめられる: `dotnet run --project unity/Tests/VowelAnalyzerTests`。
+
+## 体の動き（`Assets/Scripts/Motion`、asmdef `SrdCompanion.Motion`）
+- `MotionDirector` がアイドル・身振り・視線をまとめる。`MotionCueBridge`（`Assets/Scripts`、起動時に `CompanionApp` へ自動で付く）がアバターの読み込み、`ready.motions` の `.vrma` の取得、会話の状態、`CueScheduler` の gesture / tone / emotion をつなぎ、クレジットを表示する。表情と口は扱わない。`Vrm10Runtime.VrmAnimation` は使わず、ControlRig のボーンに直接書く（実行順 10000、`Vrm10Instance` の 11000 より前）。
+- アイドル: Anime Girl Idle Animations（Humanoid）を Playables で再生。状態（待機・聞き取り・思考・発話）、声の調子（tone の pose）、感情で切り替える。頭だけの層でうなずき・首かしげ。
+- 身振り: `.vrma`（VRoid の VRMA_MotionPack）をバックエンドから取って読み込み、フェードで重ねる。Cue の `clip` が無い身振りは頭だけのクリップ、それも無ければ手続き的な動き。
+- 視線: 目は VRM の LookAt、首と背骨は Final IK の `IKSolverLookAt`。相手は ELF-MN1 では Sony プラグインの `WatcherCamera`（顔の位置）、画面表示ではカメラ。ときどき目をそらし、考えるときは斜め上を見る。
+- Final IK と Anime Girl Idle Animations は再配布できないので、CI が `ci/import-motion-assets.sh` で非公開リポジトリから展開する。Final IK があればビルド前処理が `SRDC_FINALIK` を定義して `Assets/MotionFinalIK` が有効になり、Idle の FBX から `Resources/SrdcMotionLibrary` を作る。どちらも無ければ簡易の視線と手続き的な動きで動く。
+
