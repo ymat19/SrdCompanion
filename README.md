@@ -6,7 +6,7 @@ Spatial Reality Display（Sony ELF-MN1）向けAIコンパニオン。VRMアバ�
 
 会話の実装は2つのモードを持ち、制御バックエンドの設定で切り替える。Unityアプリはどちらのモードでも同じものを使う。
 
-- **local（現在）**：自前のSTT・LLMとAniwaffleのTTSで会話する。AniwaffleのAgentsが使えるようになるまでの構成。
+- **local（現在）**：iOS端末上の音声認識（SpeechAnalyzer）、OpenAI互換のLLM、AniwaffleのTTSで会話する。AniwaffleのAgentsが使えるようになるまでの構成。
 - **agents（移行後）**：AniwaffleのAgentハーネスで会話する。Narya側でAgentsが有効になった後に移る。
 
 ```mermaid
@@ -15,15 +15,15 @@ flowchart TB
     classDef new fill:#cfe8ff,stroke:#2277cc,color:#123
     subgraph local["ローカル"]
         ELF["ELF-MN1（既製品）<br/>裸眼3D表示・視線センサー<br/>スピーカー・マイク"]:::existing
-        APP["Unityアプリ（新規実装・iOS）<br/>VRM描画・リップシンク<br/>状態管理・Cue再生<br/>LiveKitに参加して音声を送受信"]:::new
+        APP["Unityアプリ（新規実装・iOS）<br/>VRM描画・リップシンク<br/>状態管理・Cue再生<br/>音声経路: local=端末上の音声認識と再生<br/>agents=LiveKit"]:::new
         BE["制御バックエンド（新規実装）<br/>Node.js / Docker<br/>セッション発行・VRM配信<br/>ConversationBackend（local / agents）<br/>APIキーを保持"]:::new
-        LK1["LiveKitサーバー（既製品）<br/>localモード用・Docker"]:::existing
+        OCP["OCP（既製品・Docker）<br/>Claude CodeをOpenAI互換APIとして公開"]:::existing
         ELF --- APP
-        APP <-->|"WebSocket<br/>セッション情報 / Cue"| BE
+        APP <-->|"WebSocket<br/>セッション情報 / Cue<br/>local: 認識テキスト / TTS音声"| BE
+        BE --- OCP
     end
     subgraph ext["外部サービス"]
-        STT["STT: Soniox"]:::existing
-        LLM["LLM（BYOK）"]:::existing
+        CLAUDE["Claude（Proプラン）"]:::existing
         TTS["Aniwaffle TTS: Waffle Flash"]:::existing
     end
     subgraph aw["Aniwaffle Agents（移行後）"]
@@ -33,10 +33,7 @@ flowchart TB
         AGENT --- HARNESS
         HARNESS --- LK2
     end
-    APP <-->|"WebRTC（音声）local"| LK1
-    BE <-->|"会話エージェントとして参加"| LK1
-    BE --- STT
-    BE --- LLM
+    OCP --- CLAUDE
     BE --- TTS
     APP <-.->|"WebRTC（音声）agents"| LK2
     BE <-.->|"制御（データのみ）+ API"| LK2
@@ -48,7 +45,7 @@ flowchart TB
 
 ### 音声・会話
 - 声はAniwaffle（Waffle Flash）。
-- local：制御バックエンドが LiveKit Agents（Node）で STT・LLM・TTS をつなぐ。STTは既定でSoniox、LLMは選択可能でBYOK可。TTSはAniwaffleの `/v1/tts/stream` を使い、文ごとに読み上げを始める。
+- local：音声認識はiOS端末上の SpeechAnalyzer（SpeechTranscriber、`ja_JP`）で行い、確定したテキストを制御バックエンドに送る。制御バックエンドがLLMとTTSをつなぐ。LLMはOpenAI互換APIで接続先を選べる（既定はOCP経由でClaude Codeを使う）。TTSはAniwaffleの `/v1/tts/stream` を使い、文ごとに読み上げを始める。
 - agents：AniwaffleのAgentハーネスを使う（記憶・状態遷移・Web検索込み）。ASRもAniwaffle側の提供を使う。
 - 長期記憶とWeb検索は agents でのみ使える。local では会話履歴だけを制御バックエンドが持ち、再接続時に引き継ぐ。agents へ移るときもその履歴を渡す。
 - 入力は常時聞き取り。利用者が話しかけると発話に割り込める。
@@ -56,12 +53,12 @@ flowchart TB
 - リマインダー、コーディング、任意コマンド実行はしない。
 
 ### 接続方式
-- Unityアプリはどちらのモードでも LiveKit Unity SDK で LiveKit の部屋に参加して音声を送受信する。参加先（URLとトークン）は制御バックエンドがセッション開始時に返す。音声は制御バックエンドのWebSocketを通らない。
-  - local：参加先は LAN 内の自前 LiveKit サーバー（Docker）。制御バックエンドが会話エージェントとして同じ部屋に入る。
-  - agents：参加先は Aniwaffle の LiveKit。制御バックエンドは `@aniwaffle/server` の制御接続（データ専用）を受け持つ。AniwaffleにUnity用公式SDKはないため、クライアント側のやり取りはUnityで実装する。非公開の取り決めに依存するので、Aniwaffle SDKのバージョンは固定する。
+- Unityアプリの音声経路は差し替え口（`IVoiceTransport`）の裏に置き、制御バックエンドがセッション開始時に返す `transport` で選ぶ。
+  - local：iOSネイティブプラグイン（Swift）が、マイク入力と TTS 音声の再生を同じ AVAudioEngine で受け持つ。認識済みテキストと発話の区切りを WebSocket で送り、TTS 音声を WebSocket で受け取る。
+  - agents：Unityアプリが LiveKit Unity SDK で Aniwaffle の LiveKit に参加して音声を送受信する。音声は制御バックエンドを通らない。制御バックエンドは `@aniwaffle/server` の制御接続（データ専用）を受け持つ。AniwaffleにUnity用公式SDKはないため、クライアント側のやり取りはUnityで実装する。非公開の取り決めに依存するので、Aniwaffle SDKのバージョンは固定する。
 - 会話の実装は制御バックエンド内の差し替え口（`ConversationBackend`）の裏に置き、環境変数 `CONVERSATION_BACKEND`（`local` / `aniwaffle-agents`）で選ぶ。
-- UnityとバックエンドはWebSocketでつなぐ。流すのはセッション情報と、表情・身振りの指示（Cue）と、返答の開始・終了だけ。メッセージの形はモードによらず同じ。
-- 音声の入出力は LiveKit の Unity Audio を使い、`AudioProcessingOptions` でエコーキャンセル（AEC3）をかける。ELF-MN1はスピーカーとマイクが同じ筐体にあり、エコーキャンセルなしではアバターが自分の声で割り込まれる。Platform audio は iOS での既知の不具合（破棄で Unity の音が止まる、Unity 6 でバックグラウンド移行時に壊れる）があるため使わない。
+- UnityとバックエンドはWebSocketでつなぐ。流すのはセッション情報、表情・身振りの指示（Cue）、返答の開始・終了。local ではこれに認識済みテキストと TTS 音声が加わる。共通部分のメッセージの形はモードによらず同じ。
+- ELF-MN1はスピーカーとマイクが同じ筐体にあり、エコーキャンセルなしではアバターが自分の声で割り込まれる。local では AVAudioEngine の voice processing を有効にし、TTS 音声を同じエンジンで鳴らす。agents では LiveKit の Unity Audio を使い、`AudioProcessingOptions` でエコーキャンセル（AEC3）をかける。Platform audio は iOS での既知の不具合（破棄で Unity の音が止まる、Unity 6 でバックグラウンド移行時に壊れる）があるため使わない。
 
 ### セッション
 - Unityアプリの要求でバックエンドがセッションを開始し、音声用の接続情報だけをUnityに返す。APIキーと制御権限はバックエンドから出さない。
@@ -70,7 +67,7 @@ flowchart TB
 - 長期記憶のため、利用者ごとに固定のUUID（`endUserId`）を使う。
 
 ### バックエンドの保護
-- バックエンドと自前LiveKitはローカルネットワーク内に置き、公開エンドポイントを持たない。
+- バックエンドとOCPはローカルネットワーク内に置き、公開エンドポイントを持たない。OCPはComposeの内部ネットワークだけに開く。
 - APIキーを持ち、接続されると課金が発生するため、共有トークンによる認証を必須にする。
 
 ### アバター・表現
@@ -87,11 +84,11 @@ flowchart TB
 
 ### 開発・配布
 - 秘密情報・ネットワーク構成・VRM・アニメーション・Sony製Unityプラグイン（`Assets/SRDisplayUnityPlugin`）はリポジトリ外に置く。プラグインは各自で導入する。
-- キャラクター定義と語彙の定義はリポジトリに置き、ID・リージョン・`endUserId`・共有トークン・モード等は環境変数化する。バックエンドと自前LiveKitはDocker Composeで起動できる形にする。
-- Unityの描画はURPを使う。iOSビルドでは外部アクセサリとのバックグラウンド通信（External accessory communication）を有効にし、マイクとローカルネットワークの利用目的を記載する。
+- キャラクター定義と語彙の定義はリポジトリに置き、ID・リージョン・`endUserId`・共有トークン・モード等は環境変数化する。バックエンドとOCPはDocker Composeで起動できる形にする。
+- Unityの描画はURPを使う。iOSビルドでは外部アクセサリとのバックグラウンド通信（External accessory communication）を有効にし、マイク・音声認識・ローカルネットワークの利用目的を記載する。
 - 自分のキーとVRMを用意すれば使える形を目指す（ベストエフォート）。
 
 ## 制約
 - Aniwaffleは招待制。agents モードはNaryaによるAgentsの有効化が必要。
-- local モードはSTTとLLMのAPIキーが必要。
+- local モードは iOS 26 以上で、SpeechTranscriber が使える端末が必要（`SpeechTranscriber.isAvailable` で判定）。LLMには Claude Code の OAuth トークン（Proプラン）か、OpenAI互換APIのキーが必要。
 - iOS実機配布にはApple Developer登録が必要。
