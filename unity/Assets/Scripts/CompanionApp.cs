@@ -1,5 +1,5 @@
-// アプリの骨格: バックエンドに接続し、VRM を読み込んで ELF-MN1 の表示空間に置き、音声経路をつなぐ。
-// 状態（待機・聞き取り・思考・発話）はここで持つ。Cue の予約再生と表情・身振りは段階4で足す。
+// アプリの骨格: VRM を読み込んで ELF-MN1 の表示空間に置く。
+// 接続と音声は VoiceSession（Assets/Voice）が受け持ち、ここは ready で VRM を読むだけ。
 using System;
 using System.Threading.Tasks;
 using SRD.Core;
@@ -9,8 +9,6 @@ using UnityEngine.Networking;
 
 namespace SrdCompanion
 {
-    public enum CompanionState { Idle, Listening, Thinking, Speaking }
-
     public class CompanionApp : MonoBehaviour
     {
         [Tooltip("シーンの PortraitSRDisplayManager")]
@@ -22,16 +20,14 @@ namespace SrdCompanion
         [Tooltip("アバターの身長をこの割合で表示空間の高さに収める")]
         [Range(0.3f, 1f)] public float fillRatio = 0.9f;
 
-        public CompanionState State { get; private set; } = CompanionState.Idle;
+        [Tooltip("接続と音声（無ければ付ける）")]
+        public VoiceSession voice;
 
-        BackendClient _backend;
-        IVoiceTransport _voice;
+        public CompanionState State => voice != null ? voice.State : CompanionState.Idle;
+
         Vrm10Instance _avatar;
-        int _replyId = -1;
+        bool _loadingAvatar;
         string _status = "";
-        bool _showSettings;
-        string _urlInput, _tokenInput;
-        float _reconnectAt = -1;
 
         void Awake()
         {
@@ -44,142 +40,28 @@ namespace SrdCompanion
                 displayMode = gameObject.AddComponent<DisplayModeController>();
                 displayMode.srdManager = srdManager;
             }
-            _urlInput = AppSettings.BackendUrl;
-            _tokenInput = AppSettings.SharedToken;
-            _showSettings = !AppSettings.IsConfigured;
+            if (voice == null) voice = GetComponent<VoiceSession>();
+            if (voice == null) voice = gameObject.AddComponent<VoiceSession>();
+            voice.Ready += OnReady;
         }
 
-        async void Start()
+        void OnDestroy()
         {
-            if (AppSettings.IsConfigured) await ConnectAsync();
+            if (voice != null) voice.Ready -= OnReady;
         }
 
-        void Update()
+        async void OnReady(ServerMessage ready)
         {
-            _backend?.Pump();
-            (_voice as NativeVoiceTransport)?.Pump();
-            if (_reconnectAt > 0 && Time.realtimeSinceStartup >= _reconnectAt)
-            {
-                _reconnectAt = -1;
-                _ = ConnectAsync();
-            }
-        }
-
-        void OnApplicationPause(bool paused)
-        {
-            // バックグラウンドに移ったらセッションを閉じる
-            if (paused) Disconnect();
-            else if (AppSettings.IsConfigured) _reconnectAt = Time.realtimeSinceStartup + 1f;
-        }
-
-        void OnDestroy() => Disconnect();
-
-        async Task ConnectAsync()
-        {
-            Disconnect();
-            _status = "接続中";
-            _backend = new BackendClient();
-            _backend.OnMessage += OnServerMessage;
-            _backend.OnAudio += (replyId, pcm) => { if (replyId == _replyId) _voice?.EnqueueAudio(replyId, pcm); };
-            _backend.OnClosed += reason =>
-            {
-                _status = $"切断: {reason}";
-                StopVoice();
-                // 同じセッションは使わず、間隔を空けて新しく始める
-                _reconnectAt = Time.realtimeSinceStartup + 5f;
-            };
+            if (_avatar != null || _loadingAvatar || string.IsNullOrEmpty(ready.vrmUrl)) return;
+            _loadingAvatar = true;
             try
             {
-                await _backend.ConnectAsync(AppSettings.WebSocketUri, AppSettings.SharedToken, AppSettings.EndUserId);
+                await LoadAvatarAsync(ready.vrmUrl);
             }
-            catch (Exception e)
+            finally
             {
-                _status = $"接続できない: {e.Message}";
-                _reconnectAt = Time.realtimeSinceStartup + 5f;
+                _loadingAvatar = false;
             }
-        }
-
-        void Disconnect()
-        {
-            StopVoice();
-            if (_backend != null)
-            {
-                _ = _backend.SendAsync(ClientMessages.Stop());
-                _backend.Dispose();
-                _backend = null;
-            }
-        }
-
-        async void OnServerMessage(ServerMessage m)
-        {
-            switch (m.type)
-            {
-                case "ready":
-                    _status = "準備完了";
-                    if (_avatar == null && !string.IsNullOrEmpty(m.vrmUrl)) await LoadAvatarAsync(m.vrmUrl);
-                    await _backend.SendAsync(ClientMessages.Start());
-                    break;
-                case "session":
-                    StartVoice(m.transport);
-                    break;
-                case "reply_start":
-                    _replyId = m.replyId;
-                    State = CompanionState.Thinking;
-                    break;
-                case "reply_end":
-                    if (m.replyId == _replyId) _voice?.EndOfReply(m.replyId);
-                    break;
-                case "transcript":
-                    if (m.final) _status = $"{(m.role == "user" ? "あなた" : "相手")}: {m.text}";
-                    break;
-                case "session_end":
-                    StopVoice();
-                    _reconnectAt = Time.realtimeSinceStartup + 5f;
-                    break;
-                case "error":
-                    _status = $"エラー {m.code}: {m.message}";
-                    break;
-            }
-        }
-
-        void StartVoice(TransportInfo transport)
-        {
-            StopVoice();
-            if (transport == null || transport.kind != "native")
-            {
-                _status = $"未対応の音声経路: {transport?.kind}";
-                return;
-            }
-            var voice = new NativeVoiceTransport();
-            voice.UserSpeechStarted += () =>
-            {
-                State = CompanionState.Listening;
-                voice.Interrupt();
-                _ = _backend?.SendAsync(ClientMessages.UserSpeechStart());
-            };
-            voice.UserText += (id, text, final) =>
-            {
-                _ = _backend?.SendAsync(ClientMessages.UserText(id, text, final));
-                if (final) State = CompanionState.Thinking;
-            };
-            voice.RemoteSpeechStarted += replyId => State = CompanionState.Speaking;
-            voice.RemoteSpeechEnded += (replyId, ms, interrupted) =>
-            {
-                _ = _backend?.SendAsync(ClientMessages.Played(replyId, ms, interrupted));
-                if (State == CompanionState.Speaking) State = CompanionState.Idle;
-            };
-            voice.Error += msg => _status = $"音声: {msg}";
-            _voice = voice;
-            _voice.Start();
-            State = CompanionState.Idle;
-        }
-
-        void StopVoice()
-        {
-            _voice?.Dispose();
-            _voice = null;
-            _replyId = -1;
-            State = CompanionState.Idle;
         }
 
         async Task LoadAvatarAsync(string vrmPath)
@@ -202,7 +84,7 @@ namespace SrdCompanion
             }
             PlaceAvatar(_avatar.gameObject);
             displayMode.SetTarget(_avatar.transform);
-            _status = "準備完了";
+            _status = "";
         }
 
         // ELF-MN1 のパネル（Sony プラグインの Portrait 仕様と同じ値）: 幅 6.804 cm、高さ 13.608 cm、25 度傾き
@@ -232,25 +114,10 @@ namespace SrdCompanion
             GUI.matrix = Matrix4x4.Scale(new Vector3(s, s, 1));
             float w = Screen.width / s - 20;
             GUILayout.BeginArea(new Rect(10, 40, w, Screen.height / s - 50));
-            GUILayout.Label($"{State} / {(displayMode != null && displayMode.Mode == DisplayMode.SpatialRealityDisplay ? "ELF-MN1" : "画面")} / {_status}");
-            if (!_showSettings)
-            {
-                if (GUILayout.Button("設定", GUILayout.Width(80))) _showSettings = true;
-            }
-            else
-            {
-                GUILayout.Label("バックエンドの URL（例 http://192.168.1.10:8080）");
-                _urlInput = GUILayout.TextField(_urlInput ?? "");
-                GUILayout.Label("共有トークン");
-                _tokenInput = GUILayout.PasswordField(_tokenInput ?? "", '*');
-                if (GUILayout.Button("保存して接続"))
-                {
-                    AppSettings.BackendUrl = _urlInput;
-                    AppSettings.SharedToken = _tokenInput;
-                    _showSettings = false;
-                    _ = ConnectAsync();
-                }
-            }
+            var display = displayMode != null && displayMode.Mode == DisplayMode.SpatialRealityDisplay ? "ELF-MN1" : "画面";
+            var status = string.IsNullOrEmpty(_status) ? voice?.Status : _status;
+            GUILayout.Label($"{State} / {display} / {status}");
+            voice?.DrawGui();
             GUILayout.EndArea();
         }
     }

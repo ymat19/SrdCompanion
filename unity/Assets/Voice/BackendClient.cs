@@ -26,20 +26,36 @@ namespace SrdCompanion
         public async Task ConnectAsync(Uri wsUri, string token, string endUserId)
         {
             Dispose();
-            _cts = new CancellationTokenSource();
-            _ws = new ClientWebSocket();
-            await _ws.ConnectAsync(wsUri, _cts.Token);
-            _ = ReceiveLoop(_ws, _cts.Token);
+            var cts = new CancellationTokenSource();
+            var ws = new ClientWebSocket();
+            ws.Options.KeepAliveInterval = TimeSpan.FromSeconds(15);
+            _cts = cts;
+            _ws = ws;
+            using (var timeout = CancellationTokenSource.CreateLinkedTokenSource(cts.Token))
+            {
+                timeout.CancelAfter(TimeSpan.FromSeconds(10));
+                await ws.ConnectAsync(wsUri, timeout.Token);
+            }
+            if (_ws != ws) return; // 待つ間に閉じられた
+            _ = ReceiveLoop(ws, cts.Token);
             await SendAsync(ClientMessages.Hello(token, endUserId));
         }
 
+        /// <summary>JSON を1件送る。閉じていれば何もしない（例外は投げない）</summary>
         public async Task SendAsync(string json)
         {
-            if (!IsOpen) return;
+            var ws = _ws;
+            var cts = _cts;
+            if (ws == null || cts == null || ws.State != WebSocketState.Open) return;
             await _sendLock.WaitAsync();
             try
             {
-                await _ws.SendAsync(new ArraySegment<byte>(Encoding.UTF8.GetBytes(json)), WebSocketMessageType.Text, true, _cts.Token);
+                if (ws.State == WebSocketState.Open)
+                    await ws.SendAsync(new ArraySegment<byte>(Encoding.UTF8.GetBytes(json)), WebSocketMessageType.Text, true, cts.Token);
+            }
+            catch (Exception e)
+            {
+                Debug.LogWarning($"送信できない: {e.Message}");
             }
             finally
             {
@@ -89,6 +105,7 @@ namespace SrdCompanion
             }
             catch (Exception e) when (!(e is OperationCanceledException))
             {
+                if (ct.IsCancellationRequested) return;
                 closeReason = e.Message;
             }
             catch (OperationCanceledException)
@@ -96,6 +113,35 @@ namespace SrdCompanion
                 return;
             }
             _inbox.Enqueue(() => OnClosed?.Invoke(closeReason));
+        }
+
+        /// <summary>最後のメッセージ（stop）を送ってから閉じる。待たない</summary>
+        public void Close(string lastMessage)
+        {
+            var ws = _ws;
+            var cts = _cts;
+            _ws = null;
+            _cts = null;
+            if (ws == null) return;
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    if (ws.State == WebSocketState.Open)
+                    {
+                        using var timeout = new CancellationTokenSource(1000);
+                        await ws.SendAsync(new ArraySegment<byte>(Encoding.UTF8.GetBytes(lastMessage)), WebSocketMessageType.Text, true, timeout.Token);
+                        await ws.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "bye", timeout.Token);
+                    }
+                }
+                catch { }
+                finally
+                {
+                    cts?.Cancel();
+                    try { ws.Abort(); } catch { }
+                    ws.Dispose();
+                }
+            });
         }
 
         public void Dispose()
