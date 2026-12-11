@@ -44,7 +44,6 @@ namespace SrdCompanion.Editor
             // SpeechAnalyzer は iOS 26 から
             PlayerSettings.iOS.targetOSVersionString = "26.0";
             PlayerSettings.iOS.sdkVersion = iOSSdkVersion.DeviceSDK;
-            PlayerSettings.iOS.targetDevices = iOSTargetDevice.iPhoneAndiPad;
             PlayerSettings.iOS.appleEnableAutomaticSigning = true;
             PlayerSettings.iOS.appleDeveloperTeamID = Env("APPLE_TEAM_ID", "GQS8X89U4M");
             PlayerSettings.iOS.microphoneUsageDescription = "話しかけた声を聞き取るためにマイクを使います。";
