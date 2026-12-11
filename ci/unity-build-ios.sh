@@ -24,6 +24,7 @@ activate() {
     SERIAL_ACTIVATED=1
   elif [[ -n "${UNITY_LICENSE:-}" ]]; then
     # パスワードなし: 登録済みの .ulf をそのまま置く
+    echo "::warning::UNITY_PASSWORD が無いので .ulf をそのまま使う（作ったマシン以外では Machine bindings で失敗する）"
     echo "Installing license file (.ulf)"
     for dir in "$HOME/.local/share/unity3d/Unity" /root/.local/share/unity3d/Unity; do
       mkdir -p "$dir"
