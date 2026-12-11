@@ -1,6 +1,7 @@
 name: ios
 
-# Unity で iOS 用 Xcode プロジェクトを書き出し（Linux）、macOS で署名して TestFlight に上げる。
+# Linux でできることは Linux でやる。Unity の書き出しとアイコン差し込み、TestFlight への
+# アップロード（App Store Connect の Build Upload API）は Linux、macOS は署名付きビルドだけ。
 # 自宅の機械には依存しない。非公開の素材は ymat19/SrdCompanion-assets からデプロイキーで取る。
 on:
   push:
@@ -25,6 +26,8 @@ concurrency:
 env:
   UNITY_IMAGE: unityci/editor:ubuntu-6000.7.0f1-ios-4
   APPLE_TEAM_ID: GQS8X89U4M
+  BUNDLE_ID: com.ymat19.srdcompanion
+  APP_VERSION: 0.1.0
 
 jobs:
   unity:
@@ -69,7 +72,7 @@ jobs:
         run: |
           docker run --rm --shm-size=2g \
             -e UNITY_LICENSE -e UNITY_EMAIL -e UNITY_PASSWORD \
-            -e BUILD_NUMBER=${{ github.run_number }} -e APPLE_TEAM_ID \
+            -e BUILD_NUMBER=${{ github.run_number }} -e APP_VERSION -e APPLE_TEAM_ID \
             -e PROJECT_PATH=/work/unity -e BUILD_OUTPUT=/work/build/ios \
             -v "$PWD:/work" -w /work \
             "$UNITY_IMAGE" bash ci/unity-build-ios.sh
@@ -86,6 +89,12 @@ jobs:
           path: unity/Library
           key: unity-library-ios-${{ hashFiles('unity/Packages/manifest.json', 'unity/ProjectSettings/ProjectVersion.txt') }}-${{ github.run_id }}
 
+      # App Store は 1024px のアイコンが無いと受け付けないので、Xcode 側のカタログを差し替える
+      - name: App icon
+        run: |
+          rm -rf build/ios/Unity-iPhone/Images.xcassets/AppIcon.appiconset
+          cp -R ci/ios/AppIcon.appiconset build/ios/Unity-iPhone/Images.xcassets/
+
       - name: Pack Xcode project
         run: tar -czf xcode-project.tgz -C build ios
 
@@ -95,11 +104,11 @@ jobs:
           path: xcode-project.tgz
           retention-days: 3
 
-  testflight:
+  sign:
     needs: unity
     if: github.event_name != 'pull_request' && (github.event_name != 'workflow_dispatch' || inputs.upload)
     runs-on: macos-26
-    timeout-minutes: 60
+    timeout-minutes: 45
     steps:
       - uses: actions/download-artifact@v4
         with: { name: xcode-project }
@@ -136,7 +145,7 @@ jobs:
             DEVELOPMENT_TEAM="$APPLE_TEAM_ID" CODE_SIGN_STYLE=Automatic \
             archive | tail -200
 
-      - name: Upload to TestFlight
+      - name: Export ipa
         env:
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
@@ -146,7 +155,7 @@ jobs:
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
           <plist version="1.0"><dict>
             <key>method</key><string>app-store-connect</string>
-            <key>destination</key><string>upload</string>
+            <key>destination</key><string>export</string>
             <key>teamID</key><string>${APPLE_TEAM_ID}</string>
             <key>signingStyle</key><string>automatic</string>
             <key>manageAppVersionAndBuildNumber</key><false/>
@@ -157,7 +166,34 @@ jobs:
             -allowProvisioningUpdates \
             -authenticationKeyPath "$RUNNER_TEMP/asc/AuthKey_${ASC_KEY_ID}.p8" \
             -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID"
+          mv "$RUNNER_TEMP"/export/*.ipa "$RUNNER_TEMP/SrdCompanion.ipa"
 
       - name: Remove key
         if: always()
         run: rm -rf "$RUNNER_TEMP/asc"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ipa
+          path: ${{ runner.temp }}/SrdCompanion.ipa
+          retention-days: 7
+
+  testflight:
+    needs: sign
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with: { sparse-checkout: ci }
+
+      - uses: actions/download-artifact@v4
+        with: { name: ipa }
+
+      - name: Upload to TestFlight (App Store Connect API)
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        run: |
+          pip install --quiet 'pyjwt[crypto]==2.10.1'
+          python3 ci/asc_upload.py SrdCompanion.ipa "$APP_VERSION" "${{ github.run_number }}"
