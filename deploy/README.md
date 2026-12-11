@@ -16,6 +16,7 @@ push to main ──> images.yml ──> ghcr.io/ymat19/srdcompanion-backend:late
 | `compose.yaml` | GHCR のイメージで backend、llm-gateway、watchtower を起動する |
 | `env.example` | `.env` の雛形。実際の値は入れない |
 | `install.sh` | LXC で Docker の導入から起動までを行う。何度実行してもよい |
+| `proxmox-create-lxc.sh` | Proxmox ホストで LXC を作り、Docker とセルフホストランナーを入れる |
 
 ## LXC の前提
 
@@ -24,7 +25,15 @@ push to main ──> images.yml ──> ghcr.io/ymat19/srdcompanion-backend:late
 - 外向きに HTTPS（GHCR、raw.githubusercontent.com、Aniwaffle、Anthropic）へ出られること。
 - 受け側は LAN から TCP 8080（`BACKEND_PORT`）だけ。インターネットには公開しない。
 
-## 初回の導入
+## 本番の構成（misc-ve 上の LXC + セルフホストランナー）
+
+秘密情報は誰も手で扱わない。LXC の中に GitHub Actions のセルフホストランナー（ラベル `srdc-lxc`）を置き、`.github/workflows/deploy-lxc.yml` が GitHub の secret（`ANIWAFFLE_API_KEY`、`CLAUDE_CODE_OAUTH_TOKEN`、`ASSETS_REPO_SSH_KEY`）を環境変数で `install.sh` に渡す。値は LXC の `/opt/srdcompanion/.env`（600）にだけ書かれる。
+
+- LXC の作成: LAN 内の機械から `ssh root@misc-ve.local "RUNNER_TOKEN=<登録トークン> bash -s" < deploy/proxmox-create-lxc.sh`。Debian 12 の非特権 CT（`nesting=1,keyctl=1`、DHCP、起動時に自動起動）を作り、Docker とランナーを入れて登録する。何度実行してもよい。
+- デプロイ: images が main で成功したとき、`deploy/` を変えたとき、手動実行のときに `deploy-lxc` が動く。ヘルスチェックに加えて、実際の Claude と Aniwaffle で初音声までを1回計測して確かめる。
+- 公開リポジトリでセルフホストランナーを使うため、フォークからの PR のワークフローは承認制（外部の貢献者はすべて承認が要る）にし、`deploy-lxc` は main のイベントでしか動かない。
+
+## 手動での導入（ランナーを使わない場合）
 
 LXC の root で、秘密情報を環境変数で渡して実行する。
 

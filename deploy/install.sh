@@ -9,6 +9,8 @@
 #   ASSETS_DEPLOY_KEY_FILE=/path     ymat19/SrdCompanion-assets のデプロイキー（既定: $SRDC_DIR/assets_deploy_key、無ければ作る）
 #   ASSETS_DEPLOY_KEY="$(cat key)"   デプロイキーの秘密鍵を中身で渡すとき（CI の ASSETS_REPO_SSH_KEY と同じものでよい）
 #   SRDC_SKIP_ASSETS=1               素材を扱わない
+#   SRDC_SRC=/path/to/deploy         compose.yaml と env.example をネットから取らずにこのディレクトリから使う
+# root でなくても、docker が使えて SRDC_DIR に書ければ動く（LXC 内のセルフホストランナーから実行する場合）。
 set -eu
 
 DIR="${SRDC_DIR:-/opt/srdcompanion}"
@@ -17,21 +19,24 @@ RAW="https://raw.githubusercontent.com/ymat19/SrdCompanion/$REF/deploy"
 
 log() { printf '[srdc] %s\n' "$*"; }
 
-[ "$(id -u)" = 0 ] || { echo "root で実行する" >&2; exit 1; }
-
 # 1. Docker
 if ! command -v docker >/dev/null 2>&1 || ! docker compose version >/dev/null 2>&1; then
+  [ "$(id -u)" = 0 ] || { echo "Docker が無い。root で実行する" >&2; exit 1; }
   log "Docker を入れる"
   command -v curl >/dev/null 2>&1 || { apt-get update -q && apt-get install -yq curl ca-certificates; }
   curl -fsSL https://get.docker.com | sh
 fi
-systemctl enable --now docker >/dev/null 2>&1 || true
+[ "$(id -u)" != 0 ] || systemctl enable --now docker >/dev/null 2>&1 || true
 
 # 2. compose と env の雛形
 mkdir -p "$DIR/assets"
 cd "$DIR"
-curl -fsSL "$RAW/compose.yaml" -o compose.yaml
-curl -fsSL "$RAW/env.example" -o env.example
+if [ -n "${SRDC_SRC:-}" ]; then
+  cp "$SRDC_SRC/compose.yaml" "$SRDC_SRC/env.example" .
+else
+  curl -fsSL "$RAW/compose.yaml" -o compose.yaml
+  curl -fsSL "$RAW/env.example" -o env.example
+fi
 
 # 3. .env（初回だけ雛形から作り、合言葉は自動生成する）
 if [ ! -f .env ]; then
@@ -63,7 +68,10 @@ KEY="${ASSETS_DEPLOY_KEY_FILE:-$DIR/assets_deploy_key}"
 if [ "${SRDC_SKIP_ASSETS:-}" != 1 ]; then
   missing=""
   for c in git git-lfs ssh ssh-keygen; do command -v "$c" >/dev/null 2>&1 || missing=1; done
-  [ -z "$missing" ] || { apt-get update -q && apt-get install -yq git git-lfs openssh-client; }
+  if [ -n "$missing" ]; then
+    [ "$(id -u)" = 0 ] || { echo "git、git-lfs、ssh が要る（root で入れる）" >&2; exit 1; }
+    apt-get update -q && apt-get install -yq git git-lfs openssh-client
+  fi
   if [ -n "${ASSETS_DEPLOY_KEY:-}" ]; then
     # 秘密鍵の中身を環境変数で渡されたとき
     umask 077; printf '%s\n' "$ASSETS_DEPLOY_KEY" > "$KEY"; umask 022

@@ -1,0 +1,70 @@
+# 自宅 LXC（Proxmox misc-ve 上）にデプロイする。LXC の中のセルフホストランナー（ラベル srdc-lxc）で動く。
+# secret は GitHub からランナーへ直接渡り、/opt/srdcompanion/.env（600）にだけ書かれる。誰も手で扱わない。
+# イメージの更新は watchtower もするが、images が main で成功したらここでも即座に入れ替えて動作確認する。
+name: deploy-lxc
+
+on:
+  workflow_run:
+    workflows: [images]
+    branches: [main]
+    types: [completed]
+  push:
+    branches: [main]
+    paths: ['deploy/**', '.github/workflows/deploy-lxc.yml']
+  workflow_dispatch:
+    inputs:
+      latency_runs:
+        description: 実際の Claude と Aniwaffle で初音声までを計測する回数（0 で計測しない）
+        default: '1'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-lxc
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    # フォークや PR からは動かさない。main の自分のリポジトリのイベントだけ
+    if: >-
+      github.repository == 'ymat19/SrdCompanion' &&
+      (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success')
+    runs-on: [self-hosted, srdc-lxc]
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: main }
+      - name: Install / update
+        env:
+          SRDC_SRC: ${{ github.workspace }}/deploy
+          ANIWAFFLE_API_KEY: ${{ secrets.ANIWAFFLE_API_KEY }}
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          ASSETS_DEPLOY_KEY: ${{ secrets.ASSETS_REPO_SSH_KEY }}
+        run: |
+          # 空の secret は渡さない（既存の .env の値を残す）
+          [ -n "$ANIWAFFLE_API_KEY" ] || unset ANIWAFFLE_API_KEY
+          [ -n "$CLAUDE_CODE_OAUTH_TOKEN" ] || unset CLAUDE_CODE_OAUTH_TOKEN
+          [ -n "$ASSETS_DEPLOY_KEY" ] || unset ASSETS_DEPLOY_KEY
+          sh deploy/install.sh
+      - name: Health
+        working-directory: /opt/srdcompanion
+        run: |
+          docker compose ps
+          curl -fsS http://127.0.0.1:8080/healthz; echo
+          docker compose exec -T backend node -e "fetch('http://llm-gateway:8000/healthz').then(r=>r.text()).then(console.log)"
+          # VRM が配信できるか（素材がある場合）
+          code=$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $(sed -n 's/^SHARED_TOKEN=//p' .env)" http://127.0.0.1:8080/assets/avatar.vrm)
+          echo "avatar.vrm: HTTP $code"
+      - name: End-to-end (Claude + Aniwaffle)
+        if: (inputs.latency_runs || '1') != '0'
+        working-directory: /opt/srdcompanion
+        run: |
+          docker compose run --rm -T backend node dist/scripts/latency.js "${{ inputs.latency_runs || '1' }}" | tee /tmp/srdc-latency.json
+          {
+            echo '## 初音声までの時間（LXC）'
+            echo '```json'
+            cat /tmp/srdc-latency.json
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          ! grep -q '"error"' /tmp/srdc-latency.json
