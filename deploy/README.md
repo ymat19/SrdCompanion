@@ -31,6 +31,7 @@ LXC の root で、秘密情報を環境変数で渡して実行する。
 ```sh
 export ANIWAFFLE_API_KEY=...            # Aniwaffle の API キー
 export CLAUDE_CODE_OAUTH_TOKEN=...      # `claude setup-token` で発行したトークン
+export ASSETS_DEPLOY_KEY="$(cat key)"   # 任意。素材リポジトリのデプロイキー（秘密鍵）
 curl -fsSL https://raw.githubusercontent.com/ymat19/SrdCompanion/main/deploy/install.sh | sh
 ```
 
@@ -39,7 +40,10 @@ curl -fsSL https://raw.githubusercontent.com/ymat19/SrdCompanion/main/deploy/ins
 1. Docker と compose プラグインが無ければ入れる。
 2. `/opt/srdcompanion` に `compose.yaml` と `env.example` を取る。
 3. `.env` が無ければ作り、`SHARED_TOKEN` と `LLM_GATEWAY_API_KEY` を自動生成する（権限 600）。渡された環境変数のうち `env.example` にあるキーだけを書き込む。
-4. `ASSETS_DEPLOY_KEY_FILE` と `ASSETS_SUBDIR` があれば `ymat19/SrdCompanion-assets` を取り、その中の VRM と `.vrma` を使う。無ければ `/opt/srdcompanion/assets/` に `avatar.vrm` と `motions/*.vrma` を置く。
+4. 素材リポジトリ `ymat19/SrdCompanion-assets` を読み取り専用のデプロイキーで取り（LFS 込み）、`vrm/IMERIS.vrm` と `motions/VRMA_*.vrma` をそのまま使う（`ASSETS_HOST_DIR=/opt/srdcompanion/assets-repo`、`VRM_FILE=vrm/IMERIS.vrm`）。
+   - 鍵は `ASSETS_DEPLOY_KEY`（秘密鍵の中身。CI の `ASSETS_REPO_SSH_KEY` と同じでよい）か `ASSETS_DEPLOY_KEY_FILE`（パス）で渡す。
+   - どちらも無く `/opt/srdcompanion/assets_deploy_key` も無ければ、新しく作って公開鍵を表示する。それを素材リポジトリの [Deploy keys](https://github.com/ymat19/SrdCompanion-assets/settings/keys/new) に読み取り専用で登録し、`install.sh` をもう一度実行する。登録までは素材なしで起動する。
+   - 素材を更新したときも `install.sh` をもう一度実行すれば pull する。
 5. `docker compose pull && up -d` をして、`/healthz` が返るまで待つ。
 
 最後に表示される URL（`http://<LXC の IP>:8080`）と `/opt/srdcompanion/.env` の `SHARED_TOKEN` を Unity アプリの設定に入れる。
