@@ -16,3 +16,8 @@
 /Assets/Plugins/RootMotion/
 *.vrm
 *.vrma
+
+# dotnet のテスト（Unity の外）
+!/Tests/**/*.csproj
+/Tests/**/bin/
+/Tests/**/obj/

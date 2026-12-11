@@ -19,6 +19,12 @@ namespace SrdCompanion
         public string name;
         public float durationMs;
         public float intensity;
+        /// <summary>emotion / sound: VRM の表情プリセット名（無ければ空）</summary>
+        public string expression;
+        /// <summary>gesture: .vrma のクリップ名（クリップなしの身振りは空）</summary>
+        public string clip;
+        /// <summary>tone: 姿勢の名前（無ければ空）</summary>
+        public string pose;
     }
 
     [Serializable]
