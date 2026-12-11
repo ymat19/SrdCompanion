@@ -28,6 +28,69 @@ def token() -> str:
     )
 
 
+class ApiError(Exception):
+    def __init__(self, status: int, codes: list[str]):
+        super().__init__(f"{status} {codes}")
+        self.status = status
+        self.codes = codes
+
+
+def api_quiet(method: str, path: str, body=None) -> dict:
+    """本文を出さない版（応答にメールアドレスが入る呼び出し用。公開リポジトリのログに残さない）"""
+    req = urllib.request.Request(
+        API + path,
+        method=method,
+        data=None if body is None else json.dumps(body).encode(),
+        headers={"Authorization": f"Bearer {token()}", "Content-Type": "application/json"},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=120) as r:
+            raw = r.read()
+            return json.loads(raw) if raw else {}
+    except urllib.error.HTTPError as e:
+        try:
+            codes = [x.get("code", "") for x in json.loads(e.read()).get("errors", [])]
+        except Exception:
+            codes = []
+        raise ApiError(e.code, codes) from None
+
+
+def ensure_internal_testers(app_id: str) -> None:
+    """内部テスターグループ（全ビルド配信）を用意し、チームの全ユーザーを入れる。
+    これで新しいビルドは操作なしで iPhone の TestFlight アプリに届く。"""
+    groups = api_quiet("GET", f"/v1/apps/{app_id}/betaGroups?limit=200")["data"]
+    group = next((g for g in groups if g["attributes"].get("isInternalGroup")), None)
+    if group is None:
+        group = api_quiet("POST", "/v1/betaGroups", {"data": {
+            "type": "betaGroups",
+            "attributes": {"name": "Internal", "isInternalGroup": True, "hasAccessToAllBuilds": True},
+            "relationships": {"app": {"data": {"type": "apps", "id": app_id}}},
+        }})["data"]
+        print("created internal beta group", flush=True)
+    elif not group["attributes"].get("hasAccessToAllBuilds"):
+        api_quiet("PATCH", f"/v1/betaGroups/{group['id']}", {"data": {
+            "type": "betaGroups", "id": group["id"], "attributes": {"hasAccessToAllBuilds": True}}})
+    gid = group["id"]
+    members = {t["attributes"].get("email", "").lower()
+               for t in api_quiet("GET", f"/v1/betaGroups/{gid}/betaTesters?limit=200")["data"]}
+    added = 0
+    for u in api_quiet("GET", "/v1/users?limit=200")["data"]:
+        a = u["attributes"]
+        email = (a.get("username") or "").lower()
+        if not email or email in members:
+            continue
+        try:
+            api_quiet("POST", "/v1/betaTesters", {"data": {
+                "type": "betaTesters",
+                "attributes": {"email": email, "firstName": a.get("firstName"), "lastName": a.get("lastName")},
+                "relationships": {"betaGroups": {"data": [{"type": "betaGroups", "id": gid}]}},
+            }})
+            added += 1
+        except ApiError as e:
+            print(f"warning: could not add a tester ({e})", flush=True)
+    print(f"internal testers: {len(members) + added} ({added} added)", flush=True)
+
+
 def api(method: str, path: str, body=None) -> dict:
     req = urllib.request.Request(
         API + path,
@@ -107,6 +170,10 @@ def main() -> None:
             print(f"warning: {w.get('code')}: {w.get('description')}", flush=True)
         if state == "COMPLETE":
             print("upload COMPLETE", flush=True)
+            try:
+                ensure_internal_testers(app_id)
+            except ApiError as e:
+                print(f"warning: internal tester setup failed ({e})", flush=True)
             return
         if state == "FAILED":
             for e in st.get("errors") or []:
