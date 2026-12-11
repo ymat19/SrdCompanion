@@ -16,6 +16,9 @@ namespace SrdCompanion
         [Tooltip("シーンの PortraitSRDisplayManager")]
         public PortraitSRDManager srdManager;
 
+        [Tooltip("ELF-MN1 と端末の画面の切り替え（無ければ付ける）")]
+        public DisplayModeController displayMode;
+
         [Tooltip("アバターの身長をこの割合で表示空間の高さに収める")]
         [Range(0.3f, 1f)] public float fillRatio = 0.9f;
 
@@ -35,6 +38,12 @@ namespace SrdCompanion
             Application.targetFrameRate = 60;
             Screen.sleepTimeout = SleepTimeout.NeverSleep;
             if (srdManager == null) srdManager = FindFirstObjectByType<PortraitSRDManager>();
+            if (displayMode == null) displayMode = FindFirstObjectByType<DisplayModeController>();
+            if (displayMode == null)
+            {
+                displayMode = gameObject.AddComponent<DisplayModeController>();
+                displayMode.srdManager = srdManager;
+            }
             _urlInput = AppSettings.BackendUrl;
             _tokenInput = AppSettings.SharedToken;
             _showSettings = !AppSettings.IsConfigured;
@@ -192,6 +201,7 @@ namespace SrdCompanion
                 return;
             }
             PlaceAvatar(_avatar.gameObject);
+            displayMode.SetTarget(_avatar.transform);
             _status = "準備完了";
         }
 
@@ -222,7 +232,7 @@ namespace SrdCompanion
             GUI.matrix = Matrix4x4.Scale(new Vector3(s, s, 1));
             float w = Screen.width / s - 20;
             GUILayout.BeginArea(new Rect(10, 40, w, Screen.height / s - 50));
-            GUILayout.Label($"{State} / {_status}");
+            GUILayout.Label($"{State} / {(displayMode != null && displayMode.Mode == DisplayMode.SpatialRealityDisplay ? "ELF-MN1" : "画面")} / {_status}");
             if (!_showSettings)
             {
                 if (GUILayout.Button("設定", GUILayout.Width(80))) _showSettings = true;

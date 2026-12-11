@@ -53,6 +53,7 @@ namespace SrdCompanion.Editor
             PlayerSettings.colorSpace = ColorSpace.Linear;
 
             EnsureUrp();
+            EnsureSrdSettings();
             EnsureScene();
             AssetDatabase.SaveAssets();
         }
@@ -76,6 +77,25 @@ namespace SrdCompanion.Editor
             }
         }
 
+        /// <summary>ELF-MN1 がないときも終了せず、端末の画面で動かす</summary>
+        static void EnsureSrdSettings()
+        {
+            const string path = "Assets/Resources/SRDProjectSettings.asset";
+            var settings = AssetDatabase.LoadAssetAtPath<SRD.Utils.SRDProjectSettings>(path);
+            if (settings == null)
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(path));
+                settings = ScriptableObject.CreateInstance<SRD.Utils.SRDProjectSettings>();
+                settings.MultiDisplayMode = SRD.Utils.SRDProjectSettings.MultiSRDMode.SingleDisplay;
+                settings.NumberOfDisplays = 1;
+                settings.PositionChangeTime = 3f;
+                AssetDatabase.CreateAsset(settings, path);
+            }
+            settings.RunWithoutSpatialRealityDisplay = false;
+            settings.BehaviorWhenNoSRDisplay = SRD.Utils.SRDProjectSettings.BehaviorOptionWhenNoSRDisplay.RunWithDisabled;
+            EditorUtility.SetDirty(settings);
+        }
+
         static void EnsureScene()
         {
             if (!File.Exists(ScenePath))
@@ -91,8 +111,14 @@ namespace SrdCompanion.Editor
                 light.type = LightType.Directional;
                 light.transform.rotation = Quaternion.Euler(30, 160, 0);
 
-                var app = new GameObject("CompanionApp").AddComponent<CompanionApp>();
-                app.srdManager = manager.GetComponent<SRD.Core.PortraitSRDManager>();
+                var appObject = new GameObject("CompanionApp");
+                var srd = manager.GetComponent<SRD.Core.PortraitSRDManager>();
+                srd.IsAutoConnectEnabled = false;
+                var display = appObject.AddComponent<DisplayModeController>();
+                display.srdManager = srd;
+                var app = appObject.AddComponent<CompanionApp>();
+                app.srdManager = srd;
+                app.displayMode = display;
 
                 EditorSceneManager.SaveScene(scene, ScenePath);
             }
