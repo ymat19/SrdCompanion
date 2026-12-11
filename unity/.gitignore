@@ -25,3 +25,4 @@
 !/Tests/**/*.csproj
 /Tests/**/bin/
 /Tests/**/obj/
+/Assets/csc.rsp*

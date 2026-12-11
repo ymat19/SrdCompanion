@@ -65,6 +65,8 @@ code=$?
 set -e
 # ログはライセンス周りの行を除いて出す
 grep -viE "serial|password|DeveloperData" /tmp/build.log | tail -400
+# 体の動きのアセットの取り込み結果（Editor/MotionAssetsBuildStep.cs）
+grep -E "^MotionAssets:" /tmp/build.log || true
 if [[ $code -ne 0 ]]; then
   echo "::error::Unity build failed (exit $code)"
   grep -E "error CS|Error|Exception|BuildFailed|License" /tmp/build.log | grep -viE "serial|password" | head -60 || true

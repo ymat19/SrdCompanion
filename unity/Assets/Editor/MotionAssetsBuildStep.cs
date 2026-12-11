@@ -1,7 +1,9 @@
 // 体の動きに使う非公開アセット（CI が非公開リポジトリから入れる）をビルドに結びつける。
-// - Final IK（Assets/Plugins/RootMotion/FinalIK）があれば SRDC_FINALIK を定義する → Assets/MotionFinalIK が有効になる
+// - Final IK は ci/import-motion-assets.sh が Assets/csc.rsp で SRDC_FINALIK を定義する → Assets/MotionFinalIK が有効になる。
+//   Final IK があるのに有効になっていなければビルドを止める
 // - Anime Girl Idle Animations の FBX から MotionLibrary を Assets/Resources/SrdcMotionLibrary.asset に作る
 // どちらも無ければ何もしない（アプリは簡易の視線と手続き的な動きで動く）。
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -13,36 +15,31 @@ using UnityEngine;
 
 namespace SrdCompanion.Editor
 {
-    [InitializeOnLoad]
     public class MotionAssetsBuildStep : IPreprocessBuildWithReport
     {
         const string FinalIKDir = "Assets/Plugins/RootMotion/FinalIK";
         const string IdleDir = "Assets/AnimeGirlIdleAnimations/Animations";
         const string LibraryPath = "Assets/Resources/" + MotionLibrary.ResourceName + ".asset";
-        const string Define = "SRDC_FINALIK";
 
         public int callbackOrder => -100;
 
-        static MotionAssetsBuildStep() => SyncDefine();
-
         public void OnPreprocessBuild(BuildReport report)
         {
-            SyncDefine();
+            CheckFinalIK();
             BuildLibrary();
         }
 
-        static void SyncDefine()
+        static void CheckFinalIK()
         {
-            bool want = Directory.Exists(FinalIKDir);
-            foreach (var target in new[] { NamedBuildTarget.iOS, NamedBuildTarget.Standalone })
+            if (!Directory.Exists(FinalIKDir))
             {
-                var defines = PlayerSettings.GetScriptingDefineSymbols(target).Split(';').Where(d => d.Length > 0).ToList();
-                bool has = defines.Contains(Define);
-                if (want == has) continue;
-                if (want) defines.Add(Define); else defines.Remove(Define);
-                PlayerSettings.SetScriptingDefineSymbols(target, string.Join(";", defines));
-                Debug.Log($"MotionAssets: {(want ? "added" : "removed")} {Define} for {target.TargetName}");
+                Debug.Log("MotionAssets: Final IK が無いので視線は簡易版");
+                return;
             }
+            var solver = Type.GetType("SrdCompanion.MotionFinalIK.FinalIKGazeSolver, Assembly-CSharp");
+            if (solver == null)
+                throw new BuildFailedException("MotionAssets: Final IK はあるが FinalIKGazeSolver がコンパイルされていない（Assets/csc.rsp の -define:SRDC_FINALIK を確認）");
+            Debug.Log("MotionAssets: Final IK の視線を使う");
         }
 
         [MenuItem("SrdCompanion/Build Motion Library")]
@@ -66,6 +63,8 @@ namespace SrdCompanion.Editor
                     .FirstOrDefault(c => !c.name.StartsWith("__preview__"));
                 if (clip != null) entries.Add(new MotionLibrary.Entry { key = Path.GetFileNameWithoutExtension(path), clip = clip });
             }
+            if (entries.Count == 0)
+                throw new BuildFailedException($"MotionAssets: {IdleDir} はあるがクリップが取れない");
             Directory.CreateDirectory(Path.GetDirectoryName(LibraryPath));
             var lib = AssetDatabase.LoadAssetAtPath<MotionLibrary>(LibraryPath);
             if (lib == null)

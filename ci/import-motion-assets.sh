@@ -21,5 +21,10 @@ import() {
 
 # デモのスクリプトはエディタ拡張から参照されるので除かない（シーンはビルドに入らない）
 import "$ASSETS/asset-store/FinalIK.unitypackage"
+# Final IK を使うコード（Assets/MotionFinalIK）を有効にする。最初のコンパイルから効くよう csc.rsp で渡す
+if [[ -d "$PROJECT/Assets/Plugins/RootMotion/FinalIK" ]]; then
+  echo "-define:SRDC_FINALIK" > "$PROJECT/Assets/csc.rsp"
+  echo "SRDC_FINALIK を定義した（Assets/csc.rsp）"
+fi
 import "$ASSETS/asset-store/AnimeGirlIdleAnimations.unitypackage" \
   --exclude Assets/AnimeGirlIdleAnimations/Scene
