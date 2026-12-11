@@ -30,6 +30,16 @@ env:
   APP_VERSION: 0.1.0
 
 jobs:
+  # Unity を使わずに回せる C# の単体テスト（Linux）
+  csharp-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: VowelAnalyzer tests
+        if: hashFiles('unity/Tests/VowelAnalyzerTests/*.csproj') != ''
+        run: dotnet run --project unity/Tests/VowelAnalyzerTests
+
   unity:
     runs-on: ubuntu-latest
     timeout-minutes: 90
@@ -48,6 +58,10 @@ jobs:
         run: |
           python3 ci/import_unitypackage.py private-assets/plugins/srdisplay-unity-plugin_v3.0.0.11040.unitypackage unity \
             --exclude Assets/SRDisplayUnityPlugin/Samples
+          # アプリに同梱するアバター（*.vrm は .gitignore 済みで公開リポジトリには入らない）
+          git -C private-assets lfs pull --include vrm/IMERIS.vrm
+          mkdir -p unity/Assets/StreamingAssets
+          cp private-assets/vrm/IMERIS.vrm unity/Assets/StreamingAssets/avatar.vrm
           rm -rf private-assets
 
       - name: Put Docker on the larger /mnt disk
