@@ -43,8 +43,6 @@ jobs:
             context: https://github.com/RichardAtCT/claude-code-openai-wrapper.git#aaad0b96a4cd63833003ac340bbcc37f89418acc
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0   # main では deploy ブランチに取り込むので履歴が要る
       - name: Image name
         run: echo "IMAGE=${REGISTRY}/${GITHUB_REPOSITORY_OWNER,,}/srdcompanion-${{ matrix.component }}" >> "$GITHUB_ENV"
       - uses: docker/setup-buildx-action@v3
@@ -74,27 +72,19 @@ jobs:
           cache-from: type=gha,scope=${{ matrix.component }}
           cache-to: type=gha,mode=max,scope=${{ matrix.component }}
       # main: deploy ブランチ（doco-cd が追う。Ruleset の対象外）の deploy/compose.yaml のこのイメージの行を、
-      # 今のコミットの tag と digest に書き換えて直接 push する。イメージごとに出来た時点で反映する（もう一方を待たない）。
-      # 取り込みの衝突（main で固定の行や secrets.enc.env を変えた場合）は失敗として表に出す
+      # 今のコミットの tag と digest に書き換えて直接 push する（.github/actions/commit-to-deploy）。
+      # イメージごとに出来た時点で反映する（もう一方を待たない）。取り込みの衝突は失敗として表に出す
       - name: Pin in deploy/compose.yaml on the deploy branch
         if: env.PUSH == 'true'
+        uses: ./.github/actions/commit-to-deploy
         env:
           DIGEST: ${{ steps.push.outputs.digest }}
-        run: |
-          [[ "$DIGEST" == sha256:* ]]
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          for i in 1 2 3 4 5; do
-            git fetch -q origin deploy && git checkout -q -B deploy origin/deploy
-            # このコミットまでの main を先に取り込む（新しいイメージが古い設定で動く時間を作らない）
-            git merge -q --no-edit "$GITHUB_SHA"
+        with:
+          path: deploy/compose.yaml
+          apply: |
+            [[ "$DIGEST" == sha256:* ]]
             sed -i -E "s#^(    image: $IMAGE):.*#\1:sha-${GITHUB_SHA::7}@$DIGEST#" deploy/compose.yaml
-            git diff --quiet && exit 0
-            git commit -qam "deploy: ${{ matrix.component }} を sha-${GITHUB_SHA::7} に固定"
-            git push -q origin HEAD:deploy && exit 0
-            sleep $((i * 2))
-          done
-          exit 1
+          message: "deploy: ${{ matrix.component }} を固定"
       - name: Save image for the deploy check
         if: env.PUSH != 'true'
         run: |

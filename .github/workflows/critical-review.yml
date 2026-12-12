@@ -79,6 +79,12 @@ jobs:
           rm -rf "$head/.git"
           if [ -e "$head/.claude" ]; then mv "$head/.claude" "$head/.claude-pr"; fi
 
+      # このジョブは pull_request_target で、レビュアーの環境には CLAUDE_CODE_OAUTH_TOKEN がある。PR の本文・差分
+      # （Dependabot の PR を含む）にプロンプトインジェクションがあっても、トークンを読めず、外へ送れないようにする。
+      # - Read・Grep・Glob は許可リストに入れない。既定では作業ディレクトリと --add-dir の中だけを読め、外は確認が要る
+      #   （-p では拒否される）。そのうえで /proc（環境変数）と Claude・gh の設定は明示的に拒否する。
+      #   https://code.claude.com/docs/en/permissions#read-and-edit
+      # - WebFetch は一次資料のドメインだけに絞る。任意の宛先に URL で中身を載せて送れないようにする。
       - name: レビュー
         id: review
         uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1.0.298
@@ -99,8 +105,8 @@ jobs:
             --setting-sources user
             --add-dir ${{ runner.temp }}/pr-head
             --add-dir ${{ runner.temp }}/review-input
-            --allowedTools Read,Grep,Glob,WebSearch,WebFetch
-            --disallowedTools Bash,Edit,Write,NotebookEdit
+            --allowedTools "WebSearch,WebFetch(domain:github.com),WebFetch(domain:raw.githubusercontent.com),WebFetch(domain:docs.github.com),WebFetch(domain:code.claude.com),WebFetch(domain:docs.docker.com),WebFetch(domain:docs.unity3d.com),WebFetch(domain:developer.apple.com),WebFetch(domain:www.npmjs.com),WebFetch(domain:pypi.org),WebFetch(domain:xyn.sony.net),WebFetch(domain:aniwaffle.com)"
+            --disallowedTools "Bash,Edit,Write,NotebookEdit,Read(//proc/**),Read(//sys/**),Read(~/.claude/**),Read(~/.config/**)"
             --json-schema '{"type":"object","properties":{"verdict":{"type":"string","enum":["OK","BLOCK"]},"summary":{"type":"string"},"reasons":{"type":"array","items":{"type":"object","properties":{"pattern":{"type":"string"},"location":{"type":"string"},"problem":{"type":"string"},"fix":{"type":"string"}},"required":["pattern","location","problem","fix"]}}},"required":["verdict","summary","reasons"]}'
 
       - name: 判定をチェック critical-review と PR のコメントに書き、OK 以外はジョブも落とす

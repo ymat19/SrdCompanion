@@ -2,7 +2,7 @@
 # deploy ブランチ = main + images.yml の固定（deploy/compose.yaml の image 行）+ secrets.yml の暗号化した secret（deploy/secrets.enc.env）。
 # main は Ruleset で PR と critical-review を必須にしているが、固定と secret の更新は検証で止めずにすぐ配信するため、
 # Ruleset の対象外の deploy ブランチに直接コミットする（deploy/README.md）。main の変更はこのワークフローがすぐ取り込む。
-# 取り込みが衝突したら（main で固定の行や secrets.enc.env を書き換えた場合）、失敗として表に出す。
+# 取り込みは .github/actions/commit-to-deploy（Merges API）。衝突したら（main で固定の行や secrets.enc.env を書き換えた場合）、失敗として表に出す。
 name: deploy-branch
 
 on:
@@ -21,16 +21,5 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 0
-      - name: main を deploy ブランチに取り込む
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          for i in 1 2 3 4 5; do
-            git fetch -q origin deploy && git checkout -q -B deploy origin/deploy
-            git merge -q --no-edit "$GITHUB_SHA"
-            [ "$(git rev-parse HEAD)" = "$(git rev-parse origin/deploy)" ] && exit 0
-            git push -q origin HEAD:deploy && exit 0
-            sleep $((i * 2))
-          done
-          exit 1
+          persist-credentials: false   # 取り込みは API で行い、git の push はしない
+      - uses: ./.github/actions/commit-to-deploy
