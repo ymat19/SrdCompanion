@@ -34,6 +34,8 @@ namespace SrdCompanion.Editor
         const string AvatarVariantPath = "Assets/Avatar/avatar.prefab";
         // 設定の表情を足した VRM10Object（取り込んだものの複製。Variant の Vrm10Instance はこれを指す）
         const string AvatarVrmObjectPath = "Assets/Avatar/avatar.vrm10.asset";
+        // 着せた衣装のメッシュ（ボーンの付け替えでバインドポーズを作り直した複製）とマテリアル
+        const string OutfitAssetDir = "Assets/Avatar/Outfits";
         const string UrpAssetPath = "Assets/Settings/URP.asset";
         const string PanelSettingsPath = "Assets/Settings/SrdcPanelSettings.asset";
         const string HudUxmlPath = "Assets/UI/SrdcHud.uxml";
@@ -152,6 +154,7 @@ namespace SrdCompanion.Editor
                 CheckExpressions(vrm.Vrm, profile);
                 AddStyle(instance, profile);
                 AddTail(instance, profile);
+                AddOutfits(instance, vrm, profile);
 
                 var variant = PrefabUtility.SaveAsPrefabAsset(instance, AvatarVariantPath, out bool saved);
                 if (!saved || variant == null) throw new BuildFailedException($"アバターの Prefab Variant を保存できない: {AvatarVariantPath}");
@@ -291,6 +294,149 @@ namespace SrdCompanion.Editor
                 frequency = kv.Value.frequency,
                 lift = kv.Value.lift,
             }).ToList();
+        }
+
+        /// <summary>
+        /// 服: VRM 本体の服とアバター設定の衣装を同じ Variant に入れ、AvatarOutfit を付ける（実行時に会話で切り替える）。
+        /// 衣装のモデル（FBX）はアバターと同名のボーンに付け替えて着せる（AvatarTools や Modular Avatar と同じ同名ボーンへの統合）。
+        /// アバターに無い骨（リボンなど）は親の同名ボーンの下へ移す。マテリアルはアバターの MToon10 を複製してテクスチャだけ差し替える。
+        /// </summary>
+        static void AddOutfits(GameObject instance, UniVRM10.Vrm10Instance vrm, AvatarProfile profile)
+        {
+            if (profile.outfits.Length == 0) return;
+            Directory.CreateDirectory(OutfitAssetDir);
+            var component = instance.AddComponent<AvatarOutfit>();
+            component.defaultOutfit = profile.defaultOutfit;
+            foreach (var def in profile.outfits)
+            {
+                var outfit = new AvatarOutfit.Outfit { id = def.id, label = def.label };
+                if (!string.IsNullOrEmpty(def.model)) outfit.show = DressOutfit(instance, vrm, def);
+                outfit.hide = def.hide.Select(name =>
+                    (instance.GetComponentsInChildren<Transform>(true).FirstOrDefault(t => t.name == name)
+                        ?? throw new BuildFailedException($"服「{def.id}」の hide「{name}」が VRM に無い")).gameObject).ToArray();
+                outfit.shapes = def.shapes.SelectMany(b => FindShapes(instance, b).Select(f =>
+                    new AvatarOutfit.Shape { renderer = f.Item1, index = f.Item2, weight = b.weight * 100f })).ToArray();
+                component.outfits.Add(outfit);
+            }
+            Debug.Log($"avatar: outfits {string.Join(", ", profile.outfits.Select(o => o.id))} (default {profile.defaultOutfit})");
+        }
+
+        static GameObject[] DressOutfit(GameObject instance, UniVRM10.Vrm10Instance vrm, AvatarProfile.OutfitDef def)
+        {
+            var model = AssetDatabase.LoadAssetAtPath<GameObject>(def.model)
+                ?? throw new BuildFailedException($"服「{def.id}」のモデルが無い: {def.model}（CI が {def.package} を展開する）");
+            var material = OutfitMaterial(instance, def);
+            var bones = new Dictionary<string, Transform>();
+            foreach (var t in instance.GetComponentsInChildren<Transform>(true)) bones[t.name] = t;
+
+            var dress = UnityEngine.Object.Instantiate(model);
+            dress.transform.SetParent(instance.transform, false);
+            try
+            {
+                // アバターに無い骨は、親の同名ボーンの下へ（ワールドの位置のまま）移す。子は一緒に動く
+                var renderers = dress.GetComponentsInChildren<SkinnedMeshRenderer>(true);
+                foreach (var t in dress.GetComponentsInChildren<Transform>(true).ToArray())
+                {
+                    if (t == dress.transform || bones.ContainsKey(t.name) || renderers.Any(r => r.transform == t)) continue;
+                    if (t.parent == null || !bones.TryGetValue(t.parent.name, out var parent) || parent.IsChildOf(dress.transform)) continue;
+                    t.SetParent(parent, true);
+                    foreach (var c in t.GetComponentsInChildren<Transform>(true)) bones[c.name] = c;
+                }
+                var shown = new List<GameObject>();
+                foreach (var r in renderers)
+                {
+                    var newBones = r.bones.Select(b => b == null ? null : bones.TryGetValue(b.name, out var t) && !t.IsChildOf(dress.transform) ? t
+                        : throw new BuildFailedException($"服「{def.id}」のボーン「{b.name}」がアバターに無い")).ToArray();
+                    // バインドポーズをアバターのボーンで作り直す（衣装とアバターは同じ休みの姿勢）
+                    var mesh = UnityEngine.Object.Instantiate(r.sharedMesh);
+                    var toWorld = r.transform.localToWorldMatrix;
+                    mesh.bindposes = newBones.Select(b => b == null ? Matrix4x4.identity : b.worldToLocalMatrix * toWorld).ToArray();
+                    var meshPath = $"{OutfitAssetDir}/{def.id}_{r.name}.asset";
+                    AssetDatabase.DeleteAsset(meshPath);
+                    AssetDatabase.CreateAsset(mesh, meshPath);
+                    var root = r.rootBone != null && bones.TryGetValue(r.rootBone.name, out var rb) ? rb : vrm.transform;
+                    // 描画範囲（rootBone から見た箱）も作り直す
+                    var toRoot = root.worldToLocalMatrix * toWorld;
+                    var vertices = mesh.vertices;
+                    var bounds = new Bounds(toRoot.MultiplyPoint3x4(vertices[0]), Vector3.zero);
+                    foreach (var v in vertices) bounds.Encapsulate(toRoot.MultiplyPoint3x4(v));
+                    r.sharedMesh = mesh;
+                    r.bones = newBones;
+                    r.rootBone = root;
+                    r.localBounds = bounds;
+                    r.sharedMaterials = Enumerable.Repeat(material, r.sharedMaterials.Length).ToArray();
+                    r.name = $"Outfit_{def.id}_{r.name}";
+                    r.transform.SetParent(instance.transform, true);
+                    r.gameObject.SetActive(false);
+                    shown.Add(r.gameObject);
+                }
+                AddOutfitSprings(vrm, bones, def);
+                return shown.ToArray();
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(dress);
+            }
+        }
+
+        /// <summary>アバターのメッシュの MToon10 を複製し、衣装のテクスチャ（最大の大きさ、iOS は ASTC 6x6）に差し替える</summary>
+        static Material OutfitMaterial(GameObject instance, AvatarProfile.OutfitDef def)
+        {
+            var like = instance.GetComponentsInChildren<Renderer>(true).FirstOrDefault(r => r.name == def.materialLike)
+                ?? throw new BuildFailedException($"服「{def.id}」の materialLike「{def.materialLike}」が VRM に無い");
+            var baseTex = OutfitTexture(def.baseTexture, def);
+            var shadeTex = string.IsNullOrEmpty(def.shadeTexture) ? baseTex : OutfitTexture(def.shadeTexture, def);
+            var material = new Material(like.sharedMaterial) { name = $"Outfit_{def.id}" };
+            // MToon10 の基本色とかげ色のテクスチャ（UniVRM の MToon10Properties の名前。色や陰影の設定は複製元のまま）
+            material.SetTexture("_MainTex", baseTex);
+            material.SetTexture("_ShadeTex", shadeTex);
+            var path = $"{OutfitAssetDir}/{def.id}.mat";
+            AssetDatabase.DeleteAsset(path);
+            AssetDatabase.CreateAsset(material, path);
+            return material;
+        }
+
+        static Texture2D OutfitTexture(string path, AvatarProfile.OutfitDef def)
+        {
+            if (AssetImporter.GetAtPath(path) is not TextureImporter importer) throw new BuildFailedException($"服「{def.id}」のテクスチャが無い: {path}");
+            importer.maxTextureSize = def.textureMaxSize;
+            importer.SetPlatformTextureSettings(new TextureImporterPlatformSettings
+            {
+                name = "iPhone",
+                overridden = true,
+                maxTextureSize = def.textureMaxSize,
+                format = TextureImporterFormat.ASTC_6x6,
+            });
+            importer.SaveAndReimport();
+            return AssetDatabase.LoadAssetAtPath<Texture2D>(path);
+        }
+
+        /// <summary>衣装の骨に VRM 1.0 の揺れものを足す。前方一致の骨のうち親が当たらないものを根元に、子を1本ずつたどる</summary>
+        static void AddOutfitSprings(UniVRM10.Vrm10Instance vrm, Dictionary<string, Transform> bones, AvatarProfile.OutfitDef def)
+        {
+            foreach (var sd in def.springs)
+            {
+                var roots = bones.Values.Distinct().Where(t => t.name.StartsWith(sd.jointPrefix, StringComparison.Ordinal) && (t.parent == null || !t.parent.name.StartsWith(sd.jointPrefix, StringComparison.Ordinal))).ToArray();
+                if (roots.Length == 0) throw new BuildFailedException($"服「{def.id}」の揺れもの「{sd.jointPrefix}」に当たる骨が無い");
+                var colliders = string.IsNullOrEmpty(sd.collidersLike) ? null
+                    : vrm.SpringBone.Springs.FirstOrDefault(s => s.Joints.Any(j => j != null && j.name.StartsWith(sd.collidersLike)))?.ColliderGroups;
+                foreach (var root in roots)
+                {
+                    var spring = new UniVRM10.Vrm10InstanceSpringBone.Spring($"{def.id}_{root.name}");
+                    for (var t = root; t != null; t = t.childCount > 0 ? t.GetChild(0) : null)
+                    {
+                        var joint = t.gameObject.AddComponent<UniVRM10.VRM10SpringBoneJoint>();
+                        joint.m_stiffnessForce = sd.stiffness;
+                        joint.m_gravityPower = sd.gravityPower;
+                        joint.m_dragForce = sd.dragForce;
+                        joint.m_jointRadius = sd.radius;
+                        spring.Joints.Add(joint);
+                    }
+                    if (colliders != null) spring.ColliderGroups.AddRange(colliders);
+                    vrm.SpringBone.Springs.Add(spring);
+                }
+            }
+            PrefabUtility.RecordPrefabInstancePropertyModifications(vrm);
         }
 
         [MenuItem("SrdCompanion/Configure Project")]

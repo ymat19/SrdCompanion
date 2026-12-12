@@ -182,6 +182,26 @@ describe('local バックエンドの契約', () => {
     c.close()
   })
 
+  it('hello の服が2着以上なら LLM が着替えのタグで着替えられる（タグは声に出ない）', async () => {
+    await setup(['[outfit:maid]<happy>着替えたよ</happy>！', '[outfit:pajama]どう？'])
+    const c = new TestClient(url)
+    await c.open()
+    const outfits = [{ id: 'default', label: 'いつもの服' }, { id: 'maid', label: 'フレンチメイド' }]
+    c.send({ type: 'hello', token: TOKEN, endUserId: USER, appVersion: 'test', outfits })
+    await c.waitFor((e) => e.type === 'ready')
+    c.send({ type: 'start' })
+    await c.waitFor((e) => e.type === 'session')
+    c.send({ type: 'user_text', utteranceId: 'u1', text: 'メイド服に着替えて', final: true })
+    await c.waitFor((e) => e.type === 'reply_end')
+    expect(llm.requests[0].messages[0].content).toContain('[outfit:maid]（フレンチメイド）')
+    const cues = c.events.flatMap((e) => (e.type === 'cues' ? e.cues : []))
+    // 送られていない服（pajama）は無視する
+    expect(cues.filter((x) => x.kind === 'outfit')).toEqual([{ atMs: 0, kind: 'outfit', name: 'maid', durationMs: 0, intensity: 1 }])
+    const texts = waffle.log.events.filter((e) => e.event === 'text').map((e) => e.text)
+    expect(texts.join('')).not.toContain('outfit')
+    c.close()
+  })
+
   it('user_speech_start で発話が止まり、履歴は話したところまでになる', async () => {
     // 1文字 = 96000 byte/s のうち 960 byte = 10ms。ゆっくり流して途中で割り込む
     await setup(['あいうえおかきくけこ。', 'さしすせそ。'], { chunkBytes: 960, chunkDelayMs: 20 })

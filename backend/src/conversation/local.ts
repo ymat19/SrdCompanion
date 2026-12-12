@@ -2,11 +2,11 @@
 // LLM の出力を文ごとに TTS へ flush し、同じ文から Cue を作る。
 
 import { TagCueCompiler } from '../cues/tagCueCompiler.js'
-import { balanceTags, SentenceSplitter, spokenText, truncateAtMs } from '../cues/text.js'
+import { balanceTags, SentenceSplitter, spokenText, takeOutfits, truncateAtMs } from '../cues/text.js'
 import type { ChatLLM, ChatMessage } from '../llm.js'
-import { AUDIO_SAMPLE_RATE } from '../protocol.js'
+import { AUDIO_SAMPLE_RATE, type Cue } from '../protocol.js'
 import type { Tts, TtsUtterance } from '../tts/waffle.js'
-import type { Vocabulary } from '../vocabulary.js'
+import { outfitPrompt, type Vocabulary } from '../vocabulary.js'
 import type { ConversationBackend, ConversationEvents, ConversationSession, StartOptions } from './types.js'
 
 export interface LocalOptions {
@@ -57,12 +57,16 @@ class LocalSession implements ConversationSession {
   /** replyId → 履歴の位置（played で切り詰めるため） */
   #replyIndex = new Map<number, { index: number; text: string }>()
   #closed = false
+  #outfits: Set<string>
+  #systemPrompt: string
 
   constructor(o: LocalOptions, s: StartOptions) {
     this.#o = o
     this.#ev = s.events
     this.#history = [...s.history]
     this.#tts = o.tts()
+    this.#outfits = new Set((s.outfits ?? []).map((x) => x.id))
+    this.#systemPrompt = o.systemPrompt + outfitPrompt(s.outfits ?? [])
   }
 
   userText(e: { utteranceId: string; text: string; final: boolean }): void {
@@ -146,7 +150,7 @@ class LocalSession implements ConversationSession {
 
     this.#history.push({ role: 'user', content: userText })
     this.#trimHistory()
-    const messages: ChatMessage[] = [{ role: 'system', content: this.#o.systemPrompt }, ...this.#history]
+    const messages: ChatMessage[] = [{ role: 'system', content: this.#systemPrompt }, ...this.#history]
     this.#history.push({ role: 'assistant', content: '' })
     r.historyIndex = this.#history.length - 1
 
@@ -175,12 +179,20 @@ class LocalSession implements ConversationSession {
 
     const speak = (raw: string) => {
       if (r.interrupted) return
-      const sentence = balanceTags(raw)
-      if (!sentence.trim()) return
+      // 着替えのタグは声に出さず、この文の始まりで Cue にする（アプリが送った服だけ）
+      const { text, ids } = takeOutfits(raw)
+      const outfitCues: Cue[] = ids
+        .filter((id) => this.#outfits.has(id))
+        .map((id) => ({ atMs: compiler.offsetMs, kind: 'outfit', name: id, durationMs: 0, intensity: 1 }))
+      const sentence = balanceTags(text)
+      if (!sentence.trim()) {
+        if (outfitCues.length) this.#ev.cues(r.id, outfitCues, false)
+        return
+      }
       r.text += sentence
       this.#history[r.historyIndex].content = r.text
       r.tts!.sentence(sentence)
-      const cues = compiler.addSentence(sentence)
+      const cues = [...outfitCues, ...compiler.addSentence(sentence)]
       if (cues.length) this.#ev.cues(r.id, cues, false)
       // 吹き出し用: ここまでに話すと決まった文（確定は最後に送る）
       this.#ev.transcript('assistant', spokenText(r.text), false)

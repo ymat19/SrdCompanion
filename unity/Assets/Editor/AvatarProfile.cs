@@ -33,6 +33,37 @@ namespace SrdCompanion.Editor
         public TailDef tail;
         [Tooltip("見た目の固定値（ブレンドシェイプ）")]
         public BindDef[] staticShapes = Array.Empty<BindDef>();
+        [Tooltip("着替えられる服。実行時に会話で切り替える。VRM 本体の服も1着として書く（package も model も無い服）")]
+        public OutfitDef[] outfits = Array.Empty<OutfitDef>();
+        [Tooltip("最初に着る服の id（outfits が有るとき必須）")]
+        public string defaultOutfit;
+
+        [Serializable]
+        public class OutfitDef
+        {
+            [Tooltip("英小文字・数字・_ と -")] public string id;
+            [Tooltip("LLM に伝える名前")] public string label;
+            [Tooltip("衣装の unitypackage（非公開の素材リポジトリ内のパス。CI が展開する）")] public string package;
+            [Tooltip("衣装のモデル（FBX）のアセットのパス。アバターの同名のボーンに付け替えて着せる")] public string model;
+            [Tooltip("衣装のマテリアル。アバターのこのメッシュのマテリアル（MToon10）を複製してテクスチャだけ差し替える")] public string materialLike;
+            [Tooltip("基本色のテクスチャのアセットのパス")] public string baseTexture;
+            [Tooltip("かげ色のテクスチャのアセットのパス（省略すると基本色）")] public string shadeTexture;
+            [Tooltip("テクスチャの最大の大きさ（iOS は ASTC 6x6）")] public int textureMaxSize = 2048;
+            [Tooltip("この服のときに消すメッシュ（GameObject の名前）")] public string[] hide = Array.Empty<string>();
+            [Tooltip("この服のときの体のブレンドシェイプ")] public BindDef[] shapes = Array.Empty<BindDef>();
+            [Tooltip("衣装の骨に足す揺れもの")] public SpringDef[] springs = Array.Empty<SpringDef>();
+        }
+
+        [Serializable]
+        public class SpringDef
+        {
+            [Tooltip("揺らす骨の名前の前方一致。親が当たらない骨を根元に、子を1本ずつたどって1本の揺れものにする")] public string jointPrefix;
+            public float stiffness = 1f;
+            public float gravityPower;
+            public float dragForce = 0.4f;
+            public float radius = 0.02f;
+            [Tooltip("当たり判定をこの名前の前方一致の joint を持つ既存の揺れものから借りる（省略で無し）")] public string collidersLike;
+        }
 
         [Serializable]
         public class BindDef
@@ -98,6 +129,7 @@ namespace SrdCompanion.Editor
             profile.expressions ??= Array.Empty<ExpressionDef>();
             profile.intents ??= new Dictionary<string, IntentDef>();
             profile.staticShapes ??= Array.Empty<BindDef>();
+            profile.outfits ??= Array.Empty<OutfitDef>();
             profile.Validate(path);
             return profile;
         }
@@ -113,6 +145,21 @@ namespace SrdCompanion.Editor
                     if (o != "none" && o != "block" && o != "blend") throw new BuildFailedException($"{path}: 表情「{e.name}」の override「{o}」は none / block / blend のどれか");
             }
             if (tail != null && string.IsNullOrWhiteSpace(tail.root)) throw new BuildFailedException($"{path}: tail.root が無い");
+            var ids = new HashSet<string>();
+            foreach (var o in outfits)
+            {
+                if (string.IsNullOrEmpty(o.id) || !System.Text.RegularExpressions.Regex.IsMatch(o.id, "^[a-z0-9_-]+$"))
+                    throw new BuildFailedException($"{path}: 服の id「{o.id}」は英小文字・数字・_ と - だけ");
+                if (!ids.Add(o.id)) throw new BuildFailedException($"{path}: 服の id「{o.id}」が重なっている");
+                if (string.IsNullOrWhiteSpace(o.label)) throw new BuildFailedException($"{path}: 服「{o.id}」に label が無い");
+                if (!string.IsNullOrEmpty(o.model) && (string.IsNullOrEmpty(o.materialLike) || string.IsNullOrEmpty(o.baseTexture)))
+                    throw new BuildFailedException($"{path}: 服「{o.id}」は model があるので materialLike と baseTexture が要る");
+                o.hide ??= Array.Empty<string>();
+                o.shapes ??= Array.Empty<BindDef>();
+                o.springs ??= Array.Empty<SpringDef>();
+            }
+            if (outfits.Length > 0 && !ids.Contains(defaultOutfit ?? ""))
+                throw new BuildFailedException($"{path}: defaultOutfit「{defaultOutfit}」が outfits に無い");
         }
 
         static readonly string[] States = { "idle", "listening", "thinking", "speaking" };

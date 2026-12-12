@@ -21,8 +21,9 @@ final class SrdcVoiceEngine: @unchecked Sendable {
     static let shared = SrdcVoiceEngine()
 
     private let queue = DispatchQueue(label: "srdc.voice")
-    private let engine = AVAudioEngine()
-    private let player = AVAudioPlayerNode()
+    /// メディアサービスのリセット後は player と一緒に作り直す（Apple の指示どおり。古いオーディオのオブジェクトは使えない）
+    private var engine = AVAudioEngine()
+    private var player = AVAudioPlayerNode()
     private let ttsFormat = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 48000, channels: 1, interleaved: false)!
     private var callback: SrdcVoiceCallback?
     /// start ごとに増やす。古い start の続きや古い認識結果を捨てるため（queue 上で読み書き）
@@ -213,17 +214,16 @@ final class SrdcVoiceEngine: @unchecked Sendable {
             let input = engine.inputNode
             try input.setVoiceProcessingEnabled(true)
             engine.connect(player, to: engine.mainMixerNode, format: ttsFormat)
-            let micFormat = input.outputFormat(forBus: 0)
-            converter = nil
-            if let format = r.format, format != micFormat {
-                converter = AVAudioConverter(from: micFormat, to: format)
-            }
             analyzerFormat = r.format
-            input.removeTap(onBus: 0)
-            input.installTap(onBus: 0, bufferSize: 2048, format: micFormat) { [weak self] buffer, _ in
-                self?.measureInput(buffer)
-                self?.feed(buffer)
+            // 入力形式が無効（前面に戻った直後など）なら、再生だけで動かし、経路・構成の変化の通知で試し直す
+            guard installInputTap() else {
+                pendingInput = p
+                engine.prepare()
+                try engine.start()
+                player.play()
+                return
             }
+            tapInstalled = true
             usesInput = true
             transcriber = r.transcriber
             analyzer = r.analyzer
@@ -262,24 +262,79 @@ final class SrdcVoiceEngine: @unchecked Sendable {
         let nc = NotificationCenter.default
         sessionObservers.append(nc.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: nil) { [weak self] _ in
             self?.updateLatency()
+            self?.retryInput()
         })
         sessionObservers.append(nc.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: nil) { [weak self] note in
             guard let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
                   AVAudioSession.InterruptionType(rawValue: raw) == .ended else { return }
             self?.resume()
         })
-        sessionObservers.append(nc.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil) { [weak self] _ in
-            self?.resume()
+        sessionObservers.append(nc.addObserver(forName: .AVAudioEngineConfigurationChange, object: nil, queue: nil) { [weak self] note in
+            guard let self, (note.object as? AVAudioEngine) === self.engine else { return }
+            self.resume()
         })
+        sessionObservers.append(nc.addObserver(forName: AVAudioSession.mediaServicesWereResetNotification, object: nil, queue: nil) { [weak self] _ in
+            self?.rebuildAfterReset()
+        })
+    }
+
+    /// マイクのタップが付いているか（queue 上で読み書き）
+    private var tapInstalled = false
+
+    /// queue 上で呼ぶ。今の入力形式が有効なら、古いタップを外して今の形式で付け直す（経路の変化で
+    /// サンプルレートが変わることがあるため）。前面に戻った直後などは入力の経路がまだ無く形式が 0 Hz / 0 ch になり、
+    /// そのまま付けると AVFAudio が例外で落ちるので、その時は付けずに false を返す
+    private func installInputTap() -> Bool {
+        let input = engine.inputNode
+        input.removeTap(onBus: 0)
+        let hardware = input.inputFormat(forBus: 0)
+        let micFormat = input.outputFormat(forBus: 0)
+        guard hardware.sampleRate > 0, hardware.channelCount > 0, micFormat.sampleRate > 0, micFormat.channelCount > 0 else {
+            return false
+        }
+        converter = nil
+        if let format = analyzerFormat, format != micFormat {
+            converter = AVAudioConverter(from: micFormat, to: format)
+        }
+        input.installTap(onBus: 0, bufferSize: 2048, format: micFormat) { [weak self] buffer, _ in
+            self?.measureInput(buffer)
+            self?.feed(buffer)
+        }
+        return true
+    }
+
+    /// 入力形式が無効で付けられなかったタップや、待っていた声の入力を、もう一度つなぎにいく
+    private func retryInput() {
+        queue.async {
+            if self.usesInput, !self.tapInstalled { self.tapInstalled = self.installInputTap() }
+            self.attachInputIfIdle()
+        }
+    }
+
+    /// メディアサービスがリセットされたら、Apple の指示どおりオーディオのオブジェクト（エンジンと player）を
+    /// 捨てて作り直す。作り直しは常に行い、動いていた時だけ始め直す
+    private func rebuildAfterReset() {
+        let (wasRunning, cb): (Bool, SrdcVoiceCallback?) = queue.sync { (running, callback) }
+        stop()
+        queue.sync {
+            engine = AVAudioEngine()
+            player = AVAudioPlayerNode()
+            usesInput = false
+            tapInstalled = false
+        }
+        if wasRunning { start(callback: cb) }
     }
 
     private func resume() {
         queue.async {
             guard self.running, !self.engine.isRunning else { return }
             try? AVAudioSession.sharedInstance().setActive(true)
+            // 構成の変化で入力の形式が変わっていることがある。古い形式のタップのまま動かすと落ちるので付け直す
+            if self.usesInput { self.tapInstalled = self.installInputTap() }
             self.engine.prepare()
             if (try? self.engine.start()) != nil { self.player.play() }
             self.updateLatency()
+            self.attachInputIfIdle()
         }
     }
 
@@ -290,6 +345,7 @@ final class SrdcVoiceEngine: @unchecked Sendable {
             try? engine.inputNode.setVoiceProcessingEnabled(false)
         }
         usesInput = false
+        tapInstalled = false
         queue.async { self.micLevel = 0 }
         inputContinuation?.finish()
         inputContinuation = nil

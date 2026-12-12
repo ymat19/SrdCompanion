@@ -16,7 +16,7 @@ JSON は `{"v": 1, "type": ...}`。TTS 音声だけバイナリで、先頭4バ�
 
 | 向き | type | 中身 |
 | --- | --- | --- |
-| Unity → BE | `hello` | `token`、`endUserId`（UUID）、`appVersion` |
+| Unity → BE | `hello` | `token`、`endUserId`（UUID）、`appVersion`、`outfits`（アバターが着られる服 `{id, label}` の配列。2着以上なら LLM が `[outfit:<id>]` のタグで着替え、Cue の `outfit` になる。タグは声に出さない） |
 | Unity → BE | `start` / `stop` | セッションの開始と終了 |
 | Unity → BE | `user_speech_start` | 利用者が話し始めた（返答中なら割り込み） |
 | Unity → BE | `user_text` | `utteranceId`、`text`、`final` |

@@ -61,15 +61,18 @@ namespace SrdCompanion
         public static ServerMessage Parse(string json) => JsonUtility.FromJson<ServerMessage>(json);
     }
 
-    [Serializable] class HelloMessage { public int v = 1; public string type = "hello"; public string token; public string endUserId; public string appVersion; }
+    /// <summary>アバターが着替えられる服（hello で送る。id は Cue の outfit の name）</summary>
+    [Serializable] public class OutfitInfo { public string id; public string label; }
+
+    [Serializable] class HelloMessage { public int v = 1; public string type = "hello"; public string token; public string endUserId; public string appVersion; public OutfitInfo[] outfits; }
     [Serializable] class SimpleMessage { public int v = 1; public string type; }
     [Serializable] class UserTextMessage { public int v = 1; public string type = "user_text"; public string utteranceId; public string text; public bool final; }
     [Serializable] class PlayedMessage { public int v = 1; public string type = "played"; public int replyId; public float ms; public bool interrupted; }
 
     public static class ClientMessages
     {
-        public static string Hello(string token, string endUserId) =>
-            JsonUtility.ToJson(new HelloMessage { token = token, endUserId = endUserId, appVersion = Application.version });
+        public static string Hello(string token, string endUserId, OutfitInfo[] outfits) =>
+            JsonUtility.ToJson(new HelloMessage { token = token, endUserId = endUserId, appVersion = Application.version, outfits = outfits ?? Array.Empty<OutfitInfo>() });
         public static string Start() => JsonUtility.ToJson(new SimpleMessage { type = "start" });
         public static string Stop() => JsonUtility.ToJson(new SimpleMessage { type = "stop" });
         public static string UserSpeechStart() => JsonUtility.ToJson(new SimpleMessage { type = "user_speech_start" });

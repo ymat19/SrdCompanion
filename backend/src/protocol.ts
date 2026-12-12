@@ -6,7 +6,7 @@ export const PROTOCOL_VERSION = 1
 export const AUDIO_SAMPLE_RATE = 48000
 export const AUDIO_HEADER_BYTES = 4
 
-export type CueKind = 'emotion' | 'tone' | 'sound' | 'gesture'
+export type CueKind = 'emotion' | 'tone' | 'sound' | 'gesture' | 'outfit'
 
 export interface Cue {
   /** 発話開始（相手の声が鳴り始めた時刻）からの相対時刻 */
@@ -23,11 +23,17 @@ export interface Cue {
   pose?: string
 }
 
+/** アバターが着替えられる服（アプリが hello で送る。id は Cue の outfit の name） */
+export interface Outfit {
+  id: string
+  label: string
+}
+
 export type Transport = { kind: 'native' } | { kind: 'livekit'; url: string; token: string }
 
 // Unity → バックエンド
 export type ClientMessage =
-  | { v: 1; type: 'hello'; token: string; endUserId: string; appVersion?: string }
+  | { v: 1; type: 'hello'; token: string; endUserId: string; appVersion?: string; outfits?: Outfit[] }
   | { v: 1; type: 'start' }
   | { v: 1; type: 'stop'; reason?: string }
   | { v: 1; type: 'user_speech_start' }
@@ -58,6 +64,15 @@ export function decodeAudio(data: Buffer): { replyId: number; pcm: Buffer } {
   return { replyId: data.readUInt32LE(0), pcm: data.subarray(AUDIO_HEADER_BYTES) }
 }
 
+const OUTFIT_ID = /^[a-z0-9_-]+$/
+
+function isOutfits(x: unknown): x is Outfit[] {
+  return (
+    Array.isArray(x) &&
+    x.every((o) => o && typeof o === 'object' && typeof o.id === 'string' && OUTFIT_ID.test(o.id) && typeof o.label === 'string')
+  )
+}
+
 /** 受け取った JSON を検査して ClientMessage にする。形が合わなければ null。 */
 export function parseClientMessage(raw: string): ClientMessage | null {
   let m: unknown
@@ -72,7 +87,7 @@ export function parseClientMessage(raw: string): ClientMessage | null {
   const str = (k: string) => typeof o[k] === 'string'
   switch (o.type) {
     case 'hello':
-      return str('token') && str('endUserId') ? (o as ClientMessage) : null
+      return str('token') && str('endUserId') && (o.outfits === undefined || isOutfits(o.outfits)) ? (o as ClientMessage) : null
     case 'start':
     case 'stop':
     case 'user_speech_start':

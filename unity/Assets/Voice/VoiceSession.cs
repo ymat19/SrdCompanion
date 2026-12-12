@@ -37,6 +37,8 @@ namespace SrdCompanion
         public event Action<string, bool> UserTranscript;
 
         public CompanionState State { get; private set; } = CompanionState.Idle;
+        /// <summary>アバターが着替えられる服（アバターを置いたら設定する。次の接続の hello で送り、LLM が着替えられる）</summary>
+        public OutfitInfo[] Outfits { get; set; }
         /// <summary>診断用の状態（e2e の記録用。画面にもログにも出さない。発話や返事の本文は入れない）</summary>
         public string Status { get; private set; } = "";
         public bool IsConnected => _backend != null && _backend.IsOpen;
@@ -157,7 +159,7 @@ namespace SrdCompanion
             try
             {
                 Uri uri = AppSettings.WebSocketUri;
-                await backend.ConnectAsync(uri, AppSettings.SharedToken, AppSettings.EndUserId);
+                await backend.ConnectAsync(uri, AppSettings.SharedToken, AppSettings.EndUserId, () => Outfits);
             }
             catch (Exception e)
             {

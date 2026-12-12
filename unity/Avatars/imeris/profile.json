@@ -569,5 +569,45 @@
         "lift": -15
       }
     }
-  }
+  },
+  "outfits": [
+    {
+      "id": "default",
+      "label": "いつもの服（ナース風）"
+    },
+    {
+      "id": "maid",
+      "label": "フレンチメイド",
+      "package": "outfits/IMERIS_maid.unitypackage",
+      "model": "Assets/IMERIS_maid/FBX/IMERIS_maid.fbx",
+      "materialLike": "Imeris_costume_main",
+      "baseTexture": "Assets/IMERIS_maid/texture/IMERIS_maid.png",
+      "shadeTexture": "Assets/IMERIS_maid/texture/IMERIS_maid_shadow.png",
+      "textureMaxSize": 2048,
+      "hide": [
+        "Imeris_costume_main",
+        "Imeris_costume_top",
+        "Imeris_nursecap",
+        "Imeris_shoes"
+      ],
+      "springs": [
+        {
+          "jointPrefix": "Maidribbon_B",
+          "stiffness": 1.5,
+          "gravityPower": 0.3,
+          "dragForce": 0.6,
+          "radius": 0.01,
+          "collidersLike": "Skirt"
+        },
+        {
+          "jointPrefix": "Maidribbon_S",
+          "stiffness": 2.0,
+          "gravityPower": 0.2,
+          "dragForce": 0.6,
+          "radius": 0.01
+        }
+      ]
+    }
+  ],
+  "defaultOutfit": "default"
 }
