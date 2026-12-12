@@ -6,9 +6,6 @@
 # （同じリポジトリのブランチからの PR の pull_request ワークフローを含む）が同じ context で success を
 # 付ければ偽装できる。専用 App の鍵を main 限定の Environment に置く方式ならこれを防げるが、
 # App の作成にはブラウザのログインが要るため、いまは採らない。
-# main の Ruleset は PR 必須で、bypass はリポジトリのデプロイキーだけ（GitHub Actions は bypass に入れられない: API が 422
-# 「Actor GitHub Actions integration must be part of the ruleset source or owner organization」）。
-# images.yml と secrets.yml の main への push は、Environment bot（main 限定）のデプロイキー MAIN_PUSH_KEY で行う。
 #
 # pull_request_target を使うのは、ワークフローとレビュアー定義を PR 側ではなくベース側から取るため。
 # PR のコードは $RUNNER_TEMP/pr-head に置いて読むだけで、実行しない。PR 側の Claude 設定
