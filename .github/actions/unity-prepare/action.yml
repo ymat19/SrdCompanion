@@ -1,0 +1,104 @@
+name: Prepare the Unity project
+description: >
+  実機用とシミュレータ用の書き出しで共通の準備。Unity のイメージの pull、非公開の素材の取り込み、
+  暗号化した Library の復元、アプリに焼く接続の既定値。呼ぶ前に公開リポジトリをチェックアウトしておく。
+inputs:
+  ssh-key:
+    description: 非公開の素材リポジトリのデプロイキー（Library の暗号鍵、アプリ用トークンの元にも使う）
+    required: true
+  image:
+    description: Unity のイメージ
+    required: true
+outputs:
+  cache-hit:
+    description: Library のキャッシュが完全一致したか
+    value: ${{ steps.library.outputs.cache-hit }}
+  cache-primary-key:
+    description: Library のキャッシュの鍵
+    value: ${{ steps.library.outputs.cache-primary-key }}
+runs:
+  using: composite
+  steps:
+    # Unity のイメージ（数 GB）の pull に約2分かかるので、最初に裏で始めて素材の取り込みと重ねる
+    - name: Put Docker on the larger /mnt disk and start pulling the Unity image
+      shell: bash
+      env:
+        IMAGE: ${{ inputs.image }}
+      run: |
+        sudo systemctl stop docker
+        echo '{"data-root":"/mnt/docker"}' | sudo tee /etc/docker/daemon.json
+        sudo systemctl start docker
+        nohup docker pull -q "$IMAGE" > "$RUNNER_TEMP/unity-pull.log" 2>&1 &
+        echo $! > "$RUNNER_TEMP/unity-pull.pid"
+
+    - name: Checkout private assets
+      uses: actions/checkout@v4
+      with:
+        repository: ymat19/SrdCompanion-assets
+        ssh-key: ${{ inputs.ssh-key }}
+        path: private-assets
+        lfs: false
+
+    - name: Import private assets (not committed)
+      shell: bash
+      run: |
+        python3 ci/import_unitypackage.py private-assets/plugins/srdisplay-unity-plugin_v3.0.0.11040.unitypackage unity \
+          --exclude Assets/SRDisplayUnityPlugin/Samples
+        # アバターと身振りの .vrma はビルド時に UniVRM のインポーターで取り込む（*.vrm、*.vrma は .gitignore 済み）
+        git -C private-assets lfs pull --include "vrm/IMERIS.vrm,motions/*"
+        mkdir -p unity/Assets/Avatar unity/Assets/Motions
+        cp private-assets/vrm/IMERIS.vrm unity/Assets/Avatar/avatar.vrm
+        cp private-assets/motions/*.vrma unity/Assets/Motions/
+        # Final IK と待機モーション（Asset Store 品、公開リポジトリには入れない）
+        [ -f ci/import-motion-assets.sh ] && bash ci/import-motion-assets.sh private-assets unity
+        rm -rf private-assets
+
+    # Library には取り込んだ有償・再配布不可の素材が入る。公開リポジトリの Actions キャッシュは
+    # fork からの PR の実行でも復元できるので、age で暗号化して置く（鍵は fork には渡らない secret）
+    # 鍵は GameCI の文書どおり Assets、Packages、ProjectSettings のハッシュ（https://game.ci/docs/github/getting-started）
+    - name: Restore Unity Library (age-encrypted)
+      id: library
+      uses: actions/cache/restore@v4
+      with:
+        path: library.tar.zst.age
+        key: unity-library-ios-age-${{ hashFiles('unity/Assets/**', 'unity/Packages/**', 'unity/ProjectSettings/**') }}
+        restore-keys: unity-library-ios-age-
+
+    - name: Decrypt Unity Library
+      if: hashFiles('library.tar.zst.age') != ''
+      shell: bash
+      env:
+        CACHE_SSH_KEY: ${{ inputs.ssh-key }}
+      run: |
+        # 開けなければ捨てて、Library なしで作る（取り込みからやり直すだけで、ビルドは正しい）
+        bash ci/age-cache.sh unpack library.tar.zst.age unity \
+          || { echo "::warning::Library のキャッシュを開けなかった。キャッシュなしで作る"; rm -rf unity/Library; }
+        rm -f library.tar.zst.age
+
+    # アプリに焼く接続の既定値（入力なしで接続するため）。Assets/Resources/SrdcDefaults.json は gitignore 済み
+    - name: Write connection defaults
+      shell: bash
+      env:
+        # アプリ専用トークンは既存の secret から導く（secrets ワークフローが LXC の APP_TOKEN に入れる値と同じ式）
+        APP_TOKEN_KEY: ${{ inputs.ssh-key }}
+        BACKEND_URLS: http://srdcompanion.local:8080,http://192.168.0.24:8080
+      run: |
+        mkdir -p unity/Assets/Resources
+        python3 - <<'PY'
+        import hashlib, hmac, json, os
+        token = hmac.new(os.environ["APP_TOKEN_KEY"].encode(), b"srdcompanion-app-token-v1", hashlib.sha256).hexdigest()
+        print(f"::add-mask::{token}")
+        urls = [u.strip() for u in os.environ["BACKEND_URLS"].split(",") if u.strip()]
+        with open("unity/Assets/Resources/SrdcDefaults.json", "w") as f:
+            json.dump({"backendUrls": urls, "sharedToken": token}, f)
+        PY
+
+    - name: Wait for the Unity image
+      shell: bash
+      env:
+        IMAGE: ${{ inputs.image }}
+      run: |
+        while kill -0 "$(cat "$RUNNER_TEMP/unity-pull.pid")" 2>/dev/null; do sleep 1; done
+        cat "$RUNNER_TEMP/unity-pull.log"
+        docker image inspect "$IMAGE" >/dev/null 2>&1 || docker pull -q "$IMAGE"
+        df -h / /mnt

@@ -11,7 +11,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from asc_upload import ApiError, api_quiet  # noqa: E402
+from asc_api import ApiError, api_quiet  # noqa: E402
 
 
 def main() -> None:
