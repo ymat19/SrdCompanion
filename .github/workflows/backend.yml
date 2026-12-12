@@ -65,9 +65,9 @@ jobs:
       - run: docker compose down -v
         if: always()
 
-  # 実際の Claude（Pro）と Aniwaffle で初音声までを計測する。有料の TTS クレジットを使うので手動実行のときだけ（自動では動かさない）
+  # 実際の Claude（Pro）と Aniwaffle で初音声までを計測する。main の push ごとと手動実行で動く（1回あたり数文の合成で、費用は1円未満）
   latency:
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
     runs-on: ubuntu-latest
     needs: [compose]
     env:
