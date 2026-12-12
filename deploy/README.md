@@ -56,8 +56,20 @@ Debian 12 の非特権 CT（`nesting=1,keyctl=1`、DHCP、自動起動）を作�
 
 ```sh
 c=$(docker ps -qf label=com.docker.compose.service=bugsink)
-docker exec "$c" bugsink-manage create_auth_token > /opt/srdcompanion/bugsink-token && chmod 600 /opt/srdcompanion/bugsink-token
+umask 077
+docker exec "$c" bugsink-manage create_auth_token > /opt/srdcompanion/bugsink-token
+T=$(cat /opt/srdcompanion/bugsink-token)
+api=http://127.0.0.1:8000/api/canonical/0
+team=$(curl -fsS -H "Authorization: Bearer $T" -H 'content-type: application/json' \
+  -d '{"name":"srdcompanion"}' $api/teams/ | python3 -c 'import sys,json; print(json.load(sys.stdin)["id"])')
+for name in srdcompanion-app srdcompanion-backend; do
+  curl -fsS -H "Authorization: Bearer $T" -H 'content-type: application/json' \
+    -d "{\"team\":\"$team\",\"name\":\"$name\"}" $api/projects/
+done
+curl -fsS -H "Authorization: Bearer $T" $api/projects/   # 各プロジェクトの dsn
 ```
+
+いまの CT では 2026-12-12 に作成済み（app = プロジェクト 1、backend = プロジェクト 2）。
 
 ### エラーを読む
 
