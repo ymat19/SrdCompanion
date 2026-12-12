@@ -12,33 +12,40 @@ x-logging: &logging
     labels: com.docker.compose.service,com.docker.compose.project
 
 services:
+  # 会話バックエンド（AIAvatarKit。backend/app.py）。アプリ（ChatdollKit）が /chat と /synthesize を呼ぶ
   backend:
     image: ghcr.io/ymat19/srdcompanion-backend:sha-8f7d4ba@sha256:c0745f556fe3273abb2a897bbee924ea5dc710693b4bb9f27d8d8c9b6d47b980
     logging: *logging
     environment:
-      SHARED_TOKEN: ${SHARED_TOKEN:?}
       APP_TOKEN: ${APP_TOKEN:?}
       ANIWAFFLE_API_KEY: ${ANIWAFFLE_API_KEY:?}
       LLM_API_KEY: ${LLM_GATEWAY_API_KEY:?}
       # エラーの送り先（Bugsink の srdcompanion-backend プロジェクト。LAN 内専用の公開値）
       SENTRY_DSN: http://805e70f9bcf74991b1876dd4210ee6a2@bugsink:8000/2
-      # 声（Nagi）、LLM の宛先とモデル、タイムアウトなどは backend/src/index.ts の既定値を使う
+      # 声（Nagi）、LLM の宛先とモデルは backend/app.py の既定値を使う
     ports:
-      - "8080:8080"   # Unity アプリが LAN から繋ぐ
+      - "8080:8080"   # アプリが LAN から繋ぐ
     volumes:
-      - backend-data:/data
+      - backend-data:/data   # 会話履歴（AIAvatarKit の SQLite）
     depends_on: [llm-gateway]
     networks: [default, internal]
     restart: unless-stopped
 
+  # claude-code-openai-wrapper（https://github.com/RichardAtCT/claude-code-openai-wrapper）。Claude Pro を OpenAI 互換 API にする。
+  # images.yml が上流のリポジトリと Dockerfile のまま、固定したコミットからビルドする
   llm-gateway:
     image: ghcr.io/ymat19/srdcompanion-llm-gateway:sha-8f7d4ba@sha256:9728ff17d3f700f875d3e5dea68debb85d081231b86f9b37b3e21b2dedc6a14b
     logging: *logging
+    # 上流 Dockerfile の CMD は開発用の --reload 付きなので、上流 README の本番どおり外す
+    command: ["poetry", "run", "uvicorn", "src.main:app", "--host", "0.0.0.0", "--port", "8000"]
     environment:
+      # SDK 同梱の claude CLI がこのトークン（claude setup-token）で Pro のサブスクリプションを使う
+      CLAUDE_AUTH_METHOD: cli
       CLAUDE_CODE_OAUTH_TOKEN: ${CLAUDE_CODE_OAUTH_TOKEN:?}
       # 起動時の不要な通信（機能フラグ・テレメトリ）を止める
       CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1"
-      LLM_GATEWAY_API_KEY: ${LLM_GATEWAY_API_KEY:?}
+      # backend からの呼び出しに要る鍵
+      API_KEY: ${LLM_GATEWAY_API_KEY:?}
     # ホストにポートを出さない。backend からだけ届く
     networks: [default, internal]
     restart: unless-stopped

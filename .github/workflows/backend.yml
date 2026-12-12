@@ -1,11 +1,12 @@
 name: backend
 
+# 実際の Claude（Pro）と Aniwaffle で初音声までを計測する（ユーザーが残すと決めたジョブ。1回あたり最初の1文だけ合成し、費用は1円未満）。
+# 本番と同じ deploy/compose.yaml の backend と llm-gateway を、このコミットのソースからビルドして使う。
+# 起動と疎通の確認は images.yml の deploy-check が行う。
 on:
   push:
     branches: [main]
-    paths: ['backend/**', 'llm-gateway/**', 'agent/**', 'compose.yaml', '.github/workflows/backend.yml']
-  pull_request:
-    paths: ['backend/**', 'llm-gateway/**', 'agent/**', 'compose.yaml', '.github/workflows/backend.yml']
+    paths: ['backend/**', 'ci/backend-latency.py', '.github/workflows/backend.yml']
   workflow_dispatch:
     inputs:
       latency_runs:
@@ -16,63 +17,12 @@ permissions:
   contents: read
 
 jobs:
-  backend:
-    runs-on: ubuntu-latest
-    defaults: { run: { working-directory: backend } }
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with: { node-version: 22, cache: npm, cache-dependency-path: backend/package-lock.json }
-      - run: npm ci
-      - run: npm run typecheck
-      - run: npm test
-
-  llm-gateway:
-    runs-on: ubuntu-latest
-    defaults: { run: { working-directory: llm-gateway } }
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with: { python-version: '3.12' }
-      - run: ./fetch-plugin.sh
-      - run: pip install pytest
-      - run: python -m pytest -q -p no:cacheprovider tests
-
-  compose:
-    runs-on: ubuntu-latest
-    needs: [backend, llm-gateway]
-    steps:
-      - uses: actions/checkout@v4
-      - name: Build images
-        run: |
-          cp .env.example .env
-          sed -i "s/^SHARED_TOKEN=.*/SHARED_TOKEN=ci-$(openssl rand -hex 8)/; s/^ANIWAFFLE_API_KEY=.*/ANIWAFFLE_API_KEY=unused/" .env
-          docker compose build
-      - name: Start and check health
-        run: |
-          docker compose up -d
-          for i in $(seq 1 30); do curl -fsS http://127.0.0.1:8080/healthz && break; sleep 2; done
-          curl -fsS http://127.0.0.1:8080/healthz
-          docker compose exec -T llm-gateway python3 -c "import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:8000/healthz').read().decode())"
-          docker compose exec -T llm-gateway claude --version
-          # llm-gateway はホストに出ていない
-          ! curl -fsS --max-time 2 http://127.0.0.1:8000/healthz
-          # backend から llm-gateway に届く
-          docker compose exec -T backend node -e "fetch('http://llm-gateway:8000/healthz').then(r=>r.text()).then(console.log)"
-      - name: Logs
-        if: always()
-        run: docker compose logs --no-color | tail -100
-      - run: docker compose down -v
-        if: always()
-
-  # 実際の Claude（Pro）と Aniwaffle で初音声までを計測する。main の push ごとと手動実行で動く（1回あたり数文の合成で、費用は1円未満）
   latency:
-    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
     runs-on: ubuntu-latest
-    needs: [compose]
     env:
       HAS_CLAUDE_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN != '' }}
       HAS_ANIWAFFLE_KEY: ${{ secrets.ANIWAFFLE_API_KEY != '' }}
+    defaults: { run: { working-directory: deploy } }
     steps:
       - uses: actions/checkout@v4
       - name: Check secrets
@@ -82,29 +32,40 @@ jobs:
             echo "::error::CLAUDE_CODE_OAUTH_TOKEN と ANIWAFFLE_API_KEY の両方が要る"
             exit 1
           fi
-      - name: Measure
+      - name: Start backend and llm-gateway from source
         env:
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           ANIWAFFLE_API_KEY: ${{ secrets.ANIWAFFLE_API_KEY }}
+        run: |
+          # images.yml と同じソースからビルドする（llm-gateway は images.yml の固定コミット）
+          GATEWAY=$(grep -o 'https://github.com/RichardAtCT/claude-code-openai-wrapper.git#[0-9a-f]*' ../.github/workflows/images.yml)
+          cat > compose.ci.yaml <<YAML
+          services:
+            backend: { build: ../backend, image: srdc-backend-ci }
+            llm-gateway: { build: "$GATEWAY", image: srdc-gateway-ci }
+          YAML
+          APP_TOKEN=ci-$(openssl rand -hex 16)
+          echo "APP_TOKEN=$APP_TOKEN" >> "$GITHUB_ENV"
+          # 秘密は .env に書かず、環境変数で compose に渡す
+          export APP_TOKEN LLM_GATEWAY_API_KEY=ci-$(openssl rand -hex 16) BUGSINK_SECRET_KEY=unused
+          docker compose -f compose.yaml -f compose.ci.yaml up -d --build backend llm-gateway
+          for i in $(seq 1 60); do curl -fsS http://127.0.0.1:8080/healthz && break; sleep 2; done
+          curl -fsS http://127.0.0.1:8080/healthz
+      - name: Measure
+        env:
           RUNS: ${{ inputs.latency_runs || '3' }}
         run: |
-          cp .env.example .env
-          sed -i "s/^SHARED_TOKEN=.*/SHARED_TOKEN=ci-$(openssl rand -hex 8)/" .env
-          # 秘密情報は .env に書かず、compose に環境変数で渡す
-          sed -i '/^ANIWAFFLE_API_KEY=/d; /^CLAUDE_CODE_OAUTH_TOKEN=/d' .env
-          docker compose up -d --build llm-gateway
-          docker compose run --rm -e ANIWAFFLE_API_KEY backend node dist/scripts/latency.js "${RUNS:-5}" > latency.json
+          pip install --quiet httpx
+          python ../ci/backend-latency.py "$RUNS" > latency.json
           {
             echo '## 初音声までの時間'
             echo '```json'
             cat latency.json
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
-      - name: Gateway logs
+      - name: Logs
         if: always()
-        run: docker compose logs --no-color llm-gateway | tail -50
+        run: docker compose -f compose.yaml -f compose.ci.yaml logs --no-color backend llm-gateway | tail -80
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: latency, path: latency.json, if-no-files-found: ignore }
-      - run: docker compose down -v
-        if: always()
+        with: { name: latency, path: deploy/latency.json, if-no-files-found: ignore }

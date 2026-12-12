@@ -1,13 +1,8 @@
 // e2e テスト（ci/e2e/run-simulator.sh）用: 本物のバックエンドの上流（LLM と Aniwaffle TTS）の偽物。外部には繋がない。
 //   POST /v1/chat/completions: 決まった返答を OpenAI 互換 SSE で返す
-//   WS   /v1/tts/stream     : flush ごとに文字数ぶんの声らしい音（48 kHz s16le、倍音つき 160 Hz）を返す
-// 使い方: node ci/e2e/fake-upstreams.mjs <port>（ws は backend/node_modules から読む）
+//   POST /v1/tts             : Aniwaffle の同期 TTS と同じ形。文字数ぶんの声らしい音（48 kHz s16le、倍音つき 160 Hz）を返す
+// 使い方: node ci/e2e/fake-upstreams.mjs <port>
 import { createServer } from 'node:http'
-import { createRequire } from 'node:module'
-import { fileURLToPath } from 'node:url'
-
-const require = createRequire(fileURLToPath(new URL('../../backend/package.json', import.meta.url)))
-const { WebSocketServer, WebSocket } = require('ws')
 
 const port = Number(process.argv[2] ?? 18081)
 const REPLY = ['こんにちは、', '今日も一緒に', 'お話ししようね。']
@@ -40,42 +35,16 @@ const server = createServer(async (req, res) => {
     console.log(JSON.stringify({ fake: 'llm', replied: REPLY.join('') }))
     return
   }
+  if (req.method === 'POST' && req.url === '/v1/tts') {
+    let body = ''
+    for await (const c of req) body += c
+    const text = String(JSON.parse(body).text ?? '').replace(/<[^>]+>|\[[a-z]+\]/g, '')
+    const pcm = voicePcm(Math.round([...text].length * SAMPLES_PER_CHAR), 0)
+    res.writeHead(200, { 'content-type': 'audio/pcm;rate=48000;channels=1' }).end(pcm)
+    console.log(JSON.stringify({ fake: 'tts', samples: pcm.length / 2 }))
+    return
+  }
   res.writeHead(404).end()
-})
-
-const wss = new WebSocketServer({ server, path: '/v1/tts/stream' })
-wss.on('connection', (ws) => {
-  let buffered = ''
-  let phase = 0
-  let chain = Promise.resolve()
-  const emit = (chars) =>
-    (chain = chain.then(async () => {
-      let left = Math.round(chars * SAMPLES_PER_CHAR)
-      while (left > 0 && ws.readyState === WebSocket.OPEN) {
-        const n = Math.min(4800, left) // 100 ms ずつ
-        ws.send(JSON.stringify({ event: 'audio', audio: voicePcm(n, phase).toString('base64') }))
-        phase += n
-        left -= n
-        await new Promise((r) => setTimeout(r, 10))
-      }
-    }))
-  ws.on('message', (data) => {
-    const ev = JSON.parse(String(data))
-    if (ev.event === 'text') buffered += ev.text
-    else if (ev.event === 'flush') {
-      emit([...buffered.replace(/<[^>]+>|\[[a-z]+\]/g, '')].length)
-      buffered = ''
-    } else if (ev.event === 'stop') {
-      emit([...buffered].length)
-      buffered = ''
-      chain = chain.then(() => {
-        if (ws.readyState !== WebSocket.OPEN) return
-        ws.send(JSON.stringify({ event: 'usage', characters: 1 }))
-        ws.send(JSON.stringify({ event: 'finish' }))
-        console.log(JSON.stringify({ fake: 'tts', samples: phase }))
-      })
-    }
-  })
 })
 
 server.listen(port, '127.0.0.1', () => console.log(JSON.stringify({ fake: 'listening', port })))
