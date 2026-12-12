@@ -419,21 +419,20 @@ jobs:
           xcodebuild -version
           echo "build=$(xcodebuild -version | awk '/Build version/ {print $3}')" >> "$GITHUB_OUTPUT"
 
-      # IL2CPP の C++ ビルド（archive の大半、約6分）は内容のハッシュで増分にできる。毎回まっさらなランナーで全部作り直していたので、
-      # IL2CPP の増分の置き場（Xcode の Run Script が渡す --cachedirectory="$CONFIGURATION_TEMP_DIR/artifacts/<arch>"、
-      # DerivedData の中）だけを age で暗号化してキャッシュに置き、前回の結果から変わった分だけ作る。
-      # 書き出しが同じなら完全一致、違っても restore-keys で一番新しいものを使う（Xcode の版が変わったら使わない）。
-      # 開けなかったときは捨てて、これまでどおりまっさらで作る（遅くなるだけで、出来上がりは同じ）
+      # IL2CPP の C++ ビルド（archive の大半、約6分）は毎回まっさらなランナーで全部作り直している。
+      # 書き出し（device 鍵）と Xcode の版が完全に同じときだけ、前回の IL2CPP の中間生成物（DerivedData の中の
+      # .../Release-iphoneos/artifacts）を戻す。入力が同じなので、戻したものを使っても使わなくても出来上がりは同じ。
+      # 増分で短くなるか（IL2CPP がこれを再利用するか）は未確認の見込みで、マージ後に il2cpp の items updated と所要時間で確かめる。
+      # 別の書き出しのものは戻さない（restore-keys は使わない）。開けなかったときは捨てて、これまでどおりまっさらで作る
       - name: Restore archive intermediates (age-encrypted)
         id: intermediates
         uses: actions/cache/restore@v4
         with:
           path: archive-intermediates.tar.zst.age
           key: xcode-archive-${{ steps.xcode.outputs.build }}-${{ needs.export-key.outputs.device-key }}
-          restore-keys: xcode-archive-${{ steps.xcode.outputs.build }}-
 
       - name: Unpack archive intermediates
-        if: steps.intermediates.outputs.cache-matched-key != ''
+        if: steps.intermediates.outputs.cache-hit == 'true'
         env:
           CACHE_SSH_KEY: ${{ secrets.ASSETS_REPO_SSH_KEY }}
         run: |
@@ -527,6 +526,8 @@ jobs:
         id: save-il2cpp
         if: steps.intermediates.outputs.cache-hit != 'true'
         continue-on-error: true
+        # 時間切れでもこのステップの失敗で終わり、sign は成功のまま（delivery は止まらない）
+        timeout-minutes: 5
         env:
           CACHE_SSH_KEY: ${{ secrets.ASSETS_REPO_SSH_KEY }}
         run: |
@@ -537,6 +538,7 @@ jobs:
 
       - if: steps.save-il2cpp.outcome == 'success'
         continue-on-error: true
+        timeout-minutes: 5
         uses: actions/cache/save@v4
         with:
           path: archive-intermediates.tar.zst.age
