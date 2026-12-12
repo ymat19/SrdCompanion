@@ -1,73 +1,124 @@
-// アバターを部屋の椅子に座らせる。脚の曲げ伸ばしは MotionDirector（脚だけの Humanoid の層）、体の上下前後はここ（ルートの位置）。
+// アバターが椅子に座ったり立ったりする。脚の曲げ伸ばしは MotionDirector（脚だけの Humanoid の層）、体の上下前後はここ（ルートの位置）。
 // Animator.MatchTarget と同じ考え方で、毎フレーム、Animator と MotionDirector が書いた腰（Hips）の実際の位置を測り、腰が目標に来るようにルートを置く。
 // Humanoid の体の位置は重心なので、脚を前に出すと腰はルートに対して下がり後ろへずれる。それも毎フレーム測り直すので、ずれは積み重ならない。
-// 起動して少し立ってから座る。座り終わるまで身振りは止め、座り終えたら端末の画面のカメラを合わせ直す。
+//
+// いつ座る・立つか（会話の状態から）:
+// - 話しかけられた（Listening）・返事をしている（Thinking / Speaking）: 立つ
+// - 会話が終わって IdleBeforeSit 秒たった: 座る
+// - 会話していない間: 座ったまま、ときどき（RestMin〜RestMax 秒おき）立ち上がって少し（StandMin〜StandMax 秒）立ち、また座る
+// 立ち上がりは座る動作の逆（脚の層の重みと腰の目標を戻す）。立つ・座るの途中は身振りを止め、終わったら端末の画面のカメラを合わせ直す。
+// 立っている間は表示空間の前の面が近いので、そこに収まらない身振り（ビルド時に測った前への出方）は MotionDirector が再生しない。
 using System;
 using SrdCompanion.Motion;
 using UnityEngine;
+using Random = UnityEngine.Random;
 
 namespace SrdCompanion
 {
     // MotionDirector（10000）が身振りや視線を重ねた後、Vrm10Instance（11000）が骨を反映する前に動かす。
-    // 身振りが腰を動かしても、その後で腰を座面に合わせ直すので浮いたり沈んだりしない
+    // 身振りが腰を動かしても、その後で腰を目標に合わせ直すので浮いたり沈んだりしない
     [DefaultExecutionOrder(10500)]
     public class Seating : MonoBehaviour
     {
-        // 起動してから座り始めるまで（立った姿を一度見せる）
-        const float SitDelaySeconds = 1f;
+        const float IdleBeforeSit = 20f;
+        const float RestMin = 40f, RestMax = 150f;
+        const float StandMin = 6f, StandMax = 15f;
 
         Transform _origin, _hips;
-        Vector3 _stand, _seatHips; // 表示空間の座標。立つときのルート、座ったときの腰
-        Vector3 _standHipsOffset;  // 立っているときの腰（ルートからの差、ワールド）
-        Action _seated;
+        Vector3 _standHips, _seatHips; // 表示空間の座標。立ったとき・座ったときの腰
+        float _standLimit, _seatLimit; // 立って・座っているときに身振りが腰から前へ出てよい距離（m）
+        Action _settled;
         MotionDirector _director;
-        float _sitAt;
-        bool _standOnly, _reported;
+        bool _standOnly, _wantSeated = true;
+        float _idleSince, _nextStand, _sitAgainAt;
+        float _lastSettled = -1f;
 
         /// <summary>
-        /// origin: 表示空間。stand: 立つときのルートの位置、seatHips: 座ったときの腰の位置（どちらも origin の座標）。
-        /// seated: 座り終えたとき（カメラの合わせ直し）
+        /// origin: 表示空間。standHips / seatHips: 立ったとき・座ったときの腰の位置（origin の座標）。
+        /// standLimit / seatLimit: そのとき身振りが腰から前へ出てよい距離（m）。settled: 立ち終えた・座り終えたとき（カメラの合わせ直し）
         /// </summary>
-        public void Init(Transform origin, Transform hips, Vector3 stand, Vector3 seatHips, Action seated)
+        public void Init(Transform origin, Transform hips, Vector3 standHips, Vector3 seatHips, float standLimit, float seatLimit, Action settled)
         {
             _origin = origin;
             _hips = hips;
-            _stand = stand;
+            _standHips = standHips;
             _seatHips = seatHips;
-            _seated = seated;
-            _sitAt = Time.time + SitDelaySeconds;
-            transform.position = origin.TransformPoint(stand);
-            _standHipsOffset = hips.position - transform.position;
+            _standLimit = standLimit;
+            _seatLimit = seatLimit;
+            _settled = settled;
+            _idleSince = Time.time;
+            _nextStand = Time.time + Random.Range(RestMin, RestMax);
+            // 座った位置から始める（座りのクリップが無ければ、最初のフレームで立つ位置に移る）
+            transform.position += origin.TransformPoint(seatHips) - hips.position;
         }
 
         void LateUpdate()
         {
-            if (_origin == null || _standOnly) return;
+            if (_origin == null) return;
             if (_director == null)
             {
                 _director = FindFirstObjectByType<MotionDirector>();
                 if (_director == null) return;
-                if (!_director.CanSit) { _standOnly = true; return; } // 座りのクリップが無い: 立ったまま
-                _director.HoldGestures = true;
+                if (!_director.CanSit) _standOnly = true; // 座りのクリップが無い: 立ったまま
+                _director.SetSeated(!_standOnly, immediate: true);
             }
-            if (_sitAt > 0 && Time.time >= _sitAt)
-            {
-                _sitAt = 0;
-                _director.SetSeated(true);
-            }
-            float t = _director.SitAmount;
-            // 腰の目標: 立った腰の位置から座面の上へ
-            var standHips = _origin.TransformPoint(_stand) + _standHipsOffset;
-            var target = Vector3.Lerp(standHips, _origin.TransformPoint(_seatHips), t);
-            // 今のフレームで Animator が書いた腰の、ルートからの差を測ってルートを置く（前のフレームのずれは持ち越さない）
+            if (!_standOnly) Decide();
+
+            float t = _standOnly ? 0f : _director.SitAmount;
+            bool moving = t > 0f && t < 1f;
+            _director.HoldGestures = moving;
+            _director.GestureReachLimit = t >= 1f ? _seatLimit : _standLimit;
+            var target = _origin.TransformPoint(Vector3.Lerp(_standHips, _seatHips, t));
+            // 今のフレームで書かれた腰の、ルートからの差を測ってルートを置く（前のフレームのずれは持ち越さない）
             transform.position = target - (_hips.position - transform.position);
-            // 座った後も毎フレーム腰を座面に合わせ続ける（アイドルの重心の揺れで腰が座面から浮いたり沈んだりしない）
-            if (t >= 1f && _sitAt == 0 && !_reported)
+
+            float settled = moving ? -1f : t;
+            if (settled >= 0f && settled != _lastSettled)
             {
-                _reported = true;
-                _director.HoldGestures = false;
-                _seated?.Invoke();
+                _lastSettled = settled;
+                _settled?.Invoke();
             }
+        }
+
+        void Decide()
+        {
+            float now = Time.time;
+            bool talking = _director.State != MotionState.Idle;
+            if (talking)
+            {
+                _idleSince = now;
+                _sitAgainAt = 0f;
+                SetSeated(false);
+                return;
+            }
+            if (_sitAgainAt > 0f)
+            {
+                // ときどき立ち上がった後: 少し立ってから座る
+                if (now >= _sitAgainAt)
+                {
+                    _sitAgainAt = 0f;
+                    SetSeated(true);
+                }
+                return;
+            }
+            if (!_wantSeated)
+            {
+                if (now - _idleSince >= IdleBeforeSit) SetSeated(true);
+                return;
+            }
+            if (now >= _nextStand && _director.SitAmount >= 1f)
+            {
+                SetSeated(false);
+                _sitAgainAt = now + Random.Range(StandMin, StandMax);
+            }
+        }
+
+        void SetSeated(bool seated)
+        {
+            if (seated == _wantSeated) return;
+            _wantSeated = seated;
+            _director.SetSeated(seated);
+            if (seated) _nextStand = Time.time + Random.Range(RestMin, RestMax);
         }
     }
 }
