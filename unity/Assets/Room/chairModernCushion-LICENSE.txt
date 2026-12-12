@@ -1,0 +1,6 @@
+chairModernCushion.glb: Kenney "Furniture Kit" 1.0 (https://kenney.nl/assets/furniture-kit), by Kenney (www.kenney.nl)
+License: Creative Commons Zero, CC0 1.0 Universal (https://creativecommons.org/publicdomain/zero/1.0/)
+The file is unmodified. Colors are replaced at build time (BuildIOS.EnsureRoom).
+Source of this copy: npm package cortico-world-coo-room-3d@1.2.2, path web/models/chairModernCushion.glb
+(that package ships Kenney's CC0 license with the models in web/models/LICENSE.txt).
+sha256: 245132697e633e907e2b48c86d56f6c8543604a3440a055d1c71c06ce11d2858 (7,376 bytes)
