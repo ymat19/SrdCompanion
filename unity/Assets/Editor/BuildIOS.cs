@@ -469,12 +469,12 @@ namespace SrdCompanion.Editor
             PlayerSettings.colorSpace = ColorSpace.Linear;
 
             EnsureUrp();
-            var avatar = EnsureAvatar(out var avatarCredit); // URP を設定した後に取り込む
+            EnsureAvatar(out var avatarCredit); // URP を設定した後に取り込む
             EnsureSrdSettings();
             EnsureSentry();
             EnsurePanelSettings();
-            var room = EnsureRoom();
-            EnsureScene(avatar, avatarCredit, room);
+            EnsureRoom();
+            EnsureScene(avatarCredit);
             AssetDatabase.SaveAssets();
         }
 
@@ -687,7 +687,7 @@ namespace SrdCompanion.Editor
             renderer.shadowCastingMode = ShadowCastingMode.Off;
         }
 
-        static void EnsureScene(GameObject avatar, string avatarCredit, RoomLayout room)
+        static void EnsureScene(string avatarCredit)
         {
             if (!File.Exists(ScenePath))
             {
@@ -721,8 +721,11 @@ namespace SrdCompanion.Editor
             var opened = EditorSceneManager.OpenScene(ScenePath, OpenSceneMode.Single);
             var companion = opened.GetRootGameObjects().SelectMany(g => g.GetComponentsInChildren<CompanionApp>(true)).FirstOrDefault();
             if (companion == null) throw new BuildFailedException($"{ScenePath} に CompanionApp が無い");
-            companion.avatarPrefab = avatar;
-            companion.roomPrefab = room;
+            // 作った Prefab はシーンを開いた後にパスから読む（開く前に持っていた参照は、シーンを開くときに解放されている。HUD の Panel Settings と同じ）
+            companion.avatarPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(AvatarVariantPath)
+                ?? throw new BuildFailedException($"アバターの Prefab が無い: {AvatarVariantPath}");
+            companion.roomPrefab = AssetDatabase.LoadAssetAtPath<RoomLayout>(RoomPrefabPath)
+                ?? throw new BuildFailedException($"部屋の Prefab が無い: {RoomPrefabPath}");
             EditorUtility.SetDirty(companion);
             // ELF-MN1 への接続は DisplayModeController が手動接続で行う（Sony の自動接続は切る）
             foreach (var srdInScene in opened.GetRootGameObjects().SelectMany(g => g.GetComponentsInChildren<SRD.Core.PortraitSRDManager>(true)))
