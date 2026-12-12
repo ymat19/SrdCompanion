@@ -81,7 +81,9 @@ server.listen(port, () => log('listening', { port, backend: mode }))
 for (const sig of ['SIGINT', 'SIGTERM'] as const) {
   process.on(sig, () => {
     log('shutdown', { signal: sig })
-    server.close(() => process.exit(0))
-    setTimeout(() => process.exit(0), 3000).unref()
+    // 接続中のアプリには 1001 Going Away で閉じたことを伝え（異常切断に見せない）、履歴を保存してから終わる。
+    // Docker の既定の猶予（10 秒）より前に必ず終わる
+    void server.shutdown(2500).finally(() => process.exit(0))
+    setTimeout(() => process.exit(0), 5000).unref()
   })
 }

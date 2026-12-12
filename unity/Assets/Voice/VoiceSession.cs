@@ -125,12 +125,19 @@ namespace SrdCompanion
             {
                 if (_backend == backend) _voice?.EnqueueAudio(replyId, pcm);
             };
-            backend.OnClosed += reason =>
+            backend.OnClosed += (reason, goingAway) =>
             {
                 if (_backend != backend) return;
+                StopVoice();
+                if (goingAway)
+                {
+                    // サーバーの再起動（デプロイ）による正常な切断。エラーにせず、すぐつなぎ直す
+                    Status = "サーバーの再起動を待っている";
+                    ReconnectSoon();
+                    return;
+                }
                 Status = $"切断: {reason}";
                 Disconnected?.Invoke(reason);
-                StopVoice();
                 ScheduleReconnect();
             };
             try
@@ -146,6 +153,13 @@ namespace SrdCompanion
                 AppSettings.NextCandidate();
                 ScheduleReconnect();
             }
+        }
+
+        /// <summary>サーバーの再起動のあと: 間隔を広げず、最初の間隔でつなぎ直す（新しいサーバーは数秒で上がる）</summary>
+        void ReconnectSoon()
+        {
+            _reconnectDelay = 2f;
+            ScheduleReconnect();
         }
 
         // 同じセッションは使わず、間隔を広げながら新しく始める（最大 30 秒）
@@ -203,9 +217,15 @@ namespace SrdCompanion
                     Transcript?.Invoke(m.role, m.text, m.final);
                     break;
                 case "session_end":
+                    StopVoice();
+                    if (m.reason == "server_shutdown")
+                    {
+                        // 続いて 1001 Going Away で閉じられる（OnClosed でつなぎ直す）。エラーではない
+                        Status = "サーバーの再起動を待っている";
+                        break;
+                    }
                     Status = $"セッション終了: {m.reason}";
                     Disconnected?.Invoke(m.reason);
-                    StopVoice();
                     if (m.reason != "replaced") ScheduleReconnect();
                     break;
                 case "error":
