@@ -13,6 +13,8 @@
 # 普段は srdc-sync.timer が5分ごとにリポジトリの deploy/ を取り、変わっていれば secrets.enc.env を SOPS で復号して
 # このスクリプトを実行する。secret は GitHub の secrets ワークフローが LXC の age 公開鍵宛てに暗号化してコミットする。
 set -eu
+# systemd から動くときは HOME が無い（git lfs などが失敗する）
+: "${HOME:=/root}"; export HOME
 
 DIR="${SRDC_DIR:-/opt/srdcompanion}"
 REF="${SRDC_REF:-main}"
@@ -81,6 +83,7 @@ After=network-online.target docker.service
 [Service]
 Type=oneshot
 Environment=SRDC_DIR=$DIR
+Environment=HOME=/root
 ExecStart=$DIR/srdc-sync.sh
 UNIT
   cat > /etc/systemd/system/srdc-sync.timer <<UNIT
