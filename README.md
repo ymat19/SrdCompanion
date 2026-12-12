@@ -4,7 +4,7 @@ Spatial Reality Display（Sony ELF-MN1）向けAIコンパニオン。VRMアバ�
 
 ## アーキテクチャ
 
-会話の実装は2つのモードを持ち、制御バックエンドの設定で切り替える。Unityアプリはどちらのモードでも同じものを使う。
+会話の実装は2つのモードを持つ。いまは local だけを実装していて、agents は Aniwaffle の Agents が使えるようになってから移る。
 
 - **local（現在）**：iOS端末上の音声認識（SpeechAnalyzer）、OpenAI互換のLLM、AniwaffleのTTSで会話する。AniwaffleのAgentsが使えるようになるまでの構成。
 - **agents（移行後）**：AniwaffleのAgentハーネスで会話する。Narya側でAgentsが有効になった後に移る。
@@ -15,7 +15,7 @@ flowchart TB
     classDef new fill:#cfe8ff,stroke:#2277cc,color:#123
     subgraph local["ローカル"]
         ELF["ELF-MN1（既製品）<br/>裸眼3D表示・視線センサー<br/>スピーカー・マイク"]:::existing
-        APP["Unityアプリ（新規実装・iOS）<br/>VRM描画・リップシンク<br/>状態管理・Cue再生<br/>音声経路: local=端末上の音声認識と再生<br/>agents=LiveKit"]:::new
+        APP["Unityアプリ（新規実装・iOS）<br/>ChatdollKit が土台<br/>VRM描画・リップシンク（uLipSync）<br/>表情・身振りのタグの再生<br/>音声経路: local=端末上の音声認識と再生<br/>agents=LiveKit"]:::new
         BE["会話バックエンド（AIAvatarKit・Docker）<br/>会話履歴・人格<br/>APIキーを保持"]:::new
         GW["llm-gateway（claude-code-openai-wrapper・Docker）<br/>OpenAI互換API<br/>Claude Agent SDK"]:::new
         ELF --- APP
@@ -39,7 +39,7 @@ flowchart TB
     BE <-.->|"制御（データのみ）+ API"| LK2
 ```
 
-青＝新規、灰＝既製品・既存サービス。実線が local、点線が agents の接続。新規に作るのはUnityアプリ、制御バックエンド、語彙とキャラクターの定義。
+青＝新規、灰＝既製品・既存サービス。実線が local、点線が agents の接続。新規に作るのはUnityアプリ、会話バックエンド、語彙とキャラクターの定義。
 
 ## 仕様
 
@@ -47,7 +47,7 @@ flowchart TB
 - 声はAniwaffle（Waffle Flash）。
 - local：音声認識はiOS端末上の SpeechAnalyzer（SpeechTranscriber、`ja_JP`。SpeechTranscriber に対応しない端末では DictationTranscriber）で行い、確定したテキストを会話バックエンド（[AIAvatarKit](https://github.com/uezo/aiavatarkit)）の `/chat` に送り、返答を文ごとに受け取る。アプリは文ごとに `/synthesize` を呼び、バックエンドが Aniwaffle の `POST /v1/tts` で合成した音声を再生する。LLMは OpenAI 互換APIで、既定は llm-gateway（[claude-code-openai-wrapper](https://github.com/RichardAtCT/claude-code-openai-wrapper)）経由の Claude（Pro プラン）。人格は `backend/system_prompt.md`。
 - agents：AniwaffleのAgentハーネスを使う（記憶・状態遷移・Web検索込み）。ASRもAniwaffle側の提供を使う。
-- 長期記憶とWeb検索は agents でのみ使える。local では会話履歴だけを制御バックエンドが持ち、再接続時に引き継ぐ。agents へ移るときもその履歴を渡す。
+- 長期記憶とWeb検索は agents でのみ使える。local では会話履歴だけを会話バックエンド（AIAvatarKit）が持ち、アプリを再起動しても引き継ぐ。agents へ移るときもその履歴を渡す。
 - 入力は常時聞き取り。利用者が話しかけると発話に割り込める。
 - 初音声まで1〜2秒程度を目標とする。
 - リマインダー、コーディング、任意コマンド実行はしない。
@@ -55,16 +55,16 @@ flowchart TB
 ### 接続方式
 - Unityアプリは ChatdollKit の会話の流れをそのまま使い、差し込み口（LLM サービス、音声合成、音声認識）だけを家のバックエンドとApple の音声認識に向ける（[unity/README.md](unity/README.md)）。
   - local：マイクは ChatdollKit の `IOSMicrophoneProvider`（端末のエコー除去付き）、文字起こしは Swift のプラグイン（SpeechAnalyzer）。返事は ChatdollKit が文ごとに音声にして鳴らす。
-  - agents：Unityアプリが LiveKit Unity SDK で Aniwaffle の LiveKit に参加して音声を送受信する。音声は制御バックエンドを通らない。制御バックエンドは `@aniwaffle/server` の制御接続（データ専用）を受け持つ。AniwaffleにUnity用公式SDKはないため、クライアント側のやり取りはUnityで実装する。非公開の取り決めに依存するので、Aniwaffle SDKのバージョンは固定する。
-- 会話の実装は制御バックエンド内の差し替え口（`ConversationBackend`）の裏に置き、環境変数 `CONVERSATION_BACKEND`（`local` / `aniwaffle-agents`）で選ぶ。
+  - agents：Unityアプリが LiveKit Unity SDK で Aniwaffle の LiveKit に参加して音声を送受信する。音声はバックエンドを通らない。バックエンドは `@aniwaffle/server` の制御接続（データ専用）を受け持つ。AniwaffleにUnity用公式SDKはないため、クライアント側のやり取りはUnityで実装する。非公開の取り決めに依存するので、Aniwaffle SDKのバージョンは固定する。
+- いまの会話バックエンド（AIAvatarKit）は local だけを実装している。agents の接続は移行するときに足す。
 - アプリは ChatdollKit の会話の流れ（`AIAvatar`、`DialogProcessor`、`LLMContentProcessor`）で返事を文ごとに受け取って鳴らす。表情・身振りは別のメッセージではなく、返事の文の中のタグ（`[face:名前]`、`[anim:名前]`、`[outfit:id]`）で届き、ChatdollKit がその文の声と一緒に出す。
 - ELF-MN1はスピーカーとマイクが同じ筐体にあり、エコーキャンセルなしではアバターが自分の声で割り込まれる。local では ChatdollKit の `IOSMicrophoneProvider` の端末のエコー除去（voice processing）を使う。agents では LiveKit の Unity Audio を使い、`AudioProcessingOptions` でエコーキャンセル（AEC3）をかける。Platform audio は iOS での既知の不具合（破棄で Unity の音が止まる、Unity 6 でバックグラウンド移行時に壊れる）があるため使わない。
 
-### セッション
-- Unityアプリの要求でバックエンドがセッションを開始し、音声用の接続情報だけをUnityに返す。APIキーと制御権限はバックエンドから出さない。
-- アプリがバックグラウンドに移ったらセッションを終了する。無音では終了しない（常に聞き取る）。切れた接続はサーバーの WebSocket ping/pong で見つけて閉じる。
-- 切断したら同じセッションは再利用せず、間隔を空けて新しいセッションを開始する。それまでの会話履歴を引き継ぐ。
-- 長期記憶のため、利用者ごとに固定のUUID（`endUserId`）を使う。
+### 会話の続き
+- local：アプリは発話ごとにバックエンドへ HTTP で要求する（`/chat`、`/synthesize`、返事を遮ったときの `/interrupted`）。張り続ける接続やセッションの発行は無い。APIキーはバックエンドだけが持ち、アプリはアプリ専用トークンを Bearer で送る。
+- 会話の続きは AIAvatarKit の `context_id` で決まる。アプリは返事で受け取った `context_id` を端末に保存し（`CompanionAIAvatarKitService`）、時間で切らず、アプリを再起動しても使い続ける。バックエンドも履歴を時間で切らない（SQLite、直近 100 件）。
+- 利用者ごとに固定のUUID（`endUserId`。初回に作って端末に保存）を `user_id` として送る。
+- agents（移行後）：Unityアプリの要求でバックエンドがセッションを開始し、音声用の接続情報だけをUnityに返す。APIキーと制御権限はバックエンドから出さない。
 
 ### バックエンドの保護
 - バックエンドとllm-gatewayはローカルネットワーク内に置き、公開エンドポイントを持たない。llm-gatewayはComposeの内部ネットワークだけに開く。
