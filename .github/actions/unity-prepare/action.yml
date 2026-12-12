@@ -56,6 +56,10 @@ runs:
         mkdir -p unity/Assets/Avatar unity/Assets/Motions
         cp "private-assets/$vrm" unity/Assets/Avatar/avatar.vrm
         cp "$profile" unity/Assets/Avatar/avatar.json
+        # 服の衣装（再配布できないので非公開リポジトリから。展開先は unity/.gitignore 済み）
+        jq -r '.outfits[]?.package // empty' "$profile" | while read -r pkg; do
+          python3 ci/import_unitypackage.py "private-assets/$pkg" unity
+        done
         # profile の意図の名前を照らす語彙（BuildIOS が読む）
         yq -o=json agent/vocabulary.yaml > unity/Assets/Avatar/vocabulary.json
         cp private-assets/motions/*.vrma unity/Assets/Motions/

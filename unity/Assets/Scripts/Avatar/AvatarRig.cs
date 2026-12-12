@@ -11,6 +11,7 @@ namespace SrdCompanion
         public CueScheduler Scheduler { get; private set; }
         public AvatarExpression Expression { get; private set; }
         public LipSync LipSync { get; private set; }
+        public AvatarOutfit Outfit { get; private set; }
 
         void Awake()
         {
@@ -25,6 +26,7 @@ namespace SrdCompanion
             voice.SpeechEnded += OnSpeechEnded;
             voice.AudioReceived += OnAudio;
             voice.StateChanged += OnStateChanged;
+            Scheduler.CueStarted += OnCue;
         }
 
         void OnDestroy()
@@ -36,6 +38,7 @@ namespace SrdCompanion
             voice.SpeechEnded -= OnSpeechEnded;
             voice.AudioReceived -= OnAudio;
             voice.StateChanged -= OnStateChanged;
+            Scheduler.CueStarted -= OnCue;
         }
 
         /// <summary>VRM を読み込んだら呼ぶ。前のアバターの表情・口パクは外す</summary>
@@ -48,6 +51,14 @@ namespace SrdCompanion
             if (voice != null) Expression.SetState(voice.State);
             LipSync = avatar.gameObject.AddComponent<LipSync>();
             LipSync.Bind(avatar, Scheduler, voice != null ? () => voice.LipSyncLevel : (System.Func<float>)null);
+            // 服（ビルド時にアバター設定から付く）。着られる服を hello で送り、会話の Cue で着替える
+            Outfit = avatar.GetComponent<AvatarOutfit>();
+            if (voice != null) voice.Outfits = Outfit != null ? Outfit.Infos() : null;
+        }
+
+        void OnCue(Cue c)
+        {
+            if (c.kind == "outfit" && Outfit != null) Outfit.Apply(c.name);
         }
 
         void OnCues(int replyId, Cue[] cues, bool final) => Scheduler.AddCues(replyId, cues);

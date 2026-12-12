@@ -28,6 +28,9 @@
 /Assets/csc.rsp*
 /Assets/Resources/SrdcDefaults.json*
 /Assets/Avatar/
+# 服の衣装（unitypackage から展開）
+/Assets/IMERIS_maid/
+/Assets/IMERIS_maid.meta
 /Assets/Avatar.meta
 /Assets/Motions/
 /Assets/Motions.meta

@@ -27,7 +27,8 @@ namespace SrdCompanion
 
         public bool IsOpen => _ws != null && _ws.State == WebSocketState.Open;
 
-        public async Task ConnectAsync(Uri wsUri, string token, string endUserId)
+        /// <param name="outfits">hello を送るときに読む（接続を待つ間にアバターが置かれるため）</param>
+        public async Task ConnectAsync(Uri wsUri, string token, string endUserId, Func<OutfitInfo[]> outfits = null)
         {
             Dispose();
             var cts = new CancellationTokenSource();
@@ -42,7 +43,7 @@ namespace SrdCompanion
             }
             if (_ws != ws) return; // 待つ間に閉じられた
             _ = ReceiveLoop(ws, cts.Token);
-            await SendAsync(ClientMessages.Hello(token, endUserId));
+            await SendAsync(ClientMessages.Hello(token, endUserId, outfits?.Invoke()));
         }
 
         /// <summary>JSON を1件送る。閉じていれば何もしない（例外は投げない）</summary>

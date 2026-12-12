@@ -1,4 +1,4 @@
-import type { Cue, Transport } from '../protocol.js'
+import type { Cue, Outfit, Transport } from '../protocol.js'
 import type { ChatMessage } from '../llm.js'
 
 /** 会話実装が Unity へ出すもの。WebSocket への書き出しはセッション側が受け持つ。 */
@@ -16,6 +16,8 @@ export interface StartOptions {
   /** 前のセッションまでの会話履歴 */
   history: ChatMessage[]
   events: ConversationEvents
+  /** アバターが着替えられる服（アプリが hello で送る。2着以上なら LLM が着替えられる） */
+  outfits?: Outfit[]
 }
 
 /** 会話の差し替え口。CONVERSATION_BACKEND=local | aniwaffle-agents で選ぶ。 */
