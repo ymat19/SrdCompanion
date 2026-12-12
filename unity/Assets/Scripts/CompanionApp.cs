@@ -136,6 +136,10 @@ namespace SrdCompanion
                 if (_room == null) _room = Instantiate(roomPrefab);
                 _room.Fit(origin, PanelWidth, boxHeight, boxDepth, avatar.transform, z, BodyWidth(avatar, height));
             }
+            // 動きの中で頭や手が前の面を越えたら、その分だけ奥へ押し戻す（背中が奥の面に当たるまで）
+            var guard = avatar.GetComponent<FrontPlaneGuard>();
+            if (guard == null) guard = avatar.AddComponent<FrontPlaneGuard>();
+            guard.Init(origin, boxDepth * DepthInset, boxDepth * (1 - DepthInset) - z - back / scale, boxDepth);
         }
 
         /// <summary>
