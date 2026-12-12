@@ -204,6 +204,83 @@ namespace SrdCompanion.Editor
             EditorApplication.Exit(0);
         }
 
+        /// <summary>
+        /// CI の入口（e2e テスト用）: 同じ設定・同じシーンで iOS シミュレータ用の Xcode プロジェクトを書き出す。
+        /// e2e 用のフック（スクリプト定義 SRDC_E2E）はこのビルドにだけ入る。
+        /// Sony プラグインのネイティブライブラリは実機用なので、このビルドでは外し、その関数を何もしない関数で埋める
+        /// （シミュレータには ELF-MN1 がつながらない）。終わったら元に戻す。
+        /// </summary>
+        public static void BuildSimulator()
+        {
+            Configure();
+            var output = Env("BUILD_OUTPUT_SIM", "Build/iOS-sim");
+            var excluded = new System.Collections.Generic.List<PluginImporter>();
+            const string stubPath = "Assets/Plugins/iOS/SrdcSimulatorStubs.c";
+            BuildReport report;
+            try
+            {
+                foreach (var importer in PluginImporter.GetAllImporters())
+                {
+                    if (!importer.assetPath.StartsWith("Assets/SRDisplayUnityPlugin/") || !importer.isNativePlugin) continue;
+                    if (!importer.GetCompatibleWithPlatform(BuildTarget.iOS)) continue;
+                    importer.SetCompatibleWithPlatform(BuildTarget.iOS, false);
+                    importer.SaveAndReimport();
+                    excluded.Add(importer);
+                    Debug.Log($"simulator: excluded {importer.assetPath}");
+                }
+                File.WriteAllText(stubPath, SonyStubs());
+                AssetDatabase.ImportAsset(stubPath);
+
+                PlayerSettings.iOS.sdkVersion = iOSSdkVersion.SimulatorSDK;
+                PlayerSettings.iOS.simulatorSdkArchitecture = AppleMobileArchitectureSimulator.ARM64;
+                report = BuildPipeline.BuildPlayer(new BuildPlayerOptions
+                {
+                    scenes = new[] { ScenePath },
+                    locationPathName = output,
+                    target = BuildTarget.iOS,
+                    options = BuildOptions.None,
+                    extraScriptingDefines = new[] { "SRDC_E2E" },
+                });
+            }
+            finally
+            {
+                PlayerSettings.iOS.sdkVersion = iOSSdkVersion.DeviceSDK;
+                foreach (var importer in excluded)
+                {
+                    importer.SetCompatibleWithPlatform(BuildTarget.iOS, true);
+                    importer.SaveAndReimport();
+                }
+                AssetDatabase.DeleteAsset(stubPath);
+            }
+            var s = report.summary;
+            Debug.Log($"Simulator build {s.result}: {s.totalErrors} errors, {s.totalSize} bytes, {s.totalTime}");
+            EditorApplication.Exit(s.result == BuildResult.Succeeded ? 0 : 1);
+        }
+
+        /// <summary>Sony プラグインの C# が DllImport で呼ぶ関数を、0 を返すだけの C 関数にする（シミュレータ用）</summary>
+        static string SonyStubs()
+        {
+            var names = new System.Collections.Generic.SortedDictionary<string, string>();
+            var decl = new System.Text.RegularExpressions.Regex(
+                @"\[DllImport\((?<args>[^\]]*)\)\]\s*(?:\[[^\]]*\]\s*)*(?:(?:public|private|internal|protected|static|extern|unsafe|new)\s+)+(?<ret>[\w\.]+(?:\[\])?\*?)\s+(?<name>\w+)\s*\(");
+            var entry = new System.Text.RegularExpressions.Regex(@"EntryPoint\s*=\s*""(?<e>[^""]+)""");
+            foreach (var file in Directory.GetFiles("Assets/SRDisplayUnityPlugin", "*.cs", SearchOption.AllDirectories))
+            {
+                foreach (System.Text.RegularExpressions.Match m in decl.Matches(File.ReadAllText(file)))
+                {
+                    var e = entry.Match(m.Groups["args"].Value);
+                    var name = e.Success ? e.Groups["e"].Value : m.Groups["name"].Value;
+                    var ret = m.Groups["ret"].Value;
+                    names[name] = ret == "void" ? "void" : ret == "float" || ret == "Single" ? "float" : ret == "double" || ret == "Double" ? "double" : "long";
+                }
+            }
+            var sb = new System.Text.StringBuilder("// シミュレータ用の Sony プラグインの代わり（BuildIOS.BuildSimulator が作り、ビルド後に消す）\n");
+            foreach (var kv in names)
+                sb.Append(kv.Value == "void" ? $"void {kv.Key}(void) {{}}\n" : $"{kv.Value} {kv.Key}(void) {{ return 0; }}\n");
+            Debug.Log($"simulator: {names.Count} Sony native functions stubbed");
+            return sb.ToString();
+        }
+
 #if UNITY_IOS
         [PostProcessBuild(2000)]
         public static void PostProcess(BuildTarget target, string path)

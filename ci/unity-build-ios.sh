@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # unityci/editor コンテナの中で実行する: ライセンス認証 → iOS 用 Xcode プロジェクトの書き出し → ライセンス返却。
-# 環境変数: UNITY_LICENSE（.ulf の中身）、UNITY_EMAIL、UNITY_PASSWORD（あればシリアル認証）、PROJECT_PATH、BUILD_OUTPUT
+# 環境変数: UNITY_LICENSE（.ulf の中身）、UNITY_EMAIL、UNITY_PASSWORD（あればシリアル認証）、PROJECT_PATH、BUILD_OUTPUT、BUILD_OUTPUT_SIM（あれば e2e 用のシミュレータ版も）
 # 秘密情報は表示しない。
 set -euo pipefail
 
@@ -74,3 +74,23 @@ if [[ $code -ne 0 ]]; then
 fi
 test -d "$BUILD_OUTPUT/Unity-iPhone.xcodeproj"
 echo "Xcode project: $BUILD_OUTPUT"
+
+# e2e テスト用: 同じプロジェクトから iOS シミュレータ用も書き出す（BUILD_OUTPUT_SIM があるとき）
+if [[ -n "${BUILD_OUTPUT_SIM:-}" ]]; then
+  echo "Building iOS Simulator Xcode project (e2e)"
+  export BUILD_OUTPUT_SIM
+  set +e
+  unity-editor -batchmode -nographics -logFile /tmp/build-sim.log \
+    -projectPath "$PROJECT_PATH" -buildTarget iOS \
+    -executeMethod SrdCompanion.Editor.BuildIOS.BuildSimulator
+  code=$?
+  set -e
+  grep -viE "serial|password|DeveloperData" /tmp/build-sim.log | grep -E "^simulator:|Simulator build|error|Error|Exception" | tail -80 || true
+  if [[ $code -ne 0 ]]; then
+    echo "::error::Unity simulator build failed (exit $code)"
+    grep -viE "serial|password|DeveloperData" /tmp/build-sim.log | tail -150
+    exit $code
+  fi
+  test -d "$BUILD_OUTPUT_SIM/Unity-iPhone.xcodeproj"
+  echo "Simulator Xcode project: $BUILD_OUTPUT_SIM"
+fi

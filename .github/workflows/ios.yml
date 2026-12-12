@@ -44,6 +44,10 @@ jobs:
   unity:
     runs-on: ubuntu-latest
     timeout-minutes: 90
+    # Unity Personal は同時に使える認証数に上限があるので、Unity を起動するジョブはリポジトリ全体で1本ずつ
+    concurrency:
+      group: unity-license
+      cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
 
@@ -98,7 +102,7 @@ jobs:
           docker run --rm --shm-size=2g \
             -e UNITY_LICENSE -e UNITY_EMAIL -e UNITY_PASSWORD -e SRDC_BACKEND_URLS -e SRDC_SHARED_TOKEN \
             -e BUILD_NUMBER=${{ github.run_number }} -e APP_VERSION -e APPLE_TEAM_ID \
-            -e PROJECT_PATH=/work/unity -e BUILD_OUTPUT=/work/build/ios \
+            -e PROJECT_PATH=/work/unity -e BUILD_OUTPUT=/work/build/ios -e BUILD_OUTPUT_SIM=/work/build/ios-sim \
             -v "$PWD:/work" -w /work \
             "$UNITY_IMAGE" bash ci/unity-build-ios.sh
 
@@ -126,12 +130,93 @@ jobs:
           ARTIFACT_KEY: ${{ secrets.ASSETS_REPO_SSH_KEY }}
         run: |
           tar -czf - -C build ios | openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -pass env:ARTIFACT_KEY -out xcode-project.tgz.enc
+          tar -czf - -C build ios-sim | openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -pass env:ARTIFACT_KEY -out xcode-sim.tgz.enc
 
       - uses: actions/upload-artifact@v4
         with:
           name: xcode-project
           path: xcode-project.tgz.enc
           retention-days: 1
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: xcode-sim
+          path: xcode-sim.tgz.enc
+          retention-days: 1
+
+  # リリースゲート: 作ったアプリを iOS シミュレータで起動し、本物のバックエンド（上流の LLM と TTS だけ偽物）と会話させる。
+  # アバターが描かれ、返事の声が届いて鳴り、口が動くことを確かめる。通らなければ TestFlight には上げない
+  e2e:
+    needs: unity
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            ci
+            backend
+            agent
+
+      - uses: actions/download-artifact@v4
+        with: { name: xcode-sim }
+
+      - name: Unpack
+        env:
+          ARTIFACT_KEY: ${{ secrets.ASSETS_REPO_SSH_KEY }}
+        run: |
+          OPENSSL=$(ls /opt/homebrew/opt/openssl@3/bin/openssl /usr/local/opt/openssl@3/bin/openssl 2>/dev/null | head -1)
+          "${OPENSSL:-openssl}" enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:ARTIFACT_KEY -in xcode-sim.tgz.enc | tar -xzf -
+          rm -f xcode-sim.tgz.enc
+
+      - name: Select Xcode
+        run: |
+          latest=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
+          if [ -n "$latest" ]; then sudo xcode-select -s "$latest"; fi
+          xcodebuild -version
+
+      - name: Build for Simulator
+        run: |
+          xcodebuild -project ios-sim/Unity-iPhone.xcodeproj -scheme Unity-iPhone -configuration Release \
+            -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/dd" \
+            ARCHS=arm64 CODE_SIGNING_ALLOWED=NO build > "$RUNNER_TEMP/xcodebuild.log" 2>&1 || {
+              grep -E "error:|Undefined symbols|ld: " "$RUNNER_TEMP/xcodebuild.log" | head -80
+              tail -60 "$RUNNER_TEMP/xcodebuild.log"
+              exit 1
+            }
+          tail -5 "$RUNNER_TEMP/xcodebuild.log"
+
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+
+      - name: Backend (real server, fake LLM and TTS upstreams)
+        env:
+          APP_TOKEN_KEY: ${{ secrets.ASSETS_REPO_SSH_KEY }}
+        run: |
+          # アプリに焼き込んだトークンと同じ式（本番の LXC の APP_TOKEN も同じ）
+          APP_TOKEN=$(python3 -c 'import hashlib,hmac,os; print(hmac.new(os.environ["APP_TOKEN_KEY"].encode(), b"srdcompanion-app-token-v1", hashlib.sha256).hexdigest())')
+          echo "::add-mask::$APP_TOKEN"
+          (cd backend && npm ci --silent && npm run build --silent)
+          mkdir -p "$RUNNER_TEMP/backend-data" "$RUNNER_TEMP/backend-assets"
+          nohup node ci/e2e/fake-upstreams.mjs 18081 > "$RUNNER_TEMP/fake.log" 2>&1 &
+          (cd backend && PORT=18080 SHARED_TOKEN="$(openssl rand -hex 16)" APP_TOKEN="$APP_TOKEN" \
+            LLM_BASE_URL=http://127.0.0.1:18081/v1 LLM_MODEL=e2e ANIWAFFLE_BASE_URL=http://127.0.0.1:18081 ANIWAFFLE_API_KEY=e2e \
+            AGENT_DIR=../agent DATA_DIR="$RUNNER_TEMP/backend-data" ASSETS_DIR="$RUNNER_TEMP/backend-assets" \
+            nohup node dist/src/index.js > "$RUNNER_TEMP/backend.log" 2>&1 &)
+          for i in $(seq 30); do nc -z 127.0.0.1 18080 && break; sleep 1; done
+          nc -z 127.0.0.1 18080 || { cat "$RUNNER_TEMP/backend.log"; exit 1; }
+
+      - name: Run the app in the iOS Simulator
+        run: |
+          pip3 install --quiet --break-system-packages pillow 2>/dev/null || pip3 install --quiet pillow
+          APP=$(ls -d "$RUNNER_TEMP"/dd/Build/Products/Release-iphonesimulator/*.app | head -1)
+          bash ci/e2e/run-simulator.sh "$APP" http://127.0.0.1:18080
+
+      - name: Backend log
+        if: always()
+        run: |
+          grep -v '"metric"' "$RUNNER_TEMP/backend.log" 2>/dev/null | tail -40 || true
+          tail -5 "$RUNNER_TEMP/fake.log" 2>/dev/null || true
 
   sign:
     needs: unity
@@ -219,7 +304,8 @@ jobs:
           retention-days: 1
 
   testflight:
-    needs: sign
+    # e2e（シミュレータでの実アプリの検証）を通ったビルドだけ上げる
+    needs: [sign, e2e]
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:

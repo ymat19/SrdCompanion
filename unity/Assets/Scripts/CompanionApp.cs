@@ -38,6 +38,9 @@ namespace SrdCompanion
         Vrm10Instance _avatar;
         string _status = "";
 
+        /// <summary>画面の状態表示（アプリの問題があればそれ、無ければ接続と音声の状態）</summary>
+        public string StatusText => string.IsNullOrEmpty(_status) ? voice?.Status : _status;
+
         void Awake()
         {
             Application.targetFrameRate = 60;
@@ -57,6 +60,9 @@ namespace SrdCompanion
                 rig = gameObject.AddComponent<AvatarRig>();
                 rig.voice = voice;
             }
+#if SRDC_E2E
+            gameObject.AddComponent<E2eProbe>();
+#endif
         }
 
         void Start()
@@ -107,8 +113,7 @@ namespace SrdCompanion
             float w = Screen.width / s - 20;
             GUILayout.BeginArea(new Rect(10, 40, w, Screen.height / s - 50));
             var display = displayMode != null && displayMode.Mode == DisplayMode.SpatialRealityDisplay ? "ELF-MN1" : "画面";
-            var status = string.IsNullOrEmpty(_status) ? voice?.Status : _status;
-            GUILayout.Label($"{State} / {display} / {status}");
+            GUILayout.Label($"{State} / {display} / {StatusText}");
             voice?.DrawGui();
             GUILayout.EndArea();
         }
