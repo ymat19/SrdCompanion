@@ -56,6 +56,8 @@ runs:
         mkdir -p unity/Assets/Avatar unity/Assets/Motions
         cp "private-assets/$vrm" unity/Assets/Avatar/avatar.vrm
         cp "$profile" unity/Assets/Avatar/avatar.json
+        # profile の意図の名前を照らす語彙（BuildIOS が読む）
+        yq -o=json agent/vocabulary.yaml > unity/Assets/Avatar/vocabulary.json
         cp private-assets/motions/*.vrma unity/Assets/Motions/
         # Final IK と待機モーション（Asset Store 品、公開リポジトリには入れない）
         [ -f ci/import-motion-assets.sh ] && bash ci/import-motion-assets.sh private-assets unity

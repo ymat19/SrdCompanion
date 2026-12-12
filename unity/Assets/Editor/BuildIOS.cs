@@ -28,6 +28,8 @@ namespace SrdCompanion.Editor
         const string AvatarPath = "Assets/Avatar/avatar.vrm";
         // アバターごとの設定（任意。CI が unity/Avatars/<id>/profile.json を VRM と一緒に置く。形は AvatarProfile）
         const string AvatarProfilePath = "Assets/Avatar/avatar.json";
+        // 表情・身振りの語彙（agent/vocabulary.yaml を CI が JSON にして置く）。アバター設定の意図の名前を照らす
+        const string VocabularyPath = "Assets/Avatar/vocabulary.json";
         // 取り込んだアバターに手を加えた Prefab Variant（元の VRM は変えない。Assets/Avatar は gitignore 済みで CI が毎回作る）
         const string AvatarVariantPath = "Assets/Avatar/avatar.prefab";
         // 設定の表情を足した VRM10Object（取り込んだものの複製。Variant の Vrm10Instance はこれを指す）
@@ -93,6 +95,11 @@ namespace SrdCompanion.Editor
             if (vrm == null)
                 throw new BuildFailedException($"アバターを VRM として取り込めない: {AvatarPath}");
             var profile = AvatarProfile.Load(AvatarProfilePath);
+            if (profile.intents.Count > 0 || profile.tail != null)
+            {
+                if (!File.Exists(VocabularyPath)) throw new BuildFailedException($"語彙が無い: {VocabularyPath}（CI が agent/vocabulary.yaml から作る）");
+                profile.CheckNames(Newtonsoft.Json.Linq.JObject.Parse(File.ReadAllText(VocabularyPath)), AvatarProfilePath);
+            }
             credit = string.IsNullOrWhiteSpace(profile.credit) ? AvatarProfile.CreditFromMeta(vrm.Vrm?.Meta) : profile.credit.Trim();
             Debug.Log($"avatar: {AvatarPath} -> {prefab.name}, credit: {credit}");
             return CreateAvatarVariant(prefab, profile);
