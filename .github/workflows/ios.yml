@@ -6,9 +6,9 @@ name: ios
 on:
   push:
     branches: [main]
-    paths: ['unity/**', 'ci/import*', 'ci/ios/**', 'ci/age-cache.sh', 'ci/e2e/**', '.github/actions/unity-prepare/**', '.github/workflows/ios.yml']
+    paths: ['unity/**', 'ci/import*', 'ci/ios/**', 'ci/age-cache.sh', 'ci/e2e/**', 'Gemfile*', 'fastlane/**', '.github/actions/unity-prepare/**', '.github/workflows/ios.yml']
   pull_request:
-    paths: ['unity/**', 'ci/import*', 'ci/ios/**', 'ci/age-cache.sh', 'ci/e2e/**', '.github/actions/unity-prepare/**', '.github/workflows/ios.yml']
+    paths: ['unity/**', 'ci/import*', 'ci/ios/**', 'ci/age-cache.sh', 'ci/e2e/**', 'Gemfile*', 'fastlane/**', '.github/actions/unity-prepare/**', '.github/workflows/ios.yml']
   workflow_dispatch:
 
 permissions:
@@ -379,6 +379,47 @@ jobs:
         run: |
           rm -rf "$RUNNER_TEMP/asc"
           [ -z "${SSH_AGENT_PID:-}" ] || kill "$SSH_AGENT_PID" 2>/dev/null || true
+
+  # TestFlight への配信の結果（Apple の処理と内部テスターへの配信）を実際の値で確かめる。
+  # 配信を遅らせないよう sign の後ろの別ジョブにし、Linux で待つ
+  delivery:
+    needs: sign
+    runs-on: ubuntu-latest
+    timeout-minutes: 70
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            Gemfile
+            Gemfile.lock
+            fastlane
+          sparse-checkout-cone-mode: false
+
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: '3.3'
+          bundler-cache: true
+
+      - name: Check TestFlight delivery (fastlane)
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        run: bundle exec fastlane ios testflight_delivery build_number:${{ github.run_number }}
+
+      - name: Open an issue
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          gh api "repos/${{ github.repository }}/issues" \
+            -f title="build ${{ github.run_number }} が TestFlight の内部テスターに届いていない" \
+            -f body="main の ${{ github.sha }} から作った build ${{ github.run_number }} の配信を確かめたところ、処理に失敗したか、内部テスターに届いていなかった。
+          確認の結果: ${RUN_URL}" >/dev/null
 
   # e2e が落ちたら Issue を開くだけ。取り下げるかどうかは失敗の中身を見て判断する（自動では取り下げない）
   report-e2e-failure:
