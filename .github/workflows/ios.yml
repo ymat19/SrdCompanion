@@ -624,10 +624,10 @@ jobs:
 
   # e2e が落ちたら Issue を開くだけ。取り下げるかどうかは失敗の中身を見て判断する（自動では取り下げない）
   report-e2e-failure:
-    # 検証が落ちたとき（e2e の失敗）と、検証を走らせられなかったとき（unity-sim の失敗）だけ。
-    # 新しい main の検証に置き換えられて取り消されたときは出さない
+    # 検証が落ちたとき（e2e の失敗）と、検証を走らせられなかったとき（unity-sim の失敗・取り消し）。
+    # verify の列は待ちを取り消さない（queue: max）ので、取り消しは配信したのに検証されなかったことを意味する
     needs: [unity-sim, e2e, sign]
-    if: always() && needs.sign.result == 'success' && (needs.e2e.result == 'failure' || needs.unity-sim.result == 'failure')
+    if: always() && needs.sign.result == 'success' && (needs.e2e.result == 'failure' || needs.unity-sim.result == 'failure' || needs.unity-sim.result == 'cancelled')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
