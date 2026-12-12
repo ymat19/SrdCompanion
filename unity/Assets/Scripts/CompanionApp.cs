@@ -3,6 +3,7 @@
 // アバターはビルド時に VRM から取り込んだもの（BuildIOS.EnsureAvatar）を起動時に置く。
 using System;
 using SRD.Core;
+using SrdCompanion.Motion;
 using UniVRM10;
 using UnityEngine;
 
@@ -70,6 +71,24 @@ namespace SrdCompanion
 #endif
         }
 
+        // 診断: 配置した後に表示空間の原点（SRD マネージャーの Transform）が変わるか。Sony のプラグインが後から動かすかを確かめる
+        (Vector3 position, Quaternion rotation, Vector3 scale)? _placedOrigin;
+        int _originChanges;
+        const int MaxOriginLogs = 10;
+
+        void LateUpdate()
+        {
+            if (_placedOrigin == null || srdManager == null || _originChanges >= MaxOriginLogs) return;
+            var o = srdManager.transform;
+            var now = (o.position, o.rotation, o.lossyScale);
+            var was = _placedOrigin.Value;
+            if (now.position == was.position && now.rotation == was.rotation && now.lossyScale == was.scale) return;
+            _originChanges++;
+            Debug.Log($"[origin] changed after placing ({_originChanges}/{MaxOriginLogs}) at {Time.time:F2}s: position {was.position:F4} -> {now.position:F4}, " +
+                      $"rotation {was.rotation.eulerAngles:F1} -> {now.rotation.eulerAngles:F1}, scale {was.scale:F3} -> {now.lossyScale:F3}");
+            _placedOrigin = now;
+        }
+
         void Start()
         {
             if (avatarPrefab == null)
@@ -115,7 +134,10 @@ namespace SrdCompanion
             var bounds = new Bounds(root, Vector3.zero);
             foreach (var r in avatar.GetComponentsInChildren<Renderer>()) bounds.Encapsulate(r.bounds);
             float height = Mathf.Max(0.01f, bounds.size.y);
-            float reach = ForwardReach(avatar, root.z);
+            // 前へ届く距離: ビルド時にアイドルと身振りをこのアバターで再生して測った値（腰から）。無ければボーンの長さから出す最大値
+            var motion = MotionLibrary.Load();
+            bool sampled = motion != null && motion.forwardFromHips > 0f;
+            float reach = sampled ? motion.forwardFromHips : ForwardReach(avatar, root.z);
             float back = Mathf.Max(0f, root.z - bounds.min.z);
             var animator = avatar.GetComponent<Animator>();
             var hips = animator != null && animator.isHuman ? animator.GetBoneTransform(HumanBodyBones.Hips) : null;
@@ -133,6 +155,7 @@ namespace SrdCompanion
             srdManager.SRDViewSpaceScale = scale;
             var origin = srdManager.transform;
             origin.localScale = Vector3.one * scale;
+            _placedOrigin = (origin.position, origin.rotation, origin.lossyScale);
             avatar.transform.rotation = origin.rotation * Quaternion.Euler(0, 180, 0); // 利用者の方を向く
 
             if (roomPrefab != null)
@@ -153,7 +176,7 @@ namespace SrdCompanion
                 avatar.AddComponent<Seating>().Init(origin, hips, stand, seatHips, () => displayMode.Reframe());
                 // 前の面と奥の壁からの距離（m）。座ると太ももが前に水平に出る
                 float hipsZ = seatHips.z * scale;
-                Debug.Log($"[place] height={height:F2} m, reach={reach:F2} m, back={hipsBack:F2} m, scale={scale:F2}, seated hips=({seatHips.y * scale:F2}, {hipsZ:F2}) m, " +
+                Debug.Log($"[place] height={height:F2} m, reach={reach:F2} m ({(sampled ? "sampled: " + motion.forwardFromHipsSource : "bones")}), back={hipsBack:F2} m, scale={scale:F2}, seated hips=({seatHips.y * scale:F2}, {hipsZ:F2}) m, " +
                           $"stand z={stand.z * scale:F2} m; seated: knees {hipsZ - thighLength:F2} m / fingertips {hipsZ - reach:F2} m behind the front plane, " +
                           $"back {_room.BackWallZ * scale - hipsZ - hipsBack:F2} m before the back wall");
                 return;

@@ -93,7 +93,6 @@ namespace SrdCompanion.Motion
         }
 
         HumanPose _current, _gesture;
-        static bool[] _isLeg;
 
         /// <summary>座っている割合（0..1）。座っている間は身振りで脚と腰の位置を動かさない</summary>
         public float Seated { get; set; }
@@ -112,29 +111,14 @@ namespace SrdCompanion.Motion
             if (_active.Count == 0 || sink == null) return;
 
             sink.GetHumanPose(ref _current);
-            if (_isLeg == null)
-            {
-                _isLeg = new bool[HumanTrait.MuscleCount];
-                for (int i = 0; i < _isLeg.Length; i++)
-                {
-                    var n = HumanTrait.MuscleName[i];
-                    _isLeg[i] = n.Contains("Leg") || n.Contains("Foot") || n.Contains("Toes");
-                }
-            }
-            float stand = 1f - Mathf.Clamp01(Seated);
             foreach (var a in _active)
             {
                 float w = a.Weight(now);
                 if (w <= 0f) continue;
                 Weight = Mathf.Max(Weight, w);
                 a.Clip.Pose.GetHumanPose(ref _gesture);
-                for (int i = 0; i < _current.muscles.Length; i++)
-                    _current.muscles[i] = Mathf.Lerp(_current.muscles[i], _gesture.muscles[i], _isLeg[i] ? w * stand : w);
-                _current.bodyRotation = Quaternion.Slerp(_current.bodyRotation, _gesture.bodyRotation, w);
-                // 腰の位置は、身振りの最初のフレームからの変化分だけを今の腰に足す。.vrma の腰の位置は収録したリグの root から測った絶対値なので、
-                // そのまま入れると身振りが始まるたびに体ごと前後左右にずれる（屈伸や前傾のような腰の動きは残る）
                 a.BodyOrigin ??= _gesture.bodyPosition;
-                _current.bodyPosition += (_gesture.bodyPosition - a.BodyOrigin.Value) * w * stand;
+                GesturePose.Blend(ref _current, ref _gesture, a.BodyOrigin.Value, w, Seated);
             }
             sink.SetHumanPose(ref _current);
         }
@@ -148,6 +132,41 @@ namespace SrdCompanion.Motion
             }
             _clips.Clear();
             _active.Clear();
+        }
+    }
+
+    /// <summary>身振りのポーズを今のポーズに重ねる計算。実行時（VrmaGestures）とビルド時の前方の届く範囲の測定（MotionAssetsBuildStep）で同じものを使う</summary>
+    public static class GesturePose
+    {
+        static bool[] _isLeg;
+
+        /// <summary>Humanoid の脚の筋肉か（脚・足・つま先）</summary>
+        public static bool IsLegMuscle(int i)
+        {
+            if (_isLeg == null)
+            {
+                _isLeg = new bool[HumanTrait.MuscleCount];
+                for (int m = 0; m < _isLeg.Length; m++)
+                {
+                    var n = HumanTrait.MuscleName[m];
+                    _isLeg[m] = n.Contains("Leg") || n.Contains("Foot") || n.Contains("Toes");
+                }
+            }
+            return _isLeg[i];
+        }
+
+        /// <summary>
+        /// current に gesture を重み w で重ねる。座っている割合 seated（0..1）の分だけ、脚の筋肉と腰の移動は使わない。
+        /// 腰の位置は、身振りの最初のフレームの位置 bodyOrigin からの変化分だけを足す。.vrma の腰の位置は収録したリグの root から測った絶対値なので、
+        /// そのまま入れると身振りが始まるたびに体ごと前後左右にずれる（屈伸や前傾のような腰の動きは残る）
+        /// </summary>
+        public static void Blend(ref HumanPose current, ref HumanPose gesture, Vector3 bodyOrigin, float w, float seated)
+        {
+            float stand = 1f - Mathf.Clamp01(seated);
+            for (int i = 0; i < current.muscles.Length; i++)
+                current.muscles[i] = Mathf.Lerp(current.muscles[i], gesture.muscles[i], IsLegMuscle(i) ? w * stand : w);
+            current.bodyRotation = Quaternion.Slerp(current.bodyRotation, gesture.bodyRotation, w);
+            current.bodyPosition += (gesture.bodyPosition - bodyOrigin) * w * stand;
         }
     }
 }
