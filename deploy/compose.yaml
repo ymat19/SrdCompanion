@@ -29,6 +29,27 @@ services:
     networks: [default, internal]
     restart: unless-stopped
 
+  # エラー収集。Sentry 互換の Bugsink（https://www.bugsink.com/docs/docker-install/）。
+  # アプリ（Sentry Unity SDK）と backend（@sentry/node）が Sentry のプロトコルで直接送る。
+  # 保存先は名前付きボリュームの SQLite なので、コンテナを作り直しても消えない。
+  # 読み方は deploy/README.md の「エラーを読む」。
+  bugsink:
+    image: bugsink/bugsink:2.7.3@sha256:661e8796ae4f6e505d22ca8205bc7ad77214a5e9a18c820299e0f1aa4dc6b1ad
+    environment:
+      SECRET_KEY: ${BUGSINK_SECRET_KEY:?}
+      PORT: "8000"
+      BASE_URL: http://srdcompanion.local:8000
+      # アプリは srdcompanion.local か IP で来る。backend は compose のサービス名で来る
+      ALLOWED_HOSTS: srdcompanion.local,192.168.0.24,localhost,127.0.0.1,bugsink
+      TIME_ZONE: Asia/Tokyo
+    ports:
+      - "8000:8000"   # アプリが LAN から送る
+    volumes:
+      - bugsink-data:/data
+    # 2 GB の CT で backend と llm-gateway を圧迫しないように。値は導入時の docker stats の実測で決める
+    mem_limit: 512m
+    restart: unless-stopped
+
 networks:
   # backend と llm-gateway の間。外には出られない内部ネットワーク
   internal:
@@ -38,3 +59,4 @@ networks:
 
 volumes:
   backend-data:
+  bugsink-data:
