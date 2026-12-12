@@ -1,5 +1,6 @@
 // 表示先の切り替え。ELF-MN1 がつながっていれば立体表示、つながっていなければ端末の画面に普通のカメラで描く。
-// 接続と切断を見て自動で切り替える。
+// 接続と切断を見て自動で切り替える。接続は Sony の手動接続の手順（ConnectAsync / Disconnect、検出は SRDApplicationContext）どおり。
+// 映像は USB-C の外部画面（Display 1）に出るので、ELF-MN1 の検出と外部画面の両方がそろってから接続し、失敗したら条件がそろっている間だけ試し直す。
 using System;
 using SRD.Core;
 using SRD.Utils;
@@ -9,6 +10,8 @@ namespace SrdCompanion
 {
     public enum DisplayMode { Phone, SpatialRealityDisplay }
 
+    // Sony の PortraitSRDManager の async Awake より先に自動接続を切る（接続はここで Sony の手動接続の手順どおりに行う）
+    [DefaultExecutionOrder(-1000)]
     public class DisplayModeController : MonoBehaviour
     {
         public PortraitSRDManager srdManager;
@@ -19,13 +22,20 @@ namespace SrdCompanion
         public DisplayMode Mode { get; private set; } = DisplayMode.Phone;
         public event Action<DisplayMode> ModeChanged;
 
+        // 接続に失敗したときの再試行の間隔（秒）。条件（ELF-MN1 の検出・外部画面・アプリがアクティブ）が満たされている間だけ試す
+        const float FirstRetryDelay = 2f;
+        const float MaxRetryDelay = 10f;
+
         Transform _target;
         bool _connecting;
+        bool _appActive = true;
+        float _retryAt = -1;
+        float _retryDelay = FirstRetryDelay;
 
         void Awake()
         {
             if (srdManager == null) srdManager = FindFirstObjectByType<PortraitSRDManager>();
-            if (srdManager != null) srdManager.IsAutoConnectEnabled = false; // 接続はここで行う
+            if (srdManager != null) srdManager.IsAutoConnectEnabled = false;
             if (phoneCamera == null)
             {
                 var go = new GameObject("PhoneCamera");
@@ -42,18 +52,35 @@ namespace SrdCompanion
         {
             SRDApplicationContext.AddDeviceConnectionEventListener(OnDeviceCount);
             SRDApplicationContext.AddSRDErrorOccurredEventListener(OnSrdError);
+            Display.onDisplaysUpdated += OnDisplaysUpdated;
         }
 
         void OnDisable()
         {
             SRDApplicationContext.RemoveDeviceConnectionEventListener(OnDeviceCount);
             SRDApplicationContext.RemoveSRDErrorOccurredEventListener(OnSrdError);
+            Display.onDisplaysUpdated -= OnDisplaysUpdated;
         }
 
         void Start()
         {
             SetMode(DisplayMode.Phone);
-            if (SRDApplicationContext.ConnectedDeviceCount > 0) TryConnect();
+            Evaluate("start");
+        }
+
+        void Update()
+        {
+            if (_retryAt < 0 || Time.realtimeSinceStartup < _retryAt) return;
+            _retryAt = -1;
+            if (CanConnect) TryConnect();
+        }
+
+        // 許可ダイアログやコントロールセンターで非アクティブな間は試さない
+        void OnApplicationFocus(bool focus)
+        {
+            _appActive = focus;
+            if (focus) Evaluate("focus");
+            else _retryAt = -1;
         }
 
         /// <summary>端末の画面で写すアバター</summary>
@@ -63,36 +90,77 @@ namespace SrdCompanion
             FramePhoneCamera();
         }
 
-        void OnDeviceCount(uint count)
+        /// <summary>ELF-MN1 の検出（アクセサリ）と、その映像出力（外部画面）がそろい、アプリが前面にある</summary>
+        bool CanConnect =>
+            srdManager != null && !_connecting && Mode == DisplayMode.Phone && _appActive &&
+            SRDApplicationContext.ConnectedDeviceCount > 0 && Display.displays.Length >= 2;
+
+        void OnDeviceCount(uint count) => Evaluate($"devices={count}");
+
+        void OnDisplaysUpdated() => Evaluate($"displays={Display.displays.Length}");
+
+        /// <summary>状態が変わったら: ELF-MN1 が無ければ画面に戻し、接続できる条件がそろっていればすぐ試す</summary>
+        void Evaluate(string reason)
         {
-            if (count > 0) TryConnect();
-            else FallBackToPhone();
+            if (SRDApplicationContext.ConnectedDeviceCount == 0)
+            {
+                _retryAt = -1;
+                if (Mode == DisplayMode.SpatialRealityDisplay) FallBackToPhone();
+                return;
+            }
+            Debug.Log($"[display] {reason}: devices={SRDApplicationContext.ConnectedDeviceCount}, displays={Display.displays.Length}, active={_appActive}, mode={Mode}");
+            if (!CanConnect) return;
+            _retryDelay = FirstRetryDelay;
+            TryConnect();
         }
 
         void OnSrdError(SRDApplicationContext.SRDErrorType error)
         {
+            Debug.LogWarning($"[display] ELF-MN1: {error}");
+            if (Mode != DisplayMode.SpatialRealityDisplay) return; // 接続中の失敗は TryConnect が再試行する
             if (error == SRDApplicationContext.SRDErrorType.ERROR_DEVICE_LOST ||
                 error == SRDApplicationContext.SRDErrorType.ERROR_CONNECTION_LOST ||
                 error == SRDApplicationContext.SRDErrorType.ERROR_DEVICE_NOT_FOUND)
+            {
                 FallBackToPhone();
+                ScheduleRetry();
+            }
         }
 
         async void TryConnect()
         {
-            if (srdManager == null || _connecting || Mode == DisplayMode.SpatialRealityDisplay) return;
+            if (!CanConnect) return;
             _connecting = true;
+            bool ok = false;
             try
             {
-                if (await srdManager.ConnectAsync()) SetMode(DisplayMode.SpatialRealityDisplay);
+                // Sony の InitAsync は失敗すると SRD マネージャーの GameObject を無効にする。有効に戻してから試す
+                if (!srdManager.gameObject.activeSelf) srdManager.gameObject.SetActive(true);
+                ok = await srdManager.ConnectAsync();
             }
             catch (Exception e)
             {
-                Debug.LogWarning($"ELF-MN1 に接続できない: {e.Message}");
+                Debug.LogWarning($"[display] ELF-MN1 に接続できない: {e.Message}");
             }
             finally
             {
                 _connecting = false;
             }
+            Debug.Log($"[display] connect {(ok ? "ok" : "failed")}: devices={SRDApplicationContext.ConnectedDeviceCount}, displays={Display.displays.Length}");
+            if (ok)
+            {
+                _retryDelay = FirstRetryDelay;
+                SetMode(DisplayMode.SpatialRealityDisplay);
+            }
+            else ScheduleRetry();
+        }
+
+        /// <summary>条件がそろっている間だけ、間隔を広げながら試し直す。そろっていなければ次の状態の変化を待つ</summary>
+        void ScheduleRetry()
+        {
+            if (!CanConnect) return;
+            _retryAt = Time.realtimeSinceStartup + _retryDelay;
+            _retryDelay = Mathf.Min(_retryDelay * 2f, MaxRetryDelay);
         }
 
         void FallBackToPhone()
