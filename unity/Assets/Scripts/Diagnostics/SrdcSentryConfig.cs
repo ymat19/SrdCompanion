@@ -33,10 +33,6 @@ namespace SrdCompanion
             options.AttachScreenshot = false;
             options.AttachViewHierarchy = false;
             options.Release = $"srdcompanion@{Application.version}";
-#if SRDC_E2E
-            // e2e（シミュレータ）は CI の中で回数を数えて判定する。自宅には送らない
-            options.Enabled = false;
-#endif
         }
     }
 }

@@ -1,8 +1,8 @@
-// 会話の組み立て。ChatdollKit のデモの Main08 と同じ役割（ChatdollKit の部品の設定、アニメーションの登録、アバターの有効化）。
-// 部品（AIAvatar、ModelController、ChatGPTService ほか）はビルド時に BuildIOS がこのオブジェクトに付ける。
+// 会話の組み立て。ChatdollKit のデモの Main と同じ役割（ChatdollKit の部品の設定、アニメーションの登録、アバターの有効化）。
+// 部品（AIAvatar、ModelController、AIAvatarKitService ほか）はビルド時に BuildIOS がこのオブジェクトに付ける。
 // - 会話: 家のバックエンド（AIAvatarKit）に ChatdollKit の AIAvatarKitService でつなぐ（LLM と鍵はバックエンドにだけある。ApiKey はアプリ専用トークン）。
 //   システムプロンプトはバックエンドが持ち、このアバターの表情・身振り・服の一覧を system_prompt_params（faces, animations, outfits）で渡す
-// - TTS: AIAvatarKitSpeechSynthesizer でバックエンドの /tts へ（バックエンドが Aniwaffle を呼ぶ）
+// - TTS: AIAvatarKitSpeechSynthesizer でバックエンドの /synthesize へ（バックエンドが Aniwaffle を呼ぶ）
 // - STT: AppleSpeechListener（端末内の SpeechAnalyzer）。マイクは ChatdollKit のネイティブマイク（回り込み除去つき）
 // - 表情・口・まばたき: VRM 1.0 用の部品（このフォルダ）。体: AGIA の Animator（ChatdollKit の AGIARegistry）
 using System;
@@ -33,11 +33,8 @@ namespace SrdCompanion.Chatdoll
         [Tooltip("Aniwaffle の音タグ（[laughing] の形）。ChatdollKit の文の分解で消えないように退避する")]
         public List<string> soundTags = new() { "laughing", "gasping", "sighing", "sniffing", "groaning", "crying", "coughing" };
 
-        [Tooltip("返事に失敗したときの一言。AIAvatar の ErrorVoice（BuildIOS が入れる）と吹き出しに使う")]
+        [Tooltip("返事に失敗したときの一言。BuildIOS が AIAvatar の ErrorVoice に入れる（ChatdollKit が声と吹き出しに出す）")]
         public string errorLine = "ごめんね、いまはお返事できないみたい。";
-
-        /// <summary>返事に失敗した（吹き出しに errorLine を出す）</summary>
-        public event Action Failed;
 
         /// <summary>LLM が [outfit:id] を書いた（着替え）</summary>
         public event Action<string> OutfitRequested;
@@ -106,18 +103,15 @@ namespace SrdCompanion.Chatdoll
                 LastError = ex?.Message;
                 AppSettings.NextCandidate();
                 ApplyBackend();
-                Failed?.Invoke();
                 if (onError != null) await onError(text, payloads, ex, token);
             };
-            var onEnd = Dialog.OnEndAsync;
-            Dialog.OnEndAsync = async (endConversation, token) =>
+            // 返事を最後まで出し終えた（DialogProcessor が成功のときだけ呼ぶ）
+            var onShown = Dialog.OnResponseShownAsync;
+            Dialog.OnResponseShownAsync = async (text, payloads, session, token) =>
             {
-                if (Dialog.Status != DialogProcessor.DialogStatus.Error)
-                {
-                    LastError = null;
-                    AppSettings.MarkConnected();
-                }
-                if (onEnd != null) await onEnd(endConversation, token);
+                LastError = null;
+                AppSettings.MarkConnected();
+                if (onShown != null) await onShown(text, payloads, session, token);
             };
         }
 

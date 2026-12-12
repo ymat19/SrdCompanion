@@ -1,12 +1,9 @@
 name: Export the Xcode project from Unity
 description: >
-  Unity から Xcode プロジェクトを書き出す（実機用かシミュレータ用か）。書き出しの中身を決める手順はすべてここに置き、
+  Unity から Xcode プロジェクト（実機用）を書き出す。書き出しの中身を決める手順はすべてここに置き、
   このファイルは書き出しのキャッシュの鍵に入る（ios.yml の export-key）。ここを変えれば鍵が変わり、古い書き出しは使われない。
   呼ぶ前に unity-prepare で準備しておく。
 inputs:
-  kind:
-    description: device（TestFlight 用）か sim（e2e 用のシミュレータ版）
-    required: true
   image:
     description: Unity のイメージ
     required: true
@@ -22,18 +19,6 @@ inputs:
 runs:
   using: composite
   steps:
-    - name: Choose the build method
-      id: kind
-      shell: bash
-      env:
-        KIND: ${{ inputs.kind }}
-      run: |
-        case "$KIND" in
-          device) echo "method=SrdCompanion.Editor.BuildIOS.Build" >> "$GITHUB_OUTPUT"; echo "name=ios" >> "$GITHUB_OUTPUT" ;;
-          sim)    echo "method=SrdCompanion.Editor.BuildIOS.BuildSimulator" >> "$GITHUB_OUTPUT"; echo "name=ios-sim" >> "$GITHUB_OUTPUT" ;;
-          *) echo "::error::kind は device か sim"; exit 1 ;;
-        esac
-
     - name: Build Xcode project
       uses: game-ci/unity-builder@v4
       env:
@@ -44,8 +29,8 @@ runs:
         customImage: ${{ inputs.image }}
         projectPath: unity
         targetPlatform: iOS
-        buildMethod: ${{ steps.kind.outputs.method }}
-        buildName: ${{ steps.kind.outputs.name }}
+        buildMethod: SrdCompanion.Editor.BuildIOS.Build
+        buildName: ios
         buildsPath: build
         versioning: Custom
         version: ${{ inputs.version }}
@@ -54,9 +39,8 @@ runs:
         # 出力と Library をランナーの利用者の持ち物にする（後の暗号化や梱包で chown が要らない）
         runAsHostUser: true
 
-    # App Store は 1024px のアイコンが無いと受け付けないので、Xcode 側のカタログを差し替える（実機用だけ）
+    # App Store は 1024px のアイコンが無いと受け付けないので、Xcode 側のカタログを差し替える
     - name: App icon
-      if: inputs.kind == 'device'
       shell: bash
       run: |
         rm -rf build/iOS/ios/Unity-iPhone/Images.xcassets/AppIcon.appiconset

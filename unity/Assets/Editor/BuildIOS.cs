@@ -1,4 +1,4 @@
-// CI から呼ぶ iOS ビルド（-executeMethod SrdCompanion.Editor.BuildIOS.Build、e2e 用のシミュレータ版は BuildIOS.BuildSimulator）。
+// CI から呼ぶ iOS ビルド（-executeMethod SrdCompanion.Editor.BuildIOS.Build）。
 // プロジェクト設定・URP・シーンをここで整えるので、Unity エディタで手作業の設定は要らない。
 // 引数: -customBuildPath（Xcode プロジェクトの出力先）、-buildVersion、-buildNumber（CI は渡さず、署名の前に Info.plist に入れる）。接続の既定値はワークフローが Assets/Resources/SrdcDefaults.json に書く
 using System;
@@ -752,84 +752,6 @@ namespace SrdCompanion.Editor
             EditorApplication.Exit(Report("Device", BuildDevice()) ? 0 : 1);
         }
 
-        /// <summary>CI の入口: e2e テスト用のシミュレータ版だけ（実機用とは別のジョブで書き出す）</summary>
-        public static void BuildSimulator()
-        {
-            Configure();
-            EditorApplication.Exit(Report("Simulator", BuildSimulatorPlayer()) ? 0 : 1);
-        }
-
-        /// <summary>
-        /// 同じ設定・同じシーンで iOS シミュレータ用の Xcode プロジェクトを書き出す（e2e テスト用）。
-        /// e2e 用のフック（スクリプト定義 SRDC_E2E）はこのビルドにだけ入る。
-        /// Sony プラグインのネイティブライブラリは実機用なので、このビルドでは外し、その関数を何もしない関数で埋める
-        /// （シミュレータには ELF-MN1 がつながらない）。終わったら元に戻す。
-        /// </summary>
-        static BuildReport BuildSimulatorPlayer()
-        {
-            var excluded = new System.Collections.Generic.List<PluginImporter>();
-            const string stubPath = "Assets/Plugins/iOS/SrdcSimulatorStubs.c";
-            try
-            {
-                foreach (var importer in PluginImporter.GetAllImporters())
-                {
-                    if (!importer.assetPath.StartsWith("Assets/SRDisplayUnityPlugin/") || !importer.isNativePlugin) continue;
-                    if (!importer.GetCompatibleWithPlatform(BuildTarget.iOS)) continue;
-                    importer.SetCompatibleWithPlatform(BuildTarget.iOS, false);
-                    importer.SaveAndReimport();
-                    excluded.Add(importer);
-                    Debug.Log($"simulator: excluded {importer.assetPath}");
-                }
-                File.WriteAllText(stubPath, SonyStubs());
-                AssetDatabase.ImportAsset(stubPath);
-
-                PlayerSettings.iOS.sdkVersion = iOSSdkVersion.SimulatorSDK;
-                PlayerSettings.iOS.simulatorSdkArchitecture = AppleMobileArchitectureSimulator.ARM64;
-                return BuildPipeline.BuildPlayer(new BuildPlayerOptions
-                {
-                    scenes = new[] { ScenePath },
-                    locationPathName = Output(),
-                    target = BuildTarget.iOS,
-                    options = BuildOptions.None,
-                    extraScriptingDefines = new[] { "SRDC_E2E" },
-                });
-            }
-            finally
-            {
-                PlayerSettings.iOS.sdkVersion = iOSSdkVersion.DeviceSDK;
-                foreach (var importer in excluded)
-                {
-                    importer.SetCompatibleWithPlatform(BuildTarget.iOS, true);
-                    importer.SaveAndReimport();
-                }
-                AssetDatabase.DeleteAsset(stubPath);
-            }
-        }
-
-        /// <summary>Sony プラグインの C# が DllImport で呼ぶ関数を、0 を返すだけの C 関数にする（シミュレータ用）</summary>
-        static string SonyStubs()
-        {
-            var names = new System.Collections.Generic.SortedDictionary<string, string>();
-            var decl = new System.Text.RegularExpressions.Regex(
-                @"\[DllImport\((?<args>[^\]]*)\)\]\s*(?:\[[^\]]*\]\s*)*(?:(?:public|private|internal|protected|static|extern|unsafe|new)\s+)+(?<ret>[\w\.]+(?:\[\])?\*?)\s+(?<name>\w+)\s*\(");
-            var entry = new System.Text.RegularExpressions.Regex(@"EntryPoint\s*=\s*""(?<e>[^""]+)""");
-            foreach (var file in Directory.GetFiles("Assets/SRDisplayUnityPlugin", "*.cs", SearchOption.AllDirectories))
-            {
-                foreach (System.Text.RegularExpressions.Match m in decl.Matches(File.ReadAllText(file)))
-                {
-                    var e = entry.Match(m.Groups["args"].Value);
-                    var name = e.Success ? e.Groups["e"].Value : m.Groups["name"].Value;
-                    var ret = m.Groups["ret"].Value;
-                    names[name] = ret == "void" ? "void" : ret == "float" || ret == "Single" ? "float" : ret == "double" || ret == "Double" ? "double" : "long";
-                }
-            }
-            var sb = new System.Text.StringBuilder("// シミュレータ用の Sony プラグインの代わり（BuildIOS.BuildSimulator が作り、ビルド後に消す）\n");
-            foreach (var kv in names)
-                sb.Append(kv.Value == "void" ? $"void {kv.Key}(void) {{}}\n" : $"{kv.Value} {kv.Key}(void) {{ return 0; }}\n");
-            Debug.Log($"simulator: {names.Count} Sony native functions stubbed");
-            return sb.ToString();
-        }
-
 #if UNITY_IOS
         [PostProcessBuild(2000)]
         public static void PostProcess(BuildTarget target, string path)
@@ -859,18 +781,14 @@ namespace SrdCompanion.Editor
             proj.AddFrameworkToProject(framework, "AVFAudio.framework", false);
             var main = proj.GetUnityMainTargetGuid();
             proj.SetBuildProperty(main, "ALWAYS_EMBED_SWIFT_STANDARD_LIBRARIES", "YES");
-            // 手動署名。プロファイルはアプリ本体だけに付ける（UnityFramework には付けない）。名前は fastlane match の既定。
-            // シミュレータ版（e2e）は署名しないので付けない
-            if (PlayerSettings.iOS.sdkVersion == iOSSdkVersion.DeviceSDK)
+            // 手動署名。プロファイルはアプリ本体だけに付ける（UnityFramework には付けない）。名前は fastlane match の既定
+            foreach (var t in new[] { main, framework })
             {
-                foreach (var t in new[] { main, framework })
-                {
-                    proj.SetBuildProperty(t, "CODE_SIGN_STYLE", "Manual");
-                    proj.SetBuildProperty(t, "CODE_SIGN_IDENTITY", "Apple Distribution");
-                    proj.SetBuildProperty(t, "CODE_SIGN_IDENTITY[sdk=iphoneos*]", "Apple Distribution");
-                }
-                proj.SetBuildProperty(main, "PROVISIONING_PROFILE_SPECIFIER", "match AppStore " + BundleId);
+                proj.SetBuildProperty(t, "CODE_SIGN_STYLE", "Manual");
+                proj.SetBuildProperty(t, "CODE_SIGN_IDENTITY", "Apple Distribution");
+                proj.SetBuildProperty(t, "CODE_SIGN_IDENTITY[sdk=iphoneos*]", "Apple Distribution");
             }
+            proj.SetBuildProperty(main, "PROVISIONING_PROFILE_SPECIFIER", "match AppStore " + BundleId);
             proj.WriteToFile(projPath);
         }
 #endif

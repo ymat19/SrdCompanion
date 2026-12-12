@@ -21,7 +21,7 @@ namespace SrdCompanion
 
         // アバター以外のクレジット（設定シートのクレジットに出す）
         const string OtherCredits =
-            "ChatdollKit: uezo (Apache-2.0)\nuLipSync: hecomi (MIT)\nFinal IK: RootMotion\nAnime Girl Idle Animations: Clean Curve Studio";
+            "ChatdollKit: uezo (Apache-2.0)\nuLipSync: hecomi (MIT)\nAnime Girl Idle Animations: Clean Curve Studio";
 
 #if UNITY_IOS && !UNITY_EDITOR
         const string Lib = "__Internal";
@@ -64,7 +64,6 @@ namespace SrdCompanion
         {
             _app = GetComponent<CompanionApp>();
             _conv = _app.conversation;
-            if (_conv != null) _conv.Failed += OnFailed;
             _app.AvatarLoaded += OnAvatarLoaded;
             if (_app.Avatar != null) OnAvatarLoaded(_app.Avatar);
 
@@ -78,7 +77,6 @@ namespace SrdCompanion
         void OnDestroy()
         {
             if (_app != null) _app.AvatarLoaded -= OnAvatarLoaded;
-            if (_conv != null) _conv.Failed -= OnFailed;
         }
 
         void OnAvatarLoaded(UniVRM10.Vrm10Instance avatar)
@@ -104,12 +102,6 @@ namespace SrdCompanion
         {
             if (string.IsNullOrWhiteSpace(sentence)) return;
             SetReply(_replyThinking || !_replyVisible ? sentence : _replyText + sentence, false, true);
-            _hideAt = -1;
-        }
-
-        void OnFailed()
-        {
-            SetReply(_conv.errorLine, false, true);
             _hideAt = -1;
         }
 

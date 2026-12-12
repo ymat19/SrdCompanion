@@ -8,4 +8,4 @@ https://github.com/uezo/ChatdollKit のタグ v0.8.16（eb5ad8f）から、次�
 
 足したもの: `Demo/Scripts/ChatdollKit.AGIA.asmdef`（AGIARegistry をアプリのアセンブリから参照するため）。
 
-更新するときは、新しいタグから同じものを置き換える。VRM 1.0 用の部品は `Assets/Scripts/ChatdollKitVrm10/`（同梱の Extension/VRM は VRM 0.x 用なので入れていない）。
+更新するときは、新しいタグから同じものを置き換える。VRM 1.0 用の部品は `Assets/Scripts/Chatdoll/`（同梱の Extension/VRM は VRM 0.x 用なので入れていない）。

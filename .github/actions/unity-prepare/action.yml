@@ -65,8 +65,8 @@ runs:
         jq -r '.outfits[]?.package // empty' "$profile" | while read -r pkg; do
           python3 ci/import_unitypackage.py "private-assets/$pkg" unity
         done
-        # Final IK と待機モーション（ChatdollKit の AGIA.controller が使う。Asset Store 品、公開リポジトリには入れない）
-        [ -f ci/import-motion-assets.sh ] && bash ci/import-motion-assets.sh private-assets unity
+        # 待機モーション（ChatdollKit の AGIA.controller が使う。Asset Store 品、公開リポジトリには入れない）
+        bash ci/import-motion-assets.sh private-assets unity
         rm -rf private-assets
 
     # Library には取り込んだ有償・再配布不可の素材が入る。公開リポジトリの Actions キャッシュは

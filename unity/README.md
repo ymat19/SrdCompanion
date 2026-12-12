@@ -25,8 +25,8 @@ ChatdollKit の VRM 拡張は VRM 0.x 専用なので、同梱の VRM 0.x 版と
 
 ## 体の動き
 - `ModelController` が ChatdollKit の `AGIA.controller`（Anime Girl Idle Animations の 53 本、`AGIARegistry`）でアバターの Humanoid の Animator を動かす。53 本すべてを `[anim:名前]` で使える。待機は落ち着いた 4 本（`CompanionConversation.idleAnimations`）。
-- Anime Girl Idle Animations と Final IK は再配布できないので、CI が `ci/import-motion-assets.sh` で非公開リポジトリから展開する。`AGIA.controller` はクリップを GUID で指し、`ci/import_unitypackage.py` は GUID を保つ。
-- 視線: いまは VRM 1.0 の LookAt で相手（ELF-MN1 では Sony プラグインの `WatcherCamera`、画面表示ではカメラ）を見るだけ。Final IK の LookAtIK は別 PR。
+- Anime Girl Idle Animations は再配布できないので、CI が `ci/import-motion-assets.sh` で非公開リポジトリから展開する。`AGIA.controller` はクリップを GUID で指し、`ci/import_unitypackage.py` は GUID を保つ。
+- 視線: いまは VRM 1.0 の LookAt で相手（ELF-MN1 では Sony プラグインの `WatcherCamera`、画面表示ではカメラ）を見るだけ。視線の IK（首と背骨）は別 PR。
 - しっぽ: VRM の揺れもの（SpringBone）で揺れる。
 
 ## 画面
@@ -47,4 +47,4 @@ ChatdollKit の VRM 拡張は VRM 0.x 専用なので、同梱の VRM 0.x 版と
 
 ## ビルドと検証
 - ビルドと配布は `.github/workflows/ios.yml`。Linux で game-ci/unity-builder が Xcode プロジェクトを書き出してアイコン（`ci/ios/`）を差し込み、macOS は fastlane match の配布用証明書とプロファイルで手動署名して、`xcodebuild -exportArchive`（destination=upload）で TestFlight に上げる。main への push のときだけ上げる。
-- e2e: シミュレータ版（`unity-sim`、`BuildIOS.BuildSimulator`）を macOS の iOS シミュレータで動かす。旧 e2e（アプリ内の E2eProbe）は ChatdollKit への移行で外したので、AltTester と WireMock での作り直しは別 PR。TestFlight への配信は e2e を待たない。main で e2e が落ちたら Issue を開く。取り下げるかどうかは失敗の中身を見て判断し、自動では取り下げない。
+- e2e: 旧 e2e（シミュレータ版とアプリ内の E2eProbe）は ChatdollKit への移行で外した。実アプリの e2e は AltTester と WireMock で作り直す（別 PR）。ChatdollKit のマイクのネイティブライブラリ（`libIOSNativeMicrophonePlugin.a`）は実機の arm64 だけなので、シミュレータ版はそのままではリンクできない。TestFlight への配信は e2e を待たない。

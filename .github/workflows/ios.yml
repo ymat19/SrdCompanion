@@ -6,7 +6,7 @@ name: ios
 on:
   push:
     branches: [main]
-    paths: ['unity/**', 'ci/import*', 'ci/ios/**', 'ci/age-cache.sh', 'ci/e2e/**', 'Gemfile*', 'fastlane/**', '.github/actions/unity-prepare/**', '.github/actions/unity-export/**', '.github/workflows/ios.yml']
+    paths: ['unity/**', 'ci/import*', 'ci/ios/**', 'ci/age-cache.sh', 'Gemfile*', 'fastlane/**', '.github/actions/unity-prepare/**', '.github/actions/unity-export/**', '.github/workflows/ios.yml']
   workflow_dispatch:
 
 permissions:
@@ -40,10 +40,8 @@ jobs:
       contents: read
     outputs:
       device-key: ${{ steps.key.outputs.device }}
-      sim-key: ${{ steps.key.outputs.sim }}
       assets-sha: ${{ steps.key.outputs.assets }}
       device-hit: ${{ steps.device.outputs.cache-hit }}
-      sim-hit: ${{ steps.sim.outputs.cache-hit }}
     steps:
       - uses: actions/checkout@v4
         with: { persist-credentials: false }
@@ -66,7 +64,6 @@ jobs:
           FPR=$(ssh-keygen -lf "$key" | awk '{print $2}')
           h=$(printf '%s\n' "$FILES" "$ASSETS" "$FPR" "$UNITY_IMAGE" "$APP_VERSION" "$AVATAR" "$BUNDLE_ID" | sha256sum | cut -c1-40)
           echo "device=export-ios-device-$h" >> "$GITHUB_OUTPUT"
-          echo "sim=export-ios-sim-$h" >> "$GITHUB_OUTPUT"
           echo "assets=$ASSETS" >> "$GITHUB_OUTPUT"
 
       - name: Device export cached?
@@ -77,25 +74,14 @@ jobs:
           key: ${{ steps.key.outputs.device }}
           lookup-only: true
 
-      - name: Simulator export cached?
-        id: sim
-        uses: actions/cache/restore@v4
-        with:
-          path: xcode-sim.tar.zst.age
-          key: ${{ steps.key.outputs.sim }}
-          lookup-only: true
-
   unity:
     needs: export-key
     runs-on: ubuntu-latest
-    # PR では Unity を使うジョブ（書き出し、シミュレータ版、e2e）は走らせない。マージは CI を待たないので
+    # PR では Unity を使うジョブは走らせない。マージは CI を待たないので
     # PR のビルドは判断に使われず、ライセンスの枠と列を占めて main の検証を遅らせるだけだった（このワークフローは PR では走らない）。
     # 入力が前回と同じなら書き出さない（export-key）
     if: github.event_name != 'pull_request' && needs.export-key.outputs.device-hit != 'true'
-    # Unity のライセンスは同時に2本まで。main だけが使い、列を2つにして各列で同時1本にする。
-    #   deliver: 配信用の書き出し。新しいマージが待ちに来たら古い待ちは取り消す（新しいものに変更が含まれる。
-    #            取り消された実行は配信も検証もされないので、検証されないビルドは生まれない）
-    #   verify:  検証用の unity-sim。新しいものが勝つ（待っている古い検証は新しい main の検証に置き換える）
+    # Unity のライセンスは同時に2本まで。main の配信用の書き出しを1列にして同時1本にする
     concurrency:
       group: unity-license-deliver
       cancel-in-progress: false
@@ -119,7 +105,6 @@ jobs:
       - name: Export Xcode project
         uses: ./.github/actions/unity-export
         with:
-          kind: device
           image: ${{ env.UNITY_IMAGE }}
           version: ${{ env.APP_VERSION }}
           unity-license: ${{ secrets.UNITY_LICENSE }}
@@ -153,194 +138,10 @@ jobs:
           path: xcode-device.tar.zst.age
           key: ${{ needs.export-key.outputs.device-key }}
 
-  # e2e 用のシミュレータ版の書き出し。実機用（unity）と並行に動かし、sign は待たせない。
-  # Library は main で保存されたものを読むだけ（同じ iOS ターゲットなので取り込み直しはほぼ無い）
-  unity-sim:
-    # 実機用（unity）の成果物は使わない独立した書き出しなので、unity を待たずに並行して走らせる（ライセンスは別の列で1枠）。
-    # Library は前回 main で保存したものを読む（今回の unity が保存する前でも restore-keys で一番新しいものが当たる）
-    needs: export-key
-    if: github.event_name != 'pull_request' && needs.export-key.outputs.sim-hit != 'true'
-    runs-on: ubuntu-latest
-    # 検証用なので配信の列には入れない。verify の列は新しいものが勝つ。待っている古い検証は、新しい main の検証に置き換える
-    # （新しいビルドは古い変更をすべて含む。ユーザーが使うのは最新のビルドなので、最新の HEAD を最短で検証する。
-    #  全件を順番に検証すると、1本5〜7分に対してマージの方が速く、行列が伸び続けた）
-    concurrency:
-      group: unity-license-verify
-      cancel-in-progress: false
-    permissions:
-      contents: read
-    timeout-minutes: 90
-    steps:
-      - uses: actions/checkout@v4
-        with: { persist-credentials: false }
-
-      - name: Prepare (image, private assets, Library, connection defaults)
-        uses: ./.github/actions/unity-prepare
-        with:
-          ssh-key: ${{ secrets.ASSETS_REPO_SSH_KEY }}
-          image: ${{ env.UNITY_IMAGE }}
-          avatar: ${{ env.AVATAR }}
-          assets-ref: ${{ needs.export-key.outputs.assets-sha }}
-
-      - name: Export Xcode project for the iOS Simulator
-        uses: ./.github/actions/unity-export
-        with:
-          kind: sim
-          image: ${{ env.UNITY_IMAGE }}
-          version: ${{ env.APP_VERSION }}
-          unity-license: ${{ secrets.UNITY_LICENSE }}
-          unity-email: ${{ secrets.UNITY_EMAIL }}
-          unity-password: ${{ secrets.UNITY_PASSWORD }}
-
-      # 中身は再配布できない素材とトークンを含むので、age で暗号化してキャッシュに置く（e2e が取り出す）
-      - name: Encrypt Xcode project
-        env:
-          CACHE_SSH_KEY: ${{ secrets.ASSETS_REPO_SSH_KEY }}
-        run: bash ci/age-cache.sh pack build/iOS ios-sim xcode-sim.tar.zst.age
-
-      - name: Save Xcode project (age-encrypted)
-        uses: actions/cache/save@v4
-        with:
-          path: xcode-sim.tar.zst.age
-          key: ${{ needs.export-key.outputs.sim-key }}
-
-  # 作ったアプリ（シミュレータ版）を iOS シミュレータで起動し、本物のバックエンド（上流の LLM と TTS だけ偽物）と会話させる。
-  # TestFlight への配信はこれを待たない。main で落ちたら Issue を開く（取り下げは自動ではしない）
-  e2e:
-    needs: [export-key, unity-sim]
-    # 書き出しが今回走った（success）か、入力が同じで省いた（skipped）ときに検証する
-    if: >-
-      !cancelled() && github.event_name != 'pull_request' && needs.export-key.result == 'success'
-      && (needs.unity-sim.result == 'success' || needs.unity-sim.result == 'skipped')
-    runs-on: macos-26
-    timeout-minutes: 40  # 各ステップの上限の合計（5+5+15+8=33 分）に、残りのステップ（キャッシュの出し入れ含む）の分を足した値
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          sparse-checkout: |
-            ci
-            backend
-            agent
-
-      - name: Select Xcode
-        id: xcode
-        run: |
-          latest=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
-          if [ -n "$latest" ]; then sudo xcode-select -s "$latest"; fi
-          xcodebuild -version
-          echo "build=$(xcodebuild -version | awk '/Build version/ {print $3}')" >> "$GITHUB_OUTPUT"
-
-      # ビルド済みのシミュレータ版（.app）。鍵は書き出しの鍵（Unity の入力すべて）、ビルドの手順、Xcode の版。
-      # 当たれば書き出しの取り出しとビルド（約5分）を省く。中身は素材を含むので age で暗号化して置く
-      - name: Restore the built app (age-encrypted)
-        id: app
-        uses: actions/cache/restore@v4
-        with:
-          path: e2e-app.tar.zst.age
-          key: e2e-app-${{ needs.export-key.outputs.sim-key }}-${{ hashFiles('ci/e2e/build-simulator.sh') }}-${{ steps.xcode.outputs.build }}
-
-      - name: Unpack the built app
-        if: steps.app.outputs.cache-hit == 'true'
-        env:
-          CACHE_SSH_KEY: ${{ secrets.ASSETS_REPO_SSH_KEY }}
-        run: |
-          mkdir -p "$RUNNER_TEMP/dd/Build/Products"
-          bash ci/age-cache.sh unpack e2e-app.tar.zst.age "$RUNNER_TEMP/dd/Build/Products"
-          rm -f e2e-app.tar.zst.age
-
-      - name: Restore Xcode project (age-encrypted)
-        if: steps.app.outputs.cache-hit != 'true'
-        uses: actions/cache/restore@v4
-        with:
-          path: xcode-sim.tar.zst.age
-          key: ${{ needs.export-key.outputs.sim-key }}
-          fail-on-cache-miss: true
-
-      - name: Unpack
-        if: steps.app.outputs.cache-hit != 'true'
-        env:
-          CACHE_SSH_KEY: ${{ secrets.ASSETS_REPO_SSH_KEY }}
-        run: |
-          bash ci/age-cache.sh unpack xcode-sim.tar.zst.age .
-          rm -f xcode-sim.tar.zst.age
-
-      # シミュレータの初回起動は数分かかるので、作って起動を始めるところまでをここで済ませ、ビルドの裏で起動させる
-      - name: Prepare iOS Simulator
-        timeout-minutes: 5
-        run: bash ci/e2e/boot-simulator.sh
-
-      # applesimutils（Detox と同じ。シミュレータの TCC にマイクと音声認識の許可を書く）。brew は通さない:
-      # ランナーの Homebrew は tap の信頼とサンドボックスの検査で落ちることがある（run 48966923433）。
-      # wix/brew の formula が入れるのと同じ bottle（x86_64+arm64 のユニバーサルバイナリ）を、formula と同じ sha256 で検証して置く
-      - name: Install applesimutils
-        timeout-minutes: 3
-        env:
-          ASU_VERSION: 0.9.12
-          ASU_SHA256: 3373d85ea6051e77865b0a22960eb0b5d63f3126c7c99232d0b6b9c83ee2c133
-        run: |
-          dir="$RUNNER_TEMP/applesimutils"
-          mkdir -p "$dir"
-          curl -fsSL --retry 3 -o "$dir/bottle.tar.gz" \
-            "https://github.com/wix/AppleSimulatorUtils/releases/download/$ASU_VERSION/applesimutils-$ASU_VERSION.arm64_big_sur.bottle.tar.gz"
-          echo "$ASU_SHA256  $dir/bottle.tar.gz" | shasum -a 256 -c -
-          tar -xzf "$dir/bottle.tar.gz" -C "$dir"
-          echo "$dir/applesimutils/$ASU_VERSION/bin" >> "$GITHUB_PATH"
-
-      - name: Build for Simulator
-        if: steps.app.outputs.cache-hit != 'true'
-        timeout-minutes: 15
-        run: bash ci/e2e/build-simulator.sh
-
-      - name: Save the built app (age-encrypted)
-        if: steps.app.outputs.cache-hit != 'true'
-        env:
-          CACHE_SSH_KEY: ${{ secrets.ASSETS_REPO_SSH_KEY }}
-        run: bash ci/age-cache.sh pack "$RUNNER_TEMP/dd/Build/Products" Debug-iphonesimulator e2e-app.tar.zst.age
-
-      - if: steps.app.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: e2e-app.tar.zst.age
-          key: ${{ steps.app.outputs.cache-primary-key }}
-
-      - uses: actions/setup-node@v4
-        with: { node-version: 22 }
-
-      - name: Backend (real server, fake LLM and TTS upstreams)
-        env:
-          APP_TOKEN_KEY: ${{ secrets.ASSETS_REPO_SSH_KEY }}
-        run: |
-          # アプリに焼き込んだトークンと同じ式（本番の LXC の APP_TOKEN も同じ）
-          APP_TOKEN=$(python3 -c 'import hashlib,hmac,os; print(hmac.new(os.environ["APP_TOKEN_KEY"].encode(), b"srdcompanion-app-token-v1", hashlib.sha256).hexdigest())')
-          echo "::add-mask::$APP_TOKEN"
-          (cd backend && npm ci --silent && npm run build --silent)
-          mkdir -p "$RUNNER_TEMP/backend-data"
-          nohup node ci/e2e/fake-upstreams.mjs 18081 > "$RUNNER_TEMP/fake.log" 2>&1 &
-          (cd backend && PORT=18080 SHARED_TOKEN="$(openssl rand -hex 16)" APP_TOKEN="$APP_TOKEN" \
-            LLM_BASE_URL=http://127.0.0.1:18081/v1 LLM_MODEL=e2e ANIWAFFLE_BASE_URL=http://127.0.0.1:18081 ANIWAFFLE_API_KEY=e2e \
-            AGENT_DIR=../agent DATA_DIR="$RUNNER_TEMP/backend-data" \
-            nohup node dist/src/index.js > "$RUNNER_TEMP/backend.log" 2>&1 &)
-          for i in $(seq 30); do nc -z 127.0.0.1 18080 && break; sleep 1; done
-          nc -z 127.0.0.1 18080 || { cat "$RUNNER_TEMP/backend.log"; exit 1; }
-
-      # 締め切り（150 秒）が効くのは報告を待つ間だけなので、simctl が止まったときのためにステップにも上限を置く
-      - name: Run the app in the iOS Simulator
-        timeout-minutes: 8
-        run: |
-          pip3 install --quiet --break-system-packages pillow 2>/dev/null || pip3 install --quiet pillow
-          APP=$(ls -d "$RUNNER_TEMP"/dd/Build/Products/Debug-iphonesimulator/*.app | head -1)
-          bash ci/e2e/run-simulator.sh "$APP" http://127.0.0.1:18080
-
-      - name: Backend log
-        if: always()
-        run: |
-          grep -v '"metric"' "$RUNNER_TEMP/backend.log" 2>/dev/null | tail -40 || true
-          tail -5 "$RUNNER_TEMP/fake.log" 2>/dev/null || true
-
   # Actions キャッシュの掃除（main だけ）。以前の平文の Library キャッシュと試験用の別形式を消し、
   # 暗号化した Library は新しい2つだけ残す
   cache-cleanup:
-    needs: [unity, unity-sim]
+    needs: [unity]
     if: always() && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -358,19 +159,16 @@ jobs:
             | grep -v '^unity-library-ios-age-' | sort -u > old.txt || true
           gh cache list --ref "$GITHUB_REF" --key unity-library-ios-age- --sort created_at --order desc --limit 100 --json key --jq '.[].key' \
             | tail -n +3 >> old.txt || true
-          # 書き出し（実機用 約 310MB、シミュレータ用 約 370MB）は種類ごとに新しい3つ。Library 2つ（約 780MB ずつ）と合わせて約 3.6GB で、
+          # 書き出し（実機用 約 310MB）は新しい3つ。以前のシミュレータ版（e2e 用）の書き出しとビルドは全部消す。Library 2つ（約 780MB ずつ）と合わせて約 2.5GB で、
           # リポジトリの上限 10GB に収まる（上限を超えると古いものから消され、Library も消えうる）
-          for kind in device sim; do
-            gh cache list --ref "$GITHUB_REF" --key "export-ios-$kind-" --sort created_at --order desc --limit 100 --json key --jq '.[].key' \
-              | tail -n +4 >> old.txt || true
-          done
-          # ビルド済みのシミュレータ版は新しい2つ
-          gh cache list --ref "$GITHUB_REF" --key e2e-app- --sort created_at --order desc --limit 100 --json key --jq '.[].key' \
-            | tail -n +3 >> old.txt || true
+          gh cache list --ref "$GITHUB_REF" --key export-ios-device- --sort created_at --order desc --limit 100 --json key --jq '.[].key' \
+            | tail -n +4 >> old.txt || true
+          { gh cache list --ref "$GITHUB_REF" --key export-ios-sim- --limit 100 --json key --jq '.[].key'
+            gh cache list --ref "$GITHUB_REF" --key e2e-app- --limit 100 --json key --jq '.[].key'; } >> old.txt || true
           while read -r k; do [ -n "$k" ] && gh cache delete "$k" --ref "$GITHUB_REF" && echo "deleted $k"; done < old.txt
 
   # 署名して TestFlight に上げるのは main への push のときだけ（ブランチ、PR、手動実行からは上げない）。
-  # リードタイムを優先し、検証を待たずに上げる。検証は並行して走らせ、失敗したら Issue で知らせる
+  # リードタイムを優先し、検証を待たずに上げる（実アプリの e2e は AltTester + WireMock で作り直し中）
   sign:
     needs: [export-key, unity]
     # 書き出しが今回走った（success）か、入力が同じで省いた（skipped）ときに上げる
@@ -541,24 +339,3 @@ jobs:
             -f body="main の ${{ github.sha }} から作った build ${{ github.run_number }} の配信を確かめたところ、処理に失敗したか、内部テスターに届いていなかった。
           確認の結果: ${RUN_URL}" >/dev/null
 
-  # e2e が落ちたら Issue を開くだけ。取り下げるかどうかは失敗の中身を見て判断する（自動では取り下げない）
-  report-e2e-failure:
-    # 検証が落ちたとき（e2e の失敗）と、検証を走らせられなかったとき（unity-sim の失敗）だけ。
-    # 新しい main の検証に置き換えられて取り消されたときは出さない
-    needs: [unity-sim, e2e, sign]
-    if: always() && needs.sign.result == 'success' && (needs.e2e.result == 'failure' || needs.unity-sim.result == 'failure')
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      issues: write
-    steps:
-      - name: Open an issue
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: |
-          gh api "repos/${{ github.repository }}/issues" \
-            -f title="build ${{ github.run_number }} の検証が通らなかった" \
-            -f body="main の ${{ github.sha }} から作った build ${{ github.run_number }} は TestFlight に上がっているが、検証に通らなかった（シミュレータ版の書き出し ${{ needs.unity-sim.result }}、e2e ${{ needs.e2e.result }}）。
-          実行: ${RUN_URL}
-          取り下げるかどうかは、失敗の中身を見て判断する。" >/dev/null
