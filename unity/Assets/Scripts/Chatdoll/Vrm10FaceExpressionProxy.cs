@@ -5,6 +5,7 @@
 // 口（aa ih ou ee oh）、まばたき、視線の表情は扱わない（口は uLipSync、まばたきは IBlink、視線は VRM の LookAt）。
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using ChatdollKit.Model;
 using UniVRM10;
 using UnityEngine;
@@ -33,39 +34,43 @@ namespace SrdCompanion.Chatdoll
         string _currentName;
         float _valueToApply, _velocityAtStart;
 
-        /// <summary>LLM に [face:名前] で使わせる名前。アバター設定の faces（組み合わせの表情）があればそれだけ、無ければ使える表情すべて</summary>
-        public IEnumerable<string> FaceNames
+        /// <summary>LLM に [face:名前] で使わせる名前。アバター設定の faces（組み合わせの表情）があればそれ、無ければ使える表情すべて。
+        /// faces の名前は BuildIOS が VRM の表情と照らしてあり（無い名前はビルドが止まる）、Setup でも確かめる</summary>
+        public IEnumerable<string> FaceNames => llmFaces.Count > 0 ? llmFaces : _faces.Select(NameOf);
+
+        /// <summary>この部品が扱う表情の名前（VRM 1.0 の表情のうち、口・まばたき・視線を除くもの）。BuildIOS もこれで名前を照らす</summary>
+        public static IEnumerable<string> ExpressionNames(VRM10Object vrm) => Keys(vrm).Select(NameOf);
+
+        static IEnumerable<ExpressionKey> Keys(VRM10Object vrm)
         {
-            get
+            foreach (var (preset, clip) in vrm.Expression.Clips)
             {
-                if (llmFaces.Count > 0)
-                {
-                    foreach (var n in llmFaces) if (TryResolve(n, out _)) yield return n;
-                    yield break;
-                }
-                foreach (var k in _faces) yield return k.Preset == ExpressionPreset.custom ? k.Name : k.Preset.ToString();
+                if (clip == null || NotFaces.Contains(preset)) continue;
+                yield return preset == ExpressionPreset.custom ? ExpressionKey.CreateCustom(clip.name) : ExpressionKey.CreateFromPreset(preset);
             }
         }
+
+        static string NameOf(ExpressionKey k) => k.Preset == ExpressionPreset.custom ? k.Name : k.Preset.ToString();
 
         public void Setup(GameObject avatarObject)
         {
             _vrm = avatarObject.GetComponent<Vrm10Instance>();
-            _blinker = GetComponent<IBlink>();
+            if (_vrm == null || _vrm.Vrm == null) throw new InvalidOperationException($"{avatarObject.name} に VRM 1.0 の Vrm10Instance が無い");
+            _blinker = GetComponent<IBlink>() ?? throw new InvalidOperationException("IBlink（Vrm10Blink）が無い");
             _faces.Clear();
             _weights.Clear();
-            if (_vrm == null || _vrm.Vrm == null) return;
-            foreach (var (preset, clip) in _vrm.Vrm.Expression.Clips)
+            foreach (var key in Keys(_vrm.Vrm))
             {
-                if (clip == null || NotFaces.Contains(preset)) continue;
-                var key = preset == ExpressionPreset.custom ? ExpressionKey.CreateCustom(clip.name) : ExpressionKey.CreateFromPreset(preset);
                 _faces.Add(key);
                 _weights[key] = 0f;
             }
+            foreach (var n in llmFaces.Where(n => !TryResolve(n, out _)))
+                throw new InvalidOperationException($"アバター設定の faces「{n}」が VRM の表情に無い");
         }
 
         void Update()
         {
-            if (_vrm == null || _vrm.Runtime == null || _blinker == null || _changeStartAt <= 0f) return;
+            if (_vrm == null || _changeStartAt <= 0f) return;
 
             if (string.Equals(_currentName, "Neutral", StringComparison.OrdinalIgnoreCase)) _ = _blinker.StartBlinkAsync();
             else _blinker.StopBlink();
@@ -91,7 +96,12 @@ namespace SrdCompanion.Chatdoll
 
         public void SetExpression(string name = "Neutral", float value = 1f)
         {
-            if (_vrm == null || _vrm.Runtime == null || !TryResolve(name, out var key)) return;
+            if (!TryResolve(name, out var key))
+            {
+                // LLM が一覧に無い [face:] を書いたとき（設定の名前は BuildIOS と Setup で確かめてある）
+                Debug.LogWarning($"face「{name}」は VRM の表情に無い");
+                return;
+            }
             _weights[key] = value;
             _vrm.Runtime.Expression.SetWeight(key, value);
         }
@@ -101,6 +111,7 @@ namespace SrdCompanion.Chatdoll
             _changeStartAt = Time.realtimeSinceStartup;
             _currentName = name;
             _current = TryResolve(name, out var key) ? key : null;
+            if (_current == null) Debug.LogWarning($"face「{name}」は VRM の表情に無い"); // LLM が一覧に無い [face:] を書いたとき
             _valueToApply = value;
             _velocityAtStart = _current.HasValue ? _weights[_current.Value] : 0f;
         }
@@ -109,8 +120,7 @@ namespace SrdCompanion.Chatdoll
         {
             foreach (var k in _faces)
             {
-                string n = k.Preset == ExpressionPreset.custom ? k.Name : k.Preset.ToString();
-                if (string.Equals(n, name, StringComparison.OrdinalIgnoreCase))
+                if (string.Equals(NameOf(k), name, StringComparison.OrdinalIgnoreCase))
                 {
                     key = k;
                     return true;

@@ -717,6 +717,7 @@ namespace SrdCompanion.Editor
             avatar.UserMessageWindow = AddWindow(go, "UserMessageWindow", SwiftUIMessageWindow.Role.User, hud);
             avatar.CharacterMessageWindow = AddWindow(go, "CharacterMessageWindow", SwiftUIMessageWindow.Role.Character, hud);
             var c = profile.conversation;
+            CheckConversationNames(profile);
             var conversation = go.AddComponent<CompanionConversation>();
             conversation.idleAnimations = c.idleAnimations.ToList();
             conversation.idleSeconds = c.idleSeconds;
@@ -740,6 +741,35 @@ namespace SrdCompanion.Editor
             so.ApplyModifiedPropertiesWithoutUndo();
             EditorUtility.SetDirty(go);
             return conversation;
+        }
+
+        /// <summary>
+        /// アバター設定が指す表情と動きの名前を、実際に使うもの（アバターの VRM の表情、ChatdollKit の AGIARegistry）と照らし、口の表情があるかも確かめる。
+        /// 無い名前があればビルドを止める（実行時に表情や動きが黙って消えないように）
+        /// </summary>
+        static void CheckConversationNames(AvatarProfile profile)
+        {
+            var c = profile.conversation;
+            var variant = AssetDatabase.LoadAssetAtPath<GameObject>(AvatarVariantPath);
+            var instance = variant != null ? variant.GetComponent<UniVRM10.Vrm10Instance>() : null;
+            if (instance == null || instance.Vrm == null) throw new BuildFailedException($"アバターの Prefab Variant に VRM が無い: {AvatarVariantPath}");
+            var vrm = instance.Vrm;
+            var faces = new HashSet<string>(SrdCompanion.Chatdoll.Vrm10FaceExpressionProxy.ExpressionNames(vrm), StringComparer.OrdinalIgnoreCase);
+            var animations = ChatdollKit.Demo.AGIARegistry.GetAnimations(ChatdollKit.Demo.AGIARegistry.AnimationCollection.AGIA);
+            var missing = new List<string>();
+            foreach (var (field, name) in profile.faces.Select(n => ("faces", n))
+                .Append(("conversation.errorFace", c.errorFace))
+                .Append(("conversation.thinkingFace", c.thinkingFace)))
+                if (!string.IsNullOrEmpty(name) && !faces.Contains(name)) missing.Add($"{field}「{name}」（表情）");
+            foreach (var (field, name) in c.idleAnimations.Select(n => ("conversation.idleAnimations", n))
+                .Append(("conversation.thinkingAnimation", c.thinkingAnimation)))
+                if (!string.IsNullOrEmpty(name) && !animations.ContainsKey(name)) missing.Add($"{field}「{name}」（AGIARegistry の動き）");
+            // 口パク（Vrm10uLipSyncHelper）が使う口の表情
+            var presets = vrm.Expression.Clips.Where(c => c.Clip != null).Select(c => c.Preset).ToHashSet();
+            foreach (var p in new[] { UniVRM10.ExpressionPreset.aa, UniVRM10.ExpressionPreset.ih, UniVRM10.ExpressionPreset.ou, UniVRM10.ExpressionPreset.ee, UniVRM10.ExpressionPreset.oh })
+                if (!presets.Contains(p)) missing.Add($"口の表情 {p}（VRM）");
+            if (missing.Count > 0)
+                throw new BuildFailedException($"アバターに無いもの: {string.Join("、", missing)}。表情: {string.Join(", ", faces)}");
         }
 
         static SwiftUIMessageWindow AddWindow(GameObject parent, string name, SwiftUIMessageWindow.Role role, CompanionHud hud)
@@ -921,14 +951,18 @@ namespace SrdCompanion.Editor
             proj.AddFrameworkToProject(framework, "AVFAudio.framework", false);
             var main = proj.GetUnityMainTargetGuid();
             proj.SetBuildProperty(main, "ALWAYS_EMBED_SWIFT_STANDARD_LIBRARIES", "YES");
-            // 手動署名。プロファイルはアプリ本体だけに付ける（UnityFramework には付けない）。名前は fastlane match の既定
-            foreach (var t in new[] { main, framework })
+            // 手動署名。プロファイルはアプリ本体だけに付ける（UnityFramework には付けない）。名前は fastlane match の既定。
+            // シミュレータ版（e2e）は署名しないので付けない
+            if (PlayerSettings.iOS.sdkVersion == iOSSdkVersion.DeviceSDK)
             {
-                proj.SetBuildProperty(t, "CODE_SIGN_STYLE", "Manual");
-                proj.SetBuildProperty(t, "CODE_SIGN_IDENTITY", "Apple Distribution");
-                proj.SetBuildProperty(t, "CODE_SIGN_IDENTITY[sdk=iphoneos*]", "Apple Distribution");
+                foreach (var t in new[] { main, framework })
+                {
+                    proj.SetBuildProperty(t, "CODE_SIGN_STYLE", "Manual");
+                    proj.SetBuildProperty(t, "CODE_SIGN_IDENTITY", "Apple Distribution");
+                    proj.SetBuildProperty(t, "CODE_SIGN_IDENTITY[sdk=iphoneos*]", "Apple Distribution");
+                }
+                proj.SetBuildProperty(main, "PROVISIONING_PROFILE_SPECIFIER", "match AppStore " + BundleId);
             }
-            proj.SetBuildProperty(main, "PROVISIONING_PROFILE_SPECIFIER", "match AppStore " + BundleId);
             proj.WriteToFile(projPath);
         }
 #endif

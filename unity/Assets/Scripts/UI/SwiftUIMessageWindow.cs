@@ -1,5 +1,6 @@
 // ChatdollKit の MessageWindowBase（公式の差し込み口）を、SwiftUI の吹き出し（CompanionHud 経由）につなぐ。
 // AIAvatar.UserMessageWindow に user、CharacterMessageWindow に character を入れる（BuildIOS がシーンで設定する）。
+using System;
 using System.Text.RegularExpressions;
 using System.Threading;
 using ChatdollKit.Dialog;
@@ -36,8 +37,7 @@ namespace SrdCompanion
         void Forward(string message)
         {
             if (role == Role.Character && message != null) message = VoiceTags.Replace(message, "").Trim();
-            if (hud == null) hud = FindFirstObjectByType<CompanionHud>();
-            if (hud == null) return;
+            if (hud == null) throw new InvalidOperationException($"{name}: hud が無い（BuildIOS が入れる）");
             if (role == Role.User) hud.ShowUser(message);
             else hud.ShowReply(message);
         }

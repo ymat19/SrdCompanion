@@ -48,10 +48,6 @@ final class SrdcUIModel {
     var credits = ""
     var showSettings = false
 
-    // 吹き出しが実際に描かれた位置（画面座標）。描かれていなければ .zero。e2e と診断が読む
-    var userBubbleFrame = CGRect.zero
-    var replyBubbleFrame = CGRect.zero
-
     var hearing: Bool { !muted && connection == .online && (companionState == .listening || inputLevel > 0.12) }
 }
 
@@ -107,12 +103,6 @@ struct SrdcRootView: View {
         .sheet(isPresented: $model.showSettings) {
             SrdcSettingsView(model: model, showBubbles: $showBubbles)
                 .presentationDetents([.medium, .large])
-        }
-        .onChange(of: showBubbles) { _, on in
-            if !on {
-                model.userBubbleFrame = .zero
-                model.replyBubbleFrame = .zero
-            }
         }
     }
 
@@ -202,8 +192,6 @@ struct SrdcUserBubble: View {
             .background(Color.accentColor.opacity(model.userFinal ? 1 : 0.6),
                         in: UnevenRoundedRectangle(topLeadingRadius: 20, bottomLeadingRadius: 20, bottomTrailingRadius: 6, topTrailingRadius: 20))
             .frame(maxWidth: 300, alignment: .trailing)
-            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { model.userBubbleFrame = $0 }
-            .onDisappear { model.userBubbleFrame = .zero }
             .accessibilityLabel("あなた: \(model.userText)")
             .accessibilityIdentifier("srdc.userBubble")
     }
@@ -219,8 +207,6 @@ struct SrdcReplyBubble: View {
     var body: some View {
         content
             .onGeometryChange(for: CGSize.self) { $0.size } action: { bubbleSize = $0 }
-            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { model.replyBubbleFrame = $0 }
-            .onDisappear { model.replyBubbleFrame = .zero }
             .offset(placement)
     }
 
@@ -494,23 +480,5 @@ public func srdc_ui_set_anchor(_ x: Float, _ y: Float, _ valid: Int32) {
         let p = CGPoint(x: CGFloat(x), y: CGFloat(y))
         if let old = m.headAnchor, abs(old.x - p.x) < 0.002, abs(old.y - p.y) < 0.002 { return }
         m.headAnchor = p
-    }
-}
-
-/// 吹き出しが画面に描かれているか（which: 0=利用者 1=イメリス）。描かれていれば 1 と画面上の位置（ポイント）と画面の大きさを返す
-@_cdecl("srdc_ui_bubble_frame")
-public func srdc_ui_bubble_frame(_ which: Int32, _ out: UnsafeMutablePointer<Float>?) -> Int32 {
-    guard Thread.isMainThread, let out else { return 0 }
-    return MainActor.assumeIsolated {
-        let m = SrdcUIModel.shared
-        let frame = which == 0 ? m.userBubbleFrame : m.replyBubbleFrame
-        let screen = SrdcUIHost.controller?.view.bounds ?? .zero
-        out[0] = Float(frame.minX); out[1] = Float(frame.minY)
-        out[2] = Float(frame.width); out[3] = Float(frame.height)
-        out[4] = Float(screen.width); out[5] = Float(screen.height)
-        let visible = which == 0 ? m.userVisible : m.replyVisible
-        let onScreen = frame.width > 1 && frame.height > 1 && frame.minX >= -1 && frame.minY >= -1
-            && frame.maxX <= screen.width + 1 && frame.maxY <= screen.height + 1
-        return visible && onScreen && SrdcUIHost.controller?.view.window != nil ? 1 : 0
     }
 }

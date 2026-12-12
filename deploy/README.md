@@ -25,10 +25,10 @@ GitHub secret ─> secrets.yml ─> deploy/secrets.enc.env（SOPS + age、LXC �
 
 ## 日々の反映
 
-- 何もしない。main に backend、llm-gateway、agent の変更が入ると images.yml がイメージを出し、`deploy/compose.yaml` を書き換えてコミットする。doco-cd が10秒以内にそれを見つけて入れ替え、使わなくなったイメージを消す。
+- 何もしない。main に backend の変更が入ると images.yml がイメージを出し、`deploy/compose.yaml` を書き換えてコミットする。doco-cd が10秒以内にそれを見つけて入れ替え、使わなくなったイメージを消す。
 - 書き換えのコミットは GITHUB_TOKEN で push するので、他のワークフローは起動しない。
 - 戻すときは、そのコミットを `git revert` して main に入れる。doco-cd が前のイメージに戻す。
-- 声、LLM のモデル、タイムアウトなどの設定値は backend のコードの既定値（`backend/src/index.ts`）。compose.yaml には secret だけを渡す。
+- 声、LLM のモデル、タイムアウトなどの設定値は backend の既定値（`backend/app.py`）。compose.yaml には secret だけを渡す。
 - doco-cd 自身の更新も `doco-cd/compose.yaml` の変更として入り、doco-cd が自分を入れ替える（scale_out で止めずに入れ替え、新しい方が healthy にならなければ元に戻る）。
 
 ## secret（SOPS + age）
