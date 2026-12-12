@@ -10,7 +10,7 @@
 #   ASSETS_DEPLOY_KEY="$(cat key)"   デプロイキーの秘密鍵を中身で渡すとき（CI の ASSETS_REPO_SSH_KEY と同じものでよい）
 #   SRDC_SKIP_ASSETS=1               素材を扱わない
 #   SRDC_SRC=/path/to/deploy         compose.yaml などをネットから取らずにこのディレクトリから使う（srdc-sync.sh が使う）
-# 普段は srdc-sync.timer が5分ごとにリポジトリの deploy/ を取り、変わっていれば secrets.enc.env を SOPS で復号して
+# 普段は srdc-sync.timer が20秒ごとにリポジトリの deploy/ を取り、変わっていれば secrets.enc.env を SOPS で復号して
 # このスクリプトを実行する。secret は GitHub の secrets ワークフローが LXC の age 公開鍵宛てに暗号化してコミットする。
 set -eu
 # systemd から動くときは HOME が無い（git lfs などが失敗する）
@@ -89,9 +89,11 @@ if [ ! -f age.key ]; then
 fi
 log "age 公開鍵（deploy/lxc-age.pub に置く）: $(age-keygen -y age.key)"
 
-# 2c. 取り込みタイマー（5分ごとに srdc-sync.sh）
-if [ -d /run/systemd/system ] && [ ! -f /etc/systemd/system/srdc-sync.timer ]; then
-  cat > /etc/systemd/system/srdc-sync.service <<UNIT
+# 2c. 取り込みタイマー（20秒ごとに srdc-sync.sh。変わっていなければ git ls-remote と GHCR への HEAD だけで終わる）
+# 中身が変わっていたら書き直す（既存の LXC の5分タイマーもこれで置き換わる）
+if [ -d /run/systemd/system ]; then
+  unit_tmp=$(mktemp -d)
+  cat > "$unit_tmp/srdc-sync.service" <<UNIT
 [Unit]
 Description=SrdCompanion: pull deploy/ from GitHub, decrypt secrets with SOPS, apply
 Wants=network-online.target
@@ -102,18 +104,30 @@ Environment=SRDC_DIR=$DIR
 Environment=HOME=/root
 ExecStart=$DIR/srdc-sync.sh
 UNIT
-  cat > /etc/systemd/system/srdc-sync.timer <<UNIT
+  cat > "$unit_tmp/srdc-sync.timer" <<UNIT
 [Unit]
-Description=SrdCompanion sync every 5 minutes
+Description=SrdCompanion sync every 20 seconds
 [Timer]
-OnBootSec=1min
-OnUnitActiveSec=5min
+OnBootSec=30s
+OnUnitActiveSec=20s
+AccuracySec=1s
 [Install]
 WantedBy=timers.target
 UNIT
-  systemctl daemon-reload
-  systemctl enable --now srdc-sync.timer
-  log "srdc-sync.timer を有効にした"
+  units_changed=0
+  for u in srdc-sync.service srdc-sync.timer; do
+    if ! cmp -s "$unit_tmp/$u" "/etc/systemd/system/$u"; then
+      cp "$unit_tmp/$u" "/etc/systemd/system/$u"; units_changed=1
+    fi
+  done
+  rm -rf "$unit_tmp"
+  if [ "$units_changed" = 1 ]; then
+    systemctl daemon-reload
+    systemctl enable srdc-sync.timer >/dev/null 2>&1
+    # srdc-sync.service の中から呼ばれていても、タイマーの再起動は自分を止めない
+    systemctl restart srdc-sync.timer
+    log "srdc-sync.timer を更新した（20秒ごと）"
+  fi
 fi
 
 # 3. .env（初回だけ雛形から作り、合言葉は自動生成する）
