@@ -16,10 +16,10 @@ flowchart TB
     subgraph local["ローカル"]
         ELF["ELF-MN1（既製品）<br/>裸眼3D表示・視線センサー<br/>スピーカー・マイク"]:::existing
         APP["Unityアプリ（新規実装・iOS）<br/>VRM描画・リップシンク<br/>状態管理・Cue再生<br/>音声経路: local=端末上の音声認識と再生<br/>agents=LiveKit"]:::new
-        BE["制御バックエンド（新規実装）<br/>Node.js / Docker<br/>セッション発行<br/>ConversationBackend（local / agents）<br/>APIキーを保持"]:::new
-        GW["llm-gateway（新規実装・Docker）<br/>OpenAI互換API<br/>Hermes claude-subscription-directsdk で<br/>リクエストごとに claude -p を起動"]:::new
+        BE["会話バックエンド（AIAvatarKit・Docker）<br/>会話履歴・人格<br/>APIキーを保持"]:::new
+        GW["llm-gateway（claude-code-openai-wrapper・Docker）<br/>OpenAI互換API<br/>Claude Agent SDK"]:::new
         ELF --- APP
-        APP <-->|"WebSocket<br/>セッション情報 / Cue<br/>local: 認識テキスト / TTS音声"| BE
+        APP <-->|"HTTP<br/>/chat: 認識テキスト → 返答（SSE）<br/>/synthesize: 1文 → 音声（WAV）"| BE
         BE --- GW
     end
     subgraph ext["外部サービス"]
@@ -45,7 +45,7 @@ flowchart TB
 
 ### 音声・会話
 - 声はAniwaffle（Waffle Flash）。
-- local：音声認識はiOS端末上の SpeechAnalyzer（SpeechTranscriber、`ja_JP`。SpeechTranscriber に対応しない端末では DictationTranscriber）で行い、確定したテキストを制御バックエンドに送る。制御バックエンドがLLMとTTSをつなぐ。LLMはOpenAI互換APIで接続先を選べる（既定は llm-gateway 経由で Claude Code を使う。llm-gateway は Hermes の claude-subscription-directsdk に準拠し、リクエストごとに `claude -p` を新しく起動する）。TTSはAniwaffleの `/v1/tts/stream` を使い、文ごとに読み上げを始める。
+- local：音声認識はiOS端末上の SpeechAnalyzer（SpeechTranscriber、`ja_JP`。SpeechTranscriber に対応しない端末では DictationTranscriber）で行い、確定したテキストを会話バックエンド（[AIAvatarKit](https://github.com/uezo/aiavatarkit)）の `/chat` に送り、返答を文ごとに受け取る。アプリは文ごとに `/synthesize` を呼び、バックエンドが Aniwaffle の `POST /v1/tts` で合成した音声を再生する。LLMは OpenAI 互換APIで、既定は llm-gateway（[claude-code-openai-wrapper](https://github.com/RichardAtCT/claude-code-openai-wrapper)）経由の Claude（Pro プラン）。人格は `backend/system_prompt.md`。
 - agents：AniwaffleのAgentハーネスを使う（記憶・状態遷移・Web検索込み）。ASRもAniwaffle側の提供を使う。
 - 長期記憶とWeb検索は agents でのみ使える。local では会話履歴だけを制御バックエンドが持ち、再接続時に引き継ぐ。agents へ移るときもその履歴を渡す。
 - 入力は常時聞き取り。利用者が話しかけると発話に割り込める。
@@ -86,7 +86,7 @@ flowchart TB
 
 ### 開発・配布
 - 秘密情報・ネットワーク構成・VRM・アニメーション・Sony製Unityプラグイン（`Assets/SRDisplayUnityPlugin`）はリポジトリ外に置く。プラグインは各自で導入する。
-- キャラクター定義と語彙の定義はリポジトリに置き、ID・リージョン・`endUserId`・共有トークン・モード等は環境変数化する。バックエンドとllm-gatewayはDocker Composeで起動できる形にする。
+- キャラクター定義（`backend/system_prompt.md`）はリポジトリに置き、ID・リージョン・`endUserId`・共有トークン・モード等は環境変数化する。バックエンドとllm-gatewayはDocker Composeで起動できる形にする。
 - iOS の CI は、Unity の書き出し（Xcode プロジェクト）を、入力のハッシュを鍵にした Actions キャッシュに age で暗号化して置き、入力が同じなら Unity を起動せずに使い回す。鍵に入る入力は ios.yml の export-key ジョブに書いてある。書き出しの中身を決める手順は `.github/actions/unity-export` に置き、鍵に含める。ビルド番号は書き出しに入れず、署名の直前に Info.plist に入れる。
 - Unityの描画はURPを使う。iOSビルドでは外部アクセサリとのバックグラウンド通信（External accessory communication）を有効にし、マイク・音声認識・ローカルネットワークの利用目的を記載する。
 
