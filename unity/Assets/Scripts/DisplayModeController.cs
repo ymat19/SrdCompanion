@@ -46,6 +46,7 @@ namespace SrdCompanion
             }
             phoneCamera.fieldOfView = phoneFieldOfView;
             phoneCamera.depth = 100; // SRD 側のカメラより上に描く
+            phoneCamera.targetDisplay = 0; // 端末の画面だけ。ELF-MN1 の Display 1 には描かない
         }
 
         void OnEnable()
@@ -172,7 +173,10 @@ namespace SrdCompanion
         void SetMode(DisplayMode mode)
         {
             Mode = mode;
-            phoneCamera.gameObject.SetActive(mode == DisplayMode.Phone);
+            // ELF-MN1 の映像は Display 1 に出る。端末の画面（Display 0）にもカメラを1台残し、ELF-MN1 の間は何も描かずに消すだけにする。
+            // 描くカメラが無いと端末の画面は最後のフレームのまま止まり、URP がカメラの描画の中で重ねる UI も更新されない
+            phoneCamera.gameObject.SetActive(true);
+            phoneCamera.cullingMask = mode == DisplayMode.Phone ? ~0 : 0;
             if (mode == DisplayMode.Phone) FramePhoneCamera();
             ModeChanged?.Invoke(mode);
         }
