@@ -1,12 +1,14 @@
 # 会話バックエンド。AIAvatarKit（https://github.com/uezo/aiavatarkit）の HTTP アダプターを組み立てる。
 # 独自の処理は2つだけ。最初の読点での区切り（ChatGPTService の継承）と、割り込まれた返答の注記（AIAvatarKit の InterruptionContext と同じ注記を、
 # HTTP で届いた再生の報告から on_before_llm フックで付ける）。
+# ほかに、Aniwaffle の呼び出しの時間をログに出す（httpx の event_hooks）。
 # アプリ（ChatdollKit）の AIAvatarKitService が POST /chat（SSE）、AIAvatarKitSpeechSynthesizer が POST /synthesize（WAV）を呼ぶ。
 # どちらも Authorization: Bearer <APP_TOKEN>。
 # 会話履歴は AIAvatarKit 標準の SQLite（/data）。システムプロンプトの {faces} {animations} {outfits} はアプリが system_prompt_params で埋める。
 import logging
 import os
 import re
+import time
 from contextvars import ContextVar
 from pathlib import Path
 
@@ -109,6 +111,42 @@ tts = create_instant_synthesizer(
     response_parser=AudioConverter(input_sample_rate=TTS_SAMPLE_RATE).pcm_to_wave,
     timeout=30,
 )
+
+
+# Aniwaffle の呼び出しごとに、応答のヘッダーが届くまでの時間（接続込み）と、接続を新しく張ったかを info で出す。
+# 初音声の遅れの監視用（AIAvatarKit の TTS は時間を記録しない。debug でも合成する文しか出さない）。
+# httpx 標準の event_hooks と trace 拡張だけを使う（https://www.python-httpx.org/advanced/event-hooks/、
+# https://www.python-httpx.org/advanced/extensions/#trace）。AIAvatarKit の TTS は http_client を持ち、それに付ける
+tts_log = logging.getLogger("srdc.tts")
+tts_log.setLevel(logging.INFO)
+if not tts_log.handlers:
+    tts_log.addHandler(logging.StreamHandler())
+    tts_log.propagate = False
+
+
+class _TtsTrace:
+    def __init__(self):
+        self.started = time.monotonic()
+        self.new_connection = False
+
+    async def __call__(self, event: str, info: dict):
+        if event == "connection.connect_tcp.started":
+            self.new_connection = True
+
+
+async def _on_tts_request(request):
+    request.extensions["trace"] = _TtsTrace()
+
+
+async def _on_tts_response(response):
+    trace = response.request.extensions["trace"]
+    tts_log.info(
+        f"aniwaffle tts: {response.status_code} headers in {time.monotonic() - trace.started:.2f}s "
+        f"({'new connection' if trace.new_connection else 'reused connection'})"
+    )
+
+
+tts.http_client.event_hooks = {"request": [_on_tts_request], "response": [_on_tts_response]}
 
 sts = STSPipeline(
     vad=SpeechDetectorDummy(),
