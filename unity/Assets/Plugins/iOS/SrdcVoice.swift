@@ -21,7 +21,8 @@ final class SrdcVoiceEngine: @unchecked Sendable {
     static let shared = SrdcVoiceEngine()
 
     private let queue = DispatchQueue(label: "srdc.voice")
-    private let engine = AVAudioEngine()
+    /// メディアサービスのリセット後は作り直す（Apple の指示どおり。古いエンジンは使えない）
+    private var engine = AVAudioEngine()
     private let player = AVAudioPlayerNode()
     private let ttsFormat = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 48000, channels: 1, interleaved: false)!
     private var callback: SrdcVoiceCallback?
@@ -211,6 +212,16 @@ final class SrdcVoiceEngine: @unchecked Sendable {
             try input.setVoiceProcessingEnabled(true)
             engine.connect(player, to: engine.mainMixerNode, format: ttsFormat)
             let micFormat = input.outputFormat(forBus: 0)
+            // 前面に戻った直後などは入力の経路がまだ無く、形式が 0 Hz / 0 ch になる。そのままタップを付けると
+            // AVFAudio が例外で落ちる。有効になるまでは再生だけで動かし、経路・構成の変化の通知で試し直す
+            let hardware = input.inputFormat(forBus: 0)
+            guard hardware.sampleRate > 0, hardware.channelCount > 0, micFormat.sampleRate > 0, micFormat.channelCount > 0 else {
+                pendingInput = p
+                engine.prepare()
+                try engine.start()
+                player.play()
+                return
+            }
             converter = nil
             if let format = r.format, format != micFormat {
                 converter = AVAudioConverter(from: micFormat, to: format)
@@ -258,15 +269,37 @@ final class SrdcVoiceEngine: @unchecked Sendable {
         let nc = NotificationCenter.default
         sessionObservers.append(nc.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: nil) { [weak self] _ in
             self?.updateLatency()
+            self?.retryInput()
         })
         sessionObservers.append(nc.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: nil) { [weak self] note in
             guard let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
                   AVAudioSession.InterruptionType(rawValue: raw) == .ended else { return }
             self?.resume()
         })
-        sessionObservers.append(nc.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil) { [weak self] _ in
-            self?.resume()
+        sessionObservers.append(nc.addObserver(forName: .AVAudioEngineConfigurationChange, object: nil, queue: nil) { [weak self] note in
+            guard let self, (note.object as? AVAudioEngine) === self.engine else { return }
+            self.resume()
         })
+        sessionObservers.append(nc.addObserver(forName: AVAudioSession.mediaServicesWereResetNotification, object: nil, queue: nil) { [weak self] _ in
+            self?.rebuildAfterReset()
+        })
+    }
+
+    /// 入力形式が無効で待っていた声の入力を、もう一度つなぎにいく
+    private func retryInput() {
+        queue.async { self.attachInputIfIdle() }
+    }
+
+    /// メディアサービスがリセットされたら、Apple の指示どおりエンジンを作り直して始め直す
+    private func rebuildAfterReset() {
+        let (wasRunning, cb): (Bool, SrdcVoiceCallback?) = queue.sync { (running, callback) }
+        guard wasRunning else { return }
+        stop()
+        queue.sync {
+            engine.detach(player)
+            engine = AVAudioEngine()
+        }
+        start(callback: cb)
     }
 
     private func resume() {
@@ -276,6 +309,7 @@ final class SrdcVoiceEngine: @unchecked Sendable {
             self.engine.prepare()
             if (try? self.engine.start()) != nil { self.player.play() }
             self.updateLatency()
+            self.attachInputIfIdle()
         }
     }
 
