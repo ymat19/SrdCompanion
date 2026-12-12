@@ -44,7 +44,7 @@ namespace SrdCompanion.Editor
             [Tooltip("英小文字・数字・_ と -")] public string id;
             [Tooltip("LLM に伝える名前")] public string label;
             [Tooltip("衣装の unitypackage（非公開の素材リポジトリ内のパス。CI が展開する）")] public string package;
-            [Tooltip("衣装のモデル（FBX）のアセットのパス。アバターの同名のボーンに付け替えて着せる")] public string model;
+            [Tooltip("衣装のモデルのアセットのパス。配布元の Prefab を指す（ブレンドシェイプの重みなど配布元の設定ごと使う）。アバターの同名のボーンに付け替えて着せる")] public string model;
             [Tooltip("衣装のマテリアル。アバターのこのメッシュのマテリアル（MToon10）を複製してテクスチャだけ差し替える")] public string materialLike;
             [Tooltip("基本色のテクスチャのアセットのパス")] public string baseTexture;
             [Tooltip("かげ色のテクスチャのアセットのパス（省略すると基本色）")] public string shadeTexture;

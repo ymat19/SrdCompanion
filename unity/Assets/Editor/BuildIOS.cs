@@ -334,6 +334,9 @@ namespace SrdCompanion.Editor
             dress.transform.SetParent(instance.transform, false);
             try
             {
+                // 配布元の Prefab に付いている、このプロジェクトに無いスクリプト（VRChat の PhysBone など）は外す
+                foreach (var t in dress.GetComponentsInChildren<Transform>(true))
+                    GameObjectUtility.RemoveMonoBehavioursWithMissingScript(t.gameObject);
                 // アバターに無い骨は、親の同名ボーンの下へ（ワールドの位置のまま）移す。子は一緒に動く
                 var renderers = dress.GetComponentsInChildren<SkinnedMeshRenderer>(true);
                 foreach (var t in dress.GetComponentsInChildren<Transform>(true).ToArray())
