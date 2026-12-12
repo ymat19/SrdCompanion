@@ -1,0 +1,20 @@
+# yaml-language-server: $schema=https://doco.cd/v0.140/schemas/deploy.schema.json
+# 自宅 LXC の doco-cd が main をポーリングして反映する（deploy/README.md）。
+# name は Compose のプロジェクト名。稼働中のプロジェクト名と同じでないと二重に起動するので変えない。
+
+# doco-cd 自身（自己更新）
+name: doco-cd
+working_dir: deploy/doco-cd
+compose_files: [compose.yaml]
+timeout: 120
+
+---
+# backend と llm-gateway
+name: srdcompanion
+working_dir: deploy
+compose_files: [compose.yaml]
+# SOPS で暗号化した secret。doco-cd が LXC の age 鍵で復号し、compose.yaml の変数展開に使う
+env_files: [secrets.enc.env]
+remove_orphans: true
+prune_images: true
+timeout: 180

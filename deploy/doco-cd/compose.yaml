@@ -1,0 +1,36 @@
+# 自宅 LXC で main をポーリングし、.doco-cd.yml のとおりに反映する doco-cd。
+# doco-cd 自身もこのファイルで管理する（自己更新）。初回だけ proxmox-create-lxc.sh が bootstrap する。
+# https://doco.cd/latest/Advanced/Self-Updating/
+services:
+  doco-cd:
+    # tag と digest で固定する。更新は Dependabot の PR で行う
+    image: ghcr.io/kimdre/doco-cd:0.140.1@sha256:86ef44617bb1280930a6a1edf6e74ac8f73139a5485151a30cabd94ab7fe4bb2
+    restart: unless-stopped
+    # container_name と公開ポートを付けない（自己更新を scale_out で止めずに行うため）。着信は受けない
+    environment:
+      TZ: Asia/Tokyo
+      SELF_UPDATE_ENABLED: "true"
+      SELF_UPDATE_STRATEGY: auto
+      SOPS_AGE_KEY_FILE: /run/secrets/sops_age_key
+      POLL_CONFIG: |
+        - url: https://github.com/ymat19/SrdCompanion.git
+          reference: main
+          interval: 10s
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - data:/data
+    secrets:
+      - sops_age_key
+    healthcheck:
+      interval: 10s
+      timeout: 5s
+      start_period: 15s
+      retries: 3
+
+volumes:
+  data:
+
+secrets:
+  # LXC の中にだけある age 秘密鍵（公開鍵は deploy/lxc-age.pub）
+  sops_age_key:
+    file: /opt/srdcompanion/age.key

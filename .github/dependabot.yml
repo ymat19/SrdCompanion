@@ -1,0 +1,8 @@
+# 自宅 LXC の doco-cd の固定（tag と digest）を上げる PR を作る。マージすると doco-cd が自分を入れ替える。
+# deploy/compose.yaml のアプリのイメージは images.yml が固定するので対象にしない。
+version: 2
+updates:
+  - package-ecosystem: docker-compose
+    directory: /deploy/doco-cd
+    schedule:
+      interval: weekly

@@ -1,32 +1,33 @@
-# 自宅 LXC 用。GHCR のイメージを使い、srdc-sync.timer（20秒ごと）が新しいイメージを pull して入れ替える。
-# 使い方は deploy/README.md。ソースからビルドするときはリポジトリ直下の compose.yaml を使う。
+# 自宅 LXC 用。doco-cd が main のこのファイルを反映する（.doco-cd.yml、deploy/README.md）。
+# image は images.yml が main で出したコミットの tag と digest に書き換える。戻すときはそのコミットを git revert する。
+# ${...} は deploy/secrets.enc.env（SOPS）から doco-cd が展開する。ソースからビルドするときはリポジトリ直下の compose.yaml を使う。
 services:
   backend:
-    image: ${IMAGE_PREFIX:-ghcr.io/ymat19/srdcompanion}-backend:${IMAGE_TAG:-latest}
-    env_file: .env
+    image: ghcr.io/ymat19/srdcompanion-backend:sha-8a1654a@sha256:dcebaad1bde1f5509b7bad5a59f341f7e4c105c85e491a8f1dcd7098783fd113
     environment:
-      LLM_BASE_URL: ${LLM_BASE_URL:-http://llm-gateway:8000/v1}
-      LLM_API_KEY: ${LLM_API_KEY:-${LLM_GATEWAY_API_KEY:-}}
+      SHARED_TOKEN: ${SHARED_TOKEN:?}
+      APP_TOKEN: ${APP_TOKEN:?}
+      ANIWAFFLE_API_KEY: ${ANIWAFFLE_API_KEY:?}
+      LLM_API_KEY: ${LLM_GATEWAY_API_KEY:?}
+      # 声（Nagi）、LLM の宛先とモデル、タイムアウトなどは backend/src/index.ts の既定値を使う
     ports:
-      - "${BACKEND_PORT:-8080}:8080"   # Unity アプリが LAN から繋ぐ
+      - "8080:8080"   # Unity アプリが LAN から繋ぐ
     volumes:
       - backend-data:/data
-    depends_on:
-      - llm-gateway
+    depends_on: [llm-gateway]
     networks: [default, internal]
     restart: unless-stopped
 
   llm-gateway:
-    image: ${IMAGE_PREFIX:-ghcr.io/ymat19/srdcompanion}-llm-gateway:${IMAGE_TAG:-latest}
+    image: ghcr.io/ymat19/srdcompanion-llm-gateway:sha-8a1654a@sha256:013c9eebbcb5ff1b57dc6d9664b4235fcff08afc240be8d470e9337a540e9ff8
     environment:
-      CLAUDE_CODE_OAUTH_TOKEN: ${CLAUDE_CODE_OAUTH_TOKEN:-}
-      # 起動時の不要な通信（機能フラグ・テレメトリ）を止める。プラグインも子プロセスに付けるが、明示しておく
+      CLAUDE_CODE_OAUTH_TOKEN: ${CLAUDE_CODE_OAUTH_TOKEN:?}
+      # 起動時の不要な通信（機能フラグ・テレメトリ）を止める
       CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1"
-      LLM_GATEWAY_API_KEY: ${LLM_GATEWAY_API_KEY:-}
+      LLM_GATEWAY_API_KEY: ${LLM_GATEWAY_API_KEY:?}
     # ホストにポートを出さない。backend からだけ届く
     networks: [default, internal]
     restart: unless-stopped
-
 
 networks:
   # backend と llm-gateway の間。外には出られない内部ネットワーク
