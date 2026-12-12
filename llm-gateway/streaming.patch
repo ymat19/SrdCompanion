@@ -1,5 +1,5 @@
 diff --git a/src/claude_cli.py b/src/claude_cli.py
-index d87057e..e486690 100644
+index d87057e..477edb0 100644
 --- a/src/claude_cli.py
 +++ b/src/claude_cli.py
 @@ -1,4 +1,7 @@
@@ -15,7 +15,7 @@ index d87057e..e486690 100644
  import logging
  
 -from claude_agent_sdk import query, ClaudeAgentOptions
-+from claude_agent_sdk import query, ClaudeAgentOptions, ClaudeSDKClient, CLIConnectionError
++from claude_agent_sdk import query, ClaudeAgentOptions, ClaudeSDKClient, CLIConnectionError, SystemMessage
  
  logger = logging.getLogger(__name__)
  
@@ -50,7 +50,7 @@ index d87057e..e486690 100644
                      # Debug logging
                      logger.debug(f"Raw SDK message type: {type(message)}")
                      logger.debug(f"Raw SDK message: {message}")
-@@ -192,6 +201,61 @@ class ClaudeCodeCLI:
+@@ -192,6 +201,72 @@ class ClaudeCodeCLI:
                  "error_message": str(e),
              }
  
@@ -88,6 +88,7 @@ index d87057e..e486690 100644
 +        client = spare[1] if reused else _SpareClient(options)
 +        out = await client.ask(prompt)
 +        first_text = True
++        first_event = True
 +        while True:
 +            item = await out.get()
 +            if item is _DONE:
@@ -104,6 +105,16 @@ index d87057e..e486690 100644
 +            if isinstance(item, BaseException):
 +                # Fail the request (run_completion turns it into an error result); no silent retry
 +                raise item
++            if isinstance(item, SystemMessage) and item.subtype in ("status", "api_retry"):
++                # status "requesting" is when the CLI sends the API request (time before it is the CLI's own);
++                # api_retry means the CLI is retrying the API call
++                logger.info(
++                    f"claude CLI: system {item.subtype} {item.data.get('status') or ''} in {time.monotonic() - started:.2f}s"
++                )
++            if first_event and getattr(item, "event", None) is not None:
++                # First streaming event from the API (message_start): the API's time to first byte ends here
++                first_event = False
++                logger.info(f"claude CLI: first stream event ({item.event.get('type')}) in {time.monotonic() - started:.2f}s")
 +            if first_text and _is_text_delta(item):
 +                first_text = False
 +                logger.info(f"claude CLI: first text in {time.monotonic() - started:.2f}s")
@@ -112,7 +123,7 @@ index d87057e..e486690 100644
      def parse_claude_message(self, messages: List[Dict[str, Any]]) -> Optional[str]:
          """Extract the assistant message from Claude Agent SDK messages.
  
-@@ -308,3 +372,82 @@ class ClaudeCodeCLI:
+@@ -308,3 +383,82 @@ class ClaudeCodeCLI:
                  logger.info(f"Cleaned up temporary workspace: {self.temp_dir}")
              except Exception as e:
                  logger.warning(f"Failed to clean up temp directory {self.temp_dir}: {e}")
