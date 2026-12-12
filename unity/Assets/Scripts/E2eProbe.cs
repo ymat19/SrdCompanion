@@ -1,5 +1,5 @@
 // シミュレータでの e2e テスト専用ビルド（スクリプト定義 SRDC_E2E、BuildIOS.BuildSimulator）だけに入る。配布するビルドには入らない。
-// 実際の使い方（アバターが出る、話しかける、返事の声と字幕が出る）が通ったかを Documents/e2e.json に 0.5 秒ごとに書き、セッションが始まったら文字で話しかける（シミュレータに声は入れられないため）。
+// 実際の使い方（話しかける、返事の声と字幕が出る。アバターの描画は CI がスクリーンショットで見る）が通ったかを Documents/e2e.json に 0.5 秒ごとに書き、セッションが始まったら文字で話しかける（シミュレータに声は入れられないため）。
 // CI（ci/e2e/run-simulator.sh）がこれを読んで合否を決める。
 #if SRDC_E2E
 using System;
@@ -15,7 +15,6 @@ namespace SrdCompanion
         class Report
         {
             public float t;
-            public bool avatar;
             public string state;
             public string status;
             public int sent;
@@ -78,7 +77,6 @@ namespace SrdCompanion
             {
                 _next = now + 0.5f;
                 _r.t = now;
-                _r.avatar = _app.Avatar != null;
                 _r.state = _app.State.ToString();
                 _r.status = _app.StatusText ?? "";
                 File.WriteAllText(_path + ".tmp", JsonUtility.ToJson(_r));

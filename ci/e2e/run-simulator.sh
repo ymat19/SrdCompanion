@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # リリースゲート: 作ったアプリ（シミュレータ版）を iOS シミュレータで起動し、本物のバックエンド（上流の LLM と TTS だけ偽物）と
-# 会話させて、アバターが出ること・話しかけた文と返事が字幕に出ること・返事の声が鳴ることを確かめる。
+# 会話させて、アバターが画面に描かれること・話しかけた文と返事が字幕に出ること・返事の声が鳴ることを確かめる。
 # 引数: <.app のパス> <バックエンドの URL>
 # アプリの状態はアプリ内の E2eProbe（SRDC_E2E ビルドだけ）が Documents/e2e.json に書く。
 set -euo pipefail
@@ -45,7 +45,12 @@ while (( SECONDS < deadline )); do
 done
 
 python3 "$(dirname "$0")/check.py" report "$REPORT" || true
-if (( result != 0 )); then
+# 画面: アバターが描かれているか（スクリーンショットは保存も公開もしない。許諾上アバターを外に出さない）
+xcrun simctl io "$UDID" screenshot "$OUT/screen.png" >/dev/null 2>&1
+shot=0
+python3 "$(dirname "$0")/check.py" screenshot "$OUT/screen.png" || shot=1
+rm -f "$OUT/screen.png"
+if (( result != 0 || shot != 0 )); then
   echo "::error::e2e に失敗（判定は上のとおり）"
   echo "--- 許可（TCC） ---"
   show_tcc
