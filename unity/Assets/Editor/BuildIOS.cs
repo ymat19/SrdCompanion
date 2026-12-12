@@ -191,42 +191,75 @@ namespace SrdCompanion.Editor
             EditorBuildSettings.scenes = new[] { new EditorBuildSettingsScene(ScenePath, true) };
         }
 
-        /// <summary>CI の入口</summary>
+        /// <summary>実機用の書き出し先: BUILD_OUTPUT、無ければ -customBuildPath（GameCI）、無ければ Build/iOS</summary>
+        static string DeviceOutput()
+        {
+            var env = Env("BUILD_OUTPUT", "");
+            if (!string.IsNullOrEmpty(env)) return env;
+            var args = Environment.GetCommandLineArgs();
+            int i = Array.IndexOf(args, "-customBuildPath");
+            return i >= 0 && i + 1 < args.Length ? args[i + 1] : "Build/iOS";
+        }
+
+        /// <summary>シミュレータ用の書き出し先: BUILD_OUTPUT_SIM、無ければ実機用の横の ios-sim</summary>
+        static string SimulatorOutput()
+        {
+            var env = Env("BUILD_OUTPUT_SIM", "");
+            if (!string.IsNullOrEmpty(env)) return env;
+            var parent = Path.GetDirectoryName(Path.GetFullPath(DeviceOutput().TrimEnd('/', '\\')));
+            return Path.Combine(parent ?? ".", "ios-sim");
+        }
+
+        static bool Report(string label, BuildReport report)
+        {
+            var s = report.summary;
+            Debug.Log($"{label} build {s.result}: {s.totalErrors} errors, {s.totalSize} bytes, {s.totalTime}");
+            if (s.result == BuildResult.Succeeded) return true;
+            foreach (var m in report.steps.SelectMany(st => st.messages).Where(m => m.type == LogType.Error || m.type == LogType.Exception))
+                Debug.LogError(m.content);
+            return false;
+        }
+
+        static BuildReport BuildDevice() => BuildPipeline.BuildPlayer(new BuildPlayerOptions
+        {
+            scenes = new[] { ScenePath },
+            locationPathName = DeviceOutput(),
+            target = BuildTarget.iOS,
+            options = BuildOptions.None,
+        });
+
+        /// <summary>CI の入口: 実機用の Xcode プロジェクトだけ</summary>
         public static void Build()
         {
             Configure();
-            var output = Env("BUILD_OUTPUT", "Build/iOS");
-            var report = BuildPipeline.BuildPlayer(new BuildPlayerOptions
-            {
-                scenes = new[] { ScenePath },
-                locationPathName = output,
-                target = BuildTarget.iOS,
-                options = BuildOptions.None,
-            });
-            var s = report.summary;
-            Debug.Log($"Build {s.result}: {s.totalErrors} errors, {s.totalSize} bytes, {s.totalTime}");
-            if (s.result != BuildResult.Succeeded)
-            {
-                foreach (var m in report.steps.SelectMany(st => st.messages).Where(m => m.type == LogType.Error || m.type == LogType.Exception))
-                    Debug.LogError(m.content);
-                EditorApplication.Exit(1);
-            }
-            EditorApplication.Exit(0);
+            EditorApplication.Exit(Report("Device", BuildDevice()) ? 0 : 1);
+        }
+
+        /// <summary>CI の入口: 実機用と、e2e テスト用のシミュレータ版を同じエディタで続けて書き出す（起動と認証は1回）</summary>
+        public static void BuildAll()
+        {
+            Configure();
+            bool ok = Report("Device", BuildDevice()) && Report("Simulator", BuildSimulatorPlayer());
+            EditorApplication.Exit(ok ? 0 : 1);
+        }
+
+        /// <summary>CI の入口: e2e テスト用のシミュレータ版だけ</summary>
+        public static void BuildSimulator()
+        {
+            Configure();
+            EditorApplication.Exit(Report("Simulator", BuildSimulatorPlayer()) ? 0 : 1);
         }
 
         /// <summary>
-        /// CI の入口（e2e テスト用）: 同じ設定・同じシーンで iOS シミュレータ用の Xcode プロジェクトを書き出す。
+        /// 同じ設定・同じシーンで iOS シミュレータ用の Xcode プロジェクトを書き出す（e2e テスト用）。
         /// e2e 用のフック（スクリプト定義 SRDC_E2E）はこのビルドにだけ入る。
         /// Sony プラグインのネイティブライブラリは実機用なので、このビルドでは外し、その関数を何もしない関数で埋める
         /// （シミュレータには ELF-MN1 がつながらない）。終わったら元に戻す。
         /// </summary>
-        public static void BuildSimulator()
+        static BuildReport BuildSimulatorPlayer()
         {
-            Configure();
-            var output = Env("BUILD_OUTPUT_SIM", "Build/iOS-sim");
             var excluded = new System.Collections.Generic.List<PluginImporter>();
             const string stubPath = "Assets/Plugins/iOS/SrdcSimulatorStubs.c";
-            BuildReport report;
             try
             {
                 foreach (var importer in PluginImporter.GetAllImporters())
@@ -243,10 +276,10 @@ namespace SrdCompanion.Editor
 
                 PlayerSettings.iOS.sdkVersion = iOSSdkVersion.SimulatorSDK;
                 PlayerSettings.iOS.simulatorSdkArchitecture = AppleMobileArchitectureSimulator.ARM64;
-                report = BuildPipeline.BuildPlayer(new BuildPlayerOptions
+                return BuildPipeline.BuildPlayer(new BuildPlayerOptions
                 {
                     scenes = new[] { ScenePath },
-                    locationPathName = output,
+                    locationPathName = SimulatorOutput(),
                     target = BuildTarget.iOS,
                     options = BuildOptions.None,
                     extraScriptingDefines = new[] { "SRDC_E2E" },
@@ -262,9 +295,6 @@ namespace SrdCompanion.Editor
                 }
                 AssetDatabase.DeleteAsset(stubPath);
             }
-            var s = report.summary;
-            Debug.Log($"Simulator build {s.result}: {s.totalErrors} errors, {s.totalSize} bytes, {s.totalTime}");
-            EditorApplication.Exit(s.result == BuildResult.Succeeded ? 0 : 1);
         }
 
         /// <summary>Sony プラグインの C# が DllImport で呼ぶ関数を、0 を返すだけの C 関数にする（シミュレータ用）</summary>

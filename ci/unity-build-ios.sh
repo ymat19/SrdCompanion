@@ -56,11 +56,14 @@ fi
 mkdir -p /tmp/blank/Assets
 activate
 
-echo "Building iOS Xcode project"
+# BUILD_OUTPUT_SIM があれば、同じエディタで e2e 用のシミュレータ版も続けて書き出す（起動と認証は1回）
+METHOD=SrdCompanion.Editor.BuildIOS.Build
+[[ -n "${BUILD_OUTPUT_SIM:-}" ]] && { METHOD=SrdCompanion.Editor.BuildIOS.BuildAll; export BUILD_OUTPUT_SIM; }
+echo "Building iOS Xcode project ($METHOD)"
 set +e
 unity-editor -batchmode -nographics -logFile /tmp/build.log \
   -projectPath "$PROJECT_PATH" -buildTarget iOS \
-  -executeMethod SrdCompanion.Editor.BuildIOS.Build
+  -executeMethod "$METHOD"
 code=$?
 set -e
 # ログはライセンス周りの行を除いて出す
@@ -74,23 +77,8 @@ if [[ $code -ne 0 ]]; then
 fi
 test -d "$BUILD_OUTPUT/Unity-iPhone.xcodeproj"
 echo "Xcode project: $BUILD_OUTPUT"
-
-# e2e テスト用: 同じプロジェクトから iOS シミュレータ用も書き出す（BUILD_OUTPUT_SIM があるとき）
 if [[ -n "${BUILD_OUTPUT_SIM:-}" ]]; then
-  echo "Building iOS Simulator Xcode project (e2e)"
-  export BUILD_OUTPUT_SIM
-  set +e
-  unity-editor -batchmode -nographics -logFile /tmp/build-sim.log \
-    -projectPath "$PROJECT_PATH" -buildTarget iOS \
-    -executeMethod SrdCompanion.Editor.BuildIOS.BuildSimulator
-  code=$?
-  set -e
-  grep -viE "serial|password|DeveloperData" /tmp/build-sim.log | grep -E "^simulator:|Simulator build|error|Error|Exception" | tail -80 || true
-  if [[ $code -ne 0 ]]; then
-    echo "::error::Unity simulator build failed (exit $code)"
-    grep -viE "serial|password|DeveloperData" /tmp/build-sim.log | tail -150
-    exit $code
-  fi
+  grep -E "^simulator:|Simulator build" /tmp/build.log || true
   test -d "$BUILD_OUTPUT_SIM/Unity-iPhone.xcodeproj"
   echo "Simulator Xcode project: $BUILD_OUTPUT_SIM"
 fi
