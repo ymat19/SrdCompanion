@@ -47,7 +47,10 @@ services:
       CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1"
       # backend からの呼び出しに要る鍵
       API_KEY: ${LLM_GATEWAY_API_KEY:?}
-    # 上流のイメージに HEALTHCHECK が無いので付ける。起動時に Claude への疎通確認（最大30秒）を終えてから待ち受ける
+    # 上流のイメージに HEALTHCHECK が無いので付ける。healthy は「uvicorn が待ち受けを始めた」という意味だけ。
+    # 上流は起動時に Claude への疎通を最大30秒確かめてから待ち受けるが、失敗しても警告を出して起動を続け、/health は常に 200 を返す
+    # （上流 src/main.py の lifespan と /health）。トークンが失効すると、会話の要求ごとに失敗する。その失敗は llm-gateway の journald と、
+    # backend の LLM 呼び出しのエラー（Bugsink）に出る
     healthcheck:
       test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health')"]
       interval: 30s
