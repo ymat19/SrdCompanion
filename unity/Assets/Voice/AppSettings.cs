@@ -1,6 +1,5 @@
-// 接続先と共有トークン。端末で設定した値（PlayerPrefs）があればそれを使い、
-// 無ければ CI がビルドに入れた既定値（Resources/SrdcDefaults.json、リポジトリには入れない）を使う。
-// 既定の URL は候補を順に試し、つながった先を覚える。
+// 接続先と共有トークン。CI がビルドに入れた値（Resources/SrdcDefaults.json、リポジトリには入れない）だけを使う。
+// 利用者は何も設定しない。URL は候補を順に試し、つながった先を覚える。
 using System;
 using UnityEngine;
 
@@ -8,8 +7,6 @@ namespace SrdCompanion
 {
     public static class AppSettings
     {
-        const string KeyUrl = "backendUrl";
-        const string KeyToken = "sharedToken";
         const string KeyUser = "endUserId";
         const string KeyLastGood = "lastGoodUrl";
 
@@ -35,9 +32,6 @@ namespace SrdCompanion
 
         static int _candidate;
 
-        /// <summary>利用者が設定した URL。空なら既定の候補を使う</summary>
-        public static string UserBackendUrl => PlayerPrefs.GetString(KeyUrl, "");
-
         /// <summary>例: http://192.168.1.10:8080</summary>
         public static string BackendUrl
         {
@@ -48,12 +42,9 @@ namespace SrdCompanion
                 var e2e = Environment.GetEnvironmentVariable("SRDC_E2E_BACKEND_URL");
                 if (!string.IsNullOrEmpty(e2e)) return e2e.Trim().TrimEnd('/');
 #endif
-                var user = UserBackendUrl;
-                if (!string.IsNullOrEmpty(user)) return user;
                 var c = Candidates;
                 return c.Length == 0 ? "" : c[_candidate % c.Length];
             }
-            set { PlayerPrefs.SetString(KeyUrl, value.Trim().TrimEnd('/')); PlayerPrefs.Save(); }
         }
 
         /// <summary>既定の候補（前回つながった先を先頭に）</summary>
@@ -73,30 +64,18 @@ namespace SrdCompanion
             }
         }
 
-        /// <summary>つながらなかったので次の既定候補へ（利用者が URL を設定していれば何もしない）</summary>
-        public static void NextCandidate()
-        {
-            if (string.IsNullOrEmpty(UserBackendUrl)) _candidate++;
-        }
+        /// <summary>つながらなかったので次の候補へ</summary>
+        public static void NextCandidate() => _candidate++;
 
         /// <summary>つながった先を覚える</summary>
         public static void MarkConnected()
         {
-            if (!string.IsNullOrEmpty(UserBackendUrl)) return;
             PlayerPrefs.SetString(KeyLastGood, BackendUrl);
             PlayerPrefs.Save();
             _candidate = 0;
         }
 
-        public static string SharedToken
-        {
-            get
-            {
-                var t = PlayerPrefs.GetString(KeyToken, "");
-                return string.IsNullOrEmpty(t) ? (BuiltIn.sharedToken ?? "") : t;
-            }
-            set { PlayerPrefs.SetString(KeyToken, value.Trim()); PlayerPrefs.Save(); }
-        }
+        public static string SharedToken => BuiltIn.sharedToken ?? "";
 
         /// <summary>利用者ごとに固定の UUID（初回に作る）</summary>
         public static string EndUserId

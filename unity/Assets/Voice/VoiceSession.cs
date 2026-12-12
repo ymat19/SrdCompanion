@@ -1,4 +1,4 @@
-// 会話の音声側: バックエンドとの WebSocket、マイク→認識→送信、TTS 音声の再生、接続先の設定画面。
+// 会話の音声側: バックエンドとの WebSocket、マイク→認識→送信、TTS 音声の再生。画面の表示は CompanionHud が受け持つ。
 // アバター側（表情・口パク・身振り）はここのイベントとプロパティを読むだけにする。イベントはすべてメインスレッドで呼ばれる。
 using System;
 using System.Threading.Tasks;
@@ -35,7 +35,18 @@ namespace SrdCompanion
         public event Action<string, string, bool> Transcript;
 
         public CompanionState State { get; private set; } = CompanionState.Idle;
-        public string Status { get; private set; } = "";
+        /// <summary>診断用の状態（ログと e2e の記録用。画面には出さない）</summary>
+        public string Status
+        {
+            get => _status;
+            private set
+            {
+                if (_status == value) return;
+                _status = value;
+                Debug.Log($"[voice] {value}");
+            }
+        }
+        string _status = "";
         public bool IsConnected => _backend != null && _backend.IsOpen;
         /// <summary>会話のセッションが始まっている（session を受けて音声経路ができた）。話しかけられるのはこの間だけ</summary>
         public bool InSession => IsConnected && _voice != null;
@@ -53,16 +64,6 @@ namespace SrdCompanion
         float _reconnectAt = -1;
         float _reconnectDelay = 2f;
         int _typedSeq;
-
-        bool _showSettings;
-        string _urlInput, _tokenInput, _textInput = "";
-
-        void Awake()
-        {
-            _urlInput = AppSettings.BackendUrl;
-            _tokenInput = AppSettings.SharedToken;
-            _showSettings = !AppSettings.IsConfigured;
-        }
 
         void Start()
         {
@@ -111,16 +112,7 @@ namespace SrdCompanion
             Disconnect();
         }
 
-        /// <summary>接続先を変えてつなぎ直す</summary>
-        public void Configure(string backendUrl, string sharedToken)
-        {
-            AppSettings.BackendUrl = backendUrl;
-            AppSettings.SharedToken = sharedToken;
-            _reconnectDelay = 2f;
-            _ = ConnectAsync();
-        }
-
-        /// <summary>声の代わりに文字で話しかける（認識が使えないときの確認用）</summary>
+        /// <summary>声の代わりに文字で話しかける（e2e 用。シミュレータには声を入れられない）</summary>
         public void SendText(string text)
         {
             if (string.IsNullOrWhiteSpace(text) || !InSession) return;
@@ -310,41 +302,6 @@ namespace SrdCompanion
             if (State == s) return;
             State = s;
             StateChanged?.Invoke(s);
-        }
-
-        /// <summary>設定画面と文字入力。CompanionApp の OnGUI の中から呼ぶ</summary>
-        public void DrawGui()
-        {
-            if (!_showSettings)
-            {
-                GUILayout.BeginHorizontal();
-                if (GUILayout.Button("設定", GUILayout.Width(80))) _showSettings = true;
-                _textInput = GUILayout.TextField(_textInput ?? "");
-                if (GUILayout.Button("送る", GUILayout.Width(80)) && InSession)
-                {
-                    SendText(_textInput);
-                    _textInput = "";
-                }
-                GUILayout.EndHorizontal();
-                return;
-            }
-            GUILayout.Label("バックエンドの URL（例 http://192.168.1.10:8080）");
-            _urlInput = GUILayout.TextField(_urlInput ?? "");
-            GUILayout.Label("共有トークン");
-            _tokenInput = GUILayout.PasswordField(_tokenInput ?? "", '*');
-            bool valid = Uri.TryCreate((_urlInput ?? "").Trim(), UriKind.Absolute, out var u) &&
-                         (u.Scheme == "http" || u.Scheme == "https") && !string.IsNullOrWhiteSpace(_tokenInput);
-            if (!valid) GUILayout.Label("http:// か https:// で始まる URL とトークンを入れる");
-            GUILayout.BeginHorizontal();
-            GUI.enabled = valid;
-            if (GUILayout.Button("保存して接続"))
-            {
-                _showSettings = false;
-                Configure(_urlInput, _tokenInput);
-            }
-            GUI.enabled = true;
-            if (AppSettings.IsConfigured && GUILayout.Button("閉じる", GUILayout.Width(80))) _showSettings = false;
-            GUILayout.EndHorizontal();
         }
     }
 }

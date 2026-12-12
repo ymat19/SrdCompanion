@@ -1,5 +1,5 @@
 // アプリの骨格: アバターを ELF-MN1 の表示空間（無ければ端末の画面）に置く。
-// 接続と音声は VoiceSession（Assets/Voice）、表情と口パクは AvatarRig（Scripts/Avatar）が受け持つ。
+// 接続と音声は VoiceSession（Assets/Voice）、表情と口パクは AvatarRig（Scripts/Avatar）、画面の表示は CompanionHud（Scripts/UI）が受け持つ。
 // アバターはビルド時に VRM から取り込んだもの（BuildIOS.EnsureAvatar）を起動時に置く。
 using System;
 using SRD.Core;
@@ -38,7 +38,7 @@ namespace SrdCompanion
         Vrm10Instance _avatar;
         string _status = "";
 
-        /// <summary>画面の状態表示（アプリの問題があればそれ、無ければ接続と音声の状態）</summary>
+        /// <summary>診断用の状態（アプリの問題があればそれ、無ければ接続と音声の状態）。画面には出さない</summary>
         public string StatusText => string.IsNullOrEmpty(_status) ? voice?.Status : _status;
 
         void Awake()
@@ -60,6 +60,7 @@ namespace SrdCompanion
                 rig = gameObject.AddComponent<AvatarRig>();
                 rig.voice = voice;
             }
+            if (GetComponent<CompanionHud>() == null) gameObject.AddComponent<CompanionHud>();
 #if SRDC_E2E
             gameObject.AddComponent<E2eProbe>();
 #endif
@@ -70,12 +71,14 @@ namespace SrdCompanion
             if (avatarPrefab == null)
             {
                 _status = "アバターがビルドに入っていない";
+                Debug.LogError(_status);
                 return;
             }
             var avatar = Instantiate(avatarPrefab).GetComponent<Vrm10Instance>();
             if (avatar == null)
             {
                 _status = "アバターが VRM ではない";
+                Debug.LogError(_status);
                 return;
             }
             _avatar = avatar;
@@ -104,18 +107,6 @@ namespace SrdCompanion
             origin.localScale = Vector3.one * srdManager.SRDViewSpaceScale;
             avatar.transform.position = origin.TransformPoint(new Vector3(0, 0, boxDepth / 2));
             avatar.transform.rotation = origin.rotation * Quaternion.Euler(0, 180, 0); // 利用者の方を向く
-        }
-
-        void OnGUI()
-        {
-            var s = Mathf.Max(1, Screen.dpi / 160f);
-            GUI.matrix = Matrix4x4.Scale(new Vector3(s, s, 1));
-            float w = Screen.width / s - 20;
-            GUILayout.BeginArea(new Rect(10, 40, w, Screen.height / s - 50));
-            var display = displayMode != null && displayMode.Mode == DisplayMode.SpatialRealityDisplay ? "ELF-MN1" : "画面";
-            GUILayout.Label($"{State} / {display} / {StatusText}");
-            voice?.DrawGui();
-            GUILayout.EndArea();
         }
     }
 }

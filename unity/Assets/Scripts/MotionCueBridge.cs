@@ -1,7 +1,6 @@
 // 体の動き（SrdCompanion.Motion の MotionDirector）をアプリにつなぐ。
 // - アバターを読み込んだら Attach
 // - 会話の状態 → アイドルの切り替え、Cue の gesture / tone / emotion → 身振り・姿勢
-// - クレジット表示
 // シーンには置かず、起動時に CompanionApp と同じオブジェクトへ自動で付く。
 using System;
 using System.Collections.Generic;
@@ -13,17 +12,10 @@ namespace SrdCompanion
 {
     public class MotionCueBridge : MonoBehaviour
     {
-        public const string Credits =
-            "アバター「イメリス」 ©ジンゴ\n" +
-            "キャラクターアニメーション: ピクシブ株式会社 VRoidプロジェクト\n" +
-            "Final IK: RootMotion\n" +
-            "Anime Girl Idle Animations: Clean Curve Studio";
-
         CompanionApp _app;
         VoiceSession _voice;
         CueScheduler _scheduler;
         MotionDirector _director;
-        bool _showCredits;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         static void Install()
@@ -89,24 +81,6 @@ namespace SrdCompanion
                 case "emotion":
                     _director.SetMood(c.name, c.durationMs);
                     break;
-            }
-        }
-
-        void OnGUI()
-        {
-            var s = Mathf.Max(1, Screen.dpi / 160f);
-            GUI.matrix = Matrix4x4.Scale(new Vector3(s, s, 1));
-            float w = Screen.width / s, h = Screen.height / s;
-            if (_showCredits)
-            {
-                GUILayout.BeginArea(new Rect(10, h - 170, w - 20, 160), GUI.skin.box);
-                GUILayout.Label(Credits);
-                if (GUILayout.Button("閉じる", GUILayout.Width(80))) _showCredits = false;
-                GUILayout.EndArea();
-            }
-            else if (GUI.Button(new Rect(w - 100, h - 40, 90, 30), "クレジット"))
-            {
-                _showCredits = true;
             }
         }
     }
