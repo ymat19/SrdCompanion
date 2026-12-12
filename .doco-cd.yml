@@ -6,6 +6,8 @@
 name: doco-cd
 working_dir: deploy/doco-cd
 compose_files: [compose.yaml]
+# srdcompanion の反映が終わってから自分を入れ替える。同時に走ると、作り直し途中のコンテナが一時名のまま残ることがあった（2026-12-12）
+depends_on: [srdcompanion]
 timeout: 120
 
 ---
