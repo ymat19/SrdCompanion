@@ -1,20 +1,15 @@
 name: ios
 
-# Linux でできることは Linux でやる。Unity の書き出しとアイコン差し込み、TestFlight への
-# アップロード（App Store Connect の Build Upload API）は Linux、macOS は署名付きビルドだけ。
+# Linux でできることは Linux でやる。Unity の書き出し（game-ci/unity-builder）とアイコン差し込みは Linux、
+# macOS は署名付きビルドと TestFlight へのアップロード（xcodebuild -exportArchive の destination=upload）。
 # 自宅の機械には依存しない。非公開の素材は ymat19/SrdCompanion-assets からデプロイキーで取る。
 on:
   push:
     branches: [main]
-    paths: ['unity/**', 'ci/unity-build-ios.sh', 'ci/import*', 'ci/asc_upload.py', 'ci/ios/**', 'ci/age-cache.sh', '.github/workflows/ios.yml']
+    paths: ['unity/**', 'ci/import*', 'ci/ios/**', 'ci/age-cache.sh', '.github/workflows/ios.yml']
   pull_request:
-    paths: ['unity/**', 'ci/unity-build-ios.sh', 'ci/import*', 'ci/asc_upload.py', 'ci/ios/**', 'ci/age-cache.sh', '.github/workflows/ios.yml']
+    paths: ['unity/**', 'ci/import*', 'ci/ios/**', 'ci/age-cache.sh', '.github/workflows/ios.yml']
   workflow_dispatch:
-    inputs:
-      upload:
-        description: TestFlight に上げる
-        type: boolean
-        default: true
 
 permissions:
   contents: read
@@ -91,12 +86,15 @@ jobs:
 
       # Library には取り込んだ有償・再配布不可の素材が入る。公開リポジトリの Actions キャッシュは
       # fork からの PR の実行でも復元できるので、age で暗号化して置く（鍵は fork には渡らない secret）
+      # 鍵は GameCI の文書どおり Assets、Packages、ProjectSettings のハッシュ（https://game.ci/docs/github/getting-started）。
+      # 完全一致したときは保存しない
       - name: Restore Unity Library (age-encrypted)
+        id: library
         uses: actions/cache/restore@v4
         with:
           path: library.tar.zst.age
-          key: unity-library-ios-age-${{ hashFiles('unity/Packages/manifest.json', 'unity/ProjectSettings/ProjectVersion.txt') }}-${{ github.run_id }}
-          restore-keys: unity-library-ios-age-${{ hashFiles('unity/Packages/manifest.json', 'unity/ProjectSettings/ProjectVersion.txt') }}-
+          key: unity-library-ios-age-${{ hashFiles('unity/Assets/**', 'unity/Packages/**', 'unity/ProjectSettings/**') }}
+          restore-keys: unity-library-ios-age-
 
       - name: Decrypt Unity Library
         if: hashFiles('library.tar.zst.age') != ''
@@ -115,57 +113,70 @@ jobs:
           docker image inspect "$UNITY_IMAGE" >/dev/null 2>&1 || docker pull -q "$UNITY_IMAGE"
           df -h / /mnt
 
+      # アプリに焼く接続の既定値（入力なしで接続するため）。Assets/Resources/SrdcDefaults.json は gitignore 済み
+      - name: Write connection defaults
+        env:
+          # アプリ専用トークンは既存の secret から導く（secrets ワークフローが LXC の APP_TOKEN に入れる値と同じ式）
+          APP_TOKEN_KEY: ${{ secrets.ASSETS_REPO_SSH_KEY }}
+          BACKEND_URLS: http://srdcompanion.local:8080,http://192.168.0.24:8080
+        run: |
+          mkdir -p unity/Assets/Resources
+          python3 - <<'PY'
+          import hashlib, hmac, json, os
+          token = hmac.new(os.environ["APP_TOKEN_KEY"].encode(), b"srdcompanion-app-token-v1", hashlib.sha256).hexdigest()
+          print(f"::add-mask::{token}")
+          urls = [u.strip() for u in os.environ["BACKEND_URLS"].split(",") if u.strip()]
+          with open("unity/Assets/Resources/SrdcDefaults.json", "w") as f:
+              json.dump({"backendUrls": urls, "sharedToken": token}, f)
+          PY
+
       - name: Build Xcode project
+        uses: game-ci/unity-builder@v4
         env:
           UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
           UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
           UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
-          # 入力なしで接続するための既定値（アプリに入る。成果物は暗号化して渡す）
-          SRDC_BACKEND_URLS: http://srdcompanion.local:8080,http://192.168.0.24:8080
-          # アプリ専用トークンは既存の secret から導く（secrets ワークフローが LXC の APP_TOKEN に入れる値と同じ式）。
-          # 入れ替えは両方の v1 を上げる。値はログに出さない
-          APP_TOKEN_KEY: ${{ secrets.ASSETS_REPO_SSH_KEY }}
-        run: |
-          SRDC_SHARED_TOKEN=$(python3 -c 'import hashlib,hmac,os; print(hmac.new(os.environ["APP_TOKEN_KEY"].encode(), b"srdcompanion-app-token-v1", hashlib.sha256).hexdigest())')
-          echo "::add-mask::$SRDC_SHARED_TOKEN"
-          export SRDC_SHARED_TOKEN
-          docker run --rm --shm-size=2g \
-            -e UNITY_LICENSE -e UNITY_EMAIL -e UNITY_PASSWORD -e SRDC_BACKEND_URLS -e SRDC_SHARED_TOKEN \
-            -e BUILD_NUMBER=${{ github.run_number }} -e APP_VERSION -e APPLE_TEAM_ID \
-            -e PROJECT_PATH=/work/unity -e BUILD_OUTPUT=/work/build/ios \
-            -v "$PWD:/work" -w /work \
-            "$UNITY_IMAGE" bash ci/unity-build-ios.sh
+        with:
+          customImage: ${{ env.UNITY_IMAGE }}
+          projectPath: unity
+          targetPlatform: iOS
+          buildMethod: SrdCompanion.Editor.BuildIOS.Build
+          buildName: ios
+          buildsPath: build
+          versioning: Custom
+          version: ${{ env.APP_VERSION }}
+          customParameters: -buildNumber ${{ github.run_number }}
+          # 非公開の素材を CI で unity/ に取り込むので、作業ツリーは変更ありになる
+          allowDirtyBuild: true
+          # 出力と Library をランナーの利用者の持ち物にする（後の暗号化や梱包で chown が要らない）
+          runAsHostUser: true
 
       # コンパイルに失敗しても取り込み済みの Library は次回に使えるので、成否によらず保存する
-      - name: Fix ownership
-        if: always()
-        run: sudo chown -R "$(id -u):$(id -g)" unity/Library build 2>/dev/null || true
-
       - name: Encrypt Unity Library
-        if: always()
+        if: always() && steps.library.outputs.cache-hit != 'true'
         env:
           CACHE_SSH_KEY: ${{ secrets.ASSETS_REPO_SSH_KEY }}
         run: '[ ! -d unity/Library ] || bash ci/age-cache.sh pack unity Library library.tar.zst.age'
 
       - name: Save Unity Library (age-encrypted)
-        if: always() && hashFiles('library.tar.zst.age') != ''
+        if: always() && steps.library.outputs.cache-hit != 'true' && hashFiles('library.tar.zst.age') != ''
         uses: actions/cache/save@v4
         with:
           path: library.tar.zst.age
-          key: unity-library-ios-age-${{ hashFiles('unity/Packages/manifest.json', 'unity/ProjectSettings/ProjectVersion.txt') }}-${{ github.run_id }}
+          key: ${{ steps.library.outputs.cache-primary-key }}
 
       # App Store は 1024px のアイコンが無いと受け付けないので、Xcode 側のカタログを差し替える
       - name: App icon
         run: |
-          rm -rf build/ios/Unity-iPhone/Images.xcassets/AppIcon.appiconset
-          cp -R ci/ios/AppIcon.appiconset build/ios/Unity-iPhone/Images.xcassets/
+          rm -rf build/iOS/ios/Unity-iPhone/Images.xcassets/AppIcon.appiconset
+          cp -R ci/ios/AppIcon.appiconset build/iOS/ios/Unity-iPhone/Images.xcassets/
 
       # 中身は再配布できない素材とトークンを含む。公開リポジトリの成果物は誰でも取れるので、暗号化して渡す
       - name: Pack Xcode project (encrypted)
         env:
           ARTIFACT_KEY: ${{ secrets.ASSETS_REPO_SSH_KEY }}
         run: |
-          tar -czf - -C build ios | openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -pass env:ARTIFACT_KEY -out xcode-project.tgz.enc
+          tar -czf - -C build/iOS ios | openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -pass env:ARTIFACT_KEY -out xcode-project.tgz.enc
 
       - uses: actions/upload-artifact@v4
         with:
@@ -194,9 +205,11 @@ jobs:
             | tail -n +3 >> old.txt || true
           while read -r k; do [ -n "$k" ] && gh cache delete "$k" && echo "deleted $k"; done < old.txt
 
+  # 署名して TestFlight に上げるのは main への push のときだけ（ブランチ、PR、手動実行からは上げない）。
+  # リードタイムを優先し、検証を待たずに上げる。検証は並行して走らせ、失敗したらそのビルドを取り下げる
   sign:
     needs: unity
-    if: github.event_name != 'pull_request' && (github.event_name != 'workflow_dispatch' || inputs.upload)
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: macos-26
     timeout-minutes: 45
     steps:
@@ -222,30 +235,58 @@ jobs:
         env:
           ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
         run: |
           mkdir -p "$RUNNER_TEMP/asc"
           printf '%s\n' "$ASC_KEY_P8" > "$RUNNER_TEMP/asc/AuthKey_${ASC_KEY_ID}.p8"
-          chmod 600 "$RUNNER_TEMP/asc/AuthKey_${ASC_KEY_ID}.p8"
+          # fastlane 用の同じキー（JSON）
+          python3 -c 'import json,os,sys; json.dump({"key_id":os.environ["ASC_KEY_ID"],"issuer_id":os.environ["ASC_ISSUER_ID"],"key":os.environ["ASC_KEY_P8"],"in_house":False}, open(sys.argv[1],"w"))' "$RUNNER_TEMP/asc/key.json"
+          chmod 600 "$RUNNER_TEMP/asc/"*
 
-      - name: Archive (automatic signing with the API key)
+      # 配布用の証明書とプロファイルは fastlane match（公式の署名管理）で1組を使い回す。
+      # 暗号化して非公開の SrdCompanion-assets の match ブランチに置き、既存のデプロイキーで取る。
+      # 合言葉は新しい secret にせず、既存の secret から導く（APP_TOKEN と同じ方式）。
+      # 以前は Xcode の自動署名が実行ごとに開発証明書を作り、上限に達して落ちていた
+      - name: Signing certificate and profile (fastlane match)
         env:
-          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
-          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          DEPLOY_KEY: ${{ secrets.ASSETS_REPO_SSH_KEY }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          MATCH_PASSWORD=$(python3 -c 'import hashlib,hmac,os; print(hmac.new(os.environ["DEPLOY_KEY"].encode(), b"srdcompanion-match-v1", hashlib.sha256).hexdigest())')
+          echo "::add-mask::$MATCH_PASSWORD"
+          export MATCH_PASSWORD
+          # デプロイキーで assets リポジトリに入る。github.com のホスト鍵は GitHub が公開しているものを使う
+          eval "$(ssh-agent -s)" >/dev/null
+          printf '%s\n' "$DEPLOY_KEY" | ssh-add - 2>/dev/null
+          echo "SSH_AUTH_SOCK=$SSH_AUTH_SOCK" >> "$GITHUB_ENV"
+          echo "SSH_AGENT_PID=$SSH_AGENT_PID" >> "$GITHUB_ENV"
+          mkdir -p ~/.ssh
+          # 認証付きで取る（macOS ランナーは IP が共有で、未認証だとレート制限で 403 になる）
+          gh api meta --jq '.ssh_keys[] | "github.com " + .' >> ~/.ssh/known_hosts
+          command -v fastlane >/dev/null || brew install -q fastlane
+          # setup_ci が作る一時キーチェーン（パスワードは空）。fastlane run は1回ごとに別プロセスなので、match には名前を明示する
+          fastlane run setup_ci
+          # CI は読むだけ。証明書とプロファイルの作成・保存は1回だけ別に行い、match ブランチに置いてある（デプロイキーは読み取り専用）
+          fastlane run match type:appstore readonly:true \
+            app_identifier:"$BUNDLE_ID" team_id:"$APPLE_TEAM_ID" \
+            git_url:git@github.com:ymat19/SrdCompanion-assets.git git_branch:match \
+            api_key_path:"$RUNNER_TEMP/asc/key.json" \
+            keychain_name:fastlane_tmp_keychain keychain_password:""
+
+      - name: Archive (Apple Distribution, manual signing)
         run: |
           cd ios
           xcodebuild -project Unity-iPhone.xcodeproj -scheme Unity-iPhone -configuration Release \
             -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/SrdCompanion.xcarchive" \
-            -allowProvisioningUpdates \
-            -authenticationKeyPath "$RUNNER_TEMP/asc/AuthKey_${ASC_KEY_ID}.p8" \
-            -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
-            DEVELOPMENT_TEAM="$APPLE_TEAM_ID" CODE_SIGN_STYLE=Automatic \
+            DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
             archive > "$RUNNER_TEMP/archive.log" 2>&1 || { tail -300 "$RUNNER_TEMP/archive.log"; exit 1; }
           grep -E '^\*\*\* il2cpp build|ARCHIVE SUCCEEDED' "$RUNNER_TEMP/archive.log" || true
           tail -40 "$RUNNER_TEMP/archive.log"
 
-      - name: Export ipa
+      # TestFlight へのアップロードは Apple 標準の xcodebuild -exportArchive（destination=upload）で、署名と同じジョブの中でする。
+      # 内部テスターのグループは全ビルド配信（hasAccessToAllBuilds）なので、処理が終われば操作なしで届く
+      - name: Upload to TestFlight
         env:
-          ARTIFACT_KEY: ${{ secrets.ASSETS_REPO_SSH_KEY }}
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
         run: |
@@ -254,54 +295,23 @@ jobs:
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
           <plist version="1.0"><dict>
             <key>method</key><string>app-store-connect</string>
-            <key>destination</key><string>export</string>
+            <key>destination</key><string>upload</string>
             <key>teamID</key><string>${APPLE_TEAM_ID}</string>
-            <key>signingStyle</key><string>automatic</string>
+            <key>signingStyle</key><string>manual</string>
+            <key>signingCertificate</key><string>Apple Distribution</string>
+            <key>provisioningProfiles</key><dict>
+              <key>${BUNDLE_ID}</key><string>match AppStore ${BUNDLE_ID}</string>
+            </dict>
             <key>manageAppVersionAndBuildNumber</key><false/>
           </dict></plist>
           PLIST
           xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/SrdCompanion.xcarchive" \
             -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" -exportPath "$RUNNER_TEMP/export" \
-            -allowProvisioningUpdates \
             -authenticationKeyPath "$RUNNER_TEMP/asc/AuthKey_${ASC_KEY_ID}.p8" \
             -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID"
-          mv "$RUNNER_TEMP"/export/*.ipa "$RUNNER_TEMP/SrdCompanion.ipa"
-          OPENSSL=$(ls /opt/homebrew/opt/openssl@3/bin/openssl /usr/local/opt/openssl@3/bin/openssl 2>/dev/null | head -1)
-          "${OPENSSL:-openssl}" enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -pass env:ARTIFACT_KEY \
-            -in "$RUNNER_TEMP/SrdCompanion.ipa" -out "$RUNNER_TEMP/SrdCompanion.ipa.enc"
-          rm -f "$RUNNER_TEMP/SrdCompanion.ipa"
 
       - name: Remove key
         if: always()
-        run: rm -rf "$RUNNER_TEMP/asc"
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: ipa
-          path: ${{ runner.temp }}/SrdCompanion.ipa.enc
-          retention-days: 1
-
-  # TestFlight に上げて配るのは main への push のときだけ（ブランチや PR の実行からは上げない）。
-  # リードタイムを優先し、検証を待たずに上げる。検証は並行して走らせ、失敗したらそのビルドを取り下げる
-  testflight:
-    needs: sign
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v4
-        with: { sparse-checkout: ci }
-
-      - uses: actions/download-artifact@v4
-        with: { name: ipa }
-
-      - name: Upload to TestFlight (App Store Connect API)
-        env:
-          ARTIFACT_KEY: ${{ secrets.ASSETS_REPO_SSH_KEY }}
-          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
-          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
-          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
         run: |
-          openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:ARTIFACT_KEY -in SrdCompanion.ipa.enc -out SrdCompanion.ipa
-          pip install --quiet 'pyjwt[crypto]==2.10.1'
-          python3 ci/asc_upload.py SrdCompanion.ipa "$APP_VERSION" "${{ github.run_number }}"
+          rm -rf "$RUNNER_TEMP/asc"
+          [ -z "${SSH_AGENT_PID:-}" ] || kill "$SSH_AGENT_PID" 2>/dev/null || true

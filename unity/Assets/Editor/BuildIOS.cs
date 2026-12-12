@@ -1,6 +1,6 @@
 // CI から呼ぶ iOS ビルド（-executeMethod SrdCompanion.Editor.BuildIOS.Build）。
 // プロジェクト設定・URP・シーンをここで整えるので、Unity エディタで手作業の設定は要らない。
-// 環境変数: BUILD_OUTPUT（Xcode プロジェクトの出力先）、BUILD_NUMBER、APP_VERSION、APPLE_TEAM_ID
+// 引数: -customBuildPath（Xcode プロジェクトの出力先）、-buildVersion、-buildNumber。接続の既定値はワークフローが Assets/Resources/SrdcDefaults.json に書く
 using System;
 using System.IO;
 using System.Linq;
@@ -26,30 +26,16 @@ namespace SrdCompanion.Editor
         const string UrpAssetPath = "Assets/Settings/URP.asset";
         const string SrdManagerPrefab = "Assets/SRDisplayUnityPlugin/Runtime/Prefabs/PortraitSRDisplayManager.prefab";
 
-        static string Env(string name, string fallback) =>
-            string.IsNullOrEmpty(Environment.GetEnvironmentVariable(name)) ? fallback : Environment.GetEnvironmentVariable(name);
-
-        [MenuItem("SrdCompanion/Configure Project")]
-        /// <summary>
-        /// 入力なしで接続するための既定値を Resources/SrdcDefaults.json に書く（CI の環境変数から。リポジトリには入れない）。
-        /// SRDC_BACKEND_URLS はカンマ区切りの候補、SRDC_SHARED_TOKEN は共有トークン。
-        /// </summary>
-        static void WriteConnectionDefaults()
+        /// <summary>コマンドライン引数（-name 値）。game-ci/unity-builder が -customBuildPath、-buildVersion を、ワークフローが -buildNumber を渡す</summary>
+        static string Arg(string name, string fallback)
         {
-            var urls = Env("SRDC_BACKEND_URLS", "");
-            var token = Env("SRDC_SHARED_TOKEN", "");
-            const string path = "Assets/Resources/SrdcDefaults.json";
-            if (string.IsNullOrEmpty(urls) && string.IsNullOrEmpty(token)) return;
-            System.IO.Directory.CreateDirectory("Assets/Resources");
-            var list = new System.Collections.Generic.List<string>();
-            foreach (var u in urls.Split(','))
-                if (!string.IsNullOrWhiteSpace(u)) list.Add("\"" + u.Trim().Replace("\"", "") + "\"");
-            var json = "{\"backendUrls\":[" + string.Join(",", list) + "],\"sharedToken\":\"" + token.Replace("\"", "") + "\"}";
-            System.IO.File.WriteAllText(path, json);
-            AssetDatabase.ImportAsset(path);
-            Debug.Log($"connection defaults: {list.Count} url(s), token {(string.IsNullOrEmpty(token) ? "none" : "set")}");
+            var args = Environment.GetCommandLineArgs();
+            for (int i = 0; i + 1 < args.Length; i++)
+                if (args[i] == "-" + name && !string.IsNullOrEmpty(args[i + 1])) return args[i + 1];
+            return fallback;
         }
 
+        [MenuItem("SrdCompanion/Configure Project")]
         public static void Configure()
         {
             if (EditorUserBuildSettings.activeBuildTarget != BuildTarget.iOS)
@@ -61,19 +47,19 @@ namespace SrdCompanion.Editor
             PlayerSettings.SetScriptingBackend(NamedBuildTarget.iOS, ScriptingImplementation.IL2CPP);
             // IL2CPP が出す C++ を減らす（ジェネリクスを共有する）。Mac での C++ コンパイルが CI の大半を占めるので短くなる
             PlayerSettings.SetIl2CppCodeGeneration(NamedBuildTarget.iOS, Il2CppCodeGeneration.OptimizeSize);
-            PlayerSettings.bundleVersion = Env("APP_VERSION", "0.1.0");
-            PlayerSettings.iOS.buildNumber = Env("BUILD_NUMBER", "1");
+            PlayerSettings.bundleVersion = Arg("buildVersion", "0.1.0");
+            PlayerSettings.iOS.buildNumber = Arg("buildNumber", "1");
             // SpeechAnalyzer は iOS 26 から
             PlayerSettings.iOS.targetOSVersionString = "26.0";
             PlayerSettings.iOS.sdkVersion = iOSSdkVersion.DeviceSDK;
-            PlayerSettings.iOS.appleEnableAutomaticSigning = true;
-            PlayerSettings.iOS.appleDeveloperTeamID = Env("APPLE_TEAM_ID", "GQS8X89U4M");
+            // 署名は CI の fastlane match が用意する配布用証明書とプロファイルで手動署名する（自動署名は実行ごとに証明書を作るので使わない）
+            PlayerSettings.iOS.appleEnableAutomaticSigning = false;
+            PlayerSettings.iOS.appleDeveloperTeamID = "GQS8X89U4M";
             PlayerSettings.iOS.microphoneUsageDescription = "話しかけた声を聞き取るためにマイクを使います。";
             PlayerSettings.iOS.allowHTTPDownload = true; // LAN 内のバックエンドは http
             // 起動時の Unity ロゴは出さない（Unity 6 は Personal でも消せる）
             PlayerSettings.SplashScreen.show = false;
             PlayerSettings.SplashScreen.showUnityLogo = false;
-            WriteConnectionDefaults();
             PlayerSettings.defaultInterfaceOrientation = UIOrientation.Portrait;
             PlayerSettings.SetGraphicsAPIs(BuildTarget.iOS, new[] { GraphicsDeviceType.Metal });
             PlayerSettings.colorSpace = ColorSpace.Linear;
@@ -157,7 +143,7 @@ namespace SrdCompanion.Editor
         public static void Build()
         {
             Configure();
-            var output = Env("BUILD_OUTPUT", "Build/iOS");
+            var output = Arg("customBuildPath", "Build/iOS");
             var report = BuildPipeline.BuildPlayer(new BuildPlayerOptions
             {
                 scenes = new[] { ScenePath },
@@ -203,7 +189,16 @@ namespace SrdCompanion.Editor
             proj.SetBuildProperty(framework, "SWIFT_VERSION", "5.0");
             proj.AddFrameworkToProject(framework, "Speech.framework", false);
             proj.AddFrameworkToProject(framework, "AVFAudio.framework", false);
-            proj.SetBuildProperty(proj.GetUnityMainTargetGuid(), "ALWAYS_EMBED_SWIFT_STANDARD_LIBRARIES", "YES");
+            var main = proj.GetUnityMainTargetGuid();
+            proj.SetBuildProperty(main, "ALWAYS_EMBED_SWIFT_STANDARD_LIBRARIES", "YES");
+            // 手動署名。プロファイルはアプリ本体だけに付ける（UnityFramework には付けない）。名前は fastlane match の既定
+            foreach (var t in new[] { main, framework })
+            {
+                proj.SetBuildProperty(t, "CODE_SIGN_STYLE", "Manual");
+                proj.SetBuildProperty(t, "CODE_SIGN_IDENTITY", "Apple Distribution");
+                proj.SetBuildProperty(t, "CODE_SIGN_IDENTITY[sdk=iphoneos*]", "Apple Distribution");
+            }
+            proj.SetBuildProperty(main, "PROVISIONING_PROFILE_SPECIFIER", "match AppStore " + BundleId);
             proj.WriteToFile(projPath);
         }
 #endif
