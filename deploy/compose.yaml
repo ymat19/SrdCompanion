@@ -1,6 +1,6 @@
 # 自宅 LXC 用。doco-cd が main のこのファイルを反映する（.doco-cd.yml、deploy/README.md）。
 # image は images.yml が main で出したコミットの tag と digest に書き換える。戻すときはそのコミットを git revert する。
-# ${...} は deploy/secrets.enc.env（SOPS）から doco-cd が展開する。ソースからビルドするときはリポジトリ直下の compose.yaml を使う。
+# ${...} は deploy/secrets.enc.env（SOPS）から doco-cd が展開する。
 # コンテナのログは CT の journald に出す（https://docs.docker.com/engine/logging/drivers/journald/）。
 # 既定の json-file はコンテナを作り直すたびに消える。CT の journald は永続（/var/log/journal）。
 # 読み方: journalctl COM_DOCKER_COMPOSE_SERVICE=backend（docker logs もそのまま使える）。
@@ -12,39 +12,54 @@ x-logging: &logging
     labels: com.docker.compose.service,com.docker.compose.project
 
 services:
+  # 会話バックエンド（AIAvatarKit。backend/app.py）。アプリ（ChatdollKit）が /chat と /synthesize を呼ぶ
   backend:
     image: ghcr.io/ymat19/srdcompanion-backend:sha-06e3714@sha256:efef44504a4ce6a70259aeaf07780ad8a70d4dc044919959d645d2fc6046890d
     logging: *logging
     environment:
-      SHARED_TOKEN: ${SHARED_TOKEN:?}
       APP_TOKEN: ${APP_TOKEN:?}
       ANIWAFFLE_API_KEY: ${ANIWAFFLE_API_KEY:?}
       LLM_API_KEY: ${LLM_GATEWAY_API_KEY:?}
       # エラーの送り先（Bugsink の srdcompanion-backend プロジェクト。LAN 内専用の公開値）
       SENTRY_DSN: http://805e70f9bcf74991b1876dd4210ee6a2@bugsink:8000/2
-      # 声（Nagi）、LLM の宛先とモデル、タイムアウトなどは backend/src/index.ts の既定値を使う
+      # 声（Nagi）、LLM の宛先とモデルは backend/app.py の既定値を使う
     ports:
-      - "8080:8080"   # Unity アプリが LAN から繋ぐ
+      - "8080:8080"   # アプリが LAN から繋ぐ
     volumes:
-      - backend-data:/data
-    depends_on: [llm-gateway]
+      - backend-data:/data   # 会話履歴（AIAvatarKit の SQLite）
+    depends_on:
+      llm-gateway: { condition: service_healthy }
     networks: [default, internal]
     restart: unless-stopped
 
+  # claude-code-openai-wrapper（https://github.com/RichardAtCT/claude-code-openai-wrapper）。Claude Pro を OpenAI 互換 API にする。
+  # images.yml が上流のリポジトリと Dockerfile のまま、固定したコミットからビルドする
   llm-gateway:
     image: ghcr.io/ymat19/srdcompanion-llm-gateway:sha-06e3714@sha256:835d3694d434b0c6a4deee695bd462db1c35beb426e360f6c2efa05dafffba3c
     logging: *logging
+    # 上流 Dockerfile の CMD は開発用の --reload 付きなので、上流 README の本番どおり外す
+    command: ["poetry", "run", "uvicorn", "src.main:app", "--host", "0.0.0.0", "--port", "8000"]
     environment:
+      # SDK 同梱の claude CLI がこのトークン（claude setup-token）で Pro のサブスクリプションを使う
+      CLAUDE_AUTH_METHOD: cli
       CLAUDE_CODE_OAUTH_TOKEN: ${CLAUDE_CODE_OAUTH_TOKEN:?}
       # 起動時の不要な通信（機能フラグ・テレメトリ）を止める
       CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1"
-      LLM_GATEWAY_API_KEY: ${LLM_GATEWAY_API_KEY:?}
+      # backend からの呼び出しに要る鍵
+      API_KEY: ${LLM_GATEWAY_API_KEY:?}
+    # 上流のイメージに HEALTHCHECK が無いので付ける。起動時に Claude への疎通確認（最大30秒）を終えてから待ち受ける
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health')"]
+      interval: 30s
+      timeout: 5s
+      start_period: 60s
+      start_interval: 2s
     # ホストにポートを出さない。backend からだけ届く
     networks: [default, internal]
     restart: unless-stopped
 
   # エラー収集。Sentry 互換の Bugsink（https://www.bugsink.com/docs/docker-install/）。
-  # アプリ（Sentry Unity SDK）と backend（@sentry/node）が Sentry のプロトコルで直接送る。
+  # アプリ（Sentry Unity SDK）と backend（sentry-sdk）が Sentry のプロトコルで直接送る。
   # 保存先は名前付きボリュームの SQLite なので、コンテナを作り直しても消えない。
   # 読み方は deploy/README.md の「エラーを読む」。
   bugsink:
