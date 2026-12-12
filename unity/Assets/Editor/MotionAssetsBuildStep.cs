@@ -218,7 +218,7 @@ namespace SrdCompanion.Editor
                     if (f > best) { best = f; source = $"{what} {t:F2}s"; }
                 }
 
-                var handler = new HumanPoseHandler(animator.avatar, avatar.transform);
+                using var handler = new HumanPoseHandler(animator.avatar, avatar.transform);
                 var basePose = new HumanPose();
                 handler.GetHumanPose(ref basePose);
                 Measure("T-pose", 0f);
@@ -243,7 +243,7 @@ namespace SrdCompanion.Editor
                     var animation = instance.GetComponent<Animation>();
                     var gAnimator = instance.GetComponent<Animator>();
                     if (animation == null || animation.clip == null || gAnimator == null || gAnimator.avatar == null || !gAnimator.avatar.isHuman) continue;
-                    var gHandler = new HumanPoseHandler(gAnimator.avatar, instance.transform);
+                    using var gHandler = new HumanPoseHandler(gAnimator.avatar, instance.transform);
                     Vector3? bodyOrigin = null;
                     for (float t = 0f; t <= animation.clip.length; t += SampleStep)
                     {
@@ -258,9 +258,7 @@ namespace SrdCompanion.Editor
                         handler.SetHumanPose(ref pose);
                         Measure(g.name, t);
                     }
-                    gHandler.Dispose();
                 }
-                handler.Dispose();
                 return (best, source);
             }
             finally
