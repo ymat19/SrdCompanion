@@ -14,7 +14,7 @@ x-logging: &logging
 services:
   # 会話バックエンド（AIAvatarKit。backend/app.py）。アプリ（ChatdollKit）が /chat と /synthesize を呼ぶ
   backend:
-    image: ghcr.io/ymat19/srdcompanion-backend:sha-06e3714@sha256:efef44504a4ce6a70259aeaf07780ad8a70d4dc044919959d645d2fc6046890d
+    image: ghcr.io/ymat19/srdcompanion-backend:sha-d0a2a95@sha256:847a407d05efaf28029d21a48250b1a381c7966a737def5ef416152f0985a5b2
     logging: *logging
     environment:
       APP_TOKEN: ${APP_TOKEN:?}
@@ -35,7 +35,7 @@ services:
   # claude-code-openai-wrapper（https://github.com/RichardAtCT/claude-code-openai-wrapper）。Claude Pro を OpenAI 互換 API にする。
   # images.yml が上流のリポジトリと Dockerfile のまま、固定したコミットからビルドする
   llm-gateway:
-    image: ghcr.io/ymat19/srdcompanion-llm-gateway:sha-06e3714@sha256:835d3694d434b0c6a4deee695bd462db1c35beb426e360f6c2efa05dafffba3c
+    image: ghcr.io/ymat19/srdcompanion-llm-gateway:sha-d0a2a95@sha256:435eed3f2bbfeda723f53a47dfc1c0b470b012c0a1df04f77f16c70819b9fce7
     logging: *logging
     # 上流 Dockerfile の CMD は開発用の --reload 付きなので、上流 README の本番どおり外す
     command: ["poetry", "run", "uvicorn", "src.main:app", "--host", "0.0.0.0", "--port", "8000"]
