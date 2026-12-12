@@ -73,6 +73,8 @@ jobs:
           BUGSINK_SECRET_KEY: unused
         run: |
           docker compose -f compose.yaml -f compose.ci.yaml logs --no-color backend llm-gateway | tail -80
+          # Aniwaffle への接続にかかる時間（API は呼ばないので課金なし）。/synthesize の時間のうち接続の分を見積もる
+          curl -s -o /dev/null -w 'aniwaffle: tcp %{time_connect}s, tls %{time_appconnect}s, first byte %{time_starttransfer}s\n' https://aniwaffle.com/
           # AIAvatarKit が要求ごとに記録する時間（秒）: LLM の最初のチャンクと、最初の声になる文まで
           docker compose -f compose.yaml -f compose.ci.yaml exec -T backend python -c "
           import sqlite3
