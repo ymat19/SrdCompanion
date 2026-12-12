@@ -29,9 +29,12 @@ xcrun simctl boot "$UDID"
 xcrun simctl bootstatus "$UDID" -b >/dev/null
 
 xcrun simctl install "$UDID" "$APP"
+# 実機で利用者が許可したのと同じ状態にして、本番と同じ声の経路（マイク→認識、再生）で動かす。
+# シミュレータに声は入れられないので、話しかける言葉だけ E2eProbe が文字で送る
+xcrun simctl privacy "$UDID" grant microphone "$BUNDLE_ID"
+xcrun simctl privacy "$UDID" grant speech-recognition "$BUNDLE_ID"
 
-# シミュレータにはマイクも許可ダイアログを押す人もいないので、声の入力は切って文字で話しかける（E2eProbe が送る）
-SIMCTL_CHILD_SRDC_E2E_BACKEND_URL="$BACKEND_URL" SIMCTL_CHILD_SRDC_E2E_TEXT_ONLY=1 \
+SIMCTL_CHILD_SRDC_E2E_BACKEND_URL="$BACKEND_URL" \
   xcrun simctl launch --stdout="$OUT/app.log" --stderr="$OUT/app.log" "$UDID" "$BUNDLE_ID"
 
 DATA=$(xcrun simctl get_app_container "$UDID" "$BUNDLE_ID" data)

@@ -74,15 +74,14 @@ namespace SrdCompanion
             }
         }
 
+        // iOS の Unity は非アクティブ（許可ダイアログ、コントロールセンター、着信バナー）でも OnApplicationPause(true) を呼ぶ。
+        // ここで切ると許可ダイアログのたびに会話が切れるので切らない。本当に止まった接続はサーバーの ping/pong が閉じ、
+        // 戻った時にこちらも閉じていれば OnClosed からつなぎ直す。戻った時に接続が無ければすぐつなぐ
         void OnApplicationPause(bool paused)
         {
-            // バックグラウンドに移ったらセッションを閉じ、戻ったらつなぎ直す
-            if (paused)
-            {
-                _reconnectAt = -1;
-                Disconnect();
-            }
-            else if (AppSettings.IsConfigured) _reconnectAt = Time.realtimeSinceStartup + 0.5f;
+            if (paused || !AppSettings.IsConfigured || IsConnected) return;
+            _reconnectDelay = 2f;
+            _reconnectAt = Time.realtimeSinceStartup + 0.1f;
         }
 
         void OnDestroy() => Disconnect();
