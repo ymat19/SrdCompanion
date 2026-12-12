@@ -25,8 +25,9 @@ export interface ServerOptions {
   /** .vrma を置いたディレクトリ */
   motionsDir?: string
   motions: string[]
-  idleTimeoutMs?: number
   helloTimeoutMs?: number
+  /** 死んだ接続を見つける ping の間隔（ms）。1回分 pong が返らなければ切る */
+  heartbeatMs?: number
   log?: (event: string, data?: Record<string, unknown>) => void
 }
 
@@ -50,8 +51,26 @@ export function createAppServer(o: ServerOptions): Server {
   const server = createServer((req, res) => void handleHttp(o, req, res))
   const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 64 * 1024 })
   const active = new Map<string, Connection>()
-  wss.on('connection', (ws) => new Connection(o, ws, active, log))
+  // 無音ではセッションを閉じない（常に聞き取る製品なので）。切れた接続は ws の README どおり ping/pong で見つけて閉じる
+  // https://github.com/websockets/ws#how-to-detect-and-close-broken-connections
+  const alive = new WeakMap<WebSocket, boolean>()
+  wss.on('connection', (ws) => {
+    alive.set(ws, true)
+    ws.on('pong', () => alive.set(ws, true))
+    new Connection(o, ws, active, log)
+  })
+  const heartbeat = setInterval(() => {
+    for (const ws of wss.clients) {
+      if (!alive.get(ws)) {
+        ws.terminate()
+        continue
+      }
+      alive.set(ws, false)
+      ws.ping()
+    }
+  }, o.heartbeatMs ?? 30_000)
   server.on('close', () => {
+    clearInterval(heartbeat)
     for (const c of active.values()) c.terminate('server_shutdown')
     wss.close()
   })
@@ -113,7 +132,6 @@ class Connection {
   #endUserId: string | undefined
   #session: ConversationSession | undefined
   #starting = false
-  #idle: NodeJS.Timeout | undefined
   #helloTimer: NodeJS.Timeout
 
   constructor(o: ServerOptions, ws: WebSocket, active: Map<string, Connection>, log: NonNullable<ServerOptions['log']>) {
@@ -184,11 +202,9 @@ class Connection {
         await this.#endSession('client_stop')
         break
       case 'user_speech_start':
-        this.#touch()
         this.#session?.userSpeechStarted?.()
         break
       case 'user_text':
-        this.#touch()
         if (!this.#session) this.send({ v: PROTOCOL_VERSION, type: 'error', code: 'no_session', message: '先に start を送る' })
         else this.#session.userText?.(m)
         break
@@ -216,7 +232,6 @@ class Connection {
           cues: (replyId, cues, final) => this.send({ v, type: 'cues', replyId, cues, final }),
           replyEnd: (replyId, interrupted) => {
             this.send({ v, type: 'reply_end', replyId, interrupted })
-            this.#touch()
             void this.#saveHistory()
           },
           transcript: (role, text, final) => this.send({ v, type: 'transcript', role, text, final }),
@@ -227,7 +242,6 @@ class Connection {
         },
       })
       this.send({ v, type: 'session', transport: this.#session.transport })
-      this.#touch()
       this.#log('session_start', { backend: this.#o.backend.kind })
     } catch (e) {
       const err = e as { code?: string; message?: string }
@@ -238,7 +252,6 @@ class Connection {
   }
 
   async #endSession(reason: string) {
-    clearTimeout(this.#idle)
     const s = this.#session
     if (!s) return
     this.#session = undefined
@@ -250,12 +263,6 @@ class Connection {
 
   async #saveHistory(s = this.#session) {
     if (s && this.#endUserId) await this.#o.history.save(this.#endUserId, s.history()).catch(() => {})
-  }
-
-  #touch() {
-    clearTimeout(this.#idle)
-    if (!this.#session) return
-    this.#idle = setTimeout(() => void this.#endSession('idle'), this.#o.idleTimeoutMs ?? 5 * 60_000)
   }
 
   async #onClose() {

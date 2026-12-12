@@ -1,5 +1,5 @@
 // 口パク: 再生中の音量で口の開きを、TTS の PCM の解析（VowelAnalyzer）で口の形（あいうえお）を決める。
-// 音量は Swift 側が実際に鳴らしている音から取るので時間がずれない。口の形は声の開始からの経過時間で PCM の解析結果を引く。
+// 音量は Swift 側が実際に鳴らしている音から取る。口の形は再生位置（CueScheduler.ElapsedMs、出力遅延込み）で PCM の解析結果を引く。
 using System;
 using UniVRM10;
 using UnityEngine;
@@ -13,7 +13,6 @@ namespace SrdCompanion
         [Tooltip("口の開きの上限")] [Range(0, 1)] public float maxOpen = 0.9f;
         [Tooltip("開くときの速さ（秒）")] public float openTime = 0.05f;
         [Tooltip("閉じるときの速さ（秒）")] public float closeTime = 0.09f;
-        [Tooltip("音の出力遅延（ms）。解析結果を引く時刻をこれだけ遅らせる")] public float outputLatencyMs = 20f;
 
         static readonly ExpressionKey[] Visemes = { ExpressionKey.Aa, ExpressionKey.Ih, ExpressionKey.Ou, ExpressionKey.Ee, ExpressionKey.Oh };
 
@@ -57,8 +56,8 @@ namespace SrdCompanion
             {
                 float level = _level != null ? _level() : 0f;
                 var frame = default(VowelAnalyzer.Frame);
-                bool haveFrame = _scheduler != null && _scheduler.ReplyId == _audioReply
-                    && _analyzer.TryGetFrameAt(_scheduler.ElapsedMs - outputLatencyMs, out frame);
+                float t = _scheduler != null && _scheduler.ReplyId == _audioReply ? _scheduler.ElapsedMs : -1f;
+                bool haveFrame = t >= 0 && _analyzer.TryGetFrameAt(t, out frame);
                 // 端末の音量が取れない環境（エディタなど）では解析した音量で動かす
                 if (_level == null || (level <= 0f && haveFrame)) level = frame.rms * 4f;
 

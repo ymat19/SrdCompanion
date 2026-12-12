@@ -25,18 +25,21 @@ namespace SrdCompanion
         [DllImport(Lib)] static extern void srdc_voice_stop();
         [DllImport(Lib)] static extern void srdc_voice_enqueue(int replyId, byte[] pcm, int length);
         [DllImport(Lib)] static extern void srdc_voice_end_of_reply(int replyId);
-        [DllImport(Lib)] static extern void srdc_voice_interrupt();
+        [DllImport(Lib)] static extern void srdc_voice_interrupt(int replyId);
         [DllImport(Lib)] static extern float srdc_voice_output_level();
+        [DllImport(Lib)] static extern float srdc_voice_playback_ms(int replyId);
 #else
         static void srdc_voice_start(VoiceCallback callback) { }
         static void srdc_voice_stop() { }
         static void srdc_voice_enqueue(int replyId, byte[] pcm, int length) { }
         static void srdc_voice_end_of_reply(int replyId) { }
-        static void srdc_voice_interrupt() { }
+        static void srdc_voice_interrupt(int replyId) { }
         static float srdc_voice_output_level() => 0f;
+        static float srdc_voice_playback_ms(int replyId) => -1f;
 #endif
 
         public float OutputLevel => srdc_voice_output_level();
+        public float PlaybackMs(int replyId) => srdc_voice_playback_ms(replyId);
 
         public void Start()
         {
@@ -47,7 +50,7 @@ namespace SrdCompanion
         public void Stop() => srdc_voice_stop();
         public void EnqueueAudio(int replyId, byte[] pcm) => srdc_voice_enqueue(replyId, pcm, pcm.Length);
         public void EndOfReply(int replyId) => srdc_voice_end_of_reply(replyId);
-        public void Interrupt() => srdc_voice_interrupt();
+        public void Interrupt(int replyId) => srdc_voice_interrupt(replyId);
 
         /// <summary>メインスレッドの Update から呼ぶ</summary>
         public void Pump()

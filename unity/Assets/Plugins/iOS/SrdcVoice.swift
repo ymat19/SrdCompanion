@@ -38,7 +38,14 @@ final class SrdcVoiceEngine: @unchecked Sendable {
 
     // 再生
     private var currentReply: Int32 = -1
+    /// これより小さい replyId の音声は捨てる（割り込んだ返答や前の返答の残り）。start ごとに 0 に戻す
+    private var minReply: Int32 = 0
     private var scheduledFrames: AVAudioFramePosition = 0
+    /// 返答の先頭フレームを鳴らした player のサンプル時刻。TTS が途切れた間の分だけ後ろへずらす
+    private var replyOrigin: AVAudioFramePosition = 0
+    /// 出力遅延（フレーム）。開始時と出力先が変わったときに取り直す（queue 上で読み書き）
+    private var latencyFrames: AVAudioFramePosition = 0
+    private var routeObserver: NSObjectProtocol?
     private var playedFrames: AVAudioFramePosition = 0
     private var replyEnded = false
     private var pendingBuffers = 0
@@ -51,6 +58,7 @@ final class SrdcVoiceEngine: @unchecked Sendable {
         let id: Int = queue.sync {
             self.callback = callback
             self.session += 1
+            self.minReply = 0
             return self.session
         }
         Task { await self.startAsync(session: id) }
@@ -134,6 +142,12 @@ final class SrdcVoiceEngine: @unchecked Sendable {
             try engine.start()
             player.play()
             queue.sync { self.running = true }
+            updateLatency()
+            if routeObserver == nil {
+                routeObserver = NotificationCenter.default.addObserver(
+                    forName: AVAudioSession.routeChangeNotification, object: nil, queue: nil
+                ) { [weak self] _ in self?.updateLatency() }
+            }
 
             resultsTask = Task { [weak self] in
                 do {
@@ -213,7 +227,7 @@ final class SrdcVoiceEngine: @unchecked Sendable {
             for i in 0..<frames { out[i] = Float(Int16(littleEndian: src[i])) / 32768 }
         }
         queue.async {
-            guard self.running else { return }
+            guard self.running, reply >= self.minReply else { return }
             if reply != self.currentReply {
                 if self.currentReply >= 0 {
                     // 前の返答がまだ鳴っていれば止めて新しい返答に替える
@@ -223,10 +237,16 @@ final class SrdcVoiceEngine: @unchecked Sendable {
                     self.finishReply(interrupted: true)
                 }
                 self.currentReply = reply
+                self.minReply = reply
                 self.scheduledFrames = 0
                 self.playedFrames = 0
+                // stop() で player の時刻は 0 に戻る。止まっていた player の最初の音は「すぐ」鳴る
+                self.replyOrigin = self.playerSampleTime().map { max(0, $0) } ?? 0
                 self.replyEnded = false
                 self.emit(.remoteStart, reply: reply)
+            } else if let now = self.playerSampleTime(), now > self.replyOrigin + self.scheduledFrames {
+                // 予約分を鳴らし終えて待っていた（TTS の到着が遅れた）。player の時刻は無音の間も進むので、その分ずらす
+                self.replyOrigin = now - self.scheduledFrames
             }
             self.scheduledFrames += AVAudioFramePosition(frames)
             self.pendingBuffers += 1
@@ -252,12 +272,36 @@ final class SrdcVoiceEngine: @unchecked Sendable {
         }
     }
 
-    func interrupt() {
+    /// 再生中の返答を止め、その返答の残りの音声は捨てる
+    func interrupt(reply: Int32) {
         queue.async {
+            if reply >= self.minReply { self.minReply = reply + 1 }
             self.generation += 1
             self.player.stop()
             self.player.play()
             self.finishReply(interrupted: true)
+        }
+    }
+
+    /// player の今のサンプル時刻（最後に描画した時点）。止まっていれば nil
+    private func playerSampleTime() -> AVAudioFramePosition? {
+        guard let nodeTime = player.lastRenderTime, let t = player.playerTime(forNodeTime: nodeTime) else { return nil }
+        return t.sampleTime
+    }
+
+    private func updateLatency() {
+        let frames = AVAudioFramePosition(AVAudioSession.sharedInstance().outputLatency * ttsFormat.sampleRate)
+        queue.async { self.latencyFrames = frames }
+    }
+
+    /// 今の返答の、スピーカーから出た位置（ms）。Cue・表情・口の形の時計はこれ1本。
+    /// player の時刻は無音の間も進むので、出力遅延を引いたうえで予約済みの音の終わりで止める。
+    /// 返答が無い・まだ鳴っていなければ負の値
+    func playbackMs(reply: Int32) -> Float {
+        queue.sync {
+            guard running, reply == currentReply, let now = playerSampleTime() else { return -1 }
+            let frames = min(now - replyOrigin - latencyFrames, scheduledFrames)
+            return Float(Double(frames) / ttsFormat.sampleRate * 1000)
         }
     }
 
@@ -316,8 +360,13 @@ public func srdc_voice_end_of_reply(_ reply: Int32) {
 }
 
 @_cdecl("srdc_voice_interrupt")
-public func srdc_voice_interrupt() {
-    SrdcVoiceEngine.shared.interrupt()
+public func srdc_voice_interrupt(_ reply: Int32) {
+    SrdcVoiceEngine.shared.interrupt(reply: reply)
+}
+
+@_cdecl("srdc_voice_playback_ms")
+public func srdc_voice_playback_ms(_ reply: Int32) -> Float {
+    SrdcVoiceEngine.shared.playbackMs(reply: reply)
 }
 
 @_cdecl("srdc_voice_output_level")

@@ -15,13 +15,13 @@ namespace SrdCompanion
         public event Action<CompanionState> StateChanged;
         /// <summary>返答が始まった（まだ音は鳴っていない）</summary>
         public event Action<int> ReplyStarted;
-        /// <summary>返答の Cue（atMs は SpeechStarted からの相対時刻）。今の返答の分だけ届く</summary>
+        /// <summary>返答の Cue（atMs はその返答の再生位置 PlaybackMs で測る）。今の返答の分だけ届く</summary>
         public event Action<int, Cue[], bool> CuesReceived;
-        /// <summary>返答の声が実際に鳴り始めた（Cue の時刻の起点）</summary>
+        /// <summary>返答の声の再生が始まった。時刻は PlaybackMs で測る</summary>
         public event Action<int> SpeechStarted;
         /// <summary>返答の声が止んだ（replyId, 鳴らした ms, 割り込まれたか）</summary>
         public event Action<int, float, bool> SpeechEnded;
-        /// <summary>再生に回した TTS 音声（replyId, 48 kHz モノラル 16bit little-endian PCM）。今の返答の分だけ</summary>
+        /// <summary>受け取った TTS 音声（replyId, 48 kHz モノラル 16bit little-endian PCM）。口の形の解析用。今の返答の分だけ。再生は受信スレッドで済んでいる</summary>
         public event Action<int, byte[]> AudioReceived;
         /// <summary>バックエンドが返答を送り終えた（replyId, interrupted）</summary>
         public event Action<int, bool> ReplyEnded;
@@ -35,9 +35,11 @@ namespace SrdCompanion
         public int CurrentReplyId => _replyId;
         /// <summary>再生中の音量（0〜1）。口パク用</summary>
         public float LipSyncLevel => _voice?.OutputLevel ?? 0f;
+        /// <summary>今の返答の再生位置（ms）。Cue・表情・口の形はこの時計1本で進める。鳴っていなければ負</summary>
+        public float PlaybackMs => _voice != null && _replyId >= 0 ? _voice.PlaybackMs(_replyId) : -1f;
 
-        BackendClient _backend;
-        IVoiceTransport _voice;
+        volatile BackendClient _backend; // 受信スレッドの AudioSink からも読む
+        volatile IVoiceTransport _voice; // 受信スレッドの AudioSink からも読む
         int _replyId = -1;
         bool _speaking;
         float _reconnectAt = -1;
@@ -111,6 +113,10 @@ namespace SrdCompanion
             _backend = backend;
             backend.OnMessage += OnServerMessage;
             backend.OnAudio += OnAudio;
+            backend.AudioSink = (replyId, pcm) =>
+            {
+                if (_backend == backend) _voice?.EnqueueAudio(replyId, pcm);
+            };
             backend.OnClosed += reason =>
             {
                 if (_backend != backend) return;
@@ -201,7 +207,6 @@ namespace SrdCompanion
         void OnAudio(int replyId, byte[] pcm)
         {
             if (replyId != _replyId || _voice == null) return;
-            _voice.EnqueueAudio(replyId, pcm);
             AudioReceived?.Invoke(replyId, pcm);
         }
 
@@ -249,7 +254,7 @@ namespace SrdCompanion
         {
             if (_replyId >= 0)
             {
-                _voice?.Interrupt();
+                _voice?.Interrupt(_replyId);
                 _replyId = -1;
                 _speaking = false;
             }

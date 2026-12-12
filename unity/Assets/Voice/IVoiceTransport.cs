@@ -18,14 +18,16 @@ namespace SrdCompanion
 
         /// <summary>再生中の音量（0〜1）。口パクに使う</summary>
         float OutputLevel { get; }
+        /// <summary>その返答の再生位置（ms、スピーカーから出た位置）。Cue・表情・口の形の時計。鳴っていなければ負</summary>
+        float PlaybackMs(int replyId);
 
         void Start();
         void Stop();
-        /// <summary>TTS 音声を鳴らす（local のみ）</summary>
+        /// <summary>TTS 音声を鳴らす（local のみ）。受信スレッドから直接呼ぶ。今の返答より古い・割り込んだ返答の音声は捨てる</summary>
         void EnqueueAudio(int replyId, byte[] pcm16Mono48k);
         /// <summary>これ以上その返答の音声は来ない</summary>
         void EndOfReply(int replyId);
-        /// <summary>再生中の返答を止める（割り込み）</summary>
-        void Interrupt();
+        /// <summary>再生中の返答を止め、replyId までの返答の残りの音声を捨てる（割り込み）</summary>
+        void Interrupt(int replyId);
     }
 }

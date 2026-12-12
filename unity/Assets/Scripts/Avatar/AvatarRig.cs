@@ -18,6 +18,7 @@ namespace SrdCompanion
             Scheduler = GetComponent<CueScheduler>();
             if (Scheduler == null) Scheduler = gameObject.AddComponent<CueScheduler>();
             if (voice == null) return;
+            Scheduler.Clock = () => voice.PlaybackMs;
             voice.ReplyStarted += Scheduler.BeginReply;
             voice.CuesReceived += OnCues;
             voice.SpeechStarted += Scheduler.NotifySpeechStarted;
