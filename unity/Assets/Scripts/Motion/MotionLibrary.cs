@@ -1,6 +1,7 @@
 // 体の動きの素材の一覧。ビルド前処理（Editor/MotionAssetsBuildStep.cs）が Resources に作る。
 // - entries: Humanoid のアニメーションクリップ（Asset Store の Anime Girl Idle Animations。アイドル、うなずき等）
 // - gestures: 身振りの .vrma（VRoid の VRMA_MotionPack）を UniVRM のインポーターでビルド時に取り込んだもの
+// - forwardFromHips: ビルド時にアイドルと身振りをアバターで再生して測った、腰から前へ届く最大の距離（表示空間の前の面に手や顔が出ないよう配置に使う）
 // - sit: 座った脚の Humanoid クリップ（ループ）。Assets/Motions/Sit に買ったクリップがあればそれ、無ければビルド時にアバターの座りポーズから作る
 // entries と gestures は再配布できないのでリポジトリには入れず、CI が非公開リポジトリから入れる。
 using System;
@@ -29,6 +30,11 @@ namespace SrdCompanion.Motion
         public Entry[] entries = Array.Empty<Entry>();
         public Gesture[] gestures = Array.Empty<Gesture>();
         public AnimationClip sit;
+
+        [Tooltip("アイドルと身振りを全部このアバターで再生したとき、指先か顔が腰（Hips）から前へ最も出た距離（m、アバターの前方向で測る）。0 は測っていない")]
+        public float forwardFromHips;
+        [Tooltip("forwardFromHips が最大になったクリップと時刻")]
+        public string forwardFromHipsSource;
 
         /// <summary>key を含む最初のクリップ（大文字小文字は区別しない）</summary>
         public AnimationClip Find(string key)
