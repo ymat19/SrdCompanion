@@ -25,6 +25,8 @@ namespace SrdCompanion.Motion
         {
             public Clip Clip;
             public float Start, End, MaxWeight;
+            // 身振りの最初のフレームの腰の位置（取れるまでは null）
+            public Vector3? BodyOrigin;
             public float Weight(float t) =>
                 MaxWeight * Mathf.Min(Mathf.Clamp01((t - Start) / FadeIn), Mathf.Clamp01((End - t) / FadeOut));
         }
@@ -115,7 +117,10 @@ namespace SrdCompanion.Motion
                 for (int i = 0; i < _current.muscles.Length; i++)
                     _current.muscles[i] = Mathf.Lerp(_current.muscles[i], _gesture.muscles[i], w);
                 _current.bodyRotation = Quaternion.Slerp(_current.bodyRotation, _gesture.bodyRotation, w);
-                _current.bodyPosition = Vector3.Lerp(_current.bodyPosition, _gesture.bodyPosition, w);
+                // 腰の位置は、身振りの最初のフレームからの変化分だけを今の腰に足す。.vrma の腰の位置は収録したリグの root から測った絶対値なので、
+                // そのまま入れると身振りが始まるたびに体ごと前後左右にずれる（屈伸や前傾のような腰の動きは残る）
+                a.BodyOrigin ??= _gesture.bodyPosition;
+                _current.bodyPosition += (_gesture.bodyPosition - a.BodyOrigin.Value) * w;
             }
             sink.SetHumanPose(ref _current);
         }
