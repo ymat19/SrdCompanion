@@ -45,7 +45,7 @@ flowchart TB
 
 ### 音声・会話
 - 声はAniwaffle（Waffle Flash）。
-- local：音声認識はiOS端末上の SpeechAnalyzer（SpeechTranscriber、`ja_JP`）で行い、確定したテキストを制御バックエンドに送る。制御バックエンドがLLMとTTSをつなぐ。LLMはOpenAI互換APIで接続先を選べる（既定は llm-gateway 経由で Claude Code を使う。llm-gateway は Hermes の claude-subscription-directsdk に準拠し、リクエストごとに `claude -p` を新しく起動する）。TTSはAniwaffleの `/v1/tts/stream` を使い、文ごとに読み上げを始める。
+- local：音声認識はiOS端末上の SpeechAnalyzer（SpeechTranscriber、`ja_JP`。SpeechTranscriber に対応しない端末では DictationTranscriber）で行い、確定したテキストを制御バックエンドに送る。制御バックエンドがLLMとTTSをつなぐ。LLMはOpenAI互換APIで接続先を選べる（既定は llm-gateway 経由で Claude Code を使う。llm-gateway は Hermes の claude-subscription-directsdk に準拠し、リクエストごとに `claude -p` を新しく起動する）。TTSはAniwaffleの `/v1/tts/stream` を使い、文ごとに読み上げを始める。
 - agents：AniwaffleのAgentハーネスを使う（記憶・状態遷移・Web検索込み）。ASRもAniwaffle側の提供を使う。
 - 長期記憶とWeb検索は agents でのみ使える。local では会話履歴だけを制御バックエンドが持ち、再接続時に引き継ぐ。agents へ移るときもその履歴を渡す。
 - 入力は常時聞き取り。利用者が話しかけると発話に割り込める。
@@ -90,7 +90,7 @@ flowchart TB
 
 ## 制約
 - Aniwaffleは招待制。agents モードはNaryaによるAgentsの有効化が必要。
-- local モードは iOS 26 以上で、SpeechTranscriber が使える端末が必要（`SpeechTranscriber.isAvailable` で判定）。LLMには Claude Code の OAuth トークン（Proプラン）か、OpenAI互換APIのキーが必要。
+- local モードは iOS 26 以上が必要。音声認識は `SpeechTranscriber.isAvailable` が false の端末では DictationTranscriber を使う。LLMには Claude Code の OAuth トークン（Proプラン）か、OpenAI互換APIのキーが必要。
 - iOS実機配布にはApple Developer登録が必要。
 
 ## クレジット
