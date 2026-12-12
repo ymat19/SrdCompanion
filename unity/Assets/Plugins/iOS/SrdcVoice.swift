@@ -43,6 +43,9 @@ final class SrdcVoiceEngine: @unchecked Sendable {
     private var scheduledFrames: AVAudioFramePosition = 0
     /// 返答の先頭フレームを鳴らした player のサンプル時刻。TTS が途切れた間の分だけ後ろへずらす
     private var replyOrigin: AVAudioFramePosition = 0
+    /// 出力遅延（フレーム）。開始時と出力先が変わったときに取り直す（queue 上で読み書き）
+    private var latencyFrames: AVAudioFramePosition = 0
+    private var routeObserver: NSObjectProtocol?
     private var playedFrames: AVAudioFramePosition = 0
     private var replyEnded = false
     private var pendingBuffers = 0
@@ -139,6 +142,12 @@ final class SrdcVoiceEngine: @unchecked Sendable {
             try engine.start()
             player.play()
             queue.sync { self.running = true }
+            updateLatency()
+            if routeObserver == nil {
+                routeObserver = NotificationCenter.default.addObserver(
+                    forName: AVAudioSession.routeChangeNotification, object: nil, queue: nil
+                ) { [weak self] _ in self?.updateLatency() }
+            }
 
             resultsTask = Task { [weak self] in
                 do {
@@ -280,15 +289,19 @@ final class SrdcVoiceEngine: @unchecked Sendable {
         return t.sampleTime
     }
 
-    /// 今の返答の再生位置（ms）。スピーカーから出た位置にするため出力遅延を引く。
-    /// Cue・表情・口の形の時計はこれ1本。player の時刻は無音の間も進むので、予約済みの音の終わりで止める。
+    private func updateLatency() {
+        let frames = AVAudioFramePosition(AVAudioSession.sharedInstance().outputLatency * ttsFormat.sampleRate)
+        queue.async { self.latencyFrames = frames }
+    }
+
+    /// 今の返答の、スピーカーから出た位置（ms）。Cue・表情・口の形の時計はこれ1本。
+    /// player の時刻は無音の間も進むので、出力遅延を引いたうえで予約済みの音の終わりで止める。
     /// 返答が無い・まだ鳴っていなければ負の値
     func playbackMs(reply: Int32) -> Float {
-        let latency = AVAudioSession.sharedInstance().outputLatency
-        return queue.sync {
+        queue.sync {
             guard running, reply == currentReply, let now = playerSampleTime() else { return -1 }
-            let frames = min(now - replyOrigin, scheduledFrames)
-            return Float(Double(frames) / ttsFormat.sampleRate - latency) * 1000
+            let frames = min(now - replyOrigin - latencyFrames, scheduledFrames)
+            return Float(Double(frames) / ttsFormat.sampleRate * 1000)
         }
     }
 

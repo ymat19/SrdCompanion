@@ -22,10 +22,24 @@ namespace SrdCompanion
         public Func<float> Clock;
         /// <summary>声が鳴っているか</summary>
         public bool Speaking { get; private set; }
-        /// <summary>今の返答の再生位置（ms）。鳴っていなければ負</summary>
-        public float ElapsedMs => Speaking && Clock != null ? Clock() : -1f;
+        /// <summary>今の返答の再生位置（ms）。鳴っていなければ負。時計はフレームごとに1回だけ読む</summary>
+        public float ElapsedMs
+        {
+            get
+            {
+                if (!Speaking || Clock == null) return -1f;
+                if (_clockFrame != Time.frameCount)
+                {
+                    _clockFrame = Time.frameCount;
+                    _clockMs = Clock();
+                }
+                return _clockMs;
+            }
+        }
 
         readonly List<Cue> _pending = new List<Cue>();
+        int _clockFrame = -1;
+        float _clockMs;
 
         /// <summary>新しい返答が始まった。前の返答の残りは捨てる</summary>
         public void BeginReply(int replyId)
@@ -49,6 +63,7 @@ namespace SrdCompanion
         {
             if (replyId != ReplyId) BeginReply(replyId);
             Speaking = true;
+            _clockFrame = -1;
             SpeechStarted?.Invoke(replyId);
         }
 

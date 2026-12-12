@@ -38,7 +38,7 @@ namespace SrdCompanion
         /// <summary>今の返答の再生位置（ms）。Cue・表情・口の形はこの時計1本で進める。鳴っていなければ負</summary>
         public float PlaybackMs => _voice != null && _replyId >= 0 ? _voice.PlaybackMs(_replyId) : -1f;
 
-        BackendClient _backend;
+        volatile BackendClient _backend; // 受信スレッドの AudioSink からも読む
         volatile IVoiceTransport _voice; // 受信スレッドの AudioSink からも読む
         int _replyId = -1;
         bool _speaking;
@@ -113,7 +113,10 @@ namespace SrdCompanion
             _backend = backend;
             backend.OnMessage += OnServerMessage;
             backend.OnAudio += OnAudio;
-            backend.AudioSink = (replyId, pcm) => _voice?.EnqueueAudio(replyId, pcm);
+            backend.AudioSink = (replyId, pcm) =>
+            {
+                if (_backend == backend) _voice?.EnqueueAudio(replyId, pcm);
+            };
             backend.OnClosed += reason =>
             {
                 if (_backend != backend) return;
