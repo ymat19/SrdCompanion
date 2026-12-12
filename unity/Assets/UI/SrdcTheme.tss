@@ -1,0 +1,3 @@
+/* アプリのテーマ: Unity の既定のランタイムテーマにアプリの見た目を重ねる */
+@import url("unity-theme://default");
+@import url("SrdcHud.uss");

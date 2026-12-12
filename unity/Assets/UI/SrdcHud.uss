@@ -1,0 +1,177 @@
+/* 画面の表示の見た目。単位の px は Panel Settings の Constant Physical Size で iOS のポイントに合わせてある */
+
+.hud {
+    flex-grow: 1;
+    -unity-font: url("BIZUDPGothic-Regular.ttf");
+    color: rgb(255, 255, 255);
+}
+
+.hud__safe {
+    flex-grow: 1;
+}
+
+.hud__spacer {
+    flex-grow: 1;
+}
+
+/* 上: 状態 */
+.topbar {
+    flex-direction: row;
+    justify-content: center;
+    align-items: center;
+    height: 44px;
+    margin: 8px 12px 0 12px;
+}
+
+.pill {
+    flex-direction: row;
+    align-items: center;
+    padding: 8px 16px;
+    border-radius: 18px;
+    background-color: rgba(18, 18, 24, 0.55);
+    transition-property: background-color, opacity;
+    transition-duration: 0.3s;
+}
+
+.pill__dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 5px;
+    margin-right: 8px;
+    background-color: rgb(161, 161, 170);
+    transition-property: background-color, scale;
+    transition-duration: 0.3s, 0.6s;
+    transition-timing-function: ease-in-out;
+}
+
+.pill__dot.is-pulse {
+    scale: 1.6 1.6;
+}
+
+.pill__label {
+    font-size: 15px;
+    -unity-font-style: bold;
+    padding: 0;
+    margin: 0;
+    color: rgb(255, 255, 255);
+}
+
+.state-connecting .pill__dot { background-color: rgb(161, 161, 170); }
+.state-offline .pill__dot { background-color: rgb(248, 113, 113); }
+.state-idle .pill__dot { background-color: rgb(161, 161, 170); }
+.state-listening .pill__dot { background-color: rgb(74, 222, 128); }
+.state-thinking .pill__dot { background-color: rgb(251, 191, 36); }
+.state-speaking .pill__dot { background-color: rgb(96, 165, 250); }
+
+.icon-button {
+    position: absolute;
+    right: 0;
+    width: 36px;
+    height: 36px;
+    margin: 0;
+    padding: 0;
+    border-width: 0;
+    border-radius: 18px;
+    background-color: rgba(18, 18, 24, 0.55);
+    color: rgba(255, 255, 255, 0.85);
+    font-size: 17px;
+    -unity-font-style: bold;
+    -unity-text-align: middle-center;
+}
+
+.icon-button:active {
+    background-color: rgba(60, 60, 72, 0.75);
+}
+
+/* 下: 字幕 */
+.captions {
+    align-self: center;
+    width: 100%;
+    max-width: 640px;
+    /* 画面の下 1/4 に収める（中央はキャラの場所。e2e のスクリーンショット判定も中央を見る） */
+    max-height: 20%;
+    overflow: hidden;
+    padding: 12px 16px;
+    margin: 0 12px 16px 12px;
+    border-radius: 18px;
+    background-color: rgba(18, 18, 24, 0.55);
+    transition-property: opacity;
+    transition-duration: 0.4s;
+}
+
+.captions.is-hidden {
+    opacity: 0;
+}
+
+.caption {
+    white-space: normal;
+    -unity-text-align: middle-center;
+    padding: 0;
+    margin: 0;
+}
+
+.caption--user {
+    font-size: 14px;
+    color: rgba(255, 255, 255, 0.6);
+    margin-bottom: 4px;
+}
+
+.caption--reply {
+    font-size: 17px;
+    color: rgb(255, 255, 255);
+}
+
+.caption.is-empty {
+    display: none;
+}
+
+/* クレジット: 下から出るシート */
+.sheet-backdrop {
+    position: absolute;
+    left: 0;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    justify-content: flex-end;
+    background-color: rgba(0, 0, 0, 0.45);
+    transition-property: opacity;
+    transition-duration: 0.25s;
+}
+
+.sheet-backdrop.is-closed {
+    opacity: 0;
+    display: none;
+}
+
+.sheet {
+    padding: 20px 20px 20px 20px;
+    border-top-left-radius: 20px;
+    border-top-right-radius: 20px;
+    background-color: rgb(28, 28, 34);
+}
+
+.sheet__title {
+    font-size: 17px;
+    -unity-font-style: bold;
+    margin: 0 0 12px 0;
+    padding: 0;
+    color: rgb(255, 255, 255);
+}
+
+.sheet__body {
+    font-size: 14px;
+    white-space: normal;
+    margin: 0 0 16px 0;
+    padding: 0;
+    color: rgba(255, 255, 255, 0.8);
+}
+
+.sheet__close {
+    height: 44px;
+    margin: 0;
+    border-width: 0;
+    border-radius: 12px;
+    background-color: rgb(48, 48, 58);
+    color: rgb(255, 255, 255);
+    font-size: 16px;
+}

@@ -1,0 +1,26 @@
+<!-- 画面の表示（CompanionHud が状態と字幕を入れる）。キャラを全面に出し、操作部品は置かない -->
+<ui:UXML xmlns:ui="UnityEngine.UIElements">
+    <ui:VisualElement name="root" class="hud" picking-mode="Ignore">
+        <ui:VisualElement name="safe" class="hud__safe" picking-mode="Ignore">
+            <ui:VisualElement class="topbar" picking-mode="Ignore">
+                <ui:VisualElement name="state-pill" class="pill state-connecting" picking-mode="Ignore">
+                    <ui:VisualElement name="state-dot" class="pill__dot" picking-mode="Ignore" />
+                    <ui:Label name="state-label" class="pill__label" text="接続中" picking-mode="Ignore" />
+                </ui:VisualElement>
+                <ui:Button name="info-button" class="icon-button" text="i" />
+            </ui:VisualElement>
+            <ui:VisualElement class="hud__spacer" picking-mode="Ignore" />
+            <ui:VisualElement name="captions" class="captions is-hidden" picking-mode="Ignore">
+                <ui:Label name="user-caption" class="caption caption--user" picking-mode="Ignore" />
+                <ui:Label name="reply-caption" class="caption caption--reply" picking-mode="Ignore" />
+            </ui:VisualElement>
+        </ui:VisualElement>
+        <ui:VisualElement name="credits" class="sheet-backdrop is-closed">
+            <ui:VisualElement name="credits-sheet" class="sheet">
+                <ui:Label class="sheet__title" text="クレジット" />
+                <ui:Label class="sheet__body" text="アバター「イメリス」 ©ジンゴ&#10;キャラクターアニメーション: ピクシブ株式会社 VRoidプロジェクト&#10;Final IK: RootMotion&#10;Anime Girl Idle Animations: Clean Curve Studio&#10;フォント: BIZ UDPGothic（SIL Open Font License 1.1）" />
+                <ui:Button name="credits-close" class="sheet__close" text="閉じる" />
+            </ui:VisualElement>
+        </ui:VisualElement>
+    </ui:VisualElement>
+</ui:UXML>
