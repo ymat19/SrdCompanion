@@ -7,6 +7,9 @@ on:
   push:
     branches: [main]
     paths: ['unity/**', 'ci/import*', 'ci/ios/**', 'ci/age-cache.sh', 'ci/e2e/**', 'Gemfile*', 'fastlane/**', '.github/actions/unity-prepare/**', '.github/actions/unity-export/**', '.github/workflows/ios.yml']
+  # PR では Unity の書き出し（実機用とシミュレータ用）だけを確かめる（unity-pr）。必須チェック
+  pull_request:
+    paths: ['unity/**', 'ci/import*', 'ci/ios/**', 'ci/age-cache.sh', 'ci/e2e/**', 'Gemfile*', 'fastlane/**', '.github/actions/unity-prepare/**', '.github/actions/unity-export/**', '.github/workflows/ios.yml']
   workflow_dispatch:
 
 permissions:
@@ -14,9 +17,10 @@ permissions:
 
 concurrency:
   # main は直列に待たせず、マージごとに並行して TestFlight まで走らせる
-  # （以前は main を1本ずつにしていて、続けてマージすると後の実行が前の終わりまで十数分待っていた）
-  group: ios-${{ github.run_id }}
-  cancel-in-progress: false
+  # （以前は main を1本ずつにしていて、続けてマージすると後の実行が前の終わりまで十数分待っていた）。
+  # PR は新しい push で古い実行を取り消す
+  group: ios-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   UNITY_IMAGE: unityci/editor:ubuntu-6000.7.0f1-ios-4
@@ -334,6 +338,52 @@ jobs:
           export APP_TOKEN
           APP=$(ls -d "$RUNNER_TEMP"/dd/Build/Products/Debug-iphonesimulator/*.app | head -1)
           bash ci/e2e/run.sh "$APP"
+
+  # PR の必須チェック: 実機用とシミュレータ用の Unity の書き出しが通るか（Info.plist の設定、プラグインの参照、コンパイル）。
+  # 1つのジョブ（同じマシン）で2回書き出すので、ライセンスは1枠。公開リポジトリなので PR では何も保存しない
+  # （Library は読むだけ。キャッシュの保存、成果物のアップロードはしない。書き出したものはランナーごと捨てる）。
+  # fork からの PR には secret が渡らないので走らせない
+  unity-pr:
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    # ライセンスは2枠（deliver と verify）。PR は verify の列に入る（3本目を同時に有効化すると拒否されるため）。
+    # 待っている main の検証は新しいものに置き換わるが、次の main の push で最新が検証される
+    concurrency:
+      group: unity-license-verify
+      cancel-in-progress: false
+    permissions:
+      contents: read
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+
+      - name: Prepare (image, private assets, Library, connection defaults)
+        uses: ./.github/actions/unity-prepare
+        with:
+          ssh-key: ${{ secrets.ASSETS_REPO_SSH_KEY }}
+          image: ${{ env.UNITY_IMAGE }}
+          avatar: ${{ env.AVATAR }}
+
+      - name: Export Xcode project (device)
+        uses: ./.github/actions/unity-export
+        with:
+          kind: device
+          image: ${{ env.UNITY_IMAGE }}
+          version: ${{ env.APP_VERSION }}
+          unity-license: ${{ secrets.UNITY_LICENSE }}
+          unity-email: ${{ secrets.UNITY_EMAIL }}
+          unity-password: ${{ secrets.UNITY_PASSWORD }}
+
+      - name: Export Xcode project (simulator)
+        uses: ./.github/actions/unity-export
+        with:
+          kind: sim
+          image: ${{ env.UNITY_IMAGE }}
+          version: ${{ env.APP_VERSION }}
+          unity-license: ${{ secrets.UNITY_LICENSE }}
+          unity-email: ${{ secrets.UNITY_EMAIL }}
+          unity-password: ${{ secrets.UNITY_PASSWORD }}
 
   # Actions キャッシュの掃除（main だけ）。以前の平文の Library キャッシュと試験用の別形式を消し、
   # 暗号化した Library は新しい2つだけ残す
