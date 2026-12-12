@@ -3,7 +3,7 @@
 # ${...} は deploy/secrets.enc.env（SOPS）から doco-cd が展開する。ソースからビルドするときはリポジトリ直下の compose.yaml を使う。
 services:
   backend:
-    image: ghcr.io/ymat19/srdcompanion-backend:sha-8a1654a@sha256:dcebaad1bde1f5509b7bad5a59f341f7e4c105c85e491a8f1dcd7098783fd113
+    image: ghcr.io/ymat19/srdcompanion-backend:sha-caff4ef@sha256:e289cf3fd5b0cd164bf9129986827ebbd2e800d5d1c12363b4d1bf5d3597657b
     environment:
       SHARED_TOKEN: ${SHARED_TOKEN:?}
       APP_TOKEN: ${APP_TOKEN:?}
@@ -19,7 +19,7 @@ services:
     restart: unless-stopped
 
   llm-gateway:
-    image: ghcr.io/ymat19/srdcompanion-llm-gateway:sha-8a1654a@sha256:013c9eebbcb5ff1b57dc6d9664b4235fcff08afc240be8d470e9337a540e9ff8
+    image: ghcr.io/ymat19/srdcompanion-llm-gateway:sha-caff4ef@sha256:1b4d4948c8b00d6cc961a374112a6b9bc26fad39bce2d02cd80d08761efb1182
     environment:
       CLAUDE_CODE_OAUTH_TOKEN: ${CLAUDE_CODE_OAUTH_TOKEN:?}
       # 起動時の不要な通信（機能フラグ・テレメトリ）を止める
