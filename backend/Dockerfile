@@ -7,7 +7,8 @@ ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy UV_PYTHON_DOWNLOADS=never
 COPY pyproject.toml uv.lock ./
 RUN uv sync --locked --no-dev --no-cache
 COPY app.py system_prompt.md ./
-RUN useradd --system --uid 10001 app && mkdir -p /data && chown app /data
+# 本番の backend-data ボリュームは旧イメージの node（uid/gid 1000）が作った。同じ uid で動かして既存の /data に書けるようにする
+RUN groupadd --gid 1000 app && useradd --uid 1000 --gid 1000 --no-create-home app && mkdir -p /data && chown app:app /data
 USER app
 ENV PATH=/app/.venv/bin:$PATH DATA_DIR=/data PYTHONUNBUFFERED=1
 EXPOSE 8080
