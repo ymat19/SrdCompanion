@@ -44,7 +44,7 @@ namespace SrdCompanion.Editor
             [Tooltip("英小文字・数字・_ と -")] public string id;
             [Tooltip("LLM に伝える名前")] public string label;
             [Tooltip("衣装の unitypackage（非公開の素材リポジトリ内のパス。CI が展開する）")] public string package;
-            [Tooltip("衣装のモデル（FBX）のアセットのパス。アバターの同名のボーンに付け替えて着せる")] public string model;
+            [Tooltip("衣装のモデルのアセットのパス。配布元の Prefab を指す（ブレンドシェイプの重みなど配布元の設定ごと使う）。アバターの同名のボーンに付け替えて着せる")] public string model;
             [Tooltip("衣装のマテリアル。アバターのこのメッシュのマテリアル（MToon10）を複製してテクスチャだけ差し替える")] public string materialLike;
             [Tooltip("基本色のテクスチャのアセットのパス")] public string baseTexture;
             [Tooltip("かげ色のテクスチャのアセットのパス（省略すると基本色）")] public string shadeTexture;
@@ -52,6 +52,12 @@ namespace SrdCompanion.Editor
             [Tooltip("この服のときに消すメッシュ（GameObject の名前）")] public string[] hide = Array.Empty<string>();
             [Tooltip("この服のときの体のブレンドシェイプ")] public BindDef[] shapes = Array.Empty<BindDef>();
             [Tooltip("衣装の骨に足す揺れもの")] public SpringDef[] springs = Array.Empty<SpringDef>();
+            [Tooltip("この服のとき、服に隠れるポリゴンを消す体のメッシュ（GameObject の名前）。座ったり身振りをしても体が服を突き抜けない")]
+            public string[] trimCovered = Array.Empty<string>();
+            [Tooltip("trimCovered で服とみなす VRM 本体のメッシュ（GameObject の名前）。model の衣装のメッシュは常に服とみなす")]
+            public string[] coverMeshes = Array.Empty<string>();
+            [Tooltip("体の頂点から法線の向き（と 30° 傾けた4方向）にこの距離（m）以内で服に当たれば隠れているとみなす")]
+            public float coverDistance = 0.04f;
         }
 
         [Serializable]
@@ -157,6 +163,11 @@ namespace SrdCompanion.Editor
                 o.hide ??= Array.Empty<string>();
                 o.shapes ??= Array.Empty<BindDef>();
                 o.springs ??= Array.Empty<SpringDef>();
+                o.trimCovered ??= Array.Empty<string>();
+                o.coverMeshes ??= Array.Empty<string>();
+                if (o.trimCovered.Length > 0 && string.IsNullOrEmpty(o.model) && o.coverMeshes.Length == 0)
+                    throw new BuildFailedException($"{path}: 服「{o.id}」の trimCovered には model か coverMeshes が要る");
+                if (o.coverDistance <= 0f) throw new BuildFailedException($"{path}: 服「{o.id}」の coverDistance は正の数");
             }
             if (outfits.Length > 0 && !ids.Contains(defaultOutfit ?? ""))
                 throw new BuildFailedException($"{path}: defaultOutfit「{defaultOutfit}」が outfits に無い");

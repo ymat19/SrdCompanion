@@ -573,13 +573,21 @@
   "outfits": [
     {
       "id": "default",
-      "label": "いつもの服（ナース風）"
+      "label": "いつもの服（ナース風）",
+      "trimCovered": [
+        "Imeris_body"
+      ],
+      "coverMeshes": [
+        "Imeris_costume_main",
+        "Imeris_costume_top",
+        "Imeris_shoes"
+      ]
     },
     {
       "id": "maid",
       "label": "フレンチメイド",
       "package": "outfits/IMERIS_maid.unitypackage",
-      "model": "Assets/IMERIS_maid/FBX/IMERIS_maid.fbx",
+      "model": "Assets/IMERIS_maid/Prefab/IMERIS_maid.prefab",
       "materialLike": "Imeris_costume_main",
       "baseTexture": "Assets/IMERIS_maid/texture/IMERIS_maid.png",
       "shadeTexture": "Assets/IMERIS_maid/texture/IMERIS_maid_shadow.png",
@@ -588,7 +596,18 @@
         "Imeris_costume_main",
         "Imeris_costume_top",
         "Imeris_nursecap",
-        "Imeris_shoes"
+        "Imeris_shoes",
+        "Imeris_underwear_panty"
+      ],
+      "shapes": [
+        {
+          "shape": "Garter_x",
+          "weight": 1,
+          "mesh": "Imeris_underwear_stocking"
+        }
+      ],
+      "trimCovered": [
+        "Imeris_body"
       ],
       "springs": [
         {

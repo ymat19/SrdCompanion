@@ -18,6 +18,13 @@ namespace SrdCompanion
         }
 
         [Serializable]
+        public class MeshSwap
+        {
+            public SkinnedMeshRenderer renderer;
+            [Tooltip("この服のときに使うメッシュ（服に隠れる体のポリゴンを消したもの）")] public Mesh mesh;
+        }
+
+        [Serializable]
         public class Outfit
         {
             public string id;
@@ -25,6 +32,7 @@ namespace SrdCompanion
             [Tooltip("この服のときだけ出すもの")] public GameObject[] show = Array.Empty<GameObject>();
             [Tooltip("この服のときは消すもの（元の服など）")] public GameObject[] hide = Array.Empty<GameObject>();
             public Shape[] shapes = Array.Empty<Shape>();
+            public MeshSwap[] meshes = Array.Empty<MeshSwap>();
         }
 
         public List<Outfit> outfits = new List<Outfit>();
@@ -35,6 +43,8 @@ namespace SrdCompanion
 
         // ブレンドシェイプの元の重み（ほかの服に切り替えたら戻す）
         readonly Dictionary<(SkinnedMeshRenderer, int), float> _base = new Dictionary<(SkinnedMeshRenderer, int), float>();
+        // 差し替える前のメッシュ
+        readonly Dictionary<SkinnedMeshRenderer, Mesh> _baseMesh = new Dictionary<SkinnedMeshRenderer, Mesh>();
 
         string PrefsKey => "srdc.outfit." + name;
 
@@ -44,6 +54,10 @@ namespace SrdCompanion
                 foreach (var s in o.shapes)
                     if (s.renderer != null && !_base.ContainsKey((s.renderer, s.index)))
                         _base[(s.renderer, s.index)] = s.renderer.GetBlendShapeWeight(s.index);
+            foreach (var o in outfits)
+                foreach (var m in o.meshes)
+                    if (m.renderer != null && !_baseMesh.ContainsKey(m.renderer))
+                        _baseMesh[m.renderer] = m.renderer.sharedMesh;
             var saved = PlayerPrefs.GetString(PrefsKey, defaultOutfit);
             if (!Apply(saved, save: false)) Apply(defaultOutfit, save: false);
         }
@@ -66,9 +80,11 @@ namespace SrdCompanion
                 foreach (var g in o.show) if (g != null) g.SetActive(false);
                 foreach (var g in o.hide) if (g != null) g.SetActive(true);
             }
+            foreach (var kv in _baseMesh) kv.Key.sharedMesh = kv.Value;
             foreach (var kv in _base) kv.Key.Item1.SetBlendShapeWeight(kv.Key.Item2, kv.Value);
             foreach (var g in target.show) if (g != null) g.SetActive(true);
             foreach (var g in target.hide) if (g != null) g.SetActive(false);
+            foreach (var m in target.meshes) if (m.renderer != null && m.mesh != null) m.renderer.sharedMesh = m.mesh;
             foreach (var s in target.shapes) if (s.renderer != null) s.renderer.SetBlendShapeWeight(s.index, s.weight);
 
             bool changed = Current != id;
