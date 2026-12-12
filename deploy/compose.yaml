@@ -1,9 +1,18 @@
 # 自宅 LXC 用。doco-cd が main のこのファイルを反映する（.doco-cd.yml、deploy/README.md）。
 # image は images.yml が main で出したコミットの tag と digest に書き換える。戻すときはそのコミットを git revert する。
 # ${...} は deploy/secrets.enc.env（SOPS）から doco-cd が展開する。ソースからビルドするときはリポジトリ直下の compose.yaml を使う。
+# コンテナのログは CT の journald に出す（https://docs.docker.com/engine/logging/drivers/journald/）。
+# 既定の json-file はコンテナを作り直すたびに消える。CT の journald は永続（/var/log/journal）。
+# 読み方: journalctl -t srdcompanion-backend-1（docker logs もそのまま使える）
+x-logging: &logging
+  driver: journald
+  options:
+    tag: "{{.Name}}"
+
 services:
   backend:
     image: ghcr.io/ymat19/srdcompanion-backend:sha-1790a0f@sha256:82bedec787b9b180d0d81647fac79e7e463457784a5e40dff64657581b6910cf
+    logging: *logging
     environment:
       SHARED_TOKEN: ${SHARED_TOKEN:?}
       APP_TOKEN: ${APP_TOKEN:?}
@@ -22,6 +31,7 @@ services:
 
   llm-gateway:
     image: ghcr.io/ymat19/srdcompanion-llm-gateway:sha-1790a0f@sha256:71c103398ab8ecaef2a423eaca47fb34c1af1dbc9838c38219b3f61a120e0242
+    logging: *logging
     environment:
       CLAUDE_CODE_OAUTH_TOKEN: ${CLAUDE_CODE_OAUTH_TOKEN:?}
       # 起動時の不要な通信（機能フラグ・テレメトリ）を止める
@@ -37,6 +47,7 @@ services:
   # 読み方は deploy/README.md の「エラーを読む」。
   bugsink:
     image: bugsink/bugsink:2.7.3@sha256:661e8796ae4f6e505d22ca8205bc7ad77214a5e9a18c820299e0f1aa4dc6b1ad
+    logging: *logging
     environment:
       SECRET_KEY: ${BUGSINK_SECRET_KEY:?}
       PORT: "8000"
