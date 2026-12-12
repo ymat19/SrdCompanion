@@ -6,9 +6,9 @@ name: ios
 on:
   push:
     branches: [main]
-    paths: ['unity/**', 'ci/import*', 'ci/ios/**', 'ci/age-cache.sh', 'ci/e2e/**', '.github/actions/unity-prepare/**', '.github/workflows/ios.yml']
+    paths: ['unity/**', 'ci/import*', 'ci/ios/**', 'ci/age-cache.sh', 'ci/e2e/**', 'ci/asc_delivery_status.py', '.github/actions/unity-prepare/**', '.github/workflows/ios.yml']
   pull_request:
-    paths: ['unity/**', 'ci/import*', 'ci/ios/**', 'ci/age-cache.sh', 'ci/e2e/**', '.github/actions/unity-prepare/**', '.github/workflows/ios.yml']
+    paths: ['unity/**', 'ci/import*', 'ci/ios/**', 'ci/age-cache.sh', 'ci/e2e/**', 'ci/asc_delivery_status.py', '.github/actions/unity-prepare/**', '.github/workflows/ios.yml']
   workflow_dispatch:
 
 permissions:
@@ -379,6 +379,24 @@ jobs:
         run: |
           rm -rf "$RUNNER_TEMP/asc"
           [ -z "${SSH_AGENT_PID:-}" ] || kill "$SSH_AGENT_PID" 2>/dev/null || true
+
+  # TestFlight への配信の結果（Apple の処理と内部テスターへの配信）を実際の値で確かめる。
+  # 配信を遅らせないよう sign の後ろの別ジョブにし、Linux で待つ
+  delivery:
+    needs: sign
+    runs-on: ubuntu-latest
+    timeout-minutes: 70
+    steps:
+      - uses: actions/checkout@v4
+        with: { sparse-checkout: ci }
+      - name: Check TestFlight delivery (App Store Connect API)
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        run: |
+          pip install --quiet 'pyjwt[crypto]==2.10.1'
+          python3 ci/asc_delivery_status.py "${{ github.run_number }}"
 
   # e2e が落ちたら Issue を開くだけ。取り下げるかどうかは失敗の中身を見て判断する（自動では取り下げない）
   report-e2e-failure:
