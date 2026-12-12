@@ -13,7 +13,7 @@ x-logging: &logging
 
 services:
   backend:
-    image: ghcr.io/ymat19/srdcompanion-backend:sha-d0a2a95@sha256:847a407d05efaf28029d21a48250b1a381c7966a737def5ef416152f0985a5b2
+    image: ghcr.io/ymat19/srdcompanion-backend:sha-8f7d4ba@sha256:c0745f556fe3273abb2a897bbee924ea5dc710693b4bb9f27d8d8c9b6d47b980
     logging: *logging
     environment:
       SHARED_TOKEN: ${SHARED_TOKEN:?}
@@ -32,7 +32,7 @@ services:
     restart: unless-stopped
 
   llm-gateway:
-    image: ghcr.io/ymat19/srdcompanion-llm-gateway:sha-d0a2a95@sha256:435eed3f2bbfeda723f53a47dfc1c0b470b012c0a1df04f77f16c70819b9fce7
+    image: ghcr.io/ymat19/srdcompanion-llm-gateway:sha-8f7d4ba@sha256:9728ff17d3f700f875d3e5dea68debb85d081231b86f9b37b3e21b2dedc6a14b
     logging: *logging
     environment:
       CLAUDE_CODE_OAUTH_TOKEN: ${CLAUDE_CODE_OAUTH_TOKEN:?}
