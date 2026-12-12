@@ -129,7 +129,7 @@ jobs:
           BUGSINK_SECRET_KEY=ci-$(openssl rand -hex 32)
           ENV
           # このコミットでビルドしたイメージに差し替える（main は GHCR の sha タグ、PR は読み込んだイメージ）。
-          # main の固定は PR を経て後から入るので、compose.yaml の固定値ではなくこのコミットのイメージを確かめる
+          # 固定は deploy ブランチにしか入らない（main の compose.yaml の固定値は古い）ので、このコミットのイメージを確かめる
           if [ "$PUSH" = true ]; then tag="sha-${GITHUB_SHA::7}"; else tag=latest; fi
           cat > compose.ci.yaml <<YAML
           services:
