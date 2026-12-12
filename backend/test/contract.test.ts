@@ -81,7 +81,7 @@ describe('local バックエンドの契約', () => {
   let history: MemoryHistoryStore
   const metrics: { name: string; value: number }[] = []
 
-  async function setup(reply: string[], waffleOpts = {}) {
+  async function setup(reply: string[], waffleOpts = {}, firstClauseMinChars = 0) {
     llm = await fakeOpenAI(reply)
     waffle = await fakeWaffle(waffleOpts)
     history = new MemoryHistoryStore()
@@ -90,6 +90,7 @@ describe('local バックエンドの契約', () => {
       tts: () => new WaffleTts({ apiKey: 'waffle-key', baseUrl: waffle.baseUrl, voiceId: 'v1' }),
       vocabulary: vocab,
       systemPrompt: 'SYSTEM',
+      firstClauseMinChars,
       onMetric: (name, value) => metrics.push({ name, value }),
     })
     server = createAppServer({ sharedToken: TOKEN, backend, history, vocabularyVersion: 1, motions: [], idleTimeoutMs: 60_000 })
@@ -149,6 +150,22 @@ describe('local バックエンドの契約', () => {
       { role: 'user', content: 'やあ' },
       { role: 'assistant', content: 'こんにちは！<happy>今日も会えてうれしい</happy>。なにを話す？' },
     ])
+    c.close()
+  })
+
+  it('返答の最初だけ読点で TTS に flush し、履歴と Cue は変わらない', async () => {
+    await setup(['<happy>やっほ</happy>、今日は', 'いい天気だね、散歩に', '行こう！', 'うん、行こう。'], {}, 4)
+    const c = await connect()
+    c.send({ type: 'user_text', utteranceId: 'u1', text: 'ねえ', final: true })
+    await c.waitFor((e) => e.type === 'reply_end')
+    expect(c.events.find((e) => e.type === 'error')).toBeUndefined()
+    const texts = waffle.log.events.filter((e) => e.event === 'text').map((e) => e.text)
+    expect(texts).toEqual(['<happy>やっほ</happy>、', '今日はいい天気だね、散歩に行こう！', 'うん、行こう。'])
+    const cues = c.events.flatMap((e) => (e.type === 'cues' ? e.cues : []))
+    expect(cues.map((x) => `${x.kind}:${x.name}`)).toEqual(expect.arrayContaining(['gesture:hello', 'emotion:happy']))
+    c.send({ type: 'stop' })
+    await c.waitFor((e) => e.type === 'session_end')
+    expect((await history.load(USER)).at(-1)).toEqual({ role: 'assistant', content: texts.join('') })
     c.close()
   })
 

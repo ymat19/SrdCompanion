@@ -47,6 +47,7 @@ if (mode === 'local') {
     vocabulary,
     systemPrompt: systemPrompt(vocabulary, character),
     maxHistoryMessages: Number(env('HISTORY_MAX_MESSAGES', '40')),
+    firstClauseMinChars: Number(env('FIRST_CLAUSE_MIN_CHARS', '6')),
     onMetric: (name, value, extra) => log('metric', { name, ms: Math.round(value), ...extra }),
   })
 } else if (mode === 'aniwaffle-agents') {

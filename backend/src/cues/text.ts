@@ -134,12 +134,28 @@ export function truncateAtMs(text: string, ms: number, t: Timing): string {
 }
 
 const SENTENCE_END = /[。！？!?…♪\n]+/gu
+const CLAUSE_END = /[、，]+/gu
+
+export interface SentenceSplitterOptions {
+  /**
+   * 返答の最初の1つだけ、読点（、）でも切る。最初の音声を早く出すため。
+   * 切る前の言葉（タグを除く）がこの文字数以上のときだけ切る。0 なら読点では切らない。
+   * 2つ目以降は文末だけで切り、読み上げの抑揚を崩さない。
+   */
+  firstClauseMinChars?: number
+}
 
 /**
  * LLM の出力を文に切る。囲みタグが閉じた文末だけで切るので、切り出した文はそのまま TTS に flush できる。
  */
 export class SentenceSplitter {
   #pending = ''
+  #emitted = 0
+  #firstClauseMinChars: number
+
+  constructor(o: SentenceSplitterOptions = {}) {
+    this.#firstClauseMinChars = o.firstClauseMinChars ?? 0
+  }
 
   push(delta: string): string[] {
     this.#pending += delta
@@ -149,7 +165,10 @@ export class SentenceSplitter {
       if (cut <= 0) break
       const s = this.#pending.slice(0, cut)
       this.#pending = this.#pending.slice(cut)
-      if (s.trim()) out.push(s)
+      if (s.trim()) {
+        out.push(s)
+        this.#emitted++
+      }
     }
     return out
   }
@@ -163,16 +182,38 @@ export class SentenceSplitter {
 
   #findCut(): number {
     const p = this.#pending
+    // 文末: 最初に切れる位置。続きを待つ必要があればその位置で止める
+    let sentence = -1
+    let limit = p.length
     for (const m of p.matchAll(SENTENCE_END)) {
-      let at = m.index + m[0].length
-      // 文末記号の直後に続く閉じタグは同じ文に含める
-      const closing = /^(\s*<\/[a-z][a-z:]*>)+/.exec(p.slice(at))
-      if (closing) at += closing[0].length
-      const rest = p.slice(at).trimStart()
-      // 文末記号や閉じタグがまだ続くかもしれないときは、次の文字が来るまで待つ
-      if (rest === '' || /^<\/?[a-z:]*$/.test(rest)) return -1
-      if (openSpanDepth(p.slice(0, at)) === 0) return at
+      const at = this.#cutAfter(p, m.index + m[0].length)
+      if (at === 0) continue
+      if (at > 0) sentence = at
+      limit = m.index
+      break
     }
-    return -1
+    // 返答の最初の1つだけ、それより前の読点でも切る
+    if (this.#emitted === 0 && this.#firstClauseMinChars > 0) {
+      for (const m of p.matchAll(CLAUSE_END)) {
+        if (m.index >= limit) break
+        const end = m.index + m[0].length
+        if ([...spokenText(p.slice(0, end)).trim()].length < this.#firstClauseMinChars) continue
+        const at = this.#cutAfter(p, end)
+        if (at === -1) return -1
+        if (at > 0) return at
+      }
+    }
+    return sentence
+  }
+
+  /** 区切り記号の直後 at で切れるなら切る位置、まだ分からなければ -1、囲みが開いていて切れなければ 0 */
+  #cutAfter(p: string, at: number): number {
+    // 区切り記号の直後に続く閉じタグは同じ文に含める
+    const closing = /^(\s*<\/[a-z][a-z:]*>)+/.exec(p.slice(at))
+    if (closing) at += closing[0].length
+    const rest = p.slice(at).trimStart()
+    // 区切り記号や閉じタグがまだ続くかもしれないときは、次の文字が来るまで待つ
+    if (rest === '' || /^<\/?[a-z:]*$/.test(rest)) return -1
+    return openSpanDepth(p.slice(0, at)) === 0 ? at : 0
   }
 }
