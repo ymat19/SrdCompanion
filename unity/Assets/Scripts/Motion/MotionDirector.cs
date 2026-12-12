@@ -83,6 +83,13 @@ namespace SrdCompanion.Motion
         public float SitAmount => Mathf.SmoothStep(0f, 1f, _sit);
         /// <summary>座る・立つ</summary>
         public void SetSeated(bool seated) => _sitTarget = seated && CanSit ? 1f : 0f;
+        /// <summary>身振りを止めておく（座る・立つ途中。腕や体を前に出すと手が表示空間の前の面を越える）</summary>
+        public bool HoldGestures
+        {
+            get => _holdGestures;
+            set { _holdGestures = value; if (value) StopGestures(); }
+        }
+        bool _holdGestures;
 
         float _nextIdleSwap;
         string _overridePose;   // tone / mood で一時的に使うアイドル
@@ -182,7 +189,7 @@ namespace SrdCompanion.Motion
         /// </summary>
         public bool PlayGesture(string name, string clip = null, float intensity = 1f)
         {
-            if (Avatar == null) return false;
+            if (Avatar == null || _holdGestures) return false;
             if (!string.IsNullOrEmpty(clip) && _vrma.Play(clip, intensity)) return true;
             if (_body != null && !string.IsNullOrEmpty(name))
             {

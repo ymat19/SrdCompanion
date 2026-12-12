@@ -125,10 +125,11 @@ namespace SrdCompanion
             float boxHeight = PanelHeight * Mathf.Cos(PanelTiltDeg * Mathf.Deg2Rad);
             float boxDepth = PanelHeight * Mathf.Sin(PanelTiltDeg * Mathf.Deg2Rad);
             float usableDepth = boxDepth * (1 - 2 * DepthInset);
-            // 座ると体の中心は椅子の奥行きの中央に来る。そこから腕を伸ばしても前の面を越えないこと
-            float chairHalf = roomPrefab != null ? roomPrefab.ChairDepthMeters / 2 : 0f;
+            // 座ると腰は椅子の奥行きの中央か、髪や尻尾が奥の壁を越えない所まで前（どちらか前の方）に来る。そこから腕を伸ばしても前の面を越えないこと
+            float hipsBack = hips != null ? Mathf.Max(0f, hips.position.z - bounds.min.z) : back;
+            float seatBack = roomPrefab != null && roomPrefab.chair != null ? Mathf.Max(roomPrefab.ChairDepthMeters / 2, hipsBack) : 0f;
             // 等身大のアバターがそのまま収まる倍率。前後に収まらなければ、収まるまで拡大する
-            float scale = Mathf.Max(height / (boxHeight * fillRatio), (reach + back) / usableDepth, (reach + chairHalf) / usableDepth);
+            float scale = Mathf.Max(height / (boxHeight * fillRatio), (reach + back) / usableDepth, (reach + seatBack) / usableDepth);
             srdManager.SRDViewSpaceScale = scale;
             var origin = srdManager.transform;
             origin.localScale = Vector3.one * scale;
@@ -141,19 +142,20 @@ namespace SrdCompanion
             }
             if (_room != null && _room.chair != null && hips != null && thigh != null && knee != null)
             {
-                // 座る: 腰を座面の中央、太ももの厚み（太ももの長さの 1/4 とみなす）だけ上に置く。ルートは腰の真下にある
-                float hipsHeight = hips.position.y - root.y;
+                // 座る: 脚の付け根（太ももの骨の根元）を座面から太ももの厚みの半分（太ももの長さの 0.2 とみなす）上に、
+                // 腰（Hips）はそこから T ポーズのときと同じ高さだけ上。前後は座面の中央、髪や尻尾が奥の壁を越えるならその分前
                 float thighLength = Vector3.Distance(thigh.position, knee.position);
-                var seat = _room.SeatCenter;
-                seat.y += (thighLength * 0.25f - hipsHeight) / scale;
+                var seatHips = _room.SeatCenter;
+                seatHips.y += (thighLength * 0.2f + (hips.position.y - thigh.position.y)) / scale;
+                seatHips.z = Mathf.Min(seatHips.z, _room.BackWallZ - hipsBack / scale);
                 // 立つ: 椅子の前（体の厚みの半分、太ももの長さの 0.3 とみなす、だけ手前）
                 var stand = new Vector3(0, 0, _room.ChairFrontZ - thighLength * 0.3f / scale);
-                avatar.AddComponent<Seating>().Init(origin, stand, seat);
-                // 前の面からの距離（m）。座ると太ももが前に水平に出る
-                float kneeGap = (seat.z * scale) - thighLength;
-                float handGap = (seat.z * scale) - reach;
-                Debug.Log($"[place] height={height:F2} m, reach={reach:F2} m, scale={scale:F2}, seat=({seat.y * scale:F2}, {seat.z * scale:F2}) m, " +
-                          $"stand z={stand.z * scale:F2} m, seated knee {kneeGap:F2} m / fingertips {handGap:F2} m behind the front plane");
+                avatar.AddComponent<Seating>().Init(origin, hips, stand, seatHips, () => displayMode.Reframe());
+                // 前の面と奥の壁からの距離（m）。座ると太ももが前に水平に出る
+                float hipsZ = seatHips.z * scale;
+                Debug.Log($"[place] height={height:F2} m, reach={reach:F2} m, back={hipsBack:F2} m, scale={scale:F2}, seated hips=({seatHips.y * scale:F2}, {hipsZ:F2}) m, " +
+                          $"stand z={stand.z * scale:F2} m; seated: knees {hipsZ - thighLength:F2} m / fingertips {hipsZ - reach:F2} m behind the front plane, " +
+                          $"back {_room.BackWallZ * scale - hipsZ - hipsBack:F2} m before the back wall");
                 return;
             }
 

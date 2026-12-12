@@ -30,6 +30,8 @@ namespace SrdCompanion
 
         /// <summary>座面の中央（表示空間の座標。y は座面の上）。Fit の後に決まる</summary>
         public Vector3 SeatCenter { get; private set; }
+        /// <summary>奥の壁の z（表示空間の座標）</summary>
+        public float BackWallZ { get; private set; }
         /// <summary>椅子の前の縁の z（表示空間の座標）</summary>
         public float ChairFrontZ { get; private set; }
 
@@ -46,12 +48,13 @@ namespace SrdCompanion
                 shell.localRotation = Quaternion.identity;
                 shell.localScale = new Vector3(width * (1 - 2 * Inset), height, depth * (1 - Inset));
             }
+            BackWallZ = depth * (1 - Inset);
             if (chair == null) return;
 
             // ここから先は表示空間の座標（m を scale で割ったもの）。椅子は実寸（m）のまま
             float chairScale = chairMetersPerUnit / scale;
             float chairDepth = chairSize.z * chairScale;
-            float chairZ = depth * (1 - Inset) - chairDepth / 2; // 背もたれを奥の壁に付ける
+            float chairZ = BackWallZ - chairDepth / 2; // 背もたれを奥の壁に付ける
             chair.localScale = Vector3.one * chairScale;
             chair.localPosition = new Vector3(0, 0, chairZ);
             chair.localRotation = Quaternion.identity;
