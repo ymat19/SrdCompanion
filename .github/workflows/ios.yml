@@ -397,6 +397,9 @@ jobs:
     if: always() && needs.e2e.result == 'failure' && needs.testflight.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 40
+    permissions:
+      contents: read
+      issues: write
     steps:
       - uses: actions/checkout@v4
         with: { sparse-checkout: ci }
@@ -410,3 +413,15 @@ jobs:
           pip install --quiet 'pyjwt[crypto]==2.10.1'
           python3 ci/asc_expire_build.py "${{ github.run_number }}"
           echo "::error::e2e に失敗したので build ${{ github.run_number }} を TestFlight から取り下げた"
+
+      # 取り下げたことと直す対象を Issue に残す（赤いジョブだけだと次の push で埋もれる）
+      - name: Open an issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          gh api "repos/${{ github.repository }}/issues" \
+            -f title="build ${{ github.run_number }} を TestFlight から取り下げた（e2e 不合格）" \
+            -f body="main の ${{ github.sha }} から作った build ${{ github.run_number }} は e2e に通らなかったので、TestFlight で期限切れにした。
+          e2e の結果: ${RUN_URL}
+          直して main に入れると、次の build が TestFlight に上がる。" >/dev/null
