@@ -5,7 +5,12 @@
 #   unpack <入力> <展開先>                     例: unpack library.tar.zst.age unity
 set -euo pipefail
 : "${CACHE_SSH_KEY:?CACHE_SSH_KEY が無い}"
-command -v age >/dev/null || { sudo apt-get update -q >/dev/null && sudo apt-get install -yq age >/dev/null; }
+if [[ "$(uname)" == Darwin ]]; then
+  # macOS ランナー（sign、e2e）。brew の自動更新は止める（https://docs.brew.sh/Manpage#environment）
+  command -v age >/dev/null && command -v zstd >/dev/null || HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install -q age zstd
+else
+  command -v age >/dev/null || { sudo apt-get update -q >/dev/null && sudo apt-get install -yq age >/dev/null; }
+fi
 key=$(mktemp); trap 'rm -f "$key"' EXIT
 printf '%s\n' "$CACHE_SSH_KEY" > "$key"; chmod 600 "$key"
 case "$1" in

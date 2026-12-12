@@ -87,6 +87,7 @@ flowchart TB
 ### 開発・配布
 - 秘密情報・ネットワーク構成・VRM・アニメーション・Sony製Unityプラグイン（`Assets/SRDisplayUnityPlugin`）はリポジトリ外に置く。プラグインは各自で導入する。
 - キャラクター定義と語彙の定義はリポジトリに置き、ID・リージョン・`endUserId`・共有トークン・モード等は環境変数化する。バックエンドとllm-gatewayはDocker Composeで起動できる形にする。
+- iOS の CI は、Unity の書き出し（Xcode プロジェクト）を入力のハッシュを鍵にして、age で暗号化した Actions キャッシュに置く。入力が前回と同じなら、Unity を起動せずに再利用する。鍵に入る入力は ios.yml の export-key ジョブに書いてある。ios.yml 自体は鍵に入らない。そのため、unity-builder に渡す内容（buildMethod や引数）や、書き出しの後処理の意味を ios.yml で変えるときは、同じ変更の中で `EXPORT_CACHE_VERSION` を上げる。上げないと、古い書き出しが使われ続ける。ビルド番号は書き出しには入れず、署名の直前に Info.plist に入れる。
 - Unityの描画はURPを使う。iOSビルドでは外部アクセサリとのバックグラウンド通信（External accessory communication）を有効にし、マイク・音声認識・ローカルネットワークの利用目的を記載する。
 
 ## 制約
