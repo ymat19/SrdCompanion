@@ -1,6 +1,8 @@
 // アバターが椅子に座ったり立ったりする。脚の曲げ伸ばしは MotionDirector（脚だけの Humanoid の層）、体の上下前後はここ（ルートの位置）。
-// Animator.MatchTarget と同じ考え方で、毎フレーム、Animator と MotionDirector が書いた腰（Hips）の実際の位置を測り、腰が目標に来るようにルートを置く。
+// 立っているときはルートを床の立ち位置に固定する（アイドルの腰の揺れはそのまま。足は床に付いたまま）。
+// 座っているときは Animator.MatchTarget と同じ考え方で、毎フレーム、Animator と MotionDirector が書いた腰（Hips）の実際の位置を測り、腰が座面の目標に来るようにルートを置く。
 // Humanoid の体の位置は重心なので、脚を前に出すと腰はルートに対して下がり後ろへずれる。それも毎フレーム測り直すので、ずれは積み重ならない。
+// 立つ・座るの途中は、この2つのルートの位置を補間する。
 //
 // いつ座る・立つか（会話の状態から）:
 // - 話しかけられた（Listening）・返事をしている（Thinking / Speaking）: 立つ
@@ -25,7 +27,7 @@ namespace SrdCompanion
         const float StandMin = 6f, StandMax = 15f;
 
         Transform _origin, _hips;
-        Vector3 _standHips, _seatHips; // 表示空間の座標。立ったとき・座ったときの腰
+        Vector3 _standRoot, _seatHips; // 表示空間の座標。立ったときのルート（床）、座ったときの腰
         float _standLimit, _seatLimit; // 立って・座っているときに身振りが腰から前へ出てよい距離（m）
         Action _settled;
         MotionDirector _director;
@@ -34,14 +36,14 @@ namespace SrdCompanion
         float _lastSettled = -1f;
 
         /// <summary>
-        /// origin: 表示空間。standHips / seatHips: 立ったとき・座ったときの腰の位置（origin の座標）。
+        /// origin: 表示空間。standRoot: 立ったときのルート（床の上）、seatHips: 座ったときの腰（どちらも origin の座標）。
         /// standLimit / seatLimit: そのとき身振りが腰から前へ出てよい距離（m）。settled: 立ち終えた・座り終えたとき（カメラの合わせ直し）
         /// </summary>
-        public void Init(Transform origin, Transform hips, Vector3 standHips, Vector3 seatHips, float standLimit, float seatLimit, Action settled)
+        public void Init(Transform origin, Transform hips, Vector3 standRoot, Vector3 seatHips, float standLimit, float seatLimit, Action settled)
         {
             _origin = origin;
             _hips = hips;
-            _standHips = standHips;
+            _standRoot = standRoot;
             _seatHips = seatHips;
             _standLimit = standLimit;
             _seatLimit = seatLimit;
@@ -68,9 +70,9 @@ namespace SrdCompanion
             bool moving = t > 0f && t < 1f;
             _director.HoldGestures = moving;
             _director.GestureReachLimit = t >= 1f ? _seatLimit : _standLimit;
-            var target = _origin.TransformPoint(Vector3.Lerp(_standHips, _seatHips, t));
-            // 今のフレームで書かれた腰の、ルートからの差を測ってルートを置く（前のフレームのずれは持ち越さない）
-            transform.position = target - (_hips.position - transform.position);
+            // 座ったときのルート: 今のフレームで書かれた腰の、ルートからの差を測って、腰が座面の目標に来る位置（前のフレームのずれは持ち越さない）
+            var seatRoot = _origin.TransformPoint(_seatHips) - (_hips.position - transform.position);
+            transform.position = Vector3.Lerp(_origin.TransformPoint(_standRoot), seatRoot, t);
 
             float settled = moving ? -1f : t;
             if (settled >= 0f && settled != _lastSettled)

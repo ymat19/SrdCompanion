@@ -123,6 +123,8 @@ namespace SrdCompanion
 
         // ビルド時に測った前へ届く距離に足す余裕（m）
         const float SampledReachMargin = 0.02f;
+        // 立っているとき、アイドルで腰がルート（床に固定）より前へ揺れる分の余裕（m）
+        const float HipsSwayMargin = 0.05f;
 
         /// <summary>
         /// アバターを表示空間の底に立たせ、全身が収まるよう表示空間の倍率を合わせる。
@@ -193,7 +195,7 @@ namespace SrdCompanion
                 else
                 {
                     // 椅子の前（体の厚みの半分、太ももの長さの 0.3 とみなす、だけ手前）。アイドルの動きが前の面に収まらなければ表示空間を拡大する
-                    float needed = idleReach + _room.ChairDepthMeters + thighLength * 0.3f;  // 椅子は奥の壁に付いている
+                    float needed = idleReach + HipsSwayMargin + _room.ChairDepthMeters + thighLength * 0.3f;  // 椅子は奥の壁に付いている
                     float standScale = needed / (boxDepth * (1 - RoomLayout.Inset - DepthInset));
                     if (standScale > scale)
                     {
@@ -209,10 +211,12 @@ namespace SrdCompanion
                     }
                     standHips = new Vector3(0, hipsHeight / scale, _room.ChairFrontZ - thighLength * 0.3f / scale);
                 }
-                // 身振りが腰から前へ出てよい距離（m）。測った値に足した余裕は差し引く
-                float standLimit = (standHips.z - inset) * scale - SampledReachMargin;
+                // 身振りが腰から前へ出てよい距離（m）。測った値に足した余裕は差し引く。
+                // 立っているときはルートを床に固定するので、アイドルで腰が前へ揺れる分（HipsSwayMargin）も差し引く
+                float standLimit = (standHips.z - inset) * scale - SampledReachMargin - HipsSwayMargin;
                 float seatLimit = (seatHips.z - inset) * scale - SampledReachMargin;
-                avatar.AddComponent<Seating>().Init(origin, hips, standHips, seatHips, standLimit, seatLimit, () => displayMode.Reframe());
+                var standRoot = new Vector3(standHips.x, 0f, standHips.z - (hips.position.z - root.z) / scale); // 床の上。T ポーズで腰の真下
+                avatar.AddComponent<Seating>().Init(origin, hips, standRoot, seatHips, standLimit, seatLimit, () => displayMode.Reframe());
                 // 前の面と奥の壁からの距離（m）。座ると太ももが前に水平に出る
                 float hipsZ = seatHips.z * scale;
                 string blocked = motion != null ? string.Join(",", Array.FindAll(motion.gestures, g => g.reach > standLimit).Select(g => g.name)) : "";
