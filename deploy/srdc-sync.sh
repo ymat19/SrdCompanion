@@ -4,6 +4,8 @@
 # 復号鍵は $SRDC_DIR/age.key（この LXC の中にだけある）。
 # 変わっていなくても毎回 GHCR の新しいイメージを pull して入れ替える（compose を触るのはこのスクリプトだけにして競合を避ける）。
 set -eu
+# systemd から動くときは HOME が無い（git lfs などが失敗する）
+: "${HOME:=/root}"; export HOME
 PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"; export PATH
 DIR="${SRDC_DIR:-/opt/srdcompanion}"
 REF="${SRDC_REF:-main}"
