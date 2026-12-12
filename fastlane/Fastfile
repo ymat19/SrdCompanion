@@ -1,0 +1,27 @@
+default_platform(:ios)
+
+platform :ios do
+  # TestFlight への配信の結果を確かめる（ios ワークフローの delivery ジョブ）。
+  # Apple の処理と内部テスト向けの処理（buildBetaDetail）が終わるまで fastlane の BuildWatcher で待ち、
+  # 処理に失敗した、または内部テスターに届かない状態なら失敗にする。
+  # 環境変数: ASC_KEY_ID、ASC_ISSUER_ID、ASC_KEY_P8（PEM 本文）、BUNDLE_ID、APP_VERSION
+  desc "Check that a build reached internal TestFlight testers"
+  lane :testflight_delivery do |options|
+    number = options[:build_number].to_s
+    app_store_connect_api_key(key_id: ENV["ASC_KEY_ID"], issuer_id: ENV["ASC_ISSUER_ID"], key_content: ENV["ASC_KEY_P8"])
+    app = Spaceship::ConnectAPI::App.find(ENV["BUNDLE_ID"])
+    UI.user_error!("App Store Connect に #{ENV['BUNDLE_ID']} が無い") unless app
+    watched = FastlaneCore::BuildWatcher.wait_for_build_processing_to_be_complete(
+      app_id: app.id, platform: :ios, app_version: ENV["APP_VERSION"], build_version: number,
+      poll_interval: 30, timeout_duration: 60 * 60,
+      return_spaceship_testflight_build: false, wait_for_build_beta_detail_processing: true
+    )
+    build = Spaceship::ConnectAPI::Build.get(build_id: watched.id)
+    internal = build.build_beta_detail&.internal_build_state
+    UI.message("build #{number}: processingState=#{build.processing_state} internalBuildState=#{internal} expired=#{build.expired}")
+    delivered = build.ready_for_internal_testing? || internal == Spaceship::ConnectAPI::BuildBetaDetail::InternalState::IN_BETA_TESTING
+    UI.user_error!("build #{number}: 処理に失敗した（#{build.processing_state}）") unless build.processing_state == Spaceship::ConnectAPI::Build::ProcessingState::VALID
+    UI.user_error!("build #{number}: 内部テスターに届いていない（internalBuildState=#{internal}）") unless delivered
+    UI.success("build #{number}: 内部テスターに配信済み")
+  end
+end
