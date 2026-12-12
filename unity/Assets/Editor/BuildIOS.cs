@@ -257,7 +257,9 @@ namespace SrdCompanion.Editor
 
                 var appObject = new GameObject("CompanionApp");
                 var srd = manager.GetComponent<SRD.Core.PortraitSRDManager>();
+                // 接続は DisplayModeController が行う。プレハブのインスタンスへの変更は記録しないとシーンに保存されない
                 srd.IsAutoConnectEnabled = false;
+                PrefabUtility.RecordPrefabInstancePropertyModifications(srd);
                 var display = appObject.AddComponent<DisplayModeController>();
                 display.srdManager = srd;
                 var voice = appObject.AddComponent<VoiceSession>();
@@ -274,6 +276,12 @@ namespace SrdCompanion.Editor
             if (companion == null) throw new BuildFailedException($"{ScenePath} に CompanionApp が無い");
             companion.avatarPrefab = avatar;
             EditorUtility.SetDirty(companion);
+            // ELF-MN1 への接続は DisplayModeController が手動接続で行う（Sony の自動接続は切る）
+            foreach (var srdInScene in opened.GetRootGameObjects().SelectMany(g => g.GetComponentsInChildren<SRD.Core.PortraitSRDManager>(true)))
+            {
+                srdInScene.IsAutoConnectEnabled = false;
+                PrefabUtility.RecordPrefabInstancePropertyModifications(srdInScene);
+            }
             EnsureHud(companion, panel);
             EditorSceneManager.SaveScene(opened);
             EditorBuildSettings.scenes = new[] { new EditorBuildSettingsScene(ScenePath, true) };
