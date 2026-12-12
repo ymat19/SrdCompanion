@@ -48,7 +48,7 @@ jobs:
     # Unity を使うジョブだけリポジトリ全体で1本ずつにする（署名や TestFlight は並行のまま）。
     # 注意: GitHub の concurrency は待ちを1本しか持たないので、3本目が来ると待っていた1本は取り消される
     concurrency:
-      group: unity-license
+      group: unity-license-${{ github.event_name == 'pull_request' && 'pr' || 'main' }}
       cancel-in-progress: false
     permissions:
       contents: read
