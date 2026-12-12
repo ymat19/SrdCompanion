@@ -1,4 +1,4 @@
-# 自宅 LXC 用。GHCR のイメージを使い、watchtower が新しいイメージを自動で取り込む。
+# 自宅 LXC 用。GHCR のイメージを使い、srdc-sync.timer（5分ごと）が新しいイメージを pull して入れ替える。
 # 使い方は deploy/README.md。ソースからビルドするときはリポジトリ直下の compose.yaml を使う。
 services:
   backend:
@@ -15,8 +15,6 @@ services:
     depends_on:
       - llm-gateway
     networks: [default, internal]
-    labels:
-      com.centurylinklabs.watchtower.enable: "true"
     restart: unless-stopped
 
   llm-gateway:
@@ -26,26 +24,8 @@ services:
       LLM_GATEWAY_API_KEY: ${LLM_GATEWAY_API_KEY:-}
     # ホストにポートを出さない。backend からだけ届く
     networks: [default, internal]
-    labels:
-      com.centurylinklabs.watchtower.enable: "true"
     restart: unless-stopped
 
-  # ラベルの付いたコンテナだけを見て、GHCR に新しい latest が出たら入れ替える
-  # containrrr/watchtower は更新が止まり Docker 29 で動かないため、保守されているフォーク nickfedor/watchtower を使う
-  watchtower:
-    image: nickfedor/watchtower:latest
-    volumes:
-      - /var/run/docker.sock:/var/run/docker.sock
-    environment:
-      WATCHTOWER_LABEL_ENABLE: "true"
-      WATCHTOWER_POLL_INTERVAL: ${WATCHTOWER_POLL_INTERVAL:-300}
-      WATCHTOWER_CLEANUP: "true"
-      WATCHTOWER_INCLUDE_RESTARTING: "true"
-      TZ: ${TZ:-Asia/Tokyo}
-      # GHCR のパッケージが非公開のときだけ要る（read:packages の PAT）
-      REPO_USER: ${GHCR_USER:-}
-      REPO_PASS: ${GHCR_TOKEN:-}
-    restart: unless-stopped
 
 networks:
   # backend と llm-gateway の間。外には出られない内部ネットワーク
