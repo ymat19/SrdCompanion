@@ -6,7 +6,7 @@ name: backend
 on:
   push:
     branches: [main]
-    paths: ['backend/**', 'ci/backend-latency.py', '.github/workflows/backend.yml']
+    paths: ['backend/**', 'llm-gateway/**', 'ci/backend-latency.py', '.github/workflows/backend.yml']
   workflow_dispatch:
     inputs:
       latency_runs:
@@ -37,13 +37,13 @@ jobs:
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           ANIWAFFLE_API_KEY: ${{ secrets.ANIWAFFLE_API_KEY }}
         run: |
-          # images.yml と同じソースからビルドする（llm-gateway は images.yml の固定コミット）
-          GATEWAY=$(grep -o 'https://github.com/RichardAtCT/claude-code-openai-wrapper.git#[0-9a-f]*' ../.github/workflows/images.yml)
+          # images.yml と同じソースからビルドする（llm-gateway は固定したコミットに streaming.patch を当てたもの）
+          bash ../llm-gateway/prepare.sh ../llm-gateway-src
           cat > compose.ci.yaml <<YAML
           services:
             backend: { build: ../backend, image: srdc-backend-ci }
             llm-gateway:
-              build: "$GATEWAY"
+              build: ../llm-gateway-src
               image: srdc-gateway-ci
               # 起動時に Claude への疎通確認を終えてから待ち受けるので、--wait がそれを待てるようにする
               healthcheck:
