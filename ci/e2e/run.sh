@@ -54,6 +54,11 @@ done
 
 # --- UI テスト（XCUITest）
 (cd "$HERE/ui-tests" && xcodegen generate --quiet)
+# アプリのログ（Unity の Debug.Log は統合ログに出る）を失敗の調べに使う。統合ログは公開と指定されていない文字列を <private> に伏せるので、
+# このシミュレータだけ伏せないようにする（Apple の log config。シミュレータは e2e の後に消す）
+xcrun simctl spawn "$UDID" log config --mode "private_data:on" \
+  || echo "::warning::シミュレータの統合ログで private_data を有効にできない（失敗時のアプリのログが <private> で伏せられる）"
+log_start=$(date '+%Y-%m-%d %H:%M:%S')
 status=0
 TEST_RUNNER_SRDC_E2E_BACKEND_URL="$BACKEND_URL" xcodebuild test \
   -project "$HERE/ui-tests/SrdcE2E.xcodeproj" -scheme SrdcE2E \
@@ -85,8 +90,10 @@ if (( status != 0 )); then
   echo "::error::e2e に失敗（上のとおり）"
   tail -80 "$OUT/xcodebuild-test.log" || true
   tail -80 "$OUT/backend.log" || true
-  # アプリのログ（Unity のログは統合ログに出る）。話した内容・返事は e2e の固定の文だけ
-  xcrun simctl spawn "$UDID" log show --last 5m --style compact --predicate "process == \"SrdCompanion\"" 2>/dev/null | tail -120 || true
+  # アプリのログ（Unity のログは統合ログに出る）。話した内容・返事は e2e の固定の文だけ。
+  # XCUITest が同じプロセスに出す大量の com.apple.* のログ（画面の探索）で Unity のログが埋もれないよう、Apple のサブシステムを除く
+  xcrun simctl spawn "$UDID" log show --start "$log_start" --style compact \
+    --predicate 'process == "SrdCompanion" AND NOT (subsystem BEGINSWITH "com.apple")' 2>/dev/null | tail -300 || true
   exit 1
 fi
 echo "e2e passed（口の動きと声の聞こえ方は確かめていない）"
