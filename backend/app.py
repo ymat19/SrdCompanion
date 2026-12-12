@@ -68,6 +68,9 @@ context_manager = CompanionContextManager(db_path=DB, context_timeout=0)
 # 返答の最初の音声を早く出すため、最初の1文だけは読点（、）でも区切る（2つ目以降は文末だけ。読み上げの抑揚を崩さない）。
 # AIAvatarKit の読点の区切り（option_split_chars / option_split_threshold）は返答のどこでも、囲みタグの中でも切るので、
 # その判定のメソッドだけを差し替える。Waffle の囲みタグ <happy>…</happy> の中では切らない（Waffle は閉じていない囲みを拒む）。
+# 差し替えるのは AIAvatarKit の非公開メソッド（aiavatar/sts/llm/base.py の _replace_last_option_split_outside_markup。公開の差し替え口は無い）。
+# 前提: chat_stream が区切りを | で表し、囲みが途中でなく閾値を超えたときに呼び、同じタスクの中で最後まで回す。
+# AIAvatarKit は uv.lock で 0.9.2 に固定している。上げるときはこの前提を見直す。
 FIRST_CLAUSE_MIN_CHARS = int(os.getenv("FIRST_CLAUSE_MIN_CHARS", "6"))   # 読点より前の言葉（タグを除く）がこの文字数以上のときだけ切る
 _SPAN_TAG = re.compile(r"<(/?)[a-z][a-z:]*>")
 _CLAUSE_TOKEN = re.compile(r"<(/?)[a-z][a-z:]*>|\[[^\]]*\]|[、，]")
@@ -164,7 +167,8 @@ async def interrupted(
     request: InterruptedRequest,
     credentials: HTTPAuthorizationCredentials = Depends(HTTPBearer(auto_error=False)),
 ):
-    """利用者が返答を遮ったとき、アプリが呼ぶ。履歴の返答を話したところまでに切り、次の返答が話していない内容を前提にしないようにする"""
+    """利用者が返答を遮ったとき、アプリが呼ぶ。履歴の返答を話したところまでに切り、次の返答が話していない内容を前提にしないようにする。
+    アプリはこの応答を待ってから次の /chat を送る（先に次の返答が保存されると、最後の返答が一致せず切れない）"""
     aiavatar_app.api_key_auth(credentials)
     return {"truncated": context_manager.truncate_last_reply(request.context_id, request.reply_text, request.spoken_text)}
 
