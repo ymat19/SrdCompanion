@@ -1,0 +1,40 @@
+name: voice-samples
+
+# Aniwaffle のプリセット音声の見本を作る。手動実行のみ。
+# リポジトリが公開なので、成果物は入力の age 公開鍵で暗号化してから上げる。
+on:
+  workflow_dispatch:
+    inputs:
+      age_recipient:
+        description: 成果物を暗号化する age 公開鍵（age1...）
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  samples:
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: backend } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: backend/package-lock.json }
+      - run: npm ci && npm run build
+      - name: Synthesize
+        env:
+          ANIWAFFLE_API_KEY: ${{ secrets.ANIWAFFLE_API_KEY }}
+        run: node dist/scripts/voice-samples.js "$RUNNER_TEMP/samples"
+      - name: Encode and encrypt
+        env:
+          AGE_RECIPIENT: ${{ inputs.age_recipient }}
+        run: |
+          [[ "$AGE_RECIPIENT" =~ ^age1[0-9a-z]+$ ]] || { echo "::error::age_recipient が不正"; exit 1; }
+          sudo apt-get install -y -qq age ffmpeg >/dev/null
+          cd "$RUNNER_TEMP/samples"
+          for f in *.pcm; do
+            ffmpeg -loglevel error -f s16le -ar 24000 -ac 1 -i "$f" -c:a libmp3lame -b:a 64k "${f%.pcm}.mp3" && rm "$f"
+          done
+          tar czf - . | age -r "$AGE_RECIPIENT" > "$RUNNER_TEMP/voice-samples.tar.gz.age"
+      - uses: actions/upload-artifact@v4
+        with: { name: voice-samples-encrypted, path: '${{ runner.temp }}/voice-samples.tar.gz.age', retention-days: 3 }
