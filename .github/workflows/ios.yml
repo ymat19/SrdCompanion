@@ -281,17 +281,22 @@ jobs:
         timeout-minutes: 5
         run: bash ci/e2e/boot-simulator.sh
 
-      # 外部の tap は信頼を明示しないと読み込まれない（https://docs.brew.sh/Tap-Trust）。信頼するのは使う formula だけにする。
-      # brew の自動更新（ランナーで約3分）は止める（https://docs.brew.sh/Manpage#environment）
+      # applesimutils（Detox と同じ。シミュレータの TCC にマイクと音声認識の許可を書く）。brew は通さない:
+      # ランナーの Homebrew は tap の信頼とサンドボックスの検査で落ちることがある（run 48966923433）。
+      # wix/brew の formula が入れるのと同じ bottle（x86_64+arm64 のユニバーサルバイナリ）を、formula と同じ sha256 で検証して置く
       - name: Install applesimutils
-        timeout-minutes: 5
+        timeout-minutes: 3
         env:
-          HOMEBREW_NO_AUTO_UPDATE: 1
-          HOMEBREW_NO_INSTALL_CLEANUP: 1
+          ASU_VERSION: 0.9.12
+          ASU_SHA256: 3373d85ea6051e77865b0a22960eb0b5d63f3126c7c99232d0b6b9c83ee2c133
         run: |
-          brew tap wix/brew
-          brew trust --formula wix/brew/applesimutils
-          brew install wix/brew/applesimutils
+          dir="$RUNNER_TEMP/applesimutils"
+          mkdir -p "$dir"
+          curl -fsSL --retry 3 -o "$dir/bottle.tar.gz" \
+            "https://github.com/wix/AppleSimulatorUtils/releases/download/$ASU_VERSION/applesimutils-$ASU_VERSION.arm64_big_sur.bottle.tar.gz"
+          echo "$ASU_SHA256  $dir/bottle.tar.gz" | shasum -a 256 -c -
+          tar -xzf "$dir/bottle.tar.gz" -C "$dir"
+          echo "$dir/applesimutils/$ASU_VERSION/bin" >> "$GITHUB_PATH"
 
       - name: Build for Simulator
         if: steps.app.outputs.cache-hit != 'true'
