@@ -235,23 +235,49 @@ jobs:
         env:
           ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
         run: |
           mkdir -p "$RUNNER_TEMP/asc"
           printf '%s\n' "$ASC_KEY_P8" > "$RUNNER_TEMP/asc/AuthKey_${ASC_KEY_ID}.p8"
-          chmod 600 "$RUNNER_TEMP/asc/AuthKey_${ASC_KEY_ID}.p8"
+          # fastlane 用の同じキー（JSON）
+          python3 -c 'import json,os,sys; json.dump({"key_id":os.environ["ASC_KEY_ID"],"issuer_id":os.environ["ASC_ISSUER_ID"],"key":os.environ["ASC_KEY_P8"],"in_house":False}, open(sys.argv[1],"w"))' "$RUNNER_TEMP/asc/key.json"
+          chmod 600 "$RUNNER_TEMP/asc/"*
 
-      - name: Archive (automatic signing with the API key)
+      # 配布用の証明書とプロファイルは fastlane match（公式の署名管理）で1組を使い回す。
+      # 暗号化して非公開の SrdCompanion-assets の match ブランチに置き、既存のデプロイキーで取る。
+      # 合言葉は新しい secret にせず、既存の secret から導く（APP_TOKEN と同じ方式）。
+      # 以前は Xcode の自動署名が実行ごとに開発証明書を作り、上限に達して落ちていた
+      - name: Signing certificate and profile (fastlane match)
         env:
-          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
-          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          DEPLOY_KEY: ${{ secrets.ASSETS_REPO_SSH_KEY }}
+        run: |
+          MATCH_PASSWORD=$(python3 -c 'import hashlib,hmac,os; print(hmac.new(os.environ["DEPLOY_KEY"].encode(), b"srdcompanion-match-v1", hashlib.sha256).hexdigest())')
+          echo "::add-mask::$MATCH_PASSWORD"
+          export MATCH_PASSWORD
+          # デプロイキーで assets リポジトリに入る。github.com のホスト鍵は GitHub が公開しているものを使う
+          eval "$(ssh-agent -s)" >/dev/null
+          printf '%s\n' "$DEPLOY_KEY" | ssh-add - 2>/dev/null
+          echo "SSH_AUTH_SOCK=$SSH_AUTH_SOCK" >> "$GITHUB_ENV"
+          echo "SSH_AGENT_PID=$SSH_AGENT_PID" >> "$GITHUB_ENV"
+          mkdir -p ~/.ssh
+          curl -fsS https://api.github.com/meta | python3 -c 'import json,sys; [print("github.com", k) for k in json.load(sys.stdin)["ssh_keys"]]' >> ~/.ssh/known_hosts
+          command -v fastlane >/dev/null || brew install -q fastlane
+          fastlane run setup_ci
+          match() {
+            fastlane run match type:appstore "readonly:$1" \
+              app_identifier:"$BUNDLE_ID" team_id:"$APPLE_TEAM_ID" \
+              git_url:git@github.com:ymat19/SrdCompanion-assets.git git_branch:match \
+              api_key_path:"$RUNNER_TEMP/asc/key.json"
+          }
+          # まだ作っていなければ1回だけ作って push する（以後は読むだけ）
+          match true || match false
+
+      - name: Archive (Apple Distribution, manual signing)
         run: |
           cd ios
           xcodebuild -project Unity-iPhone.xcodeproj -scheme Unity-iPhone -configuration Release \
             -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/SrdCompanion.xcarchive" \
-            -allowProvisioningUpdates \
-            -authenticationKeyPath "$RUNNER_TEMP/asc/AuthKey_${ASC_KEY_ID}.p8" \
-            -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
-            DEVELOPMENT_TEAM="$APPLE_TEAM_ID" CODE_SIGN_STYLE=Automatic \
+            DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
             archive > "$RUNNER_TEMP/archive.log" 2>&1 || { tail -300 "$RUNNER_TEMP/archive.log"; exit 1; }
           grep -E '^\*\*\* il2cpp build|ARCHIVE SUCCEEDED' "$RUNNER_TEMP/archive.log" || true
           tail -40 "$RUNNER_TEMP/archive.log"
@@ -270,16 +296,21 @@ jobs:
             <key>method</key><string>app-store-connect</string>
             <key>destination</key><string>upload</string>
             <key>teamID</key><string>${APPLE_TEAM_ID}</string>
-            <key>signingStyle</key><string>automatic</string>
+            <key>signingStyle</key><string>manual</string>
+            <key>signingCertificate</key><string>Apple Distribution</string>
+            <key>provisioningProfiles</key><dict>
+              <key>${BUNDLE_ID}</key><string>match AppStore ${BUNDLE_ID}</string>
+            </dict>
             <key>manageAppVersionAndBuildNumber</key><false/>
           </dict></plist>
           PLIST
           xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/SrdCompanion.xcarchive" \
             -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" -exportPath "$RUNNER_TEMP/export" \
-            -allowProvisioningUpdates \
             -authenticationKeyPath "$RUNNER_TEMP/asc/AuthKey_${ASC_KEY_ID}.p8" \
             -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID"
 
       - name: Remove key
         if: always()
-        run: rm -rf "$RUNNER_TEMP/asc"
+        run: |
+          rm -rf "$RUNNER_TEMP/asc"
+          [ -z "${SSH_AGENT_PID:-}" ] || kill "$SSH_AGENT_PID" 2>/dev/null || true

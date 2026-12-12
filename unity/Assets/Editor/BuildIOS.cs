@@ -52,7 +52,8 @@ namespace SrdCompanion.Editor
             // SpeechAnalyzer は iOS 26 から
             PlayerSettings.iOS.targetOSVersionString = "26.0";
             PlayerSettings.iOS.sdkVersion = iOSSdkVersion.DeviceSDK;
-            PlayerSettings.iOS.appleEnableAutomaticSigning = true;
+            // 署名は CI の fastlane match が用意する配布用証明書とプロファイルで手動署名する（自動署名は実行ごとに証明書を作るので使わない）
+            PlayerSettings.iOS.appleEnableAutomaticSigning = false;
             PlayerSettings.iOS.appleDeveloperTeamID = "GQS8X89U4M";
             PlayerSettings.iOS.microphoneUsageDescription = "話しかけた声を聞き取るためにマイクを使います。";
             PlayerSettings.iOS.allowHTTPDownload = true; // LAN 内のバックエンドは http
@@ -188,7 +189,16 @@ namespace SrdCompanion.Editor
             proj.SetBuildProperty(framework, "SWIFT_VERSION", "5.0");
             proj.AddFrameworkToProject(framework, "Speech.framework", false);
             proj.AddFrameworkToProject(framework, "AVFAudio.framework", false);
-            proj.SetBuildProperty(proj.GetUnityMainTargetGuid(), "ALWAYS_EMBED_SWIFT_STANDARD_LIBRARIES", "YES");
+            var main = proj.GetUnityMainTargetGuid();
+            proj.SetBuildProperty(main, "ALWAYS_EMBED_SWIFT_STANDARD_LIBRARIES", "YES");
+            // 手動署名。プロファイルはアプリ本体だけに付ける（UnityFramework には付けない）。名前は fastlane match の既定
+            foreach (var t in new[] { main, framework })
+            {
+                proj.SetBuildProperty(t, "CODE_SIGN_STYLE", "Manual");
+                proj.SetBuildProperty(t, "CODE_SIGN_IDENTITY", "Apple Distribution");
+                proj.SetBuildProperty(t, "CODE_SIGN_IDENTITY[sdk=iphoneos*]", "Apple Distribution");
+            }
+            proj.SetBuildProperty(main, "PROVISIONING_PROFILE_SPECIFIER", "match AppStore " + BundleId);
             proj.WriteToFile(projPath);
         }
 #endif
