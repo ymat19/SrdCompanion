@@ -1,0 +1,75 @@
+diff --git a/src/claude_cli.py b/src/claude_cli.py
+index d87057e..29d6c26 100644
+--- a/src/claude_cli.py
++++ b/src/claude_cli.py
+@@ -117,7 +117,10 @@ class ClaudeCodeCLI:
+ 
+             try:
+                 # Build SDK options
+-                options = ClaudeAgentOptions(max_turns=max_turns, cwd=self.cwd)
++                # stream: also yield StreamEvent (raw Anthropic text deltas) so callers can forward text as it is generated
++                options = ClaudeAgentOptions(
++                    max_turns=max_turns, cwd=self.cwd, include_partial_messages=stream
++                )
+ 
+                 # Set model if specified
+                 if model:
+diff --git a/src/main.py b/src/main.py
+index f03bbb5..625792a 100644
+--- a/src/main.py
++++ b/src/main.py
+@@ -645,6 +645,8 @@ async def generate_streaming_response(
+         role_sent = False  # Track if we've sent the initial role chunk
+         content_sent = False  # Track if we've sent any content
+ 
++        text_streamed = False  # Track if text was already sent from partial stream events
++
+         async for chunk in claude_cli.run_completion(
+             prompt=prompt,
+             system_prompt=system_prompt,
+@@ -655,7 +657,45 @@ async def generate_streaming_response(
+             permission_mode=claude_options.get("permission_mode"),
+             stream=True,
+         ):
++            # Partial stream event (StreamEvent): forward text deltas as they are generated
++            event = chunk.get("event")
++            if isinstance(event, dict):
++                delta = event.get("delta") or {}
++                if (
++                    event.get("type") == "content_block_delta"
++                    and delta.get("type") == "text_delta"
++                    and delta.get("text")
++                ):
++                    if not role_sent:
++                        initial_chunk = ChatCompletionStreamResponse(
++                            id=request_id,
++                            model=request.model,
++                            choices=[
++                                StreamChoice(
++                                    index=0,
++                                    delta={"role": "assistant", "content": ""},
++                                    finish_reason=None,
++                                )
++                            ],
++                        )
++                        yield f"data: {initial_chunk.model_dump_json()}\n\n"
++                        role_sent = True
++                    stream_chunk = ChatCompletionStreamResponse(
++                        id=request_id,
++                        model=request.model,
++                        choices=[
++                            StreamChoice(index=0, delta={"content": delta["text"]}, finish_reason=None)
++                        ],
++                    )
++                    yield f"data: {stream_chunk.model_dump_json()}\n\n"
++                    content_sent = True
++                    text_streamed = True
++                continue
++
+             chunks_buffer.append(chunk)
++            if text_streamed:
++                # The complete AssistantMessage repeats the text already streamed
++                continue
+ 
+             # Check if we have an assistant message
+             # Handle both old format (type/message structure) and new format (direct content)

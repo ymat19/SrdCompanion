@@ -442,6 +442,9 @@ jobs:
             gh cache list --ref "$GITHUB_REF" --key "export-ios-$kind-" --sort created_at --order desc --limit 100 --json key --jq '.[].key' \
               | tail -n +4 >> old.txt || true
           done
+          # archive の中間生成物は新しい1つ（上限 10GB に余裕を残す）
+          gh cache list --ref "$GITHUB_REF" --key xcode-archive- --sort created_at --order desc --limit 100 --json key --jq '.[].key' \
+            | tail -n +2 >> old.txt || true
           # ビルド済みのシミュレータ版は新しい2つ
           gh cache list --ref "$GITHUB_REF" --key e2e-app- --sort created_at --order desc --limit 100 --json key --jq '.[].key' \
             | tail -n +3 >> old.txt || true
@@ -489,10 +492,44 @@ jobs:
           /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${{ github.run_number }}" ios/Info.plist
 
       - name: Select Xcode
+        id: xcode
         run: |
           latest=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
           if [ -n "$latest" ]; then sudo xcode-select -s "$latest"; fi
           xcodebuild -version
+          echo "build=$(xcodebuild -version | awk '/Build version/ {print $3}')" >> "$GITHUB_OUTPUT"
+
+      # IL2CPP の C++ ビルド（archive の大半、約6分）は毎回まっさらなランナーで全部作り直している。
+      # 書き出し（device 鍵）と Xcode の版が完全に同じときだけ、前回の IL2CPP の中間生成物（DerivedData の中の
+      # .../Release-iphoneos/artifacts）を戻す。入力が同じなので、戻したものを使っても使わなくても出来上がりは同じ。
+      # 増分で短くなるか（IL2CPP がこれを再利用するか）は未確認の見込みで、マージ後に il2cpp の items updated と所要時間で確かめる。
+      # 別の書き出しのものは戻さない（restore-keys は使わない）。開けなかったときは捨てて、これまでどおりまっさらで作る
+      # 配信の通り道にあるので、長引いたら諦めてまっさらで作る（時間の上限と continue-on-error）
+      - name: Restore archive intermediates (age-encrypted)
+        id: intermediates
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: actions/cache/restore@v4
+        with:
+          path: archive-intermediates.tar.zst.age
+          key: xcode-archive-${{ steps.xcode.outputs.build }}-${{ needs.export-key.outputs.device-key }}
+
+      - name: Unpack archive intermediates
+        id: unpack-il2cpp
+        if: steps.intermediates.outputs.cache-hit == 'true'
+        continue-on-error: true
+        timeout-minutes: 3
+        env:
+          CACHE_SSH_KEY: ${{ secrets.ASSETS_REPO_SSH_KEY }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/dd/Build"
+          bash ci/age-cache.sh unpack archive-intermediates.tar.zst.age "$RUNNER_TEMP/dd/Build" \
+            || { echo "::warning::archive の中間生成物を開けなかった。まっさらで作る"; rm -rf "$RUNNER_TEMP/dd"; }
+          rm -f archive-intermediates.tar.zst.age
+
+      - name: Discard a partly unpacked cache
+        if: steps.unpack-il2cpp.outcome == 'failure'
+        run: rm -rf "$RUNNER_TEMP/dd" archive-intermediates.tar.zst.age
 
       - name: App Store Connect API key
         env:
@@ -540,6 +577,7 @@ jobs:
           cd ios
           xcodebuild -project Unity-iPhone.xcodeproj -scheme Unity-iPhone -configuration Release \
             -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/SrdCompanion.xcarchive" \
+            -derivedDataPath "$RUNNER_TEMP/dd" \
             DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
             archive > "$RUNNER_TEMP/archive.log" 2>&1 || { tail -300 "$RUNNER_TEMP/archive.log"; exit 1; }
           grep -E '^\*\*\* il2cpp build|ARCHIVE SUCCEEDED' "$RUNNER_TEMP/archive.log" || true
@@ -571,6 +609,30 @@ jobs:
             -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" -exportPath "$RUNNER_TEMP/export" \
             -authenticationKeyPath "$RUNNER_TEMP/asc/AuthKey_${ASC_KEY_ID}.p8" \
             -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID"
+
+      # 配信の後に置く（配信を待たせない）。保存の失敗では sign を落とさない（delivery は sign の成功で走る）。
+      # 中身は素材をコンパイルしたものを含むので暗号化して置く。完全一致で復元できたときは置き直さない
+      - name: Save IL2CPP incremental cache (age-encrypted)
+        id: save-il2cpp
+        if: steps.intermediates.outputs.cache-hit != 'true'
+        continue-on-error: true
+        # 時間切れでもこのステップの失敗で終わり、sign は成功のまま（delivery は止まらない）
+        timeout-minutes: 5
+        env:
+          CACHE_SSH_KEY: ${{ secrets.ASSETS_REPO_SSH_KEY }}
+        run: |
+          cd "$RUNNER_TEMP/dd/Build"
+          dir=$(find Intermediates.noindex -type d -path '*/Release-iphoneos/artifacts' -prune | head -1)
+          [ -n "$dir" ] || { echo "::warning::IL2CPP の増分の置き場が見つからない"; exit 1; }
+          bash "$GITHUB_WORKSPACE/ci/age-cache.sh" pack . "$dir" "$GITHUB_WORKSPACE/archive-intermediates.tar.zst.age"
+
+      - if: steps.save-il2cpp.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 5
+        uses: actions/cache/save@v4
+        with:
+          path: archive-intermediates.tar.zst.age
+          key: ${{ steps.intermediates.outputs.cache-primary-key }}
 
       - name: Remove key
         if: always()
