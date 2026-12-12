@@ -91,6 +91,9 @@ namespace SrdCompanion
             FramePhoneCamera();
         }
 
+        /// <summary>アバターの姿勢が変わった（座った）ので、端末の画面のカメラを合わせ直す</summary>
+        public void Reframe() => FramePhoneCamera();
+
         /// <summary>ELF-MN1 の検出（アクセサリ）と、その映像出力（外部画面）がそろい、アプリが前面にある</summary>
         bool CanConnect =>
             srdManager != null && !_connecting && Mode == DisplayMode.Phone && _appActive &&

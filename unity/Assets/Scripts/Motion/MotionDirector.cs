@@ -73,6 +73,24 @@ namespace SrdCompanion.Motion
         readonly List<Transform> _spine = new();
         Transform _head;
 
+        // 座る・立つ（脚の層の重み）。SitSeconds かけて 0↔1
+        const float SitSeconds = 1.2f;
+        float _sit, _sitTarget;
+
+        /// <summary>座れる（脚のクリップとアイドルの Animator がある）</summary>
+        public bool CanSit => _body != null && _library != null && _library.sit != null;
+        /// <summary>今どれだけ座っているか（0: 立つ、1: 座る。なめらかに変わる）</summary>
+        public float SitAmount => Mathf.SmoothStep(0f, 1f, _sit);
+        /// <summary>座る・立つ</summary>
+        public void SetSeated(bool seated) => _sitTarget = seated && CanSit ? 1f : 0f;
+        /// <summary>身振りを止めておく（座る・立つ途中。腕や体を前に出すと手が表示空間の前の面を越える）</summary>
+        public bool HoldGestures
+        {
+            get => _holdGestures;
+            set { _holdGestures = value; if (value) StopGestures(); }
+        }
+        bool _holdGestures;
+
         float _nextIdleSwap;
         string _overridePose;   // tone / mood で一時的に使うアイドル
         float _overrideUntil;
@@ -135,6 +153,7 @@ namespace SrdCompanion.Motion
             {
                 _body = new BodyAnimator(animator);
                 _body.CrossFade(PickIdle(), 0f);
+                if (_library.sit != null) _body.SetLegs(_library.sit);
                 ScheduleIdleSwap();
             }
             _procedural = new Procedural();
@@ -170,7 +189,7 @@ namespace SrdCompanion.Motion
         /// </summary>
         public bool PlayGesture(string name, string clip = null, float intensity = 1f)
         {
-            if (Avatar == null) return false;
+            if (Avatar == null || _holdGestures) return false;
             if (!string.IsNullOrEmpty(clip) && _vrma.Play(clip, intensity)) return true;
             if (_body != null && !string.IsNullOrEmpty(name))
             {
@@ -252,6 +271,8 @@ namespace SrdCompanion.Motion
                     _body.CrossFade(PickIdle(), crossFadeSeconds * 1.5f);
                     ScheduleIdleSwap();
                 }
+                _sit = Mathf.MoveTowards(_sit, _sitTarget, dt / SitSeconds);
+                _body.SetLegsWeight(SitAmount);
                 _body.Tick(dt);
             }
             else
@@ -260,6 +281,7 @@ namespace SrdCompanion.Motion
             }
 
             // 2. .vrma の身振りを重ねる
+            _vrma.Seated = SitAmount;
             _vrma.Apply(_pose);
 
             // 3. 頭の手続き的な動き（クリップの無い身振り）

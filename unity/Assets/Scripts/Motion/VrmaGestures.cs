@@ -93,6 +93,10 @@ namespace SrdCompanion.Motion
         }
 
         HumanPose _current, _gesture;
+        static bool[] _isLeg;
+
+        /// <summary>座っている割合（0..1）。座っている間は身振りで脚と腰の位置を動かさない</summary>
+        public float Seated { get; set; }
 
         /// <summary>アバターの今のポーズ（sink）に、再生中の身振りを重みで重ねる</summary>
         public void Apply(HumanPoseHandler sink)
@@ -108,6 +112,16 @@ namespace SrdCompanion.Motion
             if (_active.Count == 0 || sink == null) return;
 
             sink.GetHumanPose(ref _current);
+            if (_isLeg == null)
+            {
+                _isLeg = new bool[HumanTrait.MuscleCount];
+                for (int i = 0; i < _isLeg.Length; i++)
+                {
+                    var n = HumanTrait.MuscleName[i];
+                    _isLeg[i] = n.Contains("Leg") || n.Contains("Foot") || n.Contains("Toes");
+                }
+            }
+            float stand = 1f - Mathf.Clamp01(Seated);
             foreach (var a in _active)
             {
                 float w = a.Weight(now);
@@ -115,12 +129,12 @@ namespace SrdCompanion.Motion
                 Weight = Mathf.Max(Weight, w);
                 a.Clip.Pose.GetHumanPose(ref _gesture);
                 for (int i = 0; i < _current.muscles.Length; i++)
-                    _current.muscles[i] = Mathf.Lerp(_current.muscles[i], _gesture.muscles[i], w);
+                    _current.muscles[i] = Mathf.Lerp(_current.muscles[i], _gesture.muscles[i], _isLeg[i] ? w * stand : w);
                 _current.bodyRotation = Quaternion.Slerp(_current.bodyRotation, _gesture.bodyRotation, w);
                 // 腰の位置は、身振りの最初のフレームからの変化分だけを今の腰に足す。.vrma の腰の位置は収録したリグの root から測った絶対値なので、
                 // そのまま入れると身振りが始まるたびに体ごと前後左右にずれる（屈伸や前傾のような腰の動きは残る）
                 a.BodyOrigin ??= _gesture.bodyPosition;
-                _current.bodyPosition += (_gesture.bodyPosition - a.BodyOrigin.Value) * w;
+                _current.bodyPosition += (_gesture.bodyPosition - a.BodyOrigin.Value) * w * stand;
             }
             sink.SetHumanPose(ref _current);
         }

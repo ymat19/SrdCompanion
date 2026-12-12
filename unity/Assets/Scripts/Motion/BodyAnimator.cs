@@ -1,6 +1,7 @@
 // Humanoid クリップを Playables でアバターの Animator（Humanoid）に流す。
 // 層 0: 全身（アイドルのクロスフェード、一回だけの身振り）
 // 層 1: 頭だけ（うなずき、首かしげ）
+// 層 2: 脚だけ（座ったときの脚。重みで立つ・座るを切り替える）
 using System;
 using UnityEngine;
 using UnityEngine.Animations;
@@ -39,13 +40,15 @@ namespace SrdCompanion.Motion
             _graph = PlayableGraph.Create("SrdcBody");
             _graph.SetTimeUpdateMode(DirectorUpdateMode.GameTime);
             var output = AnimationPlayableOutput.Create(_graph, "Body", animator);
-            _layers = AnimationLayerMixerPlayable.Create(_graph, 2);
+            _layers = AnimationLayerMixerPlayable.Create(_graph, 3);
             output.SetSourcePlayable(_layers);
             _base = AnimationMixerPlayable.Create(_graph, 2);
             _graph.Connect(_base, 0, _layers, 0);
             _layers.SetInputWeight(0, 1f);
             _layers.SetInputWeight(1, 0f);
             _layers.SetLayerMaskFromAvatarMask(1, HeadMask());
+            _layers.SetInputWeight(2, 0f);
+            _layers.SetLayerMaskFromAvatarMask(2, LegsMask());
             _graph.Play();
         }
 
@@ -56,6 +59,24 @@ namespace SrdCompanion.Motion
                 m.SetHumanoidBodyPartActive(p, p == AvatarMaskBodyPart.Head);
             return m;
         }
+
+        static AvatarMask LegsMask()
+        {
+            var m = new AvatarMask();
+            for (var p = AvatarMaskBodyPart.Root; p < AvatarMaskBodyPart.LastBodyPart; p++)
+                m.SetHumanoidBodyPartActive(p, p == AvatarMaskBodyPart.LeftLeg || p == AvatarMaskBodyPart.RightLeg);
+            return m;
+        }
+
+        /// <summary>脚の層に流すクリップ（座った脚。ループ）</summary>
+        public void SetLegs(AnimationClip clip)
+        {
+            if (clip == null) return;
+            ReplaceInput(_layers, 2, clip, loop: true);
+        }
+
+        /// <summary>脚の層の重み（0: 立つ、1: 座る）</summary>
+        public void SetLegsWeight(float weight) => _layers.SetInputWeight(2, Mathf.Clamp01(weight));
 
         /// <summary>ループするクリップへクロスフェードする</summary>
         public void CrossFade(AnimationClip clip, float seconds)

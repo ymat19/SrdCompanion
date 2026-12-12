@@ -1,7 +1,8 @@
 // 体の動きの素材の一覧。ビルド前処理（Editor/MotionAssetsBuildStep.cs）が Resources に作る。
 // - entries: Humanoid のアニメーションクリップ（Asset Store の Anime Girl Idle Animations。アイドル、うなずき等）
 // - gestures: 身振りの .vrma（VRoid の VRMA_MotionPack）を UniVRM のインポーターでビルド時に取り込んだもの
-// どちらも再配布できないのでリポジトリには入れず、CI が非公開リポジトリから入れる。
+// - sit: 座った脚の Humanoid クリップ（ループ）。Assets/Motions/Sit に買ったクリップがあればそれ、無ければビルド時にアバターの座りポーズから作る
+// entries と gestures は再配布できないのでリポジトリには入れず、CI が非公開リポジトリから入れる。
 using System;
 using UnityEngine;
 
@@ -27,6 +28,7 @@ namespace SrdCompanion.Motion
 
         public Entry[] entries = Array.Empty<Entry>();
         public Gesture[] gestures = Array.Empty<Gesture>();
+        public AnimationClip sit;
 
         /// <summary>key を含む最初のクリップ（大文字小文字は区別しない）</summary>
         public AnimationClip Find(string key)

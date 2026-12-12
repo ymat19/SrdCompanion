@@ -45,7 +45,8 @@ namespace SrdCompanion.Editor
         const string RoomDir = "Assets/Room/Generated";
         const string RoomPrefabPath = RoomDir + "/room.prefab";
         // Kenney の家具はメートルではない（この椅子は座面 0.24、背もたれの上 0.46）。座面が 0.45 m になる倍率で実寸にする
-        const float ChairMetersPerUnit = 0.45f / 0.24f;
+        const float ChairSeatHeightUnits = 0.24f;
+        const float ChairMetersPerUnit = 0.45f / ChairSeatHeightUnits;
         // 椅子の向き。Kenney の椅子は背もたれが glTF の -Z 側にあり、UniGLTF は取り込みで Z を反転するので、Unity では +Z（部屋の奥）が背もたれになる
         const float ChairYaw = 0f;
         // パステルの壁紙（縦縞の2色）、横の壁は少し暗く、床は淡いベージュ。手前と奥の明るさの差を小さくする（Sony のクロストーク対策）
@@ -629,6 +630,7 @@ namespace SrdCompanion.Editor
                 layout.chair = chair;
                 layout.chairSize = bounds.size;
                 layout.chairMetersPerUnit = ChairMetersPerUnit;
+                layout.seatHeight = ChairSeatHeightUnits;
 
                 var prefab = PrefabUtility.SaveAsPrefabAsset(root, RoomPrefabPath, out bool saved);
                 if (!saved || prefab == null) throw new BuildFailedException($"部屋の Prefab を保存できない: {RoomPrefabPath}");
