@@ -1,17 +1,16 @@
 # 会話バックエンド。AIAvatarKit（https://github.com/uezo/aiavatarkit）の HTTP アダプターを組み立てる。
 # 独自の処理は2つだけ。最初の読点での区切り（ChatGPTService の継承）と、割り込まれた返答の注記（AIAvatarKit の InterruptionContext と同じ注記を、
 # HTTP で届いた再生の報告から on_before_llm フックで付ける）。
-# ほかに、初音声の遅れの切り分け用に、Aniwaffle の呼び出しの時間をログに出す（create_instant_synthesizer の request_maker と response_parser）。
+# ほかに、Aniwaffle の呼び出しの時間をログに出す（httpx の event_hooks）。
 # アプリ（ChatdollKit）の AIAvatarKitService が POST /chat（SSE）、AIAvatarKitSpeechSynthesizer が POST /synthesize（WAV）を呼ぶ。
 # どちらも Authorization: Bearer <APP_TOKEN>。
 # 会話履歴は AIAvatarKit 標準の SQLite（/data）。システムプロンプトの {faces} {animations} {outfits} はアプリが system_prompt_params で埋める。
 import logging
 import os
 import re
+import time
 from contextvars import ContextVar
 from pathlib import Path
-
-import httpx
 
 import sentry_sdk
 from sentry_sdk.integrations.logging import LoggingIntegration
@@ -98,12 +97,26 @@ llm = CompanionLLM(
 )
 
 # Aniwaffle の同期 TTS（POST /v1/tts、https://aniwaffle.com/docs/api-tts）。1文を受けて 48 kHz の PCM を返すので WAV にする
-TTS_URL = os.getenv("ANIWAFFLE_BASE_URL", "https://aniwaffle.com") + "/v1/tts"
-TTS_HEADERS = {"Authorization": f"Bearer {os.environ['ANIWAFFLE_API_KEY']}"}
-to_wave = AudioConverter(input_sample_rate=TTS_SAMPLE_RATE).pcm_to_wave
+tts = create_instant_synthesizer(
+    method="POST",
+    url=os.getenv("ANIWAFFLE_BASE_URL", "https://aniwaffle.com") + "/v1/tts",
+    headers={"Authorization": f"Bearer {os.environ['ANIWAFFLE_API_KEY']}"},
+    json={
+        "text": "{text}",
+        "voice_id": os.getenv("WAFFLE_VOICE_ID", "builtin_voice_062"),
+        "model": os.getenv("WAFFLE_MODEL", "waffle:0.1-flash-preview"),
+        "output_format": f"pcm_{TTS_SAMPLE_RATE}",
+        "realtime": True,
+    },
+    response_parser=AudioConverter(input_sample_rate=TTS_SAMPLE_RATE).pcm_to_wave,
+    timeout=30,
+)
 
-# 初音声の遅れの切り分け用に、Aniwaffle の呼び出しごとに、接続を新しく張ったかどうかと、接続込みの時間を info で出す。
-# 接続の有無は httpx 標準の trace 拡張（https://www.python-httpx.org/advanced/extensions/#trace）で見る
+
+# Aniwaffle の呼び出しごとに、応答のヘッダーが届くまでの時間（接続込み）と、接続を新しく張ったかを info で出す。
+# 初音声の遅れの監視用（AIAvatarKit の TTS は時間を記録しない。debug でも合成する文しか出さない）。
+# httpx 標準の event_hooks と trace 拡張だけを使う（https://www.python-httpx.org/advanced/event-hooks/、
+# https://www.python-httpx.org/advanced/extensions/#trace）。AIAvatarKit の TTS は http_client を持ち、それに付ける
 tts_log = logging.getLogger("srdc.tts")
 tts_log.setLevel(logging.INFO)
 if not tts_log.handlers:
@@ -111,42 +124,29 @@ if not tts_log.handlers:
     tts_log.propagate = False
 
 
-def make_tts_request(text: str, style_info: dict = None, language: str = None) -> httpx.Request:
-    timing = {"new_connection": False}
+class _TtsTrace:
+    def __init__(self):
+        self.started = time.monotonic()
+        self.new_connection = False
 
-    async def trace(event: str, info: dict):
+    async def __call__(self, event: str, info: dict):
         if event == "connection.connect_tcp.started":
-            timing["new_connection"] = True
-
-    return httpx.Request(
-        "POST",
-        TTS_URL,
-        headers=TTS_HEADERS,
-        json={
-            "text": text,
-            "voice_id": os.getenv("WAFFLE_VOICE_ID", "builtin_voice_062"),
-            "model": os.getenv("WAFFLE_MODEL", "waffle:0.1-flash-preview"),
-            "output_format": f"pcm_{TTS_SAMPLE_RATE}",
-            "realtime": True,
-        },
-        extensions={"trace": trace, "srdc_timing": timing},
-    )
+            self.new_connection = True
 
 
-def parse_tts_response(response: httpx.Response) -> bytes:
-    timing = response.request.extensions["srdc_timing"]
+async def _on_tts_request(request):
+    request.extensions["trace"] = _TtsTrace()
+
+
+async def _on_tts_response(response):
+    trace = response.request.extensions["trace"]
     tts_log.info(
-        f"aniwaffle tts: {response.elapsed.total_seconds():.2f}s "
-        f"({'new connection' if timing['new_connection'] else 'reused connection'}), {len(response.content)} bytes"
+        f"aniwaffle tts: {response.status_code} headers in {time.monotonic() - trace.started:.2f}s "
+        f"({'new connection' if trace.new_connection else 'reused connection'})"
     )
-    return to_wave(response)
 
 
-tts = create_instant_synthesizer(
-    request_maker=make_tts_request,
-    response_parser=parse_tts_response,
-    timeout=30,
-)
+tts.http_client.event_hooks = {"request": [_on_tts_request], "response": [_on_tts_response]}
 
 sts = STSPipeline(
     vad=SpeechDetectorDummy(),
