@@ -29,9 +29,9 @@ jobs:
     # PR 側の pull_request ワークフロー（ref は refs/pull/N/merge）は使えない。
     environment: bot
     steps:
-      # 最初にこの SHA の critical-review を「審査中」にする。同じ SHA の再審査（本文の編集など）でも、
-      # 前回の判定は最新の審査中のチェックに置き換わり、新しい判定が出るまでマージできない。
-      # 途中で止まった実行は審査中のまま残るので、マージは止まり続ける。
+      # 最初にこの SHA に新しい critical-review を「審査中」で作り、最後に判定で更新する。
+      # 同じ SHA の再審査（本文の編集など）で最新の審査中が前回の判定に優先されるのは、
+      # Check runs API の filter=latest の既定に基づく想定で、未確認（PR 121 の本文）。
       - name: App のトークン
         id: app
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
