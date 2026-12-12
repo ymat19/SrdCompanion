@@ -165,22 +165,22 @@ namespace SrdCompanion.Chatdoll
         {
             Model.ActivateAvatar(avatar.gameObject, configureViseme: true);
             Model.RegisterAnimations(AGIARegistry.GetAnimations(AGIARegistry.AnimationCollection.AGIA));
-            foreach (var name in idleAnimations)
-                if (Model.IsAnimationRegistered(name)) Model.AddIdleAnimation(name, idleSeconds);
+            // 名前は BuildIOS が AGIARegistry と照らしてある（無い名前は ChatdollKit が KeyNotFoundException で止める）
+            foreach (var name in idleAnimations) Model.AddIdleAnimation(name, idleSeconds);
             Model.StartIdling();
             // 返事を待つ間の顔と動き（ChatdollKit 標準の ProcessingPresentation）
-            if (!string.IsNullOrEmpty(thinkingFace) || Model.IsAnimationRegistered(thinkingAnimation ?? ""))
+            if (!string.IsNullOrEmpty(thinkingFace) || !string.IsNullOrEmpty(thinkingAnimation))
             {
                 var animations = new List<ChatdollKit.Model.Animation>();
-                if (Model.IsAnimationRegistered(thinkingAnimation ?? "")) animations.Add(Model.GetRegisteredAnimation(thinkingAnimation, 30f));
+                if (!string.IsNullOrEmpty(thinkingAnimation)) animations.Add(Model.GetRegisteredAnimation(thinkingAnimation, 30f));
                 var faces = new List<FaceExpression>();
                 if (!string.IsNullOrEmpty(thinkingFace)) faces.Add(new FaceExpression(thinkingFace, 30f));
                 AIAvatar.AddProcessingPresentaion(animations, faces);
             }
             _llm.SystemPromptParams = new Dictionary<string, object>
             {
-                ["faces"] = string.Join(", ", _faces != null ? _faces.FaceNames : Enumerable.Empty<string>()),
-                ["animations"] = string.Join(", ", AGIARegistry.GetAnimations(AGIARegistry.AnimationCollection.AGIA).Keys.Where(Model.IsAnimationRegistered)),
+                ["faces"] = string.Join(", ", _faces.FaceNames),
+                ["animations"] = string.Join(", ", AGIARegistry.GetAnimations(AGIARegistry.AnimationCollection.AGIA).Keys),
                 ["outfits"] = string.Join(", ", outfits ?? Enumerable.Empty<string>()),
             };
         }

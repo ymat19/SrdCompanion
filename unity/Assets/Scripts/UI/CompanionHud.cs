@@ -118,12 +118,17 @@ namespace SrdCompanion
 
         void Update()
         {
-            if (_conv == null) return;
+            if (_conv == null)
+            {
+                // 会話の部品が無い（CompanionApp が LogError にし、StatusText に理由を入れている）。理由を画面の接続の表示に出す
+                PushStatus(Idle);
+                return;
+            }
             ApplyMute();
             int state = State();
             if (state == Thinking && !_replyThinking && (!_replyVisible || _state != Thinking)) SetReply("", true, true);
             PushStatus(state);
-            float input = _conv.Microphone != null && !_conv.Microphone.IsMuted ? Mathf.InverseLerp(-60f, -10f, _conv.Microphone.CurrentVolumeDb) : 0f;
+            float input = !_conv.Microphone.IsMuted ? Mathf.InverseLerp(-60f, -10f, _conv.Microphone.CurrentVolumeDb) : 0f;
             srdc_ui_set_levels(input, OutputLevel());
             PushAnchor();
             HideWhenQuiet(state);
@@ -132,15 +137,14 @@ namespace SrdCompanion
         void ApplyMute()
         {
             int muted = srdc_ui_muted();
-            if (muted == _muted || _conv.Microphone == null) return;
+            if (muted == _muted) return;
             _muted = muted;
             _conv.Microphone.MuteMicrophone(muted != 0);
         }
 
         int State()
         {
-            var speech = _conv.Model != null ? _conv.Model.SpeechController : null;
-            if (speech != null && speech.AudioSource != null && speech.AudioSource.isPlaying) return Speaking;
+            if (_conv.Model.SpeechController.AudioSource.isPlaying) return Speaking;
             switch (_conv.Dialog.Status)
             {
                 case DialogProcessor.DialogStatus.Initializing:
@@ -149,14 +153,14 @@ namespace SrdCompanion
                 case DialogProcessor.DialogStatus.Responding:
                     return Thinking;
             }
-            if (_conv.Listener != null && _conv.Listener.IsVoiceDetected) return Listening;
+            if (_conv.Listener.IsVoiceDetected) return Listening;
             return Idle;
         }
 
         float OutputLevel()
         {
-            var source = _conv.Model != null && _conv.Model.SpeechController != null ? _conv.Model.SpeechController.AudioSource : null;
-            if (source == null || !source.isPlaying) return 0f;
+            var source = _conv.Model.SpeechController.AudioSource;
+            if (!source.isPlaying) return 0f;
             source.GetOutputData(_samples, 0);
             float sum = 0f;
             foreach (var s in _samples) sum += s * s;
@@ -165,7 +169,7 @@ namespace SrdCompanion
 
         void PushStatus(int state)
         {
-            int connection = _conv.LastError != null ? Offline : Online;
+            int connection = _conv == null || _conv.LastError != null ? Offline : Online;
             int onElf = _app.displayMode != null && _app.displayMode.Mode == DisplayMode.SpatialRealityDisplay ? 1 : 0;
             var detail = _app.StatusText ?? "";
             if (connection == _connection && state == _state && onElf == _onElf && detail == _detail) return;
