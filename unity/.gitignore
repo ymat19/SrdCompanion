@@ -26,3 +26,4 @@
 /Tests/**/bin/
 /Tests/**/obj/
 /Assets/csc.rsp*
+/Assets/Resources/SrdcDefaults.json*

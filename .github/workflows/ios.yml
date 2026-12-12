@@ -86,9 +86,17 @@ jobs:
           UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
           UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
           UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+          # 入力なしで接続するための既定値（アプリに入る。成果物は暗号化して渡す）
+          SRDC_BACKEND_URLS: http://srdcompanion.local:8080,http://192.168.0.24:8080
+          # アプリ専用トークンは既存の secret から導く（secrets ワークフローが LXC の APP_TOKEN に入れる値と同じ式）。
+          # 入れ替えは両方の v1 を上げる。値はログに出さない
+          APP_TOKEN_KEY: ${{ secrets.ASSETS_REPO_SSH_KEY }}
         run: |
+          SRDC_SHARED_TOKEN=$(python3 -c 'import hashlib,hmac,os; print(hmac.new(os.environ["APP_TOKEN_KEY"].encode(), b"srdcompanion-app-token-v1", hashlib.sha256).hexdigest())')
+          echo "::add-mask::$SRDC_SHARED_TOKEN"
+          export SRDC_SHARED_TOKEN
           docker run --rm --shm-size=2g \
-            -e UNITY_LICENSE -e UNITY_EMAIL -e UNITY_PASSWORD \
+            -e UNITY_LICENSE -e UNITY_EMAIL -e UNITY_PASSWORD -e SRDC_BACKEND_URLS -e SRDC_SHARED_TOKEN \
             -e BUILD_NUMBER=${{ github.run_number }} -e APP_VERSION -e APPLE_TEAM_ID \
             -e PROJECT_PATH=/work/unity -e BUILD_OUTPUT=/work/build/ios \
             -v "$PWD:/work" -w /work \
@@ -112,14 +120,18 @@ jobs:
           rm -rf build/ios/Unity-iPhone/Images.xcassets/AppIcon.appiconset
           cp -R ci/ios/AppIcon.appiconset build/ios/Unity-iPhone/Images.xcassets/
 
-      - name: Pack Xcode project
-        run: tar -czf xcode-project.tgz -C build ios
+      # 中身は再配布できない素材とトークンを含む。公開リポジトリの成果物は誰でも取れるので、暗号化して渡す
+      - name: Pack Xcode project (encrypted)
+        env:
+          ARTIFACT_KEY: ${{ secrets.ASSETS_REPO_SSH_KEY }}
+        run: |
+          tar -czf - -C build ios | openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -pass env:ARTIFACT_KEY -out xcode-project.tgz.enc
 
       - uses: actions/upload-artifact@v4
         with:
           name: xcode-project
-          path: xcode-project.tgz
-          retention-days: 3
+          path: xcode-project.tgz.enc
+          retention-days: 1
 
   sign:
     needs: unity
@@ -131,7 +143,13 @@ jobs:
         with: { name: xcode-project }
 
       - name: Unpack
-        run: tar -xzf xcode-project.tgz
+        env:
+          ARTIFACT_KEY: ${{ secrets.ASSETS_REPO_SSH_KEY }}
+        run: |
+          # macOS 標準の LibreSSL ではなく OpenSSL 3 を使う（Linux 側と同じ形式にするため）
+          OPENSSL=$(ls /opt/homebrew/opt/openssl@3/bin/openssl /usr/local/opt/openssl@3/bin/openssl 2>/dev/null | head -1)
+          "${OPENSSL:-openssl}" enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:ARTIFACT_KEY -in xcode-project.tgz.enc | tar -xzf -
+          rm -f xcode-project.tgz.enc
 
       - name: Select Xcode
         run: |
@@ -164,6 +182,7 @@ jobs:
 
       - name: Export ipa
         env:
+          ARTIFACT_KEY: ${{ secrets.ASSETS_REPO_SSH_KEY }}
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
         run: |
@@ -184,6 +203,10 @@ jobs:
             -authenticationKeyPath "$RUNNER_TEMP/asc/AuthKey_${ASC_KEY_ID}.p8" \
             -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID"
           mv "$RUNNER_TEMP"/export/*.ipa "$RUNNER_TEMP/SrdCompanion.ipa"
+          OPENSSL=$(ls /opt/homebrew/opt/openssl@3/bin/openssl /usr/local/opt/openssl@3/bin/openssl 2>/dev/null | head -1)
+          "${OPENSSL:-openssl}" enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -pass env:ARTIFACT_KEY \
+            -in "$RUNNER_TEMP/SrdCompanion.ipa" -out "$RUNNER_TEMP/SrdCompanion.ipa.enc"
+          rm -f "$RUNNER_TEMP/SrdCompanion.ipa"
 
       - name: Remove key
         if: always()
@@ -192,8 +215,8 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: ipa
-          path: ${{ runner.temp }}/SrdCompanion.ipa
-          retention-days: 7
+          path: ${{ runner.temp }}/SrdCompanion.ipa.enc
+          retention-days: 1
 
   testflight:
     needs: sign
@@ -208,9 +231,11 @@ jobs:
 
       - name: Upload to TestFlight (App Store Connect API)
         env:
+          ARTIFACT_KEY: ${{ secrets.ASSETS_REPO_SSH_KEY }}
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
           ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
         run: |
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:ARTIFACT_KEY -in SrdCompanion.ipa.enc -out SrdCompanion.ipa
           pip install --quiet 'pyjwt[crypto]==2.10.1'
           python3 ci/asc_upload.py SrdCompanion.ipa "$APP_VERSION" "${{ github.run_number }}"

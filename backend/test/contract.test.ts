@@ -19,6 +19,7 @@ import { fakeOpenAI, fakeWaffle, listen } from './fakes.js'
 
 const vocab = loadVocabulary(join(__dirname, '../../agent/vocabulary.yaml'))
 const TOKEN = 'test-token'
+const APP_TOKEN = 'app-only-token'
 const USER = '6f1c2b1e-8d7a-4c3b-9a2e-1f0e9d8c7b6a'
 
 type Event = ServerMessage | { type: 'audio'; replyId: number; bytes: number }
@@ -93,7 +94,7 @@ describe('local バックエンドの契約', () => {
       firstClauseMinChars,
       onMetric: (name, value) => metrics.push({ name, value }),
     })
-    server = createAppServer({ sharedToken: TOKEN, backend, history, vocabularyVersion: 1, motions: [], idleTimeoutMs: 60_000 })
+    server = createAppServer({ sharedToken: TOKEN, appToken: APP_TOKEN, backend, history, vocabularyVersion: 1, motions: [], idleTimeoutMs: 60_000 })
     const port = await listen(server)
     url = `ws://127.0.0.1:${port}/ws`
   }
@@ -242,6 +243,15 @@ describe('local バックエンドの契約', () => {
       { role: 'user', content: 'もう一回' },
     ])
     c2.close()
+  })
+
+  it('アプリ専用トークンでも接続できる', async () => {
+    await setup(['x'])
+    const c = new TestClient(url)
+    await c.open()
+    c.send({ type: 'hello', token: APP_TOKEN, endUserId: USER, appVersion: 'test' })
+    expect(await c.waitFor((e) => e.type === 'ready' || e.type === 'error')).toMatchObject({ type: 'ready' })
+    c.close()
   })
 
   it('共有トークンが違えば切る', async () => {

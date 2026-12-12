@@ -60,6 +60,7 @@ const dataDir = resolve(env('DATA_DIR', './data'))
 const assetsDir = resolve(env('ASSETS_DIR', './assets'))
 const server = createAppServer({
   sharedToken: env('SHARED_TOKEN'),
+  appToken: process.env.APP_TOKEN?.trim() || undefined,
   backend,
   history: new FileHistoryStore(join(dataDir, 'history')),
   vocabularyVersion: vocabulary.version,

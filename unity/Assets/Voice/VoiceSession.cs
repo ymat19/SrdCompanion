@@ -127,6 +127,7 @@ namespace SrdCompanion
             {
                 if (_backend != backend) return;
                 Status = $"接続できない: {e.Message}";
+                AppSettings.NextCandidate();
                 ScheduleReconnect();
             }
         }
@@ -157,6 +158,7 @@ namespace SrdCompanion
                 case "ready":
                     Status = "準備完了";
                     _reconnectDelay = 2f;
+                    AppSettings.MarkConnected();
                     Ready?.Invoke(m);
                     _ = _backend?.SendAsync(ClientMessages.Start());
                     break;

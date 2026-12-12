@@ -39,6 +39,22 @@ if ! command -v docker >/dev/null 2>&1 || ! docker compose version >/dev/null 2>
 fi
 systemctl enable --now docker >/dev/null 2>&1 || true
 
+# 1a. LAN に srdcompanion.local の名前と _srdcompanion._tcp を出す（アプリが入力なしで見つけるため）
+if ! command -v avahi-daemon >/dev/null 2>&1; then
+  apt-get update -q && apt-get install -yq avahi-daemon
+fi
+sed -i -E 's/^#?host-name=.*/host-name=srdcompanion/' /etc/avahi/avahi-daemon.conf
+cat > /etc/avahi/services/srdcompanion.service <<AVAHI
+<?xml version="1.0" standalone='no'?>
+<!DOCTYPE service-group SYSTEM "avahi-service.dtd">
+<service-group>
+  <name>SrdCompanion</name>
+  <service><type>_srdcompanion._tcp</type><port>${BACKEND_PORT:-8080}</port></service>
+</service-group>
+AVAHI
+systemctl enable avahi-daemon >/dev/null 2>&1 || true
+systemctl restart avahi-daemon >/dev/null 2>&1 || true
+
 # 1b. 復号と取り込みに使う道具（age、git、SOPS）
 SOPS_VERSION="${SOPS_VERSION:-v3.12.2}"
 if ! command -v age >/dev/null 2>&1 || ! command -v git >/dev/null 2>&1; then

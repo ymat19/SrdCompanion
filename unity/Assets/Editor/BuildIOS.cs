@@ -30,6 +30,26 @@ namespace SrdCompanion.Editor
             string.IsNullOrEmpty(Environment.GetEnvironmentVariable(name)) ? fallback : Environment.GetEnvironmentVariable(name);
 
         [MenuItem("SrdCompanion/Configure Project")]
+        /// <summary>
+        /// 入力なしで接続するための既定値を Resources/SrdcDefaults.json に書く（CI の環境変数から。リポジトリには入れない）。
+        /// SRDC_BACKEND_URLS はカンマ区切りの候補、SRDC_SHARED_TOKEN は共有トークン。
+        /// </summary>
+        static void WriteConnectionDefaults()
+        {
+            var urls = Env("SRDC_BACKEND_URLS", "");
+            var token = Env("SRDC_SHARED_TOKEN", "");
+            const string path = "Assets/Resources/SrdcDefaults.json";
+            if (string.IsNullOrEmpty(urls) && string.IsNullOrEmpty(token)) return;
+            System.IO.Directory.CreateDirectory("Assets/Resources");
+            var list = new System.Collections.Generic.List<string>();
+            foreach (var u in urls.Split(','))
+                if (!string.IsNullOrWhiteSpace(u)) list.Add("\"" + u.Trim().Replace("\"", "") + "\"");
+            var json = "{\"backendUrls\":[" + string.Join(",", list) + "],\"sharedToken\":\"" + token.Replace("\"", "") + "\"}";
+            System.IO.File.WriteAllText(path, json);
+            AssetDatabase.ImportAsset(path);
+            Debug.Log($"connection defaults: {list.Count} url(s), token {(string.IsNullOrEmpty(token) ? "none" : "set")}");
+        }
+
         public static void Configure()
         {
             if (EditorUserBuildSettings.activeBuildTarget != BuildTarget.iOS)
@@ -48,6 +68,10 @@ namespace SrdCompanion.Editor
             PlayerSettings.iOS.appleDeveloperTeamID = Env("APPLE_TEAM_ID", "GQS8X89U4M");
             PlayerSettings.iOS.microphoneUsageDescription = "話しかけた声を聞き取るためにマイクを使います。";
             PlayerSettings.iOS.allowHTTPDownload = true; // LAN 内のバックエンドは http
+            // 起動時の Unity ロゴは出さない（Unity 6 は Personal でも消せる）
+            PlayerSettings.SplashScreen.show = false;
+            PlayerSettings.SplashScreen.showUnityLogo = false;
+            WriteConnectionDefaults();
             PlayerSettings.defaultInterfaceOrientation = UIOrientation.Portrait;
             PlayerSettings.SetGraphicsAPIs(BuildTarget.iOS, new[] { GraphicsDeviceType.Metal });
             PlayerSettings.colorSpace = ColorSpace.Linear;
