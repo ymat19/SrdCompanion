@@ -104,7 +104,8 @@ namespace SrdCompanion
         /// <summary>
         /// アバターを表示空間の底に立たせ、全身が収まるよう表示空間の倍率を合わせる。
         /// 前後は、腕を前にいっぱいに伸ばしても手が表示空間の前の面（Sony の空間クリッピングの面）を越えず、背中と髪が奥の面を越えない位置に置く。
-        /// 奥行きが足りなければ表示空間を拡大する（アバターが少し小さく映る）。部屋があれば表示空間に合わせて置き、椅子と並べる
+        /// 奥行きが足りなければ表示空間を拡大する（アバターが少し小さく映る）。
+        /// 部屋があれば表示空間に合わせて置き、アバターは幅の中央、奥の壁に付けた椅子の前に立ってから椅子に座る（Seating）
         /// </summary>
         void PlaceAvatar(GameObject avatar)
         {
@@ -116,26 +117,51 @@ namespace SrdCompanion
             float height = Mathf.Max(0.01f, bounds.size.y);
             float reach = ForwardReach(avatar, root.z);
             float back = Mathf.Max(0f, root.z - bounds.min.z);
+            var animator = avatar.GetComponent<Animator>();
+            var hips = animator != null && animator.isHuman ? animator.GetBoneTransform(HumanBodyBones.Hips) : null;
+            var thigh = hips != null ? animator.GetBoneTransform(HumanBodyBones.LeftUpperLeg) : null;
+            var knee = hips != null ? animator.GetBoneTransform(HumanBodyBones.LeftLowerLeg) : null;
 
             float boxHeight = PanelHeight * Mathf.Cos(PanelTiltDeg * Mathf.Deg2Rad);
             float boxDepth = PanelHeight * Mathf.Sin(PanelTiltDeg * Mathf.Deg2Rad);
             float usableDepth = boxDepth * (1 - 2 * DepthInset);
+            // 座ると体の中心は椅子の奥行きの中央に来る。そこから腕を伸ばしても前の面を越えないこと
+            float chairHalf = roomPrefab != null ? roomPrefab.ChairDepthMeters / 2 : 0f;
             // 等身大のアバターがそのまま収まる倍率。前後に収まらなければ、収まるまで拡大する
-            float scale = Mathf.Max(height / (boxHeight * fillRatio), (reach + back) / usableDepth);
+            float scale = Mathf.Max(height / (boxHeight * fillRatio), (reach + back) / usableDepth, (reach + chairHalf) / usableDepth);
             srdManager.SRDViewSpaceScale = scale;
             var origin = srdManager.transform;
             origin.localScale = Vector3.one * scale;
-            // 前の面から腕の届く距離だけ下げ、残りの余裕は前後に半分ずつ
-            float slack = usableDepth - (reach + back) / scale;
-            float z = boxDepth * DepthInset + reach / scale + slack / 2;
-            avatar.transform.position = origin.TransformPoint(new Vector3(0, 0, z));
             avatar.transform.rotation = origin.rotation * Quaternion.Euler(0, 180, 0); // 利用者の方を向く
-            Debug.Log($"[place] height={height:F2} m, reach={reach:F2} m, back={back:F2} m, scale={scale:F2}, z={z / boxDepth:F2} of depth");
+
             if (roomPrefab != null)
             {
                 if (_room == null) _room = Instantiate(roomPrefab);
-                _room.Fit(origin, PanelWidth, boxHeight, boxDepth, avatar.transform, z, BodyWidth(avatar, height));
+                _room.Fit(origin, PanelWidth, boxHeight, boxDepth);
             }
+            if (_room != null && _room.chair != null && hips != null && thigh != null && knee != null)
+            {
+                // 座る: 腰を座面の中央、太ももの厚み（太ももの長さの 1/4 とみなす）だけ上に置く。ルートは腰の真下にある
+                float hipsHeight = hips.position.y - root.y;
+                float thighLength = Vector3.Distance(thigh.position, knee.position);
+                var seat = _room.SeatCenter;
+                seat.y += (thighLength * 0.25f - hipsHeight) / scale;
+                // 立つ: 椅子の前（体の厚みの半分、太ももの長さの 0.3 とみなす、だけ手前）
+                var stand = new Vector3(0, 0, _room.ChairFrontZ - thighLength * 0.3f / scale);
+                avatar.AddComponent<Seating>().Init(origin, stand, seat);
+                // 前の面からの距離（m）。座ると太ももが前に水平に出る
+                float kneeGap = (seat.z * scale) - thighLength;
+                float handGap = (seat.z * scale) - reach;
+                Debug.Log($"[place] height={height:F2} m, reach={reach:F2} m, scale={scale:F2}, seat=({seat.y * scale:F2}, {seat.z * scale:F2}) m, " +
+                          $"stand z={stand.z * scale:F2} m, seated knee {kneeGap:F2} m / fingertips {handGap:F2} m behind the front plane");
+                return;
+            }
+
+            // 部屋が無い: 前の面から腕の届く距離だけ下げ、残りの余裕は前後に半分ずつ
+            float slack = usableDepth - (reach + back) / scale;
+            float z = boxDepth * DepthInset + reach / scale + slack / 2;
+            avatar.transform.position = origin.TransformPoint(new Vector3(0, 0, z));
+            Debug.Log($"[place] height={height:F2} m, reach={reach:F2} m, back={back:F2} m, scale={scale:F2}, z={z / boxDepth:F2} of depth");
         }
 
         /// <summary>
@@ -169,22 +195,6 @@ namespace SrdCompanion
                 reach = Mathf.Max(reach, (u.position.z - rootZ) + arm);
             }
             return reach;
-        }
-
-        /// <summary>
-        /// 腕を下ろして立ったときの体の幅（m）。取り込んだ直後は T ポーズで Renderer の範囲は腕の長さになるので、Humanoid の両上腕の間から出す
-        /// </summary>
-        static float BodyWidth(GameObject avatar, float height)
-        {
-            var animator = avatar.GetComponent<Animator>();
-            if (animator != null && animator.isHuman)
-            {
-                var left = animator.GetBoneTransform(HumanBodyBones.LeftUpperArm);
-                var right = animator.GetBoneTransform(HumanBodyBones.RightUpperArm);
-                // 上腕の付け根の間に、両腕の太さと袖・髪のふくらみを足す
-                if (left != null && right != null) return Vector3.Distance(left.position, right.position) * 1.6f;
-            }
-            return height * 0.3f;
         }
     }
 }
