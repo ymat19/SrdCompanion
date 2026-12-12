@@ -131,9 +131,15 @@ namespace SrdCompanion
             avatar.transform.position = origin.TransformPoint(new Vector3(0, 0, z));
             avatar.transform.rotation = origin.rotation * Quaternion.Euler(0, 180, 0); // 利用者の方を向く
             Debug.Log($"[place] height={height:F2} m, reach={reach:F2} m, back={back:F2} m, scale={scale:F2}, z={z / boxDepth:F2} of depth");
-            if (roomPrefab == null) return;
-            if (_room == null) _room = Instantiate(roomPrefab);
-            _room.Fit(origin, PanelWidth, boxHeight, boxDepth, avatar.transform, z, BodyWidth(avatar, height));
+            if (roomPrefab != null)
+            {
+                if (_room == null) _room = Instantiate(roomPrefab);
+                _room.Fit(origin, PanelWidth, boxHeight, boxDepth, avatar.transform, z, BodyWidth(avatar, height));
+            }
+            // 動きの中で頭や手が前の面を越えたときの保険（越えたときだけログを出す）
+            var guard = avatar.GetComponent<FrontPlaneGuard>();
+            if (guard == null) guard = avatar.AddComponent<FrontPlaneGuard>();
+            guard.Init(origin, boxDepth * DepthInset, boxDepth);
         }
 
         /// <summary>
