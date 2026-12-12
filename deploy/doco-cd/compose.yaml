@@ -1,4 +1,4 @@
-# 自宅 LXC で main をポーリングし、.doco-cd.yml のとおりに反映する doco-cd。
+# 自宅 LXC で deploy ブランチ（main + 固定 + 暗号化した secret。deploy/README.md）をポーリングし、.doco-cd.yml のとおりに反映する doco-cd。
 # doco-cd 自身もこのファイルで管理する（自己更新）。初回だけ proxmox-create-lxc.sh が bootstrap する。
 # https://doco.cd/latest/Advanced/Self-Updating/
 services:
@@ -21,7 +21,7 @@ services:
       SOPS_AGE_KEY_FILE: /run/secrets/sops_age_key
       POLL_CONFIG: |
         - url: https://github.com/ymat19/SrdCompanion.git
-          reference: main
+          reference: deploy
           interval: 10s
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock

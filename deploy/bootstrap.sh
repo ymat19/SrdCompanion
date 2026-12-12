@@ -1,7 +1,7 @@
 #!/bin/sh
 # LXC の初期構築（1回だけ。proxmox-create-lxc.sh が CT の中で実行する）。root で実行する。
 #   Docker、avahi（srdcompanion.local と _srdcompanion._tcp）、age 鍵、doco-cd の bootstrap。
-# その後の反映はすべて doco-cd が main から行う（.doco-cd.yml）。このスクリプトは日々の反映には使わない。
+# その後の反映はすべて doco-cd が deploy ブランチ（main + 固定 + 暗号化した secret）から行う（.doco-cd.yml）。このスクリプトは日々の反映には使わない。
 # 公式手順: https://doco.cd/latest/Getting-Started/#option-a-self-updating-install
 set -eu
 REPO_URL="https://github.com/ymat19/SrdCompanion.git"
@@ -43,7 +43,7 @@ if [ "$(curl -fsSL "$RAW/deploy/lxc-age.pub" | tr -d ' \n')" != "$PUB" ]; then
   log "deploy/lxc-age.pub と違う。この公開鍵を deploy/lxc-age.pub にコミットすると secrets ワークフローが暗号化し直し、doco-cd が反映する"
 fi
 
-# doco-cd の bootstrap（ホストごとに1回だけ。以後 doco-cd が自分を含めて main から反映する）
+# doco-cd の bootstrap（ホストごとに1回だけ。以後 doco-cd が自分を含めて deploy ブランチから反映する）
 if docker ps -a --filter label=com.docker.compose.project=doco-cd -q | grep -q .; then
   log "doco-cd は既にある。bootstrap しない"
 else
@@ -57,7 +57,7 @@ else
     -e SOPS_AGE_KEY_FILE=/run/secrets/sops_age_key \
     -e SELF_UPDATE_ENABLED=true \
     -e POLL_CONFIG="- url: $REPO_URL
-  reference: main" \
+  reference: deploy" \
     "$IMAGE" apply-self --bootstrap
 fi
 

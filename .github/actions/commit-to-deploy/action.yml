@@ -1,0 +1,51 @@
+# deploy ブランチ（doco-cd が追う。main の Ruleset の対象外）を、このコミットまでの main に追いつかせ、
+# 必要なら 1 つのファイルを書き換えてコミットする。deploy ブランチに書くのはこの action だけ（deploy/README.md）。
+# - main の取り込みは GitHub の Merges API（POST /repos/{owner}/{repo}/merges）で、サーバー側で行う。
+#   https://docs.github.com/en/rest/branches/branches#merge-a-branch
+#   201 = 取り込んだ、204 = 取り込み済み、409 = 衝突（main で固定の行や secrets.enc.env を変えた。deploy/README.md の手順で直す）。
+# - 書き換えは、取り込み後の deploy を取ってきて apply を実行し、path だけをコミットして push する。
+#   images の 2 ジョブと secrets が同時に push すると non-fast-forward で負けるので、負けた方は取り直してやり直す。
+name: commit-to-deploy
+description: main を deploy ブランチに取り込み、必要なら 1 ファイルを書き換えてコミットする
+inputs:
+  path:
+    description: 書き換えるファイル（空なら取り込みだけ）
+    default: ""
+  apply:
+    description: path を書き換えるシェルのコマンド（取り込み後の deploy の作業ツリーで実行する）
+    default: ""
+  message:
+    description: コミットメッセージ
+    default: ""
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        REPO: ${{ github.repository }}
+        TARGET: ${{ inputs.path }}
+        APPLY: ${{ inputs.apply }}
+        MESSAGE: ${{ inputs.message }}
+      run: |
+        set -euo pipefail
+        git config user.name "github-actions[bot]"
+        git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+        for i in 1 2 3 4 5; do
+          if ! out=$(gh api "repos/$REPO/merges" -f base=deploy -f head="$GITHUB_SHA" \
+                -f commit_message="main の ${GITHUB_SHA::7} を deploy に取り込む" 2>&1); then
+            echo "::error::main を deploy ブランチに取り込めませんでした: $out"
+            exit 1
+          fi
+          [ -z "$TARGET" ] && exit 0
+          git fetch -q --depth=1 origin deploy
+          git checkout -q -f -B deploy FETCH_HEAD   # 前回の書き換えや未コミットの変更は捨てる（apply がやり直す）
+          bash -euo pipefail -c "$APPLY"
+          git diff --quiet -- "$TARGET" && exit 0
+          git add -- "$TARGET"
+          git commit -qm "$MESSAGE（main ${GITHUB_SHA::7}）"
+          git push -q origin HEAD:deploy && exit 0
+          sleep $((i * 2))
+        done
+        echo "::error::deploy ブランチへの push が 5 回とも先を越されました"
+        exit 1

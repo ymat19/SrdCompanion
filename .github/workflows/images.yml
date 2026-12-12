@@ -1,6 +1,7 @@
-# backend と llm-gateway のコンテナイメージを作り、main では GHCR に出して、同じジョブの中で deploy/compose.yaml をそのイメージ（tag と digest）に書き換えてコミットする。
-# 自宅 LXC の doco-cd がそのコミットを取り込む（.doco-cd.yml、deploy/README.md）。戻すときはそのコミットを git revert する。
-# Linux ランナーだけで完結する。書き換えのコミットは GITHUB_TOKEN で push するので、他のワークフローは起動しない。
+# backend と llm-gateway のコンテナイメージを作り、main では GHCR に出して、deploy ブランチの deploy/compose.yaml を
+# そのイメージ（tag と digest）に書き換えてコミットする。自宅 LXC の doco-cd は deploy ブランチを追う（.doco-cd.yml、deploy/README.md）。
+# deploy ブランチは main に固定と暗号化した secret を重ねたもので、main の Ruleset の対象外（deploy-branch.yml、deploy/README.md）。
+# 戻すときは deploy ブランチのそのコミットを git revert する。書き換えは GITHUB_TOKEN で push するので、他のワークフローは起動しない。
 name: images
 
 on:
@@ -28,7 +29,7 @@ jobs:
   build:
     runs-on: ubuntu-latest
     permissions:
-      contents: write   # main で deploy/compose.yaml の固定をコミットする
+      contents: write   # deploy ブランチに固定をコミットする
       packages: write
     strategy:
       matrix:
@@ -70,25 +71,20 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha,scope=${{ matrix.component }}
           cache-to: type=gha,mode=max,scope=${{ matrix.component }}
-      # main: deploy/compose.yaml のこのイメージの行を、今のコミットの tag と digest に書き換えてコミットする。
-      # イメージごとに出来た時点で反映する（もう一方のイメージを待たない）
-      - name: Pin in deploy/compose.yaml
+      # main: deploy ブランチ（doco-cd が追う。Ruleset の対象外）の deploy/compose.yaml のこのイメージの行を、
+      # 今のコミットの tag と digest に書き換えて直接 push する（.github/actions/commit-to-deploy）。
+      # イメージごとに出来た時点で反映する（もう一方を待たない）。取り込みの衝突は失敗として表に出す
+      - name: Pin in deploy/compose.yaml on the deploy branch
         if: env.PUSH == 'true'
+        uses: ./.github/actions/commit-to-deploy
         env:
           DIGEST: ${{ steps.push.outputs.digest }}
-        run: |
-          [[ "$DIGEST" == sha256:* ]]
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          for i in 1 2 3 4 5; do
-            git fetch -q origin main && git reset -q --hard origin/main
+        with:
+          path: deploy/compose.yaml
+          apply: |
+            [[ "$DIGEST" == sha256:* ]]
             sed -i -E "s#^(    image: $IMAGE):.*#\1:sha-${GITHUB_SHA::7}@$DIGEST#" deploy/compose.yaml
-            git diff --quiet && exit 0
-            git commit -qam "deploy: ${{ matrix.component }} を sha-${GITHUB_SHA::7} に固定"
-            git push -q origin HEAD:main && exit 0
-            sleep $((i * 2))
-          done
-          exit 1
+          message: "deploy: ${{ matrix.component }} を固定"
       - name: Save image for the deploy check
         if: env.PUSH != 'true'
         run: |
@@ -101,15 +97,13 @@ jobs:
           path: /tmp/${{ matrix.component }}.tar
           retention-days: 1
 
-  # deploy/compose.yaml で、出来たイメージ（PR ではビルドしたもの、main では固定したもの）が起動することを確かめる。
+  # deploy/compose.yaml で、このコミットでビルドしたイメージ（PR は読み込んだもの、main は GHCR の sha タグ）が起動することを確かめる。
   # main では反映を待たせず、doco-cd の取り込みと並行して動く
   deploy-check:
     runs-on: ubuntu-latest
     needs: [build]
     steps:
       - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event_name == 'pull_request' && github.sha || 'main' }}
       - uses: actions/download-artifact@v4
         if: env.PUSH != 'true'
         with: { pattern: image-*, path: /tmp/images, merge-multiple: true }
@@ -134,17 +128,19 @@ jobs:
           LLM_GATEWAY_API_KEY=ci-$(openssl rand -hex 8)
           BUGSINK_SECRET_KEY=ci-$(openssl rand -hex 32)
           ENV
+          # このコミットでビルドしたイメージに差し替える（main は GHCR の sha タグ、PR は読み込んだイメージ）。
+          # main の固定は PR を経て後から入るので、compose.yaml の固定値ではなくこのコミットのイメージを確かめる
+          if [ "$PUSH" = true ]; then tag="sha-${GITHUB_SHA::7}"; else tag=latest; fi
+          cat > compose.ci.yaml <<YAML
+          services:
+            backend: { image: "${REGISTRY}/${GITHUB_REPOSITORY_OWNER,,}/srdcompanion-backend:$tag" }
+            llm-gateway: { image: "${REGISTRY}/${GITHUB_REPOSITORY_OWNER,,}/srdcompanion-llm-gateway:$tag" }
+          YAML
+          export COMPOSE_FILE=compose.yaml:compose.ci.yaml
+          echo "COMPOSE_FILE=$COMPOSE_FILE" >> "$GITHUB_ENV"
           if [ "$PUSH" = true ]; then
             docker compose pull
           else
-            # PR ではビルドしたイメージに差し替える
-            cat > compose.ci.yaml <<YAML
-          services:
-            backend: { image: "${REGISTRY}/${GITHUB_REPOSITORY_OWNER,,}/srdcompanion-backend:latest" }
-            llm-gateway: { image: "${REGISTRY}/${GITHUB_REPOSITORY_OWNER,,}/srdcompanion-llm-gateway:latest" }
-          YAML
-            export COMPOSE_FILE=compose.yaml:compose.ci.yaml
-            echo "COMPOSE_FILE=$COMPOSE_FILE" >> "$GITHUB_ENV"
             # Bugsink はこのリポジトリでビルドしないので固定した image を取る
             docker compose pull bugsink
           fi
