@@ -190,7 +190,7 @@ jobs:
   e2e:
     needs: unity-sim
     runs-on: macos-26
-    timeout-minutes: 60
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
@@ -217,6 +217,7 @@ jobs:
           xcodebuild -version
 
       - name: Build for Simulator
+        timeout-minutes: 15
         run: |
           # 検証用のシミュレータ版は Debug 構成で作る（C++ の最適化を省いてコンパイルを短くする）。
           # 配信する実機版は Release のまま。シミュレータはもともとアーキテクチャも実行環境も実機と違う検証用のビルド
@@ -249,7 +250,9 @@ jobs:
           for i in $(seq 30); do nc -z 127.0.0.1 18080 && break; sleep 1; done
           nc -z 127.0.0.1 18080 || { cat "$RUNNER_TEMP/backend.log"; exit 1; }
 
+      # 締め切り（150 秒）が効くのは報告を待つ間だけなので、brew や simctl が止まったときのためにステップにも上限を置く
       - name: Run the app in the iOS Simulator
+        timeout-minutes: 8
         run: |
           pip3 install --quiet --break-system-packages pillow 2>/dev/null || pip3 install --quiet pillow
           APP=$(ls -d "$RUNNER_TEMP"/dd/Build/Products/Debug-iphonesimulator/*.app | head -1)
