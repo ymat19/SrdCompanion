@@ -2,8 +2,9 @@
   "name": "SrdCompanion",
   "rootNamespace": "SrdCompanion",
   "references": [
-    "SrdCompanion.Voice",
-    "SrdCompanion.Motion",
+    "SrdCompanion.Chatdoll",
+    "ChatdollKit",
+    "UniTask",
     "VRM10",
     "UniGLTF",
     "UniGLTF.Utils",
