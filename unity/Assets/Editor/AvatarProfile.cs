@@ -3,6 +3,7 @@
 using System;
 using System.IO;
 using System.Linq;
+using Newtonsoft.Json;
 using UnityEditor.Build;
 using UnityEngine;
 
@@ -22,7 +23,9 @@ namespace SrdCompanion.Editor
         {
             if (!File.Exists(path)) return new AvatarProfile();
             AvatarProfile profile;
-            try { profile = JsonUtility.FromJson<AvatarProfile>(File.ReadAllText(path)); }
+            // 知らない項目（書き間違い）は黙って無視せずビルドを止める
+            var settings = new JsonSerializerSettings { MissingMemberHandling = MissingMemberHandling.Error };
+            try { profile = JsonConvert.DeserializeObject<AvatarProfile>(File.ReadAllText(path), settings); }
             catch (Exception e) { throw new BuildFailedException($"アバター設定を読めない: {path}: {e.Message}"); }
             if (profile == null) throw new BuildFailedException($"アバター設定が空: {path}");
             profile.removeObjects ??= Array.Empty<string>();
