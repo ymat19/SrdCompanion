@@ -1,10 +1,7 @@
 // HTTP（ヘルスチェック、VRM と .vrma の配信）と WebSocket（/ws）のサーバー。
 
-import { createReadStream } from 'node:fs'
-import { stat } from 'node:fs/promises'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { timingSafeEqual } from 'node:crypto'
-import { join } from 'node:path'
 import { WebSocketServer, type WebSocket } from 'ws'
 import type { ConversationBackend, ConversationSession } from './conversation/types.js'
 import { isEndUserId, type HistoryStore } from './history.js'
@@ -20,11 +17,6 @@ export interface ServerOptions {
   backend: ConversationBackend
   history: HistoryStore
   vocabularyVersion: number
-  /** VRM ファイルのパス（無ければ ready.vrmUrl は null） */
-  vrmPath?: string
-  /** .vrma を置いたディレクトリ */
-  motionsDir?: string
-  motions: string[]
   helloTimeoutMs?: number
   /** 死んだ接続を見つける ping の間隔（ms）。1回分 pong が返らなければ切る */
   heartbeatMs?: number
@@ -83,45 +75,7 @@ async function handleHttp(o: ServerOptions, req: IncomingMessage, res: ServerRes
     res.writeHead(200, { 'content-type': 'text/plain' }).end('ok')
     return
   }
-  if (!url.pathname.startsWith('/assets/')) {
-    res.writeHead(404).end()
-    return
-  }
-  const auth = req.headers.authorization?.replace(/^Bearer\s+/i, '')
-  if (!clientAuthorized(o, auth)) {
-    res.writeHead(401).end()
-    return
-  }
-  let file: string | undefined
-  if (url.pathname === '/assets/avatar.vrm') file = o.vrmPath
-  const m = /^\/assets\/motions\/([A-Za-z0-9_-]+)\.vrma$/.exec(url.pathname)
-  if (m && o.motionsDir && o.motions.includes(m[1])) file = join(o.motionsDir, `${m[1]}.vrma`)
-  if (!file) {
-    res.writeHead(404).end()
-    return
-  }
-  try {
-    const s = await stat(file)
-    // 端末は前回の VRM を保存しておき、変わっていなければ取り直さない
-    const etag = `"${s.size.toString(16)}-${Math.floor(s.mtimeMs).toString(16)}"`
-    if (req.headers['if-none-match'] === etag) {
-      res.writeHead(304, { etag }).end()
-      return
-    }
-    res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-length': s.size, etag })
-    createReadStream(file).pipe(res)
-  } catch {
-    res.writeHead(404).end()
-  }
-}
-
-async function exists(path: string | undefined) {
-  if (!path) return false
-  try {
-    return (await stat(path)).isFile()
-  } catch {
-    return false
-  }
+  res.writeHead(404).end()
 }
 
 class Connection {
@@ -184,9 +138,7 @@ class Connection {
       this.send({
         v: PROTOCOL_VERSION,
         type: 'ready',
-        vrmUrl: (await exists(this.#o.vrmPath)) ? '/assets/avatar.vrm' : null,
         vocabularyVersion: this.#o.vocabularyVersion,
-        motions: this.#o.motions,
       })
       return
     }

@@ -1,11 +1,13 @@
 // local モードの音声経路（iOS 26 以降）。
 // マイク入力と TTS 音声の再生を同じ AVAudioEngine で受け持ち、入力に voice processing（回り込み除去）を掛ける。
 // マイクは SpeechAnalyzer + SpeechTranscriber（ja_JP、途中結果あり）に流す。
+// 返事の再生は、マイクや音声認識が使えなくても（未許可・非対応・準備失敗）必ず動かす。
 // Unity とは C 関数（srdc_voice_*）とコールバック1本でやり取りする。
 
 import AVFoundation
 import Foundation
 import Speech
+import UIKit
 
 /// kind: 1=利用者が話し始めた 2=認識結果 3=相手の声が鳴り始めた 4=相手の声が止んだ 9=エラー
 public typealias SrdcVoiceCallback = @convention(c) (Int32, Int32, Float, UnsafePointer<CChar>?, UnsafePointer<CChar>?, Int32) -> Void
@@ -35,6 +37,7 @@ final class SrdcVoiceEngine: @unchecked Sendable {
     private var resultsTask: Task<Void, Never>?
     private var utteranceSeq = 0
     private var inUtterance = false
+    private var usesInput = false
 
     // 再生
     private var currentReply: Int32 = -1
@@ -45,7 +48,6 @@ final class SrdcVoiceEngine: @unchecked Sendable {
     private var replyOrigin: AVAudioFramePosition = 0
     /// 出力遅延（フレーム）。開始時と出力先が変わったときに取り直す（queue 上で読み書き）
     private var latencyFrames: AVAudioFramePosition = 0
-    private var routeObserver: NSObjectProtocol?
     private var playedFrames: AVAudioFramePosition = 0
     private var replyEnded = false
     private var pendingBuffers = 0
@@ -75,66 +77,61 @@ final class SrdcVoiceEngine: @unchecked Sendable {
         free(textC)
     }
 
-    private func startAsync(session id: Int) async {
-        do {
-            let session = AVAudioSession.sharedInstance()
-            try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetoothA2DP])
-            try session.setActive(true)
+    private struct Recognition {
+        let transcriber: SpeechTranscriber
+        let analyzer: SpeechAnalyzer
+        let format: AVAudioFormat?
+    }
 
-            guard await AVAudioApplication.requestRecordPermission() else {
-                emit(.error, text: "マイクが許可されていない")
-                return
-            }
-            let auth = await withCheckedContinuation { c in SFSpeechRecognizer.requestAuthorization { c.resume(returning: $0) } }
-            guard auth == .authorized else {
-                emit(.error, text: "音声認識が許可されていない")
-                return
-            }
-            guard SpeechTranscriber.isAvailable else {
-                emit(.error, text: "この端末では SpeechTranscriber が使えない")
-                return
-            }
-            guard let locale = await SpeechTranscriber.supportedLocale(equivalentTo: Locale(identifier: "ja_JP")) else {
-                emit(.error, text: "ja_JP の音声認識に対応していない")
-                return
-            }
+    /// 声の入力（マイク→認識）の準備。使えなければ理由をエラーで知らせて nil（再生はそれでも動かす）
+    private func prepareRecognition() async -> Recognition? {
+        guard await AVAudioApplication.requestRecordPermission() else {
+            emit(.error, text: "マイクが許可されていないので、声の入力は使えない（返事の声は鳴る）")
+            return nil
+        }
+        let auth = await withCheckedContinuation { c in SFSpeechRecognizer.requestAuthorization { c.resume(returning: $0) } }
+        guard auth == .authorized else {
+            emit(.error, text: "音声認識が許可されていないので、声の入力は使えない（返事の声は鳴る）")
+            return nil
+        }
+        guard SpeechTranscriber.isAvailable else {
+            emit(.error, text: "この端末では SpeechTranscriber が使えない（返事の声は鳴る）")
+            return nil
+        }
+        guard let locale = await SpeechTranscriber.supportedLocale(equivalentTo: Locale(identifier: "ja_JP")) else {
+            emit(.error, text: "ja_JP の音声認識に対応していない（返事の声は鳴る）")
+            return nil
+        }
+        do {
             let transcriber = SpeechTranscriber(locale: locale, transcriptionOptions: [], reportingOptions: [.volatileResults], attributeOptions: [])
             if let request = try await AssetInventory.assetInstallationRequest(supporting: [transcriber]) {
                 try await request.downloadAndInstall()
             }
-            guard isCurrent(id) else { return }
             let analyzer = SpeechAnalyzer(modules: [transcriber])
             let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [transcriber])
-            let (stream, continuation) = AsyncStream<AnalyzerInput>.makeStream()
+            return Recognition(transcriber: transcriber, analyzer: analyzer, format: format)
+        } catch {
+            emit(.error, text: "音声認識を準備できない: \(error.localizedDescription)（返事の声は鳴る）")
+            return nil
+        }
+    }
 
-            // 入力に voice processing を掛け、TTS を同じエンジンで鳴らす（自分の声を認識に入れない）
-            let input = engine.inputNode
-            try input.setVoiceProcessingEnabled(true)
+    /// 返事の再生をすぐ始める。声の入力（許可ダイアログ、初回の認識モデルの取得を含む）は裏で準備し、
+    /// 返事が鳴っていない時にエンジンへつなぐ。許可が無い・準備に失敗しても再生は止めない
+    private func startAsync(session id: Int) async {
+        do {
+            // カテゴリは .playback で始め、声の入力をつなぐ時に1回だけ .playAndRecord へ切り替える。以後は戻さない
+            let session = AVAudioSession.sharedInstance()
+            if session.category != .playAndRecord { try session.setCategory(.playback, mode: .spokenAudio) }
+            try session.setActive(true)
+
             if player.engine == nil { engine.attach(player) }
             engine.connect(player, to: engine.mainMixerNode, format: ttsFormat)
-            let micFormat = input.outputFormat(forBus: 0)
-            converter = nil
-            if let format, format != micFormat {
-                converter = AVAudioConverter(from: micFormat, to: format)
-            }
-            analyzerFormat = format
-            input.removeTap(onBus: 0)
             engine.mainMixerNode.removeTap(onBus: 0)
-            input.installTap(onBus: 0, bufferSize: 2048, format: micFormat) { [weak self] buffer, _ in
-                self?.feed(buffer)
-            }
             engine.mainMixerNode.installTap(onBus: 0, bufferSize: 1024, format: nil) { [weak self] buffer, _ in
                 self?.measure(buffer)
             }
-
-            self.transcriber = transcriber
-            self.analyzer = analyzer
-            self.inputContinuation = continuation
-            try await analyzer.prepareToAnalyze(in: format)
-            try await analyzer.start(inputSequence: stream)
             guard isCurrent(id) else {
-                continuation.finish()
-                input.removeTap(onBus: 0)
                 engine.mainMixerNode.removeTap(onBus: 0)
                 return
             }
@@ -143,15 +140,78 @@ final class SrdcVoiceEngine: @unchecked Sendable {
             player.play()
             queue.sync { self.running = true }
             updateLatency()
-            if routeObserver == nil {
-                routeObserver = NotificationCenter.default.addObserver(
-                    forName: AVAudioSession.routeChangeNotification, object: nil, queue: nil
-                ) { [weak self] _ in self?.updateLatency() }
-            }
+            observeSession()
+        } catch {
+            emit(.error, text: "音声の開始に失敗: \(error.localizedDescription)")
+            return
+        }
 
+        guard let r = await prepareRecognition(), isCurrent(id) else { return }
+        do {
+            let (stream, continuation) = AsyncStream<AnalyzerInput>.makeStream()
+            try await r.analyzer.prepareToAnalyze(in: r.format)
+            try await r.analyzer.start(inputSequence: stream)
+            queue.async {
+                guard id == self.session, self.running else {
+                    continuation.finish()
+                    Task { try? await r.analyzer.finalizeAndFinishThroughEndOfInput() }
+                    return
+                }
+                self.pendingInput = PendingInput(recognition: r, continuation: continuation, session: id)
+                self.attachInputIfIdle()
+            }
+        } catch {
+            emit(.error, text: "声の入力を始められない: \(error.localizedDescription)（返事の声は鳴る）")
+        }
+    }
+
+    private struct PendingInput {
+        let recognition: Recognition
+        let continuation: AsyncStream<AnalyzerInput>.Continuation
+        let session: Int
+    }
+    /// 準備ができて、つなぐのを待っている声の入力（queue 上で読み書き）
+    private var pendingInput: PendingInput?
+
+    /// queue 上で呼ぶ。返事が鳴っていなければ、エンジンを止めて voice processing 付きの入力をつなぎ、また動かす
+    /// （VP の切替はエンジン停止中に行う。鳴っている返事は切らない）
+    private func attachInputIfIdle() {
+        guard let p = pendingInput, p.session == session, running, currentReply < 0 else { return }
+        pendingInput = nil
+        let r = p.recognition
+        do {
+            engine.stop()
+            let session = AVAudioSession.sharedInstance()
+            if session.category != .playAndRecord {
+                try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetoothA2DP])
+            }
+            try session.setActive(true)
+            // 入力に voice processing を掛ける（自分の声を認識に入れない）
+            let input = engine.inputNode
+            try input.setVoiceProcessingEnabled(true)
+            engine.connect(player, to: engine.mainMixerNode, format: ttsFormat)
+            let micFormat = input.outputFormat(forBus: 0)
+            converter = nil
+            if let format = r.format, format != micFormat {
+                converter = AVAudioConverter(from: micFormat, to: format)
+            }
+            analyzerFormat = r.format
+            input.removeTap(onBus: 0)
+            input.installTap(onBus: 0, bufferSize: 2048, format: micFormat) { [weak self] buffer, _ in
+                self?.feed(buffer)
+            }
+            usesInput = true
+            transcriber = r.transcriber
+            analyzer = r.analyzer
+            inputContinuation = p.continuation
+            engine.prepare()
+            try engine.start()
+            player.play()
+            updateLatency()
+            let id = p.session
             resultsTask = Task { [weak self] in
                 do {
-                    for try await result in transcriber.results {
+                    for try await result in r.transcriber.results {
                         self?.onResult(text: String(result.text.characters), isFinal: result.isFinal, session: id)
                     }
                 } catch {
@@ -161,8 +221,57 @@ final class SrdcVoiceEngine: @unchecked Sendable {
                 }
             }
         } catch {
-            emit(.error, text: "音声の開始に失敗: \(error.localizedDescription)")
+            emit(.error, text: "声の入力を始められない: \(error.localizedDescription)（返事の声は鳴る）")
+            if inputContinuation == nil { p.continuation.finish() }
+            removeInput()
+            // 再生だけで動かし直す（カテゴリは戻さない）
+            engine.connect(player, to: engine.mainMixerNode, format: ttsFormat)
+            if (try? engine.start()) != nil { player.play() }
         }
+    }
+
+    private var sessionObservers: [NSObjectProtocol] = []
+
+    /// 出力先の変更で遅延を取り直す。割り込み（着信、Siri など）の終わりと構成の変化では、Apple の推奨どおりエンジンを動かし直す
+    private func observeSession() {
+        guard sessionObservers.isEmpty else { return }
+        let nc = NotificationCenter.default
+        sessionObservers.append(nc.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: nil) { [weak self] _ in
+            self?.updateLatency()
+        })
+        sessionObservers.append(nc.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: nil) { [weak self] note in
+            guard let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+                  AVAudioSession.InterruptionType(rawValue: raw) == .ended else { return }
+            self?.resume()
+        })
+        sessionObservers.append(nc.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil) { [weak self] _ in
+            self?.resume()
+        })
+    }
+
+    private func resume() {
+        queue.async {
+            guard self.running, !self.engine.isRunning else { return }
+            try? AVAudioSession.sharedInstance().setActive(true)
+            self.engine.prepare()
+            if (try? self.engine.start()) != nil { self.player.play() }
+            self.updateLatency()
+        }
+    }
+
+    /// 声の入力を外す（入力ノードを使っていないときは触らない）
+    private func removeInput() {
+        if usesInput {
+            engine.inputNode.removeTap(onBus: 0)
+            try? engine.inputNode.setVoiceProcessingEnabled(false)
+        }
+        usesInput = false
+        inputContinuation?.finish()
+        inputContinuation = nil
+        let analyzer = self.analyzer
+        self.analyzer = nil
+        self.transcriber = nil
+        Task { try? await analyzer?.finalizeAndFinishThroughEndOfInput() }
     }
 
     private func feed(_ buffer: AVAudioPCMBuffer) {
@@ -257,7 +366,10 @@ final class SrdcVoiceEngine: @unchecked Sendable {
                     guard gen == self.generation, reply == self.currentReply else { return }
                     self.pendingBuffers -= 1
                     self.playedFrames += AVAudioFramePosition(frames)
-                    if self.replyEnded && self.pendingBuffers == 0 { self.finishReply(interrupted: false) }
+                    if self.replyEnded && self.pendingBuffers == 0 {
+                        self.finishReply(interrupted: false)
+                        self.attachInputIfIdle()
+                    }
                 }
             }
             if !self.player.isPlaying { self.player.play() }
@@ -268,7 +380,10 @@ final class SrdcVoiceEngine: @unchecked Sendable {
         queue.async {
             guard reply == self.currentReply else { return }
             self.replyEnded = true
-            if self.pendingBuffers == 0 { self.finishReply(interrupted: false) }
+            if self.pendingBuffers == 0 {
+                self.finishReply(interrupted: false)
+                self.attachInputIfIdle()
+            }
         }
     }
 
@@ -322,20 +437,20 @@ final class SrdcVoiceEngine: @unchecked Sendable {
             let r = running
             running = false
             inUtterance = false
+            if let p = pendingInput {
+                pendingInput = nil
+                p.continuation.finish()
+                Task { try? await p.recognition.analyzer.finalizeAndFinishThroughEndOfInput() }
+            }
             if r { player.stop() }
             finishReply(interrupted: true)
             return r
         }
         guard wasRunning else { return }
-        engine.inputNode.removeTap(onBus: 0)
         engine.mainMixerNode.removeTap(onBus: 0)
         engine.stop()
-        inputContinuation?.finish()
-        inputContinuation = nil
         resultsTask?.cancel()
-        let analyzer = self.analyzer
-        self.analyzer = nil
-        Task { try? await analyzer?.finalizeAndFinishThroughEndOfInput() }
+        removeInput()
     }
 }
 
@@ -372,4 +487,32 @@ public func srdc_voice_playback_ms(_ reply: Int32) -> Float {
 @_cdecl("srdc_voice_output_level")
 public func srdc_voice_output_level() -> Float {
     SrdcVoiceEngine.shared.outputLevel
+}
+
+// MARK: アプリの準備と状態
+
+/// kind: 0=許可の要求が済んだ 1=バックグラウンドに入った 2=前面に戻る
+public typealias SrdcAppCallback = @convention(c) (Int32) -> Void
+
+private var appObservers: [NSObjectProtocol] = []
+
+/// 起動時に接続より前に1回だけ呼ぶ。マイクと音声認識の許可を求め（済んでいればすぐ返る）、済んだら 0 を返す。
+/// バックグラウンド入り（1）と前面復帰（2）はメインスレッドで知らせる
+@_cdecl("srdc_app_prepare")
+public func srdc_app_prepare(_ callback: SrdcAppCallback?) {
+    guard let callback else { return }
+    DispatchQueue.main.async {
+        if appObservers.isEmpty {
+            let nc = NotificationCenter.default
+            appObservers.append(nc.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { _ in callback(1) })
+            appObservers.append(nc.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { _ in callback(2) })
+        }
+    }
+    Task {
+        // 断られても続ける（返事の再生は許可なしで動く）
+        if await AVAudioApplication.requestRecordPermission() {
+            _ = await withCheckedContinuation { c in SFSpeechRecognizer.requestAuthorization { c.resume(returning: $0) } }
+        }
+        callback(0)
+    }
 }

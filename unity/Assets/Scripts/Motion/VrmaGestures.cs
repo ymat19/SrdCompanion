@@ -1,10 +1,8 @@
-// .vrma（VRoid の VRMA_MotionPack など）の読み込みと、今のポーズへのフェード付き重ね合わせ。
+// .vrma（VRoid の VRMA_MotionPack など、ビルド時に取り込んだもの）の再生と、今のポーズへのフェード付き重ね合わせ。
 // Vrm10Runtime.VrmAnimation は使わない（表情を毎フレーム上書きするため）。
-// ControlRig のボーンに直接書き、そのあと Vrm10Instance（実行順 11000）が実ボーンへ写す。
+// .vrma の再生結果を Humanoid のポーズ（筋肉の値）として取り、アバターの今のポーズに重みで混ぜる（Unity の Humanoid のリターゲット）。
 using System;
 using System.Collections.Generic;
-using System.Threading.Tasks;
-using UniGLTF;
 using UniVRM10;
 using UnityEngine;
 
@@ -17,9 +15,9 @@ namespace SrdCompanion.Motion
 
         sealed class Clip
         {
-            public RuntimeGltfInstance Instance;
-            public Vrm10AnimationInstance Anim;
+            public GameObject Instance;
             public Animation Animation;
+            public HumanPoseHandler Pose;
             public float Length;
         }
 
@@ -43,23 +41,28 @@ namespace SrdCompanion.Motion
         /// <summary>今いちばん強く効いている身振りの重み（0..1）</summary>
         public float Weight { get; private set; }
 
-        public async Task LoadAsync(string name, byte[] bytes)
+        /// <summary>ビルド時に取り込んだ .vrma（UniVRM のインポーターが作るプレハブ）を名前で登録する</summary>
+        public void Add(string name, GameObject vrma)
         {
-            if (_clips.ContainsKey(name)) return;
-            using var data = new GlbBinaryParser(bytes, name).Parse();
-            using var loader = new VrmAnimationImporter(new VrmAnimationData(data));
-            var instance = await loader.LoadAsync(new ImmediateCaller());
-            if (instance == null) return;
-            instance.transform.SetParent(_parent, false);
+            if (string.IsNullOrEmpty(name) || vrma == null || _clips.ContainsKey(name)) return;
+            var instance = UnityEngine.Object.Instantiate(vrma, _parent, false);
             instance.name = $"VRMA {name}";
             var anim = instance.GetComponent<Vrm10AnimationInstance>();
-            anim.ShowBoxMan(false);
+            if (anim != null) anim.ShowBoxMan(false);
             var animation = instance.GetComponent<Animation>();
+            var animator = instance.GetComponent<Animator>();
+            if (animation == null || animator == null || animator.avatar == null || !animator.avatar.isHuman)
+            {
+                Debug.LogWarning($"VrmaGestures: {name}.vrma に Animation か Humanoid が無い");
+                UnityEngine.Object.Destroy(instance);
+                return;
+            }
             animation.playAutomatically = false;
             animation.Stop();
             float length = animation.clip != null ? animation.clip.length : 0f;
             if (animation.clip != null) animation[animation.clip.name].wrapMode = WrapMode.ClampForever;
-            _clips[name] = new Clip { Instance = instance, Anim = anim, Animation = animation, Length = length };
+            var pose = new HumanPoseHandler(animator.avatar, instance.transform);
+            _clips[name] = new Clip { Instance = instance, Animation = animation, Length = length, Pose = pose };
         }
 
         public bool Play(string name, float intensity)
@@ -87,8 +90,10 @@ namespace SrdCompanion.Motion
             foreach (var a in _active) a.End = Mathf.Min(a.End, now + FadeOut);
         }
 
-        /// <summary>今の ControlRig のポーズに、再生中の身振りを重みで重ねる</summary>
-        public void Apply(Vrm10RuntimeControlRig rig)
+        HumanPose _current, _gesture;
+
+        /// <summary>アバターの今のポーズ（sink）に、再生中の身振りを重みで重ねる</summary>
+        public void Apply(HumanPoseHandler sink)
         {
             float now = Time.time;
             _active.RemoveAll(a =>
@@ -98,39 +103,30 @@ namespace SrdCompanion.Motion
                 return true;
             });
             Weight = 0f;
-            if (_active.Count == 0 || rig == null) return;
+            if (_active.Count == 0 || sink == null) return;
 
-            var sinkT = (ITPoseProvider)rig;
-            var hips = rig.GetBoneTransform(HumanBodyBones.Hips);
-            var rigRoot = hips.parent;
-            var hipsRaw = rigRoot.InverseTransformPoint(hips.position);
-            var sinkHipsT = sinkT.GetWorldTransform(HumanBodyBones.Hips).Value.Translation;
-
+            sink.GetHumanPose(ref _current);
             foreach (var a in _active)
             {
                 float w = a.Weight(now);
                 if (w <= 0f) continue;
                 Weight = Mathf.Max(Weight, w);
-                var (pose, tpose) = a.Clip.Anim.ControlRig;
-                foreach (var (bone, parent) in sinkT.EnumerateBoneParentPairs())
-                {
-                    var t = rig.GetBoneTransform(bone);
-                    if (t == null) continue;
-                    t.localRotation = Quaternion.Slerp(t.localRotation, pose.GetNormalizedLocalRotation(bone, parent), w);
-                }
-                // 腰の位置: Vrm10Retarget と同じく身長比で合わせる
-                var srcHipsT = tpose.GetWorldTransform(HumanBodyBones.Hips).Value.Translation;
-                float scale = srcHipsT.y != 0f ? sinkHipsT.y / srcHipsT.y : 1f;
-                var target = sinkHipsT + (pose.GetRawHipsPosition() - srcHipsT) * scale;
-                hipsRaw = Vector3.Lerp(hipsRaw, target, w);
+                a.Clip.Pose.GetHumanPose(ref _gesture);
+                for (int i = 0; i < _current.muscles.Length; i++)
+                    _current.muscles[i] = Mathf.Lerp(_current.muscles[i], _gesture.muscles[i], w);
+                _current.bodyRotation = Quaternion.Slerp(_current.bodyRotation, _gesture.bodyRotation, w);
+                _current.bodyPosition = Vector3.Lerp(_current.bodyPosition, _gesture.bodyPosition, w);
             }
-            hips.position = rigRoot.TransformPoint(hipsRaw);
+            sink.SetHumanPose(ref _current);
         }
 
         public void Dispose()
         {
             foreach (var c in _clips.Values)
-                if (c.Instance != null) c.Instance.Dispose();
+            {
+                c.Pose?.Dispose();
+                if (c.Instance != null) UnityEngine.Object.Destroy(c.Instance);
+            }
             _clips.Clear();
             _active.Clear();
         }

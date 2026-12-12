@@ -44,11 +44,6 @@ export function loadCharacter(path: string): Character {
   return c
 }
 
-/** .vrma として配信するクリップ名 */
-export function motionClips(v: Vocabulary): string[] {
-  return [...new Set(Object.values(v.gesture).map((g) => g.clip).filter((c): c is string => !!c))]
-}
-
 /** LLM のシステムプロンプト。人格＋Waffle タグの書き方（語彙から生成）。 */
 export function systemPrompt(v: Vocabulary, c: Character): string {
   const emotions = Object.keys(v.emotion).map((n) => `<${n}>`).join(' ')

@@ -14,7 +14,6 @@ services:
       - "${BACKEND_PORT:-8080}:8080"   # Unity アプリが LAN から繋ぐ
     volumes:
       - backend-data:/data
-      - ${ASSETS_HOST_DIR:-./assets}:/assets:ro   # avatar.vrm と motions/*.vrma（リポジトリには入れない）
     depends_on:
       - llm-gateway
     networks: [default, internal]

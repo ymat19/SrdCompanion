@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+# リリースゲート: 作ったアプリ（シミュレータ版）を iOS シミュレータで起動し、本物のバックエンド（上流の LLM と TTS だけ偽物）と
+# 会話させて、アバターが描かれていること・返事の声が届いて鳴ること・口が動くことを確かめる。
+# 引数: <.app のパス> <バックエンドの URL>
+# アプリの状態はアプリ内の E2eProbe（SRDC_E2E ビルドだけ）が Documents/e2e.json に書く。
+set -euo pipefail
+APP="$1"
+BACKEND_URL="$2"
+BUNDLE_ID=com.ymat19.srdcompanion
+OUT="${RUNNER_TEMP:-/tmp}/e2e"
+mkdir -p "$OUT"
+
+# いちばん新しい iOS ランタイムの iPhone を1台作って起動する
+read -r RUNTIME DEVTYPE < <(xcrun simctl list -j runtimes devicetypes | python3 -c '
+import json, sys
+d = json.load(sys.stdin)
+rt = [r for r in d["runtimes"] if r.get("isAvailable") and r["identifier"].startswith("com.apple.CoreSimulator.SimRuntime.iOS")]
+rt.sort(key=lambda r: [int(x) for x in r["version"].split(".")])
+r = rt[-1]
+names = {t["identifier"] for t in r.get("supportedDeviceTypes", [])} or {t["identifier"] for t in d["devicetypes"]}
+iphones = [t for t in d["devicetypes"] if t["identifier"] in names and t["name"].startswith("iPhone") and "SE" not in t["name"]]
+print(r["identifier"], iphones[-1]["identifier"])
+')
+echo "runtime: $RUNTIME, device: $DEVTYPE"
+UDID=$(xcrun simctl create srdc-e2e "$DEVTYPE" "$RUNTIME")
+cleanup() { xcrun simctl shutdown "$UDID" >/dev/null 2>&1 || true; xcrun simctl delete "$UDID" >/dev/null 2>&1 || true; }
+trap cleanup EXIT
+xcrun simctl boot "$UDID"
+xcrun simctl bootstatus "$UDID" -b >/dev/null
+
+xcrun simctl install "$UDID" "$APP"
+# 実機で利用者が許可したのと同じ状態にして、本番と同じ声の経路（マイク→認識、再生）で動かす。
+# シミュレータに声は入れられないので、話しかける言葉だけ E2eProbe が文字で送る
+xcrun simctl privacy "$UDID" grant microphone "$BUNDLE_ID"
+xcrun simctl privacy "$UDID" grant speech-recognition "$BUNDLE_ID"
+
+SIMCTL_CHILD_SRDC_E2E_BACKEND_URL="$BACKEND_URL" \
+  xcrun simctl launch --stdout="$OUT/app.log" --stderr="$OUT/app.log" "$UDID" "$BUNDLE_ID"
+
+DATA=$(xcrun simctl get_app_container "$UDID" "$BUNDLE_ID" data)
+REPORT="$DATA/Documents/e2e.json"
+deadline=$((SECONDS + 150))
+result=1
+while (( SECONDS < deadline )); do
+  sleep 3
+  [[ -f "$REPORT" ]] || continue
+  if python3 "$(dirname "$0")/check.py" report "$REPORT" --quiet; then result=0; break; fi
+done
+
+python3 "$(dirname "$0")/check.py" report "$REPORT" || true
+# 画面: アバターが描かれているか（スクリーンショットは保存も公開もしない。許諾上アバターを外に出さない）
+xcrun simctl io "$UDID" screenshot "$OUT/screen.png" >/dev/null 2>&1
+shot=0
+python3 "$(dirname "$0")/check.py" screenshot "$OUT/screen.png" || shot=1
+rm -f "$OUT/screen.png"
+
+if (( result != 0 || shot != 0 )); then
+  echo "::error::e2e に失敗（アプリの状態・画面の判定は上のとおり）"
+  echo "--- app log (tail) ---"
+  tail -150 "$OUT/app.log" || true
+  exit 1
+fi
+echo "e2e passed"

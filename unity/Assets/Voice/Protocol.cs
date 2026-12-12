@@ -42,9 +42,7 @@ namespace SrdCompanion
         public int v;
         public string type;
         // ready
-        public string vrmUrl;
         public int vocabularyVersion;
-        public string[] motions;
         // session
         public TransportInfo transport;
         // reply_start / cues / reply_end

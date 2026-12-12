@@ -21,9 +21,9 @@ namespace SrdCompanion.MotionFinalIK
             _solver = new IKSolverLookAt();
             if (!_solver.SetChain(spine, head, new Transform[0], root))
                 throw new System.InvalidOperationException("IKSolverLookAt.SetChain failed");
-            // ControlRig のボーンは正規化済み（T ポーズで回転 0）なので、正面は常に +Z
-            foreach (var b in _solver.spine) b.axis = Vector3.forward;
-            _solver.head.axis = Vector3.forward;
+            // 実ボーンの正面の軸は、T ポーズ（Attach 直後の姿勢）でモデルの正面を向いていた軸（LookAtIK の初期化と同じ）
+            foreach (var b in _solver.spine) b.axis = Quaternion.Inverse(b.transform.rotation) * root.forward;
+            _solver.head.axis = Quaternion.Inverse(_solver.head.transform.rotation) * root.forward;
             _solver.clampSmoothing = 2;
         }
 

@@ -1,6 +1,7 @@
-// Humanoid のアニメーションクリップの一覧（アイドル、うなずき等）。
-// 中身は Asset Store の Anime Girl Idle Animations で、再配布できないのでリポジトリには入れない。
-// CI でパッケージを展開したあと、ビルド前処理（Editor/MotionLibraryBuildStep.cs）が Resources に作る。
+// 体の動きの素材の一覧。ビルド前処理（Editor/MotionAssetsBuildStep.cs）が Resources に作る。
+// - entries: Humanoid のアニメーションクリップ（Asset Store の Anime Girl Idle Animations。アイドル、うなずき等）
+// - gestures: 身振りの .vrma（VRoid の VRMA_MotionPack）を UniVRM のインポーターでビルド時に取り込んだもの
+// どちらも再配布できないのでリポジトリには入れず、CI が非公開リポジトリから入れる。
 using System;
 using UnityEngine;
 
@@ -17,7 +18,15 @@ namespace SrdCompanion.Motion
             public AnimationClip clip;
         }
 
+        [Serializable]
+        public struct Gesture
+        {
+            public string name;     // .vrma のファイル名（拡張子なし、例 VRMA_02）。Cue の clip と同じ
+            public GameObject vrma; // UniVRM の .vrma インポーターが作るプレハブ
+        }
+
         public Entry[] entries = Array.Empty<Entry>();
+        public Gesture[] gestures = Array.Empty<Gesture>();
 
         /// <summary>key を含む最初のクリップ（大文字小文字は区別しない）</summary>
         public AnimationClip Find(string key)

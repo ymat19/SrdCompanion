@@ -15,12 +15,21 @@ namespace SrdCompanion
         public event Action<string> Error;
 
         delegate void VoiceCallback(int kind, int replyId, float ms, IntPtr id, IntPtr text, int final);
+        delegate void AppCallback(int kind);
+
+        /// <summary>マイクと音声認識の許可の要求が済んだ（許可されたかは問わない）。メインスレッド（Pump）で呼ぶ</summary>
+        public static event Action PermissionsRequested;
+        /// <summary>バックグラウンドに入った。OS の通知の中で（メインスレッドで）すぐ呼ぶ</summary>
+        public static event Action EnteredBackground;
+        /// <summary>前面に戻る。メインスレッド（Pump）で呼ぶ</summary>
+        public static event Action WillEnterForeground;
 
         static readonly ConcurrentQueue<Action> Inbox = new ConcurrentQueue<Action>();
         static NativeVoiceTransport _active;
 
 #if UNITY_IOS && !UNITY_EDITOR
         const string Lib = "__Internal";
+        [DllImport(Lib)] static extern void srdc_app_prepare(AppCallback callback);
         [DllImport(Lib)] static extern void srdc_voice_start(VoiceCallback callback);
         [DllImport(Lib)] static extern void srdc_voice_stop();
         [DllImport(Lib)] static extern void srdc_voice_enqueue(int replyId, byte[] pcm, int length);
@@ -29,6 +38,7 @@ namespace SrdCompanion
         [DllImport(Lib)] static extern float srdc_voice_output_level();
         [DllImport(Lib)] static extern float srdc_voice_playback_ms(int replyId);
 #else
+        static void srdc_app_prepare(AppCallback callback) => callback(0);
         static void srdc_voice_start(VoiceCallback callback) { }
         static void srdc_voice_stop() { }
         static void srdc_voice_enqueue(int replyId, byte[] pcm, int length) { }
@@ -52,10 +62,25 @@ namespace SrdCompanion
         public void EndOfReply(int replyId) => srdc_voice_end_of_reply(replyId);
         public void Interrupt(int replyId) => srdc_voice_interrupt(replyId);
 
+        /// <summary>起動時に接続より前に1回だけ呼ぶ。許可を求め、済んだら PermissionsRequested。あわせてアプリの状態を受け始める</summary>
+        public static void PrepareApp() => srdc_app_prepare(OnAppEvent);
+
         /// <summary>メインスレッドの Update から呼ぶ</summary>
-        public void Pump()
+        public static void Pump()
         {
             while (Inbox.TryDequeue(out var a)) a();
+        }
+
+        [MonoPInvokeCallback(typeof(AppCallback))]
+        static void OnAppEvent(int kind)
+        {
+            switch (kind)
+            {
+                case 0: Inbox.Enqueue(() => PermissionsRequested?.Invoke()); break;
+                // Unity はバックグラウンドでは止まっているので、Pump を待たずに通知の中で処理する
+                case 1: EnteredBackground?.Invoke(); break;
+                case 2: Inbox.Enqueue(() => WillEnterForeground?.Invoke()); break;
+            }
         }
 
         [MonoPInvokeCallback(typeof(VoiceCallback))]

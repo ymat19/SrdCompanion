@@ -1,7 +1,8 @@
 // 体の動きに使う非公開アセット（CI が非公開リポジトリから入れる）をビルドに結びつける。
 // - Final IK は ci/import-motion-assets.sh が Assets/csc.rsp で SRDC_FINALIK を定義する → Assets/MotionFinalIK が有効になる。
 //   Final IK があるのに有効になっていなければビルドを止める
-// - Anime Girl Idle Animations の FBX から MotionLibrary を Assets/Resources/SrdcMotionLibrary.asset に作る
+// - Anime Girl Idle Animations の FBX と Assets/Motions の .vrma（UniVRM のインポーターで取り込む）から
+//   MotionLibrary を Assets/Resources/SrdcMotionLibrary.asset に作る
 // どちらも無ければ何もしない（アプリは簡易の視線と手続き的な動きで動く）。
 using System;
 using System.Collections.Generic;
@@ -19,6 +20,7 @@ namespace SrdCompanion.Editor
     {
         const string FinalIKDir = "Assets/Plugins/RootMotion/FinalIK";
         const string IdleDir = "Assets/AnimeGirlIdleAnimations/Animations";
+        const string GestureDir = "Assets/Motions";
         const string LibraryPath = "Assets/Resources/" + MotionLibrary.ResourceName + ".asset";
 
         public int callbackOrder => -100;
@@ -45,26 +47,40 @@ namespace SrdCompanion.Editor
         [MenuItem("SrdCompanion/Build Motion Library")]
         public static void BuildLibrary()
         {
-            if (!Directory.Exists(IdleDir))
+            var entries = new List<MotionLibrary.Entry>();
+            if (Directory.Exists(IdleDir))
+            {
+                foreach (var guid in AssetDatabase.FindAssets("t:Model", new[] { IdleDir }))
+                {
+                    var path = AssetDatabase.GUIDToAssetPath(guid);
+                    var importer = AssetImporter.GetAtPath(path) as ModelImporter;
+                    if (importer == null) continue;
+                    if (importer.animationType != ModelImporterAnimationType.Human)
+                        Debug.LogWarning($"MotionAssets: {path} が Humanoid ではない（{importer.animationType}）");
+                    var clip = AssetDatabase.LoadAllAssetsAtPath(path).OfType<AnimationClip>()
+                        .FirstOrDefault(c => !c.name.StartsWith("__preview__"));
+                    if (clip != null) entries.Add(new MotionLibrary.Entry { key = Path.GetFileNameWithoutExtension(path), clip = clip });
+                }
+                if (entries.Count == 0)
+                    throw new BuildFailedException($"MotionAssets: {IdleDir} はあるがクリップが取れない");
+            }
+            // 身振りの .vrma は UniVRM の .vrma インポーターがプレハブにしている
+            var gestures = new List<MotionLibrary.Gesture>();
+            if (Directory.Exists(GestureDir))
+            {
+                foreach (var path in Directory.GetFiles(GestureDir, "*.vrma"))
+                {
+                    var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(path.Replace('\\', '/'));
+                    if (prefab == null) throw new BuildFailedException($"MotionAssets: {path} を .vrma として取り込めない");
+                    gestures.Add(new MotionLibrary.Gesture { name = Path.GetFileNameWithoutExtension(path), vrma = prefab });
+                }
+            }
+            if (entries.Count == 0 && gestures.Count == 0)
             {
                 if (File.Exists(LibraryPath)) AssetDatabase.DeleteAsset(LibraryPath);
-                Debug.Log("MotionAssets: Anime Girl Idle Animations が無いので MotionLibrary は作らない");
+                Debug.Log("MotionAssets: 体の動きの素材が無いので MotionLibrary は作らない");
                 return;
             }
-            var entries = new List<MotionLibrary.Entry>();
-            foreach (var guid in AssetDatabase.FindAssets("t:Model", new[] { IdleDir }))
-            {
-                var path = AssetDatabase.GUIDToAssetPath(guid);
-                var importer = AssetImporter.GetAtPath(path) as ModelImporter;
-                if (importer == null) continue;
-                if (importer.animationType != ModelImporterAnimationType.Human)
-                    Debug.LogWarning($"MotionAssets: {path} が Humanoid ではない（{importer.animationType}）");
-                var clip = AssetDatabase.LoadAllAssetsAtPath(path).OfType<AnimationClip>()
-                    .FirstOrDefault(c => !c.name.StartsWith("__preview__"));
-                if (clip != null) entries.Add(new MotionLibrary.Entry { key = Path.GetFileNameWithoutExtension(path), clip = clip });
-            }
-            if (entries.Count == 0)
-                throw new BuildFailedException($"MotionAssets: {IdleDir} はあるがクリップが取れない");
             Directory.CreateDirectory(Path.GetDirectoryName(LibraryPath));
             var lib = AssetDatabase.LoadAssetAtPath<MotionLibrary>(LibraryPath);
             if (lib == null)
@@ -73,9 +89,10 @@ namespace SrdCompanion.Editor
                 AssetDatabase.CreateAsset(lib, LibraryPath);
             }
             lib.entries = entries.OrderBy(e => e.key).ToArray();
+            lib.gestures = gestures.OrderBy(g => g.name).ToArray();
             EditorUtility.SetDirty(lib);
             AssetDatabase.SaveAssets();
-            Debug.Log($"MotionAssets: MotionLibrary {entries.Count} clips: {string.Join(", ", entries.Select(e => e.key))}");
+            Debug.Log($"MotionAssets: MotionLibrary {entries.Count} clips, {gestures.Count} gestures: {string.Join(", ", gestures.Select(g => g.name))}");
         }
     }
 }

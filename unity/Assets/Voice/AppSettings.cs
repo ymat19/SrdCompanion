@@ -43,6 +43,11 @@ namespace SrdCompanion
         {
             get
             {
+#if SRDC_E2E
+                // シミュレータでの e2e テスト専用ビルドだけ: 接続先を環境変数で差し替える（トークンは焼き込んだ既定値のまま）
+                var e2e = Environment.GetEnvironmentVariable("SRDC_E2E_BACKEND_URL");
+                if (!string.IsNullOrEmpty(e2e)) return e2e.Trim().TrimEnd('/');
+#endif
                 var user = UserBackendUrl;
                 if (!string.IsNullOrEmpty(user)) return user;
                 var c = Candidates;

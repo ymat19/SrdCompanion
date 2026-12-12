@@ -6,9 +6,9 @@ name: ios
 on:
   push:
     branches: [main]
-    paths: ['unity/**', 'ci/import*', 'ci/ios/**', 'ci/age-cache.sh', '.github/workflows/ios.yml']
+    paths: ['unity/**', 'ci/import*', 'ci/ios/**', 'ci/age-cache.sh', 'ci/e2e/**', 'ci/asc_*', '.github/actions/unity-prepare/**', '.github/workflows/ios.yml']
   pull_request:
-    paths: ['unity/**', 'ci/import*', 'ci/ios/**', 'ci/age-cache.sh', '.github/workflows/ios.yml']
+    paths: ['unity/**', 'ci/import*', 'ci/ios/**', 'ci/age-cache.sh', 'ci/e2e/**', 'ci/asc_*', '.github/actions/unity-prepare/**', '.github/workflows/ios.yml']
   workflow_dispatch:
 
 permissions:
@@ -51,84 +51,16 @@ jobs:
       contents: read
     timeout-minutes: 90
     steps:
-      # Unity のイメージ（数 GB）の pull に約2分かかるので、最初に裏で始めてチェックアウトや素材の取り込みと重ねる
-      - name: Put Docker on the larger /mnt disk and start pulling the Unity image
-        run: |
-          sudo systemctl stop docker
-          echo '{"data-root":"/mnt/docker"}' | sudo tee /etc/docker/daemon.json
-          sudo systemctl start docker
-          nohup docker pull -q "$UNITY_IMAGE" > "$RUNNER_TEMP/unity-pull.log" 2>&1 &
-          echo $! > "$RUNNER_TEMP/unity-pull.pid"
-
       # ワークスペースは Unity のコンテナに渡すので、トークンを .git に残さない
       - uses: actions/checkout@v4
         with: { persist-credentials: false }
 
-      - name: Checkout private assets
-        uses: actions/checkout@v4
+      - name: Prepare (image, private assets, Library, connection defaults)
+        id: prep
+        uses: ./.github/actions/unity-prepare
         with:
-          repository: ymat19/SrdCompanion-assets
           ssh-key: ${{ secrets.ASSETS_REPO_SSH_KEY }}
-          path: private-assets
-          lfs: false
-
-      - name: Import Sony SRD plugin (not committed)
-        run: |
-          python3 ci/import_unitypackage.py private-assets/plugins/srdisplay-unity-plugin_v3.0.0.11040.unitypackage unity \
-            --exclude Assets/SRDisplayUnityPlugin/Samples
-          # アプリに同梱するアバター（*.vrm は .gitignore 済みで公開リポジトリには入らない）
-          git -C private-assets lfs pull --include vrm/IMERIS.vrm
-          mkdir -p unity/Assets/StreamingAssets
-          cp private-assets/vrm/IMERIS.vrm unity/Assets/StreamingAssets/avatar.vrm
-          # Final IK と待機モーション（Asset Store 品、公開リポジトリには入れない）
-          [ -f ci/import-motion-assets.sh ] && bash ci/import-motion-assets.sh private-assets unity
-          rm -rf private-assets
-
-      # Library には取り込んだ有償・再配布不可の素材が入る。公開リポジトリの Actions キャッシュは
-      # fork からの PR の実行でも復元できるので、age で暗号化して置く（鍵は fork には渡らない secret）
-      # 鍵は GameCI の文書どおり Assets、Packages、ProjectSettings のハッシュ（https://game.ci/docs/github/getting-started）。
-      # 完全一致したときは保存しない
-      - name: Restore Unity Library (age-encrypted)
-        id: library
-        uses: actions/cache/restore@v4
-        with:
-          path: library.tar.zst.age
-          key: unity-library-ios-age-${{ hashFiles('unity/Assets/**', 'unity/Packages/**', 'unity/ProjectSettings/**') }}
-          restore-keys: unity-library-ios-age-
-
-      - name: Decrypt Unity Library
-        if: hashFiles('library.tar.zst.age') != ''
-        env:
-          CACHE_SSH_KEY: ${{ secrets.ASSETS_REPO_SSH_KEY }}
-        run: |
-          # 開けなければ捨てて、Library なしで作る（取り込みからやり直すだけで、ビルドは正しい）
-          bash ci/age-cache.sh unpack library.tar.zst.age unity \
-            || { echo "::warning::Library のキャッシュを開けなかった。キャッシュなしで作る"; rm -rf unity/Library; }
-          rm -f library.tar.zst.age
-
-      - name: Wait for the Unity image
-        run: |
-          while kill -0 "$(cat "$RUNNER_TEMP/unity-pull.pid")" 2>/dev/null; do sleep 1; done
-          cat "$RUNNER_TEMP/unity-pull.log"
-          docker image inspect "$UNITY_IMAGE" >/dev/null 2>&1 || docker pull -q "$UNITY_IMAGE"
-          df -h / /mnt
-
-      # アプリに焼く接続の既定値（入力なしで接続するため）。Assets/Resources/SrdcDefaults.json は gitignore 済み
-      - name: Write connection defaults
-        env:
-          # アプリ専用トークンは既存の secret から導く（secrets ワークフローが LXC の APP_TOKEN に入れる値と同じ式）
-          APP_TOKEN_KEY: ${{ secrets.ASSETS_REPO_SSH_KEY }}
-          BACKEND_URLS: http://srdcompanion.local:8080,http://192.168.0.24:8080
-        run: |
-          mkdir -p unity/Assets/Resources
-          python3 - <<'PY'
-          import hashlib, hmac, json, os
-          token = hmac.new(os.environ["APP_TOKEN_KEY"].encode(), b"srdcompanion-app-token-v1", hashlib.sha256).hexdigest()
-          print(f"::add-mask::{token}")
-          urls = [u.strip() for u in os.environ["BACKEND_URLS"].split(",") if u.strip()]
-          with open("unity/Assets/Resources/SrdcDefaults.json", "w") as f:
-              json.dump({"backendUrls": urls, "sharedToken": token}, f)
-          PY
+          image: ${{ env.UNITY_IMAGE }}
 
       - name: Build Xcode project
         uses: game-ci/unity-builder@v4
@@ -153,17 +85,17 @@ jobs:
 
       # コンパイルに失敗しても取り込み済みの Library は次回に使えるので、成否によらず保存する
       - name: Encrypt Unity Library
-        if: always() && steps.library.outputs.cache-hit != 'true'
+        if: always() && steps.prep.outputs.cache-hit != 'true'
         env:
           CACHE_SSH_KEY: ${{ secrets.ASSETS_REPO_SSH_KEY }}
         run: '[ ! -d unity/Library ] || bash ci/age-cache.sh pack unity Library library.tar.zst.age'
 
       - name: Save Unity Library (age-encrypted)
-        if: always() && steps.library.outputs.cache-hit != 'true' && hashFiles('library.tar.zst.age') != ''
+        if: always() && steps.prep.outputs.cache-hit != 'true' && hashFiles('library.tar.zst.age') != ''
         uses: actions/cache/save@v4
         with:
           path: library.tar.zst.age
-          key: ${{ steps.library.outputs.cache-primary-key }}
+          key: ${{ steps.prep.outputs.cache-primary-key }}
 
       # App Store は 1024px のアイコンが無いと受け付けないので、Xcode 側のカタログを差し替える
       - name: App icon
@@ -183,6 +115,133 @@ jobs:
           name: xcode-project
           path: xcode-project.tgz.enc
           retention-days: 1
+
+  # e2e 用のシミュレータ版の書き出し。実機用（unity）の後に同じライセンスの列で動かし、sign は待たせない。
+  # Library は unity が保存したものを読むだけ（同じ iOS ターゲットなので取り込み直しはほぼ無い）
+  unity-sim:
+    needs: unity
+    runs-on: ubuntu-latest
+    concurrency:
+      group: unity-license-${{ github.event_name == 'pull_request' && 'pr' || 'main' }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+
+      - name: Prepare (image, private assets, Library, connection defaults)
+        uses: ./.github/actions/unity-prepare
+        with:
+          ssh-key: ${{ secrets.ASSETS_REPO_SSH_KEY }}
+          image: ${{ env.UNITY_IMAGE }}
+
+      - name: Build Xcode project for the iOS Simulator
+        uses: game-ci/unity-builder@v4
+        env:
+          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+        with:
+          customImage: ${{ env.UNITY_IMAGE }}
+          projectPath: unity
+          targetPlatform: iOS
+          buildMethod: SrdCompanion.Editor.BuildIOS.BuildSimulator
+          buildName: ios-sim
+          buildsPath: build
+          versioning: Custom
+          version: ${{ env.APP_VERSION }}
+          customParameters: -buildNumber ${{ github.run_number }}
+          allowDirtyBuild: true
+          runAsHostUser: true
+
+      # 中身は再配布できない素材とトークンを含むので、暗号化して渡す
+      - name: Pack Xcode project (encrypted)
+        env:
+          ARTIFACT_KEY: ${{ secrets.ASSETS_REPO_SSH_KEY }}
+        run: |
+          tar -czf - -C build/iOS ios-sim | openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -pass env:ARTIFACT_KEY -out xcode-sim.tgz.enc
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: xcode-sim
+          path: xcode-sim.tgz.enc
+          retention-days: 1
+
+  # 作ったアプリ（シミュレータ版）を iOS シミュレータで起動し、本物のバックエンド（上流の LLM と TTS だけ偽物）と会話させる。
+  # TestFlight への配信はこれを待たない。main で落ちたら withdraw がそのビルドを取り下げる
+  e2e:
+    needs: unity-sim
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            ci
+            backend
+            agent
+
+      - uses: actions/download-artifact@v4
+        with: { name: xcode-sim }
+
+      - name: Unpack
+        env:
+          ARTIFACT_KEY: ${{ secrets.ASSETS_REPO_SSH_KEY }}
+        run: |
+          OPENSSL=$(ls /opt/homebrew/opt/openssl@3/bin/openssl /usr/local/opt/openssl@3/bin/openssl 2>/dev/null | head -1)
+          "${OPENSSL:-openssl}" enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:ARTIFACT_KEY -in xcode-sim.tgz.enc | tar -xzf -
+          rm -f xcode-sim.tgz.enc
+
+      - name: Select Xcode
+        run: |
+          latest=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
+          if [ -n "$latest" ]; then sudo xcode-select -s "$latest"; fi
+          xcodebuild -version
+
+      - name: Build for Simulator
+        run: |
+          xcodebuild -project ios-sim/Unity-iPhone.xcodeproj -scheme Unity-iPhone -configuration Release \
+            -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/dd" \
+            ARCHS=arm64 CODE_SIGNING_ALLOWED=NO build > "$RUNNER_TEMP/xcodebuild.log" 2>&1 || {
+              grep -E "error:|Undefined symbols|ld: " "$RUNNER_TEMP/xcodebuild.log" | head -80
+              tail -60 "$RUNNER_TEMP/xcodebuild.log"
+              exit 1
+            }
+          tail -5 "$RUNNER_TEMP/xcodebuild.log"
+
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+
+      - name: Backend (real server, fake LLM and TTS upstreams)
+        env:
+          APP_TOKEN_KEY: ${{ secrets.ASSETS_REPO_SSH_KEY }}
+        run: |
+          # アプリに焼き込んだトークンと同じ式（本番の LXC の APP_TOKEN も同じ）
+          APP_TOKEN=$(python3 -c 'import hashlib,hmac,os; print(hmac.new(os.environ["APP_TOKEN_KEY"].encode(), b"srdcompanion-app-token-v1", hashlib.sha256).hexdigest())')
+          echo "::add-mask::$APP_TOKEN"
+          (cd backend && npm ci --silent && npm run build --silent)
+          mkdir -p "$RUNNER_TEMP/backend-data"
+          nohup node ci/e2e/fake-upstreams.mjs 18081 > "$RUNNER_TEMP/fake.log" 2>&1 &
+          (cd backend && PORT=18080 SHARED_TOKEN="$(openssl rand -hex 16)" APP_TOKEN="$APP_TOKEN" \
+            LLM_BASE_URL=http://127.0.0.1:18081/v1 LLM_MODEL=e2e ANIWAFFLE_BASE_URL=http://127.0.0.1:18081 ANIWAFFLE_API_KEY=e2e \
+            AGENT_DIR=../agent DATA_DIR="$RUNNER_TEMP/backend-data" \
+            nohup node dist/src/index.js > "$RUNNER_TEMP/backend.log" 2>&1 &)
+          for i in $(seq 30); do nc -z 127.0.0.1 18080 && break; sleep 1; done
+          nc -z 127.0.0.1 18080 || { cat "$RUNNER_TEMP/backend.log"; exit 1; }
+
+      - name: Run the app in the iOS Simulator
+        run: |
+          pip3 install --quiet --break-system-packages pillow 2>/dev/null || pip3 install --quiet pillow
+          APP=$(ls -d "$RUNNER_TEMP"/dd/Build/Products/Release-iphonesimulator/*.app | head -1)
+          bash ci/e2e/run-simulator.sh "$APP" http://127.0.0.1:18080
+
+      - name: Backend log
+        if: always()
+        run: |
+          grep -v '"metric"' "$RUNNER_TEMP/backend.log" 2>/dev/null | tail -40 || true
+          tail -5 "$RUNNER_TEMP/fake.log" 2>/dev/null || true
 
   # Actions キャッシュの掃除（main だけ）。以前の平文の Library キャッシュと試験用の別形式を消し、
   # 暗号化した Library は新しい2つだけ残す
@@ -315,3 +374,38 @@ jobs:
         run: |
           rm -rf "$RUNNER_TEMP/asc"
           [ -z "${SSH_AGENT_PID:-}" ] || kill "$SSH_AGENT_PID" 2>/dev/null || true
+
+  # e2e が落ちたら、同じ実行で上げたビルドを TestFlight から取り下げる（期限切れにする）
+  withdraw:
+    needs: [e2e, sign]
+    if: always() && needs.e2e.result == 'failure' && needs.sign.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v4
+        with: { sparse-checkout: ci }
+
+      - name: Expire the build in TestFlight
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        run: |
+          pip install --quiet 'pyjwt[crypto]==2.10.1'
+          python3 ci/asc_expire_build.py "${{ github.run_number }}"
+          echo "::error::e2e に失敗したので build ${{ github.run_number }} を TestFlight から取り下げた"
+
+      # 取り下げたことと直す対象を Issue に残す（赤いジョブだけだと次の push で埋もれる）
+      - name: Open an issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          gh api "repos/${{ github.repository }}/issues" \
+            -f title="build ${{ github.run_number }} を TestFlight から取り下げた（e2e 不合格）" \
+            -f body="main の ${{ github.sha }} から作った build ${{ github.run_number }} は e2e に通らなかったので、TestFlight で期限切れにした。
+          e2e の結果: ${RUN_URL}
+          直して main に入れると、次の build が TestFlight に上がる。" >/dev/null

@@ -1,8 +1,7 @@
-// アプリの骨格: VRM を読み込んで ELF-MN1 の表示空間に置く。
+// アプリの骨格: アバターを ELF-MN1 の表示空間（無ければ端末の画面）に置く。
 // 接続と音声は VoiceSession（Assets/Voice）、表情と口パクは AvatarRig（Scripts/Avatar）が受け持つ。
-// VRM は起動時に端末の保存分か同梱分をすぐ出し、ready でバックエンドの VRM が変わっていれば差し替える。
+// アバターはビルド時に VRM から取り込んだもの（BuildIOS.EnsureAvatar）を起動時に置く。
 using System;
-using System.Threading.Tasks;
 using SRD.Core;
 using UniVRM10;
 using UnityEngine;
@@ -16,6 +15,9 @@ namespace SrdCompanion
 
         [Tooltip("ELF-MN1 と端末の画面の切り替え（無ければ付ける）")]
         public DisplayModeController displayMode;
+
+        [Tooltip("アバター（ビルド時に VRM から取り込んだもの。CI がシーンに設定する）")]
+        public GameObject avatarPrefab;
 
         [Tooltip("アバターの身長をこの割合で表示空間の高さに収める")]
         [Range(0.3f, 1f)] public float fillRatio = 0.9f;
@@ -34,8 +36,10 @@ namespace SrdCompanion
         public event Action<Vrm10Instance> AvatarLoaded;
 
         Vrm10Instance _avatar;
-        bool _loadingAvatar;
         string _status = "";
+
+        /// <summary>画面の状態表示（アプリの問題があればそれ、無ければ接続と音声の状態）</summary>
+        public string StatusText => string.IsNullOrEmpty(_status) ? voice?.Status : _status;
 
         void Awake()
         {
@@ -50,86 +54,34 @@ namespace SrdCompanion
             }
             if (voice == null) voice = GetComponent<VoiceSession>();
             if (voice == null) voice = gameObject.AddComponent<VoiceSession>();
-            voice.Ready += OnReady;
             if (rig == null) rig = GetComponent<AvatarRig>();
             if (rig == null)
             {
                 rig = gameObject.AddComponent<AvatarRig>();
                 rig.voice = voice;
             }
+#if SRDC_E2E
+            gameObject.AddComponent<E2eProbe>();
+#endif
         }
 
-        async void Start()
+        void Start()
         {
-            // バックエンドを待たずに、前回の VRM か同梱の VRM を出す
-            var bytes = AvatarSource.LoadLocal(out var from);
-            if (bytes == null) return;
-            _loadingAvatar = true;
-            try
+            if (avatarPrefab == null)
             {
-                await ShowAvatarAsync(bytes, from);
-            }
-            finally
-            {
-                _loadingAvatar = false;
-            }
-        }
-
-        void OnDestroy()
-        {
-            if (voice != null) voice.Ready -= OnReady;
-        }
-
-        async void OnReady(ServerMessage ready)
-        {
-            if (_loadingAvatar || string.IsNullOrEmpty(ready.vrmUrl)) return;
-            _loadingAvatar = true;
-            try
-            {
-                if (_avatar == null) _status = "VRM を読み込み中";
-                var r = await AvatarSource.FetchAsync(AppSettings.HttpUri(ready.vrmUrl), AppSettings.SharedToken);
-                if (r.error != null)
-                {
-                    // 手元の VRM が出ていればそのまま使う
-                    if (_avatar == null) _status = $"VRM を取得できない: {r.error}";
-                    return;
-                }
-                if (r.bytes != null) await ShowAvatarAsync(r.bytes, "バックエンド");
-                else if (_avatar == null && r.notModified)
-                {
-                    var bytes = AvatarSource.LoadLocal(out var from);
-                    if (bytes != null) await ShowAvatarAsync(bytes, from);
-                }
-            }
-            finally
-            {
-                _loadingAvatar = false;
-            }
-        }
-
-        async Task ShowAvatarAsync(byte[] bytes, string from)
-        {
-            Vrm10Instance avatar;
-            try
-            {
-                avatar = await Vrm10.LoadBytesAsync(bytes, canLoadVrm0X: true, showMeshes: true);
-            }
-            catch (Exception e)
-            {
-                Debug.LogException(e);
-                avatar = null;
-            }
-            if (avatar == null)
-            {
-                _status = $"VRM を読めない（{from}）";
+                _status = "アバターがビルドに入っていない";
                 return;
             }
-            if (_avatar != null) Destroy(_avatar.gameObject);
+            var avatar = Instantiate(avatarPrefab).GetComponent<Vrm10Instance>();
+            if (avatar == null)
+            {
+                _status = "アバターが VRM ではない";
+                return;
+            }
             _avatar = avatar;
             PlaceAvatar(_avatar.gameObject);
             displayMode.SetTarget(_avatar.transform);
             rig.Attach(_avatar);
-            _status = "";
             AvatarLoaded?.Invoke(_avatar);
         }
 
@@ -161,8 +113,7 @@ namespace SrdCompanion
             float w = Screen.width / s - 20;
             GUILayout.BeginArea(new Rect(10, 40, w, Screen.height / s - 50));
             var display = displayMode != null && displayMode.Mode == DisplayMode.SpatialRealityDisplay ? "ELF-MN1" : "画面";
-            var status = string.IsNullOrEmpty(_status) ? voice?.Status : _status;
-            GUILayout.Label($"{State} / {display} / {status}");
+            GUILayout.Label($"{State} / {display} / {StatusText}");
             voice?.DrawGui();
             GUILayout.EndArea();
         }
