@@ -30,7 +30,16 @@ namespace SrdCompanion
             public int speechStarts;
             public int audioBytes;
             public float maxOpenness;
+            // 画面の表示（CompanionHud）。一度でも見えたか
+            public bool hud;
+            public bool hudUserBubble;
+            public bool hudThinking;
+            public bool hudReplyBubble;
+            public List<string> micStates = new List<string>();
         }
+
+        const string Greeting = "こんにちは";
+        CompanionHud _hud;
 
         CompanionApp _app;
         readonly Report _r = new Report();
@@ -40,6 +49,7 @@ namespace SrdCompanion
         void Start()
         {
             _app = GetComponent<CompanionApp>();
+            _hud = GetComponent<CompanionHud>();
             _path = Path.Combine(Application.persistentDataPath, "e2e.json");
             var v = _app.voice;
             v.AudioReceived += (id, pcm) => _r.audioBytes += pcm.Length;
@@ -66,9 +76,18 @@ namespace SrdCompanion
             if (_app.Avatar != null && v.InSession && _r.replies == 0
                 && (_sentAt < 0 || now - _sentAt > 20f))
             {
-                v.SendText("こんにちは");
+                v.SendText(Greeting);
                 _sentAt = now;
                 _r.sent++;
+            }
+
+            if (_hud != null)
+            {
+                _r.hud = true;
+                _r.hudUserBubble |= _hud.UserBubbleShown && _hud.UserBubbleText == Greeting;
+                _r.hudThinking |= _hud.ThinkingShown;
+                _r.hudReplyBubble |= _hud.ReplyBubbleShown;
+                if (_hud.MicState.Length > 0 && !_r.micStates.Contains(_hud.MicState)) _r.micStates.Add(_hud.MicState);
             }
 
             var status = _app.StatusText ?? "";

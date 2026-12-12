@@ -31,8 +31,10 @@ namespace SrdCompanion
         public event Action<int, byte[]> AudioReceived;
         /// <summary>バックエンドが返答を送り終えた（replyId, interrupted）</summary>
         public event Action<int, bool> ReplyEnded;
-        /// <summary>字幕（role: user / assistant, text, final）</summary>
+        /// <summary>字幕（role: user / assistant, text, final）。backend から届いたもの</summary>
         public event Action<string, string, bool> Transcript;
+        /// <summary>この端末で認識した利用者の発話（text, final）。途中結果もすぐ届く。画面表示用（backend の往復を待たない）</summary>
+        public event Action<string, bool> UserTranscript;
 
         public CompanionState State { get; private set; } = CompanionState.Idle;
         /// <summary>診断用の状態（e2e の記録用。画面にもログにも出さない。発話や返事の本文は入れない）</summary>
@@ -44,6 +46,8 @@ namespace SrdCompanion
         public int CurrentReplyId => _replyId;
         /// <summary>再生中の音量（0〜1）。口パク用</summary>
         public float LipSyncLevel => _voice?.OutputLevel ?? 0f;
+        /// <summary>マイクの入力の大きさ（0〜1）。画面のマイク表示用</summary>
+        public float InputLevel => _voice?.InputLevel ?? 0f;
         /// <summary>今の返答の再生位置（ms）。Cue・表情・口の形はこの時計1本で進める。鳴っていなければ負</summary>
         public float PlaybackMs => _voice != null && _replyId >= 0 ? _voice.PlaybackMs(_replyId) : -1f;
 
@@ -113,6 +117,7 @@ namespace SrdCompanion
             OnUserSpeechStarted();
             _typedSeq++;
             _ = _backend.SendAsync(ClientMessages.UserText($"t{_typedSeq}", text.Trim(), true));
+            UserTranscript?.Invoke(text.Trim(), true);
             SetState(CompanionState.Thinking);
         }
 
@@ -273,6 +278,7 @@ namespace SrdCompanion
             voice.UserText += (id, text, final) =>
             {
                 _ = _backend?.SendAsync(ClientMessages.UserText(id, text, final));
+                UserTranscript?.Invoke(text, final);
                 if (final) SetState(string.IsNullOrWhiteSpace(text) ? CompanionState.Idle : CompanionState.Thinking);
             };
             voice.RemoteSpeechStarted += replyId =>

@@ -14,58 +14,16 @@
     flex-grow: 1;
 }
 
-/* 上: 状態 */
+/* 上: クレジットの ⓘ だけ */
 .topbar {
     flex-direction: row;
-    justify-content: center;
+    justify-content: flex-end;
     align-items: center;
     height: 44px;
     margin: 8px 12px 0 12px;
 }
 
-.pill {
-    flex-direction: row;
-    align-items: center;
-    padding: 8px 16px;
-    border-radius: 18px;
-    background-color: rgba(18, 18, 24, 0.55);
-    transition-property: background-color, opacity;
-    transition-duration: 0.3s;
-}
-
-.pill__dot {
-    width: 10px;
-    height: 10px;
-    border-radius: 5px;
-    margin-right: 8px;
-    background-color: rgb(161, 161, 170);
-    transition-property: background-color, scale;
-    transition-duration: 0.3s, 0.6s;
-    transition-timing-function: ease-in-out;
-}
-
-.pill__dot.is-pulse {
-    scale: 1.6 1.6;
-}
-
-.pill__label {
-    font-size: 15px;
-    -unity-font-style: bold;
-    padding: 0;
-    margin: 0;
-    color: rgb(255, 255, 255);
-}
-
-.state-connecting .pill__dot { background-color: rgb(161, 161, 170); }
-.state-offline .pill__dot { background-color: rgb(248, 113, 113); }
-.state-idle .pill__dot { background-color: rgb(161, 161, 170); }
-.state-listening .pill__dot { background-color: rgb(74, 222, 128); }
-.state-thinking .pill__dot { background-color: rgb(251, 191, 36); }
-.state-speaking .pill__dot { background-color: rgb(96, 165, 250); }
-
 .icon-button {
-    position: absolute;
-    right: 0;
     width: 36px;
     height: 36px;
     margin: 0;
@@ -83,46 +41,214 @@
     background-color: rgba(60, 60, 72, 0.75);
 }
 
-/* 下: 字幕 */
-.captions {
-    align-self: center;
-    width: 100%;
-    max-width: 640px;
-    /* 画面の下 1/4 に収める（中央はキャラの場所。e2e のスクリーンショット判定も中央を見る） */
-    max-height: 20%;
-    overflow: hidden;
-    padding: 12px 16px;
+/* 下: 左にマイク、右に利用者の吹き出し */
+.bottombar {
+    flex-direction: row;
+    align-items: flex-end;
     margin: 0 12px 16px 12px;
-    border-radius: 18px;
+}
+
+/* マイク。色で状態を表す（灰: 待ち、水色: 声を拾っている、赤と斜線: つながっていない） */
+.mic {
+    flex-direction: row;
+    align-items: center;
+    flex-shrink: 0;
+    height: 56px;
+    padding: 0 14px;
+    border-radius: 28px;
     background-color: rgba(18, 18, 24, 0.55);
-    transition-property: opacity;
-    transition-duration: 0.4s;
+    --mic-color: rgb(161, 161, 170);
+    transition-property: background-color;
+    transition-duration: 0.2s;
 }
 
-.captions.is-hidden {
+.mic__glyph {
+    width: 24px;
+    height: 34px;
+    align-items: center;
+}
+
+.mic__capsule {
+    width: 12px;
+    height: 19px;
+    border-radius: 6px;
+    background-color: var(--mic-color);
+}
+
+.mic__cradle {
+    position: absolute;
+    top: 9px;
+    width: 20px;
+    height: 15px;
+    border-width: 0 2.5px 2.5px 2.5px;
+    border-color: var(--mic-color);
+    border-bottom-left-radius: 10px;
+    border-bottom-right-radius: 10px;
+}
+
+.mic__stem {
+    position: absolute;
+    top: 24px;
+    width: 2.5px;
+    height: 6px;
+    background-color: var(--mic-color);
+}
+
+.mic__base {
+    position: absolute;
+    top: 29px;
+    width: 12px;
+    height: 2.5px;
+    border-radius: 1px;
+    background-color: var(--mic-color);
+}
+
+.mic__slash {
+    display: none;
+    position: absolute;
+    top: 15px;
+    left: -4px;
+    width: 32px;
+    height: 3px;
+    border-radius: 1.5px;
+    background-color: var(--mic-color);
+    rotate: -50deg;
+}
+
+.mic__bars {
+    flex-direction: row;
+    align-items: center;
+    height: 28px;
+    margin-left: 10px;
+}
+
+.mic__bar {
+    width: 4px;
+    height: 4px;
+    margin: 0 2px;
+    border-radius: 2px;
+    background-color: var(--mic-color);
+}
+
+.mic--connecting { --mic-color: rgba(161, 161, 170, 0.6); }
+.mic--idle { --mic-color: rgb(212, 212, 216); }
+.mic--hearing { --mic-color: rgb(34, 211, 238); background-color: rgba(8, 51, 68, 0.75); }
+.mic--offline { --mic-color: rgb(248, 113, 113); }
+.mic--offline .mic__slash { display: flex; }
+.mic--offline .mic__bars { display: none; }
+.mic--connecting .mic__bars { opacity: 0.4; }
+
+/* 吹き出し */
+.bubble {
+    padding: 12px 16px;
+    border-radius: 20px;
+    transition-property: opacity, translate;
+    transition-duration: 0.25s;
+    transition-timing-function: ease-out;
+}
+
+.bubble.is-hidden {
     opacity: 0;
+    translate: 0 8px;
 }
 
-.caption {
+.bubble__text {
     white-space: normal;
-    -unity-text-align: middle-center;
     padding: 0;
     margin: 0;
-}
-
-.caption--user {
-    font-size: 14px;
-    color: rgba(255, 255, 255, 0.6);
-    margin-bottom: 4px;
-}
-
-.caption--reply {
     font-size: 17px;
-    color: rgb(255, 255, 255);
 }
 
-.caption.is-empty {
+.bubble__tail {
+    position: absolute;
+    width: 14px;
+    height: 14px;
+    rotate: 45deg;
+}
+
+.bubble--user {
+    flex-shrink: 1;
+    max-width: 70%;
+    margin-left: auto;
+    margin-bottom: 4px;
+    border-bottom-right-radius: 6px;
+    background-color: rgb(14, 116, 144);
+}
+
+.bubble--user .bubble__text {
+    color: rgb(255, 255, 255);
+    max-height: 120px;
+    overflow: hidden;
+}
+
+/* 認識の途中: 薄く */
+.bubble--user.is-interim {
+    background-color: rgba(14, 116, 144, 0.55);
+}
+
+.bubble--user.is-interim .bubble__text {
+    color: rgba(255, 255, 255, 0.75);
+}
+
+.bubble__tail--user {
+    right: 10px;
+    bottom: -5px;
+    background-color: rgb(14, 116, 144);
+}
+
+.bubble--user.is-interim .bubble__tail--user {
+    background-color: rgba(14, 116, 144, 0.55);
+}
+
+.bubble--reply {
+    position: absolute;
+    left: 12px;
+    top: 64px;
+    max-width: 60%;
+    border-top-left-radius: 6px;
+    background-color: rgba(255, 255, 255, 0.94);
+}
+
+.bubble--reply .bubble__text {
+    color: rgb(24, 24, 27);
+    max-height: 180px;
+    overflow: hidden;
+}
+
+.bubble--reply .bubble__text.is-empty {
     display: none;
+}
+
+.bubble__tail--reply {
+    left: 10px;
+    top: -5px;
+    background-color: rgba(255, 255, 255, 0.94);
+}
+
+/* 考え中の「…」: 3 つの点が順に跳ねる（CompanionHud が is-up を回す） */
+.thinking {
+    flex-direction: row;
+    align-items: center;
+    height: 22px;
+}
+
+.thinking.is-hidden {
+    display: none;
+}
+
+.thinking__dot {
+    width: 9px;
+    height: 9px;
+    margin: 0 3px;
+    border-radius: 4.5px;
+    background-color: rgb(113, 113, 122);
+    transition-property: translate, background-color;
+    transition-duration: 0.2s;
+}
+
+.thinking__dot.is-up {
+    translate: 0 -5px;
+    background-color: rgb(63, 63, 70);
 }
 
 /* クレジット: 下から出るシート */
