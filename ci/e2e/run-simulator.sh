@@ -33,7 +33,12 @@ xcrun simctl install "$UDID" "$APP"
 # シミュレータに声は入れられないので、話しかける言葉だけ E2eProbe が文字で送る
 # simctl privacy は GitHub の macOS ランナーで TCC への書き込みを拒否され（Operation not permitted）、音声認識にも対応しない。
 # Detox と同じ AppleSimulatorUtils で、シミュレータの TCC に直接書く。付与できなければここで落とす
-command -v applesimutils >/dev/null || { brew tap -q wix/brew && brew install -q applesimutils; }
+# 外部の tap は信頼を明示しないと読み込まれない（https://docs.brew.sh/Tap-Trust）。信頼するのは使う formula だけにする
+if ! command -v applesimutils >/dev/null; then
+  brew tap -q wix/brew
+  brew trust --formula wix/brew/applesimutils
+  brew install -q wix/brew/applesimutils
+fi
 echo "applesimutils $(applesimutils --version)"
 TCC_DB="$HOME/Library/Developer/CoreSimulator/Devices/$UDID/data/Library/TCC/TCC.db"
 # 付与した結果（TCC の service と auth_value。2 が許可）。許可が効かなかったときに、どの権限かを見分けるために出す
