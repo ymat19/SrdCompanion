@@ -1,7 +1,7 @@
 // エラーを自宅 LXC の Bugsink（Sentry 互換）へ送る設定。Sentry Unity SDK の「Programmatic Configuration」
 // （https://docs.sentry.io/platforms/unity/configuration/options/programmatic-configuration/）。
 // SDK が Unity のエラー・例外（Application.logMessageReceived）と iOS ネイティブのクラッシュ（同梱の sentry-cocoa）を拾い、
-// 送れないときは端末に溜めて次の起動で送る（EnableOfflineCaching）。
+// 送れないときは端末に溜めて次の起動で送る（設定 asset の EnableOfflineCaching。既定で有効）。
 // 設定の asset（Assets/Resources/Sentry/）はビルド時に BuildIOS.EnsureSentry が作る。
 //
 // 発話や返答の本文は送らない。Debug.Log* に書かないこと（Sentry はログをブレッドクラムとして送る）。
@@ -32,7 +32,6 @@ namespace SrdCompanion
             options.SendDefaultPii = false;
             options.AttachScreenshot = false;
             options.AttachViewHierarchy = false;
-            options.EnableOfflineCaching = true;
             options.Release = $"srdcompanion@{Application.version}";
 #if SRDC_E2E
             // e2e（シミュレータ）は CI の中で回数を数えて判定する。自宅には送らない
