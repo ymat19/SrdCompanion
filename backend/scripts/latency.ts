@@ -1,5 +1,5 @@
 // 初音声までの時間を計測する。実際の LLM（LLM_BASE_URL）と Aniwaffle TTS を使う。
-// 使い方: npm run build && LLM_BASE_URL=... ANIWAFFLE_API_KEY=... node dist/scripts/latency.js [回数]
+// 使い方（backend コンテナ内）: node dist/scripts/latency.js [回数]。コンテナ外では LLM_BASE_URL を指定する
 // 結果は JSON で標準出力に出す（秘密情報は出さない）。
 
 import { join, resolve } from 'node:path'
@@ -24,7 +24,7 @@ for (let i = 0; i < runs; i++) {
   const sample: Sample = {}
   const backend = new LocalPipelineBackend({
     llm: new OpenAICompatibleLLM({
-      baseURL: process.env.LLM_BASE_URL ?? 'http://localhost:8000/v1',
+      baseURL: process.env.LLM_BASE_URL ?? 'http://llm-gateway:8000/v1',   // backend と同じ既定（コンテナ内でそのまま動く）
       model: process.env.LLM_MODEL ?? 'haiku',
       apiKey: process.env.LLM_API_KEY,
       timeoutMs: 120_000,
