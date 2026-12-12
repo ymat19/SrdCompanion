@@ -1,14 +1,15 @@
-# backend と llm-gateway のコンテナイメージを作り、main では GHCR に出す。
-# 自宅 LXC の srdc-sync.timer がこのイメージを取り込む（deploy/README.md）。
-# Linux ランナーだけで完結する。
+# backend と llm-gateway のコンテナイメージを作り、main では GHCR に出して deploy/compose.yaml をそのイメージ（tag と digest）に書き換えてコミットする。
+# 自宅 LXC の doco-cd がそのコミットを取り込む（.doco-cd.yml、deploy/README.md）。戻すときはそのコミットを git revert する。
+# Linux ランナーだけで完結する。書き換えのコミットは GITHUB_TOKEN で push するので、他のワークフローは起動しない。
 name: images
 
 on:
   push:
     branches: [main]
-    paths: ['backend/**', 'llm-gateway/**', 'agent/**', 'deploy/**', '.github/workflows/images.yml']
+    # deploy/ は含めない（イメージを作り直す理由にならない。書き換えのコミットでも起動しない）
+    paths: ['backend/**', 'llm-gateway/**', 'agent/**', '.github/workflows/images.yml']
   pull_request:
-    paths: ['backend/**', 'llm-gateway/**', 'agent/**', 'deploy/**', '.github/workflows/images.yml']
+    paths: ['backend/**', 'llm-gateway/**', 'agent/**', 'deploy/**', '.doco-cd.yml', '.github/workflows/images.yml']
   workflow_dispatch:
 
 permissions:
@@ -45,7 +46,6 @@ jobs:
         with:
           images: ${{ env.IMAGE }}
           tags: |
-            type=raw,value=latest,enable={{is_default_branch}}
             type=sha,format=short
           labels: |
             org.opencontainers.image.title=srdcompanion-${{ matrix.component }}
@@ -72,12 +72,46 @@ jobs:
           path: /tmp/${{ matrix.component }}.tar
           retention-days: 1
 
-  # deploy/ の compose で、出来たイメージ（PR ではビルドしたもの、main では GHCR のもの）が起動することを確かめる
-  deploy-check:
+  # main: deploy/compose.yaml の image を今のコミットのイメージ（tag と digest）に書き換えてコミットする
+  pin:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     needs: [build]
+    permissions:
+      contents: write
+      packages: read
     steps:
       - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - name: Pin images
+        run: |
+          short="${GITHUB_SHA::7}"
+          for c in backend llm-gateway; do
+            img="${REGISTRY}/${GITHUB_REPOSITORY_OWNER,,}/srdcompanion-$c"
+            digest=$(docker buildx imagetools inspect "$img:sha-$short" --format '{{json .Manifest}}' | jq -r .digest)
+            [[ "$digest" == sha256:* ]]
+            sed -i -E "s#^(    image: $img):.*#\1:sha-$short@$digest#" deploy/compose.yaml
+          done
+          git diff --stat
+      - name: Commit
+        run: |
+          git diff --quiet && exit 0
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -qam "deploy: イメージを sha-${GITHUB_SHA::7} に固定"
+          for i in 1 2 3 4; do git pull -q --rebase origin main && git push -q origin HEAD:main && exit 0; sleep $((i * 3)); done
+          exit 1
+
+  # deploy/compose.yaml で、出来たイメージ（PR ではビルドしたもの、main では固定したもの）が起動することを確かめる。
+  # main では反映を待たせず、doco-cd の取り込みと並行して動く
+  deploy-check:
+    if: ${{ !cancelled() && !failure() }}
+    runs-on: ubuntu-latest
+    needs: [build, pin]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'pull_request' && github.sha || 'main' }}
       - uses: actions/download-artifact@v4
         if: env.PUSH != 'true'
         with: { pattern: image-*, path: /tmp/images, merge-multiple: true }
@@ -93,10 +127,26 @@ jobs:
       - name: Start like the LXC does
         working-directory: deploy
         run: |
-          cp env.example .env
-          sed -i "s/^SHARED_TOKEN=.*/SHARED_TOKEN=ci-$(openssl rand -hex 8)/; s/^ANIWAFFLE_API_KEY=.*/ANIWAFFLE_API_KEY=unused/" .env
-          echo "IMAGE_PREFIX=${REGISTRY}/${GITHUB_REPOSITORY_OWNER,,}/srdcompanion" >> .env
-          if [ "$PUSH" = true ]; then docker compose pull backend llm-gateway; fi
+          # secrets.enc.env の代わりのダミー値（doco-cd が復号して渡すキーと同じ）
+          cat > .env <<ENV
+          SHARED_TOKEN=ci-$(openssl rand -hex 8)
+          APP_TOKEN=ci-$(openssl rand -hex 8)
+          ANIWAFFLE_API_KEY=unused
+          CLAUDE_CODE_OAUTH_TOKEN=unused
+          LLM_GATEWAY_API_KEY=ci-$(openssl rand -hex 8)
+          ENV
+          if [ "$PUSH" = true ]; then
+            docker compose pull
+          else
+            # PR ではビルドしたイメージに差し替える
+            cat > compose.ci.yaml <<YAML
+          services:
+            backend: { image: "${REGISTRY}/${GITHUB_REPOSITORY_OWNER,,}/srdcompanion-backend:latest" }
+            llm-gateway: { image: "${REGISTRY}/${GITHUB_REPOSITORY_OWNER,,}/srdcompanion-llm-gateway:latest" }
+          YAML
+            export COMPOSE_FILE=compose.yaml:compose.ci.yaml
+            echo "COMPOSE_FILE=$COMPOSE_FILE" >> "$GITHUB_ENV"
+          fi
           docker compose up -d --pull never
           for i in $(seq 1 30); do curl -fsS http://127.0.0.1:8080/healthz && break; sleep 2; done
           curl -fsS http://127.0.0.1:8080/healthz

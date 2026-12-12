@@ -1,5 +1,5 @@
 #!/bin/bash
-# Proxmox ホスト（misc-ve）に SrdCompanion 用の LXC を作り、install.sh を実行する。初回の1回だけ使う。
+# Proxmox ホスト（misc-ve）に SrdCompanion 用の LXC を作り、中で bootstrap.sh（Docker、avahi、age 鍵、doco-cd）を実行する。初回の1回だけ使う。
 # 何度実行してもよい（ホスト名 srdcompanion の CT があればそれを使う）。他の CT には触らない。
 #   ssh root@misc-ve.local 'bash -s' < deploy/proxmox-create-lxc.sh
 # 任意: CT_HOSTNAME CT_STORAGE CT_BRIDGE CT_CORES CT_MEMORY CT_DISK_GB CT_TEMPLATE_STORAGE
@@ -36,11 +36,10 @@ fi
 
 for i in $(seq 1 60); do pct exec "$CTID" -- getent hosts github.com >/dev/null 2>&1 && break; sleep 2; done
 
-log "install.sh を実行する"
+log "bootstrap.sh を実行する"
 pct exec "$CTID" -- bash -euc '
-  export DEBIAN_FRONTEND=noninteractive
   command -v curl >/dev/null || { apt-get update -q && apt-get install -yq curl ca-certificates; }
-  curl -fsSL https://raw.githubusercontent.com/ymat19/SrdCompanion/main/deploy/install.sh | sh
+  curl -fsSL https://raw.githubusercontent.com/ymat19/SrdCompanion/main/deploy/bootstrap.sh | sh
 '
 IP=$(pct exec "$CTID" -- hostname -I | awk '{print $1}')
 log "完了: CT $CTID $HOST IP=$IP（backend は http://$IP:8080）"

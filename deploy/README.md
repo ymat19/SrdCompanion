@@ -1,87 +1,60 @@
 # 自宅 LXC へのデプロイ
 
-backend と llm-gateway を自宅の LXC で動かす。イメージは GitHub Actions（`.github/workflows/images.yml`）が Linux ランナーで作って GHCR に出し、LXC 上の `srdc-sync.timer` が20秒ごとに確かめて取り込む。LXC 側でビルドはしない。
+backend と llm-gateway を自宅の LXC（Proxmox misc-ve の CT 100）で動かす。反映は [doco-cd](https://doco.cd/)（Docker Compose 用の GitOps ツール）が main をポーリングして行う。LXC 側でビルドはせず、外から LXC には入らない。CI は GitHub のホストランナーだけで完結し、LXC に依存しない。
 
 ```
-push to main ──> images.yml ──> ghcr.io/ymat19/srdcompanion-backend:latest
-                                ghcr.io/ymat19/srdcompanion-llm-gateway:latest
-                                        │（20秒ごとに確認）
-自宅 LXC: srdc-sync.timer ─────────────┘ 新しければ pull して入れ替え
+push to main ─> images.yml ─> ghcr.io/ymat19/srdcompanion-{backend,llm-gateway}:sha-xxxxxxx
+                     └─> deploy/compose.yaml の image を sha-xxxxxxx@sha256:... に書き換えてコミット
+GitHub secret ─> secrets.yml ─> deploy/secrets.enc.env（SOPS + age、LXC の公開鍵宛て）をコミット
+
+自宅 LXC: doco-cd（10秒ごとに main を確認）─> 変わったスタックだけ docker compose up
+          secrets.enc.env は doco-cd が LXC の age 鍵で復号して compose.yaml に展開する
 ```
 
 ## ファイル
 
 | ファイル | 役割 |
 |---|---|
-| `compose.yaml` | GHCR のイメージで backend と llm-gateway を起動する |
-| `env.example` | `.env` の雛形。実際の値は入れない |
-| `install.sh` | LXC で Docker・SOPS の導入、age 鍵の生成、取り込みタイマーの設定、起動までを行う。何度実行してもよい |
-| `srdc-sync.sh` | LXC のタイマーが20秒ごとに実行。main のコミットと GHCR のダイジェストを安く確かめ、変わったときだけ deploy/ を取り、変わっていれば復号して install.sh を実行する |
-| `secrets.enc.env` | SOPS で暗号化した secret（CI が作る） |
+| `../.doco-cd.yml` | doco-cd の設定。`doco-cd`（doco-cd 自身）と `srdcompanion`（backend と llm-gateway）の2つのスタック |
+| `compose.yaml` | backend と llm-gateway。image は images.yml が固定する。渡すのは secret だけ |
+| `secrets.enc.env` | SOPS で暗号化した secret（secrets.yml が作る）。キー名は見えるが値は LXC 以外読めない |
+| `doco-cd/compose.yaml` | doco-cd 自身。tag と digest で固定し、Dependabot の PR で上げる（自己更新） |
 | `lxc-age.pub` | LXC の age 公開鍵 |
-| `proxmox-create-lxc.sh` | Proxmox ホストで LXC を作り install.sh を実行する（初回だけ） |
+| `bootstrap.sh` | LXC の初期構築（Docker、avahi、age 鍵、doco-cd の bootstrap）。初回の1回だけ |
+| `install.sh` | 移行専用。稼働中の CT の古い srdc-sync が実行し、SHARED_TOKEN 入りの secret が届いたら `bootstrap.sh` で doco-cd に移る。切り替えを確認したら消す |
+| `proxmox-create-lxc.sh` | Proxmox ホストで LXC を作り、中で `bootstrap.sh` を実行する。初回の1回だけ |
 
-## LXC の前提
+## 日々の反映
 
-- Debian 12 か Ubuntu 24.04、x86_64（イメージは `linux/amd64` だけ作っている）。
-- Proxmox の非特権コンテナで Docker を動かすため、コンテナのオプションで `nesting=1` と `keyctl=1` を有効にする（`pct set <CTID> --features nesting=1,keyctl=1`）。
-- 外向きに HTTPS（GHCR、raw.githubusercontent.com、Aniwaffle、Anthropic）へ出られること。
-- 受け側は LAN から TCP 8080（`BACKEND_PORT`）だけ。インターネットには公開しない。
+- 何もしない。main に backend、llm-gateway、agent の変更が入ると images.yml がイメージを出し、`deploy/compose.yaml` を書き換えてコミットする。doco-cd が10秒以内にそれを見つけて入れ替え、使わなくなったイメージを消す。
+- 書き換えのコミットは GITHUB_TOKEN で push するので、他のワークフローは起動しない。
+- 戻すときは、そのコミットを `git revert` して main に入れる。doco-cd が前のイメージに戻す。
+- 声、LLM のモデル、タイムアウトなどの設定値は backend のコードの既定値（`backend/src/index.ts`）。compose.yaml には secret だけを渡す。
+- doco-cd 自身の更新も `doco-cd/compose.yaml` の変更として入り、doco-cd が自分を入れ替える（scale_out で止めずに入れ替え、新しい方が healthy にならなければ元に戻る）。
 
-## secret の渡し方（SOPS + age、LXC から取りに行く）
+## secret（SOPS + age）
 
-CI/CD は GitHub のホストランナーだけで完結し、自宅の機械には依存しない。LXC は取りに行くだけで、外から LXC には入らない。
+- age の秘密鍵は LXC の `/opt/srdcompanion/age.key` にだけある。doco-cd は Docker の secret としてこれを読む。
+- `secrets` ワークフローが GitHub の secret を `deploy/lxc-age.pub` 宛てに暗号化して `deploy/secrets.enc.env` をコミットする。1時間ごとに動き、中身が変わったときだけコミットする。
+- `APP_TOKEN`、`SHARED_TOKEN`、`LLM_GATEWAY_API_KEY` は既存の secret から secrets.yml の中で導出する。LXC 側で値を作らない。
+- 暗号文は履歴に残るので、LXC の鍵が漏れたときは secret 自体を作り直す。
 
-```
-GitHub secret ──(secrets.yml, ホストランナー)── SOPS で LXC の age 公開鍵宛てに暗号化
-                                               └─> deploy/secrets.enc.env をコミット
-自宅 LXC: srdc-sync.timer（20秒ごと）── git で deploy/ を取得 → 自分の age 秘密鍵で復号 → .env（600）→ install.sh
-（同じタイマーが毎回 GHCR の新しいイメージも pull する。compose を操作するのはこのタイマーだけで、並行実行は flock で防ぐ）
-```
+## LXC の作成（初回だけ）
 
-- age の秘密鍵は LXC の `/opt/srdcompanion/age.key` にだけある。公開鍵は `deploy/lxc-age.pub`。
-- `deploy/secrets.enc.env` は公開リポジトリにあるが、値は暗号化されていて LXC 以外は読めない（キー名は見える）。暗号文は履歴に残るので、LXC の鍵が漏れたときは secret 自体を作り直す。
-- secret を変えても手での操作は要らない。`secrets` ワークフローが1時間ごとに動き、平文の鍵付きハッシュ（`SECRETS_FINGERPRINT_unencrypted`）が変わったときだけ暗号化し直してコミットする。LXC にはその後20秒ほどで反映される。急ぐときは手動実行してもよい。
-- LXC の作成は初回だけ、LAN 内の機械から `ssh root@misc-ve.local 'bash -s' < deploy/proxmox-create-lxc.sh`（Debian 12 の非特権 CT、`nesting=1,keyctl=1`、DHCP、自動起動）。最後に表示される age 公開鍵を `deploy/lxc-age.pub` としてコミットすると、`secrets` ワークフローが動く。
-
-## 手動での導入
-
-LXC の root で、秘密情報を環境変数で渡して実行する。
+LAN 内の機械から:
 
 ```sh
-export ANIWAFFLE_API_KEY=...            # Aniwaffle の API キー
-export CLAUDE_CODE_OAUTH_TOKEN=...      # `claude setup-token` で発行したトークン
-curl -fsSL https://raw.githubusercontent.com/ymat19/SrdCompanion/main/deploy/install.sh | sh
+ssh root@misc-ve.local 'bash -s' < deploy/proxmox-create-lxc.sh
 ```
 
-`install.sh` がやること:
-
-1. Docker、age、git、SOPS（チェックサム確認つき）が無ければ入れる。age の鍵を作り、`srdc-sync.timer` を有効にする。
-2. `/opt/srdcompanion` に `compose.yaml` と `env.example` を取る。
-3. `.env` が無ければ作り、`SHARED_TOKEN` と `LLM_GATEWAY_API_KEY` を自動生成する（権限 600）。渡された環境変数のうち `env.example` にあるキーだけを書き込む。
-4. 以前の版が置いた素材（`assets-repo`、`assets_deploy_key`）があれば消す。アバターと身振りはアプリにビルド時に入るので、LXC は素材を持たない。
-5. `docker compose pull && up -d` をして、`/healthz` が返るまで待つ。
-
-最後に表示される URL（`http://<LXC の IP>:8080`）と `/opt/srdcompanion/.env` の `SHARED_TOKEN` を Unity アプリの設定に入れる。
-
-## 更新
-
-- 普段は何もしない。main に backend、llm-gateway、agent の変更が入ると images.yml が `latest` を出し直し、`srdc-sync.timer` が20秒以内に入れ替えて古いイメージを消す。
-- 特定のコミットに固定したいときは `.env` の `IMAGE_TAG=sha-<7桁>` にして `docker compose up -d`。
-- `compose.yaml` 自体を変えたとき（サービスやポートの追加）は `install.sh` をもう一度実行する。`.env` は残る。
-- 秘密情報を変えるときも、変える値だけ環境変数で渡して `install.sh` を実行する。
-
-## GHCR のパッケージの公開範囲
-
-パッケージは公開で、LXC は認証なしで pull する。イメージには秘密情報も素材も入っていない（身振りの .vrma は再配布できないため、LXC のローカルにだけ置く）。
+Debian 12 の非特権 CT（`nesting=1,keyctl=1`、DHCP、自動起動）を作り、`bootstrap.sh` を実行する。新しい CT では age 鍵も新しくなるので、表示された公開鍵を `deploy/lxc-age.pub` としてコミットする。`secrets` ワークフローが暗号化し直し、doco-cd が反映する。
 
 ## 確認
 
 ```sh
-cd /opt/srdcompanion
-docker compose ps                       # 2つとも running / healthy
+docker ps                                 # doco-cd、srdcompanion-backend-1、srdcompanion-llm-gateway-1
 curl -fsS http://127.0.0.1:8080/healthz
-journalctl -u srdc-sync -n 50
+docker logs --tail 50 $(docker ps -qf label=com.docker.compose.project=doco-cd)
 ```
 
-llm-gateway はホストにポートを出さず、backend からだけ届く。
+llm-gateway はホストにポートを出さず、backend からだけ届く。GHCR のイメージは公開で、秘密情報も素材も入っていない。
