@@ -472,9 +472,9 @@ namespace SrdCompanion.Editor
             var avatar = EnsureAvatar(out var avatarCredit); // URP を設定した後に取り込む
             EnsureSrdSettings();
             EnsureSentry();
-            var panel = EnsurePanelSettings();
+            EnsurePanelSettings();
             var room = EnsureRoom();
-            EnsureScene(avatar, avatarCredit, panel, room);
+            EnsureScene(avatar, avatarCredit, room);
             AssetDatabase.SaveAssets();
         }
 
@@ -517,7 +517,7 @@ namespace SrdCompanion.Editor
         }
 
         /// <summary>画面の表示（UI Toolkit）の Panel Settings。アセットとしてビルドに入れる（UI と文字のシェーダーはこれが参照して残す）</summary>
-        static PanelSettings EnsurePanelSettings()
+        static void EnsurePanelSettings()
         {
             var panel = AssetDatabase.LoadAssetAtPath<PanelSettings>(PanelSettingsPath);
             if (panel == null)
@@ -533,7 +533,9 @@ namespace SrdCompanion.Editor
             panel.referenceDpi = 160;
             panel.fallbackDpi = 160;
             EditorUtility.SetDirty(panel);
-            return panel;
+            // ディスクに書いておく。シーンを開くと使われていないアセットは解放され、手元の参照は消えた物を指す
+            // （それをシーンに入れると参照が空で保存され、実行時に UI が出ない）
+            AssetDatabase.SaveAssets();
         }
 
         /// <summary>
@@ -685,7 +687,7 @@ namespace SrdCompanion.Editor
             renderer.shadowCastingMode = ShadowCastingMode.Off;
         }
 
-        static void EnsureScene(GameObject avatar, string avatarCredit, PanelSettings panel, RoomLayout room)
+        static void EnsureScene(GameObject avatar, string avatarCredit, RoomLayout room)
         {
             if (!File.Exists(ScenePath))
             {
@@ -728,14 +730,17 @@ namespace SrdCompanion.Editor
                 srdInScene.IsAutoConnectEnabled = false;
                 PrefabUtility.RecordPrefabInstancePropertyModifications(srdInScene);
             }
-            EnsureHud(companion, avatarCredit, panel);
+            EnsureHud(companion, avatarCredit);
             EditorSceneManager.SaveScene(opened);
             EditorBuildSettings.scenes = new[] { new EditorBuildSettingsScene(ScenePath, true) };
         }
 
         /// <summary>画面の表示: CompanionApp の子に UIDocument を置き、CompanionHud につなぐ</summary>
-        static void EnsureHud(CompanionApp companion, string avatarCredit, PanelSettings panel)
+        static void EnsureHud(CompanionApp companion, string avatarCredit)
         {
+            // シーンを開いた後にパスから読む（開く前に持っていた参照は解放されている）
+            var panel = AssetDatabase.LoadAssetAtPath<PanelSettings>(PanelSettingsPath)
+                ?? throw new BuildFailedException($"Panel Settings が無い: {PanelSettingsPath}");
             var tree = AssetDatabase.LoadAssetAtPath<VisualTreeAsset>(HudUxmlPath)
                 ?? throw new BuildFailedException($"画面の表示が無い: {HudUxmlPath}");
             var hud = companion.GetComponent<CompanionHud>();
