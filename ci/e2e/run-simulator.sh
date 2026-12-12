@@ -31,8 +31,18 @@ xcrun simctl bootstatus "$UDID" -b >/dev/null
 xcrun simctl install "$UDID" "$APP"
 # 実機で利用者が許可したのと同じ状態にして、本番と同じ声の経路（マイク→認識、再生）で動かす。
 # シミュレータに声は入れられないので、話しかける言葉だけ E2eProbe が文字で送る
-xcrun simctl privacy "$UDID" grant microphone "$BUNDLE_ID"
-xcrun simctl privacy "$UDID" grant speech-recognition "$BUNDLE_ID"
+# simctl privacy は GitHub の macOS ランナーで TCC への書き込みを拒否され（Operation not permitted）、音声認識にも対応しない。
+# Detox と同じ AppleSimulatorUtils で、シミュレータの TCC に直接書く。付与できなければここで落とす
+command -v applesimutils >/dev/null || { brew tap -q wix/brew && brew install -q applesimutils; }
+echo "applesimutils $(applesimutils --version)"
+TCC_DB="$HOME/Library/Developer/CoreSimulator/Devices/$UDID/data/Library/TCC/TCC.db"
+# 付与した結果（TCC の service と auth_value。2 が許可）。許可が効かなかったときに、どの権限かを見分けるために出す
+show_tcc() { sqlite3 "$TCC_DB" "select service, auth_value from access where client='$BUNDLE_ID'" 2>&1 | sed 's/^/  TCC: /'; }
+for perm in microphone speech; do
+  applesimutils --byId "$UDID" --bundle "$BUNDLE_ID" --setPermissions "$perm=YES" \
+    || { echo "::error::シミュレータに $perm の許可を付与できない"; show_tcc; exit 1; }
+done
+show_tcc
 
 SIMCTL_CHILD_SRDC_E2E_BACKEND_URL="$BACKEND_URL" \
   xcrun simctl launch --stdout="$OUT/app.log" --stderr="$OUT/app.log" "$UDID" "$BUNDLE_ID"
@@ -56,6 +66,8 @@ rm -f "$OUT/screen.png"
 
 if (( result != 0 || shot != 0 )); then
   echo "::error::e2e に失敗（アプリの状態・画面の判定は上のとおり）"
+  echo "--- 許可（TCC） ---"
+  show_tcc
   echo "--- app log (tail) ---"
   tail -150 "$OUT/app.log" || true
   exit 1
