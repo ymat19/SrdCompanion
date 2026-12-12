@@ -25,12 +25,10 @@ namespace SrdCompanion.Editor
         public const string BundleId = "com.ymat19.srdcompanion";
         const string ScenePath = "Assets/Scenes/Main.unity";
         const string AvatarPath = "Assets/Avatar/avatar.vrm";
+        // アバターごとの調整（任意。CI が VRM と一緒に置く。形は AvatarProfile）
+        const string AvatarProfilePath = "Assets/Avatar/avatar.json";
         // 取り込んだアバターに手を加えた Prefab Variant（元の VRM は変えない。Assets/Avatar は gitignore 済みで CI が毎回作る）
         const string AvatarVariantPath = "Assets/Avatar/avatar.prefab";
-        // イメリスの角と羽だけのメッシュ（悪魔パーツ）。表情（Expression）と LookAt はこのメッシュを参照しない
-        const string RemovedAvatarPart = "Imeris_demon";
-        // 羽のボーン。羽を外すので、その揺れもの（SpringBone）も外す
-        const string RemovedSpringBonePrefix = "Wing_";
         const string UrpAssetPath = "Assets/Settings/URP.asset";
         const string PanelSettingsPath = "Assets/Settings/SrdcPanelSettings.asset";
         const string HudUxmlPath = "Assets/UI/SrdcHud.uxml";
@@ -47,10 +45,11 @@ namespace SrdCompanion.Editor
         }
 
         /// <summary>
-        /// アバターの VRM（CI が非公開リポジトリから Assets/Avatar に置く）を、UniVRM のエディタ用インポーターで URP の素材として取り込み、
-        /// 角と羽を外した Prefab Variant を返す。アプリはこれをシーンから参照して置くので、素材・シェーダー・テクスチャは普通のアセットとしてビルドに入る。
+        /// アバターの VRM（CI が Assets/Avatar に置く。どの VRM でもよい）を、UniVRM のエディタ用インポーターで URP の素材として取り込み、
+        /// アバター設定（Assets/Avatar/avatar.json、任意）の調整を入れた Prefab Variant を返す。
+        /// アプリはこれをシーンから参照して置くので、素材・シェーダー・テクスチャは普通のアセットとしてビルドに入る。
         /// </summary>
-        static GameObject EnsureAvatar()
+        static GameObject EnsureAvatar(out string credit)
         {
             // UniVRM の .vrm インポーター（UniVRM10.VrmScriptedImporter）の設定を、シリアライズされた値として書く
             // （その型は UniVRM のエディタ用アセンブリにあり、自動参照されないため）
@@ -63,44 +62,56 @@ namespace SrdCompanion.Editor
             var pipeline = so.FindProperty("RenderPipeline");
             if (!migrate.boolValue || pipeline.intValue != UniversalRenderPipeline)
             {
+                // VRM 0.x も 1.0 に移行して取り込む（表情・LookAt・揺れもの・メタが 1.0 の形にそろう）
                 migrate.boolValue = true;
                 pipeline.intValue = UniversalRenderPipeline;
                 so.ApplyModifiedPropertiesWithoutUndo();
                 importer.SaveAndReimport();
             }
             var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(AvatarPath);
-            if (prefab == null || prefab.GetComponent<UniVRM10.Vrm10Instance>() == null)
+            var vrm = prefab != null ? prefab.GetComponent<UniVRM10.Vrm10Instance>() : null;
+            if (vrm == null)
                 throw new BuildFailedException($"アバターを VRM として取り込めない: {AvatarPath}");
-            Debug.Log($"avatar: {AvatarPath} -> {prefab.name}");
-            return CreateAvatarVariant(prefab);
+            var profile = AvatarProfile.Load(AvatarProfilePath);
+            credit = string.IsNullOrWhiteSpace(profile.credit) ? AvatarProfile.CreditFromMeta(vrm.Vrm?.Meta) : profile.credit.Trim();
+            Debug.Log($"avatar: {AvatarPath} -> {prefab.name}, credit: {credit}");
+            return CreateAvatarVariant(prefab, profile);
         }
 
         /// <summary>
-        /// 取り込んだアバターの Prefab Variant を作り、角と羽を外す（Unity 2022.2 からの GameObject の削除のオーバーライド）。
-        /// Variant には差分だけが入り、外したメッシュはシーンから参照されない。
+        /// 取り込んだアバターの Prefab Variant を作り、アバター設定にある部品と揺れものを外す（Unity 2022.2 からの GameObject の削除のオーバーライド）。
+        /// Variant には差分だけが入り、外したメッシュはシーンから参照されない。設定に書いた名前が VRM に無ければビルドを止める。
         /// </summary>
-        static GameObject CreateAvatarVariant(GameObject imported)
+        static GameObject CreateAvatarVariant(GameObject imported, AvatarProfile profile)
         {
             AssetDatabase.DeleteAsset(AvatarVariantPath);
             var instance = (GameObject)PrefabUtility.InstantiatePrefab(imported);
             try
             {
-                var part = instance.GetComponentsInChildren<Transform>(true).FirstOrDefault(t => t.name == RemovedAvatarPart);
-                if (part == null) throw new BuildFailedException($"アバターに {RemovedAvatarPart} が無い（VRM が変わった？）");
-                UnityEngine.Object.DestroyImmediate(part.gameObject);
+                foreach (var name in profile.removeObjects)
+                {
+                    var part = instance.GetComponentsInChildren<Transform>(true).FirstOrDefault(t => t.name == name);
+                    if (part == null) throw new BuildFailedException($"アバター設定の removeObjects「{name}」が VRM に無い");
+                    UnityEngine.Object.DestroyImmediate(part.gameObject);
+                }
 
                 var vrm = instance.GetComponent<UniVRM10.Vrm10Instance>();
-                var springs = vrm.SpringBone.Springs;
-                int removedSprings = springs.RemoveAll(s => s.Joints.Any(j => j != null && j.name.StartsWith(RemovedSpringBonePrefix)));
-                if (removedSprings == 0) throw new BuildFailedException($"羽の揺れもの（{RemovedSpringBonePrefix}*）が無い（VRM が変わった？）");
-                PrefabUtility.RecordPrefabInstancePropertyModifications(vrm);
-                var joints = instance.GetComponentsInChildren<UniVRM10.VRM10SpringBoneJoint>(true)
-                    .Where(j => j.name.StartsWith(RemovedSpringBonePrefix)).ToArray();
-                foreach (var joint in joints) UnityEngine.Object.DestroyImmediate(joint);
+                int removedSprings = 0, removedJoints = 0;
+                foreach (var prefix in profile.removeSpringBoneJointPrefixes)
+                {
+                    int springs = vrm.SpringBone.Springs.RemoveAll(s => s.Joints.Any(j => j != null && j.name.StartsWith(prefix)));
+                    if (springs == 0) throw new BuildFailedException($"アバター設定の removeSpringBoneJointPrefixes「{prefix}」に当たる揺れものが VRM に無い");
+                    var joints = instance.GetComponentsInChildren<UniVRM10.VRM10SpringBoneJoint>(true)
+                        .Where(j => j.name.StartsWith(prefix)).ToArray();
+                    foreach (var joint in joints) UnityEngine.Object.DestroyImmediate(joint);
+                    removedSprings += springs;
+                    removedJoints += joints.Length;
+                }
+                if (removedSprings > 0) PrefabUtility.RecordPrefabInstancePropertyModifications(vrm);
 
                 var variant = PrefabUtility.SaveAsPrefabAsset(instance, AvatarVariantPath, out bool saved);
                 if (!saved || variant == null) throw new BuildFailedException($"アバターの Prefab Variant を保存できない: {AvatarVariantPath}");
-                Debug.Log($"avatar: {AvatarVariantPath} (removed {RemovedAvatarPart}, {removedSprings} spring(s), {joints.Length} joint(s))");
+                Debug.Log($"avatar: {AvatarVariantPath} (removed {profile.removeObjects.Length} object(s), {removedSprings} spring(s), {removedJoints} joint(s))");
                 return variant;
             }
             finally
@@ -139,11 +150,11 @@ namespace SrdCompanion.Editor
             PlayerSettings.colorSpace = ColorSpace.Linear;
 
             EnsureUrp();
-            var avatar = EnsureAvatar(); // URP を設定した後に取り込む
+            var avatar = EnsureAvatar(out var avatarCredit); // URP を設定した後に取り込む
             EnsureSrdSettings();
             EnsureSentry();
             var panel = EnsurePanelSettings();
-            EnsureScene(avatar, panel);
+            EnsureScene(avatar, avatarCredit, panel);
             AssetDatabase.SaveAssets();
         }
 
@@ -240,7 +251,7 @@ namespace SrdCompanion.Editor
             EditorUtility.SetDirty(options);
         }
 
-        static void EnsureScene(GameObject avatar, PanelSettings panel)
+        static void EnsureScene(GameObject avatar, string avatarCredit, PanelSettings panel)
         {
             if (!File.Exists(ScenePath))
             {
@@ -282,13 +293,13 @@ namespace SrdCompanion.Editor
                 srdInScene.IsAutoConnectEnabled = false;
                 PrefabUtility.RecordPrefabInstancePropertyModifications(srdInScene);
             }
-            EnsureHud(companion, panel);
+            EnsureHud(companion, avatarCredit, panel);
             EditorSceneManager.SaveScene(opened);
             EditorBuildSettings.scenes = new[] { new EditorBuildSettingsScene(ScenePath, true) };
         }
 
         /// <summary>画面の表示: CompanionApp の子に UIDocument を置き、CompanionHud につなぐ</summary>
-        static void EnsureHud(CompanionApp companion, PanelSettings panel)
+        static void EnsureHud(CompanionApp companion, string avatarCredit, PanelSettings panel)
         {
             var tree = AssetDatabase.LoadAssetAtPath<VisualTreeAsset>(HudUxmlPath)
                 ?? throw new BuildFailedException($"画面の表示が無い: {HudUxmlPath}");
@@ -302,6 +313,7 @@ namespace SrdCompanion.Editor
             }
             hud.document.panelSettings = panel;
             hud.document.visualTreeAsset = tree;
+            hud.avatarCredit = avatarCredit;
             EditorUtility.SetDirty(hud.document);
             EditorUtility.SetDirty(hud);
         }

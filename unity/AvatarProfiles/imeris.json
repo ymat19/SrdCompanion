@@ -1,0 +1,5 @@
+{
+  "credit": "アバター「イメリス」 ©ジンゴ",
+  "removeObjects": ["Imeris_demon"],
+  "removeSpringBoneJointPrefixes": ["Wing_"]
+}

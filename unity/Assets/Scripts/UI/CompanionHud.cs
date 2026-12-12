@@ -18,6 +18,9 @@ namespace SrdCompanion
         [Tooltip("画面の表示（BuildIOS が設定する）")]
         public UIDocument document;
 
+        [Tooltip("アバターのクレジット（BuildIOS がアバター設定か VRM のメタから設定する）。クレジットの先頭に出す")]
+        public string avatarCredit;
+
         CompanionApp _app;
         VoiceSession _voice;
 
@@ -50,6 +53,11 @@ namespace SrdCompanion
             _replyCaption = root.Q<Label>("reply-caption");
             _credits = root.Q("credits");
             _sheet = root.Q("credits-sheet");
+            if (!string.IsNullOrEmpty(avatarCredit))
+            {
+                var body = root.Q<Label>("credits-body");
+                body.text = avatarCredit + "\n" + body.text;
+            }
 
             root.Q<Button>("info-button").clicked += () => _credits.RemoveFromClassList("is-closed");
             root.Q<Button>("credits-close").clicked += () => _credits.AddToClassList("is-closed");
