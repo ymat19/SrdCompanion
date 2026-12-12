@@ -21,7 +21,6 @@ GitHub secret ─> secrets.yml ─> deploy/secrets.enc.env（SOPS + age、LXC �
 | `doco-cd/compose.yaml` | doco-cd 自身。tag と digest で固定し、Dependabot の PR で上げる（自己更新） |
 | `lxc-age.pub` | LXC の age 公開鍵 |
 | `bootstrap.sh` | LXC の初期構築（Docker、avahi、age 鍵、doco-cd の bootstrap）。初回の1回だけ |
-| `install.sh` | 移行専用。稼働中の CT の古い srdc-sync が実行し、SHARED_TOKEN 入りの secret が届いたら `bootstrap.sh` で doco-cd に移る。切り替えを確認したら消す |
 | `proxmox-create-lxc.sh` | Proxmox ホストで LXC を作り、中で `bootstrap.sh` を実行する。初回の1回だけ |
 
 ## 日々の反映
