@@ -36,6 +36,9 @@ namespace SrdCompanion
             public bool hudThinking;
             public bool hudReplyBubble;
             public List<string> micStates = new List<string>();
+            // 吹き出しに文字が入っていた最後の時点の配置（文字は含まない）。見えない原因の切り分け用
+            public string hudUserDetail;
+            public string hudReplyDetail;
         }
 
         const string Greeting = "こんにちは";
@@ -87,6 +90,8 @@ namespace SrdCompanion
                 _r.hudUserBubble |= _hud.UserBubbleShown && _hud.UserBubbleText == Greeting;
                 _r.hudThinking |= _hud.ThinkingShown;
                 _r.hudReplyBubble |= _hud.ReplyBubbleShown;
+                if (!string.IsNullOrEmpty(_hud.UserBubbleText)) _r.hudUserDetail = _hud.LayoutDetail(false);
+                if (_hud.ReplyBubbleShown || _hud.ThinkingShown || !string.IsNullOrEmpty(_hud.ReplyText)) _r.hudReplyDetail = _hud.LayoutDetail(true);
                 if (_hud.MicState.Length > 0 && !_r.micStates.Contains(_hud.MicState)) _r.micStates.Add(_hud.MicState);
             }
 

@@ -39,12 +39,14 @@ namespace SrdCompanion
         float _offlineSince, _level, _hideAt = -1;
         int _dotIndex;
         bool _interimNoted;
+        readonly System.Collections.Generic.Dictionary<string, float> _shownSince = new System.Collections.Generic.Dictionary<string, float>();
 
         /// <summary>e2e 用: 吹き出しが見えているか（文字が入っていて、隠しておらず、画面に置かれている）と、その文字</summary>
         public bool UserBubbleShown => Shown(_userBubble, _userText);
         public bool ReplyBubbleShown => Shown(_replyBubble, _replyText);
         public bool ThinkingShown => _replyBubble != null && !_replyBubble.ClassListContains("is-hidden") && !_thinking.ClassListContains("is-hidden") && OnPanel(_replyBubble);
         public string UserBubbleText => _userText?.text ?? "";
+        public string ReplyText => _replyText?.text ?? "";
         public string MicState => _micClass ?? "";
 
         // UIDocument は OnEnable で UI を作るので、出そろった Start で組み立てる
@@ -271,15 +273,37 @@ namespace SrdCompanion
         /// <summary>吹き出しに文字が入って配置が決まったら、その配置を診断に残す（HudDiagnostics が吹き出しごとに 1 回に絞る）</summary>
         void ReportLayout(string name, VisualElement bubble, Label text)
         {
-            if (bubble.ClassListContains("is-hidden") || string.IsNullOrEmpty(text.text)) return;
+            if (bubble.ClassListContains("is-hidden") || string.IsNullOrEmpty(text.text))
+            {
+                _shownSince.Remove(name);
+                return;
+            }
+            // レイアウトは次のフレーム以降に決まる。0.5 秒たっても大きさが無いなら、それ自体が不具合なのでそのまま記録する
+            if (!_shownSince.TryGetValue(name, out var since)) _shownSince[name] = since = Time.realtimeSinceStartup;
             var b = bubble.worldBound;
-            if (float.IsNaN(b.width) || b.width <= 0) return; // まだレイアウトされていない
+            bool laidOut = !float.IsNaN(b.width) && b.width > 0;
+            if (!laidOut && Time.realtimeSinceStartup - since < 0.5f) return;
             var root = document.rootVisualElement.layout;
             var panelSettings = document.panelSettings;
-            HudDiagnostics.BubbleLayout(name, bubble.resolvedStyle.display != DisplayStyle.None && bubble.resolvedStyle.opacity > 0f,
+            HudDiagnostics.BubbleLayout(name, bubble.panel != null && bubble.resolvedStyle.display != DisplayStyle.None && bubble.resolvedStyle.opacity > 0f,
                 b, OnPanel(bubble), new Vector2(root.width, root.height),
                 panelSettings != null ? panelSettings.targetDisplay : -1,
                 _app.displayMode != null ? _app.displayMode.Mode.ToString() : "none");
+        }
+
+        /// <summary>e2e 用: 吹き出しの配置の中身（文字は含めず長さだけ）。見えない原因を CI のログで切り分ける</summary>
+        public string LayoutDetail(bool reply)
+        {
+            var bubble = reply ? _replyBubble : _userBubble;
+            var text = reply ? _replyText : _userText;
+            if (bubble == null) return "not-started";
+            var panel = bubble.panel;
+            var rs = bubble.resolvedStyle;
+            var ps = document.panelSettings;
+            return $"panel={(panel != null ? "ok" : "null")} chars={text.text?.Length ?? 0} classes=[{string.Join(" ", bubble.GetClasses())}] " +
+                   $"world={bubble.worldBound} layout={bubble.layout} display={rs.display} opacity={rs.opacity:0.00} " +
+                   $"root={document.rootVisualElement.layout} tree={(panel != null ? panel.visualTree.layout.ToString() : "-")} " +
+                   $"settings={(ps != null ? ps.name : "null")} target={(ps != null ? ps.targetDisplay : -1)} screen={Screen.width}x{Screen.height}";
         }
 
         static bool Shown(VisualElement bubble, Label text) =>
