@@ -76,7 +76,7 @@ flowchart TB
 - 身振り用のアニメーション（VRM Animation、VRoid の VRMA_MotionPack）も同じくビルド時に UniVRM のインポーターで取り込む。バックエンドは素材を配信しない。
 - 表情は VRM 1.0 の表情（アバター設定で足したイメリスの表情を含む）、身振りは Anime Girl Idle Animations の 53 本。使える名前はアプリが `/chat` の `system_prompt_params`（`faces`、`animations`、`outfits`）でバックエンドに渡す。
 - 表情・身振りは返事の中のタグで届く。
-  - local：LLM に `[face:名前]` `[anim:名前]` を付けて話させる。ChatdollKit が返事を文に分け、タグの位置で表情と身振りを切り替え、その文の声と一緒に出す（発話時間の推定はしない）。声の演技には Waffle のタグ（`<whisper>`、`[laughing]` 等）をそのまま使う。
+  - local：LLM に `[face:名前]` `[anim:名前]` を付けて話させる。ChatdollKit が返事を文に分け、タグの位置で表情と身振りを切り替え、その文の声と一緒に出す（発話時間の推定はしない）。声の演技には Waffle のタグ（`<whispering>`、`[laughing]` 等）をそのまま使う。
   - agents：`speech_state` で返答ごとに1件届く状態を、local と同じタグ（`[face:名前]`、`[anim:名前]`）に変換して ChatdollKit に渡す。語彙の定義をAniwaffleのAgent設定に反映して公開する。ツール定義は併用できない。現在の入力に対応しない古い `speech_state` は捨てる。
 - LLMは定義した語彙の組み合わせとタイミングをその場で決める。骨格の直接制御はしない。
 - 待機・聞き取り・思考・発話の状態は ChatdollKit（`AIAvatar`、`DialogProcessor`）が持つ。利用者が話し始めたら返事を止める。
