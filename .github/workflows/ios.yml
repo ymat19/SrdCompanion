@@ -382,7 +382,7 @@ jobs:
   # e2e が落ちたら Issue を開くだけ。取り下げるかどうかは失敗の中身を見て判断する（自動では取り下げない）
   report-e2e-failure:
     needs: [e2e, sign]
-    if: always() && needs.e2e.result == 'failure' && needs.sign.result == 'success'
+    if: always() && needs.e2e.result != 'success' && needs.sign.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -394,7 +394,7 @@ jobs:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           gh api "repos/${{ github.repository }}/issues" \
-            -f title="build ${{ github.run_number }} の e2e が失敗した" \
+            -f title="build ${{ github.run_number }} の e2e が通らなかった" \
             -f body="main の ${{ github.sha }} から作った build ${{ github.run_number }} は TestFlight に上がっているが、e2e に通らなかった。
           e2e の結果: ${RUN_URL}
           取り下げるかどうかは、失敗の中身を見て判断する。" >/dev/null
