@@ -52,7 +52,6 @@ jobs:
       cancel-in-progress: false
     permissions:
       contents: read
-      actions: write   # 古い平文キャッシュの削除
     timeout-minutes: 90
     steps:
       # Unity のイメージ（数 GB）の pull に約2分かかるので、最初に裏で始めてチェックアウトや素材の取り込みと重ねる
@@ -64,7 +63,9 @@ jobs:
           nohup docker pull -q "$UNITY_IMAGE" > "$RUNNER_TEMP/unity-pull.log" 2>&1 &
           echo $! > "$RUNNER_TEMP/unity-pull.pid"
 
+      # ワークスペースは Unity のコンテナに渡すので、トークンを .git に残さない
       - uses: actions/checkout@v4
+        with: { persist-credentials: false }
 
       - name: Checkout private assets
         uses: actions/checkout@v4
@@ -99,7 +100,11 @@ jobs:
         if: hashFiles('library.tar.zst.age') != ''
         env:
           CACHE_SSH_KEY: ${{ secrets.ASSETS_REPO_SSH_KEY }}
-        run: bash ci/age-cache.sh unpack library.tar.zst.age unity && rm -f library.tar.zst.age
+        run: |
+          # 開けなければ捨てて、Library なしで作る（取り込みからやり直すだけで、ビルドは正しい）
+          bash ci/age-cache.sh unpack library.tar.zst.age unity \
+            || { echo "::warning::Library のキャッシュを開けなかった。キャッシュなしで作る"; rm -rf unity/Library; }
+          rm -f library.tar.zst.age
 
       - name: Wait for the Unity image
         run: |
@@ -147,16 +152,6 @@ jobs:
           path: library.tar.zst.age
           key: unity-library-ios-age-${{ hashFiles('unity/Packages/manifest.json', 'unity/ProjectSettings/ProjectVersion.txt') }}-${{ github.run_id }}
 
-      # 以前の平文の Library キャッシュと、試験的に置いた別形式のキャッシュを消す
-      - name: Delete old caches
-        if: github.event_name != 'pull_request'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          { gh cache list -R "$GITHUB_REPOSITORY" --key unity-library-ios- --limit 100 --json key --jq '.[].key'
-            gh cache list -R "$GITHUB_REPOSITORY" --key il2cpp-ios- --limit 100 --json key --jq '.[].key'; } \
-            | grep -v '^unity-library-ios-age-' | sort -u | while read -r k; do gh cache delete -R "$GITHUB_REPOSITORY" "$k" && echo "deleted $k"; done || true
-
       # App Store は 1024px のアイコンが無いと受け付けないので、Xcode 側のカタログを差し替える
       - name: App icon
         run: |
@@ -175,6 +170,27 @@ jobs:
           name: xcode-project
           path: xcode-project.tgz.enc
           retention-days: 1
+
+  # Actions キャッシュの掃除（main だけ）。以前の平文の Library キャッシュと試験用の別形式を消し、
+  # 暗号化した Library は新しい2つだけ残す
+  cache-cleanup:
+    needs: unity
+    if: always() && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - run: |
+          { gh cache list --key unity-library-ios- --limit 100 --json key --jq '.[].key'
+            gh cache list --key il2cpp-ios- --limit 100 --json key --jq '.[].key'; } \
+            | grep -v '^unity-library-ios-age-' | sort -u > old.txt || true
+          gh cache list --key unity-library-ios-age- --sort created_at --order desc --limit 100 --json key --jq '.[].key' \
+            | tail -n +3 >> old.txt || true
+          while read -r k; do [ -n "$k" ] && gh cache delete "$k" && echo "deleted $k"; done < old.txt
 
   sign:
     needs: unity

@@ -35,6 +35,8 @@ fingerprint() {
   [ -n "$sha" ] || return 0
   prefix=$(sed -n 's/^IMAGE_PREFIX=//p' .env 2>/dev/null | tail -1)
   prefix=${prefix:-ghcr.io/ymat19/srdcompanion}
+  tag=$(sed -n 's/^IMAGE_TAG=//p' .env 2>/dev/null | tail -1)
+  IMAGE_TAG=${tag:-latest}
   case "$prefix" in ghcr.io/*) ;; *) return 0 ;; esac
   out="$sha"
   for c in backend llm-gateway; do
