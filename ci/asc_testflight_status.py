@@ -31,9 +31,9 @@ def main() -> None:
         print(f"group: internal={ga.get('isInternalGroup')} allBuilds={ga.get('hasAccessToAllBuilds')}")
         gb = api_quiet("GET", f"/v1/betaGroups/{g['id']}/builds?limit=5&fields[builds]=version")["data"]
         print(f"  builds in group: {[x['attributes']['version'] for x in gb]}")
-        for t in api_quiet("GET", f"/v1/betaGroups/{g['id']}/betaTesters?limit=50&fields[betaTesters]=state,inviteType")["data"]:
+        for t in api_quiet("GET", f"/v1/betaGroups/{g['id']}/betaTesters?limit=50&fields[betaTesters]=state,inviteType,appDevices")["data"]:
             ta = t["attributes"]
-            print(f"  tester: state={ta.get('state')} inviteType={ta.get('inviteType')}")
+            print(f"  tester: state={ta.get('state')} inviteType={ta.get('inviteType')} devices={ta.get('appDevices')}")
             if ta.get("state") in ("NOT_INVITED", "INVITED"):
                 try:
                     api_quiet("POST", "/v1/betaTesterInvitations", {"data": {
