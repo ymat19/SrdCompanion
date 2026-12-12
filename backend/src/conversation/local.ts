@@ -16,6 +16,8 @@ export interface LocalOptions {
   vocabulary: Vocabulary
   systemPrompt: string
   maxHistoryMessages?: number
+  /** 返答の最初だけ読点でも TTS に flush する最小文字数（0 で無効）。最初の音声を早めるため */
+  firstClauseMinChars?: number
   /** 計測値（初音声までの時間など）の受け口 */
   onMetric?: (name: string, value: number, extra?: Record<string, unknown>) => void
 }
@@ -140,7 +142,7 @@ class LocalSession implements ConversationSession {
     let firstAudio = true
     let odd: Buffer | undefined
     const compiler = new TagCueCompiler(this.#o.vocabulary)
-    const splitter = new SentenceSplitter()
+    const splitter = new SentenceSplitter({ firstClauseMinChars: this.#o.firstClauseMinChars ?? 0 })
 
     this.#history.push({ role: 'user', content: userText })
     this.#trimHistory()

@@ -21,6 +21,34 @@ describe('SentenceSplitter', () => {
     expect(s.push('また')).toEqual(['<sad>そうなんだ。残念だね。</sad>'])
   })
 
+  it('返答の最初だけ、長さが足りる読点でも切る', () => {
+    const s = new SentenceSplitter({ firstClauseMinChars: 6 })
+    expect(s.push('うん、')).toEqual([])
+    expect(s.push('今日はいい天気だね、散歩に')).toEqual(['うん、今日はいい天気だね、'])
+    // 2つ目以降は文末だけ
+    expect(s.push('行こうか、それとも家で')).toEqual([])
+    expect(s.push('過ごす？そうしよう')).toEqual(['散歩に行こうか、それとも家で過ごす？'])
+  })
+
+  it('読点で切るのは囲みタグが閉じているときだけ', () => {
+    const s = new SentenceSplitter({ firstClauseMinChars: 4 })
+    expect(s.push('<happy>今日も会えて、うれしい</happy>。')).toEqual([])
+    expect(s.push('また')).toEqual(['<happy>今日も会えて、うれしい</happy>。'])
+    const t = new SentenceSplitter({ firstClauseMinChars: 4 })
+    expect(t.push('<happy>こんにちは</happy>、元気？')).toEqual(['<happy>こんにちは</happy>、'])
+    expect(t.push('うん')).toEqual(['元気？'])
+  })
+
+  it('読点の直後の閉じタグは前に含める', () => {
+    const s = new SentenceSplitter({ firstClauseMinChars: 4 })
+    expect(s.push('<sad>それは残念、</sad>でも')).toEqual(['<sad>それは残念、</sad>'])
+  })
+
+  it('既定では読点で切らない', () => {
+    const s = new SentenceSplitter()
+    expect(s.push('今日はいい天気だね、散歩に')).toEqual([])
+  })
+
   it('文末記号の連続を待つ', () => {
     const s = new SentenceSplitter()
     expect(s.push('えっ！')).toEqual([])
