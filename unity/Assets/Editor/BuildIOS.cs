@@ -50,6 +50,39 @@ namespace SrdCompanion.Editor
             Debug.Log($"connection defaults: {list.Count} url(s), token {(string.IsNullOrEmpty(token) ? "none" : "set")}");
         }
 
+        /// <summary>
+        /// VRM は実行時に読み込むので、その素材のシェーダーはビルド時にはどの素材からも参照されず、Unity のストリップで落ちる。
+        /// 実行時に使う UniVRM の素材生成器（URP 用）が持つ全インポーターのシェーダーを Always Included Shaders に入れ、
+        /// 全バリアントを含める（どの VRM のどのキーワードの組み合わせでも描ける）。名前は書かず、生成器そのものから取る。
+        /// </summary>
+        static void IncludeRuntimeShaders()
+        {
+            var generator = UniVRM10.Vrm10MaterialDescriptorGeneratorUtility.GetValidVrm10MaterialDescriptorGenerator();
+            var shaders = generator.GetType().GetProperties()
+                .Select(p => p.GetValue(generator))
+                .Where(importer => importer != null)
+                .Select(importer => importer.GetType().GetProperty("Shader")?.GetValue(importer) as Shader)
+                .Where(shader => shader != null)
+                .Distinct()
+                .ToList();
+            if (shaders.Count == 0) throw new BuildFailedException("VRM の素材生成器からシェーダーが取れない");
+            var settings = AssetDatabase.LoadAssetAtPath<UnityEngine.Object>("ProjectSettings/GraphicsSettings.asset");
+            var so = new SerializedObject(settings);
+            var list = so.FindProperty("m_AlwaysIncludedShaders");
+            foreach (var shader in shaders)
+            {
+                bool present = false;
+                for (int i = 0; i < list.arraySize; i++)
+                    if (list.GetArrayElementAtIndex(i).objectReferenceValue == shader) present = true;
+                if (present) continue;
+                list.InsertArrayElementAtIndex(list.arraySize);
+                list.GetArrayElementAtIndex(list.arraySize - 1).objectReferenceValue = shader;
+            }
+            so.ApplyModifiedPropertiesWithoutUndo();
+            AssetDatabase.SaveAssets();
+            Debug.Log($"runtime VRM shaders ({generator.GetType().Name}): " + string.Join(", ", shaders.Select(s => s.name)));
+        }
+
         public static void Configure()
         {
             if (EditorUserBuildSettings.activeBuildTarget != BuildTarget.iOS)
@@ -77,6 +110,7 @@ namespace SrdCompanion.Editor
             PlayerSettings.colorSpace = ColorSpace.Linear;
 
             EnsureUrp();
+            IncludeRuntimeShaders(); // URP を設定した後（生成器は今のレンダーパイプラインで決まる）
             EnsureSrdSettings();
             EnsureScene();
             AssetDatabase.SaveAssets();

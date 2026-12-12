@@ -110,6 +110,7 @@ namespace SrdCompanion
         async Task ShowAvatarAsync(byte[] bytes, string from)
         {
             Vrm10Instance avatar;
+            string reason = null;
             try
             {
                 avatar = await Vrm10.LoadBytesAsync(bytes, canLoadVrm0X: true, showMeshes: true);
@@ -118,10 +119,12 @@ namespace SrdCompanion
             {
                 Debug.LogException(e);
                 avatar = null;
+                reason = $"{e.GetType().Name}: {e.Message}";
             }
             if (avatar == null)
             {
-                _status = $"VRM を読めない（{from}）";
+                // 原因を画面に出す（端末のログを見られないため）
+                _status = $"VRM を読めない（{from}, {bytes.Length / 1024} KB）{reason}";
                 return;
             }
             if (_avatar != null) Destroy(_avatar.gameObject);
