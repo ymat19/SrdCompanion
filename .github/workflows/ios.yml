@@ -92,11 +92,10 @@ jobs:
   unity:
     needs: export-key
     runs-on: ubuntu-latest
-    # PR では Unity を使うジョブ（書き出し、シミュレータ版、e2e）は走らせない。マージは CI を待たないので
-    # PR のビルドは判断に使われず、ライセンスの枠と列を占めて main の検証を遅らせるだけだった（このワークフローは PR では走らない）。
+    # 配信と検証のジョブ（unity、unity-sim、e2e、sign）は main だけで走る。PR では unity-pr だけが書き出しを確かめる（必須チェック）。
     # 入力が前回と同じなら書き出さない（export-key）
     if: github.event_name != 'pull_request' && needs.export-key.outputs.device-hit != 'true'
-    # Unity のライセンスは同時に2本まで。main だけが使い、列を2つにして各列で同時1本にする。
+    # Unity のライセンスの列。main の2列（各列で同時1本）と、PR の unity-pr の列（unity-license-pr）。
     #   deliver: 配信用の書き出し。group の待ちは1本だけなので、新しいマージが待ちに来たら古い待ちは取り消される
     #            （新しいものに変更が含まれる。取り消された実行は配信も検証もされないので、検証されないビルドは生まれない）
     #   verify:  検証用の unity-sim。新しいものが勝つ（待っている古い検証は新しい main の検証に置き換える）
@@ -346,10 +345,11 @@ jobs:
   unity-pr:
     if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
-    # ライセンスは2枠（deliver と verify）。PR は verify の列に入る（3本目を同時に有効化すると拒否されるため）。
-    # 待っている main の検証は新しいものに置き換わるが、次の main の push で最新が検証される
+    # PR だけの列。main の検証（unity-sim）を押し出さないよう、main の列とは分ける。
+    # 有効化はマシンごとに数えられ、シートごとの同時台数には上限がある（Unity Support の記事を参照）。main の2本と重なって
+    # 上限に当たった場合、GameCI は有効化を 15〜240 秒の間隔で5回まで試し直す（それでも取れなければこのジョブが落ちる）
     concurrency:
-      group: unity-license-verify
+      group: unity-license-pr
       cancel-in-progress: false
     permissions:
       contents: read
