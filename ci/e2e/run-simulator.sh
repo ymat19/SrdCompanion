@@ -34,7 +34,9 @@ xcrun simctl install "$UDID" "$APP"
 # simctl privacy は GitHub の macOS ランナーで TCC への書き込みを拒否され（Operation not permitted）、音声認識にも対応しない。
 # Detox と同じ AppleSimulatorUtils で、シミュレータの TCC に直接書く。付与できなければここで落とす
 # 外部の tap は信頼を明示しないと読み込まれない（https://docs.brew.sh/Tap-Trust）。信頼するのは使う formula だけにする
+# brew の自動更新（ランナーで約3分）は止める（https://docs.brew.sh/Manpage#environment）
 if ! command -v applesimutils >/dev/null; then
+  export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1
   brew tap -q wix/brew
   brew trust --formula wix/brew/applesimutils
   brew install -q wix/brew/applesimutils
