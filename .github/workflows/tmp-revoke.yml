@@ -1,0 +1,22 @@
+# 一時用（マージしない）: CI が作った孤児の配布用証明書 BB7LL5RXJ3 を revoke する
+name: tmp-revoke-ci-dev-certs
+on:
+  push:
+    branches: [claude/project-thread-o2xwtv]
+    paths: ['.github/workflows/tmp-revoke.yml']
+permissions:
+  contents: read
+jobs:
+  revoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with: { sparse-checkout: ci, persist-credentials: false }
+      - env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        run: |
+          pip install --quiet 'pyjwt[crypto]==2.10.1'
+          python3 ci/tmp/revoke_orphan.py
