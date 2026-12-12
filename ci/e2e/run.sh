@@ -90,15 +90,15 @@ if (( status != 0 )); then
   # アプリのログ（Unity のログは統合ログに出る）。話した内容・返事は e2e の固定の文だけ。
   # XCUITest が同じプロセスに出す大量の com.apple.* のログ（画面の探索）で Unity のログが埋もれないよう、Apple のサブシステムを除く
   xcrun simctl spawn "$UDID" log show --start "$log_start" --style compact \
-    --predicate 'process == "SrdCompanion" AND NOT (subsystem BEGINSWITH "com.apple")' 2>/dev/null | tail -300 || true
+    --predicate 'process == "SrdCompanion" AND NOT (subsystem BEGINSWITH "com.apple")' | tail -300 || true
   # 起動失敗の診断（XCUITest の起動待ち Timed out attempting to launch app では、アプリの中のログはまだ何も出ていない）:
   # シミュレータの中で起動する側（runningboardd、launchd_sim）のこのアプリについてのログと、アプリのプロセスの dyld のログ、
   # 母艦の CoreSimulator のこのアプリについてのログ
   xcrun simctl spawn "$UDID" log show --start "$log_start" --style compact --info \
     --predicate '(eventMessage CONTAINS[c] "srdcompanion" AND process IN {"runningboardd", "launchd_sim"}) OR (process == "SrdCompanion" AND subsystem == "com.apple.dyld")' \
-    2>/dev/null | tail -200 || true
+    | tail -200 || true
   log show --start "$log_start" --style compact --info \
-    --predicate 'subsystem BEGINSWITH "com.apple.CoreSimulator" AND eventMessage CONTAINS[c] "srdcompanion"' 2>/dev/null | tail -100 || true
+    --predicate 'subsystem BEGINSWITH "com.apple.CoreSimulator" AND eventMessage CONTAINS[c] "srdcompanion"' | tail -100 || true
   exit 1
 fi
 echo "e2e passed（口の動きと声の聞こえ方は確かめていない）"
