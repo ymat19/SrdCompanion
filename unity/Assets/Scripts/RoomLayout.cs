@@ -27,7 +27,7 @@ namespace SrdCompanion
 
         /// <summary>
         /// 部屋を表示空間（origin の座標で、幅 width・高さ height・奥行き depth、底面の手前の辺の中央が原点）に合わせ、
-        /// アバターと椅子を横に並べて置く。アバターの前後の位置（avatarZ、表示空間の座標）は CompanionApp が決め、ここでは横の位置だけ決める
+        /// アバターと椅子を横に並べて置く。アバターの前後の位置（avatarZ、表示空間の座標）は CompanionApp が決める。横はアバターを中央に置き、椅子を右に並べる
         /// </summary>
         public void Fit(Transform origin, float width, float height, float depth, Transform avatar, float avatarZ, float avatarWidth)
         {
@@ -47,22 +47,10 @@ namespace SrdCompanion
             float chairScale = chairMetersPerUnit / scale;
             float chairW = chairSize.x * chairScale;
             float space = gap / scale;
-            float inner = width * (1 - 2 * Inset);
 
-            // アバターと椅子の組を幅の中央に置く。入らなければ椅子を右の壁に寄せ、アバターは残りの中央に置く
-            float total = bodyW + space + chairW;
-            float avatarX, chairX;
-            if (total <= inner)
-            {
-                avatarX = -total / 2 + bodyW / 2;
-                chairX = avatarX + bodyW / 2 + space + chairW / 2;
-            }
-            else
-            {
-                chairX = inner / 2 - chairW / 2;
-                avatarX = Mathf.Max(-inner / 2 + bodyW / 2, (-inner / 2 + chairX - chairW / 2) / 2);
-            }
-
+            // アバターは幅の中央。椅子はその右に間を空けて置き、アバターとは重ねない（幅が足りなければ右の壁の外にはみ出し、その分は壁に隠れる）
+            float avatarX = 0f;
+            float chairX = bodyW / 2 + space + chairW / 2;
             avatar.position = origin.TransformPoint(new Vector3(avatarX, 0, avatarZ));
             if (chair != null)
             {
