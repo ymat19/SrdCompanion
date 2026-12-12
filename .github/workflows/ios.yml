@@ -88,8 +88,13 @@ jobs:
           UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
           # 入力なしで接続するための既定値（アプリに入る。成果物は暗号化して渡す）
           SRDC_BACKEND_URLS: http://srdcompanion.local:8080,http://192.168.0.24:8080
-          SRDC_SHARED_TOKEN: ${{ secrets.SRDC_APP_TOKEN }}   # アプリ専用トークン（backend の APP_TOKEN と同じ値）
+          # アプリ専用トークンは既存の secret から導く（secrets ワークフローが LXC の APP_TOKEN に入れる値と同じ式）。
+          # 入れ替えは両方の v1 を上げる。値はログに出さない
+          APP_TOKEN_KEY: ${{ secrets.ASSETS_REPO_SSH_KEY }}
         run: |
+          SRDC_SHARED_TOKEN=$(python3 -c 'import hashlib,hmac,os; print(hmac.new(os.environ["APP_TOKEN_KEY"].encode(), b"srdcompanion-app-token-v1", hashlib.sha256).hexdigest())')
+          echo "::add-mask::$SRDC_SHARED_TOKEN"
+          export SRDC_SHARED_TOKEN
           docker run --rm --shm-size=2g \
             -e UNITY_LICENSE -e UNITY_EMAIL -e UNITY_PASSWORD -e SRDC_BACKEND_URLS -e SRDC_SHARED_TOKEN \
             -e BUILD_NUMBER=${{ github.run_number }} -e APP_VERSION -e APPLE_TEAM_ID \
