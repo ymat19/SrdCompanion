@@ -117,7 +117,7 @@ final class SrdcVoiceEngine: @unchecked Sendable {
                 emit(.error, text: "ja_JP の音声認識に対応していない（返事の声は鳴る）")
                 return nil
             }
-            let t = DictationTranscriber(locale: locale, contentHints: [], transcriptionOptions: [], reportingOptions: [.volatileResults], attributeOptions: [])
+            let t = DictationTranscriber(locale: locale, preset: .progressiveShortDictation)
             transcriber = t
             readResults = { onResult in
                 for try await result in t.results { onResult(String(result.text.characters), result.isFinal) }
