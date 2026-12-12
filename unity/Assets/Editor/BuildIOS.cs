@@ -59,6 +59,8 @@ namespace SrdCompanion.Editor
             PlayerSettings.productName = "SrdCompanion";
             PlayerSettings.SetApplicationIdentifier(NamedBuildTarget.iOS, BundleId);
             PlayerSettings.SetScriptingBackend(NamedBuildTarget.iOS, ScriptingImplementation.IL2CPP);
+            // IL2CPP が出す C++ を減らす（ジェネリクスを共有する）。Mac での C++ コンパイルが CI の大半を占めるので短くなる
+            PlayerSettings.SetIl2CppCodeGeneration(NamedBuildTarget.iOS, Il2CppCodeGeneration.OptimizeSize);
             PlayerSettings.bundleVersion = Env("APP_VERSION", "0.1.0");
             PlayerSettings.iOS.buildNumber = Env("BUILD_NUMBER", "1");
             // SpeechAnalyzer は iOS 26 から

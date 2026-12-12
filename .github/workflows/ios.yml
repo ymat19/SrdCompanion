@@ -6,9 +6,9 @@ name: ios
 on:
   push:
     branches: [main]
-    paths: ['unity/**', 'ci/**', '.github/workflows/ios.yml']
+    paths: ['unity/**', 'ci/unity-build-ios.sh', 'ci/import*', 'ci/asc_upload.py', 'ci/ios/**', 'ci/age-cache.sh', '.github/workflows/ios.yml']
   pull_request:
-    paths: ['unity/**', 'ci/**', '.github/workflows/ios.yml']
+    paths: ['unity/**', 'ci/unity-build-ios.sh', 'ci/import*', 'ci/asc_upload.py', 'ci/ios/**', 'ci/age-cache.sh', '.github/workflows/ios.yml']
   workflow_dispatch:
     inputs:
       upload:
@@ -20,8 +20,9 @@ permissions:
   contents: read
 
 concurrency:
-  group: ios-${{ github.ref }}
-  # main は TestFlight まで走り切らせる（並行スレッドのマージで取り消されないよう、待たせる）
+  # PR は新しい push で古い実行を取り消す。main は直列に待たせず、マージごとに並行して TestFlight まで走らせる
+  # （以前は main を1本ずつにしていて、続けてマージすると後の実行が前の終わりまで十数分待っていた）
+  group: ios-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -43,8 +44,20 @@ jobs:
 
   unity:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: write   # 古い平文キャッシュの削除
     timeout-minutes: 90
     steps:
+      # Unity のイメージ（数 GB）の pull に約2分かかるので、最初に裏で始めてチェックアウトや素材の取り込みと重ねる
+      - name: Put Docker on the larger /mnt disk and start pulling the Unity image
+        run: |
+          sudo systemctl stop docker
+          echo '{"data-root":"/mnt/docker"}' | sudo tee /etc/docker/daemon.json
+          sudo systemctl start docker
+          nohup docker pull -q "$UNITY_IMAGE" > "$RUNNER_TEMP/unity-pull.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/unity-pull.pid"
+
       - uses: actions/checkout@v4
 
       - name: Checkout private assets
@@ -67,19 +80,27 @@ jobs:
           [ -f ci/import-motion-assets.sh ] && bash ci/import-motion-assets.sh private-assets unity
           rm -rf private-assets
 
-      - name: Put Docker on the larger /mnt disk
-        run: |
-          sudo systemctl stop docker
-          echo '{"data-root":"/mnt/docker"}' | sudo tee /etc/docker/daemon.json
-          sudo systemctl start docker
-          df -h / /mnt
-
-      - name: Restore Unity Library
+      # Library には取り込んだ有償・再配布不可の素材が入る。公開リポジトリの Actions キャッシュは
+      # fork からの PR の実行でも復元できるので、age で暗号化して置く（鍵は fork には渡らない secret）
+      - name: Restore Unity Library (age-encrypted)
         uses: actions/cache/restore@v4
         with:
-          path: unity/Library
-          key: unity-library-ios-${{ hashFiles('unity/Packages/manifest.json', 'unity/ProjectSettings/ProjectVersion.txt') }}-${{ github.run_id }}
-          restore-keys: unity-library-ios-${{ hashFiles('unity/Packages/manifest.json', 'unity/ProjectSettings/ProjectVersion.txt') }}-
+          path: library.tar.zst.age
+          key: unity-library-ios-age-${{ hashFiles('unity/Packages/manifest.json', 'unity/ProjectSettings/ProjectVersion.txt') }}-${{ github.run_id }}
+          restore-keys: unity-library-ios-age-${{ hashFiles('unity/Packages/manifest.json', 'unity/ProjectSettings/ProjectVersion.txt') }}-
+
+      - name: Decrypt Unity Library
+        if: hashFiles('library.tar.zst.age') != ''
+        env:
+          CACHE_SSH_KEY: ${{ secrets.ASSETS_REPO_SSH_KEY }}
+        run: bash ci/age-cache.sh unpack library.tar.zst.age unity && rm -f library.tar.zst.age
+
+      - name: Wait for the Unity image
+        run: |
+          while kill -0 "$(cat "$RUNNER_TEMP/unity-pull.pid")" 2>/dev/null; do sleep 1; done
+          cat "$RUNNER_TEMP/unity-pull.log"
+          docker image inspect "$UNITY_IMAGE" >/dev/null 2>&1 || docker pull -q "$UNITY_IMAGE"
+          df -h / /mnt
 
       - name: Build Xcode project
         env:
@@ -107,12 +128,28 @@ jobs:
         if: always()
         run: sudo chown -R "$(id -u):$(id -g)" unity/Library build 2>/dev/null || true
 
-      - name: Save Unity Library
+      - name: Encrypt Unity Library
         if: always()
+        env:
+          CACHE_SSH_KEY: ${{ secrets.ASSETS_REPO_SSH_KEY }}
+        run: '[ ! -d unity/Library ] || bash ci/age-cache.sh pack unity Library library.tar.zst.age'
+
+      - name: Save Unity Library (age-encrypted)
+        if: always() && hashFiles('library.tar.zst.age') != ''
         uses: actions/cache/save@v4
         with:
-          path: unity/Library
-          key: unity-library-ios-${{ hashFiles('unity/Packages/manifest.json', 'unity/ProjectSettings/ProjectVersion.txt') }}-${{ github.run_id }}
+          path: library.tar.zst.age
+          key: unity-library-ios-age-${{ hashFiles('unity/Packages/manifest.json', 'unity/ProjectSettings/ProjectVersion.txt') }}-${{ github.run_id }}
+
+      # 以前の平文の Library キャッシュと、試験的に置いた別形式のキャッシュを消す
+      - name: Delete old caches
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          { gh cache list -R "$GITHUB_REPOSITORY" --key unity-library-ios- --limit 100 --json key --jq '.[].key'
+            gh cache list -R "$GITHUB_REPOSITORY" --key il2cpp-ios- --limit 100 --json key --jq '.[].key'; } \
+            | grep -v '^unity-library-ios-age-' | sort -u | while read -r k; do gh cache delete -R "$GITHUB_REPOSITORY" "$k" && echo "deleted $k"; done || true
 
       # App Store は 1024px のアイコンが無いと受け付けないので、Xcode 側のカタログを差し替える
       - name: App icon
@@ -178,7 +215,9 @@ jobs:
             -authenticationKeyPath "$RUNNER_TEMP/asc/AuthKey_${ASC_KEY_ID}.p8" \
             -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
             DEVELOPMENT_TEAM="$APPLE_TEAM_ID" CODE_SIGN_STYLE=Automatic \
-            archive | tail -200
+            archive > "$RUNNER_TEMP/archive.log" 2>&1 || { tail -300 "$RUNNER_TEMP/archive.log"; exit 1; }
+          grep -E '^\*\*\* il2cpp build|ARCHIVE SUCCEEDED' "$RUNNER_TEMP/archive.log" || true
+          tail -40 "$RUNNER_TEMP/archive.log"
 
       - name: Export ipa
         env:
@@ -218,8 +257,11 @@ jobs:
           path: ${{ runner.temp }}/SrdCompanion.ipa.enc
           retention-days: 1
 
+  # TestFlight に上げて配るのは main への push のときだけ（ブランチや PR の実行からは上げない）。
+  # 検証ゲート（IPA の中身の確認と e2e スモーク）が入るまで止める。ゲートを作るときに `false &&` を外し、needs にゲートを足す
   testflight:
     needs: sign
+    if: false && github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
