@@ -33,6 +33,23 @@ namespace SrdCompanion.Editor
         const string PanelSettingsPath = "Assets/Settings/SrdcPanelSettings.asset";
         const string HudUxmlPath = "Assets/UI/SrdcHud.uxml";
         const string ThemePath = "Assets/UI/SrdcTheme.tss";
+        // 背景の部屋（RoomLayout）。椅子は Kenney Furniture Kit（CC0、Assets/Room/chairModernCushion-LICENSE.txt）。生成物は Assets/Room/Generated（gitignore 済み、CI が毎回作る）
+        const string ChairPath = "Assets/Room/chairModernCushion.glb";
+        const string RoomDir = "Assets/Room/Generated";
+        const string RoomPrefabPath = RoomDir + "/room.prefab";
+        // Kenney の家具はメートルではない（この椅子は座面 0.24、背もたれの上 0.46）。座面が 0.45 m になる倍率で実寸にする
+        const float ChairMetersPerUnit = 0.45f / 0.24f;
+        // 椅子の向き。Kenney の椅子は背もたれが glTF の -Z 側にあり、UniGLTF は取り込みで Z を反転するので、Unity では +Z（部屋の奥）が背もたれになる
+        const float ChairYaw = 0f;
+        // パステルの壁紙（縦縞の2色）、横の壁は少し暗く、床は淡いベージュ。手前と奥の明るさの差を小さくする（Sony のクロストーク対策）
+        static readonly Color WallpaperA = new Color(0.97f, 0.86f, 0.89f);
+        static readonly Color WallpaperB = new Color(0.99f, 0.92f, 0.94f);
+        const float SideWallShade = 0.94f;
+        static readonly Color FloorColor = new Color(0.93f, 0.89f, 0.84f);
+        static readonly Color ChairFrameColor = new Color(0.90f, 0.91f, 0.94f);
+        static readonly Color ChairCushionColor = new Color(0.76f, 0.90f, 0.84f);
+        // 奥の壁の幅に入る縦縞の組の数（横の壁は奥行きの比で合わせる）
+        const float StripesAcrossBackWall = 6f;
         const string SrdManagerPrefab = "Assets/SRDisplayUnityPlugin/Runtime/Prefabs/PortraitSRDisplayManager.prefab";
 
         /// <summary>コマンドライン引数（-name 値）。game-ci/unity-builder が -customBuildPath、-buildVersion を、ワークフローが -buildNumber を渡す</summary>
@@ -154,7 +171,8 @@ namespace SrdCompanion.Editor
             EnsureSrdSettings();
             EnsureSentry();
             var panel = EnsurePanelSettings();
-            EnsureScene(avatar, avatarCredit, panel);
+            var room = EnsureRoom();
+            EnsureScene(avatar, avatarCredit, panel, room);
             AssetDatabase.SaveAssets();
         }
 
@@ -251,7 +269,121 @@ namespace SrdCompanion.Editor
             EditorUtility.SetDirty(options);
         }
 
-        static void EnsureScene(GameObject avatar, string avatarCredit, PanelSettings panel)
+        /// <summary>
+        /// 背景の部屋の Prefab を作る: 単位箱の床と壁（URP の Unlit。光の向きで奥の壁が暗くならないように、面ごとの色で奥行きを出す）と椅子1脚。
+        /// 箱の寸法とアバターとの並びは実行時に RoomLayout が決める
+        /// </summary>
+        static RoomLayout EnsureRoom()
+        {
+            var chairModel = AssetDatabase.LoadAssetAtPath<GameObject>(ChairPath)
+                ?? throw new BuildFailedException($"椅子のモデルが無いか、glTF として取り込めない: {ChairPath}");
+            var unlit = Shader.Find("Universal Render Pipeline/Unlit")
+                ?? throw new BuildFailedException("URP の Unlit シェーダーが無い");
+            AssetDatabase.DeleteAsset(RoomDir);
+            Directory.CreateDirectory(RoomDir);
+
+            var wallpaper = CreateWallpaper(RoomDir + "/wallpaper.png");
+            float boxDepthToWidth = Mathf.Tan(25f * Mathf.Deg2Rad) * 2f; // ELF-MN1 の箱の奥行き / 幅（高さ 2:幅 1 のパネルを 25 度傾けたもの）
+            var backWall = CreateMaterial(unlit, RoomDir + "/wall-back.mat", Color.white, wallpaper, StripesAcrossBackWall);
+            var sideWall = CreateMaterial(unlit, RoomDir + "/wall-side.mat", Color.white * SideWallShade, wallpaper, StripesAcrossBackWall * boxDepthToWidth);
+            var floor = CreateMaterial(unlit, RoomDir + "/floor.mat", FloorColor, null, 1);
+            var chairFrame = CreateMaterial(unlit, RoomDir + "/chair-frame.mat", ChairFrameColor, null, 1);
+            var chairCushion = CreateMaterial(unlit, RoomDir + "/chair-cushion.mat", ChairCushionColor, null, 1);
+
+            var root = new GameObject("Room");
+            try
+            {
+                var layout = root.AddComponent<RoomLayout>();
+                var shell = new GameObject("Shell").transform;
+                shell.SetParent(root.transform, false);
+                // Unity の Quad は -Z 側から見える。単位箱（x -0.5〜0.5、y 0〜1、z 0〜1。手前が z 0）の床・奥・左右に、内側を向けて置く
+                AddQuad(shell, "Floor", new Vector3(0, 0, 0.5f), Quaternion.Euler(90, 0, 0), floor);
+                AddQuad(shell, "BackWall", new Vector3(0, 0.5f, 1), Quaternion.identity, backWall);
+                AddQuad(shell, "LeftWall", new Vector3(-0.5f, 0.5f, 0.5f), Quaternion.Euler(0, -90, 0), sideWall);
+                AddQuad(shell, "RightWall", new Vector3(0.5f, 0.5f, 0.5f), Quaternion.Euler(0, 90, 0), sideWall);
+                layout.shell = shell;
+
+                // 椅子は足元の中心を原点にし、背もたれを +Z（奥）に向ける
+                var chair = new GameObject("Chair").transform;
+                chair.SetParent(root.transform, false);
+                var model = (GameObject)PrefabUtility.InstantiatePrefab(chairModel);
+                model.transform.SetParent(chair, false);
+                model.transform.localRotation = Quaternion.Euler(0, ChairYaw, 0);
+                var renderers = model.GetComponentsInChildren<Renderer>();
+                if (renderers.Length == 0) throw new BuildFailedException($"椅子のモデルにメッシュが無い: {ChairPath}");
+                foreach (var r in renderers)
+                {
+                    r.sharedMaterials = r.sharedMaterials.Select(m =>
+                        m != null && m.name.StartsWith("metal") ? chairFrame :
+                        m != null && m.name.StartsWith("carpet") ? chairCushion :
+                        throw new BuildFailedException($"椅子のマテリアル「{m?.name}」の色が決まっていない")).ToArray();
+                    r.shadowCastingMode = ShadowCastingMode.Off;
+                }
+                var bounds = renderers[0].bounds;
+                foreach (var r in renderers) bounds.Encapsulate(r.bounds);
+                model.transform.localPosition = -new Vector3(bounds.center.x, bounds.min.y, bounds.center.z);
+                layout.chair = chair;
+                layout.chairSize = bounds.size;
+                layout.chairMetersPerUnit = ChairMetersPerUnit;
+
+                var prefab = PrefabUtility.SaveAsPrefabAsset(root, RoomPrefabPath, out bool saved);
+                if (!saved || prefab == null) throw new BuildFailedException($"部屋の Prefab を保存できない: {RoomPrefabPath}");
+                Debug.Log($"room: {RoomPrefabPath} (chair {bounds.size} units, {ChairMetersPerUnit:F3} m/unit)");
+                return prefab.GetComponent<RoomLayout>();
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(root);
+            }
+        }
+
+        /// <summary>壁紙: 2色の縦縞を1組にした小さなテクスチャ（横に繰り返して貼る）</summary>
+        static Texture2D CreateWallpaper(string path)
+        {
+            const int width = 32;
+            var tex = new Texture2D(width, 4, TextureFormat.RGBA32, false);
+            for (int x = 0; x < width; x++)
+                for (int y = 0; y < 4; y++)
+                    tex.SetPixel(x, y, x < width / 2 ? WallpaperA : WallpaperB);
+            File.WriteAllBytes(path, tex.EncodeToPNG());
+            UnityEngine.Object.DestroyImmediate(tex);
+            AssetDatabase.ImportAsset(path);
+            var importer = (TextureImporter)AssetImporter.GetAtPath(path);
+            importer.wrapMode = TextureWrapMode.Repeat;
+            importer.filterMode = FilterMode.Bilinear;
+            importer.sRGBTexture = true;
+            importer.mipmapEnabled = true;
+            importer.SaveAndReimport();
+            return AssetDatabase.LoadAssetAtPath<Texture2D>(path);
+        }
+
+        static Material CreateMaterial(Shader shader, string path, Color color, Texture2D texture, float tilingX)
+        {
+            var mat = new Material(shader);
+            mat.SetColor("_BaseColor", color);
+            if (texture != null)
+            {
+                mat.SetTexture("_BaseMap", texture);
+                mat.SetTextureScale("_BaseMap", new Vector2(tilingX, 1));
+            }
+            AssetDatabase.CreateAsset(mat, path);
+            return mat;
+        }
+
+        static void AddQuad(Transform parent, string name, Vector3 position, Quaternion rotation, Material material)
+        {
+            var quad = GameObject.CreatePrimitive(PrimitiveType.Quad);
+            quad.name = name;
+            UnityEngine.Object.DestroyImmediate(quad.GetComponent<Collider>());
+            quad.transform.SetParent(parent, false);
+            quad.transform.localPosition = position;
+            quad.transform.localRotation = rotation;
+            var renderer = quad.GetComponent<MeshRenderer>();
+            renderer.sharedMaterial = material;
+            renderer.shadowCastingMode = ShadowCastingMode.Off;
+        }
+
+        static void EnsureScene(GameObject avatar, string avatarCredit, PanelSettings panel, RoomLayout room)
         {
             if (!File.Exists(ScenePath))
             {
@@ -286,6 +418,7 @@ namespace SrdCompanion.Editor
             var companion = opened.GetRootGameObjects().SelectMany(g => g.GetComponentsInChildren<CompanionApp>(true)).FirstOrDefault();
             if (companion == null) throw new BuildFailedException($"{ScenePath} に CompanionApp が無い");
             companion.avatarPrefab = avatar;
+            companion.roomPrefab = room;
             EditorUtility.SetDirty(companion);
             // ELF-MN1 への接続は DisplayModeController が手動接続で行う（Sony の自動接続は切る）
             foreach (var srdInScene in opened.GetRootGameObjects().SelectMany(g => g.GetComponentsInChildren<SRD.Core.PortraitSRDManager>(true)))

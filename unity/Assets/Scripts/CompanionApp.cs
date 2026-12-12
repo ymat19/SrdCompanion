@@ -19,6 +19,9 @@ namespace SrdCompanion
         [Tooltip("アバター（ビルド時に VRM から取り込んだもの。CI がシーンに設定する）")]
         public GameObject avatarPrefab;
 
+        [Tooltip("背景の部屋（ビルド時に作ったもの。CI がシーンに設定する。無ければ部屋なし）")]
+        public RoomLayout roomPrefab;
+
         [Tooltip("アバターの身長をこの割合で表示空間の高さに収める")]
         [Range(0.3f, 1f)] public float fillRatio = 0.9f;
 
@@ -36,6 +39,7 @@ namespace SrdCompanion
         public event Action<Vrm10Instance> AvatarLoaded;
 
         Vrm10Instance _avatar;
+        RoomLayout _room;
         string _status = "";
 
         /// <summary>診断用の状態（アプリの問題があればそれ、無ければ接続と音声の状態）。画面には出さない</summary>
@@ -92,7 +96,9 @@ namespace SrdCompanion
         const float PanelHeight = 0.13608f;
         const float PanelTiltDeg = 25f;
 
-        /// <summary>アバターを表示空間の底に立たせ、全身が収まるよう表示空間の倍率を合わせる</summary>
+        const float PanelWidth = 0.06804f;
+
+        /// <summary>アバターを表示空間の底に立たせ、全身が収まるよう表示空間の倍率を合わせる。部屋があれば表示空間に合わせて置き、椅子と並べる</summary>
         void PlaceAvatar(GameObject avatar)
         {
             if (srdManager == null) return;
@@ -107,6 +113,25 @@ namespace SrdCompanion
             origin.localScale = Vector3.one * srdManager.SRDViewSpaceScale;
             avatar.transform.position = origin.TransformPoint(new Vector3(0, 0, boxDepth / 2));
             avatar.transform.rotation = origin.rotation * Quaternion.Euler(0, 180, 0); // 利用者の方を向く
+            if (roomPrefab == null) return;
+            if (_room == null) _room = Instantiate(roomPrefab);
+            _room.Fit(origin, PanelWidth, boxHeight, boxDepth, avatar.transform, BodyWidth(avatar, height));
+        }
+
+        /// <summary>
+        /// 腕を下ろして立ったときの体の幅（m）。取り込んだ直後は T ポーズで Renderer の範囲は腕の長さになるので、Humanoid の両上腕の間から出す
+        /// </summary>
+        static float BodyWidth(GameObject avatar, float height)
+        {
+            var animator = avatar.GetComponent<Animator>();
+            if (animator != null && animator.isHuman)
+            {
+                var left = animator.GetBoneTransform(HumanBodyBones.LeftUpperArm);
+                var right = animator.GetBoneTransform(HumanBodyBones.RightUpperArm);
+                // 上腕の付け根の間に、両腕の太さと袖・髪のふくらみを足す
+                if (left != null && right != null) return Vector3.Distance(left.position, right.position) * 1.6f;
+            }
+            return height * 0.3f;
         }
     }
 }
