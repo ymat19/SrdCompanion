@@ -389,12 +389,33 @@ namespace SrdCompanion.Editor
             PrefabUtility.RecordPrefabInstancePropertyModifications(vrm);
         }
 
+        // ChatdollKit のネイティブマイク（エコー除去つき。CompanionConversation が IOSMicrophoneProvider で使う）
+        const string MicrophonePluginPath = "Assets/ChatdollKit/Plugins/iOS/libIOSNativeMicrophonePlugin.a";
+
+        /// <summary>
+        /// ChatdollKit のネイティブマイクのライブラリを iOS 用のプラグインにする。上流の .meta は guid だけで、プラグインの設定
+        /// （対応するプラットフォーム）を持たないので、取り込んだままでは iOS のビルドに入らない。.meta は上流のまま置き、
+        /// Unity の PluginImporter の設定としてここで入れる
+        /// </summary>
+        static void EnsureMicrophonePlugin()
+        {
+            var importer = AssetImporter.GetAtPath(MicrophonePluginPath) as PluginImporter
+                ?? throw new BuildFailedException($"ChatdollKit のマイクのライブラリが無い: {MicrophonePluginPath}");
+            if (!importer.GetCompatibleWithAnyPlatform() && importer.GetCompatibleWithPlatform(BuildTarget.iOS)) return;
+            importer.SetCompatibleWithAnyPlatform(false);
+            importer.SetCompatibleWithEditor(false);
+            importer.SetCompatibleWithPlatform(BuildTarget.iOS, true);
+            importer.SaveAndReimport();
+            Debug.Log($"plugin: {MicrophonePluginPath} -> iOS");
+        }
+
         [MenuItem("SrdCompanion/Configure Project")]
         public static void Configure()
         {
             if (EditorUserBuildSettings.activeBuildTarget != BuildTarget.iOS)
                 EditorUserBuildSettings.SwitchActiveBuildTarget(BuildTargetGroup.iOS, BuildTarget.iOS);
 
+            EnsureMicrophonePlugin();
             PlayerSettings.companyName = "ymat19";
             PlayerSettings.productName = "SrdCompanion";
             PlayerSettings.SetApplicationIdentifier(NamedBuildTarget.iOS, BundleId);
@@ -819,7 +840,7 @@ namespace SrdCompanion.Editor
         static readonly (string library, string declarations)[] DeviceOnlyLibraries =
         {
             ("Assets/SRDisplayUnityPlugin/", "Assets/SRDisplayUnityPlugin"),
-            ("Assets/ChatdollKit/Plugins/iOS/libIOSNativeMicrophonePlugin.a", "Assets/ChatdollKit/Scripts/IO/IOSNativeMicrophone.cs"),
+            (MicrophonePluginPath, "Assets/ChatdollKit/Scripts/IO/IOSNativeMicrophone.cs"),
         };
 
         /// <summary>CI の入口: e2e 用のシミュレータ版だけ（実機用とは別のジョブで書き出す）</summary>
@@ -866,7 +887,7 @@ namespace SrdCompanion.Editor
                     excluded.Add(importer);
                     Debug.Log($"simulator: excluded {importer.assetPath}");
                 }
-                if (!excluded.Any(i => i.assetPath.EndsWith("libIOSNativeMicrophonePlugin.a")))
+                if (!excluded.Any(i => i.assetPath == MicrophonePluginPath))
                     throw new BuildFailedException("ChatdollKit のマイクのライブラリが見つからない（外せない）");
                 File.WriteAllText(stubPath, SimulatorStubs());
                 AssetDatabase.ImportAsset(stubPath);
