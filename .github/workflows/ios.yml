@@ -61,8 +61,8 @@ jobs:
             --exclude Assets/SRDisplayUnityPlugin/Samples
           # アプリに同梱するアバター（*.vrm は .gitignore 済みで公開リポジトリには入らない）
           git -C private-assets lfs pull --include vrm/IMERIS.vrm
-          mkdir -p unity/Assets/StreamingAssets
-          cp private-assets/vrm/IMERIS.vrm unity/Assets/StreamingAssets/avatar.vrm
+          mkdir -p unity/Assets/Avatar
+          cp private-assets/vrm/IMERIS.vrm unity/Assets/Avatar/avatar.vrm
           # Final IK と待機モーション（Asset Store 品、公開リポジトリには入れない）
           [ -f ci/import-motion-assets.sh ] && bash ci/import-motion-assets.sh private-assets unity
           rm -rf private-assets

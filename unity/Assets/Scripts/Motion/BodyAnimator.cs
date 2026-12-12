@@ -1,4 +1,4 @@
-// Humanoid クリップを Playables で VRM の ControlRig に流す。
+// Humanoid クリップを Playables でアバターの Animator（Humanoid）に流す。
 // 層 0: 全身（アイドルのクロスフェード、一回だけの身振り）
 // 層 1: 頭だけ（うなずき、首かしげ）
 using System;

@@ -23,6 +23,7 @@ namespace SrdCompanion.Editor
     {
         public const string BundleId = "com.ymat19.srdcompanion";
         const string ScenePath = "Assets/Scenes/Main.unity";
+        const string AvatarPath = "Assets/Avatar/avatar.vrm";
         const string UrpAssetPath = "Assets/Settings/URP.asset";
         const string SrdManagerPrefab = "Assets/SRDisplayUnityPlugin/Runtime/Prefabs/PortraitSRDisplayManager.prefab";
 
@@ -51,36 +52,24 @@ namespace SrdCompanion.Editor
         }
 
         /// <summary>
-        /// VRM は実行時に読み込むので、その素材のシェーダーはビルド時にはどの素材からも参照されず、Unity のストリップで落ちる。
-        /// 実行時に使う UniVRM の素材生成器（URP 用）が持つ全インポーターのシェーダーを Always Included Shaders に入れ、
-        /// 全バリアントを含める（どの VRM のどのキーワードの組み合わせでも描ける）。名前は書かず、生成器そのものから取る。
+        /// アバターの VRM（CI が非公開リポジトリから Assets/Avatar に置く）を、UniVRM のエディタ用インポーターで URP の素材として取り込む。
+        /// アプリはこれをシーンから参照して置くので、素材・シェーダー・テクスチャは普通のアセットとしてビルドに入る。
         /// </summary>
-        static void IncludeRuntimeShaders()
+        static GameObject EnsureAvatar()
         {
-            var generator = UniVRM10.Vrm10MaterialDescriptorGeneratorUtility.GetValidVrm10MaterialDescriptorGenerator();
-            var shaders = generator.GetType().GetProperties()
-                .Select(p => p.GetValue(generator))
-                .Where(importer => importer != null)
-                .Select(importer => importer.GetType().GetProperty("Shader")?.GetValue(importer) as Shader)
-                .Where(shader => shader != null)
-                .Distinct()
-                .ToList();
-            if (shaders.Count == 0) throw new BuildFailedException("VRM の素材生成器からシェーダーが取れない");
-            var settings = AssetDatabase.LoadAssetAtPath<UnityEngine.Object>("ProjectSettings/GraphicsSettings.asset");
-            var so = new SerializedObject(settings);
-            var list = so.FindProperty("m_AlwaysIncludedShaders");
-            foreach (var shader in shaders)
+            var importer = AssetImporter.GetAtPath(AvatarPath) as UniVRM10.VrmScriptedImporter;
+            if (importer == null) throw new BuildFailedException($"アバターの VRM が無い: {AvatarPath}");
+            if (!importer.MigrateToVrm1 || importer.RenderPipeline != UniGLTF.ImporterRenderPipelineTypes.UniversalRenderPipeline)
             {
-                bool present = false;
-                for (int i = 0; i < list.arraySize; i++)
-                    if (list.GetArrayElementAtIndex(i).objectReferenceValue == shader) present = true;
-                if (present) continue;
-                list.InsertArrayElementAtIndex(list.arraySize);
-                list.GetArrayElementAtIndex(list.arraySize - 1).objectReferenceValue = shader;
+                importer.MigrateToVrm1 = true;
+                importer.RenderPipeline = UniGLTF.ImporterRenderPipelineTypes.UniversalRenderPipeline;
+                importer.SaveAndReimport();
             }
-            so.ApplyModifiedPropertiesWithoutUndo();
-            AssetDatabase.SaveAssets();
-            Debug.Log($"runtime VRM shaders ({generator.GetType().Name}): " + string.Join(", ", shaders.Select(s => s.name)));
+            var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(AvatarPath);
+            if (prefab == null || prefab.GetComponent<UniVRM10.Vrm10Instance>() == null)
+                throw new BuildFailedException($"アバターを VRM として取り込めない: {AvatarPath}");
+            Debug.Log($"avatar: {AvatarPath} -> {prefab.name}");
+            return prefab;
         }
 
         public static void Configure()
@@ -110,9 +99,9 @@ namespace SrdCompanion.Editor
             PlayerSettings.colorSpace = ColorSpace.Linear;
 
             EnsureUrp();
-            IncludeRuntimeShaders(); // URP を設定した後（生成器は今のレンダーパイプラインで決まる）
+            var avatar = EnsureAvatar(); // URP を設定した後に取り込む
             EnsureSrdSettings();
-            EnsureScene();
+            EnsureScene(avatar);
             AssetDatabase.SaveAssets();
         }
 
@@ -154,7 +143,7 @@ namespace SrdCompanion.Editor
             EditorUtility.SetDirty(settings);
         }
 
-        static void EnsureScene()
+        static void EnsureScene(GameObject avatar)
         {
             if (!File.Exists(ScenePath))
             {

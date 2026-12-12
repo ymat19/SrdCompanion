@@ -5,7 +5,7 @@ using UnityEngine;
 
 namespace SrdCompanion.Motion
 {
-    /// <summary>ControlRig のボーン（正規化済み、T ポーズで回転 0）に対して視線の IK を解く</summary>
+    /// <summary>アバターの実ボーンに対して視線の IK を解く。Initiate は T ポーズ（取り込んだままの姿勢）で呼ぶ</summary>
     public interface IGazeSolver
     {
         /// <param name="root">モデルのルート（forward が正面）</param>
@@ -27,12 +27,17 @@ namespace SrdCompanion.Motion
         const float MaxYaw = 60f, MaxPitch = 35f;
         Transform _root, _head;
         Transform[] _spine;
+        readonly System.Collections.Generic.Dictionary<Transform, Vector3> _forwardAxis = new();
 
         public void Initiate(Transform root, Transform[] spine, Transform head)
         {
             _root = root;
             _spine = spine;
             _head = head;
+            // 各ボーンの、T ポーズでモデルの正面を向いていた軸（ボーンの local 空間）
+            _forwardAxis.Clear();
+            foreach (var b in spine) if (b != null) _forwardAxis[b] = Quaternion.Inverse(b.rotation) * root.forward;
+            if (head != null) _forwardAxis[head] = Quaternion.Inverse(head.rotation) * root.forward;
         }
 
         public void Solve(Vector3 target, float weight, float bodyWeight)
@@ -52,9 +57,9 @@ namespace SrdCompanion.Motion
         void Turn(Transform bone, Vector3 target, float amount)
         {
             if (bone == null || amount <= 0f) return;
-            // 正規化ボーンなので、骨の「正面」は rotation * root 基準の forward
             var rootRot = _root.rotation;
-            var forward = bone.rotation * Quaternion.Inverse(rootRot) * _root.forward;
+            if (!_forwardAxis.TryGetValue(bone, out var axis)) return;
+            var forward = bone.rotation * axis;
             var dir = target - _head.position;
             if (dir.sqrMagnitude < 1e-6f) return;
             // 角度をモデルの正面基準で制限する

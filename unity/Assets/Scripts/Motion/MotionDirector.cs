@@ -1,7 +1,8 @@
 // アバターの体の動き（アイドル、身振り、視線）をまとめる。表情と口は扱わない。
 // 使い方: Attach(vrm) → LoadGestureAsync(名前, .vrma) → SetState / PlayGesture / SetTone / SetMood
 // 毎フレームの順序: Animator（アイドル）→ このコンポーネントの LateUpdate（身振りの重ね、procedural、視線 IK）
-//                  → Vrm10Instance.LateUpdate（実行順 11000: ControlRig を実ボーンへ、目の LookAt、表情、揺れもの）
+//                  → Vrm10Instance.LateUpdate（実行順 11000: 目の LookAt、表情、揺れもの）
+// 体は Unity の Humanoid（VRM 取り込み時に作られる Animator と Avatar）で動かし、実ボーンに直接書く。
 using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
@@ -67,9 +68,11 @@ namespace SrdCompanion.Motion
         GazeTargeting _gazeTargeting;
         IGazeSolver _solver;
         Transform _gazePoint;
-        Vrm10RuntimeControlRig _rig;
+        Animator _animator;
+        HumanPoseHandler _pose;
+        HumanPose _humanPose;
         readonly List<Transform> _spine = new();
-        Transform _head, _leftUpperArm, _rightUpperArm;
+        Transform _head;
 
         float _nextIdleSwap;
         string _overridePose;   // tone / mood で一時的に使うアイドル
@@ -85,30 +88,29 @@ namespace SrdCompanion.Motion
             _library = MotionLibrary.Load();
         }
 
-        /// <summary>読み込んだ VRM に体の動きをつける。ControlRig 付きで読み込んだもの（既定）だけ対応</summary>
+        /// <summary>VRM に体の動きをつける。Humanoid の Animator（VRM の取り込みで付く）が要る</summary>
         public void Attach(Vrm10Instance vrm)
         {
             Detach();
             if (vrm == null) return;
-            var rig = vrm.Runtime?.ControlRig;
-            if (rig == null)
+            var animator = vrm.GetComponent<Animator>();
+            if (animator == null || animator.avatar == null || !animator.avatar.isHuman)
             {
-                Debug.LogWarning("MotionDirector: ControlRig が無い VRM には体の動きをつけない");
+                Debug.LogWarning("MotionDirector: Humanoid の Animator が無い VRM には体の動きをつけない");
                 return;
             }
             Avatar = vrm;
-            _rig = rig;
+            _animator = animator;
+            _pose = new HumanPoseHandler(animator.avatar, vrm.transform);
             if (vrm.Runtime.VrmAnimation != null) vrm.Runtime.VrmAnimation = null; // ここで体を持つ
 
             _spine.Clear();
             foreach (var b in new[] { HumanBodyBones.Spine, HumanBodyBones.Chest, HumanBodyBones.UpperChest, HumanBodyBones.Neck })
             {
-                var t = rig.GetBoneTransform(b);
+                var t = animator.GetBoneTransform(b);
                 if (t != null) _spine.Add(t);
             }
-            _head = rig.GetBoneTransform(HumanBodyBones.Head);
-            _leftUpperArm = rig.GetBoneTransform(HumanBodyBones.LeftUpperArm);
-            _rightUpperArm = rig.GetBoneTransform(HumanBodyBones.RightUpperArm);
+            _head = animator.GetBoneTransform(HumanBodyBones.Head);
 
             // 視線 IK は T ポーズのうちに初期化する
             try
@@ -128,8 +130,7 @@ namespace SrdCompanion.Motion
             vrm.LookAtTargetType = VRM10ObjectLookAt.LookAtTargetTypes.SpecifiedTransform;
             vrm.LookAtTarget = _gazePoint;
 
-            var animator = vrm.GetComponent<Animator>();
-            if (_library != null && animator != null)
+            if (_library != null)
             {
                 _body = new BodyAnimator(animator);
                 _body.CrossFade(PickIdle(), 0f);
@@ -143,7 +144,9 @@ namespace SrdCompanion.Motion
         {
             _body?.Dispose();
             _body = null;
-            _rig = null;
+            _pose?.Dispose();
+            _pose = null;
+            _animator = null;
             _solver = null;
             Avatar = null;
         }
@@ -244,7 +247,7 @@ namespace SrdCompanion.Motion
 
         void LateUpdate()
         {
-            if (Avatar == null || _rig == null) return;
+            if (Avatar == null || _pose == null) return;
             float dt = Time.deltaTime;
 
             // 1. アイドル（Animator は既にこのフレームのポーズを書いている）
@@ -269,7 +272,7 @@ namespace SrdCompanion.Motion
             }
 
             // 2. .vrma の身振りを重ねる
-            _vrma.Apply(_rig);
+            _vrma.Apply(_pose);
 
             // 3. 頭の手続き的な動き（クリップの無い身振り）
             _procedural.Apply(_head, Avatar.transform, dt);
@@ -284,16 +287,12 @@ namespace SrdCompanion.Motion
             }
         }
 
-        /// <summary>アイドルが無いとき: T ポーズのままにせず腕を下ろす</summary>
+        /// <summary>アイドルが無いとき: T ポーズのままにせず、Humanoid の筋肉をすべて 0（腕を下ろした自然な立ち姿）にする</summary>
         void RestPose()
         {
-            foreach (var (bone, _) in ((ITPoseProvider)_rig).EnumerateBoneParentPairs())
-            {
-                var t = _rig.GetBoneTransform(bone);
-                if (t != null) t.localRotation = Quaternion.identity;
-            }
-            if (_leftUpperArm != null) _leftUpperArm.localRotation = Quaternion.Euler(0, 0, -72f);
-            if (_rightUpperArm != null) _rightUpperArm.localRotation = Quaternion.Euler(0, 0, 72f);
+            _pose.GetHumanPose(ref _humanPose);
+            Array.Clear(_humanPose.muscles, 0, _humanPose.muscles.Length);
+            _pose.SetHumanPose(ref _humanPose);
         }
 
         Vector3? DefaultViewer()
