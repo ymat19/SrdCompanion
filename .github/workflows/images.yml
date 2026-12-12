@@ -150,8 +150,10 @@ jobs:
           docker compose up -d --pull never
           for i in $(seq 1 30); do curl -fsS http://127.0.0.1:8080/healthz && break; sleep 2; done
           curl -fsS http://127.0.0.1:8080/healthz
-          # backend から llm-gateway に届く
-          docker compose exec -T backend python -c "import urllib.request; print(urllib.request.urlopen('http://llm-gateway:8000/health').read().decode())"
+          # backend から llm-gateway に届く（llm-gateway は起動時に Claude への疎通確認を済ませてから待ち受けるので待つ）
+          probe="import urllib.request; print(urllib.request.urlopen('http://llm-gateway:8000/health').read().decode())"
+          for i in $(seq 1 30); do docker compose exec -T backend python -c "$probe" 2>/dev/null && break; sleep 2; done
+          docker compose exec -T backend python -c "$probe"
           # llm-gateway はホストに出ていない（ホストの 8000 は Bugsink）
           if docker compose ps --format json llm-gateway | grep -q '"PublishedPort":[1-9]'; then
             echo "llm-gateway がホストに公開されている"; exit 1
