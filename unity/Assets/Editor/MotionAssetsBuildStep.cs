@@ -200,12 +200,13 @@ namespace SrdCompanion.Editor
                 var bounds = new Bounds(avatar.transform.position, Vector3.zero);
                 foreach (var r in avatar.GetComponentsInChildren<Renderer>()) bounds.Encapsulate(r.bounds);
                 float faceFront = head != null ? Mathf.Max(0f, bounds.max.z - head.position.z) : 0f;
-                var forward = Vector3.forward;
 
                 float best = 0f;
                 string source = "";
                 void Measure(string what, float t)
                 {
+                    // 前はその時点のルートの前方向（SampleAnimation がルートを動かしても軸がずれない）
+                    var forward = avatar.transform.forward;
                     var origin = hips.position;
                     float f = head != null ? Vector3.Dot(head.position - origin, forward) + faceFront : 0f;
                     foreach (var (bone, parent) in tips)
@@ -228,6 +229,7 @@ namespace SrdCompanion.Editor
                     {
                         e.clip.SampleAnimation(avatar, t);
                         Measure(e.key, t);
+                        avatar.transform.SetPositionAndRotation(Vector3.zero, Quaternion.identity); // 次のサンプルに残さない
                     }
                 }
                 // 身振り: アイドルの代わりに T ポーズの上半身に重みいっぱいで重ねる（実行時の最大の効き方）
@@ -252,6 +254,7 @@ namespace SrdCompanion.Editor
                         pose.bodyRotation = basePose.bodyRotation;
                         pose.muscles = (float[])basePose.muscles.Clone();
                         GesturePose.Blend(ref pose, ref gesture, bodyOrigin.Value, 1f, 1f);
+                        avatar.transform.SetPositionAndRotation(Vector3.zero, Quaternion.identity);
                         handler.SetHumanPose(ref pose);
                         Measure(g.name, t);
                     }
