@@ -91,8 +91,28 @@ namespace SrdCompanion
             FramePhoneCamera();
         }
 
-        /// <summary>アバターの姿勢が変わった（座った）ので、端末の画面のカメラを合わせ直す</summary>
-        public void Reframe() => FramePhoneCamera();
+        /// <summary>アバターの姿勢が変わった（立った・座った）ので、端末の画面のカメラを合わせ直す（ReframeSeconds かけてなめらかに動かす）</summary>
+        public void Reframe(bool immediate = false) => FramePhoneCamera(immediate);
+
+        // 合わせ直しでカメラが目標に寄るまでのおおよその時間（SmoothDamp の smoothTime）
+        const float ReframeSeconds = 0.6f;
+        Vector3 _cameraGoal, _cameraVelocity;
+        Quaternion _cameraGoalRotation;
+        bool _cameraMoving;
+
+        void LateUpdate()
+        {
+            if (!_cameraMoving || phoneCamera == null) return;
+            var t = phoneCamera.transform;
+            t.position = Vector3.SmoothDamp(t.position, _cameraGoal, ref _cameraVelocity, ReframeSeconds);
+            // 回転も同じ割合で寄せる（位置の残りに対する進み具合）
+            t.rotation = Quaternion.Slerp(t.rotation, _cameraGoalRotation, 1f - Mathf.Exp(-Time.deltaTime * 4f / ReframeSeconds));
+            if ((t.position - _cameraGoal).sqrMagnitude < 1e-6f && Quaternion.Angle(t.rotation, _cameraGoalRotation) < 0.1f)
+            {
+                t.SetPositionAndRotation(_cameraGoal, _cameraGoalRotation);
+                _cameraMoving = false;
+            }
+        }
 
         /// <summary>ELF-MN1 の検出（アクセサリ）と、その映像出力（外部画面）がそろい、アプリが前面にある</summary>
         bool CanConnect =>
@@ -184,8 +204,8 @@ namespace SrdCompanion
             ModeChanged?.Invoke(mode);
         }
 
-        /// <summary>アバターの上半身が画面に収まる位置に普通のカメラを置く</summary>
-        void FramePhoneCamera()
+        /// <summary>アバターの上半身が画面に収まる位置に普通のカメラを置く。immediate でなければ LateUpdate でなめらかに寄せる</summary>
+        void FramePhoneCamera(bool immediate = true)
         {
             if (_target == null || phoneCamera == null) return;
             var bounds = new Bounds(_target.position, Vector3.zero);
@@ -196,8 +216,14 @@ namespace SrdCompanion
             float span = height * 0.6f;
             float distance = span / 2f / Mathf.Tan(phoneCamera.fieldOfView * 0.5f * Mathf.Deg2Rad);
             var forward = _target.forward; // アバターの正面側から写す
-            phoneCamera.transform.position = focus + forward * distance;
-            phoneCamera.transform.rotation = Quaternion.LookRotation(-forward, Vector3.up);
+            _cameraGoal = focus + forward * distance;
+            _cameraGoalRotation = Quaternion.LookRotation(-forward, Vector3.up);
+            _cameraMoving = !immediate;
+            if (immediate)
+            {
+                _cameraVelocity = Vector3.zero;
+                phoneCamera.transform.SetPositionAndRotation(_cameraGoal, _cameraGoalRotation);
+            }
         }
     }
 }

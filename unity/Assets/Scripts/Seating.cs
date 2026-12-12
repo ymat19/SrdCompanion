@@ -29,7 +29,7 @@ namespace SrdCompanion
         Transform _origin, _hips;
         Vector3 _standRoot, _seatHips; // 表示空間の座標。立ったときのルート（床）、座ったときの腰
         float _standLimit, _seatLimit; // 立って・座っているときに身振りが腰から前へ出てよい距離（m）
-        Action _settled;
+        Action<bool> _settled; // 引数: 最初の通知（起動直後の構図。カメラはなめらかに寄せず即座に置く）
         MotionDirector _director;
         bool _standOnly, _wantSeated = true;
         float _idleSince, _nextStand, _sitAgainAt;
@@ -39,7 +39,7 @@ namespace SrdCompanion
         /// origin: 表示空間。standRoot: 立ったときのルート（床の上）、seatHips: 座ったときの腰（どちらも origin の座標）。
         /// standLimit / seatLimit: そのとき身振りが腰から前へ出てよい距離（m）。settled: 立ち終えた・座り終えたとき（カメラの合わせ直し）
         /// </summary>
-        public void Init(Transform origin, Transform hips, Vector3 standRoot, Vector3 seatHips, float standLimit, float seatLimit, Action settled)
+        public void Init(Transform origin, Transform hips, Vector3 standRoot, Vector3 seatHips, float standLimit, float seatLimit, Action<bool> settled)
         {
             _origin = origin;
             _hips = hips;
@@ -77,8 +77,9 @@ namespace SrdCompanion
             float settled = moving ? -1f : t;
             if (settled >= 0f && settled != _lastSettled)
             {
+                bool first = _lastSettled < 0f;
                 _lastSettled = settled;
-                _settled?.Invoke();
+                _settled?.Invoke(first);
             }
         }
 
