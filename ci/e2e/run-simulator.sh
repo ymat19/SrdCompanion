@@ -50,6 +50,12 @@ xcrun simctl io "$UDID" screenshot "$OUT/screen.png" >/dev/null 2>&1
 shot=0
 python3 "$(dirname "$0")/check.py" screenshot "$OUT/screen.png" || shot=1
 rm -f "$OUT/screen.png"
+# 診断: アバターの配置（[place]）と、配置の後の表示空間の原点の変化（[origin]）。判定には使わず、出すだけ。
+# Unity のログは stdout（app.log）か、iOS の統合ログ（os_log）に出る。app.log に無ければ統合ログから取る
+echo "--- placement ---"
+grep -E '\[(place|origin)\]' "$OUT/app.log" \
+  || xcrun simctl spawn "$UDID" log show --last 5m --style compact --predicate 'eventMessage CONTAINS "[place]" OR eventMessage CONTAINS "[origin]"' 2>/dev/null \
+  || echo "(no placement log)"
 if (( result != 0 || shot != 0 )); then
   echo "::error::e2e に失敗（判定は上のとおり）"
   echo "--- 許可（TCC） ---"
