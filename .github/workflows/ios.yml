@@ -93,8 +93,9 @@ jobs:
     # 入力が前回と同じなら書き出さない（export-key）
     if: github.event_name != 'pull_request' && needs.export-key.outputs.device-hit != 'true'
     # Unity のライセンスは同時に2本まで。main だけが使い、列を2つにして各列で同時1本にする。
-    #   deliver: 配信用の書き出し。新しいマージが待ちに来ても待たせる（取り消さない）
-    #   verify:  検証用の unity-sim
+    #   deliver: 配信用の書き出し。group の待ちは1本だけなので、新しいマージが待ちに来たら古い待ちは取り消される
+    #            （新しいものに変更が含まれる。取り消された実行は配信も検証もされないので、検証されないビルドは生まれない）
+    #   verify:  検証用の unity-sim。新しいものが勝つ（待っている古い検証は新しい main の検証に置き換える）
     concurrency:
       group: unity-license-deliver
       cancel-in-progress: false
@@ -201,7 +202,7 @@ jobs:
           path: xcode-sim.tar.zst.age
           key: ${{ needs.export-key.outputs.sim-key }}
 
-  # 作ったアプリ（シミュレータ版）を iOS シミュレータで起動し、WireMock のバックエンドと会話させて XCUITest で確かめる。
+  # 作ったアプリ（シミュレータ版）を iOS シミュレータで起動し、本物の会話バックエンド（上流の LLM と TTS だけ WireMock）と会話させて XCUITest で確かめる。
   # TestFlight への配信はこれを待たない。main で落ちたら Issue を開く（取り下げは自動ではしない）
   e2e:
     needs: [export-key, unity-sim]
@@ -316,13 +317,17 @@ jobs:
           echo "$dir/xcodegen/bin" >> "$GITHUB_PATH"
           echo "WIREMOCK_JAR=$dir/wiremock.jar" >> "$GITHUB_ENV"
 
-      # 返事は WireMock（ci/e2e/wiremock）、操作と判定は XCUITest（ci/e2e/ui-tests）。口の動きと声の聞こえ方は確かめられない
+      # 会話バックエンド（backend/、AIAvatarKit）を本番と同じ依存（uv.lock）で動かすための uv（公式の action）
+      - uses: astral-sh/setup-uv@v7
+
+      # アプリは本物のバックエンド（backend/）と話し、その上流（LLM と Aniwaffle）だけを WireMock（ci/e2e/wiremock）の偽物にする。
+      # 操作と判定は XCUITest（ci/e2e/ui-tests）。口の動きと声の聞こえ方は確かめられない
       - name: Run the app in the iOS Simulator
         timeout-minutes: 15
         env:
           APP_TOKEN_KEY: ${{ secrets.ASSETS_REPO_SSH_KEY }}
         run: |
-          # アプリに焼き込んだトークンと同じ式（WireMock に届いたリクエストの照合に使う）
+          # アプリに焼き込んだトークンと同じ式（e2e のバックエンドにこのトークンで待たせる）
           APP_TOKEN=$(python3 -c 'import hashlib,hmac,os; print(hmac.new(os.environ["APP_TOKEN_KEY"].encode(), b"srdcompanion-app-token-v1", hashlib.sha256).hexdigest())')
           echo "::add-mask::$APP_TOKEN"
           export APP_TOKEN

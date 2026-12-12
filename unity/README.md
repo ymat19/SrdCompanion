@@ -8,19 +8,21 @@
 - 接続先（バックエンドの URL の候補と共有トークン）は CI がビルドに入れる（`Resources/SrdcDefaults.json`、リポジトリには入れない）。利用者は何も設定しない。
 
 ## 会話（ChatdollKit）
-シーンの `AIAvatar` オブジェクトに ChatdollKit の部品一式を置く（`BuildIOS.EnsureConversation`。ChatdollKit のデモの AIAvatarVRM と同じ並び）。
-- 会話の流れ: `AIAvatar` + `DialogProcessor` + `LLMContentProcessor`。LLM は `AIAvatarKitService`（家のバックエンドの `/chat`）、声は `AIAvatarKitSpeechSynthesizer`（`/synthesize`）。どちらも Bearer でアプリ専用トークンを送る。返事は文ごとに合成して、できた文から鳴らす。
+ChatdollKit の配布 prefab `Assets/ChatdollKit/Prefabs/AIAvatar.prefab`（README の手順でシーンに置くもの）をシーンに置き、うちが替える部品だけを差し替える（`BuildIOS.EnsureConversation`）。それ以外の部品と値は prefab のまま。外すのは表情・まばたき・口パクの汎用部品（下の「VRM 1.0 への対応」）と uGUI の吹き出し、足すのは VRM 1.0 の3部品、`AppleSpeechListener`、`AIAvatarKitService`、`CompanionSpeechSynthesizer`、`SwiftUIMessageWindow`。
+- 会話の流れ: `AIAvatar` + `DialogProcessor` + `LLMContentProcessor`。LLM は `AIAvatarKitService`（家のバックエンドの `/chat`）、声は `CompanionSpeechSynthesizer`（`AIAvatarKitSpeechSynthesizer` の派生。`/synthesize`）。どちらも Bearer でアプリ専用トークンを送る。返事は文ごとに合成して、できた文から鳴らす。
 - system prompt はバックエンドが持つ。アプリは `SystemPromptParams` で `faces`（VRM 1.0 の表情名）、`animations`（登録した AGIA のアニメーション名）、`outfits`（`id: 名前`）を渡す。
-- 返事の中のタグ: `[face:名前]` は `FaceController`、`[anim:名前]` は `ModelController`（ChatdollKit 標準）、`[outfit:id]` は `LLMServiceExtensions.HandleExtractedTags` で `AvatarOutfit` へ。Aniwaffle の音タグ（`[laughing]` など）は ChatdollKit の文の分解で消えないよう `{laughing}` に退避し、`SpeechSynthesizerBase.PreprocessText` で戻してから合成に送る。
+- 返事の中のタグ: `[face:名前]` は `FaceController`、`[anim:名前]` は `ModelController`（ChatdollKit 標準）、`[outfit:id]` は `LLMServiceExtensions.HandleExtractedTags` で `AvatarOutfit` へ。Aniwaffle の音タグ（`[laughing]` など）は ChatdollKit の文の分解で消えないよう `{laughing}` に退避し、`SpeechSynthesizerBase.PreprocessText` で戻してから合成に送る。Aniwaffle の囲みタグ（`<whisper>…</whisper>` など）は、ChatdollKit が分けた声の単位（文、さらに `[face:]` などの位置）ごとに閉じて次で開き直す（`WaffleSpanTags`。Waffle は閉じていない囲みタグがあると要求ごと拒み、声が出ないため）。
 - マイク: ChatdollKit の `MicrophoneManager` と `IOSMicrophoneProvider`（端末のエコー除去付き）。声の区切りは `SpeechListenerBase`。話している途中に話しかけると返事を止める（`WakeLength=1`、`MicrophoneMuteBy=None`）。
 - 文字起こし: `AppleSpeechListener`（`SpeechListenerBase.ProcessTranscriptionAsync` を実装）が1発話を `Assets/Plugins/iOS/SrdcSpeech.swift`（Apple SpeechAnalyzer、端末内）で文字にする。
-- 失敗したとき: ChatdollKit 標準の `ErrorFace` と `ErrorVoice`（アバター設定の `conversation.errorFace` / `errorLine`）を出す。一言は ChatdollKit が吹き出しにも出す。接続先は次の候補に切り替える。聞き取れなかったとき（認識の失敗、許可が無い）は利用者の吹き出しに理由を出す。失敗は ChatdollKit が `Debug.LogError` に書き、Sentry Unity SDK が自宅の Bugsink に送る。
+- 失敗したとき: ChatdollKit 標準の `ErrorFace` と `ErrorVoice`（アバター設定の `conversation.errorFace` / `errorLine`）を出す。一言は ChatdollKit が吹き出しにも出す。接続先は次の候補に切り替える。声の合成に失敗したとき（文字は出るが声が出ない）も、`CompanionSpeechSynthesizer`（`SpeechSynthesizerBase` の virtual な `DownloadAudioClipAsync` の差し込み口）が知らせ、つながらない表示と `ErrorFace` を出す（一言の声は合成できないので出さない）。聞き取れなかったとき（認識の失敗、許可が無い）は利用者の吹き出しに理由を出す。失敗は ChatdollKit が `Debug.LogError` に書き、Sentry Unity SDK が自宅の Bugsink に送る。
 - 聞き取りの長さ: 待ち受け中も会話中も同じ値（アバター設定の `conversation.silenceSeconds` / `minRecordingSeconds` / `maxRecordingSeconds`）。上限を超えた発話は ChatdollKit が文字にせずに捨てる。
 - 返事を待つ間: ChatdollKit 標準の ProcessingPresentation（`conversation.thinkingFace` / `thinkingAnimation`）。
 - `CompanionConversation`（ChatdollKit のデモの Main にあたる）が接続先・トークン・タグの処理をまとめ、`CompanionApp` が置いたアバターを `ModelController.ActivateAvatar` で有効にする。
 
 ### VRM 1.0 への対応（ChatdollKit の差し込み口で足したもの）
-ChatdollKit の VRM 拡張は VRM 0.x 専用なので、同梱の VRM 0.x 版と同じ作りで VRM 1.0 版を書いた（`Assets/Scripts/Chatdoll`）。
+ChatdollKit の部品のうち、表情・まばたき・口パクの3つだけを VRM 1.0 用に替えている（`Assets/Scripts/Chatdoll`。ChatdollKit の `IFaceExpressionProxy` / `IBlink` / `ILipSyncHelper` の実装）。理由:
+- ChatdollKit のモデルを問わない部品（`VRCFaceExpressionProxy`、`Blink`、`uLipSyncHelper` と uLipSync の `uLipSyncBlendShape`）は、どれも1つの `SkinnedMeshRenderer` のブレンドシェイプに `SetBlendShapeWeight` で直接書く（`VRCFaceExpressionProxy.cs:105`、`Blink.cs:184`、`uLipSyncBlendShape.cs:174`）。VRM 1.0 では `Vrm10Instance` が毎フレーム `Vrm10Runtime.Process()` で表情を合成し、表情に結んだブレンドシェイプを書き込む（UniVRM v0.131.5 `Vrm10Instance.cs:215-219`、`MorphTargetBindingMerger.cs:99`）ので、直接書くと上書きし合う。アバター設定の組み合わせ表情（`include`）と override（まばたき・口・視線を止める）も、VRM 1.0 の Expression（`VRM10Expression.OverrideBlink` ほか）でしか効かない。
+- VRM を 1.0 に移行せず ChatdollKit の VRM 拡張（`VRMBlendShapeProxy`、AIAvatarVRM）をそのまま使う道もあるが、VRM 0.x の `BlendShapeClip` には override が無く（UniVRM `BlendShapeClip.cs`）、着替え・揺れもの・表情の追加（`BuildIOS` と `AvatarOutfit`）も VRM 1.0 の API で書いているので、取らない。イメリスの元の VRM は 0.x（UniVRM 0.99 の書き出し）で、`BuildIOS` が取り込みで 1.0 に移行する。
 - `Vrm10FaceExpressionProxy`（`IFaceExpressionProxy`）: 表情。口・まばたき・視線以外の VRM 1.0 の表情を名前で出せる。LLM に渡すのはアバター設定の `faces` だけ（空なら全部）。
 - `Vrm10Blink`（`IBlink`）: まばたき。UniVRM 1.0 の本体には自動のまばたきが無い（ビューアのサンプルの `VRM10Blinker` は値を作るだけで表情に書かない）。
 - `Vrm10uLipSyncHelper`（`ILipSyncHelper`）: uLipSync 公式の VRM 1.0 部品 `uLipSyncExpressionVRM`（`Assets/uLipSync.Samples.VRM`、uLipSync の VRM サンプルをそのまま置いたもの）をアバターに付け、母音（あいうえお）を VRM 1.0 の aa〜oh に対応させる。プロファイルは uLipSync 同梱の女性用。
@@ -32,7 +34,7 @@ ChatdollKit の VRM 拡張は VRM 0.x 専用なので、同梱の VRM 0.x 版と
 - しっぽ: VRM の揺れもの（SpringBone）で揺れる。
 
 ## 画面
-- 画面の UI は iOS 標準の SwiftUI（`Assets/Plugins/iOS/SrdcUI.swift`）。Unity のビューの上に透明な UIHostingController を重ね、Unity は 3D だけを描く。`Assets/Scripts/UI/CompanionHud.cs` は会話の状態・吹き出しの中身・頭の位置・声の大きさを渡すだけ（吹き出しの中身は ChatdollKit の `MessageWindowBase` の実装 `SwiftUIMessageWindow` から受ける）。返事に失敗したら、吹き出しに短い一言（`CompanionConversation.errorLine`）を出す。Apple HIG と ChatGPT Voice / Gemini Live の作りに合わせ、操作は下中央のマイクボタン（タップで消音、声の大きさで光る）と右上の歯車（標準のシートで設定・状態・クレジット・バージョン）だけ。接続状態などの文字は画面に出さず、つながらないときは左上に警告アイコンだけを出す。イメリスの吹き出しは端末に描いているときは頭の横、ELF-MN1 に出しているときは中央の光（イメリスの声に合わせて脈打つ）の下。考え中は「…」の記号が動く。利用者の吹き出しは右下で、認識の途中は薄く、確定で濃く。吹き出しは設定で消せる。PR で Swift を変えると `.github/workflows/swift.yml` が macOS で型チェックする。
+- 画面の UI は iOS 標準の SwiftUI（`Assets/Plugins/iOS/SrdcUI.swift`）。Unity のビューの上に透明な UIHostingController を重ね、Unity は 3D だけを描く。`Assets/Scripts/UI/CompanionHud.cs` は会話の状態・吹き出しの中身・頭の位置・声の大きさを渡すだけ（吹き出しの中身は ChatdollKit の `MessageWindowBase` の実装 `SwiftUIMessageWindow` から受ける）。返事に失敗したら、ChatdollKit の `ErrorVoice`（アバター設定の `conversation.errorLine`）を吹き出しにも出す。Apple HIG と ChatGPT Voice / Gemini Live の作りに合わせ、操作は下中央のマイクボタン（タップで消音、声の大きさで光る）と右上の歯車（標準のシートで設定・状態・クレジット・バージョン）だけ。接続状態などの文字は画面に出さず、つながらないときは左上に警告アイコンだけを出す。イメリスの吹き出しは端末に描いているときは頭の横、ELF-MN1 に出しているときは中央の光（イメリスの声に合わせて脈打つ）の下。考え中は「…」の記号が動く。利用者の吹き出しは右下で、認識の途中は薄く、確定で濃く。吹き出しは設定で消せる。PR で Swift を変えると `.github/workflows/swift.yml` が macOS で型チェックする。
 - ELF-MN1 がつながっていなければ端末の画面に普通のカメラで描き、つなぐと自動で立体表示に切り替わる（外すと画面表示に戻る）。Sony プラグインの設定は「ELF-MN1 がなくても終了しない」にしてある。
 
 ## アバター
@@ -51,4 +53,4 @@ ChatdollKit の VRM 拡張は VRM 0.x 専用なので、同梱の VRM 0.x 版と
 
 ## ビルドと検証
 - ビルドと配布は `.github/workflows/ios.yml`。Linux で game-ci/unity-builder が Xcode プロジェクトを書き出してアイコン（`ci/ios/`）を差し込み、macOS は fastlane match の配布用証明書とプロファイルで手動署名して、`xcodebuild -exportArchive`（destination=upload）で TestFlight に上げる。main への push のときだけ上げる。
-- e2e（`ci/e2e`）: シミュレータ版（`unity-sim`、`BuildIOS.BuildSimulator`）を macOS の iOS シミュレータで動かす。バックエンドは WireMock（`ci/e2e/wiremock`、/chat の SSE と /synthesize の WAV）、操作と判定は XCUITest（`ci/e2e/ui-tests`、xcodegen で作る）。シミュレータに声は入れられないので、話しかける言葉は ChatdollKit 標準の外部入力（`SocketServer`）で送る。確かめること: 起動する、返事が吹き出しに出る（タグは出ない）、/chat と /synthesize にアプリのトークン付きで届く、つながらない表示が出ない。**口の動きと声の聞こえ方は確かめられない**。シミュレータ版だけ、実機用だけのネイティブライブラリ（Sony プラグイン、ChatdollKit のマイク `libIOSNativeMicrophonePlugin.a`、どちらも arm64 の実機用）を外し、その関数を何もしない C 関数で埋める（Unity のプラグイン設定には実機とシミュレータを分ける項目が無く、IL2CPP は DllImport を直接リンクするため）。外部入力と空の関数は配信する版には入らない。TestFlight への配信は e2e を待たない。main で e2e が落ちたら Issue を開く。取り下げるかどうかは失敗の中身を見て判断し、自動では取り下げない。
+- e2e（`ci/e2e`）: シミュレータ版（`unity-sim`、`BuildIOS.BuildSimulator`）を macOS の iOS シミュレータで動かす。アプリは本物の会話バックエンド（`backend/`、AIAvatarKit。本番と同じ依存で起動）と話し、その上流（LLM の OpenAI 互換 API と Aniwaffle TTS）だけを WireMock（`ci/e2e/wiremock`）の偽物にする。操作と判定は XCUITest（`ci/e2e/ui-tests`、xcodegen で作る）。シミュレータに声は入れられないので、話しかける言葉は ChatdollKit 標準の外部入力（`SocketServer`）で送る。確かめること: 起動する、返事が吹き出しに出る（タグは出ない）、アプリとバックエンドの取り決め（/chat の SSE、/synthesize の WAV、アプリのトークン、system_prompt_params）が通る、バックエンドが LLM と TTS を呼ぶ、つながらない表示が出ない。**口の動きと声の聞こえ方、本物の Claude と Aniwaffle の応答は確かめられない**。シミュレータ版だけ、実機用だけのネイティブライブラリ（Sony プラグイン、ChatdollKit のマイク `libIOSNativeMicrophonePlugin.a`、どちらも arm64 の実機用）を外し、その関数を何もしない C 関数で埋める（Unity のプラグイン設定には実機とシミュレータを分ける項目が無く、IL2CPP は DllImport を直接リンクするため）。外部入力と空の関数は配信する版には入らない。TestFlight への配信は e2e を待たない。main で e2e が落ちたら Issue を開く。取り下げるかどうかは失敗の中身を見て判断し、自動では取り下げない。

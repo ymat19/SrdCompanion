@@ -56,7 +56,8 @@ namespace SrdCompanion.Editor
         // ChatdollKit の体の動き（Demo/AGIA.controller。GUID は assets リポジトリの Anime Girl Idle Animations と一致）
         const string AgiaControllerPath = "Assets/ChatdollKit/Demo/AGIA.controller";
         // uLipSync の同梱プロファイル（女性の声の母音の特徴）
-        const string LipSyncProfilePath = "Packages/com.hecomi.ulipsync/Assets/Profiles/uLipSync-Profile-Sample-Female.asset";
+        // ChatdollKit の配布 prefab（同梱。Assets/ChatdollKit/VENDOR.md）
+        const string AIAvatarPrefabPath = "Assets/ChatdollKit/Prefabs/AIAvatar.prefab";
         const string SrdManagerPrefab = "Assets/SRDisplayUnityPlugin/Runtime/Prefabs/PortraitSRDisplayManager.prefab";
 
         /// <summary>コマンドライン引数（-name 値）。game-ci/unity-builder が -customBuildPath、-buildVersion を渡す</summary>
@@ -152,11 +153,6 @@ namespace SrdCompanion.Editor
                 animator.runtimeAnimatorController = AssetDatabase.LoadAssetAtPath<RuntimeAnimatorController>(AgiaControllerPath)
                     ?? throw new BuildFailedException($"ChatdollKit の AGIA のアニメーターが無い: {AgiaControllerPath}");
                 PrefabUtility.RecordPrefabInstancePropertyModifications(animator);
-                // AGIA.controller はクリップを Anime Girl Idle Animations の GUID で指す。取り込みで GUID が保たれたかの数をログに出す（診断）
-                var wanted = System.Text.RegularExpressions.Regex.Matches(File.ReadAllText(AgiaControllerPath), @"m_Motion: \{fileID: \d+, guid: ([0-9a-f]{32})")
-                    .Select(m => m.Groups[1].Value).Distinct().ToList();
-                int found = wanted.Count(g => !string.IsNullOrEmpty(AssetDatabase.GUIDToAssetPath(g)));
-                Debug.Log($"AGIA: {found}/{wanted.Count} clip GUIDs resolved");
 
                 var variant = PrefabUtility.SaveAsPrefabAsset(instance, AvatarVariantPath, out bool saved);
                 if (!saved || variant == null) throw new BuildFailedException($"アバターの Prefab Variant を保存できない: {AvatarVariantPath}");
@@ -681,36 +677,43 @@ namespace SrdCompanion.Editor
         }
 
         /// <summary>
-        /// 会話: ChatdollKit の AIAvatar 一式を1つの GameObject に置く（ChatdollKit のデモの AIAvatarVRM と同じ並び）。
-        /// VRM 1.0 用の表情・まばたき・口パクと、端末の文字起こし（AppleSpeechListener）はうちの部品、それ以外は ChatdollKit の標準部品。
-        /// LLM は AIAvatarKitService、声は AIAvatarKitSpeechSynthesizer（どちらも家のバックエンド。接続先は CompanionConversation が入れる）。
-        /// 吹き出しは MessageWindowBase の実装（SwiftUIMessageWindow）で SwiftUI に渡す。
+        /// 会話: ChatdollKit の配布 prefab（Assets/ChatdollKit/Prefabs/AIAvatar.prefab、README の手順どおりシーンに置くもの）を置き、
+        /// うちが替える部品だけを差し替える。それ以外の部品と値は prefab のまま（ModelController の待機の値、マイクの設定など）。
+        /// - 外すもの: 表情・まばたき・口パクの汎用部品（VRCFaceExpressionProxy、Blink、uLipSyncHelper、uLipSyncBlendShape。
+        ///   どれも SkinnedMeshRenderer のブレンドシェイプに直接書くが、VRM 1.0 は Vrm10Runtime が毎フレーム表情を書き込むので衝突する）と、
+        ///   uGUI の吹き出し（Canvas）。
+        /// - 足すもの: VRM 1.0 用の表情・まばたき・口パク（このリポジトリの Chatdoll フォルダ）、端末の文字起こし（AppleSpeechListener）、
+        ///   LLM（AIAvatarKitService）と声（AIAvatarKitSpeechSynthesizer の派生）、SwiftUI の吹き出し（SwiftUIMessageWindow）。
         /// </summary>
         static CompanionConversation EnsureConversation(Scene scene, CompanionHud hud, AvatarProfile profile)
         {
             var existing = scene.GetRootGameObjects().SelectMany(g => g.GetComponentsInChildren<CompanionConversation>(true)).FirstOrDefault();
             if (existing != null) UnityEngine.Object.DestroyImmediate(existing.gameObject);
 
-            var go = new GameObject("AIAvatar");
-            SceneManager.MoveGameObjectToScene(go, scene);
-            var audio = go.AddComponent<AudioSource>();
-            audio.playOnAwake = false;
-            var lipSync = go.AddComponent<uLipSync.uLipSync>();
-            lipSync.profile = AssetDatabase.LoadAssetAtPath<uLipSync.Profile>(LipSyncProfilePath)
-                ?? throw new BuildFailedException($"uLipSync のプロファイルが無い: {LipSyncProfilePath}");
+            var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(AIAvatarPrefabPath)
+                ?? throw new BuildFailedException($"ChatdollKit の AIAvatar.prefab が無い: {AIAvatarPrefabPath}");
+            var go = (GameObject)PrefabUtility.InstantiatePrefab(prefab, scene);
+            PrefabUtility.UnpackPrefabInstance(go, PrefabUnpackMode.Completely, InteractionMode.AutomatedAction);
+
+            var lipSync = go.GetComponent<uLipSync.uLipSync>();
+            if (lipSync.profile == null) throw new BuildFailedException("AIAvatar.prefab の uLipSync にプロファイルが無い");
+            // prefab の口パクの出力先（uLipSyncBlendShape）を外す。VRM 1.0 の口は Vrm10uLipSyncHelper が実行時につなぐ
+            while (lipSync.onLipSyncUpdate.GetPersistentEventCount() > 0)
+                UnityEditor.Events.UnityEventTools.RemovePersistentListener(lipSync.onLipSyncUpdate, 0);
+            UnityEngine.Object.DestroyImmediate(go.GetComponent<uLipSync.uLipSyncBlendShape>());
+            UnityEngine.Object.DestroyImmediate(go.GetComponent<ChatdollKit.Model.uLipSyncHelper>());
+            UnityEngine.Object.DestroyImmediate(go.GetComponent<ChatdollKit.Model.VRCFaceExpressionProxy>());
+            UnityEngine.Object.DestroyImmediate(go.GetComponent<ChatdollKit.Model.Blink>());
+            var canvas = go.transform.Find("Canvas") ?? throw new BuildFailedException("AIAvatar.prefab に Canvas が無い");
+            UnityEngine.Object.DestroyImmediate(canvas.gameObject);
+
             go.AddComponent<SrdCompanion.Chatdoll.Vrm10uLipSyncHelper>();
             go.AddComponent<SrdCompanion.Chatdoll.Vrm10Blink>();
             go.AddComponent<SrdCompanion.Chatdoll.Vrm10FaceExpressionProxy>();
-            go.AddComponent<ChatdollKit.Model.FaceController>();
-            go.AddComponent<ChatdollKit.Model.SpeechController>().AudioSource = audio;
-            go.AddComponent<ChatdollKit.Model.ModelController>();
-            go.AddComponent<ChatdollKit.SpeechListener.MicrophoneManager>();
             go.AddComponent<SrdCompanion.Chatdoll.AppleSpeechListener>();
             go.AddComponent<ChatdollKit.LLM.AIAvatarKit.AIAvatarKitService>();
-            go.AddComponent<ChatdollKit.SpeechSynthesizer.AIAvatarKitSpeechSynthesizer>();
-            go.AddComponent<ChatdollKit.LLM.LLMContentProcessor>();
-            go.AddComponent<ChatdollKit.Dialog.DialogProcessor>();
-            var avatar = go.AddComponent<ChatdollKit.AIAvatar>();
+            go.AddComponent<SrdCompanion.Chatdoll.CompanionSpeechSynthesizer>();
+            var avatar = go.GetComponent<ChatdollKit.AIAvatar>();
             avatar.UserMessageWindow = AddWindow(go, "UserMessageWindow", SwiftUIMessageWindow.Role.User, hud);
             avatar.CharacterMessageWindow = AddWindow(go, "CharacterMessageWindow", SwiftUIMessageWindow.Role.Character, hud);
             var c = profile.conversation;
@@ -719,6 +722,7 @@ namespace SrdCompanion.Editor
             conversation.idleSeconds = c.idleSeconds;
             conversation.thinkingFace = c.thinkingFace;
             conversation.thinkingAnimation = c.thinkingAnimation;
+            conversation.errorFace = c.errorFace;
             go.GetComponent<SrdCompanion.Chatdoll.Vrm10FaceExpressionProxy>().llmFaces = profile.faces.ToList();
             // キャラクターごとの会話の設定（アバター設定の conversation）を ChatdollKit の AIAvatar の設定に入れる。
             // 返事に失敗したときの顔と一言（ErrorFace / ErrorVoice。一言は ChatdollKit が吹き出しにも出す）と、聞き取りの長さ。

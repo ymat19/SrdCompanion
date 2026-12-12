@@ -1,5 +1,5 @@
 // e2e（XCUITest）。シミュレータに入れた SrdCompanion を起動し、話しかける言葉を ChatdollKit 標準の外部入力（SocketServer）で送り、
-// 返事が画面の吹き出し（SwiftUI）に出るまでを確かめる。バックエンドは WireMock（ci/e2e/wiremock）。
+// 返事が画面の吹き出し（SwiftUI）に出るまでを確かめる。バックエンドは本物（backend/）で、その上流の LLM と TTS だけが WireMock（ci/e2e/wiremock）。
 // /chat と /synthesize に届いたかは、テストの後に ci/e2e/run.sh が WireMock の記録で確かめる。
 // 口の動きと声の聞こえ方は、ここでは確かめられない（XCUITest からは見えない）。
 import Network

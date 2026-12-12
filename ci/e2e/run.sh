@@ -1,33 +1,45 @@
 #!/usr/bin/env bash
-# e2e: 作ったアプリ（シミュレータ版）を iOS シミュレータで動かし、WireMock のバックエンドと会話させて XCUITest で確かめる。
+# e2e: 作ったアプリ（シミュレータ版）を iOS シミュレータで動かし、本物の会話バックエンド（backend/、AIAvatarKit）と会話させて
+# XCUITest で確かめる。バックエンドの上流（LLM の OpenAI 互換 API と Aniwaffle TTS）だけを WireMock の偽物にする。
 # 引数: <.app のパス>
 # 確かめること: 起動する／話しかけた言葉（ChatdollKit の SocketServer で送る）に返事が吹き出しに出る（タグは出ない）／
-#   /chat と /synthesize にアプリのトークン付きで届く（WireMock の記録）／つながらない表示が出ない。
-# 確かめられないこと: 口の動きと声の聞こえ方（XCUITest からは見えない）。
-# 必要: SIM_UDID（boot-simulator.sh）、applesimutils、xcodegen、java、APP_TOKEN（アプリに焼いたトークン。WireMock の記録の照合に使う）
+#   アプリとバックエンドの取り決め（/chat の SSE、/synthesize の WAV、アプリのトークン、system_prompt_params）が通る／
+#   バックエンドが LLM と TTS を呼ぶ（WireMock の記録。システムプロンプトの {faces} などがアプリの値で埋まっている）／
+#   つながらない表示が出ない。
+# 確かめられないこと: 口の動きと声の聞こえ方（XCUITest からは見えない）。本物の Claude と Aniwaffle の応答（偽物で置き換える）。
+# 必要: SIM_UDID（boot-simulator.sh）、applesimutils、xcodegen、java、uv、APP_TOKEN（アプリに焼いたトークン。バックエンドに渡す）
 set -euo pipefail
 APP="$1"
 HERE="$(cd "$(dirname "$0")" && pwd)"
+REPO="$(cd "$HERE/../.." && pwd)"
 BUNDLE_ID=com.ymat19.srdcompanion
 OUT="${RUNNER_TEMP:-/tmp}/e2e"
-WIREMOCK_PORT=18080
-BACKEND_URL="http://127.0.0.1:$WIREMOCK_PORT"
+UPSTREAM="http://127.0.0.1:18080"
+BACKEND_URL="http://127.0.0.1:8080"
 mkdir -p "$OUT"
 UDID="$SIM_UDID"
 
-# --- バックエンド（WireMock）。返事の声は短い音の WAV（24 kHz、モノラル、0.6 秒）
+# --- バックエンドの上流の偽物（WireMock）。TTS の声は Aniwaffle と同じ 48 kHz の PCM（16 bit、モノラル、0.6 秒）
 WM="$OUT/wiremock"
 rm -rf "$WM"; mkdir -p "$WM/__files"
 cp -R "$HERE/wiremock/mappings" "$WM/mappings"
-python3 - "$WM/__files/reply.wav" <<'PY'
-import math, struct, sys, wave
-with wave.open(sys.argv[1], "wb") as w:
-    w.setnchannels(1); w.setsampwidth(2); w.setframerate(24000)
-    w.writeframes(b"".join(struct.pack("<h", int(8000 * math.sin(2 * math.pi * 220 * i / 24000))) for i in range(int(24000 * 0.6))))
+python3 - "$WM/__files/reply.pcm" <<'PY'
+import math, struct, sys
+with open(sys.argv[1], "wb") as f:
+    f.write(b"".join(struct.pack("<h", int(8000 * math.sin(2 * math.pi * 220 * i / 48000))) for i in range(int(48000 * 0.6))))
 PY
-nohup java -jar "$WIREMOCK_JAR" --port "$WIREMOCK_PORT" --root-dir "$WM" --disable-banner > "$OUT/wiremock.log" 2>&1 &
-for i in $(seq 60); do curl -fs "$BACKEND_URL/__admin/health" >/dev/null && break; sleep 1; done
-curl -fs "$BACKEND_URL/__admin/health" >/dev/null || { cat "$OUT/wiremock.log"; exit 1; }
+nohup java -jar "$WIREMOCK_JAR" --port 18080 --root-dir "$WM" --disable-banner > "$OUT/wiremock.log" 2>&1 &
+for i in $(seq 60); do curl -fs "$UPSTREAM/__admin/health" >/dev/null && break; sleep 1; done
+curl -fs "$UPSTREAM/__admin/health" >/dev/null || { cat "$OUT/wiremock.log"; exit 1; }
+
+# --- 会話バックエンド（backend/app.py）。本番と同じ依存（uv.lock）で、上流だけを WireMock に向ける
+mkdir -p "$OUT/backend-data"
+(cd "$REPO/backend" && uv sync --locked --no-dev --quiet)
+(cd "$REPO/backend" && DATA_DIR="$OUT/backend-data" APP_TOKEN="$APP_TOKEN" \
+  LLM_BASE_URL="$UPSTREAM/v1" LLM_API_KEY=e2e-llm-key ANIWAFFLE_BASE_URL="$UPSTREAM" ANIWAFFLE_API_KEY=e2e-waffle-key SENTRY_DSN= \
+  nohup uv run --no-sync uvicorn app:app --host 127.0.0.1 --port 8080 > "$OUT/backend.log" 2>&1 &)
+for i in $(seq 120); do curl -fs "$BACKEND_URL/healthz" >/dev/null && break; sleep 1; done
+curl -fs "$BACKEND_URL/healthz" >/dev/null || { echo "::error::バックエンドが起動しない"; tail -80 "$OUT/backend.log"; exit 1; }
 
 cleanup() { xcrun simctl shutdown "$UDID" >/dev/null 2>&1 || true; xcrun simctl delete "$UDID" >/dev/null 2>&1 || true; }
 trap cleanup EXIT
@@ -49,23 +61,31 @@ TEST_RUNNER_SRDC_E2E_BACKEND_URL="$BACKEND_URL" xcodebuild test \
   CODE_SIGNING_ALLOWED=NO > "$OUT/xcodebuild-test.log" 2>&1 || status=$?
 grep -E "Test Case|error:|failed|XCTAssert" "$OUT/xcodebuild-test.log" | tail -40 || true
 
-# --- バックエンドに届いたか（アプリのトークン付きで）
+# --- バックエンドが上流を呼んだか（WireMock の記録）
 count() {
-  curl -fs -X POST "$BACKEND_URL/__admin/requests/count" -H 'Content-Type: application/json' \
-    -d "{\"method\":\"POST\",\"urlPath\":\"$1\",\"headers\":{\"Authorization\":{\"equalTo\":\"Bearer $APP_TOKEN\"}}}" \
+  curl -fs -X POST "$UPSTREAM/__admin/requests/count" -H 'Content-Type: application/json' -d "{\"method\":\"POST\",\"urlPath\":\"$1\"}" \
     | python3 -c 'import json,sys; print(json.load(sys.stdin)["count"])'
 }
-chat=$(count /chat); tts=$(count /synthesize)
-echo "WireMock: /chat $chat, /synthesize $tts"
-unmatched=$(curl -fs "$BACKEND_URL/__admin/requests/unmatched" | python3 -c 'import json,sys; print(len(json.load(sys.stdin)["requests"]))')
-(( chat >= 1 )) || { echo "::error::/chat にアプリのトークン付きで届いていない"; status=1; }
-(( tts >= 1 )) || { echo "::error::/synthesize にアプリのトークン付きで届いていない"; status=1; }
-(( unmatched == 0 )) || { echo "::error::WireMock に想定外のリクエストが $unmatched 件"; curl -fs "$BACKEND_URL/__admin/requests/unmatched" | head -c 2000; status=1; }
+llm=$(count /v1/chat/completions); tts=$(count /v1/tts)
+echo "upstream: LLM $llm, TTS $tts"
+(( llm >= 1 )) || { echo "::error::バックエンドが LLM を呼んでいない（アプリの /chat が届いていない）"; status=1; }
+(( tts >= 1 )) || { echo "::error::バックエンドが TTS を呼んでいない（アプリの /synthesize が届いていない）"; status=1; }
+# システムプロンプトの {faces} {animations} {outfits} が、アプリの system_prompt_params で埋まっているか
+curl -fs -X POST "$UPSTREAM/__admin/requests/find" -H 'Content-Type: application/json' -d '{"method":"POST","urlPath":"/v1/chat/completions"}' \
+  | python3 -c '
+import json, sys
+reqs = json.load(sys.stdin)["requests"]
+system = [m["content"] for r in reqs for m in json.loads(r["body"])["messages"] if m["role"] == "system"]
+left = [p for p in ("{faces}", "{animations}", "{outfits}") if any(p in s for s in system)]
+sys.exit(f"システムプロンプトが埋まっていない: {left}" if left or not system else 0)' || status=1
+unmatched=$(curl -fs "$UPSTREAM/__admin/requests/unmatched" | python3 -c 'import json,sys; print(len(json.load(sys.stdin)["requests"]))')
+(( unmatched == 0 )) || { echo "::error::上流への想定外のリクエストが $unmatched 件"; curl -fs "$UPSTREAM/__admin/requests/unmatched" | head -c 2000; status=1; }
 
 if (( status != 0 )); then
   echo "::error::e2e に失敗（上のとおり）"
   tail -80 "$OUT/xcodebuild-test.log" || true
-  # アプリのログ（Unity のログは統合ログに出る）。話した内容・返事は WireMock の固定の文だけ
+  tail -80 "$OUT/backend.log" || true
+  # アプリのログ（Unity のログは統合ログに出る）。話した内容・返事は e2e の固定の文だけ
   xcrun simctl spawn "$UDID" log show --last 5m --style compact --predicate "process == \"SrdCompanion\"" 2>/dev/null | tail -120 || true
   exit 1
 fi

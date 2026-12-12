@@ -2,7 +2,8 @@
 // 部品（AIAvatar、ModelController、AIAvatarKitService ほか）はビルド時に BuildIOS がこのオブジェクトに付ける。
 // - 会話: 家のバックエンド（AIAvatarKit）に ChatdollKit の AIAvatarKitService でつなぐ（LLM と鍵はバックエンドにだけある。ApiKey はアプリ専用トークン）。
 //   システムプロンプトはバックエンドが持ち、このアバターの表情・身振り・服の一覧を system_prompt_params（faces, animations, outfits）で渡す
-// - TTS: AIAvatarKitSpeechSynthesizer でバックエンドの /synthesize へ（バックエンドが Aniwaffle を呼ぶ）
+// - TTS: AIAvatarKitSpeechSynthesizer（の派生の CompanionSpeechSynthesizer）でバックエンドの /synthesize へ（バックエンドが Aniwaffle を呼ぶ）。
+//   合成の失敗も会話の失敗と同じく LastError（画面の接続の表示）と失敗の顔にする
 // - STT: AppleSpeechListener（端末内の SpeechAnalyzer）。マイクは ChatdollKit のネイティブマイク（回り込み除去つき）
 // - 表情・口・まばたき: VRM 1.0 用の部品（このフォルダ）。体: AGIA の Animator（ChatdollKit の AGIARegistry）
 using System;
@@ -36,6 +37,8 @@ namespace SrdCompanion.Chatdoll
         public string thinkingFace;
         [Tooltip("返事を待つ間の動き（AGIARegistry の名前）。空なら変えない")]
         public string thinkingAnimation;
+        [Tooltip("返事や声に失敗したときの顔（アバター設定の conversation.errorFace。ChatdollKit の AIAvatar.ErrorFace と同じ値）")]
+        public string errorFace;
         [Tooltip("Aniwaffle の音タグ（[laughing] の形）。ChatdollKit の文の分解で消えないように退避する")]
         public List<string> soundTags = new() { "laughing", "gasping", "sighing", "sniffing", "groaning", "crying", "coughing" };
 
@@ -49,7 +52,9 @@ namespace SrdCompanion.Chatdoll
         public AppleSpeechListener Listener { get; private set; }
 
         AIAvatarKitService _llm;
-        AIAvatarKitSpeechSynthesizer _tts;
+        CompanionSpeechSynthesizer _tts;
+        readonly WaffleSpanTags _spans = new();
+        string _speechError;
         Vrm10FaceExpressionProxy _faces;
 
         Regex _soundTags;
@@ -63,7 +68,7 @@ namespace SrdCompanion.Chatdoll
             Listener = GetComponent<AppleSpeechListener>();
             _llm = GetComponent<AIAvatarKitService>();
             _faces = GetComponent<Vrm10FaceExpressionProxy>();
-            var tts = _tts = GetComponent<AIAvatarKitSpeechSynthesizer>();
+            var tts = _tts = GetComponent<CompanionSpeechSynthesizer>();
             _soundTags = soundTags.Count > 0 ? new Regex(@"\[(" + string.Join("|", soundTags.Select(Regex.Escape)) + @")\]") : null;
 
             // 文は句点などでだけ区切る。ChatdollKit の既定は読点（、）でも区切るので、<happy>…</happy> などの囲みのタグが
@@ -99,6 +104,15 @@ namespace SrdCompanion.Chatdoll
             {
                 if (_soundTags != null) item.Text = _soundTags.Replace(item.Text, "{$1}");
                 original?.Invoke(item);
+                // Waffle の囲みタグを、ChatdollKit が分けた声の単位（文、さらに [face:] などのタグの位置）ごとに閉じ、次で開き直す
+                if (item.IsFirstItem)
+                {
+                    _spans.Reset();
+                    _speechError = null; // 声の失敗は返事ごとに数える
+                }
+                if (item.Data is AnimatedVoiceRequest request)
+                    foreach (var voice in request.AnimatedVoices.SelectMany(a => a.Voices))
+                        voice.Text = _spans.Balance(voice.Text);
             };
             Dialog.LLMServiceExtensions.HandleExtractedTags = (tags, _) =>
             {
@@ -113,11 +127,19 @@ namespace SrdCompanion.Chatdoll
                 ApplyBackend();
                 if (onError != null) await onError(text, payloads, ex, token);
             };
-            // 返事を最後まで出し終えた（DialogProcessor が成功のときだけ呼ぶ）
+            // 声の合成の失敗: 文字は出ているので会話は続けるが、つながっている表示のままにせず、失敗の顔を出す。
+            // 失敗の一言（ErrorVoice）は声の合成そのものが失敗しているので出さない（吹き出しの文字は ChatdollKit がそのまま出す）
+            _tts.Failed += reason =>
+            {
+                _speechError = LastError = reason;
+                if (!string.IsNullOrEmpty(errorFace))
+                    Model.FaceController.SetFace(new List<FaceExpression> { new FaceExpression(errorFace, 5f) });
+            };
+            // 返事を最後まで出し終えた（DialogProcessor が成功のときだけ呼ぶ）。その返事の声が作れなかったなら失敗を残す
             var onShown = Dialog.OnResponseShownAsync;
             Dialog.OnResponseShownAsync = async (text, payloads, session, token) =>
             {
-                LastError = null;
+                LastError = _speechError;
                 AppSettings.MarkConnected();
                 if (onShown != null) await onShown(text, payloads, session, token);
             };

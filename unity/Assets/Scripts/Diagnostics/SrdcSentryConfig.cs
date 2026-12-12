@@ -7,6 +7,7 @@
 // 発話や返答の本文は送らない。Debug.Log* に書かないこと（Sentry はログをブレッドクラムとして送る）。
 using System;
 using Sentry.Unity;
+using SrdCompanion.Chatdoll;
 using UnityEngine;
 
 namespace SrdCompanion
