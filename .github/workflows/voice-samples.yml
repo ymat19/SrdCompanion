@@ -13,7 +13,7 @@ on:
     paths: ['.github/voice-samples.age-recipient', '.github/workflows/voice-samples.yml', 'backend/scripts/voice-samples.ts']
 
 permissions:
-  contents: read
+  contents: write  # 暗号化済みの成果物を下書きリリースに置く
 
 jobs:
   samples:
@@ -42,3 +42,8 @@ jobs:
           tar czf - . | age -r "$AGE_RECIPIENT" > "$RUNNER_TEMP/voice-samples.tar.gz.age"
       - uses: actions/upload-artifact@v4
         with: { name: voice-samples-encrypted, path: '${{ runner.temp }}/voice-samples.tar.gz.age', retention-days: 3 }
+      # 下書きリリースは公開されない。取り出した側が消す。
+      - name: Attach to draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "voice-samples-${{ github.run_id }}" "$RUNNER_TEMP/voice-samples.tar.gz.age" --draft --target "${{ github.sha }}" --title "voice samples ${{ github.run_id }}" --notes "age で暗号化済み" -R "${{ github.repository }}"
