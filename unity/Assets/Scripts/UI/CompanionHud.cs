@@ -113,6 +113,8 @@ namespace SrdCompanion
             UpdateMic();
             PlaceReplyBubble();
             HideWhenQuiet();
+            ReportLayout("user", _userBubble, _userText);
+            ReportLayout("reply", _replyBubble, _replyText);
         }
 
         /// <summary>ノッチ・ホームインジケーターを避ける（Screen.safeArea をパネルの座標に直して余白にする）</summary>
@@ -171,6 +173,7 @@ namespace SrdCompanion
         void OnUserTranscript(string text, bool final)
         {
             if (string.IsNullOrWhiteSpace(text)) return;
+            HudDiagnostics.Transcript(final ? "user_final" : "user_interim", text.Length);
             _userText.text = text;
             _userBubble.EnableInClassList("is-interim", !final);
             _userBubble.RemoveFromClassList("is-hidden");
@@ -189,6 +192,7 @@ namespace SrdCompanion
         {
             // 利用者の側は端末の認識（UserTranscript）をそのまま出す。ここはイメリスの返事だけ
             if (role == "user" || string.IsNullOrWhiteSpace(text)) return;
+            HudDiagnostics.Transcript(final ? "reply_final" : "reply_partial", text.Length);
             SetReply(text, false);
             _hideAt = -1;
         }
@@ -259,6 +263,20 @@ namespace SrdCompanion
                 _userBubble.AddToClassList("is-hidden");
                 SetReply(null, false);
             }
+        }
+
+        /// <summary>吹き出しに文字が入って配置が決まったら、その配置を診断に残す（HudDiagnostics が吹き出しごとに 1 回に絞る）</summary>
+        void ReportLayout(string name, VisualElement bubble, Label text)
+        {
+            if (bubble.ClassListContains("is-hidden") || string.IsNullOrEmpty(text.text)) return;
+            var b = bubble.worldBound;
+            if (float.IsNaN(b.width) || b.width <= 0) return; // まだレイアウトされていない
+            var root = document.rootVisualElement.layout;
+            var panelSettings = document.panelSettings;
+            HudDiagnostics.BubbleLayout(name, bubble.resolvedStyle.display != DisplayStyle.None && bubble.resolvedStyle.opacity > 0f,
+                b, OnPanel(bubble), new Vector2(root.width, root.height),
+                panelSettings != null ? panelSettings.targetDisplay : -1,
+                _app.displayMode != null ? _app.displayMode.Mode.ToString() : "none");
         }
 
         static bool Shown(VisualElement bubble, Label text) =>
