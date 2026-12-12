@@ -32,7 +32,7 @@ services:
     restart: unless-stopped
 
   llm-gateway:
-    image: ghcr.io/ymat19/srdcompanion-llm-gateway:sha-1790a0f@sha256:71c103398ab8ecaef2a423eaca47fb34c1af1dbc9838c38219b3f61a120e0242
+    image: ghcr.io/ymat19/srdcompanion-llm-gateway:sha-ed8a48d@sha256:6f81c6e26dee06642b2626dab9e26c08636aff671a0f8f7d6eaa4326322578ae
     logging: *logging
     environment:
       CLAUDE_CODE_OAUTH_TOKEN: ${CLAUDE_CODE_OAUTH_TOKEN:?}
