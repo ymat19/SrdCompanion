@@ -6,6 +6,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
 using UnityEditor.Build;
 using UnityEngine;
 
@@ -112,6 +113,35 @@ namespace SrdCompanion.Editor
                     if (o != "none" && o != "block" && o != "blend") throw new BuildFailedException($"{path}: 表情「{e.name}」の override「{o}」は none / block / blend のどれか");
             }
             if (tail != null && string.IsNullOrWhiteSpace(tail.root)) throw new BuildFailedException($"{path}: tail.root が無い");
+        }
+
+        static readonly string[] States = { "idle", "listening", "thinking", "speaking" };
+
+        /// <summary>
+        /// intents と tail.poses の名前を語彙（agent/vocabulary.yaml を CI が JSON にしたもの）と照らす。語彙に無い名前（書き間違い）はビルドを止める。
+        /// intents は emotion.* / sound.* / gesture.* と state.*（会話の状態と dozing）、tail.poses は会話の状態と感情・音の名前。
+        /// </summary>
+        public void CheckNames(JObject vocabulary, string path)
+        {
+            HashSet<string> Section(string name) =>
+                new HashSet<string>((vocabulary[name] as JObject)?.Properties().Select(p => p.Name) ?? Enumerable.Empty<string>());
+            var allowed = new Dictionary<string, HashSet<string>>
+            {
+                ["emotion"] = Section("emotion"),
+                ["sound"] = Section("sound"),
+                ["gesture"] = Section("gesture"),
+                ["state"] = new HashSet<string>(States.Append("dozing")),
+            };
+            foreach (var key in intents.Keys)
+            {
+                var dot = key.IndexOf('.');
+                if (dot < 0 || !allowed.TryGetValue(key.Substring(0, dot), out var names) || !names.Contains(key.Substring(dot + 1)))
+                    throw new BuildFailedException($"{path}: intents の「{key}」が語彙（agent/vocabulary.yaml）に無い");
+            }
+            if (tail == null) return;
+            var poses = new HashSet<string>(States.Concat(allowed["emotion"]).Concat(allowed["sound"]));
+            foreach (var key in tail.poses.Keys)
+                if (!poses.Contains(key)) throw new BuildFailedException($"{path}: tail.poses の「{key}」が会話の状態にも語彙の emotion / sound にも無い");
         }
 
         public IEnumerable<string> ReferencedExpressions() =>
