@@ -134,7 +134,7 @@ namespace SrdCompanion
             if (roomPrefab != null)
             {
                 if (_room == null) _room = Instantiate(roomPrefab);
-                _room.Fit(origin, PanelWidth, boxHeight, boxDepth, avatar.transform, z, BodyWidth(avatar, height));
+                _room.Fit(origin, PanelWidth, boxHeight, boxDepth, avatar.transform, z);
             }
         }
 
@@ -169,22 +169,6 @@ namespace SrdCompanion
                 reach = Mathf.Max(reach, (u.position.z - rootZ) + arm);
             }
             return reach;
-        }
-
-        /// <summary>
-        /// 腕を下ろして立ったときの体の幅（m）。取り込んだ直後は T ポーズで Renderer の範囲は腕の長さになるので、Humanoid の両上腕の間から出す
-        /// </summary>
-        static float BodyWidth(GameObject avatar, float height)
-        {
-            var animator = avatar.GetComponent<Animator>();
-            if (animator != null && animator.isHuman)
-            {
-                var left = animator.GetBoneTransform(HumanBodyBones.LeftUpperArm);
-                var right = animator.GetBoneTransform(HumanBodyBones.RightUpperArm);
-                // 上腕の付け根の間に、両腕の太さと袖・髪のふくらみを足す
-                if (left != null && right != null) return Vector3.Distance(left.position, right.position) * 1.6f;
-            }
-            return height * 0.3f;
         }
     }
 }

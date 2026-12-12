@@ -19,17 +19,15 @@ namespace SrdCompanion
         [Tooltip("椅子のモデルの1単位が何 m か（アバターと同じ実寸にそろえる）")]
         public float chairMetersPerUnit = 1f;
 
-        [Tooltip("アバターと椅子の間（m）")]
-        [Range(0f, 0.3f)] public float gap = 0.05f;
 
         // 壁を箱の面から少し内側に置く（Sony プラグインの表示空間の端での切り取りにかからないように）
         const float Inset = 0.01f;
 
         /// <summary>
         /// 部屋を表示空間（origin の座標で、幅 width・高さ height・奥行き depth、底面の手前の辺の中央が原点）に合わせ、
-        /// アバターと椅子を横に並べて置く。アバターの前後の位置（avatarZ、表示空間の座標）は CompanionApp が決める。横はアバターを中央に置き、椅子を右に並べる
+        /// アバターと椅子を横に並べて置く。アバターの前後の位置（avatarZ、表示空間の座標）は CompanionApp が決める。横はアバターを中央に置き、椅子は右奥の隅に置く
         /// </summary>
-        public void Fit(Transform origin, float width, float height, float depth, Transform avatar, float avatarZ, float avatarWidth)
+        public void Fit(Transform origin, float width, float height, float depth, Transform avatar, float avatarZ)
         {
             float scale = origin.lossyScale.y;
             // 部屋はどの親にも付けない（Sony は接続に失敗すると SRD マネージャーの GameObject を無効にするので、子にすると画面表示で消える）
@@ -43,20 +41,17 @@ namespace SrdCompanion
             }
 
             // ここから先は表示空間の座標（m を scale で割ったもの）。アバターも椅子も実寸（m）のまま、部屋ごと箱に収める
-            float bodyW = avatarWidth / scale;
             float chairScale = chairMetersPerUnit / scale;
             float chairW = chairSize.x * chairScale;
-            float space = gap / scale;
 
-            // アバターは幅の中央。椅子はその右に間を空けて置き、アバターとは重ねない（幅が足りなければ右の壁の外にはみ出し、その分は壁に隠れる）
+            // アバターは幅の中央。椅子は実寸のまま、右奥の隅（右の壁と奥の壁に沿わせる）に置き、部屋の中に収める
             float avatarX = 0f;
-            float chairX = bodyW / 2 + space + chairW / 2;
+            float chairX = width * (1 - 2 * Inset) / 2 - chairW / 2;
             avatar.position = origin.TransformPoint(new Vector3(avatarX, 0, avatarZ));
             if (chair != null)
             {
                 chair.localScale = Vector3.one * chairScale;
-                // 椅子はアバターの真横。奥の壁にはめり込ませない
-                float chairZ = Mathf.Min(avatarZ, depth * (1 - Inset) - chairSize.z * chairScale / 2);
+                float chairZ = depth * (1 - Inset) - chairSize.z * chairScale / 2;
                 chair.localPosition = new Vector3(chairX, 0, chairZ);
                 chair.localRotation = Quaternion.identity;
             }
