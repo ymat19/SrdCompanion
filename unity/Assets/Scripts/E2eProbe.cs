@@ -31,7 +31,7 @@ namespace SrdCompanion
         CompanionApp _app;
         readonly Report _r = new Report();
         string _path;
-        float _connectedAt = -1, _sentAt = -1, _next;
+        float _sentAt = -1, _next;
 
         void Start()
         {
@@ -50,10 +50,8 @@ namespace SrdCompanion
             var lip = _app.rig != null ? _app.rig.LipSync : null;
             if (lip != null) _r.maxOpenness = Mathf.Max(_r.maxOpenness, lip.Openness);
 
-            if (v.IsConnected) { if (_connectedAt < 0) _connectedAt = now; }
-            else _connectedAt = -1;
-            // つながって少し待ってから（session が始まってから）話しかける。返事が無ければ 20 秒ごとに送り直す
-            if (_app.Avatar != null && _connectedAt > 0 && now - _connectedAt > 2f && _r.replies == 0
+            // セッションが始まったら話しかける。返事が無ければ 20 秒ごとに送り直す
+            if (_app.Avatar != null && v.InSession && _r.replies == 0
                 && (_sentAt < 0 || now - _sentAt > 20f))
             {
                 v.SendText("こんにちは");

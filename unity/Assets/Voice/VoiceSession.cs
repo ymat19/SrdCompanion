@@ -31,6 +31,8 @@ namespace SrdCompanion
         public CompanionState State { get; private set; } = CompanionState.Idle;
         public string Status { get; private set; } = "";
         public bool IsConnected => _backend != null && _backend.IsOpen;
+        /// <summary>会話のセッションが始まっている（session を受けて音声経路ができた）。話しかけられるのはこの間だけ</summary>
+        public bool InSession => IsConnected && _voice != null;
         /// <summary>今の返答の replyId（なければ -1）</summary>
         public int CurrentReplyId => _replyId;
         /// <summary>再生中の音量（0〜1）。口パク用</summary>
@@ -97,7 +99,7 @@ namespace SrdCompanion
         /// <summary>声の代わりに文字で話しかける（認識が使えないときの確認用）</summary>
         public void SendText(string text)
         {
-            if (string.IsNullOrWhiteSpace(text) || !IsConnected) return;
+            if (string.IsNullOrWhiteSpace(text) || !InSession) return;
             OnUserSpeechStarted();
             _typedSeq++;
             _ = _backend.SendAsync(ClientMessages.UserText($"t{_typedSeq}", text.Trim(), true));
@@ -285,7 +287,7 @@ namespace SrdCompanion
                 GUILayout.BeginHorizontal();
                 if (GUILayout.Button("設定", GUILayout.Width(80))) _showSettings = true;
                 _textInput = GUILayout.TextField(_textInput ?? "");
-                if (GUILayout.Button("送る", GUILayout.Width(80)) && IsConnected)
+                if (GUILayout.Button("送る", GUILayout.Width(80)) && InSession)
                 {
                     SendText(_textInput);
                     _textInput = "";

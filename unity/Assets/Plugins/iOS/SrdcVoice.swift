@@ -85,6 +85,8 @@ final class SrdcVoiceEngine: @unchecked Sendable {
 
     /// 声の入力（マイク→認識）の準備。使えなければ理由をエラーで知らせて nil（再生はそれでも動かす）
     private func prepareRecognition() async -> Recognition? {
+        // e2e（シミュレータ）: マイクも許可ダイアログを押す人もいないので、声の入力は使わず文字入力と再生だけで動かす
+        if ProcessInfo.processInfo.environment["SRDC_E2E_TEXT_ONLY"] == "1" { return nil }
         guard await AVAudioApplication.requestRecordPermission() else {
             emit(.error, text: "マイクが許可されていないので、声の入力は使えない（返事の声は鳴る）")
             return nil
