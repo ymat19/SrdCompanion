@@ -1,7 +1,8 @@
 // 会話の失敗（VoiceError、ServerError、切断）を Sentry のイベントにする。e2e が数えているのと同じ3つ。
 // 文字列はエラーの理由とコードだけで、発話や返答の本文は含まない。
 using Sentry;
-using UnityEngine;
+// Unity では Sentry.Unity.SentrySdk を使う（Sentry.SentrySdk は SDK の内部用で見えない）
+using SentrySdk = Sentry.Unity.SentrySdk;
 
 namespace SrdCompanion
 {
