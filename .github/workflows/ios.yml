@@ -6,9 +6,9 @@ name: ios
 on:
   push:
     branches: [main]
-    paths: ['unity/**', 'ci/import*', 'ci/ios/**', 'ci/age-cache.sh', 'ci/e2e/**', 'ci/asc_*', '.github/actions/unity-prepare/**', '.github/workflows/ios.yml']
+    paths: ['unity/**', 'ci/import*', 'ci/ios/**', 'ci/age-cache.sh', 'ci/e2e/**', '.github/actions/unity-prepare/**', '.github/workflows/ios.yml']
   pull_request:
-    paths: ['unity/**', 'ci/import*', 'ci/ios/**', 'ci/age-cache.sh', 'ci/e2e/**', 'ci/asc_*', '.github/actions/unity-prepare/**', '.github/workflows/ios.yml']
+    paths: ['unity/**', 'ci/import*', 'ci/ios/**', 'ci/age-cache.sh', 'ci/e2e/**', '.github/actions/unity-prepare/**', '.github/workflows/ios.yml']
   workflow_dispatch:
 
 permissions:
@@ -172,7 +172,7 @@ jobs:
           retention-days: 1
 
   # 作ったアプリ（シミュレータ版）を iOS シミュレータで起動し、本物のバックエンド（上流の LLM と TTS だけ偽物）と会話させる。
-  # TestFlight への配信はこれを待たない。main で落ちたら withdraw がそのビルドを取り下げる
+  # TestFlight への配信はこれを待たない。main で落ちたら Issue を開く（取り下げは自動ではしない）
   e2e:
     needs: unity-sim
     runs-on: macos-26
@@ -269,7 +269,7 @@ jobs:
           while read -r k; do [ -n "$k" ] && gh cache delete "$k" --ref "$GITHUB_REF" && echo "deleted $k"; done < old.txt
 
   # 署名して TestFlight に上げるのは main への push のときだけ（ブランチ、PR、手動実行からは上げない）。
-  # リードタイムを優先し、検証を待たずに上げる。検証は並行して走らせ、失敗したらそのビルドを取り下げる
+  # リードタイムを優先し、検証を待たずに上げる。検証は並行して走らせ、失敗したら Issue で知らせる
   sign:
     needs: unity
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
@@ -379,37 +379,22 @@ jobs:
           rm -rf "$RUNNER_TEMP/asc"
           [ -z "${SSH_AGENT_PID:-}" ] || kill "$SSH_AGENT_PID" 2>/dev/null || true
 
-  # e2e が落ちたら、同じ実行で上げたビルドを TestFlight から取り下げる（期限切れにする）
-  withdraw:
+  # e2e が落ちたら Issue を開くだけ。取り下げるかどうかは失敗の中身を見て判断する（自動では取り下げない）
+  report-e2e-failure:
     needs: [e2e, sign]
     if: always() && needs.e2e.result == 'failure' && needs.sign.result == 'success'
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 5
     permissions:
-      contents: read
       issues: write
     steps:
-      - uses: actions/checkout@v4
-        with: { sparse-checkout: ci }
-
-      - name: Expire the build in TestFlight
-        env:
-          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
-          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
-          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
-        run: |
-          pip install --quiet 'pyjwt[crypto]==2.10.1'
-          python3 ci/asc_expire_build.py "${{ github.run_number }}"
-          echo "::error::e2e に失敗したので build ${{ github.run_number }} を TestFlight から取り下げた"
-
-      # 取り下げたことと直す対象を Issue に残す（赤いジョブだけだと次の push で埋もれる）
       - name: Open an issue
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           gh api "repos/${{ github.repository }}/issues" \
-            -f title="build ${{ github.run_number }} を TestFlight から取り下げた（e2e 不合格）" \
-            -f body="main の ${{ github.sha }} から作った build ${{ github.run_number }} は e2e に通らなかったので、TestFlight で期限切れにした。
+            -f title="build ${{ github.run_number }} の e2e が失敗した" \
+            -f body="main の ${{ github.sha }} から作った build ${{ github.run_number }} は TestFlight に上がっているが、e2e に通らなかった。
           e2e の結果: ${RUN_URL}
-          直して main に入れると、次の build が TestFlight に上がる。" >/dev/null
+          取り下げるかどうかは、失敗の中身を見て判断する。" >/dev/null
