@@ -27,7 +27,8 @@ services:
       - "8080:8080"   # アプリが LAN から繋ぐ
     volumes:
       - backend-data:/data   # 会話履歴（AIAvatarKit の SQLite）
-    depends_on: [llm-gateway]
+    depends_on:
+      llm-gateway: { condition: service_healthy }
     networks: [default, internal]
     restart: unless-stopped
 
@@ -46,6 +47,13 @@ services:
       CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1"
       # backend からの呼び出しに要る鍵
       API_KEY: ${LLM_GATEWAY_API_KEY:?}
+    # 上流のイメージに HEALTHCHECK が無いので付ける。起動時に Claude への疎通確認（最大30秒）を終えてから待ち受ける
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health')"]
+      interval: 30s
+      timeout: 5s
+      start_period: 60s
+      start_interval: 2s
     # ホストにポートを出さない。backend からだけ届く
     networks: [default, internal]
     restart: unless-stopped

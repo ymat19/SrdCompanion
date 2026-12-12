@@ -48,9 +48,7 @@ jobs:
           echo "APP_TOKEN=$APP_TOKEN" >> "$GITHUB_ENV"
           # 秘密は .env に書かず、環境変数で compose に渡す
           export APP_TOKEN LLM_GATEWAY_API_KEY=ci-$(openssl rand -hex 16) BUGSINK_SECRET_KEY=unused
-          docker compose -f compose.yaml -f compose.ci.yaml up -d --build backend llm-gateway
-          for i in $(seq 1 60); do curl -fsS http://127.0.0.1:8080/healthz && break; sleep 2; done
-          curl -fsS http://127.0.0.1:8080/healthz
+          docker compose -f compose.yaml -f compose.ci.yaml up -d --build --wait --wait-timeout 180 backend llm-gateway
       - name: Measure
         env:
           RUNS: ${{ inputs.latency_runs || '3' }}
