@@ -91,19 +91,12 @@ if (( status != 0 )); then
   # XCUITest が同じプロセスに出す大量の com.apple.* のログ（画面の探索）で Unity のログが埋もれないよう、Apple のサブシステムを除く
   xcrun simctl spawn "$UDID" log show --start "$log_start" --style compact \
     --predicate 'process == "SrdCompanion" AND NOT (subsystem BEGINSWITH "com.apple")' 2>/dev/null | tail -300 || true
-  # 起動の区間（起動の要求から、アプリの最初のログまで）を調べる材料。XCUITest の起動待ち（Timed out attempting to launch app）で
-  # 落ちたとき、アプリの中のログはまだ何も出ていない
-  # - アプリの .app と UnityFramework の大きさと署名（シミュレータでの読み込みと署名の検証の重さ）
-  echo "--- app: $(du -sh "$APP" | cut -f1), UnityFramework: $(du -h "$APP/Frameworks/UnityFramework.framework/UnityFramework" 2>/dev/null | cut -f1)"
-  codesign -dv "$APP/Frameworks/UnityFramework.framework" 2>&1 | head -8 || true
-  # - シミュレータの中で、アプリを起動する側（runningboardd、SpringBoard、launchd、installd）がこのアプリについて出したログと、
-  #   アプリのプロセスの dyld のログ
-  echo "--- simulator: launch"
+  # 起動失敗の診断（XCUITest の起動待ち Timed out attempting to launch app では、アプリの中のログはまだ何も出ていない）:
+  # シミュレータの中で起動する側（runningboardd、launchd_sim）のこのアプリについてのログと、アプリのプロセスの dyld のログ、
+  # 母艦の CoreSimulator のこのアプリについてのログ
   xcrun simctl spawn "$UDID" log show --start "$log_start" --style compact --info \
-    --predicate '(eventMessage CONTAINS[c] "srdcompanion" AND process IN {"runningboardd", "SpringBoard", "launchd", "launchd_sim", "installd"}) OR (process == "SrdCompanion" AND subsystem == "com.apple.dyld")' \
+    --predicate '(eventMessage CONTAINS[c] "srdcompanion" AND process IN {"runningboardd", "launchd_sim"}) OR (process == "SrdCompanion" AND subsystem == "com.apple.dyld")' \
     2>/dev/null | tail -200 || true
-  # - 母艦の macOS の CoreSimulator（シミュレータの外でアプリの起動を受ける側）
-  echo "--- host: CoreSimulator"
   log show --start "$log_start" --style compact --info \
     --predicate 'subsystem BEGINSWITH "com.apple.CoreSimulator" AND eventMessage CONTAINS[c] "srdcompanion"' 2>/dev/null | tail -100 || true
   exit 1
