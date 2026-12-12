@@ -36,6 +36,7 @@ namespace SrdCompanion
         [DllImport(Lib)] static extern void srdc_voice_end_of_reply(int replyId);
         [DllImport(Lib)] static extern void srdc_voice_interrupt(int replyId);
         [DllImport(Lib)] static extern float srdc_voice_output_level();
+        [DllImport(Lib)] static extern float srdc_voice_input_level();
         [DllImport(Lib)] static extern float srdc_voice_playback_ms(int replyId);
 #else
         static void srdc_app_prepare(AppCallback callback) => callback(0);
@@ -45,10 +46,12 @@ namespace SrdCompanion
         static void srdc_voice_end_of_reply(int replyId) { }
         static void srdc_voice_interrupt(int replyId) { }
         static float srdc_voice_output_level() => 0f;
+        static float srdc_voice_input_level() => 0f;
         static float srdc_voice_playback_ms(int replyId) => -1f;
 #endif
 
         public float OutputLevel => srdc_voice_output_level();
+        public float InputLevel => srdc_voice_input_level();
         public float PlaybackMs(int replyId) => srdc_voice_playback_ms(replyId);
 
         public void Start()

@@ -18,6 +18,8 @@ namespace SrdCompanion
 
         /// <summary>再生中の音量（0〜1）。口パクに使う</summary>
         float OutputLevel { get; }
+        /// <summary>マイクの入力の大きさ（0〜1）。画面のマイク表示に使う</summary>
+        float InputLevel { get; }
         /// <summary>その返答の再生位置（ms、スピーカーから出た位置）。Cue・表情・口の形の時計。鳴っていなければ負</summary>
         float PlaybackMs(int replyId);
 

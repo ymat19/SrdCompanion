@@ -55,8 +55,11 @@ final class SrdcVoiceEngine: @unchecked Sendable {
     private var pendingBuffers = 0
     private var generation = 0
     private var level: Float = 0
+    /// マイクの入力の大きさ（0〜1）。画面のマイク表示用。音の中身は外に出さない
+    private var micLevel: Float = 0
 
     var outputLevel: Float { queue.sync { level } }
+    var inputLevel: Float { queue.sync { micLevel } }
 
     func start(callback: SrdcVoiceCallback?) {
         let id: Int = queue.sync {
@@ -294,6 +297,7 @@ final class SrdcVoiceEngine: @unchecked Sendable {
             converter = AVAudioConverter(from: micFormat, to: format)
         }
         input.installTap(onBus: 0, bufferSize: 2048, format: micFormat) { [weak self] buffer, _ in
+            self?.measureInput(buffer)
             self?.feed(buffer)
         }
         return true
@@ -342,6 +346,7 @@ final class SrdcVoiceEngine: @unchecked Sendable {
         }
         usesInput = false
         tapInstalled = false
+        queue.async { self.micLevel = 0 }
         inputContinuation?.finish()
         inputContinuation = nil
         let analyzer = self.analyzer
@@ -389,6 +394,16 @@ final class SrdcVoiceEngine: @unchecked Sendable {
             self.emit(.userText, id: id, text: trimmed, final: isFinal)
             if isFinal { self.inUtterance = false }
         }
+    }
+
+    private func measureInput(_ buffer: AVAudioPCMBuffer) {
+        guard let data = buffer.floatChannelData?[0] else { return }
+        let n = Int(buffer.frameLength)
+        if n == 0 { return }
+        var sum: Float = 0
+        for i in 0..<n { sum += data[i] * data[i] }
+        let rms = (sum / Float(n)).squareRoot()
+        queue.async { self.micLevel = min(1, rms * 8) }
     }
 
     private func measure(_ buffer: AVAudioPCMBuffer) {
@@ -558,6 +573,11 @@ public func srdc_voice_interrupt(_ reply: Int32) {
 @_cdecl("srdc_voice_playback_ms")
 public func srdc_voice_playback_ms(_ reply: Int32) -> Float {
     SrdcVoiceEngine.shared.playbackMs(reply: reply)
+}
+
+@_cdecl("srdc_voice_input_level")
+public func srdc_voice_input_level() -> Float {
+    SrdcVoiceEngine.shared.inputLevel
 }
 
 @_cdecl("srdc_voice_output_level")

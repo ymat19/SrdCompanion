@@ -47,6 +47,7 @@ namespace SrdCompanion
             if (_voice != null)
             {
                 _voice.StateChanged += OnStateChanged;
+                _voice.UserTranscript += OnUserTranscript;
                 _director.SetState((MotionState)(int)_voice.State);
             }
             if (_scheduler != null) _scheduler.CueStarted += OnCue;
@@ -58,6 +59,7 @@ namespace SrdCompanion
             if (_voice != null)
             {
                 _voice.StateChanged -= OnStateChanged;
+                _voice.UserTranscript -= OnUserTranscript;
             }
             if (_scheduler != null) _scheduler.CueStarted -= OnCue;
         }
@@ -71,6 +73,12 @@ namespace SrdCompanion
         }
 
         static string StateName(CompanionState state) => state.ToString().ToLowerInvariant();
+
+        // 聞き取れたら小さくうなずく（聞いていると体で返す。返事の身振りが来たらそちらが上書きする）
+        void OnUserTranscript(string text, bool final)
+        {
+            if (final && !string.IsNullOrWhiteSpace(text)) _director.PlayGesture("nod", intensity: 0.6f);
+        }
 
         void OnStateChanged(CompanionState state)
         {

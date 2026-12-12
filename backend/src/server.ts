@@ -186,7 +186,11 @@ class Connection {
         break
       case 'user_text':
         if (!this.#session) this.send({ v: PROTOCOL_VERSION, type: 'error', code: 'no_session', message: '先に start を送る' })
-        else this.#session.userText?.(m)
+        else {
+          // 何を話したかは残さない。届いたことと長さだけ
+          if (m.final) this.#log('user_text', { chars: m.text.length })
+          this.#session.userText?.(m)
+        }
         break
       case 'played':
         this.#session?.played?.(m)
@@ -215,7 +219,10 @@ class Connection {
             this.send({ v, type: 'reply_end', replyId, interrupted })
             void this.#saveHistory()
           },
-          transcript: (role, text, final) => this.send({ v, type: 'transcript', role, text, final }),
+          transcript: (role, text, final) => {
+            if (final) this.#log('transcript', { role, chars: text.length })
+            this.send({ v, type: 'transcript', role, text, final })
+          },
           error: (code, message) => {
             this.#log('error', { code, message })
             this.send({ v, type: 'error', code, message })

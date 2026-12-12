@@ -194,6 +194,8 @@ class LocalSession implements ConversationSession {
       r.tts!.sentence(sentence)
       const cues = [...outfitCues, ...compiler.addSentence(sentence)]
       if (cues.length) this.#ev.cues(r.id, cues, false)
+      // 吹き出し用: ここまでに話すと決まった文（確定は最後に送る）
+      this.#ev.transcript('assistant', spokenText(r.text), false)
     }
 
     let error: { code: string; message: string } | undefined
