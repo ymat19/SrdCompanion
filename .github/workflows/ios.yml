@@ -39,13 +39,14 @@ jobs:
 
   unity:
     runs-on: ubuntu-latest
-    # Unity のライセンスは同時に2台まで。3本以上が同時に起動すると権利が付かずに失敗する。
-    # main と PR で別の列にして、同時に動く Unity を最大2本（main 1本、PR 1本）にする。
-    # GitHub の concurrency は待ちを1本しか持たず、新しい待ちが来ると古い待ちを取り消すので、
-    # 1つの列にすると PR の実行が main の実行を取り消してしまう（実際に main の run 48917367492 が取り消された）。
-    # 列を分ければ、main の待ちを取り消すのはより新しい main の実行だけになる
+    # Unity のライセンスは同時に2本まで。列を2つにして、各列で同時1本にする。
+    #   deliver: main の配信用の書き出しだけ。新しいマージが待ちに来たら古い待ちは取り消す（新しいものに変更が含まれる。
+    #            取り消された実行は配信も検証もされないので、検証されないビルドは生まれない）
+    #   verify:  main の検証（unity-sim）と PR。queue: max で待ちを取り消さずに順番に処理し、main の検証を必ず走らせる。
+    #            古い PR の実行は、ワークフローの concurrency（PR だけ cancel-in-progress）でまとめて取り消される
     concurrency:
-      group: unity-license-${{ github.event_name == 'pull_request' && 'pr' || 'main' }}
+      group: unity-license-${{ github.event_name == 'pull_request' && 'verify' || 'deliver' }}
+      queue: ${{ github.event_name == 'pull_request' && 'max' || 'single' }}
       cancel-in-progress: false
     permissions:
       contents: read
@@ -121,10 +122,10 @@ jobs:
   unity-sim:
     needs: unity
     runs-on: ubuntu-latest
-    # 検証用なので、配信用の main の列には入れない（入れると次の main の配信がこの書き出しを待つ）。
-    # ライセンスは同時に2本まで: main の配信で1本、検証と PR でもう1本
+    # 検証用なので配信の列には入れず、verify の列で待ちを取り消さずに順番に走らせる（main の検証を取り消させない）
     concurrency:
-      group: unity-license-pr
+      group: unity-license-verify
+      queue: max
       cancel-in-progress: false
     permissions:
       contents: read
