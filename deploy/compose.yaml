@@ -3,7 +3,7 @@
 # ${...} は deploy/secrets.enc.env（SOPS）から doco-cd が展開する。ソースからビルドするときはリポジトリ直下の compose.yaml を使う。
 services:
   backend:
-    image: ghcr.io/ymat19/srdcompanion-backend:sha-2970527@sha256:252a9d1b02ea394ca5214ef1b0722f892968ecce21ff71e50ba91c1e92d5fa96
+    image: ghcr.io/ymat19/srdcompanion-backend:sha-0d6c623@sha256:3969a96d28bd15256f7b5ed15c5f4a585e2b42d2004e401e46ce991885390ce6
     environment:
       SHARED_TOKEN: ${SHARED_TOKEN:?}
       APP_TOKEN: ${APP_TOKEN:?}
