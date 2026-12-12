@@ -84,7 +84,7 @@ namespace SrdCompanion
             var was = _placedOrigin.Value;
             if (now.position == was.position && now.rotation == was.rotation && now.lossyScale == was.scale) return;
             _originChanges++;
-            Debug.Log($"[origin] changed after placing ({_originChanges}/{MaxOriginLogs}) at {Time.time:F2}s: position {was.position:F4} -> {now.position:F4}, " +
+            ErrorReporter.OriginChanged($"changed after placing ({_originChanges}/{MaxOriginLogs}) at {Time.time:F2}s: position {was.position:F4} -> {now.position:F4}, " +
                       $"rotation {was.rotation.eulerAngles:F1} -> {now.rotation.eulerAngles:F1}, scale {was.scale:F3} -> {now.lossyScale:F3}");
             _placedOrigin = now;
         }
@@ -180,7 +180,7 @@ namespace SrdCompanion
                 avatar.AddComponent<Seating>().Init(origin, hips, stand, seatHips, () => displayMode.Reframe());
                 // 前の面と奥の壁からの距離（m）。座ると太ももが前に水平に出る
                 float hipsZ = seatHips.z * scale;
-                Debug.Log($"[place] height={height:F2} m, reach={reach:F2} m ({(sampled ? "sampled: " + motion.forwardFromHipsSource : "bones")}), back={hipsBack:F2} m, scale={scale:F2}, seated hips=({seatHips.y * scale:F2}, {hipsZ:F2}) m, " +
+                ErrorReporter.Placement($"height={height:F2} m, reach={reach:F2} m ({(sampled ? "sampled: " + motion.forwardFromHipsSource : "bones")}), back={hipsBack:F2} m, scale={scale:F2}, seated hips=({seatHips.y * scale:F2}, {hipsZ:F2}) m, " +
                           $"stand z={stand.z * scale:F2} m; seated: knees {hipsZ - thighLength:F2} m / fingertips {hipsZ - reach:F2} m behind the front plane, " +
                           $"back {_room.BackWallZ * scale - hipsZ - hipsBack:F2} m before the back wall");
                 return;
@@ -190,7 +190,7 @@ namespace SrdCompanion
             float slack = usableDepth - (reach + back) / scale;
             float z = boxDepth * DepthInset + reach / scale + slack / 2;
             avatar.transform.position = origin.TransformPoint(new Vector3(0, 0, z));
-            Debug.Log($"[place] height={height:F2} m, reach={reach:F2} m, back={back:F2} m, scale={scale:F2}, z={z / boxDepth:F2} of depth");
+            ErrorReporter.Placement($"height={height:F2} m, reach={reach:F2} m, back={back:F2} m, scale={scale:F2}, z={z / boxDepth:F2} of depth");
         }
 
         /// <summary>
