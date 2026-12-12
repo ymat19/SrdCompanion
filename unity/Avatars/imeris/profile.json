@@ -399,9 +399,170 @@
           "weight": 1.0
         }
       ]
+    },
+    {
+      "name": "joy",
+      "include": [
+        "imeris_happy",
+        "imeris_mouth_smile",
+        "imeris_fx_music"
+      ],
+      "overrideBlink": "block"
+    },
+    {
+      "name": "sorrow",
+      "include": [
+        "imeris_sad",
+        "imeris_mouth_sad"
+      ],
+      "overrideBlink": "block"
+    },
+    {
+      "name": "anger",
+      "include": [
+        "imeris_angry",
+        "imeris_mouth_pout",
+        "imeris_fx_angry"
+      ],
+      "overrideBlink": "block"
+    },
+    {
+      "name": "surprise",
+      "include": [
+        "surprised",
+        "imeris_mouth_o",
+        "imeris_fx_exclaim"
+      ],
+      "overrideBlink": "block"
+    },
+    {
+      "name": "fear",
+      "include": [
+        "imeris_afraid",
+        "imeris_mouth_sad2",
+        "imeris_fx_sweat"
+      ],
+      "overrideBlink": "block"
+    },
+    {
+      "name": "disgust",
+      "include": [
+        "imeris_disgusted",
+        "imeris_mouth_pout_light"
+      ],
+      "overrideBlink": "block"
+    },
+    {
+      "name": "shy",
+      "include": [
+        "imeris_embarrassed",
+        "imeris_mouth_awawa",
+        "imeris_fx_sweat2"
+      ],
+      "overrideBlink": "block"
+    },
+    {
+      "name": "laugh",
+      "include": [
+        "imeris_laughing"
+      ],
+      "overrideBlink": "block"
+    },
+    {
+      "name": "gasp",
+      "include": [
+        "imeris_gasping",
+        "imeris_fx_exclaim"
+      ],
+      "overrideBlink": "block"
+    },
+    {
+      "name": "sigh",
+      "include": [
+        "imeris_sighing"
+      ],
+      "overrideBlink": "block"
+    },
+    {
+      "name": "sniff",
+      "include": [
+        "imeris_sniffing"
+      ],
+      "overrideBlink": "block"
+    },
+    {
+      "name": "groan",
+      "include": [
+        "imeris_groaning",
+        "imeris_fx_despair"
+      ],
+      "overrideBlink": "block"
+    },
+    {
+      "name": "cry",
+      "include": [
+        "imeris_crying"
+      ],
+      "overrideBlink": "block"
+    },
+    {
+      "name": "cheer",
+      "include": [
+        "imeris_cheer",
+        "imeris_fx_spark"
+      ]
+    },
+    {
+      "name": "think",
+      "include": [
+        "imeris_thinking",
+        "imeris_fx_question"
+      ]
+    },
+    {
+      "name": "doze",
+      "include": [
+        "imeris_dozing",
+        "imeris_fx_zzZ"
+      ],
+      "overrideBlink": "block"
     }
   ],
-  "errorFace": "imeris_sad",
+  "faces": [
+    "Neutral",
+    "joy",
+    "sorrow",
+    "anger",
+    "surprise",
+    "fear",
+    "disgust",
+    "shy",
+    "laugh",
+    "gasp",
+    "sigh",
+    "sniff",
+    "groan",
+    "cry",
+    "cheer",
+    "think",
+    "doze"
+  ],
+  "conversation": {
+    "errorLine": "ごめんね、いまはお返事できないみたい。",
+    "errorFace": "sorrow",
+    "thinkingFace": "think",
+    "thinkingAnimation": "think",
+    "idleAnimations": [
+      "generic",
+      "calm_hands_on_back",
+      "calm_hands_on_front",
+      "cute_hands_on_front"
+    ],
+    "idleSeconds": 10,
+    "silenceSeconds": 0.4,
+    "minRecordingSeconds": 0.3,
+    "maxRecordingSeconds": 20
+  },
   "outfits": [
     {
       "id": "default",

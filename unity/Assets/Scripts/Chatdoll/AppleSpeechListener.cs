@@ -14,8 +14,9 @@ namespace SrdCompanion.Chatdoll
 {
     public class AppleSpeechListener : SpeechListenerBase
     {
-        /// <summary>文字にできなかった（理由）。画面や診断用</summary>
-        public event Action<string> RecognitionFailed;
+        /// <summary>文字にできなかった（理由）、またはマイクか音声認識が許可されていない。CompanionHud が利用者の吹き出しに出す。
+        /// 失敗そのものは ChatdollKit（SpeechListenerBase）が Debug.LogError に書き、Sentry Unity SDK がイベントとして送る</summary>
+        public static event Action<string> RecognitionFailed;
 
         delegate void SpeechCallback(int id, IntPtr text, IntPtr error);
 
@@ -30,7 +31,17 @@ namespace SrdCompanion.Chatdoll
 #endif
 
         [AOT.MonoPInvokeCallback(typeof(PrepareCallback))]
-        static void OnPrepared(int status) { }
+        static void OnPrepared(int status)
+        {
+            if (status == 0) return;
+            var reason = status == 1 ? "マイクが許可されていない" : "音声認識が許可されていない";
+            // どのスレッドから呼ばれるかは決まっていないので、メインスレッドで知らせる
+            UniTask.Post(() =>
+            {
+                Debug.LogError($"AppleSpeechListener: {reason}");
+                RecognitionFailed?.Invoke(reason);
+            });
+        }
 
         /// <summary>起動時にマイクと音声認識の許可を求める（済んでいれば何も出ない）</summary>
         void Awake() => srdc_app_prepare(OnPrepared);
@@ -65,10 +76,10 @@ namespace SrdCompanion.Chatdoll
             }
             catch (Exception e)
             {
+                // 失敗はそのまま ChatdollKit に返す（SpeechListenerBase が LogError に書き、Sentry が拾う）。画面の状態にも出す
                 await UniTask.SwitchToMainThread();
-                Debug.LogWarning($"AppleSpeechListener: {e.Message}");
-                RecognitionFailed?.Invoke(e.Message);
-                return string.Empty;
+                RecognitionFailed?.Invoke($"音声認識: {e.Message}");
+                throw;
             }
         }
     }

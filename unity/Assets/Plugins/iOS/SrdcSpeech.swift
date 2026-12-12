@@ -104,16 +104,16 @@ public func srdc_speech_transcribe(_ id: Int32, _ samples: UnsafePointer<Float>?
     }
 }
 
-/// 起動時に1回だけ呼ぶ。マイクと音声認識の許可を求め（済んでいればすぐ返る）、済んだら callback(0)
+/// 起動時に1回だけ呼ぶ。マイクと音声認識の許可を求め（済んでいればすぐ返る）、結果を callback で返す。
+/// 0: 両方許可、1: マイクが許可されていない、2: 音声認識が許可されていない
 public typealias SrdcAppCallback = @convention(c) (Int32) -> Void
 
 @_cdecl("srdc_app_prepare")
 public func srdc_app_prepare(_ callback: SrdcAppCallback?) {
     guard let callback else { return }
     Task {
-        if await AVAudioApplication.requestRecordPermission() {
-            _ = await withCheckedContinuation { c in SFSpeechRecognizer.requestAuthorization { c.resume(returning: $0) } }
-        }
-        callback(0)
+        guard await AVAudioApplication.requestRecordPermission() else { callback(1); return }
+        let speech = await withCheckedContinuation { c in SFSpeechRecognizer.requestAuthorization { c.resume(returning: $0) } }
+        callback(speech == .authorized ? 0 : 2)
     }
 }

@@ -27,14 +27,17 @@ namespace SrdCompanion.Chatdoll
     [DefaultExecutionOrder(-1000)]
     public class CompanionConversation : MonoBehaviour
     {
-        [Tooltip("アイドルに使う AGIA のアニメーション名と秒数（AGIARegistry の名前）")]
-        public List<string> idleAnimations = new() { "generic", "calm_hands_on_back", "calm_hands_on_front", "cute_hands_on_front" };
-        public float idleSeconds = 10f;
+        // キャラクターごとの設定（アバター設定の conversation。BuildIOS が入れる）
+        [Tooltip("待機の動き（AGIARegistry の名前）")]
+        public List<string> idleAnimations = new();
+        [Tooltip("待機の動きを切り替える間隔（秒）")]
+        public float idleSeconds;
+        [Tooltip("返事を待つ間の顔（ChatdollKit の ProcessingPresentation）。空なら変えない")]
+        public string thinkingFace;
+        [Tooltip("返事を待つ間の動き（AGIARegistry の名前）。空なら変えない")]
+        public string thinkingAnimation;
         [Tooltip("Aniwaffle の音タグ（[laughing] の形）。ChatdollKit の文の分解で消えないように退避する")]
         public List<string> soundTags = new() { "laughing", "gasping", "sighing", "sniffing", "groaning", "crying", "coughing" };
-
-        [Tooltip("返事に失敗したときの一言。BuildIOS が AIAvatar の ErrorVoice に入れる（ChatdollKit が声と吹き出しに出す）")]
-        public string errorLine = "ごめんね、いまはお返事できないみたい。";
 
         /// <summary>LLM が [outfit:id] を書いた（着替え）</summary>
         public event Action<string> OutfitRequested;
@@ -74,10 +77,12 @@ namespace SrdCompanion.Chatdoll
             Listener.IsEnabled = true;
             Listener.Language = "ja-JP";
 
+
             // 何を話しかけても会話を始める（ChatdollKit の Wake Length）。回り込み除去があるので話している間もマイクを止めない（割り込み）
             AIAvatar.WakeLength = 1;
             AIAvatar.MicrophoneMuteBy = AIAvatar.MicrophoneMuteStrategy.None;
-#if UNITY_IOS && !UNITY_EDITOR
+#if UNITY_IOS && !UNITY_EDITOR && !SRDC_E2E
+            // 端末のエコー除去つきのネイティブマイク。e2e 用のシミュレータ版は実機用のライブラリを外すので、Unity 標準のマイクのまま
             Microphone.MicrophoneProvider = new IOSMicrophoneProvider();
 #endif
         }
@@ -115,7 +120,7 @@ namespace SrdCompanion.Chatdoll
             };
         }
 
-        /// <summary>直近の会話の失敗（成功すれば null）。画面の接続表示に使う</summary>
+        /// <summary>直近の会話の失敗（返事が出れば null）。画面の接続の状態に出す。失敗の報告は ChatdollKit の Debug.LogError を Sentry が拾う</summary>
         public string LastError { get; private set; }
 
         void ApplyBackend()
@@ -138,6 +143,15 @@ namespace SrdCompanion.Chatdoll
             foreach (var name in idleAnimations)
                 if (Model.IsAnimationRegistered(name)) Model.AddIdleAnimation(name, idleSeconds);
             Model.StartIdling();
+            // 返事を待つ間の顔と動き（ChatdollKit 標準の ProcessingPresentation）
+            if (!string.IsNullOrEmpty(thinkingFace) || Model.IsAnimationRegistered(thinkingAnimation ?? ""))
+            {
+                var animations = new List<ChatdollKit.Model.Animation>();
+                if (Model.IsAnimationRegistered(thinkingAnimation ?? "")) animations.Add(Model.GetRegisteredAnimation(thinkingAnimation, 30f));
+                var faces = new List<FaceExpression>();
+                if (!string.IsNullOrEmpty(thinkingFace)) faces.Add(new FaceExpression(thinkingFace, 30f));
+                AIAvatar.AddProcessingPresentaion(animations, faces);
+            }
             _llm.SystemPromptParams = new Dictionary<string, object>
             {
                 ["faces"] = string.Join(", ", _faces != null ? _faces.FaceNames : Enumerable.Empty<string>()),

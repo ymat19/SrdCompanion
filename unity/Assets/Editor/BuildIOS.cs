@@ -1,4 +1,4 @@
-// CI から呼ぶ iOS ビルド（-executeMethod SrdCompanion.Editor.BuildIOS.Build）。
+// CI から呼ぶ iOS ビルド（-executeMethod SrdCompanion.Editor.BuildIOS.Build、e2e 用のシミュレータ版は BuildIOS.BuildSimulator）。
 // プロジェクト設定・URP・シーンをここで整えるので、Unity エディタで手作業の設定は要らない。
 // 引数: -customBuildPath（Xcode プロジェクトの出力先）、-buildVersion、-buildNumber（CI は渡さず、署名の前に Info.plist に入れる）。接続の既定値はワークフローが Assets/Resources/SrdcDefaults.json に書く
 using System;
@@ -73,7 +73,7 @@ namespace SrdCompanion.Editor
         /// アバター設定（Assets/Avatar/avatar.json、任意）の調整を入れた Prefab Variant を返す。
         /// アプリはこれをシーンから参照して置くので、素材・シェーダー・テクスチャは普通のアセットとしてビルドに入る。
         /// </summary>
-        static GameObject EnsureAvatar(out string credit, out string errorFace)
+        static GameObject EnsureAvatar(out string credit, out AvatarProfile profile)
         {
             // UniVRM の .vrm インポーター（UniVRM10.VrmScriptedImporter）の設定を、シリアライズされた値として書く
             // （その型は UniVRM のエディタ用アセンブリにあり、自動参照されないため）
@@ -96,8 +96,7 @@ namespace SrdCompanion.Editor
             var vrm = prefab != null ? prefab.GetComponent<UniVRM10.Vrm10Instance>() : null;
             if (vrm == null)
                 throw new BuildFailedException($"アバターを VRM として取り込めない: {AvatarPath}");
-            var profile = AvatarProfile.Load(AvatarProfilePath);
-            errorFace = profile.errorFace;
+            profile = AvatarProfile.Load(AvatarProfilePath);
             credit = string.IsNullOrWhiteSpace(profile.credit) ? AvatarProfile.CreditFromMeta(vrm.Vrm?.Meta) : profile.credit.Trim();
             Debug.Log($"avatar: {AvatarPath} -> {prefab.name}, credit: {credit}");
             return CreateAvatarVariant(prefab, profile);
@@ -202,7 +201,7 @@ namespace SrdCompanion.Editor
             {
                 var clip = ScriptableObject.CreateInstance<UniVRM10.VRM10Expression>();
                 clip.name = def.name;
-                clip.MorphTargetBindings = def.binds
+                clip.MorphTargetBindings = AllBinds(profile, def)
                     .SelectMany(b => FindShapes(instance, b).Select(f => new UniVRM10.MorphTargetBinding
                     {
                         RelativePath = RelativePath(instance.transform, f.Item1.transform),
@@ -227,6 +226,11 @@ namespace SrdCompanion.Editor
             AssetDatabase.SaveAssets();
             return obj;
         }
+
+        /// <summary>表情の binds と、include した表情の binds（組み合わせの表情）。同じ shape は後のものを使う</summary>
+        static IEnumerable<AvatarProfile.BindDef> AllBinds(AvatarProfile profile, AvatarProfile.ExpressionDef def) =>
+            def.include.SelectMany(n => profile.expressions.First(e => e.name == n).binds).Concat(def.binds)
+                .GroupBy(b => (b.mesh ?? "", b.shape)).Select(g => g.Last());
 
         static UniGLTF.Extensions.VRMC_vrm.ExpressionOverrideType Override(string value) => value switch
         {
@@ -414,11 +418,11 @@ namespace SrdCompanion.Editor
             PlayerSettings.colorSpace = ColorSpace.Linear;
 
             EnsureUrp();
-            EnsureAvatar(out var avatarCredit, out var errorFace); // URP を設定した後に取り込む
+            EnsureAvatar(out var avatarCredit, out var profile); // URP を設定した後に取り込む
             EnsureSrdSettings();
             EnsureSentry();
             EnsureRoom();
-            EnsureScene(avatarCredit, errorFace);
+            EnsureScene(avatarCredit, profile);
             AssetDatabase.SaveAssets();
         }
 
@@ -610,7 +614,7 @@ namespace SrdCompanion.Editor
             renderer.shadowCastingMode = ShadowCastingMode.Off;
         }
 
-        static void EnsureScene(string avatarCredit, string errorFace)
+        static void EnsureScene(string avatarCredit, AvatarProfile profile)
         {
             if (!File.Exists(ScenePath))
             {
@@ -655,7 +659,7 @@ namespace SrdCompanion.Editor
                 PrefabUtility.RecordPrefabInstancePropertyModifications(srdInScene);
             }
             var hud = EnsureHud(companion, avatarCredit);
-            companion.conversation = EnsureConversation(opened, hud, errorFace);
+            companion.conversation = EnsureConversation(opened, hud, profile);
             EditorUtility.SetDirty(companion);
             EditorSceneManager.SaveScene(opened);
             EditorBuildSettings.scenes = new[] { new EditorBuildSettingsScene(ScenePath, true) };
@@ -677,7 +681,7 @@ namespace SrdCompanion.Editor
         /// LLM は AIAvatarKitService、声は AIAvatarKitSpeechSynthesizer（どちらも家のバックエンド。接続先は CompanionConversation が入れる）。
         /// 吹き出しは MessageWindowBase の実装（SwiftUIMessageWindow）で SwiftUI に渡す。
         /// </summary>
-        static CompanionConversation EnsureConversation(Scene scene, CompanionHud hud, string errorFace)
+        static CompanionConversation EnsureConversation(Scene scene, CompanionHud hud, AvatarProfile profile)
         {
             var existing = scene.GetRootGameObjects().SelectMany(g => g.GetComponentsInChildren<CompanionConversation>(true)).FirstOrDefault();
             if (existing != null) UnityEngine.Object.DestroyImmediate(existing.gameObject);
@@ -704,11 +708,26 @@ namespace SrdCompanion.Editor
             var avatar = go.AddComponent<ChatdollKit.AIAvatar>();
             avatar.UserMessageWindow = AddWindow(go, "UserMessageWindow", SwiftUIMessageWindow.Role.User, hud);
             avatar.CharacterMessageWindow = AddWindow(go, "CharacterMessageWindow", SwiftUIMessageWindow.Role.Character, hud);
+            var c = profile.conversation;
             var conversation = go.AddComponent<CompanionConversation>();
-            // 返事に失敗したときの顔と一言（ChatdollKit の AIAvatar 標準の ErrorFace / ErrorVoice。一言は吹き出しにも出す）
+            conversation.idleAnimations = c.idleAnimations.ToList();
+            conversation.idleSeconds = c.idleSeconds;
+            conversation.thinkingFace = c.thinkingFace;
+            conversation.thinkingAnimation = c.thinkingAnimation;
+            go.GetComponent<SrdCompanion.Chatdoll.Vrm10FaceExpressionProxy>().llmFaces = profile.faces.ToList();
+            // キャラクターごとの会話の設定（アバター設定の conversation）を ChatdollKit の AIAvatar の設定に入れる。
+            // 返事に失敗したときの顔と一言（ErrorFace / ErrorVoice。一言は ChatdollKit が吹き出しにも出す）と、聞き取りの長さ。
+            // 聞き取りは待ち受け中（idle*）も会話中（conversation*）も同じ値にする（WakeLength=1 で何を話しても会話を始めるので、
+            // ChatdollKit の待ち受けの既定値 3 秒を超える最初の一言が捨てられないように）
             var so = new SerializedObject(avatar);
-            so.FindProperty("ErrorFace").stringValue = errorFace;
-            so.FindProperty("ErrorVoice").stringValue = conversation.errorLine;
+            so.FindProperty("ErrorFace").stringValue = c.errorFace;
+            so.FindProperty("ErrorVoice").stringValue = c.errorLine;
+            foreach (var mode in new[] { "idle", "conversation" })
+            {
+                so.FindProperty(mode + "SilenceDurationThreshold").floatValue = c.silenceSeconds;
+                so.FindProperty(mode + "MinRecordingDuration").floatValue = c.minRecordingSeconds;
+                so.FindProperty(mode + "MaxRecordingDuration").floatValue = c.maxRecordingSeconds;
+            }
             so.ApplyModifiedPropertiesWithoutUndo();
             EditorUtility.SetDirty(go);
             return conversation;
@@ -750,6 +769,118 @@ namespace SrdCompanion.Editor
         {
             Configure();
             EditorApplication.Exit(Report("Device", BuildDevice()) ? 0 : 1);
+        }
+
+        // e2e 用のシミュレータ版。配信する実機版には入らないもの（外からの文字入力、ネイティブライブラリの代わりの空の関数）は、ここでだけ足す
+        const string E2eScenePath = "Assets/Scenes/E2e.unity";
+        // ChatdollKit の外部入力（SocketServer）の待ち受けポート。e2e のテスト（ci/e2e）が話しかける言葉をここに送る
+        public const int E2eSocketPort = 18090;
+        // 実機（arm64 の iOS）用にだけ作られていて、シミュレータ版にはリンクできないネイティブライブラリ。
+        // キーはライブラリのある場所、値はそのライブラリの関数を DllImport で宣言している C# のファイルのある場所
+        static readonly (string library, string declarations)[] DeviceOnlyLibraries =
+        {
+            ("Assets/SRDisplayUnityPlugin/", "Assets/SRDisplayUnityPlugin"),
+            ("Assets/ChatdollKit/Plugins/iOS/libIOSNativeMicrophonePlugin.a", "Assets/ChatdollKit/Scripts/IO/IOSNativeMicrophone.cs"),
+        };
+
+        /// <summary>CI の入口: e2e 用のシミュレータ版だけ（実機用とは別のジョブで書き出す）</summary>
+        public static void BuildSimulator()
+        {
+            Configure();
+            EditorApplication.Exit(Report("Simulator", BuildSimulatorPlayer()) ? 0 : 1);
+        }
+
+        /// <summary>
+        /// 同じ設定・同じシーンから iOS シミュレータ用の Xcode プロジェクトを書き出す（e2e 用）。
+        /// - シーンを E2e.unity に複製し、ChatdollKit 標準の外部入力（SocketServer）と DialogPriorityManager、それをつなぐ E2eDialogInput を足す
+        /// - スクリプト定義 SRDC_E2E（接続先を環境変数で差し替える）
+        /// - 実機用だけのネイティブライブラリ（Sony プラグイン、ChatdollKit のマイク）を外し、その関数を何もしない C 関数で埋める
+        ///   （Unity のプラグイン設定には実機とシミュレータを分ける項目が無く、IL2CPP は DllImport("__Internal") を直接リンクするため）
+        /// 終わったら元に戻す。
+        /// </summary>
+        static BuildReport BuildSimulatorPlayer()
+        {
+            var excluded = new List<PluginImporter>();
+            const string stubPath = "Assets/Plugins/iOS/SrdcSimulatorStubs.c";
+            try
+            {
+                AssetDatabase.DeleteAsset(E2eScenePath);
+                if (!AssetDatabase.CopyAsset(ScenePath, E2eScenePath)) throw new BuildFailedException($"{ScenePath} を複製できない");
+                var scene = EditorSceneManager.OpenScene(E2eScenePath, OpenSceneMode.Single);
+                var conversation = scene.GetRootGameObjects().SelectMany(g => g.GetComponentsInChildren<CompanionConversation>(true)).FirstOrDefault()
+                    ?? throw new BuildFailedException($"{E2eScenePath} に CompanionConversation が無い");
+                var go = conversation.gameObject;
+                go.AddComponent<ChatdollKit.Dialog.DialogPriorityManager>();
+                var server = go.AddComponent<ChatdollKit.Network.SocketServer>();
+                var so = new SerializedObject(server);
+                so.FindProperty("port").intValue = E2eSocketPort;
+                so.ApplyModifiedPropertiesWithoutUndo();
+                go.AddComponent<E2eDialogInput>();
+                EditorSceneManager.SaveScene(scene);
+
+                foreach (var importer in PluginImporter.GetAllImporters())
+                {
+                    if (!importer.isNativePlugin || !importer.GetCompatibleWithPlatform(BuildTarget.iOS)) continue;
+                    if (!DeviceOnlyLibraries.Any(d => importer.assetPath.StartsWith(d.library))) continue;
+                    importer.SetCompatibleWithPlatform(BuildTarget.iOS, false);
+                    importer.SaveAndReimport();
+                    excluded.Add(importer);
+                    Debug.Log($"simulator: excluded {importer.assetPath}");
+                }
+                if (!excluded.Any(i => i.assetPath.EndsWith("libIOSNativeMicrophonePlugin.a")))
+                    throw new BuildFailedException("ChatdollKit のマイクのライブラリが見つからない（外せない）");
+                File.WriteAllText(stubPath, SimulatorStubs());
+                AssetDatabase.ImportAsset(stubPath);
+
+                PlayerSettings.iOS.sdkVersion = iOSSdkVersion.SimulatorSDK;
+                PlayerSettings.iOS.simulatorSdkArchitecture = AppleMobileArchitectureSimulator.ARM64;
+                return BuildPipeline.BuildPlayer(new BuildPlayerOptions
+                {
+                    scenes = new[] { E2eScenePath },
+                    locationPathName = Output(),
+                    target = BuildTarget.iOS,
+                    options = BuildOptions.None,
+                    extraScriptingDefines = new[] { "SRDC_E2E" },
+                });
+            }
+            finally
+            {
+                PlayerSettings.iOS.sdkVersion = iOSSdkVersion.DeviceSDK;
+                foreach (var importer in excluded)
+                {
+                    importer.SetCompatibleWithPlatform(BuildTarget.iOS, true);
+                    importer.SaveAndReimport();
+                }
+                AssetDatabase.DeleteAsset(stubPath);
+                AssetDatabase.DeleteAsset(E2eScenePath);
+            }
+        }
+
+        /// <summary>外したライブラリの関数（C# の DllImport の宣言から読む）を、0 を返すだけの C 関数にする（シミュレータ用）</summary>
+        static string SimulatorStubs()
+        {
+            var names = new SortedDictionary<string, string>();
+            var decl = new System.Text.RegularExpressions.Regex(
+                @"\[DllImport\((?<args>[^\]]*)\)\]\s*(?:\[[^\]]*\]\s*)*(?:(?:public|private|internal|protected|static|extern|unsafe|new)\s+)+(?<ret>[\w\.]+(?:\[\])?\*?)\s+(?<name>\w+)\s*\(");
+            var entry = new System.Text.RegularExpressions.Regex(@"EntryPoint\s*=\s*""(?<e>[^""]+)""");
+            var files = DeviceOnlyLibraries.SelectMany(d => Directory.Exists(d.declarations)
+                ? Directory.GetFiles(d.declarations, "*.cs", SearchOption.AllDirectories)
+                : new[] { d.declarations });
+            foreach (var file in files)
+            {
+                foreach (System.Text.RegularExpressions.Match m in decl.Matches(File.ReadAllText(file)))
+                {
+                    var e = entry.Match(m.Groups["args"].Value);
+                    var name = e.Success ? e.Groups["e"].Value : m.Groups["name"].Value;
+                    var ret = m.Groups["ret"].Value;
+                    names[name] = ret == "void" ? "void" : ret == "float" || ret == "Single" ? "float" : ret == "double" || ret == "Double" ? "double" : "long";
+                }
+            }
+            var sb = new System.Text.StringBuilder("// シミュレータ用の、実機用だけのネイティブライブラリの代わり（BuildIOS.BuildSimulator が作り、ビルド後に消す）\n");
+            foreach (var kv in names)
+                sb.Append(kv.Value == "void" ? $"void {kv.Key}(void) {{}}\n" : $"{kv.Value} {kv.Key}(void) {{ return 0; }}\n");
+            Debug.Log($"simulator: {names.Count} native functions stubbed");
+            return sb.ToString();
         }
 
 #if UNITY_IOS

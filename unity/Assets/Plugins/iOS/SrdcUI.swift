@@ -129,6 +129,7 @@ struct SrdcRootView: View {
                 .buttonStyle(.glass)
                 .buttonBorderShape(.circle)
                 .accessibilityLabel("サーバーにつながっていません")
+                .accessibilityIdentifier("srdc.offline")
                 .transition(.opacity)
             } else if model.onElf {
                 Label("ELF-MN1", systemImage: "cube.transparent")
@@ -182,6 +183,7 @@ struct SrdcMicButton: View {
         .opacity(ready || model.muted ? 1 : 0.55)
         .sensoryFeedback(.selection, trigger: model.muted)
         .accessibilityLabel(model.muted ? "マイクをオンにする" : "マイクをオフにする")
+        .accessibilityIdentifier("srdc.mic")
     }
 }
 
@@ -203,6 +205,7 @@ struct SrdcUserBubble: View {
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { model.userBubbleFrame = $0 }
             .onDisappear { model.userBubbleFrame = .zero }
             .accessibilityLabel("あなた: \(model.userText)")
+            .accessibilityIdentifier("srdc.userBubble")
     }
 }
 
@@ -229,12 +232,14 @@ struct SrdcReplyBubble: View {
                     .symbolEffect(.variableColor.iterative, options: .repeating, isActive: model.replyThinking)
                     .frame(height: 22)
                     .accessibilityLabel("考え中")
+                    .accessibilityIdentifier("srdc.thinking")
             } else {
                 Text(model.replyText)
                     .font(.body)
                     .lineLimit(6)
                     .truncationMode(.head)
                     .accessibilityLabel("イメリス: \(model.replyText)")
+                    .accessibilityIdentifier("srdc.replyBubble")
             }
         }
         .foregroundStyle(Color(white: 0.1))

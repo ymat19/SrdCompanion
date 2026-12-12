@@ -37,6 +37,11 @@ namespace SrdCompanion.Chatdoll
         {
             get
             {
+#if SRDC_E2E
+                // e2e 用のシミュレータ版だけ: 接続先を環境変数で差し替える（ci/e2e の WireMock。トークンは焼き込んだ既定値のまま）
+                var e2e = Environment.GetEnvironmentVariable("SRDC_E2E_BACKEND_URL");
+                if (!string.IsNullOrEmpty(e2e)) return e2e.Trim().TrimEnd('/');
+#endif
                 var c = Candidates;
                 return c.Length == 0 ? "" : c[_candidate % c.Length];
             }

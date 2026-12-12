@@ -65,6 +65,7 @@ namespace SrdCompanion
             _app = GetComponent<CompanionApp>();
             _conv = _app.conversation;
             _app.AvatarLoaded += OnAvatarLoaded;
+            AppleSpeechListener.RecognitionFailed += OnRecognitionFailed;
             if (_app.Avatar != null) OnAvatarLoaded(_app.Avatar);
 
             var credits = string.IsNullOrEmpty(avatarCredit) ? OtherCredits : avatarCredit + "\n" + OtherCredits;
@@ -77,6 +78,7 @@ namespace SrdCompanion
         void OnDestroy()
         {
             if (_app != null) _app.AvatarLoaded -= OnAvatarLoaded;
+            AppleSpeechListener.RecognitionFailed -= OnRecognitionFailed;
         }
 
         void OnAvatarLoaded(UniVRM10.Vrm10Instance avatar)
@@ -102,6 +104,15 @@ namespace SrdCompanion
         {
             if (string.IsNullOrWhiteSpace(sentence)) return;
             SetReply(_replyThinking || !_replyVisible ? sentence : _replyText + sentence, false, true);
+            _hideAt = -1;
+        }
+
+        /// <summary>聞き取れなかった（認識の失敗、マイクか音声認識が許可されていない）。利用者の吹き出しに理由を出す</summary>
+        void OnRecognitionFailed(string reason)
+        {
+            _userText = $"聞き取れませんでした（{reason}）";
+            _userVisible = true;
+            PushUser();
             _hideAt = -1;
         }
 

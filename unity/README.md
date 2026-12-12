@@ -14,14 +14,16 @@
 - 返事の中のタグ: `[face:名前]` は `FaceController`、`[anim:名前]` は `ModelController`（ChatdollKit 標準）、`[outfit:id]` は `LLMServiceExtensions.HandleExtractedTags` で `AvatarOutfit` へ。Aniwaffle の音タグ（`[laughing]` など）は ChatdollKit の文の分解で消えないよう `{laughing}` に退避し、`SpeechSynthesizerBase.PreprocessText` で戻してから合成に送る。
 - マイク: ChatdollKit の `MicrophoneManager` と `IOSMicrophoneProvider`（端末のエコー除去付き）。声の区切りは `SpeechListenerBase`。話している途中に話しかけると返事を止める（`WakeLength=1`、`MicrophoneMuteBy=None`）。
 - 文字起こし: `AppleSpeechListener`（`SpeechListenerBase.ProcessTranscriptionAsync` を実装）が1発話を `Assets/Plugins/iOS/SrdcSpeech.swift`（Apple SpeechAnalyzer、端末内）で文字にする。
-- 失敗したとき: ChatdollKit 標準の `ErrorFace`（アバター設定の `errorFace`）と `ErrorVoice`（`CompanionConversation.errorLine`）を出し、吹き出しにも同じ一言を出す。接続先は次の候補に切り替える。
+- 失敗したとき: ChatdollKit 標準の `ErrorFace` と `ErrorVoice`（アバター設定の `conversation.errorFace` / `errorLine`）を出す。一言は ChatdollKit が吹き出しにも出す。接続先は次の候補に切り替える。聞き取れなかったとき（認識の失敗、許可が無い）は利用者の吹き出しに理由を出す。失敗は ChatdollKit が `Debug.LogError` に書き、Sentry Unity SDK が自宅の Bugsink に送る。
+- 聞き取りの長さ: 待ち受け中も会話中も同じ値（アバター設定の `conversation.silenceSeconds` / `minRecordingSeconds` / `maxRecordingSeconds`）。上限を超えた発話は ChatdollKit が文字にせずに捨てる。
+- 返事を待つ間: ChatdollKit 標準の ProcessingPresentation（`conversation.thinkingFace` / `thinkingAnimation`）。
 - `CompanionConversation`（ChatdollKit のデモの Main にあたる）が接続先・トークン・タグの処理をまとめ、`CompanionApp` が置いたアバターを `ModelController.ActivateAvatar` で有効にする。
 
 ### VRM 1.0 への対応（ChatdollKit の差し込み口で足したもの）
 ChatdollKit の VRM 拡張は VRM 0.x 専用なので、同梱の VRM 0.x 版と同じ作りで VRM 1.0 版を書いた（`Assets/Scripts/Chatdoll`）。
-- `Vrm10FaceExpressionProxy`（`IFaceExpressionProxy`）: 表情。口・まばたき・視線以外の VRM 1.0 の表情を全部、名前で出せる。
-- `Vrm10Blink`（`IBlink`）: まばたき。
-- `Vrm10uLipSyncHelper`（`ILipSyncHelper`）: uLipSync の母音（あいうえお）を VRM 1.0 の aa〜oh に入れる。プロファイルは uLipSync 同梱の女性用。
+- `Vrm10FaceExpressionProxy`（`IFaceExpressionProxy`）: 表情。口・まばたき・視線以外の VRM 1.0 の表情を名前で出せる。LLM に渡すのはアバター設定の `faces` だけ（空なら全部）。
+- `Vrm10Blink`（`IBlink`）: まばたき。UniVRM 1.0 の本体には自動のまばたきが無い（ビューアのサンプルの `VRM10Blinker` は値を作るだけで表情に書かない）。
+- `Vrm10uLipSyncHelper`（`ILipSyncHelper`）: uLipSync 公式の VRM 1.0 部品 `uLipSyncExpressionVRM`（`Assets/uLipSync.Samples.VRM`、uLipSync の VRM サンプルをそのまま置いたもの）をアバターに付け、母音（あいうえお）を VRM 1.0 の aa〜oh に対応させる。プロファイルは uLipSync 同梱の女性用。
 
 ## 体の動き
 - `ModelController` が ChatdollKit の `AGIA.controller`（Anime Girl Idle Animations の 53 本、`AGIARegistry`）でアバターの Humanoid の Animator を動かす。53 本すべてを `[anim:名前]` で使える。待機は落ち着いた 4 本（`CompanionConversation.idleAnimations`）。
@@ -39,12 +41,14 @@ ChatdollKit の VRM 拡張は VRM 0.x 専用なので、同梱の VRM 0.x 版と
 - profile（形は `Assets/Editor/AvatarProfile.cs`。読み込みは Newtonsoft.Json で、知らない項目や VRM に無い名前はビルドを止める）:
   - `removeObjects`、`removeSpringBoneJointPrefixes`: 外す部品と揺れもの。`staticShapes`: 見た目の固定値。`credit`: クレジット（空なら VRM のメタから）。
   - `expressions`: モデルのブレンドシェイプから作る表情。取り込んだ VRM10Object の複製に VRM 1.0 の表情として足す（name が `surprised` などの標準名なら差し替え、それ以外はカスタム表情）。まばたき・口・視線の override も VRM の仕組みどおり。足した表情は ChatdollKit の `[face:名前]` でそのまま使える。
-  - `errorFace`: 返事に失敗したときの顔（既定 `Sad`）。
+  - `include`（`expressions` の中）: ほかの表情の binds を足して、顔・口・漫符を束ねた組み合わせの表情を作る。
+  - `faces`: LLM に `[face:名前]` で使わせる表情。
+  - `conversation`: キャラクターごとの会話の設定（`errorLine`、`errorFace`、`thinkingFace`、`thinkingAnimation`、`idleAnimations`、`idleSeconds`、聞き取りの長さ）。
   - `outfits`、`defaultOutfit`: 着替えられる服（何着でも）。VRM 本体の服も1着として書く。衣装は `package`（非公開の素材リポジトリの unitypackage、CI が展開）の `model`（配布元の Prefab。ブレンドシェイプの重みなど配布元の組み合わせ設定ごと使う）を、アバターと同名のボーンに付け替えて着せ（アバターに無い骨は親の同名ボーンの下へ移し、バインドポーズを作り直す）、マテリアルは `materialLike` のメッシュの MToon10 を複製してテクスチャだけ差し替える（`textureMaxSize`、iOS は ASTC 6x6）。`hide` はその服で消すメッシュ、`shapes` は体のブレンドシェイプ、`springs` は衣装の骨に足す揺れもの。すべての服が同じ Variant に入り、`AvatarOutfit` が実行時に切り替えて、選んだ服を端末に保存する。着られる服は ChatdollKit の `SystemPromptParams`（`outfits`）でバックエンドの system prompt に渡し、LLM の返事の `[outfit:id]` で着替える。
-- イメリス（`Avatars/imeris/profile.json`）: 角と羽を外し、目・眉・頬・涙・汗・漫符のブレンドシェイプから表情を足す（`imeris_happy` など）。VRM に無かった `surprised` を足す。服はいつもの服（ナース風）とフレンチメイド（`outfits/IMERIS_maid.unitypackage`）。VRM は体のブレンドシェイプ（Breast_big など）を焼き込んで書き出してあるので、メイド服は配布元の Prefab（breast_big 100 など）から着せ、配布元の手順どおりパンツを隠してストッキングの Garter_x を 100 にする。
+- イメリス（`Avatars/imeris/profile.json`）: 角と羽を外し、目・眉・頬・涙・汗・漫符のブレンドシェイプから表情を足す（`imeris_happy` など）。LLM には、顔・口・漫符を束ねた組み合わせ（`joy` = 顔＋笑った口＋音符、`think` = 困り眉＋？、`doze` = 閉じた目＋zzZ など16個）を渡す。VRM に無かった `surprised` を足す。服はいつもの服（ナース風）とフレンチメイド（`outfits/IMERIS_maid.unitypackage`）。VRM は体のブレンドシェイプ（Breast_big など）を焼き込んで書き出してあるので、メイド服は配布元の Prefab（breast_big 100 など）から着せ、配布元の手順どおりパンツを隠してストッキングの Garter_x を 100 にする。
 - 前後の位置: Sony プラグインの空間クリッピングは表示空間の前の面で切るので、手や頭がそこを越えると断面だけが見える。`CompanionApp.PlaceAvatar` は Humanoid のボーンの長さ（肩の位置＋上腕＋前腕＋手）から腕をいっぱいに前へ伸ばしたときの距離を出し、それだけ前の面から下げて置く（背中と髪は奥の面を越えない）。奥行きが足りなければ表示空間を拡大する。
 - 背景の部屋: パステルの縦縞の壁紙の床と壁に、椅子が1脚だけ。`BuildIOS.EnsureRoom` がビルド時に `Assets/Room/Generated/room.prefab`（gitignore 済み）を作り、シーンの `CompanionApp.roomPrefab` に設定する。起動時に `RoomLayout` が Sony のシーン設計ガイドどおり、床を表示空間の底、奥の壁を奥、左右の壁を側面にそろえる。実寸（m）の椅子を幅の中央、背もたれを奥の壁に付けて置き、アバターは椅子の横（体が入らなければ椅子の前）に立つ。座りのクリップを持っていないので、座らせるのは買ってから（別 PR）。床と壁は URP の Unlit（光の向きで奥の壁が暗くならないように、面ごとの色で奥行きを出す）。椅子は Kenney Furniture Kit の `chairModernCushion.glb`（CC0。入手元と sha256 は `Assets/Room/chairModernCushion-LICENSE.txt`）で、UniGLTF で取り込み、色だけパステルに差し替える。
 
 ## ビルドと検証
 - ビルドと配布は `.github/workflows/ios.yml`。Linux で game-ci/unity-builder が Xcode プロジェクトを書き出してアイコン（`ci/ios/`）を差し込み、macOS は fastlane match の配布用証明書とプロファイルで手動署名して、`xcodebuild -exportArchive`（destination=upload）で TestFlight に上げる。main への push のときだけ上げる。
-- e2e: 旧 e2e（シミュレータ版とアプリ内の E2eProbe）は ChatdollKit への移行で外した。実アプリの e2e は AltTester と WireMock で作り直す（別 PR）。ChatdollKit のマイクのネイティブライブラリ（`libIOSNativeMicrophonePlugin.a`）は実機の arm64 だけなので、シミュレータ版はそのままではリンクできない。TestFlight への配信は e2e を待たない。
+- e2e（`ci/e2e`）: シミュレータ版（`unity-sim`、`BuildIOS.BuildSimulator`）を macOS の iOS シミュレータで動かす。バックエンドは WireMock（`ci/e2e/wiremock`、/chat の SSE と /synthesize の WAV）、操作と判定は XCUITest（`ci/e2e/ui-tests`、xcodegen で作る）。シミュレータに声は入れられないので、話しかける言葉は ChatdollKit 標準の外部入力（`SocketServer`）で送る。確かめること: 起動する、返事が吹き出しに出る（タグは出ない）、/chat と /synthesize にアプリのトークン付きで届く、つながらない表示が出ない。**口の動きと声の聞こえ方は確かめられない**。シミュレータ版だけ、実機用だけのネイティブライブラリ（Sony プラグイン、ChatdollKit のマイク `libIOSNativeMicrophonePlugin.a`、どちらも arm64 の実機用）を外し、その関数を何もしない C 関数で埋める（Unity のプラグイン設定には実機とシミュレータを分ける項目が無く、IL2CPP は DllImport を直接リンクするため）。外部入力と空の関数は配信する版には入らない。TestFlight への配信は e2e を待たない。main で e2e が落ちたら Issue を開く。取り下げるかどうかは失敗の中身を見て判断し、自動では取り下げない。

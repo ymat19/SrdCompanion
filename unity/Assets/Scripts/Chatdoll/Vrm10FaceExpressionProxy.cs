@@ -14,6 +14,8 @@ namespace SrdCompanion.Chatdoll
     public class Vrm10FaceExpressionProxy : MonoBehaviour, IFaceExpressionProxy
     {
         [SerializeField] float smoothTime = 0.2f;
+        [Tooltip("LLM に [face:名前] で使わせる表情（アバター設定の faces。BuildIOS が入れる）。空なら使える表情すべて")]
+        public List<string> llmFaces = new();
 
         static readonly HashSet<ExpressionPreset> NotFaces = new()
         {
@@ -31,11 +33,16 @@ namespace SrdCompanion.Chatdoll
         string _currentName;
         float _valueToApply, _velocityAtStart;
 
-        /// <summary>表情として使える名前（[face:名前] に書ける名前）</summary>
+        /// <summary>LLM に [face:名前] で使わせる名前。アバター設定の faces（組み合わせの表情）があればそれだけ、無ければ使える表情すべて</summary>
         public IEnumerable<string> FaceNames
         {
             get
             {
+                if (llmFaces.Count > 0)
+                {
+                    foreach (var n in llmFaces) if (TryResolve(n, out _)) yield return n;
+                    yield break;
+                }
                 foreach (var k in _faces) yield return k.Preset == ExpressionPreset.custom ? k.Name : k.Preset.ToString();
             }
         }

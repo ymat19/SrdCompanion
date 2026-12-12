@@ -1,0 +1,12 @@
+{
+  "request": {
+    "method": "POST",
+    "urlPath": "/chat",
+    "headers": { "Authorization": { "matches": "Bearer [0-9a-f]{64}" } }
+  },
+  "response": {
+    "status": 200,
+    "headers": { "Content-Type": "text/event-stream" },
+    "body": "data: {\"type\": \"start\", \"context_id\": \"e2e\"}\n\ndata: {\"type\": \"chunk\", \"context_id\": \"e2e\", \"text\": \"[face:Joy]こんにちは、テストの返事だよ。\"}\n\ndata: {\"type\": \"final\", \"context_id\": \"e2e\"}\n\n"
+  }
+}
