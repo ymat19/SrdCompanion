@@ -3,11 +3,13 @@
 # ${...} は deploy/secrets.enc.env（SOPS）から doco-cd が展開する。ソースからビルドするときはリポジトリ直下の compose.yaml を使う。
 # コンテナのログは CT の journald に出す（https://docs.docker.com/engine/logging/drivers/journald/）。
 # 既定の json-file はコンテナを作り直すたびに消える。CT の journald は永続（/var/log/journal）。
-# 読み方: journalctl -t srdcompanion-backend-1（docker logs もそのまま使える）
+# 読み方: journalctl COM_DOCKER_COMPOSE_SERVICE=backend（docker logs もそのまま使える）。
+# コンテナ名は作り直しの途中で一時名（<id>_srdcompanion-...）になることがあるので、compose のサービス名のラベルで引く。
 x-logging: &logging
   driver: journald
   options:
     tag: "{{.Name}}"
+    labels: com.docker.compose.service,com.docker.compose.project
 
 services:
   backend:
