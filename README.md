@@ -80,7 +80,7 @@ flowchart TB
   - agents：`speech_state` で返答ごとに1件届く状態を、local と同じタグ（`[face:名前]`、`[anim:名前]`）に変換して ChatdollKit に渡す。語彙の定義をAniwaffleのAgent設定に反映して公開する。ツール定義は併用できない。現在の入力に対応しない古い `speech_state` は捨てる。
 - LLMは定義した語彙の組み合わせとタイミングをその場で決める。骨格の直接制御はしない。
 - 待機・聞き取り・思考・発話の状態は ChatdollKit（`AIAvatar`、`DialogProcessor`）が持つ。利用者が話し始めたら返事を止める。
-- 待機動作: 体は Anime Girl Idle Animations の落ち着いた 4 本を ChatdollKit の `AGIA.controller` で流す。瞬きは ChatdollKit の差し込み口に足した `Vrm10Blink`、視線は VRM 1.0 の LookAt で相手を見る。
+- 待機動作: 体は Anime Girl Idle Animations の落ち着いた 4 本を ChatdollKit の `AGIA.controller` で流す。瞬きは ChatdollKit の差し込み口に足した `Vrm10Blink`、視線は頭と体を Final IK の `LookAtIK`、目を VRM 1.0 の LookAt で相手へ向ける。
 - ELF-MN1 がつながっていないときは、端末の画面に通常の描画でアバターを表示して使える。ELF-MN1 の接続と切断を検知して、立体表示と通常の描画を自動で切り替える。
 
 ### 開発・配布

@@ -21,7 +21,7 @@ namespace SrdCompanion
 
         // アバター以外のクレジット（設定シートのクレジットに出す）
         const string OtherCredits =
-            "ChatdollKit: uezo (Apache-2.0)\nuLipSync: hecomi (MIT)\nAnime Girl Idle Animations: Clean Curve Studio";
+            "ChatdollKit: uezo (Apache-2.0)\nuLipSync: hecomi (MIT)\nFinal IK: RootMotion\nAnime Girl Idle Animations: Clean Curve Studio";
 
 #if UNITY_IOS && !UNITY_EDITOR
         const string Lib = "__Internal";

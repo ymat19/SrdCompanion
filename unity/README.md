@@ -30,7 +30,8 @@ ChatdollKit の部品のうち、表情・まばたき・口パクの3つだけ�
 ## 体の動き
 - `ModelController` が ChatdollKit の `AGIA.controller`（Anime Girl Idle Animations の 53 本、`AGIARegistry`）でアバターの Humanoid の Animator を動かす。53 本すべてを `[anim:名前]` で使える。待機は落ち着いた 4 本（`CompanionConversation.idleAnimations`）。
 - Anime Girl Idle Animations は再配布できないので、CI が `ci/import-motion-assets.sh` で非公開リポジトリから展開する。`AGIA.controller` はクリップを GUID で指し、`ci/import_unitypackage.py` は GUID を保つ。
-- 視線: いまは VRM 1.0 の LookAt で相手（ELF-MN1 では Sony プラグインの `WatcherCamera`、画面表示ではカメラ）を見るだけ。視線の IK（首と背骨）は別 PR。
+- 視線: 見る人（ELF-MN1 では Sony プラグインの `WatcherCamera`、画面表示ではカメラ）を、頭と体は Final IK の `LookAtIK`（背骨・胸・首・頭）、目は VRM 1.0 の LookAt で見る。見る先の切り替えと見始め・見終わりは Final IK の `LookAtController` でなめらかにする。`BuildIOS.AddGaze` がアバターに付け、どちらもアバターの子の `GazeTarget` を見る（`CompanionApp` が毎フレーム見る人の位置へ動かす）。UniVRM の `Vrm10Instance` は `DefaultExecutionOrder(11000)` で Final IK の後に動くので、目と揺れものは IK の後の姿勢で決まる。強さはアバター設定の `gaze`（`headWeight` / `bodyWeight` / `clampWeight` / `switchSeconds`）。Final IK は asmdef の無い `Assembly-CSharp-firstpass` に入るので、Final IK に触るのはビルド時の組み立て（エディタのコード）だけ。Final IK は再配布できないので、CI が `ci/import-motion-assets.sh` で非公開リポジトリから展開する。
+  - 一部だけのもの: AGIA の重ねるアニメーション（`look_away`、`nodding_once` など）は、頭の向きを IK が上書きするので効きが弱まる。見る人が正面から大きく外れる（背後に回る）と `clampWeight` で止まり、振り向かない。実機（ELF-MN1）での見え方は e2e では確かめられない。
 - しっぽ: VRM の揺れもの（SpringBone）で揺れる。
 
 ## 画面
@@ -46,6 +47,7 @@ ChatdollKit の部品のうち、表情・まばたき・口パクの3つだけ�
   - `include`（`expressions` の中）: ほかの表情の binds を足して、顔・口・漫符を束ねた組み合わせの表情を作る。
   - `faces`: LLM に `[face:名前]` で使わせる表情。
   - `conversation`: キャラクターごとの会話の設定（`errorLine`、`errorFace`、`thinkingFace`、`thinkingAnimation`、`idleAnimations`、`idleSeconds`、聞き取りの長さ）。
+  - `gaze`: 視線の強さ（`headWeight`、`bodyWeight`、`clampWeight`、`switchSeconds`。省略で 0.6 / 0.2 / 0.5 / 0.3）。
   - `outfits`、`defaultOutfit`: 着替えられる服（何着でも）。VRM 本体の服も1着として書く。衣装は `package`（非公開の素材リポジトリの unitypackage、CI が展開）の `model`（配布元の Prefab。ブレンドシェイプの重みなど配布元の組み合わせ設定ごと使う）を、アバターと同名のボーンに付け替えて着せ（アバターに無い骨は親の同名ボーンの下へ移し、バインドポーズを作り直す）、マテリアルは `materialLike` のメッシュの MToon10 を複製してテクスチャだけ差し替える（`textureMaxSize`、iOS は ASTC 6x6）。`hide` はその服で消すメッシュ、`shapes` は体のブレンドシェイプ、`springs` は衣装の骨に足す揺れもの。すべての服が同じ Variant に入り、`AvatarOutfit` が実行時に切り替えて、選んだ服を端末に保存する。着られる服は ChatdollKit の `SystemPromptParams`（`outfits`）でバックエンドの system prompt に渡し、LLM の返事の `[outfit:id]` で着替える。
 - イメリス（`Avatars/imeris/profile.json`）: 角と羽を外し、目・眉・頬・涙・汗・漫符のブレンドシェイプから表情を足す（`imeris_happy` など）。LLM には、顔・口・漫符を束ねた組み合わせ（`joy` = 顔＋笑った口＋音符、`think` = 困り眉＋？、`doze` = 閉じた目＋zzZ など16個）を渡す。VRM に無かった `surprised` を足す。服はいつもの服（ナース風）とフレンチメイド（`outfits/IMERIS_maid.unitypackage`）。VRM は体のブレンドシェイプ（Breast_big など）を焼き込んで書き出してあるので、メイド服は配布元の Prefab（breast_big 100 など）から着せ、配布元の手順どおりパンツを隠してストッキングの Garter_x を 100 にする。
 - 前後の位置: Sony プラグインの空間クリッピングは表示空間の前の面で切るので、手や頭がそこを越えると断面だけが見える。`CompanionApp.PlaceAvatar` は Humanoid のボーンの長さ（肩の位置＋上腕＋前腕＋手）から腕をいっぱいに前へ伸ばしたときの距離を出し、それだけ前の面から下げて置く（背中と髪は奥の面を越えない）。奥行きが足りなければ表示空間を拡大する。

@@ -62,6 +62,7 @@ namespace SrdCompanion
         const int MaxOriginLogs = 10;
 
         Camera _viewer;
+        Transform _gaze, _gazeHead;
         float _nextViewerLookup;
 
         /// <summary>ELF-MN1 では Sony プラグインの WatcherCamera（利用者の顔の位置）、画面表示では一番手前のカメラ</summary>
@@ -82,8 +83,11 @@ namespace SrdCompanion
             {
                 _nextViewerLookup = Time.time + 1f;
                 _viewer = FindViewerCamera();
-                _avatar.LookAtTarget = _viewer != null ? _viewer.transform : null;
             }
+            // 視線の目標（アバターの子の GazeTarget。頭と体は Final IK、目は VRM の LookAt がこれを見る）を見る人の位置へ。
+            // 見る人がいなければ正面
+            if (_gaze != null)
+                _gaze.position = _viewer != null ? _viewer.transform.position : _gazeHead.position + _avatar.transform.forward * _avatar.transform.lossyScale.y;
             if (_placedOrigin == null || srdManager == null || _originChanges >= MaxOriginLogs) return;
             var o = srdManager.transform;
             var now = (o.position, o.rotation, o.lossyScale);
@@ -113,8 +117,19 @@ namespace SrdCompanion
             _avatar = avatar;
             PlaceAvatar(_avatar.gameObject);
             displayMode.SetTarget(_avatar.transform);
-            // 目は VRM 1.0 の LookAt で見る人（ELF-MN1 では顔の位置の WatcherCamera、画面表示ではカメラ）へ
-            _avatar.LookAtTargetType = VRM10ObjectLookAt.LookAtTargetTypes.SpecifiedTransform;
+            // 見る人（ELF-MN1 では顔の位置の WatcherCamera、画面表示ではカメラ）を見る。視線の部品はビルド時に BuildIOS.AddGaze が付ける
+            var gaze = _avatar.GetComponentInChildren<GazeTarget>(true);
+            var animator = _avatar.GetComponent<Animator>();
+            if (gaze != null && animator != null && animator.GetBoneTransform(HumanBodyBones.Head) != null)
+            {
+                _gaze = gaze.transform;
+                _gazeHead = animator.GetBoneTransform(HumanBodyBones.Head);
+            }
+            else
+            {
+                _status = "アバターに視線の目標（GazeTarget）か頭のボーンが無い"; // BuildIOS.AddGaze が付ける。画面の接続の表示にも出す
+                Debug.LogError(_status);
+            }
             var outfit = _avatar.GetComponent<AvatarOutfit>();
             if (conversation != null)
             {
