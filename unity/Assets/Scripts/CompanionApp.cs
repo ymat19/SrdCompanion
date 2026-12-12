@@ -54,6 +54,7 @@ namespace SrdCompanion
             }
             if (voice == null) voice = GetComponent<VoiceSession>();
             if (voice == null) voice = gameObject.AddComponent<VoiceSession>();
+            ErrorReporter.Attach(voice);
             if (rig == null) rig = GetComponent<AvatarRig>();
             if (rig == null)
             {

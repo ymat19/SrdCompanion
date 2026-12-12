@@ -8,12 +8,13 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "start": "node dist/src/index.js",
+    "start": "node --import ./dist/src/instrument.js dist/src/index.js",
     "test": "vitest run",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "latency": "node dist/scripts/latency.js"
   },
   "dependencies": {
+    "@sentry/node": "^11.27.0",
     "openai": "^7.72.0",
     "ws": "^8.23.2",
     "yaml": "^2.9.1"

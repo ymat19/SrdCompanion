@@ -1,4 +1,5 @@
 import { join, resolve } from 'node:path'
+import * as Sentry from '@sentry/node'
 import { AniwaffleAgentsBackend } from './conversation/agents.js'
 import { LocalPipelineBackend } from './conversation/local.js'
 import type { ConversationBackend } from './conversation/types.js'
@@ -18,6 +19,15 @@ function env(name: string, fallback?: string): string {
 // 秘密情報は出さない。値ではなくイベント名と数値だけを JSON 1行で出す。
 function log(event: string, data?: Record<string, unknown>) {
   console.log(JSON.stringify({ t: new Date().toISOString(), event, ...data }))
+  // 会話中のエラー（LLM、TTS など）は Bugsink にも送る（instrument.ts）。code ごとに1つの issue にまとめる
+  if (event === 'error') {
+    const code = String(data?.code ?? 'unknown')
+    Sentry.captureMessage(`${code}: ${String(data?.message ?? '')}`, {
+      level: 'error',
+      tags: { code },
+      fingerprint: ['session_error', code],
+    })
+  }
 }
 
 const agentDir = resolve(env('AGENT_DIR', '../agent'))
