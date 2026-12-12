@@ -116,13 +116,15 @@ jobs:
           path: xcode-project.tgz.enc
           retention-days: 1
 
-  # e2e 用のシミュレータ版の書き出し。実機用（unity）の後に同じライセンスの列で動かし、sign は待たせない。
+  # e2e 用のシミュレータ版の書き出し。実機用（unity）の後に動かし、sign は待たせない。
   # Library は unity が保存したものを読むだけ（同じ iOS ターゲットなので取り込み直しはほぼ無い）
   unity-sim:
     needs: unity
     runs-on: ubuntu-latest
+    # 検証用なので、配信用の main の列には入れない（入れると次の main の配信がこの書き出しを待つ）。
+    # ライセンスは同時に2本まで: main の配信で1本、検証と PR でもう1本
     concurrency:
-      group: unity-license-${{ github.event_name == 'pull_request' && 'pr' || 'main' }}
+      group: unity-license-pr
       cancel-in-progress: false
     permissions:
       contents: read
@@ -257,12 +259,14 @@ jobs:
       GH_REPO: ${{ github.repository }}
     steps:
       - run: |
-          { gh cache list --key unity-library-ios- --limit 100 --json key --jq '.[].key'
-            gh cache list --key il2cpp-ios- --limit 100 --json key --jq '.[].key'; } \
+          # この ref のキャッシュだけを数える。全 ref で数えると、ブランチの新しいキャッシュが main のものを押し出して消し、
+          # main が毎回 Library なしの書き出し（6分）になっていた
+          { gh cache list --ref "$GITHUB_REF" --key unity-library-ios- --limit 100 --json key --jq '.[].key'
+            gh cache list --ref "$GITHUB_REF" --key il2cpp-ios- --limit 100 --json key --jq '.[].key'; } \
             | grep -v '^unity-library-ios-age-' | sort -u > old.txt || true
-          gh cache list --key unity-library-ios-age- --sort created_at --order desc --limit 100 --json key --jq '.[].key' \
+          gh cache list --ref "$GITHUB_REF" --key unity-library-ios-age- --sort created_at --order desc --limit 100 --json key --jq '.[].key' \
             | tail -n +3 >> old.txt || true
-          while read -r k; do [ -n "$k" ] && gh cache delete "$k" && echo "deleted $k"; done < old.txt
+          while read -r k; do [ -n "$k" ] && gh cache delete "$k" --ref "$GITHUB_REF" && echo "deleted $k"; done < old.txt
 
   # 署名して TestFlight に上げるのは main への push のときだけ（ブランチ、PR、手動実行からは上げない）。
   # リードタイムを優先し、検証を待たずに上げる。検証は並行して走らせ、失敗したらそのビルドを取り下げる
