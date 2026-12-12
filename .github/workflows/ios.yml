@@ -118,10 +118,12 @@ jobs:
           path: xcode-project.tgz.enc
           retention-days: 1
 
-  # e2e 用のシミュレータ版の書き出し。実機用（unity）の後に動かし、sign は待たせない。
-  # Library は unity が保存したものを読むだけ（同じ iOS ターゲットなので取り込み直しはほぼ無い）
+  # e2e 用のシミュレータ版の書き出し。実機用（unity）と並行に動かし、sign は待たせない。
+  # Library は main で保存されたものを読むだけ（同じ iOS ターゲットなので取り込み直しはほぼ無い）
   unity-sim:
-    needs: unity
+    # 実機用（unity）の成果物は使わない独立した書き出しなので、unity を待たずに並行して走らせる（ライセンスは別の列で1枠）。
+    # Library は前回 main で保存したものを読む（今回の unity が保存する前でも restore-keys で一番新しいものが当たる）
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     # 検証用なので配信の列には入れない。verify の列は新しいものが勝つ。待っている古い検証は、新しい main の検証に置き換える
     # （新しいビルドは古い変更をすべて含む。ユーザーが使うのは最新のビルドなので、最新の HEAD を最短で検証する。
