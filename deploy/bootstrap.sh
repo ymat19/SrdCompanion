@@ -6,9 +6,6 @@
 set -eu
 REPO_URL="https://github.com/ymat19/SrdCompanion.git"
 RAW="https://raw.githubusercontent.com/ymat19/SrdCompanion/main"
-# deploy/ のチェックアウトがあればそこから読む（無ければ main から取る）
-SRC="${SRDC_SRC:-}"
-fetch() { if [ -n "$SRC" ]; then cat "$SRC/$1"; else curl -fsSL "$RAW/deploy/$1"; fi; }
 DIR=/opt/srdcompanion
 export DEBIAN_FRONTEND=noninteractive
 log() { printf '[srdc-bootstrap] %s\n' "$*"; }
@@ -42,7 +39,7 @@ command -v age-keygen >/dev/null 2>&1 || { apt-get update -q && apt-get install 
 [ -f "$DIR/age.key" ] || (umask 077; age-keygen -o "$DIR/age.key" 2>/dev/null)
 PUB=$(age-keygen -y "$DIR/age.key")
 log "age 公開鍵: $PUB"
-if [ "$(fetch lxc-age.pub | tr -d ' \n')" != "$PUB" ]; then
+if [ "$(curl -fsSL "$RAW/deploy/lxc-age.pub" | tr -d ' \n')" != "$PUB" ]; then
   log "deploy/lxc-age.pub と違う。この公開鍵を deploy/lxc-age.pub にコミットすると secrets ワークフローが暗号化し直し、doco-cd が反映する"
 fi
 
@@ -50,7 +47,7 @@ fi
 if docker ps -a --filter label=com.docker.compose.project=doco-cd -q | grep -q .; then
   log "doco-cd は既にある。bootstrap しない"
 else
-  IMAGE=$(fetch doco-cd/compose.yaml | sed -n 's/^ *image: *\(ghcr.io\/kimdre\/doco-cd:[^@ ]*\).*/\1/p')
+  IMAGE=$(curl -fsSL "$RAW/deploy/doco-cd/compose.yaml" | sed -n 's/^ *image: *\(ghcr.io\/kimdre\/doco-cd:[^@ ]*\).*/\1/p')
   [ -n "$IMAGE" ]
   docker volume create doco-cd_data >/dev/null
   docker run --rm \
@@ -64,13 +61,4 @@ else
     "$IMAGE" apply-self --bootstrap
 fi
 
-# 以前の自作の同期（srdc-sync.timer、install.sh）の片付け。age.key は残す
-if [ -d /run/systemd/system ]; then
-  systemctl disable --now srdc-sync.timer >/dev/null 2>&1 || true
-  rm -rf /etc/systemd/system/srdc-sync.timer /etc/systemd/system/srdc-sync.service /etc/systemd/system/srdc-sync.service.d
-  systemctl daemon-reload
-fi
-(cd "$DIR" && rm -rf .env .env.tmp env.example compose.yaml srdc-sync.sh install.sh repo assets-repo assets assets_deploy_key assets_deploy_key.pub .sync-state .sync-fingerprint)
-# 古いイメージ（latest）を消す
-docker image prune -af >/dev/null 2>&1 || true
 docker ps --format '{{.Names}}\t{{.Status}}'
