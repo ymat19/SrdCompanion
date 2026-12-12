@@ -1,5 +1,8 @@
+# 直接の依存。Dockerfile が uv pip install --torch-backend=cpu で入れる（torch は PyTorch 公式の CPU 版になる）
 aiavatar==0.9.2
 # AIAvatarKit の HTTP アダプターが要る（adapters-http.md）
-sse-starlette
-python-multipart
-sentry-sdk[fastapi]
+sse-starlette==3.7.1
+python-multipart==0.0.34
+sentry-sdk[fastapi]==3.1.0
+# AIAvatarKit の必須依存 silero-vad が使う
+torch==2.15.0

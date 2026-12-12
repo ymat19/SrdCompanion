@@ -8,5 +8,5 @@
 - 人格は `system_prompt.md`。`{faces}` `{animations}` `{outfits}` はアプリが `system_prompt_params` で埋める。
 - LLM は llm-gateway（[claude-code-openai-wrapper](https://github.com/RichardAtCT/claude-code-openai-wrapper)）。
 
-依存は `requirements.txt`（`requirements.in` から `uv pip compile` で作り、torch だけ除く。torch は Dockerfile が CPU 版を入れる）。
+依存は `requirements.in`（直接の依存の版を固定）。Dockerfile が uv の `--torch-backend=cpu` で入れるので、torch は CPU 版になる。
 配備は `deploy/`、初音声までの計測は `.github/workflows/backend.yml`。
