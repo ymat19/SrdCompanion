@@ -42,11 +42,13 @@ services:
       # アプリは srdcompanion.local か IP で来る。backend は compose のサービス名で来る
       ALLOWED_HOSTS: srdcompanion.local,192.168.0.24,localhost,127.0.0.1,bugsink
       TIME_ZONE: Asia/Tokyo
+      # 既定の worker 数は Proxmox ホストの CPU 数から 4 になる（CT は 2 コア）。実測でアイドル 317 MiB のうち worker 4 本が大半だったので 2 本にする
+      GUNICORN_CMD_ARGS: --workers=2
     ports:
       - "8000:8000"   # アプリが LAN から送る
     volumes:
       - bugsink-data:/data
-    # 2 GB の CT で backend と llm-gateway を圧迫しないように。値は導入時の docker stats の実測で決める
+    # 2 GB の CT で backend と llm-gateway を圧迫しないように（導入時の実測: worker 4 本でアイドル 317 MiB）
     mem_limit: 512m
     restart: unless-stopped
 
