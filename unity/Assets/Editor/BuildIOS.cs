@@ -57,12 +57,20 @@ namespace SrdCompanion.Editor
         /// </summary>
         static GameObject EnsureAvatar()
         {
-            var importer = AssetImporter.GetAtPath(AvatarPath) as UniVRM10.VrmScriptedImporter;
-            if (importer == null) throw new BuildFailedException($"アバターの VRM が無い: {AvatarPath}");
-            if (!importer.MigrateToVrm1 || importer.RenderPipeline != UniGLTF.ImporterRenderPipelineTypes.UniversalRenderPipeline)
+            // UniVRM の .vrm インポーター（UniVRM10.VrmScriptedImporter）の設定を、シリアライズされた値として書く
+            // （その型は UniVRM のエディタ用アセンブリにあり、自動参照されないため）
+            var importer = AssetImporter.GetAtPath(AvatarPath);
+            if (importer == null || importer.GetType().Name != "VrmScriptedImporter")
+                throw new BuildFailedException($"アバターの VRM が無いか、UniVRM のインポーターで取り込まれていない: {AvatarPath} ({importer?.GetType().Name})");
+            const int UniversalRenderPipeline = 2; // UniGLTF.ImporterRenderPipelineTypes.UniversalRenderPipeline
+            var so = new SerializedObject(importer);
+            var migrate = so.FindProperty("MigrateToVrm1");
+            var pipeline = so.FindProperty("RenderPipeline");
+            if (!migrate.boolValue || pipeline.intValue != UniversalRenderPipeline)
             {
-                importer.MigrateToVrm1 = true;
-                importer.RenderPipeline = UniGLTF.ImporterRenderPipelineTypes.UniversalRenderPipeline;
+                migrate.boolValue = true;
+                pipeline.intValue = UniversalRenderPipeline;
+                so.ApplyModifiedPropertiesWithoutUndo();
                 importer.SaveAndReimport();
             }
             var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(AvatarPath);
