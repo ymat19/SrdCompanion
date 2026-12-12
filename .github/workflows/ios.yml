@@ -44,6 +44,12 @@ jobs:
 
   unity:
     runs-on: ubuntu-latest
+    # Unity Personal は同時に認証できる数に上限があり、並行して起動すると権利が付かずに失敗する。
+    # Unity を使うジョブだけリポジトリ全体で1本ずつにする（署名や TestFlight は並行のまま）。
+    # 注意: GitHub の concurrency は待ちを1本しか持たないので、3本目が来ると待っていた1本は取り消される
+    concurrency:
+      group: unity-license
+      cancel-in-progress: false
     permissions:
       contents: read
       actions: write   # 古い平文キャッシュの削除
