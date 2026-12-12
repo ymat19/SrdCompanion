@@ -1,10 +1,11 @@
 # 会話バックエンド。AIAvatarKit（https://github.com/uezo/aiavatarkit）の HTTP アダプターを組み立てる。
 # 独自の処理は2つだけ。最初の読点での区切り（ChatGPTService の継承）と、割り込まれた返答の注記（AIAvatarKit の InterruptionContext と同じ注記を、
 # HTTP で届いた再生の報告から on_before_llm フックで付ける）。
-# ほかに、Aniwaffle の呼び出しの時間をログに出す（httpx の event_hooks）。
+# ほかに、Aniwaffle の呼び出しの時間をログに出す（httpx の event_hooks）ことと、/chat を受けた時点で Aniwaffle への接続を先に張ること。
 # アプリ（ChatdollKit）の AIAvatarKitService が POST /chat（SSE）、AIAvatarKitSpeechSynthesizer が POST /synthesize（WAV）を呼ぶ。
 # どちらも Authorization: Bearer <APP_TOKEN>。
 # 会話履歴は AIAvatarKit 標準の SQLite（/data）。システムプロンプトの {faces} {animations} {outfits} はアプリが system_prompt_params で埋める。
+import asyncio
 import logging
 import os
 import re
@@ -97,9 +98,10 @@ llm = CompanionLLM(
 )
 
 # Aniwaffle の同期 TTS（POST /v1/tts、https://aniwaffle.com/docs/api-tts）。1文を受けて 48 kHz の PCM を返すので WAV にする
+TTS_URL = os.getenv("ANIWAFFLE_BASE_URL", "https://aniwaffle.com") + "/v1/tts"
 tts = create_instant_synthesizer(
     method="POST",
-    url=os.getenv("ANIWAFFLE_BASE_URL", "https://aniwaffle.com") + "/v1/tts",
+    url=TTS_URL,
     headers={"Authorization": f"Bearer {os.environ['ANIWAFFLE_API_KEY']}"},
     json={
         "text": "{text}",
@@ -140,8 +142,9 @@ async def _on_tts_request(request):
 
 async def _on_tts_response(response):
     trace = response.request.extensions["trace"]
+    kind = "tts" if response.request.method == "POST" else "warm-up"
     tts_log.info(
-        f"aniwaffle tts: {response.status_code} headers in {time.monotonic() - trace.started:.2f}s "
+        f"aniwaffle {kind}: {response.status_code} headers in {time.monotonic() - trace.started:.2f}s "
         f"({'new connection' if trace.new_connection else 'reused connection'})"
     )
 
@@ -159,6 +162,26 @@ sts = STSPipeline(
     voice_recorder_enabled=False,
     voice_recorder_dir=str(DATA_DIR / "recorded_voices"),   # 無効でも作られるので書ける場所に
 )
+
+# 旧版が Aniwaffle の WebSocket を先に開いていたのと同じく、/chat を受けた時点（on_before_llm）で TTS の接続を先に張る。
+# 会話の間隔は httpx の keepalive（5 秒）より長く、Aniwaffle 側がいつ接続を切るかにも左右されないよう、毎回張りに行く。
+# 認証を付けない HEAD なので、合成も課金もされない。LLM の最初の文（1 秒以上かかる）を待つ間に済み、/synthesize がその接続を使う
+_tts_warmups = set()
+
+
+async def _warm_up_tts():
+    try:
+        await tts.http_client.head(TTS_URL)
+    except Exception as e:
+        tts_log.warning(f"aniwaffle warm-up failed: {e}")
+
+
+@sts.on_before_llm
+async def warm_up_tts(request: STSRequest):
+    task = asyncio.create_task(_warm_up_tts())
+    _tts_warmups.add(task)
+    task.add_done_callback(_tts_warmups.discard)
+
 
 aiavatar_app = AIAvatarHttpServer(sts=sts, api_key=os.environ["APP_TOKEN"])
 
