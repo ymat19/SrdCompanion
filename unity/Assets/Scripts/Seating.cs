@@ -1,5 +1,5 @@
 // アバターを部屋の椅子に座らせる。脚の曲げ伸ばしは MotionDirector（脚だけの Humanoid の層）、体の上下前後はここ（ルートの位置）。
-// Animator.MatchTarget と同じ考え方で、毎フレーム、Animator が書いた腰（Hips）の実際の位置を測り、腰が目標に来るようにルートを置く。
+// Animator.MatchTarget と同じ考え方で、毎フレーム、Animator と MotionDirector が書いた腰（Hips）の実際の位置を測り、腰が目標に来るようにルートを置く。
 // Humanoid の体の位置は重心なので、脚を前に出すと腰はルートに対して下がり後ろへずれる。それも毎フレーム測り直すので、ずれは積み重ならない。
 // 起動して少し立ってから座る。座り終わるまで身振りは止め、座り終えたら端末の画面のカメラを合わせ直す。
 using System;
@@ -8,8 +8,9 @@ using UnityEngine;
 
 namespace SrdCompanion
 {
-    // Animator が今のフレームの骨を書いた後、MotionDirector（10000）が身振りや視線を重ねる前に動かす
-    [DefaultExecutionOrder(9000)]
+    // MotionDirector（10000）が身振りや視線を重ねた後、Vrm10Instance（11000）が骨を反映する前に動かす。
+    // 身振りが腰を動かしても、その後で腰を座面に合わせ直すので浮いたり沈んだりしない
+    [DefaultExecutionOrder(10500)]
     public class Seating : MonoBehaviour
     {
         // 起動してから座り始めるまで（立った姿を一度見せる）
