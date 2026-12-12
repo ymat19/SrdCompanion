@@ -126,6 +126,8 @@ def make_handler(gw: Gateway):
             except Exception as exc:  # noqa: BLE001
                 log.warning("request failed: %s", type(exc).__name__)
                 return self._error(error_status(exc), str(exc), "upstream_error")
+            # 遅れの切り分け用: ここまでが受付（同時実行枠の待ちを含む）、この後が claude の起動と API 応答
+            accepted = time.monotonic() - started
             self.send_response(200)
             self.send_header("content-type", "text/event-stream")
             self.send_header("cache-control", "no-cache")
@@ -137,7 +139,7 @@ def make_handler(gw: Gateway):
                 for chunk in stream:
                     if first:
                         first = False
-                        log.info("first chunk in %.2fs", time.monotonic() - started)
+                        log.info("first chunk in %.2fs (accepted in %.2fs)", time.monotonic() - started, accepted)
                     self.wfile.write(b"data: " + json.dumps(dump(chunk), ensure_ascii=False).encode() + b"\n\n")
                     self.wfile.flush()
                 self.wfile.write(b"data: [DONE]\n\n")
