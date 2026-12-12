@@ -27,9 +27,9 @@ namespace SrdCompanion
 
         /// <summary>
         /// 部屋を表示空間（origin の座標で、幅 width・高さ height・奥行き depth、底面の手前の辺の中央が原点）に合わせ、
-        /// アバターと椅子を横に並べて置く。アバターは立ったまま、正面を向いたまま動かさず、横の位置だけ決める
+        /// アバターと椅子を横に並べて置く。アバターの前後の位置（avatarZ、表示空間の座標）は CompanionApp が決め、ここでは横の位置だけ決める
         /// </summary>
-        public void Fit(Transform origin, float width, float height, float depth, Transform avatar, float avatarWidth)
+        public void Fit(Transform origin, float width, float height, float depth, Transform avatar, float avatarZ, float avatarWidth)
         {
             float scale = origin.lossyScale.y;
             // 部屋はどの親にも付けない（Sony は接続に失敗すると SRD マネージャーの GameObject を無効にするので、子にすると画面表示で消える）
@@ -63,12 +63,12 @@ namespace SrdCompanion
                 avatarX = Mathf.Max(-inner / 2 + bodyW / 2, (-inner / 2 + chairX - chairW / 2) / 2);
             }
 
-            avatar.position = origin.TransformPoint(new Vector3(avatarX, 0, depth / 2));
+            avatar.position = origin.TransformPoint(new Vector3(avatarX, 0, avatarZ));
             if (chair != null)
             {
                 chair.localScale = Vector3.one * chairScale;
-                // 椅子はアバターより少し奥、奥の壁には付けない
-                float chairZ = Mathf.Min(depth * 0.6f, depth * (1 - Inset) - chairSize.z * chairScale / 2);
+                // 椅子はアバターの真横。奥の壁にはめり込ませない
+                float chairZ = Mathf.Min(avatarZ, depth * (1 - Inset) - chairSize.z * chairScale / 2);
                 chair.localPosition = new Vector3(chairX, 0, chairZ);
                 chair.localRotation = Quaternion.identity;
             }
