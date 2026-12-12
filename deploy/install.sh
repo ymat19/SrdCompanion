@@ -122,6 +122,17 @@ for key in $(sed -n 's/^\([A-Z_][A-Z0-9_]*\)=.*/\1/p' env.example); do
   if [ -n "$isset" ]; then set_kv "$key"; log "$key を設定"; fi
 done
 
+# 声とモデルはリポジトリで決める。環境変数で渡されなければ env.example の値に揃える
+for key in WAFFLE_VOICE_ID WAFFLE_MODEL; do
+  eval "isset=\${$key+x}"
+  [ -n "$isset" ] && continue
+  val="$(sed -n "s/^$key=//p" env.example)"
+  [ -n "$val" ] || continue
+  if ! grep -qx "$key=$val" .env; then
+    eval "$key=\$val"; export "$key"; set_kv "$key"; log "$key を $val にした"
+  fi
+done
+
 # 4. 素材（VRM と .vrma）。ymat19/SrdCompanion-assets を読み取り専用のデプロイキーで取る
 #    vrm/IMERIS.vrm（LFS）と motions/VRMA_*.vrma をそのまま /assets としてマウントする
 #    キーが無ければ作って公開鍵を表示する。GitHub に登録されるまでは素材なしで起動する
