@@ -77,7 +77,7 @@ curl -fsSL https://raw.githubusercontent.com/ymat19/SrdCompanion/main/deploy/ins
 
 ## GHCR のパッケージの公開範囲
 
-リポジトリは公開なので、パッケージも公開にすれば LXC は認証なしで pull できる。非公開のままにする場合は `read:packages` だけを持つトークンを `.env` の `GHCR_USER` と `GHCR_TOKEN` に入れ、`docker login ghcr.io` も同じ値で行う。イメージには秘密情報も VRM も入っていない（VRM は VN3 ライセンスで再配布できないため、LXC のローカルにだけ置く）。
+パッケージは公開で、LXC は認証なしで pull する。イメージには秘密情報も VRM も入っていない（VRM は VN3 ライセンスで再配布できないため、LXC のローカルにだけ置く）。
 
 ## 確認
 
