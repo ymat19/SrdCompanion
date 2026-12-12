@@ -776,7 +776,7 @@ namespace SrdCompanion.Editor
             go.AddComponent<SrdCompanion.Chatdoll.Vrm10Blink>();
             go.AddComponent<SrdCompanion.Chatdoll.Vrm10FaceExpressionProxy>();
             go.AddComponent<SrdCompanion.Chatdoll.AppleSpeechListener>();
-            go.AddComponent<ChatdollKit.LLM.AIAvatarKit.AIAvatarKitService>();
+            go.AddComponent<SrdCompanion.Chatdoll.CompanionAIAvatarKitService>();
             go.AddComponent<SrdCompanion.Chatdoll.CompanionSpeechSynthesizer>();
             var avatar = go.GetComponent<ChatdollKit.AIAvatar>();
             avatar.UserMessageWindow = AddWindow(go, "UserMessageWindow", SwiftUIMessageWindow.Role.User, hud);

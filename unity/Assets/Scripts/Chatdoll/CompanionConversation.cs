@@ -1,7 +1,8 @@
 // 会話の組み立て。ChatdollKit のデモの Main と同じ役割（ChatdollKit の部品の設定、アニメーションの登録、アバターの有効化）。
 // 部品（AIAvatar、ModelController、AIAvatarKitService ほか）はビルド時に BuildIOS がこのオブジェクトに付ける。
-// - 会話: 家のバックエンド（AIAvatarKit）に ChatdollKit の AIAvatarKitService でつなぐ（LLM と鍵はバックエンドにだけある。ApiKey はアプリ専用トークン）。
-//   システムプロンプトはバックエンドが持ち、このアバターの表情・身振り・服の一覧を system_prompt_params（faces, animations, outfits）で渡す
+// - 会話: 家のバックエンド（AIAvatarKit）に ChatdollKit の AIAvatarKitService（の派生の CompanionAIAvatarKitService）でつなぐ（LLM と鍵はバックエンドにだけある。ApiKey はアプリ専用トークン）。
+//   システムプロンプトはバックエンドが持ち、このアバターの表情・身振り・服の一覧を system_prompt_params（faces, animations, outfits）で渡す。
+//   利用者が返事を遮ったら、読み上げ終えた文（SpokenReply）をバックエンドの /interrupted に渡してから次の発話を送る
 // - TTS: AIAvatarKitSpeechSynthesizer（の派生の CompanionSpeechSynthesizer）でバックエンドの /synthesize へ（バックエンドが Aniwaffle を呼ぶ）。
 //   合成の失敗も会話の失敗と同じく LastError（画面の接続の表示）と失敗の顔にする
 // - STT: AppleSpeechListener（端末内の SpeechAnalyzer）。マイクは ChatdollKit のネイティブマイク（回り込み除去つき）
@@ -51,10 +52,13 @@ namespace SrdCompanion.Chatdoll
         public MicrophoneManager Microphone { get; private set; }
         public AppleSpeechListener Listener { get; private set; }
 
-        AIAvatarKitService _llm;
+        CompanionAIAvatarKitService _llm;
         CompanionSpeechSynthesizer _tts;
         readonly WaffleSpanTags _spans = new();
         string _speechError;
+        readonly SpokenReply _spoken = new();
+        string _requestText;
+        bool _replyPending; // 発話を送り、返事をまだ出し終えていない（この間に止めたら遮った）
         Vrm10FaceExpressionProxy _faces;
 
         Regex _soundTags;
@@ -66,7 +70,7 @@ namespace SrdCompanion.Chatdoll
             Dialog = GetComponent<DialogProcessor>();
             Microphone = GetComponent<MicrophoneManager>();
             Listener = GetComponent<AppleSpeechListener>();
-            _llm = GetComponent<AIAvatarKitService>();
+            _llm = GetComponent<CompanionAIAvatarKitService>();
             _faces = GetComponent<Vrm10FaceExpressionProxy>();
             var tts = _tts = GetComponent<CompanionSpeechSynthesizer>();
             _soundTags = soundTags.Count > 0 ? new Regex(@"\[(" + string.Join("|", soundTags.Select(Regex.Escape)) + @")\]") : null;
@@ -102,6 +106,7 @@ namespace SrdCompanion.Chatdoll
             var original = processor.HandleSplittedText;
             processor.HandleSplittedText = item =>
             {
+                var text = item.Text; // /chat で受け取ったままの文（タグを含む）。/interrupted に渡す
                 if (_soundTags != null) item.Text = _soundTags.Replace(item.Text, "{$1}");
                 original?.Invoke(item);
                 // Waffle の囲みタグを、ChatdollKit が分けた声の単位（文、さらに [face:] などのタグの位置）ごとに閉じ、次で開き直す
@@ -110,9 +115,37 @@ namespace SrdCompanion.Chatdoll
                     _spans.Reset();
                     _speechError = null; // 声の失敗は返事ごとに数える
                 }
-                if (item.Data is AnimatedVoiceRequest request)
-                    foreach (var voice in request.AnimatedVoices.SelectMany(a => a.Voices))
-                        voice.Text = _spans.Balance(voice.Text);
+                var voices = item.Data is AnimatedVoiceRequest request ? request.AnimatedVoices.SelectMany(a => a.Voices).ToList() : new List<Voice>();
+                foreach (var voice in voices) voice.Text = _spans.Balance(voice.Text);
+                _spoken.AddSentence(text, voices);
+            };
+            var onSayStart = Model.SpeechController.OnSayStart;
+            Model.SpeechController.OnSayStart = (voice, token) =>
+            {
+                _spoken.OnSayStart(voice);
+                onSayStart?.Invoke(voice, token);
+            };
+            // 発話を送る（DialogProcessor は前の会話を止めて OnStopAsync を待ってから、ここを呼ぶ）
+            var onRequest = Dialog.OnRequestRecievedAsync;
+            Dialog.OnRequestRecievedAsync = async (text, payloads, token) =>
+            {
+                _requestText = text;
+                _replyPending = true;
+                _spoken.Reset();
+                if (onRequest != null) await onRequest(text, payloads, token);
+            };
+            // 会話を止めた（次の発話が来た、または止める操作）。返事を出し終える前なら遮ったので、どこまで話したかをバックエンドに知らせる。
+            // DialogProcessor.StartDialogAsync はこれを待ってから次の /chat を送るので、知らせは次の発話より先に届く
+            var onStop = Dialog.OnStopAsync;
+            Dialog.OnStopAsync = async forSuccessiveDialog =>
+            {
+                _spoken.Observe(Model.SpeechController.AudioSource.isPlaying);
+                var spoken = _spoken.Text();
+                if (onStop != null) await onStop(forSuccessiveDialog); // 声をすぐ止める
+                // 失敗の後始末（DialogProcessor は失敗のときも止める）は遮りではない
+                bool interrupted = _replyPending && Dialog.Status != DialogProcessor.DialogStatus.Error;
+                _replyPending = false;
+                if (interrupted) await _llm.NotifyInterruptedAsync(_requestText, spoken);
             };
             Dialog.LLMServiceExtensions.HandleExtractedTags = (tags, _) =>
             {
@@ -139,11 +172,14 @@ namespace SrdCompanion.Chatdoll
             var onShown = Dialog.OnResponseShownAsync;
             Dialog.OnResponseShownAsync = async (text, payloads, session, token) =>
             {
+                _replyPending = false;
                 LastError = _speechError;
                 AppSettings.MarkConnected();
                 if (onShown != null) await onShown(text, payloads, session, token);
             };
         }
+
+        void Update() => _spoken.Observe(Model.SpeechController.AudioSource.isPlaying);
 
         /// <summary>直近の会話の失敗（返事が出れば null）。画面の接続の状態に出す。失敗の報告は ChatdollKit の Debug.LogError を Sentry が拾う</summary>
         public string LastError { get; private set; }
