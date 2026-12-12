@@ -5,7 +5,7 @@ import { timingSafeEqual } from 'node:crypto'
 import { WebSocketServer, type WebSocket } from 'ws'
 import type { ConversationBackend, ConversationSession } from './conversation/types.js'
 import { isEndUserId, type HistoryStore } from './history.js'
-import { encodeAudio, parseClientMessage, PROTOCOL_VERSION, type ServerMessage } from './protocol.js'
+import { encodeAudio, parseClientMessage, PROTOCOL_VERSION, type Outfit, type ServerMessage } from './protocol.js'
 
 export interface ServerOptions {
   sharedToken: string
@@ -109,6 +109,7 @@ class Connection {
   #session: ConversationSession | undefined
   #starting = false
   #helloTimer: NodeJS.Timeout
+  #outfits: Outfit[] = []
   /** 接続が閉じ、後始末（セッションの終了と履歴の保存）が終わったら解決する */
   readonly closed: Promise<void>
   #markClosed!: () => void
@@ -158,6 +159,7 @@ class Connection {
         return
       }
       this.#endUserId = m.endUserId
+      this.#outfits = m.outfits ?? []
       this.#active.get(m.endUserId)?.terminate('replaced')
       this.#active.set(m.endUserId, this)
       this.#log('hello', { appVersion: m.appVersion })
@@ -202,6 +204,7 @@ class Connection {
       this.#session = await this.#o.backend.start({
         endUserId: id,
         history,
+        outfits: this.#outfits,
         events: {
           replyStart: (replyId) => this.send({ v, type: 'reply_start', replyId }),
           audio: (replyId, pcm) => {

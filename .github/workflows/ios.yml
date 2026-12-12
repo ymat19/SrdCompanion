@@ -6,9 +6,9 @@ name: ios
 on:
   push:
     branches: [main]
-    paths: ['unity/**', 'ci/import*', 'ci/ios/**', 'ci/age-cache.sh', 'ci/e2e/**', 'Gemfile*', 'fastlane/**', '.github/actions/unity-prepare/**', '.github/workflows/ios.yml']
+    paths: ['unity/**', 'ci/import*', 'ci/ios/**', 'ci/age-cache.sh', 'ci/e2e/**', 'Gemfile*', 'fastlane/**', '.github/actions/unity-prepare/**', '.github/workflows/ios.yml', 'agent/vocabulary.yaml']
   pull_request:
-    paths: ['unity/**', 'ci/import*', 'ci/ios/**', 'ci/age-cache.sh', 'ci/e2e/**', 'Gemfile*', 'fastlane/**', '.github/actions/unity-prepare/**', '.github/workflows/ios.yml']
+    paths: ['unity/**', 'ci/import*', 'ci/ios/**', 'ci/age-cache.sh', 'ci/e2e/**', 'Gemfile*', 'fastlane/**', '.github/actions/unity-prepare/**', '.github/workflows/ios.yml', 'agent/vocabulary.yaml']
   workflow_dispatch:
 
 permissions:

@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { parse } from 'yaml'
+import type { Outfit } from './protocol.js'
 
 export interface Timing {
   beatsPerSecond: number
@@ -42,6 +43,18 @@ export function loadCharacter(path: string): Character {
   const c = parse(readFileSync(path, 'utf8')) as Character
   if (!c?.persona) throw new Error('character: persona がない')
   return c
+}
+
+/** 着替えの書き方（アプリが送った服が2着以上のときだけ）。システムプロンプトの後ろに足す */
+export function outfitPrompt(outfits: Outfit[]): string {
+  if (outfits.length < 2) return ''
+  const list = outfits.map((o) => `[outfit:${o.id}]（${o.label}）`).join(' ')
+  return [
+    '',
+    '',
+    `着替え: 利用者に頼まれたときだけ、着る服のタグを返答の最初の文の先頭に1つ置く。服: ${list}`,
+    '- 頼まれていないのに着替えない。タグは声に出ない。',
+  ].join('\n')
 }
 
 /** LLM のシステムプロンプト。人格＋Waffle タグの書き方（語彙から生成）。 */

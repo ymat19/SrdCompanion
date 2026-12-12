@@ -23,9 +23,18 @@ export function tokenize(text: string): Token[] {
   return out
 }
 
+/** 着替えのタグ [outfit:<id>]。声に出さず、Cue の outfit にする */
+const OUTFIT_TAG = /\[outfit:([a-z0-9_-]+)\]/g
+
+/** 着替えのタグを取り除き、その id を返す */
+export function takeOutfits(text: string): { text: string; ids: string[] } {
+  const ids = [...text.matchAll(OUTFIT_TAG)].map((m) => m[1])
+  return { text: ids.length ? text.replace(OUTFIT_TAG, '') : text, ids }
+}
+
 /** タグを除いた言葉（字幕・身振りの判定用） */
 export function spokenText(text: string): string {
-  return text.replace(TAG, '')
+  return text.replace(OUTFIT_TAG, '').replace(TAG, '')
 }
 
 /** 末尾で開いたままの囲みタグの数 */
