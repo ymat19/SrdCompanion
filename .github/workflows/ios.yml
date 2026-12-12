@@ -18,9 +18,11 @@ permissions:
 concurrency:
   # main は直列に待たせず、マージごとに並行して TestFlight まで走らせる
   # （以前は main を1本ずつにしていて、続けてマージすると後の実行が前の終わりまで十数分待っていた）。
-  # PR は新しい push で古い実行を取り消す
+  # PR は1本ずつ。走っている実行は取り消さない（Unity の書き出し中に取り消すとライセンスが返却されない。
+  # unity-builder の返却は同じステップの最後にあり、取り消し時に走る post 処理が無い）。
+  # 待っている実行は新しい push に置き換わる（group の待ちは1本だけ）ので、古い push の分は溜まらない
   group: ios-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: false
 
 env:
   UNITY_IMAGE: unityci/editor:ubuntu-6000.7.0f1-ios-4
@@ -162,13 +164,12 @@ jobs:
     needs: export-key
     if: github.event_name != 'pull_request' && needs.export-key.outputs.sim-hit != 'true'
     runs-on: ubuntu-latest
-    # 検証用なので配信の列には入れない。verify の列は PR の unity-pr と共有し、待ちを取り消さず到着順に並べる（queue: max）。
-    # 取り消すと、PR に押し出された main の検証が e2e も失敗報告も無しに消えるため。
-    # Unity の入力が同じ push は書き出しを省く（export-key）ので、並ぶのは入力を変えた push と PR だけ
+    # 検証用なので配信の列には入れない。verify の列は新しいものが勝つ。待っている古い検証は、新しい main の検証に置き換える
+    # （新しいビルドは古い変更をすべて含む。ユーザーが使うのは最新のビルドなので、最新の HEAD を最短で検証する。
+    #  全件を順番に検証すると、1本5〜7分に対してマージの方が速く、行列が伸び続けた）
     concurrency:
       group: unity-license-verify
       cancel-in-progress: false
-      queue: max
     permissions:
       contents: read
     timeout-minutes: 90
@@ -374,11 +375,11 @@ jobs:
     needs: changes
     if: needs.changes.outputs.unity == 'true'
     runs-on: ubuntu-latest
-    # ライセンスの同時利用は全体で2本（deliver と verify の列で各1本）を超えない。PR は main の検証（unity-sim）と同じ
-    # verify の列に入り、この列は待ちを取り消さず到着順に並べる（queue: max）。PR が main の検証を押し出すことも、
-    # main の配信（deliver の列）を待たせることもない
+    # PR 専用の列（main の deliver、verify とは別）。main の列と同じにすると、main の検証が来たときに
+    # 走っている PR のジョブが「higher priority waiting request」で取り消され、ライセンスが返却されなかった（PR 131 の実行で実測）。
+    # この列は待ちを取り消さず到着順に並べる（queue: max。PR ごとの待ちは上の workflow の group で1本になる）
     concurrency:
-      group: unity-license-verify
+      group: unity-license-pr
       cancel-in-progress: false
       queue: max
     permissions:
@@ -686,10 +687,10 @@ jobs:
 
   # e2e が落ちたら Issue を開くだけ。取り下げるかどうかは失敗の中身を見て判断する（自動では取り下げない）
   report-e2e-failure:
-    # 検証が落ちたとき（e2e の失敗）と、検証を走らせられなかったとき（unity-sim の失敗・取り消し）。
-    # verify の列は待ちを取り消さない（queue: max）ので、取り消しは配信したのに検証されなかったことを意味する
+    # 検証が落ちたとき（e2e の失敗）と、検証を走らせられなかったとき（unity-sim の失敗）だけ。
+    # 新しい main の検証に置き換えられて取り消されたときは出さない
     needs: [unity-sim, e2e, sign]
-    if: always() && needs.sign.result == 'success' && (needs.e2e.result == 'failure' || needs.unity-sim.result == 'failure' || needs.unity-sim.result == 'cancelled')
+    if: always() && needs.sign.result == 'success' && (needs.e2e.result == 'failure' || needs.unity-sim.result == 'failure')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
