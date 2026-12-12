@@ -10,6 +10,7 @@ on:
         description: 成果物を暗号化する age 公開鍵（age1...）。空ならファイルの鍵
         required: false
   push:
+    branches-ignore: [main]  # main への取り込みでは合成しない
     paths: ['.github/voice-samples.age-recipient', '.github/workflows/voice-samples.yml', 'backend/scripts/voice-samples.ts']
 
 permissions:
