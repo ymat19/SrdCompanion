@@ -153,6 +153,7 @@ namespace SrdCompanion.Editor
                 animator.runtimeAnimatorController = AssetDatabase.LoadAssetAtPath<RuntimeAnimatorController>(AgiaControllerPath)
                     ?? throw new BuildFailedException($"ChatdollKit の AGIA のアニメーターが無い: {AgiaControllerPath}");
                 PrefabUtility.RecordPrefabInstancePropertyModifications(animator);
+                AddGaze(instance, animator, profile.gaze);
 
                 var variant = PrefabUtility.SaveAsPrefabAsset(instance, AvatarVariantPath, out bool saved);
                 if (!saved || variant == null) throw new BuildFailedException($"アバターの Prefab Variant を保存できない: {AvatarVariantPath}");
@@ -242,6 +243,49 @@ namespace SrdCompanion.Editor
 
         static bool TryPreset(string name, out UniVRM10.ExpressionPreset preset) =>
             Enum.TryParse(name, true, out preset) && preset != UniVRM10.ExpressionPreset.custom;
+
+        /// <summary>
+        /// 視線: 頭と体は Final IK の LookAtIK（背骨・胸・首・頭を Humanoid のボーンから）、見る先の切り替えと重みのなめらかさは
+        /// Final IK の LookAtController、目は VRM 1.0 の LookAt（Vrm10Instance）。どちらも子の GazeTarget を見る（CompanionApp が
+        /// 見る人の位置へ動かす）。Vrm10Instance は DefaultExecutionOrder(11000) で Final IK の後に動くので、目と揺れものは IK の後の姿勢で決まる。
+        /// Final IK は asmdef の無い Assembly-CSharp-firstpass に入りアプリの asmdef から見えないので、Final IK に触るのはこのビルド時の組み立てだけ。
+        /// </summary>
+        static void AddGaze(GameObject instance, Animator animator, AvatarProfile.GazeDef gaze)
+        {
+            Transform Bone(HumanBodyBones b) => animator.GetBoneTransform(b);
+            var head = Bone(HumanBodyBones.Head) ?? throw new BuildFailedException("アバターに Humanoid の Head が無い（視線）");
+            // Chest・UpperChest・Neck は Unity の Humanoid で任意のボーン。モデルに無いものは鎖に入れない（あるボーンだけで曲げる）
+            var spine = new[] { HumanBodyBones.Spine, HumanBodyBones.Chest, HumanBodyBones.UpperChest, HumanBodyBones.Neck }
+                .Select(Bone).Where(t => t != null).ToArray();
+            var ik = instance.AddComponent<RootMotion.FinalIK.LookAtIK>();
+            // 目は LookAtIK では回さない（VRM の LookAt が目のボーンか表情で動かす）
+            ik.solver.SetChain(spine, head, new Transform[0], instance.transform);
+            ik.solver.bodyWeight = gaze.bodyWeight;
+            ik.solver.headWeight = gaze.headWeight;
+            ik.solver.eyesWeight = 0f;
+            ik.solver.clampWeight = gaze.clampWeight;
+            ik.solver.clampWeightHead = gaze.clampWeight;
+
+            var target = new GameObject("GazeTarget");
+            target.transform.SetParent(instance.transform, false);
+            target.transform.position = head.position + instance.transform.forward;
+            target.AddComponent<GazeTarget>();
+
+            var controller = instance.AddComponent<RootMotion.FinalIK.LookAtController>();
+            controller.ik = ik;
+            controller.target = target.transform;
+            controller.targetSwitchSmoothTime = gaze.switchSeconds;
+            controller.weightSmoothTime = gaze.switchSeconds;
+            // 体の向き（ルート）は回さない。pivotOffsetFromRoot と minDistance はアバターの縮尺（表示空間に合わせて小さくする）を
+            // 考えない値なので、それを使う「目標を回して近づける」と「近すぎる目標を遠ざける」は使わない
+            controller.maxRootAngle = 180f;
+            controller.smoothTurnTowardsTarget = false;
+            controller.minDistance = 0f;
+
+            var vrm = instance.GetComponent<UniVRM10.Vrm10Instance>();
+            vrm.LookAtTargetType = UniVRM10.VRM10ObjectLookAt.LookAtTargetTypes.SpecifiedTransform;
+            vrm.LookAtTarget = target.transform;
+        }
 
         /// <summary>
         /// 服: VRM 本体の服とアバター設定の衣装を同じ Variant に入れ、AvatarOutfit を付ける（実行時に会話で切り替える）。
@@ -732,7 +776,7 @@ namespace SrdCompanion.Editor
             go.AddComponent<SrdCompanion.Chatdoll.Vrm10Blink>();
             go.AddComponent<SrdCompanion.Chatdoll.Vrm10FaceExpressionProxy>();
             go.AddComponent<SrdCompanion.Chatdoll.AppleSpeechListener>();
-            go.AddComponent<ChatdollKit.LLM.AIAvatarKit.AIAvatarKitService>();
+            go.AddComponent<SrdCompanion.Chatdoll.CompanionAIAvatarKitService>();
             go.AddComponent<SrdCompanion.Chatdoll.CompanionSpeechSynthesizer>();
             var avatar = go.GetComponent<ChatdollKit.AIAvatar>();
             avatar.UserMessageWindow = AddWindow(go, "UserMessageWindow", SwiftUIMessageWindow.Role.User, hud);

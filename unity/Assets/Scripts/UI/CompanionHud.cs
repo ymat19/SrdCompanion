@@ -21,7 +21,7 @@ namespace SrdCompanion
 
         // アバター以外のクレジット（設定シートのクレジットに出す）
         const string OtherCredits =
-            "ChatdollKit: uezo (Apache-2.0)\nuLipSync: hecomi (MIT)\nAnime Girl Idle Animations: Clean Curve Studio";
+            "ChatdollKit: uezo (Apache-2.0)\nuLipSync: hecomi (MIT)\nFinal IK: RootMotion\nAnime Girl Idle Animations: Clean Curve Studio";
 
 #if UNITY_IOS && !UNITY_EDITOR
         const string Lib = "__Internal";
@@ -147,11 +147,15 @@ namespace SrdCompanion
             if (_conv.Model.SpeechController.AudioSource.isPlaying) return Speaking;
             switch (_conv.Dialog.Status)
             {
+                // 返事を待っている（LLM の最初の応答の前）
                 case DialogProcessor.DialogStatus.Initializing:
                 case DialogProcessor.DialogStatus.Routing:
                 case DialogProcessor.DialogStatus.Processing:
-                case DialogProcessor.DialogStatus.Responding:
                     return Thinking;
+                // 返事を出している（ChatdollKit の ShowContentAsync。文の合成を待つ間と文の間は声が鳴っていない）。
+                // 考え中にすると、出した返事の吹き出しを「…」で置き換えてしまう
+                case DialogProcessor.DialogStatus.Responding:
+                    return Speaking;
             }
             if (_conv.Listener.IsVoiceDetected) return Listening;
             return Idle;

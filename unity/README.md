@@ -8,10 +8,12 @@
 - 接続先（バックエンドの URL の候補と共有トークン）は CI がビルドに入れる（`Resources/SrdcDefaults.json`、リポジトリには入れない）。利用者は何も設定しない。
 
 ## 会話（ChatdollKit）
-ChatdollKit の配布 prefab `Assets/ChatdollKit/Prefabs/AIAvatar.prefab`（README の手順でシーンに置くもの）をシーンに置き、うちが替える部品だけを差し替える（`BuildIOS.EnsureConversation`）。それ以外の部品と値は prefab のまま。外すのは表情・まばたき・口パクの汎用部品（下の「VRM 1.0 への対応」）と uGUI の吹き出し、足すのは VRM 1.0 の3部品、`AppleSpeechListener`、`AIAvatarKitService`、`CompanionSpeechSynthesizer`、`SwiftUIMessageWindow`。
-- 会話の流れ: `AIAvatar` + `DialogProcessor` + `LLMContentProcessor`。LLM は `AIAvatarKitService`（家のバックエンドの `/chat`）、声は `CompanionSpeechSynthesizer`（`AIAvatarKitSpeechSynthesizer` の派生。`/synthesize`）。どちらも Bearer でアプリ専用トークンを送る。返事は文ごとに合成して、できた文から鳴らす。
+ChatdollKit の配布 prefab `Assets/ChatdollKit/Prefabs/AIAvatar.prefab`（README の手順でシーンに置くもの）をシーンに置き、うちが替える部品だけを差し替える（`BuildIOS.EnsureConversation`）。それ以外の部品と値は prefab のまま。外すのは表情・まばたき・口パクの汎用部品（下の「VRM 1.0 への対応」）と uGUI の吹き出し、足すのは VRM 1.0 の3部品、`AppleSpeechListener`、`CompanionAIAvatarKitService`、`CompanionSpeechSynthesizer`、`SwiftUIMessageWindow`。
+- 会話の流れ: `AIAvatar` + `DialogProcessor` + `LLMContentProcessor`。LLM は `CompanionAIAvatarKitService`（`AIAvatarKitService` の派生。家のバックエンドの `/chat`）、声は `CompanionSpeechSynthesizer`（`AIAvatarKitSpeechSynthesizer` の派生。`/synthesize`）。どちらも Bearer でアプリ専用トークンを送る。返事は文ごとに合成して、できた文から鳴らす。
 - system prompt はバックエンドが持つ。アプリは `SystemPromptParams` で `faces`（VRM 1.0 の表情名）、`animations`（登録した AGIA のアニメーション名）、`outfits`（`id: 名前`）を渡す。
 - 返事の中のタグ: `[face:名前]` は `FaceController`、`[anim:名前]` は `ModelController`（ChatdollKit 標準）、`[outfit:id]` は `LLMServiceExtensions.HandleExtractedTags` で `AvatarOutfit` へ。Aniwaffle の音タグ（`[laughing]` など）は ChatdollKit の文の分解で消えないよう `{laughing}` に退避し、`SpeechSynthesizerBase.PreprocessText` で戻してから合成に送る。Aniwaffle の囲みタグ（`<whisper>…</whisper>` など）は、ChatdollKit が分けた声の単位（文、さらに `[face:]` などの位置）ごとに閉じて次で開き直す（`WaffleSpanTags`。Waffle は閉じていない囲みタグがあると要求ごと拒み、声が出ないため）。
+- 会話の履歴: AIAvatarKit の `context_id` を時間で切らず（`contextTimeout` を最大に。バックエンドも `context_timeout=0`）、`PlayerPrefs` に保存して再起動後も続ける（`CompanionAIAvatarKitService` が virtual の `UpdateContext` / `ClearContext` で保存）。
+- 返事を遮ったとき: 返事を出し終える前に会話が止まったら（次の発話、止める操作）、遮られた返事への発話と、読み上げ終えた文（`SpokenReply`。ChatdollKit が分けた文のうち、声をすべて再生し終えた文の元の文字列）をバックエンドの `/interrupted` に送る。バックエンドは AIAvatarKit の `InterruptionContext` で次の発話に「どこまで聞こえていたか」を添える。声を再生し終えたかは `SpeechController.AudioSource` の再生が止まったことで見る（声の後の間で遮られても、その文は聞こえている）。送るのは `DialogProcessor.OnStopAsync` の中で、`StartDialogAsync` はこれを待ってから次の `/chat` を送るので、知らせは次の発話より先に届く。応答は 3 秒まで待ち、失敗しても会話は続ける（`Debug.LogError`）。
 - マイク: ChatdollKit の `MicrophoneManager` と `IOSMicrophoneProvider`（端末のエコー除去付き）。声の区切りは `SpeechListenerBase`。話している途中に話しかけると返事を止める（`WakeLength=1`、`MicrophoneMuteBy=None`）。
 - 文字起こし: `AppleSpeechListener`（`SpeechListenerBase.ProcessTranscriptionAsync` を実装）が1発話を `Assets/Plugins/iOS/SrdcSpeech.swift`（Apple SpeechAnalyzer、端末内）で文字にする。
 - 失敗したとき: ChatdollKit 標準の `ErrorFace` と `ErrorVoice`（アバター設定の `conversation.errorFace` / `errorLine`）を出す。一言は ChatdollKit が吹き出しにも出す。接続先は次の候補に切り替える。声の合成に失敗したとき（文字は出るが声が出ない）も、`CompanionSpeechSynthesizer`（`SpeechSynthesizerBase` の virtual な `DownloadAudioClipAsync` の差し込み口）が知らせ、つながらない表示と `ErrorFace` を出す（一言の声は合成できないので出さない）。聞き取れなかったとき（認識の失敗、許可が無い）は利用者の吹き出しに理由を出す。失敗は ChatdollKit が `Debug.LogError` に書き、Sentry Unity SDK が自宅の Bugsink に送る。
@@ -30,7 +32,8 @@ ChatdollKit の部品のうち、表情・まばたき・口パクの3つだけ�
 ## 体の動き
 - `ModelController` が ChatdollKit の `AGIA.controller`（Anime Girl Idle Animations の 53 本、`AGIARegistry`）でアバターの Humanoid の Animator を動かす。53 本すべてを `[anim:名前]` で使える。待機は落ち着いた 4 本（`CompanionConversation.idleAnimations`）。
 - Anime Girl Idle Animations は再配布できないので、CI が `ci/import-motion-assets.sh` で非公開リポジトリから展開する。`AGIA.controller` はクリップを GUID で指し、`ci/import_unitypackage.py` は GUID を保つ。
-- 視線: いまは VRM 1.0 の LookAt で相手（ELF-MN1 では Sony プラグインの `WatcherCamera`、画面表示ではカメラ）を見るだけ。視線の IK（首と背骨）は別 PR。
+- 視線: 見る人（ELF-MN1 では Sony プラグインの `WatcherCamera`、画面表示ではカメラ）を、頭と体は Final IK の `LookAtIK`（背骨・胸・首・頭）、目は VRM 1.0 の LookAt で見る。見る先の切り替えと見始め・見終わりは Final IK の `LookAtController` でなめらかにする。`BuildIOS.AddGaze` がアバターに付け、どちらもアバターの子の `GazeTarget` を見る（`CompanionApp` が毎フレーム見る人の位置へ動かす）。UniVRM の `Vrm10Instance` は `DefaultExecutionOrder(11000)` で Final IK の後に動くので、目と揺れものは IK の後の姿勢で決まる。強さはアバター設定の `gaze`（`headWeight` / `bodyWeight` / `clampWeight` / `switchSeconds`）。Final IK は asmdef の無い `Assembly-CSharp-firstpass` に入るので、Final IK に触るのはビルド時の組み立て（エディタのコード）だけ。Final IK は再配布できないので、CI が `ci/import-motion-assets.sh` で非公開リポジトリから展開する。
+  - 一部だけのもの: AGIA の重ねるアニメーション（`look_away`、`nodding_once` など）は、頭の向きを IK が上書きするので効きが弱まる。見る人が正面から大きく外れる（背後に回る）と `clampWeight` で止まり、振り向かない。実機（ELF-MN1）での見え方は e2e では確かめられない。
 - しっぽ: VRM の揺れもの（SpringBone）で揺れる。
 
 ## 画面
@@ -46,6 +49,7 @@ ChatdollKit の部品のうち、表情・まばたき・口パクの3つだけ�
   - `include`（`expressions` の中）: ほかの表情の binds を足して、顔・口・漫符を束ねた組み合わせの表情を作る。
   - `faces`: LLM に `[face:名前]` で使わせる表情。
   - `conversation`: キャラクターごとの会話の設定（`errorLine`、`errorFace`、`thinkingFace`、`thinkingAnimation`、`idleAnimations`、`idleSeconds`、聞き取りの長さ）。
+  - `gaze`: 視線の強さ（`headWeight`、`bodyWeight`、`clampWeight`、`switchSeconds`。省略で 0.6 / 0.2 / 0.5 / 0.3）。
   - `outfits`、`defaultOutfit`: 着替えられる服（何着でも）。VRM 本体の服も1着として書く。衣装は `package`（非公開の素材リポジトリの unitypackage、CI が展開）の `model`（配布元の Prefab。ブレンドシェイプの重みなど配布元の組み合わせ設定ごと使う）を、アバターと同名のボーンに付け替えて着せ（アバターに無い骨は親の同名ボーンの下へ移し、バインドポーズを作り直す）、マテリアルは `materialLike` のメッシュの MToon10 を複製してテクスチャだけ差し替える（`textureMaxSize`、iOS は ASTC 6x6）。`hide` はその服で消すメッシュ、`shapes` は体のブレンドシェイプ、`springs` は衣装の骨に足す揺れもの。すべての服が同じ Variant に入り、`AvatarOutfit` が実行時に切り替えて、選んだ服を端末に保存する。着られる服は ChatdollKit の `SystemPromptParams`（`outfits`）でバックエンドの system prompt に渡し、LLM の返事の `[outfit:id]` で着替える。
 - イメリス（`Avatars/imeris/profile.json`）: 角と羽を外し、目・眉・頬・涙・汗・漫符のブレンドシェイプから表情を足す（`imeris_happy` など）。LLM には、顔・口・漫符を束ねた組み合わせ（`joy` = 顔＋笑った口＋音符、`think` = 困り眉＋？、`doze` = 閉じた目＋zzZ など16個）を渡す。VRM に無かった `surprised` を足す。服はいつもの服（ナース風）とフレンチメイド（`outfits/IMERIS_maid.unitypackage`）。VRM は体のブレンドシェイプ（Breast_big など）を焼き込んで書き出してあるので、メイド服は配布元の Prefab（breast_big 100 など）から着せ、配布元の手順どおりパンツを隠してストッキングの Garter_x を 100 にする。
 - 前後の位置: Sony プラグインの空間クリッピングは表示空間の前の面で切るので、手や頭がそこを越えると断面だけが見える。`CompanionApp.PlaceAvatar` は Humanoid のボーンの長さ（肩の位置＋上腕＋前腕＋手）から腕をいっぱいに前へ伸ばしたときの距離を出し、それだけ前の面から下げて置く（背中と髪は奥の面を越えない）。奥行きが足りなければ表示空間を拡大する。

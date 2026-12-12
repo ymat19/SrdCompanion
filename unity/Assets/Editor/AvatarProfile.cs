@@ -27,6 +27,7 @@ namespace SrdCompanion.Editor
         public string[] faces = Array.Empty<string>();
         [Tooltip("会話の設定（キャラクターごとの一言、考え中の顔、待機の動き、聞き取りの長さ）")]
         public ConversationDef conversation = new ConversationDef();
+        public GazeDef gaze = new GazeDef();
         [Tooltip("見た目の固定値（ブレンドシェイプ）")]
         public BindDef[] staticShapes = Array.Empty<BindDef>();
         [Tooltip("着替えられる服。実行時に会話で切り替える。VRM 本体の服も1着として書く（package も model も無い服）")]
@@ -82,6 +83,16 @@ namespace SrdCompanion.Editor
             [Tooltip("話し終わったとみなす無音の長さ（秒）。待ち受け中も会話中も同じ")] public float silenceSeconds = 0.4f;
             [Tooltip("これより短い音は発話とみなさない（秒）")] public float minRecordingSeconds = 0.3f;
             [Tooltip("1回の発話の長さの上限（秒）。超えた分は ChatdollKit が文字にせずに捨てる")] public float maxRecordingSeconds = 20f;
+        }
+
+        /// <summary>視線（頭と体は Final IK の LookAtIK、目は VRM 1.0 の LookAt）</summary>
+        [Serializable]
+        public class GazeDef
+        {
+            [Tooltip("頭を相手へ向ける強さ（0〜1。LookAtIK の headWeight）")] public float headWeight = 0.6f;
+            [Tooltip("背骨と胸を相手へ向ける強さ（0〜1。LookAtIK の bodyWeight）")] public float bodyWeight = 0.2f;
+            [Tooltip("正面から離れた相手を追う強さを抑える（0〜1。1 で正面から動かない。LookAtIK の clampWeight）。背後の相手は追わない")] public float clampWeight = 0.5f;
+            [Tooltip("見る相手が変わったときと、見始め・見終わりの切り替えの時間（秒。LookAtController）")] public float switchSeconds = 0.3f;
         }
 
         [Serializable]
