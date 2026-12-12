@@ -186,7 +186,7 @@ jobs:
   e2e:
     needs: unity-sim
     runs-on: macos-26
-    timeout-minutes: 30
+    timeout-minutes: 40  # 各ステップの上限の合計（5+5+15+8=33 分）に、残りのステップの分を足した値
     steps:
       - uses: actions/checkout@v4
         with:
