@@ -1,5 +1,5 @@
 # yaml-language-server: $schema=https://doco.cd/v0.140/schemas/deploy.schema.json
-# 自宅 LXC の doco-cd が main をポーリングして反映する（deploy/README.md）。
+# 自宅 LXC の doco-cd が deploy ブランチ（main + 固定 + 暗号化した secret）をポーリングして反映する（deploy/README.md）。
 # name は Compose のプロジェクト名。稼働中のプロジェクト名と同じでないと二重に起動するので変えない。
 
 # doco-cd 自身（自己更新）

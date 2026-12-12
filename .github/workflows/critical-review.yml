@@ -7,10 +7,7 @@
 # 付ければ偽装できる。専用 App の鍵を main 限定の Environment に置く方式ならこれを防げるが、
 # App の作成にはブラウザのログインが要るため採らない。偽装できることは所有者の判断で受け入れ（2026-12-12 21:47 UTC）、
 # 偽装は CLAUDE.md で禁止する（critical-review のステータスとチェックは、このワークフロー以外から付けない）。
-#
-# images.yml と secrets.yml の自動の固定更新は、main に直接 push できない（Ruleset が PR を必須にする）ので PR を作る。
-# GITHUB_TOKEN が作った PR では pull_request_target が起動しないので、そのワークフローが workflow_dispatch でこれを呼ぶ。
-# 自動の PR も、ほかの PR と同じくレビュアーが審査する（スキップしない）。
+# 自動の固定更新（images.yml、secrets.yml）は main ではなく deploy ブランチに入るので、このゲートを通らない（deploy/README.md）。
 #
 # pull_request_target を使うのは、ワークフローとレビュアー定義を PR 側ではなくベース側から取るため。
 # PR のコードは $RUNNER_TEMP/pr-head に置いて読むだけで、実行しない。PR 側の Claude 設定
@@ -20,13 +17,6 @@ name: critical-review
 on:
   pull_request_target:
     types: [opened, synchronize, reopened, edited, ready_for_review]
-  # images.yml / secrets.yml が自動の固定更新の PR を作ったときに呼ぶ（上のコメント）
-  workflow_dispatch:
-    inputs:
-      pr:
-        description: PR の番号
-        required: true
-        type: number
 
 permissions:
   contents: read
@@ -35,7 +25,7 @@ permissions:
   checks: write
 
 concurrency:
-  group: critical-review-${{ github.event.pull_request.number || inputs.pr }}
+  group: critical-review-${{ github.event.pull_request.number }}
   cancel-in-progress: true
 
 jobs:
@@ -43,20 +33,15 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - name: PR の情報
-        id: pr
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          PR: ${{ github.event.pull_request.number || inputs.pr }}
-        run: |
-          gh api "repos/$REPO/pulls/$PR" > "$RUNNER_TEMP/pr.json"
-          jq -r '"number=\(.number)\nhead_sha=\(.head.sha)\nbase_sha=\(.base.sha)\nauthor=\(.user.login)"' "$RUNNER_TEMP/pr.json" >> "$GITHUB_OUTPUT"
+      # 判定はコミットステータス（context: critical-review）で付ける。ステータスは context ごとに最新のものが
+      # その SHA の状態になる（REST の Commit statuses: "The first status in the list will be the latest one"、
+      # Combined status: "the latest status for all contexts"）。最初に pending を付けるので、同じ SHA の再審査
+      # （本文の編集など）が始まった時点で前回の判定は無効になり、途中で止まった実行は pending のまま残る。
       - name: critical-review を審査中（pending）にする
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
-          SHA: ${{ steps.pr.outputs.head_sha }}
+          SHA: ${{ github.event.pull_request.head.sha }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           gh api "repos/$REPO/statuses/$SHA" -f context=critical-review -f state=pending \
@@ -76,13 +61,15 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
-          PR: ${{ steps.pr.outputs.number }}
-          SHA: ${{ steps.pr.outputs.head_sha }}
-          BASE_SHA: ${{ steps.pr.outputs.base_sha }}
+          PR: ${{ github.event.pull_request.number }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          TITLE: ${{ github.event.pull_request.title }}
+          BODY: ${{ github.event.pull_request.body }}
         run: |
           in="$RUNNER_TEMP/review-input" head="$RUNNER_TEMP/pr-head"
           mkdir -p "$in"
-          jq -r '"# \(.title)\n\n\(.body // "")"' "$RUNNER_TEMP/pr.json" > "$in/pr-body.md"
+          { printf '# %s\n\n' "$TITLE"; printf '%s\n' "$BODY"; } > "$in/pr-body.md"
           # 差分は git で作る（diff API は 300 ファイルを超えると失敗する）
           git init -q "$head"
           git -C "$head" fetch -q --filter=blob:none "https://github.com/$REPO" "$SHA" "$BASE_SHA"
@@ -101,7 +88,7 @@ jobs:
           # Dependabot の PR も同じ基準で審査する（deploy の固定更新を止めないため）。
           allowed_bots: dependabot[bot]
           prompt: |
-            PR #${{ steps.pr.outputs.number }} を、システムプロンプトにある critical-reviewer の基準で審査してください。
+            PR #${{ github.event.pull_request.number }} を、システムプロンプトにある critical-reviewer の基準で審査してください。
             - PR のタイトルと本文（作者が述べた意図）: ${{ runner.temp }}/review-input/pr-body.md
             - 差分: ${{ runner.temp }}/review-input/pr.diff
             - 変更ファイル一覧: ${{ runner.temp }}/review-input/files.tsv
@@ -122,8 +109,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           REPO: ${{ github.repository }}
-          PR: ${{ steps.pr.outputs.number }}
-          SHA: ${{ steps.pr.outputs.head_sha }}
+          PR: ${{ github.event.pull_request.number }}
+          SHA: ${{ github.event.pull_request.head.sha }}
           OUT: ${{ steps.review.outputs.structured_output }}
         run: |
           verdict=$(jq -r '.verdict // empty' <<<"${OUT:-null}" 2>/dev/null || true)

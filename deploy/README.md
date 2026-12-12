@@ -1,13 +1,14 @@
 # 自宅 LXC へのデプロイ
 
-backend と llm-gateway を自宅の LXC（Proxmox misc-ve の CT 100）で動かす。反映は [doco-cd](https://doco.cd/)（Docker Compose 用の GitOps ツール）が main をポーリングして行う。LXC 側でビルドはせず、外から LXC には入らない。CI は GitHub のホストランナーだけで完結し、LXC に依存しない。
+backend と llm-gateway を自宅の LXC（Proxmox misc-ve の CT 100）で動かす。反映は [doco-cd](https://doco.cd/)（Docker Compose 用の GitOps ツール）が `deploy` ブランチをポーリングして行う。LXC 側でビルドはせず、外から LXC には入らない。CI は GitHub のホストランナーだけで完結し、LXC に依存しない。
 
 ```
-push to main ─> images.yml ─> ghcr.io/ymat19/srdcompanion-{backend,llm-gateway}:sha-xxxxxxx
-                     └─> deploy/compose.yaml の image を sha-xxxxxxx@sha256:... に書き換えてコミット
-GitHub secret ─> secrets.yml ─> deploy/secrets.enc.env（SOPS + age、LXC の公開鍵宛て）をコミット
+push to main ─> deploy-branch.yml ─> main を deploy ブランチに取り込む
+            └─> images.yml ─> ghcr.io/ymat19/srdcompanion-{backend,llm-gateway}:sha-xxxxxxx
+                     └─> deploy ブランチの deploy/compose.yaml の image を sha-xxxxxxx@sha256:... に書き換えてコミット
+GitHub secret ─> secrets.yml ─> deploy ブランチに deploy/secrets.enc.env（SOPS + age、LXC の公開鍵宛て）をコミット
 
-自宅 LXC: doco-cd（10秒ごとに main を確認）─> 変わったスタックだけ docker compose up
+自宅 LXC: doco-cd（10秒ごとに deploy ブランチを確認）─> 変わったスタックだけ docker compose up
           secrets.enc.env は doco-cd が LXC の age 鍵で復号して compose.yaml に展開する
 ```
 
@@ -23,18 +24,25 @@ GitHub secret ─> secrets.yml ─> deploy/secrets.enc.env（SOPS + age、LXC �
 | `bootstrap.sh` | LXC の初期構築（Docker、avahi、age 鍵、doco-cd の bootstrap）。初回の1回だけ |
 | `proxmox-create-lxc.sh` | Proxmox ホストで LXC を作り、中で `bootstrap.sh` を実行する。初回の1回だけ |
 
+## deploy ブランチ
+
+- doco-cd が追うのは `deploy` ブランチ。中身は main に、images.yml の固定（`deploy/compose.yaml` の backend と llm-gateway の image 行）と secrets.yml の `deploy/secrets.enc.env` を重ねたもの。
+- main は Ruleset で PR と critical-review の success を必須にしている。固定と secret の更新は、検証で止めずにすぐ配信するため、Ruleset の対象外の `deploy` に直接コミットする。main の変更は `deploy-branch.yml` が push のたびに取り込む。
+- そのため main の `deploy/compose.yaml` の image 行と `deploy/secrets.enc.env` は、移行した時点の値のまま古くなる。今の値は `deploy` ブランチを見る。main でこれらを書き換えると取り込みが衝突し、deploy-branch・images・secrets が失敗する（衝突は失敗として表に出す）。
+- `deploy` に人が直接コミットしない（例外は下の「戻すとき」）。
+
 ## 日々の反映
 
-- 何もしない。main に backend の変更が入ると images.yml がイメージを出し、`deploy/compose.yaml` を書き換えてコミットする。doco-cd が10秒以内にそれを見つけて入れ替え、使わなくなったイメージを消す。
+- 何もしない。main に backend の変更が入ると images.yml がイメージを出し、`deploy` ブランチの `deploy/compose.yaml` を書き換えてコミットする。doco-cd が10秒以内にそれを見つけて入れ替え、使わなくなったイメージを消す。
 - 書き換えのコミットは GITHUB_TOKEN で push するので、他のワークフローは起動しない。
-- 戻すときは、そのコミットを `git revert` して main に入れる。doco-cd が前のイメージに戻す。
+- 戻すときは、`deploy` ブランチのその固定のコミットを `git revert` して `deploy` に push する。doco-cd が前のイメージに戻す。
 - 声、LLM のモデル、タイムアウトなどの設定値は backend の既定値（`backend/app.py`）。compose.yaml には secret だけを渡す。
 - doco-cd 自身の更新も `doco-cd/compose.yaml` の変更として入り、doco-cd が自分を入れ替える（scale_out で止めずに入れ替え、新しい方が healthy にならなければ元に戻る）。
 
 ## secret（SOPS + age）
 
 - age の秘密鍵は LXC の `/opt/srdcompanion/age.key` にだけある。doco-cd は Docker の secret としてこれを読む。
-- `secrets` ワークフローが GitHub の secret を `deploy/lxc-age.pub` 宛てに暗号化して `deploy/secrets.enc.env` をコミットする。1時間ごとに動き、中身が変わったときだけコミットする。
+- `secrets` ワークフローが GitHub の secret を `deploy/lxc-age.pub` 宛てに暗号化して、`deploy` ブランチの `deploy/secrets.enc.env` をコミットする。1時間ごとに動き、中身が変わったときだけコミットする。
 - `APP_TOKEN`、`SHARED_TOKEN`、`LLM_GATEWAY_API_KEY`、`BUGSINK_SECRET_KEY` は既存の secret から secrets.yml の中で導出する。LXC 側で値を作らない。
 - 暗号文は履歴に残るので、LXC の鍵が漏れたときは secret 自体を作り直す。
 
