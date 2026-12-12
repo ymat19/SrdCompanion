@@ -362,9 +362,9 @@ jobs:
             gh cache list --ref "$GITHUB_REF" --key "export-ios-$kind-" --sort created_at --order desc --limit 100 --json key --jq '.[].key' \
               | tail -n +4 >> old.txt || true
           done
-          # archive の中間生成物は新しい2つ
+          # archive の中間生成物は新しい1つ（上限 10GB に余裕を残す）
           gh cache list --ref "$GITHUB_REF" --key xcode-archive- --sort created_at --order desc --limit 100 --json key --jq '.[].key' \
-            | tail -n +3 >> old.txt || true
+            | tail -n +2 >> old.txt || true
           # ビルド済みのシミュレータ版は新しい2つ
           gh cache list --ref "$GITHUB_REF" --key e2e-app- --sort created_at --order desc --limit 100 --json key --jq '.[].key' \
             | tail -n +3 >> old.txt || true
@@ -424,15 +424,21 @@ jobs:
       # .../Release-iphoneos/artifacts）を戻す。入力が同じなので、戻したものを使っても使わなくても出来上がりは同じ。
       # 増分で短くなるか（IL2CPP がこれを再利用するか）は未確認の見込みで、マージ後に il2cpp の items updated と所要時間で確かめる。
       # 別の書き出しのものは戻さない（restore-keys は使わない）。開けなかったときは捨てて、これまでどおりまっさらで作る
+      # 配信の通り道にあるので、長引いたら諦めてまっさらで作る（時間の上限と continue-on-error）
       - name: Restore archive intermediates (age-encrypted)
         id: intermediates
+        continue-on-error: true
+        timeout-minutes: 3
         uses: actions/cache/restore@v4
         with:
           path: archive-intermediates.tar.zst.age
           key: xcode-archive-${{ steps.xcode.outputs.build }}-${{ needs.export-key.outputs.device-key }}
 
       - name: Unpack archive intermediates
+        id: unpack-il2cpp
         if: steps.intermediates.outputs.cache-hit == 'true'
+        continue-on-error: true
+        timeout-minutes: 3
         env:
           CACHE_SSH_KEY: ${{ secrets.ASSETS_REPO_SSH_KEY }}
         run: |
@@ -440,6 +446,10 @@ jobs:
           bash ci/age-cache.sh unpack archive-intermediates.tar.zst.age "$RUNNER_TEMP/dd/Build" \
             || { echo "::warning::archive の中間生成物を開けなかった。まっさらで作る"; rm -rf "$RUNNER_TEMP/dd"; }
           rm -f archive-intermediates.tar.zst.age
+
+      - name: Discard a partly unpacked cache
+        if: steps.unpack-il2cpp.outcome == 'failure'
+        run: rm -rf "$RUNNER_TEMP/dd" archive-intermediates.tar.zst.age
 
       - name: App Store Connect API key
         env:
