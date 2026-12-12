@@ -134,6 +134,8 @@ app.include_router(aiavatar_app.get_api_router())
 # InterruptionContext はサーバー側の VAD（on_speech_started）と WebSocket の再生の報告で動き、HTTP アダプターには無い。
 # このアプリは音声認識を端末で行い HTTP で話すので、アプリが再生の結果を /interrupted で報告し、次の発話の LLM の前（on_before_llm）に付ける。
 # InterruptionContext が入った版に上げたら、文面はそこから import する。
+# InterruptionContext の3つ目の注記（届いたが再生前に捨てられた音声、DEFAULT_DISCARDED_TEMPLATE）は移さない。
+# アプリが報告するのは再生し終えた文だけで、それ以外は「聞いていない」と上の注記が LLM に伝えるので、同じことを2回書くことになる。
 DEFAULT_SPOKEN_TEMPLATE = (
     "$When the user started speaking, assistant audio had played up to the point "
     "shown below. Use this to interpret what the user is referring to or correcting, "
@@ -150,7 +152,9 @@ DEFAULT_BEFORE_AUDIO_TEMPLATE = (
     "Previous user request:\n{previous_request}\n\n"
     "Current user message:\n{request_text}"
 )
-_interrupted: dict[str, "InterruptedRequest"] = {}   # context_id -> 最後の報告
+# InterruptionContext と同じく、context ごとに2つを持つ（メモリ上。backend が再起動すると消える）
+_reports: dict[str, str] = {}           # 前の発話への返答が遮られたときの「聞こえたところまで」（何も聞こえる前なら空）
+_unanswered: dict[str, list[str]] = {}  # 音声が鳴る前に遮られ続けた依頼（生の発話）
 
 
 class InterruptedRequest(BaseModel):
@@ -166,20 +170,27 @@ async def interrupted(
 ):
     """利用者が返答を遮ったとき、アプリが呼ぶ。アプリはこの応答を待ってから次の /chat を送る"""
     aiavatar_app.api_key_auth(credentials)
-    _interrupted[request.context_id] = request
+    spoken_text = request.spoken_text.strip()
+    if spoken_text:
+        _unanswered.pop(request.context_id, None)   # 返答の一部が聞こえた: それまでの依頼には答えが届いた
+    else:
+        _unanswered[request.context_id] = _unanswered.get(request.context_id, []) + [request.request_text]
+    _reports[request.context_id] = spoken_text
     return {}
 
 
 @sts.on_before_llm
 async def add_interruption_note(request: STSRequest):
-    if request.context_id not in _interrupted:
-        return
-    report = _interrupted.pop(request.context_id)
-    if spoken_text := report.spoken_text.strip():
+    spoken_text = _reports.pop(request.context_id, None)
+    if spoken_text is None:
+        _unanswered.pop(request.context_id, None)   # 前の返答は遮られずに終わった
+    elif spoken_text:
         request.text = DEFAULT_SPOKEN_TEMPLATE.format(spoken_text=spoken_text, request_text=request.text)
     else:
-        # 何も聞こえる前に遮られた: 直前の依頼への追加や訂正として読ませる（InterruptionContext と同じ）
-        request.text = DEFAULT_BEFORE_AUDIO_TEMPLATE.format(previous_request=report.request_text, request_text=request.text)
+        # 何も聞こえる前に遮られた: 答えの届いていない依頼すべてへの追加や訂正として読ませる（InterruptionContext の _unanswered_requests と同じ）
+        request.text = DEFAULT_BEFORE_AUDIO_TEMPLATE.format(
+            previous_request="\n".join(_unanswered.get(request.context_id, [])), request_text=request.text,
+        )
 
 
 @app.get("/healthz")
