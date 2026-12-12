@@ -2,10 +2,12 @@
 # アプリ（ChatdollKit）の AIAvatarKitService が POST /chat（SSE）、AIAvatarKitSpeechSynthesizer が POST /synthesize（WAV）を呼ぶ。
 # どちらも Authorization: Bearer <APP_TOKEN>。
 # 会話履歴は AIAvatarKit 標準の SQLite（/data）。システムプロンプトの {faces} {animations} {outfits} はアプリが system_prompt_params で埋める。
+import logging
 import os
 from pathlib import Path
 
 import sentry_sdk
+from sentry_sdk.integrations.logging import LoggingIntegration
 from fastapi import FastAPI
 from aiavatar.adapter.http.server import AIAvatarHttpServer
 from aiavatar.sts.pipeline import STSPipeline
@@ -15,8 +17,10 @@ from aiavatar.sts.llm.chatgpt import ChatGPTService
 from aiavatar.sts.tts import create_instant_synthesizer
 from aiavatar.sts.tts.converter import AudioConverter
 
-# SENTRY_DSN があれば Bugsink に送る（FastAPI 連携は sentry-sdk が自動で有効にする）
-sentry_sdk.init()
+# SENTRY_DSN があれば Bugsink に送る（FastAPI 連携は sentry-sdk が自動で有効にする）。
+# AIAvatarKit は履歴（SQLite）の読み書きや会話の失敗を例外にせず logger.exception / logger.error で記録して続ける。
+# sentry-sdk 3 は既定ではログをイベントにしないので、ERROR 以上をイベントとして送る（SDK 標準の LoggingIntegration）
+sentry_sdk.init(integrations=[LoggingIntegration(event_level=logging.ERROR)])
 
 DATA_DIR = Path(os.getenv("DATA_DIR", "/data"))
 DB = str(DATA_DIR / "aiavatar.db")
