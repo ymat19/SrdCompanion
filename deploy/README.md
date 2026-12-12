@@ -51,7 +51,6 @@ LXC の root で、秘密情報を環境変数で渡して実行する。
 ```sh
 export ANIWAFFLE_API_KEY=...            # Aniwaffle の API キー
 export CLAUDE_CODE_OAUTH_TOKEN=...      # `claude setup-token` で発行したトークン
-export ASSETS_DEPLOY_KEY="$(cat key)"   # 任意。素材リポジトリのデプロイキー（秘密鍵）
 curl -fsSL https://raw.githubusercontent.com/ymat19/SrdCompanion/main/deploy/install.sh | sh
 ```
 

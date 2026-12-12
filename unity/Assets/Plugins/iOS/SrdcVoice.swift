@@ -7,6 +7,7 @@
 import AVFoundation
 import Foundation
 import Speech
+import UIKit
 
 /// kind: 1=利用者が話し始めた 2=認識結果 3=相手の声が鳴り始めた 4=相手の声が止んだ 9=エラー
 public typealias SrdcVoiceCallback = @convention(c) (Int32, Int32, Float, UnsafePointer<CChar>?, UnsafePointer<CChar>?, Int32) -> Void
@@ -486,4 +487,32 @@ public func srdc_voice_playback_ms(_ reply: Int32) -> Float {
 @_cdecl("srdc_voice_output_level")
 public func srdc_voice_output_level() -> Float {
     SrdcVoiceEngine.shared.outputLevel
+}
+
+// MARK: アプリの準備と状態
+
+/// kind: 0=許可の要求が済んだ 1=バックグラウンドに入った 2=前面に戻る
+public typealias SrdcAppCallback = @convention(c) (Int32) -> Void
+
+private var appObservers: [NSObjectProtocol] = []
+
+/// 起動時に接続より前に1回だけ呼ぶ。マイクと音声認識の許可を求め（済んでいればすぐ返る）、済んだら 0 を返す。
+/// バックグラウンド入り（1）と前面復帰（2）はメインスレッドで知らせる
+@_cdecl("srdc_app_prepare")
+public func srdc_app_prepare(_ callback: SrdcAppCallback?) {
+    guard let callback else { return }
+    DispatchQueue.main.async {
+        if appObservers.isEmpty {
+            let nc = NotificationCenter.default
+            appObservers.append(nc.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { _ in callback(1) })
+            appObservers.append(nc.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { _ in callback(2) })
+        }
+    }
+    Task {
+        // 断られても続ける（返事の再生は許可なしで動く）
+        if await AVAudioApplication.requestRecordPermission() {
+            _ = await withCheckedContinuation { c in SFSpeechRecognizer.requestAuthorization { c.resume(returning: $0) } }
+        }
+        callback(0)
+    }
 }

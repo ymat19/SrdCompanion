@@ -12,6 +12,12 @@ namespace SrdCompanion
     {
         /// <summary>バックエンドの準備ができた（vocabularyVersion）</summary>
         public event Action<ServerMessage> Ready;
+        /// <summary>音声経路（マイク・認識・再生）のエラー</summary>
+        public event Action<string> VoiceError;
+        /// <summary>サーバーが送ってきた error（code, message）</summary>
+        public event Action<string, string> ServerError;
+        /// <summary>こちらから切ったのではない切断・接続失敗・セッション終了（理由）</summary>
+        public event Action<string> Disconnected;
         public event Action<CompanionState> StateChanged;
         /// <summary>返答が始まった（まだ音は鳴っていない）</summary>
         public event Action<int> ReplyStarted;
@@ -60,13 +66,36 @@ namespace SrdCompanion
 
         void Start()
         {
-            if (AppSettings.IsConfigured) _ = ConnectAsync();
+            // 許可の要求は接続より前に1回だけ済ませる（会話中に許可ダイアログを出さない）
+            NativeVoiceTransport.PermissionsRequested += OnPermissionsRequested;
+            NativeVoiceTransport.EnteredBackground += OnEnteredBackground;
+            NativeVoiceTransport.WillEnterForeground += OnWillEnterForeground;
+            NativeVoiceTransport.PrepareApp();
+        }
+
+        void OnPermissionsRequested()
+        {
+            if (AppSettings.IsConfigured && _backend == null) _ = ConnectAsync();
+        }
+
+        // 切るのはバックグラウンドに入った時だけ（許可ダイアログやコントロールセンターでの非アクティブでは切らない）
+        void OnEnteredBackground()
+        {
+            _reconnectAt = -1;
+            Disconnect();
+        }
+
+        void OnWillEnterForeground()
+        {
+            if (!AppSettings.IsConfigured || IsConnected) return;
+            _reconnectDelay = 2f;
+            _ = ConnectAsync();
         }
 
         void Update()
         {
             _backend?.Pump();
-            (_voice as NativeVoiceTransport)?.Pump();
+            NativeVoiceTransport.Pump();
             if (_reconnectAt > 0 && Time.realtimeSinceStartup >= _reconnectAt)
             {
                 _reconnectAt = -1;
@@ -74,17 +103,13 @@ namespace SrdCompanion
             }
         }
 
-        // iOS の Unity は非アクティブ（許可ダイアログ、コントロールセンター、着信バナー）でも OnApplicationPause(true) を呼ぶ。
-        // ここで切ると許可ダイアログのたびに会話が切れるので切らない。本当に止まった接続はサーバーの ping/pong が閉じ、
-        // 戻った時にこちらも閉じていれば OnClosed からつなぎ直す。戻った時に接続が無ければすぐつなぐ
-        void OnApplicationPause(bool paused)
+        void OnDestroy()
         {
-            if (paused || !AppSettings.IsConfigured || IsConnected) return;
-            _reconnectDelay = 2f;
-            _reconnectAt = Time.realtimeSinceStartup + 0.1f;
+            NativeVoiceTransport.PermissionsRequested -= OnPermissionsRequested;
+            NativeVoiceTransport.EnteredBackground -= OnEnteredBackground;
+            NativeVoiceTransport.WillEnterForeground -= OnWillEnterForeground;
+            Disconnect();
         }
-
-        void OnDestroy() => Disconnect();
 
         /// <summary>接続先を変えてつなぎ直す</summary>
         public void Configure(string backendUrl, string sharedToken)
@@ -122,6 +147,7 @@ namespace SrdCompanion
             {
                 if (_backend != backend) return;
                 Status = $"切断: {reason}";
+                Disconnected?.Invoke(reason);
                 StopVoice();
                 ScheduleReconnect();
             };
@@ -134,6 +160,7 @@ namespace SrdCompanion
             {
                 if (_backend != backend) return;
                 Status = $"接続できない: {e.Message}";
+                Disconnected?.Invoke(e.Message);
                 AppSettings.NextCandidate();
                 ScheduleReconnect();
             }
@@ -196,11 +223,13 @@ namespace SrdCompanion
                     break;
                 case "session_end":
                     Status = $"セッション終了: {m.reason}";
+                    Disconnected?.Invoke(m.reason);
                     StopVoice();
                     if (m.reason != "replaced") ScheduleReconnect();
                     break;
                 case "error":
                     Status = $"エラー {m.code}: {m.message}";
+                    ServerError?.Invoke(m.code, m.message);
                     break;
             }
         }
@@ -217,6 +246,7 @@ namespace SrdCompanion
             if (transport == null || transport.kind != "native")
             {
                 Status = $"未対応の音声経路: {transport?.kind}";
+                VoiceError?.Invoke(Status);
                 return;
             }
             var voice = new NativeVoiceTransport();
@@ -244,7 +274,11 @@ namespace SrdCompanion
                 if (replyId == _replyId) _speaking = false;
                 if (State == CompanionState.Speaking) SetState(CompanionState.Idle);
             };
-            voice.Error += msg => Status = $"音声: {msg}";
+            voice.Error += msg =>
+            {
+                Status = $"音声: {msg}";
+                VoiceError?.Invoke(msg);
+            };
             _voice = voice;
             _voice.Start();
             SetState(CompanionState.Idle);

@@ -1,5 +1,5 @@
 // シミュレータでの e2e テスト専用ビルド（スクリプト定義 SRDC_E2E、BuildIOS.BuildSimulator）だけに入る。配布するビルドには入らない。
-// アプリの状態を Documents/e2e.json に 0.5 秒ごとに書き、つながったら文字で一度話しかける（シミュレータにはマイク入力が無いため）。
+// アプリの状態とエラー・切断の回数を Documents/e2e.json に 0.5 秒ごとに書き、セッションが始まったら文字で話しかける（シミュレータに声は入れられないため）。
 // CI（ci/e2e/run-simulator.sh）がこれを読んで合否を決める。
 #if SRDC_E2E
 using System;
@@ -21,6 +21,10 @@ namespace SrdCompanion
             public string state;
             public string status;
             public List<string> statuses = new List<string>();
+            public int voiceErrors;
+            public int serverErrors;
+            public int disconnects;
+            public List<string> problems = new List<string>();
             public int sent;
             public int replies;
             public int speechStarts;
@@ -41,6 +45,14 @@ namespace SrdCompanion
             v.AudioReceived += (id, pcm) => _r.audioBytes += pcm.Length;
             v.ReplyEnded += (id, interrupted) => _r.replies++;
             v.SpeechStarted += id => _r.speechStarts++;
+            v.VoiceError += msg => { _r.voiceErrors++; Note($"voice: {msg}"); };
+            v.ServerError += (code, msg) => { _r.serverErrors++; Note($"server {code}: {msg}"); };
+            v.Disconnected += reason => { _r.disconnects++; Note($"disconnected: {reason}"); };
+        }
+
+        void Note(string s)
+        {
+            if (_r.problems.Count < 20) _r.problems.Add(s);
         }
 
         void Update()

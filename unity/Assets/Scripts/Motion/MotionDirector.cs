@@ -275,7 +275,8 @@ namespace SrdCompanion.Motion
             }
         }
 
-        /// <summary>アイドルが無いとき: T ポーズのままにせず、Humanoid の筋肉をすべて 0（腕を下ろした自然な立ち姿）にする</summary>
+        /// <summary>アイドルが無いとき: T ポーズのままにせず、Humanoid の筋肉をすべて 0 にする。
+        /// これは各関節の可動域の中間の姿勢で、腕を下ろした立ち姿ではない</summary>
         void RestPose()
         {
             _pose.GetHumanPose(ref _humanPose);

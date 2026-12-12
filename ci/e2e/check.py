@@ -5,10 +5,6 @@
 import json
 import sys
 
-# 画面に出たら失敗とみなす状態表示（アプリ・接続・音声の問題）
-ERROR_MARKS = ("読めない", "ビルドに入っていない", "VRM ではない", "エラー", "接続できない", "切断", "失敗", "未対応", "音声:")
-
-
 def check_report(path, quiet):
     try:
         r = json.load(open(path))
@@ -16,7 +12,6 @@ def check_report(path, quiet):
         if not quiet:
             print(f"report: 読めない ({e})")
         return False
-    errors = [s for s in r.get("statuses", []) if any(m in s for m in ERROR_MARKS)]
     checks = {
         "アバターが置かれた": r.get("avatar"),
         "バックエンドにつながった": r.get("connected") or r.get("replies", 0) > 0,
@@ -24,7 +19,9 @@ def check_report(path, quiet):
         "返事の音声が届いた": r.get("audioBytes", 0) > 48000,
         "返事の声が鳴り始めた": r.get("speechStarts", 0) >= 1,
         "口が動いた": r.get("maxOpenness", 0) > 0.1,
-        "エラー表示が無い": not errors,
+        "音声経路のエラーが無い": r.get("voiceErrors", 0) == 0,
+        "サーバーの error が無い": r.get("serverErrors", 0) == 0,
+        "切断が無い": r.get("disconnects", 0) == 0,
     }
     ok = all(checks.values())
     if not quiet:
@@ -33,6 +30,8 @@ def check_report(path, quiet):
         print(f"  avatar={r.get('avatarName')} state={r.get('state')} sent={r.get('sent')} replies={r.get('replies')} "
               f"audioBytes={r.get('audioBytes')} speechStarts={r.get('speechStarts')} maxOpenness={r.get('maxOpenness', 0):.2f}")
         print(f"  statuses: {r.get('statuses')}")
+        if r.get("problems"):
+            print(f"  problems: {r.get('problems')}")
     return ok
 
 
