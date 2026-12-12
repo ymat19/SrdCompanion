@@ -12,6 +12,11 @@ import { encodeAudio, parseClientMessage, PROTOCOL_VERSION, type ServerMessage }
 
 export interface ServerOptions {
   sharedToken: string
+  /**
+   * アプリ専用のトークン（ビルドに入れて入力なしで接続するため）。共有トークンとは別に入れ替えられる。
+   * 受け付けるのはアプリの会話と素材の取得だけ（いまのサーバーにはそれ以外の操作が無い）。
+   */
+  appToken?: string
   backend: ConversationBackend
   history: HistoryStore
   vocabularyVersion: number
@@ -30,6 +35,13 @@ export function tokenMatches(expected: string, given: unknown): boolean {
   const a = Buffer.from(expected)
   const b = Buffer.from(given)
   return a.length === b.length && timingSafeEqual(a, b)
+}
+
+/** 共有トークンかアプリ専用トークンのどちらかに一致するか */
+export function clientAuthorized(o: Pick<ServerOptions, 'sharedToken' | 'appToken'>, given: unknown): boolean {
+  const shared = tokenMatches(o.sharedToken, given)
+  const app = !!o.appToken && tokenMatches(o.appToken, given)
+  return shared || app
 }
 
 export function createAppServer(o: ServerOptions): Server {
@@ -57,7 +69,7 @@ async function handleHttp(o: ServerOptions, req: IncomingMessage, res: ServerRes
     return
   }
   const auth = req.headers.authorization?.replace(/^Bearer\s+/i, '')
-  if (!tokenMatches(o.sharedToken, auth)) {
+  if (!clientAuthorized(o, auth)) {
     res.writeHead(401).end()
     return
   }
@@ -138,7 +150,7 @@ class Connection {
     if (m.type === 'hello') {
       if (this.#endUserId) return
       clearTimeout(this.#helloTimer)
-      if (!tokenMatches(this.#o.sharedToken, m.token)) {
+      if (!clientAuthorized(this.#o, m.token)) {
         this.#log('auth_failed')
         this.#fail('unauthorized', '共有トークンが違う')
         return
