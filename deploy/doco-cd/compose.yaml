@@ -6,6 +6,11 @@ services:
     # tag と digest で固定する。更新は Dependabot の PR で行う
     image: ghcr.io/kimdre/doco-cd:0.140.1@sha256:86ef44617bb1280930a6a1edf6e74ac8f73139a5485151a30cabd94ab7fe4bb2
     restart: unless-stopped
+    # ログは CT の journald に出す（deploy/compose.yaml と同じ。作り直しても消えない）
+    logging:
+      driver: journald
+      options:
+        tag: "{{.Name}}"
     # container_name と公開ポートを付けない（自己更新を scale_out で止めずに行うため）。着信は受けない
     environment:
       TZ: Asia/Tokyo
