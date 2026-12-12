@@ -225,7 +225,7 @@ jobs:
       !cancelled() && github.event_name != 'pull_request' && needs.export-key.result == 'success'
       && (needs.unity-sim.result == 'success' || needs.unity-sim.result == 'skipped')
     runs-on: macos-26
-    timeout-minutes: 40  # 各ステップの上限の合計（5+5+15+8=33 分）に、残りのステップの分を足した値
+    timeout-minutes: 40  # 各ステップの上限の合計（5+5+15+8=33 分）に、残りのステップ（キャッシュの出し入れ含む）の分を足した値
     steps:
       - uses: actions/checkout@v4
         with:
@@ -234,7 +234,34 @@ jobs:
             backend
             agent
 
+      - name: Select Xcode
+        id: xcode
+        run: |
+          latest=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
+          if [ -n "$latest" ]; then sudo xcode-select -s "$latest"; fi
+          xcodebuild -version
+          echo "build=$(xcodebuild -version | awk '/Build version/ {print $3}')" >> "$GITHUB_OUTPUT"
+
+      # ビルド済みのシミュレータ版（.app）。鍵は書き出しの鍵（Unity の入力すべて）、ビルドの手順、Xcode の版。
+      # 当たれば書き出しの取り出しとビルド（約5分）を省く。中身は素材を含むので age で暗号化して置く
+      - name: Restore the built app (age-encrypted)
+        id: app
+        uses: actions/cache/restore@v4
+        with:
+          path: e2e-app.tar.zst.age
+          key: e2e-app-${{ needs.export-key.outputs.sim-key }}-${{ hashFiles('ci/e2e/build-simulator.sh') }}-${{ steps.xcode.outputs.build }}
+
+      - name: Unpack the built app
+        if: steps.app.outputs.cache-hit == 'true'
+        env:
+          CACHE_SSH_KEY: ${{ secrets.ASSETS_REPO_SSH_KEY }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/dd/Build/Products"
+          bash ci/age-cache.sh unpack e2e-app.tar.zst.age "$RUNNER_TEMP/dd/Build/Products"
+          rm -f e2e-app.tar.zst.age
+
       - name: Restore Xcode project (age-encrypted)
+        if: steps.app.outputs.cache-hit != 'true'
         uses: actions/cache/restore@v4
         with:
           path: xcode-sim.tar.zst.age
@@ -242,17 +269,12 @@ jobs:
           fail-on-cache-miss: true
 
       - name: Unpack
+        if: steps.app.outputs.cache-hit != 'true'
         env:
           CACHE_SSH_KEY: ${{ secrets.ASSETS_REPO_SSH_KEY }}
         run: |
           bash ci/age-cache.sh unpack xcode-sim.tar.zst.age .
           rm -f xcode-sim.tar.zst.age
-
-      - name: Select Xcode
-        run: |
-          latest=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
-          if [ -n "$latest" ]; then sudo xcode-select -s "$latest"; fi
-          xcodebuild -version
 
       # シミュレータの初回起動は数分かかるので、作って起動を始めるところまでをここで済ませ、ビルドの裏で起動させる
       - name: Prepare iOS Simulator
@@ -272,18 +294,21 @@ jobs:
           brew install wix/brew/applesimutils
 
       - name: Build for Simulator
+        if: steps.app.outputs.cache-hit != 'true'
         timeout-minutes: 15
-        run: |
-          # 検証用のシミュレータ版は Debug 構成で作る（C++ の最適化を省いてコンパイルを短くする）。
-          # 配信する実機版は Release のまま。シミュレータはもともとアーキテクチャも実行環境も実機と違う検証用のビルド
-          xcodebuild -project ios-sim/Unity-iPhone.xcodeproj -scheme Unity-iPhone -configuration Debug \
-            -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/dd" \
-            ARCHS=arm64 CODE_SIGNING_ALLOWED=NO build > "$RUNNER_TEMP/xcodebuild.log" 2>&1 || {
-              grep -E "error:|Undefined symbols|ld: " "$RUNNER_TEMP/xcodebuild.log" | head -80
-              tail -60 "$RUNNER_TEMP/xcodebuild.log"
-              exit 1
-            }
-          tail -5 "$RUNNER_TEMP/xcodebuild.log"
+        run: bash ci/e2e/build-simulator.sh
+
+      - name: Save the built app (age-encrypted)
+        if: steps.app.outputs.cache-hit != 'true'
+        env:
+          CACHE_SSH_KEY: ${{ secrets.ASSETS_REPO_SSH_KEY }}
+        run: bash ci/age-cache.sh pack "$RUNNER_TEMP/dd/Build/Products" Debug-iphonesimulator e2e-app.tar.zst.age
+
+      - if: steps.app.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: e2e-app.tar.zst.age
+          key: ${{ steps.app.outputs.cache-primary-key }}
 
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
@@ -346,6 +371,9 @@ jobs:
             gh cache list --ref "$GITHUB_REF" --key "export-ios-$kind-" --sort created_at --order desc --limit 100 --json key --jq '.[].key' \
               | tail -n +4 >> old.txt || true
           done
+          # ビルド済みのシミュレータ版は新しい2つ
+          gh cache list --ref "$GITHUB_REF" --key e2e-app- --sort created_at --order desc --limit 100 --json key --jq '.[].key' \
+            | tail -n +3 >> old.txt || true
           while read -r k; do [ -n "$k" ] && gh cache delete "$k" --ref "$GITHUB_REF" && echo "deleted $k"; done < old.txt
 
   # 署名して TestFlight に上げるのは main への push のときだけ（ブランチ、PR、手動実行からは上げない）。
