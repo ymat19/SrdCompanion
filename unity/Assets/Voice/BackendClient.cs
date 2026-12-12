@@ -15,7 +15,8 @@ namespace SrdCompanion
         public event Action<ServerMessage> OnMessage;
         /// <summary>TTS 音声（replyId, 48 kHz モノラル 16bit PCM）</summary>
         public event Action<int, byte[]> OnAudio;
-        public event Action<string> OnClosed;
+        /// <summary>閉じた（理由, サーバーが止まるための正常な切断＝1001 Going Away か）</summary>
+        public event Action<string, bool> OnClosed;
         /// <summary>TTS 音声を受信スレッドで直接受け取る先（再生用）。OnAudio より先に呼ぶ</summary>
         public Action<int, byte[]> AudioSink;
 
@@ -77,6 +78,7 @@ namespace SrdCompanion
             var buffer = new byte[64 * 1024];
             var message = new System.IO.MemoryStream();
             string closeReason = "closed";
+            bool goingAway = false;
             try
             {
                 while (!ct.IsCancellationRequested && ws.State == WebSocketState.Open)
@@ -85,6 +87,17 @@ namespace SrdCompanion
                     if (result.MessageType == WebSocketMessageType.Close)
                     {
                         closeReason = result.CloseStatusDescription ?? "closed";
+                        goingAway = result.CloseStatus == WebSocketCloseStatus.EndpointUnavailable; // 1001 Going Away
+                        // RFC 6455 5.5.1: Close を受けたら Close を返して閉じる（返さないと相手は handshake 未完了で切る）
+                        try
+                        {
+                            using var timeout = new CancellationTokenSource(1000);
+                            await ws.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, null, timeout.Token);
+                        }
+                        catch (Exception e) when (!ct.IsCancellationRequested)
+                        {
+                            Debug.LogWarning($"Close を返せない: {e.Message}");
+                        }
                         break;
                     }
                     message.Write(buffer, 0, result.Count);
@@ -117,7 +130,7 @@ namespace SrdCompanion
             {
                 return;
             }
-            _inbox.Enqueue(() => OnClosed?.Invoke(closeReason));
+            _inbox.Enqueue(() => OnClosed?.Invoke(closeReason, goingAway));
         }
 
         /// <summary>最後のメッセージ（stop）を送ってから閉じる。待たない</summary>

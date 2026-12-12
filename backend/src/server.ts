@@ -37,19 +37,34 @@ export function clientAuthorized(o: Pick<ServerOptions, 'sharedToken' | 'appToke
   return shared || app
 }
 
-export function createAppServer(o: ServerOptions): Server {
+export interface AppServer extends Server {
+  /**
+   * 止める前に呼ぶ。開いている WebSocket をすべて 1001 Going Away で閉じ（クライアントには正常な切断として届く）、
+   * 各接続の後始末（履歴の保存）が終わるか timeoutMs が過ぎるのを待ってから、HTTP サーバーを閉じる。
+   * https://github.com/websockets/ws/blob/master/doc/ws.md#websocketclosecode-reason
+   */
+  shutdown(timeoutMs?: number): Promise<void>
+}
+
+/** サーバーが止まるときの close コード（RFC 6455 7.4.1 Going Away） */
+export const CLOSE_GOING_AWAY = 1001
+
+export function createAppServer(o: ServerOptions): AppServer {
   if (!o.sharedToken) throw new Error('SHARED_TOKEN が空。共有トークンなしでは起動しない')
   const log = o.log ?? (() => {})
-  const server = createServer((req, res) => void handleHttp(o, req, res))
+  const server = createServer((req, res) => void handleHttp(o, req, res)) as AppServer
   const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 64 * 1024 })
   const active = new Map<string, Connection>()
+  const connections = new Set<Connection>()
   // 無音ではセッションを閉じない（常に聞き取る製品なので）。切れた接続は ws の README どおり ping/pong で見つけて閉じる
   // https://github.com/websockets/ws#how-to-detect-and-close-broken-connections
   const alive = new WeakMap<WebSocket, boolean>()
   wss.on('connection', (ws) => {
     alive.set(ws, true)
     ws.on('pong', () => alive.set(ws, true))
-    new Connection(o, ws, active, log)
+    const c = new Connection(o, ws, active, log)
+    connections.add(c)
+    void c.closed.then(() => connections.delete(c))
   })
   const heartbeat = setInterval(() => {
     for (const ws of wss.clients) {
@@ -61,11 +76,18 @@ export function createAppServer(o: ServerOptions): Server {
       ws.ping()
     }
   }, o.heartbeatMs ?? 30_000)
-  server.on('close', () => {
+  server.on('close', () => clearInterval(heartbeat))
+  server.shutdown = async (timeoutMs = 2500) => {
     clearInterval(heartbeat)
-    for (const c of active.values()) c.terminate('server_shutdown')
+    const closed = Promise.all([...connections].map((c) => c.closed))
+    for (const c of connections) c.terminate('server_shutdown', CLOSE_GOING_AWAY)
+    let timer: NodeJS.Timeout | undefined
+    await Promise.race([closed, new Promise<void>((r) => (timer = setTimeout(r, timeoutMs)))])
+    clearTimeout(timer)
+    for (const ws of wss.clients) ws.terminate()
     wss.close()
-  })
+    await new Promise<void>((r) => server.close(() => r()))
+  }
   return server
 }
 
@@ -87,12 +109,16 @@ class Connection {
   #session: ConversationSession | undefined
   #starting = false
   #helloTimer: NodeJS.Timeout
+  /** 接続が閉じ、後始末（セッションの終了と履歴の保存）が終わったら解決する */
+  readonly closed: Promise<void>
+  #markClosed!: () => void
 
   constructor(o: ServerOptions, ws: WebSocket, active: Map<string, Connection>, log: NonNullable<ServerOptions['log']>) {
     this.#o = o
     this.#ws = ws
     this.#active = active
     this.#log = log
+    this.closed = new Promise((r) => (this.#markClosed = r))
     this.#helloTimer = setTimeout(() => this.#fail('hello_timeout', 'hello が届かない'), o.helloTimeoutMs ?? 10_000)
     ws.on('message', (data, isBinary) => void this.#onMessage(isBinary ? null : String(data)))
     ws.on('close', () => void this.#onClose())
@@ -103,9 +129,9 @@ class Connection {
     if (this.#ws.readyState === this.#ws.OPEN) this.#ws.send(JSON.stringify(m))
   }
 
-  terminate(reason: string) {
+  terminate(reason: string, code = 1000) {
     this.send({ v: PROTOCOL_VERSION, type: 'session_end', reason })
-    this.#ws.close(1000, reason)
+    this.#ws.close(code, reason)
   }
 
   #fail(code: string, message: string) {
@@ -220,6 +246,10 @@ class Connection {
   async #onClose() {
     clearTimeout(this.#helloTimer)
     if (this.#endUserId && this.#active.get(this.#endUserId) === this) this.#active.delete(this.#endUserId)
-    await this.#endSession('disconnected')
+    try {
+      await this.#endSession('disconnected')
+    } finally {
+      this.#markClosed()
+    }
   }
 }
