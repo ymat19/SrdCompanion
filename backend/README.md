@@ -34,5 +34,4 @@ JSON は `{"v": 1, "type": ...}`。TTS 音声だけバイナリで、先頭4バ�
 ```sh
 npm ci
 npm test            # 偽の LLM と偽の Waffle を相手にした契約テスト
-npm run build && LLM_BASE_URL=... ANIWAFFLE_API_KEY=... node dist/scripts/latency.js 5   # 初音声までの計測
 ```

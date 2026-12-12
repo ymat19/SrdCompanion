@@ -5,7 +5,6 @@ COPY backend/package.json backend/package-lock.json ./
 RUN npm ci
 COPY backend/tsconfig.json ./
 COPY backend/src ./src
-COPY backend/scripts ./scripts
 RUN npm run build && npm prune --omit=dev
 
 FROM ${NODE_IMAGE}
