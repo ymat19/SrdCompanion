@@ -2,7 +2,7 @@
 // LLM の出力を文ごとに TTS へ flush し、同じ文から Cue を作る。
 
 import { TagCueCompiler } from '../cues/tagCueCompiler.js'
-import { SentenceSplitter, spokenText, truncateAtMs } from '../cues/text.js'
+import { balanceTags, SentenceSplitter, spokenText, truncateAtMs } from '../cues/text.js'
 import type { ChatLLM, ChatMessage } from '../llm.js'
 import { AUDIO_SAMPLE_RATE } from '../protocol.js'
 import type { Tts, TtsUtterance } from '../tts/waffle.js'
@@ -171,8 +171,10 @@ class LocalSession implements ConversationSession {
       },
     })
 
-    const speak = (sentence: string) => {
+    const speak = (raw: string) => {
       if (r.interrupted) return
+      const sentence = balanceTags(raw)
+      if (!sentence.trim()) return
       r.text += sentence
       this.#history[r.historyIndex].content = r.text
       r.tts!.sentence(sentence)

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { join } from 'node:path'
-import { beatsOf, durationMs, openSpanDepth, SentenceSplitter, spokenText, truncateAtMs } from '../src/cues/text.js'
+import { balanceTags, beatsOf, durationMs, openSpanDepth, SentenceSplitter, spokenText, truncateAtMs } from '../src/cues/text.js'
 import { TagCueCompiler } from '../src/cues/tagCueCompiler.js'
 import { loadCharacter, loadVocabulary, systemPrompt } from '../src/vocabulary.js'
 
@@ -25,6 +25,24 @@ describe('SentenceSplitter', () => {
     const s = new SentenceSplitter()
     expect(s.push('えっ！')).toEqual([])
     expect(s.push('？ほんと')).toEqual(['えっ！？'])
+  })
+})
+
+describe('balanceTags', () => {
+  it('閉じ忘れを末尾で閉じる', () => {
+    expect(balanceTags('<sad>そうなんだ。')).toBe('<sad>そうなんだ。</sad>')
+    expect(balanceTags('<happy>うれしい<surprised>えっ')).toBe('<happy>うれしい<surprised>えっ</surprised></happy>')
+  })
+  it('対応する開きのない閉じタグは捨てる', () => {
+    expect(balanceTags('そうだね</sad>。')).toBe('そうだね。')
+    expect(balanceTags('</happy>')).toBe('')
+  })
+  it('内側の閉じ忘れは外側を閉じる前に閉じる', () => {
+    expect(balanceTags('<happy>a<sad>b</happy>c')).toBe('<happy>a<sad>b</sad></happy>c')
+  })
+  it('対応が取れた文と音のタグはそのまま', () => {
+    const s = '<happy>今日も会えてうれしい</happy>。[laughing]'
+    expect(balanceTags(s)).toBe(s)
   })
 })
 

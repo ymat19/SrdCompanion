@@ -152,6 +152,18 @@ describe('local バックエンドの契約', () => {
     c.close()
   })
 
+  it('LLM が感情タグを閉じ忘れても TTS に拒まれない', async () => {
+    await setup(['<sad>そうなんだ。', 'それはつらいね', '</sad>。', 'でも<happy>大丈夫'])
+    const c = await connect()
+    c.send({ type: 'user_text', utteranceId: 'u1', text: 'ねえ', final: true })
+    await c.waitFor((e) => e.type === 'reply_end')
+    expect(c.events.find((e) => e.type === 'error')).toBeUndefined()
+    expect(c.events.find((e) => e.type === 'reply_end')).toMatchObject({ interrupted: false })
+    const texts = waffle.log.events.filter((e) => e.event === 'text').map((e) => e.text)
+    expect(texts.join('')).toBe('<sad>そうなんだ。それはつらいね</sad>。でも<happy>大丈夫</happy>')
+    c.close()
+  })
+
   it('user_speech_start で発話が止まり、履歴は話したところまでになる', async () => {
     // 1文字 = 96000 byte/s のうち 960 byte = 10ms。ゆっくり流して途中で割り込む
     await setup(['あいうえおかきくけこ。', 'さしすせそ。'], { chunkBytes: 960, chunkDelayMs: 20 })
