@@ -2,7 +2,7 @@
 
 .hud {
     flex-grow: 1;
-    -unity-font: resource("SrdcUI/BIZUDPGothic-Regular");
+    -unity-font: url("BIZUDPGothic-Regular.ttf");
     color: rgb(255, 255, 255);
 }
 
@@ -88,6 +88,9 @@
     align-self: center;
     width: 100%;
     max-width: 640px;
+    /* 画面の下 1/4 に収める（中央はキャラの場所。e2e のスクリーンショット判定も中央を見る） */
+    max-height: 20%;
+    overflow: hidden;
     padding: 12px 16px;
     margin: 0 12px 16px 12px;
     border-radius: 18px;

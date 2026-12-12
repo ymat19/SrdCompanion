@@ -44,9 +44,9 @@ def check_screenshot(path):
     # 背景色: 画面の左右の端（アバターがいない帯）の平均
     edge = [px[x, y] for y in range(h // 4, h * 3 // 4, 4) for x in list(range(0, w // 20, 2)) + list(range(w - w // 20, w, 2))]
     bg = tuple(sum(c[i] for c in edge) / len(edge) for i in range(3))
-    # 中央（状態表示の文字が出る上部を除く）の、背景との差
+    # 中央の、背景との差。上 1/4（状態の表示）と下 1/4（字幕）はアプリの UI が出るので見ない
     diffs = []
-    for y in range(h // 4, h * 19 // 20, 3):
+    for y in range(h // 4, h * 3 // 4, 3):
         for x in range(w // 5, w * 4 // 5, 3):
             c = px[x, y]
             diffs.append(sum(abs(c[i] - bg[i]) for i in range(3)) / 3)

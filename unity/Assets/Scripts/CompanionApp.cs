@@ -60,7 +60,6 @@ namespace SrdCompanion
                 rig = gameObject.AddComponent<AvatarRig>();
                 rig.voice = voice;
             }
-            if (GetComponent<CompanionHud>() == null) gameObject.AddComponent<CompanionHud>();
 #if SRDC_E2E
             gameObject.AddComponent<E2eProbe>();
 #endif

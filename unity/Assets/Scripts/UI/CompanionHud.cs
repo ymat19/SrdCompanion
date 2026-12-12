@@ -1,5 +1,6 @@
 // 画面の表示（UI Toolkit）。キャラを全面に出し、上に会話の状態、下に字幕だけを出す。利用者が操作するものは置かない（クレジットの ⓘ だけ）。
-// 見た目は Resources/SrdcUI の UXML・USS が持ち、ここは VoiceSession の状態を表示に移すだけ。
+// 見た目は Assets/UI の UXML・USS が持ち、ここは VoiceSession の状態を表示に移すだけ。
+// UIDocument と Panel Settings アセットは BuildIOS がシーンに置く。
 // ELF-MN1 がつながっていても、表示は端末の画面に出す。
 using UnityEngine;
 using UnityEngine.UIElements;
@@ -9,16 +10,16 @@ namespace SrdCompanion
     [RequireComponent(typeof(CompanionApp))]
     public class CompanionHud : MonoBehaviour
     {
-        // iOS のポイント（約 1/160 インチ）と USS の 1px を揃える
-        const float ReferenceDpi = 160f;
         // 返事が終わってから字幕を消すまで
         const float CaptionHoldSeconds = 6f;
         // つながらない状態がこれだけ続いたら「つながりません」にする（それまでは「接続中」）
         const float OfflineAfterSeconds = 8f;
 
+        [Tooltip("画面の表示（BuildIOS が設定する）")]
+        public UIDocument document;
+
         CompanionApp _app;
         VoiceSession _voice;
-        UIDocument _doc;
 
         VisualElement _safe, _pill, _dot, _captions, _credits, _sheet;
         Label _stateLabel, _userCaption, _replyCaption;
@@ -31,27 +32,15 @@ namespace SrdCompanion
         float _hideCaptionsAt = -1;
         bool _captionsShown;
 
-        void Awake()
+        // UIDocument は OnEnable で UI を作るので、出そろった Start で組み立てる
+        void Start()
         {
             _app = GetComponent<CompanionApp>();
+            _voice = _app.voice;
+            _voice.Transcript += OnTranscript;
+            _offlineSince = Time.realtimeSinceStartup;
 
-            var panel = ScriptableObject.CreateInstance<PanelSettings>();
-            panel.name = "SrdcPanelSettings";
-            panel.themeStyleSheet = Resources.Load<ThemeStyleSheet>("SrdcUI/SrdcTheme");
-            panel.scaleMode = PanelScaleMode.ConstantPhysicalSize;
-            panel.referenceDpi = ReferenceDpi;
-            panel.fallbackDpi = ReferenceDpi;
-
-            // 設定を済ませてから有効にする（UIDocument は有効になった時に UI を作る）
-            var go = new GameObject("CompanionHud");
-            go.SetActive(false);
-            go.transform.SetParent(transform, false);
-            _doc = go.AddComponent<UIDocument>();
-            _doc.panelSettings = panel;
-            _doc.visualTreeAsset = Resources.Load<VisualTreeAsset>("SrdcUI/SrdcHud");
-            go.SetActive(true);
-
-            var root = _doc.rootVisualElement;
+            var root = document.rootVisualElement;
             _safe = root.Q("safe");
             _pill = root.Q("state-pill");
             _dot = root.Q("state-dot");
@@ -77,13 +66,6 @@ namespace SrdCompanion
             SetCaption(_replyCaption, "");
         }
 
-        void Start()
-        {
-            _voice = _app.voice;
-            _voice.Transcript += OnTranscript;
-            _offlineSince = Time.realtimeSinceStartup;
-        }
-
         void OnDestroy()
         {
             if (_voice != null) _voice.Transcript -= OnTranscript;
@@ -91,6 +73,7 @@ namespace SrdCompanion
 
         void Update()
         {
+            if (_voice == null) return;
             ApplySafeArea();
             UpdateState();
             UpdateCaptions();
@@ -99,7 +82,7 @@ namespace SrdCompanion
         /// <summary>ノッチ・ホームインジケーターを避ける（Screen.safeArea をパネルの座標に直して余白にする）</summary>
         void ApplySafeArea()
         {
-            var root = _doc.rootVisualElement;
+            var root = document.rootVisualElement;
             var size = new Vector2(root.layout.width, root.layout.height);
             var area = Screen.safeArea;
             if (float.IsNaN(size.x) || size.x <= 0 || Screen.width <= 0) return;

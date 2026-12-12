@@ -13,6 +13,7 @@ using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.Rendering.Universal;
 using UnityEngine.SceneManagement;
+using UnityEngine.UIElements;
 #if UNITY_IOS
 using UnityEditor.iOS.Xcode;
 #endif
@@ -25,6 +26,9 @@ namespace SrdCompanion.Editor
         const string ScenePath = "Assets/Scenes/Main.unity";
         const string AvatarPath = "Assets/Avatar/avatar.vrm";
         const string UrpAssetPath = "Assets/Settings/URP.asset";
+        const string PanelSettingsPath = "Assets/Settings/SrdcPanelSettings.asset";
+        const string HudUxmlPath = "Assets/UI/SrdcHud.uxml";
+        const string ThemePath = "Assets/UI/SrdcTheme.tss";
         const string SrdManagerPrefab = "Assets/SRDisplayUnityPlugin/Runtime/Prefabs/PortraitSRDisplayManager.prefab";
 
         /// <summary>コマンドライン引数（-name 値）。game-ci/unity-builder が -customBuildPath、-buildVersion を、ワークフローが -buildNumber を渡す</summary>
@@ -97,7 +101,8 @@ namespace SrdCompanion.Editor
             EnsureUrp();
             var avatar = EnsureAvatar(); // URP を設定した後に取り込む
             EnsureSrdSettings();
-            EnsureScene(avatar);
+            var panel = EnsurePanelSettings();
+            EnsureScene(avatar, panel);
             AssetDatabase.SaveAssets();
         }
 
@@ -139,7 +144,27 @@ namespace SrdCompanion.Editor
             EditorUtility.SetDirty(settings);
         }
 
-        static void EnsureScene(GameObject avatar)
+        /// <summary>画面の表示（UI Toolkit）の Panel Settings。アセットとしてビルドに入れる（UI と文字のシェーダーはこれが参照して残す）</summary>
+        static PanelSettings EnsurePanelSettings()
+        {
+            var panel = AssetDatabase.LoadAssetAtPath<PanelSettings>(PanelSettingsPath);
+            if (panel == null)
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(PanelSettingsPath));
+                panel = ScriptableObject.CreateInstance<PanelSettings>();
+                AssetDatabase.CreateAsset(panel, PanelSettingsPath);
+            }
+            panel.themeStyleSheet = AssetDatabase.LoadAssetAtPath<ThemeStyleSheet>(ThemePath)
+                ?? throw new BuildFailedException($"テーマが無い: {ThemePath}");
+            // iOS のポイント（約 1/160 インチ）と USS の 1px を揃える
+            panel.scaleMode = PanelScaleMode.ConstantPhysicalSize;
+            panel.referenceDpi = 160;
+            panel.fallbackDpi = 160;
+            EditorUtility.SetDirty(panel);
+            return panel;
+        }
+
+        static void EnsureScene(GameObject avatar, PanelSettings panel)
         {
             if (!File.Exists(ScenePath))
             {
@@ -173,8 +198,28 @@ namespace SrdCompanion.Editor
             if (companion == null) throw new BuildFailedException($"{ScenePath} に CompanionApp が無い");
             companion.avatarPrefab = avatar;
             EditorUtility.SetDirty(companion);
+            EnsureHud(companion, panel);
             EditorSceneManager.SaveScene(opened);
             EditorBuildSettings.scenes = new[] { new EditorBuildSettingsScene(ScenePath, true) };
+        }
+
+        /// <summary>画面の表示: CompanionApp の子に UIDocument を置き、CompanionHud につなぐ</summary>
+        static void EnsureHud(CompanionApp companion, PanelSettings panel)
+        {
+            var tree = AssetDatabase.LoadAssetAtPath<VisualTreeAsset>(HudUxmlPath)
+                ?? throw new BuildFailedException($"画面の表示が無い: {HudUxmlPath}");
+            var hud = companion.GetComponent<CompanionHud>();
+            if (hud == null) hud = companion.gameObject.AddComponent<CompanionHud>();
+            if (hud.document == null)
+            {
+                var go = new GameObject("Hud");
+                go.transform.SetParent(companion.transform, false);
+                hud.document = go.AddComponent<UIDocument>();
+            }
+            hud.document.panelSettings = panel;
+            hud.document.visualTreeAsset = tree;
+            EditorUtility.SetDirty(hud.document);
+            EditorUtility.SetDirty(hud);
         }
 
         /// <summary>書き出し先: -customBuildPath（game-ci/unity-builder が渡す）、無ければ Build/iOS</summary>

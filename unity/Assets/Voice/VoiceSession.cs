@@ -35,18 +35,8 @@ namespace SrdCompanion
         public event Action<string, string, bool> Transcript;
 
         public CompanionState State { get; private set; } = CompanionState.Idle;
-        /// <summary>診断用の状態（ログと e2e の記録用。画面には出さない）</summary>
-        public string Status
-        {
-            get => _status;
-            private set
-            {
-                if (_status == value) return;
-                _status = value;
-                Debug.Log($"[voice] {value}");
-            }
-        }
-        string _status = "";
+        /// <summary>診断用の状態（e2e の記録用。画面にもログにも出さない。発話や返事の本文は入れない）</summary>
+        public string Status { get; private set; } = "";
         public bool IsConnected => _backend != null && _backend.IsOpen;
         /// <summary>会話のセッションが始まっている（session を受けて音声経路ができた）。話しかけられるのはこの間だけ</summary>
         public bool InSession => IsConnected && _voice != null;
@@ -210,7 +200,6 @@ namespace SrdCompanion
                     ReplyEnded?.Invoke(m.replyId, m.interrupted);
                     break;
                 case "transcript":
-                    if (m.final) Status = $"{(m.role == "user" ? "あなた" : "相手")}: {m.text}";
                     Transcript?.Invoke(m.role, m.text, m.final);
                     break;
                 case "session_end":
