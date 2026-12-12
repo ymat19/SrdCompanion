@@ -10,37 +10,17 @@ BUNDLE_ID=com.ymat19.srdcompanion
 OUT="${RUNNER_TEMP:-/tmp}/e2e"
 mkdir -p "$OUT"
 
-# いちばん新しい iOS ランタイムの iPhone を1台作って起動する
-read -r RUNTIME DEVTYPE < <(xcrun simctl list -j runtimes devicetypes | python3 -c '
-import json, sys
-d = json.load(sys.stdin)
-rt = [r for r in d["runtimes"] if r.get("isAvailable") and r["identifier"].startswith("com.apple.CoreSimulator.SimRuntime.iOS")]
-rt.sort(key=lambda r: [int(x) for x in r["version"].split(".")])
-r = rt[-1]
-names = {t["identifier"] for t in r.get("supportedDeviceTypes", [])} or {t["identifier"] for t in d["devicetypes"]}
-iphones = [t for t in d["devicetypes"] if t["identifier"] in names and t["name"].startswith("iPhone") and "SE" not in t["name"]]
-print(r["identifier"], iphones[-1]["identifier"])
-')
-echo "runtime: $RUNTIME, device: $DEVTYPE"
-UDID=$(xcrun simctl create srdc-e2e "$DEVTYPE" "$RUNTIME")
+# シミュレータは boot-simulator.sh が作って起動を始めている（SIM_UDID）。ここでは起動の完了を待つ
+UDID="$SIM_UDID"
 cleanup() { xcrun simctl shutdown "$UDID" >/dev/null 2>&1 || true; xcrun simctl delete "$UDID" >/dev/null 2>&1 || true; }
 trap cleanup EXIT
-xcrun simctl boot "$UDID"
 xcrun simctl bootstatus "$UDID" -b >/dev/null
 
 xcrun simctl install "$UDID" "$APP"
 # 実機で利用者が許可したのと同じ状態にして、本番と同じ声の経路（マイク→認識、再生）で動かす。
 # シミュレータに声は入れられないので、話しかける言葉だけ E2eProbe が文字で送る
 # simctl privacy は GitHub の macOS ランナーで TCC への書き込みを拒否され（Operation not permitted）、音声認識にも対応しない。
-# Detox と同じ AppleSimulatorUtils で、シミュレータの TCC に直接書く。付与できなければここで落とす
-# 外部の tap は信頼を明示しないと読み込まれない（https://docs.brew.sh/Tap-Trust）。信頼するのは使う formula だけにする
-# brew の自動更新（ランナーで約3分）は止める（https://docs.brew.sh/Manpage#environment）
-if ! command -v applesimutils >/dev/null; then
-  export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1
-  brew tap -q wix/brew
-  brew trust --formula wix/brew/applesimutils
-  brew install -q wix/brew/applesimutils
-fi
+# Detox と同じ AppleSimulatorUtils（ワークフローの前のステップで入れる）で、シミュレータの TCC に直接書く。付与できなければここで落とす
 echo "applesimutils $(applesimutils --version)"
 TCC_DB="$HOME/Library/Developer/CoreSimulator/Devices/$UDID/data/Library/TCC/TCC.db"
 # 付与した結果（TCC の service と auth_value。2 が許可）。許可が効かなかったときに、どの権限かを見分けるために出す
