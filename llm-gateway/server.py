@@ -45,6 +45,13 @@ def dump(obj) -> dict:
     return json.loads(json.dumps(obj, default=lambda o: getattr(o, "__dict__", str(o))))
 
 
+def _has_text(chunk) -> bool:
+    try:
+        return any((c.get("delta") or {}).get("content") for c in dump(chunk).get("choices") or [])
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def error_status(exc: BaseException) -> int:
     if isinstance(exc, directsdk.RequestRejected):
         return 404 if isinstance(exc, directsdk.ClaudeModelNotFound) else 400
@@ -133,11 +140,16 @@ def make_handler(gw: Gateway):
             self.end_headers()
             self.close_connection = True
             first = True
+            first_text = True
             try:
                 for chunk in stream:
                     if first:
                         first = False
                         log.info("first chunk in %.2fs", time.monotonic() - started)
+                    if first_text and _has_text(chunk):
+                        # 遅れの切り分け用: 最初のチャンクまでが枠待ちと claude の起動、ここまでが API の応答
+                        first_text = False
+                        log.info("first text in %.2fs", time.monotonic() - started)
                     self.wfile.write(b"data: " + json.dumps(dump(chunk), ensure_ascii=False).encode() + b"\n\n")
                     self.wfile.flush()
                 self.wfile.write(b"data: [DONE]\n\n")
