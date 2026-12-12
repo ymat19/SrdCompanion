@@ -38,6 +38,18 @@ function synth(voiceId: string, text: string): Promise<Buffer> {
   })
 }
 
+// 同時に話せる数に上限がある（rate_limited）。1本ずつ、断られたら待って再試行する。
+async function synthRetry(voiceId: string, text: string): Promise<Buffer> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await synth(voiceId, text)
+    } catch (e) {
+      if (attempt >= 10 || !(e as Error).message.startsWith('rate_limited')) throw e
+      await new Promise((r) => setTimeout(r, 2000 * attempt))
+    }
+  }
+}
+
 const res = await fetch(`${baseUrl}/v1/voices`, { headers })
 if (!res.ok) throw new Error(`GET /v1/voices: ${res.status}`)
 const { voices } = (await res.json()) as { voices: Voice[] }
@@ -51,7 +63,7 @@ async function worker() {
     const v = results[next++]
     for (const [i, text] of texts.entries()) {
       try {
-        const pcm = await synth(v.id, text)
+        const pcm = await synthRetry(v.id, text)
         const file = `${v.id}_${i}.pcm`
         writeFileSync(join(outDir, file), pcm)
         v.samples.push({ text, file })
@@ -62,5 +74,5 @@ async function worker() {
     console.log(`${v.id}: ${v.samples.map((s) => (s.file ? 'ok' : `NG ${s.error}`)).join(', ')}`)
   }
 }
-await Promise.all(Array.from({ length: 4 }, worker))
+await Promise.all(Array.from({ length: 1 }, worker))
 writeFileSync(join(outDir, 'voices.json'), JSON.stringify({ model, texts, voices: results }, null, 2))
