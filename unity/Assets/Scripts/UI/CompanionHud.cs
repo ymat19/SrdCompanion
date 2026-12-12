@@ -38,6 +38,7 @@ namespace SrdCompanion
         Vector2 _panelSize;
         float _offlineSince, _level, _hideAt = -1;
         int _dotIndex;
+        bool _interimNoted;
 
         /// <summary>e2e 用: 吹き出しが見えているか（文字が入っていて、隠しておらず、画面に置かれている）と、その文字</summary>
         public bool UserBubbleShown => Shown(_userBubble, _userText);
@@ -173,7 +174,9 @@ namespace SrdCompanion
         void OnUserTranscript(string text, bool final)
         {
             if (string.IsNullOrWhiteSpace(text)) return;
-            HudDiagnostics.Transcript(final ? "user_final" : "user_interim", text.Length);
+            // 途中経過は発話ごとに最初の 1 回だけ残す（ブレッドクラムは 100 件までなので、途中経過で埋めない）
+            if (final || !_interimNoted) HudDiagnostics.Transcript(final ? "user_final" : "user_interim", text.Length);
+            _interimNoted = !final;
             _userText.text = text;
             _userBubble.EnableInClassList("is-interim", !final);
             _userBubble.RemoveFromClassList("is-hidden");
