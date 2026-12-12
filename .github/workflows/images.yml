@@ -1,5 +1,5 @@
 # backend と llm-gateway のコンテナイメージを作り、main では GHCR に出す。
-# 自宅 LXC の watchtower がこのイメージを自動で取り込む（deploy/README.md）。
+# 自宅 LXC の srdc-sync.timer がこのイメージを取り込む（deploy/README.md）。
 # Linux ランナーだけで完結する。
 name: images
 
@@ -97,20 +97,12 @@ jobs:
           sed -i "s/^SHARED_TOKEN=.*/SHARED_TOKEN=ci-$(openssl rand -hex 8)/; s/^ANIWAFFLE_API_KEY=.*/ANIWAFFLE_API_KEY=unused/" .env
           echo "IMAGE_PREFIX=${REGISTRY}/${GITHUB_REPOSITORY_OWNER,,}/srdcompanion" >> .env
           if [ "$PUSH" = true ]; then docker compose pull backend llm-gateway; fi
-          docker compose up -d --pull never backend llm-gateway
+          docker compose up -d --pull never
           for i in $(seq 1 30); do curl -fsS http://127.0.0.1:8080/healthz && break; sleep 2; done
           curl -fsS http://127.0.0.1:8080/healthz
           docker compose exec -T backend node -e "fetch('http://llm-gateway:8000/healthz').then(r=>r.text()).then(console.log)"
           # llm-gateway はホストに出ていない
           ! curl -fsS --max-time 2 http://127.0.0.1:8000/healthz
-      - name: Watchtower config is valid
-        working-directory: deploy
-        run: |
-          docker compose config --quiet
-          docker compose up -d watchtower
-          sleep 5
-          docker compose ps watchtower --format '{{.State}}' | grep -q running
-          docker compose logs --no-color watchtower | tail -20
       - name: Logs
         if: always()
         working-directory: deploy

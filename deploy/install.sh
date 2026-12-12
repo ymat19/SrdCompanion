@@ -131,6 +131,8 @@ if [ "${SRDC_SKIP_ASSETS:-}" != 1 ]; then
   if [ -n "${ASSETS_DEPLOY_KEY:-}" ]; then
     # 秘密鍵の中身を環境変数で渡されたとき
     umask 077; printf '%s\n' "$ASSETS_DEPLOY_KEY" > "$KEY"; umask 022
+    # 隣の .pub が古い鍵のままだと ssh が食い違う公開鍵を出して拒否されるので作り直す
+    ssh-keygen -y -f "$KEY" > "$KEY.pub"
   elif [ ! -f "$KEY" ]; then
     ssh-keygen -q -t ed25519 -N '' -C "srdcompanion-lxc" -f "$KEY"
     log "素材リポジトリ用のデプロイキーを作った: $KEY"
