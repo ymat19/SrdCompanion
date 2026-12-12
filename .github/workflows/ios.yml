@@ -262,12 +262,14 @@ jobs:
           mkdir -p ~/.ssh
           curl -fsS https://api.github.com/meta | python3 -c 'import json,sys; [print("github.com", k) for k in json.load(sys.stdin)["ssh_keys"]]' >> ~/.ssh/known_hosts
           command -v fastlane >/dev/null || brew install -q fastlane
+          # setup_ci が作る一時キーチェーン（パスワードは空）。fastlane run は1回ごとに別プロセスなので、match には名前を明示する
           fastlane run setup_ci
           match() {
             fastlane run match type:appstore "readonly:$1" \
               app_identifier:"$BUNDLE_ID" team_id:"$APPLE_TEAM_ID" \
               git_url:git@github.com:ymat19/SrdCompanion-assets.git git_branch:match \
-              api_key_path:"$RUNNER_TEMP/asc/key.json"
+              api_key_path:"$RUNNER_TEMP/asc/key.json" \
+              keychain_name:fastlane_tmp_keychain keychain_password:""
           }
           # まだ作っていなければ1回だけ作って push する（以後は読むだけ）
           match true || match false
