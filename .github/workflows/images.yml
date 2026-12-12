@@ -1,4 +1,4 @@
-# backend と llm-gateway のコンテナイメージを作り、main では GHCR に出して deploy/compose.yaml をそのイメージ（tag と digest）に書き換えてコミットする。
+# backend と llm-gateway のコンテナイメージを作り、main では GHCR に出して、同じジョブの中で deploy/compose.yaml をそのイメージ（tag と digest）に書き換えてコミットする。
 # 自宅 LXC の doco-cd がそのコミットを取り込む（.doco-cd.yml、deploy/README.md）。戻すときはそのコミットを git revert する。
 # Linux ランナーだけで完結する。書き換えのコミットは GITHUB_TOKEN で push するので、他のワークフローは起動しない。
 name: images
@@ -27,6 +27,9 @@ env:
 jobs:
   build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write   # main で deploy/compose.yaml の固定をコミットする
+      packages: write
     strategy:
       matrix:
         component: [backend, llm-gateway]
@@ -49,7 +52,8 @@ jobs:
             type=sha,format=short
           labels: |
             org.opencontainers.image.title=srdcompanion-${{ matrix.component }}
-      - uses: docker/build-push-action@v6
+      - id: push
+        uses: docker/build-push-action@v6
         with:
           context: .
           file: ${{ matrix.component }}/Dockerfile
@@ -60,6 +64,25 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha,scope=${{ matrix.component }}
           cache-to: type=gha,mode=max,scope=${{ matrix.component }}
+      # main: deploy/compose.yaml のこのイメージの行を、今のコミットの tag と digest に書き換えてコミットする。
+      # イメージごとに出来た時点で反映する（もう一方のイメージを待たない）
+      - name: Pin in deploy/compose.yaml
+        if: env.PUSH == 'true'
+        env:
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: |
+          [[ "$DIGEST" == sha256:* ]]
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          for i in 1 2 3 4 5; do
+            git fetch -q origin main && git reset -q --hard origin/main
+            sed -i -E "s#^(    image: $IMAGE):.*#\1:sha-${GITHUB_SHA::7}@$DIGEST#" deploy/compose.yaml
+            git diff --quiet && exit 0
+            git commit -qam "deploy: ${{ matrix.component }} を sha-${GITHUB_SHA::7} に固定"
+            git push -q origin HEAD:main && exit 0
+            sleep $((i * 2))
+          done
+          exit 1
       - name: Save image for the deploy check
         if: env.PUSH != 'true'
         run: |
@@ -72,42 +95,11 @@ jobs:
           path: /tmp/${{ matrix.component }}.tar
           retention-days: 1
 
-  # main: deploy/compose.yaml の image を今のコミットのイメージ（tag と digest）に書き換えてコミットする
-  pin:
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
-    needs: [build]
-    permissions:
-      contents: write
-      packages: read
-    steps:
-      - uses: actions/checkout@v4
-      - uses: docker/setup-buildx-action@v3
-      - name: Pin images
-        run: |
-          short="${GITHUB_SHA::7}"
-          for c in backend llm-gateway; do
-            img="${REGISTRY}/${GITHUB_REPOSITORY_OWNER,,}/srdcompanion-$c"
-            digest=$(docker buildx imagetools inspect "$img:sha-$short" --format '{{json .Manifest}}' | jq -r .digest)
-            [[ "$digest" == sha256:* ]]
-            sed -i -E "s#^(    image: $img):.*#\1:sha-$short@$digest#" deploy/compose.yaml
-          done
-          git diff --stat
-      - name: Commit
-        run: |
-          git diff --quiet && exit 0
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git commit -qam "deploy: イメージを sha-${GITHUB_SHA::7} に固定"
-          for i in 1 2 3 4; do git pull -q --rebase origin main && git push -q origin HEAD:main && exit 0; sleep $((i * 3)); done
-          exit 1
-
   # deploy/compose.yaml で、出来たイメージ（PR ではビルドしたもの、main では固定したもの）が起動することを確かめる。
   # main では反映を待たせず、doco-cd の取り込みと並行して動く
   deploy-check:
-    if: ${{ !cancelled() && !failure() }}
     runs-on: ubuntu-latest
-    needs: [build, pin]
+    needs: [build]
     steps:
       - uses: actions/checkout@v4
         with:
