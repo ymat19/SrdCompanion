@@ -280,10 +280,10 @@ jobs:
           retention-days: 1
 
   # TestFlight に上げて配るのは main への push のときだけ（ブランチや PR の実行からは上げない）。
-  # 検証ゲート（IPA の中身の確認と e2e スモーク）が入るまで止める。ゲートを作るときに `false &&` を外し、needs にゲートを足す
+  # リードタイムを優先し、検証を待たずに上げる。検証は並行して走らせ、失敗したらそのビルドを取り下げる
   testflight:
     needs: sign
-    if: false && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
