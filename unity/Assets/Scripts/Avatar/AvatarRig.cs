@@ -45,6 +45,7 @@ namespace SrdCompanion
             if (LipSync != null) Destroy(LipSync);
             Expression = avatar.gameObject.AddComponent<AvatarExpression>();
             Expression.Bind(avatar, Scheduler);
+            if (voice != null) Expression.SetState(voice.State);
             LipSync = avatar.gameObject.AddComponent<LipSync>();
             LipSync.Bind(avatar, Scheduler, voice != null ? () => voice.LipSyncLevel : (System.Func<float>)null);
         }
@@ -54,6 +55,7 @@ namespace SrdCompanion
         // 割り込み（利用者が話し始めた）と切断では、声の終わりを待たずに表情と口を戻す
         void OnStateChanged(CompanionState s)
         {
+            if (Expression != null) Expression.SetState(s);
             if (s == CompanionState.Listening || (s == CompanionState.Idle && !voice.IsConnected)) Scheduler.Cancel();
         }
 

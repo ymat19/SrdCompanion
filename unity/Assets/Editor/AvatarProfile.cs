@@ -1,6 +1,8 @@
-// アバターごとの調整（ビルド時の入力）。CI が VRM（Assets/Avatar/avatar.vrm）と一緒に Assets/Avatar/avatar.json に置く。無ければ何も外さない。
-// 例は unity/AvatarProfiles/。どの VRM でも、実行時は VRM 標準の表情と Humanoid のボーンだけを使う。
+// アバターごとの設定（ビルド時の入力）。unity/Avatars/<id>/profile.json を CI が Assets/Avatar/avatar.json に置く。無ければ VRM をそのまま使う。
+// モデル独自の表情（VRM 1.0 のカスタム表情として足す）、意図（感情・音・身振り・状態）からその表情への対応、しっぽ、見た目の固定値を持つ。
+// 対応の無い意図は、Cue の expression（VRM 標準の表情）で出す。
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using Newtonsoft.Json;
@@ -12,12 +14,74 @@ namespace SrdCompanion.Editor
     [Serializable]
     public class AvatarProfile
     {
+        [Tooltip("VRM の非公開の素材リポジトリ内のパス（CI が読む）")]
+        public string vrm = "";
         [Tooltip("クレジットに出すアバターの表記。空なら VRM のメタ（名前・作者・著作権表記）から作る")]
         public string credit = "";
         [Tooltip("Prefab Variant で外す GameObject の名前（メッシュなど。子も外れる）")]
         public string[] removeObjects = Array.Empty<string>();
         [Tooltip("外す揺れもの（SpringBone）の joint 名の前方一致。当たる Spring と joint を外す")]
         public string[] removeSpringBoneJointPrefixes = Array.Empty<string>();
+        [Tooltip("足す表情。name が VRM 標準の表情名（surprised など）ならその表情を差し替え、それ以外はカスタム表情")]
+        public ExpressionDef[] expressions = Array.Empty<ExpressionDef>();
+        [Tooltip("意図（emotion.happy、sound.laughing、gesture.hello、state.thinking、state.dozing）→ 表情")]
+        public Dictionary<string, IntentDef> intents = new Dictionary<string, IntentDef>();
+        [Tooltip("会話が無いまま待機がこれだけ続いたら state.dozing（秒。0 で使わない）")]
+        public float dozeAfterSeconds;
+        [Tooltip("しっぽ（手続きで動かす）。無ければ動かさない")]
+        public TailDef tail;
+        [Tooltip("見た目の固定値（ブレンドシェイプ）")]
+        public BindDef[] staticShapes = Array.Empty<BindDef>();
+
+        [Serializable]
+        public class BindDef
+        {
+            public string shape;
+            public float weight = 1f;
+            [Tooltip("メッシュ（GameObject）の名前。省略するとその shape を持つ全メッシュ")]
+            public string mesh;
+        }
+
+        [Serializable]
+        public class ExpressionDef
+        {
+            public string name;
+            public BindDef[] binds = Array.Empty<BindDef>();
+            [Tooltip("none / block / blend（VRM 1.0 の override）")]
+            public string overrideBlink = "none";
+            public string overrideMouth = "none";
+            public string overrideLookAt = "none";
+            public bool isBinary;
+        }
+
+        [Serializable]
+        public class IntentDef
+        {
+            [Tooltip("顔の表情名")] public string face;
+            [Tooltip("話していない間だけ出す口の表情名")] public string silentMouth;
+            [Tooltip("漫符などを別の層で出す表情名")] public string effect;
+            [Tooltip("effect を出す秒数")] public float effectSeconds = 2f;
+            [Tooltip("face を出す秒数。0 なら Cue の長さ（状態はその状態の間）")] public float seconds;
+            [Tooltip("強さ")] public float weight = 1f;
+        }
+
+        [Serializable]
+        public class TailDef
+        {
+            [Tooltip("しっぽの根元のボーン名。子を1本ずつたどって節にする（_end は除く）。揺れものは removeSpringBoneJointPrefixes で外しておく")]
+            public string root;
+            [Tooltip("節ごとの位相の遅れ（ラジアン）")] public float phaseLag = 0.6f;
+            [Tooltip("状態（idle、listening、thinking、speaking）か感情・音の名前 → 振り方")]
+            public Dictionary<string, TailPoseDef> poses = new Dictionary<string, TailPoseDef>();
+        }
+
+        [Serializable]
+        public class TailPoseDef
+        {
+            [Tooltip("先端での左右の振れ幅（度）")] public float amplitude;
+            [Tooltip("振る速さ（Hz）")] public float frequency;
+            [Tooltip("先端での持ち上げ（度、負で垂れる）")] public float lift;
+        }
 
         public static AvatarProfile Load(string path)
         {
@@ -30,8 +94,28 @@ namespace SrdCompanion.Editor
             if (profile == null) throw new BuildFailedException($"アバター設定が空: {path}");
             profile.removeObjects ??= Array.Empty<string>();
             profile.removeSpringBoneJointPrefixes ??= Array.Empty<string>();
+            profile.expressions ??= Array.Empty<ExpressionDef>();
+            profile.intents ??= new Dictionary<string, IntentDef>();
+            profile.staticShapes ??= Array.Empty<BindDef>();
+            profile.Validate(path);
             return profile;
         }
+
+        /// <summary>意図が指す表情名のうち、VRM 標準でも expressions でもないものはビルドを止める（VRM に有るかは取り込み後に確かめる）</summary>
+        void Validate(string path)
+        {
+            foreach (var e in expressions)
+            {
+                if (string.IsNullOrWhiteSpace(e.name)) throw new BuildFailedException($"{path}: 名前の無い表情がある");
+                if (e.binds == null || e.binds.Length == 0) throw new BuildFailedException($"{path}: 表情「{e.name}」に binds が無い");
+                foreach (var o in new[] { e.overrideBlink, e.overrideMouth, e.overrideLookAt })
+                    if (o != "none" && o != "block" && o != "blend") throw new BuildFailedException($"{path}: 表情「{e.name}」の override「{o}」は none / block / blend のどれか");
+            }
+            if (tail != null && string.IsNullOrWhiteSpace(tail.root)) throw new BuildFailedException($"{path}: tail.root が無い");
+        }
+
+        public IEnumerable<string> ReferencedExpressions() =>
+            intents.Values.SelectMany(i => new[] { i.face, i.silentMouth, i.effect }).Where(n => !string.IsNullOrEmpty(n)).Distinct();
 
         /// <summary>VRM のメタからクレジットを作る。VRM 0.x も取り込み時に 1.0 へ移行され、title・author が Name・Authors に入る</summary>
         public static string CreditFromMeta(UniVRM10.VRM10ObjectMeta meta)
@@ -40,7 +124,7 @@ namespace SrdCompanion.Editor
             var name = meta.Name?.Trim() ?? "";
             var by = !string.IsNullOrWhiteSpace(meta.CopyrightInformation)
                 ? meta.CopyrightInformation.Trim()
-                : string.Join(", ", (meta.Authors ?? new System.Collections.Generic.List<string>()).Where(a => !string.IsNullOrWhiteSpace(a)).Select(a => a.Trim()));
+                : string.Join(", ", (meta.Authors ?? new List<string>()).Where(a => !string.IsNullOrWhiteSpace(a)).Select(a => a.Trim()));
             if (name.Length == 0) return by.Length == 0 ? "" : $"アバター: {by}";
             return by.Length == 0 ? $"アバター「{name}」" : $"アバター「{name}」 {by}";
         }

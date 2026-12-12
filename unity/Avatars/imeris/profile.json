@@ -1,0 +1,573 @@
+{
+  "vrm": "vrm/IMERIS.vrm",
+  "credit": "アバター「イメリス」 ©ジンゴ",
+  "removeObjects": [
+    "Imeris_demon"
+  ],
+  "removeSpringBoneJointPrefixes": [
+    "Wing_",
+    "Tail"
+  ],
+  "expressions": [
+    {
+      "name": "surprised",
+      "binds": [
+        {
+          "shape": "eye_open",
+          "weight": 1.0
+        },
+        {
+          "shape": "eye_pupil_small",
+          "weight": 0.5
+        },
+        {
+          "shape": "brow_surprised",
+          "weight": 1.0
+        }
+      ],
+      "overrideBlink": "block"
+    },
+    {
+      "name": "imeris_happy",
+      "binds": [
+        {
+          "shape": "eye_happy",
+          "weight": 1.0
+        },
+        {
+          "shape": "brow_joy",
+          "weight": 0.6
+        },
+        {
+          "shape": "option_cheek",
+          "weight": 0.3
+        }
+      ],
+      "overrideBlink": "block"
+    },
+    {
+      "name": "imeris_sad",
+      "binds": [
+        {
+          "shape": "eye_sad",
+          "weight": 0.7
+        },
+        {
+          "shape": "brow_sad",
+          "weight": 1.0
+        },
+        {
+          "shape": "eye_under_up 2",
+          "weight": 0.4
+        }
+      ],
+      "overrideBlink": "block"
+    },
+    {
+      "name": "imeris_angry",
+      "binds": [
+        {
+          "shape": "eye_angry",
+          "weight": 0.7
+        },
+        {
+          "shape": "eye_jito",
+          "weight": 0.5
+        },
+        {
+          "shape": "brow_anger",
+          "weight": 1.0
+        }
+      ],
+      "overrideBlink": "block"
+    },
+    {
+      "name": "imeris_afraid",
+      "binds": [
+        {
+          "shape": "eye_open",
+          "weight": 0.6
+        },
+        {
+          "shape": "brow_trouble",
+          "weight": 1.0
+        },
+        {
+          "shape": "option_sweat",
+          "weight": 1.0
+        }
+      ],
+      "overrideBlink": "block"
+    },
+    {
+      "name": "imeris_disgusted",
+      "binds": [
+        {
+          "shape": "eye_jito",
+          "weight": 1.0
+        },
+        {
+          "shape": "brow_anger 2",
+          "weight": 0.6
+        }
+      ],
+      "overrideBlink": "block"
+    },
+    {
+      "name": "imeris_embarrassed",
+      "binds": [
+        {
+          "shape": "eye_nagomi",
+          "weight": 0.6
+        },
+        {
+          "shape": "brow_trouble",
+          "weight": 0.8
+        },
+        {
+          "shape": "option_cheek",
+          "weight": 1.0
+        }
+      ],
+      "overrideBlink": "block"
+    },
+    {
+      "name": "imeris_laughing",
+      "binds": [
+        {
+          "shape": "eye_> <",
+          "weight": 1.0
+        },
+        {
+          "shape": "brow_joy",
+          "weight": 1.0
+        },
+        {
+          "shape": "option_cheek",
+          "weight": 0.5
+        }
+      ],
+      "overrideBlink": "block"
+    },
+    {
+      "name": "imeris_gasping",
+      "binds": [
+        {
+          "shape": "eye_O_O",
+          "weight": 1.0
+        },
+        {
+          "shape": "brow_surprised",
+          "weight": 1.0
+        }
+      ],
+      "overrideBlink": "block"
+    },
+    {
+      "name": "imeris_sighing",
+      "binds": [
+        {
+          "shape": "eye_nagomi",
+          "weight": 0.6
+        },
+        {
+          "shape": "brow_trouble",
+          "weight": 0.5
+        }
+      ],
+      "overrideBlink": "block"
+    },
+    {
+      "name": "imeris_sniffing",
+      "binds": [
+        {
+          "shape": "eye_sad",
+          "weight": 0.4
+        },
+        {
+          "shape": "brow_sad",
+          "weight": 0.6
+        },
+        {
+          "shape": "option_tear",
+          "weight": 0.5
+        }
+      ],
+      "overrideBlink": "block"
+    },
+    {
+      "name": "imeris_groaning",
+      "binds": [
+        {
+          "shape": "eye_jito",
+          "weight": 0.6
+        },
+        {
+          "shape": "brow_trouble 2",
+          "weight": 0.8
+        }
+      ],
+      "overrideBlink": "block"
+    },
+    {
+      "name": "imeris_crying",
+      "binds": [
+        {
+          "shape": "eye_sad",
+          "weight": 1.0
+        },
+        {
+          "shape": "brow_sad",
+          "weight": 1.0
+        },
+        {
+          "shape": "option_tear",
+          "weight": 1.0
+        }
+      ],
+      "overrideBlink": "block"
+    },
+    {
+      "name": "imeris_thinking",
+      "binds": [
+        {
+          "shape": "brow_trouble",
+          "weight": 0.3
+        }
+      ],
+      "overrideBlink": "none"
+    },
+    {
+      "name": "imeris_dozing",
+      "binds": [
+        {
+          "shape": "eye_close",
+          "weight": 0.8
+        }
+      ],
+      "overrideBlink": "block"
+    },
+    {
+      "name": "imeris_cheer",
+      "binds": [
+        {
+          "shape": "option_kirakira",
+          "weight": 1.0
+        }
+      ],
+      "overrideBlink": "none"
+    },
+    {
+      "name": "imeris_mouth_smile",
+      "binds": [
+        {
+          "shape": "mouth_smile",
+          "weight": 1.0
+        }
+      ]
+    },
+    {
+      "name": "imeris_mouth_sad",
+      "binds": [
+        {
+          "shape": "mouth_sad",
+          "weight": 1.0
+        }
+      ]
+    },
+    {
+      "name": "imeris_mouth_pout",
+      "binds": [
+        {
+          "shape": "mouth_∧",
+          "weight": 1.0
+        }
+      ]
+    },
+    {
+      "name": "imeris_mouth_pout_light",
+      "binds": [
+        {
+          "shape": "mouth_∧",
+          "weight": 0.6
+        }
+      ]
+    },
+    {
+      "name": "imeris_mouth_o",
+      "binds": [
+        {
+          "shape": "mouth_○",
+          "weight": 1.0
+        }
+      ]
+    },
+    {
+      "name": "imeris_mouth_sad2",
+      "binds": [
+        {
+          "shape": "mouth_sad 2",
+          "weight": 1.0
+        }
+      ]
+    },
+    {
+      "name": "imeris_mouth_awawa",
+      "binds": [
+        {
+          "shape": "mouth_awawa",
+          "weight": 1.0
+        }
+      ]
+    },
+    {
+      "name": "imeris_fx_music",
+      "binds": [
+        {
+          "shape": "emotion_music",
+          "weight": 1.0
+        }
+      ]
+    },
+    {
+      "name": "imeris_fx_angry",
+      "binds": [
+        {
+          "shape": "emotion_angry",
+          "weight": 1.0
+        }
+      ]
+    },
+    {
+      "name": "imeris_fx_exclaim",
+      "binds": [
+        {
+          "shape": "emotion_!",
+          "weight": 1.0
+        }
+      ]
+    },
+    {
+      "name": "imeris_fx_question",
+      "binds": [
+        {
+          "shape": "emotion_?",
+          "weight": 1.0
+        }
+      ]
+    },
+    {
+      "name": "imeris_fx_sweat",
+      "binds": [
+        {
+          "shape": "emotion_sweat",
+          "weight": 1.0
+        }
+      ]
+    },
+    {
+      "name": "imeris_fx_sweat2",
+      "binds": [
+        {
+          "shape": "emotion_sweat 2",
+          "weight": 1.0
+        }
+      ]
+    },
+    {
+      "name": "imeris_fx_zzZ",
+      "binds": [
+        {
+          "shape": "emotion_zzZ",
+          "weight": 1.0
+        }
+      ]
+    },
+    {
+      "name": "imeris_fx_spark",
+      "binds": [
+        {
+          "shape": "emotion_spark",
+          "weight": 1.0
+        }
+      ]
+    },
+    {
+      "name": "imeris_fx_despair",
+      "binds": [
+        {
+          "shape": "emotion_despair",
+          "weight": 1.0
+        }
+      ]
+    }
+  ],
+  "intents": {
+    "emotion.happy": {
+      "face": "imeris_happy",
+      "silentMouth": "imeris_mouth_smile",
+      "effect": "imeris_fx_music",
+      "effectSeconds": 2.5
+    },
+    "emotion.sad": {
+      "face": "imeris_sad",
+      "silentMouth": "imeris_mouth_sad"
+    },
+    "emotion.angry": {
+      "face": "imeris_angry",
+      "silentMouth": "imeris_mouth_pout",
+      "effect": "imeris_fx_angry",
+      "effectSeconds": 2.5
+    },
+    "emotion.surprised": {
+      "face": "surprised",
+      "silentMouth": "imeris_mouth_o",
+      "effect": "imeris_fx_exclaim",
+      "effectSeconds": 1.5
+    },
+    "emotion.afraid": {
+      "face": "imeris_afraid",
+      "silentMouth": "imeris_mouth_sad2",
+      "effect": "imeris_fx_sweat",
+      "effectSeconds": 2.5
+    },
+    "emotion.disgusted": {
+      "face": "imeris_disgusted",
+      "silentMouth": "imeris_mouth_pout_light"
+    },
+    "emotion.embarrassed": {
+      "face": "imeris_embarrassed",
+      "silentMouth": "imeris_mouth_awawa",
+      "effect": "imeris_fx_sweat2",
+      "effectSeconds": 2.5
+    },
+    "sound.laughing": {
+      "face": "imeris_laughing"
+    },
+    "sound.gasping": {
+      "face": "imeris_gasping",
+      "effect": "imeris_fx_exclaim",
+      "effectSeconds": 1.5
+    },
+    "sound.sighing": {
+      "face": "imeris_sighing"
+    },
+    "sound.sniffing": {
+      "face": "imeris_sniffing"
+    },
+    "sound.groaning": {
+      "face": "imeris_groaning",
+      "effect": "imeris_fx_despair",
+      "effectSeconds": 2.5
+    },
+    "sound.crying": {
+      "face": "imeris_crying"
+    },
+    "state.thinking": {
+      "face": "imeris_thinking",
+      "effect": "imeris_fx_question",
+      "effectSeconds": 2.5
+    },
+    "state.dozing": {
+      "face": "imeris_dozing",
+      "effect": "imeris_fx_zzZ",
+      "effectSeconds": 2.5
+    },
+    "gesture.hello": {
+      "face": "blinkLeft",
+      "seconds": 0.5
+    },
+    "gesture.bye": {
+      "face": "blinkLeft",
+      "seconds": 0.5
+    },
+    "gesture.cheer": {
+      "face": "imeris_cheer",
+      "effect": "imeris_fx_spark",
+      "effectSeconds": 2.0,
+      "seconds": 2.0
+    }
+  },
+  "dozeAfterSeconds": 600,
+  "tail": {
+    "root": "Tail",
+    "phaseLag": 0.6,
+    "poses": {
+      "idle": {
+        "amplitude": 12,
+        "frequency": 0.35,
+        "lift": 0
+      },
+      "listening": {
+        "amplitude": 8,
+        "frequency": 0.5,
+        "lift": 10
+      },
+      "thinking": {
+        "amplitude": 6,
+        "frequency": 0.25,
+        "lift": 0
+      },
+      "speaking": {
+        "amplitude": 14,
+        "frequency": 0.6,
+        "lift": 5
+      },
+      "happy": {
+        "amplitude": 35,
+        "frequency": 1.6,
+        "lift": 20
+      },
+      "laughing": {
+        "amplitude": 35,
+        "frequency": 2.0,
+        "lift": 20
+      },
+      "sad": {
+        "amplitude": 4,
+        "frequency": 0.2,
+        "lift": -30
+      },
+      "crying": {
+        "amplitude": 2,
+        "frequency": 0.2,
+        "lift": -35
+      },
+      "angry": {
+        "amplitude": 18,
+        "frequency": 2.6,
+        "lift": 15
+      },
+      "surprised": {
+        "amplitude": 8,
+        "frequency": 0.3,
+        "lift": 40
+      },
+      "gasping": {
+        "amplitude": 8,
+        "frequency": 0.3,
+        "lift": 40
+      },
+      "afraid": {
+        "amplitude": 6,
+        "frequency": 1.0,
+        "lift": -25
+      },
+      "embarrassed": {
+        "amplitude": 15,
+        "frequency": 1.2,
+        "lift": -5
+      },
+      "disgusted": {
+        "amplitude": 10,
+        "frequency": 0.8,
+        "lift": 0
+      },
+      "sighing": {
+        "amplitude": 6,
+        "frequency": 0.3,
+        "lift": -15
+      }
+    }
+  }
+}

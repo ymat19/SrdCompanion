@@ -25,11 +25,9 @@ env:
   APPLE_TEAM_ID: GQS8X89U4M
   BUNDLE_ID: com.ymat19.srdcompanion
   APP_VERSION: 0.1.0
-  # アバター（ビルド時の入力、どの VRM でもよい）。AVATAR_VRM は非公開の素材リポジトリ内の VRM のパス、
-  # AVATAR_PROFILE はアバターごとの調整（このリポジトリ内の JSON、空なら調整なし）。
-  # リポジトリの Actions variables の同名の値で差し替える。どちらも未設定ならこのリポジトリの配布ビルド（イメリス）
-  AVATAR_VRM: ${{ vars.AVATAR_VRM || 'vrm/IMERIS.vrm' }}
-  AVATAR_PROFILE: ${{ vars.AVATAR_PROFILE || (!vars.AVATAR_VRM && 'unity/AvatarProfiles/imeris.json' || '') }}
+  # アバター（ビルド時の入力）。unity/Avatars/<id>/profile.json の id。VRM（非公開の素材リポジトリ内のパス）も profile が決める。
+  # リポジトリの Actions variables の AVATAR で差し替える。未設定ならイメリス
+  AVATAR: ${{ vars.AVATAR || 'imeris' }}
 
 jobs:
   # Unity を使わずに回せる C# の単体テスト（Linux）
@@ -68,8 +66,7 @@ jobs:
         with:
           ssh-key: ${{ secrets.ASSETS_REPO_SSH_KEY }}
           image: ${{ env.UNITY_IMAGE }}
-          avatar-vrm: ${{ env.AVATAR_VRM }}
-          avatar-profile: ${{ env.AVATAR_PROFILE }}
+          avatar: ${{ env.AVATAR }}
 
       - name: Build Xcode project
         uses: game-ci/unity-builder@v4
@@ -150,8 +147,7 @@ jobs:
         with:
           ssh-key: ${{ secrets.ASSETS_REPO_SSH_KEY }}
           image: ${{ env.UNITY_IMAGE }}
-          avatar-vrm: ${{ env.AVATAR_VRM }}
-          avatar-profile: ${{ env.AVATAR_PROFILE }}
+          avatar: ${{ env.AVATAR }}
 
       - name: Build Xcode project for the iOS Simulator
         uses: game-ci/unity-builder@v4
