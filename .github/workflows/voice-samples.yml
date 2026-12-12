@@ -1,13 +1,16 @@
 name: voice-samples
 
-# Aniwaffle のプリセット音声の見本を作る。手動実行のみ。
-# リポジトリが公開なので、成果物は入力の age 公開鍵で暗号化してから上げる。
+# Aniwaffle のプリセット音声の見本を作る。
+# 手動実行か、.github/voice-samples.age-recipient を変えた push で動く。
+# リポジトリが公開なので、成果物は age 公開鍵（入力か上のファイル）で暗号化してから上げる。
 on:
   workflow_dispatch:
     inputs:
       age_recipient:
-        description: 成果物を暗号化する age 公開鍵（age1...）
-        required: true
+        description: 成果物を暗号化する age 公開鍵（age1...）。空ならファイルの鍵
+        required: false
+  push:
+    paths: ['.github/voice-samples.age-recipient']
 
 permissions:
   contents: read
@@ -29,6 +32,7 @@ jobs:
         env:
           AGE_RECIPIENT: ${{ inputs.age_recipient }}
         run: |
+          AGE_RECIPIENT="${AGE_RECIPIENT:-$(tr -d '[:space:]' < "$GITHUB_WORKSPACE/.github/voice-samples.age-recipient")}"
           [[ "$AGE_RECIPIENT" =~ ^age1[0-9a-z]+$ ]] || { echo "::error::age_recipient が不正"; exit 1; }
           sudo apt-get install -y -qq age ffmpeg >/dev/null
           cd "$RUNNER_TEMP/samples"
