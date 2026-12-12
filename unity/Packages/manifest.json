@@ -1,6 +1,8 @@
 {
   "dependencies": {
     "com.unity.nuget.newtonsoft-json": "3.2.1",
+    "com.cysharp.unitask": "https://github.com/Cysharp/UniTask.git?path=src/UniTask/Assets/Plugins/UniTask#2.5.11",
+    "com.hecomi.ulipsync": "https://github.com/hecomi/uLipSync.git#upm@3.1.5",
     "com.unity.render-pipelines.universal": "17.7.0",
     "com.unity.ugui": "2.0.0",
     "com.vrmc.gltf": "https://github.com/vrm-c/UniVRM.git?path=/Packages/UniGLTF#v0.131.5",

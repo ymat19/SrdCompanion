@@ -1,0 +1,13 @@
+{
+  "request": {
+    "method": "POST",
+    "urlPath": "/v1/tts",
+    "headers": { "Authorization": { "equalTo": "Bearer e2e-waffle-key" } },
+    "bodyPatterns": [ { "matchesJsonPath": "$.text" }, { "matchesJsonPath": "$[?(@.output_format == 'pcm_48000')]" } ]
+  },
+  "response": {
+    "status": 200,
+    "headers": { "Content-Type": "application/octet-stream" },
+    "bodyFileName": "reply.pcm"
+  }
+}
