@@ -420,8 +420,10 @@ jobs:
           echo "build=$(xcodebuild -version | awk '/Build version/ {print $3}')" >> "$GITHUB_OUTPUT"
 
       # IL2CPP の C++ ビルド（archive の大半、約6分）は内容のハッシュで増分にできる。毎回まっさらなランナーで全部作り直していたので、
-      # archive の中間生成物を age で暗号化してキャッシュに置き、前回の結果から変わった分だけ作る。
-      # 書き出しが同じなら完全一致、違っても restore-keys で一番新しいものを使う（Xcode の版が変わったら使わない）
+      # IL2CPP の増分の置き場（Xcode の Run Script が渡す --cachedirectory="$CONFIGURATION_TEMP_DIR/artifacts/<arch>"、
+      # DerivedData の中）だけを age で暗号化してキャッシュに置き、前回の結果から変わった分だけ作る。
+      # 書き出しが同じなら完全一致、違っても restore-keys で一番新しいものを使う（Xcode の版が変わったら使わない）。
+      # 開けなかったときは捨てて、これまでどおりまっさらで作る（遅くなるだけで、出来上がりは同じ）
       - name: Restore archive intermediates (age-encrypted)
         id: intermediates
         uses: actions/cache/restore@v4
@@ -435,8 +437,8 @@ jobs:
         env:
           CACHE_SSH_KEY: ${{ secrets.ASSETS_REPO_SSH_KEY }}
         run: |
-          mkdir -p "$RUNNER_TEMP/dd/Build/Intermediates.noindex"
-          bash ci/age-cache.sh unpack archive-intermediates.tar.zst.age "$RUNNER_TEMP/dd/Build/Intermediates.noindex" \
+          mkdir -p "$RUNNER_TEMP/dd/Build"
+          bash ci/age-cache.sh unpack archive-intermediates.tar.zst.age "$RUNNER_TEMP/dd/Build" \
             || { echo "::warning::archive の中間生成物を開けなかった。まっさらで作る"; rm -rf "$RUNNER_TEMP/dd"; }
           rm -f archive-intermediates.tar.zst.age
 
@@ -491,22 +493,6 @@ jobs:
             archive > "$RUNNER_TEMP/archive.log" 2>&1 || { tail -300 "$RUNNER_TEMP/archive.log"; exit 1; }
           grep -E '^\*\*\* il2cpp build|ARCHIVE SUCCEEDED' "$RUNNER_TEMP/archive.log" || true
           tail -40 "$RUNNER_TEMP/archive.log"
-          # IL2CPP の増分の置き場所と大きさ（パスと大きさだけ）
-          grep -o -- '--cachedirectory=[^ ]*' Unity-iPhone.xcodeproj/project.pbxproj | sort -u || true
-          du -sh "$RUNNER_TEMP"/dd/Build/Intermediates.noindex/* 2>/dev/null || true
-
-      # 中身は素材をコンパイルしたものを含むので、暗号化して置く。完全一致で復元できたときは置き直さない
-      - name: Save archive intermediates (age-encrypted)
-        if: steps.intermediates.outputs.cache-hit != 'true'
-        env:
-          CACHE_SSH_KEY: ${{ secrets.ASSETS_REPO_SSH_KEY }}
-        run: bash ci/age-cache.sh pack "$RUNNER_TEMP/dd/Build" Intermediates.noindex archive-intermediates.tar.zst.age
-
-      - if: steps.intermediates.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: archive-intermediates.tar.zst.age
-          key: ${{ steps.intermediates.outputs.cache-primary-key }}
 
       # TestFlight へのアップロードは Apple 標準の xcodebuild -exportArchive（destination=upload）で、署名と同じジョブの中でする。
       # 内部テスターのグループは全ビルド配信（hasAccessToAllBuilds）なので、処理が終われば操作なしで届く
@@ -534,6 +520,27 @@ jobs:
             -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" -exportPath "$RUNNER_TEMP/export" \
             -authenticationKeyPath "$RUNNER_TEMP/asc/AuthKey_${ASC_KEY_ID}.p8" \
             -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID"
+
+      # 配信の後に置く（配信を待たせない）。保存の失敗では sign を落とさない（delivery は sign の成功で走る）。
+      # 中身は素材をコンパイルしたものを含むので暗号化して置く。完全一致で復元できたときは置き直さない
+      - name: Save IL2CPP incremental cache (age-encrypted)
+        id: save-il2cpp
+        if: steps.intermediates.outputs.cache-hit != 'true'
+        continue-on-error: true
+        env:
+          CACHE_SSH_KEY: ${{ secrets.ASSETS_REPO_SSH_KEY }}
+        run: |
+          cd "$RUNNER_TEMP/dd/Build"
+          dir=$(find Intermediates.noindex -type d -path '*/Release-iphoneos/artifacts' -prune | head -1)
+          [ -n "$dir" ] || { echo "::warning::IL2CPP の増分の置き場が見つからない"; exit 1; }
+          bash "$GITHUB_WORKSPACE/ci/age-cache.sh" pack . "$dir" "$GITHUB_WORKSPACE/archive-intermediates.tar.zst.age"
+
+      - if: steps.save-il2cpp.outcome == 'success'
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: archive-intermediates.tar.zst.age
+          key: ${{ steps.intermediates.outputs.cache-primary-key }}
 
       - name: Remove key
         if: always()
