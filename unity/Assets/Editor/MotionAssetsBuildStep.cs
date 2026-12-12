@@ -100,7 +100,8 @@ namespace SrdCompanion.Editor
             EditorUtility.SetDirty(lib);
             AssetDatabase.SaveAssets();
             Debug.Log($"MotionAssets: MotionLibrary {entries.Count} clips, {gestures.Count} gestures: {string.Join(", ", gestures.Select(g => g.name))}, sit: {(lib.sit != null ? AssetDatabase.GetAssetPath(lib.sit) : "none")}, " +
-                      $"forward from hips {lib.forwardFromHips:F3} m ({lib.forwardFromHipsSource})");
+                      $"forward from hips {lib.forwardFromHips:F3} m ({lib.forwardFromHipsSource}), idle {lib.idleForwardFromHips:F3} m, " +
+                      $"gestures {string.Join(", ", lib.gestures.Select(g => $"{g.name} {g.reach:F2}"))}");
         }
 
         /// <summary>Assets/Motions/Sit に置いた座りのクリップ（Humanoid の FBX か .anim）。差し替えはここにクリップを置くだけ</summary>
@@ -203,7 +204,7 @@ namespace SrdCompanion.Editor
 
                 float best = 0f;
                 string source = "";
-                void Measure(string what, float t)
+                float Measure(string what, float t)
                 {
                     // 前はその時点のルートの前方向（SampleAnimation がルートを動かしても軸がずれない）
                     var forward = avatar.transform.forward;
@@ -216,27 +217,36 @@ namespace SrdCompanion.Editor
                         f = Mathf.Max(f, Vector3.Dot(tip - origin, forward));
                     }
                     if (f > best) { best = f; source = $"{what} {t:F2}s"; }
+                    return f;
                 }
 
                 using var handler = new HumanPoseHandler(animator.avatar, avatar.transform);
                 var basePose = new HumanPose();
                 handler.GetHumanPose(ref basePose);
                 Measure("T-pose", 0f);
-                foreach (var e in lib.entries)
+                // クリップごとの最大も残す（立っているときに収まらない身振りを止めるため）
+                float idle = 0f;
+                for (int i = 0; i < lib.entries.Length; i++)
                 {
+                    var e = lib.entries[i];
                     if (e.clip == null) continue;
+                    float clipMax = 0f;
                     for (float t = 0f; t <= e.clip.length; t += SampleStep)
                     {
                         e.clip.SampleAnimation(avatar, t);
-                        Measure(e.key, t);
+                        clipMax = Mathf.Max(clipMax, Measure(e.key, t));
                         avatar.transform.SetPositionAndRotation(Vector3.zero, Quaternion.identity); // 次のサンプルに残さない
                     }
+                    lib.entries[i].reach = clipMax;
+                    idle = Mathf.Max(idle, clipMax);
                 }
+                lib.idleForwardFromHips = idle;
                 // 身振り: アイドルの代わりに T ポーズの上半身に重みいっぱいで重ねる（実行時の最大の効き方）
                 var pose = new HumanPose();
                 var gesture = new HumanPose();
-                foreach (var g in lib.gestures)
+                for (int i = 0; i < lib.gestures.Length; i++)
                 {
+                    var g = lib.gestures[i];
                     if (g.vrma == null) continue;
                     var instance = (GameObject)UnityEngine.Object.Instantiate(g.vrma);
                     vrmas.Add(instance);
@@ -245,6 +255,7 @@ namespace SrdCompanion.Editor
                     if (animation == null || animation.clip == null || gAnimator == null || gAnimator.avatar == null || !gAnimator.avatar.isHuman) continue;
                     using var gHandler = new HumanPoseHandler(gAnimator.avatar, instance.transform);
                     Vector3? bodyOrigin = null;
+                    float clipMax = 0f;
                     for (float t = 0f; t <= animation.clip.length; t += SampleStep)
                     {
                         animation.clip.SampleAnimation(instance, t);
@@ -256,8 +267,9 @@ namespace SrdCompanion.Editor
                         GesturePose.Blend(ref pose, ref gesture, bodyOrigin.Value, 1f, 1f);
                         avatar.transform.SetPositionAndRotation(Vector3.zero, Quaternion.identity);
                         handler.SetHumanPose(ref pose);
-                        Measure(g.name, t);
+                        clipMax = Mathf.Max(clipMax, Measure(g.name, t));
                     }
+                    lib.gestures[i].reach = clipMax;
                 }
                 return (best, source);
             }

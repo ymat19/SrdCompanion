@@ -27,6 +27,8 @@ namespace SrdCompanion
 
         /// <summary>椅子の奥行き（m）。椅子が無ければ 0</summary>
         public float ChairDepthMeters => chair != null ? chairSize.z * chairMetersPerUnit : 0f;
+        /// <summary>椅子の幅（m）。椅子が無ければ 0</summary>
+        public float ChairWidthMeters => chair != null ? chairSize.x * chairMetersPerUnit : 0f;
 
         /// <summary>座面の中央（表示空間の座標。y は座面の上）。Fit の後に決まる</summary>
         public Vector3 SeatCenter { get; private set; }

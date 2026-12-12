@@ -18,6 +18,7 @@ namespace SrdCompanion.Motion
         {
             public string key;      // FBX のファイル名（拡張子なし）
             public AnimationClip clip;
+            public float reach;     // このクリップで指先か顔が腰から前へ出る最大（m、ビルド時に測る）
         }
 
         [Serializable]
@@ -25,6 +26,7 @@ namespace SrdCompanion.Motion
         {
             public string name;     // .vrma のファイル名（拡張子なし、例 VRMA_02）。Cue の clip と同じ
             public GameObject vrma; // UniVRM の .vrma インポーターが作るプレハブ
+            public float reach;     // この身振りで指先か顔が腰から前へ出る最大（m、ビルド時に測る）
         }
 
         public Entry[] entries = Array.Empty<Entry>();
@@ -33,6 +35,8 @@ namespace SrdCompanion.Motion
 
         [Tooltip("アイドルと身振りを全部このアバターで再生したとき、指先か顔が腰（Hips）から前へ最も出た距離（m、アバターの前方向で測る）。0 は測っていない")]
         public float forwardFromHips;
+        [Tooltip("アイドルのクリップだけでの forwardFromHips（立っていても必ず収める）")]
+        public float idleForwardFromHips;
         [Tooltip("forwardFromHips が最大になったクリップと時刻")]
         public string forwardFromHipsSource;
 
@@ -44,6 +48,24 @@ namespace SrdCompanion.Motion
                 if (e.clip != null && e.key != null && e.key.IndexOf(key, StringComparison.OrdinalIgnoreCase) >= 0)
                     return e.clip;
             return null;
+        }
+
+        /// <summary>身振り（.vrma）の、腰から前へ出る最大（m）。分からなければ 0</summary>
+        public float GestureReach(string name)
+        {
+            if (gestures != null)
+                foreach (var g in gestures)
+                    if (string.Equals(g.name, name, StringComparison.OrdinalIgnoreCase)) return g.reach;
+            return 0f;
+        }
+
+        /// <summary>クリップの、腰から前へ出る最大（m）。分からなければ 0</summary>
+        public float ClipReach(AnimationClip clip)
+        {
+            if (entries != null)
+                foreach (var e in entries)
+                    if (e.clip == clip) return e.reach;
+            return 0f;
         }
 
         public static MotionLibrary Load() => Resources.Load<MotionLibrary>(ResourceName);

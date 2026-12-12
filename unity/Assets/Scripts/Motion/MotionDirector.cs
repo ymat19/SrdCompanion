@@ -82,7 +82,11 @@ namespace SrdCompanion.Motion
         /// <summary>今どれだけ座っているか（0: 立つ、1: 座る。なめらかに変わる）</summary>
         public float SitAmount => Mathf.SmoothStep(0f, 1f, _sit);
         /// <summary>座る・立つ</summary>
-        public void SetSeated(bool seated) => _sitTarget = seated && CanSit ? 1f : 0f;
+        public void SetSeated(bool seated, bool immediate = false)
+        {
+            _sitTarget = seated && CanSit ? 1f : 0f;
+            if (immediate) _sit = _sitTarget;
+        }
         /// <summary>身振りを止めておく（座る・立つ途中。腕や体を前に出すと手が表示空間の前の面を越える）</summary>
         public bool HoldGestures
         {
@@ -90,6 +94,13 @@ namespace SrdCompanion.Motion
             set { _holdGestures = value; if (value) StopGestures(); }
         }
         bool _holdGestures;
+
+        /// <summary>
+        /// 身振りで指先や顔が腰から前へ出てよい距離（m）。これより前へ出る身振り（ビルド時に測った値）は再生しない。
+        /// 立っていて表示空間の前の面が近いときに Seating が決める
+        /// </summary>
+        public float GestureReachLimit { get; set; } = float.PositiveInfinity;
+        bool Fits(float reach) => reach <= GestureReachLimit;
 
         float _nextIdleSwap;
         string _overridePose;   // tone / mood で一時的に使うアイドル
@@ -190,15 +201,15 @@ namespace SrdCompanion.Motion
         public bool PlayGesture(string name, string clip = null, float intensity = 1f)
         {
             if (Avatar == null || _holdGestures) return false;
-            if (!string.IsNullOrEmpty(clip) && _vrma.Play(clip, intensity)) return true;
+            if (!string.IsNullOrEmpty(clip) && Fits(_library != null ? _library.GestureReach(clip) : 0f) && _vrma.Play(clip, intensity)) return true;
             if (_body != null && !string.IsNullOrEmpty(name))
             {
-                if (HeadGestures.TryGetValue(name, out var head) && _library.Find(head) is { } headClip)
+                if (HeadGestures.TryGetValue(name, out var head) && _library.Find(head) is { } headClip && Fits(_library.ClipReach(headClip)))
                 {
                     _body.PlayHead(headClip);
                     return true;
                 }
-                if (BodyGestureFallbacks.TryGetValue(name, out var body) && _library.Find(body) is { } bodyClip)
+                if (BodyGestureFallbacks.TryGetValue(name, out var body) && _library.Find(body) is { } bodyClip && Fits(_library.ClipReach(bodyClip)))
                 {
                     _body.PlayOnce(bodyClip, 0.35f);
                     return true;
