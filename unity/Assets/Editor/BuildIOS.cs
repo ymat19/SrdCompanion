@@ -1,6 +1,6 @@
 // CI から呼ぶ iOS ビルド（-executeMethod SrdCompanion.Editor.BuildIOS.Build）。
 // プロジェクト設定・URP・シーンをここで整えるので、Unity エディタで手作業の設定は要らない。
-// 環境変数: BUILD_OUTPUT（Xcode プロジェクトの出力先）、BUILD_NUMBER、APP_VERSION、APPLE_TEAM_ID
+// 設定: BUILD_OUTPUT（-customBuildPath）、BUILD_NUMBER（-buildNumber）、APP_VERSION（-buildVersion）、APPLE_TEAM_ID、SRDC_*（Env を参照）
 using System;
 using System.IO;
 using System.Linq;
@@ -26,8 +26,26 @@ namespace SrdCompanion.Editor
         const string UrpAssetPath = "Assets/Settings/URP.asset";
         const string SrdManagerPrefab = "Assets/SRDisplayUnityPlugin/Runtime/Prefabs/PortraitSRDisplayManager.prefab";
 
-        static string Env(string name, string fallback) =>
-            string.IsNullOrEmpty(Environment.GetEnvironmentVariable(name)) ? fallback : Environment.GetEnvironmentVariable(name);
+        /// <summary>
+        /// ビルドの設定値。環境変数、コマンドライン引数（-name 値）、プロジェクト直下の srdc-build.env（KEY=値、CI が書いて消す）の順に探す。
+        /// game-ci/unity-builder はコンテナに独自の環境変数を渡さず、customParameters はログに出るので、秘密は srdc-build.env で渡す。
+        /// </summary>
+        static string Env(string name, string fallback, string argName = null)
+        {
+            var v = Environment.GetEnvironmentVariable(name);
+            if (!string.IsNullOrEmpty(v)) return v;
+            if (argName != null)
+            {
+                var args = Environment.GetCommandLineArgs();
+                for (int i = 0; i + 1 < args.Length; i++)
+                    if (args[i] == "-" + argName && !string.IsNullOrEmpty(args[i + 1])) return args[i + 1];
+            }
+            const string file = "srdc-build.env";
+            if (File.Exists(file))
+                foreach (var line in File.ReadAllLines(file))
+                    if (line.StartsWith(name + "=", StringComparison.Ordinal)) return line.Substring(name.Length + 1).Trim();
+            return fallback;
+        }
 
         [MenuItem("SrdCompanion/Configure Project")]
         /// <summary>
@@ -61,8 +79,8 @@ namespace SrdCompanion.Editor
             PlayerSettings.SetScriptingBackend(NamedBuildTarget.iOS, ScriptingImplementation.IL2CPP);
             // IL2CPP が出す C++ を減らす（ジェネリクスを共有する）。Mac での C++ コンパイルが CI の大半を占めるので短くなる
             PlayerSettings.SetIl2CppCodeGeneration(NamedBuildTarget.iOS, Il2CppCodeGeneration.OptimizeSize);
-            PlayerSettings.bundleVersion = Env("APP_VERSION", "0.1.0");
-            PlayerSettings.iOS.buildNumber = Env("BUILD_NUMBER", "1");
+            PlayerSettings.bundleVersion = Env("APP_VERSION", "0.1.0", "buildVersion");
+            PlayerSettings.iOS.buildNumber = Env("BUILD_NUMBER", "1", "buildNumber");
             // SpeechAnalyzer は iOS 26 から
             PlayerSettings.iOS.targetOSVersionString = "26.0";
             PlayerSettings.iOS.sdkVersion = iOSSdkVersion.DeviceSDK;
@@ -157,7 +175,7 @@ namespace SrdCompanion.Editor
         public static void Build()
         {
             Configure();
-            var output = Env("BUILD_OUTPUT", "Build/iOS");
+            var output = Env("BUILD_OUTPUT", "Build/iOS", "customBuildPath");
             var report = BuildPipeline.BuildPlayer(new BuildPlayerOptions
             {
                 scenes = new[] { ScenePath },
