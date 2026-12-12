@@ -1,5 +1,5 @@
 diff --git a/src/claude_cli.py b/src/claude_cli.py
-index d87057e..cd2e7ed 100644
+index d87057e..b20bfe5 100644
 --- a/src/claude_cli.py
 +++ b/src/claude_cli.py
 @@ -1,3 +1,5 @@
@@ -48,25 +48,10 @@ index d87057e..cd2e7ed 100644
                      # Debug logging
                      logger.debug(f"Raw SDK message type: {type(message)}")
                      logger.debug(f"Raw SDK message: {message}")
-@@ -192,6 +200,65 @@ class ClaudeCodeCLI:
+@@ -192,6 +200,45 @@ class ClaudeCodeCLI:
                  "error_message": str(e),
              }
  
-+    @staticmethod
-+    def _options_key(options: ClaudeAgentOptions) -> str:
-+        return repr(
-+            (
-+                options.system_prompt,
-+                options.model,
-+                options.max_turns,
-+                options.allowed_tools,
-+                options.disallowed_tools,
-+                options.permission_mode,
-+                options.include_partial_messages,
-+                options.env,
-+            )
-+        )
-+
 +    async def _messages(self, prompt: str, options: ClaudeAgentOptions, stream: bool):
 +        """Yield SDK messages for one request.
 +
@@ -87,34 +72,29 @@ index d87057e..cd2e7ed 100644
 +
 +        # The spare process is spawned outside the temporary os.environ window, so pass auth env explicitly
 +        options.env = {**options.env, **self.claude_env_vars}
-+        key = self._options_key(options)
++        # Reuse only a process started with exactly the same options (all fields of ClaudeAgentOptions)
++        key = repr(options)
 +        spare, self._spare = self._spare, None
 +        if spare is not None and spare[0] != key:
 +            spare[1].close()
 +            spare = None
 +        self._spare = (key, _SpareClient(options))
 +
-+        candidates = ([spare[1]] if spare is not None else []) + [None]
-+        for candidate in candidates:
-+            client = candidate or _SpareClient(options)
-+            out = await client.ask(prompt)
-+            yielded = False
-+            while True:
-+                item = await out.get()
-+                if item is _DONE:
-+                    return
-+                if isinstance(item, BaseException):
-+                    if candidate is not None and not yielded:
-+                        logger.warning(f"Spare claude CLI process failed, starting a new one: {item}")
-+                        break
-+                    raise item
-+                yielded = True
-+                yield item
++        client = spare[1] if spare is not None else _SpareClient(options)
++        out = await client.ask(prompt)
++        while True:
++            item = await out.get()
++            if item is _DONE:
++                return
++            if isinstance(item, BaseException):
++                # Fail the request (run_completion turns it into an error result); no silent retry
++                raise item
++            yield item
 +
      def parse_claude_message(self, messages: List[Dict[str, Any]]) -> Optional[str]:
          """Extract the assistant message from Claude Agent SDK messages.
  
-@@ -308,3 +375,60 @@ class ClaudeCodeCLI:
+@@ -308,3 +355,60 @@ class ClaudeCodeCLI:
                  logger.info(f"Cleaned up temporary workspace: {self.temp_dir}")
              except Exception as e:
                  logger.warning(f"Failed to clean up temp directory {self.temp_dir}: {e}")
@@ -167,14 +147,14 @@ index d87057e..cd2e7ed 100644
 +            if out is not None:
 +                await out.put(e)
 +            else:
-+                logger.debug(f"Spare claude CLI process ended: {e}")
++                logger.warning(f"Unused claude CLI process failed: {e}")
 +        finally:
 +            if out is not None:
 +                await out.put(_DONE)
 +            try:
 +                await client.disconnect()
 +            except Exception as e:
-+                logger.debug(f"claude CLI disconnect failed: {e}")
++                logger.warning(f"claude CLI disconnect failed: {e}")
 diff --git a/src/main.py b/src/main.py
 index f03bbb5..625792a 100644
 --- a/src/main.py
