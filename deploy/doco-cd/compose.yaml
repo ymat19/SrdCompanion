@@ -11,6 +11,8 @@ services:
       driver: journald
       options:
         tag: "{{.Name}}"
+        # 自己更新のたびにコンテナ名が変わる（-1、-2、…）ので、サービス名のラベルで引く: journalctl COM_DOCKER_COMPOSE_SERVICE=doco-cd
+        labels: com.docker.compose.service,com.docker.compose.project
     # container_name と公開ポートを付けない（自己更新を scale_out で止めずに行うため）。着信は受けない
     environment:
       TZ: Asia/Tokyo
