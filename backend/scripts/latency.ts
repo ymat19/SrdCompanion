@@ -33,7 +33,7 @@ for (let i = 0; i < runs; i++) {
       new WaffleTts({
         apiKey,
         baseUrl: process.env.ANIWAFFLE_BASE_URL,
-        voiceId: process.env.WAFFLE_VOICE_ID ?? 'builtin_voice_051',
+        voiceId: process.env.WAFFLE_VOICE_ID ?? 'builtin_voice_062',
         model: process.env.WAFFLE_MODEL,
       }),
     vocabulary,

@@ -37,7 +37,7 @@ if (mode === 'local') {
   const waffle = {
     apiKey: env('ANIWAFFLE_API_KEY'),
     baseUrl: env('ANIWAFFLE_BASE_URL', 'https://aniwaffle.com'),
-    voiceId: env('WAFFLE_VOICE_ID', 'builtin_voice_051'),
+    voiceId: env('WAFFLE_VOICE_ID', 'builtin_voice_062'),
     model: env('WAFFLE_MODEL', 'waffle:0.1-flash-preview'),
     userAgent: 'srdcompanion-backend/0.1.0',
   }
