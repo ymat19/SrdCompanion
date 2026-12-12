@@ -18,7 +18,7 @@
         <ui:VisualElement name="credits" class="sheet-backdrop is-closed">
             <ui:VisualElement name="credits-sheet" class="sheet">
                 <ui:Label class="sheet__title" text="クレジット" />
-                <ui:Label class="sheet__body" text="アバター「イメリス」 ©ジンゴ&#10;キャラクターアニメーション: ピクシブ株式会社 VRoidプロジェクト&#10;Final IK: RootMotion&#10;Anime Girl Idle Animations: Clean Curve Studio&#10;フォント: BIZ UDPGothic（SIL Open Font License 1.1）" />
+                <ui:Label name="credits-body" class="sheet__body" text="キャラクターアニメーション: ピクシブ株式会社 VRoidプロジェクト&#10;Final IK: RootMotion&#10;Anime Girl Idle Animations: Clean Curve Studio&#10;フォント: BIZ UDPGothic（SIL Open Font License 1.1）" />
                 <ui:Button name="credits-close" class="sheet__close" text="閉じる" />
             </ui:VisualElement>
         </ui:VisualElement>
