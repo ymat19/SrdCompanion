@@ -22,6 +22,13 @@ log() { printf '[srdc] %s\n' "$*"; }
 
 [ "$(id -u)" = 0 ] || { echo "root で実行する" >&2; exit 1; }
 
+# srdc-sync.timer と同時に動かない（srdc-sync.sh から呼ばれたときはロック済み）
+mkdir -p "$DIR"
+if [ -z "${SRDC_LOCKED:-}" ] && command -v flock >/dev/null 2>&1; then
+  exec 9>"$DIR/.lock"
+  flock 9
+fi
+
 # 1. Docker
 if ! command -v docker >/dev/null 2>&1 || ! docker compose version >/dev/null 2>&1; then
   log "Docker を入れる"

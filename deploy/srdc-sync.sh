@@ -10,6 +10,10 @@ STATE="$DIR/.sync-state"
 log() { printf '[srdc-sync] %s\n' "$*"; }
 
 cd "$DIR"
+# install.sh の手動実行や前回の同期と重ならないようにする
+exec 9>"$DIR/.lock"
+flock -n 9 || { log "別の実行中。今回は見送る"; exit 0; }
+export SRDC_LOCKED=1
 # リポジトリの deploy/ だけを持つ浅いクローン
 if [ ! -d repo/.git ]; then
   git clone -q --depth 1 --filter=blob:none --sparse --branch "$REF" "$REPO_URL" repo
