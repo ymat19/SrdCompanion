@@ -126,6 +126,7 @@ jobs:
           ANIWAFFLE_API_KEY=unused
           CLAUDE_CODE_OAUTH_TOKEN=unused
           LLM_GATEWAY_API_KEY=ci-$(openssl rand -hex 8)
+          BUGSINK_SECRET_KEY=ci-$(openssl rand -hex 32)
           ENV
           if [ "$PUSH" = true ]; then
             docker compose pull
@@ -138,13 +139,18 @@ jobs:
           YAML
             export COMPOSE_FILE=compose.yaml:compose.ci.yaml
             echo "COMPOSE_FILE=$COMPOSE_FILE" >> "$GITHUB_ENV"
+            # Bugsink はこのリポジトリでビルドしないので固定した image を取る
+            docker compose pull bugsink
           fi
           docker compose up -d --pull never
           for i in $(seq 1 30); do curl -fsS http://127.0.0.1:8080/healthz && break; sleep 2; done
           curl -fsS http://127.0.0.1:8080/healthz
           docker compose exec -T backend node -e "fetch('http://llm-gateway:8000/healthz').then(r=>r.text()).then(console.log)"
-          # llm-gateway はホストに出ていない
-          ! curl -fsS --max-time 2 http://127.0.0.1:8000/healthz
+          # llm-gateway はホストに出ていない（ホストの 8000 は Bugsink）
+          [ -z "$(docker compose port llm-gateway 8000 2>/dev/null)" ]
+          # エラー収集（Bugsink）が起動する
+          for i in $(seq 1 60); do curl -fsS http://127.0.0.1:8000/health/ready && break; sleep 2; done
+          curl -fsS http://127.0.0.1:8000/health/ready
       - name: Logs
         if: always()
         working-directory: deploy

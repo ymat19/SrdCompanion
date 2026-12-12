@@ -25,6 +25,12 @@ namespace SrdCompanion.Editor
         public const string BundleId = "com.ymat19.srdcompanion";
         const string ScenePath = "Assets/Scenes/Main.unity";
         const string AvatarPath = "Assets/Avatar/avatar.vrm";
+        // 取り込んだアバターに手を加えた Prefab Variant（元の VRM は変えない。Assets/Avatar は gitignore 済みで CI が毎回作る）
+        const string AvatarVariantPath = "Assets/Avatar/avatar.prefab";
+        // イメリスの角と羽だけのメッシュ（悪魔パーツ）。表情（Expression）と LookAt はこのメッシュを参照しない
+        const string RemovedAvatarPart = "Imeris_demon";
+        // 羽のボーン。羽を外すので、その揺れもの（SpringBone）も外す
+        const string RemovedSpringBonePrefix = "Wing_";
         const string UrpAssetPath = "Assets/Settings/URP.asset";
         const string PanelSettingsPath = "Assets/Settings/SrdcPanelSettings.asset";
         const string HudUxmlPath = "Assets/UI/SrdcHud.uxml";
@@ -41,8 +47,8 @@ namespace SrdCompanion.Editor
         }
 
         /// <summary>
-        /// アバターの VRM（CI が非公開リポジトリから Assets/Avatar に置く）を、UniVRM のエディタ用インポーターで URP の素材として取り込む。
-        /// アプリはこれをシーンから参照して置くので、素材・シェーダー・テクスチャは普通のアセットとしてビルドに入る。
+        /// アバターの VRM（CI が非公開リポジトリから Assets/Avatar に置く）を、UniVRM のエディタ用インポーターで URP の素材として取り込み、
+        /// 角と羽を外した Prefab Variant を返す。アプリはこれをシーンから参照して置くので、素材・シェーダー・テクスチャは普通のアセットとしてビルドに入る。
         /// </summary>
         static GameObject EnsureAvatar()
         {
@@ -66,7 +72,41 @@ namespace SrdCompanion.Editor
             if (prefab == null || prefab.GetComponent<UniVRM10.Vrm10Instance>() == null)
                 throw new BuildFailedException($"アバターを VRM として取り込めない: {AvatarPath}");
             Debug.Log($"avatar: {AvatarPath} -> {prefab.name}");
-            return prefab;
+            return CreateAvatarVariant(prefab);
+        }
+
+        /// <summary>
+        /// 取り込んだアバターの Prefab Variant を作り、角と羽を外す（Unity 2022.2 からの GameObject の削除のオーバーライド）。
+        /// Variant には差分だけが入り、外したメッシュはシーンから参照されない。
+        /// </summary>
+        static GameObject CreateAvatarVariant(GameObject imported)
+        {
+            AssetDatabase.DeleteAsset(AvatarVariantPath);
+            var instance = (GameObject)PrefabUtility.InstantiatePrefab(imported);
+            try
+            {
+                var part = instance.GetComponentsInChildren<Transform>(true).FirstOrDefault(t => t.name == RemovedAvatarPart);
+                if (part == null) throw new BuildFailedException($"アバターに {RemovedAvatarPart} が無い（VRM が変わった？）");
+                UnityEngine.Object.DestroyImmediate(part.gameObject);
+
+                var vrm = instance.GetComponent<UniVRM10.Vrm10Instance>();
+                var springs = vrm.SpringBone.Springs;
+                int removedSprings = springs.RemoveAll(s => s.Joints.Any(j => j != null && j.name.StartsWith(RemovedSpringBonePrefix)));
+                if (removedSprings == 0) throw new BuildFailedException($"羽の揺れもの（{RemovedSpringBonePrefix}*）が無い（VRM が変わった？）");
+                PrefabUtility.RecordPrefabInstancePropertyModifications(vrm);
+                var joints = instance.GetComponentsInChildren<UniVRM10.VRM10SpringBoneJoint>(true)
+                    .Where(j => j.name.StartsWith(RemovedSpringBonePrefix)).ToArray();
+                foreach (var joint in joints) UnityEngine.Object.DestroyImmediate(joint);
+
+                var variant = PrefabUtility.SaveAsPrefabAsset(instance, AvatarVariantPath, out bool saved);
+                if (!saved || variant == null) throw new BuildFailedException($"アバターの Prefab Variant を保存できない: {AvatarVariantPath}");
+                Debug.Log($"avatar: {AvatarVariantPath} (removed {RemovedAvatarPart}, {removedSprings} spring(s), {joints.Length} joint(s))");
+                return variant;
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(instance);
+            }
         }
 
         [MenuItem("SrdCompanion/Configure Project")]

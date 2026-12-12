@@ -3,7 +3,7 @@
 # ${...} は deploy/secrets.enc.env（SOPS）から doco-cd が展開する。ソースからビルドするときはリポジトリ直下の compose.yaml を使う。
 services:
   backend:
-    image: ghcr.io/ymat19/srdcompanion-backend:sha-e4794b1@sha256:4eca822b23bc32bcde8a322297bdaa849f85972f94d144c559486551a2fd845c
+    image: ghcr.io/ymat19/srdcompanion-backend:sha-f5a06ec@sha256:3d69ca8c50afad8871f1714c2842704b86798b53f68a2adeeff4bf993ec1c34c
     environment:
       SHARED_TOKEN: ${SHARED_TOKEN:?}
       APP_TOKEN: ${APP_TOKEN:?}
@@ -19,7 +19,7 @@ services:
     restart: unless-stopped
 
   llm-gateway:
-    image: ghcr.io/ymat19/srdcompanion-llm-gateway:sha-e4794b1@sha256:2181903f534a190967bc27fd3405ae7ef2ed016a533158b237bf283904b7e733
+    image: ghcr.io/ymat19/srdcompanion-llm-gateway:sha-f5a06ec@sha256:6b10ccf49981f80b5a3619fcba6e3980f67dd184dee7955f0bcd35883c1d1aa2
     environment:
       CLAUDE_CODE_OAUTH_TOKEN: ${CLAUDE_CODE_OAUTH_TOKEN:?}
       # 起動時の不要な通信（機能フラグ・テレメトリ）を止める
@@ -27,6 +27,29 @@ services:
       LLM_GATEWAY_API_KEY: ${LLM_GATEWAY_API_KEY:?}
     # ホストにポートを出さない。backend からだけ届く
     networks: [default, internal]
+    restart: unless-stopped
+
+  # エラー収集。Sentry 互換の Bugsink（https://www.bugsink.com/docs/docker-install/）。
+  # アプリ（Sentry Unity SDK）と backend（@sentry/node）が Sentry のプロトコルで直接送る。
+  # 保存先は名前付きボリュームの SQLite なので、コンテナを作り直しても消えない。
+  # 読み方は deploy/README.md の「エラーを読む」。
+  bugsink:
+    image: bugsink/bugsink:2.7.3@sha256:661e8796ae4f6e505d22ca8205bc7ad77214a5e9a18c820299e0f1aa4dc6b1ad
+    environment:
+      SECRET_KEY: ${BUGSINK_SECRET_KEY:?}
+      PORT: "8000"
+      BASE_URL: http://srdcompanion.local:8000
+      # アプリは srdcompanion.local か IP で来る。backend は compose のサービス名で来る
+      ALLOWED_HOSTS: srdcompanion.local,192.168.0.24,localhost,127.0.0.1,bugsink
+      TIME_ZONE: Asia/Tokyo
+      # 既定の worker 数は Proxmox ホストの CPU 数から 4 になる（CT は 2 コア）。実測でアイドル 317 MiB のうち worker 4 本が大半だったので 2 本にする
+      GUNICORN_CMD_ARGS: --workers=2
+    ports:
+      - "8000:8000"   # アプリが LAN から送る
+    volumes:
+      - bugsink-data:/data
+    # 2 GB の CT で backend と llm-gateway を圧迫しないように（導入時の実測: worker 4 本でアイドル 317 MiB）
+    mem_limit: 512m
     restart: unless-stopped
 
 networks:
@@ -38,3 +61,4 @@ networks:
 
 volumes:
   backend-data:
+  bugsink-data:

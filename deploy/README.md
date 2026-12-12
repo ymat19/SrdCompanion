@@ -16,7 +16,7 @@ GitHub secret ─> secrets.yml ─> deploy/secrets.enc.env（SOPS + age、LXC �
 | ファイル | 役割 |
 |---|---|
 | `../.doco-cd.yml` | doco-cd の設定。`doco-cd`（doco-cd 自身）と `srdcompanion`（backend と llm-gateway）の2つのスタック |
-| `compose.yaml` | backend と llm-gateway。image は images.yml が固定する。渡すのは secret だけ |
+| `compose.yaml` | backend、llm-gateway、bugsink（エラー収集）。アプリの image は images.yml が、Bugsink の image は Dependabot が固定する。渡すのは secret だけ |
 | `secrets.enc.env` | SOPS で暗号化した secret（secrets.yml が作る）。キー名は見えるが値は LXC 以外読めない |
 | `doco-cd/compose.yaml` | doco-cd 自身。tag と digest で固定し、Dependabot の PR で上げる（自己更新） |
 | `lxc-age.pub` | LXC の age 公開鍵 |
@@ -35,7 +35,7 @@ GitHub secret ─> secrets.yml ─> deploy/secrets.enc.env（SOPS + age、LXC �
 
 - age の秘密鍵は LXC の `/opt/srdcompanion/age.key` にだけある。doco-cd は Docker の secret としてこれを読む。
 - `secrets` ワークフローが GitHub の secret を `deploy/lxc-age.pub` 宛てに暗号化して `deploy/secrets.enc.env` をコミットする。1時間ごとに動き、中身が変わったときだけコミットする。
-- `APP_TOKEN`、`SHARED_TOKEN`、`LLM_GATEWAY_API_KEY` は既存の secret から secrets.yml の中で導出する。LXC 側で値を作らない。
+- `APP_TOKEN`、`SHARED_TOKEN`、`LLM_GATEWAY_API_KEY`、`BUGSINK_SECRET_KEY` は既存の secret から secrets.yml の中で導出する。LXC 側で値を作らない。
 - 暗号文は履歴に残るので、LXC の鍵が漏れたときは secret 自体を作り直す。
 
 ## LXC の作成（初回だけ）
@@ -48,11 +48,48 @@ ssh root@misc-ve.local 'bash -s' < deploy/proxmox-create-lxc.sh
 
 Debian 12 の非特権 CT（`nesting=1,keyctl=1`、DHCP、自動起動）を作り、`bootstrap.sh` を実行する。新しい CT では age 鍵も新しくなるので、表示された公開鍵を `deploy/lxc-age.pub` としてコミットする。`secrets` ワークフローが暗号化し直し、doco-cd が反映する。
 
+## エラー収集（Bugsink）
+
+アプリと backend のエラーは Sentry のプロトコルで `bugsink`（ポート 8000）に届き、名前付きボリューム `bugsink-data` の SQLite に残る。コンテナを作り直しても消えない。
+
+初回だけ、CT の中で Bugsink 標準の手順で API トークンを作り、チームとプロジェクトを API で作る。トークンは CT の `/opt/srdcompanion/bugsink-token`（root だけ読める）にだけ置く。表示された DSN（LAN 内専用で秘密ではない）はアプリと backend の設定としてリポジトリに入れる。
+
+```sh
+c=$(docker ps -qf label=com.docker.compose.service=bugsink)
+umask 077
+docker exec "$c" bugsink-manage create_auth_token > /opt/srdcompanion/bugsink-token
+T=$(cat /opt/srdcompanion/bugsink-token)
+api=http://127.0.0.1:8000/api/canonical/0
+team=$(curl -fsS -H "Authorization: Bearer $T" -H 'content-type: application/json' \
+  -d '{"name":"srdcompanion"}' $api/teams/ | python3 -c 'import sys,json; print(json.load(sys.stdin)["id"])')
+for name in srdcompanion-app srdcompanion-backend; do
+  curl -fsS -H "Authorization: Bearer $T" -H 'content-type: application/json' \
+    -d "{\"team\":\"$team\",\"name\":\"$name\"}" $api/projects/
+done
+curl -fsS -H "Authorization: Bearer $T" $api/projects/   # 各プロジェクトの dsn
+```
+
+いまの CT では 2026-12-12 に作成済み（app = プロジェクト 1、backend = プロジェクト 2）。
+
+### エラーを読む
+
+LAN の中から（Claude は main の Remote Control から `ssh root@misc-ve.local` して `pct exec 100`）:
+
+```sh
+T=$(cat /opt/srdcompanion/bugsink-token)
+curl -fsS -H "Authorization: Bearer $T" http://127.0.0.1:8000/api/canonical/0/projects/
+curl -fsS -H "Authorization: Bearer $T" http://127.0.0.1:8000/api/canonical/0/issues/   # 全プロジェクト、最後に起きた順
+curl -fsS -H "Authorization: Bearer $T" "http://127.0.0.1:8000/api/canonical/0/events/?issue=<issue id>"
+```
+
+API の一覧は http://127.0.0.1:8000/api/canonical/0/schema/swagger-ui/ にある。
+
 ## 確認
 
 ```sh
-docker ps                                 # doco-cd、srdcompanion-backend-1、srdcompanion-llm-gateway-1
+docker ps                                 # doco-cd、srdcompanion-backend-1、srdcompanion-llm-gateway-1、srdcompanion-bugsink-1
 curl -fsS http://127.0.0.1:8080/healthz
+curl -fsS http://127.0.0.1:8000/health/ready
 docker logs --tail 50 $(docker ps -qf label=com.docker.compose.project=doco-cd)
 ```
 
