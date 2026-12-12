@@ -92,7 +92,7 @@ namespace SrdCompanion
         }
 
         /// <summary>アバターの姿勢が変わった（立った・座った）ので、端末の画面のカメラを合わせ直す（ReframeSeconds かけてなめらかに動かす）</summary>
-        public void Reframe() => FramePhoneCamera(immediate: false);
+        public void Reframe(bool immediate = false) => FramePhoneCamera(immediate);
 
         // 合わせ直しでカメラが目標に寄るまでのおおよその時間（SmoothDamp の smoothTime）
         const float ReframeSeconds = 0.6f;

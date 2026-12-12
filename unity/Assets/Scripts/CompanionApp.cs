@@ -216,7 +216,7 @@ namespace SrdCompanion
                 float standLimit = (standHips.z - inset) * scale - SampledReachMargin - HipsSwayMargin;
                 float seatLimit = (seatHips.z - inset) * scale - SampledReachMargin;
                 var standRoot = new Vector3(standHips.x, 0f, standHips.z - (hips.position.z - root.z) / scale); // 床の上。T ポーズで腰の真下
-                avatar.AddComponent<Seating>().Init(origin, hips, standRoot, seatHips, standLimit, seatLimit, () => displayMode.Reframe());
+                avatar.AddComponent<Seating>().Init(origin, hips, standRoot, seatHips, standLimit, seatLimit, first => displayMode.Reframe(immediate: first));
                 // 前の面と奥の壁からの距離（m）。座ると太ももが前に水平に出る
                 float hipsZ = seatHips.z * scale;
                 string blocked = motion != null ? string.Join(",", Array.FindAll(motion.gestures, g => g.reach > standLimit).Select(g => g.name)) : "";
