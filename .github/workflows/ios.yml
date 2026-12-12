@@ -233,7 +233,7 @@ jobs:
           echo "build=$(xcodebuild -version | awk '/Build version/ {print $3}')" >> "$GITHUB_OUTPUT"
 
       # ビルド済みのシミュレータ版（.app）。鍵は書き出しの鍵（Unity の入力すべて）、ビルドの手順、Xcode の版。
-      # 当たれば書き出しの取り出しとビルド（約5分）を省く。中身は素材を含むので age で暗号化して置く
+      # 当たれば書き出しの取り出しとビルドを省く。中身は素材を含むので age で暗号化して置く
       - name: Restore the built app (age-encrypted)
         id: app
         uses: actions/cache/restore@v4
@@ -290,14 +290,14 @@ jobs:
 
       - name: Build for Simulator
         if: steps.app.outputs.cache-hit != 'true'
-        timeout-minutes: 15
+        timeout-minutes: 30
         run: bash ci/e2e/build-simulator.sh
 
       - name: Save the built app (age-encrypted)
         if: steps.app.outputs.cache-hit != 'true'
         env:
           CACHE_SSH_KEY: ${{ secrets.ASSETS_REPO_SSH_KEY }}
-        run: bash ci/age-cache.sh pack "$RUNNER_TEMP/dd/Build/Products" Debug-iphonesimulator e2e-app.tar.zst.age
+        run: bash ci/age-cache.sh pack "$RUNNER_TEMP/dd/Build/Products" Release-iphonesimulator e2e-app.tar.zst.age
 
       - if: steps.app.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
@@ -337,7 +337,7 @@ jobs:
           APP_TOKEN=$(python3 -c 'import hashlib,hmac,os; print(hmac.new(os.environ["APP_TOKEN_KEY"].encode(), b"srdcompanion-app-token-v1", hashlib.sha256).hexdigest())')
           echo "::add-mask::$APP_TOKEN"
           export APP_TOKEN
-          APP=$(ls -d "$RUNNER_TEMP"/dd/Build/Products/Debug-iphonesimulator/*.app | head -1)
+          APP=$(ls -d "$RUNNER_TEMP"/dd/Build/Products/Release-iphonesimulator/*.app | head -1)
           bash ci/e2e/run.sh "$APP"
 
   # PR で Unity の書き出しに関わるファイルが変わったか（push の paths と同じ範囲）

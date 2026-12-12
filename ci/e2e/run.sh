@@ -54,10 +54,7 @@ done
 
 # --- UI テスト（XCUITest）
 (cd "$HERE/ui-tests" && xcodegen generate --quiet)
-# アプリのログ（Unity の Debug.Log は統合ログに出る）を失敗の調べに使う。統合ログは公開と指定されていない文字列を <private> に伏せるので、
-# このシミュレータだけ伏せないようにする（Apple の log config。シミュレータは e2e の後に消す）
-xcrun simctl spawn "$UDID" log config --mode "private_data:on" \
-  || echo "::warning::シミュレータの統合ログで private_data を有効にできない（失敗時のアプリのログが <private> で伏せられる）"
+# 失敗したときに出すアプリのログ（Unity の Debug.Log は統合ログに出る）の始まり
 log_start=$(date '+%Y-%m-%d %H:%M:%S')
 status=0
 TEST_RUNNER_SRDC_E2E_BACKEND_URL="$BACKEND_URL" xcodebuild test \
