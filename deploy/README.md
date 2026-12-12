@@ -91,7 +91,7 @@ docker ps                                 # doco-cd、srdcompanion-backend-1、s
 curl -fsS http://127.0.0.1:8080/healthz
 curl -fsS http://127.0.0.1:8000/health/ready
 docker logs --tail 50 $(docker ps -qf label=com.docker.compose.project=doco-cd)
-journalctl -t srdcompanion-backend-1 --since -1h   # ログは journald に残る（コンテナを作り直しても消えない）
+journalctl COM_DOCKER_COMPOSE_SERVICE=backend --since -1h   # ログは journald に残る（作り直しても消えない）。サービス名で引く
 ```
 
 llm-gateway はホストにポートを出さず、backend からだけ届く。GHCR のイメージは公開で、秘密情報も素材も入っていない。
