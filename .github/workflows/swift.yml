@@ -1,0 +1,33 @@
+name: swift
+
+# iOS のネイティブ部分（Assets/Plugins/iOS の Swift）を PR の段階で型チェックする。
+# Swift は Unity を通さずにコンパイルできる（UIKit / SwiftUI / Speech などシステムの枠組みだけを使う）ので、Unity のライセンスは使わない。
+# 本番と同じく macOS の最新の Xcode 26、iOS 26 SDK、Swift 5 モード（BuildIOS の SWIFT_VERSION）で見る。
+on:
+  pull_request:
+    paths: ['unity/Assets/Plugins/iOS/**', '.github/workflows/swift.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: swift-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  typecheck:
+    runs-on: macos-26
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select Xcode 26
+        run: |
+          latest=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
+          if [ -n "$latest" ]; then sudo xcode-select -s "$latest"; fi
+          xcodebuild -version
+      - name: Type-check Swift (iOS 26, arm64)
+        run: |
+          sdk=$(xcrun --sdk iphoneos --show-sdk-path)
+          xcrun --sdk iphoneos swiftc -typecheck -swift-version 5 \
+            -sdk "$sdk" -target arm64-apple-ios26.0 \
+            unity/Assets/Plugins/iOS/*.swift

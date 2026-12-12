@@ -14,7 +14,6 @@ using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.Rendering.Universal;
 using UnityEngine.SceneManagement;
-using UnityEngine.UIElements;
 #if UNITY_IOS
 using UnityEditor.iOS.Xcode;
 #endif
@@ -37,9 +36,6 @@ namespace SrdCompanion.Editor
         // 着せた衣装のメッシュ（ボーンの付け替えでバインドポーズを作り直した複製）とマテリアル
         const string OutfitAssetDir = "Assets/Avatar/Outfits";
         const string UrpAssetPath = "Assets/Settings/URP.asset";
-        const string PanelSettingsPath = "Assets/Settings/SrdcPanelSettings.asset";
-        const string HudUxmlPath = "Assets/UI/SrdcHud.uxml";
-        const string ThemePath = "Assets/UI/SrdcTheme.tss";
         // 背景の部屋（RoomLayout）。椅子は Kenney Furniture Kit（CC0、Assets/Room/chairModernCushion-LICENSE.txt）。生成物は Assets/Room/Generated（gitignore 済み、CI が毎回作る）
         const string ChairPath = "Assets/Room/chairModernCushion.glb";
         const string RoomDir = "Assets/Room/Generated";
@@ -476,7 +472,6 @@ namespace SrdCompanion.Editor
             EnsureAvatar(out var avatarCredit); // URP を設定した後に取り込む
             EnsureSrdSettings();
             EnsureSentry();
-            EnsurePanelSettings();
             EnsureRoom();
             EnsureScene(avatarCredit);
             AssetDatabase.SaveAssets();
@@ -518,28 +513,6 @@ namespace SrdCompanion.Editor
             settings.RunWithoutSpatialRealityDisplay = false;
             settings.BehaviorWhenNoSRDisplay = SRD.Utils.SRDProjectSettings.BehaviorOptionWhenNoSRDisplay.RunWithDisabled;
             EditorUtility.SetDirty(settings);
-        }
-
-        /// <summary>画面の表示（UI Toolkit）の Panel Settings。アセットとしてビルドに入れる（UI と文字のシェーダーはこれが参照して残す）</summary>
-        static void EnsurePanelSettings()
-        {
-            var panel = AssetDatabase.LoadAssetAtPath<PanelSettings>(PanelSettingsPath);
-            if (panel == null)
-            {
-                Directory.CreateDirectory(Path.GetDirectoryName(PanelSettingsPath));
-                panel = ScriptableObject.CreateInstance<PanelSettings>();
-                AssetDatabase.CreateAsset(panel, PanelSettingsPath);
-            }
-            panel.themeStyleSheet = AssetDatabase.LoadAssetAtPath<ThemeStyleSheet>(ThemePath)
-                ?? throw new BuildFailedException($"テーマが無い: {ThemePath}");
-            // iOS のポイント（約 1/160 インチ）と USS の 1px を揃える
-            panel.scaleMode = PanelScaleMode.ConstantPhysicalSize;
-            panel.referenceDpi = 160;
-            panel.fallbackDpi = 160;
-            EditorUtility.SetDirty(panel);
-            // ディスクに書いておく。シーンを開くと使われていないアセットは解放され、手元の参照は消えた物を指す
-            // （それをシーンに入れると参照が空で保存され、実行時に UI が出ない）
-            AssetDatabase.SaveAssets();
         }
 
         /// <summary>
@@ -743,26 +716,12 @@ namespace SrdCompanion.Editor
             EditorBuildSettings.scenes = new[] { new EditorBuildSettingsScene(ScenePath, true) };
         }
 
-        /// <summary>画面の表示: CompanionApp の子に UIDocument を置き、CompanionHud につなぐ</summary>
+        /// <summary>画面の表示: CompanionApp に CompanionHud を付ける（UI は iOS の SwiftUI が描く。Assets/Plugins/iOS/SrdcUI.swift）</summary>
         static void EnsureHud(CompanionApp companion, string avatarCredit)
         {
-            // シーンを開いた後にパスから読む（開く前に持っていた参照は解放されている）
-            var panel = AssetDatabase.LoadAssetAtPath<PanelSettings>(PanelSettingsPath)
-                ?? throw new BuildFailedException($"Panel Settings が無い: {PanelSettingsPath}");
-            var tree = AssetDatabase.LoadAssetAtPath<VisualTreeAsset>(HudUxmlPath)
-                ?? throw new BuildFailedException($"画面の表示が無い: {HudUxmlPath}");
             var hud = companion.GetComponent<CompanionHud>();
             if (hud == null) hud = companion.gameObject.AddComponent<CompanionHud>();
-            if (hud.document == null)
-            {
-                var go = new GameObject("Hud");
-                go.transform.SetParent(companion.transform, false);
-                hud.document = go.AddComponent<UIDocument>();
-            }
-            hud.document.panelSettings = panel;
-            hud.document.visualTreeAsset = tree;
             hud.avatarCredit = avatarCredit;
-            EditorUtility.SetDirty(hud.document);
             EditorUtility.SetDirty(hud);
         }
 
