@@ -1,7 +1,7 @@
 name: voice-samples
 
 # Aniwaffle のプリセット音声の見本を作る。
-# 手動実行か、.github/voice-samples.age-recipient を変えた push で動く。
+# 有料の TTS クレジットを使うので手動実行のときだけ動く（push では動かさない）。
 # リポジトリが公開なので、成果物は age 公開鍵（入力か上のファイル）で暗号化してから上げる。
 on:
   workflow_dispatch:
@@ -9,9 +9,6 @@ on:
       age_recipient:
         description: 成果物を暗号化する age 公開鍵（age1...）。空ならファイルの鍵
         required: false
-  push:
-    branches-ignore: [main]  # main への取り込みでは合成しない
-    paths: ['.github/voice-samples.age-recipient', '.github/workflows/voice-samples.yml', 'backend/scripts/voice-samples.ts']
 
 permissions:
   contents: write  # 暗号化済みの成果物を下書きリリースに置く
