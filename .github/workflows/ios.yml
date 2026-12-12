@@ -15,7 +15,7 @@ permissions:
   contents: read
 
 concurrency:
-  # PR は新しい push で古い実行を取り消す。main は直列に待たせず、マージごとに並行して TestFlight まで走らせる
+  # PR（csharp-tests だけ）は新しい push で古い実行を取り消す。main は直列に待たせず、マージごとに並行して TestFlight まで走らせる
   # （以前は main を1本ずつにしていて、続けてマージすると後の実行が前の終わりまで十数分待っていた）
   group: ios-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -39,14 +39,15 @@ jobs:
 
   unity:
     runs-on: ubuntu-latest
-    # Unity のライセンスは同時に2本まで。列を2つにして、各列で同時1本にする。
-    #   deliver: main の配信用の書き出しだけ。新しいマージが待ちに来たら古い待ちは取り消す（新しいものに変更が含まれる。
+    # PR では Unity を使うジョブ（書き出し、シミュレータ版、e2e）は走らせない。マージは CI を待たないので
+    # PR のビルドは判断に使われず、ライセンスの枠と列を占めて main の検証を遅らせるだけだった。PR の検査は csharp-tests だけ。
+    if: github.event_name != 'pull_request'
+    # Unity のライセンスは同時に2本まで。main だけが使い、列を2つにして各列で同時1本にする。
+    #   deliver: 配信用の書き出し。新しいマージが待ちに来たら古い待ちは取り消す（新しいものに変更が含まれる。
     #            取り消された実行は配信も検証もされないので、検証されないビルドは生まれない）
-    #   verify:  main の検証（unity-sim）と PR。queue: max で待ちを取り消さずに順番に処理し、main の検証を必ず走らせる。
-    #            古い PR の実行は、ワークフローの concurrency（PR だけ cancel-in-progress）でまとめて取り消される
+    #   verify:  検証用の unity-sim。queue: max で待ちを取り消さずに順番に処理し、main の検証を必ず走らせる
     concurrency:
-      group: unity-license-${{ github.event_name == 'pull_request' && 'verify' || 'deliver' }}
-      queue: ${{ github.event_name == 'pull_request' && 'max' || 'single' }}
+      group: unity-license-deliver
       cancel-in-progress: false
     permissions:
       contents: read
