@@ -921,14 +921,18 @@ namespace SrdCompanion.Editor
             proj.AddFrameworkToProject(framework, "AVFAudio.framework", false);
             var main = proj.GetUnityMainTargetGuid();
             proj.SetBuildProperty(main, "ALWAYS_EMBED_SWIFT_STANDARD_LIBRARIES", "YES");
-            // 手動署名。プロファイルはアプリ本体だけに付ける（UnityFramework には付けない）。名前は fastlane match の既定
-            foreach (var t in new[] { main, framework })
+            // 手動署名。プロファイルはアプリ本体だけに付ける（UnityFramework には付けない）。名前は fastlane match の既定。
+            // シミュレータ版（e2e）は署名しないので付けない
+            if (PlayerSettings.iOS.sdkVersion == iOSSdkVersion.DeviceSDK)
             {
-                proj.SetBuildProperty(t, "CODE_SIGN_STYLE", "Manual");
-                proj.SetBuildProperty(t, "CODE_SIGN_IDENTITY", "Apple Distribution");
-                proj.SetBuildProperty(t, "CODE_SIGN_IDENTITY[sdk=iphoneos*]", "Apple Distribution");
+                foreach (var t in new[] { main, framework })
+                {
+                    proj.SetBuildProperty(t, "CODE_SIGN_STYLE", "Manual");
+                    proj.SetBuildProperty(t, "CODE_SIGN_IDENTITY", "Apple Distribution");
+                    proj.SetBuildProperty(t, "CODE_SIGN_IDENTITY[sdk=iphoneos*]", "Apple Distribution");
+                }
+                proj.SetBuildProperty(main, "PROVISIONING_PROFILE_SPECIFIER", "match AppStore " + BundleId);
             }
-            proj.SetBuildProperty(main, "PROVISIONING_PROFILE_SPECIFIER", "match AppStore " + BundleId);
             proj.WriteToFile(projPath);
         }
 #endif
