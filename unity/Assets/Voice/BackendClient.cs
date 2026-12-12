@@ -1,4 +1,5 @@
 // バックエンドへの WebSocket 接続。受信はメインスレッドで Update から配る。
+// ただし TTS 音声は再生が Unity のフレームに左右されないよう、AudioSink へ受信スレッドから直接渡す。
 using System;
 using System.Collections.Concurrent;
 using System.Net.WebSockets;
@@ -15,6 +16,8 @@ namespace SrdCompanion
         /// <summary>TTS 音声（replyId, 48 kHz モノラル 16bit PCM）</summary>
         public event Action<int, byte[]> OnAudio;
         public event Action<string> OnClosed;
+        /// <summary>TTS 音声を受信スレッドで直接受け取る先（再生用）。OnAudio より先に呼ぶ</summary>
+        public Action<int, byte[]> AudioSink;
 
         readonly ConcurrentQueue<Action> _inbox = new ConcurrentQueue<Action>();
         readonly SemaphoreSlim _sendLock = new SemaphoreSlim(1, 1);
@@ -94,6 +97,8 @@ namespace SrdCompanion
                         int replyId = BitConverter.ToInt32(bytes, 0); // little-endian（iOS も LE）
                         var pcm = new byte[bytes.Length - Protocol.AudioHeaderBytes];
                         Buffer.BlockCopy(bytes, Protocol.AudioHeaderBytes, pcm, 0, pcm.Length);
+                        try { AudioSink?.Invoke(replyId, pcm); }
+                        catch (Exception e) { Debug.LogException(e); }
                         _inbox.Enqueue(() => OnAudio?.Invoke(replyId, pcm));
                     }
                     else

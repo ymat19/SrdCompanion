@@ -25,7 +25,7 @@ JSON は `{"v": 1, "type": ...}`。TTS 音声だけバイナリで、先頭4バ�
 | BE → Unity | `session` | `transport`（`{"kind":"native"}` か LiveKit の接続情報） |
 | BE → Unity | `reply_start` → 音声・`cues` → `cues`(`final: true`) → `reply_end` | 返答1件の順序（契約テスト `test/contract.test.ts`）。Cue は語彙から `expression`（VRM の表情）、`clip`（.vrma）、`pose` を付ける |
 | BE → Unity | `transcript` | 字幕とデバッグ用 |
-| BE → Unity | `session_end` | `reason`（`idle`、`client_stop`、`replaced` など） |
+| BE → Unity | `session_end` | `reason`（`client_stop`、`replaced`、`server_shutdown` など） |
 | BE → Unity | `error` | `code`、`message` |
 
 

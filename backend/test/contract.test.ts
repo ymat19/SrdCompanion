@@ -94,7 +94,7 @@ describe('local バックエンドの契約', () => {
       firstClauseMinChars,
       onMetric: (name, value) => metrics.push({ name, value }),
     })
-    server = createAppServer({ sharedToken: TOKEN, appToken: APP_TOKEN, backend, history, vocabularyVersion: 1, idleTimeoutMs: 60_000 })
+    server = createAppServer({ sharedToken: TOKEN, appToken: APP_TOKEN, backend, history, vocabularyVersion: 1 })
     const port = await listen(server)
     url = `ws://127.0.0.1:${port}/ws`
   }

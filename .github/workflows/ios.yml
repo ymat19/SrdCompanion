@@ -44,9 +44,11 @@ jobs:
 
   unity:
     runs-on: ubuntu-latest
-    # Unity Personal は同時に認証できる数に上限があり、並行して起動すると権利が付かずに失敗する。
-    # Unity を使うジョブだけリポジトリ全体で1本ずつにする（署名や TestFlight は並行のまま）。
-    # 注意: GitHub の concurrency は待ちを1本しか持たないので、3本目が来ると待っていた1本は取り消される
+    # Unity のライセンスは同時に2台まで。3本以上が同時に起動すると権利が付かずに失敗する。
+    # main と PR で別の列にして、同時に動く Unity を最大2本（main 1本、PR 1本）にする。
+    # GitHub の concurrency は待ちを1本しか持たず、新しい待ちが来ると古い待ちを取り消すので、
+    # 1つの列にすると PR の実行が main の実行を取り消してしまう（実際に main の run 48917367492 が取り消された）。
+    # 列を分ければ、main の待ちを取り消すのはより新しい main の実行だけになる
     concurrency:
       group: unity-license-${{ github.event_name == 'pull_request' && 'pr' || 'main' }}
       cancel-in-progress: false
@@ -364,7 +366,7 @@ jobs:
           retention-days: 1
 
   # TestFlight に上げて配るのは main への push のときだけ（ブランチや PR の実行からは上げない）。
-  # 検証ゲート（IPA の中身の確認と e2e スモーク）が入るまで止める。ゲートを作るときに `false &&` を外し、needs にゲートを足す
+  # リードタイムを優先し、検証を待たずに上げる。検証は並行して走らせ、失敗したらそのビルドを取り下げる
   testflight:
     # リードタイムを優先して、e2e を待たずに上げる。e2e は並行で走り、落ちたら withdraw ジョブがこのビルドを取り下げる
     needs: sign
