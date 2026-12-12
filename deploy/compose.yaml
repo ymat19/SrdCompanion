@@ -21,6 +21,8 @@ services:
     image: ${IMAGE_PREFIX:-ghcr.io/ymat19/srdcompanion}-llm-gateway:${IMAGE_TAG:-latest}
     environment:
       CLAUDE_CODE_OAUTH_TOKEN: ${CLAUDE_CODE_OAUTH_TOKEN:-}
+      # 起動時の不要な通信（機能フラグ・テレメトリ）を止める。プラグインも子プロセスに付けるが、明示しておく
+      CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1"
       LLM_GATEWAY_API_KEY: ${LLM_GATEWAY_API_KEY:-}
     # ホストにポートを出さない。backend からだけ届く
     networks: [default, internal]
