@@ -15,11 +15,11 @@ flowchart TB
     classDef new fill:#cfe8ff,stroke:#2277cc,color:#123
     subgraph local["ローカル"]
         ELF["ELF-MN1（既製品）<br/>裸眼3D表示・視線センサー<br/>スピーカー・マイク"]:::existing
-        APP["Unityアプリ（新規実装・iOS）<br/>VRM描画・リップシンク<br/>状態管理・Cue再生<br/>音声経路: local=端末上の音声認識と再生<br/>agents=LiveKit"]:::new
+        APP["Unityアプリ（新規実装・iOS）<br/>ChatdollKit が土台<br/>VRM描画・リップシンク（uLipSync）<br/>表情・身振りのタグの再生<br/>local=端末上の音声認識と再生<br/>agents=LiveKit"]:::new
         BE["制御バックエンド（新規実装）<br/>Node.js / Docker<br/>セッション発行<br/>ConversationBackend（local / agents）<br/>APIキーを保持"]:::new
         GW["llm-gateway（新規実装・Docker）<br/>OpenAI互換API<br/>Hermes claude-subscription-directsdk で<br/>リクエストごとに claude -p を起動"]:::new
         ELF --- APP
-        APP <-->|"WebSocket<br/>セッション情報 / Cue<br/>local: 認識テキスト / TTS音声"| BE
+        APP <-->|"HTTP（Bearer）<br/>/chat: 返事を SSE で<br/>/synthesize: 文ごとの音声"| BE
         BE --- GW
     end
     subgraph ext["外部サービス"]
@@ -53,12 +53,12 @@ flowchart TB
 - リマインダー、コーディング、任意コマンド実行はしない。
 
 ### 接続方式
-- Unityアプリの音声経路は差し替え口（`IVoiceTransport`）の裏に置き、制御バックエンドがセッション開始時に返す `transport` で選ぶ。
-  - local：iOSネイティブプラグイン（Swift）が、マイク入力と TTS 音声の再生を同じ AVAudioEngine で受け持つ。認識済みテキストと発話の区切りを WebSocket で送り、TTS 音声を WebSocket で受け取る。
+- Unityアプリは ChatdollKit の会話の流れをそのまま使い、差し込み口（LLM サービス、音声合成、音声認識）だけを家のバックエンドとApple の音声認識に向ける（[unity/README.md](unity/README.md)）。
+  - local：マイクは ChatdollKit の `IOSMicrophoneProvider`（端末のエコー除去付き）、文字起こしは Swift のプラグイン（SpeechAnalyzer）。確定したテキストをバックエンドの `/chat` に送って返事を SSE で受け取り、文ごとに `/synthesize` で音声にして鳴らす。
   - agents：Unityアプリが LiveKit Unity SDK で Aniwaffle の LiveKit に参加して音声を送受信する。音声は制御バックエンドを通らない。制御バックエンドは `@aniwaffle/server` の制御接続（データ専用）を受け持つ。AniwaffleにUnity用公式SDKはないため、クライアント側のやり取りはUnityで実装する。非公開の取り決めに依存するので、Aniwaffle SDKのバージョンは固定する。
 - 会話の実装は制御バックエンド内の差し替え口（`ConversationBackend`）の裏に置き、環境変数 `CONVERSATION_BACKEND`（`local` / `aniwaffle-agents`）で選ぶ。
-- UnityとバックエンドはWebSocketでつなぐ。流すのはセッション情報、表情・身振りの指示（Cue）、返答の開始・終了。local ではこれに認識済みテキストと TTS 音声が加わる。共通部分のメッセージの形はモードによらず同じ。
-- ELF-MN1はスピーカーとマイクが同じ筐体にあり、エコーキャンセルなしではアバターが自分の声で割り込まれる。local では AVAudioEngine の voice processing を有効にし、TTS 音声を同じエンジンで鳴らす。agents では LiveKit の Unity Audio を使い、`AudioProcessingOptions` でエコーキャンセル（AEC3）をかける。Platform audio は iOS での既知の不具合（破棄で Unity の音が止まる、Unity 6 でバックグラウンド移行時に壊れる）があるため使わない。
+- Unityとバックエンドは HTTP でつなぎ、アプリ専用トークンを Bearer で送る。表情・身振りは返事の文の中のタグ（`[face:名前]`、`[anim:名前]`、`[outfit:id]`）で届き、ChatdollKit が文ごとに声と合わせて出す。
+- ELF-MN1はスピーカーとマイクが同じ筐体にあり、エコーキャンセルなしではアバターが自分の声で割り込まれる。local では ChatdollKit の `IOSMicrophoneProvider` の端末のエコー除去（voice processing）を使う。agents では LiveKit の Unity Audio を使い、`AudioProcessingOptions` でエコーキャンセル（AEC3）をかける。Platform audio は iOS での既知の不具合（破棄で Unity の音が止まる、Unity 6 でバックグラウンド移行時に壊れる）があるため使わない。
 
 ### セッション
 - Unityアプリの要求でバックエンドがセッションを開始し、音声用の接続情報だけをUnityに返す。APIキーと制御権限はバックエンドから出さない。
@@ -74,14 +74,13 @@ flowchart TB
 - アバターはイメリス（STUDIO JINGO、VN3 ライセンス、再配布不可）を前提に、そのモデル独自の表情・漫符・しっぽまで使う。他に 2〜3 体まではビルド時に切り替えられる作りにする（アバターごとの設定ファイル、[unity/README.md](unity/README.md)）。設定の無い意図は VRM 標準の表情で出す。
 - VRM はビルド時に UniVRM のエディタ用インポーターで取り込み、アプリに普通のアセットとして入れる。実行時に VRM を読み込んだり取得したりしない。VRM はリポジトリに含めず、CI が非公開リポジトリから取る。
 - 身振り用のアニメーション（VRM Animation、VRoid の VRMA_MotionPack）も同じくビルド時に UniVRM のインポーターで取り込む。バックエンドは素材を配信しない。
-- 表情・身振りの語彙（感情、声の調子、音、身振り）はこちらで定義する。定義はリポジトリのファイルを正とする。感情・声の調子・音の名前はWaffleのタグ（`<happy>`、`<whispering>`、`[laughing]` 等）と揃える。
-- 表情・身振りはどちらのモードでも Cue（発話開始からの相対時刻、種類、名前、長さ、強さ）としてUnityに届く。Unityは相手の音声が鳴り始めた時刻を起点に再生する。
-  - local：LLMにWaffleタグを付けて話させる。タグは声の演技にも効く。バックエンドがタグの位置と発話時間の推定（TTSは再生位置を返さないため）から Cue を作る。身振りは文ごとの規則で選ぶ。
-  - agents：`speech_state` で返答ごとに1件届く状態を Cue に変換する。状態にはタイミングを発話開始からの相対時刻として含める。語彙の定義をAniwaffleのAgent設定に反映して公開する。ツール定義は併用できない。現在の入力に対応しない古い `speech_state` は捨てる。
+- 表情は VRM 1.0 の表情（アバター設定で足したイメリスの表情を含む）、身振りは Anime Girl Idle Animations の 53 本。使える名前はアプリが `/chat` の `system_prompt_params`（`faces`、`animations`、`outfits`）でバックエンドに渡す。
+- 表情・身振りは返事の中のタグで届く。
+  - local：LLM に `[face:名前]` `[anim:名前]` を付けて話させる。ChatdollKit が返事を文に分け、タグの位置で表情と身振りを切り替え、その文の声と一緒に出す（発話時間の推定はしない）。声の演技には Waffle のタグ（`<whisper>`、`[laughing]` 等）をそのまま使う。
+  - agents：`speech_state` で返答ごとに1件届く状態を、local と同じタグ（`[face:名前]`、`[anim:名前]`）に変換して ChatdollKit に渡す。語彙の定義をAniwaffleのAgent設定に反映して公開する。ツール定義は併用できない。現在の入力に対応しない古い `speech_state` は捨てる。
 - LLMは定義した語彙の組み合わせとタイミングをその場で決める。骨格の直接制御はしない。
-- 待機・聞き取り・思考・発話の状態はUnityアプリが持つ。
-- 現在の返答に属さない Cue は捨てる。利用者が話し始めたら未再生の Cue を取り消す。
-- 待機動作（呼吸・瞬き・視線）はアルゴリズム生成。
+- 待機・聞き取り・思考・発話の状態は ChatdollKit（`AIAvatar`、`DialogProcessor`）が持つ。利用者が話し始めたら返事を止める。
+- 待機動作: 体は Anime Girl Idle Animations の落ち着いた 4 本を ChatdollKit の `AGIA.controller` で流す。瞬きは ChatdollKit の差し込み口に足した `Vrm10Blink`、視線は VRM 1.0 の LookAt で相手を見る。
 - ELF-MN1 がつながっていないときは、端末の画面に通常の描画でアバターを表示して使える。ELF-MN1 の接続と切断を検知して、立体表示と通常の描画を自動で切り替える。
 
 ### 開発・配布
@@ -98,4 +97,5 @@ flowchart TB
 ## クレジット
 - アバター（配布ビルド）「イメリス」 ©ジンゴ。アプリのクレジットにはビルドしたアバターの表記が出る。
 - キャラクターアニメーション: ピクシブ株式会社 VRoidプロジェクト（VRMA_MotionPack）
-- Final IK（RootMotion）、Anime Girl Idle Animations（Clean Curve Studio）は Unity Asset Store の素材。いずれもリポジトリには含めない。
+- Anime Girl Idle Animations（Clean Curve Studio）は Unity Asset Store の素材。リポジトリには含めない。
+- 会話の土台: ChatdollKit（uezo、Apache-2.0）。口の動き: uLipSync（MIT）。

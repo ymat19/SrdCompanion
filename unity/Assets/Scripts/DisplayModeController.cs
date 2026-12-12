@@ -1,10 +1,15 @@
 // 表示先の切り替え。ELF-MN1 がつながっていれば立体表示、つながっていなければ端末の画面に普通のカメラで描く。
 // 接続と切断を見て自動で切り替える。接続は Sony の手動接続の手順（ConnectAsync / Disconnect、検出は SRDApplicationContext）どおり。
 // 映像は USB-C の外部画面（Display 1）に出るので、ELF-MN1 の検出と外部画面の両方がそろってから接続し、失敗したら条件がそろっている間だけ試し直す。
+// 立体表示が実機で実際に動いたかを端末に触らずに確かめるため、接続できたことと、接続の失敗・立体表示中の Sony のエラーを Bugsink（Sentry）のイベントにする。
+// 失敗は Debug.LogError（Sentry Unity SDK が標準でイベントにする）、成功は SentrySdk.CaptureMessage の Info。Debug.Log / LogWarning はイベントにならない。
 using System;
 using SRD.Core;
 using SRD.Utils;
+using Sentry;
 using UnityEngine;
+// Unity では Sentry.Unity.SentrySdk を使う（Sentry.SentrySdk は SDK の内部用で見えない）
+using SentrySdk = Sentry.Unity.SentrySdk;
 
 namespace SrdCompanion
 {
@@ -31,6 +36,9 @@ namespace SrdCompanion
         bool _appActive = true;
         float _retryAt = -1;
         float _retryDelay = FirstRetryDelay;
+        // 今の試し直しの連続で失敗した回数と、最後の Sony のエラー（報告用）
+        int _failures;
+        string _lastError;
 
         void Awake()
         {
@@ -129,6 +137,7 @@ namespace SrdCompanion
             if (SRDApplicationContext.ConnectedDeviceCount == 0)
             {
                 _retryAt = -1;
+                _failures = 0;
                 if (Mode == DisplayMode.SpatialRealityDisplay) FallBackToPhone();
                 return;
             }
@@ -141,7 +150,9 @@ namespace SrdCompanion
         void OnSrdError(SRDApplicationContext.SRDErrorType error)
         {
             Debug.LogWarning($"[display] ELF-MN1: {error}");
-            if (Mode != DisplayMode.SpatialRealityDisplay) return; // 接続中の失敗は TryConnect が再試行する
+            _lastError = error.ToString();
+            if (Mode != DisplayMode.SpatialRealityDisplay) return; // 接続中の失敗は TryConnect が再試行する（報告もそこで出す）
+            Debug.LogError($"[display] ELF-MN1 error while showing in 3D: {error}");
             if (error == SRDApplicationContext.SRDErrorType.ERROR_DEVICE_LOST ||
                 error == SRDApplicationContext.SRDErrorType.ERROR_CONNECTION_LOST ||
                 error == SRDApplicationContext.SRDErrorType.ERROR_DEVICE_NOT_FOUND)
@@ -165,6 +176,7 @@ namespace SrdCompanion
             catch (Exception e)
             {
                 Debug.LogWarning($"[display] ELF-MN1 に接続できない: {e.Message}");
+                _lastError = $"{e.GetType().Name}: {e.Message}";
             }
             finally
             {
@@ -173,10 +185,21 @@ namespace SrdCompanion
             Debug.Log($"[display] connect {(ok ? "ok" : "failed")}: devices={SRDApplicationContext.ConnectedDeviceCount}, displays={Display.displays.Length}");
             if (ok)
             {
+                Debug.Log($"[display] connected to ELF-MN1 after {_failures + 1} attempt(s)");
+                SentrySdk.CaptureMessage("[display] connected to ELF-MN1", SentryLevel.Info);
+                _failures = 0;
+                _lastError = null;
                 _retryDelay = FirstRetryDelay;
                 SetMode(DisplayMode.SpatialRealityDisplay);
             }
-            else ScheduleRetry();
+            else
+            {
+                // 2〜10 秒おきに試し直すので、送るのは試し直しの連続ごとに最初の失敗だけ。何回目で成功したかは接続時の Debug.Log（Sentry のブレッドクラム）に出る
+                if (_failures == 0)
+                    Debug.LogError($"[display] could not connect to ELF-MN1: {_lastError ?? "ConnectAsync returned false"}");
+                _failures++;
+                ScheduleRetry();
+            }
         }
 
         /// <summary>条件がそろっている間だけ、間隔を広げながら試し直す。そろっていなければ次の状態の変化を待つ</summary>
@@ -189,6 +212,7 @@ namespace SrdCompanion
 
         void FallBackToPhone()
         {
+            _lastError = null;
             if (srdManager != null && srdManager.IsConnectionActive) srdManager.Disconnect();
             SetMode(DisplayMode.Phone);
         }

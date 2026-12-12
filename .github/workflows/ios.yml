@@ -501,6 +501,9 @@ jobs:
   # 配信を遅らせないよう sign の後ろの別ジョブにし、Linux で待つ
   delivery:
     needs: sign
+    # 既定の success() は祖先のジョブ（unity）が skipped でも偽になり、書き出しをキャッシュから使った回は確認が飛ばされていた（build 205）。
+    # 上げた（sign が成功した）ときは必ず確かめる
+    if: ${{ !cancelled() && needs.sign.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 70
     permissions:
