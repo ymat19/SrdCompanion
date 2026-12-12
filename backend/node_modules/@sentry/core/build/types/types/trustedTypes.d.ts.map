@@ -1,0 +1,1 @@
+{"version":3,"file":"trustedTypes.d.ts","sourceRoot":"","sources":["../../../src/types/trustedTypes.ts"],"names":[],"mappings":"AAGA,MAAM,WAAW,gBAAgB;IAC/B,QAAQ,IAAI,MAAM,CAAC;CACpB;AAED,MAAM,WAAW,eAAe;IAC9B,eAAe,CAAC,KAAK,EAAE,MAAM,GAAG,gBAAgB,CAAC;CAClD"}

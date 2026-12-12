@@ -1,0 +1,1 @@
+{"version":3,"file":"arrays.d.ts","sourceRoot":"","sources":["../../../src/rewriter/arrays.ts"],"names":[],"mappings":"AAAA,OAAO,KAAK,EAAuB,QAAQ,EAAkB,MAAM,OAAO,CAAC;AAC3E,OAAO,KAAK,EAAE,YAAY,EAAE,MAAM,YAAY,CAAC;AAE/C;;;;;;;GAOG;AACH,wBAAgB,gBAAgB,CAC9B,KAAK,EAAE,YAAY,EACnB,SAAS,EAAE,QAAQ,EACnB,KAAK,EAAE,MAAM,EACb,KAAK,EAAE,CAAC,KAAK,EAAE,MAAM,EAAE,KAAK,MAAM,GACjC,OAAO,CAcT"}

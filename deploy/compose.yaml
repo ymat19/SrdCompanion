@@ -1,5 +1,6 @@
-# 自宅 LXC 用。doco-cd が main のこのファイルを反映する（.doco-cd.yml、deploy/README.md）。
-# image は images.yml が main で出したコミットの tag と digest に書き換える。戻すときはそのコミットを git revert する。
+# 自宅 LXC 用。doco-cd が deploy ブランチのこのファイルを反映する（.doco-cd.yml、deploy/README.md の「deploy ブランチ」）。
+# backend と llm-gateway の image は、images.yml が deploy ブランチ上で、main で出したコミットの tag と digest に書き換える。
+# main のこのファイルの image 行は移行時の値のまま古い。戻すときは deploy ブランチのその固定のコミットを git revert する。
 # ${...} は deploy/secrets.enc.env（SOPS）から doco-cd が展開する。ソースからビルドするときはリポジトリ直下の compose.yaml を使う。
 # コンテナのログは CT の journald に出す（https://docs.docker.com/engine/logging/drivers/journald/）。
 # 既定の json-file はコンテナを作り直すたびに消える。CT の journald は永続（/var/log/journal）。

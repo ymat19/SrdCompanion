@@ -1,0 +1,1 @@
+{"version":3,"file":"instrumentation.d.ts","sourceRoot":"","sources":["../../../../src/integrations/fastify/instrumentation.ts"],"names":[],"mappings":"AAuCA,OAAO,KAAK,EAAE,eAAe,EAAE,6BAA6B,EAAE,MAAM,SAAS,CAAC;AAiD9E;;;;;;;;GAQG;AACH,wBAAgB,yBAAyB,CACvC,QAAQ,EAAE,eAAe,EACzB,OAAO,GAAE,6BAAkC,GAC1C,IAAI,CAuBN;AA4RD;;;;GAIG;AACH,wBAAgB,iBAAiB,CAAC,OAAO,GAAE,6BAAkC,GAAG,IAAI,CAanF"}

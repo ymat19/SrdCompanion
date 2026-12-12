@@ -1,0 +1,1 @@
+{"version":3,"file":"class-extends.d.ts","sourceRoot":"","sources":["../../../src/rewriter/class-extends.ts"],"names":[],"mappings":"AAAA,OAAO,KAAK,EAMV,WAAW,EACZ,MAAM,OAAO,CAAC;AAGf,iFAAiF;AACjF,MAAM,WAAW,YAAY;IAC3B,MAAM,EAAE,MAAM,CAAC;IACf,IAAI,EAAE,MAAM,CAAC;CACd;AASD;;;;;;;GAOG;AACH,wBAAgB,oBAAoB,CAAC,GAAG,EAAE,WAAW,EAAE,IAAI,EAAE,YAAY,GAAG,GAAG,CAAC,MAAM,CAAC,CA8BtF"}

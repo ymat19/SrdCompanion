@@ -1,0 +1,1 @@
+{"version":3,"file":"component-annotation-oxc.d.ts","sourceRoot":"","sources":["../../../src/core/component-annotation-oxc.ts"],"names":[],"mappings":"AAIA,OAAO,KAAK,EAAE,WAAW,EAAE,MAAM,aAAa,CAAC;AA0B/C,0EAA0E;AAC1E,wBAAgB,uBAAuB,CAAC,OAAO,EAAE;IAC/C,iBAAiB,CAAC,EAAE,MAAM,EAAE,CAAC;IAC7B,cAAc,CAAC,EAAE,OAAO,CAAC;CAC1B,GAAG,WAAW,CAkBd"}

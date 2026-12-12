@@ -1,0 +1,34 @@
+import path from "node:path";
+import { stripUrlQueryAndFragment } from "@sentry/core";
+import { collectOxcComponentAnnotationInsertions } from "./component-annotation-oxc-walk.js";
+// src/core/component-annotation-oxc.ts
+const JSX_FILE_REGEXP = /^[^?#]*\.[jt]sx(?:[?#]|$)/;
+const NODE_MODULES_REGEXP = /^[^?#]*[\\/]node_modules[\\/]/;
+const JSX_TAG_START_REGEXP = /<[$_\p{ID_Start}][$_\u200c\u200d\p{ID_Continue}.:-]*|<>/u;
+function escapeAttributeValue(value) {
+	return value.replace(/&/g, "&amp;").replace(/"/g, "&quot;");
+}
+function makeAttributeText(code, insertionOffset, attributes) {
+	const previousCharIsWhitespace = insertionOffset > 0 && /\s/.test(code[insertionOffset - 1] ?? "");
+	const prefix = previousCharIsWhitespace ? "" : " ";
+	const suffix = previousCharIsWhitespace && code[insertionOffset] === "/" ? " " : "";
+	return `${prefix}${attributes.map(([name, value]) => `${name}="${escapeAttributeValue(value)}"`).join(" ")}${suffix}`;
+}
+/** Adds the `data-sentry-*` attributes to the JSX of React components. */
+function componentAnnotationRule(options) {
+	return {
+		name: "component-annotation",
+		include: {
+			id: JSX_FILE_REGEXP,
+			exclude: NODE_MODULES_REGEXP,
+			code: JSX_TAG_START_REGEXP
+		},
+		apply({ ast, code, id, state }) {
+			const insertions = collectOxcComponentAnnotationInsertions(code, ast, options.ignoredComponents ?? [], path.basename(stripUrlQueryAndFragment(id)), !!options.injectIntoHtml);
+			for (const { offset, attributes } of insertions) state.insert(offset, makeAttributeText(code, offset, attributes));
+		}
+	};
+}
+export { componentAnnotationRule };
+
+//# sourceMappingURL=component-annotation-oxc.js.map

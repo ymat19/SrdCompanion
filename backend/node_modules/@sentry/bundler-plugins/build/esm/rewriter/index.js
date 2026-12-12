@@ -1,0 +1,15 @@
+import "../_virtual/_rolldown/runtime.js";
+import { componentAnnotationRule } from "../core/component-annotation-oxc.js";
+import { declarationOf, declaredNames, directivesEnd, exportedName, isAnonymousFunctionOrClass, isCallToMethod, isTypeOnlyExport, superClassTarget, walk } from "./ast.js";
+import { wrapArrayLiteral } from "./arrays.js";
+import { findClassesExtending } from "./class-extends.js";
+import { applyEdits, applyEditsTo, createEditList, findOverlap } from "./edits.js";
+import { collectDeclaringStatements, collectManuallyWrappedLocals, collectTopLevelClasses, findNamedExports, wrapDefaultExport, wrapDefaultReexport, wrapDefaultSpecifier, wrapForeignExport, wrapInlineExport, wrapLocalBinding, wrapSpecifierExports } from "./exports.js";
+import { addImport, hasImport } from "./imports.js";
+import { DEFAULT_EXPORT, shapeFromAst, shapeFromSource } from "./module-shape.js";
+import { bundlerParser, isParserLoading, langFromId, loadParser, parseModule } from "./parse.js";
+import { createReport, formatReport } from "./report.js";
+import { createCallSiteRewriter, createRewriteState } from "./rewriter.js";
+import { createTransformLoader, createTransformLoaderRule } from "./transform-loader.js";
+import { createTransformPlugin } from "./transform-plugin.js";
+export { DEFAULT_EXPORT, addImport, applyEdits, applyEditsTo, bundlerParser, collectDeclaringStatements, collectManuallyWrappedLocals, collectTopLevelClasses, componentAnnotationRule, createCallSiteRewriter, createEditList, createReport, createRewriteState, createTransformLoader, createTransformLoaderRule, createTransformPlugin, declarationOf, declaredNames, directivesEnd, exportedName, findClassesExtending, findNamedExports, findOverlap, formatReport, hasImport, isAnonymousFunctionOrClass, isCallToMethod, isParserLoading, isTypeOnlyExport, langFromId, loadParser, parseModule, shapeFromAst, shapeFromSource, superClassTarget, walk, wrapArrayLiteral, wrapDefaultExport, wrapDefaultReexport, wrapDefaultSpecifier, wrapForeignExport, wrapInlineExport, wrapLocalBinding, wrapSpecifierExports };

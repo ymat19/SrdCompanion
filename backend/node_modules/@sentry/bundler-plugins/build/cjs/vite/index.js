@@ -1,0 +1,32 @@
+Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
+const require_index = require("../rollup/index.js");
+let node_module = require("node:module");
+// src/vite/index.ts
+function getViteMajorVersion() {
+	try {
+		return (0, node_module.createRequire)(require("url").pathToFileURL(__filename).href)("vite").version?.split(".")[0];
+	} catch {}
+}
+const sentryVitePlugin = (options) => {
+	const { main, transform, post, moduleVersions } = require_index._createRollupPluginInternals(options, "vite", getViteMajorVersion());
+	const plugins = [{
+		enforce: "pre",
+		...main
+	}];
+	if (transform) plugins.push({
+		enforce: "pre",
+		...transform
+	});
+	if (moduleVersions) plugins.push({
+		enforce: "pre",
+		...moduleVersions
+	});
+	if (post) plugins.push({
+		enforce: "post",
+		...post
+	});
+	return plugins;
+};
+exports.sentryVitePlugin = sentryVitePlugin;
+
+//# sourceMappingURL=index.js.map

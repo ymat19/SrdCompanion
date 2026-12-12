@@ -28,7 +28,9 @@ GitHub secret ─> secrets.yml ─> deploy ブランチに deploy/secrets.enc.en
 
 - doco-cd が追うのは `deploy` ブランチ。中身は main に、images.yml の固定（`deploy/compose.yaml` の backend と llm-gateway の image 行）と secrets.yml の `deploy/secrets.enc.env` を重ねたもの。
 - main は Ruleset で PR と critical-review の success を必須にしている。固定と secret の更新は、検証で止めずにすぐ配信するため、Ruleset の対象外の `deploy` に直接コミットする。main の変更は `deploy-branch.yml` が push のたびに取り込む。
-- そのため main の `deploy/compose.yaml` の image 行と `deploy/secrets.enc.env` は、移行した時点の値のまま古くなる。今の値は `deploy` ブランチを見る。main でこれらを書き換えると取り込みが衝突し、deploy-branch・images・secrets が失敗する（衝突は失敗として表に出す）。
+- そのため main の `deploy/compose.yaml` の image 行と `deploy/secrets.enc.env` は、移行した時点の値のまま古くなる。今の値は `deploy` ブランチを見る。
+- 取り込みは git の 3-way merge なので、main で `deploy/compose.yaml` の backend・llm-gateway の image 行そのものか、その前後の行（同じ hunk に入る隣の行）を変えると衝突する。`deploy/secrets.enc.env` を main で変えても衝突する。衝突すると deploy-branch・images・secrets が失敗し、`deploy` は直前の状態のまま動き続ける（新しい変更が届かないだけ）。
+- 衝突したときの直し方: main の Remote Control から、`deploy` を取って `git merge origin/main` し、衝突した箇所は image 行と secrets.enc.env を `deploy` 側、それ以外を main 側にして、`deploy` に push する。続けて失敗した run を `gh run rerun --failed` で流し直す。
 - `deploy` に人が直接コミットしない（例外は下の「戻すとき」）。
 
 ## 日々の反映
