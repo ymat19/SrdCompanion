@@ -23,7 +23,6 @@ describe('/assets/avatar.vrm', () => {
       history: new MemoryHistoryStore(),
       vocabularyVersion: 1,
       motions: [],
-      idleTimeoutMs: 60_000,
       vrmPath,
     })
     base = `http://127.0.0.1:${await listen(server)}`
