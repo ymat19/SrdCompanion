@@ -1,6 +1,6 @@
 // CI から呼ぶ iOS ビルド（-executeMethod SrdCompanion.Editor.BuildIOS.Build、e2e 用のシミュレータ版は BuildIOS.BuildSimulator）。
 // プロジェクト設定・URP・シーンをここで整えるので、Unity エディタで手作業の設定は要らない。
-// 引数: -customBuildPath（Xcode プロジェクトの出力先）、-buildVersion、-buildNumber。接続の既定値はワークフローが Assets/Resources/SrdcDefaults.json に書く
+// 引数: -customBuildPath（Xcode プロジェクトの出力先）、-buildVersion、-buildNumber（CI は渡さず、署名の前に Info.plist に入れる）。接続の既定値はワークフローが Assets/Resources/SrdcDefaults.json に書く
 using System;
 using System.IO;
 using System.Collections.Generic;
@@ -59,7 +59,7 @@ namespace SrdCompanion.Editor
         const float StripesAcrossBackWall = 6f;
         const string SrdManagerPrefab = "Assets/SRDisplayUnityPlugin/Runtime/Prefabs/PortraitSRDisplayManager.prefab";
 
-        /// <summary>コマンドライン引数（-name 値）。game-ci/unity-builder が -customBuildPath、-buildVersion を、ワークフローが -buildNumber を渡す</summary>
+        /// <summary>コマンドライン引数（-name 値）。game-ci/unity-builder が -customBuildPath、-buildVersion を渡す</summary>
         static string Arg(string name, string fallback)
         {
             var args = Environment.GetCommandLineArgs();

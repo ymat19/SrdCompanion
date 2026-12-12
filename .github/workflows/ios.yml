@@ -28,6 +28,8 @@ env:
   # アバター（ビルド時の入力）。unity/Avatars/<id>/profile.json の id。VRM（非公開の素材リポジトリ内のパス）も profile が決める。
   # リポジトリの Actions variables の AVATAR で差し替える。未設定ならイメリス
   AVATAR: ${{ vars.AVATAR || 'imeris' }}
+  # 書き出しのキャッシュの版（export-key の説明を参照）
+  EXPORT_CACHE_VERSION: v1
 
 jobs:
   # Unity を使わずに回せる C# の単体テスト（Linux）
@@ -40,11 +42,68 @@ jobs:
         if: hashFiles('unity/Tests/VowelAnalyzerTests/*.csproj') != ''
         run: dotnet run --project unity/Tests/VowelAnalyzerTests
 
+  # Unity の書き出しの鍵。入力（Unity プロジェクト、取り込みの手順、非公開の素材、アバター、イメージ）が前回と同じなら
+  # 書き出し済みの Xcode プロジェクト（age で暗号化した Actions キャッシュ）を使い、Unity を起動しない（ライセンスの列にも並ばない）。
+  # ios.yml 自体は鍵に入れない（ワークフローだけの変更で毎回外れるため）。unity-builder への渡し方（buildMethod、
+  # 引数）や書き出しの後処理の意味を変えたら EXPORT_CACHE_VERSION を上げる（README の「開発・配布」にも書いてある）
+  export-key:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      device-key: ${{ steps.key.outputs.device }}
+      sim-key: ${{ steps.key.outputs.sim }}
+      device-hit: ${{ steps.device.outputs.cache-hit }}
+      sim-hit: ${{ steps.sim.outputs.cache-hit }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+
+      - name: Key
+        id: key
+        env:
+          DEPLOY_KEY: ${{ secrets.ASSETS_REPO_SSH_KEY }}
+          GH_TOKEN: ${{ github.token }}
+          FILES: ${{ hashFiles('unity/**', 'ci/import_unitypackage.py', 'ci/import-motion-assets.sh', 'ci/ios/**', '.github/actions/unity-prepare/**', 'agent/vocabulary.yaml') }}
+        run: |
+          key=$(mktemp); trap 'rm -f "$key"' EXIT
+          printf '%s\n' "$DEPLOY_KEY" > "$key"; chmod 600 "$key"
+          gh api meta --jq '.ssh_keys[] | "github.com " + .' > "$RUNNER_TEMP/known_hosts"
+          # 非公開の素材リポジトリの既定ブランチの先頭（unity-prepare が取り込むもの）
+          ASSETS=$(GIT_SSH_COMMAND="ssh -i $key -o IdentitiesOnly=yes -o UserKnownHostsFile=$RUNNER_TEMP/known_hosts" \
+            git ls-remote git@github.com:ymat19/SrdCompanion-assets.git HEAD | cut -f1)
+          [ -n "$ASSETS" ]
+          # アプリに焼くトークンはデプロイキーから導くので、鍵が変われば書き出しも変わる（公開鍵の指紋だけを使う）
+          FPR=$(ssh-keygen -lf "$key" | awk '{print $2}')
+          h=$(printf '%s\n' "$FILES" "$ASSETS" "$FPR" "$UNITY_IMAGE" "$APP_VERSION" "$AVATAR" "$BUNDLE_ID" | sha256sum | cut -c1-40)
+          echo "device=export-ios-device-$EXPORT_CACHE_VERSION-$h" >> "$GITHUB_OUTPUT"
+          echo "sim=export-ios-sim-$EXPORT_CACHE_VERSION-$h" >> "$GITHUB_OUTPUT"
+
+      - name: Device export cached?
+        id: device
+        uses: actions/cache/restore@v4
+        with:
+          path: xcode-device.tar.zst.age
+          key: ${{ steps.key.outputs.device }}
+          lookup-only: true
+
+      - name: Simulator export cached?
+        id: sim
+        uses: actions/cache/restore@v4
+        with:
+          path: xcode-sim.tar.zst.age
+          key: ${{ steps.key.outputs.sim }}
+          lookup-only: true
+
   unity:
+    needs: export-key
     runs-on: ubuntu-latest
     # PR では Unity を使うジョブ（書き出し、シミュレータ版、e2e）は走らせない。マージは CI を待たないので
     # PR のビルドは判断に使われず、ライセンスの枠と列を占めて main の検証を遅らせるだけだった。PR の検査は csharp-tests だけ。
-    if: github.event_name != 'pull_request'
+    # 入力が前回と同じなら書き出さない（export-key）
+    if: github.event_name != 'pull_request' && needs.export-key.outputs.device-hit != 'true'
     # Unity のライセンスは同時に2本まで。main だけが使い、列を2つにして各列で同時1本にする。
     #   deliver: 配信用の書き出し。新しいマージが待ちに来たら古い待ちは取り消す（新しいものに変更が含まれる。
     #            取り消された実行は配信も検証もされないので、検証されないビルドは生まれない）
@@ -83,7 +142,6 @@ jobs:
           buildsPath: build
           versioning: Custom
           version: ${{ env.APP_VERSION }}
-          customParameters: -buildNumber ${{ github.run_number }}
           # 非公開の素材を CI で unity/ に取り込むので、作業ツリーは変更ありになる
           allowDirtyBuild: true
           # 出力と Library をランナーの利用者の持ち物にする（後の暗号化や梱包で chown が要らない）
@@ -109,25 +167,26 @@ jobs:
           rm -rf build/iOS/ios/Unity-iPhone/Images.xcassets/AppIcon.appiconset
           cp -R ci/ios/AppIcon.appiconset build/iOS/ios/Unity-iPhone/Images.xcassets/
 
-      # 中身は再配布できない素材とトークンを含む。公開リポジトリの成果物は誰でも取れるので、暗号化して渡す
-      - name: Pack Xcode project (encrypted)
+      # 中身は再配布できない素材とトークンを含む。公開リポジトリのキャッシュは fork からも読めるので、age で暗号化して置く。
+      # sign は同じ鍵で取り出す。次に入力が同じ push が来たら、書き出さずにこれを使う
+      - name: Encrypt Xcode project
         env:
-          ARTIFACT_KEY: ${{ secrets.ASSETS_REPO_SSH_KEY }}
-        run: |
-          tar -czf - -C build/iOS ios | openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -pass env:ARTIFACT_KEY -out xcode-project.tgz.enc
+          CACHE_SSH_KEY: ${{ secrets.ASSETS_REPO_SSH_KEY }}
+        run: bash ci/age-cache.sh pack build/iOS ios xcode-device.tar.zst.age
 
-      - uses: actions/upload-artifact@v4
+      - name: Save Xcode project (age-encrypted)
+        uses: actions/cache/save@v4
         with:
-          name: xcode-project
-          path: xcode-project.tgz.enc
-          retention-days: 1
+          path: xcode-device.tar.zst.age
+          key: ${{ needs.export-key.outputs.device-key }}
 
   # e2e 用のシミュレータ版の書き出し。実機用（unity）と並行に動かし、sign は待たせない。
   # Library は main で保存されたものを読むだけ（同じ iOS ターゲットなので取り込み直しはほぼ無い）
   unity-sim:
     # 実機用（unity）の成果物は使わない独立した書き出しなので、unity を待たずに並行して走らせる（ライセンスは別の列で1枠）。
     # Library は前回 main で保存したものを読む（今回の unity が保存する前でも restore-keys で一番新しいものが当たる）
-    if: github.event_name != 'pull_request'
+    needs: export-key
+    if: github.event_name != 'pull_request' && needs.export-key.outputs.sim-hit != 'true'
     runs-on: ubuntu-latest
     # 検証用なので配信の列には入れない。verify の列は新しいものが勝つ。待っている古い検証は、新しい main の検証に置き換える
     # （新しいビルドは古い変更をすべて含む。ユーザーが使うのは最新のビルドなので、最新の HEAD を最短で検証する。
@@ -164,27 +223,29 @@ jobs:
           buildsPath: build
           versioning: Custom
           version: ${{ env.APP_VERSION }}
-          customParameters: -buildNumber ${{ github.run_number }}
           allowDirtyBuild: true
           runAsHostUser: true
 
-      # 中身は再配布できない素材とトークンを含むので、暗号化して渡す
-      - name: Pack Xcode project (encrypted)
+      # 中身は再配布できない素材とトークンを含むので、age で暗号化してキャッシュに置く（e2e が取り出す）
+      - name: Encrypt Xcode project
         env:
-          ARTIFACT_KEY: ${{ secrets.ASSETS_REPO_SSH_KEY }}
-        run: |
-          tar -czf - -C build/iOS ios-sim | openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -pass env:ARTIFACT_KEY -out xcode-sim.tgz.enc
+          CACHE_SSH_KEY: ${{ secrets.ASSETS_REPO_SSH_KEY }}
+        run: bash ci/age-cache.sh pack build/iOS ios-sim xcode-sim.tar.zst.age
 
-      - uses: actions/upload-artifact@v4
+      - name: Save Xcode project (age-encrypted)
+        uses: actions/cache/save@v4
         with:
-          name: xcode-sim
-          path: xcode-sim.tgz.enc
-          retention-days: 1
+          path: xcode-sim.tar.zst.age
+          key: ${{ needs.export-key.outputs.sim-key }}
 
   # 作ったアプリ（シミュレータ版）を iOS シミュレータで起動し、本物のバックエンド（上流の LLM と TTS だけ偽物）と会話させる。
   # TestFlight への配信はこれを待たない。main で落ちたら Issue を開く（取り下げは自動ではしない）
   e2e:
-    needs: unity-sim
+    needs: [export-key, unity-sim]
+    # 書き出しが今回走った（success）か、入力が同じで省いた（skipped）ときに検証する
+    if: >-
+      !cancelled() && github.event_name != 'pull_request' && needs.export-key.result == 'success'
+      && (needs.unity-sim.result == 'success' || needs.unity-sim.result == 'skipped')
     runs-on: macos-26
     timeout-minutes: 40  # 各ステップの上限の合計（5+5+15+8=33 分）に、残りのステップの分を足した値
     steps:
@@ -195,16 +256,19 @@ jobs:
             backend
             agent
 
-      - uses: actions/download-artifact@v4
-        with: { name: xcode-sim }
+      - name: Restore Xcode project (age-encrypted)
+        uses: actions/cache/restore@v4
+        with:
+          path: xcode-sim.tar.zst.age
+          key: ${{ needs.export-key.outputs.sim-key }}
+          fail-on-cache-miss: true
 
       - name: Unpack
         env:
-          ARTIFACT_KEY: ${{ secrets.ASSETS_REPO_SSH_KEY }}
+          CACHE_SSH_KEY: ${{ secrets.ASSETS_REPO_SSH_KEY }}
         run: |
-          OPENSSL=$(ls /opt/homebrew/opt/openssl@3/bin/openssl /usr/local/opt/openssl@3/bin/openssl 2>/dev/null | head -1)
-          "${OPENSSL:-openssl}" enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:ARTIFACT_KEY -in xcode-sim.tgz.enc | tar -xzf -
-          rm -f xcode-sim.tgz.enc
+          bash ci/age-cache.sh unpack xcode-sim.tar.zst.age .
+          rm -f xcode-sim.tar.zst.age
 
       - name: Select Xcode
         run: |
@@ -280,7 +344,7 @@ jobs:
   # Actions キャッシュの掃除（main だけ）。以前の平文の Library キャッシュと試験用の別形式を消し、
   # 暗号化した Library は新しい2つだけ残す
   cache-cleanup:
-    needs: unity
+    needs: [unity, unity-sim]
     if: always() && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -298,13 +362,22 @@ jobs:
             | grep -v '^unity-library-ios-age-' | sort -u > old.txt || true
           gh cache list --ref "$GITHUB_REF" --key unity-library-ios-age- --sort created_at --order desc --limit 100 --json key --jq '.[].key' \
             | tail -n +3 >> old.txt || true
+          # 書き出し（実機用 約 310MB、シミュレータ用 約 370MB）は種類ごとに新しい3つ。Library 2つ（約 780MB ずつ）と合わせて約 3.6GB で、
+          # リポジトリの上限 10GB に収まる（上限を超えると古いものから消され、Library も消えうる）
+          for kind in device sim; do
+            gh cache list --ref "$GITHUB_REF" --key "export-ios-$kind-" --sort created_at --order desc --limit 100 --json key --jq '.[].key' \
+              | tail -n +4 >> old.txt || true
+          done
           while read -r k; do [ -n "$k" ] && gh cache delete "$k" --ref "$GITHUB_REF" && echo "deleted $k"; done < old.txt
 
   # 署名して TestFlight に上げるのは main への push のときだけ（ブランチ、PR、手動実行からは上げない）。
   # リードタイムを優先し、検証を待たずに上げる。検証は並行して走らせ、失敗したら Issue で知らせる
   sign:
-    needs: unity
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [export-key, unity]
+    # 書き出しが今回走った（success）か、入力が同じで省いた（skipped）ときに上げる
+    if: >-
+      !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.export-key.result == 'success'
+      && (needs.unity.result == 'success' || needs.unity.result == 'skipped')
     runs-on: macos-26
     timeout-minutes: 45
     steps:
@@ -314,6 +387,7 @@ jobs:
           sparse-checkout: |
             Gemfile
             Gemfile.lock
+            ci/age-cache.sh
           sparse-checkout-cone-mode: false
 
       - uses: ruby/setup-ruby@v1
@@ -321,17 +395,21 @@ jobs:
           ruby-version: '3.3'
           bundler-cache: true
 
-      - uses: actions/download-artifact@v4
-        with: { name: xcode-project }
+      - name: Restore Xcode project (age-encrypted)
+        uses: actions/cache/restore@v4
+        with:
+          path: xcode-device.tar.zst.age
+          key: ${{ needs.export-key.outputs.device-key }}
+          fail-on-cache-miss: true
 
-      - name: Unpack
+      # ビルド番号は書き出しに焼かず、ここで入れる（同じ書き出しを次の push でも使うため）
+      - name: Unpack and set the build number
         env:
-          ARTIFACT_KEY: ${{ secrets.ASSETS_REPO_SSH_KEY }}
+          CACHE_SSH_KEY: ${{ secrets.ASSETS_REPO_SSH_KEY }}
         run: |
-          # macOS 標準の LibreSSL ではなく OpenSSL 3 を使う（Linux 側と同じ形式にするため）
-          OPENSSL=$(ls /opt/homebrew/opt/openssl@3/bin/openssl /usr/local/opt/openssl@3/bin/openssl 2>/dev/null | head -1)
-          "${OPENSSL:-openssl}" enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:ARTIFACT_KEY -in xcode-project.tgz.enc | tar -xzf -
-          rm -f xcode-project.tgz.enc
+          bash ci/age-cache.sh unpack xcode-device.tar.zst.age .
+          rm -f xcode-device.tar.zst.age
+          /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${{ github.run_number }}" ios/Info.plist
 
       - name: Select Xcode
         run: |
