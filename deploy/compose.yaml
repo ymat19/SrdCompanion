@@ -1,4 +1,4 @@
-# 自宅 LXC 用。GHCR のイメージを使い、srdc-sync.timer（5分ごと）が新しいイメージを pull して入れ替える。
+# 自宅 LXC 用。GHCR のイメージを使い、srdc-sync.timer（20秒ごと）が新しいイメージを pull して入れ替える。
 # 使い方は deploy/README.md。ソースからビルドするときはリポジトリ直下の compose.yaml を使う。
 services:
   backend:

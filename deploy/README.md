@@ -1,11 +1,11 @@
 # 自宅 LXC へのデプロイ
 
-backend と llm-gateway を自宅の LXC で動かす。イメージは GitHub Actions（`.github/workflows/images.yml`）が Linux ランナーで作って GHCR に出し、LXC 上の `srdc-sync.timer` が5分ごとに取り込む。LXC 側でビルドはしない。
+backend と llm-gateway を自宅の LXC で動かす。イメージは GitHub Actions（`.github/workflows/images.yml`）が Linux ランナーで作って GHCR に出し、LXC 上の `srdc-sync.timer` が20秒ごとに確かめて取り込む。LXC 側でビルドはしない。
 
 ```
 push to main ──> images.yml ──> ghcr.io/ymat19/srdcompanion-backend:latest
                                 ghcr.io/ymat19/srdcompanion-llm-gateway:latest
-                                        │（5分ごとに確認）
+                                        │（20秒ごとに確認）
 自宅 LXC: srdc-sync.timer ─────────────┘ 新しければ pull して入れ替え
 ```
 
@@ -16,7 +16,7 @@ push to main ──> images.yml ──> ghcr.io/ymat19/srdcompanion-backend:late
 | `compose.yaml` | GHCR のイメージで backend と llm-gateway を起動する |
 | `env.example` | `.env` の雛形。実際の値は入れない |
 | `install.sh` | LXC で Docker・SOPS の導入、age 鍵の生成、取り込みタイマーの設定、起動までを行う。何度実行してもよい |
-| `srdc-sync.sh` | LXC のタイマーが5分ごとに実行。deploy/ を取り、変わっていれば復号して install.sh を実行する |
+| `srdc-sync.sh` | LXC のタイマーが20秒ごとに実行。main のコミットと GHCR のダイジェストを安く確かめ、変わったときだけ deploy/ を取り、変わっていれば復号して install.sh を実行する |
 | `secrets.enc.env` | SOPS で暗号化した secret（CI が作る） |
 | `lxc-age.pub` | LXC の age 公開鍵 |
 | `proxmox-create-lxc.sh` | Proxmox ホストで LXC を作り install.sh を実行する（初回だけ） |
@@ -35,13 +35,13 @@ CI/CD は GitHub のホストランナーだけで完結し、自宅の機械に
 ```
 GitHub secret ──(secrets.yml, ホストランナー)── SOPS で LXC の age 公開鍵宛てに暗号化
                                                └─> deploy/secrets.enc.env をコミット
-自宅 LXC: srdc-sync.timer（5分ごと）── git で deploy/ を取得 → 自分の age 秘密鍵で復号 → .env（600）→ install.sh
+自宅 LXC: srdc-sync.timer（20秒ごと）── git で deploy/ を取得 → 自分の age 秘密鍵で復号 → .env（600）→ install.sh
 （同じタイマーが毎回 GHCR の新しいイメージも pull する。compose を操作するのはこのタイマーだけで、並行実行は flock で防ぐ）
 ```
 
 - age の秘密鍵は LXC の `/opt/srdcompanion/age.key` にだけある。公開鍵は `deploy/lxc-age.pub`。
 - `deploy/secrets.enc.env` は公開リポジトリにあるが、値は暗号化されていて LXC 以外は読めない（キー名は見える）。暗号文は履歴に残るので、LXC の鍵が漏れたときは secret 自体を作り直す。
-- secret を変えても手での操作は要らない。`secrets` ワークフローが1時間ごとに動き、平文の鍵付きハッシュ（`SECRETS_FINGERPRINT_unencrypted`）が変わったときだけ暗号化し直してコミットする。LXC にはその後5分以内に反映される。急ぐときは手動実行してもよい。
+- secret を変えても手での操作は要らない。`secrets` ワークフローが1時間ごとに動き、平文の鍵付きハッシュ（`SECRETS_FINGERPRINT_unencrypted`）が変わったときだけ暗号化し直してコミットする。LXC にはその後20秒ほどで反映される。急ぐときは手動実行してもよい。
 - LXC の作成は初回だけ、LAN 内の機械から `ssh root@misc-ve.local 'bash -s' < deploy/proxmox-create-lxc.sh`（Debian 12 の非特権 CT、`nesting=1,keyctl=1`、DHCP、自動起動）。最後に表示される age 公開鍵を `deploy/lxc-age.pub` としてコミットすると、`secrets` ワークフローが動く。
 
 ## 手動での導入
@@ -70,7 +70,7 @@ curl -fsSL https://raw.githubusercontent.com/ymat19/SrdCompanion/main/deploy/ins
 
 ## 更新
 
-- 普段は何もしない。main に backend、llm-gateway、agent の変更が入ると images.yml が `latest` を出し直し、`srdc-sync.timer` が5分以内に入れ替えて古いイメージを消す。
+- 普段は何もしない。main に backend、llm-gateway、agent の変更が入ると images.yml が `latest` を出し直し、`srdc-sync.timer` が20秒以内に入れ替えて古いイメージを消す。
 - 特定のコミットに固定したいときは `.env` の `IMAGE_TAG=sha-<7桁>` にして `docker compose up -d`。
 - `compose.yaml` 自体を変えたとき（サービスやポートの追加）は `install.sh` をもう一度実行する。`.env` は残る。
 - 秘密情報を変えるときも、変える値だけ環境変数で渡して `install.sh` を実行する。
