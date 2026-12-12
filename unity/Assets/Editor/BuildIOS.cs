@@ -171,6 +171,13 @@ namespace SrdCompanion.Editor
 
                 EditorSceneManager.SaveScene(scene, ScenePath);
             }
+            // アバターはシーンから参照する（素材・シェーダー・テクスチャがビルドの依存として入る）
+            var opened = EditorSceneManager.OpenScene(ScenePath, OpenSceneMode.Single);
+            var companion = opened.GetRootGameObjects().SelectMany(g => g.GetComponentsInChildren<CompanionApp>(true)).FirstOrDefault();
+            if (companion == null) throw new BuildFailedException($"{ScenePath} に CompanionApp が無い");
+            companion.avatarPrefab = avatar;
+            EditorUtility.SetDirty(companion);
+            EditorSceneManager.SaveScene(opened);
             EditorBuildSettings.scenes = new[] { new EditorBuildSettingsScene(ScenePath, true) };
         }
 
