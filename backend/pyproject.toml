@@ -9,7 +9,7 @@ dependencies = [
     # AIAvatarKit の HTTP アダプターが要る（adapters-http.md）
     "sse-starlette==3.7.1",
     "python-multipart==0.0.34",
-    "sentry-sdk[fastapi]==3.1.0",
+    "sentry-sdk==3.1.0"   # FastAPI 連携は SDK に含まれ、自動で有効になる,
     # AIAvatarKit の必須依存 silero-vad が使う。下の index で PyTorch 公式の CPU 版にする（PyPI の Linux 版は CUDA 込みで数 GB）
     "torch==2.15.0",
 ]
