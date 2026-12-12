@@ -28,6 +28,16 @@ export async function fakeOpenAI(reply: string[], delayMs = 5) {
   return { url: `http://127.0.0.1:${port}/v1`, requests, close: () => new Promise((r) => server.close(r)) }
 }
 
+function firstUnclosed(text: string): string | undefined {
+  const open: string[] = []
+  for (const m of text.matchAll(/<(\/?)([a-z][a-z:]*)>/g)) {
+    if (!m[1]) open.push(m[2])
+    else if (open.at(-1) === m[2]) open.pop()
+    else return m[2]
+  }
+  return open[0]
+}
+
 export interface FakeWaffleLog {
   auth: (string | undefined)[]
   events: { event: string; text?: string; request?: unknown }[]
@@ -63,6 +73,13 @@ export async function fakeWaffle(o: { bytesPerChar?: number; chunkBytes?: number
       log.events.push(ev)
       if (ev.event === 'text') buffered += ev.text
       else if (ev.event === 'flush') {
+        // 本物と同じく、閉じていない囲みタグがあれば要求ごと拒む
+        const unclosed = firstUnclosed(buffered)
+        if (unclosed) {
+          ws.send(JSON.stringify({ event: 'error', message: `<${unclosed}> is never closed` }))
+          ws.close()
+          return
+        }
         emit([...buffered.replace(/<[^>]+>|\[[a-z]+\]/g, '')].length * bytesPerChar)
         buffered = ''
       } else if (ev.event === 'stop') {

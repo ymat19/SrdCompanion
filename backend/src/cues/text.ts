@@ -38,6 +38,32 @@ export function openSpanDepth(text: string): number {
   return depth
 }
 
+/**
+ * 囲みタグの対応を取る。対応する開きがない閉じタグは捨て、閉じ忘れは末尾で閉じる。
+ * Waffle TTS は閉じていない囲みタグがあると要求ごと拒むので、TTS に渡す前に必ず通す。
+ */
+export function balanceTags(text: string): string {
+  const open: string[] = []
+  let out = ''
+  for (const t of tokenize(text)) {
+    if (t.kind === 'text') out += t.text
+    else if (t.kind === 'sound') out += `[${t.name}]`
+    else if (t.kind === 'open') {
+      open.push(t.name)
+      out += `<${t.name}>`
+    } else {
+      const i = open.lastIndexOf(t.name)
+      if (i < 0) continue
+      // 内側で閉じ忘れたものを先に閉じる
+      while (open.length > i + 1) out += `</${open.pop()}>`
+      open.pop()
+      out += `</${t.name}>`
+    }
+  }
+  while (open.length) out += `</${open.pop()}>`
+  return out.replace(/<([a-z][a-z:]*)>(\s*)<\/\1>/g, '$2')
+}
+
 const SMALL_KANA = /[ぁぃぅぇぉゃゅょゎァィゥェォャュョヮ]/u
 const KANA = /[\p{Script=Hiragana}\p{Script=Katakana}ー]/u
 const KANJI = /\p{Script=Han}/u
