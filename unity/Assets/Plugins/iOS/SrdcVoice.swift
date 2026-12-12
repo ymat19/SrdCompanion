@@ -1,6 +1,7 @@
 // local モードの音声経路（iOS 26 以降）。
 // マイク入力と TTS 音声の再生を同じ AVAudioEngine で受け持ち、入力に voice processing（回り込み除去）を掛ける。
-// マイクは SpeechAnalyzer + SpeechTranscriber（ja_JP、途中結果あり）に流す。
+// マイクは SpeechAnalyzer + SpeechTranscriber（ja_JP、途中結果あり）に流す。SpeechTranscriber に対応しない端末
+// （シミュレータを含む）では、Apple の文書どおり DictationTranscriber に切り替える。
 // 返事の再生は、マイクや音声認識が使えなくても（未許可・非対応・準備失敗）必ず動かす。
 // Unity とは C 関数（srdc_voice_*）とコールバック1本でやり取りする。
 
@@ -30,7 +31,7 @@ final class SrdcVoiceEngine: @unchecked Sendable {
 
     // 認識
     private var analyzer: SpeechAnalyzer?
-    private var transcriber: SpeechTranscriber?
+    private var transcriber: (any SpeechModule)?
     private var inputContinuation: AsyncStream<AnalyzerInput>.Continuation?
     private var analyzerFormat: AVAudioFormat?
     private var converter: AVAudioConverter?
@@ -78,9 +79,11 @@ final class SrdcVoiceEngine: @unchecked Sendable {
     }
 
     private struct Recognition {
-        let transcriber: SpeechTranscriber
+        let transcriber: any SpeechModule
         let analyzer: SpeechAnalyzer
         let format: AVAudioFormat?
+        /// 選んだモジュールの結果を（文字列, 確定か）で順に渡す
+        let readResults: @Sendable (_ onResult: @escaping (String, Bool) -> Void) async throws -> Void
     }
 
     /// 声の入力（マイク→認識）の準備。使えなければ理由をエラーで知らせて nil（再生はそれでも動かす）
@@ -94,22 +97,39 @@ final class SrdcVoiceEngine: @unchecked Sendable {
             emit(.error, text: "音声認識が許可されていないので、声の入力は使えない（返事の声は鳴る）")
             return nil
         }
-        guard SpeechTranscriber.isAvailable else {
-            emit(.error, text: "この端末では SpeechTranscriber が使えない（返事の声は鳴る）")
-            return nil
-        }
-        guard let locale = await SpeechTranscriber.supportedLocale(equivalentTo: Locale(identifier: "ja_JP")) else {
-            emit(.error, text: "ja_JP の音声認識に対応していない（返事の声は鳴る）")
-            return nil
+        // モジュールは準備の時に1回だけ選ぶ。SpeechTranscriber を使えない端末では、Apple の文書
+        // （SpeechTranscriber の "Check device support"）にあるとおり DictationTranscriber を使う
+        let ja = Locale(identifier: "ja_JP")
+        let transcriber: any SpeechModule
+        let readResults: @Sendable (_ onResult: @escaping (String, Bool) -> Void) async throws -> Void
+        if SpeechTranscriber.isAvailable {
+            guard let locale = await SpeechTranscriber.supportedLocale(equivalentTo: ja) else {
+                emit(.error, text: "ja_JP の音声認識に対応していない（返事の声は鳴る）")
+                return nil
+            }
+            let t = SpeechTranscriber(locale: locale, transcriptionOptions: [], reportingOptions: [.volatileResults], attributeOptions: [])
+            transcriber = t
+            readResults = { onResult in
+                for try await result in t.results { onResult(String(result.text.characters), result.isFinal) }
+            }
+        } else {
+            guard let locale = await DictationTranscriber.supportedLocale(equivalentTo: ja) else {
+                emit(.error, text: "ja_JP の音声認識に対応していない（返事の声は鳴る）")
+                return nil
+            }
+            let t = DictationTranscriber(locale: locale, contentHints: [], transcriptionOptions: [], reportingOptions: [.volatileResults], attributeOptions: [])
+            transcriber = t
+            readResults = { onResult in
+                for try await result in t.results { onResult(String(result.text.characters), result.isFinal) }
+            }
         }
         do {
-            let transcriber = SpeechTranscriber(locale: locale, transcriptionOptions: [], reportingOptions: [.volatileResults], attributeOptions: [])
             if let request = try await AssetInventory.assetInstallationRequest(supporting: [transcriber]) {
                 try await request.downloadAndInstall()
             }
             let analyzer = SpeechAnalyzer(modules: [transcriber])
             let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [transcriber])
-            return Recognition(transcriber: transcriber, analyzer: analyzer, format: format)
+            return Recognition(transcriber: transcriber, analyzer: analyzer, format: format, readResults: readResults)
         } catch {
             emit(.error, text: "音声認識を準備できない: \(error.localizedDescription)（返事の声は鳴る）")
             return nil
@@ -211,8 +231,8 @@ final class SrdcVoiceEngine: @unchecked Sendable {
             let id = p.session
             resultsTask = Task { [weak self] in
                 do {
-                    for try await result in r.transcriber.results {
-                        self?.onResult(text: String(result.text.characters), isFinal: result.isFinal, session: id)
+                    try await r.readResults { text, isFinal in
+                        self?.onResult(text: text, isFinal: isFinal, session: id)
                     }
                 } catch {
                     if self?.isCurrent(id) == true, !Task.isCancelled {
