@@ -66,6 +66,9 @@ namespace SrdCompanion.Chatdoll
             var tts = _tts = GetComponent<AIAvatarKitSpeechSynthesizer>();
             _soundTags = soundTags.Count > 0 ? new Regex(@"\[(" + string.Join("|", soundTags.Select(Regex.Escape)) + @")\]") : null;
 
+            // 文は句点などでだけ区切る。ChatdollKit の既定は読点（、）でも区切るので、<happy>…</happy> などの囲みのタグが
+            // 途中で切れ、/synthesize の呼び出しも増える（LLMContentProcessor の公開設定 OptionalSplitChars を空にする）
+            GetComponent<LLMContentProcessor>().OptionalSplitChars.Clear();
             _llm.IsEnabled = true;
             _llm.User = AppSettings.EndUserId;
             tts.IsEnabled = true;

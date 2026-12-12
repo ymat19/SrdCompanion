@@ -152,6 +152,11 @@ namespace SrdCompanion.Editor
                 animator.runtimeAnimatorController = AssetDatabase.LoadAssetAtPath<RuntimeAnimatorController>(AgiaControllerPath)
                     ?? throw new BuildFailedException($"ChatdollKit の AGIA のアニメーターが無い: {AgiaControllerPath}");
                 PrefabUtility.RecordPrefabInstancePropertyModifications(animator);
+                // AGIA.controller はクリップを Anime Girl Idle Animations の GUID で指す。取り込みで GUID が保たれたかの数をログに出す（診断）
+                var wanted = System.Text.RegularExpressions.Regex.Matches(File.ReadAllText(AgiaControllerPath), @"m_Motion: \{fileID: \d+, guid: ([0-9a-f]{32})")
+                    .Select(m => m.Groups[1].Value).Distinct().ToList();
+                int found = wanted.Count(g => !string.IsNullOrEmpty(AssetDatabase.GUIDToAssetPath(g)));
+                Debug.Log($"AGIA: {found}/{wanted.Count} clip GUIDs resolved");
 
                 var variant = PrefabUtility.SaveAsPrefabAsset(instance, AvatarVariantPath, out bool saved);
                 if (!saved || variant == null) throw new BuildFailedException($"アバターの Prefab Variant を保存できない: {AvatarVariantPath}");
