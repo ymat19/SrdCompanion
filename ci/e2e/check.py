@@ -34,6 +34,9 @@ def check_report(path, quiet):
         print(f"  avatar={r.get('avatarName')} state={r.get('state')} sent={r.get('sent')} replies={r.get('replies')} "
               f"audioBytes={r.get('audioBytes')} speechStarts={r.get('speechStarts')} maxOpenness={r.get('maxOpenness', 0):.2f}")
         print(f"  statuses: {r.get('statuses')} micStates: {r.get('micStates')}")
+        if not (r.get("hudUserBubble") and r.get("hudReplyBubble")):
+            print(f"  user bubble: {r.get('hudUserDetail')}")
+            print(f"  reply bubble: {r.get('hudReplyDetail')}")
         if r.get("problems"):
             print(f"  problems: {r.get('problems')}")
     return ok
