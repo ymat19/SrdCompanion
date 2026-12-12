@@ -6,9 +6,9 @@ name: ios
 on:
   push:
     branches: [main]
-    paths: ['unity/**', 'ci/import*', 'ci/ios/**', 'ci/age-cache.sh', 'ci/e2e/**', 'Gemfile*', 'fastlane/**', '.github/actions/unity-prepare/**', '.github/workflows/ios.yml', 'agent/vocabulary.yaml']
+    paths: ['unity/**', 'ci/import*', 'ci/ios/**', 'ci/age-cache.sh', 'ci/e2e/**', 'Gemfile*', 'fastlane/**', '.github/actions/unity-prepare/**', '.github/actions/unity-export/**', '.github/workflows/ios.yml', 'agent/vocabulary.yaml']
   pull_request:
-    paths: ['unity/**', 'ci/import*', 'ci/ios/**', 'ci/age-cache.sh', 'ci/e2e/**', 'Gemfile*', 'fastlane/**', '.github/actions/unity-prepare/**', '.github/workflows/ios.yml', 'agent/vocabulary.yaml']
+    paths: ['unity/**', 'ci/import*', 'ci/ios/**', 'ci/age-cache.sh', 'ci/e2e/**', 'Gemfile*', 'fastlane/**', '.github/actions/unity-prepare/**', '.github/actions/unity-export/**', '.github/workflows/ios.yml', 'agent/vocabulary.yaml']
   workflow_dispatch:
 
 permissions:
@@ -28,8 +28,6 @@ env:
   # アバター（ビルド時の入力）。unity/Avatars/<id>/profile.json の id。VRM（非公開の素材リポジトリ内のパス）も profile が決める。
   # リポジトリの Actions variables の AVATAR で差し替える。未設定ならイメリス
   AVATAR: ${{ vars.AVATAR || 'imeris' }}
-  # 書き出しのキャッシュの版（export-key の説明を参照）
-  EXPORT_CACHE_VERSION: v1
 
 jobs:
   # Unity を使わずに回せる C# の単体テスト（Linux）
@@ -44,8 +42,8 @@ jobs:
 
   # Unity の書き出しの鍵。入力（Unity プロジェクト、取り込みの手順、非公開の素材、アバター、イメージ）が前回と同じなら
   # 書き出し済みの Xcode プロジェクト（age で暗号化した Actions キャッシュ）を使い、Unity を起動しない（ライセンスの列にも並ばない）。
-  # ios.yml 自体は鍵に入れない（ワークフローだけの変更で毎回外れるため）。unity-builder への渡し方（buildMethod、
-  # 引数）や書き出しの後処理の意味を変えたら EXPORT_CACHE_VERSION を上げる（README の「開発・配布」にも書いてある）
+  # ios.yml 自体は鍵に入れない（ワークフローだけの変更で毎回外れるため）。書き出しの中身を決める手順（unity-builder の呼び方、
+  # アイコンの差し込み）は .github/actions/unity-export に置き、鍵に入れる。取り込む素材は、鍵に使ったコミットを取る
   export-key:
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
@@ -55,6 +53,7 @@ jobs:
     outputs:
       device-key: ${{ steps.key.outputs.device }}
       sim-key: ${{ steps.key.outputs.sim }}
+      assets-sha: ${{ steps.key.outputs.assets }}
       device-hit: ${{ steps.device.outputs.cache-hit }}
       sim-hit: ${{ steps.sim.outputs.cache-hit }}
     steps:
@@ -66,7 +65,7 @@ jobs:
         env:
           DEPLOY_KEY: ${{ secrets.ASSETS_REPO_SSH_KEY }}
           GH_TOKEN: ${{ github.token }}
-          FILES: ${{ hashFiles('unity/**', 'ci/import_unitypackage.py', 'ci/import-motion-assets.sh', 'ci/ios/**', '.github/actions/unity-prepare/**', 'agent/vocabulary.yaml') }}
+          FILES: ${{ hashFiles('unity/**', 'ci/import_unitypackage.py', 'ci/import-motion-assets.sh', 'ci/ios/**', '.github/actions/unity-prepare/**', '.github/actions/unity-export/**', 'agent/vocabulary.yaml') }}
         run: |
           key=$(mktemp); trap 'rm -f "$key"' EXIT
           printf '%s\n' "$DEPLOY_KEY" > "$key"; chmod 600 "$key"
@@ -78,8 +77,9 @@ jobs:
           # アプリに焼くトークンはデプロイキーから導くので、鍵が変われば書き出しも変わる（公開鍵の指紋だけを使う）
           FPR=$(ssh-keygen -lf "$key" | awk '{print $2}')
           h=$(printf '%s\n' "$FILES" "$ASSETS" "$FPR" "$UNITY_IMAGE" "$APP_VERSION" "$AVATAR" "$BUNDLE_ID" | sha256sum | cut -c1-40)
-          echo "device=export-ios-device-$EXPORT_CACHE_VERSION-$h" >> "$GITHUB_OUTPUT"
-          echo "sim=export-ios-sim-$EXPORT_CACHE_VERSION-$h" >> "$GITHUB_OUTPUT"
+          echo "device=export-ios-device-$h" >> "$GITHUB_OUTPUT"
+          echo "sim=export-ios-sim-$h" >> "$GITHUB_OUTPUT"
+          echo "assets=$ASSETS" >> "$GITHUB_OUTPUT"
 
       - name: Device export cached?
         id: device
@@ -126,26 +126,17 @@ jobs:
           ssh-key: ${{ secrets.ASSETS_REPO_SSH_KEY }}
           image: ${{ env.UNITY_IMAGE }}
           avatar: ${{ env.AVATAR }}
+          assets-ref: ${{ needs.export-key.outputs.assets-sha }}
 
-      - name: Build Xcode project
-        uses: game-ci/unity-builder@v4
-        env:
-          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
-          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
-          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+      - name: Export Xcode project
+        uses: ./.github/actions/unity-export
         with:
-          customImage: ${{ env.UNITY_IMAGE }}
-          projectPath: unity
-          targetPlatform: iOS
-          buildMethod: SrdCompanion.Editor.BuildIOS.Build
-          buildName: ios
-          buildsPath: build
-          versioning: Custom
+          kind: device
+          image: ${{ env.UNITY_IMAGE }}
           version: ${{ env.APP_VERSION }}
-          # 非公開の素材を CI で unity/ に取り込むので、作業ツリーは変更ありになる
-          allowDirtyBuild: true
-          # 出力と Library をランナーの利用者の持ち物にする（後の暗号化や梱包で chown が要らない）
-          runAsHostUser: true
+          unity-license: ${{ secrets.UNITY_LICENSE }}
+          unity-email: ${{ secrets.UNITY_EMAIL }}
+          unity-password: ${{ secrets.UNITY_PASSWORD }}
 
       # コンパイルに失敗しても取り込み済みの Library は次回に使えるので、成否によらず保存する
       - name: Encrypt Unity Library
@@ -160,12 +151,6 @@ jobs:
         with:
           path: library.tar.zst.age
           key: ${{ steps.prep.outputs.cache-primary-key }}
-
-      # App Store は 1024px のアイコンが無いと受け付けないので、Xcode 側のカタログを差し替える
-      - name: App icon
-        run: |
-          rm -rf build/iOS/ios/Unity-iPhone/Images.xcassets/AppIcon.appiconset
-          cp -R ci/ios/AppIcon.appiconset build/iOS/ios/Unity-iPhone/Images.xcassets/
 
       # 中身は再配布できない素材とトークンを含む。公開リポジトリのキャッシュは fork からも読めるので、age で暗号化して置く。
       # sign は同じ鍵で取り出す。次に入力が同じ push が来たら、書き出さずにこれを使う
@@ -207,24 +192,17 @@ jobs:
           ssh-key: ${{ secrets.ASSETS_REPO_SSH_KEY }}
           image: ${{ env.UNITY_IMAGE }}
           avatar: ${{ env.AVATAR }}
+          assets-ref: ${{ needs.export-key.outputs.assets-sha }}
 
-      - name: Build Xcode project for the iOS Simulator
-        uses: game-ci/unity-builder@v4
-        env:
-          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
-          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
-          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+      - name: Export Xcode project for the iOS Simulator
+        uses: ./.github/actions/unity-export
         with:
-          customImage: ${{ env.UNITY_IMAGE }}
-          projectPath: unity
-          targetPlatform: iOS
-          buildMethod: SrdCompanion.Editor.BuildIOS.BuildSimulator
-          buildName: ios-sim
-          buildsPath: build
-          versioning: Custom
+          kind: sim
+          image: ${{ env.UNITY_IMAGE }}
           version: ${{ env.APP_VERSION }}
-          allowDirtyBuild: true
-          runAsHostUser: true
+          unity-license: ${{ secrets.UNITY_LICENSE }}
+          unity-email: ${{ secrets.UNITY_EMAIL }}
+          unity-password: ${{ secrets.UNITY_PASSWORD }}
 
       # 中身は再配布できない素材とトークンを含むので、age で暗号化してキャッシュに置く（e2e が取り出す）
       - name: Encrypt Xcode project

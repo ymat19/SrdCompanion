@@ -9,6 +9,10 @@ inputs:
   image:
     description: Unity のイメージ
     required: true
+  assets-ref:
+    description: 取り込む非公開の素材リポジトリのコミット（書き出しのキャッシュの鍵に使ったもの。空なら既定ブランチの先頭）
+    required: false
+    default: ''
   avatar:
     description: アバターの id（unity/Avatars/<id>/profile.json。VRM のパスは profile の vrm）
     required: true
@@ -38,6 +42,7 @@ runs:
       uses: actions/checkout@v4
       with:
         repository: ymat19/SrdCompanion-assets
+        ref: ${{ inputs.assets-ref }}
         ssh-key: ${{ inputs.ssh-key }}
         path: private-assets
         lfs: false
