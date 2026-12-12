@@ -48,11 +48,10 @@ namespace SrdCompanion
             if (!Apply(saved, save: false)) Apply(defaultOutfit, save: false);
         }
 
-        public OutfitInfo[] Infos()
+        /// <summary>LLM に伝える服の一覧（"id: 名前"）</summary>
+        public IEnumerable<string> Descriptions()
         {
-            var list = new OutfitInfo[outfits.Count];
-            for (int i = 0; i < outfits.Count; i++) list[i] = new OutfitInfo { id = outfits[i].id, label = outfits[i].label };
-            return list;
+            foreach (var o in outfits) yield return string.IsNullOrEmpty(o.label) ? o.id : $"{o.id}: {o.label}";
         }
 
         /// <summary>服を着替える。知らない id なら何もしない</summary>

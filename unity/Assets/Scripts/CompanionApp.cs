@@ -1,10 +1,10 @@
 // アプリの骨格: アバターを ELF-MN1 の表示空間（無ければ端末の画面）に置く。
-// 接続と音声は VoiceSession（Assets/Voice）、表情と口パクは AvatarRig（Scripts/Avatar）、画面の表示は CompanionHud（Scripts/UI）が受け持つ。
+// 会話・表情・口パク・体の動きは ChatdollKit（CompanionConversation が組み立てる）、画面の表示は CompanionHud（Scripts/UI）が受け持つ。
 // アバターはビルド時に VRM から取り込んだもの（BuildIOS.EnsureAvatar）を起動時に置く。
 using System;
 using System.Linq;
 using SRD.Core;
-using SrdCompanion.Motion;
+using SrdCompanion.Chatdoll;
 using UniVRM10;
 using UnityEngine;
 
@@ -27,13 +27,8 @@ namespace SrdCompanion
         [Tooltip("アバターの身長をこの割合で表示空間の高さに収める")]
         [Range(0.3f, 1f)] public float fillRatio = 0.9f;
 
-        [Tooltip("接続と音声（無ければ付ける）")]
-        public VoiceSession voice;
-
-        [Tooltip("表情と口パク（無ければ付ける）")]
-        public AvatarRig rig;
-
-        public CompanionState State => voice != null ? voice.State : CompanionState.Idle;
+        [Tooltip("会話（ChatdollKit の部品。CI がシーンに作る）")]
+        public CompanionConversation conversation;
 
         /// <summary>今のアバター（読み込み前は null）</summary>
         public Vrm10Instance Avatar => _avatar;
@@ -44,8 +39,8 @@ namespace SrdCompanion
         RoomLayout _room;
         string _status = "";
 
-        /// <summary>診断用の状態（アプリの問題があればそれ、無ければ接続と音声の状態）。画面には出さない</summary>
-        public string StatusText => string.IsNullOrEmpty(_status) ? voice?.Status : _status;
+        /// <summary>診断用の状態（アプリの問題があればそれ、無ければ直近の会話の失敗）。画面の設定シートに出す</summary>
+        public string StatusText => string.IsNullOrEmpty(_status) ? conversation?.LastError : _status;
 
         void Awake()
         {
@@ -58,18 +53,7 @@ namespace SrdCompanion
                 displayMode = gameObject.AddComponent<DisplayModeController>();
                 displayMode.srdManager = srdManager;
             }
-            if (voice == null) voice = GetComponent<VoiceSession>();
-            if (voice == null) voice = gameObject.AddComponent<VoiceSession>();
-            ErrorReporter.Attach(voice);
-            if (rig == null) rig = GetComponent<AvatarRig>();
-            if (rig == null)
-            {
-                rig = gameObject.AddComponent<AvatarRig>();
-                rig.voice = voice;
-            }
-#if SRDC_E2E
-            gameObject.AddComponent<E2eProbe>();
-#endif
+            if (conversation == null) conversation = FindFirstObjectByType<CompanionConversation>();
         }
 
         // 診断: 配置した後に表示空間の原点（SRD マネージャーの Transform）が変わるか。Sony のプラグインが後から動かすかを確かめる
@@ -77,15 +61,36 @@ namespace SrdCompanion
         int _originChanges;
         const int MaxOriginLogs = 10;
 
+        Camera _viewer;
+        float _nextViewerLookup;
+
+        /// <summary>ELF-MN1 では Sony プラグインの WatcherCamera（利用者の顔の位置）、画面表示では一番手前のカメラ</summary>
+        static Camera FindViewerCamera()
+        {
+            Camera best = null;
+            foreach (var c in Camera.allCameras)
+            {
+                if (c.name == "WatcherCamera") return c;
+                if (best == null || c.depth > best.depth) best = c;
+            }
+            return best;
+        }
+
         void LateUpdate()
         {
+            if (_avatar != null && (Time.time >= _nextViewerLookup || _viewer == null || !_viewer.isActiveAndEnabled))
+            {
+                _nextViewerLookup = Time.time + 1f;
+                _viewer = FindViewerCamera();
+                _avatar.LookAtTarget = _viewer != null ? _viewer.transform : null;
+            }
             if (_placedOrigin == null || srdManager == null || _originChanges >= MaxOriginLogs) return;
             var o = srdManager.transform;
             var now = (o.position, o.rotation, o.lossyScale);
             var was = _placedOrigin.Value;
             if (now.position == was.position && now.rotation == was.rotation && now.lossyScale == was.scale) return;
             _originChanges++;
-            ErrorReporter.OriginChanged($"changed after placing ({_originChanges}/{MaxOriginLogs}) at {Time.time:F2}s: position {was.position:F4} -> {now.position:F4}, " +
+            Debug.Log("SRD origin " + $"changed after placing ({_originChanges}/{MaxOriginLogs}) at {Time.time:F2}s: position {was.position:F4} -> {now.position:F4}, " +
                       $"rotation {was.rotation.eulerAngles:F1} -> {now.rotation.eulerAngles:F1}, scale {was.scale:F3} -> {now.lossyScale:F3}");
             _placedOrigin = now;
         }
@@ -108,7 +113,19 @@ namespace SrdCompanion
             _avatar = avatar;
             PlaceAvatar(_avatar.gameObject);
             displayMode.SetTarget(_avatar.transform);
-            rig.Attach(_avatar);
+            // 目は VRM 1.0 の LookAt で見る人（ELF-MN1 では顔の位置の WatcherCamera、画面表示ではカメラ）へ
+            _avatar.LookAtTargetType = VRM10ObjectLookAt.LookAtTargetTypes.SpecifiedTransform;
+            var outfit = _avatar.GetComponent<AvatarOutfit>();
+            if (conversation != null)
+            {
+                conversation.Attach(_avatar, outfit != null ? outfit.Descriptions() : null);
+                if (outfit != null) conversation.OutfitRequested += id => outfit.Apply(id);
+            }
+            else
+            {
+                _status = "会話の部品がシーンに無い";
+                Debug.LogError(_status);
+            }
             AvatarLoaded?.Invoke(_avatar);
         }
 
@@ -130,7 +147,7 @@ namespace SrdCompanion
         /// アバターを表示空間の底に立たせ、全身が収まるよう表示空間の倍率を合わせる。
         /// 前後は、腕を前にいっぱいに伸ばしても手が表示空間の前の面（Sony の空間クリッピングの面）を越えず、背中と髪が奥の面を越えない位置に置く。
         /// 奥行きが足りなければ表示空間を拡大する（アバターが少し小さく映る）。
-        /// 部屋があれば表示空間に合わせて置き、アバターは奥の壁に付けた椅子に座ったり、椅子の横（入らなければ前）に立ったりする（Seating）
+        /// 部屋があれば表示空間に合わせて置き、アバターは奥の壁に付けた椅子の横（入らなければ前）に立つ（座るのは座りのクリップを入れてから）
         /// </summary>
         void PlaceAvatar(GameObject avatar)
         {
@@ -140,13 +157,9 @@ namespace SrdCompanion
             var bounds = new Bounds(root, Vector3.zero);
             foreach (var r in avatar.GetComponentsInChildren<Renderer>()) bounds.Encapsulate(r.bounds);
             float height = Mathf.Max(0.01f, bounds.size.y);
-            // 前へ届く距離: ビルド時にアイドルと身振りをこのアバターで再生して測った値（腰から）。無ければボーンの長さから出す最大値
-            var motion = MotionLibrary.Load();
-            bool sampled = motion != null && motion.forwardFromHips > 0f;
-            // 測った値には余裕を足す（1/30 秒刻みの間の山、骨より外にある指や袖の厚み）
-            float reach = sampled ? motion.forwardFromHips + SampledReachMargin : ForwardReach(avatar, root.z);
-            // アイドルだけでの前への出方（立っていても必ず収める）
-            float idleReach = sampled && motion.idleForwardFromHips > 0f ? motion.idleForwardFromHips + SampledReachMargin : reach;
+            // 前へ届く距離: ボーンの長さから出す最大値（腕を前にいっぱいに伸ばしたとき）に余裕を足す
+            float reach = ForwardReach(avatar, root.z) + SampledReachMargin;
+            float idleReach = reach;
             float back = Mathf.Max(0f, root.z - bounds.min.z);
             var animator = avatar.GetComponent<Animator>();
             var hips = animator != null && animator.isHuman ? animator.GetBoneTransform(HumanBodyBones.Hips) : null;
@@ -176,7 +189,6 @@ namespace SrdCompanion
             {
                 float thighLength = Vector3.Distance(thigh.position, knee.position);
                 float hipsHeight = hips.position.y - root.y;
-                float inset = boxDepth * DepthInset; // 前の面の余白（表示空間の座標）
                 // 座る: 脚の付け根（太ももの骨の根元）を座面から太ももの厚みの半分（太ももの長さの 0.2 とみなす）上に、
                 // 腰（Hips）はそこから T ポーズのときと同じ高さだけ上。前後は座面の中央、髪や尻尾が奥の壁を越えるならその分前
                 var seatHips = _room.SeatCenter;
@@ -211,18 +223,10 @@ namespace SrdCompanion
                     }
                     standHips = new Vector3(0, hipsHeight / scale, _room.ChairFrontZ - thighLength * 0.3f / scale);
                 }
-                // 身振りが腰から前へ出てよい距離（m）。測った値に足した余裕は差し引く。
-                // 立っているときはルートを床に固定するので、アイドルで腰が前へ揺れる分（HipsSwayMargin）も差し引く
-                float standLimit = (standHips.z - inset) * scale - SampledReachMargin - HipsSwayMargin;
-                float seatLimit = (seatHips.z - inset) * scale - SampledReachMargin;
                 var standRoot = new Vector3(standHips.x, 0f, standHips.z - (hips.position.z - root.z) / scale); // 床の上。T ポーズで腰の真下
-                avatar.AddComponent<Seating>().Init(origin, hips, standRoot, seatHips, standLimit, seatLimit, first => displayMode.Reframe(immediate: first));
-                // 前の面と奥の壁からの距離（m）。座ると太ももが前に水平に出る
-                float hipsZ = seatHips.z * scale;
-                string blocked = motion != null ? string.Join(",", Array.FindAll(motion.gestures, g => g.reach > standLimit).Select(g => g.name)) : "";
-                ErrorReporter.Placement($"height={height:F2} m, reach={reach:F2} m ({(sampled ? "sampled: " + motion.forwardFromHipsSource : "bones")}), idle reach={idleReach:F2} m, back={hipsBack:F2} m, scale={scale:F2}, " +
-                          $"seated hips=({seatHips.y * scale:F2}, {hipsZ:F2}) m: knees {hipsZ - thighLength:F2} m / fingertips {hipsZ - reach:F2} m behind the front plane, back {_room.BackWallZ * scale - hipsZ - hipsBack:F2} m before the back wall; " +
-                          $"standing {(beside ? "beside" : "in front of")} the chair, hips=({standHips.x * scale:F2}, {standHips.z * scale:F2}) m, gesture limit {standLimit:F2} m (seated {seatLimit:F2} m), held while standing: [{blocked}]");
+                avatar.transform.position = origin.TransformPoint(standRoot);
+                Debug.Log($"placement: height={height:F2} m, reach={reach:F2} m, back={hipsBack:F2} m, scale={scale:F2}, " +
+                          $"standing {(beside ? "beside" : "in front of")} the chair, hips=({standHips.x * scale:F2}, {standHips.z * scale:F2}) m");
                 return;
             }
 
@@ -230,7 +234,7 @@ namespace SrdCompanion
             float slack = usableDepth - (reach + back) / scale;
             float z = boxDepth * DepthInset + reach / scale + slack / 2;
             avatar.transform.position = origin.TransformPoint(new Vector3(0, 0, z));
-            ErrorReporter.Placement($"height={height:F2} m, reach={reach:F2} m, back={back:F2} m, scale={scale:F2}, z={z / boxDepth:F2} of depth");
+            Debug.Log($"placement: height={height:F2} m, reach={reach:F2} m, back={back:F2} m, scale={scale:F2}, z={z / boxDepth:F2} of depth");
         }
 
         /// <summary>腕を下ろして立ったときの体の幅の半分（m）。両上腕の付け根の間に、腕の太さと袖・髪のふくらみを足して 1.6 倍</summary>

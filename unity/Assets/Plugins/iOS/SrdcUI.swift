@@ -42,9 +42,8 @@ final class SrdcUIModel {
     var inputLevel: Float = 0
     var outputLevel: Float = 0
 
-    var muted = false {
-        didSet { SrdcVoiceEngine.shared.setMuted(muted) }
-    }
+    /// 利用者がマイクを切った（画面のマイクボタン）。Unity が毎フレーム srdc_ui_muted で読み、ChatdollKit のマイクを止める
+    var muted = false
 
     var credits = ""
     var showSettings = false
@@ -130,6 +129,7 @@ struct SrdcRootView: View {
                 .buttonStyle(.glass)
                 .buttonBorderShape(.circle)
                 .accessibilityLabel("サーバーにつながっていません")
+                .accessibilityIdentifier("srdc.offline")
                 .transition(.opacity)
             } else if model.onElf {
                 Label("ELF-MN1", systemImage: "cube.transparent")
@@ -183,6 +183,7 @@ struct SrdcMicButton: View {
         .opacity(ready || model.muted ? 1 : 0.55)
         .sensoryFeedback(.selection, trigger: model.muted)
         .accessibilityLabel(model.muted ? "マイクをオンにする" : "マイクをオフにする")
+        .accessibilityIdentifier("srdc.mic")
     }
 }
 
@@ -204,6 +205,7 @@ struct SrdcUserBubble: View {
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { model.userBubbleFrame = $0 }
             .onDisappear { model.userBubbleFrame = .zero }
             .accessibilityLabel("あなた: \(model.userText)")
+            .accessibilityIdentifier("srdc.userBubble")
     }
 }
 
@@ -230,12 +232,14 @@ struct SrdcReplyBubble: View {
                     .symbolEffect(.variableColor.iterative, options: .repeating, isActive: model.replyThinking)
                     .frame(height: 22)
                     .accessibilityLabel("考え中")
+                    .accessibilityIdentifier("srdc.thinking")
             } else {
                 Text(model.replyText)
                     .font(.body)
                     .lineLimit(6)
                     .truncationMode(.head)
                     .accessibilityLabel("イメリス: \(model.replyText)")
+                    .accessibilityIdentifier("srdc.replyBubble")
             }
         }
         .foregroundStyle(Color(white: 0.1))
@@ -441,6 +445,12 @@ public func srdc_ui_set_status(_ connection: Int32, _ state: Int32, _ onElf: Int
 }
 
 /// 入力（マイク）と出力（イメリスの声）の大きさ 0〜1。毎フレーム呼ばれるので、見た目が変わらない小さな変化は捨てる
+/// マイクボタンで切られているか（1/0）。Unity のメインスレッド（= iOS のメインスレッド）から呼ばれる
+@_cdecl("srdc_ui_muted")
+public func srdc_ui_muted() -> Int32 {
+    MainActor.assumeIsolated { SrdcUIModel.shared.muted ? 1 : 0 }
+}
+
 @_cdecl("srdc_ui_set_levels")
 public func srdc_ui_set_levels(_ input: Float, _ output: Float) {
     onMain {

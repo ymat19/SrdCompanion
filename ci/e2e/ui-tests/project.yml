@@ -1,0 +1,39 @@
+# e2e の UI テスト（XCUITest）。xcodegen で Xcode プロジェクトを作る（ci/e2e/run.sh）。
+# UI テストのバンドルは、決まりとしてテスト対象のアプリの target が要るので、空のアプリ（E2EHost）を置く。
+# 本当に動かすのはシミュレータに入れたアプリ（com.ymat19.srdcompanion）で、テストは XCUIApplication(bundleIdentifier:) で起動する。
+name: SrdcE2E
+options:
+  bundleIdPrefix: com.ymat19.srdcompanion.e2e
+  deploymentTarget:
+    iOS: "26.0"
+settings:
+  base:
+    CODE_SIGNING_ALLOWED: NO
+    SWIFT_VERSION: "5.0"
+targets:
+  E2EHost:
+    type: application
+    platform: iOS
+    sources: [E2EHost]
+    info:
+      path: E2EHost/Info.plist
+      properties:
+        UILaunchScreen: {}
+  SrdcE2ETests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [SrdcE2ETests]
+    dependencies:
+      - target: E2EHost
+    settings:
+      base:
+        TEST_TARGET_NAME: E2EHost
+        GENERATE_INFOPLIST_FILE: YES
+schemes:
+  SrdcE2E:
+    build:
+      targets:
+        E2EHost: all
+        SrdcE2ETests: [test]
+    test:
+      targets: [SrdcE2ETests]

@@ -1,0 +1,22 @@
+{
+  "name": "SrdCompanion.Chatdoll",
+  "rootNamespace": "SrdCompanion.Chatdoll",
+  "references": [
+    "ChatdollKit",
+    "ChatdollKit.AGIA",
+    "VRM10",
+    "UniGLTF",
+    "uLipSync.Runtime",
+    "UniTask",
+    "uLipSync.Samples.VRM.Runtime"
+  ],
+  "includePlatforms": [],
+  "excludePlatforms": [],
+  "allowUnsafeCode": false,
+  "overrideReferences": false,
+  "precompiledReferences": [],
+  "autoReferenced": true,
+  "defineConstraints": [],
+  "versionDefines": [],
+  "noEngineReferences": false
+}
