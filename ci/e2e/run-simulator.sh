@@ -37,7 +37,7 @@ command -v applesimutils >/dev/null || { brew tap -q wix/brew && brew install -q
 echo "applesimutils $(applesimutils --version)"
 TCC_DB="$HOME/Library/Developer/CoreSimulator/Devices/$UDID/data/Library/TCC/TCC.db"
 # 付与した結果（TCC の service と auth_value。2 が許可）。許可が効かなかったときに、どの権限かを見分けるために出す
-show_tcc() { sqlite3 "$TCC_DB" "select service, auth_value from access where client='$BUNDLE_ID'" 2>&1 | sed 's/^/  TCC: /'; }
+show_tcc() { sqlite3 "$TCC_DB" "select service, auth_value from access where client='$BUNDLE_ID'" 2>&1 | sed 's/^/  TCC: /' || true; }
 for perm in microphone speech; do
   applesimutils --byId "$UDID" --bundle "$BUNDLE_ID" --setPermissions "$perm=YES" \
     || { echo "::error::シミュレータに $perm の許可を付与できない"; show_tcc; exit 1; }
