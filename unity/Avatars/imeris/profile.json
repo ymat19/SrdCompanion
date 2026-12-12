@@ -573,15 +573,7 @@
   "outfits": [
     {
       "id": "default",
-      "label": "いつもの服（ナース風）",
-      "trimCovered": [
-        "Imeris_body"
-      ],
-      "coverMeshes": [
-        "Imeris_costume_main",
-        "Imeris_costume_top",
-        "Imeris_shoes"
-      ]
+      "label": "いつもの服（ナース風）"
     },
     {
       "id": "maid",
@@ -605,9 +597,6 @@
           "weight": 1,
           "mesh": "Imeris_underwear_stocking"
         }
-      ],
-      "trimCovered": [
-        "Imeris_body"
       ],
       "springs": [
         {

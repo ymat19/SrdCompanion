@@ -317,7 +317,6 @@ namespace SrdCompanion.Editor
                         ?? throw new BuildFailedException($"服「{def.id}」の hide「{name}」が VRM に無い")).gameObject).ToArray();
                 outfit.shapes = def.shapes.SelectMany(b => FindShapes(instance, b).Select(f =>
                     new AvatarOutfit.Shape { renderer = f.Item1, index = f.Item2, weight = b.weight * 100f })).ToArray();
-                outfit.meshes = def.trimCovered.Select(name => TrimCovered(instance, def, outfit, name)).ToArray();
                 component.outfits.Add(outfit);
             }
             Debug.Log($"avatar: outfits {string.Join(", ", profile.outfits.Select(o => o.id))} (default {profile.defaultOutfit})");
@@ -381,88 +380,6 @@ namespace SrdCompanion.Editor
             finally
             {
                 UnityEngine.Object.DestroyImmediate(dress);
-            }
-        }
-
-        /// <summary>
-        /// 服に隠れる体のポリゴンを消したメッシュを作る（AAO の Remove Mesh By Mask / Box と同じ、服の下の体を消すやり方）。
-        /// 休みの姿勢で服のメッシュを MeshCollider にし、体の各頂点から法線の向きと 30° 傾けた4方向へ coverDistance まで光線を飛ばす。
-        /// 5本とも服に当たる頂点を「隠れている」とし、3頂点とも隠れている三角形だけを消す。頂点は消さないのでブレンドシェイプはそのまま使える。
-        /// </summary>
-        static AvatarOutfit.MeshSwap TrimCovered(GameObject instance, AvatarProfile.OutfitDef def, AvatarOutfit.Outfit outfit, string bodyName)
-        {
-            var all = instance.GetComponentsInChildren<SkinnedMeshRenderer>(true);
-            var body = all.FirstOrDefault(r => r.name == bodyName)
-                ?? throw new BuildFailedException($"服「{def.id}」の trimCovered「{bodyName}」が VRM に無い");
-            var covers = outfit.show.SelectMany(g => g.GetComponentsInChildren<SkinnedMeshRenderer>(true))
-                .Concat(def.coverMeshes.Select(name => all.FirstOrDefault(r => r.name == name)
-                    ?? throw new BuildFailedException($"服「{def.id}」の coverMeshes「{name}」が VRM に無い")))
-                .ToArray();
-            var scene = EditorSceneManager.NewPreviewScene();
-            var hitBackfaces = Physics.queriesHitBackfaces;
-            try
-            {
-                foreach (var r in covers)
-                {
-                    // 着ていない服（ほかの服のメッシュ）は非表示のままなので、焼くあいだだけ出す
-                    var active = r.gameObject.activeSelf;
-                    r.gameObject.SetActive(true);
-                    var baked = new Mesh();
-                    r.BakeMesh(baked, true);
-                    r.gameObject.SetActive(active);
-                    var go = new GameObject("cover");
-                    SceneManager.MoveGameObjectToScene(go, scene);
-                    go.transform.SetPositionAndRotation(r.transform.position, r.transform.rotation);
-                    go.AddComponent<MeshCollider>().sharedMesh = baked;
-                }
-                Physics.SyncTransforms();
-                Physics.queriesHitBackfaces = true;
-                var physics = scene.GetPhysicsScene();
-
-                var bodyBaked = new Mesh();
-                body.BakeMesh(bodyBaked, true);
-                var toWorld = Matrix4x4.TRS(body.transform.position, body.transform.rotation, Vector3.one);
-                var vertices = bodyBaked.vertices;
-                var normals = bodyBaked.normals;
-                var covered = new bool[vertices.Length];
-                for (int i = 0; i < vertices.Length; i++)
-                {
-                    var p = toWorld.MultiplyPoint3x4(vertices[i]);
-                    var n = toWorld.MultiplyVector(normals[i]).normalized;
-                    var side = Vector3.Cross(n, Mathf.Abs(n.y) < 0.99f ? Vector3.up : Vector3.right).normalized;
-                    covered[i] = true;
-                    for (int k = 0; k < 5 && covered[i]; k++)
-                    {
-                        var dir = k == 0 ? n : Quaternion.AngleAxis(30f, Quaternion.AngleAxis(90f * k, n) * side) * n;
-                        covered[i] = physics.Raycast(p + dir * 1e-4f, dir, out _, def.coverDistance);
-                    }
-                }
-
-                var mesh = UnityEngine.Object.Instantiate(body.sharedMesh);
-                mesh.name = $"{body.sharedMesh.name}_{def.id}";
-                int removed = 0, total = 0;
-                for (int sub = 0; sub < mesh.subMeshCount; sub++)
-                {
-                    var tris = mesh.GetTriangles(sub);
-                    var kept = new List<int>(tris.Length);
-                    for (int t = 0; t < tris.Length; t += 3)
-                    {
-                        total++;
-                        if (covered[tris[t]] && covered[tris[t + 1]] && covered[tris[t + 2]]) { removed++; continue; }
-                        kept.Add(tris[t]); kept.Add(tris[t + 1]); kept.Add(tris[t + 2]);
-                    }
-                    mesh.SetTriangles(kept, sub, false);
-                }
-                var path = $"{OutfitAssetDir}/{def.id}_{body.name}_trimmed.asset";
-                AssetDatabase.DeleteAsset(path);
-                AssetDatabase.CreateAsset(mesh, path);
-                Debug.Log($"avatar: outfit {def.id}: {body.name} hides {removed}/{total} triangle(s) under {covers.Length} mesh(es)");
-                return new AvatarOutfit.MeshSwap { renderer = body, mesh = mesh };
-            }
-            finally
-            {
-                Physics.queriesHitBackfaces = hitBackfaces;
-                EditorSceneManager.ClosePreviewScene(scene);
             }
         }
 

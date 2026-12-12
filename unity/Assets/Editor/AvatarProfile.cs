@@ -52,12 +52,6 @@ namespace SrdCompanion.Editor
             [Tooltip("この服のときに消すメッシュ（GameObject の名前）")] public string[] hide = Array.Empty<string>();
             [Tooltip("この服のときの体のブレンドシェイプ")] public BindDef[] shapes = Array.Empty<BindDef>();
             [Tooltip("衣装の骨に足す揺れもの")] public SpringDef[] springs = Array.Empty<SpringDef>();
-            [Tooltip("この服のとき、服に隠れるポリゴンを消す体のメッシュ（GameObject の名前）。座ったり身振りをしても体が服を突き抜けない")]
-            public string[] trimCovered = Array.Empty<string>();
-            [Tooltip("trimCovered で服とみなす VRM 本体のメッシュ（GameObject の名前）。model の衣装のメッシュは常に服とみなす")]
-            public string[] coverMeshes = Array.Empty<string>();
-            [Tooltip("体の頂点から法線の向き（と 30° 傾けた4方向）にこの距離（m）以内で服に当たれば隠れているとみなす")]
-            public float coverDistance = 0.04f;
         }
 
         [Serializable]
@@ -163,11 +157,6 @@ namespace SrdCompanion.Editor
                 o.hide ??= Array.Empty<string>();
                 o.shapes ??= Array.Empty<BindDef>();
                 o.springs ??= Array.Empty<SpringDef>();
-                o.trimCovered ??= Array.Empty<string>();
-                o.coverMeshes ??= Array.Empty<string>();
-                if (o.trimCovered.Length > 0 && string.IsNullOrEmpty(o.model) && o.coverMeshes.Length == 0)
-                    throw new BuildFailedException($"{path}: 服「{o.id}」の trimCovered には model か coverMeshes が要る");
-                if (o.coverDistance <= 0f) throw new BuildFailedException($"{path}: 服「{o.id}」の coverDistance は正の数");
             }
             if (outfits.Length > 0 && !ids.Contains(defaultOutfit ?? ""))
                 throw new BuildFailedException($"{path}: defaultOutfit「{defaultOutfit}」が outfits に無い");
