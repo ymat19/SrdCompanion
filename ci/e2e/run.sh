@@ -54,10 +54,7 @@ done
 
 # --- UI テスト（XCUITest）
 (cd "$HERE/ui-tests" && xcodegen generate --quiet)
-# アプリのログ（Unity の Debug.Log は統合ログに出る）を失敗の調べに使う。統合ログは公開と指定されていない文字列を <private> に伏せるので、
-# このシミュレータだけ伏せないようにする（Apple の log config。シミュレータは e2e の後に消す）
-xcrun simctl spawn "$UDID" log config --mode "private_data:on" \
-  || echo "::warning::シミュレータの統合ログで private_data を有効にできない（失敗時のアプリのログが <private> で伏せられる）"
+# 失敗したときに出すログ（下）の始まり
 log_start=$(date '+%Y-%m-%d %H:%M:%S')
 status=0
 TEST_RUNNER_SRDC_E2E_BACKEND_URL="$BACKEND_URL" xcodebuild test \
@@ -94,6 +91,21 @@ if (( status != 0 )); then
   # XCUITest が同じプロセスに出す大量の com.apple.* のログ（画面の探索）で Unity のログが埋もれないよう、Apple のサブシステムを除く
   xcrun simctl spawn "$UDID" log show --start "$log_start" --style compact \
     --predicate 'process == "SrdCompanion" AND NOT (subsystem BEGINSWITH "com.apple")' 2>/dev/null | tail -300 || true
+  # 起動の区間（起動の要求から、アプリの最初のログまで）を調べる材料。XCUITest の起動待ち（Timed out attempting to launch app）で
+  # 落ちたとき、アプリの中のログはまだ何も出ていない
+  # - アプリの .app と UnityFramework の大きさと署名（シミュレータでの読み込みと署名の検証の重さ）
+  echo "--- app: $(du -sh "$APP" | cut -f1), UnityFramework: $(du -h "$APP/Frameworks/UnityFramework.framework/UnityFramework" 2>/dev/null | cut -f1)"
+  codesign -dv "$APP/Frameworks/UnityFramework.framework" 2>&1 | head -8 || true
+  # - シミュレータの中で、アプリを起動する側（runningboardd、SpringBoard、launchd、installd）がこのアプリについて出したログと、
+  #   アプリのプロセスの dyld のログ
+  echo "--- simulator: launch"
+  xcrun simctl spawn "$UDID" log show --start "$log_start" --style compact --info \
+    --predicate '(eventMessage CONTAINS[c] "srdcompanion" AND process IN {"runningboardd", "SpringBoard", "launchd", "launchd_sim", "installd"}) OR (process == "SrdCompanion" AND subsystem == "com.apple.dyld")' \
+    2>/dev/null | tail -200 || true
+  # - 母艦の macOS の CoreSimulator（シミュレータの外でアプリの起動を受ける側）
+  echo "--- host: CoreSimulator"
+  log show --start "$log_start" --style compact --info \
+    --predicate 'subsystem BEGINSWITH "com.apple.CoreSimulator" AND eventMessage CONTAINS[c] "srdcompanion"' 2>/dev/null | tail -100 || true
   exit 1
 fi
 echo "e2e passed（口の動きと声の聞こえ方は確かめていない）"
