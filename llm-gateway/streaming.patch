@@ -1,8 +1,33 @@
 diff --git a/src/claude_cli.py b/src/claude_cli.py
-index d87057e..29d6c26 100644
+index d87057e..320d5eb 100644
 --- a/src/claude_cli.py
 +++ b/src/claude_cli.py
-@@ -117,7 +117,10 @@ class ClaudeCodeCLI:
+@@ -1,3 +1,5 @@
++import asyncio
++import dataclasses
+ import os
+ import tempfile
+ import atexit
+@@ -6,7 +8,7 @@ from typing import AsyncGenerator, Dict, Any, Optional, List
+ from pathlib import Path
+ import logging
+ 
+-from claude_agent_sdk import query, ClaudeAgentOptions
++from claude_agent_sdk import query, ClaudeAgentOptions, ClaudeSDKClient, CLIConnectionError
+ 
+ logger = logging.getLogger(__name__)
+ 
+@@ -51,6 +53,9 @@ class ClaudeCodeCLI:
+         # Store auth environment variables for SDK
+         self.claude_env_vars = auth_manager.get_claude_code_env_vars()
+ 
++        # A claude CLI process started ahead of time for the next streaming request: (options key, connect task)
++        self._spare: Optional[tuple] = None
++
+     async def verify_cli(self) -> bool:
+         """Verify Claude Agent SDK is working and authenticated."""
+         try:
+@@ -117,7 +122,10 @@ class ClaudeCodeCLI:
  
              try:
                  # Build SDK options
@@ -14,6 +39,145 @@ index d87057e..29d6c26 100644
  
                  # Set model if specified
                  if model:
+@@ -148,7 +156,7 @@ class ClaudeCodeCLI:
+                     options.resume = session_id
+ 
+                 # Run the query and yield messages
+-                async for message in query(prompt=prompt, options=options):
++                async for message in self._messages(prompt, options, stream):
+                     # Debug logging
+                     logger.debug(f"Raw SDK message type: {type(message)}")
+                     logger.debug(f"Raw SDK message: {message}")
+@@ -192,6 +200,55 @@ class ClaudeCodeCLI:
+                 "error_message": str(e),
+             }
+ 
++    async def _messages(self, prompt: str, options: ClaudeAgentOptions, stream: bool):
++        """Yield SDK messages for one request.
++
++        Starting the claude CLI process takes most of a second, so streaming requests use a process
++        started ahead of time with the same options (_SpareClient), and start the next one. Each
++        process serves one request, so no conversation state carries over. Other requests run
++        query() as before.
++        """
++        if (
++            not stream
++            or getattr(options, "continue_session", False)
++            or options.continue_conversation
++            or options.resume
++        ):
++            async for message in query(prompt=prompt, options=options):
++                yield message
++            return
++
++        # The spare process is spawned outside the temporary os.environ window, so pass auth env explicitly
++        options.env = {**options.env, **self.claude_env_vars}
++        # Reuse only a process started with exactly the same options (all fields of ClaudeAgentOptions)
++        key = repr(options)
++        spare, self._spare = self._spare, None
++        if spare is not None and spare[0] != key:
++            spare[1].close()
++            spare = None
++        self._spare = (key, _SpareClient(options))
++
++        reused = spare is not None
++        client = spare[1] if reused else _SpareClient(options)
++        out = await client.ask(prompt)
++        while True:
++            item = await out.get()
++            if item is _DONE:
++                return
++            if isinstance(item, _NotDelivered):
++                if not reused:
++                    raise item.error
++                reused = False
++                # The spare process died before the prompt reached it; start a new one and answer with it
++                logger.warning(f"Spare claude CLI process was not alive ({item.error}); starting a new one")
++                client = _SpareClient(options)
++                out = await client.ask(prompt)
++                continue
++            if isinstance(item, BaseException):
++                # Fail the request (run_completion turns it into an error result); no silent retry
++                raise item
++            yield item
++
+     def parse_claude_message(self, messages: List[Dict[str, Any]]) -> Optional[str]:
+         """Extract the assistant message from Claude Agent SDK messages.
+ 
+@@ -308,3 +365,73 @@ class ClaudeCodeCLI:
+                 logger.info(f"Cleaned up temporary workspace: {self.temp_dir}")
+             except Exception as e:
+                 logger.warning(f"Failed to clean up temp directory {self.temp_dir}: {e}")
++
++
++_DONE = object()
++
++
++class _NotDelivered:
++    """The process could not take the prompt (connect failed, or it had exited); nothing was sent to Claude."""
++
++    def __init__(self, error: Exception):
++        self.error = error
++
++
++class _SpareClient:
++    """One claude CLI process (ClaudeSDKClient) for one streaming request, started ahead of time.
++
++    connect, the request, the response and disconnect all run in this object's own task, as the
++    SDK requires (ClaudeSDKClient must be used within the async context where it was connected).
++    The caller hands over the prompt and reads the messages through queues.
++    """
++
++    def __init__(self, options: ClaudeAgentOptions):
++        self._requests: asyncio.Queue = asyncio.Queue(maxsize=1)
++        self._task = asyncio.create_task(self._run(dataclasses.replace(options)))
++
++    async def ask(self, prompt: str) -> asyncio.Queue:
++        """Send the prompt; the returned queue yields SDK messages, an exception, then _DONE."""
++        out: asyncio.Queue = asyncio.Queue()
++        await self._requests.put((prompt, out))
++        return out
++
++    def close(self) -> None:
++        """Release the process without a request."""
++        self._requests.put_nowait(None)
++
++    async def _run(self, options: ClaudeAgentOptions) -> None:
++        client = ClaudeSDKClient(options)
++        out = None
++        try:
++            try:
++                await client.connect()
++                connect_error = None
++            except Exception as e:
++                connect_error = e
++            request = await self._requests.get()
++            if request is None:
++                return
++            prompt, out = request
++            if connect_error is not None:
++                await out.put(_NotDelivered(connect_error))
++                return
++            try:
++                # Fails with CLIConnectionError before writing anything if the process has exited
++                await client.query(prompt)
++            except CLIConnectionError as e:
++                await out.put(_NotDelivered(e))
++                return
++            async for message in client.receive_response():
++                await out.put(message)
++        except Exception as e:
++            if out is not None:
++                await out.put(e)
++            else:
++                logger.warning(f"Unused claude CLI process failed: {e}")
++        finally:
++            if out is not None:
++                await out.put(_DONE)
++            try:
++                await client.disconnect()
++            except Exception as e:
++                logger.warning(f"claude CLI disconnect failed: {e}")
 diff --git a/src/main.py b/src/main.py
 index f03bbb5..625792a 100644
 --- a/src/main.py
