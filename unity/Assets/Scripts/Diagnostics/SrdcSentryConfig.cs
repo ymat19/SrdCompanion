@@ -1,0 +1,43 @@
+// エラーを自宅 LXC の Bugsink（Sentry 互換）へ送る設定。Sentry Unity SDK の「Programmatic Configuration」
+// （https://docs.sentry.io/platforms/unity/configuration/options/programmatic-configuration/）。
+// SDK が Unity のエラー・例外（Application.logMessageReceived）と iOS ネイティブのクラッシュ（同梱の sentry-cocoa）を拾い、
+// 送れないときは端末に溜めて次の起動で送る（EnableOfflineCaching）。
+// 設定の asset（Assets/Resources/Sentry/）はビルド時に BuildIOS.EnsureSentry が作る。
+//
+// 発話や返答の本文は送らない。Debug.Log* に書かないこと（Sentry はログをブレッドクラムとして送る）。
+using System;
+using Sentry.Unity;
+using UnityEngine;
+
+namespace SrdCompanion
+{
+    public class SrdcSentryConfig : SentryOptionsConfiguration
+    {
+        // Bugsink の「srdcompanion-app」プロジェクト（deploy/README.md の初回設定で作ったもの）。DSN の鍵は送信先を示すだけの公開値（LAN 内専用、Sentry の DSN と同じ扱い）
+        const string PublicKey = "85b712ec9df04567b19e7c74f5af3cb1";
+        const int ProjectId = 1;
+        const int Port = 8000;
+        public const string DefaultHost = "srdcompanion.local";
+
+        public static string DsnFor(string host) => $"http://{PublicKey}@{host}:{Port}/{ProjectId}";
+
+        public override void Configure(SentryUnityOptions options)
+        {
+            if (!Application.isPlaying) return; // ビルド時にも呼ばれる。ビルド時の DSN は設定 asset の既定ホストのもの（BuildIOS.EnsureSentry）
+            // 接続先と同じホスト（srdcompanion.local か、つながった方の IP）。mDNS が引けない環境でも届くように
+            string host;
+            try { host = new Uri(AppSettings.BackendUrl).Host; }
+            catch (Exception) { host = DefaultHost; }
+            options.Dsn = DsnFor(host);
+            options.SendDefaultPii = false;
+            options.AttachScreenshot = false;
+            options.AttachViewHierarchy = false;
+            options.EnableOfflineCaching = true;
+            options.Release = $"srdcompanion@{Application.version}";
+#if SRDC_E2E
+            // e2e（シミュレータ）は CI の中で回数を数えて判定する。自宅には送らない
+            options.Enabled = false;
+#endif
+        }
+    }
+}

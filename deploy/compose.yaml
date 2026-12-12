@@ -9,6 +9,8 @@ services:
       APP_TOKEN: ${APP_TOKEN:?}
       ANIWAFFLE_API_KEY: ${ANIWAFFLE_API_KEY:?}
       LLM_API_KEY: ${LLM_GATEWAY_API_KEY:?}
+      # エラーの送り先（Bugsink の srdcompanion-backend プロジェクト。LAN 内専用の公開値）
+      SENTRY_DSN: http://805e70f9bcf74991b1876dd4210ee6a2@bugsink:8000/2
       # 声（Nagi）、LLM の宛先とモデル、タイムアウトなどは backend/src/index.ts の既定値を使う
     ports:
       - "8080:8080"   # Unity アプリが LAN から繋ぐ

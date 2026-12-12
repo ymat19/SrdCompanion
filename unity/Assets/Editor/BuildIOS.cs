@@ -141,6 +141,7 @@ namespace SrdCompanion.Editor
             EnsureUrp();
             var avatar = EnsureAvatar(); // URP を設定した後に取り込む
             EnsureSrdSettings();
+            EnsureSentry();
             var panel = EnsurePanelSettings();
             EnsureScene(avatar, panel);
             AssetDatabase.SaveAssets();
@@ -202,6 +203,41 @@ namespace SrdCompanion.Editor
             panel.fallbackDpi = 160;
             EditorUtility.SetDirty(panel);
             return panel;
+        }
+
+        /// <summary>
+        /// Sentry Unity SDK の設定 asset（SDK が Resources から読む）。送り先などは SrdcSentryConfig がコードで決める。
+        /// 発話や返答の本文は送らないので、スクリーンショットや画面の階層も付けない。
+        /// </summary>
+        static void EnsureSentry()
+        {
+            var path = Sentry.Unity.ScriptableSentryUnityOptions.GetConfigPath();
+            var configPath = Sentry.Unity.SentryOptionsConfiguration.GetAssetPath(nameof(SrdcSentryConfig));
+            Directory.CreateDirectory(Path.GetDirectoryName(path));
+            var config = AssetDatabase.LoadAssetAtPath<SrdcSentryConfig>(configPath);
+            if (config == null)
+            {
+                config = ScriptableObject.CreateInstance<SrdcSentryConfig>();
+                AssetDatabase.CreateAsset(config, configPath);
+            }
+            var options = AssetDatabase.LoadAssetAtPath<Sentry.Unity.ScriptableSentryUnityOptions>(path);
+            if (options == null)
+            {
+                options = ScriptableObject.CreateInstance<Sentry.Unity.ScriptableSentryUnityOptions>();
+                AssetDatabase.CreateAsset(options, path);
+            }
+            options.Enabled = true;
+            // DSN が空だと SDK の iOS 後処理が sentry-cocoa を入れない（ネイティブのクラッシュを拾えない）。既定のホストで入れておき、
+            // 実行時に SrdcSentryConfig.Configure が接続先のホストに差し替える（ネイティブも実行時に初期化される）
+            options.Dsn = SrdcSentryConfig.DsnFor(SrdcSentryConfig.DefaultHost);
+            options.CaptureInEditor = false;
+            options.OptionsConfiguration = config;
+            options.SendDefaultPii = false;
+            options.AttachScreenshot = false;
+            options.AttachViewHierarchy = false;
+            options.EnableOfflineCaching = true;
+            options.IosNativeSupportEnabled = true;
+            EditorUtility.SetDirty(options);
         }
 
         static void EnsureScene(GameObject avatar, PanelSettings panel)
