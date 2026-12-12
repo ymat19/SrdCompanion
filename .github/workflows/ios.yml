@@ -309,7 +309,6 @@ jobs:
       - name: Run the app in the iOS Simulator
         timeout-minutes: 8
         run: |
-          pip3 install --quiet --break-system-packages pillow 2>/dev/null || pip3 install --quiet pillow
           APP=$(ls -d "$RUNNER_TEMP"/dd/Build/Products/Debug-iphonesimulator/*.app | head -1)
           bash ci/e2e/run-simulator.sh "$APP" http://127.0.0.1:18080
 

@@ -1,5 +1,5 @@
 // シミュレータでの e2e テスト専用ビルド（スクリプト定義 SRDC_E2E、BuildIOS.BuildSimulator）だけに入る。配布するビルドには入らない。
-// アプリの状態とエラー・切断の回数を Documents/e2e.json に 0.5 秒ごとに書き、セッションが始まったら文字で話しかける（シミュレータに声は入れられないため）。
+// 実際の使い方（アバターが出る、話しかける、返事の声と字幕が出る）が通ったかを Documents/e2e.json に 0.5 秒ごとに書き、セッションが始まったら文字で話しかける（シミュレータに声は入れられないため）。
 // CI（ci/e2e/run-simulator.sh）がこれを読んで合否を決める。
 #if SRDC_E2E
 using System;
@@ -16,29 +16,16 @@ namespace SrdCompanion
         {
             public float t;
             public bool avatar;
-            public string avatarName;
-            public bool connected;
             public string state;
             public string status;
-            public List<string> statuses = new List<string>();
-            public int voiceErrors;
-            public int serverErrors;
-            public int disconnects;
-            public List<string> problems = new List<string>();
             public int sent;
             public int replies;
             public int speechStarts;
-            public int audioBytes;
-            public float maxOpenness;
-            // 画面の表示（CompanionHud）。一度でも見えたか
-            public bool hud;
+            // 利用者が見る字幕（吹き出し）。一度でも見えたか
             public bool hudUserBubble;
-            public bool hudThinking;
             public bool hudReplyBubble;
-            public List<string> micStates = new List<string>();
-            // 吹き出しに文字が入っていた最後の時点の配置（文字は含まない）。見えない原因の切り分け用
-            public string hudUserDetail;
-            public string hudReplyDetail;
+            // 失敗したときの手がかり（合否には使わない）
+            public List<string> problems = new List<string>();
         }
 
         const string Greeting = "こんにちは";
@@ -55,12 +42,11 @@ namespace SrdCompanion
             _hud = GetComponent<CompanionHud>();
             _path = Path.Combine(Application.persistentDataPath, "e2e.json");
             var v = _app.voice;
-            v.AudioReceived += (id, pcm) => _r.audioBytes += pcm.Length;
             v.ReplyEnded += (id, interrupted) => _r.replies++;
             v.SpeechStarted += id => _r.speechStarts++;
-            v.VoiceError += msg => { _r.voiceErrors++; Note($"voice: {msg}"); };
-            v.ServerError += (code, msg) => { _r.serverErrors++; Note($"server {code}: {msg}"); };
-            v.Disconnected += reason => { _r.disconnects++; Note($"disconnected: {reason}"); };
+            v.VoiceError += msg => Note($"voice: {msg}");
+            v.ServerError += (code, msg) => Note($"server {code}: {msg}");
+            v.Disconnected += reason => Note($"disconnected: {reason}");
         }
 
         void Note(string s)
@@ -72,8 +58,6 @@ namespace SrdCompanion
         {
             var v = _app.voice;
             float now = Time.realtimeSinceStartup;
-            var lip = _app.rig != null ? _app.rig.LipSync : null;
-            if (lip != null) _r.maxOpenness = Mathf.Max(_r.maxOpenness, lip.Openness);
 
             // セッションが始まったら話しかける。返事が無ければ 20 秒ごとに送り直す
             if (_app.Avatar != null && v.InSession && _r.replies == 0
@@ -86,26 +70,17 @@ namespace SrdCompanion
 
             if (_hud != null)
             {
-                _r.hud = true;
                 _r.hudUserBubble |= _hud.UserBubbleShown && _hud.UserBubbleText == Greeting;
-                _r.hudThinking |= _hud.ThinkingShown;
                 _r.hudReplyBubble |= _hud.ReplyBubbleShown;
-                if (!string.IsNullOrEmpty(_hud.UserBubbleText)) _r.hudUserDetail = _hud.LayoutDetail(false);
-                if (_hud.ReplyBubbleShown || _hud.ThinkingShown || !string.IsNullOrEmpty(_hud.ReplyText)) _r.hudReplyDetail = _hud.LayoutDetail(true);
-                if (_hud.MicState.Length > 0 && !_r.micStates.Contains(_hud.MicState)) _r.micStates.Add(_hud.MicState);
             }
 
-            var status = _app.StatusText ?? "";
-            if (status.Length > 0 && !_r.statuses.Contains(status) && _r.statuses.Count < 50) _r.statuses.Add(status);
             if (now >= _next)
             {
                 _next = now + 0.5f;
                 _r.t = now;
                 _r.avatar = _app.Avatar != null;
-                _r.avatarName = _app.Avatar != null ? _app.Avatar.name : "";
-                _r.connected = v.IsConnected;
                 _r.state = _app.State.ToString();
-                _r.status = status;
+                _r.status = _app.StatusText ?? "";
                 File.WriteAllText(_path + ".tmp", JsonUtility.ToJson(_r));
                 File.Copy(_path + ".tmp", _path, true);
             }

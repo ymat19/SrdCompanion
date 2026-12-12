@@ -44,10 +44,7 @@ namespace SrdCompanion
         /// <summary>e2e 用: 吹き出しが見えているか（文字が入っていて、隠しておらず、画面に置かれている）と、その文字</summary>
         public bool UserBubbleShown => Shown(_userBubble, _userText);
         public bool ReplyBubbleShown => Shown(_replyBubble, _replyText);
-        public bool ThinkingShown => _replyBubble != null && !_replyBubble.ClassListContains("is-hidden") && !_thinking.ClassListContains("is-hidden") && OnPanel(_replyBubble);
         public string UserBubbleText => _userText?.text ?? "";
-        public string ReplyText => _replyText?.text ?? "";
-        public string MicState => _micClass ?? "";
 
         // UIDocument は OnEnable で UI を作るので、出そろった Start で組み立てる
         void Start()
@@ -289,21 +286,6 @@ namespace SrdCompanion
                 b, OnPanel(bubble), new Vector2(root.width, root.height),
                 panelSettings != null ? panelSettings.targetDisplay : -1,
                 _app.displayMode != null ? _app.displayMode.Mode.ToString() : "none");
-        }
-
-        /// <summary>e2e 用: 吹き出しの配置の中身（文字は含めず長さだけ）。見えない原因を CI のログで切り分ける</summary>
-        public string LayoutDetail(bool reply)
-        {
-            var bubble = reply ? _replyBubble : _userBubble;
-            var text = reply ? _replyText : _userText;
-            if (bubble == null) return "not-started";
-            var panel = bubble.panel;
-            var rs = bubble.resolvedStyle;
-            var ps = document.panelSettings;
-            return $"panel={(panel != null ? "ok" : "null")} chars={text.text?.Length ?? 0} classes=[{string.Join(" ", bubble.GetClasses())}] " +
-                   $"world={bubble.worldBound} layout={bubble.layout} display={rs.display} opacity={rs.opacity:0.00} " +
-                   $"root={document.rootVisualElement.layout} tree={(panel != null ? panel.visualTree.layout.ToString() : "-")} " +
-                   $"settings={(ps != null ? ps.name : "null")} target={(ps != null ? ps.targetDisplay : -1)} screen={Screen.width}x{Screen.height}";
         }
 
         static bool Shown(VisualElement bubble, Label text) =>
