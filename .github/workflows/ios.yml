@@ -6,19 +6,17 @@ name: ios
 on:
   push:
     branches: [main]
-    paths: ['unity/**', 'ci/import*', 'ci/ios/**', 'ci/age-cache.sh', 'ci/e2e/**', 'Gemfile*', 'fastlane/**', '.github/actions/unity-prepare/**', '.github/actions/unity-export/**', '.github/workflows/ios.yml', 'agent/vocabulary.yaml']
-  pull_request:
-    paths: ['unity/**', 'ci/import*', 'ci/ios/**', 'ci/age-cache.sh', 'ci/e2e/**', 'Gemfile*', 'fastlane/**', '.github/actions/unity-prepare/**', '.github/actions/unity-export/**', '.github/workflows/ios.yml', 'agent/vocabulary.yaml']
+    paths: ['unity/**', 'ci/import*', 'ci/ios/**', 'ci/age-cache.sh', 'ci/e2e/**', 'Gemfile*', 'fastlane/**', '.github/actions/unity-prepare/**', '.github/actions/unity-export/**', '.github/workflows/ios.yml']
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  # PR（csharp-tests だけ）は新しい push で古い実行を取り消す。main は直列に待たせず、マージごとに並行して TestFlight まで走らせる
+  # main は直列に待たせず、マージごとに並行して TestFlight まで走らせる
   # （以前は main を1本ずつにしていて、続けてマージすると後の実行が前の終わりまで十数分待っていた）
-  group: ios-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ios-${{ github.run_id }}
+  cancel-in-progress: false
 
 env:
   UNITY_IMAGE: unityci/editor:ubuntu-6000.7.0f1-ios-4
@@ -30,16 +28,6 @@ env:
   AVATAR: ${{ vars.AVATAR || 'imeris' }}
 
 jobs:
-  # Unity を使わずに回せる C# の単体テスト（Linux）
-  csharp-tests:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v4
-      - name: VowelAnalyzer tests
-        if: hashFiles('unity/Tests/VowelAnalyzerTests/*.csproj') != ''
-        run: dotnet run --project unity/Tests/VowelAnalyzerTests
-
   # Unity の書き出しの鍵。入力（Unity プロジェクト、取り込みの手順、非公開の素材、アバター、イメージ）が前回と同じなら
   # 書き出し済みの Xcode プロジェクト（age で暗号化した Actions キャッシュ）を使い、Unity を起動しない（ライセンスの列にも並ばない）。
   # ios.yml 自体は鍵に入れない（ワークフローだけの変更で毎回外れるため）。書き出しの中身を決める手順（unity-builder の呼び方、
@@ -65,7 +53,7 @@ jobs:
         env:
           DEPLOY_KEY: ${{ secrets.ASSETS_REPO_SSH_KEY }}
           GH_TOKEN: ${{ github.token }}
-          FILES: ${{ hashFiles('unity/**', 'ci/import_unitypackage.py', 'ci/import-motion-assets.sh', 'ci/ios/**', '.github/actions/unity-prepare/**', '.github/actions/unity-export/**', 'agent/vocabulary.yaml') }}
+          FILES: ${{ hashFiles('unity/**', 'ci/import_unitypackage.py', 'ci/import-motion-assets.sh', 'ci/ios/**', '.github/actions/unity-prepare/**', '.github/actions/unity-export/**') }}
         run: |
           key=$(mktemp); trap 'rm -f "$key"' EXIT
           printf '%s\n' "$DEPLOY_KEY" > "$key"; chmod 600 "$key"
@@ -101,7 +89,7 @@ jobs:
     needs: export-key
     runs-on: ubuntu-latest
     # PR では Unity を使うジョブ（書き出し、シミュレータ版、e2e）は走らせない。マージは CI を待たないので
-    # PR のビルドは判断に使われず、ライセンスの枠と列を占めて main の検証を遅らせるだけだった。PR の検査は csharp-tests だけ。
+    # PR のビルドは判断に使われず、ライセンスの枠と列を占めて main の検証を遅らせるだけだった（このワークフローは PR では走らない）。
     # 入力が前回と同じなら書き出さない（export-key）
     if: github.event_name != 'pull_request' && needs.export-key.outputs.device-hit != 'true'
     # Unity のライセンスは同時に2本まで。main だけが使い、列を2つにして各列で同時1本にする。

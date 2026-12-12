@@ -14,6 +14,7 @@ using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.Rendering.Universal;
 using UnityEngine.SceneManagement;
+using SrdCompanion.Chatdoll;
 #if UNITY_IOS
 using UnityEditor.iOS.Xcode;
 #endif
@@ -27,8 +28,6 @@ namespace SrdCompanion.Editor
         const string AvatarPath = "Assets/Avatar/avatar.vrm";
         // アバターごとの設定（任意。CI が unity/Avatars/<id>/profile.json を VRM と一緒に置く。形は AvatarProfile）
         const string AvatarProfilePath = "Assets/Avatar/avatar.json";
-        // 表情・身振りの語彙（agent/vocabulary.yaml を CI が JSON にして置く）。アバター設定の意図の名前を照らす
-        const string VocabularyPath = "Assets/Avatar/vocabulary.json";
         // 取り込んだアバターに手を加えた Prefab Variant（元の VRM は変えない。Assets/Avatar は gitignore 済みで CI が毎回作る）
         const string AvatarVariantPath = "Assets/Avatar/avatar.prefab";
         // 設定の表情を足した VRM10Object（取り込んだものの複製。Variant の Vrm10Instance はこれを指す）
@@ -54,6 +53,10 @@ namespace SrdCompanion.Editor
         static readonly Color ChairCushionColor = new Color(0.76f, 0.90f, 0.84f);
         // 奥の壁の幅に入る縦縞の組の数（横の壁は奥行きの比で合わせる）
         const float StripesAcrossBackWall = 6f;
+        // ChatdollKit の体の動き（Demo/AGIA.controller。GUID は assets リポジトリの Anime Girl Idle Animations と一致）
+        const string AgiaControllerPath = "Assets/ChatdollKit/Demo/AGIA.controller";
+        // uLipSync の同梱プロファイル（女性の声の母音の特徴）
+        const string LipSyncProfilePath = "Packages/com.hecomi.ulipsync/Assets/Profiles/uLipSync-Profile-Sample-Female.asset";
         const string SrdManagerPrefab = "Assets/SRDisplayUnityPlugin/Runtime/Prefabs/PortraitSRDisplayManager.prefab";
 
         /// <summary>コマンドライン引数（-name 値）。game-ci/unity-builder が -customBuildPath、-buildVersion を渡す</summary>
@@ -94,11 +97,6 @@ namespace SrdCompanion.Editor
             if (vrm == null)
                 throw new BuildFailedException($"アバターを VRM として取り込めない: {AvatarPath}");
             var profile = AvatarProfile.Load(AvatarProfilePath);
-            if (profile.intents.Count > 0 || profile.tail != null)
-            {
-                if (!File.Exists(VocabularyPath)) throw new BuildFailedException($"語彙が無い: {VocabularyPath}（CI が agent/vocabulary.yaml から作る）");
-                profile.CheckNames(Newtonsoft.Json.Linq.JObject.Parse(File.ReadAllText(VocabularyPath)), AvatarProfilePath);
-            }
             credit = string.IsNullOrWhiteSpace(profile.credit) ? AvatarProfile.CreditFromMeta(vrm.Vrm?.Meta) : profile.credit.Trim();
             Debug.Log($"avatar: {AvatarPath} -> {prefab.name}, credit: {credit}");
             return CreateAvatarVariant(prefab, profile);
@@ -107,7 +105,7 @@ namespace SrdCompanion.Editor
         /// <summary>
         /// 取り込んだアバターの Prefab Variant を作り、アバター設定を入れる。
         /// 部品と揺れものを外し（Unity 2022.2 からの GameObject の削除のオーバーライド）、見た目の固定値を入れ、
-        /// 設定の表情を VRM 1.0 の表情（標準の差し替えとカスタム表情）として足し、意図の対応表（AvatarStyle）としっぽ（TailMotion）を付ける。
+        /// 設定の表情を VRM 1.0 の表情（標準の差し替えとカスタム表情）として足し、ChatdollKit の AGIA のアニメーターを付ける。
         /// Variant には差分だけが入り、外したメッシュはシーンから参照されない。設定に書いた名前が VRM に無ければビルドを止める。
         /// </summary>
         static GameObject CreateAvatarVariant(GameObject imported, AvatarProfile profile)
@@ -148,15 +146,17 @@ namespace SrdCompanion.Editor
                     vrm.Vrm = CreateVrmObject(instance, vrm.Vrm, profile);
                     PrefabUtility.RecordPrefabInstancePropertyModifications(vrm);
                 }
-                CheckExpressions(vrm.Vrm, profile);
-                AddStyle(instance, profile);
-                AddTail(instance, profile);
                 AddOutfits(instance, vrm, profile);
+                // 体の動きは ChatdollKit の ModelController が AGIA のアニメーター（Anime Girl Idle Animations の53本）で動かす
+                var animator = instance.GetComponent<Animator>();
+                animator.runtimeAnimatorController = AssetDatabase.LoadAssetAtPath<RuntimeAnimatorController>(AgiaControllerPath)
+                    ?? throw new BuildFailedException($"ChatdollKit の AGIA のアニメーターが無い: {AgiaControllerPath}");
+                PrefabUtility.RecordPrefabInstancePropertyModifications(animator);
 
                 var variant = PrefabUtility.SaveAsPrefabAsset(instance, AvatarVariantPath, out bool saved);
                 if (!saved || variant == null) throw new BuildFailedException($"アバターの Prefab Variant を保存できない: {AvatarVariantPath}");
                 Debug.Log($"avatar: {AvatarVariantPath} (removed {profile.removeObjects.Length} object(s), {removedSprings} spring(s), {removedJoints} joint(s); " +
-                    $"{profile.expressions.Length} expression(s), {profile.intents.Count} intent(s), tail: {profile.tail?.root ?? "none"})");
+                    $"{profile.expressions.Length} expression(s))");
                 return variant;
             }
             finally
@@ -236,62 +236,6 @@ namespace SrdCompanion.Editor
 
         static bool TryPreset(string name, out UniVRM10.ExpressionPreset preset) =>
             Enum.TryParse(name, true, out preset) && preset != UniVRM10.ExpressionPreset.custom;
-
-        /// <summary>意図が指す表情が VRM（足した表情を含む）に有るか確かめる。無ければビルドを止める</summary>
-        static void CheckExpressions(UniVRM10.VRM10Object vrm, AvatarProfile profile)
-        {
-            var presets = new HashSet<UniVRM10.ExpressionPreset>();
-            var customs = new HashSet<string>();
-            foreach (var (preset, clip) in vrm.Expression.Clips)
-            {
-                if (clip == null) continue;
-                if (preset == UniVRM10.ExpressionPreset.custom) customs.Add(clip.name);
-                else presets.Add(preset);
-            }
-            foreach (var name in profile.ReferencedExpressions())
-            {
-                bool ok = TryPreset(name, out var preset) ? presets.Contains(preset) : customs.Contains(name);
-                if (!ok) throw new BuildFailedException($"アバター設定の intents が指す表情「{name}」が VRM にも expressions にも無い");
-            }
-        }
-
-        /// <summary>意図の対応表をアバターに付ける（AvatarExpression が読む）</summary>
-        static void AddStyle(GameObject instance, AvatarProfile profile)
-        {
-            if (profile.intents.Count == 0) return;
-            var style = instance.AddComponent<AvatarStyle>();
-            style.dozeAfterSeconds = profile.dozeAfterSeconds;
-            style.intents = profile.intents.Select(kv => new AvatarStyle.Intent
-            {
-                key = kv.Key,
-                face = kv.Value.face,
-                silentMouth = kv.Value.silentMouth,
-                effect = kv.Value.effect,
-                effectSeconds = kv.Value.effectSeconds,
-                seconds = kv.Value.seconds,
-                weight = kv.Value.weight,
-            }).ToList();
-        }
-
-        /// <summary>しっぽ: 根元から子を1本ずつたどって節にし（_end は除く）、振り方を入れる</summary>
-        static void AddTail(GameObject instance, AvatarProfile profile)
-        {
-            if (profile.tail == null) return;
-            var root = instance.GetComponentsInChildren<Transform>(true).FirstOrDefault(t => t.name == profile.tail.root)
-                ?? throw new BuildFailedException($"アバター設定の tail.root「{profile.tail.root}」が VRM に無い");
-            var bones = new List<Transform>();
-            for (var t = root; t != null && !t.name.EndsWith("_end"); t = t.childCount > 0 ? t.GetChild(0) : null) bones.Add(t);
-            var tail = instance.AddComponent<SrdCompanion.Motion.TailMotion>();
-            tail.bones = bones.ToArray();
-            tail.phaseLag = profile.tail.phaseLag;
-            tail.poses = profile.tail.poses.Select(kv => new SrdCompanion.Motion.TailMotion.Pose
-            {
-                key = kv.Key,
-                amplitude = kv.Value.amplitude,
-                frequency = kv.Value.frequency,
-                lift = kv.Value.lift,
-            }).ToList();
-        }
 
         /// <summary>
         /// 服: VRM 本体の服とアバター設定の衣装を同じ Variant に入れ、AvatarOutfit を付ける（実行時に会話で切り替える）。
@@ -687,9 +631,7 @@ namespace SrdCompanion.Editor
                 PrefabUtility.RecordPrefabInstancePropertyModifications(srd);
                 var display = appObject.AddComponent<DisplayModeController>();
                 display.srdManager = srd;
-                var voice = appObject.AddComponent<VoiceSession>();
                 var app = appObject.AddComponent<CompanionApp>();
-                app.voice = voice;
                 app.srdManager = srd;
                 app.displayMode = display;
 
@@ -711,18 +653,69 @@ namespace SrdCompanion.Editor
                 srdInScene.IsAutoConnectEnabled = false;
                 PrefabUtility.RecordPrefabInstancePropertyModifications(srdInScene);
             }
-            EnsureHud(companion, avatarCredit);
+            var hud = EnsureHud(companion, avatarCredit);
+            companion.conversation = EnsureConversation(opened, hud);
+            EditorUtility.SetDirty(companion);
             EditorSceneManager.SaveScene(opened);
             EditorBuildSettings.scenes = new[] { new EditorBuildSettingsScene(ScenePath, true) };
         }
 
         /// <summary>画面の表示: CompanionApp に CompanionHud を付ける（UI は iOS の SwiftUI が描く。Assets/Plugins/iOS/SrdcUI.swift）</summary>
-        static void EnsureHud(CompanionApp companion, string avatarCredit)
+        static CompanionHud EnsureHud(CompanionApp companion, string avatarCredit)
         {
             var hud = companion.GetComponent<CompanionHud>();
             if (hud == null) hud = companion.gameObject.AddComponent<CompanionHud>();
             hud.avatarCredit = avatarCredit;
             EditorUtility.SetDirty(hud);
+            return hud;
+        }
+
+        /// <summary>
+        /// 会話: ChatdollKit の AIAvatar 一式を1つの GameObject に置く（ChatdollKit のデモの AIAvatarVRM と同じ並び）。
+        /// VRM 1.0 用の表情・まばたき・口パクと、端末の文字起こし（AppleSpeechListener）はうちの部品、それ以外は ChatdollKit の標準部品。
+        /// LLM は AIAvatarKitService、声は AIAvatarKitSpeechSynthesizer（どちらも家のバックエンド。接続先は CompanionConversation が入れる）。
+        /// 吹き出しは MessageWindowBase の実装（SwiftUIMessageWindow）で SwiftUI に渡す。
+        /// </summary>
+        static CompanionConversation EnsureConversation(Scene scene, CompanionHud hud)
+        {
+            var existing = scene.GetRootGameObjects().SelectMany(g => g.GetComponentsInChildren<CompanionConversation>(true)).FirstOrDefault();
+            if (existing != null) UnityEngine.Object.DestroyImmediate(existing.gameObject);
+
+            var go = new GameObject("AIAvatar");
+            SceneManager.MoveGameObjectToScene(go, scene);
+            var audio = go.AddComponent<AudioSource>();
+            audio.playOnAwake = false;
+            var lipSync = go.AddComponent<uLipSync.uLipSync>();
+            lipSync.profile = AssetDatabase.LoadAssetAtPath<uLipSync.Profile>(LipSyncProfilePath)
+                ?? throw new BuildFailedException($"uLipSync のプロファイルが無い: {LipSyncProfilePath}");
+            go.AddComponent<SrdCompanion.Chatdoll.Vrm10uLipSyncHelper>();
+            go.AddComponent<SrdCompanion.Chatdoll.Vrm10Blink>();
+            go.AddComponent<SrdCompanion.Chatdoll.Vrm10FaceExpressionProxy>();
+            go.AddComponent<ChatdollKit.Model.FaceController>();
+            go.AddComponent<ChatdollKit.Model.SpeechController>().AudioSource = audio;
+            go.AddComponent<ChatdollKit.Model.ModelController>();
+            go.AddComponent<ChatdollKit.SpeechListener.MicrophoneManager>();
+            go.AddComponent<SrdCompanion.Chatdoll.AppleSpeechListener>();
+            go.AddComponent<ChatdollKit.LLM.AIAvatarKit.AIAvatarKitService>();
+            go.AddComponent<ChatdollKit.SpeechSynthesizer.AIAvatarKitSpeechSynthesizer>();
+            go.AddComponent<ChatdollKit.LLM.LLMContentProcessor>();
+            go.AddComponent<ChatdollKit.Dialog.DialogProcessor>();
+            var avatar = go.AddComponent<ChatdollKit.AIAvatar>();
+            avatar.UserMessageWindow = AddWindow(go, "UserMessageWindow", SwiftUIMessageWindow.Role.User, hud);
+            avatar.CharacterMessageWindow = AddWindow(go, "CharacterMessageWindow", SwiftUIMessageWindow.Role.Character, hud);
+            var conversation = go.AddComponent<CompanionConversation>();
+            EditorUtility.SetDirty(go);
+            return conversation;
+        }
+
+        static SwiftUIMessageWindow AddWindow(GameObject parent, string name, SwiftUIMessageWindow.Role role, CompanionHud hud)
+        {
+            var go = new GameObject(name);
+            go.transform.SetParent(parent.transform, false);
+            var window = go.AddComponent<SwiftUIMessageWindow>();
+            window.role = role;
+            window.hud = hud;
+            return window;
         }
 
         /// <summary>書き出し先: -customBuildPath（game-ci/unity-builder が渡す）、無ければ Build/iOS</summary>

@@ -1,12 +1,10 @@
 // アバターごとの設定（ビルド時の入力）。unity/Avatars/<id>/profile.json を CI が Assets/Avatar/avatar.json に置く。無ければ VRM をそのまま使う。
-// モデル独自の表情（VRM 1.0 のカスタム表情として足す）、意図（感情・音・身振り・状態）からその表情への対応、しっぽ、見た目の固定値を持つ。
-// 対応の無い意図は、Cue の expression（VRM 標準の表情）で出す。
+// モデル独自の表情（VRM 1.0 のカスタム表情として足す。ChatdollKit の [face:名前] でそのまま使える）、服、見た目の固定値を持つ。
 using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using Newtonsoft.Json;
-using Newtonsoft.Json.Linq;
 using UnityEditor.Build;
 using UnityEngine;
 
@@ -25,12 +23,6 @@ namespace SrdCompanion.Editor
         public string[] removeSpringBoneJointPrefixes = Array.Empty<string>();
         [Tooltip("足す表情。name が VRM 標準の表情名（surprised など）ならその表情を差し替え、それ以外はカスタム表情")]
         public ExpressionDef[] expressions = Array.Empty<ExpressionDef>();
-        [Tooltip("意図（emotion.happy、sound.laughing、gesture.hello、state.thinking、state.dozing）→ 表情")]
-        public Dictionary<string, IntentDef> intents = new Dictionary<string, IntentDef>();
-        [Tooltip("会話が無いまま待機がこれだけ続いたら state.dozing（秒。0 で使わない）")]
-        public float dozeAfterSeconds;
-        [Tooltip("しっぽ（手続きで動かす）。無ければ動かさない")]
-        public TailDef tail;
         [Tooltip("見た目の固定値（ブレンドシェイプ）")]
         public BindDef[] staticShapes = Array.Empty<BindDef>();
         [Tooltip("着替えられる服。実行時に会話で切り替える。VRM 本体の服も1着として書く（package も model も無い服）")]
@@ -86,35 +78,6 @@ namespace SrdCompanion.Editor
             public bool isBinary;
         }
 
-        [Serializable]
-        public class IntentDef
-        {
-            [Tooltip("顔の表情名")] public string face;
-            [Tooltip("話していない間だけ出す口の表情名")] public string silentMouth;
-            [Tooltip("漫符などを別の層で出す表情名")] public string effect;
-            [Tooltip("effect を出す秒数")] public float effectSeconds = 2f;
-            [Tooltip("face を出す秒数。0 なら Cue の長さ（状態はその状態の間）")] public float seconds;
-            [Tooltip("強さ")] public float weight = 1f;
-        }
-
-        [Serializable]
-        public class TailDef
-        {
-            [Tooltip("しっぽの根元のボーン名。子を1本ずつたどって節にする（_end は除く）。揺れものは removeSpringBoneJointPrefixes で外しておく")]
-            public string root;
-            [Tooltip("節ごとの位相の遅れ（ラジアン）")] public float phaseLag = 0.6f;
-            [Tooltip("状態（idle、listening、thinking、speaking）か感情・音の名前 → 振り方")]
-            public Dictionary<string, TailPoseDef> poses = new Dictionary<string, TailPoseDef>();
-        }
-
-        [Serializable]
-        public class TailPoseDef
-        {
-            [Tooltip("先端での左右の振れ幅（度）")] public float amplitude;
-            [Tooltip("振る速さ（Hz）")] public float frequency;
-            [Tooltip("先端での持ち上げ（度、負で垂れる）")] public float lift;
-        }
-
         public static AvatarProfile Load(string path)
         {
             if (!File.Exists(path)) return new AvatarProfile();
@@ -127,14 +90,13 @@ namespace SrdCompanion.Editor
             profile.removeObjects ??= Array.Empty<string>();
             profile.removeSpringBoneJointPrefixes ??= Array.Empty<string>();
             profile.expressions ??= Array.Empty<ExpressionDef>();
-            profile.intents ??= new Dictionary<string, IntentDef>();
             profile.staticShapes ??= Array.Empty<BindDef>();
             profile.outfits ??= Array.Empty<OutfitDef>();
             profile.Validate(path);
             return profile;
         }
 
-        /// <summary>意図が指す表情名のうち、VRM 標準でも expressions でもないものはビルドを止める（VRM に有るかは取り込み後に確かめる）</summary>
+        /// <summary>書き間違いはビルドを止める</summary>
         void Validate(string path)
         {
             foreach (var e in expressions)
@@ -144,7 +106,6 @@ namespace SrdCompanion.Editor
                 foreach (var o in new[] { e.overrideBlink, e.overrideMouth, e.overrideLookAt })
                     if (o != "none" && o != "block" && o != "blend") throw new BuildFailedException($"{path}: 表情「{e.name}」の override「{o}」は none / block / blend のどれか");
             }
-            if (tail != null && string.IsNullOrWhiteSpace(tail.root)) throw new BuildFailedException($"{path}: tail.root が無い");
             var ids = new HashSet<string>();
             foreach (var o in outfits)
             {
@@ -161,38 +122,6 @@ namespace SrdCompanion.Editor
             if (outfits.Length > 0 && !ids.Contains(defaultOutfit ?? ""))
                 throw new BuildFailedException($"{path}: defaultOutfit「{defaultOutfit}」が outfits に無い");
         }
-
-        static readonly string[] States = { "idle", "listening", "thinking", "speaking" };
-
-        /// <summary>
-        /// intents と tail.poses の名前を語彙（agent/vocabulary.yaml を CI が JSON にしたもの）と照らす。語彙に無い名前（書き間違い）はビルドを止める。
-        /// intents は emotion.* / sound.* / gesture.* と state.*（会話の状態と dozing）、tail.poses は会話の状態と感情・音の名前。
-        /// </summary>
-        public void CheckNames(JObject vocabulary, string path)
-        {
-            HashSet<string> Section(string name) =>
-                new HashSet<string>((vocabulary[name] as JObject)?.Properties().Select(p => p.Name) ?? Enumerable.Empty<string>());
-            var allowed = new Dictionary<string, HashSet<string>>
-            {
-                ["emotion"] = Section("emotion"),
-                ["sound"] = Section("sound"),
-                ["gesture"] = Section("gesture"),
-                ["state"] = new HashSet<string>(States.Append("dozing")),
-            };
-            foreach (var key in intents.Keys)
-            {
-                var dot = key.IndexOf('.');
-                if (dot < 0 || !allowed.TryGetValue(key.Substring(0, dot), out var names) || !names.Contains(key.Substring(dot + 1)))
-                    throw new BuildFailedException($"{path}: intents の「{key}」が語彙（agent/vocabulary.yaml）に無い");
-            }
-            if (tail == null) return;
-            var poses = new HashSet<string>(States.Concat(allowed["emotion"]).Concat(allowed["sound"]));
-            foreach (var key in tail.poses.Keys)
-                if (!poses.Contains(key)) throw new BuildFailedException($"{path}: tail.poses の「{key}」が会話の状態にも語彙の emotion / sound にも無い");
-        }
-
-        public IEnumerable<string> ReferencedExpressions() =>
-            intents.Values.SelectMany(i => new[] { i.face, i.silentMouth, i.effect }).Where(n => !string.IsNullOrEmpty(n)).Distinct();
 
         /// <summary>VRM のメタからクレジットを作る。VRM 0.x も取り込み時に 1.0 へ移行され、title・author が Name・Authors に入る</summary>
         public static string CreditFromMeta(UniVRM10.VRM10ObjectMeta meta)

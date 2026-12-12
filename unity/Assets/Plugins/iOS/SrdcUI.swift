@@ -42,9 +42,8 @@ final class SrdcUIModel {
     var inputLevel: Float = 0
     var outputLevel: Float = 0
 
-    var muted = false {
-        didSet { SrdcVoiceEngine.shared.setMuted(muted) }
-    }
+    /// 利用者がマイクを切った（画面のマイクボタン）。Unity が毎フレーム srdc_ui_muted で読み、ChatdollKit のマイクを止める
+    var muted = false
 
     var credits = ""
     var showSettings = false
@@ -441,6 +440,12 @@ public func srdc_ui_set_status(_ connection: Int32, _ state: Int32, _ onElf: Int
 }
 
 /// 入力（マイク）と出力（イメリスの声）の大きさ 0〜1。毎フレーム呼ばれるので、見た目が変わらない小さな変化は捨てる
+/// マイクボタンで切られているか（1/0）。Unity のメインスレッド（= iOS のメインスレッド）から呼ばれる
+@_cdecl("srdc_ui_muted")
+public func srdc_ui_muted() -> Int32 {
+    MainActor.assumeIsolated { SrdcUIModel.shared.muted ? 1 : 0 }
+}
+
 @_cdecl("srdc_ui_set_levels")
 public func srdc_ui_set_levels(_ input: Float, _ output: Float) {
     onMain {

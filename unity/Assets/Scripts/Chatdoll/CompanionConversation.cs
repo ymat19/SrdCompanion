@@ -1,0 +1,148 @@
+// 会話の組み立て。ChatdollKit のデモの Main08 と同じ役割（ChatdollKit の部品の設定、アニメーションの登録、アバターの有効化）。
+// 部品（AIAvatar、ModelController、ChatGPTService ほか）はビルド時に BuildIOS がこのオブジェクトに付ける。
+// - 会話: 家のバックエンド（AIAvatarKit）に ChatdollKit の AIAvatarKitService でつなぐ（LLM と鍵はバックエンドにだけある。ApiKey はアプリ専用トークン）。
+//   システムプロンプトはバックエンドが持ち、このアバターの表情・身振り・服の一覧を system_prompt_params（faces, animations, outfits）で渡す
+// - TTS: AIAvatarKitSpeechSynthesizer でバックエンドの /tts へ（バックエンドが Aniwaffle を呼ぶ）
+// - STT: AppleSpeechListener（端末内の SpeechAnalyzer）。マイクは ChatdollKit のネイティブマイク（回り込み除去つき）
+// - 表情・口・まばたき: VRM 1.0 用の部品（このフォルダ）。体: AGIA の Animator（ChatdollKit の AGIARegistry）
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Text.RegularExpressions;
+using ChatdollKit;
+using ChatdollKit.Demo;
+using ChatdollKit.Dialog;
+using ChatdollKit.LLM;
+using ChatdollKit.LLM.AIAvatarKit;
+using ChatdollKit.Model;
+using ChatdollKit.SpeechListener;
+using ChatdollKit.SpeechSynthesizer;
+using Cysharp.Threading.Tasks;
+using UniVRM10;
+using UnityEngine;
+
+namespace SrdCompanion.Chatdoll
+{
+    // ChatdollKit の部品の Awake（AIAvatar がリスナーや合成器を選ぶ）より前に設定を入れる
+    [DefaultExecutionOrder(-1000)]
+    public class CompanionConversation : MonoBehaviour
+    {
+        [Tooltip("アイドルに使う AGIA のアニメーション名と秒数（AGIARegistry の名前）")]
+        public List<string> idleAnimations = new() { "generic", "calm_hands_on_back", "calm_hands_on_front", "cute_hands_on_front" };
+        public float idleSeconds = 10f;
+        [Tooltip("Aniwaffle の音タグ（[laughing] の形）。ChatdollKit の文の分解で消えないように退避する")]
+        public List<string> soundTags = new() { "laughing", "gasping", "sighing", "sniffing", "groaning", "crying", "coughing" };
+
+        /// <summary>LLM が [outfit:id] を書いた（着替え）</summary>
+        public event Action<string> OutfitRequested;
+
+        public AIAvatar AIAvatar { get; private set; }
+        public ModelController Model { get; private set; }
+        public DialogProcessor Dialog { get; private set; }
+        public MicrophoneManager Microphone { get; private set; }
+        public AppleSpeechListener Listener { get; private set; }
+
+        AIAvatarKitService _llm;
+        AIAvatarKitSpeechSynthesizer _tts;
+        Vrm10FaceExpressionProxy _faces;
+
+        Regex _soundTags;
+
+        void Awake()
+        {
+            AIAvatar = GetComponent<AIAvatar>();
+            Model = GetComponent<ModelController>();
+            Dialog = GetComponent<DialogProcessor>();
+            Microphone = GetComponent<MicrophoneManager>();
+            Listener = GetComponent<AppleSpeechListener>();
+            _llm = GetComponent<AIAvatarKitService>();
+            _faces = GetComponent<Vrm10FaceExpressionProxy>();
+            var tts = _tts = GetComponent<AIAvatarKitSpeechSynthesizer>();
+            _soundTags = soundTags.Count > 0 ? new Regex(@"\[(" + string.Join("|", soundTags.Select(Regex.Escape)) + @")\]") : null;
+
+            _llm.IsEnabled = true;
+            _llm.User = AppSettings.EndUserId;
+            tts.IsEnabled = true;
+            tts.Language = "ja-JP";
+            ApplyBackend();
+            // Waffle の音タグ [laughing] は ChatdollKit の文の分解で角括弧として捨てられるので、分解の前に {laughing} に退避し、
+            // 合成の直前に戻す（LLMContentProcessor と SpeechSynthesizer の公式の差し込み口）
+            tts.PreprocessText = (text, _, _) => UniTask.FromResult(RestoreSoundTags(text));
+            Listener.IsEnabled = true;
+            Listener.Language = "ja-JP";
+
+            // 何を話しかけても会話を始める（ChatdollKit の Wake Length）。回り込み除去があるので話している間もマイクを止めない（割り込み）
+            AIAvatar.WakeLength = 1;
+            AIAvatar.MicrophoneMuteBy = AIAvatar.MicrophoneMuteStrategy.None;
+#if UNITY_IOS && !UNITY_EDITOR
+            Microphone.MicrophoneProvider = new IOSMicrophoneProvider();
+#endif
+        }
+
+        void Start()
+        {
+            // AIAvatar.Awake が入れた文の分解の後始末の前に、音タグを退避する
+            var processor = GetComponent<LLMContentProcessor>();
+            var original = processor.HandleSplittedText;
+            processor.HandleSplittedText = item =>
+            {
+                if (_soundTags != null) item.Text = _soundTags.Replace(item.Text, "{$1}");
+                original?.Invoke(item);
+            };
+            Dialog.LLMServiceExtensions.HandleExtractedTags = (tags, _) =>
+            {
+                if (tags.TryGetValue("outfit", out var id)) OutfitRequested?.Invoke(id);
+            };
+            // 接続先の候補（srdcompanion.local、固定 IP）: 返事が返れば覚え、失敗したら次の候補へ
+            var onError = Dialog.OnErrorAsync;
+            Dialog.OnErrorAsync = async (text, payloads, ex, token) =>
+            {
+                LastError = ex?.Message;
+                AppSettings.NextCandidate();
+                ApplyBackend();
+                if (onError != null) await onError(text, payloads, ex, token);
+            };
+            var onEnd = Dialog.OnEndAsync;
+            Dialog.OnEndAsync = async (endConversation, token) =>
+            {
+                if (Dialog.Status != DialogProcessor.DialogStatus.Error)
+                {
+                    LastError = null;
+                    AppSettings.MarkConnected();
+                }
+                if (onEnd != null) await onEnd(endConversation, token);
+            };
+        }
+
+        /// <summary>直近の会話の失敗（成功すれば null）。画面の接続表示に使う</summary>
+        public string LastError { get; private set; }
+
+        void ApplyBackend()
+        {
+            var baseUrl = AppSettings.BackendUrl;
+            var token = AppSettings.SharedToken;
+            _llm.BaseUrl = baseUrl;
+            _llm.ApiKey = token;
+            _tts.EndpointUrl = baseUrl + "/synthesize";
+            _tts.ApiKey = token;
+        }
+
+        string RestoreSoundTags(string text) => _soundTags == null ? text : Regex.Replace(text, @"\{([a-z]+)\}", "[$1]");
+
+        /// <summary>アバターを有効にする（起動時に1回）。outfits は [outfit:id] で着られる服</summary>
+        public void Attach(Vrm10Instance avatar, IEnumerable<string> outfits)
+        {
+            Model.ActivateAvatar(avatar.gameObject, configureViseme: true);
+            Model.RegisterAnimations(AGIARegistry.GetAnimations(AGIARegistry.AnimationCollection.AGIA));
+            foreach (var name in idleAnimations)
+                if (Model.IsAnimationRegistered(name)) Model.AddIdleAnimation(name, idleSeconds);
+            Model.StartIdling();
+            _llm.SystemPromptParams = new Dictionary<string, object>
+            {
+                ["faces"] = string.Join(", ", _faces != null ? _faces.FaceNames : Enumerable.Empty<string>()),
+                ["animations"] = string.Join(", ", AGIARegistry.GetAnimations(AGIARegistry.AnimationCollection.AGIA).Keys.Where(Model.IsAnimationRegistered)),
+                ["outfits"] = string.Join(", ", outfits ?? Enumerable.Empty<string>()),
+            };
+        }
+    }
+}
