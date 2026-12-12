@@ -174,12 +174,15 @@ if [ "${SRDC_SKIP_ASSETS:-}" != 1 ]; then
     if [ -d assets-repo/.git ]; then
       git -C assets-repo pull -q --ff-only
     else
-      git clone -q --depth 1 "$ASSETS_REPO" assets-repo
+      git clone -q --depth 1 --no-checkout "$ASSETS_REPO" assets-repo
     fi
-    git -C assets-repo lfs pull
+    # バックエンドが配るのは身振り（motions/*.vrma）だけ。アバターはアプリにビルド時に入るので、VRM は LXC に置かない
+    git -C assets-repo sparse-checkout set --no-cone /motions/ /LICENSES.md
+    git -C assets-repo checkout -q
+    git -C assets-repo lfs pull --include "motions/*"
+    sed -i '/^VRM_FILE=/d' .env
     ASSETS_HOST_DIR="$DIR/assets-repo"; export ASSETS_HOST_DIR; set_kv ASSETS_HOST_DIR
-    VRM_FILE="${VRM_FILE:-vrm/IMERIS.vrm}"; export VRM_FILE; set_kv VRM_FILE
-    log "素材を取った（$ASSETS_HOST_DIR、VRM_FILE=$VRM_FILE）"
+    log "素材（身振り）を取った（$ASSETS_HOST_DIR）"
   else
     log "素材リポジトリに届かない。次の公開鍵を ymat19/SrdCompanion-assets の Deploy keys に読み取り専用で登録し、install.sh をもう一度実行する"
     log "  https://github.com/ymat19/SrdCompanion-assets/settings/keys/new"

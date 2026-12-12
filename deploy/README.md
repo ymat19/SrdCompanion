@@ -60,7 +60,7 @@ curl -fsSL https://raw.githubusercontent.com/ymat19/SrdCompanion/main/deploy/ins
 1. Docker、age、git、SOPS（チェックサム確認つき）が無ければ入れる。age の鍵を作り、`srdc-sync.timer` を有効にする。
 2. `/opt/srdcompanion` に `compose.yaml` と `env.example` を取る。
 3. `.env` が無ければ作り、`SHARED_TOKEN` と `LLM_GATEWAY_API_KEY` を自動生成する（権限 600）。渡された環境変数のうち `env.example` にあるキーだけを書き込む。
-4. 素材リポジトリ `ymat19/SrdCompanion-assets` を読み取り専用のデプロイキーで取り（LFS 込み）、`vrm/IMERIS.vrm` と `motions/VRMA_*.vrma` をそのまま使う（`ASSETS_HOST_DIR=/opt/srdcompanion/assets-repo`、`VRM_FILE=vrm/IMERIS.vrm`）。
+4. 素材リポジトリ `ymat19/SrdCompanion-assets` を読み取り専用のデプロイキーで取り（LFS 込み）、`motions/VRMA_*.vrma` だけを取り出して使う（`ASSETS_HOST_DIR=/opt/srdcompanion/assets-repo`）。アバターの VRM はアプリにビルド時に入るので、LXC には置かない。
    - 鍵は `ASSETS_DEPLOY_KEY`（秘密鍵の中身。CI の `ASSETS_REPO_SSH_KEY` と同じでよい）か `ASSETS_DEPLOY_KEY_FILE`（パス）で渡す。
    - どちらも無く `/opt/srdcompanion/assets_deploy_key` も無ければ、新しく作って公開鍵を表示する。それを素材リポジトリの [Deploy keys](https://github.com/ymat19/SrdCompanion-assets/settings/keys/new) に読み取り専用で登録し、`install.sh` をもう一度実行する。登録までは素材なしで起動する。
    - 素材を更新したときも `install.sh` をもう一度実行すれば pull する。
@@ -77,7 +77,7 @@ curl -fsSL https://raw.githubusercontent.com/ymat19/SrdCompanion/main/deploy/ins
 
 ## GHCR のパッケージの公開範囲
 
-パッケージは公開で、LXC は認証なしで pull する。イメージには秘密情報も VRM も入っていない（VRM は VN3 ライセンスで再配布できないため、LXC のローカルにだけ置く）。
+パッケージは公開で、LXC は認証なしで pull する。イメージには秘密情報も素材も入っていない（身振りの .vrma は再配布できないため、LXC のローカルにだけ置く）。
 
 ## 確認
 

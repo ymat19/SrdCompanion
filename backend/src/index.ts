@@ -64,7 +64,6 @@ const server = createAppServer({
   backend,
   history: new FileHistoryStore(join(dataDir, 'history')),
   vocabularyVersion: vocabulary.version,
-  vrmPath: join(assetsDir, env('VRM_FILE', 'avatar.vrm')),
   motionsDir: join(assetsDir, 'motions'),
   motions,
   idleTimeoutMs: Number(env('IDLE_TIMEOUT_MS', String(5 * 60_000))),

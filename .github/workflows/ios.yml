@@ -144,8 +144,8 @@ jobs:
           path: xcode-sim.tgz.enc
           retention-days: 1
 
-  # リリースゲート: 作ったアプリを iOS シミュレータで起動し、本物のバックエンド（上流の LLM と TTS だけ偽物）と会話させる。
-  # アバターが描かれ、返事の声が届いて鳴り、口が動くことを確かめる。通らなければ TestFlight には上げない
+  # 検証: 作ったアプリを iOS シミュレータで起動し、本物のバックエンド（上流の LLM と TTS だけ偽物）と会話させる。
+  # アバターが描かれ、返事の声が届いて鳴り、口が動くことを確かめる。TestFlight への配信とは並行で走り、落ちたら配信したビルドを取り下げる
   e2e:
     needs: unity
     runs-on: macos-26
@@ -304,8 +304,8 @@ jobs:
           retention-days: 1
 
   testflight:
-    # e2e（シミュレータでの実アプリの検証）を通ったビルドだけ上げる
-    needs: [sign, e2e]
+    # リードタイムを優先して、e2e を待たずに上げる。e2e は並行で走り、落ちたら withdraw ジョブがこのビルドを取り下げる
+    needs: sign
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -325,3 +325,23 @@ jobs:
           openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:ARTIFACT_KEY -in SrdCompanion.ipa.enc -out SrdCompanion.ipa
           pip install --quiet 'pyjwt[crypto]==2.10.1'
           python3 ci/asc_upload.py SrdCompanion.ipa "$APP_VERSION" "${{ github.run_number }}"
+
+  # e2e が落ちたら、同じ実行で上げたビルドを TestFlight から取り下げる（期限切れにする）
+  withdraw:
+    needs: [e2e, testflight]
+    if: always() && needs.e2e.result == 'failure' && needs.testflight.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with: { sparse-checkout: ci }
+
+      - name: Expire the build in TestFlight
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        run: |
+          pip install --quiet 'pyjwt[crypto]==2.10.1'
+          python3 ci/asc_expire_build.py "${{ github.run_number }}"
+          echo "::error::e2e に失敗したので build ${{ github.run_number }} を TestFlight から取り下げた"

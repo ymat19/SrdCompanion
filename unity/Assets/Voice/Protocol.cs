@@ -42,7 +42,6 @@ namespace SrdCompanion
         public int v;
         public string type;
         // ready
-        public string vrmUrl;
         public int vocabularyVersion;
         public string[] motions;
         // session

@@ -20,8 +20,6 @@ export interface ServerOptions {
   backend: ConversationBackend
   history: HistoryStore
   vocabularyVersion: number
-  /** VRM ファイルのパス（無ければ ready.vrmUrl は null） */
-  vrmPath?: string
   /** .vrma を置いたディレクトリ */
   motionsDir?: string
   motions: string[]
@@ -74,7 +72,6 @@ async function handleHttp(o: ServerOptions, req: IncomingMessage, res: ServerRes
     return
   }
   let file: string | undefined
-  if (url.pathname === '/assets/avatar.vrm') file = o.vrmPath
   const m = /^\/assets\/motions\/([A-Za-z0-9_-]+)\.vrma$/.exec(url.pathname)
   if (m && o.motionsDir && o.motions.includes(m[1])) file = join(o.motionsDir, `${m[1]}.vrma`)
   if (!file) {
@@ -83,7 +80,7 @@ async function handleHttp(o: ServerOptions, req: IncomingMessage, res: ServerRes
   }
   try {
     const s = await stat(file)
-    // 端末は前回の VRM を保存しておき、変わっていなければ取り直さない
+    // 変わっていなければ取り直さない
     const etag = `"${s.size.toString(16)}-${Math.floor(s.mtimeMs).toString(16)}"`
     if (req.headers['if-none-match'] === etag) {
       res.writeHead(304, { etag }).end()
@@ -93,15 +90,6 @@ async function handleHttp(o: ServerOptions, req: IncomingMessage, res: ServerRes
     createReadStream(file).pipe(res)
   } catch {
     res.writeHead(404).end()
-  }
-}
-
-async function exists(path: string | undefined) {
-  if (!path) return false
-  try {
-    return (await stat(path)).isFile()
-  } catch {
-    return false
   }
 }
 
@@ -166,7 +154,6 @@ class Connection {
       this.send({
         v: PROTOCOL_VERSION,
         type: 'ready',
-        vrmUrl: (await exists(this.#o.vrmPath)) ? '/assets/avatar.vrm' : null,
         vocabularyVersion: this.#o.vocabularyVersion,
         motions: this.#o.motions,
       })

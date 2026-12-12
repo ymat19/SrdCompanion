@@ -10,7 +10,7 @@ namespace SrdCompanion
 
     public class VoiceSession : MonoBehaviour
     {
-        /// <summary>バックエンドの準備ができた（vrmUrl、motions、vocabularyVersion）</summary>
+        /// <summary>バックエンドの準備ができた（motions、vocabularyVersion）</summary>
         public event Action<ServerMessage> Ready;
         public event Action<CompanionState> StateChanged;
         /// <summary>返答が始まった（まだ音は鳴っていない）</summary>

@@ -36,7 +36,7 @@ export type ClientMessage =
 
 // バックエンド → Unity
 export type ServerMessage =
-  | { v: 1; type: 'ready'; vrmUrl: string | null; vocabularyVersion: number; motions: string[] }
+  | { v: 1; type: 'ready'; vocabularyVersion: number; motions: string[] }
   | { v: 1; type: 'session'; transport: Transport }
   | { v: 1; type: 'reply_start'; replyId: number }
   | { v: 1; type: 'cues'; replyId: number; cues: Cue[]; final: boolean }

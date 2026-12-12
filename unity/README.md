@@ -6,15 +6,16 @@ URP、UniVRM（VRM 1.0、v0.131.5）、Sony Spatial Reality Display プラグイ
 - プロジェクト設定、URP アセット、シーン（`Assets/Scenes/Main.unity`）は `Assets/Editor/BuildIOS.cs` が作る。Bundle ID は `com.ymat19.srdcompanion`、iOS 26 以上。
 - 起動すると接続先（バックエンドの URL と共有トークン）を聞く。端末の PlayerPrefs に保存し、ビルドには入れない。
 - ビルドと配布は `.github/workflows/ios.yml`。Linux でできることは Linux でやる。Linux で Xcode プロジェクトを書き出してアイコン（`ci/ios/`）を差し込み、macOS は App Store Connect API キーで自動署名した ipa を作るだけ。TestFlight へのアップロードは Linux から App Store Connect の Build Upload API で行う（`ci/asc_upload.py`）。
+- 検証は e2e ジョブ: 同じプロジェクトから書き出したシミュレータ版（`BuildIOS.BuildSimulator`、e2e 用のフックはスクリプト定義 `SRDC_E2E` のこのビルドだけ）を macOS の iOS シミュレータで起動し、本物のバックエンド（上流の LLM と TTS だけ `ci/e2e/fake-upstreams.mjs`）と会話させる。アバターが画面に描かれ、返事の音声が届いて鳴り、口が動くことを確かめる（`ci/e2e/`）。TestFlight への配信は e2e を待たず、e2e が落ちたら `withdraw` ジョブがそのビルドを取り下げる（`ci/asc_expire_build.py`）。
 - ELF-MN1 がつながっていなければ端末の画面に普通のカメラで描き、つなぐと自動で立体表示に切り替わる（外すと画面表示に戻る）。Sony プラグインの設定は「ELF-MN1 がなくても終了しない」にしてある。
 - 音声と接続は `Assets/Voice`（asmdef `SrdCompanion.Voice`）。`VoiceSession` がバックエンドとの WebSocket、Swift プラグイン（`Assets/Plugins/iOS/SrdcVoice.swift`: SpeechAnalyzer で認識、voice processing 付きの AVAudioEngine で TTS を再生）、接続先の設定画面を受け持つ。アバター側は `VoiceSession` のイベント（`Ready`、`StateChanged`、`ReplyStarted`、`CuesReceived`、`SpeechStarted`、`SpeechEnded`、`AudioReceived`、`ReplyEnded`、`Transcript`）と `LipSyncLevel` を読む。Cue の `atMs` は `SpeechStarted` からの相対時刻。利用者が話し始めると再生中の返答を止め、その返答の残りの音声と Cue は捨てる。
 - 認識が使えないときの確認用に、画面の入力欄から文字で話しかけられる。
-- アバターは `Assets/Scripts/Avatar`。起動するとすぐ、端末に保存した前回の VRM（無ければ同梱の `StreamingAssets/avatar.vrm`）を出す。バックエンドの `ready` に `vrmUrl` があれば ETag で確かめ、変わっていたときだけ取り直して差し替える。同梱の VRM は再配布できないので、CI が非公開リポジトリから入れる（リポジトリには入れない）。`CompanionApp.AvatarLoaded` で読み込み・差し替えを知らせる。
+- アバターはイメリスに固定。CI が非公開リポジトリから VRM を `Assets/Avatar/avatar.vrm` に置き（リポジトリには入れない）、`BuildIOS` が UniVRM のエディタ用インポーター（URP、VRM 1.0 へ移行）で取り込んで、シーンの `CompanionApp.avatarPrefab` に設定する。アプリは起動時にそれを置くだけで、実行時に VRM を読み込まない。素材・シェーダー・テクスチャは普通の参照としてビルドに入る。`CompanionApp.AvatarLoaded` で置いたことを知らせる。表情と口パクは `Assets/Scripts/Avatar`。
 - `CueScheduler` が Cue を声の開始に合わせて `CueStarted` で発火する。`emotion` と `sound` は `AvatarExpression` が VRM の表情（Cue の `expression`）を出し入れし、まばたきも付ける。`gesture` と `tone` は身振り側が購読する（Cue の `clip`・`pose`）。
 - 口パクは `LipSync`。口の開きは `LipSyncLevel`（実際に鳴らしている音の音量）、口の形（あいうえお）は TTS の PCM から第1・第2フォルマントを推定して決める（`VowelAnalyzer`）。推定は Unity の外で確かめられる: `dotnet run --project unity/Tests/VowelAnalyzerTests`。
 
 ## 体の動き（`Assets/Scripts/Motion`、asmdef `SrdCompanion.Motion`）
-- `MotionDirector` がアイドル・身振り・視線をまとめる。`MotionCueBridge`（`Assets/Scripts`、起動時に `CompanionApp` へ自動で付く）がアバターの読み込み、`ready.motions` の `.vrma` の取得、会話の状態、`CueScheduler` の gesture / tone / emotion をつなぎ、クレジットを表示する。表情と口は扱わない。`Vrm10Runtime.VrmAnimation` は使わず、ControlRig のボーンに直接書く（実行順 10000、`Vrm10Instance` の 11000 より前）。
+- `MotionDirector` がアイドル・身振り・視線をまとめる。`MotionCueBridge`（`Assets/Scripts`、起動時に `CompanionApp` へ自動で付く）がアバターの読み込み、`ready.motions` の `.vrma` の取得、会話の状態、`CueScheduler` の gesture / tone / emotion をつなぎ、クレジットを表示する。表情と口は扱わない。体は VRM の取り込みで付く Humanoid の `Animator` を Playables で動かし、`.vrma` の身振りは `HumanPoseHandler` で Humanoid のポーズ（筋肉の値）として重ねる。視線 IK はそのあと実ボーンに掛ける（実行順 10000、`Vrm10Instance` の 11000 より前）。`Vrm10Runtime.VrmAnimation` は使わない。
 - アイドル: Anime Girl Idle Animations（Humanoid）を Playables で再生。状態（待機・聞き取り・思考・発話）、声の調子（tone の pose）、感情で切り替える。頭だけの層でうなずき・首かしげ。
 - 身振り: `.vrma`（VRoid の VRMA_MotionPack）をバックエンドから取って読み込み、フェードで重ねる。Cue の `clip` が無い身振りは頭だけのクリップ、それも無ければ手続き的な動き。
 - 視線: 目は VRM の LookAt、首と背骨は Final IK の `IKSolverLookAt`。相手は ELF-MN1 では Sony プラグインの `WatcherCamera`（顔の位置）、画面表示ではカメラ。ときどき目をそらし、考えるときは斜め上を見る。
