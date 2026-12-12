@@ -35,7 +35,7 @@ GitHub secret ─> secrets.yml ─> deploy/secrets.enc.env（SOPS + age、LXC �
 
 - age の秘密鍵は LXC の `/opt/srdcompanion/age.key` にだけある。doco-cd は Docker の secret としてこれを読む。
 - `secrets` ワークフローが GitHub の secret を `deploy/lxc-age.pub` 宛てに暗号化して `deploy/secrets.enc.env` をコミットする。1時間ごとに動き、中身が変わったときだけコミットする。
-- `APP_TOKEN`、`LLM_GATEWAY_API_KEY`、`BUGSINK_SECRET_KEY` は既存の secret から secrets.yml の中で導出する。LXC 側で値を作らない。
+- `APP_TOKEN`、`SHARED_TOKEN`、`LLM_GATEWAY_API_KEY`、`BUGSINK_SECRET_KEY` は既存の secret から secrets.yml の中で導出する。LXC 側で値を作らない。
 - 暗号文は履歴に残るので、LXC の鍵が漏れたときは secret 自体を作り直す。
 
 ## LXC の作成（初回だけ）

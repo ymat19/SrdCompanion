@@ -42,12 +42,19 @@ jobs:
           cat > compose.ci.yaml <<YAML
           services:
             backend: { build: ../backend, image: srdc-backend-ci }
-            llm-gateway: { build: "$GATEWAY", image: srdc-gateway-ci }
+            llm-gateway:
+              build: "$GATEWAY"
+              image: srdc-gateway-ci
+              # 起動時に Claude への疎通確認を終えてから待ち受けるので、--wait がそれを待てるようにする
+              healthcheck:
+                test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health')"]
+                start_period: 60s
+                start_interval: 2s
           YAML
           APP_TOKEN=ci-$(openssl rand -hex 16)
           echo "APP_TOKEN=$APP_TOKEN" >> "$GITHUB_ENV"
           # 秘密は .env に書かず、環境変数で compose に渡す
-          export APP_TOKEN LLM_GATEWAY_API_KEY=ci-$(openssl rand -hex 16) BUGSINK_SECRET_KEY=unused
+          export APP_TOKEN SHARED_TOKEN=unused LLM_GATEWAY_API_KEY=ci-$(openssl rand -hex 16) BUGSINK_SECRET_KEY=unused
           docker compose -f compose.yaml -f compose.ci.yaml up -d --build --wait --wait-timeout 180 backend llm-gateway
       - name: Measure
         env:

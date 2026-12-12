@@ -127,6 +127,7 @@ jobs:
         run: |
           # secrets.enc.env の代わりのダミー値（doco-cd が復号して渡すキーと同じ）
           cat > .env <<ENV
+          SHARED_TOKEN=ci-$(openssl rand -hex 8)
           APP_TOKEN=ci-$(openssl rand -hex 8)
           ANIWAFFLE_API_KEY=unused
           CLAUDE_CODE_OAUTH_TOKEN=unused
@@ -147,10 +148,8 @@ jobs:
             # Bugsink はこのリポジトリでビルドしないので固定した image を取る
             docker compose pull bugsink
           fi
-          # backend（Dockerfile の HEALTHCHECK）と llm-gateway（compose の healthcheck）が healthy になるまで待つ
+          # backend が healthy（Dockerfile の HEALTHCHECK）になるまで待つ
           docker compose up -d --pull never --wait --wait-timeout 180
-          # backend から llm-gateway に届く
-          docker compose exec -T backend python -c "import urllib.request; print(urllib.request.urlopen('http://llm-gateway:8000/health').read().decode())"
           # llm-gateway はホストに出ていない（ホストの 8000 は Bugsink）
           if docker compose ps --format json llm-gateway | grep -q '"PublishedPort":[1-9]'; then
             echo "llm-gateway がホストに公開されている"; exit 1

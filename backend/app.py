@@ -31,6 +31,10 @@ llm = ChatGPTService(
     base_url=os.getenv("LLM_BASE_URL", "http://llm-gateway:8000/v1"),
     model=os.getenv("LLM_MODEL", "claude-haiku-4-5-20251001"),
     system_prompt=(Path(__file__).parent / "system_prompt.md").read_text(encoding="utf-8"),
+    # 返答は文末（。？！ と改行。AIAvatarKit の既定の split_chars）だけで区切り、アプリはその1文ずつを /synthesize に送る。
+    # 既定では文が 50 文字を超えると読点（、）でも区切るが、Waffle の囲みタグ <happy>…</happy> が2回の合成に分かれるので、
+    # 読点では区切らない（区切りの文字数の閾値を返答の上限より大きくする）
+    option_split_threshold=10_000,
     db_connection_str=DB,
 )
 
