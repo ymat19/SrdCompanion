@@ -19,7 +19,7 @@ services:
     restart: unless-stopped
 
   llm-gateway:
-    image: ghcr.io/ymat19/srdcompanion-llm-gateway:sha-2970527@sha256:6b55102ae6085b7fe76228accdf5bc1050d44dd9fa74c70d4bc964713c34b3dd
+    image: ghcr.io/ymat19/srdcompanion-llm-gateway:sha-0d6c623@sha256:2aec9675444aca31c62e582f8546701f9dcb872852debd7ae2258da55486b5cf
     environment:
       CLAUDE_CODE_OAUTH_TOKEN: ${CLAUDE_CODE_OAUTH_TOKEN:?}
       # 起動時の不要な通信（機能フラグ・テレメトリ）を止める
