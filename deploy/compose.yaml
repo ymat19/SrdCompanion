@@ -13,7 +13,7 @@ x-logging: &logging
 
 services:
   backend:
-    image: ghcr.io/ymat19/srdcompanion-backend:sha-8f7d4ba@sha256:c0745f556fe3273abb2a897bbee924ea5dc710693b4bb9f27d8d8c9b6d47b980
+    image: ghcr.io/ymat19/srdcompanion-backend:sha-06e3714@sha256:efef44504a4ce6a70259aeaf07780ad8a70d4dc044919959d645d2fc6046890d
     logging: *logging
     environment:
       SHARED_TOKEN: ${SHARED_TOKEN:?}
