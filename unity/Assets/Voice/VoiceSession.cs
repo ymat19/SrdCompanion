@@ -53,6 +53,10 @@ namespace SrdCompanion
         bool _speaking;
         float _reconnectAt = -1;
         float _reconnectDelay = 2f;
+        // サーバー再起動（1001）のあと、新しいサーバーが上がるまでの接続失敗はエラーにしない
+        const float RestartGraceSeconds = 60f;
+        float _restartGraceUntil = -1;
+        bool InRestartGrace => Time.realtimeSinceStartup < _restartGraceUntil;
         int _typedSeq;
 
         void Start()
@@ -133,11 +137,16 @@ namespace SrdCompanion
                 {
                     // サーバーの再起動（デプロイ）による正常な切断。エラーにせず、すぐつなぎ直す
                     Status = "サーバーの再起動を待っている";
+                    _restartGraceUntil = Time.realtimeSinceStartup + RestartGraceSeconds;
                     ReconnectSoon();
                     return;
                 }
-                Status = $"切断: {reason}";
-                Disconnected?.Invoke(reason);
+                if (InRestartGrace) Status = "サーバーの再起動を待っている";
+                else
+                {
+                    Status = $"切断: {reason}";
+                    Disconnected?.Invoke(reason);
+                }
                 ScheduleReconnect();
             };
             try
@@ -148,8 +157,12 @@ namespace SrdCompanion
             catch (Exception e)
             {
                 if (_backend != backend) return;
-                Status = $"接続できない: {e.Message}";
-                Disconnected?.Invoke(e.Message);
+                if (InRestartGrace) Status = "サーバーの再起動を待っている";
+                else
+                {
+                    Status = $"接続できない: {e.Message}";
+                    Disconnected?.Invoke(e.Message);
+                }
                 AppSettings.NextCandidate();
                 ScheduleReconnect();
             }
@@ -188,6 +201,7 @@ namespace SrdCompanion
                 case "ready":
                     Status = "準備完了";
                     _reconnectDelay = 2f;
+                    _restartGraceUntil = -1;
                     AppSettings.MarkConnected();
                     Ready?.Invoke(m);
                     _ = _backend?.SendAsync(ClientMessages.Start());

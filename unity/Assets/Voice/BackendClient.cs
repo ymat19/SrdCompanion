@@ -88,6 +88,16 @@ namespace SrdCompanion
                     {
                         closeReason = result.CloseStatusDescription ?? "closed";
                         goingAway = result.CloseStatus == WebSocketCloseStatus.EndpointUnavailable; // 1001 Going Away
+                        // RFC 6455 5.5.1: Close を受けたら Close を返して閉じる（返さないと相手は handshake 未完了で切る）
+                        try
+                        {
+                            using var timeout = new CancellationTokenSource(1000);
+                            await ws.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, null, timeout.Token);
+                        }
+                        catch (Exception e) when (!ct.IsCancellationRequested)
+                        {
+                            Debug.LogWarning($"Close を返せない: {e.Message}");
+                        }
                         break;
                     }
                     message.Write(buffer, 0, result.Count);
