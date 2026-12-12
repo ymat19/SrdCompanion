@@ -45,7 +45,7 @@ jobs:
     # Unity のライセンスは同時に2本まで。main だけが使い、列を2つにして各列で同時1本にする。
     #   deliver: 配信用の書き出し。新しいマージが待ちに来たら古い待ちは取り消す（新しいものに変更が含まれる。
     #            取り消された実行は配信も検証もされないので、検証されないビルドは生まれない）
-    #   verify:  検証用の unity-sim。queue: max で待ちを取り消さずに順番に処理し、main の検証を必ず走らせる
+    #   verify:  検証用の unity-sim。新しいものが勝つ（待っている古い検証は新しい main の検証に置き換える）
     concurrency:
       group: unity-license-deliver
       cancel-in-progress: false
@@ -123,10 +123,11 @@ jobs:
   unity-sim:
     needs: unity
     runs-on: ubuntu-latest
-    # 検証用なので配信の列には入れず、verify の列で待ちを取り消さずに順番に走らせる（main の検証を取り消させない）
+    # 検証用なので配信の列には入れない。verify の列は新しいものが勝つ。待っている古い検証は、新しい main の検証に置き換える
+    # （新しいビルドは古い変更をすべて含む。ユーザーが使うのは最新のビルドなので、最新の HEAD を最短で検証する。
+    #  全件を順番に検証すると、1本5〜7分に対してマージの方が速く、行列が伸び続けた）
     concurrency:
       group: unity-license-verify
-      queue: max
       cancel-in-progress: false
     permissions:
       contents: read
@@ -436,8 +437,10 @@ jobs:
 
   # e2e が落ちたら Issue を開くだけ。取り下げるかどうかは失敗の中身を見て判断する（自動では取り下げない）
   report-e2e-failure:
-    needs: [e2e, sign]
-    if: always() && needs.e2e.result != 'success' && needs.sign.result == 'success'
+    # 検証が落ちたとき（e2e の失敗）と、検証を走らせられなかったとき（unity-sim の失敗）だけ。
+    # 新しい main の検証に置き換えられて取り消されたときは出さない
+    needs: [unity-sim, e2e, sign]
+    if: always() && needs.sign.result == 'success' && (needs.e2e.result == 'failure' || needs.unity-sim.result == 'failure')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -449,7 +452,7 @@ jobs:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           gh api "repos/${{ github.repository }}/issues" \
-            -f title="build ${{ github.run_number }} の e2e が通らなかった" \
-            -f body="main の ${{ github.sha }} から作った build ${{ github.run_number }} は TestFlight に上がっているが、e2e に通らなかった。
-          e2e の結果: ${RUN_URL}
+            -f title="build ${{ github.run_number }} の検証が通らなかった" \
+            -f body="main の ${{ github.sha }} から作った build ${{ github.run_number }} は TestFlight に上がっているが、検証に通らなかった（シミュレータ版の書き出し ${{ needs.unity-sim.result }}、e2e ${{ needs.e2e.result }}）。
+          実行: ${RUN_URL}
           取り下げるかどうかは、失敗の中身を見て判断する。" >/dev/null
