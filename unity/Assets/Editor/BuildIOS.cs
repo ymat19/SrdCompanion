@@ -3,6 +3,7 @@
 // 引数: -customBuildPath（Xcode プロジェクトの出力先）、-buildVersion、-buildNumber。接続の既定値はワークフローが Assets/Resources/SrdcDefaults.json に書く
 using System;
 using System.IO;
+using System.Collections.Generic;
 using System.Linq;
 using UnityEditor;
 using UnityEditor.Build;
@@ -25,10 +26,12 @@ namespace SrdCompanion.Editor
         public const string BundleId = "com.ymat19.srdcompanion";
         const string ScenePath = "Assets/Scenes/Main.unity";
         const string AvatarPath = "Assets/Avatar/avatar.vrm";
-        // アバターごとの調整（任意。CI が VRM と一緒に置く。形は AvatarProfile）
+        // アバターごとの設定（任意。CI が unity/Avatars/<id>/profile.json を VRM と一緒に置く。形は AvatarProfile）
         const string AvatarProfilePath = "Assets/Avatar/avatar.json";
         // 取り込んだアバターに手を加えた Prefab Variant（元の VRM は変えない。Assets/Avatar は gitignore 済みで CI が毎回作る）
         const string AvatarVariantPath = "Assets/Avatar/avatar.prefab";
+        // 設定の表情を足した VRM10Object（取り込んだものの複製。Variant の Vrm10Instance はこれを指す）
+        const string AvatarVrmObjectPath = "Assets/Avatar/avatar.vrm10.asset";
         const string UrpAssetPath = "Assets/Settings/URP.asset";
         const string PanelSettingsPath = "Assets/Settings/SrdcPanelSettings.asset";
         const string HudUxmlPath = "Assets/UI/SrdcHud.uxml";
@@ -96,7 +99,9 @@ namespace SrdCompanion.Editor
         }
 
         /// <summary>
-        /// 取り込んだアバターの Prefab Variant を作り、アバター設定にある部品と揺れものを外す（Unity 2022.2 からの GameObject の削除のオーバーライド）。
+        /// 取り込んだアバターの Prefab Variant を作り、アバター設定を入れる。
+        /// 部品と揺れものを外し（Unity 2022.2 からの GameObject の削除のオーバーライド）、見た目の固定値を入れ、
+        /// 設定の表情を VRM 1.0 の表情（標準の差し替えとカスタム表情）として足し、意図の対応表（AvatarStyle）としっぽ（TailMotion）を付ける。
         /// Variant には差分だけが入り、外したメッシュはシーンから参照されない。設定に書いた名前が VRM に無ければビルドを止める。
         /// </summary>
         static GameObject CreateAvatarVariant(GameObject imported, AvatarProfile profile)
@@ -126,15 +131,159 @@ namespace SrdCompanion.Editor
                 }
                 if (removedSprings > 0) PrefabUtility.RecordPrefabInstancePropertyModifications(vrm);
 
+                foreach (var bind in profile.staticShapes)
+                    foreach (var (renderer, index) in FindShapes(instance, bind))
+                    {
+                        renderer.SetBlendShapeWeight(index, bind.weight * 100f);
+                        PrefabUtility.RecordPrefabInstancePropertyModifications(renderer);
+                    }
+                if (profile.expressions.Length > 0)
+                {
+                    vrm.Vrm = CreateVrmObject(instance, vrm.Vrm, profile);
+                    PrefabUtility.RecordPrefabInstancePropertyModifications(vrm);
+                }
+                CheckExpressions(vrm.Vrm, profile);
+                AddStyle(instance, profile);
+                AddTail(instance, profile);
+
                 var variant = PrefabUtility.SaveAsPrefabAsset(instance, AvatarVariantPath, out bool saved);
                 if (!saved || variant == null) throw new BuildFailedException($"アバターの Prefab Variant を保存できない: {AvatarVariantPath}");
-                Debug.Log($"avatar: {AvatarVariantPath} (removed {profile.removeObjects.Length} object(s), {removedSprings} spring(s), {removedJoints} joint(s))");
+                Debug.Log($"avatar: {AvatarVariantPath} (removed {profile.removeObjects.Length} object(s), {removedSprings} spring(s), {removedJoints} joint(s); " +
+                    $"{profile.expressions.Length} expression(s), {profile.intents.Count} intent(s), tail: {profile.tail?.root ?? "none"})");
                 return variant;
             }
             finally
             {
                 UnityEngine.Object.DestroyImmediate(instance);
             }
+        }
+
+        /// <summary>shape を持つメッシュと番号。mesh を省略したらその shape を持つ全メッシュ。1つも無ければビルドを止める</summary>
+        static List<(SkinnedMeshRenderer, int)> FindShapes(GameObject root, AvatarProfile.BindDef bind)
+        {
+            var found = new List<(SkinnedMeshRenderer, int)>();
+            foreach (var r in root.GetComponentsInChildren<SkinnedMeshRenderer>(true))
+            {
+                if (r.sharedMesh == null || (!string.IsNullOrEmpty(bind.mesh) && r.name != bind.mesh)) continue;
+                int index = r.sharedMesh.GetBlendShapeIndex(bind.shape);
+                if (index >= 0) found.Add((r, index));
+            }
+            if (found.Count == 0) throw new BuildFailedException($"アバター設定の shape「{bind.shape}」{(string.IsNullOrEmpty(bind.mesh) ? "" : $"（{bind.mesh}）")}が VRM に無い");
+            return found;
+        }
+
+        static string RelativePath(Transform root, Transform t)
+        {
+            var parts = new List<string>();
+            for (; t != null && t != root; t = t.parent) parts.Add(t.name);
+            parts.Reverse();
+            return string.Join("/", parts);
+        }
+
+        /// <summary>
+        /// 取り込んだ VRM10Object を複製し、設定の表情を VRM 1.0 の表情として足す（UniVRM の表情の仕組みそのまま。
+        /// まばたき・口・視線の override も標準どおり効く）。name が標準の表情名ならその表情を差し替え、それ以外はカスタム表情。
+        /// </summary>
+        static UniVRM10.VRM10Object CreateVrmObject(GameObject instance, UniVRM10.VRM10Object source, AvatarProfile profile)
+        {
+            AssetDatabase.DeleteAsset(AvatarVrmObjectPath);
+            var obj = UnityEngine.Object.Instantiate(source);
+            obj.name = source.name;
+            AssetDatabase.CreateAsset(obj, AvatarVrmObjectPath);
+            foreach (var def in profile.expressions)
+            {
+                var clip = ScriptableObject.CreateInstance<UniVRM10.VRM10Expression>();
+                clip.name = def.name;
+                clip.MorphTargetBindings = def.binds
+                    .SelectMany(b => FindShapes(instance, b).Select(f => new UniVRM10.MorphTargetBinding
+                    {
+                        RelativePath = RelativePath(instance.transform, f.Item1.transform),
+                        Index = f.Item2,
+                        Weight = Mathf.Clamp01(b.weight),
+                    }))
+                    .ToArray();
+                clip.OverrideBlink = Override(def.overrideBlink);
+                clip.OverrideMouth = Override(def.overrideMouth);
+                clip.OverrideLookAt = Override(def.overrideLookAt);
+                clip.IsBinary = def.isBinary;
+                AssetDatabase.AddObjectToAsset(clip, obj);
+                if (TryPreset(def.name, out var preset))
+                    obj.Expression.AddClip(preset, clip);
+                else
+                {
+                    obj.Expression.CustomClips.RemoveAll(c => c != null && c.name == def.name);
+                    obj.Expression.CustomClips.Add(clip);
+                }
+            }
+            EditorUtility.SetDirty(obj);
+            AssetDatabase.SaveAssets();
+            return obj;
+        }
+
+        static UniGLTF.Extensions.VRMC_vrm.ExpressionOverrideType Override(string value) => value switch
+        {
+            "block" => UniGLTF.Extensions.VRMC_vrm.ExpressionOverrideType.block,
+            "blend" => UniGLTF.Extensions.VRMC_vrm.ExpressionOverrideType.blend,
+            _ => UniGLTF.Extensions.VRMC_vrm.ExpressionOverrideType.none,
+        };
+
+        static bool TryPreset(string name, out UniVRM10.ExpressionPreset preset) =>
+            Enum.TryParse(name, true, out preset) && preset != UniVRM10.ExpressionPreset.custom;
+
+        /// <summary>意図が指す表情が VRM（足した表情を含む）に有るか確かめる。無ければビルドを止める</summary>
+        static void CheckExpressions(UniVRM10.VRM10Object vrm, AvatarProfile profile)
+        {
+            var presets = new HashSet<UniVRM10.ExpressionPreset>();
+            var customs = new HashSet<string>();
+            foreach (var (preset, clip) in vrm.Expression.Clips)
+            {
+                if (clip == null) continue;
+                if (preset == UniVRM10.ExpressionPreset.custom) customs.Add(clip.name);
+                else presets.Add(preset);
+            }
+            foreach (var name in profile.ReferencedExpressions())
+            {
+                bool ok = TryPreset(name, out var preset) ? presets.Contains(preset) : customs.Contains(name);
+                if (!ok) throw new BuildFailedException($"アバター設定の intents が指す表情「{name}」が VRM にも expressions にも無い");
+            }
+        }
+
+        /// <summary>意図の対応表をアバターに付ける（AvatarExpression が読む）</summary>
+        static void AddStyle(GameObject instance, AvatarProfile profile)
+        {
+            if (profile.intents.Count == 0) return;
+            var style = instance.AddComponent<AvatarStyle>();
+            style.dozeAfterSeconds = profile.dozeAfterSeconds;
+            style.intents = profile.intents.Select(kv => new AvatarStyle.Intent
+            {
+                key = kv.Key,
+                face = kv.Value.face,
+                silentMouth = kv.Value.silentMouth,
+                effect = kv.Value.effect,
+                effectSeconds = kv.Value.effectSeconds,
+                seconds = kv.Value.seconds,
+                weight = kv.Value.weight,
+            }).ToList();
+        }
+
+        /// <summary>しっぽ: 根元から子を1本ずつたどって節にし（_end は除く）、振り方を入れる</summary>
+        static void AddTail(GameObject instance, AvatarProfile profile)
+        {
+            if (profile.tail == null) return;
+            var root = instance.GetComponentsInChildren<Transform>(true).FirstOrDefault(t => t.name == profile.tail.root)
+                ?? throw new BuildFailedException($"アバター設定の tail.root「{profile.tail.root}」が VRM に無い");
+            var bones = new List<Transform>();
+            for (var t = root; t != null && !t.name.EndsWith("_end"); t = t.childCount > 0 ? t.GetChild(0) : null) bones.Add(t);
+            var tail = instance.AddComponent<SrdCompanion.Motion.TailMotion>();
+            tail.bones = bones.ToArray();
+            tail.phaseLag = profile.tail.phaseLag;
+            tail.poses = profile.tail.poses.Select(kv => new SrdCompanion.Motion.TailMotion.Pose
+            {
+                key = kv.Key,
+                amplitude = kv.Value.amplitude,
+                frequency = kv.Value.frequency,
+                lift = kv.Value.lift,
+            }).ToList();
         }
 
         [MenuItem("SrdCompanion/Configure Project")]

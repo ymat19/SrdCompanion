@@ -9,13 +9,9 @@ inputs:
   image:
     description: Unity のイメージ
     required: true
-  avatar-vrm:
-    description: アバターの VRM（非公開の素材リポジトリ内のパス）。どの VRM でもよい
+  avatar:
+    description: アバターの id（unity/Avatars/<id>/profile.json。VRM のパスは profile の vrm）
     required: true
-  avatar-profile:
-    description: アバターごとの調整（このリポジトリ内の JSON のパス、形は unity/Assets/Editor/AvatarProfile.cs）。空なら調整なし
-    required: false
-    default: ''
 outputs:
   cache-hit:
     description: Library のキャッシュが完全一致したか
@@ -49,16 +45,17 @@ runs:
     - name: Import private assets (not committed)
       shell: bash
       env:
-        AVATAR_VRM: ${{ inputs.avatar-vrm }}
-        AVATAR_PROFILE: ${{ inputs.avatar-profile }}
+        AVATAR: ${{ inputs.avatar }}
       run: |
         python3 ci/import_unitypackage.py private-assets/plugins/srdisplay-unity-plugin_v3.0.0.11040.unitypackage unity \
           --exclude Assets/SRDisplayUnityPlugin/Samples
         # アバターと身振りの .vrma はビルド時に UniVRM のインポーターで取り込む（*.vrm、*.vrma は .gitignore 済み）
-        git -C private-assets lfs pull --include "$AVATAR_VRM,motions/*"
+        profile="unity/Avatars/$AVATAR/profile.json"
+        vrm=$(jq -er .vrm "$profile")
+        git -C private-assets lfs pull --include "$vrm,motions/*"
         mkdir -p unity/Assets/Avatar unity/Assets/Motions
-        cp "private-assets/$AVATAR_VRM" unity/Assets/Avatar/avatar.vrm
-        if [ -n "$AVATAR_PROFILE" ]; then cp "$AVATAR_PROFILE" unity/Assets/Avatar/avatar.json; fi
+        cp "private-assets/$vrm" unity/Assets/Avatar/avatar.vrm
+        cp "$profile" unity/Assets/Avatar/avatar.json
         cp private-assets/motions/*.vrma unity/Assets/Motions/
         # Final IK と待機モーション（Asset Store 品、公開リポジトリには入れない）
         [ -f ci/import-motion-assets.sh ] && bash ci/import-motion-assets.sh private-assets unity

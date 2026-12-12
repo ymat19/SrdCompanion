@@ -1,6 +1,7 @@
 // 体の動き（SrdCompanion.Motion の MotionDirector）をアプリにつなぐ。
 // - アバターを読み込んだら Attach
 // - 会話の状態 → アイドルの切り替え、Cue の gesture / tone / emotion → 身振り・姿勢
+// - アバターにしっぽ（TailMotion）があれば、状態と emotion / sound で振り方を変える
 // シーンには置かず、起動時に CompanionApp と同じオブジェクトへ自動で付く。
 using System;
 using System.Collections.Generic;
@@ -16,6 +17,7 @@ namespace SrdCompanion
         VoiceSession _voice;
         CueScheduler _scheduler;
         MotionDirector _director;
+        TailMotion _tail;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         static void Install()
@@ -60,11 +62,20 @@ namespace SrdCompanion
             if (_scheduler != null) _scheduler.CueStarted -= OnCue;
         }
 
-        void OnAvatarLoaded(Vrm10Instance avatar) => _director.Attach(avatar);
+        void OnAvatarLoaded(Vrm10Instance avatar)
+        {
+            _director.Attach(avatar);
+            // しっぽはアバター固有（ビルド時にアバター設定から付く）
+            _tail = avatar.GetComponent<TailMotion>();
+            if (_tail != null && _voice != null) _tail.SetState(StateName(_voice.State));
+        }
+
+        static string StateName(CompanionState state) => state.ToString().ToLowerInvariant();
 
         void OnStateChanged(CompanionState state)
         {
             _director.SetState((MotionState)(int)state);
+            if (_tail != null) _tail.SetState(StateName(state));
             if (state == CompanionState.Listening) _director.StopGestures();
         }
 
@@ -80,6 +91,10 @@ namespace SrdCompanion
                     break;
                 case "emotion":
                     _director.SetMood(c.name, c.durationMs);
+                    if (_tail != null) _tail.SetMood(c.name, c.durationMs / 1000f);
+                    break;
+                case "sound":
+                    if (_tail != null) _tail.SetMood(c.name, c.durationMs / 1000f);
                     break;
             }
         }
