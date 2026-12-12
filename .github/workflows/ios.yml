@@ -5,7 +5,7 @@ name: ios
 # 自宅の機械には依存しない。非公開の素材は ymat19/SrdCompanion-assets からデプロイキーで取る。
 on:
   push:
-    branches: [main]
+    branches: [main, claude/project-thread-o2xwtv]
     paths: ['unity/**', 'ci/import*', 'ci/ios/**', 'ci/age-cache.sh', '.github/workflows/ios.yml']
   pull_request:
     paths: ['unity/**', 'ci/import*', 'ci/ios/**', 'ci/age-cache.sh', '.github/workflows/ios.yml']
@@ -209,7 +209,7 @@ jobs:
   # リードタイムを優先し、検証を待たずに上げる。検証は並行して走らせ、失敗したらそのビルドを取り下げる
   sign:
     needs: unity
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'push'
     runs-on: macos-26
     timeout-minutes: 45
     steps:
