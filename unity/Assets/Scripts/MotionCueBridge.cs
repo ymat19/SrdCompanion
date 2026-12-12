@@ -1,16 +1,13 @@
 // 体の動き（SrdCompanion.Motion の MotionDirector）をアプリにつなぐ。
 // - アバターを読み込んだら Attach
-// - ready の motions（.vrma）をバックエンドから取って登録
 // - 会話の状態 → アイドルの切り替え、Cue の gesture / tone / emotion → 身振り・姿勢
 // - クレジット表示
 // シーンには置かず、起動時に CompanionApp と同じオブジェクトへ自動で付く。
 using System;
 using System.Collections.Generic;
-using System.Threading.Tasks;
 using SrdCompanion.Motion;
 using UniVRM10;
 using UnityEngine;
-using UnityEngine.Networking;
 
 namespace SrdCompanion
 {
@@ -26,7 +23,6 @@ namespace SrdCompanion
         VoiceSession _voice;
         CueScheduler _scheduler;
         MotionDirector _director;
-        readonly HashSet<string> _requested = new();
         bool _showCredits;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
@@ -56,7 +52,6 @@ namespace SrdCompanion
             }
             if (_voice != null)
             {
-                _voice.Ready += OnReady;
                 _voice.StateChanged += OnStateChanged;
                 _director.SetState((MotionState)(int)_voice.State);
             }
@@ -68,7 +63,6 @@ namespace SrdCompanion
             if (_app != null) _app.AvatarLoaded -= OnAvatarLoaded;
             if (_voice != null)
             {
-                _voice.Ready -= OnReady;
                 _voice.StateChanged -= OnStateChanged;
             }
             if (_scheduler != null) _scheduler.CueStarted -= OnCue;
@@ -96,40 +90,6 @@ namespace SrdCompanion
                     _director.SetMood(c.name, c.durationMs);
                     break;
             }
-        }
-
-        async void OnReady(ServerMessage ready)
-        {
-            if (ready.motions == null) return;
-            foreach (var name in ready.motions)
-            {
-                if (string.IsNullOrEmpty(name) || _director.HasGestureClip(name) || !_requested.Add(name)) continue;
-                var bytes = await DownloadAsync($"/assets/motions/{Uri.EscapeDataString(name)}.vrma");
-                if (bytes == null)
-                {
-                    _requested.Remove(name); // 次の ready でもう一度
-                    continue;
-                }
-                await _director.LoadGestureAsync(name, bytes);
-            }
-        }
-
-        static async Task<byte[]> DownloadAsync(string path)
-        {
-            try
-            {
-                using var req = UnityWebRequest.Get(AppSettings.HttpUri(path));
-                req.SetRequestHeader("Authorization", "Bearer " + AppSettings.SharedToken);
-                var op = req.SendWebRequest();
-                while (!op.isDone) await Task.Yield();
-                if (req.result == UnityWebRequest.Result.Success) return req.downloadHandler.data;
-                Debug.LogWarning($"MotionCueBridge: {path} を取得できない: {req.error}");
-            }
-            catch (Exception e)
-            {
-                Debug.LogWarning($"MotionCueBridge: {path}: {e.Message}");
-            }
-            return null;
         }
 
         void OnGUI()

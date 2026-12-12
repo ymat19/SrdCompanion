@@ -6,9 +6,6 @@
 # 任意:
 #   SRDC_DIR=/opt/srdcompanion       置き場所
 #   SRDC_REF=main                    取得する compose のブランチ
-#   ASSETS_DEPLOY_KEY_FILE=/path     ymat19/SrdCompanion-assets のデプロイキー（既定: $SRDC_DIR/assets_deploy_key、無ければ作る）
-#   ASSETS_DEPLOY_KEY="$(cat key)"   デプロイキーの秘密鍵を中身で渡すとき（CI の ASSETS_REPO_SSH_KEY と同じものでよい）
-#   SRDC_SKIP_ASSETS=1               素材を扱わない
 #   SRDC_SRC=/path/to/deploy         compose.yaml などをネットから取らずにこのディレクトリから使う（srdc-sync.sh が使う）
 # 普段は srdc-sync.timer が20秒ごとにリポジトリの deploy/ を取り、変わっていれば secrets.enc.env を SOPS で復号して
 # このスクリプトを実行する。secret は GitHub の secrets ワークフローが LXC の age 公開鍵宛てに暗号化してコミットする。
@@ -71,7 +68,6 @@ if ! command -v sops >/dev/null 2>&1; then
 fi
 
 # 2. compose と env の雛形
-mkdir -p "$DIR/assets"
 cd "$DIR"
 for f in compose.yaml env.example srdc-sync.sh; do
   if [ -n "${SRDC_SRC:-}" ]; then
@@ -163,46 +159,9 @@ for key in WAFFLE_VOICE_ID WAFFLE_MODEL; do
   fi
 done
 
-# 4. 素材（VRM と .vrma）。ymat19/SrdCompanion-assets を読み取り専用のデプロイキーで取る
-#    vrm/IMERIS.vrm（LFS）と motions/VRMA_*.vrma をそのまま /assets としてマウントする
-#    キーが無ければ作って公開鍵を表示する。GitHub に登録されるまでは素材なしで起動する
-ASSETS_REPO="${ASSETS_REPO:-git@github.com:ymat19/SrdCompanion-assets.git}"
-KEY="${ASSETS_DEPLOY_KEY_FILE:-$DIR/assets_deploy_key}"
-if [ "${SRDC_SKIP_ASSETS:-}" != 1 ]; then
-  missing=""
-  for c in git git-lfs ssh ssh-keygen; do command -v "$c" >/dev/null 2>&1 || missing=1; done
-  [ -z "$missing" ] || { apt-get update -q && apt-get install -yq git git-lfs openssh-client; }
-  if [ -n "${ASSETS_DEPLOY_KEY:-}" ]; then
-    # 秘密鍵の中身を環境変数で渡されたとき
-    umask 077; printf '%s\n' "$ASSETS_DEPLOY_KEY" > "$KEY"; umask 022
-    # 隣の .pub が古い鍵のままだと ssh が食い違う公開鍵を出して拒否されるので作り直す
-    ssh-keygen -y -f "$KEY" > "$KEY.pub"
-  elif [ ! -f "$KEY" ]; then
-    ssh-keygen -q -t ed25519 -N '' -C "srdcompanion-lxc" -f "$KEY"
-    log "素材リポジトリ用のデプロイキーを作った: $KEY"
-  fi
-  chmod 600 "$KEY"
-  export GIT_SSH_COMMAND="ssh -i $KEY -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new"
-  if git ls-remote -q "$ASSETS_REPO" HEAD >/dev/null 2>&1; then
-    git lfs install --skip-repo >/dev/null
-    if [ -d assets-repo/.git ]; then
-      git -C assets-repo pull -q --ff-only
-    else
-      git clone -q --depth 1 --no-checkout "$ASSETS_REPO" assets-repo
-    fi
-    # バックエンドが配るのは身振り（motions/*.vrma）だけ。アバターはアプリにビルド時に入るので、VRM は LXC に置かない
-    git -C assets-repo sparse-checkout set --no-cone /motions/ /LICENSES.md
-    git -C assets-repo checkout -q
-    git -C assets-repo lfs pull --include "motions/*"
-    sed -i '/^VRM_FILE=/d' .env
-    ASSETS_HOST_DIR="$DIR/assets-repo"; export ASSETS_HOST_DIR; set_kv ASSETS_HOST_DIR
-    log "素材（身振り）を取った（$ASSETS_HOST_DIR）"
-  else
-    log "素材リポジトリに届かない。次の公開鍵を ymat19/SrdCompanion-assets の Deploy keys に読み取り専用で登録し、install.sh をもう一度実行する"
-    log "  https://github.com/ymat19/SrdCompanion-assets/settings/keys/new"
-    cat "$KEY.pub" 2>/dev/null || ssh-keygen -y -f "$KEY"
-  fi
-fi
+# 4. 以前の版が置いた素材を消す（アバターと身振りはアプリにビルド時に入る。LXC は素材を持たない）
+rm -rf "$DIR/assets-repo" "$DIR/assets" "$DIR/assets_deploy_key" "$DIR/assets_deploy_key.pub"
+sed -i '/^ASSETS_HOST_DIR=/d; /^VRM_FILE=/d' .env
 
 grep -q '^ANIWAFFLE_API_KEY=.' .env || log "注意: ANIWAFFLE_API_KEY が空（TTS が動かない）"
 grep -q '^CLAUDE_CODE_OAUTH_TOKEN=.' .env || grep -q '^LLM_API_KEY=.' .env || log "注意: CLAUDE_CODE_OAUTH_TOKEN が空（LLM が動かない）"

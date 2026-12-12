@@ -6,7 +6,7 @@ import { FileHistoryStore } from './history.js'
 import { OpenAICompatibleLLM } from './llm.js'
 import { createAppServer } from './server.js'
 import { WaffleTts } from './tts/waffle.js'
-import { loadCharacter, loadVocabulary, motionClips, systemPrompt } from './vocabulary.js'
+import { loadCharacter, loadVocabulary, systemPrompt } from './vocabulary.js'
 
 function env(name: string, fallback?: string): string {
   const v = process.env[name]?.trim()
@@ -23,7 +23,6 @@ function log(event: string, data?: Record<string, unknown>) {
 const agentDir = resolve(env('AGENT_DIR', '../agent'))
 const vocabulary = loadVocabulary(join(agentDir, 'vocabulary.yaml'))
 const character = loadCharacter(join(agentDir, 'character.yaml'))
-const motions = motionClips(vocabulary)
 
 const mode = env('CONVERSATION_BACKEND', 'local')
 let backend: ConversationBackend
@@ -57,15 +56,12 @@ if (mode === 'local') {
 }
 
 const dataDir = resolve(env('DATA_DIR', './data'))
-const assetsDir = resolve(env('ASSETS_DIR', './assets'))
 const server = createAppServer({
   sharedToken: env('SHARED_TOKEN'),
   appToken: process.env.APP_TOKEN?.trim() || undefined,
   backend,
   history: new FileHistoryStore(join(dataDir, 'history')),
   vocabularyVersion: vocabulary.version,
-  motionsDir: join(assetsDir, 'motions'),
-  motions,
   idleTimeoutMs: Number(env('IDLE_TIMEOUT_MS', String(5 * 60_000))),
   log,
 })

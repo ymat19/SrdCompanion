@@ -43,7 +43,6 @@ namespace SrdCompanion
         public string type;
         // ready
         public int vocabularyVersion;
-        public string[] motions;
         // session
         public TransportInfo transport;
         // reply_start / cues / reply_end

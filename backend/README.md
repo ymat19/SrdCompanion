@@ -8,7 +8,7 @@ Unity アプリと WebSocket（`/ws`）でつなぐ Node.js サーバー。会�
 ## 起動
 
 リポジトリ直下で `.env.example` を `.env` にコピーして値を入れ、`docker compose up -d --build`。
-身振りは `ASSETS_HOST_DIR/motions/<クリップ名>.vrma` に置く（リポジトリには入れない）。アバターの VRM はアプリにビルド時に入るので、バックエンドは扱わない。
+バックエンドは素材を持たない。アバター（イメリス）と身振りの .vrma はアプリにビルド時に入る。
 
 ## メッセージ
 
@@ -21,14 +21,13 @@ JSON は `{"v": 1, "type": ...}`。TTS 音声だけバイナリで、先頭4バ�
 | Unity → BE | `user_speech_start` | 利用者が話し始めた（返答中なら割り込み） |
 | Unity → BE | `user_text` | `utteranceId`、`text`、`final` |
 | Unity → BE | `played` | `replyId`、`ms`、`interrupted`（履歴を話したところまでに切る） |
-| BE → Unity | `ready` | `vocabularyVersion`、`motions` |
+| BE → Unity | `ready` | `vocabularyVersion` |
 | BE → Unity | `session` | `transport`（`{"kind":"native"}` か LiveKit の接続情報） |
 | BE → Unity | `reply_start` → 音声・`cues` → `cues`(`final: true`) → `reply_end` | 返答1件の順序（契約テスト `test/contract.test.ts`）。Cue は語彙から `expression`（VRM の表情）、`clip`（.vrma）、`pose` を付ける |
 | BE → Unity | `transcript` | 字幕とデバッグ用 |
 | BE → Unity | `session_end` | `reason`（`idle`、`client_stop`、`replaced` など） |
 | BE → Unity | `error` | `code`、`message` |
 
-`/assets/motions/<名前>.vrma` は `Authorization: Bearer <共有トークン>` で取得する。ETag を返すので、`If-None-Match` が同じなら 304。
 
 ## 開発
 

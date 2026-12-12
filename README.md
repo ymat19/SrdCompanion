@@ -16,7 +16,7 @@ flowchart TB
     subgraph local["ローカル"]
         ELF["ELF-MN1（既製品）<br/>裸眼3D表示・視線センサー<br/>スピーカー・マイク"]:::existing
         APP["Unityアプリ（新規実装・iOS）<br/>VRM描画・リップシンク<br/>状態管理・Cue再生<br/>音声経路: local=端末上の音声認識と再生<br/>agents=LiveKit"]:::new
-        BE["制御バックエンド（新規実装）<br/>Node.js / Docker<br/>セッション発行・身振り配信<br/>ConversationBackend（local / agents）<br/>APIキーを保持"]:::new
+        BE["制御バックエンド（新規実装）<br/>Node.js / Docker<br/>セッション発行<br/>ConversationBackend（local / agents）<br/>APIキーを保持"]:::new
         GW["llm-gateway（新規実装・Docker）<br/>OpenAI互換API<br/>Hermes claude-subscription-directsdk で<br/>リクエストごとに claude -p を起動"]:::new
         ELF --- APP
         APP <-->|"WebSocket<br/>セッション情報 / Cue<br/>local: 認識テキスト / TTS音声"| BE
@@ -72,7 +72,7 @@ flowchart TB
 
 ### アバター・表現
 - アバターはイメリス（STUDIO JINGO、VN3 ライセンス）に固定する。VRM はビルド時に UniVRM のエディタ用インポーターで取り込み、アプリに普通のアセットとして入れる。実行時に VRM を読み込んだり取得したりしない。VRM は再配布できないのでリポジトリには含めず、CI が非公開リポジトリから取る。
-- 身振り用のアニメーション（VRM Animation）はバックエンドが配信し、Unityアプリが起動時に読み込む。
+- 身振り用のアニメーション（VRM Animation、VRoid の VRMA_MotionPack）も同じくビルド時に UniVRM のインポーターで取り込む。バックエンドは素材を配信しない。
 - 表情・身振りの語彙（感情、声の調子、音、身振り）はこちらで定義する。定義はリポジトリのファイルを正とする。感情・声の調子・音の名前はWaffleのタグ（`<happy>`、`<whispering>`、`[laughing]` 等）と揃える。
 - 表情・身振りはどちらのモードでも Cue（発話開始からの相対時刻、種類、名前、長さ、強さ）としてUnityに届く。Unityは相手の音声が鳴り始めた時刻を起点に再生する。
   - local：LLMにWaffleタグを付けて話させる。タグは声の演技にも効く。バックエンドがタグの位置と発話時間の推定（TTSは再生位置を返さないため）から Cue を作る。身振りは文ごとの規則で選ぶ。

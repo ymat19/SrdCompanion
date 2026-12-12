@@ -74,16 +74,12 @@ if [ -s "$src/secrets.enc.env" ]; then
   tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
   (umask 077; SOPS_AGE_KEY_FILE="$DIR/age.key" sops --decrypt --input-type dotenv --output-type dotenv \
     "$src/secrets.enc.env" > "$tmp/secrets.env")
-  # KEY=value の行だけを環境変数にする（ASSETS_DEPLOY_KEY は base64）
+  # KEY=value の行だけを環境変数にする
   while IFS= read -r line; do
     case "$line" in
       [A-Z_]*=*) k=${line%%=*}; v=${line#*=}
         case "$k" in *[!A-Z0-9_]*) continue ;; esac
-        if [ "$k" = ASSETS_DEPLOY_KEY_B64 ]; then
-          ASSETS_DEPLOY_KEY=$(printf '%s' "$v" | base64 -d); export ASSETS_DEPLOY_KEY
-        else
-          export "$k=$v"
-        fi ;;
+        export "$k=$v" ;;
     esac
   done < "$tmp/secrets.env"
   log "secrets.enc.env を復号した"

@@ -3,7 +3,7 @@
 # 使い方: bash ci/import-motion-assets.sh <非公開リポジトリのチェックアウト> <unity プロジェクト>
 #  - Final IK            → Assets/Plugins/RootMotion
 #  - Anime Girl Idle     → Assets/AnimeGirlIdleAnimations（サンプルシーンは除く）
-# .vrma はアプリが起動後にバックエンドから取るので、ここでは入れない。
+# .vrma は ios.yml が Assets/Motions に置き、ビルド時に UniVRM のインポーターで取り込む。
 # パッケージが無ければ飛ばす（アプリは簡易の視線と手続き的な動きで動く）。
 set -euo pipefail
 ASSETS="${1:?private assets dir}"

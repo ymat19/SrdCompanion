@@ -1,10 +1,8 @@
-// .vrma（VRoid の VRMA_MotionPack など）の読み込みと、今のポーズへのフェード付き重ね合わせ。
+// .vrma（VRoid の VRMA_MotionPack など、ビルド時に取り込んだもの）の再生と、今のポーズへのフェード付き重ね合わせ。
 // Vrm10Runtime.VrmAnimation は使わない（表情を毎フレーム上書きするため）。
 // .vrma の再生結果を Humanoid のポーズ（筋肉の値）として取り、アバターの今のポーズに重みで混ぜる（Unity の Humanoid のリターゲット）。
 using System;
 using System.Collections.Generic;
-using System.Threading.Tasks;
-using UniGLTF;
 using UniVRM10;
 using UnityEngine;
 
@@ -17,8 +15,7 @@ namespace SrdCompanion.Motion
 
         sealed class Clip
         {
-            public RuntimeGltfInstance Instance;
-            public Vrm10AnimationInstance Anim;
+            public GameObject Instance;
             public Animation Animation;
             public HumanPoseHandler Pose;
             public float Length;
@@ -44,27 +41,28 @@ namespace SrdCompanion.Motion
         /// <summary>今いちばん強く効いている身振りの重み（0..1）</summary>
         public float Weight { get; private set; }
 
-        public async Task LoadAsync(string name, byte[] bytes)
+        /// <summary>ビルド時に取り込んだ .vrma（UniVRM のインポーターが作るプレハブ）を名前で登録する</summary>
+        public void Add(string name, GameObject vrma)
         {
-            if (_clips.ContainsKey(name)) return;
-            using var data = new GlbBinaryParser(bytes, name).Parse();
-            using var loader = new VrmAnimationImporter(new VrmAnimationData(data));
-            var instance = await loader.LoadAsync(new ImmediateCaller());
-            if (instance == null) return;
-            instance.transform.SetParent(_parent, false);
+            if (string.IsNullOrEmpty(name) || vrma == null || _clips.ContainsKey(name)) return;
+            var instance = UnityEngine.Object.Instantiate(vrma, _parent, false);
             instance.name = $"VRMA {name}";
             var anim = instance.GetComponent<Vrm10AnimationInstance>();
-            anim.ShowBoxMan(false);
+            if (anim != null) anim.ShowBoxMan(false);
             var animation = instance.GetComponent<Animation>();
+            var animator = instance.GetComponent<Animator>();
+            if (animation == null || animator == null || animator.avatar == null || !animator.avatar.isHuman)
+            {
+                Debug.LogWarning($"VrmaGestures: {name}.vrma に Animation か Humanoid が無い");
+                UnityEngine.Object.Destroy(instance);
+                return;
+            }
             animation.playAutomatically = false;
             animation.Stop();
             float length = animation.clip != null ? animation.clip.length : 0f;
             if (animation.clip != null) animation[animation.clip.name].wrapMode = WrapMode.ClampForever;
-            var animator = instance.GetComponent<Animator>();
-            if (animator == null || animator.avatar == null || !animator.avatar.isHuman)
-                throw new InvalidOperationException($"{name}.vrma に Humanoid が無い");
             var pose = new HumanPoseHandler(animator.avatar, instance.transform);
-            _clips[name] = new Clip { Instance = instance, Anim = anim, Animation = animation, Length = length, Pose = pose };
+            _clips[name] = new Clip { Instance = instance, Animation = animation, Length = length, Pose = pose };
         }
 
         public bool Play(string name, float intensity)
@@ -127,7 +125,7 @@ namespace SrdCompanion.Motion
             foreach (var c in _clips.Values)
             {
                 c.Pose?.Dispose();
-                if (c.Instance != null) c.Instance.Dispose();
+                if (c.Instance != null) UnityEngine.Object.Destroy(c.Instance);
             }
             _clips.Clear();
             _active.Clear();
