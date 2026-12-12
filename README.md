@@ -15,7 +15,7 @@ flowchart TB
     classDef new fill:#cfe8ff,stroke:#2277cc,color:#123
     subgraph local["ローカル"]
         ELF["ELF-MN1（既製品）<br/>裸眼3D表示・視線センサー<br/>スピーカー・マイク"]:::existing
-        APP["Unityアプリ（新規実装・iOS）<br/>ChatdollKit が土台<br/>VRM描画・リップシンク（uLipSync）<br/>表情・身振りのタグの再生<br/>local=端末上の音声認識と再生<br/>agents=LiveKit"]:::new
+        APP["Unityアプリ（新規実装・iOS）<br/>VRM描画・リップシンク<br/>状態管理・Cue再生<br/>音声経路: local=端末上の音声認識と再生<br/>agents=LiveKit"]:::new
         BE["制御バックエンド（新規実装）<br/>Node.js / Docker<br/>セッション発行<br/>ConversationBackend（local / agents）<br/>APIキーを保持"]:::new
         GW["llm-gateway（新規実装・Docker）<br/>OpenAI互換API<br/>Hermes claude-subscription-directsdk で<br/>リクエストごとに claude -p を起動"]:::new
         ELF --- APP
