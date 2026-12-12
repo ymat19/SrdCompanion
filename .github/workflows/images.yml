@@ -1,6 +1,7 @@
-# backend と llm-gateway のコンテナイメージを作り、main では GHCR に出して、同じジョブの中で deploy/compose.yaml をそのイメージ（tag と digest）に書き換えてコミットする。
+# backend と llm-gateway のコンテナイメージを作り、main では GHCR に出して、pin ジョブで deploy/compose.yaml をそのイメージ（tag と digest）に書き換えてコミットする。
 # 自宅 LXC の doco-cd がそのコミットを取り込む（.doco-cd.yml、deploy/README.md）。戻すときはそのコミットを git revert する。
-# Linux ランナーだけで完結する。書き換えのコミットは GITHUB_TOKEN で push するので、他のワークフローは起動しない。
+# Linux ランナーだけで完結する。書き換えのコミットは main の Ruleset を bypass できるデプロイキー（Environment bot の MAIN_PUSH_KEY）で push し、
+# [skip ci] を付けて他のワークフローを起動しない。
 name: images
 
 on:
@@ -28,7 +29,7 @@ jobs:
   build:
     runs-on: ubuntu-latest
     permissions:
-      contents: write   # main で deploy/compose.yaml の固定をコミットする
+      contents: read
       packages: write
     strategy:
       matrix:
@@ -64,25 +65,6 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha,scope=${{ matrix.component }}
           cache-to: type=gha,mode=max,scope=${{ matrix.component }}
-      # main: deploy/compose.yaml のこのイメージの行を、今のコミットの tag と digest に書き換えてコミットする。
-      # イメージごとに出来た時点で反映する（もう一方のイメージを待たない）
-      - name: Pin in deploy/compose.yaml
-        if: env.PUSH == 'true'
-        env:
-          DIGEST: ${{ steps.push.outputs.digest }}
-        run: |
-          [[ "$DIGEST" == sha256:* ]]
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          for i in 1 2 3 4 5; do
-            git fetch -q origin main && git reset -q --hard origin/main
-            sed -i -E "s#^(    image: $IMAGE):.*#\1:sha-${GITHUB_SHA::7}@$DIGEST#" deploy/compose.yaml
-            git diff --quiet && exit 0
-            git commit -qam "deploy: ${{ matrix.component }} を sha-${GITHUB_SHA::7} に固定"
-            git push -q origin HEAD:main && exit 0
-            sleep $((i * 2))
-          done
-          exit 1
       - name: Save image for the deploy check
         if: env.PUSH != 'true'
         run: |
@@ -95,11 +77,52 @@ jobs:
           path: /tmp/${{ matrix.component }}.tar
           retention-days: 1
 
+  # main: deploy/compose.yaml のこのイメージの行を、今のコミットの tag と digest に書き換えてコミットする。
+  # main の Ruleset は PR 必須なので、bypass に入れたデプロイキーで push する。鍵は main だけが使える Environment bot にある。
+  pin:
+    needs: build
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: bot
+    permissions:
+      contents: read
+      packages: read
+    strategy:
+      matrix:
+        component: [backend, llm-gateway]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ssh-key: ${{ secrets.MAIN_PUSH_KEY }}
+      - uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Pin in deploy/compose.yaml
+        run: |
+          IMAGE="${REGISTRY}/${GITHUB_REPOSITORY_OWNER,,}/srdcompanion-${{ matrix.component }}"
+          DIGEST=$(docker buildx imagetools inspect "$IMAGE:sha-${GITHUB_SHA::7}" --format '{{json .Manifest}}' | jq -r .digest)
+          [[ "$DIGEST" == sha256:* ]]
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          for i in 1 2 3 4 5; do
+            git fetch -q origin main && git reset -q --hard origin/main
+            sed -i -E "s#^(    image: $IMAGE):.*#\1:sha-${GITHUB_SHA::7}@$DIGEST#" deploy/compose.yaml
+            git diff --quiet && exit 0
+            git commit -qam "deploy: ${{ matrix.component }} を sha-${GITHUB_SHA::7} に固定 [skip ci]"
+            git push -q origin HEAD:main && exit 0
+            sleep $((i * 2))
+          done
+          exit 1
+
   # deploy/compose.yaml で、出来たイメージ（PR ではビルドしたもの、main では固定したもの）が起動することを確かめる。
   # main では反映を待たせず、doco-cd の取り込みと並行して動く
   deploy-check:
     runs-on: ubuntu-latest
-    needs: [build]
+    # main では固定のコミット（pin）の後に main を取って確かめる。PR では pin は飛ばされる
+    needs: [build, pin]
+    if: ${{ !cancelled() && needs.build.result == 'success' && (needs.pin.result == 'success' || needs.pin.result == 'skipped') }}
     steps:
       - uses: actions/checkout@v4
         with:
