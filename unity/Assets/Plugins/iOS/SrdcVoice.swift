@@ -7,6 +7,7 @@
 
 import AVFoundation
 import Foundation
+import os
 import Speech
 import UIKit
 
@@ -57,6 +58,14 @@ final class SrdcVoiceEngine: @unchecked Sendable {
     private var level: Float = 0
     /// マイクの入力の大きさ（0〜1）。画面のマイク表示用。音の中身は外に出さない
     private var micLevel: Float = 0
+    /// 利用者がマイクを切った（画面のマイクボタン）。オーディオのスレッドから読むのでロックで守る
+    private let mutedState = OSAllocatedUnfairLock(initialState: false)
+
+    /// マイクを切る・戻す。切っている間は認識に流さず、入力の大きさも 0 にする（再生は続ける）
+    func setMuted(_ muted: Bool) {
+        mutedState.withLock { $0 = muted }
+        if muted { queue.async { self.micLevel = 0 } }
+    }
 
     var outputLevel: Float { queue.sync { level } }
     var inputLevel: Float { queue.sync { micLevel } }
@@ -297,8 +306,9 @@ final class SrdcVoiceEngine: @unchecked Sendable {
             converter = AVAudioConverter(from: micFormat, to: format)
         }
         input.installTap(onBus: 0, bufferSize: 2048, format: micFormat) { [weak self] buffer, _ in
-            self?.measureInput(buffer)
-            self?.feed(buffer)
+            guard let self, !self.mutedState.withLock({ $0 }) else { return }
+            self.measureInput(buffer)
+            self.feed(buffer)
         }
         return true
     }
