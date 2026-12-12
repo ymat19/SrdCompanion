@@ -33,6 +33,9 @@ namespace SrdCompanion
             options.SendDefaultPii = false;
             options.AttachScreenshot = false;
             options.AttachViewHierarchy = false;
+            // ChatdollKit は認識した発話と返事を Debug.Log に書く（SpeechListenerBase、LLMContentProcessor）。Sentry は既定で
+            // Debug.Log をブレッドクラムにしてエラーと一緒に送るので、Log はブレッドクラムにしない（Warning と Error は残す）
+            options.AddBreadcrumbsForLogType[LogType.Log] = false;
             options.Release = $"srdcompanion@{Application.version}";
 #if SRDC_E2E
             // e2e（シミュレータ）は CI の中で回数を数えて判定する。自宅には送らない

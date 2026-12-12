@@ -9,7 +9,7 @@ final class SrdcE2ETests: XCTestCase {
     static let bundleId = "com.ymat19.srdcompanion"
     // BuildIOS.E2eSocketPort と同じ
     static let socketPort: UInt16 = 18090
-    // ci/e2e/wiremock/mappings/chat.json の返事（タグを除いたもの）
+    // ci/e2e/wiremock/mappings/llm.json の返事（タグを除いたもの）
     static let expectedReply = "こんにちは、テストの返事だよ。"
 
     func testConversation() throws {
@@ -24,6 +24,8 @@ final class SrdcE2ETests: XCTestCase {
         let mic = app.buttons["srdc.mic"]
         XCTAssertTrue(mic.waitForExistence(timeout: 90), "マイクボタンが出ない（起動していない）")
         attachScreenshot(app, "launched")
+        // アバターが画面に描かれている（以前の e2e の check.py と同じ判定）
+        assertAvatarDrawn(app.screenshot())
 
         // 話しかける（SocketServer が待ち受けを始めるまで、つながるまで送り直す）
         try send("こんにちは", until: Date().addingTimeInterval(60))
@@ -86,6 +88,43 @@ final class SrdcE2ETests: XCTestCase {
             throw URLError(.timedOut)
         }
         if let failure { throw failure }
+    }
+
+    /// アバターが描かれているか。画面の左右の端（アバターのいない帯）の平均を背景とし、中央（上下 1/4 はマイク・吹き出しの UI なので除く）の
+    /// 画素の背景との差が、平均 12 を超え、差 25 を超える画素が 1 割を超えれば描かれているとする（以前の ci/e2e/check.py の check_screenshot と同じ）
+    private func assertAvatarDrawn(_ screenshot: XCUIScreenshot) {
+        guard let cg = screenshot.image.cgImage else { return XCTFail("スクリーンショットを読めない") }
+        let w = cg.width, h = cg.height
+        var px = [UInt8](repeating: 0, count: w * h * 4)
+        let drawn = px.withUnsafeMutableBytes { buffer -> Bool in
+            guard let ctx = CGContext(data: buffer.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                                      space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)
+            else { return false }
+            ctx.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
+            return true
+        }
+        guard drawn else { return XCTFail("スクリーンショットを読めない") }
+        func rgb(_ x: Int, _ y: Int) -> (Double, Double, Double) {
+            let i = (y * w + x) * 4
+            return (Double(px[i]), Double(px[i + 1]), Double(px[i + 2]))
+        }
+        var edge: [(Double, Double, Double)] = []
+        for y in stride(from: h / 4, to: h * 3 / 4, by: 4) {
+            for x in Array(stride(from: 0, to: w / 20, by: 2)) + Array(stride(from: w - w / 20, to: w, by: 2)) { edge.append(rgb(x, y)) }
+        }
+        let n = Double(edge.count)
+        let bg = (edge.map { $0.0 }.reduce(0, +) / n, edge.map { $0.1 }.reduce(0, +) / n, edge.map { $0.2 }.reduce(0, +) / n)
+        var diffs: [Double] = []
+        for y in stride(from: h / 4, to: h * 3 / 4, by: 3) {
+            for x in stride(from: w / 5, to: w * 4 / 5, by: 3) {
+                let c = rgb(x, y)
+                diffs.append((abs(c.0 - bg.0) + abs(c.1 - bg.1) + abs(c.2 - bg.2)) / 3)
+            }
+        }
+        let mean = diffs.reduce(0, +) / Double(diffs.count)
+        let share = Double(diffs.filter { $0 > 25 }.count) / Double(diffs.count)
+        print("アバターの描画: 中央の平均の差 \(mean)、背景と違う画素 \(share)、画面 \(w)x\(h)")
+        XCTAssertTrue(mean > 12 && share > 0.10, "アバターが画面に描かれていない（平均の差 \(mean)、背景と違う画素 \(share)）")
     }
 
     // スクリーンショットは xcresult の中にだけ残る（アバターは再配布できないので、外には出さない。ワークフローも上げない）
