@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
-"""App Store Connect API の最小限の呼び出し（JWT と GET/POST/PATCH）。取り下げ（ビルドの expire）などから使う。
+"""App Store Connect API の最小限の呼び出し（JWT と、本文をログに出さない呼び出し）。取り下げ（ビルドの expire）などから使う。
 環境変数: ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_P8 (PEM 本文)
 """
 import json
 import os
-import sys
 import time
 import urllib.error
 import urllib.request
@@ -49,18 +48,3 @@ def api_quiet(method: str, path: str, body=None) -> dict:
         except Exception:
             codes = []
         raise ApiError(e.code, codes) from None
-
-
-def api(method: str, path: str, body=None) -> dict:
-    req = urllib.request.Request(
-        API + path,
-        method=method,
-        data=None if body is None else json.dumps(body).encode(),
-        headers={"Authorization": f"Bearer {token()}", "Content-Type": "application/json"},
-    )
-    try:
-        with urllib.request.urlopen(req, timeout=120) as r:
-            raw = r.read()
-            return json.loads(raw) if raw else {}
-    except urllib.error.HTTPError as e:
-        sys.exit(f"{method} {path} -> {e.code}: {e.read().decode(errors='replace')[:2000]}")

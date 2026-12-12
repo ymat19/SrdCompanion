@@ -113,20 +113,22 @@ jobs:
           docker image inspect "$UNITY_IMAGE" >/dev/null 2>&1 || docker pull -q "$UNITY_IMAGE"
           df -h / /mnt
 
-      # アプリに焼く接続の既定値。秘密を含むので環境変数やログに出さず、ビルドの間だけ unity/srdc-build.env に置く
-      # （game-ci/unity-builder はコンテナに独自の環境変数を渡さず、customParameters はログに出る）
-      - name: Write build settings
+      # アプリに焼く接続の既定値（入力なしで接続するため）。Assets/Resources/SrdcDefaults.json は gitignore 済み
+      - name: Write connection defaults
         env:
           # アプリ専用トークンは既存の secret から導く（secrets ワークフローが LXC の APP_TOKEN に入れる値と同じ式）
           APP_TOKEN_KEY: ${{ secrets.ASSETS_REPO_SSH_KEY }}
+          BACKEND_URLS: http://srdcompanion.local:8080,http://192.168.0.24:8080
         run: |
-          umask 077
-          token=$(python3 -c 'import hashlib,hmac,os; print(hmac.new(os.environ["APP_TOKEN_KEY"].encode(), b"srdcompanion-app-token-v1", hashlib.sha256).hexdigest())')
-          echo "::add-mask::$token"
-          {
-            echo "SRDC_BACKEND_URLS=http://srdcompanion.local:8080,http://192.168.0.24:8080"
-            echo "SRDC_SHARED_TOKEN=$token"
-          } > unity/srdc-build.env
+          mkdir -p unity/Assets/Resources
+          python3 - <<'PY'
+          import hashlib, hmac, json, os
+          token = hmac.new(os.environ["APP_TOKEN_KEY"].encode(), b"srdcompanion-app-token-v1", hashlib.sha256).hexdigest()
+          print(f"::add-mask::{token}")
+          urls = [u.strip() for u in os.environ["BACKEND_URLS"].split(",") if u.strip()]
+          with open("unity/Assets/Resources/SrdcDefaults.json", "w") as f:
+              json.dump({"backendUrls": urls, "sharedToken": token}, f)
+          PY
 
       - name: Build Xcode project
         uses: game-ci/unity-builder@v4
@@ -146,16 +148,10 @@ jobs:
           customParameters: -buildNumber ${{ github.run_number }}
           # 非公開の素材を CI で unity/ に取り込むので、作業ツリーは変更ありになる
           allowDirtyBuild: true
-
-      - name: Remove build settings
-        if: always()
-        run: sudo rm -f unity/srdc-build.env
+          # 出力と Library をランナーの利用者の持ち物にする（後の暗号化や梱包で chown が要らない）
+          runAsHostUser: true
 
       # コンパイルに失敗しても取り込み済みの Library は次回に使えるので、成否によらず保存する
-      - name: Fix ownership
-        if: always()
-        run: sudo chown -R "$(id -u):$(id -g)" unity/Library build 2>/dev/null || true
-
       - name: Encrypt Unity Library
         if: always() && steps.library.outputs.cache-hit != 'true'
         env:

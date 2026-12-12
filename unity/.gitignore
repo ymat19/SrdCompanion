@@ -27,5 +27,3 @@
 /Tests/**/obj/
 /Assets/csc.rsp*
 /Assets/Resources/SrdcDefaults.json*
-# CI がビルド前に書き、ビルド後に消す設定（秘密を含む）
-/srdc-build.env

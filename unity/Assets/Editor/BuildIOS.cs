@@ -1,6 +1,6 @@
 // CI から呼ぶ iOS ビルド（-executeMethod SrdCompanion.Editor.BuildIOS.Build）。
 // プロジェクト設定・URP・シーンをここで整えるので、Unity エディタで手作業の設定は要らない。
-// 設定: BUILD_OUTPUT（-customBuildPath）、BUILD_NUMBER（-buildNumber）、APP_VERSION（-buildVersion）、APPLE_TEAM_ID、SRDC_*（Env を参照）
+// 引数: -customBuildPath（Xcode プロジェクトの出力先）、-buildVersion、-buildNumber。接続の既定値はワークフローが Assets/Resources/SrdcDefaults.json に書く
 using System;
 using System.IO;
 using System.Linq;
@@ -26,48 +26,16 @@ namespace SrdCompanion.Editor
         const string UrpAssetPath = "Assets/Settings/URP.asset";
         const string SrdManagerPrefab = "Assets/SRDisplayUnityPlugin/Runtime/Prefabs/PortraitSRDisplayManager.prefab";
 
-        /// <summary>
-        /// ビルドの設定値。環境変数、コマンドライン引数（-name 値）、プロジェクト直下の srdc-build.env（KEY=値、CI が書いて消す）の順に探す。
-        /// game-ci/unity-builder はコンテナに独自の環境変数を渡さず、customParameters はログに出るので、秘密は srdc-build.env で渡す。
-        /// </summary>
-        static string Env(string name, string fallback, string argName = null)
+        /// <summary>コマンドライン引数（-name 値）。game-ci/unity-builder が -customBuildPath、-buildVersion を、ワークフローが -buildNumber を渡す</summary>
+        static string Arg(string name, string fallback)
         {
-            var v = Environment.GetEnvironmentVariable(name);
-            if (!string.IsNullOrEmpty(v)) return v;
-            if (argName != null)
-            {
-                var args = Environment.GetCommandLineArgs();
-                for (int i = 0; i + 1 < args.Length; i++)
-                    if (args[i] == "-" + argName && !string.IsNullOrEmpty(args[i + 1])) return args[i + 1];
-            }
-            const string file = "srdc-build.env";
-            if (File.Exists(file))
-                foreach (var line in File.ReadAllLines(file))
-                    if (line.StartsWith(name + "=", StringComparison.Ordinal)) return line.Substring(name.Length + 1).Trim();
+            var args = Environment.GetCommandLineArgs();
+            for (int i = 0; i + 1 < args.Length; i++)
+                if (args[i] == "-" + name && !string.IsNullOrEmpty(args[i + 1])) return args[i + 1];
             return fallback;
         }
 
         [MenuItem("SrdCompanion/Configure Project")]
-        /// <summary>
-        /// 入力なしで接続するための既定値を Resources/SrdcDefaults.json に書く（CI の環境変数から。リポジトリには入れない）。
-        /// SRDC_BACKEND_URLS はカンマ区切りの候補、SRDC_SHARED_TOKEN は共有トークン。
-        /// </summary>
-        static void WriteConnectionDefaults()
-        {
-            var urls = Env("SRDC_BACKEND_URLS", "");
-            var token = Env("SRDC_SHARED_TOKEN", "");
-            const string path = "Assets/Resources/SrdcDefaults.json";
-            if (string.IsNullOrEmpty(urls) && string.IsNullOrEmpty(token)) return;
-            System.IO.Directory.CreateDirectory("Assets/Resources");
-            var list = new System.Collections.Generic.List<string>();
-            foreach (var u in urls.Split(','))
-                if (!string.IsNullOrWhiteSpace(u)) list.Add("\"" + u.Trim().Replace("\"", "") + "\"");
-            var json = "{\"backendUrls\":[" + string.Join(",", list) + "],\"sharedToken\":\"" + token.Replace("\"", "") + "\"}";
-            System.IO.File.WriteAllText(path, json);
-            AssetDatabase.ImportAsset(path);
-            Debug.Log($"connection defaults: {list.Count} url(s), token {(string.IsNullOrEmpty(token) ? "none" : "set")}");
-        }
-
         public static void Configure()
         {
             if (EditorUserBuildSettings.activeBuildTarget != BuildTarget.iOS)
@@ -79,19 +47,18 @@ namespace SrdCompanion.Editor
             PlayerSettings.SetScriptingBackend(NamedBuildTarget.iOS, ScriptingImplementation.IL2CPP);
             // IL2CPP が出す C++ を減らす（ジェネリクスを共有する）。Mac での C++ コンパイルが CI の大半を占めるので短くなる
             PlayerSettings.SetIl2CppCodeGeneration(NamedBuildTarget.iOS, Il2CppCodeGeneration.OptimizeSize);
-            PlayerSettings.bundleVersion = Env("APP_VERSION", "0.1.0", "buildVersion");
-            PlayerSettings.iOS.buildNumber = Env("BUILD_NUMBER", "1", "buildNumber");
+            PlayerSettings.bundleVersion = Arg("buildVersion", "0.1.0");
+            PlayerSettings.iOS.buildNumber = Arg("buildNumber", "1");
             // SpeechAnalyzer は iOS 26 から
             PlayerSettings.iOS.targetOSVersionString = "26.0";
             PlayerSettings.iOS.sdkVersion = iOSSdkVersion.DeviceSDK;
             PlayerSettings.iOS.appleEnableAutomaticSigning = true;
-            PlayerSettings.iOS.appleDeveloperTeamID = Env("APPLE_TEAM_ID", "GQS8X89U4M");
+            PlayerSettings.iOS.appleDeveloperTeamID = "GQS8X89U4M";
             PlayerSettings.iOS.microphoneUsageDescription = "話しかけた声を聞き取るためにマイクを使います。";
             PlayerSettings.iOS.allowHTTPDownload = true; // LAN 内のバックエンドは http
             // 起動時の Unity ロゴは出さない（Unity 6 は Personal でも消せる）
             PlayerSettings.SplashScreen.show = false;
             PlayerSettings.SplashScreen.showUnityLogo = false;
-            WriteConnectionDefaults();
             PlayerSettings.defaultInterfaceOrientation = UIOrientation.Portrait;
             PlayerSettings.SetGraphicsAPIs(BuildTarget.iOS, new[] { GraphicsDeviceType.Metal });
             PlayerSettings.colorSpace = ColorSpace.Linear;
@@ -175,7 +142,7 @@ namespace SrdCompanion.Editor
         public static void Build()
         {
             Configure();
-            var output = Env("BUILD_OUTPUT", "Build/iOS", "customBuildPath");
+            var output = Arg("customBuildPath", "Build/iOS");
             var report = BuildPipeline.BuildPlayer(new BuildPlayerOptions
             {
                 scenes = new[] { ScenePath },
