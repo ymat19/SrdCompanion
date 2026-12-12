@@ -310,7 +310,7 @@ jobs:
             -authenticationKeyPath "$RUNNER_TEMP/asc/AuthKey_${ASC_KEY_ID}.p8" \
             -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID"
 
-      - name: tmp count certificates
+      - name: tmp count certificates (2)
         if: always()
         env:
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
