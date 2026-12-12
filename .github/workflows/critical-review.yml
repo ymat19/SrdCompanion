@@ -5,7 +5,13 @@
 # 制約: 発行元が GitHub Actions なので、statuses: write を持つこのリポジトリの別のワークフロー
 # （同じリポジトリのブランチからの PR の pull_request ワークフローを含む）が同じ context で success を
 # 付ければ偽装できる。専用 App の鍵を main 限定の Environment に置く方式ならこれを防げるが、
-# App の作成にはブラウザのログインが要るため、いまは採らない。
+# App の作成にはブラウザのログインが要るため採らない。偽装できることは所有者の判断で受け入れ（2026-12-12 21:47 UTC）、
+# 偽装は CLAUDE.md で禁止する（critical-review のステータスとチェックは、このワークフロー以外から付けない）。
+#
+# images.yml と secrets.yml の自動の固定更新は、main に直接 push できない（Ruleset が PR を必須にする）ので PR を作る。
+# GITHUB_TOKEN が作った PR では pull_request_target が起動しないので、そのワークフローが workflow_dispatch でこれを呼ぶ。
+# 作者が github-actions[bot] で、変更が deploy/compose.yaml の image 行か deploy/secrets.enc.env だけの PR は、
+# レビュアーを呼ばずに OK にする（中身は固定の tag@digest と暗号文だけで、審査する意図や設計がない。配信のリードタイムを優先する）。
 #
 # pull_request_target を使うのは、ワークフローとレビュアー定義を PR 側ではなくベース側から取るため。
 # PR のコードは $RUNNER_TEMP/pr-head に置いて読むだけで、実行しない。PR 側の Claude 設定
@@ -15,6 +21,13 @@ name: critical-review
 on:
   pull_request_target:
     types: [opened, synchronize, reopened, edited, ready_for_review]
+  # images.yml / secrets.yml が自動の固定更新の PR を作ったときに呼ぶ（上のコメント）
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: PR の番号
+        required: true
+        type: number
 
 permissions:
   contents: read
@@ -23,7 +36,7 @@ permissions:
   checks: write
 
 concurrency:
-  group: critical-review-${{ github.event.pull_request.number }}
+  group: critical-review-${{ github.event.pull_request.number || inputs.pr }}
   cancel-in-progress: true
 
 jobs:
@@ -31,6 +44,27 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
+      - name: PR の情報
+        id: pr
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number || inputs.pr }}
+        run: |
+          gh api "repos/$REPO/pulls/$PR" > "$RUNNER_TEMP/pr.json"
+          jq -r '"number=\(.number)\nhead_sha=\(.head.sha)\nbase_sha=\(.base.sha)\nauthor=\(.user.login)"' "$RUNNER_TEMP/pr.json" >> "$GITHUB_OUTPUT"
+          # 自動の固定更新の PR か（作者が github-actions[bot] で、deploy/compose.yaml の image 行か deploy/secrets.enc.env だけを変える）
+          auto=false
+          if [ "$(jq -r .user.login "$RUNNER_TEMP/pr.json")" = "github-actions[bot]" ]; then
+            files=$(gh api "repos/$REPO/pulls/$PR/files?per_page=100" --jq '.[].filename' | sort -u | tr '\n' ' ')
+            changed=$(gh api "repos/$REPO/pulls/$PR/files?per_page=100" --jq '.[] | select(.filename=="deploy/compose.yaml") | .patch' \
+              | grep -E '^[+-]' | grep -vE '^[+-]    image: ' || true)
+            case "$files" in
+              "deploy/compose.yaml "|"deploy/secrets.enc.env ") [ -z "$changed" ] && auto=true ;;
+            esac
+          fi
+          echo "auto=$auto" >> "$GITHUB_OUTPUT"
+
       # 判定はコミットステータス（context: critical-review）で付ける。ステータスは context ごとに最新のものが
       # その SHA の状態になる（REST の Commit statuses: "The first status in the list will be the latest one"、
       # Combined status: "the latest status for all contexts"）。最初に pending を付けるので、同じ SHA の再審査
@@ -39,13 +73,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
-          SHA: ${{ github.event.pull_request.head.sha }}
+          SHA: ${{ steps.pr.outputs.head_sha }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           gh api "repos/$REPO/statuses/$SHA" -f context=critical-review -f state=pending \
             -f description='審査中' -f target_url="$RUN_URL" > /dev/null
 
       - name: ベース側を取得（レビュアー定義とワークフローはこちらを使う）
+        if: steps.pr.outputs.auto != 'true'
         uses: actions/checkout@v4
         with:
           persist-credentials: false
@@ -56,18 +91,17 @@ jobs:
       # .claude/ は action と同じく .claude-pr/ に移して、読めるが設定としては見つからないようにする。
       # https://code.claude.com/docs/en/permissions#additional-directories-grant-file-access-not-configuration
       - name: PR の本文・差分・ファイルを作業ディレクトリの外に置く（読むだけで実行しない）
+        if: steps.pr.outputs.auto != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
-          PR: ${{ github.event.pull_request.number }}
-          SHA: ${{ github.event.pull_request.head.sha }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          TITLE: ${{ github.event.pull_request.title }}
-          BODY: ${{ github.event.pull_request.body }}
+          PR: ${{ steps.pr.outputs.number }}
+          SHA: ${{ steps.pr.outputs.head_sha }}
+          BASE_SHA: ${{ steps.pr.outputs.base_sha }}
         run: |
           in="$RUNNER_TEMP/review-input" head="$RUNNER_TEMP/pr-head"
           mkdir -p "$in"
-          { printf '# %s\n\n' "$TITLE"; printf '%s\n' "$BODY"; } > "$in/pr-body.md"
+          jq -r '"# \(.title)\n\n\(.body // "")"' "$RUNNER_TEMP/pr.json" > "$in/pr-body.md"
           # 差分は git で作る（diff API は 300 ファイルを超えると失敗する）
           git init -q "$head"
           git -C "$head" fetch -q --filter=blob:none "https://github.com/$REPO" "$SHA" "$BASE_SHA"
@@ -78,6 +112,7 @@ jobs:
           if [ -e "$head/.claude" ]; then mv "$head/.claude" "$head/.claude-pr"; fi
 
       - name: レビュー
+        if: steps.pr.outputs.auto != 'true'
         id: review
         uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1.0.298
         with:
@@ -86,7 +121,7 @@ jobs:
           # Dependabot の PR も同じ基準で審査する（deploy の固定更新を止めないため）。
           allowed_bots: dependabot[bot]
           prompt: |
-            PR #${{ github.event.pull_request.number }} を、システムプロンプトにある critical-reviewer の基準で審査してください。
+            PR #${{ steps.pr.outputs.number }} を、システムプロンプトにある critical-reviewer の基準で審査してください。
             - PR のタイトルと本文（作者が述べた意図）: ${{ runner.temp }}/review-input/pr-body.md
             - 差分: ${{ runner.temp }}/review-input/pr.diff
             - 変更ファイル一覧: ${{ runner.temp }}/review-input/files.tsv
@@ -107,9 +142,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           REPO: ${{ github.repository }}
-          PR: ${{ github.event.pull_request.number }}
-          SHA: ${{ github.event.pull_request.head.sha }}
-          OUT: ${{ steps.review.outputs.structured_output }}
+          PR: ${{ steps.pr.outputs.number }}
+          SHA: ${{ steps.pr.outputs.head_sha }}
+          OUT: ${{ steps.pr.outputs.auto == 'true' && '{"verdict":"OK","summary":"自動の固定更新（deploy/compose.yaml の image 行か deploy/secrets.enc.env だけ）なので、レビュアーを呼ばずに OK にした。","reasons":[]}' || steps.review.outputs.structured_output }}
         run: |
           verdict=$(jq -r '.verdict // empty' <<<"${OUT:-null}" 2>/dev/null || true)
           if [ -z "$verdict" ]; then
