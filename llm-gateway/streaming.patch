@@ -1,14 +1,16 @@
 diff --git a/src/claude_cli.py b/src/claude_cli.py
-index d87057e..320d5eb 100644
+index d87057e..e486690 100644
 --- a/src/claude_cli.py
 +++ b/src/claude_cli.py
-@@ -1,3 +1,5 @@
+@@ -1,4 +1,7 @@
 +import asyncio
 +import dataclasses
  import os
++import time
  import tempfile
  import atexit
-@@ -6,7 +8,7 @@ from typing import AsyncGenerator, Dict, Any, Optional, List
+ import shutil
+@@ -6,7 +9,7 @@ from typing import AsyncGenerator, Dict, Any, Optional, List
  from pathlib import Path
  import logging
  
@@ -17,7 +19,7 @@ index d87057e..320d5eb 100644
  
  logger = logging.getLogger(__name__)
  
-@@ -51,6 +53,9 @@ class ClaudeCodeCLI:
+@@ -51,6 +54,9 @@ class ClaudeCodeCLI:
          # Store auth environment variables for SDK
          self.claude_env_vars = auth_manager.get_claude_code_env_vars()
  
@@ -27,7 +29,7 @@ index d87057e..320d5eb 100644
      async def verify_cli(self) -> bool:
          """Verify Claude Agent SDK is working and authenticated."""
          try:
-@@ -117,7 +122,10 @@ class ClaudeCodeCLI:
+@@ -117,7 +123,10 @@ class ClaudeCodeCLI:
  
              try:
                  # Build SDK options
@@ -39,7 +41,7 @@ index d87057e..320d5eb 100644
  
                  # Set model if specified
                  if model:
-@@ -148,7 +156,7 @@ class ClaudeCodeCLI:
+@@ -148,7 +157,7 @@ class ClaudeCodeCLI:
                      options.resume = session_id
  
                  # Run the query and yield messages
@@ -48,7 +50,7 @@ index d87057e..320d5eb 100644
                      # Debug logging
                      logger.debug(f"Raw SDK message type: {type(message)}")
                      logger.debug(f"Raw SDK message: {message}")
-@@ -192,6 +200,55 @@ class ClaudeCodeCLI:
+@@ -192,6 +201,61 @@ class ClaudeCodeCLI:
                  "error_message": str(e),
              }
  
@@ -81,8 +83,11 @@ index d87057e..320d5eb 100644
 +        self._spare = (key, _SpareClient(options))
 +
 +        reused = spare is not None
++        started = time.monotonic()
++        logger.info("claude CLI: " + ("using the process started ahead" if reused else "starting a process for this request"))
 +        client = spare[1] if reused else _SpareClient(options)
 +        out = await client.ask(prompt)
++        first_text = True
 +        while True:
 +            item = await out.get()
 +            if item is _DONE:
@@ -99,18 +104,30 @@ index d87057e..320d5eb 100644
 +            if isinstance(item, BaseException):
 +                # Fail the request (run_completion turns it into an error result); no silent retry
 +                raise item
++            if first_text and _is_text_delta(item):
++                first_text = False
++                logger.info(f"claude CLI: first text in {time.monotonic() - started:.2f}s")
 +            yield item
 +
      def parse_claude_message(self, messages: List[Dict[str, Any]]) -> Optional[str]:
          """Extract the assistant message from Claude Agent SDK messages.
  
-@@ -308,3 +365,73 @@ class ClaudeCodeCLI:
+@@ -308,3 +372,82 @@ class ClaudeCodeCLI:
                  logger.info(f"Cleaned up temporary workspace: {self.temp_dir}")
              except Exception as e:
                  logger.warning(f"Failed to clean up temp directory {self.temp_dir}: {e}")
 +
 +
 +_DONE = object()
++
++
++def _is_text_delta(message) -> bool:
++    event = getattr(message, "event", None)
++    return (
++        isinstance(event, dict)
++        and event.get("type") == "content_block_delta"
++        and (event.get("delta") or {}).get("type") == "text_delta"
++    )
 +
 +
 +class _NotDelivered:

@@ -65,7 +65,20 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
       - name: Logs
         if: always()
-        run: docker compose -f compose.yaml -f compose.ci.yaml logs --no-color backend llm-gateway | tail -80
+        # compose の必須の変数を埋めるだけの値（ログの表示と exec には秘密は要らない）
+        env:
+          ANIWAFFLE_API_KEY: unused
+          CLAUDE_CODE_OAUTH_TOKEN: unused
+          LLM_GATEWAY_API_KEY: unused
+          BUGSINK_SECRET_KEY: unused
+        run: |
+          docker compose -f compose.yaml -f compose.ci.yaml logs --no-color backend llm-gateway | tail -80
+          # AIAvatarKit が要求ごとに記録する時間（秒）: LLM の最初のチャンクと、最初の声になる文まで
+          docker compose -f compose.yaml -f compose.ci.yaml exec -T backend python -c "
+          import sqlite3
+          for row in sqlite3.connect('/data/aiavatar.db').execute('SELECT created_at, before_llm_time, llm_first_chunk_time, llm_first_voice_chunk_time, llm_time FROM performance_records ORDER BY created_at'):
+              print(*row)
+          "
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: latency, path: deploy/latency.json, if-no-files-found: ignore }
