@@ -41,7 +41,7 @@ GitHub secret ──(secrets.yml, ホストランナー)── SOPS で LXC の 
 
 - age の秘密鍵は LXC の `/opt/srdcompanion/age.key` にだけある。公開鍵は `deploy/lxc-age.pub`。
 - `deploy/secrets.enc.env` は公開リポジトリにあるが、値は暗号化されていて LXC 以外は読めない（キー名は見える）。暗号文は履歴に残るので、LXC の鍵が漏れたときは secret 自体を作り直す。
-- secret を変えたら、GitHub の Actions 画面（スマホの GitHub アプリでも可）で `secrets` ワークフローを Run する。5分以内に LXC に反映される。
+- secret を変えても手での操作は要らない。`secrets` ワークフローが1時間ごとに動き、平文の鍵付きハッシュ（`SECRETS_FINGERPRINT_unencrypted`）が変わったときだけ暗号化し直してコミットする。LXC にはその後5分以内に反映される。急ぐときは手動実行してもよい。
 - LXC の作成は初回だけ、LAN 内の機械から `ssh root@misc-ve.local 'bash -s' < deploy/proxmox-create-lxc.sh`（Debian 12 の非特権 CT、`nesting=1,keyctl=1`、DHCP、自動起動）。最後に表示される age 公開鍵を `deploy/lxc-age.pub` としてコミットすると、`secrets` ワークフローが動く。
 
 ## 手動での導入
