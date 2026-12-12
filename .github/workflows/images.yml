@@ -8,9 +8,9 @@ on:
   push:
     branches: [main]
     # deploy/ は含めない（イメージを作り直す理由にならない。書き換えのコミットでも起動しない）
-    paths: ['backend/**', '.github/workflows/images.yml']
+    paths: ['backend/**', 'llm-gateway/**', '.github/workflows/images.yml']
   pull_request:
-    paths: ['backend/**', 'deploy/**', '.doco-cd.yml', '.github/workflows/images.yml']
+    paths: ['backend/**', 'llm-gateway/**', 'deploy/**', '.doco-cd.yml', '.github/workflows/images.yml']
   workflow_dispatch:
 
 permissions:
@@ -37,12 +37,15 @@ jobs:
           # 会話バックエンド（AIAvatarKit を組み立てる backend/app.py）
           - component: backend
             context: backend
-          # claude-code-openai-wrapper を上流のリポジトリと Dockerfile のまま、固定したコミットからビルドする（公開イメージが無いため）。
-          # 上げるときはこのコミットを上流の main の新しいものにする
+          # claude-code-openai-wrapper を固定したコミットの上流のソースに streaming.patch を当て、上流の Dockerfile のままビルドする
+          # （公開イメージが無いため。llm-gateway/README.md）
           - component: llm-gateway
-            context: https://github.com/RichardAtCT/claude-code-openai-wrapper.git#aaad0b96a4cd63833003ac340bbcc37f89418acc
+            context: llm-gateway-src
     steps:
       - uses: actions/checkout@v4
+      - name: Prepare llm-gateway source
+        if: matrix.component == 'llm-gateway'
+        run: bash llm-gateway/prepare.sh llm-gateway-src
       - name: Image name
         run: echo "IMAGE=${REGISTRY}/${GITHUB_REPOSITORY_OWNER,,}/srdcompanion-${{ matrix.component }}" >> "$GITHUB_ENV"
       - uses: docker/setup-buildx-action@v3
