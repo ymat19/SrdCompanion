@@ -18,6 +18,7 @@ URP、UniVRM（VRM 1.0、v0.131.5）、Sony Spatial Reality Display プラグイ
   - `intents`: 意図（`emotion.<名前>`、`sound.<名前>`、`gesture.<名前>`、`state.thinking` などの状態、待機が `dozeAfterSeconds` 続いたときの `state.dozing`）→ 顔（`face`）、話していない間の口（`silentMouth`）、漫符など別の層（`effect`、`effectSeconds`）。Variant の `AvatarStyle` になり、`AvatarExpression` が読む。対応が無い意図は Cue の `expression`（VRM 標準の表情、`agent/vocabulary.yaml` の `vrm`）で出す。
   - `tail`: しっぽの根元のボーンと、状態・感情・音ごとの振り方。Variant の `TailMotion`（`Assets/Scripts/Motion`）が手続きで振る（しっぽの揺れものは外しておく）。
 - イメリス（`Avatars/imeris/profile.json`）: 角と羽を外し、目・眉・頬・涙・汗・漫符のブレンドシェイプで感情・音・考え中・うたた寝を出し、hello / bye でウインク、cheer で目の星。しっぽは感情で振り方を変える。VRM に無かった `surprised` を足す。口パクは VRM 標準の aa〜oh。
+- 背景の部屋: パステルの縦縞の壁紙の床と壁に、椅子が1脚だけ。`BuildIOS.EnsureRoom` がビルド時に `Assets/Room/Generated/room.prefab`（gitignore 済み）を作り、シーンの `CompanionApp.roomPrefab` に設定する。起動時に `RoomLayout` が Sony のシーン設計ガイドどおり、床を表示空間の底、奥の壁を奥、左右の壁を側面にそろえる。アバターは立ったまま、実寸（m）の椅子を右に並べる。体の幅は Humanoid の両上腕の間から出すので、VRM によらない。床と壁は URP の Unlit（光の向きで奥の壁が暗くならないように、面ごとの色で奥行きを出す）。椅子は Kenney Furniture Kit の `chairModernCushion.glb`（CC0。入手元と sha256 は `Assets/Room/chairModernCushion-LICENSE.txt`）で、UniGLTF で取り込み、色だけパステルに差し替える。
 - `CueScheduler` が Cue を声の開始に合わせて `CueStarted` で発火する。`emotion` と `sound` は `AvatarExpression` が VRM の表情（Cue の `expression`）を出し入れし、まばたきも付ける。`gesture` と `tone` は身振り側が購読する（Cue の `clip`・`pose`）。
 - 口パクは `LipSync`。口の開きは `LipSyncLevel`（実際に鳴らしている音の音量）、口の形（あいうえお）は TTS の PCM から第1・第2フォルマントを推定して決める（`VowelAnalyzer`）。推定は Unity の外で確かめられる: `dotnet run --project unity/Tests/VowelAnalyzerTests`。
 
