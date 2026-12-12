@@ -401,6 +401,7 @@
       ]
     }
   ],
+  "errorFace": "imeris_sad",
   "outfits": [
     {
       "id": "default",

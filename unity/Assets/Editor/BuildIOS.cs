@@ -73,7 +73,7 @@ namespace SrdCompanion.Editor
         /// アバター設定（Assets/Avatar/avatar.json、任意）の調整を入れた Prefab Variant を返す。
         /// アプリはこれをシーンから参照して置くので、素材・シェーダー・テクスチャは普通のアセットとしてビルドに入る。
         /// </summary>
-        static GameObject EnsureAvatar(out string credit)
+        static GameObject EnsureAvatar(out string credit, out string errorFace)
         {
             // UniVRM の .vrm インポーター（UniVRM10.VrmScriptedImporter）の設定を、シリアライズされた値として書く
             // （その型は UniVRM のエディタ用アセンブリにあり、自動参照されないため）
@@ -97,6 +97,7 @@ namespace SrdCompanion.Editor
             if (vrm == null)
                 throw new BuildFailedException($"アバターを VRM として取り込めない: {AvatarPath}");
             var profile = AvatarProfile.Load(AvatarProfilePath);
+            errorFace = profile.errorFace;
             credit = string.IsNullOrWhiteSpace(profile.credit) ? AvatarProfile.CreditFromMeta(vrm.Vrm?.Meta) : profile.credit.Trim();
             Debug.Log($"avatar: {AvatarPath} -> {prefab.name}, credit: {credit}");
             return CreateAvatarVariant(prefab, profile);
@@ -413,11 +414,11 @@ namespace SrdCompanion.Editor
             PlayerSettings.colorSpace = ColorSpace.Linear;
 
             EnsureUrp();
-            EnsureAvatar(out var avatarCredit); // URP を設定した後に取り込む
+            EnsureAvatar(out var avatarCredit, out var errorFace); // URP を設定した後に取り込む
             EnsureSrdSettings();
             EnsureSentry();
             EnsureRoom();
-            EnsureScene(avatarCredit);
+            EnsureScene(avatarCredit, errorFace);
             AssetDatabase.SaveAssets();
         }
 
@@ -609,7 +610,7 @@ namespace SrdCompanion.Editor
             renderer.shadowCastingMode = ShadowCastingMode.Off;
         }
 
-        static void EnsureScene(string avatarCredit)
+        static void EnsureScene(string avatarCredit, string errorFace)
         {
             if (!File.Exists(ScenePath))
             {
@@ -654,7 +655,7 @@ namespace SrdCompanion.Editor
                 PrefabUtility.RecordPrefabInstancePropertyModifications(srdInScene);
             }
             var hud = EnsureHud(companion, avatarCredit);
-            companion.conversation = EnsureConversation(opened, hud);
+            companion.conversation = EnsureConversation(opened, hud, errorFace);
             EditorUtility.SetDirty(companion);
             EditorSceneManager.SaveScene(opened);
             EditorBuildSettings.scenes = new[] { new EditorBuildSettingsScene(ScenePath, true) };
@@ -676,7 +677,7 @@ namespace SrdCompanion.Editor
         /// LLM は AIAvatarKitService、声は AIAvatarKitSpeechSynthesizer（どちらも家のバックエンド。接続先は CompanionConversation が入れる）。
         /// 吹き出しは MessageWindowBase の実装（SwiftUIMessageWindow）で SwiftUI に渡す。
         /// </summary>
-        static CompanionConversation EnsureConversation(Scene scene, CompanionHud hud)
+        static CompanionConversation EnsureConversation(Scene scene, CompanionHud hud, string errorFace)
         {
             var existing = scene.GetRootGameObjects().SelectMany(g => g.GetComponentsInChildren<CompanionConversation>(true)).FirstOrDefault();
             if (existing != null) UnityEngine.Object.DestroyImmediate(existing.gameObject);
@@ -704,6 +705,11 @@ namespace SrdCompanion.Editor
             avatar.UserMessageWindow = AddWindow(go, "UserMessageWindow", SwiftUIMessageWindow.Role.User, hud);
             avatar.CharacterMessageWindow = AddWindow(go, "CharacterMessageWindow", SwiftUIMessageWindow.Role.Character, hud);
             var conversation = go.AddComponent<CompanionConversation>();
+            // 返事に失敗したときの顔と一言（ChatdollKit の AIAvatar 標準の ErrorFace / ErrorVoice。一言は吹き出しにも出す）
+            var so = new SerializedObject(avatar);
+            so.FindProperty("ErrorFace").stringValue = errorFace;
+            so.FindProperty("ErrorVoice").stringValue = conversation.errorLine;
+            so.ApplyModifiedPropertiesWithoutUndo();
             EditorUtility.SetDirty(go);
             return conversation;
         }

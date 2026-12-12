@@ -33,6 +33,12 @@ namespace SrdCompanion.Chatdoll
         [Tooltip("Aniwaffle の音タグ（[laughing] の形）。ChatdollKit の文の分解で消えないように退避する")]
         public List<string> soundTags = new() { "laughing", "gasping", "sighing", "sniffing", "groaning", "crying", "coughing" };
 
+        [Tooltip("返事に失敗したときの一言。AIAvatar の ErrorVoice（BuildIOS が入れる）と吹き出しに使う")]
+        public string errorLine = "ごめんね、いまはお返事できないみたい。";
+
+        /// <summary>返事に失敗した（吹き出しに errorLine を出す）</summary>
+        public event Action Failed;
+
         /// <summary>LLM が [outfit:id] を書いた（着替え）</summary>
         public event Action<string> OutfitRequested;
 
@@ -100,6 +106,7 @@ namespace SrdCompanion.Chatdoll
                 LastError = ex?.Message;
                 AppSettings.NextCandidate();
                 ApplyBackend();
+                Failed?.Invoke();
                 if (onError != null) await onError(text, payloads, ex, token);
             };
             var onEnd = Dialog.OnEndAsync;

@@ -23,6 +23,8 @@ namespace SrdCompanion.Editor
         public string[] removeSpringBoneJointPrefixes = Array.Empty<string>();
         [Tooltip("足す表情。name が VRM 標準の表情名（surprised など）ならその表情を差し替え、それ以外はカスタム表情")]
         public ExpressionDef[] expressions = Array.Empty<ExpressionDef>();
+        [Tooltip("返事に失敗したときの顔（表情名。VRM 標準の名前か expressions の name）")]
+        public string errorFace = "Sad";
         [Tooltip("見た目の固定値（ブレンドシェイプ）")]
         public BindDef[] staticShapes = Array.Empty<BindDef>();
         [Tooltip("着替えられる服。実行時に会話で切り替える。VRM 本体の服も1着として書く（package も model も無い服）")]
