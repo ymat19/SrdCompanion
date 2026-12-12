@@ -7,9 +7,9 @@ on:
   push:
     branches: [main]
     # deploy/ は含めない（イメージを作り直す理由にならない。書き換えのコミットでも起動しない）
-    paths: ['backend/**', 'llm-gateway/**', 'agent/**', '.github/workflows/images.yml']
+    paths: ['backend/**', '.github/workflows/images.yml']
   pull_request:
-    paths: ['backend/**', 'llm-gateway/**', 'agent/**', 'deploy/**', '.doco-cd.yml', '.github/workflows/images.yml']
+    paths: ['backend/**', 'deploy/**', '.doco-cd.yml', '.github/workflows/images.yml']
   workflow_dispatch:
 
 permissions:
@@ -32,7 +32,14 @@ jobs:
       packages: write
     strategy:
       matrix:
-        component: [backend, llm-gateway]
+        include:
+          # 会話バックエンド（AIAvatarKit を組み立てる backend/app.py）
+          - component: backend
+            context: backend
+          # claude-code-openai-wrapper を上流のリポジトリと Dockerfile のまま、固定したコミットからビルドする（公開イメージが無いため）。
+          # 上げるときはこのコミットを上流の main の新しいものにする
+          - component: llm-gateway
+            context: https://github.com/RichardAtCT/claude-code-openai-wrapper.git#aaad0b96a4cd63833003ac340bbcc37f89418acc
     steps:
       - uses: actions/checkout@v4
       - name: Image name
@@ -55,8 +62,7 @@ jobs:
       - id: push
         uses: docker/build-push-action@v6
         with:
-          context: .
-          file: ${{ matrix.component }}/Dockerfile
+          context: ${{ matrix.context }}
           platforms: linux/amd64
           push: ${{ env.PUSH == 'true' }}
           load: ${{ env.PUSH != 'true' }}
@@ -142,10 +148,8 @@ jobs:
             # Bugsink はこのリポジトリでビルドしないので固定した image を取る
             docker compose pull bugsink
           fi
-          docker compose up -d --pull never
-          for i in $(seq 1 30); do curl -fsS http://127.0.0.1:8080/healthz && break; sleep 2; done
-          curl -fsS http://127.0.0.1:8080/healthz
-          docker compose exec -T backend node -e "fetch('http://llm-gateway:8000/healthz').then(r=>r.text()).then(console.log)"
+          # backend が healthy（Dockerfile の HEALTHCHECK）になるまで待つ
+          docker compose up -d --pull never --wait --wait-timeout 180
           # llm-gateway はホストに出ていない（ホストの 8000 は Bugsink）
           if docker compose ps --format json llm-gateway | grep -q '"PublishedPort":[1-9]'; then
             echo "llm-gateway がホストに公開されている"; exit 1
@@ -153,6 +157,11 @@ jobs:
           # エラー収集（Bugsink）が起動する
           for i in $(seq 1 60); do curl -fsS http://127.0.0.1:8000/health/ready && break; sleep 2; done
           curl -fsS http://127.0.0.1:8000/health/ready
+      - name: Memory
+        if: always()
+        working-directory: deploy
+        # CT は 2 GB。起動後の常駐メモリを残す
+        run: docker stats --no-stream --format 'table {{.Name}}\t{{.MemUsage}}' | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Logs
         if: always()
         working-directory: deploy
