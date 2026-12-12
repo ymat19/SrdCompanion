@@ -57,7 +57,7 @@ flowchart TB
   - local：マイクは ChatdollKit の `IOSMicrophoneProvider`（端末のエコー除去付き）、文字起こしは Swift のプラグイン（SpeechAnalyzer）。返事は ChatdollKit が文ごとに音声にして鳴らす。
   - agents：Unityアプリが LiveKit Unity SDK で Aniwaffle の LiveKit に参加して音声を送受信する。音声は制御バックエンドを通らない。制御バックエンドは `@aniwaffle/server` の制御接続（データ専用）を受け持つ。AniwaffleにUnity用公式SDKはないため、クライアント側のやり取りはUnityで実装する。非公開の取り決めに依存するので、Aniwaffle SDKのバージョンは固定する。
 - 会話の実装は制御バックエンド内の差し替え口（`ConversationBackend`）の裏に置き、環境変数 `CONVERSATION_BACKEND`（`local` / `aniwaffle-agents`）で選ぶ。
-- UnityとバックエンドはWebSocketでつなぐ。流すのはセッション情報、表情・身振りの指示（Cue）、返答の開始・終了。local ではこれに認識済みテキストと TTS 音声が加わる。共通部分のメッセージの形はモードによらず同じ。
+- アプリは ChatdollKit の会話の流れ（`AIAvatar`、`DialogProcessor`、`LLMContentProcessor`）で返事を文ごとに受け取って鳴らす。表情・身振りは別のメッセージではなく、返事の文の中のタグ（`[face:名前]`、`[anim:名前]`、`[outfit:id]`）で届き、ChatdollKit がその文の声と一緒に出す。
 - ELF-MN1はスピーカーとマイクが同じ筐体にあり、エコーキャンセルなしではアバターが自分の声で割り込まれる。local では ChatdollKit の `IOSMicrophoneProvider` の端末のエコー除去（voice processing）を使う。agents では LiveKit の Unity Audio を使い、`AudioProcessingOptions` でエコーキャンセル（AEC3）をかける。Platform audio は iOS での既知の不具合（破棄で Unity の音が止まる、Unity 6 でバックグラウンド移行時に壊れる）があるため使わない。
 
 ### セッション
