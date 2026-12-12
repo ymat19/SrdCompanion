@@ -1,0 +1,27 @@
+name: testflight-status
+
+# TestFlight の配信状態の確認と、内部テスター招待の再送（ログにはメールアドレスを出さない）
+on:
+  workflow_dispatch:
+  push:
+    branches: ['claude/**']
+    paths: ['ci/asc_testflight_status.py', '.github/workflows/testflight-status.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  status:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with: { sparse-checkout: ci }
+      - env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+          BUNDLE_ID: com.ymat19.srdcompanion
+        run: |
+          pip install --quiet 'pyjwt[crypto]==2.10.1'
+          python3 ci/asc_testflight_status.py
