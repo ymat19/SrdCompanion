@@ -29,12 +29,6 @@ platform :ios do
   end
 
   lane :ship do
-    api_key = app_store_connect_api_key(
-      key_id: ENV.fetch("ASC_KEY_ID"),
-      issuer_id: ENV.fetch("ASC_ISSUER_ID"),
-      key_content: ENV.fetch("ASC_KEY_P8"),
-      in_house: false
-    )
     project = File.join(ENV.fetch("XCODE_PROJECT_DIR"), "Unity-iPhone.xcodeproj")
     profile_name = ENV.fetch("IOS_PROFILE_NAME")
     update_code_signing_settings(
@@ -46,7 +40,7 @@ platform :ios do
       code_sign_identity: "Apple Distribution",
       bundle_identifier: BUNDLE_ID
     )
-    ipa = build_app(
+    build_app(
       project: project,
       scheme: "Unity-iPhone",
       configuration: "Release",
@@ -59,12 +53,18 @@ platform :ios do
       output_directory: ENV.fetch("IPA_DIR"),
       output_name: "SrdCompanion.ipa"
     )
-    # Apple の処理待ち（実測 2 分半）は macOS ランナーで待たない。内部グループ「Internal」は
-    # すべてのビルドを自動で受け取る設定なので、処理が済めば待たなくても配られる。
-    # 処理の結果は workflow の confirm ジョブが Linux ランナーで確かめる。
+  end
+
+  # 送信は .github/scripts/asc_upload.py（API 直送）で行い、失敗したときだけこちらを使う。
+  lane :upload_altool do
     upload_to_testflight(
-      api_key: api_key,
-      ipa: ipa,
+      api_key: app_store_connect_api_key(
+        key_id: ENV.fetch("ASC_KEY_ID"),
+        issuer_id: ENV.fetch("ASC_ISSUER_ID"),
+        key_content: ENV.fetch("ASC_KEY_P8"),
+        in_house: false
+      ),
+      ipa: ENV.fetch("IPA_PATH"),
       skip_waiting_for_build_processing: true,
       distribute_external: false
     )

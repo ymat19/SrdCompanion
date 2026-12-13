@@ -6,6 +6,7 @@ on:
     paths:
       - "app/**"
       - ".github/workflows/ios-testflight.yml"
+      - ".github/scripts/**"
   workflow_dispatch:
 
 permissions:
@@ -222,6 +223,9 @@ jobs:
           MATCH_PASSWORD=$(python3 -I -c 'import hashlib, hmac, os; print(hmac.new(os.environ["ASSETS_REPO_SSH_KEY"].encode(), b"srdcompanion-match-v1", hashlib.sha256).hexdigest())')
           echo "::add-mask::$MATCH_PASSWORD"
           MATCH_PASSWORD="$MATCH_PASSWORD" fastlane signing < /dev/null
+          # 送信に使う API 直送のスクリプト用。成果物を待つ間に済ませる。
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet 'pyjwt[crypto]'
 
       # export ジョブを needs で待つと、macOS ランナーの起動と署名の準備が書き出しの後ろに並ぶので、
       # 並行して走らせ、成果物が上がるのを API で待つ。
@@ -245,48 +249,48 @@ jobs:
           echo "$(date -u +%T) 展開した"
           echo "XCODE_PROJECT_DIR=$RUNNER_TEMP/xcode" >> "$GITHUB_ENV"
 
-      - name: 署名して TestFlight へ
+      - name: 署名して ipa を作る
         working-directory: app
         env:
-          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
-          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
-          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
           IOS_TEAM_ID: ${{ steps.signing.outputs.team_id }}
           IOS_PROFILE_NAME: ${{ steps.signing.outputs.profile_name }}
         run: |
           DERIVED_DATA="$RUNNER_TEMP/dd" IPA_DIR="$RUNNER_TEMP/ipa" fastlane ship < /dev/null
           ls -la "$RUNNER_TEMP/ipa"
 
-      # 配布はここまでで終わっている。次の高速化の根拠を取るため、同じプロジェクトを書き出し直した
-      # 状態（全ファイルの更新時刻が変わる）を作って、DerivedData と Xcode のコンパイルキャッシュが
-      # 再ビルドをどれだけ省けるかを測る。
+      - name: TestFlight へ送る
+        working-directory: app
+        env:
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        run: |
+          ipa="$RUNNER_TEMP/ipa/SrdCompanion.ipa"
+          plist="$RUNNER_TEMP/Info.plist"
+          unzip -p "$ipa" 'Payload/*.app/Info.plist' > "$plist"
+          short=$(plutil -extract CFBundleShortVersionString raw "$plist")
+          version=$(plutil -extract CFBundleVersion raw "$plist")
+          if ! "$RUNNER_TEMP/venv/bin/python" -I "$GITHUB_WORKSPACE/.github/scripts/asc_upload.py" "$ipa" "$short" "$version"; then
+            echo "::warning::API 直送が失敗したので altool で送り直す"
+            IPA_PATH="$ipa" fastlane upload_altool < /dev/null
+          fi
+
+      # 配布はここまでで終わっている。IL2CPP の C++ を -O0（Debug 構成）でビルドしたら
+      # どれだけ縮むかを測り、次の手の根拠にする（Release の C++ ビルドは 1 分 27 秒）。
       - name: 計測
         continue-on-error: true
-        timeout-minutes: 25
+        timeout-minutes: 10
         run: |
-          # 計測が途中で失敗しても残りを測るため、-e を外す。head は xcodebuild に SIGPIPE を送るので使わない。
           set +e
           x="$XCODE_PROJECT_DIR"
-          du -sh "$x" "$x/Libraries" "$x/Il2CppOutputProject" "$x/Data" "$RUNNER_TEMP/dd"
-          grep -n 'il2cpp' "$x/Unity-iPhone.xcodeproj/project.pbxproj" | cut -c1-400 | awk 'NR <= 20'
-          find "$RUNNER_TEMP/dd" -maxdepth 6 -type d \( -name 'artifacts' -o -name '*Cache*' -o -name 'Bee*' \) | awk 'NR <= 20'
-          archive() {
-            local label="$1"; shift
-            local start=$(date +%s)
-            xcodebuild archive -project "$x/Unity-iPhone.xcodeproj" -scheme Unity-iPhone -configuration Release \
-              -derivedDataPath "$RUNNER_TEMP/dd" -archivePath "$RUNNER_TEMP/m.xcarchive" \
-              CODE_SIGNING_ALLOWED=NO DEBUG_INFORMATION_FORMAT=dwarf "$@" 2>&1 \
-              | grep -E 'il2cpp build|ARCHIVE (SUCCEEDED|FAILED)|error:' | awk 'NR <= 8'
-            echo "計測 $label: $(( $(date +%s) - start )) 秒"
-          }
-          find "$x" -type f -exec touch {} +
-          archive "書き出し直し＋DerivedData あり"
-          archive "変更なし＋DerivedData あり"
-          rm -rf "$RUNNER_TEMP/dd"
-          find "$x" -type f -exec touch {} +
-          archive "コンパイルキャッシュ有効・初回" COMPILATION_CACHE_ENABLE_CACHING=YES
-          find "$x" -type f -exec touch {} +
-          archive "コンパイルキャッシュ有効・書き出し直し" COMPILATION_CACHE_ENABLE_CACHING=YES
+          sed -i '' 's/IL2CPP_CONFIG=\\"Release\\"/IL2CPP_CONFIG=\\"Debug\\"/' "$x/Unity-iPhone.xcodeproj/project.pbxproj"
+          grep -c 'IL2CPP_CONFIG=\\"Debug\\"' "$x/Unity-iPhone.xcodeproj/project.pbxproj"
+          start=$(date +%s)
+          xcodebuild archive -project "$x/Unity-iPhone.xcodeproj" -scheme Unity-iPhone -configuration Release \
+            -derivedDataPath "$RUNNER_TEMP/dd2" -archivePath "$RUNNER_TEMP/m.xcarchive" \
+            CODE_SIGNING_ALLOWED=NO DEBUG_INFORMATION_FORMAT=dwarf 2>&1 \
+            | grep -E 'il2cpp build|ARCHIVE (SUCCEEDED|FAILED)|error:' | awk 'NR <= 8'
+          echo "計測 IL2CPP を Debug 構成で: $(( $(date +%s) - start )) 秒"
 
   # Apple の処理が済み、内部テスターに配られたことを確かめる。macOS ランナーを待たせないよう Linux で待つ。
   confirm:
@@ -326,7 +330,7 @@ jobs:
           state = internal = uploaded = None
           while time.time() - start < 35 * 60:
               ship = subprocess.run(["gh", "api", f"repos/{os.environ['GITHUB_REPOSITORY']}/actions/runs/{os.environ['GITHUB_RUN_ID']}/jobs",
-                                     "-q", '.jobs[] | select(.name == "ship") | .steps[] | select(.name == "署名して TestFlight へ") | .conclusion'],
+                                     "-q", '.jobs[] | select(.name == "ship") | .steps[] | select(.name == "TestFlight へ送る") | .conclusion'],
                                     capture_output=True, text=True).stdout.strip()
               if ship in ("failure", "cancelled", "skipped"):
                   raise SystemExit(f"ship ジョブの送信が {ship}")
