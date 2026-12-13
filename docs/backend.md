@@ -133,7 +133,7 @@ WebSocket は、最初の塊が文の長さによらず 0.4〜0.6 秒で届き�
 
 ## 手元で確かめる手順
 
-秘密は 1Password から、secrets.op.env にある参照のうち要る 3 つだけを読み、メモリ上の /run/user に置き、終わったら消す。
+秘密は 1Password から、secrets.op.env にある参照のうち要る 3 つだけを読み、メモリ上の /run/user に置き、終わったら消す。op は mise.toml の版を使い、入っていなければ先に `mise install aqua:1password/cli` で入れる（ほかの道具は入らない。[development.md](development.md#道具)）。
 
 ```sh
 r=/run/user/$(id -u)/srdc; install -d -m 700 $r; umask 077

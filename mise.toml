@@ -18,6 +18,8 @@ shellcheck = "0.12.0"
 actionlint = "1.7.12"
 
 [settings]
+# mise exec が、mise.toml にあって未導入の道具をすべて入れてしまうのを止める。使う道具だけを mise install <道具> で入れる。
+exec_auto_install = false
 # 開発機の mise はソースから組む設定（all_compile）だが、開発機には nix-ld があり配布済みのバイナリが動く。
 # 組むにはコンパイラやライブラリが要り、時間もかかるので、このリポジトリでは配布済みのバイナリを使う。
 node.compile = false
