@@ -10,6 +10,8 @@ using ChatdollKit.SpeechListener;
 using Cysharp.Threading.Tasks;
 using Sentry;
 using UnityEngine;
+// Unity では Sentry.Unity.SentrySdk を使う（Sentry.SentrySdk は SDK の内部用で見えない。DisplayModeController と同じ）
+using SentrySdk = Sentry.Unity.SentrySdk;
 
 namespace SrdCompanion.Chatdoll
 {
