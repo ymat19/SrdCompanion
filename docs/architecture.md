@@ -81,32 +81,33 @@ sequenceDiagram
 
 ## デプロイの流れ
 
-自動化するのはこの図だけで、テストは挟まない。アプリは main に push すると、Linux ランナーで Unity から Xcode プロジェクトを書き出し、それと並行して macOS ランナーが署名の素材を用意し、Xcode でビルドして TestFlight に直送する。ビルド番号は TestFlight にある最新の番号に 1 を足すので、手で数える必要はない。バックエンドはイメージを GHCR に置き、自宅側のホストが systemd timer で自分から取りに行く。自宅の LAN を外から開けず、公開リポジトリに自宅用のランナーも置かないためである。バックエンドの秘密は age 鍵と sops で復号する。
+自動化するのはこの図だけで、テストは挟まない。アプリは配りたいときに workflow を手で起動すると（`gh workflow run ios-testflight.yml -R ymat19/SrdCompanion --ref <ブランチ>`）、Linux ランナーで Unity から Xcode プロジェクトを書き出し、それと並行して macOS ランナーが署名の素材を用意し、Xcode でビルドして TestFlight に直送する。ビルド番号は TestFlight にある最新の番号に 1 を足すので、手で数える必要はない。バックエンドはイメージを GHCR に置き、自宅側のホストが systemd timer で自分から取りに行く。自宅の LAN を外から開けず、公開リポジトリに自宅用のランナーも置かないためである。バックエンドの秘密は age 鍵と sops で復号する。
 
 ```mermaid
 flowchart LR
   classDef stock fill:#e4e6ea,stroke:#8a919c,color:#1b2230
   classDef config fill:#d6f0dc,stroke:#3f8a55,color:#1b2230
   classDef custom fill:#cfe3ff,stroke:#2a63c7,color:#1b2230
-  PUSH["main に push"]:::stock
+  RUN["手で起動<br/>gh workflow run ios-testflight.yml"]:::stock
+  PUSH["main に push<br/>（backend/ の変更）"]:::stock
   subgraph gha["GitHub Actions"]
     PREP["Linux ランナー<br/>ビルド番号を TestFlight の最新＋1 に<br/>Unity 6.3 のイメージで iOS へ書き出し"]:::config
     MAC["macOS ランナー（並行して起動）<br/>fastlane match（readonly）"]:::config
     SIGN["Xcode ビルド → API で直送<br/>Apple の処理は待たずに終える"]:::config
     CONF["Linux ランナー<br/>処理が済み、内部テスターに<br/>配られたことを確かめる"]:::config
     IMG["Linux ランナー<br/>バックエンドのイメージ → GHCR"]:::config
-    WF["workflow 2 本<br/>ios-testflight.yml（アプリ）<br/>Unity のシリアルはログから伏せる"]:::custom
+    WF["ios-testflight.yml（アプリ）<br/>Unity のシリアルはログから伏せる"]:::custom
   end
   TF["TestFlight → iPhone"]:::stock
   subgraph home["自宅のバックエンド用ホスト"]
     PULL["systemd timer（2 分ごと）<br/>main の backend/ を git で取得<br/>→ docker compose pull ＆ up"]:::custom
     KEY["age 鍵 ＋ sops で秘密を復号"]:::config
   end
-  PUSH --> WF
+  RUN --> WF
   WF --> PREP --> SIGN --> TF
   WF --> MAC --> SIGN
   SIGN -.-> CONF
-  WF --> IMG -.->|"2 分ごとに取りに行く"| PULL
+  PUSH --> IMG -.->|"2 分ごとに取りに行く"| PULL
   KEY --> PULL
 ```
 

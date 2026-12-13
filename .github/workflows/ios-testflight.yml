@@ -1,13 +1,9 @@
 name: ios-testflight
 
 # いつ、どのランナーで、何をキャッシュするかだけを書き、処理の中身は .github/scripts/ios/ に置く。
+# push のたびに TestFlight へビルドを積み上げないよう、配りたいときに手で起動する:
+#   gh workflow run ios-testflight.yml -R ymat19/SrdCompanion --ref <ブランチ>
 on:
-  push:
-    branches: [main]
-    paths:
-      - "app/**"
-      - ".github/workflows/ios-testflight.yml"
-      - ".github/scripts/ios/**"
   workflow_dispatch:
     inputs:
       avatar:

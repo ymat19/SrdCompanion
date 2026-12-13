@@ -62,7 +62,7 @@ VRM モデル（VRM 0.x）は利用者が用意し、リポジトリには含め
 | 秘密情報・ネットワーク構成 | リポジトリ外。秘密の名前と置き場所は git 管理外のローカル文書で管理する。 |
 | VRM・Sony 製 Unity プラグイン・署名 | リポジトリ外の素材リポジトリ（SrdCompanion-assets）。 |
 | キャラクター定義 | このリポジトリ。 |
-| アプリ | main への push で GitHub Actions の macOS ランナーがビルドし、fastlane match で署名して TestFlight で配布する。 |
+| アプリ | 配りたいときに GitHub Actions を手で起動すると、Linux ランナーで書き出し、macOS ランナーで fastlane match の署名を当ててビルドし、TestFlight で配布する。 |
 | バックエンド | backend/ の Docker Compose で動かす。main への push で GitHub Actions の Linux ランナーがイメージを作って GHCR（公開）に置き、自宅のバックエンド用ホストが 2 分ごとに自分から取りに行く。MVP では自宅の LAN 内からだけ使う。 |
 
 自分のキーと VRM を用意すれば使える形を目指す（ベストエフォート）。
@@ -83,12 +83,12 @@ MVP を段階に分けて作り、各段で TestFlight に配って実機で触�
 | [app/fastlane/](app/fastlane/) | match での署名、プロファイルの適用と ipa の作成、API 直送が失敗したときの altool での送信。 |
 | [.github/scripts/asc_upload.py](.github/scripts/asc_upload.py) | ipa を App Store Connect API の build uploads で直送する。 |
 | [.github/scripts/fetch_assets.sh](.github/scripts/fetch_assets.sh) | 素材リポジトリから、選んだ VRM と待機アニメだけを app/ に写す。写した先は .gitignore で守り、公開リポジトリには入れない。 |
-| [.github/workflows/ios-testflight.yml](.github/workflows/ios-testflight.yml) | app/、この workflow、.github/scripts/ を変えて main に push すると、TestFlight まで届ける。手動実行では、取り込む VRM の名前を avatar で選べる（切り替えの本実装は段 5）。 |
+| [.github/workflows/ios-testflight.yml](.github/workflows/ios-testflight.yml) | 手で起動すると TestFlight まで届ける。手動実行では、取り込む VRM の名前を avatar で選べる（切り替えの本実装は段 5）。 |
 | [docs/](docs/) | 構成とロードマップ。 |
 
 ## アプリの配り方
 
-main に push すると、3 つのジョブが同時に始まり、6〜7 分前後で内部テスターが TestFlight から入れられる状態になる。流れの図と、各手で縮めた時間は [docs/architecture.md](docs/architecture.md#アプリが-testflight-に届くまで) にある。
+`gh workflow run ios-testflight.yml -R ymat19/SrdCompanion --ref <ブランチ>` で起動すると、3 つのジョブが同時に始まり、6〜7 分前後で内部テスターが TestFlight から入れられる状態になる。流れの図と、各手で縮めた時間は [docs/architecture.md](docs/architecture.md#アプリが-testflight-に届くまで) にある。
 
 | ジョブ | ランナー | すること | 使う secret |
 |---|---|---|---|
