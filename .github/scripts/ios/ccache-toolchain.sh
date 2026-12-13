@@ -4,7 +4,15 @@
 # IL2CPP は自前のビルドシステムでコンパイラを直に呼ぶので、Xcode の CC/CXX の差し替えでは挟めない。
 # Unity の書き出しの後処理が、Xcode の実行スクリプトをこの環境変数を読む形に書き換えている。
 set -euo pipefail
-command -v ccache > /dev/null || brew install --quiet ccache
+# ccache は公式の macOS 版（ユニバーサルバイナリ）を版とハッシュを固定して取る。brew では版を固定できない。
+version=4.14.4
+sha256=de1429cbcd37d761c5b01153aa99f6f7df7b9a6796d0bd6661bea72782954c72
+curl -fsSL -o "$RUNNER_TEMP/ccache.tar.gz" "https://github.com/ccache/ccache/releases/download/v$version/ccache-$version-darwin.tar.gz"
+echo "$sha256  $RUNNER_TEMP/ccache.tar.gz" | shasum -a 256 -c --quiet
+tar -C "$RUNNER_TEMP" -xzf "$RUNNER_TEMP/ccache.tar.gz"
+rm "$RUNNER_TEMP/ccache.tar.gz"
+bin="$RUNNER_TEMP/ccache-$version-darwin"
+echo "$bin" >> "$GITHUB_PATH"
 real="$(xcode-select -p)/Toolchains/XcodeDefault.xctoolchain"
 wrap="$RUNNER_TEMP/cc-toolchain"
 mkdir -p "$wrap/usr/bin"
@@ -13,7 +21,7 @@ for e in "$real"/usr/*; do [ "$(basename "$e")" = bin ] || ln -s "$e" "$wrap/usr
 for e in "$real"/usr/bin/*; do ln -s "$e" "$wrap/usr/bin/"; done
 for c in clang clang++; do
   rm "$wrap/usr/bin/$c"
-  printf '#!/bin/sh\nexec ccache "%s" "$@"\n' "$real/usr/bin/$c" > "$wrap/usr/bin/$c"
+  printf '#!/bin/sh\nexec "%s" "%s" "$@"\n' "$bin/ccache" "$real/usr/bin/$c" > "$wrap/usr/bin/$c"
   chmod +x "$wrap/usr/bin/$c"
 done
 {

@@ -37,17 +37,17 @@ env:
 jobs:
   # Xcode プロジェクトの書き出しは Linux で行い、macOS は署名・ビルド・送信だけを並行して受け持つ。
   export:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 30
     outputs:
       build_number: ${{ steps.number.outputs.build_number }}
     env:
       AVATAR_NAME: ${{ inputs.avatar || 'IMERIS' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - run: $ios/unity.sh pull-start
       - run: grep -v '^#' $ios/config.env >> "$GITHUB_ENV"
-      - uses: 1password/install-cli-action@v4.1.0
+      - uses: 1password/install-cli-action@1a3160d5e9de1ae0803eaa08a88746f5ae3daa50 # v4.1.0
         with:
           version: 2.42.0
       - run: python3 -I .github/scripts/op-load.py ASC_ISSUER_ID ASC_KEY_ID ASC_KEY_P8 ASSETS_REPO_SSH_KEY CI_ARTIFACT_KEY UNITY_EMAIL UNITY_PASSWORD UNITY_LICENSE BACKEND_URL APP_TOKEN SENTRY_DSN_APP
@@ -58,7 +58,7 @@ jobs:
 
       # ライセンス素材が入るので暗号化して置く。鍵は設定ファイルのハッシュ（Unity の版を含む）。
       - id: library
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ${{ runner.temp }}/library.enc
           key: unity-library-${{ hashFiles('app/Packages/manifest.json', 'app/ProjectSettings/**') }}
@@ -77,7 +77,7 @@ jobs:
         env:
           BUILD_NUMBER: ${{ steps.number.outputs.build_number }}
       - run: $ios/crypt.sh pack "$RUNNER_TEMP/out/xcode" "$RUNNER_TEMP/xcode.enc"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: ${{ env.XCODE_ARTIFACT }}
           path: ${{ runner.temp }}/xcode.enc
@@ -90,7 +90,7 @@ jobs:
       - if: steps.library.outputs.cache-hit != 'true'
         run: $ios/crypt.sh pack app/Library "$RUNNER_TEMP/library.enc"
       - if: steps.library.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ${{ runner.temp }}/library.enc
           key: ${{ steps.library.outputs.cache-primary-key }}
@@ -104,22 +104,27 @@ jobs:
       LC_ALL: en_US.UTF-8
       LANG: en_US.UTF-8
     steps:
-      - run: sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | sort -V | tail -n1)"
-      - uses: actions/checkout@v4
+      # 版はランナーのイメージの更新で変わらないよう固定する。上げるときはここだけを直す。
+      - run: sudo xcode-select -s /Applications/Xcode_26.6.app
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - run: grep -v '^#' $ios/config.env >> "$GITHUB_ENV"
-      - uses: 1password/install-cli-action@v4.1.0
+      - uses: 1password/install-cli-action@1a3160d5e9de1ae0803eaa08a88746f5ae3daa50 # v4.1.0
         with:
           version: 2.42.0
       - run: python3 -I .github/scripts/op-load.py ASC_ISSUER_ID ASC_KEY_ID ASC_KEY_P8 ASSETS_REPO_SSH_KEY MATCH_PASSWORD CI_ARTIFACT_KEY
+      # fastlane は Gemfile.lock の版を入れる。Ruby の版は mise.toml から読む。
+      - uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1.349.0
+        with:
+          bundler-cache: true
       - run: $ios/assets.sh ssh
       - id: signing
         working-directory: app
-        run: fastlane signing < /dev/null
+        run: bundle exec fastlane signing < /dev/null
       - run: python3 -I $ios/signing-summary.py "${{ steps.signing.outputs.profile_path }}"
 
       - id: ccache
         run: $ios/ccache-toolchain.sh
-      - uses: actions/cache/restore@v4
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ${{ runner.temp }}/ccache
           key: ccache-ios-${{ github.run_id }}
@@ -137,7 +142,7 @@ jobs:
         env:
           XCODE_PROJECT_DIR: ${{ runner.temp }}/xcode
           IOS_PROFILE_NAME: ${{ steps.signing.outputs.profile_name }}
-        run: fastlane apply_signing < /dev/null
+        run: bundle exec fastlane apply_signing < /dev/null
       - run: |
           ccache --zero-stats > /dev/null
           $ios/build-ipa.sh "$RUNNER_TEMP/xcode" "${{ steps.signing.outputs.profile_name }}" "$RUNNER_TEMP/ipa"
@@ -145,7 +150,7 @@ jobs:
       - run: $ios/asc.sh upload "$RUNNER_TEMP/ipa/SrdCompanion.ipa"
 
       - if: always() && steps.ccache.outcome == 'success'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ${{ runner.temp }}/ccache
           key: ccache-ios-${{ github.run_id }}
@@ -154,12 +159,12 @@ jobs:
   # ship の完了を待たずに始め、処理が済んだ時刻を 10 秒の精度で拾う。ship の失敗は asc.py が API で見る。
   confirm:
     needs: export
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - run: grep -v '^#' $ios/config.env >> "$GITHUB_ENV"
-      - uses: 1password/install-cli-action@v4.1.0
+      - uses: 1password/install-cli-action@1a3160d5e9de1ae0803eaa08a88746f5ae3daa50 # v4.1.0
         with:
           version: 2.42.0
       - run: python3 -I .github/scripts/op-load.py ASC_ISSUER_ID ASC_KEY_ID ASC_KEY_P8

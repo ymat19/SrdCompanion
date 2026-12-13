@@ -4,7 +4,7 @@
 
 ## 道具
 
-開発機で使う道具とランタイムは、リポジトリ直下の [mise.toml](../mise.toml) に版を固定して書き、`mise exec -- <コマンド>` で使う。ホームやシステムには道具を入れない。初めては、そのチェックアウト（ワークツリーごと）で `mise trust` を 1 回実行し、道具は使うものだけを `mise install <道具>` で入れる（op は `mise install aqua:1password/cli`、sentry は `mise install node npm:sentry`）。引数なしの `mise install` は mise.toml の道具をすべて入れるので使わない。mise.toml の [settings] で exec_auto_install を切ってあり、`mise exec` は入っていない道具を勝手に入れず、エラーで止まる。ruby は fastlane の Gemfile.lock を作るためだけに書いてあり、作り直すときにしか入れない。開発機の mise はソースから組む設定になっているが、開発機には nix-ld があるので、mise.toml の [settings] で node、python、ruby を配布済みのバイナリにしている。`mise exec -- sh -c '...'` の中では、開発機に元からある uv、node、gh が先に見つかって版がずれるので、コマンドは `mise exec --` に直接続けて 1 つずつ呼ぶ。
+開発機で使う道具とランタイムは、リポジトリ直下の [mise.toml](../mise.toml) に版を固定して書き、`mise exec -- <コマンド>` で使う。ホームやシステムには道具を入れない。初めては、そのチェックアウト（ワークツリーごと）で `mise trust` を 1 回実行し、道具は使うものだけを `mise install <道具>` で入れる（op は `mise install aqua:1password/cli`、sentry は `mise install node npm:sentry`）。引数なしの `mise install` は mise.toml の道具をすべて入れるので使わない。mise.toml の [settings] で exec_auto_install を切ってあり、`mise exec` は入っていない道具を勝手に入れず、エラーで止まる。ruby は、CI の ruby/setup-ruby に版を読ませるためと、fastlane の Gemfile.lock を作り直すためだけに書いてあり、手元では作り直すときにしか入れない。開発機の mise はソースから組む設定になっているが、開発機には nix-ld があるので、mise.toml の [settings] で node、python、ruby を配布済みのバイナリにしている。`mise exec -- sh -c '...'` の中では、開発機に元からある uv、node、gh が先に見つかって版がずれるので、コマンドは `mise exec --` に直接続けて 1 つずつ呼ぶ。
 
 mise に寄せていないのは、Docker、git、Unity Hub とエディタで、どれも開発機の NixOS の設定で入っている。Docker はデーモンを動かすのでシステムの設定でしか入れられず、Unity のエディタは Unity Hub が FHS 環境の中で管理する。nixpkgs にしかなく、一度だけ使うものは、その場の `nix shell` でよい。
 
@@ -17,6 +17,9 @@ mise に寄せていないのは、Docker、git、Unity Hub とエディタで�
 | Unity のパッケージ（UniVRM、uLipSync など。git のものはタグで指す） | [app/Packages/manifest.json](../app/Packages/manifest.json) |
 | バックエンドの Python パッケージ | [backend/requirements.txt](../backend/requirements.txt) |
 | バックエンドのイメージの Python | [backend/Dockerfile](../backend/Dockerfile) |
+| CI の fastlane | [Gemfile.lock](../Gemfile.lock)（`mise install ruby` のあと `mise exec -- bundle lock` で作る） |
+| CI の pyjwt | [.github/scripts/ios/asc-requirements.txt](../.github/scripts/ios/asc-requirements.txt) |
+| CI のランナー、Xcode、Action、ccache | workflow と .github/scripts/ios/（一覧は [delivery.md](delivery.md#ci-の版の固定)） |
 
 ## 秘密を読む
 

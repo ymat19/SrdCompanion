@@ -123,6 +123,29 @@ sequenceDiagram
 
 ホストを作り直したら、create.sh が最後に表示する公開鍵を [deploy/host/age-recipient.txt](../deploy/host/age-recipient.txt) に入れて main に push する。backend-secrets がその鍵あての暗号文を作り直し、ホストは次の回から秘密を受け取れる。
 
+## CI の版の固定
+
+CI で使う物の版は、ランナーのイメージの更新で黙って変わらないよう、次の所で固定している。版を上げるときは、その所だけを直して ios-testflight を 1 回回す。
+
+| 何の版か | 固定している所 | いまの版 |
+|---|---|---|
+| ランナーの OS | 各 workflow の runs-on | ubuntu-26.04、macos-26 |
+| Xcode | [ios-testflight.yml](../.github/workflows/ios-testflight.yml) の xcode-select | 26.6 |
+| GitHub の Action | 各 workflow の uses（コミットの SHA、横にタグ） | actions/checkout v4.4.0 など |
+| fastlane | [Gemfile](../Gemfile) と [Gemfile.lock](../Gemfile.lock)（ruby/setup-ruby が入れてキャッシュする） | 2.242.0 |
+| Ruby | [mise.toml](../mise.toml)（ruby/setup-ruby が読む） | 3.4.13 |
+| pyjwt と cryptography | [asc-requirements.txt](../.github/scripts/ios/asc-requirements.txt)（ハッシュつき） | 2.15.1、51.0.1 |
+| ccache | [ccache-toolchain.sh](../.github/scripts/ios/ccache-toolchain.sh)（公式の macOS 版をハッシュで確かめて取る） | 4.14.4 |
+| Unity のイメージ | [app/ProjectSettings/ProjectVersion.txt](../app/ProjectSettings/ProjectVersion.txt) | 6000.3.30f1 |
+| 1Password の CLI | 各 workflow の install-cli-action の version | 2.42.0 |
+| バックエンドのイメージの Python | [backend/Dockerfile](../backend/Dockerfile) | 3.12.16（Debian trixie） |
+
+Action をタグではなくコミットの SHA で指すのは、GitHub の公式の手引き（Security hardening の「Pin actions to a full-length commit SHA」）が、SHA を、中身が後から差し替えられない唯一の指し方として勧めているからである。タグは持ち主が別のコミットに付け替えられる。読めるよう、SHA の横にタグを書いておく。
+
+固定していないものもある。GitHub のランナーは、OS の版を選べても、毎週更新されるイメージそのものの版は選べない。このため、ランナーに入っている python3（op-load.py は標準ライブラリだけを使い、asc.py は上の requirements で固定した venv で動く）、openssl@3、zstd、xcbeautify、git、apt で入れる age の版は、イメージに従う。age は Ubuntu 26.04 の配布物で、版はその OS の版の中では変わらない。Xcode は、GitHub がイメージから外すと xcode-select で止まるので、そのとき上げる。バックエンドのイメージは、パッチ版と Debian の版まではタグで固定し、ダイジェストでは固定しない。同じタグは Debian のセキュリティ修正を取り込んで作り直されるので、それを受け取るためである。
+
+固定しても配布の時間は延びない見込みである（固定した版での実測は、main に入れたあとの最初の配布で取る）。ccache は、Homebrew で入れていた手順（ccache-toolchain.sh の全体で 14 秒）が、ハッシュで確かめる 2 MB の取得になる。ruby/setup-ruby と fastlane のキャッシュの復元は ship ジョブの前半に足されるが、ship ジョブは export ジョブの成果物を 3 分 41 秒待っていた（2026-12-13 の配布）ので、その中に収まり、全体の時間には出ない。
+
 ## 秘密
 
 秘密の正は 1Password の保管庫 SrdCompanion で、オーナーが、秘密を 1 か所で人が見て管理できることを選んだ。repo の [secrets.op.env](../secrets.op.env) には参照（op://保管庫/アイテム/フィールド、どれも ID）だけを書き、CI と開発機の両方がこれを読む。GitHub に置く secret は、1Password に入るためのサービスアカウントのトークン OP_SERVICE_ACCOUNT_TOKEN だけである。自宅のホストには秘密を手で置かない。

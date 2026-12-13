@@ -6,16 +6,20 @@
 # Sentry の新しい CLI（コマンド名は sentry）。レジストリの sentry は旧い sentry-cli 2.x を指すので、npm の名前で書く。
 "npm:sentry" = "4.8.0"
 node = "24.24.0"
-# バックエンドのイメージ（backend/Dockerfile の python:3.12-slim、いまは 3.12.16）と同じ版。
+# バックエンドのイメージ（backend/Dockerfile の python:3.12.16-slim-trixie）と同じ版。
 python = "3.12.16"
 uv = "0.13.15"
-# fastlane の Gemfile.lock を作るのに使う。
+# fastlane の Gemfile.lock を作るのに使う。CI の ruby/setup-ruby も、ここの版を読む。
 ruby = "3.4.13"
 gh = "2.107.0"
 jq = "1.8.2"
 yq = "4.54.3"
 shellcheck = "0.12.0"
 actionlint = "1.7.12"
+
+[env]
+# bundle は既定でホームの ~/.bundle にキャッシュを書くので、リポジトリの中（git 管理外）に向ける。
+BUNDLE_USER_HOME = "{{config_root}}/.bundle"
 
 [settings]
 # mise exec が、mise.toml にあって未導入の道具をすべて入れてしまうのを止める。使う道具だけを mise install <道具> で入れる。

@@ -8,3 +8,4 @@ deploy/lxc-age.pub
 *.unitypackage
 # Python のバイトコード
 __pycache__/
+/.bundle/
