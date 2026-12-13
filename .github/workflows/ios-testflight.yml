@@ -47,8 +47,10 @@ jobs:
       - uses: actions/checkout@v4
       - run: $ios/unity.sh pull-start
       - run: grep -v '^#' $ios/config.env >> "$GITHUB_ENV"
-      - run: .github/scripts/op.sh install
-      - run: .github/scripts/op.sh load ASC_ISSUER_ID ASC_KEY_ID ASC_KEY_P8 ASSETS_REPO_SSH_KEY CI_ARTIFACT_KEY UNITY_EMAIL UNITY_PASSWORD UNITY_LICENSE
+      - uses: 1password/install-cli-action@v4.1.0
+        with:
+          version: 2.42.0
+      - run: python3 -I .github/scripts/op-load.py ASC_ISSUER_ID ASC_KEY_ID ASC_KEY_P8 ASSETS_REPO_SSH_KEY CI_ARTIFACT_KEY UNITY_EMAIL UNITY_PASSWORD UNITY_LICENSE
       - run: $ios/assets.sh ssh
       - run: $ios/assets.sh fetch "$AVATAR_NAME"
       - id: number
@@ -105,8 +107,10 @@ jobs:
       - run: sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | sort -V | tail -n1)"
       - uses: actions/checkout@v4
       - run: grep -v '^#' $ios/config.env >> "$GITHUB_ENV"
-      - run: .github/scripts/op.sh install
-      - run: .github/scripts/op.sh load ASC_ISSUER_ID ASC_KEY_ID ASC_KEY_P8 ASSETS_REPO_SSH_KEY MATCH_PASSWORD CI_ARTIFACT_KEY
+      - uses: 1password/install-cli-action@v4.1.0
+        with:
+          version: 2.42.0
+      - run: python3 -I .github/scripts/op-load.py ASC_ISSUER_ID ASC_KEY_ID ASC_KEY_P8 ASSETS_REPO_SSH_KEY MATCH_PASSWORD CI_ARTIFACT_KEY
       - run: $ios/assets.sh ssh
       - id: signing
         working-directory: app
@@ -155,8 +159,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: grep -v '^#' $ios/config.env >> "$GITHUB_ENV"
-      - run: .github/scripts/op.sh install
-      - run: .github/scripts/op.sh load ASC_ISSUER_ID ASC_KEY_ID ASC_KEY_P8
+      - uses: 1password/install-cli-action@v4.1.0
+        with:
+          version: 2.42.0
+      - run: python3 -I .github/scripts/op-load.py ASC_ISSUER_ID ASC_KEY_ID ASC_KEY_P8
       - env:
           GITHUB_TOKEN: ${{ github.token }}
         run: $ios/asc.sh wait-distributed "${{ needs.export.outputs.build_number }}"
