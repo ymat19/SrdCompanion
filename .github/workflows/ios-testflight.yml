@@ -50,7 +50,7 @@ jobs:
       - uses: 1password/install-cli-action@v4.1.0
         with:
           version: 2.42.0
-      - run: python3 -I .github/scripts/op-load.py ASC_ISSUER_ID ASC_KEY_ID ASC_KEY_P8 ASSETS_REPO_SSH_KEY CI_ARTIFACT_KEY UNITY_EMAIL UNITY_PASSWORD UNITY_LICENSE
+      - run: python3 -I .github/scripts/op-load.py ASC_ISSUER_ID ASC_KEY_ID ASC_KEY_P8 ASSETS_REPO_SSH_KEY CI_ARTIFACT_KEY UNITY_EMAIL UNITY_PASSWORD UNITY_LICENSE BACKEND_URL APP_TOKEN
       - run: $ios/assets.sh ssh
       - run: $ios/assets.sh fetch "$AVATAR_NAME"
       - id: number
