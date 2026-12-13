@@ -5,7 +5,7 @@ import UIKit
 
 // TranscriptionView.cs から呼ぶ。マイクの音声を SpeechPipeline に流し、出来事を (種類, 文字) の組で C# に返す。
 // 種類は permission、session、model、format、listening、level（"音量 dB|渡した秒数|タップの回数|AnalyzerInput の回数|エンジンの状態"）、
-// partial、final、error。
+// delay（5 秒ごと。結果が指す音声を渡してから結果が届くまでの秒数）、partial、final、error。
 public typealias SrdSpeechCallback = @convention(c) (UnsafePointer<CChar>?, UnsafePointer<CChar>?) -> Void
 
 @_cdecl("SrdSpeech_Start")
@@ -31,6 +31,8 @@ final class SrdSpeech: @unchecked Sendable {
     private var feedError: String?
     private var tapCount = 0
     private var inputCount = 0
+    private var partialDelays: [Double] = []
+    private var finalDelays: [Double] = []
 
     func start(callback: SrdSpeechCallback, localeIdentifier: String) {
         self.callback = callback
@@ -53,6 +55,12 @@ final class SrdSpeech: @unchecked Sendable {
         emit("permission", "granted")
 
         let pipeline = SpeechPipeline { [weak self] kind, text in self?.emit(kind, text) }
+        pipeline.onDelay = { [weak self] isFinal, seconds in
+            guard let self else { return }
+            lock.lock()
+            if isFinal { finalDelays.append(seconds) } else { partialDelays.append(seconds) }
+            lock.unlock()
+        }
         self.pipeline = pipeline
         try await pipeline.start(localeIdentifier: localeIdentifier)
 
@@ -66,8 +74,20 @@ final class SrdSpeech: @unchecked Sendable {
             restartEngine("start")
         }
 
+        var tick = 0
         while true {
             try await Task.sleep(for: .milliseconds(250))
+            tick += 1
+            // 5 秒ごとに、その間に届いた結果の遅れをまとめて出す（結果ごとに出すとログが多すぎる）。
+            if tick % 20 == 0 {
+                lock.lock()
+                let partials = partialDelays
+                let finals = finalDelays
+                partialDelays = []
+                finalDelays = []
+                lock.unlock()
+                emit("delay", "partial \(Self.summarize(partials))  final \(Self.summarize(finals))")
+            }
             lock.lock()
             let level = peak > 0 ? 20 * log10(peak) : -160
             let seconds = fedSeconds
@@ -188,6 +208,13 @@ final class SrdSpeech: @unchecked Sendable {
             feedError = "\(error)"
             lock.unlock()
         }
+    }
+
+    // 件数と、最小・中央・最大の秒数。
+    private static func summarize(_ delays: [Double]) -> String {
+        guard !delays.isEmpty else { return "n=0" }
+        let sorted = delays.sorted()
+        return String(format: "n=%d min %.2f s med %.2f s max %.2f s", sorted.count, sorted[0], sorted[sorted.count / 2], sorted[sorted.count - 1])
     }
 
     private static func describe(_ session: AVAudioSession) -> String {

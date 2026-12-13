@@ -1,4 +1,5 @@
 import AVFoundation
+import CoreMedia
 import Foundation
 import Speech
 
@@ -15,6 +16,14 @@ final class SpeechPipeline: @unchecked Sendable {
     private(set) var format: AVAudioFormat?
     // 解析器に AnalyzerInput を渡した回数。音声が解析器まで届いているかを、ログで確かめるために数える。
     private(set) var inputCount = 0
+    // 結果が届くまでの遅れを知らせる（確定か, 秒）。秒は、結果が指す音声の終わりを渡してから、届くまで。
+    var onDelay: (@Sendable (Bool, Double) -> Void)?
+
+    // 解析器の時間軸の上で、渡した音声の終わり（秒）と、渡した時刻（systemUptime）の組。AnalyzerInput に
+    // bufferStartTime を付けないので、解析器の時間軸は渡した長さの累計と一致する。feed と結果の読み取りが触る。
+    private let marksLock = NSLock()
+    private var fedAudio: Double = 0
+    private var fedMarks: [(audioEnd: Double, uptime: TimeInterval)] = []
 
     init(report: @escaping @Sendable (String, String) -> Void) {
         self.report = report
@@ -28,11 +37,15 @@ final class SpeechPipeline: @unchecked Sendable {
         guard let locale = await SpeechTranscriber.supportedLocale(equivalentTo: Locale(identifier: localeIdentifier)) else {
             throw PipelineError("SpeechTranscriber does not support \(localeIdentifier)")
         }
+        // Apple の見本は volatileResults だけだが、文書の preset の表で「ライブの音声をすぐに文字にする」
+        // progressiveTranscription は fastResults も有効にしている。fastResults は文脈の窓を小さくして結果の遅れを
+        // 減らす（文書）。見本と同じ指定のビルド 318 では、約 11.5 秒おきに途中経過と確定がまとめて届いた。
         let transcriber = SpeechTranscriber(
-            locale: locale, transcriptionOptions: [], reportingOptions: [.volatileResults], attributeOptions: [])
-        try await begin(module: transcriber, localeIdentifier: locale.identifier) { [report] in
+            locale: locale, transcriptionOptions: [], reportingOptions: [.volatileResults, .fastResults], attributeOptions: [])
+        try await begin(module: transcriber, localeIdentifier: locale.identifier) { [report, weak self] in
             for try await result in transcriber.results {
                 report(result.isFinal ? "final" : "partial", String(result.text.characters))
+                self?.measureDelay(isFinal: result.isFinal, audioEnd: result.range.end)
             }
         }
     }
@@ -59,6 +72,9 @@ final class SpeechPipeline: @unchecked Sendable {
         let (sequence, input) = AsyncStream.makeStream(of: AnalyzerInput.self)
         self.input = input
 
+        // 最初の音声が届いてから行う準備を、先に済ませる（文書: 最初の入力の解析の遅れを減らす）。
+        try await analyzer.prepareToAnalyze(in: format)
+
         Task { [report] in
             do {
                 try await consume()
@@ -74,9 +90,28 @@ final class SpeechPipeline: @unchecked Sendable {
     func feed(_ buffer: AVAudioPCMBuffer) throws -> Double {
         guard let format, let input else { return 0 }
         let converted = try convert(buffer, to: format)
+        let seconds = Double(converted.frameLength) / format.sampleRate
+        marksLock.lock()
+        fedAudio += seconds
+        fedMarks.append((fedAudio, ProcessInfo.processInfo.systemUptime))
+        // 結果は数十秒より前の音声を指さないので、直近の数分だけ残す。
+        if fedMarks.count > 4000 { fedMarks.removeFirst(2000) }
+        marksLock.unlock()
         input.yield(AnalyzerInput(buffer: converted))
         inputCount += 1
-        return Double(converted.frameLength) / format.sampleRate
+        return seconds
+    }
+
+    private func measureDelay(isFinal: Bool, audioEnd: CMTime) {
+        guard let onDelay, audioEnd.isNumeric else { return }
+        let end = audioEnd.seconds
+        let now = ProcessInfo.processInfo.systemUptime
+        marksLock.lock()
+        let fedAt = fedMarks.first(where: { $0.audioEnd >= end - 0.001 })?.uptime
+        marksLock.unlock()
+        if let fedAt {
+            onDelay(isFinal, now - fedAt)
+        }
     }
 
     // 入力を閉じ、残りを確定させる。マイクで聞き続ける間は呼ばない。

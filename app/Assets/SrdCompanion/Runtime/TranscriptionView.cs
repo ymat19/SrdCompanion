@@ -27,6 +27,7 @@ namespace SrdCompanion
         string session = "";
         string error;
         string level = "";
+        string delay = "";
         string partial = "";
         readonly List<string> finals = new();
         int resultCount;
@@ -82,6 +83,9 @@ namespace SrdCompanion
                         var parts = e.text.Split('|');
                         level = $"level {parts[0]} dB  fed {parts[1]} s  taps {parts[2]}  inputs {parts[3]}  engine {parts[4]}";
                         break;
+                    case "delay":
+                        delay = e.text;
+                        break;
                     case "partial":
                         partial = e.text;
                         CountResult();
@@ -132,6 +136,7 @@ namespace SrdCompanion
                 $"mic: {microphone}  {level}",
                 $"results: {resultCount}  {SinceResult()}",
             };
+            if (!string.IsNullOrEmpty(delay)) lines.Add($"delay: {delay}");
             if (!string.IsNullOrEmpty(session)) lines.Add($"audio session: {session}");
             if (!string.IsNullOrEmpty(format)) lines.Add(format);
             if (error != null) lines.Add($"ERROR: {error}");
