@@ -1,0 +1,9 @@
+{
+  "request": {
+    "method": "POST",
+    "urlPath": "/e2e/speak"
+  },
+  "response": {
+    "status": 200
+  }
+}

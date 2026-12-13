@@ -2,12 +2,16 @@
 # e2e: 作ったアプリ（シミュレータ版）を iOS シミュレータで動かし、本物の会話バックエンド（backend/、AIAvatarKit）と会話させて
 # XCUITest で確かめる。バックエンドの上流（LLM の OpenAI 互換 API と Aniwaffle TTS）だけを WireMock の偽物にする。
 # 引数: <.app のパス>
-# 確かめること: 起動する／話しかけた言葉（ChatdollKit の SocketServer で送る）に返事が吹き出しに出る（タグは出ない）／
+# 確かめること: 起動する／声で話しかけると（ホストの仮想オーディオデバイス BlackHole を入力にし、say で日本語を流す）、
+#   マイク → VAD → 端末内の音声認識 → /chat の経路で受けて、返事が吹き出しに出る（タグは出ない）／
 #   アプリとバックエンドの取り決め（/chat の SSE、/synthesize の WAV、アプリのトークン、system_prompt_params）が通る／
 #   バックエンドが LLM と TTS を呼ぶ（WireMock の記録。システムプロンプトの {faces} などがアプリの値で埋まっている）／
 #   つながらない表示が出ない。
 # 確かめられないこと: 口の動きと声の聞こえ方（XCUITest からは見えない）。本物の Claude と Aniwaffle の応答（偽物で置き換える）。
-# 必要: SIM_UDID（boot-simulator.sh）、applesimutils、xcodegen、java、uv、APP_TOKEN（アプリに焼いたトークン。バックエンドに渡す）
+#   実機のエコー除去つきネイティブマイク（ChatdollKit の libIOSNativeMicrophonePlugin.a は arm64 の実機専用で、シミュレータ版では外す。
+#   シミュレータ版は Unity 標準のマイク）。
+# 必要: SIM_UDID（boot-simulator.sh）、applesimutils、xcodegen、java、uv、APP_TOKEN（アプリに焼いたトークン。バックエンドに渡す）、
+#   ホストの既定の入力が BlackHole 2ch（ios.yml の e2e ジョブが入れて切り替える）、say の日本語の声 Kyoko
 set -euo pipefail
 APP="$1"
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -41,7 +45,25 @@ mkdir -p "$OUT/backend-data"
 for i in $(seq 120); do curl -fs "$BACKEND_URL/healthz" >/dev/null && break; sleep 1; done
 curl -fs "$BACKEND_URL/healthz" >/dev/null || { echo "::error::バックエンドが起動しない"; tail -80 "$OUT/backend.log"; exit 1; }
 
-cleanup() { xcrun simctl shutdown "$UDID" >/dev/null 2>&1 || true; xcrun simctl delete "$UDID" >/dev/null 2>&1 || true; }
+# --- 話しかける声。XCUITest が WireMock の /e2e/speak に合図を送ったら（WireMock の管理 API の記録で待つ）、say で BlackHole に1回流す。
+# アプリの返事の声はホストの既定の出力に出る（BlackHole ではない）ので、マイクには戻らない
+SPEECH="こんにちは"
+say -v '?' | grep -q '^Kyoko ' || { echo "::error::say に日本語の声 Kyoko が無い（話しかけられない）"; exit 1; }
+(
+  for i in $(seq 600); do
+    n=$(curl -fs -X POST "$UPSTREAM/__admin/requests/count" -H 'Content-Type: application/json' -d '{"method":"POST","urlPath":"/e2e/speak"}' \
+      | python3 -c 'import json,sys; print(json.load(sys.stdin)["count"])' 2>/dev/null || echo 0)
+    if (( n >= 1 )); then
+      echo "$(date -u '+%H:%M:%S') say: $SPEECH" >> "$OUT/speak.log"
+      say -v Kyoko -a "BlackHole 2ch" "$SPEECH" >> "$OUT/speak.log" 2>&1
+      exit 0
+    fi
+    sleep 0.5
+  done
+) &
+speaker=$!
+
+cleanup() { kill "$speaker" >/dev/null 2>&1 || true; xcrun simctl shutdown "$UDID" >/dev/null 2>&1 || true; xcrun simctl delete "$UDID" >/dev/null 2>&1 || true; }
 trap cleanup EXIT
 xcrun simctl bootstatus "$UDID" -b >/dev/null
 xcrun simctl install "$UDID" "$APP"
@@ -60,11 +82,13 @@ xcrun simctl spawn "$UDID" log config --mode "private_data:on" \
   || echo "::warning::シミュレータの統合ログで private_data を有効にできない（失敗時のアプリのログが <private> で伏せられる）"
 log_start=$(date '+%Y-%m-%d %H:%M:%S')
 status=0
-TEST_RUNNER_SRDC_E2E_BACKEND_URL="$BACKEND_URL" TEST_RUNNER_SRDC_E2E_SENTRY_DSN="http://e2e@127.0.0.1:18080/1" xcodebuild test \
+TEST_RUNNER_SRDC_E2E_BACKEND_URL="$BACKEND_URL" TEST_RUNNER_SRDC_E2E_SENTRY_DSN="http://e2e@127.0.0.1:18080/1" \
+TEST_RUNNER_SRDC_E2E_SPEAK_URL="$UPSTREAM/e2e/speak" xcodebuild test \
   -project "$HERE/ui-tests/SrdcE2E.xcodeproj" -scheme SrdcE2E \
   -destination "id=$UDID" -derivedDataPath "$OUT/ui-dd" -resultBundlePath "$OUT/e2e.xcresult" \
   CODE_SIGNING_ALLOWED=NO > "$OUT/xcodebuild-test.log" 2>&1 || status=$?
 grep -E "Test Case|error:|failed|XCTAssert" "$OUT/xcodebuild-test.log" | tail -40 || true
+cat "$OUT/speak.log" 2>/dev/null || echo "話しかける声は出していない（テストから合図が来なかった）"
 
 # --- バックエンドが上流を呼んだか（WireMock の記録）
 count() {

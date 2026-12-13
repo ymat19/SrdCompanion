@@ -14,7 +14,18 @@ import UIKit
 
 // MARK: 状態
 
-enum SrdcConnection: Int32 { case connecting = 0, online = 1, offline = 2 }
+enum SrdcConnection: Int32 {
+    case connecting = 0, online = 1, offline = 2
+
+    /// 読み上げ用（マイクボタンの accessibilityValue）。ci/e2e/ui-tests は online の文で、話しかけてよいかを待つ
+    var spokenName: String {
+        switch self {
+        case .connecting: "接続しています"
+        case .online: "つながっています"
+        case .offline: "つながっていません"
+        }
+    }
+}
 enum SrdcCompanionState: Int32 { case idle = 0, listening = 1, thinking = 2, speaking = 3 }
 
 @MainActor
@@ -173,6 +184,8 @@ struct SrdcMicButton: View {
         .opacity(ready || model.muted ? 1 : 0.55)
         .sensoryFeedback(.selection, trigger: model.muted)
         .accessibilityLabel(model.muted ? "マイクをオンにする" : "マイクをオフにする")
+        // 薄く出している「接続待ち」を、読み上げ（と e2e の XCUITest）にも伝える
+        .accessibilityValue(model.connection.spokenName)
         .accessibilityIdentifier("srdc.mic")
     }
 }

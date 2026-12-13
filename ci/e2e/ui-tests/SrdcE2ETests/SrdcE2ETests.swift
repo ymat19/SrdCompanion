@@ -1,16 +1,19 @@
-// e2e（XCUITest）。シミュレータに入れた SrdCompanion を起動し、話しかける言葉を ChatdollKit 標準の外部入力（SocketServer）で送り、
-// 返事が画面の吹き出し（SwiftUI）に出るまでを確かめる。バックエンドは本物（backend/）で、その上流の LLM と TTS だけが WireMock（ci/e2e/wiremock）。
+// e2e（XCUITest）。シミュレータに入れた SrdCompanion を起動し、ホストのマイク（仮想オーディオデバイス BlackHole）から声で話しかけ、
+// 返事が画面の吹き出し（SwiftUI）に出るまでを確かめる。声は ci/e2e/run.sh が出す: テストが WireMock の /e2e/speak に合図を送ると、
+// run.sh が say で BlackHole に日本語を流す（シミュレータの入力はホストの既定の入力。BlackHole にしてある）。
+// アプリはマイク → VAD → 端末内の音声認識（AppleSpeechListener）→ /chat の、利用者と同じ経路で受ける。
+// ただしシミュレータ版のマイクは Unity 標準のもの（実機のエコー除去つきネイティブマイクは arm64 の実機専用のライブラリで、外している）。
+// バックエンドは本物（backend/）で、その上流の LLM と TTS だけが WireMock（ci/e2e/wiremock）。
 // /chat と /synthesize に届いたかは、テストの後に ci/e2e/run.sh が WireMock の記録で確かめる。
 // 口の動きと声の聞こえ方は、ここでは確かめられない（XCUITest からは見えない）。
-import Network
 import XCTest
 
 final class SrdcE2ETests: XCTestCase {
     static let bundleId = "com.ymat19.srdcompanion"
-    // BuildIOS.E2eSocketPort と同じ
-    static let socketPort: UInt16 = 18090
     // ci/e2e/wiremock/mappings/llm.json の返事（タグを除いたもの）
     static let expectedReply = "こんにちは、テストの返事だよ。"
+    // SrdcUI.swift の SrdcConnection.online の読み上げ（マイクボタンの accessibilityValue）
+    static let online = "つながっています"
 
     func testConversation() throws {
         let env = ProcessInfo.processInfo.environment
@@ -29,8 +32,15 @@ final class SrdcE2ETests: XCTestCase {
         // アバターが画面に描かれている（以前の e2e の check.py と同じ判定）
         assertAvatarDrawn(app.screenshot())
 
-        // 話しかける（SocketServer が待ち受けを始めるまで、つながるまで送り直す）
-        try send("こんにちは", until: Date().addingTimeInterval(60))
+        // バックエンドにつながってから、声で話しかける（run.sh が合図を受けて BlackHole に声を流す）
+        let connected = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", Self.online), object: mic)
+        XCTAssertEqual(XCTWaiter().wait(for: [connected], timeout: 60), .completed, "バックエンドにつながらない: \(String(describing: mic.value))")
+        try speak(URL(string: try XCTUnwrap(env["SRDC_E2E_SPEAK_URL"], "SRDC_E2E_SPEAK_URL（TEST_RUNNER_ 付きで渡す）が無い"))!)
+
+        // 声が文字になり、利用者の吹き出しに出る（ここで落ちれば、マイクか音声認識で止まっている）
+        let heard = app.staticTexts["srdc.userBubble"]
+        XCTAssertTrue(heard.waitForExistence(timeout: 60), "話しかけた声が文字にならない（利用者の吹き出しが出ない）")
+        attachScreenshot(app, "heard")
 
         // 返事の吹き出しに WireMock の返事が出る
         let reply = app.staticTexts["srdc.replyBubble"]
@@ -46,50 +56,19 @@ final class SrdcE2ETests: XCTestCase {
         XCTAssertFalse(app.buttons["srdc.offline"].exists, "サーバーにつながっていない表示が出ている")
     }
 
-    /// ExternalInboundMessage の JSON を1行で送る（ChatdollKit の SocketServer の形）
-    private func send(_ text: String, until deadline: Date) throws {
-        let message: [String: Any] = ["Endpoint": "dialog", "Operation": "process", "Text": text, "Priority": 0]
-        var line = try JSONSerialization.data(withJSONObject: message)
-        line.append(0x0A)
-        var lastError: Error?
-        while Date() < deadline {
-            do {
-                try sendOnce(line)
-                return
-            } catch {
-                lastError = error
-                Thread.sleep(forTimeInterval: 2)
-            }
-        }
-        XCTFail("SocketServer に送れない: \(String(describing: lastError))")
-    }
-
-    private func sendOnce(_ data: Data) throws {
-        let connection = NWConnection(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: Self.socketPort)!, using: .tcp)
-        let done = DispatchSemaphore(value: 0)
-        var failure: Error?
-        connection.stateUpdateHandler = { state in
-            switch state {
-            case .ready:
-                connection.send(content: data, completion: .contentProcessed { error in
-                    failure = error
-                    connection.cancel()
-                    done.signal()
-                })
-            case .failed(let error), .waiting(let error):
-                failure = error
-                connection.cancel()
-                done.signal()
-            default:
-                break
-            }
-        }
-        connection.start(queue: .global())
-        if done.wait(timeout: .now() + 5) == .timedOut {
-            connection.cancel()
-            throw URLError(.timedOut)
-        }
-        if let failure { throw failure }
+    /// run.sh に声を出す合図を送る（WireMock の /e2e/speak。run.sh は WireMock の記録でこれを待つ）
+    private func speak(_ url: URL) throws {
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.timeoutInterval = 10
+        let done = expectation(description: "speak")
+        var status = 0
+        URLSession.shared.dataTask(with: request) { _, response, _ in
+            status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            done.fulfill()
+        }.resume()
+        wait(for: [done], timeout: 15)
+        XCTAssertEqual(status, 200, "声を出す合図を送れない")
     }
 
     /// アバターが描かれているか。画面の左右の端（アバターのいない帯）の平均を背景とし、中央（上下 1/4 はマイク・吹き出しの UI なので除く）の
