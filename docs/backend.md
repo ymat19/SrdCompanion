@@ -86,13 +86,15 @@ api の `GET /health` は認証なしで開け、起動時の確認の結果を�
 | 置き場 | 中身 | 読み方 |
 |---|---|---|
 | docker のログ（ドライバは local） | api と relay の uvicorn のログ。各行に時差つきの時刻が付く。1 つのコンテナにつき 20MB のファイルを 5 つまで、圧縮して回す | ホストで `docker logs backend-api-1`、`docker logs backend-relay-1` |
-| Sentry（組織 tmp-on、プロジェクト srdcompanion-backend、環境 home、リリースはイメージのコミット） | 500 系の例外をイベントとして。INFO 以上のログを Sentry のログとして。どちらにも service の札（api か relay）が付く | Sentry の画面か、`sentry issue list tmp-on/srdcompanion-backend`、`sentry log list` |
+| Sentry（組織 tmp-on、プロジェクト srdcompanion-backend、環境 home、リリースはイメージのコミット） | 500 系の例外をイベントとして。INFO 以上のログを Sentry のログとして。どちらにも service（api か relay）が付く。イベントでは札（tag）、ログでは属性 | Sentry の画面か、`mise exec npm:sentry -- sentry issue list tmp-on/srdcompanion-backend`、`mise exec npm:sentry -- sentry log list tmp-on/srdcompanion-backend` |
 
 docker の既定のドライバ json-file はログを回さず、ホストのディスクを埋めていくので、Docker の勧めに従って local にしている。
 
 Sentry の Python SDK（sentry-sdk 3.1.0）は、既定では要求の本文、要求元の IP、例外が起きた所のローカル変数、LLM の入出力まで送る。どれも会話の中身か個人の情報になるので、sentry_setup.py の data_collection で送らないようにしている。ヘッダは、名前に auth や token を含むもの（Authorization など）を SDK が `[Filtered]` に置き換える。アクセスログ（uvicorn.access）の行には要求元の IP が入るので、Sentry のログにもイベントの履歴（breadcrumb）にも入れない。AIAvatarKit は会話の文を INFO のログに出すが、そのロガーはルートの WARNING に従って INFO を記録しないので、Sentry にも行かない。ルートのレベルを INFO に上げると会話が Sentry に流れる。
 
-アプリが送る sentry-trace と baggage のヘッダは、SDK の FastAPI の連携が受け取り、api のイベントとログを同じトレースにつなぐ。api が relay を呼ぶときはそのヘッダを付け直すので、relay の分も同じトレースになる。アプリがそのトレースを記録すると決めていれば、api と relay の区間（スパン）も送られる。トレースのヘッダを付けるのは relay への呼び出しだけで、Aniwaffle には付けない。2026-12-13 に、Sentry の受け口の代わりを手元に立てて確かめた。アプリ役が送った trace_id が relay の例外のイベントと api のエラーのログに付き、届いたものに APP_TOKEN、会話の文、要求元の IP は入っていなかった。
+アプリが送る sentry-trace と baggage のヘッダは、SDK の FastAPI の連携が受け取り、api のイベントとログに同じ trace_id を付ける。api が relay を呼ぶときはそのヘッダを付け直すので、relay の分も同じ trace_id になる。トレースのヘッダを付けるのは relay への呼び出しだけで、Aniwaffle には付けない。アプリの記録とは、trace_id で突き合わせる（`mise exec npm:sentry -- sentry log list tmp-on/<trace_id>`）。
+
+2026-12-13 に、2 通りで確かめた。手元では Sentry の受け口の代わりを立て、アプリ役が送った trace_id が relay の例外のイベントと api のエラーのログに付くこと、届いたものに APP_TOKEN、会話の文、要求元の IP が入っていないことを見た。本物の Sentry では、自宅のホストの起動時のログが届き、手元から同じ設定の SDK で送った例外とエラーのログ（環境 dev-check）が、受け継いだ trace_id のまま届いた。ふだんの /chat と /synthesize は、エラーが無ければ Sentry に何も残さない（アクセスログは送らず、AIAvatarKit の INFO は記録されない）。区間（スパン）は、アプリがそのトレースを記録すると決めていれば SDK が送るが、本物の Sentry では、ホストの分も手元の分も 3 分待ってトレースの一覧に出なかった。SDK 3.x は区間を span という新しい形で送り、このプロジェクトではそれが取り込まれていないと見ている（推測）。そのため、アプリのトレースの流れの図には、バックエンドの区間は出ない。
 
 ## 実測（2026-12-13）
 
