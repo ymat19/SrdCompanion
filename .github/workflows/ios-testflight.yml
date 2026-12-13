@@ -23,6 +23,11 @@ concurrency:
   group: ios-testflight
   cancel-in-progress: false
 
+# 既定の shell は -e だけで pipefail がなく、Unity の失敗がログのフィルタの成功に隠れる。
+defaults:
+  run:
+    shell: bash
+
 env:
   UNITY_VERSION: 6000.3.30f1
   BUNDLE_ID: com.ymat19.srdcompanion
@@ -236,10 +241,6 @@ jobs:
   ship:
     runs-on: macos-26
     timeout-minutes: 60
-    # 既定の shell は -e だけで pipefail がない。
-    defaults:
-      run:
-        shell: bash
     env:
       ASSETS_REPO: git@github.com:ymat19/SrdCompanion-assets.git
       FASTLANE_SKIP_UPDATE_CHECK: "1"
