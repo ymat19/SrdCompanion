@@ -194,6 +194,8 @@ flowchart LR
 
 DSN はアプリ用とバックエンド用の 2 つで、秘密と同じく 1Password の項目 Sentry DSN app と Sentry DSN backend が正である。SENTRY_DSN_APP は、ios-testflight の export ジョブが読み、BACKEND_URL や APP_TOKEN と同じく環境変数で Unity の書き出しに渡す。SENTRY_DSN_BACKEND は、backend-secrets が BACKEND_SECRETS の 1 つとして自宅のホストに配り、compose.yaml の env_file で api と relay に入る。2 つの項目には、いまは https://0000000000000000000000000000000a@o0.ingest.sentry.io/0 という、形式だけ正しく、どこにも届かない仮の DSN が入っている。本物が届いたら項目の値を入れ替えるだけで、secrets.op.env の参照は変えない。仮の値を渡すための入力を ios-testflight の workflow_dispatch に足さなかったのは、本物に替えたあとに使われない入力が残るからである。
 
+アプリでは、Sentry の Unity SDK がシーンを読む前に初期化される。C# の例外と Debug.LogError は Sentry のイベントに、Debug.Log と警告は構造化ログ（Logs）になる。設定は app/Assets/SrdCompanion/Editor/SentryConfig.cs がビルドのたびにコードで作る。リリース名は srdcompanion@<版>+<ビルド番号>、環境名は testflight なので、どのビルドのログかを Sentry で絞れる。Swift の os.Logger は Sentry に届かない。そのため SrdSpeech.swift の出来事（許可、認識モデル、音声のセッション、マイクの状態、エラー）は、C# へのコールバックを経て TranscriptionView が Debug.Log に出し、構造化ログとして届く。os.Logger の方は subsystem com.ymat19.srdcompanion（category は permission、audio、speech）で、iPhone を Mac につないだときの Console で読める。
+
 Sentry の認証トークンは CI に渡さず、dSYM や IL2CPP の行番号の情報は Sentry に送らない。ネイティブのクラッシュのスタックは記号化されずアドレスのままになるが、配布の速さ（dSYM を作らない）を保ち、Sentry に書き込める秘密を CI に増やさないことを選んだ。
 
 送らないものは、SpeechAnalyzer が認識した文字、会話の本文（利用者の発話と Claude の返答）、APP_TOKEN や match の合言葉などの秘密である。会話の中身はオーナーの私的な話で、外のサービスに出さない。ログには、出来事の名前、秒数、状態、エラーの種類だけを書く。
