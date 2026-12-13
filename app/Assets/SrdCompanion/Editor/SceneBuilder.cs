@@ -62,8 +62,10 @@ namespace SrdCompanion.Editor
             var userWindow = MessageWindow(canvas.transform, "UserMessageWindow", font, new Vector2(0.05f, 0.28f), new Vector2(0.95f, 0.37f));
             var characterWindow = MessageWindow(canvas.transform, "CharacterMessageWindow", font, new Vector2(0.05f, 0.13f), new Vector2(0.95f, 0.27f));
 
-            // 並びは本家のプレハブ（Extension/VRM/AIAvatarVRM.prefab）に合わせる。ただし Awake の順は並びでは
-            // 決まらないので、ModelControllerWiring がほかより先に ModelController の参照を入れる。
+            // 並びは、本家 eb5ad8f の Extension/VRM/AIAvatarVRM.prefab（この repo には写していない）と同じく、AIAvatar、
+            // ModelController、FaceController、SpeechController、DialogProcessor、LLMContentProcessor、マイク、AudioSource、
+            // uLipSync、VRM の表情とまばたきの順にする。ただし Awake の順は並びでは決まらないので、
+            // ModelControllerWiring がほかより先に ModelController の参照を入れる。
             var avatar = new GameObject("AIAvatar");
             avatar.AddComponent<ModelControllerWiring>();
             var aiAvatar = avatar.AddComponent<AIAvatar>();

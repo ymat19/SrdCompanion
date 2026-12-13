@@ -33,11 +33,29 @@ namespace SrdCompanion
         void OnEnable()
         {
             listener.NativeEventReceived += Receive;
+            Application.logMessageReceived += ShowLoggedError;
         }
 
         void OnDisable()
         {
             listener.NativeEventReceived -= Receive;
+            Application.logMessageReceived -= ShowLoggedError;
+        }
+
+        // ChatdollKit は POST /chat と POST /synthesize の失敗を Debug.LogError に出すだけで、AIAvatar は黙って聞き取りに
+        // 戻る（合成の失敗は DialogProcessor.OnErrorAsync にも届かない）。ChatdollKit は変えないので、ログから拾って
+        // 理由を画面に出す。分かっている失敗は日本語の理由に読み替え、元の 1 行目を添える。
+        void ShowLoggedError(string message, string stackTrace, LogType type)
+        {
+            if (type != LogType.Error && type != LogType.Exception) return;
+            var firstLine = message.Split('\n')[0];
+            if (firstLine.Length > 160) firstLine = firstLine.Substring(0, 160) + "…";
+            string reason = null;
+            if (message.Contains("text-to-speech")) reason = "声を作れなかった（POST /synthesize）";
+            else if (message.Contains("AIAvatarKit ends with error") && message.Contains("401")) reason = "バックエンドが合言葉を受け付けない（POST /chat が 401）";
+            else if (message.Contains("AIAvatarKit ends with error") && message.Contains("ConnectionError")) reason = "バックエンドにつながらない（POST /chat）";
+            else if (message.Contains("AIAvatarKit ends with error")) reason = "返答を受け取れなかった（POST /chat）";
+            error = $"{(reason != null ? reason + " — " : "")}{firstLine}（{System.DateTime.Now:HH:mm:ss}）";
         }
 
         void Update()
