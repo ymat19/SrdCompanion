@@ -1,4 +1,4 @@
-# SrdCompanionmain に push すると、3 つのジョブが同時に始まり、7 分前後で内部テスターが TestFlight から入れられる状態になる。流れの図と、各手で縮めた時間は [docs/architecture.md](docs/architecture.md#アプリが-testflight-に届くまで) にある。
+# SrdCompanionmain に push すると、3 つのジョブが同時に始まり、5 分前後で内部テスターが TestFlight から入れられる状態になる。流れの図と、各手で縮めた時間は [docs/architecture.md](docs/architecture.md#アプリが-testflight-に届くまで) にある。
 
 | ジョブ | ランナー | すること | 使う secret |
 |---|---|---|---|
@@ -91,7 +91,7 @@ MVP を段階に分けて作り、各段で TestFlight に配って実機で触�
 
 ## アプリの配り方
 
-main に push すると、3 つのジョブが同時に始まり、7 分前後で内部テスターが TestFlight から入れられる状態になる。流れの図と、各手で縮めた時間は [docs/architecture.md](docs/architecture.md#アプリが-testflight-に届くまで) にある。
+main に push すると、3 つのジョブが同時に始まり、5 分前後で内部テスターが TestFlight から入れられる状態になる。流れの図と、各手で縮めた時間は [docs/architecture.md](docs/architecture.md#アプリが-testflight-に届くまで) にある。
 
 | ジョブ | ランナー | すること | 使う secret |
 |---|---|---|---|
