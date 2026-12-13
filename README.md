@@ -87,12 +87,12 @@ MVP を段階に分けて作り、各段で TestFlight に配って実機で触�
 
 ## アプリの配り方
 
-main に push すると、3 つのジョブが同時に始まり、5 分前後で内部テスターが TestFlight から入れられる状態になる。流れの図と、各手で縮めた時間は [docs/architecture.md](docs/architecture.md#アプリが-testflight-に届くまで) にある。
+main に push すると、3 つのジョブが同時に始まり、6〜7 分前後で内部テスターが TestFlight から入れられる状態になる。流れの図と、各手で縮めた時間は [docs/architecture.md](docs/architecture.md#アプリが-testflight-に届くまで) にある。
 
 | ジョブ | ランナー | すること | 使う secret |
 |---|---|---|---|
 | export | Linux | 素材リポジトリから VRM（既定は IMERIS、手動実行の avatar で選べる）と待機アニメを写し、TestFlight にある最新のビルド番号に 1 を足し、Unity 入りのイメージ（unityci/editor）で有効化して iOS の Xcode プロジェクトへ書き出し、ライセンスを返却する（失敗しても必ず返す）。Library は暗号化して actions/cache に置き、Xcode プロジェクトも暗号化して ship に渡す（ライセンス素材が入り、公開リポジトリの成果物やキャッシュは外から読めるため。受け渡しの成果物は受け取ったらすぐ消す）。Unity の出力はすべてフィルタに通し、シリアルとその一部を伏せる | ASC_*、UNITY_* |
-| ship | macOS | export と並行して match（readonly）で署名の素材を鍵束に入れ、Xcode プロジェクトが上がりしだい ipa を作り、App Store Connect API の build uploads で直送する（失敗したら altool で送り直す）。Apple の処理は待たない | ASSETS_REPO_SSH_KEY、ASC_* |
+| ship | macOS | export と並行して match（readonly）で署名の素材を鍵束に入れ、Xcode プロジェクトが上がりしだい ipa を作り（IL2CPP の C++ は ccache で前の run の結果を再利用する）、App Store Connect API の build uploads で直送する（失敗したら altool で送り直す）。Apple の処理は待たない | ASSETS_REPO_SSH_KEY、ASC_* |
 | confirm | Linux | Apple の処理が済み、内部グループ「Internal」のテスターに配られたことを確かめ、ジョブのサマリに出す | ASC_* |
 
 app/ のシーン・ProjectSettings・.meta は、手元に 6000.3.30f1 がないため、CI の Unity が生成したもの（run の成果物 unity-generated）を取り込んだ。手元の Unity で app/ を開くときは 6000.3.30f1 を使う。版の違うエディタで開くと ProjectSettings が書き換わるので、その差分はコミットしない。
