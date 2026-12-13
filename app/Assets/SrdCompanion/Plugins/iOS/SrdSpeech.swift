@@ -1,10 +1,9 @@
 import AVFoundation
 import Foundation
-import Speech
+import os
 
-// TranscriptionView.cs から呼ぶ。出来事は (種類, 文字) の組で C# に返す。
-// 種類は permission、model、format、listening、level（"音量 dB|認識に渡した秒数"）、partial、final、error。
-// 音声の流し方は、Apple の見本 "Bringing advanced speech-to-text capabilities to your app" に合わせている。
+// TranscriptionView.cs から呼ぶ。マイクの音声を SpeechPipeline に流し、出来事を (種類, 文字) の組で C# に返す。
+// 種類は permission、session、model、format、listening、level（"音量 dB|認識に渡した秒数"）、partial、final、error。
 public typealias SrdSpeechCallback = @convention(c) (UnsafePointer<CChar>?, UnsafePointer<CChar>?) -> Void
 
 @_cdecl("SrdSpeech_Start")
@@ -14,17 +13,18 @@ public func SrdSpeech_Start(_ callback: SrdSpeechCallback, _ locale: UnsafePoint
 
 final class SrdSpeech: @unchecked Sendable {
     static let shared = SrdSpeech()
+    // 端末のシステムログ（Console や log stream）で、subsystem を絞って読めるようにする。
+    private static let log = Logger(subsystem: "com.ymat19.srdcompanion", category: "speech")
 
     private var callback: SrdSpeechCallback?
     private let engine = AVAudioEngine()
-    private var converter: AVAudioConverter?
-    private var progressObservation: NSKeyValueObservation?
+    private var pipeline: SpeechPipeline?
 
     // 以下はマイクのスレッドと、画面へ知らせるループの両方が触るので、lock の中で触る。
     private let lock = NSLock()
     private var peak: Float = 0
     private var fedSeconds: Double = 0
-    private var conversionFailed = false
+    private var feedError: String?
 
     func start(callback: SrdSpeechCallback, localeIdentifier: String) {
         self.callback = callback
@@ -45,76 +45,78 @@ final class SrdSpeech: @unchecked Sendable {
         }
         emit("permission", "granted")
 
-        guard SpeechTranscriber.isAvailable else {
-            emit("error", "SpeechTranscriber is not available on this device")
-            return
-        }
-        guard let locale = await SpeechTranscriber.supportedLocale(equivalentTo: Locale(identifier: localeIdentifier)) else {
-            emit("error", "SpeechTranscriber does not support \(localeIdentifier)")
-            return
-        }
-        let transcriber = SpeechTranscriber(
-            locale: locale, transcriptionOptions: [], reportingOptions: [.volatileResults], attributeOptions: [])
-        let analyzer = SpeechAnalyzer(modules: [transcriber])
-
-        if let request = try await AssetInventory.assetInstallationRequest(supporting: [transcriber]) {
-            emit("model", "downloading 0%")
-            progressObservation = request.progress.observe(\.fractionCompleted) { [weak self] progress, _ in
-                self?.emit("model", "downloading \(Int(progress.fractionCompleted * 100))%")
-            }
-            try await request.downloadAndInstall()
-            progressObservation = nil
-        }
-        emit("model", "installed (\(locale.identifier))")
-
-        guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [transcriber]) else {
-            emit("error", "SpeechAnalyzer has no compatible audio format")
-            return
-        }
-        let (sequence, input) = AsyncStream.makeStream(of: AnalyzerInput.self)
-
-        Task {
-            do {
-                for try await result in transcriber.results {
-                    emit(result.isFinal ? "final" : "partial", String(result.text.characters))
-                }
-                emit("error", "transcriber results ended")
-            } catch {
-                emit("error", "transcriber failed: \(error)")
-            }
-        }
-        try await analyzer.start(inputSequence: sequence)
+        let pipeline = SpeechPipeline { [weak self] kind, text in self?.emit(kind, text) }
+        self.pipeline = pipeline
+        try await pipeline.start(localeIdentifier: localeIdentifier)
 
         let session = AVAudioSession.sharedInstance()
+        emit("session", "before: \(Self.describe(session))")
         try session.setCategory(.playAndRecord, mode: .spokenAudio)
         try session.setActive(true, options: .notifyOthersOnDeactivation)
+        emit("session", "after: \(Self.describe(session))")
+        observe(session)
 
-        let node = engine.inputNode
-        let micFormat = node.outputFormat(forBus: 0)
-        emit("format", "mic \(Self.describe(micFormat)) -> analyzer \(Self.describe(format))")
-        node.installTap(onBus: 0, bufferSize: 4096, format: micFormat) { [weak self] buffer, _ in
-            self?.feed(buffer, format: format, input: input)
-        }
-        engine.prepare()
-        try engine.start()
-        emit("listening", "open")
+        try startEngine()
 
         while true {
             try await Task.sleep(for: .milliseconds(250))
             lock.lock()
             let level = peak > 0 ? 20 * log10(peak) : -160
             let seconds = fedSeconds
-            let failed = conversionFailed
+            let error = feedError
             peak = 0
+            feedError = nil
             lock.unlock()
             emit("level", String(format: "%.0f|%.1f", level, seconds))
-            if failed {
-                emit("error", "audio conversion to the analyzer format failed")
+            if let error {
+                emit("error", error)
             }
         }
     }
 
-    private func feed(_ buffer: AVAudioPCMBuffer, format: AVAudioFormat, input: AsyncStream<AnalyzerInput>.Continuation) {
+    // inputNode の形式は、セッションを有効にした後で、そのときの経路に合わせて決まる。経路や構成が変わると
+    // AVAudioEngine は止まるので、そのたびにここから付け直す。
+    private func startEngine() throws {
+        let node = engine.inputNode
+        node.removeTap(onBus: 0)
+        let micFormat = node.outputFormat(forBus: 0)
+        if let analyzerFormat = pipeline?.format {
+            emit("format", "mic \(SpeechPipeline.describe(micFormat)) -> analyzer \(SpeechPipeline.describe(analyzerFormat))")
+        }
+        guard micFormat.sampleRate > 0, micFormat.channelCount > 0 else {
+            emit("error", "microphone has no input format (\(SpeechPipeline.describe(micFormat)))")
+            return
+        }
+        node.installTap(onBus: 0, bufferSize: 4096, format: micFormat) { [weak self] buffer, _ in
+            self?.feed(buffer)
+        }
+        engine.prepare()
+        try engine.start()
+        emit("listening", "open")
+    }
+
+    private func observe(_ session: AVAudioSession) {
+        let center = NotificationCenter.default
+        center.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil) { [weak self] _ in
+            guard let self else { return }
+            emit("listening", "restarting after an audio configuration change")
+            do {
+                try startEngine()
+            } catch {
+                emit("error", "restarting the microphone failed: \(error)")
+            }
+        }
+        center.addObserver(forName: AVAudioSession.interruptionNotification, object: session, queue: nil) { [weak self] note in
+            let type = (note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt).flatMap(AVAudioSession.InterruptionType.init)
+            self?.emit("session", "interruption \(type == .began ? "began" : "ended")")
+        }
+        center.addObserver(forName: AVAudioSession.routeChangeNotification, object: session, queue: nil) { [weak self] note in
+            let reason = (note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt) ?? 0
+            self?.emit("session", "route changed (reason \(reason)): \(Self.describe(session))")
+        }
+    }
+
+    private func feed(_ buffer: AVAudioPCMBuffer) {
         var bufferPeak: Float = 0
         if let samples = buffer.floatChannelData?[0] {
             for i in 0..<Int(buffer.frameLength) {
@@ -122,53 +124,30 @@ final class SrdSpeech: @unchecked Sendable {
             }
         }
         do {
-            let converted = try convert(buffer, to: format)
-            input.yield(AnalyzerInput(buffer: converted))
+            let seconds = try pipeline?.feed(buffer) ?? 0
             lock.lock()
             peak = max(peak, bufferPeak)
-            fedSeconds += Double(converted.frameLength) / format.sampleRate
+            fedSeconds += seconds
             lock.unlock()
         } catch {
             lock.lock()
-            conversionFailed = true
+            feedError = "\(error)"
             lock.unlock()
         }
     }
 
-    // Apple の見本の BufferConverter と同じ。
-    private func convert(_ buffer: AVAudioPCMBuffer, to format: AVAudioFormat) throws -> AVAudioPCMBuffer {
-        guard buffer.format != format else {
-            return buffer
-        }
-        if converter == nil || converter?.outputFormat != format {
-            converter = AVAudioConverter(from: buffer.format, to: format)
-            converter?.primeMethod = .none
-        }
-        guard let converter else {
-            throw NSError(domain: "SrdSpeech", code: 1)
-        }
-        let capacity = AVAudioFrameCount((Double(buffer.frameLength) * format.sampleRate / buffer.format.sampleRate).rounded(.up))
-        guard let converted = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: capacity) else {
-            throw NSError(domain: "SrdSpeech", code: 2)
-        }
-        var conversionError: NSError?
-        var supplied = false
-        let status = converter.convert(to: converted, error: &conversionError) { _, status in
-            defer { supplied = true }
-            status.pointee = supplied ? .noDataNow : .haveData
-            return supplied ? nil : buffer
-        }
-        if status == .error {
-            throw conversionError ?? NSError(domain: "SrdSpeech", code: 3)
-        }
-        return converted
-    }
-
-    private static func describe(_ format: AVAudioFormat) -> String {
-        "\(Int(format.sampleRate))Hz \(format.channelCount)ch \(format.commonFormat.rawValue)"
+    private static func describe(_ session: AVAudioSession) -> String {
+        let inputs = session.currentRoute.inputs.map(\.portType.rawValue).joined(separator: ",")
+        let outputs = session.currentRoute.outputs.map(\.portType.rawValue).joined(separator: ",")
+        return "\(session.category.rawValue) \(session.mode.rawValue) \(Int(session.sampleRate))Hz inputAvailable=\(session.isInputAvailable) in=[\(inputs)] out=[\(outputs)]"
     }
 
     private func emit(_ kind: String, _ text: String) {
+        if kind == "level" {
+            Self.log.debug("\(kind, privacy: .public): \(text, privacy: .public)")
+        } else {
+            Self.log.notice("\(kind, privacy: .public): \(text, privacy: .public)")
+        }
         guard let callback else { return }
         kind.withCString { k in
             text.withCString { t in callback(k, t) }

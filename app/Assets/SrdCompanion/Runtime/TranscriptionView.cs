@@ -22,6 +22,7 @@ namespace SrdCompanion
         string microphone = "-";
         string fontStatus;
         string format = "";
+        string session = "";
         string error;
         string level = "";
         string partial = "";
@@ -46,8 +47,15 @@ namespace SrdCompanion
         {
             while (events.TryDequeue(out var e))
             {
+                if (e.kind != "level" && e.kind != "error")
+                {
+                    Debug.Log($"[SpeechAnalyzer] {e.kind}: {e.text}");
+                }
                 switch (e.kind)
                 {
+                    case "session":
+                        session = e.text;
+                        break;
                     case "permission":
                         permission = e.text;
                         break;
@@ -111,6 +119,7 @@ namespace SrdCompanion
                 $"results: {resultCount}  {sinceResult}",
                 $"font: {fontStatus}",
             };
+            if (!string.IsNullOrEmpty(session)) lines.Add($"audio session: {session}");
             if (!string.IsNullOrEmpty(format)) lines.Add(format);
             if (error != null) lines.Add($"ERROR: {error}");
             if (finals.Count > 0 || !string.IsNullOrEmpty(partial)) lines.Add("");
