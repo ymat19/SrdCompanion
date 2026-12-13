@@ -96,7 +96,7 @@ MVP を段階に分けて作り、各段で TestFlight に配って実機で触�
 | ship | macOS | export と並行して match（readonly）で署名の素材を鍵束に入れ、Xcode プロジェクトが上がりしだい ipa を作り（IL2CPP の C++ は ccache で前の run の結果を再利用する）、App Store Connect API の build uploads で直送する（失敗したら altool で送り直す）。Apple の処理は待たない | ASSETS_REPO_SSH_KEY、ASC_* |
 | confirm | Linux | Apple の処理が済み、内部グループ「Internal」のテスターに配られたことを確かめ、ジョブのサマリに出す | ASC_* |
 
-app/ のシーン・ProjectSettings・.meta は、手元に 6000.3.30f1 がないため、CI の Unity が生成したもの（run の成果物 unity-generated）を取り込んだ。手元の Unity で app/ を開くときは 6000.3.30f1 を使う。版の違うエディタで開くと ProjectSettings が書き換わるので、その差分はコミットしない。
+app/ のシーンは CI の Unity がビルドのたびに組み立て（app/Assets/SrdCompanion/Editor/SceneBuilder.cs）、コミットしない。C# を変えたら、CI を回す前に開発機の Unity 6000.7.0f1 で app/ の**コピー**を開き、コンパイルだけを確かめる。エディタを直に起動すると、NixOS ではライセンスのクライアントが libicu を見つけられずに落ちるので、Unity Hub の FHS 環境の中で動かす：`rsync -a --exclude Library --exclude fastlane app/ <作業用>/app/ && nice -n 19 taskset -c 0-3 "$(sed -n 's/.*"\(\/nix\/store\/[^"]*unityhub-fhs-env\)".*/\1/p' "$(readlink -f "$(command -v unityhub)")")" ~/Unity/Hub/Editor/6000.7.0f1/Editor/Unity -batchmode -nographics -quit -projectPath <作業用>/app -logFile <作業用>/compile.log` を実行し、ログの `error CS` を見る。ライセンスは手元の既存のもので通る。6000.7 では UniTask と UniGLTF のエディタ用コード（TreeView）が廃止扱いでエラーになるが、これは版の差で、CI の 6000.3.30f1 では出ない。それ以外の `error CS` がなく、Library/ScriptAssemblies の Assembly-CSharp.dll と Assembly-CSharp-Editor.dll ができていれば、型名や参照の誤りはない。iOS に限る `#if UNITY_IOS` の中（Xcode の後処理）は、手元に iOS モジュールがないので CI でしか確かめられない。版が違うので、コピーの ProjectSettings の差分は repo に戻さない。
 
 ## secret の確認
 
