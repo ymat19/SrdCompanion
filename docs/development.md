@@ -36,6 +36,8 @@ rm -r $r
 
 `grep` の名前を、そのとき要るものに変える。残りの回数は `mise exec -- op service-account ratelimit` で見える（この確認は数に入らない）。
 
+読んだ値には、App Store Connect の API キーや SSH 鍵、Unity の .ulf のように複数行にまたがるものがあり、読んだ出力を cut、grep、head、cat、sed などに通すと 2 行目以降がそのまま画面に出る。どの名前を読んだかは、参照だけが書かれた secrets.op.env の左辺で確かめ、読んだ出力には表示を伴うコマンドをかけない。値について確かめたいときは、変数に入れてからの長さ・行数・ハッシュだけを見て、先頭や末尾の数文字も出さない。
+
 ## Sentry を読む
 
 アプリとバックエンドのログとエラーは Sentry の組織 tmp-on に集まる。プロジェクトはアプリが srdcompanion-app、バックエンドが srdcompanion-backend である。認証は開発機の `~/.config/sentry/cli.db` にあり、ログインし直さずに読める。
