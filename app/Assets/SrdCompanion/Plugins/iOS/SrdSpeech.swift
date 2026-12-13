@@ -1,6 +1,7 @@
 import AVFoundation
 import Foundation
 import os
+import UIKit
 
 // TranscriptionView.cs から呼ぶ。マイクの音声を SpeechPipeline に流し、出来事を (種類, 文字) の組で C# に返す。
 // 種類は permission、session、model、format、listening、level（"音量 dB|渡した秒数|タップの回数|AnalyzerInput の回数|エンジンの状態"）、
@@ -60,9 +61,10 @@ final class SrdSpeech: @unchecked Sendable {
         try session.setCategory(.playAndRecord, mode: .spokenAudio)
         try session.setActive(true, options: .notifyOthersOnDeactivation)
         emit("session", "after: \(Self.describe(session))")
-        observe(session)
-
-        try startEngine()
+        await MainActor.run {
+            observe(session)
+            restartEngine("start")
+        }
 
         while true {
             try await Task.sleep(for: .milliseconds(250))
@@ -83,43 +85,82 @@ final class SrdSpeech: @unchecked Sendable {
         }
     }
 
-    // inputNode の形式は、セッションを有効にした後で、そのときの経路に合わせて決まる。経路や構成が変わると
-    // AVAudioEngine は止まるので、そのたびにここから付け直す。
-    private func startEngine() throws {
+    // マイクのタップを付け直してエンジンを起動する。メインスレッドで呼ぶ。
+    // 入力のノードは形式を変換しないので、タップの形式は、いまの機器の形式（inputFormat）と同じでなければならず、
+    // 違うと AVAudioEngine が NSException を投げて落ちる（Swift では捕まえられない）。経路が変わった直後は
+    // outputFormat に前の形式が残りうるので、機器の形式を確かめてから、それでタップを付ける。
+    private func restartEngine(_ reason: String) {
         let node = engine.inputNode
-        node.removeTap(onBus: 0)
-        let micFormat = node.outputFormat(forBus: 0)
-        if let analyzerFormat = pipeline?.format {
-            emit("format", "mic \(SpeechPipeline.describe(micFormat)) -> analyzer \(SpeechPipeline.describe(analyzerFormat))")
+        let session = AVAudioSession.sharedInstance()
+        if engine.isRunning {
+            engine.stop()
+            emit("listening", "engine stopped (\(reason))")
         }
-        guard micFormat.sampleRate > 0, micFormat.channelCount > 0 else {
-            emit("error", "microphone has no input format (\(SpeechPipeline.describe(micFormat)))")
+        node.removeTap(onBus: 0)
+        let hardware = node.inputFormat(forBus: 0)
+        guard session.isInputAvailable, hardware.sampleRate > 0, hardware.channelCount > 0 else {
+            emit("listening", "waiting for an audio input (\(reason)): \(SpeechPipeline.describe(hardware)) \(Self.describe(session))")
             return
         }
-        node.installTap(onBus: 0, bufferSize: 4096, format: micFormat) { [weak self] buffer, _ in
+        node.installTap(onBus: 0, bufferSize: 4096, format: hardware) { [weak self] buffer, _ in
             self?.feed(buffer)
         }
+        if let analyzerFormat = pipeline?.format {
+            emit("format", "mic \(SpeechPipeline.describe(hardware)) -> analyzer \(SpeechPipeline.describe(analyzerFormat)) (\(reason))")
+        }
         engine.prepare()
-        try engine.start()
-        emit("listening", "open")
+        do {
+            try engine.start()
+            emit("listening", "open (\(reason))")
+        } catch {
+            emit("error", "starting the microphone failed (\(reason)): \(error)")
+        }
     }
 
+    // 付け直しは、アプリが前面にあるときだけ行う。背景では入力の経路がなくなることがあり、前面に戻ったときに
+    // 経路も形式も変わる（ビルド 317 では、背景で 48000Hz・入力なし、戻ると 24000Hz・内蔵マイクだった）。
     private func observe(_ session: AVAudioSession) {
         let center = NotificationCenter.default
-        center.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil) { [weak self] _ in
+        center.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { [weak self] _ in
             guard let self else { return }
-            emit("listening", "restarting after an audio configuration change")
-            do {
-                try startEngine()
-            } catch {
-                emit("error", "restarting the microphone failed: \(error)")
+            MainActor.assumeIsolated {
+                if UIApplication.shared.applicationState == .active {
+                    self.restartEngine("audio configuration changed")
+                } else {
+                    self.emit("listening", "audio configuration changed while not active; restarting on return")
+                }
             }
         }
-        center.addObserver(forName: AVAudioSession.interruptionNotification, object: session, queue: nil) { [weak self] note in
-            let type = (note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt).flatMap(AVAudioSession.InterruptionType.init)
-            self?.emit("session", "interruption \(type == .began ? "began" : "ended")")
+        center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            guard let self else { return }
+            emit("app", "became active (engine \(engine.isRunning ? "running" : "stopped")): \(Self.describe(session))")
+            do {
+                try session.setActive(true, options: .notifyOthersOnDeactivation)
+            } catch {
+                emit("error", "reactivating the audio session failed: \(error)")
+            }
+            if !engine.isRunning {
+                restartEngine("became active")
+            }
         }
-        center.addObserver(forName: AVAudioSession.routeChangeNotification, object: session, queue: nil) { [weak self] note in
+        center.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            guard let self else { return }
+            emit("app", "resigning active (engine \(engine.isRunning ? "running" : "stopped"))")
+        }
+        center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.emit("app", "entered background")
+        }
+        center.addObserver(forName: AVAudioSession.interruptionNotification, object: session, queue: .main) { [weak self] note in
+            guard let self else { return }
+            let type = (note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt).flatMap(AVAudioSession.InterruptionType.init)
+            emit("session", "interruption \(type == .began ? "began" : "ended")")
+            MainActor.assumeIsolated {
+                if type == .ended, UIApplication.shared.applicationState == .active, !self.engine.isRunning {
+                    self.restartEngine("interruption ended")
+                }
+            }
+        }
+        center.addObserver(forName: AVAudioSession.routeChangeNotification, object: session, queue: .main) { [weak self] note in
             let reason = (note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt) ?? 0
             self?.emit("session", "route changed (reason \(reason)): \(Self.describe(session))")
         }
@@ -172,8 +213,13 @@ final class SrdSpeech: @unchecked Sendable {
             Self.speechLog.notice("\(kind, privacy: .public): \(text, privacy: .public)")
         }
         guard let callback else { return }
-        kind.withCString { k in
-            text.withCString { t in callback(k, t) }
+        // C# のコールバックは、Unity のプレイヤーループが回っているメインスレッドからだけ呼ぶ。Swift のタスクの
+        // スレッドから直接呼んでいたビルド 314 は、その経路（タスクのスレッドから C の文字列を渡して UnityFramework に
+        // 入る所）で番地 0 を踏んで落ちていた。Unity の文書は、ほかのスレッドからの呼び出しを保証していない。
+        DispatchQueue.main.async {
+            kind.withCString { k in
+                text.withCString { t in callback(k, t) }
+            }
         }
     }
 }
