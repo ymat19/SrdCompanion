@@ -81,7 +81,7 @@ sequenceDiagram
 
 ## デプロイの流れ
 
-自動化するのはこの図だけで、テストは挟まない。アプリは配りたいときに workflow を手で起動すると（`gh workflow run ios-testflight.yml -R ymat19/SrdCompanion --ref <ブランチ>`）、Linux ランナーで Unity から Xcode プロジェクトを書き出し、それと並行して macOS ランナーが署名の素材を用意し、Xcode でビルドして TestFlight に直送する。ビルド番号は TestFlight にある最新の番号に 1 を足すので、手で数える必要はない。バックエンドはイメージを GHCR に置き、自宅側のホストが systemd timer で自分から取りに行く。自宅の LAN を外から開けず、公開リポジトリに自宅用のランナーも置かないためである。バックエンドの秘密は age 鍵と sops で復号する。
+自動化するのはこの図だけで、テストは挟まない。アプリは配りたいときに workflow を手で起動すると（`gh workflow run ios-testflight.yml -R ymat19/SrdCompanion --ref <ブランチ>`）、Linux ランナーで Unity から Xcode プロジェクトを書き出し、それと並行して macOS ランナーが署名の素材を用意し、Xcode でビルドして TestFlight に直送する。ビルド番号は TestFlight にある最新の番号に 1 を足すので、手で数える必要はない。バックエンドはイメージを GHCR に置き、自宅側のホストが systemd timer で自分から取りに行く。自宅の LAN を外から開けず、公開リポジトリに自宅用のランナーも置かないためである。バックエンドの秘密は、1Password から読んで自宅のホストの鍵あてに暗号化した物を、ホストが自分で取りに行って復号する。
 
 ```mermaid
 flowchart LR
@@ -101,7 +101,7 @@ flowchart LR
   TF["TestFlight → iPhone"]:::stock
   subgraph home["自宅のバックエンド用ホスト"]
     PULL["systemd timer（2 分ごと）<br/>main の backend/ を git で取得<br/>→ docker compose pull ＆ up"]:::custom
-    KEY["age 鍵 ＋ sops で秘密を復号"]:::config
+    KEY["ホストの中で作った age 鍵で<br/>秘密の暗号文を復号"]:::config
   end
   RUN --> WF
   WF --> PREP --> SIGN --> TF
@@ -118,7 +118,7 @@ flowchart LR
 ```mermaid
 sequenceDiagram
   autonumber
-  participant G as main への push
+  participant G as 手で起動
   participant L as export（Linux）
   participant M as ship（macOS）
   participant A as App Store Connect
@@ -137,7 +137,7 @@ sequenceDiagram
   A-->>C: VALID・IN_BETA_TESTING
 ```
 
-VRM とアセットストアの素材はライセンス上、公開リポジトリに置けない。export ジョブが素材リポジトリから写すだけにし、写した先は .gitignore で守る。公開リポジトリでは、Actions の成果物はログインした誰でも落とせ、キャッシュはフォークからの PR でも読めるので、素材が入る Library と Xcode プロジェクトは、デプロイ鍵から導いた鍵で AES 暗号化してから置き、受け渡しの成果物は ship が受け取ったらすぐ消す。
+VRM とアセットストアの素材はライセンス上、公開リポジトリに置けない。export ジョブが素材リポジトリから写すだけにし、写した先は .gitignore で守る。公開リポジトリでは、Actions の成果物はログインした誰でも落とせ、キャッシュはフォークからの PR でも読めるので、素材が入る Library と Xcode プロジェクトは、秘密の CI_ARTIFACT_KEY で AES 暗号化してから置き、受け渡しの成果物は ship が受け取ったらすぐ消す。
 
 2026-12-13 に、push から TestFlight で入れられるようになるまでを縮めた。各手の効果は次のとおりで、段 0 では 11 分 8 秒（run 49079729821）から 4 分 58 秒（run 49083567152）になった。段 1 で UniVRM と ChatdollKit が入って 10 分 25 秒（run 49086205125）に戻ったが、IL2CPP に ccache を挟んで 6 分 15 秒〜6 分 36 秒（run 49088412911、49089096554、49089769790）になった。
 
@@ -157,7 +157,7 @@ VRM とアセットストアの素材はライセンス上、公開リポジト�
 
 ### バックエンドが自宅のホストに届くまで
 
-backend/ か workflow を変えて main に push すると、[backend-image.yml](../.github/workflows/backend-image.yml) がイメージを作り、`latest` とコミットの SHA の 2 つのタグで GHCR に置く。パッケージは公開で、イメージに秘密は入れない。自宅のバックエンド用ホストは 2 分ごとに main の backend/ だけを git で取り直し、compose の定義とイメージの両方に追従する。2026-12-13 に測ったところ、push から自宅のホストで新しいイメージが動き出すまで約 2 分（CI が約 35 秒、残りは timer の待ち）だった。動いているイメージのコミットは `/health` の `revision` で見分けられる。
+backend/ か workflow を変えて main に push すると、[backend-image.yml](../.github/workflows/backend-image.yml) がイメージを作り、`latest`、コミットの SHA、backend/ の中身から決まる `tree-<ハッシュ>` の 3 つのタグで GHCR に置く。パッケージは公開で、イメージに秘密は入れない。自宅のバックエンド用ホストは 2 分ごとに main の backend/ だけを git で取り、同じハッシュの `tree-` のタグのイメージを取れたときだけ、compose の定義とイメージをいっしょに切り替える。イメージが出来る前に新しい compose を取り込み、古いイメージで動いてしまうのを防ぐためである。2026-12-13 に測ったところ、push から自宅のホストで新しい版が動き出すまで約 2 分 15 秒（CI が約 40 秒、残りは timer の待ち）だった。動いているイメージのコミットは `/health` の `revision` で見分けられる。
 
 ```mermaid
 sequenceDiagram
@@ -169,12 +169,16 @@ sequenceDiagram
   participant H as 自宅のバックエンド用ホスト
   D->>G: backend/ を変えて push
   G->>A: backend-image.yml を起動
-  A->>R: イメージを push（latest と SHA）
+  A->>R: イメージを push（latest、SHA、tree-<ハッシュ>）
   loop 2 分ごと（systemd timer）
     H->>G: main の backend/ を git fetch（認証なし）
-    H->>H: sops と age 鍵で秘密を /run に復号
-    H->>R: docker compose pull（認証なし）
-    H->>H: docker compose up -d
+    H->>R: backend/ と同じハッシュの tree- のイメージを pull（認証なし）
+    alt まだ無い
+      H->>H: いまのまま次の回を待つ
+    else 取れた
+      H->>G: リリースから秘密の暗号文を取り、自分の鍵で /run に復号
+      H->>H: compose を切り替えて docker compose up -d
+    end
   end
 ```
 
@@ -182,13 +186,39 @@ sequenceDiagram
 
 | 置き場所 | 中身 | 権限 |
 |---|---|---|
-| /etc/srdcompanion/age-keys.txt | 開発機の age 鍵の写し | root だけが読める |
-| /etc/srdcompanion/secrets.enc.env | sops で暗号化した秘密（git 管理外のファイルの写し） | root だけが読める |
-| /run/srdcompanion/secrets.env | 上の復号結果。メモリ上にだけ置き、compose の env_file で渡す | root だけが読める |
+| /etc/srdcompanion/age-key.txt | setup.sh がホストの中で作った age の秘密鍵。ホストの外には出さない | root だけが読める |
+| /run/srdcompanion/secrets.env | 秘密の暗号文を上の鍵で復号した結果。メモリ上にだけ置き、compose の env_file で渡す | root だけが読める |
 | /usr/local/lib/srdcompanion/ | 取得と起動のスクリプト、systemd の unit と timer | 作ったときの写し。変えたら create.sh を再実行する |
 | /var/lib/srdcompanion/repo | main の backend/ だけを取った浅いクローン | timer が毎回 main に合わせる |
 
-秘密の暗号文を更新したときは、create.sh を再実行すれば写し直される（既にある VMID なら作成を飛ばす）。
+ホストを作り直したら、create.sh が最後に表示する公開鍵を [deploy/host/age-recipient.txt](../deploy/host/age-recipient.txt) に入れて main に push する。スクリプトを変えたときは、create.sh を再実行すれば写し直される（既にある VMID なら作成を飛ばす）。
+
+### 秘密の置き場所と配り方
+
+秘密の正は 1Password の保管庫 SrdCompanion である。オーナーが、秘密を 1 か所で人が見て管理できることを選んだ。repo の [secrets.op.env](../secrets.op.env) には参照（op://保管庫/アイテム/フィールド、どれも ID）だけを書き、CI と開発機の両方がこれを読む。workflow が GitHub の secret として参照するのは、1Password のサービスアカウントのトークン OP_SERVICE_ACCOUNT_TOKEN だけで、自宅のホストは秘密を一切持ち込まれない。
+
+```mermaid
+flowchart LR
+  classDef stock fill:#e4e6ea,stroke:#8a919c,color:#1b2230
+  classDef custom fill:#cfe3ff,stroke:#2a63c7,color:#1b2230
+  OP["1Password<br/>保管庫 SrdCompanion"]:::stock
+  IOS["ios-testflight<br/>ジョブごとに要る秘密だけを読む"]:::custom
+  BS["backend-secrets<br/>ホストの公開鍵だけを受け手に age で暗号化"]:::custom
+  REL["リリース backend-secrets<br/>secrets.env.age（認証なしで取れる）"]:::stock
+  HOST["自宅のホスト<br/>自分の鍵で /run に復号"]:::custom
+  DEV["開発機<br/>op run --env-file=secrets.op.env"]:::stock
+  OP --> IOS
+  OP --> BS --> REL --> HOST
+  OP --> DEV
+```
+
+| 決めたこと | 理由 |
+|---|---|
+| CI はジョブごとに op inject を 1 回だけ起動して、要る秘密をまとめて読む（[op-load.py](../.github/scripts/op-load.py)） | サービスアカウントには、アカウント全体で 1 日 1,000 回の読み書きの上限があり、op を起動するたびに認証の分も数えられる。実測で op read も op item get も 1 回 2、op inject は参照の数によらず 1 だった。公式の 1password/load-secrets-action は参照ごとに op read を起動するので、配布 1 回で 34、1 日 50 回で 1,700 になり上限を超える。inject なら配布 1 回で約 4、backend-secrets 1 回で 1。CLI そのものは公式の 1password/install-cli-action で入れる |
+| match の合言葉（MATCH_PASSWORD）と成果物の暗号化の鍵（CI_ARTIFACT_KEY）は、それぞれ独立した秘密にする | 以前はどちらもデプロイ鍵から導いていて、デプロイ鍵を入れ替えると match の暗号まで解けなくなる結びつきが外から読めなかった。MATCH_PASSWORD は、それまで導いていた値と同じなので、match の暗号は作り直していない |
+| 自宅のホストは自分の中で age の鍵を作り、公開鍵だけを repo に置く。暗号文はリリースのアセットに置き、ホストが取りに行く | 自宅の LAN は外から開けず、ホストに秘密を手で置かない。GHCR ではなくリリースにしたのは、GHCR の新しいパッケージは非公開で作られて公開に変える API がなく、リリースならホストが curl 1 本で取れるため |
+
+秘密を足すときは、1Password に項目を作り、secrets.op.env に 1 行足して、使うジョブの op-load.py（ホストに配るなら backend-secrets.yml の BACKEND_SECRETS）に名前を足す。1Password の値を変えたら、ホストに配る物は backend-secrets を手で実行し直す。
 
 ## 決めたこと（2026-12-13）
 
