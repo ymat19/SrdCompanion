@@ -37,6 +37,8 @@ jobs:
       - name: イメージの取得を裏で始める
         run: |
           df -h /
+          # docker は unpigz があれば層の展開を並列にする。取得時間の根拠として有無を残す。
+          command -v unpigz || echo "unpigz なし"
           nohup bash -c 'docker pull --quiet "$UNITY_IMAGE" > "$RUNNER_TEMP/pull.log" 2>&1; echo $? > "$RUNNER_TEMP/pull_exit"' > /dev/null 2>&1 &
 
       - uses: actions/checkout@v4
@@ -275,26 +277,10 @@ jobs:
             IPA_PATH="$ipa" fastlane upload_altool < /dev/null
           fi
 
-      # 配布はここまでで終わっている。IL2CPP の C++ を -O0（Debug 構成）でビルドしたら
-      # どれだけ縮むかを測り、次の手の根拠にする（Release の C++ ビルドは 1 分 27 秒）。
-      - name: 計測
-        continue-on-error: true
-        timeout-minutes: 10
-        run: |
-          set +e
-          x="$XCODE_PROJECT_DIR"
-          sed -i '' 's/IL2CPP_CONFIG=\\"Release\\"/IL2CPP_CONFIG=\\"Debug\\"/' "$x/Unity-iPhone.xcodeproj/project.pbxproj"
-          grep -c 'IL2CPP_CONFIG=\\"Debug\\"' "$x/Unity-iPhone.xcodeproj/project.pbxproj"
-          start=$(date +%s)
-          xcodebuild archive -project "$x/Unity-iPhone.xcodeproj" -scheme Unity-iPhone -configuration Release \
-            -derivedDataPath "$RUNNER_TEMP/dd2" -archivePath "$RUNNER_TEMP/m.xcarchive" \
-            CODE_SIGNING_ALLOWED=NO DEBUG_INFORMATION_FORMAT=dwarf 2>&1 \
-            | grep -E 'il2cpp build|ARCHIVE (SUCCEEDED|FAILED)|error:' | awk 'NR <= 8'
-          echo "計測 IL2CPP を Debug 構成で: $(( $(date +%s) - start )) 秒"
 
   # Apple の処理が済み、内部テスターに配られたことを確かめる。macOS ランナーを待たせないよう Linux で待つ。
   confirm:
-    # ship の計測を待たずに始め、処理が済んだ時刻を 10 秒の精度で拾う。
+    # ship の完了を待たずに始め、処理が済んだ時刻を 10 秒の精度で拾う。
     needs: export
     runs-on: ubuntu-latest
     timeout-minutes: 40

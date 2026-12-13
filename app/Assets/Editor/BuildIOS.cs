@@ -148,6 +148,20 @@ namespace SrdCompanion.Editor
                 replaced++;
             }
             Debug.Log($"[BuildIOS] ios-marketing のアイコン {replaced} 個を置き換えた");
+
+            // IL2CPP の C++ は Xcode の Release 構成だと最適化つきでビルドされ、実測 88 秒かかる。
+            // Debug 構成（-O0）なら 51 秒で済むので、MVP の間は実行速度より配布の速さを取る。
+            // 構成は Xcode の実行スクリプトが $CONFIGURATION から決めるので、その行を書き換える。
+            var pbxPath = Path.Combine(path, "Unity-iPhone.xcodeproj", "project.pbxproj");
+            var pbx = File.ReadAllText(pbxPath);
+            const string release = "IL2CPP_CONFIG=\\\"Release\\\"";
+            if (!pbx.Contains(release))
+            {
+                Debug.LogError("[BuildIOS] Xcode の実行スクリプトに IL2CPP_CONFIG=\"Release\" が見つからない");
+                EditorApplication.Exit(1);
+            }
+            File.WriteAllText(pbxPath, pbx.Replace(release, "IL2CPP_CONFIG=\\\"Debug\\\""));
+            Debug.Log("[BuildIOS] IL2CPP を Debug 構成でビルドするようにした");
         }
 #endif
     }

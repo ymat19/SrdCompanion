@@ -1,4 +1,11 @@
-# SrdCompanion
+# SrdCompanionmain に push すると、3 つのジョブが同時に始まり、7 分前後で内部テスターが TestFlight から入れられる状態になる。流れの図と、各手で縮めた時間は [docs/architecture.md](docs/architecture.md#アプリが-testflight-に届くまで) にある。
+
+| ジョブ | ランナー | すること | 使う secret |
+|---|---|---|---|
+| export | Linux | TestFlight にある最新のビルド番号に 1 を足し、Unity 入りのイメージ（unityci/editor）で有効化して iOS の Xcode プロジェクトへ書き出し、ライセンスを返却する（失敗しても必ず返す）。Library は actions/cache に置く。Unity の出力はすべてフィルタに通し、シリアルとその一部を伏せる | ASC_*、UNITY_* |
+| ship | macOS | export と並行して match（readonly）で署名の素材を鍵束に入れ、Xcode プロジェクトが上がりしだい ipa を作り、App Store Connect API の build uploads で直送する（失敗したら altool で送り直す）。Apple の処理は待たない | ASSETS_REPO_SSH_KEY、ASC_* |
+| confirm | Linux | Apple の処理が済み、内部グループ「Internal」のテスターに配られたことを確かめ、ジョブのサマリに出す | ASC_* |
+
 
 Spatial Reality Display（Sony ELF-MN1）向けAIコンパニオン。VRMアバターを表示し、音声で会話できる。アプリは iPhone / iPad で動かす。
 
@@ -77,21 +84,20 @@ MVP を段階に分けて作り、各段で TestFlight に配って実機で触�
 |---|---|
 | [app/](app/) | Unity 6000.3.30f1 のプロジェクト（Built-in RP、iOS のみ、bundle id com.ymat19.srdcompanion、iOS 26.0 以上）。段 0 では、起動するとアプリ名・版・ビルド番号・コミットを画面に出すだけ。 |
 | [app/Assets/Editor/BuildIOS.cs](app/Assets/Editor/BuildIOS.cs) | CI が呼ぶ書き出しスクリプト。Player Settings はここで毎回当てる。 |
-| [app/fastlane/](app/fastlane/) | ビルド番号の採番、match での署名、TestFlight への送信。 |
-| [.github/workflows/ios-testflight.yml](.github/workflows/ios-testflight.yml) | app/ かこの workflow を変えて main に push すると、TestFlight まで届ける。手動実行もできる。 |
+| [app/fastlane/](app/fastlane/) | match での署名、プロファイルの適用と ipa の作成、API 直送が失敗したときの altool での送信。 |
+| [.github/scripts/asc_upload.py](.github/scripts/asc_upload.py) | ipa を App Store Connect API の build uploads で直送する。 |
+| [.github/workflows/ios-testflight.yml](.github/workflows/ios-testflight.yml) | app/、この workflow、.github/scripts/ を変えて main に push すると、TestFlight まで届ける。手動実行もできる。 |
 | [docs/](docs/) | 構成とロードマップ。 |
 
 ## アプリの配り方
 
-main に push すると、macOS ランナーで次の順に進み、内部テスターが TestFlight から入れられる状態になる。流れの図は [docs/architecture.md](docs/architecture.md#デプロイの流れ) にある。
+main に push すると、3 つのジョブが同時に始まり、7 分前後で内部テスターが TestFlight から入れられる状態になる。流れの図と、各手で縮めた時間は [docs/architecture.md](docs/architecture.md#アプリが-testflight-に届くまで) にある。
 
-| 順 | すること | 使う secret |
-|---|---|---|
-| 1 | TestFlight にある最新のビルド番号に 1 を足し、match（readonly）で配布用の証明書とプロファイルを取る | ASC_*、ASSETS_REPO_SSH_KEY |
-| 2 | Unity を入れて有効化し、iOS の Xcode プロジェクトへ書き出す。Unity のダウンロードとインストールはジョブの最初に裏で始め、署名の準備と重ねる（インストール結果のキャッシュは、復元が速くならず署名検証も壊れたのでやめた）。Library は actions/cache に置く。Unity の出力はすべてフィルタに通し、シリアルとその一部を伏せる | UNITY_* |
-| 3 | Unity のライセンスを返却する（前の段が失敗しても必ず行う） | UNITY_EMAIL、UNITY_PASSWORD |
-| 4 | Xcode でビルドして TestFlight に送る。Apple の処理は macOS ランナーでは待たない。内部グループ「Internal」がすべてのビルドを自動で受け取るので、処理が済みしだい内部テスターが入れられる | ASC_*、ASSETS_REPO_SSH_KEY |
-| 5 | Linux ランナーの confirm ジョブが、処理が済んで内部テストに入ったことを確かめ、ジョブのサマリに出す | ASC_* |
+| ジョブ | ランナー | すること | 使う secret |
+|---|---|---|---|
+| export | Linux | TestFlight にある最新のビルド番号に 1 を足し、Unity 入りのイメージ（unityci/editor）で有効化して iOS の Xcode プロジェクトへ書き出し、ライセンスを返却する（失敗しても必ず返す）。Library は actions/cache に置く。Unity の出力はすべてフィルタに通し、シリアルとその一部を伏せる | ASC_*、UNITY_* |
+| ship | macOS | export と並行して match（readonly）で署名の素材を鍵束に入れ、Xcode プロジェクトが上がりしだい ipa を作り、App Store Connect API の build uploads で直送する（失敗したら altool で送り直す）。Apple の処理は待たない | ASSETS_REPO_SSH_KEY、ASC_* |
+| confirm | Linux | Apple の処理が済み、内部グループ「Internal」のテスターに配られたことを確かめ、ジョブのサマリに出す | ASC_* |
 
 app/ のシーン・ProjectSettings・.meta は、手元に 6000.3.30f1 がないため、CI の Unity が生成したもの（run の成果物 unity-generated）を取り込んだ。手元の Unity で app/ を開くときは 6000.3.30f1 を使う。版の違うエディタで開くと ProjectSettings が書き換わるので、その差分はコミットしない。
 

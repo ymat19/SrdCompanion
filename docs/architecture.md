@@ -81,7 +81,7 @@ sequenceDiagram
 
 ## デプロイの流れ
 
-自動化するのはこの図だけで、テストは挟まない。アプリは main に push すると、GitHub の macOS ランナーでビルド番号を決めて fastlane match（readonly）で署名の素材を取り、Unity から iOS に書き出して Xcode でビルドし、TestFlight まで届く。ビルド番号は TestFlight にある最新の番号に 1 を足すので、手で数える必要はない。バックエンドはイメージを GHCR に置き、自宅側のホストが systemd timer で自分から取りに行く。自宅の LAN を外から開けず、公開リポジトリに自宅用のランナーも置かないためである。バックエンドの秘密は age 鍵と sops で復号する。
+自動化するのはこの図だけで、テストは挟まない。アプリは main に push すると、Linux ランナーで Unity から Xcode プロジェクトを書き出し、それと並行して macOS ランナーが署名の素材を用意し、Xcode でビルドして TestFlight に直送する。ビルド番号は TestFlight にある最新の番号に 1 を足すので、手で数える必要はない。バックエンドはイメージを GHCR に置き、自宅側のホストが systemd timer で自分から取りに行く。自宅の LAN を外から開けず、公開リポジトリに自宅用のランナーも置かないためである。バックエンドの秘密は age 鍵と sops で復号する。
 
 ```mermaid
 flowchart LR
@@ -90,9 +90,9 @@ flowchart LR
   classDef custom fill:#cfe3ff,stroke:#2a63c7,color:#1b2230
   PUSH["main に push"]:::stock
   subgraph gha["GitHub Actions"]
-    PREP["macOS ランナー<br/>ビルド番号を TestFlight の最新＋1 に<br/>fastlane match（readonly）"]:::config
-    MAC["Unity 6.3 有効化 → iOS 書き出し<br/>→ ライセンス返却"]:::config
-    SIGN["Xcode ビルド → TestFlight<br/>Apple の処理は待たずに終える"]:::config
+    PREP["Linux ランナー<br/>ビルド番号を TestFlight の最新＋1 に<br/>Unity 6.3 のイメージで iOS へ書き出し"]:::config
+    MAC["macOS ランナー（並行して起動）<br/>fastlane match（readonly）"]:::config
+    SIGN["Xcode ビルド → API で直送<br/>Apple の処理は待たずに終える"]:::config
     CONF["Linux ランナー<br/>処理が済み、内部テスターに<br/>配られたことを確かめる"]:::config
     IMG["Linux ランナー<br/>バックエンドのイメージ → GHCR"]:::config
     WF["workflow 2 本<br/>ios-testflight.yml（アプリ）<br/>Unity のシリアルはログから伏せる"]:::custom
@@ -103,11 +103,51 @@ flowchart LR
     KEY["age 鍵 ＋ sops で秘密を復号"]:::config
   end
   PUSH --> WF
-  WF --> PREP --> MAC --> SIGN --> TF
+  WF --> PREP --> SIGN --> TF
+  WF --> MAC --> SIGN
   SIGN -.-> CONF
   WF --> IMG -.->|"2 分ごとに取りに行く"| PULL
   KEY --> PULL
 ```
+
+### アプリが TestFlight に届くまで
+
+[ios-testflight.yml](../.github/workflows/ios-testflight.yml) は 3 つのジョブを同時に始める。Linux の export ジョブが Unity で Xcode プロジェクトを書き出し、macOS の ship ジョブは同じ間に署名の素材を鍵束に入れて待ち、成果物が上がりしだい ipa を作って送る。Linux の confirm ジョブは、Apple の処理が済んで内部テスターに配られたことを確かめる。内部グループ「Internal」はすべてのビルドを自動で受け取るので、処理が済んだ時点で iPhone の TestFlight から入れられる。
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant G as main への push
+  participant L as export（Linux）
+  participant M as ship（macOS）
+  participant A as App Store Connect
+  participant C as confirm（Linux）
+  G->>L: 起動
+  G->>M: 同時に起動
+  L->>A: 最新のビルド番号を聞き、1 を足す
+  L->>L: Unity 入りのイメージを取得（裏で開始）
+  M->>M: fastlane match（readonly）で鍵束を用意
+  L->>L: 有効化 → iOS へ書き出し → 返却
+  L->>M: Xcode プロジェクト（zstd で 153MB）を成果物で渡す
+  M->>M: プロファイルを当て、Xcode で ipa を作る
+  M->>A: build uploads API で直送
+  C->>A: 10 秒ごとに処理の状態を見る
+  A-->>C: VALID・IN_BETA_TESTING
+```
+
+2026-12-13 に、push から TestFlight で入れられるようになるまでを縮めた。各手の効果は次のとおりで、run 49082778469 で 7 分 21 秒になり、IL2CPP の構成を変えた後はさらに約 40 秒縮む見込みである。
+
+| 手 | 前 | 後 | 理由と根拠 |
+|---|---|---|---|
+| Apple の処理を macOS で待たない | 処理待ち 2 分 35 秒が run に含まれる | 0 秒（confirm が並行で確認） | 内部グループが自動で受け取るので、待たなくても配られる |
+| Unity の書き出しを Linux に移し、macOS と並行させる | Xcode 開始まで 4 分 30 秒（macOS に Unity を入れる 3 分 40 秒） | 2 分 36 秒 | イメージ取得は約 1 分 35 秒。macOS へのインストール結果のキャッシュは、復元に 2 分 34 秒かかり、gtar が拡張属性を落として Licensing Client の署名検証も壊れたのでやめた |
+| Library のキャッシュ | 書き出し 1 分 0 秒 | 18 秒 | 鍵は Packages と ProjectSettings のハッシュ。中身が変わったときだけ保存し直す |
+| dSYM を作らない | 15 秒 | 0 秒 | MVP の間はクラッシュの記号化より配布の速さを取る |
+| IL2CPP のコード生成をサイズ優先に | C++ のビルド 1 分 44 秒 | 1 分 27 秒 | 生成する C++ が減る |
+| IL2CPP を Debug 構成（-O0）でビルド | C++ のビルド 1 分 28 秒 | 51 秒（計測） | 実行速度は落ちるが、MVP の間は配布の速さを取る |
+| 送信を altool から build uploads API の直送に | 1 分 18 秒（ipa は 8.9MB） | 5 秒 | altool 自体の待ちが大半だった |
+
+これ以上縮めにくいところも測った。DerivedData を残しても IL2CPP は毎回 288 項目すべてを作り直し、Xcode のコンパイルキャッシュも 10〜20 秒しか効かなかった。Apple の処理は送信から 1 分 19 秒〜1 分 56 秒で、こちらからは縮められない。イメージの取得（約 1 分 35 秒）も、5.6GB を落として展開する時間で、キャッシュから戻しても同じくらいかかる。
 
 ### バックエンドが自宅のホストに届くまで
 
