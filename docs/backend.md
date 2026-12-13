@@ -137,7 +137,7 @@ WebSocket は、最初の塊が文の長さによらず 0.4〜0.6 秒で届き�
 r=/run/user/$(id -u)/srdc; install -d -m 700 $r; umask 077
 grep -E '^(ANIWAFFLE_API_KEY|CLAUDE_CODE_OAUTH_TOKEN|APP_TOKEN)=' secrets.op.env \
   | OP_SERVICE_ACCOUNT_TOKEN=$(cat ~/.config/op/srdcompanion-service-account-token) \
-    NIXPKGS_ALLOW_UNFREE=1 nix shell --impure nixpkgs#_1password-cli -c op inject > $r/secrets.env
+    mise exec -- op inject > $r/secrets.env
 sed -n 's/^APP_TOKEN=\(.*\)/Authorization: Bearer \1/p' $r/secrets.env > $r/auth.h
 
 cd backend

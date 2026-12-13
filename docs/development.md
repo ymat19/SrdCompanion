@@ -2,6 +2,10 @@
 
 開発機（NixOS）で使う手順をまとめる。配布の仕組みは [delivery.md](delivery.md)、バックエンドを手元で動かす手順は [backend.md](backend.md#手元で確かめる手順) にある。
 
+## 道具
+
+開発機で使う道具は、リポジトリ直下の [mise.toml](../mise.toml) に版を固定して書き、`mise exec -- <コマンド>` で使う。ホームやシステムには道具を入れない。初めては、リポジトリで `mise trust` と `mise install` を 1 回ずつ実行する。1Password の CLI（op）は CI と同じ 2.42.0、Sentry の CLI（sentry）は npm の sentry 4.8.0 で、node もそこに書いてある。Docker と Unity Hub は開発機の NixOS の設定で入っていて、mise には書かない。nixpkgs にあるものを一度だけ使うなら、その場の `nix shell` でよい。
+
 ## 秘密を読む
 
 秘密は 1Password の保管庫 SrdCompanion から、[secrets.op.env](../secrets.op.env) にある参照のうち要る名前だけを、op inject で一度に読む。1Password のサービスアカウントには、アカウント全体で 1 日 1,000 回の読み書きの上限があり、op を起動するたびに数えられるので、名前ごとに読まず、1 回の起動でまとめて読む。読んだ値はメモリ上の /run/user に置き、使い終わったら消す。サービスアカウントのトークンは `~/.config/op/srdcompanion-service-account-token`（権限 600）にあり、ファイルから環境変数に読んで渡す。コマンドの引数には書かない。
@@ -10,12 +14,22 @@
 r=/run/user/$(id -u)/srdc; install -d -m 700 $r; umask 077
 grep -E '^(ANIWAFFLE_API_KEY|APP_TOKEN)=' secrets.op.env \
   | OP_SERVICE_ACCOUNT_TOKEN=$(cat ~/.config/op/srdcompanion-service-account-token) \
-    NIXPKGS_ALLOW_UNFREE=1 nix shell --impure nixpkgs#_1password-cli -c op inject > $r/secrets.env
+    mise exec -- op inject > $r/secrets.env
 # 使い終わったら
 rm -r $r
 ```
 
-`grep` の名前を、そのとき要るものに変える。残りの回数は `op service-account ratelimit` で見える（この確認は数に入らない）。
+`grep` の名前を、そのとき要るものに変える。残りの回数は `mise exec -- op service-account ratelimit` で見える（この確認は数に入らない）。
+
+## Sentry を読む
+
+アプリとバックエンドのログとエラーは Sentry の組織 tmp-on に集まる。プロジェクトはアプリが srdcompanion-app、バックエンドが srdcompanion-backend である。認証は開発機の `~/.config/sentry/cli.db` にあり、ログインし直さずに読める。
+
+```sh
+mise exec -- sentry issue list tmp-on/srdcompanion-app                  # エラーの一覧（SHORT ID が出る）
+mise exec -- sentry issue view tmp-on/SRDCOMPANION-APP-1                # 1 件の中身と最新のイベント
+mise exec -- sentry log list tmp-on/srdcompanion-backend --limit 50     # ログ。-q 'severity:error' で絞る。log tail で流し続ける
+```
 
 ## Unity でコンパイルだけを確かめる
 

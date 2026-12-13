@@ -1,0 +1,13 @@
+# 開発機で使う道具。ホームやシステムには入れず、mise exec -- <コマンド> で使う。
+# Docker と Unity Hub は開発機の NixOS の設定で入っているので、ここには書かない。
+[tools]
+# 1Password の CLI。CI（1password/install-cli-action）と同じ版にそろえる。
+"aqua:1password/cli" = "2.42.0"
+# Sentry の新しい CLI（コマンド名は sentry）。レジストリの sentry は旧い sentry-cli 2.x を指すので、npm の名前で書く。
+"npm:sentry" = "4.8.0"
+node = "24.24.0"
+
+[settings]
+# 開発機の mise はソースから node を組む設定（all_compile）だが、開発機には nix-ld があり配布済みのバイナリが動く。
+# 組むには python などが要り、数十分かかるので、このリポジトリでは配布済みのバイナリを使う。
+node.compile = false
