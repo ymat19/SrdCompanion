@@ -29,10 +29,11 @@ flowchart LR
 
 | ファイル | 中身 |
 |---|---|
-| [backend/server.py](../backend/server.py) | api。AIAvatarKit の部品を組み、/chat、/synthesize、/health を出す |
+| [backend/server.py](../backend/server.py) | api。AIAvatarKit の部品を組み、/chat、/synthesize、/health、/log を出す |
 | [backend/character.md](../backend/character.md) | キャラクター定義。api がシステムプロンプトとして relay に渡す |
 | [backend/relay.py](../backend/relay.py) | relay。OpenAI 互換の口で受け、Claude Code の返答をトークン単位で流す |
 | [backend/compose.yaml](../backend/compose.yaml) | 2 サービスとボリュームの定義。ホストの deploy.sh がこれを起動する |
+| [backend/logging.json](../backend/logging.json) | uvicorn のログの形。api と relay のログの各行に、時差つきの時刻を付ける |
 
 /chat は文を音声にせず、文字だけを返す。ChatdollKit は届いた文ごとに /synthesize を呼ぶので、/chat の側でも合成すると同じ文を 2 回合成することになる。AIAvatarHttpServer はこの切り替えを受け取らないため、server.py で STSPipeline を自分で組み、skip_tts_channels に http を入れている。
 
@@ -74,6 +75,26 @@ api の `GET /health` は認証なしで開け、起動時の確認の結果を�
 | claude | relay が起動時に haiku で 1 往復でき、返事があった |
 | status | 全部 ok なら ok、確認中なら checking、それ以外は error |
 | revision | イメージを作ったコミット |
+
+## /log（端末の診断ログ）
+
+実機で何が起きているかを、オーナーに聞かずに見るための口。アプリが出来事を送り、api はそれを標準出力に 1 行ずつ出すだけで、保存はしない。
+
+`POST /log` は Bearer（APP_TOKEN）が要る。本文は 1 件の JSON か、その配列で、1 回に 200 件まで送れる。
+
+| キー | 中身 | 上限 |
+|---|---|---|
+| t | 端末の時刻の文字列（ISO 8601 を勧める） | 64 文字、必須 |
+| event | 出来事の短い名前 | 64 文字、必須 |
+| detail | 詳しい中身 | 4096 文字、省略できる |
+
+受け取ると 204 を返し、1 件ごとに `device-log` で始まる 1 行を出す。行には、api が受け取った時刻（UTC、ミリ秒まで）と要求元の IP が付く。detail の改行は `\n` に置き換わるので、行は割れない。Bearer が無いか違えば、本文の形にかかわらず 401 になり、上限を超えたり形が違ったりすれば 422 になる。
+
+```
+device-log {"received": "2026-12-13T12:14:25.585+00:00", "ip": "<端末の LAN の IP>", "t": "2026-12-13T21:14:25+09:00", "event": "devbox_check", "detail": "開発機から LAN 越しに送った確認"}
+```
+
+自宅のホストでは `docker logs backend-api-1 2>&1 | grep device-log` で読める。要求元の IP は、docker を通っても端末の LAN の IP のまま見える。api と relay のアクセスログにも時刻が付くので、端末が送ったはずの要求が届いたかどうかを、時刻で突き合わせられる。
 
 ## 実測（2026-12-13）
 
