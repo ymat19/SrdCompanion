@@ -375,8 +375,8 @@ enum SrdcUIHost {
         let appScene = scenes.first { $0.session.role == .windowApplication }
         guard let window = appScene?.windows.first(where: { $0.isKeyWindow }) ?? appScene?.windows.first,
               let root = window.rootViewController else {
-            // Unity のウインドウがまだ無い: 少し待って試し直す
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { attach() }
+            // Unity のウインドウが無い。試し直さずに失敗として記録する（画面の UI は出ない）
+            log.error("ui attach failed: no Unity window or root view controller (scenes: \(scenes.count, privacy: .public))")
             return
         }
         let host = UIHostingController(rootView: SrdcRootView(model: .shared))

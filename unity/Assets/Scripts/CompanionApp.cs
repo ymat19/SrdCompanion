@@ -153,9 +153,6 @@ namespace SrdCompanion
         // 前後の余白（表示空間の奥行きに対する割合）。Sony プラグインの空間クリッピングは表示空間の前の面で切るので、その少し奥までに収める
         const float DepthInset = 0.02f;
 
-        // ビルド時に測った前へ届く距離に足す余裕（m）
-        const float SampledReachMargin = 0.02f;
-
         /// <summary>
         /// アバターを表示空間の底に立たせ、全身が収まるよう表示空間の倍率を合わせる。
         /// 前後は、腕を前にいっぱいに伸ばしても手が表示空間の前の面（Sony の空間クリッピングの面）を越えず、背中と髪が奥の面を越えない位置に置く。
@@ -171,13 +168,11 @@ namespace SrdCompanion
             var bounds = new Bounds(root, Vector3.zero);
             foreach (var r in avatar.GetComponentsInChildren<Renderer>()) bounds.Encapsulate(r.bounds);
             float height = Mathf.Max(0.01f, bounds.size.y);
-            // 前へ届く距離: ボーンの長さから出す最大値（腕を前にいっぱいに伸ばしたとき）に余裕を足す
-            float reach = ForwardReach(avatar, root.z) + SampledReachMargin;
+            // 前へ届く距離: ボーンの長さから出す最大値（腕を前にいっぱいに伸ばしたとき）
+            float reach = ForwardReach(avatar, root.z);
             float back = Mathf.Max(0f, root.z - bounds.min.z);
             var animator = avatar.GetComponent<Animator>();
             var hips = animator != null && animator.isHuman ? animator.GetBoneTransform(HumanBodyBones.Hips) : null;
-            var thigh = hips != null ? animator.GetBoneTransform(HumanBodyBones.LeftUpperLeg) : null;
-            var knee = hips != null ? animator.GetBoneTransform(HumanBodyBones.LeftLowerLeg) : null;
 
             float boxHeight = PanelHeight * Mathf.Cos(PanelTiltDeg * Mathf.Deg2Rad);
             float boxDepth = PanelHeight * Mathf.Sin(PanelTiltDeg * Mathf.Deg2Rad);
@@ -198,15 +193,11 @@ namespace SrdCompanion
                 if (_room == null) _room = Instantiate(roomPrefab);
                 _room.Fit(origin, PanelWidth, boxHeight, boxDepth);
             }
-            if (_room != null && _room.chair != null && hips != null && thigh != null && knee != null)
+            if (_room != null && _room.chair != null && hips != null)
             {
-                float thighLength = Vector3.Distance(thigh.position, knee.position);
                 float hipsHeight = hips.position.y - root.y;
-                // 座る: 脚の付け根（太ももの骨の根元）を座面から太ももの厚みの半分（太ももの長さの 0.2 とみなす）上に、
-                // 腰（Hips）はそこから T ポーズのときと同じ高さだけ上。前後は座面の中央、髪や尻尾が奥の壁を越えるならその分前
-                var seatHips = _room.SeatCenter;
-                seatHips.y += (thighLength * 0.2f + (hips.position.y - thigh.position.y)) / scale;
-                seatHips.z = Mathf.Min(seatHips.z, _room.BackWallZ - hipsBack / scale);
+                // 立つ前後の位置: 座面の中央、髪や尻尾が奥の壁を越えるならその分前
+                float hipsZ = Mathf.Min(_room.SeatCenter.z, _room.BackWallZ - hipsBack / scale);
 
                 // 立つ: アバターと椅子（奥の壁に付けたまま）を横に並べ、その組を幅の中央に置く（体の幅は両上腕の間の 1.6 倍、間は 2 cm）。
                 // 組が横の壁の内側に入らなければ、椅子は置かない（座らない椅子がアバターの前や中央をふさがないように）。アバターは中央
@@ -215,7 +206,7 @@ namespace SrdCompanion
                     PanelWidth * (0.5f - RoomLayout.Inset), 0.02f / scale, out float avatarX, out float chairX);
                 if (beside) _room.Fit(origin, PanelWidth, boxHeight, boxDepth, chairX);
                 _room.chair.gameObject.SetActive(beside);
-                var standHips = new Vector3(avatarX, hipsHeight / scale, seatHips.z);
+                var standHips = new Vector3(avatarX, hipsHeight / scale, hipsZ);
                 var standRoot = new Vector3(standHips.x, 0f, standHips.z - (hips.position.z - root.z) / scale); // 床の上。T ポーズで腰の真下
                 avatar.transform.position = origin.TransformPoint(standRoot);
                 Debug.Log($"placement: height={height:F2} m, reach={reach:F2} m, back={hipsBack:F2} m, scale={scale:F2}, " +
