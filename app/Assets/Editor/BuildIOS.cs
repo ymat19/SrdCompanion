@@ -18,6 +18,7 @@ namespace SrdCompanion.Editor
         const string MarketingVersion = "0.1.0";
         const string MinimumIOS = "26.0";
         const string ScenePath = "Assets/Scenes/Main.unity";
+        const string IconPath = "Assets/Icons/AppIcon.png";
 
         public static void Build()
         {
@@ -46,6 +47,7 @@ namespace SrdCompanion.Editor
             QualitySettings.renderPipeline = null;
 
             EnsureScene();
+            SetIcon();
             WriteBuildInfo($"Version {MarketingVersion} ({buildNumber})\n{(commit.Length > 7 ? commit.Substring(0, 7) : commit)}");
             AssetDatabase.SaveAssets();
 
@@ -77,6 +79,29 @@ namespace SrdCompanion.Editor
             EditorBuildSettings.scenes = new[] { new EditorBuildSettingsScene(ScenePath, true) };
         }
 
+        static void SetIcon()
+        {
+            var icon = AssetDatabase.LoadAssetAtPath<Texture2D>(IconPath);
+            if (icon == null)
+            {
+                Debug.LogError($"[BuildIOS] アイコン {IconPath} を読めない");
+                EditorApplication.Exit(1);
+            }
+            PlayerSettings.SetIcons(NamedBuildTarget.Unknown, new[] { icon }, IconKind.Any);
+            // 既定のアイコンだけでは App Store 用の 1024 の枠が埋まらず、TestFlight への送信が
+            // "Missing app icon" で弾かれたので、iOS の全種類の枠に明示的に入れる。
+            foreach (var kind in PlayerSettings.GetSupportedIconKinds(NamedBuildTarget.iOS))
+            {
+                var icons = PlayerSettings.GetPlatformIcons(NamedBuildTarget.iOS, kind);
+                foreach (var slot in icons)
+                {
+                    slot.SetTexture(icon);
+                }
+                PlayerSettings.SetPlatformIcons(NamedBuildTarget.iOS, kind, icons);
+                Debug.Log($"[BuildIOS] アイコンの枠 {kind}: {icons.Length} 個");
+            }
+        }
+
         static void WriteBuildInfo(string text)
         {
             Directory.CreateDirectory("Assets/Resources");
@@ -106,6 +131,21 @@ namespace SrdCompanion.Editor
             plist.ReadFromFile(plistPath);
             plist.root.SetBoolean("ITSAppUsesNonExemptEncryption", false);
             plist.WriteToFile(plistPath);
+
+            // Unity が縮小して書き出す 1024 のアイコンは透過チャンネルを持つことがあり、
+            // App Store の審査に通らないので、透過なしの原本で置き換える。
+            var iconSet = Path.Combine(path, "Unity-iPhone", "Images.xcassets", "AppIcon.appiconset");
+            var contents = File.ReadAllText(Path.Combine(iconSet, "Contents.json"));
+            var replaced = 0;
+            foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(
+                         contents, "\"filename\"\\s*:\\s*\"([^\"]+)\"[^}]*\"idiom\"\\s*:\\s*\"ios-marketing\"|\"idiom\"\\s*:\\s*\"ios-marketing\"[^}]*\"filename\"\\s*:\\s*\"([^\"]+)\""))
+            {
+                var name = m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Value;
+                File.Copy(IconPath, Path.Combine(iconSet, name), true);
+                Debug.Log($"[BuildIOS] {name} を透過なしのアイコンで置き換えた");
+                replaced++;
+            }
+            Debug.Log($"[BuildIOS] ios-marketing のアイコン {replaced} 個を置き換えた");
         }
 #endif
     }

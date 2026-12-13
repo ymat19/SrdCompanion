@@ -1,4 +1,14 @@
-name: ios-testflight
+name: ios-testflight      # 毎回 pkg から入れると約 5 分かかるので、入れた結果を丸ごとキャッシュする。
+      - id: unity-cache
+        name: Unity のインストールを復元
+        uses: actions/cache/restore@v4
+        with:
+          path: /Applications/Unity/Unity-${{ env.UNITY_VERSION }}
+          key: unity-install-macos-arm64-${{ env.UNITY_VERSION }}-${{ env.UNITY_CHANGESET }}-ios
+
+      - name: Unity をインストール
+        if: steps.unity-cache.outputs.cache-hit != 'true'
+        run: |
 
 on:
   push:
@@ -85,6 +95,19 @@ jobs:
           rm "$dl/editor.pkg"
           sudo installer -pkg "$dl/ios.pkg" -target /
           rm -rf "$dl"
+          # キャッシュの保存と復元を runner の権限だけで済ませる。
+          sudo chown -R "$(id -un)" /Applications/Unity
+
+      # 後の段が失敗しても、インストールの 5 分を払い直さないよう、すぐに保存する。
+      - name: Unity のインストールを保存
+        if: steps.unity-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: /Applications/Unity/Unity-${{ env.UNITY_VERSION }}
+          key: ${{ steps.unity-cache.outputs.cache-primary-key }}
+
+      - name: Unity のエディタを探す
+        run: |
           find /Applications/Unity -maxdepth 4 -type d -name iOSSupport
           # pkg は版ごとのフォルダ（Unity-<版>）に入る。
           app=$(find /Applications/Unity -maxdepth 5 -path "*/Unity.app/Contents/MacOS/Unity" -type f | head -n1)
@@ -125,7 +148,11 @@ jobs:
             -serial "$UNITY_SERIAL" -username "$UNITY_EMAIL" -password "$UNITY_PASSWORD" 2>&1 \
             | perl "$RUNNER_TEMP/unity-filter.pl"
 
-      - uses: actions/cache@v4
+      # 鍵を設定ファイルのハッシュにして、中身が変わったときだけ保存し直す。
+      # コミットごとに保存すると、10GB の上限で Unity のインストールのキャッシュが追い出される。
+      - id: library-cache
+        name: Library を復元
+        uses: actions/cache/restore@v4
         with:
           path: app/Library
           key: unity-library-${{ env.UNITY_VERSION }}-ios-${{ hashFiles('app/Packages/manifest.json', 'app/Packages/packages-lock.json', 'app/ProjectSettings/**') }}
@@ -144,6 +171,13 @@ jobs:
             | perl "$RUNNER_TEMP/unity-filter.pl"
           ls "$RUNNER_TEMP/xcode"
           df -h /
+
+      - name: Library を保存
+        if: steps.library-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: app/Library
+          key: ${{ steps.library-cache.outputs.cache-primary-key }}
 
       - name: Unity のライセンスを返却
         if: always() && steps.activate.outputs.started == 'true'

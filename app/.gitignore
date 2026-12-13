@@ -14,3 +14,4 @@
 # CI がビルドのたびに書き出す
 /Assets/Resources/BuildInfo.txt
 /Assets/Resources/BuildInfo.txt.meta
+/Assets/Resources.meta
