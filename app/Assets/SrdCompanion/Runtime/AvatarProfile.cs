@@ -3,11 +3,14 @@ using UnityEngine;
 
 namespace SrdCompanion
 {
-    // アバターごとの設定。Resources/Avatars/<VRM のファイル名>.json に置く。
+    // アバターごとの設定。Assets/SrdCompanion/Avatars/<VRM のファイル名>.json に置く。
     // VRM そのものはライセンス素材で改変できないので、見せ方の違いはここに書く。
     [Serializable]
     public sealed class AvatarProfile
     {
+        // 待機アニメのクリップ（プロジェクトからのパス）。ビルド時に AnimatorController へ組み込む。
+        public string idleClip;
+
         // 描画しないノード（glTF のノード名。UniVRM は同じ名前の GameObject を作る）。
         public HiddenNode[] hiddenNodes = Array.Empty<HiddenNode>();
 
@@ -19,10 +22,9 @@ namespace SrdCompanion
             public string reason;
         }
 
-        public static AvatarProfile Load(string avatarName)
+        public static AvatarProfile Parse(string json)
         {
-            var asset = Resources.Load<TextAsset>($"Avatars/{avatarName}");
-            return asset != null ? JsonUtility.FromJson<AvatarProfile>(asset.text) : new AvatarProfile();
+            return JsonUtility.FromJson<AvatarProfile>(json);
         }
 
         public void Apply(GameObject avatar)

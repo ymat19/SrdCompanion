@@ -6,33 +6,13 @@ namespace SrdCompanion
     // アバターを読めなかったときは、その理由もここに出す。
     public sealed class BuildInfoLabel : MonoBehaviour
     {
-        static BuildInfoLabel instance;
-        string text;
+        [SerializeField] string text;
         string error;
         GUIStyle style;
 
-        // シーンに置かずに出すのは、シーンを CI が生成していて手で編集しないため。
-        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
-        static void Spawn()
+        public void ShowError(string message)
         {
-            var go = new GameObject(nameof(BuildInfoLabel));
-            DontDestroyOnLoad(go);
-            instance = go.AddComponent<BuildInfoLabel>();
-        }
-
-        public static void ShowError(string message)
-        {
-            if (instance != null)
-            {
-                instance.error = message;
-            }
-        }
-
-        void Awake()
-        {
-            var info = Resources.Load<TextAsset>("BuildInfo");
-            var detail = info != null ? info.text.Trim().Replace("\n", "  ") : $"Version {Application.version}";
-            text = $"{Application.productName}  {detail}";
+            error = message;
         }
 
         void OnGUI()
