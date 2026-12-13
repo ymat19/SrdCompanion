@@ -24,9 +24,10 @@ namespace SrdCompanion
         public Camera phoneCamera;
         [Range(15f, 60f)] public float phoneFieldOfView = 30f;
 
-        // Sony のネイティブランタイムがこのプラットフォームにあるか。プラグインはエディタとスタンドアロンでデスクトップ用
-        // （Windows の xr_runtime_unity_wrapper）を、iOS の実機で __Internal を使う。それ以外（Linux や macOS のエディタ）には
-        // ランタイムが無く、Sony の接続監視（SRDApplicationContext に最初に触れたときに始まる）がネイティブを呼んで
+        // Sony のネイティブランタイムがこのプラットフォームにあるか。Sony の文書では、デスクトップのプラグインは
+        // 「Windows Intel 64-bit architecture のみ」対応（https://xyn.sony.net/en/developer/setup/spatial-reality-display/unity/setup ）。
+        // iOS はプラグイン v3.0 の iOS ガイドのとおり実機で使う。プラグインはエディタでは（ビルドのターゲットが iOS でも）デスクトップ用の
+        // ランタイムを呼ぶので、Windows 以外のエディタ（Linux の CI など）にはランタイムが無く、Sony の接続監視（SRDApplicationContext に最初に触れたときに始まる）がネイティブを呼んで
         // DllNotFoundException になる（PR の unity-pr の PlayMode で観測）。ランタイムが無ければ ELF-MN1 はつながらないので、
         // SRDApplicationContext に触れず、端末の画面のままにする
 #if UNITY_EDITOR
