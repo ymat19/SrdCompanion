@@ -1,11 +1,11 @@
 """secrets.op.env の参照から、指定した名前の秘密を 1Password で読み、マスクして GITHUB_ENV に書く。
 
 使い方: op-load.py <名前>...（op は 1password/install-cli-action で入れ、OP_SERVICE_ACCOUNT_TOKEN を渡しておく）
-1Password のサービスアカウントは読み書きの回数に 1 日の上限があるので、参照を一つずつ読まず、
-同じアイテムの欄はアイテムごとに 1 回の op item get でまとめて読む。
+
+公式の 1password/load-secrets-action を使わないのは、参照ごとに op を起動して読むため。サービスアカウントは
+op を起動するたびに認証の分も数えられ（実測で 1 参照 2 回）、配布 1 回で 34 回、1 日 50 回で 1,700 回と、
+アカウント全体の 1 日の上限 1,000 回を超える。op inject なら、いくつ参照があっても 1 回の起動で 1 回で済む。
 """
-import concurrent.futures
-import json
 import os
 import secrets
 import subprocess
@@ -16,38 +16,35 @@ for line in open(os.path.join(os.path.dirname(__file__), "..", "..", "secrets.op
     line = line.strip()
     if line and not line.startswith("#"):
         name, ref = line.split("=", 1)
-        vault, item, field = ref.removeprefix("op://").split("/")
-        refs[name] = (vault, item, field)
+        refs[name] = ref
 
 wanted = sys.argv[1:]
 missing = [n for n in wanted if n not in refs]
 if missing:
     raise SystemExit(f"secrets.op.env にない名前: {', '.join(missing)}")
 
+# 複数行の値もそのまま取り出せるよう、値ごとに推測できない区切りの行で挟んだ雛形を 1 回で埋めさせる。
+marker = secrets.token_hex(16)
+template = "".join(f"{marker} {name}\n{{{{ {refs[name]} }}}}\n" for name in wanted) + f"{marker} end\n"
+r = subprocess.run(["op", "inject"], input=template, capture_output=True, text=True)
+if r.returncode != 0:
+    raise SystemExit(f"1Password から読めない: {r.stderr.strip()}")
 
-def get(key):
-    vault, item = key
-    r = subprocess.run(["op", "item", "get", item, "--vault", vault, "--reveal", "--format", "json"],
-                       capture_output=True, text=True, stdin=subprocess.DEVNULL)
-    if r.returncode != 0:
-        raise SystemExit(f"1Password のアイテム {item} を読めない: {r.stderr.strip()}")
-    return key, {f.get("id"): f.get("value", "") for f in json.loads(r.stdout)["fields"]}
-
-
-keys = {refs[n][:2] for n in wanted}
-with concurrent.futures.ThreadPoolExecutor(max_workers=len(keys)) as pool:
-    items = dict(pool.map(get, keys))
+values = {}
+parts = r.stdout.split(f"{marker} ")
+for part in parts[1:-1]:
+    name, value = part.split("\n", 1)
+    values[name] = value[:-1]  # 区切りの前に足した改行を外す
 
 with open(os.environ["GITHUB_ENV"], "a") as env:
     for name in wanted:
-        vault, item, field = refs[name]
-        value = items[(vault, item)].get(field)
+        value = values.get(name, "")
         if not value:
-            raise SystemExit(f"{name}（{item} の {field}）が空")
+            raise SystemExit(f"{name} が空")
         # 複数行の値は、行ごとにマスクしないとログで隠れない。
-        for part in value.splitlines():
-            if part.strip():
-                print(f"::add-mask::{part}", flush=True)
+        for line in value.splitlines():
+            if line.strip():
+                print(f"::add-mask::{line}", flush=True)
         delimiter = secrets.token_hex(16)
         env.write(f"{name}<<{delimiter}\n{value}\n{delimiter}\n")
         print(f"{name} を読んだ")
