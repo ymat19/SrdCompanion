@@ -3,11 +3,15 @@ FROM python:3.12-slim
 WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
-COPY app.py .
+COPY server.py relay.py character.md ./
+# 会話履歴の置き場。名前つきボリュームは最初にこの所有者を写すので、nobody のまま書ける。
+RUN mkdir /data && chown nobody /data
 
 ARG REVISION=unknown
 ENV REVISION=$REVISION
+# Claude Code は ~/.claude に設定を書くが、nobody には書ける家がない。
+ENV HOME=/tmp
 
 USER nobody
 EXPOSE 8000
-CMD ["uvicorn", "app:app", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["uvicorn", "server:app", "--host", "0.0.0.0", "--port", "8000"]

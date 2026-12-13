@@ -5,7 +5,26 @@ services:
     restart: unless-stopped
     ports:
       - "8000:8000"
-    # 自宅のホストでは deploy.sh が GitHub の secret の暗号文をここに復号する。手元では無くても起動できる。
-    env_file:
-      - path: /run/srdcompanion/secrets.env
+    environment:
+      RELAY_URL: http://relay:8001
+      DB_PATH: /data/aiavatar.db
+      LLM_MODEL: sonnet
+    env_file: &secrets
+      # 自宅のホストでは deploy.sh が秘密をここに復号する。手元では SECRETS_ENV で差し替える。
+      - path: ${SECRETS_ENV:-/run/srdcompanion/secrets.env}
         required: false
+    volumes:
+      - history:/data
+    depends_on:
+      - relay
+
+  relay:
+    image: ghcr.io/ymat19/srdcompanion-backend:latest
+    restart: unless-stopped
+    command: ["uvicorn", "relay:app", "--host", "0.0.0.0", "--port", "8001"]
+    environment:
+      RELAY_CHECK_MODEL: haiku
+    env_file: *secrets
+
+volumes:
+  history:

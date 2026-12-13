@@ -6,7 +6,7 @@
 
 アプリの土台は ChatdollKit に任せる。アプリで自前で書くのは、端末上の音声認識（SpeechAnalyzer）を ChatdollKit に差し込む橋渡し、ELF-MN1 と端末画面の切り替え、ビルド時の VRM 取り込みの 3 つだけ。
 
-バックエンドは AIAvatarKit の HTTP サーバー（AIAvatarHttpServer）をそのまま立て、Aniwaffle は設定だけで使う。自前で書くのは、サーバーの起動スクリプトとキャラクター定義、それに Claude への中継の 3 つ。中継は Agent SDK を常駐させ、OpenAI 互換の口でトークン単位に流す。claude-code-openai-wrapper は返答が全文そろうまで何も返さず、音声会話では無言の間ができるので使わない。
+バックエンドは AIAvatarKit の HTTP サーバー（AIAvatarHttpServer）をそのまま立て、Aniwaffle は設定だけで使う。自前で書くのは、サーバーの起動スクリプトとキャラクター定義、それに Claude への中継の 3 つ。中継は Agent SDK を常駐させ、OpenAI 互換の口でトークン単位に流す。claude-code-openai-wrapper は返答が全文そろうまで何も返さず、音声会話では無言の間ができるので使わない。バックエンドは api と relay（Claude 中継）の 2 サービスで、作りと実測は [backend.md](backend.md) にある。
 
 ```mermaid
 flowchart LR
@@ -24,11 +24,11 @@ flowchart LR
     INJ["VRM 取り込み（ビルド前のスクリプト）<br/>素材リポジトリ → StreamingAssets"]:::custom
   end
 
-  subgraph be["バックエンド（Docker Compose）"]
+  subgraph be["バックエンド（Docker Compose：api と relay）"]
     AAK["AIAvatarKit AIAvatarHttpServer<br/>/chat（SSE）・/synthesize・会話履歴（SQLite）"]:::config
-    SRV["server.py と Dockerfile<br/>キャラクター定義・表情タグの指示"]:::custom
+    SRV["server.py と character.md<br/>部品の組み立て・キャラクター定義"]:::custom
     TTSA["Aniwaffle 接続<br/>OpenAI 互換の音声合成を設定で使う"]:::config
-    LLM["Claude 中継<br/>Agent SDK を常駐させ、OpenAI 互換の口でトークン単位に流す<br/>サブスクの OAuth トークンを使う"]:::custom
+    LLM["Claude 中継（relay.py）<br/>Agent SDK を常駐させ、OpenAI 互換の口でトークン単位に流す<br/>サブスクの OAuth トークンを使う"]:::custom
   end
 
   ELF["ELF-MN1"]:::stock

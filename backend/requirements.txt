@@ -1,2 +1,9 @@
-fastapi==0.115.6
-uvicorn==0.34.0
+aiavatar==0.9.2
+claude-agent-sdk==0.2.193
+fastapi==0.168.0
+httpx==0.29.0
+sse-starlette==3.7.2
+uvicorn==0.56.0
+# aiavatar が import 時に読む silero-vad が torch を要る。PyPI の torch は CUDA 込みで数 GB あるので CPU 版にする。
+--extra-index-url https://download.pytorch.org/whl/cpu
+torch==2.15.0+cpu
