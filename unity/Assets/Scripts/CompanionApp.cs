@@ -162,7 +162,8 @@ namespace SrdCompanion
         /// アバターを表示空間の底に立たせ、全身が収まるよう表示空間の倍率を合わせる。
         /// 前後は、腕を前にいっぱいに伸ばしても手が表示空間の前の面（Sony の空間クリッピングの面）を越えず、背中と髪が奥の面を越えない位置に置く。
         /// 奥行きが足りなければ表示空間を拡大する（アバターが少し小さく映る）。
-        /// 部屋があれば表示空間に合わせて置き、アバターは奥の壁に付けた椅子の横（入らなければ前）に立つ（座るのは座りのクリップを入れてから）
+        /// 部屋があれば表示空間に合わせて置く。アバターと椅子（奥の壁に付ける）を横に並べ、その組を幅の中央に置く。入らなければ椅子は中央で、アバターはその前に立つ。
+        /// 座りのクリップが無いので座らない。入れたら椅子を中央に戻して座らせる（移行前の構図）
         /// </summary>
         void PlaceAvatar(GameObject avatar)
         {
@@ -210,14 +211,15 @@ namespace SrdCompanion
                 seatHips.y += (thighLength * 0.2f + (hips.position.y - thigh.position.y)) / scale;
                 seatHips.z = Mathf.Min(seatHips.z, _room.BackWallZ - hipsBack / scale);
 
-                // 立つ: まず椅子の横（奥寄りで前の面から遠い）。体の幅（両上腕の間の 1.6 倍）が椅子と横の壁の間に入らなければ椅子の前
-                float bodyHalf = BodyHalfWidth(animator, height);
-                float sideX = (_room.ChairWidthMeters / 2 + bodyHalf + 0.02f) / scale;
-                bool beside = sideX + bodyHalf / scale <= PanelWidth * (0.5f - RoomLayout.Inset);
+                // 立つ: アバターと椅子（奥の壁に付けたまま）を横に並べ、その組を幅の中央に置く（体の幅は両上腕の間の 1.6 倍、間は 2 cm）。
+                // 組が横の壁の内側に入らなければ、椅子は中央のままでアバターがその前に立つ
+                bool beside = RoomLayout.SideBySide(BodyHalfWidth(animator, height) / scale, _room.ChairWidthMeters / 2 / scale,
+                    PanelWidth * (0.5f - RoomLayout.Inset), 0.02f / scale, out float avatarX, out float chairX);
                 Vector3 standHips;
                 if (beside)
                 {
-                    standHips = new Vector3(sideX, hipsHeight / scale, seatHips.z);
+                    _room.Fit(origin, PanelWidth, boxHeight, boxDepth, chairX);
+                    standHips = new Vector3(avatarX, hipsHeight / scale, seatHips.z);
                 }
                 else
                 {
@@ -241,7 +243,7 @@ namespace SrdCompanion
                 var standRoot = new Vector3(standHips.x, 0f, standHips.z - (hips.position.z - root.z) / scale); // 床の上。T ポーズで腰の真下
                 avatar.transform.position = origin.TransformPoint(standRoot);
                 Debug.Log($"placement: height={height:F2} m, reach={reach:F2} m, back={hipsBack:F2} m, scale={scale:F2}, " +
-                          $"standing {(beside ? "beside" : "in front of")} the chair, hips=({standHips.x * scale:F2}, {standHips.z * scale:F2}) m");
+                          $"standing {(beside ? "beside" : "in front of")} the chair, chair x={_room.SeatCenter.x * scale:F2} m, hips=({standHips.x * scale:F2}, {standHips.z * scale:F2}) m");
                 return;
             }
 
