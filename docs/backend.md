@@ -75,30 +75,40 @@ api の `GET /health` は認証なしで開け、起動時の確認の結果を�
 | status | 全部 ok なら ok、確認中なら checking、それ以外は error |
 | revision | イメージを作ったコミット |
 
-## 実測（2026-12-13、開発機の docker）
+## 実測（2026-12-13）
 
-音声会話の体感を決める 2 つの秒数を測った。どちらも開発機から自宅の回線で Claude と Aniwaffle を呼んだ値で、自宅のバックエンド用ホストでも回線は同じだが、CPU が 2 コアなので少し変わりうる。最初の文はアプリが /chat を送ってから 1 文目の SSE が届くまで、合成は 1 文目を /synthesize に送って WAV を受け取り終えるまでである。
+音声会話の体感を決める 2 つの秒数を、開発機の docker と、自宅のバックエンド用ホストに LAN 越しにつないだ場合の両方で測った。最初の文はアプリが /chat を送ってから 1 文目の SSE が届くまで、合成は 1 文目を /synthesize に送って WAV を受け取り終えるまでである。どちらも自宅の回線で Claude と Aniwaffle を呼ぶので、回線の条件は同じである。
 
-| 測ったもの | 結果 | 内訳と理由 |
-|---|---|---|
-| 最初の文が届くまで | 14 回で 0.77〜3.14 秒、中央値 1.25 秒 | relay 単体の最初のトークンが 0.78〜1.28 秒（4 回）で、大半はここ。残りは 1 文目が「。」で閉じるまでの生成 |
-| 1 文の音声合成 | 13 回で 0.64〜1.62 秒、中央値 0.82 秒 | 文の長さにほぼ比例する。1.4 秒の音声で 0.89 秒、6.4 秒の音声で 1.58 秒 |
-| Aniwaffle の地域とモデル | 日本リージョン（jp.aniwaffle.com）の Waffle Mono | 同じ文で、米国は 1.11 秒、日本は 0.80〜1.60 秒。Flash は日本で 1.37〜1.53 秒で、Mono より速くはなかった |
+| 測ったもの | 開発機の docker | 自宅のホスト（LAN 越し） | 内訳と理由 |
+|---|---|---|---|
+| 最初の文が届くまで | 14 回で 0.77〜3.14 秒、中央値 1.25 秒 | 11 回で 1.09〜3.95 秒、中央値 1.51 秒 | relay 単体の最初のトークンが 0.78〜1.28 秒（手元で 4 回）で、大半はここ。残りは 1 文目が「。」で閉じるまでの生成。どちらでも 1 回だけ 3 秒を超えたが、原因は突き止めていない |
+| 1 文の音声合成 | 13 回で 0.64〜1.62 秒、中央値 0.82 秒 | 11 回で 0.61〜1.35 秒、中央値 0.77 秒 | 文の長さにほぼ比例する。1.4 秒の音声で 0.89 秒、6.4 秒の音声で 1.58 秒 |
+| Aniwaffle の地域とモデル | 日本リージョン（jp.aniwaffle.com）の Waffle Mono | 同じ | 同じ文で、米国は 1.11 秒、日本は 0.80〜1.60 秒。Flash は日本で 1.37〜1.53 秒で、Mono より速くはなかった |
 
-合成をもっと縮めるなら、Aniwaffle の `/v1/tts` に `"realtime": true` を付ける手がある（料金は 1.2 倍）。OpenAI 互換の口では付けられないので、AIAvatarKit の instant synthesizer で `/v1/tts` を呼ぶことになる。
+### Aniwaffle の呼び方の比較
+
+Aniwaffle 独自の口 `/v1/tts` は `"realtime": true` で処理の順番を先にでき（料金は 1.2 倍）、OpenAI 互換の口ではそれを指定できない。いまの OpenAI 互換の口と、独自の口の realtime なし・ありの 3 通りを、api と同じイメージの中で AIAvatarKit の合成部品から呼んで比べた。独自の口は `create_instant_synthesizer` で包み、返ってくる PCM に `AudioConverter.pcm_to_wave` で WAV の頭を付けた。日本リージョン、Nagi、Waffle Mono、48 kHz の 16 bit モノラルにそろえ、3 通りとも同じ大きさの WAV が返った。接続を作る最初の 1 回は捨て、10 回とも毎回順番を入れ替えて交互に呼んだ。
+
+| 文 | 呼び方 | 合成にかかった秒数（10 回） | 応答の頭が届くまで（中央値） |
+|---|---|---|---|
+| 短い文（音声 3.2 秒） | OpenAI 互換（いま） | 中央値 0.62 秒、0.57〜0.91 秒 | 0.57 秒 |
+| 短い文 | /v1/tts、realtime なし | 中央値 0.76 秒、0.61〜1.21 秒 | 0.57 秒 |
+| 短い文 | /v1/tts、realtime あり | 中央値 0.63 秒、0.58〜0.91 秒 | 0.56 秒 |
+| 長い文（音声 14.8 秒） | OpenAI 互換（いま） | 中央値 1.59 秒、1.13〜2.06 秒 | 1.03 秒 |
+| 長い文 | /v1/tts、realtime なし | 中央値 1.49 秒、1.13〜2.04 秒 | 1.02 秒 |
+| 長い文 | /v1/tts、realtime あり | 中央値 1.45 秒、1.08〜2.10 秒 | 1.02 秒 |
+
+3 通りの差は揺れの幅に収まり、realtime を付けても速くならなかった。同じ回どうしで比べても、realtime ありと OpenAI 互換の差の中央値は、短い文で 0.00 秒、長い文で −0.08 秒（realtime ありが速かったのは 10 回中 4 回と 6 回）だった。Aniwaffle が応答を返し始めるまでの時間は 3 通りでほぼ同じで、短い文で 0.52〜0.62 秒、長い文で 0.98〜1.12 秒だった。残りは WAV の本文を受け取る時間で、長い文では 0.4〜0.6 秒かかり、ここが揺れの大半を占める。realtime は混んでいるときに順番を先にする仕組みなので、測った時間帯の Aniwaffle は空いていて差が出なかったと見ている（推測）。
 
 ## 手元で確かめる手順
 
-秘密を復号した結果は、メモリ上の /run/user に置き、終わったら消す。
+秘密は 1Password から、secrets.op.env にある参照のうち要る 3 つだけを読み、メモリ上の /run/user に置き、終わったら消す。
 
 ```sh
 r=/run/user/$(id -u)/srdc; install -d -m 700 $r; umask 077
-{ nix shell nixpkgs#sops nixpkgs#age -c sops --input-type dotenv --output-type dotenv \
-    -d /home/ymat19/repos/SrdCompanion/deploy/secrets.enc.env \
-    | grep -E '^(ANIWAFFLE_API_KEY|CLAUDE_CODE_OAUTH_TOKEN)='
-  printf 'APP_TOKEN=%s\n' "$(OP_SERVICE_ACCOUNT_TOKEN=$(cat ~/.config/op/srdcompanion-service-account-token) \
-    NIXPKGS_ALLOW_UNFREE=1 nix shell --impure nixpkgs#_1password-cli -c op read 'op://SrdCompanion/Backend app token/password')"
-} > $r/secrets.env
+grep -E '^(ANIWAFFLE_API_KEY|CLAUDE_CODE_OAUTH_TOKEN|APP_TOKEN)=' secrets.op.env \
+  | OP_SERVICE_ACCOUNT_TOKEN=$(cat ~/.config/op/srdcompanion-service-account-token) \
+    NIXPKGS_ALLOW_UNFREE=1 nix shell --impure nixpkgs#_1password-cli -c op inject > $r/secrets.env
 sed -n 's/^APP_TOKEN=\(.*\)/Authorization: Bearer \1/p' $r/secrets.env > $r/auth.h
 
 cd backend
@@ -148,3 +158,7 @@ t0=$(date +%s%N); curl -sN -H @$r/auth.h -H 'Content-Type: application/json' -X 
 docker compose -p srdc-dev down
 rm -r $r
 ```
+
+## 自宅のホストで確かめる
+
+上の curl は、`localhost:8000` を `<ホスト名>.local:8000` に変えれば、自宅の LAN の中からそのまま使える。iPhone では、自宅の Wi-Fi につないだまま Safari で `http://<ホスト名>.local:8000/health` を開き、status、app_token、aniwaffle、claude がすべて ok で、revision が main の最新のコミットになっていれば、api と relay が動いていて秘密も通っている。
