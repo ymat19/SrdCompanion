@@ -354,15 +354,14 @@ jobs:
       - uses: dorny/paths-filter@v3
         id: filter
         with:
+          # unity-pr が使うファイルだけ（unity-prepare、unity-export、unity-test-runner）。
+          # ci/e2e、Gemfile、fastlane は main の e2e と署名だけが使うので、ここには入れない（上の push の paths には残す）
           filters: |
             unity:
               - 'unity/**'
               - 'ci/import*'
               - 'ci/ios/**'
               - 'ci/age-cache.sh'
-              - 'ci/e2e/**'
-              - 'Gemfile*'
-              - 'fastlane/**'
               - '.github/actions/unity-prepare/**'
               - '.github/actions/unity-export/**'
               - '.github/workflows/ios.yml'
