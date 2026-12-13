@@ -33,6 +33,7 @@ rm "$run/secrets.env.age"
 cd "$src/backend"
 docker compose up -d --remove-orphans
 # 版のタグが付いたイメージは prune では消えないので、いまの版以外のタグを外してから消す。
-docker images --format '{{.Repository}}:{{.Tag}}' "$image" | grep ":tree-" | grep -v ":tree-$tree\$" | xargs -r docker rmi > /dev/null
+docker images --format '{{.Repository}}:{{.Tag}}' "$image" | awk -v keep="$image:tree-$tree" '/:tree-/ && $0 != keep' \
+  | xargs -r docker rmi > /dev/null
 docker image prune -f >/dev/null
 echo "deployed $(git -C "$src" rev-parse --short HEAD)"
