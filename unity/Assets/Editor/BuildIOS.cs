@@ -729,6 +729,8 @@ namespace SrdCompanion.Editor
             EditorUtility.SetDirty(companion);
             EditorSceneManager.SaveScene(opened);
             EditorBuildSettings.scenes = new[] { new EditorBuildSettingsScene(ScenePath, true) };
+            // シーン一覧をディスクに書く。PR の unity-pr は書き出しの後に同じプロジェクトでテストを走らせ、PlayMode のスモークがこの一覧を読む
+            AssetDatabase.SaveAssets();
         }
 
         /// <summary>画面の表示: CompanionApp に CompanionHud を付ける（UI は iOS の SwiftUI が描く。Assets/Plugins/iOS/SrdcUI.swift）</summary>
