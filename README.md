@@ -4,60 +4,73 @@ Spatial Reality Display（Sony ELF-MN1）向けAIコンパニオン。VRMアバ�
 
 ## アーキテクチャ
 
+アプリは ChatdollKit を土台にした Unity 製の iOS アプリで、バックエンドは AIAvatarKit の HTTP サーバーを自宅の LAN 内に Docker Compose で立てる。自前で書くのは部品どうしのつなぎ込みと、Claude への中継だけにする。中継は Agent SDK を常駐させ、OpenAI 互換の口でトークン単位に返答を流す。部品ごとの詳細、1 回の会話の流れ、デプロイの流れ、決めたことの理由は [docs/architecture.md](docs/architecture.md) にまとめている。
+
 ```mermaid
 flowchart TB
-    classDef existing fill:#e8e8e8,stroke:#888,color:#333
-    classDef new fill:#cfe8ff,stroke:#2277cc,color:#123
-    subgraph local["ローカル"]
-        ELF["ELF-MN1（既製品）<br/>裸眼3D表示・視線センサー"]:::existing
-        subgraph app["アプリ（iOS / Unity）"]
-            CDK["ChatdollKit（既製品）<br/>会話の流れ・マイク・音声再生・吹き出し"]:::existing
-            VRM["UniVRM / uLipSync（既製品）<br/>VRM描画・リップシンク"]:::existing
-            SRD["Sony SRD プラグイン（既製品）"]:::existing
-            GLUE["新規実装<br/>端末上の音声認識のつなぎ込み<br/>アバターごとの設定<br/>ELF-MN1 と端末画面の自動切り替え"]:::new
+    classDef stock fill:#e4e6ea,stroke:#8a919c,color:#1b2230
+    classDef config fill:#d6f0dc,stroke:#3f8a55,color:#1b2230
+    classDef custom fill:#cfe3ff,stroke:#2a63c7,color:#1b2230
+    subgraph home["自宅の LAN"]
+        ELF["ELF-MN1<br/>裸眼3D表示・視線センサー"]:::stock
+        subgraph app["iPhone アプリ（Unity 6.3・Built-in RP）"]
+            CDK["ChatdollKit v0.8.16<br/>会話制御・割り込み・吹き出し"]:::config
+            VRM["UniVRM 0.x ＋ uLipSync<br/>VRM描画・リップシンク"]:::stock
+            SRD["Sony SRD プラグイン"]:::stock
+            GLUE["端末上の音声認識のつなぎ込み<br/>ELF-MN1 と端末画面の自動切り替え<br/>ビルド時の VRM 取り込み"]:::custom
         end
         subgraph be["バックエンド（Docker Compose）"]
-            AAK["AIAvatarKit（既製品）<br/>会話API・会話履歴・TTSの呼び出し"]:::existing
-            GW["claude-code-openai-wrapper（既製品）<br/>OpenAI互換API"]:::existing
-            CONF["新規実装<br/>キャラクター定義・設定"]:::new
+            AAK["AIAvatarKit AIAvatarHttpServer<br/>会話API・会話履歴・音声合成の呼び出し"]:::config
+            CONF["起動スクリプト・キャラクター定義"]:::custom
+            RELAY["Claude 中継<br/>Agent SDK 常駐・OpenAI 互換・トークン単位で流す"]:::custom
         end
         ELF --- app
         app <-->|"HTTP<br/>会話 / 音声合成"| be
     end
     subgraph ext["外部サービス"]
-        CLAUDE["Claude（Proプラン）"]:::existing
-        TTS["Aniwaffle TTS"]:::existing
+        CLAUDE["Claude（サブスクの OAuth トークン）"]:::stock
+        TTS["Aniwaffle TTS"]:::stock
     end
-    GW --- CLAUDE
-    AAK --- TTS
+    RELAY --- CLAUDE
+    AAK ---|"設定で接続"| TTS
 ```
 
-青＝新規実装、灰＝既製品・既存サービス。既製品は改変せずに使い、新規実装はそのつなぎ込みと設定だけにする。
+灰＝既製品をそのまま使う、緑＝既製品を設定だけで使う、青＝自前で書く。既製品は改変せずに使う。
 
 ## 仕様
 
 ### 音声・会話
-- 声は Aniwaffle（Nagi）。
-- 音声認識は iOS 端末上（SpeechAnalyzer）で行う。
-- LLM は Claude（MAX プラン）。バックエンドから OpenAI 互換 API 経由で使う。
-- 会話履歴はバックエンドが持ち、再接続時に引き継ぐ。
-- 入力は常時聞き取り。利用者が話しかけると発話に割り込める。
-- 利用者の発話と返答は吹き出しに表示する。
+
+声は Aniwaffle の Nagi を使う。音声認識は iOS 端末上の SpeechAnalyzer で行い、確定した文だけをバックエンドへ送る。LLM はサブスク（OAuth トークン）の Claude で、AIAvatarKit からは自前の中継を通して OpenAI 互換 API として呼ぶ。会話履歴はバックエンドが持ち、再接続しても引き継ぐ。
+
+マイクは常に開いたままにして、利用者が話しかけると返答の再生と生成を止めて割り込める。返答は文ごとに届き、文ごとに音声を合成して順に再生するので、全文がそろう前に話し始める。利用者の発話と返答は吹き出しに表示する。
 
 ### 表示
-- ELF-MN1 がつながっていれば ELF-MN1 に立体表示する。つながっていなければ端末の画面に表示する。切り替えは自動で行う。
+
+ELF-MN1 がつながっていれば ELF-MN1 に立体表示し、つながっていなければ端末の画面に表示する。切り替えは自動で行う。
 
 ### アバター・表現
-- VRMモデルは利用者が用意する。リポジトリには含めない。
-- VRM はビルド時に取り込む。2〜3 体をビルド時に切り替えられる。
-- アバターごとの設定を持ち、そのモデルが持つ独自の表情を使う。
-- 表情・身振りは、LLM が返答に付けるタグで指定する。骨格の直接制御はしない。
-- 口の動きは再生する音声に合わせる。
-- 待機動作（呼吸・瞬き・視線）を行う。
+
+VRM モデル（VRM 0.x）は利用者が用意し、リポジトリには含めない。VRM はビルド時に素材リポジトリから取り込み、2〜3 体をビルド時に切り替えられる。VRMA は使わない。
+
+表情と身振りは、LLM が返答に付けるタグ（`[face:Joy]` など）で指定し、骨格を直接は制御しない。アバターごとに設定を持ち、そのモデルが持つ独自の表情を使う。口の動きは再生する音声に合わせ、待機中は呼吸・瞬き・視線の動きを続ける。
 
 ### 開発・配布
-- 秘密情報・ネットワーク構成・VRM・Sony製Unityプラグインはリポジトリ外に置く。秘密の名前と置き場所は git 管理外のローカル文書で管理する。
-- キャラクター定義はリポジトリに置く。バックエンドは Docker Compose で起動できる形にする。
-- アプリは TestFlight で配布する。
-- 自分のキーとVRMを用意すれば使える形を目指す（ベストエフォート）。
 
+| 対象 | 置き場所・扱い |
+|---|---|
+| 秘密情報・ネットワーク構成 | リポジトリ外。秘密の名前と置き場所は git 管理外のローカル文書で管理する。 |
+| VRM・Sony 製 Unity プラグイン・署名 | リポジトリ外の素材リポジトリ（SrdCompanion-assets）。 |
+| キャラクター定義 | このリポジトリ。 |
+| アプリ | main への push で GitHub Actions の macOS ランナーがビルドし、fastlane match で署名して TestFlight で配布する。 |
+| バックエンド | Docker Compose で起動できる形にする。イメージは GHCR に置き、自宅側のホストが自分から pull する。MVP では自宅の LAN 内からだけ使う。 |
+
+自分のキーと VRM を用意すれば使える形を目指す（ベストエフォート）。
+
+## 開発方針
+
+MVP を段階に分けて作り、各段で TestFlight に配って実機で触って確かめてから次へ進む。品質保証は自動化せず、単体テストも E2E も書かない。自動化するのはデプロイだけである。進め方の段階は [docs/architecture.md](docs/architecture.md#mvp-の進め方) にある。
+
+## secret の確認
+
+[.github/workflows/check-secrets.yml](.github/workflows/check-secrets.yml) は、GitHub に登録した secret（Aniwaffle、Claude、App Store Connect、素材リポジトリのデプロイ鍵と fastlane match、Unity のライセンス）を実際に使って、通るかどうかを確かめる手動実行の workflow である。結果はジョブのサマリに表で出る。Unity のシリアルの一部がログに出てしまうので、実行し終えたらその実行のログを削除すること。
