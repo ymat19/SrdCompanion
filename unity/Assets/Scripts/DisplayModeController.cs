@@ -24,6 +24,27 @@ namespace SrdCompanion
         public Camera phoneCamera;
         [Range(15f, 60f)] public float phoneFieldOfView = 30f;
 
+        // Sony のネイティブランタイムがこのプラットフォームにあるか。プラグインはエディタとスタンドアロンでデスクトップ用
+        // （Windows の xr_runtime_unity_wrapper）を、iOS の実機で __Internal を使う。それ以外（Linux や macOS のエディタ）には
+        // ランタイムが無く、Sony の接続監視（SRDApplicationContext に最初に触れたときに始まる）がネイティブを呼んで
+        // DllNotFoundException になる（PR の unity-pr の PlayMode で観測）。ランタイムが無ければ ELF-MN1 はつながらないので、
+        // SRDApplicationContext に触れず、端末の画面のままにする
+#if UNITY_EDITOR
+        const bool SonyRuntimeAvailable =
+#if UNITY_EDITOR_WIN
+            true;
+#else
+            false;
+#endif
+#else
+        const bool SonyRuntimeAvailable =
+#if UNITY_IOS || UNITY_STANDALONE_WIN
+            true;
+#else
+            false;
+#endif
+#endif
+
         public DisplayMode Mode { get; private set; } = DisplayMode.Phone;
         public event Action<DisplayMode> ModeChanged;
 
@@ -59,6 +80,7 @@ namespace SrdCompanion
 
         void OnEnable()
         {
+            if (!SonyRuntimeAvailable) return;
             SRDApplicationContext.AddDeviceConnectionEventListener(OnDeviceCount);
             SRDApplicationContext.AddSRDErrorOccurredEventListener(OnSrdError);
             Display.onDisplaysUpdated += OnDisplaysUpdated;
@@ -66,6 +88,7 @@ namespace SrdCompanion
 
         void OnDisable()
         {
+            if (!SonyRuntimeAvailable) return;
             SRDApplicationContext.RemoveDeviceConnectionEventListener(OnDeviceCount);
             SRDApplicationContext.RemoveSRDErrorOccurredEventListener(OnSrdError);
             Display.onDisplaysUpdated -= OnDisplaysUpdated;
@@ -74,6 +97,7 @@ namespace SrdCompanion
         void Start()
         {
             SetMode(DisplayMode.Phone);
+            if (!SonyRuntimeAvailable) Debug.Log("[display] Sony のランタイムが無いプラットフォームなので、端末の画面だけで表示する");
             Evaluate("start");
         }
 
@@ -134,6 +158,7 @@ namespace SrdCompanion
         /// <summary>状態が変わったら: ELF-MN1 が無ければ画面に戻し、接続できる条件がそろっていればすぐ試す</summary>
         void Evaluate(string reason)
         {
+            if (!SonyRuntimeAvailable) return;
             if (SRDApplicationContext.ConnectedDeviceCount == 0)
             {
                 _retryAt = -1;

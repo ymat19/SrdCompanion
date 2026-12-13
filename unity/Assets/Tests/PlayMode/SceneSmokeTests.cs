@@ -16,15 +16,22 @@ namespace SrdCompanion.Tests
     {
         const float RunSeconds = 5f;
 
+        // Unity Test Framework は PlayMode の実行中、自分の起動用シーン（Assets/InitTestScene<GUID>.unity）を Build Settings に足す
+        // （unity-pr の実行で観測）。これはアプリのシーンではないので数えない
+        const string TestRunnerInitScenePrefix = "InitTestScene";
+
         static IEnumerable<string> BuildScenes()
         {
             for (int i = 0; i < SceneManager.sceneCountInBuildSettings; i++)
-                yield return SceneUtility.GetScenePathByBuildIndex(i);
+            {
+                var path = SceneUtility.GetScenePathByBuildIndex(i);
+                if (!System.IO.Path.GetFileName(path).StartsWith(TestRunnerInitScenePrefix)) yield return path;
+            }
         }
 
         [Test]
         public void BuildSettingsHaveScenes() =>
-            Assert.That(SceneManager.sceneCountInBuildSettings, Is.GreaterThan(0), "Build Settings にシーンが無い（BuildIOS.Configure を先に走らせる）");
+            Assert.That(BuildScenes(), Is.Not.Empty, "Build Settings にシーンが無い（BuildIOS.Configure を先に走らせる）");
 
         [UnityTest]
         public IEnumerator SceneStartsWithoutErrors([ValueSource(nameof(BuildScenes))] string scenePath)
