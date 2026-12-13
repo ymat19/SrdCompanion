@@ -41,7 +41,7 @@ namespace SrdCompanion
             options.Release = $"srdcompanion@{Application.version}";
 #if SRDC_E2E
             // e2e（シミュレータ）: 自宅には送らず、CI の WireMock に送る。ci/e2e/app-errors.py が、届いたこと（起動ごとのセッション）と、
-            // エラーと例外が 0 件であることを判定する
+            // エラーと例外が 0 件であることを判定し、アプリのログを時刻順に出す
             var e2eDsn = Environment.GetEnvironmentVariable("SRDC_E2E_SENTRY_DSN");
             if (string.IsNullOrEmpty(e2eDsn))
             {
@@ -50,6 +50,10 @@ namespace SrdCompanion
                 return;
             }
             options.Dsn = e2eDsn;
+            // アプリのログ（Debug.Log を含む）も Sentry の Logs（https://docs.sentry.io/platforms/unity/logs ）で WireMock に送る。
+            // シミュレータの統合ログでは Debug.Log が <private> で伏せられるので、e2e が落ちたときにアプリの経路を追うのに使う（判定には使わない）
+            options.EnableLogs = true;
+            options.CaptureStructuredLogsForLogType[LogType.Log] = true;
 #endif
         }
     }

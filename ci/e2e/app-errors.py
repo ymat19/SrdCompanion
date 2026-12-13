@@ -6,7 +6,10 @@
 #     アプリは起動ごとにセッション（AutoSessionTracking）を送るので、正常に動けば必ず届く。
 #   - 読めない envelope があれば失敗（パーサーの例外をそのまま出す。黙って捨てない）。
 #   - 項目の type が event のもの（Debug.LogError と例外）が1件でもあれば、一覧を出して失敗。
+# アプリのログ（項目の type が log。Sentry の Logs、e2e のビルドだけ有効）は判定に使わず、時刻順に出す（統合ログでは Debug.Log が伏せられるため）。
+# log の中身は {"items": [{"timestamp", "level", "body", ...}]}（https://develop.sentry.dev/sdk/telemetry/logs/ ）
 import base64
+import datetime
 import gzip
 import json
 import sys
@@ -37,12 +40,21 @@ if not requests:
 
 types = {}
 events = []
+logs = []
 for request in requests:
     for item in Envelope.deserialize(body_bytes(request)).items:
         types[item.type] = types.get(item.type, 0) + 1
         if item.type == "event":
             events.append(item.get_event())
+        elif item.type == "log":
+            logs.extend(json.loads(item.payload.get_bytes())["items"])
 print(f"Sentry envelope {len(requests)} 件、項目 {types}")
+
+print("::group::アプリのログ（Sentry の Logs、UTC）")
+for log in sorted(logs, key=lambda l: l["timestamp"]):
+    at = datetime.datetime.fromtimestamp(log["timestamp"], datetime.timezone.utc).strftime("%H:%M:%S.%f")[:-3]
+    print(f"{at} {log.get('level', '')}: {log.get('body', '')}")
+print("::endgroup::")
 
 for event in events:
     values = (event.get("exception") or {}).get("values") or []
