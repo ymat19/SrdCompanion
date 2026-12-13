@@ -46,6 +46,9 @@ services:
       CLAUDE_CODE_OAUTH_TOKEN: ${CLAUDE_CODE_OAUTH_TOKEN:?}
       # 起動時の不要な通信（機能フラグ・テレメトリ）を止める
       CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1"
+      # 拡張思考を切る。claude CLI は既定で思考を有効にして API を呼ぶ（thinking budget_tokens 31999）ため、最初の文字が思考の分だけ遅れる。
+      # 会話の返答には要らない。0 で thinking: disabled になる（Claude Code の環境変数 MAX_THINKING_TOKENS）
+      MAX_THINKING_TOKENS: "0"
       # backend からの呼び出しに要る鍵
       API_KEY: ${LLM_GATEWAY_API_KEY:?}
     # 上流のイメージに HEALTHCHECK が無いので付ける。healthy は「uvicorn が待ち受けを始めた」という意味だけ。
