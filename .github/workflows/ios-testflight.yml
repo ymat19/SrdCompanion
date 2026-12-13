@@ -10,6 +10,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 # ビルド番号の採番と Unity のシートが衝突しないよう、1 本ずつ順に走らせる。
 concurrency:
@@ -18,108 +19,59 @@ concurrency:
 
 env:
   UNITY_VERSION: 6000.3.30f1
-  UNITY_CHANGESET: 2fdaaa454674
-  ASSETS_REPO: git@github.com:ymat19/SrdCompanion-assets.git
-  FASTLANE_SKIP_UPDATE_CHECK: "1"
-  FASTLANE_HIDE_TIMESTAMP: "1"
-  LC_ALL: en_US.UTF-8
-  LANG: en_US.UTF-8
+  BUNDLE_ID: com.ymat19.srdcompanion
 
 jobs:
-  testflight:
-    runs-on: macos-26
-    timeout-minutes: 120
+  # macOS に Unity を入れると毎回 3 分 40 秒かかる（キャッシュの復元も 2 分半で、署名検証が壊れた）。
+  # Linux ならエディタ入りのイメージを 1 分半で取れるので、Xcode プロジェクトの書き出しはここで行い、
+  # macOS は署名・ビルド・送信だけを並行して受け持つ。
+  export:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
     outputs:
-      build_number: ${{ steps.prepare.outputs.build_number }}
-    # 既定の shell は -e だけで pipefail がなく、Unity の失敗がフィルタの成功に隠れる。
-    defaults:
-      run:
-        shell: bash
+      build_number: ${{ steps.number.outputs.build_number }}
+    env:
+      UNITY_IMAGE: unityci/editor:ubuntu-6000.3.30f1-ios-4.0.0
     steps:
-      - name: ランナーの状態
+      - name: イメージの取得を裏で始める
         run: |
           df -h /
-          sw_vers
-          ls -d /Applications/Xcode*.app
-
-      # 入れた結果を actions/cache に置くと、復元は 2 分 34 秒で入れ直す 3 分 43 秒と大差なく、
-      # gtar が拡張属性を落とすせいで Licensing Client の署名検証が通らず有効化が止まった。
-      # そこで毎回 pkg から入れ、ダウンロードとインストールを裏で走らせて前の段と重ねる。
-      - name: Unity のインストールを裏で始める
-        run: |
-          dl="$RUNNER_TEMP/unity-dl"
-          mkdir -p "$dl"
-          cat > "$dl/install.sh" <<'SH'
-          set -euo pipefail
-          dl="$1"; base="https://download.unity3d.com/download_unity/$UNITY_CHANGESET"
-          ts() { echo "$(date -u +%T) $*"; }
-          ts "download start"
-          curl -fsSL --retry 3 -o "$dl/ios.pkg" "$base/MacEditorTargetInstaller/UnitySetup-iOS-Support-for-Editor-$UNITY_VERSION.pkg" &
-          ios=$!
-          curl -fsSL --retry 3 -o "$dl/editor.pkg" "$base/MacEditorInstallerArm64/Unity-$UNITY_VERSION.pkg"
-          ts "editor.pkg downloaded"
-          sudo installer -pkg "$dl/editor.pkg" -target /
-          rm "$dl/editor.pkg"
-          ts "editor installed"
-          wait "$ios"
-          ts "ios.pkg downloaded"
-          sudo installer -pkg "$dl/ios.pkg" -target /
-          rm "$dl/ios.pkg"
-          ts "ios support installed"
-          SH
-          nohup bash -c 'bash "$1/install.sh" "$1" > "$1/install.log" 2>&1; echo $? > "$1/exit_code"' _ "$dl" > /dev/null 2>&1 &
-
-      - name: Xcode を選ぶ
-        run: |
-          xcode=$(ls -d /Applications/Xcode_26*.app | sort -V | tail -n1)
-          sudo xcode-select -s "$xcode"
-          xcodebuild -version
+          nohup bash -c 'docker pull --quiet "$UNITY_IMAGE" > "$RUNNER_TEMP/pull.log" 2>&1; echo $? > "$RUNNER_TEMP/pull_exit"' > /dev/null 2>&1 &
 
       - uses: actions/checkout@v4
 
-      - name: 素材リポジトリのデプロイ鍵
+      - id: number
+        name: ビルド番号を決める
         env:
-          ASSETS_REPO_SSH_KEY: ${{ secrets.ASSETS_REPO_SSH_KEY }}
-        run: |
-          key="$RUNNER_TEMP/assets_key"
-          printf '%s\n' "$ASSETS_REPO_SSH_KEY" | tr -d '\r' > "$key"
-          chmod 600 "$key"
-          ssh-keyscan -t ed25519,rsa,ecdsa github.com > "$RUNNER_TEMP/known_hosts" 2>/dev/null
-          echo "GIT_SSH_COMMAND=ssh -i $key -o IdentitiesOnly=yes -o UserKnownHostsFile=$RUNNER_TEMP/known_hosts -o StrictHostKeyChecking=yes" >> "$GITHUB_ENV"
-          command -v fastlane > /dev/null || sudo gem install fastlane --no-document
-          fastlane --version | tail -n1
-
-      - id: prepare
-        name: ビルド番号と署名を決める
-        working-directory: app
-        env:
-          ASSETS_REPO_SSH_KEY: ${{ secrets.ASSETS_REPO_SSH_KEY }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
         run: |
-          MATCH_PASSWORD=$(python3 -I -c 'import hashlib, hmac, os; print(hmac.new(os.environ["ASSETS_REPO_SSH_KEY"].encode(), b"srdcompanion-match-v1", hashlib.sha256).hexdigest())')
-          echo "::add-mask::$MATCH_PASSWORD"
-          MATCH_PASSWORD="$MATCH_PASSWORD" fastlane prepare < /dev/null
-          cat "$GITHUB_OUTPUT"
+          python3 -m pip install --quiet --user 'pyjwt[crypto]'
+          python3 -I - <<'PY'
+          import json, os, time, urllib.parse, urllib.request
+          import jwt
 
-      - name: Unity のインストールを待つ
-        timeout-minutes: 10
-        run: |
-          dl="$RUNNER_TEMP/unity-dl"
-          until [ -f "$dl/exit_code" ]; do sleep 5; done
-          cat "$dl/install.log"
-          exit "$(cat "$dl/exit_code")"
+          def get(path, **params):
+              now = int(time.time())
+              token = jwt.encode(
+                  {"iss": os.environ["ASC_ISSUER_ID"], "iat": now, "exp": now + 600, "aud": "appstoreconnect-v1"},
+                  os.environ["ASC_KEY_P8"], algorithm="ES256",
+                  headers={"kid": os.environ["ASC_KEY_ID"], "typ": "JWT"})
+              print(f"::add-mask::{token}")
+              url = f"https://api.appstoreconnect.apple.com/v1/{path}?{urllib.parse.urlencode(params)}"
+              req = urllib.request.Request(url, headers={"Authorization": f"Bearer {token}"})
+              with urllib.request.urlopen(req, timeout=30) as r:
+                  return json.load(r)
 
-      - name: Unity のエディタを探す
-        run: |
-          find /Applications/Unity -maxdepth 4 -type d -name iOSSupport
-          # pkg は版ごとのフォルダ（Unity-<版>）に入る。
-          app=$(find /Applications/Unity -maxdepth 5 -path "*/Unity.app/Contents/MacOS/Unity" -type f | head -n1)
-          test -x "$app"
-          echo "UNITY_APP=$app" >> "$GITHUB_ENV"
-          echo "UNITY_APP=$app"
-          df -h /
+          app = get("apps", **{"filter[bundleId]": os.environ["BUNDLE_ID"]})["data"][0]
+          builds = get("builds", **{"filter[app]": app["id"], "sort": "-uploadedDate", "limit": "50",
+                                    "fields[builds]": "version"})["data"]
+          latest = max((int(b["attributes"]["version"]) for b in builds), default=0)
+          print(f"latest={latest}")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+              f.write(f"build_number={latest + 1}\n")
+          PY
 
       # Unity は有効化のとき、最後のグループだけ伏せたシリアルをログに出す。
       # secret そのものではないので add-mask では隠れず、出力をすべてこのフィルタに通す。
@@ -134,6 +86,22 @@ jobs:
             print;
           }
           PERL
+
+      # 鍵を設定ファイルのハッシュにして、中身が変わったときだけ保存し直す。
+      - id: library-cache
+        name: Library を復元
+        uses: actions/cache/restore@v4
+        with:
+          path: app/Library
+          key: unity-library-linux-${{ env.UNITY_VERSION }}-ios-${{ hashFiles('app/Packages/manifest.json', 'app/Packages/packages-lock.json', 'app/ProjectSettings/**') }}
+          restore-keys: unity-library-linux-${{ env.UNITY_VERSION }}-ios-
+
+      - name: イメージの取得を待つ
+        timeout-minutes: 6
+        run: |
+          until [ -f "$RUNNER_TEMP/pull_exit" ]; do sleep 2; done
+          cat "$RUNNER_TEMP/pull.log"
+          exit "$(cat "$RUNNER_TEMP/pull_exit")"
 
       - id: activate
         name: Unity を有効化
@@ -151,37 +119,52 @@ jobs:
           print(base64.b64decode(m.group(1)).decode("utf-8", "replace")[4:] if m else "")')
           if [ -z "$UNITY_SERIAL" ]; then echo "UNITY_LICENSE からシリアルを取り出せない"; exit 1; fi
           echo "::add-mask::$UNITY_SERIAL"
+          export UNITY_SERIAL
+          mkdir -p "$RUNNER_TEMP/out"
+          docker run -d --name unity -e UNITY_EMAIL -e UNITY_PASSWORD -e UNITY_SERIAL \
+            -v "$GITHUB_WORKSPACE:/work" -v "$RUNNER_TEMP/out:/out" "$UNITY_IMAGE" sleep infinity > /dev/null
           echo "started=true" >> "$GITHUB_OUTPUT"
-          "$UNITY_APP" -batchmode -nographics -quit -logFile - \
-            -serial "$UNITY_SERIAL" -username "$UNITY_EMAIL" -password "$UNITY_PASSWORD" 2>&1 \
+          docker exec unity bash -c '
+            mkdir -p /activate && cd /activate &&
+            unity-editor -logFile /dev/stdout -quit \
+              -serial "$UNITY_SERIAL" -username "$UNITY_EMAIL" -password "$UNITY_PASSWORD"' 2>&1 \
             | perl "$RUNNER_TEMP/unity-filter.pl"
-
-      # 鍵を設定ファイルのハッシュにして、中身が変わったときだけ保存し直す。
-      # コミットごとに保存すると、10GB の上限で Unity のインストールのキャッシュが追い出される。
-      - id: library-cache
-        name: Library を復元
-        uses: actions/cache/restore@v4
-        with:
-          path: app/Library
-          key: unity-library-${{ env.UNITY_VERSION }}-ios-${{ hashFiles('app/Packages/manifest.json', 'app/Packages/packages-lock.json', 'app/ProjectSettings/**') }}
-          restore-keys: unity-library-${{ env.UNITY_VERSION }}-ios-
 
       - name: Unity で iOS へ書き出す
         timeout-minutes: 15
         env:
-          BUILD_NUMBER: ${{ steps.prepare.outputs.build_number }}
-          IOS_TEAM_ID: ${{ steps.prepare.outputs.team_id }}
-          IOS_PROFILE_UUID: ${{ steps.prepare.outputs.profile_uuid }}
+          BUILD_NUMBER: ${{ steps.number.outputs.build_number }}
         run: |
-          echo "XCODE_PROJECT_DIR=$RUNNER_TEMP/xcode" >> "$GITHUB_ENV"
-          XCODE_PROJECT_DIR="$RUNNER_TEMP/xcode" "$UNITY_APP" -batchmode -nographics -quit -logFile - \
-            -projectPath "$GITHUB_WORKSPACE/app" -buildTarget iOS \
-            -executeMethod SrdCompanion.Editor.BuildIOS.Build 2>&1 \
+          docker exec -e BUILD_NUMBER -e GITHUB_SHA -e XCODE_PROJECT_DIR=/out/xcode unity bash -c '
+            unity-editor -batchmode -nographics -quit -logFile /dev/stdout \
+              -projectPath /work/app -buildTarget iOS \
+              -executeMethod SrdCompanion.Editor.BuildIOS.Build' 2>&1 \
             | perl "$RUNNER_TEMP/unity-filter.pl"
-          ls "$RUNNER_TEMP/xcode"
-          # IL2CPP の C++ のビルド（実測 1 分 44 秒）をキャッシュできるか調べるため、呼び出し方を残す。
-          grep -o 'shellScript = "[^"]*il2cpp[^"]*"' "$RUNNER_TEMP/xcode/Unity-iPhone.xcodeproj/project.pbxproj" | cut -c1-1500 || true
-          df -h /
+          sudo chown -R "$(id -u):$(id -g)" "$RUNNER_TEMP/out" app
+          du -sh "$RUNNER_TEMP/out/xcode"
+
+      - name: Xcode プロジェクトを渡す
+        run: |
+          tar -C "$RUNNER_TEMP/out" -cf - xcode | zstd -T0 -3 -q -o "$RUNNER_TEMP/xcode.tar.zst"
+          ls -la "$RUNNER_TEMP/xcode.tar.zst"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: xcode
+          path: ${{ runner.temp }}/xcode.tar.zst
+          compression-level: 0
+          retention-days: 1
+
+      - name: Unity のライセンスを返却
+        if: always() && steps.activate.outputs.started == 'true'
+        timeout-minutes: 3
+        run: |
+          docker exec unity bash -c '
+            cd /activate &&
+            unity-editor -logFile /dev/stdout -quit -returnlicense \
+              -username "$UNITY_EMAIL" -password "$UNITY_PASSWORD" -projectPath /activate' 2>&1 \
+            | perl "$RUNNER_TEMP/unity-filter.pl"
+          docker rm -f unity > /dev/null
 
       - name: Library を保存
         if: steps.library-cache.outputs.cache-hit != 'true'
@@ -189,17 +172,6 @@ jobs:
         with:
           path: app/Library
           key: ${{ steps.library-cache.outputs.cache-primary-key }}
-
-      - name: Unity のライセンスを返却
-        if: always() && steps.activate.outputs.started == 'true'
-        timeout-minutes: 3
-        env:
-          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
-          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
-        run: |
-          "$UNITY_APP" -batchmode -nographics -quit -logFile - -returnlicense \
-            -username "$UNITY_EMAIL" -password "$UNITY_PASSWORD" 2>&1 \
-            | perl "$RUNNER_TEMP/unity-filter.pl"
 
       # Unity が生成したシーンと設定を、手元に Unity 6.3 がなくてもリポジトリに取り込めるようにする。
       - name: Unity が生成したファイルを残す
@@ -213,22 +185,113 @@ jobs:
             app/ProjectSettings/
           retention-days: 7
 
-      - name: 署名して TestFlight へ
+  ship:
+    runs-on: macos-26
+    timeout-minutes: 60
+    # 既定の shell は -e だけで pipefail がない。
+    defaults:
+      run:
+        shell: bash
+    env:
+      ASSETS_REPO: git@github.com:ymat19/SrdCompanion-assets.git
+      FASTLANE_SKIP_UPDATE_CHECK: "1"
+      FASTLANE_HIDE_TIMESTAMP: "1"
+      LC_ALL: en_US.UTF-8
+      LANG: en_US.UTF-8
+    steps:
+      - name: Xcode を選ぶ
+        run: |
+          xcode=$(ls -d /Applications/Xcode_26*.app | sort -V | tail -n1)
+          sudo xcode-select -s "$xcode"
+          xcodebuild -version
+
+      - uses: actions/checkout@v4
+
+      - id: signing
+        name: 署名の素材を鍵束に入れる
         working-directory: app
         env:
           ASSETS_REPO_SSH_KEY: ${{ secrets.ASSETS_REPO_SSH_KEY }}
+        run: |
+          key="$RUNNER_TEMP/assets_key"
+          printf '%s\n' "$ASSETS_REPO_SSH_KEY" | tr -d '\r' > "$key"
+          chmod 600 "$key"
+          ssh-keyscan -t ed25519,rsa,ecdsa github.com > "$RUNNER_TEMP/known_hosts" 2>/dev/null
+          export GIT_SSH_COMMAND="ssh -i $key -o IdentitiesOnly=yes -o UserKnownHostsFile=$RUNNER_TEMP/known_hosts -o StrictHostKeyChecking=yes"
+          command -v fastlane > /dev/null || sudo gem install fastlane --no-document
+          MATCH_PASSWORD=$(python3 -I -c 'import hashlib, hmac, os; print(hmac.new(os.environ["ASSETS_REPO_SSH_KEY"].encode(), b"srdcompanion-match-v1", hashlib.sha256).hexdigest())')
+          echo "::add-mask::$MATCH_PASSWORD"
+          MATCH_PASSWORD="$MATCH_PASSWORD" fastlane signing < /dev/null
+
+      # export ジョブを needs で待つと、macOS ランナーの起動と署名の準備が書き出しの後ろに並ぶので、
+      # 並行して走らせ、成果物が上がるのを API で待つ。
+      - name: Xcode プロジェクトを受け取る
+        timeout-minutes: 20
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          api="repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          while :; do
+            id=$(gh api "$api/artifacts" -q '.artifacts[] | select(.name == "xcode") | .id')
+            [ -n "$id" ] && break
+            state=$(gh api "$api/jobs" -q '.jobs[] | select(.name == "export") | .conclusion')
+            case "$state" in failure|cancelled|timed_out) echo "export ジョブが $state"; exit 1;; esac
+            sleep 5
+          done
+          echo "$(date -u +%T) 成果物 $id が上がった"
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$RUNNER_TEMP/xcode.zip"
+          unzip -q -o "$RUNNER_TEMP/xcode.zip" -d "$RUNNER_TEMP"
+          zstd -dc -q "$RUNNER_TEMP/xcode.tar.zst" | tar -C "$RUNNER_TEMP" -xf -
+          echo "$(date -u +%T) 展開した"
+          echo "XCODE_PROJECT_DIR=$RUNNER_TEMP/xcode" >> "$GITHUB_ENV"
+
+      - name: 署名して TestFlight へ
+        working-directory: app
+        env:
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
-          BUILD_NUMBER: ${{ steps.prepare.outputs.build_number }}
+          IOS_TEAM_ID: ${{ steps.signing.outputs.team_id }}
+          IOS_PROFILE_NAME: ${{ steps.signing.outputs.profile_name }}
         run: |
-          MATCH_PASSWORD=$(python3 -I -c 'import hashlib, hmac, os; print(hmac.new(os.environ["ASSETS_REPO_SSH_KEY"].encode(), b"srdcompanion-match-v1", hashlib.sha256).hexdigest())')
-          echo "::add-mask::$MATCH_PASSWORD"
-          IPA_DIR="$RUNNER_TEMP/ipa" MATCH_PASSWORD="$MATCH_PASSWORD" fastlane release < /dev/null
+          DERIVED_DATA="$RUNNER_TEMP/dd" IPA_DIR="$RUNNER_TEMP/ipa" fastlane ship < /dev/null
+          ls -la "$RUNNER_TEMP/ipa"
+
+      # 配布はここまでで終わっている。次の高速化の根拠を取るため、同じプロジェクトを書き出し直した
+      # 状態（全ファイルの更新時刻が変わる）を作って、DerivedData と Xcode のコンパイルキャッシュが
+      # 再ビルドをどれだけ省けるかを測る。
+      - name: 計測
+        continue-on-error: true
+        timeout-minutes: 25
+        run: |
+          # 計測が途中で失敗しても残りを測るため、-e を外す。head は xcodebuild に SIGPIPE を送るので使わない。
+          set +e
+          x="$XCODE_PROJECT_DIR"
+          du -sh "$x" "$x/Libraries" "$x/Il2CppOutputProject" "$x/Data" "$RUNNER_TEMP/dd"
+          grep -n 'il2cpp' "$x/Unity-iPhone.xcodeproj/project.pbxproj" | cut -c1-400 | awk 'NR <= 20'
+          find "$RUNNER_TEMP/dd" -maxdepth 6 -type d \( -name 'artifacts' -o -name '*Cache*' -o -name 'Bee*' \) | awk 'NR <= 20'
+          archive() {
+            local label="$1"; shift
+            local start=$(date +%s)
+            xcodebuild archive -project "$x/Unity-iPhone.xcodeproj" -scheme Unity-iPhone -configuration Release \
+              -derivedDataPath "$RUNNER_TEMP/dd" -archivePath "$RUNNER_TEMP/m.xcarchive" \
+              CODE_SIGNING_ALLOWED=NO DEBUG_INFORMATION_FORMAT=dwarf "$@" 2>&1 \
+              | grep -E 'il2cpp build|ARCHIVE (SUCCEEDED|FAILED)|error:' | awk 'NR <= 8'
+            echo "計測 $label: $(( $(date +%s) - start )) 秒"
+          }
+          find "$x" -type f -exec touch {} +
+          archive "書き出し直し＋DerivedData あり"
+          archive "変更なし＋DerivedData あり"
+          rm -rf "$RUNNER_TEMP/dd"
+          find "$x" -type f -exec touch {} +
+          archive "コンパイルキャッシュ有効・初回" COMPILATION_CACHE_ENABLE_CACHING=YES
+          find "$x" -type f -exec touch {} +
+          archive "コンパイルキャッシュ有効・書き出し直し" COMPILATION_CACHE_ENABLE_CACHING=YES
 
   # Apple の処理が済み、内部テスターに配られたことを確かめる。macOS ランナーを待たせないよう Linux で待つ。
   confirm:
-    needs: testflight
+    # ship の計測を待たずに始め、処理が済んだ時刻を 10 秒の精度で拾う。
+    needs: export
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
@@ -237,10 +300,11 @@ jobs:
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
-          BUILD_NUMBER: ${{ needs.testflight.outputs.build_number }}
+          BUILD_NUMBER: ${{ needs.export.outputs.build_number }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           python3 -I - <<'PY'
-          import json, os, time, urllib.parse, urllib.request
+          import json, os, subprocess, time, urllib.parse, urllib.request
           import jwt
 
           def get(path, **params):
@@ -256,11 +320,16 @@ jobs:
                   return json.load(r)
 
           number = os.environ["BUILD_NUMBER"]
-          app = get("apps", **{"filter[bundleId]": "com.ymat19.srdcompanion"})["data"][0]
+          app = get("apps", **{"filter[bundleId]": os.environ["BUNDLE_ID"]})["data"][0]
           groups = get(f"apps/{app['id']}/betaGroups")["data"]
           start = time.time()
           state = internal = uploaded = None
           while time.time() - start < 35 * 60:
+              ship = subprocess.run(["gh", "api", f"repos/{os.environ['GITHUB_REPOSITORY']}/actions/runs/{os.environ['GITHUB_RUN_ID']}/jobs",
+                                     "-q", '.jobs[] | select(.name == "ship") | .steps[] | select(.name == "署名して TestFlight へ") | .conclusion'],
+                                    capture_output=True, text=True).stdout.strip()
+              if ship in ("failure", "cancelled", "skipped"):
+                  raise SystemExit(f"ship ジョブの送信が {ship}")
               data = get("builds", **{"filter[app]": app["id"], "filter[version]": number,
                                       "include": "buildBetaDetail"})
               if data["data"]:
@@ -268,10 +337,10 @@ jobs:
                   state, uploaded = attrs.get("processingState"), attrs.get("uploadedDate")
                   detail = next((i for i in data.get("included", []) if i["type"] == "buildBetaDetails"), None)
                   internal = detail["attributes"].get("internalBuildState") if detail else None
-              print(f"{int(time.time() - start)}s: processing={state} internal={internal}", flush=True)
+              print(f"{time.strftime('%H:%M:%S', time.gmtime())} processing={state} internal={internal}", flush=True)
               if state in ("INVALID", "FAILED") or internal == "IN_BETA_TESTING":
                   break
-              time.sleep(20)
+              time.sleep(10)
           rows = [("ビルド番号", number), ("アップロード", uploaded), ("処理状態", state), ("内部テストの状態", internal),
                   ("確認できた時刻（UTC）", time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))]
           for g in groups:

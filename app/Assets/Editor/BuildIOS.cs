@@ -19,12 +19,11 @@ namespace SrdCompanion.Editor
         const string MinimumIOS = "26.0";
         const string ScenePath = "Assets/Scenes/Main.unity";
         const string IconPath = "Assets/Icons/AppIcon.png";
+        const string TeamId = "GQS8X89U4M";
 
         public static void Build()
         {
             var buildNumber = Require("BUILD_NUMBER");
-            var teamId = Require("IOS_TEAM_ID");
-            var profileUuid = Require("IOS_PROFILE_UUID");
             var outputDir = Require("XCODE_PROJECT_DIR");
             var commit = Environment.GetEnvironmentVariable("GITHUB_SHA") ?? "local";
 
@@ -39,9 +38,12 @@ namespace SrdCompanion.Editor
             PlayerSettings.iOS.targetOSVersionString = MinimumIOS;
             PlayerSettings.iOS.sdkVersion = iOSSdkVersion.DeviceSDK;
             PlayerSettings.iOS.appleEnableAutomaticSigning = false;
-            PlayerSettings.iOS.appleDeveloperTeamID = teamId;
-            PlayerSettings.iOS.iOSManualProvisioningProfileID = profileUuid;
+            // 書き出しは署名の素材がない Linux で行うので、プロファイルは macOS 側の fastlane が
+            // update_code_signing_settings で当てる。ここではチームと種類だけを決めておく。
+            PlayerSettings.iOS.appleDeveloperTeamID = TeamId;
             PlayerSettings.iOS.iOSManualProvisioningProfileType = ProvisioningProfileType.Distribution;
+            // MVP の間は実行速度より配布の速さを優先し、IL2CPP の C++ を減らす。
+            PlayerSettings.SetIl2CppCodeGeneration(NamedBuildTarget.iOS, Il2CppCodeGeneration.OptimizeSize);
             // UniVRM 0.x と ChatdollKit が URP に対応していないため Built-in のまま固定する。
             GraphicsSettings.defaultRenderPipeline = null;
             QualitySettings.renderPipeline = null;

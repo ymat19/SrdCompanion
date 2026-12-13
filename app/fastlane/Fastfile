@@ -1,4 +1,4 @@
-# CI 専用。.github/workflows/ios-testflight.yml から呼ぶ。
+# CI 専用。.github/workflows/ios-testflight.yml の ship ジョブ（macOS）から呼ぶ。
 default_platform(:ios)
 
 BUNDLE_ID = "com.ymat19.srdcompanion"
@@ -10,16 +10,9 @@ def github_output(values)
 end
 
 platform :ios do
-  private_lane :asc_key do
-    app_store_connect_api_key(
-      key_id: ENV.fetch("ASC_KEY_ID"),
-      issuer_id: ENV.fetch("ASC_ISSUER_ID"),
-      key_content: ENV.fetch("ASC_KEY_P8"),
-      in_house: false
-    )
-  end
-
-  private_lane :signing do
+  # Linux で Unity が書き出している間に、署名の素材を鍵束に入れておく。
+  # setup_ci の鍵束は既定の鍵束になって残るので、後の ship レーンでそのまま使える。
+  lane :signing do
     setup_ci
     match(
       type: "appstore",
@@ -29,31 +22,40 @@ platform :ios do
       git_branch: "match",
       app_identifier: BUNDLE_ID
     )
-  end
-
-  # Unity の書き出しより前に、ビルド番号と署名の情報を決める。
-  lane :prepare do
-    api_key = asc_key
-    signing
-    latest = latest_testflight_build_number(api_key: api_key, app_identifier: BUNDLE_ID, initial_build_number: 0)
     github_output(
-      build_number: latest.to_i + 1,
       team_id: ENV.fetch("sigh_#{BUNDLE_ID}_appstore_team-id"),
-      profile_uuid: ENV.fetch("sigh_#{BUNDLE_ID}_appstore"),
       profile_name: ENV.fetch("sigh_#{BUNDLE_ID}_appstore_profile-name")
     )
   end
 
-  lane :release do
-    api_key = asc_key
-    signing
-    profile_name = ENV.fetch("sigh_#{BUNDLE_ID}_appstore_profile-name")
+  lane :ship do
+    api_key = app_store_connect_api_key(
+      key_id: ENV.fetch("ASC_KEY_ID"),
+      issuer_id: ENV.fetch("ASC_ISSUER_ID"),
+      key_content: ENV.fetch("ASC_KEY_P8"),
+      in_house: false
+    )
+    project = File.join(ENV.fetch("XCODE_PROJECT_DIR"), "Unity-iPhone.xcodeproj")
+    profile_name = ENV.fetch("IOS_PROFILE_NAME")
+    update_code_signing_settings(
+      path: project,
+      targets: ["Unity-iPhone"],
+      use_automatic_signing: false,
+      team_id: ENV.fetch("IOS_TEAM_ID"),
+      profile_name: profile_name,
+      code_sign_identity: "Apple Distribution",
+      bundle_identifier: BUNDLE_ID
+    )
     ipa = build_app(
-      project: File.join(ENV.fetch("XCODE_PROJECT_DIR"), "Unity-iPhone.xcodeproj"),
+      project: project,
       scheme: "Unity-iPhone",
       configuration: "Release",
       export_method: "app-store",
       export_options: { provisioningProfiles: { BUNDLE_ID => profile_name } },
+      derived_data_path: ENV.fetch("DERIVED_DATA"),
+      # dSYM の生成と圧縮（実測 15 秒）を省く。MVP の間はクラッシュの記号化より配布の速さを取る。
+      xcargs: "DEBUG_INFORMATION_FORMAT=dwarf",
+      include_symbols: false,
       output_directory: ENV.fetch("IPA_DIR"),
       output_name: "SrdCompanion.ipa"
     )
