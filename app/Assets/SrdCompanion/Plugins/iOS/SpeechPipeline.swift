@@ -18,7 +18,7 @@ final class SpeechPipeline: @unchecked Sendable {
         self.report = report
     }
 
-    // 認識モデルを用意し、解析を始める。戻ったら feed で音声を流せる。
+    // SpeechTranscriber で解析を始める。戻ったら feed で音声を流せる。
     func start(localeIdentifier: String) async throws {
         guard SpeechTranscriber.isAvailable else {
             throw PipelineError("SpeechTranscriber is not available on this device")
@@ -28,10 +28,19 @@ final class SpeechPipeline: @unchecked Sendable {
         }
         let transcriber = SpeechTranscriber(
             locale: locale, transcriptionOptions: [], reportingOptions: [.volatileResults], attributeOptions: [])
-        let analyzer = SpeechAnalyzer(modules: [transcriber])
+        try await begin(module: transcriber, localeIdentifier: locale.identifier) { [report] in
+            for try await result in transcriber.results {
+                report(result.isFinal ? "final" : "partial", String(result.text.characters))
+            }
+        }
+    }
+
+    // モジュールに依らない部分。認識モデルを用意し、解析を始め、consume で結果を読み続ける。
+    func begin(module: any SpeechModule, localeIdentifier: String, consume: @escaping @Sendable () async throws -> Void) async throws {
+        let analyzer = SpeechAnalyzer(modules: [module])
         self.analyzer = analyzer
 
-        if let request = try await AssetInventory.assetInstallationRequest(supporting: [transcriber]) {
+        if let request = try await AssetInventory.assetInstallationRequest(supporting: [module]) {
             report("model", "downloading 0%")
             progressObservation = request.progress.observe(\.fractionCompleted) { [report] progress, _ in
                 report("model", "downloading \(Int(progress.fractionCompleted * 100))%")
@@ -39,9 +48,9 @@ final class SpeechPipeline: @unchecked Sendable {
             try await request.downloadAndInstall()
             progressObservation = nil
         }
-        report("model", "installed (\(locale.identifier))")
+        report("model", "installed (\(localeIdentifier))")
 
-        guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [transcriber]) else {
+        guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [module]) else {
             throw PipelineError("SpeechAnalyzer has no compatible audio format")
         }
         self.format = format
@@ -50,9 +59,7 @@ final class SpeechPipeline: @unchecked Sendable {
 
         Task { [report] in
             do {
-                for try await result in transcriber.results {
-                    report(result.isFinal ? "final" : "partial", String(result.text.characters))
-                }
+                try await consume()
                 report("error", "transcriber results ended")
             } catch {
                 report("error", "transcriber failed: \(error)")
