@@ -60,6 +60,12 @@ namespace SrdCompanion.Editor
             pbx = pbx.Replace(toolchain, "--tool-chain-path=\\\"${IL2CPP_TOOLCHAIN_OVERRIDE:-$UNITY_TOOLCHAIN_DIR}\\\"");
             File.WriteAllText(pbxPath, pbx);
             Debug.Log("[BuildIOS] IL2CPP のツールチェーンを差し替えられるようにした");
+
+            // Swift のプラグイン（SrdSpeech.swift）は UnityFramework で組まれるので、その言語の版を決める。
+            var project = new UnityEditor.iOS.Xcode.PBXProject();
+            project.ReadFromFile(pbxPath);
+            project.SetBuildProperty(project.GetUnityFrameworkTargetGuid(), "SWIFT_VERSION", "5.0");
+            project.WriteToFile(pbxPath);
         }
     }
 }

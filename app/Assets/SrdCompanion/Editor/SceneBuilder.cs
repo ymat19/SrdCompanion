@@ -8,8 +8,9 @@ using UnityEngine;
 namespace SrdCompanion.Editor
 {
     // アプリのシーンをビルドのたびに組み立てる。シーンはコミットしない。
-    // ChatdollKit の部品は、シーン上の 1 つの GameObject に並べ、非公開の SerializeField で設定する前提で
-    // 書かれている。手元に CI と同じ版の Unity がなく Inspector で設定できないので、ここで SerializedObject を使う。
+    // ChatdollKit のコンポーネント（AIAvatar、ModelController など）は、シーン上の 1 つの GameObject に並べ、
+    // 非公開の SerializeField で設定する前提で書かれている。手元に CI と同じ版の Unity がなく Inspector で
+    // 設定できないので、ここで SerializedObject を使う。
     public static class SceneBuilder
     {
         // CI がビルドのたびに作る物の置き場所。app/.gitignore で外す。
@@ -27,6 +28,7 @@ namespace SrdCompanion.Editor
 
             var label = new GameObject(nameof(BuildInfoLabel)).AddComponent<BuildInfoLabel>();
             Set(label, ("text", buildInfo));
+            new GameObject(nameof(TranscriptionView)).AddComponent<TranscriptionView>();
 
             // ModelController は同じ GameObject にある IBlink・FaceController・IFaceExpressionProxy を Awake で探す。
             var avatar = new GameObject("AIAvatar");

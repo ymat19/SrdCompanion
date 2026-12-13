@@ -42,6 +42,7 @@ namespace SrdCompanion.Editor
             PlayerSettings.iOS.cameraUsageDescription = "カメラに映ったものを会話に使います。";
 
             SetIcon();
+            PrepareForRecording();
             IncludeVrmShaders();
         }
 
@@ -62,6 +63,19 @@ namespace SrdCompanion.Editor
                 PlayerSettings.SetPlatformIcons(NamedBuildTarget.iOS, kind, icons);
                 Debug.Log($"[ProjectConfig] アイコンの枠 {kind}: {icons.Length} 個");
             }
+        }
+
+        // 声は Swift の AVAudioEngine が PlayAndRecord で録る（SrdSpeech.swift）。Unity は起動時に自分の設定で音声の
+        // セッションを決め、既定は再生だけなので、Unity の側も録音つきの前提にそろえる。公開 API がないので
+        // SerializedObject で当てる。
+        static void PrepareForRecording()
+        {
+            var settings = new SerializedObject(AssetDatabase.LoadAllAssetsAtPath("ProjectSettings/ProjectSettings.asset")[0]);
+            var property = settings.FindProperty("Prepare IOS For Recording")
+                ?? throw new InvalidOperationException("Player Settings に Prepare IOS For Recording がない");
+            property.boolValue = true;
+            settings.ApplyModifiedPropertiesWithoutUndo();
+            Debug.Log("[ProjectConfig] Prepare IOS For Recording を有効にした");
         }
 
         // VRM を実行時に読み込むと、UniVRM はシェーダーを Shader.Find で探すので、ビルドに必ず含める。
