@@ -10,6 +10,11 @@ https://github.com/uezo/ChatdollKit のタグ v0.8.16（eb5ad8f）から、次�
 
 足したもの: `Demo/Scripts/ChatdollKit.AGIA.asmdef`（AGIARegistry をアプリのアセンブリから参照するため）。
 
+`Scripts/Model/ModelController.cs.meta` だけは、スクリプトの実行順（Script Execution Order）を -100 にしている（上流は 0）。
+`AIAvatar.Awake` は `ModelController.SpeechController` をすぐ使うが、それを入れるのは `ModelController.Awake` で、
+Unity は実行順を決めていないスクリプトどうしの Awake の順番を保証しない（https://docs.unity3d.com/Manual/class-MonoManager.html ）。
+順番が逆になると AIAvatar.Awake が NullReferenceException で止まり、会話が起動しない（build 244 の実機で起きた）。
+
 `Plugins/iOS/libIOSNativeMicrophonePlugin.a.meta` は上流のまま guid だけで、プラグインの設定（対応するプラットフォーム）を持たない。iOS 用にする設定は `BuildIOS.EnsureMicrophonePlugin` が PluginImporter で入れる。
 
 更新するときは、新しいタグから同じものを置き換える。VRM 1.0 用の部品は `Assets/Scripts/Chatdoll/`（同梱の Extension/VRM は VRM 0.x 用なので入れていない）。
