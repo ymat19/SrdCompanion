@@ -404,25 +404,6 @@ jobs:
           path: ${{ runner.temp }}/ccache
           key: ccache-ios-${{ github.run_id }}
 
-      # 配布はここまでで終わっている。次の run と同じ状態（書き出し直しで全ファイルの時刻が変わり、
-      # DerivedData はなく、ccache だけがある）を作り、ccache でどれだけ縮むかを測る。
-      - name: 計測
-        continue-on-error: true
-        timeout-minutes: 15
-        run: |
-          set +e
-          x="$XCODE_PROJECT_DIR"
-          find "$x" -type f -exec touch {} +
-          ccache --zero-stats > /dev/null
-          start=$(date +%s)
-          xcodebuild archive -project "$x/Unity-iPhone.xcodeproj" -scheme Unity-iPhone -configuration Release \
-            -destination generic/platform=iOS -derivedDataPath "$RUNNER_TEMP/dd2" -archivePath "$RUNNER_TEMP/m.xcarchive" \
-            CODE_SIGNING_ALLOWED=NO DEBUG_INFORMATION_FORMAT=dwarf 2>&1 \
-            | xcbeautify --is-ci | grep -E 'il2cpp|Linking|storyboard|Archive'
-          echo "計測 ccache あり・DerivedData なし: $(( $(date +%s) - start )) 秒"
-          ccache --show-stats
-
-
   # Apple の処理が済み、内部テスターに配られたことを確かめる。macOS ランナーを待たせないよう Linux で待つ。
   confirm:
     # ship の完了を待たずに始め、処理が済んだ時刻を 10 秒の精度で拾う。
