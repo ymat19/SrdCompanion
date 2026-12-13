@@ -8,13 +8,14 @@ namespace SrdCompanion
 {
     // 段 2-1: 端末上の SpeechAnalyzer（Plugins/iOS/SrdSpeech.swift）で文字にした結果と、そこまでの各段の状態を
     // 画面に大きく出す。うまくいかないとき、画面の文だけでどこで止まったかが分かるようにする。
-    // 状態の行は ASCII で書く。日本語のフォントが引けずに豆腐になっても、状態だけは読めるようにするため。
     public sealed class TranscriptionView : MonoBehaviour
     {
         const int FinalsShown = 3;
         // 画面の枠と同じ状態を、Sentry でも読めるよう、この間隔で 1 行にまとめてログに出す。
         const float SummaryInterval = 5f;
-        static readonly string[] JapaneseFonts = { "Hiragino Sans", "Hiragino Kaku Gothic ProN" };
+
+        // 同梱した日本語のフォント（Fonts/NotoSansJP-Regular.otf）。SceneBuilder が入れる。
+        [SerializeField] Font font;
 
         delegate void NativeEvent(IntPtr kind, IntPtr text);
         static readonly ConcurrentQueue<(string kind, string text)> events = new();
@@ -22,7 +23,6 @@ namespace SrdCompanion
         string permission = "-";
         string model = "-";
         string microphone = "-";
-        string fontStatus;
         string format = "";
         string session = "";
         string error;
@@ -36,9 +36,6 @@ namespace SrdCompanion
 
         void Start()
         {
-            var installed = Font.GetOSInstalledFontNames();
-            var found = Array.Find(JapaneseFonts, name => Array.IndexOf(installed, name) >= 0);
-            fontStatus = found ?? "no Japanese font found - Japanese text may show as boxes";
 #if UNITY_IOS && !UNITY_EDITOR
             SrdSpeech_Start(OnNativeEvent, "ja-JP");
 #else
@@ -120,9 +117,9 @@ namespace SrdCompanion
             var fontSize = Mathf.Max(24, unit / 26);
             style ??= new GUIStyle(GUI.skin.box)
             {
-                // 組み込みのフォントには日本語の字形がなく、OS のフォントへの暗黙の代替は手元の Linux で効かず
-                // 豆腐になった。画面の文だけで状態を読めるよう、OS の日本語フォントを名前で指定する。
-                font = Font.CreateDynamicFontFromOSFont(JapaneseFonts, fontSize),
+                // 組み込みのフォントには日本語の字形がない。OS のフォントを名前で引く形は、iOS では引けずに
+                // 文字が出ず（ビルド 317）、引き直しの警告を毎フレーム出したので、同梱したフォントを使う。
+                font = font,
                 alignment = TextAnchor.UpperLeft,
                 fontSize = fontSize,
                 wordWrap = true,
@@ -134,7 +131,6 @@ namespace SrdCompanion
                 $"speech model: {model}",
                 $"mic: {microphone}  {level}",
                 $"results: {resultCount}  {SinceResult()}",
-                $"font: {fontStatus}",
             };
             if (!string.IsNullOrEmpty(session)) lines.Add($"audio session: {session}");
             if (!string.IsNullOrEmpty(format)) lines.Add(format);

@@ -29,6 +29,9 @@ namespace SrdCompanion.Editor
             options.Il2CppLineNumberSupportEnabled = false;
             // 通信の失敗には URL（自宅のバックエンドのホスト名）が乗るので送らない。
             options.CaptureFailedRequests = false;
+            // 同じエラーを毎フレーム出すような不具合があっても、Sentry の無料の枠を使い切らないよう、同じエラーの
+            // イベントは間を置いて送る。構造化ログはこの設定では抑えられない。
+            options.EnableErrorEventThrottling = true;
             AssetDatabase.CreateAsset(options, path);
             AssetDatabase.SaveAssets();
             // DSN の鍵は出さず、どのプロジェクトに送るかだけを出す。

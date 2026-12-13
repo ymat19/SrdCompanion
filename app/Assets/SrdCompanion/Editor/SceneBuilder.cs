@@ -16,6 +16,7 @@ namespace SrdCompanion.Editor
         // CI がビルドのたびに作る物の置き場所。app/.gitignore で外す。
         public const string GeneratedDirectory = "Assets/Generated";
         const string ScenePath = GeneratedDirectory + "/Main.unity";
+        const string JapaneseFontPath = "Assets/SrdCompanion/Fonts/NotoSansJP-Regular.otf";
 
         public static string Build(string avatarName, TextAsset profile, RuntimeAnimatorController controller, string buildInfo)
         {
@@ -28,7 +29,9 @@ namespace SrdCompanion.Editor
 
             var label = new GameObject(nameof(BuildInfoLabel)).AddComponent<BuildInfoLabel>();
             Set(label, ("text", buildInfo));
-            new GameObject(nameof(TranscriptionView)).AddComponent<TranscriptionView>();
+            var font = AssetDatabase.LoadAssetAtPath<Font>(JapaneseFontPath)
+                ?? throw new InvalidOperationException($"日本語のフォント {JapaneseFontPath} を読めない");
+            Set(new GameObject(nameof(TranscriptionView)).AddComponent<TranscriptionView>(), ("font", font));
             new GameObject(nameof(SentryFlushOnPause)).AddComponent<SentryFlushOnPause>();
 
             // ModelController は同じ GameObject にある IBlink・FaceController・IFaceExpressionProxy を Awake で探す。
