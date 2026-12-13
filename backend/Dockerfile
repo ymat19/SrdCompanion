@@ -3,7 +3,7 @@ FROM python:3.12-slim
 WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
-COPY server.py relay.py character.md logging.json ./
+COPY server.py relay.py sentry_setup.py character.md logging.json ./
 # 会話履歴の置き場。名前つきボリュームは最初にこの所有者を写すので、nobody のまま書ける。
 RUN mkdir /data && chown nobody /data
 

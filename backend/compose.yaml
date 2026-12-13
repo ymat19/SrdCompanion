@@ -1,8 +1,13 @@
+# 既定の json-file はログを回さず、ホストのディスクを埋めていく。local は 20MB×5 で回す。
+x-logging: &logging
+  driver: local
+
 services:
   api:
     image: ghcr.io/ymat19/srdcompanion-backend:latest
     build: .
     restart: unless-stopped
+    logging: *logging
     ports:
       - "8000:8000"
     environment:
@@ -21,6 +26,7 @@ services:
   relay:
     image: ghcr.io/ymat19/srdcompanion-backend:latest
     restart: unless-stopped
+    logging: *logging
     command: ["uvicorn", "relay:app", "--host", "0.0.0.0", "--port", "8001", "--log-config", "logging.json"]
     environment:
       RELAY_CHECK_MODEL: haiku

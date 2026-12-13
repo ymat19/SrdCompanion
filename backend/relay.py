@@ -12,8 +12,10 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
+from sentry_setup import init_sentry
+
 logger = logging.getLogger("uvicorn.error")
-health = {"claude": "checking"}
+health = {"claude": "checking", "sentry": init_sentry("relay", propagate_to=[])}
 
 # Claude Code はプロジェクトの CLAUDE.md や設定を cwd から拾うので、何もない場所で動かす。
 workdir = tempfile.mkdtemp(prefix="relay-")

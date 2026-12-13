@@ -34,6 +34,7 @@ flowchart LR
 | [backend/relay.py](../backend/relay.py) | relay。OpenAI 互換のエンドポイント POST /v1/chat/completions で受け、Claude Code の返答をトークン単位で流す |
 | [backend/compose.yaml](../backend/compose.yaml) | 2 サービスとボリュームの定義。ホストの deploy.sh がこれを起動する |
 | [backend/logging.json](../backend/logging.json) | uvicorn のログの形。api と relay のログの各行に、時差つきの時刻を付ける |
+| [backend/sentry_setup.py](../backend/sentry_setup.py) | api と relay が起動時に呼ぶ、Sentry の Python SDK の初期化 |
 
 /chat は文を音声にせず、文字だけを返す。ChatdollKit は届いた文ごとに /synthesize を呼ぶので、/chat の側でも合成すると同じ文を 2 回合成することになる。AIAvatarHttpServer はこの切り替えを受け取らないため、server.py で STSPipeline を自分で組み、skip_tts_channels に http を入れている。
 
@@ -61,6 +62,7 @@ Agent SDK の ClaudeSDKClient.query は発言を 1 つ受け取るだけで、�
 | APP_TOKEN | api（アプリとの Bearer）、アプリ | 1Password の SrdCompanion / Backend app token / password |
 | LLM_MODEL | api が relay に頼むモデル。sonnet | compose.yaml |
 | RELAY_CHECK_MODEL | relay の起動時の確認に使うモデル。haiku | compose.yaml |
+| SENTRY_DSN_BACKEND | api と relay（Sentry のプロジェクト srdcompanion-backend） | 1Password の SrdCompanion / Sentry DSN backend / dsn |
 
 APP_TOKEN が無いと、api は誰も知らない乱数で全てのリクエストを断り、/health に出す。AIAvatarHttpServer は鍵が空だと認証を外すためである。
 
@@ -73,8 +75,24 @@ api の `GET /health` は認証なしで開け、起動時の確認の結果を�
 | app_token | APP_TOKEN が渡っている |
 | aniwaffle | 起動時に GET /v1/voices が通り、Nagi（builtin_voice_062）がある |
 | claude | relay が起動時に haiku で 1 往復でき、返事があった |
-| status | 全部 ok なら ok、確認中なら checking、それ以外は error |
+| sentry | SENTRY_DSN_BACKEND が無ければ disabled、Sentry の SDK を初期化できれば ok、DSN の形が不正なら invalid DSN。ok は届くことまでは確かめていない |
+| status | 全部 ok（sentry は disabled も可）なら ok、確認中なら checking、それ以外は error |
 | revision | イメージを作ったコミット |
+
+## ログ
+
+ログは docker のログと Sentry の 2 か所に出る。
+
+| 置き場 | 中身 | 読み方 |
+|---|---|---|
+| docker のログ（ドライバは local） | api と relay の uvicorn のログ。各行に時差つきの時刻が付く。1 つのコンテナにつき 20MB のファイルを 5 つまで、圧縮して回す | ホストで `docker logs backend-api-1`、`docker logs backend-relay-1` |
+| Sentry（組織 tmp-on、プロジェクト srdcompanion-backend、環境 home、リリースはイメージのコミット） | 500 系の例外をイベントとして。INFO 以上のログを Sentry のログとして。どちらにも service の札（api か relay）が付く | Sentry の画面か、`sentry issue list tmp-on/srdcompanion-backend`、`sentry log list` |
+
+docker の既定のドライバ json-file はログを回さず、ホストのディスクを埋めていくので、Docker の勧めに従って local にしている。
+
+Sentry の Python SDK（sentry-sdk 3.1.0）は、既定では要求の本文、要求元の IP、例外が起きた所のローカル変数、LLM の入出力まで送る。どれも会話の中身か個人の情報になるので、sentry_setup.py の data_collection で送らないようにしている。ヘッダは、名前に auth や token を含むもの（Authorization など）を SDK が `[Filtered]` に置き換える。アクセスログ（uvicorn.access）の行には要求元の IP が入るので、Sentry のログにもイベントの履歴（breadcrumb）にも入れない。AIAvatarKit は会話の文を INFO のログに出すが、そのロガーはルートの WARNING に従って INFO を記録しないので、Sentry にも行かない。ルートのレベルを INFO に上げると会話が Sentry に流れる。
+
+アプリが送る sentry-trace と baggage のヘッダは、SDK の FastAPI の連携が受け取り、api のイベントとログを同じトレースにつなぐ。api が relay を呼ぶときはそのヘッダを付け直すので、relay の分も同じトレースになる。アプリがそのトレースを記録すると決めていれば、api と relay の区間（スパン）も送られる。トレースのヘッダを付けるのは relay への呼び出しだけで、Aniwaffle には付けない。2026-12-13 に、Sentry の受け口の代わりを手元に立てて確かめた。アプリ役が送った trace_id が relay の例外のイベントと api のエラーのログに付き、届いたものに APP_TOKEN、会話の文、要求元の IP は入っていなかった。
 
 ## 実測（2026-12-13）
 

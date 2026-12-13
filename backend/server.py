@@ -13,13 +13,15 @@ from aiavatar.sts.tts.openai import OpenAISpeechSynthesizer
 from aiavatar.sts.vad import SpeechDetectorDummy
 from fastapi import FastAPI
 
+from sentry_setup import init_sentry
+
 ANIWAFFLE_URL = "https://jp.aniwaffle.com/v1"
 VOICE_ID = "builtin_voice_062"  # Nagi
 RELAY_URL = os.environ["RELAY_URL"]
 DB_PATH = os.environ["DB_PATH"]
 CHANNEL = "http"
 
-checks = {"app_token": "ok", "aniwaffle": "checking"}
+checks = {"app_token": "ok", "aniwaffle": "checking", "sentry": init_sentry("api", propagate_to=[RELAY_URL])}
 app_token = os.environ.get("APP_TOKEN")
 if not app_token:
     # AIAvatarHttpServer は api_key が空だと認証を外すので、誰も知らない値で全て断る。
@@ -91,7 +93,7 @@ async def health() -> dict:
         relay = f"unreachable: {e!r}"
     result = {**checks, "claude": relay}
     return {
-        "status": "ok" if all(v == "ok" for v in result.values()) else "checking" if "checking" in result.values() else "error",
+        "status": "ok" if all(v in ("ok", "disabled") for v in result.values()) else "checking" if "checking" in result.values() else "error",
         "revision": os.environ.get("REVISION", "unknown"),
         **result,
     }
