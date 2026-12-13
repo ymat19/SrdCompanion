@@ -29,7 +29,7 @@ flowchart LR
 
 | 段 | 自前で書くもの | 設定だけで使うもの | 確かめるのに必要なもの | うまくいかなかったとき |
 |---|---|---|---|---|
-| 0 配る道 | workflow 2 本（アプリ、バックエンド）、Unity のシリアルをログで伏せる処理、自宅側の pull の timer | Unity プロジェクトの作成（Built-in RP、bundle id com.ymat19.srdcompanion）、fastlane match、自宅のバックエンド用ホスト（docker、age 鍵） | iPhone と TestFlight。自宅の Wi-Fi。 | ディスクは足りた（Unity を入れたあとも 85GB 空き）。CI が遅ければ、Unity のインストールと Library をキャッシュする（済み）。 |
+| 0 配る道 | workflow 2 本（アプリ、バックエンド）、Unity のシリアルをログで伏せる処理、自宅側の pull の timer | Unity プロジェクトの作成（Built-in RP、bundle id com.ymat19.srdcompanion）、fastlane match、自宅のバックエンド用ホスト（docker、age 鍵） | iPhone と TestFlight。自宅の Wi-Fi。 | ディスクは足りた（Unity を入れたあとも 85GB 空き）。Unity のインストール（約 3 分 40 秒）は前の段と重ねて走らせる。インストール結果のキャッシュは、復元に 2 分半かかるうえ署名検証が壊れたので使わない。 |
 | 1 IMERIS が立つ | VRM の取り込みスクリプト（素材リポジトリ → StreamingAssets、CI では読み取り専用のデプロイ鍵で取得） | UniVRM 0.x、ChatdollKit の VRM 拡張、AnimeGirlIdleAnimations の待機、視線の Target | iPhone。 | ChatdollKit と Unity 6.3 の組み合わせで書き出せなければ、Unity 6.0 に下げる。 |
 | 2 話して返事が来る | SpeechAnalyzer の Swift プラグインと ChatdollKit への差し込み、Claude 中継（約 200 行）、AIAvatarKit の server.py とキャラクター定義 | AIAvatarKit の HTTP サーバー、Aniwaffle（Nagi）、吹き出し、uLipSync、二重に音声を合成しない設定、Bearer 認証 | iOS 26 の iPhone（SpeechAnalyzer が iOS 26 から）。日本語の認識モデルを初回にダウンロードするための回線。 | 最初の声が遅ければ、中継とバックエンドのどこで時間がかかっているかをログの時刻で見る。 |
 | 3 ELF-MN1 | 表示切り替えのコントローラ | SRD プラグインの PortraitSRDisplayManager、ELF-MN1 がつながっていなくても起動する設定、External accessory の許可 | ELF-MN1 と、USB-C で映像を出せる iPhone。 | 起動後の抜き差しから戻れなければ、iOS の外部アクセサリ通知を見て自前でつなぎ直す（1 日程度）。 |

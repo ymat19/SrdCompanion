@@ -42,6 +42,33 @@ jobs:
           sw_vers
           ls -d /Applications/Xcode*.app
 
+      # 入れた結果を actions/cache に置くと、復元は 2 分 34 秒で入れ直す 3 分 43 秒と大差なく、
+      # gtar が拡張属性を落とすせいで Licensing Client の署名検証が通らず有効化が止まった。
+      # そこで毎回 pkg から入れ、ダウンロードとインストールを裏で走らせて前の段と重ねる。
+      - name: Unity のインストールを裏で始める
+        run: |
+          dl="$RUNNER_TEMP/unity-dl"
+          mkdir -p "$dl"
+          cat > "$dl/install.sh" <<'SH'
+          set -euo pipefail
+          dl="$1"; base="https://download.unity3d.com/download_unity/$UNITY_CHANGESET"
+          ts() { echo "$(date -u +%T) $*"; }
+          ts "download start"
+          curl -fsSL --retry 3 -o "$dl/ios.pkg" "$base/MacEditorTargetInstaller/UnitySetup-iOS-Support-for-Editor-$UNITY_VERSION.pkg" &
+          ios=$!
+          curl -fsSL --retry 3 -o "$dl/editor.pkg" "$base/MacEditorInstallerArm64/Unity-$UNITY_VERSION.pkg"
+          ts "editor.pkg downloaded"
+          sudo installer -pkg "$dl/editor.pkg" -target /
+          rm "$dl/editor.pkg"
+          ts "editor installed"
+          wait "$ios"
+          ts "ios.pkg downloaded"
+          sudo installer -pkg "$dl/ios.pkg" -target /
+          rm "$dl/ios.pkg"
+          ts "ios support installed"
+          SH
+          nohup bash -c 'bash "$1/install.sh" "$1" > "$1/install.log" 2>&1; echo $? > "$1/exit_code"' _ "$dl" > /dev/null 2>&1 &
+
       - name: Xcode を選ぶ
         run: |
           xcode=$(ls -d /Applications/Xcode_26*.app | sort -V | tail -n1)
@@ -76,36 +103,13 @@ jobs:
           MATCH_PASSWORD="$MATCH_PASSWORD" fastlane prepare < /dev/null
           cat "$GITHUB_OUTPUT"
 
-      # 毎回 pkg から入れると約 5 分かかるので、入れた結果を丸ごとキャッシュする。
-      - id: unity-cache
-        name: Unity のインストールを復元
-        uses: actions/cache/restore@v4
-        with:
-          path: /Applications/Unity/Unity-${{ env.UNITY_VERSION }}
-          key: unity-install-macos-arm64-${{ env.UNITY_VERSION }}-${{ env.UNITY_CHANGESET }}-ios
-
-      - name: Unity をインストール
-        if: steps.unity-cache.outputs.cache-hit != 'true'
+      - name: Unity のインストールを待つ
+        timeout-minutes: 10
         run: |
-          base="https://download.unity3d.com/download_unity/$UNITY_CHANGESET"
           dl="$RUNNER_TEMP/unity-dl"
-          mkdir -p "$dl"
-          curl -fsSL --retry 3 -o "$dl/editor.pkg" "$base/MacEditorInstallerArm64/Unity-$UNITY_VERSION.pkg"
-          curl -fsSL --retry 3 -o "$dl/ios.pkg" "$base/MacEditorTargetInstaller/UnitySetup-iOS-Support-for-Editor-$UNITY_VERSION.pkg"
-          sudo installer -pkg "$dl/editor.pkg" -target /
-          rm "$dl/editor.pkg"
-          sudo installer -pkg "$dl/ios.pkg" -target /
-          rm -rf "$dl"
-          # キャッシュの保存と復元を runner の権限だけで済ませる。
-          sudo chown -R "$(id -un)" /Applications/Unity
-
-      # 後の段が失敗しても、インストールの 5 分を払い直さないよう、すぐに保存する。
-      - name: Unity のインストールを保存
-        if: steps.unity-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: /Applications/Unity/Unity-${{ env.UNITY_VERSION }}
-          key: ${{ steps.unity-cache.outputs.cache-primary-key }}
+          until [ -f "$dl/exit_code" ]; do sleep 5; done
+          cat "$dl/install.log"
+          exit "$(cat "$dl/exit_code")"
 
       - name: Unity のエディタを探す
         run: |
@@ -133,6 +137,8 @@ jobs:
 
       - id: activate
         name: Unity を有効化
+        # 有効化に失敗した Unity は終了せずに止まったままになるので、時間で切る。
+        timeout-minutes: 3
         env:
           UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
           UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
@@ -161,6 +167,7 @@ jobs:
           restore-keys: unity-library-${{ env.UNITY_VERSION }}-ios-
 
       - name: Unity で iOS へ書き出す
+        timeout-minutes: 15
         env:
           BUILD_NUMBER: ${{ steps.prepare.outputs.build_number }}
           IOS_TEAM_ID: ${{ steps.prepare.outputs.team_id }}
@@ -185,6 +192,7 @@ jobs:
 
       - name: Unity のライセンスを返却
         if: always() && steps.activate.outputs.started == 'true'
+        timeout-minutes: 3
         env:
           UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
           UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
