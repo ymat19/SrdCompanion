@@ -73,8 +73,8 @@ count() {
 }
 llm=$(count /v1/chat/completions); tts=$(count /v1/tts)
 echo "upstream: LLM $llm, TTS $tts"
-(( llm >= 1 )) || { echo "::error::バックエンドが LLM を呼んでいない（アプリの /chat が届いていない）"; status=1; }
-(( tts >= 1 )) || { echo "::error::バックエンドが TTS を呼んでいない（アプリの /synthesize が届いていない）"; status=1; }
+(( llm >= 1 )) || { echo "::error::バックエンドが上流の LLM を呼んでいない（アプリの /chat がバックエンドに届いたかは、下の backend.log の POST /chat で分かる）"; status=1; }
+(( tts >= 1 )) || { echo "::error::バックエンドが上流の TTS を呼んでいない（アプリの /synthesize がバックエンドに届いたかは、下の backend.log の POST /synthesize で分かる）"; status=1; }
 # システムプロンプトの {faces} {animations} {outfits} が、アプリの system_prompt_params で埋まっているか
 curl -fs -X POST "$UPSTREAM/__admin/requests/find" -H 'Content-Type: application/json' -d '{"method":"POST","urlPath":"/v1/chat/completions"}' \
   | python3 -c '
@@ -96,6 +96,12 @@ if (( status != 0 )); then
   echo "::error::e2e に失敗（上のとおり）"
   tail -80 "$OUT/xcodebuild-test.log" || true
   tail -80 "$OUT/backend.log" || true
+  # 上流（WireMock）が受けた要求を時刻順に（backend.log には時刻が無いので、どこまで進んだかをこちらで見る）
+  curl -fs "$UPSTREAM/__admin/requests" | python3 -c '
+import json, sys
+for r in sorted(json.load(sys.stdin)["requests"], key=lambda r: r["request"]["loggedDate"]):
+    q = r["request"]
+    print(q["loggedDateString"], q["method"], q["url"], r["responseDefinition"].get("status"), "matched" if r.get("wasMatched") else "unmatched")' || true
   # アプリのログ（Unity のログは統合ログに出る）。話した内容・返事は e2e の固定の文だけ。
   # XCUITest が同じプロセスに出す大量の com.apple.* のログ（画面の探索）で Unity のログが埋もれないよう、Apple のサブシステムを除く
   xcrun simctl spawn "$UDID" log show --start "$log_start" --style compact \
