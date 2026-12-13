@@ -37,7 +37,7 @@ flowchart LR
 
 | ジョブ | ランナー | すること | 1Password から読む秘密 |
 |---|---|---|---|
-| export | Linux | 素材リポジトリから VRM と待機アニメを写し（写す物は assets.txt）、TestFlight にある最新のビルド番号に 1 を足し、Unity 入りのイメージ（unityci/editor、版は ProjectVersion.txt に従う）で有効化して iOS の Xcode プロジェクトへ書き出し、ライセンスを返す。アプリに埋めるバックエンドの場所と Bearer も Unity に渡す | ASC_*、ASSETS_REPO_SSH_KEY、CI_ARTIFACT_KEY、UNITY_*、BACKEND_URL、APP_TOKEN |
+| export | Linux | 素材リポジトリから VRM と待機アニメを写し（写す物は assets.txt）、TestFlight にある最新のビルド番号に 1 を足し、Unity 入りのイメージ（unityci/editor、版は ProjectVersion.txt に従う）で有効化して iOS の Xcode プロジェクトへ書き出し、ライセンスを返す。アプリに埋めるバックエンドの場所と Bearer、Sentry の DSN も Unity に渡す | ASC_*、ASSETS_REPO_SSH_KEY、CI_ARTIFACT_KEY、UNITY_*、BACKEND_URL、APP_TOKEN、SENTRY_DSN_APP |
 | ship | macOS | export と並行して、fastlane match（readonly）で署名の素材を鍵束に入れ、Xcode プロジェクトが上がりしだい Unity-iPhone にプロファイルを当てて ipa を作り、App Store Connect API の build uploads で直送する。Apple の処理は待たない。署名の有効期限をジョブのサマリに出す | ASC_*、ASSETS_REPO_SSH_KEY、MATCH_PASSWORD、CI_ARTIFACT_KEY |
 | confirm | Linux | Apple の処理が済み、内部グループ「Internal」のテスターに配られたことを確かめ、サマリに出す。ship が失敗したらすぐ止まる | ASC_* |
 
@@ -152,6 +152,8 @@ flowchart LR
 | BACKEND_URL | ios-testflight（アプリに埋めるバックエンドの場所。ネットワーク構成なので repo に書かない） |
 | APP_TOKEN | ios-testflight（アプリに埋める）と backend-secrets（ホストに配る）。アプリとバックエンドの間の Bearer |
 | ANIWAFFLE_API_KEY、CLAUDE_CODE_OAUTH_TOKEN | backend-secrets（ホストに配る） |
+| SENTRY_DSN_APP | ios-testflight（アプリに埋める Sentry の DSN） |
+| SENTRY_DSN_BACKEND | backend-secrets（ホストに配る。api と relay が使う Sentry の DSN） |
 
 | 決めたこと | 理由 |
 |---|---|
@@ -160,3 +162,13 @@ flowchart LR
 | 自宅のホストは自分の中で age の鍵を作り、公開鍵だけを repo に置く。暗号文はリリースのアセットに置き、ホストが取りに行く | 自宅の LAN は外から開けず、ホストに秘密を手で置かない。GHCR ではなくリリースにしたのは、GHCR の新しいパッケージは非公開で作られて公開に変える API がなく、リリースならホストが curl 1 本で取れるため |
 
 秘密を足すときは、1Password に項目を作り、secrets.op.env に 1 行足して、使うジョブの op-load.py の引数に名前を足す。ホストに配るなら、[backend-secrets.yml](../.github/workflows/backend-secrets.yml) の BACKEND_SECRETS に足す。1Password の値を変えたら、ホストに配る物は backend-secrets を手で実行し直す。
+
+## ログ収集
+
+実機とホストで起きたことは、Sentry に集めて見る。ログはそれぞれの言語の標準の出し方で出し、Sentry の SDK がそれを拾って送る。アプリの Swift プラグインは os.Logger、Unity の C# は Debug.Log、バックエンドの api と relay は Python 標準の logging で出す。アプリは Sentry の Unity SDK（sentry-unity）、バックエンドは Python SDK（sentry-sdk）で送る。SDK の入れ方と初期化は、アプリは app/ の中、バックエンドは [backend.md](backend.md) にある。
+
+DSN はアプリ用とバックエンド用の 2 つで、秘密と同じく 1Password の項目 Sentry DSN app と Sentry DSN backend が正である。SENTRY_DSN_APP は、ios-testflight の export ジョブが読み、BACKEND_URL や APP_TOKEN と同じく環境変数で Unity の書き出しに渡す。SENTRY_DSN_BACKEND は、backend-secrets が BACKEND_SECRETS の 1 つとして自宅のホストに配り、compose.yaml の env_file で api と relay に入る。2 つの項目には、いまは https://0000000000000000000000000000000a@o0.ingest.sentry.io/0 という、形式だけ正しく、どこにも届かない仮の DSN が入っている。本物が届いたら項目の値を入れ替えるだけで、secrets.op.env の参照は変えない。仮の値を渡すための入力を ios-testflight の workflow_dispatch に足さなかったのは、本物に替えたあとに使われない入力が残るからである。
+
+Sentry の認証トークンは CI に渡さず、dSYM や IL2CPP の行番号の情報は Sentry に送らない。ネイティブのクラッシュのスタックは記号化されずアドレスのままになるが、配布の速さ（dSYM を作らない）を保ち、Sentry に書き込める秘密を CI に増やさないことを選んだ。
+
+送らないものは、SpeechAnalyzer が認識した文字、会話の本文（利用者の発話と Claude の返答）、APP_TOKEN や match の合言葉などの秘密である。会話の中身はオーナーの私的な話で、外のサービスに出さない。ログには、出来事の名前、秒数、状態、エラーの種類だけを書く。

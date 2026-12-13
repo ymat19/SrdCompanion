@@ -2,7 +2,7 @@
 # CI で Unity をコンテナ（unityci/editor）の中で動かす。版は app/ProjectSettings/ProjectVersion.txt に従う。
 # 使い方: unity.sh pull-start|pull-wait|activate|build|return
 #   activate は UNITY_EMAIL・UNITY_PASSWORD・UNITY_LICENSE を、return は前の 2 つを使う。
-#   build は BUILD_NUMBER・AVATAR_NAME・BUNDLE_ID・TEAM_ID・BACKEND_URL・APP_TOKEN を Unity に渡し、Xcode プロジェクトを
+#   build は BUILD_NUMBER・AVATAR_NAME・BUNDLE_ID・TEAM_ID・BACKEND_URL・APP_TOKEN・SENTRY_DSN_APP を Unity に渡し、Xcode プロジェクトを
 #   $RUNNER_TEMP/out/xcode に書き出す。
 set -euo pipefail
 root=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -46,7 +46,7 @@ print(base64.b64decode(m.group(1)).decode("utf-8", "replace")[4:] if m else "")'
         -serial "$UNITY_SERIAL" -username "$UNITY_EMAIL" -password "$UNITY_PASSWORD"' 2>&1 | filter
     ;;
   build)
-    docker exec -e BUILD_NUMBER -e GITHUB_SHA -e AVATAR_NAME -e BUNDLE_ID -e TEAM_ID -e BACKEND_URL -e APP_TOKEN \
+    docker exec -e BUILD_NUMBER -e GITHUB_SHA -e AVATAR_NAME -e BUNDLE_ID -e TEAM_ID -e BACKEND_URL -e APP_TOKEN -e SENTRY_DSN_APP \
       -e XCODE_PROJECT_DIR=/out/xcode "$container" bash -c '
       unity-editor -batchmode -nographics -quit -logFile /dev/stdout \
         -projectPath /work/app -buildTarget iOS \
