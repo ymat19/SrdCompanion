@@ -153,6 +153,9 @@ namespace SrdCompanion
         // 前後の余白（表示空間の奥行きに対する割合）。Sony プラグインの空間クリッピングは表示空間の前の面で切るので、その少し奥までに収める
         const float DepthInset = 0.02f;
 
+        // ビルド時に測った前へ届く距離に足す余裕（m）
+        const float SampledReachMargin = 0.02f;
+
         /// <summary>
         /// アバターを表示空間の底に立たせ、全身が収まるよう表示空間の倍率を合わせる。
         /// 前後は、腕を前にいっぱいに伸ばしても手が表示空間の前の面（Sony の空間クリッピングの面）を越えず、背中と髪が奥の面を越えない位置に置く。
@@ -168,8 +171,8 @@ namespace SrdCompanion
             var bounds = new Bounds(root, Vector3.zero);
             foreach (var r in avatar.GetComponentsInChildren<Renderer>()) bounds.Encapsulate(r.bounds);
             float height = Mathf.Max(0.01f, bounds.size.y);
-            // 前へ届く距離: ボーンの長さから出す最大値（腕を前にいっぱいに伸ばしたとき）
-            float reach = ForwardReach(avatar, root.z);
+            // 前へ届く距離: ボーンの長さから出す最大値（腕を前にいっぱいに伸ばしたとき）に余裕を足す
+            float reach = ForwardReach(avatar, root.z) + SampledReachMargin;
             float back = Mathf.Max(0f, root.z - bounds.min.z);
             var animator = avatar.GetComponent<Animator>();
             var hips = animator != null && animator.isHuman ? animator.GetBoneTransform(HumanBodyBones.Hips) : null;
