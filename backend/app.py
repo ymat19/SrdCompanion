@@ -173,7 +173,8 @@ async def _warm_up_tts():
     try:
         await tts.http_client.head(TTS_URL)
     except Exception as e:
-        tts_log.warning(f"aniwaffle warm-up failed: {e}")
+        # httpx のタイムアウトなどは str(e) が空になるので、型と repr で出す（失敗しても /chat の処理は止めない。別タスクで走る）
+        tts_log.warning(f"aniwaffle warm-up failed: {type(e).__name__}: {e!r}")
 
 
 @sts.on_before_llm
