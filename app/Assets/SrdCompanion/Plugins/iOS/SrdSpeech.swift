@@ -3,7 +3,8 @@ import Foundation
 import os
 
 // TranscriptionView.cs から呼ぶ。マイクの音声を SpeechPipeline に流し、出来事を (種類, 文字) の組で C# に返す。
-// 種類は permission、session、model、format、listening、level（"音量 dB|認識に渡した秒数"）、partial、final、error。
+// 種類は permission、session、model、format、listening、level（"音量 dB|渡した秒数|タップの回数|AnalyzerInput の回数|エンジンの状態"）、
+// partial、final、error。
 public typealias SrdSpeechCallback = @convention(c) (UnsafePointer<CChar>?, UnsafePointer<CChar>?) -> Void
 
 @_cdecl("SrdSpeech_Start")
@@ -27,6 +28,8 @@ final class SrdSpeech: @unchecked Sendable {
     private var peak: Float = 0
     private var fedSeconds: Double = 0
     private var feedError: String?
+    private var tapCount = 0
+    private var inputCount = 0
 
     func start(callback: SrdSpeechCallback, localeIdentifier: String) {
         self.callback = callback
@@ -67,10 +70,13 @@ final class SrdSpeech: @unchecked Sendable {
             let level = peak > 0 ? 20 * log10(peak) : -160
             let seconds = fedSeconds
             let error = feedError
+            let taps = tapCount
+            let inputs = inputCount
             peak = 0
             feedError = nil
             lock.unlock()
-            emit("level", String(format: "%.0f|%.1f", level, seconds))
+            let running = engine.isRunning ? "running" : "stopped"
+            emit("level", String(format: "%.0f|%.1f", level, seconds) + "|\(taps)|\(inputs)|\(running)")
             if let error {
                 emit("error", error)
             }
@@ -120,6 +126,9 @@ final class SrdSpeech: @unchecked Sendable {
     }
 
     private func feed(_ buffer: AVAudioPCMBuffer) {
+        lock.lock()
+        tapCount += 1
+        lock.unlock()
         var bufferPeak: Float = 0
         if let samples = buffer.floatChannelData?[0] {
             for i in 0..<Int(buffer.frameLength) {
@@ -129,6 +138,7 @@ final class SrdSpeech: @unchecked Sendable {
         do {
             let seconds = try pipeline?.feed(buffer) ?? 0
             lock.lock()
+            inputCount = pipeline?.inputCount ?? 0
             peak = max(peak, bufferPeak)
             fedSeconds += seconds
             lock.unlock()

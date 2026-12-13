@@ -12,6 +12,8 @@ namespace SrdCompanion
     public sealed class TranscriptionView : MonoBehaviour
     {
         const int FinalsShown = 3;
+        // 画面の枠と同じ状態を、Sentry でも読めるよう、この間隔で 1 行にまとめてログに出す。
+        const float SummaryInterval = 5f;
         static readonly string[] JapaneseFonts = { "Hiragino Sans", "Hiragino Kaku Gothic ProN" };
 
         delegate void NativeEvent(IntPtr kind, IntPtr text);
@@ -29,6 +31,7 @@ namespace SrdCompanion
         readonly List<string> finals = new();
         int resultCount;
         float? lastResultAt;
+        float nextSummaryAt;
         GUIStyle style;
 
         void Start()
@@ -45,6 +48,11 @@ namespace SrdCompanion
 
         void Update()
         {
+            if (Time.realtimeSinceStartup >= nextSummaryAt)
+            {
+                nextSummaryAt = Time.realtimeSinceStartup + SummaryInterval;
+                Debug.Log($"[SpeechAnalyzer] summary: mic {microphone}  {level}  results {resultCount}  {SinceResult()}");
+            }
             while (events.TryDequeue(out var e))
             {
                 if (e.kind == "partial" || e.kind == "final")
@@ -75,7 +83,7 @@ namespace SrdCompanion
                         break;
                     case "level":
                         var parts = e.text.Split('|');
-                        level = $"level {parts[0]} dB  fed {parts[1]} s";
+                        level = $"level {parts[0]} dB  fed {parts[1]} s  taps {parts[2]}  inputs {parts[3]}  engine {parts[4]}";
                         break;
                     case "partial":
                         partial = e.text;
@@ -93,6 +101,11 @@ namespace SrdCompanion
                         break;
                 }
             }
+        }
+
+        string SinceResult()
+        {
+            return lastResultAt.HasValue ? $"last {Time.realtimeSinceStartup - lastResultAt.Value:F0} s ago" : "none yet";
         }
 
         void CountResult()
@@ -115,13 +128,12 @@ namespace SrdCompanion
                 wordWrap = true,
                 normal = { textColor = Color.white },
             };
-            var sinceResult = lastResultAt.HasValue ? $"last {Time.realtimeSinceStartup - lastResultAt.Value:F0} s ago" : "none yet";
             var lines = new List<string>
             {
                 $"mic permission: {permission}",
                 $"speech model: {model}",
                 $"mic: {microphone}  {level}",
-                $"results: {resultCount}  {sinceResult}",
+                $"results: {resultCount}  {SinceResult()}",
                 $"font: {fontStatus}",
             };
             if (!string.IsNullOrEmpty(session)) lines.Add($"audio session: {session}");

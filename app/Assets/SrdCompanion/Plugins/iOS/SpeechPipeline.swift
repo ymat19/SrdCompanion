@@ -13,6 +13,8 @@ final class SpeechPipeline: @unchecked Sendable {
     private var converter: AVAudioConverter?
     private var progressObservation: NSKeyValueObservation?
     private(set) var format: AVAudioFormat?
+    // 解析器に AnalyzerInput を渡した回数。音声が解析器まで届いているかを、ログで確かめるために数える。
+    private(set) var inputCount = 0
 
     init(report: @escaping @Sendable (String, String) -> Void) {
         self.report = report
@@ -73,6 +75,7 @@ final class SpeechPipeline: @unchecked Sendable {
         guard let format, let input else { return 0 }
         let converted = try convert(buffer, to: format)
         input.yield(AnalyzerInput(buffer: converted))
+        inputCount += 1
         return Double(converted.frameLength) / format.sampleRate
     }
 
