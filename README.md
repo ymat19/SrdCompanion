@@ -77,6 +77,7 @@ MVP を段階に分けて作り、各段で TestFlight に配って実機で触�
 |---|---|
 | [app/](app/) | Unity 6000.3.30f1 のプロジェクト（Built-in RP、iOS のみ、bundle id com.ymat19.srdcompanion、iOS 26.0 以上）。段 1 では、起動すると IMERIS が端末画面に立ち、待機アニメで呼吸し、まばたきし、カメラを見る。画面の下に版・ビルド番号・アバター名・コミットを小さく出す。 |
 | [app/Assets/Scripts/AvatarStage.cs](app/Assets/Scripts/AvatarStage.cs) | StreamingAssets の VRM を実行時に読み込み、待機アニメ・まばたき・視線・カメラの構図を付ける。 |
+| [app/Assets/Resources/Avatars/](app/Assets/Resources/Avatars/) | アバターごとの設定（VRM のファイル名.json）。VRM は改変せずに使うので、見せ方の違いはここに書く。今は描画しないノードの一覧で、IMERIS ではツノと羽だけでできたメッシュ（Imeris_demon）を隠す。 |
 | [app/Assets/ChatdollKit/](app/Assets/ChatdollKit/) | ChatdollKit v0.8.16 のソースの写し（Apache-2.0）。unitypackage でしか配られないため。中身と外した物は VENDOR.md にある。 |
 | [app/Assets/Editor/BuildIOS.cs](app/Assets/Editor/BuildIOS.cs) | CI が呼ぶ書き出しスクリプト。Player Settings、待機アニメの AnimatorController、VRM のシェーダーはここで毎回当てる。 |
 | [app/fastlane/](app/fastlane/) | match での署名、プロファイルの適用と ipa の作成、API 直送が失敗したときの altool での送信。 |

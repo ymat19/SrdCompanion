@@ -72,6 +72,8 @@ namespace SrdCompanion
             blink.StartBlinkAsync().Forget();
 
             instance.ShowMeshes();
+            // ShowMeshes はすべてのレンダラーを有効にするので、アバターごとの設定はその後に当てる。
+            AvatarProfile.Load(Path.GetFileNameWithoutExtension(path)).Apply(avatar);
         }
 
         // 縦持ちの画面に、頭の上から腰までが収まるように正面から撮る。

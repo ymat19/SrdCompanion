@@ -1,0 +1,8 @@
+{
+  "hiddenNodes": [
+    {
+      "name": "Imeris_demon",
+      "reason": "ツノと羽だけのメッシュ（頂点 1880 のうち 686 が Head、残りがすべて Wing_* の骨に乗り、ブレンドシェイプも Demon_horn_* と Demon_wing_* だけ）。オーナーの指摘で表示しない。"
+    }
+  ]
+}
