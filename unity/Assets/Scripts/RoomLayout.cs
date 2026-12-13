@@ -1,6 +1,7 @@
 // アバターの背景の部屋（パステルの壁紙の床と壁、椅子1脚）。部品はビルド時に BuildIOS.EnsureRoom が作る。
 // 起動時に CompanionApp が表示空間（ELF-MN1 の箱）に合わせて置く。Sony のシーン設計ガイドどおり、床を箱の底、
-// 奥の壁を箱の奥、左右の壁を箱の側面にそろえる。椅子は実寸のまま、幅の中央で背もたれを奥の壁に付けて置き、アバターはそこに座る。
+// 奥の壁を箱の奥、左右の壁を箱の側面にそろえる。椅子は実寸のまま、背もたれを奥の壁に付けて置く。左右の位置は CompanionApp が決める
+// （座りのクリップが無い今は、アバターと椅子を横に並べて、その組を中央に置く。入らなければ椅子を置かない）。
 using UnityEngine;
 
 namespace SrdCompanion
@@ -34,11 +35,28 @@ namespace SrdCompanion
         public Vector3 SeatCenter { get; private set; }
         /// <summary>奥の壁の z（表示空間の座標）</summary>
         public float BackWallZ { get; private set; }
-        /// <summary>椅子の前の縁の z（表示空間の座標）</summary>
-        public float ChairFrontZ { get; private set; }
+        /// <summary>
+        /// アバター（半幅 bodyHalf）と椅子（半幅 chairHalf）を間 gap で横に並べ、その組を幅の中央に置いたときの左右の位置。
+        /// 組が中央から halfWidth の内側に入らなければ false（位置は 0）。単位は表示空間の座標
+        /// </summary>
+        public static bool SideBySide(float bodyHalf, float chairHalf, float halfWidth, float gap, out float avatarX, out float chairX)
+        {
+            float pairHalf = bodyHalf + gap / 2 + chairHalf;
+            if (pairHalf > halfWidth)
+            {
+                avatarX = chairX = 0f;
+                return false;
+            }
+            avatarX = -pairHalf + bodyHalf;
+            chairX = pairHalf - chairHalf;
+            return true;
+        }
 
-        /// <summary>部屋を表示空間（origin の座標で、幅 width・高さ height・奥行き depth、底面の手前の辺の中央が原点）に合わせ、椅子を置く</summary>
-        public void Fit(Transform origin, float width, float height, float depth)
+        /// <summary>
+        /// 部屋を表示空間（origin の座標で、幅 width・高さ height・奥行き depth、底面の手前の辺の中央が原点）に合わせ、
+        /// 椅子を左右の位置 chairX（表示空間の座標。0 が幅の中央）に置く
+        /// </summary>
+        public void Fit(Transform origin, float width, float height, float depth, float chairX = 0f)
         {
             float scale = origin.lossyScale.y;
             // 部屋はどの親にも付けない（Sony は接続に失敗すると SRD マネージャーの GameObject を無効にするので、子にすると画面表示で消える）
@@ -58,10 +76,9 @@ namespace SrdCompanion
             float chairDepth = chairSize.z * chairScale;
             float chairZ = BackWallZ - chairDepth / 2; // 背もたれを奥の壁に付ける
             chair.localScale = Vector3.one * chairScale;
-            chair.localPosition = new Vector3(0, 0, chairZ);
+            chair.localPosition = new Vector3(chairX, 0, chairZ);
             chair.localRotation = Quaternion.identity;
-            SeatCenter = new Vector3(0, seatHeight * chairScale, chairZ);
-            ChairFrontZ = chairZ - chairDepth / 2;
+            SeatCenter = new Vector3(chairX, seatHeight * chairScale, chairZ);
         }
     }
 }
