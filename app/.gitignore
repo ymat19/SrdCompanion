@@ -15,3 +15,14 @@
 /Assets/Resources/BuildInfo.txt
 /Assets/Resources/BuildInfo.txt.meta
 /Assets/Resources.meta
+# ライセンス素材。CI が素材リポジトリから写すだけで、公開リポジトリには絶対に入れない。
+/Assets/StreamingAssets/
+/Assets/StreamingAssets.meta
+/Assets/AnimeGirlIdleAnimations/
+/Assets/AnimeGirlIdleAnimations.meta
+*.vrm
+*.vrm.meta
+*.unitypackage
+# ビルドのたびに作る待機アニメの AnimatorController（ライセンス素材を参照する）
+/Assets/Resources/Generated/
+/Assets/Resources/Generated.meta

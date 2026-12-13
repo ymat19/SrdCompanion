@@ -2,3 +2,6 @@
 docs/secrets.md
 deploy/secrets.enc.env
 deploy/lxc-age.pub
+# ライセンス素材（VRM、アセットストアの unitypackage）は公開リポジトリに入れない
+*.vrm
+*.unitypackage

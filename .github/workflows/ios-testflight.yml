@@ -8,10 +8,15 @@ on:
       - ".github/workflows/ios-testflight.yml"
       - ".github/scripts/**"
   workflow_dispatch:
+    inputs:
+      avatar:
+        description: 取り込む VRM（素材リポジトリの vrm/<名前>.vrm）
+        default: IMERIS
 
 permissions:
   contents: read
-  actions: read
+  # 受け渡しに使った成果物を、受け取った直後に消すため。
+  actions: write
 
 # ビルド番号の採番と Unity のシートが衝突しないよう、1 本ずつ順に走らせる。
 concurrency:
@@ -33,6 +38,7 @@ jobs:
       build_number: ${{ steps.number.outputs.build_number }}
     env:
       UNITY_IMAGE: unityci/editor:ubuntu-6000.3.30f1-ios-4.0.0
+      AVATAR_NAME: ${{ inputs.avatar || 'IMERIS' }}
     steps:
       - name: イメージの取得を裏で始める
         run: |
@@ -42,6 +48,23 @@ jobs:
           nohup bash -c 'docker pull --quiet "$UNITY_IMAGE" > "$RUNNER_TEMP/pull.log" 2>&1; echo $? > "$RUNNER_TEMP/pull_exit"' > /dev/null 2>&1 &
 
       - uses: actions/checkout@v4
+
+      # 公開リポジトリの成果物はログインした誰でも落とせ、キャッシュはフォークからの PR でも読めるので、
+      # ライセンス素材が入る Library と Xcode プロジェクトは、この鍵で暗号化してから置く。
+      - name: 素材を取り、暗号化の鍵を作る
+        env:
+          ASSETS_REPO_SSH_KEY: ${{ secrets.ASSETS_REPO_SSH_KEY }}
+        run: |
+          key="$RUNNER_TEMP/assets_key"
+          printf '%s\n' "$ASSETS_REPO_SSH_KEY" | tr -d '\r' > "$key"
+          chmod 600 "$key"
+          ssh-keyscan -t ed25519,rsa,ecdsa github.com > "$RUNNER_TEMP/known_hosts" 2>/dev/null
+          export GIT_SSH_COMMAND="ssh -i $key -o IdentitiesOnly=yes -o UserKnownHostsFile=$RUNNER_TEMP/known_hosts -o StrictHostKeyChecking=yes"
+          .github/scripts/fetch_assets.sh "$AVATAR_NAME" app
+          rm -f "$key"
+          CI_SECRET=$(python3 -I -c 'import hashlib, hmac, os; print(hmac.new(os.environ["ASSETS_REPO_SSH_KEY"].encode(), b"srdcompanion-ci-artifacts-v1", hashlib.sha256).hexdigest())')
+          echo "::add-mask::$CI_SECRET"
+          echo "CI_SECRET=$CI_SECRET" >> "$GITHUB_ENV"
 
       - id: number
         name: ビルド番号を決める
@@ -95,9 +118,17 @@ jobs:
         name: Library を復元
         uses: actions/cache/restore@v4
         with:
-          path: app/Library
-          key: unity-library-linux-${{ env.UNITY_VERSION }}-ios-${{ hashFiles('app/Packages/manifest.json', 'app/Packages/packages-lock.json', 'app/ProjectSettings/**') }}
-          restore-keys: unity-library-linux-${{ env.UNITY_VERSION }}-ios-
+          path: ${{ runner.temp }}/library.tar.zst.enc
+          key: unity-library-enc-linux-${{ env.UNITY_VERSION }}-ios-${{ hashFiles('app/Packages/manifest.json', 'app/Packages/packages-lock.json', 'app/ProjectSettings/**') }}
+          restore-keys: unity-library-enc-linux-${{ env.UNITY_VERSION }}-ios-
+
+      - name: Library を復号
+        if: steps.library-cache.outputs.cache-matched-key != ''
+        run: |
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 100000 -pass env:CI_SECRET -in "$RUNNER_TEMP/library.tar.zst.enc" \
+            | zstd -dc -q | tar -C app -xf -
+          rm "$RUNNER_TEMP/library.tar.zst.enc"
+          du -sh app/Library
 
       - name: イメージの取得を待つ
         timeout-minutes: 6
@@ -138,7 +169,7 @@ jobs:
         env:
           BUILD_NUMBER: ${{ steps.number.outputs.build_number }}
         run: |
-          docker exec -e BUILD_NUMBER -e GITHUB_SHA -e XCODE_PROJECT_DIR=/out/xcode unity bash -c '
+          docker exec -e BUILD_NUMBER -e GITHUB_SHA -e AVATAR_NAME -e XCODE_PROJECT_DIR=/out/xcode unity bash -c '
             unity-editor -batchmode -nographics -quit -logFile /dev/stdout \
               -projectPath /work/app -buildTarget iOS \
               -executeMethod SrdCompanion.Editor.BuildIOS.Build' 2>&1 \
@@ -148,13 +179,14 @@ jobs:
 
       - name: Xcode プロジェクトを渡す
         run: |
-          tar -C "$RUNNER_TEMP/out" -cf - xcode | zstd -T0 -3 -q -o "$RUNNER_TEMP/xcode.tar.zst"
-          ls -la "$RUNNER_TEMP/xcode.tar.zst"
+          tar -C "$RUNNER_TEMP/out" -cf - xcode | zstd -T0 -3 -q \
+            | openssl enc -aes-256-cbc -pbkdf2 -iter 100000 -salt -pass env:CI_SECRET -out "$RUNNER_TEMP/xcode.tar.zst.enc"
+          ls -la "$RUNNER_TEMP/xcode.tar.zst.enc"
 
       - uses: actions/upload-artifact@v4
         with:
           name: xcode
-          path: ${{ runner.temp }}/xcode.tar.zst
+          path: ${{ runner.temp }}/xcode.tar.zst.enc
           compression-level: 0
           retention-days: 1
 
@@ -169,14 +201,22 @@ jobs:
             | perl "$RUNNER_TEMP/unity-filter.pl"
           docker rm -f unity > /dev/null
 
+      - name: Library を暗号化
+        if: steps.library-cache.outputs.cache-hit != 'true'
+        run: |
+          tar -C app -cf - Library | zstd -T0 -3 -q \
+            | openssl enc -aes-256-cbc -pbkdf2 -iter 100000 -salt -pass env:CI_SECRET -out "$RUNNER_TEMP/library.tar.zst.enc"
+          ls -la "$RUNNER_TEMP/library.tar.zst.enc"
+
       - name: Library を保存
         if: steps.library-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
-          path: app/Library
+          path: ${{ runner.temp }}/library.tar.zst.enc
           key: ${{ steps.library-cache.outputs.cache-primary-key }}
 
       # Unity が生成したシーンと設定を、手元に Unity 6.3 がなくてもリポジトリに取り込めるようにする。
+      # ライセンス素材の .meta（骨格の名前などが入る）は公開の成果物に出さない。
       - name: Unity が生成したファイルを残す
         uses: actions/upload-artifact@v4
         with:
@@ -186,6 +226,11 @@ jobs:
             app/Assets/Scenes/
             app/Packages/packages-lock.json
             app/ProjectSettings/
+            !app/Assets/AnimeGirlIdleAnimations/**
+            !app/Assets/AnimeGirlIdleAnimations.meta
+            !app/Assets/StreamingAssets/**
+            !app/Assets/StreamingAssets.meta
+            !app/Assets/Resources/Generated/**
           retention-days: 7
 
   ship:
@@ -235,7 +280,13 @@ jobs:
         timeout-minutes: 20
         env:
           GH_TOKEN: ${{ github.token }}
+          ASSETS_REPO_SSH_KEY: ${{ secrets.ASSETS_REPO_SSH_KEY }}
         run: |
+          CI_SECRET=$(python3 -I -c 'import hashlib, hmac, os; print(hmac.new(os.environ["ASSETS_REPO_SSH_KEY"].encode(), b"srdcompanion-ci-artifacts-v1", hashlib.sha256).hexdigest())')
+          echo "::add-mask::$CI_SECRET"
+          export CI_SECRET
+          openssl3="$(brew --prefix openssl@3 2>/dev/null)/bin/openssl"
+          [ -x "$openssl3" ] || openssl3=openssl
           api="repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
           while :; do
             id=$(gh api "$api/artifacts" -q '.artifacts[] | select(.name == "xcode") | .id')
@@ -246,8 +297,14 @@ jobs:
           done
           echo "$(date -u +%T) 成果物 $id が上がった"
           gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$RUNNER_TEMP/xcode.zip"
+          # 暗号化してあっても、ライセンス素材を含む成果物は受け取ったらすぐ消す。
+          gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$id"
           unzip -q -o "$RUNNER_TEMP/xcode.zip" -d "$RUNNER_TEMP"
-          zstd -dc -q "$RUNNER_TEMP/xcode.tar.zst" | tar -C "$RUNNER_TEMP" -xf -
+          rm "$RUNNER_TEMP/xcode.zip"
+          # macOS の /usr/bin/openssl は LibreSSL なので、Linux 側と同じ形式で復号できる Homebrew の OpenSSL 3 を使う。
+          "$openssl3" enc -d -aes-256-cbc -pbkdf2 -iter 100000 -pass env:CI_SECRET \
+            -in "$RUNNER_TEMP/xcode.tar.zst.enc" | zstd -dc -q | tar -C "$RUNNER_TEMP" -xf -
+          rm "$RUNNER_TEMP/xcode.tar.zst.enc"
           echo "$(date -u +%T) 展開した"
           echo "XCODE_PROJECT_DIR=$RUNNER_TEMP/xcode" >> "$GITHUB_ENV"
 

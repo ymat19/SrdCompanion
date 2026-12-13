@@ -1,6 +1,8 @@
 using System;
 using System.IO;
+using System.Linq;
 using UnityEditor;
+using UnityEditor.Animations;
 using UnityEditor.Build;
 using UnityEditor.Build.Reporting;
 using UnityEditor.Callbacks;
@@ -20,12 +22,17 @@ namespace SrdCompanion.Editor
         const string ScenePath = "Assets/Scenes/Main.unity";
         const string IconPath = "Assets/Icons/AppIcon.png";
         const string TeamId = "GQS8X89U4M";
+        const string AvatarDirectory = "Assets/StreamingAssets/Avatars";
+        // 素材リポジトリの unitypackage から CI が写す待機アニメ（元の置き場所のまま）。
+        const string IdleClipPath = "Assets/AnimeGirlIdleAnimations/Animations/01_Idles/AGIA_Idle_generic_01.fbx";
+        const string IdleControllerPath = "Assets/Resources/Generated/AvatarIdle.controller";
 
         public static void Build()
         {
             var buildNumber = Require("BUILD_NUMBER");
             var outputDir = Require("XCODE_PROJECT_DIR");
             var commit = Environment.GetEnvironmentVariable("GITHUB_SHA") ?? "local";
+            var avatar = Environment.GetEnvironmentVariable("AVATAR_NAME") ?? "IMERIS";
 
             EditorUserBuildSettings.SwitchActiveBuildTarget(BuildTargetGroup.iOS, BuildTarget.iOS);
 
@@ -47,10 +54,17 @@ namespace SrdCompanion.Editor
             // UniVRM 0.x と ChatdollKit が URP に対応していないため Built-in のまま固定する。
             GraphicsSettings.defaultRenderPipeline = null;
             QualitySettings.renderPipeline = null;
+            PlayerSettings.SplashScreen.show = false;
+            // ChatdollKit がマイクとカメラの API を参照しているので、用途の文言がないと審査で弾かれる。
+            PlayerSettings.iOS.microphoneUsageDescription = "話しかけた声を文字にして、会話に使います。";
+            PlayerSettings.iOS.cameraUsageDescription = "カメラに映ったものを会話に使います。";
 
             EnsureScene();
             SetIcon();
-            WriteBuildInfo($"Version {MarketingVersion} ({buildNumber})\n{(commit.Length > 7 ? commit.Substring(0, 7) : commit)}");
+            RequireAvatar(avatar);
+            CreateIdleController();
+            IncludeVrmShaders();
+            WriteBuildInfo($"Version {MarketingVersion} ({buildNumber}) {avatar}\n{(commit.Length > 7 ? commit.Substring(0, 7) : commit)}");
             AssetDatabase.SaveAssets();
 
             var report = BuildPipeline.BuildPlayer(new BuildPlayerOptions
@@ -102,6 +116,51 @@ namespace SrdCompanion.Editor
                 PlayerSettings.SetPlatformIcons(NamedBuildTarget.iOS, kind, icons);
                 Debug.Log($"[BuildIOS] アイコンの枠 {kind}: {icons.Length} 個");
             }
+        }
+
+        // CI が素材リポジトリから写した VRM が、選んだ 1 体だけ置かれていることを確かめる。
+        static void RequireAvatar(string avatar)
+        {
+            var files = Directory.Exists(AvatarDirectory) ? Directory.GetFiles(AvatarDirectory, "*.vrm") : Array.Empty<string>();
+            if (files.Length != 1 || Path.GetFileNameWithoutExtension(files[0]) != avatar)
+            {
+                Debug.LogError($"[BuildIOS] {AvatarDirectory} に {avatar}.vrm だけがあるはずが、{string.Join(", ", files)}");
+                EditorApplication.Exit(1);
+            }
+        }
+
+        static void CreateIdleController()
+        {
+            var clip = AssetDatabase.LoadAllAssetsAtPath(IdleClipPath).OfType<AnimationClip>()
+                .FirstOrDefault(c => !c.name.StartsWith("__preview__"));
+            if (clip == null)
+            {
+                Debug.LogError($"[BuildIOS] 待機アニメ {IdleClipPath} を読めない");
+                EditorApplication.Exit(1);
+            }
+            Directory.CreateDirectory(Path.GetDirectoryName(IdleControllerPath)!);
+            AssetDatabase.DeleteAsset(IdleControllerPath);
+            AnimatorController.CreateAnimatorControllerAtPathWithClip(IdleControllerPath, clip);
+            Debug.Log($"[BuildIOS] 待機アニメ {clip.name}（{clip.length:F1} 秒）");
+        }
+
+        // VRM を実行時に読み込むと、UniVRM はシェーダーを Shader.Find で探すので、ビルドに必ず含める。
+        static void IncludeVrmShaders()
+        {
+            var shaders = AssetDatabase.FindAssets("t:Shader", new[] { "Packages/com.vrmc.gltf", "Packages/com.vrmc.univrm" })
+                .Select(guid => AssetDatabase.LoadAssetAtPath<Shader>(AssetDatabase.GUIDToAssetPath(guid)))
+                .Where(s => s != null)
+                .ToList();
+            var settings = new SerializedObject(AssetDatabase.LoadAllAssetsAtPath("ProjectSettings/GraphicsSettings.asset")[0]);
+            var list = settings.FindProperty("m_AlwaysIncludedShaders");
+            var existing = Enumerable.Range(0, list.arraySize).Select(i => list.GetArrayElementAtIndex(i).objectReferenceValue).ToList();
+            foreach (var shader in shaders.Where(s => !existing.Contains(s)))
+            {
+                list.InsertArrayElementAtIndex(list.arraySize);
+                list.GetArrayElementAtIndex(list.arraySize - 1).objectReferenceValue = shader;
+            }
+            settings.ApplyModifiedPropertiesWithoutUndo();
+            Debug.Log($"[BuildIOS] 常に含めるシェーダー: {string.Join(", ", shaders.Select(s => s.name))}");
         }
 
         static void WriteBuildInfo(string text)
