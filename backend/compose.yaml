@@ -1,36 +1,37 @@
-# 既定の json-file はログを回さず、ホストのディスクを埋めていく。local は 20MB×5 で回す。
-x-logging: &logging
-  driver: local
+# 秘密は docker compose --env-file で渡すファイルから差し込み、サービスごとに要る名前だけを渡す。
+# 自宅のホストでは deploy.sh が、復号した /run/srdcompanion/secrets.env と、版のタグ BACKEND_TAG を渡す。
+x-backend: &backend
+  image: ghcr.io/ymat19/srdcompanion-backend:${BACKEND_TAG:-latest}
+  restart: unless-stopped
+  # 既定の json-file はログを回さず、ホストのディスクを埋めていく。local は 20MB×5 で回す。
+  logging:
+    driver: local
 
 services:
   api:
-    image: ghcr.io/ymat19/srdcompanion-backend:latest
+    <<: *backend
     build: .
-    restart: unless-stopped
-    logging: *logging
     ports:
       - "8000:8000"
     environment:
       RELAY_URL: http://relay:8001
       DB_PATH: /data/aiavatar.db
       LLM_MODEL: sonnet
-    env_file: &secrets
-      # 自宅のホストでは deploy.sh が秘密をここに復号する。手元では SECRETS_ENV で差し替える。
-      - path: ${SECRETS_ENV:-/run/srdcompanion/secrets.env}
-        required: false
+      APP_TOKEN: ${APP_TOKEN:-}
+      ANIWAFFLE_API_KEY: ${ANIWAFFLE_API_KEY:-}
+      SENTRY_DSN_BACKEND: ${SENTRY_DSN_BACKEND:-}
     volumes:
       - history:/data
     depends_on:
       - relay
 
   relay:
-    image: ghcr.io/ymat19/srdcompanion-backend:latest
-    restart: unless-stopped
-    logging: *logging
+    <<: *backend
     command: ["uvicorn", "relay:app", "--host", "0.0.0.0", "--port", "8001", "--log-config", "logging.json"]
     environment:
       RELAY_CHECK_MODEL: haiku
-    env_file: *secrets
+      CLAUDE_CODE_OAUTH_TOKEN: ${CLAUDE_CODE_OAUTH_TOKEN:-}
+      SENTRY_DSN_BACKEND: ${SENTRY_DSN_BACKEND:-}
 
 volumes:
   history:

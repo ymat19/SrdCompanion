@@ -19,7 +19,6 @@ if ! docker pull --quiet "$image:tree-$tree" > /dev/null 2>&1; then
   echo "backend/ $tree のイメージがまだないので切り替えない"
   exit 0
 fi
-docker tag "$image:tree-$tree" "$image:latest"
 git -C "$src" reset --hard FETCH_HEAD
 
 # backend-secrets.yml が、このホストの公開鍵だけを受け手にして置いた暗号文。メモリ上にだけ復号する。
@@ -31,7 +30,7 @@ mv "$run/secrets.env.new" "$run/secrets.env"
 rm "$run/secrets.env.age"
 
 cd "$src/backend"
-docker compose up -d --remove-orphans
+BACKEND_TAG="tree-$tree" docker compose --env-file "$run/secrets.env" up -d --remove-orphans
 # 版のタグが付いたイメージは prune では消えないので、いまの版以外のタグを外してから消す。
 docker images --format '{{.Repository}}:{{.Tag}}' "$image" | awk -v keep="$image:tree-$tree" '/:tree-/ && $0 != keep' \
   | xargs -r docker rmi > /dev/null

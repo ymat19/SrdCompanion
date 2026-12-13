@@ -89,7 +89,7 @@ VRM とアセットストアの素材はライセンス上、公開リポジト�
 
 ## バックエンドが自宅のホストに届くまで
 
-backend/ を変えて main に push すると、[backend-image.yml](../.github/workflows/backend-image.yml) がイメージを作り、GHCR（公開）に `latest`、コミットの SHA、backend/ の中身から決まる `tree-<ハッシュ>` のタグで置く。イメージに秘密は入れない。自宅のホストは 2 分ごとに main の backend/ だけを取り、同じハッシュの `tree-` のイメージを取れたときだけ、compose とイメージをいっしょに切り替える。イメージが出来る前に新しい compose を取り込み、古いイメージで動いてしまうのを防ぐためである。push から新しい版が動き出すまでは約 2 分 15 秒（CI が約 40 秒、残りは timer の待ち）。動いている版は `/health` の `revision` で見分けられる。バックエンドの中身は [backend.md](backend.md) にある。
+backend/ を変えて main に push すると、[backend-image.yml](../.github/workflows/backend-image.yml) がイメージを作り、GHCR（公開）に `latest`、コミットの SHA、backend/ の中身から決まる `tree-<ハッシュ>` のタグで置く。イメージに秘密は入れない。自宅のホストは 2 分ごとに main の backend/ だけを取り、同じハッシュの `tree-` のイメージを取れたときだけ、compose とイメージをいっしょに切り替える。compose にはそのタグを `BACKEND_TAG` で渡し、`latest` はホストでは使わない。イメージが出来る前に新しい compose を取り込み、古いイメージで動いてしまうのを防ぐためである。push から新しい版が動き出すまでは約 2 分 15 秒（CI が約 40 秒、残りは timer の待ち）。動いている版は `/health` の `revision` で見分けられる。バックエンドの中身は [backend.md](backend.md) にある。
 
 ```mermaid
 sequenceDiagram
@@ -109,7 +109,7 @@ sequenceDiagram
       H->>H: いまのまま次の回を待つ
     else 取れた
       H->>G: リリースから秘密の暗号文を取り、自分の鍵で /run に復号
-      H->>H: compose を切り替えて docker compose up -d
+      H->>H: compose を切り替え、tree- のタグと秘密のファイルを渡して docker compose up -d
     end
   end
 ```
@@ -119,7 +119,7 @@ sequenceDiagram
 | 置き場所 | 中身 | 権限 |
 |---|---|---|
 | /etc/srdcompanion/age-key.txt | setup.sh がホストの中で作った age の秘密鍵。ホストの外には出さない | root だけが読める |
-| /run/srdcompanion/secrets.env | 秘密の暗号文を上の鍵で復号した結果。メモリ上にだけ置き、compose の env_file で渡す | root だけが読める |
+| /run/srdcompanion/secrets.env | 秘密の暗号文を上の鍵で復号した結果。メモリ上にだけ置き、docker compose の `--env-file` で渡す | root だけが読める |
 | /usr/local/lib/srdcompanion/ | 取得と起動のスクリプト、systemd の unit と timer | create.sh が写す |
 | /var/lib/srdcompanion/repo | main の backend/ だけを取った浅いクローン | timer が毎回 main に合わせる |
 
