@@ -4,7 +4,19 @@
 
 ## 道具
 
-開発機で使う道具は、リポジトリ直下の [mise.toml](../mise.toml) に版を固定して書き、`mise exec -- <コマンド>` で使う。ホームやシステムには道具を入れない。初めては、リポジトリで `mise trust` と `mise install` を 1 回ずつ実行する。1Password の CLI（op）は CI と同じ 2.42.0、Sentry の CLI（sentry）は npm の sentry 4.8.0 で、node もそこに書いてある。Docker と Unity Hub は開発機の NixOS の設定で入っていて、mise には書かない。nixpkgs にあるものを一度だけ使うなら、その場の `nix shell` でよい。
+開発機で使う道具とランタイムは、リポジトリ直下の [mise.toml](../mise.toml) に版を固定して書き、`mise exec -- <コマンド>` で使う。ホームやシステムには道具を入れない。初めては、そのチェックアウト（ワークツリーごと）で `mise trust` と `mise install` を 1 回ずつ実行する。開発機の mise はソースから組む設定になっているが、開発機には nix-ld があるので、mise.toml の [settings] で node、python、ruby を配布済みのバイナリにしている。`mise exec -- sh -c '...'` の中では、開発機に元からある uv、node、gh が先に見つかって版がずれるので、コマンドは `mise exec --` に直接続けて 1 つずつ呼ぶ。
+
+mise に寄せていないのは、Docker、git、Unity Hub とエディタで、どれも開発機の NixOS の設定で入っている。Docker はデーモンを動かすのでシステムの設定でしか入れられず、Unity のエディタは Unity Hub が FHS 環境の中で管理する。nixpkgs にしかなく、一度だけ使うものは、その場の `nix shell` でよい。
+
+道具の版は、次の所で決めている。ここ以外に入っている物の版には頼らない。
+
+| 何の版か | 決めている所 |
+|---|---|
+| 開発機の道具（op、sentry、node、python、uv、ruby、gh、jq、yq、shellcheck、actionlint） | [mise.toml](../mise.toml) |
+| Unity エディタ（CI の unityci/editor のイメージもこれに従う） | [app/ProjectSettings/ProjectVersion.txt](../app/ProjectSettings/ProjectVersion.txt) |
+| Unity のパッケージ（UniVRM、uLipSync など。git のものはタグで指す） | [app/Packages/manifest.json](../app/Packages/manifest.json) |
+| バックエンドの Python パッケージ | [backend/requirements.txt](../backend/requirements.txt) |
+| バックエンドのイメージの Python | [backend/Dockerfile](../backend/Dockerfile) |
 
 ## 秘密を読む
 
@@ -44,7 +56,7 @@ nice -n 19 taskset -c 0-3 \
 grep 'error CS' <作業用>/compile.log
 ```
 
-ライセンスは手元の既存のもので通る。6000.7 では UniTask と UniGLTF のエディタ用コード（TreeView）が廃止扱いでエラーになるが、これは版の差で、CI の 6000.3.30f1 では出ない。それ以外の `error CS` がなく、Library/ScriptAssemblies に Assembly-CSharp.dll と Assembly-CSharp-Editor.dll ができていれば、型名や参照の誤りはない。iOS に限る `#if UNITY_IOS` の中（Xcode の後処理）は、手元に iOS モジュールがないので CI でしか確かめられない。版が違うので、コピーの ProjectSettings の差分は repo に戻さない。
+ライセンスは手元の既存のもので通る。手元の 6000.7.0f1 はプロジェクトの 6000.3.30f1 と違うが、そろえるにはエディタと iOS モジュール（約 10GB）か、CI と同じ Docker イメージ（5.6GB）が要り、開発機のディスクに空きがないので、そろえていない。このため手元で確かめられるのは、自前の C# がコンパイルを通るかまでである。パッケージ側の 51 件のエラー（版の差による廃止扱いなど）でエディタのスクリプトの実行までは進めず、iOS に限る `#if UNITY_IOS` の中と Swift のプラグインは、CI の書き出しと Xcode のビルドでしか確かめられない。版が違うので、コピーの ProjectSettings の差分は repo に戻さない。
 
 ## アプリを配る
 

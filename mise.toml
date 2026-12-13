@@ -1,13 +1,25 @@
 # 開発機で使う道具。ホームやシステムには入れず、mise exec -- <コマンド> で使う。
-# Docker と Unity Hub は開発機の NixOS の設定で入っているので、ここには書かない。
+# Docker、git、Unity Hub は開発機の NixOS の設定で入っているので、ここには書かない。
 [tools]
 # 1Password の CLI。CI（1password/install-cli-action）と同じ版にそろえる。
 "aqua:1password/cli" = "2.42.0"
 # Sentry の新しい CLI（コマンド名は sentry）。レジストリの sentry は旧い sentry-cli 2.x を指すので、npm の名前で書く。
 "npm:sentry" = "4.8.0"
 node = "24.24.0"
+# バックエンドのイメージ（backend/Dockerfile の python:3.12-slim、いまは 3.12.16）と同じ版。
+python = "3.12.16"
+uv = "0.13.15"
+# fastlane の Gemfile.lock を作るのに使う。
+ruby = "3.4.13"
+gh = "2.107.0"
+jq = "1.8.2"
+yq = "4.54.3"
+shellcheck = "0.12.0"
+actionlint = "1.7.12"
 
 [settings]
-# 開発機の mise はソースから node を組む設定（all_compile）だが、開発機には nix-ld があり配布済みのバイナリが動く。
-# 組むには python などが要り、数十分かかるので、このリポジトリでは配布済みのバイナリを使う。
+# 開発機の mise はソースから組む設定（all_compile）だが、開発機には nix-ld があり配布済みのバイナリが動く。
+# 組むにはコンパイラやライブラリが要り、時間もかかるので、このリポジトリでは配布済みのバイナリを使う。
 node.compile = false
+python.compile = false
+ruby.compile = false
