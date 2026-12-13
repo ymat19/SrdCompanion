@@ -125,10 +125,22 @@ namespace SrdCompanion.Chatdoll
                 _spoken.OnSayStart(voice);
                 onSayStart?.Invoke(voice, token);
             };
+            // 認識した発話を AIAvatar に渡す（AIAvatar.Awake が入れた OnSpeechListenerRecognized）。AIAvatar はモードが Disabled のときや
+            // 空の文字列を何も出さずに捨て、DialogProcessor.StartDialogAsync を待たずに投げるので、/chat まで進んだかを記録で確かめる
+            var onRecognized = Listener.OnRecognized;
+            Listener.OnRecognized = async text =>
+            {
+                AppleSpeechListener.Trace($"認識結果を会話へ渡す（{text?.Length ?? 0} 文字、AIAvatar のモード {AIAvatar.Mode}、会話の状態 {Dialog.Status}）");
+                int before = _requestCount;
+                if (onRecognized != null) await onRecognized(text);
+                if (!string.IsNullOrEmpty(text)) WatchRequestAsync(before).Forget();
+            };
             // 発話を送る（DialogProcessor は前の会話を止めて OnStopAsync を待ってから、ここを呼ぶ）
             var onRequest = Dialog.OnRequestRecievedAsync;
             Dialog.OnRequestRecievedAsync = async (text, payloads, token) =>
             {
+                _requestCount++;
+                AppleSpeechListener.Trace($"/chat に送る（{text?.Length ?? 0} 文字）");
                 _requestText = text;
                 _replyPending = true;
                 _spoken.Reset();
@@ -180,6 +192,18 @@ namespace SrdCompanion.Chatdoll
         }
 
         void Update() => _spoken.Observe(Model.SpeechController.AudioSource.isPlaying);
+
+        /// <summary>認識した発話が /chat に進んだと見なすまでの秒数（DialogProcessor は前の会話を止めてから送る）</summary>
+        const float RequestAfterRecognitionSeconds = 5f;
+        int _requestCount;
+
+        async UniTaskVoid WatchRequestAsync(int before)
+        {
+            if (await UniTask.Delay(TimeSpan.FromSeconds(RequestAfterRecognitionSeconds), cancellationToken: this.GetCancellationTokenOnDestroy())
+                    .SuppressCancellationThrow()) return;
+            if (_requestCount == before)
+                AppleSpeechListener.TraceError($"認識した発話が {RequestAfterRecognitionSeconds:0} 秒たっても /chat に進まない（AIAvatar のモード {AIAvatar.Mode}、会話の状態 {Dialog.Status}）");
+        }
 
         /// <summary>直近の会話の失敗（返事が出れば null）。画面の接続の状態に出す。失敗の報告は ChatdollKit の Debug.LogError を Sentry が拾う</summary>
         public string LastError { get; private set; }

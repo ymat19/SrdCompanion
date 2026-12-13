@@ -8,6 +8,7 @@ using System.Runtime.InteropServices;
 using System.Threading;
 using ChatdollKit.SpeechListener;
 using Cysharp.Threading.Tasks;
+using Sentry;
 using UnityEngine;
 
 namespace SrdCompanion.Chatdoll
@@ -30,10 +31,27 @@ namespace SrdCompanion.Chatdoll
         static void srdc_app_prepare(PrepareCallback callback) => callback(0);
 #endif
 
+        /// <summary>声の経路の状態の記録（info: Debug.Log と Sentry のブレッドクラム。Sentry は Log をブレッドクラムにしない設定なので明示する）。
+        /// 発話の本文は渡さないこと。本番の Bugsink は Sentry Logs を受け取らない（イベントだけ）ので、状態はエラーのイベントに付くブレッドクラムで届ける</summary>
+        public static void Trace(string message)
+        {
+            Debug.Log($"[speech] {message}");
+            SentrySdk.AddBreadcrumb(message, "speech", level: BreadcrumbLevel.Info);
+        }
+
+        /// <summary>声の経路が黙って止まる・捨てる箇所。Sentry がイベントにする</summary>
+        public static void TraceError(string message) => Debug.LogError($"[speech] {message}");
+
+        SpeechPathMonitor _monitor;
+
         [AOT.MonoPInvokeCallback(typeof(PrepareCallback))]
         static void OnPrepared(int status)
         {
-            if (status == 0) return;
+            if (status == 0)
+            {
+                UniTask.Post(() => Trace("マイクと音声認識は許可済み"));
+                return;
+            }
             var reason = status == 1 ? "マイクが許可されていない" : "音声認識が許可されていない";
             // どのスレッドから呼ばれるかは決まっていないので、メインスレッドで知らせる
             UniTask.Post(() =>
@@ -43,8 +61,20 @@ namespace SrdCompanion.Chatdoll
             });
         }
 
-        /// <summary>起動時にマイクと音声認識の許可を求める（済んでいれば何も出ない）</summary>
-        void Awake() => srdc_app_prepare(OnPrepared);
+        /// <summary>起動時にマイクと音声認識の許可を求める（結果は記録に残す）</summary>
+        void Awake()
+        {
+            _monitor = new SpeechPathMonitor(Trace, TraceError, checkMicrophone: !Application.isEditor);
+            srdc_app_prepare(OnPrepared);
+        }
+
+        protected override void Update()
+        {
+            base.Update();
+            if (microphoneManager == null) return;
+            _monitor.Tick(Time.time, microphoneManager.IsRecording, microphoneManager.CurrentSamples, microphoneManager.CurrentVolumeDb,
+                IsRecording, microphoneManager.NoiseGateThresholdDb, MinRecordingDuration, MaxRecordingDuration);
+        }
 
         static int _nextId;
         static readonly ConcurrentDictionary<int, UniTaskCompletionSource<string>> Pending = new();
