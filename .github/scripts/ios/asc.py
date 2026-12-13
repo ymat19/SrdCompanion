@@ -58,7 +58,10 @@ def github_output(**values):
 def next_build_number():
     builds = call("GET", "builds", **{"filter[app]": app()["id"], "sort": "-uploadedDate", "limit": "50",
                                       "fields[builds]": "version"})["data"]
-    number = max((int(b["attributes"]["version"]) for b in builds), default=0) + 1
+    # 別のブランチの配布と同時に走っても重ならないよう、最新の番号 + 1 ではなく採番した時刻（秒）を使う。
+    # 同じ版の中で前に送った番号より大きければよい（TN2420）。時計が戻っても下がらないよう、最新 + 1 を下限にする。
+    latest = max((int(b["attributes"]["version"]) for b in builds), default=0)
+    number = max(int(time.time()), latest + 1)
     print(f"ビルド番号 {number}")
     github_output(build_number=number)
 
