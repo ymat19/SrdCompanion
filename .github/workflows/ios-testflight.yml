@@ -30,6 +30,10 @@ jobs:
   testflight:
     runs-on: macos-26
     timeout-minutes: 120
+    # 既定の shell は -e だけで pipefail がなく、Unity の失敗がフィルタの成功に隠れる。
+    defaults:
+      run:
+        shell: bash
     steps:
       - name: ランナーの状態
         run: |
@@ -82,7 +86,7 @@ jobs:
           rm "$dl/editor.pkg"
           sudo installer -pkg "$dl/ios.pkg" -target /
           rm -rf "$dl"
-          ls /Applications/Unity/PlaybackEngines
+          find /Applications/Unity -maxdepth 4 -type d -name iOSSupport
           df -h /
 
       # Unity は有効化のとき、最後のグループだけ伏せたシリアルをログに出す。
