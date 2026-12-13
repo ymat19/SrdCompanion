@@ -33,7 +33,7 @@ flowchart LR
 
 ## アプリが TestFlight に届くまで
 
-`gh workflow run ios-testflight.yml -R ymat19/SrdCompanion --ref <ブランチ>` で起動する。ブランチを選べるので、main に入れる前の物も配れる。取り込む VRM は `-f avatar=<名前>` で選べる（既定は IMERIS。切り替えの本実装は段 5）。[ios-testflight.yml](../.github/workflows/ios-testflight.yml) は、いつ・どのランナーで・何をキャッシュするかだけを書き、処理の中身は [.github/scripts/ios/](../.github/scripts/ios/) のスクリプトに置いている。3 つのジョブは同時に始まる。
+`gh workflow run ios-testflight.yml -R ymat19/SrdCompanion --ref <ブランチ>` で起動する。ブランチを選べるので、main に入れる前の物も配れる。取り込む VRM は `-f avatar=<名前>` で選べる（既定は IMERIS。切り替えの本実装はロードマップの 5）。[ios-testflight.yml](../.github/workflows/ios-testflight.yml) は、いつ・どのランナーで・何をキャッシュするかだけを書き、処理の中身は [.github/scripts/ios/](../.github/scripts/ios/) のスクリプトに置いている。3 つのジョブは同時に始まる。
 
 | ジョブ | ランナー | すること | 1Password から読む秘密 |
 |---|---|---|---|
