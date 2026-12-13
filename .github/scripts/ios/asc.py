@@ -1,0 +1,150 @@
+"""App Store Connect API を使う CI の処理。asc.sh から呼ぶ。
+
+使い方: asc.py next-build-number | upload <ipa> | wait-distributed <ビルド番号>
+環境変数: ASC_ISSUER_ID・ASC_KEY_ID・ASC_KEY_P8・BUNDLE_ID。wait-distributed は GITHUB_TOKEN と SHIP_JOB も使う。
+"""
+import concurrent.futures
+import hashlib
+import json
+import os
+import plistlib
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import zipfile
+
+import jwt
+
+ASC = "https://api.appstoreconnect.apple.com/v1"
+
+
+def token():
+    now = int(time.time())
+    t = jwt.encode(
+        {"iss": os.environ["ASC_ISSUER_ID"], "iat": now, "exp": now + 900, "aud": "appstoreconnect-v1"},
+        os.environ["ASC_KEY_P8"], algorithm="ES256",
+        headers={"kid": os.environ["ASC_KEY_ID"], "typ": "JWT"})
+    print(f"::add-mask::{t}", flush=True)
+    return t
+
+
+def call(method, path, body=None, **params):
+    url = f"{ASC}/{path}" + (f"?{urllib.parse.urlencode(params)}" if params else "")
+    data = json.dumps(body).encode() if body is not None else None
+    req = urllib.request.Request(url, data=data, method=method, headers={
+        "Authorization": f"Bearer {token()}", "Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=60) as r:
+            raw = r.read()
+            return json.loads(raw) if raw else {}
+    except urllib.error.HTTPError as e:
+        raise SystemExit(f"{method} {path}: HTTP {e.code} {e.read().decode(errors='replace')}")
+
+
+def app():
+    apps = call("GET", "apps", **{"filter[bundleId]": os.environ["BUNDLE_ID"]})["data"]
+    if not apps:
+        raise SystemExit(f"bundle id {os.environ['BUNDLE_ID']} のアプリが App Store Connect にない")
+    return apps[0]
+
+
+def github_output(**values):
+    with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+        f.writelines(f"{k}={v}\n" for k, v in values.items())
+
+
+def next_build_number():
+    builds = call("GET", "builds", **{"filter[app]": app()["id"], "sort": "-uploadedDate", "limit": "50",
+                                      "fields[builds]": "version"})["data"]
+    number = max((int(b["attributes"]["version"]) for b in builds), default=0) + 1
+    print(f"ビルド番号 {number}")
+    github_output(build_number=number)
+
+
+def upload(ipa):
+    blob = open(ipa, "rb").read()
+    with zipfile.ZipFile(ipa) as z:
+        name = next(n for n in z.namelist() if n.startswith("Payload/") and n.endswith(".app/Info.plist"))
+        info = plistlib.loads(z.read(name))
+    upload = call("POST", "buildUploads", {"data": {
+        "type": "buildUploads",
+        "attributes": {"cfBundleShortVersionString": info["CFBundleShortVersionString"],
+                       "cfBundleVersion": info["CFBundleVersion"], "platform": "IOS"},
+        "relationships": {"app": {"data": {"type": "apps", "id": app()["id"]}}}}})["data"]
+    reservation = call("POST", "buildUploadFiles", {"data": {
+        "type": "buildUploadFiles",
+        "attributes": {"fileName": os.path.basename(ipa), "fileSize": len(blob),
+                       "uti": "com.apple.ipa", "assetType": "ASSET"},
+        "relationships": {"buildUpload": {"data": {"type": "buildUploads", "id": upload["id"]}}}}})["data"]
+
+    def put(op):
+        part = blob[op["offset"]:op["offset"] + op["length"]]
+        headers = {h["name"]: h["value"] for h in op.get("requestHeaders") or []}
+        with urllib.request.urlopen(urllib.request.Request(op["url"], data=part, method=op["method"], headers=headers),
+                                    timeout=300) as r:
+            r.read()
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
+        list(pool.map(put, reservation["attributes"]["uploadOperations"]))
+    call("PATCH", f"buildUploadFiles/{reservation['id']}", {"data": {
+        "type": "buildUploadFiles", "id": reservation["id"],
+        "attributes": {"uploaded": True,
+                       "sourceFileChecksums": {"file": {"hash": hashlib.md5(blob).hexdigest(), "algorithm": "MD5"}}}}})
+    # 受け付けられたか（AWAITING_UPLOAD を抜けたか）までを見る。配られたかは wait-distributed が確かめる。
+    deadline = time.time() + 180
+    while True:
+        state = call("GET", f"buildUploads/{upload['id']}")["data"]["attributes"].get("state") or {}
+        print(f"{info['CFBundleShortVersionString']} ({info['CFBundleVersion']}): {json.dumps(state, ensure_ascii=False)}", flush=True)
+        if state.get("state") == "FAILED":
+            raise SystemExit("build upload が FAILED")
+        if state.get("state") in ("PROCESSING", "COMPLETE"):
+            return
+        if time.time() > deadline:
+            raise SystemExit("build upload が 3 分たっても受け付けられない")
+        time.sleep(3)
+
+
+def job_conclusion(name):
+    url = f"https://api.github.com/repos/{os.environ['GITHUB_REPOSITORY']}/actions/runs/{os.environ['GITHUB_RUN_ID']}/jobs"
+    req = urllib.request.Request(url, headers={"Authorization": f"Bearer {os.environ['GITHUB_TOKEN']}", "Accept": "application/vnd.github+json"})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        jobs = json.load(r)["jobs"]
+    return next((j["conclusion"] for j in jobs if j["name"] == name), None)
+
+
+def wait_distributed(number):
+    a = app()
+    groups = call("GET", f"apps/{a['id']}/betaGroups")["data"]
+    start = time.time()
+    state = internal = uploaded = None
+    while time.time() - start < 35 * 60:
+        # 送信するジョブが失敗したら、届かないビルドを待ち続けない。
+        if job_conclusion(os.environ["SHIP_JOB"]) in ("failure", "cancelled", "timed_out"):
+            raise SystemExit(f"{os.environ['SHIP_JOB']} ジョブが失敗した")
+        data = call("GET", "builds", **{"filter[app]": a["id"], "filter[version]": number, "include": "buildBetaDetail"})
+        if data["data"]:
+            attrs = data["data"][0]["attributes"]
+            state, uploaded = attrs.get("processingState"), attrs.get("uploadedDate")
+            detail = next((i for i in data.get("included", []) if i["type"] == "buildBetaDetails"), None)
+            internal = detail["attributes"].get("internalBuildState") if detail else None
+        print(f"{time.strftime('%H:%M:%S', time.gmtime())} processing={state} internal={internal}", flush=True)
+        if state in ("INVALID", "FAILED") or internal == "IN_BETA_TESTING":
+            break
+        time.sleep(10)
+    rows = [("ビルド番号", number), ("アップロード", uploaded), ("処理状態", state), ("内部テストの状態", internal),
+            ("確認できた時刻（UTC）", time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))]
+    rows += [(f"内部グループ「{g['attributes']['name']}」", f"すべてのビルドを自動で受け取る: {g['attributes'].get('hasAccessToAllBuilds')}")
+             for g in groups if g["attributes"].get("isInternalGroup")]
+    with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
+        f.write("## TestFlight\n\n| 項目 | 値 |\n|---|---|\n")
+        f.writelines(f"| {k} | {v} |\n" for k, v in rows)
+    if internal != "IN_BETA_TESTING":
+        raise SystemExit(f"内部テスターに配られていない（processing={state} internal={internal}）")
+
+
+commands = {"next-build-number": next_build_number, "upload": upload, "wait-distributed": wait_distributed}
+if len(sys.argv) < 2 or sys.argv[1] not in commands:
+    raise SystemExit(f"使い方: asc.py {' | '.join(commands)} [引数]")
+commands[sys.argv[1]](*sys.argv[2:])

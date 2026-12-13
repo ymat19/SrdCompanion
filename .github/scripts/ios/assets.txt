@@ -1,0 +1,7 @@
+# 素材リポジトリから app/ に写す物。assets.sh fetch が読む。写した先は app/.gitignore で外す。
+# 種類 素材リポジトリのパス app/ の中の写し先
+# lfs は Git LFS の実体を取る。{avatar} はアバター名に置き換わる。
+# unitypackage は、その中から写し先と同じパス（Assets/…）の物だけを、GUID を保ったまま取り出す。
+lfs vrm/{avatar}.vrm Assets/StreamingAssets/Avatars/{avatar}.vrm
+unitypackage asset-store/AnimeGirlIdleAnimations.unitypackage Assets/AnimeGirlIdleAnimations/Animations/01_Idles/AGIA_Idle_generic_01.fbx
+unitypackage asset-store/AnimeGirlIdleAnimations.unitypackage Assets/AnimeGirlIdleAnimations/Model/AGIA_anime_girl.fbx

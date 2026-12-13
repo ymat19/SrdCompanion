@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+# 素材リポジトリ（ASSETS_REPO）を、読み取り専用のデプロイ鍵 ASSETS_REPO_SSH_KEY で扱う。
+# 使い方: assets.sh ssh  … git が素材リポジトリに ssh できるようにし、GIT_SSH_COMMAND を GITHUB_ENV に書く
+#         assets.sh fetch <アバター名>  … assets.txt に書いた物を app/ に写す（ssh を済ませておく）
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+app="$here/../../../app"
+
+case "$1" in
+  ssh)
+    key="$RUNNER_TEMP/assets_key"
+    printf '%s\n' "$ASSETS_REPO_SSH_KEY" | tr -d '\r' > "$key"
+    chmod 600 "$key"
+    ssh-keyscan -t ed25519,rsa,ecdsa github.com > "$RUNNER_TEMP/known_hosts" 2>/dev/null
+    echo "GIT_SSH_COMMAND=ssh -i $key -o IdentitiesOnly=yes -o UserKnownHostsFile=$RUNNER_TEMP/known_hosts -o StrictHostKeyChecking=yes" >> "$GITHUB_ENV"
+    ;;
+  fetch)
+    avatar=$2
+    work="$RUNNER_TEMP/assets"
+    list=$(grep -v '^#' "$here/assets.txt" | sed "s/{avatar}/$avatar/g")
+    rm -rf "$work"
+    # LFS の実体は大きいので、一覧に書いた物だけを取る。
+    GIT_LFS_SKIP_SMUDGE=1 git clone --quiet --depth 1 --filter=blob:none --no-checkout "$ASSETS_REPO" "$work"
+    mapfile -t paths < <(awk '{print "/" $2}' <<< "$list" | sort -u)
+    git -C "$work" sparse-checkout set --no-cone "${paths[@]}"
+    GIT_LFS_SKIP_SMUDGE=1 git -C "$work" checkout --quiet
+    git -C "$work" lfs install --local --skip-smudge > /dev/null
+    while read -r kind src dest; do
+      mkdir -p "$app/$(dirname "$dest")"
+      case "$kind" in
+        lfs)
+          git -C "$work" lfs pull --include "$src"
+          if head -c 100 "$work/$src" | grep -q '^version https://git-lfs'; then
+            echo "$src が LFS の実体になっていない" >&2
+            exit 1
+          fi
+          cp "$work/$src" "$app/$dest"
+          ;;
+        unitypackage)
+          # unitypackage は GUID ごとのディレクトリに asset・asset.meta・pathname を持つ tar.gz。
+          pkg="$work/unpacked/$src"
+          if [ ! -d "$pkg" ]; then mkdir -p "$pkg" && tar -xzf "$work/$src" -C "$pkg"; fi
+          dir=$(grep -lx "$dest" "$pkg"/*/pathname | head -n 1 | xargs dirname)
+          cp "$dir/asset" "$app/$dest"
+          cp "$dir/asset.meta" "$app/$dest.meta"
+          ;;
+        *)
+          echo "assets.txt の種類 $kind は扱えない" >&2
+          exit 1
+          ;;
+      esac
+    done <<< "$list"
+    rm -rf "$work"
+    ;;
+  *)
+    echo "使い方: $0 ssh | fetch <アバター名>" >&2
+    exit 2
+    ;;
+esac

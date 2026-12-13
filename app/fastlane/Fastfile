@@ -1,19 +1,12 @@
-# CI 専用。.github/workflows/ios-testflight.yml の ship ジョブ（macOS）から呼ぶ。
-require "shellwords"
+# CI の ship ジョブで、署名だけを受け持つ。BUNDLE_ID・TEAM_ID・ASSETS_REPO は .github/scripts/ios/config.env から、
+# MATCH_PASSWORD は workflow から環境変数で渡る。ipa を作るのは .github/scripts/ios/build-ipa.sh。
 default_platform(:ios)
 
-BUNDLE_ID = "com.ymat19.srdcompanion"
-
-def github_output(values)
-  File.open(ENV.fetch("GITHUB_OUTPUT"), "a") do |f|
-    values.each { |k, v| f.puts("#{k}=#{v}") }
-  end
-end
-
 platform :ios do
-  # Linux で Unity が書き出している間に、署名の素材を鍵束に入れておく。
-  # setup_ci の鍵束は既定の鍵束になって残るので、後の ship レーンでそのまま使える。
+  # 配布用の証明書とプロファイルを鍵束に入れる。setup_ci の鍵束は既定の鍵束として残るので、
+  # このあと別に起動する xcodebuild からもそのまま使える。
   lane :signing do
+    bundle_id = ENV.fetch("BUNDLE_ID")
     setup_ci
     match(
       type: "appstore",
@@ -21,65 +14,25 @@ platform :ios do
       storage_mode: "git",
       git_url: ENV.fetch("ASSETS_REPO"),
       git_branch: "match",
-      app_identifier: BUNDLE_ID
+      app_identifier: bundle_id
     )
-    github_output(
-      team_id: ENV.fetch("sigh_#{BUNDLE_ID}_appstore_team-id"),
-      profile_name: ENV.fetch("sigh_#{BUNDLE_ID}_appstore_profile-name")
-    )
+    File.open(ENV.fetch("GITHUB_OUTPUT"), "a") do |f|
+      f.puts("profile_name=#{ENV.fetch("sigh_#{bundle_id}_appstore_profile-name")}")
+      f.puts("profile_path=#{ENV.fetch("sigh_#{bundle_id}_appstore_profile-path")}")
+    end
   end
 
-  lane :ship do
-    project = File.join(ENV.fetch("XCODE_PROJECT_DIR"), "Unity-iPhone.xcodeproj")
-    profile_name = ENV.fetch("IOS_PROFILE_NAME")
-    team_id = ENV.fetch("IOS_TEAM_ID")
+  # 書き出しは署名の素材がない Linux で行うので、プロファイルはここで当てる。xcodebuild の引数で
+  # PROVISIONING_PROFILE_SPECIFIER を渡すと UnityFramework にも効いてしまうので、Unity-iPhone にだけ当てる。
+  lane :apply_signing do
     update_code_signing_settings(
-      path: project,
+      path: File.join(ENV.fetch("XCODE_PROJECT_DIR"), "Unity-iPhone.xcodeproj"),
       targets: ["Unity-iPhone"],
       use_automatic_signing: false,
-      team_id: team_id,
-      profile_name: profile_name,
+      team_id: ENV.fetch("TEAM_ID"),
+      profile_name: ENV.fetch("IOS_PROFILE_NAME"),
       code_sign_identity: "Apple Distribution",
-      bundle_identifier: BUNDLE_ID
-    )
-    # gym（build_app）は前処理の resolvePackageDependencies と showBuildSettings に毎回 20〜30 秒かけるので、
-    # xcodebuild を直接呼ぶ。dSYM は作らない（MVP の間はクラッシュの記号化より配布の速さを取る）。
-    archive = File.join(ENV.fetch("RUNNER_TEMP"), "SrdCompanion.xcarchive")
-    sh("set -o pipefail && xcodebuild archive -project #{project.shellescape} -scheme Unity-iPhone " \
-       "-configuration Release -destination generic/platform=iOS -archivePath #{archive.shellescape} " \
-       "-derivedDataPath #{ENV.fetch('DERIVED_DATA').shellescape} DEBUG_INFORMATION_FORMAT=dwarf " \
-       "| xcbeautify --is-ci")
-    options = File.join(ENV.fetch("RUNNER_TEMP"), "ExportOptions.plist")
-    File.write(options, <<~PLIST)
-      <?xml version="1.0" encoding="UTF-8"?>
-      <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-      <plist version="1.0">
-      <dict>
-        <key>method</key><string>app-store-connect</string>
-        <key>signingStyle</key><string>manual</string>
-        <key>teamID</key><string>#{team_id}</string>
-        <key>provisioningProfiles</key><dict><key>#{BUNDLE_ID}</key><string>#{profile_name}</string></dict>
-        <key>uploadSymbols</key><false/>
-        <key>manageAppVersionAndBuildNumber</key><false/>
-      </dict>
-      </plist>
-    PLIST
-    sh("set -o pipefail && xcodebuild -exportArchive -archivePath #{archive.shellescape} " \
-       "-exportOptionsPlist #{options.shellescape} -exportPath #{ENV.fetch('IPA_DIR').shellescape} | xcbeautify --is-ci")
-  end
-
-  # 送信は .github/scripts/asc_upload.py（API 直送）で行い、失敗したときだけこちらを使う。
-  lane :upload_altool do
-    upload_to_testflight(
-      api_key: app_store_connect_api_key(
-        key_id: ENV.fetch("ASC_KEY_ID"),
-        issuer_id: ENV.fetch("ASC_ISSUER_ID"),
-        key_content: ENV.fetch("ASC_KEY_P8"),
-        in_house: false
-      ),
-      ipa: ENV.fetch("IPA_PATH"),
-      skip_waiting_for_build_processing: true,
-      distribute_external: false
+      bundle_identifier: ENV.fetch("BUNDLE_ID")
     )
   end
 end
