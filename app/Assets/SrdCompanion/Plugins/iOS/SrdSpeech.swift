@@ -13,8 +13,10 @@ public func SrdSpeech_Start(_ callback: SrdSpeechCallback, _ locale: UnsafePoint
 
 final class SrdSpeech: @unchecked Sendable {
     static let shared = SrdSpeech()
-    // 端末のシステムログ（Console や log stream）で、subsystem を絞って読めるようにする。
-    private static let log = Logger(subsystem: "com.ymat19.srdcompanion", category: "speech")
+    // 端末のシステムログ（Console や log stream）で、subsystem と category を絞って読めるようにする。
+    private static let permissionLog = Logger(subsystem: "com.ymat19.srdcompanion", category: "permission")
+    private static let audioLog = Logger(subsystem: "com.ymat19.srdcompanion", category: "audio")
+    private static let speechLog = Logger(subsystem: "com.ymat19.srdcompanion", category: "speech")
 
     private var callback: SrdSpeechCallback?
     private let engine = AVAudioEngine()
@@ -143,10 +145,20 @@ final class SrdSpeech: @unchecked Sendable {
     }
 
     private func emit(_ kind: String, _ text: String) {
-        if kind == "level" {
-            Self.log.debug("\(kind, privacy: .public): \(text, privacy: .public)")
-        } else {
-            Self.log.notice("\(kind, privacy: .public): \(text, privacy: .public)")
+        switch kind {
+        case "permission":
+            Self.permissionLog.notice("\(text, privacy: .public)")
+        case "level":
+            Self.audioLog.debug("level: \(text, privacy: .public)")
+        case "session", "format", "listening":
+            Self.audioLog.notice("\(kind, privacy: .public): \(text, privacy: .public)")
+        case "partial", "final":
+            // 認識した文字は話した内容そのものなので、中身は private にし、長さだけを出す。
+            Self.speechLog.notice("\(kind, privacy: .public): \(text.count, privacy: .public) chars \(text, privacy: .private)")
+        case "error":
+            Self.speechLog.error("\(text, privacy: .public)")
+        default:
+            Self.speechLog.notice("\(kind, privacy: .public): \(text, privacy: .public)")
         }
         guard let callback else { return }
         kind.withCString { k in

@@ -47,7 +47,12 @@ namespace SrdCompanion
         {
             while (events.TryDequeue(out var e))
             {
-                if (e.kind != "level" && e.kind != "error")
+                if (e.kind == "partial" || e.kind == "final")
+                {
+                    // 認識した文字は話した内容そのものなので、ログには長さだけを出す。
+                    Debug.Log($"[SpeechAnalyzer] {e.kind}: {e.text.Length} chars");
+                }
+                else if (e.kind != "level" && e.kind != "error")
                 {
                     Debug.Log($"[SpeechAnalyzer] {e.kind}: {e.text}");
                 }
