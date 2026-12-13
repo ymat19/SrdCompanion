@@ -63,7 +63,7 @@ VRM モデル（VRM 0.x）は利用者が用意し、リポジトリには含め
 | VRM・Sony 製 Unity プラグイン・署名 | リポジトリ外の素材リポジトリ（SrdCompanion-assets）。 |
 | キャラクター定義 | このリポジトリ。 |
 | アプリ | main への push で GitHub Actions の macOS ランナーがビルドし、fastlane match で署名して TestFlight で配布する。 |
-| バックエンド | Docker Compose で起動できる形にする。イメージは GHCR に置き、自宅側のホストが自分から pull する。MVP では自宅の LAN 内からだけ使う。 |
+| バックエンド | backend/ の Docker Compose で動かす。main への push で GitHub Actions の Linux ランナーがイメージを作って GHCR（公開）に置き、自宅のバックエンド用ホストが 2 分ごとに自分から取りに行く。MVP では自宅の LAN 内からだけ使う。 |
 
 自分のキーと VRM を用意すれば使える形を目指す（ベストエフォート）。
 
@@ -74,3 +74,7 @@ MVP を段階に分けて作り、各段で TestFlight に配って実機で触�
 ## secret の確認
 
 [.github/workflows/check-secrets.yml](.github/workflows/check-secrets.yml) は、GitHub に登録した secret（Aniwaffle、Claude、App Store Connect、素材リポジトリのデプロイ鍵と fastlane match、Unity のライセンス）を実際に使って、通るかどうかを確かめる手動実行の workflow である。結果はジョブのサマリに表で出る。Unity のシリアルの一部がログに出てしまうので、実行し終えたらその実行のログを削除すること。
+
+## バックエンドの配備
+
+[backend/](backend/) を変えて main に push すると、[.github/workflows/backend-image.yml](.github/workflows/backend-image.yml) がイメージを ghcr.io/ymat19/srdcompanion-backend に置き、約 2 分で自宅のバックエンド用ホストに反映される。ホストは Proxmox 上の LXC で、[deploy/host/create.sh](deploy/host/create.sh) を開発機から `create.sh <Proxmox の ssh 先> <VMID> <ホスト名>` と実行すると作れる。秘密は timer が動くたびに age 鍵と sops でメモリ上に復号し、compose に渡す。仕組みの図とホストに置く物の表は [docs/architecture.md](docs/architecture.md#バックエンドが自宅のホストに届くまで) にある。

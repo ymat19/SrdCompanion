@@ -97,14 +97,49 @@ flowchart LR
   end
   TF["TestFlight → iPhone"]:::stock
   subgraph home["自宅のバックエンド用ホスト"]
-    PULL["systemd timer<br/>docker compose pull ＆ up"]:::custom
+    PULL["systemd timer（2 分ごと）<br/>main の backend/ を git で取得<br/>→ docker compose pull ＆ up"]:::custom
     KEY["age 鍵 ＋ sops で秘密を復号"]:::config
   end
   PUSH --> WF
   WF --> MAC --> SIGN --> TF
-  WF --> IMG -.->|"数分ごとに取りに行く"| PULL
+  WF --> IMG -.->|"2 分ごとに取りに行く"| PULL
   KEY --> PULL
 ```
+
+### バックエンドが自宅のホストに届くまで
+
+backend/ か workflow を変えて main に push すると、[backend-image.yml](../.github/workflows/backend-image.yml) がイメージを作り、`latest` とコミットの SHA の 2 つのタグで GHCR に置く。パッケージは公開で、イメージに秘密は入れない。自宅のバックエンド用ホストは 2 分ごとに main の backend/ だけを git で取り直し、compose の定義とイメージの両方に追従する。2026-12-13 に測ったところ、push から自宅のホストで新しいイメージが動き出すまで約 2 分（CI が約 35 秒、残りは timer の待ち）だった。動いているイメージのコミットは `/health` の `revision` で見分けられる。
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant D as 開発者
+  participant G as GitHub（main）
+  participant A as GitHub Actions
+  participant R as GHCR（公開）
+  participant H as 自宅のバックエンド用ホスト
+  D->>G: backend/ を変えて push
+  G->>A: backend-image.yml を起動
+  A->>R: イメージを push（latest と SHA）
+  loop 2 分ごと（systemd timer）
+    H->>G: main の backend/ を git fetch（認証なし）
+    H->>H: sops と age 鍵で秘密を /run に復号
+    H->>R: docker compose pull（認証なし）
+    H->>H: docker compose up -d
+  end
+```
+
+ホストは Proxmox 上の LXC（Debian 13、nesting 有効、2 コア、2GB）で、[deploy/host/create.sh](../deploy/host/create.sh) を開発機から実行すると作れる。名前は avahi で LAN 内に `<ホスト名>.local` として広告するので、iPhone の Safari から `http://<ホスト名>.local:8000/health` で開ける。ホストに置く物は次のとおり。
+
+| 置き場所 | 中身 | 権限 |
+|---|---|---|
+| /etc/srdcompanion/age-keys.txt | 開発機の age 鍵の写し | root だけが読める |
+| /etc/srdcompanion/secrets.enc.env | sops で暗号化した秘密（git 管理外のファイルの写し） | root だけが読める |
+| /run/srdcompanion/secrets.env | 上の復号結果。メモリ上にだけ置き、compose の env_file で渡す | root だけが読める |
+| /usr/local/lib/srdcompanion/ | 取得と起動のスクリプト、systemd の unit と timer | 作ったときの写し。変えたら create.sh を再実行する |
+| /var/lib/srdcompanion/repo | main の backend/ だけを取った浅いクローン | timer が毎回 main に合わせる |
+
+秘密の暗号文を更新したときは、create.sh を再実行すれば写し直される（既にある VMID なら作成を飛ばす）。
 
 ## 決めたこと（2026-12-13）
 
