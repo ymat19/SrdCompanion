@@ -18,6 +18,8 @@ final class SrdcE2ETests: XCTestCase {
 
         let app = XCUIApplication(bundleIdentifier: Self.bundleId)
         app.launchEnvironment["SRDC_E2E_BACKEND_URL"] = backend
+        // アプリのエラーと例外（Sentry Unity SDK が送る）の送り先。ci/e2e/run.sh が WireMock の記録で 0 件かを見る
+        app.launchEnvironment["SRDC_E2E_SENTRY_DSN"] = try XCTUnwrap(env["SRDC_E2E_SENTRY_DSN"], "SRDC_E2E_SENTRY_DSN（TEST_RUNNER_ 付きで渡す）が無い")
         app.launch()
 
         // 起動して、SwiftUI の画面（マイクボタン）が出る

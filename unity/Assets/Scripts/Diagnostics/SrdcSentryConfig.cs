@@ -40,8 +40,16 @@ namespace SrdCompanion
             options.AddBreadcrumbsForLogType[LogType.Warning] = false;
             options.Release = $"srdcompanion@{Application.version}";
 #if SRDC_E2E
-            // e2e（シミュレータ）は CI の中で回数を数えて判定する。自宅には送らない
-            options.Enabled = false;
+            // e2e（シミュレータ）: 自宅には送らず、CI の WireMock に送る。ci/e2e/app-errors.py が、届いたこと（起動ごとのセッション）と、
+            // エラーと例外が 0 件であることを判定する
+            var e2eDsn = Environment.GetEnvironmentVariable("SRDC_E2E_SENTRY_DSN");
+            if (string.IsNullOrEmpty(e2eDsn))
+            {
+                options.Enabled = false;
+                Debug.LogError("SRDC_E2E_SENTRY_DSN が無い（e2e のエラーの判定ができない）");
+                return;
+            }
+            options.Dsn = e2eDsn;
 #endif
         }
     }

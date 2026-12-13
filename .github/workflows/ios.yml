@@ -406,6 +406,28 @@ jobs:
           unity-email: ${{ secrets.UNITY_EMAIL }}
           unity-password: ${{ secrets.UNITY_PASSWORD }}
 
+      # Unity Test Framework の EditMode と PlayMode（unity/Assets/Tests）。PlayMode のスモークは Build Settings の全シーンを
+      # 読み込んで数秒回し、エラーと例外が出たら失敗する（UTF の既定）。シーンは直前の書き出しが作ったものを使う。
+      # githubToken を空にしてチェックランを作らない（checks: write は critical-review.yml だけ）。結果は公開リポジトリなので成果物に上げない。
+      # v4.4.1（game-ci CLI を呼ぶ実装）を SHA で、CLI も版で固定する。
+      # - v4.3.1（docker を直接動かす旧実装）は /dev/shm を広げず、Unity 6000.7 のライセンス認証が
+      #   「UDS client ... shared memory could not be created」で落ちた（job 150863158010）。v4.4.1 は --shm-size=1025m を付ける。
+      # - coverageEnabled は指定しない。false にすると v4.4.1 が --no-coverageEnabled を渡し、CLI v0.1.80 が
+      #   「Unknown argument」で出力なしの exit 1 になった（job 150859970375）。カバレッジのパッケージは入れていない
+      - name: Unity tests (EditMode, PlayMode)
+        uses: game-ci/unity-test-runner@bc6f9fd0366fedf9f18b938c5e7a8e9d9714269a # v4.4.1
+        env:
+          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+        with:
+          customImage: ${{ env.UNITY_IMAGE }}
+          projectPath: unity
+          testMode: all
+          cliVersion: v0.1.80
+          githubToken: ''
+          runAsHostUser: true
+
       - name: Export Xcode project (simulator)
         uses: ./.github/actions/unity-export
         with:

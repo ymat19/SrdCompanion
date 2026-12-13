@@ -60,7 +60,7 @@ xcrun simctl spawn "$UDID" log config --mode "private_data:on" \
   || echo "::warning::シミュレータの統合ログで private_data を有効にできない（失敗時のアプリのログが <private> で伏せられる）"
 log_start=$(date '+%Y-%m-%d %H:%M:%S')
 status=0
-TEST_RUNNER_SRDC_E2E_BACKEND_URL="$BACKEND_URL" xcodebuild test \
+TEST_RUNNER_SRDC_E2E_BACKEND_URL="$BACKEND_URL" TEST_RUNNER_SRDC_E2E_SENTRY_DSN="http://e2e@127.0.0.1:18080/1" xcodebuild test \
   -project "$HERE/ui-tests/SrdcE2E.xcodeproj" -scheme SrdcE2E \
   -destination "id=$UDID" -derivedDataPath "$OUT/ui-dd" -resultBundlePath "$OUT/e2e.xcresult" \
   CODE_SIGNING_ALLOWED=NO > "$OUT/xcodebuild-test.log" 2>&1 || status=$?
@@ -83,6 +83,12 @@ reqs = json.load(sys.stdin)["requests"]
 system = [m["content"] for r in reqs for m in json.loads(r["body"])["messages"] if m["role"] == "system"]
 left = [p for p in ("{faces}", "{animations}", "{outfits}") if any(p in s for s in system)]
 sys.exit(f"システムプロンプトが埋まっていない: {left}" if left or not system else 0)' || status=1
+# アプリのエラーと例外（Sentry Unity SDK が WireMock に送ったもの）が 0 件か。あれば一覧を出す
+# envelope は Sentry 公式の Python SDK のパーサーで読む（版は固定）
+python3 -m venv "$OUT/sentry-venv"
+"$OUT/sentry-venv/bin/pip" install --quiet --disable-pip-version-check 'sentry-sdk==2.78.0'
+curl -fs -X POST "$UPSTREAM/__admin/requests/find" -H 'Content-Type: application/json' -d '{"method":"POST","urlPathPattern":"/api/[0-9]+/envelope/"}' \
+  | "$OUT/sentry-venv/bin/python" "$HERE/app-errors.py" || status=1
 unmatched=$(curl -fs "$UPSTREAM/__admin/requests/unmatched" | python3 -c 'import json,sys; print(len(json.load(sys.stdin)["requests"]))')
 (( unmatched == 0 )) || { echo "::error::上流への想定外のリクエストが $unmatched 件"; curl -fs "$UPSTREAM/__admin/requests/unmatched" | head -c 2000; status=1; }
 
