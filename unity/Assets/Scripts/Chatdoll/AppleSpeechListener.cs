@@ -92,22 +92,28 @@ namespace SrdCompanion.Chatdoll
             int id = Interlocked.Increment(ref _nextId);
             var tcs = new UniTaskCompletionSource<string>();
             Pending[id] = tcs;
+            _monitor.TranscriptionStarted(Time.time, sampleRate > 0 ? (float)samples.Length / sampleRate : 0f);
             srdc_speech_transcribe(id, samples, samples.Length, sampleRate, OnResult);
             try
             {
                 var text = await tcs.Task.AttachExternalCancellation(token);
                 await UniTask.SwitchToMainThread();
-                return text?.Trim() ?? string.Empty;
+                text = text?.Trim() ?? string.Empty;
+                _monitor.TranscriptionFinished(Time.time, text.Length);
+                return text;
             }
             catch (OperationCanceledException)
             {
                 Pending.TryRemove(id, out _);
+                await UniTask.SwitchToMainThread();
+                _monitor.TranscriptionEnded(Time.time, "キャンセル");
                 throw;
             }
             catch (Exception e)
             {
                 // 失敗はそのまま ChatdollKit に返す（SpeechListenerBase が LogError に書き、Sentry が拾う）。画面の状態にも出す
                 await UniTask.SwitchToMainThread();
+                _monitor.TranscriptionEnded(Time.time, "失敗");
                 RecognitionFailed?.Invoke($"音声認識: {e.Message}");
                 throw;
             }
