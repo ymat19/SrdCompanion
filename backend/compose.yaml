@@ -21,7 +21,7 @@ services:
   relay:
     image: ghcr.io/ymat19/srdcompanion-backend:latest
     restart: unless-stopped
-    command: ["uvicorn", "relay:app", "--host", "0.0.0.0", "--port", "8001"]
+    command: ["uvicorn", "relay:app", "--host", "0.0.0.0", "--port", "8001", "--log-config", "logging.json"]
     environment:
       RELAY_CHECK_MODEL: haiku
     env_file: *secrets

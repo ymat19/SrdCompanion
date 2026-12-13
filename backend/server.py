@@ -1,8 +1,11 @@
 import asyncio
 from contextlib import asynccontextmanager
+from datetime import datetime, timezone
+import json
 import os
 import secrets
 from pathlib import Path
+from typing import Annotated
 
 import httpx
 from aiavatar.adapter.http.server import AIAvatarHttpServer
@@ -11,7 +14,9 @@ from aiavatar.sts.pipeline import STSPipeline
 from aiavatar.sts.stt.base import SpeechRecognizerDummy
 from aiavatar.sts.tts.openai import OpenAISpeechSynthesizer
 from aiavatar.sts.vad import SpeechDetectorDummy
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI, Request
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from pydantic import BaseModel, Field
 
 ANIWAFFLE_URL = "https://jp.aniwaffle.com/v1"
 VOICE_ID = "builtin_voice_062"  # Nagi
@@ -95,3 +100,21 @@ async def health() -> dict:
         "revision": os.environ.get("REVISION", "unknown"),
         **result,
     }
+
+
+def require_app_token(credentials: HTTPAuthorizationCredentials | None = Depends(HTTPBearer(auto_error=False))) -> None:
+    aiavatar.api_key_auth(credentials)
+
+
+class DeviceLog(BaseModel):
+    t: str = Field(max_length=64)
+    event: str = Field(max_length=64)
+    detail: str = Field(default="", max_length=4096)
+
+
+@app.post("/log", status_code=204, dependencies=[Depends(require_app_token)])
+async def device_log(request: Request, body: DeviceLog | Annotated[list[DeviceLog], Field(max_length=200)]) -> None:
+    received = datetime.now(timezone.utc).isoformat(timespec="milliseconds")
+    for entry in body if isinstance(body, list) else [body]:
+        line = {"received": received, "ip": request.client.host, **entry.model_dump()}
+        print("device-log", json.dumps(line, ensure_ascii=False), flush=True)
