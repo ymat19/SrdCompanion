@@ -1,5 +1,6 @@
-# 秘密系はローカル管理
+# 秘密の名前と置き場所を書いた手元の文書
 docs/secrets.md
+# 秘密を sops で配っていた頃の暗号文と公開鍵。もう使わないが、手元に残っているので入れない
 deploy/secrets.enc.env
 deploy/lxc-age.pub
 # ライセンス素材（VRM、アセットストアの unitypackage）は公開リポジトリに入れない

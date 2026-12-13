@@ -5,7 +5,7 @@ services:
     restart: unless-stopped
     ports:
       - "8000:8000"
-    # 自宅のホストでは起動時に sops で復号した秘密がここに置かれる。手元では無くても起動できる。
+    # 自宅のホストでは deploy.sh が GitHub の secret の暗号文をここに復号する。手元では無くても起動できる。
     env_file:
       - path: /run/srdcompanion/secrets.env
         required: false
