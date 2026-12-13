@@ -37,7 +37,7 @@ mkdir -p "$OUT/backend-data"
 (cd "$REPO/backend" && uv sync --locked --no-dev --quiet)
 (cd "$REPO/backend" && DATA_DIR="$OUT/backend-data" APP_TOKEN="$APP_TOKEN" \
   LLM_BASE_URL="$UPSTREAM/v1" LLM_API_KEY=e2e-llm-key ANIWAFFLE_BASE_URL="$UPSTREAM" ANIWAFFLE_API_KEY=e2e-waffle-key SENTRY_DSN= \
-  nohup uv run --no-sync uvicorn app:app --host 127.0.0.1 --port 8080 > "$OUT/backend.log" 2>&1 &)
+  nohup uv run --no-sync uvicorn app:app --host 127.0.0.1 --port 8080 --log-config logging.json > "$OUT/backend.log" 2>&1 &)
 for i in $(seq 120); do curl -fs "$BACKEND_URL/healthz" >/dev/null && break; sleep 1; done
 curl -fs "$BACKEND_URL/healthz" >/dev/null || { echo "::error::バックエンドが起動しない"; tail -80 "$OUT/backend.log"; exit 1; }
 

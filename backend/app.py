@@ -119,11 +119,8 @@ tts = create_instant_synthesizer(
 # 初音声の遅れの監視用（AIAvatarKit の TTS は時間を記録しない。debug でも合成する文しか出さない）。
 # httpx 標準の event_hooks と trace 拡張だけを使う（https://www.python-httpx.org/advanced/event-hooks/、
 # https://www.python-httpx.org/advanced/extensions/#trace）。AIAvatarKit の TTS は http_client を持ち、それに付ける
+# 出力の形（時刻付き）とレベルは、uvicorn の --log-config に渡す logging.json で決める
 tts_log = logging.getLogger("srdc.tts")
-tts_log.setLevel(logging.INFO)
-if not tts_log.handlers:
-    tts_log.addHandler(logging.StreamHandler())
-    tts_log.propagate = False
 
 
 class _TtsTrace:
