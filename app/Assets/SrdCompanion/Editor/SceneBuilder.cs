@@ -29,6 +29,7 @@ namespace SrdCompanion.Editor
             var label = new GameObject(nameof(BuildInfoLabel)).AddComponent<BuildInfoLabel>();
             Set(label, ("text", buildInfo));
             new GameObject(nameof(TranscriptionView)).AddComponent<TranscriptionView>();
+            new GameObject(nameof(SentryFlushOnPause)).AddComponent<SentryFlushOnPause>();
 
             // ModelController は同じ GameObject にある IBlink・FaceController・IFaceExpressionProxy を Awake で探す。
             var avatar = new GameObject("AIAvatar");

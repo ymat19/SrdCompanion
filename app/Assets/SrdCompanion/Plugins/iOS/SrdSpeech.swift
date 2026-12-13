@@ -40,6 +40,7 @@ final class SrdSpeech: @unchecked Sendable {
     }
 
     private func run(localeIdentifier: String) async throws {
+        emit("session", "at launch: \(Self.describe(AVAudioSession.sharedInstance()))")
         emit("permission", "waiting")
         guard await AVAudioApplication.requestRecordPermission() else {
             emit("permission", "DENIED - allow Microphone in Settings > SrdCompanion")

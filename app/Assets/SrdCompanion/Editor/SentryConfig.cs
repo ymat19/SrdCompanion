@@ -1,3 +1,4 @@
+using System;
 using System.IO;
 using Sentry.Unity;
 using UnityEditor;
@@ -30,7 +31,8 @@ namespace SrdCompanion.Editor
             options.CaptureFailedRequests = false;
             AssetDatabase.CreateAsset(options, path);
             AssetDatabase.SaveAssets();
-            Debug.Log($"[SentryConfig] {path} を作った（release={release} environment={environment}）");
+            // DSN の鍵は出さず、どのプロジェクトに送るかだけを出す。
+            Debug.Log($"[SentryConfig] {path} を作った（project={new Uri(dsn).AbsolutePath.Trim('/')} release={release} environment={environment}）");
         }
     }
 }
