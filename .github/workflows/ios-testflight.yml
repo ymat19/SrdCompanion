@@ -1,14 +1,4 @@
-name: ios-testflight      # 毎回 pkg から入れると約 5 分かかるので、入れた結果を丸ごとキャッシュする。
-      - id: unity-cache
-        name: Unity のインストールを復元
-        uses: actions/cache/restore@v4
-        with:
-          path: /Applications/Unity/Unity-${{ env.UNITY_VERSION }}
-          key: unity-install-macos-arm64-${{ env.UNITY_VERSION }}-${{ env.UNITY_CHANGESET }}-ios
-
-      - name: Unity をインストール
-        if: steps.unity-cache.outputs.cache-hit != 'true'
-        run: |
+name: ios-testflight
 
 on:
   push:
@@ -84,7 +74,16 @@ jobs:
           MATCH_PASSWORD="$MATCH_PASSWORD" fastlane prepare < /dev/null
           cat "$GITHUB_OUTPUT"
 
+      # 毎回 pkg から入れると約 5 分かかるので、入れた結果を丸ごとキャッシュする。
+      - id: unity-cache
+        name: Unity のインストールを復元
+        uses: actions/cache/restore@v4
+        with:
+          path: /Applications/Unity/Unity-${{ env.UNITY_VERSION }}
+          key: unity-install-macos-arm64-${{ env.UNITY_VERSION }}-${{ env.UNITY_CHANGESET }}-ios
+
       - name: Unity をインストール
+        if: steps.unity-cache.outputs.cache-hit != 'true'
         run: |
           base="https://download.unity3d.com/download_unity/$UNITY_CHANGESET"
           dl="$RUNNER_TEMP/unity-dl"
