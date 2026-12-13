@@ -37,7 +37,7 @@ flowchart LR
 
 | ジョブ | ランナー | すること | 1Password から読む秘密 |
 |---|---|---|---|
-| export | Linux | 素材リポジトリから VRM と待機アニメを写し（写す物は assets.txt）、TestFlight にある最新のビルド番号に 1 を足し、Unity 入りのイメージ（unityci/editor、版は ProjectVersion.txt に従う）で有効化して iOS の Xcode プロジェクトへ書き出し、ライセンスを返す。アプリに埋めるバックエンドの場所と Bearer、Sentry の DSN も Unity に渡す | ASC_*、ASSETS_REPO_SSH_KEY、CI_ARTIFACT_KEY、UNITY_*、BACKEND_URL、APP_TOKEN、SENTRY_DSN_APP |
+| export | Linux | 素材リポジトリから VRM と待機アニメを写し（写す物は assets.txt）、ビルド番号を run の番号から決め、Unity 入りのイメージ（unityci/editor、版は ProjectVersion.txt に従う）で有効化して iOS の Xcode プロジェクトへ書き出し、ライセンスを返す。アプリに埋めるバックエンドの場所と Bearer、Sentry の DSN も Unity に渡す | ASC_*、ASSETS_REPO_SSH_KEY、CI_ARTIFACT_KEY、UNITY_*、BACKEND_URL、APP_TOKEN、SENTRY_DSN_APP |
 | ship | macOS | export と並行して、fastlane match（readonly）で署名の素材を鍵束に入れ、Xcode プロジェクトが上がりしだい Unity-iPhone にプロファイルを当てて ipa を作り、App Store Connect API の build uploads で直送する。Apple の処理は待たない。署名の有効期限をジョブのサマリに出す | ASC_*、ASSETS_REPO_SSH_KEY、MATCH_PASSWORD、CI_ARTIFACT_KEY |
 | confirm | Linux | Apple の処理が済み、内部グループ「Internal」のテスターに配られたことを確かめ、サマリに出す。ship が失敗したらすぐ止まる | ASC_* |
 
@@ -53,7 +53,7 @@ sequenceDiagram
   participant C as confirm（Linux）
   G->>L: 起動
   G->>M: 同時に起動
-  L->>A: 最新のビルド番号を聞き、1 を足す
+  L->>A: 最新のビルド番号を聞き、run の番号 + 283 と比べて大きい方を採る
   L->>L: Unity のイメージを取得（裏で開始）、素材を写す
   M->>M: fastlane match（readonly）で鍵束を用意
   L->>L: 有効化 → iOS へ書き出し → 返却
@@ -64,7 +64,9 @@ sequenceDiagram
   A-->>C: VALID・IN_BETA_TESTING
 ```
 
-VRM とアセットストアの素材はライセンス上、公開リポジトリに置けない。export が素材リポジトリから写すだけにし、写した先は .gitignore で外す。公開リポジトリでは、Actions の成果物はログインした誰でも落とせ、キャッシュはフォークからの PR でも読めるので、素材が入る Unity の Library と Xcode プロジェクトは CI_ARTIFACT_KEY で暗号化してから置き、受け渡しの成果物は ship が受け取ったらすぐ消す。Unity は有効化のとき、最後のグループだけを伏せたシリアルをログに出す。秘密そのものではないのでマスクでは隠れず、Unity の出力はすべてフィルタに通して伏せる。
+VRM とアセットストアの素材はライセンス上、公開リポジトリに置けない。export が素材リポジトリから写すだけにし、写した先は .gitignore で外す。公開リポジトリでは、Actions の成果物はログインした誰でも落とせ、キャッシュはフォークからの PR でも読めるので、素材が入る Unity の Library と Xcode プロジェクトは CI_ARTIFACT_KEY で暗号化してから置き、受け渡しの成果物は ship が受け取ったらすぐ消す。Unity は有効化のとき、最後のグループだけを伏せたシリアルをログに出す。秘密そのものではないのでマスクでは隠れず、Unity の出力はすべてフィルタに通して伏せる。ライセンスのクライアントが出すアクセストークンの先頭と、マシンやセッションの ID も、同じフィルタで伏せる。
+
+ブランチが違う配布は並行して走り、同じブランチを続けて起動したときは、走っている方を止めずに後の 1 本を待たせる（concurrency の group がブランチごと。GitHub は待つ側を 1 本しか持たないので、3 本目を起動すると待っていた 2 本目は取り消される）。このため、ビルド番号は「App Store Connect の最新 + 1」にしない。同時に走る 2 本が同じ最新を読んで同じ番号になるからである。代わりに、run ごとに一意で増えていく run の番号に 283 を足す（切り替えたときの最新 317 が run 34 のもので、次の run 35 から 318 に続くように選んだ数）。workflow を作り直して run の番号が戻ったときに下がらないよう、最新 + 1 を下限にする。Apple の決まり（TN2420）では、同じ版の中で、新しく送る番号は前に送った番号より大きくなければならない。ほぼ同時に起動した 2 本で、後から起動した方が先に送り終えると、先の方は番号が小さいとして弾かれる。そのときは asc.py の upload が理由を添えて止まるので、回し直せば新しい番号で通る。
 
 ### 速くした手と、採らなかった手
 

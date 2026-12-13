@@ -55,13 +55,18 @@ def github_output(**values):
         f.writelines(f"{k}={v}\n" for k, v in values.items())
 
 
+# 切り替えたときの最新のビルド番号 317 が run 34 のものだったので、run 35 から 318 に続くよう 283 を足す。
+RUN_NUMBER_OFFSET = 283
+
+
 def next_build_number():
     builds = call("GET", "builds", **{"filter[app]": app()["id"], "sort": "-uploadedDate", "limit": "50",
                                       "fields[builds]": "version"})["data"]
-    # 別のブランチの配布と同時に走っても重ならないよう、最新の番号 + 1 ではなく採番した時刻（秒）を使う。
-    # 同じ版の中で前に送った番号より大きければよい（TN2420）。時計が戻っても下がらないよう、最新 + 1 を下限にする。
+    # 「最新 + 1」は、別のブランチの配布と同時に走ると同じ番号を読んで重なるので、run ごとに一意な
+    # run の番号に RUN_NUMBER_OFFSET を足す。workflow を作り直して run の番号が戻っても下がらないよう、
+    # 最新 + 1 を下限にする。
     latest = max((int(b["attributes"]["version"]) for b in builds), default=0)
-    number = max(int(time.time()), latest + 1)
+    number = max(int(os.environ["GITHUB_RUN_NUMBER"]) + RUN_NUMBER_OFFSET, latest + 1)
     print(f"ビルド番号 {number}")
     github_output(build_number=number)
 
@@ -101,7 +106,9 @@ def upload(ipa):
         state = call("GET", f"buildUploads/{upload['id']}")["data"]["attributes"].get("state") or {}
         print(f"{info['CFBundleShortVersionString']} ({info['CFBundleVersion']}): {json.dumps(state, ensure_ascii=False)}", flush=True)
         if state.get("state") == "FAILED":
-            raise SystemExit("build upload が FAILED")
+            raise SystemExit(
+                "build upload が FAILED（理由は上の state の errors）。ビルド番号が、同じ版で前に送った番号以下と"
+                "言われているなら、同時に走った別の配布が後の番号を先に送っている。回し直せば新しい番号で通る")
         if state.get("state") in ("PROCESSING", "COMPLETE"):
             return
         if time.time() > deadline:

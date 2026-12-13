@@ -63,4 +63,4 @@ grep 'error CS' <作業用>/compile.log
 
 ## アプリを配る
 
-`gh workflow run ios-testflight.yml -R ymat19/SrdCompanion --ref <ブランチ>` で起動し、`gh run view <run の番号> -R ymat19/SrdCompanion` で進み具合を見る。何が起きるかは [delivery.md](delivery.md#アプリが-testflight-に届くまで) にある。CI の 3 つのジョブは、同じ時刻に起動したほかの配布と順に並ぶので、確かめる必要があるときだけ回す。
+`gh workflow run ios-testflight.yml -R ymat19/SrdCompanion --ref <ブランチ>` で起動し、`gh run view <run の番号> -R ymat19/SrdCompanion` で進み具合を見る。何が起きるかは [delivery.md](delivery.md#アプリが-testflight-に届くまで) にある。CI の 同じブランチの配布は順に並び、別のブランチの配布とは並行して走る。どちらでも TestFlight にビルドが増え、内部テスターに通知が行くので、確かめる必要があるときだけ回す。
