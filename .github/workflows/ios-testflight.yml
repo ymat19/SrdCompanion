@@ -306,6 +306,35 @@ jobs:
           key: ccache-ios-${{ github.run_id }}
           restore-keys: ccache-ios-
 
+      # 起動画面の storyboard 2 つのコンパイルは、ibtool の初回起動が遅く 23 秒かかる。書き出しを待つ間に
+      # 一度動かしておくと、ipa 作成が 65 秒から 51 秒に縮んだ（run 49089096554 と 49088412911）。
+      - name: ibtool を温める
+        continue-on-error: true
+        run: |
+          start=$(date +%s)
+          sb="$RUNNER_TEMP/warm.storyboard"
+          cat > "$sb" <<'XML'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <document type="com.apple.InterfaceBuilder3.CocoaTouch.Storyboard.XIB" version="3.0" toolsVersion="23504" targetRuntime="iOS.CocoaTouch" propertyAccessControl="none" useAutolayout="YES" launchScreen="YES" useTraitCollections="YES" useSafeAreas="YES" colorMatched="YES" initialViewController="vc">
+              <scenes>
+                  <scene sceneID="s1">
+                      <objects>
+                          <viewController id="vc" sceneMemberID="viewController">
+                              <view key="view" contentMode="scaleToFill" id="v1">
+                                  <rect key="frame" x="0.0" y="0.0" width="393" height="852"/>
+                              </view>
+                          </viewController>
+                          <placeholder placeholderIdentifier="IBFirstResponder" id="fr" sceneMemberID="firstResponder"/>
+                      </objects>
+                  </scene>
+              </scenes>
+          </document>
+          XML
+          for d in iphone ipad; do
+            xcrun ibtool --compile "$RUNNER_TEMP/warm-$d.storyboardc" "$sb" --target-device "$d" --minimum-deployment-target 26.0 > /dev/null
+          done
+          echo "ibtool の空打ち: $(( $(date +%s) - start )) 秒"
+
       # export ジョブを needs で待つと、macOS ランナーの起動と署名の準備が書き出しの後ろに並ぶので、
       # 並行して走らせ、成果物が上がるのを API で待つ。
       - name: Xcode プロジェクトを受け取る
