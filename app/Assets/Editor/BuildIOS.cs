@@ -219,8 +219,21 @@ namespace SrdCompanion.Editor
                 Debug.LogError("[BuildIOS] Xcode の実行スクリプトに IL2CPP_CONFIG=\"Release\" が見つからない");
                 EditorApplication.Exit(1);
             }
-            File.WriteAllText(pbxPath, pbx.Replace(release, "IL2CPP_CONFIG=\\\"Debug\\\""));
+            pbx = pbx.Replace(release, "IL2CPP_CONFIG=\\\"Debug\\\"");
             Debug.Log("[BuildIOS] IL2CPP を Debug 構成でビルドするようにした");
+
+            // IL2CPP の C++ は DerivedData を残しても毎回すべて作り直される（実測 288 項目）。
+            // CI が ccache を挟んだツールチェーンを IL2CPP_TOOLCHAIN_OVERRIDE で渡せるようにし、
+            // 生成された C++ が変わらないファイルはコンパイルを省く。未設定なら従来どおり。
+            const string toolchain = "--tool-chain-path=\\\"$UNITY_TOOLCHAIN_DIR\\\"";
+            if (!pbx.Contains(toolchain))
+            {
+                Debug.LogError("[BuildIOS] Xcode の実行スクリプトに --tool-chain-path が見つからない");
+                EditorApplication.Exit(1);
+            }
+            pbx = pbx.Replace(toolchain, "--tool-chain-path=\\\"${IL2CPP_TOOLCHAIN_OVERRIDE:-$UNITY_TOOLCHAIN_DIR}\\\"");
+            File.WriteAllText(pbxPath, pbx);
+            Debug.Log("[BuildIOS] IL2CPP のツールチェーンを差し替えられるようにした");
         }
 #endif
     }

@@ -274,6 +274,67 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/venv"
           "$RUNNER_TEMP/venv/bin/pip" install --quiet 'pyjwt[crypto]'
 
+      # IL2CPP の C++ のビルド（段 1 で 2 分 20 秒）は、DerivedData を残しても毎回すべて作り直される。
+      # 内容のハッシュで再利用する ccache を IL2CPP のコンパイラに挟む。書き出しを待つ間に用意する。
+      - id: ccache
+        name: ccache を用意する
+        run: |
+          command -v ccache > /dev/null || brew install --quiet ccache
+          ccache --version | head -n 1
+          real="$(xcode-select -p)/Toolchains/XcodeDefault.xctoolchain"
+          wrap="$RUNNER_TEMP/cc-toolchain"
+          mkdir -p "$wrap/usr/bin"
+          for e in "$real"/*; do [ "$(basename "$e")" = usr ] || ln -s "$e" "$wrap/"; done
+          for e in "$real"/usr/*; do [ "$(basename "$e")" = bin ] || ln -s "$e" "$wrap/usr/"; done
+          for e in "$real"/usr/bin/*; do ln -s "$e" "$wrap/usr/bin/"; done
+          for c in clang clang++; do
+            rm "$wrap/usr/bin/$c"
+            printf '#!/bin/sh\nexec ccache "%s" "$@"\n' "$real/usr/bin/$c" > "$wrap/usr/bin/$c"
+            chmod +x "$wrap/usr/bin/$c"
+          done
+          {
+            echo "IL2CPP_TOOLCHAIN_OVERRIDE=$wrap"
+            echo "CCACHE_DIR=$RUNNER_TEMP/ccache"
+            echo "CCACHE_MAXSIZE=1500M"
+            echo "CCACHE_SLOPPINESS=include_file_mtime,include_file_ctime,time_macros"
+          } >> "$GITHUB_ENV"
+
+      - name: ccache を復元
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/ccache
+          key: ccache-ios-${{ github.run_id }}
+          restore-keys: ccache-ios-
+
+      # 起動画面の storyboard 2 つのコンパイルに 23 秒かかった。ibtool の初回起動の遅さなら、
+      # 書き出しを待つ間に一度動かしておけば縮む。
+      - name: ibtool を温める
+        continue-on-error: true
+        run: |
+          start=$(date +%s)
+          sb="$RUNNER_TEMP/warm.storyboard"
+          cat > "$sb" <<'XML'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <document type="com.apple.InterfaceBuilder3.CocoaTouch.Storyboard.XIB" version="3.0" toolsVersion="23504" targetRuntime="iOS.CocoaTouch" propertyAccessControl="none" useAutolayout="YES" launchScreen="YES" useTraitCollections="YES" useSafeAreas="YES" colorMatched="YES" initialViewController="vc">
+              <scenes>
+                  <scene sceneID="s1">
+                      <objects>
+                          <viewController id="vc" sceneMemberID="viewController">
+                              <view key="view" contentMode="scaleToFill" id="v1">
+                                  <rect key="frame" x="0.0" y="0.0" width="393" height="852"/>
+                              </view>
+                          </viewController>
+                          <placeholder placeholderIdentifier="IBFirstResponder" id="fr" sceneMemberID="firstResponder"/>
+                      </objects>
+                  </scene>
+              </scenes>
+          </document>
+          XML
+          for d in iphone ipad; do
+            xcrun ibtool --compile "$RUNNER_TEMP/warm-$d.storyboardc" "$sb" --target-device "$d" --minimum-deployment-target 26.0 > /dev/null
+          done
+          echo "ibtool の空打ち: $(( $(date +%s) - start )) 秒"
+
       # export ジョブを needs で待つと、macOS ランナーの起動と署名の準備が書き出しの後ろに並ぶので、
       # 並行して走らせ、成果物が上がるのを API で待つ。
       - name: Xcode プロジェクトを受け取る
@@ -314,8 +375,10 @@ jobs:
           IOS_TEAM_ID: ${{ steps.signing.outputs.team_id }}
           IOS_PROFILE_NAME: ${{ steps.signing.outputs.profile_name }}
         run: |
+          ccache --zero-stats > /dev/null
           DERIVED_DATA="$RUNNER_TEMP/dd" IPA_DIR="$RUNNER_TEMP/ipa" fastlane ship < /dev/null
           ls -la "$RUNNER_TEMP/ipa"
+          ccache --show-stats
 
       - name: TestFlight へ送る
         working-directory: app
@@ -324,7 +387,7 @@ jobs:
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
         run: |
-          ipa="$RUNNER_TEMP/ipa/SrdCompanion.ipa"
+          ipa=$(ls "$RUNNER_TEMP"/ipa/*.ipa | head -n 1)
           plist="$RUNNER_TEMP/Info.plist"
           unzip -p "$ipa" 'Payload/*.app/Info.plist' > "$plist"
           short=$(plutil -extract CFBundleShortVersionString raw "$plist")
@@ -333,6 +396,31 @@ jobs:
             echo "::warning::API 直送が失敗したので altool で送り直す"
             IPA_PATH="$ipa" fastlane upload_altool < /dev/null
           fi
+
+      - name: ccache を保存
+        if: always() && steps.ccache.outcome == 'success'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/ccache
+          key: ccache-ios-${{ github.run_id }}
+
+      # 配布はここまでで終わっている。次の run と同じ状態（書き出し直しで全ファイルの時刻が変わり、
+      # DerivedData はなく、ccache だけがある）を作り、ccache でどれだけ縮むかを測る。
+      - name: 計測
+        continue-on-error: true
+        timeout-minutes: 15
+        run: |
+          set +e
+          x="$XCODE_PROJECT_DIR"
+          find "$x" -type f -exec touch {} +
+          ccache --zero-stats > /dev/null
+          start=$(date +%s)
+          xcodebuild archive -project "$x/Unity-iPhone.xcodeproj" -scheme Unity-iPhone -configuration Release \
+            -destination generic/platform=iOS -derivedDataPath "$RUNNER_TEMP/dd2" -archivePath "$RUNNER_TEMP/m.xcarchive" \
+            CODE_SIGNING_ALLOWED=NO DEBUG_INFORMATION_FORMAT=dwarf 2>&1 \
+            | xcbeautify --is-ci | grep -E 'il2cpp|Linking|storyboard|Archive'
+          echo "計測 ccache あり・DerivedData なし: $(( $(date +%s) - start )) 秒"
+          ccache --show-stats
 
 
   # Apple の処理が済み、内部テスターに配られたことを確かめる。macOS ランナーを待たせないよう Linux で待つ。

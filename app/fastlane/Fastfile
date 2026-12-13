@@ -1,4 +1,5 @@
 # CI 専用。.github/workflows/ios-testflight.yml の ship ジョブ（macOS）から呼ぶ。
+require "shellwords"
 default_platform(:ios)
 
 BUNDLE_ID = "com.ymat19.srdcompanion"
@@ -31,28 +32,40 @@ platform :ios do
   lane :ship do
     project = File.join(ENV.fetch("XCODE_PROJECT_DIR"), "Unity-iPhone.xcodeproj")
     profile_name = ENV.fetch("IOS_PROFILE_NAME")
+    team_id = ENV.fetch("IOS_TEAM_ID")
     update_code_signing_settings(
       path: project,
       targets: ["Unity-iPhone"],
       use_automatic_signing: false,
-      team_id: ENV.fetch("IOS_TEAM_ID"),
+      team_id: team_id,
       profile_name: profile_name,
       code_sign_identity: "Apple Distribution",
       bundle_identifier: BUNDLE_ID
     )
-    build_app(
-      project: project,
-      scheme: "Unity-iPhone",
-      configuration: "Release",
-      export_method: "app-store",
-      export_options: { provisioningProfiles: { BUNDLE_ID => profile_name } },
-      derived_data_path: ENV.fetch("DERIVED_DATA"),
-      # dSYM の生成と圧縮（実測 15 秒）を省く。MVP の間はクラッシュの記号化より配布の速さを取る。
-      xcargs: "DEBUG_INFORMATION_FORMAT=dwarf",
-      include_symbols: false,
-      output_directory: ENV.fetch("IPA_DIR"),
-      output_name: "SrdCompanion.ipa"
-    )
+    # gym（build_app）は前処理の resolvePackageDependencies と showBuildSettings に毎回 20〜30 秒かけるので、
+    # xcodebuild を直接呼ぶ。dSYM は作らない（MVP の間はクラッシュの記号化より配布の速さを取る）。
+    archive = File.join(ENV.fetch("RUNNER_TEMP"), "SrdCompanion.xcarchive")
+    sh("set -o pipefail && xcodebuild archive -project #{project.shellescape} -scheme Unity-iPhone " \
+       "-configuration Release -destination generic/platform=iOS -archivePath #{archive.shellescape} " \
+       "-derivedDataPath #{ENV.fetch('DERIVED_DATA').shellescape} DEBUG_INFORMATION_FORMAT=dwarf " \
+       "| xcbeautify --is-ci")
+    options = File.join(ENV.fetch("RUNNER_TEMP"), "ExportOptions.plist")
+    File.write(options, <<~PLIST)
+      <?xml version="1.0" encoding="UTF-8"?>
+      <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+      <plist version="1.0">
+      <dict>
+        <key>method</key><string>app-store-connect</string>
+        <key>signingStyle</key><string>manual</string>
+        <key>teamID</key><string>#{team_id}</string>
+        <key>provisioningProfiles</key><dict><key>#{BUNDLE_ID}</key><string>#{profile_name}</string></dict>
+        <key>uploadSymbols</key><false/>
+        <key>manageAppVersionAndBuildNumber</key><false/>
+      </dict>
+      </plist>
+    PLIST
+    sh("set -o pipefail && xcodebuild -exportArchive -archivePath #{archive.shellescape} " \
+       "-exportOptionsPlist #{options.shellescape} -exportPath #{ENV.fetch('IPA_DIR').shellescape} | xcbeautify --is-ci")
   end
 
   # 送信は .github/scripts/asc_upload.py（API 直送）で行い、失敗したときだけこちらを使う。
