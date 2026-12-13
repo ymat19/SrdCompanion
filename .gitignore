@@ -1,0 +1,4 @@
+# 秘密系はローカル管理
+docs/secrets.md
+deploy/secrets.enc.env
+deploy/lxc-age.pub
