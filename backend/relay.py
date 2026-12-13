@@ -34,7 +34,7 @@ def text_of(content) -> str:
 def to_prompt(messages: list[dict]) -> tuple[str, str]:
     """OpenAI の messages を、Claude Code に渡すシステムプロンプトと 1 つのユーザー発言に直す。
 
-    Agent SDK は過去の assistant の発言を受け取る口を持たないので、それまでのやり取りは
+    ClaudeSDKClient.query は過去の assistant の発言を受け取る引数を持たないので、それまでのやり取りは
     発言の中に書き起こして渡す。
     """
     system = "\n\n".join(text_of(m["content"]) for m in messages if m["role"] == "system")

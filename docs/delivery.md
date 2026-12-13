@@ -1,6 +1,6 @@
 # 配布
 
-アプリを TestFlight に届ける道と、バックエンドを自宅のホストに届ける道、その両方が使う秘密の置き場所をまとめる。自動化するのはこの配布だけで、テストは挟まない。部品の分担は [architecture.md](architecture.md)、開発機での手順は [development.md](development.md) にある。
+アプリを TestFlight に届ける道と、バックエンドを自宅のホストに届ける道、その両方が使う秘密の置き場所をまとめる。自動化するのはこの配布だけで、テストは挟まない。アプリとバックエンドの分担は [architecture.md](architecture.md)、開発機での手順は [development.md](development.md) にある。
 
 ## 全体
 

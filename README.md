@@ -4,11 +4,11 @@ Spatial Reality Display（Sony ELF-MN1）向けAIコンパニオン。VRMアバ�
 
 ## 構成
 
-アプリは ChatdollKit を土台にした Unity 製の iOS アプリで、バックエンドは AIAvatarKit の HTTP サーバーと、自前で書いた Claude への中継を、自宅の LAN 内に Docker Compose で立てる。自前で書くのは部品どうしのつなぎ込みと、Claude への中継だけにする。どの文書に何が書いてあるかは次のとおり。
+アプリは ChatdollKit を土台にした Unity 製の iOS アプリで、バックエンドは AIAvatarKit の HTTP サーバーと、自前で書いた Claude への中継を、自宅の LAN 内に Docker Compose で立てる。自前で書くのは、SpeechAnalyzer を ChatdollKit につなぐ Swift プラグイン、ELF-MN1 と端末画面の表示の切り替え、ビルド時の VRM の取り込み、api の server.py と、Claude への中継の relay だけにする。どの文書に何が書いてあるかは次のとおり。
 
 | 文書 | 書いてあること |
 |---|---|
-| [docs/architecture.md](docs/architecture.md) | 部品の分担、1 回の会話の流れ、決めたことと理由、実機で最初に確かめること |
+| [docs/architecture.md](docs/architecture.md) | アプリとバックエンドの、既製品と自前で書くものの分担、1 回の会話の流れ、決めたことと理由、実機で最初に確かめること |
 | [docs/roadmap.md](docs/roadmap.md) | 進め方の原則、段の並び、進み具合（ただ 1 つの表） |
 | [docs/delivery.md](docs/delivery.md) | アプリを TestFlight に、バックエンドを自宅のホストに届ける道。秘密の置き場所（1Password）。速くした手の実測 |
 | [docs/backend.md](docs/backend.md) | バックエンド（api と relay）の作り、実測、手元での確かめ方 |

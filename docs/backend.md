@@ -29,9 +29,9 @@ flowchart LR
 
 | ファイル | 中身 |
 |---|---|
-| [backend/server.py](../backend/server.py) | api。AIAvatarKit の部品を組み、/chat、/synthesize、/health、/log を出す |
+| [backend/server.py](../backend/server.py) | api。AIAvatarKit の STSPipeline（ChatGPTService と OpenAISpeechSynthesizer）と AIAvatarHttpServer を組み、エンドポイント POST /chat、POST /synthesize、GET /health、POST /log を出す |
 | [backend/character.md](../backend/character.md) | キャラクター定義。api がシステムプロンプトとして relay に渡す |
-| [backend/relay.py](../backend/relay.py) | relay。OpenAI 互換の口で受け、Claude Code の返答をトークン単位で流す |
+| [backend/relay.py](../backend/relay.py) | relay。OpenAI 互換のエンドポイント POST /v1/chat/completions で受け、Claude Code の返答をトークン単位で流す |
 | [backend/compose.yaml](../backend/compose.yaml) | 2 サービスとボリュームの定義。ホストの deploy.sh がこれを起動する |
 | [backend/logging.json](../backend/logging.json) | uvicorn のログの形。api と relay のログの各行に、時差つきの時刻を付ける |
 
@@ -50,7 +50,7 @@ Agent SDK は Claude Code のプロセスを起こして話す。プロセスを
 | 会話の保存 | しない（--no-session-persistence） | 履歴は api の SQLite が持つ |
 | 発言の展開 | しない（verbatim_prompts） | 利用者の発言の @path がファイル読み込みにならないようにする |
 
-Agent SDK には過去の assistant の発言を渡す口がない。relay は、最後のユーザー発言の前に、それまでのやり取りを `<history>` で囲んで書き起こし、1 つの発言として渡す。
+Agent SDK の ClaudeSDKClient.query は発言を 1 つ受け取るだけで、過去の assistant の発言を渡す引数がない。relay は、最後のユーザー発言の前に、それまでのやり取りを `<history>` で囲んで書き起こし、1 つの発言として渡す。
 
 ## 設定と秘密
 
@@ -78,7 +78,7 @@ api の `GET /health` は認証なしで開け、起動時の確認の結果を�
 
 ## /log（端末の診断ログ）
 
-実機で何が起きているかを、オーナーに聞かずに見るための口。アプリが出来事を送り、api はそれを標準出力に 1 行ずつ出すだけで、保存はしない。
+実機で何が起きているかを、オーナーに聞かずに見るためのエンドポイント。アプリが出来事を送り、api はそれを標準出力に 1 行ずつ出すだけで、保存はしない。
 
 `POST /log` は Bearer（APP_TOKEN）が要る。本文は 1 件の JSON か、その配列で、1 回に 200 件まで送れる。
 
@@ -108,9 +108,9 @@ device-log {"received": "2026-12-13T12:14:25.585+00:00", "ip": "<端末の LAN �
 
 ### Aniwaffle の呼び方の比較
 
-Aniwaffle には、全文を送って音声を一括で受け取る口が 2 つ（OpenAI 互換の `/v1/audio/speech` と独自の `/v1/tts`）と、文を送りながら音声の塊を順に受け取る WebSocket の口 `/v1/tts/stream` がある。`/v1/tts` は `"realtime": true` で処理の順番を先にでき（料金は 1.2 倍）、WebSocket はいつも realtime 扱いになる。いまの OpenAI 互換の口を含む 4 通りを、api と同じイメージの中から呼んで比べた。日本リージョン、Nagi、Waffle Mono、48 kHz の 16 bit モノラルにそろえた。
+Aniwaffle には、全文を送って音声を一括で受け取るエンドポイントが 2 つ（OpenAI 互換の `/v1/audio/speech` と独自の `/v1/tts`）と、文を送りながら音声の塊を順に受け取る WebSocket のエンドポイント `/v1/tts/stream` がある。`/v1/tts` は `"realtime": true` で処理の順番を先にでき（料金は 1.2 倍）、WebSocket はいつも realtime 扱いになる。いまの OpenAI 互換のエンドポイントを含む 4 通りを、api と同じイメージの中から呼んで比べた。日本リージョン、Nagi、Waffle Mono、48 kHz の 16 bit モノラルにそろえた。
 
-一括の 3 通りは AIAvatarKit の合成部品から呼んだ。独自の口は `create_instant_synthesizer` で包み、返ってくる PCM に `AudioConverter.pcm_to_wave` で WAV の頭を付け、3 通りとも同じ大きさの WAV が返った。接続を作る最初の 1 回は捨て、10 回とも毎回順番を入れ替えて交互に呼んだ。WebSocket は Python の websockets で直接つなぎ、毎回新しい接続で start、text、stop を送った。WebSocket の「再生を始められるまで」は、start を送ってから最初の塊が届くまでである。接続にかかる時間（下の表の別の行）は、接続を先に開けておけば応答の外に出せる。
+一括の 3 通りは AIAvatarKit の音声合成クラスから呼んだ。`/v1/audio/speech` は api と同じ OpenAISpeechSynthesizer で、独自の `/v1/tts` は `create_instant_synthesizer` で包み、返ってくる PCM に `AudioConverter.pcm_to_wave` で WAV の頭を付け、3 通りとも同じ大きさの WAV が返った。接続を作る最初の 1 回は捨て、10 回とも毎回順番を入れ替えて交互に呼んだ。WebSocket は Python の websockets で直接つなぎ、毎回新しい接続で start、text、stop を送った。WebSocket の「再生を始められるまで」は、start を送ってから最初の塊が届くまでである。接続にかかる時間（下の表の別の行）は、接続を先に開けておけば応答の外に出せる。
 
 | 文 | 呼び方 | 再生を始められるまで（10 回） | 全部が届くまで（中央値） |
 |---|---|---|---|
