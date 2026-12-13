@@ -92,7 +92,8 @@ flowchart LR
   subgraph gha["GitHub Actions"]
     PREP["macOS ランナー<br/>ビルド番号を TestFlight の最新＋1 に<br/>fastlane match（readonly）"]:::config
     MAC["Unity 6.3 有効化 → iOS 書き出し<br/>→ ライセンス返却"]:::config
-    SIGN["Xcode ビルド → TestFlight<br/>処理が終わるまで待つ"]:::config
+    SIGN["Xcode ビルド → TestFlight<br/>Apple の処理は待たずに終える"]:::config
+    CONF["Linux ランナー<br/>処理が済み、内部テスターに<br/>配られたことを確かめる"]:::config
     IMG["Linux ランナー<br/>バックエンドのイメージ → GHCR"]:::config
     WF["workflow 2 本<br/>ios-testflight.yml（アプリ）<br/>Unity のシリアルはログから伏せる"]:::custom
   end
@@ -103,6 +104,7 @@ flowchart LR
   end
   PUSH --> WF
   WF --> PREP --> MAC --> SIGN --> TF
+  SIGN -.-> CONF
   WF --> IMG -.->|"2 分ごとに取りに行く"| PULL
   KEY --> PULL
 ```

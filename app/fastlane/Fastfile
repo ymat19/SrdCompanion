@@ -9,11 +9,6 @@ def github_output(values)
   end
 end
 
-def summary(text)
-  path = ENV["GITHUB_STEP_SUMMARY"]
-  File.open(path, "a") { |f| f.puts(text) } if path
-end
-
 platform :ios do
   private_lane :asc_key do
     app_store_connect_api_key(
@@ -62,33 +57,14 @@ platform :ios do
       output_directory: ENV.fetch("IPA_DIR"),
       output_name: "SrdCompanion.ipa"
     )
+    # Apple の処理待ち（実測 2 分半）は macOS ランナーで待たない。内部グループ「Internal」は
+    # すべてのビルドを自動で受け取る設定なので、処理が済めば待たなくても配られる。
+    # 処理の結果は workflow の confirm ジョブが Linux ランナーで確かめる。
     upload_to_testflight(
       api_key: api_key,
       ipa: ipa,
-      skip_waiting_for_build_processing: false,
-      distribute_external: false,
-      notify_external_testers: false
+      skip_waiting_for_build_processing: true,
+      distribute_external: false
     )
-    report_beta_state
-  end
-
-  # 届いたビルドが内部テスターに見えているかを、ジョブのサマリに残す。
-  private_lane :report_beta_state do
-    app = Spaceship::ConnectAPI::App.find(BUNDLE_ID)
-    number = ENV.fetch("BUILD_NUMBER")
-    build = Spaceship::ConnectAPI::Build.all(app_id: app.id, build_number: number, includes: "buildBetaDetail").first
-    detail = build&.build_beta_detail
-    groups = app.get_beta_groups.select(&:is_internal_group)
-    lines = ["## TestFlight", "",
-             "| 項目 | 値 |", "|---|---|",
-             "| ビルド | #{build&.version} (#{number}) |",
-             "| 処理状態 | #{build&.processing_state} |",
-             "| 内部テストの状態 | #{detail&.internal_build_state} |"]
-    groups.each do |g|
-      lines << "| 内部グループ「#{g.name}」 | すべてのビルドに自動で配る: #{g.has_access_to_all_builds} |"
-    end
-    lines << "| 内部グループ | なし |" if groups.empty?
-    summary(lines.join("\n"))
-    UI.message(lines.join("\n"))
   end
 end

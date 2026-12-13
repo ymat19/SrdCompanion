@@ -90,7 +90,8 @@ main に push すると、macOS ランナーで次の順に進み、内部テス
 | 1 | TestFlight にある最新のビルド番号に 1 を足し、match（readonly）で配布用の証明書とプロファイルを取る | ASC_*、ASSETS_REPO_SSH_KEY |
 | 2 | Unity を入れて有効化し、iOS の Xcode プロジェクトへ書き出す。Unity のインストールと Library は actions/cache に置き、2 回目からはインストールを飛ばす。Unity の出力はすべてフィルタに通し、シリアルとその一部を伏せる | UNITY_* |
 | 3 | Unity のライセンスを返却する（前の段が失敗しても必ず行う） | UNITY_EMAIL、UNITY_PASSWORD |
-| 4 | Xcode でビルドして TestFlight に送り、処理が終わるまで待つ。届いたビルドの状態はジョブのサマリに出る | ASC_*、ASSETS_REPO_SSH_KEY |
+| 4 | Xcode でビルドして TestFlight に送る。Apple の処理は macOS ランナーでは待たない。内部グループ「Internal」がすべてのビルドを自動で受け取るので、処理が済みしだい内部テスターが入れられる | ASC_*、ASSETS_REPO_SSH_KEY |
+| 5 | Linux ランナーの confirm ジョブが、処理が済んで内部テストに入ったことを確かめ、ジョブのサマリに出す | ASC_* |
 
 app/ のシーン・ProjectSettings・.meta は、手元に 6000.3.30f1 がないため、CI の Unity が生成したもの（run の成果物 unity-generated）を取り込んだ。手元の Unity で app/ を開くときは 6000.3.30f1 を使う。版の違うエディタで開くと ProjectSettings が書き換わるので、その差分はコミットしない。
 

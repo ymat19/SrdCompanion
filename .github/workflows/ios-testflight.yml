@@ -29,6 +29,8 @@ jobs:
   testflight:
     runs-on: macos-26
     timeout-minutes: 120
+    outputs:
+      build_number: ${{ steps.prepare.outputs.build_number }}
     # 既定の shell は -e だけで pipefail がなく、Unity の失敗がフィルタの成功に隠れる。
     defaults:
       run:
@@ -122,7 +124,8 @@ jobs:
           cat > "$RUNNER_TEMP/unity-filter.pl" <<'PERL'
           $| = 1;
           while (<STDIN>) {
-            if (/serial/i) { print "[serial を含む行を伏せた]\n"; next; }
+            # jsonserialize などのパッケージ名まで伏せると、ログが読めなくなる。
+            if (/serial(?!iz)/i) { print "[serial を含む行を伏せた]\n"; next; }
             s/\b[A-Z0-9]{2}(-[A-Z0-9*]{4}){5}\b/[伏せた]/g;
             print;
           }
@@ -169,6 +172,8 @@ jobs:
             -executeMethod SrdCompanion.Editor.BuildIOS.Build 2>&1 \
             | perl "$RUNNER_TEMP/unity-filter.pl"
           ls "$RUNNER_TEMP/xcode"
+          # IL2CPP の C++ のビルド（実測 1 分 44 秒）をキャッシュできるか調べるため、呼び出し方を残す。
+          grep -o 'shellScript = "[^"]*il2cpp[^"]*"' "$RUNNER_TEMP/xcode/Unity-iPhone.xcodeproj/project.pbxproj" | cut -c1-1500 || true
           df -h /
 
       - name: Library を保存
@@ -212,3 +217,62 @@ jobs:
           MATCH_PASSWORD=$(python3 -I -c 'import hashlib, hmac, os; print(hmac.new(os.environ["ASSETS_REPO_SSH_KEY"].encode(), b"srdcompanion-match-v1", hashlib.sha256).hexdigest())')
           echo "::add-mask::$MATCH_PASSWORD"
           IPA_DIR="$RUNNER_TEMP/ipa" MATCH_PASSWORD="$MATCH_PASSWORD" fastlane release < /dev/null
+
+  # Apple の処理が済み、内部テスターに配られたことを確かめる。macOS ランナーを待たせないよう Linux で待つ。
+  confirm:
+    needs: testflight
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - run: python3 -m pip install --quiet --user 'pyjwt[crypto]'
+      - env:
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+          BUILD_NUMBER: ${{ needs.testflight.outputs.build_number }}
+        run: |
+          python3 -I - <<'PY'
+          import json, os, time, urllib.parse, urllib.request
+          import jwt
+
+          def get(path, **params):
+              now = int(time.time())
+              token = jwt.encode(
+                  {"iss": os.environ["ASC_ISSUER_ID"], "iat": now, "exp": now + 600, "aud": "appstoreconnect-v1"},
+                  os.environ["ASC_KEY_P8"], algorithm="ES256",
+                  headers={"kid": os.environ["ASC_KEY_ID"], "typ": "JWT"})
+              print(f"::add-mask::{token}")
+              url = f"https://api.appstoreconnect.apple.com/v1/{path}?{urllib.parse.urlencode(params)}"
+              req = urllib.request.Request(url, headers={"Authorization": f"Bearer {token}"})
+              with urllib.request.urlopen(req, timeout=30) as r:
+                  return json.load(r)
+
+          number = os.environ["BUILD_NUMBER"]
+          app = get("apps", **{"filter[bundleId]": "com.ymat19.srdcompanion"})["data"][0]
+          groups = get(f"apps/{app['id']}/betaGroups")["data"]
+          start = time.time()
+          state = internal = uploaded = None
+          while time.time() - start < 35 * 60:
+              data = get("builds", **{"filter[app]": app["id"], "filter[version]": number,
+                                      "include": "buildBetaDetail"})
+              if data["data"]:
+                  attrs = data["data"][0]["attributes"]
+                  state, uploaded = attrs.get("processingState"), attrs.get("uploadedDate")
+                  detail = next((i for i in data.get("included", []) if i["type"] == "buildBetaDetails"), None)
+                  internal = detail["attributes"].get("internalBuildState") if detail else None
+              print(f"{int(time.time() - start)}s: processing={state} internal={internal}", flush=True)
+              if state in ("INVALID", "FAILED") or internal == "IN_BETA_TESTING":
+                  break
+              time.sleep(20)
+          rows = [("ビルド番号", number), ("アップロード", uploaded), ("処理状態", state), ("内部テストの状態", internal),
+                  ("確認できた時刻（UTC）", time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))]
+          for g in groups:
+              a = g["attributes"]
+              if a.get("isInternalGroup"):
+                  rows.append((f"内部グループ「{a['name']}」", f"すべてのビルドを自動で受け取る: {a.get('hasAccessToAllBuilds')}"))
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
+              f.write("## TestFlight\n\n| 項目 | 値 |\n|---|---|\n")
+              f.writelines(f"| {k} | {v} |\n" for k, v in rows)
+          if internal != "IN_BETA_TESTING":
+              raise SystemExit(f"内部テスターに配られていない（processing={state} internal={internal}）")
+          PY
