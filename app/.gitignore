@@ -16,6 +16,9 @@
 # CI がビルドのたびに作る物（シーン、AnimatorController）。
 /Assets/Generated/
 /Assets/Generated.meta
+# SentryConfig がビルドのたびに作る Sentry の設定の資産（DSN が入る）。
+/Assets/Resources/
+/Assets/Resources.meta
 # ライセンス素材。CI が素材リポジトリから写すだけで、公開リポジトリには絶対に入れない。
 /Assets/StreamingAssets/
 /Assets/StreamingAssets.meta

@@ -27,6 +27,8 @@ namespace SrdCompanion.Editor
             var profile = AssetDatabase.LoadAssetAtPath<TextAsset>(profilePath)
                 ?? throw new InvalidOperationException($"アバターの設定 {profilePath} がない");
 
+            SentryConfig.Apply(RequireSentryDsn(), $"srdcompanion@{PlayerSettings.bundleVersion}+{buildNumber}", "testflight");
+
             var controller = AnimatorBuilder.Build(AvatarProfile.Parse(profile.text));
             var label = $"{PlayerSettings.productName}  Version {PlayerSettings.bundleVersion} ({buildNumber}) {avatar}  {(commit.Length > 7 ? commit.Substring(0, 7) : commit)}";
             var scene = SceneBuilder.Build(avatar, profile, controller, label);
@@ -44,6 +46,17 @@ namespace SrdCompanion.Editor
             {
                 throw new InvalidOperationException($"書き出しが {report.summary.result} で終わった");
             }
+        }
+
+        // DSN は秘密ではないが 1Password から渡されるので、例外の文にもログにも値を出さない。
+        static string RequireSentryDsn()
+        {
+            var value = Require("SENTRY_DSN_APP");
+            if (!Uri.TryCreate(value, UriKind.Absolute, out var uri) || uri.Scheme != "https" || string.IsNullOrEmpty(uri.UserInfo) || uri.AbsolutePath.Trim('/').Length == 0)
+            {
+                throw new InvalidOperationException("環境変数 SENTRY_DSN_APP が Sentry の DSN の形（https://<鍵>@<ホスト>/<プロジェクト>）でない");
+            }
+            return value;
         }
 
         static string Require(string name)
