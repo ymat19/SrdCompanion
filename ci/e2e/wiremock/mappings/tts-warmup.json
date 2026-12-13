@@ -1,0 +1,10 @@
+{
+  "request": {
+    "method": "HEAD",
+    "urlPath": "/v1/tts",
+    "headers": { "Authorization": { "absent": true } }
+  },
+  "response": {
+    "status": 404
+  }
+}

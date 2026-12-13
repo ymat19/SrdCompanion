@@ -4,7 +4,7 @@
 # 引数: <.app のパス>
 # 確かめること: 起動する／話しかけた言葉（ChatdollKit の SocketServer で送る）に返事が吹き出しに出る（タグは出ない）／
 #   アプリとバックエンドの取り決め（/chat の SSE、/synthesize の WAV、アプリのトークン、system_prompt_params）が通る／
-#   バックエンドが LLM と TTS を呼ぶ（WireMock の記録。システムプロンプトの {faces} などがアプリの値で埋まっている）／
+#   バックエンドが LLM と TTS を呼び、/chat ごとに TTS の接続を先に張る（WireMock の記録。システムプロンプトの {faces} などがアプリの値で埋まっている）／
 #   つながらない表示が出ない。
 # 確かめられないこと: 口の動きと声の聞こえ方（XCUITest からは見えない）。本物の Claude と Aniwaffle の応答（偽物で置き換える）。
 # 必要: SIM_UDID（boot-simulator.sh）、applesimutils、xcodegen、java、uv、APP_TOKEN（アプリに焼いたトークン。バックエンドに渡す）
@@ -68,13 +68,15 @@ grep -E "Test Case|error:|failed|XCTAssert" "$OUT/xcodebuild-test.log" | tail -4
 
 # --- バックエンドが上流を呼んだか（WireMock の記録）
 count() {
-  curl -fs -X POST "$UPSTREAM/__admin/requests/count" -H 'Content-Type: application/json' -d "{\"method\":\"POST\",\"urlPath\":\"$1\"}" \
+  curl -fs -X POST "$UPSTREAM/__admin/requests/count" -H 'Content-Type: application/json' -d "{\"method\":\"$1\",\"urlPath\":\"$2\"}" \
     | python3 -c 'import json,sys; print(json.load(sys.stdin)["count"])'
 }
-llm=$(count /v1/chat/completions); tts=$(count /v1/tts)
-echo "upstream: LLM $llm, TTS $tts"
+llm=$(count POST /v1/chat/completions); tts=$(count POST /v1/tts); warmup=$(count HEAD /v1/tts)
+echo "upstream: LLM $llm, TTS $tts, TTS warm-up $warmup"
 (( llm >= 1 )) || { echo "::error::バックエンドが LLM を呼んでいない（アプリの /chat が届いていない）"; status=1; }
 (( tts >= 1 )) || { echo "::error::バックエンドが TTS を呼んでいない（アプリの /synthesize が届いていない）"; status=1; }
+# /chat を受けるたびに TTS の接続を先に張る（backend/app.py の warm_up_tts。認証なしの HEAD で、本物の Aniwaffle は 404 を返す）
+(( warmup == llm )) || { echo "::error::TTS の warm-up が /chat ごとに 1 回届いていない（LLM $llm 回に対して $warmup 回）"; status=1; }
 # システムプロンプトの {faces} {animations} {outfits} が、アプリの system_prompt_params で埋まっているか
 curl -fs -X POST "$UPSTREAM/__admin/requests/find" -H 'Content-Type: application/json' -d '{"method":"POST","urlPath":"/v1/chat/completions"}' \
   | python3 -c '
