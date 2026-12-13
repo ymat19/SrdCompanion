@@ -366,6 +366,8 @@ struct SrdcSettingsView: View {
 @MainActor
 enum SrdcUIHost {
     static var controller: UIHostingController<SrdcRootView>?
+    /// ウインドウが無くて試し直した回数（記録用）
+    private static var attachRetries = 0
     private static let log = Logger(subsystem: "com.ymat19.srdcompanion", category: "ui")
 
     /// 端末の画面（外部画面ではない方）の Unity のビューコントローラーに、透明な SwiftUI のビューを子として重ねる
@@ -375,8 +377,10 @@ enum SrdcUIHost {
         let appScene = scenes.first { $0.session.role == .windowApplication }
         guard let window = appScene?.windows.first(where: { $0.isKeyWindow }) ?? appScene?.windows.first,
               let root = window.rootViewController else {
-            // Unity のウインドウが無い。試し直さずに失敗として記録する（画面の UI は出ない）
-            log.error("ui attach failed: no Unity window or root view controller (scenes: \(scenes.count, privacy: .public))")
+            // Unity のウインドウがまだ無い: 少し待って試し直す。これが起きるかを確かめるため、最初の1回を記録する
+            if attachRetries == 0 { log.error("ui attach: no Unity window or root view controller yet (scenes: \(scenes.count, privacy: .public)), retrying") }
+            attachRetries += 1
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { attach() }
             return
         }
         let host = UIHostingController(rootView: SrdcRootView(model: .shared))
@@ -387,7 +391,7 @@ enum SrdcUIHost {
         root.view.addSubview(host.view)
         host.didMove(toParent: root)
         controller = host
-        log.info("ui attached")
+        log.info("ui attached after \(attachRetries, privacy: .public) retries")
     }
 }
 

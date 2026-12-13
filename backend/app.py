@@ -111,6 +111,7 @@ tts = create_instant_synthesizer(
         "realtime": True,
     },
     response_parser=AudioConverter(input_sample_rate=TTS_SAMPLE_RATE).pcm_to_wave,
+    timeout=30,
 )
 
 
