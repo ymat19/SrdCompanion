@@ -288,6 +288,34 @@ jobs:
           tar -xzf "$dir/bottle.tar.gz" -C "$dir"
           echo "$dir/applesimutils/$ASU_VERSION/bin" >> "$GITHUB_PATH"
 
+      # 話しかける声をシミュレータのマイクに入れるための仮想オーディオデバイス BlackHole 2ch（ExistentialAudio、GPL-3.0。ランナーに入れるだけで、
+      # リポジトリとアプリには入らない）。Homebrew の cask blackhole-2ch と同じ pkg を、cask と同じ sha256 で検証して入れる。
+      # 入れた直後はドライバが読み込まれないので coreaudiod を起こし直す（actions/runner-images#11746）。
+      # シミュレータの入力はホストの既定の入力なので、それを BlackHole にする（SwitchAudioSource。homebrew-core の switchaudio-osx と同じ bottle）。
+      # 出力は変えない（アプリの返事の声がマイクに戻らないように）。GitHub の macOS イメージは CoreSimulator にマイクを許可している（TCC）
+      - name: Install BlackHole and use it as the default input
+        timeout-minutes: 5
+        env:
+          BLACKHOLE_VERSION: 0.7.1
+          BLACKHOLE_SHA256: 57b540f27a3e29c37e310e01bee0fdfab76733087e47f997ef9dccf851400dcf
+          SAO_VERSION: 1.2.2
+          SAO_SHA256: 4c957391d820920536fc088084c958dec3daad2cbc99c7c9b3e42134da4198c4  # arm64_tahoe
+        run: |
+          dir="$RUNNER_TEMP/audio"; mkdir -p "$dir"
+          curl -fsSL --retry 3 -o "$dir/BlackHole2ch.pkg" "https://existential.audio/downloads/BlackHole2ch-$BLACKHOLE_VERSION.pkg"
+          echo "$BLACKHOLE_SHA256  $dir/BlackHole2ch.pkg" | shasum -a 256 -c -
+          sudo installer -pkg "$dir/BlackHole2ch.pkg" -target /
+          sudo killall coreaudiod || true
+          curl -fsSL --retry 3 -H "Authorization: Bearer QQ==" -o "$dir/sao.tar.gz" \
+            "https://ghcr.io/v2/homebrew/core/switchaudio-osx/blobs/sha256:$SAO_SHA256"
+          echo "$SAO_SHA256  $dir/sao.tar.gz" | shasum -a 256 -c -
+          tar -xzf "$dir/sao.tar.gz" -C "$dir"
+          sao="$dir/switchaudio-osx/$SAO_VERSION/bin/SwitchAudioSource"
+          for i in $(seq 30); do "$sao" -a -t input | grep -qx "BlackHole 2ch" && break; sleep 1; done
+          "$sao" -a -t input
+          "$sao" -t input -s "BlackHole 2ch"
+          [ "$("$sao" -c -t input)" = "BlackHole 2ch" ] || { echo "::error::既定の入力を BlackHole 2ch にできない"; exit 1; }
+
       - name: Build for Simulator
         if: steps.app.outputs.cache-hit != 'true'
         timeout-minutes: 15

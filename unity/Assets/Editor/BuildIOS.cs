@@ -877,10 +877,8 @@ namespace SrdCompanion.Editor
             EditorApplication.Exit(Report("Device", BuildDevice()) ? 0 : 1);
         }
 
-        // e2e 用のシミュレータ版。配信する実機版には入らないもの（外からの文字入力、ネイティブライブラリの代わりの空の関数）は、ここでだけ足す
-        const string E2eScenePath = "Assets/Scenes/E2e.unity";
-        // ChatdollKit の外部入力（SocketServer）の待ち受けポート。e2e のテスト（ci/e2e）が話しかける言葉をここに送る
-        public const int E2eSocketPort = 18090;
+        // e2e 用のシミュレータ版。配信する実機版には入らないもの（ネイティブライブラリの代わりの空の関数）は、ここでだけ足す。
+        // 話しかける言葉はマイクから入れる（ci/e2e がホストの仮想オーディオデバイスに声を流す）ので、シーンは配信する版と同じ
         // 実機（arm64 の iOS）用にだけ作られていて、シミュレータ版にはリンクできないネイティブライブラリ。
         // キーはライブラリのある場所、値はそのライブラリの関数を DllImport で宣言している C# のファイルのある場所
         static readonly (string library, string declarations)[] DeviceOnlyLibraries =
@@ -898,7 +896,6 @@ namespace SrdCompanion.Editor
 
         /// <summary>
         /// 同じ設定・同じシーンから iOS シミュレータ用の Xcode プロジェクトを書き出す（e2e 用）。
-        /// - シーンを E2e.unity に複製し、ChatdollKit 標準の外部入力（SocketServer）と DialogPriorityManager、それをつなぐ E2eDialogInput を足す
         /// - スクリプト定義 SRDC_E2E（接続先を環境変数で差し替える）
         /// - 実機用だけのネイティブライブラリ（Sony プラグイン、ChatdollKit のマイク）を外し、その関数を何もしない C 関数で埋める
         ///   （Unity のプラグイン設定には実機とシミュレータを分ける項目が無く、IL2CPP は DllImport("__Internal") を直接リンクするため）
@@ -910,20 +907,6 @@ namespace SrdCompanion.Editor
             const string stubPath = "Assets/Plugins/iOS/SrdcSimulatorStubs.c";
             try
             {
-                AssetDatabase.DeleteAsset(E2eScenePath);
-                if (!AssetDatabase.CopyAsset(ScenePath, E2eScenePath)) throw new BuildFailedException($"{ScenePath} を複製できない");
-                var scene = EditorSceneManager.OpenScene(E2eScenePath, OpenSceneMode.Single);
-                var conversation = scene.GetRootGameObjects().SelectMany(g => g.GetComponentsInChildren<CompanionConversation>(true)).FirstOrDefault()
-                    ?? throw new BuildFailedException($"{E2eScenePath} に CompanionConversation が無い");
-                var go = conversation.gameObject;
-                go.AddComponent<ChatdollKit.Dialog.DialogPriorityManager>();
-                var server = go.AddComponent<ChatdollKit.Network.SocketServer>();
-                var so = new SerializedObject(server);
-                so.FindProperty("port").intValue = E2eSocketPort;
-                so.ApplyModifiedPropertiesWithoutUndo();
-                go.AddComponent<E2eDialogInput>();
-                EditorSceneManager.SaveScene(scene);
-
                 foreach (var importer in PluginImporter.GetAllImporters())
                 {
                     if (!importer.isNativePlugin || !importer.GetCompatibleWithPlatform(BuildTarget.iOS)) continue;
@@ -942,7 +925,7 @@ namespace SrdCompanion.Editor
                 PlayerSettings.iOS.simulatorSdkArchitecture = AppleMobileArchitectureSimulator.ARM64;
                 return BuildPipeline.BuildPlayer(new BuildPlayerOptions
                 {
-                    scenes = new[] { E2eScenePath },
+                    scenes = new[] { ScenePath },
                     locationPathName = Output(),
                     target = BuildTarget.iOS,
                     options = BuildOptions.None,
@@ -958,7 +941,6 @@ namespace SrdCompanion.Editor
                     importer.SaveAndReimport();
                 }
                 AssetDatabase.DeleteAsset(stubPath);
-                AssetDatabase.DeleteAsset(E2eScenePath);
             }
         }
 
