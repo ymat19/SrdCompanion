@@ -103,4 +103,4 @@ sequenceDiagram
 
 ## MVP の進め方
 
-1 回に 1 つの事柄を TestFlight で配って、オーナーが実機で確かめてから次を足す。段の並びと進み具合は [roadmap.md](roadmap.md) にある。
+別件のコアを混ぜない単位で TestFlight で配って、オーナーが実機で確かめてから次を足す。回の切り方の原則と進み具合は [roadmap.md](roadmap.md) にある。
