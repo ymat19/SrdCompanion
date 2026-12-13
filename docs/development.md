@@ -87,10 +87,10 @@ BUILD_NUMBER=0 AVATAR_NAME=IMERIS BUNDLE_ID=com.ymat19.srdcompanion TEAM_ID=GQS8
   -projectPath <作業用>/app -logFile <作業用>/ios.log -executeMethod SrdCompanion.Editor.BuildIOS.Build
 ```
 
-Linux の実行ファイルは、SceneBuilder でシーンを組み、BuildPipeline.BuildPlayer で StandaloneLinux64 に書き出す、使い捨てのエディタのスクリプトをコピーの中に置いて作る（repo には置かない）。描画なしなら `-batchmode -nographics` で起動し、ログに起動時の [App] start の行と例外がないかを見る。画面を確かめるときは Xvfb の上で起動するが、Unity Hub の FHS 環境には libXi（X の入力の拡張）がなく、6000.3.30f1 の実行ファイルはそれを使って窓を作るので、そのままでは signal 11 で落ちる（gdb で見ると、UnityPlayer.so が番地 0 の関数を呼んでいる。6000.7.0f1 の実行ファイルは落ちなかった）。nixpkgs の libXi を、その場の LD_LIBRARY_PATH で見せて起動する。
+Linux の実行ファイルは、SceneBuilder でシーンを組み、BuildPipeline.BuildPlayer で StandaloneLinux64 に書き出す、使い捨てのエディタのスクリプトをコピーの中に置いて作る（repo には置かない）。描画なしなら `-batchmode -nographics` で起動し、ログに起動時の [App] start の行と例外がないかを見る。画面を確かめるときは Xvfb の上で起動するが、Unity Hub の FHS 環境には libXi（X の入力の拡張）がなく、6000.3.30f1 の実行ファイルはそれを使って窓を作るので、そのままでは signal 11 で落ちる（gdb で見ると、UnityPlayer.so が番地 0 の関数を呼んでいる。6000.7.0f1 の実行ファイルは落ちなかった）。nixpkgs の libXi を、その場の LD_LIBRARY_PATH で見せて起動する。libXi は man と本体の 2 つを出力するので、`^out` で本体だけを取る（付けないとパスが 2 行になり、同じく signal 11 で落ちる）。また、Xvfb には窓の管理がなく窓に焦点が来ないので、Run In Background が無効のままだと、プレイヤーは最初のフレームの後で止まる。書き出すスクリプトで `PlayerSettings.runInBackground = true` にしておく。
 
 ```sh
-xi=$(nix build --no-link --print-out-paths nixpkgs#xorg.libXi)
+xi=$(nix build --no-link --print-out-paths 'nixpkgs#xorg.libXi^out')
 nix shell nixpkgs#xvfb-run -c xvfb-run -a -s "-screen 0 600x1300x24" "$fhs" sh -c \
   "export LD_LIBRARY_PATH=$xi/lib:\$LD_LIBRARY_PATH; ./<名前>.x86_64 -screen-fullscreen 0 -screen-width 590 -screen-height 1280 -logFile <作業用>/player.log"
 ```
