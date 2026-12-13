@@ -1,7 +1,7 @@
 // アバターの背景の部屋（パステルの壁紙の床と壁、椅子1脚）。部品はビルド時に BuildIOS.EnsureRoom が作る。
 // 起動時に CompanionApp が表示空間（ELF-MN1 の箱）に合わせて置く。Sony のシーン設計ガイドどおり、床を箱の底、
 // 奥の壁を箱の奥、左右の壁を箱の側面にそろえる。椅子は実寸のまま、背もたれを奥の壁に付けて置く。左右の位置は CompanionApp が決める
-// （座りのクリップが無い今は、アバターと椅子を横に並べて、その組を中央に置く）。
+// （座りのクリップが無い今は、アバターと椅子を横に並べて、その組を中央に置く。入らなければ椅子を置かない）。
 using UnityEngine;
 
 namespace SrdCompanion
@@ -35,9 +35,6 @@ namespace SrdCompanion
         public Vector3 SeatCenter { get; private set; }
         /// <summary>奥の壁の z（表示空間の座標）</summary>
         public float BackWallZ { get; private set; }
-        /// <summary>椅子の前の縁の z（表示空間の座標）</summary>
-        public float ChairFrontZ { get; private set; }
-
         /// <summary>
         /// アバター（半幅 bodyHalf）と椅子（半幅 chairHalf）を間 gap で横に並べ、その組を幅の中央に置いたときの左右の位置。
         /// 組が中央から halfWidth の内側に入らなければ false（位置は 0）。単位は表示空間の座標
@@ -82,7 +79,6 @@ namespace SrdCompanion
             chair.localPosition = new Vector3(chairX, 0, chairZ);
             chair.localRotation = Quaternion.identity;
             SeatCenter = new Vector3(chairX, seatHeight * chairScale, chairZ);
-            ChairFrontZ = chairZ - chairDepth / 2;
         }
     }
 }
