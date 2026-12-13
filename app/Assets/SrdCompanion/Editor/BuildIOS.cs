@@ -31,7 +31,15 @@ namespace SrdCompanion.Editor
 
             var controller = AnimatorBuilder.Build(AvatarProfile.Parse(profile.text));
             var label = $"{PlayerSettings.productName}  Version {PlayerSettings.bundleVersion} ({buildNumber}) {avatar}  {(commit.Length > 7 ? commit.Substring(0, 7) : commit)}";
-            var scene = SceneBuilder.Build(avatar, profile, controller, label);
+            var scene = SceneBuilder.Build(new SceneBuilder.Settings
+            {
+                AvatarName = avatar,
+                Profile = profile,
+                Controller = controller,
+                BuildInfo = label,
+                BackendUrl = RequireBackendUrl(),
+                AppToken = Require("APP_TOKEN"),
+            });
             AssetDatabase.SaveAssets();
 
             var report = BuildPipeline.BuildPlayer(new BuildPlayerOptions
@@ -55,6 +63,17 @@ namespace SrdCompanion.Editor
             if (!Uri.TryCreate(value, UriKind.Absolute, out var uri) || uri.Scheme != "https" || string.IsNullOrEmpty(uri.UserInfo) || uri.AbsolutePath.Trim('/').Length == 0)
             {
                 throw new InvalidOperationException("環境変数 SENTRY_DSN_APP が Sentry の DSN の形（https://<鍵>@<ホスト>/<プロジェクト>）でない");
+            }
+            return value;
+        }
+
+        // 値は秘密ではないが、自宅のホスト名を公開リポジトリのログに残さないため、例外の文にもログにも出さない。
+        static string RequireBackendUrl()
+        {
+            var value = Require("BACKEND_URL").TrimEnd('/');
+            if (!Uri.TryCreate(value, UriKind.Absolute, out var uri) || (uri.Scheme != "http" && uri.Scheme != "https"))
+            {
+                throw new InvalidOperationException("環境変数 BACKEND_URL が http または https の URL でない");
             }
             return value;
         }

@@ -53,6 +53,8 @@ flowchart LR
 
 声は端末上で文字にしてから送る。返答は文ごとに SSE で届き、文ごとに合成した音声を受け取って順に再生するので、全文ができあがるのを待たずに話し始められる。利用者が話しかけると、途中経過の認識結果が届いた時点で再生と生成を止め、次の発話の処理に移る。
 
+音声のセッション（AVAudioSession）は、マイクを持つ Swift 側（SrdSpeech.swift）が 1 か所で決める。playAndRecord の既定の出力は受話口なので、defaultToSpeaker を付けて、Unity が鳴らす返答の声を内蔵スピーカーから出す。Unity の Player Settings の Prepare iOS for Recording と Force iOS Speakers when Recording は、Unity が自分でセッションを設定し直すときに Swift の設定と食い違わないよう、同じ向き（録音つき、スピーカー）にそろえておくだけで、決めるのは Swift である。
+
 ```mermaid
 sequenceDiagram
   autonumber

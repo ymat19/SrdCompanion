@@ -10,12 +10,6 @@ namespace SrdCompanion
         string error;
         GUIStyle style;
 
-        // Sentry のログで、どのビルドのどの端末から届いたかを最初の 1 行で分かるようにする。
-        void Awake()
-        {
-            Debug.Log($"[App] start {text} / {SystemInfo.operatingSystem} / {SystemInfo.deviceModel}");
-        }
-
         public void ShowError(string message)
         {
             error = message;

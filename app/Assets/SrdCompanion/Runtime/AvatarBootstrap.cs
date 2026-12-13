@@ -46,7 +46,7 @@ namespace SrdCompanion
 
             var animator = avatar.GetComponent<Animator>();
             animator.runtimeAnimatorController = animatorController;
-            modelController.ActivateAvatar(avatar);
+            modelController.ActivateAvatar(avatar, configureViseme: true);
 
             framing.Frame(animator);
             avatar.GetComponent<VRMLookAtHead>().Target = framing.transform;

@@ -1,13 +1,10 @@
-using System;
-using System.Collections.Concurrent;
 using System.Collections.Generic;
-using System.Runtime.InteropServices;
 using UnityEngine;
 
 namespace SrdCompanion
 {
-    // 段 2-1: 端末上の SpeechAnalyzer（Plugins/iOS/SrdSpeech.swift）で文字にした結果と、そこまでの各段の状態を
-    // 画面に大きく出す。うまくいかないとき、画面の文だけでどこで止まったかが分かるようにする。
+    // 端末上の SpeechAnalyzer で文字にした結果と、そこまでの各段の状態を画面に大きく出す。うまくいかないとき、
+    // 画面の文だけでどこで止まったかが分かるようにする。出来事は SpeechAnalyzerListener から受け取る。
     public sealed class TranscriptionView : MonoBehaviour
     {
         const int FinalsShown = 3;
@@ -16,9 +13,7 @@ namespace SrdCompanion
 
         // 同梱した日本語のフォント（Fonts/NotoSansJP-Regular.otf）。SceneBuilder が入れる。
         [SerializeField] Font font;
-
-        delegate void NativeEvent(IntPtr kind, IntPtr text);
-        static readonly ConcurrentQueue<(string kind, string text)> events = new();
+        [SerializeField] SpeechAnalyzerListener listener;
 
         string permission = "-";
         string model = "-";
@@ -35,13 +30,14 @@ namespace SrdCompanion
         float nextSummaryAt;
         GUIStyle style;
 
-        void Start()
+        void OnEnable()
         {
-#if UNITY_IOS && !UNITY_EDITOR
-            SrdSpeech_Start(OnNativeEvent, "ja-JP");
-#else
-            error = "speech recognition runs only on an iOS device (no Swift plugin in this build)";
-#endif
+            listener.NativeEventReceived += Receive;
+        }
+
+        void OnDisable()
+        {
+            listener.NativeEventReceived -= Receive;
         }
 
         void Update()
@@ -49,64 +45,58 @@ namespace SrdCompanion
             if (Time.realtimeSinceStartup >= nextSummaryAt)
             {
                 nextSummaryAt = Time.realtimeSinceStartup + SummaryInterval;
-                Debug.Log($"[SpeechAnalyzer] summary: mic {microphone}  {level}  results {resultCount}  {SinceResult()}");
+                Debug.Log($"[SpeechAnalyzer] summary: マイク {microphone}  {level}  結果 {resultCount} 件  {SinceResult()}");
             }
-            while (events.TryDequeue(out var e))
+        }
+
+        void Receive(string kind, string text)
+        {
+            switch (kind)
             {
-                if (e.kind == "partial" || e.kind == "final")
-                {
-                    // 認識した文字は話した内容そのものなので、ログには長さだけを出す。
-                    Debug.Log($"[SpeechAnalyzer] {e.kind}: {e.text.Length} chars");
-                }
-                else if (e.kind != "level" && e.kind != "error")
-                {
-                    Debug.Log($"[SpeechAnalyzer] {e.kind}: {e.text}");
-                }
-                switch (e.kind)
-                {
-                    case "session":
-                        session = e.text;
-                        break;
-                    case "permission":
-                        permission = e.text;
-                        break;
-                    case "model":
-                        model = e.text;
-                        break;
-                    case "format":
-                        format = e.text;
-                        break;
-                    case "listening":
-                        microphone = e.text;
-                        break;
-                    case "level":
-                        var parts = e.text.Split('|');
-                        level = $"level {parts[0]} dB  fed {parts[1]} s  taps {parts[2]}  inputs {parts[3]}  engine {parts[4]}";
-                        break;
-                    case "delay":
-                        delay = e.text;
-                        break;
-                    case "partial":
-                        partial = e.text;
-                        CountResult();
-                        break;
-                    case "final":
-                        finals.Add(e.text);
-                        if (finals.Count > FinalsShown) finals.RemoveAt(0);
-                        partial = "";
-                        CountResult();
-                        break;
-                    case "error":
-                        error = e.text;
-                        Debug.LogError($"[SpeechAnalyzer] {e.text}");
-                        break;
-                }
+                case "session":
+                    session = text;
+                    break;
+                case "permission":
+                    permission = text;
+                    break;
+                case "model":
+                    model = text;
+                    break;
+                case "format":
+                    format = text;
+                    break;
+                case "listening":
+                    microphone = text;
+                    break;
+                case "level":
+                    // "音量 dB|渡した秒数|タップの回数|AnalyzerInput の回数|エンジンの状態"（SrdSpeech.swift）。
+                    var parts = text.Split('|');
+                    level = parts.Length == 5
+                        ? $"音量 {parts[0]} dB  渡した音声 {parts[1]} 秒  タップ {parts[2]} 回  入力 {parts[3]} 回  エンジン {parts[4]}"
+                        : $"level の形が違う: {text}";
+                    break;
+                case "delay":
+                    delay = text;
+                    break;
+                case "partial":
+                    partial = text;
+                    CountResult();
+                    break;
+                case "final":
+                    finals.Add(text);
+                    if (finals.Count > FinalsShown) finals.RemoveAt(0);
+                    partial = "";
+                    CountResult();
+                    break;
+                case "error":
+                    error = text;
+                    break;
             }
         }
 
         string SinceResult()
         {
-            return lastResultAt.HasValue ? $"last {Time.realtimeSinceStartup - lastResultAt.Value:F0} s ago" : "none yet";
+            return lastResultAt.HasValue ? $"最後の結果は {Time.realtimeSinceStartup - lastResultAt.Value:F0} 秒前" : "まだ結果なし";
         }
 
         void CountResult()
@@ -131,34 +121,22 @@ namespace SrdCompanion
             };
             var lines = new List<string>
             {
-                $"mic permission: {permission}",
-                $"speech model: {model}",
-                $"mic: {microphone}  {level}",
-                $"results: {resultCount}  {SinceResult()}",
+                $"マイクの許可: {permission}",
+                $"認識モデル: {model}",
+                $"マイク: {microphone}  {level}",
+                $"結果: {resultCount} 件  {SinceResult()}",
             };
-            if (!string.IsNullOrEmpty(delay)) lines.Add($"delay: {delay}");
-            if (!string.IsNullOrEmpty(session)) lines.Add($"audio session: {session}");
+            if (!string.IsNullOrEmpty(delay)) lines.Add($"遅れ: {delay}");
+            if (!string.IsNullOrEmpty(session)) lines.Add($"音声のセッション: {session}");
             if (!string.IsNullOrEmpty(format)) lines.Add(format);
-            if (error != null) lines.Add($"ERROR: {error}");
+            if (error != null) lines.Add($"エラー: {error}");
             if (finals.Count > 0 || !string.IsNullOrEmpty(partial)) lines.Add("");
             lines.AddRange(finals);
-            if (!string.IsNullOrEmpty(partial)) lines.Add($"... {partial}");
+            if (!string.IsNullOrEmpty(partial)) lines.Add($"… {partial}");
             var margin = unit / 30f;
             var content = new GUIContent(string.Join("\n", lines));
             var width = Screen.width - margin * 2;
             GUI.Box(new Rect(margin, margin * 2, width, style.CalcHeight(content, width)), content, style);
         }
-
-        // Swift はどのスレッドからでも呼ぶので、受け取ったら積むだけにし、Update で処理する。
-        [AOT.MonoPInvokeCallback(typeof(NativeEvent))]
-        static void OnNativeEvent(IntPtr kind, IntPtr text)
-        {
-            events.Enqueue((Marshal.PtrToStringUTF8(kind), Marshal.PtrToStringUTF8(text)));
-        }
-
-#if UNITY_IOS && !UNITY_EDITOR
-        [DllImport("__Internal")]
-        static extern void SrdSpeech_Start(NativeEvent callback, string locale);
-#endif
     }
 }

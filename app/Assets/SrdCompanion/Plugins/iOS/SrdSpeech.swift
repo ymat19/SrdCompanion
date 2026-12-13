@@ -3,14 +3,21 @@ import Foundation
 import os
 import UIKit
 
-// TranscriptionView.cs から呼ぶ。マイクの音声を SpeechPipeline に流し、出来事を (種類, 文字) の組で C# に返す。
+// SpeechAnalyzerListener.cs から呼ぶ。マイクの音声を SpeechPipeline に流し、出来事を (種類, 文字) の組で C# に返す。
 // 種類は permission、session、model、format、listening、level（"音量 dB|渡した秒数|タップの回数|AnalyzerInput の回数|エンジンの状態"）、
-// delay（5 秒ごと。結果が指す音声を渡してから結果が届くまでの秒数）、partial、final、error。
+// delay（5 秒ごと。結果が指す音声を渡してから結果が届くまでの秒数）、partial、final（SpeechTranscriber の結果そのもの）、
+// turn（話し終えたとみなした文）、error。
 public typealias SrdSpeechCallback = @convention(c) (UnsafePointer<CChar>?, UnsafePointer<CChar>?) -> Void
 
 @_cdecl("SrdSpeech_Start")
-public func SrdSpeech_Start(_ callback: SrdSpeechCallback, _ locale: UnsafePointer<CChar>) {
-    SrdSpeech.shared.start(callback: callback, localeIdentifier: String(cString: locale))
+public func SrdSpeech_Start(_ callback: SrdSpeechCallback, _ locale: UnsafePointer<CChar>, _ silenceSeconds: Double) {
+    SrdSpeech.shared.start(callback: callback, localeIdentifier: String(cString: locale), silenceSeconds: silenceSeconds)
+}
+
+// アバターが返答している間は false にする。その間の結果は、次の発話に混ぜない。
+@_cdecl("SrdSpeech_SetListening")
+public func SrdSpeech_SetListening(_ listening: Int32) {
+    SrdSpeech.shared.setListening(listening != 0)
 }
 
 final class SrdSpeech: @unchecked Sendable {
@@ -33,9 +40,18 @@ final class SrdSpeech: @unchecked Sendable {
     private var inputCount = 0
     private var partialDelays: [Double] = []
     private var finalDelays: [Double] = []
+    // 話し終えたかの判定。秒は解析器の時間軸の上の位置。
+    private var listening = true
+    private var silenceSeconds: Double = 0
+    private var finalizedText = ""
+    private var volatileText = ""
+    private var lastChangeAt = TimeInterval.infinity
+    private var latestEnd: Double = 0
+    private var ignoreBefore: Double = 0
 
-    func start(callback: SrdSpeechCallback, localeIdentifier: String) {
+    func start(callback: SrdSpeechCallback, localeIdentifier: String, silenceSeconds: Double) {
         self.callback = callback
+        self.silenceSeconds = silenceSeconds
         Task {
             do {
                 try await run(localeIdentifier: localeIdentifier)
@@ -46,13 +62,13 @@ final class SrdSpeech: @unchecked Sendable {
     }
 
     private func run(localeIdentifier: String) async throws {
-        emit("session", "at launch: \(Self.describe(AVAudioSession.sharedInstance()))")
-        emit("permission", "waiting")
+        emit("session", "起動時: \(Self.describe(AVAudioSession.sharedInstance()))")
+        emit("permission", "確認中")
         guard await AVAudioApplication.requestRecordPermission() else {
-            emit("permission", "DENIED - allow Microphone in Settings > SrdCompanion")
+            emit("permission", "拒否された。設定 > SrdCompanion でマイクを許可する")
             return
         }
-        emit("permission", "granted")
+        emit("permission", "許可された")
 
         let pipeline = SpeechPipeline { [weak self] kind, text in self?.emit(kind, text) }
         pipeline.onDelay = { [weak self] isFinal, seconds in
@@ -61,14 +77,20 @@ final class SrdSpeech: @unchecked Sendable {
             if isFinal { finalDelays.append(seconds) } else { partialDelays.append(seconds) }
             lock.unlock()
         }
+        pipeline.onResult = { [weak self] isFinal, text, start, end in
+            self?.receive(isFinal: isFinal, text: text, start: start, end: end)
+        }
         self.pipeline = pipeline
         try await pipeline.start(localeIdentifier: localeIdentifier)
 
         let session = AVAudioSession.sharedInstance()
-        emit("session", "before: \(Self.describe(session))")
-        try session.setCategory(.playAndRecord, mode: .spokenAudio)
+        emit("session", "設定前: \(Self.describe(session))")
+        // 音声のセッションはここだけで決める。playAndRecord の既定の出力は受話口なので、返答の声（Unity が鳴らす）が
+        // 内蔵スピーカーから出るよう defaultToSpeaker を付ける。Unity の Player Settings の側も同じ向きにそろえてある
+        // （ProjectConfig の Prepare IOS For Recording と Force IOS Speakers When Recording）。
+        try session.setCategory(.playAndRecord, mode: .spokenAudio, options: [.defaultToSpeaker])
         try session.setActive(true, options: .notifyOthersOnDeactivation)
-        emit("session", "after: \(Self.describe(session))")
+        emit("session", "設定後: \(Self.describe(session))")
         await MainActor.run {
             observe(session)
             restartEngine("start")
@@ -78,6 +100,7 @@ final class SrdSpeech: @unchecked Sendable {
         while true {
             try await Task.sleep(for: .milliseconds(250))
             tick += 1
+            finishTurnIfSilent()
             // 5 秒ごとに、その間に届いた結果の遅れをまとめて出す（結果ごとに出すとログが多すぎる）。
             if tick % 20 == 0 {
                 lock.lock()
@@ -86,7 +109,7 @@ final class SrdSpeech: @unchecked Sendable {
                 partialDelays = []
                 finalDelays = []
                 lock.unlock()
-                emit("delay", "partial \(Self.summarize(partials))  final \(Self.summarize(finals))")
+                emit("delay", "途中経過 \(Self.summarize(partials))  確定 \(Self.summarize(finals))")
             }
             lock.lock()
             let level = peak > 0 ? 20 * log10(peak) : -160
@@ -114,26 +137,26 @@ final class SrdSpeech: @unchecked Sendable {
         let session = AVAudioSession.sharedInstance()
         if engine.isRunning {
             engine.stop()
-            emit("listening", "engine stopped (\(reason))")
+            emit("listening", "エンジンを止めた（\(reason)）")
         }
         node.removeTap(onBus: 0)
         let hardware = node.inputFormat(forBus: 0)
         guard session.isInputAvailable, hardware.sampleRate > 0, hardware.channelCount > 0 else {
-            emit("listening", "waiting for an audio input (\(reason)): \(SpeechPipeline.describe(hardware)) \(Self.describe(session))")
+            emit("listening", "入力の経路を待っている（\(reason)）: \(SpeechPipeline.describe(hardware)) \(Self.describe(session))")
             return
         }
         node.installTap(onBus: 0, bufferSize: 4096, format: hardware) { [weak self] buffer, _ in
             self?.feed(buffer)
         }
         if let analyzerFormat = pipeline?.format {
-            emit("format", "mic \(SpeechPipeline.describe(hardware)) -> analyzer \(SpeechPipeline.describe(analyzerFormat)) (\(reason))")
+            emit("format", "マイク \(SpeechPipeline.describe(hardware)) → 解析器 \(SpeechPipeline.describe(analyzerFormat))（\(reason)）")
         }
         engine.prepare()
         do {
             try engine.start()
-            emit("listening", "open (\(reason))")
+            emit("listening", "聞いている（\(reason)）")
         } catch {
-            emit("error", "starting the microphone failed (\(reason)): \(error)")
+            emit("error", "マイクを始められなかった（\(reason)）: \(error)")
         }
     }
 
@@ -147,17 +170,17 @@ final class SrdSpeech: @unchecked Sendable {
                 if UIApplication.shared.applicationState == .active {
                     self.restartEngine("audio configuration changed")
                 } else {
-                    self.emit("listening", "audio configuration changed while not active; restarting on return")
+                    self.emit("listening", "前面にない間に音声の構成が変わった。前面に戻ったら付け直す")
                 }
             }
         }
         center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
             guard let self else { return }
-            emit("app", "became active (engine \(engine.isRunning ? "running" : "stopped")): \(Self.describe(session))")
+            emit("app", "前面に戻った（エンジン \(engine.isRunning ? "running" : "stopped")）: \(Self.describe(session))")
             do {
                 try session.setActive(true, options: .notifyOthersOnDeactivation)
             } catch {
-                emit("error", "reactivating the audio session failed: \(error)")
+                emit("error", "音声のセッションを有効にし直せなかった: \(error)")
             }
             if !engine.isRunning {
                 restartEngine("became active")
@@ -165,15 +188,15 @@ final class SrdSpeech: @unchecked Sendable {
         }
         center.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
             guard let self else { return }
-            emit("app", "resigning active (engine \(engine.isRunning ? "running" : "stopped"))")
+            emit("app", "前面から外れる（エンジン \(engine.isRunning ? "running" : "stopped")）")
         }
         center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
-            self?.emit("app", "entered background")
+            self?.emit("app", "背景に回った")
         }
         center.addObserver(forName: AVAudioSession.interruptionNotification, object: session, queue: .main) { [weak self] note in
             guard let self else { return }
             let type = (note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt).flatMap(AVAudioSession.InterruptionType.init)
-            emit("session", "interruption \(type == .began ? "began" : "ended")")
+            emit("session", "割り込み\(type == .began ? "が始まった" : "が終わった")")
             MainActor.assumeIsolated {
                 if type == .ended, UIApplication.shared.applicationState == .active, !self.engine.isRunning {
                     self.restartEngine("interruption ended")
@@ -182,7 +205,7 @@ final class SrdSpeech: @unchecked Sendable {
         }
         center.addObserver(forName: AVAudioSession.routeChangeNotification, object: session, queue: .main) { [weak self] note in
             let reason = (note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt) ?? 0
-            self?.emit("session", "route changed (reason \(reason)): \(Self.describe(session))")
+            self?.emit("session", "経路が変わった（理由 \(reason)）: \(Self.describe(session))")
         }
     }
 
@@ -210,11 +233,56 @@ final class SrdSpeech: @unchecked Sendable {
         }
     }
 
+    func setListening(_ value: Bool) {
+        let now = pipeline?.fedSeconds ?? 0
+        lock.lock()
+        listening = value
+        // 止めている間に確定した文や、止める前の言いかけは、次の発話に混ぜない。
+        finalizedText = ""
+        volatileText = ""
+        lastChangeAt = .infinity
+        ignoreBefore = now
+        lock.unlock()
+        emit("listening", "\(value ? "聞いている（返答が終わった）" : "止めている（アバターが返答している）"): \(Self.describe(AVAudioSession.sharedInstance()))")
+    }
+
+    private func receive(isFinal: Bool, text: String, start: Double, end: Double) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard listening, start >= ignoreBefore else { return }
+        if isFinal {
+            finalizedText += text
+            volatileText = ""
+        } else {
+            volatileText = text
+        }
+        latestEnd = max(latestEnd, end)
+        lastChangeAt = ProcessInfo.processInfo.systemUptime
+    }
+
+    // SpeechTranscriber は文を確定させる時機を自分で決め、話し終えたかは知らせないので、文字がしばらく
+    // 変わらなければ話し終えたとみなす。確定を待たず、途中経過の文字も含めて渡す。
+    private func finishTurnIfSilent() {
+        lock.lock()
+        let text = (finalizedText + volatileText).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard listening, !text.isEmpty, ProcessInfo.processInfo.systemUptime - lastChangeAt >= silenceSeconds else {
+            lock.unlock()
+            return
+        }
+        finalizedText = ""
+        volatileText = ""
+        lastChangeAt = .infinity
+        // 渡した範囲が後から確定して届いても、次の発話に混ぜない。
+        ignoreBefore = latestEnd
+        lock.unlock()
+        emit("turn", text)
+    }
+
     // 件数と、最小・中央・最大の秒数。
     private static func summarize(_ delays: [Double]) -> String {
-        guard !delays.isEmpty else { return "n=0" }
+        guard !delays.isEmpty else { return "0 件" }
         let sorted = delays.sorted()
-        return String(format: "n=%d min %.2f s med %.2f s max %.2f s", sorted.count, sorted[0], sorted[sorted.count / 2], sorted[sorted.count - 1])
+        return String(format: "%d 件 最小 %.2f 秒 中央 %.2f 秒 最大 %.2f 秒", sorted.count, sorted[0], sorted[sorted.count / 2], sorted[sorted.count - 1])
     }
 
     private static func describe(_ session: AVAudioSession) -> String {
@@ -231,7 +299,7 @@ final class SrdSpeech: @unchecked Sendable {
             Self.audioLog.debug("level: \(text, privacy: .public)")
         case "session", "format", "listening":
             Self.audioLog.notice("\(kind, privacy: .public): \(text, privacy: .public)")
-        case "partial", "final":
+        case "partial", "final", "turn":
             // 認識した文字は話した内容そのものなので、中身は private にし、長さだけを出す。
             Self.speechLog.notice("\(kind, privacy: .public): \(text.count, privacy: .public) chars \(text, privacy: .private)")
         case "error":

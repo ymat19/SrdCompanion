@@ -40,6 +40,10 @@ namespace SrdCompanion.Editor
             // ChatdollKit がマイクとカメラの API を参照しているので、用途の文言がないと審査で弾かれる。
             PlayerSettings.iOS.microphoneUsageDescription = "話しかけた声を文字にして、会話に使います。";
             PlayerSettings.iOS.cameraUsageDescription = "カメラに映ったものを会話に使います。";
+            // 自宅の LAN のバックエンドへ http でつなぐ。Unity のこの設定は全ての宛先に http を許すが、
+            // iOS の ATS で .local などのローカルネットワークだけに絞る（XcodePostprocess）。
+            PlayerSettings.insecureHttpOption = InsecureHttpOption.AlwaysAllowed;
+            Debug.Log($"[ProjectConfig] insecureHttpOption={PlayerSettings.insecureHttpOption}");
 
             SetIcon();
             PrepareForRecording();
@@ -65,17 +69,20 @@ namespace SrdCompanion.Editor
             }
         }
 
-        // 声は Swift の AVAudioEngine が PlayAndRecord で録る（SrdSpeech.swift）。Unity は起動時に自分の設定で音声の
-        // セッションを決め、既定は再生だけなので、Unity の側も録音つきの前提にそろえる。公開 API がないので
-        // SerializedObject で当てる。
+        // 声は Swift の AVAudioEngine が PlayAndRecord で録り（SrdSpeech.swift）、返事は Unity が鳴らす。Unity は
+        // 起動時に自分の設定で音声のセッションを決め、既定は再生だけなので、Unity の側も録音つきの前提にそろえ、
+        // PlayAndRecord で既定になる受話口ではなく、スピーカーから鳴らす。公開 API がないので SerializedObject で当てる。
         static void PrepareForRecording()
         {
             var settings = new SerializedObject(AssetDatabase.LoadAllAssetsAtPath("ProjectSettings/ProjectSettings.asset")[0]);
-            var property = settings.FindProperty("Prepare IOS For Recording")
-                ?? throw new InvalidOperationException("Player Settings に Prepare IOS For Recording がない");
-            property.boolValue = true;
+            foreach (var name in new[] { "Prepare IOS For Recording", "Force IOS Speakers When Recording" })
+            {
+                var property = settings.FindProperty(name)
+                    ?? throw new InvalidOperationException($"Player Settings に {name} がない");
+                property.boolValue = true;
+                Debug.Log($"[ProjectConfig] {name} を有効にした");
+            }
             settings.ApplyModifiedPropertiesWithoutUndo();
-            Debug.Log("[ProjectConfig] Prepare IOS For Recording を有効にした");
         }
 
         // VRM を実行時に読み込むと、UniVRM はシェーダーを Shader.Find で探すので、ビルドに必ず含める。

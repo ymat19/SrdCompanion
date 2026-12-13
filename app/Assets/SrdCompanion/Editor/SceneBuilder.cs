@@ -1,24 +1,43 @@
 using System;
+using ChatdollKit;
+using ChatdollKit.Dialog;
 using ChatdollKit.Extension.VRM;
+using ChatdollKit.LLM;
+using ChatdollKit.LLM.AIAvatarKit;
 using ChatdollKit.Model;
+using ChatdollKit.SpeechListener;
+using ChatdollKit.SpeechSynthesizer;
 using UnityEditor;
+using UnityEditor.Events;
 using UnityEditor.SceneManagement;
 using UnityEngine;
+using UnityEngine.UI;
+using uLipSync;
 
 namespace SrdCompanion.Editor
 {
     // アプリのシーンをビルドのたびに組み立てる。シーンはコミットしない。
     // ChatdollKit のコンポーネント（AIAvatar、ModelController など）は、シーン上の 1 つの GameObject に並べ、
-    // 非公開の SerializeField で設定する前提で書かれている。手元に CI と同じ版の Unity がなく Inspector で
-    // 設定できないので、ここで SerializedObject を使う。
+    // 非公開の SerializeField で設定する前提で書かれている。Inspector では設定しないので、ここで SerializedObject を使う。
     public static class SceneBuilder
     {
         // CI がビルドのたびに作る物の置き場所。app/.gitignore で外す。
         public const string GeneratedDirectory = "Assets/Generated";
         const string ScenePath = GeneratedDirectory + "/Main.unity";
         const string JapaneseFontPath = "Assets/SrdCompanion/Fonts/NotoSansJP-Regular.otf";
+        const string LipSyncProfilePath = "Packages/com.hecomi.ulipsync/Assets/Profiles/uLipSync-Profile-Sample-Female.asset";
 
-        public static string Build(string avatarName, TextAsset profile, RuntimeAnimatorController controller, string buildInfo)
+        public sealed class Settings
+        {
+            public string AvatarName;
+            public TextAsset Profile;
+            public RuntimeAnimatorController Controller;
+            public string BuildInfo;
+            public string BackendUrl;
+            public string AppToken;
+        }
+
+        public static string Build(Settings settings)
         {
             var scene = EditorSceneManager.NewScene(NewSceneSetup.DefaultGameObjects, NewSceneMode.Single);
 
@@ -28,31 +47,121 @@ namespace SrdCompanion.Editor
             var framing = camera.gameObject.AddComponent<CameraFraming>();
 
             var label = new GameObject(nameof(BuildInfoLabel)).AddComponent<BuildInfoLabel>();
-            Set(label, ("text", buildInfo));
+            Set(label, ("text", settings.BuildInfo));
             var font = AssetDatabase.LoadAssetAtPath<Font>(JapaneseFontPath)
                 ?? throw new InvalidOperationException($"日本語のフォント {JapaneseFontPath} を読めない");
-            Set(new GameObject(nameof(TranscriptionView)).AddComponent<TranscriptionView>(), ("font", font));
+            var transcription = new GameObject(nameof(TranscriptionView)).AddComponent<TranscriptionView>();
+            Set(new GameObject(nameof(StartupLog)).AddComponent<StartupLog>(), ("buildInfo", settings.BuildInfo));
             new GameObject(nameof(SentryFlushOnPause)).AddComponent<SentryFlushOnPause>();
 
-            // ModelController は同じ GameObject にある IBlink・FaceController・IFaceExpressionProxy を Awake で探す。
+            var canvas = new GameObject("Canvas", typeof(Canvas), typeof(CanvasScaler));
+            canvas.GetComponent<Canvas>().renderMode = RenderMode.ScreenSpaceOverlay;
+            var scaler = canvas.GetComponent<CanvasScaler>();
+            scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
+            scaler.referenceResolution = new Vector2(1080, 1920);
+            var userWindow = MessageWindow(canvas.transform, "UserMessageWindow", font, new Vector2(0.05f, 0.28f), new Vector2(0.95f, 0.37f));
+            var characterWindow = MessageWindow(canvas.transform, "CharacterMessageWindow", font, new Vector2(0.05f, 0.13f), new Vector2(0.95f, 0.27f));
+
+            // 並びは本家のプレハブ（Extension/VRM/AIAvatarVRM.prefab）に合わせる。ただし Awake の順は並びでは
+            // 決まらないので、ModelControllerWiring がほかより先に ModelController の参照を入れる。
             var avatar = new GameObject("AIAvatar");
+            avatar.AddComponent<ModelControllerWiring>();
+            var aiAvatar = avatar.AddComponent<AIAvatar>();
             var modelController = avatar.AddComponent<ModelController>();
             avatar.AddComponent<FaceController>();
-            avatar.AddComponent<VRMBlink>();
+            var speechController = avatar.AddComponent<SpeechController>();
+            var dialogProcessor = avatar.AddComponent<DialogProcessor>();
+            var contentProcessor = avatar.AddComponent<LLMContentProcessor>();
+            // マイクは Swift 側の AVAudioEngine が持つ。AIAvatar は IMicrophoneManager がないと Awake で落ちるので、
+            // 何もしない DummyMicrophoneManager を置く。
+            avatar.AddComponent<DummyMicrophoneManager>();
+            var audioSource = avatar.AddComponent<AudioSource>();
+            audioSource.playOnAwake = false;
+            Set(speechController, ("AudioSource", audioSource));
+            AddLipSync(avatar);
             avatar.AddComponent<VRMFaceExpressionProxy>();
+            avatar.AddComponent<VRMBlink>();
+
+            Set(avatar.AddComponent<AIAvatarKitService>(),
+                ("_IsEnabled", true),
+                ("BaseUrl", settings.BackendUrl),
+                ("ApiKey", settings.AppToken),
+                ("User", "owner"));
+            Set(avatar.AddComponent<AIAvatarKitSpeechSynthesizer>(),
+                ("EndpointUrl", settings.BackendUrl + "/synthesize"),
+                ("ApiKey", settings.AppToken),
+                ("Language", "ja-JP"));
+            var listener = avatar.AddComponent<SpeechAnalyzerListener>();
+            Set(transcription, ("font", font), ("listener", listener));
             Set(avatar.AddComponent<AvatarBootstrap>(),
-                ("avatarName", avatarName),
-                ("profile", profile),
-                ("animatorController", controller),
+                ("avatarName", settings.AvatarName),
+                ("profile", settings.Profile),
+                ("animatorController", settings.Controller),
                 ("modelController", modelController),
                 ("framing", framing),
                 ("buildInfo", label));
+
+            // 合図の言葉なしで、1 文字でも聞き取れたら会話を始める。アバターが話している間は認識を止める
+            // （話している最中の割り込みは段 4）。
+            Set(aiAvatar,
+                ("ModelController", modelController),
+                ("DialogProcessor", dialogProcessor),
+                ("LLMContentProcessor", contentProcessor),
+                ("UserMessageWindow", userWindow),
+                ("CharacterMessageWindow", characterWindow),
+                ("WakeLength", 1),
+                ("MicrophoneMuteBy", (int)AIAvatar.MicrophoneMuteStrategy.StopListener));
 
             if (!EditorSceneManager.SaveScene(scene, ScenePath))
             {
                 throw new InvalidOperationException($"シーンを {ScenePath} に保存できない");
             }
             return ScenePath;
+        }
+
+        // uLipSyncHelper.ConfigureViseme は、実行時には口の形と BlendShape の対応だけを作り、uLipSync 本体と
+        // そのイベントのつなぎは Editor でしか作らない（#if UNITY_EDITOR）。同じものをここで作っておく。
+        static void AddLipSync(GameObject avatar)
+        {
+            var profile = AssetDatabase.LoadAssetAtPath<Profile>(LipSyncProfilePath)
+                ?? throw new InvalidOperationException($"uLipSync のプロファイル {LipSyncProfilePath} を読めない");
+            var lipSync = avatar.AddComponent<uLipSync.uLipSync>();
+            lipSync.profile = profile;
+            var blendShape = avatar.AddComponent<uLipSyncBlendShape>();
+            UnityEventTools.AddPersistentListener(lipSync.onLipSyncUpdate, blendShape.OnLipSyncUpdate);
+            avatar.AddComponent<VRMuLipSyncHelper>();
+        }
+
+        static SimpleMessageWindow MessageWindow(Transform canvas, string name, Font font, Vector2 anchorMin, Vector2 anchorMax)
+        {
+            var window = new GameObject(name, typeof(RectTransform), typeof(Image));
+            window.transform.SetParent(canvas, false);
+            Stretch((RectTransform)window.transform, anchorMin, anchorMax, Vector2.zero);
+            window.GetComponent<Image>().color = new Color(0f, 0f, 0f, 0.55f);
+
+            var label = new GameObject("Text", typeof(RectTransform), typeof(Text));
+            label.transform.SetParent(window.transform, false);
+            Stretch((RectTransform)label.transform, Vector2.zero, Vector2.one, new Vector2(32f, 16f));
+            var text = label.GetComponent<Text>();
+            text.font = font;
+            text.fontSize = 44;
+            text.color = Color.white;
+            text.alignment = TextAnchor.MiddleCenter;
+            text.horizontalOverflow = HorizontalWrapMode.Wrap;
+            text.verticalOverflow = VerticalWrapMode.Overflow;
+
+            var messageWindow = window.AddComponent<SimpleMessageWindow>();
+            Set(messageWindow, ("messageText", text));
+            window.SetActive(false);
+            return messageWindow;
+        }
+
+        static void Stretch(RectTransform rect, Vector2 anchorMin, Vector2 anchorMax, Vector2 padding)
+        {
+            rect.anchorMin = anchorMin;
+            rect.anchorMax = anchorMax;
+            rect.offsetMin = padding;
+            rect.offsetMax = -padding;
         }
 
         static void Set(UnityEngine.Object target, params (string name, object value)[] values)
@@ -66,6 +175,12 @@ namespace SrdCompanion.Editor
                 {
                     case string text:
                         property.stringValue = text;
+                        break;
+                    case bool flag:
+                        property.boolValue = flag;
+                        break;
+                    case int number:
+                        property.intValue = number;
                         break;
                     case UnityEngine.Object reference:
                         property.objectReferenceValue = reference;

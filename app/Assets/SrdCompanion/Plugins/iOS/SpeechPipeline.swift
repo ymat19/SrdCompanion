@@ -3,11 +3,10 @@ import CoreMedia
 import Foundation
 import Speech
 
-// SpeechAnalyzer に音声を流し、SpeechTranscriber の結果を受け取る。マイクや Unity には触らず、iOS でも macOS
-// でも同じソースで動く。流し方は Apple の見本 "Bringing advanced speech-to-text capabilities to your app" に
-// 合わせている。
+// SpeechAnalyzer に音声を流し、SpeechTranscriber の結果を受け取る。マイクや Unity には触らない（SrdSpeech.swift が
+// 持つ）。流し方は Apple の見本 "Bringing advanced speech-to-text capabilities to your app" に合わせている。
 final class SpeechPipeline: @unchecked Sendable {
-    // 状態の知らせ（種類, 文字）。種類は model、format、partial、final、error。
+    // 状態の知らせ（種類, 文字）。種類は model、partial、final、error。
     private let report: @Sendable (String, String) -> Void
     private var input: AsyncStream<AnalyzerInput>.Continuation?
     private var analyzer: SpeechAnalyzer?
@@ -18,6 +17,15 @@ final class SpeechPipeline: @unchecked Sendable {
     private(set) var inputCount = 0
     // 結果が届くまでの遅れを知らせる（確定か, 秒）。秒は、結果が指す音声の終わりを渡してから、届くまで。
     var onDelay: (@Sendable (Bool, Double) -> Void)?
+    // SpeechTranscriber の結果を知らせる（確定か, 文字, 指す音声の始まりと終わりの秒）。
+    var onResult: (@Sendable (Bool, String, Double, Double) -> Void)?
+
+    // 解析器の時間軸の上で、いままでに渡した音声の終わり（秒）。
+    var fedSeconds: Double {
+        marksLock.lock()
+        defer { marksLock.unlock() }
+        return fedAudio
+    }
 
     // 解析器の時間軸の上で、渡した音声の終わり（秒）と、渡した時刻（systemUptime）の組。AnalyzerInput に
     // bufferStartTime を付けないので、解析器の時間軸は渡した長さの累計と一致する。feed と結果の読み取りが触る。
@@ -29,44 +37,34 @@ final class SpeechPipeline: @unchecked Sendable {
         self.report = report
     }
 
-    // SpeechTranscriber で解析を始める。戻ったら feed で音声を流せる。
+    // 認識モデルを用意して解析を始める。戻ったら feed で音声を流せる。
     func start(localeIdentifier: String) async throws {
         guard SpeechTranscriber.isAvailable else {
-            throw PipelineError("SpeechTranscriber is not available on this device")
+            throw PipelineError("この端末では SpeechTranscriber を使えない")
         }
         guard let locale = await SpeechTranscriber.supportedLocale(equivalentTo: Locale(identifier: localeIdentifier)) else {
-            throw PipelineError("SpeechTranscriber does not support \(localeIdentifier)")
+            throw PipelineError("SpeechTranscriber が \(localeIdentifier) に対応していない")
         }
         // Apple の見本は volatileResults だけだが、文書の preset の表で「ライブの音声をすぐに文字にする」
         // progressiveTranscription は fastResults も有効にしている。fastResults は文脈の窓を小さくして結果の遅れを
         // 減らす（文書）。見本と同じ指定のビルド 318 では、約 11.5 秒おきに途中経過と確定がまとめて届いた。
         let transcriber = SpeechTranscriber(
             locale: locale, transcriptionOptions: [], reportingOptions: [.volatileResults, .fastResults], attributeOptions: [])
-        try await begin(module: transcriber, localeIdentifier: locale.identifier) { [report, weak self] in
-            for try await result in transcriber.results {
-                report(result.isFinal ? "final" : "partial", String(result.text.characters))
-                self?.measureDelay(isFinal: result.isFinal, audioEnd: result.range.end)
-            }
-        }
-    }
-
-    // モジュールに依らない部分。認識モデルを用意し、解析を始め、consume で結果を読み続ける。
-    func begin(module: any SpeechModule, localeIdentifier: String, consume: @escaping @Sendable () async throws -> Void) async throws {
-        let analyzer = SpeechAnalyzer(modules: [module])
+        let analyzer = SpeechAnalyzer(modules: [transcriber])
         self.analyzer = analyzer
 
-        if let request = try await AssetInventory.assetInstallationRequest(supporting: [module]) {
-            report("model", "downloading 0%")
+        if let request = try await AssetInventory.assetInstallationRequest(supporting: [transcriber]) {
+            report("model", "ダウンロード中 0%")
             progressObservation = request.progress.observe(\.fractionCompleted) { [report] progress, _ in
-                report("model", "downloading \(Int(progress.fractionCompleted * 100))%")
+                report("model", "ダウンロード中 \(Int(progress.fractionCompleted * 100))%")
             }
             try await request.downloadAndInstall()
             progressObservation = nil
         }
-        report("model", "installed (\(localeIdentifier))")
+        report("model", "入っている（\(locale.identifier)）")
 
-        guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [module]) else {
-            throw PipelineError("SpeechAnalyzer has no compatible audio format")
+        guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [transcriber]) else {
+            throw PipelineError("SpeechAnalyzer に使える音声の形式がない")
         }
         self.format = format
         let (sequence, input) = AsyncStream.makeStream(of: AnalyzerInput.self)
@@ -75,12 +73,17 @@ final class SpeechPipeline: @unchecked Sendable {
         // 最初の音声が届いてから行う準備を、先に済ませる（文書: 最初の入力の解析の遅れを減らす）。
         try await analyzer.prepareToAnalyze(in: format)
 
-        Task { [report] in
+        Task { [report, weak self] in
             do {
-                try await consume()
-                report("error", "transcriber results ended")
+                for try await result in transcriber.results {
+                    let text = String(result.text.characters)
+                    report(result.isFinal ? "final" : "partial", text)
+                    self?.measureDelay(isFinal: result.isFinal, audioEnd: result.range.end)
+                    self?.onResult?(result.isFinal, text, result.range.start.seconds, result.range.end.seconds)
+                }
+                report("error", "SpeechTranscriber の結果が終わった")
             } catch {
-                report("error", "transcriber failed: \(error)")
+                report("error", "SpeechTranscriber が失敗した: \(error)")
             }
         }
         try await analyzer.start(inputSequence: sequence)
@@ -114,12 +117,6 @@ final class SpeechPipeline: @unchecked Sendable {
         }
     }
 
-    // 入力を閉じ、残りを確定させる。マイクで聞き続ける間は呼ばない。
-    func finish() async throws {
-        input?.finish()
-        try await analyzer?.finalizeAndFinishThroughEndOfInput()
-    }
-
     // Apple の見本の BufferConverter と同じ。
     private func convert(_ buffer: AVAudioPCMBuffer, to format: AVAudioFormat) throws -> AVAudioPCMBuffer {
         guard buffer.format != format else {
@@ -130,11 +127,11 @@ final class SpeechPipeline: @unchecked Sendable {
             converter?.primeMethod = .none
         }
         guard let converter else {
-            throw PipelineError("cannot convert \(Self.describe(buffer.format)) to \(Self.describe(format))")
+            throw PipelineError("\(Self.describe(buffer.format)) を \(Self.describe(format)) に変えられない")
         }
         let capacity = AVAudioFrameCount((Double(buffer.frameLength) * format.sampleRate / buffer.format.sampleRate).rounded(.up))
         guard let converted = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: capacity) else {
-            throw PipelineError("cannot allocate a buffer of \(capacity) frames")
+            throw PipelineError("\(capacity) フレームのバッファを確保できない")
         }
         var conversionError: NSError?
         var supplied = false
@@ -144,7 +141,7 @@ final class SpeechPipeline: @unchecked Sendable {
             return supplied ? nil : buffer
         }
         if status == .error {
-            throw PipelineError("conversion failed: \(String(describing: conversionError))")
+            throw PipelineError("形式の変換に失敗した: \(String(describing: conversionError))")
         }
         return converted
     }
