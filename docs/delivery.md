@@ -1,0 +1,162 @@
+# 配布
+
+アプリを TestFlight に届ける道と、バックエンドを自宅のホストに届ける道、その両方が使う秘密の置き場所をまとめる。自動化するのはこの配布だけで、テストは挟まない。部品の分担は [architecture.md](architecture.md)、開発機での手順は [development.md](development.md) にある。
+
+## 全体
+
+アプリは、配りたいときに workflow を手で起動する。push のたびに TestFlight へビルドを積み上げないためである。バックエンドは main への push でイメージが作られ、自宅のホストが 2 分ごとに自分から取りに来る。自宅の LAN を外から開けず、公開リポジトリに自宅用のランナーも置かないためである。秘密は 1Password が正で、どちらの道も 1Password から読む。
+
+```mermaid
+flowchart LR
+  classDef stock fill:#e4e6ea,stroke:#8a919c,color:#1b2230
+  classDef config fill:#d6f0dc,stroke:#3f8a55,color:#1b2230
+  classDef custom fill:#cfe3ff,stroke:#2a63c7,color:#1b2230
+  RUN["手で起動<br/>gh workflow run ios-testflight.yml"]:::stock
+  PUSH["main に push<br/>（backend/ の変更）"]:::stock
+  OP["1Password<br/>保管庫 SrdCompanion"]:::stock
+  subgraph gha["GitHub Actions"]
+    EXP["export（Linux）<br/>Unity で Xcode プロジェクトへ書き出す"]:::custom
+    SHIP["ship（macOS、並行）<br/>署名・ipa・API で直送"]:::custom
+    CONF["confirm（Linux）<br/>内部テスターに配られたかを見る"]:::custom
+    IMG["backend-image<br/>イメージ → GHCR"]:::custom
+    SEC["backend-secrets<br/>ホストの鍵あてに暗号化 → リリース"]:::custom
+  end
+  TF["TestFlight → iPhone"]:::stock
+  HOST["自宅のバックエンド用ホスト<br/>2 分ごとに取りに来る"]:::custom
+  RUN --> EXP --> SHIP --> TF
+  SHIP -.-> CONF
+  PUSH --> IMG -.-> HOST
+  OP --> EXP
+  OP --> SHIP
+  OP --> SEC -.-> HOST
+```
+
+## アプリが TestFlight に届くまで
+
+`gh workflow run ios-testflight.yml -R ymat19/SrdCompanion --ref <ブランチ>` で起動する。ブランチを選べるので、main に入れる前の物も配れる。取り込む VRM は `-f avatar=<名前>` で選べる（既定は IMERIS。切り替えの本実装は段 5）。[ios-testflight.yml](../.github/workflows/ios-testflight.yml) は、いつ・どのランナーで・何をキャッシュするかだけを書き、処理の中身は [.github/scripts/ios/](../.github/scripts/ios/) のスクリプトに置いている。3 つのジョブは同時に始まる。
+
+| ジョブ | ランナー | すること | 1Password から読む秘密 |
+|---|---|---|---|
+| export | Linux | 素材リポジトリから VRM と待機アニメを写し（写す物は assets.txt）、TestFlight にある最新のビルド番号に 1 を足し、Unity 入りのイメージ（unityci/editor、版は ProjectVersion.txt に従う）で有効化して iOS の Xcode プロジェクトへ書き出し、ライセンスを返す。アプリに埋めるバックエンドの場所と Bearer も Unity に渡す | ASC_*、ASSETS_REPO_SSH_KEY、CI_ARTIFACT_KEY、UNITY_*、BACKEND_URL、APP_TOKEN |
+| ship | macOS | export と並行して、fastlane match（readonly）で署名の素材を鍵束に入れ、Xcode プロジェクトが上がりしだい Unity-iPhone にプロファイルを当てて ipa を作り、App Store Connect API の build uploads で直送する。Apple の処理は待たない。署名の有効期限をジョブのサマリに出す | ASC_*、ASSETS_REPO_SSH_KEY、MATCH_PASSWORD、CI_ARTIFACT_KEY |
+| confirm | Linux | Apple の処理が済み、内部グループ「Internal」のテスターに配られたことを確かめ、サマリに出す。ship が失敗したらすぐ止まる | ASC_* |
+
+内部グループ「Internal」はすべてのビルドを自動で受け取るので、処理が済んだ時点で iPhone の TestFlight から入れられる。起動から入れられるまでは 6〜7 分前後で、そのうち Apple の処理が 1 分 20 秒〜3 分ほどを占める。
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant G as 手で起動
+  participant L as export（Linux）
+  participant M as ship（macOS）
+  participant A as App Store Connect
+  participant C as confirm（Linux）
+  G->>L: 起動
+  G->>M: 同時に起動
+  L->>A: 最新のビルド番号を聞き、1 を足す
+  L->>L: Unity のイメージを取得（裏で開始）、素材を写す
+  M->>M: fastlane match（readonly）で鍵束を用意
+  L->>L: 有効化 → iOS へ書き出し → 返却
+  L->>M: Xcode プロジェクトを暗号化し、成果物で渡す（受け取ったら消す）
+  M->>M: プロファイルを当て、Xcode で ipa を作る
+  M->>A: build uploads API で直送
+  C->>A: 10 秒ごとに処理の状態を見る
+  A-->>C: VALID・IN_BETA_TESTING
+```
+
+VRM とアセットストアの素材はライセンス上、公開リポジトリに置けない。export が素材リポジトリから写すだけにし、写した先は .gitignore で外す。公開リポジトリでは、Actions の成果物はログインした誰でも落とせ、キャッシュはフォークからの PR でも読めるので、素材が入る Unity の Library と Xcode プロジェクトは CI_ARTIFACT_KEY で暗号化してから置き、受け渡しの成果物は ship が受け取ったらすぐ消す。Unity は有効化のとき、最後のグループだけを伏せたシリアルをログに出す。秘密そのものではないのでマスクでは隠れず、Unity の出力はすべてフィルタに通して伏せる。
+
+### 速くした手と、採らなかった手
+
+2026-12-13 に、起動から TestFlight で入れられるまでを縮めた。段 0 の空のアプリで 11 分 8 秒から 4 分 58 秒になり、段 1 で UniVRM と ChatdollKit が入って 10 分 25 秒に戻ったのを、6 分 15 秒〜6 分 58 秒にした。
+
+| 手 | 前 | 後 | 理由と根拠 |
+|---|---|---|---|
+| Apple の処理を macOS で待たない | 処理待ち 2 分 35 秒が run に含まれる | 0 秒（confirm が並行で確認） | 内部グループが自動で受け取るので、待たなくても配られる |
+| Unity の書き出しを Linux に移し、macOS と並行させる | Xcode 開始まで 4 分 30 秒 | 2 分 36 秒 | macOS に Unity を入れると 3 分 40 秒かかる。Linux ならエディタ入りのイメージを 1 分半ほどで取れる |
+| Library をキャッシュする | 書き出し 1 分 0 秒 | 18 秒 | 鍵は Packages と ProjectSettings のハッシュ。中身が変わったときだけ保存し直す。キャッシュはブランチごとに分かれるので、別のブランチの初回は使えない |
+| dSYM を作らない | 15 秒 | 0 秒 | MVP の間はクラッシュの記号化より配布の速さを取る |
+| IL2CPP のコード生成をサイズ優先に | C++ のビルド 1 分 44 秒 | 1 分 27 秒 | 生成する C++ が減る |
+| IL2CPP の C++ を最適化なし（Debug 構成）でビルド | C++ のビルド 1 分 28 秒 | 28 秒 | 実行速度は落ちるが、MVP の間は配布の速さを取る |
+| IL2CPP のコンパイラに ccache を挟む | 段 1 の ipa 作成 3 分 58 秒（うち C++ 2 分 20 秒） | 51〜67 秒（416 件すべて命中） | 生成された C++ の中身のハッシュで再利用するので、書き出し直しで時刻が変わっても効く。C# を変えた run では、変わった部分（実測 18 件）だけが作り直しになる |
+| gym をやめ、xcodebuild を直接呼ぶ | 前処理 約 30 秒 | 0 秒 | gym は毎回 resolvePackageDependencies と showBuildSettings を走らせていた |
+| 送信を altool から build uploads API の直送に | 1 分 18 秒（ipa は 8.9MB） | 5 秒 | altool 自体の待ちが大半だった |
+| 1Password から読む | ― | 約 2 秒増えた | 各ジョブで CLI の導入 0〜2 秒と読み込み 1〜2 秒。書き出しを待つ間に重なる |
+
+採らなかった手もある。macOS への Unity のインストール結果をキャッシュする手は、復元に 2 分 34 秒かかって速くならず、gtar が拡張属性を落としてライセンスのクライアントの署名検証も壊れた。DerivedData を残す手は、IL2CPP が毎回すべてを作り直すので効かず、Xcode のコンパイルキャッシュも 10〜20 秒しか縮めなかった。書き出しを待つ間に ibtool を空打ちして起動画面の storyboard を速くする手は、65 秒と 66 秒で差がなかった。Managed Stripping Level を上げる手は、反射を使う UniVRM や ChatdollKit の動きを変えうるので入れていない。Apple の処理（ipa が 8.9MB でも 48MB でも同じくらいばらつく）と、Unity のイメージの取得（5.6GB の取得と展開。展開は既に並列）は、こちらからは縮められない。
+
+## バックエンドが自宅のホストに届くまで
+
+backend/ を変えて main に push すると、[backend-image.yml](../.github/workflows/backend-image.yml) がイメージを作り、GHCR（公開）に `latest`、コミットの SHA、backend/ の中身から決まる `tree-<ハッシュ>` のタグで置く。イメージに秘密は入れない。自宅のホストは 2 分ごとに main の backend/ だけを取り、同じハッシュの `tree-` のイメージを取れたときだけ、compose とイメージをいっしょに切り替える。イメージが出来る前に新しい compose を取り込み、古いイメージで動いてしまうのを防ぐためである。push から新しい版が動き出すまでは約 2 分 15 秒（CI が約 40 秒、残りは timer の待ち）。動いている版は `/health` の `revision` で見分けられる。バックエンドの中身は [backend.md](backend.md) にある。
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant D as 開発者
+  participant G as GitHub（main）
+  participant A as GitHub Actions
+  participant R as GHCR（公開）
+  participant H as 自宅のバックエンド用ホスト
+  D->>G: backend/ を変えて push
+  G->>A: backend-image.yml を起動
+  A->>R: イメージを push（latest、SHA、tree-<ハッシュ>）
+  loop 2 分ごと（systemd timer）
+    H->>G: main の backend/ を git fetch（認証なし）
+    H->>R: 同じハッシュの tree- のイメージを pull（認証なし）
+    alt まだ無い
+      H->>H: いまのまま次の回を待つ
+    else 取れた
+      H->>G: リリースから秘密の暗号文を取り、自分の鍵で /run に復号
+      H->>H: compose を切り替えて docker compose up -d
+    end
+  end
+```
+
+ホストは Proxmox 上の LXC（Debian 13、nesting 有効、2 コア、2GB）で、[deploy/host/create.sh](../deploy/host/create.sh) を開発機から `create.sh <Proxmox の ssh 先> <VMID> <ホスト名>` と実行すると作れる。既にある VMID なら作成を飛ばし、スクリプトの配置と仕上げだけをやり直すので、deploy/host/ のスクリプトを変えたときも同じように実行する。名前は avahi で LAN 内に広告され、iPhone の Safari から `/health` を開ける。ホストに置く物は次のとおり。
+
+| 置き場所 | 中身 | 権限 |
+|---|---|---|
+| /etc/srdcompanion/age-key.txt | setup.sh がホストの中で作った age の秘密鍵。ホストの外には出さない | root だけが読める |
+| /run/srdcompanion/secrets.env | 秘密の暗号文を上の鍵で復号した結果。メモリ上にだけ置き、compose の env_file で渡す | root だけが読める |
+| /usr/local/lib/srdcompanion/ | 取得と起動のスクリプト、systemd の unit と timer | create.sh が写す |
+| /var/lib/srdcompanion/repo | main の backend/ だけを取った浅いクローン | timer が毎回 main に合わせる |
+
+ホストを作り直したら、create.sh が最後に表示する公開鍵を [deploy/host/age-recipient.txt](../deploy/host/age-recipient.txt) に入れて main に push する。backend-secrets がその鍵あての暗号文を作り直し、ホストは次の回から秘密を受け取れる。
+
+## 秘密
+
+秘密の正は 1Password の保管庫 SrdCompanion で、オーナーが、秘密を 1 か所で人が見て管理できることを選んだ。repo の [secrets.op.env](../secrets.op.env) には参照（op://保管庫/アイテム/フィールド、どれも ID）だけを書き、CI と開発機の両方がこれを読む。GitHub に置く secret は、1Password に入るためのサービスアカウントのトークン OP_SERVICE_ACCOUNT_TOKEN だけである。自宅のホストには秘密を手で置かない。
+
+```mermaid
+flowchart LR
+  classDef stock fill:#e4e6ea,stroke:#8a919c,color:#1b2230
+  classDef custom fill:#cfe3ff,stroke:#2a63c7,color:#1b2230
+  OP["1Password<br/>保管庫 SrdCompanion"]:::stock
+  IOS["ios-testflight<br/>ジョブごとに要る秘密だけを読む"]:::custom
+  BS["backend-secrets<br/>ホストの公開鍵だけを受け手に age で暗号化"]:::custom
+  REL["リリース backend-secrets<br/>secrets.env.age（認証なしで取れる）"]:::stock
+  HOST["自宅のホスト<br/>自分の鍵で /run に復号"]:::custom
+  DEV["開発機<br/>要る秘密だけを op inject で読む"]:::stock
+  OP --> IOS
+  OP --> BS --> REL --> HOST
+  OP --> DEV
+```
+
+| 名前 | 使う所 |
+|---|---|
+| ASC_ISSUER_ID、ASC_KEY_ID、ASC_KEY_P8 | ios-testflight（ビルド番号、送信、配布の確認） |
+| ASSETS_REPO_SSH_KEY | ios-testflight（素材リポジトリと match の置き場所を読む、読み取り専用のデプロイ鍵） |
+| MATCH_PASSWORD | ios-testflight（match の証明書置き場の合言葉） |
+| CI_ARTIFACT_KEY | ios-testflight（Library と Xcode プロジェクトの暗号化） |
+| UNITY_EMAIL、UNITY_PASSWORD、UNITY_LICENSE | ios-testflight（Unity の有効化。.ulf はシリアルを取り出すためだけに使う） |
+| BACKEND_URL | ios-testflight（アプリに埋めるバックエンドの場所。ネットワーク構成なので repo に書かない） |
+| APP_TOKEN | ios-testflight（アプリに埋める）と backend-secrets（ホストに配る）。アプリとバックエンドの間の Bearer |
+| ANIWAFFLE_API_KEY、CLAUDE_CODE_OAUTH_TOKEN | backend-secrets（ホストに配る） |
+
+| 決めたこと | 理由 |
+|---|---|
+| CI はジョブごとに op inject を 1 回だけ起動して、要る秘密をまとめて読む（[op-load.py](../.github/scripts/op-load.py)） | サービスアカウントには、アカウント全体で 1 日 1,000 回の読み書きの上限があり、op を起動するたびに認証の分も数えられる。実測で op read も op item get も 1 回 2、op inject は参照の数によらず 1 だった。公式の 1password/load-secrets-action は参照ごとに op read を起動するので、配布 1 回で 34、1 日 50 回で 1,700 になり上限を超える。inject なら配布 1 回で 4、backend-secrets 1 回で 1。CLI そのものは公式の 1password/install-cli-action で入れる |
+| match の合言葉と成果物の暗号化の鍵は、それぞれ独立した秘密にする | デプロイ鍵から導くと、デプロイ鍵を入れ替えたときに match の暗号まで解けなくなる結びつきが、外から読めない |
+| 自宅のホストは自分の中で age の鍵を作り、公開鍵だけを repo に置く。暗号文はリリースのアセットに置き、ホストが取りに行く | 自宅の LAN は外から開けず、ホストに秘密を手で置かない。GHCR ではなくリリースにしたのは、GHCR の新しいパッケージは非公開で作られて公開に変える API がなく、リリースならホストが curl 1 本で取れるため |
+
+秘密を足すときは、1Password に項目を作り、secrets.op.env に 1 行足して、使うジョブの op-load.py の引数に名前を足す。ホストに配るなら、[backend-secrets.yml](../.github/workflows/backend-secrets.yml) の BACKEND_SECRETS に足す。1Password の値を変えたら、ホストに配る物は backend-secrets を手で実行し直す。
