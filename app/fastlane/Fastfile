@@ -1,0 +1,94 @@
+# CI 専用。.github/workflows/ios-testflight.yml から呼ぶ。
+default_platform(:ios)
+
+BUNDLE_ID = "com.ymat19.srdcompanion"
+
+def github_output(values)
+  File.open(ENV.fetch("GITHUB_OUTPUT"), "a") do |f|
+    values.each { |k, v| f.puts("#{k}=#{v}") }
+  end
+end
+
+def summary(text)
+  path = ENV["GITHUB_STEP_SUMMARY"]
+  File.open(path, "a") { |f| f.puts(text) } if path
+end
+
+platform :ios do
+  private_lane :asc_key do
+    app_store_connect_api_key(
+      key_id: ENV.fetch("ASC_KEY_ID"),
+      issuer_id: ENV.fetch("ASC_ISSUER_ID"),
+      key_content: ENV.fetch("ASC_KEY_P8"),
+      in_house: false
+    )
+  end
+
+  private_lane :signing do
+    setup_ci
+    match(
+      type: "appstore",
+      readonly: true,
+      storage_mode: "git",
+      git_url: ENV.fetch("ASSETS_REPO"),
+      git_branch: "match",
+      app_identifier: BUNDLE_ID
+    )
+  end
+
+  # Unity の書き出しより前に、ビルド番号と署名の情報を決める。
+  lane :prepare do
+    api_key = asc_key
+    signing
+    latest = latest_testflight_build_number(api_key: api_key, app_identifier: BUNDLE_ID, initial_build_number: 0)
+    github_output(
+      build_number: latest.to_i + 1,
+      team_id: ENV.fetch("sigh_#{BUNDLE_ID}_appstore_team-id"),
+      profile_uuid: ENV.fetch("sigh_#{BUNDLE_ID}_appstore"),
+      profile_name: ENV.fetch("sigh_#{BUNDLE_ID}_appstore_profile-name")
+    )
+  end
+
+  lane :release do
+    api_key = asc_key
+    signing
+    profile_name = ENV.fetch("sigh_#{BUNDLE_ID}_appstore_profile-name")
+    ipa = build_app(
+      project: File.join(ENV.fetch("XCODE_PROJECT_DIR"), "Unity-iPhone.xcodeproj"),
+      scheme: "Unity-iPhone",
+      configuration: "Release",
+      export_method: "app-store",
+      export_options: { provisioningProfiles: { BUNDLE_ID => profile_name } },
+      output_directory: ENV.fetch("IPA_DIR"),
+      output_name: "SrdCompanion.ipa"
+    )
+    upload_to_testflight(
+      api_key: api_key,
+      ipa: ipa,
+      skip_waiting_for_build_processing: false,
+      distribute_external: false,
+      notify_external_testers: false
+    )
+    report_beta_state
+  end
+
+  # 届いたビルドが内部テスターに見えているかを、ジョブのサマリに残す。
+  private_lane :report_beta_state do
+    app = Spaceship::ConnectAPI::App.find(BUNDLE_ID)
+    number = ENV.fetch("BUILD_NUMBER")
+    build = Spaceship::ConnectAPI::Build.all(app_id: app.id, build_number: number, includes: "buildBetaDetail").first
+    detail = build&.build_beta_detail
+    groups = app.get_beta_groups.select(&:is_internal_group)
+    lines = ["## TestFlight", "",
+             "| 項目 | 値 |", "|---|---|",
+             "| ビルド | #{build&.version} (#{number}) |",
+             "| 処理状態 | #{build&.processing_state} |",
+             "| 内部テストの状態 | #{detail&.internal_build_state} |"]
+    groups.each do |g|
+      lines << "| 内部グループ「#{g.name}」 | すべてのビルドに自動で配る: #{g.has_access_to_all_builds} |"
+    end
+    lines << "| 内部グループ | なし |" if groups.empty?
+    summary(lines.join("\n"))
+    UI.message(lines.join("\n"))
+  end
+end

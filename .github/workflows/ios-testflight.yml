@@ -1,0 +1,173 @@
+name: ios-testflight
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "app/**"
+      - ".github/workflows/ios-testflight.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# ビルド番号の採番と Unity のシートが衝突しないよう、1 本ずつ順に走らせる。
+concurrency:
+  group: ios-testflight
+  cancel-in-progress: false
+
+env:
+  UNITY_VERSION: 6000.3.30f1
+  UNITY_CHANGESET: 2fdaaa454674
+  UNITY_APP: /Applications/Unity/Unity.app/Contents/MacOS/Unity
+  ASSETS_REPO: git@github.com:ymat19/SrdCompanion-assets.git
+  FASTLANE_SKIP_UPDATE_CHECK: "1"
+  FASTLANE_HIDE_TIMESTAMP: "1"
+  LC_ALL: en_US.UTF-8
+  LANG: en_US.UTF-8
+
+jobs:
+  testflight:
+    runs-on: macos-26
+    timeout-minutes: 120
+    steps:
+      - name: ランナーの状態
+        run: |
+          df -h /
+          sw_vers
+          ls -d /Applications/Xcode*.app
+
+      - name: Xcode を選ぶ
+        run: |
+          xcode=$(ls -d /Applications/Xcode_26*.app | sort -V | tail -n1)
+          sudo xcode-select -s "$xcode"
+          xcodebuild -version
+
+      - uses: actions/checkout@v4
+
+      - name: 素材リポジトリのデプロイ鍵
+        env:
+          ASSETS_REPO_SSH_KEY: ${{ secrets.ASSETS_REPO_SSH_KEY }}
+        run: |
+          key="$RUNNER_TEMP/assets_key"
+          printf '%s\n' "$ASSETS_REPO_SSH_KEY" | tr -d '\r' > "$key"
+          chmod 600 "$key"
+          ssh-keyscan -t ed25519,rsa,ecdsa github.com > "$RUNNER_TEMP/known_hosts" 2>/dev/null
+          echo "GIT_SSH_COMMAND=ssh -i $key -o IdentitiesOnly=yes -o UserKnownHostsFile=$RUNNER_TEMP/known_hosts -o StrictHostKeyChecking=yes" >> "$GITHUB_ENV"
+          command -v fastlane > /dev/null || sudo gem install fastlane --no-document
+          fastlane --version | tail -n1
+
+      - id: prepare
+        name: ビルド番号と署名を決める
+        working-directory: app
+        env:
+          ASSETS_REPO_SSH_KEY: ${{ secrets.ASSETS_REPO_SSH_KEY }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        run: |
+          MATCH_PASSWORD=$(python3 -I -c 'import hashlib, hmac, os; print(hmac.new(os.environ["ASSETS_REPO_SSH_KEY"].encode(), b"srdcompanion-match-v1", hashlib.sha256).hexdigest())')
+          echo "::add-mask::$MATCH_PASSWORD"
+          MATCH_PASSWORD="$MATCH_PASSWORD" fastlane prepare < /dev/null
+          cat "$GITHUB_OUTPUT"
+
+      - name: Unity をインストール
+        run: |
+          base="https://download.unity3d.com/download_unity/$UNITY_CHANGESET"
+          dl="$RUNNER_TEMP/unity-dl"
+          mkdir -p "$dl"
+          curl -fsSL --retry 3 -o "$dl/editor.pkg" "$base/MacEditorInstallerArm64/Unity-$UNITY_VERSION.pkg"
+          curl -fsSL --retry 3 -o "$dl/ios.pkg" "$base/MacEditorTargetInstaller/UnitySetup-iOS-Support-for-Editor-$UNITY_VERSION.pkg"
+          sudo installer -pkg "$dl/editor.pkg" -target /
+          rm "$dl/editor.pkg"
+          sudo installer -pkg "$dl/ios.pkg" -target /
+          rm -rf "$dl"
+          ls /Applications/Unity/PlaybackEngines
+          df -h /
+
+      # Unity は有効化のとき、最後のグループだけ伏せたシリアルをログに出す。
+      # secret そのものではないので add-mask では隠れず、出力をすべてこのフィルタに通す。
+      - name: ログのフィルタを用意
+        run: |
+          cat > "$RUNNER_TEMP/unity-filter.pl" <<'PERL'
+          $| = 1;
+          while (<STDIN>) {
+            if (/serial/i) { print "[serial を含む行を伏せた]\n"; next; }
+            s/\b[A-Z0-9]{2}(-[A-Z0-9*]{4}){5}\b/[伏せた]/g;
+            print;
+          }
+          PERL
+
+      - id: activate
+        name: Unity を有効化
+        env:
+          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+        run: |
+          # game-ci/cli の UnityLicense.getLicenseSerialFromUlf と同じ取り出し方。
+          UNITY_SERIAL=$(python3 -I -c '
+          import base64, os, re
+          m = re.search(r"<DeveloperData Value=\"([^\"]*)\"", os.environ["UNITY_LICENSE"])
+          print(base64.b64decode(m.group(1)).decode("utf-8", "replace")[4:] if m else "")')
+          if [ -z "$UNITY_SERIAL" ]; then echo "UNITY_LICENSE からシリアルを取り出せない"; exit 1; fi
+          echo "::add-mask::$UNITY_SERIAL"
+          echo "started=true" >> "$GITHUB_OUTPUT"
+          "$UNITY_APP" -batchmode -nographics -quit -logFile - \
+            -serial "$UNITY_SERIAL" -username "$UNITY_EMAIL" -password "$UNITY_PASSWORD" 2>&1 \
+            | perl "$RUNNER_TEMP/unity-filter.pl"
+
+      - uses: actions/cache@v4
+        with:
+          path: app/Library
+          key: unity-library-${{ env.UNITY_VERSION }}-ios-${{ hashFiles('app/Packages/manifest.json', 'app/Packages/packages-lock.json', 'app/ProjectSettings/**') }}
+          restore-keys: unity-library-${{ env.UNITY_VERSION }}-ios-
+
+      - name: Unity で iOS へ書き出す
+        env:
+          BUILD_NUMBER: ${{ steps.prepare.outputs.build_number }}
+          IOS_TEAM_ID: ${{ steps.prepare.outputs.team_id }}
+          IOS_PROFILE_UUID: ${{ steps.prepare.outputs.profile_uuid }}
+        run: |
+          echo "XCODE_PROJECT_DIR=$RUNNER_TEMP/xcode" >> "$GITHUB_ENV"
+          XCODE_PROJECT_DIR="$RUNNER_TEMP/xcode" "$UNITY_APP" -batchmode -nographics -quit -logFile - \
+            -projectPath "$GITHUB_WORKSPACE/app" -buildTarget iOS \
+            -executeMethod SrdCompanion.Editor.BuildIOS.Build 2>&1 \
+            | perl "$RUNNER_TEMP/unity-filter.pl"
+          ls "$RUNNER_TEMP/xcode"
+          df -h /
+
+      - name: Unity のライセンスを返却
+        if: always() && steps.activate.outputs.started == 'true'
+        env:
+          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+        run: |
+          "$UNITY_APP" -batchmode -nographics -quit -logFile - -returnlicense \
+            -username "$UNITY_EMAIL" -password "$UNITY_PASSWORD" 2>&1 \
+            | perl "$RUNNER_TEMP/unity-filter.pl"
+
+      # Unity が生成したシーンと設定を、手元に Unity 6.3 がなくてもリポジトリに取り込めるようにする。
+      - name: Unity が生成したファイルを残す
+        uses: actions/upload-artifact@v4
+        with:
+          name: unity-generated
+          path: |
+            app/Assets/**/*.meta
+            app/Assets/Scenes/
+            app/Packages/packages-lock.json
+            app/ProjectSettings/
+          retention-days: 7
+
+      - name: 署名して TestFlight へ
+        working-directory: app
+        env:
+          ASSETS_REPO_SSH_KEY: ${{ secrets.ASSETS_REPO_SSH_KEY }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+          BUILD_NUMBER: ${{ steps.prepare.outputs.build_number }}
+        run: |
+          MATCH_PASSWORD=$(python3 -I -c 'import hashlib, hmac, os; print(hmac.new(os.environ["ASSETS_REPO_SSH_KEY"].encode(), b"srdcompanion-match-v1", hashlib.sha256).hexdigest())')
+          echo "::add-mask::$MATCH_PASSWORD"
+          IPA_DIR="$RUNNER_TEMP/ipa" MATCH_PASSWORD="$MATCH_PASSWORD" fastlane release < /dev/null
