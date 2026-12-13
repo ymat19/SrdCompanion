@@ -1,0 +1,8 @@
+[Unit]
+Description=SrdCompanion backend: follow main and GHCR
+Wants=network-online.target docker.service
+After=network-online.target docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/lib/srdcompanion/deploy.sh
