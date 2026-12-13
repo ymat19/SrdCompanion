@@ -87,7 +87,13 @@ BUILD_NUMBER=0 AVATAR_NAME=IMERIS BUNDLE_ID=com.ymat19.srdcompanion TEAM_ID=GQS8
   -projectPath <作業用>/app -logFile <作業用>/ios.log -executeMethod SrdCompanion.Editor.BuildIOS.Build
 ```
 
-Linux の実行ファイルは、SceneBuilder でシーンを組み、BuildPipeline.BuildPlayer で StandaloneLinux64 に書き出す、使い捨てのエディタのスクリプトをコピーの中に置いて作る（repo には置かない）。起動は `-batchmode -nographics` で行い、ログに起動時の [App] start の行と例外がないかを見る。6000.3.30f1 の実行ファイルは、Xvfb の上で描画ありで起動すると、画面を作る所で落ちる（6000.7.0f1 の実行ファイルでは描けた）。画面を撮って確かめることは、いまはできない。
+Linux の実行ファイルは、SceneBuilder でシーンを組み、BuildPipeline.BuildPlayer で StandaloneLinux64 に書き出す、使い捨てのエディタのスクリプトをコピーの中に置いて作る（repo には置かない）。描画なしなら `-batchmode -nographics` で起動し、ログに起動時の [App] start の行と例外がないかを見る。画面を確かめるときは Xvfb の上で起動するが、Unity Hub の FHS 環境には libXi（X の入力の拡張）がなく、6000.3.30f1 の実行ファイルはそれを使って窓を作るので、そのままでは signal 11 で落ちる（gdb で見ると、UnityPlayer.so が番地 0 の関数を呼んでいる。6000.7.0f1 の実行ファイルは落ちなかった）。nixpkgs の libXi を、その場の LD_LIBRARY_PATH で見せて起動する。
+
+```sh
+xi=$(nix build --no-link --print-out-paths nixpkgs#xorg.libXi)
+nix shell nixpkgs#xvfb-run -c xvfb-run -a -s "-screen 0 600x1300x24" "$fhs" sh -c \
+  "export LD_LIBRARY_PATH=$xi/lib:\$LD_LIBRARY_PATH; ./<名前>.x86_64 -screen-fullscreen 0 -screen-width 590 -screen-height 1280 -logFile <作業用>/player.log"
+```
 
 作業用のコピーと書き出したものは大きい（Library と Xcode プロジェクトで 2GB ほど）ので、確かめ終えたら消す。手元で動かしたエディタと実行ファイルは、ホームの ~/.config/unity3d/ymat19（プロジェクトの companyName の名前）に、プロジェクトごとの設定と Sentry の送れなかったログの置き場を作るので、これも消す。版が違うエディタで開いたときと同じく、コピーの ProjectSettings の差分は repo に戻さない。
 
