@@ -133,13 +133,9 @@ WebSocket は、最初の塊が文の長さによらず 0.4〜0.6 秒で届き�
 
 ## 手元で確かめる手順
 
-秘密は 1Password から、secrets.op.env にある参照のうち要る 3 つだけを読み、メモリ上の /run/user に置き、終わったら消す。op は mise.toml の版を使い、入っていなければ先に `mise install aqua:1password/cli` で入れる（ほかの道具は入らない。[development.md](development.md#道具)）。
+秘密は、[development.md の「秘密を読む」](development.md#秘密を読む)の手順で、ANIWAFFLE_API_KEY、CLAUDE_CODE_OAUTH_TOKEN、APP_TOKEN の 3 つを `$r/secrets.env` に読んでから、次を実行する。
 
 ```sh
-r=/run/user/$(id -u)/srdc; install -d -m 700 $r; umask 077
-grep -E '^(ANIWAFFLE_API_KEY|CLAUDE_CODE_OAUTH_TOKEN|APP_TOKEN)=' secrets.op.env \
-  | OP_SERVICE_ACCOUNT_TOKEN=$(cat ~/.config/op/srdcompanion-service-account-token) \
-    mise exec -- op inject > $r/secrets.env
 sed -n 's/^APP_TOKEN=\(.*\)/Authorization: Bearer \1/p' $r/secrets.env > $r/auth.h
 
 cd backend
