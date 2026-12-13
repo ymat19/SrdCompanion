@@ -40,8 +40,8 @@ namespace SrdCompanion
             options.AddBreadcrumbsForLogType[LogType.Warning] = false;
             options.Release = $"srdcompanion@{Application.version}";
 #if SRDC_E2E
-            // e2e（シミュレータ）: 自宅には送らず、CI の WireMock に送る。ci/e2e/run.sh が届いたエラーと例外が 0 件かを判定する。
-            // 判定で中身を読むので圧縮しない。起動ごとのセッションの記録は判定に使わないので送らない
+            // e2e（シミュレータ）: 自宅には送らず、CI の WireMock に送る。ci/e2e/app-errors.py が、届いたこと（起動ごとのセッション）と、
+            // エラーと例外が 0 件であることを判定する
             var e2eDsn = Environment.GetEnvironmentVariable("SRDC_E2E_SENTRY_DSN");
             if (string.IsNullOrEmpty(e2eDsn))
             {
@@ -50,8 +50,6 @@ namespace SrdCompanion
                 return;
             }
             options.Dsn = e2eDsn;
-            options.RequestBodyCompressionLevel = System.IO.Compression.CompressionLevel.NoCompression;
-            options.AutoSessionTracking = false;
 #endif
         }
     }
