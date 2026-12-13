@@ -71,6 +71,29 @@ VRM モデル（VRM 0.x）は利用者が用意し、リポジトリには含め
 
 MVP を段階に分けて作り、各段で TestFlight に配って実機で触って確かめてから次へ進む。品質保証は自動化せず、単体テストも E2E も書かない。自動化するのはデプロイだけである。段ごとに作るものと確かめることは [docs/roadmap.md](docs/roadmap.md) にある。
 
+## リポジトリの中身
+
+| 場所 | 中身 |
+|---|---|
+| [app/](app/) | Unity 6000.3.30f1 のプロジェクト（Built-in RP、iOS のみ、bundle id com.ymat19.srdcompanion、iOS 26.0 以上）。段 0 では、起動するとアプリ名・版・ビルド番号・コミットを画面に出すだけ。 |
+| [app/Assets/Editor/BuildIOS.cs](app/Assets/Editor/BuildIOS.cs) | CI が呼ぶ書き出しスクリプト。Player Settings はここで毎回当てる。 |
+| [app/fastlane/](app/fastlane/) | ビルド番号の採番、match での署名、TestFlight への送信。 |
+| [.github/workflows/ios-testflight.yml](.github/workflows/ios-testflight.yml) | app/ かこの workflow を変えて main に push すると、TestFlight まで届ける。手動実行もできる。 |
+| [docs/](docs/) | 構成とロードマップ。 |
+
+## アプリの配り方
+
+main に push すると、macOS ランナーで次の順に進み、内部テスターが TestFlight から入れられる状態になる。流れの図は [docs/architecture.md](docs/architecture.md#デプロイの流れ) にある。
+
+| 順 | すること | 使う secret |
+|---|---|---|
+| 1 | TestFlight にある最新のビルド番号に 1 を足し、match（readonly）で配布用の証明書とプロファイルを取る | ASC_*、ASSETS_REPO_SSH_KEY |
+| 2 | Unity を入れて有効化し、iOS の Xcode プロジェクトへ書き出す。Unity の出力はすべてフィルタに通し、シリアルを含む行を伏せる | UNITY_* |
+| 3 | Unity のライセンスを返却する（前の段が失敗しても必ず行う） | UNITY_EMAIL、UNITY_PASSWORD |
+| 4 | Xcode でビルドして TestFlight に送り、処理が終わるまで待つ。届いたビルドの状態はジョブのサマリに出る | ASC_*、ASSETS_REPO_SSH_KEY |
+
+手元の Unity で app/ を開くときは 6000.3.30f1 を使う。版の違うエディタで開くと ProjectSettings が書き換わるので、その差分はコミットしない。
+
 ## secret の確認
 
 [.github/workflows/check-secrets.yml](.github/workflows/check-secrets.yml) は、GitHub に登録した secret（Aniwaffle、Claude、App Store Connect、素材リポジトリのデプロイ鍵と fastlane match、Unity のライセンス）を実際に使って、通るかどうかを確かめる手動実行の workflow である。結果はジョブのサマリに表で出る。Unity のシリアルの一部がログに出てしまうので、実行し終えたらその実行のログを削除すること。

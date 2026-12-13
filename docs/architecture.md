@@ -81,7 +81,7 @@ sequenceDiagram
 
 ## デプロイの流れ
 
-自動化するのはこの図だけで、テストは挟まない。アプリは main に push すると、GitHub の macOS ランナーで Unity から iOS に書き出し、fastlane match（readonly）で署名して TestFlight まで届く。バックエンドはイメージを GHCR に置き、自宅側のホストが systemd timer で自分から取りに行く。自宅の LAN を外から開けず、公開リポジトリに自宅用のランナーも置かないためである。バックエンドの秘密は age 鍵と sops で復号する。
+自動化するのはこの図だけで、テストは挟まない。アプリは main に push すると、GitHub の macOS ランナーでビルド番号を決めて fastlane match（readonly）で署名の素材を取り、Unity から iOS に書き出して Xcode でビルドし、TestFlight まで届く。ビルド番号は TestFlight にある最新の番号に 1 を足すので、手で数える必要はない。バックエンドはイメージを GHCR に置き、自宅側のホストが systemd timer で自分から取りに行く。自宅の LAN を外から開けず、公開リポジトリに自宅用のランナーも置かないためである。バックエンドの秘密は age 鍵と sops で復号する。
 
 ```mermaid
 flowchart LR
@@ -90,10 +90,11 @@ flowchart LR
   classDef custom fill:#cfe3ff,stroke:#2a63c7,color:#1b2230
   PUSH["main に push"]:::stock
   subgraph gha["GitHub Actions"]
-    MAC["macOS ランナー<br/>Unity 6.3 有効化 → iOS 書き出し"]:::config
-    SIGN["fastlane match（readonly）<br/>→ Xcode ビルド → TestFlight"]:::config
+    PREP["macOS ランナー<br/>ビルド番号を TestFlight の最新＋1 に<br/>fastlane match（readonly）"]:::config
+    MAC["Unity 6.3 有効化 → iOS 書き出し<br/>→ ライセンス返却"]:::config
+    SIGN["Xcode ビルド → TestFlight<br/>処理が終わるまで待つ"]:::config
     IMG["Linux ランナー<br/>バックエンドのイメージ → GHCR"]:::config
-    WF["workflow 2 本<br/>Unity のシリアルはログから伏せる"]:::custom
+    WF["workflow 2 本<br/>ios-testflight.yml（アプリ）<br/>Unity のシリアルはログから伏せる"]:::custom
   end
   TF["TestFlight → iPhone"]:::stock
   subgraph home["自宅のバックエンド用ホスト"]
@@ -101,7 +102,7 @@ flowchart LR
     KEY["age 鍵 ＋ sops で秘密を復号"]:::config
   end
   PUSH --> WF
-  WF --> MAC --> SIGN --> TF
+  WF --> PREP --> MAC --> SIGN --> TF
   WF --> IMG -.->|"2 分ごとに取りに行く"| PULL
   KEY --> PULL
 ```
