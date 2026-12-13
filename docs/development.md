@@ -48,20 +48,48 @@ mise exec -- sentry issue view tmp-on/SRDCOMPANION-APP-1                # 1 件�
 mise exec -- sentry log list tmp-on/srdcompanion-backend --limit 50     # ログ。-q 'severity:error' で絞る。log tail で流し続ける
 ```
 
-## Unity でコンパイルだけを確かめる
+## Unity で確かめる
 
-C# を変えたら、CI を回す前に開発機の Unity 6000.7.0f1 で app/ のコピーを開き、コンパイルだけを確かめる。シーンは CI の Unity がビルドのたびに組み立てる（app/Assets/SrdCompanion/Editor/SceneBuilder.cs）ので、手元では開かない。エディタを直に起動すると、NixOS ではライセンスのクライアントが libicu を見つけられずに落ちるので、Unity Hub の FHS 環境の中で動かす。
+C# を変えたら、CI を回す前に、開発機の Unity 6000.3.30f1（プロジェクトと同じ版）で、app/ のコピーを使って確かめる。手元で確かめられるのは、コンパイル、エディタのスクリプト（ProjectConfig、SentryConfig、AnimatorBuilder、SceneBuilder）、iOS の Xcode プロジェクトの書き出し（`#if UNITY_IOS` の中のコンパイルを含む）、描画なしの Linux の実行ファイルの起動である。Swift のプラグインのコンパイルと、実機での動きは、CI の Xcode のビルドと TestFlight でしか確かめられない。
+
+6000.3.30f1 と iOS Build Support は、Unity Hub のコマンドラインで入れてある。入った場所は ~/Unity/Hub/Editor/6000.3.30f1 で、大きさは 9.6GB。消すときは、このディレクトリを消す。
 
 ```sh
-rsync -a --exclude Library --exclude fastlane app/ <作業用>/app/
-nice -n 19 taskset -c 0-3 \
-  "$(sed -n 's/.*"\(\/nix\/store\/[^"]*unityhub-fhs-env\)".*/\1/p' "$(readlink -f "$(command -v unityhub)")")" \
-  ~/Unity/Hub/Editor/6000.7.0f1/Editor/Unity -batchmode -nographics -quit \
-  -projectPath <作業用>/app -logFile <作業用>/compile.log
-grep 'error CS' <作業用>/compile.log
+unityhub -- --headless install --version 6000.3.30f1 --changeset 2fdaaa454674 --module ios
 ```
 
-ライセンスは手元の既存のもので通る。手元の 6000.7.0f1 はプロジェクトの 6000.3.30f1 と違うが、そろえるにはエディタと iOS モジュール（約 10GB）か、CI と同じ Docker イメージ（5.6GB）が要り、開発機のディスクに空きがないので、そろえていない。このため手元で確かめられるのは、自前の C# がコンパイルを通るかまでである。パッケージ側の 51 件のエラー（版の差による廃止扱いなど）でエディタのスクリプトの実行までは進めず、iOS に限る `#if UNITY_IOS` の中と Swift のプラグインは、CI の書き出しと Xcode のビルドでしか確かめられない。版が違うので、コピーの ProjectSettings の差分は repo に戻さない。
+エディタを直に起動すると、NixOS ではライセンスのクライアントが libicu を見つけられずに落ちる。そのため、Unity Hub の FHS 環境の中で動かす。ライセンスは手元の既存のもので通る。
+
+```sh
+fhs=$(sed -n 's/.*"\(\/nix\/store\/[^"]*unityhub-fhs-env\)".*/\1/p' "$(readlink -f "$(command -v unityhub)")")
+unity=~/Unity/Hub/Editor/6000.3.30f1/Editor/Unity
+rsync -a --exclude Library --exclude fastlane app/ <作業用>/app/
+```
+
+コンパイルだけを確かめるときは、次のように開いて閉じる。ログの `error CS` が 0 件なら通っている。
+
+```sh
+nice -n 19 taskset -c 0-3 "$fhs" $unity -batchmode -nographics -quit \
+  -projectPath <作業用>/app -logFile <作業用>/compile.log
+```
+
+iOS の書き出しは、CI の export ジョブと同じ BuildIOS.Build を走らせる。素材（VRM と待機アニメ）は、CI と同じ assets.sh で、作業用のコピーにだけ写す。DSN には、名前が解決されない仮の値を入れて、どこにも送らないようにする。Library のない状態から 3 分ほどで、<作業用>/xcode に Xcode プロジェクトができる。
+
+```sh
+mkdir -p <作業用>/fetch/.github/scripts <作業用>/fetch/tmp
+cp -r .github/scripts/ios <作業用>/fetch/.github/scripts/ && ln -s <作業用>/app <作業用>/fetch/app
+(cd <作業用>/fetch && RUNNER_TEMP=$PWD/tmp ASSETS_REPO=https://github.com/ymat19/SrdCompanion-assets.git \
+  GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=credential.helper GIT_CONFIG_VALUE_0='!gh auth git-credential' \
+  bash .github/scripts/ios/assets.sh fetch IMERIS)
+BUILD_NUMBER=0 AVATAR_NAME=IMERIS BUNDLE_ID=com.ymat19.srdcompanion TEAM_ID=GQS8X89U4M \
+  XCODE_PROJECT_DIR=<作業用>/xcode SENTRY_DSN_APP=https://public@sentry.invalid/1 \
+  nice -n 19 taskset -c 0-3 "$fhs" $unity -batchmode -nographics -quit -buildTarget iOS \
+  -projectPath <作業用>/app -logFile <作業用>/ios.log -executeMethod SrdCompanion.Editor.BuildIOS.Build
+```
+
+Linux の実行ファイルは、SceneBuilder でシーンを組み、BuildPipeline.BuildPlayer で StandaloneLinux64 に書き出す、使い捨てのエディタのスクリプトをコピーの中に置いて作る（repo には置かない）。起動は `-batchmode -nographics` で行い、ログに起動時の [App] start の行と例外がないかを見る。6000.3.30f1 の実行ファイルは、Xvfb の上で描画ありで起動すると、画面を作る所で落ちる（6000.7.0f1 の実行ファイルでは描けた）。画面を撮って確かめることは、いまはできない。
+
+作業用のコピーと書き出したものは大きい（Library と Xcode プロジェクトで 2GB ほど）ので、確かめ終えたら消す。手元で動かしたエディタと実行ファイルは、ホームの ~/.config/unity3d/ymat19（プロジェクトの companyName の名前）に、プロジェクトごとの設定と Sentry の送れなかったログの置き場を作るので、これも消す。版が違うエディタで開いたときと同じく、コピーの ProjectSettings の差分は repo に戻さない。
 
 ## アプリを配る
 
