@@ -61,6 +61,9 @@ namespace SrdCompanion.Editor
             scaler.referenceResolution = new Vector2(1080, 1920);
             var userWindow = MessageWindow(canvas.transform, "UserMessageWindow", font, new Vector2(0.05f, 0.28f), new Vector2(0.95f, 0.37f));
             var characterWindow = MessageWindow(canvas.transform, "CharacterMessageWindow", font, new Vector2(0.05f, 0.13f), new Vector2(0.95f, 0.27f));
+            // SimpleMessageWindow は autoHide のとき、文字を出し終えて PostGap 待つと、声の長さに関係なく自分で消える
+            // （ビルド 325 では読み上げの途中で消えた）。返答の吹き出しは、AIAvatar が文ごとの声の終わり（OnSayEnd）で消す。
+            Set(characterWindow, ("autoHide", false));
 
             // 並びは、本家 eb5ad8f の Extension/VRM/AIAvatarVRM.prefab（この repo には写していない）と同じく、AIAvatar、
             // ModelController、FaceController、SpeechController、DialogProcessor、LLMContentProcessor、マイク、AudioSource、

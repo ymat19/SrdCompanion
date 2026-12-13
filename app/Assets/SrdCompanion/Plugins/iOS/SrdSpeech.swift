@@ -4,9 +4,8 @@ import os
 import UIKit
 
 // SpeechAnalyzerListener.cs から呼ぶ。マイクの音声を SpeechPipeline に流し、出来事を (種類, 文字) の組で C# に返す。
-// 種類は permission、session、model、format、listening、level（"音量 dB|渡した秒数|タップの回数|AnalyzerInput の回数|エンジンの状態"）、
-// delay（5 秒ごと。結果が指す音声を渡してから結果が届くまでの秒数）、partial、final（SpeechTranscriber の結果そのもの）、
-// turn（話し終えたとみなした文）、error。
+// 種類は permission、session、model、format、listening、level（"音量 dB|エンジンの状態"）、partial、final（聞き取っている
+// 間の SpeechTranscriber の結果）、turn（話し終えたとみなした文）、error。
 public typealias SrdSpeechCallback = @convention(c) (UnsafePointer<CChar>?, UnsafePointer<CChar>?) -> Void
 
 @_cdecl("SrdSpeech_Start")
@@ -34,12 +33,7 @@ final class SrdSpeech: @unchecked Sendable {
     // 以下はマイクのスレッドと、画面へ知らせるループの両方が触るので、lock の中で触る。
     private let lock = NSLock()
     private var peak: Float = 0
-    private var fedSeconds: Double = 0
     private var feedError: String?
-    private var tapCount = 0
-    private var inputCount = 0
-    private var partialDelays: [Double] = []
-    private var finalDelays: [Double] = []
     // 話し終えたかの判定。秒は解析器の時間軸の上の位置。
     private var listening = true
     private var silenceSeconds: Double = 0
@@ -71,12 +65,6 @@ final class SrdSpeech: @unchecked Sendable {
         emit("permission", "許可された")
 
         let pipeline = SpeechPipeline { [weak self] kind, text in self?.emit(kind, text) }
-        pipeline.onDelay = { [weak self] isFinal, seconds in
-            guard let self else { return }
-            lock.lock()
-            if isFinal { finalDelays.append(seconds) } else { partialDelays.append(seconds) }
-            lock.unlock()
-        }
         pipeline.onResult = { [weak self] isFinal, text, start, end in
             self?.receive(isFinal: isFinal, text: text, start: start, end: end)
         }
@@ -96,32 +84,17 @@ final class SrdSpeech: @unchecked Sendable {
             restartEngine("start")
         }
 
-        var tick = 0
         while true {
             try await Task.sleep(for: .milliseconds(250))
-            tick += 1
             finishTurnIfSilent()
-            // 5 秒ごとに、その間に届いた結果の遅れをまとめて出す（結果ごとに出すとログが多すぎる）。
-            if tick % 20 == 0 {
-                lock.lock()
-                let partials = partialDelays
-                let finals = finalDelays
-                partialDelays = []
-                finalDelays = []
-                lock.unlock()
-                emit("delay", "途中経過 \(Self.summarize(partials))  確定 \(Self.summarize(finals))")
-            }
             lock.lock()
             let level = peak > 0 ? 20 * log10(peak) : -160
-            let seconds = fedSeconds
             let error = feedError
-            let taps = tapCount
-            let inputs = inputCount
             peak = 0
             feedError = nil
             lock.unlock()
             let running = engine.isRunning ? "running" : "stopped"
-            emit("level", String(format: "%.0f|%.1f", level, seconds) + "|\(taps)|\(inputs)|\(running)")
+            emit("level", String(format: "%.0f", level) + "|\(running)")
             if let error {
                 emit("error", error)
             }
@@ -154,7 +127,11 @@ final class SrdSpeech: @unchecked Sendable {
         engine.prepare()
         do {
             try engine.start()
-            emit("listening", "聞いている（\(reason)）")
+            lock.lock()
+            let active = listening
+            lock.unlock()
+            // 返答の間にエンジンを付け直しても（前面に戻ったときなど）、聞き取りを止めていることは変わらない。
+            emit("listening", active ? "聞いている（\(reason)）" : "止めている（アバターが返答している。\(reason) でエンジンは付け直した）")
         } catch {
             emit("error", "マイクを始められなかった（\(reason)）: \(error)")
         }
@@ -210,9 +187,6 @@ final class SrdSpeech: @unchecked Sendable {
     }
 
     private func feed(_ buffer: AVAudioPCMBuffer) {
-        lock.lock()
-        tapCount += 1
-        lock.unlock()
         var bufferPeak: Float = 0
         if let samples = buffer.floatChannelData?[0] {
             for i in 0..<Int(buffer.frameLength) {
@@ -220,11 +194,9 @@ final class SrdSpeech: @unchecked Sendable {
             }
         }
         do {
-            let seconds = try pipeline?.feed(buffer) ?? 0
+            try pipeline?.feed(buffer)
             lock.lock()
-            inputCount = pipeline?.inputCount ?? 0
             peak = max(peak, bufferPeak)
-            fedSeconds += seconds
             lock.unlock()
         } catch {
             lock.lock()
@@ -246,10 +218,14 @@ final class SrdSpeech: @unchecked Sendable {
         emit("listening", "\(value ? "聞いている（返答が終わった）" : "止めている（アバターが返答している）"): \(Self.describe(AVAudioSession.sharedInstance()))")
     }
 
+    // 返答の間（listening が false）と、渡し終えた範囲より前を指す結果は捨て、画面にも出さない。SpeechTranscriber は
+    // 止めずに動かし続けるので、捨てないと返答中の声や話しかけが、応答しないまま画面に残る（ビルド 325）。
     private func receive(isFinal: Bool, text: String, start: Double, end: Double) {
         lock.lock()
-        defer { lock.unlock() }
-        guard listening, start >= ignoreBefore else { return }
+        guard listening, start >= ignoreBefore else {
+            lock.unlock()
+            return
+        }
         if isFinal {
             finalizedText += text
             volatileText = ""
@@ -258,6 +234,8 @@ final class SrdSpeech: @unchecked Sendable {
         }
         latestEnd = max(latestEnd, end)
         lastChangeAt = ProcessInfo.processInfo.systemUptime
+        lock.unlock()
+        emit(isFinal ? "final" : "partial", text)
     }
 
     // SpeechTranscriber は文を確定させる時機を自分で決め、話し終えたかは知らせないので、文字がしばらく
@@ -276,13 +254,6 @@ final class SrdSpeech: @unchecked Sendable {
         ignoreBefore = latestEnd
         lock.unlock()
         emit("turn", text)
-    }
-
-    // 件数と、最小・中央・最大の秒数。
-    private static func summarize(_ delays: [Double]) -> String {
-        guard !delays.isEmpty else { return "0 件" }
-        let sorted = delays.sorted()
-        return String(format: "%d 件 最小 %.2f 秒 中央 %.2f 秒 最大 %.2f 秒", sorted.count, sorted[0], sorted[sorted.count / 2], sorted[sorted.count - 1])
     }
 
     private static func describe(_ session: AVAudioSession) -> String {

@@ -6,17 +6,13 @@ import Speech
 // SpeechAnalyzer に音声を流し、SpeechTranscriber の結果を受け取る。マイクや Unity には触らない（SrdSpeech.swift が
 // 持つ）。流し方は Apple の見本 "Bringing advanced speech-to-text capabilities to your app" に合わせている。
 final class SpeechPipeline: @unchecked Sendable {
-    // 状態の知らせ（種類, 文字）。種類は model、partial、final、error。
+    // 状態の知らせ（種類, 文字）。種類は model、error。
     private let report: @Sendable (String, String) -> Void
     private var input: AsyncStream<AnalyzerInput>.Continuation?
     private var analyzer: SpeechAnalyzer?
     private var converter: AVAudioConverter?
     private var progressObservation: NSKeyValueObservation?
     private(set) var format: AVAudioFormat?
-    // 解析器に AnalyzerInput を渡した回数。音声が解析器まで届いているかを、ログで確かめるために数える。
-    private(set) var inputCount = 0
-    // 結果が届くまでの遅れを知らせる（確定か, 秒）。秒は、結果が指す音声の終わりを渡してから、届くまで。
-    var onDelay: (@Sendable (Bool, Double) -> Void)?
     // SpeechTranscriber の結果を知らせる（確定か, 文字, 指す音声の始まりと終わりの秒）。
     var onResult: (@Sendable (Bool, String, Double, Double) -> Void)?
 
@@ -27,11 +23,10 @@ final class SpeechPipeline: @unchecked Sendable {
         return fedAudio
     }
 
-    // 解析器の時間軸の上で、渡した音声の終わり（秒）と、渡した時刻（systemUptime）の組。AnalyzerInput に
-    // bufferStartTime を付けないので、解析器の時間軸は渡した長さの累計と一致する。feed と結果の読み取りが触る。
+    // AnalyzerInput に bufferStartTime を付けないので、解析器の時間軸は渡した長さの累計と一致する。
+    // feed（マイクのスレッド）と fedSeconds（ほかのスレッド）が触る。
     private let marksLock = NSLock()
     private var fedAudio: Double = 0
-    private var fedMarks: [(audioEnd: Double, uptime: TimeInterval)] = []
 
     init(report: @escaping @Sendable (String, String) -> Void) {
         self.report = report
@@ -77,8 +72,6 @@ final class SpeechPipeline: @unchecked Sendable {
             do {
                 for try await result in transcriber.results {
                     let text = String(result.text.characters)
-                    report(result.isFinal ? "final" : "partial", text)
-                    self?.measureDelay(isFinal: result.isFinal, audioEnd: result.range.end)
                     self?.onResult?(result.isFinal, text, result.range.start.seconds, result.range.end.seconds)
                 }
                 report("error", "SpeechTranscriber の結果が終わった")
@@ -89,32 +82,14 @@ final class SpeechPipeline: @unchecked Sendable {
         try await analyzer.start(inputSequence: sequence)
     }
 
-    // 1 回分の音声を、解析器の形式に変えて流す。流した長さ（秒）を返す。
-    func feed(_ buffer: AVAudioPCMBuffer) throws -> Double {
-        guard let format, let input else { return 0 }
+    // 1 回分の音声を、解析器の形式に変えて流す。
+    func feed(_ buffer: AVAudioPCMBuffer) throws {
+        guard let format, let input else { return }
         let converted = try convert(buffer, to: format)
-        let seconds = Double(converted.frameLength) / format.sampleRate
         marksLock.lock()
-        fedAudio += seconds
-        fedMarks.append((fedAudio, ProcessInfo.processInfo.systemUptime))
-        // 結果は数十秒より前の音声を指さないので、直近の数分だけ残す。
-        if fedMarks.count > 4000 { fedMarks.removeFirst(2000) }
+        fedAudio += Double(converted.frameLength) / format.sampleRate
         marksLock.unlock()
         input.yield(AnalyzerInput(buffer: converted))
-        inputCount += 1
-        return seconds
-    }
-
-    private func measureDelay(isFinal: Bool, audioEnd: CMTime) {
-        guard let onDelay, audioEnd.isNumeric else { return }
-        let end = audioEnd.seconds
-        let now = ProcessInfo.processInfo.systemUptime
-        marksLock.lock()
-        let fedAt = fedMarks.first(where: { $0.audioEnd >= end - 0.001 })?.uptime
-        marksLock.unlock()
-        if let fedAt {
-            onDelay(isFinal, now - fedAt)
-        }
     }
 
     // Apple の見本の BufferConverter と同じ。
