@@ -19,7 +19,6 @@ concurrency:
 env:
   UNITY_VERSION: 6000.3.30f1
   UNITY_CHANGESET: 2fdaaa454674
-  UNITY_APP: /Applications/Unity/Unity.app/Contents/MacOS/Unity
   ASSETS_REPO: git@github.com:ymat19/SrdCompanion-assets.git
   FASTLANE_SKIP_UPDATE_CHECK: "1"
   FASTLANE_HIDE_TIMESTAMP: "1"
@@ -87,6 +86,11 @@ jobs:
           sudo installer -pkg "$dl/ios.pkg" -target /
           rm -rf "$dl"
           find /Applications/Unity -maxdepth 4 -type d -name iOSSupport
+          # pkg は版ごとのフォルダ（Unity-<版>）に入る。
+          app=$(find /Applications/Unity -maxdepth 5 -path "*/Unity.app/Contents/MacOS/Unity" -type f | head -n1)
+          test -x "$app"
+          echo "UNITY_APP=$app" >> "$GITHUB_ENV"
+          echo "UNITY_APP=$app"
           df -h /
 
       # Unity は有効化のとき、最後のグループだけ伏せたシリアルをログに出す。
