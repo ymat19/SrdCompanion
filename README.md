@@ -1,11 +1,4 @@
-# SrdCompanionmain に push すると、3 つのジョブが同時に始まり、5 分前後で内部テスターが TestFlight から入れられる状態になる。流れの図と、各手で縮めた時間は [docs/architecture.md](docs/architecture.md#アプリが-testflight-に届くまで) にある。
-
-| ジョブ | ランナー | すること | 使う secret |
-|---|---|---|---|
-| export | Linux | TestFlight にある最新のビルド番号に 1 を足し、Unity 入りのイメージ（unityci/editor）で有効化して iOS の Xcode プロジェクトへ書き出し、ライセンスを返却する（失敗しても必ず返す）。Library は actions/cache に置く。Unity の出力はすべてフィルタに通し、シリアルとその一部を伏せる | ASC_*、UNITY_* |
-| ship | macOS | export と並行して match（readonly）で署名の素材を鍵束に入れ、Xcode プロジェクトが上がりしだい ipa を作り、App Store Connect API の build uploads で直送する（失敗したら altool で送り直す）。Apple の処理は待たない | ASSETS_REPO_SSH_KEY、ASC_* |
-| confirm | Linux | Apple の処理が済み、内部グループ「Internal」のテスターに配られたことを確かめ、ジョブのサマリに出す | ASC_* |
-
+# SrdCompanion
 
 Spatial Reality Display（Sony ELF-MN1）向けAIコンパニオン。VRMアバターを表示し、音声で会話できる。アプリは iPhone / iPad で動かす。
 
@@ -82,11 +75,14 @@ MVP を段階に分けて作り、各段で TestFlight に配って実機で触�
 
 | 場所 | 中身 |
 |---|---|
-| [app/](app/) | Unity 6000.3.30f1 のプロジェクト（Built-in RP、iOS のみ、bundle id com.ymat19.srdcompanion、iOS 26.0 以上）。段 0 では、起動するとアプリ名・版・ビルド番号・コミットを画面に出すだけ。 |
-| [app/Assets/Editor/BuildIOS.cs](app/Assets/Editor/BuildIOS.cs) | CI が呼ぶ書き出しスクリプト。Player Settings はここで毎回当てる。 |
+| [app/](app/) | Unity 6000.3.30f1 のプロジェクト（Built-in RP、iOS のみ、bundle id com.ymat19.srdcompanion、iOS 26.0 以上）。段 1 では、起動すると IMERIS が端末画面に立ち、待機アニメで呼吸し、まばたきし、カメラを見る。画面の下に版・ビルド番号・アバター名・コミットを小さく出す。 |
+| [app/Assets/Scripts/AvatarStage.cs](app/Assets/Scripts/AvatarStage.cs) | StreamingAssets の VRM を実行時に読み込み、待機アニメ・まばたき・視線・カメラの構図を付ける。 |
+| [app/Assets/ChatdollKit/](app/Assets/ChatdollKit/) | ChatdollKit v0.8.16 のソースの写し（Apache-2.0）。unitypackage でしか配られないため。中身と外した物は VENDOR.md にある。 |
+| [app/Assets/Editor/BuildIOS.cs](app/Assets/Editor/BuildIOS.cs) | CI が呼ぶ書き出しスクリプト。Player Settings、待機アニメの AnimatorController、VRM のシェーダーはここで毎回当てる。 |
 | [app/fastlane/](app/fastlane/) | match での署名、プロファイルの適用と ipa の作成、API 直送が失敗したときの altool での送信。 |
 | [.github/scripts/asc_upload.py](.github/scripts/asc_upload.py) | ipa を App Store Connect API の build uploads で直送する。 |
-| [.github/workflows/ios-testflight.yml](.github/workflows/ios-testflight.yml) | app/、この workflow、.github/scripts/ を変えて main に push すると、TestFlight まで届ける。手動実行もできる。 |
+| [.github/scripts/fetch_assets.sh](.github/scripts/fetch_assets.sh) | 素材リポジトリから、選んだ VRM と待機アニメだけを app/ に写す。写した先は .gitignore で守り、公開リポジトリには入れない。 |
+| [.github/workflows/ios-testflight.yml](.github/workflows/ios-testflight.yml) | app/、この workflow、.github/scripts/ を変えて main に push すると、TestFlight まで届ける。手動実行では、取り込む VRM の名前を avatar で選べる（切り替えの本実装は段 5）。 |
 | [docs/](docs/) | 構成とロードマップ。 |
 
 ## アプリの配り方
@@ -95,7 +91,7 @@ main に push すると、3 つのジョブが同時に始まり、5 分前後�
 
 | ジョブ | ランナー | すること | 使う secret |
 |---|---|---|---|
-| export | Linux | TestFlight にある最新のビルド番号に 1 を足し、Unity 入りのイメージ（unityci/editor）で有効化して iOS の Xcode プロジェクトへ書き出し、ライセンスを返却する（失敗しても必ず返す）。Library は actions/cache に置く。Unity の出力はすべてフィルタに通し、シリアルとその一部を伏せる | ASC_*、UNITY_* |
+| export | Linux | 素材リポジトリから VRM（既定は IMERIS、手動実行の avatar で選べる）と待機アニメを写し、TestFlight にある最新のビルド番号に 1 を足し、Unity 入りのイメージ（unityci/editor）で有効化して iOS の Xcode プロジェクトへ書き出し、ライセンスを返却する（失敗しても必ず返す）。Library は暗号化して actions/cache に置き、Xcode プロジェクトも暗号化して ship に渡す（ライセンス素材が入り、公開リポジトリの成果物やキャッシュは外から読めるため。受け渡しの成果物は受け取ったらすぐ消す）。Unity の出力はすべてフィルタに通し、シリアルとその一部を伏せる | ASC_*、UNITY_* |
 | ship | macOS | export と並行して match（readonly）で署名の素材を鍵束に入れ、Xcode プロジェクトが上がりしだい ipa を作り、App Store Connect API の build uploads で直送する（失敗したら altool で送り直す）。Apple の処理は待たない | ASSETS_REPO_SSH_KEY、ASC_* |
 | confirm | Linux | Apple の処理が済み、内部グループ「Internal」のテスターに配られたことを確かめ、ジョブのサマリに出す | ASC_* |
 

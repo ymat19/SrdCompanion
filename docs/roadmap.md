@@ -2,6 +2,8 @@
 
 2026-12-13 時点の案。各段で TestFlight に配り、オーナーが実機で触って確かめてから次の段へ進む。自動テストは作らず、各段の終わりはオーナーの実機確認が通った時点とする。構成は [architecture.md](architecture.md) のとおり。図の色は、青が自前で書く段、黄がオーナーが実機で確かめることを表す。
 
+2026-12-13 の時点で、段 0 はオーナーの実機確認が済んでいる。段 1 はビルド 298 で TestFlight に届き、実機確認を待っている。
+
 ## 段の並びと、それぞれで確かめること
 
 段 0 と段 1 で、配って触れる道を先に通す。段 2 で、話して返事が来るところまでをつなぐ。そのあと ELF-MN1 への表示、表情と割り込み、仕上げと進む。ドキュメントからは判断できない 2 つのリスクは、それが出る段で確かめる。ELF-MN1 の抜き差しは段 3、返答の音声が自分の割り込みを誤って起こさないかは段 4 で見る。
@@ -30,7 +32,7 @@ flowchart LR
 | 段 | 自前で書くもの | 設定だけで使うもの | 確かめるのに必要なもの | うまくいかなかったとき |
 |---|---|---|---|---|
 | 0 配る道 | workflow 2 本（アプリ、バックエンド）、Unity のシリアルをログで伏せる処理、自宅側の pull の timer | Unity プロジェクトの作成（Built-in RP、bundle id com.ymat19.srdcompanion）、fastlane match、自宅のバックエンド用ホスト（docker、age 鍵） | iPhone と TestFlight。自宅の Wi-Fi。 | ディスクは足りた。配布が遅ければ、書き出しを Linux に移して macOS と並行させ、送信を API 直送にする（済み。push から約 5 分）。 |
-| 1 IMERIS が立つ | VRM の取り込みスクリプト（素材リポジトリ → StreamingAssets、CI では読み取り専用のデプロイ鍵で取得） | UniVRM 0.x、ChatdollKit の VRM 拡張、AnimeGirlIdleAnimations の待機、視線の Target | iPhone。 | ChatdollKit と Unity 6.3 の組み合わせで書き出せなければ、Unity 6.0 に下げる。 |
+| 1 IMERIS が立つ | VRM と待機アニメの取り込みスクリプト（素材リポジトリ → StreamingAssets と Assets、CI では読み取り専用のデプロイ鍵で取得）、実行時に VRM を読み込んで待機・まばたき・視線・構図を付ける AvatarStage、素材を含む Library と Xcode プロジェクトの暗号化 | UniVRM 0.x（v0.127.2）、ChatdollKit v0.8.16 の VRMBlink（ソースを写した）、AnimeGirlIdleAnimations の AGIA_Idle_generic_01、VRMLookAtHead の Target | iPhone。 | ChatdollKit と Unity 6.3 の組み合わせは書き出せた（ビルド 298）。実機でモデルが後ろを向く、構図がずれるなら AvatarStage のカメラ位置を直す。 |
 | 2 話して返事が来る | SpeechAnalyzer の Swift プラグインと ChatdollKit への差し込み、Claude 中継（約 200 行）、AIAvatarKit の server.py とキャラクター定義 | AIAvatarKit の HTTP サーバー、Aniwaffle（Nagi）、吹き出し、uLipSync、二重に音声を合成しない設定、Bearer 認証 | iOS 26 の iPhone（SpeechAnalyzer が iOS 26 から）。日本語の認識モデルを初回にダウンロードするための回線。 | 最初の声が遅ければ、中継とバックエンドのどこで時間がかかっているかをログの時刻で見る。 |
 | 3 ELF-MN1 | 表示切り替えのコントローラ | SRD プラグインの PortraitSRDisplayManager、ELF-MN1 がつながっていなくても起動する設定、External accessory の許可 | ELF-MN1 と、USB-C で映像を出せる iPhone。 | 起動後の抜き差しから戻れなければ、iOS の外部アクセサリ通知を見て自前でつなぎ直す（1 日程度）。 |
 | 4 表情・割り込み | キャラクター定義に表情タグの指示を足す、身振りの登録 | ChatdollKit の割り込み（話している間もマイクを止めない）、IMERIS 独自の表情はそのまま使える | iPhone（ELF-MN1 はあってもなくてもよい）。 | 返答の音声で割り込みが誤って起きるなら、返答も Swift 側で鳴らし、口パク用の音量だけを Unity に返す（2〜5 日の追加）。 |
