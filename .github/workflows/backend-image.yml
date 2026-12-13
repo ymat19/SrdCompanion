@@ -26,6 +26,7 @@ jobs:
         with:
           context: backend
           push: true
+          build-args: REVISION=${{ github.sha }}
           tags: |
             ghcr.io/ymat19/srdcompanion-backend:latest
             ghcr.io/ymat19/srdcompanion-backend:${{ github.sha }}
