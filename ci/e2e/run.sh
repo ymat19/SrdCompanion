@@ -84,8 +84,11 @@ system = [m["content"] for r in reqs for m in json.loads(r["body"])["messages"] 
 left = [p for p in ("{faces}", "{animations}", "{outfits}") if any(p in s for s in system)]
 sys.exit(f"システムプロンプトが埋まっていない: {left}" if left or not system else 0)' || status=1
 # アプリのエラーと例外（Sentry Unity SDK が WireMock に送ったもの）が 0 件か。あれば一覧を出す
+# envelope は Sentry 公式の Python SDK のパーサーで読む（版は固定）
+python3 -m venv "$OUT/sentry-venv"
+"$OUT/sentry-venv/bin/pip" install --quiet --disable-pip-version-check 'sentry-sdk==2.78.0'
 curl -fs -X POST "$UPSTREAM/__admin/requests/find" -H 'Content-Type: application/json' -d '{"method":"POST","urlPathPattern":"/api/[0-9]+/envelope/"}' \
-  | python3 "$HERE/app-errors.py" || status=1
+  | "$OUT/sentry-venv/bin/python" "$HERE/app-errors.py" || status=1
 unmatched=$(curl -fs "$UPSTREAM/__admin/requests/unmatched" | python3 -c 'import json,sys; print(len(json.load(sys.stdin)["requests"]))')
 (( unmatched == 0 )) || { echo "::error::上流への想定外のリクエストが $unmatched 件"; curl -fs "$UPSTREAM/__admin/requests/unmatched" | head -c 2000; status=1; }
 
