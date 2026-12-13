@@ -186,7 +186,7 @@ flowchart LR
 | match の合言葉と成果物の暗号化の鍵は、それぞれ独立した秘密にする | デプロイ鍵から導くと、デプロイ鍵を入れ替えたときに match の暗号まで解けなくなる結びつきが、外から読めない |
 | 自宅のホストは自分の中で age の鍵を作り、公開鍵だけを repo に置く。暗号文はリリースのアセットに置き、ホストが取りに行く | 自宅の LAN は外から開けず、ホストに秘密を手で置かない。GHCR ではなくリリースにしたのは、GHCR の新しいパッケージは非公開で作られて公開に変える API がなく、リリースならホストが curl 1 本で取れるため |
 
-秘密を足すときは、1Password に項目を作り、secrets.op.env に 1 行足して、使うジョブの op-load.py の引数に名前を足す。ホストに配るなら、[backend-secrets.yml](../.github/workflows/backend-secrets.yml) の BACKEND_SECRETS に足す。1Password の値を変えたら、ホストに配る物は backend-secrets を手で実行し直す。
+秘密を足すときは、1Password に項目を作り、secrets.op.env に 1 行足して、使うジョブの op-load.py の引数に名前を足す。ホストに配るなら、[backend-secrets.yml](../.github/workflows/backend-secrets.yml) の BACKEND_SECRETS に足す。1Password の値を変えたら、ホストに配る物は backend-secrets を手で実行し直す。ホストに配るファイルは、値を単引用符で囲んだ `NAME='値'` の形にする。docker compose は `--env-file` の引用符のない値の中の `$` を変数として展開し、警告を出すだけで黙って壊すためである（公式の文書の .env の書式で、単引用符の値はそのまま使われる）。単引用符の中では `\` が直後の `'` を逃がすので、`'`、`\`、改行を含む値は、backend-secrets が暗号化の前に名前を添えて止める。1Password で値を作るときは、これらの文字を含めない。
 
 ## ログ収集
 

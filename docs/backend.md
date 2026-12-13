@@ -136,7 +136,7 @@ WebSocket は、最初の塊が文の長さによらず 0.4〜0.6 秒で届き�
 秘密は、[development.md の「秘密を読む」](development.md#秘密を読む)の手順で、ANIWAFFLE_API_KEY、CLAUDE_CODE_OAUTH_TOKEN、APP_TOKEN の 3 つを `$r/secrets.env` に読んでから、次を実行する。SENTRY_DSN_BACKEND は読まない。手元から送ったものが、自宅のホストの記録（環境 home）と混ざるためである。
 
 ```sh
-sed -n 's/^APP_TOKEN=\(.*\)/Authorization: Bearer \1/p' $r/secrets.env > $r/auth.h
+sed -n "s/^APP_TOKEN='\(.*\)'$/Authorization: Bearer \1/p" $r/secrets.env > $r/auth.h
 
 cd backend
 nice -n 19 docker compose -p srdc-dev --env-file $r/secrets.env up -d --build
