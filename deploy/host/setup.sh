@@ -9,7 +9,7 @@ until ping -c1 -W2 deb.debian.org >/dev/null 2>&1; do sleep 2; done
 export DEBIAN_FRONTEND=noninteractive
 apt-get update
 apt-get install -y --no-install-recommends \
-  ca-certificates curl git docker.io docker-compose avahi-daemon libnss-mdns
+  ca-certificates curl git docker.io docker-cli docker-compose avahi-daemon libnss-mdns
 
 if [ "$(sops --version 2>/dev/null | awk 'NR==1{print $2}')" != "$sops_version" ]; then
   base=https://github.com/getsops/sops/releases/download/v$sops_version
