@@ -17,6 +17,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      # 自宅のホストは、backend/ の中身から決まるこのタグのイメージを取れるまで、新しい compose に切り替えない。
+      - id: tree
+        run: echo "hash=$(git rev-parse HEAD:backend)" >> "$GITHUB_OUTPUT"
       - uses: docker/login-action@v3
         with:
           registry: ghcr.io
@@ -31,6 +34,7 @@ jobs:
           tags: |
             ghcr.io/ymat19/srdcompanion-backend:latest
             ghcr.io/ymat19/srdcompanion-backend:${{ github.sha }}
+            ghcr.io/ymat19/srdcompanion-backend:tree-${{ steps.tree.outputs.hash }}
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}

@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# timer から呼ばれ、main の compose と GHCR のイメージ、GitHub の secret から作った暗号文に追従する。
+# timer から呼ばれ、main の compose と GHCR のイメージ、1Password の秘密から作った暗号文に追従する。
 set -euo pipefail
 
 repo=ymat19/SrdCompanion
+image=ghcr.io/ymat19/srdcompanion-backend
 src=/var/lib/srdcompanion/repo
 run=/run/srdcompanion
 
@@ -11,6 +12,14 @@ if [ ! -d "$src/.git" ]; then
   git -C "$src" sparse-checkout set backend
 fi
 git -C "$src" fetch --depth 1 origin main
+# 新しい compose が古いイメージで動かないよう、backend-image.yml が backend/ の中身ごとに付けるタグの
+# イメージを取れてから、compose ごと切り替える。まだ無ければ、いまのまま次の回を待つ。
+tree=$(git -C "$src" rev-parse FETCH_HEAD:backend)
+if ! docker pull --quiet "$image:tree-$tree" > /dev/null 2>&1; then
+  echo "backend/ $tree のイメージがまだないので切り替えない"
+  exit 0
+fi
+docker tag "$image:tree-$tree" "$image:latest"
 git -C "$src" reset --hard FETCH_HEAD
 
 # backend-secrets.yml が、このホストの公開鍵だけを受け手にして置いた暗号文。メモリ上にだけ復号する。
@@ -22,7 +31,8 @@ mv "$run/secrets.env.new" "$run/secrets.env"
 rm "$run/secrets.env.age"
 
 cd "$src/backend"
-docker compose pull --quiet
 docker compose up -d --remove-orphans
+# 版のタグが付いたイメージは prune では消えないので、いまの版以外のタグを外してから消す。
+docker images --format '{{.Repository}}:{{.Tag}}' "$image" | grep ":tree-" | grep -v ":tree-$tree\$" | xargs -r docker rmi > /dev/null
 docker image prune -f >/dev/null
 echo "deployed $(git -C "$src" rev-parse --short HEAD)"
