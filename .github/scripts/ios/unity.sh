@@ -13,8 +13,9 @@ container=unity
 # Unity は有効化のとき、最後のグループだけ伏せたシリアルをログに出す。secret そのものではないので
 # add-mask では隠れず、Unity の出力はすべてこのフィルタに通す。jsonserialize などのパッケージ名まで
 # 伏せるとログが読めなくなるので、serializ… は残す。
+# ライセンスのクライアントは、アクセストークンの先頭と、マシンやセッションの ID も出すので、値だけを伏せる。
 filter() {
-  perl -ne 'BEGIN { $| = 1 } if (/serial(?!iz)/i) { print "[serial を含む行を伏せた]\n"; next } s/\b[A-Z0-9]{2}(-[A-Z0-9*]{4}){5}\b/[伏せた]/g; print'
+  perl -ne 'BEGIN { $| = 1 } if (/serial(?!iz)/i) { print "[serial を含む行を伏せた]\n"; next } s/\b[A-Z0-9]{2}(-[A-Z0-9*]{4}){5}\b/[伏せた]/g; s/(access token)\s+[A-Za-z0-9+\/=_.-]{6,}/$1 [伏せた]/gi; s/((?:Machine|Session|Correlation) Id:)\s*\S+/$1 [伏せた]/gi; print'
 }
 
 case "$1" in
