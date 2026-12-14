@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using ChatdollKit;
 using ChatdollKit.Dialog;
 using ChatdollKit.Extension.VRM;
@@ -157,6 +158,14 @@ namespace SrdCompanion.Editor
             var srdPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(SrdManagerPrefabPath)
                 ?? throw new InvalidOperationException($"SRD プラグインのプレハブ {SrdManagerPrefabPath} を読めない");
             var srdManager = ((GameObject)PrefabUtility.InstantiatePrefab(srdPrefab)).GetComponent<SRD.Core.PortraitSRDManager>();
+            // Sony のプレハブの 3 つのカメラには URP の UniversalAdditionalCameraData が付いている。このプロジェクトは
+            // Built-in RP で URP を入れていないので、そのスクリプトが欠け、起動のたびに「referenced script is missing」が出た。
+            // Built-in では読まれない部品なので、パッケージの中のプレハブは変えず、置いたインスタンスから外す。
+            foreach (var cam in srdManager.GetComponentsInChildren<Camera>(true).Where(c => c.name is "WatcherCamera" or "LeftEyeCamera" or "RightEyeCamera"))
+            {
+                var removed = GameObjectUtility.RemoveMonoBehavioursWithMissingScript(cam.gameObject);
+                Debug.Log($"[SceneBuilder] {cam.name} から欠けたスクリプトを {removed} 個外した");
+            }
             Set(srdManager, ("IsAutoConnectEnabled", false));
             srdManager.gameObject.SetActive(false);
             var srdSwitch = new GameObject(nameof(SrdDisplaySwitch)).AddComponent<SrdDisplaySwitch>();

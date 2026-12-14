@@ -61,9 +61,19 @@ namespace SrdCompanion
             // 声の無い項目では待機に戻さない（会話の終わりの待機への戻りは、上の OnEndAsync が受け持つ）。
             var contentProcessor = dialogProcessor.GetComponent<LLMContentProcessor>();
             var split = contentProcessor.HandleSplittedText;
+            // ChatdollKit の Animation は登録した名前を持たないので、ログに出すために BaseParam の値から名前を引く。
+            var baseNames = settings.idleMixes.Concat(settings.gestures.Where(g => !g.layer)).ToDictionary(settings.BaseParamOf, m => m.name);
             contentProcessor.HandleSplittedText = item =>
             {
                 split?.Invoke(item);
+                // 出した身振りと表情の名前だけを残す（会話の本文はログに出さない決まり）。
+                if (item.Data is AnimatedVoiceRequest shown)
+                {
+                    var faces = shown.AnimatedVoices.SelectMany(v => v.Faces).Select(f => f.Name).ToArray();
+                    var anims = shown.AnimatedVoices.SelectMany(v => v.Animations)
+                        .Select(a => a.LayeredAnimationName ?? (baseNames.TryGetValue(a.ParameterValue, out var n) ? n : a.ParameterValue.ToString())).ToArray();
+                    if (faces.Length + anims.Length > 0) Debug.Log($"[AvatarGestures] 表情: {(faces.Length > 0 ? string.Join("、", faces) : "-")}  身振り: {(anims.Length > 0 ? string.Join("、", anims) : "-")}");
+                }
                 // 項目の文は「 [anim:wave_hand]」のように先頭に空白があり、ToAnimatedVoiceRequest はその空白を空の声として足すので、
                 // 声の文が空かで見る。
                 if (item.Data is AnimatedVoiceRequest request && request.AnimatedVoices.All(v => v.Voices.All(voice => string.IsNullOrWhiteSpace(voice.Text))))
