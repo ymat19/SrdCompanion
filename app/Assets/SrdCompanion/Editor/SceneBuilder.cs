@@ -29,6 +29,7 @@ namespace SrdCompanion.Editor
         const string ThemePath = "Assets/SrdCompanion/UI/CompanionTheme.tss";
         const string LipSyncProfilePath = "Packages/com.hecomi.ulipsync/Assets/Profiles/uLipSync-Profile-Sample-Female.asset";
         const string SrdManagerPrefabPath = "Packages/jp.co.sony.srd/Runtime/Prefabs/PortraitSRDisplayManager.prefab";
+        const string SkyboxPath = "Assets/FarlandSkies/Skyboxes/CloudyCrown_03_Midnight/CloudyCrown_Midnight.mat";
 
         public sealed class Settings
         {
@@ -45,9 +46,9 @@ namespace SrdCompanion.Editor
             var scene = EditorSceneManager.NewScene(NewSceneSetup.DefaultGameObjects, NewSceneMode.Single);
 
             var camera = Camera.main;
-            camera.clearFlags = CameraClearFlags.SolidColor;
-            // カメラは CompanionScreen の全面の Image に描かれる。背景を透かして、App UI の Panel の既定の背景色を見せる。
-            camera.backgroundColor = Color.clear;
+            RenderSettings.skybox = AssetDatabase.LoadAssetAtPath<Material>(SkyboxPath)
+                ?? throw new InvalidOperationException($"Skybox のマテリアル {SkyboxPath} を読めない");
+            camera.clearFlags = CameraClearFlags.Skybox;
             var framing = camera.gameObject.AddComponent<CameraFraming>();
 
             Set(new GameObject(nameof(StartupLog)).AddComponent<StartupLog>(), ("buildInfo", settings.BuildInfo));
