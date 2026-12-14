@@ -105,6 +105,13 @@ final class SrdSpeech: @unchecked Sendable {
     // 入力のノードは形式を変換しないので、タップの形式は、いまの機器の形式（inputFormat）と同じでなければならず、
     // 違うと AVAudioEngine が NSException を投げて落ちる（Swift では捕まえられない）。経路が変わった直後は
     // outputFormat に前の形式が残りうるので、機器の形式を確かめてから、それでタップを付ける。
+    // 前面にあってエンジンが止まっているときだけ付け直す。メインスレッドで呼ぶ。
+    private func restartEngineIfStopped(_ reason: String) {
+        if UIApplication.shared.applicationState == .active, !engine.isRunning {
+            restartEngine(reason)
+        }
+    }
+
     private func restartEngine(_ reason: String) {
         let node = engine.inputNode
         let session = AVAudioSession.sharedInstance()
@@ -180,9 +187,24 @@ final class SrdSpeech: @unchecked Sendable {
                 }
             }
         }
+        // AVAudioEngineConfigurationChange は、入出力の機器のチャンネル数かサンプルレートが変わったときにしか来ない
+        // （Apple のドキュメント）。ELF-MN1 をつないだ iPad では、routeConfigurationChange（理由 8）の経路の変更で
+        // サンプルレートが変わらないままエンジンが止まり、その通知が来ずに止まったままだった（ビルド 336）。経路が
+        // 変わったときも、前面にあってエンジンが止まっていれば付け直す。
         center.addObserver(forName: AVAudioSession.routeChangeNotification, object: session, queue: .main) { [weak self] note in
+            guard let self else { return }
             let reason = (note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt) ?? 0
-            self?.emit("session", "経路が変わった（理由 \(reason)）: \(Self.describe(session))")
+            emit("session", "経路が変わった（理由 \(reason)、エンジン \(engine.isRunning ? "running" : "stopped")）: \(Self.describe(session))")
+            MainActor.assumeIsolated {
+                self.restartEngineIfStopped("route changed (reason \(reason))")
+            }
+            // 通知とエンジンが止まる時点の前後は決まっていない（通知は別のスレッドから出る）ので、1 秒後にもう一度見る。
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+                MainActor.assumeIsolated {
+                    self.emit("session", "経路が変わった 1 秒後（理由 \(reason)、エンジン \(self.engine.isRunning ? "running" : "stopped")）")
+                    self.restartEngineIfStopped("route changed (reason \(reason), 1 s later)")
+                }
+            }
         }
     }
 
