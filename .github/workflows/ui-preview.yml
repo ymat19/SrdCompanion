@@ -17,6 +17,16 @@ on:
       scenes:
         description: 撮る場面（空白区切り。アプリに -scene <名前> で渡す）
         default: default
+      devices:
+        description: 撮る機種（JSON の配列）。機種ごとに別のランナーで並行して撮る
+        default: '["iPhone 17 Pro Max", "iPad Air 13-inch (M4)"]'
+      appearances:
+        description: 撮る外観（light と dark を空白区切り）
+        default: light dark
+      compile_only:
+        description: シミュレーターを起動せず、ビルド（Swift のコンパイル）だけを確かめて終える
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -34,10 +44,38 @@ env:
   ui: .github/scripts/ui-preview
 
 jobs:
+  # 撮影の前に、Swift のコンパイルだけを 1〜2 分で確かめる。素材も秘密も使わない。
+  compile:
+    if: inputs.compile_only
+    runs-on: macos-26
+    timeout-minutes: 15
+    steps:
+      - run: sudo xcode-select -s /Applications/Xcode_26.6.app
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
+        with:
+          version: 2026.10.17
+          install_args: xcodegen
+      - env:
+          PROJECT: ${{ inputs.project }}
+          SCHEME: ${{ inputs.scheme }}
+        run: |
+          xcodegen generate --spec "$PROJECT/project.yml"
+          xcodebuild build -project "$PROJECT/$SCHEME.xcodeproj" -scheme "$SCHEME" -configuration Debug \
+            -destination "generic/platform=iOS Simulator" -derivedDataPath "$RUNNER_TEMP/dd" CODE_SIGNING_ALLOWED=NO \
+            | xcbeautify --is-ci
+
   # ネイティブ（SwiftUI）の画面。Unity の画面をシミュレーター向けに撮るジョブは、別のジョブとして足す。
+  # 機種ごとに別のランナーで並行して撮る。iPhone 17 Pro Max はオーナーの iPhone 14 Plus に、
+  # iPad Air 13-inch (M4) は iPad Air 13 インチ（M3）に近い（ランナーの iOS 26.5 にある物から選んだ）。
   native:
+    if: ${{ !inputs.compile_only }}
     runs-on: macos-26
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        device: ${{ fromJSON(inputs.devices) }}
     steps:
       # ios-testflight と同じ Xcode。
       - run: sudo xcode-select -s /Applications/Xcode_26.6.app
@@ -67,12 +105,19 @@ jobs:
           xcodebuild -project "$PROJECT/$SCHEME.xcodeproj" "${build[@]}" | xcbeautify --is-ci
       - name: 場面ごとに撮る
         env:
+          DEVICE: ${{ matrix.device }}
           SCHEME: ${{ inputs.scheme }}
           BUNDLE_ID: ${{ inputs.bundle_id }}
+          APPEARANCES: ${{ inputs.appearances }}
           SCENES: ${{ inputs.scenes }}
         run: |
           # shellcheck disable=SC2086 # 場面は空白で分けて渡す。
-          $ui/shoot.sh "$RUNNER_TEMP/dd/Build/Products/Debug-iphonesimulator/$SCHEME.app" "$BUNDLE_ID" "$RUNNER_TEMP/shots" $SCENES
+          $ui/shoot.sh "$DEVICE" "$RUNNER_TEMP/dd/Build/Products/Debug-iphonesimulator/$SCHEME.app" "$BUNDLE_ID" \
+            "$RUNNER_TEMP/shots" "$APPEARANCES" $SCENES
+      - id: name
+        env:
+          DEVICE: ${{ matrix.device }}
+        run: echo "slug=$(tr -cs 'A-Za-z0-9' '-' <<< "$DEVICE" | sed 's/-$//')" >> "$GITHUB_OUTPUT"
       # 画面にはアバター（再配布できない VRM）が写りうるので、公開のリポジトリのアーティファクトには暗号化して置く。
       # macOS がスクリーンショットに付ける拡張属性は、Linux の tar で読むと警告になるだけなので外す。
       - run: |
@@ -80,6 +125,6 @@ jobs:
           .github/scripts/ios/crypt.sh pack "$RUNNER_TEMP/shots" "$RUNNER_TEMP/shots.enc"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: ui-preview
+          name: ui-preview-${{ steps.name.outputs.slug }}
           path: ${{ runner.temp }}/shots.enc
           retention-days: 3
