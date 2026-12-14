@@ -51,27 +51,21 @@ namespace SrdCompanion.Editor
             ConfigureSpatialRealityDisplay();
         }
 
-        // Sony の SRD プラグインの設定。ELF-MN1 がつながっていない端末（USB-C を持たない iPhone 14 Plus など）でも、
-        // 同じビルドが端末の画面だけで動くよう、「Run with SRDisplayManager disabled」にする（既定はエラーを出して終わる）。
-        // 資産の場所は、プラグインが決めた SRDHelper.SRDConstants.SRDProjectSettingsAssetPath と同じ（SRDHelper も GetDefault も
-        // internal なので、同じ文字列と同じ既定の値をここに書く）。プラグインは Resources.Load で読む。
+        // Sony の SRD プラグインの設定の資産は、Sony の Setup の手順のとおり Project Settings の Spatial Reality Display の
+        // 画面で作り、コミットしてある（app/Assets/SRDisplayUnityPlugin/Resources/）。ここでは値を検査するだけにする。
+        // ELF-MN1 がつながっていない端末（USB-C を持たない iPhone 14 Plus など）でも、同じビルドが端末の画面だけで
+        // 動くよう、「Run with SRDisplayManager disabled」でなければならない（既定はエラーを出して終わる）。
         static void ConfigureSpatialRealityDisplay()
         {
-            const string path = "Assets/SRDisplayUnityPlugin/Resources/SRDProjectSettings.asset";
+            var found = AssetDatabase.FindAssets("t:" + nameof(SRD.Utils.SRDProjectSettings));
+            if (found.Length != 1)
+                throw new InvalidOperationException($"SRD プラグインの設定の資産が {found.Length} 個ある（1 個のはず）");
+            var path = AssetDatabase.GUIDToAssetPath(found[0]);
             var settings = AssetDatabase.LoadAssetAtPath<SRD.Utils.SRDProjectSettings>(path);
-            if (settings == null)
-            {
-                System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(path));
-                settings = ScriptableObject.CreateInstance<SRD.Utils.SRDProjectSettings>();
-                settings.MultiDisplayMode = SRD.Utils.SRDProjectSettings.MultiSRDMode.SingleDisplay;
-                settings.NumberOfDisplays = 2;
-                settings.PositionChangeTime = 3f;
-                AssetDatabase.CreateAsset(settings, path);
-            }
-            settings.RunWithoutSpatialRealityDisplay = false;
-            settings.BehaviorWhenNoSRDisplay = SRD.Utils.SRDProjectSettings.BehaviorOptionWhenNoSRDisplay.RunWithDisabled;
-            EditorUtility.SetDirty(settings);
-            AssetDatabase.SaveAssets();
+            if (settings.RunWithoutSpatialRealityDisplay
+                || settings.BehaviorWhenNoSRDisplay != SRD.Utils.SRDProjectSettings.BehaviorOptionWhenNoSRDisplay.RunWithDisabled)
+                throw new InvalidOperationException($"{path} の値が違う: RunWithoutSpatialRealityDisplay={settings.RunWithoutSpatialRealityDisplay} "
+                    + $"BehaviorWhenNoSRDisplay={settings.BehaviorWhenNoSRDisplay}");
             Debug.Log($"[ProjectConfig] SRD: {path} BehaviorWhenNoSRDisplay={settings.BehaviorWhenNoSRDisplay}");
 
             // Sony の ELF-MN1 の Unity の Setup の手順（Custom Background Behaviors で External accessory communication）。

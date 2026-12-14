@@ -24,8 +24,6 @@
 /Assets/StreamingAssets.meta
 /Assets/AnimeGirlIdleAnimations/
 /Assets/AnimeGirlIdleAnimations.meta
-# CI が素材リポジトリから写す tarball（Sony の SRD プラグインと Final IK）と、ProjectConfig がビルドのたびに作る SRD プラグインの設定の資産。
+# CI が素材リポジトリから写す tarball（Sony の SRD プラグインと Final IK）。
 /Packages/srdisplay-unity-plugin_*.tgz
 /Packages/FinalIK_*.tgz
-/Assets/SRDisplayUnityPlugin/
-/Assets/SRDisplayUnityPlugin.meta
