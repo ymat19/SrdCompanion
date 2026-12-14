@@ -76,21 +76,6 @@ namespace SrdCompanion.Editor
             project.SetBuildProperty(project.GetUnityFrameworkTargetGuid(), "SWIFT_VERSION", "5.0");
             project.WriteToFile(pbxPath);
         }
-
-        // 切り分けのためだけの処理（ビルド 329 が App Store Connect の処理で止まった件）。External Accessory の宣言を
-        // 外したビルドが処理を通るかを見る。SRD プラグインは PostProcessBuild(1000) で無条件に宣言を足し、足さない設定を
-        // 持たないので、その後で消す。切り分けが済んだら、このコミットごと戻す。
-        [PostProcessBuild(1001)]
-        public static void RemoveExternalAccessoryProtocols(BuildTarget target, string path)
-        {
-            if (target != BuildTarget.iOS) return;
-            var plistPath = Path.Combine(path, "Info.plist");
-            var plist = new UnityEditor.iOS.Xcode.PlistDocument();
-            plist.ReadFromFile(plistPath);
-            var removed = plist.root.values.Remove("UISupportedExternalAccessoryProtocols");
-            plist.WriteToFile(plistPath);
-            Debug.Log($"[XcodePostprocess] UISupportedExternalAccessoryProtocols を消した: {removed}");
-        }
     }
 }
 #endif
