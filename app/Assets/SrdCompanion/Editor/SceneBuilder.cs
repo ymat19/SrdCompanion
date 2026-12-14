@@ -98,11 +98,18 @@ namespace SrdCompanion.Editor
                 ("Language", "ja-JP"));
             var listener = avatar.AddComponent<SpeechAnalyzerListener>();
             Set(transcription, ("font", font), ("listener", listener));
+            // VRMFilePath を空にして、VRMLoader 自身には読ませない（AvatarBootstrap がメインスレッドの外で読んで渡す）。
+            // 表示の前に待たない。
+            var loader = avatar.AddComponent<VRMLoader>();
+            Set(loader,
+                ("VRMFilePath", ""),
+                ("modelController", modelController),
+                ("animatorController", settings.Controller),
+                ("WaitBeforeShowCharacter", 0));
             Set(avatar.AddComponent<AvatarBootstrap>(),
                 ("avatarName", settings.AvatarName),
                 ("profile", settings.Profile),
-                ("animatorController", settings.Controller),
-                ("modelController", modelController),
+                ("loader", loader),
                 ("framing", framing),
                 ("buildInfo", label));
 

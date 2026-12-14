@@ -1,31 +1,33 @@
 using System;
 using System.IO;
-using ChatdollKit.Model;
+using ChatdollKit.Extension.VRM;
 using Cysharp.Threading.Tasks;
-using UniGLTF;
 using UnityEngine;
 using VRM;
 
 namespace SrdCompanion
 {
-    // 起動時に StreamingAssets の VRM を読み込み、ChatdollKit の ModelController に渡す。
-    // ChatdollKit の VRMLoader を使わないのは、読み込みの例外を握りつぶして理由を画面に出せず、
-    // 表示の前に 1 秒待つから。
+    // 起動時に StreamingAssets の VRM を読み、ChatdollKit の VRMLoader に渡す。表示されたら、カメラの構図、視線、
+    // アバターごとの設定（ツノと羽を隠すなど）を当てる。
     public sealed class AvatarBootstrap : MonoBehaviour
     {
         // VRM はライセンス素材なので、シーンに置かずに CI が StreamingAssets/Avatars/ へ写し、実行時に読む。
         [SerializeField] string avatarName;
         [SerializeField] TextAsset profile;
-        [SerializeField] RuntimeAnimatorController animatorController;
-        [SerializeField] ModelController modelController;
+        [SerializeField] VRMLoader loader;
         [SerializeField] CameraFraming framing;
         [SerializeField] BuildInfoLabel buildInfo;
 
         async void Start()
         {
+            loader.OnCharacterReady = OnCharacterReady;
             try
             {
-                await LoadAsync();
+                // VRMLoader.LoadCharacterAsync(string) はメインスレッドでファイルを読むので、読んでからバイト列で渡す。
+                var path = Path.Combine(Application.streamingAssetsPath, "Avatars", avatarName + ".vrm");
+                var bytes = await UniTask.RunOnThreadPool(() => File.ReadAllBytes(path));
+                // 読み込みの失敗は、VRMLoader が "Error at LoadCharacterAsync" として LogError に出す。
+                await loader.LoadCharacterAsync(bytes);
             }
             catch (Exception e)
             {
@@ -34,25 +36,11 @@ namespace SrdCompanion
             }
         }
 
-        async UniTask LoadAsync()
+        // VRMLoader が ShowMeshes で全部のレンダラーを有効にした後に呼ぶので、アバターごとの設定はここで当てる。
+        void OnCharacterReady(GameObject avatar)
         {
-            var path = Path.Combine(Application.streamingAssetsPath, "Avatars", avatarName + ".vrm");
-            var bytes = await UniTask.RunOnThreadPool(() => File.ReadAllBytes(path));
-
-            var gltfData = new GlbBinaryParser(bytes, avatarName).Parse();
-            using var context = new VRMImporterContext(new VRMData(gltfData));
-            var instance = await context.LoadAsync(new RuntimeOnlyAwaitCaller());
-            var avatar = instance.gameObject;
-
-            var animator = avatar.GetComponent<Animator>();
-            animator.runtimeAnimatorController = animatorController;
-            modelController.ActivateAvatar(avatar, configureViseme: true);
-
-            framing.Frame(animator);
+            framing.Frame(avatar.GetComponent<Animator>());
             avatar.GetComponent<VRMLookAtHead>().Target = framing.transform;
-
-            instance.ShowMeshes();
-            // ShowMeshes はすべてのレンダラーを有効にするので、アバターごとの設定はその後に当てる。
             AvatarProfile.Parse(profile.text).Apply(avatar);
         }
     }

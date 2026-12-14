@@ -31,12 +31,12 @@ namespace SrdCompanion.Editor
             // Unity が縮小して書き出す 1024 のアイコンは透過チャンネルを持つことがあり、
             // App Store の審査に通らないので、透過なしの原本で置き換える。
             var iconSet = Path.Combine(path, "Unity-iPhone", "Images.xcassets", "AppIcon.appiconset");
-            var contents = File.ReadAllText(Path.Combine(iconSet, "Contents.json"));
+            var contents = Newtonsoft.Json.Linq.JObject.Parse(File.ReadAllText(Path.Combine(iconSet, "Contents.json")));
             var replaced = 0;
-            foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(
-                         contents, "\"filename\"\\s*:\\s*\"([^\"]+)\"[^}]*\"idiom\"\\s*:\\s*\"ios-marketing\"|\"idiom\"\\s*:\\s*\"ios-marketing\"[^}]*\"filename\"\\s*:\\s*\"([^\"]+)\""))
+            foreach (var image in contents["images"])
             {
-                var name = m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Value;
+                var name = (string)image["filename"];
+                if ((string)image["idiom"] != "ios-marketing" || string.IsNullOrEmpty(name)) continue;
                 File.Copy(ProjectConfig.IconPath, Path.Combine(iconSet, name), true);
                 Debug.Log($"[XcodePostprocess] {name} を透過なしのアイコンで置き換えた");
                 replaced++;
