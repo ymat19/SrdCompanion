@@ -73,8 +73,15 @@ namespace SrdCompanion
             connecting = true;
             manager.gameObject.SetActive(true);
             Debug.Log($"[SRD] 接続を始める（{trigger}、Display.displays.Length: {Display.displays.Length}、台数: {SRDApplicationContext.ConnectedDeviceCount}）");
-            var connected = await manager.ConnectAsync();
-            connecting = false;
+            bool connected;
+            try
+            {
+                connected = await manager.ConnectAsync();
+            }
+            finally
+            {
+                connecting = false;
+            }
             if (!connected)
             {
                 Debug.LogError($"[SRD] ELF-MN1 の画面が見えているのに、つなげなかった（Display.displays.Length: {Display.displays.Length}）");
@@ -86,6 +93,13 @@ namespace SrdCompanion
 
         void OnReady()
         {
+            // OnReady は ConnectAsync の中で、初期化を待ったあとに呼ばれる。その間に ELF-MN1 が抜けて Release したあとでも
+            // 呼ばれるので、台数を見直す（プラグインの PortraitSRDManager.OnUpdate も、台数 0 で Disconnect する）。
+            if (SRDApplicationContext.ConnectedDeviceCount == 0)
+            {
+                Release("接続の途中で機器がなくなった");
+                return;
+            }
             manager.GetRuntimeVersion(out var runtimeVersion);
             manager.GetDisplayVersion(out var displayVersion);
             Debug.Log($"[SRD] 接続した: runtime {runtimeVersion} display {displayVersion}");

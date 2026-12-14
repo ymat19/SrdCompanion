@@ -49,10 +49,24 @@ namespace SrdCompanion
         [SerializeField] float floorTextureSize;
 
         Transform avatar;
+        // 部屋のために書き換える前の影の設定。品質の設定は全体に効くので、切断で戻し、端末の画面のアバターの影を、
+        // 一度つないだかどうかで変えない。
+        (ShadowQuality shadows, ShadowResolution resolution, int cascades, float distance)? screenShadows;
 
         void Start()
         {
             manager.OnSRDManagerReadyEvent.AddListener(Apply);
+        }
+
+        // SrdDisplaySwitch.ConnectionChanged から受ける。
+        public void OnDisplayConnectionChanged(bool connected)
+        {
+            if (connected || screenShadows is not { } saved) return;
+            QualitySettings.shadows = saved.shadows;
+            QualitySettings.shadowResolution = saved.resolution;
+            QualitySettings.shadowCascades = saved.cascades;
+            QualitySettings.shadowDistance = saved.distance;
+            screenShadows = null;
         }
 
         public void Fit(GameObject avatarObject)
@@ -86,6 +100,7 @@ namespace SrdCompanion
             manager.transform.position = rotation * feet - rotation * (floor * unit * scale);
             var watcher = new SRDCameras(manager).WatcherCameraObject.transform;
             FitRoom(room, watcher, boxMin, boxMax, unit * scale, wallpaperTilesAcross, floorTextureSize);
+            screenShadows ??= (QualitySettings.shadows, QualitySettings.shadowResolution, QualitySettings.shadowCascades, QualitySettings.shadowDistance);
             FitShadows(presence, watcher, boxMin, boxMax, ShadowResolution.High);
             Debug.Log($"[SRD] 表示の空間に合わせた: 箱 {box * scale:F3} m（SRDViewSpaceScale {scale:F2}、Presence の中の箱 {boxMax - boxMin:F4}）、"
                 + $"アバターの範囲 {size:F3} m（ビルド時に数えた範囲 {extent.size:F3} m）");

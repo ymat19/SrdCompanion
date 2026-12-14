@@ -114,6 +114,19 @@ sequenceDiagram
 | IMERIS の作者の表情 | 作者の VRChat 用のパッケージ（IMERIS (SDK3).unitypackage）の表情の .anim から、モーフと Weight の組み合わせを IMERIS.json の faces に写し、読み込み時に VRM の BlendShapeAvatar に BlendShapeClip として足して VRMBlendShapeProxy.Reinitialize() を呼ぶ。VRM のファイルは変えない。登録するのは、髪の欠けの直し（「IMERIS のマテリアルの描く順」）を当てた状態で、iPhone（iPhone 17 Pro Max と iPhone 14 Plus の画面の大きさで測った）と iPad の画面で記号が端で切れず、ELF-MN1 の箱からはみ出さない 15 個。VRM にすでにある Angry は、新しく足さずに、プリセットのクリップの中身を作者の表情に差し替える。iPhone 17 Pro Max の画面の大きさで記号が切れる 9 個（iPad と ELF-MN1 では切れない。iPhone 14 Plus では測っていない）は、保留している。声の感情タグの対応は backend/face_emotions.json に置く。 | VRM の BlendShapeAvatar には Joy などしかなく、作者が作った表情を返答のタグから呼べなかった。組み合わせは作者のものをそのまま使い、自分で考えない。Heart は、モーフのほかに舌のオブジェクトの Renderer を出しており、BlendShapeClip では扱えない。エモートの記号を含む表情は、出すと髪が四角く欠けていたが、「IMERIS のマテリアルの描く順」の直しで欠けなくなった。作者の VRM で、記号（Imeris_option_mtoon）と髪（Imeris_hair_mtoon）が同じ renderQueue 3000 の TransparentWithZWrite で、Unity がカメラからの距離で描く順を決める。記号が先に描かれると、MToon はアルファ 0 のピクセルを D3D11 のときしか捨てないので（MToonCore.cginc の clip は SHADER_API_D3D11 の中）、iOS の Metal では記号の透明な四角も深度を書き、あとの髪が描かれない。直し方は次の行。 |
 | IMERIS のマテリアルの描く順 | AvatarProfile が、IMERIS.json の materials（マテリアルの名前、MToon の Render Mode、Render Queue のオフセット）を、読み込み時に MToon の Utils.GetMToonParametersFromMaterial と SetMToonParametersToMaterial で当てる。記号（Imeris_option_mtoon）は ZWrite の無い Transparent（3000）、髪（Imeris_hair_mtoon）と下着（Imeris_underwear_mtoon）は TransparentWithZWrite の 2501 にして、髪と下着を記号より先に描く。MToon の Utils を呼ぶため、app/Assets/SrdCompanion/Runtime に SrdCompanion.asmdef を置く。 | 前の行の髪の欠けを直すため。記号を ZWrite の無い Transparent にすれば、透明な四角は深度を書かない。作者の VRM の髪と下着の 3000 は、MToon の TransparentWithZWrite の範囲（2501〜2550、MToon の Utils.cs）の外なので、範囲に入れる。この順は、作者の VRChat 用の lilToon のマテリアル（髪と下着 2450、記号 3000）と同じ。MToon.asmdef は autoReferenced: false で、asmdef の無いコード（Assembly-CSharp）からは参照できない。Managed Stripping Level は設定しておらず、IL2CPP の既定の Minimal で、Unity の文書（managed-code-stripping/configure）のとおり「Unity doesn't remove any user-written code」なので、asmdef に移したコードも削られない。採らなかった案と理由: 記号を Cutout にすると、湯気（emotion_yuge）が硬い白い粒になり、Tear の半透明の涙が消える。描く順を変えずに記号を Transparent にするだけでは、Angry の記号を髪が上から塗る。 |
 
+## ChatdollKit に重ねている所
+
+ChatdollKit（v0.8.16、app/Assets/ChatdollKit/VENDOR.md）は改変せずに写し、挙動を変えたい所は、公開の delegate に前の処理を残したまま重ねるか、継承で差し替えている。ChatdollKit を上げるときは、次の所の元の挙動が変わっていないかを見直す。直っていれば外し、変わっていれば二重に効かないかを見る。
+
+| 重ねているクラス | 重ねる先 | 何への対処か | 上げるときに見る所 |
+|---|---|---|---|
+| AvatarGestures | DialogProcessor.OnEndAsync | 会話の終わりに ModelController.StartIdling を呼び、身振りを待機に戻す。ModelController.AnimatedSay は、話し終えたあと、動いている身振りの残りの長さだけ待ってから待機に戻すので、感情の姿勢が聞き取りに戻ったあとも続いた | AnimatedSay の待機への戻り方。AIAvatar が Awake で入れる OnEndAsync |
+| AvatarGestures | LLMContentProcessor.HandleSplittedText | 返答のストリームでタグだけが先に届くと、LLMContentProcessor が声の無い項目に切り分け、AIAvatar がその項目に StartIdlingOnEnd を立てるので、身振りが動き出す前に待機で上書きされた。声の無い項目では StartIdlingOnEnd を下ろす。あわせて、出した身振りと表情の名前をログに出す | LLMContentProcessor の文の切り分けと、AIAvatar が StartIdlingOnEnd を立てる条件 |
+| CompanionScreen | DialogProcessor.OnErrorAsync | 返事を受け取れなかったことを画面に出す。AIAvatar が Awake で入れる、エラーのときに声と表情を返す既定の処理は残す | AIAvatar の Awake の OnErrorAsync |
+| ReportingSpeechSynthesizer | AIAvatarKitSpeechSynthesizer を継承し、DownloadAudioClipAsync(text, parameters, token) を差し替える | 基底は POST /synthesize の失敗を LogError に出して null を返すだけで OnErrorAsync に届かないので、失敗を画面に出す。また基底は [face:名前]（parameters["style"]）を送らないので、要求の本文を組み直して style_info を足し、送信は基底の DownloadAudioClipAsync(url, data, headers, token) に任せる | 基底の要求の本文（text、language）と、空の文の判定。この 2 つは写しているので、基底が変わっても気づけない |
+
+AvatarGestures.Register は、AvatarBootstrap.Start が 1 回だけ出す AvatarReady から呼ばれる。2 回呼ぶと上の 2 つが重ねがけになるので、アバターを読み直す作りにするときは、Register を 1 回だけ受ける形にする。
+
 ## 実機で最初に確認すること
 
 次の 2 点は、ドキュメントからは判断できない。ここで外れると構成が変わるので、[ロードマップ](roadmap.md)のそれが出るフェーズで確認する。

@@ -9,7 +9,8 @@ using Text = Unity.AppUI.UI.Text;
 
 namespace SrdCompanion
 {
-    // iPad と iPhone の画面（1 つめのディスプレイ）。外観はダークに固定する。型は製品の画面に決め、どの部分が、
+    // iPad と iPhone の画面（1 つめのディスプレイ）。外観は、アバターを出す間はライト、ELF-MN1 につないでいる間はダーク
+    // にする（OnDisplayConnectionChanged）。型は製品の画面に決め、どの部分が、
     // どの画像（ui-survey/products/ の画像）のどの要素に当たるかを、組み立ての各所に書く。
     //
     // アバターが端末の画面にいるとき（ELF-MN1 につないでいない）: 通話の画面の型（replika-2、characterai-2）。
@@ -400,7 +401,11 @@ namespace SrdCompanion
             var current = screenCamera.targetTexture;
             if (current != null && current.width == width && current.height == height) return;
             screenCamera.targetTexture = null;
-            if (current != null) current.Release();
+            if (current != null)
+            {
+                current.Release();
+                Destroy(current);
+            }
             var texture = new RenderTexture(width, height, 24);
             screenCamera.targetTexture = texture;
             avatarView.image = texture;
@@ -451,7 +456,9 @@ namespace SrdCompanion
                 texture.SetPixel(0, i, new Color(color.r, color.g, color.b, i / (steps - 1f)));
             }
             texture.Apply();
+            var previous = listFade.style.backgroundImage.value.texture;
             listFade.style.backgroundImage = texture;
+            if (previous != null) Destroy(previous);
         }
 
         Color listFadeColor;
