@@ -106,7 +106,12 @@ namespace SrdCompanion
                     return CompanionState.Phase.Thinking;
                 case DialogProcessor.DialogStatus.Responding:
                 case DialogProcessor.DialogStatus.Finalizing:
-                    return CompanionState.Phase.Speaking;
+                    // DialogProcessor は、LLM のストリーミングを始めた時点（最初の文が届く前）で Responding にするので、
+                    // Processing は 1 フレームにも満たない。利用者の発言のあと、アバターの文がまだ届いていない間は考え中にする。
+                    var last = State.Conversation.Count > 0 ? State.Conversation[^1] : null;
+                    return last != null && last.Speaker == CompanionState.Speaker.User
+                        ? CompanionState.Phase.Thinking
+                        : CompanionState.Phase.Speaking;
                 default:
                     return listener.IsRecording && State.Diagnostics.ContainsKey("マイク")
                         ? CompanionState.Phase.Listening

@@ -59,7 +59,9 @@ namespace SrdCompanion
         void SetListening(bool listening)
         {
             IsRecording = listening;
-            Debug.Log($"[SpeechAnalyzerListener] {(listening ? "聞き取りに戻した" : "返答の間、聞き取りを止めた")}");
+            // ミュート（CompanionScreen が IsEnabled を false にしてから StopListening を呼ぶ）と、返答の間の停止を、
+            // Sentry のログで見分けられるよう、理由を分けて出す。
+            Debug.Log($"[SpeechAnalyzerListener] {(listening ? "聞き取りに戻した" : IsEnabled ? "返答の間、聞き取りを止めた" : "ミュートで、聞き取りを止めた")}");
 #if UNITY_IOS && !UNITY_EDITOR
             SrdSpeech_SetListening(listening ? 1 : 0);
 #endif
