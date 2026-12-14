@@ -18,9 +18,9 @@ namespace SrdCompanion
             return (new Vector3(head.x, (top + bottom) / 2f, head.z), top - bottom);
         }
 
-        public void Frame(Animator avatar)
+        public void Frame(GameObject avatar)
         {
-            var (center, height) = FrameBounds(avatar);
+            var (center, height) = FrameBounds(avatar.GetComponent<Animator>());
 
             var camera = GetComponent<Camera>();
             camera.fieldOfView = FieldOfView;

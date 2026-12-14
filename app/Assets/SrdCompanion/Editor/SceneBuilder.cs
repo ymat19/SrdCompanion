@@ -55,15 +55,6 @@ namespace SrdCompanion.Editor
             Set(new GameObject(nameof(StartupLog)).AddComponent<StartupLog>(), ("buildInfo", settings.BuildInfo));
             new GameObject(nameof(SentryFlushOnPause)).AddComponent<SentryFlushOnPause>();
 
-            // ELF-MN1 の表示は Sony の SRD プラグインの PortraitSRDisplayManager に任せる（同梱の Quickstart のとおり、プレハブを
-            // そのまま置く）。接続はサンプルと同じく手で行うので IsAutoConnectEnabled を切り、つながるまでは無効にしておく
-            // （SrdDisplaySwitch）。
-            var srdPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(SrdManagerPrefabPath)
-                ?? throw new InvalidOperationException($"SRD プラグインのプレハブ {SrdManagerPrefabPath} を読めない");
-            var srdManager = ((GameObject)PrefabUtility.InstantiatePrefab(srdPrefab)).GetComponent<SRD.Core.PortraitSRDManager>();
-            Set(srdManager, ("IsAutoConnectEnabled", false));
-            srdManager.gameObject.SetActive(false);
-
             var canvas = new GameObject("Canvas", typeof(Canvas), typeof(CanvasScaler));
             canvas.GetComponent<Canvas>().renderMode = RenderMode.ScreenSpaceOverlay;
             var scaler = canvas.GetComponent<CanvasScaler>();
@@ -83,15 +74,6 @@ namespace SrdCompanion.Editor
             avatar.AddComponent<ModelControllerWiring>();
             var aiAvatar = avatar.AddComponent<AIAvatar>();
             var modelController = avatar.AddComponent<ModelController>();
-            Set(new GameObject(nameof(SrdDisplaySwitch)).AddComponent<SrdDisplaySwitch>(),
-                ("manager", srdManager),
-                ("screenCamera", camera),
-                ("modelController", modelController));
-            // 視線と上半身の向きは AvatarLookAt（Final IK の LookAtIK）が決め、VRMLookAtHead の Target も入れる。
-            Set(new GameObject(nameof(AvatarLookAt)).AddComponent<AvatarLookAt>(),
-                ("modelController", modelController),
-                ("screenCamera", camera),
-                ("srdManager", srdManager));
             avatar.AddComponent<FaceController>();
             var speechController = avatar.AddComponent<SpeechController>();
             var dialogProcessor = avatar.AddComponent<DialogProcessor>();
@@ -125,12 +107,15 @@ namespace SrdCompanion.Editor
                 ("modelController", modelController),
                 ("animatorController", settings.Controller),
                 ("WaitBeforeShowCharacter", 0));
-            Set(avatar.AddComponent<AvatarBootstrap>(),
+            var bootstrap = avatar.AddComponent<AvatarBootstrap>();
+            Set(bootstrap,
                 ("avatarName", settings.AvatarName),
                 ("profile", settings.Profile),
                 ("loader", loader),
-                ("framing", framing),
                 ("buildInfo", label));
+            UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, framing.Frame);
+            var srdManager = AddSpatialRealityDisplay(camera, modelController);
+            AddLookAt(camera, srdManager, bootstrap);
 
             // 合図の言葉なしで、1 文字でも聞き取れたら会話を始める。アバターが話している間は認識を止める
             // （話している最中の割り込みは段 5-2）。
@@ -148,6 +133,31 @@ namespace SrdCompanion.Editor
                 throw new InvalidOperationException($"シーンを {ScenePath} に保存できない");
             }
             return ScenePath;
+        }
+
+        // ELF-MN1 の表示は Sony の SRD プラグインの PortraitSRDisplayManager に任せる（同梱の Quickstart のとおり、プレハブを
+        // そのまま置く）。接続はサンプルと同じく手で行うので IsAutoConnectEnabled を切り、つながるまでは無効にしておく
+        // （SrdDisplaySwitch）。
+        static SRD.Core.PortraitSRDManager AddSpatialRealityDisplay(Camera camera, ModelController modelController)
+        {
+            var srdPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(SrdManagerPrefabPath)
+                ?? throw new InvalidOperationException($"SRD プラグインのプレハブ {SrdManagerPrefabPath} を読めない");
+            var srdManager = ((GameObject)PrefabUtility.InstantiatePrefab(srdPrefab)).GetComponent<SRD.Core.PortraitSRDManager>();
+            Set(srdManager, ("IsAutoConnectEnabled", false));
+            srdManager.gameObject.SetActive(false);
+            Set(new GameObject(nameof(SrdDisplaySwitch)).AddComponent<SrdDisplaySwitch>(),
+                ("manager", srdManager),
+                ("screenCamera", camera),
+                ("modelController", modelController));
+            return srdManager;
+        }
+
+        // 視線と上半身の向きは AvatarLookAt（Final IK の LookAtIK）が決め、VRMLookAtHead の Target も入れる。
+        static void AddLookAt(Camera camera, SRD.Core.PortraitSRDManager srdManager, AvatarBootstrap bootstrap)
+        {
+            var lookAt = new GameObject(nameof(AvatarLookAt)).AddComponent<AvatarLookAt>();
+            Set(lookAt, ("screenCamera", camera), ("srdManager", srdManager));
+            UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, lookAt.Setup);
         }
 
         // uLipSyncHelper.ConfigureViseme は、実行時には口の形と BlendShape の対応だけを作り、uLipSync 本体と
