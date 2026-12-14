@@ -64,7 +64,7 @@ sequenceDiagram
   A-->>C: VALID・IN_BETA_TESTING
 ```
 
-VRM とアセットストアの素材はライセンス上、公開リポジトリに置けない。export が素材リポジトリから写すだけにし、写した先は .gitignore で外す。公開リポジトリでは、Actions の成果物はログインした誰でも落とせ、キャッシュはフォークからの PR でも読めるので、素材が入る Unity の Library と Xcode プロジェクトは CI_ARTIFACT_KEY で暗号化してから置き、受け渡しの成果物は ship が受け取ったらすぐ消す。Unity は有効化のとき、最後のグループだけを伏せたシリアルをログに出す。秘密そのものではないのでマスクでは隠れず、Unity の出力はすべてフィルタに通して伏せる。ライセンスのクライアントが出すアクセストークンの先頭と、マシンやセッションの ID も、同じフィルタで伏せる。
+VRM とアセットストアの素材はライセンス上、公開リポジトリに置けない。export が素材リポジトリから写すだけにし、写した先は .gitignore で外す。公開リポジトリでは、Actions の成果物はログインした誰でも落とせ、キャッシュはフォークからの PR でも読めるので、素材が入る Unity の Library と Xcode プロジェクトは age（認証つきの暗号化で、書き換えられたものは復号で止まる）で CI_ARTIFACT_KEY の鍵あてに暗号化してから置き、受け渡しの成果物は ship が受け取ったらすぐ消す。Unity は有効化のとき、最後のグループだけを伏せたシリアルをログに出す。秘密そのものではないのでマスクでは隠れず、Unity の出力はすべてフィルタに通して伏せる。ライセンスのクライアントが出すアクセストークンの先頭と、マシンやセッションの ID も、同じフィルタで伏せる。
 
 ブランチが違う配布は並行して走り、同じブランチを続けて起動したときは、走っている方を止めずに後の 1 本を待たせる（concurrency の group がブランチごと。GitHub は待つ側を 1 本しか持たないので、3 本目を起動すると待っていた 2 本目は取り消される）。このため、ビルド番号は「App Store Connect の最新 + 1」にしない。同時に走る 2 本が同じ最新を読んで同じ番号になるからである。代わりに、run ごとに一意で増えていく run の番号に 283 を足す（切り替えたときの最新 317 が run 34 のもので、次の run 35 から 318 に続くように選んだ数）。workflow を作り直して run の番号が戻ったときに下がらないよう、最新 + 1 を下限にする。Apple の決まり（TN2420）では、同じ版の中で、新しく送る番号は前に送った番号より大きくなければならない。ほぼ同時に起動した 2 本で、後から起動した方が先に送り終えると、先の方は番号が小さいとして弾かれる。そのときは asc.py の upload が理由を添えて止まるので、回し直せば新しい番号で通る。
 
@@ -140,12 +140,13 @@ CI で使う物の版は、ランナーのイメージの更新で黙って変�
 | ccache | [ccache-toolchain.sh](../.github/scripts/ios/ccache-toolchain.sh)（公式の macOS 版をハッシュで確かめて取る） | 4.14.4 |
 | Unity のイメージ | [app/ProjectSettings/ProjectVersion.txt](../app/ProjectSettings/ProjectVersion.txt) | 6000.3.30f1 |
 | 1Password の CLI | 各 workflow の install-cli-action の version | 2.42.0 |
+| ios-testflight の age（crypt.sh） | [mise.toml](../mise.toml)（jdx/mise-action が age だけを入れる） | 1.4.0 |
 | バックエンドのイメージの Python | [backend/Dockerfile](../backend/Dockerfile) | 3.12.16（Debian trixie） |
 | 自宅のホストの Docker と Compose | [deploy/host/setup.sh](../deploy/host/setup.sh)（Docker の公式の apt リポジトリ） | Docker 29.10.2、Compose 5.8.1 |
 
 Action をタグではなくコミットの SHA で指すのは、GitHub の公式の手引き（Security hardening の「Pin actions to a full-length commit SHA」）が、SHA を、中身が後から差し替えられない唯一の指し方として勧めているからである。タグは持ち主が別のコミットに付け替えられる。読めるよう、SHA の横にタグを書いておく。
 
-固定していないものもある。GitHub のランナーは、OS の版を選べても、毎週更新されるイメージそのものの版は選べない。このため、ランナーに入っている python3（op-load.py は標準ライブラリだけを使い、asc.py は上の requirements で固定した venv で動く）、openssl@3、zstd、xcbeautify、git、apt で入れる age の版は、イメージに従う。age は Ubuntu 26.04 の配布物で、版はその OS の版の中では変わらない。Xcode は、GitHub がイメージから外すと xcode-select で止まるので、そのとき上げる。バックエンドのイメージは、パッチ版と Debian の版まではタグで固定し、ダイジェストでは固定しない。同じタグは Debian のセキュリティ修正を取り込んで作り直されるので、それを受け取るためである。
+固定していないものもある。GitHub のランナーは、OS の版を選べても、毎週更新されるイメージそのものの版は選べない。このため、ランナーに入っている python3（op-load.py は標準ライブラリだけを使い、asc.py は上の requirements で固定した venv で動く）、zstd、xcbeautify、git、backend-secrets が apt で入れる age の版は、イメージに従う。backend-secrets の age は Ubuntu 26.04 の配布物で、版はその OS の版の中では変わらない。Xcode は、GitHub がイメージから外すと xcode-select で止まるので、そのとき上げる。バックエンドのイメージは、パッチ版と Debian の版まではタグで固定し、ダイジェストでは固定しない。同じタグは Debian のセキュリティ修正を取り込んで作り直されるので、それを受け取るためである。
 
 固定しても配布の時間は延びない見込みである（固定した版での実測は、main に入れたあとの最初の配布で取る）。ccache は、Homebrew で入れていた手順（ccache-toolchain.sh の全体で 14 秒）が、ハッシュで確かめる 2 MB の取得になる。ruby/setup-ruby と fastlane のキャッシュの復元は ship ジョブの前半に足されるが、ship ジョブは export ジョブの成果物を 3 分 41 秒待っていた（2026-12-13 の配布）ので、その中に収まり、全体の時間には出ない。
 
@@ -173,7 +174,7 @@ flowchart LR
 | ASC_ISSUER_ID、ASC_KEY_ID、ASC_KEY_P8 | ios-testflight（ビルド番号、送信、配布の確認） |
 | ASSETS_REPO_SSH_KEY | ios-testflight（素材リポジトリと match の置き場所を読む、読み取り専用のデプロイ鍵） |
 | MATCH_PASSWORD | ios-testflight（match の証明書置き場の合言葉） |
-| CI_ARTIFACT_KEY | ios-testflight（Library と Xcode プロジェクトの暗号化） |
+| CI_ARTIFACT_KEY | ios-testflight（Library と Xcode プロジェクトの暗号化。age-keygen で作った age の秘密鍵） |
 | UNITY_EMAIL、UNITY_PASSWORD、UNITY_LICENSE | ios-testflight（Unity の有効化。.ulf はシリアルを取り出すためだけに使う） |
 | BACKEND_URL | ios-testflight（アプリに埋めるバックエンドの場所。ネットワーク構成なので repo に書かない） |
 | APP_TOKEN | ios-testflight（アプリに埋める）と backend-secrets（ホストに配る）。アプリとバックエンドの間の Bearer |

@@ -16,6 +16,8 @@ jq = "1.8.2"
 yq = "4.54.3"
 shellcheck = "0.12.0"
 actionlint = "1.7.12"
+# CI の成果物とキャッシュの暗号化（.github/scripts/ios/crypt.sh）。CI も jdx/mise-action でこの版を入れる。
+age = "1.4.0"
 
 [env]
 # bundle は既定でホームの ~/.bundle にキャッシュを書くので、リポジトリの中（git 管理外）に向ける。

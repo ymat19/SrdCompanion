@@ -12,7 +12,7 @@ mise に寄せていないのは、Docker、git、Unity Hub とエディタで�
 
 | 何の版か | 決めている所 |
 |---|---|
-| 開発機の道具（op、sentry、node、python、uv、ruby、gh、jq、yq、shellcheck、actionlint） | [mise.toml](../mise.toml) |
+| 開発機の道具（op、sentry、node、python、uv、ruby、gh、jq、yq、shellcheck、actionlint、age） | [mise.toml](../mise.toml) |
 | Unity エディタ（CI の unityci/editor のイメージもこれに従う） | [app/ProjectSettings/ProjectVersion.txt](../app/ProjectSettings/ProjectVersion.txt) |
 | Unity のパッケージ（UniVRM、uLipSync など。git のものはタグで指す） | [app/Packages/manifest.json](../app/Packages/manifest.json) |
 | バックエンドの Python パッケージ | [backend/requirements.txt](../backend/requirements.txt) |

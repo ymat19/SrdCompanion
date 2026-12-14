@@ -52,6 +52,11 @@ jobs:
         with:
           version: 2.42.0
       - run: python3 -I .github/scripts/op-load.py ASC_ISSUER_ID ASC_KEY_ID ASC_KEY_P8 ASSETS_REPO_SSH_KEY CI_ARTIFACT_KEY UNITY_EMAIL UNITY_PASSWORD UNITY_LICENSE BACKEND_URL APP_TOKEN SENTRY_DSN_APP
+      # crypt.sh の age を、mise.toml に書いた版で入れる（ほかの道具は入れない）。
+      - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
+        with:
+          version: 2026.10.17
+          install_args: age
       - run: $ios/assets.sh ssh
       - run: $ios/assets.sh fetch "$AVATAR_NAME"
       - id: number
@@ -62,8 +67,9 @@ jobs:
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ${{ runner.temp }}/library.enc
-          key: unity-library-${{ hashFiles('app/Packages/manifest.json', 'app/ProjectSettings/**') }}
-          restore-keys: unity-library-
+          # age に替えたときに鍵が変わったので、前の鍵で暗号化したキャッシュを読まないよう名前を変えた。
+          key: unity-library-age-${{ hashFiles('app/Packages/manifest.json', 'app/ProjectSettings/**') }}
+          restore-keys: unity-library-age-
       - if: steps.library.outputs.cache-matched-key != ''
         run: $ios/crypt.sh unpack "$RUNNER_TEMP/library.enc" app
 
@@ -113,6 +119,11 @@ jobs:
         with:
           version: 2.42.0
       - run: python3 -I .github/scripts/op-load.py ASC_ISSUER_ID ASC_KEY_ID ASC_KEY_P8 ASSETS_REPO_SSH_KEY MATCH_PASSWORD CI_ARTIFACT_KEY
+      # crypt.sh の age を、mise.toml に書いた版で入れる（ほかの道具は入れない）。
+      - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
+        with:
+          version: 2026.10.17
+          install_args: age
       # fastlane は Gemfile.lock の版を入れる。Ruby の版は mise.toml から読む。
       - uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1.349.0
         with:
