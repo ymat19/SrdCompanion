@@ -16,7 +16,7 @@ flowchart LR
   OP["1Password<br/>保管庫 SrdCompanion"]:::stock
   subgraph gha["GitHub Actions"]
     EXP["export（Linux）<br/>Unity で Xcode プロジェクトへ書き出す"]:::custom
-    SHIP["ship（macOS、並行）<br/>署名・ipa・API で直送"]:::custom
+    SHIP["ship（macOS、並行）<br/>署名・ipa・API で直接アップロード"]:::custom
     CONF["confirm（Linux）<br/>内部テスターに配られたかを見る"]:::custom
     IMG["backend-image<br/>イメージ → GHCR"]:::custom
     SEC["backend-secrets<br/>ホストの鍵あてに暗号化 → リリース"]:::custom
@@ -35,12 +35,12 @@ flowchart LR
 
 `gh workflow run ios-testflight.yml -R ymat19/SrdCompanion --ref <ブランチ>` で起動する。ブランチを選べるので、main に入れる前の物も配れる。取り込む VRM は `-f avatar=<名前>` で選べる（既定は IMERIS。切り替えの本実装はロードマップの 5）。[ios-testflight.yml](../.github/workflows/ios-testflight.yml) は、いつ・どのランナーで・何をキャッシュするかだけを書き、処理の中身は [.github/scripts/ios/](../.github/scripts/ios/) のスクリプトに置いている。3 つのジョブは同時に始まる。
 
-TestFlight に出るビルドは、必ずオーナーが確認中のアプリの変更をすべて含む。オーナーは番号の新しいビルドを最新として入れるので、中身の古いビルドが新しい番号で出ると、確認中の変更を古いコードで見ることになる（ビルド 328 で起きた。328 は期限切れにした）。このため、配布の仕組み（workflow、スクリプト、暗号化、送信）の検証では TestFlight にビルドを出さず、export だけ、または送信の手前までを走らせて確かめる。送信そのものを変えるときだけは、ビルドが出るのを避けられないので、アプリの次の配布のブランチにその変更を載せ、その 1 回の配布で確かめる。
+TestFlight に出るビルドは、必ずオーナーが確認中のアプリの変更をすべて含む。オーナーは番号の新しいビルドを最新として入れるので、中身の古いビルドが新しい番号で出ると、確認中の変更を古いコードで見ることになる（ビルド 328 で起きた。328 は期限切れにした）。このため、配布の仕組み（workflow、スクリプト、暗号化、アップロード）の検証では TestFlight にビルドを出さず、export だけ、またはアップロードの手前までを走らせて確かめる。アップロードそのものを変えるときだけは、ビルドが出るのを避けられないので、アプリの次の配布のブランチにその変更を載せ、その 1 回の配布で確かめる。
 
 | ジョブ | ランナー | すること | 1Password から読む秘密 |
 |---|---|---|---|
-| export | Linux | 素材リポジトリから VRM と待機アニメを写し（写す物は assets.txt）、ビルド番号を run の番号から決め、Unity 入りのイメージ（unityci/editor、版は ProjectVersion.txt に従う）で有効化して iOS の Xcode プロジェクトへ書き出し、ライセンスを返す。アプリに埋めるバックエンドの場所と Bearer、Sentry の DSN も Unity に渡す | ASC_*、ASSETS_REPO_SSH_KEY、CI_ARTIFACT_KEY、UNITY_*、BACKEND_URL、APP_TOKEN、SENTRY_DSN_APP |
-| ship | macOS | export と並行して、fastlane match（readonly）で署名の素材を鍵束に入れ、Xcode プロジェクトが上がりしだい Unity-iPhone にプロファイルを当てて ipa を作り、App Store Connect API の build uploads で直送する。Apple の処理は待たない。署名の有効期限をジョブのサマリに出す | ASC_*、ASSETS_REPO_SSH_KEY、MATCH_PASSWORD、CI_ARTIFACT_KEY |
+| export | Linux | 素材リポジトリから VRM と待機アニメを写し（写す物は assets.txt）、ビルド番号を run の番号から決め、Unity 入りのイメージ（unityci/editor、版は ProjectVersion.txt に従う）で有効化して iOS の Xcode プロジェクトへエクスポート、ライセンスを返す。アプリに埋めるバックエンドの場所と Bearer、Sentry の DSN も Unity に渡す | ASC_*、ASSETS_REPO_SSH_KEY、CI_ARTIFACT_KEY、UNITY_*、BACKEND_URL、APP_TOKEN、SENTRY_DSN_APP |
+| ship | macOS | export と並行して、fastlane match（readonly）で署名の素材をキーチェーンに入れ、Xcode プロジェクトが上がりしだい Unity-iPhone にプロファイルを当てて ipa を作り、App Store Connect API の build uploads で直接アップロードする。Apple の処理は待たない。署名の有効期限をジョブのサマリに出す | ASC_*、ASSETS_REPO_SSH_KEY、MATCH_PASSWORD、CI_ARTIFACT_KEY |
 | confirm | Linux | Apple の処理が済み、内部グループ「Internal」のテスターに配られたことを確かめ、サマリに出す。ship が失敗したらすぐ止まる | ASC_* |
 
 内部グループ「Internal」はすべてのビルドを自動で受け取るので、処理が済んだ時点で iPhone の TestFlight から入れられる。起動から入れられるまでは 6〜7 分前後で、そのうち Apple の処理が 1 分 20 秒〜3 分ほどを占める。
@@ -57,18 +57,33 @@ sequenceDiagram
   G->>M: 同時に起動
   L->>A: 最新のビルド番号を聞き、run の番号 + 283 と比べて大きい方を採る
   L->>L: Unity のイメージを取得（裏で開始）、素材を写す
-  M->>M: fastlane match（readonly）で鍵束を用意
-  L->>L: 有効化 → iOS へ書き出し → 返却
-  L->>M: Xcode プロジェクトを暗号化し、成果物で渡す（受け取ったら消す）
+  M->>M: fastlane match（readonly）でキーチェーンを用意
+  L->>L: 有効化 → iOS へエクスポート → 返却
+  L->>M: Xcode プロジェクトを暗号化し、アーティファクトで渡す（受け取ったら消す）
   M->>M: プロファイルを当て、Xcode で ipa を作る
-  M->>A: build uploads API で直送
+  M->>A: build uploads API で直接アップロード
   C->>A: 10 秒ごとに処理の状態を見る
   A-->>C: VALID・IN_BETA_TESTING
 ```
 
-VRM とアセットストアの素材はライセンス上、公開リポジトリに置けない。export が素材リポジトリから写すだけにし、写した先は .gitignore で外す。公開リポジトリでは、Actions の成果物はログインした誰でも落とせ、キャッシュはフォークからの PR でも読めるので、素材が入る Unity の Library と Xcode プロジェクトは age（認証つきの暗号化で、書き換えられたものは復号で止まる）で CI_ARTIFACT_KEY の鍵あてに暗号化してから置き、受け渡しの成果物は ship が受け取ったらすぐ消す。Unity は有効化のとき、最後のグループだけを伏せたシリアルをログに出す。秘密そのものではないのでマスクでは隠れず、Unity の出力はすべてフィルタに通して伏せる。ライセンスのクライアントが出すアクセストークンの先頭と、マシンやセッションの ID も、同じフィルタで伏せる。
+VRM とアセットストアの素材はライセンス上、公開リポジトリに置けない。export が素材リポジトリから写すだけにし、写した先は .gitignore で外す。公開リポジトリでは、Actions のアーティファクトはログインした誰でも落とせ、キャッシュはフォークからの PR でも読めるので、素材が入る Unity の Library と Xcode プロジェクトは age（認証つきの暗号化で、書き換えられたものは復号で止まる）で CI_ARTIFACT_KEY の鍵あてに暗号化してから置き、受け渡しのアーティファクトは ship が受け取ったらすぐ消す。Unity は有効化のとき、最後のグループだけを伏せたシリアルをログに出す。秘密そのものではないのでマスクでは隠れず、Unity の出力はすべてフィルタに通して伏せる。ライセンスのクライアントが出すアクセストークンの先頭と、マシンやセッションの ID も、同じフィルタで伏せる。
 
-ブランチが違う配布は並行して走り、同じブランチを続けて起動したときは、走っている方を止めずに後の 1 本を待たせる（concurrency の group がブランチごと。GitHub は待つ側を 1 本しか持たないので、3 本目を起動すると待っていた 2 本目は取り消される）。このため、ビルド番号は「App Store Connect の最新 + 1」にしない。同時に走る 2 本が同じ最新を読んで同じ番号になるからである。代わりに、run ごとに一意で増えていく run の番号に 283 を足す（切り替えたときの最新 317 が run 34 のもので、次の run 35 から 318 に続くように選んだ数）。workflow を作り直して run の番号が戻ったときに下がらないよう、最新 + 1 を下限にする。Apple の決まり（TN2420）では、同じ版の中で、新しく送る番号は前に送った番号より大きくなければならない。ほぼ同時に起動した 2 本で、後から起動した方が先に送り終えると、先の方は番号が小さいとして弾かれる。そのときは asc.py の upload が理由を添えて止まるので、回し直せば新しい番号で通る。
+ブランチが違う配布は並行して走り、同じブランチを続けて起動したときは、走っている方を止めずに後の 1 本を待たせる（concurrency の group がブランチごと。GitHub は待つ側を 1 本しか持たないので、3 本目を起動すると待っていた 2 本目は取り消される）。このため、ビルド番号は「App Store Connect の最新 + 1」にしない。同時に走る 2 本が同じ最新を読んで同じ番号になるからである。代わりに、run ごとに一意で増えていく run の番号に 283 を足す（切り替えたときの最新 317 が run 34 のもので、次の run 35 から 318 に続くように選んだ数）。workflow を作り直して run の番号が戻ったときに下がらないよう、最新 + 1 を下限にする。Apple の決まり（TN2420）では、同じ版の中で、新しくアップロードする番号は前にアップロードした番号より大きくなければならない。ほぼ同時に起動した 2 本で、後から起動した方が先に送り終えると、先の方は番号が小さいとして弾かれる。そのときは asc.py の upload が理由を添えて止まるので、回し直せば新しい番号で通る。
+
+### ビルドが PROCESSING のまま止まったとき
+
+アップロードしたビルドが App Store Connect で PROCESSING のまま進まないことがある。2026-12-14 には、ビルド 329 がアップロードのあと 70 分以上 PROCESSING のままで、errors は空だった。中身を変えずに 337 として上げ直すと 5 分で通った。Apple の開発者フォーラムにも同じ症状の報告がある（[807622](https://developer.apple.com/forums/thread/807622)、[812681](https://developer.apple.com/forums/thread/812681)、[772880](https://developer.apple.com/forums/thread/772880)）。807622 では App Store Connect のエンジニアが Apple の側の問題として扱い、続く場合は Feedback Assistant に報告するよう案内しているが、原因は示されていない。ビルド番号だけを変えた上げ直しは、通った報告と通らなかった報告の両方がある。
+
+この日は、1 回の停滞から設定（External Accessory のキー）が原因と推測して外したビルドを配り、1 時間半を無駄にした。止まったときは、次の順に進める。
+
+| 順 | すること | 理由 |
+|---|---|---|
+| 1 | buildUploads の state、errors、warnings を読む | errors があれば、それが原因である |
+| 2 | errors が空で 15 分以上 PROCESSING なら、Apple の System Status と、開発者フォーラムの直近の報告を見る | Apple の側の停滞は、System Status が正常のままでも起きている（812681） |
+| 3 | アプリの中身と設定を変えずに、ビルド番号だけを変えて上げ直す | 原因がこちらのビルドか Apple の側かを分けるため。設定を外したり、変える要素を増やしたりしない |
+| 4 | 上げ直しも止まる、または繰り返すなら、Feedback Assistant に、ビルド番号とアップロードの時刻を添えて報告する | オーナーの名前で出すので、出す前にオーナーに聞く |
+
+原因が確定するまで、報告にも docs にも「原因」と書かない。
 
 ### 速くした手と、採らなかった手
 
@@ -77,17 +92,17 @@ VRM とアセットストアの素材はライセンス上、公開リポジト�
 | 手 | 前 | 後 | 理由と根拠 |
 |---|---|---|---|
 | Apple の処理を macOS で待たない | 処理待ち 2 分 35 秒が run に含まれる | 0 秒（confirm が並行で確認） | 内部グループが自動で受け取るので、待たなくても配られる |
-| Unity の書き出しを Linux に移し、macOS と並行させる | Xcode 開始まで 4 分 30 秒 | 2 分 36 秒 | macOS に Unity を入れると 3 分 40 秒かかる。Linux ならエディタ入りのイメージを 1 分半ほどで取れる |
-| Library をキャッシュする | 書き出し 1 分 0 秒 | 18 秒 | 鍵は Packages と ProjectSettings のハッシュ。中身が変わったときだけ保存し直す。キャッシュはブランチごとに分かれるので、別のブランチの初回は使えない |
+| Unity のエクスポートを Linux に移し、macOS と並行させる | Xcode 開始まで 4 分 30 秒 | 2 分 36 秒 | macOS に Unity を入れると 3 分 40 秒かかる。Linux ならエディタ入りのイメージを 1 分半ほどで取れる |
+| Library をキャッシュする | エクスポート 1 分 0 秒 | 18 秒 | 鍵は Packages と ProjectSettings のハッシュ。中身が変わったときだけ保存し直す。キャッシュはブランチごとに分かれるので、別のブランチの初回は使えない |
 | dSYM を作らない | 15 秒 | 0 秒 | MVP の間はクラッシュの記号化より配布の速さを取る |
 | IL2CPP のコード生成をサイズ優先に | C++ のビルド 1 分 44 秒 | 1 分 27 秒 | 生成する C++ が減る |
 | IL2CPP の C++ を最適化なし（Debug 構成）でビルド | C++ のビルド 1 分 28 秒 | 28 秒 | 実行速度は落ちるが、MVP の間は配布の速さを取る |
-| IL2CPP のコンパイラに ccache を挟む | 段 1 の ipa 作成 3 分 58 秒（うち C++ 2 分 20 秒） | 51〜67 秒（416 件すべて命中） | 生成された C++ の中身のハッシュで再利用するので、書き出し直しで時刻が変わっても効く。C# を変えた run では、変わった部分（実測 18 件）だけが作り直しになる |
+| IL2CPP のコンパイラに ccache を挟む | 段 1 の ipa 作成 3 分 58 秒（うち C++ 2 分 20 秒） | 51〜67 秒（416 件すべて命中） | 生成された C++ の中身のハッシュで再利用するので、エクスポートし直しで時刻が変わっても効く。C# を変えた run では、変わった部分（実測 18 件）だけが作り直しになる |
 | gym をやめ、xcodebuild を直接呼ぶ | 前処理 約 30 秒 | 0 秒 | gym は毎回 resolvePackageDependencies と showBuildSettings を走らせていた |
-| 送信を altool から build uploads API の直送に | 1 分 18 秒（ipa は 8.9MB） | 5 秒 | altool 自体の待ちが大半だった |
-| 1Password から読む | ― | 約 2 秒増えた | 各ジョブで CLI の導入 0〜2 秒と読み込み 1〜2 秒。書き出しを待つ間に重なる |
+| アップロードを altool から build uploads API での直接アップロードに | 1 分 18 秒（ipa は 8.9MB） | 5 秒 | altool 自体の待ちが大半だった |
+| 1Password から読む | ― | 約 2 秒増えた | 各ジョブで CLI の導入 0〜2 秒と読み込み 1〜2 秒。エクスポートを待つ間に重なる |
 
-採らなかった手もある。macOS への Unity のインストール結果をキャッシュする手は、復元に 2 分 34 秒かかって速くならず、gtar が拡張属性を落としてライセンスのクライアントの署名検証も壊れた。DerivedData を残す手は、IL2CPP が毎回すべてを作り直すので効かず、Xcode のコンパイルキャッシュも 10〜20 秒しか縮めなかった。書き出しを待つ間に ibtool を空打ちして起動画面の storyboard を速くする手は、65 秒と 66 秒で差がなかった。Managed Stripping Level を上げる手は、反射を使う UniVRM や ChatdollKit の動きを変えうるので入れていない。Apple の処理（ipa が 8.9MB でも 48MB でも同じくらいばらつく）と、Unity のイメージの取得（5.6GB の取得と展開。展開は既に並列）は、こちらからは縮められない。アセットストアの unitypackage を、Unity の公式の -importPackage で丸ごと取り込む手も、要る 2 つのファイルだけを写すいまの手より遅い。-importPackage は -executeMethod と同じ起動に並べると書き出しのほうが先に走るので、取り込みだけのために Unity をもう 1 回起動する必要があり、2026-12-14 の計測でその起動に 94 秒かかった（Library のキャッシュが当たらない回。当たる回でも起動 1 回分は増える）。Unity の有効化・書き出し・返却を、GameCI の game-ci/unity-builder（v6）に任せる手も採らない。GameCI の文書のとおり、workflow の環境変数は Unity に届かず、-customParameters のコマンドラインで渡すことになるので、書き出しに渡している APP_TOKEN などの秘密がコマンドラインに載り、Assets/SrdCompanion/Editor/BuildIOS.cs の受け取り方も変わる。GameCI はイメージをそのステップの中で取るが、いまは unity.sh pull-start で先に取り始め、2026-12-14 の配布では取得 74 秒のうち 36 秒がほかのステップと重なって隠れていたので、その 36 秒が export ジョブに乗る。Library のキャッシュは GameCI でも actions/cache を自分で足す作りで、ライセンス素材を含むので暗号化は残る。Unity の出力のシリアルやアクセストークンを伏せる処理を GameCI が持つかは、文書には書かれていない。
+採らなかった手もある。macOS への Unity のインストール結果をキャッシュする手は、復元に 2 分 34 秒かかって速くならず、gtar が拡張属性を落としてライセンスのクライアントの署名検証も壊れた。DerivedData を残す手は、IL2CPP が毎回すべてを作り直すので効かず、Xcode のコンパイルキャッシュも 10〜20 秒しか縮めなかった。エクスポートを待つ間に ibtool を空打ちして起動画面の storyboard を速くする手は、65 秒と 66 秒で差がなかった。Managed Stripping Level を上げる手は、反射を使う UniVRM や ChatdollKit の動きを変えうるので入れていない。Apple の処理（ipa が 8.9MB でも 48MB でも同じくらいばらつく）と、Unity のイメージの取得（5.6GB の取得と展開。展開は既に並列）は、こちらからは縮められない。アセットストアの unitypackage を、Unity の公式の -importPackage で丸ごとインポートする手も、要る 2 つのファイルだけを写すいまの手より遅い。-importPackage は -executeMethod と同じ起動に並べるとエクスポートのほうが先に走るので、インポートだけのために Unity をもう 1 回起動する必要があり、2026-12-14 の計測でその起動に 94 秒かかった（Library のキャッシュが当たらない回。当たる回でも起動 1 回分は増える）。Unity の有効化・エクスポート・返却を、GameCI の game-ci/unity-builder（v6）に任せる手も採らない。GameCI の文書のとおり、workflow の環境変数は Unity に届かず、-customParameters のコマンドラインで渡すことになるので、エクスポートに渡している APP_TOKEN などの秘密がコマンドラインに載り、Assets/SrdCompanion/Editor/BuildIOS.cs の受け取り方も変わる。GameCI はイメージをそのステップの中で取るが、いまは unity.sh pull-start で先に取り始め、2026-12-14 の配布では取得 74 秒のうち 36 秒がほかのステップと重なって隠れていたので、その 36 秒が export ジョブに乗る。Library のキャッシュは GameCI でも actions/cache を自分で足す作りで、ライセンス素材を含むので暗号化は残る。Unity の出力のシリアルやアクセストークンを伏せる処理を GameCI が持つかは、文書には書かれていない。
 
 ## バックエンドが自宅のホストに届くまで
 
@@ -150,7 +165,7 @@ Action をタグではなくコミットの SHA で指すのは、GitHub の公�
 
 固定していないものもある。GitHub のランナーは、OS の版を選べても、毎週更新されるイメージそのものの版は選べない。このため、ランナーに入っている python3（op-load.py は標準ライブラリだけを使い、asc.py は上の requirements で固定した venv で動く）、zstd、xcbeautify、git、backend-secrets が apt で入れる age の版は、イメージに従う。backend-secrets の age は Ubuntu 26.04 の配布物で、版はその OS の版の中では変わらない。Xcode は、GitHub がイメージから外すと xcode-select で止まるので、そのとき上げる。バックエンドのイメージは、パッチ版と Debian の版まではタグで固定し、ダイジェストでは固定しない。同じタグは Debian のセキュリティ修正を取り込んで作り直されるので、それを受け取るためである。
 
-固定しても配布の時間は延びない見込みである（固定した版での実測は、main に入れたあとの最初の配布で取る）。ccache は、Homebrew で入れていた手順（ccache-toolchain.sh の全体で 14 秒）が、ハッシュで確かめる 2 MB の取得になる。ruby/setup-ruby と fastlane のキャッシュの復元は ship ジョブの前半に足されるが、ship ジョブは export ジョブの成果物を 3 分 41 秒待っていた（2026-12-13 の配布）ので、その中に収まり、全体の時間には出ない。
+固定しても配布の時間は延びない見込みである（固定した版での実測は、main に入れたあとの最初の配布で取る）。ccache は、Homebrew で入れていた手順（ccache-toolchain.sh の全体で 14 秒）が、ハッシュで確かめる 2 MB の取得になる。ruby/setup-ruby と fastlane のキャッシュの復元は ship ジョブの前半に足されるが、ship ジョブは export ジョブのアーティファクトを 3 分 41 秒待っていた（2026-12-13 の配布）ので、その中に収まり、全体の時間には出ない。
 
 ## 秘密
 
@@ -173,7 +188,7 @@ flowchart LR
 
 | 名前 | 使う所 |
 |---|---|
-| ASC_ISSUER_ID、ASC_KEY_ID、ASC_KEY_P8 | ios-testflight（ビルド番号、送信、配布の確認） |
+| ASC_ISSUER_ID、ASC_KEY_ID、ASC_KEY_P8 | ios-testflight（ビルド番号、アップロード、配布の確認） |
 | ASSETS_REPO_SSH_KEY | ios-testflight（素材リポジトリと match の置き場所を読む、読み取り専用のデプロイ鍵） |
 | MATCH_PASSWORD | ios-testflight（match の証明書置き場の合言葉） |
 | CI_ARTIFACT_KEY | ios-testflight（Library と Xcode プロジェクトの暗号化。age-keygen で作った age の秘密鍵） |
@@ -187,7 +202,7 @@ flowchart LR
 | 決めたこと | 理由 |
 |---|---|
 | CI はジョブごとに op inject を 1 回だけ起動して、要る秘密をまとめて読む（[op-load.py](../.github/scripts/op-load.py)） | サービスアカウントには、アカウント全体で 1 日 1,000 回の読み書きの上限があり、op を起動するたびに認証の分も数えられる。実測で op read も op item get も 1 回 2、op inject は参照の数によらず 1 だった。公式の 1password/load-secrets-action は参照ごとに op read を起動するので、配布 1 回で 34、1 日 50 回で 1,700 になり上限を超える。inject なら配布 1 回で 4、backend-secrets 1 回で 1。CLI そのものは公式の 1password/install-cli-action で入れる |
-| match の合言葉と成果物の暗号化の鍵は、それぞれ独立した秘密にする | デプロイ鍵から導くと、デプロイ鍵を入れ替えたときに match の暗号まで解けなくなる結びつきが、外から読めない |
+| match の合言葉とアーティファクトの暗号化の鍵は、それぞれ独立した秘密にする | デプロイ鍵から導くと、デプロイ鍵を入れ替えたときに match の暗号まで解けなくなる結びつきが、外から読めない |
 | 自宅のホストは自分の中で age の鍵を作り、公開鍵だけを repo に置く。暗号文はリリースのアセットに置き、ホストが取りに行く | 自宅の LAN は外から開けず、ホストに秘密を手で置かない。GHCR ではなくリリースにしたのは、GHCR の新しいパッケージは非公開で作られて公開に変える API がなく、リリースならホストが curl 1 本で取れるため |
 
 秘密を足すときは、1Password に項目を作り、secrets.op.env に 1 行足して、使うジョブの op-load.py の引数に名前を足す。ホストに配るなら、[backend-secrets.yml](../.github/workflows/backend-secrets.yml) の API_SECRETS か RELAY_SECRETS（使うサービスの方）に足す。1Password の値を変えたら、ホストに配る物は backend-secrets を手で実行し直す。ホストに配るファイルはサービスごとに分け（api.env と relay.env）、`NAME=値` の形のまま、compose.yaml の env_file の format: raw で読ませる。raw は値を展開も解釈もしないので、`$` や引用符を含む値もそのまま届く。1 行に 1 つの値なので、改行を含む値は配れない。
@@ -196,7 +211,7 @@ flowchart LR
 
 実機とホストで起きたことは、Sentry に集めて見る。ログはそれぞれの言語の標準の出し方で出し、Sentry の SDK がそれを拾って送る。アプリの Swift プラグインは os.Logger、Unity の C# は Debug.Log、バックエンドの api と relay は Python 標準の logging で出す。アプリは Sentry の Unity SDK（sentry-unity）、バックエンドは Python SDK（sentry-sdk）で送る。SDK の入れ方と初期化は、アプリは app/ の中、バックエンドは [backend.md](backend.md) にある。
 
-DSN はアプリ用とバックエンド用の 2 つで、秘密と同じく 1Password の項目 Sentry DSN app と Sentry DSN backend が正である。SENTRY_DSN_APP は、ios-testflight の export ジョブが読み、BACKEND_URL や APP_TOKEN と同じく環境変数で Unity の書き出しに渡す。SENTRY_DSN_BACKEND は、backend-secrets が API_SECRETS と RELAY_SECRETS の両方に入れて自宅のホストに配り、compose.yaml の env_file で api と relay に入る。2 つの項目には、いまは https://0000000000000000000000000000000a@o0.ingest.sentry.io/0 という、形式だけ正しく、どこにも届かない仮の DSN が入っている。本物が届いたら項目の値を入れ替えるだけで、secrets.op.env の参照は変えない。仮の値を渡すための入力を ios-testflight の workflow_dispatch に足さなかったのは、本物に替えたあとに使われない入力が残るからである。
+DSN はアプリ用とバックエンド用の 2 つで、秘密と同じく 1Password の項目 Sentry DSN app と Sentry DSN backend が正である。SENTRY_DSN_APP は、ios-testflight の export ジョブが読み、BACKEND_URL や APP_TOKEN と同じく環境変数で Unity のエクスポートに渡す。SENTRY_DSN_BACKEND は、backend-secrets が API_SECRETS と RELAY_SECRETS の両方に入れて自宅のホストに配り、compose.yaml の env_file で api と relay に入る。2 つの項目には、いまは https://0000000000000000000000000000000a@o0.ingest.sentry.io/0 という、形式だけ正しく、どこにも届かない仮の DSN が入っている。本物が届いたら項目の値を入れ替えるだけで、secrets.op.env の参照は変えない。仮の値を渡すための入力を ios-testflight の workflow_dispatch に足さなかったのは、本物に替えたあとに使われない入力が残るからである。
 
 アプリでは、Sentry の Unity SDK がシーンを読む前に初期化される。C# の例外と Debug.LogError は Sentry のイベントに、Debug.Log と警告は構造化ログ（Logs）になる。設定は app/Assets/SrdCompanion/Editor/SentryConfig.cs がビルドのたびにコードで作る。リリース名は srdcompanion@<版>+<ビルド番号>、環境名は testflight なので、どのビルドのログかを Sentry で絞れる。Swift の os.Logger は Sentry に届かない。そのため SrdSpeech.swift の出来事（許可、認識モデル、音声のセッション、マイクの状態、エラー）は、C# へのコールバックを経て TranscriptionView が Debug.Log に出し、構造化ログとして届く。os.Logger の方は subsystem com.ymat19.srdcompanion（category は permission、audio、speech）で、iPhone を Mac につないだときの Console で読める。
 
