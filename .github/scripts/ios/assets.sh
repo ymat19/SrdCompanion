@@ -28,7 +28,7 @@ case "$1" in
     while read -r kind src dest; do
       mkdir -p "$app/$(dirname "$dest")"
       case "$kind" in
-        lfs)
+        file)
           git -C "$work" lfs pull --include "$src"
           if head -c 100 "$work/$src" | grep -q '^version https://git-lfs'; then
             echo "$src が LFS の実体になっていない" >&2
