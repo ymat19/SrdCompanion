@@ -1,9 +1,7 @@
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.Linq;
 using SRD.Core;
 using UnityEngine;
-using Debug = UnityEngine.Debug;
 
 namespace SrdCompanion
 {
@@ -15,7 +13,8 @@ namespace SrdCompanion
     // 揺れもの（SpringBone）と LookAtIK が回す分は、設定値から上限を導くと物理的に起きない向きまで含んで数倍に
     // なり、使えなかった（手元の IMERIS で、待機アニメーションの範囲 (0.39, 1.45, 0.37) m に対して (2.36, 2.79, 2.06) m）。
     // その分は、接続中に実際の頂点と箱を比べるログ（Check）で、実機で測ってから決める。
-    // アバターを読み込んだときに 1 回だけ範囲を数え、つながるたびに同じ大きさと位置を当てる。表示の途中では変えない。
+    // 範囲はビルドのときに SceneBuilder が数えて extent に入れ、つながるたびに同じ大きさと位置を当てる。表示の途中では
+    // 変えない。実行時に数えると、iPad で 6.7 秒、画面が止まった（ビルド 341）。
     public sealed class SrdViewSpaceFit : MonoBehaviour
     {
         // 読み込み時の見積もりが実機で足りているかを確かめる間だけ、接続中にこの間隔で実際の範囲と箱を比べる。
@@ -23,23 +22,19 @@ namespace SrdCompanion
 
         [SerializeField] PortraitSRDManager manager;
 
-        Transform avatar;
         // アバターのルートの座標での、待機アニメーションの 1 周の範囲。
-        Bounds extent;
+        [SerializeField] Bounds extent;
+
+        Transform avatar;
 
         void Start()
         {
             manager.OnSRDManagerReadyEvent.AddListener(Apply);
         }
 
-        // AvatarBootstrap は ShowMeshes のすぐ後に、同じフレームの中で AvatarReady を配るので、ここで数え終われば、
-        // アバターが描かれる最初のフレームより前に済む。
         public void Fit(GameObject avatarObject)
         {
             avatar = avatarObject.transform;
-            var watch = Stopwatch.StartNew();
-            extent = MeasureAnimation(avatarObject);
-            Debug.Log($"[SRD] アバターの範囲を数えた（{watch.ElapsedMilliseconds} ms）: 待機アニメーション {extent.size:F3} m");
             if (manager.IsConnectionActive) Apply();
         }
 
@@ -61,7 +56,7 @@ namespace SrdCompanion
             manager.SRDViewSpaceScale = scale;
             manager.transform.position = rotation * ((min + max) / 2f) - rotation * ((boxMin + boxMax) / 2f * unit * scale);
             Debug.Log($"[SRD] 表示の空間に合わせた: 箱 {box * scale:F3} m（SRDViewSpaceScale {scale:F2}、Presence の中の箱 {boxMax - boxMin:F4}）、"
-                + $"アバターの範囲 {size:F3} m");
+                + $"アバターの範囲 {size:F3} m（ビルド時に数えた範囲 {extent.size:F3} m）");
             CancelInvoke(nameof(Check));
             InvokeRepeating(nameof(Check), CheckInterval, CheckInterval);
         }
@@ -128,7 +123,8 @@ namespace SrdCompanion
         // Renderer.bounds は、SkinnedMeshRenderer では読み込んだときの値のままなので使わない（Unity の
         // Renderer.localBounds の文書）。手元の試験で、SampleAnimation は Humanoid の待機のクリップでも姿勢を動かし、
         // 手の動く幅が、Animator で 1 周動かしたときと同じだった。
-        static Bounds MeasureAnimation(GameObject avatarObject)
+        // ビルドのときに SceneBuilder が呼ぶ。
+        public static Bounds MeasureAnimation(GameObject avatarObject)
         {
             var animator = avatarObject.GetComponent<Animator>();
             var root = avatarObject.transform;
@@ -176,7 +172,8 @@ namespace SrdCompanion
             }
             finally
             {
-                Destroy(mesh);
+                // ビルドのとき（エディタの再生モードの外）にも呼ばれ、そこでは Destroy が使えない。
+                DestroyImmediate(mesh);
             }
         }
     }

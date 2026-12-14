@@ -12,6 +12,8 @@ using UnityEditor.Events;
 using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.UI;
+using UniGLTF;
+using VRM;
 using uLipSync;
 
 namespace SrdCompanion.Editor
@@ -106,7 +108,7 @@ namespace SrdCompanion.Editor
                 ("modelController", modelController),
                 ("animatorController", settings.Controller),
                 ("buildInfo", label));
-            var (srdManager, fit) = AddSpatialRealityDisplay(camera);
+            var (srdManager, fit) = AddSpatialRealityDisplay(camera, settings);
             var lookAt = AddLookAt(camera, srdManager);
             UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, framing.Frame);
             UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, lookAt.Setup);
@@ -133,7 +135,7 @@ namespace SrdCompanion.Editor
         // ELF-MN1 の表示は Sony の SRD プラグインの PortraitSRDisplayManager に任せる（同梱の Quickstart のとおり、プレハブを
         // そのまま置く）。接続はサンプルと同じく手で行うので IsAutoConnectEnabled を切り、つながるまでは無効にしておく
         // （SrdDisplaySwitch）。アバターの大きさと位置は、読み込まれたときに SrdViewSpaceFit が View Space に合わせる。
-        static (SRD.Core.PortraitSRDManager, SrdViewSpaceFit) AddSpatialRealityDisplay(Camera camera)
+        static (SRD.Core.PortraitSRDManager, SrdViewSpaceFit) AddSpatialRealityDisplay(Camera camera, Settings settings)
         {
             var srdPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(SrdManagerPrefabPath)
                 ?? throw new InvalidOperationException($"SRD プラグインのプレハブ {SrdManagerPrefabPath} を読めない");
@@ -144,8 +146,32 @@ namespace SrdCompanion.Editor
                 ("manager", srdManager),
                 ("screenCamera", camera));
             var fit = new GameObject(nameof(SrdViewSpaceFit)).AddComponent<SrdViewSpaceFit>();
-            Set(fit, ("manager", srdManager));
+            Set(fit, ("manager", srdManager), ("extent", MeasureAvatar(settings)));
             return (srdManager, fit);
+        }
+
+        // ELF-MN1 に合わせるアバターの範囲を、ビルドのたびに、そのビルドの VRM で数える。実行時と同じく UniVRM の
+        // VrmUtility で読み、アバターごとの設定（ツノと羽を隠す）を当ててから、SrdViewSpaceFit.MeasureAnimation で数える。
+        static Bounds MeasureAvatar(Settings settings)
+        {
+            var path = $"Assets/StreamingAssets/Avatars/{settings.AvatarName}.vrm";
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            var bytes = System.IO.File.ReadAllBytes(path);
+            // ImmediateCaller では、読み込みは待たずに終わる。
+            var instance = VrmUtility.LoadBytesAsync(path, bytes, new ImmediateCaller()).GetAwaiter().GetResult();
+            try
+            {
+                instance.GetComponent<Animator>().runtimeAnimatorController = settings.Controller;
+                instance.ShowMeshes();
+                AvatarProfile.Parse(settings.Profile.text).Apply(instance.gameObject);
+                var extent = SrdViewSpaceFit.MeasureAnimation(instance.gameObject);
+                Debug.Log($"[SRD] アバターの範囲を数えた（ビルド時、{watch.ElapsedMilliseconds} ms）: {settings.AvatarName} {extent.size:F3} m");
+                return extent;
+            }
+            finally
+            {
+                instance.Dispose();
+            }
         }
 
         // 視線と上半身の向きは AvatarLookAt（Final IK の LookAtIK）が決め、VRMLookAtHead の Target も入れる。
@@ -218,6 +244,9 @@ namespace SrdCompanion.Editor
                         break;
                     case int number:
                         property.intValue = number;
+                        break;
+                    case Bounds bounds:
+                        property.boundsValue = bounds;
                         break;
                     case UnityEngine.Object reference:
                         property.objectReferenceValue = reference;

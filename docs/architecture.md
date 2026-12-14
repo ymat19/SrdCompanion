@@ -104,7 +104,7 @@ sequenceDiagram
 | ELF-MN1 がつながっていないとき | SRD プラグインの設定を「Run with SRDisplayManager disabled」にし、同じビルドが端末の画面だけで動く。 | 確認に使っている iPhone 14 Plus は USB-C を持たず、ELF-MN1 につなげない。 |
 | SRD プラグインの入れ方 | 同梱の package.json を使い、UPM の tarball のローカルパッケージ（manifest.json の file:）として入れる。tarball は素材リポジトリに置き、CI が取る。 | Sony は unitypackage で配るが、ライブラリを Assets に手で写さない決まりなので、Unity の公式のパッケージの形を使う。 |
 | 見る人の方を向く | 頭と上半身を見る人の位置へ向けるのは、Final IK 2.5 の LookAtIK（同梱の説明書とデモ「LookAt Controller」のとおり）。目は UniVRM の VRMLookAtHead のままにし、同じ目標を渡す。LookAtIK に目の骨は渡さず、同じ骨を二重に動かさない。 | 自前で骨を回さない。Final IK は購入済みの既製品。 |
-| ELF-MN1 に出すアバターの大きさと位置 | アバターを読み込んだときに 1 回だけ、待機アニメーションの 1 周（AnimationClip.SampleAnimation と SkinnedMeshRenderer.BakeMesh）の範囲を数え、その全体が View Space の箱に収まるように、SRDViewSpaceScale とマネージャーの位置を決める。つながるたびに同じ値を当て、表示の途中では変えない。余白は取らない。 | Sony の文書は、オブジェクトを View Space から出さないように置くよう求めていて、手前の面より手前は Spatial Clipping で切られる（ビルド 338 で断面が見えた）。余白の指針は Sony の文書に無い。配置と見た目はオーナーが後で詰める。 |
+| ELF-MN1 に出すアバターの大きさと位置 | ビルドのときに SceneBuilder が、そのビルドの VRM を UniVRM で読み、待機アニメーションの 1 周（AnimationClip.SampleAnimation と SkinnedMeshRenderer.BakeMesh）の範囲を数え、その全体が View Space の箱に収まるように、SRDViewSpaceScale とマネージャーの位置を決める。つながるたびに同じ値を当て、表示の途中では変えない。余白は取らない。 | Sony の文書は、オブジェクトを View Space から出さないように置くよう求めていて、手前の面より手前は Spatial Clipping で切られる（ビルド 338 で断面が見えた）。余白の指針は Sony の文書に無い。配置と見た目はオーナーが後で詰める。範囲は、アバターを読み込んだときに数えると iPad で 6.7 秒画面が止まった（ビルド 341）ので、ビルドのときに数える。 |
 | 身振り | Anime Girl Idle Animations（53 本。加算のレイヤー、一度きりの身振り、感情ごとの待機）を、ChatdollKit の ModelController の受け口（BaseParam、加算のレイヤー、RegisterAnimation、AddIdleAnimation）にそのまま載せる。 | 購入済みの既製品と、ChatdollKit の正規の受け口を使う。 |
 
 ## 実機で最初に確かめること
