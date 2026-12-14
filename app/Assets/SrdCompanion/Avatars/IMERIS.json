@@ -75,6 +75,11 @@
       "name": "shy",
       "clip": "Assets/AnimeGirlIdleAnimations/Animations/01_Idles/AGIA_Idle_cute_01_hands_on_front.fbx",
       "layer": false
+    },
+    {
+      "name": "rub_neck",
+      "clip": "Assets/AnimeGirlIdleAnimations/Animations/01_Idles/AGIA_Idle_boyish_01_right_hand_on_neck.fbx",
+      "layer": false
     }
   ],
   "hiddenNodes": [
