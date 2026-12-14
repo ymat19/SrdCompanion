@@ -88,6 +88,7 @@ namespace SrdCompanion.Editor
                 ("BaseUrl", settings.BackendUrl),
                 ("ApiKey", settings.AppToken),
                 ("User", "owner"));
+            avatar.AddComponent<ConversationContextStore>();
             var listener = avatar.AddComponent<SpeechAnalyzerListener>();
             var (screen, userWindow, characterWindow) = AddScreen(settings, camera, aiAvatar, listener);
             Set(avatar.AddComponent<ReportingSpeechSynthesizer>(),
