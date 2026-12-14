@@ -73,6 +73,10 @@ namespace SrdCompanion.Editor
             EditorUtility.SetDirty(settings);
             AssetDatabase.SaveAssets();
             Debug.Log($"[ProjectConfig] SRD: {path} BehaviorWhenNoSRDisplay={settings.BehaviorWhenNoSRDisplay}");
+
+            // Sony の ELF-MN1 の Unity の Setup の手順（Custom Background Behaviors で External accessory communication）。
+            PlayerSettings.iOS.appInBackgroundBehavior = iOSAppInBackgroundBehavior.Custom;
+            PlayerSettings.iOS.backgroundModes |= iOSBackgroundMode.ExternalAccessoryCommunication;
             Debug.Log($"[ProjectConfig] iOS backgroundModes={PlayerSettings.iOS.backgroundModes}");
         }
 
