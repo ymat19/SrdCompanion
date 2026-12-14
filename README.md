@@ -4,7 +4,7 @@ Spatial Reality Display（Sony ELF-MN1）向けAIコンパニオン。VRMアバ�
 
 ## 構成
 
-アプリは ChatdollKit を土台にした Unity 製の iOS アプリで、バックエンドは AIAvatarKit の HTTP サーバーと、自前で書いた Claude への中継を、自宅の LAN 内に Docker Compose で立てる。自前で書くのは、SpeechAnalyzer を ChatdollKit につなぐ Swift プラグイン、ELF-MN1 と端末画面の表示の切り替え、ELF-MN1 の View Space にアバター全体を収める大きさと位置の計算と、その箱の面に置く部屋の壁と床（どちらもオーナーの求めで足した）、実行時に VRM を UniVRM の VrmUtility で読んで ChatdollKit の ModelController に渡す数行、Unity 公式の App UI のコンポーネントに ChatdollKit と音声認識の状態を渡す UI（CompanionScreen。レイアウトは通話のアプリの製品の画面、色はパステル調のアバターのアプリの画面がリファレンス）、ビルド時の VRM のインポート、api の server.py と、Claude への中継の relay だけにする。どの文書に何が書いてあるかは次のとおり。
+アプリは ChatdollKit を土台にした Unity 製の iOS アプリで、バックエンドは AIAvatarKit の HTTP サーバーと、自前で書いた Claude への中継を、自宅の LAN 内に Docker Compose で立てる。自前で書くのは、SpeechAnalyzer を ChatdollKit につなぐ Swift プラグイン、ELF-MN1 と端末画面の表示の切り替え、ELF-MN1 の View Space にアバター全体を収める大きさと位置の計算と、その箱の面に置く部屋の壁と床（どちらもオーナーの求めで足した）、実行時に VRM を UniVRM の VrmUtility で読んで ChatdollKit の ModelController に渡す数行、Unity 公式の App UI のコンポーネントに ChatdollKit と音声認識の状態を渡す UI（CompanionScreen。レイアウトは通話のアプリの製品の画面、色はパステル調のアバターのアプリの画面がリファレンス）、ビルド時の VRM のインポート、返答のタグ `[anim:名前]` で動く身振りを ChatdollKit の ModelController に登録し、Final IK の LookAtIK の重みと会話の終わりの待機への戻りをつなぐ AvatarGestures、Sentry の Unity SDK の SetBeforeSend で「止める」による意図したキャンセルのエラーだけを送らない SentryFilter（どちらもオーナーの了承を得て足した）、api の server.py と、Claude への中継の relay だけにする。どの文書に何が書いてあるかは次のとおり。
 
 | 文書 | 書いてあること |
 |---|---|

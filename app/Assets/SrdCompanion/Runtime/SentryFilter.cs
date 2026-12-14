@@ -10,14 +10,21 @@ namespace SrdCompanion
         // キャンセルを、捕まえずに Debug.LogError で出す。機能の失敗ではないのに、Sentry では未解決のエラーとして
         // 数えられた（ビルド 345 の SRDCOMPANION-APP-5）。ChatdollKit の .cs は変えないので、このメッセージのイベントだけを
         // 送らない。構造化ログには残るので、調べるときは読める。
-        const string CanceledSay = "Error at Say: The operation was canceled.";
+        // 声の先読みのダウンロード中に止めたときは、同じキャンセルを AIAvatarKitSpeechSynthesizer が先に捕まえて
+        // LogError に出す（ビルド 346 の SRDCOMPANION-APP-6）。どちらに出るかは、どちらが先にキャンセルに気づくかで決まる。
+        // 503 などの本物の失敗は UnityWebRequestException になるので、OperationCanceledException に限って落とす。
+        static readonly string[] Canceled =
+        {
+            "Error at Say: The operation was canceled.",
+            "Error occured while processing AIAvatarKit text-to-speech: System.OperationCanceledException",
+        };
 
         public override void Configure(SentryUnityOptions options)
         {
             options.SetBeforeSend((sentryEvent, _) =>
             {
                 var message = sentryEvent.Message?.Formatted ?? sentryEvent.Message?.Message;
-                return message != null && message.StartsWith(CanceledSay) ? null : sentryEvent;
+                return message != null && System.Array.Exists(Canceled, message.StartsWith) ? null : sentryEvent;
             });
         }
     }
