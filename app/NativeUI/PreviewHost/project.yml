@@ -1,0 +1,28 @@
+# シミュレーターで CompanionUI の画面を場面ごとに出すホストのアプリ（XcodeGen の project spec）。配るアプリには入れない。
+# 形は .github/scripts/ui-preview/placeholder/project.yml に合わせ、CompanionUI のローカルの Swift Package を足した。
+# Resources のアバターの画像は、再配布できない VRM が写るので、素材リポジトリから assets.sh で写す（app/.gitignore で外す）。
+name: CompanionPreview
+options:
+  bundleIdPrefix: com.ymat19.srdcompanion
+  deploymentTarget:
+    iOS: "26.0"
+packages:
+  NativeUI:
+    path: ..
+targets:
+  CompanionPreview:
+    type: application
+    platform: iOS
+    sources:
+      - Sources
+      - path: Resources
+        optional: true
+    dependencies:
+      - package: NativeUI
+        product: CompanionUI
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.ymat19.srdcompanion.companionpreview
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        TARGETED_DEVICE_FAMILY: "1,2"

@@ -24,6 +24,8 @@
 /Assets/StreamingAssets.meta
 /Assets/AnimeGirlIdleAnimations/
 /Assets/AnimeGirlIdleAnimations.meta
+# 画面の見本のホストのアプリに置くアバターの画像（再配布できない VRM が写る）。素材リポジトリから写す。
+/NativeUI/PreviewHost/Resources/
 # CI が素材リポジトリから写す tarball（Sony の SRD プラグインと Final IK）。
 /Packages/srdisplay-unity-plugin_*.tgz
 /Packages/FinalIK_*.tgz

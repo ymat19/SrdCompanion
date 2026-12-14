@@ -9,3 +9,6 @@ unitypackage asset-store/AnimeGirlIdleAnimations.unitypackage Assets/AnimeGirlId
 unitypackage asset-store/AnimeGirlIdleAnimations.unitypackage Assets/AnimeGirlIdleAnimations/Model/AGIA_anime_girl.fbx
 file plugins/srdisplay-unity-plugin_v3.0.0.11040.tgz Packages/srdisplay-unity-plugin_v3.0.0.11040.tgz
 file asset-store/FinalIK_2.5.0.tgz Packages/FinalIK_2.5.0.tgz
+# 画面の見本（app/NativeUI/PreviewHost）で、Unity の描画の代わりに置くアバターの画像。
+file ui-preview/{avatar}-iphone.png NativeUI/PreviewHost/Resources/avatar-iphone.png
+file ui-preview/{avatar}-ipad.png NativeUI/PreviewHost/Resources/avatar-ipad.png
