@@ -11,6 +11,53 @@ namespace SrdCompanion
         // 待機アニメのクリップ（プロジェクトからのパス）。ビルド時に AnimatorController へ組み込む。
         public string idleClip;
 
+        // 普段の待機に混ぜるクリップ（idleClip のほかに）。ModelController.AddIdleAnimation で順に回す。
+        public Motion[] idleMixes = Array.Empty<Motion>();
+
+        // 返答のタグ [anim:名前] で動かす身振り。layer が true のものは、待機に重ねる加算のレイヤーに置く
+        // （Anime Girl Idle Animations の Readme の「Animation Layers in additive mode」の使い方）。
+        public Motion[] gestures = Array.Empty<Motion>();
+
+        [Serializable]
+        public sealed class Motion
+        {
+            // [anim:名前] の名前で、Animator のステートの名前にもする。
+            public string name;
+            // クリップ（プロジェクトからのパス）。
+            public string clip;
+            public bool layer;
+        }
+
+        // 待機（idleClip）、待機に混ぜるクリップ、身振りの順の一覧。待機は名前 idle の Motion にする。
+        // Parse のたびに作り直すので、同じ AvatarProfile のインスタンスの中で比べる。
+        public Motion[] Motions()
+        {
+            idle ??= new Motion { name = "idle", clip = idleClip };
+            var all = new Motion[1 + idleMixes.Length + gestures.Length];
+            all[0] = idle;
+            idleMixes.CopyTo(all, 1);
+            gestures.CopyTo(all, 1 + idleMixes.Length);
+            return all;
+        }
+
+        [NonSerialized] Motion idle;
+
+        // ベースのレイヤーの BaseParam の値。0 が idleClip、続いて idleMixes、加算でない gestures の順。
+        // AnimatorBuilder（ビルド時）と AvatarGestures（実行時）が、同じ値を使う。
+        public int BaseParamOf(Motion motion)
+        {
+            var index = Array.IndexOf(idleMixes, motion);
+            if (index >= 0) return 1 + index;
+            var value = 1 + idleMixes.Length;
+            foreach (var gesture in gestures)
+            {
+                if (gesture.layer) continue;
+                if (gesture == motion) return value;
+                value++;
+            }
+            throw new ArgumentException($"{motion.name} はベースのレイヤーに無い");
+        }
+
         // 描画しないノード（glTF のノード名。UniVRM は同じ名前の GameObject を作る）。
         public HiddenNode[] hiddenNodes = Array.Empty<HiddenNode>();
 

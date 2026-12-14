@@ -1,5 +1,104 @@
 {
   "idleClip": "Assets/AnimeGirlIdleAnimations/Animations/01_Idles/AGIA_Idle_generic_01.fbx",
+  "idleMixes": [
+    {
+      "name": "idle_calm",
+      "clip": "Assets/AnimeGirlIdleAnimations/Animations/01_Idles/AGIA_Idle_calm_02_hands_on_front.fbx",
+      "layer": false
+    },
+    {
+      "name": "idle_cute",
+      "clip": "Assets/AnimeGirlIdleAnimations/Animations/01_Idles/AGIA_Idle_cute_01_hands_on_front.fbx",
+      "layer": false
+    }
+  ],
+  "gestures": [
+    {
+      "name": "nod",
+      "clip": "Assets/AnimeGirlIdleAnimations/Animations/02_Layers/AGIA_Layer_nod_once_01.fbx",
+      "layer": true
+    },
+    {
+      "name": "nod_twice",
+      "clip": "Assets/AnimeGirlIdleAnimations/Animations/02_Layers/AGIA_Layer_nod_twice_01.fbx",
+      "layer": true
+    },
+    {
+      "name": "shake_head",
+      "clip": "Assets/AnimeGirlIdleAnimations/Animations/02_Layers/AGIA_Layer_shake_head_01.fbx",
+      "layer": true
+    },
+    {
+      "name": "tilt_neck",
+      "clip": "Assets/AnimeGirlIdleAnimations/Animations/02_Layers/AGIA_Layer_tilt_neck_01.fbx",
+      "layer": true
+    },
+    {
+      "name": "laugh",
+      "clip": "Assets/AnimeGirlIdleAnimations/Animations/02_Layers/AGIA_Layer_laugh_up_01.fbx",
+      "layer": true
+    },
+    {
+      "name": "surprise",
+      "clip": "Assets/AnimeGirlIdleAnimations/Animations/02_Layers/AGIA_Layer_surprise_01.fbx",
+      "layer": true
+    },
+    {
+      "name": "look_away",
+      "clip": "Assets/AnimeGirlIdleAnimations/Animations/02_Layers/AGIA_Layer_look_away_01.fbx",
+      "layer": true
+    },
+    {
+      "name": "wave_hand",
+      "clip": "Assets/AnimeGirlIdleAnimations/Animations/03_Others/AGIA_Other_wave_hand_01.fbx",
+      "layer": false
+    },
+    {
+      "name": "wave_arms",
+      "clip": "Assets/AnimeGirlIdleAnimations/Animations/03_Others/AGIA_Other_wave_arm_01.fbx",
+      "layer": false
+    },
+    {
+      "name": "point",
+      "clip": "Assets/AnimeGirlIdleAnimations/Animations/03_Others/AGIA_Other_point_finger_01_emote.fbx",
+      "layer": false
+    },
+    {
+      "name": "what",
+      "clip": "Assets/AnimeGirlIdleAnimations/Animations/03_Others/AGIA_Other_what_01_emote_01.fbx",
+      "layer": false
+    },
+    {
+      "name": "happy",
+      "clip": "Assets/AnimeGirlIdleAnimations/Animations/01_Idles/AGIA_Idle_energetic_02_right_hand_piece.fbx",
+      "layer": false
+    },
+    {
+      "name": "angry",
+      "clip": "Assets/AnimeGirlIdleAnimations/Animations/01_Idles/AGIA_Idle_angry_01_hands_on_waist.fbx",
+      "layer": false
+    },
+    {
+      "name": "sad",
+      "clip": "Assets/AnimeGirlIdleAnimations/Animations/01_Idles/AGIA_Idle_cry_01.fbx",
+      "layer": false
+    },
+    {
+      "name": "think",
+      "clip": "Assets/AnimeGirlIdleAnimations/Animations/01_Idles/AGIA_Idle_think_01.fbx",
+      "layer": false
+    },
+    {
+      "name": "concern",
+      "clip": "Assets/AnimeGirlIdleAnimations/Animations/01_Idles/AGIA_Idle_concern_01_right_hand_front.fbx",
+      "layer": false
+    },
+    {
+      "name": "shy",
+      "clip": "Assets/AnimeGirlIdleAnimations/Animations/01_Idles/AGIA_Idle_cute_01_hands_on_front.fbx",
+      "layer": false
+    }
+  ],
   "hiddenNodes": [
     {
       "name": "Imeris_demon",

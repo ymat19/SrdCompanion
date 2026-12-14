@@ -100,6 +100,21 @@ namespace SrdCompanion.Editor
             var (srdManager, srdSwitch, fit) = AddSpatialRealityDisplay(camera, settings);
             UnityEventTools.AddPersistentListener(srdSwitch.ConnectionChanged, screen.OnDisplayConnectionChanged);
             var lookAt = AddLookAt(camera, srdManager);
+            var gestures = avatar.AddComponent<AvatarGestures>();
+            Set(gestures, ("profile", settings.Profile), ("modelController", modelController));
+            var (lengths, loops) = AnimatorBuilder.Measure(AvatarProfile.Parse(settings.Profile.text));
+            var serializedGestures = new SerializedObject(gestures);
+            var lengthsProperty = serializedGestures.FindProperty("lengths");
+            var loopsProperty = serializedGestures.FindProperty("loops");
+            lengthsProperty.arraySize = lengths.Length;
+            loopsProperty.arraySize = loops.Length;
+            for (var i = 0; i < lengths.Length; i++)
+            {
+                lengthsProperty.GetArrayElementAtIndex(i).floatValue = lengths[i];
+                loopsProperty.GetArrayElementAtIndex(i).boolValue = loops[i];
+            }
+            serializedGestures.ApplyModifiedPropertiesWithoutUndo();
+            UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, gestures.Register);
             UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, framing.Frame);
             UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, lookAt.Setup);
             UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, fit.Fit);

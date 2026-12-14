@@ -8,40 +8,73 @@ using UnityEngine;
 namespace SrdCompanion.Editor
 {
     // ChatdollKit の ModelController が動かせる AnimatorController を作る。形は ChatdollKit の
-    // Setup Animator（ModelControllerEditor.cs）と同じで、整数の BaseParam の値で状態を切り替える。
+    // Setup Animator（ModelControllerEditor.cs）と同じで、ベースのレイヤーは整数の BaseParam の値で状態を切り替え、
+    // 「Additive Layer」（加算）には、空の Default と、ModelController が CrossFadeInFixedTime で名前で呼ぶ状態を置く。
     // クリップはライセンス素材で公開リポジトリに置けないので、Controller もビルドのたびに作る。
     public static class AnimatorBuilder
     {
-        public const string ParameterName = "BaseParam";
+        public const string ParameterName = AnimatorBuilderNames.ParameterName;
+        // ChatdollKit の Setup Animator が作る加算のレイヤーの名前。ModelController は Animation の
+        // LayeredAnimationLayerName でこの名前を引く。
+        public const string AdditiveLayerName = AnimatorBuilderNames.AdditiveLayerName;
         const string ControllerPath = SceneBuilder.GeneratedDirectory + "/AvatarAnimator.controller";
         const float FadeLength = 0.5f;
 
-        // 待機アニメを BaseParam = 0 に置く。ModelController は待機を登録しないと BaseParam = 0 を待機として使う。
         public static AnimatorController Build(AvatarProfile profile)
         {
-            var clip = AssetDatabase.LoadAllAssetsAtPath(profile.idleClip).OfType<AnimationClip>()
-                .FirstOrDefault(c => !c.name.StartsWith("__preview__"))
-                ?? throw new InvalidOperationException($"待機アニメ {profile.idleClip} を読めない");
-
             Directory.CreateDirectory(SceneBuilder.GeneratedDirectory);
             AssetDatabase.DeleteAsset(ControllerPath);
             var controller = AnimatorController.CreateAnimatorControllerAtPath(ControllerPath);
             controller.AddParameter(ParameterName, AnimatorControllerParameterType.Int);
 
+            // ベースのレイヤー: 0 が待機、続いて待機に混ぜるクリップと、加算でない身振り（AvatarProfile.BaseParamOf の順）。
             var machine = controller.layers[0].stateMachine;
             var fallback = machine.AddState("Default");
-            var idle = AddState(machine, fallback, clip, 0);
+            var idle = AddState(machine, fallback, "idle", Load(profile.idleClip), 0);
             // Setup Animator は Default から始めるが、それだと起動直後に素の姿勢から待機へ溶ける様子が映るので、
             // 待機から始める。
             machine.defaultState = idle;
+            foreach (var motion in profile.idleMixes.Concat(profile.gestures.Where(g => !g.layer)))
+            {
+                AddState(machine, fallback, motion.name, Load(motion.clip), profile.BaseParamOf(motion));
+            }
 
-            Debug.Log($"[AnimatorBuilder] 待機アニメ {clip.name}（{clip.length:F1} 秒）");
+            // 加算のレイヤー（Anime Girl Idle Animations の Readme の「Animation Layers in additive mode」）。
+            // AnimatorController.layers は複製を返すので、設定してから配列ごと戻す（Unity の AnimatorController.layers の文書）。
+            controller.AddLayer(AdditiveLayerName);
+            var layers = controller.layers;
+            var additive = layers[layers.Length - 1];
+            additive.blendingMode = AnimatorLayerBlendingMode.Additive;
+            additive.defaultWeight = 1f;
+            controller.layers = layers;
+            var layerMachine = additive.stateMachine;
+            layerMachine.defaultState = layerMachine.AddState("Default");
+            foreach (var motion in profile.gestures.Where(g => g.layer))
+            {
+                layerMachine.AddState(motion.name).motion = Load(motion.clip);
+            }
+
+            Debug.Log($"[AnimatorBuilder] 待機 1 + {profile.idleMixes.Length}、身振り {profile.gestures.Length}（加算 {profile.gestures.Count(g => g.layer)}）");
             return controller;
         }
 
-        static AnimatorState AddState(AnimatorStateMachine machine, AnimatorState fallback, AnimationClip clip, int value)
+        // AvatarProfile.Motions の順に、クリップの長さとループかどうか（実行時の AvatarGestures が使う）。
+        public static (float[] lengths, bool[] loops) Measure(AvatarProfile profile)
         {
-            var state = machine.AddState(clip.name);
+            var clips = profile.Motions().Select(m => Load(m.clip)).ToArray();
+            return (clips.Select(c => c.length).ToArray(), clips.Select(c => c.isLooping).ToArray());
+        }
+
+        public static AnimationClip Load(string path)
+        {
+            return AssetDatabase.LoadAllAssetsAtPath(path).OfType<AnimationClip>()
+                .FirstOrDefault(c => !c.name.StartsWith("__preview__"))
+                ?? throw new InvalidOperationException($"アニメーションのクリップ {path} を読めない");
+        }
+
+        static AnimatorState AddState(AnimatorStateMachine machine, AnimatorState fallback, string name, AnimationClip clip, int value)
+        {
+            var state = machine.AddState(name);
             state.motion = clip;
 
             var enter = machine.AddAnyStateTransition(state);
