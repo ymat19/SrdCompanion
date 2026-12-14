@@ -224,11 +224,13 @@ namespace SrdCompanion
             captions = new VisualElement();
             captions.AddToClassList("companion-messages");
             captions.AddToClassList("companion-captions");
-            // 字幕の欄は、吹き出しの上限が欄の 8 割になる幅を上限にして中央に寄せる。iPad で、吹き出しが画面の端ではなく
-            // 人物の肩のあたりに並ぶ（replika-ipad-1）。iPhone では画面の幅のほうが狭いので変わらない。
-            captions.style.maxWidth = BubbleMaxWidth / BubbleMaxWidthRatio;
+            // 字幕の欄は、吹き出し 2 本分の幅を上限にして中央に寄せる。iPad で、相手の吹き出しは人物の左、利用者の吹き出しは
+            // 右に互い違いに並び、胸の中央の線の上に重ならない（replika-ipad-1）。iPhone では画面の幅のほうが狭いので変わらない。
+            captions.style.maxWidth = ColumnMaxWidth;
             captions.style.width = Length.Percent(100);
             captions.style.alignSelf = Align.Center;
+            captions.style.overflow = Overflow.Hidden;
+            captions.RegisterCallback<GeometryChangedEvent>(_ => FitCaptions());
             safeArea.Add(captions);
 
             // ELF-MN1 につないでいるとき: 会話の一覧（chatgpt-1 の、相手は地の文字、利用者は右の青い吹き出し）。
@@ -359,9 +361,8 @@ namespace SrdCompanion
             }
             else
             {
-                // 字幕は、いまのやりとりだけ（失敗の 1 本を含めて多くて 2 本。3 本にすると顔にかかった）。
-                var shown = State.ErrorMessage != null ? 1 : 2;
-                Fill(captions, rows.Skip(System.Math.Max(0, rows.Count - shown)).ToList());
+                // 字幕は、いまのやりとり（多くて 2 本と失敗の 1 本）。顎の線を越える分は FitCaptions が古いものから出さない。
+                Fill(captions, rows.Skip(System.Math.Max(0, rows.Count - 2)).ToList());
             }
         }
 
@@ -384,7 +385,6 @@ namespace SrdCompanion
             bubble.AddToClassList("companion-bubble");
             if (variant != null) bubble.AddToClassList("companion-bubble--" + variant);
             bubble.style.alignSelf = isUser ? Align.FlexEnd : Align.FlexStart;
-            bubble.style.maxWidth = Length.Percent(BubbleMaxWidthRatio * 100);
             // 文字の大きさは、製品の吹き出しの文字（replika-1、replika-ipad-1 で約 20pt）にいちばん近い App UI の大きさ。
             var message = new Text(text) { size = TextSize.XXL };
             message.AddToClassList("companion-bubble__text");
@@ -401,7 +401,7 @@ namespace SrdCompanion
         {
             var bubble = message.parent;
             if (bubble.parent == null) return;
-            var inner = bubble.parent.contentRect.width * BubbleMaxWidthRatio - bubble.resolvedStyle.paddingLeft - bubble.resolvedStyle.paddingRight;
+            var inner = Mathf.Min(bubble.parent.contentRect.width * BubbleMaxWidthRatio, BubbleMaxWidth) - bubble.resolvedStyle.paddingLeft - bubble.resolvedStyle.paddingRight;
             var measured = message.MeasureTextSize(message.text, 0, VisualElement.MeasureMode.Undefined, 0, VisualElement.MeasureMode.Undefined).x;
             var width = Mathf.Min(measured + 1f / message.scaledPixelsPerPoint, inner);
             if (Mathf.Approximately(message.resolvedStyle.minWidth.value, width)) return;
@@ -423,6 +423,32 @@ namespace SrdCompanion
             var texture = new RenderTexture(width, height, 24);
             screenCamera.targetTexture = texture;
             avatarView.image = texture;
+        }
+
+        // 字幕の帯を、顎の線より下に収める（replika-2 の顔の下の字幕の帯、replika-1 の胸から下の吹き出しの帯）。
+        // 吹き出しは下から積むので、いちばん上（いちばん古い）の吹き出しが顎の線を越える間、古いものから出さない。
+        // 顎の線は、アバターの Neck の骨（顎の下の首）をカメラで画面に写した高さ。Head の骨は顎の関節のあたりにあり、
+        // それを線にすると吹き出しが唇の下までかかった。あわせて、吹き出しの幅の上限を、欄の幅の 8 割と
+        // 350pt の小さいほうにする。
+        void FitCaptions()
+        {
+            var width = Mathf.Min(captions.contentRect.width * BubbleMaxWidthRatio, BubbleMaxWidth);
+            foreach (var bubble in captions.Children())
+            {
+                if (!Mathf.Approximately(bubble.resolvedStyle.maxWidth.value, width)) bubble.style.maxWidth = width;
+            }
+            var avatar = aiAvatar.ModelController.AvatarModel;
+            if (displayConnected || avatar == null || screenCamera.targetTexture == null) return;
+            var neck = avatar.GetComponent<Animator>().GetBoneTransform(HumanBodyBones.Neck).position;
+            var viewport = screenCamera.WorldToViewportPoint(neck);
+            var chin = avatarView.worldBound.yMin + (1f - viewport.y) * avatarView.worldBound.height;
+            var visible = captions.Children().Where(c => c.resolvedStyle.display == DisplayStyle.Flex).ToList();
+            // 吹き出しは下に寄せて積むので、上の吹き出しを出さなくしても、残りの位置は変わらず、欄の GeometryChangedEvent も
+            // 来ない。越えるものを 1 回で古い順にすべて出さなくする。いちばん新しい 1 本は、越えても残す（欄の外は切り取られる）。
+            for (var i = 0; i < visible.Count - 1; i++)
+            {
+                if (visible[i].worldBound.yMin < chin) visible[i].style.display = DisplayStyle.None;
+            }
         }
 
         void OpenMenu(VisualElement anchor)
