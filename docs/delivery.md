@@ -157,13 +157,13 @@ CI で使う物の版は、ランナーのイメージの更新で黙って変�
 | ccache | [ccache-toolchain.sh](../.github/scripts/ios/ccache-toolchain.sh)（公式の macOS 版をハッシュで確かめて取る） | 4.14.4 |
 | Unity のイメージ | [app/ProjectSettings/ProjectVersion.txt](../app/ProjectSettings/ProjectVersion.txt) | 6000.3.30f1 |
 | 1Password の CLI | 各 workflow の install-cli-action の version | 2.42.0 |
-| ios-testflight の age（crypt.sh） | [mise.toml](../mise.toml)（jdx/mise-action が age だけを入れる） | 1.4.0 |
+| ios-testflight と backend-secrets の age | [mise.toml](../mise.toml)（jdx/mise-action が age だけを入れる） | 1.4.0 |
 | バックエンドのイメージの Python | [backend/Dockerfile](../backend/Dockerfile) | 3.12.16（Debian trixie） |
 | 自宅のホストの Docker と Compose | [deploy/host/setup.sh](../deploy/host/setup.sh)（Docker の公式の apt リポジトリ） | Docker 29.10.2、Compose 5.8.1 |
 
 Action をタグではなくコミットの SHA で指すのは、GitHub の公式の手引き（Security hardening の「Pin actions to a full-length commit SHA」）が、SHA を、中身が後から差し替えられない唯一の指し方として勧めているからである。タグは持ち主が別のコミットに付け替えられる。読めるよう、SHA の横にタグを書いておく。
 
-固定していないものもある。GitHub のランナーは、OS の版を選べても、毎週更新されるイメージそのものの版は選べない。このため、ランナーに入っている python3（op-load.py は標準ライブラリだけを使い、asc.py は上の requirements で固定した venv で動く）、zstd、xcbeautify、git、backend-secrets が apt で入れる age の版は、イメージに従う。backend-secrets の age は Ubuntu 26.04 の配布物で、版はその OS の版の中では変わらない。Xcode は、GitHub がイメージから外すと xcode-select で止まるので、そのとき上げる。バックエンドのイメージは、パッチ版と Debian の版まではタグで固定し、ダイジェストでは固定しない。同じタグは Debian のセキュリティ修正を取り込んで作り直されるので、それを受け取るためである。
+固定していないものもある。GitHub のランナーは、OS の版を選べても、毎週更新されるイメージそのものの版は選べない。このため、ランナーに入っている python3（op-load.py は標準ライブラリだけを使い、asc.py は上の requirements で固定した venv で動く）、zstd、xcbeautify、git の版は、イメージに従う。Xcode は、GitHub がイメージから外すと xcode-select で止まるので、そのとき上げる。バックエンドのイメージは、パッチ版と Debian の版まではタグで固定し、ダイジェストでは固定しない。同じタグは Debian のセキュリティ修正を取り込んで作り直されるので、それを受け取るためである。
 
 固定しても配布の時間は延びない見込みである（固定した版での実測は、main に入れたあとの最初の配布で取る）。ccache は、Homebrew で入れていた手順（ccache-toolchain.sh の全体で 14 秒）が、ハッシュで確かめる 2 MB の取得になる。ruby/setup-ruby と fastlane のキャッシュの復元は ship ジョブの前半に足されるが、ship ジョブは export ジョブのアーティファクトを 3 分 41 秒待っていた（2026-12-13 の配布）ので、その中に収まり、全体の時間には出ない。
 
