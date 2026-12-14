@@ -1,6 +1,6 @@
-# 秘密の名前と置き場所を書いた手元の文書
+# シークレットの名前と置き場所を書いたローカルの文書
 docs/secrets.md
-# ライセンス素材（VRM、アセットストアの unitypackage）は公開リポジトリに入れない
+# ライセンス素材（VRM、アセットストアの unitypackage）は公開リポジトリにコミットしない
 *.vrm
 *.unitypackage
 # Python のバイトコード

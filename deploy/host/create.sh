@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# 開発機から実行し、Proxmox に自宅のバックエンド用ホスト（LXC）を作って仕上げる。
+# ローカルマシンから実行し、Proxmox に自宅のバックエンド用ホスト（LXC）を作って仕上げる。
 # 使い方: deploy/host/create.sh <Proxmox の ssh 先> <VMID> <ホスト名>
 # 既にある VMID なら作成を飛ばし、スクリプトの配置と仕上げだけをやり直す。
-# 秘密は開発機から写さない。最後に表示されるホストの公開鍵を deploy/host/age-recipient.txt に入れて
+# シークレットはローカルマシンから写さない。最後に表示されるホストの公開鍵を deploy/host/age-recipient.txt に書いて
 # main に push すると、backend-secrets.yml がその鍵あての暗号文を作り、ホストが自分で取りに行く。
 set -euo pipefail
 

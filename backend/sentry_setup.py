@@ -11,7 +11,7 @@ def init_sentry(service: str, propagate_to: list[str]) -> str:
     dsn = os.environ.get("SENTRY_DSN_BACKEND")
     if not dsn:
         return "disabled"
-    # アクセスログの行には要求元の IP が入るので、Sentry のログにもイベントの履歴（breadcrumb）にも入れない。
+    # アクセスログの行には要求元の IP が入るので、Sentry のログにもイベントの履歴（breadcrumb）にも含めない。
     ignore_logger("uvicorn.access")
     ignore_logger_for_events("uvicorn.access")
     try:
@@ -34,7 +34,7 @@ def init_sentry(service: str, propagate_to: list[str]) -> str:
         )
     except BadDsn:
         return "invalid DSN"
-    # 札（tag）はイベントにしか付かないので、ログにも付く属性（attribute）にも入れる。api と relay のログはどちらも uvicorn.error から出て、名前では見分けられない。
+    # 札（tag）はイベントにしか付かないので、ログにも付く属性（attribute）にも含める。api と relay のログはどちらも uvicorn.error から出て、名前では見分けられない。
     scope = sentry_sdk.get_global_scope()
     scope.set_tag("service", service)
     scope.set_attribute("service", service)

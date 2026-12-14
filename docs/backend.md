@@ -1,10 +1,10 @@
 # バックエンド
 
-段 2 で作った、話しかけた文に Claude で答え、Nagi の声にするバックエンド。全体の中での位置は [architecture.md](architecture.md) にある。
+フェーズ 2 で作った、話しかけた文に Claude で答え、Nagi の声にするバックエンド。全体の中での位置は [architecture.md](architecture.md) にある。
 
 ## 形
 
-compose で api と relay の 2 つのサービスを動かす。どちらも同じイメージ（ghcr.io/ymat19/srdcompanion-backend）で、起動するコマンドだけが違う。イメージを分けないのは、GHCR に新しいパッケージを作ると非公開から始まり、自宅のバックエンド用ホストが認証なしで pull できなくなるためである。
+compose で api と relay の 2 つのサービスを動かす。どちらも同じイメージ（ghcr.io/ymat19/srdcompanion-backend）で、実行するコマンドだけが違う。イメージを分けないのは、GHCR に新しいパッケージを作ると非公開から始まり、自宅のバックエンド用ホストが認証なしで pull できなくなるためである。
 
 ```mermaid
 flowchart LR
@@ -32,28 +32,28 @@ flowchart LR
 | [backend/server.py](../backend/server.py) | api。AIAvatarKit の STSPipeline（ChatGPTService と OpenAISpeechSynthesizer）と AIAvatarHttpServer を組み、エンドポイント POST /chat、POST /synthesize、GET /health を出す |
 | [backend/character.md](../backend/character.md) | キャラクター定義。api がシステムプロンプトとして relay に渡す |
 | [backend/relay.py](../backend/relay.py) | relay。OpenAI 互換のエンドポイント POST /v1/chat/completions で受け、Claude Code の返答をトークン単位で流す |
-| [backend/compose.yaml](../backend/compose.yaml) | 2 サービスとボリュームの定義。ホストの deploy.sh がこれを起動する |
+| [backend/compose.yaml](../backend/compose.yaml) | 2 サービスとボリュームの定義。ホストの deploy.sh がこれを実行する |
 | [backend/logging.json](../backend/logging.json) | uvicorn のログの形。api と relay のログの各行に、時差つきの時刻を付ける |
 | [backend/sentry_setup.py](../backend/sentry_setup.py) | api と relay が起動時に呼ぶ、Sentry の Python SDK の初期化 |
 
-/chat は文を音声にせず、文字だけを返す。ChatdollKit は届いた文ごとに /synthesize を呼ぶので、/chat の側でも合成すると同じ文を 2 回合成することになる。AIAvatarHttpServer はこの切り替えを受け取らないため、server.py で STSPipeline を自分で組み、skip_tts_channels に http を入れている。
+/chat は文を音声にせず、文字だけを返す。ChatdollKit は受信した文ごとに /synthesize を呼ぶので、/chat の側でも合成すると同じ文を 2 回合成することになる。AIAvatarHttpServer はこの切り替えを受け取らないため、server.py で STSPipeline を自分で組み、skip_tts_channels に http を指定している。
 
 ## relay の作り
 
-Agent SDK は Claude Code のプロセスを起こして話す。プロセスを起こしてから最初のトークンまでは、2026-12-13 の手元の実測で控えなしが 1.25〜1.40 秒、控えありが 0.61〜0.78 秒だった。1 つのプロセスは会話を 1 本しか持てないので、relay は起動済みのプロセスを 1 つ控えに置き、リクエストが来たらそれを渡して使い捨て、すぐ次の控えを起こす。控えはシステムプロンプトとモデルの組ごとに作るので、再起動直後の最初の 1 回だけは控えが合わず遅い。
+Agent SDK は Claude Code のプロセスを起こして話す。プロセスを起こしてから最初のトークンまでは、2026-12-13 のローカルの実測で控えなしが 1.25〜1.40 秒、控えありが 0.61〜0.78 秒だった。1 つのプロセスは会話を 1 本しか持てないので、relay は起動済みのプロセスを 1 つ控えに置き、リクエストが来たらそれを渡して使い捨て、すぐ次の控えを起こす。控えはシステムプロンプトとモデルの組ごとに作るので、再起動直後の最初の 1 回だけは控えが合わず遅い。
 
 | 項目 | 設定 | 理由 |
 |---|---|---|
 | システムプロンプト | リクエストの system をそのまま使う | Claude Code の既定のプロンプトを外し、character.md だけにする |
 | ツール | なし（tools=[]、MCP なし） | 会話にしか使わない |
-| 設定ファイル | 読まない（setting_sources=[]、空の作業ディレクトリ） | ホストや開発機の CLAUDE.md や設定を拾わない |
+| 設定ファイル | 読まない（setting_sources=[]、空の作業ディレクトリ） | ホストやローカルマシンの CLAUDE.md や設定を拾わない |
 | 思考 | 無効 | 最初のトークンが遅れる |
 | 会話の保存 | しない（--no-session-persistence） | 履歴は api の SQLite が持つ |
 | 発言の展開 | しない（verbatim_prompts） | 利用者の発言の @path がファイル読み込みにならないようにする |
 
 Agent SDK の ClaudeSDKClient.query は発言を 1 つ受け取るだけで、過去の assistant の発言を渡す引数がない。relay は、最後のユーザー発言の前に、それまでのやり取りを `<history>` で囲んで書き起こし、1 つの発言として渡す。
 
-## 設定と秘密
+## 設定とシークレット
 
 | 名前 | 使う所 | 値の置き場 |
 |---|---|---|
@@ -64,18 +64,18 @@ Agent SDK の ClaudeSDKClient.query は発言を 1 つ受け取るだけで、�
 | RELAY_CHECK_MODEL | relay の起動時の確認に使うモデル。haiku | compose.yaml |
 | SENTRY_DSN_BACKEND | api と relay（Sentry のプロジェクト srdcompanion-backend） | 1Password の SrdCompanion / Sentry DSN backend / dsn |
 
-秘密は、サービスごとのファイル（`$SECRETS_DIR/api.env` と `relay.env`）に上の表の「使う所」の名前だけを入れ、compose.yaml の env_file に format: raw で渡す。raw は値を展開も解釈もしないので、`$` や引用符を含む値もそのまま届く（Compose 2.30 から）。APP_TOKEN が無いと、api は誰も知らない乱数で全てのリクエストを断り、/health に出す。AIAvatarHttpServer は鍵が空だと認証を外すためである。
+シークレットは、サービスごとのファイル（`$SECRETS_DIR/api.env` と `relay.env`）に上の表の「使う所」の名前だけを書き、compose.yaml の env_file に format: raw で渡す。raw は値を展開も解釈もしないので、`$` や引用符を含む値もそのまま渡る（Compose 2.30 から）。APP_TOKEN が無いと、api は誰も知らない乱数で全てのリクエストを断り、/health に出す。AIAvatarHttpServer は鍵が空だと認証を外すためである。
 
 ## /health
 
 api の `GET /health` は認証なしで開け、起動時の確認の結果を返す。relay の結果も api が中継するので、relay を外に出さずに見られる。
 
-| キー | 確かめていること |
+| キー | 確認していること |
 |---|---|
 | app_token | APP_TOKEN が渡っている |
 | aniwaffle | 起動時に GET /v1/voices が通り、Nagi（builtin_voice_062）がある |
 | claude | relay が起動時に haiku で 1 往復でき、返事があった |
-| sentry | SENTRY_DSN_BACKEND が無ければ disabled、Sentry の SDK を初期化できれば ok、DSN の形が不正なら invalid DSN。ok は届くことまでは確かめていない |
+| sentry | SENTRY_DSN_BACKEND が無ければ disabled、Sentry の SDK を初期化できれば ok、DSN の形が不正なら invalid DSN。ok は実際に送れることまでは確認していない |
 | status | 全部 ok（sentry は disabled も可）なら ok、確認中なら checking、それ以外は error |
 | revision | イメージを作ったコミット |
 
@@ -85,24 +85,24 @@ api の `GET /health` は認証なしで開け、起動時の確認の結果を�
 
 | 置き場 | 中身 | 読み方 |
 |---|---|---|
-| docker のログ（ドライバは local） | api と relay の uvicorn のログ。各行に時差つきの時刻が付く。1 つのコンテナにつき 20MB のファイルを 5 つまで、圧縮して回す | ホストで `docker logs backend-api-1`、`docker logs backend-relay-1` |
+| docker のログ（ドライバは local） | api と relay の uvicorn のログ。各行に時差つきの時刻が付く。1 つのコンテナにつき 20MB のファイルを 5 つまで、圧縮してローテーションする | ホストで `docker logs backend-api-1`、`docker logs backend-relay-1` |
 | Sentry（組織 tmp-on、プロジェクト srdcompanion-backend、環境 home、リリースはイメージのコミット） | 500 系の例外をイベントとして。INFO 以上のログを Sentry のログとして。どちらにも service（api か relay）が付く。イベントでは札（tag）、ログでは属性 | Sentry の画面か、`mise exec npm:sentry -- sentry issue list tmp-on/srdcompanion-backend`、`mise exec npm:sentry -- sentry log list tmp-on/srdcompanion-backend` |
 
-docker の既定のドライバ json-file はログを回さず、ホストのディスクを埋めていくので、Docker の勧めに従って local にしている。
+docker の既定のドライバ json-file はログをローテーションせず、ホストのディスクを埋めていくので、Docker の勧めに従って local にしている。
 
-Sentry の Python SDK（sentry-sdk 3.1.0）は、既定では要求の本文、要求元の IP、例外が起きた所のローカル変数、LLM の入出力まで送る。どれも会話の中身か個人の情報になるので、sentry_setup.py の data_collection で送らないようにしている。ヘッダは、名前に auth や token を含むもの（Authorization など）を SDK が `[Filtered]` に置き換える。アクセスログ（uvicorn.access）の行には要求元の IP が入るので、Sentry のログにもイベントの履歴（breadcrumb）にも入れない。AIAvatarKit は会話の文を INFO のログに出すが、そのロガーはルートの WARNING に従って INFO を記録しないので、Sentry にも行かない。ルートのレベルを INFO に上げると会話が Sentry に流れる。
+Sentry の Python SDK（sentry-sdk 3.1.0）は、既定では要求の本文、要求元の IP、例外が起きた所のローカル変数、LLM の入出力まで送る。どれも会話の中身か個人の情報になるので、sentry_setup.py の data_collection で送らないようにしている。ヘッダは、名前に auth や token を含むもの（Authorization など）を SDK が `[Filtered]` に置き換える。アクセスログ（uvicorn.access）の行には要求元の IP が入るので、Sentry のログにもイベントの履歴（breadcrumb）にも含めない。AIAvatarKit は会話の文を INFO のログに出すが、そのロガーはルートの WARNING に従って INFO を記録しないので、Sentry にも行かない。ルートのレベルを INFO に上げると会話が Sentry に流れる。
 
 アプリが送る sentry-trace と baggage のヘッダは、SDK の FastAPI の連携が受け取り、api のイベントとログに同じ trace_id を付ける。api が relay を呼ぶときはそのヘッダを付け直すので、relay の分も同じ trace_id になる。トレースのヘッダを付けるのは relay への呼び出しだけで、Aniwaffle には付けない。アプリの記録とは、trace_id で突き合わせる（`mise exec npm:sentry -- sentry log list tmp-on/<trace_id>`）。
 
-2026-12-13 に、2 通りで確かめた。手元では Sentry の受け口の代わりを立て、アプリ役が送った trace_id が relay の例外のイベントと api のエラーのログに付くこと、届いたものに APP_TOKEN、会話の文、要求元の IP が入っていないことを見た。本物の Sentry では、自宅のホストの起動時のログが届き、手元から同じ設定の SDK で送った例外とエラーのログ（環境 dev-check）が、受け継いだ trace_id のまま届いた。ふだんの /chat と /synthesize は、エラーが無ければ Sentry に何も残さない（アクセスログは送らず、AIAvatarKit の INFO は記録されない）。区間（スパン）は、アプリがそのトレースを記録すると決めていれば SDK が送るが、本物の Sentry では、ホストの分も手元の分も 3 分待ってトレースの一覧に出なかった。SDK 3.x は区間を span という新しい形で送り、このプロジェクトではそれが取り込まれていないと見ている（推測）。そのため、アプリのトレースの流れの図には、バックエンドの区間は出ない。
+2026-12-13 に、2 通りで確認した。ローカルでは Sentry のエンドポイントの代わりを立て、アプリ役が送った trace_id が relay の例外のイベントと api のエラーのログに付くこと、受け取ったイベントに APP_TOKEN、会話の文、要求元の IP が入っていないことを見た。本物の Sentry では、自宅のホストの起動時のログが記録され、ローカルから同じ設定の SDK で送った例外とエラーのログ（環境 dev-check）が、受け継いだ trace_id のまま記録された。ふだんの /chat と /synthesize は、エラーが無ければ Sentry に何も残さない（アクセスログは送らず、AIAvatarKit の INFO は記録されない）。区間（スパン）は、アプリがそのトレースを記録すると決めていれば SDK が送るが、本物の Sentry では、ホストの分もローカルの分も 3 分待ってトレースの一覧に出なかった。SDK 3.x は区間を span という新しい形で送り、このプロジェクトではそれがインジェストされていないと見ている（推測）。そのため、アプリのトレースの流れの図には、バックエンドの区間は出ない。
 
 ## 実測（2026-12-13）
 
-音声会話の体感を決める 2 つの秒数を、開発機の docker と、自宅のバックエンド用ホストに LAN 越しにつないだ場合の両方で測った。最初の文はアプリが /chat を送ってから 1 文目の SSE が届くまで、合成は 1 文目を /synthesize に送って WAV を受け取り終えるまでである。どちらも自宅の回線で Claude と Aniwaffle を呼ぶので、回線の条件は同じである。
+音声会話の体感を決める 2 つの秒数を、ローカルマシンの docker と、自宅のバックエンド用ホストに LAN 越しにつないだ場合の両方で測った。最初の文はアプリが /chat を送ってから 1 文目の SSE を受信するまで、合成は 1 文目を /synthesize に送って WAV を受け取り終えるまでである。どちらも自宅の回線で Claude と Aniwaffle を呼ぶので、回線の条件は同じである。
 
-| 測ったもの | 開発機の docker | 自宅のホスト（LAN 越し） | 内訳と理由 |
+| 測ったもの | ローカルマシンの docker | 自宅のホスト（LAN 越し） | 内訳と理由 |
 |---|---|---|---|
-| 最初の文が届くまで | 14 回で 0.77〜3.14 秒、中央値 1.25 秒 | 11 回で 1.09〜3.95 秒、中央値 1.51 秒 | relay 単体の最初のトークンが 0.78〜1.28 秒（手元で 4 回）で、大半はここ。残りは 1 文目が「。」で閉じるまでの生成。どちらでも 1 回だけ 3 秒を超えたが、原因は突き止めていない |
+| 最初の文を受信するまで | 14 回で 0.77〜3.14 秒、中央値 1.25 秒 | 11 回で 1.09〜3.95 秒、中央値 1.51 秒 | relay 単体の最初のトークンが 0.78〜1.28 秒（ローカルで 4 回）で、大半はここ。残りは 1 文目が「。」で閉じるまでの生成。どちらでも 1 回だけ 3 秒を超えたが、原因は突き止めていない |
 | 1 文の音声合成 | 13 回で 0.64〜1.62 秒、中央値 0.82 秒 | 11 回で 0.61〜1.35 秒、中央値 0.77 秒 | 文の長さにほぼ比例する。1.4 秒の音声で 0.89 秒、6.4 秒の音声で 1.58 秒 |
 | Aniwaffle の地域とモデル | 日本リージョン（jp.aniwaffle.com）の Waffle Mono | 同じ | 同じ文で、米国は 1.11 秒、日本は 0.80〜1.60 秒。Flash は日本で 1.37〜1.53 秒で、Mono より速くはなかった |
 
@@ -110,9 +110,9 @@ Sentry の Python SDK（sentry-sdk 3.1.0）は、既定では要求の本文、�
 
 Aniwaffle には、全文を送って音声を一括で受け取るエンドポイントが 2 つ（OpenAI 互換の `/v1/audio/speech` と独自の `/v1/tts`）と、文を送りながら音声の塊を順に受け取る WebSocket のエンドポイント `/v1/tts/stream` がある。`/v1/tts` は `"realtime": true` で処理の順番を先にでき（料金は 1.2 倍）、WebSocket はいつも realtime 扱いになる。いまの OpenAI 互換のエンドポイントを含む 4 通りを、api と同じイメージの中から呼んで比べた。日本リージョン、Nagi、Waffle Mono、48 kHz の 16 bit モノラルにそろえた。
 
-一括の 3 通りは AIAvatarKit の音声合成クラスから呼んだ。`/v1/audio/speech` は api と同じ OpenAISpeechSynthesizer で、独自の `/v1/tts` は `create_instant_synthesizer` で包み、返ってくる PCM に `AudioConverter.pcm_to_wave` で WAV の頭を付け、3 通りとも同じ大きさの WAV が返った。接続を作る最初の 1 回は捨て、10 回とも毎回順番を入れ替えて交互に呼んだ。WebSocket は Python の websockets で直接つなぎ、毎回新しい接続で start、text、stop を送った。WebSocket の「再生を始められるまで」は、start を送ってから最初の塊が届くまでである。接続にかかる時間（下の表の別の行）は、接続を先に開けておけば応答の外に出せる。
+一括の 3 通りは AIAvatarKit の音声合成クラスから呼んだ。`/v1/audio/speech` は api と同じ OpenAISpeechSynthesizer で、独自の `/v1/tts` は `create_instant_synthesizer` で包み、返ってくる PCM に `AudioConverter.pcm_to_wave` で WAV の頭を付け、3 通りとも同じ大きさの WAV が返った。接続を作る最初の 1 回は捨て、10 回とも毎回順番を入れ替えて交互に呼んだ。WebSocket は Python の websockets で直接つなぎ、毎回新しい接続で start、text、stop を送った。WebSocket の「再生を始められるまで」は、start を送ってから最初の塊を受信するまでである。接続にかかる時間（下の表の別の行）は、接続を先に開けておけば応答の外に出せる。
 
-| 文 | 呼び方 | 再生を始められるまで（10 回） | 全部が届くまで（中央値） |
+| 文 | 呼び方 | 再生を始められるまで（10 回） | 全部を受信するまで（中央値） |
 |---|---|---|---|
 | 短い文（音声 3.2 秒） | OpenAI 互換（いま） | 中央値 0.62 秒、0.57〜0.91 秒 | 0.62 秒 |
 | 短い文 | /v1/tts、realtime なし | 中央値 0.76 秒、0.61〜1.21 秒 | 0.76 秒 |
@@ -127,13 +127,13 @@ Aniwaffle には、全文を送って音声を一括で受け取るエンドポ�
 
 一括の 3 通りの差は揺れの幅に収まり、realtime を付けても速くならなかった。同じ回どうしで比べても、realtime ありと OpenAI 互換の差の中央値は、短い文で 0.00 秒、長い文で −0.08 秒（realtime ありが速かったのは 10 回中 4 回と 6 回）だった。Aniwaffle が応答を返し始めるまでの時間は 3 通りでほぼ同じで、短い文で 0.52〜0.62 秒、長い文で 0.98〜1.12 秒だった。残りは WAV の本文を受け取る時間で、長い文では 0.4〜0.6 秒かかり、ここが揺れの大半を占める。realtime は混んでいるときに順番を先にする仕組みなので、測った時間帯の Aniwaffle は空いていて差が出なかったと見ている（推測）。
 
-WebSocket は、最初の塊が文の長さによらず 0.4〜0.6 秒で届き、揺れも小さい。代わりに、全部が届くまでは音声の長さに近い時間がかかる。塊は音声の 1.44 倍（短い文）、1.14 倍（長い文）の速さで届くので、平均では再生に追い越されないが、塊ごとの間隔は測っておらず、途中で音が途切れないかは確かめていない。接続は 22 回中 20 回が 0.08〜0.17 秒で、0.50 秒と 5.09 秒が 1 回ずつあった。接続を開けたまま 5 秒、30 秒待ってから start を送っても通ったので、次の文のために接続を先に開けておける。ただし 1 本の接続で受けられる要求は 1 回だけで、finish のあとはサーバーが閉じる。
+WebSocket は、最初の塊が文の長さによらず 0.4〜0.6 秒で受信でき、揺れも小さい。代わりに、全部を受信するまでは音声の長さに近い時間がかかる。塊は音声の 1.44 倍（短い文）、1.14 倍（長い文）の速さで受信できるので、平均では再生に追い越されないが、塊ごとの間隔は測っておらず、途中で音が途切れないかは確認していない。接続は 22 回中 20 回が 0.08〜0.17 秒で、0.50 秒と 5.09 秒が 1 回ずつあった。接続を開けたまま 5 秒、30 秒待ってから start を送っても通ったので、次の文のために接続を先に開けておける。ただし 1 本の接続で受けられる要求は 1 回だけで、finish のあとはサーバーが閉じる。
 
 会話の 1 文目は、ここまでの /chat の実測では音声 1.3〜6.7 秒の長さだった。いまの形との差は、短い文（音声 3.2 秒）で 0.15 秒、長い文（音声 14.8 秒）で 1.04 秒（どちらも中央値どうし、接続を先に開けた場合）で、ふだんの 1 文目では 0.2〜0.5 秒ほど縮むと見ている（間の長さは測っておらず、推測）。
 
-## 手元で確かめる手順
+## ローカルで確認する手順
 
-秘密は、[development.md の「秘密を読む」](development.md#秘密を読む)の手順で、APP_TOKEN と ANIWAFFLE_API_KEY を `$r/api.env` に、CLAUDE_CODE_OAUTH_TOKEN を `$r/relay.env` に読んでから（grep の名前と出力先を変えて 2 回）、次を実行する。SENTRY_DSN_BACKEND は読まない。手元から送ったものが、自宅のホストの記録（環境 home）と混ざるためである。
+シークレットは、[development.md の「シークレットを読む」](development.md#シークレットを読む)の手順で、APP_TOKEN と ANIWAFFLE_API_KEY を `$r/api.env` に、CLAUDE_CODE_OAUTH_TOKEN を `$r/relay.env` に読んでから（grep の名前と出力先を変えて 2 回）、次を実行する。SENTRY_DSN_BACKEND は読まない。ローカルから送ったものが、自宅のホストの記録（環境 home）と混ざるためである。
 
 ```sh
 sed -n 's/^APP_TOKEN=\(.*\)/Authorization: Bearer \1/p' $r/api.env > $r/auth.h
@@ -152,7 +152,7 @@ curl -s -w ' %{http_code}\n' -X POST localhost:8000/synthesize -H 'Authorization
   -H 'Content-Type: application/json' -d '{"text":"こんにちは"}'
 ```
 
-/chat は SSE で、start、文ごとの chunk、final の順に届く。chunk の audio_data は空である。final の context_id を次の /chat に付けると、前の話を覚えている。
+/chat は SSE で、start、文ごとの chunk、final の順に受信する。chunk の audio_data は空である。final の context_id を次の /chat に付けると、前の話を覚えている。
 
 ```sh
 curl -sN -H @$r/auth.h -H 'Content-Type: application/json' -X POST localhost:8000/chat \
@@ -170,7 +170,7 @@ curl -s -H @$r/auth.h -H 'Content-Type: application/json' -X POST localhost:8000
   -o /tmp/voice.wav -w '%{http_code} %{time_total}s %{size_download}B %{content_type}\n'
 ```
 
-最初の文が届くまでの秒数は、curl の time_starttransfer では測れない（start のイベントがすぐ返るため）。1 文目の chunk が届いた時刻を見る。
+最初の文を受信するまでの秒数は、curl の time_starttransfer では測れない（start のイベントがすぐ返るため）。1 文目の chunk を受信した時刻を見る。
 
 ```sh
 t0=$(date +%s%N); curl -sN -H @$r/auth.h -H 'Content-Type: application/json' -X POST localhost:8000/chat \
@@ -179,13 +179,13 @@ t0=$(date +%s%N); curl -sN -H @$r/auth.h -H 'Content-Type: application/json' -X 
       echo "1 文目まで $(( ($(date +%s%N) - t0) / 1000000 )) ms"; break;; esac; done
 ```
 
-終わったら止めて、秘密を消す。
+終わったら止めて、シークレットを消す。
 
 ```sh
 docker compose -p srdc-dev down
 rm -r $r
 ```
 
-## 自宅のホストで確かめる
+## 自宅のホストで確認する
 
-上の curl は、`localhost:8000` を `<ホスト名>.local:8000` に変えれば、自宅の LAN の中からそのまま使える。iPhone では、自宅の Wi-Fi につないだまま Safari で `http://<ホスト名>.local:8000/health` を開き、status、app_token、aniwaffle、claude がすべて ok で、revision が main の最新のコミットになっていれば、api と relay が動いていて秘密も通っている。
+上の curl は、`localhost:8000` を `<ホスト名>.local:8000` に変えれば、自宅の LAN の中からそのまま使える。iPhone では、自宅の Wi-Fi につないだまま Safari で `http://<ホスト名>.local:8000/health` を開き、status、app_token、aniwaffle、claude がすべて ok で、revision が main の最新のコミットになっていれば、api と relay が動いていてシークレットも通っている。

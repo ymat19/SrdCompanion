@@ -1,5 +1,5 @@
-# 開発機で使う道具。ホームやシステムには入れず、mise exec -- <コマンド> で使う。
-# Docker、git、Unity Hub は開発機の NixOS の設定で入っているので、ここには書かない。
+# ローカルマシンで使う道具。ホームやシステムにはインストールせず、mise exec -- <コマンド> で使う。
+# Docker、git、Unity Hub はローカルマシンの NixOS の設定で入っているので、ここには書かない。
 [tools]
 # 1Password の CLI。CI（1password/install-cli-action）と同じ版にそろえる。
 "aqua:1password/cli" = "2.42.0"
@@ -16,9 +16,7 @@ jq = "1.8.2"
 yq = "4.54.3"
 shellcheck = "0.12.0"
 actionlint = "1.7.12"
-# ui-preview の workflow が、ホストのアプリの Xcode プロジェクトを作るのに使う（macOS のランナーだけ）。
-xcodegen = "2.49.1"
-# CI の成果物とキャッシュの暗号化（.github/scripts/ios/crypt.sh）。CI も jdx/mise-action でこの版を入れる。
+# CI の成果物とキャッシュの暗号化（.github/scripts/ios/crypt.sh）。CI も jdx/mise-action でこの版をインストールする。
 age = "1.4.0"
 
 [env]
@@ -26,10 +24,10 @@ age = "1.4.0"
 BUNDLE_USER_HOME = "{{config_root}}/.bundle"
 
 [settings]
-# mise exec が、mise.toml にあって未導入の道具をすべて入れてしまうのを止める。使う道具だけを mise install <道具> で入れる。
+# mise exec が、mise.toml にあって未導入の道具をすべてインストールしてしまうのを止める。使う道具だけを mise install <道具> でインストールする。
 exec_auto_install = false
-# 開発機の mise はソースから組む設定（all_compile）だが、開発機には nix-ld があり配布済みのバイナリが動く。
-# 組むにはコンパイラやライブラリが要り、時間もかかるので、このリポジトリでは配布済みのバイナリを使う。
+# ローカルマシンの mise はソースから組む設定（all_compile）だが、ローカルマシンには nix-ld がありデプロイ済みのバイナリが動く。
+# 組むにはコンパイラやライブラリが要り、時間もかかるので、このリポジトリではデプロイ済みのバイナリを使う。
 node.compile = false
 python.compile = false
 ruby.compile = false

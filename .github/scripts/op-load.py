@@ -1,10 +1,10 @@
-"""secrets.op.env の参照から、指定した名前の秘密を 1Password で読み、マスクして GITHUB_ENV に書く。
+"""secrets.op.env の参照から、指定した名前のシークレットを 1Password で読み、マスクして GITHUB_ENV に書く。
 
-使い方: op-load.py <名前>...（op は 1password/install-cli-action で入れ、OP_SERVICE_ACCOUNT_TOKEN を渡しておく）
+使い方: op-load.py <名前>...（op は 1password/install-cli-action でインストールし、OP_SERVICE_ACCOUNT_TOKEN を渡しておく）
 
-公式の 1password/load-secrets-action を使わないのは、参照ごとに op を起動して読むため。サービスアカウントは
-op を起動するたびに認証の分も数えられ（実測で 1 参照 2 回）、配布 1 回で 34 回、1 日 50 回で 1,700 回と、
-アカウント全体の 1 日の上限 1,000 回を超える。op inject なら、いくつ参照があっても 1 回の起動で 1 回で済む。
+公式の 1password/load-secrets-action を使わないのは、参照ごとに op を実行して読むため。サービスアカウントは
+op を実行するたびに認証の分も数えられ（実測で 1 参照 2 回）、デプロイ 1 回で 34 回、1 日 50 回で 1,700 回と、
+アカウント全体の 1 日の上限 1,000 回を超える。op inject なら、いくつ参照があっても 1 回の実行で 1 回で済む。
 """
 import os
 import secrets

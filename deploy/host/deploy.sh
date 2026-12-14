@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# timer から呼ばれ、main の compose と GHCR のイメージ、1Password の秘密から作った暗号文に追従する。
+# timer から呼ばれ、main の compose と GHCR のイメージ、1Password のシークレットから作った暗号文に追従する。
 set -euo pipefail
 
 repo=ymat19/SrdCompanion

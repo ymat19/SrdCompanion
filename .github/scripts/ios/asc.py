@@ -66,8 +66,8 @@ RUN_NUMBER_OFFSET = 283
 def next_build_number():
     builds = call("GET", "builds", **{"filter[app]": app()["id"], "sort": "-uploadedDate", "limit": "50",
                                       "fields[builds]": "version"})["data"]
-    # 「最新 + 1」は、別のブランチの配布と同時に走ると同じ番号を読んで重なるので、run ごとに一意な
-    # run の番号に RUN_NUMBER_OFFSET を足す。workflow を作り直して run の番号が戻っても下がらないよう、
+    # 「最新 + 1」は、別のブランチのデプロイと同時に走ると同じ番号を読んで重なるので、run ごとに一意な
+    # run の番号に RUN_NUMBER_OFFSET を足す。workflow を再作成して run の番号が戻っても下がらないよう、
     # 最新 + 1 を下限にする。
     latest = max((int(b["attributes"]["version"]) for b in builds), default=0)
     number = max(int(os.environ["GITHUB_RUN_NUMBER"]) + RUN_NUMBER_OFFSET, latest + 1)
@@ -96,7 +96,7 @@ def upload(ipa):
         headers = {h["name"]: h["value"] for h in op.get("requestHeaders") or []}
         r = http.request(op["method"], op["url"], body=part, headers=headers, timeout=urllib3.Timeout(connect=10, read=300))
         if r.status >= 400:
-            raise SystemExit(f"{op['method']} の部分送信: HTTP {r.status}")
+            raise SystemExit(f"{op['method']} の部分アップロード: HTTP {r.status}")
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
         list(pool.map(put, reservation["attributes"]["uploadOperations"]))
@@ -104,7 +104,7 @@ def upload(ipa):
         "type": "buildUploadFiles", "id": reservation["id"],
         "attributes": {"uploaded": True,
                        "sourceFileChecksums": {"file": {"hash": hashlib.md5(blob).hexdigest(), "algorithm": "MD5"}}}}})
-    # 受け付けられたか（AWAITING_UPLOAD を抜けたか）までを見る。配られたかは wait-distributed が確かめる。
+    # 受け付けられたか（AWAITING_UPLOAD を抜けたか）までを見る。内部テスターが使える状態になったかは wait-distributed が確認する。
     deadline = time.time() + 180
     while True:
         state = call("GET", f"buildUploads/{upload['id']}")["data"]["attributes"].get("state") or {}
@@ -112,7 +112,7 @@ def upload(ipa):
         if state.get("state") == "FAILED":
             raise SystemExit(
                 "build upload が FAILED（理由は上の state の errors）。ビルド番号が、同じ版で前に送った番号以下と"
-                "言われているなら、同時に走った別の配布が後の番号を先に送っている。回し直せば新しい番号で通る")
+                "言われているなら、同時に走った別のデプロイが後の番号を先に送っている。再実行すれば新しい番号で通る")
         if state.get("state") in ("PROCESSING", "COMPLETE"):
             return
         if time.time() > deadline:
@@ -135,7 +135,7 @@ def wait_distributed(number):
     start = time.time()
     state = internal = uploaded = None
     while time.time() - start < 35 * 60:
-        # 送信するジョブが失敗したら、届かないビルドを待ち続けない。
+        # アップロードするジョブが失敗したら、アップロードされないビルドを待ち続けない。
         if job_conclusion(os.environ["SHIP_JOB"]) in ("failure", "cancelled", "timed_out"):
             raise SystemExit(f"{os.environ['SHIP_JOB']} ジョブが失敗した")
         data = call("GET", "builds", **{"filter[app]": a["id"], "filter[version]": number, "include": "buildBetaDetail"})
@@ -156,7 +156,7 @@ def wait_distributed(number):
         f.write("## TestFlight\n\n| 項目 | 値 |\n|---|---|\n")
         f.writelines(f"| {k} | {v} |\n" for k, v in rows)
     if internal != "IN_BETA_TESTING":
-        raise SystemExit(f"内部テスターに配られていない（processing={state} internal={internal}）")
+        raise SystemExit(f"内部テスターが使える状態になっていない（processing={state} internal={internal}）")
 
 
 commands = {"next-build-number": next_build_number, "upload": upload, "wait-distributed": wait_distributed}

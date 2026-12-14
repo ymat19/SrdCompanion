@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# asc.py を、pyjwt を入れた venv で動かす。macOS の Homebrew の Python は pip --user を受け付けないので、
+# asc.py を、pyjwt をインストールした venv で動かす。macOS の Homebrew の Python は pip --user を受け付けないので、
 # どのランナーでも同じ venv の形にそろえる。
 set -euo pipefail
 venv="$RUNNER_TEMP/asc-venv"

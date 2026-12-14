@@ -2,7 +2,7 @@
 # IL2CPP の C++ を ccache 経由でコンパイルさせるため、clang と clang++ だけを ccache に差し替えた
 # Xcode のツールチェーンの写しを作り、IL2CPP_TOOLCHAIN_OVERRIDE と ccache の設定を GITHUB_ENV に書く。
 # IL2CPP は自前のビルドシステムでコンパイラを直に呼ぶので、Xcode の CC/CXX の差し替えでは挟めない。
-# Unity の書き出しの後処理が、Xcode の実行スクリプトをこの環境変数を読む形に書き換えている。
+# Unity のエクスポートの後処理が、Xcode の実行スクリプトをこの環境変数を読む形に書き換えている。
 set -euo pipefail
 # ccache は公式の macOS 版（ユニバーサルバイナリ）を版とハッシュを固定して取る。brew では版を固定できない。
 version=4.14.4

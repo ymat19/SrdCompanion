@@ -13,8 +13,8 @@ export DEBIAN_FRONTEND=noninteractive
 apt-get update
 apt-get install -y --no-install-recommends ca-certificates curl git age avahi-daemon libnss-mdns
 
-# Docker は、Docker の公式の apt リポジトリから、版を固定して入れる（docs.docker.com の Debian への入れ方）。
-# Debian の docker-compose（trixie は 2.26）は、秘密のファイルを展開せずに渡す env_file の format: raw（Compose 2.30 から）を読めない。
+# Docker は、Docker の公式の apt リポジトリから、版を固定してインストールする（docs.docker.com の Debian へのインストール手順）。
+# Debian の docker-compose（trixie は 2.26）は、シークレットのファイルを展開せずに渡す env_file の format: raw（Compose 2.30 から）を読めない。
 docker_version=5:29.10.2-1~debian.13~trixie
 compose_version=5.8.1-1~debian.13~trixie
 buildx_version=0.39.1-1~debian.13~trixie
@@ -36,7 +36,7 @@ apt-get update
 apt-get install -y --allow-downgrades "docker-ce=$docker_version" "docker-ce-cli=$docker_version" \
   "containerd.io=$containerd_version" "docker-buildx-plugin=$buildx_version" "docker-compose-plugin=$compose_version"
 
-# 秘密を受け取るための鍵。秘密鍵はこのホストの外に出さない。
+# シークレットを受け取るための鍵。プライベートキーはこのホストの外に出さない。
 install -d -m 0700 /etc/srdcompanion
 [ -f "$key" ] || age-keygen -o "$key" 2>/dev/null
 chmod 0600 "$key"
@@ -46,5 +46,5 @@ install -m 0644 "$lib/srdcompanion-deploy.service" "$lib/srdcompanion-deploy.tim
 systemctl daemon-reload
 systemctl enable --now srdcompanion-deploy.timer
 
-echo "このホストの公開鍵（deploy/host/age-recipient.txt に入れてコミットする）:"
+echo "このホストの公開鍵（deploy/host/age-recipient.txt に書いてコミットする）:"
 age-keygen -y "$key"
