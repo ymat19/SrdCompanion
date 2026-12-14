@@ -2,7 +2,10 @@
   "[face:Niko]": "happy",
   "[face:Wink]": "happy",
   "[face:Tehe]": "happy",
+  "[face:Smile]": "happy",
+  "[face:Nice]": "happy",
   "[face:Hau]": "embarrassed",
+  "[face:Shy]": "embarrassed",
   "[face:Tear]": "sad",
   "[face:Surprised]": "surprised",
   "[face:Shock]": "surprised"
