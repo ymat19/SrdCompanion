@@ -78,6 +78,11 @@ namespace SrdCompanion
             {
                 connected = await manager.ConnectAsync();
             }
+            catch (System.Exception e)
+            {
+                Debug.LogException(e);
+                connected = false;
+            }
             finally
             {
                 connecting = false;
@@ -88,7 +93,7 @@ namespace SrdCompanion
                 Release("接続できなかった");
                 return;
             }
-            Debug.Log("[SRD] ConnectAsync の結果: True");
+            Debug.Log($"[SRD] ConnectAsync の結果: True（IsConnectionActive: {manager.IsConnectionActive}）");
         }
 
         void OnReady()

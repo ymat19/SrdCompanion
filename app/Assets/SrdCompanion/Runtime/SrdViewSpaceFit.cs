@@ -77,7 +77,8 @@ namespace SrdCompanion
 
         void Apply()
         {
-            if (avatar == null) return;
+            // 同じ OnSRDManagerReadyEvent で先に SrdDisplaySwitch.OnReady が切断していたら、部屋の影の設定を当てない。
+            if (avatar == null || !manager.IsConnectionActive) return;
             // プレハブでは見る人（WatcherAnchor）が -Z の側から +Z を見ていて、UniVRM 0.x のアバターは +Z を向くので、
             // マネージャーを Y 軸で 180 度回す。
             manager.transform.rotation = Quaternion.Euler(0f, 180f, 0f);
