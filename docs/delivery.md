@@ -85,6 +85,25 @@ VRM とアセットストアの素材はライセンス上、公開リポジト�
 
 原因が確定するまで、報告にも docs にも「原因」と書かない。
 
+### ship にランナーが付かないとき
+
+ship（macos-26、arm64）に GitHub のランナーが付かず、queued のまま 15 分たつと、GitHub が ship を取り消す。2026-12-14 から 15 日にかけての 2 回のデプロイで、2 回とも最初の ship がこうなり、やり直すと数秒で付いた（時刻は日本時間）。
+
+| ビルド | ship が queued になった時刻 | GitHub の取り消し | export の成功 | やり直し |
+|---|---|---|---|---|
+| 348（run 49288494973） | 12-14 21:40:58 | 21:55:59 | 21:46:11 | 21:57:07 に rerun、4 秒後に ship が開始 |
+| 352（run 49342075061） | 12-15 02:00:22 | 02:15:24 | 02:04:46 | 02:15:48 に rerun、5 秒後に ship が開始 |
+
+取り消された ship には、注記「Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times.」と、失敗「The job was not acquired by Runner of type hosted even after multiple attempts」が付いた。GitHub の側の arm64 のランナーの割り当ての問題で、こちらからは直せない。
+
+このため、15 分の取り消しを待たない。export が成功した時点で ship がまだ queued（ジョブの runner_name が空）なら、次の順に進める。最悪の待ちが、15 分から export の約 5 分に縮む。
+
+1. export の conclusion が success であることを確認する。export の完了の前に cancel すると export も止まり、ビルド番号と成果物が残らない。
+2. `gh run cancel <run> -R ymat19/SrdCompanion` で run を取り消す。confirm も一緒に止まる。
+3. run が completed になったら、`gh run rerun <run> --failed -R ymat19/SrdCompanion` でやり直す。取り消された ship と confirm だけが走り直し、export の成果物（保持は 1 日）とビルド番号はそのまま使う。
+
+別のラベルも試したが、採らない。2026-12-15 にブランチで ship を macos-26-intel（Intel、4 CPU。Xcode 26.6 がある無料のラベル）にした 1 回では、ランナーは 12 秒で付いたが、ship は 15 分 42 秒で、arm64 の 4 分 36 秒より 11 分遅かった。ipa の作成が 11 分 2 秒（arm64 は 1 分 58 秒）で、arm64 で保存した ccache のキャッシュが 509 件中 1 件も当たらなかった。arm64 が 15 分待たされる場合と同じくらい掛かり、キャッシュのキーもアーキテクチャで分ける必要がある。ccache（公式の macOS 版は x86_64 と arm64 のユニバーサルバイナリ）と署名は Intel でも動き、できた ipa は arm64 だった。Xcode 26.6 があるほかのラベル（-large、-xlarge）は GitHub の Team か Enterprise Cloud のプランが要り、macos-15 系のイメージには Xcode 26.6 が無い（[actions/runner-images](https://github.com/actions/runner-images)、[GitHub-hosted runners](https://docs.github.com/en/actions/reference/runners/github-hosted-runners)）。
+
 ### 速くした手と、採らなかった手
 
 2026-12-13 に、トリガーから TestFlight でインストールできるまでを縮めた。フェーズ 0 の空のアプリで 11 分 8 秒から 4 分 58 秒になり、フェーズ 1 で UniVRM と ChatdollKit が入って 10 分 25 秒に戻ったのを、6 分 15 秒〜6 分 58 秒にした。
