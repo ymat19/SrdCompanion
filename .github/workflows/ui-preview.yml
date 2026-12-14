@@ -45,7 +45,11 @@ jobs:
       - uses: 1password/install-cli-action@1a3160d5e9de1ae0803eaa08a88746f5ae3daa50 # v4.1.0
         with:
           version: 2.42.0
-      - run: python3 -I .github/scripts/op-load.py CI_ARTIFACT_KEY
+      - run: grep -v '^#' .github/scripts/ios/config.env >> "$GITHUB_ENV"
+      - run: python3 -I .github/scripts/op-load.py ASSETS_REPO_SSH_KEY CI_ARTIFACT_KEY
+      # アバターの位置に置く画像などを、素材リポジトリから assets.txt のとおり写す。
+      - run: .github/scripts/ios/assets.sh ssh
+      - run: .github/scripts/ios/assets.sh fetch IMERIS
       # XcodeGen と age を、mise.toml に書いた版で入れる（ほかの道具は入れない）。
       - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
         with:
@@ -56,10 +60,11 @@ jobs:
           PROJECT: ${{ inputs.project }}
           SCHEME: ${{ inputs.scheme }}
         run: |
-          xcodegen generate --spec "$PROJECT/project.yml" --project "$RUNNER_TEMP/host"
-          xcodebuild build -project "$RUNNER_TEMP/host/$SCHEME.xcodeproj" -scheme "$SCHEME" -configuration Debug \
-            -destination "generic/platform=iOS Simulator" -derivedDataPath "$RUNNER_TEMP/dd" CODE_SIGNING_ALLOWED=NO \
-            | xcbeautify --is-ci
+          build=(build -scheme "$SCHEME" -configuration Debug -destination "generic/platform=iOS Simulator"
+                 -derivedDataPath "$RUNNER_TEMP/dd" CODE_SIGNING_ALLOWED=NO)
+          # project.yml の相対パス（ローカルの Swift Package など）が合うよう、XcodeGen の既定どおり project.yml の隣に作る。
+          xcodegen generate --spec "$PROJECT/project.yml"
+          xcodebuild -project "$PROJECT/$SCHEME.xcodeproj" "${build[@]}" | xcbeautify --is-ci
       - name: 場面ごとに撮る
         env:
           SCHEME: ${{ inputs.scheme }}
@@ -69,7 +74,10 @@ jobs:
           # shellcheck disable=SC2086 # 場面は空白で分けて渡す。
           $ui/shoot.sh "$RUNNER_TEMP/dd/Build/Products/Debug-iphonesimulator/$SCHEME.app" "$BUNDLE_ID" "$RUNNER_TEMP/shots" $SCENES
       # 画面にはアバター（再配布できない VRM）が写りうるので、公開のリポジトリのアーティファクトには暗号化して置く。
-      - run: .github/scripts/ios/crypt.sh pack "$RUNNER_TEMP/shots" "$RUNNER_TEMP/shots.enc"
+      # macOS がスクリーンショットに付ける拡張属性は、Linux の tar で読むと警告になるだけなので外す。
+      - run: |
+          xattr -cr "$RUNNER_TEMP/shots"
+          .github/scripts/ios/crypt.sh pack "$RUNNER_TEMP/shots" "$RUNNER_TEMP/shots.enc"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: ui-preview

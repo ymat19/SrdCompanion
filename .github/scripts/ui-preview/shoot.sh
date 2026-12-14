@@ -12,6 +12,7 @@ import json, sys
 name = sys.argv[1]
 print(next(r["identifier"] for r in json.load(sys.stdin)["runtimes"] if r["name"] == name and r["isAvailable"]))' "$runtime_name")
 mkdir -p "$out"
+# 1 台ずつ起動する。2 台の起動を重ねると、ランナーの上で取り合い、最初の 1 枚まで 13 分かかった（順なら 1 台 4 分）。
 for device in "${devices[@]}"; do
   slug=$(tr -cs 'A-Za-z0-9' '-' <<< "$device" | sed 's/-$//')
   udid=$(xcrun simctl create "ui-preview-$slug" "$device" "$runtime")
