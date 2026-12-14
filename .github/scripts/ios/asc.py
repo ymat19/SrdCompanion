@@ -19,8 +19,11 @@ import urllib3
 ASC = "https://api.appstoreconnect.apple.com/v1"
 # 待っている途中の一時的な通信の失敗（時間切れ、5xx、429）は、urllib3 の Retry で間を空けて再試行する。
 # Retry は既定で GET などの冪等なメソッドだけを読み取りの失敗で再試行し、POST と PATCH を二重に送らない。
+# App Store Connect は、期限内の JWT にも一時的に 401 を返すことがある（ビルド 329 の confirm）。JWT は
+# 問い合わせのたびに 15 分の期限で作り、再試行は数分で終わるので、同じ JWT のまま 401 も再試行してよい
+# （Apple の上限は 20 分）。
 http = urllib3.PoolManager(
-    retries=urllib3.Retry(total=5, backoff_factor=2, status_forcelist=(429, 500, 502, 503, 504)),
+    retries=urllib3.Retry(total=5, backoff_factor=2, status_forcelist=(401, 429, 500, 502, 503, 504)),
     timeout=urllib3.Timeout(connect=10, read=60))
 
 
