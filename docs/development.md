@@ -104,6 +104,8 @@ nix shell nixpkgs#xvfb-run -c xvfb-run -a -s "-screen 0 1280x1600x24" "$fhs" sh 
 
 ローカルの確認では音を出さない（オーナーが同じマシンで作業している）。エディタは、上の `sh -c` の中で `export PULSE_SERVER=unix:/nonexistent` も付けて、オーディオの出力先を存在しない所に向けて実行する（システムのオーディオの設定は変えない）。実行中に `pactl list sink-inputs` に Unity のストリームが無いことを確認する。
 
+エディタは、起動の直後（ライセンスの確認の直後）に、エディタ自身の「Licensing async」のスレッドが SIGSEGV で落ちることがある（2026-12-14 に 4 回。coredumpctl のスタックは、どれも ILicensing::GetLicenseKind が UnityEditorCoreStats::OnLicenseUpdated から呼ばれて null を参照している）。-logFile のログはライセンスの節で終わる。実行し直すと通る。原因を後で見られるよう、-logFile は実行ごとに時刻つきの別名にして上書きせず、止まったら `coredumpctl info` のスタックも残す。
+
 エディタの再生モードでは、次の 3 つが実機と違う。アバターの VRM の読み込みに 50 秒ほどかかるので、アバターが現れるのを待ってから確認する。SRD プラグインのエディタ用の窓の処理が Linux のエディタで NullReferenceException になり、マネージャーが自分を止めないので、SRD のプレハブのカメラがゲームの画面に描き、撮った画面は端末の画面と同じにならない。画面のエラーの行に、エディタの検索の索引（QuickSearch）の ArgumentOutOfRangeException が出ることがあるが、アプリとは関係がない。
 
 作業用のコピーとエクスポートしたものは大きい（Library と Xcode プロジェクトで 3GB ほど）ので、確認し終えたら消す。ローカルで動かしたエディタは、ホームの ~/.config/unity3d/ymat19（プロジェクトの companyName の名前）に、プロジェクトごとの設定と Sentry の送れなかったログの置き場を作るので、これも消す。版が違うエディタで開いたときと同じく、コピーの ProjectSettings の差分は repo に戻さない。
