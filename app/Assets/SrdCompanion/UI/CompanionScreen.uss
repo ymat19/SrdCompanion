@@ -49,7 +49,7 @@
     overflow: hidden;
 }
 
-/* 一覧の上端のフェード。高さは App UI の部品の高さ（sizing-600）。 */
+/* 一覧の上端のフェード。高さは App UI のコンポーネントの高さ（sizing-600）。 */
 .companion-conversation__fade {
     position: absolute;
     left: 0;
@@ -81,7 +81,7 @@
 }
 
 /* 相手の白い吹き出しは、白い服の上でも形が分かるように、iriam-1 のコメントの吹き出しの細いアクセントの縁を付ける。
-   色は利用者の吹き出しと同じ purple の tint、太さは App UI の部品の縁（alias-control-border-width）。 */
+   色は利用者の吹き出しと同じ purple の tint、太さは App UI のコンポーネントの縁（alias-control-border-width）。 */
 .companion-bubble {
     border-width: var(--appui-alias-control-border-width);
     border-color: var(--appui-color-purple-1300);

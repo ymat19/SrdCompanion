@@ -17,8 +17,8 @@ namespace SrdCompanion
     // ELF-MN1 につないでいるとき（アバターは ELF-MN1 だけに出す）: ChatGPT の音声会話の画面の型（chatgpt-1、chatgpt-ipad-1）。
     //   会話の一覧と、下の中央の声の状態と、その左右の丸いボタン。
     //
-    // 部品は Unity 公式の App UI の出来合いのコンポーネント（Text、Heading、FloatingActionButton、Avatar、Icon、
-    // IconButton、Tray）を使う。App UI 2.3.3 には会話の吹き出しのコンポーネントが無い（会話の部品は ThreadMessage
+    // UI は Unity 公式の App UI の出来合いのコンポーネント（Text、Heading、FloatingActionButton、Avatar、Icon、
+    // IconButton、Tray）を使う。App UI 2.3.3 には会話の吹き出しのコンポーネントが無い（会話のコンポーネントは ThreadMessage
     // だけで、これは名前と本文を並べるコメント欄の行で、吹き出しではない）。吹き出し・下の欄・見出しの見た目は
     // UI/CompanionScreen.uss に、合わせた製品の画面と一緒に書く。
     public sealed class CompanionScreen : MonoBehaviour
@@ -465,7 +465,7 @@ namespace SrdCompanion
             Tray.Build(panel, list).Show();
         }
 
-        // App UI にも UI Toolkit にもセーフエリアの部品が無いので、OS が返す Screen.safeArea を、パネルの座標に
+        // App UI にも UI Toolkit にもセーフエリアのコンポーネントが無いので、OS が返す Screen.safeArea を、パネルの座標に
         // 直して余白にする（Unity の Screen.safeArea の文書のとおり、UI Toolkit では上下を反転する）。
         void ApplySafeArea()
         {

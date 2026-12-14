@@ -44,7 +44,7 @@ namespace SrdCompanion.Editor
             Debug.Log($"[XcodePostprocess] ios-marketing のアイコン {replaced} 個を置き換えた");
 
             // IL2CPP の C++ は Xcode の Release 構成だと最適化つきでビルドされ、時間がかかる。MVP の間は実行速度より
-            // 配布の速さを取り、Debug 構成（-O0）でビルドする。
+            // デプロイの速さを取り、Debug 構成（-O0）でビルドする。
             // 構成は Xcode の実行スクリプトが $CONFIGURATION から決めるので、その行を書き換える。
             var pbxPath = Path.Combine(path, "Unity-iPhone.xcodeproj", "project.pbxproj");
             var pbx = File.ReadAllText(pbxPath);

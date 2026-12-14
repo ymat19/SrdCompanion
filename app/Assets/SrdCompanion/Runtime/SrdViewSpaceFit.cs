@@ -14,7 +14,7 @@ namespace SrdCompanion
     // Headroom の分の壁を見せる（品質ゲートの合格の条件 3。Gatebox の筒の中の頭上の余白に合わせた 5〜10% の上端）。
     // 幅と奥行きは中ほどに置く。
     // 揺れもの（SpringBone）と LookAtIK が回す分は、設定値から上限を導くと物理的に起きない向きまで含んで数倍に
-    // なり、使えなかった（手元の IMERIS で、待機アニメーションの範囲 (0.39, 1.45, 0.37) m に対して (2.36, 2.79, 2.06) m）。
+    // なり、使えなかった（ローカルの IMERIS で、待機アニメーションの範囲 (0.39, 1.45, 0.37) m に対して (2.36, 2.79, 2.06) m）。
     // その分は、接続中に実際の頂点と箱を比べるログ（Check）で、実機で測ってから決める。
     // 範囲はビルドのときに SceneBuilder が数えて extent に入れ、つながるたびに同じ大きさと位置を当てる。表示の途中では
     // 変えない。実行時に数えると、iPad で 6.7 秒、画面が止まった（ビルド 341）。
@@ -217,7 +217,7 @@ namespace SrdCompanion
         // Animator の全部のクリップを、クリップ自身のフレームごとに AnimationClip.SampleAnimation で姿勢にし、
         // SkinnedMeshRenderer.BakeMesh の頂点で、アバターのルートの座標の範囲を取る。数えている間は Animator を止める。
         // Renderer.bounds は、SkinnedMeshRenderer では読み込んだときの値のままなので使わない（Unity の
-        // Renderer.localBounds の文書）。手元の試験で、SampleAnimation は Humanoid の待機のクリップでも姿勢を動かし、
+        // Renderer.localBounds の文書）。ローカルの試験で、SampleAnimation は Humanoid の待機のクリップでも姿勢を動かし、
         // 手の動く幅が、Animator で 1 周動かしたときと同じだった。
         // ビルドのときに SceneBuilder が呼ぶ。
         public static Bounds MeasureAnimation(GameObject avatarObject)
