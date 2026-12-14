@@ -81,11 +81,11 @@ namespace SrdCompanion
             Changed?.Invoke();
         }
 
+        // 確認用の値は画面に出さないので、Changed を出さない。音量は 0.25 秒ごとに変わり、そのたびに画面が会話の吹き出しを
+        // 全部作り直していた。値を読むのは、CompanionScreen のログと、毎フレーム SetPhase に渡す PhaseOf だけである。
         public void SetDiagnostic(string name, string value)
         {
-            if (Diagnostics.TryGetValue(name, out var old) && old == value) return;
             Diagnostics[name] = value;
-            Changed?.Invoke();
         }
     }
 }
