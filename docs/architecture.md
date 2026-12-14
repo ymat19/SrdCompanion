@@ -14,7 +14,7 @@ flowchart LR
   classDef config fill:#d6f0dc,stroke:#3f8a55,color:#1b2230
   classDef custom fill:#cfe3ff,stroke:#2a63c7,color:#1b2230
 
-  subgraph phone["iPhone アプリ（Unity 6.3・Built-in RP）"]
+  subgraph phone["iPad / iPhone アプリ（Unity 6.3・Built-in RP）"]
     STT["SpeechAnalyzer ブリッジ<br/>Swift＋C#：マイク・エコー除去・逐次認識"]:::custom
     CDK["ChatdollKit v0.8.16<br/>会話制御・割り込み・タグ解釈・吹き出し"]:::config
     VRM["UniVRM 0.x ＋ uLipSync<br/>描画・まばたき・リップシンク"]:::stock
@@ -100,7 +100,7 @@ sequenceDiagram
 
 | 確かめること | 外れた場合 | いつ |
 |---|---|---|
-| Unity が鳴らした音を、iOS のエコー除去が打ち消せるか（自分の声で割り込みが誤発火しないか） | 返答の音声も Swift 側の AVAudioEngine で鳴らし、口パク用の音量だけを Unity に返す（2〜5 日の追加） | 4-2 |
+| Unity が鳴らした音を、iOS のエコー除去が打ち消せるか（自分の声で割り込みが誤発火しないか） | 返答の音声も Swift 側の AVAudioEngine で鳴らし、口パク用の音量だけを Unity に返す（2〜5 日の追加） | 5-2 |
 | SRD プラグインが、起動後に ELF-MN1 を抜き差ししても復帰できるか | iOS の外部アクセサリ通知を監視し、自前で接続し直す（1 日程度） | 3 |
 
 ## MVP の進め方

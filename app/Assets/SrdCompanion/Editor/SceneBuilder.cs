@@ -107,7 +107,7 @@ namespace SrdCompanion.Editor
                 ("buildInfo", label));
 
             // 合図の言葉なしで、1 文字でも聞き取れたら会話を始める。アバターが話している間は認識を止める
-            // （話している最中の割り込みは段 4）。
+            // （話している最中の割り込みは段 5-2）。
             Set(aiAvatar,
                 ("ModelController", modelController),
                 ("DialogProcessor", dialogProcessor),
