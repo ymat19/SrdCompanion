@@ -51,7 +51,9 @@ namespace SrdCompanion
         Text subtitle;
         VisualElement historyButton;
         VisualElement captions;
+        VisualElement listArea;
         ScrollView conversation;
+        VisualElement listFade;
         Text status;
         Icon muteIcon;
         Text muteLabel;
@@ -200,17 +202,19 @@ namespace SrdCompanion
             safeArea.style.flexGrow = 1;
             panel.Add(safeArea);
 
-            // 上の中央に名前、右に小さなボタン（characterai-2 の、上の中央の「(character.ai)」と左右の小さなボタン）。
-            // ボタンは、これまでの会話を開く。
+            // 上の中央に白い名前、右に「…」（その他）のボタン（characterai-2 の上の欄）。「…」から、これまでの会話を開く。
             var header = new VisualElement();
             header.AddToClassList("companion-header");
             var titles = new VisualElement();
             titles.AddToClassList("companion-header__titles");
-            titles.Add(new Heading(avatarDisplayName) { size = HeadingSize.S });
+            var name = new Heading(avatarDisplayName) { size = HeadingSize.M };
+            name.AddToClassList("companion-header__name");
+            titles.Add(name);
             subtitle = new Text("ELF-MN1 に表示しています") { size = TextSize.S };
             titles.Add(subtitle);
             header.Add(titles);
-            var history = new IconButton("chat-circle-text", OpenHistory) { quiet = true, tooltip = "これまでの会話" };
+            IconButton history = null;
+            history = new IconButton("dots-three", () => OpenMenu(history)) { quiet = true, tooltip = "その他" };
             history.AddToClassList("companion-header__action");
             historyButton = history;
             header.Add(history);
@@ -234,11 +238,19 @@ namespace SrdCompanion
                 horizontalScrollerVisibility = ScrollerVisibility.Hidden,
                 verticalScrollerVisibility = ScrollerVisibility.Hidden,
             };
-            conversation.AddToClassList("companion-conversation");
+            listArea = new VisualElement();
+            listArea.AddToClassList("companion-conversation");
+            conversation.style.flexGrow = 1;
             conversation.contentContainer.AddToClassList("companion-messages");
             conversation.contentContainer.AddToClassList("companion-conversation__column");
             conversation.contentContainer.style.maxWidth = ColumnMaxWidth;
-            safeArea.Add(conversation);
+            listArea.Add(conversation);
+            // 一覧の上端は、見出しの下で地の色に溶かす（chatgpt-1 の上端。切れた吹き出しの断片を見せない）。
+            listFade = new VisualElement();
+            listFade.AddToClassList("companion-conversation__fade");
+            listArea.Add(listFade);
+            listArea.RegisterCallback<GeometryChangedEvent>(_ => PaintListFade());
+            safeArea.Add(listArea);
 
             // 下の欄。characterai-2 の最下段と同じく、中央の上に状態の文字（「Listening...」）、中央に波形の付いた丸
             // （波形の付いた小さなアバター。chatgpt-1 の下の中央の声の球の位置）、左右に文字のラベル付きの丸いボタン
@@ -254,9 +266,9 @@ namespace SrdCompanion
             muteIcon = mute.Q<Icon>();
             muteLabel = mute.Q<Text>();
             row.Add(mute);
-            var voice = new Unity.AppUI.UI.Avatar { size = Size.L };
+            // 中央は押すボタンにせず、白い波形の記号だけを置く（replika-2 の、下の中央の波形の記号）。
+            var voice = new Icon { iconName = "waveform" };
             voice.AddToClassList("companion-dock__voice");
-            voice.Add(new Icon { iconName = "waveform" });
             row.Add(voice);
             row.Add(DockButton("x", "止める", () => aiAvatar.StopChat(), true));
             dock.Add(row);
@@ -333,7 +345,7 @@ namespace SrdCompanion
             // つないでいる間は、画面そのものが会話の一覧なので、履歴を開くボタンは置かない。
             historyButton.style.visibility = displayConnected ? Visibility.Hidden : Visibility.Visible;
             captions.style.display = displayConnected ? DisplayStyle.None : DisplayStyle.Flex;
-            conversation.style.display = displayConnected ? DisplayStyle.Flex : DisplayStyle.None;
+            listArea.style.display = displayConnected ? DisplayStyle.Flex : DisplayStyle.None;
             panel.EnableInClassList("companion--connected", displayConnected);
 
             var rows = State.Conversation.Select(m => (isUser: m.Speaker == CompanionState.Speaker.User, text: m.Text)).ToList();
@@ -412,6 +424,30 @@ namespace SrdCompanion
             screenCamera.targetTexture = texture;
             avatarView.image = texture;
         }
+
+        void OpenMenu(VisualElement anchor)
+        {
+            MenuBuilder.Build(anchor).AddAction(0, "これまでの会話", "chat-circle-text", _ => OpenHistory()).Show();
+        }
+
+        // 一覧の上端のフェードを、Panel の地の色から透明への縦の濃淡で塗る。
+        void PaintListFade()
+        {
+            var color = panel.resolvedStyle.backgroundColor;
+            if (listFade.style.backgroundImage.value.texture != null && listFadeColor == color) return;
+            listFadeColor = color;
+            const int steps = 32;
+            var texture = new Texture2D(1, steps, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear };
+            for (var i = 0; i < steps; i++)
+            {
+                // Texture2D の y は下から数えるので、上端（y = steps - 1）を地の色、下端を透明にする。
+                texture.SetPixel(0, i, new Color(color.r, color.g, color.b, i / (steps - 1f)));
+            }
+            texture.Apply();
+            listFade.style.backgroundImage = texture;
+        }
+
+        Color listFadeColor;
 
         void OpenHistory()
         {
