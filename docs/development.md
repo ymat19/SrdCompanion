@@ -18,7 +18,7 @@ mise に寄せていないのは、Docker、git、Unity Hub とエディタで�
 | バックエンドの Python パッケージ | [backend/requirements.txt](../backend/requirements.txt) |
 | バックエンドのイメージの Python | [backend/Dockerfile](../backend/Dockerfile) |
 | CI の fastlane | [Gemfile.lock](../Gemfile.lock)（`mise install ruby` のあと `mise exec -- bundle lock` で作る） |
-| CI の pyjwt | [.github/scripts/ios/asc-requirements.txt](../.github/scripts/ios/asc-requirements.txt) |
+| CI の pyjwt と urllib3 | [.github/scripts/ios/asc-requirements.txt](../.github/scripts/ios/asc-requirements.txt) |
 | CI のランナー、Xcode、Action、ccache | workflow と .github/scripts/ios/（一覧は [delivery.md](delivery.md#ci-の版の固定)） |
 
 ## 秘密を読む

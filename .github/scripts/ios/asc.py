@@ -10,14 +10,18 @@ import os
 import plistlib
 import sys
 import time
-import urllib.error
 import urllib.parse
-import urllib.request
 import zipfile
 
 import jwt
+import urllib3
 
 ASC = "https://api.appstoreconnect.apple.com/v1"
+# 待っている途中の一時的な通信の失敗（時間切れ、5xx、429）は、urllib3 の Retry で間を空けて再試行する。
+# Retry は既定で GET などの冪等なメソッドだけを読み取りの失敗で再試行し、POST と PATCH を二重に送らない。
+http = urllib3.PoolManager(
+    retries=urllib3.Retry(total=5, backoff_factor=2, status_forcelist=(429, 500, 502, 503, 504)),
+    timeout=urllib3.Timeout(connect=10, read=60))
 
 
 def token():
@@ -33,14 +37,11 @@ def token():
 def call(method, path, body=None, **params):
     url = f"{ASC}/{path}" + (f"?{urllib.parse.urlencode(params)}" if params else "")
     data = json.dumps(body).encode() if body is not None else None
-    req = urllib.request.Request(url, data=data, method=method, headers={
+    r = http.request(method, url, body=data, headers={
         "Authorization": f"Bearer {token()}", "Content-Type": "application/json"})
-    try:
-        with urllib.request.urlopen(req, timeout=60) as r:
-            raw = r.read()
-            return json.loads(raw) if raw else {}
-    except urllib.error.HTTPError as e:
-        raise SystemExit(f"{method} {path}: HTTP {e.code} {e.read().decode(errors='replace')}")
+    if r.status >= 400:
+        raise SystemExit(f"{method} {path}: HTTP {r.status} {r.data.decode(errors='replace')}")
+    return json.loads(r.data) if r.data else {}
 
 
 def app():
@@ -90,9 +91,9 @@ def upload(ipa):
     def put(op):
         part = blob[op["offset"]:op["offset"] + op["length"]]
         headers = {h["name"]: h["value"] for h in op.get("requestHeaders") or []}
-        with urllib.request.urlopen(urllib.request.Request(op["url"], data=part, method=op["method"], headers=headers),
-                                    timeout=300) as r:
-            r.read()
+        r = http.request(op["method"], op["url"], body=part, headers=headers, timeout=urllib3.Timeout(connect=10, read=300))
+        if r.status >= 400:
+            raise SystemExit(f"{op['method']} の部分送信: HTTP {r.status}")
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
         list(pool.map(put, reservation["attributes"]["uploadOperations"]))
@@ -118,9 +119,10 @@ def upload(ipa):
 
 def job_conclusion(name):
     url = f"https://api.github.com/repos/{os.environ['GITHUB_REPOSITORY']}/actions/runs/{os.environ['GITHUB_RUN_ID']}/jobs"
-    req = urllib.request.Request(url, headers={"Authorization": f"Bearer {os.environ['GITHUB_TOKEN']}", "Accept": "application/vnd.github+json"})
-    with urllib.request.urlopen(req, timeout=30) as r:
-        jobs = json.load(r)["jobs"]
+    r = http.request("GET", url, headers={"Authorization": f"Bearer {os.environ['GITHUB_TOKEN']}", "Accept": "application/vnd.github+json"})
+    if r.status >= 400:
+        raise SystemExit(f"GET {url}: HTTP {r.status}")
+    jobs = json.loads(r.data)["jobs"]
     return next((j["conclusion"] for j in jobs if j["name"] == name), None)
 
 

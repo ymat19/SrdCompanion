@@ -136,7 +136,7 @@ CI で使う物の版は、ランナーのイメージの更新で黙って変�
 | GitHub の Action | 各 workflow の uses（コミットの SHA、横にタグ） | actions/checkout v4.4.0 など |
 | fastlane | [Gemfile](../Gemfile) と [Gemfile.lock](../Gemfile.lock)（ruby/setup-ruby が入れてキャッシュする） | 2.242.0 |
 | Ruby | [mise.toml](../mise.toml)（ruby/setup-ruby が読む） | 3.4.13 |
-| pyjwt と cryptography | [asc-requirements.txt](../.github/scripts/ios/asc-requirements.txt)（ハッシュつき） | 2.15.1、51.0.1 |
+| pyjwt、cryptography、urllib3 | [asc-requirements.txt](../.github/scripts/ios/asc-requirements.txt)（ハッシュつき） | 2.15.1、51.0.1、2.8.0 |
 | ccache | [ccache-toolchain.sh](../.github/scripts/ios/ccache-toolchain.sh)（公式の macOS 版をハッシュで確かめて取る） | 4.14.4 |
 | Unity のイメージ | [app/ProjectSettings/ProjectVersion.txt](../app/ProjectSettings/ProjectVersion.txt) | 6000.3.30f1 |
 | 1Password の CLI | 各 workflow の install-cli-action の version | 2.42.0 |
