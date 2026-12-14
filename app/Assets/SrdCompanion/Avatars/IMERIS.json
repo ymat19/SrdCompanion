@@ -444,6 +444,186 @@
       ]
     },
     {
+      "name": "Smile",
+      "source": "IMERIS (SDK3).unitypackage の Facial の Smile.anim",
+      "morphs": [
+        {
+          "name": "eye_joy",
+          "weight": 100.0
+        },
+        {
+          "name": "mouth_smile",
+          "weight": 100.0
+        },
+        {
+          "name": "brow_joy",
+          "weight": 60.0
+        },
+        {
+          "name": "emotion_flower",
+          "weight": 100.0
+        }
+      ]
+    },
+    {
+      "name": "Doya",
+      "source": "IMERIS (SDK3).unitypackage の Facial の Doya.anim",
+      "morphs": [
+        {
+          "name": "eye_doya",
+          "weight": 100.0
+        },
+        {
+          "name": "eye_under_up 2",
+          "weight": 35.0
+        },
+        {
+          "name": "mouth_i",
+          "weight": 100.0
+        },
+        {
+          "name": "mouth_smile 2",
+          "weight": 30.0
+        },
+        {
+          "name": "brow_anger",
+          "weight": 100.0
+        },
+        {
+          "name": "option_cheek",
+          "weight": 100.0
+        },
+        {
+          "name": "emotion_good",
+          "weight": 100.0
+        }
+      ]
+    },
+    {
+      "name": "Shy",
+      "source": "IMERIS (SDK3).unitypackage の Facial の Shy.anim",
+      "morphs": [
+        {
+          "name": "eye_close",
+          "weight": 15.0
+        },
+        {
+          "name": "eye_doya",
+          "weight": 50.0
+        },
+        {
+          "name": "eye_under_up",
+          "weight": 50.0
+        },
+        {
+          "name": "mouth_∧",
+          "weight": 40.0
+        },
+        {
+          "name": "brow_sad",
+          "weight": 60.0
+        },
+        {
+          "name": "option_heart",
+          "weight": 100.0
+        },
+        {
+          "name": "option_cheek 2",
+          "weight": 100.0
+        },
+        {
+          "name": "emotion_heart",
+          "weight": 100.0
+        }
+      ]
+    },
+    {
+      "name": "Awawa",
+      "source": "IMERIS (SDK3).unitypackage の Facial の Awawa.anim",
+      "morphs": [
+        {
+          "name": "eye_open",
+          "weight": 100.0
+        },
+        {
+          "name": "mouth_awawa",
+          "weight": 100.0
+        },
+        {
+          "name": "brow_sad",
+          "weight": 100.0
+        },
+        {
+          "name": "option_white eye",
+          "weight": 100.0
+        },
+        {
+          "name": "option_sweat",
+          "weight": 100.0
+        },
+        {
+          "name": "emotion_guruguru",
+          "weight": 100.0
+        }
+      ]
+    },
+    {
+      "name": "Nice",
+      "source": "IMERIS (SDK3).unitypackage の Facial の Nice.anim",
+      "morphs": [
+        {
+          "name": "eye_doya",
+          "weight": 60.0
+        },
+        {
+          "name": "eye_open",
+          "weight": 45.0
+        },
+        {
+          "name": "mouth_wa",
+          "weight": 65.0
+        },
+        {
+          "name": "mouth_smile",
+          "weight": 100.0
+        },
+        {
+          "name": "option_kirakira",
+          "weight": 100.0
+        },
+        {
+          "name": "option_cheek",
+          "weight": 100.0
+        },
+        {
+          "name": "emotion_!",
+          "weight": 100.0
+        }
+      ]
+    },
+    {
+      "name": "Sleep",
+      "source": "IMERIS (SDK3).unitypackage の Facial の Sleep.anim",
+      "morphs": [
+        {
+          "name": "eye_close",
+          "weight": 100.0
+        },
+        {
+          "name": "mouth_u",
+          "weight": 60.0
+        },
+        {
+          "name": "brow_tare",
+          "weight": 45.0
+        },
+        {
+          "name": "emotion_zzZ",
+          "weight": 100.0
+        }
+      ]
+    },
+    {
       "name": "emotion_spark",
       "source": "作者の表情に無い、記号だけのモーフ",
       "morphs": [
@@ -469,6 +649,36 @@
       "morphs": [
         {
           "name": "emotion_sweat 2",
+          "weight": 100.0
+        }
+      ]
+    },
+    {
+      "name": "emotion_question",
+      "source": "作者の表情に無い、記号だけのモーフ。モーフ名は emotion_? だが、? は ChatdollKit の LLMContentProcessor が文の区切りにし、返答のタグが途中で割れるので、名前は emotion_question にする",
+      "morphs": [
+        {
+          "name": "emotion_?",
+          "weight": 100.0
+        }
+      ]
+    },
+    {
+      "name": "emotion_music",
+      "source": "作者の表情に無い、記号だけのモーフ",
+      "morphs": [
+        {
+          "name": "emotion_music",
+          "weight": 100.0
+        }
+      ]
+    },
+    {
+      "name": "emotion_yuge",
+      "source": "作者の表情に無い、記号だけのモーフ",
+      "morphs": [
+        {
+          "name": "emotion_yuge",
           "weight": 100.0
         }
       ]
