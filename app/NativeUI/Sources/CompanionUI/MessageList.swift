@@ -67,7 +67,14 @@ struct MessageList: View {
         }
 
         // Scroll to the last message or typing indicator.
-        let id: any Hashable = failure != nil ? 1 : isTypingVisible ? 0 : last.id
+        let id: any Hashable
+        if failure != nil {
+            id = 1
+        } else if isTypingVisible {
+            id = 0
+        } else {
+            id = last.id
+        }
         withAnimation {
             proxy.scrollTo(id, anchor: .bottom)
         }
