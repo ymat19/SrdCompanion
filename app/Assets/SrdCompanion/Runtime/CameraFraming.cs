@@ -8,14 +8,19 @@ namespace SrdCompanion
     {
         const float FieldOfView = 30f;
 
-        public void Frame(Animator avatar)
+        // 頭の上から腰までの範囲の中心と高さ。ELF-MN1 の表示の体積も、同じ範囲に合わせる（SrdDisplaySwitch）。
+        public static (Vector3 center, float height) FrameBounds(Animator avatar)
         {
             var head = avatar.GetBoneTransform(HumanBodyBones.Head).position;
             var hips = avatar.GetBoneTransform(HumanBodyBones.Hips).position;
             var top = head.y + 0.15f;
             var bottom = hips.y - 0.05f;
-            var height = top - bottom;
-            var center = new Vector3(head.x, (top + bottom) / 2f, head.z);
+            return (new Vector3(head.x, (top + bottom) / 2f, head.z), top - bottom);
+        }
+
+        public void Frame(Animator avatar)
+        {
+            var (center, height) = FrameBounds(avatar);
 
             var camera = GetComponent<Camera>();
             camera.fieldOfView = FieldOfView;

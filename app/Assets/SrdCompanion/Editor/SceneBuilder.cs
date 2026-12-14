@@ -56,11 +56,13 @@ namespace SrdCompanion.Editor
             new GameObject(nameof(SentryFlushOnPause)).AddComponent<SentryFlushOnPause>();
 
             // ELF-MN1 の表示は Sony の SRD プラグインの PortraitSRDisplayManager に任せる（同梱の Quickstart のとおり、プレハブを
-            // そのまま置く）。ELF-MN1 がつながっていない端末では、ProjectConfig の設定でマネージャーが止まり、上の
-            // Main Camera がいままでどおり端末の画面を映す。
-            var srdManager = AssetDatabase.LoadAssetAtPath<GameObject>(SrdManagerPrefabPath)
+            // そのまま置く）。接続はサンプルと同じく手で行うので IsAutoConnectEnabled を切り、つながるまでは無効にしておく
+            // （SrdDisplaySwitch）。
+            var srdPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(SrdManagerPrefabPath)
                 ?? throw new InvalidOperationException($"SRD プラグインのプレハブ {SrdManagerPrefabPath} を読めない");
-            PrefabUtility.InstantiatePrefab(srdManager);
+            var srdManager = ((GameObject)PrefabUtility.InstantiatePrefab(srdPrefab)).GetComponent<SRD.Core.PortraitSRDManager>();
+            Set(srdManager, ("IsAutoConnectEnabled", false));
+            srdManager.gameObject.SetActive(false);
 
             var canvas = new GameObject("Canvas", typeof(Canvas), typeof(CanvasScaler));
             canvas.GetComponent<Canvas>().renderMode = RenderMode.ScreenSpaceOverlay;
@@ -81,6 +83,10 @@ namespace SrdCompanion.Editor
             avatar.AddComponent<ModelControllerWiring>();
             var aiAvatar = avatar.AddComponent<AIAvatar>();
             var modelController = avatar.AddComponent<ModelController>();
+            Set(new GameObject(nameof(SrdDisplaySwitch)).AddComponent<SrdDisplaySwitch>(),
+                ("manager", srdManager),
+                ("screenCamera", camera),
+                ("modelController", modelController));
             avatar.AddComponent<FaceController>();
             var speechController = avatar.AddComponent<SpeechController>();
             var dialogProcessor = avatar.AddComponent<DialogProcessor>();
