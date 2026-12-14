@@ -23,10 +23,10 @@ mise に寄せていないのは、Docker、git、Unity Hub とエディタで�
 
 ## シークレットを読む
 
-シークレットは 1Password の保管庫 SrdCompanion から、[secrets.op.env](../secrets.op.env) にある参照のうち要る名前だけを、op inject で一度に読む。1Password のサービスアカウントには、アカウント全体で 1 日 1,000 回の読み書きの上限があり、op を実行するたびに数えられるので、名前ごとに読まず、1 回の実行でまとめて読む。読んだ値はメモリ上の /run/user に置き、使い終わったら消す。サービスアカウントのトークンは `~/.config/op/srdcompanion-service-account-token`（権限 600）にあり、ファイルから環境変数に読んで渡す。コマンドの引数には書かない。
+シークレットは 1Password の保管庫 SrdCompanion から、[secrets.op.env](../secrets.op.env) にある参照のうち要る名前だけを、op inject で一度に読む。1Password のサービスアカウントには、アカウント全体で 1 日 1,000 回の読み書きの上限があり、op を実行するたびに数えられるので、名前ごとに読まず、1 回の実行でまとめて読む。読んだ値はメモリ上の /run/user に置き、使い終わったら消す。置き場所は、同じマシンで並行して動くワーカーごとに分ける（/run/user/<uid>/srdc-<ワーカーの名前>。共用の 1 つの場所にすると、片方が消したときに、もう片方のシークレットも消える）。サービスアカウントのトークンは `~/.config/op/srdcompanion-service-account-token`（権限 600）にあり、ファイルから環境変数に読んで渡す。コマンドの引数には書かない。
 
 ```sh
-r=/run/user/$(id -u)/srdc; install -d -m 700 $r; umask 077
+r=/run/user/$(id -u)/srdc-<ワーカーの名前>; install -d -m 700 $r; umask 077
 grep -E '^(ANIWAFFLE_API_KEY|APP_TOKEN)=' secrets.op.env \
   | OP_SERVICE_ACCOUNT_TOKEN=$(cat ~/.config/op/srdcompanion-service-account-token) \
     mise exec -- op inject > $r/secrets.env
