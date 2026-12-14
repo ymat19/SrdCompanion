@@ -21,9 +21,7 @@ case "$1" in
     rm -rf "$work"
     # LFS の実体は大きいので、一覧に書いた物だけを取る。
     GIT_LFS_SKIP_SMUDGE=1 git clone --quiet --depth 1 --filter=blob:none --no-checkout "$ASSETS_REPO" "$work"
-    # macOS のランナーの bash は 3.2 で mapfile が無いので、read で配列に足す（ui-preview が macOS で使う）。
-    paths=()
-    while read -r path; do paths+=("$path"); done < <(awk '{print "/" $2}' <<< "$list" | sort -u)
+    mapfile -t paths < <(awk '{print "/" $2}' <<< "$list" | sort -u)
     git -C "$work" sparse-checkout set --no-cone "${paths[@]}"
     GIT_LFS_SKIP_SMUDGE=1 git -C "$work" checkout --quiet
     git -C "$work" lfs install --local --skip-smudge > /dev/null
