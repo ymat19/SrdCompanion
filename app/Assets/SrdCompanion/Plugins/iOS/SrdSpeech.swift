@@ -118,11 +118,11 @@ final class SrdSpeech: @unchecked Sendable {
     }
 
     // 前面にあってエンジンが止まっていれば、マイクのタップを付け直してエンジンを起動する。メインスレッドで呼ぶ。
-    // 付け直しは前面にあるときだけ行う。背景では入力の経路がなくなることがあり、前面に戻ったときに経路も形式も
-    // 変わる（ビルド 317 では、背景で 48000Hz・入力なし、戻ると 24000Hz・内蔵マイクだった）。
+    // 付け直しは前面にあるときだけ行う。バックグラウンドでは入力の経路がなくなることがあり、前面に戻ったときに経路も形式も
+    // 変わる（ビルド 317 では、バックグラウンドで 48000Hz・入力なし、戻ると 24000Hz・内蔵マイクだった）。
     // 入力のノードは形式を変換しないので、タップの形式は、いまの機器の形式（inputFormat）と同じでなければならず、
     // 違うと AVAudioEngine が NSException を投げて落ちる（Swift では捕まえられない）。経路が変わった直後は
-    // outputFormat に前の形式が残りうるので、機器の形式を確かめてから、それでタップを付ける。
+    // outputFormat に前の形式が残りうるので、機器の形式を確認してから、それでタップを付ける。
     private func restartEngineIfStopped(_ reason: String) {
         guard UIApplication.shared.applicationState == .active, !engine.isRunning else { return }
         let node = engine.inputNode
@@ -188,7 +188,7 @@ final class SrdSpeech: @unchecked Sendable {
             emit("app", "前面から外れる（エンジン \(engine.isRunning ? "running" : "stopped")）")
         }
         center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
-            self?.emit("app", "背景に回った")
+            self?.emit("app", "バックグラウンドに回った")
         }
         center.addObserver(forName: AVAudioSession.interruptionNotification, object: session, queue: .main) { [weak self] note in
             guard let self else { return }

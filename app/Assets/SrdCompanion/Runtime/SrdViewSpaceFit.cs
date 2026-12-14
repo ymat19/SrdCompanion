@@ -17,7 +17,7 @@ namespace SrdCompanion
     // 変えない。実行時に数えると、iPad で 6.7 秒、画面が止まった（ビルド 341）。
     public sealed class SrdViewSpaceFit : MonoBehaviour
     {
-        // 読み込み時の見積もりが実機で足りているかを確かめる間だけ、接続中にこの間隔で実際の範囲と箱を比べる。
+        // 読み込み時の見積もりが実機で足りているかを確認する間だけ、接続中にこの間隔で実際の範囲と箱を比べる。
         const float CheckInterval = 5f;
 
         [SerializeField] PortraitSRDManager manager;

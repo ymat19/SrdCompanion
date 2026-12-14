@@ -13,13 +13,15 @@ namespace SrdCompanion
     // （ui-survey/products/ の画像）のどの要素に当たるかを、組み立ての各所に書く。
     //
     // アバターが端末の画面にいるとき（ELF-MN1 につないでいない）: 通話の画面の型（replika-2、characterai-2）。
-    //   カメラは画面いっぱいに直接描き、UI はその上に重ねる。顔の上には何も置かず、字幕・状態・操作を下にまとめる。
+    //   アバターを画面いっぱいに描き、UI をその上に重ねる。顔の上には何も置かず、字幕・状態・操作を下にまとめる。
+    //   アバターの後ろは、App UI のテーマの背景色のまま（characterai-2 の、人物の後ろが無地に近い暗い色の型）。
     // ELF-MN1 につないでいるとき（アバターは ELF-MN1 だけに出す）: ChatGPT の音声会話の画面の型（chatgpt-1、chatgpt-ipad-1）。
     //   会話の一覧と、下の中央の状態と、操作の列。
     //
-    // 部品は Unity 公式の App UI の出来合いのコンポーネント（Text、Heading、IconButton、Tray、Dialog）と既定のテーマ
-    // のまま使う。吹き出しは App UI に部品が無いので、App UI の Toast の見た目のクラス（appui-toast とその変種）を
-    // そのまま当て、色、余白、角丸をこちらで決めない。
+    // 部品は Unity 公式の App UI の出来合いのコンポーネント（Text、Heading、FloatingActionButton、Icon、Tray、Dialog）
+    // と既定のテーマのまま使う。App UI 2.3.3 には会話の吹き出しのコンポーネントが無い（会話の部品は ThreadMessage
+    // だけで、これは名前と本文を並べるコメント欄の行で、吹き出しではない）。吹き出しは VisualElement に Text を
+    // 載せ、色、余白、角丸、文字の大きさは App UI のテーマのトークンだけで決める（UI/CompanionScreen.uss）。
     public sealed class CompanionScreen : MonoBehaviour
     {
         // 確認用の値を、Sentry でも読めるよう、この間隔で 1 行にまとめてログに出す。
@@ -29,6 +31,7 @@ namespace SrdCompanion
         const float BubbleMaxWidth = 350f;
 
         [SerializeField] UIDocument document;
+        [SerializeField] Camera screenCamera;
         [SerializeField] AIAvatar aiAvatar;
         [SerializeField] SpeechAnalyzerListener listener;
         [SerializeField] string avatarDisplayName;
@@ -38,6 +41,7 @@ namespace SrdCompanion
 
         Panel panel;
         VisualElement safeArea;
+        Image avatarView;
         Text subtitle;
         VisualElement captions;
         ScrollView conversation;
@@ -58,7 +62,7 @@ namespace SrdCompanion
             var previous = dialog.OnErrorAsync;
             dialog.OnErrorAsync = async (text, payloads, ex, token) =>
             {
-                State.RaiseError("返事を受け取れませんでした。通信の状態を確かめて、もう一度話しかけてください。", $"POST /chat: {ex.Message}");
+                State.RaiseError("返事を受け取れませんでした。通信の状態を確認して、もう一度話しかけてください。", $"POST /chat: {ex.Message}");
                 if (previous != null) await previous(text, payloads, ex, token);
             };
             Render();
@@ -167,9 +171,18 @@ namespace SrdCompanion
             panel = new Panel { scale = "large" };
             panel.style.width = Length.Percent(100);
             panel.style.height = Length.Percent(100);
-            // Panel の既定の背景を消し、後ろでカメラが描くアバターを見せる（replika-2 の、人物が画面いっぱいの型）。
-            panel.style.backgroundColor = Color.clear;
             document.rootVisualElement.Add(panel);
+
+            // アバターは、カメラが描く RenderTexture を、Panel いっぱいの Image に出す（replika-2 の、人物が画面いっぱいの型）。
+            // カメラの背景は透かし、後ろに App UI の Panel の背景色を見せる。
+            avatarView = new Image();
+            avatarView.style.position = Position.Absolute;
+            avatarView.style.left = 0;
+            avatarView.style.top = 0;
+            avatarView.style.right = 0;
+            avatarView.style.bottom = 0;
+            avatarView.RegisterCallback<GeometryChangedEvent>(_ => ResizeAvatarTexture());
+            panel.Add(avatarView);
 
             safeArea = new VisualElement();
             safeArea.style.flexGrow = 1;
@@ -177,10 +190,9 @@ namespace SrdCompanion
 
             // 上の中央に、キャラクターの名前（characterai-2 の上の中央の「(character.ai)」）。ELF-MN1 につないでいる
             // 間は、その下に表示先を出す（chatgpt-1 の型の画面の見出し）。
-            // 画像の上でも読めるよう、App UI の Toast と同じ下地に載せる（replika-1 の、名前「Aurora」を下地のある丸い札に載せる形）。
+            // アバターの上でも読めるよう、下地のある札に載せる（replika-1 の、名前「Aurora」を下地のある丸い札に載せる形）。
             var header = new VisualElement();
-            header.AddToClassList("appui-toast");
-            header.style.flexDirection = FlexDirection.Column;
+            header.AddToClassList("companion-plate");
             header.style.alignSelf = Align.Center;
             header.style.flexShrink = 0;
             header.Add(new Heading(avatarDisplayName) { size = HeadingSize.S });
@@ -199,28 +211,27 @@ namespace SrdCompanion
             conversation = new ScrollView(ScrollViewMode.Vertical) { horizontalScrollerVisibility = ScrollerVisibility.Hidden };
             conversation.style.flexGrow = 1;
             conversation.contentContainer.AddToClassList("companion-messages");
+            // iPad では、一覧を画面の幅いっぱいに広げず、中央の列に収める（chatgpt-ipad-1 の、幅を抑えた会話の列）。
+            // 列の幅の上限は、吹き出しの上限を 2 本並べた幅。
+            conversation.contentContainer.style.maxWidth = BubbleMaxWidth * 2;
+            conversation.contentContainer.style.width = Length.Percent(100);
+            conversation.contentContainer.style.alignSelf = Align.Center;
             safeArea.Add(conversation);
 
-            // 下の中央に、状態（characterai-2 の、ボタンの上の中央の「Listening...」。chatgpt-1 の下の中央の声の状態の球の位置）。
-            // 画像の上でも読めるよう、名前と同じ下地に載せる。
-            var statusPlate = new VisualElement();
-            statusPlate.AddToClassList("appui-toast");
-            statusPlate.AddToClassList("companion-bubble");
-            statusPlate.style.alignSelf = Align.Center;
-            statusPlate.style.flexShrink = 0;
-            status = new Text { size = TextSize.M };
-            status.AddToClassList("appui-toast__message");
-            statusPlate.Add(status);
-            safeArea.Add(statusPlate);
-
-            // 最下段に、操作のボタンの列（replika-2、characterai-2 の、下の丸いボタンの列）。
+            // 最下段に、ボタンと状態の列。characterai-2 の最下段（左に「Mute」、中央に声の状態、右に「End」の丸いボタン）
+            // と同じく、状態を 2 つの丸いボタンの間の中央に置く。ボタンは App UI の丸い FloatingActionButton。
+            // アイコンは App UI の既定のテーマに入っているもの（Icons - Minimal.uss）から選ぶ。
             var actions = new VisualElement();
             actions.style.flexDirection = FlexDirection.Row;
             actions.style.justifyContent = Justify.Center;
+            actions.style.alignItems = Align.Center;
             actions.style.flexShrink = 0;
-            // ボタンは App UI の丸い FloatingActionButton（characterai-2 の丸いボタン）。アイコンは App UI の既定のテーマに
-            // 入っているもの（Icons - Minimal.uss）から選ぶ。
             actions.Add(Action("list", "これまでの会話", OpenHistory));
+            var statusPlate = new VisualElement();
+            statusPlate.AddToClassList("companion-plate");
+            status = new Text { size = TextSize.L };
+            statusPlate.Add(status);
+            actions.Add(statusPlate);
             actions.Add(Action("info", "確認用", OpenDiagnostics));
             safeArea.Add(actions);
         }
@@ -251,8 +262,7 @@ namespace SrdCompanion
                 CompanionState.Phase.Speaking => "話しています…",
                 _ => "準備しています…",
             };
-            // つないでいる間はカメラが端末の画面に何も描かないので、App UI の Panel の既定の背景に戻す。
-            panel.style.backgroundColor = displayConnected ? new StyleColor(StyleKeyword.Null) : new StyleColor(Color.clear);
+            avatarView.style.display = displayConnected ? DisplayStyle.None : DisplayStyle.Flex;
             subtitle.style.display = displayConnected ? DisplayStyle.Flex : DisplayStyle.None;
             captions.style.display = displayConnected ? DisplayStyle.None : DisplayStyle.Flex;
             conversation.style.display = displayConnected ? DisplayStyle.Flex : DisplayStyle.None;
@@ -277,25 +287,41 @@ namespace SrdCompanion
         void Fill(VisualElement container, List<(bool isUser, string text)> rows, bool thinking)
         {
             container.Clear();
-            foreach (var (isUser, text) in rows) container.Add(Bubble(text, isUser ? "informative" : null, isUser));
+            foreach (var (isUser, text) in rows) container.Add(Bubble(text, isUser ? "user" : null, isUser));
             if (thinking) container.Add(Bubble("…", null, false));
-            if (State.ErrorMessage != null) container.Add(Bubble(State.ErrorMessage, "negative", false));
+            if (State.ErrorMessage != null) container.Add(Bubble(State.ErrorMessage, "error", false));
         }
 
-        // 吹き出し 1 本。App UI の Toast と同じクラスを当てる（相手は appui-toast、利用者は appui-toast--informative、
-        // 失敗は appui-toast--negative）。並べ方は replika-1 の、相手が左、利用者が右。
+        // 吹き出し 1 本（見た目は UI/CompanionScreen.uss の companion-bubble とその変種 --user、--error）。
+        // 並べ方は replika-1 の、相手が左、利用者が右。
         static VisualElement Bubble(string text, string variant, bool isUser)
         {
             var bubble = new VisualElement();
-            bubble.AddToClassList("appui-toast");
             bubble.AddToClassList("companion-bubble");
-            if (variant != null) bubble.AddToClassList("appui-toast--" + variant);
+            if (variant != null) bubble.AddToClassList("companion-bubble--" + variant);
             bubble.style.alignSelf = isUser ? Align.FlexEnd : Align.FlexStart;
             bubble.style.maxWidth = BubbleMaxWidth;
-            var message = new Text(text);
-            message.AddToClassList("appui-toast__message");
+            var message = new Text(text) { size = TextSize.L };
+            message.AddToClassList("companion-bubble__text");
             bubble.Add(message);
             return bubble;
+        }
+
+        // アバターの領域の大きさに合わせて、カメラが描く RenderTexture を作り直す。CameraFraming はカメラの縦の画角で
+        // 構図を決めるので、縦横の比が変わっても、頭の上から腰の下までが収まる。
+        void ResizeAvatarTexture()
+        {
+            var size = avatarView.contentRect.size * avatarView.scaledPixelsPerPoint;
+            var width = Mathf.RoundToInt(size.x);
+            var height = Mathf.RoundToInt(size.y);
+            if (width <= 0 || height <= 0) return;
+            var current = screenCamera.targetTexture;
+            if (current != null && current.width == width && current.height == height) return;
+            screenCamera.targetTexture = null;
+            if (current != null) current.Release();
+            var texture = new RenderTexture(width, height, 24);
+            screenCamera.targetTexture = texture;
+            avatarView.image = texture;
         }
 
         void OpenHistory()
