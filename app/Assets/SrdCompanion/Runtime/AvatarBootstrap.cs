@@ -39,11 +39,6 @@ namespace SrdCompanion
                 var watch = Stopwatch.StartNew();
                 var instance = await VrmUtility.LoadBytesAsync(path, bytes, new ImmediateCaller());
                 Debug.Log($"[Avatar] VRM を読み込んだ（{watch.ElapsedMilliseconds} ms、{bytes.Length} bytes）");
-                // 見た目を VRMLoader で読んでいたときと変えないよう、VRMLoader と同じく影を受けない。
-                foreach (var renderer in instance.GetComponentsInChildren<SkinnedMeshRenderer>())
-                {
-                    renderer.receiveShadows = false;
-                }
                 instance.GetComponent<Animator>().runtimeAnimatorController = animatorController;
                 modelController.ActivateAvatar(instance.gameObject, configureViseme: true);
                 instance.ShowMeshes();
