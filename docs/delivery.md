@@ -39,7 +39,7 @@ TestFlight に出るビルドは、必ずオーナーが確認中のアプリの
 
 | ジョブ | ランナー | すること | 1Password から読む秘密 |
 |---|---|---|---|
-| export | Linux | 素材リポジトリから VRM と待機アニメを写し（写す物は assets.txt）、ビルド番号を run の番号から決め、Unity 入りのイメージ（unityci/editor、版は ProjectVersion.txt に従う）で有効化して iOS の Xcode プロジェクトへエクスポート、ライセンスを返す。アプリに埋めるバックエンドの場所と Bearer、Sentry の DSN も Unity に渡す | ASC_*、ASSETS_REPO_SSH_KEY、CI_ARTIFACT_KEY、UNITY_*、BACKEND_URL、APP_TOKEN、SENTRY_DSN_APP |
+| export | Linux | 素材リポジトリから VRM と待機アニメを写し（写す物は assets.txt）、ビルド番号を run の番号から決め、Unity 入りのイメージ（unityci/editor、版は ProjectVersion.txt に従う）で有効化して iOS の Xcode プロジェクトへエクスポートし、ライセンスを返す。アプリに埋めるバックエンドの場所と Bearer、Sentry の DSN も Unity に渡す | ASC_*、ASSETS_REPO_SSH_KEY、CI_ARTIFACT_KEY、UNITY_*、BACKEND_URL、APP_TOKEN、SENTRY_DSN_APP |
 | ship | macOS | export と並行して、fastlane match（readonly）で署名の素材をキーチェーンに入れ、Xcode プロジェクトが上がりしだい Unity-iPhone にプロファイルを当てて ipa を作り、App Store Connect API の build uploads で直接アップロードする。Apple の処理は待たない。署名の有効期限をジョブのサマリに出す | ASC_*、ASSETS_REPO_SSH_KEY、MATCH_PASSWORD、CI_ARTIFACT_KEY |
 | confirm | Linux | Apple の処理が済み、内部グループ「Internal」のテスターに配られたことを確かめ、サマリに出す。ship が失敗したらすぐ止まる | ASC_* |
 
