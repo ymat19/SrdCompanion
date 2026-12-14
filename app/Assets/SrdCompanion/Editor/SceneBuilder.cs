@@ -197,6 +197,11 @@ namespace SrdCompanion.Editor
             var presence = srdManager.transform.Find("Presence") ?? throw new InvalidOperationException("SRD のプレハブに Presence がない");
             var room = ((GameObject)PrefabUtility.InstantiatePrefab(prefab, presence)).GetComponent<RoomFaces>()
                 ?? throw new InvalidOperationException($"部屋のプレハブ {RoomPrefabPath} の根に RoomFaces がない");
+            // 壁紙は CI が素材リポジトリから .meta ごと写す。.meta が無いか guid が違うと、マテリアルの参照が切れたままビルドが
+            // 進むので、ここで止める。
+            foreach (var face in room.GetComponentsInChildren<Renderer>(true))
+                if (face.sharedMaterial == null || face.sharedMaterial.mainTexture == null)
+                    throw new InvalidOperationException($"部屋の面 {face.name} のマテリアル {face.sharedMaterial?.name ?? "（無し）"} にテクスチャが無い（壁紙の .meta が写されていないか、guid が違う）");
 
             // 部屋の光は、アバターに当てない（アバター（MToon）の見え方を変えない）。シーンの既定のライト（sun）は奥の低い
             // 角度から当たり、壁は影の側で暗く沈むので、壁から外す。見る人の側からの平行光は、左右の壁にはほとんど
