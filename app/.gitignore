@@ -24,3 +24,7 @@
 /Assets/StreamingAssets.meta
 /Assets/AnimeGirlIdleAnimations/
 /Assets/AnimeGirlIdleAnimations.meta
+# Sony の SRD プラグイン（CI が素材リポジトリから写す tarball）と、ProjectConfig がビルドのたびに作るその設定の資産。
+/Packages/srdisplay-unity-plugin_*.tgz
+/Assets/SRDisplayUnityPlugin/
+/Assets/SRDisplayUnityPlugin.meta

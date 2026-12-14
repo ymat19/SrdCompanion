@@ -48,6 +48,36 @@ namespace SrdCompanion.Editor
             SetIcon();
             PrepareForRecording();
             IncludeVrmShaders();
+            ConfigureSpatialRealityDisplay();
+        }
+
+        // Sony の SRD プラグインの設定。ELF-MN1 がつながっていない端末（USB-C を持たない iPhone 14 Plus など）でも、
+        // 同じビルドが端末の画面だけで動くよう、「Run with SRDisplayManager disabled」にする（既定はエラーを出して終わる）。
+        // 資産の場所は、プラグインが決めた SRDHelper.SRDConstants.SRDProjectSettingsAssetPath と同じ（SRDHelper も GetDefault も
+        // internal なので、同じ文字列と同じ既定の値をここに書く）。プラグインは Resources.Load で読む。
+        static void ConfigureSpatialRealityDisplay()
+        {
+            const string path = "Assets/SRDisplayUnityPlugin/Resources/SRDProjectSettings.asset";
+            var settings = AssetDatabase.LoadAssetAtPath<SRD.Utils.SRDProjectSettings>(path);
+            if (settings == null)
+            {
+                System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(path));
+                settings = ScriptableObject.CreateInstance<SRD.Utils.SRDProjectSettings>();
+                settings.MultiDisplayMode = SRD.Utils.SRDProjectSettings.MultiSRDMode.SingleDisplay;
+                settings.NumberOfDisplays = 2;
+                settings.PositionChangeTime = 3f;
+                AssetDatabase.CreateAsset(settings, path);
+            }
+            settings.RunWithoutSpatialRealityDisplay = false;
+            settings.BehaviorWhenNoSRDisplay = SRD.Utils.SRDProjectSettings.BehaviorOptionWhenNoSRDisplay.RunWithDisabled;
+            EditorUtility.SetDirty(settings);
+            AssetDatabase.SaveAssets();
+            Debug.Log($"[ProjectConfig] SRD: {path} BehaviorWhenNoSRDisplay={settings.BehaviorWhenNoSRDisplay}");
+
+            // Sony の ELF-MN1 の Unity の Setup の手順（Custom Background Behaviors で External accessory communication）。
+            PlayerSettings.iOS.appInBackgroundBehavior = iOSAppInBackgroundBehavior.Custom;
+            PlayerSettings.iOS.backgroundModes |= iOSBackgroundMode.ExternalAccessoryCommunication;
+            Debug.Log($"[ProjectConfig] iOS backgroundModes={PlayerSettings.iOS.backgroundModes}");
         }
 
         static void SetIcon()

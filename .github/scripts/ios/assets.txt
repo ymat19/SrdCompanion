@@ -5,3 +5,4 @@
 lfs vrm/{avatar}.vrm Assets/StreamingAssets/Avatars/{avatar}.vrm
 unitypackage asset-store/AnimeGirlIdleAnimations.unitypackage Assets/AnimeGirlIdleAnimations/Animations/01_Idles/AGIA_Idle_generic_01.fbx
 unitypackage asset-store/AnimeGirlIdleAnimations.unitypackage Assets/AnimeGirlIdleAnimations/Model/AGIA_anime_girl.fbx
+lfs plugins/srdisplay-unity-plugin_v3.0.0.11040.tgz Packages/srdisplay-unity-plugin_v3.0.0.11040.tgz

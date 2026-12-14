@@ -26,6 +26,7 @@ namespace SrdCompanion.Editor
         const string ScenePath = GeneratedDirectory + "/Main.unity";
         const string JapaneseFontPath = "Assets/SrdCompanion/Fonts/NotoSansJP-Regular.otf";
         const string LipSyncProfilePath = "Packages/com.hecomi.ulipsync/Assets/Profiles/uLipSync-Profile-Sample-Female.asset";
+        const string SrdManagerPrefabPath = "Packages/jp.co.sony.srd/Runtime/Prefabs/PortraitSRDisplayManager.prefab";
 
         public sealed class Settings
         {
@@ -53,6 +54,13 @@ namespace SrdCompanion.Editor
             var transcription = new GameObject(nameof(TranscriptionView)).AddComponent<TranscriptionView>();
             Set(new GameObject(nameof(StartupLog)).AddComponent<StartupLog>(), ("buildInfo", settings.BuildInfo));
             new GameObject(nameof(SentryFlushOnPause)).AddComponent<SentryFlushOnPause>();
+
+            // ELF-MN1 の表示は Sony の SRD プラグインの PortraitSRDisplayManager に任せる（同梱の Quickstart のとおり、プレハブを
+            // そのまま置く）。ELF-MN1 がつながっていない端末では、ProjectConfig の設定でマネージャーが止まり、上の
+            // Main Camera がいままでどおり端末の画面を映す。
+            var srdManager = AssetDatabase.LoadAssetAtPath<GameObject>(SrdManagerPrefabPath)
+                ?? throw new InvalidOperationException($"SRD プラグインのプレハブ {SrdManagerPrefabPath} を読めない");
+            PrefabUtility.InstantiatePrefab(srdManager);
 
             var canvas = new GameObject("Canvas", typeof(Canvas), typeof(CanvasScaler));
             canvas.GetComponent<Canvas>().renderMode = RenderMode.ScreenSpaceOverlay;

@@ -48,9 +48,9 @@ mise exec -- sentry issue view tmp-on/SRDCOMPANION-APP-1                # 1 件�
 mise exec -- sentry log list tmp-on/srdcompanion-backend --limit 50     # ログ。-q 'severity:error' で絞る。log tail で流し続ける
 ```
 
-## Unity で確かめる
+## Unity で確認する
 
-C# を変えたら、CI を回す前に、開発機の Unity 6000.3.30f1（プロジェクトと同じ版）で、app/ のコピーを使って確かめる。手元で確かめられるのは、コンパイル、エディタのスクリプト（ProjectConfig、SentryConfig、AnimatorBuilder、SceneBuilder）、iOS の Xcode プロジェクトの書き出し（`#if UNITY_IOS` の中のコンパイルを含む）、描画なしの Linux の実行ファイルの起動である。Swift のプラグインのコンパイルと、実機での動きは、CI の Xcode のビルドと TestFlight でしか確かめられない。
+C# を変えたら、CI を回す前に、開発機の Unity 6000.3.30f1（プロジェクトと同じ版）で、app/ のコピーを使って確認する。手元で確認できるのは、コンパイル、エディタのスクリプト（ProjectConfig、SentryConfig、AnimatorBuilder、SceneBuilder）、iOS の Xcode プロジェクトの書き出し（`#if UNITY_IOS` の中のコンパイルと、SRD プラグインのビルドの処理を含む）、エディタの再生モードでの動き（アバターが立つ、POST /chat から声の再生と聞き取りへの戻り）である。Swift のプラグインのコンパイルと、実機での動き（音声認識、ELF-MN1 への表示）は、CI の Xcode のビルドと TestFlight でしか確認できない。
 
 6000.3.30f1 と iOS Build Support は、Unity Hub のコマンドラインで入れてある。入った場所は ~/Unity/Hub/Editor/6000.3.30f1 で、大きさは 9.6GB。消すときは、このディレクトリを消す。
 
@@ -58,44 +58,47 @@ C# を変えたら、CI を回す前に、開発機の Unity 6000.3.30f1（プ�
 unityhub -- --headless install --version 6000.3.30f1 --changeset 2fdaaa454674 --module ios
 ```
 
-エディタを直に起動すると、NixOS ではライセンスのクライアントが libicu を見つけられずに落ちる。そのため、Unity Hub の FHS 環境の中で動かす。ライセンスは手元の既存のもので通る。
+エディタを直に起動すると、NixOS ではライセンスのクライアントが libicu を見つけられずに落ちる。そのため、Unity Hub の FHS 環境の中で動かす。ライセンスは手元の既存のもので通る。素材（VRM、待機アニメ、SRD プラグインの tarball）は、CI と同じ assets.sh で、作業用のコピーにだけ写す。SRD プラグインは app/Packages/manifest.json の file: で読むので、写す前のコピーはパッケージを解決できない。
 
 ```sh
 fhs=$(sed -n 's/.*"\(\/nix\/store\/[^"]*unityhub-fhs-env\)".*/\1/p' "$(readlink -f "$(command -v unityhub)")")
 unity=~/Unity/Hub/Editor/6000.3.30f1/Editor/Unity
 rsync -a --exclude Library --exclude fastlane app/ <作業用>/app/
-```
-
-コンパイルだけを確かめるときは、次のように開いて閉じる。ログの `error CS` が 0 件なら通っている。
-
-```sh
-nice -n 19 taskset -c 0-3 "$fhs" $unity -batchmode -nographics -quit \
-  -projectPath <作業用>/app -logFile <作業用>/compile.log
-```
-
-iOS の書き出しは、CI の export ジョブと同じ BuildIOS.Build を走らせる。素材（VRM と待機アニメ）は、CI と同じ assets.sh で、作業用のコピーにだけ写す。DSN には、名前が解決されない仮の値を入れて、どこにも送らないようにする。Library のない状態から 3 分ほどで、<作業用>/xcode に Xcode プロジェクトができる。
-
-```sh
 mkdir -p <作業用>/fetch/.github/scripts <作業用>/fetch/tmp
 cp -r .github/scripts/ios <作業用>/fetch/.github/scripts/ && ln -s <作業用>/app <作業用>/fetch/app
 (cd <作業用>/fetch && RUNNER_TEMP=$PWD/tmp ASSETS_REPO=https://github.com/ymat19/SrdCompanion-assets.git \
   GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=credential.helper GIT_CONFIG_VALUE_0='!gh auth git-credential' \
   bash .github/scripts/ios/assets.sh fetch IMERIS)
+```
+
+コンパイルだけを確認するときは、次のように開いて閉じる。ログの `error CS` が 0 件なら通っている。
+
+```sh
+nice -n 19 taskset -c 0-3 "$fhs" $unity -batchmode -nographics -quit -buildTarget iOS \
+  -projectPath <作業用>/app -logFile <作業用>/compile.log
+```
+
+iOS の書き出しは、CI の export ジョブと同じ BuildIOS.Build を走らせる。DSN には名前が解決されない仮の値を、バックエンドの URL と合言葉にも仮の値を入れて、どこにも送らないようにする。Library のない状態から 3 分ほどで、<作業用>/xcode に Xcode プロジェクトができる。書き出しの間は、/home の空きが 3GB ほど減る。
+
+```sh
 BUILD_NUMBER=0 AVATAR_NAME=IMERIS BUNDLE_ID=com.ymat19.srdcompanion TEAM_ID=GQS8X89U4M \
   XCODE_PROJECT_DIR=<作業用>/xcode SENTRY_DSN_APP=https://public@sentry.invalid/1 \
+  BACKEND_URL=http://127.0.0.1:8000 APP_TOKEN=dummy \
   nice -n 19 taskset -c 0-3 "$fhs" $unity -batchmode -nographics -quit -buildTarget iOS \
   -projectPath <作業用>/app -logFile <作業用>/ios.log -executeMethod SrdCompanion.Editor.BuildIOS.Build
 ```
 
-Linux の実行ファイルは、SceneBuilder でシーンを組み、BuildPipeline.BuildPlayer で StandaloneLinux64 に書き出す、使い捨てのエディタのスクリプトをコピーの中に置いて作る（repo には置かない）。描画なしなら `-batchmode -nographics` で起動し、ログに起動時の [App] start の行と例外がないかを見る。画面を確かめるときは Xvfb の上で起動するが、Unity Hub の FHS 環境には libXi（X の入力の拡張）がなく、6000.3.30f1 の実行ファイルはそれを使って窓を作るので、そのままでは signal 11 で落ちる（gdb で見ると、UnityPlayer.so が番地 0 の関数を呼んでいる。6000.7.0f1 の実行ファイルは落ちなかった）。nixpkgs の libXi を、その場の LD_LIBRARY_PATH で見せて起動する。libXi は man と本体の 2 つを出力するので、`^out` で本体だけを取る（付けないとパスが 2 行になり、同じく signal 11 で落ちる）。また、Xvfb には窓の管理がなく窓に焦点が来ないので、Run In Background が無効のままだと、プレイヤーは最初のフレームの後で止まる。書き出すスクリプトで `PlayerSettings.runInBackground = true` にしておく。
+動きは、エディタの再生モードで確認する。SRD プラグインは書き出しの対象を Windows 64 ビット、Android、iOS に限っていて（それ以外は BuildFailedException で止める）、Linux の実行ファイルは書き出せない。使い捨てのエディタのスクリプトをコピーの中に置き（repo には置かない）、SceneBuilder でシーンを組んで開き、`EditorApplication.EnterPlaymode()` で再生に入る。会話を確認するなら、[backend.md](backend.md#手元で確かめる手順) の手順で手元のバックエンドを立て、シーンのバックエンドの URL を http://127.0.0.1:8000 にする。再生の中の使い捨てのコンポーネントが、Swift が送るのと同じ turn の出来事を SpeechAnalyzerListener に積み、画面を ReadPixels で撮って、最後に `EditorApplication.Exit(0)` でエディタを閉じる。エディタは Xvfb の上で描画ありで起動する（-batchmode を付けない）。Unity Hub の FHS 環境には libXi がないので、nixpkgs のものを LD_LIBRARY_PATH で見せる（`^out` で本体だけを取る）。
 
 ```sh
 xi=$(nix build --no-link --print-out-paths 'nixpkgs#xorg.libXi^out')
-nix shell nixpkgs#xvfb-run -c xvfb-run -a -s "-screen 0 600x1300x24" "$fhs" sh -c \
-  "export LD_LIBRARY_PATH=$xi/lib:\$LD_LIBRARY_PATH; ./<名前>.x86_64 -screen-fullscreen 0 -screen-width 590 -screen-height 1280 -logFile <作業用>/player.log"
+nix shell nixpkgs#xvfb-run -c xvfb-run -a -s "-screen 0 1280x1600x24" "$fhs" sh -c \
+  "export LD_LIBRARY_PATH=$xi/lib:\$LD_LIBRARY_PATH; $unity -projectPath <作業用>/app -logFile <作業用>/editor.log -executeMethod <使い捨てのクラス>.<メソッド>"
 ```
 
-作業用のコピーと書き出したものは大きい（Library と Xcode プロジェクトで 2GB ほど）ので、確かめ終えたら消す。手元で動かしたエディタと実行ファイルは、ホームの ~/.config/unity3d/ymat19（プロジェクトの companyName の名前）に、プロジェクトごとの設定と Sentry の送れなかったログの置き場を作るので、これも消す。版が違うエディタで開いたときと同じく、コピーの ProjectSettings の差分は repo に戻さない。
+エディタの再生モードでは、次の 3 つが実機と違う。アバターの VRM の読み込みに 50 秒ほどかかるので、アバターが現れるのを待ってから確認する。SRD プラグインのエディタ用の窓の処理が Linux のエディタで NullReferenceException になり、マネージャーが自分を止めないので、SRD のプレハブのカメラがゲームの画面に描き、撮った画面は端末の画面と同じにならない。画面のエラーの行に、エディタの検索の索引（QuickSearch）の ArgumentOutOfRangeException が出ることがあるが、アプリとは関係がない。
+
+作業用のコピーと書き出したものは大きい（Library と Xcode プロジェクトで 3GB ほど）ので、確認し終えたら消す。手元で動かしたエディタは、ホームの ~/.config/unity3d/ymat19（プロジェクトの companyName の名前）に、プロジェクトごとの設定と Sentry の送れなかったログの置き場を作るので、これも消す。版が違うエディタで開いたときと同じく、コピーの ProjectSettings の差分は repo に戻さない。
 
 ## 全体レビューの観点
 
