@@ -1,4 +1,5 @@
 using System.Linq;
+using ChatdollKit.Dialog;
 using ChatdollKit.Model;
 using UnityEngine;
 
@@ -11,6 +12,7 @@ namespace SrdCompanion
     {
         [SerializeField] TextAsset profile;
         [SerializeField] ModelController modelController;
+        [SerializeField] DialogProcessor dialogProcessor;
         // AvatarProfile.Motions の順に、クリップの長さとループかどうか。クリップの名前はファイル名と一致しないものが
         // ある（AGIA_Idle_cry_01.fbx の中は AGIA_Idle_cry）ので、実行時に名前で探さず、ビルド時に AnimatorBuilder が
         // 読んだクリップから SceneBuilder が書き込む。
@@ -43,6 +45,15 @@ namespace SrdCompanion
                     : new ChatdollKit.Model.Animation(AnimatorBuilderNames.ParameterName, settings.BaseParamOf(motion), Duration(motion));
                 modelController.RegisterAnimation(motion.name, animation);
             }
+            // 会話が終わったら（エラーで終わったときも）、身振りを待機に戻す。ChatdollKit の ModelController.AnimatedSay は、
+            // 話し終えたあと、動いている身振りの残りの長さだけ待ってから待機に戻すので、感情の姿勢が聞き取りに戻ったあとも
+            // 続いた。AIAvatar が自分の Awake で入れる OnEndAsync は残したまま重ねる。
+            var previous = dialogProcessor.OnEndAsync;
+            dialogProcessor.OnEndAsync = async (endConversation, token) =>
+            {
+                if (previous != null) await previous(endConversation, token);
+                modelController.StartIdling();
+            };
             Debug.Log($"[AvatarGestures] 登録した身振り: {string.Join("、", settings.gestures.Select(g => g.name))}");
         }
     }

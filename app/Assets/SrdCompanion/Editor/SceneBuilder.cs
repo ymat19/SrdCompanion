@@ -101,7 +101,7 @@ namespace SrdCompanion.Editor
             UnityEventTools.AddPersistentListener(srdSwitch.ConnectionChanged, screen.OnDisplayConnectionChanged);
             var lookAt = AddLookAt(camera, srdManager, settings);
             var gestures = avatar.AddComponent<AvatarGestures>();
-            Set(gestures, ("profile", settings.Profile), ("modelController", modelController));
+            Set(gestures, ("profile", settings.Profile), ("modelController", modelController), ("dialogProcessor", dialogProcessor));
             var (lengths, loops) = AnimatorBuilder.Measure(AvatarProfile.Parse(settings.Profile.text));
             var serializedGestures = new SerializedObject(gestures);
             var lengthsProperty = serializedGestures.FindProperty("lengths");

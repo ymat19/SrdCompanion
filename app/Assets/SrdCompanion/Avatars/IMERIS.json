@@ -57,11 +57,6 @@
       "layer": false
     },
     {
-      "name": "wave_arms",
-      "clip": "Assets/AnimeGirlIdleAnimations/Animations/03_Others/AGIA_Other_wave_arm_01.fbx",
-      "layer": false
-    },
-    {
       "name": "point",
       "clip": "Assets/AnimeGirlIdleAnimations/Animations/03_Others/AGIA_Other_point_finger_01_emote.fbx",
       "layer": false
@@ -79,16 +74,6 @@
     {
       "name": "angry",
       "clip": "Assets/AnimeGirlIdleAnimations/Animations/01_Idles/AGIA_Idle_angry_01_hands_on_waist.fbx",
-      "layer": false
-    },
-    {
-      "name": "sad",
-      "clip": "Assets/AnimeGirlIdleAnimations/Animations/01_Idles/AGIA_Idle_cry_01.fbx",
-      "layer": false
-    },
-    {
-      "name": "think",
-      "clip": "Assets/AnimeGirlIdleAnimations/Animations/01_Idles/AGIA_Idle_think_01.fbx",
       "layer": false
     },
     {
