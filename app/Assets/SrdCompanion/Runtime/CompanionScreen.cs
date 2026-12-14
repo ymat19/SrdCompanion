@@ -27,9 +27,12 @@ namespace SrdCompanion
         const float SummaryInterval = 5f;
         // 吹き出しの幅の上限（並べる欄の幅に対する割合）。replika-1 の吹き出しの最大の幅が、画面の幅の約 7〜8 割。
         const float BubbleMaxWidthRatio = 0.8f;
-        // 接続中の一覧の段の幅の上限。Apple の公式のサンプル FoundationModelsCoffeeGame の DialogBoxView が会話の欄に
-        // 使う .frame(maxWidth: 350) の 2 本分。
-        const float ColumnMaxWidth = 700f;
+        // 吹き出し 1 本の幅の上限。Apple の公式のサンプル FoundationModelsCoffeeGame の DialogBoxView が、キャラクターの
+        // 描画の上の会話の欄に使う .frame(maxWidth: 350) と同じ。iPad で画面の幅の約 3 分の 1 になり、replika-ipad-1 の
+        // 吹き出しの最大の幅（画面の約 4 分の 1〜3 分の 1）に収まる。
+        const float BubbleMaxWidth = 350f;
+        // 接続中の一覧の段の幅の上限（吹き出し 2 本分）。
+        const float ColumnMaxWidth = BubbleMaxWidth * 2;
 
         [SerializeField] UIDocument document;
         [SerializeField] Camera screenCamera;
@@ -217,6 +220,11 @@ namespace SrdCompanion
             captions = new VisualElement();
             captions.AddToClassList("companion-messages");
             captions.AddToClassList("companion-captions");
+            // 字幕の欄は、吹き出しの上限が欄の 8 割になる幅を上限にして中央に寄せる。iPad で、吹き出しが画面の端ではなく
+            // 人物の肩のあたりに並ぶ（replika-ipad-1）。iPhone では画面の幅のほうが狭いので変わらない。
+            captions.style.maxWidth = BubbleMaxWidth / BubbleMaxWidthRatio;
+            captions.style.width = Length.Percent(100);
+            captions.style.alignSelf = Align.Center;
             safeArea.Add(captions);
 
             // ELF-MN1 につないでいるとき: 会話の一覧（chatgpt-1 の、相手は地の文字、利用者は右の青い吹き出し）。
@@ -253,26 +261,25 @@ namespace SrdCompanion
             row.Add(DockButton("x", "止める", () => aiAvatar.StopChat(), true));
             dock.Add(row);
             safeArea.Add(dock);
-            captions.RegisterCallback<GeometryChangedEvent>(_ => PlaceScrim());
             dock.RegisterCallback<GeometryChangedEvent>(_ => PlaceScrim());
         }
 
-        // 帯の上端を、字幕のいちばん上（字幕が無ければ下の欄の上）に合わせる。
+        // 帯は、下の欄の高さぶん上から始めて黒に落とし、下の欄（状態の文字とボタン）の下は黒にする
+        // （characterai-2 の、「Listening...」から下がほぼ黒になる、下の約 3 分の 1 のグラデーション）。
         void PlaceScrim()
         {
-            var top = captions.childCount > 0 ? captions[0].worldBound.yMin : dock.worldBound.yMin;
-            scrim.style.top = top - panel.worldBound.yMin;
+            scrim.style.top = dock.worldBound.yMin - dock.worldBound.height - panel.worldBound.yMin;
         }
 
-        // 上が透明で、下に向かって黒くなる縦の濃淡（replika-2、characterai-2 の下の欄の後ろの暗い帯）。
+        // 上半分は透明から黒へ、下半分は黒の縦の濃淡。
         static Texture2D Darkening()
         {
             const int steps = 64;
-            var texture = new Texture2D(1, steps, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Clamp };
+            var texture = new Texture2D(1, steps, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear };
             for (var i = 0; i < steps; i++)
             {
-                // Texture2D の y は下から数えるので、y = 0（下端）を不透明にする。
-                texture.SetPixel(0, i, new Color(0f, 0f, 0f, 1f - i / (steps - 1f)));
+                // Texture2D の y は下から数えるので、y = 0（下端）が黒。
+                texture.SetPixel(0, i, new Color(0f, 0f, 0f, Mathf.Clamp01(2f * (1f - i / (steps - 1f)))));
             }
             texture.Apply();
             return texture;
@@ -351,13 +358,17 @@ namespace SrdCompanion
             container.Clear();
             foreach (var (isUser, text) in rows) container.Add(Bubble(text, isUser ? "user" : null, isUser));
             if (State.ErrorMessage != null) container.Add(Bubble(State.ErrorMessage, "error", false));
+            // 影は、人物の上に重ねる字幕にだけ付ける（接続中の一覧は chatgpt-1 のとおり影が無い）。
+            foreach (var bubble in container.Children()) bubble.EnableInClassList("appui-elevation-12", !displayConnected);
         }
 
         // 吹き出し 1 本（見た目は UI/CompanionScreen.uss の companion-bubble とその変種 --user、--error）。
         // 並べ方は replika-1 の、相手が左、利用者が右。
         static VisualElement Bubble(string text, string variant, bool isUser)
         {
-            var bubble = new VisualElement();
+            // 影は、App UI の丸いボタン（FloatingActionButton の elevation 12）と同じ段で付け、人物の上でも縁が分かるように
+            // する（replika-1 の、白い吹き出しの柔らかい影）。App UI の影は ExVisualElement が描く。
+            var bubble = new ExVisualElement();
             bubble.AddToClassList("companion-bubble");
             if (variant != null) bubble.AddToClassList("companion-bubble--" + variant);
             bubble.style.alignSelf = isUser ? Align.FlexEnd : Align.FlexStart;
