@@ -19,9 +19,9 @@ case "$1" in
     work="$RUNNER_TEMP/assets"
     list=$(grep -v '^#' "$here/assets.txt" | sed "s/{avatar}/$avatar/g")
     rm -rf "$work"
-    # LFS の実体は大きいので、一覧に書いた物だけを取る。
+    # LFS の実体は大きいので、一覧に書いた物だけを取る。file の種類は、素材リポジトリに .meta があれば一緒に取る。
     GIT_LFS_SKIP_SMUDGE=1 git clone --quiet --depth 1 --filter=blob:none --no-checkout "$ASSETS_REPO" "$work"
-    mapfile -t paths < <(awk '{print "/" $2}' <<< "$list" | sort -u)
+    mapfile -t paths < <(awk '{print "/" $2} $1 == "file" {print "/" $2 ".meta"}' <<< "$list" | sort -u)
     git -C "$work" sparse-checkout set --no-cone "${paths[@]}"
     GIT_LFS_SKIP_SMUDGE=1 git -C "$work" checkout --quiet
     git -C "$work" lfs install --local --skip-smudge > /dev/null
@@ -35,6 +35,8 @@ case "$1" in
             exit 1
           fi
           cp "$work/$src" "$app/$dest"
+          # .meta があれば一緒に写し、guid と取り込みの設定を固定する（無ければ、Unity が取り込みのときに作る）。
+          if [ -f "$work/$src.meta" ]; then cp "$work/$src.meta" "$app/$dest.meta"; fi
           ;;
         unitypackage)
           # unitypackage は GUID ごとのディレクトリに asset・asset.meta・pathname を持つ tar.gz。

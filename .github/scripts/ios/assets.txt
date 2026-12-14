@@ -33,5 +33,6 @@ unitypackage asset-store/FarlandSkiesCloudyCrown.unitypackage Assets/FarlandSkie
 unitypackage asset-store/FarlandSkiesCloudyCrown.unitypackage Assets/FarlandSkies/Skyboxes/CloudyCrown_04_Sunset/Textures/CloudyCrown_Sunset_Right.png
 unitypackage asset-store/FarlandSkiesCloudyCrown.unitypackage Assets/FarlandSkies/Skyboxes/CloudyCrown_04_Sunset/Textures/CloudyCrown_Sunset_Up.png
 # ELF-MN1 の中の部屋の壁紙（Pixabay Content License。単体の再頒布ができないので素材リポジトリに置く）。1 枚だけ写す。
-# 替えるときは、SceneBuilder の WallpaperTilesAcross を、その柄の 1 枚の個数で数え直す。
+# 素材リポジトリに置いた .meta も一緒に写し、guid と取り込みの設定を固定する。
+# 替えるときは、SceneBuilder の WallpaperTilesAcross を、その柄の 1 枚の個数で数え直し、.meta も Unity に書かせて置く。
 file room/wallpaper/background-1742580_1280.png Assets/Room/Wallpaper/background-1742580_1280.png

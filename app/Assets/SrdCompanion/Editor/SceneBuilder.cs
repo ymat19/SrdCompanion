@@ -31,7 +31,9 @@ namespace SrdCompanion.Editor
         const string LipSyncProfilePath = "Packages/com.hecomi.ulipsync/Assets/Profiles/uLipSync-Profile-Sample-Female.asset";
         const string SrdManagerPrefabPath = "Packages/jp.co.sony.srd/Runtime/Prefabs/PortraitSRDisplayManager.prefab";
         const string SkyboxPath = "Assets/FarlandSkies/Skyboxes/CloudyCrown_04_Sunset/CloudyCrown_Sunset.mat";
-        // ELF-MN1 の中の部屋の壁紙。CI が素材リポジトリの room/wallpaper/ から 1 枚だけ写す（assets.txt）。
+        // ELF-MN1 の中の部屋の壁紙。CI が素材リポジトリの room/wallpaper/ から 1 枚だけ、.meta ごと写す（assets.txt）。
+        // 取り込みの設定（ミップマップ、トライリニア、異方性 16。浅い角度で見る左右の壁の水玉のモアレを抑える。品質ゲートの R4）は
+        // その .meta が持つ。
         const string WallpaperDirectory = "Assets/Room/Wallpaper";
         // 奥の壁の幅に並べる壁紙の枚数。品質ゲートの合格の条件 5（水玉の直径が頭の幅の 1/4〜1/3、1 面に横 6〜8 個）に
         // 合わせ、横に 7 個にする。いまの壁紙は 1 枚の横に水玉が 6 個ある。実在の壁紙のリピート（水玉で約 23cm）に
@@ -50,7 +52,6 @@ namespace SrdCompanion.Editor
         const float SpotAngle = 30f;
         const float SpotIntensity = 0.3f;
         const float SunShadowStrength = 0.4f;
-        const int AnisoLevel = 16;
 
         public sealed class Settings
         {
@@ -217,13 +218,6 @@ namespace SrdCompanion.Editor
             var wallpaperGuids = AssetDatabase.FindAssets("t:Texture2D", new[] { WallpaperDirectory });
             if (wallpaperGuids.Length != 1) throw new InvalidOperationException($"{WallpaperDirectory} の壁紙が 1 枚ではない（{wallpaperGuids.Length} 枚）");
             var wallpaperPath = AssetDatabase.GUIDToAssetPath(wallpaperGuids[0]);
-            // 壁紙は素材リポジトリから .meta なしで写すので、取り込みの設定をここで当てる。浅い角度で見る左右の壁の
-            // 水玉がモアレになるので、ミップマップとトライリニアと異方性フィルタリングを効かせる（品質ゲートの R4）。
-            var importer = (TextureImporter)AssetImporter.GetAtPath(wallpaperPath);
-            importer.mipmapEnabled = true;
-            importer.filterMode = FilterMode.Trilinear;
-            importer.anisoLevel = AnisoLevel;
-            importer.SaveAndReimport();
             var wall = RoomMaterial(AssetDatabase.LoadAssetAtPath<Texture2D>(wallpaperPath));
             AssetDatabase.CreateAsset(wall, GeneratedDirectory + "/RoomWall.mat");
             var floor = RoomMaterial(AssetDatabase.LoadAssetAtPath<Texture2D>(FloorTexturePath)
