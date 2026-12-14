@@ -1,0 +1,17 @@
+# ui-preview の workflow を、アプリの画面が来る前に通すための最小のホストのアプリ（XcodeGen の project spec）。
+name: UIPreviewHost
+options:
+  bundleIdPrefix: com.ymat19.srdcompanion
+  deploymentTarget:
+    iOS: "26.0"
+targets:
+  UIPreviewHost:
+    type: application
+    platform: iOS
+    sources: [Sources]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.ymat19.srdcompanion.uipreview
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        TARGETED_DEVICE_FAMILY: "1,2"
