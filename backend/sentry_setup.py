@@ -14,6 +14,8 @@ def init_sentry(service: str, propagate_to: list[str]) -> str:
     # アクセスログの行には要求元の IP が入るので、Sentry のログにもイベントの履歴（breadcrumb）にも含めない。
     ignore_logger("uvicorn.access")
     ignore_logger_for_events("uvicorn.access")
+    # 合成した文ごとに出る INFO で、エラーではない。送ると、エラーが無ければ何も残さない、が崩れる。
+    ignore_logger("server")
     try:
         sentry_sdk.init(
             dsn=dsn,

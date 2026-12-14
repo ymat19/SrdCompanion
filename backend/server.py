@@ -1,5 +1,6 @@
 import asyncio
 from contextlib import asynccontextmanager
+import logging
 import os
 import secrets
 from pathlib import Path
@@ -20,6 +21,25 @@ VOICE_ID = "builtin_voice_062"  # Nagi
 RELAY_URL = os.environ["RELAY_URL"]
 DB_PATH = os.environ["DB_PATH"]
 CHANNEL = "http"
+# ChatdollKit の表情 [face:名前] から Aniwaffle の感情タグへ。Aniwaffle に「楽しい」に当たるタグが無いので Fun は載せない。
+# 表に無い名前（Neutral や、これから足す表情）にはタグを付けない。parse_style は部分一致で探すので、
+# 名前が前方一致する表情（Joy と JoyXxx など）を取り違えないよう、括弧まで含めて書く。
+FACE_TO_EMOTION_TAG = {"[face:Joy]": "happy", "[face:Sorrow]": "sad", "[face:Angry]": "angry"}
+
+logger = logging.getLogger("server")
+
+
+class AniwaffleSpeechSynthesizer(OpenAISpeechSynthesizer):
+    # Aniwaffle は speed と instructions を無視し、声色は input の中の感情タグで決まる。aiavatar の
+    # OpenAISpeechSynthesizer は style_info を受けても使わないので、VoicevoxSpeechSynthesizer が parse_style で
+    # 話者を替えるのと同じ形で、parse_style が返すタグで文を包む（Aniwaffle は閉じていないタグを 400 で断る）。
+    async def generate(self, text: str, style_info: dict = None, language: str = None) -> bytes:
+        tag = self.parse_style(style_info)
+        if tag:
+            text = f"<{tag}>{text}</{tag}>"
+        # 会話の文そのものはログに出さない（sentry_setup.py）。input の形だけを残す。
+        logger.info("Aniwaffle input: %s", f"<{tag}>…</{tag}>" if tag else "untagged")
+        return await super().generate(text, style_info, language)
 
 checks = {"app_token": "ok", "aniwaffle": "checking", "sentry": init_sentry("api", propagate_to=[RELAY_URL])}
 app_token = os.environ.get("APP_TOKEN")
@@ -38,12 +58,13 @@ sts = STSPipeline(
         system_prompt=(Path(__file__).parent / "character.md").read_text(),
         db_connection_str=DB_PATH,
     ),
-    tts=OpenAISpeechSynthesizer(
+    tts=AniwaffleSpeechSynthesizer(
         openai_api_key=os.environ.get("ANIWAFFLE_API_KEY", ""),
         base_url=ANIWAFFLE_URL,
         speaker=VOICE_ID,
         model="waffle:0.1-preview",
         audio_format="wav",
+        style_mapper=FACE_TO_EMOTION_TAG,
     ),
     db_connection_str=DB_PATH,
     voice_recorder_enabled=False,
