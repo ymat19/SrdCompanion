@@ -5,6 +5,8 @@ on:
     branches: [main]
     paths:
       - "backend/**"
+      # イメージに入れるアバターの設定（Dockerfile の COPY --from=avatars）。
+      - "app/Assets/SrdCompanion/Avatars/IMERIS.json"
       - ".github/workflows/backend-image.yml"
   workflow_dispatch:
 
@@ -29,6 +31,8 @@ jobs:
       - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: backend
+          build-contexts: |
+            avatars=app/Assets/SrdCompanion/Avatars
           push: true
           build-args: REVISION=${{ github.sha }}
           tags: |

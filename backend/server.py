@@ -26,15 +26,33 @@ CHANNEL = "http"
 # ChatdollKit の表情 [face:名前] から Aniwaffle の感情タグへ。Aniwaffle に「楽しい」に当たるタグが無いので Fun は載せない。
 # 表に無い名前（Neutral や、これから足す表情）にはタグを付けない。parse_style は部分一致で探すので、
 # 名前が前方一致する表情（Joy と JoyXxx など）を取り違えないよう、括弧まで含めて書く。
-# VRM の標準のプリセットの分はここに置き、アバターに固有の表情の分は、キャラクター定義のそばの face_emotions.json に置く。
+# VRM の標準のプリセットの分はここに置く。アバターに固有の表情の分は、アプリがその表情を作るのに読む設定
+# （app/Assets/SrdCompanion/Avatars/IMERIS.json の faces）の emotion の欄から読む。名前を 2 か所に書くと、片方だけを
+# 直したときに声色だけが付かなくなるので、表情を定義している所に持たせ、イメージには Dockerfile がそのファイルを入れる。
+AVATAR_FACES = json.loads((Path(__file__).parent / "IMERIS.json").read_text())["faces"]
 FACE_TO_EMOTION_TAG = {
     "[face:Joy]": "happy",
     "[face:Sorrow]": "sad",
     "[face:Angry]": "angry",
-    **json.loads((Path(__file__).parent / "face_emotions.json").read_text()),
+    **{f"[face:{face['name']}]": face["emotion"] for face in AVATAR_FACES if face.get("emotion")},
 }
+# character.md が Claude に教える表情の名前。Claude に渡す文面なので設定からは作らず、起動時に名前だけを比べる。
+STANDARD_FACES = {"Joy", "Fun", "Angry", "Sorrow", "Neutral"}
 
 logger = logging.getLogger("server")
+
+
+def check_face_names(character: str) -> None:
+    """character.md の「ほかの顔」の一覧と、アバターの設定の faces の名前がそろっていなければ、ログに出す。"""
+    section = character.partition("ほかの顔:\n")[2].partition("\n\n")[0]
+    listed = {line[4:].partition("（")[0] for line in section.splitlines() if line.startswith("  - ")}
+    # 設定の faces には、標準のプリセットの中身を差し替えるもの（Angry）も入る。それは「ほかの顔」には書かない。
+    defined = {face["name"] for face in AVATAR_FACES} - STANDARD_FACES
+    if listed != defined:
+        logger.error(
+            "character.md の「ほかの顔」と IMERIS.json の faces の名前がそろっていない: character.md だけにある %s、IMERIS.json だけにある %s",
+            sorted(listed - defined), sorted(defined - listed),
+        )
 
 
 class AniwaffleSpeechSynthesizer(OpenAISpeechSynthesizer):
@@ -57,6 +75,9 @@ if not app_token:
     checks["app_token"] = "APP_TOKEN is not set"
     app_token = secrets.token_urlsafe(32)
 
+character = (Path(__file__).parent / "character.md").read_text()
+check_face_names(character)
+
 sts = STSPipeline(
     vad=SpeechDetectorDummy(),
     stt=SpeechRecognizerDummy(),
@@ -64,7 +85,7 @@ sts = STSPipeline(
         openai_api_key="unused",
         base_url=f"{RELAY_URL}/v1",
         model=os.environ["LLM_MODEL"],
-        system_prompt=(Path(__file__).parent / "character.md").read_text(),
+        system_prompt=character,
         # 渡さないと、aiavatar は 1 時間より古い履歴を LLM に渡さない（SQLiteContextManager の既定の context_timeout=3600）。
         # アプリを開き直しても前の話の続きができるよう、期限を外す。0 以下で期限の条件が付かなくなる。
         context_manager=SQLiteContextManager(db_path=DB_PATH, context_timeout=0),

@@ -101,6 +101,7 @@
   "faces": [
     {
       "name": "Niko",
+      "emotion": "happy",
       "source": "IMERIS (SDK3).unitypackage の Facial の Niko.anim",
       "morphs": [
         {
@@ -127,6 +128,7 @@
     },
     {
       "name": "Wink",
+      "emotion": "happy",
       "source": "IMERIS (SDK3).unitypackage の Facial の Wink.anim",
       "morphs": [
         {
@@ -209,6 +211,7 @@
     },
     {
       "name": "Hau",
+      "emotion": "embarrassed",
       "source": "IMERIS (SDK3).unitypackage の Facial の Hau.anim",
       "morphs": [
         {
@@ -279,6 +282,7 @@
     },
     {
       "name": "Tehe",
+      "emotion": "happy",
       "source": "IMERIS (SDK3).unitypackage の Facial の Tehe.anim",
       "morphs": [
         {
@@ -339,6 +343,7 @@
     },
     {
       "name": "Shock",
+      "emotion": "surprised",
       "source": "IMERIS (SDK3).unitypackage の Facial の Shock.anim",
       "morphs": [
         {
@@ -377,6 +382,7 @@
     },
     {
       "name": "Surprised",
+      "emotion": "surprised",
       "source": "IMERIS (SDK3).unitypackage の Facial の Surprised.anim",
       "morphs": [
         {
@@ -407,6 +413,7 @@
     },
     {
       "name": "Tear",
+      "emotion": "sad",
       "source": "IMERIS (SDK3).unitypackage の Facial の Tear.anim",
       "morphs": [
         {

@@ -31,7 +31,7 @@ flowchart LR
 |---|---|
 | [backend/server.py](../backend/server.py) | api。AIAvatarKit の STSPipeline（ChatGPTService と OpenAISpeechSynthesizer）と AIAvatarHttpServer を組み、エンドポイント POST /chat、POST /synthesize、GET /health を出す |
 | [backend/character.md](../backend/character.md) | キャラクター定義。api がシステムプロンプトとして relay に渡す |
-| [backend/face_emotions.json](../backend/face_emotions.json) | アバターに固有の表情 [face:名前] から Aniwaffle の感情タグへの対応。VRM の標準のプリセット（Joy、Sorrow、Angry）の分は server.py にある |
+| [app/Assets/SrdCompanion/Avatars/IMERIS.json](../app/Assets/SrdCompanion/Avatars/IMERIS.json) の faces | アバターに固有の表情の名前と、Aniwaffle の感情タグ（emotion の欄。付けない表情には書かない）。アプリが表情を作るのに読むファイルで、backend/ の外にある。Dockerfile が、名前つきのビルドコンテキスト avatars からイメージに入れる。VRM の標準のプリセット（Joy、Sorrow、Angry）の分は server.py にある |
 | [backend/relay.py](../backend/relay.py) | relay。OpenAI 互換のエンドポイント POST /v1/chat/completions で受け、Claude Code の返答をトークン単位で流す |
 | [backend/compose.yaml](../backend/compose.yaml) | 2 サービスとボリュームの定義。ホストの deploy.sh がこれを実行する |
 | [backend/logging.json](../backend/logging.json) | uvicorn のログの形。api と relay のログの各行に、時差つきの時刻を付ける |
@@ -44,6 +44,8 @@ flowchart LR
 character.md は、返答に入れるタグ（表情の [face:名前]、身振りの [anim:名前]、間の [pause:秒]）を、3 種類を合わせて 1 つの返答に 2 個までと決めている。数えて落とす処理はコードに無く、守らせるのは character.md の文面だけである。api は character.md をそのまま system として relay に渡し、relay もそのまま Claude Code のシステムプロンプトにする。2026-12-15 に、ローカルで、種類の違う 10 個の発言を新しい会話として送って数えた。それまでの文面（種類ごとに「入れたいときは入れる」と例があり、合計の決まりは末尾の「多くて 1〜2 個」の 1 行だけ）では、10 個のうち 8 個の返答が 3 個以上で、そのうち 7 個は、表情と身振りと間を 1 個ずつ入れた形だった。合計の決まりをタグの説明の先頭に置き、「3 種類を合わせて数える」「1 個ずつ入れると 3 個になるので、そうしない」「間を入れる返答では、ほかのタグは 1 個だけ」と書いた文面では、同じ 10 個で、3 個以上の返答は 0 個（合計は 28 個から 14 個）だった。この 10 個では、間のタグは 1 個も出なかった。そこで同じ日に、間が合う場面の発言（話題を切り替える、ためらってから言う、長めに語る、短いお話、落ち着かせる、言いにくいこと、なぞなぞ、考え込む）を 8 個送って数えた。いまの文面では、8 個のうち 6 個の返答に間が 1 個入り（残りの 2 個は表情と身振り）、3 個以上の返答は 0 個だった。それまでの文面では、8 個とも間が入ったが、7 個が 3 個以上だった。間は、合う場面では、2 個までの中で出ている。返答は毎回変わるので、どれも 10 個と 8 個の結果で、いつも守られることまでは見ていない。
 
 長い説明を求める発言（料理の作り方を順番に、など）では、返答が 5〜6 文になり、文のあいだに改行や空行が入る。character.md の「ふつうは 1〜3 文」より長い。同じ発言を 3 回ずつ流すと、いまの文面でも、それまでの文面でも、3 回とも改行が入ったので、タグの決まりを書き直したせいではなく、前からある動きである。行の頭に番号や記号は付いていなかった。改行が読み上げと画面にどう出るかは、実機では見ていない。
+
+アバターに固有の表情の名前と声の感情の対応は、アプリの IMERIS.json の faces の 1 か所に置く（それまでは、backend/face_emotions.json にも同じ名前を書いていた）。server.py は、起動時に faces の emotion の欄から対応の表を作る。イメージに入れる経路は、ローカルでは compose.yaml の build の additional_contexts、CI では backend-image.yml の build-contexts で、どちらも Dockerfile の `COPY --from=avatars` が指す。自宅のホストは backend/ だけを取り、ビルドせずにイメージを使うので、ホストにアプリのフォルダは要らない。character.md の「ほかの顔」の一覧は、Claude に渡す文面なので設定からは作らず、server.py が起動時に名前だけを比べる。そろっていなければ、ERROR のログ「character.md の「ほかの顔」と IMERIS.json の faces の名前がそろっていない」に、片方だけにある名前を出す（docker logs に出る。起動は止めず、/health も変えない）。2026-12-15 に、ローカルで、変更前と変更後のイメージに、表情の名前ごとの同じ要求を /synthesize に 21 個出し、声の感情のログの行が全部同じことと、名前を 1 つずらすとこのログが出ることを見た。
 
 会話の履歴は、api が /data/aiavatar.db（ボリューム history）に、AIAvatarKit の SQLiteContextManager で持つ（テーブル chat_histories。1 メッセージが 1 行）。履歴の束は要求の context_id ごとで、context_id が付いていないか、サーバーに行が 1 つも無い context_id なら、新しい context_id を作って返す。session_id と user_id は、履歴を引くのには使わない。LLM に渡すのは、その context_id の新しい方から 100 行（1 往復で 2 行なので 50 往復）までで、それより古い分は DB に残るが渡らない。要約はしない。
 

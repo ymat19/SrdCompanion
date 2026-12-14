@@ -138,7 +138,7 @@ ship（macos-26、arm64）に GitHub のランナーが付かず、queued のま
 
 ## バックエンドが自宅のホストにデプロイされるまで
 
-backend/ を変えて main に push すると、[backend-image.yml](../.github/workflows/backend-image.yml) がイメージを作り、GHCR（公開）に `latest`、コミットの SHA、backend/ の中身から決まる `tree-<ハッシュ>` のタグで置く。イメージにシークレットは含めない。自宅のホストは 2 分ごとに main の backend/ だけを取り、同じハッシュの `tree-` のイメージを取れたときだけ、compose とイメージをいっしょに切り替える。compose にはそのタグを `BACKEND_TAG` で渡し、`latest` はホストでは使わない。イメージが出来る前に新しい compose を取得し、古いイメージで動いてしまうのを防ぐためである。push から新しい版が動き出すまでは約 2 分 15 秒（CI が約 40 秒、残りは timer の待ち）。動いている版は `/health` の `revision` で見分けられる。バックエンドの中身は [backend.md](backend.md) にある。
+backend/ か、イメージに入れるアバターの設定（app/Assets/SrdCompanion/Avatars/IMERIS.json）を変えて main に push すると、[backend-image.yml](../.github/workflows/backend-image.yml) がイメージを作り、GHCR（公開）に `latest`、コミットの SHA、backend/ の中身から決まる `tree-<ハッシュ>` のタグで置く。イメージにシークレットは含めない。自宅のホストは 2 分ごとに main の backend/ だけを取り、同じハッシュの `tree-` のイメージを取れたときだけ、compose とイメージをいっしょに切り替える。compose にはそのタグを `BACKEND_TAG` で渡し、`latest` はホストでは使わない。イメージが出来る前に新しい compose を取得し、古いイメージで動いてしまうのを防ぐためである。push から新しい版が動き出すまでは約 2 分 15 秒（CI が約 40 秒、残りは timer の待ち）。IMERIS.json だけを変えた push では、backend/ のハッシュが変わらないので、同じ `tree-` のタグに新しいイメージが置かれる。ホストは 2 分ごとの pull でそれを取り、docker compose up -d がコンテナを作り直す（身振りやマテリアルなど、バックエンドが読まない所を変えただけでも、バックエンドは入れ替わる）。動いている版は `/health` の `revision` で見分けられる。バックエンドの中身は [backend.md](backend.md) にある。
 
 ```mermaid
 sequenceDiagram

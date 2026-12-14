@@ -11,7 +11,12 @@ x-backend: &backend
 services:
   api:
     <<: *backend
-    build: .
+    build:
+      context: .
+      # Dockerfile が IMERIS.json を入れる元。自宅のホストは backend/ だけを取り、ビルドせずにイメージを使うので、
+      # ホストにこのディレクトリは無い。
+      additional_contexts:
+        avatars: ../app/Assets/SrdCompanion/Avatars
     ports:
       - "8000:8000"
     environment:
