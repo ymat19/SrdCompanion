@@ -22,7 +22,6 @@
   "loggers": {
     "uvicorn": {"handlers": ["default"], "level": "INFO", "propagate": false},
     "uvicorn.error": {"level": "INFO"},
-    "uvicorn.access": {"handlers": ["access"], "level": "INFO", "propagate": false},
-    "server": {"handlers": ["default"], "level": "DEBUG", "propagate": false}
+    "uvicorn.access": {"handlers": ["access"], "level": "INFO", "propagate": false}
   }
 }
