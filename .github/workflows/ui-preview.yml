@@ -62,9 +62,9 @@ jobs:
         run: |
           build=(build -scheme "$SCHEME" -configuration Debug -destination "generic/platform=iOS Simulator"
                  -derivedDataPath "$RUNNER_TEMP/dd" CODE_SIGNING_ALLOWED=NO)
-          mkdir -p "$RUNNER_TEMP/host"
-          xcodegen generate --spec "$PROJECT/project.yml" --project "$RUNNER_TEMP/host"
-          xcodebuild -project "$RUNNER_TEMP/host/$SCHEME.xcodeproj" "${build[@]}" | xcbeautify --is-ci
+          # project.yml の相対パス（ローカルの Swift Package など）が合うよう、XcodeGen の既定どおり project.yml の隣に作る。
+          xcodegen generate --spec "$PROJECT/project.yml"
+          xcodebuild -project "$PROJECT/$SCHEME.xcodeproj" "${build[@]}" | xcbeautify --is-ci
       - name: 場面ごとに撮る
         env:
           SCHEME: ${{ inputs.scheme }}
