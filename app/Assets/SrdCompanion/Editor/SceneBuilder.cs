@@ -29,7 +29,7 @@ namespace SrdCompanion.Editor
         const string ThemePath = "Assets/SrdCompanion/UI/CompanionTheme.tss";
         const string LipSyncProfilePath = "Packages/com.hecomi.ulipsync/Assets/Profiles/uLipSync-Profile-Sample-Female.asset";
         const string SrdManagerPrefabPath = "Packages/jp.co.sony.srd/Runtime/Prefabs/PortraitSRDisplayManager.prefab";
-        const string SkyboxPath = "Assets/FarlandSkies/Skyboxes/CloudyCrown_03_Midnight/CloudyCrown_Midnight.mat";
+        const string SkyboxPath = "Assets/FarlandSkies/Skyboxes/CloudyCrown_04_Sunset/CloudyCrown_Sunset.mat";
 
         public sealed class Settings
         {
@@ -48,8 +48,7 @@ namespace SrdCompanion.Editor
             var camera = Camera.main;
             // iPhone・iPad の画面のカメラにだけ、Skybox コンポーネントで空を付ける。RenderSettings.skybox に入れると、
             // ELF-MN1 の SRD のカメラ（Clear Flags が Skybox）の後ろまで変わる。
-            camera.gameObject.AddComponent<Skybox>().material = AssetDatabase.LoadAssetAtPath<Material>(SkyboxPath)
-                ?? throw new InvalidOperationException($"Skybox のマテリアル {SkyboxPath} を読めない");
+            camera.gameObject.AddComponent<Skybox>().material = Sky();
             camera.clearFlags = CameraClearFlags.Skybox;
             var framing = camera.gameObject.AddComponent<CameraFraming>();
 
@@ -120,6 +119,19 @@ namespace SrdCompanion.Editor
                 throw new InvalidOperationException($"シーンを {ScenePath} に保存できない");
             }
             return ScenePath;
+        }
+
+        // 写したマテリアルはそのままにし、複製の Skybox/6 Sided の Exposure だけを変えて、ビルドのたびに作る物の置き場所に置く。
+        // Exposure は、パステル調の reality-5 の、アバターの後ろの地の明るさ（中央値 224）に、空のいちばん明るいチャンネル
+        // （青、中央値 149）を合わせる比（App Store の製品ページのスクリーンショットと、Exposure 1 で撮った画面で測った）。
+        static Material Sky()
+        {
+            var source = AssetDatabase.LoadAssetAtPath<Material>(SkyboxPath)
+                ?? throw new InvalidOperationException($"Skybox のマテリアル {SkyboxPath} を読めない");
+            var sky = new Material(source);
+            sky.SetFloat("_Exposure", 224f / 149f);
+            AssetDatabase.CreateAsset(sky, GeneratedDirectory + "/Skybox.mat");
+            return sky;
         }
 
         // ELF-MN1 の表示は Sony の SRD プラグインの PortraitSRDisplayManager に任せる（同梱の Quickstart のとおり、プレハブを

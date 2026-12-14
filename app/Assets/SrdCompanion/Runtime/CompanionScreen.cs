@@ -185,8 +185,8 @@ namespace SrdCompanion
         void Build()
         {
             // モバイル向けの App UI の公式のサンプル（Navigation）と同じく、大きさのコンテキストを large にする。
-            // 外観はダークに固定する（replika-2、characterai-2 の通話の画面は、どれも暗い）。
-            panel = new Panel { scale = "large", theme = "dark" };
+            // 外観はライトに固定する（パステル調の REALITY、IRIAM の配信の画面に合わせる）。
+            panel = new Panel { scale = "large", theme = "light" };
             panel.style.width = Length.Percent(100);
             panel.style.height = Length.Percent(100);
             document.rootVisualElement.Add(panel);
@@ -197,7 +197,7 @@ namespace SrdCompanion
             avatarView.RegisterCallback<GeometryChangedEvent>(_ => ResizeAvatarTexture());
             panel.Add(avatarView);
 
-            // 下の操作の欄の後ろに、下に向かって暗くなる帯を敷く（replika-2、characterai-2 の下の欄）。
+            // 下の操作の欄の後ろに、下に向かって暗くなる、場面の透ける帯を敷く（reality-5 の下の欄）。
             scrim = new VisualElement();
             scrim.AddToClassList("companion-scrim");
             scrim.style.backgroundImage = Darkening();
@@ -283,22 +283,25 @@ namespace SrdCompanion
             dock.RegisterCallback<GeometryChangedEvent>(_ => PlaceScrim());
         }
 
-        // 帯は、下の欄の高さぶん上から始めて黒に落とし、下の欄（状態の文字とボタン）の下は黒にする
-        // （characterai-2 の、「Listening...」から下がほぼ黒になる、下の約 3 分の 1 のグラデーション）。
+        // 帯は、下の欄の高さぶん上から始めて濃くし、下の欄（状態の文字とボタン）の下は同じ濃さにする。
         void PlaceScrim()
         {
             scrim.style.top = dock.worldBound.yMin - dock.worldBound.height - panel.worldBound.yMin;
         }
 
-        // 上半分は透明から黒へ、下半分は黒の縦の濃淡。
+        // reality-5 の下の欄の、場面の透ける黒の層の濃さ。同じ白い服の明るさが、層の外の約 242 に対して、層の中で
+        // 約 118 になっている（App Store の製品ページのスクリーンショットで測った）。
+        const float RealityVeilAlpha = 1f - 118f / 242f;
+
+        // 上半分は透明から RealityVeilAlpha へ、下半分は RealityVeilAlpha の縦の濃淡。
         static Texture2D Darkening()
         {
             const int steps = 64;
             var texture = new Texture2D(1, steps, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear };
             for (var i = 0; i < steps; i++)
             {
-                // Texture2D の y は下から数えるので、y = 0（下端）が黒。
-                texture.SetPixel(0, i, new Color(0f, 0f, 0f, Mathf.Clamp01(2f * (1f - i / (steps - 1f)))));
+                // Texture2D の y は下から数えるので、y = 0（下端）がいちばん濃い。
+                texture.SetPixel(0, i, new Color(0f, 0f, 0f, RealityVeilAlpha * Mathf.Clamp01(2f * (1f - i / (steps - 1f)))));
             }
             texture.Apply();
             return texture;
