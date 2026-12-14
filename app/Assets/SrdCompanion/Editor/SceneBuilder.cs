@@ -31,26 +31,16 @@ namespace SrdCompanion.Editor
         const string LipSyncProfilePath = "Packages/com.hecomi.ulipsync/Assets/Profiles/uLipSync-Profile-Sample-Female.asset";
         const string SrdManagerPrefabPath = "Packages/jp.co.sony.srd/Runtime/Prefabs/PortraitSRDisplayManager.prefab";
         const string SkyboxPath = "Assets/FarlandSkies/Skyboxes/CloudyCrown_04_Sunset/CloudyCrown_Sunset.mat";
-        // ELF-MN1 の中の部屋の壁紙。CI が素材リポジトリの room/wallpaper/ から 1 枚だけ、.meta ごと写す（assets.txt）。
-        // 取り込みの設定（ミップマップ、トライリニア、異方性 16。浅い角度で見る左右の壁の水玉のモアレを抑える。品質ゲートの R4）は
-        // その .meta が持つ。
-        const string WallpaperDirectory = "Assets/Room/Wallpaper";
+        // ELF-MN1 の中の部屋（奥と左右の壁、床、スポット）。面のレイヤー、マテリアル、スポットの値は Prefab が持つ。
+        const string RoomPrefabPath = "Assets/SrdCompanion/Room/Room.prefab";
         // 奥の壁の幅に並べる壁紙の枚数。品質ゲートの合格の条件 5（水玉の直径が頭の幅の 1/4〜1/3、1 面に横 6〜8 個）に
         // 合わせ、横に 7 個にする。いまの壁紙は 1 枚の横に水玉が 6 個ある。実在の壁紙のリピート（水玉で約 23cm）に
         // 合わせると、ELF-MN1 の小さなパネルでは柄が細かすぎて見えない。壁紙を替えたら、その柄の 1 枚の個数で数え直す。
         const float WallpaperTilesAcross = 7f / 6f;
         // Poly Haven の Laminate Floor 02（CC0、https://polyhaven.com/a/laminate_floor_02）。実寸は Poly Haven の API の
         // dimensions の 1700 mm。
-        const string FloorTexturePath = "Assets/SrdCompanion/Room/laminate_floor_02_diff_1k.jpg";
         const float FloorTextureSize = 1.7f;
         const string RoomLayer = "Room";
-        const string RoomFloorLayer = "RoomFloor";
-        // 品質ゲートのレビュー（room-gate1）が示した範囲から、REALITY のルームの壁と見比べて選んだ値。
-        // Spot Angle と強さは、room-gate2 の指定（Intensity 0.6〜0.8、環境光 #C8C0C4 前後、Angle 90）では奥の壁が上から
-        // 下まで白く飛んだ（画素の値 255）。見る人の位置からは奥の壁の上端と下端までの距離が 1.1 倍しか違わず、距離の
-        // 減衰では上下の差が付かないので、円の縁の減衰が壁の下端にかかる 30 度にし、白く飛ばない強さを測って選んだ。
-        const float SpotAngle = 30f;
-        const float SpotIntensity = 0.3f;
         const float SunShadowStrength = 0.4f;
 
         public sealed class Settings
@@ -204,81 +194,28 @@ namespace SrdCompanion.Editor
             return (srdManager, srdSwitch, fit);
         }
 
-        // ELF-MN1 の中の部屋。View Space の箱の奥と左右の壁と床を、Unity の Quad で、マネージャーの Presence の子に置く
-        // （大きさと位置は SrdViewSpaceFit が箱から決める）。マネージャーはつないでいる間だけ有効なので、部屋も ELF-MN1 の
-        // 側にだけ出る。
-        // 光は、シーンの既定の Directional Light が奥から手前へ当たるので、壁はそのままでは影の側になり暗く沈む。
-        // 壁だけを Room のレイヤーに置き、既定のライトを Y 軸で 180 度回した複製（見る人の側から当たる。既定のシーンの
-        // カメラとライトの関係と同じ）を、そのレイヤーにだけ当てる。床は既定のライトのままで、アバターの足元の影を受ける。
-        // アバター（MToon）にはどちらも当て方を変えない。
+        // ELF-MN1 の中の部屋（Room.prefab）を、マネージャーの Presence の子に置く（大きさと位置は SrdViewSpaceFit が箱から
+        // 決める）。マネージャーはつないでいる間だけ有効なので、部屋も ELF-MN1 の側にだけ出る。
         static Transform AddRoom(SRD.Core.PortraitSRDManager srdManager)
         {
-            var wallLayer = RequireLayer(RoomLayer);
-            var floorLayer = RequireLayer(RoomFloorLayer);
-            var wallpaperGuids = AssetDatabase.FindAssets("t:Texture2D", new[] { WallpaperDirectory });
-            if (wallpaperGuids.Length != 1) throw new InvalidOperationException($"{WallpaperDirectory} の壁紙が 1 枚ではない（{wallpaperGuids.Length} 枚）");
-            var wallpaperPath = AssetDatabase.GUIDToAssetPath(wallpaperGuids[0]);
-            var wall = RoomMaterial(AssetDatabase.LoadAssetAtPath<Texture2D>(wallpaperPath));
-            AssetDatabase.CreateAsset(wall, GeneratedDirectory + "/RoomWall.mat");
-            var floor = RoomMaterial(AssetDatabase.LoadAssetAtPath<Texture2D>(FloorTexturePath)
-                ?? throw new InvalidOperationException($"床のテクスチャ {FloorTexturePath} を読めない"));
-            AssetDatabase.CreateAsset(floor, GeneratedDirectory + "/RoomFloor.mat");
-
-            var room = new GameObject("Room").transform;
+            var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(RoomPrefabPath)
+                ?? throw new InvalidOperationException($"部屋のプレハブ {RoomPrefabPath} を読めない");
             // Presence は接続のときに作られる（SRDManagerBase の初期化が、マネージャーの子の Presence を探し、無ければ作る）ので、
             // ビルドのときは Presence のプロパティが空で、プレハブの子の Presence を名前で取る。
-            room.SetParent(srdManager.transform.Find("Presence") ?? throw new InvalidOperationException("SRD のプレハブに Presence がない"), false);
-            foreach (var (name, material, faceLayer) in new[] { ("Back", wall, wallLayer), ("Left", wall, wallLayer), ("Right", wall, wallLayer), ("Floor", floor, floorLayer) })
-            {
-                var face = GameObject.CreatePrimitive(PrimitiveType.Quad);
-                UnityEngine.Object.DestroyImmediate(face.GetComponent<Collider>());
-                face.name = name;
-                face.layer = faceLayer;
-                face.transform.SetParent(room, false);
-                var renderer = face.GetComponent<Renderer>();
-                renderer.sharedMaterial = material;
-                // 環境光は既定の Skybox の青で、白地が青灰に沈む（R3）。シーンの環境光を変えるとアバター（MToon）の
-                // 見え方も変わるので、部屋の面だけに、Renderer の CustomProvided の光のプローブで暖かい白を渡す。
-                renderer.lightProbeUsage = UnityEngine.Rendering.LightProbeUsage.CustomProvided;
-            }
+            var presence = srdManager.transform.Find("Presence") ?? throw new InvalidOperationException("SRD のプレハブに Presence がない");
+            var room = ((GameObject)PrefabUtility.InstantiatePrefab(prefab, presence)).transform;
 
             // 部屋の光は、アバターに当てない（アバター（MToon）の見え方を変えない）。シーンの既定のライト（sun）は奥の低い
             // 角度から当たり、壁は影の側で暗く沈むので、壁から外す。見る人の側からの平行光は、左右の壁にはほとんど
             // 当たらず、奥の壁だけが白く飛んだ。壁の明るさは環境光（SrdViewSpaceFit）で決め、上下の差だけをスポットで付ける。
+            var wallLayer = LayerMask.NameToLayer(RoomLayer);
+            if (wallLayer < 0) throw new InvalidOperationException($"レイヤー {RoomLayer} が ProjectSettings/TagManager.asset にない");
             var sun = UnityEngine.Object.FindObjectsByType<Light>(FindObjectsSortMode.None).Single(l => l.type == LightType.Directional);
             sun.cullingMask &= ~(1 << wallLayer);
             // 床の影を淡くする（R1。レビューの範囲 0.3〜0.45 から）。仰角は変えない（アバターの MToon の陰の向きが変わる）。
             // Strength はアバターが受ける影も薄くするが、トゥーンの陰は変わらないことを、前後の比較で確認した。
             sun.shadowStrength = SunShadowStrength;
-            // 床は sun のまま照らし、アバターの足元の影を受ける。影を落とすライトは、Built-in では Culling Mask に影を
-            // 落とす側（アバター）も入れる必要があり、仰角を上げた影だけのライトを足すとアバターが白く飛んだ（R1）。
-            // 壁と床: 見る人の位置から奥の壁へ向けたスポットで、壁の上を明るく下を少し暗く、床の手前を明るくする（R2）。
-            // 位置と届く距離は SrdViewSpaceFit が箱から決める。
-            var spot = new GameObject("Spot").AddComponent<Light>();
-            spot.transform.SetParent(room, false);
-            spot.type = LightType.Spot;
-            spot.spotAngle = SpotAngle;
-            spot.color = sun.color;
-            spot.intensity = SpotIntensity;
-            spot.shadows = LightShadows.None;
-            spot.renderMode = LightRenderMode.ForcePixel;
-            spot.cullingMask = (1 << wallLayer) | (1 << floorLayer);
             return room;
-        }
-
-        static int RequireLayer(string name)
-        {
-            var layer = LayerMask.NameToLayer(name);
-            return layer >= 0 ? layer : throw new InvalidOperationException($"レイヤー {name} が ProjectSettings/TagManager.asset にない");
-        }
-
-        // 鏡面の照り返しが白く乗って柄の彩度が落ちるので、Smoothness を 0 にする（R3）。
-        static Material RoomMaterial(Texture2D texture)
-        {
-            var material = new Material(Shader.Find("Standard")) { mainTexture = texture };
-            material.SetFloat("_Glossiness", 0f);
-            material.SetFloat("_Metallic", 0f);
-            return material;
         }
 
         // ELF-MN1 に合わせるアバターの範囲を、ビルドのたびに、そのビルドの VRM で数える。実行時と同じく UniVRM の
