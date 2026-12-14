@@ -10,6 +10,11 @@ struct CompanionPreviewApp: App {
             CompanionView(model: PreviewScene.model(named: UserDefaults.standard.string(forKey: "scene") ?? "")) {
                 CharacterPlaceholder()
             }
+            // 撮影のスクリプト（.github/scripts/ui-preview/shoot.sh）は、この印を待ってから撮る。起動が遅れたときに、
+            // 決めた秒数だけ待って撮ると、描く前の黒い画面が撮れた（run 49238983508 の iPhone の thinking-dark）。
+            .task {
+                try? Data().write(to: URL.documentsDirectory.appending(path: "ui-preview-ready"))
+            }
         }
     }
 }

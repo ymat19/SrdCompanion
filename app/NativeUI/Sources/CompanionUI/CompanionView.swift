@@ -1,15 +1,23 @@
 /*
-画面の組み方は Apple の公式のサンプルの 2 つを写したもの。
-- 「Generate dynamic game content with guided generation and tools」（FoundationModelsCoffeeGame）の GameView.swift:
-  ZStack { キャラクターの描画.ignoresSafeArea(); VStack { Spacer(); 会話の欄 } }。
-  Copyright © 2025 Apple Inc. ライセンスは LICENSES/FoundationModelsCoffeeGame.txt。
-- 「Integrating your messaging app with Apple Intelligence」（UnicornChat）の ConversationView.swift:
-  一覧に .toolbarTitleDisplayMode(.inline)、ToolbarItem(placement: .principal) に見出し、
-  .safeAreaInset(edge: .bottom) に下の欄。下の欄は、文字の入力欄（MessageTextField）の代わりに、
-  「Bringing advanced speech-to-text capabilities to your app」の聞き取り中の文字（LiveTranscriptView）を置き、
-  聞いているかどうかは同じサンプルのツールバーの Label（ListeningStatus）で出す。
-  Copyright © 2026 Apple Inc. ライセンスは LICENSES/UnicornChat.txt。
-ELF-MN1 につないでいる間は、アバターを ELF-MN1 だけに出すので、キャラクターの描画を置かない。
+画面の型は、製品の画面 2 つに決めた。どの部分が、どの画像のどの要素に当たるかを書く。
+
+アバターが端末の画面にいるとき（ELF-MN1 につないでいない）: 通話の画面の型。
+- キャラクターを画面いっぱいに描き、顔の上には何も置かない（replika-2、characterai-2）。
+- 上の中央に、キャラクターの名前（characterai-2 の上の中央の「(character.ai)」）。部品は UnicornChat の
+  ConversationView の ToolbarItem(placement: .principal) の ConversationHeader。
+- 下に、いまのやりとりだけの字幕（replika-2 の体の下の方の字幕。吹き出しは replika-1 の型）: CallCaptions。
+  並べ方は FoundationModelsCoffeeGame の GameView の ZStack { キャラクター.ignoresSafeArea(); VStack { Spacer(); 会話の欄 } }。
+- 下の中央に、状態（characterai-2 の「Listening...」）: ToolbarItem(placement: .status)。
+- 下の端に、操作のボタン（replika-2、characterai-2 の下の丸いボタンの列）: ToolbarItem(placement: .bottomBar)。
+  この画面で使える操作は、これまでの会話を開くことだけなので、ボタンは 1 つ。
+
+ELF-MN1 につないでいるとき（アバターは ELF-MN1 だけに出す）: ChatGPT の音声会話の画面の型（chatgpt-1、chatgpt-ipad-1）。
+- 会話の一覧を、読みやすい幅で（MessageList。UnicornChat の一覧）。
+- 下の中央に、声の状態（chatgpt-1 の下の中央の球の位置）: 上と同じ ToolbarItem(placement: .status)。
+- ELF-MN1 に出していることは、ナビゲーションの副題（navigationSubtitle）で出す。
+
+Copyright © 2025 Apple Inc. ライセンスは LICENSES/FoundationModelsCoffeeGame.txt。
+Copyright © 2026 Apple Inc. ライセンスは LICENSES/UnicornChat.txt。
 */
 
 import SwiftUI
@@ -18,6 +26,8 @@ public struct CompanionView<Character: View>: View {
     let model: CompanionModel
     let character: Character
 
+    @State private var isShowingHistory = false
+
     public init(model: CompanionModel, @ViewBuilder character: () -> Character) {
         self.model = model
         self.character = character()
@@ -25,37 +35,71 @@ public struct CompanionView<Character: View>: View {
 
     public var body: some View {
         NavigationStack {
-            ZStack {
-                if !model.isDisplayConnected {
-                    character
-                        .ignoresSafeArea()
-                }
-                VStack {
-                    if !model.isDisplayConnected {
-                        Spacer()
-                    }
-                    MessageList(
-                        messages: model.messages,
-                        isTypingVisible: model.phase == .thinking,
-                        failure: model.failure
-                    )
+            Group {
+                if model.isDisplayConnected {
+                    connected
+                } else {
+                    call
                 }
             }
-            .frame(maxWidth: .infinity)
             .toolbarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .principal) {
-                    ConversationHeader(displayName: model.characterName)
-                }
-                ToolbarItem {
-                    ListeningStatus(isListening: model.phase == .listening)
-                }
-            }
-            .safeAreaInset(edge: .bottom) {
-                if !model.volatileTranscript.isEmpty {
-                    LiveTranscriptView(volatileTranscript: model.volatileTranscript)
+                ToolbarItem(placement: .status) {
+                    PhaseStatus(phase: model.phase)
                 }
             }
         }
+    }
+
+    private var call: some View {
+        ZStack {
+            character
+                .ignoresSafeArea()
+            VStack {
+                Spacer()
+                CallCaptions(
+                    messages: model.messages,
+                    volatileTranscript: model.volatileTranscript,
+                    isTypingVisible: model.phase == .thinking,
+                    failure: model.failure
+                )
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .toolbar {
+            ToolbarItem(placement: .principal) {
+                ConversationHeader(displayName: model.characterName)
+            }
+            ToolbarItem(placement: .bottomBar) {
+                Button("これまでの会話", systemImage: "text.bubble") {
+                    isShowingHistory = true
+                }
+            }
+        }
+        .sheet(isPresented: $isShowingHistory) {
+            NavigationStack {
+                MessageList(messages: model.messages)
+                    .navigationTitle("これまでの会話")
+                    .toolbarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .topBarTrailing) {
+                            Button(role: .close) {
+                                isShowingHistory = false
+                            }
+                        }
+                    }
+            }
+        }
+    }
+
+    private var connected: some View {
+        MessageList(
+            messages: model.messages,
+            volatileTranscript: model.volatileTranscript,
+            isTypingVisible: model.phase == .thinking,
+            failure: model.failure
+        )
+        .navigationTitle(model.characterName)
+        .navigationSubtitle("ELF-MN1 に表示しています")
     }
 }

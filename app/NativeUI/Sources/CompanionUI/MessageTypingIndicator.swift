@@ -1,6 +1,7 @@
 /*
 Apple の公式のサンプル「Integrating your messaging app with Apple Intelligence」（UnicornChat）の
 UnicornChat/Views/Message/MessageTypingIndicator.swift をそのまま写したもの。
+アバターの画面の字幕（CallCaptions）に置くときだけ、下地を MessageBubble と同じ明るい外観の Liquid Glass にする（onCharacter）。
 Copyright © 2026 Apple Inc. ライセンスは LICENSES/UnicornChat.txt。
 */
 
@@ -12,6 +13,9 @@ struct MessageTypingIndicator: View {
     private let dotSize: CGFloat = 8
     private let dotSpacing: CGFloat = 6
     private let animationDuration: Double = 0.6
+
+    var onCharacter = false
+    @Environment(\.colorScheme) private var colorScheme
 
     @State private var isAnimating = false
 
@@ -37,8 +41,10 @@ struct MessageTypingIndicator: View {
         .padding()
         .background(
             RoundedRectangle(cornerRadius: 24, style: .continuous)
-                .fill(Color(.systemGray5))
+                .fill(onCharacter ? Color.clear : Color(.systemGray5))
         )
+        .glassEffect(onCharacter ? .regular : .identity, in: .rect(cornerRadius: 24))
+        .environment(\.colorScheme, onCharacter ? .light : colorScheme)
         .onAppear {
             isAnimating = true
         }

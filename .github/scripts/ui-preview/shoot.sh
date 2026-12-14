@@ -25,7 +25,19 @@ for device in "${devices[@]}"; do
     xcrun simctl ui "$udid" appearance "$appearance"
     for scene in "$@"; do
       xcrun simctl terminate "$udid" "$bundle" 2> /dev/null || true
+      ready="$(xcrun simctl get_app_container "$udid" "$bundle" data)/Documents/ui-preview-ready"
+      rm -f "$ready"
       xcrun simctl launch "$udid" "$bundle" -scene "$scene" > /dev/null
+      # アプリが画面を描き始めたときに置く印を待つ。決めた秒数だけ待つと、起動が遅れたときに黒い画面が撮れた。
+      for _ in $(seq 60); do
+        [ -e "$ready" ] && break
+        sleep 1
+      done
+      if [ ! -e "$ready" ]; then
+        echo "::error::$slug-$scene-$appearance: 60 秒待っても、アプリが画面を描き始めなかった" >&2
+        exit 1
+      fi
+      # 描き始めてから、吹き出しの出る動きが落ち着くまで待つ。
       sleep 3
       xcrun simctl io "$udid" screenshot "$out/$slug-$scene-$appearance.png" > /dev/null
       echo "撮った: $slug-$scene-$appearance.png"
