@@ -128,6 +128,7 @@ ChatdollKit（v0.8.16、app/Assets/ChatdollKit/VENDOR.md）は改変せずに写
 | AvatarGestures | LLMContentProcessor.HandleSplittedText | 返答のストリームでタグだけが先に届くと、LLMContentProcessor が声の無い項目に切り分け、AIAvatar がその項目に StartIdlingOnEnd を立てるので、身振りが動き出す前に待機で上書きされた。声の無い項目では StartIdlingOnEnd を下ろす。あわせて、出した身振りと表情の名前をログに出す | LLMContentProcessor の文の切り分けと、AIAvatar が StartIdlingOnEnd を立てる条件 |
 | CompanionScreen | DialogProcessor.OnErrorAsync | 返事を受け取れなかったことを画面に出す。AIAvatar が Awake で入れる、エラーのときに声と表情を返す既定の処理は残す | AIAvatar の Awake の OnErrorAsync |
 | ReportingSpeechSynthesizer | AIAvatarKitSpeechSynthesizer を継承し、DownloadAudioClipAsync(text, parameters, token) を差し替える | 基底は POST /synthesize の失敗を LogError に出して null を返すだけで OnErrorAsync に届かないので、失敗を画面に出す。また基底は [face:名前]（parameters["style"]）を送らないので、要求の本文を組み直して style_info を足し、送信は基底の DownloadAudioClipAsync(url, data, headers, token) に任せる | 基底の要求の本文（text、language）と、空の文の判定。この 2 つは写しているので、基底が変わっても気づけない |
+| SentryFilter | Sentry の SetBeforeSend（ChatdollKit の LogError の文を前方一致で見る） | 止めたときの取り消しを ChatdollKit が catch して LogError に出し、Sentry のエラーになる。次の 2 つの文で始まるイベントを送らない。"Error at Say: The operation was canceled."（SpeechController.cs の Say の catch）と、"Error occured while processing AIAvatarKit text-to-speech: System.OperationCanceledException"（AIAvatarKitSpeechSynthesizer.cs の DownloadAudioClipAsync の catch） | 2 つの catch の LogError の文。文が変わると前方一致に当たらず、取り消しのたびに Sentry のエラーに戻る。取り消しが TaskCanceledException の形で来ても当たらない |
 
 AvatarGestures.Register は、AvatarBootstrap.Start が 1 回だけ出す AvatarReady から呼ばれる。2 回呼ぶと上の 2 つが重ねがけになるので、アバターを読み直す作りにするときは、Register を 1 回だけ受ける形にする。
 
