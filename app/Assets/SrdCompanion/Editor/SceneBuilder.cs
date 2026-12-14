@@ -114,7 +114,7 @@ namespace SrdCompanion.Editor
                 ("loader", loader),
                 ("buildInfo", label));
             UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, framing.Frame);
-            var srdManager = AddSpatialRealityDisplay(camera, modelController);
+            var srdManager = AddSpatialRealityDisplay(camera, bootstrap);
             AddLookAt(camera, srdManager, bootstrap);
 
             // 合図の言葉なしで、1 文字でも聞き取れたら会話を始める。アバターが話している間は認識を止める
@@ -137,8 +137,8 @@ namespace SrdCompanion.Editor
 
         // ELF-MN1 の表示は Sony の SRD プラグインの PortraitSRDisplayManager に任せる（同梱の Quickstart のとおり、プレハブを
         // そのまま置く）。接続はサンプルと同じく手で行うので IsAutoConnectEnabled を切り、つながるまでは無効にしておく
-        // （SrdDisplaySwitch）。
-        static SRD.Core.PortraitSRDManager AddSpatialRealityDisplay(Camera camera, ModelController modelController)
+        // （SrdDisplaySwitch）。アバターの大きさと位置は、読み込まれたときに SrdViewSpaceFit が View Space に合わせる。
+        static SRD.Core.PortraitSRDManager AddSpatialRealityDisplay(Camera camera, AvatarBootstrap bootstrap)
         {
             var srdPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(SrdManagerPrefabPath)
                 ?? throw new InvalidOperationException($"SRD プラグインのプレハブ {SrdManagerPrefabPath} を読めない");
@@ -147,8 +147,10 @@ namespace SrdCompanion.Editor
             srdManager.gameObject.SetActive(false);
             Set(new GameObject(nameof(SrdDisplaySwitch)).AddComponent<SrdDisplaySwitch>(),
                 ("manager", srdManager),
-                ("screenCamera", camera),
-                ("modelController", modelController));
+                ("screenCamera", camera));
+            var fit = new GameObject(nameof(SrdViewSpaceFit)).AddComponent<SrdViewSpaceFit>();
+            Set(fit, ("manager", srdManager));
+            UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, fit.Fit);
             return srdManager;
         }
 

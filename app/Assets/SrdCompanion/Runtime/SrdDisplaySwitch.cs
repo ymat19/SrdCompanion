@@ -1,5 +1,3 @@
-using System.Collections;
-using ChatdollKit.Model;
 using SRD.Core;
 using SRD.Utils;
 using UnityEngine;
@@ -16,19 +14,9 @@ namespace SrdCompanion
         // マネージャーが有効だとつながっていなくても Main Camera の上に描くため。
         [SerializeField] PortraitSRDManager manager;
         [SerializeField] Camera screenCamera;
-        [SerializeField] ModelController modelController;
 
         int screenCullingMask;
         bool connecting;
-        // アバターがこれまでに占めた範囲（Presence の向きの座標で、世界の大きさ）。待機アニメーションや髪の揺れで
-        // 広がるたびに合わせ直すので、縮めない。
-        bool watching;
-        Vector3 seenMin;
-        Vector3 seenMax;
-        bool fitting;
-        int fitCount;
-        bool logPending;
-        float lastLog;
 
         void Start()
         {
@@ -55,18 +43,6 @@ namespace SrdCompanion
         {
             Debug.Log($"[SRD] Display.displays.Length が変わった: {Display.displays.Length}");
             TryConnect("画面の増減");
-        }
-
-        void Update()
-        {
-            if (!manager.IsConnectionActive || modelController.AvatarModel == null || manager.DisplayEdges == null) return;
-            if (!watching)
-            {
-                Watch(modelController.AvatarModel);
-                return;
-            }
-            if (!fitting && Accumulate(modelController.AvatarModel)) StartCoroutine(Fit());
-            if (logPending && Time.unscaledTime - lastLog >= 1f) LogFit();
         }
 
         void OnDeviceCount(uint count)
@@ -101,7 +77,6 @@ namespace SrdCompanion
             manager.GetDisplayVersion(out var displayVersion);
             Debug.Log($"[SRD] 接続した: runtime {runtimeVersion} display {displayVersion}");
             screenCamera.cullingMask = 0;
-            watching = false;
         }
 
         void OnError(SRDApplicationContext.SRDErrorType error)
@@ -124,107 +99,6 @@ namespace SrdCompanion
                 Debug.Log($"[SRD] 端末の画面に戻した: {reason}");
             }
             screenCamera.cullingMask = screenCullingMask;
-            watching = false;
         }
-
-        // Sony の文書（Spatial Clipping）の "Basically you should arrange the objects so that they do not come out of
-        // the Spatial Reality Display View Space." に従い、アバター全体を、プラグインの Gizmo が青い箱で描く
-        // View Space に収める。箱の手前の面より手前に出た所は Spatial Clipping で切られ、断面が見える（ビルド 338）。
-        // 余裕の取り方は Sony の文書に無いので、収まることだけを条件にする。
-        void Watch(GameObject avatar)
-        {
-            // プレハブでは見る人（WatcherAnchor）が -Z の側から +Z を見ていて、UniVRM 0.x のアバターは +Z を向くので、
-            // マネージャーを Y 軸で 180 度回す。
-            manager.transform.rotation = Quaternion.Euler(0f, 180f, 0f);
-            // 既定の SkinnedMeshRenderer の範囲は読み込んだときに決まった値のままなので、動いた姿勢の範囲を
-            // 毎フレーム計算させる（Unity の Renderer.localBounds の文書）。
-            foreach (var skinned in avatar.GetComponentsInChildren<SkinnedMeshRenderer>())
-            {
-                skinned.updateWhenOffscreen = true;
-            }
-            seenMin = Vector3.positiveInfinity;
-            seenMax = Vector3.negativeInfinity;
-            fitCount = 0;
-            watching = true;
-        }
-
-        // いまのフレームのアバターの範囲を、これまでの範囲に足す。広がったら true。
-        bool Accumulate(GameObject avatar)
-        {
-            var toPresence = Quaternion.Inverse(manager.Presence.rotation);
-            var grew = false;
-            foreach (var renderer in avatar.GetComponentsInChildren<Renderer>())
-            {
-                if (!renderer.enabled || !renderer.gameObject.activeInHierarchy) continue;
-                var b = renderer.bounds;
-                for (var i = 0; i < 8; i++)
-                {
-                    var corner = toPresence * new Vector3(
-                        (i & 1) == 0 ? b.min.x : b.max.x,
-                        (i & 2) == 0 ? b.min.y : b.max.y,
-                        (i & 4) == 0 ? b.min.z : b.max.z);
-                    var min = Vector3.Min(seenMin, corner);
-                    var max = Vector3.Max(seenMax, corner);
-                    grew |= min != seenMin || max != seenMax;
-                    seenMin = min;
-                    seenMax = max;
-                }
-            }
-            return grew;
-        }
-
-        // View Space の箱（Presence の中の座標）。DisplayEdges の 4 隅は Presence の子で、手前の下の辺と奥の上の辺なので、
-        // それを囲む箱が Gizmo の箱になる。
-        (Vector3 min, Vector3 max) ViewSpaceBox()
-        {
-            var edges = manager.DisplayEdges;
-            var corners = new[] { edges.LeftUp, edges.LeftBottom, edges.RightUp, edges.RightBottom };
-            var min = Vector3.positiveInfinity;
-            var max = Vector3.negativeInfinity;
-            foreach (var corner in corners)
-            {
-                min = Vector3.Min(min, corner.localPosition);
-                max = Vector3.Max(max, corner.localPosition);
-            }
-            return (min, max);
-        }
-
-        IEnumerator Fit()
-        {
-            fitting = true;
-            var (boxMin, boxMax) = ViewSpaceBox();
-            // SRDViewSpaceScale が 1 のときの、箱の世界での大きさ（Presence はマネージャーの大きさと機器ごとの倍率を持つ）。
-            var unit = manager.Presence.lossyScale.x / manager.SRDViewSpaceScale;
-            var box = (boxMax - boxMin) * unit;
-            var size = seenMax - seenMin;
-            manager.SRDViewSpaceScale = Mathf.Max(size.x / box.x, size.y / box.y, size.z / box.z);
-            // マネージャーは自分の Update で SRDViewSpaceScale を transform の大きさに当てる。
-            yield return null;
-            var boxCenter = manager.Presence.TransformPoint((boxMin + boxMax) / 2f);
-            var avatarCenter = manager.Presence.rotation * ((seenMin + seenMax) / 2f);
-            manager.transform.position += avatarCenter - boxCenter;
-            fitCount++;
-            logPending = true;
-            fitting = false;
-        }
-
-        // 広がるたびに合わせ直すので、ログは 1 秒に 1 回までにまとめる。
-        void LogFit()
-        {
-            logPending = false;
-            lastLog = Time.unscaledTime;
-            var (boxMin, boxMax) = ViewSpaceBox();
-            var toPresence = Quaternion.Inverse(manager.Presence.rotation);
-            var worldMin = toPresence * manager.Presence.TransformPoint(boxMin);
-            var worldMax = toPresence * manager.Presence.TransformPoint(boxMax);
-            var lower = Vector3.Min(worldMin, worldMax);
-            var upper = Vector3.Max(worldMin, worldMax);
-            var inside = Inside(lower.x, seenMin.x) && Inside(lower.y, seenMin.y) && Inside(lower.z, seenMin.z)
-                && Inside(seenMax.x, upper.x) && Inside(seenMax.y, upper.y) && Inside(seenMax.z, upper.z);
-            Debug.Log($"[SRD] 表示の空間: {upper - lower:F3}（SRDViewSpaceScale {manager.SRDViewSpaceScale:F2}、"
-                + $"箱 {(boxMax - boxMin):F4}）、アバターの範囲: {seenMax - seenMin:F3}、収まっている: {inside}（合わせた回数 {fitCount}）");
-        }
-
-        static bool Inside(float low, float high) => low <= high || Mathf.Approximately(low, high);
     }
 }
