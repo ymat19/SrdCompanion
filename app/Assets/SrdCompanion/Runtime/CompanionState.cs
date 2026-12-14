@@ -30,8 +30,10 @@ namespace SrdCompanion
 
         public Phase Current { get; private set; } = Phase.Starting;
         public List<Message> Conversation { get; } = new();
-        // 最後の失敗の、内部の詳しい文（確認用の画面にだけ出す）。利用者には ErrorRaised の短い文を Toast で出す。
+        // 最後の失敗の、内部の詳しい文（確認用の画面にだけ出す）。利用者には ErrorMessage の短い文を画面に出す。
         public string LastError { get; private set; }
+        // 利用者に読ませる最後の失敗の短い文。画面の字幕の中に、利用者の次の発言まで出す。
+        public string ErrorMessage { get; private set; }
         bool errorShownThisTurn;
         // 確認用の画面に出す値（マイクの許可、音量、エンジン、ELF-MN1 の接続など）。名前ごとに最新の値だけを持つ。
         public SortedDictionary<string, string> Diagnostics { get; } = new();
@@ -50,6 +52,7 @@ namespace SrdCompanion
         {
             Conversation.Add(new Message { Speaker = Speaker.User, Text = text });
             errorShownThisTurn = false;
+            ErrorMessage = null;
             Changed?.Invoke();
         }
 
@@ -73,8 +76,10 @@ namespace SrdCompanion
         {
             if (detail == LastError && errorShownThisTurn) return;
             LastError = detail;
+            ErrorMessage = message;
             errorShownThisTurn = true;
             ErrorRaised?.Invoke(message);
+            Changed?.Invoke();
         }
 
         public void SetDiagnostic(string name, string value)

@@ -1,0 +1,17 @@
+/* CompanionScreen の並べ方。値は App UI のテーマのトークンだけを使い、こちらで数字を決めない。 */
+
+/* 字幕と会話の一覧の、画面の端からの余白。App UI の Toast の入れ物（.appui-popup-notification）と同じ。 */
+.companion-messages {
+    padding-left: var(--appui-sizing-300);
+    padding-right: var(--appui-sizing-300);
+}
+
+/* 吹き出しの上下の間隔。App UI の ThreadMessage（.appui-thread-message）と同じ。 */
+.companion-bubble {
+    margin: var(--appui-alias-control-gap-lg) 0;
+}
+
+/* 下のボタンどうしの間隔。App UI の部品の間隔（alias-control-gap-lg）。 */
+.companion-action {
+    margin: 0 var(--appui-alias-control-gap-lg);
+}

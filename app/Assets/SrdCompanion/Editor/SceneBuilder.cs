@@ -45,9 +45,8 @@ namespace SrdCompanion.Editor
             var scene = EditorSceneManager.NewScene(NewSceneSetup.DefaultGameObjects, NewSceneMode.Single);
 
             var camera = Camera.main;
-            camera.clearFlags = CameraClearFlags.SolidColor;
-            // カメラは CompanionScreen の Image に描かれる。背景を透かして、App UI の Panel の既定の背景を見せる。
-            camera.backgroundColor = Color.clear;
+            // カメラは画面いっぱいに直接描き、CompanionScreen の UI をその上に重ねる（replika-2 の型）。背景は Unity の既定の Skybox。
+            camera.clearFlags = CameraClearFlags.Skybox;
             var framing = camera.gameObject.AddComponent<CameraFraming>();
 
             Set(new GameObject(nameof(StartupLog)).AddComponent<StartupLog>(), ("buildInfo", settings.BuildInfo));
@@ -81,7 +80,7 @@ namespace SrdCompanion.Editor
                 ("ApiKey", settings.AppToken),
                 ("User", "owner"));
             var listener = avatar.AddComponent<SpeechAnalyzerListener>();
-            var (screen, userWindow, characterWindow) = AddScreen(settings, camera, aiAvatar, listener);
+            var (screen, userWindow, characterWindow) = AddScreen(settings, aiAvatar, listener);
             Set(avatar.AddComponent<ReportingSpeechSynthesizer>(),
                 ("EndpointUrl", settings.BackendUrl + "/synthesize"),
                 ("ApiKey", settings.AppToken),
@@ -186,7 +185,7 @@ namespace SrdCompanion.Editor
         // iPad と iPhone の画面は UI Toolkit の UIDocument に、Unity 公式の App UI で描く。PanelSettings のテーマは
         // App UI の既定（App UI.tss）に同梱の日本語の書体を当てたもの（CompanionTheme.tss）、大きさの扱いは
         // App UI のサンプル（UI Kit）の PanelSettings と同じ値にする（Reference DPI は、App UI が端末の値に直す）。
-        static (CompanionScreen, ScreenMessageWindow, ScreenMessageWindow) AddScreen(Settings settings, Camera camera, AIAvatar aiAvatar, SpeechAnalyzerListener listener)
+        static (CompanionScreen, ScreenMessageWindow, ScreenMessageWindow) AddScreen(Settings settings, AIAvatar aiAvatar, SpeechAnalyzerListener listener)
         {
             var theme = AssetDatabase.LoadAssetAtPath<ThemeStyleSheet>(ThemePath)
                 ?? throw new InvalidOperationException($"画面のテーマ {ThemePath} を読めない");
@@ -203,7 +202,6 @@ namespace SrdCompanion.Editor
             var screen = screenObject.AddComponent<CompanionScreen>();
             Set(screen,
                 ("document", document),
-                ("screenCamera", camera),
                 ("aiAvatar", aiAvatar),
                 ("listener", listener),
                 ("avatarDisplayName", settings.AvatarName),

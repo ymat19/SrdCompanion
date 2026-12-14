@@ -1,5 +1,7 @@
 /* App UI の既定のテーマに、日本語の字形を持つ同梱の書体を当てる（App UI の文書 custom-typography の手順）。 */
 @import url("/Packages/com.unity.dt.app-ui/PackageResources/Styles/Themes/App UI.tss");
+/* 画面の並べ方（CompanionScreen）。 */
+@import url("/Assets/SrdCompanion/UI/CompanionScreen.uss");
 
 :root {
     --appui-font-weights-100: url("/Assets/SrdCompanion/Fonts/NotoSansJP-Regular.otf");
