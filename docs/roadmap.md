@@ -25,7 +25,6 @@ flowchart LR
   S51["5-1<br/>表情と身振り"]:::done
   SE["エモートと作者の表情<br/>Item 28"]:::now
   SC["声色<br/>Item 30"]:::now
-  SW["返答を待つ間の動き"]:::next
   SG["未使用の身振りの追加"]:::next
   SP["返答の間"]:::now
   S52["5-2<br/>割り込み"]:::next
@@ -33,7 +32,7 @@ flowchart LR
   SV["声の選択"]:::next
   SO["服装の切り替え"]:::next
   SL["家具と暮らしの動き"]:::next
-  S0 --> S1 --> S21 --> S22 --> S3 --> S4 --> SR --> S51 --> SE --> SC --> SW --> SG --> SP --> S52 --> S6 --> SV --> SO --> SL
+  S0 --> S1 --> S21 --> S22 --> S3 --> S4 --> SR --> S51 --> SE --> SC --> SG --> SP --> S52 --> S6 --> SV --> SO --> SL
 ```
 
 緑は済んだ回、黄は作っている回、青はまだの回を表す。
@@ -54,7 +53,7 @@ flowchart LR
 | 5-1 表情と身振り | 返答に合った表情と身振りになる | どちらも、返答に付くタグ（`[face:Joy]` など）で決まる。身振りは Anime Girl Idle Animations（53 本。うなずきや首かしげなどの加算のレイヤー 13 本、手を振るなどの一度きりの身振り、感情ごとの待機 30 本）を、ChatdollKit の ModelController にそのまま渡す | 済み（ビルド 346） |
 | エモートと作者の表情（Item 28） | 返答に合わせて、IMERIS の作者が作った表情（VRChat 用の 19 個）とエモートが出る | 作者の VRChat 用のパッケージの表情の .anim の、モーフと Weight の組み合わせを、IMERIS.json から読み込み時に VRM の BlendShapeClip として足し、5-1 と同じく返答のタグ [face:名前] で出す | 一部。15 個を登録した。作者の表情が 12 個（Niko、Wink、Close eye、Ha、Hau、Jito、Jito 2、Tehe、Angry（VRM の Angry の中身を作者のものに差し替え）、Shock、Surprised、Tear）、エモート単独が 3 個（emotion_spark、emotion_sweat、emotion_sweat 2）。この 15 個は、iPhone 17 Pro Max と iPhone 14 Plus の画面の大きさと iPad で、記号が端で切れないことを測った。iPhone の画面（iPhone 17 Pro Max の大きさで測った）で記号が端で切れる 9 個（Smile、Doya、Shy、Awawa、Nice、Sleep、emotion_question、emotion_music、emotion_yuge）は、iPad と ELF-MN1 では切れないが、扱いをオーナーに聞いていて、保留 |
 | 声色（Item 30） | 返答の表情（Joy、Sorrow、Angry）に合わせて、Nagi の声色が変わる | アプリが [face:名前] を /synthesize の style_info で送り、バックエンドが Aniwaffle の感情タグ（happy、sad、angry）で文を包む（architecture.md の「声色」）。Fun は Aniwaffle に当たるタグが無いので付けない | 作っている（バックエンドは本番にデプロイ済み 3439193。アプリの側はまだビルドに入っていない） |
-| 返答を待つ間の動き（案） | 話し終えてから返答が始まるまでの間、IMERIS が考えている表情と身振り（Anime Girl Idle Animations の think_01 など）になり、固まって見えない | ChatdollKit の AIAvatar.ProcessingPresentations（LLM の応答を待つ間に出す表情・身振り）を使っていない | まだ |
+| 返答を待つ間の動き（採らない） | 話し終えてから返答が始まるまでの間、IMERIS が考えている表情と身振りになり、固まって見えない | ChatdollKit の AIAvatar.ProcessingPresentations（LLM の応答を待つ間に出す表情・身振り）。いまの待ち（本物のバックエンドで、最初の声まで 2.4〜3.0 秒）に合う形が無かった。作者のデモの形（concern + nod を 20 秒）は、最初の文に [anim:] の無い返答で、2 つ目の文の声が身振りの終わりまで止まる（約 15 秒）。待ちより短い形（0.3 秒 + 2.5 秒）は、声の直前か話の途中で腕を下ろし、concern は前腕が胸にめり込む。待ちより長い頭だけの形（tilt_neck、look_away、nod を 3.5 秒）は、待ち 1.5 秒で [anim:] の無い返答の文の間が 0.10 秒から 0.30〜0.40 秒に延びる。作者のコメントのとおり、返答に時間がかかるとき向けの機能 | 採らない（Item 31。ブランチ ymat19/processing-presentation に残す） |
 | 未使用の身振りの追加（案） | 返答に合う身振りが増える | Anime Girl Idle Animations のうち、登録した 15 本（待機 3 本と身振り 12 個）以外を、5-1 と同じ形で IMERIS.json に足す。Item 28 で表情も増える | まだ |
 | 返答の間（案） | 返答の文と文の間に、自然な間が入る | ChatdollKit の ModelController は `[pause:秒]` のタグで次の声の前に間を入れる（ModelController.cs:271-278、SpeechController.cs:56-80）。character.md に、ChatdollKit のデモのプロンプトに沿って、1 つの返答に多くて 1 個、改行せずに文の終わりの記号の後ろに書く、と足した | 作っている（ブランチ ymat19/pause-tag。ローカルの本物のバックエンドで 10 往復: 9 往復に 1 個ずつ付き、効かない間 0 件。間の前の声と声の間は 0.9〜1.2 秒で、ほかの 0.4 秒より長い。最初の声までの時間は main と変わらない） |
 | 5-2 割り込み（案） | 返答の途中で話しかけると止まる。返答の声を聞いているだけでは止まらない。物音や聞き違いで会話が始まらない | コアは iOS のエコー除去（AVAudioEngine の inputNode.setVoiceProcessingEnabled を使っていない）。割り込みの表と裏。足りなければ返答も Swift 側で鳴らす（2〜5 日の追加）。誤反応は、SpeechTranscriber の transcriptionConfidence（信頼度）と SpeechAnalyzer の SpeechDetector（声の有無の判定）で減らす。どれもいまは使っていない | まだ |
