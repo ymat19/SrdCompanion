@@ -10,29 +10,6 @@
     bottom: 0;
 }
 
-/* 下の白い帯（reality-5 の下の欄の、アイコンの 1 列だけの白い帯）。上端は CompanionScreen が状態の文字の上端に合わせる。 */
-.companion-scrim {
-    position: absolute;
-    left: 0;
-    right: 0;
-    bottom: 0;
-    background-color: var(--appui-color-white);
-}
-
-/* 帯の上の短いフェード。高さは、一覧の上端のフェード（companion-conversation__fade）と同じ sizing-600。 */
-.companion-scrim__fade {
-    position: absolute;
-    left: 0;
-    right: 0;
-    bottom: 100%;
-    height: var(--appui-sizing-600);
-    -unity-background-scale-mode: stretch-to-fill;
-}
-
-.companion--connected .companion-scrim {
-    display: none;
-}
-
 /* 見出し（characterai-2 の、上の中央の名前と右の小さなボタン）。 */
 .companion-header {
     flex-shrink: 0;
@@ -103,7 +80,7 @@
     background-color: var(--appui-color-purple-1300);
 }
 
-/* 相手の白い吹き出しは、白い帯の上でも形が分かるように、iriam-1 のコメントの吹き出しの細いアクセントの縁を付ける。
+/* 相手の白い吹き出しは、白い服の上でも形が分かるように、iriam-1 のコメントの吹き出しの細いアクセントの縁を付ける。
    色は利用者の吹き出しと同じ purple の tint、太さは App UI の部品の縁（alias-control-border-width）。 */
 .companion-bubble {
     border-width: var(--appui-alias-control-border-width);
@@ -140,8 +117,8 @@
 }
 
 .companion--connected .companion-bubble--user {
-    /* 利用者は、通話の画面と同じ色の吹き出し（chatgpt-1、chatgpt-ipad-1 の右寄せの吹き出し）。 */
-    background-color: var(--appui-color-purple-1300);
+    /* 利用者は、ダークの灰色の地に白い文字（chatgpt-1 のダーク、chatgpt-ipad-1）。 */
+    background-color: var(--appui-backgrounds-300);
     padding-left: var(--appui-spacing-300);
     padding-right: var(--appui-spacing-300);
 }
@@ -151,7 +128,7 @@
 }
 
 .companion--connected .companion-bubble--user .companion-bubble__text {
-    color: var(--appui-foregrounds-100);
+    color: var(--appui-color-white);
 }
 
 /* 下の欄（characterai-2 の最下段）。ホームインジケーターの上に余白を取る。 */
@@ -162,7 +139,7 @@
     padding-bottom: var(--appui-spacing-400);
 }
 
-/* 状態の文字は大きく（characterai-2 の「Listening...」）、白い帯の上で App UI の文字の色（reality-5 の、白い帯の上の濃いアイコン）。 */
+/* 状態の文字は大きく（characterai-2 の「Listening...」）。色は、白い服と明るい空の上で読める App UI の文字の色。 */
 .companion-dock__status {
     color: var(--appui-foregrounds-100);
     margin-bottom: var(--appui-spacing-200);
@@ -200,19 +177,9 @@
     background-color: var(--appui-destructive-100);
 }
 
-/* 中央の波形の記号（replika-2 の下の中央）。大きさは左右の丸いボタンと揃え、色は白い帯の上の App UI の文字の色。 */
+/* 中央の波形の記号（replika-2 の下の中央）。大きさは左右の丸いボタンと揃え、色は白い服と明るい空の上で読める App UI の文字の色。 */
 .companion-dock__voice {
     width: var(--appui-sizing-800);
     height: var(--appui-sizing-800);
     --unity-image-tint-color: var(--appui-foregrounds-100);
-}
-
-/* 接続中は、アバターの後ろの空がなく、Panel の地の上に並ぶ。地は cotomo-1 の、ごく薄い色味の白に合わせ、
-   App UI のパレットの purple のいちばん明るい tint にする。見出しの名前は、その地の上で App UI の文字の色。 */
-.companion--connected {
-    background-color: var(--appui-color-purple-1500);
-}
-
-.companion--connected .companion-header__name {
-    color: var(--appui-foregrounds-100);
 }
