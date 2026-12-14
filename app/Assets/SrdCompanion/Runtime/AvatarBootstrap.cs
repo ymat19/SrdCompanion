@@ -3,7 +3,6 @@ using System.IO;
 using ChatdollKit.Extension.VRM;
 using Cysharp.Threading.Tasks;
 using UnityEngine;
-using VRM;
 
 namespace SrdCompanion
 {
@@ -40,7 +39,6 @@ namespace SrdCompanion
         void OnCharacterReady(GameObject avatar)
         {
             framing.Frame(avatar.GetComponent<Animator>());
-            avatar.GetComponent<VRMLookAtHead>().Target = framing.transform;
             AvatarProfile.Parse(profile.text).Apply(avatar);
         }
     }

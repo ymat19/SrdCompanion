@@ -87,6 +87,11 @@ namespace SrdCompanion.Editor
                 ("manager", srdManager),
                 ("screenCamera", camera),
                 ("modelController", modelController));
+            // 視線と上半身の向きは AvatarLookAt（Final IK の LookAtIK）が決め、VRMLookAtHead の Target も入れる。
+            Set(new GameObject(nameof(AvatarLookAt)).AddComponent<AvatarLookAt>(),
+                ("modelController", modelController),
+                ("screenCamera", camera),
+                ("srdManager", srdManager));
             avatar.AddComponent<FaceController>();
             var speechController = avatar.AddComponent<SpeechController>();
             var dialogProcessor = avatar.AddComponent<DialogProcessor>();
