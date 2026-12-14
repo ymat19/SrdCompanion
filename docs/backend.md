@@ -64,7 +64,7 @@ Agent SDK の ClaudeSDKClient.query は発言を 1 つ受け取るだけで、�
 | RELAY_CHECK_MODEL | relay の起動時の確認に使うモデル。haiku | compose.yaml |
 | SENTRY_DSN_BACKEND | api と relay（Sentry のプロジェクト srdcompanion-backend） | 1Password の SrdCompanion / Sentry DSN backend / dsn |
 
-秘密は、docker compose の `--env-file` で渡すファイルから compose.yaml に差し込み、それぞれのサービスには上の表の「使う所」の名前だけを渡す。APP_TOKEN が無いと、api は誰も知らない乱数で全てのリクエストを断り、/health に出す。AIAvatarHttpServer は鍵が空だと認証を外すためである。
+秘密は、サービスごとのファイル（`$SECRETS_DIR/api.env` と `relay.env`）に上の表の「使う所」の名前だけを入れ、compose.yaml の env_file に format: raw で渡す。raw は値を展開も解釈もしないので、`$` や引用符を含む値もそのまま届く（Compose 2.30 から）。APP_TOKEN が無いと、api は誰も知らない乱数で全てのリクエストを断り、/health に出す。AIAvatarHttpServer は鍵が空だと認証を外すためである。
 
 ## /health
 
@@ -133,13 +133,13 @@ WebSocket は、最初の塊が文の長さによらず 0.4〜0.6 秒で届き�
 
 ## 手元で確かめる手順
 
-秘密は、[development.md の「秘密を読む」](development.md#秘密を読む)の手順で、ANIWAFFLE_API_KEY、CLAUDE_CODE_OAUTH_TOKEN、APP_TOKEN の 3 つを `$r/secrets.env` に読んでから、次を実行する。SENTRY_DSN_BACKEND は読まない。手元から送ったものが、自宅のホストの記録（環境 home）と混ざるためである。
+秘密は、[development.md の「秘密を読む」](development.md#秘密を読む)の手順で、APP_TOKEN と ANIWAFFLE_API_KEY を `$r/api.env` に、CLAUDE_CODE_OAUTH_TOKEN を `$r/relay.env` に読んでから（grep の名前と出力先を変えて 2 回）、次を実行する。SENTRY_DSN_BACKEND は読まない。手元から送ったものが、自宅のホストの記録（環境 home）と混ざるためである。
 
 ```sh
-sed -n "s/^APP_TOKEN='\(.*\)'$/Authorization: Bearer \1/p" $r/secrets.env > $r/auth.h
+sed -n 's/^APP_TOKEN=\(.*\)/Authorization: Bearer \1/p' $r/api.env > $r/auth.h
 
 cd backend
-nice -n 19 docker compose -p srdc-dev --env-file $r/secrets.env up -d --build
+SECRETS_DIR=$r nice -n 19 docker compose -p srdc-dev up -d --build
 curl -s localhost:8000/health    # status が ok になるまで数秒
 ```
 

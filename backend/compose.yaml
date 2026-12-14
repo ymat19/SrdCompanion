@@ -1,5 +1,6 @@
-# 秘密は docker compose --env-file で渡すファイルから差し込み、サービスごとに要る名前だけを渡す。
-# 自宅のホストでは deploy.sh が、復号した /run/srdcompanion/secrets.env と、版のタグ BACKEND_TAG を渡す。
+# 秘密は、サービスごとのファイル（$SECRETS_DIR/api.env と relay.env）から env_file の format: raw で渡す。
+# raw は値を展開も解釈もしないので、$ や引用符を含む値もそのまま届く（Compose 2.30 から）。
+# 自宅のホストでは deploy.sh が、復号したファイルの置き場所 SECRETS_DIR と、版のタグ BACKEND_TAG を渡す。
 x-backend: &backend
   image: ghcr.io/ymat19/srdcompanion-backend:${BACKEND_TAG:-latest}
   restart: unless-stopped
@@ -17,9 +18,9 @@ services:
       RELAY_URL: http://relay:8001
       DB_PATH: /data/aiavatar.db
       LLM_MODEL: sonnet
-      APP_TOKEN: ${APP_TOKEN:-}
-      ANIWAFFLE_API_KEY: ${ANIWAFFLE_API_KEY:-}
-      SENTRY_DSN_BACKEND: ${SENTRY_DSN_BACKEND:-}
+    env_file:
+      - path: ${SECRETS_DIR:?}/api.env
+        format: raw
     volumes:
       - history:/data
     depends_on:
@@ -30,8 +31,9 @@ services:
     command: ["uvicorn", "relay:app", "--host", "0.0.0.0", "--port", "8001", "--log-config", "logging.json"]
     environment:
       RELAY_CHECK_MODEL: haiku
-      CLAUDE_CODE_OAUTH_TOKEN: ${CLAUDE_CODE_OAUTH_TOKEN:-}
-      SENTRY_DSN_BACKEND: ${SENTRY_DSN_BACKEND:-}
+    env_file:
+      - path: ${SECRETS_DIR:?}/relay.env
+        format: raw
 
 volumes:
   history:

@@ -27,14 +27,14 @@ mise に寄せていないのは、Docker、git、Unity Hub とエディタで�
 
 ```sh
 r=/run/user/$(id -u)/srdc; install -d -m 700 $r; umask 077
-grep -E '^(ANIWAFFLE_API_KEY|APP_TOKEN)=' secrets.op.env | sed -E "s/=(.*)/='\\1'/" \
+grep -E '^(ANIWAFFLE_API_KEY|APP_TOKEN)=' secrets.op.env \
   | OP_SERVICE_ACCOUNT_TOKEN=$(cat ~/.config/op/srdcompanion-service-account-token) \
     mise exec -- op inject > $r/secrets.env
 # 使い終わったら
 rm -r $r
 ```
 
-`grep` の名前を、そのとき要るものに変える。`sed` で参照を単引用符で囲むので、読んだファイルは `NAME='値'` の形になり、docker compose の `--env-file` にそのまま渡せる（引用符がないと、compose は値の中の `$` を変数として展開して黙って壊す）。単引用符の中では `\` が直後の `'` を逃がすので、`'` か `\` を含む値はこの形では正しく渡らない。残りの回数は `mise exec -- op service-account ratelimit` で見える（この確認は数に入らない）。
+`grep` の名前を、そのとき要るものに変える。読んだファイルは `NAME=値` の形で、docker compose には env_file の format: raw で渡す（値の中の `$` や引用符を解釈させない。バックエンドの compose.yaml がこの形）。残りの回数は `mise exec -- op service-account ratelimit` で見える（この確認は数に入らない）。
 
 読んだ値には、App Store Connect の API キーや SSH 鍵、Unity の .ulf のように複数行にまたがるものがあり、読んだ出力を cut、grep、head、cat、sed などに通すと 2 行目以降がそのまま画面に出る。どの名前を読んだかは、参照だけが書かれた secrets.op.env の左辺で確かめ、読んだ出力には表示を伴うコマンドをかけない。値について確かめたいときは、変数に入れてからの長さ・行数・ハッシュだけを見て、先頭や末尾の数文字も出さない。
 

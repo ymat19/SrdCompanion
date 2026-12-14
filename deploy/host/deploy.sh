@@ -23,14 +23,17 @@ git -C "$src" reset --hard FETCH_HEAD
 
 # backend-secrets.yml が、このホストの公開鍵だけを受け手にして置いた暗号文。メモリ上にだけ復号する。
 install -d -m 0700 "$run"
-curl -fsSL -o "$run/secrets.env.age" "https://github.com/$repo/releases/download/backend-secrets/secrets.env.age"
-age -d -i /etc/srdcompanion/age-key.txt -o "$run/secrets.env.new" "$run/secrets.env.age"
-chmod 0600 "$run/secrets.env.new"
-mv "$run/secrets.env.new" "$run/secrets.env"
-rm "$run/secrets.env.age"
+# compose.yaml が、サービスごとのファイルを env_file（format: raw）で読む。
+for svc in api relay; do
+  curl -fsSL -o "$run/$svc.env.age" "https://github.com/$repo/releases/download/backend-secrets/$svc.env.age"
+  age -d -i /etc/srdcompanion/age-key.txt -o "$run/$svc.env.new" "$run/$svc.env.age"
+  chmod 0600 "$run/$svc.env.new"
+  mv "$run/$svc.env.new" "$run/$svc.env"
+  rm "$run/$svc.env.age"
+done
 
 cd "$src/backend"
-BACKEND_TAG="tree-$tree" docker compose --env-file "$run/secrets.env" up -d --remove-orphans
+SECRETS_DIR=$run BACKEND_TAG="tree-$tree" docker compose up -d --remove-orphans
 # 版のタグが付いたイメージは prune では消えないので、いまの版以外のタグを外してから消す。
 docker images --format '{{.Repository}}:{{.Tag}}' "$image" | awk -v keep="$image:tree-$tree" '/:tree-/ && $0 != keep' \
   | xargs -r docker rmi > /dev/null

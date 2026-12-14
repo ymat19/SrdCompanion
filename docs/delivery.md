@@ -119,7 +119,7 @@ sequenceDiagram
 | 置き場所 | 中身 | 権限 |
 |---|---|---|
 | /etc/srdcompanion/age-key.txt | setup.sh がホストの中で作った age の秘密鍵。ホストの外には出さない | root だけが読める |
-| /run/srdcompanion/secrets.env | 秘密の暗号文を上の鍵で復号した結果。メモリ上にだけ置き、docker compose の `--env-file` で渡す | root だけが読める |
+| /run/srdcompanion/api.env、relay.env | サービスごとの秘密の暗号文を上の鍵で復号した結果。メモリ上にだけ置き、compose.yaml が env_file の format: raw で読む | root だけが読める |
 | /usr/local/lib/srdcompanion/ | 取得と起動のスクリプト、systemd の unit と timer | create.sh が写す |
 | /var/lib/srdcompanion/repo | main の backend/ だけを取った浅いクローン | timer が毎回 main に合わせる |
 
@@ -160,7 +160,7 @@ flowchart LR
   OP["1Password<br/>保管庫 SrdCompanion"]:::stock
   IOS["ios-testflight<br/>ジョブごとに要る秘密だけを読む"]:::custom
   BS["backend-secrets<br/>ホストの公開鍵だけを受け手に age で暗号化"]:::custom
-  REL["リリース backend-secrets<br/>secrets.env.age（認証なしで取れる）"]:::stock
+  REL["リリース backend-secrets<br/>api.env.age と relay.env.age（認証なしで取れる）"]:::stock
   HOST["自宅のホスト<br/>自分の鍵で /run に復号"]:::custom
   DEV["開発機<br/>要る秘密だけを op inject で読む"]:::stock
   OP --> IOS
@@ -187,13 +187,13 @@ flowchart LR
 | match の合言葉と成果物の暗号化の鍵は、それぞれ独立した秘密にする | デプロイ鍵から導くと、デプロイ鍵を入れ替えたときに match の暗号まで解けなくなる結びつきが、外から読めない |
 | 自宅のホストは自分の中で age の鍵を作り、公開鍵だけを repo に置く。暗号文はリリースのアセットに置き、ホストが取りに行く | 自宅の LAN は外から開けず、ホストに秘密を手で置かない。GHCR ではなくリリースにしたのは、GHCR の新しいパッケージは非公開で作られて公開に変える API がなく、リリースならホストが curl 1 本で取れるため |
 
-秘密を足すときは、1Password に項目を作り、secrets.op.env に 1 行足して、使うジョブの op-load.py の引数に名前を足す。ホストに配るなら、[backend-secrets.yml](../.github/workflows/backend-secrets.yml) の BACKEND_SECRETS に足す。1Password の値を変えたら、ホストに配る物は backend-secrets を手で実行し直す。ホストに配るファイルは、値を単引用符で囲んだ `NAME='値'` の形にする。docker compose は `--env-file` の引用符のない値の中の `$` を変数として展開し、警告を出すだけで黙って壊すためである（公式の文書の .env の書式で、単引用符の値はそのまま使われる）。単引用符の中では `\` が直後の `'` を逃がすので、`'`、`\`、改行を含む値は、backend-secrets が暗号化の前に名前を添えて止める。1Password で値を作るときは、これらの文字を含めない。
+秘密を足すときは、1Password に項目を作り、secrets.op.env に 1 行足して、使うジョブの op-load.py の引数に名前を足す。ホストに配るなら、[backend-secrets.yml](../.github/workflows/backend-secrets.yml) の API_SECRETS か RELAY_SECRETS（使うサービスの方）に足す。1Password の値を変えたら、ホストに配る物は backend-secrets を手で実行し直す。ホストに配るファイルはサービスごとに分け（api.env と relay.env）、`NAME=値` の形のまま、compose.yaml の env_file の format: raw で読ませる。raw は値を展開も解釈もしないので、`$` や引用符を含む値もそのまま届く。1 行に 1 つの値なので、改行を含む値は配れない。
 
 ## ログ収集
 
 実機とホストで起きたことは、Sentry に集めて見る。ログはそれぞれの言語の標準の出し方で出し、Sentry の SDK がそれを拾って送る。アプリの Swift プラグインは os.Logger、Unity の C# は Debug.Log、バックエンドの api と relay は Python 標準の logging で出す。アプリは Sentry の Unity SDK（sentry-unity）、バックエンドは Python SDK（sentry-sdk）で送る。SDK の入れ方と初期化は、アプリは app/ の中、バックエンドは [backend.md](backend.md) にある。
 
-DSN はアプリ用とバックエンド用の 2 つで、秘密と同じく 1Password の項目 Sentry DSN app と Sentry DSN backend が正である。SENTRY_DSN_APP は、ios-testflight の export ジョブが読み、BACKEND_URL や APP_TOKEN と同じく環境変数で Unity の書き出しに渡す。SENTRY_DSN_BACKEND は、backend-secrets が BACKEND_SECRETS の 1 つとして自宅のホストに配り、compose.yaml の env_file で api と relay に入る。2 つの項目には、いまは https://0000000000000000000000000000000a@o0.ingest.sentry.io/0 という、形式だけ正しく、どこにも届かない仮の DSN が入っている。本物が届いたら項目の値を入れ替えるだけで、secrets.op.env の参照は変えない。仮の値を渡すための入力を ios-testflight の workflow_dispatch に足さなかったのは、本物に替えたあとに使われない入力が残るからである。
+DSN はアプリ用とバックエンド用の 2 つで、秘密と同じく 1Password の項目 Sentry DSN app と Sentry DSN backend が正である。SENTRY_DSN_APP は、ios-testflight の export ジョブが読み、BACKEND_URL や APP_TOKEN と同じく環境変数で Unity の書き出しに渡す。SENTRY_DSN_BACKEND は、backend-secrets が API_SECRETS と RELAY_SECRETS の両方に入れて自宅のホストに配り、compose.yaml の env_file で api と relay に入る。2 つの項目には、いまは https://0000000000000000000000000000000a@o0.ingest.sentry.io/0 という、形式だけ正しく、どこにも届かない仮の DSN が入っている。本物が届いたら項目の値を入れ替えるだけで、secrets.op.env の参照は変えない。仮の値を渡すための入力を ios-testflight の workflow_dispatch に足さなかったのは、本物に替えたあとに使われない入力が残るからである。
 
 アプリでは、Sentry の Unity SDK がシーンを読む前に初期化される。C# の例外と Debug.LogError は Sentry のイベントに、Debug.Log と警告は構造化ログ（Logs）になる。設定は app/Assets/SrdCompanion/Editor/SentryConfig.cs がビルドのたびにコードで作る。リリース名は srdcompanion@<版>+<ビルド番号>、環境名は testflight なので、どのビルドのログかを Sentry で絞れる。Swift の os.Logger は Sentry に届かない。そのため SrdSpeech.swift の出来事（許可、認識モデル、音声のセッション、マイクの状態、エラー）は、C# へのコールバックを経て TranscriptionView が Debug.Log に出し、構造化ログとして届く。os.Logger の方は subsystem com.ymat19.srdcompanion（category は permission、audio、speech）で、iPhone を Mac につないだときの Console で読める。
 
