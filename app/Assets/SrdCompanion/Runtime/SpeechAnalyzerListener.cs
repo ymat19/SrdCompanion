@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Concurrent;
 using System.Runtime.InteropServices;
+using ChatdollKit;
+using ChatdollKit.Dialog;
 using ChatdollKit.SpeechListener;
 using Cysharp.Threading.Tasks;
 using UnityEngine;
@@ -38,6 +40,12 @@ namespace SrdCompanion
         public Func<string, float, bool> BargeInCondition { get; set; }
         public bool IsRecording { get; private set; } = true;
         public bool IsVoiceDetected => false;
+        // 割り込みとみなす partial の文字数。ChatdollKit のストリームのリスナー（AIAvatarKitStreamSpeechListener）と同じ名前と既定。
+        public int BargeInMinTextLength = 2;
+
+        // 返答の間に partial で OnBargeIn を呼んだか（1 回の発話で 1 回だけ呼ぶ）。turn か final で戻す。
+        bool bargeInTriggered;
+        AIAvatar aiAvatar;
 
         // 話し終えたかは Swift 側が文字の変化で決めるので、ChatdollKit の録音の区切りの設定は使わない。
         public void ChangeSessionConfig(float silenceDurationThreshold = float.MinValue, float minRecordingDuration = float.MinValue, float maxRecordingDuration = float.MinValue)
@@ -69,6 +77,7 @@ namespace SrdCompanion
 
         void Start()
         {
+            aiAvatar = GetComponent<AIAvatar>();
 #if UNITY_IOS && !UNITY_EDITOR
             SrdSpeech_Start(OnNativeEvent, "ja-JP", silenceSeconds);
 #else
@@ -82,11 +91,57 @@ namespace SrdCompanion
             {
                 Log(e);
                 NativeEventReceived?.Invoke(e);
-                if (e.kind == "turn")
+                switch (e.kind)
                 {
-                    Deliver(e.text);
+                    case "partial":
+                        BargeIn(e.text);
+                        break;
+                    case "final":
+                        bargeInTriggered = false;
+                        break;
+                    case "turn":
+                        bargeInTriggered = false;
+                        Deliver(e.text);
+                        break;
+                    case "voiceProcessing":
+                        ApplyVoiceProcessing(e.text);
+                        break;
                 }
             }
+        }
+
+        // ChatdollKit のストリームのリスナー（AIAvatarKitStreamSpeechListener の partial）と同じ判定で、OnBargeIn を 1 回呼ぶ。
+        // 止めるかは AIAvatar が決める（会話のモードで返答中のときだけ止める）。
+        void BargeIn(string text)
+        {
+            if (bargeInTriggered || string.IsNullOrEmpty(text)) return;
+            var shouldBargeIn = BargeInCondition != null ? BargeInCondition(text, 0f) : text.Length >= BargeInMinTextLength;
+            if (!shouldBargeIn) return;
+            bargeInTriggered = true;
+            // 認識した文字は話した内容そのものなので、ログには長さだけを出す。AIAvatar が止めるのは返答中のときだけなので、
+            // そのときの状態も出す（返答していないときの発話と見分ける）。
+            Debug.Log($"[SpeechAnalyzerListener] 割り込み: partial {text.Length} chars で OnBargeIn を呼んだ（会話の状態 {aiAvatar?.DialogProcessor?.Status}）");
+            OnBargeIn?.Invoke();
+        }
+
+        // 返答の間も聞き取る（MicrophoneMuteBy を None にする）のは、Swift が voice processing（エコーキャンセル）を効かせている
+        // ときだけにする。効いていない経路（ELF-MN1 など）で聞き取ると、アバターが自分の声と会話を始める。ChatdollKit は
+        // MicrophoneMuteBy を返答の始めと終わりにその時点の値で読むだけなので、返答の途中で変えると、始めに止めた聞き取りが
+        // 終わりで戻らないか、残りの返答を聞き取ってしまう。切り替えたときに、いまの聞き取りを新しい値の返答中の状態に合わせる。
+        void ApplyVoiceProcessing(string text)
+        {
+            if (aiAvatar == null) return;
+            // 本文は SrdSpeech.swift の "enabled=<true|false> bypassed=<true|false>…"。読めなければ、安全な側（StopListener）にする。
+            var match = System.Text.RegularExpressions.Regex.Match(text ?? "", @"^enabled=(true|false) bypassed=(true|false)");
+            if (!match.Success) Debug.LogWarning($"[SpeechAnalyzerListener] voiceProcessing の本文を読めなかったので、返答の間は聞き取りを止める（{text}）");
+            var effective = match.Success && match.Groups[1].Value == "true" && match.Groups[2].Value == "false";
+            var next = effective ? AIAvatar.MicrophoneMuteStrategy.None : AIAvatar.MicrophoneMuteStrategy.StopListener;
+            if (aiAvatar.MicrophoneMuteBy == next) return;
+            aiAvatar.MicrophoneMuteBy = next;
+            var responding = aiAvatar.DialogProcessor != null && aiAvatar.DialogProcessor.Status != DialogProcessor.DialogStatus.Idling;
+            if (next == AIAvatar.MicrophoneMuteStrategy.None) StartListening();
+            else if (responding) StopListening();
+            Debug.Log($"[SpeechAnalyzerListener] MicrophoneMuteBy を {next} にした（voice processing {(effective ? "有効" : "無効")}、返答中 {responding}、聞き取り {IsRecording}、ミュート {!IsEnabled}）");
         }
 
         static void Log(SrdSpeechEvent e)
