@@ -9,26 +9,27 @@ using Text = Unity.AppUI.UI.Text;
 
 namespace SrdCompanion
 {
-    // iPad と iPhone の画面（1 つめのディスプレイ）。型は製品の画面 2 つに決め、どの部分が、どの画像
-    // （ui-survey/products/ の画像）のどの要素に当たるかを、組み立ての各所に書く。
+    // iPad と iPhone の画面（1 つめのディスプレイ）。外観はダークに固定する。型は製品の画面に決め、どの部分が、
+    // どの画像（ui-survey/products/ の画像）のどの要素に当たるかを、組み立ての各所に書く。
     //
     // アバターが端末の画面にいるとき（ELF-MN1 につないでいない）: 通話の画面の型（replika-2、characterai-2）。
     //   アバターを画面いっぱいに描き、UI をその上に重ねる。顔の上には何も置かず、字幕・状態・操作を下にまとめる。
-    //   アバターの後ろは、App UI のテーマの背景色のまま（characterai-2 の、人物の後ろが無地に近い暗い色の型）。
     // ELF-MN1 につないでいるとき（アバターは ELF-MN1 だけに出す）: ChatGPT の音声会話の画面の型（chatgpt-1、chatgpt-ipad-1）。
-    //   会話の一覧と、下の中央の状態と、操作の列。
+    //   会話の一覧と、下の中央の声の状態と、その左右の丸いボタン。
     //
-    // 部品は Unity 公式の App UI の出来合いのコンポーネント（Text、Heading、FloatingActionButton、Icon、Tray、Dialog）
-    // と既定のテーマのまま使う。App UI 2.3.3 には会話の吹き出しのコンポーネントが無い（会話の部品は ThreadMessage
-    // だけで、これは名前と本文を並べるコメント欄の行で、吹き出しではない）。吹き出しは VisualElement に Text を
-    // 載せ、色、余白、角丸、文字の大きさは App UI のテーマのトークンだけで決める（UI/CompanionScreen.uss）。
+    // 部品は Unity 公式の App UI の出来合いのコンポーネント（Text、Heading、FloatingActionButton、Avatar、Icon、
+    // IconButton、Tray）を使う。App UI 2.3.3 には会話の吹き出しのコンポーネントが無い（会話の部品は ThreadMessage
+    // だけで、これは名前と本文を並べるコメント欄の行で、吹き出しではない）。吹き出し・下の欄・見出しの見た目は
+    // UI/CompanionScreen.uss に、合わせた製品の画面と一緒に書く。
     public sealed class CompanionScreen : MonoBehaviour
     {
         // 確認用の値を、Sentry でも読めるよう、この間隔で 1 行にまとめてログに出す。
         const float SummaryInterval = 5f;
-        // 字幕の吹き出しの幅の上限。Apple の公式のサンプル FoundationModelsCoffeeGame の DialogBoxView が、
-        // キャラクターの描画の上に出す会話の欄に使う .frame(maxWidth: 350) と同じ値。
-        const float BubbleMaxWidth = 350f;
+        // 吹き出しの幅の上限（並べる欄の幅に対する割合）。replika-1 の吹き出しの最大の幅が、画面の幅の約 7〜8 割。
+        const float BubbleMaxWidthRatio = 0.8f;
+        // 接続中の一覧の段の幅の上限。Apple の公式のサンプル FoundationModelsCoffeeGame の DialogBoxView が会話の欄に
+        // 使う .frame(maxWidth: 350) の 2 本分。
+        const float ColumnMaxWidth = 700f;
 
         [SerializeField] UIDocument document;
         [SerializeField] Camera screenCamera;
@@ -42,13 +43,19 @@ namespace SrdCompanion
         Panel panel;
         VisualElement safeArea;
         Image avatarView;
+        VisualElement scrim;
+        VisualElement dock;
         Text subtitle;
+        VisualElement historyButton;
         VisualElement captions;
         ScrollView conversation;
         Text status;
+        Icon muteIcon;
+        Text muteLabel;
         Rect appliedSafeArea;
         float nextSummaryAt;
         bool displayConnected;
+        bool muted;
         string hearingText = "";
 
         void Start()
@@ -168,80 +175,131 @@ namespace SrdCompanion
         void Build()
         {
             // モバイル向けの App UI の公式のサンプル（Navigation）と同じく、大きさのコンテキストを large にする。
-            panel = new Panel { scale = "large" };
+            // 外観はダークに固定する（replika-2、characterai-2 の通話の画面は、どれも暗い）。
+            panel = new Panel { scale = "large", theme = "dark" };
             panel.style.width = Length.Percent(100);
             panel.style.height = Length.Percent(100);
             document.rootVisualElement.Add(panel);
 
             // アバターは、カメラが描く RenderTexture を、Panel いっぱいの Image に出す（replika-2 の、人物が画面いっぱいの型）。
-            // カメラの背景は透かし、後ろに App UI の Panel の背景色を見せる。
             avatarView = new Image();
-            avatarView.style.position = Position.Absolute;
-            avatarView.style.left = 0;
-            avatarView.style.top = 0;
-            avatarView.style.right = 0;
-            avatarView.style.bottom = 0;
+            avatarView.AddToClassList("companion-fill");
             avatarView.RegisterCallback<GeometryChangedEvent>(_ => ResizeAvatarTexture());
             panel.Add(avatarView);
+
+            // 下の操作の欄の後ろに、下に向かって暗くなる帯を敷く（replika-2、characterai-2 の下の欄）。
+            scrim = new VisualElement();
+            scrim.AddToClassList("companion-scrim");
+            scrim.style.backgroundImage = Darkening();
+            panel.Add(scrim);
 
             safeArea = new VisualElement();
             safeArea.style.flexGrow = 1;
             panel.Add(safeArea);
 
-            // 上の中央に、キャラクターの名前（characterai-2 の上の中央の「(character.ai)」）。ELF-MN1 につないでいる
-            // 間は、その下に表示先を出す（chatgpt-1 の型の画面の見出し）。
-            // アバターの上でも読めるよう、下地のある札に載せる（replika-1 の、名前「Aurora」を下地のある丸い札に載せる形）。
+            // 上の中央に名前、右に小さなボタン（characterai-2 の、上の中央の「(character.ai)」と左右の小さなボタン）。
+            // ボタンは、これまでの会話を開く。
             var header = new VisualElement();
-            header.AddToClassList("companion-plate");
-            header.style.alignSelf = Align.Center;
-            header.style.flexShrink = 0;
-            header.Add(new Heading(avatarDisplayName) { size = HeadingSize.S });
+            header.AddToClassList("companion-header");
+            var titles = new VisualElement();
+            titles.AddToClassList("companion-header__titles");
+            titles.Add(new Heading(avatarDisplayName) { size = HeadingSize.S });
             subtitle = new Text("ELF-MN1 に表示しています") { size = TextSize.S };
-            header.Add(subtitle);
+            titles.Add(subtitle);
+            header.Add(titles);
+            var history = new IconButton("chat-circle-text", OpenHistory) { quiet = true, tooltip = "これまでの会話" };
+            history.AddToClassList("companion-header__action");
+            historyButton = history;
+            header.Add(history);
             safeArea.Add(header);
 
-            // アバターがいるとき: 顔の上を空け、字幕を下に寄せる（replika-2 の、体の下の方の字幕）。
+            // アバターがいるとき: 顔の上を空け、字幕を下に寄せる（replika-1 の、胸から下の吹き出しの帯）。
             captions = new VisualElement();
-            captions.style.flexGrow = 1;
-            captions.style.justifyContent = Justify.FlexEnd;
             captions.AddToClassList("companion-messages");
+            captions.AddToClassList("companion-captions");
             safeArea.Add(captions);
 
-            // ELF-MN1 につないでいるとき: 会話の一覧（chatgpt-1 の、利用者が右、相手が左の一覧）。新しいものを下にする。
-            conversation = new ScrollView(ScrollViewMode.Vertical) { horizontalScrollerVisibility = ScrollerVisibility.Hidden };
-            conversation.style.flexGrow = 1;
+            // ELF-MN1 につないでいるとき: 会話の一覧（chatgpt-1 の、相手は地の文字、利用者は右の青い吹き出し）。
+            // iPad では本文の読みやすい幅の中央の段にする（chatgpt-ipad-1）。スクロールバーは出さない。
+            conversation = new ScrollView(ScrollViewMode.Vertical)
+            {
+                horizontalScrollerVisibility = ScrollerVisibility.Hidden,
+                verticalScrollerVisibility = ScrollerVisibility.Hidden,
+            };
+            conversation.AddToClassList("companion-conversation");
             conversation.contentContainer.AddToClassList("companion-messages");
-            // iPad では、一覧を画面の幅いっぱいに広げず、中央の列に収める（chatgpt-ipad-1 の、幅を抑えた会話の列）。
-            // 列の幅の上限は、吹き出しの上限を 2 本並べた幅。
-            conversation.contentContainer.style.maxWidth = BubbleMaxWidth * 2;
-            conversation.contentContainer.style.width = Length.Percent(100);
-            conversation.contentContainer.style.alignSelf = Align.Center;
+            conversation.contentContainer.AddToClassList("companion-conversation__column");
+            conversation.contentContainer.style.maxWidth = ColumnMaxWidth;
             safeArea.Add(conversation);
 
-            // 最下段に、ボタンと状態の列。characterai-2 の最下段（左に「Mute」、中央に声の状態、右に「End」の丸いボタン）
-            // と同じく、状態を 2 つの丸いボタンの間の中央に置く。ボタンは App UI の丸い FloatingActionButton。
-            // アイコンは App UI の既定のテーマに入っているもの（Icons - Minimal.uss）から選ぶ。
-            var actions = new VisualElement();
-            actions.style.flexDirection = FlexDirection.Row;
-            actions.style.justifyContent = Justify.Center;
-            actions.style.alignItems = Align.Center;
-            actions.style.flexShrink = 0;
-            actions.Add(Action("list", "これまでの会話", OpenHistory));
-            var statusPlate = new VisualElement();
-            statusPlate.AddToClassList("companion-plate");
-            status = new Text { size = TextSize.L };
-            statusPlate.Add(status);
-            actions.Add(statusPlate);
-            actions.Add(Action("info", "確認用", OpenDiagnostics));
-            safeArea.Add(actions);
+            // 下の欄。characterai-2 の最下段と同じく、中央の上に状態の文字（「Listening...」）、中央に波形の付いた丸
+            // （波形の付いた小さなアバター。chatgpt-1 の下の中央の声の球の位置）、左右に文字のラベル付きの丸いボタン
+            // （「Mute」と、赤い「End」）。
+            dock = new VisualElement();
+            dock.AddToClassList("companion-dock");
+            status = new Text { size = TextSize.XL };
+            status.AddToClassList("companion-dock__status");
+            dock.Add(status);
+            var row = new VisualElement();
+            row.AddToClassList("companion-dock__row");
+            var mute = DockButton("microphone", "ミュート", ToggleMute, false);
+            muteIcon = mute.Q<Icon>();
+            muteLabel = mute.Q<Text>();
+            row.Add(mute);
+            var voice = new Unity.AppUI.UI.Avatar { size = Size.L };
+            voice.AddToClassList("companion-dock__voice");
+            voice.Add(new Icon { iconName = "waveform" });
+            row.Add(voice);
+            row.Add(DockButton("x", "止める", () => aiAvatar.StopChat(), true));
+            dock.Add(row);
+            safeArea.Add(dock);
+            captions.RegisterCallback<GeometryChangedEvent>(_ => PlaceScrim());
+            dock.RegisterCallback<GeometryChangedEvent>(_ => PlaceScrim());
         }
 
-        static FloatingActionButton Action(string icon, string label, System.Action clicked)
+        // 帯の上端を、字幕のいちばん上（字幕が無ければ下の欄の上）に合わせる。
+        void PlaceScrim()
         {
-            var button = new FloatingActionButton(clicked) { size = Size.L, tooltip = label };
-            button.AddToClassList("companion-action");
+            var top = captions.childCount > 0 ? captions[0].worldBound.yMin : dock.worldBound.yMin;
+            scrim.style.top = top - panel.worldBound.yMin;
+        }
+
+        // 上が透明で、下に向かって黒くなる縦の濃淡（replika-2、characterai-2 の下の欄の後ろの暗い帯）。
+        static Texture2D Darkening()
+        {
+            const int steps = 64;
+            var texture = new Texture2D(1, steps, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Clamp };
+            for (var i = 0; i < steps; i++)
+            {
+                // Texture2D の y は下から数えるので、y = 0（下端）を不透明にする。
+                texture.SetPixel(0, i, new Color(0f, 0f, 0f, 1f - i / (steps - 1f)));
+            }
+            texture.Apply();
+            return texture;
+        }
+
+        static VisualElement DockButton(string icon, string label, System.Action clicked, bool accent)
+        {
+            var column = new VisualElement();
+            column.AddToClassList("companion-dock__action");
+            var button = new FloatingActionButton(clicked) { size = Size.L };
+            if (accent) button.AddToClassList("companion-dock__end");
             button.Add(new Icon { iconName = icon });
-            return button;
+            column.Add(button);
+            column.Add(new Text(label) { size = TextSize.M });
+            return column;
+        }
+
+        // ミュートの間は、聞き取りを止め、ChatdollKit が返答のあとに聞き取りを戻しても戻さない（ISpeechListener.IsEnabled）。
+        void ToggleMute()
+        {
+            muted = !muted;
+            listener.IsEnabled = !muted;
+            if (muted) listener.StopListening();
+            else listener.StartListening();
+            muteIcon.iconName = muted ? "microphone-slash" : "microphone";
+            muteLabel.text = muted ? "ミュート中" : "ミュート";
+            Render();
         }
 
         // ELF-MN1 につないでいる間は、アバターは ELF-MN1 だけに出すので、画面は会話の一覧の型にする
@@ -255,7 +313,8 @@ namespace SrdCompanion
         void Render()
         {
             if (panel == null) return;
-            status.text = State.Current switch
+            // 考えている状態は、吹き出しの「…」ではなく、この状態の文字に一本化する（characterai-2 の「Listening...」の位置）。
+            status.text = muted ? "ミュートしています" : State.Current switch
             {
                 CompanionState.Phase.Listening => "聞いています…",
                 CompanionState.Phase.Thinking => "考えています…",
@@ -264,31 +323,33 @@ namespace SrdCompanion
             };
             avatarView.style.display = displayConnected ? DisplayStyle.None : DisplayStyle.Flex;
             subtitle.style.display = displayConnected ? DisplayStyle.Flex : DisplayStyle.None;
+            // つないでいる間は、画面そのものが会話の一覧なので、履歴を開くボタンは置かない。
+            historyButton.style.visibility = displayConnected ? Visibility.Hidden : Visibility.Visible;
             captions.style.display = displayConnected ? DisplayStyle.None : DisplayStyle.Flex;
             conversation.style.display = displayConnected ? DisplayStyle.Flex : DisplayStyle.None;
+            panel.EnableInClassList("companion--connected", displayConnected);
 
             var rows = State.Conversation.Select(m => (isUser: m.Speaker == CompanionState.Speaker.User, text: m.Text)).ToList();
             if (!string.IsNullOrEmpty(hearingText)) rows.Add((true, hearingText));
-            var thinking = State.Current == CompanionState.Phase.Thinking;
 
             if (displayConnected)
             {
-                Fill(conversation.contentContainer, rows, thinking);
+                Fill(conversation.contentContainer, rows);
                 if (conversation.contentContainer.childCount > 0)
                     conversation.schedule.Execute(() => conversation.ScrollTo(conversation.contentContainer[conversation.contentContainer.childCount - 1]));
             }
             else
             {
-                // 字幕は、いまのやりとりだけ（多くて 2 本。考えている間は利用者の発言と入力中の 1 本）。
-                Fill(captions, rows.Skip(System.Math.Max(0, rows.Count - (thinking ? 1 : 2))).ToList(), thinking);
+                // 字幕は、いまのやりとりだけ（失敗の 1 本を含めて多くて 2 本。3 本にすると顔にかかった）。
+                var shown = State.ErrorMessage != null ? 1 : 2;
+                Fill(captions, rows.Skip(System.Math.Max(0, rows.Count - shown)).ToList());
             }
         }
 
-        void Fill(VisualElement container, List<(bool isUser, string text)> rows, bool thinking)
+        void Fill(VisualElement container, List<(bool isUser, string text)> rows)
         {
             container.Clear();
             foreach (var (isUser, text) in rows) container.Add(Bubble(text, isUser ? "user" : null, isUser));
-            if (thinking) container.Add(Bubble("…", null, false));
             if (State.ErrorMessage != null) container.Add(Bubble(State.ErrorMessage, "error", false));
         }
 
@@ -300,15 +361,32 @@ namespace SrdCompanion
             bubble.AddToClassList("companion-bubble");
             if (variant != null) bubble.AddToClassList("companion-bubble--" + variant);
             bubble.style.alignSelf = isUser ? Align.FlexEnd : Align.FlexStart;
-            bubble.style.maxWidth = BubbleMaxWidth;
-            var message = new Text(text) { size = TextSize.L };
+            bubble.style.maxWidth = Length.Percent(BubbleMaxWidthRatio * 100);
+            // 文字の大きさは、製品の吹き出しの文字（replika-1、replika-ipad-1 で約 20pt）にいちばん近い App UI の大きさ。
+            var message = new Text(text) { size = TextSize.XXL };
             message.AddToClassList("companion-bubble__text");
+            message.RegisterCallback<GeometryChangedEvent>(_ => FitToText(message));
             bubble.Add(message);
             return bubble;
         }
 
+        // UI Toolkit は、文字の幅を測った値（MeasureTextSize）を画素の格子に丸めて要素の幅にする。丸めた幅は、
+        // 行を組むときに要る幅より最大 1 画素狭くなりうるので、1 行に収まる短い文でも最後の 1 文字が次の行に落ちた
+        // （「いいね、それにする。」が、測った幅 160.50、割り当てた幅 160.50 で 2 行になった）。測った幅に 1 画素を
+        // 足した幅を、吹き出しの内側の上限を超えない範囲で、文字の最小の幅にする。
+        static void FitToText(TextElement message)
+        {
+            var bubble = message.parent;
+            if (bubble.parent == null) return;
+            var inner = bubble.parent.contentRect.width * BubbleMaxWidthRatio - bubble.resolvedStyle.paddingLeft - bubble.resolvedStyle.paddingRight;
+            var measured = message.MeasureTextSize(message.text, 0, VisualElement.MeasureMode.Undefined, 0, VisualElement.MeasureMode.Undefined).x;
+            var width = Mathf.Min(measured + 1f / message.scaledPixelsPerPoint, inner);
+            if (Mathf.Approximately(message.resolvedStyle.minWidth.value, width)) return;
+            message.style.minWidth = width;
+        }
+
         // アバターの領域の大きさに合わせて、カメラが描く RenderTexture を作り直す。CameraFraming はカメラの縦の画角で
-        // 構図を決めるので、縦横の比が変わっても、頭の上から腰の下までが収まる。
+        // 構図を決めるので、縦横の比が変わっても、頭の上から胸の下までが収まる。
         void ResizeAvatarTexture()
         {
             var size = avatarView.contentRect.size * avatarView.scaledPixelsPerPoint;
@@ -331,17 +409,6 @@ namespace SrdCompanion
             foreach (var m in State.Conversation)
                 list.Add(Bubble(m.Text, m.Speaker == CompanionState.Speaker.User ? "informative" : null, m.Speaker == CompanionState.Speaker.User));
             Tray.Build(panel, list).Show();
-        }
-
-        void OpenDiagnostics()
-        {
-            var dialog = new Dialog { title = "確認用", dismissable = true };
-            foreach (var (name, value) in State.Diagnostics)
-            {
-                dialog.Add(new Text($"{name}: {value}"));
-            }
-            if (State.LastError != null) dialog.Add(new Text($"最後の失敗: {State.LastError}"));
-            Modal.Build(panel, dialog).SetOutsideClickDismiss(true).Show();
         }
 
         // App UI にも UI Toolkit にもセーフエリアの部品が無いので、OS が返す Screen.safeArea を、パネルの座標に

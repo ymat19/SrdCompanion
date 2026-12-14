@@ -1,4 +1,45 @@
-/* CompanionScreen の見た目。値は App UI のテーマのトークンだけを使い、こちらで数字を決めない。 */
+/* CompanionScreen の見た目。それぞれ、合わせた製品の画面（ui-survey/products/）の要素を書く。
+   大きさと色は App UI のテーマのトークンから、製品の画面の要素にいちばん近いものを選ぶ。 */
+
+/* アバターの Image は Panel いっぱいに置く（replika-2 の、人物が画面いっぱいの型）。 */
+.companion-fill {
+    position: absolute;
+    left: 0;
+    top: 0;
+    right: 0;
+    bottom: 0;
+}
+
+/* 下に向かって暗くなる帯（replika-2、characterai-2 の下の操作の欄の後ろ）。上端は CompanionScreen が下の欄に合わせる。 */
+.companion-scrim {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    -unity-background-scale-mode: stretch-to-fill;
+}
+
+.companion--connected .companion-scrim {
+    display: none;
+}
+
+/* 見出し（characterai-2 の、上の中央の名前と右の小さなボタン）。 */
+.companion-header {
+    flex-shrink: 0;
+    flex-direction: row;
+    justify-content: center;
+    align-items: center;
+    padding: var(--appui-spacing-100) var(--appui-sizing-300);
+}
+
+.companion-header__titles {
+    align-items: center;
+}
+
+.companion-header__action {
+    position: absolute;
+    right: var(--appui-sizing-300);
+}
 
 /* 字幕と会話の一覧の、画面の端からの余白。App UI の Toast の入れ物（.appui-popup-notification）と同じ。 */
 .companion-messages {
@@ -6,13 +47,31 @@
     padding-right: var(--appui-sizing-300);
 }
 
-/* 吹き出し。下地はテーマの面の色、角丸はトークンのいちばん大きいもの（文字の大きさは App UI の Text の size L）。
-   相手は左に下地の面の色（replika-1 の白い吹き出し）、利用者は右にアクセントの色（replika-1 の濃い色の吹き出し）。 */
+/* 字幕は、顔の上を空けて下に寄せる（replika-1 の、胸から下の吹き出しの帯）。 */
+.companion-captions {
+    flex-grow: 1;
+    justify-content: flex-end;
+}
+
+.companion-conversation {
+    flex-grow: 1;
+    overflow: hidden;
+}
+
+/* 一覧の段（chatgpt-ipad-1 の、本文の読みやすい幅の中央の段）。幅の上限は CompanionScreen が持つ。 */
+.companion-conversation__column {
+    width: 100%;
+    align-self: center;
+}
+
+/* 吹き出し（replika-1、replika-ipad-1）。相手は白い吹き出しに黒い文字、利用者は濃い色の吹き出しに白い文字、
+   失敗は同じ形の赤。角丸は、1 行の吹き出しの高さ（文字 20px と上下の余白 12px）の半分に当たる sizing-275 で、
+   1 行の吹き出しが replika-1 と同じ両端の丸い形になる。 */
 .companion-bubble {
     margin: var(--appui-alias-control-gap-lg) 0;
-    padding: var(--appui-spacing-150) var(--appui-spacing-200);
-    border-radius: var(--appui-border-radius-xl);
-    background-color: var(--appui-backgrounds-100);
+    padding: var(--appui-spacing-150) var(--appui-spacing-300);
+    border-radius: var(--appui-sizing-275);
+    background-color: var(--appui-color-white);
 }
 
 .companion-bubble--user {
@@ -25,7 +84,7 @@
 
 .companion-bubble__text {
     white-space: normal;
-    color: var(--appui-foregrounds-200);
+    color: var(--appui-color-black);
 }
 
 .companion-bubble--user .companion-bubble__text,
@@ -33,17 +92,71 @@
     color: var(--appui-color-white);
 }
 
-/* 名前と状態の札。吹き出しと同じ下地と角丸。 */
-.companion-plate {
-    flex-shrink: 0;
-    align-self: center;
-    align-items: center;
-    padding: var(--appui-spacing-100) var(--appui-spacing-200);
-    border-radius: var(--appui-border-radius-xl);
-    background-color: var(--appui-backgrounds-100);
+/* 接続中の一覧の相手の返答は、吹き出しにせず地の文字（chatgpt-1）。 */
+.companion--connected .companion-bubble {
+    background-color: rgba(0, 0, 0, 0);
+    padding-left: 0;
+    padding-right: 0;
 }
 
-/* 下のボタンと状態の札の間隔。App UI の部品の間隔（alias-control-gap-lg）。 */
-.companion-action {
-    margin: 0 var(--appui-alias-control-gap-lg);
+.companion--connected .companion-bubble--user {
+    background-color: var(--appui-accent-100);
+    padding-left: var(--appui-spacing-300);
+    padding-right: var(--appui-spacing-300);
+}
+
+.companion--connected .companion-bubble__text {
+    color: var(--appui-foregrounds-200);
+}
+
+.companion--connected .companion-bubble--user .companion-bubble__text {
+    color: var(--appui-color-white);
+}
+
+/* 下の欄（characterai-2 の最下段）。ホームインジケーターの上に余白を取る。 */
+.companion-dock {
+    flex-shrink: 0;
+    align-items: center;
+    padding-top: var(--appui-spacing-300);
+    padding-bottom: var(--appui-spacing-400);
+}
+
+/* 状態の文字は白で大きく（characterai-2 の「Listening...」）。 */
+.companion-dock__status {
+    color: var(--appui-color-white);
+    margin-bottom: var(--appui-spacing-200);
+}
+
+.companion-dock__row {
+    flex-direction: row;
+    justify-content: center;
+    align-items: flex-start;
+}
+
+/* 文字のラベル付きの丸いボタン（characterai-2 の「Mute」「End」）。大きさは characterai-2 の丸いボタンに近い sizing-800。 */
+.companion-dock__action {
+    align-items: center;
+    margin: 0 var(--appui-spacing-500);
+}
+
+.companion-dock__action .appui-fab {
+    width: var(--appui-sizing-800);
+    height: var(--appui-sizing-800);
+}
+
+.companion-dock__action .appui-text {
+    color: var(--appui-color-white);
+    margin-top: var(--appui-spacing-100);
+}
+
+/* 終了は赤（characterai-2 の「End」）。 */
+.companion-dock__end {
+    background-color: var(--appui-destructive-100);
+}
+
+/* 中央の、波形の付いた丸（characterai-2 の、波形の付いた小さなアバター）。 */
+.companion-dock__voice {
+    width: var(--appui-sizing-800);
+    height: var(--appui-sizing-800);
+    background-color: var(--appui-accent-100);
 }

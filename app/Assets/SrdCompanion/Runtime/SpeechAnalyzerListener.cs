@@ -46,6 +46,8 @@ namespace SrdCompanion
 
         public void StartListening(bool stopBeforeStart = false)
         {
+            // ミュートの間（IsEnabled が false）は、ChatdollKit が返答のあとに呼んでも、聞き取りに戻さない。
+            if (!IsEnabled) return;
             SetListening(true);
         }
 
