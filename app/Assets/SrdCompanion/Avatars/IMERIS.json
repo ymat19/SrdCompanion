@@ -52,11 +52,6 @@
       "layer": true
     },
     {
-      "name": "wave_hand",
-      "clip": "Assets/AnimeGirlIdleAnimations/Animations/03_Others/AGIA_Other_wave_hand_01.fbx",
-      "layer": false
-    },
-    {
       "name": "what",
       "clip": "Assets/AnimeGirlIdleAnimations/Animations/03_Others/AGIA_Other_what_01_emote_01.fbx",
       "layer": false
