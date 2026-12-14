@@ -98,7 +98,22 @@ namespace SrdCompanion.Editor
                 ("screen", screen));
             var (srdManager, srdSwitch, fit) = AddSpatialRealityDisplay(camera, settings);
             UnityEventTools.AddPersistentListener(srdSwitch.ConnectionChanged, screen.OnDisplayConnectionChanged);
-            var lookAt = AddLookAt(camera, srdManager);
+            var lookAt = AddLookAt(camera, srdManager, settings);
+            var gestures = avatar.AddComponent<AvatarGestures>();
+            Set(gestures, ("profile", settings.Profile), ("modelController", modelController), ("dialogProcessor", dialogProcessor));
+            var (lengths, loops) = AnimatorBuilder.Measure(AvatarProfile.Parse(settings.Profile.text));
+            var serializedGestures = new SerializedObject(gestures);
+            var lengthsProperty = serializedGestures.FindProperty("lengths");
+            var loopsProperty = serializedGestures.FindProperty("loops");
+            lengthsProperty.arraySize = lengths.Length;
+            loopsProperty.arraySize = loops.Length;
+            for (var i = 0; i < lengths.Length; i++)
+            {
+                lengthsProperty.GetArrayElementAtIndex(i).floatValue = lengths[i];
+                loopsProperty.GetArrayElementAtIndex(i).boolValue = loops[i];
+            }
+            serializedGestures.ApplyModifiedPropertiesWithoutUndo();
+            UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, gestures.Register);
             UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, framing.Frame);
             UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, lookAt.Setup);
             UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, fit.Fit);
@@ -178,10 +193,10 @@ namespace SrdCompanion.Editor
         }
 
         // 視線と上半身の向きは AvatarLookAt（Final IK の LookAtIK）が決め、VRMLookAtHead の Target も入れる。
-        static AvatarLookAt AddLookAt(Camera camera, SRD.Core.PortraitSRDManager srdManager)
+        static AvatarLookAt AddLookAt(Camera camera, SRD.Core.PortraitSRDManager srdManager, Settings settings)
         {
             var lookAt = new GameObject(nameof(AvatarLookAt)).AddComponent<AvatarLookAt>();
-            Set(lookAt, ("screenCamera", camera), ("srdManager", srdManager));
+            Set(lookAt, ("screenCamera", camera), ("srdManager", srdManager), ("profile", settings.Profile));
             return lookAt;
         }
 

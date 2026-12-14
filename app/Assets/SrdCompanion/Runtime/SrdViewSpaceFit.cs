@@ -132,16 +132,22 @@ namespace SrdCompanion
             animator.enabled = false;
             try
             {
-                foreach (var clip in animator.runtimeAnimatorController.animationClips)
+                // 同じクリップが待機と身振りの両方に使われていても、1 回だけ数える。
+                foreach (var clip in animator.runtimeAnimatorController.animationClips.Distinct())
                 {
+                    var clipPoints = new List<Vector3>();
                     var frames = Mathf.CeilToInt(clip.length * clip.frameRate);
                     for (var frame = 0; frame <= frames; frame++)
                     {
                         clip.SampleAnimation(avatarObject, Mathf.Min(frame / clip.frameRate, clip.length));
                         var (min, max) = MinMax(BakedVertices(avatarObject).Select(root.InverseTransformPoint));
-                        points.Add(min);
-                        points.Add(max);
+                        clipPoints.Add(min);
+                        clipPoints.Add(max);
                     }
+                    // どのクリップが範囲を広げているかを、あとで配置を調整するときに読めるよう、クリップごとに出す。
+                    var (clipMin, clipMax) = MinMax(clipPoints);
+                    Debug.Log($"[SRD] クリップの範囲: {clip.name} {clipMax - clipMin:F3} m（最小 {clipMin:F3}、最大 {clipMax:F3}）");
+                    points.AddRange(clipPoints);
                 }
             }
             finally

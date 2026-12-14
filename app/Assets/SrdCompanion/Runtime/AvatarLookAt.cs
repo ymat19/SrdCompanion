@@ -16,10 +16,15 @@ namespace SrdCompanion
     {
         [SerializeField] Camera screenCamera;
         [SerializeField] PortraitSRDManager srdManager;
+        [SerializeField] TextAsset profile;
 
         Transform target;
         SRDCameras srdCameras;
         LookAtIK ik;
+        LookAtController controller;
+        Animator animator;
+        int additiveLayer;
+        int[] releasingStates;
 
         void Awake()
         {
@@ -29,6 +34,10 @@ namespace SrdCompanion
         void LateUpdate()
         {
             if (ik == null) return;
+            // うなずきと首振りの間だけ、LookAtController の weight を 0 にする。上げ下げは LookAtController が
+            // weightSmoothTime で滑らかにする（Final IK の LookAtController の「blend in/out of LookAtIK weight」）。
+            var state = animator.GetCurrentAnimatorStateInfo(additiveLayer).shortNameHash;
+            controller.weight = releasingStates.Contains(state) ? 0f : 1f;
             if (srdManager.IsConnectionActive)
             {
                 srdCameras ??= new SRDCameras(srdManager);
@@ -51,11 +60,15 @@ namespace SrdCompanion
             ik.solver.SetChain(spine, animator.GetBoneTransform(HumanBodyBones.Head), new Transform[0], avatar.transform);
             ik.solver.eyesWeight = 0f;
 
-            var controller = avatar.AddComponent<LookAtController>();
+            controller = avatar.AddComponent<LookAtController>();
             controller.ik = ik;
             controller.target = target;
 
             avatar.GetComponent<VRMLookAtHead>().Target = target;
+            this.animator = animator;
+            additiveLayer = animator.GetLayerIndex(AnimatorBuilderNames.AdditiveLayerName);
+            releasingStates = AvatarProfile.Parse(profile.text).gestures.Where(g => g.layer && g.releaseLookAt)
+                .Select(g => Animator.StringToHash(g.name)).ToArray();
             Debug.Log($"[LookAt] LookAtIK を組んだ: 背骨 {spine.Length} 本、頭 {ik.solver.head.transform.name}");
         }
     }
