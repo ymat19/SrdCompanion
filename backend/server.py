@@ -37,8 +37,9 @@ class AniwaffleSpeechSynthesizer(OpenAISpeechSynthesizer):
         tag = self.parse_style(style_info)
         if tag:
             text = f"<{tag}>{text}</{tag}>"
-        # 会話の文そのものはログに出さない（sentry_setup.py）。input の形だけを残す。
-        logger.info("Aniwaffle input: %s", f"<{tag}>…</{tag}>" if tag else "untagged")
+        # 会話の文は出さず、input の形だけを残す。文ごとに出るので、Sentry の LoggingIntegration の下限（INFO）より
+        # 下の DEBUG にして、エラーが無ければ Sentry に何も残さない、を保つ（logging.json で server だけ DEBUG まで出す）。
+        logger.debug("Aniwaffle input: %s", f"<{tag}>…</{tag}>" if tag else "untagged")
         return await super().generate(text, style_info, language)
 
 checks = {"app_token": "ok", "aniwaffle": "checking", "sentry": init_sentry("api", propagate_to=[RELAY_URL])}
