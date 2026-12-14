@@ -93,6 +93,18 @@
     background-color: var(--appui-color-purple-1300);
 }
 
+/* 相手の白い吹き出しは、白い帯の上でも形が分かるように、iriam-1 のコメントの吹き出しの細いアクセントの縁を付ける。
+   色は利用者の吹き出しと同じ purple の tint、太さは App UI の部品の縁（alias-control-border-width）。 */
+.companion-bubble {
+    border-width: var(--appui-alias-control-border-width);
+    border-color: var(--appui-color-purple-1300);
+}
+
+.companion-bubble--error,
+.companion--connected .companion-bubble {
+    border-width: 0;
+}
+
 .companion-bubble--error {
     background-color: var(--appui-destructive-100);
 }

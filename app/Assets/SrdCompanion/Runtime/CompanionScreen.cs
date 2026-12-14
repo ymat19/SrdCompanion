@@ -200,7 +200,6 @@ namespace SrdCompanion
             // 下の操作の欄の後ろに、下に向かって白くなる帯を敷く（reality-5 の下の欄の、白に近い半透明の帯）。
             scrim = new VisualElement();
             scrim.AddToClassList("companion-scrim");
-            scrim.style.backgroundImage = Darkening();
             panel.Add(scrim);
 
             safeArea = new VisualElement();
@@ -283,25 +282,33 @@ namespace SrdCompanion
             dock.RegisterCallback<GeometryChangedEvent>(_ => PlaceScrim());
         }
 
-        // 帯の濃い下半分が、下の欄（状態の文字とボタン）の上端から始まるように、上端を置く。
+        // 帯は、下の欄（状態の文字とボタン）の高さぶん上から不透明にし、その上の、下の欄の半分の高さで透明に消す。
+        // 下の欄のすぐ上の人物の細部（服のボタン）は、フェードの途中に置くと閉じるボタンのように浮いて見えるので、
+        // 不透明の所に入れ、フェードはそれより上の短い区間にとどめる。
         void PlaceScrim()
         {
-            scrim.style.top = 2f * dock.worldBound.yMin - panel.worldBound.yMax - panel.worldBound.yMin;
+            var solidTop = dock.worldBound.yMin - dock.worldBound.height;
+            var fade = dock.worldBound.height / 2f;
+            var top = solidTop - fade;
+            scrim.style.top = top - panel.worldBound.yMin;
+            var previous = scrim.style.backgroundImage.value.texture;
+            scrim.style.backgroundImage = Whitening(fade / (panel.worldBound.yMax - top));
+            if (previous != null) Destroy(previous);
         }
 
         // reality-5 の下の欄の帯は、下のアバターがほとんど見えない。UI Toolkit には後ろをぼかす手段がなく、レビュー
         // ui-gatep の 0.85 では服のボタンが薄い灰色の丸として透けるので、濃い部分は不透明にする。
         const float RealityBandAlpha = 1f;
 
-        // 上半分は透明から RealityBandAlpha へ、下半分は RealityBandAlpha の、白の縦の濃淡。
-        static Texture2D Darkening()
+        // 上端から fadeFraction の割合までは透明から RealityBandAlpha へ、その下は RealityBandAlpha の、白の縦の濃淡。
+        static Texture2D Whitening(float fadeFraction)
         {
             const int steps = 64;
             var texture = new Texture2D(1, steps, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear };
             for (var i = 0; i < steps; i++)
             {
                 // Texture2D の y は下から数えるので、y = 0（下端）がいちばん濃い。
-                texture.SetPixel(0, i, new Color(1f, 1f, 1f, RealityBandAlpha * Mathf.Clamp01(2f * (1f - i / (steps - 1f)))));
+                texture.SetPixel(0, i, new Color(1f, 1f, 1f, RealityBandAlpha * Mathf.Clamp01((1f - i / (steps - 1f)) / fadeFraction)));
             }
             texture.Apply();
             return texture;
