@@ -85,6 +85,19 @@ VRM とアセットストアの素材はライセンス上、公開リポジト�
 
 原因が確定するまで、報告にも docs にも「原因」と書かない。
 
+### VALID のあと内部テスターに届かないとき
+
+2026-12-15 のビルド 358 では、アップロード（03:59:09、日本時間）から VALID（04:14:46）まで約 15 分かかり（これまでのビルドは約 4 分）、VALID のあとも約 8 分半、内部テストの状態が READY_FOR_BETA_TESTING のままだった。IN_BETA_TESTING になったのは 04:23:19 で、アップロードから約 24 分だった。
+
+この間に API で読んだ事実は次のとおり（読むだけで、書き込みはしていない）。
+
+- 内部グループへの割り当ては、asc.py ではなく App Store Connect の自動の割り当てである。内部グループ Internal は、すべてのビルドを自動で受け取る設定（hasAccessToAllBuilds=True）になっている。
+- 358 は、VALID になっても Internal に入っていなかった。IN_BETA_TESTING になったビルド 355 と比べて、違ったのはこの 1 点だけだった。usesNonExemptEncryption（False）、暗号化の申告、buildAudienceType は同じだった。
+- buildUploads の state は PROCESSING のあと COMPLETE になり、errors は空だった。warnings は、2027 年 4 月から iOS 27 SDK が必須になるという予告（90725）だけだった。
+- Apple の Developer System Status は、App Processing、App Upload、TestFlight のどれにも事象が無かった。開発者フォーラムにも、同じ症状の直近の報告は無かった。
+
+こちらの設定やコードは変えずに待ち、自動の割り当ては遅れて起きた。原因は分かっていない。VALID から 20 分たっても内部グループに入らないときは、App Store Connect API の POST /v1/betaGroups/{id}/relationships/builds（本文は data の要素に type=builds と id、成功は 204）で、そのビルドを Internal に足す。これは画面から手で足すのと同じ操作で、あとで外せる。この手は、358 ではまだ使っていない。confirm のジョブは 40 分で時間切れになって失敗の表示になりうるが、やり直さない。
+
 ### ship にランナーが付かないとき
 
 ship（macos-26、arm64）に GitHub のランナーが付かず、queued のまま 15 分たつと、GitHub が ship を取り消す。2026-12-14 から 15 日にかけての 2 回のデプロイで、2 回とも最初の ship がこうなり、やり直すと数秒で付いた（時刻は日本時間）。
