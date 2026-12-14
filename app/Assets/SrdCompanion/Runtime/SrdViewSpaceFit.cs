@@ -2,7 +2,6 @@ using System.Collections.Generic;
 using System.Linq;
 using SRD.Core;
 using UnityEngine;
-using UnityEngine.Rendering;
 
 namespace SrdCompanion
 {
@@ -25,15 +24,6 @@ namespace SrdCompanion
 
         const float Headroom = 0.1f;
 
-        // 部屋の面の環境光（品質ゲートのレビューが示した暖かい白の色味）。room-gate1 の #E8E0E4 では明るさの大半を環境光が
-        // 一様に決め、スポットの上下の差が埋もれた。room-gate2 の #C8C0C4 でも、スポットと足して奥の壁が白く飛んだので、
-        // 奥の壁の白地が飛ばずに上下で差が出る #A8A0A4 にした（SceneBuilder の SpotAngle の説明）。
-        static readonly Color RoomAmbient = new Color32(0xA8, 0xA0, 0xA4, 0xFF);
-
-        // Built-in の点光源とスポットの減衰は、およそ 1 / (1 + 25 (d / range)^2) である。奥の壁の下端で光が 65% に
-        // 落ちる（R2 の 6〜7 割）range は、その距離の約 6.8 倍になる。
-        const float SpotRangePerDistance = 6.8f;
-
         [SerializeField] PortraitSRDManager manager;
 
         // アバターのルートの座標での、待機アニメーションの 1 周の範囲。
@@ -41,12 +31,7 @@ namespace SrdCompanion
 
         // ELF-MN1 の中の部屋（奥と左右の壁と床）。SceneBuilder が Presence の子に置く。マネージャーの子なので、
         // SRDViewSpaceScale とマネージャーの位置にはそのまま付いてくる。マネージャーごと、つないでいる間だけ有効になる。
-        [SerializeField] Transform room;
-
-        // 壁紙は、奥の壁の幅に並べる枚数で決める（柄の見た目の大きさを、アバターに対する比で決めるため）。
-        // 床は、テクスチャ 1 枚が表す実物の幅（m）で、アバターの VRM の実寸に対して並べる。
-        [SerializeField] float wallpaperTilesAcross;
-        [SerializeField] float floorTextureSize;
+        [SerializeField] RoomFaces room;
 
         Transform avatar;
         // 部屋のために書き換える前の影の設定。品質の設定は全体に効くので、切断で戻し、端末の画面のアバターの影を、
@@ -100,7 +85,7 @@ namespace SrdCompanion
             var floor = new Vector3((boxMin.x + boxMax.x) / 2f, boxMin.y, (boxMin.z + boxMax.z) / 2f);
             manager.transform.position = rotation * feet - rotation * (floor * unit * scale);
             var watcher = new SRDCameras(manager).WatcherCameraObject.transform;
-            FitRoom(room, watcher, boxMin, boxMax, unit * scale, wallpaperTilesAcross, floorTextureSize);
+            room.Fit(watcher, boxMin, boxMax, unit * scale);
             screenShadows ??= (QualitySettings.shadows, QualitySettings.shadowResolution, QualitySettings.shadowCascades, QualitySettings.shadowDistance);
             FitShadows(presence, watcher, boxMin, boxMax, ShadowResolution.High);
             Debug.Log($"[SRD] 表示の空間に合わせた: 箱 {box * scale:F3} m（SRDViewSpaceScale {scale:F2}、Presence の中の箱 {boxMax - boxMin:F4}）、"
@@ -137,47 +122,6 @@ namespace SrdCompanion
             return MinMax(new[] { edges.LeftUp, edges.LeftBottom, edges.RightUp, edges.RightBottom }.Select(t => t.localPosition));
         }
 
-        // 部屋の 4 面（Unity の Quad。表は -Z を向く）を、View Space の箱（Presence の中の座標）の奥・左・右・下の面に
-        // 重ねる。並びは Sony の PortraitSRDisplayBox（壁 3 面と床。箱と同じ寸法）と同じだが、そのメッシュには UV が無く
-        // テクスチャを貼れないので使わない。
-        // worldPerBox は、Presence の中の 1 が、アバターの大きさでの何 m にあたるか。
-        public static void FitRoom(Transform room, Transform watcher, Vector3 boxMin, Vector3 boxMax, float worldPerBox, float wallpaperTilesAcross, float floorTextureSize)
-        {
-            var size = boxMax - boxMin;
-            var wall = wallpaperTilesAcross / size.x;
-            var floor = worldPerBox / floorTextureSize;
-            var center = (boxMin + boxMax) / 2f;
-            room.localPosition = Vector3.zero;
-            room.localRotation = Quaternion.identity;
-            room.localScale = Vector3.one;
-            Place(room.Find("Back"), new Vector3(center.x, center.y, boxMax.z), Quaternion.identity, new Vector2(size.x, size.y), new Vector2(size.x, size.y) * wall);
-            Place(room.Find("Left"), new Vector3(boxMin.x, center.y, center.z), Quaternion.Euler(0f, -90f, 0f), new Vector2(size.z, size.y), new Vector2(size.z, size.y) * wall);
-            Place(room.Find("Right"), new Vector3(boxMax.x, center.y, center.z), Quaternion.Euler(0f, 90f, 0f), new Vector2(size.z, size.y), new Vector2(size.z, size.y) * wall);
-            Place(room.Find("Floor"), new Vector3(center.x, boxMin.y, center.z), Quaternion.Euler(90f, 0f, 0f), new Vector2(size.x, size.z), new Vector2(size.x, size.z) * floor);
-
-            // スポットは、合わせたときの見る人の位置（SRD の WatcherCamera）から、奥の壁の上から 3 分の 1 の高さへ向け、
-            // 壁の上を明るく、下へ暗くする（room-gate2）。箱の手前の
-            // 上の辺に置くと、奥の壁の上端に近すぎて、そこだけ白く飛んだ。
-            var spot = room.Find("Spot").GetComponent<Light>();
-            spot.transform.position = watcher.position;
-            spot.transform.localRotation = Quaternion.LookRotation(new Vector3(center.x, boxMin.y + 0.7f * size.y, boxMax.z) - spot.transform.localPosition);
-            spot.range = SpotRangePerDistance * worldPerBox * Vector3.Distance(spot.transform.localPosition, new Vector3(center.x, boxMin.y, boxMax.z));
-
-            // 壁は、R3 の暖かい白をそのまま環境光にする（左右の壁は、見る人の側からの光がほとんど当たらず、明るさを
-            // 環境光で決めるため）。床は、色だけを暖かい白にし、明るさはシーンの既定の環境光（Skybox）にそろえる（床は
-            // sun にも照らされ、#E8E0E4 をそのまま足すと白く飛んだ）。
-            var wallAmbient = new SphericalHarmonicsL2();
-            wallAmbient.AddAmbientLight(RoomAmbient);
-            var scene = RenderSettings.ambientProbe;
-            var floorAmbient = wallAmbient * ((scene[0, 0] + scene[1, 0] + scene[2, 0]) / (wallAmbient[0, 0] + wallAmbient[1, 0] + wallAmbient[2, 0]));
-            foreach (var (face, sh) in new[] { ("Back", wallAmbient), ("Left", wallAmbient), ("Right", wallAmbient), ("Floor", floorAmbient) })
-            {
-                var block = new MaterialPropertyBlock();
-                block.CopySHCoefficientArraysFrom(new[] { sh });
-                room.Find(face).GetComponent<Renderer>().SetPropertyBlock(block);
-            }
-        }
-
         // 影は、品質の設定（iOS は Medium）の既定のままだと硬く、影の地図が Shadow Distance（20m）に広がって、
         // 部屋の大きさでは縁がギザギザになる（R1）。柔らかい影を許し、解像度を High に上げ（Very High と見比べて縁の差が無く、影の地図が 1/4 で済む）、Shadow Distance を、見る人の
         // 既定の位置から箱のいちばん遠い角までの 2 倍（見る人が離れても部屋が影の範囲から出ないため）に縮める。
@@ -190,15 +134,6 @@ namespace SrdCompanion
             QualitySettings.shadowCascades = 1;
             QualitySettings.shadowDistance = 2f * farthest;
             Debug.Log($"[SRD] 部屋の影: Shadow Distance {QualitySettings.shadowDistance:F1} m、解像度 {QualitySettings.shadowResolution}");
-        }
-
-        static void Place(Transform face, Vector3 position, Quaternion rotation, Vector2 size, Vector2 tiling)
-        {
-            face.localPosition = position;
-            face.localRotation = rotation;
-            face.localScale = new Vector3(size.x, size.y, 1f);
-            // 面ごとに並べる数が違うので、面ごとのマテリアル（Renderer.material）にする。
-            face.GetComponent<Renderer>().material.mainTextureScale = tiling;
         }
 
         static (Vector3 min, Vector3 max) InFrame(Quaternion rotation, IEnumerable<Vector3> worldPoints)

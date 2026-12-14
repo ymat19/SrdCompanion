@@ -31,15 +31,9 @@ namespace SrdCompanion.Editor
         const string LipSyncProfilePath = "Packages/com.hecomi.ulipsync/Assets/Profiles/uLipSync-Profile-Sample-Female.asset";
         const string SrdManagerPrefabPath = "Packages/jp.co.sony.srd/Runtime/Prefabs/PortraitSRDisplayManager.prefab";
         const string SkyboxPath = "Assets/FarlandSkies/Skyboxes/CloudyCrown_04_Sunset/CloudyCrown_Sunset.mat";
-        // ELF-MN1 の中の部屋（奥と左右の壁、床、スポット）。面のレイヤー、マテリアル、スポットの値は Prefab が持つ。
+        // ELF-MN1 の中の部屋（奥と左右の壁、床、スポット）。面のレイヤー、マテリアル、スポットと部屋の光の値は Prefab が持つ
+        // （値の理由は docs/architecture.md の部屋の行）。
         const string RoomPrefabPath = "Assets/SrdCompanion/Room/Room.prefab";
-        // 奥の壁の幅に並べる壁紙の枚数。品質ゲートの合格の条件 5（水玉の直径が頭の幅の 1/4〜1/3、1 面に横 6〜8 個）に
-        // 合わせ、横に 7 個にする。いまの壁紙は 1 枚の横に水玉が 6 個ある。実在の壁紙のリピート（水玉で約 23cm）に
-        // 合わせると、ELF-MN1 の小さなパネルでは柄が細かすぎて見えない。壁紙を替えたら、その柄の 1 枚の個数で数え直す。
-        const float WallpaperTilesAcross = 7f / 6f;
-        // Poly Haven の Laminate Floor 02（CC0、https://polyhaven.com/a/laminate_floor_02）。実寸は Poly Haven の API の
-        // dimensions の 1700 mm。
-        const float FloorTextureSize = 1.7f;
         const string RoomLayer = "Room";
         const float SunShadowStrength = 0.4f;
 
@@ -188,26 +182,25 @@ namespace SrdCompanion.Editor
             Set(fit,
                 ("manager", srdManager),
                 ("extent", MeasureAvatar(settings)),
-                ("room", AddRoom(srdManager)),
-                ("wallpaperTilesAcross", WallpaperTilesAcross),
-                ("floorTextureSize", FloorTextureSize));
+                ("room", AddRoom(srdManager)));
             return (srdManager, srdSwitch, fit);
         }
 
         // ELF-MN1 の中の部屋（Room.prefab）を、マネージャーの Presence の子に置く（大きさと位置は SrdViewSpaceFit が箱から
         // 決める）。マネージャーはつないでいる間だけ有効なので、部屋も ELF-MN1 の側にだけ出る。
-        static Transform AddRoom(SRD.Core.PortraitSRDManager srdManager)
+        static RoomFaces AddRoom(SRD.Core.PortraitSRDManager srdManager)
         {
             var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(RoomPrefabPath)
                 ?? throw new InvalidOperationException($"部屋のプレハブ {RoomPrefabPath} を読めない");
             // Presence は接続のときに作られる（SRDManagerBase の初期化が、マネージャーの子の Presence を探し、無ければ作る）ので、
             // ビルドのときは Presence のプロパティが空で、プレハブの子の Presence を名前で取る。
             var presence = srdManager.transform.Find("Presence") ?? throw new InvalidOperationException("SRD のプレハブに Presence がない");
-            var room = ((GameObject)PrefabUtility.InstantiatePrefab(prefab, presence)).transform;
+            var room = ((GameObject)PrefabUtility.InstantiatePrefab(prefab, presence)).GetComponent<RoomFaces>()
+                ?? throw new InvalidOperationException($"部屋のプレハブ {RoomPrefabPath} の根に RoomFaces がない");
 
             // 部屋の光は、アバターに当てない（アバター（MToon）の見え方を変えない）。シーンの既定のライト（sun）は奥の低い
             // 角度から当たり、壁は影の側で暗く沈むので、壁から外す。見る人の側からの平行光は、左右の壁にはほとんど
-            // 当たらず、奥の壁だけが白く飛んだ。壁の明るさは環境光（SrdViewSpaceFit）で決め、上下の差だけをスポットで付ける。
+            // 当たらず、奥の壁だけが白く飛んだ。壁の明るさは環境光（RoomFaces）で決め、上下の差だけをスポットで付ける。
             var wallLayer = LayerMask.NameToLayer(RoomLayer);
             if (wallLayer < 0) throw new InvalidOperationException($"レイヤー {RoomLayer} が ProjectSettings/TagManager.asset にない");
             var sun = UnityEngine.Object.FindObjectsByType<Light>(FindObjectsSortMode.None).Single(l => l.type == LightType.Directional);
