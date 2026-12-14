@@ -27,7 +27,7 @@ flowchart LR
   SC["声色<br/>Item 30"]:::now
   SW["返答を待つ間の動き"]:::next
   SG["未使用の身振りの追加"]:::next
-  SP["返答の間"]:::next
+  SP["返答の間"]:::now
   S52["5-2<br/>割り込み"]:::next
   S6["6<br/>仕上げ"]:::next
   SV["声の選択"]:::next
@@ -56,7 +56,7 @@ flowchart LR
 | 声色（Item 30） | 返答の表情（Joy、Sorrow、Angry）に合わせて、Nagi の声色が変わる | アプリが [face:名前] を /synthesize の style_info で送り、バックエンドが Aniwaffle の感情タグ（happy、sad、angry）で文を包む（architecture.md の「声色」）。Fun は Aniwaffle に当たるタグが無いので付けない | 作っている（バックエンドは本番にデプロイ済み 3439193。アプリの側はまだビルドに入っていない） |
 | 返答を待つ間の動き（案） | 話し終えてから返答が始まるまでの間、IMERIS が考えている表情と身振り（Anime Girl Idle Animations の think_01 など）になり、固まって見えない | ChatdollKit の AIAvatar.ProcessingPresentations（LLM の応答を待つ間に出す表情・身振り）を使っていない | まだ |
 | 未使用の身振りの追加（案） | 返答に合う身振りが増える | Anime Girl Idle Animations のうち、登録した 17 本（待機 3 本と身振り 14 個）以外を、5-1 と同じ形で IMERIS.json に足す。Item 28 で表情も増える | まだ |
-| 返答の間（案） | 返答の文と文の間に、自然な間が入る | ChatdollKit の ModelController は `[pause:秒]` のタグで次の声の前に間を入れるが、character.md に書いていない | まだ |
+| 返答の間（案） | 返答の文と文の間に、自然な間が入る | ChatdollKit の ModelController は `[pause:秒]` のタグで次の声の前に間を入れる（ModelController.cs:271-278、SpeechController.cs:56-80）。character.md に、ChatdollKit のデモのプロンプトに沿って、1 つの返答に多くて 1 個、改行せずに文の終わりの記号の後ろに書く、と足した | 作っている（ブランチ ymat19/pause-tag。ローカルの本物のバックエンドで 10 往復: 9 往復に 1 個ずつ付き、効かない間 0 件。間の前の声と声の間は 0.9〜1.2 秒で、ほかの 0.4 秒より長い。最初の声までの時間は main と変わらない） |
 | 5-2 割り込み（案） | 返答の途中で話しかけると止まる。返答の声を聞いているだけでは止まらない。物音や聞き違いで会話が始まらない | コアは iOS のエコー除去（AVAudioEngine の inputNode.setVoiceProcessingEnabled を使っていない）。割り込みの表と裏。足りなければ返答も Swift 側で鳴らす（2〜5 日の追加）。誤反応は、SpeechTranscriber の transcriptionConfidence（信頼度）と SpeechAnalyzer の SpeechDetector（声の有無の判定）で減らす。どれもいまは使っていない | まだ |
 | 6 仕上げ（案） | アプリを開き直しても前の話の続きができる。別の VRM を選んだビルドがデプロイされ、その VRM 独自の表情と待機アニメで立って話す。ELF-MN1 の電源を入れると iPhone のこのアプリが起動し、待機中や切断の前の ELF-MN1 は黒か決めた絵になる。バックエンドを更新しても、会話が止まらない（いまは、ホストの切り替えの間に約 7 秒止まる） | 互いに独立。ELF-MN1 の分は SRD プラグインの PortraitSRDManager の SetIOSAutoLaunchApplicationName、SetScreenDisplayMode、IdleTexture、EFMSettings（Easy Fusion Mask）を使う。どれもいまは使っていない。IdleTexture が iOS で効くかは文書に書かれていない。バックエンドの無停止の切り替えの方法は、まだ調べていない | まだ |
 | 声の選択（案） | アプリの中で Aniwaffle の女性の声を試し聞きし、選んだ声に切り替えると、返答がその声になる。男性の声は一覧に出ない | 声は backend/server.py の VOICE_ID（いまは builtin_voice_062、Nagi）を音声合成の speaker に渡しているだけで、ID を変えれば変わる。Aniwaffle の声の一覧（GET /v1/voices、22 件）には性別の項目がないので、女性の声の ID の一覧はこちらで持つ（どれが女性の声かは、名前から決めつけず、Aniwaffle の公式の説明か試し聞きで確認する）。AIAvatarKit の POST /synthesize が要求ごとに speaker を受け取れるかは、実装の前に確認する | まだ（急がない。必須のフェーズが済んでから） |
