@@ -23,9 +23,8 @@ namespace SrdCompanion
             screenCullingMask = screenCamera.cullingMask;
             manager.OnSRDManagerReadyEvent.AddListener(OnReady);
             Debug.Log($"[SRD] 起動時の Display.displays.Length: {Display.displays.Length}");
-            // プラグインは、Display.displays が 2 つ以上でないと接続に失敗する（SRDMobileWindowController.SelectSRDisplay）。
-            // iOS の外部の画面が Unity に見えるのが機器の台数の知らせより後になることがあるので、画面が増減したときにも
-            // 接続し直す（ビルド 336 では、起動の 1 秒後に 1 回だけ試して失敗していた）。
+            // iOS の外部の画面が Unity に見えるのは、機器の台数の知らせより後になる（ビルド 339 では約 1 秒後）ので、
+            // 画面が増えたときにも接続を試す。
             Display.onDisplaysUpdated += OnDisplaysUpdated;
             // 登録したときに、いまの台数で一度呼ばれる。
             SRDApplicationContext.AddDeviceConnectionEventListener(OnDeviceCount);
@@ -59,16 +58,26 @@ namespace SrdCompanion
         async void TryConnect(string trigger)
         {
             if (SRDApplicationContext.ConnectedDeviceCount == 0 || manager.IsConnectionActive || connecting) return;
+            // プラグインは、Display.displays が 2 つ未満だと、ConnectAsync の中の SRDMobileWindowController.SelectSRDisplay で
+            // ERROR_DEVICE_NOT_FOUND を出し、"Failed to activate SR Display window" と "Init failed" を LogError に出して
+            // 必ず失敗する（ビルド 338 と 339 で、起動のたびに 1 回）。ELF-MN1 の画面が見えるまで呼ばない。
+            if (Display.displays.Length < 2)
+            {
+                Debug.Log($"[SRD] ELF-MN1 の画面が見えるのを待っている（{trigger}、Display.displays.Length: {Display.displays.Length}）");
+                return;
+            }
             connecting = true;
             manager.gameObject.SetActive(true);
             Debug.Log($"[SRD] 接続を始める（{trigger}、Display.displays.Length: {Display.displays.Length}、台数: {SRDApplicationContext.ConnectedDeviceCount}）");
             var connected = await manager.ConnectAsync();
             connecting = false;
-            Debug.Log($"[SRD] ConnectAsync の結果: {connected}");
             if (!connected)
             {
+                Debug.LogError($"[SRD] ELF-MN1 の画面が見えているのに、つなげなかった（Display.displays.Length: {Display.displays.Length}）");
                 Release("接続できなかった");
+                return;
             }
+            Debug.Log("[SRD] ConnectAsync の結果: True");
         }
 
         void OnReady()
@@ -81,7 +90,7 @@ namespace SrdCompanion
 
         void OnError(SRDApplicationContext.SRDErrorType error)
         {
-            Debug.LogError($"[SRD] {error}");
+            Debug.LogError($"[SRD] ELF-MN1 のプラグインがエラーを知らせた: {error}");
             if (error == SRDApplicationContext.SRDErrorType.ERROR_DEVICE_LOST
                 || error == SRDApplicationContext.SRDErrorType.ERROR_CONNECTION_LOST
                 || error == SRDApplicationContext.SRDErrorType.ERROR_DEVICE_NOT_FOUND)
