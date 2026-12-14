@@ -27,7 +27,6 @@
   - surprise（驚く）
   - look_away（目をそらす、照れる）
   - wave_hand（手を振る。あいさつ）
-  - point（指さす）
   - what（「え？」と聞き返す）
   - happy（ピースで喜ぶ）
   - angry（腰に手を当てて怒る）
