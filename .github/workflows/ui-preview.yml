@@ -74,7 +74,10 @@ jobs:
           # shellcheck disable=SC2086 # 場面は空白で分けて渡す。
           $ui/shoot.sh "$RUNNER_TEMP/dd/Build/Products/Debug-iphonesimulator/$SCHEME.app" "$BUNDLE_ID" "$RUNNER_TEMP/shots" $SCENES
       # 画面にはアバター（再配布できない VRM）が写りうるので、公開のリポジトリのアーティファクトには暗号化して置く。
-      - run: .github/scripts/ios/crypt.sh pack "$RUNNER_TEMP/shots" "$RUNNER_TEMP/shots.enc"
+      # macOS がスクリーンショットに付ける拡張属性は、Linux の tar で読むと警告になるだけなので外す。
+      - run: |
+          xattr -cr "$RUNNER_TEMP/shots"
+          .github/scripts/ios/crypt.sh pack "$RUNNER_TEMP/shots" "$RUNNER_TEMP/shots.enc"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: ui-preview

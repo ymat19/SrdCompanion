@@ -12,16 +12,11 @@ import json, sys
 name = sys.argv[1]
 print(next(r["identifier"] for r in json.load(sys.stdin)["runtimes"] if r["name"] == name and r["isAvailable"]))' "$runtime_name")
 mkdir -p "$out"
-# 起動は 1 台に 4 分ほどかかるので、先に全部の起動をかけ、重ねて待つ。
-udids=()
+# 1 台ずつ起動する。2 台の起動を重ねると、ランナーの上で取り合い、最初の 1 枚まで 13 分かかった（順なら 1 台 4 分）。
 for device in "${devices[@]}"; do
-  udid=$(xcrun simctl create "ui-preview-$device" "$device" "$runtime")
-  xcrun simctl boot "$udid"
-  udids+=("$udid")
-done
-for i in "${!devices[@]}"; do
-  device=${devices[$i]} udid=${udids[$i]}
   slug=$(tr -cs 'A-Za-z0-9' '-' <<< "$device" | sed 's/-$//')
+  udid=$(xcrun simctl create "ui-preview-$slug" "$device" "$runtime")
+  xcrun simctl boot "$udid"
   xcrun simctl bootstatus "$udid" -b > /dev/null
   xcrun simctl status_bar "$udid" override --time 9:41 --dataNetwork wifi --wifiBars 3 --cellularBars 4 \
     --batteryState charged --batteryLevel 100
