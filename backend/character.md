@@ -27,11 +27,9 @@
   - surprise（驚く）
   - look_away（目をそらす、照れる）
   - wave_hand（手を振る。あいさつ）
-  - point（指さす）
   - what（「え？」と聞き返す）
   - happy（ピースで喜ぶ）
   - angry（腰に手を当てて怒る）
-  - concern（心配する）
   - shy（手を前で組んで照れる）
 - 身振りで気持ちを表したいときは、返答の中に [anim:wave_hand] のように入れる。
 
