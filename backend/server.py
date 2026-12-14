@@ -13,13 +13,29 @@ from aiavatar.sts.llm.context_manager import SQLiteContextManager
 from aiavatar.sts.pipeline import STSPipeline
 from aiavatar.sts.stt.base import SpeechRecognizerDummy
 from aiavatar.sts.tts.openai import OpenAISpeechSynthesizer
+from aiavatar.sts.tts.router import SpeechSynthesizerRouter
 from aiavatar.sts.vad import SpeechDetectorDummy
 from fastapi import FastAPI
 
 from sentry_setup import init_sentry
 
 ANIWAFFLE_URL = "https://jp.aniwaffle.com/v1"
-VOICE_ID = "builtin_voice_062"  # Nagi
+VOICE_ID = "builtin_voice_062"  # Nagi。アプリが声を指定しないときの声。
+# アプリの設定で選べる声（Aniwaffle の内蔵の声。オーナーの求めで、女性の声だけ）。アプリは、選んだ声の ID を
+# /synthesize の style_info の "voice" に入れて送る。ここに無い ID は、VOICE_ID の声になる。
+VOICE_IDS = [
+    VOICE_ID,
+    "builtin_voice_053",  # Poppy
+    "builtin_voice_069",  # Shiho
+    "builtin_voice_063",  # Indie
+    "builtin_voice_065",  # Yukino
+    "builtin_voice_066",  # Reika
+    "builtin_voice_068",  # Kohana
+    "builtin_voice_048",  # Ritsuka
+    "builtin_voice_070",  # Chinatsu
+    "builtin_voice_051",  # Maki
+    "builtin_voice_067",  # Miharu
+]
 RELAY_URL = os.environ["RELAY_URL"]
 DB_PATH = os.environ["DB_PATH"]
 CHANNEL = "http"
@@ -57,6 +73,31 @@ if not app_token:
     checks["app_token"] = "APP_TOKEN is not set"
     app_token = secrets.token_urlsafe(32)
 
+# AIAvatarKit の /synthesize の要求にも、合成のクラスにも、声の ID の欄が無い（声は合成のインスタンスごとに決まる）。
+# 声ごとにインスタンスを作り、AIAvatarKit の SpeechSynthesizerRouter に、要求ごとに選ばせる。
+tts = SpeechSynthesizerRouter(
+    {
+        voice: AniwaffleSpeechSynthesizer(
+            openai_api_key=os.environ.get("ANIWAFFLE_API_KEY", ""),
+            base_url=ANIWAFFLE_URL,
+            speaker=voice,
+            model="waffle:0.1-preview",
+            audio_format="wav",
+            style_mapper=FACE_TO_EMOTION_TAG,
+        )
+        for voice in VOICE_IDS
+    },
+    default=VOICE_ID,
+)
+
+
+@tts.route
+def route_voice(text: str, style_info: dict = None, language: str = None) -> str | None:
+    # Router は、登録していない名前を返すと例外にするので、一覧にある ID だけを返す。None なら default（VOICE_ID）になる。
+    voice = (style_info or {}).get("voice")
+    return voice if isinstance(voice, str) and voice in tts.synthesizers else None
+
+
 sts = STSPipeline(
     vad=SpeechDetectorDummy(),
     stt=SpeechRecognizerDummy(),
@@ -69,14 +110,7 @@ sts = STSPipeline(
         # アプリを開き直しても前の話の続きができるよう、期限を外す。0 以下で期限の条件が付かなくなる。
         context_manager=SQLiteContextManager(db_path=DB_PATH, context_timeout=0),
     ),
-    tts=AniwaffleSpeechSynthesizer(
-        openai_api_key=os.environ.get("ANIWAFFLE_API_KEY", ""),
-        base_url=ANIWAFFLE_URL,
-        speaker=VOICE_ID,
-        model="waffle:0.1-preview",
-        audio_format="wav",
-        style_mapper=FACE_TO_EMOTION_TAG,
-    ),
+    tts=tts,
     db_connection_str=DB_PATH,
     voice_recorder_enabled=False,
     # 録音しなくても、作るときに置き場のディレクトリを掘るので、書ける場所を指す。
@@ -96,8 +130,8 @@ async def check_aniwaffle() -> None:
             )
         if r.status_code != 200:
             checks["aniwaffle"] = f"GET /voices returned {r.status_code}"
-        elif VOICE_ID not in r.text:
-            checks["aniwaffle"] = f"{VOICE_ID} is not in the voice list"
+        elif missing := [voice for voice in VOICE_IDS if voice not in r.text]:
+            checks["aniwaffle"] = f"not in the voice list: {', '.join(missing)}"
         else:
             checks["aniwaffle"] = "ok"
     except httpx.HTTPError as e:
