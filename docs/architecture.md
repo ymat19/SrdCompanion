@@ -53,7 +53,7 @@ flowchart LR
 
 声は端末上で文字にしてから送る。返答は文ごとに SSE で受信し、文ごとに合成した音声を受け取って順に再生するので、全文ができあがるのを待たずに話し始められる。利用者が話しかけると、途中経過の認識結果を受け取った時点で再生と生成を止め、次の発話の処理に移る。
 
-会話の履歴は、バックエンドの api が SQLite に context_id ごとに持ち、問い合わせのたびに、新しい方から 100 行（50 往復）までを LLM に渡す。履歴に期限は付けていない（[backend.md](backend.md)）。アプリは、サーバーが返した context_id をメモリにだけ持ち（ChatdollKit の AIAvatarKitService）、10 分話さないと捨てるので、いまは、アプリを開き直すか 10 分あけると新しい話になる。開き直しても続くようにするのは、[ロードマップ](roadmap.md)の 6 で行う。
+会話の履歴は、バックエンドの api が SQLite に context_id ごとに持ち、問い合わせのたびに、新しい方から 100 行（50 往復）までを LLM に渡す。履歴に期限は付けていない（[backend.md](backend.md)）。アプリは、サーバーが返した context_id を ChatdollKit の AIAvatarKitService のメモリに持ち、10 分話さないと捨てる（contextTimeout 600 秒）。あわせて ConversationContextStore が、成功した返事の context_id を Unity の PlayerPrefs に残し、次の起動の最初の要求に付ける（ChatdollKit が context_id を持っていない間だけ）。そのため、アプリを開き直しても前の話の続きになり、10 分あけると新しい話になる。サーバーが知らない context_id を付けたとき（ボリュームを作り直したなど）は、サーバーが新しい context_id を返し、それで残す値も書き直される（エラーにはならない）。アプリを入れ直すと PlayerPrefs が消え、新しい話になる。
 
 音声のセッション（AVAudioSession）は、マイクを持つ Swift 側（SrdSpeech.swift）が 1 か所で決める。playAndRecord の既定の出力は受話口なので、defaultToSpeaker を付けて、Unity が鳴らす返答の声を内蔵スピーカーから出す。Unity の Player Settings の Prepare iOS for Recording と Force iOS Speakers when Recording は、Unity が自分でセッションを設定し直すときに Swift の設定と食い違わないよう、同じ向き（録音つき、スピーカー）にそろえておくだけで、決めるのは Swift である。
 
@@ -128,6 +128,7 @@ ChatdollKit（v0.8.16、app/Assets/ChatdollKit/VENDOR.md）は改変せずに写
 | AvatarGestures | LLMContentProcessor.HandleSplittedText | 返答のストリームでタグだけが先に届くと、LLMContentProcessor が声の無い項目に切り分け、AIAvatar がその項目に StartIdlingOnEnd を立てるので、身振りが動き出す前に待機で上書きされた。声の無い項目では StartIdlingOnEnd を下ろす。あわせて、出した身振りと表情の名前をログに出す | LLMContentProcessor の文の切り分けと、AIAvatar が StartIdlingOnEnd を立てる条件 |
 | CompanionScreen | DialogProcessor.OnErrorAsync | 返事を受け取れなかったことを画面に出す。AIAvatar が Awake で入れる、エラーのときに声と表情を返す既定の処理は残す | AIAvatar の Awake の OnErrorAsync |
 | ReportingSpeechSynthesizer | AIAvatarKitSpeechSynthesizer を継承し、DownloadAudioClipAsync(text, parameters, token) を差し替える | 基底は POST /synthesize の失敗を LogError に出して null を返すだけで OnErrorAsync に届かないので、失敗を画面に出す。また基底は [face:名前]（parameters["style"]）を送らないので、要求の本文を組み直して style_info を足し、送信は基底の DownloadAudioClipAsync(url, data, headers, token) に任せる | 基底の要求の本文（text、language）と、空の文の判定。この 2 つは写しているので、基底が変わっても気づけない |
+| ConversationContextStore | AIAvatar.GetPayloads と、DialogProcessor.LLMServiceExtensions.OnStreamingEnd（前に入っていた処理は残す） | AIAvatarKitService は context_id をメモリにしか持たず、アプリを開き直すと新しい話になる。成功した返事の llmSession.ContextId を PlayerPrefs に残し、次の起動で、ChatdollKit が context_id を持っていない間だけ、要求の CustomParameters の context_id に付ける。CustomParameters は AIAvatarKitService が付ける context_id を上書きするので、毎回付けると、ChatdollKit の context_id と contextTimeout が効かなくなる。OnStreamingEnd は要求のたびに LLMServiceExtensions から入れ直されるので、そちらに入れる | AIAvatarKitService.StartStreamingAsync で context_id と CustomParameters を要求に入れる順（いまは CustomParameters があと）。GetContextId の contextTimeout の判定。DialogProcessor が OnStreamingEnd を呼ぶ条件（いまは成功した返事だけ）と、SetExtentions |
 
 AvatarGestures.Register は、AvatarBootstrap.Start が 1 回だけ出す AvatarReady から呼ばれる。2 回呼ぶと上の 2 つが重ねがけになるので、アバターを読み直す作りにするときは、Register を 1 回だけ受ける形にする。
 
