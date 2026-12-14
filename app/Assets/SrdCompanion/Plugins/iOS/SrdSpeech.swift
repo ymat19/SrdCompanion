@@ -3,10 +3,21 @@ import Foundation
 import os
 import UIKit
 
-// SpeechAnalyzerListener.cs から呼ぶ。マイクの音声を SpeechPipeline に流し、出来事を (種類, 文字) の組で C# に返す。
-// 種類は permission、session、model、format、listening、level（"音量 dB|エンジンの状態"）、partial、final（聞き取っている
-// 間の SpeechTranscriber の結果）、turn（話し終えたとみなした文）、error。
-public typealias SrdSpeechCallback = @convention(c) (UnsafePointer<CChar>?, UnsafePointer<CChar>?) -> Void
+// SpeechAnalyzerListener.cs から呼ぶ。マイクの音声を SpeechPipeline に流し、出来事を 1 件ずつ JSON（NativeEvent）で
+// C# に返す。C# は JsonUtility で読む。
+public typealias SrdSpeechCallback = @convention(c) (UnsafePointer<CChar>?) -> Void
+
+// kind は permission、session、model、format、app、listening（listening に状態）、engine（engineRunning に状態）、
+// level（levelDb と engineRunning）、partial、final（聞き取っている間の SpeechTranscriber の結果）、turn（話し終えたと
+// みなした文）、error。text は人が読む説明か、認識した文字で、状態の判定には使わない。
+// C# の SrdSpeechEvent と同じ形。JsonUtility は欠けた欄を既定値にするので、使わない欄も常に入れる。
+struct NativeEvent: Encodable {
+    var kind: String
+    var text = ""
+    var listening = false
+    var engineRunning = false
+    var levelDb = 0.0
+}
 
 @_cdecl("SrdSpeech_Start")
 public func SrdSpeech_Start(_ callback: SrdSpeechCallback, _ locale: UnsafePointer<CChar>, _ silenceSeconds: Double) {
@@ -42,6 +53,8 @@ final class SrdSpeech: @unchecked Sendable {
     private var lastChangeAt = TimeInterval.infinity
     private var latestEnd: Double = 0
     private var ignoreBefore: Double = 0
+    // 付け直せない理由が前と同じなら、250ms ごとに同じ出来事を送らない。メインスレッドだけが触る。
+    private var lastRestartProblem: String?
 
     func start(callback: SrdSpeechCallback, localeIdentifier: String, silenceSeconds: Double) {
         self.callback = callback
@@ -81,10 +94,14 @@ final class SrdSpeech: @unchecked Sendable {
         emit("session", "設定後: \(Self.describe(session))")
         await MainActor.run {
             observe(session)
-            restartEngine("start")
         }
 
         while true {
+            // エンジンの付け直しの規則はここだけに置く。止まる理由（音声の構成の変更、経路の変更、割り込み、背景から
+            // の復帰）ごとに通知の来方と時点が違い、通知ごとに分岐して待つ形では取りこぼした（ビルド 336）。
+            await MainActor.run {
+                restartEngineIfStopped("定期の確認")
+            }
             try await Task.sleep(for: .milliseconds(250))
             finishTurnIfSilent()
             lock.lock()
@@ -93,36 +110,27 @@ final class SrdSpeech: @unchecked Sendable {
             peak = 0
             feedError = nil
             lock.unlock()
-            let running = engine.isRunning ? "running" : "stopped"
-            emit("level", String(format: "%.0f", level) + "|\(running)")
+            emit(NativeEvent(kind: "level", engineRunning: engine.isRunning, levelDb: Double(level)))
             if let error {
                 emit("error", error)
             }
         }
     }
 
-    // マイクのタップを付け直してエンジンを起動する。メインスレッドで呼ぶ。
+    // 前面にあってエンジンが止まっていれば、マイクのタップを付け直してエンジンを起動する。メインスレッドで呼ぶ。
+    // 付け直しは前面にあるときだけ行う。背景では入力の経路がなくなることがあり、前面に戻ったときに経路も形式も
+    // 変わる（ビルド 317 では、背景で 48000Hz・入力なし、戻ると 24000Hz・内蔵マイクだった）。
     // 入力のノードは形式を変換しないので、タップの形式は、いまの機器の形式（inputFormat）と同じでなければならず、
     // 違うと AVAudioEngine が NSException を投げて落ちる（Swift では捕まえられない）。経路が変わった直後は
     // outputFormat に前の形式が残りうるので、機器の形式を確かめてから、それでタップを付ける。
-    // 前面にあってエンジンが止まっているときだけ付け直す。メインスレッドで呼ぶ。
     private func restartEngineIfStopped(_ reason: String) {
-        if UIApplication.shared.applicationState == .active, !engine.isRunning {
-            restartEngine(reason)
-        }
-    }
-
-    private func restartEngine(_ reason: String) {
+        guard UIApplication.shared.applicationState == .active, !engine.isRunning else { return }
         let node = engine.inputNode
         let session = AVAudioSession.sharedInstance()
-        if engine.isRunning {
-            engine.stop()
-            emit("listening", "エンジンを止めた（\(reason)）")
-        }
         node.removeTap(onBus: 0)
         let hardware = node.inputFormat(forBus: 0)
         guard session.isInputAvailable, hardware.sampleRate > 0, hardware.channelCount > 0 else {
-            emit("listening", "入力の経路を待っている（\(reason)）: \(SpeechPipeline.describe(hardware)) \(Self.describe(session))")
+            reportRestartProblem("入力の経路を待っている: \(SpeechPipeline.describe(hardware)) \(Self.describe(session))", reason)
             return
         }
         node.installTap(onBus: 0, bufferSize: 4096, format: hardware) { [weak self] buffer, _ in
@@ -134,28 +142,33 @@ final class SrdSpeech: @unchecked Sendable {
         engine.prepare()
         do {
             try engine.start()
-            lock.lock()
-            let active = listening
-            lock.unlock()
-            // 返答の間にエンジンを付け直しても（前面に戻ったときなど）、聞き取りを止めていることは変わらない。
-            emit("listening", active ? "聞いている（\(reason)）" : "止めている（アバターが返答している。\(reason) でエンジンは付け直した）")
         } catch {
-            emit("error", "マイクを始められなかった（\(reason)）: \(error)")
+            reportRestartProblem("マイクを始められなかった: \(error)", reason)
+            return
         }
+        lastRestartProblem = nil
+        lock.lock()
+        let active = listening
+        lock.unlock()
+        // 返答の間にエンジンを付け直しても（前面に戻ったときなど）、聞き取りを止めていることは変わらない。
+        emit(NativeEvent(kind: "engine", text: "付け直した（\(reason)）", engineRunning: true))
+        emit(NativeEvent(kind: "listening", text: "エンジンを付け直した（\(reason)）", listening: active))
     }
 
-    // 付け直しは、アプリが前面にあるときだけ行う。背景では入力の経路がなくなることがあり、前面に戻ったときに
-    // 経路も形式も変わる（ビルド 317 では、背景で 48000Hz・入力なし、戻ると 24000Hz・内蔵マイクだった）。
+    private func reportRestartProblem(_ problem: String, _ reason: String) {
+        guard problem != lastRestartProblem else { return }
+        lastRestartProblem = problem
+        emit(NativeEvent(kind: "engine", text: "\(problem)（\(reason)）", engineRunning: false))
+    }
+
+    // 通知はログに出し、付け直しの規則（restartEngineIfStopped）を次の確認を待たずに呼ぶだけにする。
     private func observe(_ session: AVAudioSession) {
         let center = NotificationCenter.default
         center.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { [weak self] _ in
             guard let self else { return }
+            emit("session", "音声の構成が変わった（エンジン \(engine.isRunning ? "running" : "stopped")）: \(Self.describe(session))")
             MainActor.assumeIsolated {
-                if UIApplication.shared.applicationState == .active {
-                    self.restartEngine("audio configuration changed")
-                } else {
-                    self.emit("listening", "前面にない間に音声の構成が変わった。前面に戻ったら付け直す")
-                }
+                self.restartEngineIfStopped("audio configuration changed")
             }
         }
         center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
@@ -166,8 +179,8 @@ final class SrdSpeech: @unchecked Sendable {
             } catch {
                 emit("error", "音声のセッションを有効にし直せなかった: \(error)")
             }
-            if !engine.isRunning {
-                restartEngine("became active")
+            MainActor.assumeIsolated {
+                self.restartEngineIfStopped("became active")
             }
         }
         center.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
@@ -182,28 +195,18 @@ final class SrdSpeech: @unchecked Sendable {
             let type = (note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt).flatMap(AVAudioSession.InterruptionType.init)
             emit("session", "割り込み\(type == .began ? "が始まった" : "が終わった")")
             MainActor.assumeIsolated {
-                if type == .ended, UIApplication.shared.applicationState == .active, !self.engine.isRunning {
-                    self.restartEngine("interruption ended")
-                }
+                self.restartEngineIfStopped("interruption ended")
             }
         }
         // AVAudioEngineConfigurationChange は、入出力の機器のチャンネル数かサンプルレートが変わったときにしか来ない
         // （Apple のドキュメント）。ELF-MN1 をつないだ iPad では、routeConfigurationChange（理由 8）の経路の変更で
-        // サンプルレートが変わらないままエンジンが止まり、その通知が来ずに止まったままだった（ビルド 336）。経路が
-        // 変わったときも、前面にあってエンジンが止まっていれば付け直す。
+        // サンプルレートが変わらないままエンジンが止まった（ビルド 336）。
         center.addObserver(forName: AVAudioSession.routeChangeNotification, object: session, queue: .main) { [weak self] note in
             guard let self else { return }
             let reason = (note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt) ?? 0
             emit("session", "経路が変わった（理由 \(reason)、エンジン \(engine.isRunning ? "running" : "stopped")）: \(Self.describe(session))")
             MainActor.assumeIsolated {
                 self.restartEngineIfStopped("route changed (reason \(reason))")
-            }
-            // 通知とエンジンが止まる時点の前後は決まっていない（通知は別のスレッドから出る）ので、1 秒後にもう一度見る。
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
-                MainActor.assumeIsolated {
-                    self.emit("session", "経路が変わった 1 秒後（理由 \(reason)、エンジン \(self.engine.isRunning ? "running" : "stopped")）")
-                    self.restartEngineIfStopped("route changed (reason \(reason), 1 s later)")
-                }
             }
         }
     }
@@ -237,7 +240,7 @@ final class SrdSpeech: @unchecked Sendable {
         lastChangeAt = .infinity
         ignoreBefore = now
         lock.unlock()
-        emit("listening", "\(value ? "聞いている（返答が終わった）" : "止めている（アバターが返答している）"): \(Self.describe(AVAudioSession.sharedInstance()))")
+        emit(NativeEvent(kind: "listening", text: "\(value ? "返答が終わった" : "アバターが返答している"): \(Self.describe(AVAudioSession.sharedInstance()))", listening: value))
     }
 
     // 返答の間（listening が false）と、渡し終えた範囲より前を指す結果は捨て、画面にも出さない。SpeechTranscriber は
@@ -285,12 +288,22 @@ final class SrdSpeech: @unchecked Sendable {
     }
 
     private func emit(_ kind: String, _ text: String) {
+        emit(NativeEvent(kind: kind, text: text))
+    }
+
+    private func emit(_ event: NativeEvent) {
+        let kind = event.kind
+        let text = event.text
         switch kind {
         case "permission":
             Self.permissionLog.notice("\(text, privacy: .public)")
         case "level":
-            Self.audioLog.debug("level: \(text, privacy: .public)")
-        case "session", "format", "listening":
+            Self.audioLog.debug("level: \(event.levelDb, privacy: .public) dB engineRunning=\(event.engineRunning, privacy: .public)")
+        case "listening":
+            Self.audioLog.notice("listening=\(event.listening, privacy: .public): \(text, privacy: .public)")
+        case "engine":
+            Self.audioLog.notice("engineRunning=\(event.engineRunning, privacy: .public): \(text, privacy: .public)")
+        case "session", "format":
             Self.audioLog.notice("\(kind, privacy: .public): \(text, privacy: .public)")
         case "partial", "final", "turn":
             // 認識した文字は話した内容そのものなので、中身は private にし、長さだけを出す。
@@ -304,10 +317,12 @@ final class SrdSpeech: @unchecked Sendable {
         // C# のコールバックは、Unity のプレイヤーループが回っているメインスレッドからだけ呼ぶ。Swift のタスクの
         // スレッドから直接呼んでいたビルド 314 は、その経路（タスクのスレッドから C の文字列を渡して UnityFramework に
         // 入る所）で番地 0 を踏んで落ちていた。Unity の文書は、ほかのスレッドからの呼び出しを保証していない。
+        guard let data = try? JSONEncoder().encode(event), let json = String(data: data, encoding: .utf8) else {
+            Self.speechLog.error("出来事を JSON にできなかった: \(kind, privacy: .public)")
+            return
+        }
         DispatchQueue.main.async {
-            kind.withCString { k in
-                text.withCString { t in callback(k, t) }
-            }
+            json.withCString { callback($0) }
         }
     }
 }

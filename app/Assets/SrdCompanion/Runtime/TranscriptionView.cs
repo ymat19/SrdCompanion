@@ -22,6 +22,7 @@ namespace SrdCompanion
         string session = "";
         string error;
         string level = "";
+        string engine = "";
         string partial = "";
         readonly List<string> finals = new();
         int resultCount;
@@ -66,9 +67,10 @@ namespace SrdCompanion
             }
         }
 
-        void Receive(string kind, string text)
+        void Receive(SrdSpeechEvent e)
         {
-            switch (kind)
+            var text = e.text;
+            switch (e.kind)
             {
                 case "session":
                     session = text;
@@ -83,14 +85,15 @@ namespace SrdCompanion
                     format = text;
                     break;
                 case "listening":
-                    microphone = text;
+                    microphone = $"{(e.listening ? "聞いている" : "止めている")}（{text}）";
                     // 返答の間は Swift が結果を送らないので、止める前の途中経過を残さない。
-                    if (text.StartsWith("止めている")) partial = "";
+                    if (!e.listening) partial = "";
+                    break;
+                case "engine":
+                    engine = text;
                     break;
                 case "level":
-                    // "音量 dB|エンジンの状態"（SrdSpeech.swift）。
-                    var parts = text.Split('|');
-                    level = parts.Length == 2 ? $"音量 {parts[0]} dB  エンジン {parts[1]}" : $"level の形が違う: {text}";
+                    level = $"音量 {e.levelDb:F0} dB  エンジン {(e.engineRunning ? "running" : "stopped")}";
                     break;
                 case "partial":
                     partial = text;
@@ -140,6 +143,7 @@ namespace SrdCompanion
                 $"マイク: {microphone}  {level}",
                 $"結果: {resultCount} 件  {SinceResult()}",
             };
+            if (!string.IsNullOrEmpty(engine)) lines.Add($"エンジン: {engine}");
             if (!string.IsNullOrEmpty(session)) lines.Add($"音声のセッション: {session}");
             if (!string.IsNullOrEmpty(format)) lines.Add(format);
             if (error != null) lines.Add($"エラー: {error}");
