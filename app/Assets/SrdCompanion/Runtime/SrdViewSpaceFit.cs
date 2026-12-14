@@ -84,7 +84,7 @@ namespace SrdCompanion
             manager.transform.position = rotation * feet - rotation * (floor * unit * scale);
             var watcher = new SRDCameras(manager).WatcherCameraObject.transform;
             FitRoom(room, watcher, boxMin, boxMax, unit * scale, wallpaperTilesAcross, floorTextureSize);
-            FitShadows(presence, watcher, boxMin, boxMax);
+            FitShadows(presence, watcher, boxMin, boxMax, ShadowResolution.High);
             Debug.Log($"[SRD] 表示の空間に合わせた: 箱 {box * scale:F3} m（SRDViewSpaceScale {scale:F2}、Presence の中の箱 {boxMax - boxMin:F4}）、"
                 + $"アバターの範囲 {size:F3} m（ビルド時に数えた範囲 {extent.size:F3} m）");
             CancelInvoke(nameof(Check));
@@ -160,14 +160,14 @@ namespace SrdCompanion
         }
 
         // 影は、品質の設定（iOS は Medium）の既定のままだと硬く、影の地図が Shadow Distance（20m）に広がって、
-        // 部屋の大きさでは縁がギザギザになる（R1）。柔らかい影を許し、解像度を上げ、Shadow Distance を、見る人の
+        // 部屋の大きさでは縁がギザギザになる（R1）。柔らかい影を許し、解像度を High に上げ（Very High と見比べて縁の差が無く、影の地図が 1/4 で済む）、Shadow Distance を、見る人の
         // 既定の位置から箱のいちばん遠い角までの 2 倍（見る人が離れても部屋が影の範囲から出ないため）に縮める。
-        public static void FitShadows(Transform presence, Transform watcher, Vector3 boxMin, Vector3 boxMax)
+        public static void FitShadows(Transform presence, Transform watcher, Vector3 boxMin, Vector3 boxMax, ShadowResolution resolution)
         {
             var farthest = Corners(new Bounds((boxMin + boxMax) / 2f, boxMax - boxMin))
                 .Max(corner => Vector3.Distance(watcher.position, presence.TransformPoint(corner)));
             QualitySettings.shadows = ShadowQuality.All;
-            QualitySettings.shadowResolution = ShadowResolution.VeryHigh;
+            QualitySettings.shadowResolution = resolution;
             QualitySettings.shadowCascades = 1;
             QualitySettings.shadowDistance = 2f * farthest;
             Debug.Log($"[SRD] 部屋の影: Shadow Distance {QualitySettings.shadowDistance:F1} m、解像度 {QualitySettings.shadowResolution}");
@@ -225,16 +225,22 @@ namespace SrdCompanion
             animator.enabled = false;
             try
             {
-                foreach (var clip in animator.runtimeAnimatorController.animationClips)
+                // 同じクリップが待機と身振りの両方に使われていても、1 回だけ数える。
+                foreach (var clip in animator.runtimeAnimatorController.animationClips.Distinct())
                 {
+                    var clipPoints = new List<Vector3>();
                     var frames = Mathf.CeilToInt(clip.length * clip.frameRate);
                     for (var frame = 0; frame <= frames; frame++)
                     {
                         clip.SampleAnimation(avatarObject, Mathf.Min(frame / clip.frameRate, clip.length));
                         var (min, max) = MinMax(BakedVertices(avatarObject).Select(root.InverseTransformPoint));
-                        points.Add(min);
-                        points.Add(max);
+                        clipPoints.Add(min);
+                        clipPoints.Add(max);
                     }
+                    // どのクリップが範囲を広げているかを、あとで配置を調整するときに読めるよう、クリップごとに出す。
+                    var (clipMin, clipMax) = MinMax(clipPoints);
+                    Debug.Log($"[SRD] クリップの範囲: {clip.name} {clipMax - clipMin:F3} m（最小 {clipMin:F3}、最大 {clipMax:F3}）");
+                    points.AddRange(clipPoints);
                 }
             }
             finally

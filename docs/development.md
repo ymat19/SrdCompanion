@@ -54,6 +54,8 @@ mise exec -- sentry log list tmp-on/srdcompanion-backend --limit 50     # ログ
 
 C# を変えたら、CI を実行する前に、ローカルマシンの Unity 6000.3.30f1（プロジェクトと同じ版）で、app/ のコピーを使って確認する。ローカルで確認できるのは、コンパイル、エディタのスクリプト（ProjectConfig、SentryConfig、AnimatorBuilder、SceneBuilder）、iOS の Xcode プロジェクトのエクスポート（`#if UNITY_IOS` の中のコンパイルと、SRD プラグインのビルドの処理を含む）、エディタの再生モードでの動き（アバターが立つ、POST /chat から声の再生と聞き取りへの戻り）である。Swift のプラグインのコンパイルと、実機での動き（音声認識、ELF-MN1 への表示）は、CI の Xcode のビルドと TestFlight でしか確認できない。
 
+ローカルの確認では音を出さない（オーナーが同じマシンで作業している）。再生モードに入る前に、確認用のスクリプトで `EditorUtility.audioMasterMute = true` と `AudioListener.volume = 0` にし、実行中に `pactl list sink-inputs` に Unity のストリームが出ないことを確認する。
+
 6000.3.30f1 と iOS Build Support は、Unity Hub のコマンドラインでインストールしてある。入った場所は ~/Unity/Hub/Editor/6000.3.30f1 で、大きさは 9.6GB。消すときは、このディレクトリを消す。
 
 ```sh
@@ -89,6 +91,8 @@ BUILD_NUMBER=0 AVATAR_NAME=IMERIS BUNDLE_ID=com.ymat19.srdcompanion TEAM_ID=GQS8
   nice -n 19 taskset -c 0-3 "$fhs" $unity -batchmode -nographics -quit -buildTarget iOS \
   -projectPath <作業用>/app -logFile <作業用>/ios.log -executeMethod SrdCompanion.Editor.BuildIOS.Build
 ```
+
+ローカルの確認では、Unity に音を出させない（オーナーが同じマシンで作業している）。使い捨てのランタイムのスクリプトで、再生に入ったら `AudioListener.volume = 0` にする（AudioSource の再生と uLipSync は、音量 0 でも動く）。
 
 動きは、エディタの再生モードで確認する。SRD プラグインはエクスポートの対象を Windows 64 ビット、Android、iOS に限っていて（それ以外は BuildFailedException で止める）、Linux の実行ファイルはエクスポートできない。使い捨てのエディタのスクリプトをコピーの中に置き（repo には置かない）、SceneBuilder でシーンを組んで開き、`EditorApplication.EnterPlaymode()` で再生に入る。会話を確認するなら、[backend.md](backend.md#ローカルで確認する手順) の手順でローカルのバックエンドを立て、シーンのバックエンドの URL を http://127.0.0.1:8000 にする。再生の中の使い捨てのコンポーネントが、Swift が送るのと同じ turn の出来事を SpeechAnalyzerListener に積み、画面を ReadPixels で撮って、最後に `EditorApplication.Exit(0)` でエディタを閉じる。エディタは Xvfb の上で描画ありで実行する（-batchmode を付けない）。Unity Hub の FHS 環境には libXi がないので、nixpkgs のものを LD_LIBRARY_PATH で見せる（`^out` で本体だけを取る）。
 

@@ -1,0 +1,24 @@
+using Sentry.Unity;
+
+namespace SrdCompanion
+{
+    // Sentry の Unity SDK の、送る前のフィルタ（公式の「Tools > Sentry > Options Config」で作る SentryOptionsConfiguration
+    // と同じもの。SentryConfig が設定の資産から参照させる）。
+    public sealed class SentryFilter : SentryOptionsConfiguration
+    {
+        // ChatdollKit の SpeechController.Say は、読み上げの途中で会話を止めたとき（「止める」の AIAvatar.StopChat）の
+        // キャンセルを、捕まえずに Debug.LogError で出す。機能の失敗ではないのに、Sentry では未解決のエラーとして
+        // 数えられた（ビルド 345 の SRDCOMPANION-APP-5）。ChatdollKit の .cs は変えないので、このメッセージのイベントだけを
+        // 送らない。構造化ログには残るので、調べるときは読める。
+        const string CanceledSay = "Error at Say: The operation was canceled.";
+
+        public override void Configure(SentryUnityOptions options)
+        {
+            options.SetBeforeSend((sentryEvent, _) =>
+            {
+                var message = sentryEvent.Message?.Formatted ?? sentryEvent.Message?.Message;
+                return message != null && message.StartsWith(CanceledSay) ? null : sentryEvent;
+            });
+        }
+    }
+}

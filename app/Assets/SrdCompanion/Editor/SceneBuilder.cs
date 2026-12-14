@@ -30,7 +30,7 @@ namespace SrdCompanion.Editor
         const string ThemePath = "Assets/SrdCompanion/UI/CompanionTheme.tss";
         const string LipSyncProfilePath = "Packages/com.hecomi.ulipsync/Assets/Profiles/uLipSync-Profile-Sample-Female.asset";
         const string SrdManagerPrefabPath = "Packages/jp.co.sony.srd/Runtime/Prefabs/PortraitSRDisplayManager.prefab";
-        const string SkyboxPath = "Assets/FarlandSkies/Skyboxes/CloudyCrown_03_Midnight/CloudyCrown_Midnight.mat";
+        const string SkyboxPath = "Assets/FarlandSkies/Skyboxes/CloudyCrown_04_Sunset/CloudyCrown_Sunset.mat";
         // ELF-MN1 の中の部屋の壁紙。CI が素材リポジトリの room/wallpaper/ から 1 枚だけ写す（assets.txt）。
         const string WallpaperDirectory = "Assets/Room/Wallpaper";
         // 奥の壁の幅に並べる壁紙の枚数。品質ゲートの合格の条件 5（水玉の直径が頭の幅の 1/4〜1/3、1 面に横 6〜8 個）に
@@ -43,10 +43,10 @@ namespace SrdCompanion.Editor
         const float FloorTextureSize = 1.7f;
         const string RoomLayer = "Room";
         const string RoomFloorLayer = "RoomFloor";
-        // 品質ゲートのレビュー（room-gate1）が示した範囲から、REALITY のルーム（床の影が足元の淡い溜まりで、長い影が
-        // 落ちない）と見比べて選んだ値。
+        // 品質ゲートのレビュー（room-gate1）が示した範囲から、REALITY のルームの壁と見比べて選んだ値。
         const float SpotAngle = 90f;
         const float SpotIntensity = 0.25f;
+        const float SunShadowStrength = 0.4f;
         const int AnisoLevel = 16;
 
         public sealed class Settings
@@ -66,8 +66,7 @@ namespace SrdCompanion.Editor
             var camera = Camera.main;
             // iPhone・iPad の画面のカメラにだけ、Skybox コンポーネントで空を付ける。RenderSettings.skybox に入れると、
             // ELF-MN1 の SRD のカメラ（Clear Flags が Skybox）の後ろまで変わる。
-            camera.gameObject.AddComponent<Skybox>().material = AssetDatabase.LoadAssetAtPath<Material>(SkyboxPath)
-                ?? throw new InvalidOperationException($"Skybox のマテリアル {SkyboxPath} を読めない");
+            camera.gameObject.AddComponent<Skybox>().material = Sky();
             camera.clearFlags = CameraClearFlags.Skybox;
             var framing = camera.gameObject.AddComponent<CameraFraming>();
 
@@ -117,7 +116,22 @@ namespace SrdCompanion.Editor
                 ("screen", screen));
             var (srdManager, srdSwitch, fit) = AddSpatialRealityDisplay(camera, settings);
             UnityEventTools.AddPersistentListener(srdSwitch.ConnectionChanged, screen.OnDisplayConnectionChanged);
-            var lookAt = AddLookAt(camera, srdManager);
+            var lookAt = AddLookAt(camera, srdManager, settings);
+            var gestures = avatar.AddComponent<AvatarGestures>();
+            Set(gestures, ("profile", settings.Profile), ("modelController", modelController), ("dialogProcessor", dialogProcessor));
+            var (lengths, loops) = AnimatorBuilder.Measure(AvatarProfile.Parse(settings.Profile.text));
+            var serializedGestures = new SerializedObject(gestures);
+            var lengthsProperty = serializedGestures.FindProperty("lengths");
+            var loopsProperty = serializedGestures.FindProperty("loops");
+            lengthsProperty.arraySize = lengths.Length;
+            loopsProperty.arraySize = loops.Length;
+            for (var i = 0; i < lengths.Length; i++)
+            {
+                lengthsProperty.GetArrayElementAtIndex(i).floatValue = lengths[i];
+                loopsProperty.GetArrayElementAtIndex(i).boolValue = loops[i];
+            }
+            serializedGestures.ApplyModifiedPropertiesWithoutUndo();
+            UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, gestures.Register);
             UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, framing.Frame);
             UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, lookAt.Setup);
             UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, fit.Fit);
@@ -138,6 +152,19 @@ namespace SrdCompanion.Editor
                 throw new InvalidOperationException($"シーンを {ScenePath} に保存できない");
             }
             return ScenePath;
+        }
+
+        // 写したマテリアルはそのままにし、複製の Skybox/6 Sided の Exposure だけを変えて、ビルドのたびに作る物の置き場所に置く。
+        // Exposure は、パステル調の cotomo-1 の地の明るさ（中央値 241）に、空のいちばん明るいチャンネル（青、中央値 149）を
+        // 合わせる比（App Store の製品ページのスクリーンショットと、Exposure 1 で撮った画面で測った）。
+        static Material Sky()
+        {
+            var source = AssetDatabase.LoadAssetAtPath<Material>(SkyboxPath)
+                ?? throw new InvalidOperationException($"Skybox のマテリアル {SkyboxPath} を読めない");
+            var sky = new Material(source);
+            sky.SetFloat("_Exposure", 241f / 149f);
+            AssetDatabase.CreateAsset(sky, GeneratedDirectory + "/Skybox.mat");
+            return sky;
         }
 
         // ELF-MN1 の表示は Sony の SRD プラグインの PortraitSRDisplayManager に任せる（同梱の Quickstart のとおり、プレハブを
@@ -214,6 +241,9 @@ namespace SrdCompanion.Editor
             // 当たらず、奥の壁だけが白く飛んだ。壁の明るさは環境光（SrdViewSpaceFit）で決め、上下の差だけをスポットで付ける。
             var sun = UnityEngine.Object.FindObjectsByType<Light>(FindObjectsSortMode.None).Single(l => l.type == LightType.Directional);
             sun.cullingMask &= ~(1 << wallLayer);
+            // 床の影を淡くする（R1。レビューの範囲 0.3〜0.45 から）。仰角は変えない（アバターの MToon の陰の向きが変わる）。
+            // Strength はアバターが受ける影も薄くするが、トゥーンの陰は変わらないことを、前後の比較で確かめた。
+            sun.shadowStrength = SunShadowStrength;
             // 床は sun のまま照らし、アバターの足元の影を受ける。影を落とすライトは、Built-in では Culling Mask に影を
             // 落とす側（アバター）も入れる必要があり、仰角を上げた影だけのライトを足すとアバターが白く飛んだ（R1）。
             // 壁と床: 見る人の位置から奥の壁へ向けたスポットで、壁の上を明るく下を少し暗く、床の手前を明るくする（R2）。
@@ -270,10 +300,10 @@ namespace SrdCompanion.Editor
         }
 
         // 視線と上半身の向きは AvatarLookAt（Final IK の LookAtIK）が決め、VRMLookAtHead の Target も入れる。
-        static AvatarLookAt AddLookAt(Camera camera, SRD.Core.PortraitSRDManager srdManager)
+        static AvatarLookAt AddLookAt(Camera camera, SRD.Core.PortraitSRDManager srdManager, Settings settings)
         {
             var lookAt = new GameObject(nameof(AvatarLookAt)).AddComponent<AvatarLookAt>();
-            Set(lookAt, ("screenCamera", camera), ("srdManager", srdManager));
+            Set(lookAt, ("screenCamera", camera), ("srdManager", srdManager), ("profile", settings.Profile));
             return lookAt;
         }
 

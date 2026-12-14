@@ -185,8 +185,8 @@ namespace SrdCompanion
         void Build()
         {
             // モバイル向けの App UI の公式のサンプル（Navigation）と同じく、大きさのコンテキストを large にする。
-            // 外観はダークに固定する（replika-2、characterai-2 の通話の画面は、どれも暗い）。
-            panel = new Panel { scale = "large", theme = "dark" };
+            // 外観はライトに固定する（パステル調の REALITY、IRIAM の配信の画面に合わせる）。
+            panel = new Panel { scale = "large", theme = "light" };
             panel.style.width = Length.Percent(100);
             panel.style.height = Length.Percent(100);
             document.rootVisualElement.Add(panel);
@@ -197,10 +197,13 @@ namespace SrdCompanion
             avatarView.RegisterCallback<GeometryChangedEvent>(_ => ResizeAvatarTexture());
             panel.Add(avatarView);
 
-            // 下の操作の欄の後ろに、下に向かって暗くなる帯を敷く（replika-2、characterai-2 の下の欄）。
+            // 下の操作の欄の後ろに、下に向かって白くなる帯を敷く（reality-5 の下の欄の、白に近い半透明の帯）。
             scrim = new VisualElement();
             scrim.AddToClassList("companion-scrim");
-            scrim.style.backgroundImage = Darkening();
+            var scrimFade = new VisualElement();
+            scrimFade.AddToClassList("companion-scrim__fade");
+            scrimFade.style.backgroundImage = Whitening();
+            scrim.Add(scrimFade);
             panel.Add(scrim);
 
             safeArea = new VisualElement();
@@ -283,22 +286,23 @@ namespace SrdCompanion
             dock.RegisterCallback<GeometryChangedEvent>(_ => PlaceScrim());
         }
 
-        // 帯は、下の欄の高さぶん上から始めて黒に落とし、下の欄（状態の文字とボタン）の下は黒にする
-        // （characterai-2 の、「Listening...」から下がほぼ黒になる、下の約 3 分の 1 のグラデーション）。
+        // 帯は、状態の文字の上端（下の欄の上の余白の下）から下だけを白で塗り、その上に短いフェード（USS の
+        // companion-scrim__fade）を付ける（reality-5 の、アイコンの 1 列だけの下の帯）。人物の服は、帯の外で元の色のまま
+        // 見せる。服のボタンは、半透明の中に入ると、周りの服だけが白く消えて閉じるボタンのように浮く。
         void PlaceScrim()
         {
-            scrim.style.top = dock.worldBound.yMin - dock.worldBound.height - panel.worldBound.yMin;
+            scrim.style.top = dock.worldBound.yMin + dock.resolvedStyle.paddingTop - panel.worldBound.yMin;
         }
 
-        // 上半分は透明から黒へ、下半分は黒の縦の濃淡。
-        static Texture2D Darkening()
+        // 下端の白から上端の透明への縦の濃淡。
+        static Texture2D Whitening()
         {
-            const int steps = 64;
+            const int steps = 32;
             var texture = new Texture2D(1, steps, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear };
             for (var i = 0; i < steps; i++)
             {
-                // Texture2D の y は下から数えるので、y = 0（下端）が黒。
-                texture.SetPixel(0, i, new Color(0f, 0f, 0f, Mathf.Clamp01(2f * (1f - i / (steps - 1f)))));
+                // Texture2D の y は下から数えるので、y = 0（下端）が白。
+                texture.SetPixel(0, i, new Color(1f, 1f, 1f, 1f - i / (steps - 1f)));
             }
             texture.Apply();
             return texture;
@@ -354,6 +358,8 @@ namespace SrdCompanion
             captions.style.display = displayConnected ? DisplayStyle.None : DisplayStyle.Flex;
             listArea.style.display = displayConnected ? DisplayStyle.Flex : DisplayStyle.None;
             panel.EnableInClassList("companion--connected", displayConnected);
+            // 接続中は Panel の地の色が変わるので、一覧の上端のフェードを、変わった後の地の色で塗り直す。
+            panel.schedule.Execute(PaintListFade);
 
             var rows = State.Conversation.Select(m => (isUser: m.Speaker == CompanionState.Speaker.User, text: m.Text)).ToList();
             if (!string.IsNullOrEmpty(hearingText)) rows.Add((true, hearingText));
@@ -376,16 +382,13 @@ namespace SrdCompanion
             container.Clear();
             foreach (var (isUser, text) in rows) container.Add(Bubble(text, isUser ? "user" : null, isUser));
             if (State.ErrorMessage != null) container.Add(Bubble(State.ErrorMessage, "error", false));
-            // 影は、人物の上に重ねる字幕にだけ付ける（接続中の一覧は chatgpt-1 のとおり影が無い）。
-            foreach (var bubble in container.Children()) bubble.EnableInClassList("appui-elevation-12", !displayConnected);
         }
 
         // 吹き出し 1 本（見た目は UI/CompanionScreen.uss の companion-bubble とその変種 --user、--error）。
         // 並べ方は replika-1 の、相手が左、利用者が右。
         static VisualElement Bubble(string text, string variant, bool isUser)
         {
-            // 影は、App UI の丸いボタン（FloatingActionButton の elevation 12）と同じ段で付け、人物の上でも縁が分かるように
-            // する（replika-1 の、白い吹き出しの柔らかい影）。App UI の影は ExVisualElement が描く。
+            // 影は付けない。App UI の elevation の影は角丸に沿わず、明るい地の上で四角い帯に見える。
             var bubble = new ExVisualElement();
             bubble.AddToClassList("companion-bubble");
             if (variant != null) bubble.AddToClassList("companion-bubble--" + variant);

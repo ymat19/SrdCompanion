@@ -10,12 +10,22 @@
     bottom: 0;
 }
 
-/* 下に向かって暗くなる帯（replika-2、characterai-2 の下の操作の欄の後ろ）。上端は CompanionScreen が下の欄に合わせる。 */
+/* 下の白い帯（reality-5 の下の欄の、アイコンの 1 列だけの白い帯）。上端は CompanionScreen が状態の文字の上端に合わせる。 */
 .companion-scrim {
     position: absolute;
     left: 0;
     right: 0;
     bottom: 0;
+    background-color: var(--appui-color-white);
+}
+
+/* 帯の上の短いフェード。高さは、一覧の上端のフェード（companion-conversation__fade）と同じ sizing-600。 */
+.companion-scrim__fade {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 100%;
+    height: var(--appui-sizing-600);
     -unity-background-scale-mode: stretch-to-fill;
 }
 
@@ -78,7 +88,8 @@
     align-self: center;
 }
 
-/* 吹き出し（replika-1、replika-ipad-1）。相手は白い吹き出しに黒い文字、利用者は濃い色の吹き出しに白い文字、
+/* 吹き出し（replika-1、replika-ipad-1）。相手は白い吹き出しに黒い文字（iriam-3 の白い吹き出し）、利用者は
+   iriam-1 の白い地に紫のアクセントに合わせ、App UI のパレットの purple の明るい tint の地に、App UI の文字の色、
    失敗は同じ形の赤。角丸は、1 行の吹き出しの高さ（文字 20px と上下の余白 12px）の半分に当たる sizing-275 で、
    1 行の吹き出しが replika-1 と同じ両端の丸い形になる。 */
 .companion-bubble {
@@ -89,7 +100,19 @@
 }
 
 .companion-bubble--user {
-    background-color: var(--appui-accent-100);
+    background-color: var(--appui-color-purple-1300);
+}
+
+/* 相手の白い吹き出しは、白い帯の上でも形が分かるように、iriam-1 のコメントの吹き出しの細いアクセントの縁を付ける。
+   色は利用者の吹き出しと同じ purple の tint、太さは App UI の部品の縁（alias-control-border-width）。 */
+.companion-bubble {
+    border-width: var(--appui-alias-control-border-width);
+    border-color: var(--appui-color-purple-1300);
+}
+
+.companion-bubble--error,
+.companion--connected .companion-bubble {
+    border-width: 0;
 }
 
 .companion-bubble--error {
@@ -101,7 +124,10 @@
     color: var(--appui-color-black);
 }
 
-.companion-bubble--user .companion-bubble__text,
+.companion-bubble--user .companion-bubble__text {
+    color: var(--appui-foregrounds-100);
+}
+
 .companion-bubble--error .companion-bubble__text {
     color: var(--appui-color-white);
 }
@@ -114,8 +140,8 @@
 }
 
 .companion--connected .companion-bubble--user {
-    /* 利用者は、ダークの灰色の地に白い文字（chatgpt-1 のダーク、chatgpt-ipad-1）。 */
-    background-color: var(--appui-backgrounds-300);
+    /* 利用者は、通話の画面と同じ色の吹き出し（chatgpt-1、chatgpt-ipad-1 の右寄せの吹き出し）。 */
+    background-color: var(--appui-color-purple-1300);
     padding-left: var(--appui-spacing-300);
     padding-right: var(--appui-spacing-300);
 }
@@ -125,7 +151,7 @@
 }
 
 .companion--connected .companion-bubble--user .companion-bubble__text {
-    color: var(--appui-color-white);
+    color: var(--appui-foregrounds-100);
 }
 
 /* 下の欄（characterai-2 の最下段）。ホームインジケーターの上に余白を取る。 */
@@ -136,9 +162,9 @@
     padding-bottom: var(--appui-spacing-400);
 }
 
-/* 状態の文字は白で大きく（characterai-2 の「Listening...」）。 */
+/* 状態の文字は大きく（characterai-2 の「Listening...」）、白い帯の上で App UI の文字の色（reality-5 の、白い帯の上の濃いアイコン）。 */
 .companion-dock__status {
-    color: var(--appui-color-white);
+    color: var(--appui-foregrounds-100);
     margin-bottom: var(--appui-spacing-200);
 }
 
@@ -159,13 +185,13 @@
     height: var(--appui-sizing-800);
 }
 
-/* ボタンの中の記号は白（characterai-2 の Mute・End の白い記号）。 */
-.companion-dock__action .appui-icon {
+/* 終了のボタンの中の記号は白（characterai-2 の「End」）。ミュートは App UI の FloatingActionButton の既定の色のまま。 */
+.companion-dock__end .appui-icon {
     --unity-image-tint-color: var(--appui-color-white);
 }
 
 .companion-dock__action .appui-text {
-    color: var(--appui-color-white);
+    color: var(--appui-foregrounds-100);
     margin-top: var(--appui-spacing-100);
 }
 
@@ -174,9 +200,19 @@
     background-color: var(--appui-destructive-100);
 }
 
-/* 中央の白い波形の記号（replika-2 の下の中央）。大きさは左右の丸いボタンと揃える。 */
+/* 中央の波形の記号（replika-2 の下の中央）。大きさは左右の丸いボタンと揃え、色は白い帯の上の App UI の文字の色。 */
 .companion-dock__voice {
     width: var(--appui-sizing-800);
     height: var(--appui-sizing-800);
-    --unity-image-tint-color: var(--appui-color-white);
+    --unity-image-tint-color: var(--appui-foregrounds-100);
+}
+
+/* 接続中は、アバターの後ろの空がなく、Panel の地の上に並ぶ。地は cotomo-1 の、ごく薄い色味の白に合わせ、
+   App UI のパレットの purple のいちばん明るい tint にする。見出しの名前は、その地の上で App UI の文字の色。 */
+.companion--connected {
+    background-color: var(--appui-color-purple-1500);
+}
+
+.companion--connected .companion-header__name {
+    color: var(--appui-foregrounds-100);
 }
