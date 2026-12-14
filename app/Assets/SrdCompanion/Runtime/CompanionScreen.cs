@@ -186,6 +186,13 @@ namespace SrdCompanion
             hearingMessage = new ThreadMessage { authorName = "あなた" };
         }
 
+        // ELF-MN1 につないでいる間は、アバターは ELF-MN1 だけに出すので、端末の画面のアバターの領域を畳み、会話が
+        // AppBar の下の全体を使う（SrdDisplaySwitch.ConnectionChanged から受ける）。
+        public void OnDisplayConnectionChanged(bool connected)
+        {
+            avatarView.style.display = connected ? DisplayStyle.None : DisplayStyle.Flex;
+        }
+
         // アバターの領域の大きさに合わせて、カメラが描く RenderTexture を作り直す。CameraFraming はカメラの縦の画角で
         // 構図を決めるので、領域の縦横の比が変わっても、頭の上から腰までが収まる。
         void ResizeAvatarTexture()

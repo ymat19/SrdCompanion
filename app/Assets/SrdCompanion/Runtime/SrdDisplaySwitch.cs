@@ -1,6 +1,7 @@
 using SRD.Core;
 using SRD.Utils;
 using UnityEngine;
+using UnityEngine.Events;
 
 namespace SrdCompanion
 {
@@ -14,6 +15,9 @@ namespace SrdCompanion
         // マネージャーが有効だとつながっていなくても Main Camera の上に描くため。
         [SerializeField] PortraitSRDManager manager;
         [SerializeField] Camera screenCamera;
+
+        // ELF-MN1 につないだら true、端末の画面に戻したら false を配る（端末の画面の UI が、アバターの領域を畳む）。
+        public UnityEvent<bool> ConnectionChanged = new();
 
         int screenCullingMask;
         bool connecting;
@@ -86,6 +90,7 @@ namespace SrdCompanion
             manager.GetDisplayVersion(out var displayVersion);
             Debug.Log($"[SRD] 接続した: runtime {runtimeVersion} display {displayVersion}");
             screenCamera.cullingMask = 0;
+            ConnectionChanged.Invoke(true);
         }
 
         void OnError(SRDApplicationContext.SRDErrorType error)
@@ -108,6 +113,7 @@ namespace SrdCompanion
                 Debug.Log($"[SRD] 端末の画面に戻した: {reason}");
             }
             screenCamera.cullingMask = screenCullingMask;
+            ConnectionChanged.Invoke(false);
         }
     }
 }

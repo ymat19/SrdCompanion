@@ -94,7 +94,8 @@ namespace SrdCompanion.Editor
                 ("modelController", modelController),
                 ("animatorController", settings.Controller),
                 ("screen", screen));
-            var (srdManager, fit) = AddSpatialRealityDisplay(camera, settings);
+            var (srdManager, srdSwitch, fit) = AddSpatialRealityDisplay(camera, settings);
+            UnityEventTools.AddPersistentListener(srdSwitch.ConnectionChanged, screen.OnDisplayConnectionChanged);
             var lookAt = AddLookAt(camera, srdManager);
             UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, framing.Frame);
             UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, lookAt.Setup);
@@ -121,19 +122,20 @@ namespace SrdCompanion.Editor
         // ELF-MN1 の表示は Sony の SRD プラグインの PortraitSRDisplayManager に任せる（同梱の Quickstart のとおり、プレハブを
         // そのまま置く）。接続はサンプルと同じく手で行うので IsAutoConnectEnabled を切り、つながるまでは無効にしておく
         // （SrdDisplaySwitch）。アバターの大きさと位置は、読み込まれたときに SrdViewSpaceFit が View Space に合わせる。
-        static (SRD.Core.PortraitSRDManager, SrdViewSpaceFit) AddSpatialRealityDisplay(Camera camera, Settings settings)
+        static (SRD.Core.PortraitSRDManager, SrdDisplaySwitch, SrdViewSpaceFit) AddSpatialRealityDisplay(Camera camera, Settings settings)
         {
             var srdPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(SrdManagerPrefabPath)
                 ?? throw new InvalidOperationException($"SRD プラグインのプレハブ {SrdManagerPrefabPath} を読めない");
             var srdManager = ((GameObject)PrefabUtility.InstantiatePrefab(srdPrefab)).GetComponent<SRD.Core.PortraitSRDManager>();
             Set(srdManager, ("IsAutoConnectEnabled", false));
             srdManager.gameObject.SetActive(false);
-            Set(new GameObject(nameof(SrdDisplaySwitch)).AddComponent<SrdDisplaySwitch>(),
+            var srdSwitch = new GameObject(nameof(SrdDisplaySwitch)).AddComponent<SrdDisplaySwitch>();
+            Set(srdSwitch,
                 ("manager", srdManager),
                 ("screenCamera", camera));
             var fit = new GameObject(nameof(SrdViewSpaceFit)).AddComponent<SrdViewSpaceFit>();
             Set(fit, ("manager", srdManager), ("extent", MeasureAvatar(settings)));
-            return (srdManager, fit);
+            return (srdManager, srdSwitch, fit);
         }
 
         // ELF-MN1 に合わせるアバターの範囲を、ビルドのたびに、そのビルドの VRM で数える。実行時と同じく UniVRM の
