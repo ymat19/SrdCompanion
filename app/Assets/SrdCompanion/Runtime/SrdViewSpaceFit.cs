@@ -81,7 +81,8 @@ namespace SrdCompanion
             var (lower, upper) = InFrame(rotation, new[] { presence.TransformPoint(boxMin), presence.TransformPoint(boxMax) });
             var (min, max) = InFrame(rotation, BakedVertices(avatar.gameObject));
             var outside = Vector3.Max(Vector3.Max(lower - min, max - upper), Vector3.zero);
-            Debug.Log($"[SRD] 確認: 収まっている: {outside == Vector3.zero}、はみ出し {outside:F3} m、"
+            // はみ出しはミリより小さいことがある（ビルド 341 で、収まっていないのに 3 桁では 0.000 と出た）。
+            Debug.Log($"[SRD] 確認: 収まっている: {outside == Vector3.zero}、はみ出し {outside * 1000f:F2} mm、"
                 + $"アバター {max - min:F3} m、箱 {upper - lower:F3} m");
         }
 
