@@ -202,7 +202,7 @@ Action をタグではなくコミットの SHA で指すのは、GitHub の公�
 
 ## シークレット
 
-シークレットの正は 1Password の保管庫 SrdCompanion で、オーナーが、シークレットを 1 か所で人が見て管理できることを選んだ。repo の [secrets.op.env](../secrets.op.env) には参照（op://保管庫/アイテム/フィールド、どれも ID）だけを書き、CI とローカルマシンの両方がこれを読む。GitHub に置く secret は、1Password に入るためのサービスアカウントのトークン OP_SERVICE_ACCOUNT_TOKEN だけである。自宅のホストにはシークレットを手で置かない。
+シークレットの正は 1Password の保管庫 SrdCompanion である。repo の [secrets.op.env](../secrets.op.env) には参照（op://保管庫/アイテム/フィールド、どれも ID）だけを書き、CI とローカルマシンの両方がこれを読む。GitHub に置く secret は、1Password に入るためのサービスアカウントのトークン OP_SERVICE_ACCOUNT_TOKEN だけである。自宅のホストにはシークレットを手で置かない。
 
 ```mermaid
 flowchart LR
