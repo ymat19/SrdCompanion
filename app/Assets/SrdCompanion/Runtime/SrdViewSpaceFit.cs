@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using System.Linq;
 using SRD.Core;
 using UnityEngine;
+using UnityEngine.Rendering;
 
 namespace SrdCompanion
 {
@@ -23,6 +24,13 @@ namespace SrdCompanion
         const float CheckInterval = 5f;
 
         const float Headroom = 0.1f;
+
+        // 部屋の面の環境光（品質ゲートのレビュー room-gate1 の R3 が示した暖かい白 #E8E0E4）。
+        static readonly Color RoomAmbient = new Color32(0xE8, 0xE0, 0xE4, 0xFF);
+
+        // Built-in の点光源とスポットの減衰は、およそ 1 / (1 + 25 (d / range)^2) である。奥の壁の下端で光が 65% に
+        // 落ちる（R2 の 6〜7 割）range は、その距離の約 6.8 倍になる。
+        const float SpotRangePerDistance = 6.8f;
 
         [SerializeField] PortraitSRDManager manager;
 
@@ -67,11 +75,16 @@ namespace SrdCompanion
             var box = (boxMax - boxMin) * unit;
             var scale = Mathf.Max(size.x / box.x, size.y * (1f + Headroom) / box.y, size.z / box.z);
             manager.SRDViewSpaceScale = scale;
-            FitRoom(room, boxMin, boxMax, unit * scale, wallpaperTilesAcross, floorTextureSize);
+            // マネージャーは SRDViewSpaceScale を次の Update で自分の大きさに当てる。部屋の光と影は世界の座標で決めるので、
+            // ここで先に同じ値を当てる。
+            manager.transform.localScale = Vector3.one * scale;
             // アバターの足元の中ほどを、箱の床の面の中ほどに重ねる。
             var feet = new Vector3((min.x + max.x) / 2f, min.y, (min.z + max.z) / 2f);
             var floor = new Vector3((boxMin.x + boxMax.x) / 2f, boxMin.y, (boxMin.z + boxMax.z) / 2f);
             manager.transform.position = rotation * feet - rotation * (floor * unit * scale);
+            var watcher = new SRDCameras(manager).WatcherCameraObject.transform;
+            FitRoom(room, watcher, boxMin, boxMax, unit * scale, wallpaperTilesAcross, floorTextureSize);
+            FitShadows(presence, watcher, boxMin, boxMax);
             Debug.Log($"[SRD] 表示の空間に合わせた: 箱 {box * scale:F3} m（SRDViewSpaceScale {scale:F2}、Presence の中の箱 {boxMax - boxMin:F4}）、"
                 + $"アバターの範囲 {size:F3} m（ビルド時に数えた範囲 {extent.size:F3} m）");
             CancelInvoke(nameof(Check));
@@ -110,7 +123,7 @@ namespace SrdCompanion
         // 重ねる。並びは Sony の PortraitSRDisplayBox（壁 3 面と床。箱と同じ寸法）と同じだが、そのメッシュには UV が無く
         // テクスチャを貼れないので使わない。
         // worldPerBox は、Presence の中の 1 が、アバターの大きさでの何 m にあたるか。
-        public static void FitRoom(Transform room, Vector3 boxMin, Vector3 boxMax, float worldPerBox, float wallpaperTilesAcross, float floorTextureSize)
+        public static void FitRoom(Transform room, Transform watcher, Vector3 boxMin, Vector3 boxMax, float worldPerBox, float wallpaperTilesAcross, float floorTextureSize)
         {
             var size = boxMax - boxMin;
             var wall = wallpaperTilesAcross / size.x;
@@ -123,6 +136,41 @@ namespace SrdCompanion
             Place(room.Find("Left"), new Vector3(boxMin.x, center.y, center.z), Quaternion.Euler(0f, -90f, 0f), new Vector2(size.z, size.y), new Vector2(size.z, size.y) * wall);
             Place(room.Find("Right"), new Vector3(boxMax.x, center.y, center.z), Quaternion.Euler(0f, 90f, 0f), new Vector2(size.z, size.y), new Vector2(size.z, size.y) * wall);
             Place(room.Find("Floor"), new Vector3(center.x, boxMin.y, center.z), Quaternion.Euler(90f, 0f, 0f), new Vector2(size.x, size.z), new Vector2(size.x, size.z) * floor);
+
+            // スポットは、合わせたときの見る人の位置（SRD の WatcherCamera）から、奥の壁の中ほどへ向ける。箱の手前の
+            // 上の辺に置くと、奥の壁の上端に近すぎて、そこだけ白く飛んだ。
+            var spot = room.Find("Spot").GetComponent<Light>();
+            spot.transform.position = watcher.position;
+            spot.transform.localRotation = Quaternion.LookRotation(new Vector3(center.x, center.y, boxMax.z) - spot.transform.localPosition);
+            spot.range = SpotRangePerDistance * worldPerBox * Vector3.Distance(spot.transform.localPosition, new Vector3(center.x, boxMin.y, boxMax.z));
+
+            // 壁は、R3 の暖かい白をそのまま環境光にする（左右の壁は、見る人の側からの光がほとんど当たらず、明るさを
+            // 環境光で決めるため）。床は、色だけを暖かい白にし、明るさはシーンの既定の環境光（Skybox）にそろえる（床は
+            // sun にも照らされ、#E8E0E4 をそのまま足すと白く飛んだ）。
+            var wallAmbient = new SphericalHarmonicsL2();
+            wallAmbient.AddAmbientLight(RoomAmbient);
+            var scene = RenderSettings.ambientProbe;
+            var floorAmbient = wallAmbient * ((scene[0, 0] + scene[1, 0] + scene[2, 0]) / (wallAmbient[0, 0] + wallAmbient[1, 0] + wallAmbient[2, 0]));
+            foreach (var (face, sh) in new[] { ("Back", wallAmbient), ("Left", wallAmbient), ("Right", wallAmbient), ("Floor", floorAmbient) })
+            {
+                var block = new MaterialPropertyBlock();
+                block.CopySHCoefficientArraysFrom(new[] { sh });
+                room.Find(face).GetComponent<Renderer>().SetPropertyBlock(block);
+            }
+        }
+
+        // 影は、品質の設定（iOS は Medium）の既定のままだと硬く、影の地図が Shadow Distance（20m）に広がって、
+        // 部屋の大きさでは縁がギザギザになる（R1）。柔らかい影を許し、解像度を上げ、Shadow Distance を、見る人の
+        // 既定の位置から箱のいちばん遠い角までの 2 倍（見る人が離れても部屋が影の範囲から出ないため）に縮める。
+        public static void FitShadows(Transform presence, Transform watcher, Vector3 boxMin, Vector3 boxMax)
+        {
+            var farthest = Corners(new Bounds((boxMin + boxMax) / 2f, boxMax - boxMin))
+                .Max(corner => Vector3.Distance(watcher.position, presence.TransformPoint(corner)));
+            QualitySettings.shadows = ShadowQuality.All;
+            QualitySettings.shadowResolution = ShadowResolution.VeryHigh;
+            QualitySettings.shadowCascades = 1;
+            QualitySettings.shadowDistance = 2f * farthest;
+            Debug.Log($"[SRD] 部屋の影: Shadow Distance {QualitySettings.shadowDistance:F1} m、解像度 {QualitySettings.shadowResolution}");
         }
 
         static void Place(Transform face, Vector3 position, Quaternion rotation, Vector2 size, Vector2 tiling)

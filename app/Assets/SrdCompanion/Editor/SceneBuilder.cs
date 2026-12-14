@@ -42,6 +42,12 @@ namespace SrdCompanion.Editor
         const string FloorTexturePath = "Assets/SrdCompanion/Room/laminate_floor_02_diff_1k.jpg";
         const float FloorTextureSize = 1.7f;
         const string RoomLayer = "Room";
+        const string RoomFloorLayer = "RoomFloor";
+        // 品質ゲートのレビュー（room-gate1）が示した範囲から、REALITY のルーム（床の影が足元の淡い溜まりで、長い影が
+        // 落ちない）と見比べて選んだ値。
+        const float SpotAngle = 90f;
+        const float SpotIntensity = 0.25f;
+        const int AnisoLevel = 16;
 
         public sealed class Settings
         {
@@ -167,40 +173,76 @@ namespace SrdCompanion.Editor
         // アバター（MToon）にはどちらも当て方を変えない。
         static Transform AddRoom(SRD.Core.PortraitSRDManager srdManager)
         {
-            var layer = LayerMask.NameToLayer(RoomLayer);
-            if (layer < 0) throw new InvalidOperationException($"レイヤー {RoomLayer} が ProjectSettings/TagManager.asset にない");
+            var wallLayer = RequireLayer(RoomLayer);
+            var floorLayer = RequireLayer(RoomFloorLayer);
             var wallpaperGuids = AssetDatabase.FindAssets("t:Texture2D", new[] { WallpaperDirectory });
             if (wallpaperGuids.Length != 1) throw new InvalidOperationException($"{WallpaperDirectory} の壁紙が 1 枚ではない（{wallpaperGuids.Length} 枚）");
-            var wall = new Material(Shader.Find("Standard")) { mainTexture = AssetDatabase.LoadAssetAtPath<Texture2D>(AssetDatabase.GUIDToAssetPath(wallpaperGuids[0])) };
+            var wallpaperPath = AssetDatabase.GUIDToAssetPath(wallpaperGuids[0]);
+            // 壁紙は素材リポジトリから .meta なしで写すので、取り込みの設定をここで当てる。浅い角度で見る左右の壁の
+            // 水玉がモアレになるので、ミップマップとトライリニアと異方性フィルタリングを効かせる（品質ゲートの R4）。
+            var importer = (TextureImporter)AssetImporter.GetAtPath(wallpaperPath);
+            importer.mipmapEnabled = true;
+            importer.filterMode = FilterMode.Trilinear;
+            importer.anisoLevel = AnisoLevel;
+            importer.SaveAndReimport();
+            var wall = RoomMaterial(AssetDatabase.LoadAssetAtPath<Texture2D>(wallpaperPath));
             AssetDatabase.CreateAsset(wall, GeneratedDirectory + "/RoomWall.mat");
-            var floor = new Material(Shader.Find("Standard"))
-            {
-                mainTexture = AssetDatabase.LoadAssetAtPath<Texture2D>(FloorTexturePath)
-                    ?? throw new InvalidOperationException($"床のテクスチャ {FloorTexturePath} を読めない"),
-            };
+            var floor = RoomMaterial(AssetDatabase.LoadAssetAtPath<Texture2D>(FloorTexturePath)
+                ?? throw new InvalidOperationException($"床のテクスチャ {FloorTexturePath} を読めない"));
             AssetDatabase.CreateAsset(floor, GeneratedDirectory + "/RoomFloor.mat");
 
             var room = new GameObject("Room").transform;
             // Presence は接続のときに作られる（SRDManagerBase の初期化が、マネージャーの子の Presence を探し、無ければ作る）ので、
             // ビルドのときは Presence のプロパティが空で、プレハブの子の Presence を名前で取る。
             room.SetParent(srdManager.transform.Find("Presence") ?? throw new InvalidOperationException("SRD のプレハブに Presence がない"), false);
-            foreach (var (name, material, faceLayer) in new[] { ("Back", wall, layer), ("Left", wall, layer), ("Right", wall, layer), ("Floor", floor, 0) })
+            foreach (var (name, material, faceLayer) in new[] { ("Back", wall, wallLayer), ("Left", wall, wallLayer), ("Right", wall, wallLayer), ("Floor", floor, floorLayer) })
             {
                 var face = GameObject.CreatePrimitive(PrimitiveType.Quad);
                 UnityEngine.Object.DestroyImmediate(face.GetComponent<Collider>());
                 face.name = name;
                 face.layer = faceLayer;
                 face.transform.SetParent(room, false);
-                face.GetComponent<Renderer>().sharedMaterial = material;
+                var renderer = face.GetComponent<Renderer>();
+                renderer.sharedMaterial = material;
+                // 環境光は既定の Skybox の青で、白地が青灰に沈む（R3）。シーンの環境光を変えるとアバター（MToon）の
+                // 見え方も変わるので、部屋の面だけに、Renderer の CustomProvided の光のプローブで暖かい白を渡す。
+                renderer.lightProbeUsage = UnityEngine.Rendering.LightProbeUsage.CustomProvided;
             }
 
+            // 部屋の光は、アバターに当てない（アバター（MToon）の見え方を変えない）。シーンの既定のライト（sun）は奥の低い
+            // 角度から当たり、壁は影の側で暗く沈むので、壁から外す。見る人の側からの平行光は、左右の壁にはほとんど
+            // 当たらず、奥の壁だけが白く飛んだ。壁の明るさは環境光（SrdViewSpaceFit）で決め、上下の差だけをスポットで付ける。
             var sun = UnityEngine.Object.FindObjectsByType<Light>(FindObjectsSortMode.None).Single(l => l.type == LightType.Directional);
-            var roomLight = UnityEngine.Object.Instantiate(sun);
-            roomLight.name = "RoomLight";
-            roomLight.transform.rotation = Quaternion.Euler(0f, 180f, 0f) * sun.transform.rotation;
-            roomLight.cullingMask = 1 << layer;
-            sun.cullingMask &= ~(1 << layer);
+            sun.cullingMask &= ~(1 << wallLayer);
+            // 床は sun のまま照らし、アバターの足元の影を受ける。影を落とすライトは、Built-in では Culling Mask に影を
+            // 落とす側（アバター）も入れる必要があり、仰角を上げた影だけのライトを足すとアバターが白く飛んだ（R1）。
+            // 壁と床: 見る人の位置から奥の壁へ向けたスポットで、壁の上を明るく下を少し暗く、床の手前を明るくする（R2）。
+            // 位置と届く距離は SrdViewSpaceFit が箱から決める。
+            var spot = new GameObject("Spot").AddComponent<Light>();
+            spot.transform.SetParent(room, false);
+            spot.type = LightType.Spot;
+            spot.spotAngle = SpotAngle;
+            spot.color = sun.color;
+            spot.intensity = SpotIntensity;
+            spot.shadows = LightShadows.None;
+            spot.renderMode = LightRenderMode.ForcePixel;
+            spot.cullingMask = (1 << wallLayer) | (1 << floorLayer);
             return room;
+        }
+
+        static int RequireLayer(string name)
+        {
+            var layer = LayerMask.NameToLayer(name);
+            return layer >= 0 ? layer : throw new InvalidOperationException($"レイヤー {name} が ProjectSettings/TagManager.asset にない");
+        }
+
+        // 鏡面の照り返しが白く乗って柄の彩度が落ちるので、Smoothness を 0 にする（R3）。
+        static Material RoomMaterial(Texture2D texture)
+        {
+            var material = new Material(Shader.Find("Standard")) { mainTexture = texture };
+            material.SetFloat("_Glossiness", 0f);
+            material.SetFloat("_Metallic", 0f);
+            return material;
         }
 
         // ELF-MN1 に合わせるアバターの範囲を、ビルドのたびに、そのビルドの VRM で数える。実行時と同じく UniVRM の
