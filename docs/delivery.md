@@ -35,6 +35,8 @@ flowchart LR
 
 `gh workflow run ios-testflight.yml -R ymat19/SrdCompanion --ref <ブランチ>` で起動する。ブランチを選べるので、main に入れる前の物も配れる。取り込む VRM は `-f avatar=<名前>` で選べる（既定は IMERIS。切り替えの本実装はロードマップの 5）。[ios-testflight.yml](../.github/workflows/ios-testflight.yml) は、いつ・どのランナーで・何をキャッシュするかだけを書き、処理の中身は [.github/scripts/ios/](../.github/scripts/ios/) のスクリプトに置いている。3 つのジョブは同時に始まる。
 
+TestFlight に出るビルドは、必ずオーナーが確認中のアプリの変更をすべて含む。オーナーは番号の新しいビルドを最新として入れるので、中身の古いビルドが新しい番号で出ると、確認中の変更を古いコードで見ることになる（ビルド 328 で起きた。328 は期限切れにした）。このため、配布の仕組み（workflow、スクリプト、暗号化、送信）の検証では TestFlight にビルドを出さず、export だけ、または送信の手前までを走らせて確かめる。送信そのものを変えるときだけは、ビルドが出るのを避けられないので、アプリの次の配布のブランチにその変更を載せ、その 1 回の配布で確かめる。
+
 | ジョブ | ランナー | すること | 1Password から読む秘密 |
 |---|---|---|---|
 | export | Linux | 素材リポジトリから VRM と待機アニメを写し（写す物は assets.txt）、ビルド番号を run の番号から決め、Unity 入りのイメージ（unityci/editor、版は ProjectVersion.txt に従う）で有効化して iOS の Xcode プロジェクトへ書き出し、ライセンスを返す。アプリに埋めるバックエンドの場所と Bearer、Sentry の DSN も Unity に渡す | ASC_*、ASSETS_REPO_SSH_KEY、CI_ARTIFACT_KEY、UNITY_*、BACKEND_URL、APP_TOKEN、SENTRY_DSN_APP |
