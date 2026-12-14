@@ -26,6 +26,9 @@ namespace SrdCompanion
             // クリップ（プロジェクトからのパス）。
             public string clip;
             public bool layer;
+            // true なら、この身振りの間だけ、見る人の方を向く LookAtIK の重みを 0 に下げる（AvatarLookAt）。頭の向きを
+            // 変える身振り（うなずき、首振り）は、LookAtIK がアニメーションのあとで頭を見る人の方へ向け直すと見えなくなる。
+            public bool releaseLookAt;
         }
 
         // 待機（idleClip）、待機に混ぜるクリップ、身振りの順の一覧。待機は名前 idle の Motion にする。

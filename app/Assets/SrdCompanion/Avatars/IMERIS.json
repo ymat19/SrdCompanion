@@ -16,17 +16,20 @@
     {
       "name": "nod",
       "clip": "Assets/AnimeGirlIdleAnimations/Animations/02_Layers/AGIA_Layer_nod_once_01.fbx",
-      "layer": true
+      "layer": true,
+      "releaseLookAt": true
     },
     {
       "name": "nod_twice",
       "clip": "Assets/AnimeGirlIdleAnimations/Animations/02_Layers/AGIA_Layer_nod_twice_01.fbx",
-      "layer": true
+      "layer": true,
+      "releaseLookAt": true
     },
     {
       "name": "shake_head",
       "clip": "Assets/AnimeGirlIdleAnimations/Animations/02_Layers/AGIA_Layer_shake_head_01.fbx",
-      "layer": true
+      "layer": true,
+      "releaseLookAt": true
     },
     {
       "name": "tilt_neck",

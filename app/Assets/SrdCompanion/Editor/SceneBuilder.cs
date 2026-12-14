@@ -99,7 +99,7 @@ namespace SrdCompanion.Editor
                 ("screen", screen));
             var (srdManager, srdSwitch, fit) = AddSpatialRealityDisplay(camera, settings);
             UnityEventTools.AddPersistentListener(srdSwitch.ConnectionChanged, screen.OnDisplayConnectionChanged);
-            var lookAt = AddLookAt(camera, srdManager);
+            var lookAt = AddLookAt(camera, srdManager, settings);
             var gestures = avatar.AddComponent<AvatarGestures>();
             Set(gestures, ("profile", settings.Profile), ("modelController", modelController));
             var (lengths, loops) = AnimatorBuilder.Measure(AvatarProfile.Parse(settings.Profile.text));
@@ -181,10 +181,10 @@ namespace SrdCompanion.Editor
         }
 
         // 視線と上半身の向きは AvatarLookAt（Final IK の LookAtIK）が決め、VRMLookAtHead の Target も入れる。
-        static AvatarLookAt AddLookAt(Camera camera, SRD.Core.PortraitSRDManager srdManager)
+        static AvatarLookAt AddLookAt(Camera camera, SRD.Core.PortraitSRDManager srdManager, Settings settings)
         {
             var lookAt = new GameObject(nameof(AvatarLookAt)).AddComponent<AvatarLookAt>();
-            Set(lookAt, ("screenCamera", camera), ("srdManager", srdManager));
+            Set(lookAt, ("screenCamera", camera), ("srdManager", srdManager), ("profile", settings.Profile));
             return lookAt;
         }
 
