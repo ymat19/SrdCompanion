@@ -51,6 +51,19 @@ character.md は、返答に入れるタグ（表情の [face:名前]、身振�
 
 同じ DB のテーブル performance_records に、1 往復ごとの所要時間と、要求と返答の本文（request_text、response_text）が入る（AIAvatarKit の STSPipeline の既定の動き）。ログにも Sentry にも出ないが、会話の本文は、chat_histories とこのテーブルの 2 か所に残る。どちらのテーブルも、行を消す処理は無く、増え続ける。
 
+履歴の DB は、Docker の名前つきボリュームの中にだけある。自宅のホストでは、deploy.sh が /var/lib/srdcompanion/repo/backend で compose を実行するので、ボリュームの名前は backend_history で、ホスト（LXC）の rootfs の中の、Docker の既定の場所に置かれる。ホストの外へ写す処理は、deploy/host のスクリプトにも compose.yaml にも無い。Proxmox の側でバックアップを取っているかは、このリポジトリからは分からない。操作ごとに、履歴が残るかは次のとおり。
+
+| 操作 | 履歴 |
+|---|---|
+| ふだんのデプロイ（deploy.sh の `docker compose up -d --remove-orphans` と、そのあとのイメージの整理） | 残る |
+| コンテナの作り直し、`docker compose down`（-v なし）、`docker volume prune`（-a なし） | 残る |
+| ホスト（LXC）の再起動 | 残る（ボリュームは rootfs の上にあり、起動時に消す処理は無い。再起動そのものでは試していない） |
+| 同じ VMID で create.sh や setup.sh をもう一度実行する | 残る（create.sh は LXC の作成を飛ばし、setup.sh はボリュームに触らない） |
+| `docker compose down -v`、`docker volume rm backend_history`、`docker volume prune -a` | 消える |
+| LXC を消して作り直す、別の VMID で作る、rootfs が壊れる | 消える（新しいホストには引き継がれない） |
+
+コンテナの作り直し、down、volume prune、down -v の 4 つは、2026-12-15 に、ローカルの小さな compose（名前つきボリュームが 1 つ）で実際に見た。Docker の文書でも、`docker compose down` が既定で消すのはコンテナとネットワークで、名前つきボリュームを消すのは `-v` を付けたときであり、`docker volume prune` が既定で消すのは名前の無いボリュームだけである。履歴が消えたあと、アプリが前の context_id を付けて送ると、サーバーはそれを知らないので新しい context_id を作り、エラーにはならずに新しい話になる。
+
 ## relay の作り
 
 Agent SDK は Claude Code のプロセスを起こして話す。プロセスを起こしてから最初のトークンまでは、2026-12-13 のローカルの実測で控えなしが 1.25〜1.40 秒、控えありが 0.61〜0.78 秒だった。1 つのプロセスは会話を 1 本しか持てないので、relay は起動済みのプロセスを 1 つ控えに置き、リクエストが来たらそれを渡して使い捨て、すぐ次の控えを起こす。控えはシステムプロンプトとモデルの組ごとに作るので、再起動直後の最初の 1 回だけは控えが合わず遅い。
