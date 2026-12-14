@@ -10,12 +10,22 @@
     bottom: 0;
 }
 
-/* 下に向かって白くなる帯（reality-5 の下の欄の、白に近い半透明の帯）。上端は CompanionScreen が下の欄に合わせる。 */
+/* 下の白い帯（reality-5 の下の欄の、アイコンの 1 列だけの白い帯）。上端は CompanionScreen が状態の文字の上端に合わせる。 */
 .companion-scrim {
     position: absolute;
     left: 0;
     right: 0;
     bottom: 0;
+    background-color: var(--appui-color-white);
+}
+
+/* 帯の上の短いフェード。高さは、一覧の上端のフェード（companion-conversation__fade）と同じ sizing-600。 */
+.companion-scrim__fade {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 100%;
+    height: var(--appui-sizing-600);
     -unity-background-scale-mode: stretch-to-fill;
 }
 
