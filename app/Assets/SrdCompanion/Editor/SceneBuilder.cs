@@ -140,7 +140,7 @@ namespace SrdCompanion.Editor
             UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, fit.Fit);
 
             // 合図の言葉なしで、1 文字でも聞き取れたら会話を始める。アバターが話している間は認識を止める
-            // （話している最中の割り込みは段 5-2）。
+            // （話している最中の割り込みはフェーズ 5-2）。
             Set(aiAvatar,
                 ("ModelController", modelController),
                 ("DialogProcessor", dialogProcessor),
@@ -180,7 +180,7 @@ namespace SrdCompanion.Editor
             var srdManager = ((GameObject)PrefabUtility.InstantiatePrefab(srdPrefab)).GetComponent<SRD.Core.PortraitSRDManager>();
             // Sony のプレハブの 3 つのカメラには URP の UniversalAdditionalCameraData が付いている。このプロジェクトは
             // Built-in RP で URP を入れていないので、そのスクリプトが欠け、起動のたびに「referenced script is missing」が出た。
-            // Built-in では読まれない部品なので、パッケージの中のプレハブは変えず、置いたインスタンスから外す。
+            // Built-in では読まれないコンポーネントなので、パッケージの中のプレハブは変えず、置いたインスタンスから外す。
             foreach (var cam in srdManager.GetComponentsInChildren<Camera>(true).Where(c => c.name is "WatcherCamera" or "LeftEyeCamera" or "RightEyeCamera"))
             {
                 var removed = GameObjectUtility.RemoveMonoBehavioursWithMissingScript(cam.gameObject);
@@ -253,7 +253,7 @@ namespace SrdCompanion.Editor
             var sun = UnityEngine.Object.FindObjectsByType<Light>(FindObjectsSortMode.None).Single(l => l.type == LightType.Directional);
             sun.cullingMask &= ~(1 << wallLayer);
             // 床の影を淡くする（R1。レビューの範囲 0.3〜0.45 から）。仰角は変えない（アバターの MToon の陰の向きが変わる）。
-            // Strength はアバターが受ける影も薄くするが、トゥーンの陰は変わらないことを、前後の比較で確かめた。
+            // Strength はアバターが受ける影も薄くするが、トゥーンの陰は変わらないことを、前後の比較で確認した。
             sun.shadowStrength = SunShadowStrength;
             // 床は sun のまま照らし、アバターの足元の影を受ける。影を落とすライトは、Built-in では Culling Mask に影を
             // 落とす側（アバター）も入れる必要があり、仰角を上げた影だけのライトを足すとアバターが白く飛んだ（R1）。

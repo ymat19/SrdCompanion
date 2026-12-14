@@ -97,7 +97,7 @@ final class SrdSpeech: @unchecked Sendable {
         }
 
         while true {
-            // エンジンの付け直しの規則はここだけに置く。止まる理由（音声の構成の変更、経路の変更、割り込み、背景から
+            // エンジンの付け直しの規則はここだけに置く。止まる理由（音声の構成の変更、経路の変更、割り込み、バックグラウンドから
             // の復帰）ごとに通知の来方と時点が違い、通知ごとに分岐して待つ形では取りこぼした（ビルド 336）。
             await MainActor.run {
                 restartEngineIfStopped("定期の確認")

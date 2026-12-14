@@ -3,7 +3,7 @@
 | 項目 | 値 |
 |---|---|
 | フォント | Noto Sans JP Regular（日本語だけのサブセットの OTF） |
-| 配布元 | https://github.com/notofonts/noto-cjk （Google と Adobe の Noto CJK の公式リポジトリ） |
+| 提供元 | https://github.com/notofonts/noto-cjk （Google と Adobe の Noto CJK の公式リポジトリ） |
 | 版 | タグ Sans2.004（2022-01-27 公開。Noto Sans CJK の最新の版） |
 | 取得元の URL | https://raw.githubusercontent.com/notofonts/noto-cjk/Sans2.004/Sans/SubsetOTF/JP/NotoSansJP-Regular.otf |
 | git の blob のハッシュ | 4af556abb9cc42e585aab777b01857246a110746（GitHub の API の値と照らした） |

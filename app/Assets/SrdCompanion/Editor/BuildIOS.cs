@@ -52,11 +52,11 @@ namespace SrdCompanion.Editor
             Debug.Log($"[BuildIOS] result={report.summary.result} size={report.summary.totalSize} errors={report.summary.totalErrors}");
             if (report.summary.result != BuildResult.Succeeded)
             {
-                throw new InvalidOperationException($"書き出しが {report.summary.result} で終わった");
+                throw new InvalidOperationException($"エクスポートが {report.summary.result} で終わった");
             }
         }
 
-        // DSN は秘密ではないが 1Password から渡されるので、例外の文にもログにも値を出さない。
+        // DSN はシークレットではないが 1Password から渡されるので、例外の文にもログにも値を出さない。
         static string RequireSentryDsn()
         {
             var value = Require("SENTRY_DSN_APP");
@@ -67,7 +67,7 @@ namespace SrdCompanion.Editor
             return value;
         }
 
-        // 値は秘密ではないが、自宅のホスト名を公開リポジトリのログに残さないため、例外の文にもログにも出さない。
+        // 値はシークレットではないが、自宅のホスト名を公開リポジトリのログに残さないため、例外の文にもログにも出さない。
         static string RequireBackendUrl()
         {
             var value = Require("BACKEND_URL").TrimEnd('/');
