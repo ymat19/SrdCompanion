@@ -32,7 +32,7 @@ namespace SrdCompanion
             manager.OnSRDManagerReadyEvent.AddListener(Apply);
         }
 
-        // VRMLoader は ShowMeshes のすぐ後に、同じフレームの中で OnCharacterReady を呼ぶので、ここで数え終われば、
+        // AvatarBootstrap は ShowMeshes のすぐ後に、同じフレームの中で AvatarReady を配るので、ここで数え終われば、
         // アバターが描かれる最初のフレームより前に済む。
         public void Fit(GameObject avatarObject)
         {

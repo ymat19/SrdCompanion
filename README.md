@@ -4,7 +4,7 @@ Spatial Reality Display（Sony ELF-MN1）向けAIコンパニオン。VRMアバ�
 
 ## 構成
 
-アプリは ChatdollKit を土台にした Unity 製の iOS アプリで、バックエンドは AIAvatarKit の HTTP サーバーと、自前で書いた Claude への中継を、自宅の LAN 内に Docker Compose で立てる。自前で書くのは、SpeechAnalyzer を ChatdollKit につなぐ Swift プラグイン、ELF-MN1 と端末画面の表示の切り替え、ELF-MN1 の View Space にアバター全体を収める大きさと位置の計算（オーナーの求めで足した）、ビルド時の VRM の取り込み、api の server.py と、Claude への中継の relay だけにする。どの文書に何が書いてあるかは次のとおり。
+アプリは ChatdollKit を土台にした Unity 製の iOS アプリで、バックエンドは AIAvatarKit の HTTP サーバーと、自前で書いた Claude への中継を、自宅の LAN 内に Docker Compose で立てる。自前で書くのは、SpeechAnalyzer を ChatdollKit につなぐ Swift プラグイン、ELF-MN1 と端末画面の表示の切り替え、ELF-MN1 の View Space にアバター全体を収める大きさと位置の計算（オーナーの求めで足した）、実行時に VRM を UniVRM の VrmUtility で読んで ChatdollKit の ModelController に渡す数行、ビルド時の VRM の取り込み、api の server.py と、Claude への中継の relay だけにする。どの文書に何が書いてあるかは次のとおり。
 
 | 文書 | 書いてあること |
 |---|---|

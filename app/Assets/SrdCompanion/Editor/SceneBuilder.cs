@@ -99,19 +99,12 @@ namespace SrdCompanion.Editor
                 ("Language", "ja-JP"));
             var listener = avatar.AddComponent<SpeechAnalyzerListener>();
             Set(transcription, ("font", font), ("listener", listener));
-            // VRMFilePath を空にして、VRMLoader 自身には読ませない（AvatarBootstrap がメインスレッドの外で読んで渡す）。
-            // 表示の前に待たない。
-            var loader = avatar.AddComponent<VRMLoader>();
-            Set(loader,
-                ("VRMFilePath", ""),
-                ("modelController", modelController),
-                ("animatorController", settings.Controller),
-                ("WaitBeforeShowCharacter", 0));
             var bootstrap = avatar.AddComponent<AvatarBootstrap>();
             Set(bootstrap,
                 ("avatarName", settings.AvatarName),
                 ("profile", settings.Profile),
-                ("loader", loader),
+                ("modelController", modelController),
+                ("animatorController", settings.Controller),
                 ("buildInfo", label));
             var (srdManager, fit) = AddSpatialRealityDisplay(camera);
             var lookAt = AddLookAt(camera, srdManager);

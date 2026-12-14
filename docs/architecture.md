@@ -4,7 +4,7 @@
 
 ## アプリとバックエンドの分担
 
-アプリの土台は ChatdollKit に任せる。アプリで自前で書くのは、端末上の音声認識（SpeechAnalyzer）を ChatdollKit に差し込む橋渡し、ELF-MN1 と端末画面の切り替え、ビルド時の VRM 取り込みの 3 つだけ。
+アプリの土台は ChatdollKit に任せる。アプリで自前で書くのは、端末上の音声認識（SpeechAnalyzer）を ChatdollKit に差し込む橋渡し、ELF-MN1 と端末画面の切り替え、ELF-MN1 の View Space にアバターを収める計算、ビルド時の VRM 取り込みと、実行時に UniVRM で読んだ VRM を ChatdollKit に渡す数行だけ。
 
 バックエンドは AIAvatarKit の HTTP サーバー（AIAvatarHttpServer）をそのまま立て、Aniwaffle は設定だけで使う。自前で書くのは、サーバーの起動スクリプトとキャラクター定義、それに Claude への中継の 3 つ。中継は Agent SDK を常駐させ、OpenAI 互換のエンドポイント POST /v1/chat/completions でトークン単位に流す。claude-code-openai-wrapper は返答が全文そろうまで何も返さず、音声会話では無言の間ができるので使わない。バックエンドは api と relay（Claude 中継）の 2 サービスで、作りと実測は [backend.md](backend.md) にある。
 
@@ -90,6 +90,7 @@ sequenceDiagram
 | 論点 | 決定 | 理由 |
 |---|---|---|
 | Claude への経路 | 中継を自前で書く。サブスクの OAuth トークンのまま使う。 | wrapper は返答が全文そろうまで何も返さず、音声会話では無言の間ができる。中継を自前で書けば、トークン単位で流せる。サブスクのトークンを自作の仕組みから使う点は、規約の文面と境界上にあることを承知のうえで選んだ。 |
+| 実行時の VRM の読み込み | UniVRM の VrmUtility.LoadBytesAsync に、UniVRM が用意している ImmediateCaller を渡して一度に読み、返ってきた RuntimeGltfInstance を ChatdollKit の ModelController.ActivateAvatar に渡して ShowMeshes を呼ぶ。読んでいる間（手元のエディタで約 1.2 秒）はメインスレッドが止まるが、起動直後でアバターがまだ出ていない間なので許す。 | ChatdollKit の VRMLoader は、UniVRM の RuntimeOnlyAwaitCaller を既定のまま（1 フレームに 1 ms だけ処理）使い、待ち方を渡す口がない。IMERIS（78 MB）は約 500 フレームに分かれ、起動からアバターが出るまで実機で約 19 秒かかっていた（ビルド 317〜339 の Sentry）。手元で同じ VRM を ImmediateCaller で読むと 1.22 秒、既定では 47.79 秒・497 フレームだった。 |
 | VRM の版 | VRM 0.x のまま。VRMA は使わない。 | ChatdollKit が 0.x 専用だから。VRMA_01〜07 は VRoid の見せるためのポーズ集で、会話には向かない。身振りは AnimeGirlIdleAnimations などの Humanoid アニメで賄う。 |
 | バックエンドに届く範囲 | MVP は自宅の LAN 内だけ。 | 外からの入口を作らずに済む。外からつなぐのは後で足す。 |
 | 品質保証 | 自動化しない。単体テストも E2E も書かない。 | MVP の各段で TestFlight に配り、実機で触って確かめる。自動化するのはデプロイだけ。 |
