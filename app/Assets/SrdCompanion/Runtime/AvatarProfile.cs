@@ -95,6 +95,21 @@ namespace SrdCompanion
             public float weight;
         }
 
+        // マテリアルごとの MToon の Render Mode と renderQueue のオフセット。読み込んだあとに、MToon の公式の
+        // Utils.GetMToonParametersFromMaterial と SetMToonParametersToMaterial で当てる。
+        public MaterialMode[] materials = Array.Empty<MaterialMode>();
+
+        [Serializable]
+        public sealed class MaterialMode
+        {
+            public string name;
+            // MToon.RenderMode の名前（Opaque、Cutout、Transparent、TransparentWithZWrite）。
+            public string renderMode;
+            public int renderQueueOffset;
+            // なぜ作者の値から変えるか。読む人のためだけの欄で、コードは使わない。
+            public string reason;
+        }
+
         public static AvatarProfile Parse(string json)
         {
             return JsonUtility.FromJson<AvatarProfile>(json);
@@ -103,6 +118,7 @@ namespace SrdCompanion
         public void Apply(GameObject avatar)
         {
             AddFaces(avatar);
+            ApplyMaterials(avatar);
             foreach (var hidden in hiddenNodes)
             {
                 var node = Find(avatar.transform, hidden.name);
@@ -114,6 +130,28 @@ namespace SrdCompanion
                 foreach (var renderer in node.GetComponentsInChildren<Renderer>(true))
                 {
                     renderer.enabled = false;
+                }
+            }
+        }
+
+        void ApplyMaterials(GameObject avatar)
+        {
+            var all = avatar.GetComponentsInChildren<Renderer>(true).SelectMany(r => r.sharedMaterials).Where(m => m != null).Distinct().ToArray();
+            foreach (var setting in materials)
+            {
+                var targets = all.Where(m => m.name == setting.name).ToArray();
+                if (targets.Length == 0)
+                {
+                    Debug.LogWarning($"[AvatarProfile] マテリアル {setting.name} が見つからない");
+                    continue;
+                }
+                foreach (var material in targets)
+                {
+                    var parameters = MToon.Utils.GetMToonParametersFromMaterial(material);
+                    parameters.Rendering.RenderMode = (MToon.RenderMode)Enum.Parse(typeof(MToon.RenderMode), setting.renderMode);
+                    parameters.Rendering.RenderQueueOffsetNumber = setting.renderQueueOffset;
+                    MToon.Utils.SetMToonParametersToMaterial(material, parameters);
+                    Debug.Log($"[AvatarProfile] {material.name}: {setting.renderMode} renderQueue={material.renderQueue} _ZWrite={material.GetInt("_ZWrite")} keywords={string.Join(",", material.shaderKeywords)}");
                 }
             }
         }

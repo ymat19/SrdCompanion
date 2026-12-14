@@ -1,0 +1,23 @@
+{
+    "name": "SrdCompanion",
+    "rootNamespace": "",
+    "references": [
+        "ChatdollKit",
+        "UniTask",
+        "VRM",
+        "MToon",
+        "UniGLTF",
+        "Unity.jp.co.sony.srd",
+        "Unity.AppUI",
+        "RootMotion"
+    ],
+    "includePlatforms": [],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [],
+    "versionDefines": [],
+    "noEngineReferences": false
+}
