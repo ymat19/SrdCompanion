@@ -38,6 +38,8 @@ flowchart LR
 
 /chat は文を音声にせず、文字だけを返す。ChatdollKit は受信した文ごとに /synthesize を呼ぶので、/chat の側でも合成すると同じ文を 2 回合成することになる。AIAvatarHttpServer はこの切り替えを受け取らないため、server.py で STSPipeline を自分で組み、skip_tts_channels に http を指定している。
 
+/synthesize は、AIAvatarKit の SynthesizeRequest のとおり text、language、style_info を受ける。アプリは返答の [face:名前] を `{"styled_text": "[face:Joy]"}` の形で style_info に入れる。server.py の AniwaffleSpeechSynthesizer は、AIAvatarKit の OpenAISpeechSynthesizer を継承し、style_mapper（`[face:Joy]` → happy、`[face:Sorrow]` → sad、`[face:Angry]` → angry）を parse_style で引いて、文を `<happy>…</happy>` のように閉じタグまで付けて包む（Aniwaffle は閉じていないタグを 400 で断る）。style_info が無い要求（ビルド 347 以前）と、表に無い名前（Neutral、Fun、これから足す表情）はタグなしで合成する。合成のたびに `Aniwaffle input: <happy>…</happy>`（タグが無ければ `untagged`）を INFO で出す。会話の文は出さず、このロガー（server）は Sentry に送らない。感情タグは声が voice_tags の capability を持つときだけ効き、GET /v1/voices では Nagi を含む 22 件すべてが持つ（2026-12-14）。
+
 ## relay の作り
 
 Agent SDK は Claude Code のプロセスを起こして話す。プロセスを起こしてから最初のトークンまでは、2026-12-13 のローカルの実測で控えなしが 1.25〜1.40 秒、控えありが 0.61〜0.78 秒だった。1 つのプロセスは会話を 1 本しか持てないので、relay は起動済みのプロセスを 1 つ控えに置き、リクエストが来たらそれを渡して使い捨て、すぐ次の控えを起こす。控えはシステムプロンプトとモデルの組ごとに作るので、再起動直後の最初の 1 回だけは控えが合わず遅い。
@@ -162,7 +164,7 @@ curl -sN -H @$r/auth.h -H 'Content-Type: application/json' -X POST localhost:800
   -d '{"type":"start","session_id":"s1","user_id":"u1","context_id":"<前の context_id>","text":"私の好きな食べ物、覚えてる？"}'
 ```
 
-/synthesize は 1 文を WAV（16 bit、48 kHz、モノラル）で返す。
+/synthesize は 1 文を WAV（16 bit、48 kHz、モノラル）で返す。声色を付けるなら、`"style_info":{"styled_text":"[face:Joy]"}` を足す（docker logs で `Aniwaffle input: <happy>…</happy>` が出る）。
 
 ```sh
 curl -s -H @$r/auth.h -H 'Content-Type: application/json' -X POST localhost:8000/synthesize \

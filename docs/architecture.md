@@ -6,7 +6,7 @@
 
 アプリの土台は ChatdollKit に任せる。アプリで自前で書くのは、端末上の音声認識（SpeechAnalyzer）を ChatdollKit に差し込む橋渡し、ELF-MN1 と端末画面の切り替え、ELF-MN1 の View Space にアバターを収める計算、ビルド時の VRM インポートと、実行時に UniVRM で読んだ VRM を ChatdollKit に渡す数行だけ。
 
-バックエンドは AIAvatarKit の HTTP サーバー（AIAvatarHttpServer）をそのまま立て、Aniwaffle は設定だけで使う。自前で書くのは、サーバーの起動スクリプトとキャラクター定義、それに Claude への中継の 3 つ。中継は Agent SDK を常駐させ、OpenAI 互換のエンドポイント POST /v1/chat/completions でトークン単位に流す。claude-code-openai-wrapper は返答が全文そろうまで何も返さず、音声会話では無言の間ができるので使わない。バックエンドは api と relay（Claude 中継）の 2 サービスで、作りと実測は [backend.md](backend.md) にある。
+バックエンドは AIAvatarKit の HTTP サーバー（AIAvatarHttpServer）をそのまま立て、Aniwaffle は AIAvatarKit の OpenAI 互換の音声合成クラスで使う。自前で書くのは、サーバーの起動スクリプトとキャラクター定義、表情を声色に乗せるためにその音声合成クラスを継承した数行、それに Claude への中継。中継は Agent SDK を常駐させ、OpenAI 互換のエンドポイント POST /v1/chat/completions でトークン単位に流す。claude-code-openai-wrapper は返答が全文そろうまで何も返さず、音声会話では無言の間ができるので使わない。バックエンドは api と relay（Claude 中継）の 2 サービスで、作りと実測は [backend.md](backend.md) にある。
 
 ```mermaid
 flowchart LR
@@ -27,7 +27,7 @@ flowchart LR
   subgraph be["バックエンド（Docker Compose：api と relay）"]
     AAK["AIAvatarKit AIAvatarHttpServer<br/>/chat（SSE）・/synthesize・会話履歴（SQLite）"]:::config
     SRV["server.py と character.md<br/>STSPipeline と AIAvatarHttpServer の組み立て・キャラクター定義"]:::custom
-    TTSA["Aniwaffle 接続<br/>OpenAI 互換の音声合成を設定で使う"]:::config
+    TTSA["Aniwaffle 接続<br/>OpenAI 互換の音声合成を継承し、表情の style_info を感情タグにする"]:::config
     LLM["Claude 中継（relay.py）<br/>Agent SDK を常駐させ、POST /v1/chat/completions でトークン単位に流す<br/>サブスクの OAuth トークンを使う"]:::custom
   end
 
@@ -108,6 +108,7 @@ sequenceDiagram
 | 見る人の方を向く | 頭と上半身を見る人の位置へ向けるのは、Final IK 2.5 の LookAtIK（同梱の説明書とデモ「LookAt Controller」のとおり）。目は UniVRM の VRMLookAtHead のままにし、同じ目標を渡す。LookAtIK に目の骨は渡さず、同じ骨を二重に動かさない。 | 自前で骨を回転させない。Final IK は購入済みの既製品。 |
 | ELF-MN1 の中の部屋 | View Space の箱の奥・左・右の壁と床を、Unity の Quad で SRD のマネージャーの Presence の子に置き、箱（DisplayEdges）から大きさと位置を決める。壁紙は Pixabay の画像（素材リポジトリ）、床は Poly Haven の CC0。壁（Room のレイヤー）は、既定のライトから外し、環境光（Renderer の CustomProvided の光のプローブで #A8A0A4）と、見る人の位置から奥の壁の上から 3 分の 1 へ向けたスポット（Spot Angle 30、強さ 0.3。円の縁の減衰で壁の下を暗くする）で照らす。床（RoomFloor のレイヤー）は既定のライトのままで足元の影を受け、環境光は色だけを暖かい白にする。接続中は、影を Soft、解像度 High、Shadow Distance を見る人から箱の遠い角までの 2 倍にし、既定のライトの Shadow Strength を 0.4 にする（アバターの画素は変わらないことを前後の比較で確かめた）。壁紙と床のテクスチャはトライリニアと異方性 16。 | オーナーの求め。Sony の PortraitSRDisplayBox は箱と同じ寸法だが UV が無い。その SRDViewSpaceScaleFollower は位置と大きさしか追わず、マネージャーの 180 度の回転と、機器ごとの Presence の補正を追わないので、Presence の子にする。既定のライトは奥から当たり、壁がそのままでは暗く沈む。影だけを落とす仰角の高いライトは、Built-in では Culling Mask にアバターを入れないと影が落ちず、入れるとアバターが白く飛ぶので使わない。値は品質ゲートのレビュー（room-gate1）が示した範囲から選んだ。 |
 | ELF-MN1 に出すアバターの大きさと位置 | ビルドのときに SceneBuilder が、そのビルドの VRM を UniVRM で読み、AnimatorController の全部のクリップ（待機と身振り）の 1 周（AnimationClip.SampleAnimation と SkinnedMeshRenderer.BakeMesh）の範囲を数え（クリップごとの範囲もログに出す）、その全体が View Space の箱に収まるように、SRDViewSpaceScale とマネージャーの位置を決める。つながるたびに同じ値を当て、表示の途中では変えない。箱の中を部屋にしたので、足を箱の下の面（床）に立たせ、頭の上に背の高さの 10% の余白を取る（品質ゲートの合格の条件）。 | Sony の文書は、オブジェクトを View Space から出さないように置くよう求めていて、手前の面より手前は Spatial Clipping で切られる（ビルド 338 で断面が見えた）。余白の指針は Sony の文書に無い。配置と見た目はオーナーが後で詰める。範囲は、アバターを読み込んだときに数えると iPad で 6.7 秒画面が止まった（ビルド 341）ので、ビルドのときに数える。 |
+| 声色 | 返答の [face:名前] を声色にも乗せる。ChatdollKit は [face:名前] を TTS の style に入れる（ModelController.ToAnimatedVoiceRequest）。アプリの ReportingSpeechSynthesizer がそれを /synthesize の style_info（styled_text に `[face:名前]`）として送り、バックエンドの AniwaffleSpeechSynthesizer（AIAvatarKit の OpenAISpeechSynthesizer を継承）が style_mapper と parse_style でタグを選んで、文を `<happy>…</happy>` のように包んで Aniwaffle に渡す。Joy は happy、Sorrow は sad、Angry は angry。Fun は Aniwaffle に当たるタグが無いので付けない。Neutral と、表に無い名前（Item 28 で足す表情）もタグを付けない。style_info を送らない古いビルド（347 以前）は、タグなしのまま合成する。 | Aniwaffle は speed と instructions を無視し、声色は input の中の感情タグでしか変えられない（docs/emotion-tags、docs/openai-compatible）。ChatdollKit の作者の経路（style → 合成クラスが声に反映。VoicevoxSpeechSynthesizer などがこの形）と、AIAvatarKit の作者の経路（style_info → style_mapper → parse_style。VoicevoxSpeechSynthesizer などがこの形）をそのままつなぐ。ChatdollKit の AIAvatarKitSpeechSynthesizer は style を送らず、AIAvatarKit の OpenAISpeechSynthesizer は style_info を使わないので、どちらも継承で足した。LLM に `<happy>` を書かせる案は、ChatdollKit も AIAvatarKit も `<happy>` を外さず吹き出しに出るうえ、ChatdollKit の文の区切りで対が割れるので採らなかった。 |
 | 身振りと表情 | Anime Girl Idle Animations のうち、普段の待機 3 本（generic、calm、cute）と身振り 14 個（待機に重ねる加算のレイヤー 7 個: nod、nod_twice、shake_head、tilt_neck、laugh、surprise、look_away。一度きりの身振りと感情の姿勢 7 個: wave_hand、point、what、happy、angry、concern、shy）を、ChatdollKit の Setup Animator と同じ形（BaseParam と Additive Layer）で AnimatorBuilder が組み、AvatarGestures が ModelController.RegisterAnimation と AddIdleAnimation で名前を登録する。どのクリップを何の名前で使うかは Avatars/IMERIS.json に書く。返答の [anim:名前] と [face:名前]（IMERIS の VRM の Joy、Fun、Angry、Sorrow、Neutral）は ChatdollKit がそのまま読む。キャラクター定義（backend/character.md）に、使えるタグの一覧を書く。うなずきと首振りの間だけ、Final IK の LookAtController の weight を 0 にする（LookAtIK が頭を見る人の方へ向け直すと、頭の向きの変化が打ち消される）。会話の終わり（DialogProcessor.OnEndAsync）で ModelController.StartIdling を呼び、身振りを待機に戻す。返答のストリームでタグだけが先に届いた声の無い項目では、AIAvatar が立てる StartIdlingOnEnd を下ろす（立てたままだと、身振りが動き出す前に待機で上書きされた）。 | 購入済みの既製品と、ChatdollKit の正規の API と、Final IK の既存の欄を使う。sad（両手で顔を長く覆う）、wave_arms（腕が画面の端から出る）、think（拳が目にめり込む）は、5-1 のレビューで外した。 |
 
 ## 実機で最初に確認すること
