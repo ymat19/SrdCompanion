@@ -9,6 +9,7 @@ from pathlib import Path
 import httpx
 from aiavatar.adapter.http.server import AIAvatarHttpServer
 from aiavatar.sts.llm.chatgpt import ChatGPTService
+from aiavatar.sts.llm.context_manager import SQLiteContextManager
 from aiavatar.sts.pipeline import STSPipeline
 from aiavatar.sts.stt.base import SpeechRecognizerDummy
 from aiavatar.sts.tts.openai import OpenAISpeechSynthesizer
@@ -64,7 +65,9 @@ sts = STSPipeline(
         base_url=f"{RELAY_URL}/v1",
         model=os.environ["LLM_MODEL"],
         system_prompt=(Path(__file__).parent / "character.md").read_text(),
-        db_connection_str=DB_PATH,
+        # 渡さないと、aiavatar は 1 時間より古い履歴を LLM に渡さない（SQLiteContextManager の既定の context_timeout=3600）。
+        # アプリを開き直しても前の話の続きができるよう、期限を外す。0 以下で期限の条件が付かなくなる。
+        context_manager=SQLiteContextManager(db_path=DB_PATH, context_timeout=0),
     ),
     tts=AniwaffleSpeechSynthesizer(
         openai_api_key=os.environ.get("ANIWAFFLE_API_KEY", ""),

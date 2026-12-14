@@ -41,6 +41,12 @@ flowchart LR
 
 /synthesize は、AIAvatarKit の SynthesizeRequest のとおり text、language、style_info を受ける。アプリは返答の [face:名前] を `{"styled_text": "[face:Joy]"}` の形で style_info に入れる。server.py の AniwaffleSpeechSynthesizer は、AIAvatarKit の OpenAISpeechSynthesizer を継承し、style_mapper（`[face:Joy]` → happy、`[face:Sorrow]` → sad、`[face:Angry]` → angry）を parse_style で引いて、文を `<happy>…</happy>` のように閉じタグまで付けて包む（Aniwaffle は閉じていないタグを 400 で断る）。style_info が無い要求（ビルド 347 以前）と、表に無い名前（Neutral、Fun、これから足す表情）はタグなしで合成する。合成のたびに `Aniwaffle input: <happy>…</happy>`（タグが無ければ `untagged`）を DEBUG で出す（logging.json で server のロガーだけ DEBUG まで出す）。会話の文は出さない。Sentry の LoggingIntegration は INFO 以上だけを Sentry のログとブレッドクラムにするので、この行は Sentry に送られず、ふだんの /synthesize はエラーが無ければ Sentry に何も残さない。server のロガーの ERROR と、合成の例外（Aniwaffle につながらない等）は、今までどおり Sentry に届く。2026-12-14 にローカルで Sentry のエンドポイントの代わりを立て、Aniwaffle の名前を 127.0.0.1 に向けて /synthesize を失敗させ、例外のイベント（httpx.ConnectError）と uvicorn.error の ERROR のログが届き、DEBUG の行と合成する文が届かないことを確認した。感情タグは声が voice_tags の capability を持つときだけ効き、GET /v1/voices では Nagi を含む 22 件すべてが持つ（2026-12-14）。
 
+会話の履歴は、api が /data/aiavatar.db（ボリューム history）に、AIAvatarKit の SQLiteContextManager で持つ（テーブル chat_histories。1 メッセージが 1 行）。履歴の束は要求の context_id ごとで、context_id が付いていないか、サーバーに行が 1 つも無い context_id なら、新しい context_id を作って返す。session_id と user_id は、履歴を引くのには使わない。LLM に渡すのは、その context_id の新しい方から 100 行（1 往復で 2 行なので 50 往復）までで、それより古い分は DB に残るが渡らない。要約はしない。
+
+履歴の期限は外している。AIAvatarKit の既定では、1 時間より古い行を LLM に渡さない（SQLiteContextManager の context_timeout=3600）。server.py は、context_timeout=0 の SQLiteContextManager を ChatGPTService に渡している（0 以下だと、期限の条件が付かない）。アプリを開き直しても前の話の続きができるようにするための変更の 1 つ目で、アプリが context_id を保存して次の起動で付けるのは、次の回に行う（[ロードマップ](roadmap.md)の 6）。それまでは、アプリを開き直すと新しい context_id になり、新しい話になる。2026-12-15 に、ローカルで、Claude を呼ばない代わりの relay（受け取った messages の件数を返す）を立てて確認した。行の時刻を 2 時間前にすると、変更前は system といまの発言の 2 件だけが渡り、変更後は履歴の全部が渡った。変更前のコードで作った DB も、そのまま読めた。
+
+同じ DB のテーブル performance_records に、1 往復ごとの所要時間と、要求と返答の本文（request_text、response_text）が入る（AIAvatarKit の STSPipeline の既定の動き）。ログにも Sentry にも出ないが、会話の本文は、chat_histories とこのテーブルの 2 か所に残る。どちらのテーブルも、行を消す処理は無く、増え続ける。
+
 ## relay の作り
 
 Agent SDK は Claude Code のプロセスを起こして話す。プロセスを起こしてから最初のトークンまでは、2026-12-13 のローカルの実測で控えなしが 1.25〜1.40 秒、控えありが 0.61〜0.78 秒だった。1 つのプロセスは会話を 1 本しか持てないので、relay は起動済みのプロセスを 1 つ控えに置き、リクエストが来たらそれを渡して使い捨て、すぐ次の控えを起こす。控えはシステムプロンプトとモデルの組ごとに作るので、再起動直後の最初の 1 回だけは控えが合わず遅い。
