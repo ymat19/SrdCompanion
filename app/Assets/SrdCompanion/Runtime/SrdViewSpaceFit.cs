@@ -25,8 +25,10 @@ namespace SrdCompanion
 
         const float Headroom = 0.1f;
 
-        // 部屋の面の環境光（品質ゲートのレビュー room-gate1 の R3 が示した暖かい白 #E8E0E4）。
-        static readonly Color RoomAmbient = new Color32(0xE8, 0xE0, 0xE4, 0xFF);
+        // 部屋の面の環境光（品質ゲートのレビューが示した暖かい白の色味）。room-gate1 の #E8E0E4 では明るさの大半を環境光が
+        // 一様に決め、スポットの上下の差が埋もれた。room-gate2 の #C8C0C4 でも、スポットと足して奥の壁が白く飛んだので、
+        // 奥の壁の白地が飛ばずに上下で差が出る #A8A0A4 にした（SceneBuilder の SpotAngle の説明）。
+        static readonly Color RoomAmbient = new Color32(0xA8, 0xA0, 0xA4, 0xFF);
 
         // Built-in の点光源とスポットの減衰は、およそ 1 / (1 + 25 (d / range)^2) である。奥の壁の下端で光が 65% に
         // 落ちる（R2 の 6〜7 割）range は、その距離の約 6.8 倍になる。
@@ -137,11 +139,12 @@ namespace SrdCompanion
             Place(room.Find("Right"), new Vector3(boxMax.x, center.y, center.z), Quaternion.Euler(0f, 90f, 0f), new Vector2(size.z, size.y), new Vector2(size.z, size.y) * wall);
             Place(room.Find("Floor"), new Vector3(center.x, boxMin.y, center.z), Quaternion.Euler(90f, 0f, 0f), new Vector2(size.x, size.z), new Vector2(size.x, size.z) * floor);
 
-            // スポットは、合わせたときの見る人の位置（SRD の WatcherCamera）から、奥の壁の中ほどへ向ける。箱の手前の
+            // スポットは、合わせたときの見る人の位置（SRD の WatcherCamera）から、奥の壁の上から 3 分の 1 の高さへ向け、
+            // 壁の上を明るく、下へ暗くする（room-gate2）。箱の手前の
             // 上の辺に置くと、奥の壁の上端に近すぎて、そこだけ白く飛んだ。
             var spot = room.Find("Spot").GetComponent<Light>();
             spot.transform.position = watcher.position;
-            spot.transform.localRotation = Quaternion.LookRotation(new Vector3(center.x, center.y, boxMax.z) - spot.transform.localPosition);
+            spot.transform.localRotation = Quaternion.LookRotation(new Vector3(center.x, boxMin.y + 0.7f * size.y, boxMax.z) - spot.transform.localPosition);
             spot.range = SpotRangePerDistance * worldPerBox * Vector3.Distance(spot.transform.localPosition, new Vector3(center.x, boxMin.y, boxMax.z));
 
             // 壁は、R3 の暖かい白をそのまま環境光にする（左右の壁は、見る人の側からの光がほとんど当たらず、明るさを

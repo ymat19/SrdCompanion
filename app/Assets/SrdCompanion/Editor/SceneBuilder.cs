@@ -44,8 +44,11 @@ namespace SrdCompanion.Editor
         const string RoomLayer = "Room";
         const string RoomFloorLayer = "RoomFloor";
         // 品質ゲートのレビュー（room-gate1）が示した範囲から、REALITY のルームの壁と見比べて選んだ値。
-        const float SpotAngle = 90f;
-        const float SpotIntensity = 0.25f;
+        // Spot Angle と強さは、room-gate2 の指定（Intensity 0.6〜0.8、環境光 #C8C0C4 前後、Angle 90）では奥の壁が上から
+        // 下まで白く飛んだ（画素の値 255）。見る人の位置からは奥の壁の上端と下端までの距離が 1.1 倍しか違わず、距離の
+        // 減衰では上下の差が付かないので、円の縁の減衰が壁の下端にかかる 30 度にし、白く飛ばない強さを測って選んだ。
+        const float SpotAngle = 30f;
+        const float SpotIntensity = 0.3f;
         const float SunShadowStrength = 0.4f;
         const int AnisoLevel = 16;
 
