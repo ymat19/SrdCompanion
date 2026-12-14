@@ -81,6 +81,15 @@ namespace SrdCompanion
                     request.StartIdlingOnEnd = false;
                 }
             };
+            var aiAvatar = dialogProcessor.GetComponent<ChatdollKit.AIAvatar>();
+            foreach (var presentation in settings.processing)
+            {
+                var animations = presentation.animations.Select(step => string.IsNullOrEmpty(step.layered)
+                    ? modelController.GetRegisteredAnimation(step.name, step.duration)
+                    : modelController.GetRegisteredAnimation(step.name, step.duration, step.layered, AnimatorBuilderNames.AdditiveLayerName)).ToList();
+                var faces = presentation.faces.Select(face => new FaceExpression(face.name, face.duration)).ToList();
+                aiAvatar.AddProcessingPresentaion(animations, faces);
+            }
             Debug.Log($"[AvatarGestures] 登録した身振り: {string.Join("、", settings.gestures.Select(g => g.name))}");
         }
     }

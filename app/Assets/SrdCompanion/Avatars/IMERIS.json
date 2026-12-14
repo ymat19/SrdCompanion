@@ -488,5 +488,28 @@
       "renderQueueOffset": 0,
       "reason": "作者の VRM では 3000 で、MToon の TransparentWithZWrite の範囲（2501〜2550）の外。範囲に入れて、エモート（Transparent の 3000）より先に描く。作者の VRChat 用の lilToon でも、髪と下着（2450）はエモート（3000）より先に描かれる。"
     }
+  ],
+  "processing": [
+    {
+      "animations": [
+        {
+          "name": "concern",
+          "duration": 0.3,
+          "layered": ""
+        },
+        {
+          "name": "concern",
+          "duration": 20.0,
+          "layered": "nod"
+        }
+      ],
+      "faces": [
+        {
+          "name": "Blink",
+          "duration": 3.0
+        }
+      ],
+      "source": "ChatdollKit の本家のデモ Demo/Scripts/Main08.cs:73-79（コミット e694f44）。concern_right_hand_front と AGIA_Layer_nodding_once_01、Blink。"
+    }
   ]
 }

@@ -20,6 +20,36 @@ namespace SrdCompanion
         // （Anime Girl Idle Animations の Readme の「Animation Layers in additive mode」の使い方）。
         public Motion[] gestures = Array.Empty<Motion>();
 
+        // 話し終えてから返答が届くまでの間に出す身振りと表情（ChatdollKit の AIAvatar.ProcessingPresentations）。
+        // 複数あれば、ChatdollKit が毎回 1 つを選ぶ。
+        public Presentation[] processing = Array.Empty<Presentation>();
+
+        [Serializable]
+        public sealed class Presentation
+        {
+            public Step[] animations = Array.Empty<Step>();
+            public FaceStep[] faces = Array.Empty<FaceStep>();
+            // どこから取った形か。読む人のためだけの欄で、コードは使わない。
+            public string source;
+        }
+
+        [Serializable]
+        public sealed class Step
+        {
+            // 登録した身振りの名前（idle、idleMixes、gestures の name）と、続ける秒数。
+            public string name;
+            public float duration;
+            // 待機に重ねる加算のレイヤーの身振りの名前（gestures の layer が true のもの）。無ければ空。
+            public string layered;
+        }
+
+        [Serializable]
+        public sealed class FaceStep
+        {
+            public string name;
+            public float duration;
+        }
+
         [Serializable]
         public sealed class Motion
         {
