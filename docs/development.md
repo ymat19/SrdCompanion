@@ -54,6 +54,8 @@ mise exec -- sentry log list tmp-on/srdcompanion-backend --limit 50     # ログ
 
 C# を変えたら、CI を実行する前に、ローカルマシンの Unity 6000.3.30f1（プロジェクトと同じ版）で、app/ のコピーを使って確認する。ローカルで確認できるのは、コンパイル、エディタのスクリプト（ProjectConfig、SentryConfig、AnimatorBuilder、SceneBuilder）、iOS の Xcode プロジェクトのエクスポート（`#if UNITY_IOS` の中のコンパイルと、SRD プラグインのビルドの処理を含む）、エディタの再生モードでの動き（アバターが立つ、POST /chat から声の再生と聞き取りへの戻り）である。Swift のプラグインのコンパイルと、実機での動き（音声認識、ELF-MN1 への表示）は、CI の Xcode のビルドと TestFlight でしか確認できない。
 
+ローカルの確認では音を出さない（オーナーが同じマシンで作業している）。再生モードに入る前に、確認用のスクリプトで `EditorUtility.audioMasterMute = true` と `AudioListener.volume = 0` にし、実行中に `pactl list sink-inputs` に Unity のストリームが出ないことを確認する。
+
 6000.3.30f1 と iOS Build Support は、Unity Hub のコマンドラインでインストールしてある。入った場所は ~/Unity/Hub/Editor/6000.3.30f1 で、大きさは 9.6GB。消すときは、このディレクトリを消す。
 
 ```sh

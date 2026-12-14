@@ -32,6 +32,12 @@ namespace SrdCompanion.Editor
             // 同じエラーを毎フレーム出すような不具合があっても、Sentry の無料の枠を使い切らないよう、同じエラーの
             // イベントは間を置いて送る。構造化ログはこの設定では抑えられない。
             options.EnableErrorEventThrottling = true;
+            // 送る前のフィルタ（SentryFilter）。設定の資産と同じ Resources の下に置き、設定から参照させる。
+            var filterPath = Path.Combine(Path.GetDirectoryName(path)!, "SentryFilter.asset");
+            AssetDatabase.DeleteAsset(filterPath);
+            var filter = ScriptableObject.CreateInstance<SentryFilter>();
+            AssetDatabase.CreateAsset(filter, filterPath);
+            options.OptionsConfiguration = filter;
             AssetDatabase.CreateAsset(options, path);
             AssetDatabase.SaveAssets();
             // DSN の鍵は出さず、どのプロジェクトに送るかだけを出す。

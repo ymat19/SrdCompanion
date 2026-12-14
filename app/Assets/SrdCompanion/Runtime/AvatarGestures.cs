@@ -1,5 +1,6 @@
 using System.Linq;
 using ChatdollKit.Dialog;
+using ChatdollKit.LLM;
 using ChatdollKit.Model;
 using UnityEngine;
 
@@ -53,6 +54,22 @@ namespace SrdCompanion
             {
                 if (previous != null) await previous(endConversation, token);
                 modelController.StartIdling();
+            };
+            // 返答のストリームで、タグだけが先に届くと（例: 「[anim:wave_hand]」のあとに「[face:Joy]おかえり！」）、
+            // LLMContentProcessor はそれを声の無い 1 つ目の項目に切り分け、AIAvatar はその項目に StartIdlingOnEnd を立てる。
+            // すると、声の無い項目の AnimatedSay が終わった直後、身振りが動き出す前に待機で上書きされた。
+            // 声の無い項目では待機に戻さない（会話の終わりの待機への戻りは、上の OnEndAsync が受け持つ）。
+            var contentProcessor = dialogProcessor.GetComponent<LLMContentProcessor>();
+            var split = contentProcessor.HandleSplittedText;
+            contentProcessor.HandleSplittedText = item =>
+            {
+                split?.Invoke(item);
+                // 項目の文は「 [anim:wave_hand]」のように先頭に空白があり、ToAnimatedVoiceRequest はその空白を空の声として足すので、
+                // 声の文が空かで見る。
+                if (item.Data is AnimatedVoiceRequest request && request.AnimatedVoices.All(v => v.Voices.All(voice => string.IsNullOrWhiteSpace(voice.Text))))
+                {
+                    request.StartIdlingOnEnd = false;
+                }
             };
             Debug.Log($"[AvatarGestures] 登録した身振り: {string.Join("、", settings.gestures.Select(g => g.name))}");
         }
