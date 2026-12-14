@@ -46,7 +46,9 @@ namespace SrdCompanion.Editor
             var scene = EditorSceneManager.NewScene(NewSceneSetup.DefaultGameObjects, NewSceneMode.Single);
 
             var camera = Camera.main;
-            RenderSettings.skybox = AssetDatabase.LoadAssetAtPath<Material>(SkyboxPath)
+            // iPhone・iPad の画面のカメラにだけ、Skybox コンポーネントで空を付ける。RenderSettings.skybox に入れると、
+            // ELF-MN1 の SRD のカメラ（Clear Flags が Skybox）の後ろまで変わる。
+            camera.gameObject.AddComponent<Skybox>().material = AssetDatabase.LoadAssetAtPath<Material>(SkyboxPath)
                 ?? throw new InvalidOperationException($"Skybox のマテリアル {SkyboxPath} を読めない");
             camera.clearFlags = CameraClearFlags.Skybox;
             var framing = camera.gameObject.AddComponent<CameraFraming>();
