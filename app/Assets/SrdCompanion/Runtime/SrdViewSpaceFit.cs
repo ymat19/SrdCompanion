@@ -1,4 +1,6 @@
+using System.Collections.Generic;
 using System.Diagnostics;
+using System.Linq;
 using SRD.Core;
 using UnityEngine;
 using Debug = UnityEngine.Debug;
@@ -9,14 +11,20 @@ namespace SrdCompanion
     // they do not come out of the Spatial Reality Display View Space." のとおり、プラグインの Gizmo が描く View Space の
     // 箱に収める。手段は Sony の「Spatial Reality Display View Space Scaling」の、SRDViewSpaceScale による View Space の
     // 大きさの調整である。箱の手前の面より手前に出た所は Spatial Clipping で切られ、断面が見える（ビルド 338）。
-    // 余白の取り方は Sony の文書に無いので、動く範囲を先に全部数えて、収まることだけを条件にする。
+    // 余白の取り方は Sony の文書に無いので、待機アニメーションの 1 周の範囲が収まることだけを条件にする。
+    // 揺れもの（SpringBone）と LookAtIK が回す分は、設定値から上限を導くと物理的に起きない向きまで含んで数倍に
+    // なり、使えなかった（手元の IMERIS で、待機アニメーションの範囲 (0.39, 1.45, 0.37) m に対して (2.36, 2.79, 2.06) m）。
+    // その分は、接続中に実際の頂点と箱を比べるログ（Check）で、実機で測ってから決める。
     // アバターを読み込んだときに 1 回だけ範囲を数え、つながるたびに同じ大きさと位置を当てる。表示の途中では変えない。
     public sealed class SrdViewSpaceFit : MonoBehaviour
     {
+        // 読み込み時の見積もりが実機で足りているかを確かめる間だけ、接続中にこの間隔で実際の範囲と箱を比べる。
+        const float CheckInterval = 5f;
+
         [SerializeField] PortraitSRDManager manager;
 
         Transform avatar;
-        // アバターのルートの座標での、待機アニメーションの 1 周を通した範囲。
+        // アバターのルートの座標での、待機アニメーションの 1 周の範囲。
         Bounds extent;
 
         void Start()
@@ -24,60 +32,15 @@ namespace SrdCompanion
             manager.OnSRDManagerReadyEvent.AddListener(Apply);
         }
 
+        // VRMLoader は ShowMeshes のすぐ後に、同じフレームの中で OnCharacterReady を呼ぶので、ここで数え終われば、
+        // アバターが描かれる最初のフレームより前に済む。
         public void Fit(GameObject avatarObject)
         {
             avatar = avatarObject.transform;
             var watch = Stopwatch.StartNew();
-            extent = MeasureExtent(avatarObject);
-            Debug.Log($"[SRD] アバターの範囲を数えた: {extent.size:F3} m（{watch.ElapsedMilliseconds} ms）");
+            extent = MeasureAnimation(avatarObject);
+            Debug.Log($"[SRD] アバターの範囲を数えた（{watch.ElapsedMilliseconds} ms）: 待機アニメーション {extent.size:F3} m");
             if (manager.IsConnectionActive) Apply();
-        }
-
-        // Animator を止めて、Animator の全部のクリップを、クリップ自身のフレームごとに AnimationClip.SampleAnimation で
-        // 姿勢にし、SkinnedMeshRenderer.BakeMesh の頂点で範囲を取る。Renderer.bounds は、SkinnedMeshRenderer では
-        // 読み込んだときの値のままなので使わない（Unity の Renderer.localBounds の文書）。揺れもの（SpringBone）は
-        // アニメーションではないので含まない。
-        static Bounds MeasureExtent(GameObject avatarObject)
-        {
-            var animator = avatarObject.GetComponent<Animator>();
-            var root = avatarObject.transform;
-            var renderers = avatarObject.GetComponentsInChildren<SkinnedMeshRenderer>();
-            var mesh = new Mesh();
-            var min = Vector3.positiveInfinity;
-            var max = Vector3.negativeInfinity;
-            animator.enabled = false;
-            try
-            {
-                foreach (var clip in animator.runtimeAnimatorController.animationClips)
-                {
-                    var frames = Mathf.CeilToInt(clip.length * clip.frameRate);
-                    for (var frame = 0; frame <= frames; frame++)
-                    {
-                        clip.SampleAnimation(avatarObject, Mathf.Min(frame / clip.frameRate, clip.length));
-                        foreach (var renderer in renderers)
-                        {
-                            // AvatarProfile が隠したもの（ツノや羽）は数えない。
-                            if (!renderer.enabled || !renderer.gameObject.activeInHierarchy) continue;
-                            renderer.BakeMesh(mesh, true);
-                            var toRoot = root.worldToLocalMatrix * renderer.transform.localToWorldMatrix;
-                            foreach (var vertex in mesh.vertices)
-                            {
-                                var p = toRoot.MultiplyPoint3x4(vertex);
-                                min = Vector3.Min(min, p);
-                                max = Vector3.Max(max, p);
-                            }
-                        }
-                    }
-                }
-            }
-            finally
-            {
-                animator.enabled = true;
-                Destroy(mesh);
-            }
-            var bounds = new Bounds();
-            bounds.SetMinMax(min, max);
-            return bounds;
         }
 
         void Apply()
@@ -91,28 +54,35 @@ namespace SrdCompanion
             // Presence はマネージャーの子で、位置は 0、向きと大きさは機器ごとの補正（PortraitSRDManager.OnSessionReady）。
             var rotation = manager.transform.rotation * presence.localRotation;
             var unit = presence.localScale.x;
-            var toPresence = Quaternion.Inverse(rotation);
-            var min = Vector3.positiveInfinity;
-            var max = Vector3.negativeInfinity;
-            for (var i = 0; i < 8; i++)
-            {
-                var corner = new Vector3(
-                    (i & 1) == 0 ? extent.min.x : extent.max.x,
-                    (i & 2) == 0 ? extent.min.y : extent.max.y,
-                    (i & 4) == 0 ? extent.min.z : extent.max.z);
-                var p = toPresence * avatar.TransformPoint(corner);
-                min = Vector3.Min(min, p);
-                max = Vector3.Max(max, p);
-            }
+            var (min, max) = InFrame(rotation, Corners(extent).Select(avatar.TransformPoint));
             var size = max - min;
             var box = (boxMax - boxMin) * unit;
             var scale = Mathf.Max(size.x / box.x, size.y / box.y, size.z / box.z);
             manager.SRDViewSpaceScale = scale;
             manager.transform.position = rotation * ((min + max) / 2f) - rotation * ((boxMin + boxMax) / 2f * unit * scale);
-            var fitted = box * scale;
-            var inside = Inside(size.x, fitted.x) && Inside(size.y, fitted.y) && Inside(size.z, fitted.z);
-            Debug.Log($"[SRD] 表示の空間: {fitted:F3} m（SRDViewSpaceScale {scale:F2}、箱 {boxMax - boxMin:F4}）、"
-                + $"アバターの範囲: {size:F3} m、収まっている: {inside}");
+            Debug.Log($"[SRD] 表示の空間に合わせた: 箱 {box * scale:F3} m（SRDViewSpaceScale {scale:F2}、Presence の中の箱 {boxMax - boxMin:F4}）、"
+                + $"アバターの範囲 {size:F3} m");
+            CancelInvoke(nameof(Check));
+            InvokeRepeating(nameof(Check), CheckInterval, CheckInterval);
+        }
+
+        // いまの姿勢（揺れものと LookAtIK を当てた後）の頂点を、いまの View Space の箱と比べる。Update の中で呼ばれ、
+        // そのときの骨は前のフレームの LateUpdate までを当てた姿勢である。
+        void Check()
+        {
+            if (!manager.IsConnectionActive || avatar == null)
+            {
+                CancelInvoke(nameof(Check));
+                return;
+            }
+            var presence = manager.Presence;
+            var rotation = presence.rotation;
+            var (boxMin, boxMax) = ViewSpaceBox();
+            var (lower, upper) = InFrame(rotation, new[] { presence.TransformPoint(boxMin), presence.TransformPoint(boxMax) });
+            var (min, max) = InFrame(rotation, BakedVertices(avatar.gameObject));
+            var outside = Vector3.Max(Vector3.Max(lower - min, max - upper), Vector3.zero);
+            Debug.Log($"[SRD] 確認: 収まっている: {outside == Vector3.zero}、はみ出し {outside:F3} m、"
+                + $"アバター {max - min:F3} m、箱 {upper - lower:F3} m");
         }
 
         // View Space の箱（Presence の中の座標）。DisplayEdges の 4 隅は Presence の子で、手前の下の辺と奥の上の辺なので、
@@ -120,16 +90,93 @@ namespace SrdCompanion
         (Vector3 min, Vector3 max) ViewSpaceBox()
         {
             var edges = manager.DisplayEdges;
+            return MinMax(new[] { edges.LeftUp, edges.LeftBottom, edges.RightUp, edges.RightBottom }.Select(t => t.localPosition));
+        }
+
+        static (Vector3 min, Vector3 max) InFrame(Quaternion rotation, IEnumerable<Vector3> worldPoints)
+        {
+            var toFrame = Quaternion.Inverse(rotation);
+            return MinMax(worldPoints.Select(p => toFrame * p));
+        }
+
+        static (Vector3 min, Vector3 max) MinMax(IEnumerable<Vector3> points)
+        {
             var min = Vector3.positiveInfinity;
             var max = Vector3.negativeInfinity;
-            foreach (var corner in new[] { edges.LeftUp, edges.LeftBottom, edges.RightUp, edges.RightBottom })
+            foreach (var p in points)
             {
-                min = Vector3.Min(min, corner.localPosition);
-                max = Vector3.Max(max, corner.localPosition);
+                min = Vector3.Min(min, p);
+                max = Vector3.Max(max, p);
             }
             return (min, max);
         }
 
-        static bool Inside(float size, float box) => size <= box || Mathf.Approximately(size, box);
+        static IEnumerable<Vector3> Corners(Bounds b)
+        {
+            for (var i = 0; i < 8; i++)
+            {
+                yield return new Vector3(
+                    (i & 1) == 0 ? b.min.x : b.max.x,
+                    (i & 2) == 0 ? b.min.y : b.max.y,
+                    (i & 4) == 0 ? b.min.z : b.max.z);
+            }
+        }
+
+        // Animator の全部のクリップを、クリップ自身のフレームごとに AnimationClip.SampleAnimation で姿勢にし、
+        // SkinnedMeshRenderer.BakeMesh の頂点で、アバターのルートの座標の範囲を取る。数えている間は Animator を止める。
+        // Renderer.bounds は、SkinnedMeshRenderer では読み込んだときの値のままなので使わない（Unity の
+        // Renderer.localBounds の文書）。手元の試験で、SampleAnimation は Humanoid の待機のクリップでも姿勢を動かし、
+        // 手の動く幅が、Animator で 1 周動かしたときと同じだった。
+        static Bounds MeasureAnimation(GameObject avatarObject)
+        {
+            var animator = avatarObject.GetComponent<Animator>();
+            var root = avatarObject.transform;
+            var points = new List<Vector3>();
+            animator.enabled = false;
+            try
+            {
+                foreach (var clip in animator.runtimeAnimatorController.animationClips)
+                {
+                    var frames = Mathf.CeilToInt(clip.length * clip.frameRate);
+                    for (var frame = 0; frame <= frames; frame++)
+                    {
+                        clip.SampleAnimation(avatarObject, Mathf.Min(frame / clip.frameRate, clip.length));
+                        var (min, max) = MinMax(BakedVertices(avatarObject).Select(root.InverseTransformPoint));
+                        points.Add(min);
+                        points.Add(max);
+                    }
+                }
+            }
+            finally
+            {
+                animator.enabled = true;
+            }
+            var (lower, upper) = MinMax(points);
+            var bounds = new Bounds();
+            bounds.SetMinMax(lower, upper);
+            return bounds;
+        }
+
+        // いまの姿勢の頂点（世界の座標）。AvatarProfile が隠したもの（ツノや羽）は数えない。
+        static List<Vector3> BakedVertices(GameObject avatarObject)
+        {
+            var mesh = new Mesh();
+            try
+            {
+                var points = new List<Vector3>();
+                foreach (var renderer in avatarObject.GetComponentsInChildren<SkinnedMeshRenderer>())
+                {
+                    if (!renderer.enabled || !renderer.gameObject.activeInHierarchy) continue;
+                    renderer.BakeMesh(mesh, true);
+                    var toWorld = renderer.transform.localToWorldMatrix;
+                    points.AddRange(mesh.vertices.Select(v => toWorld.MultiplyPoint3x4(v)));
+                }
+                return points;
+            }
+            finally
+            {
+                Destroy(mesh);
+            }
+        }
     }
 }

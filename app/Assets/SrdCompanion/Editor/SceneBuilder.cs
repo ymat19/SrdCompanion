@@ -113,9 +113,11 @@ namespace SrdCompanion.Editor
                 ("profile", settings.Profile),
                 ("loader", loader),
                 ("buildInfo", label));
+            var (srdManager, fit) = AddSpatialRealityDisplay(camera);
+            var lookAt = AddLookAt(camera, srdManager);
             UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, framing.Frame);
-            var srdManager = AddSpatialRealityDisplay(camera, bootstrap);
-            AddLookAt(camera, srdManager, bootstrap);
+            UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, lookAt.Setup);
+            UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, fit.Fit);
 
             // 合図の言葉なしで、1 文字でも聞き取れたら会話を始める。アバターが話している間は認識を止める
             // （話している最中の割り込みは段 5-2）。
@@ -138,7 +140,7 @@ namespace SrdCompanion.Editor
         // ELF-MN1 の表示は Sony の SRD プラグインの PortraitSRDisplayManager に任せる（同梱の Quickstart のとおり、プレハブを
         // そのまま置く）。接続はサンプルと同じく手で行うので IsAutoConnectEnabled を切り、つながるまでは無効にしておく
         // （SrdDisplaySwitch）。アバターの大きさと位置は、読み込まれたときに SrdViewSpaceFit が View Space に合わせる。
-        static SRD.Core.PortraitSRDManager AddSpatialRealityDisplay(Camera camera, AvatarBootstrap bootstrap)
+        static (SRD.Core.PortraitSRDManager, SrdViewSpaceFit) AddSpatialRealityDisplay(Camera camera)
         {
             var srdPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(SrdManagerPrefabPath)
                 ?? throw new InvalidOperationException($"SRD プラグインのプレハブ {SrdManagerPrefabPath} を読めない");
@@ -150,16 +152,15 @@ namespace SrdCompanion.Editor
                 ("screenCamera", camera));
             var fit = new GameObject(nameof(SrdViewSpaceFit)).AddComponent<SrdViewSpaceFit>();
             Set(fit, ("manager", srdManager));
-            UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, fit.Fit);
-            return srdManager;
+            return (srdManager, fit);
         }
 
         // 視線と上半身の向きは AvatarLookAt（Final IK の LookAtIK）が決め、VRMLookAtHead の Target も入れる。
-        static void AddLookAt(Camera camera, SRD.Core.PortraitSRDManager srdManager, AvatarBootstrap bootstrap)
+        static AvatarLookAt AddLookAt(Camera camera, SRD.Core.PortraitSRDManager srdManager)
         {
             var lookAt = new GameObject(nameof(AvatarLookAt)).AddComponent<AvatarLookAt>();
             Set(lookAt, ("screenCamera", camera), ("srdManager", srdManager));
-            UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, lookAt.Setup);
+            return lookAt;
         }
 
         // uLipSyncHelper.ConfigureViseme は、実行時には口の形と BlendShape の対応だけを作り、uLipSync 本体と
