@@ -53,7 +53,7 @@ flowchart LR
 
 声は端末上で文字にしてから送る。返答は文ごとに SSE で受信し、文ごとに合成した音声を受け取って順に再生するので、全文ができあがるのを待たずに話し始められる。利用者が話しかけると、途中経過の認識結果を受け取った時点で再生と生成を止め、次の発話の処理に移る。
 
-会話の履歴は、バックエンドの api が SQLite に context_id ごとに持ち、問い合わせのたびに、新しい方から 100 行（50 往復）までを LLM に渡す。履歴に期限は付けていない（[backend.md](backend.md)）。アプリは、サーバーが返した context_id を ChatdollKit の AIAvatarKitService のメモリに持ち、10 分話さないと捨てる（contextTimeout 600 秒）。あわせて ConversationContextStore が、成功した返事の context_id を Unity の PlayerPrefs に残し、次の起動の最初の要求に付ける（ChatdollKit が context_id を持っていない間だけ）。そのため、アプリを開き直しても前の話の続きになり、10 分あけると新しい話になる。サーバーが知らない context_id を付けたとき（ボリュームを作り直したなど）は、サーバーが新しい context_id を返し、それで残す値も書き直される（エラーにはならない）。アプリを入れ直すと PlayerPrefs が消え、新しい話になる。
+会話の履歴は、バックエンドの api が SQLite に context_id ごとに持ち、問い合わせのたびに、新しい方から 100 行（50 往復）までを LLM に渡す。履歴に期限は付けていない（[backend.md](backend.md)）。アプリは、サーバーが返した context_id を ChatdollKit の AIAvatarKitService のメモリに持ち、10 分話さないと捨てる（contextTimeout 600 秒）。あわせて ConversationContextStore が、成功した返事の context_id を Unity の PlayerPrefs に残し、次の起動の最初の要求に付ける（ChatdollKit が context_id を持っていない間だけ）。そのため、アプリを開いたまま 10 分話さないと新しい話になるが、アプリを閉じて開き直したときは、10 分を過ぎていても前の話の続きになる（残した値は、起動して最初の要求に、経った時間を見ずに付けるため）。サーバーが知らない context_id を付けたとき（ボリュームを作り直したなど）は、サーバーが新しい context_id を返し、それで残す値も書き直される（エラーにはならない）。アプリを入れ直すと PlayerPrefs が消え、新しい話になる。
 
 音声のセッション（AVAudioSession）は、マイクを持つ Swift 側（SrdSpeech.swift）が 1 か所で決める。playAndRecord の既定の出力は受話口なので、defaultToSpeaker を付けて、Unity が鳴らす返答の声を内蔵スピーカーから出す。Unity の Player Settings の Prepare iOS for Recording と Force iOS Speakers when Recording は、Unity が自分でセッションを設定し直すときに Swift の設定と食い違わないよう、同じ向き（録音つき、スピーカー）にそろえておくだけで、決めるのは Swift である。
 
