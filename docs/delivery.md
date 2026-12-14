@@ -112,7 +112,7 @@ ship（macos-26、arm64）に GitHub のランナーが付かず、queued のま
 このため、15 分の取り消しを待たない。export が成功した時点で ship がまだ queued（ジョブの runner_name が空）なら、次の順に進める。最悪の待ちが、15 分から export の約 5 分に縮む。
 
 1. export の conclusion が success であることを確認する。export の完了の前に cancel すると export も止まり、ビルド番号と成果物が残らない。
-2. `gh run cancel <run> -R ymat19/SrdCompanion` で run を取り消す。confirm も一緒に止まる。
+2. 取り消す直前に、その場で `gh run view <run> -R ymat19/SrdCompanion --json jobs` で ship の status を読み、queued でランナーが付いていないときだけ、`gh run cancel <run> -R ymat19/SrdCompanion` で run を取り消す。見張りの知らせは数十秒前の状態なので、それを根拠に取り消さない（2026-12-15 に、知らせのあとでランナーが付いて走り始めていた ship を取り消し、割り当て待ちに戻した）。confirm も一緒に止まる。
 3. run が completed になったら、`gh run rerun <run> --failed -R ymat19/SrdCompanion` でやり直す。取り消された ship と confirm だけが走り直し、export の成果物（保持は 1 日）とビルド番号はそのまま使う。
 
 別のラベルも試したが、採らない。2026-12-15 にブランチで ship を macos-26-intel（Intel、4 CPU。Xcode 26.6 がある無料のラベル）にした 1 回では、ランナーは 12 秒で付いたが、ship は 15 分 42 秒で、arm64 の 4 分 36 秒より 11 分遅かった。ipa の作成が 11 分 2 秒（arm64 は 1 分 58 秒）で、arm64 で保存した ccache のキャッシュが 509 件中 1 件も当たらなかった。arm64 が 15 分待たされる場合と同じくらい掛かり、キャッシュのキーもアーキテクチャで分ける必要がある。ccache（公式の macOS 版は x86_64 と arm64 のユニバーサルバイナリ）と署名は Intel でも動き、できた ipa は arm64 だった。Xcode 26.6 があるほかのラベル（-large、-xlarge）は GitHub の Team か Enterprise Cloud のプランが要り、macos-15 系のイメージには Xcode 26.6 が無い（[actions/runner-images](https://github.com/actions/runner-images)、[GitHub-hosted runners](https://docs.github.com/en/actions/reference/runners/github-hosted-runners)）。
@@ -129,7 +129,7 @@ ship（macos-26、arm64）に GitHub のランナーが付かず、queued のま
 | dSYM を作らない | 15 秒 | 0 秒 | MVP の間はクラッシュの記号化よりデプロイの速さを取る |
 | IL2CPP のコード生成をサイズ優先に | C++ のビルド 1 分 44 秒 | 1 分 27 秒 | 生成する C++ が減る |
 | IL2CPP の C++ を最適化なし（Debug 構成）でビルド | C++ のビルド 1 分 28 秒 | 28 秒 | 実行速度は落ちるが、MVP の間はデプロイの速さを取る |
-| IL2CPP のコンパイラに ccache を挟む | フェーズ 1 の ipa 作成 3 分 58 秒（うち C++ 2 分 20 秒） | 51〜67 秒（416 件すべて命中） | 生成された C++ の中身のハッシュで再利用するので、エクスポートし直しで時刻が変わっても効く。C# を変えた run では、変わった部分（実測 18 件）だけが再ビルドになる。キャッシュ（ccache の数え方で 0.5GB、Actions のキャッシュで 478MB）は、素材から作ったオブジェクトが入るので暗号化して置く。暗号化に替えた直後の最初のビルドは、復元できる暗号化のキャッシュが無く（平文のキャッシュは 2026-12-15 に消した）、ccache なしで ipa の作成が遅くなる。その回で pack の、次の回で unpack の実際の秒数を読む |
+| IL2CPP のコンパイラに ccache を挟む | フェーズ 1 の ipa 作成 3 分 58 秒（うち C++ 2 分 20 秒） | 51〜67 秒（416 件すべて命中） | 生成された C++ の中身のハッシュで再利用するので、エクスポートし直しで時刻が変わっても効く。C# を変えた run では、変わった部分（実測 18 件）だけが再ビルドになる。キャッシュ（ccache の数え方で 0.5GB、Actions のキャッシュで 478MB）は、素材から作ったオブジェクトが入るので暗号化して置く。暗号化に替えたあと、アップロードなしの実行（`-f no_upload=true`）で 2 回測った（2026-12-15、run 49411831624 と 49417003076）。1 回目はキャッシュが無く、ipa の作成 331 秒（509 件すべてミス）、pack 3 秒、save 4 秒、暗号化したキャッシュは 141.6MB（ccache の数え方で 0.1GB。平文のときは古い版のエントリが溜まって 0.5GB だった）。2 回目は restore 5 秒、unpack 1 秒、509 件すべて命中で ipa の作成 147 秒、pack 2 秒、save 4 秒、ship 249 秒（暗号化の前の 364・362・358 は 202・203・290 秒）。暗号化で増えた時間は、unpack と pack の合わせて 3 秒ほどだった |
 | gym をやめ、xcodebuild を直接呼ぶ | 前処理 約 30 秒 | 0 秒 | gym は毎回 resolvePackageDependencies と showBuildSettings を走らせていた |
 | アップロードを altool から build uploads API での直接アップロードに | 1 分 18 秒（ipa は 8.9MB） | 5 秒 | altool 自体の待ちが大半だった |
 | 1Password から読む | ― | 約 2 秒増えた | 各ジョブで CLI の導入 0〜2 秒と読み込み 1〜2 秒。エクスポートを待つ間に重なる |
