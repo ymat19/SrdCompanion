@@ -273,28 +273,6 @@
       ]
     },
     {
-      "name": "Sleep",
-      "source": "IMERIS (SDK3).unitypackage の Facial の Sleep.anim",
-      "morphs": [
-        {
-          "name": "eye_close",
-          "weight": 100.0
-        },
-        {
-          "name": "mouth_u",
-          "weight": 60.0
-        },
-        {
-          "name": "brow_tare",
-          "weight": 45.0
-        },
-        {
-          "name": "emotion_zzZ",
-          "weight": 100.0
-        }
-      ]
-    },
-    {
       "name": "Tehe",
       "source": "IMERIS (SDK3).unitypackage の Facial の Tehe.anim",
       "morphs": [

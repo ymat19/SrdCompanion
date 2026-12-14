@@ -31,6 +31,7 @@ flowchart LR
 |---|---|
 | [backend/server.py](../backend/server.py) | api。AIAvatarKit の STSPipeline（ChatGPTService と OpenAISpeechSynthesizer）と AIAvatarHttpServer を組み、エンドポイント POST /chat、POST /synthesize、GET /health を出す |
 | [backend/character.md](../backend/character.md) | キャラクター定義。api がシステムプロンプトとして relay に渡す |
+| [backend/face_emotions.json](../backend/face_emotions.json) | アバターに固有の表情 [face:名前] から Aniwaffle の感情タグへの対応。VRM の標準のプリセット（Joy、Sorrow、Angry）の分は server.py にある |
 | [backend/relay.py](../backend/relay.py) | relay。OpenAI 互換のエンドポイント POST /v1/chat/completions で受け、Claude Code の返答をトークン単位で流す |
 | [backend/compose.yaml](../backend/compose.yaml) | 2 サービスとボリュームの定義。ホストの deploy.sh がこれを実行する |
 | [backend/logging.json](../backend/logging.json) | uvicorn のログの形。api と relay のログの各行に、時差つきの時刻を付ける |
