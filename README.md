@@ -1,6 +1,6 @@
 # SrdCompanion
 
-Spatial Reality Display（Sony ELF-MN1）向けAIコンパニオン。VRMアバターを表示し、音声で会話できる。アプリは iPhone / iPad で動かす。ELF-MN1 につなぐ本番の端末は iPad で、iPhone はこれまでの確かめに使っている。
+Spatial Reality Display（Sony ELF-MN1）向けAIコンパニオン。VRMアバターを表示し、音声で会話できる。アプリは iPhone / iPad で動かす。ELF-MN1 につなぐ本番の端末は iPad で、iPhone はこれまでの確認に使っている。
 
 ## 構成
 

@@ -94,6 +94,17 @@ sequenceDiagram
 | バックエンドに届く範囲 | MVP は自宅の LAN 内だけ。 | 外からの入口を作らずに済む。外からつなぐのは後で足す。 |
 | 品質保証 | 自動化しない。単体テストも E2E も書かない。 | MVP の各段で TestFlight に配り、実機で触って確かめる。自動化するのはデプロイだけ。 |
 
+## 決めたこと（2026-12-14）
+
+| 論点 | 決定 | 理由 |
+|---|---|---|
+| ELF-MN1 につないでいる間の画面 | iPad の画面（Unity の 1 つめの画面）には操作と会話の文字を出し、アバターは ELF-MN1 の側だけに出す。つながっていないときは、端末の画面にアバターを出す。 | オーナーの決定。ELF-MN1 の側は立体の映像で、Screen Space の UI は出せない（SRD プラグインの Tips）。 |
+| ELF-MN1 の立体表示の中の吹き出し | 段 3 の最初は出さない（会話の文字は iPad の画面だけ）。 | 実機で使ってから、オーナーが決める。 |
+| ELF-MN1 がつながっていないとき | SRD プラグインの設定を「Run with SRDisplayManager disabled」にし、同じビルドが端末の画面だけで動く。 | 確認に使っている iPhone 14 Plus は USB-C を持たず、ELF-MN1 につなげない。 |
+| SRD プラグインの入れ方 | 同梱の package.json を使い、UPM の tarball のローカルパッケージ（manifest.json の file:）として入れる。tarball は素材リポジトリに置き、CI が取る。 | Sony は unitypackage で配るが、ライブラリを Assets に手で写さない決まりなので、Unity の公式のパッケージの形を使う。 |
+| 見る人の方を向く | 目、頭、上半身を見る人の位置へ向けるのは、Final IK 2.5 の LookAtIK（同梱の説明書とデモ「LookAt Controller」のとおり）。VRMLookAtHead と同じ骨を二重に動かさない。 | 自前で骨を回さない。Final IK は購入済みの既製品。 |
+| 身振り | Anime Girl Idle Animations（53 本。加算のレイヤー、一度きりの身振り、感情ごとの待機）を、ChatdollKit の ModelController の受け口（BaseParam、加算のレイヤー、RegisterAnimation、AddIdleAnimation）にそのまま載せる。 | 購入済みの既製品と、ChatdollKit の正規の受け口を使う。 |
+
 ## 実機で最初に確かめること
 
 次の 2 点は、ドキュメントからは判断できない。ここで外れると構成が変わるので、[ロードマップ](roadmap.md)のそれが出る段で確かめる。
