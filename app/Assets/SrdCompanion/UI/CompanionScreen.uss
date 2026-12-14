@@ -159,6 +159,11 @@
     height: var(--appui-sizing-800);
 }
 
+/* ボタンの中の記号は白（characterai-2 の Mute・End の白い記号）。 */
+.companion-dock__action .appui-icon {
+    --unity-image-tint-color: var(--appui-color-white);
+}
+
 .companion-dock__action .appui-text {
     color: var(--appui-color-white);
     margin-top: var(--appui-spacing-100);
