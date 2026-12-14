@@ -82,8 +82,17 @@ namespace SrdCompanion
         public sealed class Face
         {
             public string name;
-            // 束ねるメッシュのモーフの名前。どれも 100 にする。
-            public string[] morphs = Array.Empty<string>();
+            // どこから取った組み合わせか。読む人のためだけの欄で、コードは使わない。
+            public string source;
+            public Morph[] morphs = Array.Empty<Morph>();
+        }
+
+        [Serializable]
+        public sealed class Morph
+        {
+            // メッシュのモーフの名前と、BlendShapeClip の Weight（0〜100）。
+            public string name;
+            public float weight;
         }
 
         public static AvatarProfile Parse(string json)
@@ -115,36 +124,43 @@ namespace SrdCompanion
             if (proxy == null || faces.Length == 0) return;
             foreach (var face in faces)
             {
-                var clip = ScriptableObject.CreateInstance<BlendShapeClip>();
-                clip.BlendShapeName = face.name;
-                clip.Preset = BlendShapePreset.Unknown;
-                clip.Values = face.morphs.SelectMany(morph => Bindings(avatar, morph)).ToArray();
-                if (clip.Values.Length == 0)
+                var values = face.morphs.SelectMany(morph => Bindings(avatar, morph)).ToArray();
+                if (values.Length != face.morphs.Length)
                 {
                     Debug.LogWarning($"[AvatarProfile] 表情 {face.name} のモーフが見つからない");
                     continue;
                 }
-                proxy.BlendShapeAvatar.Clips.Add(clip);
+                // VRM にすでにある名前（プリセットの Angry など）は、新しく足すと ChatdollKit の名前の照合でどちらが出るか
+                // 定まらないので、そのクリップの中身を差し替える。
+                var clip = proxy.BlendShapeAvatar.Clips.FirstOrDefault(c => c.BlendShapeName == face.name);
+                if (clip == null)
+                {
+                    clip = ScriptableObject.CreateInstance<BlendShapeClip>();
+                    clip.BlendShapeName = face.name;
+                    clip.Preset = BlendShapePreset.Unknown;
+                    proxy.BlendShapeAvatar.Clips.Add(clip);
+                }
+                clip.Values = values;
             }
             proxy.Reinitialize();
         }
 
-        static BlendShapeBinding[] Bindings(GameObject avatar, string morph)
+        static BlendShapeBinding[] Bindings(GameObject avatar, Morph morph)
         {
             return avatar.GetComponentsInChildren<SkinnedMeshRenderer>(true)
-                .Where(r => r.sharedMesh != null && r.sharedMesh.GetBlendShapeIndex(morph) >= 0)
-                .Select(r => new BlendShapeBinding { RelativePath = PathFrom(avatar.transform, r.transform), Index = r.sharedMesh.GetBlendShapeIndex(morph), Weight = 100f })
+                .Where(r => r.sharedMesh != null && r.sharedMesh.GetBlendShapeIndex(morph.name) >= 0)
+                .Select(r => new BlendShapeBinding { RelativePath = PathFrom(avatar.transform, r.transform), Index = r.sharedMesh.GetBlendShapeIndex(morph.name), Weight = morph.weight })
                 .ToArray();
         }
 
-        // faces のモーフを、Animator や BlendShapeProxy を通さずに直接 weight にする。ビルド時に、表情を出したときの範囲を数えるのに使う。
+        // faces のモーフを、Animator や BlendShapeProxy を通さずに、すべて直接 weight にする。ビルド時に、表情を出したときの範囲を数えるのに使う。
         public void SetFaceMorphs(GameObject avatar, float weight)
         {
             foreach (var morph in faces.SelectMany(f => f.morphs))
             {
                 foreach (var r in avatar.GetComponentsInChildren<SkinnedMeshRenderer>(true).Where(r => r.sharedMesh != null))
                 {
-                    var index = r.sharedMesh.GetBlendShapeIndex(morph);
+                    var index = r.sharedMesh.GetBlendShapeIndex(morph.name);
                     if (index >= 0) r.SetBlendShapeWeight(index, weight);
                 }
             }

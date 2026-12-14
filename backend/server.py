@@ -24,7 +24,16 @@ CHANNEL = "http"
 # ChatdollKit の表情 [face:名前] から Aniwaffle の感情タグへ。Aniwaffle に「楽しい」に当たるタグが無いので Fun は載せない。
 # 表に無い名前（Neutral や、これから足す表情）にはタグを付けない。parse_style は部分一致で探すので、
 # 名前が前方一致する表情（Joy と JoyXxx など）を取り違えないよう、括弧まで含めて書く。
-FACE_TO_EMOTION_TAG = {"[face:Joy]": "happy", "[face:Sorrow]": "sad", "[face:Angry]": "angry"}
+FACE_TO_EMOTION_TAG = {
+    "[face:Joy]": "happy",
+    "[face:Sorrow]": "sad",
+    "[face:Angry]": "angry",
+    # IMERIS の作者の表情（アプリの IMERIS.json の faces）。意味がそのまま合うものだけ。
+    "[face:Niko]": "happy",
+    "[face:Wink]": "happy",
+    "[face:Tehe]": "happy",
+    "[face:Hau]": "embarrassed",
+}
 
 logger = logging.getLogger("server")
 

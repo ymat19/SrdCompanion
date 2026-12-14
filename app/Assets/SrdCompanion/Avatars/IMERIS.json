@@ -95,117 +95,233 @@
   ],
   "faces": [
     {
-      "name": "emotion_exclamation",
+      "name": "Niko",
+      "source": "IMERIS (SDK3).unitypackage の Facial の Niko.anim",
       "morphs": [
-        "emotion_!"
+        {
+          "name": "eye_pleasure",
+          "weight": 100.0
+        },
+        {
+          "name": "mouth_o",
+          "weight": 30.0
+        },
+        {
+          "name": "mouth_smile",
+          "weight": 30.0
+        },
+        {
+          "name": "brow_tare",
+          "weight": 50.0
+        },
+        {
+          "name": "option_cheek",
+          "weight": 100.0
+        }
       ]
     },
     {
-      "name": "emotion_question",
+      "name": "Wink",
+      "source": "IMERIS (SDK3).unitypackage の Facial の Wink.anim",
       "morphs": [
-        "emotion_?"
+        {
+          "name": "eye_tare_L",
+          "weight": 30.0
+        },
+        {
+          "name": "eye_pleasure_L",
+          "weight": 80.0
+        },
+        {
+          "name": "eye_close_R",
+          "weight": 100.0
+        },
+        {
+          "name": "mouth_u",
+          "weight": 50.0
+        },
+        {
+          "name": "mouth_smile",
+          "weight": 40.0
+        },
+        {
+          "name": "mouth_ω",
+          "weight": 50.0
+        },
+        {
+          "name": "brow_tare",
+          "weight": 35.0
+        }
       ]
     },
     {
-      "name": "emotion_angry",
+      "name": "Close eye",
+      "source": "IMERIS (SDK3).unitypackage の Facial の Close eye.anim",
       "morphs": [
-        "emotion_angry"
+        {
+          "name": "eye_close",
+          "weight": 100.0
+        },
+        {
+          "name": "mouth_smile",
+          "weight": 50.0
+        },
+        {
+          "name": "brow_nagomi",
+          "weight": 100.0
+        }
       ]
     },
     {
-      "name": "emotion_despair",
+      "name": "Ha",
+      "source": "IMERIS (SDK3).unitypackage の Facial の Ha!.anim",
       "morphs": [
-        "emotion_despair"
+        {
+          "name": "eye_under_up",
+          "weight": 50.0
+        },
+        {
+          "name": "eye_joy_L",
+          "weight": 50.0
+        },
+        {
+          "name": "eye_joy_R",
+          "weight": 30.0
+        },
+        {
+          "name": "mouth_grin (no tooth)_L",
+          "weight": 100.0
+        },
+        {
+          "name": "mouth_smile",
+          "weight": 50.0
+        },
+        {
+          "name": "brow_anger",
+          "weight": 100.0
+        }
       ]
     },
     {
-      "name": "emotion_flower",
+      "name": "Hau",
+      "source": "IMERIS (SDK3).unitypackage の Facial の Hau.anim",
       "morphs": [
-        "emotion_flower"
+        {
+          "name": "eye_> <",
+          "weight": 100.0
+        },
+        {
+          "name": "mouth_△",
+          "weight": 100.0
+        },
+        {
+          "name": "brow_joy",
+          "weight": 50.0
+        },
+        {
+          "name": "brow_trouble",
+          "weight": 100.0
+        },
+        {
+          "name": "option_cheek",
+          "weight": 100.0
+        }
       ]
     },
     {
-      "name": "emotion_good",
+      "name": "Jito",
+      "source": "IMERIS (SDK3).unitypackage の Facial の Jito.anim",
       "morphs": [
-        "emotion_good"
+        {
+          "name": "eye_jito",
+          "weight": 100.0
+        },
+        {
+          "name": "mouth_△",
+          "weight": 100.0
+        },
+        {
+          "name": "brow_trouble",
+          "weight": 100.0
+        }
       ]
     },
     {
-      "name": "emotion_guruguru",
+      "name": "Jito 2",
+      "source": "IMERIS (SDK3).unitypackage の Facial の Jito 2.anim",
       "morphs": [
-        "emotion_guruguru"
+        {
+          "name": "eye_nagomi",
+          "weight": 20.0
+        },
+        {
+          "name": "eye_jito",
+          "weight": 70.0
+        },
+        {
+          "name": "mouth_○",
+          "weight": 100.0
+        },
+        {
+          "name": "brow_surprised",
+          "weight": 100.0
+        },
+        {
+          "name": "option_white eye",
+          "weight": 100.0
+        }
       ]
     },
     {
-      "name": "emotion_heart",
+      "name": "Sleep",
+      "source": "IMERIS (SDK3).unitypackage の Facial の Sleep.anim",
       "morphs": [
-        "emotion_heart"
+        {
+          "name": "eye_close",
+          "weight": 100.0
+        },
+        {
+          "name": "mouth_u",
+          "weight": 60.0
+        },
+        {
+          "name": "brow_tare",
+          "weight": 45.0
+        },
+        {
+          "name": "emotion_zzZ",
+          "weight": 100.0
+        }
       ]
     },
     {
-      "name": "emotion_music",
+      "name": "Tehe",
+      "source": "IMERIS (SDK3).unitypackage の Facial の Tehe.anim",
       "morphs": [
-        "emotion_music"
-      ]
-    },
-    {
-      "name": "emotion_spark",
-      "morphs": [
-        "emotion_spark"
-      ]
-    },
-    {
-      "name": "emotion_sweat",
-      "morphs": [
-        "emotion_sweat"
-      ]
-    },
-    {
-      "name": "emotion_sweat 2",
-      "morphs": [
-        "emotion_sweat 2"
-      ]
-    },
-    {
-      "name": "emotion_yuge",
-      "morphs": [
-        "emotion_yuge"
-      ]
-    },
-    {
-      "name": "emotion_zzZ",
-      "morphs": [
-        "emotion_zzZ"
-      ]
-    },
-    {
-      "name": "はぅ",
-      "morphs": [
-        "はぅ"
-      ]
-    },
-    {
-      "name": "はぁと",
-      "morphs": [
-        "はぁと"
-      ]
-    },
-    {
-      "name": "頬染め",
-      "morphs": [
-        "頬染め"
-      ]
-    },
-    {
-      "name": "がーん",
-      "morphs": [
-        "がーん"
-      ]
-    },
-    {
-      "name": "青ざめ",
-      "morphs": [
-        "青ざめ"
+        {
+          "name": "eye_joy_L",
+          "weight": 15.0
+        },
+        {
+          "name": "eye_under_up_L",
+          "weight": 40.0
+        },
+        {
+          "name": "eye_joy_R",
+          "weight": 100.0
+        },
+        {
+          "name": "mouth_tehe",
+          "weight": 100.0
+        },
+        {
+          "name": "brow_joy",
+          "weight": 100.0
+        },
+        {
+          "name": "option_cheek 3",
+          "weight": 100.0
+        }
       ]
     }
   ]
