@@ -1,14 +1,20 @@
 name: ios-testflight
+run-name: ${{ inputs.no_upload && 'ios-testflight（アップロードなし）' || 'ios-testflight' }}
 
 # いつ、どのランナーで、何をキャッシュするかだけを書き、処理の中身は .github/scripts/ios/ に置く。
 # push のたびに TestFlight へビルドを積み上げないよう、デプロイしたいときに手動でトリガーする:
 #   gh workflow run ios-testflight.yml -R ymat19/SrdCompanion --ref <ブランチ>
+# デプロイの仕組みの検証では TestFlight にビルドを出さないので、-f no_upload=true で、署名と IPA の作成までで止める。
 on:
   workflow_dispatch:
     inputs:
       avatar:
         description: インポートする VRM（素材リポジトリの vrm/<名前>.vrm）
         default: IMERIS
+      no_upload:
+        description: App Store Connect にアップロードせず、署名と IPA の作成までで止める（仕組みの検証用）
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -169,7 +175,8 @@ jobs:
           ccache --zero-stats > /dev/null
           $ios/build-ipa.sh "$RUNNER_TEMP/xcode" "${{ steps.signing.outputs.profile_name }}" "$RUNNER_TEMP/ipa"
           ccache --show-stats
-      - run: $ios/asc.sh upload "$RUNNER_TEMP/ipa/SrdCompanion.ipa"
+      - if: ${{ !inputs.no_upload }}
+        run: $ios/asc.sh upload "$RUNNER_TEMP/ipa/SrdCompanion.ipa"
 
       # 暗号化や保存に失敗しても ship を失敗にしない（confirm が ship の失敗を見て、届いたビルドを待つのを止めるため）。
       # ビルドが C++ のコンパイルより前で止まると、ccache のディレクトリはできない。
@@ -191,6 +198,7 @@ jobs:
   # Apple の処理が済み、内部テスターが使える状態になるまでを、macOS ランナーを待たせずに Linux で待つ。
   # ship の完了を待たずに始め、処理が済んだ時刻を 10 秒の精度で拾う。ship の失敗は asc.py が API で見る。
   confirm:
+    if: ${{ !inputs.no_upload }}
     needs: export
     runs-on: ubuntu-26.04
     timeout-minutes: 40
