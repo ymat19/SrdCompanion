@@ -50,6 +50,8 @@ mise exec -- sentry log list tmp-on/srdcompanion-backend --limit 50     # ログ
 
 ## Unity で確認する
 
+エディタのログ（-logFile の出力）には、ログインしたメールアドレス、アクセストークンの先頭、シリアル、マシンの ID が出るので、読むときは必ず `grep -av -iE 'logged in|token|serial|password|licens|machine|@' <ログ> | grep -aE '<見たい語>'` の形で、認証に関わる行を落としてから読む。この形以外（cat、tail、less、認証の行を落とさない grep）で読まない。
+
 C# を変えたら、CI を回す前に、開発機の Unity 6000.3.30f1（プロジェクトと同じ版）で、app/ のコピーを使って確認する。手元で確認できるのは、コンパイル、エディタのスクリプト（ProjectConfig、SentryConfig、AnimatorBuilder、SceneBuilder）、iOS の Xcode プロジェクトの書き出し（`#if UNITY_IOS` の中のコンパイルと、SRD プラグインのビルドの処理を含む）、エディタの再生モードでの動き（アバターが立つ、POST /chat から声の再生と聞き取りへの戻り）である。Swift のプラグインのコンパイルと、実機での動き（音声認識、ELF-MN1 への表示）は、CI の Xcode のビルドと TestFlight でしか確認できない。
 
 6000.3.30f1 と iOS Build Support は、Unity Hub のコマンドラインで入れてある。入った場所は ~/Unity/Hub/Editor/6000.3.30f1 で、大きさは 9.6GB。消すときは、このディレクトリを消す。
