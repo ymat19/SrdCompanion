@@ -11,6 +11,7 @@ file plugins/srdisplay-unity-plugin_v3.0.0.11040.tgz Packages/srdisplay-unity-pl
 file asset-store/FinalIK_2.5.0.tgz Packages/FinalIK_2.5.0.tgz
 unitypackage asset-store/AnimeGirlIdleAnimations.unitypackage Assets/AnimeGirlIdleAnimations/Animations/01_Idles/AGIA_Idle_angry_01_hands_on_waist.fbx
 unitypackage asset-store/AnimeGirlIdleAnimations.unitypackage Assets/AnimeGirlIdleAnimations/Animations/01_Idles/AGIA_Idle_boyish_01_right_hand_on_neck.fbx
+unitypackage asset-store/AnimeGirlIdleAnimations.unitypackage Assets/AnimeGirlIdleAnimations/Animations/01_Idles/AGIA_Idle_calm_01_hands_on_back.fbx
 unitypackage asset-store/AnimeGirlIdleAnimations.unitypackage Assets/AnimeGirlIdleAnimations/Animations/01_Idles/AGIA_Idle_calm_02_hands_on_front.fbx
 unitypackage asset-store/AnimeGirlIdleAnimations.unitypackage Assets/AnimeGirlIdleAnimations/Animations/01_Idles/AGIA_Idle_concern_01_right_hand_front.fbx
 unitypackage asset-store/AnimeGirlIdleAnimations.unitypackage Assets/AnimeGirlIdleAnimations/Animations/01_Idles/AGIA_Idle_cute_01_hands_on_front.fbx

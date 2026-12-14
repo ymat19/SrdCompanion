@@ -85,6 +85,11 @@
       "name": "sorry",
       "clip": "Assets/AnimeGirlIdleAnimations/Animations/01_Idles/AGIA_Idle_pitiable_01_right_hand_on_back_head.fbx",
       "layer": false
+    },
+    {
+      "name": "listen",
+      "clip": "Assets/AnimeGirlIdleAnimations/Animations/01_Idles/AGIA_Idle_calm_01_hands_on_back.fbx",
+      "layer": false
     }
   ],
   "hiddenNodes": [
