@@ -9,7 +9,9 @@ namespace SrdCompanion
     // they do not come out of the Spatial Reality Display View Space." のとおり、プラグインの Gizmo が描く View Space の
     // 箱に収める。手段は Sony の「Spatial Reality Display View Space Scaling」の、SRDViewSpaceScale による View Space の
     // 大きさの調整である。箱の手前の面より手前に出た所は Spatial Clipping で切られ、断面が見える（ビルド 338）。
-    // 余白の取り方は Sony の文書に無いので、待機アニメーションの 1 周の範囲が収まることだけを条件にする。
+    // 余白の取り方は Sony の文書に無い。箱の中を部屋にしたので、足を床（箱の下の面）に立たせ、頭の上に背の高さの
+    // Headroom の分の壁を見せる（品質ゲートの合格の条件 3。Gatebox の筒の中の頭上の余白に合わせた 5〜10% の上端）。
+    // 幅と奥行きは中ほどに置く。
     // 揺れもの（SpringBone）と LookAtIK が回す分は、設定値から上限を導くと物理的に起きない向きまで含んで数倍に
     // なり、使えなかった（手元の IMERIS で、待機アニメーションの範囲 (0.39, 1.45, 0.37) m に対して (2.36, 2.79, 2.06) m）。
     // その分は、接続中に実際の頂点と箱を比べるログ（Check）で、実機で測ってから決める。
@@ -20,10 +22,21 @@ namespace SrdCompanion
         // 読み込み時の見積もりが実機で足りているかを確認する間だけ、接続中にこの間隔で実際の範囲と箱を比べる。
         const float CheckInterval = 5f;
 
+        const float Headroom = 0.1f;
+
         [SerializeField] PortraitSRDManager manager;
 
         // アバターのルートの座標での、待機アニメーションの 1 周の範囲。
         [SerializeField] Bounds extent;
+
+        // ELF-MN1 の中の部屋（奥と左右の壁と床）。SceneBuilder が Presence の子に置く。マネージャーの子なので、
+        // SRDViewSpaceScale とマネージャーの位置にはそのまま付いてくる。マネージャーごと、つないでいる間だけ有効になる。
+        [SerializeField] Transform room;
+
+        // 壁紙は、奥の壁の幅に並べる枚数で決める（柄の見た目の大きさを、アバターに対する比で決めるため）。
+        // 床は、テクスチャ 1 枚が表す実物の幅（m）で、アバターの VRM の実寸に対して並べる。
+        [SerializeField] float wallpaperTilesAcross;
+        [SerializeField] float floorTextureSize;
 
         Transform avatar;
 
@@ -52,9 +65,13 @@ namespace SrdCompanion
             var (min, max) = InFrame(rotation, Corners(extent).Select(avatar.TransformPoint));
             var size = max - min;
             var box = (boxMax - boxMin) * unit;
-            var scale = Mathf.Max(size.x / box.x, size.y / box.y, size.z / box.z);
+            var scale = Mathf.Max(size.x / box.x, size.y * (1f + Headroom) / box.y, size.z / box.z);
             manager.SRDViewSpaceScale = scale;
-            manager.transform.position = rotation * ((min + max) / 2f) - rotation * ((boxMin + boxMax) / 2f * unit * scale);
+            FitRoom(room, boxMin, boxMax, unit * scale, wallpaperTilesAcross, floorTextureSize);
+            // アバターの足元の中ほどを、箱の床の面の中ほどに重ねる。
+            var feet = new Vector3((min.x + max.x) / 2f, min.y, (min.z + max.z) / 2f);
+            var floor = new Vector3((boxMin.x + boxMax.x) / 2f, boxMin.y, (boxMin.z + boxMax.z) / 2f);
+            manager.transform.position = rotation * feet - rotation * (floor * unit * scale);
             Debug.Log($"[SRD] 表示の空間に合わせた: 箱 {box * scale:F3} m（SRDViewSpaceScale {scale:F2}、Presence の中の箱 {boxMax - boxMin:F4}）、"
                 + $"アバターの範囲 {size:F3} m（ビルド時に数えた範囲 {extent.size:F3} m）");
             CancelInvoke(nameof(Check));
@@ -87,6 +104,34 @@ namespace SrdCompanion
         {
             var edges = manager.DisplayEdges;
             return MinMax(new[] { edges.LeftUp, edges.LeftBottom, edges.RightUp, edges.RightBottom }.Select(t => t.localPosition));
+        }
+
+        // 部屋の 4 面（Unity の Quad。表は -Z を向く）を、View Space の箱（Presence の中の座標）の奥・左・右・下の面に
+        // 重ねる。並びは Sony の PortraitSRDisplayBox（壁 3 面と床。箱と同じ寸法）と同じだが、そのメッシュには UV が無く
+        // テクスチャを貼れないので使わない。
+        // worldPerBox は、Presence の中の 1 が、アバターの大きさでの何 m にあたるか。
+        public static void FitRoom(Transform room, Vector3 boxMin, Vector3 boxMax, float worldPerBox, float wallpaperTilesAcross, float floorTextureSize)
+        {
+            var size = boxMax - boxMin;
+            var wall = wallpaperTilesAcross / size.x;
+            var floor = worldPerBox / floorTextureSize;
+            var center = (boxMin + boxMax) / 2f;
+            room.localPosition = Vector3.zero;
+            room.localRotation = Quaternion.identity;
+            room.localScale = Vector3.one;
+            Place(room.Find("Back"), new Vector3(center.x, center.y, boxMax.z), Quaternion.identity, new Vector2(size.x, size.y), new Vector2(size.x, size.y) * wall);
+            Place(room.Find("Left"), new Vector3(boxMin.x, center.y, center.z), Quaternion.Euler(0f, -90f, 0f), new Vector2(size.z, size.y), new Vector2(size.z, size.y) * wall);
+            Place(room.Find("Right"), new Vector3(boxMax.x, center.y, center.z), Quaternion.Euler(0f, 90f, 0f), new Vector2(size.z, size.y), new Vector2(size.z, size.y) * wall);
+            Place(room.Find("Floor"), new Vector3(center.x, boxMin.y, center.z), Quaternion.Euler(90f, 0f, 0f), new Vector2(size.x, size.z), new Vector2(size.x, size.z) * floor);
+        }
+
+        static void Place(Transform face, Vector3 position, Quaternion rotation, Vector2 size, Vector2 tiling)
+        {
+            face.localPosition = position;
+            face.localRotation = rotation;
+            face.localScale = new Vector3(size.x, size.y, 1f);
+            // 面ごとに並べる数が違うので、面ごとのマテリアル（Renderer.material）にする。
+            face.GetComponent<Renderer>().material.mainTextureScale = tiling;
         }
 
         static (Vector3 min, Vector3 max) InFrame(Quaternion rotation, IEnumerable<Vector3> worldPoints)

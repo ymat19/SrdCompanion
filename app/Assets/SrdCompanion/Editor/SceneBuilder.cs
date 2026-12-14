@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using ChatdollKit;
 using ChatdollKit.Dialog;
 using ChatdollKit.Extension.VRM;
@@ -30,6 +31,17 @@ namespace SrdCompanion.Editor
         const string LipSyncProfilePath = "Packages/com.hecomi.ulipsync/Assets/Profiles/uLipSync-Profile-Sample-Female.asset";
         const string SrdManagerPrefabPath = "Packages/jp.co.sony.srd/Runtime/Prefabs/PortraitSRDisplayManager.prefab";
         const string SkyboxPath = "Assets/FarlandSkies/Skyboxes/CloudyCrown_03_Midnight/CloudyCrown_Midnight.mat";
+        // ELF-MN1 の中の部屋の壁紙。CI が素材リポジトリの room/wallpaper/ から 1 枚だけ写す（assets.txt）。
+        const string WallpaperDirectory = "Assets/Room/Wallpaper";
+        // 奥の壁の幅に並べる壁紙の枚数。品質ゲートの合格の条件 5（水玉の直径が頭の幅の 1/4〜1/3、1 面に横 6〜8 個）に
+        // 合わせ、横に 7 個にする。いまの壁紙は 1 枚の横に水玉が 6 個ある。実在の壁紙のリピート（水玉で約 23cm）に
+        // 合わせると、ELF-MN1 の小さなパネルでは柄が細かすぎて見えない。壁紙を替えたら、その柄の 1 枚の個数で数え直す。
+        const float WallpaperTilesAcross = 7f / 6f;
+        // Poly Haven の Laminate Floor 02（CC0、https://polyhaven.com/a/laminate_floor_02）。実寸は Poly Haven の API の
+        // dimensions の 1700 mm。
+        const string FloorTexturePath = "Assets/SrdCompanion/Room/laminate_floor_02_diff_1k.jpg";
+        const float FloorTextureSize = 1.7f;
+        const string RoomLayer = "Room";
 
         public sealed class Settings
         {
@@ -137,8 +149,58 @@ namespace SrdCompanion.Editor
                 ("manager", srdManager),
                 ("screenCamera", camera));
             var fit = new GameObject(nameof(SrdViewSpaceFit)).AddComponent<SrdViewSpaceFit>();
-            Set(fit, ("manager", srdManager), ("extent", MeasureAvatar(settings)));
+            Set(fit,
+                ("manager", srdManager),
+                ("extent", MeasureAvatar(settings)),
+                ("room", AddRoom(srdManager)),
+                ("wallpaperTilesAcross", WallpaperTilesAcross),
+                ("floorTextureSize", FloorTextureSize));
             return (srdManager, srdSwitch, fit);
+        }
+
+        // ELF-MN1 の中の部屋。View Space の箱の奥と左右の壁と床を、Unity の Quad で、マネージャーの Presence の子に置く
+        // （大きさと位置は SrdViewSpaceFit が箱から決める）。マネージャーはつないでいる間だけ有効なので、部屋も ELF-MN1 の
+        // 側にだけ出る。
+        // 光は、シーンの既定の Directional Light が奥から手前へ当たるので、壁はそのままでは影の側になり暗く沈む。
+        // 壁だけを Room のレイヤーに置き、既定のライトを Y 軸で 180 度回した複製（見る人の側から当たる。既定のシーンの
+        // カメラとライトの関係と同じ）を、そのレイヤーにだけ当てる。床は既定のライトのままで、アバターの足元の影を受ける。
+        // アバター（MToon）にはどちらも当て方を変えない。
+        static Transform AddRoom(SRD.Core.PortraitSRDManager srdManager)
+        {
+            var layer = LayerMask.NameToLayer(RoomLayer);
+            if (layer < 0) throw new InvalidOperationException($"レイヤー {RoomLayer} が ProjectSettings/TagManager.asset にない");
+            var wallpaperGuids = AssetDatabase.FindAssets("t:Texture2D", new[] { WallpaperDirectory });
+            if (wallpaperGuids.Length != 1) throw new InvalidOperationException($"{WallpaperDirectory} の壁紙が 1 枚ではない（{wallpaperGuids.Length} 枚）");
+            var wall = new Material(Shader.Find("Standard")) { mainTexture = AssetDatabase.LoadAssetAtPath<Texture2D>(AssetDatabase.GUIDToAssetPath(wallpaperGuids[0])) };
+            AssetDatabase.CreateAsset(wall, GeneratedDirectory + "/RoomWall.mat");
+            var floor = new Material(Shader.Find("Standard"))
+            {
+                mainTexture = AssetDatabase.LoadAssetAtPath<Texture2D>(FloorTexturePath)
+                    ?? throw new InvalidOperationException($"床のテクスチャ {FloorTexturePath} を読めない"),
+            };
+            AssetDatabase.CreateAsset(floor, GeneratedDirectory + "/RoomFloor.mat");
+
+            var room = new GameObject("Room").transform;
+            // Presence は接続のときに作られる（SRDManagerBase の初期化が、マネージャーの子の Presence を探し、無ければ作る）ので、
+            // ビルドのときは Presence のプロパティが空で、プレハブの子の Presence を名前で取る。
+            room.SetParent(srdManager.transform.Find("Presence") ?? throw new InvalidOperationException("SRD のプレハブに Presence がない"), false);
+            foreach (var (name, material, faceLayer) in new[] { ("Back", wall, layer), ("Left", wall, layer), ("Right", wall, layer), ("Floor", floor, 0) })
+            {
+                var face = GameObject.CreatePrimitive(PrimitiveType.Quad);
+                UnityEngine.Object.DestroyImmediate(face.GetComponent<Collider>());
+                face.name = name;
+                face.layer = faceLayer;
+                face.transform.SetParent(room, false);
+                face.GetComponent<Renderer>().sharedMaterial = material;
+            }
+
+            var sun = UnityEngine.Object.FindObjectsByType<Light>(FindObjectsSortMode.None).Single(l => l.type == LightType.Directional);
+            var roomLight = UnityEngine.Object.Instantiate(sun);
+            roomLight.name = "RoomLight";
+            roomLight.transform.rotation = Quaternion.Euler(0f, 180f, 0f) * sun.transform.rotation;
+            roomLight.cullingMask = 1 << layer;
+            sun.cullingMask &= ~(1 << layer);
+            return room;
         }
 
         // ELF-MN1 に合わせるアバターの範囲を、ビルドのたびに、そのビルドの VRM で数える。実行時と同じく UniVRM の
@@ -235,6 +297,9 @@ namespace SrdCompanion.Editor
                         break;
                     case int number:
                         property.intValue = number;
+                        break;
+                    case float number:
+                        property.floatValue = number;
                         break;
                     case Bounds bounds:
                         property.boundsValue = bounds;

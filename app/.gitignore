@@ -26,6 +26,8 @@
 /Assets/AnimeGirlIdleAnimations.meta
 /Assets/FarlandSkies/
 /Assets/FarlandSkies.meta
+/Assets/Room/
+/Assets/Room.meta
 # CI が素材リポジトリから写す tarball（Sony の SRD プラグインと Final IK）。
 /Packages/srdisplay-unity-plugin_*.tgz
 /Packages/FinalIK_*.tgz
