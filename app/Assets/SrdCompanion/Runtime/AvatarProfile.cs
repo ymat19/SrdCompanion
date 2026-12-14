@@ -1,5 +1,7 @@
 using System;
+using System.Linq;
 using UnityEngine;
+using VRM;
 
 namespace SrdCompanion
 {
@@ -72,6 +74,18 @@ namespace SrdCompanion
             public string reason;
         }
 
+        // 返答のタグ [face:名前] で出す、VRM の BlendShapeAvatar に無い表情。読み込んだあとに BlendShapeClip として足す
+        // （VRM 0.x の BlendShapeClip の規格どおり。VRM のファイルは変えない）。名前は作者のモーフの名前をそのまま使う。
+        public Face[] faces = Array.Empty<Face>();
+
+        [Serializable]
+        public sealed class Face
+        {
+            public string name;
+            // 束ねるメッシュのモーフの名前。どれも 100 にする。
+            public string[] morphs = Array.Empty<string>();
+        }
+
         public static AvatarProfile Parse(string json)
         {
             return JsonUtility.FromJson<AvatarProfile>(json);
@@ -79,6 +93,7 @@ namespace SrdCompanion
 
         public void Apply(GameObject avatar)
         {
+            AddFaces(avatar);
             foreach (var hidden in hiddenNodes)
             {
                 var node = Find(avatar.transform, hidden.name);
@@ -92,6 +107,54 @@ namespace SrdCompanion
                     renderer.enabled = false;
                 }
             }
+        }
+
+        void AddFaces(GameObject avatar)
+        {
+            var proxy = avatar.GetComponent<VRMBlendShapeProxy>();
+            if (proxy == null || faces.Length == 0) return;
+            foreach (var face in faces)
+            {
+                var clip = ScriptableObject.CreateInstance<BlendShapeClip>();
+                clip.BlendShapeName = face.name;
+                clip.Preset = BlendShapePreset.Unknown;
+                clip.Values = face.morphs.SelectMany(morph => Bindings(avatar, morph)).ToArray();
+                if (clip.Values.Length == 0)
+                {
+                    Debug.LogWarning($"[AvatarProfile] 表情 {face.name} のモーフが見つからない");
+                    continue;
+                }
+                proxy.BlendShapeAvatar.Clips.Add(clip);
+            }
+            proxy.Reinitialize();
+        }
+
+        static BlendShapeBinding[] Bindings(GameObject avatar, string morph)
+        {
+            return avatar.GetComponentsInChildren<SkinnedMeshRenderer>(true)
+                .Where(r => r.sharedMesh != null && r.sharedMesh.GetBlendShapeIndex(morph) >= 0)
+                .Select(r => new BlendShapeBinding { RelativePath = PathFrom(avatar.transform, r.transform), Index = r.sharedMesh.GetBlendShapeIndex(morph), Weight = 100f })
+                .ToArray();
+        }
+
+        // faces のモーフを、Animator や BlendShapeProxy を通さずに直接 weight にする。ビルド時に、表情を出したときの範囲を数えるのに使う。
+        public void SetFaceMorphs(GameObject avatar, float weight)
+        {
+            foreach (var morph in faces.SelectMany(f => f.morphs))
+            {
+                foreach (var r in avatar.GetComponentsInChildren<SkinnedMeshRenderer>(true).Where(r => r.sharedMesh != null))
+                {
+                    var index = r.sharedMesh.GetBlendShapeIndex(morph);
+                    if (index >= 0) r.SetBlendShapeWeight(index, weight);
+                }
+            }
+        }
+
+        static string PathFrom(Transform root, Transform node)
+        {
+            var names = new System.Collections.Generic.List<string>();
+            for (var t = node; t != null && t != root; t = t.parent) names.Insert(0, t.name);
+            return string.Join("/", names);
         }
 
         static Transform Find(Transform root, string name)

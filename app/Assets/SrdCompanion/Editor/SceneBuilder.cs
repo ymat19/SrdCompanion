@@ -299,8 +299,18 @@ namespace SrdCompanion.Editor
             {
                 instance.GetComponent<Animator>().runtimeAnimatorController = settings.Controller;
                 instance.ShowMeshes();
-                AvatarProfile.Parse(settings.Profile.text).Apply(instance.gameObject);
+                var profile = AvatarProfile.Parse(settings.Profile.text);
+                profile.Apply(instance.gameObject);
                 var extent = SrdViewSpaceFit.MeasureAnimation(instance.gameObject);
+                // 返答のタグで出す表情（エモートの記号は頭の横に出る）も、身振りの全部の姿勢で数えに入れる。記号ごとに
+                // 別の頂点なので、全部を同時に 100 にして 1 周で数える。
+                if (profile.faces.Length > 0)
+                {
+                    profile.SetFaceMorphs(instance.gameObject, 100f);
+                    var withFaces = SrdViewSpaceFit.MeasureAnimation(instance.gameObject, "（表情つき）");
+                    Debug.Log($"[SRD] 表情をすべて出したときの範囲: {withFaces.size:F3} m（最小 {withFaces.min:F3}、最大 {withFaces.max:F3}）、出さないとき {extent.size:F3} m（最小 {extent.min:F3}、最大 {extent.max:F3}）");
+                    extent.Encapsulate(withFaces);
+                }
                 Debug.Log($"[SRD] アバターの範囲を数えた（ビルド時、{watch.ElapsedMilliseconds} ms）: {settings.AvatarName} {extent.size:F3} m");
                 return extent;
             }

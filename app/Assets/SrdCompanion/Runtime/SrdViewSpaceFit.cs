@@ -220,7 +220,7 @@ namespace SrdCompanion
         // Renderer.localBounds の文書）。ローカルの試験で、SampleAnimation は Humanoid の待機のクリップでも姿勢を動かし、
         // 手の動く幅が、Animator で 1 周動かしたときと同じだった。
         // ビルドのときに SceneBuilder が呼ぶ。
-        public static Bounds MeasureAnimation(GameObject avatarObject)
+        public static Bounds MeasureAnimation(GameObject avatarObject, string label = "")
         {
             var animator = avatarObject.GetComponent<Animator>();
             var root = avatarObject.transform;
@@ -242,7 +242,7 @@ namespace SrdCompanion
                     }
                     // どのクリップが範囲を広げているかを、あとで配置を調整するときに読めるよう、クリップごとに出す。
                     var (clipMin, clipMax) = MinMax(clipPoints);
-                    Debug.Log($"[SRD] クリップの範囲: {clip.name} {clipMax - clipMin:F3} m（最小 {clipMin:F3}、最大 {clipMax:F3}）");
+                    Debug.Log($"[SRD] クリップの範囲{label}: {clip.name} {clipMax - clipMin:F3} m（最小 {clipMin:F3}、最大 {clipMax:F3}）");
                     points.AddRange(clipPoints);
                 }
             }

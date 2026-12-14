@@ -92,5 +92,121 @@
       "name": "Imeris_demon",
       "reason": "ツノと羽だけのメッシュ（頂点 1880 のうち 686 が Head、残りがすべて Wing_* の骨に乗り、ブレンドシェイプも Demon_horn_* と Demon_wing_* だけ）。オーナーの指摘で表示しない。"
     }
+  ],
+  "faces": [
+    {
+      "name": "emotion_exclamation",
+      "morphs": [
+        "emotion_!"
+      ]
+    },
+    {
+      "name": "emotion_question",
+      "morphs": [
+        "emotion_?"
+      ]
+    },
+    {
+      "name": "emotion_angry",
+      "morphs": [
+        "emotion_angry"
+      ]
+    },
+    {
+      "name": "emotion_despair",
+      "morphs": [
+        "emotion_despair"
+      ]
+    },
+    {
+      "name": "emotion_flower",
+      "morphs": [
+        "emotion_flower"
+      ]
+    },
+    {
+      "name": "emotion_good",
+      "morphs": [
+        "emotion_good"
+      ]
+    },
+    {
+      "name": "emotion_guruguru",
+      "morphs": [
+        "emotion_guruguru"
+      ]
+    },
+    {
+      "name": "emotion_heart",
+      "morphs": [
+        "emotion_heart"
+      ]
+    },
+    {
+      "name": "emotion_music",
+      "morphs": [
+        "emotion_music"
+      ]
+    },
+    {
+      "name": "emotion_spark",
+      "morphs": [
+        "emotion_spark"
+      ]
+    },
+    {
+      "name": "emotion_sweat",
+      "morphs": [
+        "emotion_sweat"
+      ]
+    },
+    {
+      "name": "emotion_sweat 2",
+      "morphs": [
+        "emotion_sweat 2"
+      ]
+    },
+    {
+      "name": "emotion_yuge",
+      "morphs": [
+        "emotion_yuge"
+      ]
+    },
+    {
+      "name": "emotion_zzZ",
+      "morphs": [
+        "emotion_zzZ"
+      ]
+    },
+    {
+      "name": "はぅ",
+      "morphs": [
+        "はぅ"
+      ]
+    },
+    {
+      "name": "はぁと",
+      "morphs": [
+        "はぁと"
+      ]
+    },
+    {
+      "name": "頬染め",
+      "morphs": [
+        "頬染め"
+      ]
+    },
+    {
+      "name": "がーん",
+      "morphs": [
+        "がーん"
+      ]
+    },
+    {
+      "name": "青ざめ",
+      "morphs": [
+        "青ざめ"
+      ]
+    }
   ]
 }

@@ -38,4 +38,29 @@
 例
 [anim:wave_hand]おーい、こっちだよ！
 
-表情と身振りの名前は、上に挙げたものだけを、大文字と小文字もそのとおりに使う。タグは読み上げられない。
+記号と特別な顔:
+- 表情と同じく [face:名前] で、頭の横に漫画の記号を出したり、特別な顔をしたりできる。普通の表情と同時には出ない。
+  - emotion_exclamation（驚き。！の記号）
+  - emotion_question（疑問。？の記号）
+  - emotion_sweat、emotion_sweat 2（焦り、冷や汗）
+  - emotion_zzZ（眠い）
+  - emotion_heart（好き、うれしい）
+  - emotion_music（ご機嫌）
+  - emotion_flower（ほのぼの）
+  - emotion_good（いいね）
+  - emotion_spark（ショック、ぴりぴり）
+  - emotion_angry（むかっとする）
+  - emotion_yuge（湯気。ぷんぷん、恥ずかしい）
+  - emotion_despair（縦線。がっかり）
+  - emotion_guruguru（混乱）
+  - はぅ（目をぎゅっとつぶる）
+  - はぁと（目がハート。うっとり）
+  - 頬染め（照れる）
+  - がーん（ショック）
+  - 青ざめ（血の気が引く）
+
+例
+[face:emotion_sweat]えっ、もうそんな時間？
+
+タグは、1 つの返答に多くて 1〜2 個にする。
+表情と身振りの名前は、上に挙げたものだけを、大文字と小文字や空白もそのとおりに使う。タグは読み上げられない。
