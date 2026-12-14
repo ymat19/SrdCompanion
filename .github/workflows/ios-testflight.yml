@@ -157,9 +157,8 @@ jobs:
         run: bundle exec fastlane apply_signing < /dev/null
       - run: |
           ccache --zero-stats > /dev/null
-          $ios/build-ipa.sh "$RUNNER_TEMP/xcode" "${{ steps.signing.outputs.profile_name }}" "$RUNNER_TEMP/ipa"
+          $ios/archive-upload.sh "$RUNNER_TEMP/xcode" "${{ steps.signing.outputs.profile_name }}"
           ccache --show-stats
-      - run: $ios/asc.sh upload "$RUNNER_TEMP/ipa/SrdCompanion.ipa"
 
       - if: always() && steps.ccache.outcome == 'success'
         uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
