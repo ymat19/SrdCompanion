@@ -114,7 +114,7 @@ sequenceDiagram
   end
 ```
 
-ホストは Proxmox 上の LXC（Debian 13、nesting 有効、2 コア、2GB）で、[deploy/host/create.sh](../deploy/host/create.sh) を開発機から `create.sh <Proxmox の ssh 先> <VMID> <ホスト名>` と実行すると作れる。既にある VMID なら作成を飛ばし、スクリプトの配置と仕上げだけをやり直すので、deploy/host/ のスクリプトを変えたときも同じように実行する。名前は avahi で LAN 内に広告され、iPhone の Safari から `/health` を開ける。ホストに置く物は次のとおり。
+ホストは Proxmox 上の LXC（Debian 13、nesting 有効、2 コア、2GB）で、[deploy/host/create.sh](../deploy/host/create.sh) を開発機から `create.sh <Proxmox の ssh 先> <VMID> <ホスト名>` と実行すると作れる。既にある VMID なら作成を飛ばし、スクリプトの配置と仕上げだけをやり直すので、deploy/host/ のスクリプトを変えたときも同じように実行する。Docker は、Debian のパッケージではなく Docker の公式の apt リポジトリから、setup.sh に書いた版で入れる。Debian 13 の docker-compose（2.26）は、秘密のファイルを展開せずに渡す env_file の format: raw（Compose 2.30 から）を読めないためである。名前は avahi で LAN 内に広告され、iPhone の Safari から `/health` を開ける。ホストに置く物は次のとおり。
 
 | 置き場所 | 中身 | 権限 |
 |---|---|---|
@@ -141,6 +141,7 @@ CI で使う物の版は、ランナーのイメージの更新で黙って変�
 | Unity のイメージ | [app/ProjectSettings/ProjectVersion.txt](../app/ProjectSettings/ProjectVersion.txt) | 6000.3.30f1 |
 | 1Password の CLI | 各 workflow の install-cli-action の version | 2.42.0 |
 | バックエンドのイメージの Python | [backend/Dockerfile](../backend/Dockerfile) | 3.12.16（Debian trixie） |
+| 自宅のホストの Docker と Compose | [deploy/host/setup.sh](../deploy/host/setup.sh)（Docker の公式の apt リポジトリ） | Docker 29.10.2、Compose 5.8.1 |
 
 Action をタグではなくコミットの SHA で指すのは、GitHub の公式の手引き（Security hardening の「Pin actions to a full-length commit SHA」）が、SHA を、中身が後から差し替えられない唯一の指し方として勧めているからである。タグは持ち主が別のコミットに付け替えられる。読めるよう、SHA の横にタグを書いておく。
 

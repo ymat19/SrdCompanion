@@ -11,8 +11,30 @@ for _ in $(seq 60); do
 done
 export DEBIAN_FRONTEND=noninteractive
 apt-get update
-apt-get install -y --no-install-recommends \
-  ca-certificates curl git age docker.io docker-cli docker-compose avahi-daemon libnss-mdns
+apt-get install -y --no-install-recommends ca-certificates curl git age avahi-daemon libnss-mdns
+
+# Docker は、Docker の公式の apt リポジトリから、版を固定して入れる（docs.docker.com の Debian への入れ方）。
+# Debian の docker-compose（trixie は 2.26）は、秘密のファイルを展開せずに渡す env_file の format: raw（Compose 2.30 から）を読めない。
+docker_version=5:29.10.2-1~debian.13~trixie
+compose_version=5.8.1-1~debian.13~trixie
+buildx_version=0.39.1-1~debian.13~trixie
+containerd_version=2.4.3-1~debian.13~trixie
+conflicts=$(dpkg --get-selections docker.io docker-cli docker-compose docker-doc docker-buildx podman-docker containerd runc 2>/dev/null | cut -f1)
+[ -z "$conflicts" ] || apt-get remove -y $conflicts
+install -m 0755 -d /etc/apt/keyrings
+curl -fsSL https://download.docker.com/linux/debian/gpg -o /etc/apt/keyrings/docker.asc
+chmod a+r /etc/apt/keyrings/docker.asc
+cat > /etc/apt/sources.list.d/docker.sources <<EOF
+Types: deb
+URIs: https://download.docker.com/linux/debian
+Suites: $(. /etc/os-release && echo "$VERSION_CODENAME")
+Components: stable
+Architectures: $(dpkg --print-architecture)
+Signed-By: /etc/apt/keyrings/docker.asc
+EOF
+apt-get update
+apt-get install -y --allow-downgrades "docker-ce=$docker_version" "docker-ce-cli=$docker_version" \
+  "containerd.io=$containerd_version" "docker-buildx-plugin=$buildx_version" "docker-compose-plugin=$compose_version"
 
 # 秘密を受け取るための鍵。秘密鍵はこのホストの外に出さない。
 install -d -m 0700 /etc/srdcompanion
