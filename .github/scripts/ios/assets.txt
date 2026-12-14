@@ -2,8 +2,8 @@
 # 種類 素材リポジトリのパス app/ の中の写し先
 # file はファイルをそのまま写す（Git LFS で置いた物は実体を取ってから写す）。{avatar} はアバター名に置き換わる。
 # unitypackage は、その中から写し先と同じパス（Assets/…）の物だけを、GUID を保ったまま取り出す。
-# Unity の -importPackage は丸ごと取り込むうえ、-executeMethod と同じ起動では書き出しより後に取り込むので、
-# 書き出しの前に Unity の起動が 1 回増える（2026-12-14 の計測で、その起動だけで 94 秒）。要る物だけを写す。
+# Unity の -importPackage は丸ごとインポートするうえ、-executeMethod と同じ実行ではエクスポートより後にインポートするので、
+# エクスポートの前に Unity の実行が 1 回増える（2026-12-14 の計測で、その実行だけで 94 秒）。要る物だけを写す。
 file vrm/{avatar}.vrm Assets/StreamingAssets/Avatars/{avatar}.vrm
 unitypackage asset-store/AnimeGirlIdleAnimations.unitypackage Assets/AnimeGirlIdleAnimations/Animations/01_Idles/AGIA_Idle_generic_01.fbx
 unitypackage asset-store/AnimeGirlIdleAnimations.unitypackage Assets/AnimeGirlIdleAnimations/Model/AGIA_anime_girl.fbx

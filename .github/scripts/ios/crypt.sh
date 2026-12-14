@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # ライセンス素材を含むディレクトリを、公開リポジトリの成果物やキャッシュに置ける形に age で暗号化する。
 # 使い方: crypt.sh pack <ディレクトリ> <出力ファイル> / crypt.sh unpack <入力ファイル> <展開先>
-# 鍵は CI_ARTIFACT_KEY（age-keygen で作った age の秘密鍵）。age は mise.toml の版を jdx/mise-action で入れる。
+# 鍵は CI_ARTIFACT_KEY（age-keygen で作った age のプライベートキー）。age は mise.toml の版を jdx/mise-action でインストールする。
 set -euo pipefail
 case "$1" in
   pack)

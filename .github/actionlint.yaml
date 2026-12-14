@@ -1,4 +1,4 @@
-# actionlint の持つランナーの一覧に ubuntu-26.04 がまだないので足す（GitHub が配っている正式なラベル）。
+# actionlint の持つランナーの一覧に ubuntu-26.04 がまだないので足す（GitHub がデプロイしている正式なラベル）。
 self-hosted-runner:
   labels:
     - ubuntu-26.04

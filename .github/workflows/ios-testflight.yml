@@ -1,13 +1,13 @@
 name: ios-testflight
 
 # いつ、どのランナーで、何をキャッシュするかだけを書き、処理の中身は .github/scripts/ios/ に置く。
-# push のたびに TestFlight へビルドを積み上げないよう、配りたいときに手で起動する:
+# push のたびに TestFlight へビルドを積み上げないよう、デプロイしたいときに手動でトリガーする:
 #   gh workflow run ios-testflight.yml -R ymat19/SrdCompanion --ref <ブランチ>
 on:
   workflow_dispatch:
     inputs:
       avatar:
-        description: 取り込む VRM（素材リポジトリの vrm/<名前>.vrm）
+        description: インポートする VRM（素材リポジトリの vrm/<名前>.vrm）
         default: IMERIS
 
 permissions:
@@ -16,7 +16,7 @@ permissions:
   actions: write
 
 # ブランチが違えば並行して走らせる（ビルド番号は run の番号から採るので重ならない）。同じブランチを続けて
-# 起動したときは、走っている方を止めず、後の 1 本を待たせる。
+# トリガーしたときは、走っている方を止めず、後の 1 本を待たせる。
 concurrency:
   group: ios-testflight-${{ github.ref }}
   cancel-in-progress: false
@@ -27,7 +27,7 @@ defaults:
     shell: bash
 
 env:
-  # 秘密の正は 1Password。各ジョブが secrets.op.env から要るものだけを読み、スクリプトは環境変数で受け取る。
+  # シークレットの正は 1Password。各ジョブが secrets.op.env から要るものだけを読み、スクリプトは環境変数で受け取る。
   OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
   # 別のジョブが API で探す名前は、ここで決めて両側から参照する。
   EXPORT_JOB: export
@@ -36,7 +36,7 @@ env:
   ios: .github/scripts/ios
 
 jobs:
-  # Xcode プロジェクトの書き出しは Linux で行い、macOS は署名・ビルド・送信だけを並行して受け持つ。
+  # Xcode プロジェクトのエクスポートは Linux で行い、macOS は署名・ビルド・アップロードだけを並行して受け持つ。
   export:
     runs-on: ubuntu-26.04
     timeout-minutes: 30
@@ -52,7 +52,7 @@ jobs:
         with:
           version: 2.42.0
       - run: python3 -I .github/scripts/op-load.py ASC_ISSUER_ID ASC_KEY_ID ASC_KEY_P8 ASSETS_REPO_SSH_KEY CI_ARTIFACT_KEY UNITY_EMAIL UNITY_PASSWORD UNITY_LICENSE BACKEND_URL APP_TOKEN SENTRY_DSN_APP
-      # crypt.sh の age を、mise.toml に書いた版で入れる（ほかの道具は入れない）。
+      # crypt.sh の age を、mise.toml に書いた版でインストールする（ほかの道具はインストールしない）。
       - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
         with:
           version: 2026.10.17
@@ -119,12 +119,12 @@ jobs:
         with:
           version: 2.42.0
       - run: python3 -I .github/scripts/op-load.py ASC_ISSUER_ID ASC_KEY_ID ASC_KEY_P8 ASSETS_REPO_SSH_KEY MATCH_PASSWORD CI_ARTIFACT_KEY
-      # crypt.sh の age を、mise.toml に書いた版で入れる（ほかの道具は入れない）。
+      # crypt.sh の age を、mise.toml に書いた版でインストールする（ほかの道具はインストールしない）。
       - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
         with:
           version: 2026.10.17
           install_args: age
-      # fastlane は Gemfile.lock の版を入れる。Ruby の版は mise.toml から読む。
+      # fastlane は Gemfile.lock の版をインストールする。Ruby の版は mise.toml から読む。
       - uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1.349.0
         with:
           bundler-cache: true
@@ -142,7 +142,7 @@ jobs:
           key: ccache-ios-${{ github.run_id }}
           restore-keys: ccache-ios-
 
-      # export を needs で待つと、macOS ランナーの起動と署名の準備が書き出しの後ろに並ぶので、
+      # export を needs で待つと、macOS ランナーの準備と署名の準備がエクスポートの後ろに並ぶので、
       # 並行して走らせ、成果物が上がるのを API で待つ。
       - timeout-minutes: 20
         env:
@@ -167,7 +167,7 @@ jobs:
           path: ${{ runner.temp }}/ccache
           key: ccache-ios-${{ github.run_id }}
 
-  # Apple の処理が済み、内部テスターに配られるまでを、macOS ランナーを待たせずに Linux で待つ。
+  # Apple の処理が済み、内部テスターが使える状態になるまでを、macOS ランナーを待たせずに Linux で待つ。
   # ship の完了を待たずに始め、処理が済んだ時刻を 10 秒の精度で拾う。ship の失敗は asc.py が API で見る。
   confirm:
     needs: export
