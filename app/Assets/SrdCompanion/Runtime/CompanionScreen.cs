@@ -46,7 +46,6 @@ namespace SrdCompanion
         Panel panel;
         VisualElement safeArea;
         Image avatarView;
-        VisualElement scrim;
         VisualElement dock;
         Text subtitle;
         VisualElement historyButton;
@@ -185,7 +184,8 @@ namespace SrdCompanion
         void Build()
         {
             // モバイル向けの App UI の公式のサンプル（Navigation）と同じく、大きさのコンテキストを large にする。
-            // 外観はライトに固定する（パステル調の REALITY、IRIAM の配信の画面に合わせる）。
+            // 外観は、アバターを出す間はライト（パステル調の REALITY、IRIAM の配信の画面）、ELF-MN1 につないでいる間は
+            // ダーク（chatgpt-1 のダークの音声会話の画面）にする。切り替えは Render が Panel の theme で行う。
             panel = new Panel { scale = "large", theme = "light" };
             panel.style.width = Length.Percent(100);
             panel.style.height = Length.Percent(100);
@@ -196,15 +196,6 @@ namespace SrdCompanion
             avatarView.AddToClassList("companion-fill");
             avatarView.RegisterCallback<GeometryChangedEvent>(_ => ResizeAvatarTexture());
             panel.Add(avatarView);
-
-            // 下の操作の欄の後ろに、下に向かって白くなる帯を敷く（reality-5 の下の欄の、白に近い半透明の帯）。
-            scrim = new VisualElement();
-            scrim.AddToClassList("companion-scrim");
-            var scrimFade = new VisualElement();
-            scrimFade.AddToClassList("companion-scrim__fade");
-            scrimFade.style.backgroundImage = Whitening();
-            scrim.Add(scrimFade);
-            panel.Add(scrim);
 
             safeArea = new VisualElement();
             safeArea.style.flexGrow = 1;
@@ -283,29 +274,6 @@ namespace SrdCompanion
             row.Add(DockButton("x", "止める", () => aiAvatar.StopChat(), true));
             dock.Add(row);
             safeArea.Add(dock);
-            dock.RegisterCallback<GeometryChangedEvent>(_ => PlaceScrim());
-        }
-
-        // 帯は、状態の文字の上端（下の欄の上の余白の下）から下だけを白で塗り、その上に短いフェード（USS の
-        // companion-scrim__fade）を付ける（reality-5 の、アイコンの 1 列だけの下の帯）。人物の服は、帯の外で元の色のまま
-        // 見せる。服のボタンは、半透明の中に入ると、周りの服だけが白く消えて閉じるボタンのように浮く。
-        void PlaceScrim()
-        {
-            scrim.style.top = dock.worldBound.yMin + dock.resolvedStyle.paddingTop - panel.worldBound.yMin;
-        }
-
-        // 下端の白から上端の透明への縦の濃淡。
-        static Texture2D Whitening()
-        {
-            const int steps = 32;
-            var texture = new Texture2D(1, steps, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear };
-            for (var i = 0; i < steps; i++)
-            {
-                // Texture2D の y は下から数えるので、y = 0（下端）が白。
-                texture.SetPixel(0, i, new Color(1f, 1f, 1f, 1f - i / (steps - 1f)));
-            }
-            texture.Apply();
-            return texture;
         }
 
         static VisualElement DockButton(string icon, string label, System.Action clicked, bool accent)
@@ -314,6 +282,9 @@ namespace SrdCompanion
             column.AddToClassList("companion-dock__action");
             var button = new FloatingActionButton(clicked) { size = Size.L };
             if (accent) button.AddToClassList("companion-dock__end");
+            // それ以外の丸いボタンは、replika-2、characterai-2 の、人物や空の上に直接置く暗い丸いボタンに合わせ、
+            // App UI のダークのテーマのクラスを、そのボタンにだけ付ける（App UI.tss が読む、テーマを要素ごとに切り替えるクラス）。
+            else button.AddToClassList("appui--dark");
             button.Add(new Icon { iconName = icon });
             column.Add(button);
             column.Add(new Text(label) { size = TextSize.M });
@@ -358,6 +329,8 @@ namespace SrdCompanion
             captions.style.display = displayConnected ? DisplayStyle.None : DisplayStyle.Flex;
             listArea.style.display = displayConnected ? DisplayStyle.Flex : DisplayStyle.None;
             panel.EnableInClassList("companion--connected", displayConnected);
+            // つないでいる間は、ELF-MN1 を見ている間の端末の画面を眩しくしないよう、App UI のダークのテーマにする。
+            panel.theme = displayConnected ? "dark" : "light";
             // 接続中は Panel の地の色が変わるので、一覧の上端のフェードを、変わった後の地の色で塗り直す。
             panel.schedule.Execute(PaintListFade);
 
