@@ -1,0 +1,10 @@
+{
+    "name": "SrdCompanion.LookAt",
+    "references": [
+        "RootMotion",
+        "ChatdollKit",
+        "Unity.jp.co.sony.srd",
+        "VRM"
+    ],
+    "autoReferenced": true
+}
