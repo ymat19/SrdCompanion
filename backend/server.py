@@ -1,5 +1,7 @@
 import asyncio
 from contextlib import asynccontextmanager
+import json
+import logging
 import os
 import secrets
 from pathlib import Path
@@ -21,6 +23,32 @@ VOICE_ID = "builtin_voice_062"  # Nagi
 RELAY_URL = os.environ["RELAY_URL"]
 DB_PATH = os.environ["DB_PATH"]
 CHANNEL = "http"
+# ChatdollKit の表情 [face:名前] から Aniwaffle の感情タグへ。Aniwaffle に「楽しい」に当たるタグが無いので Fun は載せない。
+# 表に無い名前（Neutral や、これから足す表情）にはタグを付けない。parse_style は部分一致で探すので、
+# 名前が前方一致する表情（Joy と JoyXxx など）を取り違えないよう、括弧まで含めて書く。
+# VRM の標準のプリセットの分はここに置き、アバターに固有の表情の分は、キャラクター定義のそばの face_emotions.json に置く。
+FACE_TO_EMOTION_TAG = {
+    "[face:Joy]": "happy",
+    "[face:Sorrow]": "sad",
+    "[face:Angry]": "angry",
+    **json.loads((Path(__file__).parent / "face_emotions.json").read_text()),
+}
+
+logger = logging.getLogger("server")
+
+
+class AniwaffleSpeechSynthesizer(OpenAISpeechSynthesizer):
+    # Aniwaffle は speed と instructions を無視し、声色は input の中の感情タグで決まる。aiavatar の
+    # OpenAISpeechSynthesizer は style_info を受けても使わないので、VoicevoxSpeechSynthesizer が parse_style で
+    # 話者を替えるのと同じ形で、parse_style が返すタグで文を包む（Aniwaffle は閉じていないタグを 400 で断る）。
+    async def generate(self, text: str, style_info: dict = None, language: str = None) -> bytes:
+        tag = self.parse_style(style_info)
+        if tag:
+            text = f"<{tag}>{text}</{tag}>"
+        # 会話の文は出さず、input の形だけを残す。文ごとに出るので、Sentry の LoggingIntegration の下限（INFO）より
+        # 下の DEBUG にして、エラーが無ければ Sentry に何も残さない、を保つ（logging.json で server だけ DEBUG まで出す）。
+        logger.debug("Aniwaffle input: %s", f"<{tag}>…</{tag}>" if tag else "untagged")
+        return await super().generate(text, style_info, language)
 
 checks = {"app_token": "ok", "aniwaffle": "checking", "sentry": init_sentry("api", propagate_to=[RELAY_URL])}
 app_token = os.environ.get("APP_TOKEN")
@@ -41,15 +69,13 @@ sts = STSPipeline(
         # アプリを開き直しても前の話の続きができるよう、期限を外す。0 以下で期限の条件が付かなくなる。
         context_manager=SQLiteContextManager(db_path=DB_PATH, context_timeout=0),
     ),
-    # 声は、どの表情でも同じ（VOICE_ID の声に、感情タグを付けない）。前は、表情に合わせて文を Aniwaffle の感情タグで
-    # 包んでいたが、タグによって別の人の声に聞こえたので、オーナーの指示で外した。アプリは /synthesize に style_info
-    # （[face:名前]）を送り続けるが、OpenAISpeechSynthesizer は style_info を使わない。
-    tts=OpenAISpeechSynthesizer(
+    tts=AniwaffleSpeechSynthesizer(
         openai_api_key=os.environ.get("ANIWAFFLE_API_KEY", ""),
         base_url=ANIWAFFLE_URL,
         speaker=VOICE_ID,
         model="waffle:0.1-preview",
         audio_format="wav",
+        style_mapper=FACE_TO_EMOTION_TAG,
     ),
     db_connection_str=DB_PATH,
     voice_recorder_enabled=False,

@@ -31,6 +31,7 @@ flowchart LR
 |---|---|
 | [backend/server.py](../backend/server.py) | api。AIAvatarKit の STSPipeline（ChatGPTService と OpenAISpeechSynthesizer）と AIAvatarHttpServer を組み、エンドポイント POST /chat、POST /synthesize、GET /health を出す |
 | [backend/character.md](../backend/character.md) | キャラクター定義。api がシステムプロンプトとして relay に渡す |
+| [backend/face_emotions.json](../backend/face_emotions.json) | アバターに固有の表情 [face:名前] から Aniwaffle の感情タグへの対応。VRM の標準のプリセット（Joy、Sorrow、Angry）の分は server.py にある |
 | [backend/relay.py](../backend/relay.py) | relay。OpenAI 互換のエンドポイント POST /v1/chat/completions で受け、Claude Code の返答をトークン単位で流す |
 | [backend/compose.yaml](../backend/compose.yaml) | 2 サービスとボリュームの定義。ホストの deploy.sh がこれを実行する |
 | [backend/logging.json](../backend/logging.json) | uvicorn のログの形。api と relay のログの各行に、時差つきの時刻を付ける |
@@ -38,11 +39,7 @@ flowchart LR
 
 /chat は文を音声にせず、文字だけを返す。ChatdollKit は受信した文ごとに /synthesize を呼ぶので、/chat の側でも合成すると同じ文を 2 回合成することになる。AIAvatarHttpServer はこの切り替えを受け取らないため、server.py で STSPipeline を自分で組み、skip_tts_channels に http を指定している。
 
-/synthesize は、AIAvatarKit の SynthesizeRequest のとおり text、language、style_info を受ける。声は、どの表情でも同じで、VOICE_ID の声（Nagi）に、感情タグを付けずに合成する。アプリは返答の [face:名前] を `{"styled_text": "[face:Joy]"}` の形で style_info に入れて送り続けるが、バックエンドは使わない（AIAvatarKit の OpenAISpeechSynthesizer は style_info を受け取るだけで、Aniwaffle への要求には入れない）。声の ID は起動時に 1 回だけ決まり、要求には声の ID の欄が無いので、要求ごとに変わる経路は無い。
-
-2026-12-14 から 12-15 までは、表情に合わせて文を Aniwaffle の感情タグ（`<happy>…</happy>` など）で包んでいた（Item 30。OpenAISpeechSynthesizer を継承した AniwaffleSpeechSynthesizer と、対応の表 face_emotions.json）。タグによって別の人の声に聞こえたので、オーナーの指示で 2026-12-15 に外し、継承したクラスと表を消した。外したあと、ローカルで、/synthesize に表情の名前ごとの要求を 21 個（作者の表情 15 個、Joy、Fun、Sorrow、Neutral、無い名前、style_info なし）通し、Aniwaffle に送る本文が、どれも文そのままで、voice が同じ ID であることを見た（Aniwaffle への送信だけを記録に替えて見た。外す前の作りでは、同じ見方で 10 個にタグが付いた）。本物の Aniwaffle でも、style_info ありとなしで合成が通ることを見た。
-
-ふだんの /synthesize は、エラーが無ければ Sentry に何も残さない。合成の例外（Aniwaffle につながらない等）は Sentry に届く（2026-12-14 に、ローカルで Sentry のエンドポイントの代わりを立て、Aniwaffle の名前を 127.0.0.1 に向けて /synthesize を失敗させ、例外のイベント（httpx.ConnectError）と uvicorn.error の ERROR のログが届き、合成する文が届かないことを確認した）。
+/synthesize は、AIAvatarKit の SynthesizeRequest のとおり text、language、style_info を受ける。アプリは返答の [face:名前] を `{"styled_text": "[face:Joy]"}` の形で style_info に入れる。server.py の AniwaffleSpeechSynthesizer は、AIAvatarKit の OpenAISpeechSynthesizer を継承し、style_mapper（`[face:Joy]` → happy、`[face:Sorrow]` → sad、`[face:Angry]` → angry）を parse_style で引いて、文を `<happy>…</happy>` のように閉じタグまで付けて包む（Aniwaffle は閉じていないタグを 400 で断る）。style_info が無い要求（ビルド 349 以前。style_info を送るのは、e07ecd6 を含む最初のビルド 350 から）と、表に無い名前（Neutral、Fun、これから足す表情）はタグなしで合成する。合成のたびに `Aniwaffle input: <happy>…</happy>`（タグが無ければ `untagged`）を DEBUG で出す（logging.json で server のロガーだけ DEBUG まで出す）。会話の文は出さない。Sentry の LoggingIntegration は INFO 以上だけを Sentry のログとブレッドクラムにするので、この行は Sentry に送られず、ふだんの /synthesize はエラーが無ければ Sentry に何も残さない。server のロガーの ERROR と、合成の例外（Aniwaffle につながらない等）は、今までどおり Sentry に届く。2026-12-14 にローカルで Sentry のエンドポイントの代わりを立て、Aniwaffle の名前を 127.0.0.1 に向けて /synthesize を失敗させ、例外のイベント（httpx.ConnectError）と uvicorn.error の ERROR のログが届き、DEBUG の行と合成する文が届かないことを確認した。感情タグは声が voice_tags の capability を持つときだけ効き、GET /v1/voices では Nagi を含む 22 件すべてが持つ（2026-12-14）。
 
 character.md は、返答に入れるタグ（表情の [face:名前] と身振りの [anim:名前] の 2 種類）を、合わせて 1 つの返答に 2 個までと決めている。間のタグ（[pause:秒]）は、2026-12-15 に、オーナーの指示で character.md から外した（下）。数えて落とす処理はコードに無く、守らせるのは character.md の文面だけである。api は character.md をそのまま system として relay に渡し、relay もそのまま Claude Code のシステムプロンプトにする。2026-12-15 に、ローカルで、種類の違う 10 個の発言を新しい会話として送って数えた。それまでの文面（種類ごとに「入れたいときは入れる」と例があり、合計の決まりは末尾の「多くて 1〜2 個」の 1 行だけ）では、10 個のうち 8 個の返答が 3 個以上で、そのうち 7 個は、表情と身振りと間を 1 個ずつ入れた形だった。合計の決まりをタグの説明の先頭に置き、「3 種類を合わせて数える」「1 個ずつ入れると 3 個になるので、そうしない」「間を入れる返答では、ほかのタグは 1 個だけ」と書いた文面では、同じ 10 個で、3 個以上の返答は 0 個（合計は 28 個から 14 個）だった。この 10 個では、間のタグは 1 個も出なかった。そこで同じ日に、間が合う場面の発言（話題を切り替える、ためらってから言う、長めに語る、短いお話、落ち着かせる、言いにくいこと、なぞなぞ、考え込む）を 8 個送って数えた。いまの文面では、8 個のうち 6 個の返答に間が 1 個入り（残りの 2 個は表情と身振り）、3 個以上の返答は 0 個だった。それまでの文面では、8 個とも間が入ったが、7 個が 3 個以上だった。間は、合う場面では、2 個までの中で出ている。返答は毎回変わるので、どれも 10 個と 8 個の結果で、いつも守られることまでは見ていない。
 
@@ -193,7 +190,7 @@ curl -sN -H @$r/auth.h -H 'Content-Type: application/json' -X POST localhost:800
   -d '{"type":"start","session_id":"s1","user_id":"u1","context_id":"<前の context_id>","text":"私の好きな食べ物、覚えてる？"}'
 ```
 
-/synthesize は 1 文を WAV（16 bit、48 kHz、モノラル）で返す。`"style_info":{"styled_text":"[face:Joy]"}` を足しても、声は変わらない（受け取るが、使わない）。
+/synthesize は 1 文を WAV（16 bit、48 kHz、モノラル）で返す。声色を付けるなら、`"style_info":{"styled_text":"[face:Joy]"}` を足す（docker logs で `Aniwaffle input: <happy>…</happy>` が出る）。
 
 ```sh
 curl -s -H @$r/auth.h -H 'Content-Type: application/json' -X POST localhost:8000/synthesize \

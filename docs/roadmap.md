@@ -24,13 +24,14 @@ flowchart LR
   SR["ELF-MN1 の部屋（簡易）"]:::done
   S51["5-1<br/>表情と身振り"]:::done
   SE["エモートと作者の表情<br/>Item 28"]:::now
+  SC["声色<br/>Item 30"]:::now
   SG["未使用の身振りの追加"]:::now
   S52["5-2<br/>割り込み"]:::now
   S6["6<br/>仕上げ"]:::now
   SV["声の選択"]:::next
   SO["服装の切り替え"]:::next
   SL["家具と暮らしの動き"]:::next
-  S0 --> S1 --> S21 --> S22 --> S3 --> S4 --> SR --> S51 --> SE --> SG --> S52 --> S6 --> SV --> SO --> SL
+  S0 --> S1 --> S21 --> S22 --> S3 --> S4 --> SR --> S51 --> SE --> SC --> SG --> S52 --> S6 --> SV --> SO --> SL
 ```
 
 緑は済んだ回、黄は作っている回かデプロイしてオーナーの確認を待っている回、青はまだの回を表す。アプリのログ（Sentry）は 2026-12-14 のビルド 348 のものが最新で、ビルド 350 以降はまだ実機で起動されていない（2026-12-15 に確認）。
@@ -50,7 +51,7 @@ flowchart LR
 | ELF-MN1 の部屋（簡易） | ELF-MN1 の立体表示の中で、IMERIS がパステル調の壁紙（ピンクの水玉）と木目の床の部屋に立っている。頭の上に背の高さの 10% の壁が見え、足は床に立ち、足元に影が落ちる。見る位置を左右・上下に動かしても、部屋の外は見えない。iPad の画面には部屋は出ない | オーナーの求め（ELF-MN1 の中を部屋にする。家具と暮らしの動きは後）。壁と床は View Space の箱の奥・左・右・下の面に置く（Sony の Spatial Clipping の文書の「View Space から出さない」のとおり、箱の外には何も置かない）。面の並びは SRD プラグイン同梱の PortraitSRDisplayBox と同じだが、そのメッシュには UV が無くテクスチャを貼れないので、Unity の Quad で組み、SRD のマネージャーの Presence の子に置く（マネージャーごと、つないでいる間だけ出る）。壁紙は Pixabay（Pixabay Content License）の画像を素材リポジトリの room/wallpaper/ に置き、assets.txt で 1 枚を取る。床は Poly Haven の Laminate Floor 02（CC0）。壁は既定の Directional Light の影の側になるので、壁を Room のレイヤーにして既定のライトから外し、部屋の面だけの環境光（光のプローブ）と、見る人の位置からのスポットで照らす。床は既定のライトのままで、足元に淡い影（Shadow Strength 0.4、Soft、High）を受ける。アバター（MToon）の当たり方は変えない。品質ゲートの合格の条件（10 項目）で見る | 済み（ビルド 348 でオーナーが確認） |
 | 5-1 表情と身振り | 返答に合った表情と身振りになる | どちらも、返答に付くタグ（`[face:Joy]` など）で決まる。身振りは Anime Girl Idle Animations（53 本。うなずきや首かしげなどの加算のレイヤー 13 本、手を振るなどの一度きりの身振り、感情ごとの待機 30 本）を、ChatdollKit の ModelController にそのまま渡す | 済み（ビルド 346） |
 | エモートと作者の表情（Item 28） | 返答に合わせて、IMERIS の作者が作った表情（VRChat 用の 19 個）とエモートが出る | 作者の VRChat 用のパッケージの表情の .anim の、モーフと Weight の組み合わせを、IMERIS.json から読み込み時に VRM の BlendShapeClip として足し、5-1 と同じく返答のタグ [face:名前] で出す | 一部。オーナーの確認待ち（15 個がそろったのは main 712e01d のビルド 351 から）。15 個を登録した。作者の表情が 12 個（Niko、Wink、Close eye、Ha、Hau、Jito、Jito 2、Tehe、Angry（VRM の Angry の中身を作者のものに差し替え）、Shock、Surprised、Tear）、エモート単独が 3 個（emotion_spark、emotion_sweat、emotion_sweat 2）。この 15 個は、iPhone 17 Pro Max と iPhone 14 Plus の画面の大きさと iPad で、記号が端で切れないことを測った。iPhone の画面（iPhone 17 Pro Max の大きさで測った）で記号が端で切れる 9 個（Smile、Doya、Shy、Awawa、Nice、Sleep、emotion_question、emotion_music、emotion_yuge）は、iPad と ELF-MN1 では切れないが、扱いをオーナーに聞いていて、保留 |
-| 声色（Item 30。外した） | 返答の表情に合わせて、Nagi の声色が変わる | アプリが [face:名前] を /synthesize の style_info で送り、バックエンドが Aniwaffle の感情タグ（happy、sad、angry など）で文を包む形で、2026-12-14 に入れた。タグによって別の人の声に聞こえたので、オーナーの指示で 2026-12-15 にバックエンドから外した。声は、どの表情でも同じ Nagi の声に戻した。アプリは style_info を送り続けるが、使われない | 外した（オーナーの指示） |
+| 声色（Item 30） | 返答の表情（Joy、Sorrow、Angry と、作者の表情のうち 7 個）に合わせて、Nagi の声色が変わる | アプリが [face:名前] を /synthesize の style_info で送り、バックエンドが Aniwaffle の感情タグ（happy、sad、angry など）で文を包む（architecture.md の「声色」）。Fun は Aniwaffle に当たるタグが無いので付けない。作者の表情の対応（Niko、Wink、Tehe は happy、Hau は embarrassed、Tear は sad、Surprised と Shock は surprised）は backend/face_emotions.json に置く（c676fcd） | 入れた。オーナーの確認待ち（アプリの側は main e07ecd6 で、ビルド 350 から入っている。バックエンドは本番に出ている） |
 | 返答を待つ間の動き（採らない） | 話し終えてから返答が始まるまでの間、IMERIS が考えている表情と身振りになり、固まって見えない | ChatdollKit の AIAvatar.ProcessingPresentations（LLM の応答を待つ間に出す表情・身振り）。いまの待ち（本物のバックエンドで、最初の声まで 2.4〜3.0 秒）に合う形が無かった。作者のデモの形（concern + nod を 20 秒）は、最初の文に [anim:] の無い返答で、2 つ目の文の声が身振りの終わりまで止まる（約 15 秒）。待ちより短い形（0.3 秒 + 2.5 秒）は、声の直前か話の途中で腕を下ろし、concern は前腕が胸にめり込む。待ちより長い頭だけの形（tilt_neck、look_away、nod を 3.5 秒）は、待ち 1.5 秒で [anim:] の無い返答の文の間が 0.10 秒から 0.30〜0.40 秒に延びる。作者のコメントのとおり、返答に時間がかかるとき向けの機能 | 採らない（Item 31。ブランチ ymat19/processing-presentation に残す） |
 | 未使用の身振りの追加（Item 34） | 返答に合う身振りが増える | Anime Girl Idle Animations の未使用のクリップから、5-1 と同じ形で IMERIS.json に足す。rub_neck、sorry、listen の 3 本を足して身振りは 15 個。proud と pout は会話で付かず、レビューもしていないので見送った（ブランチ ymat19/more-gestures） | 入れた（3 本）。オーナーの確認待ち（main 314b27b のビルド 358 から入っている） |
 | 返答の間（Item 32。外した） | 返答の文と文の間に、自然な間が入る | ChatdollKit の ModelController は `[pause:秒]` のタグで次の声の前に間を入れる（ModelController.cs:271-278、SpeechController.cs:56-80）。character.md に間のタグの書き方を足して入れた（7dc5df7、a5c5c55）が、オーナーの指示で 2026-12-15 に character.md から外した。タグは、表情と身振りの 2 種類を合わせて、1 つの返答に 2 個まで。アプリの側の処理は残っているが、タグが出ないので働かない | 外した（オーナーの指示。数えた結果は [backend.md](backend.md) の「形」） |
