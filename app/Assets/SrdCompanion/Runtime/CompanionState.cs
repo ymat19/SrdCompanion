@@ -30,7 +30,7 @@ namespace SrdCompanion
 
         public Phase Current { get; private set; } = Phase.Starting;
         public List<Message> Conversation { get; } = new();
-        // 利用者に読ませる失敗。新しい失敗が来たら Changed で知らせ、画面が Toast で出す。
+        // 最後の失敗の、内部の詳しい文（確認用の画面にだけ出す）。利用者には ErrorRaised の短い文を Toast で出す。
         public string LastError { get; private set; }
         bool errorShownThisTurn;
         // 確認用の画面に出す値（マイクの許可、音量、エンジン、ELF-MN1 の接続など）。名前ごとに最新の値だけを持つ。
@@ -69,12 +69,12 @@ namespace SrdCompanion
         }
 
         // 声の合成の失敗は返答の文ごとに来るので、同じ失敗は、利用者の次の発言まで 1 回だけ知らせる。
-        public void RaiseError(string text)
+        public void RaiseError(string message, string detail)
         {
-            if (text == LastError && errorShownThisTurn) return;
-            LastError = text;
+            if (detail == LastError && errorShownThisTurn) return;
+            LastError = detail;
             errorShownThisTurn = true;
-            ErrorRaised?.Invoke(text);
+            ErrorRaised?.Invoke(message);
         }
 
         public void SetDiagnostic(string name, string value)

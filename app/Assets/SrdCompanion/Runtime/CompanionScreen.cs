@@ -9,15 +9,18 @@ using Text = Unity.AppUI.UI.Text;
 
 namespace SrdCompanion
 {
-    // iPad と iPhone の画面（1 つめのディスプレイ）に、会話、状態、失敗を出す。見た目は Unity 公式の App UI の
-    // 出来合いのコンポーネントと既定のテーマのまま使い、色、余白、大きさをこちらで決めない。確認用の値は、
-    // ふだんは出さず、ボタンで開く Modal に置く。
+    // iPad と iPhone の画面（1 つめのディスプレイ）に、上にアバター、下に会話、上端の AppBar に状態を出し、失敗は
+    // Toast で出す。見た目は Unity 公式の App UI の出来合いのコンポーネントと既定のテーマのまま使い、色、余白、
+    // 大きさをこちらで決めない。確認用の値は、ふだんは出さず、AppBar のボタンで開く Modal に置く。
+    // App UI には、背景を持って画面の下に常に出しておくパネルの部品が無い。文字をアバターの上に重ねないよう、
+    // アバターはカメラの映像を RenderTexture に描いて UI Toolkit の Image に出し、Panel の既定の背景の上に並べる。
     public sealed class CompanionScreen : MonoBehaviour
     {
         // 確認用の値を、Sentry でも読めるよう、この間隔で 1 行にまとめてログに出す。
         const float SummaryInterval = 5f;
 
         [SerializeField] UIDocument document;
+        [SerializeField] Camera screenCamera;
         [SerializeField] AIAvatar aiAvatar;
         [SerializeField] SpeechAnalyzerListener listener;
         [SerializeField] string avatarDisplayName;
@@ -27,10 +30,10 @@ namespace SrdCompanion
 
         Panel panel;
         VisualElement safeArea;
-        Text phaseText;
-        CircularProgress thinking;
+        AppBar appBar;
+        Image avatarView;
         ScrollView conversation;
-        Text hearing;
+        ThreadMessage hearingMessage;
         Rect appliedSafeArea;
         float nextSummaryAt;
 
@@ -46,7 +49,7 @@ namespace SrdCompanion
             var previous = dialog.OnErrorAsync;
             dialog.OnErrorAsync = async (text, payloads, ex, token) =>
             {
-                State.RaiseError($"返答を受け取れなかった（POST /chat）: {ex.Message}");
+                State.RaiseError("返事を受け取れませんでした", $"POST /chat: {ex.Message}");
                 if (previous != null) await previous(text, payloads, ex, token);
             };
             Render();
@@ -100,7 +103,7 @@ namespace SrdCompanion
 
         public void ShowLoadError(string text)
         {
-            State.RaiseError($"アバターを読み込めなかった: {text}");
+            State.RaiseError("アバターを読み込めませんでした", $"VRM: {text}");
         }
 
         string hearingText = "";
@@ -139,7 +142,7 @@ namespace SrdCompanion
                     SetHearing("");
                     break;
                 case "error":
-                    State.RaiseError(e.text);
+                    State.RaiseError("音声認識でエラーが起きました", $"SpeechAnalyzer: {e.text}");
                     break;
             }
         }
@@ -153,70 +156,90 @@ namespace SrdCompanion
 
         void Build()
         {
-            panel = new Panel { pickingMode = PickingMode.Ignore };
-            // App UI のサンプル（UI Kit Transparent）と同じく、パネルの背景を透かして、後ろのアバターを見せる。
+            // モバイル向けの App UI の公式のサンプル（Navigation）と同じく、大きさのコンテキストを large にする。
+            panel = new Panel { scale = "large" };
             panel.style.width = Length.Percent(100);
             panel.style.height = Length.Percent(100);
-            panel.style.backgroundColor = new Color(0, 0, 0, 0);
             document.rootVisualElement.Add(panel);
 
-            safeArea = new VisualElement { pickingMode = PickingMode.Ignore };
+            safeArea = new VisualElement();
             safeArea.style.flexGrow = 1;
-            safeArea.style.justifyContent = Justify.SpaceBetween;
             panel.Add(safeArea);
 
-            var header = new VisualElement { pickingMode = PickingMode.Ignore };
-            header.style.flexDirection = FlexDirection.Row;
-            header.style.justifyContent = Justify.SpaceBetween;
-            header.style.alignItems = Align.Center;
-            var phase = new VisualElement { pickingMode = PickingMode.Ignore };
-            phase.style.flexDirection = FlexDirection.Row;
-            phase.style.alignItems = Align.Center;
-            thinking = new CircularProgress();
-            phaseText = new Text();
-            phase.Add(thinking);
-            phase.Add(phaseText);
-            header.Add(phase);
-            header.Add(new ActionButton(OpenDiagnostics) { icon = "info", label = "確認用" });
-            safeArea.Add(header);
+            appBar = new AppBar();
+            appBar.AddAction(new ActionButton(OpenDiagnostics) { icon = "info", label = "確認用" });
+            safeArea.Add(appBar);
 
-            var bottom = new VisualElement { pickingMode = PickingMode.Ignore };
+            // アバターと会話の領域は、中身の量によらず同じ割合で分ける（flex-basis を 0 にしないと、会話が増えるたびに
+            // アバターの領域が縮み、構図が変わった）。
+            avatarView = new Image();
+            avatarView.style.flexGrow = 1;
+            avatarView.style.flexBasis = 0;
+            avatarView.RegisterCallback<GeometryChangedEvent>(_ => ResizeAvatarTexture());
+            safeArea.Add(avatarView);
+
             // 会話は縦にだけ流す。横のスクロールバーは、中身の幅がわずかに欄を超えると出て、画面の下に帯が残った。
             conversation = new ScrollView(ScrollViewMode.Vertical) { horizontalScrollerVisibility = ScrollerVisibility.Hidden };
-            hearing = new Text();
-            bottom.Add(conversation);
-            bottom.Add(hearing);
-            safeArea.Add(bottom);
+            conversation.style.flexGrow = 1;
+            conversation.style.flexBasis = 0;
+            safeArea.Add(conversation);
+            hearingMessage = new ThreadMessage { authorName = "あなた" };
+        }
+
+        // アバターの領域の大きさに合わせて、カメラが描く RenderTexture を作り直す。CameraFraming はカメラの縦の画角で
+        // 構図を決めるので、領域の縦横の比が変わっても、頭の上から腰までが収まる。
+        void ResizeAvatarTexture()
+        {
+            var size = avatarView.contentRect.size * avatarView.scaledPixelsPerPoint;
+            var width = Mathf.RoundToInt(size.x);
+            var height = Mathf.RoundToInt(size.y);
+            if (width <= 0 || height <= 0) return;
+            var current = screenCamera.targetTexture;
+            if (current != null && current.width == width && current.height == height) return;
+            screenCamera.targetTexture = null;
+            if (current != null) current.Release();
+            var texture = new RenderTexture(width, height, 24);
+            screenCamera.targetTexture = texture;
+            avatarView.image = texture;
         }
 
         void Render()
         {
             if (panel == null) return;
-            phaseText.text = State.Current switch
+            appBar.title = State.Current switch
             {
-                CompanionState.Phase.Listening => "聞いている",
-                CompanionState.Phase.Thinking => "考えている",
-                CompanionState.Phase.Speaking => "話している",
-                _ => "準備している",
+                CompanionState.Phase.Listening => "聞いています",
+                CompanionState.Phase.Thinking => "考えています",
+                CompanionState.Phase.Speaking => "話しています",
+                _ => "準備しています",
             };
-            thinking.style.display = State.Current == CompanionState.Phase.Thinking ? DisplayStyle.Flex : DisplayStyle.None;
 
             var messages = conversation.Query<ThreadMessage>().ToList();
+            messages.Remove(hearingMessage);
             for (var i = 0; i < State.Conversation.Count; i++)
             {
                 var message = State.Conversation[i];
                 if (i >= messages.Count)
                 {
                     messages.Add(new ThreadMessage());
-                    conversation.Add(messages[i]);
+                    conversation.Insert(i, messages[i]);
                 }
                 messages[i].authorName = message.Speaker == CompanionState.Speaker.User ? "あなた" : avatarDisplayName;
                 messages[i].message = message.Text;
             }
-            if (messages.Count > 0) conversation.ScrollTo(messages[^1]);
-
-            hearing.text = hearingText;
-            hearing.style.display = string.IsNullOrEmpty(hearingText) ? DisplayStyle.None : DisplayStyle.Flex;
+            // 認識の途中の文字は、会話の最後に、利用者の発言として書き換え続ける（App UI の ThreadMessage には
+            // 入力中を表す状態が無い。Sending と Draft は本文を隠す）。
+            if (string.IsNullOrEmpty(hearingText))
+            {
+                hearingMessage.RemoveFromHierarchy();
+            }
+            else
+            {
+                hearingMessage.message = hearingText;
+                if (hearingMessage.parent == null) conversation.Add(hearingMessage);
+            }
+            var last = string.IsNullOrEmpty(hearingText) ? (messages.Count > 0 ? messages[^1] : null) : hearingMessage;
+            if (last != null) conversation.ScrollTo(last);
         }
 
         void ShowError(string text)

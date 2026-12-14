@@ -26,8 +26,7 @@ namespace SrdCompanion.Editor
         // CI がビルドのたびに作る物の置き場所。app/.gitignore で外す。
         public const string GeneratedDirectory = "Assets/Generated";
         const string ScenePath = GeneratedDirectory + "/Main.unity";
-        const string JapaneseFontPath = "Assets/SrdCompanion/Fonts/NotoSansJP-Regular.otf";
-        const string AppUiThemePath = "Packages/com.unity.dt.app-ui/PackageResources/Styles/Themes/App UI.tss";
+        const string ThemePath = "Assets/SrdCompanion/UI/CompanionTheme.tss";
         const string LipSyncProfilePath = "Packages/com.hecomi.ulipsync/Assets/Profiles/uLipSync-Profile-Sample-Female.asset";
         const string SrdManagerPrefabPath = "Packages/jp.co.sony.srd/Runtime/Prefabs/PortraitSRDisplayManager.prefab";
 
@@ -47,7 +46,8 @@ namespace SrdCompanion.Editor
 
             var camera = Camera.main;
             camera.clearFlags = CameraClearFlags.SolidColor;
-            camera.backgroundColor = new Color(0.08f, 0.10f, 0.16f);
+            // カメラは CompanionScreen の Image に描かれる。背景を透かして、App UI の Panel の既定の背景を見せる。
+            camera.backgroundColor = Color.clear;
             var framing = camera.gameObject.AddComponent<CameraFraming>();
 
             Set(new GameObject(nameof(StartupLog)).AddComponent<StartupLog>(), ("buildInfo", settings.BuildInfo));
@@ -81,7 +81,7 @@ namespace SrdCompanion.Editor
                 ("ApiKey", settings.AppToken),
                 ("User", "owner"));
             var listener = avatar.AddComponent<SpeechAnalyzerListener>();
-            var (screen, userWindow, characterWindow) = AddScreen(settings, aiAvatar, listener);
+            var (screen, userWindow, characterWindow) = AddScreen(settings, camera, aiAvatar, listener);
             Set(avatar.AddComponent<ReportingSpeechSynthesizer>(),
                 ("EndpointUrl", settings.BackendUrl + "/synthesize"),
                 ("ApiKey", settings.AppToken),
@@ -182,25 +182,14 @@ namespace SrdCompanion.Editor
         }
 
         // iPad と iPhone の画面は UI Toolkit の UIDocument に、Unity 公式の App UI で描く。PanelSettings のテーマは
-        // App UI の既定（App UI.tss）、大きさの扱いは App UI のサンプル（UI Kit）の PanelSettings と同じ値にする。
-        // 日本語の字形は App UI の既定の書体（Inter）に無いので、App UI の文書（custom-typography）のとおり、
-        // 同梱の Noto Sans JP の Font Asset を fallback にする。
-        static (CompanionScreen, ScreenMessageWindow, ScreenMessageWindow) AddScreen(Settings settings, AIAvatar aiAvatar, SpeechAnalyzerListener listener)
+        // App UI の既定（App UI.tss）に同梱の日本語の書体を当てたもの（CompanionTheme.tss）、大きさの扱いは
+        // App UI のサンプル（UI Kit）の PanelSettings と同じ値にする（Reference DPI は、App UI が端末の値に直す）。
+        static (CompanionScreen, ScreenMessageWindow, ScreenMessageWindow) AddScreen(Settings settings, Camera camera, AIAvatar aiAvatar, SpeechAnalyzerListener listener)
         {
-            var theme = AssetDatabase.LoadAssetAtPath<ThemeStyleSheet>(AppUiThemePath)
-                ?? throw new InvalidOperationException($"App UI のテーマ {AppUiThemePath} を読めない");
-            var font = AssetDatabase.LoadAssetAtPath<Font>(JapaneseFontPath)
-                ?? throw new InvalidOperationException($"日本語のフォント {JapaneseFontPath} を読めない");
-            var fontAsset = UnityEngine.TextCore.Text.FontAsset.CreateFontAsset(font);
-            AssetDatabase.CreateAsset(fontAsset, GeneratedDirectory + "/NotoSansJP.asset");
-            foreach (var texture in fontAsset.atlasTextures) AssetDatabase.AddObjectToAsset(texture, fontAsset);
-            AssetDatabase.AddObjectToAsset(fontAsset.material, fontAsset);
-            var textSettings = ScriptableObject.CreateInstance<PanelTextSettings>();
-            textSettings.fallbackFontAssets = new System.Collections.Generic.List<UnityEngine.TextCore.Text.FontAsset> { fontAsset };
-            AssetDatabase.CreateAsset(textSettings, GeneratedDirectory + "/PanelTextSettings.asset");
+            var theme = AssetDatabase.LoadAssetAtPath<ThemeStyleSheet>(ThemePath)
+                ?? throw new InvalidOperationException($"画面のテーマ {ThemePath} を読めない");
             var panelSettings = ScriptableObject.CreateInstance<PanelSettings>();
             panelSettings.themeStyleSheet = theme;
-            panelSettings.textSettings = textSettings;
             panelSettings.scaleMode = PanelScaleMode.ConstantPhysicalSize;
             panelSettings.referenceDpi = 127.5f;
             panelSettings.fallbackDpi = 96f;
@@ -212,6 +201,7 @@ namespace SrdCompanion.Editor
             var screen = screenObject.AddComponent<CompanionScreen>();
             Set(screen,
                 ("document", document),
+                ("screenCamera", camera),
                 ("aiAvatar", aiAvatar),
                 ("listener", listener),
                 ("avatarDisplayName", settings.AvatarName),

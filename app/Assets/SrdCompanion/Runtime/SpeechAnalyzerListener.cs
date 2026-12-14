@@ -68,7 +68,7 @@ namespace SrdCompanion
 #if UNITY_IOS && !UNITY_EDITOR
             SrdSpeech_Start(OnNativeEvent, "ja-JP", silenceSeconds);
 #else
-            events.Enqueue(new SrdSpeechEvent { kind = "error", text = "音声認識は iOS の実機でだけ動く（このビルドには Swift のプラグインがない）" });
+            events.Enqueue(new SrdSpeechEvent { kind = "model", text = "エディタでは動かない（Swift のプラグインは iOS の実機だけ）" });
 #endif
         }
 
