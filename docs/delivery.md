@@ -24,6 +24,7 @@ flowchart LR
   TF["TestFlight → iPhone"]:::stock
   HOST["自宅のバックエンド用ホスト<br/>2 分ごとに取りに来る"]:::custom
   RUN --> EXP --> SHIP --> TF
+  EXP --> CONF
   SHIP -.-> CONF
   PUSH --> IMG -.-> HOST
   OP --> EXP
@@ -33,7 +34,7 @@ flowchart LR
 
 ## アプリが TestFlight にデプロイされるまで
 
-`gh workflow run ios-testflight.yml -R ymat19/SrdCompanion --ref <ブランチ>` でトリガーする。ブランチを選べるので、main にマージする前の物もデプロイできる。インポートする VRM は `-f avatar=<名前>` で選べる（既定は IMERIS。切り替えの本実装はロードマップの 5）。[ios-testflight.yml](../.github/workflows/ios-testflight.yml) は、いつ・どのランナーで・何をキャッシュするかだけを書き、処理の中身は [.github/scripts/ios/](../.github/scripts/ios/) のスクリプトに置いている。3 つのジョブは同時に始まる。
+`gh workflow run ios-testflight.yml -R ymat19/SrdCompanion --ref <ブランチ>` でトリガーする。ブランチを選べるので、main にマージする前の物もデプロイできる。インポートする VRM は `-f avatar=<名前>` で選べる（既定は IMERIS。切り替えの本実装はロードマップの 6）。[ios-testflight.yml](../.github/workflows/ios-testflight.yml) は、いつ・どのランナーで・何をキャッシュするかだけを書き、処理の中身は [.github/scripts/ios/](../.github/scripts/ios/) のスクリプトに置いている。export と ship は同時に始まり、confirm は export が済んでから始まる（confirm は `needs: export` で、ビルド番号を export から受け取る）。
 
 TestFlight に出るビルドは、必ずオーナーが確認中のアプリの変更をすべて含む。オーナーは番号の新しいビルドを最新としてインストールするので、中身の古いビルドが新しい番号で出ると、確認中の変更を古いコードで見ることになる（ビルド 328 で起きた。328 は期限切れにした）。このため、デプロイの仕組み（workflow、スクリプト、暗号化、アップロード）の検証では TestFlight にビルドを出さず、export だけ、またはアップロードの手前までを走らせて確認する。アップロードの手前までは、`-f no_upload=true` を付けてトリガーすると走る。ship の App Store Connect へのアップロードと、confirm のジョブを飛ばし、署名と IPA の作成、ccache のキャッシュの保存までは通す。run の名前は「ios-testflight（アップロードなし）」になる。ビルド番号の採番（asc.py の next-build-number）は App Store Connect のビルドの一覧を読むだけで何も作らず、アップロード（buildUploads を作る所）を飛ばすので、アップロードしない run は App Store Connect にビルドを作らない。署名の match は readonly で、git に置いた証明書とプロファイルを読むだけである。ただし run の番号は 1 つ進むので、次の本番のビルド番号は 1 つ飛ぶ（Apple の決まりは、前より大きいことだけ）。アップロードそのものを変えるときだけは、ビルドが出るのを避けられないので、アプリの次のデプロイのブランチにその変更をマージし、その 1 回のデプロイで確認する。
 
@@ -233,7 +234,7 @@ flowchart LR
 
 | 決めたこと | 理由 |
 |---|---|
-| CI はジョブごとに op inject を 1 回だけ実行して、要るシークレットをまとめて読む（[op-load.py](../.github/scripts/op-load.py)） | サービスアカウントには、アカウント全体で 1 日 1,000 回の読み書きの上限があり、op を実行するたびに認証の分も数えられる。実測で op read も op item get も 1 回 2、op inject は参照の数によらず 1 だった。公式の 1password/load-secrets-action は参照ごとに op read を実行するので、デプロイ 1 回で 34、1 日 50 回で 1,700 になり上限を超える。inject ならデプロイ 1 回で 4、backend-secrets 1 回で 1。CLI そのものは公式の 1password/install-cli-action でインストールする |
+| CI はジョブごとに op inject を 1 回だけ実行して、要るシークレットをまとめて読む（[op-load.py](../.github/scripts/op-load.py)） | サービスアカウントには、アカウント全体で 1 日 1,000 回の読み書きの上限があり、op を実行するたびに認証の分も数えられる。実測で op read も op item get も 1 回 2、op inject は参照の数によらず 1 だった。公式の 1password/load-secrets-action は参照ごとに op read を実行するので、デプロイ 1 回で 40（3 つのジョブの参照が合わせて 20）、1 日 50 回で 2,000 になり上限を超える。inject ならデプロイ 1 回で 3（ジョブごとに 1）、backend-secrets 1 回で 1。CLI そのものは公式の 1password/install-cli-action でインストールする |
 | match のパスワードとアーティファクトの暗号化の鍵は、それぞれ独立したシークレットにする | デプロイ鍵から導くと、デプロイ鍵を入れ替えたときに match の暗号まで解けなくなる結びつきが、外から読めない |
 | 自宅のホストは自分の中で age の鍵を作り、公開鍵だけを repo に置く。暗号文はリリースのアセットに置き、ホストが取りに行く | 自宅の LAN は外から開けず、ホストにシークレットを手で置かない。GHCR ではなくリリースにしたのは、GHCR の新しいパッケージは非公開で作られて公開に変える API がなく、リリースならホストが curl 1 本で取れるため |
 
@@ -243,9 +244,9 @@ flowchart LR
 
 実機とホストで起きたことは、Sentry に集めて見る。ログはそれぞれの言語の標準の出し方で出し、Sentry の SDK がそれを拾って送る。アプリの Swift プラグインは os.Logger、Unity の C# は Debug.Log、バックエンドの api と relay は Python 標準の logging で出す。アプリは Sentry の Unity SDK（sentry-unity）、バックエンドは Python SDK（sentry-sdk）で送る。SDK のインストール方法と初期化は、アプリは app/ の中、バックエンドは [backend.md](backend.md) にある。
 
-DSN はアプリ用とバックエンド用の 2 つで、シークレットと同じく 1Password の項目 Sentry DSN app と Sentry DSN backend が正である。SENTRY_DSN_APP は、ios-testflight の export ジョブが読み、BACKEND_URL や APP_TOKEN と同じく環境変数で Unity のエクスポートに渡す。SENTRY_DSN_BACKEND は、backend-secrets が API_SECRETS と RELAY_SECRETS の両方に書いて自宅のホストにデプロイし、compose.yaml の env_file で api と relay に入る。2 つの項目には、いまは https://0000000000000000000000000000000a@o0.ingest.sentry.io/0 という、形式だけ正しく、どこにもイベントを送らない仮の DSN が入っている。本物を受け取ったら項目の値を入れ替えるだけで、secrets.op.env の参照は変えない。仮の値を渡すための入力を ios-testflight の workflow_dispatch に足さなかったのは、本物に替えたあとに使われない入力が残るからである。
+DSN はアプリ用とバックエンド用の 2 つで、シークレットと同じく 1Password の項目 Sentry DSN app と Sentry DSN backend が正である。SENTRY_DSN_APP は、ios-testflight の export ジョブが読み、BACKEND_URL や APP_TOKEN と同じく環境変数で Unity のエクスポートに渡す。SENTRY_DSN_BACKEND は、backend-secrets が API_SECRETS と RELAY_SECRETS の両方に書いて自宅のホストにデプロイし、compose.yaml の env_file で api と relay に入る。2 つの項目には本物の DSN が入っていて、アプリとバックエンドのイベントとログは Sentry の組織 tmp-on に届いている。最初は https://0000000000000000000000000000000a@o0.ingest.sentry.io/0 という、形式だけ正しく、どこにもイベントを送らない仮の DSN を入れていた。DSN を替えるときは項目の値を入れ替えるだけで、secrets.op.env の参照は変えない。仮の値を渡すための入力を ios-testflight の workflow_dispatch に足さなかったのは、本物に替えたあとに使われない入力が残るからである。
 
-アプリでは、Sentry の Unity SDK がシーンを読む前に初期化される。C# の例外と Debug.LogError は Sentry のイベントに、Debug.Log と警告は構造化ログ（Logs）になる。設定は app/Assets/SrdCompanion/Editor/SentryConfig.cs がビルドのたびにコードで作る。リリース名は srdcompanion@<版>+<ビルド番号>、環境名は testflight なので、どのビルドのログかを Sentry で絞れる。Swift の os.Logger は Sentry に送られない。そのため SrdSpeech.swift の出来事（許可、認識モデル、音声のセッション、マイクの状態、エラー）は、C# へのコールバックを経て TranscriptionView が Debug.Log に出し、構造化ログとして記録される。os.Logger の方は subsystem com.ymat19.srdcompanion（category は permission、audio、speech）で、iPhone を Mac につないだときの Console で読める。
+アプリでは、Sentry の Unity SDK がシーンを読む前に初期化される。C# の例外と Debug.LogError は Sentry のイベントに、Debug.Log と警告は構造化ログ（Logs）になる。設定は app/Assets/SrdCompanion/Editor/SentryConfig.cs がビルドのたびにコードで作る。リリース名は srdcompanion@<版>+<ビルド番号>、環境名は testflight なので、どのビルドのログかを Sentry で絞れる。Swift の os.Logger は Sentry に送られない。そのため SrdSpeech.swift の出来事（許可、認識モデル、音声のセッション、マイクの状態、エラー）は、C# へのコールバックを経て SpeechAnalyzerListener が Debug.Log に出し、構造化ログとして記録される。os.Logger の方は subsystem com.ymat19.srdcompanion（category は permission、audio、speech）で、iPhone を Mac につないだときの Console で読める。
 
 Sentry の認証トークンは CI に渡さず、dSYM や IL2CPP の行番号の情報は Sentry に送らない。ネイティブのクラッシュのスタックは記号化されずアドレスのままになるが、デプロイの速さ（dSYM を作らない）を保ち、Sentry に書き込めるシークレットを CI に増やさないことを選んだ。
 

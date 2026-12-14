@@ -11,7 +11,7 @@ flowchart LR
   classDef stock fill:#e4e6ea,stroke:#8a919c,color:#1b2230
   classDef config fill:#d6f0dc,stroke:#3f8a55,color:#1b2230
   classDef custom fill:#cfe3ff,stroke:#2a63c7,color:#1b2230
-  APP["アプリ（ChatdollKit）<br/>AIAvatarKitService<br/>AIAvatarKitSpeechSynthesizer"]:::stock
+  APP["アプリ（ChatdollKit）<br/>AIAvatarKitService<br/>ReportingSpeechSynthesizer（AIAvatarKitSpeechSynthesizer を継承）"]:::stock
   subgraph compose["docker compose（自宅のバックエンド用ホスト）"]
     API["api :8000<br/>server.py（AIAvatarHttpServer）<br/>character.md・会話履歴（SQLite）"]:::config
     RELAY["relay :8001（外に出さない）<br/>relay.py（Claude Agent SDK）"]:::custom

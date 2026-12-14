@@ -4,7 +4,7 @@
 
 ## アプリとバックエンドの分担
 
-アプリの土台は ChatdollKit に任せる。アプリで自前で書くのは、端末上の音声認識（SpeechAnalyzer）を ChatdollKit に差し込む橋渡し、ELF-MN1 と端末画面の切り替え、ELF-MN1 の View Space にアバターを収める計算、ビルド時の VRM インポートと、実行時に UniVRM で読んだ VRM を ChatdollKit に渡す数行だけ。
+アプリの土台は ChatdollKit に任せる。アプリで自前で書くのは、端末上の音声認識（SpeechAnalyzer）を ChatdollKit に差し込む橋渡し、ELF-MN1 と端末画面の切り替え、ELF-MN1 の View Space にアバターを収める計算、ビルド時の VRM インポートと、実行時に UniVRM で読んだ VRM を ChatdollKit に渡す数行のほか、あとから足した画面（CompanionScreen）、身振りの登録（AvatarGestures）、アバターごとの設定の適用（AvatarProfile）、部屋（RoomFaces）、ChatdollKit と Sentry に重ねる所（下の「ChatdollKit に重ねている所」）で、全部の一覧は README の「構成」にある。
 
 バックエンドは AIAvatarKit の HTTP サーバー（AIAvatarHttpServer）をそのまま立て、Aniwaffle は AIAvatarKit の OpenAI 互換の音声合成クラスで使う。自前で書くのは、サーバーの起動スクリプトとキャラクター定義、表情を声色に乗せるためにその音声合成クラスを継承した数行、それに Claude への中継。中継は Agent SDK を常駐させ、OpenAI 互換のエンドポイント POST /v1/chat/completions でトークン単位に流す。claude-code-openai-wrapper は返答が全文そろうまで何も返さず、音声会話では無言の間ができるので使わない。バックエンドは api と relay（Claude 中継）の 2 サービスで、作りと実測は [backend.md](backend.md) にある。
 
@@ -51,7 +51,7 @@ flowchart LR
 
 ## 1 回の会話で起きること
 
-声は端末上で文字にしてから送る。返答は文ごとに SSE で受信し、文ごとに合成した音声を受け取って順に再生するので、全文ができあがるのを待たずに話し始められる。利用者が話しかけると、途中経過の認識結果を受け取った時点で再生と生成を止め、次の発話の処理に移る。
+声は端末上で文字にしてから送る。返答は文ごとに SSE で受信し、文ごとに合成した音声を受け取って順に再生するので、全文ができあがるのを待たずに話し始められる。利用者が話しかけると、途中経過の認識結果を受け取った時点で再生と生成を止め、次の発話の処理に移る。この割り込みは [ロードマップ](roadmap.md)の 5-2 で入れるもので、いまの main では、返答の間は聞き取りを止めている（SceneBuilder が ChatdollKit の MicrophoneMuteBy を StopListener にしている）。
 
 会話の履歴は、バックエンドの api が SQLite に context_id ごとに持ち、問い合わせのたびに、新しい方から 100 行（50 往復）までを LLM に渡す。履歴に期限は付けていない（[backend.md](backend.md)）。アプリは、サーバーが返した context_id をメモリにだけ持ち（ChatdollKit の AIAvatarKitService）、10 分話さないと捨てるので、いまは、アプリを開き直すか 10 分あけると新しい話になる。開き直しても続くようにするのは、[ロードマップ](roadmap.md)の 6 で行う。
 
@@ -80,6 +80,7 @@ sequenceDiagram
   W-->>A: 音声
   A-->>C: WAV
   C->>U: 再生・口パク・表情・吹き出し
+  Note over U,C: ここから下は 5-2 で入れる割り込み（いまの main では、返答の間は聞き取りを止めている）
   U->>S: 返答の途中で話しかける
   S-->>C: 途中経過を受信
   C->>C: 再生と生成を止め、次の発話へ
