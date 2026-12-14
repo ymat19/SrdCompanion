@@ -24,7 +24,7 @@ namespace SrdCompanion
         [SerializeField] TextAsset profile;
         [SerializeField] ModelController modelController;
         [SerializeField] RuntimeAnimatorController animatorController;
-        [SerializeField] BuildInfoLabel buildInfo;
+        [SerializeField] CompanionScreen screen;
 
         public UnityEvent<GameObject> AvatarReady = new();
 
@@ -53,7 +53,7 @@ namespace SrdCompanion
             catch (Exception e)
             {
                 Debug.LogError($"[AvatarBootstrap] VRM を読み込めなかった: {e}");
-                buildInfo.ShowError(e.Message);
+                screen.ShowLoadError(e.Message);
             }
         }
     }

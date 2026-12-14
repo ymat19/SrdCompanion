@@ -11,7 +11,7 @@ using UnityEditor;
 using UnityEditor.Events;
 using UnityEditor.SceneManagement;
 using UnityEngine;
-using UnityEngine.UI;
+using UnityEngine.UIElements;
 using UniGLTF;
 using VRM;
 using uLipSync;
@@ -27,6 +27,7 @@ namespace SrdCompanion.Editor
         public const string GeneratedDirectory = "Assets/Generated";
         const string ScenePath = GeneratedDirectory + "/Main.unity";
         const string JapaneseFontPath = "Assets/SrdCompanion/Fonts/NotoSansJP-Regular.otf";
+        const string AppUiThemePath = "Packages/com.unity.dt.app-ui/PackageResources/Styles/Themes/App UI.tss";
         const string LipSyncProfilePath = "Packages/com.hecomi.ulipsync/Assets/Profiles/uLipSync-Profile-Sample-Female.asset";
         const string SrdManagerPrefabPath = "Packages/jp.co.sony.srd/Runtime/Prefabs/PortraitSRDisplayManager.prefab";
 
@@ -49,24 +50,8 @@ namespace SrdCompanion.Editor
             camera.backgroundColor = new Color(0.08f, 0.10f, 0.16f);
             var framing = camera.gameObject.AddComponent<CameraFraming>();
 
-            var label = new GameObject(nameof(BuildInfoLabel)).AddComponent<BuildInfoLabel>();
-            Set(label, ("text", settings.BuildInfo));
-            var font = AssetDatabase.LoadAssetAtPath<Font>(JapaneseFontPath)
-                ?? throw new InvalidOperationException($"日本語のフォント {JapaneseFontPath} を読めない");
-            var transcription = new GameObject(nameof(TranscriptionView)).AddComponent<TranscriptionView>();
             Set(new GameObject(nameof(StartupLog)).AddComponent<StartupLog>(), ("buildInfo", settings.BuildInfo));
             new GameObject(nameof(SentryFlushOnPause)).AddComponent<SentryFlushOnPause>();
-
-            var canvas = new GameObject("Canvas", typeof(Canvas), typeof(CanvasScaler));
-            canvas.GetComponent<Canvas>().renderMode = RenderMode.ScreenSpaceOverlay;
-            var scaler = canvas.GetComponent<CanvasScaler>();
-            scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
-            scaler.referenceResolution = new Vector2(1080, 1920);
-            var userWindow = MessageWindow(canvas.transform, "UserMessageWindow", font, new Vector2(0.05f, 0.28f), new Vector2(0.95f, 0.37f));
-            var characterWindow = MessageWindow(canvas.transform, "CharacterMessageWindow", font, new Vector2(0.05f, 0.13f), new Vector2(0.95f, 0.27f));
-            // SimpleMessageWindow は autoHide のとき、文字を出し終えて PostGap 待つと、声の長さに関係なく自分で消える
-            // （ビルド 325 では読み上げの途中で消えた）。返答の吹き出しは、AIAvatar が文ごとの声の終わり（OnSayEnd）で消す。
-            Set(characterWindow, ("autoHide", false));
 
             // 並びは、本家 eb5ad8f の Extension/VRM/AIAvatarVRM.prefab（この repo には写していない）と同じく、AIAvatar、
             // ModelController、FaceController、SpeechController、DialogProcessor、LLMContentProcessor、マイク、AudioSource、
@@ -95,19 +80,20 @@ namespace SrdCompanion.Editor
                 ("BaseUrl", settings.BackendUrl),
                 ("ApiKey", settings.AppToken),
                 ("User", "owner"));
-            Set(avatar.AddComponent<AIAvatarKitSpeechSynthesizer>(),
+            var listener = avatar.AddComponent<SpeechAnalyzerListener>();
+            var (screen, userWindow, characterWindow) = AddScreen(settings, aiAvatar, listener);
+            Set(avatar.AddComponent<ReportingSpeechSynthesizer>(),
                 ("EndpointUrl", settings.BackendUrl + "/synthesize"),
                 ("ApiKey", settings.AppToken),
-                ("Language", "ja-JP"));
-            var listener = avatar.AddComponent<SpeechAnalyzerListener>();
-            Set(transcription, ("font", font), ("listener", listener));
+                ("Language", "ja-JP"),
+                ("screen", screen));
             var bootstrap = avatar.AddComponent<AvatarBootstrap>();
             Set(bootstrap,
                 ("avatarName", settings.AvatarName),
                 ("profile", settings.Profile),
                 ("modelController", modelController),
                 ("animatorController", settings.Controller),
-                ("buildInfo", label));
+                ("screen", screen));
             var (srdManager, fit) = AddSpatialRealityDisplay(camera, settings);
             var lookAt = AddLookAt(camera, srdManager);
             UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, framing.Frame);
@@ -195,36 +181,46 @@ namespace SrdCompanion.Editor
             avatar.AddComponent<VRMuLipSyncHelper>();
         }
 
-        static SimpleMessageWindow MessageWindow(Transform canvas, string name, Font font, Vector2 anchorMin, Vector2 anchorMax)
+        // iPad と iPhone の画面は UI Toolkit の UIDocument に、Unity 公式の App UI で描く。PanelSettings のテーマは
+        // App UI の既定（App UI.tss）、大きさの扱いは App UI のサンプル（UI Kit）の PanelSettings と同じ値にする。
+        // 日本語の字形は App UI の既定の書体（Inter）に無いので、App UI の文書（custom-typography）のとおり、
+        // 同梱の Noto Sans JP の Font Asset を fallback にする。
+        static (CompanionScreen, ScreenMessageWindow, ScreenMessageWindow) AddScreen(Settings settings, AIAvatar aiAvatar, SpeechAnalyzerListener listener)
         {
-            var window = new GameObject(name, typeof(RectTransform), typeof(Image));
-            window.transform.SetParent(canvas, false);
-            Stretch((RectTransform)window.transform, anchorMin, anchorMax, Vector2.zero);
-            window.GetComponent<Image>().color = new Color(0f, 0f, 0f, 0.55f);
+            var theme = AssetDatabase.LoadAssetAtPath<ThemeStyleSheet>(AppUiThemePath)
+                ?? throw new InvalidOperationException($"App UI のテーマ {AppUiThemePath} を読めない");
+            var font = AssetDatabase.LoadAssetAtPath<Font>(JapaneseFontPath)
+                ?? throw new InvalidOperationException($"日本語のフォント {JapaneseFontPath} を読めない");
+            var fontAsset = UnityEngine.TextCore.Text.FontAsset.CreateFontAsset(font);
+            AssetDatabase.CreateAsset(fontAsset, GeneratedDirectory + "/NotoSansJP.asset");
+            foreach (var texture in fontAsset.atlasTextures) AssetDatabase.AddObjectToAsset(texture, fontAsset);
+            AssetDatabase.AddObjectToAsset(fontAsset.material, fontAsset);
+            var textSettings = ScriptableObject.CreateInstance<PanelTextSettings>();
+            textSettings.fallbackFontAssets = new System.Collections.Generic.List<UnityEngine.TextCore.Text.FontAsset> { fontAsset };
+            AssetDatabase.CreateAsset(textSettings, GeneratedDirectory + "/PanelTextSettings.asset");
+            var panelSettings = ScriptableObject.CreateInstance<PanelSettings>();
+            panelSettings.themeStyleSheet = theme;
+            panelSettings.textSettings = textSettings;
+            panelSettings.scaleMode = PanelScaleMode.ConstantPhysicalSize;
+            panelSettings.referenceDpi = 127.5f;
+            panelSettings.fallbackDpi = 96f;
+            AssetDatabase.CreateAsset(panelSettings, GeneratedDirectory + "/PanelSettings.asset");
 
-            var label = new GameObject("Text", typeof(RectTransform), typeof(Text));
-            label.transform.SetParent(window.transform, false);
-            Stretch((RectTransform)label.transform, Vector2.zero, Vector2.one, new Vector2(32f, 16f));
-            var text = label.GetComponent<Text>();
-            text.font = font;
-            text.fontSize = 44;
-            text.color = Color.white;
-            text.alignment = TextAnchor.MiddleCenter;
-            text.horizontalOverflow = HorizontalWrapMode.Wrap;
-            text.verticalOverflow = VerticalWrapMode.Overflow;
-
-            var messageWindow = window.AddComponent<SimpleMessageWindow>();
-            Set(messageWindow, ("messageText", text));
-            window.SetActive(false);
-            return messageWindow;
-        }
-
-        static void Stretch(RectTransform rect, Vector2 anchorMin, Vector2 anchorMax, Vector2 padding)
-        {
-            rect.anchorMin = anchorMin;
-            rect.anchorMax = anchorMax;
-            rect.offsetMin = padding;
-            rect.offsetMax = -padding;
+            var screenObject = new GameObject(nameof(CompanionScreen));
+            var document = screenObject.AddComponent<UIDocument>();
+            document.panelSettings = panelSettings;
+            var screen = screenObject.AddComponent<CompanionScreen>();
+            Set(screen,
+                ("document", document),
+                ("aiAvatar", aiAvatar),
+                ("listener", listener),
+                ("avatarDisplayName", settings.AvatarName),
+                ("buildInfo", settings.BuildInfo));
+            var userWindow = screenObject.AddComponent<ScreenMessageWindow>();
+            Set(userWindow, ("screen", screen), ("isUser", true));
+            var characterWindow = screenObject.AddComponent<ScreenMessageWindow>();
+            Set(characterWindow, ("screen", screen), ("isUser", false));
+            return (screen, userWindow, characterWindow);
         }
 
         static void Set(UnityEngine.Object target, params (string name, object value)[] values)

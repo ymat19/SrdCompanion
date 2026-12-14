@@ -19,7 +19,7 @@ namespace SrdCompanion
     }
 
     // 端末上の SpeechAnalyzer（Plugins/iOS/SrdSpeech.swift）との橋渡し。Swift からの出来事をログに出し、表示する側
-    // （TranscriptionView）に配り、話し終えたとみなした文を ChatdollKit の AIAvatar に渡す。AIAvatar は同じ
+    // （CompanionScreen）に配り、話し終えたとみなした文を ChatdollKit の AIAvatar に渡す。AIAvatar は同じ
     // GameObject の ISpeechListener を Awake で探すので、AIAvatar と同じ GameObject に置く。マイクは Swift 側の
     // AVAudioEngine が持つ。
     public sealed class SpeechAnalyzerListener : MonoBehaviour, ISpeechListener
@@ -96,7 +96,7 @@ namespace SrdCompanion
                     Debug.Log($"[SpeechAnalyzer] {e.kind}: {e.text.Length} chars");
                     break;
                 case "level":
-                    // 0.25 秒ごとに届くので、TranscriptionView が 5 秒ごとにまとめて出す。
+                    // 0.25 秒ごとに届くので、CompanionScreen が 5 秒ごとにまとめて出す。
                     break;
                 case "listening":
                     Debug.Log($"[SpeechAnalyzer] listening: {e.listening} {e.text}");
