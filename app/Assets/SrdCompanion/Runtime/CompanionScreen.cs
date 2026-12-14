@@ -197,7 +197,7 @@ namespace SrdCompanion
             avatarView.RegisterCallback<GeometryChangedEvent>(_ => ResizeAvatarTexture());
             panel.Add(avatarView);
 
-            // 下の操作の欄の後ろに、下に向かって暗くなる、場面の透ける帯を敷く（reality-5 の下の欄）。
+            // 下の操作の欄の後ろに、下に向かって白くなる帯を敷く（reality-5 の下の欄の、白に近い半透明の帯）。
             scrim = new VisualElement();
             scrim.AddToClassList("companion-scrim");
             scrim.style.backgroundImage = Darkening();
@@ -283,17 +283,17 @@ namespace SrdCompanion
             dock.RegisterCallback<GeometryChangedEvent>(_ => PlaceScrim());
         }
 
-        // 帯は、下の欄の高さぶん上から始めて濃くし、下の欄（状態の文字とボタン）の下は同じ濃さにする。
+        // 帯の濃い下半分が、下の欄（状態の文字とボタン）の上端から始まるように、上端を置く。
         void PlaceScrim()
         {
-            scrim.style.top = dock.worldBound.yMin - dock.worldBound.height - panel.worldBound.yMin;
+            scrim.style.top = 2f * dock.worldBound.yMin - panel.worldBound.yMax - panel.worldBound.yMin;
         }
 
-        // reality-5 の下の欄の、場面の透ける黒の層の濃さ。同じ白い服の明るさが、層の外の約 242 に対して、層の中で
-        // 約 118 になっている（App Store の製品ページのスクリーンショットで測った）。
-        const float RealityVeilAlpha = 1f - 118f / 242f;
+        // reality-5 の下の欄の帯は、下のアバターがほとんど見えない。UI Toolkit には後ろをぼかす手段がなく、レビュー
+        // ui-gatep の 0.85 では服のボタンが薄い灰色の丸として透けるので、濃い部分は不透明にする。
+        const float RealityBandAlpha = 1f;
 
-        // 上半分は透明から RealityVeilAlpha へ、下半分は RealityVeilAlpha の縦の濃淡。
+        // 上半分は透明から RealityBandAlpha へ、下半分は RealityBandAlpha の、白の縦の濃淡。
         static Texture2D Darkening()
         {
             const int steps = 64;
@@ -301,7 +301,7 @@ namespace SrdCompanion
             for (var i = 0; i < steps; i++)
             {
                 // Texture2D の y は下から数えるので、y = 0（下端）がいちばん濃い。
-                texture.SetPixel(0, i, new Color(0f, 0f, 0f, RealityVeilAlpha * Mathf.Clamp01(2f * (1f - i / (steps - 1f)))));
+                texture.SetPixel(0, i, new Color(1f, 1f, 1f, RealityBandAlpha * Mathf.Clamp01(2f * (1f - i / (steps - 1f)))));
             }
             texture.Apply();
             return texture;
@@ -357,6 +357,8 @@ namespace SrdCompanion
             captions.style.display = displayConnected ? DisplayStyle.None : DisplayStyle.Flex;
             listArea.style.display = displayConnected ? DisplayStyle.Flex : DisplayStyle.None;
             panel.EnableInClassList("companion--connected", displayConnected);
+            // 接続中は Panel の地の色が変わるので、一覧の上端のフェードを、変わった後の地の色で塗り直す。
+            panel.schedule.Execute(PaintListFade);
 
             var rows = State.Conversation.Select(m => (isUser: m.Speaker == CompanionState.Speaker.User, text: m.Text)).ToList();
             if (!string.IsNullOrEmpty(hearingText)) rows.Add((true, hearingText));
@@ -379,16 +381,13 @@ namespace SrdCompanion
             container.Clear();
             foreach (var (isUser, text) in rows) container.Add(Bubble(text, isUser ? "user" : null, isUser));
             if (State.ErrorMessage != null) container.Add(Bubble(State.ErrorMessage, "error", false));
-            // 影は、人物の上に重ねる字幕にだけ付ける（接続中の一覧は chatgpt-1 のとおり影が無い）。
-            foreach (var bubble in container.Children()) bubble.EnableInClassList("appui-elevation-12", !displayConnected);
         }
 
         // 吹き出し 1 本（見た目は UI/CompanionScreen.uss の companion-bubble とその変種 --user、--error）。
         // 並べ方は replika-1 の、相手が左、利用者が右。
         static VisualElement Bubble(string text, string variant, bool isUser)
         {
-            // 影は、App UI の丸いボタン（FloatingActionButton の elevation 12）と同じ段で付け、人物の上でも縁が分かるように
-            // する（replika-1 の、白い吹き出しの柔らかい影）。App UI の影は ExVisualElement が描く。
+            // 影は付けない。App UI の elevation の影は角丸に沿わず、明るい地の上で四角い帯に見える。
             var bubble = new ExVisualElement();
             bubble.AddToClassList("companion-bubble");
             if (variant != null) bubble.AddToClassList("companion-bubble--" + variant);

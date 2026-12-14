@@ -122,14 +122,14 @@ namespace SrdCompanion.Editor
         }
 
         // 写したマテリアルはそのままにし、複製の Skybox/6 Sided の Exposure だけを変えて、ビルドのたびに作る物の置き場所に置く。
-        // Exposure は、パステル調の reality-5 の、アバターの後ろの地の明るさ（中央値 224）に、空のいちばん明るいチャンネル
-        // （青、中央値 149）を合わせる比（App Store の製品ページのスクリーンショットと、Exposure 1 で撮った画面で測った）。
+        // Exposure は、パステル調の cotomo-1 の地の明るさ（中央値 241）に、空のいちばん明るいチャンネル（青、中央値 149）を
+        // 合わせる比（App Store の製品ページのスクリーンショットと、Exposure 1 で撮った画面で測った）。
         static Material Sky()
         {
             var source = AssetDatabase.LoadAssetAtPath<Material>(SkyboxPath)
                 ?? throw new InvalidOperationException($"Skybox のマテリアル {SkyboxPath} を読めない");
             var sky = new Material(source);
-            sky.SetFloat("_Exposure", 224f / 149f);
+            sky.SetFloat("_Exposure", 241f / 149f);
             AssetDatabase.CreateAsset(sky, GeneratedDirectory + "/Skybox.mat");
             return sky;
         }
