@@ -301,6 +301,172 @@
           "weight": 100.0
         }
       ]
+    },
+    {
+      "name": "Angry",
+      "source": "IMERIS (SDK3).unitypackage の Facial の Extra facial/Angry.anim（VRM のプリセットの Angry の中身を、これに差し替える）",
+      "morphs": [
+        {
+          "name": "eye_jito",
+          "weight": 100.0
+        },
+        {
+          "name": "eye_tsuri",
+          "weight": 25.0
+        },
+        {
+          "name": "eye_under_up 2",
+          "weight": 35.0
+        },
+        {
+          "name": "mouth_sad 2",
+          "weight": 75.0
+        },
+        {
+          "name": "brow_anger",
+          "weight": 100.0
+        },
+        {
+          "name": "emotion_angry",
+          "weight": 100.0
+        }
+      ]
+    },
+    {
+      "name": "Shock",
+      "source": "IMERIS (SDK3).unitypackage の Facial の Shock.anim",
+      "morphs": [
+        {
+          "name": "eye_open",
+          "weight": 50.0
+        },
+        {
+          "name": "eye_under_up 2",
+          "weight": 50.0
+        },
+        {
+          "name": "mouth_awawa",
+          "weight": 60.0
+        },
+        {
+          "name": "brow_trouble",
+          "weight": 100.0
+        },
+        {
+          "name": "option_shadow",
+          "weight": 100.0
+        },
+        {
+          "name": "emotion_despair",
+          "weight": 100.0
+        },
+        {
+          "name": "eye_highlight_all_x",
+          "weight": 100.0
+        },
+        {
+          "name": "eye_small",
+          "weight": 40.0
+        }
+      ]
+    },
+    {
+      "name": "Surprised",
+      "source": "IMERIS (SDK3).unitypackage の Facial の Surprised.anim",
+      "morphs": [
+        {
+          "name": "eye_open",
+          "weight": 100.0
+        },
+        {
+          "name": "mouth_□",
+          "weight": 100.0
+        },
+        {
+          "name": "brow_surprised",
+          "weight": 100.0
+        },
+        {
+          "name": "option_cheek 2",
+          "weight": 100.0
+        },
+        {
+          "name": "option_sweat",
+          "weight": 100.0
+        },
+        {
+          "name": "eye_small",
+          "weight": 50.0
+        }
+      ]
+    },
+    {
+      "name": "Tear",
+      "source": "IMERIS (SDK3).unitypackage の Facial の Tear.anim",
+      "morphs": [
+        {
+          "name": "eye_close",
+          "weight": 20.0
+        },
+        {
+          "name": "eye_sad",
+          "weight": 60.0
+        },
+        {
+          "name": "eye_pleasure",
+          "weight": 70.0
+        },
+        {
+          "name": "mouth_u",
+          "weight": 50.0
+        },
+        {
+          "name": "brow_sad",
+          "weight": 60.0
+        },
+        {
+          "name": "option_cheek 2",
+          "weight": 100.0
+        },
+        {
+          "name": "option_tear",
+          "weight": 100.0
+        },
+        {
+          "name": "eye_big",
+          "weight": 10.0
+        }
+      ]
+    },
+    {
+      "name": "emotion_spark",
+      "source": "作者の表情に無い、記号だけのモーフ",
+      "morphs": [
+        {
+          "name": "emotion_spark",
+          "weight": 100.0
+        }
+      ]
+    },
+    {
+      "name": "emotion_sweat",
+      "source": "作者の表情に無い、記号だけのモーフ",
+      "morphs": [
+        {
+          "name": "emotion_sweat",
+          "weight": 100.0
+        }
+      ]
+    },
+    {
+      "name": "emotion_sweat 2",
+      "source": "作者の表情に無い、記号だけのモーフ",
+      "morphs": [
+        {
+          "name": "emotion_sweat 2",
+          "weight": 100.0
+        }
+      ]
     }
   ],
   "materials": [
