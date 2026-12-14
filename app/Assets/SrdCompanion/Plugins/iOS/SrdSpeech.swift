@@ -9,7 +9,8 @@ public typealias SrdSpeechCallback = @convention(c) (UnsafePointer<CChar>?) -> V
 
 // kind は permission、session、model、format、app、listening（listening に状態）、engine（engineRunning に状態）、
 // level（levelDb と engineRunning）、partial、final（聞き取っている間の SpeechTranscriber の結果）、turn（話し終えたと
-// みなした文）、error。text は人が読む説明か、認識した文字で、状態の判定には使わない。
+// みなした文）、voiceProcessing（エンジンを付け直すたびの voice processing の状態と、無効なら理由）、discarded（返答の間に捨てた結果の
+// 件数と文字数、その間の level の最大。聞き取りに戻したあとに遅れて届いた確定は、届くたびに 1 行）、echoCancelledInput、error。text は人が読む説明か、認識した文字で、状態の判定には使わない。
 // C# の SrdSpeechEvent と同じ形。JsonUtility は欠けた欄を既定値にするので、使わない欄も常に入れる。
 struct NativeEvent: Encodable {
     var kind: String
@@ -38,7 +39,9 @@ final class SrdSpeech: @unchecked Sendable {
     private static let speechLog = Logger(subsystem: "com.ymat19.srdcompanion", category: "speech")
 
     private var callback: SrdSpeechCallback?
-    private let engine = AVAudioEngine()
+    // voice processing を外せなかったときに作り直すので var。メインスレッドだけが触る。
+    private var engine = AVAudioEngine()
+    private var configurationObserver: NSObjectProtocol?
     private var pipeline: SpeechPipeline?
 
     // 以下はマイクのスレッドと、画面へ知らせるループの両方が触るので、lock の中で触る。
@@ -53,8 +56,30 @@ final class SrdSpeech: @unchecked Sendable {
     private var lastChangeAt = TimeInterval.infinity
     private var latestEnd: Double = 0
     private var ignoreBefore: Double = 0
+    // 返答の間（listening が false）に捨てた結果と、その間の level の最大。返答の声がマイクに残っているかを、
+    // 聞き取りに戻すときに 1 行で出す。SpeechTranscriber の確定は遅れて届くので、返答の間には、止める前の利用者の
+    // 発話の確定も届く。これは返答の声ではないので、止めた位置より前に終わる範囲の結果は、別に数える（Earlier）。
+    private var discardedPartials = 0
+    private var discardedPartialChars = 0
+    private var discardedFinals = 0
+    private var discardedFinalChars = 0
+    private var discardedEarlier = 0
+    private var discardedEarlierChars = 0
+    private var maxLevelWhileStopped: Float = -160
+    // 直前に聞き取りを止めていた区間（解析器の時間軸の秒）。聞き取りに戻したあとに遅れて届く確定が、この区間に
+    // 掛かっていれば、返答の間の音声の結果として、届くたびにログに出す。
+    private var stoppedFrom: Double = 0
+    private var stoppedUntil: Double = 0
     // 付け直せない理由が前と同じなら、250ms ごとに同じ出来事を送らない。メインスレッドだけが触る。
     private var lastRestartProblem: String?
+    // 内蔵の経路で、voice processing を有効にしたまま入力の形式が 0 の状態が続いたら、外して始める。メインスレッドだけが触る。
+    // 3 秒は、経路が変わった直後の一時的な 0 を待つ長さ。入れる前のビルドの Sentry のログ（2026-12-15 までの 30 日）では、
+    // 前面への復帰や経路の変更から付け直しまでが 1 秒以内で、「入力の経路を待っている」は 1 件も出ていない。
+    private static let voiceProcessingWaitSeconds: TimeInterval = 3
+    private var voiceWaitStartedAt: TimeInterval?
+    // voice processing をやめた理由。有効にできない、有効にすると始められない、形式が 0 のまま、内蔵でない経路で外した、の
+    // どれでも入れる。nil でなければ試さない。機器の抜き差しの通知で nil に戻す。
+    private var voiceDropReason: String?
 
     func start(callback: SrdSpeechCallback, localeIdentifier: String, silenceSeconds: Double) {
         self.callback = callback
@@ -86,12 +111,12 @@ final class SrdSpeech: @unchecked Sendable {
 
         let session = AVAudioSession.sharedInstance()
         emit("session", "設定前: \(Self.describe(session))")
-        // 音声のセッションはここだけで決める。playAndRecord の既定の出力は受話口なので、返答の声（Unity が鳴らす）が
-        // 内蔵スピーカーから出るよう defaultToSpeaker を付ける。Unity の Player Settings の側も同じ向きにそろえてある
-        // （ProjectConfig の Prepare IOS For Recording と Force IOS Speakers When Recording）。
-        try session.setCategory(.playAndRecord, mode: .spokenAudio, options: [.defaultToSpeaker])
+        try Self.applyCategory(session)
         try session.setActive(true, options: .notifyOthersOnDeactivation)
         emit("session", "設定後: \(Self.describe(session))")
+        if #available(iOS 18.2, *) {
+            emit("echoCancelledInput", "isEchoCancelledInputAvailable=\(session.isEchoCancelledInputAvailable)")
+        }
         await MainActor.run {
             observe(session)
         }
@@ -107,10 +132,14 @@ final class SrdSpeech: @unchecked Sendable {
             lock.lock()
             let level = peak > 0 ? 20 * log10(peak) : -160
             let error = feedError
+            if !listening {
+                maxLevelWhileStopped = max(maxLevelWhileStopped, level)
+            }
             peak = 0
             feedError = nil
             lock.unlock()
-            emit(NativeEvent(kind: "level", engineRunning: engine.isRunning, levelDb: Double(level)))
+            let running = await MainActor.run { engine.isRunning }
+            emit(NativeEvent(kind: "level", engineRunning: running, levelDb: Double(level)))
             if let error {
                 emit("error", error)
             }
@@ -124,14 +153,154 @@ final class SrdSpeech: @unchecked Sendable {
     // 違うと AVAudioEngine が NSException を投げて落ちる（Swift では捕まえられない）。経路が変わった直後は
     // outputFormat に前の形式が残りうるので、機器の形式を確認してから、それでタップを付ける。
     private func restartEngineIfStopped(_ reason: String) {
-        guard UIApplication.shared.applicationState == .active, !engine.isRunning else { return }
-        let node = engine.inputNode
+        guard UIApplication.shared.applicationState == .active else {
+            // バックグラウンドにいた時間を、待った時間に数えない。
+            voiceWaitStartedAt = nil
+            return
+        }
+        guard !engine.isRunning else { return }
+        var node = engine.inputNode
         let session = AVAudioSession.sharedInstance()
         node.removeTap(onBus: 0)
+        // voice processing を試すのは、入力が内蔵マイクで出力が内蔵スピーカーの経路だけ。ほかの経路（USB、HDMI、イヤホン、
+        // Bluetooth）で使えるかは Apple の文書で確認できておらず、ELF-MN1 をつないだ会話を、入れる前と同じ動きのままにする。
+        // 受話口（builtInReceiver）も試さない。defaultToSpeaker を付けているので、返答の声が受話口から出るのは意図した
+        // 経路ではなく、そこで有効にしたままにすると、声が受話口から出る状態を保つことになる。
+        // 経路の入力か出力が空のあいだ（バックグラウンドから戻った直後など）は、どの経路かをまだ言えないので、
+        // 有効にも外しもしない。
+        // やめる規則は 1 つ: うまくいかなければ外して始め（入れる前と同じ動き）、理由を voiceDropReason に覚えて、機器が
+        // 抜き差しされるまで試さない。覚えないと、外すことや設定を戻すこと自体が起こす経路の変更で、試すことを繰り返す。
+        let route = Self.voiceRoute(session)
+        if route.settled, !route.builtIn, node.isVoiceProcessingEnabled {
+            voiceDropReason = "この経路では試さない（\(route.text)）"
+            dropVoiceProcessing(session, reason)
+            node = engine.inputNode
+        } else if route.builtIn, voiceDropReason == nil, !node.isVoiceProcessingEnabled {
+            do {
+                // 有効にすると入力の形式が変わりうるので、機器の形式を読む前に行う。
+                try node.setVoiceProcessingEnabled(true)
+            } catch {
+                voiceDropReason = "有効にできなかった: \(error)"
+            }
+        }
+        if !attachTap(node, session, reason) {
+            // 3 秒を数えるのは、内蔵の経路で有効にしているときだけ。それ以外は、入れる前と同じく、経路が使えるように
+            // なるのを待つだけ。
+            guard route.builtIn, node.isVoiceProcessingEnabled else {
+                voiceWaitStartedAt = nil
+                return
+            }
+            let now = ProcessInfo.processInfo.systemUptime
+            let started = voiceWaitStartedAt ?? now
+            voiceWaitStartedAt = started
+            guard now - started >= Self.voiceProcessingWaitSeconds else { return }
+            voiceDropReason = "有効にすると入力の形式が \(Int(Self.voiceProcessingWaitSeconds)) 秒 0 のままだった"
+            dropVoiceProcessing(session, reason)
+            node = engine.inputNode
+            guard attachTap(node, session, reason) else { return }
+        }
+        voiceWaitStartedAt = nil
+        engine.prepare()
+        do {
+            try engine.start()
+        } catch {
+            guard node.isVoiceProcessingEnabled else {
+                reportRestartProblem("マイクを始められなかった: \(error)", reason)
+                return
+            }
+            voiceDropReason = "有効にするとエンジンを始められなかった: \(error)"
+            node.removeTap(onBus: 0)
+            dropVoiceProcessing(session, reason)
+            node = engine.inputNode
+            guard attachTap(node, session, reason) else { return }
+            engine.prepare()
+            do {
+                try engine.start()
+            } catch {
+                reportRestartProblem("マイクを始められなかった: \(error)（voice processing は外した: \(voiceDropReason ?? "")）", reason)
+                return
+            }
+        }
+        // ログに出す、無効の理由。やめた理由があればそれ、なければ、いまの経路で試していない理由。
+        var voiceProblem = voiceDropReason
+        if voiceProblem == nil, !route.builtIn {
+            voiceProblem = route.settled ? "この経路では試さない（\(route.text)）" : "経路がまだ決まっていない（\(route.text)）"
+        }
+        lastRestartProblem = nil
+        let reasonText = voiceProblem.map { " 理由: \($0)" } ?? ""
+        emit("voiceProcessing", "enabled=\(node.isVoiceProcessingEnabled) bypassed=\(node.isVoiceProcessingBypassed)\(reasonText)（\(reason)）")
+        lock.lock()
+        let active = listening
+        lock.unlock()
+        // 返答の間にエンジンを付け直しても（前面に戻ったときなど）、聞き取りを止めていることは変わらない。
+        emit(NativeEvent(kind: "engine", text: "付け直した（\(reason)）", engineRunning: true))
+        emit(NativeEvent(kind: "listening", text: "エンジンを付け直した（\(reason)）", listening: active))
+    }
+
+    // いまの経路。settled は入力も出力も 1 つ以上あること、builtIn は、そのうえで入力が内蔵マイクだけ、出力が
+    // 内蔵スピーカーだけであること。
+    private static func voiceRoute(_ session: AVAudioSession) -> (settled: Bool, builtIn: Bool, text: String) {
+        let inputs = session.currentRoute.inputs.map(\.portType)
+        let outputs = session.currentRoute.outputs.map(\.portType)
+        let settled = !inputs.isEmpty && !outputs.isEmpty
+        let builtIn = settled && inputs.allSatisfy { $0 == .builtInMic } && outputs.allSatisfy { $0 == .builtInSpeaker }
+        let text = "in=[\(inputs.map(\.rawValue).joined(separator: ","))] out=[\(outputs.map(\.rawValue).joined(separator: ","))]"
+        return (settled, builtIn, text)
+    }
+
+    // voice processing を外し、有効にしたことで音声のセッションの mode が変わっていれば、入れる前の設定に戻す
+    // （Apple の文書: Voice-Processing I/O を使うと、mode が暗黙に voiceChat になり、使える経路が絞られる）。
+    // 外せなければ、エンジンを新しく作り直す。内蔵の経路で有効にしたあと ELF-MN1 をつないだときに通る道なので、
+    // 外せないままマイクが始まらない、という終わり方を残さない。呼んだあとは engine.inputNode を取り直す。
+    // やめた理由（voiceDropReason）を入れてから、メインスレッドで呼ぶ。
+    private func dropVoiceProcessing(_ session: AVAudioSession, _ reason: String) {
+        do {
+            try engine.inputNode.setVoiceProcessingEnabled(false)
+        } catch {
+            engine.inputNode.removeTap(onBus: 0)
+            engine.stop()
+            engine = AVAudioEngine()
+            observeConfigurationChange(session)
+            emit(NativeEvent(kind: "engine", text: "voice processing を外せなかったので、エンジンを作り直した: \(error)（\(voiceDropReason ?? "")、\(reason)）", engineRunning: false))
+        }
+        if session.mode != .spokenAudio {
+            do {
+                try Self.applyCategory(session)
+                emit("session", "voice processing を外して設定を戻した: \(Self.describe(session))")
+            } catch {
+                emit("session", "voice processing を外したが設定を戻せなかった: \(error) \(Self.describe(session))")
+            }
+        }
+    }
+
+    // エンジンを作り直したら、新しいエンジンに登録し直す。メインスレッドで呼ぶ。
+    private func observeConfigurationChange(_ session: AVAudioSession) {
+        let center = NotificationCenter.default
+        if let configurationObserver {
+            center.removeObserver(configurationObserver)
+        }
+        configurationObserver = center.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { [weak self] _ in
+            guard let self else { return }
+            emit("session", "音声の構成が変わった（エンジン \(engine.isRunning ? "running" : "stopped")）: \(Self.describe(session))")
+            MainActor.assumeIsolated {
+                self.restartEngineIfStopped("audio configuration changed")
+            }
+        }
+    }
+
+    // 音声のセッションはここだけで決める。playAndRecord の既定の出力は受話口なので、返答の声（Unity が鳴らす）が
+    // 内蔵スピーカーから出るよう defaultToSpeaker を付ける。Unity の Player Settings の側も同じ向きにそろえてある
+    // （ProjectConfig の Prepare IOS For Recording と Force IOS Speakers When Recording）。
+    private static func applyCategory(_ session: AVAudioSession) throws {
+        try session.setCategory(.playAndRecord, mode: .spokenAudio, options: [.defaultToSpeaker])
+    }
+
+    // 機器の形式を読み、それでマイクのタップを付ける。入力の経路がまだなければ、付けずに false を返す。
+    private func attachTap(_ node: AVAudioInputNode, _ session: AVAudioSession, _ reason: String) -> Bool {
         let hardware = node.inputFormat(forBus: 0)
         guard session.isInputAvailable, hardware.sampleRate > 0, hardware.channelCount > 0 else {
-            reportRestartProblem("入力の経路を待っている: \(SpeechPipeline.describe(hardware)) \(Self.describe(session))", reason)
-            return
+            reportRestartProblem("入力の経路を待っている: \(SpeechPipeline.describe(hardware)) voiceProcessing=\(node.isVoiceProcessingEnabled) \(Self.describe(session))", reason)
+            return false
         }
         node.installTap(onBus: 0, bufferSize: 4096, format: hardware) { [weak self] buffer, _ in
             self?.feed(buffer)
@@ -139,20 +308,7 @@ final class SrdSpeech: @unchecked Sendable {
         if let analyzerFormat = pipeline?.format {
             emit("format", "マイク \(SpeechPipeline.describe(hardware)) → 解析器 \(SpeechPipeline.describe(analyzerFormat))（\(reason)）")
         }
-        engine.prepare()
-        do {
-            try engine.start()
-        } catch {
-            reportRestartProblem("マイクを始められなかった: \(error)", reason)
-            return
-        }
-        lastRestartProblem = nil
-        lock.lock()
-        let active = listening
-        lock.unlock()
-        // 返答の間にエンジンを付け直しても（前面に戻ったときなど）、聞き取りを止めていることは変わらない。
-        emit(NativeEvent(kind: "engine", text: "付け直した（\(reason)）", engineRunning: true))
-        emit(NativeEvent(kind: "listening", text: "エンジンを付け直した（\(reason)）", listening: active))
+        return true
     }
 
     private func reportRestartProblem(_ problem: String, _ reason: String) {
@@ -164,13 +320,7 @@ final class SrdSpeech: @unchecked Sendable {
     // 通知はログに出し、付け直しの規則（restartEngineIfStopped）を次の確認を待たずに呼ぶだけにする。
     private func observe(_ session: AVAudioSession) {
         let center = NotificationCenter.default
-        center.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { [weak self] _ in
-            guard let self else { return }
-            emit("session", "音声の構成が変わった（エンジン \(engine.isRunning ? "running" : "stopped")）: \(Self.describe(session))")
-            MainActor.assumeIsolated {
-                self.restartEngineIfStopped("audio configuration changed")
-            }
-        }
+        observeConfigurationChange(session)
         center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
             guard let self else { return }
             emit("app", "前面に戻った（エンジン \(engine.isRunning ? "running" : "stopped")）: \(Self.describe(session))")
@@ -205,6 +355,20 @@ final class SrdSpeech: @unchecked Sendable {
             guard let self else { return }
             let reason = (note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt) ?? 0
             emit("session", "経路が変わった（理由 \(reason)、エンジン \(engine.isRunning ? "running" : "stopped")）: \(Self.describe(session))")
+            // voice processing をもう一度試すのは、機器の抜き差し（newDeviceAvailable と oldDeviceUnavailable）のときだけ。
+            // voice processing を外すことや設定を戻すこと自体が経路の変更の通知（categoryChange など）を起こしうるので、
+            // どの理由でも戻すと、外す → 通知 → 試す → 3 秒待つ、を繰り返す。
+            let change = AVAudioSession.RouteChangeReason(rawValue: reason)
+            if change == .newDeviceAvailable || change == .oldDeviceUnavailable {
+                voiceDropReason = nil
+                voiceWaitStartedAt = nil
+            }
+            // 内蔵の経路で有効にしたあと、内蔵でない経路に変わっても、エンジンが動き続けることがある（止まるかは機器と
+            // 形式による）。付け直しは止まっているエンジンにしか働かないので、止めて、外す道を通す。
+            let route = Self.voiceRoute(session)
+            if route.settled, !route.builtIn, engine.isRunning, engine.inputNode.isVoiceProcessingEnabled {
+                engine.stop()
+            }
             MainActor.assumeIsolated {
                 self.restartEngineIfStopped("route changed (reason \(reason))")
             }
@@ -233,6 +397,20 @@ final class SrdSpeech: @unchecked Sendable {
     func setListening(_ value: Bool) {
         let now = pipeline?.fedSeconds ?? 0
         lock.lock()
+        let wasListening = listening
+        let discarded = "partial \(discardedPartials) 件 \(discardedPartialChars) 文字、final \(discardedFinals) 件 \(discardedFinalChars) 文字、level の最大 \(Int(maxLevelWhileStopped.rounded())) dB、ほかに止める前の音声の結果 \(discardedEarlier) 件 \(discardedEarlierChars) 文字"
+        discardedPartials = 0
+        discardedPartialChars = 0
+        discardedFinals = 0
+        discardedFinalChars = 0
+        discardedEarlier = 0
+        discardedEarlierChars = 0
+        maxLevelWhileStopped = -160
+        if wasListening, !value {
+            stoppedFrom = now
+        } else if !wasListening, value {
+            stoppedUntil = now
+        }
         listening = value
         // 止めている間に確定した文や、止める前の言いかけは、次の発話に混ぜない。
         finalizedText = ""
@@ -240,6 +418,9 @@ final class SrdSpeech: @unchecked Sendable {
         lastChangeAt = .infinity
         ignoreBefore = now
         lock.unlock()
+        if value, !wasListening {
+            emit("discarded", "聞き取りを止めていた間に捨てた結果: \(discarded)")
+        }
         emit(NativeEvent(kind: "listening", text: "\(value ? "返答が終わった" : "アバターが返答している"): \(Self.describe(AVAudioSession.sharedInstance()))", listening: value))
     }
 
@@ -248,7 +429,27 @@ final class SrdSpeech: @unchecked Sendable {
     private func receive(isFinal: Bool, text: String, start: Double, end: Double) {
         lock.lock()
         guard listening, start >= ignoreBefore else {
+            var late = false
+            if !listening {
+                if end <= stoppedFrom {
+                    discardedEarlier += 1
+                    discardedEarlierChars += text.count
+                } else if isFinal {
+                    discardedFinals += 1
+                    discardedFinalChars += text.count
+                } else {
+                    discardedPartials += 1
+                    discardedPartialChars += text.count
+                }
+            } else {
+                // 聞き取りに戻したあとに届いた確定で、止めていた区間に掛かるもの。途中経過は、同じ範囲の確定が必ず
+                // 後から届くので、確定だけを出す。
+                late = isFinal && start < stoppedUntil && end > stoppedFrom
+            }
             lock.unlock()
+            if late {
+                emit("discarded", "聞き取りに戻したあとに届いた、止めていた間の音声の結果: final 1 件 \(text.count) 文字")
+            }
             return
         }
         if isFinal {
