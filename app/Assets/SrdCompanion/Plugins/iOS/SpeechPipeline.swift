@@ -17,7 +17,7 @@ struct TranscriptPiece: Sendable {
 
 // SpeechAnalyzer に音声を流し、SpeechTranscriber の結果を受け取る。マイクや Unity には触らない（SrdSpeech.swift が
 // 持つ）。流し方は Apple の見本 "Bringing advanced speech-to-text capabilities to your app" に合わせている。
-// 1 回の解析のセッションだけを持つ。結果の列が終わるか失敗したら、onEnded で知らせ、SrdSpeech が新しく作り直す
+// 1 回の解析のセッションだけを持つ。結果の列が終わるか失敗したら、onEnded で知らせ、SrdSpeech が新しく作る
 // （文書の SpeechAnalyzer「Respond to errors」: … create a new analyzer to continue working）。
 final class SpeechPipeline: @unchecked Sendable {
     // 状態の知らせ（種類, 文字）。種類は model、error。
@@ -71,7 +71,7 @@ final class SpeechPipeline: @unchecked Sendable {
         // results … you can create two modules—one that provides both volatile and final results, and a second that only
         // provides final results」）。LLM に送る本文は、確定だけを出す module から作る。
         // display の reportingOptions は、文書の preset の表で「ライブの音声をすぐに文字にする」progressiveTranscription と
-        // 同じ。Apple の見本は volatileResults だけだが、見本と同じ指定のビルド 318 では、約 11.5 秒おきに途中経過と確定が
+        // 同じ。Apple のサンプルは volatileResults だけだが、サンプルと同じ指定のビルド 318 では、約 11.5 秒おきに途中経過と確定が
         // まとめて届いた。body も fastResults をそろえるのは、文書の SpeechTranscriber「Several transcriber instances can
         // share the same backing engine instances and models, so long as the transcribers are configured similarly」に寄せるため。
         // audioTimeRange は、最後の語の終わりを測るために付ける（SrdSpeech の区切り）。
@@ -178,7 +178,7 @@ final class SpeechPipeline: @unchecked Sendable {
         try await analyzer.finalize(through: CMTime(value: Int64((seconds * sampleRate).rounded()), timescale: CMTimeScale(sampleRate)))
     }
 
-    // 作り直す前に、このセッションを終える（文書の Respond to errors: terminate the input sequence）。
+    // 新しい解析器を作る前に、このセッションを終える（文書の Respond to errors: terminate the input sequence）。
     func stop() async {
         input?.finish()
         input = nil

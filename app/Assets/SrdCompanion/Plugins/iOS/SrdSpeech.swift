@@ -10,9 +10,9 @@ public typealias SrdSpeechCallback = @convention(c) (UnsafePointer<CChar>?) -> V
 // kind は permission、session、model、format、app、listening（listening に状態）、engine（engineRunning に状態）、
 // level（levelDb と engineRunning）、partial（聞き取っている発話の、表示用の確定と volatile をつないだ文。区切ったら空）、
 // turn（話し終えたとみなした発話の、確定だけの全文）、turnInfo（区切りの理由と数。文字は含めない）、pipeline（解析の
-// セッションの作り直し）、voiceProcessing（エンジンを付け直すたびの voice processing の状態と、無効なら理由）、discarded（返答の間に
+// セッションを新しく作ったこと）、voiceProcessing（エンジンを付け直すたびの voice processing の状態と、無効なら理由）、discarded（返答の間に
 // 捨てた結果の件数と文字数、その間の level の最大）、echoCancelledInput、error。text は人が読む説明か、認識した文字で、
-// 状態の判定には使わない。final は C# に送らない。CompanionScreen が final で表示を消すので、partial に確定もつないで送る。
+// 状態を見るのには使わない。final は C# に送らない。CompanionScreen が final で表示を消すので、partial に確定もつないで送る。
 // C# の SrdSpeechEvent と同じ形。JsonUtility は欠けた欄を既定値にするので、使わない欄も常に入れる。
 struct NativeEvent: Encodable {
     var kind: String
@@ -55,11 +55,6 @@ final class SrdSpeech: @unchecked Sendable {
     // 起動時の準備（モデルの取得など）に失敗したとき、やり直すまでの秒。こちらで決めた値で、Apple の文書に、
     // 準備の失敗からやり直すまでの値は無い。
     private static let pipelineRetrySeconds: TimeInterval = 5
-    // finalize(through:) が戻ったあと、確定だけの module の確定をアプリが受け取るまで待つ上限。文書の finalize(through:) は
-    // 「Modules will have published the finalized results to their stream, but the application may not have consumed them
-    // from the results stream yet」で、受け取りの遅れの長さは書いていない。ふつうは受け取りを見て待ち終えるので、これは
-    // 待ち続けないための上限で、こちらで決めた値。待ち切れなかったかを turnInfo に出す。
-    private static let bodyArrivalWaitSeconds: TimeInterval = 0.5
     // 区切りが早すぎた形の目印として、区切ったあと何秒以内に次の発話が始まったら間の秒をログに出すか（コーディネーターの指定）。
     private static let quickNextUtteranceSeconds: Double = 3
     // 語と語の間の無音を、この秒以上で数える（コーディネーターの指定）。
@@ -78,7 +73,7 @@ final class SrdSpeech: @unchecked Sendable {
     private var minSpeechSeconds: Double = 0
     // これより前に終わる範囲の結果は、いまの発話に使わない（前に区切った範囲か、聞き取りを止める前の音声）。
     private var boundary: Double = 0
-    // 聞き取りの切り替え、区切り、作り直しで 1 つ進める。走っている finalize の結果が古くなったかの判定に使う。
+    // 聞き取りの切り替え、区切り、解析器を新しく作ることで 1 つ進める。走っている finalize の結果が古くなったかを見るのに使う。
     private var generation = 0
     private var finalizing = false
     // いまの発話。表示用（volatile と確定）と、本文用（確定だけ）。
@@ -92,7 +87,7 @@ final class SrdSpeech: @unchecked Sendable {
     private var displayFinalWordEnd: Double?
     private var volatileWordEnd: Double?
     private var bodyWordEnd: Double?
-    // 本文用の module の結果が確定している位置（文書: resultsFinalizationTime）。作り直すまで戻さない。
+    // 本文用の module の結果が確定している位置（文書: resultsFinalizationTime）。解析器を新しく作るまで戻さない。
     private var bodyFinalizedThrough: Double = 0
     // 語の終わりを、audioTimeRange の run から取った結果と、Result.range.end から取った結果の件数。
     private var wordEndFromAttribute = 0
@@ -104,7 +99,7 @@ final class SrdSpeech: @unchecked Sendable {
     // 直前の区切りの位置と、そのときの最後の語の終わり。次の発話の始まりまでの間をログに出すのに使う。
     private var lastTurnAt: Double?
     private var lastTurnWordEnd: Double = 0
-    // いまの発話の最初の語の始まり（最短の判定に使う）。
+    // いまの発話の最初の語の始まり（最短と比べるのに使う）。
     private var utteranceStart: Double?
     // 区切ってから quickNextUtteranceSeconds 以内に次の発話が始まった回数（起動してからの累計）。
     private var quickNextUtterances = 0
@@ -446,6 +441,12 @@ final class SrdSpeech: @unchecked Sendable {
                     throw PipelineError("始めた直後に SpeechTranscriber の結果が終わった")
                 }
                 lock.lock()
+                // 上の確認のあと、ここまでの間に結果の列が終わると、replacePipeline は pipeline が違うので何もしない。
+                // そのまま入れると、終わった解析器が残って新しく作る道が無くなるので、lock の中で見直す。
+                if pipeline.hasEnded {
+                    lock.unlock()
+                    throw PipelineError("始めた直後に SpeechTranscriber の結果が終わった")
+                }
                 self.pipeline = pipeline
                 restarting = false
                 generation += 1
@@ -477,11 +478,17 @@ final class SrdSpeech: @unchecked Sendable {
         restarting = true
         generation += 1
         finalizing = false
-        let droppedChars = bodyTexts.joined().count
+        // 区切る前だった発話の確定は、捨てずに送る（区切りの保留の間に列が終わった場合も、ここに来る）。
+        let pending = listening ? bodyTexts.joined().trimmingCharacters(in: .whitespacesAndNewlines) : ""
+        let pendingCount = bodyTexts.count
         resetUtterance(boundary: 0)
         lock.unlock()
         emit("error", reason)
-        emit("pipeline", "解析を作り直す。区切る前だった発話の確定 \(droppedChars) 文字を捨てた")
+        emit("pipeline", "解析器を新しく作る。区切る前だった発話の確定 \(pendingCount) 件 \(pending.count) 文字\(pending.isEmpty ? "" : "を送る")")
+        if !pending.isEmpty {
+            emit("partial", "")
+            emit("turn", pending)
+        }
         await ended.stop()
         await startPipeline()
     }
@@ -564,7 +571,7 @@ final class SrdSpeech: @unchecked Sendable {
 
     // 結果の最後の語の終わりと、発話の始まりの候補。audioTimeRange の run があればその end の最大、無ければ
     // Result.range.end（文字が空でない結果だけ。文書の text: 空の文字列は「no recognizable speech」）。volatile の結果に
-    // audioTimeRange が付くかは文書にも見本にも無い（見本が時刻を読むのは確定の文だけ）ので、両方を用意して、どちらを
+    // audioTimeRange が付くかは文書にもサンプルにも無い（サンプルが時刻を読むのは確定の文だけ）ので、両方を用意して、どちらを
     // 使ったかを数える。range.end が語のあとの無音まで含む場合は、無音を短く数えるので、外れる向きは区切りが遅れる側で、
     // 早く区切る側ではない（仮説。文書の range は「The audio input range that this result applies to」とだけ書く）。
     // lock の中で呼ぶ。
@@ -685,7 +692,7 @@ final class SrdSpeech: @unchecked Sendable {
         Task { await finishTurn(pipeline, through: target, silence: silence, minSpeech: minSpeech, generation: started) }
     }
 
-    // silence と minSpeech は、候補にした時点の ChatdollKit の値（判定の途中で状態が変わっても、同じ値で判定する）。
+    // silence と minSpeech は、候補にした時点の ChatdollKit の値（測り直す途中で状態が変わっても、同じ値で測る）。
     private func finishTurn(_ pipeline: SpeechPipeline, through target: Double, silence threshold: Double, minSpeech: Double, generation started: Int) async {
         let finalizeStarted = ProcessInfo.processInfo.systemUptime
         do {
@@ -698,24 +705,36 @@ final class SrdSpeech: @unchecked Sendable {
             return
         }
         let finalizeSeconds = ProcessInfo.processInfo.systemUptime - finalizeStarted
-        // finalize が戻った時点で確定は出ているが、受け取りは遅れうる（文書の finalize(through:)）。本文用の確定が target
-        // まで来たか、表示用で見えている語の終わりまで本文用が追いついたら、待ち終える。
-        let deadline = ProcessInfo.processInfo.systemUptime + Self.bodyArrivalWaitSeconds
-        var arrived = false
+        // finalize が戻った時点で、target までの確定は出ている（文書の finalize(through:)）が、アプリの受け取りは遅れうる。
+        // 本文用の module の結果の resultsFinalizationTime が target 以上になったら、target までの確定を受け取り終えている
+        // （文書の resultsFinalizationTime: all previously-provided results with a range predating resultsFinalizationTime
+        // are also final）。それまでは区切らず、boundary も進めず、何も捨てない。待つ長さに上限を置かないのは、こちらで
+        // 決めた秒で待ち切ると、確定の無いまま区切り、あとから届いた確定を捨てて、発話を失うため。待つ間に target より後の
+        // 語が届いたら、話が続いているので、この候補をやめる。結果の列が終わったら、replacePipeline が受け取っていた確定を送る。
+        let waitStarted = ProcessInfo.processInfo.systemUptime
         while true {
             lock.lock()
-            let stale = generation != started
-            let displayEnd = [displayFinalWordEnd, volatileWordEnd].compactMap { $0 }.max() ?? -Double.infinity
-            let caughtUp = bodyFinalizedThrough >= target || (bodyWordEnd ?? -Double.infinity) >= displayEnd
-            lock.unlock()
-            if stale { return }
-            if caughtUp {
-                arrived = true
+            let waited = Self.seconds(ProcessInfo.processInfo.systemUptime - waitStarted)
+            if generation != started {
+                lock.unlock()
+                emit("turnInfo", "本文用の確定を \(waited) 秒待つ間に、聞き取りの切り替えか解析器の新しいセッションがあったので、この区切りをやめた")
+                return
+            }
+            if bodyFinalizedThrough >= target {
+                lock.unlock()
                 break
             }
-            if ProcessInfo.processInfo.systemUptime >= deadline { break }
+            if let end = lastWordEnd, end > target {
+                finalizing = false
+                cancelledCandidates += 1
+                lock.unlock()
+                emit("turnInfo", "本文用の確定を \(waited) 秒待つ間に、区切りの位置より後の語が届いたので、区切らずに続ける")
+                return
+            }
+            lock.unlock()
             try? await Task.sleep(for: .milliseconds(10))
         }
+        let waitedSeconds = ProcessInfo.processInfo.systemUptime - waitStarted
 
         lock.lock()
         guard generation == started, listening else {
@@ -739,14 +758,13 @@ final class SrdSpeech: @unchecked Sendable {
             maxGap = max(maxGap ?? gap, gap)
             if gap >= Self.longGapSeconds { longGaps += 1 }
         }
-        let wait = arrived ? "待てた" : "\(Self.seconds(Self.bodyArrivalWaitSeconds)) 秒で待ち切れなかった"
         // 発話の長さは、最初の語の始まりから最後の語の終わりまで。ChatdollKit の RecordingSession が最短と比べる長さ
         // （録音の始まりから止めるまでの長さから、最後の無音を引いたもの）に当たる。
         let speech = (target - silence) - (utteranceStart ?? (target - silence))
         let info = "finalize(through:) のあと、最後の語の終わりから \(Self.seconds(silence)) 秒の無音（ChatdollKit の無音 \(Self.seconds(threshold)) 秒）。"
             + "発話の長さ \(Self.seconds(speech)) 秒（ChatdollKit の最短 \(Self.seconds(minSpeech)) 秒）。"
             + "確定 \(bodyTexts.count) 件 \(text.count) 文字。語と語の間の無音の最大 \(maxGap.map(Self.seconds) ?? "なし") 秒、"
-            + "\(Self.seconds(Self.longGapSeconds)) 秒以上の間 \(longGaps) 回。finalize に \(Self.seconds(finalizeSeconds)) 秒、確定の受け取りは\(wait)。"
+            + "\(Self.seconds(Self.longGapSeconds)) 秒以上の間 \(longGaps) 回。finalize に \(Self.seconds(finalizeSeconds)) 秒、本文用の確定の受け取りを \(Self.seconds(waitedSeconds)) 秒待った。"
             + "語の終わりの取り方: audioTimeRange \(wordEndFromAttribute) 件、Result.range \(wordEndFromRange) 件。"
             + "確定させて取り消した候補 \(cancelledCandidates) 回。前の区切りより前の範囲で捨てた結果 \(lateResults) 件"
         let shownChars = shownText.count
