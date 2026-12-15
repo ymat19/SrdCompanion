@@ -142,6 +142,27 @@ namespace SrdCompanion
             Debug.Log($"[SRD] 接続した: runtime {runtimeVersion} display {displayVersion}");
             screenCamera.cullingMask = 0;
             ConnectionChanged.Invoke(true);
+            // ネイティブの同期の呼び出しが ELF-MN1 の応答を待つかは分からないので、表示の切り替えのあとに置く。
+            SetAutoLaunch();
+        }
+
+        // ELF-MN1 の電源を入れたときに iOS が起動するアプリを、ELF-MN1 に設定する。Session がある間（OnReady から
+        // Disconnect まで）しか呼べない。プラグインの文書は「Application name」とだけ書き、形を示していない。
+        // 表示名ではなく Bundle ID を渡すのは、iOS でアプリを一意に決めるのが Bundle ID で、表示名は重なりうるうえに
+        // 端末の言語で変わるため（C# の側は文字列を加工せずにネイティブへ渡す。ネイティブの中は読んでいない）。
+        // 1 回の起動で 2 つの形を続けて渡すと、後の値で上書きされ、どちらが効いたか分からないので、1 つだけ渡す。
+        void SetAutoLaunch()
+        {
+            var name = Application.identifier;
+            try
+            {
+                var applied = manager.SetIOSAutoLaunchApplicationName(name);
+                Debug.Log($"[SRD] 自動起動のアプリを設定した: 種類 Bundle ID、値 {name}、結果 {applied}");
+            }
+            catch (System.Exception e)
+            {
+                Debug.LogWarning($"[SRD] 自動起動のアプリを設定できなかった: 種類 Bundle ID、値 {name}、{e.GetType().Name}: {e.Message}");
+            }
         }
 
         void OnError(SRDApplicationContext.SRDErrorType error)
