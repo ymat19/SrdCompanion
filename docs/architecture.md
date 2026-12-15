@@ -66,14 +66,14 @@ flowchart LR
 
 オーディオセッション（AVAudioSession）は、マイクを扱う Swift 側（SrdSpeech.swift）の 1 か所で設定する。playAndRecord の既定の出力先は、受話口である。そのため、defaultToSpeaker を指定して、Unity が再生する返答の音声を内蔵スピーカーから出力する。Unity の Player Settings にある Prepare iOS for Recording と Force iOS Speakers when Recording は、Swift の設定と同じ内容（録音あり、スピーカー出力）にそろえている。Unity が自分でセッションを設定し直すときに、Swift の設定と食い違わないようにするためである。設定を決めるのは、あくまで Swift 側である。
 
-AVAudioSession の設定か有効化（setCategory か setActive(true)）に失敗しても、聞き取りを停止したままにしない。アプリがフォアグラウンドにいる間に、再設定と再有効化を試みる。
+AVAudioSession の設定か有効化（setCategory か setActive(true)）に失敗しても、音声認識を停止したままにしない。アプリがフォアグラウンドにいる間に、再設定と再有効化を試みる。
 
 - **起動直後**: 失敗しても run を抜けず、通知の登録と 250ms ごとの確認に進む。実際に起きた例は Sentry の SRDCOMPANION-APP-7（ビルド 368、setActive が 561015905 で失敗）。
 - **再有効化のタイミング**: フォアグラウンドに戻ったとき（didBecomeActive）と、フォアグラウンドにいて割り込み中でなければ、250ms ごとの確認のたびに、setCategory と setActive を呼び直す。回数や時間で打ち切らない。
 - **割り込み**: Apple の文書「Handling audio interruptions」（https://developer.apple.com/documentation/avfaudio/handling-audio-interruptions）の手順に合わせる。
   - began では再有効化しない（文書の例:「An interruption began. Update the UI as necessary.」）。割り込み中は、250ms ごとの確認でも setActive を呼ばない。
-  - ended では、InterruptionOptions の shouldResume の有無にかかわらず再有効化する。このアプリは、利用者の操作なしに聞き取りを続ける。Apple の文書は、shouldResume について「Apps that don't require user input to begin audio playback (such as games) can ignore this flag and resume playback when an interruption ends.」と書いている（https://developer.apple.com/documentation/avfaudio/avaudiosession/interruptionoptions/shouldresume）。再有効化に失敗したら、250ms ごとの確認でリトライする。
-  - プロセスのサスペンドでセッションが非アクティブになったことを示す通知（began で AVAudioSessionInterruptionWasSuspendedKey が true）は、割り込み中として扱わない。フォアグラウンドにいれば、その場で再有効化する。この通知は、アプリの再開後に遅れて来る（interruptionNotification の文書）。フォアグラウンドに戻ったあとに来ることがあり、割り込み中として扱うと、次にフォアグラウンドに戻るまで聞き取りが止まる。この扱いは Apple の文書に書かれていない（未確定）。
+  - ended では、InterruptionOptions の shouldResume の有無にかかわらず再有効化する。このアプリは、利用者の操作なしに音声認識を続ける。Apple の文書は、shouldResume について「Apps that don't require user input to begin audio playback (such as games) can ignore this flag and resume playback when an interruption ends.」と書いている（https://developer.apple.com/documentation/avfaudio/avaudiosession/interruptionoptions/shouldresume）。再有効化に失敗したら、250ms ごとの確認でリトライする。
+  - プロセスのサスペンドでセッションが非アクティブになったことを示す通知（began で AVAudioSessionInterruptionWasSuspendedKey が true）は、割り込み中として扱わない。フォアグラウンドにいれば、その場で再有効化する。この通知は、アプリの再開後に遅れて来る（interruptionNotification の文書）。フォアグラウンドに戻ったあとに来ることがあり、割り込み中として扱うと、次にフォアグラウンドに戻るまで音声認識が止まる。この扱いは Apple の文書に書かれていない（未確定）。
 - **残っている制約**: ended が来なかった割り込みは、次の didBecomeActive で終わったとみなして再有効化する。Apple の文書「Handling audio interruptions」は、legacy の割り込みの通知について、システムが end を通知できない場合がある（「the system can't deliver an end event」）と書いている。
   - 発生条件: 割り込みの ended が通知されず、アプリがフォアグラウンドにいたままのとき。
   - 利用者から見た動作: 割り込みが終わっても、アプリを一度バックグラウンドに移して戻すまで、アバターは話しかけに反応しない。
