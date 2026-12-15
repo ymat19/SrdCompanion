@@ -194,7 +194,7 @@ sequenceDiagram
 
 ホストは、Proxmox 上の LXC（Debian 13、nesting 有効、2 コア、2GB）である。ローカルマシンから [deploy/host/create.sh](../deploy/host/create.sh) を `create.sh <Proxmox の ssh 先> <VMID> <ホスト名>` と実行すると作成できる。VMID が既に存在する場合は、作成をスキップし、スクリプトの配置と setup.sh の実行だけをやり直す。そのため、deploy/host/ のスクリプトを変更したときも、同じように実行する。Docker は、Debian のパッケージではなく、Docker 公式の apt リポジトリから、setup.sh に書いたバージョンでインストールする。Debian 13 の docker-compose（2.26）は、env_file の format: raw（Compose 2.30 から）に対応していないためである。format: raw は、シークレットのファイルを展開せずに渡すための指定である。ホスト名は avahi で LAN 内に広告され、iPhone の Safari から `/health` を開ける。ホストに置くものは、次の表のとおりである。
 
-| 置き場所 | 中身 | 権限 |
+| 置き場所 | 置いているファイル | 権限 |
 |---|---|---|
 | /etc/srdcompanion/age-key.txt | setup.sh がホストの中で生成した age のプライベートキー。ホストの外には持ち出さない | root だけが読める |
 | /run/srdcompanion/api.env、relay.env | サービスごとのシークレットの暗号文を、上の鍵で復号した結果。メモリー上にだけ置き、compose.yaml が env_file の format: raw で読み込む | root だけが読める |
@@ -274,7 +274,7 @@ flowchart LR
 
 DSN は、アプリ用とバックエンド用の 2 つである。シークレットと同じく、1Password の項目 Sentry DSN app と Sentry DSN backend が正本である。SENTRY_DSN_APP は、ios-testflight の export ジョブが読み込み、BACKEND_URL や APP_TOKEN と同じく、環境変数で Unity のエクスポートに渡す。SENTRY_DSN_BACKEND は、backend-secrets が API_SECRETS と RELAY_SECRETS の両方に書いて、自宅のホストにデプロイする。api と relay には、compose.yaml の env_file で渡る。2 つの項目には実際の DSN が設定されており、アプリとバックエンドのイベントとログは、Sentry の組織 tmp-on に送信されている。当初は、https://0000000000000000000000000000000a@o0.ingest.sentry.io/0 という、形式だけが正しく、どこにもイベントを送信しない仮の DSN を設定していた。DSN を変更するときは、項目の値を置き換えるだけでよく、secrets.op.env の参照は変更しない。仮の値を渡すための入力を、ios-testflight の workflow_dispatch に追加しなかった理由は、実際の DSN に置き換えたあとに、使われない入力が残るからである。
 
-アプリでは、シーンを読み込む前に、Sentry の Unity SDK が初期化される。C# の例外と Debug.LogError は Sentry のイベントになり、Debug.Log と警告は構造化ログ（Logs）になる。設定は、app/Assets/SrdCompanion/Editor/SentryConfig.cs が、ビルドのたびにコードで生成する。リリース名は srdcompanion@<版>+<ビルド番号>、環境名は testflight である。そのため、どのビルドのログかを Sentry で絞り込める。Swift の os.Logger の出力は、Sentry に送信されない。そこで、SrdSpeech.swift のイベント（権限の許可、認識モデル、オーディオセッション、マイクの状態、エラー）は、C# へのコールバックを経由して、SpeechAnalyzerListener が Debug.Log に出力し、構造化ログとして送信される。os.Logger の出力は、subsystem com.ymat19.srdcompanion（category は permission、audio、speech）で、iPhone を Mac に接続したときに Console で読める。
+アプリでは、シーンを読み込む前に、Sentry の Unity SDK が初期化される。C# の例外と Debug.LogError は Sentry のイベントになり、Debug.Log と警告は構造化ログ（Logs）になる。設定は、app/Assets/SrdCompanion/Editor/SentryConfig.cs が、ビルドのたびにコードで生成する。リリース名は srdcompanion@<版>+<ビルド番号>、環境名は testflight である。そのため、どのビルドのログかを Sentry で絞り込める。Swift の os.Logger の出力は、Sentry に送信されない。そこで、SrdSpeech.swift が C# に送る通知（権限の許可、認識モデル、オーディオセッション、マイクの状態、エラー）は、C# へのコールバックを経由して、SpeechAnalyzerListener が Debug.Log に出力し、構造化ログとして送信される。os.Logger の出力は、subsystem com.ymat19.srdcompanion（category は permission、audio、speech）で、iPhone を Mac に接続したときに Console で読める。
 
 Sentry の認証トークンは CI に渡さず、dSYM や IL2CPP の行番号情報は Sentry に送信しない。そのため、ネイティブのクラッシュのスタックトレースは、シンボリケーションされず、アドレスのままになる。それでも、デプロイの速度を保つこと（dSYM を作らない）と、Sentry に書き込めるシークレットを CI に増やさないことを優先した。
 

@@ -27,7 +27,7 @@ flowchart LR
   API --- VOL
 ```
 
-| ファイル | 中身 |
+| ファイル | 役割 |
 |---|---|
 | [backend/server.py](../backend/server.py) | api。AIAvatarKit の STSPipeline（ChatGPTService と OpenAISpeechSynthesizer）と AIAvatarHttpServer を組み合わせ、エンドポイント POST /chat、POST /synthesize、GET /health を提供する |
 | [backend/character.md](../backend/character.md) | キャラクター定義。api がシステムプロンプトとして relay に渡す |
@@ -135,7 +135,7 @@ api の `GET /health` は、認証なしで呼び出せ、起動時の確認結�
 
 ログは、docker のログと Sentry の 2 か所に出力する。
 
-| 置き場 | 中身 | 読み方 |
+| 置き場 | 出力される内容 | 読み方 |
 |---|---|---|
 | docker のログ（ドライバは local） | api と relay の uvicorn のログ。各行に、タイムゾーン付きの時刻が付く。コンテナ 1 つにつき、20MB のファイルを 5 つまで保持し、圧縮してローテーションする | ホストで `docker logs backend-api-1`、`docker logs backend-relay-1` |
 | Sentry（組織 tmp-on、プロジェクト srdcompanion-backend、環境 home、リリースはイメージのコミット） | 500 系の例外をイベントとして、INFO 以上のログを Sentry のログとして送信する。どちらにも service（api か relay）が付く。イベントではタグ（tag）として、ログでは属性として付く | Sentry の画面か、`mise exec npm:sentry -- sentry issue list tmp-on/srdcompanion-backend`、`mise exec npm:sentry -- sentry log list tmp-on/srdcompanion-backend` |

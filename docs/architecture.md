@@ -109,12 +109,12 @@ AVAudioSession の設定か有効化（setCategory か setActive(true)）に失�
   - SpeechTranscriber を 2 つにしているのは、Apple の文書に従ったためである。文書は、volatile を出力する module は、内容が変わらないまま確定した範囲については、確定結果を出力し直さないことがあるとしている。そのうえで、確定結果だけを出力する 2 つ目の module を作る構成を示している。
   - 確定結果だけを出力する SpeechTranscriber にも、fastResults を指定している。表示用の SpeechTranscriber と設定をそろえ、SpeechTranscriber の文書の「Several transcriber instances can share the same backing engine instances and models, so long as the transcribers are configured similarly」に合わせるためである。ただし、どの設定がそろっていれば共有されるかは、文書に書かれていない。fastResults は、文書に「yielding faster but also less accurate results」とあり、送信する文の精度を下げるおそれがある。fastResults を外した場合に、確定結果が届くまでの時間がどうなるかは、分かっていない。そのため、現在は指定したままにしている。実機のログで、finalize にかかる時間とテキストの誤りを確認してから、外すかどうかを比較する候補とする。
 - **区切りのあと**: 区切りごとに、前の SpeechAnalyzer、2 つの SpeechTranscriber、結果を読む Task、入力ストリームを解放する。そのあとで、次の発話用に、新しい SpeechAnalyzer と 2 つの SpeechTranscriber を生成する。終了したが解放していない SpeechAnalyzer が、同時に実行できる解析の数（文書: The system normally limits simultaneous analyses …）に数えられるかどうかが、文書に書かれていないためである。
-  - SpeechAnalyzer が無い間（区切りのあと、区切り以外の理由で終了したあと、新しい SpeechAnalyzer の生成をリトライしている間）に入力された音声は、変換後のデータのまま、順にバッファーにためる。そして、新しい SpeechAnalyzer に最初に渡す。時間や量を理由に破棄することはしない。破棄すると、次の発話の先頭が欠けるためである。破棄するのは、音声認識を停止している間（返答の間、ミュート、試聴）の音声だけである。破棄した秒数は、音声認識を再開するときの discarded の行に出力する。
+  - SpeechAnalyzer が無い間（区切りのあと、区切り以外の理由で終了したあと、新しい SpeechAnalyzer の生成をリトライしている間）に入力された音声は、変換後のデータのまま、順にバッファーにためる。そして、新しい SpeechAnalyzer に最初に渡す。時間や量を理由に破棄することはしない。破棄すると、次の発話の先頭が欠けるためである。破棄するのは、音声認識を停止したとき（返答の間、ミュート、試聴）だけである。このとき、それまでためていた音声を破棄し、その秒数を、音声認識を再開するときの discarded の行に出力する。
   - SpeechAnalyzer の時間軸は、SpeechAnalyzer ごとに 0 から始める。最初の入力を 0 以外の bufferStartTime で始めてよいとは、文書に書かれていないためである（AnalyzerInput: 「or at time-code zero if there is no previous buffer」）。これとは別に、複数の SpeechAnalyzer にまたがって連続する、全体の時間軸（変換後のフレーム数で数える）を持つ。その SpeechAnalyzer に最初に渡した音声の位置を加算して、結果の時刻を全体の時間軸に変換する。区切りの位置、最後の語の終わり、無音時間は、全体の時間軸で数える。
   - 区切りが早すぎた場合も、続きの音声は、新しい SpeechAnalyzer で次の発話として認識され、破棄されない。
   - SpeechAnalyzer.Options（priority と modelRetention）は指定せず、既定のまま生成する。新しい SpeechAnalyzer が音声を受け付けられるようになるまでの時間は、ログに出力する。モデルを保持する modelRetention（lingering、processLifetime）は、その時間を確認してから比較する候補とする。
 - **返答の間**: 返答の間（音声認識を停止している間）の音声は、SpeechAnalyzer に渡さない。再開後は、bufferStartTime で時刻を進めて渡す。
-- **区切りのほかで結果の列が終わったとき**: 結果ストリームが、区切り以外の理由で終了するか失敗した場合は、受け取っていた確定結果を送信し、前の SpeechAnalyzer を解放してから、新しい SpeechAnalyzer で続行する。区切りによる終了とは、フラグで区別する。新しい SpeechAnalyzer を生成するまでの音声は、上と同じくバッファーにため、最初に渡す。
+- **区切り以外の理由で結果ストリームが終了したとき**: 結果ストリームが、区切り以外の理由で終了するか失敗した場合は、受け取っていた確定結果を送信し、前の SpeechAnalyzer を解放してから、新しい SpeechAnalyzer で続行する。区切りによる終了とは、フラグで区別する。新しい SpeechAnalyzer を生成するまでの音声は、上と同じくバッファーにため、最初に渡す。
 - **リトライ**: SpeechAnalyzer の準備（モデルの取得など）に失敗した場合は、5 秒おきにリトライする。5 秒は独自に決めた値で、Apple の文書に値は無い。リトライの間も、ためた音声は破棄せずに保持し、生成できた SpeechAnalyzer に最初に渡す。ためている音声の秒数は、リトライのたびにログに出力する。
 - **ログ**: 区切るたびに、turnInfo の行を出力する。テキストそのものは出力しない。出力する項目は、次のとおりである。
   - 区切ったときの無音時間と、使用した ChatdollKit の値。
@@ -134,7 +134,7 @@ AVAudioSession の設定か有効化（setCategory か setActive(true)）に失�
 
 無効にする処理（setVoiceProcessingEnabled(false)）が例外を投げた場合は、エンジンを新しく生成する。この処理は、内蔵の経路で有効にしたあとに ELF-MN1 を接続した場合に実行される。無効にできないまま、マイクが開始されない状態で終わることを防ぐためである。
 
-3 秒の根拠は、導入前のビルドが Sentry に送信したログ（2026-12-15 までの 30 日間）である。前面に復帰してから、または経路が変更されてから、エンジンを再開するまでが 1 秒以内で、「入力の経路を待っている」が 1 件も出力されていなかった。
+3 秒の根拠は、導入前のビルドが Sentry に送信したログ（2026-12-15 までの 30 日間）である。フォアグラウンドに復帰してから、または経路が変更されてから、エンジンを再開するまでが 1 秒以内で、「入力の経路を待っている」が 1 件も出力されていなかった。
 
 Unity が再生する音声に効果があるかどうかは、Apple の文書に書かれていないため、実機で確認する（[roadmap.md](roadmap.md) の 5-2）。出力に何も接続していないエンジンを、voice processing を有効にしたまま開始できるかどうかも、実機で分かる（開始できなければ、上の規則によって無効にしてから開始し、理由がログに出力される）。
 
