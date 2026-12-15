@@ -491,7 +491,16 @@ namespace SrdCompanion
             }
             group.SetValueWithoutNotify(synthesizer.VoiceId);
             list.Add(group);
+            PadForSafeArea(list);
             Tray.Build(panel, list).Show();
+        }
+
+        // App UI の Tray は Panel のポップアップの層に出るので、ApplySafeArea が safeArea の要素に当てた余白を受けず、
+        // 最後の行がホームインジケーターの下に入る（App UI にはセーフエリアを扱う所が無い）。safeArea の要素に当てた
+        // 下の余白を、そのまま一覧の中身の下に足す。
+        void PadForSafeArea(ScrollView list)
+        {
+            list.contentContainer.style.paddingBottom = safeArea.resolvedStyle.paddingBottom;
         }
 
         void SelectVoice(Voice voice)
@@ -515,11 +524,14 @@ namespace SrdCompanion
             var cancel = sampleCancel = new System.Threading.CancellationTokenSource();
             var audio = aiAvatar.GetComponent<AudioSource>();
             audio.Stop();
-            if (aiAvatar.DialogProcessor.Status != DialogProcessor.DialogStatus.Idling) aiAvatar.StopChat();
             listener.IsEnabled = false;
             listener.StopListening();
             try
             {
+                // StopChat は止める処理を待たずに返り、その中の OnStopAsync が同じ AudioSource を Stop する。合成が先に返ると
+                // 試し聞きがすぐ消されたので（ローカルのモックで合成の遅れを 0 秒にしたとき）、止める処理が終わってから合成する。
+                if (aiAvatar.DialogProcessor.Status != DialogProcessor.DialogStatus.Idling) await aiAvatar.StopChatAsync();
+                if (cancel.IsCancellationRequested) return;
                 var clip = await synthesizer.SynthesizeSampleAsync(VoiceSampleText, voice.id, cancel.Token);
                 if (clip == null || cancel.IsCancellationRequested) return;
                 audio.clip = clip;
@@ -568,6 +580,7 @@ namespace SrdCompanion
             list.contentContainer.AddToClassList("companion-messages");
             foreach (var m in State.Conversation)
                 list.Add(Bubble(m.Text, m.Speaker == CompanionState.Speaker.User ? "informative" : null, m.Speaker == CompanionState.Speaker.User));
+            PadForSafeArea(list);
             Tray.Build(panel, list).Show();
         }
 
