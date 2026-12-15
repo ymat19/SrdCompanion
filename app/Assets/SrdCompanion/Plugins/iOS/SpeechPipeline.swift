@@ -40,6 +40,22 @@ final class AnalyzerTimeline {
         return Int64((seconds * format.sampleRate).rounded(.down))
     }
 
+    // buffer の offset フレーム目から後を、同じ形式の新しいバッファーにコピーする。offset が範囲外なら nil。
+    static func tail(of buffer: AVAudioPCMBuffer, from offset: AVAudioFrameCount) -> AVAudioPCMBuffer? {
+        guard offset < buffer.frameLength else { return nil }
+        let count = buffer.frameLength - offset
+        guard let copy = AVAudioPCMBuffer(pcmFormat: buffer.format, frameCapacity: count) else { return nil }
+        copy.frameLength = count
+        let bytesPerFrame = Int(buffer.format.streamDescription.pointee.mBytesPerFrame)
+        let source = UnsafeMutableAudioBufferListPointer(buffer.mutableAudioBufferList)
+        let destination = UnsafeMutableAudioBufferListPointer(copy.mutableAudioBufferList)
+        for (from, to) in zip(source, destination) {
+            guard let fromData = from.mData, let toData = to.mData else { continue }
+            memcpy(toData, fromData.advanced(by: Int(offset) * bytesPerFrame), Int(count) * bytesPerFrame)
+        }
+        return copy
+    }
+
     // 新しい解析器の形式に合わせる。前と同じ形式なら何もしない。違えば、まだ渡していない音声（pending）を新しい形式に
     // 変え、位置を新しいサンプルレートに換算する（切り上げて、前の音声と重ならないようにする。文書の
     // init(buffer:bufferStartTime:): must not overlap or precede other audio input）。

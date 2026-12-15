@@ -477,6 +477,18 @@ final class SrdSpeech: @unchecked Sendable {
         center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
             self?.emit("app", "バックグラウンドに回った")
         }
+        // retained は、無音の間に本文用の resultsFinalizationTime が進まないと、上限なく増える。秒数の上限は根拠が無いので
+        // 設けず、iOS がメモリ不足を知らせたとき（UIApplication.didReceiveMemoryWarningNotification）に捨てる。retained は、
+        // マイクのスレッド（feed）と区切りの Task（finishTurn、startPipeline）からも触るが、どれも lock の中だけで触るので、
+        // ここでも lock を取ってから捨てる。pending（解析器が無い間にためた音声）は捨てない。
+        center.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main) { [weak self] _ in
+            guard let self else { return }
+            lock.lock()
+            let seconds = retainedSeconds
+            retained = []
+            lock.unlock()
+            emit("app", "メモリ不足の通知で、保持していた音声 \(Self.seconds(seconds)) 秒を捨てた（次の区切りで、後半の冒頭を渡し直せない場合がある）")
+        }
         center.addObserver(forName: AVAudioSession.interruptionNotification, object: session, queue: .main) { [weak self] note in
             guard let self else { return }
             let info = note.userInfo
@@ -1039,16 +1051,25 @@ final class SrdSpeech: @unchecked Sendable {
                 lastTurnAt = target
                 lastTurnWordEnd = target - silence
             }
-            // 最後の語が終わったあとの音声を、新しい解析器に pending より先に渡し直す。新しい解析器の時刻 0 は、その最初の
-            // 音声の位置（最後の語が終わる位置を含むバッファーの始まり）になり、SpeechPipeline.feed が結果の時刻に足すので、
-            // 全体の時間軸との対応は変わらない。boundary もその位置にして、渡し直した範囲の結果を受ける。古い解析器の結果は
-            // finish で読み終えているので、boundary を戻しても古い結果は入らない。失敗のときは、古い解析器がどこまで
-            // 解析したか分からないので、渡し直さない。
+            // 最後の語が終わったあとの音声を、新しい解析器に pending より先に渡し直す。新しい解析器の時刻 0 は、最後の語が
+            // 終わる位置になり、SpeechPipeline.feed が結果の時刻に足すので、全体の時間軸との対応は変わらない。boundary も
+            // その位置にして、渡し直した範囲の結果を受ける。古い解析器の結果は finish で読み終えているので、boundary を戻しても
+            // 古い結果は入らない。失敗のときは、古い解析器がどこまで解析したか分からないので、渡し直さない。
             let retainedBefore = retainedSeconds
             var head: [(buffer: AVAudioPCMBuffer, startFrame: Int64)] = []
             if outcome != .failed, let wordEnd = lastWordEnd {
                 let frame = timeline.frame(wordEnd)
-                head = retained.filter { $0.startFrame + Int64($0.buffer.frameLength) > frame }
+                for item in retained where item.startFrame + Int64(item.buffer.frameLength) > frame {
+                    guard item.startFrame < frame else {
+                        head.append(item)
+                        continue
+                    }
+                    // 語が終わる位置を含むバッファーを丸ごと渡すと、前半の語尾（最大で 1 バッファー分）が新しい解析器にも
+                    // 渡り、後半の先頭に重複しうる。語が終わる位置で分けて、後ろだけを渡す。
+                    if let tail = AnalyzerTimeline.tail(of: item.buffer, from: AVAudioFrameCount(frame - item.startFrame)) {
+                        head.append((tail, frame))
+                    }
+                }
             }
             let trimmed = finalizationTrimmedThrough
             if let first = head.first {
