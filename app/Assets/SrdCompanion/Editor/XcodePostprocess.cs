@@ -74,6 +74,10 @@ namespace SrdCompanion.Editor
             var project = new UnityEditor.iOS.Xcode.PBXProject();
             project.ReadFromFile(pbxPath);
             project.SetBuildProperty(project.GetUnityFrameworkTargetGuid(), "SWIFT_VERSION", "5.0");
+            // SrdSpeech.swift が import するので、メインのアプリではなく UnityFramework にリンクする。
+            var sherpaOnnx = project.AddRemotePackageReferenceAtVersion("https://github.com/k2-fsa/sherpa-onnx.git", "2.0.4");
+            project.AddRemotePackageFrameworkToProject(project.GetUnityFrameworkTargetGuid(), "sherpa-onnx", sherpaOnnx, false);
+            Debug.Log("[XcodePostprocess] UnityFramework に Swift Package の sherpa-onnx（2.0.4）をリンクした");
             project.WriteToFile(pbxPath);
         }
     }

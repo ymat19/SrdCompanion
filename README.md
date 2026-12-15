@@ -11,6 +11,7 @@ Spatial Reality Display（Sony ELF-MN1）向けの AI コンパニオンであ�
 | 自前で実装するもの | 内容 |
 |---|---|
 | Swift プラグイン | SpeechAnalyzer を ChatdollKit に接続する |
+| VAD の観測（Item 47） | Swift プラグインが、変換後の音声を sherpa-onnx の SherpaOnnxVoiceActivityDetectorWrapper（モデルは silero-vad v6.2.1）に渡し、確定した区間をログに出力する。区切りには使わない。sherpa-onnx は、XcodePostprocess が Swift Package として UnityFramework にリンクする |
 | 表示先の切り替え | ELF-MN1 と端末の画面とで、表示先を切り替える |
 | View Space に収める計算 | アバター全体が ELF-MN1 の View Space に収まるように、大きさと位置を計算する |
 | 部屋の壁と床 | View Space の箱の面に配置する。部屋の面、マテリアル、スポットライト、ライトの設定値は、Unity の Prefab（Room.prefab）で定義する。コードは、ELF-MN1 を接続するたびに面を箱に合わせる数十行だけを RoomFaces に書く |
@@ -67,7 +68,7 @@ VRM モデル（VRM 0.x）は利用者が用意し、リポジトリには含め
 
 ### 開発・デプロイ
 
-シークレットは 1Password に保管し、リポジトリには参照だけを書く。ネットワーク構成も、リポジトリには書かない。VRM、Sony 製の Unity プラグイン、試聴用の音声、署名用の証明書は、非公開の素材リポジトリ（SrdCompanion-assets）に置き、ビルド時にだけインポートする。アプリは、デプロイしたいときに手動でワークフローをトリガーし、TestFlight にデプロイする。バックエンドは、main へのプッシュをきっかけに、自宅のホストへデプロイされる（[docs/delivery.md](docs/delivery.md)）。MVP では、バックエンドを自宅の LAN 内からだけ利用する。利用者が自分のキーと VRM を用意すれば使える状態を目指す（ベストエフォート）。
+シークレットは 1Password に保管し、リポジトリには参照だけを書く。ネットワーク構成も、リポジトリには書かない。VRM、Sony 製の Unity プラグイン、試聴用の音声、VAD のモデル（silero-vad v6.2.1）、署名用の証明書は、非公開の素材リポジトリ（SrdCompanion-assets）に置き、ビルド時にだけインポートする。アプリは、デプロイしたいときに手動でワークフローをトリガーし、TestFlight にデプロイする。バックエンドは、main へのプッシュをきっかけに、自宅のホストへデプロイされる（[docs/delivery.md](docs/delivery.md)）。MVP では、バックエンドを自宅の LAN 内からだけ利用する。利用者が自分のキーと VRM を用意すれば使える状態を目指す（ベストエフォート）。
 
 ## 開発方針
 
