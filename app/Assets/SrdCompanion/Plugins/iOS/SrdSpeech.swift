@@ -145,7 +145,7 @@ final class SrdSpeech: @unchecked Sendable {
     private var observeChunkFill = 0
     private var observeLineStart: Double?
     private var observeValues: [(peak: Int, rms: Int)] = []
-    // Item 47: sherpa-onnx の VAD。発話区間の終わりで区切る（checkTurn と、早いほう）。sherpa-onnx に排他制御が無いので、
+    // Item 47: sherpa-onnx の VAD。発話区間の終わりで区切る。VAD が発話を検出している間は、checkTurn で区切らない。sherpa-onnx に排他制御が無いので、
     // VAD に触る処理はすべて vadLock の中で行う。lock と分けるのは、推論の間、区切りの処理を待たせないため。
     private let vadLock = NSLock()
     private var vad: SherpaOnnxVoiceActivityDetectorWrapper?
@@ -1256,6 +1256,11 @@ final class SrdSpeech: @unchecked Sendable {
     // 区切り 43 回のうち確定が先に届いたのは 4 回）。候補になったら、その位置で解析器を終えて（finishTurn）、結果の列が
     // 終わるのを待つ。
     private func checkTurn() {
+        // VAD が発話を検出している間（発話区間の途中と、最短の無音を数えている間）は、結果の遅れで無音に見えても区切らない。
+        // VAD を作れなかった場合は false のままなので、VAD を追加する前と同じく区切る。lock と vadLock を同時に取らないよう、先に読む。
+        vadLock.lock()
+        let vadSpeaking = vad != nil && self.vadSpeaking
+        vadLock.unlock()
         lock.lock()
         guard let pipeline, listening, !switching, !restarting, let silence = silenceSeconds, let wordEnd = lastWordEnd else {
             lock.unlock()
@@ -1265,15 +1270,15 @@ final class SrdSpeech: @unchecked Sendable {
         let target = timeline.position
         // 観測（Item 46）。判定に使った値を、lock の中では値だけ取り、文字列は lock の外で作る。
         let ends = (displayFinal: displayFinalWordEnd, volatile: volatileWordEnd, body: bodyWordEnd)
-        guard target - wordEnd >= silence, targetFrame > 0 else {
+        guard target - wordEnd >= silence, !vadSpeaking, targetFrame > 0 else {
             lock.unlock()
-            emit("obsCheck", Self.observeCheck(target: target, wordEnd: wordEnd, ends: ends, silence: silence, met: false))
+            emit("obsCheck", Self.observeCheck(target: target, wordEnd: wordEnd, ends: ends, silence: silence, vadSpeaking: vadSpeaking, met: false))
             return
         }
         let begun = beginFinishing(pipeline, target: target)
         let measured = target - wordEnd
         lock.unlock()
-        emit("obsCheck", Self.observeCheck(target: target, wordEnd: wordEnd, ends: ends, silence: silence, met: true))
+        emit("obsCheck", Self.observeCheck(target: target, wordEnd: wordEnd, ends: ends, silence: silence, vadSpeaking: vadSpeaking, met: true))
         // finalizeAndFinish(through:) の引数は「A time-code of the last audio sample that you want to analyze」なので、
         // 渡し終えた最後のサンプル（targetFrame の 1 つ前）にする。targetFrame を渡すと、来ない音声を待つことになる
         // （文書の finalize(through:): If the analyzer hasn't already consumed that audio …, the method waits）。
@@ -1292,7 +1297,7 @@ final class SrdSpeech: @unchecked Sendable {
         return (generation, minSpeechSeconds)
     }
 
-    // VAD が発話区間の終わりを返したら、checkTurn を待たずに、その時点まで渡した音声で解析器を終える。区切る位置と、次の
+    // VAD が発話区間の終わりを返したら、その時点まで渡した音声で解析器を終える。区切る位置と、次の
     // 解析器に渡し直す音声は、checkTurn で区切る場合と同じにする。前に区切りを始めた位置より前に終わった区間では区切らない
     // （同じ発話を、checkTurn と VAD で 2 回区切らないため）。
     private func finishTurnByVad(segmentEnd: Double) {
@@ -1310,10 +1315,10 @@ final class SrdSpeech: @unchecked Sendable {
         Task { await finishTurn(pipeline, throughFrame: targetFrame - 1, target: target, silence: silence, minSpeech: begun.minSpeech, generation: begun.generation, byVad: true) }
     }
 
-    private static func observeCheck(target: Double, wordEnd: Double, ends: (displayFinal: Double?, volatile: Double?, body: Double?), silence: Double, met: Bool) -> String {
+    private static func observeCheck(target: Double, wordEnd: Double, ends: (displayFinal: Double?, volatile: Double?, body: Double?), silence: Double, vadSpeaking: Bool, met: Bool) -> String {
         "位置 \(seconds(target)) 秒、最後の語の終わり \(seconds(wordEnd)) 秒（表示用の確定 \(ends.displayFinal.map(seconds) ?? "なし")、"
             + "表示用の volatile \(ends.volatile.map(seconds) ?? "なし")、本文用 \(ends.body.map(seconds) ?? "なし")）、"
-            + "語の無い長さ \(seconds(target - wordEnd)) 秒、ChatdollKit の無音 \(seconds(silence)) 秒、成り立った \(met)"
+            + "語の無い長さ \(seconds(target - wordEnd)) 秒、ChatdollKit の無音 \(seconds(silence)) 秒、VAD が発話を検出中 \(vadSpeaking)、成り立った \(met)"
     }
 
     // finalizeAndFinish(through:) と、結果を読む Task が戻らない間、1 秒ごとに 1 行出す。打ち切らない。戻るまでの時間の
