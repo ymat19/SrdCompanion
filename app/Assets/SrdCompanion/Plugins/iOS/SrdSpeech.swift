@@ -136,9 +136,16 @@ final class SrdSpeech: @unchecked Sendable {
     // voice processing をやめた理由。有効にできない、有効にすると始められない、形式が 0 のまま、内蔵でない経路で外した、の
     // どれでも入れる。nil でなければ試さない。機器の抜き差しの通知で nil に戻す。
     private var voiceDropReason: String?
-    // 音声のセッションを有効にできているか（setActive(true) が成功したか）。できていなければ、前面にいる間、
-    // restartEngineIfStopped のたびに有効にし直す。回数や時間であきらめない。メインスレッドだけが触る。
+    // 音声のセッションを有効にできているか（setCategory と setActive(true) が成功したか）。できていなければ、前面にいて
+    // 割り込みの最中でない間、restartEngineIfStopped のたびに有効にし直す。回数や時間であきらめない。メインスレッドだけが触る。
     private var sessionActive = false
+    // setCategory（applyCategory）が成功したか。失敗していれば、activateSession が setActive の前に設定し直す。
+    private var categoryApplied = false
+    // 割り込みの状態。Apple の文書「Handling audio interruptions」の手順に合わせ、began では有効にし直さず、ended で
+    // shouldResume があれば有効にし直す。shouldResume が無い ended のあとは、次の didBecomeActive まで有効にし直さない。
+    // メインスレッドだけが触る。
+    private enum InterruptionState { case none, ongoing, endedWithoutResume }
+    private var interruption = InterruptionState.none
     // 有効にできなかった理由が前と同じなら、250ms ごとに同じ行を出さない。メインスレッドだけが触る。
     private var lastSessionProblem: String?
 
@@ -175,14 +182,13 @@ final class SrdSpeech: @unchecked Sendable {
 
         let session = AVAudioSession.sharedInstance()
         emit("session", "設定前: \(Self.describe(session))")
-        try Self.applyCategory(session)
-        // 有効にできなくても抜けずに、通知の登録と 250ms のループに進む。抜けると、起動し直すまで聞き取りが始まらない
-        // （Sentry の SRDCOMPANION-APP-7。起動の直後に 561015905 で失敗した）。有効にし直すのは、前面に戻ったとき
-        // （didBecomeActive）と、前面にいる間の restartEngineIfStopped。
-        await MainActor.run {
-            _ = activateSession(session, "起動")
+        // setCategory か setActive が失敗しても抜けずに、通知の登録と 250ms のループに進む。抜けると、起動し直すまで
+        // 聞き取りが始まらない（Sentry の SRDCOMPANION-APP-7。起動の直後に setActive が 561015905 で失敗した）。
+        // 有効にし直すのは、前面に戻ったとき（didBecomeActive）と、前面にいて割り込みの最中でない間の restartEngineIfStopped。
+        let activated = await MainActor.run {
+            activateSession(session, "起動")
         }
-        emit("session", "設定後: \(Self.describe(session))")
+        emit("session", "\(activated ? "設定後" : "設定できなかった（前面に戻るか、前面にいる間にやり直す）"): \(Self.describe(session))")
         if #available(iOS 18.2, *) {
             emit("echoCancelledInput", "isEchoCancelledInputAvailable=\(session.isEchoCancelledInputAvailable)")
         }
@@ -229,10 +235,12 @@ final class SrdSpeech: @unchecked Sendable {
             return
         }
         let session = AVAudioSession.sharedInstance()
-        // セッションを有効にできていなければ、前面にいる間、ここで有効にし直す。前面にいるまま失敗した場合（通話の
-        // 割り込みなど）は didBecomeActive が来ないため。
+        // セッションを有効にできていなければ、前面にいる間、ここで有効にし直す。前面にいるまま失敗した場合は
+        // didBecomeActive が来ないため。割り込みの最中と、shouldResume の無い終わりのあとは呼ばない（Apple の文書
+        // 「Handling audio interruptions」: began では「Update the UI as necessary」、shouldResume の無い ended では
+        // 「Don't resume playback」）。
         if !sessionActive {
-            guard activateSession(session, reason) else { return }
+            guard interruption == .none, activateSession(session, reason) else { return }
         }
         guard !engine.isRunning else { return }
         var node = engine.inputNode
@@ -316,9 +324,13 @@ final class SrdSpeech: @unchecked Sendable {
     // 前面に戻ったあとに呼び直せば成功することは、Apple の文書に書いていない（未確定）。文書が書くのは失敗の条件で、
     // setActive(_:options:) は優先度の高いセッション（通話など）があり、どちらも mix しないとき、ErrorCode の
     // cannotStartPlaying は「in the background and using a category that doesn't allow background audio」のとき。
-    // このため、あきらめずに、前面にいる間は呼び直す。メインスレッドで呼ぶ。
+    // このため、あきらめずに、前面にいる間は呼び直す。setCategory が失敗していれば、その前に設定し直す。メインスレッドで呼ぶ。
     private func activateSession(_ session: AVAudioSession, _ reason: String) -> Bool {
         do {
+            if !categoryApplied {
+                try Self.applyCategory(session)
+                categoryApplied = true
+            }
             try session.setActive(true, options: .notifyOthersOnDeactivation)
         } catch {
             sessionActive = false
@@ -428,6 +440,9 @@ final class SrdSpeech: @unchecked Sendable {
             guard let self else { return }
             emit("app", "前面に戻った（エンジン \(engine.isRunning ? "running" : "stopped")）: \(Self.describe(session))")
             MainActor.assumeIsolated {
+                // shouldResume の無い割り込みの終わりのあとも、前面に戻ったら有効にし直す（文書に、この場合にいつ
+                // 再開するかは書いていない。未確定）。
+                self.interruption = .none
                 _ = self.activateSession(session, "became active")
                 self.restartEngineIfStopped("became active")
             }
@@ -441,14 +456,39 @@ final class SrdSpeech: @unchecked Sendable {
         }
         center.addObserver(forName: AVAudioSession.interruptionNotification, object: session, queue: .main) { [weak self] note in
             guard let self else { return }
-            let type = (note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt).flatMap(AVAudioSession.InterruptionType.init)
-            emit("session", "割り込み\(type == .began ? "が始まった" : "が終わった")")
+            let info = note.userInfo
+            let type = (info?[AVAudioSessionInterruptionTypeKey] as? UInt).flatMap(AVAudioSession.InterruptionType.init)
+            let options = AVAudioSession.InterruptionOptions(rawValue: (info?[AVAudioSessionInterruptionOptionKey] as? UInt) ?? 0)
+            let wasSuspended = (info?[AVAudioSessionInterruptionWasSuspendedKey] as? Bool) ?? false
             MainActor.assumeIsolated {
-                // 割り込みが始まると、セッションは有効でなくなる。終わったあと、restartEngineIfStopped が有効にし直す。
-                if type == .began {
+                switch type {
+                case .began:
+                    // 文書（interruptionNotification）: began のとき「the system interrupted your app's audio session and
+                    // it's no longer active」。
                     self.sessionActive = false
+                    if wasSuspended {
+                        // プロセスの一時停止でセッションが外された知らせで、再開したあとに遅れて来る（文書の
+                        // AVAudioSessionInterruptionWasSuspendedKey）。ほかのセッションの割り込みは続いていないので、前面に
+                        // いれば有効にし直す。遅れて来るので、前面に戻った（didBecomeActive）あとに来ることがあり、割り込みの
+                        // 最中として扱うと、次に前面に戻るまで聞き取りが止まる。この扱いは文書に書いていない（未確定）。
+                        self.emit("session", "割り込みが始まった（一時停止で外された知らせ）")
+                        self.restartEngineIfStopped("interruption began (was suspended)")
+                    } else {
+                        self.interruption = .ongoing
+                        self.emit("session", "割り込みが始まった。終わるまで有効にし直さない")
+                    }
+                case .ended:
+                    if options.contains(.shouldResume) {
+                        self.interruption = .none
+                        self.emit("session", "割り込みが終わった（shouldResume）。有効にし直す")
+                        self.restartEngineIfStopped("interruption ended")
+                    } else {
+                        self.interruption = .endedWithoutResume
+                        self.emit("session", "割り込みが終わった（shouldResume なし）。次に前面に戻ったときに有効にし直す")
+                    }
+                default:
+                    self.emit("session", "割り込みの通知（種類が読めない）")
                 }
-                self.restartEngineIfStopped("interruption ended")
             }
         }
         // AVAudioEngineConfigurationChange は、入出力の機器のチャンネル数かサンプルレートが変わったときにしか来ない

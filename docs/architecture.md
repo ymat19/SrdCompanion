@@ -57,7 +57,18 @@ flowchart LR
 
 音声のセッション（AVAudioSession）は、マイクを持つ Swift 側（SrdSpeech.swift）が 1 か所で決める。playAndRecord の既定の出力は受話口なので、defaultToSpeaker を付けて、Unity が鳴らす返答の声を内蔵スピーカーから出す。Unity の Player Settings の Prepare iOS for Recording と Force iOS Speakers when Recording は、Unity が自分でセッションを設定し直すときに Swift の設定と食い違わないよう、同じ向き（録音つき、スピーカー）にそろえておくだけで、決めるのは Swift である。
 
-音声のセッションを有効にできない（setActive(true) が失敗する）ときは、聞き取りを止めたままにせず、前面にいる間に有効にし直す。起動の直後に失敗しても、通知の登録と 250ms ごとの確認に進み、前面に戻ったとき（didBecomeActive）と、前面にいる間の確認のたびに、有効にできていなければ setActive を呼び直す。割り込みが始まったら有効でなくなったとみなし、終わったあとの確認で有効にし直す。回数や時間で打ち切らない。ログは、有効にできなかった理由が変わったときと、有効にし直せたときに 1 行ずつ出す。前面に戻ったあとに呼び直せば成功することは、Apple の文書に書いていない（未確定）。文書が書くのは失敗の条件で、setActive(_:options:) は、優先度の高いセッション（通話など）があり、どちらも mix しないとき、AVAudioSession.ErrorCode の cannotStartPlaying は「in the background and using a category that doesn't allow background audio」のときである（このアプリは audio のバックグラウンドモードを持たない）。起動の直後に失敗した例は、Sentry の SRDCOMPANION-APP-7（ビルド 368、561015905）。画面の「声を聞き取れませんでした」の表示は、有効にし直せても、利用者の次の発言まで消えない（CompanionState.ErrorMessage は AddUserMessage でだけ消える）。
+音声のセッションを設定・有効にできない（setCategory か setActive(true) が失敗する）ときは、聞き取りを止めたままにせず、前面にいる間に設定し直す。
+
+- **起動**: 起動の直後に失敗しても、通知の登録と 250ms ごとの確認に進む。起動の直後に失敗した例は、Sentry の SRDCOMPANION-APP-7（ビルド 368、setActive が 561015905）。
+- **有効にし直す時点**: 前面に戻ったとき（didBecomeActive）と、前面にいて割り込みの最中でない間の確認のたびに、有効にできていなければ setCategory と setActive を呼び直す。回数や時間で打ち切らない。
+- **割り込み**: Apple の文書「Handling audio interruptions」の手順に合わせる。
+  - began では有効にし直さない（文書の例:「An interruption began. Update the UI as necessary.」）。割り込みの最中は、確認のたびにも呼ばない。
+  - ended で InterruptionOptions に shouldResume があれば、有効にし直す。
+  - shouldResume が無い ended では有効にし直さず（文書の例:「An interruption ended. Don't resume playback.」）、次に前面に戻ったとき（didBecomeActive）に有効にし直す。いつ再開するかは文書に書いていない（未確定）。文書の shouldResume は「Apps that don't require user input to begin audio playback (such as games) can ignore this flag」とも書く。
+  - プロセスの一時停止でセッションが外された知らせ（began で AVAudioSessionInterruptionWasSuspendedKey が true。文書: 再開したあとに遅れて来る）は、割り込みの最中として扱わず、前面にいれば有効にし直す。前面に戻ったあとに来ることがあり、割り込みの最中として扱うと、次に前面に戻るまで聞き取りが止まるため。この扱いは文書に書いていない（未確定）。
+- **前提**: 前面に戻ったあとに呼び直せば成功することは、Apple の文書に書いていない（未確定）。文書が書くのは失敗の条件で、setActive(_:options:) は、優先度の高いセッション（通話など）があり、どちらも mix しないとき、AVAudioSession.ErrorCode の cannotStartPlaying は「in the background and using a category that doesn't allow background audio」のときである（このアプリは audio のバックグラウンドモードを持たない）。
+- **ログ**: 設定・有効にできなかった理由が変わったときと、有効にし直せたときに 1 行ずつ出す。割り込みの始まりと終わり（shouldResume の有無）も 1 行ずつ出す。
+- **画面**: 「声を聞き取れませんでした」の表示は、有効にし直せても、利用者の次の発言まで消えない（CompanionState.ErrorMessage は AddUserMessage でだけ消える）。
 
 発話の区切り（話し終えたとみなして、文を ChatdollKit に渡す時点）は、次のとおり決める。値は ChatdollKit の作者の値で、こちらでは決めない。
 
