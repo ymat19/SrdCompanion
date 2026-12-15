@@ -15,9 +15,9 @@ struct TranscriptPiece: Sendable {
     let finalizedThrough: Double
 }
 
-// 解析器の時間軸。マイクの音声を解析器の形式に変え、変換後のフレームの位置を数える。解析器は区切りごとに新しく
-// 作るが、時間軸は解析器をまたいで続ける（新しい解析器にも bufferStartTime で続きの位置を渡す）。SrdSpeech の lock の
-// 中で使う。
+// 全体の時間軸。マイクの音声を解析器の形式に変え、変換後のフレームの位置を数える。解析器は区切りごとに新しく
+// 作り、それぞれの時間軸は 0 から始めるが（SpeechPipeline の originFrame）、区切りの位置、語の終わり、無音の秒は、
+// 解析器をまたいで続くこの時間軸で数える。SrdSpeech の lock の中で使う。
 final class AnalyzerTimeline {
     private(set) var format: AVAudioFormat?
     private var converter: AVAudioConverter?
@@ -32,10 +32,6 @@ final class AnalyzerTimeline {
     func seconds(_ frames: Int64) -> Double {
         guard let format, format.sampleRate > 0 else { return 0 }
         return Double(frames) / format.sampleRate
-    }
-
-    func time(_ frame: Int64) -> CMTime {
-        CMTime(value: frame, timescale: CMTimeScale(format?.sampleRate ?? 1))
     }
 
     // 新しい解析器の形式に合わせる。前と同じ形式なら何もしない。違えば、まだ渡していない音声（pending）を新しい形式に
@@ -106,8 +102,11 @@ final class AnalyzerTimeline {
 
 // SpeechAnalyzer に音声を流し、SpeechTranscriber の結果を受け取る。マイクや Unity には触らない（SrdSpeech.swift が
 // 持つ）。流し方は Apple のサンプル "Bringing advanced speech-to-text capabilities to your app" に合わせている。
-// 1 つの発話の分の解析のセッションだけを持つ。区切りでは finish(throughFrame:) で終え、結果の列が終わったことを、
-// その位置までの確定を全部読んだ合図にする。区切りのほかで結果の列が終わるか失敗したら、onEnded で知らせ、SrdSpeech が
+// 1 つの発話の分の解析のセッションだけを持つ。区切りでは finish(throughFrame:log:) で終え、結果の列が終わったことを、
+// その位置までの確定を全部読んだ合図にする。
+// 解析器の時間軸は、解析器ごとに 0 から始める。最初の入力を 0 以外の bufferStartTime で始めてよいとは、文書に
+// 書いていないため（AnalyzerInput: 「or at time-code zero if there is no previous buffer」）。最初に渡した音声の、
+// 全体の時間軸（AnalyzerTimeline）の位置を originFrame に持ち、渡すときは引き、結果の時刻には足して、全体の時間軸に直す。区切りのほかで結果の列が終わるか失敗したら、onEnded で知らせ、SrdSpeech が
 // 新しく作る（文書の SpeechAnalyzer「Respond to errors」: … create a new analyzer to continue working）。
 final class SpeechPipeline: @unchecked Sendable {
     // 状態の知らせ（種類, 文字）。種類は model、error。
@@ -136,6 +135,26 @@ final class SpeechPipeline: @unchecked Sendable {
     private var ended = false
     // 区切りで終えている（このあとの結果の列の終わりは、正常な終わり）。
     private var finishing = false
+    // この解析器の 0 に当たる、全体の時間軸のフレーム。最初に音声を渡したときに決まる。
+    private var originFrame: Int64?
+    // finish の途中の、まだ戻っていない処理と、その始まりの時刻（ログだけに使う）。
+    private var waitingFor: (what: String, since: TimeInterval)?
+
+    // finish の途中で、まだ戻っていない処理があれば、その名前と経過の秒。
+    var waiting: (what: String, seconds: TimeInterval)? {
+        endLock.lock()
+        defer { endLock.unlock() }
+        guard let waitingFor else { return nil }
+        return (waitingFor.what, ProcessInfo.processInfo.systemUptime - waitingFor.since)
+    }
+
+    // 全体の時間軸の秒に直すために、結果の時刻に足す秒。
+    private var originSeconds: Double {
+        endLock.lock()
+        defer { endLock.unlock() }
+        guard let originFrame, let rate = format?.sampleRate, rate > 0 else { return 0 }
+        return Double(originFrame) / rate
+    }
 
     init(report: @escaping @Sendable (String, String) -> Void) {
         self.report = report
@@ -200,7 +219,7 @@ final class SpeechPipeline: @unchecked Sendable {
             var reason = "SpeechTranscriber（\(name)）の結果が終わった"
             do {
                 for try await result in results {
-                    deliver(Self.piece(result))
+                    deliver(Self.piece(result, offset: self?.originSeconds ?? 0))
                 }
             } catch {
                 reason = "SpeechTranscriber（\(name)）が失敗した: \(error)"
@@ -219,19 +238,20 @@ final class SpeechPipeline: @unchecked Sendable {
         onEnded?(reason)
     }
 
-    private static func piece(_ result: SpeechTranscriber.Result) -> TranscriptPiece {
+    // 結果を、全体の時間軸の秒（この解析器の時刻 + offset）に直す。
+    private static func piece(_ result: SpeechTranscriber.Result, offset: Double) -> TranscriptPiece {
         var words: [ClosedRange<Double>] = []
         for run in result.text.runs {
             guard let range = run.audioTimeRange else { continue }
             let start = range.start.seconds
             let end = range.end.seconds
             guard start.isFinite, end.isFinite, end >= start else { continue }
-            words.append(start...end)
+            words.append((start + offset)...(end + offset))
         }
         return TranscriptPiece(
             isFinal: result.isFinal, text: String(result.text.characters),
-            start: result.range.start.seconds, end: result.range.end.seconds,
-            words: words, finalizedThrough: result.resultsFinalizationTime.seconds)
+            start: result.range.start.seconds + offset, end: result.range.end.seconds + offset,
+            words: words, finalizedThrough: result.resultsFinalizationTime.seconds + offset)
     }
 
     // 変換済みの音声を、時間軸の位置を付けて解析器に渡す。返答の間の音声を解析させて結果を捨てる作りにしないのは、
@@ -239,33 +259,59 @@ final class SpeechPipeline: @unchecked Sendable {
     // it is preferable to simply not provide that audio as input」のため。渡さなかった分は bufferStartTime で飛ばす
     // （文書の SpeechAnalyzer: To skip past part of an audio stream, omit the buffers … pass the time-code of the later
     // buffer as the bufferStartTime）。
-    func feed(_ buffer: AVAudioPCMBuffer, at startTime: CMTime) {
-        input?.yield(AnalyzerInput(buffer: buffer, bufferStartTime: startTime))
+    // startFrame は全体の時間軸のフレーム。最初に渡した音声をこの解析器の 0 にする。
+    func feed(_ buffer: AVAudioPCMBuffer, startFrame: Int64) {
+        guard let input, let rate = format?.sampleRate else { return }
+        endLock.lock()
+        let origin = originFrame ?? startFrame
+        originFrame = origin
+        endLock.unlock()
+        input.yield(AnalyzerInput(buffer: buffer, bufferStartTime: CMTime(value: startFrame - origin, timescale: CMTimeScale(rate))))
     }
 
-    // 区切りで、このセッションを終える。through までを確定させて解析を終え（文書の finalizeAndFinish(through:)）、2 つの
-    // 結果の列を読み終えるまで戻らない。文書の finish(after:):「At the return of this method, the modules' result streams
-    // will have ended … the application can read any results the modules have already published」。結果を読む Task が
-    // 抜けたことが、through までの確定を全部読んだ合図になる。finalize(through:) だけでは、アプリが読み終えたことが
-    // 分からない（文書: the application may not have consumed them from the results stream yet）。
-    func finish(through: CMTime) async throws {
+    // 区切りで、このセッションを終える。throughFrame（全体の時間軸の、渡し終えた最後のサンプル）までを確定させて解析を
+    // 終え（文書の finalizeAndFinish(through:)）、2 つの結果の列を読み終えるまで戻らない。文書の finish(after:):「At the
+    // return of this method, the modules' result streams will have ended … the application can read any results the
+    // modules have already published」。結果を読む Task が抜けたことが、through までの確定を全部読んだ合図になる。
+    // finalize(through:) だけでは、アプリが読み終えたことが分からない（文書: the application may not have consumed them
+    // from the results stream yet）。戻るまでの時間の上限は文書に無いので、打ち切らない。戻ったときと、Task が抜けた
+    // ときに 1 行ずつ log に出し、戻らない間は waiting で SrdSpeech がログに出す。終えたら、解析器と module を解放する。
+    func finish(throughFrame: Int64, log: @Sendable (String) -> Void) async throws {
         endLock.lock()
         finishing = true
+        let local = max(0, throughFrame - (originFrame ?? throughFrame))
         endLock.unlock()
-        defer {
-            input?.finish()
-            input = nil
-        }
+        let rate = format?.sampleRate ?? 1
+        defer { release() }
+        let started = ProcessInfo.processInfo.systemUptime
+        func since() -> String { String(format: "%.2f", ProcessInfo.processInfo.systemUptime - started) }
+        setWaiting("finalizeAndFinish(through:) が戻っていない")
         do {
-            try await analyzer?.finalizeAndFinish(through: through)
+            try await analyzer?.finalizeAndFinish(through: CMTime(value: local, timescale: CMTimeScale(rate)))
+            log("finalizeAndFinish(through:) が戻った: \(since()) 秒")
         } catch {
+            log("finalizeAndFinish(through:) が失敗した: \(since()) 秒。\(error)")
             await analyzer?.cancelAndFinishNow()
-            await displayTask?.value
-            await bodyTask?.value
+            await drain(log: log, since: since)
             throw error
         }
+        await drain(log: log, since: since)
+    }
+
+    private func drain(log: @Sendable (String) -> Void, since: () -> String) async {
+        setWaiting("結果を読む Task（表示用）が抜けていない")
         await displayTask?.value
+        log("結果を読む Task（表示用）が抜けた: \(since()) 秒")
+        setWaiting("結果を読む Task（本文用）が抜けていない")
         await bodyTask?.value
+        log("結果を読む Task（本文用）が抜けた: \(since()) 秒")
+        setWaiting(nil)
+    }
+
+    private func setWaiting(_ what: String?) {
+        endLock.lock()
+        waitingFor = what.map { ($0, ProcessInfo.processInfo.systemUptime) }
+        endLock.unlock()
     }
 
     // 区切りのほかで終わった・失敗したセッションを捨てる（文書の Respond to errors: terminate the input sequence）。
@@ -274,8 +320,21 @@ final class SpeechPipeline: @unchecked Sendable {
         finishing = true
         endLock.unlock()
         input?.finish()
-        input = nil
         await analyzer?.cancelAndFinishNow()
+        release()
+    }
+
+    // 解析器、2 つの SpeechTranscriber（解析器と結果を読む Task が持つ）、結果を読む Task、入力の列を手放す。新しい解析器を
+    // 作る前に呼ぶ。終えたが解放していない解析器が、同時に動かせる解析の数に数えられるかは、文書に書いていないため
+    // （文書: The system normally limits simultaneous analyses …）。
+    private func release() {
+        input?.finish()
+        input = nil
+        analyzer = nil
+        displayTask = nil
+        bodyTask = nil
+        progressObservation = nil
+        setWaiting(nil)
     }
 
     static func describe(_ format: AVAudioFormat) -> String {
