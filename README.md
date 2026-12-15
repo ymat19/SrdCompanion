@@ -11,7 +11,7 @@ Spatial Reality Display（Sony ELF-MN1）向けの AI コンパニオンであ�
 | 自前で実装するもの | 内容 |
 |---|---|
 | Swift プラグイン | SpeechAnalyzer を ChatdollKit に接続する |
-| VAD の観測（Item 47） | Swift プラグインが、変換後の音声を sherpa-onnx の SherpaOnnxVoiceActivityDetectorWrapper（モデルは silero-vad v6.2.1）に渡し、確定した区間をログに出力する。区切りには使わない。sherpa-onnx は、XcodePostprocess が Swift Package として UnityFramework にリンクする |
+| VAD による区切り（Item 47） | Swift プラグインが、変換後の音声を sherpa-onnx の SherpaOnnxVoiceActivityDetectorWrapper（モデルは silero-vad v6.2.1）に渡し、VAD が返した発話区間の終わりでも発話を区切る。確定した区間はログに出力する。sherpa-onnx は、XcodePostprocess が Swift Package として UnityFramework にリンクする |
 | 表示先の切り替え | ELF-MN1 と端末の画面とで、表示先を切り替える |
 | View Space に収める計算 | アバター全体が ELF-MN1 の View Space に収まるように、大きさと位置を計算する |
 | 部屋の壁と床 | View Space の箱の面に配置する。部屋の面、マテリアル、スポットライト、ライトの設定値は、Unity の Prefab（Room.prefab）で定義する。コードは、ELF-MN1 を接続するたびに面を箱に合わせる数十行だけを RoomFaces に書く |

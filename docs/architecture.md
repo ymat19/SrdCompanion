@@ -201,17 +201,19 @@ Unity が再生する音声に効果があるかどうかは、Apple の文書�
 - 音声を扱うスレッドの負荷: feed は、obsLevel を集計し、行の文字列を作る処理を、lock を外したあとに行う。位置は別の positionLock で守るので、emit は既存の lock を取らない。
 - 送る量: 音声認識が動いている間は常に送る（発話の前後だけに絞る処理は入れない）。obsLevel だけで 1 時間に 3,600 行で、1 日動かし続けると約 86MB と見積もっている（仮説。デプロイ後に Sentry の利用量で確認する）。Sentry のログの枠は月 5GB である。
 
-発話の終わりを VAD で判断できるかを観測するため、次のログを出力する（Item 47）。区切りの判断と区切りの処理（checkTurn）は変更しない。
+発話の区切りには、sherpa-onnx の VAD も使う（Item 47）。区切る条件は、「VAD が発話区間の終わりを返した」と「checkTurn が成り立った」の、早いほうである。checkTurn は残すので、VAD が動作しない場合や発話を検出しない場合は、VAD を追加する前と同じ動作になる。
 
 - SrdSpeech.swift は、16000Hz に変換したあとの音声を、sherpa-onnx v2.0.4 の SherpaOnnxVoiceActivityDetectorWrapper に 512 サンプルずつ渡す。音声認識を停止している間も渡す。sherpa-onnx は、XcodePostprocess が Swift Package として UnityFramework にリンクする。
-- モデルは、snakers4/silero-vad の v6.2.1 のタグにある silero_vad.onnx（MIT）である。素材リポジトリに置き、assets.txt で StreamingAssets/Vad/ にコピーする。ファイルが無ければ VAD を作らず、会話の動作は変わらない。
-- 設定値は、Swift のラッパーの既定値（threshold 0.5、無音 0.25 秒、最短の発話 0.5 秒、窓 512）を使う。最長の発話は、sherpa-onnx の C++ の既定値 20 秒を渡す。区間が 19.428 秒から 20 秒の間に達すると、sherpa-onnx は、しきい値を 0.90 に、最短の無音を 0.1 秒に差し替える。そのため、19.428 秒以上の区間は、0.4 秒と 0.8 秒で区切った場合の計算に使わない。
+- モデルは、snakers4/silero-vad の v6.2.1 のタグにある silero_vad.onnx（MIT）である。素材リポジトリに置き、assets.txt で StreamingAssets/Vad/ にコピーする。ファイルが無ければ VAD を作らず、checkTurn だけで区切る。
+- 最短の無音と最短の発話には、ChatdollKit の AIAvatar が ChangeSessionConfig で渡す値（無音時間と最短の録音時間）を使う。sherpa-onnx の VAD には、作ったあとで設定を変える API が無いので、値が変わるたびに VAD を新しく作る。しきい値と窓は、Swift のラッパーの既定値（threshold 0.5、窓 512）を使う。最長の発話は、sherpa-onnx の C++ の既定値 20 秒を渡す。区間の長さが「20 秒 − 0.072 秒 − 最短の発話」に達すると、sherpa-onnx は、しきい値を 0.90 に、最短の無音を 0.1 秒に差し替える。obsVad の行に、その長さに達したかを出力する。
+- VAD が発話区間の終わりを返したら、その時点までに渡した音声の位置で、finalizeAndFinish(through:) を呼ぶ。次の解析器に渡し直す音声は、checkTurn で区切る場合と同じく、最後の語の終わりから後である。VAD で区切った場合は、carry の判断（確定させたら語の無い長さが ChatdollKit の無音時間に足りないので、次の解析器の結果とつなぐ）をしない。VAD が音声で無音を確認しているためである。前に区切りを始めた位置より前に終わった区間では、区切らない。
+- turnInfo の行に、どちらの条件で区切ったか（VAD か checkTurn か）を出力する。
 - sherpa-onnx に排他制御が無いので、VAD の呼び出しは、すべてタップのスレッドの feed から、専用の vadLock の中で行う。エンジンを再起動したときと、音声の形式が 16000Hz、1ch でなくなったときは、次の feed で VAD をリセットする。
 
 | 行 | 出力する値 | 出力する時点 |
 |---|---|---|
-| vadModel | モデルのパス、大きさ、作成の結果、設定値 | 起動時に 1 回 |
-| obsVad | 確定した区間の通し番号、始まりと終わり（全体の時間軸の秒）、長さ、直前の区間との間隔、確定した時点の位置と終わりからの遅れ、19.428 秒以上か、VAD の start と n | 区間が確定するたび |
+| vadModel | モデルのパス、大きさ、作成の結果、設定値 | アプリの開始時と、ChatdollKit の値が変わって VAD を新しく作るたび |
+| obsVad | 確定した区間の通し番号、始まりと終わり（全体の時間軸の秒）、長さ、直前の区間との間隔、確定した時点の位置と終わりからの遅れ、最長の発話の条件に達する長さ以上か、VAD の start と n | 区間が確定するたび |
 | obsVad（開始） | 発話区間に入った時点の位置 | 発話区間に入るたび |
 | obsVadTime | acceptWaveform の回数、渡した音声の秒、推論の合計と最大のミリ秒 | 音声約 1 秒ごと |
 | vadReset | 理由（エンジンの再起動、形式の変更）、flush で確定した区間の数、新しい原点 | リセットのたび |
