@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Concurrent;
 using System.Runtime.InteropServices;
+using ChatdollKit.LLM;
+using ChatdollKit.Model;
 using ChatdollKit.SpeechListener;
 using Cysharp.Threading.Tasks;
 using UnityEngine;
@@ -22,6 +24,13 @@ namespace SrdCompanion
     // （CompanionScreen）に配り、話し終えたとみなした文を ChatdollKit の AIAvatar に渡す。AIAvatar は同じ
     // GameObject の ISpeechListener を Awake で探すので、AIAvatar と同じ GameObject に置く。マイクは Swift 側の
     // AVAudioEngine が持つ。
+    //
+    // 返答の音声が鳴り始めるまでは聞き取りを続け、その間に確定した後続の発話は、前の発話と連結して AIAvatar に渡し直す
+    // （AIAvatar の StartDialogAsync が、前の対話を取り消す）。AIAvatar は要求を受けた時点で StopListening を呼ぶが
+    // （MicrophoneMuteBy が StopListener）、その時点ではまだ音声が鳴っておらず、エコーが無いので、ここでは止めない。
+    // 止めるのは、SpeechController の AudioSource が鳴り始めた時点。ChatdollKit の mergeRequestThreshold を使わないのは、
+    // 秒数で判断し、英語の固定の文を本文に足すため。HandlePlayingSamples を使わないのは、設定すると Say の再生の分岐が
+    // 変わるため（SpeechController.cs:83〜137）。
     public sealed class SpeechAnalyzerListener : MonoBehaviour, ISpeechListener
     {
         // ChatdollKit の AIAvatar が ChangeSessionConfig で渡した、録音を止める無音の秒と、認識に渡す最短の秒。
@@ -34,7 +43,12 @@ namespace SrdCompanion
         delegate void NativeEvent(IntPtr json);
         static readonly ConcurrentQueue<SrdSpeechEvent> events = new();
 
-        public bool IsEnabled { get; set; } = true;
+        // ミュートと試し聞きの間は false。AIAvatar は Awake でこの値を見て、使うリスナーを選ぶ。
+        public bool IsEnabled
+        {
+            get => !muted && !previewing;
+            set => SetMuted(!value);
+        }
         public Func<string, UniTask> OnRecognized { get; set; }
         public Action OnBargeIn { get; set; }
         public Func<string, float, bool> BargeInCondition { get; set; }
@@ -56,24 +70,81 @@ namespace SrdCompanion
 #endif
         }
 
+        // 聞き取りの状態。聞き取ってよいのは、ミュート中でなく、試し聞きの再生中でなく、返答の音声が鳴り始めていないとき。
+        bool muted;
+        bool previewing;
+        bool replyStarted;
+        // AIAvatar が StopListening を呼んだ回数から、StartListening を呼んだ回数を引いた数（開いている対話の数）。
+        // 連結で取り消された前の対話の StartListening は、新しい対話の StopListening より後に呼ばれるので、数えないと、
+        // 前の対話が終わった時点で、返答の状態を消してしまう。
+        int openDialogs;
+        int stopCalls;
+        // 返答の音声が鳴る前に後続の発話が来たら、これに連結して渡し直す。null なら連結しない。
+        string pendingText;
+        int mergeCount;
+        // ScreenMessageWindow が利用者の発言を出すときに、書き換える前半の文（CompanionScreen.ShowUserMessage が使う）。
+        string replacingText;
+        // いまの対話で、声の無い項目（身振りと表情だけ）を表示した数（取り消した返答の身振りが残った回数のログに使う）。
+        int voicelessShown;
+        AudioSource replyAudio;
+
+        // AIAvatar が対話の終わり（OnEndAsync）で呼ぶ。
         public void StartListening(bool stopBeforeStart = false)
         {
-            // ミュートの間（IsEnabled が false）は、ChatdollKit が返答のあとに呼んでも、聞き取りに戻さない。
-            if (!IsEnabled) return;
-            SetListening(true);
+            openDialogs = Math.Max(0, openDialogs - 1);
+            if (openDialogs > 0) return;
+            replyStarted = false;
+            ClearPending("対話が終わった");
+            ApplyListening("対話が終わった");
         }
 
+        // AIAvatar が要求を受けた時点（OnRequestRecievedAsync）で呼ぶ。返答の音声が鳴るまでは止めない。
         public void StopListening()
         {
-            SetListening(false);
+            openDialogs++;
+            stopCalls++;
         }
 
-        void SetListening(bool listening)
+        // CompanionScreen のミュートのボタンから呼ぶ。
+        public void SetMuted(bool value)
         {
+            muted = value;
+            ApplyListening(value ? "ミュート" : "ミュートの解除");
+        }
+
+        // CompanionScreen の試し聞きの前後で呼ぶ。試し聞きは返答を取り消すので、連結用の文も消す。
+        public void SetPreviewing(bool value)
+        {
+            previewing = value;
+            if (value) ClearPending("試し聞き");
+            ApplyListening(value ? "試し聞きの開始" : "試し聞きの終わり");
+        }
+
+        // CompanionScreen の「止める」ボタンから、AIAvatar.StopChat の前に呼ぶ。
+        public void ClearPending(string reason)
+        {
+            if (pendingText == null) return;
+            Debug.Log($"[SpeechAnalyzerListener] 連結用の文（{pendingText.Length} 文字）を消した: {reason}");
+            pendingText = null;
+        }
+
+        // CompanionScreen.ShowUserMessage が呼ぶ。連結して渡し直した直後なら、書き換える前半の文を返す。
+        public string TakeReplacingText()
+        {
+            var text = replacingText;
+            replacingText = null;
+            return text;
+        }
+
+        bool ShouldListen => !muted && !previewing && !replyStarted;
+
+        // 聞き取りを再開してよいかの判断は、ここだけで行う。
+        void ApplyListening(string reason)
+        {
+            var listening = ShouldListen;
+            if (listening == IsRecording) return;
             IsRecording = listening;
-            // ミュート（CompanionScreen が IsEnabled を false にしてから StopListening を呼ぶ）と、返答の間の停止を、
-            // Sentry のログで見分けられるよう、理由を分けて出す。
-            Debug.Log($"[SpeechAnalyzerListener] {(listening ? "聞き取りに戻した" : IsEnabled ? "返答の間、聞き取りを止めた" : "ミュートで、聞き取りを止めた")}");
+            Debug.Log($"[SpeechAnalyzerListener] {(listening ? "聞き取りに戻した" : "聞き取りを止めた")}: {reason}（ミュート {muted}、試し聞き {previewing}、返答の再生 {replyStarted}、開いている対話 {openDialogs}）");
 #if UNITY_IOS && !UNITY_EDITOR
             SrdSpeech_SetListening(listening ? 1 : 0);
 #endif
@@ -81,6 +152,18 @@ namespace SrdCompanion
 
         void Start()
         {
+            // AIAvatar が Awake で設定した処理を残したまま重ねる（AvatarGestures と同じ手順）。
+            replyAudio = GetComponent<SpeechController>()?.AudioSource;
+            var contentProcessor = GetComponent<LLMContentProcessor>();
+            if (contentProcessor != null)
+            {
+                var show = contentProcessor.ShowContentItemAsync;
+                contentProcessor.ShowContentItemAsync = async (item, token) =>
+                {
+                    if (item.Data is AnimatedVoiceRequest request && !HasVoice(request)) voicelessShown++;
+                    if (show != null) await show(item, token);
+                };
+            }
 #if UNITY_IOS && !UNITY_EDITOR
             SrdSpeech_Start(OnNativeEvent, "ja-JP");
 #else
@@ -90,6 +173,15 @@ namespace SrdCompanion
 
         void Update()
         {
+            // 先に、返答の音声が鳴り始めたかを見る。鳴り始めたフレームでは、そのあとの turn を連結しない。
+            // 試し聞きは同じ AudioSource で鳴るので、試し聞き中は見ない。
+            if (!replyStarted && openDialogs > 0 && !previewing && replyAudio != null && replyAudio.isPlaying)
+            {
+                replyStarted = true;
+                Debug.Log("[SpeechAnalyzerListener] 返答の音声が鳴り始めた");
+                ClearPending("返答の音声が鳴り始めた");
+                ApplyListening("返答の音声が鳴り始めた");
+            }
             while (events.TryDequeue(out var e))
             {
                 Log(e);
@@ -99,6 +191,18 @@ namespace SrdCompanion
                     Deliver(e.text);
                 }
             }
+        }
+
+        static bool HasVoice(AnimatedVoiceRequest request)
+        {
+            foreach (var animatedVoice in request.AnimatedVoices)
+            {
+                foreach (var voice in animatedVoice.Voices)
+                {
+                    if (!string.IsNullOrWhiteSpace(voice.Text)) return true;
+                }
+            }
+            return false;
         }
 
         static void Log(SrdSpeechEvent e)
@@ -135,7 +239,36 @@ namespace SrdCompanion
                 Debug.LogError("[SpeechAnalyzerListener] AIAvatar がこの ISpeechListener を登録していないので、文を捨てた");
                 return;
             }
-            OnRecognized(text).Forget();
+            // 聞き取りを止めている間に、キューに残っていた turn は渡さない（ミュート、試し聞き、返答の再生中）。
+            if (!ShouldListen)
+            {
+                Debug.Log($"[SpeechAnalyzerListener] 聞き取りを止めている間にキューに入った発話（{text.Length} 文字）を破棄した（ミュート {muted}、試し聞き {previewing}、返答の再生 {replyStarted}）");
+                return;
+            }
+            var request = text;
+            if (pendingText != null && openDialogs > 0)
+            {
+                // 後続の発話（返答の音声が鳴る前）。区切り文字を挟まずに連結する（SpeechTranscriber が出力した文字列を加工しない）。
+                request = pendingText + text;
+                replacingText = pendingText;
+                mergeCount++;
+                Debug.Log($"[SpeechAnalyzerListener] 返答の音声が鳴る前の発話を、前の発話と連結して送り直す（連結 {mergeCount} 回目、前 {pendingText.Length} 文字 + 後 {text.Length} 文字）");
+                if (voicelessShown > 0)
+                {
+                    Debug.Log($"[SpeechAnalyzerListener] 取り消す返答で、声の無い項目を {voicelessShown} 件表示していた");
+                }
+            }
+            voicelessShown = 0;
+            var before = stopCalls;
+            pendingText = request;
+            OnRecognized(request).Forget();
+            // AIAvatar が対話を始めれば、OnRecognized から同期で StopListening が呼ばれる。呼ばれなければ、対話を始めなかった
+            // （Idle と Sleep で句読点だけの文など）ので、連結用の文を消す。
+            if (stopCalls == before)
+            {
+                replacingText = null;
+                ClearPending("AIAvatar が対話を始めなかった");
+            }
         }
 
         // Swift はメインスレッドから呼ぶが、受け取ったら積むだけにし、Update で処理する。

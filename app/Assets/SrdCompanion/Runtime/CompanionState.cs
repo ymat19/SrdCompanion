@@ -56,6 +56,22 @@ namespace SrdCompanion
             Changed?.Invoke();
         }
 
+        // 後続の発話を連結して送り直したとき（返答の音声が鳴る前）に呼ぶ。最後の利用者の発言が previous なら text に書き換え、
+        // そのあとに続くアバターの吹き出し（取り消した返答の 1 文目。OnSayStart で出る）を消す。条件に合わなければ false。
+        public bool ReplaceLastUserMessage(string previous, string text)
+        {
+            var index = Conversation.FindLastIndex(m => m.Speaker == Speaker.User);
+            if (index < 0 || Conversation[index].Text != previous) return false;
+            var removed = Conversation.Count - index - 1;
+            Conversation[index].Text = text;
+            Conversation.RemoveRange(index + 1, removed);
+            if (removed > 0) UnityEngine.Debug.Log($"[CompanionState] 取り消した返答の吹き出しを {removed} 件消した");
+            errorShownThisTurn = false;
+            ErrorMessage = null;
+            Changed?.Invoke();
+            return true;
+        }
+
         // 返答は文ごとに届くので、利用者の発言のあとの最初の文で新しい吹き出しを作り、続きはそこに足す。
         public void AddAvatarSentence(string text)
         {
