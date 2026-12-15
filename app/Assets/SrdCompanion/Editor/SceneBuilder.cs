@@ -83,6 +83,7 @@ namespace SrdCompanion.Editor
             AddLipSync(avatar);
             avatar.AddComponent<VRMFaceExpressionProxy>();
             avatar.AddComponent<VRMBlink>();
+            avatar.AddComponent<FaceBlendShapeSum>();
 
             Set(avatar.AddComponent<AIAvatarKitService>(),
                 ("_IsEnabled", true),
