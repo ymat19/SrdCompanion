@@ -57,18 +57,23 @@ flowchart LR
 
 音声のセッション（AVAudioSession）は、マイクを持つ Swift 側（SrdSpeech.swift）が 1 か所で決める。playAndRecord の既定の出力は受話口なので、defaultToSpeaker を付けて、Unity が鳴らす返答の声を内蔵スピーカーから出す。Unity の Player Settings の Prepare iOS for Recording と Force iOS Speakers when Recording は、Unity が自分でセッションを設定し直すときに Swift の設定と食い違わないよう、同じ向き（録音つき、スピーカー）にそろえておくだけで、決めるのは Swift である。
 
-音声のセッションを設定・有効にできない（setCategory か setActive(true) が失敗する）ときは、聞き取りを止めたままにせず、前面にいる間に設定し直す。
+AVAudioSession の設定か有効化（setCategory か setActive(true)）に失敗しても、聞き取りを停止したままにしない。アプリがフォアグラウンドにいる間に、再設定と再有効化を試みる。
 
-- **起動**: 起動の直後に失敗しても、通知の登録と 250ms ごとの確認に進む。起動の直後に失敗した例は、Sentry の SRDCOMPANION-APP-7（ビルド 368、setActive が 561015905）。
-- **有効にし直す時点**: 前面に戻ったとき（didBecomeActive）と、前面にいて割り込みの最中でない間の確認のたびに、有効にできていなければ setCategory と setActive を呼び直す。回数や時間で打ち切らない。
-- **割り込み**: Apple の文書「Handling audio interruptions」の手順に合わせる。
-  - began では有効にし直さない（文書の例:「An interruption began. Update the UI as necessary.」）。割り込みの最中は、確認のたびにも呼ばない。
-  - ended で InterruptionOptions に shouldResume があれば、有効にし直す。
-  - shouldResume が無い ended では有効にし直さず（文書の例:「An interruption ended. Don't resume playback.」）、次に前面に戻ったとき（didBecomeActive）に有効にし直す。いつ再開するかは文書に書いていない（未確定）。文書の shouldResume は「Apps that don't require user input to begin audio playback (such as games) can ignore this flag」とも書く。
-  - プロセスの一時停止でセッションが外された知らせ（began で AVAudioSessionInterruptionWasSuspendedKey が true。文書: 再開したあとに遅れて来る）は、割り込みの最中として扱わず、前面にいれば有効にし直す。前面に戻ったあとに来ることがあり、割り込みの最中として扱うと、次に前面に戻るまで聞き取りが止まるため。この扱いは文書に書いていない（未確定）。
-- **前提**: 前面に戻ったあとに呼び直せば成功することは、Apple の文書に書いていない（未確定）。文書が書くのは失敗の条件で、setActive(_:options:) は、優先度の高いセッション（通話など）があり、どちらも mix しないとき、AVAudioSession.ErrorCode の cannotStartPlaying は「in the background and using a category that doesn't allow background audio」のときである（このアプリは audio のバックグラウンドモードを持たない）。
-- **ログ**: 設定・有効にできなかった理由が変わったときと、有効にし直せたときに 1 行ずつ出す。割り込みの始まりと終わり（shouldResume の有無）も 1 行ずつ出す。
-- **画面**: 「声を聞き取れませんでした」の表示は、有効にし直せても、利用者の次の発言まで消えない（CompanionState.ErrorMessage は AddUserMessage でだけ消える）。
+- **起動直後**: 失敗しても run を抜けず、通知の登録と 250ms ごとの確認に進む。実際に起きた例は Sentry の SRDCOMPANION-APP-7（ビルド 368、setActive が 561015905 で失敗）。
+- **再有効化のタイミング**: フォアグラウンドに戻ったとき（didBecomeActive）と、フォアグラウンドにいて割り込み中でなければ、250ms ごとの確認のたびに、setCategory と setActive を呼び直す。回数や時間で打ち切らない。
+- **割り込み**: Apple の文書「Handling audio interruptions」（https://developer.apple.com/documentation/avfaudio/handling-audio-interruptions）の手順に合わせる。
+  - began では再有効化しない（文書の例:「An interruption began. Update the UI as necessary.」）。割り込み中は、250ms ごとの確認でも setActive を呼ばない。
+  - ended では、InterruptionOptions の shouldResume の有無にかかわらず再有効化する。このアプリは、利用者の操作なしに聞き取りを続ける。Apple の文書は、shouldResume について「Apps that don't require user input to begin audio playback (such as games) can ignore this flag and resume playback when an interruption ends.」と書いている（https://developer.apple.com/documentation/avfaudio/avaudiosession/interruptionoptions/shouldresume）。再有効化に失敗したら、250ms ごとの確認でリトライする。
+  - プロセスのサスペンドでセッションが非アクティブになったことを示す通知（began で AVAudioSessionInterruptionWasSuspendedKey が true）は、割り込み中として扱わない。フォアグラウンドにいれば、その場で再有効化する。この通知は、アプリの再開後に遅れて来る（interruptionNotification の文書）。フォアグラウンドに戻ったあとに来ることがあり、割り込み中として扱うと、次にフォアグラウンドに戻るまで聞き取りが止まる。この扱いは Apple の文書に書かれていない（未確定）。
+- **残っている制約**: ended が来なかった割り込みは、次の didBecomeActive で終わったとみなして再有効化する。Apple の文書「Handling audio interruptions」は、legacy の割り込みの通知について、システムが end を通知できない場合がある（「the system can't deliver an end event」）と書いている。
+  - 発生条件: 割り込みの ended が通知されず、アプリがフォアグラウンドにいたままのとき。
+  - 利用者から見た動作: 割り込みが終わっても、アプリを一度バックグラウンドに移して戻すまで、アバターは話しかけに反応しない。
+  - こちらで決めた秒数で割り込みの終了を推定する処理は追加しない。
+- **前提**: フォアグラウンドに戻ったあとに呼び直せば成功する、とは Apple の文書に書かれていない（未確定）。文書に書かれているのは失敗の条件だけである。
+  - setActive(_:options:): 優先度の高いセッション（通話など）があり、どちらも mix しないとき。
+  - AVAudioSession.ErrorCode.cannotStartPlaying:「in the background and using a category that doesn't allow background audio」のとき。このアプリは UIBackgroundModes に audio を設定していない（ProjectConfig.cs:73 が追加するのは ExternalAccessoryCommunication だけ）。
+- **ログ**: 設定か有効化に失敗した理由が変わったときと、再有効化できたときに 1 行ずつ出す。割り込みの開始と終了（shouldResume の有無）も 1 行ずつ出す。
+- **画面**: 「声を聞き取れませんでした」の表示は、再有効化できても、利用者が次に発言するまで消えない（CompanionState.ErrorMessage を消すのは AddUserMessage だけ）。
 
 発話の区切り（話し終えたとみなして、文を ChatdollKit に渡す時点）は、次のとおり決める。値は ChatdollKit の作者の値で、こちらでは決めない。
 

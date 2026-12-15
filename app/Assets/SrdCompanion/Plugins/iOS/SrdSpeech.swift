@@ -141,10 +141,10 @@ final class SrdSpeech: @unchecked Sendable {
     private var sessionActive = false
     // setCategory（applyCategory）が成功したか。失敗していれば、activateSession が setActive の前に設定し直す。
     private var categoryApplied = false
-    // 割り込みの状態。Apple の文書「Handling audio interruptions」の手順に合わせ、began では有効にし直さず、ended で
-    // shouldResume があれば有効にし直す。shouldResume が無い ended のあとは、次の didBecomeActive まで有効にし直さない。
-    // メインスレッドだけが触る。
-    private enum InterruptionState { case none, ongoing, endedWithoutResume }
+    // 割り込みの状態。Apple の文書「Handling audio interruptions」の手順に合わせ、began では有効にし直さない。ended では、
+    // shouldResume の有無にかかわらず有効にし直す。理由は、observe で ended を処理する箇所に書いた。ended が通知されなかった
+    // 場合は、次の didBecomeActive で有効にし直す。メインスレッドだけが触る。
+    private enum InterruptionState { case none, ongoing }
     private var interruption = InterruptionState.none
     // 有効にできなかった理由が前と同じなら、250ms ごとに同じ行を出さない。メインスレッドだけが触る。
     private var lastSessionProblem: String?
@@ -235,10 +235,9 @@ final class SrdSpeech: @unchecked Sendable {
             return
         }
         let session = AVAudioSession.sharedInstance()
-        // セッションを有効にできていなければ、前面にいる間、ここで有効にし直す。前面にいるまま失敗した場合は
-        // didBecomeActive が来ないため。割り込みの最中と、shouldResume の無い終わりのあとは呼ばない（Apple の文書
-        // 「Handling audio interruptions」: began では「Update the UI as necessary」、shouldResume の無い ended では
-        // 「Don't resume playback」）。
+        // セッションを有効にできていなければ、フォアグラウンドにいる間、ここで有効にし直す。フォアグラウンドのまま
+        // 失敗した場合は、didBecomeActive が来ないため。割り込み中は呼ばない（Apple の文書「Handling audio interruptions」:
+        // began では「Update the UI as necessary」）。
         if !sessionActive {
             guard interruption == .none, activateSession(session, reason) else { return }
         }
@@ -440,8 +439,9 @@ final class SrdSpeech: @unchecked Sendable {
             guard let self else { return }
             emit("app", "前面に戻った（エンジン \(engine.isRunning ? "running" : "stopped")）: \(Self.describe(session))")
             MainActor.assumeIsolated {
-                // shouldResume の無い割り込みの終わりのあとも、前面に戻ったら有効にし直す（文書に、この場合にいつ
-                // 再開するかは書いていない。未確定）。
+                // ended が通知されなかった割り込みも、フォアグラウンドに戻ったら終わったとみなして有効にし直す。Apple の文書
+                // 「Handling audio interruptions」は、legacy の通知について「the system can't deliver an end event」場合が
+                // あると書いている。
                 self.interruption = .none
                 _ = self.activateSession(session, "became active")
                 self.restartEngineIfStopped("became active")
@@ -478,14 +478,14 @@ final class SrdSpeech: @unchecked Sendable {
                         self.emit("session", "割り込みが始まった。終わるまで有効にし直さない")
                     }
                 case .ended:
-                    if options.contains(.shouldResume) {
-                        self.interruption = .none
-                        self.emit("session", "割り込みが終わった（shouldResume）。有効にし直す")
-                        self.restartEngineIfStopped("interruption ended")
-                    } else {
-                        self.interruption = .endedWithoutResume
-                        self.emit("session", "割り込みが終わった（shouldResume なし）。次に前面に戻ったときに有効にし直す")
-                    }
+                    // shouldResume の有無にかかわらず、有効にし直す。このアプリは、利用者の操作なしに聞き取りを続ける。
+                    // Apple の文書（https://developer.apple.com/documentation/avfaudio/avaudiosession/interruptionoptions/shouldresume）:
+                    // 「Apps that don't require user input to begin audio playback (such as games) can ignore this flag and
+                    // resume playback when an interruption ends.」。失敗したら、フォアグラウンドにいる間、250ms ごとの
+                    // restartEngineIfStopped がリトライする。
+                    self.interruption = .none
+                    self.emit("session", "割り込みが終わった（shouldResume \(options.contains(.shouldResume) ? "あり" : "なし")）。有効にし直す")
+                    self.restartEngineIfStopped("interruption ended")
                 default:
                     self.emit("session", "割り込みの通知（種類が読めない）")
                 }
