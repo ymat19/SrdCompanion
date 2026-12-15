@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using System.Linq;
 using ChatdollKit;
 using ChatdollKit.Dialog;
+using Cysharp.Threading.Tasks;
 using Unity.AppUI.UI;
 using UnityEngine;
 using UnityEngine.UIElements;
@@ -41,6 +42,29 @@ namespace SrdCompanion
         [SerializeField] SpeechAnalyzerListener listener;
         [SerializeField] string avatarDisplayName;
         [SerializeField] string buildInfo;
+        [SerializeField] ReportingSpeechSynthesizer synthesizer;
+        // 選べる声の一覧（Voices.json。アバターごとではないので IMERIS.json とは別）。
+        [SerializeField] TextAsset voices;
+
+        const string VoicePrefsKey = "SrdCompanion.VoiceId";
+        const string VoiceSampleText = "おかえり。今日はどんな一日だった？";
+
+        [System.Serializable]
+        sealed class VoiceList
+        {
+            public string defaultVoice;
+            public Voice[] voices;
+        }
+
+        [System.Serializable]
+        sealed class Voice
+        {
+            public string id;
+            public string name;
+        }
+
+        VoiceList voiceList;
+        System.Threading.CancellationTokenSource sampleCancel;
 
         public CompanionState State { get; } = new();
 
@@ -67,6 +91,11 @@ namespace SrdCompanion
         {
             Build();
             State.SetDiagnostic("ビルド", buildInfo);
+            voiceList = JsonUtility.FromJson<VoiceList>(voices.text);
+            var saved = PlayerPrefs.GetString(VoicePrefsKey, "");
+            var voice = voiceList.voices.FirstOrDefault(v => v.id == saved) ?? voiceList.voices.First(v => v.id == voiceList.defaultVoice);
+            synthesizer.VoiceId = voice.id;
+            Debug.Log($"[Voice] 選んでいる声: {voice.id}（{voice.name}）{(saved == voice.id ? "" : "。保存が無いか一覧に無いので既定")}");
             State.Changed += Render;
             listener.NativeEventReceived += Receive;
             // AIAvatar は自分の Awake で、エラーのときに声と表情を返す既定の処理を入れる。それを残したまま、ここでも受ける。
@@ -439,7 +468,77 @@ namespace SrdCompanion
 
         void OpenMenu(VisualElement anchor)
         {
-            MenuBuilder.Build(anchor).AddAction(0, "これまでの会話", "chat-circle-text", _ => OpenHistory()).Show();
+            MenuBuilder.Build(anchor)
+                .AddAction(0, "これまでの会話", "chat-circle-text", _ => OpenHistory())
+                .AddAction(1, "声", "user-sound", _ => OpenVoices())
+                .Show();
+        }
+
+        // 声の一覧（ChatGPT の Settings > Voice、iPhone の設定 > Siri > 声 の、縦の一覧から 1 つ選ぶ型）を、履歴と同じ Tray に、
+        // App UI の RadioGroup と Radio で出す（App UI の Navigation のサンプルの設定の画面と同じ組み方）。
+        void OpenVoices()
+        {
+            var list = new ScrollView(ScrollViewMode.Vertical) { horizontalScrollerVisibility = ScrollerVisibility.Hidden };
+            // 左右の余白は、履歴の Tray と同じ（App UI の sizing のトークン）。
+            list.contentContainer.AddToClassList("companion-messages");
+            var group = new RadioGroup();
+            foreach (var voice in voiceList.voices)
+            {
+                var radio = new Radio { label = voice.name, key = voice.id };
+                // 選んでいる行をもう一度押しても値は変わらず ChangeEvent が来ないので、押すたびの知らせで試し聞きする。
+                radio.clickable.clicked += () => SelectVoice(voice);
+                group.Add(radio);
+            }
+            group.SetValueWithoutNotify(synthesizer.VoiceId);
+            list.Add(group);
+            Tray.Build(panel, list).Show();
+        }
+
+        void SelectVoice(Voice voice)
+        {
+            if (synthesizer.VoiceId != voice.id)
+            {
+                synthesizer.VoiceId = voice.id;
+                PlayerPrefs.SetString(VoicePrefsKey, voice.id);
+                PlayerPrefs.Save();
+                Debug.Log($"[Voice] 声を選んだ: {voice.id}（{voice.name}）");
+            }
+            PlaySample(voice).Forget();
+        }
+
+        // 試し聞き。返答の途中なら「止める」と同じく返答を止め、1 つの返答の中で声が変わらないようにする。鳴らす間は、
+        // 試し聞きの声をマイクが拾って会話が始まらないよう、ミュートと同じく聞き取りを止める（ISpeechListener.IsEnabled）。
+        // 前の試し聞きの合成や再生は、新しい行を押したら止める。
+        async UniTaskVoid PlaySample(Voice voice)
+        {
+            sampleCancel?.Cancel();
+            var cancel = sampleCancel = new System.Threading.CancellationTokenSource();
+            var audio = aiAvatar.GetComponent<AudioSource>();
+            audio.Stop();
+            if (aiAvatar.DialogProcessor.Status != DialogProcessor.DialogStatus.Idling) aiAvatar.StopChat();
+            listener.IsEnabled = false;
+            listener.StopListening();
+            try
+            {
+                var clip = await synthesizer.SynthesizeSampleAsync(VoiceSampleText, voice.id, cancel.Token);
+                if (clip == null || cancel.IsCancellationRequested) return;
+                audio.clip = clip;
+                audio.Play();
+                Debug.Log($"[Voice] 試し聞きを鳴らした: {voice.id}（{voice.name}）{clip.length:F1} 秒");
+                await UniTask.WaitWhile(() => audio.isPlaying, cancellationToken: cancel.Token);
+            }
+            catch (System.OperationCanceledException)
+            {
+            }
+            finally
+            {
+                if (sampleCancel == cancel)
+                {
+                    sampleCancel = null;
+                    listener.IsEnabled = !muted;
+                    if (!muted) listener.StartListening();
+                }
+            }
         }
 
         // 一覧の上端のフェードを、Panel の地の色から透明への縦の濃淡で塗る。

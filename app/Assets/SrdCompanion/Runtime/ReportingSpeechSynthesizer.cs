@@ -16,13 +16,25 @@ namespace SrdCompanion
     // 基底のメソッドの中にあって差し替えられないので、同じ本文に AIAvatarKit の SynthesizeRequest の style_info を
     // 足して組み直し、送信は基底の protected な DownloadAudioClipAsync(url, data, headers, token) に任せる。
     // styled_text は、AIAvatarKit の STSPipeline が LLM の返答の文をそのまま渡すのと同じ [face:名前] の形にする。
+    //
+    // バックエンドは選んだ声を覚えないので、文ごとの要求の全部に、いま選んでいる声の ID を style_info の voice で付ける。
     public sealed class ReportingSpeechSynthesizer : AIAvatarKitSpeechSynthesizer
     {
         [SerializeField] CompanionScreen screen;
 
+        // 声の ID（Aniwaffle の builtin_voice_NNN）。空なら voice を付けず、バックエンドの既定の声で合成される。
+        public string VoiceId { get; set; }
+
+        // 基底は合成した音声を「文と parameters」で覚えて使い回す。声の ID はそこに入らず、声を替えても同じ文は前の声のまま
+        // 鳴るので、覚えるときの名前に声の ID を足す。
+        protected override string GetCacheKey(string text, Dictionary<string, object> parameters)
+        {
+            return $"{base.GetCacheKey(text, parameters)}_{VoiceId}";
+        }
+
         protected override async UniTask<AudioClip> DownloadAudioClipAsync(string text, Dictionary<string, object> parameters, CancellationToken token)
         {
-            var clip = await RequestAsync(text, parameters, token);
+            var clip = await RequestAsync(text, parameters, VoiceId, token);
             if (clip == null && !token.IsCancellationRequested && !string.IsNullOrWhiteSpace(text))
             {
                 screen.State.RaiseError("声を作れませんでした。返事は文字で表示しています。", "POST /synthesize が失敗した（理由はログの Error occured while processing AIAvatarKit text-to-speech）");
@@ -30,7 +42,18 @@ namespace SrdCompanion
             return clip;
         }
 
-        async UniTask<AudioClip> RequestAsync(string text, Dictionary<string, object> parameters, CancellationToken token)
+        // 試し聞き: 指定した声で 1 文を合成する。失敗の出し方は返答の声と同じ。
+        public async UniTask<AudioClip> SynthesizeSampleAsync(string text, string voiceId, CancellationToken token)
+        {
+            var clip = await RequestAsync(text, new Dictionary<string, object>(), voiceId, token);
+            if (clip == null && !token.IsCancellationRequested)
+            {
+                screen.State.RaiseError("試し聞きの声を作れませんでした。もう一度選んでください。", "POST /synthesize が失敗した（試し聞き。理由はログの Error occured while processing AIAvatarKit text-to-speech）");
+            }
+            return clip;
+        }
+
+        async UniTask<AudioClip> RequestAsync(string text, Dictionary<string, object> parameters, string voiceId, CancellationToken token)
         {
             if (token.IsCancellationRequested) return null;
             if (string.IsNullOrEmpty(text.Replace(" ", "").Replace("\n", "").Trim()))
@@ -47,10 +70,13 @@ namespace SrdCompanion
                 { "text", text },
                 { "language", parameters.ContainsKey("language") ? parameters["language"] as string : Language },
             };
+            var styleInfo = new Dictionary<string, object>();
             if (parameters.TryGetValue("style", out var style) && !string.IsNullOrEmpty(style as string))
             {
-                data["style_info"] = new Dictionary<string, object> { { "styled_text", $"[face:{style}]" } };
+                styleInfo["styled_text"] = $"[face:{style}]";
             }
+            if (!string.IsNullOrEmpty(voiceId)) styleInfo["voice"] = voiceId;
+            if (styleInfo.Count > 0) data["style_info"] = styleInfo;
 
             return await DownloadAudioClipAsync(EndpointUrl, System.Text.Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(data)), headers, token);
         }

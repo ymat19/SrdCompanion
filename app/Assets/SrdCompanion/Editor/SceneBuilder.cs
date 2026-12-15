@@ -28,6 +28,7 @@ namespace SrdCompanion.Editor
         public const string GeneratedDirectory = "Assets/Generated";
         const string ScenePath = GeneratedDirectory + "/Main.unity";
         const string ThemePath = "Assets/SrdCompanion/UI/CompanionTheme.tss";
+        const string VoicesPath = "Assets/SrdCompanion/Voices.json";
         const string LipSyncProfilePath = "Packages/com.hecomi.ulipsync/Assets/Profiles/uLipSync-Profile-Sample-Female.asset";
         const string SrdManagerPrefabPath = "Packages/jp.co.sony.srd/Runtime/Prefabs/PortraitSRDisplayManager.prefab";
         const string SkyboxPath = "Assets/FarlandSkies/Skyboxes/CloudyCrown_04_Sunset/CloudyCrown_Sunset.mat";
@@ -91,11 +92,16 @@ namespace SrdCompanion.Editor
             avatar.AddComponent<ConversationContextStore>();
             var listener = avatar.AddComponent<SpeechAnalyzerListener>();
             var (screen, userWindow, characterWindow) = AddScreen(settings, camera, aiAvatar, listener);
-            Set(avatar.AddComponent<ReportingSpeechSynthesizer>(),
+            var synthesizer = avatar.AddComponent<ReportingSpeechSynthesizer>();
+            Set(synthesizer,
                 ("EndpointUrl", settings.BackendUrl + "/synthesize"),
                 ("ApiKey", settings.AppToken),
                 ("Language", "ja-JP"),
                 ("screen", screen));
+            Set(screen,
+                ("synthesizer", synthesizer),
+                ("voices", AssetDatabase.LoadAssetAtPath<TextAsset>(VoicesPath)
+                    ?? throw new InvalidOperationException($"声の一覧 {VoicesPath} を読めない")));
             var bootstrap = avatar.AddComponent<AvatarBootstrap>();
             Set(bootstrap,
                 ("avatarName", settings.AvatarName),

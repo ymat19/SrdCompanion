@@ -1,0 +1,16 @@
+{
+  "defaultVoice": "builtin_voice_062",
+  "voices": [
+    { "id": "builtin_voice_062", "name": "Nagi" },
+    { "id": "builtin_voice_053", "name": "Poppy" },
+    { "id": "builtin_voice_069", "name": "Shiho" },
+    { "id": "builtin_voice_063", "name": "Indie" },
+    { "id": "builtin_voice_065", "name": "Yukino" },
+    { "id": "builtin_voice_066", "name": "Reika" },
+    { "id": "builtin_voice_068", "name": "Kohana" },
+    { "id": "builtin_voice_048", "name": "Ritsuka" },
+    { "id": "builtin_voice_070", "name": "Chinatsu" },
+    { "id": "builtin_voice_051", "name": "Maki" },
+    { "id": "builtin_voice_067", "name": "Miharu" }
+  ]
+}
