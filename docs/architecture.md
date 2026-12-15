@@ -69,24 +69,34 @@ flowchart LR
   - 最後の語の終わりは、結果の audioTimeRange（語ごとの時刻）の終わりの最大。無ければ、結果の range の終わり（文字が空でない結果だけ）。
   - volatile の結果に audioTimeRange が付くかは、Apple の文書にもサンプルにも書いていない（サンプルが時刻を読むのは確定の文だけ）。そのため両方を用意し、どちらで取ったかの件数をログに出す。
   - range の終わりが語のあとの無音まで含む場合は、無音を短く数えるので、外れる向きは区切りが遅れる側で、早く区切る側ではない（仮説）。
-- **区切り**: 無音が ChatdollKit の無音の秒に達したら、その位置まで finalize(through:) で確定させ、確定の結果で測り直してから区切る。
-  - finalize(through:) が戻ったあと、確定だけを出す SpeechTranscriber の結果の resultsFinalizationTime が区切りの位置以上になるまで、区切りを保留する（文書: finalize が戻った時点で結果は出ているが、アプリがまだ受け取っていないことがある）。保留の間は区切りの位置を進めず、何も捨てない。待つ長さに上限は置かない。こちらで決めた秒で待ち切ると、確定の無いまま区切って、あとから届いた確定を捨て、発話を失うため。
-  - 保留の間に区切りの位置より後の語が届いたら、話が続いているので、その候補をやめる。保留の間に結果の列が終わったら、解析器を新しく作る経路で、受け取っていた確定を送る。
+- **区切り**: 無音が ChatdollKit の無音の秒に達したら、その位置で SpeechAnalyzer を finalizeAndFinish(through:) で終え、2 つの結果の列が終わるのを待ってから、確定の結果で測り直して区切る。
+  - 結果の列が終わったことを、区切りの位置までの確定を全部読んだ合図にする。文書の finish(after:) は「At the return of this method, the modules' result streams will have ended … the application can read any results the modules have already published」で、結果を読む Task の for try await が抜けた時点で、出た結果は全部読んでいる。こちらで決めた時間では打ち切らない。
+  - finalize(through:) だけでは合図にならない。文書は、戻った時点で結果は出ているが「the application may not have consumed them from the results stream yet」とし、確定だけを出す SpeechTranscriber が区切りの位置以上の resultsFinalizationTime を持つ結果を出すことも約束していない。
+  - finalizeAndFinish(through:) には、渡し終えた最後のサンプルの時刻を渡す（引数は「A time-code of the last audio sample that you want to analyze」）。
+  - 終えた解析器で確定させたら、区切りの位置の手前に語があった（認識の遅れで無音に見えていた）場合は、送らずに、受け取った確定を次の解析器の結果とつなぐ。
+  - 確定の文字が無ければ送らない（その範囲に認識できる音声が無かった、という SpeechTranscriber の結果のとおり）。送らなかった理由はログに出す。
   - SpeechTranscriber にも SpeechDetector にも、話し終えたことを知らせる API が無い（SpeechDetector の結果は、文書に「currently only support error handling from the VAD model」とある）。
   - 発話の長さ（最初の語の始まりから最後の語の終わりまで）が最短に満たなければ、RecordingSession と同じく渡さない。
 - **送る文**: 確定だけを出す SpeechTranscriber の確定を、発話ごとにつないで 1 回送る。
   - volatile を出す SpeechTranscriber の結果は、画面の途中経過と割り込みにだけ使う。
   - 2 つにするのは、Apple の文書が、volatile を出す module は変わらずに確定した範囲の確定を出し直さないことがあるとして、確定だけを出す 2 つ目の module を作る形を示しているため。
   - 確定だけを出す SpeechTranscriber にも fastResults を付けている。表示用とそろえて、SpeechTranscriber の文書の「Several transcriber instances can share the same backing engine instances and models, so long as the transcribers are configured similarly」に寄せるためだが、どの点がそろえば共有するかは文書に無い。fastResults は文書に「yielding faster but also less accurate results」とあり、送る文の精度を下げうる。外したときに確定が届くまでの時間が分からないので、いまは付けたままにし、実機のログで finalize の秒と文字の誤りを見てから、外すかを比べる候補にする。
-- **続きと、返答の間**: 区切ったあとの結果は、次の発話にする。返答の間（聞き取りを止めている間）の音声は解析器に渡さず、戻したあとは AnalyzerInput の bufferStartTime で時刻を飛ばして渡す。
-- **解析器を新しく作る**: 認識の結果の列が終わるか失敗したら、新しい SpeechAnalyzer で続ける。起動時の準備（モデルの取得など）に失敗したら、5 秒おきにやり直す。5 秒はこちらで決めた値で、Apple の文書に値は無い。
+- **区切りのあと**: 区切りごとに、次の発話のための新しい SpeechAnalyzer と 2 つの SpeechTranscriber を作る。
+  - 解析器を終えてから、新しい解析器が音声を受けられるようになるまでの間の音声は、変換後のまま順に溜め、新しい解析器に先に渡す。溜める量に上限は置かない。上限で捨てると、区切りのあとの発話の頭を失うため。
+  - 時間軸（変換後のフレームの数え方）は解析器をまたいで続け、新しい解析器にも AnalyzerInput の bufferStartTime で続きの位置を渡す。
+  - 区切りが早すぎた場合も、続きは新しい解析器で次の発話として認識され、捨てない。
+  - SpeechAnalyzer.Options（priority と modelRetention）は指定せず、既定のまま作る。新しい解析器が音声を受けられるようになるまでの秒はログに出す。モデルを残す modelRetention（lingering、processLifetime）は、その秒を見てから比べる候補にする。
+- **返答の間**: 返答の間（聞き取りを止めている間）の音声は解析器に渡さず、戻したあとは bufferStartTime で時刻を飛ばして渡す。
+- **区切りのほかで結果の列が終わったとき**: 認識の結果の列が区切りのほかで終わるか失敗したら、受け取っていた確定を送り、新しい SpeechAnalyzer で続ける。区切りによる終わりとは、旗で分ける。新しい解析器ができるまでの音声は捨て、その秒をログに出す。
+- **リトライ**: 解析器の準備（モデルの取得など）に失敗したら、5 秒おきにリトライする。5 秒はこちらで決めた値で、Apple の文書に値は無い。区切りのあとの解析器の準備に失敗したら、溜めた音声は、上と同じく捨てる側に移して、秒をログに出す。
 - **ログ**: 区切るたびに turnInfo の行を出す。文字そのものは出さない。出す項目は次のとおり。
   - 区切ったときの無音の秒と、使った ChatdollKit の値。
   - 発話の長さ、語と語の間の無音の最大と、0.5 秒以上の間の回数。
-  - finalize に掛かった秒、確定の受け取りを保留した秒、確定の件数と文字数。
+  - finalizeAndFinish(through:) を呼んでから結果の列が終わるまでの秒、確定の件数と文字数。
+  - 新しい解析器が音声を受けられるようになるまでの秒と、その間に溜めた音声の秒、解析器が無い間に捨てた音声の秒。
   - 最後の語の終わりを audioTimeRange と range のどちらで取ったかの件数。
   - 区切ってから 3 秒以内に次の発話が始まったときは、その間の秒と回数。区切りが早すぎた形の目印になる。
-- **返答までの待ち**: 話し終えてから、ChatdollKit の無音の秒と、250ms ごとの確認の遅れ（0.25 秒以内）と、finalize の時間と、確定の受け取りを保留した時間の合計になる。
+- **返答までの待ち**: 話し終えてから、ChatdollKit の無音の秒と、250ms ごとの確認の遅れ（0.25 秒以内）と、finalizeAndFinish(through:) から結果の列が終わるまでの時間の合計になる。新しい解析器を作る時間は、返答までの待ちには入らない（その間の音声は溜めて、あとから渡す）。
 
 マイクのエンジン（AVAudioEngine）の入力には、入力が内蔵マイクで出力が内蔵スピーカーの経路のときだけ、voice processing（inputNode.setVoiceProcessingEnabled）を入れている。返答の間も聞き取り続けて割り込みを受けるには、返答の声を iOS のエコーキャンセルで消す必要があるためである。ほかの経路（USB、HDMI、イヤホン、Bluetooth、受話口）では試さず、有効のまま経路が内蔵でなくなったら、経路の変更の通知でエンジンを止めて付け直し、外して、機器が抜き差しされるまで試さないので、ELF-MN1 をつないだ会話は入れる前と同じ動きになる。ELF-MN1 の経路（出力が HDMI、入力が USB）で使えるかは Apple の文書で確認できておらず、内蔵の経路の結果を見てから別のビルドで試す。受話口を外しているのは、defaultToSpeaker を付けていて、返答の声が受話口から出るのは意図した経路ではないためである。エンジンを付け直すたびに、止まっているエンジンに対して有効にし、状態（enabled、bypassed）をログに出す。やめる規則は 1 つで、内蔵の経路で、有効にできない、有効にするとエンジンを始められない、有効にしたあと入力の形式が 0Hz か 0ch のまま 3 秒続く、のどれかなら、外してマイクを始め（入れる前と同じ動き）、音声のセッションの mode が変わっていれば元の設定に戻し、ログに enabled=false と理由を出す。やめた理由は覚えておき、機器が抜き差しされる（経路の変更の通知の理由が newDeviceAvailable か oldDeviceUnavailable）まで試さない。外すことや設定を戻すこと自体がほかの理由の経路の変更の通知を起こしうるので、理由を絞っている。経路の入力か出力が空のあいだは、有効にも外しもせず、3 秒も数えない。外す処理（setVoiceProcessingEnabled(false)）が例外を投げたら、エンジンを新しく作る。内蔵の経路で有効にしたあと ELF-MN1 をつないだときに通る道で、外せないままマイクが始まらない終わり方を残さないためである。3 秒の根拠は、入れる前のビルドの Sentry のログ（2026-12-15 までの 30 日）で、前面への復帰や経路の変更から付け直しまでが 1 秒以内で、「入力の経路を待っている」が 1 件も出ていないこと。Unity が鳴らす声に効くかは Apple の文書に書いておらず、実機で確認する（[roadmap.md](roadmap.md) の 5-2）。出力に何もつないでいないエンジンを、有効にしたまま始められるかも、実機で分かる（始められなければ、上の規則で外して始め、理由がログに出る）。確認のため、聞き取りに戻すときに 1 行ログに出す。出す項目は、止めていた間に届いて捨てた結果の件数と文字数（止めている間の音声は解析器に渡さないので、止める前の音声の結果が遅れて届いたもの）、止めたときに区切る前だった発話の文字数、その間の音量の最大である。
 
