@@ -44,7 +44,7 @@ VRM モデル（VRM 0.x）は利用者が用意し、リポジトリには含め
 
 ### 開発・デプロイ
 
-シークレットは 1Password に置き、repo には参照だけを書く。ネットワーク構成も repo に書かない。VRM、Sony 製の Unity プラグイン、署名の証明書は、非公開の素材リポジトリ（SrdCompanion-assets）に置き、ビルドのときだけインポートする。アプリはデプロイしたいときに手動でトリガーして TestFlight でデプロイし、バックエンドは main への push で自宅のホストにデプロイされる（[docs/delivery.md](docs/delivery.md)）。MVP では、バックエンドは自宅の LAN 内からだけ使う。自分のキーと VRM を用意すれば使える形を目指す（ベストエフォート）。
+シークレットは 1Password に置き、repo には参照だけを書く。ネットワーク構成も repo に書かない。VRM、Sony 製の Unity プラグイン、試し聞きの音声、署名の証明書は、非公開の素材リポジトリ（SrdCompanion-assets）に置き、ビルドのときだけインポートする。アプリはデプロイしたいときに手動でトリガーして TestFlight でデプロイし、バックエンドは main への push で自宅のホストにデプロイされる（[docs/delivery.md](docs/delivery.md)）。MVP では、バックエンドは自宅の LAN 内からだけ使う。自分のキーと VRM を用意すれば使える形を目指す（ベストエフォート）。
 
 ## 開発方針
 

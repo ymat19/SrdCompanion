@@ -38,3 +38,16 @@ unitypackage asset-store/FarlandSkiesCloudyCrown.unitypackage Assets/FarlandSkie
 # 素材リポジトリに置いた .meta も一緒に写し、guid と取り込みの設定を固定する。
 # 替えるときは、Room.prefab の RoomFaces の wallpaperTilesAcross を、その柄の 1 枚の個数で数え直し、.meta も Unity に書かせて置く。
 file room/wallpaper/background-1742580_1280.png Assets/Room/Wallpaper/background-1742580_1280.png
+# 試し聞きの音声（Aniwaffle の内蔵の声で「おかえり。今日はどんな一日だった？」を合成した WAV）。Voices.json の sample と同じ名前。
+# 素材リポジトリに置いた .meta も一緒に写し、guid と取り込みの設定を固定する。
+file voices/062_Nagi.wav Assets/VoiceSamples/062_Nagi.wav
+file voices/053_Poppy.wav Assets/VoiceSamples/053_Poppy.wav
+file voices/069_Shiho.wav Assets/VoiceSamples/069_Shiho.wav
+file voices/063_Indie.wav Assets/VoiceSamples/063_Indie.wav
+file voices/065_Yukino.wav Assets/VoiceSamples/065_Yukino.wav
+file voices/066_Reika.wav Assets/VoiceSamples/066_Reika.wav
+file voices/068_Kohana.wav Assets/VoiceSamples/068_Kohana.wav
+file voices/048_Ritsuka.wav Assets/VoiceSamples/048_Ritsuka.wav
+file voices/070_Chinatsu.wav Assets/VoiceSamples/070_Chinatsu.wav
+file voices/051_Maki.wav Assets/VoiceSamples/051_Maki.wav
+file voices/067_Miharu.wav Assets/VoiceSamples/067_Miharu.wav

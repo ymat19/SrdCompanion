@@ -29,6 +29,7 @@ namespace SrdCompanion.Editor
         const string ScenePath = GeneratedDirectory + "/Main.unity";
         const string ThemePath = "Assets/SrdCompanion/UI/CompanionTheme.tss";
         const string VoicesPath = "Assets/SrdCompanion/Voices.json";
+        const string VoiceSamplesDirectory = "Assets/VoiceSamples";
         const string LipSyncProfilePath = "Packages/com.hecomi.ulipsync/Assets/Profiles/uLipSync-Profile-Sample-Female.asset";
         const string SrdManagerPrefabPath = "Packages/jp.co.sony.srd/Runtime/Prefabs/PortraitSRDisplayManager.prefab";
         const string SkyboxPath = "Assets/FarlandSkies/Skyboxes/CloudyCrown_04_Sunset/CloudyCrown_Sunset.mat";
@@ -102,7 +103,8 @@ namespace SrdCompanion.Editor
             Set(screen,
                 ("synthesizer", synthesizer),
                 ("voices", AssetDatabase.LoadAssetAtPath<TextAsset>(VoicesPath)
-                    ?? throw new InvalidOperationException($"声の一覧 {VoicesPath} を読めない")));
+                    ?? throw new InvalidOperationException($"声の一覧 {VoicesPath} を読めない")),
+                ("voiceSamples", VoiceSamples()));
             var bootstrap = avatar.AddComponent<AvatarBootstrap>();
             Set(bootstrap,
                 ("avatarName", settings.AvatarName),
@@ -311,6 +313,17 @@ namespace SrdCompanion.Editor
             return (screen, userWindow, characterWindow);
         }
 
+        // 素材リポジトリから写した試し聞きの音声。写していない作業用のコピーでは空になり、試し聞きは合成に落ちる。
+        static AudioClip[] VoiceSamples()
+        {
+            if (!AssetDatabase.IsValidFolder(VoiceSamplesDirectory)) return new AudioClip[0];
+            var clips = AssetDatabase.FindAssets("t:AudioClip", new[] { VoiceSamplesDirectory })
+                .Select(guid => AssetDatabase.LoadAssetAtPath<AudioClip>(AssetDatabase.GUIDToAssetPath(guid)))
+                .ToArray();
+            Debug.Log($"[SceneBuilder] 試し聞きの音声 {clips.Length} 個");
+            return clips;
+        }
+
         static void Set(UnityEngine.Object target, params (string name, object value)[] values)
         {
             var serialized = new SerializedObject(target);
@@ -337,6 +350,10 @@ namespace SrdCompanion.Editor
                         break;
                     case UnityEngine.Object reference:
                         property.objectReferenceValue = reference;
+                        break;
+                    case UnityEngine.Object[] references:
+                        property.arraySize = references.Length;
+                        for (var i = 0; i < references.Length; i++) property.GetArrayElementAtIndex(i).objectReferenceValue = references[i];
                         break;
                     default:
                         throw new InvalidOperationException($"{name} の型 {value?.GetType().Name} は扱えない");

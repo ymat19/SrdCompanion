@@ -1,16 +1,16 @@
 {
   "defaultVoice": "builtin_voice_062",
   "voices": [
-    { "id": "builtin_voice_062", "name": "Nagi" },
-    { "id": "builtin_voice_053", "name": "Poppy" },
-    { "id": "builtin_voice_069", "name": "Shiho" },
-    { "id": "builtin_voice_063", "name": "Indie" },
-    { "id": "builtin_voice_065", "name": "Yukino" },
-    { "id": "builtin_voice_066", "name": "Reika" },
-    { "id": "builtin_voice_068", "name": "Kohana" },
-    { "id": "builtin_voice_048", "name": "Ritsuka" },
-    { "id": "builtin_voice_070", "name": "Chinatsu" },
-    { "id": "builtin_voice_051", "name": "Maki" },
-    { "id": "builtin_voice_067", "name": "Miharu" }
+    { "id": "builtin_voice_062", "name": "Nagi", "sample": "062_Nagi.wav" },
+    { "id": "builtin_voice_053", "name": "Poppy", "sample": "053_Poppy.wav" },
+    { "id": "builtin_voice_069", "name": "Shiho", "sample": "069_Shiho.wav" },
+    { "id": "builtin_voice_063", "name": "Indie", "sample": "063_Indie.wav" },
+    { "id": "builtin_voice_065", "name": "Yukino", "sample": "065_Yukino.wav" },
+    { "id": "builtin_voice_066", "name": "Reika", "sample": "066_Reika.wav" },
+    { "id": "builtin_voice_068", "name": "Kohana", "sample": "068_Kohana.wav" },
+    { "id": "builtin_voice_048", "name": "Ritsuka", "sample": "048_Ritsuka.wav" },
+    { "id": "builtin_voice_070", "name": "Chinatsu", "sample": "070_Chinatsu.wav" },
+    { "id": "builtin_voice_051", "name": "Maki", "sample": "051_Maki.wav" },
+    { "id": "builtin_voice_067", "name": "Miharu", "sample": "067_Miharu.wav" }
   ]
 }

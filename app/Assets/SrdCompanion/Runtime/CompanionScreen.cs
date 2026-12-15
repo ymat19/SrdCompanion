@@ -45,6 +45,8 @@ namespace SrdCompanion
         [SerializeField] ReportingSpeechSynthesizer synthesizer;
         // 選べる声の一覧（Voices.json。アバターごとではないので IMERIS.json とは別）。
         [SerializeField] TextAsset voices;
+        // 試し聞きの音声（素材リポジトリの voices/ から Assets/VoiceSamples に写した物）。Voices.json の sample と名前で引く。
+        [SerializeField] AudioClip[] voiceSamples;
 
         const string VoicePrefsKey = "SrdCompanion.VoiceId";
         const string VoiceSampleText = "おかえり。今日はどんな一日だった？";
@@ -61,6 +63,7 @@ namespace SrdCompanion
         {
             public string id;
             public string name;
+            public string sample;
         }
 
         VoiceList voiceList;
@@ -543,11 +546,13 @@ namespace SrdCompanion
                 // 試し聞きがすぐ消されたので（ローカルのモックで合成の遅れを 0 秒にしたとき）、止める処理が終わってから合成する。
                 if (aiAvatar.DialogProcessor.Status != DialogProcessor.DialogStatus.Idling) await aiAvatar.StopChatAsync();
                 if (cancel.IsCancellationRequested) return;
-                var clip = await synthesizer.SynthesizeSampleAsync(VoiceSampleText, voice.id, cancel.Token);
+                var sampleName = System.IO.Path.GetFileNameWithoutExtension(voice.sample ?? "");
+                var bundled = voiceSamples?.FirstOrDefault(c => c != null && c.name == sampleName);
+                var clip = bundled ?? await synthesizer.SynthesizeSampleAsync(VoiceSampleText, voice.id, cancel.Token);
                 if (clip == null || cancel.IsCancellationRequested) return;
                 audio.clip = clip;
                 audio.Play();
-                Debug.Log($"[Voice] 試し聞きを鳴らした: {voice.id}（{voice.name}）{clip.length:F1} 秒");
+                Debug.Log($"[Voice] 試し聞きを鳴らした: {voice.id}（{voice.name}）{clip.length:F1} 秒、{(bundled != null ? "アプリの音声" : "合成")}");
                 await UniTask.WaitWhile(() => audio.isPlaying, cancellationToken: cancel.Token);
             }
             catch (System.OperationCanceledException)
