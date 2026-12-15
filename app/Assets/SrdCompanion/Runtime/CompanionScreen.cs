@@ -310,6 +310,9 @@ namespace SrdCompanion
             // 止めた発話が、そのあとの発話と連結されて送り直されないよう、先に連結用の文を消す。
             row.Add(DockButton("x", "止める", () =>
             {
+                // ChatdollKit は止めたときの取り消しを「Error at Say: The operation was canceled.」として出すが、
+                // 呼び出し元を出さない。ほかの経路の取り消しと見分けられるよう、押したことを 1 行出す。
+                Debug.Log($"[CompanionScreen] 「止める」ボタンが押された（会話の状態 {aiAvatar.DialogProcessor.Status}）");
                 listener.ClearPending("「止める」ボタン");
                 aiAvatar.StopChat();
             }, true));
