@@ -100,11 +100,12 @@ namespace SrdCompanion.Editor
                 ("ApiKey", settings.AppToken),
                 ("Language", "ja-JP"),
                 ("screen", screen));
+            var voices = AssetDatabase.LoadAssetAtPath<TextAsset>(VoicesPath)
+                ?? throw new InvalidOperationException($"声の一覧 {VoicesPath} を読めない");
             Set(screen,
                 ("synthesizer", synthesizer),
-                ("voices", AssetDatabase.LoadAssetAtPath<TextAsset>(VoicesPath)
-                    ?? throw new InvalidOperationException($"声の一覧 {VoicesPath} を読めない")),
-                ("voiceSamples", VoiceSamples()));
+                ("voices", voices),
+                ("voiceSamples", VoiceSamples(voices)));
             var bootstrap = avatar.AddComponent<AvatarBootstrap>();
             Set(bootstrap,
                 ("avatarName", settings.AvatarName),
@@ -313,13 +314,27 @@ namespace SrdCompanion.Editor
             return (screen, userWindow, characterWindow);
         }
 
-        // 素材リポジトリから写した試し聞きの音声。写していない作業用のコピーでは空になり、試し聞きは合成に落ちる。
-        static AudioClip[] VoiceSamples()
+        [Serializable]
+        sealed class VoiceSampleList
         {
-            if (!AssetDatabase.IsValidFolder(VoiceSamplesDirectory)) return new AudioClip[0];
-            var clips = AssetDatabase.FindAssets("t:AudioClip", new[] { VoiceSamplesDirectory })
-                .Select(guid => AssetDatabase.LoadAssetAtPath<AudioClip>(AssetDatabase.GUIDToAssetPath(guid)))
-                .ToArray();
+            public VoiceSample[] voices;
+        }
+
+        [Serializable]
+        sealed class VoiceSample
+        {
+            public string sample;
+        }
+
+        // 素材リポジトリから写した試し聞きの音声を、Voices.json の sample の名前で読む。実行時は音声が無い声を合成に落とすので、
+        // 写し損ねても動いてしまい気づけない。1 つでも無ければビルドを止める。
+        static AudioClip[] VoiceSamples(TextAsset voices)
+        {
+            var names = JsonUtility.FromJson<VoiceSampleList>(voices.text).voices.Select(v => v.sample).ToArray();
+            var clips = names.Select(n => AssetDatabase.LoadAssetAtPath<AudioClip>($"{VoiceSamplesDirectory}/{n}")).ToArray();
+            var missing = names.Where((n, i) => clips[i] == null).ToArray();
+            if (missing.Length > 0)
+                throw new InvalidOperationException($"試し聞きの音声 {string.Join("、", missing)} が {VoiceSamplesDirectory} に無い（.github/scripts/ios/assets.txt の行か、素材リポジトリの voices/ のファイルの名前が Voices.json の sample とずれていないかを見る）");
             Debug.Log($"[SceneBuilder] 試し聞きの音声 {clips.Length} 個");
             return clips;
         }
