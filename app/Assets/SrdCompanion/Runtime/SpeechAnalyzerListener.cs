@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Concurrent;
 using System.Runtime.InteropServices;
+using ChatdollKit.Dialog;
 using ChatdollKit.LLM;
 using ChatdollKit.Model;
 using ChatdollKit.SpeechListener;
@@ -86,6 +87,11 @@ namespace SrdCompanion
         string replacingText;
         // いまの対話で、声の無い項目（身振りと表情だけ）を表示した数（取り消した返答の身振りが残った回数のログに使う）。
         int voicelessShown;
+        // いまの対話で、声のある項目のうち、身振りか表情が付いた項目を表示した数。AnimatedSay は声より先に身振りと表情を
+        // 出すので、返答の音声が鳴る前に取り消しても、その身振りと表情は再生される。
+        int gestureShown;
+        // いまの対話で、LLM のストリームを最後まで受信したか。受信していれば、aiavatar はその発言と返答を履歴に保存している。
+        bool streamEnded;
         AudioSource replyAudio;
 
         // AIAvatar が対話の終わり（OnEndAsync）で呼ぶ。
@@ -160,8 +166,25 @@ namespace SrdCompanion
                 var show = contentProcessor.ShowContentItemAsync;
                 contentProcessor.ShowContentItemAsync = async (item, token) =>
                 {
-                    if (item.Data is AnimatedVoiceRequest request && !HasVoice(request)) voicelessShown++;
+                    if (item.Data is AnimatedVoiceRequest request)
+                    {
+                        if (!HasVoice(request)) voicelessShown++;
+                        else if (HasGesture(request)) gestureShown++;
+                    }
                     if (show != null) await show(item, token);
+                };
+            }
+            // OnStreamingEnd は要求のたびに LLMServiceExtensions から LLM のサービスへ設定し直されるので、
+            // LLMServiceExtensions の側に重ねる（ConversationContextStore と同じ）。
+            var dialog = GetComponent<DialogProcessor>();
+            if (dialog != null)
+            {
+                var previousEnd = dialog.LLMServiceExtensions.OnStreamingEnd;
+                dialog.LLMServiceExtensions.OnStreamingEnd = async (text, payloads, llmSession, token) =>
+                {
+                    // 取り消した対話の通知が、次の対話の値を変えないようにする。
+                    if (!token.IsCancellationRequested) streamEnded = true;
+                    if (previousEnd != null) await previousEnd(text, payloads, llmSession, token);
                 };
             }
 #if UNITY_IOS && !UNITY_EDITOR
@@ -201,6 +224,18 @@ namespace SrdCompanion
                 {
                     if (!string.IsNullOrWhiteSpace(voice.Text)) return true;
                 }
+            }
+            return false;
+        }
+
+        // AIAvatar は、表情のタグが無い 1 文目に Neutral を足す（AIAvatar.cs の HandleSplittedText）。Neutral は表情を
+        // 戻すだけなので、数えない。
+        static bool HasGesture(AnimatedVoiceRequest request)
+        {
+            foreach (var animatedVoice in request.AnimatedVoices)
+            {
+                if (animatedVoice.Animations?.Count > 0) return true;
+                if (animatedVoice.Faces != null && animatedVoice.Faces.Exists(face => face.Name != "Neutral")) return true;
             }
             return false;
         }
@@ -252,13 +287,19 @@ namespace SrdCompanion
                 request = pendingText + text;
                 replacingText = pendingText;
                 mergeCount++;
-                Debug.Log($"[SpeechAnalyzerListener] 返答の音声が鳴る前の発話を、前の発話と連結して送り直す（連結 {mergeCount} 回目、前 {pendingText.Length} 文字 + 後 {text.Length} 文字）");
+                Debug.Log($"[SpeechAnalyzerListener] 返答の音声が鳴る前の発話を、前の発話と連結して送り直す（連結 {mergeCount} 回目、前 {pendingText.Length} 文字 + 後 {text.Length} 文字、前の対話のストリーム: {(streamEnded ? "完了済み" : "未完了")}）");
                 if (voicelessShown > 0)
                 {
                     Debug.Log($"[SpeechAnalyzerListener] 取り消す返答で、声の無い項目を {voicelessShown} 件表示していた");
                 }
+                if (gestureShown > 0)
+                {
+                    Debug.Log($"[SpeechAnalyzerListener] 取り消す返答で、身振りか表情が付いた声のある項目を {gestureShown} 件表示していた");
+                }
             }
             voicelessShown = 0;
+            gestureShown = 0;
+            streamEnded = false;
             var before = stopCalls;
             pendingText = request;
             OnRecognized(request).Forget();
