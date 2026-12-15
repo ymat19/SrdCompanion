@@ -24,8 +24,10 @@ namespace SrdCompanion
     // AVAudioEngine が持つ。
     public sealed class SpeechAnalyzerListener : MonoBehaviour, ISpeechListener
     {
-        // 最後に文字が変わってから、話し終えたとみなすまでの秒数。
-        [SerializeField] float silenceSeconds = 0.8f;
+        // ChatdollKit の AIAvatar が ChangeSessionConfig で渡した、録音を止める無音の秒と、認識に渡す最短の秒。
+        // 受け取るまでは Swift は区切らない。
+        float silenceDurationThreshold = float.MinValue;
+        float minRecordingDuration = float.MinValue;
 
         public event Action<SrdSpeechEvent> NativeEventReceived;
 
@@ -39,9 +41,19 @@ namespace SrdCompanion
         public bool IsRecording { get; private set; } = true;
         public bool IsVoiceDetected => false;
 
-        // 話し終えたかは Swift 側が文字の変化で決めるので、ChatdollKit の録音の区切りの設定は使わない。
+        // 話し終えたかの値は、ChatdollKit の AIAvatar が会話の状態ごとに渡す（Awake で待機中の値、状態が変わるたびにその
+        // 状態の値）。SpeechListenerBase.ChangeSessionConfig と同じく、float.MinValue の引数は前の値のままにする。
+        // 使うのは無音と最短で、最長は使わない。RecordingSession は最長を超えた録音を認識せずに捨てるが、ここは認識を流し
+        // 続けて途中経過を出す作りで、待機中の最長 3 秒を当てると、それより長い発話を捨てることになるため。
         public void ChangeSessionConfig(float silenceDurationThreshold = float.MinValue, float minRecordingDuration = float.MinValue, float maxRecordingDuration = float.MinValue)
         {
+            if (silenceDurationThreshold > float.MinValue) this.silenceDurationThreshold = silenceDurationThreshold;
+            if (minRecordingDuration > float.MinValue) this.minRecordingDuration = minRecordingDuration;
+            Debug.Log($"[SpeechAnalyzerListener] ChatdollKit から区切りの値を受け取った: 無音 {silenceDurationThreshold} 秒、最短 {minRecordingDuration} 秒、最長 {maxRecordingDuration} 秒（最長は使わない）。Swift に渡す値: 無音 {this.silenceDurationThreshold} 秒、最短 {this.minRecordingDuration} 秒");
+            if (this.silenceDurationThreshold <= float.MinValue || this.minRecordingDuration <= float.MinValue) return;
+#if UNITY_IOS && !UNITY_EDITOR
+            SrdSpeech_SetTurnConfig(this.silenceDurationThreshold, this.minRecordingDuration);
+#endif
         }
 
         public void StartListening(bool stopBeforeStart = false)
@@ -70,7 +82,7 @@ namespace SrdCompanion
         void Start()
         {
 #if UNITY_IOS && !UNITY_EDITOR
-            SrdSpeech_Start(OnNativeEvent, "ja-JP", silenceSeconds);
+            SrdSpeech_Start(OnNativeEvent, "ja-JP");
 #else
             events.Enqueue(new SrdSpeechEvent { kind = "model", text = "エディタでは動かない（Swift のプラグインは iOS の実機だけ）" });
 #endif
@@ -94,7 +106,6 @@ namespace SrdCompanion
             switch (e.kind)
             {
                 case "partial":
-                case "final":
                 case "turn":
                     // 認識した文字は話した内容そのものなので、ログには長さだけを出す。
                     Debug.Log($"[SpeechAnalyzer] {e.kind}: {e.text.Length} chars");
@@ -136,7 +147,10 @@ namespace SrdCompanion
 
 #if UNITY_IOS && !UNITY_EDITOR
         [DllImport("__Internal")]
-        static extern void SrdSpeech_Start(NativeEvent callback, string locale, double silenceSeconds);
+        static extern void SrdSpeech_Start(NativeEvent callback, string locale);
+
+        [DllImport("__Internal")]
+        static extern void SrdSpeech_SetTurnConfig(double silenceSeconds, double minSpeechSeconds);
 
         [DllImport("__Internal")]
         static extern void SrdSpeech_SetListening(int listening);

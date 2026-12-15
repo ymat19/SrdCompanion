@@ -3,8 +3,22 @@ import CoreMedia
 import Foundation
 import Speech
 
+// SpeechTranscriber の結果 1 件。秒は解析器の時間軸の上の位置。
+struct TranscriptPiece: Sendable {
+    let isFinal: Bool
+    let text: String
+    let start: Double
+    let end: Double
+    // 語ごとの時刻（audioTimeRange の run）。付いていない結果では空。
+    let words: [ClosedRange<Double>]
+    // この結果のあと、この module の結果が確定している位置（文書: resultsFinalizationTime）。
+    let finalizedThrough: Double
+}
+
 // SpeechAnalyzer に音声を流し、SpeechTranscriber の結果を受け取る。マイクや Unity には触らない（SrdSpeech.swift が
 // 持つ）。流し方は Apple の見本 "Bringing advanced speech-to-text capabilities to your app" に合わせている。
+// 1 回の解析のセッションだけを持つ。結果の列が終わるか失敗したら、onEnded で知らせ、SrdSpeech が新しく作り直す
+// （文書の SpeechAnalyzer「Respond to errors」: … create a new analyzer to continue working）。
 final class SpeechPipeline: @unchecked Sendable {
     // 状態の知らせ（種類, 文字）。種類は model、error。
     private let report: @Sendable (String, String) -> Void
@@ -13,20 +27,32 @@ final class SpeechPipeline: @unchecked Sendable {
     private var converter: AVAudioConverter?
     private var progressObservation: NSKeyValueObservation?
     private(set) var format: AVAudioFormat?
-    // SpeechTranscriber の結果を知らせる（確定か, 文字, 指す音声の始まりと終わりの秒）。
-    var onResult: (@Sendable (Bool, String, Double, Double) -> Void)?
+    // 画面の途中経過と割り込みに使う、volatile と確定の両方を出す module の結果。
+    var onDisplay: (@Sendable (TranscriptPiece) -> Void)?
+    // LLM に送る本文に使う、確定だけを出す module の結果。
+    var onBody: (@Sendable (TranscriptPiece) -> Void)?
+    // どちらかの結果の列が終わった・失敗した（1 回だけ呼ぶ）。
+    var onEnded: (@Sendable (String) -> Void)?
 
-    // 解析器の時間軸の上で、いままでに渡した音声の終わり（秒）。
-    var fedSeconds: Double {
+    // 解析器の時間軸の上の、いまの音声の位置（秒）。聞き取りを止めて渡さなかった音声も数える。
+    var position: Double {
         marksLock.lock()
         defer { marksLock.unlock() }
-        return fedAudio
+        return sampleRate > 0 ? Double(framePosition) / sampleRate : 0
     }
 
-    // AnalyzerInput に bufferStartTime を付けないので、解析器の時間軸は渡した長さの累計と一致する。
-    // feed（マイクのスレッド）と fedSeconds（ほかのスレッド）が触る。
+    // 結果の列が終わったか（onEnded を呼んだか）。
+    var hasEnded: Bool {
+        marksLock.lock()
+        defer { marksLock.unlock() }
+        return ended
+    }
+
+    // feed（マイクのスレッド）と position（ほかのスレッド）が触る。
     private let marksLock = NSLock()
-    private var fedAudio: Double = 0
+    private var framePosition: Int64 = 0
+    private var sampleRate: Double = 0
+    private var ended = false
 
     init(report: @escaping @Sendable (String, String) -> Void) {
         self.report = report
@@ -40,15 +66,23 @@ final class SpeechPipeline: @unchecked Sendable {
         guard let locale = await SpeechTranscriber.supportedLocale(equivalentTo: Locale(identifier: localeIdentifier)) else {
             throw PipelineError("SpeechTranscriber が \(localeIdentifier) に対応していない")
         }
-        // Apple の見本は volatileResults だけだが、文書の preset の表で「ライブの音声をすぐに文字にする」
-        // progressiveTranscription は fastResults も有効にしている。fastResults は文脈の窓を小さくして結果の遅れを
-        // 減らす（文書）。見本と同じ指定のビルド 318 では、約 11.5 秒おきに途中経過と確定がまとめて届いた。
-        let transcriber = SpeechTranscriber(
-            locale: locale, transcriptionOptions: [], reportingOptions: [.volatileResults, .fastResults], attributeOptions: [])
-        let analyzer = SpeechAnalyzer(modules: [transcriber])
+        // module を 2 つにするのは、volatile を出す module は、volatile のまま変わらずに確定した範囲の確定を出し直さない
+        // ことがあるため（文書の resultsFinalizationTime と volatileRange:「A module is not required to provide new, final
+        // results … you can create two modules—one that provides both volatile and final results, and a second that only
+        // provides final results」）。LLM に送る本文は、確定だけを出す module から作る。
+        // display の reportingOptions は、文書の preset の表で「ライブの音声をすぐに文字にする」progressiveTranscription と
+        // 同じ。Apple の見本は volatileResults だけだが、見本と同じ指定のビルド 318 では、約 11.5 秒おきに途中経過と確定が
+        // まとめて届いた。body も fastResults をそろえるのは、文書の SpeechTranscriber「Several transcriber instances can
+        // share the same backing engine instances and models, so long as the transcribers are configured similarly」に寄せるため。
+        // audioTimeRange は、最後の語の終わりを測るために付ける（SrdSpeech の区切り）。
+        let display = SpeechTranscriber(
+            locale: locale, transcriptionOptions: [], reportingOptions: [.volatileResults, .fastResults], attributeOptions: [.audioTimeRange])
+        let body = SpeechTranscriber(
+            locale: locale, transcriptionOptions: [], reportingOptions: [.fastResults], attributeOptions: [.audioTimeRange])
+        let analyzer = SpeechAnalyzer(modules: [display, body])
         self.analyzer = analyzer
 
-        if let request = try await AssetInventory.assetInstallationRequest(supporting: [transcriber]) {
+        if let request = try await AssetInventory.assetInstallationRequest(supporting: [display, body]) {
             report("model", "ダウンロード中 0%")
             progressObservation = request.progress.observe(\.fractionCompleted) { [report] progress, _ in
                 report("model", "ダウンロード中 \(Int(progress.fractionCompleted * 100))%")
@@ -58,38 +92,97 @@ final class SpeechPipeline: @unchecked Sendable {
         }
         report("model", "入っている（\(locale.identifier)）")
 
-        guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [transcriber]) else {
+        guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [display, body]) else {
             throw PipelineError("SpeechAnalyzer に使える音声の形式がない")
         }
         self.format = format
+        marksLock.lock()
+        sampleRate = format.sampleRate
+        marksLock.unlock()
         let (sequence, input) = AsyncStream.makeStream(of: AnalyzerInput.self)
         self.input = input
 
         // 最初の音声が届いてから行う準備を、先に済ませる（文書: 最初の入力の解析の遅れを減らす）。
         try await analyzer.prepareToAnalyze(in: format)
 
-        Task { [report, weak self] in
-            do {
-                for try await result in transcriber.results {
-                    let text = String(result.text.characters)
-                    self?.onResult?(result.isFinal, text, result.range.start.seconds, result.range.end.seconds)
-                }
-                report("error", "SpeechTranscriber の結果が終わった")
-            } catch {
-                report("error", "SpeechTranscriber が失敗した: \(error)")
-            }
-        }
+        consume(display.results, name: "表示用") { [weak self] in self?.onDisplay?($0) }
+        consume(body.results, name: "本文用") { [weak self] in self?.onBody?($0) }
         try await analyzer.start(inputSequence: sequence)
     }
 
-    // 1 回分の音声を、解析器の形式に変えて流す。
-    func feed(_ buffer: AVAudioPCMBuffer) throws {
-        guard let format, let input else { return }
-        let converted = try convert(buffer, to: format)
+    private func consume<Results: AsyncSequence & Sendable>(
+        _ results: Results, name: String, deliver: @escaping @Sendable (TranscriptPiece) -> Void
+    ) where Results.Element == SpeechTranscriber.Result {
+        Task { [weak self] in
+            var reason = "SpeechTranscriber（\(name)）の結果が終わった"
+            do {
+                for try await result in results {
+                    deliver(Self.piece(result))
+                }
+            } catch {
+                reason = "SpeechTranscriber（\(name)）が失敗した: \(error)"
+            }
+            self?.end(reason)
+        }
+    }
+
+    private func end(_ reason: String) {
         marksLock.lock()
-        fedAudio += Double(converted.frameLength) / format.sampleRate
+        let first = !ended
+        ended = true
         marksLock.unlock()
-        input.yield(AnalyzerInput(buffer: converted))
+        guard first else { return }
+        onEnded?(reason)
+    }
+
+    private static func piece(_ result: SpeechTranscriber.Result) -> TranscriptPiece {
+        var words: [ClosedRange<Double>] = []
+        for run in result.text.runs {
+            guard let range = run.audioTimeRange else { continue }
+            let start = range.start.seconds
+            let end = range.end.seconds
+            guard start.isFinite, end.isFinite, end >= start else { continue }
+            words.append(start...end)
+        }
+        return TranscriptPiece(
+            isFinal: result.isFinal, text: String(result.text.characters),
+            start: result.range.start.seconds, end: result.range.end.seconds,
+            words: words, finalizedThrough: result.resultsFinalizationTime.seconds)
+    }
+
+    // 1 回分の音声を、解析器の形式に変える。analyze が true のときだけ解析器に渡す。渡さない音声も時間軸の位置には数え、
+    // 次に渡すときに bufferStartTime で飛ばした分を示す（文書の SpeechAnalyzer: To skip past part of an audio stream,
+    // omit the buffers … pass the time-code of the later buffer as the bufferStartTime）。返答の間の音声を解析させて
+    // 結果を捨てる作りにしないのは、文書の cancelAnalysis(before:)「If you know in advance that you do not need results
+    // for a given range of audio, it is preferable to simply not provide that audio as input」のため。
+    func feed(_ buffer: AVAudioPCMBuffer, analyze: Bool) throws {
+        guard let format, let input else { return }
+        // 渡さない間も変換するのは、変換器の内部の状態（サンプルレートの変換の続き）を、渡す音声と同じにしておくため。
+        let converted = try convert(buffer, to: format)
+        guard converted.frameLength > 0 else { return }
+        marksLock.lock()
+        let startFrame = framePosition
+        framePosition += Int64(converted.frameLength)
+        marksLock.unlock()
+        guard analyze else { return }
+        // 変換器は primeMethod = .none なので、変換後の音声は前にずれず、数えたフレームの位置がそのまま始まりの時刻になる
+        // （文書の init(buffer:bufferStartTime:) の priming の注意）。
+        let startTime = CMTime(value: startFrame, timescale: CMTimeScale(format.sampleRate))
+        input.yield(AnalyzerInput(buffer: converted, bufferStartTime: startTime))
+    }
+
+    // 指定の位置まで解析と確定を済ませる（文書の finalize(through:)）。戻った時点で、そこまでの確定の結果は出ている
+    // （アプリがまだ受け取っていないことはある）。
+    func finalize(through seconds: Double) async throws {
+        guard let analyzer, sampleRate > 0 else { return }
+        try await analyzer.finalize(through: CMTime(value: Int64((seconds * sampleRate).rounded()), timescale: CMTimeScale(sampleRate)))
+    }
+
+    // 作り直す前に、このセッションを終える（文書の Respond to errors: terminate the input sequence）。
+    func stop() async {
+        input?.finish()
+        input = nil
+        await analyzer?.cancelAndFinishNow()
     }
 
     // Apple の見本の BufferConverter と同じ。

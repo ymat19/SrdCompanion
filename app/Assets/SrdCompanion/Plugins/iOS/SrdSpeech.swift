@@ -8,9 +8,11 @@ import UIKit
 public typealias SrdSpeechCallback = @convention(c) (UnsafePointer<CChar>?) -> Void
 
 // kind は permission、session、model、format、app、listening（listening に状態）、engine（engineRunning に状態）、
-// level（levelDb と engineRunning）、partial、final（聞き取っている間の SpeechTranscriber の結果）、turn（話し終えたと
-// みなした文）、voiceProcessing（エンジンを付け直すたびの voice processing の状態と、無効なら理由）、discarded（返答の間に捨てた結果の
-// 件数と文字数、その間の level の最大。聞き取りに戻したあとに遅れて届いた確定は、届くたびに 1 行）、echoCancelledInput、error。text は人が読む説明か、認識した文字で、状態の判定には使わない。
+// level（levelDb と engineRunning）、partial（聞き取っている発話の、表示用の確定と volatile をつないだ文。区切ったら空）、
+// turn（話し終えたとみなした発話の、確定だけの全文）、turnInfo（区切りの理由と数。文字は含めない）、pipeline（解析の
+// セッションの作り直し）、voiceProcessing（エンジンを付け直すたびの voice processing の状態と、無効なら理由）、discarded（返答の間に
+// 捨てた結果の件数と文字数、その間の level の最大）、echoCancelledInput、error。text は人が読む説明か、認識した文字で、
+// 状態の判定には使わない。final は C# に送らない。CompanionScreen が final で表示を消すので、partial に確定もつないで送る。
 // C# の SrdSpeechEvent と同じ形。JsonUtility は欠けた欄を既定値にするので、使わない欄も常に入れる。
 struct NativeEvent: Encodable {
     var kind: String
@@ -21,11 +23,18 @@ struct NativeEvent: Encodable {
 }
 
 @_cdecl("SrdSpeech_Start")
-public func SrdSpeech_Start(_ callback: SrdSpeechCallback, _ locale: UnsafePointer<CChar>, _ silenceSeconds: Double) {
-    SrdSpeech.shared.start(callback: callback, localeIdentifier: String(cString: locale), silenceSeconds: silenceSeconds)
+public func SrdSpeech_Start(_ callback: SrdSpeechCallback, _ locale: UnsafePointer<CChar>) {
+    SrdSpeech.shared.start(callback: callback, localeIdentifier: String(cString: locale))
 }
 
-// アバターが返答している間は false にする。その間の結果は、次の発話に混ぜない。
+// 話し終えたとみなす無音の秒と、送る発話の最短の秒。ChatdollKit の AIAvatar が会話の状態ごとに
+// ISpeechListener.ChangeSessionConfig で渡す値を、SpeechAnalyzerListener がそのまま渡す。Start の前に呼ばれてもよい。
+@_cdecl("SrdSpeech_SetTurnConfig")
+public func SrdSpeech_SetTurnConfig(_ silenceSeconds: Double, _ minSpeechSeconds: Double) {
+    SrdSpeech.shared.setTurnConfig(silenceSeconds: silenceSeconds, minSpeechSeconds: minSpeechSeconds)
+}
+
+// アバターが返答している間は false にする。その間の音声は解析器に渡さない。
 @_cdecl("SrdSpeech_SetListening")
 public func SrdSpeech_SetListening(_ listening: Int32) {
     SrdSpeech.shared.setListening(listening != 0)
@@ -42,34 +51,72 @@ final class SrdSpeech: @unchecked Sendable {
     // voice processing を外せなかったときに作り直すので var。メインスレッドだけが触る。
     private var engine = AVAudioEngine()
     private var configurationObserver: NSObjectProtocol?
-    private var pipeline: SpeechPipeline?
+    private var localeIdentifier = ""
+    // 起動時の準備（モデルの取得など）に失敗したとき、やり直すまでの秒。こちらで決めた値で、Apple の文書に、
+    // 準備の失敗からやり直すまでの値は無い。
+    private static let pipelineRetrySeconds: TimeInterval = 5
+    // finalize(through:) が戻ったあと、確定だけの module の確定をアプリが受け取るまで待つ上限。文書の finalize(through:) は
+    // 「Modules will have published the finalized results to their stream, but the application may not have consumed them
+    // from the results stream yet」で、受け取りの遅れの長さは書いていない。ふつうは受け取りを見て待ち終えるので、これは
+    // 待ち続けないための上限で、こちらで決めた値。待ち切れなかったかを turnInfo に出す。
+    private static let bodyArrivalWaitSeconds: TimeInterval = 0.5
+    // 区切りが早すぎた形の目印として、区切ったあと何秒以内に次の発話が始まったら間の秒をログに出すか（コーディネーターの指定）。
+    private static let quickNextUtteranceSeconds: Double = 3
+    // 語と語の間の無音を、この秒以上で数える（コーディネーターの指定）。
+    private static let longGapSeconds: Double = 0.5
 
-    // 以下はマイクのスレッドと、画面へ知らせるループの両方が触るので、lock の中で触る。
+    // 以下はマイクのスレッド、結果のタスク、画面へ知らせるループが触るので、lock の中で触る。
     private let lock = NSLock()
+    private var pipeline: SpeechPipeline?
+    private var restarting = false
     private var peak: Float = 0
     private var feedError: String?
     // 話し終えたかの判定。秒は解析器の時間軸の上の位置。
     private var listening = true
-    private var silenceSeconds: Double = 0
-    private var finalizedText = ""
-    private var volatileText = ""
-    private var lastChangeAt = TimeInterval.infinity
-    private var latestEnd: Double = 0
-    private var ignoreBefore: Double = 0
-    // 返答の間（listening が false）に捨てた結果と、その間の level の最大。返答の声がマイクに残っているかを、
-    // 聞き取りに戻すときに 1 行で出す。SpeechTranscriber の確定は遅れて届くので、返答の間には、止める前の利用者の
-    // 発話の確定も届く。これは返答の声ではないので、止めた位置より前に終わる範囲の結果は、別に数える（Earlier）。
-    private var discardedPartials = 0
-    private var discardedPartialChars = 0
-    private var discardedFinals = 0
-    private var discardedFinalChars = 0
-    private var discardedEarlier = 0
-    private var discardedEarlierChars = 0
+    // ChatdollKit の値（SrdSpeech_SetTurnConfig）。受け取るまでは区切らない（こちらで既定の値を持たない）。
+    private var silenceSeconds: Double?
+    private var minSpeechSeconds: Double = 0
+    // これより前に終わる範囲の結果は、いまの発話に使わない（前に区切った範囲か、聞き取りを止める前の音声）。
+    private var boundary: Double = 0
+    // 聞き取りの切り替え、区切り、作り直しで 1 つ進める。走っている finalize の結果が古くなったかの判定に使う。
+    private var generation = 0
+    private var finalizing = false
+    // いまの発話。表示用（volatile と確定）と、本文用（確定だけ）。
+    private var displayFinal = ""
+    private var displayVolatile = ""
+    private var shownText = ""
+    private var bodyTexts: [String] = []
+    private var bodyWords: [ClosedRange<Double>] = []
+    // 最後の語の終わり（秒）。表示用の確定、表示用のいまの volatile、本文用の確定で分けて持つ。volatile は、次の
+    // volatile か確定で置き換わる（取り消された語の終わりを残さない）。
+    private var displayFinalWordEnd: Double?
+    private var volatileWordEnd: Double?
+    private var bodyWordEnd: Double?
+    // 本文用の module の結果が確定している位置（文書: resultsFinalizationTime）。作り直すまで戻さない。
+    private var bodyFinalizedThrough: Double = 0
+    // 語の終わりを、audioTimeRange の run から取った結果と、Result.range.end から取った結果の件数。
+    private var wordEndFromAttribute = 0
+    private var wordEndFromRange = 0
+    // finalize のあとに、語が見つかって区切らなかった回数。
+    private var cancelledCandidates = 0
+    // 前の区切りより前の範囲で、区切ったあとに届いて捨てた結果の件数。
+    private var lateResults = 0
+    // 直前の区切りの位置と、そのときの最後の語の終わり。次の発話の始まりまでの間をログに出すのに使う。
+    private var lastTurnAt: Double?
+    private var lastTurnWordEnd: Double = 0
+    // いまの発話の最初の語の始まり（最短の判定に使う）。
+    private var utteranceStart: Double?
+    // 区切ってから quickNextUtteranceSeconds 以内に次の発話が始まった回数（起動してからの累計）。
+    private var quickNextUtterances = 0
+    // 返答の間（listening が false）に捨てた結果と、その間の level の最大。聞き取りに戻すときに 1 行で出す。返答の間の
+    // 音声は渡さないので、ここに数えるのは、止める前の音声の結果が遅れて届いたもの。
+    private var discardedDisplay = 0
+    private var discardedBody = 0
+    private var discardedBodyChars = 0
+    // 聞き取りを止めたときに、区切る前だった発話（本文用の確定の文字数と、表示していた文字数）。
+    private var droppedBodyChars = 0
+    private var droppedShownChars = 0
     private var maxLevelWhileStopped: Float = -160
-    // 直前に聞き取りを止めていた区間（解析器の時間軸の秒）。聞き取りに戻したあとに遅れて届く確定が、この区間に
-    // 掛かっていれば、返答の間の音声の結果として、届くたびにログに出す。
-    private var stoppedFrom: Double = 0
-    private var stoppedUntil: Double = 0
     // 付け直せない理由が前と同じなら、250ms ごとに同じ出来事を送らない。メインスレッドだけが触る。
     private var lastRestartProblem: String?
     // 内蔵の経路で、voice processing を有効にしたまま入力の形式が 0 の状態が続いたら、外して始める。メインスレッドだけが触る。
@@ -81,9 +128,17 @@ final class SrdSpeech: @unchecked Sendable {
     // どれでも入れる。nil でなければ試さない。機器の抜き差しの通知で nil に戻す。
     private var voiceDropReason: String?
 
-    func start(callback: SrdSpeechCallback, localeIdentifier: String, silenceSeconds: Double) {
-        self.callback = callback
+    func setTurnConfig(silenceSeconds: Double, minSpeechSeconds: Double) {
+        lock.lock()
         self.silenceSeconds = silenceSeconds
+        self.minSpeechSeconds = minSpeechSeconds
+        lock.unlock()
+        emit("turnInfo", "区切りの値を受け取った: 無音 \(Self.seconds(silenceSeconds)) 秒、最短 \(Self.seconds(minSpeechSeconds)) 秒")
+    }
+
+    func start(callback: SrdSpeechCallback, localeIdentifier: String) {
+        self.callback = callback
+        self.localeIdentifier = localeIdentifier
         Task {
             do {
                 try await run(localeIdentifier: localeIdentifier)
@@ -102,12 +157,7 @@ final class SrdSpeech: @unchecked Sendable {
         }
         emit("permission", "許可された")
 
-        let pipeline = SpeechPipeline { [weak self] kind, text in self?.emit(kind, text) }
-        pipeline.onResult = { [weak self] isFinal, text, start, end in
-            self?.receive(isFinal: isFinal, text: text, start: start, end: end)
-        }
-        self.pipeline = pipeline
-        try await pipeline.start(localeIdentifier: localeIdentifier)
+        await startPipeline()
 
         let session = AVAudioSession.sharedInstance()
         emit("session", "設定前: \(Self.describe(session))")
@@ -128,7 +178,7 @@ final class SrdSpeech: @unchecked Sendable {
                 restartEngineIfStopped("定期の確認")
             }
             try await Task.sleep(for: .milliseconds(250))
-            finishTurnIfSilent()
+            checkTurn()
             lock.lock()
             let level = peak > 0 ? 20 * log10(peak) : -160
             let error = feedError
@@ -305,7 +355,10 @@ final class SrdSpeech: @unchecked Sendable {
         node.installTap(onBus: 0, bufferSize: 4096, format: hardware) { [weak self] buffer, _ in
             self?.feed(buffer)
         }
-        if let analyzerFormat = pipeline?.format {
+        lock.lock()
+        let analyzerFormat = pipeline?.format
+        lock.unlock()
+        if let analyzerFormat {
             emit("format", "マイク \(SpeechPipeline.describe(hardware)) → 解析器 \(SpeechPipeline.describe(analyzerFormat))（\(reason)）")
         }
         return true
@@ -375,6 +428,64 @@ final class SrdSpeech: @unchecked Sendable {
         }
     }
 
+    // 解析のセッションを作って始める。失敗したら pipelineRetrySeconds おきにやり直し、始められるまで戻らない。
+    private func startPipeline() async {
+        var attempt = 0
+        while true {
+            attempt += 1
+            let pipeline = SpeechPipeline { [weak self] kind, text in self?.emit(kind, text) }
+            pipeline.onDisplay = { [weak self] in self?.receiveDisplay($0) }
+            pipeline.onBody = { [weak self] in self?.receiveBody($0) }
+            pipeline.onEnded = { [weak self, weak pipeline] reason in
+                guard let self, let pipeline else { return }
+                Task { await self.replacePipeline(pipeline, reason) }
+            }
+            do {
+                try await pipeline.start(localeIdentifier: localeIdentifier)
+                if pipeline.hasEnded {
+                    throw PipelineError("始めた直後に SpeechTranscriber の結果が終わった")
+                }
+                lock.lock()
+                self.pipeline = pipeline
+                restarting = false
+                generation += 1
+                finalizing = false
+                bodyFinalizedThrough = 0
+                lastTurnAt = nil
+                resetUtterance(boundary: 0)
+                lock.unlock()
+                emit("pipeline", "解析を始めた（\(attempt) 回目）")
+                return
+            } catch {
+                await pipeline.stop()
+                emit("error", "\(error)")
+                emit("pipeline", "解析を始められなかった（\(attempt) 回目）。\(Int(Self.pipelineRetrySeconds)) 秒後にやり直す")
+                try? await Task.sleep(for: .seconds(Self.pipelineRetrySeconds))
+            }
+        }
+    }
+
+    // 結果の列が終わった・失敗したセッションを捨て、新しいセッションで続ける（文書の SpeechAnalyzer「Respond to errors」:
+    // you may wish to terminate the input sequence, or create a new analyzer to continue working on the remaining input）。
+    private func replacePipeline(_ ended: SpeechPipeline, _ reason: String) async {
+        lock.lock()
+        guard pipeline === ended, !restarting else {
+            lock.unlock()
+            return
+        }
+        pipeline = nil
+        restarting = true
+        generation += 1
+        finalizing = false
+        let droppedChars = bodyTexts.joined().count
+        resetUtterance(boundary: 0)
+        lock.unlock()
+        emit("error", reason)
+        emit("pipeline", "解析を作り直す。区切る前だった発話の確定 \(droppedChars) 文字を捨てた")
+        await ended.stop()
+        await startPipeline()
+    }
+
     private func feed(_ buffer: AVAudioPCMBuffer) {
         var bufferPeak: Float = 0
         if let samples = buffer.floatChannelData?[0] {
@@ -382,8 +493,12 @@ final class SrdSpeech: @unchecked Sendable {
                 bufferPeak = max(bufferPeak, abs(samples[i]))
             }
         }
+        lock.lock()
+        let pipeline = self.pipeline
+        let analyze = listening
+        lock.unlock()
         do {
-            try pipeline?.feed(buffer)
+            try pipeline?.feed(buffer, analyze: analyze)
             lock.lock()
             peak = max(peak, bufferPeak)
             lock.unlock()
@@ -395,28 +510,28 @@ final class SrdSpeech: @unchecked Sendable {
     }
 
     func setListening(_ value: Bool) {
-        let now = pipeline?.fedSeconds ?? 0
         lock.lock()
+        let now = pipeline?.position ?? 0
         let wasListening = listening
-        let discarded = "partial \(discardedPartials) 件 \(discardedPartialChars) 文字、final \(discardedFinals) 件 \(discardedFinalChars) 文字、level の最大 \(Int(maxLevelWhileStopped.rounded())) dB、ほかに止める前の音声の結果 \(discardedEarlier) 件 \(discardedEarlierChars) 文字"
-        discardedPartials = 0
-        discardedPartialChars = 0
-        discardedFinals = 0
-        discardedFinalChars = 0
-        discardedEarlier = 0
-        discardedEarlierChars = 0
-        maxLevelWhileStopped = -160
         if wasListening, !value {
-            stoppedFrom = now
-        } else if !wasListening, value {
-            stoppedUntil = now
+            droppedBodyChars = bodyTexts.joined().count
+            droppedShownChars = shownText.count
+        }
+        let discarded = "表示用 \(discardedDisplay) 件、本文用 \(discardedBody) 件 \(discardedBodyChars) 文字（止める前の音声の結果が遅れて届いたもの）、止めたときに区切る前だった発話: 確定 \(droppedBodyChars) 文字・表示 \(droppedShownChars) 文字、level の最大 \(Int(maxLevelWhileStopped.rounded())) dB"
+        if !wasListening, value {
+            discardedDisplay = 0
+            discardedBody = 0
+            discardedBodyChars = 0
+            droppedBodyChars = 0
+            droppedShownChars = 0
+            maxLevelWhileStopped = -160
         }
         listening = value
-        // 止めている間に確定した文や、止める前の言いかけは、次の発話に混ぜない。
-        finalizedText = ""
-        volatileText = ""
-        lastChangeAt = .infinity
-        ignoreBefore = now
+        generation += 1
+        finalizing = false
+        // 止めている間の音声は解析器に渡さないので、戻したあとの結果は、戻した位置より後の音声のもの。止める前の発話は、
+        // 返答が始まったので次の発話に混ぜない。
+        resetUtterance(boundary: now)
         lock.unlock()
         if value, !wasListening {
             emit("discarded", "聞き取りを止めていた間に捨てた結果: \(discarded)")
@@ -424,62 +539,241 @@ final class SrdSpeech: @unchecked Sendable {
         emit(NativeEvent(kind: "listening", text: "\(value ? "返答が終わった" : "アバターが返答している"): \(Self.describe(AVAudioSession.sharedInstance()))", listening: value))
     }
 
-    // 返答の間（listening が false）と、渡し終えた範囲より前を指す結果は捨て、画面にも出さない。SpeechTranscriber は
-    // 止めずに動かし続けるので、捨てないと返答中の声や話しかけが、応答しないまま画面に残る（ビルド 325）。
-    private func receive(isFinal: Bool, text: String, start: Double, end: Double) {
-        lock.lock()
-        guard listening, start >= ignoreBefore else {
-            var late = false
-            if !listening {
-                if end <= stoppedFrom {
-                    discardedEarlier += 1
-                    discardedEarlierChars += text.count
-                } else if isFinal {
-                    discardedFinals += 1
-                    discardedFinalChars += text.count
-                } else {
-                    discardedPartials += 1
-                    discardedPartialChars += text.count
-                }
-            } else {
-                // 聞き取りに戻したあとに届いた確定で、止めていた区間に掛かるもの。途中経過は、同じ範囲の確定が必ず
-                // 後から届くので、確定だけを出す。
-                late = isFinal && start < stoppedUntil && end > stoppedFrom
-            }
-            lock.unlock()
-            if late {
-                emit("discarded", "聞き取りに戻したあとに届いた、止めていた間の音声の結果: final 1 件 \(text.count) 文字")
-            }
-            return
-        }
-        if isFinal {
-            finalizedText += text
-            volatileText = ""
-        } else {
-            volatileText = text
-        }
-        latestEnd = max(latestEnd, end)
-        lastChangeAt = ProcessInfo.processInfo.systemUptime
-        lock.unlock()
-        emit(isFinal ? "final" : "partial", text)
+    // lock の中で呼ぶ。
+    private func resetUtterance(boundary: Double) {
+        self.boundary = boundary
+        displayFinal = ""
+        displayVolatile = ""
+        shownText = ""
+        bodyTexts = []
+        bodyWords = []
+        displayFinalWordEnd = nil
+        volatileWordEnd = nil
+        bodyWordEnd = nil
+        wordEndFromAttribute = 0
+        wordEndFromRange = 0
+        cancelledCandidates = 0
+        lateResults = 0
+        utteranceStart = nil
     }
 
-    // SpeechTranscriber は文を確定させる時機を自分で決め、話し終えたかは知らせないので、文字がしばらく
-    // 変わらなければ話し終えたとみなす。確定を待たず、途中経過の文字も含めて渡す。
-    private func finishTurnIfSilent() {
+    // lock の中で呼ぶ。いまの発話の最後の語の終わり。語がまだ無ければ nil。
+    private var lastWordEnd: Double? {
+        [displayFinalWordEnd, volatileWordEnd, bodyWordEnd].compactMap { $0 }.max()
+    }
+
+    // 結果の最後の語の終わりと、発話の始まりの候補。audioTimeRange の run があればその end の最大、無ければ
+    // Result.range.end（文字が空でない結果だけ。文書の text: 空の文字列は「no recognizable speech」）。volatile の結果に
+    // audioTimeRange が付くかは文書にも見本にも無い（見本が時刻を読むのは確定の文だけ）ので、両方を用意して、どちらを
+    // 使ったかを数える。range.end が語のあとの無音まで含む場合は、無音を短く数えるので、外れる向きは区切りが遅れる側で、
+    // 早く区切る側ではない（仮説。文書の range は「The audio input range that this result applies to」とだけ書く）。
+    // lock の中で呼ぶ。
+    private func wordSpan(_ piece: TranscriptPiece) -> (start: Double, end: Double)? {
+        if let first = piece.words.map(\.lowerBound).min(), let last = piece.words.map(\.upperBound).max() {
+            wordEndFromAttribute += 1
+            return (first, last)
+        }
+        guard !piece.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        wordEndFromRange += 1
+        return (piece.start, piece.end)
+    }
+
+    // 発話の最初の語なら、始まりを覚え、直前の区切りから quickNextUtteranceSeconds 以内なら、その間を返す（区切りが
+    // 早すぎた形の目印）。lock の中で、語の終わりを更新する前に呼ぶ。
+    private func noteUtteranceStart(_ start: Double) -> String? {
+        guard lastWordEnd == nil else { return nil }
+        utteranceStart = start
+        guard let turnAt = lastTurnAt else { return nil }
+        lastTurnAt = nil
+        let sinceTurn = start - turnAt
+        guard sinceTurn <= Self.quickNextUtteranceSeconds else { return nil }
+        quickNextUtterances += 1
+        return "区切ってから \(Self.seconds(sinceTurn)) 秒で次の発話が始まった（前の発話の最後の語の終わりから \(Self.seconds(start - lastTurnWordEnd)) 秒。起動してから \(quickNextUtterances) 回目）"
+    }
+
+    // 表示用の module の結果。画面の途中経過と、割り込み（partial）にだけ使い、LLM に送る本文には入れない。
+    private func receiveDisplay(_ piece: TranscriptPiece) {
         lock.lock()
-        let text = (finalizedText + volatileText).trimmingCharacters(in: .whitespacesAndNewlines)
-        guard listening, !text.isEmpty, ProcessInfo.processInfo.systemUptime - lastChangeAt >= silenceSeconds else {
+        guard listening else {
+            discardedDisplay += 1
             lock.unlock()
             return
         }
-        finalizedText = ""
-        volatileText = ""
-        lastChangeAt = .infinity
-        // 渡した範囲が後から確定して届いても、次の発話に混ぜない。
-        ignoreBefore = latestEnd
+        guard piece.end > boundary else {
+            lateResults += 1
+            lock.unlock()
+            return
+        }
+        var startNote: String?
+        let span = wordSpan(piece)
+        if let span {
+            startNote = noteUtteranceStart(span.start)
+        }
+        if piece.isFinal {
+            displayFinal += piece.text
+            displayVolatile = ""
+            if let span {
+                displayFinalWordEnd = max(displayFinalWordEnd ?? span.end, span.end)
+            }
+            volatileWordEnd = nil
+        } else {
+            displayVolatile = piece.text
+            volatileWordEnd = span?.end
+        }
+        let shown = (displayFinal + displayVolatile).trimmingCharacters(in: .whitespacesAndNewlines)
+        let changed = shown != shownText
+        shownText = shown
         lock.unlock()
+        if let startNote {
+            emit("turnInfo", startNote)
+        }
+        if changed {
+            emit("partial", shown)
+        }
+    }
+
+    // 本文用の module の結果（確定だけ）。区切ったときに、いまの発話の分をつないで 1 回送る。
+    private func receiveBody(_ piece: TranscriptPiece) {
+        lock.lock()
+        guard listening else {
+            discardedBody += 1
+            discardedBodyChars += piece.text.count
+            lock.unlock()
+            return
+        }
+        bodyFinalizedThrough = max(bodyFinalizedThrough, piece.finalizedThrough)
+        guard piece.end > boundary else {
+            lateResults += 1
+            lock.unlock()
+            return
+        }
+        var startNote: String?
+        if let span = wordSpan(piece) {
+            startNote = noteUtteranceStart(span.start)
+            bodyTexts.append(piece.text)
+            bodyWords += piece.words
+            bodyWordEnd = max(bodyWordEnd ?? span.end, span.end)
+        }
+        lock.unlock()
+        if let startNote {
+            emit("turnInfo", startNote)
+        }
+    }
+
+    // 話し終えたかの候補を見る。250ms ごとに呼ぶ。SpeechTranscriber も SpeechDetector も話し終えたことを知らせない
+    // （文書の SpeechDetector.Result: 「currently only support error handling from the VAD model」、results: 「will otherwise
+    // remain empty」）ので、解析器の時間軸の上で、最後の語の終わりから silenceSeconds の無音を候補にする。silenceSeconds は
+    // ChatdollKit の AIAvatar が会話の状態ごとに渡す、録音を止める無音の秒（SrdSpeech_SetTurnConfig）。結果が届いた
+    // 時刻で測らないのは、認識の遅れを無音と取り違えて、話の途中で区切るため（ビルド 348〜368 の Sentry のログで、
+    // 区切り 43 回のうち確定が先に届いたのは 4 回）。候補になったら finalize(through:) で、その位置までの確定を出させる
+    // （文書: To deliver a result for a particular time-code, call finalize(through:)）。
+    private func checkTurn() {
+        lock.lock()
+        guard let pipeline, listening, !finalizing, let silence = silenceSeconds, let wordEnd = lastWordEnd else {
+            lock.unlock()
+            return
+        }
+        let target = pipeline.position
+        guard target - wordEnd >= silence else {
+            lock.unlock()
+            return
+        }
+        finalizing = true
+        let started = self.generation
+        let minSpeech = minSpeechSeconds
+        lock.unlock()
+        Task { await finishTurn(pipeline, through: target, silence: silence, minSpeech: minSpeech, generation: started) }
+    }
+
+    // silence と minSpeech は、候補にした時点の ChatdollKit の値（判定の途中で状態が変わっても、同じ値で判定する）。
+    private func finishTurn(_ pipeline: SpeechPipeline, through target: Double, silence threshold: Double, minSpeech: Double, generation started: Int) async {
+        let finalizeStarted = ProcessInfo.processInfo.systemUptime
+        do {
+            try await pipeline.finalize(through: target)
+        } catch {
+            lock.lock()
+            if generation == started { finalizing = false }
+            lock.unlock()
+            emit("turnInfo", "finalize(through:) が失敗したので、区切らずに続ける: \(error)")
+            return
+        }
+        let finalizeSeconds = ProcessInfo.processInfo.systemUptime - finalizeStarted
+        // finalize が戻った時点で確定は出ているが、受け取りは遅れうる（文書の finalize(through:)）。本文用の確定が target
+        // まで来たか、表示用で見えている語の終わりまで本文用が追いついたら、待ち終える。
+        let deadline = ProcessInfo.processInfo.systemUptime + Self.bodyArrivalWaitSeconds
+        var arrived = false
+        while true {
+            lock.lock()
+            let stale = generation != started
+            let displayEnd = [displayFinalWordEnd, volatileWordEnd].compactMap { $0 }.max() ?? -Double.infinity
+            let caughtUp = bodyFinalizedThrough >= target || (bodyWordEnd ?? -Double.infinity) >= displayEnd
+            lock.unlock()
+            if stale { return }
+            if caughtUp {
+                arrived = true
+                break
+            }
+            if ProcessInfo.processInfo.systemUptime >= deadline { break }
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+
+        lock.lock()
+        guard generation == started, listening else {
+            lock.unlock()
+            return
+        }
+        finalizing = false
+        let silence = target - (lastWordEnd ?? -Double.infinity)
+        guard silence >= threshold else {
+            // 確定させたら、候補にした位置の手前に語があった（認識の遅れで無音に見えていた）。何も捨てずに続ける。
+            cancelledCandidates += 1
+            lock.unlock()
+            return
+        }
+        let text = bodyTexts.joined().trimmingCharacters(in: .whitespacesAndNewlines)
+        let words = bodyWords.sorted { $0.lowerBound < $1.lowerBound }
+        var maxGap: Double?
+        var longGaps = 0
+        for (previous, next) in zip(words, words.dropFirst()) {
+            let gap = next.lowerBound - previous.upperBound
+            maxGap = max(maxGap ?? gap, gap)
+            if gap >= Self.longGapSeconds { longGaps += 1 }
+        }
+        let wait = arrived ? "待てた" : "\(Self.seconds(Self.bodyArrivalWaitSeconds)) 秒で待ち切れなかった"
+        // 発話の長さは、最初の語の始まりから最後の語の終わりまで。ChatdollKit の RecordingSession が最短と比べる長さ
+        // （録音の始まりから止めるまでの長さから、最後の無音を引いたもの）に当たる。
+        let speech = (target - silence) - (utteranceStart ?? (target - silence))
+        let info = "finalize(through:) のあと、最後の語の終わりから \(Self.seconds(silence)) 秒の無音（ChatdollKit の無音 \(Self.seconds(threshold)) 秒）。"
+            + "発話の長さ \(Self.seconds(speech)) 秒（ChatdollKit の最短 \(Self.seconds(minSpeech)) 秒）。"
+            + "確定 \(bodyTexts.count) 件 \(text.count) 文字。語と語の間の無音の最大 \(maxGap.map(Self.seconds) ?? "なし") 秒、"
+            + "\(Self.seconds(Self.longGapSeconds)) 秒以上の間 \(longGaps) 回。finalize に \(Self.seconds(finalizeSeconds)) 秒、確定の受け取りは\(wait)。"
+            + "語の終わりの取り方: audioTimeRange \(wordEndFromAttribute) 件、Result.range \(wordEndFromRange) 件。"
+            + "確定させて取り消した候補 \(cancelledCandidates) 回。前の区切りより前の範囲で捨てた結果 \(lateResults) 件"
+        let shownChars = shownText.count
+        let tooShort = speech < minSpeech
+        self.generation += 1
+        if !text.isEmpty, !tooShort {
+            lastTurnAt = target
+            lastTurnWordEnd = target - silence
+        }
+        resetUtterance(boundary: target)
+        lock.unlock()
+        emit("partial", "")
+        guard !text.isEmpty else {
+            emit("turnInfo", "区切ったが確定の文字が無いので送らない（表示していた文字 \(shownChars)）。\(info)")
+            return
+        }
+        // ChatdollKit の RecordingSession.StopRecording と同じく、最短に満たない発話は認識の結果として渡さない。
+        guard !tooShort else {
+            emit("turnInfo", "区切ったが、発話が ChatdollKit の最短に満たないので送らない。\(info)")
+            return
+        }
+        emit("turnInfo", "区切った: \(info)")
         emit("turn", text)
+    }
+
+    private static func seconds(_ value: Double) -> String {
+        String(format: "%.2f", value)
     }
 
     private static func describe(_ session: AVAudioSession) -> String {
