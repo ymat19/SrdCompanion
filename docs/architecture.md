@@ -70,7 +70,7 @@ flowchart LR
   - volatile の結果に audioTimeRange が付くかは、Apple の文書にも見本にも書いていない（見本が時刻を読むのは確定の文だけ）。そのため両方を用意し、どちらで取ったかの件数をログに出す。
   - range の終わりが語のあとの無音まで含む場合は、無音を短く数えるので、外れる向きは区切りが遅れる側で、早く区切る側ではない（仮説）。
 - **区切り**: 無音が ChatdollKit の無音の秒に達したら、その位置まで finalize(through:) で確定させ、確定の結果で測り直してから区切る。
-  - SpeechTranscriber にも SpeechDetector にも、話し終えたことを知らせる手段が無い（SpeechDetector の結果は、文書に「currently only support error handling from the VAD model」とある）。
+  - SpeechTranscriber にも SpeechDetector にも、話し終えたことを知らせる API が無い（SpeechDetector の結果は、文書に「currently only support error handling from the VAD model」とある）。
   - 発話の長さ（最初の語の始まりから最後の語の終わりまで）が最短に満たなければ、RecordingSession と同じく渡さない。
 - **送る文**: 確定だけを出す SpeechTranscriber の確定を、発話ごとにつないで 1 回送る。
   - volatile を出す SpeechTranscriber の結果は、画面の途中経過と割り込みにだけ使う。
