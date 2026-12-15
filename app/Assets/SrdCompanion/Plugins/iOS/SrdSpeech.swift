@@ -76,6 +76,8 @@ final class SrdSpeech: @unchecked Sendable {
     // 区切りで finish を呼んでいる解析器。戻らない間のログに使う。
     private var finishingPipeline: SpeechPipeline?
     private var lastStallLogSecond = 0
+    // lastStallLogSecond を数えている、待っているものの名前。替わったら 0 から数え直す。
+    private var lastStallWhat: String?
     // 聞き取りを止めたときに捨てた、ためていた音声の秒（聞き取りに戻すときの discarded の行に出す）。
     private var droppedPendingSeconds: Double = 0
     private var peak: Float = 0
@@ -723,6 +725,7 @@ final class SrdSpeech: @unchecked Sendable {
         switching = true
         finishingPipeline = pipeline
         lastStallLogSecond = 0
+        lastStallWhat = nil
         let started = generation
         let minSpeech = minSpeechSeconds
         let measured = target - wordEnd
@@ -742,6 +745,12 @@ final class SrdSpeech: @unchecked Sendable {
         guard let waiting = finishingPipeline?.waiting else {
             lock.unlock()
             return
+        }
+        // 待つものが替わると（finalizeAndFinish の戻り → 結果を読む Task の抜け）、経過の秒は 0 から数え直しになるので、
+        // 出した秒も 0 に戻す。
+        if waiting.what != lastStallWhat {
+            lastStallWhat = waiting.what
+            lastStallLogSecond = 0
         }
         let second = Int(waiting.seconds)
         guard second > lastStallLogSecond else {
