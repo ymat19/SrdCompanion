@@ -145,7 +145,12 @@ namespace SrdCompanion.Editor
                 ("UserMessageWindow", userWindow),
                 ("CharacterMessageWindow", characterWindow),
                 ("WakeLength", 1),
-                ("MicrophoneMuteBy", (int)AIAvatar.MicrophoneMuteStrategy.StopListener));
+                ("MicrophoneMuteBy", (int)AIAvatar.MicrophoneMuteStrategy.StopListener),
+                // 発話を区切る無音の秒。無音は認識結果の語の終わりから測るので、結果の遅れがこの秒より長いと、話している
+                // 途中で区切る。AIAvatar の既定（会話中 0.4 秒、待機中 0.3 秒）では、遅れの実測（下限 0.10〜0.70 秒）より
+                // 短く、途中で区切った。0.8 秒で足りるかは仮説で、観測のログで確認する（docs/architecture.md の「無音時間の値」）。
+                ("conversationSilenceDurationThreshold", 0.8f),
+                ("idleSilenceDurationThreshold", 0.8f));
 
             if (!EditorSceneManager.SaveScene(scene, ScenePath))
             {

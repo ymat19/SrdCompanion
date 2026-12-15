@@ -84,13 +84,20 @@ AVAudioSession の設定か有効化（setCategory か setActive(true)）に失�
 - **ログ**: 設定か有効化に失敗した理由が変わったときと、再有効化できたときに 1 行ずつ出す。割り込みの開始と終了（shouldResume の有無）も 1 行ずつ出す。
 - **画面**: 「声を聞き取れませんでした」の表示は、再有効化できても、利用者が次に発言するまで消えない（CompanionState.ErrorMessage を消すのは AddUserMessage だけ）。
 
-発話の区切り（話し終えたと判断して、文を ChatdollKit に渡す時点）は、次のように決める。値には、ChatdollKit の AIAvatar に書かれている既定値を使い、独自の値は決めない。
+発話の区切り（話し終えたと判断して、文を ChatdollKit に渡す時点）は、次のように決める。値には、ChatdollKit の AIAvatar が持つ設定を使う。無音時間だけは、AIAvatar の既定値では文の途中で区切られたため、0.8 秒に設定している（後述の「無音時間の値」）。
 
 - **値のリファレンス**: ChatdollKit の AIAvatar が、会話の状態ごとに ISpeechListener.ChangeSessionConfig で渡す、2 つの値を使う。録音を停止するまでの無音時間（silenceDurationThreshold）と、認識に渡す最短の録音時間（minRecordingDuration）である。
-  - AIAvatar は、Awake で、待機中の値（idleSilenceDurationThreshold 0.3 秒、idleMinRecordingDuration 0.2 秒）を渡す。
-  - 状態が変わるたびに、会話中（Conversation）であれば会話中の値（conversationSilenceDurationThreshold 0.4 秒、conversationMinRecordingDuration 0.3 秒）を、それ以外であれば待機中の値を渡す。
-  - SceneBuilder は、これらのフィールドを設定せず、AIAvatar の既定値（ChatdollKit の作者が作ったプレハブと同じ値）のまま使う。
+  - AIAvatar は、Awake で、待機中の値（idleSilenceDurationThreshold、idleMinRecordingDuration）を渡す（AIAvatar.cs:302）。
+  - 状態が変わるたびに、会話中（Conversation）であれば会話中の値（conversationSilenceDurationThreshold、conversationMinRecordingDuration）を、それ以外であれば待機中の値を渡す（AIAvatar.cs:373、381）。
+  - SceneBuilder は、conversationSilenceDurationThreshold と idleSilenceDurationThreshold を 0.8 秒に設定する。最短の録音時間は設定せず、AIAvatar の既定値（会話中 0.3 秒、待機中 0.2 秒）のまま使う。
   - SpeechAnalyzerListener は、受け取った値をログに 1 行出力し、Swift（SrdSpeech_SetTurnConfig）に渡す。値を受け取るまでは、発話を区切らない。
+- **無音時間の値**: 会話中と待機中の両方を 0.8 秒にしている。AIAvatar の既定値（会話中 0.4 秒、待機中 0.3 秒）では、話している途中で発話が区切られた。区切ったあとの発話は、AIAvatar が要求を受けた時点で音声認識を停止するため破棄される（前述の「返答の処理中と再生中の発話」）。
+  - 原因（ログとコードで確定）: 無音は、音量ではなく、認識結果で最後の語が終わる位置から、解析器に渡し終えた位置までの長さで測っている（後述の「無音の測り方」）。認識結果は音声より遅れて到着するので、話している途中でも、この長さがしきい値を超える。区切ると判断したあと、解析器を終えて確定させると語が続いていた回（carry）が、ビルド 383 と 392 の 12 月 15 日のログで 20 回あった。
+  - 実測（事実）: carry の 20 回で、判断した時点の値と、確定させたあとの値の差は 0.10〜0.70 秒だった。0.30 秒以上が 16 回、0.80 秒以上は 0 回である。この差は、解析器を終えた時点までに到着していなかった語の長さで、遅れの下限である。解析器を終えずに待った場合に、結果がいつ到着したかは、ログに無い。
+  - 途中で区切られた 12 回（事実）: どれも、最初の判断がしきい値 0.30 秒か 0.40 秒で成り立ち、carry のあと、次の解析器が結果を返す前の判断で送られた。
+  - 見込み（仮説）: しきい値を実測の最大 0.70 秒より長くすれば、話している途中で最初の判断が成り立たず、12 回の経路に入らない。遅れが 0.8 秒を超える回があれば、同じ経路で区切られる。実測は 20 回だけで、差は遅れの下限なので、0.8 秒で足りるかは、デプロイ後の観測のログ（obsCheck、obsResult）で確認する。
+  - 代償: 話し終えてから返答が始まるまでが、会話中は 0.4 秒、待機中は 0.5 秒長くなる。
+  - 値は、ChatdollKit の README に説明がある AIAvatar の設定（Conversation Silence Duration Threshold、Idle Silence Duration Threshold）で、SceneBuilder が SerializedObject で設定する。Swift と C# の処理は変更していない。
 - **最長は使わない**: 3 つ目の値である最長の録音時間（maxRecordingDuration。会話中 10 秒、待機中 3 秒）は使わない。ChatdollKit の RecordingSession は、最長を超えた録音を、認識せずに破棄する。このアプリは、認識を継続して途中結果を出力する実装である。待機中の 3 秒を適用すると、それより長い発話を破棄することになる。
 - **無音の測り方**: 結果を受信した時刻ではなく、SpeechAnalyzer の時間軸上で、最後の語が終わってから続いた無音の長さで測る。
   - 最後の語の終わりには、結果の audioTimeRange（語ごとの時刻）の終わりの最大値を使う。audioTimeRange が無ければ、結果の range の終わりを使う（テキストが空でない結果だけ）。
