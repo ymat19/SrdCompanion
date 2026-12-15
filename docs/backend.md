@@ -71,7 +71,7 @@ character.md には、返答に付けるタグ（表情の [face:名前] と身�
 
 会話履歴は、api が AIAvatarKit の SQLiteContextManager を使って、/data/aiavatar.db（ボリューム history）に保存する（テーブル chat_histories。1 メッセージが 1 行）。履歴は、要求の context_id ごとに分かれる。context_id が付いていない場合と、その context_id の行がサーバーに 1 つも無い場合は、新しい context_id を生成して返す。session_id と user_id は、履歴の検索には使わない。LLM に渡すのは、その context_id の行を新しい順に数えて、100 行（1 往復で 2 行なので、50 往復）までである。それより古い行は、DB には残るが、LLM には渡らない。要約はしない。
 
-履歴の有効期限は、無効にしている。AIAvatarKit の既定では、1 時間より古い行を LLM に渡さない（SQLiteContextManager の context_timeout=3600）。server.py は、context_timeout=0 を指定した SQLiteContextManager を ChatGPTService に渡している（0 以下を指定すると、期限の条件が付かない）。これは、アプリを開き直しても前の会話を続けられるようにする変更の 1 つ目である。アプリが context_id を保存し、次回の起動時に付与する変更は、次の回に行う（[ロードマップ](roadmap.md)の 6）。それまでは、アプリを開き直すと新しい context_id になり、新しい会話になる。
+履歴の有効期限は、無効にしている。AIAvatarKit の既定では、1 時間より古い行を LLM に渡さない（SQLiteContextManager の context_timeout=3600）。server.py は、context_timeout=0 を指定した SQLiteContextManager を ChatGPTService に渡している（0 以下を指定すると、期限の条件が付かない）。これは、アプリを開き直しても前の会話を続けられるようにする変更の 1 つ目である。アプリが context_id を保存し、次回の起動時に付与する変更は、1aa1335 の ConversationContextStore で行った（[architecture.md](architecture.md)）。
 
 2026-12-15 に、ローカルで、Claude を呼び出さないスタブの relay（受け取った messages の件数を返す）を起動して確認した。行の時刻を 2 時間前にすると、変更前は、system と今回の発言の 2 件だけが渡った。変更後は、履歴のすべてが渡った。変更前のコードで作成した DB も、そのまま読み込めた。
 
