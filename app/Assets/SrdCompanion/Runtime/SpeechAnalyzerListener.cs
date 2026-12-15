@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Concurrent;
 using System.Runtime.InteropServices;
+using ChatdollKit.Model;
 using ChatdollKit.SpeechListener;
 using Cysharp.Threading.Tasks;
 using UnityEngine;
@@ -109,8 +110,30 @@ namespace SrdCompanion
 #endif
         }
 
+        // ChatdollKit の SpeechController が返答の音声を鳴らす AudioSource（試し聞きも同じ AudioSource で鳴らす）。
+        AudioSource replyAudio;
+        bool replyAudioPlaying;
+        bool replyMeasured;
+
+        // ChatdollKit の SpeechController.Say は、AudioSource.isPlaying の間、次の文の再生を待つ。同じ値の変化を、再生の
+        // 始まりと終わりとしてログに出す。対話中で試し聞きでなければ返答の再生とみなし、その間の入力の音量を Swift が測る。
+        void WatchReplyAudio()
+        {
+            var playing = replyAudio != null && replyAudio.isPlaying;
+            if (playing == replyAudioPlaying) return;
+            replyAudioPlaying = playing;
+            var measured = playing && responding && !previewing;
+            Debug.Log($"[SpeechAnalyzerListener] AudioSource の再生が{(playing ? "始まった" : "終わった")}（対話中 {responding}、試し聞き {previewing}、入力の音量を測る {measured}）");
+            if (measured == replyMeasured) return;
+            replyMeasured = measured;
+#if UNITY_IOS && !UNITY_EDITOR
+            SrdSpeech_SetReplyPlaying(measured ? 1 : 0);
+#endif
+        }
+
         void Start()
         {
+            replyAudio = GetComponent<SpeechController>().AudioSource;
 #if UNITY_IOS && !UNITY_EDITOR
             SrdSpeech_Start(OnNativeEvent, "ja-JP");
 #else
@@ -129,6 +152,7 @@ namespace SrdCompanion
                     Deliver(e.text);
                 }
             }
+            WatchReplyAudio();
         }
 
         static void Log(SrdSpeechEvent e)
@@ -190,6 +214,9 @@ namespace SrdCompanion
 
         [DllImport("__Internal")]
         static extern void SrdSpeech_SetListening(int listening);
+
+        [DllImport("__Internal")]
+        static extern void SrdSpeech_SetReplyPlaying(int playing);
 #endif
     }
 }

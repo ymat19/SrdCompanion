@@ -12,8 +12,9 @@ public typealias SrdSpeechCallback = @convention(c) (UnsafePointer<CChar>?) -> V
 // level（levelDb と engineRunning）、partial（聞き取っている発話の、表示用の確定と volatile をつないだ文。区切ったら空）、
 // turn（話し終えたとみなした発話の、確定だけの全文）、turnInfo（区切りの理由と数。文字は含めない）、pipeline（解析の
 // セッションを新しく作ったこと）、voiceProcessing（エンジンを付け直すたびの voice processing の状態と、無効なら理由）、discarded（返答の間に
-// 捨てた結果の件数と文字数、その間の level の最大）、echoCancelledInput、error。text は人が読む説明か、認識した文字で、
-// 状態を見るのには使わない。final は C# に送らない。CompanionScreen が final で表示を消すので、partial に確定もつないで送る。
+// 捨てた結果の件数と文字数、その間の level の最大）、replyLevel（返答の再生中の入力の level の最大と再生の長さ）、
+// echoCancelledInput、error。text は人が読む説明か、認識した文字で、状態を見るのには使わない。final は C# に送らない。
+// CompanionScreen が final で表示を消すので、partial に確定もつないで送る。
 // C# の SrdSpeechEvent と同じ形。JsonUtility は欠けた欄を既定値にするので、使わない欄も常に入れる。
 struct NativeEvent: Encodable {
     var kind: String
@@ -39,6 +40,13 @@ public func SrdSpeech_SetTurnConfig(_ silenceSeconds: Double, _ minSpeechSeconds
 @_cdecl("SrdSpeech_SetListening")
 public func SrdSpeech_SetListening(_ listening: Int32) {
     SrdSpeech.shared.setListening(listening != 0)
+}
+
+// 返答の音声を再生している間は 1、終わったら 0。SpeechAnalyzerListener が、ChatdollKit の SpeechController が待つ
+// AudioSource.isPlaying の変化で呼ぶ。その間の入力の音量の最大を、終わったときにログに出す。
+@_cdecl("SrdSpeech_SetReplyPlaying")
+public func SrdSpeech_SetReplyPlaying(_ playing: Int32) {
+    SrdSpeech.shared.setReplyPlaying(playing != 0)
 }
 
 final class SrdSpeech: @unchecked Sendable {
@@ -149,6 +157,9 @@ final class SrdSpeech: @unchecked Sendable {
     private var droppedBodyChars = 0
     private var droppedShownChars = 0
     private var maxLevelWhileStopped: Float = -160
+    // 返答の音声の再生が始まった時刻（SrdSpeech_SetReplyPlaying）と、それから入力の peak の最大。lock の中で触る。
+    private var replyPlayingSince: TimeInterval?
+    private var replyPeak: Float = 0
     // 付け直せない理由が前と同じなら、250ms ごとに同じ出来事を送らない。メインスレッドだけが触る。
     private var lastRestartProblem: String?
     // 内蔵の経路で、voice processing を有効にしたまま入力の形式が 0 の状態が続いたら、外して始める。メインスレッドだけが触る。
@@ -667,6 +678,9 @@ final class SrdSpeech: @unchecked Sendable {
         // 変換と、渡すか溜めるかを lock の中でまとめて行う。区切りのあとに溜めた音声を新しい解析器に先に渡す処理
         // （startPipeline）と、順番が入れ替わらないようにするため。
         lock.lock()
+        if replyPlayingSince != nil {
+            replyPeak = max(replyPeak, bufferPeak)
+        }
         do {
             if let item = try timeline.convert(buffer) {
                 peak = max(peak, bufferPeak)
@@ -718,6 +732,32 @@ final class SrdSpeech: @unchecked Sendable {
     // lock の中で呼ぶ。
     private var retainedSeconds: Double {
         timeline.seconds(retained.reduce(0) { $0 + Int64($1.buffer.frameLength) })
+    }
+
+    // 返答の音声を再生している間を、入力の peak の最大を測る区間にする。終わったら、区間の最大と長さを 1 行で出す。
+    // 解析器には何も渡さないので、会話の動作は変わらない。しきい値は置かず、値だけを出す。
+    func setReplyPlaying(_ value: Bool) {
+        let now = ProcessInfo.processInfo.systemUptime
+        lock.lock()
+        let since = replyPlayingSince
+        let measured = replyPeak
+        if value, since == nil {
+            replyPlayingSince = now
+            replyPeak = 0
+        } else if !value {
+            replyPlayingSince = nil
+        }
+        lock.unlock()
+        guard !value, let since else { return }
+        let level = measured > 0 ? 20 * log10(measured) : -160
+        // inputNode はメインスレッドだけで触る。C# からの呼び出しが、どのスレッドから来るかに頼らない。
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            MainActor.assumeIsolated {
+                let node = self.engine.inputNode
+                self.emit("replyLevel", "返答の再生中の入力: level の最大 \(Int(level.rounded())) dB、再生 \(Self.seconds(now - since)) 秒（voiceProcessing enabled=\(node.isVoiceProcessingEnabled) bypassed=\(node.isVoiceProcessingBypassed)、エンジン \(self.engine.isRunning ? "running" : "stopped")、\(Self.describe(AVAudioSession.sharedInstance()))）")
+            }
+        }
     }
 
     func setListening(_ value: Bool) {
