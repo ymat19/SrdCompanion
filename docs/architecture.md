@@ -57,6 +57,8 @@ flowchart LR
 
 音声のセッション（AVAudioSession）は、マイクを持つ Swift 側（SrdSpeech.swift）が 1 か所で決める。playAndRecord の既定の出力は受話口なので、defaultToSpeaker を付けて、Unity が鳴らす返答の声を内蔵スピーカーから出す。Unity の Player Settings の Prepare iOS for Recording と Force iOS Speakers when Recording は、Unity が自分でセッションを設定し直すときに Swift の設定と食い違わないよう、同じ向き（録音つき、スピーカー）にそろえておくだけで、決めるのは Swift である。
 
+音声のセッションを有効にできない（setActive(true) が失敗する）ときは、聞き取りを止めたままにせず、前面にいる間に有効にし直す。起動の直後に失敗しても、通知の登録と 250ms ごとの確認に進み、前面に戻ったとき（didBecomeActive）と、前面にいる間の確認のたびに、有効にできていなければ setActive を呼び直す。割り込みが始まったら有効でなくなったとみなし、終わったあとの確認で有効にし直す。回数や時間で打ち切らない。ログは、有効にできなかった理由が変わったときと、有効にし直せたときに 1 行ずつ出す。前面に戻ったあとに呼び直せば成功することは、Apple の文書に書いていない（未確定）。文書が書くのは失敗の条件で、setActive(_:options:) は、優先度の高いセッション（通話など）があり、どちらも mix しないとき、AVAudioSession.ErrorCode の cannotStartPlaying は「in the background and using a category that doesn't allow background audio」のときである（このアプリは audio のバックグラウンドモードを持たない）。起動の直後に失敗した例は、Sentry の SRDCOMPANION-APP-7（ビルド 368、561015905）。画面の「声を聞き取れませんでした」の表示は、有効にし直せても、利用者の次の発言まで消えない（CompanionState.ErrorMessage は AddUserMessage でだけ消える）。
+
 発話の区切り（話し終えたとみなして、文を ChatdollKit に渡す時点）は、次のとおり決める。値は ChatdollKit の作者の値で、こちらでは決めない。
 
 - **値のリファレンス**: ChatdollKit の AIAvatar が、会話の状態ごとに ISpeechListener.ChangeSessionConfig で渡す、録音を止める無音の秒（silenceDurationThreshold）と、認識に渡す最短の秒（minRecordingDuration）。

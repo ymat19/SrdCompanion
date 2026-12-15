@@ -136,6 +136,11 @@ final class SrdSpeech: @unchecked Sendable {
     // voice processing をやめた理由。有効にできない、有効にすると始められない、形式が 0 のまま、内蔵でない経路で外した、の
     // どれでも入れる。nil でなければ試さない。機器の抜き差しの通知で nil に戻す。
     private var voiceDropReason: String?
+    // 音声のセッションを有効にできているか（setActive(true) が成功したか）。できていなければ、前面にいる間、
+    // restartEngineIfStopped のたびに有効にし直す。回数や時間であきらめない。メインスレッドだけが触る。
+    private var sessionActive = false
+    // 有効にできなかった理由が前と同じなら、250ms ごとに同じ行を出さない。メインスレッドだけが触る。
+    private var lastSessionProblem: String?
 
     func setTurnConfig(silenceSeconds: Double, minSpeechSeconds: Double) {
         lock.lock()
@@ -171,7 +176,12 @@ final class SrdSpeech: @unchecked Sendable {
         let session = AVAudioSession.sharedInstance()
         emit("session", "設定前: \(Self.describe(session))")
         try Self.applyCategory(session)
-        try session.setActive(true, options: .notifyOthersOnDeactivation)
+        // 有効にできなくても抜けずに、通知の登録と 250ms のループに進む。抜けると、起動し直すまで聞き取りが始まらない
+        // （Sentry の SRDCOMPANION-APP-7。起動の直後に 561015905 で失敗した）。有効にし直すのは、前面に戻ったとき
+        // （didBecomeActive）と、前面にいる間の restartEngineIfStopped。
+        await MainActor.run {
+            _ = activateSession(session, "起動")
+        }
         emit("session", "設定後: \(Self.describe(session))")
         if #available(iOS 18.2, *) {
             emit("echoCancelledInput", "isEchoCancelledInputAvailable=\(session.isEchoCancelledInputAvailable)")
@@ -218,9 +228,14 @@ final class SrdSpeech: @unchecked Sendable {
             voiceWaitStartedAt = nil
             return
         }
+        let session = AVAudioSession.sharedInstance()
+        // セッションを有効にできていなければ、前面にいる間、ここで有効にし直す。前面にいるまま失敗した場合（通話の
+        // 割り込みなど）は didBecomeActive が来ないため。
+        if !sessionActive {
+            guard activateSession(session, reason) else { return }
+        }
         guard !engine.isRunning else { return }
         var node = engine.inputNode
-        let session = AVAudioSession.sharedInstance()
         node.removeTap(onBus: 0)
         // voice processing を試すのは、入力が内蔵マイクで出力が内蔵スピーカーの経路だけ。ほかの経路（USB、HDMI、イヤホン、
         // Bluetooth）で使えるかは Apple の文書で確認できておらず、ELF-MN1 をつないだ会話を、入れる前と同じ動きのままにする。
@@ -295,6 +310,31 @@ final class SrdSpeech: @unchecked Sendable {
         // 返答の間にエンジンを付け直しても（前面に戻ったときなど）、聞き取りを止めていることは変わらない。
         emit(NativeEvent(kind: "engine", text: "付け直した（\(reason)）", engineRunning: true))
         emit(NativeEvent(kind: "listening", text: "エンジンを付け直した（\(reason)）", listening: active))
+    }
+
+    // 音声のセッションを有効にする。成功したら true。失敗の行は理由が変わったときだけ、有効にし直せたときは 1 行出す。
+    // 前面に戻ったあとに呼び直せば成功することは、Apple の文書に書いていない（未確定）。文書が書くのは失敗の条件で、
+    // setActive(_:options:) は優先度の高いセッション（通話など）があり、どちらも mix しないとき、ErrorCode の
+    // cannotStartPlaying は「in the background and using a category that doesn't allow background audio」のとき。
+    // このため、あきらめずに、前面にいる間は呼び直す。メインスレッドで呼ぶ。
+    private func activateSession(_ session: AVAudioSession, _ reason: String) -> Bool {
+        do {
+            try session.setActive(true, options: .notifyOthersOnDeactivation)
+        } catch {
+            sessionActive = false
+            let problem = "\(error)"
+            if problem != lastSessionProblem {
+                lastSessionProblem = problem
+                emit("error", "音声のセッションを有効にできなかった（\(reason)）: \(problem)")
+            }
+            return false
+        }
+        if lastSessionProblem != nil {
+            emit("session", "音声のセッションを有効にし直せた（\(reason)）: \(Self.describe(session))")
+        }
+        lastSessionProblem = nil
+        sessionActive = true
+        return true
     }
 
     // いまの経路。settled は入力も出力も 1 つ以上あること、builtIn は、そのうえで入力が内蔵マイクだけ、出力が
@@ -387,12 +427,8 @@ final class SrdSpeech: @unchecked Sendable {
         center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
             guard let self else { return }
             emit("app", "前面に戻った（エンジン \(engine.isRunning ? "running" : "stopped")）: \(Self.describe(session))")
-            do {
-                try session.setActive(true, options: .notifyOthersOnDeactivation)
-            } catch {
-                emit("error", "音声のセッションを有効にし直せなかった: \(error)")
-            }
             MainActor.assumeIsolated {
+                _ = self.activateSession(session, "became active")
                 self.restartEngineIfStopped("became active")
             }
         }
@@ -408,6 +444,10 @@ final class SrdSpeech: @unchecked Sendable {
             let type = (note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt).flatMap(AVAudioSession.InterruptionType.init)
             emit("session", "割り込み\(type == .began ? "が始まった" : "が終わった")")
             MainActor.assumeIsolated {
+                // 割り込みが始まると、セッションは有効でなくなる。終わったあと、restartEngineIfStopped が有効にし直す。
+                if type == .began {
+                    self.sessionActive = false
+                }
                 self.restartEngineIfStopped("interruption ended")
             }
         }
