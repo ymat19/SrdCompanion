@@ -169,7 +169,7 @@ Unity が再生する音声に効果があるかどうかは、Apple の文書�
 | obsCheck | 区切りを判断する処理（checkTurn）が見た位置、最後の語の終わり（表示用の確定、表示用の volatile、本文用のそれぞれ）、語の無い長さ、ChatdollKit の無音時間、成り立ったか | 発話の途中（最後の語の終わりがある間）の 250ms ごと。成り立たなかった回も出力する |
 | obsVolatile | SpeechAnalyzer.setVolatileRangeChangedHandler(_:) の range（全体の時間軸の秒に変換した値）、changedStart、changedEnd | ハンドラーが呼ばれるたび |
 
-- SpeechAnalyzerListener は、error を除く全部の行に、末尾へ 2 つの値を付ける。Swift で emit を呼んだ時刻（systemUptime、ミリ秒）と、その時点で解析器に渡し終えていた音声の位置（秒）である。C# のログの時刻は、メインスレッドに渡ってからの時刻なので、順序はこの 2 つで並べ直す。error の行に付けないのは、Sentry が error の行を issue にまとめるためである。行ごとに違う値を付けると、issue が分かれる。
+- SpeechAnalyzerListener は、error を除く全部の行に、末尾へ 2 つの値を付ける。Swift で emit を呼んだ時刻（systemUptime、ミリ秒）と、その時点までに変換し終えた音声の、時間軸の位置（秒）である。聞き取りを止めている間と、区切りで解析器が替わる間の、解析器に渡していない音声も数える。C# のログの時刻は、メインスレッドに渡ってからの時刻なので、順序はこの 2 つで並べ直す。error の行に付けないのは、Sentry が error の行を issue にまとめるためである。行ごとに違う値を付けると、issue が分かれる。
 - 音声を扱うスレッドの負荷: feed は、obsLevel を集計し、行の文字列を作る処理を、lock を外したあとに行う。位置は別の positionLock で守るので、emit は既存の lock を取らない。
 - 送る量: 音声認識が動いている間は常に送る（発話の前後だけに絞る処理は入れない）。obsLevel だけで 1 時間に 3,600 行で、1 日動かし続けると約 86MB と見積もっている（仮説。デプロイ後に Sentry の利用量で確認する）。Sentry のログの枠は月 5GB である。
 

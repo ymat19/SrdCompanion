@@ -25,8 +25,9 @@ struct NativeEvent: Encodable {
     var listening = false
     var engineRunning = false
     var levelDb = 0.0
-    // 観測（Item 46）: emit を呼んだ Swift の時刻（systemUptime、ミリ秒）と、そのときに解析器へ渡し終えていた音声の
-    // 時間軸の位置（秒）。C# のログの時刻は、メインスレッドに渡ってからの時刻なので、順序はこの 2 つで並べ直す。
+    // 観測（Item 46）: emit を呼んだ Swift の時刻（systemUptime、ミリ秒）と、そのときまでにマイクから受け取り、解析器の
+    // 形式に変換し終えた音声の、時間軸の位置（秒）。聞き取りを止めている間と、区切りで解析器が替わる間の、解析器に
+    // 渡していない音声も数える。C# のログの時刻は、メインスレッドに渡ってからの時刻なので、順序はこの 2 つで並べ直す。
     var swiftMs = 0.0
     var position = 0.0
 }
@@ -120,8 +121,9 @@ final class SrdSpeech: @unchecked Sendable {
     private var droppedPendingSeconds: Double = 0
     private var peak: Float = 0
     private var feedError: String?
-    // 観測（Item 46）: 解析器に渡し終えた音声の位置。emit が行に付ける。lock を取らずに読めるよう、別の positionLock で
-    // 守る（emit は lock の中から呼ばれないが、呼ばれても lock と順序が交わらない）。
+    // 観測（Item 46）: 解析器の形式に変換し終えた音声の位置（timeline.position。解析器に渡していない音声も数える）。
+    // emit が行に付ける。lock を取らずに読めるよう、別の positionLock で守る（emit は lock の中から呼ばれないが、
+    // 呼ばれても lock と順序が交わらない）。
     private let positionLock = NSLock()
     private var fedPosition: Double = 0
     // 観測（Item 46）: 16000Hz に変換した音声の、512 サンプル（Silero VAD の 1 回の判定と同じ 32ms）ごとの peak と
