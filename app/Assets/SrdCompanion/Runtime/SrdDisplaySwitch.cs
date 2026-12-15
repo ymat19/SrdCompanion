@@ -147,10 +147,10 @@ namespace SrdCompanion
         }
 
         // ELF-MN1 の電源を入れたときに iOS が起動するアプリを、ELF-MN1 に設定する。Session がある間（OnReady から
-        // Disconnect まで）しか呼べない。プラグインの文書は「Application name」とだけ書き、形を示していない。
+        // Disconnect まで）しか呼べない。SRD プラグインの文書は「Application name」とだけ書き、形式を示していない。
         // 表示名ではなく Bundle ID を渡すのは、iOS でアプリを一意に決めるのが Bundle ID で、表示名は重なりうるうえに
         // 端末の言語で変わるため（C# の側は文字列を加工せずにネイティブへ渡す。ネイティブの中は読んでいない）。
-        // 1 回の起動で 2 つの形を続けて渡すと、後の値で上書きされ、どちらが効いたか分からないので、1 つだけ渡す。
+        // 1 回の起動で 2 種類の名前を続けて渡すと、後の値で上書きされ、どちらが効いたか分からないので、1 つだけ渡す。
         void SetAutoLaunch()
         {
             var name = Application.identifier;
