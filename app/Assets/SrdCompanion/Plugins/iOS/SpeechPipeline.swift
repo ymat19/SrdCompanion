@@ -131,7 +131,7 @@ final class AnalyzerTimeline {
 // 全体の時間軸（AnalyzerTimeline）の位置を originFrame に持ち、渡すときは引き、結果の時刻には足して、全体の時間軸に直す。区切りのほかで結果の列が終わるか失敗したら、onEnded で知らせ、SrdSpeech が
 // 新しく作る（文書の SpeechAnalyzer「Respond to errors」: … create a new analyzer to continue working）。
 final class SpeechPipeline: @unchecked Sendable {
-    // 状態の知らせ（種類, 文字）。種類は model、error。
+    // 状態の知らせ（種類, 文字）。種類は model、error、obsVolatile（観測。volatileRange の変化）。
     private let report: @Sendable (String, String) -> Void
     private var input: AsyncStream<AnalyzerInput>.Continuation?
     private var analyzer: SpeechAnalyzer?
@@ -229,6 +229,16 @@ final class SpeechPipeline: @unchecked Sendable {
         // 最初の音声が届いてから行う準備を、先に済ませる（文書: 最初の入力の解析の遅れを減らす）。
         try await analyzer.prepareToAnalyze(in: format)
 
+        // 観測（Item 46）。volatileRange の変化をログに出すだけで、判定には使わない。文書の
+        // setVolatileRangeChangedHandler(_:): changedStart は「prior results have been finalized」、changedEnd は
+        // 「analysis of that time has started」。
+        await analyzer.setVolatileRangeChangedHandler { [weak self, report] range, changedStart, changedEnd in
+            let offset = self?.originSeconds ?? 0
+            let start = range.start.seconds + offset
+            let end = range.end.seconds + offset
+            let text = start.isFinite && end.isFinite ? String(format: "%.2f〜%.2f 秒", start, end) : "範囲が無い"
+            report("obsVolatile", "volatileRange \(text)、changedStart=\(changedStart) changedEnd=\(changedEnd)")
+        }
         displayTask = consume(display.results, name: "表示用") { [weak self] in self?.onDisplay?($0) }
         bodyTask = consume(body.results, name: "本文用") { [weak self] in self?.onBody?($0) }
         try await analyzer.start(inputSequence: sequence)

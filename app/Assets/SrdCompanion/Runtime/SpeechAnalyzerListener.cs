@@ -17,6 +17,8 @@ namespace SrdCompanion
         public bool listening;
         public bool engineRunning;
         public float levelDb;
+        public double swiftMs;
+        public double position;
     }
 
     // 端末上の SpeechAnalyzer（Plugins/iOS/SrdSpeech.swift）との橋渡し。Swift からの出来事をログに出し、表示する側
@@ -157,27 +159,30 @@ namespace SrdCompanion
 
         static void Log(SrdSpeechEvent e)
         {
+            // 観測（Item 46）。Swift で起きた時刻と、そのときの時間軸の位置を行末に付ける。error の行には付けない
+            // （Sentry は error の行を issue にまとめるので、行ごとに違う値を入れると issue が分かれる）。
+            var at = $" [swift {e.swiftMs:F0} ms、位置 {e.position:F2} 秒]";
             switch (e.kind)
             {
                 case "partial":
                 case "turn":
                     // 認識した文字は話した内容そのものなので、ログには長さだけを出す。
-                    Debug.Log($"[SpeechAnalyzer] {e.kind}: {e.text.Length} chars");
+                    Debug.Log($"[SpeechAnalyzer] {e.kind}: {e.text.Length} chars{at}");
                     break;
                 case "level":
                     // 0.25 秒ごとに届くので、CompanionScreen が 5 秒ごとにまとめて出す。
                     break;
                 case "listening":
-                    Debug.Log($"[SpeechAnalyzer] listening: {e.listening} {e.text}");
+                    Debug.Log($"[SpeechAnalyzer] listening: {e.listening} {e.text}{at}");
                     break;
                 case "engine":
-                    Debug.Log($"[SpeechAnalyzer] engine: {(e.engineRunning ? "running" : "stopped")} {e.text}");
+                    Debug.Log($"[SpeechAnalyzer] engine: {(e.engineRunning ? "running" : "stopped")} {e.text}{at}");
                     break;
                 case "error":
                     Debug.LogError($"[SpeechAnalyzer] {e.text}");
                     break;
                 default:
-                    Debug.Log($"[SpeechAnalyzer] {e.kind}: {e.text}");
+                    Debug.Log($"[SpeechAnalyzer] {e.kind}: {e.text}{at}");
                     break;
             }
         }

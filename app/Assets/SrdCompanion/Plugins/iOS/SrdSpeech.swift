@@ -13,7 +13,10 @@ public typealias SrdSpeechCallback = @convention(c) (UnsafePointer<CChar>?) -> V
 // turn（話し終えたとみなした発話の、確定だけの全文）、turnInfo（区切りの理由と数。文字は含めない）、pipeline（解析の
 // セッションを新しく作ったこと）、voiceProcessing（エンジンを付け直すたびの voice processing の状態と、無効なら理由）、discarded（返答の間に
 // 捨てた結果の件数と文字数、その間の level の最大）、replyLevel（返答の再生中の入力の level の最大と再生の長さ）、
-// echoCancelledInput、error。text は人が読む説明か、認識した文字で、状態を見るのには使わない。final は C# に送らない。
+// echoCancelledInput、error、観測（Item 46）の obsLevel（512 サンプルごとの peak と RMS を約 1 秒ごとに 1 行）、
+// obsResult（表示用と本文用の結果ごとの range、語の時刻、文字数、isFinal、resultsFinalizationTime）、obsCheck（発話の
+// 途中の 250ms ごとの区切りの判定の値）、obsVolatile（volatileRange の変化）。どの出来事にも swiftMs と position を付ける。
+// text は人が読む説明か、認識した文字で、状態を見るのには使わない。final は C# に送らない。
 // CompanionScreen が final で表示を消すので、partial に確定もつないで送る。
 // C# の SrdSpeechEvent と同じ形。JsonUtility は欠けた欄を既定値にするので、使わない欄も常に入れる。
 struct NativeEvent: Encodable {
@@ -22,6 +25,10 @@ struct NativeEvent: Encodable {
     var listening = false
     var engineRunning = false
     var levelDb = 0.0
+    // 観測（Item 46）: emit を呼んだ Swift の時刻（systemUptime、ミリ秒）と、そのときに解析器へ渡し終えていた音声の
+    // 時間軸の位置（秒）。C# のログの時刻は、メインスレッドに渡ってからの時刻なので、順序はこの 2 つで並べ直す。
+    var swiftMs = 0.0
+    var position = 0.0
 }
 
 @_cdecl("SrdSpeech_Start")
@@ -113,6 +120,19 @@ final class SrdSpeech: @unchecked Sendable {
     private var droppedPendingSeconds: Double = 0
     private var peak: Float = 0
     private var feedError: String?
+    // 観測（Item 46）: 解析器に渡し終えた音声の位置。emit が行に付ける。lock を取らずに読めるよう、別の positionLock で
+    // 守る（emit は lock の中から呼ばれないが、呼ばれても lock と順序が交わらない）。
+    private let positionLock = NSLock()
+    private var fedPosition: Double = 0
+    // 観測（Item 46）: 16000Hz に変換した音声の、512 サンプル（Silero VAD の 1 回の判定と同じ 32ms）ごとの peak と
+    // RMS。31 区間（約 1 秒）で 1 行にする。feed の中だけで触る。
+    private static let observeChunkFrames = 512
+    private static let observeChunksPerLine = 31
+    private var observeChunkPeak: Float = 0
+    private var observeChunkSquares: Double = 0
+    private var observeChunkFill = 0
+    private var observeLineStart: Double?
+    private var observeValues: [(peak: Int, rms: Int)] = []
     // 話し終えたかの判定。秒は解析器の時間軸の上の位置。
     private var listening = true
     // ChatdollKit の値（SrdSpeech_SetTurnConfig）。受け取るまでは区切らない（こちらで既定の値を持たない）。
@@ -681,8 +701,10 @@ final class SrdSpeech: @unchecked Sendable {
         if replyPlayingSince != nil {
             replyPeak = max(replyPeak, bufferPeak)
         }
+        var converted: (buffer: AVAudioPCMBuffer, startFrame: Int64)?
         do {
             if let item = try timeline.convert(buffer) {
+                converted = item
                 peak = max(peak, bufferPeak)
                 if listening {
                     if let pipeline {
@@ -697,10 +719,54 @@ final class SrdSpeech: @unchecked Sendable {
             feedError = "\(error)"
         }
         let note = trimRetained()
+        let position = timeline.position
         lock.unlock()
+        positionLock.lock()
+        fedPosition = position
+        positionLock.unlock()
         if let note {
             emit("turnInfo", note)
         }
+        // 観測の集計と行の文字列は、lock の外で作る（lock を待つ区切りの処理を遅らせない）。
+        if let converted, let line = observeLevel(converted.buffer, startFrame: converted.startFrame) {
+            emit("obsLevel", line)
+        }
+    }
+
+    // 観測（Item 46）。変換後の音声を 512 サンプルの区間に分け、区間ごとの peak と RMS（dBFS、整数）をためる。31 区間
+    // たまったら 1 行の文字列を返す。聞き取りを止めている間も数える（区切りのあとも話していたかを見るため）。
+    private func observeLevel(_ buffer: AVAudioPCMBuffer, startFrame: Int64) -> String? {
+        let count = Int(buffer.frameLength)
+        let rate = buffer.format.sampleRate
+        guard count > 0, rate > 0 else { return nil }
+        let floats = buffer.floatChannelData?[0]
+        let ints = buffer.int16ChannelData?[0]
+        guard floats != nil || ints != nil else { return nil }
+        var line: String?
+        for i in 0..<count {
+            let sample = floats.map { $0[i] } ?? Float(ints![i]) / 32768
+            if observeChunkFill == 0, observeValues.isEmpty {
+                observeLineStart = Double(startFrame + Int64(i)) / rate
+            }
+            observeChunkPeak = max(observeChunkPeak, abs(sample))
+            observeChunkSquares += Double(sample * sample)
+            observeChunkFill += 1
+            guard observeChunkFill == Self.observeChunkFrames else { continue }
+            let rms = Float((observeChunkSquares / Double(Self.observeChunkFrames)).squareRoot())
+            observeValues.append((Self.decibels(observeChunkPeak), Self.decibels(rms)))
+            observeChunkPeak = 0
+            observeChunkSquares = 0
+            observeChunkFill = 0
+            guard observeValues.count == Self.observeChunksPerLine else { continue }
+            let values = observeValues.map { "\($0.peak)/\($0.rms)" }.joined(separator: " ")
+            line = "位置 \(Self.seconds(observeLineStart ?? 0)) 秒から \(observeValues.count) 区間（\(Self.observeChunkFrames) サンプル、\(Int(rate))Hz）の peak/RMS dBFS: \(values)"
+            observeValues = []
+        }
+        return line
+    }
+
+    private static func decibels(_ value: Float) -> Int {
+        value > 0 ? max(-99, Int((20 * log10(value)).rounded())) : -99
     }
 
     // lock の中で呼ぶ。retained のうち、次の区切りで渡し直さない前の分を捨てる。語の無い間に resultsFinalizationTime で
@@ -867,8 +933,18 @@ final class SrdSpeech: @unchecked Sendable {
         return "区切ってから \(Self.seconds(sinceTurn)) 秒で次の発話が始まった（前の発話の最後の語の終わりから \(Self.seconds(start - lastTurnWordEnd)) 秒。起動してから \(quickNextUtterances) 回目）"
     }
 
+    // 観測（Item 46）。結果を受け取るたびに、使うかどうかの判断の前に 1 行出す。文字は出さず、文字数だけにする。
+    private static func observeResult(_ piece: TranscriptPiece, module: String) -> String {
+        let first = piece.words.map(\.lowerBound).min()
+        let last = piece.words.map(\.upperBound).max()
+        return "\(module) isFinal=\(piece.isFinal) range \(seconds(piece.start))〜\(seconds(piece.end)) 秒、"
+            + "語 \(piece.words.count) 件（最初の語の始まり \(first.map(seconds) ?? "なし")、最後の語の終わり \(last.map(seconds) ?? "なし")）、"
+            + "\(piece.text.count) 文字、resultsFinalizationTime \(seconds(piece.finalizedThrough)) 秒"
+    }
+
     // 表示用の module の結果。画面の途中経過と、割り込み（partial）にだけ使い、LLM に送る本文には入れない。
     private func receiveDisplay(_ piece: TranscriptPiece) {
+        emit("obsResult", Self.observeResult(piece, module: "表示用"))
         lock.lock()
         guard listening else {
             discardedDisplay += 1
@@ -910,6 +986,7 @@ final class SrdSpeech: @unchecked Sendable {
 
     // 本文用の module の結果（確定だけ）。区切ったときに、いまの発話の分をつないで 1 回送る。
     private func receiveBody(_ piece: TranscriptPiece) {
+        emit("obsResult", Self.observeResult(piece, module: "本文用"))
         lock.lock()
         // 無音の間に resultsFinalizationTime が進むか（文字数 0 の結果が届くか）は、文書に書かれていないので、本文用の結果を
         // 受け取るたびに 1 行出して、実機のログで確認する。文字は出さない。
@@ -965,8 +1042,11 @@ final class SrdSpeech: @unchecked Sendable {
         }
         let targetFrame = timeline.framePosition
         let target = timeline.position
+        // 観測（Item 46）。判定に使った値を、lock の中では値だけ取り、文字列は lock の外で作る。
+        let ends = (displayFinal: displayFinalWordEnd, volatile: volatileWordEnd, body: bodyWordEnd)
         guard target - wordEnd >= silence, targetFrame > 0 else {
             lock.unlock()
+            emit("obsCheck", Self.observeCheck(target: target, wordEnd: wordEnd, ends: ends, silence: silence, met: false))
             return
         }
         // ここから後の音声は、次の解析器に渡すまで pending にためる（feed）。
@@ -979,11 +1059,18 @@ final class SrdSpeech: @unchecked Sendable {
         let minSpeech = minSpeechSeconds
         let measured = target - wordEnd
         lock.unlock()
+        emit("obsCheck", Self.observeCheck(target: target, wordEnd: wordEnd, ends: ends, silence: silence, met: true))
         // finalizeAndFinish(through:) の引数は「A time-code of the last audio sample that you want to analyze」なので、
         // 渡し終えた最後のサンプル（targetFrame の 1 つ前）にする。targetFrame を渡すと、来ない音声を待つことになる
         // （文書の finalize(through:): If the analyzer hasn't already consumed that audio …, the method waits）。
         emit("turnInfo", "finalizeAndFinish(through:) を呼ぶ: 区切りの位置 \(Self.seconds(target)) 秒、最後の語の終わりから \(Self.seconds(measured)) 秒の無音")
         Task { await finishTurn(pipeline, throughFrame: targetFrame - 1, target: target, silence: silence, minSpeech: minSpeech, generation: started) }
+    }
+
+    private static func observeCheck(target: Double, wordEnd: Double, ends: (displayFinal: Double?, volatile: Double?, body: Double?), silence: Double, met: Bool) -> String {
+        "位置 \(seconds(target)) 秒、最後の語の終わり \(seconds(wordEnd)) 秒（表示用の確定 \(ends.displayFinal.map(seconds) ?? "なし")、"
+            + "表示用の volatile \(ends.volatile.map(seconds) ?? "なし")、本文用 \(ends.body.map(seconds) ?? "なし")）、"
+            + "語の無い長さ \(seconds(target - wordEnd)) 秒、ChatdollKit の無音 \(seconds(silence)) 秒、成り立った \(met)"
     }
 
     // finalizeAndFinish(through:) と、結果を読む Task が戻らない間、1 秒ごとに 1 行出す。打ち切らない。戻るまでの時間の
@@ -1172,7 +1259,12 @@ final class SrdSpeech: @unchecked Sendable {
         emit(NativeEvent(kind: kind, text: text))
     }
 
-    private func emit(_ event: NativeEvent) {
+    private func emit(_ original: NativeEvent) {
+        var event = original
+        event.swiftMs = ProcessInfo.processInfo.systemUptime * 1000
+        positionLock.lock()
+        event.position = fedPosition
+        positionLock.unlock()
         let kind = event.kind
         let text = event.text
         switch kind {

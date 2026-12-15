@@ -160,6 +160,19 @@ Unity が再生する音声に効果があるかどうかは、Apple の文書�
 
 返答の再生中だけの入力音量も、ログに出力する。SpeechAnalyzerListener は、ChatdollKit の SpeechController が次の文の再生を待つ条件と同じ値（AudioSource.isPlaying）の変化を、毎フレーム確認する。変化したら、「AudioSource の再生が始まった」「終わった」の行を出力する。対話中で、試し聞きでない間の再生を返答の再生とみなし、SrdSpeech.swift の SrdSpeech_SetReplyPlaying で開始と終了を伝える。SrdSpeech.swift は、その間にマイクの入力から得たバッファーについて、peak の最大を dBFS にして、終了時に replyLevel の行（最大音量、再生の秒数、voice processing の状態、経路）を出力する。SpeechController は文ごとに音声を再生する。文と文の間で isPlaying が false になれば、開始と終了の行と replyLevel の行は、文ごとに出力される。ローカルの Unity エディタで確認できたのは、C# が出力する開始と終了の行が、文ごとに出力されることだけである。エディタでは SrdSpeech_SetReplyPlaying を呼ばない（`#if UNITY_IOS && !UNITY_EDITOR`）ので、replyLevel の行は出力されない。replyLevel の行は、実機でしか確認できない。再生中にアプリがバックグラウンドに移ると、Unity の Update が止まるので、前面に戻るまで区間が閉じない。この場合、replyLevel の再生の秒数はバックグラウンドにいた時間を含み、その間にマイクのエンジンが動いていれば、最大音量もその間の入力を含む（仮説。Unity が止まっている間の isPlaying の値は確認していない）。SpeechAnalyzer には何も渡さないので、会話の動作は変わらない。このログで、voice processing が無効の経路（ELF-MN1 の経路）の値を測り、ELF-MN1 の経路で voice processing を試すビルド（[roadmap.md](roadmap.md) の 5-2）の値と並べる。エコーが残っているかを決めるしきい値は置かない。
 
+発話の区切りを決める処理を観測するため、次のログを出力する（Item 46）。区切りの判断、区切りの処理、SpeechAnalyzer に渡す音声は変更しない。どの行にも文字は出さず、文字数だけを出す。
+
+| 行 | 出力する値 | 出力する時点 |
+|---|---|---|
+| obsLevel | 16000Hz に変換したあとの音声（SpeechAnalyzer に渡す音声と同じ時間軸）を 512 サンプル（32ms）の区間に分け、区間ごとの peak と RMS（dBFS、整数） | 31 区間（約 1 秒）ごとに 1 行。音声認識を停止している間も出力する |
+| obsResult | 表示用と本文用の結果ごとに、isFinal、range、語の数、最初の語の始まり、最後の語の終わり、文字数、resultsFinalizationTime | 結果ストリームから結果を読むたび。使うかどうかを判断する前に出力する |
+| obsCheck | 区切りを判断する処理（checkTurn）が見た位置、最後の語の終わり（表示用の確定、表示用の volatile、本文用のそれぞれ）、語の無い長さ、ChatdollKit の無音時間、成り立ったか | 発話の途中（最後の語の終わりがある間）の 250ms ごと。成り立たなかった回も出力する |
+| obsVolatile | SpeechAnalyzer.setVolatileRangeChangedHandler(_:) の range（全体の時間軸の秒に変換した値）、changedStart、changedEnd | ハンドラーが呼ばれるたび |
+
+- SpeechAnalyzerListener は、error を除く全部の行に、末尾へ 2 つの値を付ける。Swift で emit を呼んだ時刻（systemUptime、ミリ秒）と、その時点で解析器に渡し終えていた音声の位置（秒）である。C# のログの時刻は、メインスレッドに渡ってからの時刻なので、順序はこの 2 つで並べ直す。error の行に付けないのは、Sentry が error の行を issue にまとめるためである。行ごとに違う値を付けると、issue が分かれる。
+- 音声を扱うスレッドの負荷: feed は、obsLevel を集計し、行の文字列を作る処理を、lock を外したあとに行う。位置は別の positionLock で守るので、emit は既存の lock を取らない。
+- 送る量: 音声認識が動いている間は常に送る（発話の前後だけに絞る処理は入れない）。obsLevel だけで 1 時間に 3,600 行で、1 日動かし続けると約 86MB と見積もっている（仮説。デプロイ後に Sentry の利用量で確認する）。Sentry のログの枠は月 5GB である。
+
 ```mermaid
 sequenceDiagram
   autonumber
