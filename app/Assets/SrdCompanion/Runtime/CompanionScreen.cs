@@ -491,13 +491,24 @@ namespace SrdCompanion
             }
             group.SetValueWithoutNotify(synthesizer.VoiceId);
             list.Add(group);
-            PadForSafeArea(list);
-            Tray.Build(panel, list).Show();
+            ShowInTray(list);
         }
 
         // App UI の Tray は Panel のポップアップの層に出るので、ApplySafeArea が safeArea の要素に当てた余白を受けず、
         // 最後の行がホームインジケーターの下に入る（App UI にはセーフエリアを扱う所が無い）。safeArea の要素に当てた
-        // 下の余白を、そのまま一覧の中身の下に足す。
+        // 下の余白を、そのまま一覧の中身の下に足し、開いている間は端末を回すたびに付け直す。付け直しの合図を safeArea
+        // ではなく dock の GeometryChangedEvent で受けるのは、safeArea 自身は padding が変わっても大きさが変わらず、
+        // この出来事が出ないため（エディタで 21pt → 34pt に変えて、safeArea は 0 回、その下端の dock は 1 回）。
+        void ShowInTray(ScrollView list)
+        {
+            EventCallback<GeometryChangedEvent> repad = _ => PadForSafeArea(list);
+            PadForSafeArea(list);
+            dock.RegisterCallback(repad);
+            var tray = Tray.Build(panel, list);
+            tray.dismissed += (_, _) => dock.UnregisterCallback(repad);
+            tray.Show();
+        }
+
         void PadForSafeArea(ScrollView list)
         {
             list.contentContainer.style.paddingBottom = safeArea.resolvedStyle.paddingBottom;
@@ -580,8 +591,7 @@ namespace SrdCompanion
             list.contentContainer.AddToClassList("companion-messages");
             foreach (var m in State.Conversation)
                 list.Add(Bubble(m.Text, m.Speaker == CompanionState.Speaker.User ? "informative" : null, m.Speaker == CompanionState.Speaker.User));
-            PadForSafeArea(list);
-            Tray.Build(panel, list).Show();
+            ShowInTray(list);
         }
 
         // App UI にも UI Toolkit にもセーフエリアのコンポーネントが無いので、OS が返す Screen.safeArea を、パネルの座標に
