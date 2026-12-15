@@ -155,9 +155,6 @@ namespace SrdCompanion
         public void ShowUserMessage(string text)
         {
             hearingText = "";
-            // 後続の発話を連結して送り直したとき（返答の音声が鳴る前）は、利用者の吹き出し（前半）を、連結後の文に書き換える。
-            var replacing = listener.TakeReplacingText();
-            if (replacing != null && State.ReplaceLastUserMessage(replacing, text)) return;
             State.AddUserMessage(text);
         }
 
@@ -307,13 +304,11 @@ namespace SrdCompanion
             var voice = new Icon { iconName = "waveform" };
             voice.AddToClassList("companion-dock__voice");
             row.Add(voice);
-            // 止めた発話が、そのあとの発話と連結されて送り直されないよう、先に連結用の文を消す。
             row.Add(DockButton("x", "止める", () =>
             {
                 // ChatdollKit は止めたときの取り消しを「Error at Say: The operation was canceled.」として出すが、
                 // 呼び出し元を出さない。ほかの経路の取り消しと見分けられるよう、押したことを 1 行出す。
                 Debug.Log($"[CompanionScreen] 「止める」ボタンが押された（会話の状態 {aiAvatar.DialogProcessor.Status}）");
-                listener.ClearPending("「止める」ボタン");
                 aiAvatar.StopChat();
             }, true));
             dock.Add(row);
@@ -335,8 +330,8 @@ namespace SrdCompanion
             return column;
         }
 
-        // ミュートの間は、聞き取りを止める。再開してよいかは SpeechAnalyzerListener が 1 か所で判断する（返答の再生中に
-        // ミュートを解除しても、返答が終わるまで再開しない）。
+        // ミュートの間は、聞き取りを止める。再開してよいかは SpeechAnalyzerListener が 1 か所で判断する（対話中に
+        // ミュートを解除しても、対話が終わるまで再開しない）。
         void ToggleMute()
         {
             muted = !muted;
@@ -540,8 +535,7 @@ namespace SrdCompanion
         }
 
         // 試し聞き。返答の途中なら「止める」と同じく返答を止め、1 つの返答の中で声が変わらないようにする。鳴らす間は、
-        // 試し聞きの声をマイクが拾って会話が始まらないよう、聞き取りを止める。試し聞きは返答と同じ AudioSource で鳴るので、
-        // SpeechAnalyzerListener に試し聞き中であることを知らせ、返答の再生と取り違えないようにする。
+        // 試し聞きの声をマイクが拾って会話が始まらないよう、試し聞きの間は聞き取りを止める。
         // 前の試し聞きの合成や再生は、新しい行を押したら止める。
         async UniTaskVoid PlaySample(Voice voice)
         {
