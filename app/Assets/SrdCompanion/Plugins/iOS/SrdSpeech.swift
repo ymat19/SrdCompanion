@@ -148,6 +148,9 @@ final class SrdSpeech: @unchecked Sendable {
     // Item 47: sherpa-onnx の VAD。発話区間の終わりで区切る。VAD が発話を検出している間は、checkTurn で区切らない。sherpa-onnx に排他制御が無いので、
     // VAD に触る処理はすべて vadLock の中で行う。lock と分けるのは、推論の間、区切りの処理を待たせないため。
     private let vadLock = NSLock()
+    // VAD を作る（モデルを読み込む）キュー。メインスレッドで読み込むと、その間 Unity のフレームが止まるため。シリアルなので、
+    // ChatdollKit の値が続けて変わっても、最後の値の VAD が最後に入れ替わる。
+    private let vadQueue = DispatchQueue(label: "com.ymat19.srdcompanion.vad")
     private var vad: SherpaOnnxVoiceActivityDetectorWrapper?
     // VAD の通し番号 0 に当たる timeline のフレームと、そこから渡したサンプル数。
     private var vadOriginFrame: Int64?
@@ -845,14 +848,20 @@ final class SrdSpeech: @unchecked Sendable {
     }
 
     // メインスレッドから呼ぶ（start と setTurnConfig）。最短の無音と最短の発話は、ChatdollKit の値を使う。sherpa-onnx の
-    // VAD には、作ったあとで設定を変える API が無いので、値が変わるたびに新しく作る。SherpaOnnxVoiceActivityDetectorWrapper は、
-    // 作れないと fatalError を呼ぶので、ファイルが無ければ作らない。callback が無い間は、vadModel の行を C# に渡せないので作らない。
+    // VAD には、作ったあとで設定を変える API が無いので、値が変わるたびに新しく作る。作り終えるまでは、前の VAD を使う。
+    // SherpaOnnxVoiceActivityDetectorWrapper は、作れないと fatalError を呼ぶので、ファイルが無ければ作らない。callback が
+    // 無い間は、vadModel の行を C# に渡せないので作らない。
     private func startVad() {
         lock.lock()
         let values = silenceSeconds.map { (silence: $0, minSpeech: minSpeechSeconds) }
         lock.unlock()
         guard callback != nil, let values, values.silence != vadConfig?.silence || values.minSpeech != vadConfig?.minSpeech else { return }
         vadConfig = values
+        // 設定は、モデルのパスを C の文字列（toCPointer）で持つので、使うキューの中で作る。
+        vadQueue.async { [weak self] in self?.createVad(values) }
+    }
+
+    private func createVad(_ values: (silence: Double, minSpeech: Double)) {
         let path = Bundle.main.bundleURL.appendingPathComponent("Data/Raw/Vad/silero_vad.onnx").path
         let silero = sherpaOnnxSileroVadModelConfig(model: path, minSilenceDuration: Float(values.silence),
                                                     minSpeechDuration: Float(values.minSpeech), maxSpeechDuration: Self.vadMaxSpeechSeconds)
@@ -889,6 +898,8 @@ final class SrdSpeech: @unchecked Sendable {
         }
         let count = Int(buffer.frameLength)
         guard buffer.format.sampleRate == Self.vadSampleRate, buffer.format.channelCount == 1 else {
+            // VAD に渡さない間は、発話を検出していないものとする（checkTurn を止めたままにしない）。
+            vadSpeaking = false
             if vadOriginFrame != nil, vadResetReason == nil {
                 vadResetReason = "形式の変更（\(Int(buffer.format.sampleRate))Hz \(buffer.format.channelCount)ch）"
             }
@@ -1283,7 +1294,7 @@ final class SrdSpeech: @unchecked Sendable {
         // 渡し終えた最後のサンプル（targetFrame の 1 つ前）にする。targetFrame を渡すと、来ない音声を待つことになる
         // （文書の finalize(through:): If the analyzer hasn't already consumed that audio …, the method waits）。
         emit("turnInfo", "checkTurn が成り立ったので、finalizeAndFinish(through:) を呼ぶ: 区切りの位置 \(Self.seconds(target)) 秒、最後の語の終わりから \(Self.seconds(measured)) 秒の無音")
-        Task { await finishTurn(pipeline, throughFrame: targetFrame - 1, target: target, silence: silence, minSpeech: begun.minSpeech, generation: begun.generation, byVad: false) }
+        Task { await finishTurn(pipeline, throughFrame: targetFrame - 1, target: target, silence: silence, minSpeech: begun.minSpeech, generation: begun.generation, vadEnd: nil) }
     }
 
     // lock の中で呼ぶ。ここから後の音声は、次の解析器に渡すまで pending にためる（feed）。
@@ -1312,7 +1323,7 @@ final class SrdSpeech: @unchecked Sendable {
         let begun = beginFinishing(pipeline, target: target)
         lock.unlock()
         emit("turnInfo", "VAD が発話区間の終わり（\(Self.seconds(segmentEnd)) 秒）を返したので、finalizeAndFinish(through:) を呼ぶ: 区切りの位置 \(Self.seconds(target)) 秒")
-        Task { await finishTurn(pipeline, throughFrame: targetFrame - 1, target: target, silence: silence, minSpeech: begun.minSpeech, generation: begun.generation, byVad: true) }
+        Task { await finishTurn(pipeline, throughFrame: targetFrame - 1, target: target, silence: silence, minSpeech: begun.minSpeech, generation: begun.generation, vadEnd: segmentEnd) }
     }
 
     private static func observeCheck(target: Double, wordEnd: Double, ends: (displayFinal: Double?, volatile: Double?, body: Double?), silence: Double, vadSpeaking: Bool, met: Bool) -> String {
@@ -1351,8 +1362,10 @@ final class SrdSpeech: @unchecked Sendable {
     // application can read any results the modules have already published）。こちらで決めた時間では打ち切らない。
     // 終わったら、次の発話のために新しい解析器を作る。silence と minSpeech は、候補にした時点の ChatdollKit の値。
     // ending は finish の中で解析器と module を解放するので、そのあとに作る新しい解析器と同時には持たない。
-    // byVad は、VAD が発話区間の終わりを返して区切ったこと。VAD が音声で無音を確認しているので、carry の判断をしない。
-    private func finishTurn(_ ending: SpeechPipeline, throughFrame: Int64, target: Double, silence threshold: Double, minSpeech: Double, generation started: Int, byVad: Bool) async {
+    // vadEnd は、VAD が返した発話区間の終わり（VAD で区切ったとき）。VAD が音声で無音を確認しているので、carry の判断をしない。
+    // 語が 1 つも無い区間（咳、物音）では、渡し直す起点を、最後の語の終わりから vadEnd に替える。区間が終わったあとの
+    // 音声を、終えた解析器にだけ渡して捨てないため。
+    private func finishTurn(_ ending: SpeechPipeline, throughFrame: Int64, target: Double, silence threshold: Double, minSpeech: Double, generation started: Int, vadEnd: Double?) async {
         let finishStarted = ProcessInfo.processInfo.systemUptime
         var failure: String?
         do {
@@ -1380,7 +1393,7 @@ final class SrdSpeech: @unchecked Sendable {
         // 発話の長さは、最初の語の始まりから最後の語の終わりまで。ChatdollKit の RecordingSession が最短と比べる長さ
         // （録音の始まりから止めるまでの長さから、最後の無音を引いたもの）に当たる。
         let speech = (target - silence) - (utteranceStart ?? (target - silence))
-        var info = "区切った条件 \(byVad ? "VAD" : "checkTurn")。finalizeAndFinish(through:) から結果の列の終わりまで \(Self.seconds(finishSeconds)) 秒。"
+        var info = "区切った条件 \(vadEnd == nil ? "checkTurn" : "VAD")。finalizeAndFinish(through:) から結果の列の終わりまで \(Self.seconds(finishSeconds)) 秒。"
             + "最後の語の終わりから \(Self.seconds(silence)) 秒の無音（ChatdollKit の無音 \(Self.seconds(threshold)) 秒）。"
             + "発話の長さ \(Self.seconds(speech)) 秒（ChatdollKit の最短 \(Self.seconds(minSpeech)) 秒）。"
             + "確定 \(count) 件 \(text.count) 文字。語と語の間の無音の最大 \(maxGap.map(Self.seconds) ?? "なし") 秒、"
@@ -1396,7 +1409,7 @@ final class SrdSpeech: @unchecked Sendable {
             outcome = .stale
         } else if failure != nil {
             outcome = .failed
-        } else if !byVad, silence < threshold {
+        } else if vadEnd == nil, silence < threshold {
             outcome = .carry
         } else if text.isEmpty {
             outcome = .empty
@@ -1433,7 +1446,7 @@ final class SrdSpeech: @unchecked Sendable {
             // 古い結果は入らない。失敗のときは、古い解析器がどこまで解析したか分からないので、渡し直さない。
             let retainedBefore = retainedSeconds
             var head: [(buffer: AVAudioPCMBuffer, startFrame: Int64)] = []
-            if outcome != .failed, let wordEnd = lastWordEnd {
+            if outcome != .failed, let wordEnd = lastWordEnd ?? vadEnd {
                 let frame = timeline.frame(wordEnd)
                 for item in retained where item.startFrame + Int64(item.buffer.frameLength) > frame {
                     guard item.startFrame < frame else {
