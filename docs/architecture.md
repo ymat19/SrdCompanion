@@ -57,7 +57,35 @@ flowchart LR
 
 音声のセッション（AVAudioSession）は、マイクを持つ Swift 側（SrdSpeech.swift）が 1 か所で決める。playAndRecord の既定の出力は受話口なので、defaultToSpeaker を付けて、Unity が鳴らす返答の声を内蔵スピーカーから出す。Unity の Player Settings の Prepare iOS for Recording と Force iOS Speakers when Recording は、Unity が自分でセッションを設定し直すときに Swift の設定と食い違わないよう、同じ向き（録音つき、スピーカー）にそろえておくだけで、決めるのは Swift である。
 
-マイクのエンジン（AVAudioEngine）の入力には、入力が内蔵マイクで出力が内蔵スピーカーの経路のときだけ、voice processing（inputNode.setVoiceProcessingEnabled）を入れている。返答の間も聞き取り続けて割り込みを受けるには、返答の声を iOS のエコーキャンセルで消す必要があるためである。ほかの経路（USB、HDMI、イヤホン、Bluetooth、受話口）では試さず、有効のまま経路が内蔵でなくなったら、経路の変更の通知でエンジンを止めて付け直し、外して、機器が抜き差しされるまで試さないので、ELF-MN1 をつないだ会話は入れる前と同じ動きになる。ELF-MN1 の経路（出力が HDMI、入力が USB）で使えるかは Apple の文書で確認できておらず、内蔵の経路の結果を見てから別のビルドで試す。受話口を外しているのは、defaultToSpeaker を付けていて、返答の声が受話口から出るのは意図した経路ではないためである。エンジンを付け直すたびに、止まっているエンジンに対して有効にし、状態（enabled、bypassed）をログに出す。やめる規則は 1 つで、内蔵の経路で、有効にできない、有効にするとエンジンを始められない、有効にしたあと入力の形式が 0Hz か 0ch のまま 3 秒続く、のどれかなら、外してマイクを始め（入れる前と同じ動き）、音声のセッションの mode が変わっていれば元の設定に戻し、ログに enabled=false と理由を出す。やめた理由は覚えておき、機器が抜き差しされる（経路の変更の通知の理由が newDeviceAvailable か oldDeviceUnavailable）まで試さない。外すことや設定を戻すこと自体がほかの理由の経路の変更の通知を起こしうるので、理由を絞っている。経路の入力か出力が空のあいだは、有効にも外しもせず、3 秒も数えない。外す処理（setVoiceProcessingEnabled(false)）が例外を投げたら、エンジンを新しく作り直す。内蔵の経路で有効にしたあと ELF-MN1 をつないだときに通る道で、外せないままマイクが始まらない終わり方を残さないためである。3 秒の根拠は、入れる前のビルドの Sentry のログ（2026-12-15 までの 30 日）で、前面への復帰や経路の変更から付け直しまでが 1 秒以内で、「入力の経路を待っている」が 1 件も出ていないこと。Unity が鳴らす声に効くかは Apple の文書に書いておらず、実機で確認する（[roadmap.md](roadmap.md) の 5-2）。出力に何もつないでいないエンジンを、有効にしたまま始められるかも、実機で分かる（始められなければ、上の規則で外して始め、理由がログに出る）。確認のため、聞き取りを止めていた間に捨てた結果の件数と文字数、その間の音量の最大を、聞き取りに戻すときに 1 行ログに出す。SpeechTranscriber の確定は遅れて届くので、止める前の利用者の発話の確定は別に数え、聞き取りに戻したあとに届いた、止めていた間の音声の確定は、届くたびに 1 行出す。
+発話の区切り（話し終えたとみなして、文を ChatdollKit に渡す時点）は、次のとおり決める。値は ChatdollKit の作者の値で、こちらでは決めない。
+
+- **値の出どころ**: ChatdollKit の AIAvatar が、会話の状態ごとに ISpeechListener.ChangeSessionConfig で渡す、録音を止める無音の秒（silenceDurationThreshold）と、認識に渡す最短の秒（minRecordingDuration）。
+  - AIAvatar は、Awake で待機中の値（idleSilenceDurationThreshold 0.3 秒、idleMinRecordingDuration 0.2 秒）を渡す。
+  - 状態が変わるたびに、会話中（Conversation）なら会話中の値（conversationSilenceDurationThreshold 0.4 秒、conversationMinRecordingDuration 0.3 秒）を、それ以外なら待機中の値を渡す。
+  - SceneBuilder はこれらの欄を設定せず、AIAvatar の既定（作者のプレハブと同じ値）のまま使う。
+  - SpeechAnalyzerListener は受け取った値をログに 1 行出して、Swift（SrdSpeech_SetTurnConfig）に渡す。受け取るまでは区切らない。
+- **最長は使わない**: 3 つ目の値の最長（maxRecordingDuration。会話中 10 秒、待機中 3 秒）は使わない。ChatdollKit の RecordingSession は、最長を超えた録音を認識せずに捨てる。ここは認識を流し続けて途中経過を出す作りで、待機中の 3 秒を当てると、それより長い発話を捨てることになる。
+- **無音の測り方**: 結果が届いた時刻ではなく、SpeechAnalyzer の時間軸の上で、最後の語の終わりから続いた無音で測る。
+  - 最後の語の終わりは、結果の audioTimeRange（語ごとの時刻）の終わりの最大。無ければ、結果の range の終わり（文字が空でない結果だけ）。
+  - volatile の結果に audioTimeRange が付くかは、Apple の文書にも見本にも書いていない（見本が時刻を読むのは確定の文だけ）。そのため両方を用意し、どちらで取ったかの件数をログに出す。
+  - range の終わりが語のあとの無音まで含む場合は、無音を短く数えるので、外れる向きは区切りが遅れる側で、早く区切る側ではない（仮説）。
+- **区切り**: 無音が ChatdollKit の無音の秒に達したら、その位置まで finalize(through:) で確定させ、確定の結果で測り直してから区切る。
+  - SpeechTranscriber にも SpeechDetector にも、話し終えたことを知らせる手段が無い（SpeechDetector の結果は、文書に「currently only support error handling from the VAD model」とある）。
+  - 発話の長さ（最初の語の始まりから最後の語の終わりまで）が最短に満たなければ、RecordingSession と同じく渡さない。
+- **送る文**: 確定だけを出す SpeechTranscriber の確定を、発話ごとにつないで 1 回送る。
+  - volatile を出す SpeechTranscriber の結果は、画面の途中経過と割り込みにだけ使う。
+  - 2 つにするのは、Apple の文書が、volatile を出す module は変わらずに確定した範囲の確定を出し直さないことがあるとして、確定だけを出す 2 つ目の module を作る形を示しているため。
+- **続きと、返答の間**: 区切ったあとの結果は、次の発話にする。返答の間（聞き取りを止めている間）の音声は解析器に渡さず、戻したあとは AnalyzerInput の bufferStartTime で時刻を飛ばして渡す。
+- **作り直し**: 認識の結果の列が終わるか失敗したら、新しい SpeechAnalyzer で続ける。起動時の準備（モデルの取得など）に失敗したら、5 秒おきにやり直す。5 秒はこちらで決めた値で、Apple の文書に値は無い。
+- **ログ**: 区切るたびに turnInfo の行を出す。文字そのものは出さない。中身は次のとおり。
+  - 区切ったときの無音の秒と、使った ChatdollKit の値。
+  - 発話の長さ、語と語の間の無音の最大と、0.5 秒以上の間の回数。
+  - finalize に掛かった秒、確定の件数と文字数。
+  - 最後の語の終わりを audioTimeRange と range のどちらで取ったかの件数。
+  - 区切ってから 3 秒以内に次の発話が始まったときは、その間の秒と回数。区切りが早すぎた形の目印になる。
+- **返答までの待ち**: 話し終えてから、ChatdollKit の無音の秒と、250ms ごとの確認の遅れ（0.25 秒以内）と、finalize の時間の合計になる。
+
+マイクのエンジン（AVAudioEngine）の入力には、入力が内蔵マイクで出力が内蔵スピーカーの経路のときだけ、voice processing（inputNode.setVoiceProcessingEnabled）を入れている。返答の間も聞き取り続けて割り込みを受けるには、返答の声を iOS のエコーキャンセルで消す必要があるためである。ほかの経路（USB、HDMI、イヤホン、Bluetooth、受話口）では試さず、有効のまま経路が内蔵でなくなったら、経路の変更の通知でエンジンを止めて付け直し、外して、機器が抜き差しされるまで試さないので、ELF-MN1 をつないだ会話は入れる前と同じ動きになる。ELF-MN1 の経路（出力が HDMI、入力が USB）で使えるかは Apple の文書で確認できておらず、内蔵の経路の結果を見てから別のビルドで試す。受話口を外しているのは、defaultToSpeaker を付けていて、返答の声が受話口から出るのは意図した経路ではないためである。エンジンを付け直すたびに、止まっているエンジンに対して有効にし、状態（enabled、bypassed）をログに出す。やめる規則は 1 つで、内蔵の経路で、有効にできない、有効にするとエンジンを始められない、有効にしたあと入力の形式が 0Hz か 0ch のまま 3 秒続く、のどれかなら、外してマイクを始め（入れる前と同じ動き）、音声のセッションの mode が変わっていれば元の設定に戻し、ログに enabled=false と理由を出す。やめた理由は覚えておき、機器が抜き差しされる（経路の変更の通知の理由が newDeviceAvailable か oldDeviceUnavailable）まで試さない。外すことや設定を戻すこと自体がほかの理由の経路の変更の通知を起こしうるので、理由を絞っている。経路の入力か出力が空のあいだは、有効にも外しもせず、3 秒も数えない。外す処理（setVoiceProcessingEnabled(false)）が例外を投げたら、エンジンを新しく作り直す。内蔵の経路で有効にしたあと ELF-MN1 をつないだときに通る道で、外せないままマイクが始まらない終わり方を残さないためである。3 秒の根拠は、入れる前のビルドの Sentry のログ（2026-12-15 までの 30 日）で、前面への復帰や経路の変更から付け直しまでが 1 秒以内で、「入力の経路を待っている」が 1 件も出ていないこと。Unity が鳴らす声に効くかは Apple の文書に書いておらず、実機で確認する（[roadmap.md](roadmap.md) の 5-2）。出力に何もつないでいないエンジンを、有効にしたまま始められるかも、実機で分かる（始められなければ、上の規則で外して始め、理由がログに出る）。確認のため、聞き取りに戻すときに 1 行ログに出す。中身は、止めていた間に届いて捨てた結果の件数と文字数（止めている間の音声は解析器に渡さないので、止める前の音声の結果が遅れて届いたもの）、止めたときに区切る前だった発話の文字数、その間の音量の最大である。
 
 ```mermaid
 sequenceDiagram
@@ -133,6 +161,7 @@ ChatdollKit（v0.8.16、app/Assets/ChatdollKit/VENDOR.md）は改変せずに写
 | ReportingSpeechSynthesizer | AIAvatarKitSpeechSynthesizer を継承し、DownloadAudioClipAsync(text, parameters, token) と GetCacheKey を差し替える | 基底は POST /synthesize の失敗を LogError に出して null を返すだけで OnErrorAsync に届かないので、失敗を画面に出す。また基底は [face:名前]（parameters["style"]）を送らないので、要求の本文を組み直して style_info を足し、送信は基底の DownloadAudioClipAsync(url, data, headers, token) に任せる。選んだ声の ID も style_info の voice に足す。基底の SpeechSynthesizerBase は合成した音声を文と parameters で覚えて使い回し、声の ID がそこに入らないので、GetCacheKey で覚える名前に声の ID を足す | 基底の要求の本文（text、language）と、空の文の判定。この 2 つは写しているので、基底が変わっても気づけない。SpeechSynthesizerBase.GetCacheKey の形（いまは文と parameters の JSON のハッシュ） |
 | SentryFilter | Sentry の SetBeforeSend（ChatdollKit の LogError の文を前方一致で見る） | 止めたときの取り消しを ChatdollKit が catch して LogError に出し、Sentry のエラーになる。次の 2 つの文で始まるイベントを送らない。"Error at Say: The operation was canceled."（SpeechController.cs の Say の catch）と、"Error occured while processing AIAvatarKit text-to-speech: System.OperationCanceledException"（AIAvatarKitSpeechSynthesizer.cs の DownloadAudioClipAsync の catch） | 2 つの catch の LogError の文。文が変わると前方一致に当たらず、取り消しのたびに Sentry のエラーに戻る。取り消しが TaskCanceledException の形で来ても当たらない |
 | ConversationContextStore | AIAvatar.GetPayloads と、DialogProcessor.LLMServiceExtensions.OnStreamingEnd（前に入っていた処理は残す） | AIAvatarKitService は context_id をメモリにしか持たず、アプリを開き直すと新しい話になる。成功した返事の llmSession.ContextId を PlayerPrefs に残し、次の起動で、ChatdollKit が context_id を持っていない間だけ、要求の CustomParameters の context_id に付ける。CustomParameters は AIAvatarKitService が付ける context_id を上書きするので、毎回付けると、ChatdollKit の context_id と contextTimeout が効かなくなる。OnStreamingEnd は要求のたびに LLMServiceExtensions から入れ直されるので、そちらに入れる | AIAvatarKitService.StartStreamingAsync で context_id と CustomParameters を要求に入れる順（いまは CustomParameters があと）。GetContextId の contextTimeout の判定。DialogProcessor が OnStreamingEnd を呼ぶ条件（いまは成功した返事だけ）と、SetExtentions |
+| SpeechAnalyzerListener | ISpeechListener.ChangeSessionConfig（AIAvatar が Awake と、状態が変わるたびに呼ぶ） | 話し終えたかの値（無音と最短）を、ChatdollKit の作者の値から受け取って Swift に渡す。最長は使わない（上の「発話の区切り」） | AIAvatar の Awake と Update で ChangeSessionConfig を呼ぶ所と引数（conversation と idle の 3 つずつの欄）。RecordingSession が無音・最短・最長をどう使うか |
 | FaceBlendShapeSum | VRMFaceExpressionProxy.Update（ChatdollKit）が使う UniVRM の VRMBlendShapeProxy.ImmediatelySetValue | 表情を替える間、VRMFaceExpressionProxy は全部のクリップに ImmediatelySetValue で書き、UniVRM はクリップのモーフを上書きして足し合わせない。モーフを共有するクリップの組（IMERIS で 87 組。作者の表情を足した f89a956 から、ビルド 350 以降）では、並びの後ろのクリップの値が残り、替えた先の表情が描かれなかった（Smile → Joy の eye_joy が 0/100）。LateUpdate で、全クリップのいまの値を VRMBlendShapeProxy の AccumulateValue と Apply（足し合わせて書く）で当て直す。uLipSyncBlendShape（口の母音のモーフ）と VRMBlink（まばたきの Blink）が、どちらも LateUpdate（実行の順 0）であとから書けるよう、実行の順を -100 にする | VRMFaceExpressionProxy.Update が ImmediatelySetValue のままか（足し合わせる形になっていれば外す）。UniVRM の BlendShapeBindingMerger の AccumulateValue と Apply が足し合わせのままか。uLipSyncBlendShape の updateMethod（LateUpdate）と、VRMBlink が Blink を書く所（LateUpdate）と、それぞれの実行の順 |
 
 AvatarGestures.Register は、AvatarBootstrap.Start が 1 回だけ出す AvatarReady から呼ばれる。2 回呼ぶと上の 2 つが重ねがけになるので、アバターを読み直す作りにするときは、Register を 1 回だけ受ける形にする。
