@@ -549,6 +549,11 @@ final class SrdSpeech: @unchecked Sendable {
         center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
             self?.emit("app", "バックグラウンドに回った")
         }
+        // Item 40: ELF-MN1 に接続できなかった起動について、直前の起動がなぜ終わったかを見分けるため。バックグラウンドで止められたあとに
+        // iOS が終了させた場合と、異常終了した場合は、この通知が来ない。
+        center.addObserver(forName: UIApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.emit("app", "終了する（willTerminate）")
+        }
         // retained は、無音の間に本文用の resultsFinalizationTime が進まないと、上限なく増える。秒数の上限は根拠が無いので
         // 設けず、iOS がメモリ不足を知らせたとき（UIApplication.didReceiveMemoryWarningNotification）に捨てる。retained は、
         // マイクのスレッド（feed）と区切りの Task（finishTurn、startPipeline）からも触るが、どれも lock の中だけで触るので、

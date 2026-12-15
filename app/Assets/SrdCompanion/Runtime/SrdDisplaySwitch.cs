@@ -21,6 +21,11 @@ namespace SrdCompanion
 
         int screenCullingMask;
         bool connecting;
+        // Item 40: 接続に失敗した原因を確認するためのログ。SelectDevice の結果は、プラグインの外から読めない
+        // （SRDMobileWindowController.SelectSRDisplay のローカル変数で、SRDCorePlugin は internal）ので、公開の API で読める値を出す。
+        int attempts;
+        float lastAttemptAt = -1;
+        SRDApplicationContext.SRDErrorType? errorInAttempt;
 
         void Start()
         {
@@ -72,7 +77,13 @@ namespace SrdCompanion
             }
             connecting = true;
             manager.gameObject.SetActive(true);
-            Debug.Log($"[SRD] 接続を始める（{trigger}、Display.displays.Length: {Display.displays.Length}、台数: {SRDApplicationContext.ConnectedDeviceCount}）");
+            attempts++;
+            var startedAt = Time.realtimeSinceStartup;
+            var sinceLast = lastAttemptAt < 0 ? "初回" : $"前回の試行から {startedAt - lastAttemptAt:F1} 秒";
+            lastAttemptAt = startedAt;
+            errorInAttempt = null;
+            Debug.Log($"[SRD] 接続を始める（{trigger}、Display.displays.Length: {Display.displays.Length}、台数: {SRDApplicationContext.ConnectedDeviceCount}、"
+                + $"試行 {attempts} 回目、{sinceLast}、起動から {startedAt:F1} 秒）");
             bool connected;
             try
             {
@@ -90,6 +101,13 @@ namespace SrdCompanion
             if (!connected)
             {
                 Debug.LogError($"[SRD] ELF-MN1 の画面が見えているのに、つなげなかった（Display.displays.Length: {Display.displays.Length}）");
+                // エラーの知らせが無いまま失敗したら、プラグインが「Unknown error has occurred.」などを LogWarning に出す
+                // 経路（SelectDevice の結果が SUCCESS 以外）で、知らせが ERROR_NOT_ALLOW_USB_CONNECTION なら、SelectDevice は
+                // 成功したが、5 秒待っても機器の状態が DEVICE_READY にならなかった経路である（SelectSRDisplay）。
+                var runtime = manager.GetRuntimeVersion(out var runtimeVersion);
+                Debug.Log($"[SRD] 接続の失敗の詳細: 試行 {attempts} 回目、ConnectAsync に {Time.realtimeSinceStartup - startedAt:F2} 秒、"
+                    + $"台数: {SRDApplicationContext.ConnectedDeviceCount}、Display.displays.Length: {Display.displays.Length}、"
+                    + $"この試行の間に知らされたエラー: {errorInAttempt?.ToString() ?? "なし"}、GetRuntimeVersion: {runtime}（{runtimeVersion}）");
                 Release("接続できなかった");
                 return;
             }
@@ -115,6 +133,7 @@ namespace SrdCompanion
         void OnError(SRDApplicationContext.SRDErrorType error)
         {
             Debug.LogError($"[SRD] ELF-MN1 のプラグインがエラーを知らせた: {error}");
+            if (connecting) errorInAttempt = error;
             if (error == SRDApplicationContext.SRDErrorType.ERROR_DEVICE_LOST
                 || error == SRDApplicationContext.SRDErrorType.ERROR_CONNECTION_LOST
                 || error == SRDApplicationContext.SRDErrorType.ERROR_DEVICE_NOT_FOUND)
