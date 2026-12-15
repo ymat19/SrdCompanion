@@ -90,6 +90,12 @@ final class SrdSpeech: @unchecked Sendable {
     private var finalizationTrimLogged = false
     // 聞き取りを止めたときに捨てた、retained の秒（聞き取りに戻すときの discarded の行に出す）。
     private var droppedRetainedSeconds: Double = 0
+    // 渡し直した区間（全体の時間軸の秒）と、その区間に前の解析器と新しい解析器が出した語と文字数。同じ音声を別の
+    // SpeechAnalyzer に渡し直したときの扱いは、文書に書かれていない（AnalyzerInput の「must not overlap」は 1 つの入力の
+    // 中の制約）ので、新しい解析器を終えたときにログで比べる。
+    private var carried: (start: Double, end: Double, oldWords: [ClosedRange<Double>], oldChars: Int, newWords: [ClosedRange<Double>], newChars: Int)?
+    // いまの発話で、本文用の module が出した確定の範囲と文字数（渡し直した区間に、前の解析器が出した文字数を数える）。
+    private var bodyPieces: [(start: Double, end: Double, chars: Int)] = []
     // 区切りで finish を呼んでいる解析器。戻らない間のログに使う。
     private var finishingPipeline: SpeechPipeline?
     private var lastStallLogSecond = 0
@@ -623,8 +629,12 @@ final class SrdSpeech: @unchecked Sendable {
         let droppedRetained = retainedSeconds
         retained = []
         headCount = 0
+        let carriedNote = takeCarriedReport("新しい解析器が区切りのほかで終わった")
         resetUtterance(boundary: timeline.position)
         lock.unlock()
+        if let carriedNote {
+            emit("turnInfo", carriedNote)
+        }
         emit("error", reason)
         emit("pipeline", "解析器を新しく作る。区切る前だった発話の確定 \(count) 件 \(text.count) 文字\(text.isEmpty ? "" : "を送る")。保持していた音声 \(Self.seconds(droppedRetained)) 秒を捨てた")
         if !text.isEmpty {
@@ -713,6 +723,7 @@ final class SrdSpeech: @unchecked Sendable {
             retained = []
             headCount = 0
         }
+        let carriedNote = wasListening && !value ? takeCarriedReport("新しい解析器の途中で聞き取りを止めた") : nil
         let discarded = "表示用 \(discardedDisplay) 件、本文用 \(discardedBody) 件 \(discardedBodyChars) 文字（止める前の音声の結果が遅れて届いたもの）、止めたときに区切る前だった発話: 確定 \(droppedBodyChars) 文字・表示 \(droppedShownChars) 文字、解析器が無い間にためていた音声 \(Self.seconds(droppedPendingSeconds)) 秒、解析器に渡して保持していた音声 \(Self.seconds(droppedRetainedSeconds)) 秒、level の最大 \(Int(maxLevelWhileStopped.rounded())) dB"
         let stoppedNote = wasListening && !value ? "。保持していた音声 \(Self.seconds(droppedRetainedSeconds)) 秒を捨てた" : ""
         if !wasListening, value {
@@ -733,6 +744,9 @@ final class SrdSpeech: @unchecked Sendable {
         lock.unlock()
         if value, !wasListening {
             emit("discarded", "聞き取りを止めていた間に捨てた結果: \(discarded)")
+        }
+        if let carriedNote {
+            emit("turnInfo", carriedNote)
         }
         emit(NativeEvent(kind: "listening", text: "\(value ? "返答が終わった" : "アバターが返答している"): \(Self.describe(AVAudioSession.sharedInstance()))\(stoppedNote)", listening: value))
     }
@@ -756,6 +770,15 @@ final class SrdSpeech: @unchecked Sendable {
         bodyFinalizedThrough = nil
         finalizationTrimmedThrough = nil
         finalizationTrimLogged = false
+        bodyPieces = []
+    }
+
+    // lock の中で呼ぶ。渡し直した区間について、新しい解析器を終えた（または止めた）時点の比較を返し、区間を消す。
+    private func takeCarriedReport(_ when: String) -> String? {
+        guard let carried else { return nil }
+        self.carried = nil
+        let overlapping = carried.newWords.filter { word in carried.oldWords.contains { $0.overlaps(word) } }.count
+        return "渡し直した区間 \(Self.seconds(carried.start))〜\(Self.seconds(carried.end)) 秒（\(when)）: 新しい解析器 語 \(carried.newWords.count) 件・文字 \(carried.newChars)、前の解析器 語 \(carried.oldWords.count) 件・文字 \(carried.oldChars)、時刻の重なる語 \(overlapping) 件"
     }
 
     // lock の中で呼ぶ。いまの発話の最後の語の終わり。語がまだ無ければ nil。
@@ -836,17 +859,24 @@ final class SrdSpeech: @unchecked Sendable {
     // 本文用の module の結果（確定だけ）。区切ったときに、いまの発話の分をつないで 1 回送る。
     private func receiveBody(_ piece: TranscriptPiece) {
         lock.lock()
+        // 無音の間に resultsFinalizationTime が進むか（文字数 0 の結果が届くか）は、文書に書かれていないので、本文用の結果を
+        // 受け取るたびに 1 行出して、実機のログで確認する。文字は出さない。
+        let received = "resultsFinalizationTime \(Self.seconds(piece.finalizedThrough)) 秒、range \(Self.seconds(piece.start))〜\(Self.seconds(piece.end)) 秒、\(piece.text.count) 文字、受け取った時点の位置 \(Self.seconds(timeline.position)) 秒"
         guard listening else {
             discardedBody += 1
             discardedBodyChars += piece.text.count
             lock.unlock()
+            emit("bodyResult", "\(received)（聞き取りを止めているので使わない）")
             return
         }
         guard piece.end > boundary else {
             lateResults += 1
             lock.unlock()
+            emit("bodyResult", "\(received)（前に区切った範囲なので使わない）")
             return
         }
+        // 文書（SpeechModuleResult.resultsFinalizationTime）の約束は、その結果を出した module だけに当てはまる。そのため、
+        // 本文用の module が結果ストリームに出した値だけを使う（表示用の値や volatileRange では代えない）。
         bodyFinalizedThrough = max(bodyFinalizedThrough ?? piece.finalizedThrough, piece.finalizedThrough)
         var startNote: String?
         if let span = wordSpan(piece) {
@@ -854,8 +884,15 @@ final class SrdSpeech: @unchecked Sendable {
             bodyTexts.append(piece.text)
             bodyWords += piece.words
             bodyWordEnd = max(bodyWordEnd ?? span.end, span.end)
+            bodyPieces.append((piece.start, piece.end, piece.text.count))
+            if let interval = carried, piece.end > interval.start, piece.start < interval.end {
+                let inside = piece.words.filter { $0.upperBound > interval.start && $0.lowerBound < interval.end }
+                carried?.newWords += inside
+                carried?.newChars += piece.text.count
+            }
         }
         lock.unlock()
+        emit("bodyResult", received)
         if let startNote {
             emit("turnInfo", startNote)
         }
@@ -963,6 +1000,8 @@ final class SrdSpeech: @unchecked Sendable {
             + "語の終わりの取り方: audioTimeRange \(wordEndFromAttribute) 件、Result.range \(wordEndFromRange) 件。"
             + "確定させたら無音が足りず、次の解析器につないだ回数 \(cancelledCandidates)。前の区切りより前の範囲で捨てた結果 \(lateResults) 件"
         let shownChars = shownText.count
+        // 終えた解析器が、前の区切りで渡し直した区間を解析した解析器なので、その区間の結果はここで出そろっている。
+        let carriedNote = takeCarriedReport(stale ? "区切りの途中で聞き取りを切り替えた" : "解析器を終えた")
         enum Outcome { case stale, failed, carry, empty, short, send }
         let outcome: Outcome
         if stale {
@@ -1012,6 +1051,12 @@ final class SrdSpeech: @unchecked Sendable {
                 head = retained.filter { $0.startFrame + Int64($0.buffer.frameLength) > frame }
             }
             let trimmed = finalizationTrimmedThrough
+            if let first = head.first {
+                let start = timeline.seconds(first.startFrame)
+                let oldWords = bodyWords.filter { $0.upperBound > start && $0.lowerBound < target }
+                let oldChars = bodyPieces.filter { $0.end > start && $0.start < target }.reduce(0) { $0 + $1.chars }
+                carried = (start, target, oldWords, oldChars, [], 0)
+            }
             retained = head
             headCount = head.count
             pending = head + pending
@@ -1022,6 +1067,9 @@ final class SrdSpeech: @unchecked Sendable {
         }
         lock.unlock()
 
+        if let carriedNote {
+            emit("turnInfo", carriedNote)
+        }
         switch outcome {
         case .stale:
             emit("turnInfo", "区切りの途中で聞き取りを切り替えたので、送らない。\(info)")
