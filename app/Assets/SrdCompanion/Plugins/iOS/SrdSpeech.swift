@@ -73,6 +73,23 @@ final class SrdSpeech: @unchecked Sendable {
     // まま順にため、次の解析器に先に渡す。時間や量では捨てない（捨てると、次の発話の頭を失う）。捨てるのは、聞き取りを
     // 止めたとき（setListening(false)。返答の間、ミュート、試し聞き）だけ。
     private var pending: [(buffer: AVAudioPCMBuffer, startFrame: Int64)] = []
+    // 解析器に渡した音声のうち、次の区切りで新しい解析器に渡し直すかもしれない分（変換後のまま、渡した順）。区切りの候補の
+    // 時点で最後の語の終わりより後にある音声は、古い解析器にだけ渡している。次の発話がその間に始まっていると、古い解析器は
+    // 語の途中で切れたその冒頭を認識せず、新しい解析器には渡らないので、冒頭を失っていた（ビルド 383 の Sentry のログで、
+    // 区切りの直後の発話 5 回がすべて「区切ってから 0.00 秒で次の発話が始まった」）。捨てる位置は、確定の語の終わりと、
+    // 語が無い間は、本文用の resultsFinalizationTime（文書:「The audio input time up to which results from this module have
+    // been finalized」。その位置より前に、今後認識される語の終わりは来ない）だけで決め、時間や量では捨てない。
+    private var retained: [(buffer: AVAudioPCMBuffer, startFrame: Int64)] = []
+    // pending の先頭に置いた、retained から渡し直す分の件数。startPipeline が、ためた分と分けてログに出す。
+    private var headCount = 0
+    // いまの発話の、本文用の module の resultsFinalizationTime（全体の時間軸の秒）。
+    private var bodyFinalizedThrough: Double?
+    // いまの発話で、語が出る前に resultsFinalizationTime で retained を捨てた位置（秒）。発話ごとに最初の 1 回と、区切りの
+    // 時点でログに出す（無音の間に resultsFinalizationTime が進むかは文書に無く、実機のログで確認するため）。
+    private var finalizationTrimmedThrough: Double?
+    private var finalizationTrimLogged = false
+    // 聞き取りを止めたときに捨てた、retained の秒（聞き取りに戻すときの discarded の行に出す）。
+    private var droppedRetainedSeconds: Double = 0
     // 区切りで finish を呼んでいる解析器。戻らない間のログに使う。
     private var finishingPipeline: SpeechPipeline?
     private var lastStallLogSecond = 0
@@ -544,6 +561,7 @@ final class SrdSpeech: @unchecked Sendable {
                     lock.unlock()
                     throw PipelineError("始めた直後に SpeechTranscriber の結果が終わった")
                 }
+                let formatBefore = timeline.format
                 do {
                     try timeline.use(format, pending: &pending)
                 } catch {
@@ -555,13 +573,23 @@ final class SrdSpeech: @unchecked Sendable {
                 for item in queued {
                     pipeline.feed(item.buffer, startFrame: item.startFrame)
                 }
-                let queuedSeconds = timeline.seconds(queued.reduce(0) { $0 + Int64($1.buffer.frameLength) })
+                let headSeconds = timeline.seconds(queued.prefix(headCount).reduce(0) { $0 + Int64($1.buffer.frameLength) })
+                let queuedSeconds = timeline.seconds(queued.dropFirst(headCount).reduce(0) { $0 + Int64($1.buffer.frameLength) })
+                // 形式が変わったら、retained に残る前の形式の音声は、新しい解析器にも次の解析器にも渡せない。変換済みの queued
+                // だけを持つ。
+                if let formatBefore, formatBefore != timeline.format {
+                    retained = queued
+                } else {
+                    retained += queued.dropFirst(headCount)
+                }
+                headCount = 0
+                let retainedNow = retainedSeconds
                 self.pipeline = pipeline
                 switching = false
                 restarting = false
                 lock.unlock()
                 let waited = ProcessInfo.processInfo.systemUptime - started
-                emit("pipeline", "解析器が音声を受けられるようになった（\(attempt) 回目、\(Self.seconds(waited)) 秒。その間にためた音声 \(Self.seconds(queuedSeconds)) 秒を先に渡した）")
+                emit("pipeline", "解析器が音声を受けられるようになった（\(attempt) 回目、\(Self.seconds(waited)) 秒。前の解析器から渡し直した音声 \(Self.seconds(headSeconds)) 秒と、その間にためた音声 \(Self.seconds(queuedSeconds)) 秒を先に渡した。保持している音声 \(Self.seconds(retainedNow)) 秒）")
                 return
             } catch {
                 await pipeline.stop()
@@ -591,10 +619,14 @@ final class SrdSpeech: @unchecked Sendable {
         // 区切る前だった発話の確定は、捨てずに送る。
         let text = listening ? bodyTexts.joined().trimmingCharacters(in: .whitespacesAndNewlines) : ""
         let count = bodyTexts.count
+        // 終わった解析器の音声は、新しい解析器に渡し直さない（区切る前だった発話は、確定を送って終える）。
+        let droppedRetained = retainedSeconds
+        retained = []
+        headCount = 0
         resetUtterance(boundary: timeline.position)
         lock.unlock()
         emit("error", reason)
-        emit("pipeline", "解析器を新しく作る。区切る前だった発話の確定 \(count) 件 \(text.count) 文字\(text.isEmpty ? "" : "を送る")")
+        emit("pipeline", "解析器を新しく作る。区切る前だった発話の確定 \(count) 件 \(text.count) 文字\(text.isEmpty ? "" : "を送る")。保持していた音声 \(Self.seconds(droppedRetained)) 秒を捨てた")
         if !text.isEmpty {
             emit("partial", "")
             emit("turn", text)
@@ -613,19 +645,57 @@ final class SrdSpeech: @unchecked Sendable {
         // 変換と、渡すか溜めるかを lock の中でまとめて行う。区切りのあとに溜めた音声を新しい解析器に先に渡す処理
         // （startPipeline）と、順番が入れ替わらないようにするため。
         lock.lock()
-        defer { lock.unlock() }
         do {
-            guard let item = try timeline.convert(buffer) else { return }
-            peak = max(peak, bufferPeak)
-            guard listening else { return }
-            if let pipeline {
-                pipeline.feed(item.buffer, startFrame: item.startFrame)
-            } else {
-                pending.append(item)
+            if let item = try timeline.convert(buffer) {
+                peak = max(peak, bufferPeak)
+                if listening {
+                    if let pipeline {
+                        pipeline.feed(item.buffer, startFrame: item.startFrame)
+                        retained.append(item)
+                    } else {
+                        pending.append(item)
+                    }
+                }
             }
         } catch {
             feedError = "\(error)"
         }
+        let note = trimRetained()
+        lock.unlock()
+        if let note {
+            emit("turnInfo", note)
+        }
+    }
+
+    // lock の中で呼ぶ。retained のうち、次の区切りで渡し直さない前の分を捨てる。語の無い間に resultsFinalizationTime で
+    // 捨てたのが、その発話で初めてなら、ログの 1 行を返す。
+    private func trimRetained() -> String? {
+        let through: Double
+        let byFinalization: Bool
+        // volatile の語の終わりは、次の volatile で前に戻ることがあるので使わない。確定の語の終わりは、発話の中で戻らない。
+        if let end = [displayFinalWordEnd, bodyWordEnd].compactMap({ $0 }).max() {
+            through = end
+            byFinalization = false
+        } else if lastWordEnd == nil, let finalized = bodyFinalizedThrough {
+            through = finalized
+            byFinalization = true
+        } else {
+            return nil
+        }
+        let frame = timeline.frame(through)
+        let count = retained.prefix(while: { $0.startFrame + Int64($0.buffer.frameLength) <= frame }).count
+        guard count > 0 else { return nil }
+        retained.removeFirst(count)
+        guard byFinalization else { return nil }
+        finalizationTrimmedThrough = through
+        guard !finalizationTrimLogged else { return nil }
+        finalizationTrimLogged = true
+        return "語が出る前に、本文用の resultsFinalizationTime（\(Self.seconds(through)) 秒）より前の保持を捨てた。保持している音声 \(Self.seconds(retainedSeconds)) 秒"
+    }
+
+    // lock の中で呼ぶ。
+    private var retainedSeconds: Double {
+        timeline.seconds(retained.reduce(0) { $0 + Int64($1.buffer.frameLength) })
     }
 
     func setListening(_ value: Bool) {
@@ -638,10 +708,16 @@ final class SrdSpeech: @unchecked Sendable {
             // 聞き取りを止めたので、解析器が無い間にためていた音声も、次の発話に混ぜない。
             droppedPendingSeconds = timeline.seconds(pending.reduce(0) { $0 + Int64($1.buffer.frameLength) })
             pending = []
+            // 止める前の音声は、次の発話に混ぜない（区切りで渡し直さない）。
+            droppedRetainedSeconds = retainedSeconds
+            retained = []
+            headCount = 0
         }
-        let discarded = "表示用 \(discardedDisplay) 件、本文用 \(discardedBody) 件 \(discardedBodyChars) 文字（止める前の音声の結果が遅れて届いたもの）、止めたときに区切る前だった発話: 確定 \(droppedBodyChars) 文字・表示 \(droppedShownChars) 文字、解析器が無い間にためていた音声 \(Self.seconds(droppedPendingSeconds)) 秒、level の最大 \(Int(maxLevelWhileStopped.rounded())) dB"
+        let discarded = "表示用 \(discardedDisplay) 件、本文用 \(discardedBody) 件 \(discardedBodyChars) 文字（止める前の音声の結果が遅れて届いたもの）、止めたときに区切る前だった発話: 確定 \(droppedBodyChars) 文字・表示 \(droppedShownChars) 文字、解析器が無い間にためていた音声 \(Self.seconds(droppedPendingSeconds)) 秒、解析器に渡して保持していた音声 \(Self.seconds(droppedRetainedSeconds)) 秒、level の最大 \(Int(maxLevelWhileStopped.rounded())) dB"
+        let stoppedNote = wasListening && !value ? "。保持していた音声 \(Self.seconds(droppedRetainedSeconds)) 秒を捨てた" : ""
         if !wasListening, value {
             droppedPendingSeconds = 0
+            droppedRetainedSeconds = 0
             discardedDisplay = 0
             discardedBody = 0
             discardedBodyChars = 0
@@ -658,7 +734,7 @@ final class SrdSpeech: @unchecked Sendable {
         if value, !wasListening {
             emit("discarded", "聞き取りを止めていた間に捨てた結果: \(discarded)")
         }
-        emit(NativeEvent(kind: "listening", text: "\(value ? "返答が終わった" : "アバターが返答している"): \(Self.describe(AVAudioSession.sharedInstance()))", listening: value))
+        emit(NativeEvent(kind: "listening", text: "\(value ? "返答が終わった" : "アバターが返答している"): \(Self.describe(AVAudioSession.sharedInstance()))\(stoppedNote)", listening: value))
     }
 
     // lock の中で呼ぶ。
@@ -677,6 +753,9 @@ final class SrdSpeech: @unchecked Sendable {
         cancelledCandidates = 0
         lateResults = 0
         utteranceStart = nil
+        bodyFinalizedThrough = nil
+        finalizationTrimmedThrough = nil
+        finalizationTrimLogged = false
     }
 
     // lock の中で呼ぶ。いまの発話の最後の語の終わり。語がまだ無ければ nil。
@@ -768,6 +847,7 @@ final class SrdSpeech: @unchecked Sendable {
             lock.unlock()
             return
         }
+        bodyFinalizedThrough = max(bodyFinalizedThrough ?? piece.finalizedThrough, piece.finalizedThrough)
         var startNote: String?
         if let span = wordSpan(piece) {
             startNote = noteUtteranceStart(span.start)
@@ -875,7 +955,7 @@ final class SrdSpeech: @unchecked Sendable {
         // 発話の長さは、最初の語の始まりから最後の語の終わりまで。ChatdollKit の RecordingSession が最短と比べる長さ
         // （録音の始まりから止めるまでの長さから、最後の無音を引いたもの）に当たる。
         let speech = (target - silence) - (utteranceStart ?? (target - silence))
-        let info = "finalizeAndFinish(through:) から結果の列の終わりまで \(Self.seconds(finishSeconds)) 秒。"
+        var info = "finalizeAndFinish(through:) から結果の列の終わりまで \(Self.seconds(finishSeconds)) 秒。"
             + "最後の語の終わりから \(Self.seconds(silence)) 秒の無音（ChatdollKit の無音 \(Self.seconds(threshold)) 秒）。"
             + "発話の長さ \(Self.seconds(speech)) 秒（ChatdollKit の最短 \(Self.seconds(minSpeech)) 秒）。"
             + "確定 \(count) 件 \(text.count) 文字。語と語の間の無音の最大 \(maxGap.map(Self.seconds) ?? "なし") 秒、"
@@ -914,12 +994,31 @@ final class SrdSpeech: @unchecked Sendable {
                 displayFinalWordEnd = max(displayFinalWordEnd ?? end, end)
             }
             volatileWordEnd = nil
+            info += "。保持している音声 \(Self.seconds(retainedSeconds)) 秒（区切らないので、渡し直さない）"
         case .failed, .empty, .short, .send:
             if outcome == .send {
                 lastTurnAt = target
                 lastTurnWordEnd = target - silence
             }
-            resetUtterance(boundary: target)
+            // 最後の語が終わったあとの音声を、新しい解析器に pending より先に渡し直す。新しい解析器の時刻 0 は、その最初の
+            // 音声の位置（最後の語が終わる位置を含むバッファーの始まり）になり、SpeechPipeline.feed が結果の時刻に足すので、
+            // 全体の時間軸との対応は変わらない。boundary もその位置にして、渡し直した範囲の結果を受ける。古い解析器の結果は
+            // finish で読み終えているので、boundary を戻しても古い結果は入らない。失敗のときは、古い解析器がどこまで
+            // 解析したか分からないので、渡し直さない。
+            let retainedBefore = retainedSeconds
+            var head: [(buffer: AVAudioPCMBuffer, startFrame: Int64)] = []
+            if outcome != .failed, let wordEnd = lastWordEnd {
+                let frame = timeline.frame(wordEnd)
+                head = retained.filter { $0.startFrame + Int64($0.buffer.frameLength) > frame }
+            }
+            let trimmed = finalizationTrimmedThrough
+            retained = head
+            headCount = head.count
+            pending = head + pending
+            let headStart = head.first.map { timeline.seconds($0.startFrame) }
+            info += "。保持していた音声 \(Self.seconds(retainedBefore)) 秒のうち、新しい解析器に渡し直す音声 \(Self.seconds(timeline.seconds(head.reduce(0) { $0 + Int64($1.buffer.frameLength) }))) 秒"
+                + "（\(headStart.map { "\(Self.seconds($0)) 秒から" } ?? "なし")）。語が出る前に resultsFinalizationTime で保持を捨てた位置 \(trimmed.map { "\(Self.seconds($0)) 秒" } ?? "なし")"
+            resetUtterance(boundary: headStart ?? target)
         }
         lock.unlock()
 

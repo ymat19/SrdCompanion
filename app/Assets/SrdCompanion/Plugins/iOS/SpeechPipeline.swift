@@ -34,6 +34,12 @@ final class AnalyzerTimeline {
         return Double(frames) / format.sampleRate
     }
 
+    // 秒を、いまの形式でのフレーム位置に直す。切り捨てるので、その秒を含むバッファーは残る側になる。
+    func frame(_ seconds: Double) -> Int64 {
+        guard let format, format.sampleRate > 0 else { return 0 }
+        return Int64((seconds * format.sampleRate).rounded(.down))
+    }
+
     // 新しい解析器の形式に合わせる。前と同じ形式なら何もしない。違えば、まだ渡していない音声（pending）を新しい形式に
     // 変え、位置を新しいサンプルレートに換算する（切り上げて、前の音声と重ならないようにする。文書の
     // init(buffer:bufferStartTime:): must not overlap or precede other audio input）。
