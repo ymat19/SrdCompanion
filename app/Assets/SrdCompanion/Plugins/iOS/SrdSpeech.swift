@@ -14,8 +14,9 @@ public typealias SrdSpeechCallback = @convention(c) (UnsafePointer<CChar>?) -> V
 // セッションを新しく作ったこと）、voiceProcessing（エンジンを付け直すたびの voice processing の状態と、無効なら理由）、discarded（返答の間に
 // 捨てた結果の件数と文字数、その間の level の最大）、replyLevel（返答の再生中の入力の level の最大と再生の長さ）、
 // echoCancelledInput、error、観測（Item 46）の obsLevel（512 サンプルごとの peak と RMS を約 1 秒ごとに 1 行）、
-// obsResult（表示用と本文用の結果ごとの range、語の時刻、文字数、isFinal、resultsFinalizationTime）、obsCheck（発話の
-// 途中の 250ms ごとの区切りの判定の値）、obsVolatile（volatileRange の変化）。どの出来事にも swiftMs と position を付ける。
+// obsResult（表示用と本文用の結果ごとの range、語ごとの始まりと終わり、文字数、isFinal、resultsFinalizationTime。
+// 64 語を超えた分は obsWords に続ける）、obsCheck（発話の途中の 250ms ごとの区切りの判定の値）、obsVolatile
+// （volatileRange の変化）。どの出来事にも swiftMs と position を付ける。
 // text は人が読む説明か、認識した文字で、状態を見るのには使わない。final は C# に送らない。
 // CompanionScreen が final で表示を消すので、partial に確定もつないで送る。
 // C# の SrdSpeechEvent と同じ形。JsonUtility は欠けた欄を既定値にするので、使わない欄も常に入れる。
@@ -126,6 +127,11 @@ final class SrdSpeech: @unchecked Sendable {
     // 呼ばれても lock と順序が交わらない）。
     private let positionLock = NSLock()
     private var fedPosition: Double = 0
+    // 観測（Item 46）: obsResult と、その続きの obsWords を結び付ける、結果ごとの通し番号。positionLock で守る。
+    private var observeResultSeq = 0
+    // obsResult と obsWords の 1 行に書く語の数の上限。1 語は「19.26-19.40」の 11 文字と区切りで、64 語で約 770 文字。
+    // いまの turnInfo の長い行（900 文字前後）と同じ程度にする。超えた分は捨てずに、次の obsWords の行に書く。
+    private static let observeWordsPerLine = 64
     // 観測（Item 46）: 16000Hz に変換した音声の、512 サンプル（Silero VAD の 1 回の判定と同じ 32ms）ごとの peak と
     // RMS。31 区間（約 1 秒）で 1 行にする。feed の中だけで触る。
     private static let observeChunkFrames = 512
@@ -936,17 +942,31 @@ final class SrdSpeech: @unchecked Sendable {
     }
 
     // 観測（Item 46）。結果を受け取るたびに、使うかどうかの判断の前に 1 行出す。文字は出さず、文字数だけにする。
-    private static func observeResult(_ piece: TranscriptPiece, module: String) -> String {
+    private func observeResult(_ piece: TranscriptPiece, module: String) {
+        positionLock.lock()
+        observeResultSeq += 1
+        let seq = observeResultSeq
+        positionLock.unlock()
         let first = piece.words.map(\.lowerBound).min()
         let last = piece.words.map(\.upperBound).max()
-        return "\(module) isFinal=\(piece.isFinal) range \(seconds(piece.start))〜\(seconds(piece.end)) 秒、"
-            + "語 \(piece.words.count) 件（最初の語の始まり \(first.map(seconds) ?? "なし")、最後の語の終わり \(last.map(seconds) ?? "なし")）、"
-            + "\(piece.text.count) 文字、resultsFinalizationTime \(seconds(piece.finalizedThrough)) 秒"
+        let words = piece.words.map { "\(Self.seconds($0.lowerBound))-\(Self.seconds($0.upperBound))" }
+        let size = Self.observeWordsPerLine
+        let head = words.prefix(size).joined(separator: " ")
+        let more = words.count > size ? "（\(size) 件まで。続きは obsWords #\(seq)）" : ""
+        emit("obsResult", "#\(seq) \(module) isFinal=\(piece.isFinal) range \(Self.seconds(piece.start))〜\(Self.seconds(piece.end)) 秒、"
+            + "語 \(piece.words.count) 件（最初の語の始まり \(first.map(Self.seconds) ?? "なし")、最後の語の終わり \(last.map(Self.seconds) ?? "なし")）、"
+            + "\(piece.text.count) 文字、resultsFinalizationTime \(Self.seconds(piece.finalizedThrough)) 秒、語ごとの始まり-終わり: \(head.isEmpty ? "なし" : head)\(more)")
+        var index = size
+        while index < words.count {
+            let end = min(index + size, words.count)
+            emit("obsWords", "#\(seq) \(index + 1)〜\(end) 件目: \(words[index..<end].joined(separator: " "))")
+            index = end
+        }
     }
 
     // 表示用の module の結果。画面の途中経過と、割り込み（partial）にだけ使い、LLM に送る本文には入れない。
     private func receiveDisplay(_ piece: TranscriptPiece) {
-        emit("obsResult", Self.observeResult(piece, module: "表示用"))
+        observeResult(piece, module: "表示用")
         lock.lock()
         guard listening else {
             discardedDisplay += 1
@@ -988,7 +1008,7 @@ final class SrdSpeech: @unchecked Sendable {
 
     // 本文用の module の結果（確定だけ）。区切ったときに、いまの発話の分をつないで 1 回送る。
     private func receiveBody(_ piece: TranscriptPiece) {
-        emit("obsResult", Self.observeResult(piece, module: "本文用"))
+        observeResult(piece, module: "本文用")
         lock.lock()
         // 無音の間に resultsFinalizationTime が進むか（文字数 0 の結果が届くか）は、文書に書かれていないので、本文用の結果を
         // 受け取るたびに 1 行出して、実機のログで確認する。文字は出さない。

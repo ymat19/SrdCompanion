@@ -165,7 +165,8 @@ Unity が再生する音声に効果があるかどうかは、Apple の文書�
 | 行 | 出力する値 | 出力する時点 |
 |---|---|---|
 | obsLevel | 16000Hz に変換したあとの音声（SpeechAnalyzer に渡す音声と同じ時間軸）を 512 サンプル（32ms）の区間に分け、区間ごとの peak と RMS（dBFS、整数） | 31 区間（約 1 秒）ごとに 1 行。音声認識を停止している間も出力する |
-| obsResult | 表示用と本文用の結果ごとに、isFinal、range、語の数、最初の語の始まり、最後の語の終わり、文字数、resultsFinalizationTime | 結果ストリームから結果を読むたび。使うかどうかを判断する前に出力する |
+| obsResult | 表示用と本文用の結果ごとに、通し番号、isFinal、range、語の数、最初の語の始まり、最後の語の終わり、文字数、resultsFinalizationTime、語ごとの始まりと終わり | 結果ストリームから結果を読むたび。使うかどうかを判断する前に出力する |
+| obsWords | obsResult の語が 64 件を超えたときの、65 件目以降の語ごとの始まりと終わり（64 件ずつ）。obsResult と同じ通し番号を付ける | 64 件を超えた obsResult の直後 |
 | obsCheck | 区切りを判断する処理（checkTurn）が見た位置、最後の語の終わり（表示用の確定、表示用の volatile、本文用のそれぞれ）、語の無い長さ、ChatdollKit の無音時間、成り立ったか | 発話の途中（最後の語の終わりがある間）の 250ms ごと。成り立たなかった回も出力する |
 | obsVolatile | SpeechAnalyzer.setVolatileRangeChangedHandler(_:) の range（全体の時間軸の秒に変換した値）、changedStart、changedEnd | ハンドラーが呼ばれるたび |
 
