@@ -38,6 +38,7 @@ namespace SrdCompanion
             // 登録したときに、いまの台数で一度呼ばれる。
             SRDApplicationContext.AddDeviceConnectionEventListener(OnDeviceCount);
             SRDApplicationContext.AddSRDErrorOccurredEventListener(OnError);
+            Application.quitting += OnQuitting;
         }
 
         void OnDestroy()
@@ -45,6 +46,14 @@ namespace SrdCompanion
             Display.onDisplaysUpdated -= OnDisplaysUpdated;
             SRDApplicationContext.RemoveDeviceConnectionEventListener(OnDeviceCount);
             SRDApplicationContext.RemoveSRDErrorOccurredEventListener(OnError);
+            Application.quitting -= OnQuitting;
+        }
+
+        // Item 40: 接続に失敗した起動の直前の起動が、なぜ終わったかを見分けるため。Swift の通知（willTerminate）から出すと、
+        // C# のキューを通り、次の Update で出力される。そのため、終了する直前には出ない可能性が高い。Unity の通知から C# で直接出す。
+        void OnQuitting()
+        {
+            Debug.Log($"[SRD] アプリが終了する（Application.quitting）。起動から {Time.realtimeSinceStartup:F1} 秒、接続 {manager.IsConnectionActive}");
         }
 
         void OnDisplaysUpdated()
@@ -101,13 +110,18 @@ namespace SrdCompanion
             if (!connected)
             {
                 Debug.LogError($"[SRD] ELF-MN1 の画面が見えているのに、つなげなかった（Display.displays.Length: {Display.displays.Length}）");
-                // エラーの知らせが無いまま失敗したら、プラグインが「Unknown error has occurred.」などを LogWarning に出す
-                // 経路（SelectDevice の結果が SUCCESS 以外）で、知らせが ERROR_NOT_ALLOW_USB_CONNECTION なら、SelectDevice は
-                // 成功したが、5 秒待っても機器の状態が DEVICE_READY にならなかった経路である（SelectSRDisplay）。
+                // エラーの知らせが無いまま失敗する経路は 3 つある。SelectDevice の結果が SUCCESS 以外（プラグインが「Unknown
+                // error has occurred.」などを LogWarning に出す）、Init の失敗（「Failed to allocate session」など）、StartConnection
+                // の失敗（「Session is not running!」）である。どれかは、プラグインが出す行で見分ける。知らせが
+                // ERROR_NOT_ALLOW_USB_CONNECTION なら、SelectDevice は成功したが、5 秒待っても機器の状態が DEVICE_READY に
+                // ならなかった経路である（SelectSRDisplay）。
+                // ビルド 392 の 11:07:06 UTC に画面の数が 2、3、2 と変わったので、画面ごとの大きさと有効かも出す。
                 var runtime = manager.GetRuntimeVersion(out var runtimeVersion);
+                var displays = string.Join("、", System.Array.ConvertAll(Display.displays, d => $"{d.systemWidth}x{d.systemHeight} active={d.active}"));
                 Debug.Log($"[SRD] 接続の失敗の詳細: 試行 {attempts} 回目、ConnectAsync に {Time.realtimeSinceStartup - startedAt:F2} 秒、"
                     + $"台数: {SRDApplicationContext.ConnectedDeviceCount}、Display.displays.Length: {Display.displays.Length}、"
-                    + $"この試行の間に知らされたエラー: {errorInAttempt?.ToString() ?? "なし"}、GetRuntimeVersion: {runtime}（{runtimeVersion}）");
+                    + $"この試行の間に知らされたエラー: {errorInAttempt?.ToString() ?? "なし"}、GetRuntimeVersion: {runtime}（{runtimeVersion}）、"
+                    + $"Display.displays: [{displays}]");
                 Release("接続できなかった");
                 return;
             }
