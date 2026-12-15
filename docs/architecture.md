@@ -258,7 +258,7 @@ sequenceDiagram
 
 ## デプロイとシークレット
 
-アプリを TestFlight に、バックエンドを自宅のホストにデプロイする経路と、シークレットの保管場所（1Password）は、[delivery.md](delivery.md) に書いている。
+アプリもバックエンドも、main へのプッシュで自動的にデプロイされる。アプリは、app/ か、ios-testflight が使うファイルを変更したプッシュで、TestFlight にデプロイされる。バックエンドは、backend/ を変更したプッシュで、自宅のホストにデプロイされる。それぞれの経路と、シークレットの保管場所（1Password）は、[delivery.md](delivery.md) に書いている。
 
 ## 決めたこと（2026-12-13）
 

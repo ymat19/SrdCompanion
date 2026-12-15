@@ -4,14 +4,14 @@
 
 ## 全体
 
-アプリは、デプロイしたいときに、ワークフローを手動でトリガーする。プッシュのたびに TestFlight のビルドが増えることを避けるためである。バックエンドは、main へのプッシュでイメージがビルドされ、自宅のホストが 2 分ごとに自分で取得する。自宅の LAN を外部に公開せず、公開リポジトリに自宅用のランナーも登録しないためである。シークレットの正本は 1Password で、どちらの経路も 1Password から読み込む。
+アプリは、main へのプッシュで ios-testflight が実行され、TestFlight にデプロイされる。レビューに合格した変更が、デプロイの指示を待って止まらないようにするためである。対象は、app/ か、ios-testflight が使うファイル（.github/workflows/ios-testflight.yml、.github/scripts/ios/、.github/scripts/op-load.py）を変更したプッシュだけである。docs や README だけのプッシュでは、実行されない。main にマージする前のブランチは、手動でトリガーする。バックエンドは、main へのプッシュでイメージがビルドされ、自宅のホストが 2 分ごとに自分で取得する。自宅の LAN を外部に公開せず、公開リポジトリに自宅用のランナーも登録しないためである。シークレットの正本は 1Password で、どちらの経路も 1Password から読み込む。
 
 ```mermaid
 flowchart LR
   classDef stock fill:#e4e6ea,stroke:#8a919c,color:#1b2230
   classDef config fill:#d6f0dc,stroke:#3f8a55,color:#1b2230
   classDef custom fill:#cfe3ff,stroke:#2a63c7,color:#1b2230
-  RUN["手動でトリガー<br/>gh workflow run ios-testflight.yml"]:::stock
+  RUN["main に push（app/ などの変更）<br/>または手動でトリガー<br/>gh workflow run ios-testflight.yml"]:::stock
   PUSH["main に push<br/>（backend/ の変更）"]:::stock
   OP["1Password<br/>保管庫 SrdCompanion"]:::stock
   subgraph gha["GitHub Actions"]
@@ -34,11 +34,11 @@ flowchart LR
 
 ## アプリが TestFlight にデプロイされるまで
 
-`gh workflow run ios-testflight.yml -R ymat19/SrdCompanion --ref <ブランチ>` でトリガーする。ブランチを指定できるため、main にマージする前のコードもデプロイできる。インポートする VRM は、`-f avatar=<名前>` で選択できる（既定は IMERIS。切り替えの本実装は、ロードマップの 6 で行う）。[ios-testflight.yml](../.github/workflows/ios-testflight.yml) には、実行のタイミング、使うランナー、キャッシュの対象だけを書き、処理は [.github/scripts/ios/](../.github/scripts/ios/) のスクリプトに実装している。export と ship は同時に開始し、confirm は export の完了後に開始する（confirm は `needs: export` を指定しており、ビルド番号を export から受け取る）。
+main へのプッシュ（対象は「全体」に書いたファイル）で実行される。この場合は、IMERIS をインポートし、TestFlight にアップロードする。手動では、`gh workflow run ios-testflight.yml -R ymat19/SrdCompanion --ref <ブランチ>` でトリガーする。ブランチを指定できるため、main にマージする前のコードもデプロイできる。手動の場合、インポートする VRM は、`-f avatar=<名前>` で選択できる（既定は IMERIS。切り替えの本実装は、ロードマップの 6 で行う）。[ios-testflight.yml](../.github/workflows/ios-testflight.yml) には、実行のタイミング、使うランナー、キャッシュの対象だけを書き、処理は [.github/scripts/ios/](../.github/scripts/ios/) のスクリプトに実装している。export と ship は同時に開始し、confirm は export の完了後に開始する（confirm は `needs: export` を指定しており、ビルド番号を export から受け取る）。
 
 TestFlight にデプロイするビルドには、オーナーが確認中のアプリの変更を、必ずすべて含める。オーナーは、番号の新しいビルドを最新としてインストールする。そのため、内容の古いビルドが新しい番号でデプロイされると、オーナーは、確認中の変更を古いコードで確認することになる（ビルド 328 で発生した。328 は期限切れにした）。
 
-このため、デプロイの処理（ワークフロー、スクリプト、暗号化、アップロード）を検証するときは、TestFlight にビルドをデプロイしない。export だけを実行するか、アップロードの直前までを実行して確認する。アップロードの直前までは、`-f no_upload=true` を付けてトリガーすると実行できる。この場合、ship の App Store Connect へのアップロードと、confirm のジョブをスキップする。署名、IPA の作成、ccache のキャッシュの保存までは実行する。run の名前は「ios-testflight（アップロードなし）」になる。
+このため、デプロイの処理（ワークフロー、スクリプト、暗号化、アップロード）を検証するときは、TestFlight にビルドをデプロイしない。export だけを実行するか、アップロードの直前までを実行して確認する。検証は、main にマージする前のブランチで行う。ワークフローとスクリプトの変更を main にプッシュすると、アップロードまで実行されるためである。アップロードの直前までは、`-f no_upload=true` を付けて手動でトリガーすると実行できる。この場合、ship の App Store Connect へのアップロードと、confirm のジョブをスキップする。署名、IPA の作成、ccache のキャッシュの保存までは実行する。run の名前は「ios-testflight（アップロードなし）」になる。
 
 ビルド番号の採番（asc.py の next-build-number）は、App Store Connect のビルド一覧を読むだけで、何も作成しない。アップロード（buildUploads を作成する処理）はスキップする。したがって、アップロードしない run は、App Store Connect にビルドを作成しない。署名の match は readonly で、git に保存した証明書とプロファイルを読むだけである。ただし、run の番号は 1 つ進むため、次の本番のビルド番号は 1 つ飛ぶ（Apple の規則は、前の番号より大きいことだけである）。
 
@@ -55,7 +55,7 @@ TestFlight にデプロイするビルドには、オーナーが確認中のア
 ```mermaid
 sequenceDiagram
   autonumber
-  participant G as 手動のトリガー
+  participant G as main への push か、手動のトリガー
   participant L as export（Linux）
   participant M as ship（macOS）
   participant A as App Store Connect
@@ -79,7 +79,7 @@ VRM とアセットストアの素材は、ライセンス上、公開リポジ�
 
 Unity は、ライセンスの有効化時に、最後のグループだけを伏せたシリアルをログに出力する。これはシークレットそのものではないため、マスクでは隠れない。そこで、Unity の出力はすべてフィルターに通して伏せる。ライセンスクライアントが出力するアクセストークンの先頭部分と、マシンやセッションの ID も、同じフィルターで伏せる。
 
-異なるブランチのデプロイは、並行して実行される。同じブランチを続けてトリガーした場合は、実行中の run を止めず、後の 1 本を待機させる（concurrency の group をブランチごとにしている。GitHub は待機中の run を 1 本しか保持しないため、3 本目をトリガーすると、待機していた 2 本目はキャンセルされる）。
+異なるブランチのデプロイは、並行して実行される。同じブランチを続けてトリガーした場合と、main へのプッシュが続いた場合は、実行中の run を止めず、後の 1 本を待機させる（concurrency の group をブランチごとにし、cancel-in-progress を false にしている。GitHub は待機中の run を 1 本しか保持しないため、3 本目が始まると、待機していた 2 本目はキャンセルされる）。最後まで待機していた run が、最新のコミットをビルドするので、キャンセルされた run の変更も、そのビルドに含まれる。cancel-in-progress を true にしない理由は、App Store Connect へのアップロードの途中で run を止めないためである。
 
 このため、ビルド番号を「App Store Connect の最新 + 1」にはしない。同時に実行される 2 本が同じ最新の番号を読み、同じ番号になるからである。代わりに、run ごとに一意で増加する run の番号に、283 を加える（283 は、切り替えた時点の最新 317 が run 34 のビルドで、次の run 35 から 318 に続くように選んだ値である）。ワークフローを再作成して run の番号が戻ったときに番号が下がらないよう、最新 + 1 を下限にする。
 

@@ -2,10 +2,19 @@ name: ios-testflight
 run-name: ${{ inputs.no_upload && 'ios-testflight（アップロードなし）' || 'ios-testflight' }}
 
 # いつ、どのランナーで、何をキャッシュするかだけを書き、処理の中身は .github/scripts/ios/ に置く。
-# push のたびに TestFlight へビルドを積み上げないよう、デプロイしたいときに手動でトリガーする:
+# main への push で実行し、TestFlight にアップロードする。レビューに合格した変更が、デプロイの指示を待って止まらないように
+# するため。対象は、アプリ（app/）か、このワークフローが使うファイルを変更した push だけで、docs や README だけの push では
+# 実行しない。main にマージする前のブランチは、手動でトリガーする:
 #   gh workflow run ios-testflight.yml -R ymat19/SrdCompanion --ref <ブランチ>
 # デプロイの仕組みの検証では TestFlight にビルドを出さないので、-f no_upload=true で、署名と IPA の作成までで止める。
 on:
+  push:
+    branches: [main]
+    paths:
+      - "app/**"
+      - ".github/workflows/ios-testflight.yml"
+      - ".github/scripts/ios/**"
+      - ".github/scripts/op-load.py"
   workflow_dispatch:
     inputs:
       avatar:
@@ -22,7 +31,8 @@ permissions:
   actions: write
 
 # ブランチが違えば並行して走らせる（ビルド番号は run の番号から採るので重ならない）。同じブランチを続けて
-# トリガーしたときは、走っている方を止めず、後の 1 本を待たせる。
+# トリガーしたときと、main への push が続いたときは、走っている方を止めず、後の 1 本を待たせる。
+# cancel-in-progress を true にしないのは、App Store Connect へのアップロードの途中で run を止めないため。
 concurrency:
   group: ios-testflight-${{ github.ref }}
   cancel-in-progress: false

@@ -118,4 +118,4 @@ nix shell nixpkgs#xvfb-run -c xvfb-run -a -s "-screen 0 1280x1600x24" "$fhs" sh 
 
 ## アプリをデプロイする
 
-`gh workflow run ios-testflight.yml -R ymat19/SrdCompanion --ref <ブランチ>` でトリガーし、`gh run view <run の番号> -R ymat19/SrdCompanion` で進行状況を確認する。処理の流れは [delivery.md](delivery.md#アプリが-testflight-にデプロイされるまで) に記載している。同じブランチのデプロイは、CI で順番に実行される。別のブランチのデプロイとは、並行して実行される。どちらの場合も、TestFlight のビルドが増え、内部テスターに通知が送られる。そのため、確認が必要なときにだけ実行する。
+main にプッシュした変更は、ios-testflight が自動で実行され、TestFlight にデプロイされる（対象のファイルは [delivery.md](delivery.md#全体) に記載している）。main にマージする前のブランチをデプロイするときは、`gh workflow run ios-testflight.yml -R ymat19/SrdCompanion --ref <ブランチ>` でトリガーする。どちらの場合も、`gh run view <run の番号> -R ymat19/SrdCompanion` で進行状況を確認する。処理の流れは [delivery.md](delivery.md#アプリが-testflight-にデプロイされるまで) に記載している。同じブランチのデプロイは、CI で順番に実行される。別のブランチのデプロイとは、並行して実行される。どちらの場合も、TestFlight のビルドが増え、内部テスターに通知が送られる。そのため、ブランチのデプロイは、確認が必要なときにだけ実行する。
