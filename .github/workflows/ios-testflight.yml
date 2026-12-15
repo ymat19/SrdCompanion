@@ -15,6 +15,10 @@ on:
       - ".github/workflows/ios-testflight.yml"
       - ".github/scripts/ios/**"
       - ".github/scripts/op-load.py"
+      - "secrets.op.env"
+      - "Gemfile"
+      - "Gemfile.lock"
+      - "mise.toml"
   workflow_dispatch:
     inputs:
       avatar:

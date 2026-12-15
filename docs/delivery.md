@@ -4,7 +4,7 @@
 
 ## 全体
 
-アプリは、main へのプッシュで ios-testflight が実行され、TestFlight にデプロイされる。レビューに合格した変更が、デプロイの指示を待って止まらないようにするためである。対象は、app/ か、ios-testflight が使うファイル（.github/workflows/ios-testflight.yml、.github/scripts/ios/、.github/scripts/op-load.py）を変更したプッシュだけである。docs や README だけのプッシュでは、実行されない。main にマージする前のブランチは、手動でトリガーする。バックエンドは、main へのプッシュでイメージがビルドされ、自宅のホストが 2 分ごとに自分で取得する。自宅の LAN を外部に公開せず、公開リポジトリに自宅用のランナーも登録しないためである。シークレットの正本は 1Password で、どちらの経路も 1Password から読み込む。
+アプリは、main へのプッシュで ios-testflight が実行され、TestFlight にデプロイされる。レビューに合格した変更が、デプロイの指示を待って止まらないようにするためである。対象は、app/ か、ios-testflight が使うファイル（.github/workflows/ios-testflight.yml、.github/scripts/ios/、.github/scripts/op-load.py、secrets.op.env、Gemfile、Gemfile.lock、mise.toml）を変更したプッシュだけである。mise.toml と secrets.op.env は、バックエンドと共用である。そのため、バックエンドのためにこの 2 つを変更したプッシュでも、ios-testflight は実行される。docs や README だけのプッシュでは、実行されない。main にマージする前のブランチは、手動でトリガーする。バックエンドは、main へのプッシュでイメージがビルドされ、自宅のホストが 2 分ごとに自分で取得する。自宅の LAN を外部に公開せず、公開リポジトリに自宅用のランナーも登録しないためである。シークレットの正本は 1Password で、どちらの経路も 1Password から読み込む。
 
 ```mermaid
 flowchart LR
