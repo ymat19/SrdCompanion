@@ -88,6 +88,8 @@ namespace SrdCompanion
         Text muteLabel;
         Rect appliedSafeArea;
         float nextSummaryAt;
+        float summaryAt;
+        int summaryFrame;
         bool displayConnected;
         bool muted;
         string hearingText = "";
@@ -135,8 +137,13 @@ namespace SrdCompanion
             ApplySafeArea();
             if (Time.realtimeSinceStartup >= nextSummaryAt)
             {
-                nextSummaryAt = Time.realtimeSinceStartup + SummaryInterval;
-                Debug.Log("[SrdMicrophone] summary: " + string.Join("  ", State.Diagnostics.Select(d => $"{d.Key} {d.Value}")));
+                // フレームレートも出す。Listener は、/ws/stt のメッセージを 1 フレームに 1 つ受信するので、サーバーが発話中に
+                // 送信する毎秒 31.25 の voiced より遅いと、final の受信が遅れる（docs/architecture.md）。
+                var fps = (Time.frameCount - summaryFrame) / (Time.realtimeSinceStartup - summaryAt);
+                summaryAt = Time.realtimeSinceStartup;
+                summaryFrame = Time.frameCount;
+                nextSummaryAt = summaryAt + SummaryInterval;
+                Debug.Log($"[SrdMicrophone] summary: fps {fps:F0}  " + string.Join("  ", State.Diagnostics.Select(d => $"{d.Key} {d.Value}")));
             }
         }
 

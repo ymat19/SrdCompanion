@@ -97,7 +97,7 @@ AVAudioSession の設定か有効化（setCategory か setActive(true)）に失�
 - **接続先**: WebSocketUrl は、BACKEND_URL のスキームを ws か wss に替え、`/ws/stt` を付けたもの。ApiKey は APP_TOKEN（Listener は Authorization ヘッダーで送る）。SceneBuilder が設定する。
 - **値**: 無音時間などの値は、サーバーの側で決める。AIAvatarKitStreamSpeechListener.ChangeSessionConfig は何もしない（AIAvatar が会話の状態ごとに呼ぶと、警告を 1 行出す）。
 - **途中経過**: 吹き出しの途中経過は、サーバーが返す partial を、Listener の OnPartialRecognized で表示する。サーバーが partial を送信するのは、声が 0.05 秒（segment_silence_threshold）とぎれ、発話の先頭からそこまでを認識し終えた時点である（aiavatar 0.9.2 の sts/vad/stream.py）。とぎれずに話している間は、吹き出しを更新しない。ビルド 422 までは、端末の SpeechAnalyzer の volatile の結果を、話している間に逐次表示していた。この違いは、AIAvatarKit の動作として受け入れる。
-- **発話の最長**: 1 回の発話は 20 秒までである（バックエンドの max_duration。AIAvatarKit の既定は 10 秒）。録音が 20 秒に達すると、サーバーは、最後に声がとぎれた位置までを認識した文で確定し、セッションを初期化する。その位置より後の音声は、文に含まれない。確定を受けたアプリは要求を送信し、返答の間は音声を渡さないので、後続の発話は破棄される。20 秒の間に声が一度もとぎれなかった場合は、認識した文が無いので、サーバーは何も送信せずに録音を破棄する。ビルド 422 までは、発話の長さに上限が無かった。
+- **発話の最長**: 1 回の発話は 20 秒までである（バックエンドの max_duration。AIAvatarKit の既定は 10 秒）。録音が 20 秒に達すると、サーバーは、最後に声がとぎれた位置までを認識した文で確定し、セッションを初期化する。その位置より後の音声は、文に含まれない。確定を受けたアプリは要求を送信し、返答の間は音声を渡さないので、後続の発話は破棄される。20 秒の間に声が一度もとぎれなかった場合は、認識した文が無いので、サーバーは何も送信せずに録音を破棄する。ビルド 422 までは、sherpa-onnx の VAD に最長 20 秒（maxSpeechDuration）を設定していた。VAD が発話区間の終わりを返した時点で、そこまでに渡した音声の全体を認識した文で確定していた（SrdSpeech.swift の finishTurnByVad）。違いは 2 つある。1 つ目は、確定する文に入る範囲である。20 秒の時点までだったものが、最後に声がとぎれた位置までになる。2 つ目は、上限が掛かる発話である。VAD が検出した発話だけだったものが、すべての発話になる。
 - **接続と切断**: Listener の StartListening、StopListening、ResetSession は、ListenerSession だけが呼び出す（Listener の AutoStart は false）。Listener は、切断を検出せず、接続に失敗してもそのままになる。失敗を通知するイベントやコールバックも無い（ChatdollKit v0.8.16）。そこで ListenerSession が、毎フレーム、Listener の private のフィールド webSocketAdapter と、その WebSocketClient が保持する ClientWebSocket の State を、リフレクションで読む。聞き取り中（IsRecording が true）に State が Open でなければ、ResetSession を呼び出し、新しい session_id で接続し直す。同じ session_id で接続し直すと、サーバーに残った古い接続の終了処理が、新しい接続の登録を削除するためである（aiavatar 0.9.2 の adapter/stt/server.py）。
 - **接続の失敗**: 接続に失敗した場合は、3.1 秒後に接続し直す。失敗が続く間は、間隔を 1.618 倍ずつ、90 秒まで延ばす。値は、Python の websockets 17.4 が再接続に使う値である（[client.py](https://github.com/python-websockets/websockets/blob/17.4/src/websockets/client.py) の BACKOFF_MIN_DELAY、BACKOFF_FACTOR、BACKOFF_MAX_DELAY）。失敗のたびに、Listener がログに error を 1 行出す（Failed to connect WebSocket）。画面は、IsRecording が false の間、聞き取り中ではなく準備中の表示になる（CompanionScreen.PhaseOf）。「声を聞き取れませんでした」は出ない。
 - **フィールドを読めないとき**: ChatdollKit の更新でフィールドの名前か型が変わると、リフレクションで読めなくなる。その場合、ListenerSession は、error を 1 行出して StartListening を 1 回だけ呼び出し、切れても接続し直さない。
@@ -120,7 +120,19 @@ AVAudioSession の設定か有効化（setCategory か setActive(true)）に失�
 | 通信の途絶 60 秒 | 通信が戻って 0.1 秒後に検出し、0.5 秒後に接続した。その間に、Listener が warning（Error sending audio data）を 362 行出した |
 | 通信の途絶の間にミュート | StopListening は 1 フレームで終わり、新しい接続は、通信が戻って 0.13 秒後に完了した |
 
-受信の処理（WebSocketClient.ReceiveLoopAsync）は、エディタでは 1 フレームに 1 メッセージだった。サーバーは、声を検出している間、音声の 1 チャンク（512 サンプル、0.032 秒）ごとに voiced を送信するので、毎秒約 31 メッセージになる。10fps のエディタでは、3.3 秒の発話の final を、サーバーが送信してから約 7 秒後に受信した。実機のフレームレートが毎秒 31 を下回ると、final の受信が同じ理由で遅れる。実機では確認していない。
+受信の処理（WebSocketClient.ReceiveLoopAsync）は、エディタでは 1 フレームに 1 メッセージだった。サーバーは、声を検出している間、音声の 1 チャンク（512 サンプル）ごとに voiced を送信するので、毎秒 31.25 メッセージ（16000 ÷ 512）になる。フレームレートがこれより低いと、話している間に未受信のメッセージが増え、final の受信が遅れる。10fps のエディタでは、3.3 秒の発話の final を、サーバーが送信してから約 7 秒後に受信した。
+
+フレームレートを f、声が続いた秒を T とすると、話し終えた時点で (31.25 − f) × T メッセージが未受信で、受信し終えるまでに、その数 ÷ f 秒かかる。サーバーが final を送信するのは、声がとぎれてから 0.5 秒以上あとなので、final の遅れは、この秒から 0.5 秒を引いた値である。次の表は、この式による計算値である（10fps、3.3 秒では 6.5 秒で、上の実測と合う）。
+
+| フレームレート | 声が 5 秒続いた発話 | 12 秒 | 20 秒 |
+|---|---|---|---|
+| 30fps | 遅れない | 遅れない | 0.33 秒 |
+| 25fps | 0.75 秒 | 2.5 秒 | 4.5 秒 |
+| 20fps | 2.3 秒 | 6.3 秒 | 10.8 秒 |
+
+実機のフレームレートは測っていない。アプリは Application.targetFrameRate を設定していない。Unity の文書（[Application.targetFrameRate](https://docs.unity.com/en-us/engine/6000.3/script-reference/unityengine/application/targetframerate)）によると、既定値（-1）で vSyncCount が 0 のとき、モバイルでは 30fps で描画する。iOS が使う品質設定（Medium）は vSyncCount が 1 で、このときに iOS がどう動作するかは、文書で確認できていない。SRD プラグイン 3.0.0 のモバイルのサンプル（Samples~/Mobile/Shared/Scripts/AppController.cs）は、Start で 60 を設定している。実機の値を確認できるよう、CompanionScreen が 5 秒ごとに出す summary の行に、フレームレート（fps）を出す。
+
+Listener が出す warning（Error sending audio data、Error closing WebSocket）は、Sentry のイベントにはならず、構造化ログ（Logs）になる（SentryConfig の EnableStructuredLogging）。1 行が 1 件で、同じ文が続いても抑制されない。Sentry の Unity SDK 4.13.0 では、EnableErrorEventThrottling が抑制するのは error のイベントだけで（ErrorEventThrottler.ShouldCaptureStructuredLog は常に true を返す）、EnableLogDebouncing は既定の false である。通信の途絶 60 秒での 362 行は、切断を検出した時点で送信を待っていたチャンクの数である。上限は、途絶していた秒 × 31.25 行になる。1 行を約 1KB とすると（後述の obsLevel の見積もりと同じ）、60 秒の途絶で最大約 1.9MB である。接続の失敗の error（Failed to connect WebSocket）は、1 回が 1 件のイベントになる（同じ error を抑制する時間は 1 秒で、接続し直す間隔の 3.1 秒より短い）。
 
 返答の処理中と再生中の発話: AIAvatar が要求を受けてから対話が終わるまでに話した発話は、送らない。
 
