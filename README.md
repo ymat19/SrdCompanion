@@ -26,6 +26,7 @@ Spatial Reality Display（Sony ELF-MN1）向けの AI コンパニオンであ�
 | AvatarProfile | アバターごとの設定（IMERIS.json）に書いた、モデルの作者による表情と、マテリアルの Render Mode を、読み込み時に UniVRM と MToon の関数で適用する（MToon を参照するため、Runtime を SrdCompanion.asmdef に含める） |
 | ConversationContextStore | バックエンドが返す会話の context_id を Unity の PlayerPrefs に保存し、次回の起動後、最初の要求に、ChatdollKit の CustomParameters で付与する |
 | api の server.py | バックエンドの api |
+| ReazonSpeech を呼ぶ音声認識クラス | AIAvatarKit の SpeechRecognizer を継承し、sherpa-onnx の ReazonSpeech（日本語）で認識する十数行。AIAvatarKit の認識のクラスは、どれもクラウドの API を呼ぶためである。api の /ws/stt（AIAvatarKit の StreamSpeechRecognitionServer）が、マイクの音声の認識に使う。アプリは、まだ /ws/stt を使っていない（[docs/backend.md](docs/backend.md)） |
 | relay | Claude への中継 |
 
 各文書の内容は次のとおりである。

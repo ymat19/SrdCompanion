@@ -7,14 +7,22 @@ import secrets
 from pathlib import Path
 
 import httpx
+import numpy as np
+import sherpa_onnx
 from aiavatar.adapter.http.server import AIAvatarHttpServer
+from aiavatar.adapter.stt.server import StreamSpeechRecognitionServer
 from aiavatar.sts.llm.chatgpt import ChatGPTService
 from aiavatar.sts.llm.context_manager import SQLiteContextManager
 from aiavatar.sts.pipeline import STSPipeline
+from aiavatar.sts.stt import SpeechRecognizer
 from aiavatar.sts.stt.base import SpeechRecognizerDummy
 from aiavatar.sts.tts.openai import OpenAISpeechSynthesizer
 from aiavatar.sts.tts.router import SpeechSynthesizerRouter
 from aiavatar.sts.vad import SpeechDetectorDummy
+from aiavatar.sts.vad.filters import AGCFilter
+from aiavatar.sts.vad.stream import SileroStreamSpeechDetector
+from aiavatar.sts.vad.turn_end_gates import FillerOnlyTurnEndGate
+from aiavatar.sts.vad.turn_end_gates.namo_turn import NamoTurnEndGate
 from fastapi import FastAPI
 
 from sentry_setup import init_sentry
@@ -50,6 +58,11 @@ FACE_TO_EMOTION_TAG = {
     **json.loads((Path(__file__).parent / "face_emotions.json").read_text()),
 }
 
+# Dockerfile が、ビルド時にここへモデルを置く。
+SILERO_DIR = "/models/silero-vad"
+NAMO_DIR = "/models/namo"
+REAZONSPEECH_DIR = "/models/reazonspeech"
+
 logger = logging.getLogger("server")
 
 
@@ -65,6 +78,31 @@ class AniwaffleSpeechSynthesizer(OpenAISpeechSynthesizer):
         # 下の DEBUG にして、エラーが無ければ Sentry に何も残さない、を保つ（logging.json で server だけ DEBUG まで出す）。
         logger.debug("Aniwaffle input: %s", f"<{tag}>…</{tag}>" if tag else "untagged")
         return await super().generate(text, style_info, language)
+
+class ReazonSpeechRecognizer(SpeechRecognizer):
+    # AIAvatarKit の認識のクラス（Azure、Google、OpenAI、AmiVoice）は、どれもクラウドの API を呼ぶ。
+    # 利用者の声を LAN の外に出さないために、sherpa-onnx の ReazonSpeech を、同じ基底クラスに載せる。
+    def __init__(self) -> None:
+        super().__init__(language="ja")
+        self.recognizer = sherpa_onnx.OfflineRecognizer.from_transducer(
+            encoder=f"{REAZONSPEECH_DIR}/encoder-epoch-99-avg-1.int8.onnx",
+            decoder=f"{REAZONSPEECH_DIR}/decoder-epoch-99-avg-1.onnx",
+            joiner=f"{REAZONSPEECH_DIR}/joiner-epoch-99-avg-1.int8.onnx",
+            tokens=f"{REAZONSPEECH_DIR}/tokens.txt",
+            # sherpa-onnx の既定は 1。ホストは 2 コアで、2 にすると認識が約 2 割短くなった（docs/backend.md の「/ws/stt」）。
+            num_threads=2,
+        )
+
+    def decode(self, data: bytes) -> str:
+        stream = self.recognizer.create_stream()
+        stream.accept_waveform(16000, np.frombuffer(data, dtype=np.int16).astype(np.float32) / 32768.0)
+        self.recognizer.decode_stream(stream)
+        return stream.result.text.strip()
+
+    async def transcribe(self, data: bytes) -> str:
+        # 認識は 1 回 0.1〜0.3 秒かかる。イベントループで動かすと、その間 /ws/stt の音声の受信が止まる。
+        return await asyncio.to_thread(self.decode, data)
+
 
 checks = {"app_token": "ok", "aniwaffle": "checking", "sentry": init_sentry("api", propagate_to=[RELAY_URL])}
 app_token = os.environ.get("APP_TOKEN")
@@ -131,6 +169,64 @@ sts = STSPipeline(
 aiavatar = AIAvatarHttpServer(sts=sts, api_key=app_token, channel=CHANNEL)
 
 
+# 値は AIAvatarKit の既定か、組み込みアプリ（aiavatar/cli）の既定である。そこから外したものにだけ、理由を書く。
+agc = AGCFilter()
+vad = SileroStreamSpeechDetector(
+    speech_recognizer=ReazonSpeechRecognizer(),
+    # 渡さないと torch.hub が GitHub から取得し、リポジトリを信頼するかの入力を待って止まる。
+    hub_cache_path=SILERO_DIR,
+    segment_silence_threshold=0.05,
+    use_vad_iterator=True,
+    # 既定の 10 秒では、長い発話を話している途中で確定する。AIAvatarKit の文書の例の値にする。
+    # 20 秒より長くすると、認識中のメモリがホストの 2GB に収まらなくなる（docs/backend.md の「/ws/stt」）。
+    max_duration=20.0,
+    # 組み込みアプリが入れる NearFieldAudioGate は、遠い声を弱める。ELF-MN1 のマイクは遠い声しか拾わないので入れない。
+    audio_filters=[agc],
+    turn_end_gates=[
+        FillerOnlyTurnEndGate(timeout=3.0),
+        NamoTurnEndGate(
+            language="ja",
+            # 既定の model_quant.onnx は、どの文にも同じ確率（0.44）を返し、常に「待つ」になる。
+            model_path=f"{NAMO_DIR}/model.onnx",
+            tokenizer_path=NAMO_DIR,
+            timeout=1.0,
+        ),
+    ],
+)
+
+
+@vad.on_speech_detected
+async def log_turn(data: bytes, text: str, metadata: dict, duration: float, session_id: str) -> None:
+    # 会話の文は出さず、区切りの数値だけを残す。AGC の値は、確定した時点（無音の区間）の最後のチャンクのもの。
+    # max_duration で確定した発話には、無音に達した時点が無く、秒の値が None になる。
+    timing = (metadata or {}).get("vad_performance") or {}
+    level = agc.get_diagnostics(session_id) or {}
+
+    def rounded(value: float | None, digits: int) -> float | None:
+        return None if value is None else round(value, digits)
+
+    logger.info(
+        "turn: speech=%.2fs chars=%d silence=%ss stt=%ss gate=%ss held=%s agc_rms=%sdB agc_gain=%sdB",
+        duration,
+        len(text or ""),
+        rounded(timing.get("silence_threshold_time"), 3),
+        rounded(timing.get("stt_after_threshold_time"), 3),
+        rounded(timing.get("turn_end_gate_time"), 3),
+        timing.get("turn_end_gate_held"),
+        rounded(level.get("rms_db"), 1),
+        rounded(level.get("gain_db"), 1),
+    )
+
+
+stt = StreamSpeechRecognitionServer(
+    vad=vad,
+    api_key=app_token,
+    voice_recorder_enabled=False,
+    # 録音しなくても、作るときに置き場のディレクトリを掘るので、書ける場所を指す。
+    voice_recorder_dir="/data/recorded_voices",
+)
+
+
 async def check_aniwaffle() -> None:
     try:
         async with httpx.AsyncClient(timeout=10) as client:
@@ -154,10 +250,12 @@ async def lifespan(app: FastAPI):
     yield
     check.cancel()
     await sts.shutdown()
+    await stt.shutdown()
 
 
 app = FastAPI(lifespan=lifespan)
 app.include_router(aiavatar.get_api_router())
+app.include_router(stt.get_websocket_router())
 
 
 @app.get("/health")

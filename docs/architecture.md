@@ -17,6 +17,8 @@
 
 バックエンドでは、AIAvatarKit の HTTP サーバー（AIAvatarHttpServer）をそのまま起動する。Aniwaffle は、AIAvatarKit の OpenAI 互換の音声合成クラスから利用する。自前で実装するのは、サーバーの起動スクリプト、キャラクター定義、表情を声色に反映するためにその音声合成クラスを継承した数行、および Claude への中継サーバーである。中継サーバーは、Agent SDK を常駐させ、OpenAI 互換のエンドポイント POST /v1/chat/completions で、トークン単位でストリーミングする。claude-code-openai-wrapper は、返答の全文がそろうまで何も返さないため、音声会話では無言の時間が生じる。そのため、使わない。バックエンドは、api と relay（Claude への中継）の 2 つのサービスで構成する。実装と実測値は [backend.md](backend.md) に書いている。
 
+api には、マイクの音声を受け取って、音声認識と発話の区切りを行う WebSocket のエンドポイント /ws/stt もある（Item 47 の再設計）。AIAvatarKit の StreamSpeechRecognitionServer、SileroStreamSpeechDetector、AGCFilter、turn end gate（FillerOnlyTurnEndGate と NamoTurnEndGate）を、既定の値で組み合わせたものである。自前で実装するのは、sherpa-onnx の ReazonSpeech を AIAvatarKit の SpeechRecognizer に載せるクラスだけである。アプリは、まだ /ws/stt を使っていない。この文書の、アプリが端末で音声認識と区切りを行う記述は、アプリを /ws/stt に切り替えるときに書き換える。
+
 ```mermaid
 flowchart LR
   classDef stock fill:#e4e6ea,stroke:#8a919c,color:#1b2230
@@ -35,6 +37,7 @@ flowchart LR
 
   subgraph be["バックエンド（Docker Compose：api と relay）"]
     AAK["AIAvatarKit AIAvatarHttpServer<br/>/chat（SSE）・/synthesize・会話履歴（SQLite）"]:::config
+    STTS["AIAvatarKit StreamSpeechRecognitionServer<br/>/ws/stt：Silero VAD・AGCFilter・turn end gate・ReazonSpeech<br/>（アプリは、まだ使っていない）"]:::config
     SRV["server.py と character.md<br/>STSPipeline と AIAvatarHttpServer の組み立て・キャラクター定義"]:::custom
     TTSA["Aniwaffle 接続<br/>OpenAI 互換の音声合成を継承し、表情の style_info を感情タグにする"]:::config
     LLM["Claude 中継（relay.py）<br/>Agent SDK を常駐させ、POST /v1/chat/completions でトークン単位に流す<br/>サブスクの OAuth トークンを使う"]:::custom
@@ -54,6 +57,7 @@ flowchart LR
   ASSET -.-> INJ
   CDK <-->|"HTTP＋Bearer"| AAK
   SRV --- AAK
+  SRV --- STTS
   AAK --> TTSA --> AW
   AAK --> LLM --> CL
 ```
