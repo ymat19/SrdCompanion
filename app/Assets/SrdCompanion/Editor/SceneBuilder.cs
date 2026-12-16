@@ -96,8 +96,12 @@ namespace SrdCompanion.Editor
             // 話の終わりの判断と音声認識は、バックエンドの AIAvatarKit（/ws/stt）が行う。
             var listener = avatar.AddComponent<AIAvatarKitStreamSpeechListener>();
             Set(listener,
+                // 接続は ListenerSession が始める。
+                ("AutoStart", false),
                 ("WebSocketUrl", WebSocketUrl(settings.BackendUrl) + "/ws/stt"),
                 ("ApiKey", settings.AppToken));
+            Set(avatar.AddComponent<ListenerSession>(),
+                ("listener", listener), ("microphone", microphone), ("dialogProcessor", dialogProcessor));
             var (screen, userWindow, characterWindow) = AddScreen(settings, camera, aiAvatar, microphone, listener);
             var synthesizer = avatar.AddComponent<ReportingSpeechSynthesizer>();
             Set(synthesizer,
@@ -141,9 +145,11 @@ namespace SrdCompanion.Editor
             UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, lookAt.Setup);
             UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, fit.Fit);
 
-            // 合図の言葉なしで、1 文字でも聞き取れたら会話を始める。アバターが話している間は Listener を止める。Mute にしないのは、
-            // MicrophoneManager がミュートの間は読む位置を進めず、解除したときに、ループの AudioClip に残った最大 1 秒の古い
-            // 音声（返答の末尾）を送るため（MicrophoneManager.GetAmplitudeData）。
+            // 合図の言葉なしで、1 文字でも聞き取れたら会話を始める。アバターが話している間は、AIAvatar には Listener も
+            // MicrophoneManager も止めさせず（None）、ListenerSession と SrdMicrophone が音声を渡さない。StopListener に
+            // しない理由は ListenerSession に書いた。Mute にしないのは、MicrophoneManager がミュートの間は読む位置を進めず、
+            // 解除したときに、ループの AudioClip に残った最大 1 秒の古い音声（返答の末尾）を送るため
+            // （MicrophoneManager.GetAmplitudeData）。
             Set(aiAvatar,
                 ("ModelController", modelController),
                 ("DialogProcessor", dialogProcessor),
@@ -151,7 +157,7 @@ namespace SrdCompanion.Editor
                 ("UserMessageWindow", userWindow),
                 ("CharacterMessageWindow", characterWindow),
                 ("WakeLength", 1),
-                ("MicrophoneMuteBy", (int)AIAvatar.MicrophoneMuteStrategy.StopListener));
+                ("MicrophoneMuteBy", (int)AIAvatar.MicrophoneMuteStrategy.None));
 
             if (!EditorSceneManager.SaveScene(scene, ScenePath))
             {

@@ -97,16 +97,38 @@ AVAudioSession の設定か有効化（setCategory か setActive(true)）に失�
 - **接続先**: WebSocketUrl は、BACKEND_URL のスキームを ws か wss に替え、`/ws/stt` を付けたもの。ApiKey は APP_TOKEN（Listener は Authorization ヘッダーで送る）。SceneBuilder が設定する。
 - **値**: 無音時間などの値は、サーバーの側で決める。AIAvatarKitStreamSpeechListener.ChangeSessionConfig は何もしない（AIAvatar が会話の状態ごとに呼ぶと、警告を 1 行出す）。
 - **途中経過**: 吹き出しの途中経過は、サーバーが返す partial（声がとぎれるたびに、発話の先頭から認識した文）を、Listener の OnPartialRecognized で表示する。端末の SpeechAnalyzer の volatile と比べて、出る間隔が粗い。
-- **接続できないとき**: Listener は、接続に失敗するとログに error を出し、IsRecording が false のままになる。失敗を知らせるイベントやコールバックは、Listener に無い（接続の状態は private）。画面は、IsRecording が false の間、聞き取り中ではなく準備中の表示になる（CompanionScreen.PhaseOf）。「声を聞き取れませんでした」は出ない。
+- **接続と切断**: Listener の StartListening、StopListening、ResetSession は、ListenerSession だけが呼び出す（Listener の AutoStart は false）。Listener は、切断を検出せず、接続に失敗してもそのままになる。失敗を通知するイベントやコールバックも無い（ChatdollKit v0.8.16）。そこで ListenerSession が、毎フレーム、Listener の private のフィールド webSocketAdapter と、その WebSocketClient が保持する ClientWebSocket の State を、リフレクションで読む。聞き取り中（IsRecording が true）に State が Open でなければ、ResetSession を呼び出し、新しい session_id で接続し直す。同じ session_id で接続し直すと、サーバーに残った古い接続の終了処理が、新しい接続の登録を削除するためである（aiavatar 0.9.2 の adapter/stt/server.py）。
+- **接続の失敗**: 接続に失敗した場合は、3.1 秒後に接続し直す。失敗が続く間は、間隔を 1.618 倍ずつ、90 秒まで延ばす。値は、Python の websockets 17.4 が再接続に使う値である（[client.py](https://github.com/python-websockets/websockets/blob/17.4/src/websockets/client.py) の BACKOFF_MIN_DELAY、BACKOFF_FACTOR、BACKOFF_MAX_DELAY）。失敗のたびに、Listener がログに error を 1 行出す（Failed to connect WebSocket）。画面は、IsRecording が false の間、聞き取り中ではなく準備中の表示になる（CompanionScreen.PhaseOf）。「声を聞き取れませんでした」は出ない。
+- **フィールドを読めないとき**: ChatdollKit の更新でフィールドの名前か型が変わると、リフレクションで読めなくなる。その場合、ListenerSession は、error を 1 行出して StartListening を 1 回だけ呼び出し、切れても接続し直さない。
+- **検出できない切断**: 相手から Close も RST も届かない切断（Wi-Fi の途絶）では、State は Open のままで、通信が戻るまで検出できない。その間、画面は聞き取り中の表示のままである。サーバーは、ping に応答しない接続を閉じるので、通信が戻った時点で、アプリは切断を検出する。
 - **ログ**: 確定した結果を Listener から受けるたびに、`[Speech] final: N 文字` を出す（本文は出さない）。WebSocket の接続と切断は、Listener が出す行（WebSocket connected to …、Session connected、WebSocket Speech Listener started と stopped）で分かる。Listener の PrintResult は false のままにする（true にすると、認識した文をログに出す）。
 - **待ち**: 話し終えてから確定までは、ローカルの計測で中央値 0.64 秒だった（無音 0.5 秒、認識は ReazonSpeech。drum の計測）。Wi-Fi の遅れは含まない。実機では測っていない。
 
+接続と切断の動作は、2026-12-16 に、エディタの再生モードで、ws-stt-backend のイメージ（ローカルの docker）に接続して確認した。エディタは約 10fps で動作したので、1 フレームは約 0.1 秒である。切断は、エディタとサーバーの間に置いた TCP の中継で発生させた。実機では確認していない。
+
+| 場面 | 結果 |
+|---|---|
+| StartListening から Session connected まで（30 回） | 30 回とも、2 フレーム後だった。通信そのもの（TCP の接続、WebSocket のハンドシェイク、start の送信から connected の受信まで）は、Python のクライアントで中央値 2ms だった |
+| 発話の途中でミュート | ResetSession から Session connected まで、5 フレームだった。解除後に、止める前の発話は確定しなかった。ResetSession を呼ばない場合は、音声を 20 秒止めて再開すると、0.66 秒後に、止める前の発話の前半が final で届いた（Python のクライアント） |
+| final のあと、音声を 90 秒送らない | 接続は切れず、次の発話は確定した |
+| サーバー側からの切断（RST） | 次のフレームで検出し、0.40 秒後に接続した |
+| クライアント側だけの切断（サーバーに古い接続が 15 秒残る） | 新しい session_id で接続し、古い接続が残っている間の発話の final を受信した |
+| api のコンテナの停止と起動（停止から /health の 200 まで 14.5 秒） | 接続の失敗は 3 回だった。/health が 200 を返してから 2.4 秒後に接続した |
+| 起動時にバックエンドに接続できない（26 秒間） | 接続の失敗は 4 回だった。接続できるようになってから 4.8 秒後に接続した |
+| 通信の途絶 30 秒（Close も RST も届かない） | 切断にならなかった。通信が戻ったあとの発話は確定した |
+| 通信の途絶 60 秒 | 通信が戻って 0.1 秒後に検出し、0.5 秒後に接続した。その間に、Listener が warning（Error sending audio data）を 362 行出した |
+| 通信の途絶の間にミュート | StopListening は 1 フレームで終わり、新しい接続は、通信が戻って 0.13 秒後に完了した |
+
+受信の処理（WebSocketClient.ReceiveLoopAsync）は、エディタでは 1 フレームに 1 メッセージだった。サーバーは、声を検出している間、音声の 1 チャンク（512 サンプル、0.032 秒）ごとに voiced を送信するので、毎秒約 31 メッセージになる。10fps のエディタでは、3.3 秒の発話の final を、サーバーが送信してから約 7 秒後に受信した。実機のフレームレートが毎秒 31 を下回ると、final の受信が同じ理由で遅れる。実機では確認していない。
+
 返答の処理中と再生中の発話: AIAvatar が要求を受けてから対話が終わるまでに話した発話は、送らない。
 
-- **聞き取りを止める時点**: AIAvatar は、要求を受けた時点（OnRequestRecievedAsync）で `StopListening` を呼び出し、対話の終了時（OnEndAsync）に `StartListening` を呼び出す（MicrophoneMuteBy が StopListener）。AIAvatarKitStreamSpeechListener は、StopListening で WebSocket を閉じ、StartListening でつなぎ直す。
-- **Mute にしない理由**: ChatdollKit の作者（uezo）のプレハブ（Prefabs/AIAvatar.prefab）の既定は Mute である。MicrophoneManager は、ミュートの間は AudioClip を読む位置を進めない。そのため、解除したときに、ループの AudioClip に残った最大 1 秒の古い音声（返答の末尾）を送る（MicrophoneManager.GetAmplitudeData）。
-- **ミュートと試し聞き**: 利用者のミュート中と試し聞きの再生中は、SrdMicrophone が Swift に知らせ、Swift は音声をためない（止めるときに、ためていた音声も破棄する）。MicrophoneManager のミュートは、同じ理由で使わない。対話中にミュートを解除しても、Listener は対話が終わるまで止まっている。
-- **理由**: ChatdollKit の README の Echo Cancelling の手順は、返答中も音声認識を続ける設定（MicrophoneMuteBy を None）で、エコーキャンセルが有効なマイクを前提にしている。ビルド 364〜370 の Sentry のログでは、返答の間に破棄した認識結果に確定があった回数が、ELF-MN1 の経路（入力 USB、出力 HDMI。voice processing 無効）で 5 回中 5 回（確定 3〜82 文字）、内蔵の経路（voice processing 有効）で 10 回中 5 回（確定 1〜35 文字）だった。ログでは、利用者の発話とアバターの音声を区別できない。前提（アバターの音声を認識しないこと）を確認できていないので、None は採用しない。
+- **音声を渡さない間**: 返答の間（DialogProcessor の Status が Idling でない間）、利用者のミュート中、試し聞きの再生中は、SrdMicrophone が Swift に知らせ、Swift は音声をためない（止めるときに、ためていた音声も破棄する）。返答の間かどうかは、ListenerSession が、DialogProcessor の Status を毎フレーム読んで、SrdMicrophone に設定する。Status が Idling に戻るのは、AIAvatar の OnEndAsync の直後である。対話中にミュートを解除しても、対話が終わるまで音声を渡さない。
+- **セッションの破棄**: 音声を渡さなくなった時点で、ListenerSession が ResetSession を呼び出して WebSocket を閉じ、続けて新しい session_id で接続し直す。サーバーは、受け取った音声の長さで無音を数える。そのため、話している途中で音声が止まると、録音の途中のセッションが残り、音声が再開したあとに、止める前の発話を確定する。接続し直す処理は、音声を渡さない間に終わるので、聞き取りに戻る時点では、接続の完了を待たない。
+- **StopListener にしない理由**: AIAvatar の MicrophoneMuteBy を StopListener にすると、AIAvatar が、要求を受けた時点（OnRequestRecievedAsync）で StopListening を、対話の終了時（OnEndAsync）で StartListening を呼び出す。StartListening は接続からやり直すので、聞き取りに戻るたびに、接続が完了する（Session connected）までの音声を失う。MicrophoneMuteBy は None にし、AIAvatar には、Listener も MicrophoneManager も止めさせない。
+- **Mute にしない理由**: ChatdollKit の作者（uezo）のプレハブ（Prefabs/AIAvatar.prefab）の既定は Mute である。MicrophoneManager は、ミュートの間は AudioClip を読む位置を進めない。そのため、解除したときに、ループの AudioClip に残った最大 1 秒の古い音声（返答の末尾）を送る（MicrophoneManager.GetAmplitudeData）。利用者のミュートと試し聞きにも、同じ理由で、MicrophoneManager のミュートを使わない。
+- **エディタ**: エディタでは Swift のプラグインが動作しないので、返答、ミュート、試し聞きの間も、Unity の Microphone API の音声が Listener に渡る。
+- **理由**: ChatdollKit の README の Echo Cancelling の手順は、返答中も音声認識を続ける設定（MicrophoneMuteBy を None）で、エコーキャンセルが有効なマイクを前提にしている。ビルド 364〜370 の Sentry のログでは、返答の間に破棄した認識結果に確定があった回数が、ELF-MN1 の経路（入力 USB、出力 HDMI。voice processing 無効）で 5 回中 5 回（確定 3〜82 文字）、内蔵の経路（voice processing 有効）で 10 回中 5 回（確定 1〜35 文字）だった。ログでは、利用者の発話とアバターの音声を区別できない。前提（アバターの音声を認識しないこと）を確認できていないので、返答の間は音声を渡さない。
 - **削除した処理**: ビルド 383〜388 では、返答の音声を再生する前に確定した後続の発話を前の発話と連結して送り直し、利用者の吹き出しを連結後の文に書き換えていた。どちらも ChatdollKit の手段ではなく、根拠を確認しないまま決めたものだったので、削除した。
 
 AVAudioEngine のマイク入力で voice processing（inputNode.setVoiceProcessingEnabled）を有効にするのは、次の 1 つの経路だけである。返答の間も音声認識を続けて割り込みを受け付けるには、返答の音声を iOS のエコーキャンセルで除去する必要があるためである。
@@ -220,6 +242,7 @@ ChatdollKit（v0.8.16、app/Assets/ChatdollKit/VENDOR.md）は、改変せずに
 | SentryFilter | Sentry の SetBeforeSend（ChatdollKit の LogError のメッセージを前方一致で調べる） | 停止したときのキャンセルを、ChatdollKit が catch して LogError に出力するため、Sentry のエラーになる。次の 2 つのメッセージで始まるイベントは、送信しない。"Error at Say: The operation was canceled."（SpeechController.cs の Say の catch）と、"Error occured while processing AIAvatarKit text-to-speech: System.OperationCanceledException"（AIAvatarKitSpeechSynthesizer.cs の DownloadAudioClipAsync の catch） | 2 つの catch にある LogError のメッセージ。メッセージが変わると前方一致に該当しなくなり、キャンセルのたびに Sentry のエラーになる状態に戻る。キャンセルが TaskCanceledException で発生した場合も、該当しない |
 | ConversationContextStore | AIAvatar.GetPayloads と、DialogProcessor.LLMServiceExtensions.OnStreamingEnd（先に設定されていた処理は残す） | AIAvatarKitService は、context_id をメモリー上にしか保持しないため、アプリを開き直すと新しい会話になる。そこで、成功した返答の llmSession.ContextId を PlayerPrefs に保存する。次回の起動後は、ChatdollKit が context_id を保持していない間だけ、要求の CustomParameters の context_id に設定する。CustomParameters は、AIAvatarKitService が設定する context_id を上書きする。そのため、毎回設定すると、ChatdollKit の context_id と contextTimeout が機能しなくなる。OnStreamingEnd は、要求のたびに LLMServiceExtensions から設定し直されるため、LLMServiceExtensions の側に設定する | AIAvatarKitService.StartStreamingAsync が、context_id と CustomParameters を要求に設定する順序（現在は CustomParameters があと）。GetContextId の contextTimeout の判定。DialogProcessor が OnStreamingEnd を呼び出す条件（現在は、成功した返答だけ）と、SetExtentions |
 | SrdMicrophone | MicrophoneManager.MicrophoneProvider（ChatdollKit の IMicrophoneProvider） | Unity の Microphone API の代わりに、Swift の AVAudioEngine が録った音声を MicrophoneManager に渡す（前述の「発話の区切り」） | MicrophoneManager の StartMicrophone と GetAmplitudeData が、provider の Start と GetPosition を呼ぶ処理と、AudioClip から読む位置の扱い |
+| ListenerSession | AIAvatarKitStreamSpeechListener の StartListening、StopListening、ResetSession と、private のフィールド webSocketAdapter。WebSocketClient の private のフィールド webSocket | Listener は、切断を検出せず、接続し直さない。接続の状態を毎フレーム読み、切れていれば接続し直す。返答、ミュート、試し聞きの開始では、サーバーのセッションを破棄する（前述の「発話の区切り」） | 2 つのフィールドの名前と型。StartRecognizerAsync と StopRecognizerAsync が、IsRecording と webSocketAdapter を変更する順序 |
 | CompanionScreen | AIAvatarKitStreamSpeechListener.OnRecognized（AIAvatar が Awake で設定する。元の処理は残す）と OnPartialRecognized | 確定した結果を受けた時刻と文字数をログに出す。途中経過を吹き出しに表示する | AIAvatar の Awake が OnRecognized を設定する箇所と、Listener が partial と final を呼ぶ処理 |
 | FaceBlendShapeSum | VRMFaceExpressionProxy.Update（ChatdollKit）が使う、UniVRM の VRMBlendShapeProxy.ImmediatelySetValue | 表情を切り替える間、VRMFaceExpressionProxy は、すべてのクリップに ImmediatelySetValue で値を書き込む。UniVRM は、クリップのモーフを上書きし、加算しない。モーフを共有するクリップの組（IMERIS で 87 組。作者の表情を追加した f89a956 から、ビルド 350 以降）では、並び順が後ろのクリップの値が残り、切り替え先の表情が描画されなかった（Smile → Joy の eye_joy が 0/100）。そこで、LateUpdate で、全クリップの現在の値を、VRMBlendShapeProxy の AccumulateValue と Apply（加算して書き込む）で適用し直す。uLipSyncBlendShape（口の母音のモーフ）と VRMBlink（まばたきの Blink）は、どちらも LateUpdate（実行順 0）で書き込む。これらがあとから書き込めるよう、実行順を -100 にする | VRMFaceExpressionProxy.Update が ImmediatelySetValue のままかどうか（加算する実装になっていれば、こちらの対処を削除する）。UniVRM の BlendShapeBindingMerger の AccumulateValue と Apply が、加算のままかどうか。uLipSyncBlendShape の updateMethod（LateUpdate）、VRMBlink が Blink を書き込む箇所（LateUpdate）、それぞれの実行順 |
 

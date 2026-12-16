@@ -38,10 +38,13 @@ namespace SrdCompanion
         int writePosition;
         float[] readBuffer = Array.Empty<float>();
 
-        // ミュートと試し聞きの間は、Swift が音声をためない。返答の間は、ChatdollKit の AIAvatar が
-        // AIAvatarKitStreamSpeechListener を止める（MicrophoneMuteBy が StopListener）ので、ここでは止めない。
+        // ミュート、試し聞き、返答の間は、Swift が音声をためない。エディタでは Swift のプラグインが動かないので、
+        // この 3 つの間も、Unity の Microphone API で録った音声を MicrophoneManager が渡す。
         bool muted;
         bool previewing;
+        bool responding;
+
+        public bool Listening => !muted && !previewing && !responding;
 
         void Awake()
         {
@@ -83,12 +86,19 @@ namespace SrdCompanion
             ApplyListening(value ? "試し聞きの開始" : "試し聞きの終わり");
         }
 
+        // ListenerSession が、DialogProcessor の状態から毎フレーム呼ぶ。
+        public void SetResponding(bool value)
+        {
+            if (responding == value) return;
+            responding = value;
+            ApplyListening(value ? "返答の開始" : "返答の終わり");
+        }
+
         void ApplyListening(string reason)
         {
-            var listening = !muted && !previewing;
-            Debug.Log($"[SrdMicrophone] {(listening ? "音声を渡す" : "音声を渡さない")}: {reason}（ミュート {muted}、試し聞き {previewing}）");
+            Debug.Log($"[SrdMicrophone] {(Listening ? "音声を渡す" : "音声を渡さない")}: {reason}（ミュート {muted}、試し聞き {previewing}、返答 {responding}）");
 #if UNITY_IOS && !UNITY_EDITOR
-            SrdMicrophone_SetListening(listening ? 1 : 0);
+            SrdMicrophone_SetListening(Listening ? 1 : 0);
 #endif
         }
 

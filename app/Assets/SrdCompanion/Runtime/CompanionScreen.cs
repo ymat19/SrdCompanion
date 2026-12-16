@@ -130,7 +130,7 @@ namespace SrdCompanion
         void Update()
         {
             State.SetPhase(PhaseOf(aiAvatar.DialogProcessor.Status));
-            // AIAvatar が要求を受けて Listener を止めたら、止める前の途中経過を残さない。
+            // 返答、ミュート、試し聞きの開始で ListenerSession が Listener を止めたら、止める前の途中経過を残さない。
             if (!speechListener.IsRecording) SetHearing("");
             ApplySafeArea();
             if (Time.realtimeSinceStartup >= nextSummaryAt)
@@ -331,7 +331,7 @@ namespace SrdCompanion
             return column;
         }
 
-        // ミュートの間は、マイクの音声を渡さない（SrdMicrophone）。返答の間は、AIAvatar が Listener を止めるので、対話中に
+        // ミュートの間は、マイクの音声を渡さない（SrdMicrophone）。返答の間も SrdMicrophone が音声を渡さないので、対話中に
         // ミュートを解除しても、対話が終わるまで聞き取らない。
         void ToggleMute()
         {

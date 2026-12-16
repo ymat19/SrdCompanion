@@ -11,6 +11,7 @@ Spatial Reality Display（Sony ELF-MN1）向けの AI コンパニオンであ�
 | 自前で実装するもの | 内容 |
 |---|---|
 | マイクの接続（SrdMicrophone） | Swift プラグイン（SrdMicrophone.swift）が AVAudioEngine でマイクの音声を録り、16000Hz、1ch に変換する。C# の SrdMicrophone が、ChatdollKit の IMicrophoneProvider として、その音声を MicrophoneManager に渡す。MicrophoneManager の音声は、ChatdollKit の AIAvatarKitStreamSpeechListener がバックエンドの /ws/stt に送る（Item 47） |
+| 聞き取りの接続（ListenerSession） | ChatdollKit の AIAvatarKitStreamSpeechListener は、/ws/stt の WebSocket が切れても、接続し直さない。ListenerSession が、Listener の接続の状態を毎フレーム読み、切れていれば、ResetSession と StartListening を呼び出す。返答、ミュート、試し聞きの開始でも ResetSession を呼び出し、サーバーに録音の途中のセッションを残さない（Item 47） |
 | 表示先の切り替え | ELF-MN1 と端末の画面とで、表示先を切り替える |
 | View Space に収める計算 | アバター全体が ELF-MN1 の View Space に収まるように、大きさと位置を計算する |
 | 部屋の壁と床 | View Space の箱の面に配置する。部屋の面、マテリアル、スポットライト、ライトの設定値は、Unity の Prefab（Room.prefab）で定義する。コードは、ELF-MN1 を接続するたびに面を箱に合わせる数十行だけを RoomFaces に書く |
