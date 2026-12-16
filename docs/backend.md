@@ -333,6 +333,6 @@ rm -r $r
 
 ## 自宅のホストで確認する
 
-上の curl は、`localhost:8000` を `<ホスト名>.local:8000` に置き換えれば、自宅の LAN 内からそのまま使える。iPhone では、自宅の Wi-Fi に接続した状態で、Safari で `http://<ホスト名>.local:8000/health` を開く。status、app_token、aniwaffle、claude がすべて ok で、revision が、main で backend/ を最後に変更したコミットになっていれば、api と relay が動作しており、シークレットも正しく渡っている（backend/ に変更の無いプッシュでは、ホストのイメージは切り替わらず、revision も変わらない）。
+上の curl は、`localhost:8000` を `<ホスト名>.local:8000` に置き換えれば、自宅の LAN 内からそのまま使える。iPhone では、自宅の Wi-Fi に接続した状態で、Safari で `http://<ホスト名>.local:8000/health` を開く。status、app_token、aniwaffle、claude がすべて ok で、revision が、最後に backend/ を変更したプッシュで、先頭にあるコミット（backend-image.yml がビルド引数 REVISION に渡す github.sha）になっていれば、api と relay が動作しており、シークレットも正しく渡っている（backend/ に変更の無いプッシュでは、ホストのイメージは切り替わらず、revision も変わらない）。
 
 ホストが新しいイメージに切り替わる間は、api と relay のコンテナが入れ替わるため、要求を処理できない時間がある。2026-12-15 に /health を 1 秒おきに呼び出したときは、約 7 秒だった（relay に接続できない error が 1 回、応答なしが約 4 秒、新しいイメージの checking が 1 回）。その間に話しかけると、返答はエラーになる。
