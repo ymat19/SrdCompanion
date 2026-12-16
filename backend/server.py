@@ -216,6 +216,9 @@ vad = SileroStreamSpeechDetector(
     # 20 秒より長くすると、認識中のメモリがホストの 2GB に収まらなくなる（docs/backend.md の「/ws/stt」）。
     max_duration=20.0,
     # 組み込みアプリが入れる NearFieldAudioGate は、遠い声を弱める。ELF-MN1 のマイクは遠い声しか拾わないので入れない。
+    # 録音の先頭に含める、声を検出する前の音声のチャンクの数。既定の 5（0.16 秒）では、ReazonSpeech が文の一部を落とした。
+    # 32（1.02 秒）で、文字誤り率が半分以下になった（docs/backend.md の「録音の先頭に含める音声」）。
+    preroll_buffer_count=32,
     # meter は、AGCFilter がゲインをかける前の、受け取ったままの音声を数える。
     audio_filters=[meter, agc],
     turn_end_gates=[
