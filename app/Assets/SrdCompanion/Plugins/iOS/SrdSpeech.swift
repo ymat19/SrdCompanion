@@ -99,7 +99,8 @@ final class SrdSpeech: @unchecked Sendable {
     // 語の途中で切れたその冒頭を認識せず、新しい解析器には渡らないので、冒頭を失っていた（ビルド 383 の Sentry のログで、
     // 区切りの直後の発話 5 回がすべて「区切ってから 0.00 秒で次の発話が始まった」）。捨てる位置は、確定の語の終わりと、
     // 語が無い間は、本文用の resultsFinalizationTime（文書:「The audio input time up to which results from this module have
-    // been finalized」。その位置より前に、今後認識される語の終わりは来ない）だけで決め、時間や量では捨てない。
+    // been finalized」。その位置より前に、今後認識される語の終わりは来ない）で決める。語が無く VAD が発話を検出していない
+    // 間は、渡した位置から vadMaxSpeechSeconds より古い分も捨てる（trimRetained）。
     private var retained: [(buffer: AVAudioPCMBuffer, startFrame: Int64)] = []
     // pending の先頭に置いた、retained から渡し直す分の件数。startPipeline が、ためた分と分けてログに出す。
     private var headCount = 0
@@ -109,6 +110,8 @@ final class SrdSpeech: @unchecked Sendable {
     // 時点でログに出す（無音の間に resultsFinalizationTime が進むかは文書に無く、実機のログで確認するため）。
     private var finalizationTrimmedThrough: Double?
     private var finalizationTrimLogged = false
+    // いまの発話で、語が無く VAD が発話を検出していないので vadMaxSpeechSeconds より古い保持を捨てたことを、ログに出したか。
+    private var idleTrimLogged = false
     // 聞き取りを止めたときに捨てた、retained の秒（聞き取りに戻すときの discarded の行に出す）。
     private var droppedRetainedSeconds: Double = 0
     // 渡し直した区間（全体の時間軸の秒）と、その区間に前の解析器と新しい解析器が出した語と文字数。同じ音声を別の
@@ -623,8 +626,8 @@ final class SrdSpeech: @unchecked Sendable {
         center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
             self?.emit("app", "バックグラウンドに回った")
         }
-        // retained は、無音の間に本文用の resultsFinalizationTime が進まないと、上限なく増える。秒数の上限は根拠が無いので
-        // 設けず、iOS がメモリ不足を知らせたとき（UIApplication.didReceiveMemoryWarningNotification）に捨てる。retained は、
+        // retained は、無音の間は trimRetained が vadMaxSpeechSeconds までに抑える。発話の途中は抑えないので、iOS がメモリ不足を
+        // 知らせたとき（UIApplication.didReceiveMemoryWarningNotification）にも捨てる。retained は、
         // マイクのスレッド（feed）と区切りの Task（finishTurn、startPipeline）からも触るが、どれも lock の中だけで触るので、
         // ここでも lock を取ってから捨てる。pending（解析器が無い間にためた音声）は捨てない。
         center.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main) { [weak self] _ in
@@ -810,6 +813,10 @@ final class SrdSpeech: @unchecked Sendable {
                 bufferPeak = max(bufferPeak, abs(samples[i]))
             }
         }
+        // trimRetained が見る VAD の状態。lock と vadLock を同時に取らないよう、先に読む。
+        vadLock.lock()
+        let vadSpeaking = vad != nil && self.vadSpeaking
+        vadLock.unlock()
         // 変換と、渡すか溜めるかを lock の中でまとめて行う。区切りのあとに溜めた音声を新しい解析器に先に渡す処理
         // （startPipeline）と、順番が入れ替わらないようにするため。
         lock.lock()
@@ -833,7 +840,8 @@ final class SrdSpeech: @unchecked Sendable {
         } catch {
             feedError = "\(error)"
         }
-        let note = trimRetained()
+        let note = trimRetained(vadSpeaking: vadSpeaking)
+        let retainedNow = retainedSeconds
         let position = timeline.position
         lock.unlock()
         positionLock.lock()
@@ -844,7 +852,7 @@ final class SrdSpeech: @unchecked Sendable {
         }
         // 観測の集計と行の文字列は、lock の外で作る（lock を待つ区切りの処理を遅らせない）。
         if let converted, let line = observeLevel(converted.buffer, startFrame: converted.startFrame) {
-            emit("obsLevel", line)
+            emit("obsLevel", "\(line)。保持している音声 \(Self.seconds(retainedNow)) 秒")
         }
         if let converted {
             observeVad(converted.buffer, startFrame: converted.startFrame)
@@ -1028,18 +1036,31 @@ final class SrdSpeech: @unchecked Sendable {
         value > 0 ? max(-99, Int((20 * log10(value)).rounded())) : -99
     }
 
-    // lock の中で呼ぶ。retained のうち、次の区切りで渡し直さない前の分を捨てる。語の無い間に resultsFinalizationTime で
-    // 捨てたのが、その発話で初めてなら、ログの 1 行を返す。
-    private func trimRetained() -> String? {
+    // lock の中で呼ぶ。retained のうち、次の区切りで渡し直さない前の分を捨てる。語の無い間に resultsFinalizationTime か
+    // vadMaxSpeechSeconds で捨てたのが、その発話で初めてなら、ログの 1 行を返す。
+    // 区切りで渡し直すのは、最後の語が終わった位置か、VAD が返した区間が終わった位置より後の音声だけ（finishTurn）。語が無く、VAD が発話を
+    // 検出していない間は、どちらの位置も、これから始まる発話の中か、直前に終わった VAD の区間の終わり（声の終わりから約 0.4 秒で
+    // 返る）に来る。1 つの発話は vadMaxSpeechSeconds より長くならないので、渡した位置からそれより古い音声は渡し直さない。
+    // この上限が無いと、無音の間は保持が増え続ける（ビルド 414 で、80 分の無音の間に 4,827.5 秒）。
+    private func trimRetained(vadSpeaking: Bool) -> String? {
+        enum Basis { case word, finalization, idle }
         let through: Double
-        let byFinalization: Bool
+        let basis: Basis
         // volatile の語の終わりは、次の volatile で前に戻ることがあるので使わない。確定の語の終わりは、発話の中で戻らない。
         if let end = [displayFinalWordEnd, bodyWordEnd].compactMap({ $0 }).max() {
             through = end
-            byFinalization = false
-        } else if lastWordEnd == nil, let finalized = bodyFinalizedThrough {
-            through = finalized
-            byFinalization = true
+            basis = .word
+        } else if lastWordEnd == nil {
+            let idle = vadSpeaking ? nil : timeline.position - Double(Self.vadMaxSpeechSeconds)
+            if let idle, idle > (bodyFinalizedThrough ?? -Double.infinity) {
+                through = idle
+                basis = .idle
+            } else if let finalized = bodyFinalizedThrough {
+                through = finalized
+                basis = .finalization
+            } else {
+                return nil
+            }
         } else {
             return nil
         }
@@ -1047,11 +1068,19 @@ final class SrdSpeech: @unchecked Sendable {
         let count = retained.prefix(while: { $0.startFrame + Int64($0.buffer.frameLength) <= frame }).count
         guard count > 0 else { return nil }
         retained.removeFirst(count)
-        guard byFinalization else { return nil }
-        finalizationTrimmedThrough = through
-        guard !finalizationTrimLogged else { return nil }
-        finalizationTrimLogged = true
-        return "語が出る前に、本文用の resultsFinalizationTime（\(Self.seconds(through)) 秒）より前の保持を捨てた。保持している音声 \(Self.seconds(retainedSeconds)) 秒"
+        switch basis {
+        case .word:
+            return nil
+        case .finalization:
+            finalizationTrimmedThrough = through
+            guard !finalizationTrimLogged else { return nil }
+            finalizationTrimLogged = true
+            return "語が出る前に、本文用の resultsFinalizationTime（\(Self.seconds(through)) 秒）より前の保持を捨てた。保持している音声 \(Self.seconds(retainedSeconds)) 秒"
+        case .idle:
+            guard !idleTrimLogged else { return nil }
+            idleTrimLogged = true
+            return "語が無く VAD が発話を検出していないので、vadMaxSpeechSeconds（\(Self.seconds(Double(Self.vadMaxSpeechSeconds))) 秒）より古い保持（\(Self.seconds(through)) 秒より前）を捨てた。保持している音声 \(Self.seconds(retainedSeconds)) 秒"
+        }
     }
 
     // lock の中で呼ぶ。
@@ -1149,6 +1178,7 @@ final class SrdSpeech: @unchecked Sendable {
         bodyFinalizedThrough = nil
         finalizationTrimmedThrough = nil
         finalizationTrimLogged = false
+        idleTrimLogged = false
         bodyPieces = []
     }
 
