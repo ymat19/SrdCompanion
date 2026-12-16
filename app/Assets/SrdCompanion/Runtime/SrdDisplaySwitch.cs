@@ -143,10 +143,11 @@ namespace SrdCompanion
                 else
                     Debug.LogError($"[SRD] ELF-MN1 の画面が見えているのに、つなげなかった（Display.displays.Length: {Display.displays.Length}）");
                 // エラーの知らせが無いまま失敗する経路は 3 つある。SelectDevice の結果が SUCCESS 以外（プラグインが「Unknown
-                // error has occurred.」などを LogWarning に出す）、Init の失敗（「Failed to allocate session」など）、StartConnection
-                // の失敗（「Session is not running!」）である。どれかは、プラグインが出す行で見分ける。知らせが
-                // ERROR_NOT_ALLOW_USB_CONNECTION なら、SelectDevice は成功したが、5 秒待っても機器の状態が DEVICE_READY に
-                // ならなかった経路である（SelectSRDisplay）。
+                // error has occurred.」などを LogWarning に出す）、Init の失敗のうち SRDSession.StartAsync の失敗など（「Failed to
+                // allocate session」など）、StartConnection の失敗（「Session is not running!」）である。どれかは、プラグインが出す行で
+                // 見分ける。知らせが ERROR_NOT_ALLOW_USB_CONNECTION になる経路は 2 つある。SelectSRDisplay で、SelectDevice は
+                // 成功したが、5 秒待っても機器の状態が DEVICE_READY にならなかった経路と、Init の SRDSession.CreateSession で
+                // CreateSessionWithSelectedDevice が失敗した経路（続けて「Failed to allocate session」が出る）である。
                 // 6 と 8 の区別には、ネイティブが判定に使う UIScreen の値を出す（SrdScreenLog.mm）。Display の systemWidth は
                 // 出さない。2 枚目の Display で読むと、Unity の DisplayManager.mm（UnityDisplayManager_DisplaySystemResolution）が
                 // EnsureDisplayIsInited を呼び、その画面の view を作るため。
