@@ -49,6 +49,20 @@ namespace SrdCompanion
         public bool IsRecording { get; private set; } = true;
         public bool IsVoiceDetected => false;
 
+        // 割り込みの既定の条件。2 文字は ChatdollKit の AIAvatarKitStreamSpeechListener の BargeInMinTextLength、1.5 秒は
+        // SpeechListenerBase の BargeInMinDuration の既定値。SpeechAnalyzer に音声を渡している間は、途中経過が出るので
+        // ストリームのリスナーの条件を使う。返答の音声が鳴っている間は渡していないので、VAD の発話区間を録音とみなして
+        // SpeechListenerBase の条件を使う。
+        [Header("Barge-in Settings")]
+        public int BargeInMinTextLength = 2;
+        public float BargeInMinDuration = 1.5f;
+        bool partialBargeInTriggered;
+        bool vadBargeInTriggered;
+        // VAD が発話区間に入った位置（Swift の時間軸の秒）。区間の外では null。
+        double? vadStartPosition;
+        // 最後に受け取った出来事の、Swift の時間軸の位置。
+        double latestPosition;
+
         // 話し終えたかの値は、ChatdollKit の AIAvatar が会話の状態ごとに渡す（Awake で待機中の値、状態が変わるたびにその
         // 状態の値）。SpeechListenerBase.ChangeSessionConfig と同じく、float.MinValue の引数は前の値のままにする。
         // 使うのは無音と最短で、最長は使わない。RecordingSession は最長を超えた録音を認識せずに破棄するが、ここは認識を流し
@@ -64,23 +78,21 @@ namespace SrdCompanion
 #endif
         }
 
-        // 聞き取りの状態。聞き取ってよいのは、ミュート中でなく、試し聞きの再生中でなく、AIAvatar が対話をしていないとき。
+        // 聞き取りの状態。聞き取ってよいのは、ミュート中でなく、試し聞きの再生中でないとき。対話中も聞き取る（MicrophoneMuteBy が
+        // None）。
         bool muted;
         bool previewing;
-        bool responding;
 
-        // AIAvatar が対話の終わり（OnEndAsync）で呼ぶ（MicrophoneMuteBy が StopListener）。
+        // MicrophoneMuteBy が None なので、AIAvatar は対話の前後に呼ばない（呼ぶのは ChangeSpeechListener だけで、このアプリは
+        // リスナーを替えない）。
         public void StartListening(bool stopBeforeStart = false)
         {
-            responding = false;
-            ApplyListening("対話が終わった");
+            Debug.Log("[SpeechAnalyzerListener] StartListening が呼ばれた（聞き取りの状態は変えない）");
         }
 
-        // AIAvatar が要求を受けた時点（OnRequestRecievedAsync）で呼ぶ（MicrophoneMuteBy が StopListener）。
         public void StopListening()
         {
-            responding = true;
-            ApplyListening("AIAvatar が要求を受けた");
+            Debug.Log("[SpeechAnalyzerListener] StopListening が呼ばれた（聞き取りの状態は変えない）");
         }
 
         // CompanionScreen のミュートのボタンから呼ぶ。
@@ -97,16 +109,15 @@ namespace SrdCompanion
             ApplyListening(value ? "試し聞きの開始" : "試し聞きの終わり");
         }
 
-        bool ShouldListen => !muted && !previewing && !responding;
+        bool ShouldListen => !muted && !previewing;
 
-        // 聞き取りを再開してよいかの判断は、ここだけで行う。対話の終わりに ChatdollKit が StartListening を呼んでも、
-        // ミュート中と試し聞き中は戻さない。
+        // 聞き取りを再開してよいかの判断は、ここだけで行う。
         void ApplyListening(string reason)
         {
             var listening = ShouldListen;
             if (listening == IsRecording) return;
             IsRecording = listening;
-            Debug.Log($"[SpeechAnalyzerListener] {(listening ? "聞き取りに戻した" : "聞き取りを止めた")}: {reason}（ミュート {muted}、試し聞き {previewing}、対話中 {responding}）");
+            Debug.Log($"[SpeechAnalyzerListener] {(listening ? "聞き取りに戻した" : "聞き取りを止めた")}: {reason}（ミュート {muted}、試し聞き {previewing}）");
 #if UNITY_IOS && !UNITY_EDITOR
             SrdSpeech_SetListening(listening ? 1 : 0);
 #endif
@@ -115,22 +126,54 @@ namespace SrdCompanion
         // ChatdollKit の SpeechController が返答の音声を鳴らす AudioSource（試し聞きも同じ AudioSource で鳴らす）。
         AudioSource replyAudio;
         bool replyAudioPlaying;
-        bool replyMeasured;
+        bool replyPlaying;
 
         // ChatdollKit の SpeechController.Say は、AudioSource.isPlaying の間、次の文の再生を待つ。同じ値の変化を、再生の
-        // 始まりと終わりとしてログに出す。対話中で試し聞きでなければ返答の再生とみなし、その間の入力の音量を Swift が測る。
+        // 始まりと終わりとしてログに出す。試し聞きでなければ返答の再生とみなし、Swift に伝える。Swift は、その間の音声を
+        // SpeechAnalyzer に渡さない（AIAvatarKit の cancel_echo と同じ条件）。
         void WatchReplyAudio()
         {
             var playing = replyAudio != null && replyAudio.isPlaying;
             if (playing == replyAudioPlaying) return;
             replyAudioPlaying = playing;
-            var measured = playing && responding && !previewing;
-            Debug.Log($"[SpeechAnalyzerListener] AudioSource の再生が{(playing ? "始まった" : "終わった")}（対話中 {responding}、試し聞き {previewing}、入力の音量を測る {measured}）");
-            if (measured == replyMeasured) return;
-            replyMeasured = measured;
+            var reply = playing && !previewing;
+            Debug.Log($"[SpeechAnalyzerListener] AudioSource の再生が{(playing ? "始まった" : "終わった")}（試し聞き {previewing}、SpeechAnalyzer に渡さない {reply}）");
+            if (reply == replyPlaying) return;
+            replyPlaying = reply;
 #if UNITY_IOS && !UNITY_EDITOR
-            SrdSpeech_SetReplyPlaying(measured ? 1 : 0);
+            SrdSpeech_SetReplyPlaying(reply ? 1 : 0);
 #endif
+        }
+
+        void CheckPartialBargeIn(string text)
+        {
+            // Swift は、区切ったら空の partial を送る。ChatdollKit が final で戻すのと同じく、発話ごとに 1 回にする。
+            if (string.IsNullOrEmpty(text))
+            {
+                partialBargeInTriggered = false;
+                return;
+            }
+            if (replyPlaying || partialBargeInTriggered) return;
+            var shouldBargeIn = BargeInCondition != null
+                ? BargeInCondition(text, 0f)
+                : text.Length >= BargeInMinTextLength;
+            if (!shouldBargeIn) return;
+            partialBargeInTriggered = true;
+            Debug.Log($"[SpeechAnalyzerListener] OnBargeIn を呼んだ: 条件 途中経過、{text.Length} 文字、返答の音声の再生中 {replyPlaying} [位置 {latestPosition:F2} 秒]");
+            OnBargeIn?.Invoke();
+        }
+
+        void CheckVadBargeIn()
+        {
+            if (!replyPlaying || vadBargeInTriggered || vadStartPosition is not double start) return;
+            var duration = (float)(latestPosition - start);
+            var shouldBargeIn = BargeInCondition != null
+                ? BargeInCondition(null, duration)
+                : duration >= BargeInMinDuration;
+            if (!shouldBargeIn) return;
+            vadBargeInTriggered = true;
+            Debug.Log($"[SpeechAnalyzerListener] OnBargeIn を呼んだ: 条件 VAD の発話区間、{duration:F2} 秒（開始 {start:F2} 秒）、返答の音声の再生中 {replyPlaying} [位置 {latestPosition:F2} 秒]");
+            OnBargeIn?.Invoke();
         }
 
         void Start()
@@ -147,14 +190,29 @@ namespace SrdCompanion
         {
             while (events.TryDequeue(out var e))
             {
+                latestPosition = e.position;
                 Log(e);
                 NativeEventReceived?.Invoke(e);
-                if (e.kind == "turn")
+                switch (e.kind)
                 {
-                    Deliver(e.text);
+                    case "turn":
+                        Deliver(e.text);
+                        break;
+                    case "partial":
+                        CheckPartialBargeIn(e.text);
+                        break;
+                    case "vadStart":
+                        // SpeechListenerBase と同じく、録音（発話区間）ごとに 1 回にする。
+                        vadStartPosition = e.position;
+                        vadBargeInTriggered = false;
+                        break;
+                    case "vadEnd":
+                        vadStartPosition = null;
+                        break;
                 }
             }
             WatchReplyAudio();
+            CheckVadBargeIn();
         }
 
         static void Log(SrdSpeechEvent e)
@@ -171,6 +229,9 @@ namespace SrdCompanion
                     break;
                 case "level":
                     // 0.25 秒ごとに届くので、CompanionScreen が 5 秒ごとにまとめて出す。
+                    break;
+                case "vadStart":
+                    // 同じ位置を obsVad の「開始」の行に出している。
                     break;
                 case "listening":
                     Debug.Log($"[SpeechAnalyzer] listening: {e.listening} {e.text}{at}");
@@ -194,10 +255,10 @@ namespace SrdCompanion
                 Debug.LogError("[SpeechAnalyzerListener] AIAvatar がこの ISpeechListener を登録していないので、文を破棄した");
                 return;
             }
-            // 聞き取りを止めている間に、キューに残っていた turn は渡さない（ミュート、試し聞き、対話中）。
+            // 聞き取りを止めている間に、キューに残っていた turn は渡さない（ミュート、試し聞き）。
             if (!ShouldListen)
             {
-                Debug.Log($"[SpeechAnalyzerListener] 聞き取りを止めている間にキューに入った発話（{text.Length} 文字）を破棄した（ミュート {muted}、試し聞き {previewing}、対話中 {responding}）");
+                Debug.Log($"[SpeechAnalyzerListener] 聞き取りを止めている間にキューに入った発話（{text.Length} 文字）を破棄した（ミュート {muted}、試し聞き {previewing}）");
                 return;
             }
             OnRecognized(text).Forget();

@@ -60,7 +60,7 @@ flowchart LR
 
 ## 1 回の会話で起きること
 
-音声は、端末上でテキストに変換してから送信する。返答は、文ごとに SSE で受信する。文ごとに合成した音声を受け取り、順に再生するため、全文の生成を待たずに話し始められる。利用者が話しかけると、認識の途中結果を受け取った時点で再生と生成を停止し、次の発話の処理に移る。この割り込みは、[ロードマップ](roadmap.md)の 5-2 で実装する。現在の main では、AIAvatar が要求を受けた時点から対話が終わるまで、音声認識を停止している（SceneBuilder が、ChatdollKit の MicrophoneMuteBy を StopListener に設定している。後述の「返答の処理中と再生中の発話」）。
+音声は、端末上でテキストに変換してから送信する。返答は、文ごとに SSE で受信する。文ごとに合成した音声を受け取り、順に再生するため、全文の生成を待たずに話し始められる。利用者が話しかけると、ChatdollKit の OnBargeIn で再生と生成を停止し、次の発話の処理に移る（Item 47。後述の「返答の処理中と再生中の発話」）。返答の音声が鳴っていない間は、認識の途中結果が 2 文字に達した時点で、鳴っている間は、VAD の発話区間が 1.5 秒続いた時点で停止する。要求を送ったあとも音声認識は止めない（SceneBuilder が、ChatdollKit の MicrophoneMuteBy を None に設定している）。要求の直後に話した後続の発話は、バックエンドの AIAvatarKit が、前の要求の文とつないで LLM に渡す（[backend.md](backend.md)）。
 
 会話履歴は、バックエンドの api が、SQLite に context_id ごとに保存する。問い合わせのたびに、新しい順に 100 行（50 往復）までを LLM に渡す。履歴に有効期限は設定していない（[backend.md](backend.md)）。アプリでは、サーバーが返した context_id を、ChatdollKit の AIAvatarKitService がメモリー上に保持し、10 分間発話が無いと破棄する（contextTimeout 600 秒）。あわせて、ConversationContextStore が、成功した返答の context_id を Unity の PlayerPrefs に保存し、次回の起動後、最初の要求に付与する（ChatdollKit が context_id を保持していない間だけ）。そのため、アプリを開いたまま 10 分間発話が無いと、新しい会話になる。一方、アプリを閉じて開き直した場合は、10 分を過ぎていても、前の会話の続きになる（保存した値は、経過時間を確認せずに、起動後の最初の要求に付与するため）。サーバーに無い context_id を付与した場合（ボリュームを再作成した場合など）は、サーバーが新しい context_id を返し、保存した値もそれで上書きされる（エラーにはならない）。アプリを再インストールすると PlayerPrefs が消え、新しい会話になる。
 
@@ -120,19 +120,22 @@ AVAudioSession の設定か有効化（setCategory か setActive(true)）に失�
   - SpeechTranscriber を 2 つにしているのは、Apple の文書に従ったためである。文書は、volatile を出力する module は、内容が変わらないまま確定した範囲については、確定結果を出力し直さないことがあるとしている。そのうえで、確定結果だけを出力する 2 つ目の module を作る構成を示している。
   - 確定結果だけを出力する SpeechTranscriber にも、fastResults を指定している。表示用の SpeechTranscriber と設定をそろえ、SpeechTranscriber の文書の「Several transcriber instances can share the same backing engine instances and models, so long as the transcribers are configured similarly」に合わせるためである。ただし、どの設定がそろっていれば共有されるかは、文書に書かれていない。fastResults は、文書に「yielding faster but also less accurate results」とあり、送信する文の精度を下げるおそれがある。fastResults を外した場合に、確定結果が届くまでの時間がどうなるかは、分かっていない。そのため、現在は指定したままにしている。実機のログで、finalize にかかる時間とテキストの誤りを確認してから、外すかどうかを比較する候補とする。
 - **区切りのあと**: 区切りごとに、前の SpeechAnalyzer、2 つの SpeechTranscriber、結果を読む Task、入力ストリームを解放する。そのあとで、次の発話用に、新しい SpeechAnalyzer と 2 つの SpeechTranscriber を生成する。終了したが解放していない SpeechAnalyzer が、同時に実行できる解析の数（文書: The system normally limits simultaneous analyses …）に数えられるかどうかが、文書に書かれていないためである。
-  - SpeechAnalyzer が無い間（区切りのあと、区切り以外の理由で終了したあと、新しい SpeechAnalyzer の生成をリトライしている間）に入力された音声は、変換後のデータのまま、順にバッファーにためる。そして、新しい SpeechAnalyzer に最初に渡す。時間や量を理由に破棄することはしない。破棄すると、次の発話の先頭が欠けるためである。破棄するのは、音声認識を停止したとき（返答の間、ミュート、試聴）だけである。このとき、それまでためていた音声を破棄し、その秒数を、音声認識を再開するときの discarded の行に出力する。
+  - SpeechAnalyzer が無い間（区切りのあと、区切り以外の理由で終了したあと、新しい SpeechAnalyzer の生成をリトライしている間）に入力された音声は、変換後のデータのまま、順にバッファーにためる。そして、新しい SpeechAnalyzer に最初に渡す。時間や量を理由に破棄することはしない。破棄すると、次の発話の先頭が欠けるためである。破棄するのは、音声認識を停止したとき（ミュート、試聴）だけである。返答の音声が鳴っている間の音声は、ためずに SpeechAnalyzer に渡さない（「返答の間」）。このとき、それまでためていた音声を破棄し、その秒数を、音声認識を再開するときの discarded の行に出力する。
   - SpeechAnalyzer の時間軸は、SpeechAnalyzer ごとに 0 から始める。最初の入力を 0 以外の bufferStartTime で始めてよいとは、文書に書かれていないためである（AnalyzerInput: 「or at time-code zero if there is no previous buffer」）。これとは別に、複数の SpeechAnalyzer にまたがって連続する、全体の時間軸（変換後のフレーム数で数える）を持つ。その SpeechAnalyzer に最初に渡した音声の位置を加算して、結果の時刻を全体の時間軸に変換する。区切りの位置、最後の語の終わり、無音時間は、全体の時間軸で数える。
   - 区切りが早すぎた場合も、続きの音声は、新しい SpeechAnalyzer で次の発話として認識され、破棄されない。
   - **次の発話で欠けた冒頭を渡し直す**: 区切りの候補にした時点で、最後の語が終わったあとの音声は、前の SpeechAnalyzer にだけ渡している。次の発話がその間に始まっていると、前の SpeechAnalyzer は、語の途中で切れたその冒頭を認識しない。新しい SpeechAnalyzer には区切りの位置より後の音声しか渡らないため、冒頭が欠けていた（ビルド 383 の Sentry のログで、区切りの直後に始まった発話 5 回が、すべて「区切ってから 0.00 秒で次の発話が始まった」だった）。
     - SpeechAnalyzer に渡した音声を、変換後のデータのまま保持する。区切って送るとき（確定を送る、確定が空、最短に満たない）は、保持した音声のうち、最後の語が終わる位置から後を、ためた音声より先に、新しい SpeechAnalyzer に渡す。語が 1 つも無い区間を (a) で区切った場合は、VAD が返した区間の終わりから後を渡す。渡し直す起点を含むバッファーは、その位置で分けて、後ろの部分だけを渡す。丸ごと渡すと、前半の語尾（最大で 1 バッファー分）が新しい SpeechAnalyzer にも渡り、後半の先頭に重複しうるためである。新しい SpeechAnalyzer の時刻 0 は、渡し直す起点（最後の語が終わる位置か、語の無い区間を (a) で区切った場合は VAD が返した区間の終わり）になる。結果の時刻には、その位置を加算するので、全体の時間軸との対応は変わらない。結果を受け取る範囲の下限（boundary）も、その位置にする。
     - 区切らずに次の SpeechAnalyzer の結果とつなぐとき（(b) で、無音が足りなかった）は、渡し直さない。前の SpeechAnalyzer がその範囲の確定を出しているためである。finalizeAndFinish(through:) に渡す位置は、区切りの位置のまま変えない。
     - 保持した音声を破棄する位置は、Apple の文書に定義のある値だけで決める。1 つ目は、確定結果で最後に認識された語が終わる位置である（volatile の語の終わりは、次の volatile で前に戻ることがあるので使わない）。2 つ目は、いまの発話で語がまだ無い間の、本文用の SpeechTranscriber の resultsFinalizationTime である（文書:「The audio input time up to which results from this module have been finalized」。その位置より前に、今後認識される語の終わりは来ない）。3 つ目は、語が無く VAD が発話を検出していない間の、渡した位置から vadMaxSpeechSeconds（20 秒）前の位置である（Item 50）。
-    - 無音の間に resultsFinalizationTime が進むかは、文書に書かれていない。ビルド 414 では、聞き取りを再開してから 80 分の間、SpeechTranscriber が結果を 1 件も出さず、保持した音声が 4,827.5 秒（約 154MB。16 kHz・1ch・Int16 で 1 秒あたり 32 KB）まで増えた。保持した音声を空にするのは、音声認識の停止（AIAvatar が要求を受けた時点、ミュート、試聴）、区切り以外の理由で SpeechAnalyzer が終了したとき、区切りのときである。バックグラウンドへの移行では空にしない。実機のログで、保持している秒数と、resultsFinalizationTime で破棄した位置を確認する。
+    - 無音の間に resultsFinalizationTime が進むかは、文書に書かれていない。ビルド 414 では、聞き取りを再開してから 80 分の間、SpeechTranscriber が結果を 1 件も出さず、保持した音声が 4,827.5 秒（約 154MB。16 kHz・1ch・Int16 で 1 秒あたり 32 KB）まで増えた。保持した音声を空にするのは、音声認識の停止（ミュート、試聴。Item 47 より前は、AIAvatar が要求を受けた時点も含んでいた）、区切り以外の理由で SpeechAnalyzer が終了したとき、区切りのときである。バックグラウンドへの移行では空にしない。実機のログで、保持している秒数と、resultsFinalizationTime で破棄した位置を確認する。
     - そこで、語が無く VAD が発話を検出していない間は、渡した位置から vadMaxSpeechSeconds（20 秒。sherpa-onnx が最長の発話に使う既定値）より古い保持を破棄する。破棄の対象は、語が 1 件も出ず、VAD も発話を検出していない状態で、渡した位置から 20 秒より古くなった音声だけである。語が出ている発話の音声は、対象にならない。20 秒は実測ではなく、sherpa-onnx の VAD の設定値（maxSpeechDuration）である。この値が掛かるのは、VAD が検出した区間だけで、VAD が検出しない発話には掛からない（ELF-MN1 の経路では、ビルド 414 の 6 件中 3 件で、VAD が発話を検出していない）。実測の根拠は、ビルド 383〜414 で区切った 30 件のうち、区切った位置から渡し直しの起点までが最大 6.68 秒だったことである。語があるか、VAD が発話を検出している間は、この上限で破棄しないので、区切りと送信までの秒は変わらない。保持は、無音の間は最大 20 秒（約 0.64MB）になる。
     - 発話の途中では保持に上限が無いので、iOS がメモリ不足を通知したとき（UIApplication.didReceiveMemoryWarningNotification）にも、保持した音声を破棄し、破棄した秒数をログに出力する。保持した音声は、マイクのスレッドと区切りの処理からも、ロックの中だけで読み書きするので、通知の処理もロックを取ってから破棄する。
     - **制約**: メモリ不足の通知で破棄すると、その直後の区切りでは、次の発話の冒頭を渡し直せない場合がある。破棄した範囲に、最後の語が終わったあとの音声が含まれていた場合である。このとき冒頭は、ビルド 383 までと同じく欠ける。
   - SpeechAnalyzer.Options（priority と modelRetention）は指定せず、既定のまま生成する。新しい SpeechAnalyzer が音声を受け付けられるようになるまでの時間は、ログに出力する。モデルを保持する modelRetention（lingering、processLifetime）は、その時間を確認してから比較する候補とする。
-- **返答の間**: 返答の間（音声認識を停止している間）の音声は、SpeechAnalyzer に渡さない。再開後は、bufferStartTime で時刻を進めて渡す。
+- **返答の間**: 返答の音声が鳴っている間（ChatdollKit の SpeechController が返答の音声を鳴らす AudioSource の isPlaying が true の間）の音声は、SpeechAnalyzer に渡さない（Item 47）。AIAvatarKit の AIAvatarClientBase の `cancel_echo`（既定値 True）と同じ条件である（aiavatar/adapter/client.py の send_microphone_worker は、`audio_player.is_playing` の間、マイクの音声を渡さない）。鳴り終えたら、bufferStartTime で時刻を進めて渡す。音声認識の停止（ミュート、試聴）と違い、区切る前の発話は破棄しない。
+  - 鳴り始めた時点で発話の途中だった場合は、その発話を続ける。鳴っている間に VAD が発話区間の終わりを返したら、(a) と同じく区切る。区切る位置は、SpeechAnalyzer に渡し終えた位置である（渡していない位置を finalizeAndFinish(through:) に渡すと、来ない音声を待つ）。
+  - (b) の checkTurn は、鳴っている間は判断しない。最後の語の終わりからの無音には、鳴っていて渡さなかった区間を数えない。AIAvatarKit の VAD は、cancel_echo で渡されなかった間の音声を無音に数えないので、それに合わせる。obsCheck の行に、その秒を出力する。
+  - VAD には、鳴っている間も音声を渡す。返答の再生中の割り込みに使うためである（「返答の処理中と再生中の発話」）。
 - **区切り以外の理由で結果ストリームが終了したとき**: 結果ストリームが、区切り以外の理由で終了するか失敗した場合は、受け取っていた確定結果を送信し、前の SpeechAnalyzer を解放してから、新しい SpeechAnalyzer で続行する。区切りによる終了とは、フラグで区別する。新しい SpeechAnalyzer を生成するまでの音声は、上と同じくバッファーにため、最初に渡す。
 - **リトライ**: SpeechAnalyzer の準備（モデルの取得など）に失敗した場合は、5 秒おきにリトライする。5 秒は独自に決めた値で、Apple の文書に値は無い。リトライの間も、ためた音声は破棄せずに保持し、生成できた SpeechAnalyzer に最初に渡す。ためている音声の秒数は、リトライのたびにログに出力する。
 - **ログ**: 区切るたびに、turnInfo の行を出力する。テキストそのものは出力しない。出力する項目は、次のとおりである。
@@ -152,12 +155,22 @@ AVAudioSession の設定か有効化（setCategory か setActive(true)）に失�
     - 話し終えてから 0.8 秒たつ直前に (b) が成り立って carry した場合（確定で話し終えた位置までの語が出て、無音が 0.8 秒に足りない場合）: 約 3.0 秒。内訳は、(b) の無音時間 0.8 秒、この上限 1.7 秒、確認の間隔 0.25 秒、finalizeAndFinish(through:) から結果ストリームが終了するまで最大 0.16 秒（ビルド 399）、タップのバッファーで最大約 0.09 秒である。
     - carry したあとに話し終えた場合: 約 2.2 秒。0.8 秒は、上限の 1.7 秒に含まれる。
 
-返答の処理中と再生中の発話: AIAvatar が要求を受けてから対話が終わるまでに話した発話は、破棄する。
+返答の処理中と再生中の発話（Item 47）: AIAvatar が要求を受けたあとも、音声認識を止めない。後続の発話は、次の要求として送る。
 
-- **音声認識を停止する時点**: AIAvatar は、要求を受けた時点（OnRequestRecievedAsync）で `StopListening` を呼び出し、対話の終了時（OnEndAsync）に `StartListening` を呼び出す（MicrophoneMuteBy が StopListener のため）。SpeechAnalyzerListener は、`StopListening` で音声認識を停止し、`StartListening` で再開する。ChatdollKit の作者のプレハブ（Prefabs/AIAvatar.prefab）の既定値は Mute で、要求を受けてから対話の終了まで、マイクをミュートする。このアプリでは、マイクを Swift の AVAudioEngine が持ち、ChatdollKit の MicrophoneManager には何もしない DummyMicrophoneManager を置いているので、Mute は効かない。そのため、同じ動作を StopListener で行う。
-- **破棄する発話**: 音声認識の停止中（AIAvatar の対話中、ミュート中、試聴中）は、Swift が音声を SpeechAnalyzer に渡さない。C# のキューに残っていた発話も ChatdollKit に渡さず、件数と文字数をログに出力する。
-- **理由**: ChatdollKit の README の Echo Cancelling の手順は、返答中も音声認識を続ける設定（MicrophoneMuteBy を None）で、エコーキャンセルが有効なマイクを前提にしている。ビルド 364〜370 の Sentry のログでは、返答の間に破棄した認識結果に確定があった回数が、ELF-MN1 の経路（入力 USB、出力 HDMI。voice processing 無効）で 5 回中 5 回（確定 3〜82 文字）、内蔵の経路（voice processing 有効）で 10 回中 5 回（確定 1〜35 文字）だった。ログでは、利用者の発話とアバターの音声を区別できない。前提（アバターの音声を認識しないこと）を確認できていないので、None は採用しない。
-- **音声認識を再開する条件**: ミュート中でなく、試聴の再生中でなく、AIAvatar が対話中でないこと。この条件は、SpeechAnalyzerListener の 1 か所で判断する。対話中にミュートを解除しても、対話が終わるまで再開しない。
+- **MicrophoneMuteBy**: SceneBuilder が None に設定する。AIAvatar は、要求を受けた時点でも対話の終了時でも、`StopListening` と `StartListening` を呼ばない。ChatdollKit の作者のプレハブ（Prefabs/AIAvatar.prefab）の既定値は Mute だが、このアプリは、マイクを Swift の AVAudioEngine が持ち、ChatdollKit の MicrophoneManager には何もしない DummyMicrophoneManager を置いているので、Mute は効かない。Item 47 より前は、StopListener で、要求を受けてから対話の終了まで音声認識を止めていた。そのため、区切ったあとに続けて話した発話は破棄されていた。
+- **返答の音声との関係**: ChatdollKit の README の Echo Cancelling は、None を、エコーキャンセルが有効なマイクを前提にした設定としている。ELF-MN1 の経路は voice processing が無効で、ビルド 364〜370 の Sentry のログでは、返答の間の認識結果に確定があった回数が 5 回中 5 回（確定 3〜82 文字）だった（内蔵の経路は 10 回中 5 回、確定 1〜35 文字）。そこで、返答の音声が鳴っている間は、SpeechAnalyzer に音声を渡さない（上の「返答の間」。AIAvatarKit の cancel_echo と同じ条件）。Item 47 より前は、この前提（アバターの音声を認識しないこと）を確認できていなかったので、None を採用していなかった。isPlaying が false になったあとも、出力の遅れの分は返答の音声が鳴り、その音声は SpeechAnalyzer に渡る（ELF-MN1 の経路での秒は未確認）。
+- **割り込み**: SpeechAnalyzerListener が、ChatdollKit の OnBargeIn を呼ぶ。AIAvatar.OnBargeIn は、会話中で DialogProcessor.Status が Responding のときに、StopChatAsync(continueDialog: true) で返答の再生と生成を止める。条件は、ChatdollKit の既定の条件である。BargeInCondition が設定されていれば、それを使う。呼んだら、条件と数値を 1 行ログに出力する（「OnBargeIn を呼んだ」）。
+
+| 区間 | 条件 | ChatdollKit の出典 |
+|---|---|---|
+| 返答の音声が鳴っていない間（生成中、文と文の間、待機中） | 表示用の途中経過が 2 文字以上。発話ごとに 1 回（Swift が区切って空の partial を送ったら戻す） | AIAvatarKitStreamSpeechListener の BargeInMinTextLength（既定値 2）。final で戻す |
+| 返答の音声が鳴っている間 | sherpa-onnx の VAD の発話区間が、開始から 1.5 秒続いた。区間ごとに 1 回。長さは、Swift の時間軸の位置（vadStart の行の位置から、最後に受け取った出来事の位置まで）で測る | SpeechListenerBase の BargeInMinDuration（既定値 1.5）。録音の長さ（RecordDuration）で判断し、録音ごとに 1 回 |
+
+  Swift は、VAD が発話区間に入ったときに vadStart、出たときに vadEnd の出来事を C# に送る。ChatdollKit の README の「Custom Barge-in Condition」は、この 2 つを、ストリームのリスナーとそれ以外のリスナーの既定の条件としている。返答の音声が鳴っている間は SpeechAnalyzer に渡さず途中経過が出ないので、VAD の発話区間を SpeechListenerBase の録音とみなす。ChatdollKit の README の「Using Silero VAD」の手順でも、SpeechListenerBase の録音は Silero VAD が声と判断した区間で始まる。
+- **生成中の後続の発話**: 区切った発話は、AIAvatar.OnSpeechListenerRecognized が DialogProcessor.StartDialogAsync に渡す。StartDialogAsync は、既定の overwrite で進行中の返答を止める。バックエンドの AIAvatarKit は、前の要求から 3.0 秒以内に届いた要求を、前の要求の文とつないで LLM に渡す（[backend.md](backend.md) の merge_request_threshold）。利用者の吹き出しは、発話ごとに表示する（ChatdollKit の README の「Consecutive Request Merging」と同じ）。
+- **破棄する発話**: 音声認識の停止中（ミュート中、試聴中）は、Swift が音声を SpeechAnalyzer に渡さない。C# のキューに残っていた発話も ChatdollKit に渡さず、件数と文字数をログに出力する。
+- **音声認識を再開する条件**: ミュート中でなく、試聴の再生中でないこと。この条件は、SpeechAnalyzerListener の 1 か所で判断する。
+- **未確認**: ELF-MN1 の経路で、返答の再生中に利用者の声を VAD が検出する率（返答が鳴っていない間も、ビルド 414 の 6 件中 3 件で VAD は開始を返さなかった）。isPlaying が false になったあとの出力の遅れで、返答の音声が SpeechAnalyzer に渡り、返答が止まる回数。どちらも、デプロイのあとに、OnBargeIn の行、obsVad の開始の行、「AudioSource の再生が終わった」の行、partial の行で数える。後続の発話をまとめた回数は、api のログには出力されないので、[backend.md](backend.md) の手順で chat_histories から数える。
 - **削除した処理**: ビルド 383〜388 では、返答の音声を再生する前に確定した後続の発話を前の発話と連結して送り直し、利用者の吹き出しを連結後の文に書き換えていた。どちらも ChatdollKit の手段ではなく、根拠を確認しないまま決めたものだったので、削除した。
 
 AVAudioEngine のマイク入力で voice processing（inputNode.setVoiceProcessingEnabled）を有効にするのは、次の 2 つの経路だけである。返答の間も音声認識を続けて割り込みを受け付けるには、返答の音声を iOS のエコーキャンセルで除去する必要があるためである。
@@ -193,9 +206,9 @@ ELF-MN1 の経路の確認には、次の 2 つの制約がある。
 
 Unity が再生する音声に効果があるかどうかは、Apple の文書に書かれていないため、実機で確認する（[roadmap.md](roadmap.md) の 5-2）。出力に何も接続していないエンジンを、voice processing を有効にしたまま開始できるかどうかも、実機で分かる（開始できなければ、上の規則によって無効にしてから開始し、理由がログに出力される）。
 
-確認のため、音声認識を再開するときに、ログを 1 行出力する。出力する項目は、次の 3 つである。1 つ目は、停止していた間に届いて破棄した結果の件数と文字数である（停止している間の音声は SpeechAnalyzer に渡さないため、停止する前の音声に対する結果が、遅れて届いたものである）。2 つ目は、停止したときに、まだ区切っていなかった発話の文字数である。3 つ目は、その間の最大音量である。この最大音量は、LLM の応答を待つ間を含む。
+確認のため、音声認識を再開するとき（ミュートの解除、試聴の終わり）に、ログを 1 行出力する。出力する項目は、次の 3 つである。1 つ目は、停止していた間に届いて破棄した結果の件数と文字数である（停止している間の音声は SpeechAnalyzer に渡さないため、停止する前の音声に対する結果が、遅れて届いたものである）。2 つ目は、停止したときに、まだ区切っていなかった発話の文字数である。3 つ目は、その間の最大音量である。
 
-返答の再生中だけの入力音量も、ログに出力する。SpeechAnalyzerListener は、ChatdollKit の SpeechController が次の文の再生を待つ条件と同じ値（AudioSource.isPlaying）の変化を、毎フレーム確認する。変化したら、「AudioSource の再生が始まった」「終わった」の行を出力する。対話中で、試し聞きでない間の再生を返答の再生とみなし、SrdSpeech.swift の SrdSpeech_SetReplyPlaying で開始と終了を伝える。SrdSpeech.swift は、その間にマイクの入力から得たバッファーについて、peak の最大を dBFS にして、終了時に replyLevel の行（最大音量、再生の秒数、voice processing の状態、経路）を出力する。SpeechController は文ごとに音声を再生する。文と文の間で isPlaying が false になれば、開始と終了の行と replyLevel の行は、文ごとに出力される。ローカルの Unity エディタで確認できたのは、C# が出力する開始と終了の行が、文ごとに出力されることだけである。エディタでは SrdSpeech_SetReplyPlaying を呼ばない（`#if UNITY_IOS && !UNITY_EDITOR`）ので、replyLevel の行は出力されない。replyLevel の行は、実機でしか確認できない。再生中にアプリがバックグラウンドに移ると、Unity の Update が止まるので、前面に戻るまで区間が閉じない。この場合、replyLevel の再生の秒数はバックグラウンドにいた時間を含み、その間にマイクのエンジンが動いていれば、最大音量もその間の入力を含む（仮説。Unity が止まっている間の isPlaying の値は確認していない）。SpeechAnalyzer には何も渡さないので、会話の動作は変わらない。ELF-MN1 の経路で voice processing を有効にした値は、ビルド 392 の 10:33 UTC の 4 件（-26、-19、-33、-19 dB。voice processing が無効で、ELF-MN1 の経路）と並べる。同じビルドの 11:07 UTC の 3 件は、どれも -160 dB（入力の peak が 0）で、基準に含めない。エコーが残っているかを決めるしきい値は置かない。
+返答の再生中だけの入力音量も、ログに出力する。SpeechAnalyzerListener は、ChatdollKit の SpeechController が次の文の再生を待つ条件と同じ値（AudioSource.isPlaying）の変化を、毎フレーム確認する。変化したら、「AudioSource の再生が始まった」「終わった」の行を出力する。試し聞きでない間の再生を返答の再生とみなし、SrdSpeech.swift の SrdSpeech_SetReplyPlaying で開始と終了を伝える。SrdSpeech.swift は、その間の音声を SpeechAnalyzer に渡さない（「返答の間」）。また、その間にマイクの入力から得たバッファーについて、peak の最大を dBFS にして、終了時に replyLevel の行（最大音量、再生の秒数、SpeechAnalyzer に渡さなかった音声の秒数、voice processing の状態、経路）を出力する。SpeechController は文ごとに音声を再生する。文と文の間で isPlaying が false になれば、開始と終了の行と replyLevel の行は、文ごとに出力される。ローカルの Unity エディタで確認できたのは、C# が出力する開始と終了の行が、文ごとに出力されることだけである。エディタでは SrdSpeech_SetReplyPlaying を呼ばない（`#if UNITY_IOS && !UNITY_EDITOR`）ので、replyLevel の行は出力されない。replyLevel の行は、実機でしか確認できない。再生中にアプリがバックグラウンドに移ると、Unity の Update が止まるので、前面に戻るまで区間が閉じない。この場合、replyLevel の再生の秒数はバックグラウンドにいた時間を含み、その間にマイクのエンジンが動いていれば、最大音量もその間の入力を含む（仮説。Unity が止まっている間の isPlaying の値は確認していない）。ELF-MN1 の経路で voice processing を有効にした値は、ビルド 392 の 10:33 UTC の 4 件（-26、-19、-33、-19 dB。voice processing が無効で、ELF-MN1 の経路）と並べる。同じビルドの 11:07 UTC の 3 件は、どれも -160 dB（入力の peak が 0）で、基準に含めない。エコーが残っているかを決めるしきい値は置かない。
 
 発話の区切りを決める処理を観測するため、次のログを出力する（Item 46）。区切りの判断、区切りの処理、SpeechAnalyzer に渡す音声は変更しない。どの行にも文字は出さず、文字数だけを出す。
 
@@ -270,10 +283,10 @@ sequenceDiagram
   W-->>A: 音声
   A-->>C: WAV
   C->>U: 再生・口パク・表情・吹き出し
-  Note over U,C: ここから下は 5-2 で入れる割り込み（いまの main では、返答の間は聞き取りを止めている）
+  Note over U,C: ここから下は割り込み（Item 47）。返答の音声が鳴っている間は、SpeechAnalyzer に渡さず VAD だけで見る
   U->>S: 返答の途中で話しかける
-  S-->>C: 途中経過を受信
-  C->>C: 再生と生成を止め、次の発話へ
+  S-->>C: 途中経過（2 文字）か、VAD の発話区間（1.5 秒）
+  C->>C: OnBargeIn で再生と生成を止め、次の発話へ
 ```
 
 ## デプロイとシークレット

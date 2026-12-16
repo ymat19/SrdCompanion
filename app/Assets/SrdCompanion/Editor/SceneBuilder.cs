@@ -136,8 +136,12 @@ namespace SrdCompanion.Editor
             UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, lookAt.Setup);
             UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, fit.Fit);
 
-            // 合図の言葉なしで、1 文字でも聞き取れたら会話を始める。アバターが話している間は認識を止める
-            // （話している最中の割り込みはフェーズ 5-2）。
+            // 合図の言葉なしで、1 文字でも聞き取れたら会話を始める。MicrophoneMuteBy は、ChatdollKit の作者のプレハブの
+            // 既定値（Mute）ではなく None にする。マイクは Swift の AVAudioEngine が持ち、DummyMicrophoneManager には Mute が
+            // 効かない。StopListener にすると、要求を受けてから対話の終わりまで聞き取りを止め、後続の発話を破棄する（Item 47）。
+            // None は ChatdollKit の README の Echo Cancelling の設定だが、ELF-MN1 の経路には voice processing が無いので、
+            // 返答の音声が鳴っている間は、SpeechAnalyzerListener と SrdSpeech.swift が SpeechAnalyzer に音声を渡さない
+            // （AIAvatarKit の cancel_echo と同じ条件）。
             Set(aiAvatar,
                 ("ModelController", modelController),
                 ("DialogProcessor", dialogProcessor),
@@ -145,7 +149,7 @@ namespace SrdCompanion.Editor
                 ("UserMessageWindow", userWindow),
                 ("CharacterMessageWindow", characterWindow),
                 ("WakeLength", 1),
-                ("MicrophoneMuteBy", (int)AIAvatar.MicrophoneMuteStrategy.StopListener));
+                ("MicrophoneMuteBy", (int)AIAvatar.MicrophoneMuteStrategy.None));
 
             if (!EditorSceneManager.SaveScene(scene, ScenePath))
             {

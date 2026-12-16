@@ -10,7 +10,7 @@ Spatial Reality Display（Sony ELF-MN1）向けの AI コンパニオンであ�
 
 | 自前で実装するもの | 内容 |
 |---|---|
-| Swift プラグイン | SpeechAnalyzer を ChatdollKit に接続する |
+| Swift プラグイン | SpeechAnalyzer を ChatdollKit に接続する。返答の音声（ChatdollKit の AudioSource）が鳴っている間は、音声を SpeechAnalyzer に渡さない（AIAvatarKit の cancel_echo と同じ条件。Item 47）。割り込みは ChatdollKit の OnBargeIn を、ChatdollKit の既定の条件で呼ぶ。SpeechAnalyzer に渡している間は途中経過が 2 文字（AIAvatarKitStreamSpeechListener の BargeInMinTextLength）、返答の音声が鳴っている間は VAD の発話区間が 1.5 秒（SpeechListenerBase の BargeInMinDuration）である |
 | VAD による区切り（Item 47） | Swift プラグインが、変換後の音声を sherpa-onnx の SherpaOnnxVoiceActivityDetectorWrapper（モデルは silero-vad v6.2.1）に渡し、VAD が返した発話区間の終わりでも発話を区切る。確定した区間はログに出力する。sherpa-onnx は、XcodePostprocess が Swift Package として UnityFramework にリンクする |
 | 表示先の切り替え | ELF-MN1 と端末の画面とで、表示先を切り替える |
 | ELF-MN1 の接続の失敗を見分けるログ（Item 40） | SrdScreenLog.mm が、UIKit の `[UIScreen screens]` の数、各画面の `nativeBounds`、接続の試行中に受けた UIScreen の通知を、1 行の文字列で返す。SrdDisplaySwitch が、DllImport でこの文字列を読み、「[SRD] 接続の失敗の詳細」と「[SRD] 接続した」の行に付ける。読み方は [docs/development.md](docs/development.md#elf-mn1-の接続の失敗を読む) に書いている |
