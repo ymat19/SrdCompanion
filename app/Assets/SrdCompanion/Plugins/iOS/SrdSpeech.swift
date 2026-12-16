@@ -64,6 +64,12 @@ public func SrdSpeech_SetReplyPlaying(_ playing: Int32) {
     SrdSpeech.shared.setReplyPlaying(playing != 0)
 }
 
+// ChatdollKit の DialogProcessor.OnEndAsync（対話ごとに 1 回）で呼ぶ。SpeechAnalyzerListener が、聞き取っている間だけ呼ぶ。
+@_cdecl("SrdSpeech_DialogEnded")
+public func SrdSpeech_DialogEnded() {
+    SrdSpeech.shared.dialogEnded()
+}
+
 final class SrdSpeech: @unchecked Sendable {
     static let shared = SrdSpeech()
     // 端末のシステムログ（Console や log stream）で、subsystem と category を絞って読めるようにする。
@@ -1127,7 +1133,7 @@ final class SrdSpeech: @unchecked Sendable {
     // lock の中で呼ぶ。いまの発話で VAD が開始を返した回数（(b) の無音を決める）。返答の音声が鳴っていて SpeechAnalyzer に
     // 渡さなかった区間の開始は数えない。AIAvatarKit の VAD には cancel_echo の間の音声が渡らず、その間に開始は生じないので、
     // それに合わせる。数えると、鳴っている間のエコーや物音の開始で、後続の発話が無くても次の発話の (b) が 0.8 秒から
-    // ChatdollKit の無音に下がる（main は対話の終わりで turnStart を進めていたので、数えなかった）。
+    // ChatdollKit の無音に下がる。対話の終わりより前の開始は、dialogEnded が turnStart を進めて数えない。
     // VAD の開始の位置は、開始を検出した 512 サンプルの終わりなので、区間の始まりは含めず、終わりは含める。
     private func countDetections(_ vadStarts: [Double]) -> Int {
         vadStarts.filter { position in
@@ -1160,6 +1166,44 @@ final class SrdSpeech: @unchecked Sendable {
                 let node = self.engine.inputNode
                 self.emit("replyLevel", "返答の再生中の入力: level の最大 \(Int(level.rounded())) dB、再生 \(Self.seconds(now - since)) 秒、SpeechAnalyzer に渡さなかった音声 \(Self.seconds(withheldNow)) 秒（voiceProcessing enabled=\(node.isVoiceProcessingEnabled) bypassed=\(node.isVoiceProcessingBypassed)、エンジン \(self.engine.isRunning ? "running" : "stopped")、\(Self.describe(AVAudioSession.sharedInstance()))）")
             }
+        }
+    }
+
+    // abb1735 は MicrophoneMuteBy が StopListener で、対話の終わりの setListening(true) が resetUtterance で turnStart を
+    // 進めていた。MicrophoneMuteBy を None にしてからは進まず、対話の前に VAD が返した開始を次の発話で数えて、(b) の無音が
+    // 0.8 秒から ChatdollKit の無音（0.4 秒）に下がっていた。setListening(true) を呼ばないのは、resetUtterance が対話の終わりに
+    // 話している発話の表示、確定、保持した音声を破棄するため（Item 47 で修正したバグ）。発話の途中（語がある、VAD が発話区間の
+    // 中にある、区切りの途中）なら進めない。
+    func dialogEnded() {
+        vadLock.lock()
+        let vadSpeaking = vad != nil && self.vadSpeaking
+        let vadStarts = self.vadStarts
+        vadLock.unlock()
+        lock.lock()
+        let position = timeline.position
+        let previous = turnStart
+        let skipped: String?
+        if !listening {
+            skipped = "聞き取りを止めている"
+        } else if switching {
+            skipped = "区切りの途中（解析器を切り替えている）"
+        } else if let wordEnd = lastWordEnd {
+            skipped = "いまの発話に語がある（最後の語の終わり \(Self.seconds(wordEnd)) 秒）"
+        } else if vadSpeaking {
+            skipped = "VAD が発話を検出中"
+        } else {
+            skipped = nil
+        }
+        let before = countDetections(vadStarts)
+        if skipped == nil {
+            turnStart = max(turnStart, position)
+        }
+        let uncounted = before - countDetections(vadStarts)
+        lock.unlock()
+        if let skipped {
+            emit("turnInfo", "対話の終わり: turnStart を進めなかった（\(skipped)）。位置 \(Self.seconds(position)) 秒、turnStart \(Self.seconds(previous)) 秒、この発話で VAD が開始を返した回数 \(before)")
+        } else {
+            emit("turnInfo", "対話の終わり: turnStart を \(Self.seconds(previous)) 秒から \(Self.seconds(max(previous, position))) 秒に進めた。数えなくなった VAD の開始 \(uncounted) 件（残り \(before - uncounted) 件）")
         }
     }
 

@@ -85,7 +85,7 @@ namespace SrdCompanion
         bool previewing;
 
         // MicrophoneMuteBy が None なので、AIAvatar は対話の前後に呼ばない（呼ぶのは ChangeSpeechListener だけで、このアプリは
-        // リスナーを替えない）。
+        // リスナーを替えない）。対話の終わりは、Start で DialogProcessor.OnEndAsync に重ねた処理で受ける。
         public void StartListening(bool stopBeforeStart = false)
         {
             Debug.Log("[SpeechAnalyzerListener] StartListening が呼ばれた（聞き取りの状態は変えない）");
@@ -188,10 +188,29 @@ namespace SrdCompanion
         {
             replyAudio = GetComponent<SpeechController>().AudioSource;
             aiAvatar = GetComponent<AIAvatar>();
+            // AIAvatar が Awake で設定した OnEndAsync は残したまま重ねる（AvatarGestures と同じ）。
+            var dialogProcessor = aiAvatar.DialogProcessor;
+            var previousOnEnd = dialogProcessor.OnEndAsync;
+            dialogProcessor.OnEndAsync = async (endConversation, token) =>
+            {
+                if (previousOnEnd != null) await previousOnEnd(endConversation, token);
+                NotifyDialogEnded(endConversation, token.IsCancellationRequested);
+            };
 #if UNITY_IOS && !UNITY_EDITOR
             SrdSpeech_Start(OnNativeEvent, "ja-JP");
 #else
             events.Enqueue(new SrdSpeechEvent { kind = "model", text = "エディタでは動かない（Swift のプラグインは iOS の実機だけ）" });
+#endif
+        }
+
+        // abb1735 で StartListening が SrdSpeech_SetListening(1) を呼んでいた時点と条件（ミュート中と試し聞き中は呼ばない）に合わせる。
+        void NotifyDialogEnded(bool endConversation, bool cancelled)
+        {
+            var listening = ShouldListen;
+            Debug.Log($"[SpeechAnalyzerListener] 対話の終わり（DialogProcessor.OnEndAsync）: endConversation {endConversation}、取り消し済み {cancelled}、Swift に伝える {listening}（ミュート {muted}、試し聞き {previewing}） [位置 {latestPosition:F2} 秒]");
+            if (!listening) return;
+#if UNITY_IOS && !UNITY_EDITOR
+            SrdSpeech_DialogEnded();
 #endif
         }
 
@@ -292,6 +311,9 @@ namespace SrdCompanion
 
         [DllImport("__Internal")]
         static extern void SrdSpeech_SetReplyPlaying(int playing);
+
+        [DllImport("__Internal")]
+        static extern void SrdSpeech_DialogEnded();
 #endif
     }
 }
