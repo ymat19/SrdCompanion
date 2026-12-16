@@ -122,17 +122,22 @@ AVAudioSession の設定か有効化（setCategory か setActive(true)）に失�
 
 受信の処理（WebSocketClient.ReceiveLoopAsync）は、エディタでは 1 フレームに 1 メッセージだった。サーバーは、声を検出している間、音声の 1 チャンク（512 サンプル）ごとに voiced を送信するので、毎秒 31.25 メッセージ（16000 ÷ 512）になる。フレームレートがこれより低いと、話している間に未受信のメッセージが増え、final の受信が遅れる。10fps のエディタでは、3.3 秒の発話の final を、サーバーが送信してから約 7 秒後に受信した。
 
-フレームレートを f、声が続いた秒を T とすると、話し終えた時点で (31.25 − f) × T メッセージが未受信で、受信し終えるまでに、その数 ÷ f 秒かかる。サーバーが final を送信するのは、声がとぎれてから 0.5 秒以上あとなので、final の遅れは、この秒から 0.5 秒を引いた値である。次の表は、この式による計算値である（10fps、3.3 秒では 6.5 秒で、上の実測と合う）。
+フレームレートを f、声が続いた秒を T とすると、話し終えた時点で (31.25 − f) × T メッセージが未受信で、受信し終えるまでに、その数 ÷ f 秒かかる。サーバーが final を送信するのは、声がとぎれてから 0.5 秒以上あとなので、final の遅れは、この秒から 0.5 秒を引いた値である（10fps、3.3 秒では 6.5 秒で、上の実測と合う）。
 
-| フレームレート | 声が 5 秒続いた発話 | 12 秒 | 20 秒 |
-|---|---|---|---|
-| 30fps | 遅れない | 遅れない | 0.33 秒 |
-| 25fps | 0.75 秒 | 2.5 秒 | 4.5 秒 |
-| 20fps | 2.3 秒 | 6.3 秒 | 10.8 秒 |
+フレームレートごとの遅れは、2026-12-16 に、描画なし（-batchmode -nographics）のエディタで測った。この実行方法では、エディタが Application.targetFrameRate のとおりに動作する。「受信の遅れ」は、サーバーが final を送信した時刻（turn のログ）から、アプリが受信するまでの秒である。「言い終えてから」は、声の終わりから、アプリが final を受信するまでの秒である。声が 14.6 秒の発話は、文の途中で終わる音声で、サーバーの turn end gate が確定を 0.8〜0.9 秒保留した。
 
-実機のフレームレートは測っていない。アプリは Application.targetFrameRate を設定していない。Unity の文書（[Application.targetFrameRate](https://docs.unity.com/en-us/engine/6000.3/script-reference/unityengine/application/targetframerate)）によると、既定値（-1）で vSyncCount が 0 のとき、モバイルでは 30fps で描画する。iOS が使う品質設定（Medium）は vSyncCount が 1 で、このときに iOS がどう動作するかは、文書で確認できていない。SRD プラグイン 3.0.0 のモバイルのサンプル（Samples~/Mobile/Shared/Scripts/AppController.cs）は、Start で 60 を設定している。実機の値を確認できるよう、CompanionScreen が 5 秒ごとに出す summary の行に、フレームレート（fps）を出す。
+| フレームレート | 声が 3.3 秒の発話: 受信の遅れ | 言い終えてから | 声が 14.6 秒の発話: 受信の遅れ | 言い終えてから |
+|---|---|---|---|---|
+| 60fps | 0.01 秒 | 0.70 秒 | 0.02 秒 | 1.65 秒 |
+| 30fps | 0.00 秒 | 0.63 秒 | 0.03 秒 | 1.64 秒 |
+| 25fps | 0.42 秒 | 1.08 秒 | 2.24 秒 | 3.89 秒 |
+| 20fps | 1.44 秒 | 2.05 秒 | 6.75 秒 | 8.37 秒 |
 
-Listener が出す warning（Error sending audio data、Error closing WebSocket）は、Sentry のイベントにはならず、構造化ログ（Logs）になる（SentryConfig の EnableStructuredLogging）。1 行が 1 件で、同じ文が続いても抑制されない。Sentry の Unity SDK 4.13.0 では、EnableErrorEventThrottling が抑制するのは error のイベントだけで（ErrorEventThrottler.ShouldCaptureStructuredLog は常に true を返す）、EnableLogDebouncing は既定の false である。通信の途絶 60 秒での 362 行は、切断を検出した時点で送信を待っていたチャンクの数である。上限は、途絶していた秒 × 31.25 行になる。1 行を約 1KB とすると（後述の obsLevel の見積もりと同じ）、60 秒の途絶で最大約 1.9MB である。接続の失敗の error（Failed to connect WebSocket）は、1 回が 1 件のイベントになる（同じ error を抑制する時間は 1 秒で、接続し直す間隔の 3.1 秒より短い）。
+30fps 以上では遅れず、30fps を下回ると遅れる。
+
+アプリは、SrdDisplaySwitch の Start で Application.targetFrameRate を 60 にする。SRD プラグイン 3.0.0 のモバイルのサンプル（Samples~/Mobile/Shared/Scripts/AppController.cs の Start）と同じ値である。ビルド 414 までは設定しておらず、Sentry のイベントのコンテキスト（unity.target_frame_rate）は -1 だった。Unity の文書（[Application.targetFrameRate](https://docs.unity.com/en-us/engine/6000.3/script-reference/unityengine/application/targetframerate)）によると、既定値（-1）で vSyncCount が 0 のとき、モバイルでは 30fps で描画する。iOS が使う品質設定（Medium）は vSyncCount が 1 で、このときに iOS がどう動作するかは、文書で確認できていない。実機のフレームレートは、どちらの設定でも測っていない。実機の値を確認できるよう、CompanionScreen が 5 秒ごとに出す summary の行に、フレームレート（fps）を出す。
+
+Listener が出す warning（Error sending audio data、Error closing WebSocket）は、Sentry のイベントにはならず、構造化ログ（Logs）になる（SentryConfig の EnableStructuredLogging）。1 行が 1 件で、SDK は、同じ文が続いても抑制しない。Sentry の Unity SDK 4.13.0 では、EnableErrorEventThrottling が抑制するのは error のイベントだけで（ErrorEventThrottler.ShouldCaptureStructuredLog は常に true を返す）、EnableLogDebouncing は既定の false である（種類ごとに間隔を空ける設定で、SDK が廃止を予告している）。通信の途絶 60 秒での 362 行は、切断を検出した時点で送信を待っていたチャンクの数である。上限は、途絶していた秒 × 31.25 行になる。そこで、SentryFilter が、SDK の SetBeforeSendLog で、Error sending audio data で始まるログだけを 1 秒に 1 行にする（SDK のサンプル samples/unity-of-bugs の SentryOptionConfiguration.cs と同じ方法。1 秒は、SDK が同じ error のイベントを抑制する時間の既定値と同じ）。この処理は、実機でも、Sentry に送信する経路でも確認していない。接続の失敗の error（Failed to connect WebSocket）は、1 回が 1 件のイベントになる（同じ error を抑制する時間は 1 秒で、接続し直す間隔の 3.1 秒より短い）。バックエンドに接続できない間だけ出るもので、api のコンテナの入れ替えで 3 件、間隔が 90 秒に達したあとは 1 時間に 40 件である。実際の異常なので、そのまま Sentry に送信する。
 
 返答の処理中と再生中の発話: AIAvatar が要求を受けてから対話が終わるまでに話した発話は、送らない。
 

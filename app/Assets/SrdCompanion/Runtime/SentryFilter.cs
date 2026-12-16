@@ -19,8 +19,23 @@ namespace SrdCompanion
             "Error occured while processing AIAvatarKit text-to-speech: System.OperationCanceledException",
         };
 
+        // 通信が途絶したあとに切断を検出すると、AIAvatarKitStreamSpeechListener が、送信を待っていたチャンクの数だけ、
+        // この warning を出す（60 秒の途絶で 362 行。docs/architecture.md）。SDK は構造化ログを抑制しないので、
+        // この warning だけ、1 秒に 1 行にする。1 秒は、SDK が同じ error のイベントを抑制する時間の既定値
+        // （ThrottleDedupeWindow）と同じ。方法は、SDK のサンプル（samples/unity-of-bugs の SentryOptionConfiguration.cs）の
+        // SetBeforeSendLog と同じ。
+        const string SendFailed = "Error sending audio data";
+        System.DateTimeOffset lastSendFailedAt;
+
         public override void Configure(SentryUnityOptions options)
         {
+            options.SetBeforeSendLog(log =>
+            {
+                if (!log.Message.StartsWith(SendFailed)) return log;
+                if (log.Timestamp - lastSendFailedAt < System.TimeSpan.FromSeconds(1)) return null;
+                lastSendFailedAt = log.Timestamp;
+                return log;
+            });
             options.SetBeforeSend((sentryEvent, _) =>
             {
                 var message = sentryEvent.Message?.Formatted ?? sentryEvent.Message?.Message;
