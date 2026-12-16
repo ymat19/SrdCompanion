@@ -65,7 +65,7 @@ flowchart LR
 
 ## 1 回の会話で起きること
 
-音声は、バックエンドの /ws/stt に送り、バックエンドが話し終えたかの判断と認識を行う。返答は、文ごとに SSE で受信する。文ごとに合成した音声を受信し、順に再生するため、全文の生成を待たずに話し始められる。利用者が話しかけると、認識の途中結果を受信した時点で再生と生成を停止し、次の発話の処理に移る。この割り込みは、[ロードマップ](roadmap.md)の 5-2 で実装する。現在の main では、AIAvatar が要求を受けた時点から対話が終わるまで、音声認識を停止している（SceneBuilder が、ChatdollKit の MicrophoneMuteBy を StopListener に設定している。後述の「返答の処理中と再生中の発話」）。
+音声は、バックエンドの /ws/stt に送り、バックエンドが話し終えたかの判断と認識を行う。返答は、文ごとに SSE で受信する。文ごとに合成した音声を受信し、順に再生するため、全文の生成を待たずに話し始められる。利用者が話しかけると、認識の途中結果を受信した時点で再生と生成を停止し、次の発話の処理に移る。この割り込みは、[ロードマップ](roadmap.md)の 5-2 で実装する。現在の main では、AIAvatar が要求を受けた時点から対話が終わるまで、マイクの音声を /ws/stt に送らない（SrdMicrophone が音声を渡さず、ListenerSession がサーバーのセッションを破棄して接続し直す。ChatdollKit の MicrophoneMuteBy は None である。後述の「返答の処理中と再生中の発話」）。
 
 会話履歴は、バックエンドの api が、SQLite に context_id ごとに保存する。問い合わせのたびに、新しい順に 100 行（50 往復）までを LLM に渡す。履歴に有効期限は設定していない（[backend.md](backend.md)）。アプリでは、サーバーが返した context_id を、ChatdollKit の AIAvatarKitService がメモリー上に保持し、10 分間発話が無いと破棄する（contextTimeout 600 秒）。あわせて、ConversationContextStore が、成功した返答の context_id を Unity の PlayerPrefs に保存し、次回の起動後、最初の要求に付与する（ChatdollKit が context_id を保持していない間だけ）。そのため、アプリを開いたまま 10 分間発話が無いと、新しい会話になる。一方、アプリを閉じて開き直した場合は、10 分を過ぎていても、前の会話の続きになる（保存した値は、経過時間を確認せずに、起動後の最初の要求に付与するため）。サーバーに無い context_id を付与した場合（ボリュームを再作成した場合など）は、サーバーが新しい context_id を返し、保存した値もそれで上書きされる（エラーにはならない）。アプリを再インストールすると PlayerPrefs が消え、新しい会話になる。
 
@@ -158,7 +158,7 @@ AVAudioEngine のマイク入力で voice processing（inputNode.setVoiceProcess
 
 ほかの経路（ELF-MN1 の経路を含む USB と HDMI、イヤホン、Bluetooth、受話口）では、有効化を試みない。有効にした経路から別の経路に変わった場合は、経路変更の通知を受けてエンジンを停止し、エンジンを再開する処理（restartEngineIfStopped）の中で voice processing を無効にする。受話口を対象から除いているのは、defaultToSpeaker を指定しており、返答の音声が受話口から出力されるのは意図した経路ではないためである。
 
-ELF-MN1 の経路で voice processing を有効にすると、iOS は、入力を USBAudio から builtInMic（VoiceChat、48000Hz）に変える。ビルド 414 では、有効にした直後にこの経路に変わった。Apple Developer Forums の thread 125457 にも、VoiceProcessingIO を使うと USB の機器が availableInputs と currentRoute から消える、という報告がある（Apple の回答は無い）。Apple の文書（AVAudioSession.Mode.voiceChat）は、voiceChat が使える経路を絞るとだけ書いており、USB を外すとは書いていない。利用者は、ELF-MN1 に映るキャラクターに向かって話すので、ELF-MN1 を接続している間は、iPad の内蔵マイクでは聞き取らない。返答の間は Listener を止めるので、エコーキャンセルを使う場面も無い。そのため、ELF-MN1 の経路では voice processing を有効にしない（Item 47 の再設計で、ビルド 422 までの「起動ごとに 1 回だけ有効にして、内蔵マイクに変わったら外す」処理を削除した）。入力は、voice processing の自動の音量調整を通らない。ビルド 414 では、ELF-MN1 のマイクで拾った声の peak が −34〜−44 dBFS で、雑音との差は約 8 dB だった。
+ELF-MN1 の経路で voice processing を有効にすると、iOS は、入力を USBAudio から builtInMic（VoiceChat、48000Hz）に変える。ビルド 414 では、有効にした直後にこの経路に変わった。Apple Developer Forums の thread 125457 にも、VoiceProcessingIO を使うと USB の機器が availableInputs と currentRoute から消える、という報告がある（Apple の回答は無い）。Apple の文書（AVAudioSession.Mode.voiceChat）は、voiceChat が使える経路を絞るとだけ書いており、USB を外すとは書いていない。利用者は、ELF-MN1 に映るキャラクターに向かって話すので、ELF-MN1 を接続している間は、iPad の内蔵マイクでは聞き取らない。返答の間は音声を /ws/stt に送らないので、エコーキャンセルを使う場面も無い。そのため、ELF-MN1 の経路では voice processing を有効にしない（Item 47 の再設計で、ビルド 422 までの「起動ごとに 1 回だけ有効にして、内蔵マイクに変わったら外す」処理を削除した）。入力は、voice processing の自動の音量調整を通らない。ビルド 414 では、ELF-MN1 のマイクで拾った声の peak が −34〜−44 dBFS で、雑音との差は約 8 dB だった。
 
 エンジンを再開するたびに、停止しているエンジンに対して voice processing を有効にし、状態（enabled、bypassed）と、オーディオセッションの mode と経路、availableInputs をログに出力する。無効にする規則は 1 つである。次のいずれかに当たる場合に無効にする。有効にできない。有効にするとエンジンを開始できない。有効にしたあと、入力の形式が 0Hz か 0ch のまま 3 秒続く。有効にした経路から変わった。この場合は、voice processing を無効にしてマイクを開始する（導入前と同じ動作）。オーディオセッションの mode が変わっていれば、元の設定に戻す。ログには、enabled=false と理由を出力する。経路の入力か出力が空の間は、有効にも無効にもせず、3 秒も数えない。
 
@@ -207,7 +207,7 @@ sequenceDiagram
   W-->>A: 音声
   A-->>C: WAV
   C->>U: 再生・口パク・表情・吹き出し
-  Note over U,C: ここから下は 5-2 で入れる割り込み（いまの main では、返答の間は聞き取りを止めている）
+  Note over U,C: ここから下は 5-2 で入れる割り込み（いまの main では、返答の間は音声を送らない）
   U->>S: 返答の途中で話しかける
   A-->>S: partial を受信
   C->>C: 再生と生成を止め、次の発話へ

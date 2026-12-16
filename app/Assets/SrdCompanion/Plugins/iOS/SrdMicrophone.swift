@@ -182,7 +182,7 @@ final class SrdMicrophone: @unchecked Sendable {
         node.removeTap(onBus: 0)
         // voice processing を試すのは、内蔵の経路（VoiceRoute）だけ。ELF-MN1 の経路（入力が USBAudio、出力が HDMIOutput）では、
         // 有効にすると iOS が入力を内蔵マイクに変える（ビルド 414）。利用者は ELF-MN1 に映るキャラクターに向かって話し、返答の間は
-        // Listener を止めるので、使う場面が無い。ほかの経路（USB と HDMI、イヤホン、Bluetooth）で使えるかは Apple の文書で
+        // 音声をためない（setListening）ので、使う場面が無い。ほかの経路（USB と HDMI、イヤホン、Bluetooth）で使えるかは Apple の文書で
         // 確認できておらず、voice processing を追加する前と同じ動作のままにする。
         // 受話口（builtInReceiver）も試さない。defaultToSpeaker を付けているので、返答の声が受話口から出るのは意図した
         // 経路ではなく、そこで有効にしたままにすると、声が受話口から出る状態を保つことになる。
