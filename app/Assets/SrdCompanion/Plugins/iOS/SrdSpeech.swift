@@ -100,7 +100,7 @@ final class SrdSpeech: @unchecked Sendable {
     // 区切りの直後の発話 5 回がすべて「区切ってから 0.00 秒で次の発話が始まった」）。捨てる位置は、確定の語の終わりと、
     // 語が無い間は、本文用の resultsFinalizationTime（文書:「The audio input time up to which results from this module have
     // been finalized」。その位置より前に、今後認識される語の終わりは来ない）で決める。語が無く VAD が発話を検出していない
-    // 間は、渡した位置から vadMaxSpeechSeconds より古い分も捨てる（trimRetained）。
+    // 間は、渡した位置から vadMaxSpeechSeconds より古い分も破棄する（trimRetained）。
     private var retained: [(buffer: AVAudioPCMBuffer, startFrame: Int64)] = []
     // pending の先頭に置いた、retained から渡し直す分の件数。startPipeline が、ためた分と分けてログに出す。
     private var headCount = 0
@@ -110,7 +110,7 @@ final class SrdSpeech: @unchecked Sendable {
     // 時点でログに出す（無音の間に resultsFinalizationTime が進むかは文書に無く、実機のログで確認するため）。
     private var finalizationTrimmedThrough: Double?
     private var finalizationTrimLogged = false
-    // いまの発話で、語が無く VAD が発話を検出していないので vadMaxSpeechSeconds より古い保持を捨てたことを、ログに出したか。
+    // いまの発話で、語が無く VAD が発話を検出していないので vadMaxSpeechSeconds より古い保持を破棄したことを、ログに出したか。
     private var idleTrimLogged = false
     // 聞き取りを止めたときに捨てた、retained の秒（聞き取りに戻すときの discarded の行に出す）。
     private var droppedRetainedSeconds: Double = 0
@@ -627,7 +627,7 @@ final class SrdSpeech: @unchecked Sendable {
             self?.emit("app", "バックグラウンドに回った")
         }
         // retained は、無音の間は trimRetained が vadMaxSpeechSeconds までに抑える。発話の途中は抑えないので、iOS がメモリ不足を
-        // 知らせたとき（UIApplication.didReceiveMemoryWarningNotification）にも捨てる。retained は、
+        // 知らせたとき（UIApplication.didReceiveMemoryWarningNotification）にも破棄する。retained は、
         // マイクのスレッド（feed）と区切りの Task（finishTurn、startPipeline）からも触るが、どれも lock の中だけで触るので、
         // ここでも lock を取ってから捨てる。pending（解析器が無い間にためた音声）は捨てない。
         center.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main) { [weak self] _ in
@@ -1036,11 +1036,12 @@ final class SrdSpeech: @unchecked Sendable {
         value > 0 ? max(-99, Int((20 * log10(value)).rounded())) : -99
     }
 
-    // lock の中で呼ぶ。retained のうち、次の区切りで渡し直さない前の分を捨てる。語の無い間に resultsFinalizationTime か
-    // vadMaxSpeechSeconds で捨てたのが、その発話で初めてなら、ログの 1 行を返す。
-    // 区切りで渡し直すのは、最後の語が終わった位置か、VAD が返した区間が終わった位置より後の音声だけ（finishTurn）。語が無く、VAD が発話を
-    // 検出していない間は、どちらの位置も、これから始まる発話の中か、直前に終わった VAD の区間の終わり（声の終わりから約 0.4 秒で
-    // 返る）に来る。1 つの発話は vadMaxSpeechSeconds より長くならないので、渡した位置からそれより古い音声は渡し直さない。
+    // lock の中で呼ぶ。retained のうち、次の区切りで渡し直さない前の分を破棄する。語の無い間に resultsFinalizationTime か
+    // vadMaxSpeechSeconds で破棄したのが、その発話で初めてなら、ログの 1 行を返す。
+    // vadMaxSpeechSeconds で破棄する対象は、語が 1 件も出ず、VAD も発話を検出していない状態で、渡した位置から 20 秒より古く
+    // なった音声だけである。語が出ている発話の音声は対象にならない。20 秒は実測ではなく、sherpa-onnx の VAD の設定値
+    // （maxSpeechDuration）で、VAD が検出した区間にしか掛からない。VAD が検出しない発話もある（ELF-MN1 の経路では、ビルド 414 の
+    // 6 件中 3 件）。実測の根拠は、ビルド 383〜414 で区切った 30 件で、区切った位置から渡し直しの起点までが最大 6.68 秒だったこと。
     // この上限が無いと、無音の間は保持が増え続ける（ビルド 414 で、80 分の無音の間に 4,827.5 秒）。
     private func trimRetained(vadSpeaking: Bool) -> String? {
         enum Basis { case word, finalization, idle }
@@ -1075,11 +1076,11 @@ final class SrdSpeech: @unchecked Sendable {
             finalizationTrimmedThrough = through
             guard !finalizationTrimLogged else { return nil }
             finalizationTrimLogged = true
-            return "語が出る前に、本文用の resultsFinalizationTime（\(Self.seconds(through)) 秒）より前の保持を捨てた。保持している音声 \(Self.seconds(retainedSeconds)) 秒"
+            return "語が出る前に、本文用の resultsFinalizationTime（\(Self.seconds(through)) 秒）より前の保持を破棄した。保持している音声 \(Self.seconds(retainedSeconds)) 秒"
         case .idle:
             guard !idleTrimLogged else { return nil }
             idleTrimLogged = true
-            return "語が無く VAD が発話を検出していないので、vadMaxSpeechSeconds（\(Self.seconds(Double(Self.vadMaxSpeechSeconds))) 秒）より古い保持（\(Self.seconds(through)) 秒より前）を捨てた。保持している音声 \(Self.seconds(retainedSeconds)) 秒"
+            return "語が無く VAD が発話を検出していないので、vadMaxSpeechSeconds（\(Self.seconds(Double(Self.vadMaxSpeechSeconds))) 秒）より古い保持（\(Self.seconds(through)) 秒より前）を破棄した。保持している音声 \(Self.seconds(retainedSeconds)) 秒"
         }
     }
 
