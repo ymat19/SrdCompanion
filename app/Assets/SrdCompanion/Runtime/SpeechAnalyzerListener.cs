@@ -63,6 +63,10 @@ namespace SrdCompanion
         double? vadStartPosition;
         // 最後に受け取った出来事の、Swift の時間軸の位置。
         double latestPosition;
+        // 聞き取りに戻したときの latestPosition。VAD の発話区間の長さは、区間の開始ではなく、この位置以降で数える。Swift は
+        // 聞き取りに戻すときに、戻す前の音声を次の発話に使わない（SrdSpeech.swift の resetUtterance(boundary:)）。区間の開始から
+        // 数えると、ミュート中から続く区間で、解除した直後に OnBargeIn を呼ぶためである。
+        double listeningResumedPosition = double.MinValue;
 
         // 話し終えたかの値は、ChatdollKit の AIAvatar が会話の状態ごとに渡す（Awake で待機中の値、状態が変わるたびにその
         // 状態の値）。SpeechListenerBase.ChangeSessionConfig と同じく、float.MinValue の引数は前の値のままにする。
@@ -118,6 +122,7 @@ namespace SrdCompanion
             var listening = ShouldListen;
             if (listening == IsRecording) return;
             IsRecording = listening;
+            if (listening) listeningResumedPosition = latestPosition;
             Debug.Log($"[SpeechAnalyzerListener] {(listening ? "聞き取りに戻した" : "聞き取りを止めた")}: {reason}（ミュート {muted}、試し聞き {previewing}）");
 #if UNITY_IOS && !UNITY_EDITOR
             SrdSpeech_SetListening(listening ? 1 : 0);
@@ -168,14 +173,15 @@ namespace SrdCompanion
 
         void CheckVadBargeIn()
         {
-            if (!replyPlaying || vadBargeInTriggered || vadStartPosition is not double start) return;
+            if (!ShouldListen || !replyPlaying || vadBargeInTriggered || vadStartPosition is not double segmentStart) return;
+            var start = Math.Max(segmentStart, listeningResumedPosition);
             var duration = (float)(latestPosition - start);
             var shouldBargeIn = BargeInCondition != null
                 ? BargeInCondition(null, duration)
                 : duration >= BargeInMinDuration;
             if (!shouldBargeIn) return;
             vadBargeInTriggered = true;
-            Debug.Log($"[SpeechAnalyzerListener] OnBargeIn を呼んだ: 条件 VAD の発話区間、{duration:F2} 秒（開始 {start:F2} 秒）、返答の音声の再生中 {replyPlaying}、{DescribeDialog()} [位置 {latestPosition:F2} 秒]");
+            Debug.Log($"[SpeechAnalyzerListener] OnBargeIn を呼んだ: 条件 VAD の発話区間、{duration:F2} 秒（数え始めた位置 {start:F2} 秒、区間の開始 {segmentStart:F2} 秒）、返答の音声の再生中 {replyPlaying}、{DescribeDialog()} [位置 {latestPosition:F2} 秒]");
             OnBargeIn?.Invoke();
         }
 

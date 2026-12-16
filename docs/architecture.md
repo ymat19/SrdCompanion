@@ -164,12 +164,16 @@ AVAudioSession の設定か有効化（setCategory か setActive(true)）に失�
 | 区間 | 条件 | ChatdollKit の出典 |
 |---|---|---|
 | 返答の音声が鳴っていない間（生成中、文と文の間、待機中） | 表示用の途中経過が 2 文字以上。発話ごとに 1 回（Swift が区切って空の partial を送ったら戻す） | AIAvatarKitStreamSpeechListener の BargeInMinTextLength（既定値 2）。final で戻す |
-| 返答の音声が鳴っている間 | sherpa-onnx の VAD の発話区間が、開始から 1.5 秒続いた。区間ごとに 1 回。長さは、Swift の時間軸の位置（vadStart の行の位置から、最後に受け取った出来事の位置まで）で測る | SpeechListenerBase の BargeInMinDuration（既定値 1.5）。録音の長さ（RecordDuration）で判断し、録音ごとに 1 回 |
+| 返答の音声が鳴っている間 | sherpa-onnx の VAD の発話区間が、開始から 1.5 秒続いた。区間ごとに 1 回。長さは、Swift の時間軸の位置（vadStart の行の位置から、最後に受け取った出来事の位置まで）で測る。音声認識を再開したあとは、再開した位置より前を数えない（下の「音声認識の停止中の割り込み」） | SpeechListenerBase の BargeInMinDuration（既定値 1.5）。録音の長さ（RecordDuration）で判断し、録音ごとに 1 回 |
 
   Swift は、VAD が発話区間に入ったときに vadStart、出たときに vadEnd の出来事を C# に送る。ChatdollKit の README の「Custom Barge-in Condition」は、この 2 つを、ストリームのリスナーとそれ以外のリスナーの既定の条件としている。返答の音声が鳴っている間は SpeechAnalyzer に渡さず途中経過が出ないので、VAD の発話区間を SpeechListenerBase の録音とみなす。ChatdollKit の README の「Using Silero VAD」の手順でも、SpeechListenerBase の録音は Silero VAD が声と判断した区間で始まる。
 - **生成中の後続の発話**: 区切った発話は、AIAvatar.OnSpeechListenerRecognized が DialogProcessor.StartDialogAsync に渡す。StartDialogAsync は、既定の overwrite で進行中の返答を止める。バックエンドの AIAvatarKit は、前の要求から 3.0 秒以内に届いた要求を、前の要求の文とつないで LLM に渡す（[backend.md](backend.md) の merge_request_threshold）。利用者の吹き出しは、発話ごとに表示する（ChatdollKit の README の「Consecutive Request Merging」と同じ）。
 - **破棄する発話**: 音声認識の停止中（ミュート中、試聴中）は、Swift が音声を SpeechAnalyzer に渡さない。C# のキューに残っていた発話も ChatdollKit に渡さず、件数と文字数をログに出力する。
 - **音声認識を再開する条件**: ミュート中でなく、試聴の再生中でないこと。この条件は、SpeechAnalyzerListener の 1 か所で判断する。
+- **音声認識の停止中の割り込み**（Item 56）: 音声認識の停止中（ミュート中、試聴中）は、SpeechAnalyzerListener が OnBargeIn を呼ばない。途中経過は、Swift が SpeechAnalyzer に音声を渡さないので出ない。VAD は停止中も動き、vadStart と vadEnd を C# に送るので、CheckVadBargeIn が音声認識を再開する条件（ShouldListen）を見て呼ばない。停止中に返答の再生を止める手段は、画面の「止める」のボタンだけである。
+  - 停止中に始まった VAD の発話区間が、再開したあとも続く場合は、再開した位置から 1.5 秒で呼ぶ。Swift は、再開するときに、それより前の音声を次の発話に使わない（SrdSpeech.swift の setListening が resetUtterance(boundary:) を呼ぶ）。VAD の経路も、同じく再開した位置より後だけで数える。
+  - 再開した位置には、C# が最後に処理した出来事の位置（latestPosition）を使う。Swift が実際に音声認識を再開した位置との差の分だけ、再開の直後の割り込みが早くなる。差は実機で測っていない。
+  - 停止中に呼ばなかったことは、ログに出力しない。停止と再開は、SpeechAnalyzerListener が「聞き取りを止めた」「聞き取りに戻した」の行に出力する。VAD の発話区間は、Swift が obsVad の行に出力する。この 2 つを並べて数える。OnBargeIn の行には、数え始めた位置と、区間が始まった位置を出力する。
 - **未確認**: ELF-MN1 の経路で、返答の再生中に利用者の声を VAD が検出する率（返答が鳴っていない間も、ビルド 414 の 6 件中 3 件で VAD は開始を返さなかった）。isPlaying が false になったあとの出力の遅れで、返答の音声が SpeechAnalyzer に渡り、返答が止まる回数。どちらも、デプロイのあとに、OnBargeIn の行、obsVad の開始の行、「AudioSource の再生が終わった」の行、partial の行で数える。後続の発話をまとめた回数は、api のログには出力されないので、[backend.md](backend.md) の手順で chat_histories から数える。
 - **削除した処理**: ビルド 383〜388 では、返答の音声を再生する前に確定した後続の発話を前の発話と連結して送り直し、利用者の吹き出しを連結後の文に書き換えていた。どちらも ChatdollKit の手段ではなく、根拠を確認しないまま決めたものだったので、削除した。
 
