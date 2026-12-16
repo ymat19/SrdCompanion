@@ -114,7 +114,10 @@ namespace SrdCompanion
             }
             if (!connected)
             {
-                Debug.LogError($"[SRD] ELF-MN1 の画面が見えているのに、つなげなかった（Display.displays.Length: {Display.displays.Length}）");
+                if (errorInAttempt == SRDApplicationContext.SRDErrorType.ERROR_DEVICE_NOT_FOUND)
+                    Debug.LogWarning($"[SRD] 接続の途中で ELF-MN1 の画面が消えたので、つなげなかった（Display.displays.Length: {Display.displays.Length}）");
+                else
+                    Debug.LogError($"[SRD] ELF-MN1 の画面が見えているのに、つなげなかった（Display.displays.Length: {Display.displays.Length}）");
                 // エラーの知らせが無いまま失敗する経路は 3 つある。SelectDevice の結果が SUCCESS 以外（プラグインが「Unknown
                 // error has occurred.」などを LogWarning に出す）、Init の失敗（「Failed to allocate session」など）、StartConnection
                 // の失敗（「Session is not running!」）である。どれかは、プラグインが出す行で見分ける。知らせが
@@ -175,7 +178,16 @@ namespace SrdCompanion
 
         void OnError(SRDApplicationContext.SRDErrorType error)
         {
-            Debug.LogError($"[SRD] ELF-MN1 のプラグインがエラーを知らせた: {error}");
+            // ELF-MN1 が無くなったことだけを示す 2 種類は、表示先を自動で切り替える処理では通常の動作なので、Sentry のイベント（LogError）にしない。
+            // プラグイン v3.0.0.11040 のモバイルの経路では、ERROR_DEVICE_NOT_FOUND を知らせるのは SRDMobileWindowController.SelectSRDisplay
+            // の Display.displays.Length < 2 だけで、TryConnect は画面が 2 つ見えてから呼ぶので、接続の途中で画面が消えた場合に限られる。
+            // ERROR_DEVICE_LOST を知らせるのは PortraitSRDManager.OnUpdate の ConnectedDeviceCount <= 0 だけである。
+            // ほかの種類は切断以外の原因でも来るので、LogError のままにする。プラグインを更新したら、この前提を読み直す。
+            if (error == SRDApplicationContext.SRDErrorType.ERROR_DEVICE_NOT_FOUND
+                || error == SRDApplicationContext.SRDErrorType.ERROR_DEVICE_LOST)
+                Debug.LogWarning($"[SRD] ELF-MN1 のプラグインがエラーを知らせた: {error}");
+            else
+                Debug.LogError($"[SRD] ELF-MN1 のプラグインがエラーを知らせた: {error}");
             if (connecting) errorInAttempt = error;
             if (error == SRDApplicationContext.SRDErrorType.ERROR_DEVICE_LOST
                 || error == SRDApplicationContext.SRDErrorType.ERROR_CONNECTION_LOST
