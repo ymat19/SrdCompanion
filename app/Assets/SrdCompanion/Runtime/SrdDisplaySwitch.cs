@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using SRD.Core;
 using SRD.Utils;
 using UnityEngine;
@@ -26,6 +27,9 @@ namespace SrdCompanion
         int attempts;
         float lastAttemptAt = -1;
         SRDApplicationContext.SRDErrorType? errorInAttempt;
+        // ネイティブは、この起動で接続したことがある（g_active_display_mode が空でない）と、8 の判定をしない。
+        // その状態はアプリから読めないので、代わりに OnReady の回数を出す。
+        int connections;
 
         void Start()
         {
@@ -87,6 +91,7 @@ namespace SrdCompanion
             connecting = true;
             manager.gameObject.SetActive(true);
             attempts++;
+            BeginScreenAttempt();
             var startedAt = Time.realtimeSinceStartup;
             var sinceLast = lastAttemptAt < 0 ? "初回" : $"前回の試行から {startedAt - lastAttemptAt:F1} 秒";
             lastAttemptAt = startedAt;
@@ -115,13 +120,15 @@ namespace SrdCompanion
                 // の失敗（「Session is not running!」）である。どれかは、プラグインが出す行で見分ける。知らせが
                 // ERROR_NOT_ALLOW_USB_CONNECTION なら、SelectDevice は成功したが、5 秒待っても機器の状態が DEVICE_READY に
                 // ならなかった経路である（SelectSRDisplay）。
-                // ビルド 392 の 11:07:06 UTC に画面の数が 2、3、2 と変わったので、画面ごとの大きさと有効かも出す。
+                // 6 と 8 の区別には、ネイティブが判定に使う UIScreen の値を出す（SrdScreenLog.mm）。Display の systemWidth は
+                // 出さない。2 枚目の Display で読むと、Unity の DisplayManager.mm（UnityDisplayManager_DisplaySystemResolution）が
+                // EnsureDisplayIsInited を呼び、その画面の view を作るため。
                 var runtime = manager.GetRuntimeVersion(out var runtimeVersion);
-                var displays = string.Join("、", System.Array.ConvertAll(Display.displays, d => $"{d.systemWidth}x{d.systemHeight} active={d.active}"));
+                var active = string.Join("、", System.Array.ConvertAll(Display.displays, d => d.active.ToString()));
                 Debug.Log($"[SRD] 接続の失敗の詳細: 試行 {attempts} 回目、ConnectAsync に {Time.realtimeSinceStartup - startedAt:F2} 秒、"
                     + $"台数: {SRDApplicationContext.ConnectedDeviceCount}、Display.displays.Length: {Display.displays.Length}、"
                     + $"この試行の間に知らされたエラー: {errorInAttempt?.ToString() ?? "なし"}、GetRuntimeVersion: {runtime}（{runtimeVersion}）、"
-                    + $"Display.displays: [{displays}]");
+                    + $"Display.displays の active: [{active}]、この起動の接続 {connections} 回、{DescribeScreens()}");
                 Release("接続できなかった");
                 return;
             }
@@ -130,6 +137,7 @@ namespace SrdCompanion
 
         void OnReady()
         {
+            connections++;
             // OnReady は ConnectAsync の中で、初期化を待ったあとに呼ばれる。その間に ELF-MN1 が抜けて Release したあとでも
             // 呼ばれるので、台数を見直す（プラグインの PortraitSRDManager.OnUpdate も、台数 0 で Disconnect する）。
             if (SRDApplicationContext.ConnectedDeviceCount == 0)
@@ -139,7 +147,7 @@ namespace SrdCompanion
             }
             manager.GetRuntimeVersion(out var runtimeVersion);
             manager.GetDisplayVersion(out var displayVersion);
-            Debug.Log($"[SRD] 接続した: runtime {runtimeVersion} display {displayVersion}");
+            Debug.Log($"[SRD] 接続した: runtime {runtimeVersion} display {displayVersion}、{DescribeScreens()}");
             screenCamera.cullingMask = 0;
             ConnectionChanged.Invoke(true);
             // ネイティブの同期の呼び出しが ELF-MN1 の応答を待つかは分からないので、表示の切り替えのあとに置く。
@@ -176,6 +184,30 @@ namespace SrdCompanion
                 Release(error.ToString());
             }
         }
+
+        static void BeginScreenAttempt()
+        {
+#if UNITY_IOS && !UNITY_EDITOR
+            SrdScreen_BeginAttempt();
+#endif
+        }
+
+        static string DescribeScreens()
+        {
+#if UNITY_IOS && !UNITY_EDITOR
+            return SrdScreen_Describe();
+#else
+            return "UIScreen: iOS の実機でだけ読む";
+#endif
+        }
+
+#if UNITY_IOS && !UNITY_EDITOR
+        [DllImport("__Internal")]
+        static extern void SrdScreen_BeginAttempt();
+
+        [DllImport("__Internal")]
+        static extern string SrdScreen_Describe();
+#endif
 
         void Release(string reason)
         {

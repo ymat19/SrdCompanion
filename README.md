@@ -13,6 +13,7 @@ Spatial Reality Display（Sony ELF-MN1）向けの AI コンパニオンであ�
 | Swift プラグイン | SpeechAnalyzer を ChatdollKit に接続する |
 | VAD による区切り（Item 47） | Swift プラグインが、変換後の音声を sherpa-onnx の SherpaOnnxVoiceActivityDetectorWrapper（モデルは silero-vad v6.2.1）に渡し、VAD が返した発話区間の終わりでも発話を区切る。確定した区間はログに出力する。sherpa-onnx は、XcodePostprocess が Swift Package として UnityFramework にリンクする |
 | 表示先の切り替え | ELF-MN1 と端末の画面とで、表示先を切り替える |
+| ELF-MN1 の接続の失敗を見分けるログ（Item 40） | SrdScreenLog.mm が、UIKit の `[UIScreen screens]` の数、各画面の `nativeBounds`、接続の試行中に受けた UIScreen の通知を、1 行の文字列で返す。SrdDisplaySwitch が、DllImport でこの文字列を読み、「[SRD] 接続の失敗の詳細」と「[SRD] 接続した」の行に付ける。読み方は [docs/development.md](docs/development.md#elf-mn1-の接続の失敗を読む) に書いている |
 | View Space に収める計算 | アバター全体が ELF-MN1 の View Space に収まるように、大きさと位置を計算する |
 | 部屋の壁と床 | View Space の箱の面に配置する。部屋の面、マテリアル、スポットライト、ライトの設定値は、Unity の Prefab（Room.prefab）で定義する。コードは、ELF-MN1 を接続するたびに面を箱に合わせる数十行だけを RoomFaces に書く |
 | 実行時に VRM を読み込む処理 | UniVRM の VrmUtility で VRM を読み込み、ChatdollKit の ModelController に渡す数行 |

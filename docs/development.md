@@ -48,6 +48,36 @@ mise exec -- sentry issue view tmp-on/SRDCOMPANION-APP-1                # 1 件�
 mise exec -- sentry log list tmp-on/srdcompanion-backend --limit 50     # ログ。-q 'severity:error' で絞る。log tail で流し続ける
 ```
 
+### ELF-MN1 の接続の失敗を読む
+
+SRD プラグイン v3.0.0.11040 の iOS 用ネイティブ（libsmall_srd_runtime.a）では、SrdXrInit が 6 と 8 を次の条件で返す。この条件は、逆アセンブルして読んだもので、Sony の文書には無い。プラグインのバージョンが変わったら、条件を読み直す。
+
+| 値 | ネイティブの判定条件 |
+|---|---|
+| 6 | `[UIScreen screens].count < 2` |
+| 8 | `[UIScreen screens][1].nativeBounds` が 1920x1080 でも 3840x2160 でもなく、かつ g_active_display_mode が空 |
+
+SrdDisplaySwitch は、「[SRD] 接続の失敗の詳細」の行に、SrdScreenLog.mm が返す次の値を出力する。「[SRD] 接続した」の行にも、同じ UIScreen の値を出力する。
+
+| 項目 | 内容 |
+|---|---|
+| この起動の接続 | この起動で OnSRDManagerReadyEvent を受けた回数。g_active_display_mode が空かは、アプリから読めないので、この回数で代える |
+| UIScreen: count | 値を読んだ時点の `[UIScreen screens].count` |
+| UIScreen の [ ] | 各 UIScreen の `nativeBounds`（`番号: 幅x高さ`） |
+| 試行中の通知 | 試行の開始（SrdScreen_BeginAttempt）から値を読むまでに受けた UIScreenDidConnectNotification、UIScreenDidDisconnectNotification、UIScreenModeDidChangeNotification と、試行の開始からのミリ秒 |
+
+Sentry で「[SRD] 接続の失敗の詳細」を検索する。ビルド 392 と同じ経路（開始から約 130 ms で「Unknown error has occurred.」、知らされたエラーなし）の行について、上から順に当てはめる。
+
+| # | ログの値 | 判定 |
+|---|---|---|
+| 1 | 試行中の通知が 1 件以上ある | 確定できない。SrdXrInit が読んだ時点の値が、出力した値と違う可能性がある。通知の時刻を、「Unknown error has occurred.」の時刻と比べる |
+| 2 | UIScreen の count が 2 未満 | 6 |
+| 3 | この起動の接続が 0 回で、画面 1 の nativeBounds が 1920x1080 でも 3840x2160 でもない | 8 |
+| 4 | この起動の接続が 1 回以上で、画面 1 の nativeBounds が 1920x1080 でも 3840x2160 でもない | 確定できない。g_active_display_mode が空かを、アプリから読めないため |
+| 5 | 1〜4 のどれにも当たらない | 6 でも 8 でもない。2、5、platform_SrdXrInit の失敗を、逆アセンブルで読み直す |
+
+1 の判定は、次の前提（仮説）に依る。UIKit は、`[UIScreen screens]` と `nativeBounds` の変更を、メインスレッドで通知と同じ順序で反映する。iOS の Unity では、C# の TryConnect、プラグインの SelectDevice、UIScreen の通知は、すべてメインスレッドで動く。この前提は、Apple の文書では確認していない。
+
 ## Unity で確認する
 
 エディタのログ（-logFile の出力）には、ログインしたメールアドレス、アクセストークンの先頭、シリアル、マシンの ID が出力される。そのため、読むときは必ず `grep -av -iE 'logged in|token|serial|password|licens|machine|@' <ログ> | grep -aE '<見たい語>'` の形式で、認証に関わる行を除外してから読む。これ以外の方法（cat、tail、less、認証の行を除外しない grep）では読まない。
