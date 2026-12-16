@@ -10,8 +10,7 @@ Spatial Reality Display（Sony ELF-MN1）向けの AI コンパニオンであ�
 
 | 自前で実装するもの | 内容 |
 |---|---|
-| Swift プラグイン | SpeechAnalyzer を ChatdollKit に接続する |
-| VAD による区切り（Item 47） | Swift プラグインが、変換後の音声を sherpa-onnx の SherpaOnnxVoiceActivityDetectorWrapper（モデルは silero-vad v6.2.1）に渡し、VAD が返した発話区間の終わりでも発話を区切る。確定した区間はログに出力する。sherpa-onnx は、XcodePostprocess が Swift Package として UnityFramework にリンクする |
+| マイクの接続（SrdMicrophone） | Swift プラグイン（SrdMicrophone.swift）が AVAudioEngine でマイクの音声を録り、16000Hz、1ch に変換する。C# の SrdMicrophone が、ChatdollKit の IMicrophoneProvider として、その音声を MicrophoneManager に渡す。MicrophoneManager の音声は、ChatdollKit の AIAvatarKitStreamSpeechListener がバックエンドの /ws/stt に送る（Item 47） |
 | 表示先の切り替え | ELF-MN1 と端末の画面とで、表示先を切り替える |
 | View Space に収める計算 | アバター全体が ELF-MN1 の View Space に収まるように、大きさと位置を計算する |
 | 部屋の壁と床 | View Space の箱の面に配置する。部屋の面、マテリアル、スポットライト、ライトの設定値は、Unity の Prefab（Room.prefab）で定義する。コードは、ELF-MN1 を接続するたびに面を箱に合わせる数十行だけを RoomFaces に書く |
@@ -54,7 +53,7 @@ Spatial Reality Display（Sony ELF-MN1）向けの AI コンパニオンであ�
 
 ### 音声・会話
 
-音声には Aniwaffle の Nagi を使う。音声認識は iOS 端末上の SpeechAnalyzer で行い、確定した文だけをバックエンドへ送る。LLM には、サブスクリプション（OAuth トークン）の Claude を使う。AIAvatarKit からは、自前の中継サーバーを介して、OpenAI 互換 API として呼び出す。会話履歴はバックエンドが保持し、再接続しても引き継ぐ。
+音声には Aniwaffle の Nagi を使う。話し終えたかの判断と音声認識は、バックエンドの AIAvatarKit（/ws/stt）で行う。アプリは、マイクの音声を、自宅の LAN にあるバックエンドに送り続ける（返答の間、ミュートの間、試し聞きの間は送らない）。LLM には、サブスクリプション（OAuth トークン）の Claude を使う。AIAvatarKit からは、自前の中継サーバーを介して、OpenAI 互換 API として呼び出す。会話履歴はバックエンドが保持し、再接続しても引き継ぐ。
 
 マイクは常に有効にしておく。利用者が話しかけると、返答の再生と生成を停止して割り込める。返答は文ごとに受信し、文ごとに音声を合成して順に再生するため、全文がそろう前に話し始める。利用者の発話と返答は、吹き出しに表示する。
 
@@ -70,7 +69,7 @@ VRM モデル（VRM 0.x）は利用者が用意し、リポジトリには含め
 
 ### 開発・デプロイ
 
-シークレットは 1Password に保管し、リポジトリには参照だけを書く。ネットワーク構成も、リポジトリには書かない。VRM、Sony 製の Unity プラグイン、試聴用の音声、VAD のモデル（silero-vad v6.2.1）、署名用の証明書は、非公開の素材リポジトリ（SrdCompanion-assets）に置き、ビルド時にだけインポートする。アプリは、main へのプッシュをきっかけに、TestFlight へデプロイされる（app/ か、ios-testflight が使うファイルを変更したプッシュだけ）。main にマージする前のブランチは、手動でワークフローをトリガーしてデプロイできる。バックエンドも、main へのプッシュをきっかけに、自宅のホストへデプロイされる（[docs/delivery.md](docs/delivery.md)）。MVP では、バックエンドを自宅の LAN 内からだけ利用する。利用者が自分のキーと VRM を用意すれば使える状態を目指す（ベストエフォート）。
+シークレットは 1Password に保管し、リポジトリには参照だけを書く。ネットワーク構成も、リポジトリには書かない。VRM、Sony 製の Unity プラグイン、試聴用の音声、署名用の証明書は、非公開の素材リポジトリ（SrdCompanion-assets）に置き、ビルド時にだけインポートする。アプリは、main へのプッシュをきっかけに、TestFlight へデプロイされる（app/ か、ios-testflight が使うファイルを変更したプッシュだけ）。main にマージする前のブランチは、手動でワークフローをトリガーしてデプロイできる。バックエンドも、main へのプッシュをきっかけに、自宅のホストへデプロイされる（[docs/delivery.md](docs/delivery.md)）。MVP では、バックエンドを自宅の LAN 内からだけ利用する。利用者が自分のキーと VRM を用意すれば使える状態を目指す（ベストエフォート）。
 
 ## 開発方針
 
