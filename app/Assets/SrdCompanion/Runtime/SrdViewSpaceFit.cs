@@ -14,14 +14,12 @@ namespace SrdCompanion
     // 幅と奥行きは中ほどに置く。
     // 揺れもの（SpringBone）と LookAtIK が回す分は、設定値から上限を導くと物理的に起きない向きまで含んで数倍に
     // なり、使えなかった（ローカルの IMERIS で、待機アニメーションの範囲 (0.39, 1.45, 0.37) m に対して (2.36, 2.79, 2.06) m）。
-    // その分は、接続中に実際の頂点と箱を比べるログ（Check）で、実機で測ってから決める。
+    // その分は含めない。接続中に実際の頂点と箱を比べたログ（ビルド 348 以降の 14,818 件）では、はみ出しは 72 件で、
+    // すべて縦、最大 0.37 mm だった。
     // 範囲はビルドのときに SceneBuilder が数えて extent に入れ、つながるたびに同じ大きさと位置を当てる。表示の途中では
     // 変えない。実行時に数えると、iPad で 6.7 秒、画面が止まった（ビルド 341）。
     public sealed class SrdViewSpaceFit : MonoBehaviour
     {
-        // 読み込み時の見積もりが実機で足りているかを確認する間だけ、接続中にこの間隔で実際の範囲と箱を比べる。
-        const float CheckInterval = 5f;
-
         const float Headroom = 0.1f;
 
         [SerializeField] PortraitSRDManager manager;
@@ -90,28 +88,6 @@ namespace SrdCompanion
             FitShadows(presence, watcher, boxMin, boxMax, ShadowResolution.High);
             Debug.Log($"[SRD] 表示の空間に合わせた: 箱 {box * scale:F3} m（SRDViewSpaceScale {scale:F2}、Presence の中の箱 {boxMax - boxMin:F4}）、"
                 + $"アバターの範囲 {size:F3} m（ビルド時に数えた範囲 {extent.size:F3} m）");
-            CancelInvoke(nameof(Check));
-            InvokeRepeating(nameof(Check), CheckInterval, CheckInterval);
-        }
-
-        // いまの姿勢（揺れものと LookAtIK を当てた後）の頂点を、いまの View Space の箱と比べる。Update の中で呼ばれ、
-        // そのときの骨は前のフレームの LateUpdate までを当てた姿勢である。
-        void Check()
-        {
-            if (!manager.IsConnectionActive || avatar == null)
-            {
-                CancelInvoke(nameof(Check));
-                return;
-            }
-            var presence = manager.Presence;
-            var rotation = presence.rotation;
-            var (boxMin, boxMax) = ViewSpaceBox();
-            var (lower, upper) = InFrame(rotation, new[] { presence.TransformPoint(boxMin), presence.TransformPoint(boxMax) });
-            var (min, max) = InFrame(rotation, BakedVertices(avatar.gameObject));
-            var outside = Vector3.Max(Vector3.Max(lower - min, max - upper), Vector3.zero);
-            // はみ出しはミリより小さいことがある（ビルド 341 で、収まっていないのに 3 桁では 0.000 と出た）。
-            Debug.Log($"[SRD] 確認: 収まっている: {outside == Vector3.zero}、はみ出し {outside * 1000f:F2} mm、"
-                + $"アバター {max - min:F3} m、箱 {upper - lower:F3} m");
         }
 
         // View Space の箱（Presence の中の座標）。DisplayEdges の 4 隅は Presence の子で、手前の下の辺と奥の上の辺なので、
