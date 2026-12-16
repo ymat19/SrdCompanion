@@ -140,6 +140,17 @@ sts = STSPipeline(
     voice_recorder_dir="/data/recorded_voices",
     # ChatdollKit は文ごとに /synthesize を呼ぶので、/chat の側で同じ文を合成すると二重になる。
     skip_tts_channels=[CHANNEL],
+    # 前の要求から 3.0 秒以内に届いた要求を、前の要求の文とつないで LLM に渡す（Item 47。要求を送ったあとに続けて話した
+    # 発話）。3.0 秒は AIAvatarKit 0.9.2 の CLI（cli/config.py の AIAVATAR_MERGE_REQUEST_THRESHOLD）の既定値で、
+    # STSPipeline の既定値 0.0 では無効になる。
+    # 同じ CLI が既定で有効にする use_invoke_queue と mute_on_barge_in は使わない。
+    # - use_invoke_queue: True にすると、_process_queue が同じ session の要求を 1 件ずつ処理するので、後続の要求は、
+    #   取り消された前の要求の _invoke_direct（LLM の生成）が終わるまでキューで待ち、返答が遅れる。既定値 False では、
+    #   後続の要求の _invoke_direct が stop_response で前の返答を止めてから始まる。
+    # - mute_on_barge_in: AIAvatarWebSocketServer の引数で、サーバーの VAD（sts.vad.on_recording_started）で返答を
+    #   止める。このアプリは AIAvatarHttpServer を使い、VAD は端末で動かす（sts.vad は SpeechDetectorDummy）ので、
+    #   AIAvatarHttpServer にこの引数は無い。割り込みは ChatdollKit の OnBargeIn が行う。
+    merge_request_threshold=3.0,
 )
 aiavatar = AIAvatarHttpServer(sts=sts, api_key=app_token, channel=CHANNEL)
 

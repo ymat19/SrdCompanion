@@ -39,6 +39,18 @@ flowchart LR
 
 /chat は、文を音声合成せず、テキストだけを返す。ChatdollKit は受信した文ごとに /synthesize を呼ぶため、/chat でも合成すると、同じ文を 2 回合成することになる。AIAvatarHttpServer は、この切り替えの指定を受け付けない。そのため、server.py で STSPipeline を直接構築し、skip_tts_channels に http を指定している。
 
+STSPipeline には、merge_request_threshold=3.0 を渡す（Item 47）。同じ session_id の要求が、前の要求から 3.0 秒以内に届くと、AIAvatarKit は、前の要求の文と後の要求の文を改行でつなぎ、merge_request_prefix の既定の文（`$Previous user's request and your response have been canceled. Please respond again to the following request:`）を先頭に付けて LLM に渡す（aiavatar/sts/pipeline.py の「Merge consecutive requests」）。進行中の返答は、後の要求の _invoke_direct が stop_response で止める。アプリが要求を送ったあとに利用者が続けて話した場合に、後続の発話を前の要求とまとめるためである。ChatdollKit の AIAvatarKitService は、アプリの起動中は同じ session_id を送る。3.0 秒は、AIAvatarKit 0.9.2 の CLI（cli/config.py の AIAVATAR_MERGE_REQUEST_THRESHOLD）の既定値である。STSPipeline の既定値は 0.0（無効）である。
+
+同じ CLI が既定で有効にする use_invoke_queue と mute_on_barge_in は、使わない。理由は server.py のコメントに書いた。use_invoke_queue を有効にすると、後続の要求は、取り消された前の要求の生成が終わるまでキューで待つ。mute_on_barge_in は AIAvatarWebSocketServer の引数で、AIAvatarHttpServer には無い。
+
+2026-12-17 に、ローカルで次を確認した。api のイメージを Item 47 の server.py でビルドし、relay の代わりに OpenAI 互換のスタブ（固定の 1 文を返す）を置いた。同じ session_id で /chat を 1 秒おいて 2 回、5 秒おいて 1 回送ると、2 回目の start の request_text だけに既定の文が付いた。
+
+まとめた回数は、api のログでは数えられない。「Merge consecutive requests」の行は aiavatar.sts.pipeline の INFO で、ルートロガーの WARNING に従うので出力されない（上の確認でも 0 行だった）。同じロガーは、要求の文も INFO で出力する（「Use text in request」）ので、このロガーを INFO にすると、会話の文が docker のログと Sentry に出る。そこで、chat_histories で既定の文を含む行の数を数える（文は出力しない。performance_records の request_text は、まとめる前の文なので数えられない）。
+
+```sh
+docker exec backend-api-1 python -c "import sqlite3; print(sqlite3.connect('/data/aiavatar.db').execute(\"select count(*), sum(serialized_data like '%\$Previous user''s request and your response have been canceled%') from chat_histories where created_at >= '<デプロイの時刻（UTC。例 2026-12-17 09:00:00）>'\").fetchone())"
+```
+
 /synthesize は、AIAvatarKit の SynthesizeRequest の定義どおり、text、language、style_info を受け取る。アプリは、返答の [face:名前] を `{"styled_text": "[face:Joy]"}` の形式で style_info に設定する。server.py の AniwaffleSpeechSynthesizer は、AIAvatarKit の OpenAISpeechSynthesizer を継承している。parse_style で style_mapper（`[face:Joy]` → happy、`[face:Sorrow]` → sad、`[face:Angry]` → angry）を参照し、文を `<happy>…</happy>` のように、閉じタグまで付けて囲む（Aniwaffle は、閉じていないタグを 400 で拒否する）。次の 2 つの場合は、タグなしで合成する。1 つは、style_info が無い要求である（ビルド 349 以前。style_info を送るのは、e07ecd6 を含む最初のビルド 350 からである）。もう 1 つは、対応表に無い名前である（Neutral、Fun、今後追加する表情）。
 
 合成のたびに、`Aniwaffle input: <happy>…</happy>`（タグが無ければ `untagged`）を DEBUG レベルで出力する（logging.json で、server のロガーだけを DEBUG まで出力する設定にしている）。会話の文は出力しない。Sentry の LoggingIntegration は、INFO 以上だけを Sentry のログとブレッドクラムにする。そのため、この行は Sentry に送信されず、通常の /synthesize は、エラーが無ければ Sentry に何も残さない。server のロガーの ERROR と、合成時の例外（Aniwaffle に接続できない、など）は、従来どおり Sentry に送信される。
