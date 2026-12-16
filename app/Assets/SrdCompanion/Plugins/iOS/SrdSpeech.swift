@@ -261,7 +261,7 @@ final class SrdSpeech: @unchecked Sendable {
     // lock の中で触る。
     private var withheld: [(start: Double, end: Double)] = []
     private var replyWithheldSeconds: Double = 0
-    // いまの解析器に最後に渡した音声の終わり（timeline のフレーム）。新しい解析器にしたら nil に戻す。lock の中で触る。
+    // いまの解析器に最後に渡した音声の終わり（timeline のフレーム）。新しい解析器にしたら、先に渡した音声の終わり（無ければ nil）にする。lock の中で触る。
     private var pipelineFedEnd: Int64?
     // 付け直せない理由が前と同じなら、250ms ごとに同じ出来事を送らない。メインスレッドだけが触る。
     private var lastRestartProblem: String?
