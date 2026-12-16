@@ -45,6 +45,19 @@ flowchart LR
 
 2026-12-14 に、ローカルで次の確認をした。Sentry のエンドポイントのスタブを起動し、Aniwaffle のホスト名を 127.0.0.1 に向けて、/synthesize を失敗させた。その結果、例外のイベント（httpx.ConnectError）と、uvicorn.error の ERROR ログは、スタブに届いた。DEBUG の行と、合成する文は届かなかった。
 
+Aniwaffle が 2xx 以外（400、429、500 など）を返した場合、/synthesize は 500 を返す。AIAvatarKit 0.9.2 の OpenAISpeechSynthesizer.generate は、ステータスを確認せずに応答の本文を返す。そのため、変更前の /synthesize は、Aniwaffle のエラーの JSON を 200 の audio/wav として返していた。アプリの ChatdollKit は、その JSON を WAV として読もうとして、FMOD のエラーを出力していた（Sentry の SRDCOMPANION-APP-A。返答の文が `</assistant>` で終わり、Aniwaffle が 400 を返した）。server.py は、AniwaffleSpeechSynthesizer の http_client に、httpx のドキュメント「Event Hooks」の例（`raise_on_4xx_5xx`）をそのまま登録している。httpx の raise_for_status は 2xx 以外のすべてで例外を送出するので、3xx も 500 になる（http_client は follow_redirects=False）。generate を上書きしないのは、AIAvatarKit の非公開のメソッド `_build_request` に依存しないためである。アプリの画面の表示（「声を作れませんでした。…」）は変わらない。アプリのログには、ChatdollKit の `Error occured while processing AIAvatarKit text-to-speech` が出力され、api の Sentry には HTTPStatusError のイベント（ステータスと URL）が届く。
+
+このフックは、AIAvatarKit の SpeechSynthesizer.set_config("timeout") が http_client を作り直すと消え、変更前の 200 audio/wav の動作に戻る。消えても例外は出ない。set_config を呼ぶのは AIAvatarKit の admin_legacy のルーターだけで、server.py は組み込んでいない。httpx 0.29.0 では、set_config("timeout") は作り直す前に AttributeError（`_follow_redirects`）で止まり、フックは残る。AIAvatarKit を更新するときは、次の段落と同じ方法で、/synthesize が 500 を返すことを確認する。
+
+2026-12-16 に、ローカルで次の確認をした。ghcr.io/ymat19/srdcompanion-backend:latest（aiavatar 0.9.2、httpx 0.29.0、sentry-sdk 3.1.0）に変更後の server.py をマウントし、ネットワークを切ったコンテナで実行した。Aniwaffle のスタブを 127.0.0.1 で起動し、11 個の合成クラスの base_url をスタブに向けて、uvicorn を logging.json で起動した。
+
+| スタブが返したステータス | /synthesize |
+|---|---|
+| 200（WAV） | 200、audio/wav、本文はスタブの WAV と同じ |
+| 400、429、500、302 | 500、text/plain（`Internal Server Error`） |
+
+失敗した 4 回とも、uvicorn.error に `Exception in ASGI application` と `httpx.HTTPStatusError: Client error '400 Bad Request' for url '…/v1/audio/speech'` の形の行が出力された。Sentry のエンドポイントのスタブには、例外のイベントが 4 件と、ログの envelope が 1 件届いた。要求の text、API キー、スタブが返したエラーの本文は、uvicorn のログにも、Sentry のスタブにも届かなかった（それぞれに入れた目印の文字列が 0 件）。
+
 感情タグは、声が voice_tags の capability を持つときにだけ有効である。GET /v1/voices では、Nagi を含む 22 件すべてが、この capability を持っていた（2026-12-14）。
 
 声は、/synthesize の要求ごとに選択できる。アプリが style_info の `voice` に声の ID（例 `builtin_voice_053`）を設定すると、その声で合成する。`voice` が無い場合、空の場合、文字列でない場合、一覧に無い ID の場合は、従来と同じ Nagi（VOICE_ID）で合成する。一覧は server.py の VOICE_IDS である。Aniwaffle に内蔵された声のうち、オーナーの要望により、女性の声の 11 人だけを登録している（Nagi 062、Poppy 053、Shiho 069、Indie 063、Yukino 065、Reika 066、Kohana 068、Ritsuka 048、Chinatsu 070、Maki 051、Miharu 067。番号は、builtin_voice_ に続く部分である）。声の ID を送らないアプリも、そのまま動作する。

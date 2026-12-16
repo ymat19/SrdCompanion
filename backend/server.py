@@ -53,7 +53,20 @@ FACE_TO_EMOTION_TAG = {
 logger = logging.getLogger("server")
 
 
+async def raise_on_4xx_5xx(response: httpx.Response) -> None:
+    response.raise_for_status()
+
+
 class AniwaffleSpeechSynthesizer(OpenAISpeechSynthesizer):
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        # aiavatar 0.9.2 の OpenAISpeechSynthesizer.generate はステータスを見ずに本文を返し、/synthesize は Aniwaffle の
+        # エラーの JSON を 200 audio/wav で返してしまう（SRDCOMPANION-APP-A）。generate を上書きすると aiavatar の非公開の
+        # _build_request に頼ることになるので、httpx の Event Hooks の例（raise_on_4xx_5xx）で、合成用のクライアントだけを
+        # 2xx 以外で例外にする。aiavatar の set_config("timeout") は http_client を作り直す実装で、作り直せばこのフックは
+        # 消える（httpx 0.29.0 では作り直す前に AttributeError で止まる）。server.py は、それを呼ぶ admin のルーターを組み込んでいない。
+        self.http_client.event_hooks["response"] = [raise_on_4xx_5xx]
+
     # Aniwaffle は speed と instructions を無視し、声色は input の中の感情タグで決まる。aiavatar の
     # OpenAISpeechSynthesizer は style_info を受けても使わないので、VoicevoxSpeechSynthesizer が parse_style で
     # 話者を替えるのと同じ形で、parse_style が返すタグで文を包む（Aniwaffle は閉じていないタグを 400 で断る）。

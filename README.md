@@ -21,7 +21,7 @@ Spatial Reality Display（Sony ELF-MN1）向けの AI コンパニオンであ�
 | AvatarGestures | 返答のタグ `[anim:名前]` で再生する身振りを、ChatdollKit の ModelController に登録する。あわせて、Final IK の LookAtIK のウェイトを制御する処理と、会話の終了時に待機アニメーションへ戻す処理を接続する |
 | SentryFilter | Sentry の Unity SDK の SetBeforeSend を使い、「止める」による意図したキャンセルのエラーだけを Sentry に送らない |
 | ReportingSpeechSynthesizer | ChatdollKit は、返答の [face:名前] から TTS の style を作る。この style を、AIAvatarKit の /synthesize の style_info として送る。選択した声の ID も、同じ style_info の voice に設定して送る。合わせて数行である（声の一覧は Voices.json に定義し、選択用の一覧と試聴は CompanionScreen に実装する） |
-| 感情タグを付ける音声合成クラス | AIAvatarKit の style_mapper で選んだ Aniwaffle の感情タグで、合成する文を囲む |
+| 感情タグを付ける音声合成クラス | AIAvatarKit の style_mapper で選んだ Aniwaffle の感情タグで、合成する文を囲む。合成用の httpx のクライアントに、httpx の Event Hooks の例（raise_on_4xx_5xx）を登録し、Aniwaffle の 2xx 以外の応答を例外にする |
 | 声を選ぶ処理 | AIAvatarKit の SpeechSynthesizerRouter に、要求の style_info にある声の ID から声を選ばせる数行（オーナーの求めの「声の選択」のために追加した） |
 | AvatarProfile | アバターごとの設定（IMERIS.json）に書いた、モデルの作者による表情と、マテリアルの Render Mode を、読み込み時に UniVRM と MToon の関数で適用する（MToon を参照するため、Runtime を SrdCompanion.asmdef に含める） |
 | ConversationContextStore | バックエンドが返す会話の context_id を Unity の PlayerPrefs に保存し、次回の起動後、最初の要求に、ChatdollKit の CustomParameters で付与する |
