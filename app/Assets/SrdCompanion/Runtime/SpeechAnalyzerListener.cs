@@ -52,7 +52,7 @@ namespace SrdCompanion
         // 話し終えたかの値は、ChatdollKit の AIAvatar が会話の状態ごとに渡す（Awake で待機中の値、状態が変わるたびにその
         // 状態の値）。SpeechListenerBase.ChangeSessionConfig と同じく、float.MinValue の引数は前の値のままにする。
         // 使うのは無音と最短で、最長は使わない。RecordingSession は最長を超えた録音を認識せずに破棄するが、ここは認識を流し
-        // 続けて途中経過を出す作りで、待機中の最長 3 秒を当てると、それより長い発話を破棄することになるため。
+        // 続けて途中経過を出す実装で、待機中の最長 3 秒を当てると、それより長い発話を破棄することになるため。
         public void ChangeSessionConfig(float silenceDurationThreshold = float.MinValue, float minRecordingDuration = float.MinValue, float maxRecordingDuration = float.MinValue)
         {
             if (silenceDurationThreshold > float.MinValue) this.silenceDurationThreshold = silenceDurationThreshold;

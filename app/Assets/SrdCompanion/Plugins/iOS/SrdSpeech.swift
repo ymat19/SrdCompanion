@@ -204,7 +204,7 @@ final class SrdSpeech: @unchecked Sendable {
     private var wordEndFromRange = 0
     // finalize のあとに、語が見つかって区切らなかった回数。
     private var cancelledCandidates = 0
-    // 前の区切りより前の範囲で、区切ったあとに届いて破棄した結果の件数。
+    // 前の区切りより前の範囲で、区切ったあとに結果ストリームに出て破棄した結果の件数。
     private var lateResults = 0
     // 直前の区切りの位置と、そのときの最後の語の終わり。次の発話の始まりまでの間をログに出すのに使う。
     private var lastTurnAt: Double?
