@@ -98,18 +98,28 @@ def route_voice(text: str, style_info: dict = None, language: str = None) -> str
     return voice if isinstance(voice, str) and voice in tts.synthesizers else None
 
 
+llm = ChatGPTService(
+    openai_api_key="unused",
+    base_url=f"{RELAY_URL}/v1",
+    model=os.environ["LLM_MODEL"],
+    system_prompt=(Path(__file__).parent / "character.md").read_text(),
+    # 渡さないと、aiavatar は 1 時間より古い履歴を LLM に渡さない（SQLiteContextManager の既定の context_timeout=3600）。
+    # アプリを開き直しても前の話の続きができるよう、期限を外す。0 以下で期限の条件が付かなくなる。
+    context_manager=SQLiteContextManager(db_path=DB_PATH, context_timeout=0),
+)
+
+
+@llm.edit_chat_completion_params
+def pass_context_id(params: dict, context_id: str, user_id: str) -> None:
+    # relay は、会話を Claude Code のセッション（context_id と同じ ID）に保存し、次の要求で resume する。
+    # aiavatar は OpenAI 互換の要求に context_id を入れないので、OpenAI の metadata に入れて渡す。
+    params["metadata"] = {"context_id": context_id}
+
+
 sts = STSPipeline(
     vad=SpeechDetectorDummy(),
     stt=SpeechRecognizerDummy(),
-    llm=ChatGPTService(
-        openai_api_key="unused",
-        base_url=f"{RELAY_URL}/v1",
-        model=os.environ["LLM_MODEL"],
-        system_prompt=(Path(__file__).parent / "character.md").read_text(),
-        # 渡さないと、aiavatar は 1 時間より古い履歴を LLM に渡さない（SQLiteContextManager の既定の context_timeout=3600）。
-        # アプリを開き直しても前の話の続きができるよう、期限を外す。0 以下で期限の条件が付かなくなる。
-        context_manager=SQLiteContextManager(db_path=DB_PATH, context_timeout=0),
-    ),
+    llm=llm,
     tts=tts,
     db_connection_str=DB_PATH,
     voice_recorder_enabled=False,

@@ -69,7 +69,7 @@ character.md には、返答に付けるタグ（表情の [face:名前] と身�
 
 長い説明を求める発言（料理の作り方を順番に、など）では、返答が 5〜6 文になり、文の間に改行や空行が入る。これは、character.md の「ふつうは 1〜3 文」より長い。同じ発言を 3 回ずつ送信すると、現在の文面でも、それまでの文面でも、3 回とも改行が入った。したがって、タグの規定を書き直したことが原因ではなく、以前からの動作である。行頭に番号や記号は付いていなかった。改行が、読み上げと画面にどう反映されるかは、実機では確認していない。
 
-会話履歴は、api が AIAvatarKit の SQLiteContextManager を使って、/data/aiavatar.db（ボリューム history）に保存する（テーブル chat_histories。1 メッセージが 1 行）。履歴は、要求の context_id ごとに分かれる。context_id が付いていない場合と、その context_id の行がサーバーに 1 つも無い場合は、新しい context_id を生成して返す。session_id と user_id は、履歴の検索には使わない。LLM に渡すのは、その context_id の行を新しい順に数えて、100 行（1 往復で 2 行なので、50 往復）までである。それより古い行は、DB には残るが、LLM には渡らない。要約はしない。
+会話履歴は、api が AIAvatarKit の SQLiteContextManager を使って、/data/aiavatar.db（ボリューム history）に保存する（テーブル chat_histories。1 メッセージが 1 行）。履歴は、要求の context_id ごとに分かれる。context_id が付いていない場合と、その context_id の行がサーバーに 1 つも無い場合は、新しい context_id を生成して返す。session_id と user_id は、履歴の検索には使わない。api は、その context_id の行を新しい順に 100 行（50 往復）まで relay に送るが、relay は最後のユーザー発言だけを使う。LLM が見る履歴は、Claude Code のセッション（後述の「relay の作り」）が持つ。
 
 履歴の有効期限は、無効にしている。AIAvatarKit の既定では、1 時間より古い行を LLM に渡さない（SQLiteContextManager の context_timeout=3600）。server.py は、context_timeout=0 を指定した SQLiteContextManager を ChatGPTService に渡している（0 以下を指定すると、期限の条件が付かない）。これは、アプリを開き直しても前の会話を続けられるようにする変更の 1 つ目である。アプリが context_id を保存し、次回の起動時に付与する変更は、1aa1335 の ConversationContextStore で行った（[architecture.md](architecture.md)）。
 
@@ -92,7 +92,18 @@ character.md には、返答に付けるタグ（表情の [face:名前] と身�
 
 ## relay の作り
 
-Agent SDK は、Claude Code のプロセスを起動して通信する。プロセスを起動してから最初のトークンまでの時間は、2026-12-13 のローカルでの実測で、予備のプロセスが無い場合が 1.25〜1.40 秒、ある場合が 0.61〜0.78 秒だった。1 つのプロセスは、会話を 1 つしか扱えない。そこで relay は、起動済みのプロセスを 1 つ、予備として保持する（relay.py の Pool の spare）。リクエストが来たら、予備のプロセスを渡して使い捨てにし、すぐに次の予備を起動する。予備は、システムプロンプトとモデルの組ごとに作る。そのため、再起動直後の最初の 1 回だけは、予備が一致せず、遅くなる。
+Agent SDK は、Claude Code のプロセスを起動して通信する。プロセスを起動してから最初のトークンまでの時間は、2026-12-13 のローカルでの実測で、予備のプロセスが無い場合が 1.25〜1.40 秒、ある場合が 0.61〜0.78 秒だった。1 つのプロセスは、会話を 1 つしか扱えない。
+
+会話の履歴は、Claude Code のセッションに持たせる（Item 49）。api は、aiavatar の ChatGPTService.edit_chat_completion_params で、会話の context_id を OpenAI の metadata に入れて relay に送る。relay は、context_id（uuid4）をそのまま Claude Code のセッション ID にし、最後のユーザー発言だけを渡す。
+
+| 要求の状態 | relay の処理 |
+|---|---|
+| 同じ会話の直前の要求で使ったプロセスが残っている | そのプロセスに続けて query する（relay.py の Conversations。残すのは直近の 1 つだけ） |
+| セッションのファイルがある（get_session_info） | resume で接続する |
+| セッションのファイルが無い | その ID（session_id）で新しく始める |
+| context_id が無い（起動時の確認） | 保存せずに、予備のプロセス（Pool の spare）で答える |
+
+resume と session_id は、接続するときにしか指定できない。そのため、会話の要求には、予備のプロセスを使えない。途中で切れた要求（アプリの取り消しや失敗）のプロセスは使い回さず、次の要求は保存した transcript から resume する。
 
 | 項目 | 設定 | 理由 |
 |---|---|---|
@@ -100,10 +111,23 @@ Agent SDK は、Claude Code のプロセスを起動して通信する。プロ�
 | ツール | なし（tools=[]、MCP なし） | 会話にしか使わない |
 | 設定ファイル | 読まない（setting_sources=[]、空の作業ディレクトリ） | ホストやローカルマシンの CLAUDE.md や設定を読み込まない |
 | 思考 | 無効 | 有効にすると、最初のトークンが遅れる |
-| 会話の保存 | しない（--no-session-persistence） | 履歴は api の SQLite が保持する |
+| 会話の保存 | する（CLAUDE_CONFIG_DIR=/data/claude、作業ディレクトリ RELAY_WORKDIR=/data/workdir。ボリューム sessions） | 次の要求で resume する。transcript の名前は作業ディレクトリから決まるので、再起動しても同じ場所にする |
 | 発言の展開 | しない（verbatim_prompts） | 利用者の発言の @path がファイル読み込みにならないようにする |
 
-Agent SDK の ClaudeSDKClient.query は、発言を 1 つ受け取るだけで、過去の assistant の発言を渡す引数が無い。そこで relay は、それまでのやり取りを `<history>` で囲んだテキストにし、最後のユーザー発言の前に付けて、1 つの発言として渡す。
+以前は、過去のやり取りを `<history>` の中に `<user>…</user>` と `<assistant>…</assistant>` で書き起こして、1 つの発言として渡していた。ビルド 414 で、LLM がこの書式をまねて返答の末尾に「</assistant>」を書き、それが音声合成に渡った（2026-12-15 23:40 UTC。FMOD のエラー）。Agent SDK のストリーミング入力が受けるのは user のメッセージだけで、役割つきの履歴を渡す方法は無い。そのため、セッションの resume に替えた。
+
+2026-12-16 に、ローカルで、同じ 17 個の発言を main（書き起こし）と resume の両方に送り、1 文目の chunk を受信するまでの秒を測った（/chat の呼び出しは、計測の 34 回と、再起動の確認の 5 回の合わせて 39 回。ほかに、relay の起動時の確認（haiku）が 6 回）。
+
+| 場面 | main | resume |
+|---|---|---|
+| 同じ会話の続き（7 回） | 中央値 0.83 秒（0.76〜0.96） | 中央値 0.83 秒（0.79〜1.18） |
+| 新しい会話の 1 回目（3 回） | 0.79 秒（0.76〜0.85） | 1.39 秒（1.38〜1.42） |
+| 別の会話に切り替えた直後（6 回） | 0.80 秒（0.75〜0.94） | 1.44 秒（1.39〜1.61） |
+| relay を再起動した直後（3 回） | 測っていない | 1.87 秒（1.39〜1.98） |
+
+返答に「</」が出た回数は、どちらも 0 回だった。会話の最初に伝えた内容を、別の会話に切り替えたあとと、relay を再起動したあとでも、答えに含めた。resume で遅くなる約 0.6 秒は、プロセスを要求のあとに起動するためで、新しい会話（resume しない）でも同じだけ遅い。
+
+既存の会話の履歴（api の SQLite）は、Claude Code のセッションに移せない（Agent SDK に、メッセージの列からセッションを作る関数が無い）。この変更を入れたあと、既存の context_id の最初の要求は新しいセッションで始まり、それより前の履歴は LLM に渡らない。
 
 ## 設定とシークレット
 

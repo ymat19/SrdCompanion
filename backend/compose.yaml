@@ -31,9 +31,15 @@ services:
     command: ["uvicorn", "relay:app", "--host", "0.0.0.0", "--port", "8001", "--log-config", "logging.json"]
     environment:
       RELAY_CHECK_MODEL: haiku
+      # 会話の transcript（Claude Code のセッション）の置き場。resume で読むので、ボリュームに置く。
+      CLAUDE_CONFIG_DIR: /data/claude
+      RELAY_WORKDIR: /data/workdir
     env_file:
       - path: ${SECRETS_DIR:?}/relay.env
         format: raw
+    volumes:
+      - sessions:/data
 
 volumes:
   history:
+  sessions:
