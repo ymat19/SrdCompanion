@@ -96,7 +96,7 @@ AVAudioSession の設定か有効化（setCategory か setActive(true)）に失�
   - 0.8 秒をやめた理由: VAD が発話を検出している間は、checkTurn で区切らない。結果の遅れで無音に見えても、話している途中では区切らないので、0.8 秒で遅れを避ける必要が無くなった。
   - 残るリスク（仮説）: 次の 3 つは、無音時間に AIAvatar の既定値を使い、値を自分で決めない設計から生じる。設計として、そのまま採用している。
     - M1: VAD は、語に関係なく、最短の無音（会話中 0.4 秒、待機中 0.3 秒）で発話区間の終わりを返す。声の確率が neg_threshold（0.35）以下の区間がその長さ続くと、文の途中でも区切る。VAD を使う前の main では、語の終わりから 0.8 秒で、carry の判断もあったので、0.4〜0.8 秒の間では区切らなかった。
-    - M2: モデルのファイルが無く VAD を作れない場合は、checkTurn だけが 0.4 秒（待機中 0.3 秒）で区切る。ビルド 383 と同じ値なので、認識の遅れで話している途中に区切る経路が戻る。
+    - M2: モデルのファイルが無く VAD を作れない場合は、VAD が発話を検出しないので、checkTurn だけが 0.8 秒（「VAD による区切り」の「VAD が検出しない発話」）で区切る。VAD を追加する前の main と同じ値である。
     - M3: VAD が発話を検出し続ける間（利用者以外の声や、確率が 0.35〜0.5 の音が続く間）は、checkTurn が成り立たず、VAD が区間の終わりを返すまで区切らない。区間の長さが「20 秒 − 0.072 秒 − 最短の発話」に達すると、sherpa-onnx はしきい値を 0.90、最短の無音を 0.1 秒に替える。そのため、最悪の場合は約 20 秒、main より遅く区切る。
 - **最長は使わない**: 3 つ目の値である最長の録音時間（maxRecordingDuration。会話中 10 秒、待機中 3 秒）は使わない。ChatdollKit の RecordingSession は、最長を超えた録音を、認識せずに破棄する。このアプリは、認識を継続して途中結果を出力する実装である。待機中の 3 秒を適用すると、それより長い発話を破棄することになる。
 - **無音の測り方**: 区切る条件（後述の「VAD による区切り」）ごとに、測り方が違う。
@@ -107,7 +107,7 @@ AVAudioSession の設定か有効化（setCategory か setActive(true)）に失�
     - range の終わりが、語のあとの無音まで含んでいる場合は、無音を実際より短く数えることになる。したがって、誤差は区切りが遅れる方向に出て、早く区切る方向には出ない（仮説）。
 - **区切り**: 次のどちらかで、SpeechAnalyzer を finalizeAndFinish(through:) で終了する。どちらも、2 つの結果ストリームが終了するのを待ってから区切る。
   - (a) VAD が発話区間の終わりを返したとき。その時点までに渡した音声の位置で終了する。250ms ごとの確認を待たず、音声を渡す処理（feed）の中で呼ぶ。
-  - (b) 250ms ごとの確認（checkTurn）で、無音が ChatdollKit の無音時間に達し、かつ VAD が発話を検出していないとき。その位置で終了し、確定結果で無音をもう一度測ってから区切る。
+  - (b) 250ms ごとの確認（checkTurn）で、次の 3 つがそろったとき。無音が (b) の無音時間に達した。VAD が発話を検出していない。carry のあとに、新しい SpeechAnalyzer の最初の結果を待っている最中ではない。(b) の無音時間は、その発話で VAD が開始を返していれば ChatdollKit の無音時間、返していなければ 0.8 秒である（「VAD による区切り」）。その位置で終了し、確定結果で無音をもう一度測ってから区切る。
   - 結果ストリームの終了を、区切りの位置までの確定結果をすべて読み終えた合図とする。文書の finish(after:) には「At the return of this method, the modules' result streams will have ended … the application can read any results the modules have already published」とある。結果を読む Task の for try await を抜けた時点で、出力された結果はすべて読み終えている。独自に決めた時間では打ち切らない。
   - finalize(through:) だけでは、合図にならない。文書は、メソッドから戻った時点で結果は出力されているが「the application may not have consumed them from the results stream yet」としている。また、確定結果だけを出力する SpeechTranscriber が、区切りの位置以上の resultsFinalizationTime を持つ結果を出力することも、保証していない。
   - finalizeAndFinish(through:) には、最後に渡したサンプルの時刻を渡す（引数の説明は「A time-code of the last audio sample that you want to analyze」）。
@@ -147,7 +147,7 @@ AVAudioSession の設定か有効化（setCategory か setActive(true)）に失�
   - 渡し直した区間について、その区間を解析した SpeechAnalyzer を終えたとき（音声認識を停止したとき、区切り以外の理由で終了したときを含む）に 1 行。新しい SpeechAnalyzer と前の SpeechAnalyzer が、それぞれその区間に出した語の数と文字数、時刻の重なる語の数を出力する。同じ音声を別の SpeechAnalyzer に渡し直したときの扱いは、文書に書かれていないため、この行で確認する。
 - **返答までの待ち**: 話し終えてから返答までの待ち時間は、区切る条件ごとに、次の合計になる。新しい SpeechAnalyzer を生成する時間は、どちらにも含まれない（その間の音声はバッファーにため、あとから渡す）。
   - (a) VAD で区切る場合: VAD が発話区間の終わりを返すまでの時間（最短の無音に、ChatdollKit の無音時間を使う）、その音声を含むタップのバッファーが feed に渡るまでの時間、finalizeAndFinish(through:) から結果ストリームが終了するまでの時間。声の終わり（32ms ごとの peak が -40 dBFS 以上の区間の終わり）から、VAD が発話区間を確定するまでの秒を、ローカルで計測した。計測には、sherpa-onnx 2.0.4 の Linux 用の C API と silero-vad v6.2.1 を使い、合成音声（声 3 本と、2 本を間でつないだもの）を 512 サンプルずつ渡した。待機中の設定（最短の無音 0.3 秒、最短の発話 0.2 秒）では 26 件で 0.42〜0.47 秒、会話中の設定（0.4 秒、0.3 秒）では 26 件で 0.51〜0.57 秒だった。実機では計測していない。
-  - (b) checkTurn で区切る場合: ChatdollKit の無音時間、250ms ごとの確認による遅れ（0.25 秒以内）、finalizeAndFinish(through:) から結果ストリームが終了するまでの時間。
+  - (b) checkTurn で区切る場合: (b) の無音時間（VAD が検出しなかった発話では 0.8 秒）、250ms ごとの確認による遅れ（0.25 秒以内）、finalizeAndFinish(through:) から結果ストリームが終了するまでの時間。carry の直後に話し終えた場合は、carry のあとに最初の結果を待つ上限（1.0 秒）が加わる。VAD が検出しない発話では、話し終えてから送信まで、最悪で約 2.3 秒かかる。内訳は、(b) の無音時間 0.8 秒、この上限 1.0 秒、確認の間隔 0.25 秒、finalizeAndFinish(through:) から結果ストリームが終了するまで最大 0.16 秒（ビルド 399）、タップのバッファーで最大約 0.09 秒である。
 
 返答の処理中と再生中の発話: AIAvatar が要求を受けてから対話が終わるまでに話した発話は、破棄する。
 
@@ -162,11 +162,15 @@ AVAudioEngine のマイク入力で voice processing（inputNode.setVoiceProcess
 | 経路 | 入力 | 出力 | 有効にする理由 |
 |---|---|---|---|
 | 内蔵 | builtInMic だけ | builtInSpeaker だけ | 5-2 のビルド 1 |
-| ELF-MN1 | USBAudio だけ | HDMIOutput だけ | Item 36 の確認。Apple の文書では、この経路で使えるかを確認できていない |
+| ELF-MN1 | USBAudio だけ | HDMIOutput だけ | Item 36 の確認と、VAD が声を検出できる入力レベル（Item 47）。有効にすると、iOS が入力を builtInMic に変える（下記） |
 
-ほかの経路（ELF-MN1 以外の USB と HDMI、イヤホン、Bluetooth、受話口）では、有効化を試みない。有効にした経路から別の経路に変わった場合は、経路変更の通知を受けてエンジンを停止し、エンジンを再開する処理（restartEngineIfStopped）の中で voice processing を無効にする。ELF-MN1 の経路で有効にしたあと、出力が HDMIOutput でなくなった場合も、この処理で無効にする。受話口を対象から除いているのは、defaultToSpeaker を指定しており、返答の音声が受話口から出力されるのは意図した経路ではないためである。
+ほかの経路（ELF-MN1 以外の USB と HDMI、イヤホン、Bluetooth、受話口）では、有効化を試みない。有効にした経路から別の経路に変わった場合は、経路変更の通知を受けてエンジンを停止し、エンジンを再開する処理（restartEngineIfStopped）の中で voice processing を無効にする。ただし、ELF-MN1 の経路で有効にしたあとに、入力が builtInMic だけ、出力が HDMIOutput だけの経路に変わった場合は、無効にしない（keepsVoiceProcessing）。ELF-MN1 の経路で有効にしたあと、出力が HDMIOutput でなくなった場合も、この処理で無効にする。受話口を対象から除いているのは、defaultToSpeaker を指定しており、返答の音声が受話口から出力されるのは意図した経路ではないためである。
 
-エンジンを再開するたびに、停止しているエンジンに対して voice processing を有効にし、状態（enabled、bypassed）と、オーディオセッションの mode と経路をログに出力する。無効にする規則は 1 つである。次のいずれかに当たる場合に無効にする。有効にできない。有効にするとエンジンを開始できない。有効にしたあと、入力の形式が 0Hz か 0ch のまま 3 秒続く。有効にした経路から変わった。この場合は、voice processing を無効にしてマイクを開始する（導入前と同じ動作）。オーディオセッションの mode が変わっていれば、元の設定に戻す。ログには、enabled=false と理由を出力する。経路の入力か出力が空の間は、有効にも無効にもせず、3 秒も数えない。
+ELF-MN1 の経路で voice processing を有効にすると、iOS は、入力を USBAudio から builtInMic（VoiceChat、48000Hz）に変える。ビルド 414 では、有効にした直後にこの経路に変わった。Apple Developer Forums の thread 125457 にも、VoiceProcessingIO を使うと USB の機器が availableInputs と currentRoute から消える、という報告がある（Apple の回答は無い）。Apple の文書（AVAudioSession.Mode.voiceChat）は、voiceChat が使える経路を絞るとだけ書いており、USB を外すとは書いていない。ビルド 414 までは、この経路を「有効にした経路から変わった」として無効にし、アプリを開き直すまで試さなかった。そのため、ELF-MN1 の USB マイクから入る声には、voice processing による自動の音量調整が効かなかった。声の peak は −34〜−44 dBFS で、雑音との差は約 8 dB だった。VAD は、その発話を検出しなかった。ビルド 412 で内蔵の経路（voice processing 有効）を使った発話では、声の peak は中央値で −15 dBFS で、VAD は発話を検出した。そこで、ELF-MN1 を接続している間は、voice processing を有効にした内蔵マイクの経路を使う。
+
+次の 2 つは、実機でしか分からない。iPad の内蔵マイクで、ELF-MN1 の前で話した声を拾えるか。出力が HDMIOutput のとき、エコーキャンセルが効くか（Item 36 の割り込みの前提）。内蔵マイクで声を拾えない場合は、音声認識が動かなくなる。この場合も、自動では無効に戻らない。ログでは、voiceProcessing の行の経路が in=MicrophoneBuiltIn、out=HDMIOutput の間に、obsLevel に声の区間が無いこと、obsResult が出ないことで分かる。
+
+エンジンを再開するたびに、停止しているエンジンに対して voice processing を有効にし、状態（enabled、bypassed）と、オーディオセッションの mode と経路、availableInputs をログに出力する。無効にする規則は 1 つである。次のいずれかに当たる場合に無効にする。有効にできない。有効にするとエンジンを開始できない。有効にしたあと、入力の形式が 0Hz か 0ch のまま 3 秒続く。有効にした経路から変わった。この場合は、voice processing を無効にしてマイクを開始する（導入前と同じ動作）。オーディオセッションの mode が変わっていれば、元の設定に戻す。ログには、enabled=false と理由を出力する。経路の入力か出力が空の間は、有効にも無効にもせず、3 秒も数えない。
 
 無効にした理由は保持し、次の有効化を止める。保持を解除する条件は、経路によって異なる。
 
@@ -199,7 +203,7 @@ Unity が再生する音声に効果があるかどうかは、Apple の文書�
 | obsLevel | 16000Hz に変換したあとの音声（SpeechAnalyzer に渡す音声と同じ時間軸）を 512 サンプル（32ms）の区間に分け、区間ごとの peak と RMS（dBFS、整数） | 31 区間（約 1 秒）ごとに 1 行。音声認識を停止している間も出力する |
 | obsResult | 表示用と本文用の結果ごとに、通し番号、isFinal、range、語の数、最初の語の始まり、最後の語の終わり、文字数、resultsFinalizationTime、語ごとの始まりと終わり | 結果ストリームから結果を読むたび。使うかどうかを判断する前に出力する |
 | obsWords | obsResult の語が 64 件を超えたときの、65 件目以降の語ごとの始まりと終わり（64 件ずつ）。obsResult と同じ通し番号を付ける | 64 件を超えた obsResult の直後 |
-| obsCheck | 区切りを判断する処理（checkTurn）が見た位置、最後の語の終わり（表示用の確定、表示用の volatile、本文用のそれぞれ）、語の無い長さ、ChatdollKit の無音時間、VAD が発話を検出中か、成り立ったか | 発話の途中（最後の語の終わりがある間）の 250ms ごと。成り立たなかった回も出力する |
+| obsCheck | 区切りを判断する処理（checkTurn）が見た位置、最後の語の終わり（表示用の確定、表示用の volatile、本文用で別々に）、語の無い長さ、ChatdollKit の無音時間、VAD が発話を検出中か、成り立ったか、(b) の無音時間、その発話で VAD が開始を返した回数、carry したあと最初の結果を待っているか | 発話の途中（最後の語の終わりがある間）の 250ms ごと。成り立たなかった回も出力する |
 | obsVolatile | SpeechAnalyzer.setVolatileRangeChangedHandler(_:) の range（全体の時間軸の秒に変換した値）、changedStart、changedEnd | ハンドラーが呼ばれるたび |
 
 - SpeechAnalyzerListener は、error を除く全部の行に、末尾へ 2 つの値を付ける。Swift で emit を呼んだ時刻（systemUptime、ミリ秒）と、その時点までに変換し終えた音声の、時間軸の位置（秒）である。聞き取りを止めている間と、区切りで解析器が替わる間の、解析器に渡していない音声も数える。C# のログの時刻は、メインスレッドに渡ってからの時刻なので、順序はこの 2 つで並べ直す。error の行に付けないのは、Sentry が error の行を issue にまとめるためである。行ごとに違う値を付けると、issue が分かれる。
@@ -211,14 +215,29 @@ Unity が再生する音声に効果があるかどうかは、Apple の文書�
 - (a) VAD が発話区間の終わりを返した。この場合は、carry の判断をしない。
 - (b) checkTurn が成り立ち、かつ VAD が発話を検出していない（isSpeechDetected が false）。この場合は、これまでと同じく carry を判断する。
 
-VAD が発話を検出している間（発話区間の途中と、最短の無音を数えている間）は、結果の遅れで checkTurn が成り立っても区切らない。VAD を作れない場合や、VAD が発話を検出しない場合は、(b) の条件が、VAD を追加する前の checkTurn と同じ処理で区切る。ただし、無音時間は 0.8 秒ではなく AIAvatar の既定値（0.4 秒、待機中 0.3 秒）なので、VAD を追加する前の main と同じ動作にはならない（「無音時間の値」の M2）。
+VAD が発話を検出している間（発話区間の途中と、最短の無音を数えている間）は、結果の遅れで checkTurn が成り立っても区切らない。
+
+VAD が検出しない発話では、(b) は、認識結果の遅れだけで成り立つ。ビルド 414（ELF-MN1 の経路）では、VAD が 1 度も開始を返さなかった発話を、声が続いている間に (b) で区切った。経過は次のとおり。
+
+| 位置 | 動作 |
+|---|---|
+| 14.00 秒 | volatile で最後の語が 13.60 秒に終わっていて、語の無い長さ 0.40 秒が 0.30 秒以上なので、(b) が成り立った。確定させると語が 14.00 秒まで伸びたので、carry した |
+| 14.50 秒 | carry で作った SpeechAnalyzer は、まだ結果を出していなかった。語の無い長さ 0.50 秒で (b) が成り立ち、確定させても語は 0 件だったので、送信した |
+
+これに対して、次の 2 つを行う。
+
+- **VAD が検出しない発話**: その発話（前に区切った位置より後）で、VAD が 1 度も開始を返していなければ、(b) の無音時間を 0.8 秒（VAD を追加する前の main の値）にする。ビルド 414 の 2 回の (b)（0.40 秒、0.50 秒）は、どちらも成り立たない。VAD が検出した発話の無音時間は変えない。VAD を作れない場合も、この扱いになる（「無音時間の値」の M2）。
+- **carry のあと**: carry で作った SpeechAnalyzer が語のある結果を出すまで、(b) を判断しない。上限は carry の位置から 1.0 秒である。ビルド 399 では、carry で作った SpeechAnalyzer が最初の結果を出すまで、carry の位置から 0.90 秒と 1.00 秒だった。上限を過ぎたら、いつもの (b) の判断（finalizeAndFinish と carry）に戻す。待つ代わりに finalizeAndFinish で確定させる方法は採らない。ビルド 414 では、話している途中の 0.50 秒分を確定させても、語は 0 件だったためである。(a) は、この間も区切る。
 
 - SrdSpeech.swift は、16000Hz に変換したあとの音声を、sherpa-onnx v2.0.4 の SherpaOnnxVoiceActivityDetectorWrapper に 512 サンプルずつ渡す。音声認識を停止している間も渡す。sherpa-onnx は、XcodePostprocess が Swift Package として UnityFramework にリンクする。
 - モデルは、snakers4/silero-vad の v6.2.1 のタグにある silero_vad.onnx（MIT）である。素材リポジトリに置き、assets.txt で StreamingAssets/Vad/ にコピーする。ファイルが無ければ VAD を作らず、checkTurn だけで区切る。
-- 最短の無音と最短の発話には、ChatdollKit の AIAvatar が ChangeSessionConfig で渡す値（無音時間と最短の録音時間）を使う。sherpa-onnx の VAD には、作ったあとで設定を変える API が無いので、値が変わるたびに VAD を新しく作る。しきい値と窓は、Swift のラッパーの既定値（threshold 0.5、窓 512）を使う。最長の発話は、sherpa-onnx の C++ の既定値 20 秒を渡す。区間の長さが「20 秒 − 0.072 秒 − 最短の発話」に達すると、sherpa-onnx は、しきい値を 0.90 に、最短の無音を 0.1 秒に差し替える。obsVad の行に、その長さに達したかを出力する。
+- 最短の無音と最短の発話には、ChatdollKit の AIAvatar が ChangeSessionConfig で渡す値（無音時間と最短の録音時間）を使う。sherpa-onnx の VAD には、作ったあとで設定を変える API が無いので、値が変わるたびに VAD を新しく作る。
+  - sherpa-onnx の最短の発話は、声の確率が連続して threshold を超え、開始と判断するまでの長さである。ChatdollKit の最短の録音時間（録音したあとで短い発話を破棄する値）とは意味が違う。ただし、ビルド 414 で検出しなかった発話には、peak −42 dBFS 以上の窓が 18 個続く箇所があった。待機中の値（0.2 秒、8 窓）を超えていたので、最短の発話は未検出の原因ではない。ローカルの計測でも、0.2 秒と sherpa-onnx の既定値（0.25 秒）で、検出はほぼ同じだった。そのため、ChatdollKit の値を渡したままにしている。
+  - 値が変わるたびに VAD を新しく作る動作も残す。ビルド 414 で VAD を新しく作った位置は、未検出の発話と重なっていなかった。また、ローカルの計測（silero-vad v6.2.1、白色雑音）では、雑音を長く処理した VAD ほど、雑音との差が小さい声を検出しにくかった。しきい値と窓は、Swift のラッパーの既定値（threshold 0.5、窓 512）を使う。最長の発話は、sherpa-onnx の C++ の既定値 20 秒を渡す。区間の長さが「20 秒 − 0.072 秒 − 最短の発話」に達すると、sherpa-onnx は、しきい値を 0.90 に、最短の無音を 0.1 秒に差し替える。obsVad の行に、その長さに達したかを出力する。
 - VAD が発話区間の終わりを返したら、その時点までに渡した音声の位置で、finalizeAndFinish(through:) を呼ぶ。次の解析器に渡し直す音声は、checkTurn で区切る場合と同じく、最後の語の終わりから後である。語が 1 つも無い区間（咳、物音）では、VAD が返した区間の終わりから後を渡し直す。VAD で区切った場合に carry の判断（確定させたら語の無い長さが ChatdollKit の無音時間に足りないので、次の解析器の結果とつなぐ）をしないのは、VAD が音声で無音を確認しているためである。前に区切りを始めた位置より前に終わった区間では、区切らない。
-- obsCheck の行に、VAD が発話を検出していたかを出力する。
-- turnInfo の行に、どちらの条件で区切ったか（VAD か checkTurn か）を出力する。
+- obsCheck の行に、VAD が発話を検出していたか、(b) の無音時間、その発話で VAD が開始を返した回数、carry のあとに最初の結果を待っているかを出力する。
+- turnInfo の行に、どちらの条件で区切ったか（VAD か checkTurn か）を出力する。区切った行の末尾には、比べた無音時間と、その発話で VAD が開始を返した回数を出力する。carry のあとに最初の結果を受信したときは、carry の位置から何秒かかったかを 1 行出力する。
+- sherpa-onnx v2.0.4 の C API には、声の確率を返す関数が無い。VAD の検出は、obsVad の開始と区間、obsCheck と turnInfo の開始の回数で数える。
 - sherpa-onnx に排他制御が無いので、VAD の呼び出しは、すべて専用の vadLock の中で行う。音声を渡す処理と区間を取り出す処理は、タップのスレッドの feed から行う。VAD の作成（モデルの読み込み）は、Unity のフレームを止めないよう、専用のシリアルな DispatchQueue で行い、作り終えたら vadLock の中で入れ替える。作り終えるまでは、前の VAD を使う。エンジンを再起動したときと、音声の形式が 16000Hz、1ch でなくなったときは、次の feed で VAD をリセットする。形式が 16000Hz、1ch でなく、VAD に音声を渡さない間は、VAD が発話を検出していないものとして扱う（(b) を止めない）。
 
 | 行 | 出力する値 | 出力する時点 |
