@@ -51,6 +51,3 @@ file voices/048_Ritsuka.wav Assets/VoiceSamples/048_Ritsuka.wav
 file voices/070_Chinatsu.wav Assets/VoiceSamples/070_Chinatsu.wav
 file voices/051_Maki.wav Assets/VoiceSamples/051_Maki.wav
 file voices/067_Miharu.wav Assets/VoiceSamples/067_Miharu.wav
-# 観測（Item 47）で VAD が使うモデル。snakers4/silero-vad の v6.2.1 のタグにある src/silero_vad/data/silero_vad.onnx（MIT）。
-# 著作権表示は、素材リポジトリにファイルと一緒に置く。
-file vad/silero_vad.onnx Assets/StreamingAssets/Vad/silero_vad.onnx

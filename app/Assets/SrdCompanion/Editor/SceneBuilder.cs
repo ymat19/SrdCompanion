@@ -75,9 +75,10 @@ namespace SrdCompanion.Editor
             var speechController = avatar.AddComponent<SpeechController>();
             var dialogProcessor = avatar.AddComponent<DialogProcessor>();
             var contentProcessor = avatar.AddComponent<LLMContentProcessor>();
-            // マイクは Swift 側の AVAudioEngine が持つ。AIAvatar は IMicrophoneManager がないと Awake で落ちるので、
-            // 何もしない DummyMicrophoneManager を置く。
-            avatar.AddComponent<DummyMicrophoneManager>();
+            // マイクは Swift 側の AVAudioEngine が録り、SrdMicrophone が IMicrophoneProvider として MicrophoneManager に渡す。
+            // サンプルレートは、Swift が変換する値にそろえる（AIAvatarKitStreamSpeechListener が送る 16000Hz）。
+            Set(avatar.AddComponent<MicrophoneManager>(), ("SampleRate", SrdMicrophone.SampleRate));
+            var microphone = avatar.AddComponent<SrdMicrophone>();
             var audioSource = avatar.AddComponent<AudioSource>();
             audioSource.playOnAwake = false;
             Set(speechController, ("AudioSource", audioSource));
@@ -92,8 +93,12 @@ namespace SrdCompanion.Editor
                 ("ApiKey", settings.AppToken),
                 ("User", "owner"));
             avatar.AddComponent<ConversationContextStore>();
-            var listener = avatar.AddComponent<SpeechAnalyzerListener>();
-            var (screen, userWindow, characterWindow) = AddScreen(settings, camera, aiAvatar, listener);
+            // 話の終わりの判断と音声認識は、バックエンドの AIAvatarKit（/ws/stt）が行う。
+            var listener = avatar.AddComponent<AIAvatarKitStreamSpeechListener>();
+            Set(listener,
+                ("WebSocketUrl", WebSocketUrl(settings.BackendUrl) + "/ws/stt"),
+                ("ApiKey", settings.AppToken));
+            var (screen, userWindow, characterWindow) = AddScreen(settings, camera, aiAvatar, microphone, listener);
             var synthesizer = avatar.AddComponent<ReportingSpeechSynthesizer>();
             Set(synthesizer,
                 ("EndpointUrl", settings.BackendUrl + "/synthesize"),
@@ -136,8 +141,9 @@ namespace SrdCompanion.Editor
             UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, lookAt.Setup);
             UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, fit.Fit);
 
-            // 合図の言葉なしで、1 文字でも聞き取れたら会話を始める。アバターが話している間は認識を止める
-            // （話している最中の割り込みはフェーズ 5-2）。
+            // 合図の言葉なしで、1 文字でも聞き取れたら会話を始める。アバターが話している間は Listener を止める。Mute にしないのは、
+            // MicrophoneManager がミュートの間は読む位置を進めず、解除したときに、ループの AudioClip に残った最大 1 秒の古い
+            // 音声（返答の末尾）を送るため（MicrophoneManager.GetAmplitudeData）。
             Set(aiAvatar,
                 ("ModelController", modelController),
                 ("DialogProcessor", dialogProcessor),
@@ -285,7 +291,7 @@ namespace SrdCompanion.Editor
         // iPad と iPhone の画面は UI Toolkit の UIDocument に、Unity 公式の App UI で描く。PanelSettings のテーマは
         // App UI の既定（App UI.tss）に同梱の日本語の書体を当てたもの（CompanionTheme.tss）、大きさの扱いは
         // App UI のサンプル（UI Kit）の PanelSettings と同じ値にする（Reference DPI は、App UI が端末の値に直す）。
-        static (CompanionScreen, ScreenMessageWindow, ScreenMessageWindow) AddScreen(Settings settings, Camera camera, AIAvatar aiAvatar, SpeechAnalyzerListener listener)
+        static (CompanionScreen, ScreenMessageWindow, ScreenMessageWindow) AddScreen(Settings settings, Camera camera, AIAvatar aiAvatar, SrdMicrophone microphone, AIAvatarKitStreamSpeechListener listener)
         {
             var theme = AssetDatabase.LoadAssetAtPath<ThemeStyleSheet>(ThemePath)
                 ?? throw new InvalidOperationException($"画面のテーマ {ThemePath} を読めない");
@@ -304,7 +310,8 @@ namespace SrdCompanion.Editor
                 ("document", document),
                 ("screenCamera", camera),
                 ("aiAvatar", aiAvatar),
-                ("listener", listener),
+                ("microphone", microphone),
+                ("speechListener", listener),
                 ("avatarDisplayName", settings.AvatarName),
                 ("buildInfo", settings.BuildInfo));
             var userWindow = screenObject.AddComponent<ScreenMessageWindow>();
@@ -337,6 +344,14 @@ namespace SrdCompanion.Editor
                 throw new InvalidOperationException($"試し聞きの音声 {string.Join("、", missing)} が {VoiceSamplesDirectory} に無い（.github/scripts/ios/assets.txt の行か、素材リポジトリの voices/ のファイルの名前が Voices.json の sample とずれていないかを見る）");
             Debug.Log($"[SceneBuilder] 試し聞きの音声 {clips.Length} 個");
             return clips;
+        }
+
+        // BACKEND_URL（http か https）を、同じホストの WebSocket の URL にする。
+        static string WebSocketUrl(string backendUrl)
+        {
+            if (backendUrl.StartsWith("https://")) return "wss://" + backendUrl.Substring("https://".Length);
+            if (backendUrl.StartsWith("http://")) return "ws://" + backendUrl.Substring("http://".Length);
+            throw new InvalidOperationException($"BACKEND_URL が http か https で始まらない: {backendUrl}");
         }
 
         static void Set(UnityEngine.Object target, params (string name, object value)[] values)
