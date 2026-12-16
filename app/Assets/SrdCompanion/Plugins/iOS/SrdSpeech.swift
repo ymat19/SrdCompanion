@@ -389,7 +389,7 @@ final class SrdSpeech: @unchecked Sendable {
         // 設定を戻すこと自体が起こす経路の変更で、試すことを繰り返す。有効にした経路から変わったときも外す。ELF-MN1 の経路で
         // 有効にしたあと、出力が HDMIOutput でなくなった場合も、ここで外す。
         let route = Self.voiceRoute(session)
-        if route.settled, node.isVoiceProcessingEnabled, !keepsVoiceProcessing(route) {
+        if route.settled, node.isVoiceProcessingEnabled, route.kind != voiceEnabledFor {
             let from = voiceEnabledFor == .elf ? "ELF-MN1" : "内蔵"
             dropVoiceProcessing(session, reason, because: "\(from)の経路で有効にしたあと、経路が変わった（\(route.text)）")
             node = engine.inputNode
@@ -496,11 +496,7 @@ final class SrdSpeech: @unchecked Sendable {
     enum VoiceRoute { case builtIn, elf }
 
     // いまの経路。settled は入力も出力も 1 つ以上あること。kind は試す経路のどれに当たるか（どれでもなければ nil）。
-    // elfVoiceProcessing は、ELF-MN1 の経路で voice processing を有効にしたあとに iOS が選ぶ経路（入力が内蔵マイクだけで
-    // 出力が HDMIOutput だけ）。Voice-Processing I/O を使うと USB の入力が availableInputs から消え、内蔵マイクに変わる
-    // （Apple Developer Forums の thread 125457 の報告。ビルド 414 でも、有効にした直後に in=MicrophoneBuiltIn に変わった）。
-    // この経路を外す理由にすると、ELF-MN1 をつないでいる間は voice processing を使えない。
-    private static func voiceRoute(_ session: AVAudioSession) -> (settled: Bool, kind: VoiceRoute?, elfVoiceProcessing: Bool, text: String) {
+    private static func voiceRoute(_ session: AVAudioSession) -> (settled: Bool, kind: VoiceRoute?, text: String) {
         let inputs = session.currentRoute.inputs.map(\.portType)
         let outputs = session.currentRoute.outputs.map(\.portType)
         let settled = !inputs.isEmpty && !outputs.isEmpty
@@ -510,14 +506,8 @@ final class SrdSpeech: @unchecked Sendable {
         } else if settled, inputs.allSatisfy({ $0 == .usbAudio }), outputs.allSatisfy({ $0 == .HDMI }) {
             kind = .elf
         }
-        let elfVoiceProcessing = settled && inputs.allSatisfy({ $0 == .builtInMic }) && outputs.allSatisfy({ $0 == .HDMI })
         let text = "in=[\(inputs.map(\.rawValue).joined(separator: ","))] out=[\(outputs.map(\.rawValue).joined(separator: ","))]"
-        return (settled, kind, elfVoiceProcessing, text)
-    }
-
-    // voice processing を有効にした経路のままか。ELF-MN1 の経路で有効にしたあとは、iOS が選ぶ内蔵マイクの経路も含める。
-    private func keepsVoiceProcessing(_ route: (settled: Bool, kind: VoiceRoute?, elfVoiceProcessing: Bool, text: String)) -> Bool {
-        route.kind == voiceEnabledFor || (voiceEnabledFor == .elf && route.elfVoiceProcessing)
+        return (settled, kind, text)
     }
 
     // その経路で voice processing をやめた理由。nil なら試す。
@@ -693,7 +683,7 @@ final class SrdSpeech: @unchecked Sendable {
             // 有効にした経路から変わっても、エンジンが動き続けることがある（止まるかは機器と形式による）。付け直しは
             // 止まっているエンジンにしか働かないので、止めて、外す道を通す。
             let route = Self.voiceRoute(session)
-            if route.settled, engine.isRunning, engine.inputNode.isVoiceProcessingEnabled, !keepsVoiceProcessing(route) {
+            if route.settled, engine.isRunning, engine.inputNode.isVoiceProcessingEnabled, route.kind != voiceEnabledFor {
                 engine.stop()
             }
             MainActor.assumeIsolated {

@@ -165,13 +165,11 @@ AVAudioEngine のマイク入力で voice processing（inputNode.setVoiceProcess
 | 経路 | 入力 | 出力 | 有効にする理由 |
 |---|---|---|---|
 | 内蔵 | builtInMic だけ | builtInSpeaker だけ | 5-2 のビルド 1 |
-| ELF-MN1 | USBAudio だけ | HDMIOutput だけ | Item 36 の確認と、VAD が声を検出できる入力レベル（Item 47）。有効にすると、iOS が入力を builtInMic に変える（下記） |
+| ELF-MN1 | USBAudio だけ | HDMIOutput だけ | Item 36 の確認。Apple の文書では、この経路で使えるかを確認できていない。有効にすると、iOS が入力を builtInMic に変えるので、無効に戻る（下記） |
 
-ほかの経路（ELF-MN1 以外の USB と HDMI、イヤホン、Bluetooth、受話口）では、有効化を試みない。有効にした経路から別の経路に変わった場合は、経路変更の通知を受けてエンジンを停止し、エンジンを再開する処理（restartEngineIfStopped）の中で voice processing を無効にする。ただし、ELF-MN1 の経路で有効にしたあとに、入力が builtInMic だけ、出力が HDMIOutput だけの経路に変わった場合は、無効にしない（keepsVoiceProcessing）。ELF-MN1 の経路で有効にしたあと、出力が HDMIOutput でなくなった場合も、この処理で無効にする。受話口を対象から除いているのは、defaultToSpeaker を指定しており、返答の音声が受話口から出力されるのは意図した経路ではないためである。
+ほかの経路（ELF-MN1 以外の USB と HDMI、イヤホン、Bluetooth、受話口）では、有効化を試みない。有効にした経路から別の経路に変わった場合は、経路変更の通知を受けてエンジンを停止し、エンジンを再開する処理（restartEngineIfStopped）の中で voice processing を無効にする。ELF-MN1 の経路で有効にしたあと、出力が HDMIOutput でなくなった場合も、この処理で無効にする。受話口を対象から除いているのは、defaultToSpeaker を指定しており、返答の音声が受話口から出力されるのは意図した経路ではないためである。
 
-ELF-MN1 の経路で voice processing を有効にすると、iOS は、入力を USBAudio から builtInMic（VoiceChat、48000Hz）に変える。ビルド 414 では、有効にした直後にこの経路に変わった。Apple Developer Forums の thread 125457 にも、VoiceProcessingIO を使うと USB の機器が availableInputs と currentRoute から消える、という報告がある（Apple の回答は無い）。Apple の文書（AVAudioSession.Mode.voiceChat）は、voiceChat が使える経路を絞るとだけ書いており、USB を外すとは書いていない。ビルド 414 までは、この経路を「有効にした経路から変わった」として無効にし、アプリを開き直すまで試さなかった。そのため、ELF-MN1 の USB マイクから入る声には、voice processing による自動の音量調整が効かなかった。声の peak は −34〜−44 dBFS で、雑音との差は約 8 dB だった。VAD は、その発話を検出しなかった。ビルド 412 で内蔵の経路（voice processing 有効）を使った発話では、声の peak は中央値で −15 dBFS で、VAD は発話を検出した。そこで、ELF-MN1 を接続している間は、voice processing を有効にした内蔵マイクの経路を使う。
-
-次の 2 つは、実機でしか分からない。iPad の内蔵マイクで、ELF-MN1 の前で話した声を拾えるか。出力が HDMIOutput のとき、エコーキャンセルが効くか（Item 36 の割り込みの前提）。内蔵マイクで声を拾えない場合は、音声認識が動かなくなる。この場合も、自動では無効に戻らない。ログでは、voiceProcessing の行の経路が in=MicrophoneBuiltIn、out=HDMIOutput の間に、obsLevel に声の区間が無いこと、obsResult が出ないことで分かる。
+ELF-MN1 の経路で voice processing を有効にすると、iOS は、入力を USBAudio から builtInMic（VoiceChat、48000Hz）に変える。ビルド 414 では、有効にした直後にこの経路に変わった。Apple Developer Forums の thread 125457 にも、VoiceProcessingIO を使うと USB の機器が availableInputs と currentRoute から消える、という報告がある（Apple の回答は無い）。Apple の文書（AVAudioSession.Mode.voiceChat）は、voiceChat が使える経路を絞るとだけ書いており、USB を外すとは書いていない。この経路は「有効にした経路から変わった」に当たるので、voice processing を無効にし、ELF-MN1 のマイク（USBAudio）で聞き取る。利用者は、ELF-MN1 に映るキャラクターに向かって話すので、ELF-MN1 を接続している間は、iPad の内蔵マイクでは聞き取らない。そのため、ELF-MN1 の経路では voice processing が無効のままで、入力は voice processing の自動の音量調整を通らない。ビルド 414 では、ELF-MN1 のマイクで拾った声の peak が −34〜−44 dBFS で、雑音との差は約 8 dB だった。
 
 エンジンを再開するたびに、停止しているエンジンに対して voice processing を有効にし、状態（enabled、bypassed）と、オーディオセッションの mode と経路、availableInputs をログに出力する。無効にする規則は 1 つである。次のいずれかに当たる場合に無効にする。有効にできない。有効にするとエンジンを開始できない。有効にしたあと、入力の形式が 0Hz か 0ch のまま 3 秒続く。有効にした経路から変わった。この場合は、voice processing を無効にしてマイクを開始する（導入前と同じ動作）。オーディオセッションの mode が変わっていれば、元の設定に戻す。ログには、enabled=false と理由を出力する。経路の入力か出力が空の間は、有効にも無効にもせず、3 秒も数えない。
 
