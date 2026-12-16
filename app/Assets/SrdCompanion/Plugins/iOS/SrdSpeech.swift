@@ -222,9 +222,12 @@ final class SrdSpeech: @unchecked Sendable {
     // （ビルド 414 で 81.70 秒のまま 75 秒）、終わりは「analysis of that time has started」で、結果が出たことを示さない。
     // 結果を待たずに finalizeAndFinish で確定させる方法も採らない。ビルド 414 では、話している途中の 0.50 秒分を確定させても、
     // 語は 0 件だった。上限を過ぎたら、いつもの (b) の判断（finalizeAndFinish と carry）に戻す。
-    // VAD が検出しない発話を carry の直後に話し終えた場合、話し終えてから送信までは、最悪で約 3.0 秒になる。内訳は次のとおり。
-    //   (b) が成り立つまで 0.8 秒（silenceWithoutVadSeconds）、この上限の 1.7 秒、checkTurn の間隔 0.25 秒、
-    //   finalizeAndFinish から結果の列の終わりまで最大 0.16 秒（ビルド 399）、タップのバッファー最大約 0.09 秒。
+    // VAD が検出しない発話で、話し終えてから送信までの最悪の待ちは、carry した時点で次のように変わる。
+    //   話し終えてから 0.8 秒たつ直前に (b) が成り立って carry した場合（確定で話し終えた位置までの語が出て、無音が 0.8 秒に
+    //   足りない場合）: 約 3.0 秒。内訳は、(b) が成り立つまで 0.8 秒（silenceWithoutVadSeconds）、この上限の 1.7 秒、
+    //   checkTurn の間隔 0.25 秒、finalizeAndFinish から結果の列の終わりまで最大 0.16 秒（ビルド 399）、タップのバッファー
+    //   最大約 0.09 秒。
+    //   carry したあとに話し終えた場合: 約 2.2 秒。0.8 秒は、上限の 1.7 秒に含まれる。
     private static let firstResultAfterCarrySeconds = 1.7
     // VAD がその発話を一度も検出していないときに (b) で使う無音時間。VAD を追加する前の main（SceneBuilder）の値。VAD が
     // 検出しない発話では、(b) は認識結果の遅れだけで成り立つ（ビルド 414 で、声が続いている間に 0.40 秒と 0.50 秒で成立した）。
