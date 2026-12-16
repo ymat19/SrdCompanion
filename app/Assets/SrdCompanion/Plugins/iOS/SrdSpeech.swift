@@ -1124,6 +1124,17 @@ final class SrdSpeech: @unchecked Sendable {
         withheld.reduce(0) { $0 + max(0, min($1.end, to) - max($1.start, from)) }
     }
 
+    // lock の中で呼ぶ。いまの発話で VAD が開始を返した回数（(b) の無音を決める）。返答の音声が鳴っていて SpeechAnalyzer に
+    // 渡さなかった区間の開始は数えない。AIAvatarKit の VAD には cancel_echo の間の音声が渡らず、その間に開始は生じないので、
+    // それに合わせる。数えると、鳴っている間のエコーや物音の開始で、後続の発話が無くても次の発話の (b) が 0.8 秒から
+    // ChatdollKit の無音に下がる（main は対話の終わりで turnStart を進めていたので、数えなかった）。
+    // VAD の開始の位置は、開始を検出した 512 サンプルの終わりなので、区間の始まりは含めず、終わりは含める。
+    private func countDetections(_ vadStarts: [Double]) -> Int {
+        vadStarts.filter { position in
+            position >= turnStart && !withheld.contains { $0.start < position && position <= $0.end }
+        }.count
+    }
+
     // 返答の音声を再生している間を、入力の peak の最大を測る区間にする。終わったら、区間の最大と長さを 1 行で出す。
     // しきい値は置かず、値だけを出す。この間の音声を SpeechAnalyzer に渡さない処理は feed にある。
     func setReplyPlaying(_ value: Bool) {
@@ -1413,7 +1424,7 @@ final class SrdSpeech: @unchecked Sendable {
         let withheldGap = withheldSeconds(from: wordEnd, to: target)
         // 観測（Item 46）。判定に使った値を、lock の中では値だけ取り、文字列は lock の外で作る。
         let ends = (displayFinal: displayFinalWordEnd, volatile: volatileWordEnd, body: bodyWordEnd)
-        let detections = vadStarts.filter { $0 >= turnStart }.count
+        let detections = countDetections(vadStarts)
         let threshold = detections > 0 ? silence : max(silence, Self.silenceWithoutVadSeconds)
         let awaiting = carriedAt.map { target - $0 < Self.firstResultAfterCarrySeconds } ?? false
         let values = (silence: silence, threshold: threshold, detections: detections, awaiting: awaiting, withheld: withheldGap)
@@ -1545,7 +1556,7 @@ final class SrdSpeech: @unchecked Sendable {
             + "\(Self.seconds(Self.longGapSeconds)) 秒以上の間 \(longGaps) 回。"
             + "語の終わりの取り方: audioTimeRange \(wordEndFromAttribute) 件、Result.range \(wordEndFromRange) 件。"
             + "確定させたら無音が足りず、次の解析器につないだ回数 \(cancelledCandidates)。前の区切りより前の範囲で破棄した結果 \(lateResults) 件。"
-            + "比べた無音 \(Self.seconds(threshold)) 秒、この発話で VAD が開始を返した回数 \(vadStarts.filter { $0 >= turnStart }.count)"
+            + "比べた無音 \(Self.seconds(threshold)) 秒、この発話で VAD が開始を返した回数 \(countDetections(vadStarts))"
         let shownChars = shownText.count
         // 終えた解析器が、前の区切りで渡し直した区間を解析した解析器なので、その区間の結果はここで出そろっている。
         let carriedNote = takeCarriedReport(stale ? "区切りの途中で聞き取りを切り替えた" : "解析器を終えた")

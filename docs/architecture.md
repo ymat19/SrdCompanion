@@ -240,7 +240,7 @@ VAD が検出しない発話では、(b) は、認識結果の遅れだけで成
 
 これに対して、次の 2 つを行う。
 
-- **VAD が検出しない発話**: その発話（前に区切った位置より後）で、VAD が 1 度も開始を返していなければ、(b) の無音時間を 0.8 秒（VAD を追加する前の main の値）にする。ビルド 414 の 2 回の (b)（0.40 秒、0.50 秒）は、どちらも成り立たない。VAD が検出した発話の無音時間は変えない。VAD を作れない場合も、この扱いになる（「無音時間の値」の M2）。
+- **VAD が検出しない発話**: その発話（前に区切った位置より後）で、VAD が 1 度も開始を返していなければ、(b) の無音時間を 0.8 秒（VAD を追加する前の main の値）にする。返答の音声が鳴っていて SpeechAnalyzer に渡さなかった区間（「返答の間」）で VAD が返した開始は、数えない。AIAvatarKit の VAD には cancel_echo の間の音声が渡らないので、それに合わせる。数えると、鳴っている間のエコーや物音で VAD が開始を返した場合に、後続の発話が無くても、次の発話の (b) の無音時間が ChatdollKit の無音時間に下がる（Item 47 より前は、対話の終わりの setListening(true) で turnStart を進めていたので、数えなかった）。ビルド 414 の 2 回の (b)（0.40 秒、0.50 秒）は、どちらも成り立たない。VAD が検出した発話の無音時間は変えない。VAD を作れない場合も、この扱いになる（「無音時間の値」の M2）。
 - **carry のあと**: carry で作った SpeechAnalyzer が語のある結果を出すまで、(b) を判断しない。上限は、carry を始めた位置（finalizeAndFinish に渡した位置）から 1.7 秒である。その位置から、carry で作った SpeechAnalyzer が最初の結果を出すまでは、ビルド 383、392、399 の 15 件で最大 1.63 秒だった（ビルド 399 は 1.04 秒と 1.10 秒）。setVolatileRangeChangedHandler の range では、無音を判断できない。無音の間は range の始まりが進まず（ビルド 414 で 81.70 秒のまま 75 秒）、終わりは「analysis of that time has started」で、結果が出たことを示さないためである。上限を過ぎたら、いつもの (b) の判断（finalizeAndFinish と carry）に戻す。待つ代わりに finalizeAndFinish で確定させる方法は採らない。ビルド 414 では、話している途中の 0.50 秒分を確定させても、語は 0 件だったためである。(a) は、この間も区切る。
 
 - SrdSpeech.swift は、16000Hz に変換したあとの音声を、sherpa-onnx v2.0.4 の SherpaOnnxVoiceActivityDetectorWrapper に 512 サンプルずつ渡す。音声認識を停止している間も渡す。sherpa-onnx は、XcodePostprocess が Swift Package として UnityFramework にリンクする。
