@@ -49,7 +49,7 @@ Aniwaffle が 2xx 以外（400、429、500 など）を返した場合、/synthe
 
 このフックは、AIAvatarKit の SpeechSynthesizer.set_config("timeout") が http_client を作り直すと消え、変更前の 200 audio/wav の動作に戻る。消えても例外は出ない。set_config を呼ぶのは AIAvatarKit の admin_legacy のルーターだけで、server.py は組み込んでいない。httpx 0.29.0 では、set_config("timeout") は作り直す前に AttributeError（`_follow_redirects`）で止まり、フックは残る。AIAvatarKit を更新するときは、次の段落と同じ方法で、/synthesize が 500 を返すことを確認する。
 
-2026-12-16 に、ローカルで次の確認をした。ghcr.io/ymat19/srdcompanion-backend:latest（aiavatar 0.9.2、httpx 0.29.0、sentry-sdk 3.1.0）に変更後の server.py をマウントし、ネットワークを切ったコンテナで実行した。Aniwaffle のスタブを 127.0.0.1 で起動し、11 個の合成クラスの base_url をスタブに向けて、uvicorn を logging.json で起動した。
+2026-12-16 に、ローカルで次の確認をした。ghcr.io/ymat19/srdcompanion-backend:latest（aiavatar 0.9.2、httpx 0.29.0、sentry-sdk 3.1.0）に変更後の server.py をマウントし、ネットワークを切ったコンテナで実行した。Aniwaffle のスタブを 127.0.0.1 で起動し、AniwaffleSpeechSynthesizer の 11 個のインスタンスの base_url をスタブに向けて、uvicorn を logging.json で起動した。
 
 | スタブが返したステータス | /synthesize |
 |---|---|
