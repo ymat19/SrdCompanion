@@ -29,8 +29,7 @@ flowchart LR
 
 | ファイル | 役割 |
 |---|---|
-| [backend/server.py](../backend/server.py) | api。AIAvatarKit の STSPipeline（ChatGPTService と OpenAISpeechSynthesizer）と AIAvatarHttpServer を組み合わせ、エンドポイント POST /chat、POST /synthesize、GET /health を提供する。AIAvatarKit の StreamSpeechRecognitionServer で、WebSocket のエンドポイント /ws/stt も提供する（後述の「/ws/stt」） |
-| [backend/Dockerfile](../backend/Dockerfile) | イメージのビルド。/ws/stt が使う 3 つのモデルを、ビルド時に /models に取得する |
+| [backend/server.py](../backend/server.py) | api。AIAvatarKit の STSPipeline（ChatGPTService と OpenAISpeechSynthesizer）と AIAvatarHttpServer を組み合わせ、エンドポイント POST /chat、POST /synthesize、GET /health を提供する |
 | [backend/character.md](../backend/character.md) | キャラクター定義。api がシステムプロンプトとして relay に渡す |
 | [backend/face_emotions.json](../backend/face_emotions.json) | アバターに固有の表情 [face:名前] と、Aniwaffle の感情タグとの対応表。VRM の標準プリセット（Joy、Sorrow、Angry）の対応は、server.py に定義している |
 | [backend/relay.py](../backend/relay.py) | relay。OpenAI 互換のエンドポイント POST /v1/chat/completions で要求を受け、Claude Code の返答をトークン単位でストリーミングする |
@@ -166,269 +165,6 @@ list_sessions でタグを探す時間は、セッション数に比例した（
 
 既存の会話の履歴（api の SQLite）は、Claude Code のセッションに移せない（Agent SDK に、メッセージの列からセッションを作る関数が無い）。この変更を入れたあと、既存の context_id の最初の要求は新しいセッションで始まり、それより前の履歴は LLM に渡らない。
 
-## /ws/stt
-
-api は、WebSocket のエンドポイント /ws/stt で、マイクの音声を受信し、音声認識と、発話の終わりの判定を行う（Item 47）。AIAvatarKit の StreamSpeechRecognitionServer が提供するルーターを、server.py が FastAPI に登録している。アプリは、ChatdollKit の AIAvatarKitStreamSpeechListener で、マイクの音声をここに送信する（[architecture.md](architecture.md) の「1 回の会話で起きること」）。/ws/stt を追加する前と比べて、api のメモリ（後述）と、イメージのサイズ（1.58GB から 2.55GB）が増えた。
-
-無音の長さだけで発話の終わりを決めると、発話の途中で間が空いたときに、そこで発話が確定する。AIAvatarKit には、認識した文から発話の終わりを判定する turn end gate があるので、判定をバックエンドに移した。
-
-| 項目 | 内容 |
-|---|---|
-| 認証 | APP_TOKEN。`Authorization: Bearer <APP_TOKEN>` か、Sec-WebSocket-Protocol の `Authorization.<base64 にした APP_TOKEN>`。一致しなければ、接続を 403 で拒否する |
-| アプリが送信する電文 | `{"type":"start","session_id":…}`、`{"type":"data","session_id":…,"audio_data":<base64>}`（16 kHz、16 bit、モノラルの PCM）、`{"type":"stop","session_id":…}` |
-| api が送信する電文 | connected、voiced（VAD が声を検出したチャンクごと）、partial（途中の認識結果）、final（確定した文）、error |
-
-server.py が組み合わせているクラスと値は、次のとおりである。値は、AIAvatarKit 0.9.2 の既定値か、AIAvatarKit の組み込みアプリ（aiavatar/cli/config.py）の既定値である。そうでないものには、理由を書く。
-
-| クラス | 値 | リファレンスと理由 |
-|---|---|---|
-| StreamSpeechRecognitionServer | api_key=APP_TOKEN、voice_recorder_enabled=False | 会話の音声をファイルに保存しない |
-| AGCFilter | 既定（目標 -20 dBFS、最大 +18 dB） | ELF-MN1 のマイクは、声が -41 dBFS と小さい（ビルド 414 の実測） |
-| SileroStreamSpeechDetector | silence_duration_threshold 0.5 秒 | 既定 |
-| 同上 | segment_silence_threshold 0.05 秒、use_vad_iterator=True | aiavatar/cli/config.py の既定 |
-| 同上 | max_duration 20 秒 | 既定は 10 秒。AIAvatarKit の文書の例の値。20 秒より長くすると、認識中のメモリがホストに収まらなくなる（後述の「発話の長さとメモリ」） |
-| 同上 | preroll_buffer_count 32（1.02 秒） | 既定は 5（0.16 秒）。録音の先頭に含める、声を検出する前の音声のチャンクの数。既定では、ReazonSpeech が文の一部を落とした（後述の「録音の先頭に含める音声」） |
-| 同上 | hub_cache_path=/models/silero-vad | 指定しないと、torch.hub が GitHub から取得し、リポジトリを信頼するかの入力を待って停止する |
-| FillerOnlyTurnEndGate | timeout 3.0 秒 | aiavatar/cli/config.py の既定 |
-| NamoTurnEndGate | language="ja"、threshold 0.5、timeout 1.0 秒 | threshold は既定、timeout は aiavatar/cli/config.py の既定 |
-| 同上 | session に、/models/namo/model.onnx を読み込んだ onnxruntime の InferenceSession を渡す | 既定の model_quant.onnx は、どの文にも同じ確率（0.44）を返し、常に「待つ」になった。セッションを server.py で作るのは、スレッドの数を指定するためである（後述の「onnxruntime のスレッドの数」） |
-| ReazonSpeechRecognizer（server.py） | sherpa-onnx の OfflineRecognizer.from_transducer、num_threads=2 | AIAvatarKit の音声認識クラス（Azure、Google、OpenAI、AmiVoice）は、どれもクラウドの API を呼ぶ。利用者の声を LAN の外に送信しないために、AIAvatarKit の SpeechRecognizer を継承して、sherpa-onnx の ReazonSpeech を呼ぶ |
-
-aiavatar/cli の組み込みアプリが既定で使う NearFieldAudioGate は、使っていない。遠い声を弱めるフィルターで、ELF-MN1 のマイクのレベルに合わせた音声では、30 文のうち 22 文しか検出しなかった。
-
-モデルは、Dockerfile がビルド時に /models に取得する。起動時に取得する実装にすると、Hugging Face か GitHub に接続できないときに、api が起動しない。
-
-| モデル | 取得元と固定の方法 | サイズ |
-|---|---|---|
-| Silero VAD | GitHub の snakers4/silero-vad のタグ v6.3（torch.hub 用のリポジトリ）。requirements.txt の silero-vad==6.3 と同じバージョン | 小さい |
-| ReazonSpeech | Hugging Face の reazon-research/reazonspeech-k2-v2 のリビジョン 291488c。encoder と joiner は int8 | 約 169MB |
-| Namo Turn Detector（日本語） | Hugging Face の videosdk-live/Namo-Turn-Detector-v1-Japanese のリビジョン 4094c3c。model.onnx | 541MB |
-
-### 発話が確定する条件
-
-SileroStreamSpeechDetector（aiavatar/sts/vad/stream.py）の動作は、次のとおりである。
-
-| 条件 | 動作 |
-|---|---|
-| 声が 0.05 秒とぎれた | 録音の先頭からそこまでの音声を認識し、partial を送信する。声がとぎれるたびに、先頭から認識し直す |
-| 無音が 0.5 秒続いた | turn end gate に、認識した文を渡す。どの gate も「終わり」と判定すれば、final を送信する。gate が「待つ」と判定した場合は、その gate の timeout（Namo は 1.0 秒、Filler は 3.0 秒）まで、後続の声を待つ。timeout は、無音が 0.5 秒に達した時点から数える。声が始まれば同じ発話として続け、始まらなければ final を送信する（aiavatar/sts/vad/turn_end_gates/manager.py） |
-| 録音の開始から 20 秒（max_duration）に達した | 最後に声がとぎれた時点までの認識結果を final として送信し、それより後の音声を破棄する。20 秒は、途中の間を含めて数える。20 秒の間に声が一度もとぎれなかった場合は、認識結果が無いので、何も送信せずに破棄する |
-
-### ログ
-
-server のロガーが、INFO で次の 4 種類の行を出力する（docker のログと Sentry のログ）。実機の音声を VAD が検出したかどうかを、ログだけで判定するためである。会話の文、session_id、要求元の IP は出力しない。時刻は、各行の時刻（docker のログの先頭と、Sentry のログの timestamp）で読む。
-
-```
-stt: connected conn=2
-recording: started conn=2 agc_rms=-45.9dB agc_gain=3.2dB
-turn: conn=2 speech=1.92s chars=10 silence=0.512s stt=0.0s gate=0.01s held=False agc_rms=-55.3dB agc_gain=17.9dB
-stt: disconnected conn=2 connected=15.0s received=13.5s voiced=4.1s recordings=2 turns=2 turn_speech=4.1s
-```
-
-| 行 | 出力する時点 | 使っている AIAvatarKit のフック |
-|---|---|---|
-| stt: connected | アプリが start を送信した | StreamSpeechRecognitionServer.on_connect |
-| recording: started | VAD が声を検出して、録音を始めた（最初のチャンク） | SileroStreamSpeechDetector.on_recording_started。既定では、声が 1.5 秒続くか、2 文字を認識してから呼ばれるので、should_trigger_recording_started で、最初のチャンクで呼ばれるようにしている |
-| turn: | 発話が確定した（final を送信する） | on_speech_detected |
-| stt: disconnected | 接続が終わった | StreamSpeechRecognitionServer.on_disconnect |
-
-| 項目 | 内容 |
-|---|---|
-| conn | 接続ごとに api が付ける通し番号（api の起動から 1、2、…）。同じ接続の行を対応づける |
-| speech | 録音の開始から、最後の声までの秒 |
-| chars | final の文字数 |
-| silence | 最後の声から、無音が 0.5 秒に達したと判定するまでの秒（AIAvatarKit の vad_performance の silence_threshold_time） |
-| stt | 無音に達したあと、認識の完了を待った秒（stt_after_threshold_time）。認識が無音の間に終わっていれば 0 |
-| gate | turn end gate の判定にかかった秒（turn_end_gate_time） |
-| held | gate が「待つ」と判定して、timeout まで待ったか（turn_end_gate_held） |
-| agc_rms、agc_gain | AGCFilter の診断（get_diagnostics）。その時点の、最後のチャンクの入力の RMS と、かけたゲイン |
-| connected | start から切断までの秒 |
-| received | その接続で受信した音声の秒 |
-| voiced | VAD が声と判定した秒（on_voiced が呼ばれたチャンクの数に、チャンクの平均の秒を掛けた値） |
-| recordings、turns | 録音を始めた回数と、確定した回数 |
-| turn_speech | 確定した発話の speech の合計 |
-
-received に対して、voiced と recordings が 0 のままなら、音声は届いているが、VAD が検出していない。recordings が turns より多ければ、検出したが確定しなかった録音がある（短すぎる、認識結果が無い、など）。
-
-受信した音声の秒は、AIAvatarKit の検出器と AGCFilter の診断からは取得できない。そのため、AIAvatarKit の AudioFilter を継承した ReceivedAudioMeter（server.py。音声を変えずに、長さだけを数える）を、audio_filters の先頭に入れている。
-
-max_duration で確定した発話では、無音に達した時点が無いので、silence、stt、gate は None になる。
-
-2026-12-16 に、ローカルで、Sentry のエンドポイントのスタブに向けて api を起動し、2 本の接続で発話を 3 件流した。上の 4 種類の行は、docker のログとスタブの両方に出力された。1 本目は、received 11.2 秒（流した WAV の長さと同じ）、voiced 2.6 秒、recordings 1、turns 1 だった。スタブが受信した内容に、要求元の IP とポートは 0 件だった。
-
-### 実測（2026-12-16）
-
-計測は、ローカルマシンの docker で、`--cpus 2` と `--memory` を指定したコンテナで行った。このマシンの docker は `--cpuset-cpus` を受け付けないので、ホストと同じ 2 コアにする計測では、`taskset` でプロセスを 2 コアに限定した。音声は、FLEURS の日本語 30 文のレベルを、ELF-MN1 のマイクの実測（声 -41 dBFS、ピンク雑音 -49 dBFS）に合わせたものである。アプリと同じ電文で、実時間で /ws/stt に送信した。メモリは、ホスト側から、コンテナの cgroup（memory.stat、memory.peak、memory.events）と、プロセスの /proc/PID/status を読んだ。anon は、ファイルに戻せない（回収できない）メモリである。
-
-#### ホストのメモリに収まるか
-
-自宅のホスト（2 コア、2,048MB、swap 512MB）に収まる。ローカルの計測からは「swap は使わない」と判定したが、本番への反映では、swap を 119MB 使った（後述の「本番のホストでの計測」）。ローカルの計測は、次の 4 つである。
-
-1 つ目は、本番のホストの現在の使用量である（2026-12-16 15:07 JST。このときのイメージは、/ws/stt を含まない）。
-
-| 項目 | 値 |
-|---|---|
-| free | used 452MB、available 1,575MB、swap 9MB |
-| AnonPages の内訳 | 449MB（api 226、relay 139、そのほか 84） |
-| Slab | 116MB |
-| relay の Claude Code のプロセス | 2 個（予備と、直近の会話） |
-
-2 つ目は、api の anon である。
-
-| イメージ | 時点 | anon | RSS |
-|---|---|---|---|
-| /ws/stt を含まない（fcc494a） | 起動後 | 196MB | 271MB |
-| /ws/stt を含む | 起動後（3 つのモデルを読み込み済み） | 1,085〜1,112MB | 1,209〜1,230MB |
-| 同上 | 起動中の最大 | 約 1,370MB | 1,469〜1,498MB |
-| 同上 | 発話 5 件のあと | 1,142〜1,183MB | — |
-| 同上 | 発話 30 件のあと | 1,174〜1,192MB | 1,296〜1,315MB |
-| 同上 | 発話 90 件のあと | 1,221MB | 1,343MB |
-
-NamoTurnEndGate は、生成時に model.onnx を読み込むので、起動後の値は、モデルを読み込んだあとの値である。内訳は、モデルを 1 つずつ読み込んで測った。import のあとが RSS 308MB、ReazonSpeech を読み込むと +244MB、Namo の model.onnx を読み込むと +579MB（読み込み中は一時的に +900MB）だった。Namo の判定は、1 回で +1〜2MB だった。発話を続けて流すと、anon は 5 件目までに 50〜84MB 増え、そのあとの増加は小さくなった（90 件の計測では、60 件目から 90 件目までで +6MB）。増加が 0 になることは、確認していない。
-
-3 つ目は、relay の anon である（main の実装。--memory 2g）。予備のプロセスだけがある状態で 85MB、予備と会話のプロセスがある状態で 112〜116MB、別の会話に切り替える間の最大が 143MB（Claude Code のプロセス 3 個）だった。
-
-4 つ目は、api と relay を同時に動かした確認である。ホストの 2,048MB から、api と relay 以外の使用量（そのほかの anon 84MB と Slab 116MB）を引くと、約 1,848MB になる。そこで、api と relay を 1 つのコンテナ（2 コア、メモリ 1,800MB、swap 512MB）で同時に起動し、/chat を 4 回と、/ws/stt の発話 6 件を流した。
-
-| 項目 | 値 |
-|---|---|
-| oom_kill | 0 |
-| anon の最大 | 1,302MB |
-| RSS の最大 | api 1,322MB、relay 79MB、Claude Code 3 個の合計 379MB |
-| メモリの上限に達した回数 | 起動中に 161 回。ページキャッシュ（モデルのファイル）が回収され、そのあとは 0 回 |
-| swap の最大 | 24MB。上限に達した回数が増えていない時点で発生した。ローカルマシン全体のメモリの回収が原因と見ている（仮説） |
-| /health の応答 | 発話を流していないとき、中央値 20ms（最大 43ms、40 回）。流している間、中央値 21ms（最大 46ms、120 回） |
-| /chat の 1 文目まで | 発話を流していないとき 0.90、1.03 秒。流している間 0.76、0.93 秒 |
-
-合計は、api と relay 以外が約 200MB、relay が最大 143MB、api が 1,221MB（発話 90 件のあと）で、約 1,564MB である。起動中は、api が約 1,370MB まで増えるので、約 1,713MB である。どちらも 2,048MB より小さい。api だけを、メモリ 1,500MB、swap なしのコンテナで起動した確認でも、oom_kill は 0 で、発話 6 件を処理した（cgroup のピーク 1,474MB）。
-
-#### 本番のホストでの計測
-
-1ff6b29 は、2026-12-16 15:58 JST に本番に反映された。oom_kill は 0 で、コンテナの再起動は無かった。
-
-| 項目 | 反映前（15:07） | 反映後（15:59） | 30 文を流している間（16:04〜16:10） |
-|---|---|---|---|
-| free の used | 452MB | 1,298MB | 1,298〜1,382MB |
-| free の available | 1,575MB | 749MB | 667〜750MB |
-| swap | 9MB | 119MB | 119〜122MB |
-| api（docker stats） | 282MiB | 1.08GiB | 1.09〜1.18GiB |
-| relay（docker stats） | 226MiB | 188MiB | 186〜202MiB |
-
-swap は、反映の直後に 9MB から 119MB に増え、そのあとは増えなかった。ローカルの計測では、同じ使用量で swap を使わなかった。api のプロセスの VmSwap は 75MB だった。反映の間は、イメージの取得と展開、モデルのファイルの読み込みで、ページキャッシュが増える。そのときに、カーネルが anon の一部を swap に移したと見ている（仮説）。
-
-同じ日に、ローカルマシンから LAN 経由で、本番の /ws/stt に、言い終えた 30 文を流した（ローカルの「言い終えてから final までの秒」と同じ 30 文）。/ws/stt は、会話の履歴と performance_records に書き込まない（AIAvatarKit の adapter/stt/server.py は、DB のクラスを使わない。書き込みは VoiceRecorder だけで、voice_recorder_enabled=False にしている）。
-
-| 項目 | 本番のホスト | ローカル（2 コア、--memory 2g） |
-|---|---|---|
-| 声の終わりから final まで | 中央値 0.79 秒（0.64〜0.96） | 中央値 0.64 秒（0.51〜0.83） |
-| final の数 | 30 文とも 1 個 | 30 文とも 1 個 |
-| ログの gate の秒 | 中央値 0.173 秒（0.080〜0.288） | 最大 0.026 秒 |
-| ログの stt の秒 | 30 文とも 0 | 30 文とも 0 |
-| 流している間の /health | 中央値 11ms（最大 131ms、420 回、失敗 0）。流す前は中央値 11ms（最大 47ms、15 回） | — |
-
-本番のホストでは、gate の判定が約 0.15 秒長い。原因は、次の「onnxruntime のスレッドの数」である。
-
-#### onnxruntime のスレッドの数
-
-1ff6b29 の api は、本番のホストで、起動時に onnxruntime の error を 14 行出力した（`pthread_setaffinity_np failed for thread: …, index: 1〜14, mask: {2}〜{15}, error code: 22`）。ホストは LXC で、2 コア（cpuset 0-1）を割り当てている。api のスレッドは 26 個だった（ローカルの 2 コアの計測では 13〜15 個）。
-
-原因は、NamoTurnEndGate が作る onnxruntime のセッションである。NamoTurnEndGate._build_session は inter_op_num_threads だけを指定し、intra_op_num_threads を指定しない。onnxruntime は、指定が無いと、物理コアの数だけスレッドを作り、コアに 1 つずつ割り当てる。LXC の中では、割り当てられていないコア（2〜15）への割り当てが失敗する。ほかの 2 つのモデルは、スレッドの数を指定している（Silero は silero-vad の utils_vad.py が 1、ReazonSpeech は server.py が num_threads=2）。
-
-ローカルの 2 コアに限定したコンテナで、スレッドの数だけを変えて、Namo の判定を 30 回ずつ測った（各 2 回）。
-
-| intra_op_num_threads | 判定の秒（中央値） | 範囲 |
-|---|---|---|
-| 15（本番のホストで onnxruntime が作った数） | 116ms、128ms | 39〜384ms |
-| 2 | 13ms、14ms | 9〜30ms |
-
-判定の確率は、どちらも同じだった。本番のホストのログの gate の秒（中央値 0.173 秒）は、15 個の場合の値に近い。
-
-そこで、server.py の namo_session が、intra_op_num_threads=2 のセッションを作り、NamoTurnEndGate の引数 session に渡している。ほかの値（ORT_SEQUENTIAL、inter_op_num_threads=1、ORT_ENABLE_ALL）は、NamoTurnEndGate._build_session と同じである。変更後のイメージを、ローカルの 2 コアに限定したコンテナで起動して発話 6 件を流すと、起動後のスレッドは 13 個から 9 個に減り、gate の秒は 0.012〜0.025 秒だった。この変更（c28e72c）は、2026-12-16 16:15 JST に本番に反映された。反映後は、onnxruntime の error が 0 行、api のスレッドが 12 個になった（croaker の確認）。本番の /ws/stt に同じ 30 文を流すと、声の終わりから final までが中央値 0.64 秒（0.51〜0.83）、gate の秒が中央値 0.019 秒で、ローカルの値と同じになった（burrfish の計測）。
-
-#### 発話の長さとメモリ
-
-ReazonSpeech の認識中のメモリは、認識に渡す音声が長いほど、急に増える。SileroStreamSpeechDetector は、声がとぎれるたびに録音の先頭から認識し直すので、認識に渡す音声の長さは、最大で max_duration になる。上の「ホストのメモリに収まるか」の計測は、7 秒以下の発話で行った値である。
-
-30 文の声の区間を、0.3 秒の間をあけてつなげ、長い発話を作った（各 3 本）。次の表は、server.py の ReazonSpeechRecognizer と同じ引数の認識だけを行うプロセスで、録音の先頭から声の終わりまでを、1 回で認識した値である（2 コア、--memory 2g）。
-
-| 認識に渡した長さ | 認識の秒（中央値） | 文字誤り率 | プロセスの RSS の最大 |
-|---|---|---|---|
-| 6〜10 秒（1 文。前の無音 3.3 秒を含む。30 本） | 0.31 秒 | 4.5% | 391MB |
-| 19〜21 秒 | 0.78 秒 | 2.7% | 524MB |
-| 29〜30 秒 | 1.18 秒 | 3.3% | 707MB |
-| 38〜41 秒 | 1.80 秒 | 4.4% | 1,016MB |
-| 43〜46 秒 | 2.00 秒 | 4.4% | 1,220MB |
-| 47〜51 秒 | 2.27 秒 | 3.9% | 1,247MB |
-| 57〜61 秒 | 2.88 秒 | 14.2%（3 本のうち 1 本が 31.9%） | 1,990MB |
-| 約 120 秒 | — | — | コンテナが OOM で終了した |
-
-1 文のときからの増加は、20 秒で約 +130MB、30 秒で約 +320MB、40 秒で約 +630MB である。
-
-api を通した確認も行った。api だけを、ホストから api 以外の使用量を引いた条件（2 コア、メモリ 1,500MB、swap 512MB）で起動し、max_duration だけを計測用に 130 秒に変えて、長い発話を短い順に 1 本ずつ流した。
-
-| 発話の長さ | swap の最大 | 無音に達したあと、認識の完了を待った秒（ログの stt） |
-|---|---|---|
-| 17〜19 秒（3 本） | 0MB | 0.18〜0.46 秒 |
-| 27〜28 秒（3 本） | 0、0、83MB | 0.67〜0.98 秒 |
-| 37〜39 秒（3 本） | 92〜105MB | 1.10〜1.26 秒 |
-| 42〜45 秒 | 1 本目 294MB、2 本目 511MB。3 本目の途中で、コンテナが OOM で終了した | 1 本目 2.51 秒 |
-
-20 秒までは、swap を使わずに処理できた。30 秒では swap を使い始め、45 秒では収まらなかった。本番のホストは、起動の時点で swap を 119〜154MB 使っている（「本番のホストでの計測」）。そのため、max_duration は 20 秒にしている。
-
-この計測では、長い発話で、final の文が途中の partial より短くなる例があった（final の文字数と原稿の文字数が、18 秒の発話で 27 と 124、28 秒の発話で 69 と 161、42 秒の発話で 40 と 268）。原因と対処は、次の「録音の先頭に含める音声」に書く。
-
-#### 録音の先頭に含める音声
-
-ReazonSpeech は、認識に渡す音声が、声の始まりの直前から始まっていると、文の一部を落とす。発話が長いほど、落とす量が多い。SileroStreamSpeechDetector の録音は、声を検出する前の preroll_buffer_count チャンクから始まる。既定は 5 チャンク（アプリが送信する 512 サンプルのチャンクで 0.16 秒）である。そこで、preroll_buffer_count を 32（1.02 秒）にしている。
-
-原因は、次の順に切り分けた。音声は、文と文の間を 0.3 秒にしてつなげた、10、15、20、30 秒の発話（各 6 本）である。値は、原稿に対する文字誤り率である。各 6 本と本数が少ないので、傾向として読む値である。
-
-| 確認したこと | 結果 |
-|---|---|
-| api を通した認識と、認識だけのプロセス | api を通すと 16.4、13.0、30.1、47.3%（10、15、20、30 秒の順）。認識だけのプロセスに、前に 1 秒の雑音が付いた同じ音声を渡すと 8.5、5.9、9.6、4.2% |
-| AGCFilter の有無（認識だけのプロセス） | AGCFilter を通すと 8.5、8.8、14.1、6.3%。3〜5 ポイント悪くなるが、api を通した値との差は説明できない |
-| 認識の同時実行（同じ recognizer を 2 つのスレッドから呼ぶ） | 12 本とも、1 つずつ認識した結果と同じだった |
-| 音声の末尾の無音（0.05 秒、0.5 秒、ゼロを 0.5 秒足す） | 差が無かった |
-| 声の前の音声の長さ（AGCFilter あり、認識だけのプロセス） | 0.16 秒で 10.7、17.4、38.6、44.8%。0.48 秒で 15.1、10.5、28.4、25.1%。0.7 秒で 7.5、8.2、17.5、9.0%。1.02 秒で 9.7、8.4、17.3、8.2% |
-
-api を通した値は、次のとおりである（2 コア、--memory 2g。max_duration だけを、計測用に 130 秒に変えた）。
-
-| preroll_buffer_count | 10 秒 | 15 秒 | 20 秒 | 30 秒 | 文字誤り率が 30% 以上の発話 | final が partial より短い発話 |
-|---|---|---|---|---|---|---|
-| 5（0.16 秒、既定） | 16.4% | 13.0% | 30.1% | 47.3% | 24 本中 9 本 | 4 本 |
-| 22（0.70 秒） | 7.5% | 10.3% | 26.3% | 22.7% | 3 本 | 2 本 |
-| 32（1.02 秒） | 8.5% | 8.0% | 16.5% | 8.6% | 0 本 | 0 本 |
-
-短い発話でも、効果があった。0.8 秒と 1.2 秒の間を含む 30 本（1 文。発話の長さは 3〜8 秒）を流し、final をつなげた文の文字誤り率を比べた。
-
-| preroll_buffer_count | 文字誤り率 | 2 個に確定した発話 | 声の終わりから最後の final まで |
-|---|---|---|---|
-| 5 | 16.9% | 10 本 | 中央値 0.61 秒（0.50〜0.88） |
-| 22 | 9.0% | 7 本 | 同じ |
-| 32 | 9.7% | 9 本 | 同じ |
-
-既定の 5 では、発話が間で 2 個に確定したときに、2 個目の final が、後続の発話の先頭を落としていた（「ドアベルを作ったそうです」が「そうです」だけになる、など）。32 では、先頭が残った。声の終わりから final までの秒は、変わらなかった（長い発話でも、10 秒で 0.64 と 0.65 秒、20 秒で 0.92 と 0.96 秒）。
-
-preroll は、発話が確定しても破棄されない。そのため、確定の直後に次の声が始まると、次の録音の先頭に、前の発話の末尾が含まれる可能性がある（無音が 0.5 秒続いてから確定するので、1.02 秒の preroll には、最大で約 0.5 秒が含まれる）。この 30 本では、final の合計が原稿より 3 文字以上長い発話は、どの値でも 0 本だった。1 個目の末尾と 2 個目の先頭が重複した発話は、22 で 2 本、32 で 1 本あった（どれも同じ文で、「三十分」と「十分ほど」）。この文は、計測用の間が「30分」の語の途中に入っていて、間のあとの音声だけを認識しても「十分ほど散策する」になった。preroll による重複ではない。間が 0.8 秒より短い場合の重複は、確認していない。
-
-#### 認識の秒と、num_threads
-
-sherpa-onnx の num_threads は、既定の 1 ではなく、ホストのコア数と同じ 2 にしている。2 コアに限定したコンテナで、30 文の WAV の全体（11〜15 秒。声の前の無音 3.3 秒と、後ろの無音 5 秒を含む）を、1 回ずつ認識した。num_threads=2 では中央値 0.47 秒と 0.49 秒（0.40〜0.60）、num_threads=1 では中央値 0.59 秒と 0.60 秒（0.51〜0.84）だった（交互に 2 回ずつ）。api の中で認識に渡る音声は、録音した区間だけなので、これより短い。発話を流している間の /health と /chat の値は、上の「ホストのメモリに収まるか」の表のとおりで、遅れなかった。
-
-#### 言い終えてから final までの秒
-
-api だけを、2 コア、--memory 2g のコンテナで起動し、言い終えた 30 文（発話の長さは 2.6〜6.6 秒）を流した。
-
-| 項目 | 値 |
-|---|---|
-| 声の終わりから final まで | 中央値 0.64 秒（0.51〜0.83）。1 秒を超えた文は 0 |
-| final の数 | 30 文とも 1 個。声の終わりより前に final が出た文は 0 |
-| partial の数 | 1 文あたり中央値 1 回（1〜4 回）。0 回の文は 0 |
-| 発話の開始から最初の partial まで | 中央値 3.98 秒（0.12〜5.34）。partial は、声が 0.05 秒とぎれたときにだけ出るので、とぎれずに言い終える文では、言い終えたあとに 1 回だけ出る |
-| ログの gate の秒 | 最大 0.026 秒。held=True は 0 件 |
-
-NamoTurnEndGate が「待つ」と判定した発話（held=True）は、この 30 文には無かった。待った場合は、Namo の timeout の 1.0 秒が加わる（設定からの計算で、実測ではない）。文字だけを Namo に渡した確認では、言い終えた会話の文 30 件のうち、6 件を「待つ」と判定した（「今日の天気を教えて」など、て形の依頼が多い）。
-
 ## 設定とシークレット
 
 | 名前 | 使う所 | 値の置き場 |
@@ -466,15 +202,13 @@ api の `GET /health` は、認証なしで呼び出せ、起動時の確認結�
 
 docker の既定のドライバ json-file は、ログをローテーションしないため、ホストのディスクを消費し続ける。そこで、Docker の推奨に従って local にしている。
 
-Sentry の Python SDK（sentry-sdk 3.1.0）は、既定では、要求の本文、要求元の IP、例外が発生した箇所のローカル変数、LLM の入出力まで送信する。どれも会話の内容か個人情報に当たるため、sentry_setup.py の data_collection で送信しないようにしている。ヘッダーは、名前に auth や token を含むもの（Authorization など）を、SDK が `[Filtered]` に置き換える。アクセスログ（uvicorn.access）の行には要求元の IP が含まれるため、Sentry のログにも、イベントのブレッドクラム（breadcrumb）にも含めない。uvicorn は、WebSocket の接続の行（`<IP>:<ポート> - "WebSocket /ws/stt" [accepted]` と、拒否したときの `403`）を、uvicorn.access ではなく uvicorn.error に出力する。この行は、本文と引数（Sentry のログの sentry.message.parameter.0）に要求元の IP を含むので、sentry_setup.py が、Sentry の SDK の before_send_log と before_breadcrumb で、この書式（`%s - "WebSocket %s"` で始まるテンプレート）の行だけを破棄する。uvicorn.error を ignore_logger の対象にすると、relay のログと起動時のログも送信されなくなるため、そうしていない。docker のログには、この行がそのまま残る。AIAvatarKit は、会話の文を INFO のログに出力する。ただし、そのロガーはルートロガーの WARNING に従うため、INFO は出力されず、Sentry にも送信されない。ルートロガーのレベルを INFO に変更すると、会話が Sentry に送信される。
+Sentry の Python SDK（sentry-sdk 3.1.0）は、既定では、要求の本文、要求元の IP、例外が発生した箇所のローカル変数、LLM の入出力まで送信する。どれも会話の内容か個人情報に当たるため、sentry_setup.py の data_collection で送信しないようにしている。ヘッダーは、名前に auth や token を含むもの（Authorization など）を、SDK が `[Filtered]` に置き換える。アクセスログ（uvicorn.access）の行には要求元の IP が含まれるため、Sentry のログにも、イベントのブレッドクラム（breadcrumb）にも含めない。AIAvatarKit は、会話の文を INFO のログに出力する。ただし、そのロガーはルートロガーの WARNING に従うため、INFO は出力されず、Sentry にも送信されない。ルートロガーのレベルを INFO に変更すると、会話が Sentry に送信される。
 
 アプリが送る sentry-trace と baggage のヘッダーは、SDK の FastAPI 連携が受け取り、api のイベントとログに同じ trace_id を付ける。api は、relay を呼び出すときにこのヘッダーを付け直すため、relay のイベントとログも同じ trace_id になる。トレース用のヘッダーを付けるのは、relay への呼び出しだけで、Aniwaffle への呼び出しには付けない。アプリのログとは、trace_id で照合する（`mise exec npm:sentry -- sentry log list tmp-on/<trace_id>`）。
 
 2026-12-13 に、2 通りの方法で確認した。
 
 ローカルでは、Sentry のエンドポイントのスタブを起動し、次のことを確認した。アプリ役が送った trace_id が、relay の例外のイベントと、api のエラーのログに付く。受信したイベントに、APP_TOKEN、会話の文、要求元の IP が含まれていない。
-
-2026-12-16 に、ローカルで、同じスタブに向けて api を起動し、/ws/stt に、正しいトークンでの接続（[accepted]）と、誤ったトークンでの接続（403）を 1 回ずつ行った。変更前は、スタブが受信したログに、要求元の IP とポートが 2 件（本文と引数に 1 か所ずつ）含まれていた。変更後は、0 件だった。ほかのログ（connection open、connection rejected (403 Forbidden)、turn: の行、起動と終了の行）と、/synthesize を失敗させた例外のイベントは、変更後もスタブに届いた。ブレッドクラムは、この書式の行を uvicorn.error のロガーに直接出力して確認した。変更前は 2 行ともブレッドクラムに残り、変更後は残らなかった。
 
 実際の Sentry では、自宅のホストが起動時に出力したログが保存された。また、ローカルから同じ設定の SDK で送信した例外とエラーのログ（環境 dev-check）が、引き継いだ trace_id のまま保存された。
 
@@ -574,4 +308,4 @@ rm -r $r
 
 上の curl は、`localhost:8000` を `<ホスト名>.local:8000` に置き換えれば、自宅の LAN 内からそのまま使える。iPhone では、自宅の Wi-Fi に接続した状態で、Safari で `http://<ホスト名>.local:8000/health` を開く。status、app_token、aniwaffle、claude がすべて ok で、revision が、main で backend/ を最後に変更したコミットになっていれば、api と relay が動作しており、シークレットも正しく渡っている（backend/ に変更の無いプッシュでは、ホストのイメージは切り替わらず、revision も変わらない）。
 
-ホストが新しいイメージに切り替わる間は、api と relay のコンテナが入れ替わるため、要求を処理できない時間がある。2026-12-15 に /health を 1 秒おきに呼び出したときは、約 7 秒だった（relay に接続できない error が 1 回、応答なしが約 4 秒、新しいイメージの checking が 1 回）。/ws/stt を追加した 1ff6b29 の反映（2026-12-16）では、コンテナの入れ替えから api の起動完了までが約 13 秒だった（15:58:08〜15:58:21）。api が起動時に 3 つのモデルを読み込むためである（ローカルでは、起動完了まで、/ws/stt を含まないイメージが 4 秒、含むイメージが 6〜8 秒だった）。その間に話しかけると、返答はエラーになる。
+ホストが新しいイメージに切り替わる間は、api と relay のコンテナが入れ替わるため、要求を処理できない時間がある。2026-12-15 に /health を 1 秒おきに呼び出したときは、約 7 秒だった（relay に接続できない error が 1 回、応答なしが約 4 秒、新しいイメージの checking が 1 回）。その間に話しかけると、返答はエラーになる。

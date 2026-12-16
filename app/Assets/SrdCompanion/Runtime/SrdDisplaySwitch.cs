@@ -29,10 +29,6 @@ namespace SrdCompanion
 
         void Start()
         {
-            // Sony のモバイルのサンプル（AppController.Start）と同じ値。Unity の既定（-1）では、iOS は 30fps で描画する。
-            // AIAvatarKitStreamSpeechListener は、/ws/stt のメッセージを 1 フレームに 1 つ受信し、サーバーは発話中に
-            // 毎秒 31.25 の voiced を送信するので、30fps を下回ると final の受信が遅れる（docs/architecture.md）。
-            Application.targetFrameRate = 60;
             screenCullingMask = screenCamera.cullingMask;
             manager.OnSRDManagerReadyEvent.AddListener(OnReady);
             Debug.Log($"[SRD] 起動時の Display.displays.Length: {Display.displays.Length}");

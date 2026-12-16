@@ -99,12 +99,8 @@ BUILD_NUMBER=0 AVATAR_NAME=IMERIS BUNDLE_ID=com.ymat19.srdcompanion TEAM_ID=GQS8
 ```sh
 xi=$(nix build --no-link --print-out-paths 'nixpkgs#xorg.libXi^out')
 nix shell nixpkgs#xvfb-run -c xvfb-run -a -s "-screen 0 1280x1600x24" "$fhs" sh -c \
-  "export LD_LIBRARY_PATH=$xi/lib:\$LD_LIBRARY_PATH; $unity -projectPath <作業用>/app -logFile <作業用>/editor.log -buildTarget iOS -executeMethod <使い捨てのクラス>.<メソッド>"
+  "export LD_LIBRARY_PATH=$xi/lib:\$LD_LIBRARY_PATH; $unity -projectPath <作業用>/app -logFile <作業用>/editor.log -executeMethod <使い捨てのクラス>.<メソッド>"
 ```
-
-`-buildTarget iOS` を付けないと、SRD プラグインが「StandaloneLinux64 は対象外なので iOS に切り替えるか」を尋ねるダイアログを表示し、エディタはそこで停止する（2026-12-16。ログは、スクリプトの読み込みの行で止まる）。停止したときは、Xvfb の画面を `import -window root`（nixpkgs の imagemagick）で取得すると、ダイアログを確認できる。
-
-Xvfb 上のエディタは、Application.targetFrameRate の値にかかわらず、約 10fps で動作した（2026-12-16）。フレームレートに依存する動作（ChatdollKit が WebSocket のメッセージを 1 フレームに 1 つ受信する処理など）を確認するときは、描画なしで実行する。`xvfb-run` を使わず、`-batchmode -nographics` を付けて同じ `-executeMethod` を実行すると、再生モードに入り、Application.targetFrameRate のとおりに動作する（30 を設定して、5.03 秒で 151 フレームだった）。この実行方法では、スクリーンショットは取得できない。
 
 ローカルでの確認では、音を出さない（オーナーが同じマシンで作業しているため）。エディタの実行時は、上の `sh -c` の中に `export PULSE_SERVER=unix:/nonexistent` も追加し、オーディオの出力先を存在しないパスに向ける（システムのオーディオ設定は変更しない）。実行中は、`pactl list sink-inputs` に Unity のストリームが無いことを確認する。
 

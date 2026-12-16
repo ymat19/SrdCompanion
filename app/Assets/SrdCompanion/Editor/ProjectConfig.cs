@@ -93,7 +93,7 @@ namespace SrdCompanion.Editor
             }
         }
 
-        // 声は Swift の AVAudioEngine が PlayAndRecord で録り（SrdMicrophone.swift）、返事は Unity が鳴らす。Unity は
+        // 声は Swift の AVAudioEngine が PlayAndRecord で録り（SrdSpeech.swift）、返事は Unity が鳴らす。Unity は
         // 起動時に自分の設定で音声のセッションを決め、既定は再生だけなので、Unity の側も録音つきの前提にそろえ、
         // PlayAndRecord で既定になる受話口ではなく、スピーカーから鳴らす。公開 API がないので SerializedObject で当てる。
         static void PrepareForRecording()

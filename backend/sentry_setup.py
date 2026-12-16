@@ -6,22 +6,6 @@ from sentry_sdk.integrations.logging import LoggingIntegration, ignore_logger, i
 from sentry_sdk.utils import BadDsn
 
 
-# uvicorn は、WebSocket の接続の行（[accepted]、403 など）を、uvicorn.access ではなく uvicorn.error に出力する。
-# この行は、本文と引数（Sentry のログの sentry.message.parameter.0）に、要求元の IP を含む。
-# uvicorn.error を ignore_logger にすると、relay のログと起動時のログも送信されなくなるので、この書式の行だけを破棄する。
-WEBSOCKET_ACCESS = '%s - "WebSocket %s"'
-
-
-def drop_websocket_access_log(log: dict, hint: dict) -> dict | None:
-    template = log.get("attributes", {}).get("sentry.message.template")
-    return None if isinstance(template, str) and template.startswith(WEBSOCKET_ACCESS) else log
-
-
-def drop_websocket_access_breadcrumb(crumb: dict, hint: dict) -> dict | None:
-    record = hint.get("log_record")
-    return None if record and isinstance(record.msg, str) and record.msg.startswith(WEBSOCKET_ACCESS) else crumb
-
-
 def init_sentry(service: str, propagate_to: list[str]) -> str:
     """SENTRY_DSN_BACKEND があれば Sentry を始め、/health に出す状態を返す。"""
     dsn = os.environ.get("SENTRY_DSN_BACKEND")
@@ -39,8 +23,6 @@ def init_sentry(service: str, propagate_to: list[str]) -> str:
             integrations=[LoggingIntegration(level=logging.INFO)],
             # 既定ではトレースのヘッダを全ての外向きの要求に付け、Aniwaffle にも送ってしまう。
             trace_propagation_targets=propagate_to,
-            before_send_log=drop_websocket_access_log,
-            before_breadcrumb=drop_websocket_access_breadcrumb,
             # 既定は要求の本文、IP、例外の所のローカル変数、LLM の入出力まで送る。どれも会話の中身か個人の情報になる。
             data_collection={
                 "user_info": False,

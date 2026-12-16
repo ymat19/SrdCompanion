@@ -1,0 +1,227 @@
+using System;
+using System.Collections.Concurrent;
+using System.Runtime.InteropServices;
+using ChatdollKit.Model;
+using ChatdollKit.SpeechListener;
+using Cysharp.Threading.Tasks;
+using UnityEngine;
+
+namespace SrdCompanion
+{
+    // SrdSpeech.swift の NativeEvent と同じ形。種類と各欄の意味は Swift の側にある。
+    [Serializable]
+    public sealed class SrdSpeechEvent
+    {
+        public string kind;
+        public string text;
+        public bool listening;
+        public bool engineRunning;
+        public float levelDb;
+        public double swiftMs;
+        public double position;
+    }
+
+    // 端末上の SpeechAnalyzer（Plugins/iOS/SrdSpeech.swift）との橋渡し。Swift からの出来事をログに出し、表示する側
+    // （CompanionScreen）に配り、話し終えたとみなした文を ChatdollKit の AIAvatar に渡す。AIAvatar は同じ
+    // GameObject の ISpeechListener を Awake で探すので、AIAvatar と同じ GameObject に置く。マイクは Swift 側の
+    // AVAudioEngine が持つ。
+    public sealed class SpeechAnalyzerListener : MonoBehaviour, ISpeechListener
+    {
+        // ChatdollKit の AIAvatar が ChangeSessionConfig で渡した、録音を止める無音の秒と、認識に渡す最短の秒。
+        // 受け取るまでは Swift は区切らない。
+        float silenceDurationThreshold = float.MinValue;
+        float minRecordingDuration = float.MinValue;
+
+        public event Action<SrdSpeechEvent> NativeEventReceived;
+
+        delegate void NativeEvent(IntPtr json);
+        static readonly ConcurrentQueue<SrdSpeechEvent> events = new();
+
+        // ミュートと試し聞きの間は false。AIAvatar は Awake でこの値を見て、使うリスナーを選ぶ。
+        public bool IsEnabled
+        {
+            get => !muted && !previewing;
+            set => SetMuted(!value);
+        }
+        public Func<string, UniTask> OnRecognized { get; set; }
+        public Action OnBargeIn { get; set; }
+        public Func<string, float, bool> BargeInCondition { get; set; }
+        public bool IsRecording { get; private set; } = true;
+        public bool IsVoiceDetected => false;
+
+        // 話し終えたかの値は、ChatdollKit の AIAvatar が会話の状態ごとに渡す（Awake で待機中の値、状態が変わるたびにその
+        // 状態の値）。SpeechListenerBase.ChangeSessionConfig と同じく、float.MinValue の引数は前の値のままにする。
+        // 使うのは無音と最短で、最長は使わない。RecordingSession は最長を超えた録音を認識せずに破棄するが、ここは認識を流し
+        // 続けて途中経過を出す実装で、待機中の最長 3 秒を当てると、それより長い発話を破棄することになるため。
+        public void ChangeSessionConfig(float silenceDurationThreshold = float.MinValue, float minRecordingDuration = float.MinValue, float maxRecordingDuration = float.MinValue)
+        {
+            if (silenceDurationThreshold > float.MinValue) this.silenceDurationThreshold = silenceDurationThreshold;
+            if (minRecordingDuration > float.MinValue) this.minRecordingDuration = minRecordingDuration;
+            Debug.Log($"[SpeechAnalyzerListener] ChatdollKit から区切りの値を受け取った: 無音 {silenceDurationThreshold} 秒、最短 {minRecordingDuration} 秒、最長 {maxRecordingDuration} 秒（最長は使わない）。Swift に渡す値: 無音 {this.silenceDurationThreshold} 秒、最短 {this.minRecordingDuration} 秒");
+            if (this.silenceDurationThreshold <= float.MinValue || this.minRecordingDuration <= float.MinValue) return;
+#if UNITY_IOS && !UNITY_EDITOR
+            SrdSpeech_SetTurnConfig(this.silenceDurationThreshold, this.minRecordingDuration);
+#endif
+        }
+
+        // 聞き取りの状態。聞き取ってよいのは、ミュート中でなく、試し聞きの再生中でなく、AIAvatar が対話をしていないとき。
+        bool muted;
+        bool previewing;
+        bool responding;
+
+        // AIAvatar が対話の終わり（OnEndAsync）で呼ぶ（MicrophoneMuteBy が StopListener）。
+        public void StartListening(bool stopBeforeStart = false)
+        {
+            responding = false;
+            ApplyListening("対話が終わった");
+        }
+
+        // AIAvatar が要求を受けた時点（OnRequestRecievedAsync）で呼ぶ（MicrophoneMuteBy が StopListener）。
+        public void StopListening()
+        {
+            responding = true;
+            ApplyListening("AIAvatar が要求を受けた");
+        }
+
+        // CompanionScreen のミュートのボタンから呼ぶ。
+        public void SetMuted(bool value)
+        {
+            muted = value;
+            ApplyListening(value ? "ミュート" : "ミュートの解除");
+        }
+
+        // CompanionScreen の試し聞きの前後で呼ぶ。
+        public void SetPreviewing(bool value)
+        {
+            previewing = value;
+            ApplyListening(value ? "試し聞きの開始" : "試し聞きの終わり");
+        }
+
+        bool ShouldListen => !muted && !previewing && !responding;
+
+        // 聞き取りを再開してよいかの判断は、ここだけで行う。対話の終わりに ChatdollKit が StartListening を呼んでも、
+        // ミュート中と試し聞き中は戻さない。
+        void ApplyListening(string reason)
+        {
+            var listening = ShouldListen;
+            if (listening == IsRecording) return;
+            IsRecording = listening;
+            Debug.Log($"[SpeechAnalyzerListener] {(listening ? "聞き取りに戻した" : "聞き取りを止めた")}: {reason}（ミュート {muted}、試し聞き {previewing}、対話中 {responding}）");
+#if UNITY_IOS && !UNITY_EDITOR
+            SrdSpeech_SetListening(listening ? 1 : 0);
+#endif
+        }
+
+        // ChatdollKit の SpeechController が返答の音声を鳴らす AudioSource（試し聞きも同じ AudioSource で鳴らす）。
+        AudioSource replyAudio;
+        bool replyAudioPlaying;
+        bool replyMeasured;
+
+        // ChatdollKit の SpeechController.Say は、AudioSource.isPlaying の間、次の文の再生を待つ。同じ値の変化を、再生の
+        // 始まりと終わりとしてログに出す。対話中で試し聞きでなければ返答の再生とみなし、その間の入力の音量を Swift が測る。
+        void WatchReplyAudio()
+        {
+            var playing = replyAudio != null && replyAudio.isPlaying;
+            if (playing == replyAudioPlaying) return;
+            replyAudioPlaying = playing;
+            var measured = playing && responding && !previewing;
+            Debug.Log($"[SpeechAnalyzerListener] AudioSource の再生が{(playing ? "始まった" : "終わった")}（対話中 {responding}、試し聞き {previewing}、入力の音量を測る {measured}）");
+            if (measured == replyMeasured) return;
+            replyMeasured = measured;
+#if UNITY_IOS && !UNITY_EDITOR
+            SrdSpeech_SetReplyPlaying(measured ? 1 : 0);
+#endif
+        }
+
+        void Start()
+        {
+            replyAudio = GetComponent<SpeechController>().AudioSource;
+#if UNITY_IOS && !UNITY_EDITOR
+            SrdSpeech_Start(OnNativeEvent, "ja-JP");
+#else
+            events.Enqueue(new SrdSpeechEvent { kind = "model", text = "エディタでは動かない（Swift のプラグインは iOS の実機だけ）" });
+#endif
+        }
+
+        void Update()
+        {
+            while (events.TryDequeue(out var e))
+            {
+                Log(e);
+                NativeEventReceived?.Invoke(e);
+                if (e.kind == "turn")
+                {
+                    Deliver(e.text);
+                }
+            }
+            WatchReplyAudio();
+        }
+
+        static void Log(SrdSpeechEvent e)
+        {
+            // 観測（Item 46）。Swift で起きた時刻と、そのときの時間軸の位置を行末に付ける。error の行には付けない
+            // （Sentry は error の行を issue にまとめるので、行ごとに違う値を入れると issue が分かれる）。
+            var at = $" [swift {e.swiftMs:F0} ms、位置 {e.position:F2} 秒]";
+            switch (e.kind)
+            {
+                case "partial":
+                case "turn":
+                    // 認識した文字は話した内容そのものなので、ログには長さだけを出す。
+                    Debug.Log($"[SpeechAnalyzer] {e.kind}: {e.text.Length} chars{at}");
+                    break;
+                case "level":
+                    // 0.25 秒ごとに届くので、CompanionScreen が 5 秒ごとにまとめて出す。
+                    break;
+                case "listening":
+                    Debug.Log($"[SpeechAnalyzer] listening: {e.listening} {e.text}{at}");
+                    break;
+                case "engine":
+                    Debug.Log($"[SpeechAnalyzer] engine: {(e.engineRunning ? "running" : "stopped")} {e.text}{at}");
+                    break;
+                case "error":
+                    Debug.LogError($"[SpeechAnalyzer] {e.text}");
+                    break;
+                default:
+                    Debug.Log($"[SpeechAnalyzer] {e.kind}: {e.text}{at}");
+                    break;
+            }
+        }
+
+        void Deliver(string text)
+        {
+            if (OnRecognized == null)
+            {
+                Debug.LogError("[SpeechAnalyzerListener] AIAvatar がこの ISpeechListener を登録していないので、文を破棄した");
+                return;
+            }
+            // 聞き取りを止めている間に、キューに残っていた turn は渡さない（ミュート、試し聞き、対話中）。
+            if (!ShouldListen)
+            {
+                Debug.Log($"[SpeechAnalyzerListener] 聞き取りを止めている間にキューに入った発話（{text.Length} 文字）を破棄した（ミュート {muted}、試し聞き {previewing}、対話中 {responding}）");
+                return;
+            }
+            OnRecognized(text).Forget();
+        }
+
+        // Swift はメインスレッドから呼ぶが、受け取ったら積むだけにし、Update で処理する。
+        [AOT.MonoPInvokeCallback(typeof(NativeEvent))]
+        static void OnNativeEvent(IntPtr json)
+        {
+            events.Enqueue(JsonUtility.FromJson<SrdSpeechEvent>(Marshal.PtrToStringUTF8(json)));
+        }
+
+#if UNITY_IOS && !UNITY_EDITOR
+        [DllImport("__Internal")]
+        static extern void SrdSpeech_Start(NativeEvent callback, string locale);
+
+        [DllImport("__Internal")]
+        static extern void SrdSpeech_SetTurnConfig(double silenceSeconds, double minSpeechSeconds);
+
+        [DllImport("__Internal")]
+        static extern void SrdSpeech_SetListening(int listening);
+
+        [DllImport("__Internal")]
+        static extern void SrdSpeech_SetReplyPlaying(int playing);
+#endif
+    }
+}

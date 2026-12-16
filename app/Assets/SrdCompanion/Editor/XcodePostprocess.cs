@@ -70,10 +70,14 @@ namespace SrdCompanion.Editor
             File.WriteAllText(pbxPath, pbx);
             Debug.Log("[XcodePostprocess] IL2CPP のツールチェーンを差し替えられるようにした");
 
-            // Swift のプラグイン（SrdMicrophone.swift）は UnityFramework で組まれるので、その言語のバージョンを決める。
+            // Swift のプラグイン（SrdSpeech.swift）は UnityFramework で組まれるので、その言語の版を決める。
             var project = new UnityEditor.iOS.Xcode.PBXProject();
             project.ReadFromFile(pbxPath);
             project.SetBuildProperty(project.GetUnityFrameworkTargetGuid(), "SWIFT_VERSION", "5.0");
+            // SrdSpeech.swift が import するので、メインのアプリではなく UnityFramework にリンクする。
+            var sherpaOnnx = project.AddRemotePackageReferenceAtVersion("https://github.com/k2-fsa/sherpa-onnx.git", "2.0.4");
+            project.AddRemotePackageFrameworkToProject(project.GetUnityFrameworkTargetGuid(), "sherpa-onnx", sherpaOnnx, false);
+            Debug.Log("[XcodePostprocess] UnityFramework に Swift Package の sherpa-onnx（2.0.4）をリンクした");
             project.WriteToFile(pbxPath);
         }
     }

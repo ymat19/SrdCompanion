@@ -2,7 +2,6 @@ using System.Collections.Generic;
 using System.Linq;
 using ChatdollKit;
 using ChatdollKit.Dialog;
-using ChatdollKit.SpeechListener;
 using Cysharp.Threading.Tasks;
 using Unity.AppUI.UI;
 using UnityEngine;
@@ -40,8 +39,7 @@ namespace SrdCompanion
         [SerializeField] UIDocument document;
         [SerializeField] Camera screenCamera;
         [SerializeField] AIAvatar aiAvatar;
-        [SerializeField] SrdMicrophone microphone;
-        [SerializeField] AIAvatarKitStreamSpeechListener speechListener;
+        [SerializeField] SpeechAnalyzerListener listener;
         [SerializeField] string avatarDisplayName;
         [SerializeField] string buildInfo;
         [SerializeField] ReportingSpeechSynthesizer synthesizer;
@@ -88,8 +86,6 @@ namespace SrdCompanion
         Text muteLabel;
         Rect appliedSafeArea;
         float nextSummaryAt;
-        float summaryAt;
-        int summaryFrame;
         bool displayConnected;
         bool muted;
         string hearingText = "";
@@ -104,15 +100,7 @@ namespace SrdCompanion
             synthesizer.VoiceId = voice.id;
             Debug.Log($"[Voice] 選んでいる声: {voice.id}（{voice.name}）{(saved == voice.id ? "" : "。保存が無いか一覧に無いので既定")}");
             State.Changed += Render;
-            microphone.NativeEventReceived += Receive;
-            speechListener.OnPartialRecognized = SetHearing;
-            // AIAvatar は自分の Awake で OnRecognized を入れる。確定した結果を受けた時刻と文字数だけをログに出す（本文は出さない）。
-            var recognized = speechListener.OnRecognized;
-            speechListener.OnRecognized = async text =>
-            {
-                Debug.Log($"[Speech] final: {text.Length} 文字");
-                if (recognized != null) await recognized(text);
-            };
+            listener.NativeEventReceived += Receive;
             // AIAvatar は自分の Awake で、エラーのときに声と表情を返す既定の処理を入れる。それを残したまま、ここでも受ける。
             var dialog = aiAvatar.DialogProcessor;
             var previous = dialog.OnErrorAsync;
@@ -126,24 +114,17 @@ namespace SrdCompanion
 
         void OnDestroy()
         {
-            microphone.NativeEventReceived -= Receive;
+            listener.NativeEventReceived -= Receive;
         }
 
         void Update()
         {
             State.SetPhase(PhaseOf(aiAvatar.DialogProcessor.Status));
-            // 返答、ミュート、試し聞きの開始で ListenerSession が Listener を止めたら、止める前の途中経過を残さない。
-            if (!speechListener.IsRecording) SetHearing("");
             ApplySafeArea();
             if (Time.realtimeSinceStartup >= nextSummaryAt)
             {
-                // フレームレートも出す。Listener は、/ws/stt のメッセージを 1 フレームに 1 つ受信するので、サーバーが発話中に
-                // 送信する毎秒 31.25 の voiced より遅いと、final の受信が遅れる（docs/architecture.md）。
-                var fps = (Time.frameCount - summaryFrame) / (Time.realtimeSinceStartup - summaryAt);
-                summaryAt = Time.realtimeSinceStartup;
-                summaryFrame = Time.frameCount;
-                nextSummaryAt = summaryAt + SummaryInterval;
-                Debug.Log($"[SrdMicrophone] summary: fps {fps:F0}  " + string.Join("  ", State.Diagnostics.Select(d => $"{d.Key} {d.Value}")));
+                nextSummaryAt = Time.realtimeSinceStartup + SummaryInterval;
+                Debug.Log("[SpeechAnalyzer] summary: " + string.Join("  ", State.Diagnostics.Select(d => $"{d.Key} {d.Value}")));
             }
         }
 
@@ -164,7 +145,7 @@ namespace SrdCompanion
                         ? CompanionState.Phase.Thinking
                         : CompanionState.Phase.Speaking;
                 default:
-                    return speechListener.IsRecording && State.Diagnostics.ContainsKey("マイク")
+                    return listener.IsRecording && State.Diagnostics.ContainsKey("マイク")
                         ? CompanionState.Phase.Listening
                         : CompanionState.Phase.Starting;
             }
@@ -187,12 +168,15 @@ namespace SrdCompanion
             State.RaiseError("アバターを読み込めませんでした。アプリを開き直してください。", $"VRM: {text}");
         }
 
-        void Receive(SrdMicrophoneEvent e)
+        void Receive(SrdSpeechEvent e)
         {
             switch (e.kind)
             {
                 case "permission":
                     State.SetDiagnostic("マイクの許可", e.text);
+                    break;
+                case "model":
+                    State.SetDiagnostic("認識モデル", e.text);
                     break;
                 case "session":
                     State.SetDiagnostic("音声のセッション", e.text);
@@ -205,12 +189,20 @@ namespace SrdCompanion
                     break;
                 case "listening":
                     State.SetDiagnostic("マイク", $"{(e.listening ? "聞いている" : "止めている")}（{e.text}）");
+                    // 返答の間は Swift が結果を送らないので、止める前の途中経過を残さない。
+                    if (!e.listening) SetHearing("");
                     break;
                 case "level":
                     State.SetDiagnostic("音量", $"{e.levelDb:F0} dB  エンジン {(e.engineRunning ? "running" : "stopped")}");
                     break;
+                case "partial":
+                    SetHearing(e.text);
+                    break;
+                case "final":
+                    SetHearing("");
+                    break;
                 case "error":
-                    State.RaiseError("声を聞き取れませんでした。もう一度話しかけてください。", $"SrdMicrophone: {e.text}");
+                    State.RaiseError("声を聞き取れませんでした。もう一度話しかけてください。", $"SpeechAnalyzer: {e.text}");
                     break;
             }
         }
@@ -338,12 +330,12 @@ namespace SrdCompanion
             return column;
         }
 
-        // ミュートの間は、マイクの音声を渡さない（SrdMicrophone）。返答の間も SrdMicrophone が音声を渡さないので、対話中に
-        // ミュートを解除しても、対話が終わるまで聞き取らない。
+        // ミュートの間は、聞き取りを止める。再開してよいかは SpeechAnalyzerListener が 1 か所で判断する（対話中に
+        // ミュートを解除しても、対話が終わるまで再開しない）。
         void ToggleMute()
         {
             muted = !muted;
-            microphone.SetMuted(muted);
+            listener.SetMuted(muted);
             muteIcon.iconName = muted ? "microphone-slash" : "microphone";
             muteLabel.text = muted ? "ミュート中" : "ミュート";
             Render();
@@ -551,7 +543,7 @@ namespace SrdCompanion
             var cancel = sampleCancel = new System.Threading.CancellationTokenSource();
             var audio = aiAvatar.GetComponent<AudioSource>();
             audio.Stop();
-            microphone.SetPreviewing(true);
+            listener.SetPreviewing(true);
             try
             {
                 // StopChat は止める処理を待たずに返り、その中の OnStopAsync が同じ AudioSource を Stop する。合成が先に返ると
@@ -575,7 +567,7 @@ namespace SrdCompanion
                 if (sampleCancel == cancel)
                 {
                     sampleCancel = null;
-                    microphone.SetPreviewing(false);
+                    listener.SetPreviewing(false);
                 }
             }
         }
