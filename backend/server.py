@@ -10,6 +10,7 @@ from pathlib import Path
 
 import httpx
 import numpy as np
+import onnxruntime
 import sherpa_onnx
 from aiavatar.adapter.http.server import AIAvatarHttpServer
 from aiavatar.adapter.stt.server import StreamSpeechRecognitionServer
@@ -123,6 +124,20 @@ class ReceivedAudioMeter(AudioFilter):
         self.totals.pop(session_id, None)
 
 
+def namo_session() -> onnxruntime.InferenceSession:
+    # NamoTurnEndGate が自分で作るセッションは、intra_op_num_threads を指定しない。onnxruntime は、物理コアの数だけ
+    # スレッドを作るので、2 コアを割り当てた LXC のホストでは 15 個になり、pthread_setaffinity_np の error を 14 行出力した。
+    # 2 コアで 15 個にすると、判定が約 10 倍遅くなった（docs/backend.md の「/ws/stt」）。
+    # スレッドの数だけを 2 にし、ほかの値は NamoTurnEndGate._build_session と同じにする。
+    options = onnxruntime.SessionOptions()
+    options.execution_mode = onnxruntime.ExecutionMode.ORT_SEQUENTIAL
+    options.inter_op_num_threads = 1
+    options.intra_op_num_threads = 2
+    options.graph_optimization_level = onnxruntime.GraphOptimizationLevel.ORT_ENABLE_ALL
+    # 既定の model_quant.onnx は、どの文にも同じ確率（0.44）を返し、常に「待つ」になる。
+    return onnxruntime.InferenceSession(f"{NAMO_DIR}/model.onnx", sess_options=options)
+
+
 checks = {"app_token": "ok", "aniwaffle": "checking", "sentry": init_sentry("api", propagate_to=[RELAY_URL])}
 app_token = os.environ.get("APP_TOKEN")
 if not app_token:
@@ -207,8 +222,7 @@ vad = SileroStreamSpeechDetector(
         FillerOnlyTurnEndGate(timeout=3.0),
         NamoTurnEndGate(
             language="ja",
-            # 既定の model_quant.onnx は、どの文にも同じ確率（0.44）を返し、常に「待つ」になる。
-            model_path=f"{NAMO_DIR}/model.onnx",
+            session=namo_session(),
             tokenizer_path=NAMO_DIR,
             timeout=1.0,
         ),

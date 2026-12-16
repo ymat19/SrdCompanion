@@ -190,7 +190,7 @@ server.py が組み合わせているクラスと値は、次のとおりであ�
 | 同上 | hub_cache_path=/models/silero-vad | 指定しないと、torch.hub が GitHub から取得し、リポジトリを信頼するかの入力を待って停止する |
 | FillerOnlyTurnEndGate | timeout 3.0 秒 | aiavatar/cli/config.py の既定 |
 | NamoTurnEndGate | language="ja"、threshold 0.5、timeout 1.0 秒 | threshold は既定、timeout は aiavatar/cli/config.py の既定 |
-| 同上 | model_path=/models/namo/model.onnx | 既定の model_quant.onnx は、どの文にも同じ確率（0.44）を返し、常に「待つ」になった |
+| 同上 | session に、/models/namo/model.onnx を読み込んだ onnxruntime の InferenceSession を渡す | 既定の model_quant.onnx は、どの文にも同じ確率（0.44）を返し、常に「待つ」になった。セッションを server.py で作るのは、スレッドの数を指定するためである（後述の「onnxruntime のスレッドの数」） |
 | ReazonSpeechRecognizer（server.py） | sherpa-onnx の OfflineRecognizer.from_transducer、num_threads=2 | AIAvatarKit の音声認識クラス（Azure、Google、OpenAI、AmiVoice）は、どれもクラウドの API を呼ぶ。利用者の声を LAN の外に送信しないために、AIAvatarKit の SpeechRecognizer を継承して、sherpa-onnx の ReazonSpeech を呼ぶ |
 
 aiavatar/cli の組み込みアプリが既定で使う NearFieldAudioGate は、使っていない。遠い声を弱めるフィルターで、ELF-MN1 のマイクのレベルに合わせた音声では、30 文のうち 22 文しか検出しなかった。
@@ -326,6 +326,23 @@ swap は、反映の直後に 9MB から 119MB に増え、そのあとは増え
 | 流している間の /health | 中央値 11ms（最大 131ms、420 回、失敗 0）。流す前は中央値 11ms（最大 47ms、15 回） | — |
 
 本番のホストでは、gate の判定が約 0.15 秒長い。原因は、次の「onnxruntime のスレッドの数」である。
+
+#### onnxruntime のスレッドの数
+
+1ff6b29 の api は、本番のホストで、起動時に onnxruntime の error を 14 行出力した（`pthread_setaffinity_np failed for thread: …, index: 1〜14, mask: {2}〜{15}, error code: 22`）。ホストは LXC で、2 コア（cpuset 0-1）を割り当てている。api のスレッドは 26 個だった（ローカルの 2 コアの計測では 13〜15 個）。
+
+原因は、NamoTurnEndGate が作る onnxruntime のセッションである。NamoTurnEndGate._build_session は inter_op_num_threads だけを指定し、intra_op_num_threads を指定しない。onnxruntime は、指定が無いと、物理コアの数だけスレッドを作り、コアに 1 つずつ割り当てる。LXC の中では、割り当てられていないコア（2〜15）への割り当てが失敗する。ほかの 2 つのモデルは、スレッドの数を指定している（Silero は silero-vad の utils_vad.py が 1、ReazonSpeech は server.py が num_threads=2）。
+
+ローカルの 2 コアに限定したコンテナで、スレッドの数だけを変えて、Namo の判定を 30 回ずつ測った（各 2 回）。
+
+| intra_op_num_threads | 判定の秒（中央値） | 範囲 |
+|---|---|---|
+| 15（本番のホストで onnxruntime が作った数） | 116ms、128ms | 39〜384ms |
+| 2 | 13ms、14ms | 9〜30ms |
+
+判定の確率は、どちらも同じだった。本番のホストのログの gate の秒（中央値 0.173 秒）は、15 個の場合の値に近い。
+
+そこで、server.py の namo_session が、intra_op_num_threads=2 のセッションを作り、NamoTurnEndGate の引数 session に渡している。ほかの値（ORT_SEQUENTIAL、inter_op_num_threads=1、ORT_ENABLE_ALL）は、NamoTurnEndGate._build_session と同じである。変更後のイメージを、ローカルの 2 コアに限定したコンテナで起動して発話 6 件を流すと、起動後のスレッドは 13 個から 9 個に減り、gate の秒は 0.012〜0.025 秒だった。本番のホストでの値は、この変更の反映後に測る。
 
 #### 発話の長さとメモリ
 
