@@ -46,7 +46,7 @@ TestFlight にデプロイするビルドには、オーナーが確認中のア
 
 | ジョブ | ランナー | すること | 1Password から読むシークレット |
 |---|---|---|---|
-| export | Linux | 素材リポジトリから、VRM、待機アニメーション、試聴用の音声などをコピーする（コピーの対象は assets.txt に書く）。ビルド番号を run の番号から決定する。Unity 入りのイメージ（unityci/editor。バージョンは ProjectVersion.txt に従う。取得元は mirror.gcr.io、docker.io の順に試す）でライセンスを有効化し、iOS の Xcode プロジェクトへエクスポートして、ライセンスを返却する。アプリに埋め込むバックエンドの URL と Bearer、Sentry の DSN も Unity に渡す | ASC_*、ASSETS_REPO_SSH_KEY、CI_ARTIFACT_KEY、UNITY_*、BACKEND_URL、APP_TOKEN、SENTRY_DSN_APP |
+| export | Linux | 素材リポジトリから、VRM、待機アニメーション、試聴用の音声などをコピーする（コピーの対象は assets.txt に書く）。ビルド番号を run の番号から決定する。Unity 入りのイメージ（unityci/editor。バージョンは ProjectVersion.txt に従う。取得元は mirror.gcr.io、docker.io、クレデンシャルを付けない docker.io の順に試す）でライセンスを有効化し、iOS の Xcode プロジェクトへエクスポートして、ライセンスを返却する。アプリに埋め込むバックエンドの URL と Bearer、Sentry の DSN も Unity に渡す | ASC_*、ASSETS_REPO_SSH_KEY、CI_ARTIFACT_KEY、UNITY_*、BACKEND_URL、APP_TOKEN、SENTRY_DSN_APP |
 | ship | macOS | export と並行して、fastlane match（readonly）で、署名用の証明書とプロファイルをキーチェーンにインポートする。Xcode プロジェクトが届きしだい、Unity-iPhone にプロファイルを適用して ipa を作成し、App Store Connect API の build uploads で直接アップロードする。Apple の処理は待たない。署名の有効期限を、ジョブのサマリーに出力する | ASC_*、ASSETS_REPO_SSH_KEY、MATCH_PASSWORD、CI_ARTIFACT_KEY |
 | confirm | Linux | Apple の処理が完了し、内部グループ「Internal」のテスターが利用できる状態になったことを確認して、サマリーに出力する。ship が失敗した場合は、すぐに停止する | ASC_* |
 
@@ -178,7 +178,11 @@ Apple の処理（ipa が 8.9MB でも 48MB でも、同じ程度にばらつく
 
 Unity の有効化、エクスポート、返却を、GameCI の game-ci/unity-builder（v6）に置き換える方法も、採用しない。GameCI の文書によると、ワークフローの環境変数は Unity に渡らず、-customParameters のコマンドラインで渡すことになる。その場合、エクスポートに渡している APP_TOKEN などのシークレットがコマンドラインに現れ、Assets/SrdCompanion/Editor/BuildIOS.cs での受け取り方も変わる。GameCI は、イメージをそのステップの中で取得する。現在は、unity.sh pull-start で先に取得を開始している。2026-12-14 のデプロイでは、取得の 74 秒のうち 36 秒が、ほかのステップと並行していた。GameCI にすると、その 36 秒が export ジョブに加わる。Library のキャッシュは、GameCI でも actions/cache を自分で追加する必要がある。ライセンスの制約がある素材を含むため、暗号化も引き続き必要である。Unity の出力に含まれるシリアルやアクセストークンを伏せる処理が GameCI にあるかどうかは、文書に書かれていない。
 
-unity.sh pull-start は、unityci/editor を、mirror.gcr.io（Google が提供する Docker Hub のキャッシュ）、docker.io の順に取得し、最初に取得できたイメージに `docker tag` で `unityci/editor:<タグ>` の名前を付ける。どの取得元から取得したか、どの取得元で失敗したかは、pull-wait のログに出力する。2026-12-16 20:43 UTC 以降の run で、GitHub-hosted runner の docker pull が Docker Hub に「authentication required - incorrect username or password」で拒否され、export が失敗したためである（Item 55）。mirror.gcr.io は、Google の文書（Pull cached Docker Hub images）のとおり、キャッシュの保持を保証しない。キャッシュに無いタグは Google が Docker Hub から取得するので、Unity のバージョンを上げた直後や Docker Hub 全体の障害では、この対応は効かない場合がある。取得元ごとのタイムアウトは無く、取得全体の上限は pull-wait の `timeout-minutes: 6` である。
+unity.sh pull-start は、unityci/editor を、mirror.gcr.io（Google が提供する Docker Hub のキャッシュ）、docker.io、クレデンシャルを付けない docker.io の順に取得し、最初に取得できたイメージに `docker tag` で `unityci/editor:<タグ>` の名前を付ける。どの取得元から取得したか、どの取得元で失敗したかは、pull-wait のログに出力する。2026-12-16 20:43 UTC 以降の run で、GitHub-hosted runner の docker pull が Docker Hub に「authentication required - incorrect username or password」で拒否され、export が失敗したためである（Item 55）。mirror.gcr.io は、Google の文書（Pull cached Docker Hub images）のとおり、キャッシュの保持を保証しない。キャッシュに無いタグは Google が Docker Hub から取得するので、Unity のバージョンを上げた直後や Docker Hub 全体の障害では、この対応は効かない場合がある。取得元ごとのタイムアウトは無く、取得全体の上限は pull-wait の `timeout-minutes: 6` である。
+
+3 番目の取得元は、Docker CLI の環境変数 DOCKER_CONFIG に、mktemp -d で作った空のディレクトリを渡して `docker pull` する。そのコマンドだけが、ランナーの ~/.docker/config.json を読まない。取得後に、そのディレクトリを削除する。2026-12-16 の事象では、拒否されたのが GitHub-hosted runner に事前設定された Docker Hub のクレデンシャル（actions/runner-images の issue 15549）だったと推測しているためである（確定していない）。docker logout は使わない。logout はランナーの config.json からクレデンシャルを削除し、後続のステップにも影響する。pull-start は取得の前に、config.json の `auths` のキー名（レジストリのホスト名）と、`credsStore`、`credHelpers` の有無だけを pull-wait のログに出力する。値は出力しない。
+
+クレデンシャルを付けない取得は、Docker Hub が匿名の取得に IP アドレスごとに設ける上限を受ける。GitHub-hosted runner は、IP アドレスを他の利用者と共有する。ほかの利用者が取得して上限に達していれば、3 番目の取得も失敗する。そのため、3 番目は先頭に置かない。3 番目から取得した場合は、`::warning::` でワークフローのアノテーションに出力する。前の 2 つが別の原因で失敗し続けても、気づけるようにするためである。auth.docker.io のロックが IP アドレスに対するものであれば、3 番目の取得も失敗する。
 
 ## バックエンドが自宅のホストにデプロイされるまで
 
