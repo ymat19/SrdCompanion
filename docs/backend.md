@@ -366,13 +366,15 @@ api の `GET /health` は、認証なしで呼び出せ、起動時の確認結�
 
 docker の既定のドライバ json-file は、ログをローテーションしないため、ホストのディスクを消費し続ける。そこで、Docker の推奨に従って local にしている。
 
-Sentry の Python SDK（sentry-sdk 3.1.0）は、既定では、要求の本文、要求元の IP、例外が発生した箇所のローカル変数、LLM の入出力まで送信する。どれも会話の内容か個人情報に当たるため、sentry_setup.py の data_collection で送信しないようにしている。ヘッダーは、名前に auth や token を含むもの（Authorization など）を、SDK が `[Filtered]` に置き換える。アクセスログ（uvicorn.access）の行には要求元の IP が含まれるため、Sentry のログにも、イベントのブレッドクラム（breadcrumb）にも含めない。AIAvatarKit は、会話の文を INFO のログに出力する。ただし、そのロガーはルートロガーの WARNING に従うため、INFO は出力されず、Sentry にも送信されない。ルートロガーのレベルを INFO に変更すると、会話が Sentry に送信される。
+Sentry の Python SDK（sentry-sdk 3.1.0）は、既定では、要求の本文、要求元の IP、例外が発生した箇所のローカル変数、LLM の入出力まで送信する。どれも会話の内容か個人情報に当たるため、sentry_setup.py の data_collection で送信しないようにしている。ヘッダーは、名前に auth や token を含むもの（Authorization など）を、SDK が `[Filtered]` に置き換える。アクセスログ（uvicorn.access）の行には要求元の IP が含まれるため、Sentry のログにも、イベントのブレッドクラム（breadcrumb）にも含めない。uvicorn は、WebSocket の接続の行（`<IP>:<ポート> - "WebSocket /ws/stt" [accepted]` と、拒否したときの `403`）を、uvicorn.access ではなく uvicorn.error に出力する。この行は、本文と引数（Sentry のログの sentry.message.parameter.0）に要求元の IP を含むので、sentry_setup.py が、Sentry の SDK の before_send_log と before_breadcrumb で、この書式（`%s - "WebSocket %s"` で始まるテンプレート）の行だけを破棄する。uvicorn.error を ignore_logger の対象にすると、relay のログと起動時のログも送信されなくなるため、そうしていない。docker のログには、この行がそのまま残る。AIAvatarKit は、会話の文を INFO のログに出力する。ただし、そのロガーはルートロガーの WARNING に従うため、INFO は出力されず、Sentry にも送信されない。ルートロガーのレベルを INFO に変更すると、会話が Sentry に送信される。
 
 アプリが送る sentry-trace と baggage のヘッダーは、SDK の FastAPI 連携が受け取り、api のイベントとログに同じ trace_id を付ける。api は、relay を呼び出すときにこのヘッダーを付け直すため、relay のイベントとログも同じ trace_id になる。トレース用のヘッダーを付けるのは、relay への呼び出しだけで、Aniwaffle への呼び出しには付けない。アプリのログとは、trace_id で照合する（`mise exec npm:sentry -- sentry log list tmp-on/<trace_id>`）。
 
 2026-12-13 に、2 通りの方法で確認した。
 
 ローカルでは、Sentry のエンドポイントのスタブを起動し、次のことを確認した。アプリ役が送った trace_id が、relay の例外のイベントと、api のエラーのログに付く。受信したイベントに、APP_TOKEN、会話の文、要求元の IP が含まれていない。
+
+2026-12-16 に、ローカルで、同じスタブに向けて api を起動し、/ws/stt に、正しいトークンでの接続（[accepted]）と、誤ったトークンでの接続（403）を 1 回ずつ行った。変更前は、スタブが受信したログに、要求元の IP とポートが 2 件（本文と引数に 1 か所ずつ）含まれていた。変更後は、0 件だった。ほかのログ（connection open、connection rejected (403 Forbidden)、turn: の行、起動と終了の行）と、/synthesize を失敗させた例外のイベントは、変更後もスタブに届いた。ブレッドクラムは、この書式の行を uvicorn.error のロガーに直接出力して確認した。変更前は 2 行ともブレッドクラムに残り、変更後は残らなかった。
 
 実際の Sentry では、自宅のホストが起動時に出力したログが保存された。また、ローカルから同じ設定の SDK で送信した例外とエラーのログ（環境 dev-check）が、引き継いだ trace_id のまま保存された。
 
