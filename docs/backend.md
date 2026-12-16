@@ -168,7 +168,7 @@ list_sessions でタグを探す時間は、セッション数に比例した（
 
 ## /ws/stt
 
-api は、WebSocket のエンドポイント /ws/stt で、マイクの音声を受信し、音声認識と、発話の終わりの判定を行う（Item 47）。AIAvatarKit の StreamSpeechRecognitionServer が提供するルーターを、server.py が FastAPI に登録している。アプリは、まだ /ws/stt を使っていない。アプリが使い始めるまで、/chat と /synthesize の動作は変わらない。増えるのは、api のメモリ（後述）と、イメージのサイズ（1.58GB から 2.55GB）である。
+api は、WebSocket のエンドポイント /ws/stt で、マイクの音声を受信し、音声認識と、発話の終わりの判定を行う（Item 47）。AIAvatarKit の StreamSpeechRecognitionServer が提供するルーターを、server.py が FastAPI に登録している。アプリは、ChatdollKit の AIAvatarKitStreamSpeechListener で、マイクの音声をここに送信する（[architecture.md](architecture.md) の「1 回の会話で起きること」）。/ws/stt を追加する前と比べて、api のメモリ（後述）と、イメージのサイズ（1.58GB から 2.55GB）が増えた。
 
 無音の長さだけで発話の終わりを決めると、発話の途中で間が空いたときに、そこで発話が確定する。AIAvatarKit には、認識した文から発話の終わりを判定する turn end gate があるので、判定をバックエンドに移した。
 
