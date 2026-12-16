@@ -1,4 +1,6 @@
+using System;
 using System.Runtime.InteropServices;
+using System.Threading;
 using SRD.Core;
 using SRD.Utils;
 using UnityEngine;
@@ -30,6 +32,14 @@ namespace SrdCompanion
         // ネイティブは、この起動で接続したことがある（g_active_display_mode が空でない）と、8 の判定をしない。
         // その状態はアプリから読めないので、代わりに OnReady の回数を出す。
         int connections;
+        // Item 40: 失敗のあとの再試行。ネイティブの SrdXrInit が 6 と 8 を返す経路は、ネイティブの状態を変えないので、
+        // ConnectAsync を呼び直せば、そのときの UIScreen で判定し直す。SRD プラグインに再試行の API は無く、Sony の
+        // モバイルのサンプルは利用者がボタンで呼び直す作り（README の「切り替えは自動で行う」に合わない）なので、時間で呼び直す。
+        // 間隔は、ビルド 392 で失敗から別のプロセスでつながるまでの約 40 秒を、6 回（累計 63 秒）で覆う値にした。
+        static readonly float[] RetryDelays = { 1, 2, 4, 8, 16, 32 };
+        // いまの試行が何回目の再試行か（0 は、画面の増減か機器の台数の知らせからの試行）。
+        int retry;
+        CancellationTokenSource retryWait;
 
         void Start()
         {
@@ -63,6 +73,7 @@ namespace SrdCompanion
         void OnDisplaysUpdated()
         {
             Debug.Log($"[SRD] Display.displays.Length が変わった: {Display.displays.Length}");
+            StopRetrying();
             TryConnect("画面の増減");
         }
 
@@ -74,6 +85,7 @@ namespace SrdCompanion
                 Release("機器がなくなった");
                 return;
             }
+            StopRetrying();
             TryConnect("機器の台数");
         }
 
@@ -114,8 +126,20 @@ namespace SrdCompanion
             }
             if (!connected)
             {
+                var failedAt = Time.realtimeSinceStartup;
+                var attemptRetry = retry;
+                // プラグインがエラーを知らせた失敗は、再試行しない。ERROR_DEVICE_NOT_FOUND は画面が消えた場合で、戻れば
+                // onDisplaysUpdated で試す。ERROR_NOT_ALLOW_USB_CONNECTION は、SelectDevice が成功したあと 5 秒待っても機器の
+                // 準備ができなかった経路で、1 回ごとにマネージャーを 5 秒有効にする（端末の画面に SRD のカメラが描く）うえ、
+                // Sony のサンプルは利用者の許可が要る失敗（"USB permission denied"）として扱っている。
+                var retryable = errorInAttempt == null && SRDApplicationContext.ConnectedDeviceCount > 0 && Display.displays.Length >= 2;
                 if (errorInAttempt == SRDApplicationContext.SRDErrorType.ERROR_DEVICE_NOT_FOUND)
                     Debug.LogWarning($"[SRD] 接続の途中で ELF-MN1 の画面が消えたので、つなげなかった（Display.displays.Length: {Display.displays.Length}）");
+                else if (retryable && attemptRetry < RetryDelays.Length)
+                    Debug.LogWarning($"[SRD] ELF-MN1 の画面が見えているのに、つなげなかった。{RetryDelays[attemptRetry]:F0} 秒後に再試行 {attemptRetry + 1}/{RetryDelays.Length}"
+                        + $"（Display.displays.Length: {Display.displays.Length}）");
+                else if (retryable)
+                    Debug.LogError($"[SRD] 再試行 {RetryDelays.Length} 回でも、つなげなかった（Display.displays.Length: {Display.displays.Length}）");
                 else
                     Debug.LogError($"[SRD] ELF-MN1 の画面が見えているのに、つなげなかった（Display.displays.Length: {Display.displays.Length}）");
                 // エラーの知らせが無いまま失敗する経路は 3 つある。SelectDevice の結果が SUCCESS 以外（プラグインが「Unknown
@@ -133,9 +157,33 @@ namespace SrdCompanion
                     + $"この試行の間に知らされたエラー: {errorInAttempt?.ToString() ?? "なし"}、GetRuntimeVersion: {runtime}（{runtimeVersion}）、"
                     + $"Display.displays の active: [{active}]、この起動の接続 {connections} 回、{DescribeScreens()}");
                 Release("接続できなかった");
+                if (retryable && attemptRetry < RetryDelays.Length) RetryAfterDelay(attemptRetry + 1, failedAt);
                 return;
             }
             Debug.Log($"[SRD] ConnectAsync の結果: True（IsConnectionActive: {manager.IsConnectionActive}）");
+        }
+
+        async void RetryAfterDelay(int next, float failedAt)
+        {
+            retryWait = CancellationTokenSource.CreateLinkedTokenSource(destroyCancellationToken);
+            try
+            {
+                await Awaitable.WaitForSecondsAsync(RetryDelays[next - 1], retryWait.Token);
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+            retry = next;
+            TryConnect($"再試行 {next}/{RetryDelays.Length}（前の失敗から {Time.realtimeSinceStartup - failedAt:F1} 秒）");
+        }
+
+        void StopRetrying()
+        {
+            retryWait?.Cancel();
+            retryWait?.Dispose();
+            retryWait = null;
+            retry = 0;
         }
 
         void OnReady()
@@ -223,6 +271,7 @@ namespace SrdCompanion
 
         void Release(string reason)
         {
+            StopRetrying();
             if (manager.IsConnectionActive) manager.Disconnect();
             if (manager.gameObject.activeSelf)
             {

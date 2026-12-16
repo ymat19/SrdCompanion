@@ -42,6 +42,11 @@ extern "C" void SrdScreen_BeginAttempt()
     }
 }
 
+static NSString* SrdScreen_Size(UIScreenMode* mode)
+{
+    return mode == nil ? @"nil" : [NSString stringWithFormat: @"%.0fx%.0f", mode.size.width, mode.size.height];
+}
+
 // 戻り値は、C# のマーシャラーが free で解放する。
 extern "C" const char* SrdScreen_Describe()
 {
@@ -49,8 +54,14 @@ extern "C" const char* SrdScreen_Describe()
     NSMutableArray<NSString*>* bounds = [NSMutableArray array];
     for (NSUInteger i = 0; i < screens.count; i++)
     {
-        CGRect native = screens[i].nativeBounds;
-        [bounds addObject: [NSString stringWithFormat: @"%lu: %.0fx%.0f", (unsigned long)i, native.size.width, native.size.height]];
+        UIScreen* screen = screens[i];
+        CGRect native = screen.nativeBounds;
+        // availableModes は、同じ size で pixelAspectRatio だけが違うモードを含みうるので、size が重なる分は 1 つにする。
+        NSMutableOrderedSet<NSString*>* modes = [NSMutableOrderedSet orderedSet];
+        for (UIScreenMode* mode in screen.availableModes) [modes addObject: SrdScreen_Size(mode)];
+        [bounds addObject: [NSString stringWithFormat: @"%lu: %.0fx%.0f current %@ preferred %@ available %@", (unsigned long)i,
+            native.size.width, native.size.height, SrdScreen_Size(screen.currentMode), SrdScreen_Size(screen.preferredMode),
+            [modes.array componentsJoinedByString: @" "]]];
     }
     NSString* notices;
     @synchronized (srdScreenNotices)

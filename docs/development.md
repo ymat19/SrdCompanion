@@ -63,7 +63,7 @@ SrdDisplaySwitch は、「[SRD] 接続の失敗の詳細」の行に、SrdScreen
 |---|---|
 | この起動の接続 | この起動で OnSRDManagerReadyEvent を受けた回数。g_active_display_mode が空かは、アプリから読めないので、この回数で代える |
 | UIScreen: count | 値を読んだ時点の `[UIScreen screens].count` |
-| UIScreen の [ ] | 各 UIScreen の `nativeBounds`（`番号: 幅x高さ`） |
+| UIScreen の [ ] | 各 UIScreen の `nativeBounds`（`番号: 幅x高さ`）と、`current`（`currentMode.size`）、`preferred`（`preferredMode.size`）、`available`（`availableModes` の各 size。同じ size は 1 つにまとめる） |
 | 試行中の通知 | 試行の開始（SrdScreen_BeginAttempt）から値を読むまでに受けた UIScreenDidConnectNotification、UIScreenDidDisconnectNotification、UIScreenModeDidChangeNotification と、試行の開始からのミリ秒 |
 
 Sentry で「[SRD] 接続の失敗の詳細」を検索する。ビルド 392 と同じ経路（開始から約 130 ms で「Unknown error has occurred.」、知らされたエラーなし）の行について、上から順に当てはめる。
@@ -75,6 +75,20 @@ Sentry で「[SRD] 接続の失敗の詳細」を検索する。ビルド 392 �
 | 3 | この起動の接続が 0 回で、画面 1 の nativeBounds が 1920x1080 でも 3840x2160 でもない | 8 |
 | 4 | この起動の接続が 1 回以上で、画面 1 の nativeBounds が 1920x1080 でも 3840x2160 でもない | 確定できない。g_active_display_mode が空かを、アプリから読めないため |
 | 5 | 1〜4 のどれにも当たらない | 6 でも 8 でもない。2、5、platform_SrdXrInit の失敗を、逆アセンブルで読み直す |
+
+3 に当たり、`available` に 1920x1080 があって `current` がそれ以外なら、接続の前に `UIScreen.currentMode` を 1920x1080 のモードにすれば 8 を避けられる可能性がある（推測）。`available` に 1920x1080 が無ければ、アプリでは直せない。
+
+失敗のあと、SrdDisplaySwitch は ConnectAsync を最大 6 回呼び直す（README の「構成」の「表示先の切り替え」）。再試行の行は、次のとおり読む。
+
+| ログの行 | 意味 |
+|---|---|
+| LogWarning「ELF-MN1 の画面が見えているのに、つなげなかった。n 秒後に再試行 k/6」 | 失敗した。n 秒後に k 回目の再試行をする |
+| 「接続を始める（再試行 k/6（前の失敗から n 秒）…）」 | k 回目の再試行を始めた |
+| 「接続を始める（再試行 k/6 …）」のあとの「[SRD] 接続した」 | k 回目の再試行でつながった。失敗の原因は時間で消えた。失敗の行と「接続した」の行の UIScreen の値を比べると、何が変わったかが分かる |
+| LogError「再試行 6 回でも、つなげなかった」 | 最初の失敗から約 63 秒、原因が消えなかった。オーナーが起動し直すか、ELF-MN1 を挿し直すまで、つながらない |
+| LogError「ELF-MN1 の画面が見えているのに、つなげなかった」（「再試行」が付かない） | 再試行の対象にならなかった失敗。試行の間にプラグインがエラーを知らせた（「この試行の間に知らされたエラー」が「なし」以外）か、失敗の直後に台数が 0 か画面が 2 未満だった |
+
+プラグインがエラーを知らせた失敗を再試行しないのは、ERROR_DEVICE_NOT_FOUND は画面が戻れば onDisplaysUpdated で試すためで、ERROR_NOT_ALLOW_USB_CONNECTION は 1 回ごとに 5 秒マネージャーを有効にし、Sony のサンプルが利用者の許可が要る失敗（"USB permission denied"）として扱っているためである。
 
 1 の判定は、次の前提（仮説）に依る。UIKit は、`[UIScreen screens]` と `nativeBounds` の変更を、メインスレッドで通知と同じ順序で反映する。iOS の Unity では、C# の TryConnect、プラグインの SelectDevice、UIScreen の通知は、すべてメインスレッドで動く。この前提は、Apple の文書では確認していない。
 
