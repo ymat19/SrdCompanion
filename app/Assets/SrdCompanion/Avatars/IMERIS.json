@@ -689,7 +689,7 @@
       "name": "Imeris_option_mtoon",
       "renderMode": "Transparent",
       "renderQueueOffset": 0,
-      "reason": "エモートの記号の四角いポリゴンのアルファ 0 の部分が深度を書き、あとから描く髪を四角く隠すため。MToon の TransparentWithZWrite はアルファ 0 を D3D11 のときしか捨てない（MToonCore.cginc の clip が SHADER_API_D3D11 の中）。ZWrite の無い Transparent にする。"
+      "reason": "エモートの記号の四角いポリゴンのアルファ 0 の部分が深度を書き、あとから描く髪を四角く隠すため。MToon の TransparentWithZWrite はアルファ 0 を D3D11 のときしか破棄しない（MToonCore.cginc の clip が SHADER_API_D3D11 の中）。ZWrite の無い Transparent にする。"
     },
     {
       "name": "Imeris_hair_mtoon",

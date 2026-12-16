@@ -286,7 +286,7 @@ final class SpeechPipeline: @unchecked Sendable {
             words: words, finalizedThrough: result.resultsFinalizationTime.seconds + offset)
     }
 
-    // 変換済みの音声を、時間軸の位置を付けて解析器に渡す。返答の間の音声を解析させて結果を捨てる作りにしないのは、
+    // 変換済みの音声を、時間軸の位置を付けて解析器に渡す。返答の間の音声を解析させて結果を破棄する実装にしないのは、
     // 文書の cancelAnalysis(before:)「If you know in advance that you do not need results for a given range of audio,
     // it is preferable to simply not provide that audio as input」のため。渡さなかった分は bufferStartTime で飛ばす
     // （文書の SpeechAnalyzer: To skip past part of an audio stream, omit the buffers … pass the time-code of the later
@@ -346,7 +346,7 @@ final class SpeechPipeline: @unchecked Sendable {
         endLock.unlock()
     }
 
-    // 区切りのほかで終わった・失敗したセッションを捨てる（文書の Respond to errors: terminate the input sequence）。
+    // 区切りのほかで終わった・失敗したセッションを破棄する（文書の Respond to errors: terminate the input sequence）。
     func stop() async {
         endLock.lock()
         finishing = true

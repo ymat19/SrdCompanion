@@ -14,7 +14,7 @@ public typealias SrdSpeechCallback = @convention(c) (UnsafePointer<CChar>?) -> V
 // level（levelDb と engineRunning）、partial（聞き取っている発話の、表示用の確定と volatile をつないだ文。区切ったら空）、
 // turn（話し終えたとみなした発話の、確定だけの全文）、turnInfo（区切りの理由と数。文字は含めない）、pipeline（解析の
 // セッションを新しく作ったこと）、voiceProcessing（エンジンを付け直すたびの voice processing の状態と、無効なら理由）、discarded（返答の間に
-// 捨てた結果の件数と文字数、その間の level の最大）、replyLevel（返答の再生中の入力の level の最大と再生の長さ）、
+// 破棄した結果の件数と文字数、その間の level の最大）、replyLevel（返答の再生中の入力の level の最大と再生の長さ）、
 // echoCancelledInput、error、観測（Item 46）の obsLevel（512 サンプルごとの peak と RMS を約 1 秒ごとに 1 行）、
 // obsResult（表示用と本文用の結果ごとの range、語ごとの始まりと終わり、文字数、isFinal、resultsFinalizationTime。
 // 64 語を超えた分は obsWords に続ける）、obsCheck（発話の途中の 250ms ごとの区切りの判定の値）、obsVolatile
@@ -91,13 +91,13 @@ final class SrdSpeech: @unchecked Sendable {
     // 区切りで解析器を終えてから、次の解析器が音声を受けられるようになるまでの間か。
     private var switching = false
     // 解析器が無い間（区切りのあと、区切りのほかで終わったあと、新しい解析器のリトライの間）に聞き取った音声。変換後の
-    // まま順にため、次の解析器に先に渡す。時間や量では捨てない（捨てると、次の発話の頭を失う）。捨てるのは、聞き取りを
+    // まま順にため、次の解析器に先に渡す。時間や量では破棄しない（破棄すると、次の発話の頭を失う）。破棄するのは、聞き取りを
     // 止めたとき（setListening(false)。返答の間、ミュート、試し聞き）だけ。
     private var pending: [(buffer: AVAudioPCMBuffer, startFrame: Int64)] = []
     // 解析器に渡した音声のうち、次の区切りで新しい解析器に渡し直すかもしれない分（変換後のまま、渡した順）。区切りの候補の
     // 時点で最後の語の終わりより後にある音声は、古い解析器にだけ渡している。次の発話がその間に始まっていると、古い解析器は
     // 語の途中で切れたその冒頭を認識せず、新しい解析器には渡らないので、冒頭を失っていた（ビルド 383 の Sentry のログで、
-    // 区切りの直後の発話 5 回がすべて「区切ってから 0.00 秒で次の発話が始まった」）。捨てる位置は、確定の語の終わりと、
+    // 区切りの直後の発話 5 回がすべて「区切ってから 0.00 秒で次の発話が始まった」）。破棄する位置は、確定の語の終わりと、
     // 語が無い間は、本文用の resultsFinalizationTime（文書:「The audio input time up to which results from this module have
     // been finalized」。その位置より前に、今後認識される語の終わりは来ない）で決める。語が無く VAD が発話を検出していない
     // 間は、渡した位置から vadMaxSpeechSeconds より古い分も破棄する（trimRetained）。
@@ -106,13 +106,13 @@ final class SrdSpeech: @unchecked Sendable {
     private var headCount = 0
     // いまの発話の、本文用の module の resultsFinalizationTime（全体の時間軸の秒）。
     private var bodyFinalizedThrough: Double?
-    // いまの発話で、語が出る前に resultsFinalizationTime で retained を捨てた位置（秒）。発話ごとに最初の 1 回と、区切りの
+    // いまの発話で、語が出る前に resultsFinalizationTime で retained を破棄した位置（秒）。発話ごとに最初の 1 回と、区切りの
     // 時点でログに出す（無音の間に resultsFinalizationTime が進むかは文書に無く、実機のログで確認するため）。
     private var finalizationTrimmedThrough: Double?
     private var finalizationTrimLogged = false
     // いまの発話で、語が無く VAD が発話を検出していないので vadMaxSpeechSeconds より古い保持を破棄したことを、ログに出したか。
     private var idleTrimLogged = false
-    // 聞き取りを止めたときに捨てた、retained の秒（聞き取りに戻すときの discarded の行に出す）。
+    // 聞き取りを止めたときに破棄した、retained の秒（聞き取りに戻すときの discarded の行に出す）。
     private var droppedRetainedSeconds: Double = 0
     // 渡し直した区間（全体の時間軸の秒）と、その区間に前の解析器と新しい解析器が出した語と文字数。同じ音声を別の
     // SpeechAnalyzer に渡し直したときの扱いは、文書に書かれていない（AnalyzerInput の「must not overlap」は 1 つの入力の
@@ -125,7 +125,7 @@ final class SrdSpeech: @unchecked Sendable {
     private var lastStallLogSecond = 0
     // lastStallLogSecond を数えている、待っているものの名前。替わったら 0 から数え直す。
     private var lastStallWhat: String?
-    // 聞き取りを止めたときに捨てた、ためていた音声の秒（聞き取りに戻すときの discarded の行に出す）。
+    // 聞き取りを止めたときに破棄した、ためていた音声の秒（聞き取りに戻すときの discarded の行に出す）。
     private var droppedPendingSeconds: Double = 0
     private var peak: Float = 0
     private var feedError: String?
@@ -137,7 +137,7 @@ final class SrdSpeech: @unchecked Sendable {
     // 観測（Item 46）: obsResult と、その続きの obsWords を結び付ける、結果ごとの通し番号。positionLock で守る。
     private var observeResultSeq = 0
     // obsResult と obsWords の 1 行に書く語の数の上限。1 語は「19.26-19.40」の 11 文字と区切りで、64 語で約 770 文字。
-    // いまの turnInfo の長い行（900 文字前後）と同じ程度にする。超えた分は捨てずに、次の obsWords の行に書く。
+    // いまの turnInfo の長い行（900 文字前後）と同じ程度にする。超えた分は破棄せずに、次の obsWords の行に書く。
     private static let observeWordsPerLine = 64
     // 観測（Item 46）: 16000Hz に変換した音声の、512 サンプル（Silero VAD の 1 回の判定と同じ 32ms）ごとの peak と
     // RMS。31 区間（約 1 秒）で 1 行にする。feed の中だけで触る。
@@ -204,7 +204,7 @@ final class SrdSpeech: @unchecked Sendable {
     private var wordEndFromRange = 0
     // finalize のあとに、語が見つかって区切らなかった回数。
     private var cancelledCandidates = 0
-    // 前の区切りより前の範囲で、区切ったあとに届いて捨てた結果の件数。
+    // 前の区切りより前の範囲で、区切ったあとに届いて破棄した結果の件数。
     private var lateResults = 0
     // 直前の区切りの位置と、そのときの最後の語の終わり。次の発話の始まりまでの間をログに出すのに使う。
     private var lastTurnAt: Double?
@@ -237,7 +237,7 @@ final class SrdSpeech: @unchecked Sendable {
     private static let silenceWithoutVadSeconds = 0.8
     // 区切ってから quickNextUtteranceSeconds 以内に次の発話が始まった回数（起動してからの累計）。
     private var quickNextUtterances = 0
-    // 返答の間（listening が false）に捨てた結果と、その間の level の最大。聞き取りに戻すときに 1 行で出す。返答の間の
+    // 返答の間（listening が false）に破棄した結果と、その間の level の最大。聞き取りに戻すときに 1 行で出す。返答の間の
     // 音声は渡さないので、ここに数えるのは、止める前の音声の結果が遅れて届いたもの。
     private var discardedDisplay = 0
     private var discardedBody = 0
@@ -629,14 +629,14 @@ final class SrdSpeech: @unchecked Sendable {
         // retained は、無音の間は trimRetained が vadMaxSpeechSeconds までに抑える。発話の途中は抑えないので、iOS がメモリ不足を
         // 知らせたとき（UIApplication.didReceiveMemoryWarningNotification）にも破棄する。retained は、
         // マイクのスレッド（feed）と区切りの Task（finishTurn、startPipeline）からも触るが、どれも lock の中だけで触るので、
-        // ここでも lock を取ってから捨てる。pending（解析器が無い間にためた音声）は捨てない。
+        // ここでも lock を取ってから破棄する。pending（解析器が無い間にためた音声）は破棄しない。
         center.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main) { [weak self] _ in
             guard let self else { return }
             lock.lock()
             let seconds = retainedSeconds
             retained = []
             lock.unlock()
-            emit("app", "メモリ不足の通知で、保持していた音声 \(Self.seconds(seconds)) 秒を捨てた（次の区切りで、後半の冒頭を渡し直せない場合がある）")
+            emit("app", "メモリ不足の通知で、保持していた音声 \(Self.seconds(seconds)) 秒を破棄した（次の区切りで、後半の冒頭を渡し直せない場合がある）")
         }
         center.addObserver(forName: AVAudioSession.interruptionNotification, object: session, queue: .main) { [weak self] note in
             guard let self else { return }
@@ -760,7 +760,7 @@ final class SrdSpeech: @unchecked Sendable {
                 return
             } catch {
                 await pipeline.stop()
-                // ためた音声は捨てず、リトライのあいだも持ち、作れた解析器に先に渡す。
+                // ためた音声は破棄せず、リトライのあいだも持ち、作れた解析器に先に渡す。
                 lock.lock()
                 let queuedSeconds = timeline.seconds(pending.reduce(0) { $0 + Int64($1.buffer.frameLength) })
                 lock.unlock()
@@ -771,7 +771,7 @@ final class SrdSpeech: @unchecked Sendable {
         }
     }
 
-    // 区切りのほかで結果の列が終わった・失敗したセッションを捨て、新しいセッションで続ける（文書の SpeechAnalyzer
+    // 区切りのほかで結果の列が終わった・失敗したセッションを破棄し、新しいセッションで続ける（文書の SpeechAnalyzer
     // 「Respond to errors」: you may wish to terminate the input sequence, or create a new analyzer to continue working
     // on the remaining input）。新しい解析器ができるまでの音声はため、できたら先に渡す。
     private func replacePipeline(_ ended: SpeechPipeline, _ reason: String) async {
@@ -783,7 +783,7 @@ final class SrdSpeech: @unchecked Sendable {
         pipeline = nil
         restarting = true
         generation += 1
-        // 区切る前だった発話の確定は、捨てずに送る。
+        // 区切る前だった発話の確定は、破棄せずに送る。
         let text = listening ? bodyTexts.joined().trimmingCharacters(in: .whitespacesAndNewlines) : ""
         let count = bodyTexts.count
         // 終わった解析器の音声は、新しい解析器に渡し直さない（区切る前だった発話は、確定を送って終える）。
@@ -797,7 +797,7 @@ final class SrdSpeech: @unchecked Sendable {
             emit("turnInfo", carriedNote)
         }
         emit("error", reason)
-        emit("pipeline", "解析器を新しく作る。区切る前だった発話の確定 \(count) 件 \(text.count) 文字\(text.isEmpty ? "" : "を送る")。保持していた音声 \(Self.seconds(droppedRetained)) 秒を捨てた")
+        emit("pipeline", "解析器を新しく作る。区切る前だった発話の確定 \(count) 件 \(text.count) 文字\(text.isEmpty ? "" : "を送る")。保持していた音声 \(Self.seconds(droppedRetained)) 秒を破棄した")
         if !text.isEmpty {
             emit("partial", "")
             emit("turn", text)
@@ -1132,7 +1132,7 @@ final class SrdSpeech: @unchecked Sendable {
         }
         let carriedNote = wasListening && !value ? takeCarriedReport("新しい解析器の途中で聞き取りを止めた") : nil
         let discarded = "表示用 \(discardedDisplay) 件、本文用 \(discardedBody) 件 \(discardedBodyChars) 文字（止める前の音声の結果が遅れて届いたもの）、止めたときに区切る前だった発話: 確定 \(droppedBodyChars) 文字・表示 \(droppedShownChars) 文字、解析器が無い間にためていた音声 \(Self.seconds(droppedPendingSeconds)) 秒、解析器に渡して保持していた音声 \(Self.seconds(droppedRetainedSeconds)) 秒、level の最大 \(Int(maxLevelWhileStopped.rounded())) dB"
-        let stoppedNote = wasListening && !value ? "。保持していた音声 \(Self.seconds(droppedRetainedSeconds)) 秒を捨てた" : ""
+        let stoppedNote = wasListening && !value ? "。保持していた音声 \(Self.seconds(droppedRetainedSeconds)) 秒を破棄した" : ""
         if !wasListening, value {
             droppedPendingSeconds = 0
             droppedRetainedSeconds = 0
@@ -1150,7 +1150,7 @@ final class SrdSpeech: @unchecked Sendable {
         resetUtterance(boundary: now)
         lock.unlock()
         if value, !wasListening {
-            emit("discarded", "聞き取りを止めていた間に捨てた結果: \(discarded)")
+            emit("discarded", "聞き取りを止めていた間に破棄した結果: \(discarded)")
         }
         if let carriedNote {
             emit("turnInfo", carriedNote)
@@ -1462,7 +1462,7 @@ final class SrdSpeech: @unchecked Sendable {
     // ending は finish の中で解析器と module を解放するので、そのあとに作る新しい解析器と同時には持たない。
     // vadEnd は、VAD が返した発話区間の終わり（VAD で区切ったとき）。VAD が音声で無音を確認しているので、carry の判断をしない。
     // 語が 1 つも無い区間（咳、物音）では、渡し直す起点を、最後の語の終わりから vadEnd に替える。区間が終わったあとの
-    // 音声を、終えた解析器にだけ渡して捨てないため。
+    // 音声を、終えた解析器にだけ渡して破棄しないため。
     private func finishTurn(_ ending: SpeechPipeline, throughFrame: Int64, target: Double, silence chatdollKitSilence: Double, compared threshold: Double, minSpeech: Double, generation started: Int,
                             vadEnd: Double?) async {
         let finishStarted = ProcessInfo.processInfo.systemUptime
@@ -1501,7 +1501,7 @@ final class SrdSpeech: @unchecked Sendable {
             + "確定 \(count) 件 \(text.count) 文字。語と語の間の無音の最大 \(maxGap.map(Self.seconds) ?? "なし") 秒、"
             + "\(Self.seconds(Self.longGapSeconds)) 秒以上の間 \(longGaps) 回。"
             + "語の終わりの取り方: audioTimeRange \(wordEndFromAttribute) 件、Result.range \(wordEndFromRange) 件。"
-            + "確定させたら無音が足りず、次の解析器につないだ回数 \(cancelledCandidates)。前の区切りより前の範囲で捨てた結果 \(lateResults) 件。"
+            + "確定させたら無音が足りず、次の解析器につないだ回数 \(cancelledCandidates)。前の区切りより前の範囲で破棄した結果 \(lateResults) 件。"
             + "比べた無音 \(Self.seconds(threshold)) 秒、この発話で VAD が開始を返した回数 \(vadStarts.filter { $0 >= turnStart }.count)"
         let shownChars = shownText.count
         // 終えた解析器が、前の区切りで渡し直した区間を解析した解析器なので、その区間の結果はここで出そろっている。
@@ -1576,7 +1576,7 @@ final class SrdSpeech: @unchecked Sendable {
             pending = head + pending
             let headStart = head.first.map { timeline.seconds($0.startFrame) }
             info += "。保持していた音声 \(Self.seconds(retainedBefore)) 秒のうち、新しい解析器に渡し直す音声 \(Self.seconds(timeline.seconds(head.reduce(0) { $0 + Int64($1.buffer.frameLength) }))) 秒"
-                + "（\(headStart.map { "\(Self.seconds($0)) 秒から" } ?? "なし")）。語が出る前に resultsFinalizationTime で保持を捨てた位置 \(trimmed.map { "\(Self.seconds($0)) 秒" } ?? "なし")"
+                + "（\(headStart.map { "\(Self.seconds($0)) 秒から" } ?? "なし")）。語が出る前に resultsFinalizationTime で保持を破棄した位置 \(trimmed.map { "\(Self.seconds($0)) 秒" } ?? "なし")"
             resetUtterance(boundary: headStart ?? target)
         }
         lock.unlock()
