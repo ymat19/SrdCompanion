@@ -1,13 +1,14 @@
 import asyncio
-from contextlib import asynccontextmanager
+from contextlib import aclosing, asynccontextmanager
 import json
 import logging
 import os
+from pathlib import Path
 import tempfile
 import time
 import uuid
 
-from claude_agent_sdk import ClaudeAgentOptions, ClaudeSDKClient, ResultMessage, StreamEvent, get_session_info
+from claude_agent_sdk import ClaudeAgentOptions, ClaudeSDKClient, ResultMessage, StreamEvent, get_session_info, list_sessions
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
@@ -116,42 +117,73 @@ def discard(task: asyncio.Task[ClaudeSDKClient] | None) -> None:
         try:
             await (await task).disconnect()
         except Exception:
-            logger.exception("failed to close a spare Claude Code")
+            logger.exception("failed to close a spare or kept Claude Code")
     if task:
         asyncio.create_task(close())
 
 
 class Conversations:
-    """答え終えた Claude Code を、接続したまま 1 つ残し、同じ会話の次の要求で使う。
+    """会話の Claude Code を、接続したまま 1 つ残し、同じ会話の次の要求で使う。
 
     resume は接続するときにしか指定できないので、Pool の控え（会話を決めずに起こしておく）は使えない。
     同じプロセスに続けて query すれば、Claude Code は同じセッションの続きとして答える。残すのは直近の 1 つだけにする
-    （アプリの利用者は 1 人で、会話を並行して進めない）。ほかの会話の要求や、再起動のあとは、resume で接続する。
+    （アプリの利用者は 1 人で、会話を並行して進めない）。残すのは、答え終えたプロセスか、次の要求の前に resume で
+    接続しておくプロセス（relay の起動時と、途中で切れた要求のあと）である。ほかの会話の要求では、resume で接続する。
     """
 
     def __init__(self) -> None:
-        self.kept: tuple[tuple[str, str, str], ClaudeSDKClient] | None = None
+        self.kept: tuple[tuple[str, str, str], asyncio.Task[ClaudeSDKClient]] | None = None
 
     async def take(self, session: str, system: str, model: str) -> ClaudeSDKClient:
         if self.kept and self.kept[0] == (session, system, model):
-            client = self.kept[1]
+            task = self.kept[1]
             self.kept = None
-            return client
+            logger.info("conversation: uses the kept Claude Code (ready: %s)", task.done())
+            return await task
+        # context_id は会話の鍵なので、ログには出さない（アプリの ConversationContextStore と同じ）。
+        logger.info("conversation: connects a Claude Code (another conversation kept: %s)", self.kept is not None)
         return await connect(system, model, session)
 
     def keep(self, session: str, system: str, model: str, client: ClaudeSDKClient) -> None:
-        previous, self.kept = self.kept, ((session, system, model), client)
+        done = asyncio.get_running_loop().create_future()
+        done.set_result(client)
+        self.hold((session, system, model), done)
+
+    def prepare(self, session: str, system: str, model: str, after: ClaudeSDKClient | None = None,
+                interrupted: bool = False) -> None:
+        """次の要求の前に、この会話の Claude Code を用意しておく。
+
+        interrupted なら、after の生成を interrupt で止め、そのまま使う。止めずに閉じると、SDK の disconnect は、
+        プロセスが応答を書き終えて終了するのを最長 5 秒待つ（ローカルで 4.4〜4.6 秒かかった）。
+        そうでなければ、after を閉じてから resume で接続する（同じセッションに 2 つのプロセスが書かない）。
+        """
+        async def run() -> ClaudeSDKClient:
+            started = time.monotonic()
+            if after and interrupted:
+                try:
+                    await after.interrupt()
+                    async for message in after.receive_response():
+                        pass
+                    logger.info("conversation: interrupted and kept the Claude Code (%.2fs)", time.monotonic() - started)
+                    return after
+                except Exception:
+                    logger.exception("failed to interrupt a Claude Code; connects again")
+            if after:
+                try:
+                    await after.disconnect()
+                except Exception:
+                    logger.exception("failed to close a Claude Code")
+            closed = time.monotonic()
+            client = await connect(system, model, session)
+            logger.info("conversation: prepared a Claude Code (close %.2fs, connect %.2fs)",
+                        closed - started, time.monotonic() - closed)
+            return client
+        self.hold((session, system, model), asyncio.create_task(run()))
+
+    def hold(self, key: tuple[str, str, str], task) -> None:
+        previous, self.kept = self.kept, (key, task)
         if previous:
-            close(previous[1])
-
-
-def close(client: ClaudeSDKClient) -> None:
-    async def run() -> None:
-        try:
-            await client.disconnect()
-        except Exception:
-            logger.exception("failed to close a kept Claude Code")
-    asyncio.create_task(run())
+            discard(previous[1])
 
 
 pool = Pool()
@@ -172,6 +204,7 @@ def chunk(completion_id: str, model: str, delta: dict, finish: str | None = None
 async def answer(system: str, prompt: str, model: str, session: str | None = None):
     client = await (conversations.take(session, system, model) if session else pool.take(system, model))
     completed = False
+    finished = False  # ResultMessage を受け取ったか（受け取っていなければ、まだ生成している）
     try:
         await client.query(prompt)
         async for message in client.receive_response():
@@ -179,14 +212,19 @@ async def answer(system: str, prompt: str, model: str, session: str | None = Non
                 event = message.event
                 if event.get("type") == "content_block_delta" and event["delta"].get("type") == "text_delta":
                     yield event["delta"]["text"]
-            elif isinstance(message, ResultMessage) and message.is_error:
-                raise RuntimeError(f"Claude Code failed: {message.subtype} {message.result}")
+            elif isinstance(message, ResultMessage):
+                finished = True
+                if message.is_error:
+                    raise RuntimeError(f"Claude Code failed: {message.subtype} {message.result}")
         completed = True
     finally:
         # 途中で切れた（アプリが取り消した、失敗した）プロセスは、続きの応答が残りうるので使い回さない。
         # 次の要求は、保存された transcript から resume する。
+        # 取り消されたときは、ここでの await も取り消されるので、閉じることと接続しておくことはタスクに任せる。
         if session and completed:
             conversations.keep(session, system, model, client)
+        elif session:
+            conversations.prepare(session, system, model, after=client, interrupted=not finished)
         else:
             await asyncio.shield(client.disconnect())
 
@@ -200,8 +238,24 @@ async def check_claude() -> None:
         logger.exception("Claude check failed")
 
 
+def prepare_latest() -> None:
+    """直近のセッションを、api が送るのと同じシステムプロンプトとモデルで、resume で接続しておく。
+
+    アプリは context_id を保存して同じ会話を続けるので、再起動の直後の要求は、たいてい直近のセッションの続きになる。
+    api は character.md をそのままシステムプロンプトにし（aiavatar の ChatGPTService は、パラメーターが無ければ
+    system_prompt を変えない）、モデルは LLM_MODEL にする。要求の値と違えば、この接続は使わずに閉じる。
+    """
+    model = os.environ.get("LLM_MODEL")
+    latest = list_sessions(directory=workdir, limit=1)
+    if not model or not latest:
+        return
+    system = (Path(__file__).parent / "character.md").read_text()
+    conversations.prepare(latest[0].session_id, system, model)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    prepare_latest()
     check = asyncio.create_task(check_claude())
     yield
     check.cancel()
@@ -220,8 +274,10 @@ async def chat_completions(request: ChatRequest):
 
     async def stream():
         yield chunk(completion_id, request.model, {"role": "assistant"})
-        async for text in answer(system, prompt, request.model, session):
-            yield chunk(completion_id, request.model, {"content": text})
+        # 要求が取り消されたとき、answer の finally をすぐに走らせる（閉じないと、ガベージコレクションまで遅れる）。
+        async with aclosing(answer(system, prompt, request.model, session)) as texts:
+            async for text in texts:
+                yield chunk(completion_id, request.model, {"content": text})
         yield chunk(completion_id, request.model, {}, "stop")
         yield "data: [DONE]\n\n"
 

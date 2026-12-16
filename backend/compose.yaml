@@ -17,7 +17,7 @@ services:
     environment:
       RELAY_URL: http://relay:8001
       DB_PATH: /data/aiavatar.db
-      LLM_MODEL: sonnet
+      LLM_MODEL: &llm_model sonnet
     env_file:
       - path: ${SECRETS_DIR:?}/api.env
         format: raw
@@ -31,6 +31,8 @@ services:
     command: ["uvicorn", "relay:app", "--host", "0.0.0.0", "--port", "8001", "--log-config", "logging.json"]
     environment:
       RELAY_CHECK_MODEL: haiku
+      # 起動時に直近の会話を resume で接続しておくときのモデル。api と同じ値にする。
+      LLM_MODEL: *llm_model
       # 会話の transcript（Claude Code のセッション）の置き場。resume で読むので、ボリュームに置く。
       CLAUDE_CONFIG_DIR: /data/claude
       RELAY_WORKDIR: /data/workdir
