@@ -78,24 +78,26 @@ Sentry で「[SRD] 接続の失敗の詳細」を検索する。ビルド 392 �
 
 3 に当たり、`available` に 1920x1080 があって `current` がそれ以外なら、接続の前に `UIScreen.currentMode` を 1920x1080 のモードにすれば 8 を避けられる可能性がある（推測）。`available` に 1920x1080 が無ければ、アプリでは直せない。
 
-失敗のあと、SrdDisplaySwitch は ConnectAsync を最大 6 回呼び直す（README の「構成」の「表示先の切り替え」）。再試行の行は、次のとおり読む。
+失敗のあと、SrdDisplaySwitch は ConnectAsync を最大 6 回呼び直す（README の「構成」の「表示先の切り替え」）。リトライの行は、次のとおり読む。
 
-| ログの行 | 意味 |
-|---|---|
-| LogWarning「ELF-MN1 の画面が見えているのに、つなげなかった。n 秒後に再試行 k/6」 | 失敗した。n 秒後に k 回目の再試行をする |
-| 「接続を始める（再試行 k/6（前の失敗から n 秒）…）」 | k 回目の再試行を始めた |
-| 「接続を始める（再試行 k/6 …）」のあとの「[SRD] 接続した」 | k 回目の再試行でつながった。失敗の原因は時間で消えた。失敗の行と「接続した」の行の UIScreen の値を比べると、何が変わったかが分かる |
-| LogError「再試行 6 回でも、つなげなかった」 | 最初の失敗から約 63 秒、原因が消えなかった。オーナーが起動し直すか、ELF-MN1 を挿し直すまで、つながらない |
-| LogError「ELF-MN1 の画面が見えているのに、つなげなかった」（「再試行」が付かない） | 再試行の対象にならなかった失敗。試行の間にプラグインが ERROR_DEVICE_NOT_FOUND 以外のエラーを知らせた（「この試行の間に知らされたエラー」が「なし」と ERROR_DEVICE_NOT_FOUND 以外）か、失敗の直後に台数が 0 か画面が 2 未満だった。ERROR_DEVICE_NOT_FOUND の失敗は、LogWarning「接続の途中で ELF-MN1 の画面が消えたので、つなげなかった」になる |
+「ログの行」の欄は、ビルド 446 より後のビルドが出力する文字列である。ビルド 445 と 446 は、この欄の「リトライ」を、「再」と「試行」をつないだ 3 文字の語で出力する。Sentry で、ビルド 445 と 446 の行もあわせて検索するときは、「ビルド 445 以降の行を検索する文字列」の欄の文字列で検索する。この欄の文字列は、「リトライ」を含まないので、どちらの文字列にも一致する。
 
-プラグインがエラーを知らせた失敗は、再試行しない。ERROR_DEVICE_NOT_FOUND は、画面が戻れば onDisplaysUpdated で試すためである。ERROR_NOT_ALLOW_USB_CONNECTION を知らせる経路は、SRD プラグイン v3.0.0.11040 の iOS では次の 2 つある。
+| ログの行 | ビルド 445 以降の行を検索する文字列 | 意味 |
+|---|---|---|
+| LogWarning「ELF-MN1 の画面が見えているのに、つなげなかった。n 秒後にリトライ k/6」 | 「つなげなかった。」 | 失敗した。n 秒後に k 回目のリトライをする |
+| 「接続を始める（リトライ k/6（前の失敗から n 秒）…）」 | 「（前の失敗から」 | k 回目のリトライを始めた |
+| 「接続を始める（リトライ k/6 …）」のあとの「[SRD] 接続した」 | 「（前の失敗から」のあとの「[SRD] 接続した」 | k 回目のリトライでつながった。失敗の原因は時間で消えた。失敗の行と「接続した」の行の UIScreen の値を比べると、何が変わったかが分かる |
+| LogError「リトライ 6 回でも、つなげなかった」 | 「回でも、つなげなかった」 | 最初の失敗から約 63 秒、原因が消えなかった。オーナーが起動し直すか、ELF-MN1 を挿し直すまで、つながらない |
+| LogError「ELF-MN1 の画面が見えているのに、つなげなかった」（「リトライ」が付かない） | 「見えているのに、つなげなかった（」 | リトライの対象にならなかった失敗。試行の間にプラグインが ERROR_DEVICE_NOT_FOUND 以外のエラーを知らせた（「この試行の間に知らされたエラー」が「なし」と ERROR_DEVICE_NOT_FOUND 以外）か、失敗の直後に台数が 0 か画面が 2 未満だった。ERROR_DEVICE_NOT_FOUND の失敗は、LogWarning「接続の途中で ELF-MN1 の画面が消えたので、つなげなかった」になる |
+
+プラグインがエラーを知らせた失敗は、リトライしない。ERROR_DEVICE_NOT_FOUND は、画面が戻れば onDisplaysUpdated で試すためである。ERROR_NOT_ALLOW_USB_CONNECTION を知らせる経路は、SRD プラグイン v3.0.0.11040 の iOS では次の 2 つある。
 
 | 経路 | 条件 | 失敗までの時間 |
 |---|---|---|
 | SRDMobileWindowController.SelectSRDisplay | SelectDevice は成功したが、5 秒待っても機器の状態が DEVICE_READY にならない | 約 5 秒 |
 | SRDSession.CreateSession（SRDManagerBase.Init から SRDSessionHandler.AllocateSession を経て呼ばれる） | CreateSessionWithSelectedDevice が SUCCESS と ERROR_SESSION_CREATED 以外を返す。続けて、Init が「Failed to allocate session」を出す | 待ちは無い |
 
-知らせは同じ値なので、アプリは経路を区別できない。Sony のモバイルのサンプル（AppController.cs）も、経路を区別せずに利用者の許可が要る失敗（"USB permission denied"）として扱っている。そのため、どちらの経路も再試行しない。1 つ目の経路は、1 回ごとにマネージャーを 5 秒有効にする（端末の画面に SRD のカメラが描く）。ログでは、「接続の失敗の詳細」の「ConnectAsync に n 秒」と、「Failed to allocate session」の有無で、2 つを見分ける。
+知らせは同じ値なので、アプリは経路を区別できない。Sony のモバイルのサンプル（AppController.cs）も、経路を区別せずに利用者の許可が要る失敗（"USB permission denied"）として扱っている。そのため、どちらの経路もリトライしない。1 つ目の経路は、1 回ごとにマネージャーを 5 秒有効にする（端末の画面に SRD のカメラが描く）。ログでは、「接続の失敗の詳細」の「ConnectAsync に n 秒」と、「Failed to allocate session」の有無で、2 つを見分ける。
 
 1 の判定は、次の前提（仮説）に依る。UIKit は、`[UIScreen screens]` と `nativeBounds` の変更を、メインスレッドで通知と同じ順序で反映する。iOS の Unity では、C# の TryConnect、プラグインの SelectDevice、UIScreen の通知は、すべてメインスレッドで動く。この前提は、Apple の文書では確認していない。
 

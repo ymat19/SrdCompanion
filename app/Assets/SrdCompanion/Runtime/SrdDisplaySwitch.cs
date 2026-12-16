@@ -32,12 +32,12 @@ namespace SrdCompanion
         // ネイティブは、この起動で接続したことがある（g_active_display_mode が空でない）と、8 の判定をしない。
         // その状態はアプリから読めないので、代わりに OnReady の回数を出す。
         int connections;
-        // Item 40: 失敗のあとの再試行。ネイティブの SrdXrInit が 6 と 8 を返す経路は、ネイティブの状態を変えないので、
-        // ConnectAsync を呼び直せば、そのときの UIScreen で判定し直す。SRD プラグインに再試行の API は無く、Sony の
+        // Item 40: 失敗のあとのリトライ。ネイティブの SrdXrInit が 6 と 8 を返す経路は、ネイティブの状態を変えないので、
+        // ConnectAsync を呼び直せば、そのときの UIScreen で判定し直す。SRD プラグインにリトライの API は無く、Sony の
         // モバイルのサンプルは利用者がボタンで呼び直す作り（README の「切り替えは自動で行う」に合わない）なので、時間で呼び直す。
         // 間隔は、ビルド 392 で失敗から別のプロセスでつながるまでの約 40 秒を、6 回（累計 63 秒）で覆う値にした。
         static readonly float[] RetryDelays = { 1, 2, 4, 8, 16, 32 };
-        // いまの試行が何回目の再試行か（0 は、画面の増減か機器の台数の知らせからの試行）。
+        // いまの試行が何回目のリトライか（0 は、画面の増減か機器の台数の知らせからの試行）。
         int retry;
         CancellationTokenSource retryWait;
 
@@ -128,7 +128,7 @@ namespace SrdCompanion
             {
                 var failedAt = Time.realtimeSinceStartup;
                 var attemptRetry = retry;
-                // プラグインがエラーを知らせた失敗は、再試行しない。ERROR_DEVICE_NOT_FOUND は画面が消えた場合で、戻れば
+                // プラグインがエラーを知らせた失敗は、リトライしない。ERROR_DEVICE_NOT_FOUND は画面が消えた場合で、戻れば
                 // onDisplaysUpdated で試す。ERROR_NOT_ALLOW_USB_CONNECTION を知らせる経路は 2 つある（SelectSRDisplay で 5 秒
                 // 待っても機器の準備ができなかった経路と、SRDSession.CreateSession の失敗）。知らせは同じ値なので、アプリは経路を
                 // 区別できない。Sony のモバイルのサンプル（AppController.cs）も、経路を区別せずに利用者の許可が要る失敗
@@ -138,10 +138,10 @@ namespace SrdCompanion
                 if (errorInAttempt == SRDApplicationContext.SRDErrorType.ERROR_DEVICE_NOT_FOUND)
                     Debug.LogWarning($"[SRD] 接続の途中で ELF-MN1 の画面が消えたので、つなげなかった（Display.displays.Length: {Display.displays.Length}）");
                 else if (retryable && attemptRetry < RetryDelays.Length)
-                    Debug.LogWarning($"[SRD] ELF-MN1 の画面が見えているのに、つなげなかった。{RetryDelays[attemptRetry]:F0} 秒後に再試行 {attemptRetry + 1}/{RetryDelays.Length}"
+                    Debug.LogWarning($"[SRD] ELF-MN1 の画面が見えているのに、つなげなかった。{RetryDelays[attemptRetry]:F0} 秒後にリトライ {attemptRetry + 1}/{RetryDelays.Length}"
                         + $"（Display.displays.Length: {Display.displays.Length}）");
                 else if (retryable)
-                    Debug.LogError($"[SRD] 再試行 {RetryDelays.Length} 回でも、つなげなかった（Display.displays.Length: {Display.displays.Length}）");
+                    Debug.LogError($"[SRD] リトライ {RetryDelays.Length} 回でも、つなげなかった（Display.displays.Length: {Display.displays.Length}）");
                 else
                     Debug.LogError($"[SRD] ELF-MN1 の画面が見えているのに、つなげなかった（Display.displays.Length: {Display.displays.Length}）");
                 // エラーの知らせが無いまま失敗する経路は 3 つある。SelectDevice の結果が SUCCESS 以外（プラグインが「Unknown
@@ -178,7 +178,7 @@ namespace SrdCompanion
                 return;
             }
             retry = next;
-            TryConnect($"再試行 {next}/{RetryDelays.Length}（前の失敗から {Time.realtimeSinceStartup - failedAt:F1} 秒）");
+            TryConnect($"リトライ {next}/{RetryDelays.Length}（前の失敗から {Time.realtimeSinceStartup - failedAt:F1} 秒）");
         }
 
         void StopRetrying()
