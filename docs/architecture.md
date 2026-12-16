@@ -159,7 +159,7 @@ AVAudioSession の設定か有効化（setCategory か setActive(true)）に失�
 
 - **MicrophoneMuteBy**: SceneBuilder が None に設定する。AIAvatar は、要求を受けた時点でも対話の終了時でも、`StopListening` と `StartListening` を呼ばない。ChatdollKit の作者のプレハブ（Prefabs/AIAvatar.prefab）の既定値は Mute だが、このアプリは、マイクを Swift の AVAudioEngine が持ち、ChatdollKit の MicrophoneManager には何もしない DummyMicrophoneManager を置いているので、Mute は効かない。Item 47 より前は、StopListener で、要求を受けてから対話の終了まで音声認識を止めていた。そのため、区切ったあとに続けて話した発話は破棄されていた。
 - **返答の音声との関係**: ChatdollKit の README の Echo Cancelling は、None を、エコーキャンセルが有効なマイクを前提にした設定としている。ELF-MN1 の経路は voice processing が無効で、ビルド 364〜370 の Sentry のログでは、返答の間の認識結果に確定があった回数が 5 回中 5 回（確定 3〜82 文字）だった（内蔵の経路は 10 回中 5 回、確定 1〜35 文字）。そこで、返答の音声が鳴っている間は、SpeechAnalyzer に音声を渡さない（上の「返答の間」。AIAvatarKit の cancel_echo と同じ条件）。Item 47 より前は、この前提（アバターの音声を認識しないこと）を確認できていなかったので、None を採用していなかった。isPlaying が false になったあとも、出力の遅れの分は返答の音声が鳴り、その音声は SpeechAnalyzer に渡る（ELF-MN1 の経路での秒は未確認）。
-- **割り込み**: SpeechAnalyzerListener が、ChatdollKit の OnBargeIn を呼ぶ。AIAvatar.OnBargeIn は、会話中で DialogProcessor.Status が Responding のときに、StopChatAsync(continueDialog: true) で返答の再生と生成を止める。条件は、ChatdollKit の既定の条件である。BargeInCondition が設定されていれば、それを使う。呼んだら、条件と数値を 1 行ログに出力する（「OnBargeIn を呼んだ」）。
+- **割り込み**: SpeechAnalyzerListener が、ChatdollKit の OnBargeIn を呼ぶ。AIAvatar.OnBargeIn は、会話中で DialogProcessor.Status が Responding のときに、StopChatAsync(continueDialog: true) で返答の再生と生成を止める。条件は、ChatdollKit の既定の条件である。BargeInCondition が設定されていれば、それを使う。呼んだら、条件と数値を 1 行ログに出力する（「OnBargeIn を呼んだ」）。この行には、AIAvatar の Mode と DialogProcessor.Status も出力する。SpeechAnalyzerListener は、待機中も発話ごとに OnBargeIn を呼ぶので、返答を止めた呼び出しを、この 2 つの値で区別する。
 
 | 区間 | 条件 | ChatdollKit の出典 |
 |---|---|---|

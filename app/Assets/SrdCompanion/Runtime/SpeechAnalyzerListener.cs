@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Concurrent;
 using System.Runtime.InteropServices;
+using ChatdollKit;
 using ChatdollKit.Model;
 using ChatdollKit.SpeechListener;
 using Cysharp.Threading.Tasks;
@@ -125,6 +126,8 @@ namespace SrdCompanion
 
         // ChatdollKit の SpeechController が返答の音声を鳴らす AudioSource（試し聞きも同じ AudioSource で鳴らす）。
         AudioSource replyAudio;
+        // OnBargeIn の行に、AIAvatar.OnBargeIn が返答を止めるかを決める値（Mode と DialogProcessor.Status）を出すため。
+        AIAvatar aiAvatar;
         bool replyAudioPlaying;
         bool replyPlaying;
 
@@ -159,7 +162,7 @@ namespace SrdCompanion
                 : text.Length >= BargeInMinTextLength;
             if (!shouldBargeIn) return;
             partialBargeInTriggered = true;
-            Debug.Log($"[SpeechAnalyzerListener] OnBargeIn を呼んだ: 条件 途中経過、{text.Length} 文字、返答の音声の再生中 {replyPlaying} [位置 {latestPosition:F2} 秒]");
+            Debug.Log($"[SpeechAnalyzerListener] OnBargeIn を呼んだ: 条件 途中経過、{text.Length} 文字、返答の音声の再生中 {replyPlaying}、{DescribeDialog()} [位置 {latestPosition:F2} 秒]");
             OnBargeIn?.Invoke();
         }
 
@@ -172,13 +175,19 @@ namespace SrdCompanion
                 : duration >= BargeInMinDuration;
             if (!shouldBargeIn) return;
             vadBargeInTriggered = true;
-            Debug.Log($"[SpeechAnalyzerListener] OnBargeIn を呼んだ: 条件 VAD の発話区間、{duration:F2} 秒（開始 {start:F2} 秒）、返答の音声の再生中 {replyPlaying} [位置 {latestPosition:F2} 秒]");
+            Debug.Log($"[SpeechAnalyzerListener] OnBargeIn を呼んだ: 条件 VAD の発話区間、{duration:F2} 秒（開始 {start:F2} 秒）、返答の音声の再生中 {replyPlaying}、{DescribeDialog()} [位置 {latestPosition:F2} 秒]");
             OnBargeIn?.Invoke();
         }
+
+        // AIAvatar.OnBargeIn は、Mode が Conversation 以上で DialogProcessor.Status が Responding のときだけ返答を止める。
+        string DescribeDialog() => aiAvatar == null
+            ? "AIAvatar なし"
+            : $"AIAvatar の Mode {aiAvatar.Mode}、DialogProcessor.Status {aiAvatar.DialogProcessor.Status}";
 
         void Start()
         {
             replyAudio = GetComponent<SpeechController>().AudioSource;
+            aiAvatar = GetComponent<AIAvatar>();
 #if UNITY_IOS && !UNITY_EDITOR
             SrdSpeech_Start(OnNativeEvent, "ja-JP");
 #else
