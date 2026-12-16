@@ -49,6 +49,8 @@ Aniwaffle が 2xx 以外（400、429、500 など）を返した場合、/synthe
 
 このフックは、AIAvatarKit の SpeechSynthesizer.set_config("timeout") が http_client を作り直すと消え、変更前の 200 audio/wav の動作に戻る。消えても例外は出ない。set_config を呼ぶのは AIAvatarKit の admin_legacy のルーターだけで、server.py は組み込んでいない。httpx 0.29.0 では、set_config("timeout") は作り直す前に AttributeError（`_follow_redirects`）で止まり、フックは残る。AIAvatarKit を更新するときは、次の段落と同じ方法で、/synthesize が 500 を返すことを確認する。
 
+フックが消えたかどうかは、Aniwaffle が 2xx 以外を返したときの、アプリの Sentry と api の docker logs を照合して判断する。フックが消えていれば、/synthesize は変更前と同じく、Aniwaffle のエラーの JSON を 200 audio/wav で返す。アプリの Sentry には、SRDCOMPANION-APP-A と同じ FMOD のエラーが届く（同じ Issue にまとまらず、新しい Issue になる場合もある）。フックが有効なら、同じ時刻に、api の docker logs（`docker logs backend-api-1`）に `httpx.HTTPStatusError` の行が出力される。したがって、アプリの Sentry に FMOD のエラーが届き、その時刻に api の docker logs に `httpx.HTTPStatusError` が無ければ、フックが消えている。判断には、api の Sentry のイベントを使わない。api の Sentry は、初期化に失敗した場合（GET /health の sentry が ok でない場合）や送信に失敗した場合にもイベントを送らないので、イベントが無いことだけでは、フックが消えたと判断できない。docker logs はローテーションで古い行が消えるので（後述の表）、照合は FMOD のエラーが届いてから早いうちに行う。2026-12-16 の時点で、APP-A は Resolved になっていない。Sentry は、Resolved の Issue に新しいイベントが届くと Regressed にするが、Resolved でない Issue は、新しいイベントが届いても状態が変わらない。そのため、いまは、APP-A のイベントの件数を誰かが確認するまで、FMOD のエラーの再発に気づけない。
+
 2026-12-16 に、ローカルで次の確認をした。ghcr.io/ymat19/srdcompanion-backend:latest（aiavatar 0.9.2、httpx 0.29.0、sentry-sdk 3.1.0）に変更後の server.py をマウントし、ネットワークを切ったコンテナで実行した。Aniwaffle のスタブを 127.0.0.1 で起動し、AniwaffleSpeechSynthesizer の 11 個のインスタンスについて、base_url をスタブに向けて、uvicorn を logging.json で起動した。
 
 | スタブが返したステータス | /synthesize |
