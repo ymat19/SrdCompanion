@@ -216,13 +216,16 @@ final class SrdSpeech: @unchecked Sendable {
     // carry で新しく作った解析器が、まだ語のある結果を出していなければ、その carry の位置。新しい解析器が最初の結果を出す前の
     // 時間を「語の無い長さ」に数えると、話している途中で (b) が成り立つ（ビルド 414 の 14.50 秒）。
     private var carriedAt: Double?
-    // carry のあと (b) を判断しない上限。ビルド 399 で、carry で作った解析器が最初の結果を出すまで、carry の位置から 0.90 秒と
-    // 1.00 秒だった。結果を待たずに finalizeAndFinish で確定させる方法は採らない。ビルド 414 では、話している途中の 0.50 秒分を
-    // 確定させても、語は 0 件だった。上限を過ぎたら、いつもの (b) の判断（finalizeAndFinish と carry）に戻す。
-    // VAD が検出しない発話を carry の直後に話し終えた場合、話し終えてから送信までは、最悪で約 2.3 秒になる。内訳は次のとおり。
-    //   (b) が成り立つまで 0.8 秒（silenceWithoutVadSeconds）、この上限の 1.0 秒、checkTurn の間隔 0.25 秒、
+    // carry のあと (b) を判断しない上限。carry を始めた位置（target）から、carry で作った解析器が最初の結果を出すまでは、
+    // ビルド 383、392、399 の 15 件で最大 1.63 秒だった（ビルド 399 は 1.04 秒と 1.10 秒）。その最大を覆う値にする。
+    // 秒数に頼らずに無音と判断する方法は採らない。setVolatileRangeChangedHandler の range は、無音の間は始まりが進まず
+    // （ビルド 414 で 81.70 秒のまま 75 秒）、終わりは「analysis of that time has started」で、結果が出たことを示さない。
+    // 結果を待たずに finalizeAndFinish で確定させる方法も採らない。ビルド 414 では、話している途中の 0.50 秒分を確定させても、
+    // 語は 0 件だった。上限を過ぎたら、いつもの (b) の判断（finalizeAndFinish と carry）に戻す。
+    // VAD が検出しない発話を carry の直後に話し終えた場合、話し終えてから送信までは、最悪で約 3.0 秒になる。内訳は次のとおり。
+    //   (b) が成り立つまで 0.8 秒（silenceWithoutVadSeconds）、この上限の 1.7 秒、checkTurn の間隔 0.25 秒、
     //   finalizeAndFinish から結果の列の終わりまで最大 0.16 秒（ビルド 399）、タップのバッファー最大約 0.09 秒。
-    private static let firstResultAfterCarrySeconds = 1.0
+    private static let firstResultAfterCarrySeconds = 1.7
     // VAD がその発話を一度も検出していないときに (b) で使う無音時間。VAD を追加する前の main（SceneBuilder）の値。VAD が
     // 検出しない発話では、(b) は認識結果の遅れだけで成り立つ（ビルド 414 で、声が続いている間に 0.40 秒と 0.50 秒で成立した）。
     private static let silenceWithoutVadSeconds = 0.8
