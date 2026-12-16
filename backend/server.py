@@ -1,4 +1,6 @@
 import asyncio
+import itertools
+import time
 from contextlib import asynccontextmanager
 import json
 import logging
@@ -20,6 +22,7 @@ from aiavatar.sts.tts.openai import OpenAISpeechSynthesizer
 from aiavatar.sts.tts.router import SpeechSynthesizerRouter
 from aiavatar.sts.vad import SpeechDetectorDummy
 from aiavatar.sts.vad.filters import AGCFilter
+from aiavatar.sts.vad.filters.base import AudioFilter
 from aiavatar.sts.vad.stream import SileroStreamSpeechDetector
 from aiavatar.sts.vad.turn_end_gates import FillerOnlyTurnEndGate
 from aiavatar.sts.vad.turn_end_gates.namo_turn import NamoTurnEndGate
@@ -104,6 +107,22 @@ class ReazonSpeechRecognizer(SpeechRecognizer):
         return await asyncio.to_thread(self.decode, data)
 
 
+class ReceivedAudioMeter(AudioFilter):
+    # 接続ごとに、受け取った音声の秒と、チャンクの数を数える。音声は変えない。
+    # AIAvatarKit の検出器と AGCFilter の診断（get_diagnostics）は、受け取った音声の量を返さない。
+    def __init__(self, sample_rate: int = 16000) -> None:
+        self.sample_rate = sample_rate
+        self.totals: dict[str, tuple[float, int]] = {}
+
+    def process(self, samples: bytes, session_id: str) -> bytes:
+        seconds, chunks = self.totals.get(session_id, (0.0, 0))
+        self.totals[session_id] = (seconds + len(samples) / 2 / self.sample_rate, chunks + 1)
+        return samples
+
+    def reset_session(self, session_id: str) -> None:
+        self.totals.pop(session_id, None)
+
+
 checks = {"app_token": "ok", "aniwaffle": "checking", "sentry": init_sentry("api", propagate_to=[RELAY_URL])}
 app_token = os.environ.get("APP_TOKEN")
 if not app_token:
@@ -171,6 +190,7 @@ aiavatar = AIAvatarHttpServer(sts=sts, api_key=app_token, channel=CHANNEL)
 
 # 値は AIAvatarKit の既定か、組み込みアプリ（aiavatar/cli）の既定である。そこから外したものにだけ、理由を書く。
 agc = AGCFilter()
+meter = ReceivedAudioMeter()
 vad = SileroStreamSpeechDetector(
     speech_recognizer=ReazonSpeechRecognizer(),
     # 渡さないと torch.hub が GitHub から取得し、リポジトリを信頼するかの入力を待って止まる。
@@ -181,7 +201,8 @@ vad = SileroStreamSpeechDetector(
     # 20 秒より長くすると、認識中のメモリがホストの 2GB に収まらなくなる（docs/backend.md の「/ws/stt」）。
     max_duration=20.0,
     # 組み込みアプリが入れる NearFieldAudioGate は、遠い声を弱める。ELF-MN1 のマイクは遠い声しか拾わないので入れない。
-    audio_filters=[agc],
+    # meter は、AGCFilter がゲインをかける前の、受け取ったままの音声を数える。
+    audio_filters=[meter, agc],
     turn_end_gates=[
         FillerOnlyTurnEndGate(timeout=3.0),
         NamoTurnEndGate(
@@ -195,18 +216,58 @@ vad = SileroStreamSpeechDetector(
 )
 
 
+# 実機の音声を VAD が検出したかを、ログだけで判定するための数値。会話の文、session_id、要求元の IP は出さない。
+# conn は、接続ごとにサーバーが付ける通し番号で、同じ接続の行を対応づける。
+connection_numbers = itertools.count(1)
+connections: dict[str, dict] = {}
+
+
+def connection_of(session_id: str) -> dict:
+    if session_id not in connections:
+        connections[session_id] = {
+            "conn": next(connection_numbers), "since": time.monotonic(), "voiced": 0, "recordings": 0, "turns": 0, "speech": 0.0,
+        }
+    return connections[session_id]
+
+
+@vad.should_trigger_recording_started
+def from_first_chunk(text: str | None, session) -> bool:
+    # 既定は、声が 1.5 秒続くか、2 文字を認識してから on_recording_started を呼ぶ。
+    # VAD が検出した時刻をログに出すので、録音を始めた最初のチャンクで呼ばせる。
+    return True
+
+
+@vad.on_recording_started
+async def log_recording_started(session_id: str) -> None:
+    connection = connection_of(session_id)
+    connection["recordings"] += 1
+    level = agc.get_diagnostics(session_id) or {}
+    logger.info("recording: started conn=%d agc_rms=%sdB agc_gain=%sdB", connection["conn"],
+                None if level.get("rms_db") is None else round(level["rms_db"], 1),
+                None if level.get("gain_db") is None else round(level["gain_db"], 1))
+
+
+@vad.on_voiced
+async def count_voiced(session_id: str) -> None:
+    connection_of(session_id)["voiced"] += 1
+
+
 @vad.on_speech_detected
 async def log_turn(data: bytes, text: str, metadata: dict, duration: float, session_id: str) -> None:
     # 会話の文は出さず、区切りの数値だけを残す。AGC の値は、確定した時点（無音の区間）の最後のチャンクのもの。
     # max_duration で確定した発話には、無音に達した時点が無く、秒の値が None になる。
     timing = (metadata or {}).get("vad_performance") or {}
     level = agc.get_diagnostics(session_id) or {}
+    connection = connection_of(session_id)
+    connection["turns"] += 1
+    connection["speech"] += duration
 
     def rounded(value: float | None, digits: int) -> float | None:
         return None if value is None else round(value, digits)
 
     logger.info(
-        "turn: speech=%.2fs chars=%d silence=%ss stt=%ss gate=%ss held=%s agc_rms=%sdB agc_gain=%sdB",
+        "turn: conn=%d speech=%.2fs chars=%d silence=%ss stt=%ss gate=%ss held=%s agc_rms=%sdB agc_gain=%sdB",
+        connection["conn"],
         duration,
         len(text or ""),
         rounded(timing.get("silence_threshold_time"), 3),
@@ -225,6 +286,31 @@ stt = StreamSpeechRecognitionServer(
     # 録音しなくても、作るときに置き場のディレクトリを掘るので、書ける場所を指す。
     voice_recorder_dir="/data/recorded_voices",
 )
+
+
+@stt.on_connect
+async def log_connected(request, session_data) -> None:
+    logger.info("stt: connected conn=%d", connection_of(session_data.id)["conn"])
+
+
+@stt.on_disconnect
+async def log_disconnected(session_data) -> None:
+    # voiced は、VAD が声と判定したチャンクの数に、チャンクの平均の秒を掛けた値。
+    # received に対して voiced と recordings が 0 のままなら、音声は届いているが、VAD が検出していない。
+    connection = connections.pop(session_data.id, None)
+    if connection is None:
+        return
+    received, chunks = meter.totals.get(session_data.id, (0.0, 0))
+    logger.info(
+        "stt: disconnected conn=%d connected=%.1fs received=%.1fs voiced=%.1fs recordings=%d turns=%d turn_speech=%.1fs",
+        connection["conn"],
+        time.monotonic() - connection["since"],
+        received,
+        connection["voiced"] * received / chunks if chunks else 0.0,
+        connection["recordings"],
+        connection["turns"],
+        connection["speech"],
+    )
 
 
 async def check_aniwaffle() -> None:

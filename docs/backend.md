@@ -215,23 +215,45 @@ SileroStreamSpeechDetector（aiavatar/sts/vad/stream.py）の動作は、次の�
 
 ### ログ
 
-発話が確定するたびに、server のロガーが、INFO で次の 1 行を出力する（docker のログと Sentry のログ）。会話の文は出力しない。
+server のロガーが、INFO で次の 4 種類の行を出力する（docker のログと Sentry のログ）。実機の音声を VAD が検出したかどうかを、ログだけで判定するためである。会話の文、session_id、要求元の IP は出力しない。時刻は、各行の時刻（docker のログの先頭と、Sentry のログの timestamp）で読む。
 
 ```
-turn: speech=2.62s chars=20 silence=0.512s stt=0.0s gate=0.012s held=False agc_rms=-59.3dB agc_gain=18.0dB
+stt: connected conn=2
+recording: started conn=2 agc_rms=-45.9dB agc_gain=3.2dB
+turn: conn=2 speech=1.92s chars=10 silence=0.512s stt=0.0s gate=0.01s held=False agc_rms=-55.3dB agc_gain=17.9dB
+stt: disconnected conn=2 connected=15.0s received=13.5s voiced=4.1s recordings=2 turns=2 turn_speech=4.1s
 ```
+
+| 行 | 出力する時点 | 使っている AIAvatarKit のフック |
+|---|---|---|
+| stt: connected | アプリが start を送信した | StreamSpeechRecognitionServer.on_connect |
+| recording: started | VAD が声を検出して、録音を始めた（最初のチャンク） | SileroStreamSpeechDetector.on_recording_started。既定では、声が 1.5 秒続くか、2 文字を認識してから呼ばれるので、should_trigger_recording_started で、最初のチャンクで呼ばれるようにしている |
+| turn: | 発話が確定した（final を送信する） | on_speech_detected |
+| stt: disconnected | 接続が終わった | StreamSpeechRecognitionServer.on_disconnect |
 
 | 項目 | 内容 |
 |---|---|
+| conn | 接続ごとに api が付ける通し番号（api の起動から 1、2、…）。同じ接続の行を対応づける |
 | speech | 録音の開始から、最後の声までの秒 |
 | chars | final の文字数 |
 | silence | 最後の声から、無音が 0.5 秒に達したと判定するまでの秒（AIAvatarKit の vad_performance の silence_threshold_time） |
 | stt | 無音に達したあと、認識の完了を待った秒（stt_after_threshold_time）。認識が無音の間に終わっていれば 0 |
 | gate | turn end gate の判定にかかった秒（turn_end_gate_time） |
 | held | gate が「待つ」と判定して、timeout まで待ったか（turn_end_gate_held） |
-| agc_rms、agc_gain | AGCFilter の診断（get_diagnostics）。確定した時点の、最後のチャンクの入力の RMS と、かけたゲイン |
+| agc_rms、agc_gain | AGCFilter の診断（get_diagnostics）。その時点の、最後のチャンクの入力の RMS と、かけたゲイン |
+| connected | start から切断までの秒 |
+| received | その接続で受信した音声の秒 |
+| voiced | VAD が声と判定した秒（on_voiced が呼ばれたチャンクの数に、チャンクの平均の秒を掛けた値） |
+| recordings、turns | 録音を始めた回数と、確定した回数 |
+| turn_speech | 確定した発話の speech の合計 |
+
+received に対して、voiced と recordings が 0 のままなら、音声は届いているが、VAD が検出していない。recordings が turns より多ければ、検出したが確定しなかった録音がある（短すぎる、認識結果が無い、など）。
+
+受信した音声の秒は、AIAvatarKit の検出器と AGCFilter の診断からは取得できない。そのため、AIAvatarKit の AudioFilter を継承した ReceivedAudioMeter（server.py。音声を変えずに、長さだけを数える）を、audio_filters の先頭に入れている。
 
 max_duration で確定した発話では、無音に達した時点が無いので、silence、stt、gate は None になる。
+
+2026-12-16 に、ローカルで、Sentry のエンドポイントのスタブに向けて api を起動し、2 本の接続で発話を 3 件流した。上の 4 種類の行は、docker のログとスタブの両方に出力された。1 本目は、received 11.2 秒（流した WAV の長さと同じ）、voiced 2.6 秒、recordings 1、turns 1 だった。スタブが受信した内容に、要求元の IP とポートは 0 件だった。
 
 ### 実測（2026-12-16）
 
