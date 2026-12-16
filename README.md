@@ -26,6 +26,7 @@ Spatial Reality Display（Sony ELF-MN1）向けの AI コンパニオンであ�
 | 声を選ぶ処理 | AIAvatarKit の SpeechSynthesizerRouter に、要求の style_info にある声の ID から声を選ばせる数行（オーナーの求めの「声の選択」のために追加した） |
 | AvatarProfile | アバターごとの設定（IMERIS.json）に書いた、モデルの作者による表情と、マテリアルの Render Mode を、読み込み時に UniVRM と MToon の関数で適用する（MToon を参照するため、Runtime を SrdCompanion.asmdef に含める） |
 | ConversationContextStore | バックエンドが返す会話の context_id を Unity の PlayerPrefs に保存し、次回の起動後、最初の要求に、ChatdollKit の CustomParameters で付与する |
+| Unity のイメージの取得元（Item 55） | CI の unity.sh pull-start が、unityci/editor を mirror.gcr.io、docker.io の順に `docker pull` し、取得できたイメージに `docker tag` で unityci/editor の名前を付ける |
 | api の server.py | バックエンドの api |
 | relay | Claude への中継 |
 

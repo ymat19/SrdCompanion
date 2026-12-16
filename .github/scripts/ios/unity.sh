@@ -20,7 +20,22 @@ filter() {
 
 case "$1" in
   pull-start)
-    nohup bash -c 'docker pull --quiet "$1" > "$RUNNER_TEMP/pull.log" 2>&1; echo $? > "$RUNNER_TEMP/pull_exit"' _ "$image" > /dev/null 2>&1 &
+    # 取得元は mirror.gcr.io（Google の Docker Hub のキャッシュ）、docker.io の順に試す。
+    # Docker の daemon.json の registry-mirrors を使わないのは、ミラーにできるのが docker.io と同じパスで
+    # イメージを返すレジストリだけで、Item 55 のステップ 2 で先頭に加える ghcr.io のコピーを並べられないため。
+    # 取得元ごとのタイムアウトは設けない。5.84GB の取得の所要時間を測っておらず、値を決める根拠が無いため、
+    # 全体の上限は ios-testflight.yml の pull-wait の timeout-minutes に従う。
+    nohup bash -c '
+      for src in "mirror.gcr.io/$1" "docker.io/$1"; do
+        if docker pull --quiet "$src"; then
+          docker tag "$src" "$1"
+          echo "取得元: $src"
+          echo 0 > "$RUNNER_TEMP/pull_exit"
+          exit 0
+        fi
+        echo "取得元 $src から取得できなかった"
+      done
+      echo 1 > "$RUNNER_TEMP/pull_exit"' _ "$image" > "$RUNNER_TEMP/pull.log" 2>&1 &
     ;;
   pull-wait)
     until [ -f "$RUNNER_TEMP/pull_exit" ]; do sleep 2; done
