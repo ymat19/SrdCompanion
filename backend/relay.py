@@ -164,28 +164,42 @@ class Conversations:
     """
 
     def __init__(self) -> None:
-        self.kept: tuple[tuple[str, str, str], asyncio.Future[ClaudeSDKClient]] | None = None
+        # (会話の鍵, プロセス, まだこの relay で答えていない resume のプロセスか)
+        self.kept: tuple[tuple[str, str, str], asyncio.Future[ClaudeSDKClient], bool] | None = None
 
-    async def take(self, conversation: str, system: str, model: str) -> ClaudeSDKClient:
+    async def take(self, conversation: str, system: str, model: str) -> tuple[ClaudeSDKClient, bool]:
+        """会話の Claude Code と、それがまだこの relay で答えていない resume のプロセスかを返す。
+
+        resume の接続が失敗したら、予備のプロセスで新しく始める。同じセッションを探して同じ失敗を繰り返さないため
+        （アプリは、起動してから最初の返事を受け取るまで、保存した context_id を毎回付ける）。
+        """
         if self.kept and self.kept[0] == (conversation, system, model):
-            task = self.kept[1]
+            _, task, resumed = self.kept
             self.kept = None
             logger.info("conversation: uses the kept Claude Code (ready: %s)", task.done())
-            return await task
+            try:
+                return await task, resumed
+            except Exception:
+                logger.exception("conversation: the prepared Claude Code failed; starts a new session")
+                return await pool.take(system, model), False
         # context_id は会話の鍵なので、ログには出さない（アプリの ConversationContextStore と同じ）。
         started = time.monotonic()
         session = find_session(conversation)
         found = time.monotonic() - started
         if session:
             logger.info("conversation: resumes a session (search %.3fs)", found)
-            return await connect(system, model, resume=session)
+            try:
+                return await connect(system, model, resume=session), True
+            except Exception:
+                logger.exception("conversation: failed to resume; starts a new session")
+                return await pool.take(system, model), False
         logger.info("conversation: starts with the spare Claude Code (search %.3fs)", found)
-        return await pool.take(system, model)
+        return await pool.take(system, model), False
 
     def keep(self, conversation: str, system: str, model: str, client: ClaudeSDKClient) -> None:
         done = asyncio.get_running_loop().create_future()
         done.set_result(client)
-        self.hold((conversation, system, model), done)
+        self.hold((conversation, system, model), done, False)
 
     def prepare(self, conversation: str, system: str, model: str, resume: str | None = None,
                 after: ClaudeSDKClient | None = None, interrupted: bool = False) -> None:
@@ -218,10 +232,10 @@ class Conversations:
             logger.info("conversation: prepared a Claude Code (close %.2fs, connect %.2fs)",
                         closed - started, time.monotonic() - closed)
             return client
-        self.hold((conversation, system, model), asyncio.create_task(run()))
+        self.hold((conversation, system, model), asyncio.create_task(run()), True)
 
-    def hold(self, key: tuple[str, str, str], task) -> None:
-        previous, self.kept = self.kept, (key, task)
+    def hold(self, key: tuple[str, str, str], task, resumed: bool) -> None:
+        previous, self.kept = self.kept, (key, task, resumed)
         if previous:
             discard(previous[1])
 
@@ -244,23 +258,40 @@ def chunk(completion_id: str, model: str, delta: dict, finish: str | None = None
 async def answer(system: str, prompt: str, model: str, conversation: str | None = None):
     # 会話の無い要求（relay の起動時の確認）は、保存しない Claude Code で答える。予備を使うと、確認のセッションが
     # 保存され、find_session と prepare_latest が探すセッションに混ざる。
-    client = await (conversations.take(conversation, system, model) if conversation else connect(system, model))
+    if conversation:
+        client, retry = await conversations.take(conversation, system, model)
+    else:
+        client, retry = await connect(system, model), False
     session = None
     completed = False
     finished = False  # ResultMessage を受け取ったか（受け取っていなければ、まだ生成している）
     try:
-        await client.query(prompt)
-        async for message in client.receive_response():
-            session = getattr(message, "session_id", None) or session
-            if isinstance(message, StreamEvent):
-                event = message.event
-                if event.get("type") == "content_block_delta" and event["delta"].get("type") == "text_delta":
-                    yield event["delta"]["text"]
-            elif isinstance(message, ResultMessage):
-                finished = True
-                if message.is_error:
-                    raise RuntimeError(f"Claude Code failed: {message.subtype} {message.result}")
-        completed = True
+        while True:
+            answered = False
+            try:
+                await client.query(prompt)
+                async for message in client.receive_response():
+                    session = getattr(message, "session_id", None) or session
+                    if isinstance(message, StreamEvent):
+                        event = message.event
+                        if event.get("type") == "content_block_delta" and event["delta"].get("type") == "text_delta":
+                            answered = True
+                            yield event["delta"]["text"]
+                    elif isinstance(message, ResultMessage):
+                        finished = True
+                        if message.is_error:
+                            raise RuntimeError(f"Claude Code failed: {message.subtype} {message.result}")
+                completed = True
+                break
+            except Exception:
+                # resume したセッションが、最初の文の前に失敗したら、予備のプロセスで新しいセッションとして 1 回だけ
+                # 答え直す。答え直したセッションにタグを付けるので、list_sessions（新しい順）で次から先に見つかる。
+                if not retry or answered:
+                    raise
+                logger.exception("conversation: the resumed session failed; answers with a new session")
+                retry, session, finished = False, None, False
+                await asyncio.shield(client.disconnect())
+                client = await pool.take(system, model)
     finally:
         # 途中で切れた（アプリが取り消した、失敗した）プロセスは、続きの応答が残りうるので、そのままは使い回さない。
         # 取り消されたときは、ここでの await も取り消されるので、閉じることと接続しておくことはタスクに任せる。
