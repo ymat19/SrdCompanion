@@ -129,9 +129,11 @@ namespace SrdCompanion
                 var failedAt = Time.realtimeSinceStartup;
                 var attemptRetry = retry;
                 // プラグインがエラーを知らせた失敗は、再試行しない。ERROR_DEVICE_NOT_FOUND は画面が消えた場合で、戻れば
-                // onDisplaysUpdated で試す。ERROR_NOT_ALLOW_USB_CONNECTION は、SelectDevice が成功したあと 5 秒待っても機器の
-                // 準備ができなかった経路で、1 回ごとにマネージャーを 5 秒有効にする（端末の画面に SRD のカメラが描く）うえ、
-                // Sony のサンプルは利用者の許可が要る失敗（"USB permission denied"）として扱っている。
+                // onDisplaysUpdated で試す。ERROR_NOT_ALLOW_USB_CONNECTION を知らせる経路は 2 つある（SelectSRDisplay で 5 秒
+                // 待っても機器の準備ができなかった経路と、SRDSession.CreateSession の失敗）。知らせは同じ値なので、アプリは経路を
+                // 区別できない。Sony のモバイルのサンプル（AppController.cs）も、経路を区別せずに利用者の許可が要る失敗
+                // （"USB permission denied"）として扱っている。また、1 つ目の経路は、1 回ごとにマネージャーを 5 秒有効にする
+                // （端末の画面に SRD のカメラが描く）。
                 var retryable = errorInAttempt == null && SRDApplicationContext.ConnectedDeviceCount > 0 && Display.displays.Length >= 2;
                 if (errorInAttempt == SRDApplicationContext.SRDErrorType.ERROR_DEVICE_NOT_FOUND)
                     Debug.LogWarning($"[SRD] 接続の途中で ELF-MN1 の画面が消えたので、つなげなかった（Display.displays.Length: {Display.displays.Length}）");
