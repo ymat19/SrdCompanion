@@ -27,6 +27,9 @@ namespace SrdCompanion
         // アバターのルートの座標での、待機アニメーションの 1 周の範囲。
         [SerializeField] Bounds extent;
 
+        // extent のうち、部屋の家具の高さより下の頂点だけの範囲。家具をアバターと重ならない場所に置くために使う。
+        [SerializeField] Bounds lowExtent;
+
         // ELF-MN1 の中の部屋（奥と左右の壁と床）。SceneBuilder が Presence の子に置く。マネージャーの子なので、
         // SRDViewSpaceScale とマネージャーの位置にはそのまま付いてくる。マネージャーごと、つないでいる間だけ有効になる。
         [SerializeField] RoomFaces room;
@@ -76,18 +79,7 @@ namespace SrdCompanion
             // Presence はマネージャーの子で、位置は 0、向きと大きさは機器ごとの補正（PortraitSRDManager.OnSessionReady）。
             var rotation = manager.transform.rotation * presence.localRotation;
             var unit = presence.localScale.x;
-            // 家具の根は、アバターの範囲の +X（アバターの右手、見る人の左）の端の床に置く。VRM はビルドで切り替えられ、
-            // 範囲がアバターごとに違うので、家具の位置を値で持たずに範囲の端から決め、身振りと重ならないようにする。
-            var furniture = room.Furniture;
-            var anchor = new Vector3(extent.max.x, extent.min.y, extent.center.z);
-            var occupied = extent;
-            if (furniture != null)
-            {
-                var placed = FurnitureBounds(furniture);
-                placed.center += anchor;
-                occupied.Encapsulate(placed);
-            }
-            var (min, max) = InFrame(rotation, Corners(occupied).Select(avatar.TransformPoint));
+            var (min, max) = InFrame(rotation, Corners(extent).Select(avatar.TransformPoint));
             var size = max - min;
             var box = (boxMax - boxMin) * unit;
             var scale = Mathf.Max(size.x / box.x, size.y * (1f + Headroom) / box.y, size.z / box.z);
@@ -95,26 +87,46 @@ namespace SrdCompanion
             // マネージャーは SRDViewSpaceScale を次の Update で自分の大きさに当てる。部屋の光と影は世界の座標で決めるので、
             // ここで先に同じ値を当てる。
             manager.transform.localScale = Vector3.one * scale;
-            // アバターと家具を合わせた範囲で、足元の中ほどを、箱の床面の中ほどに重ねる。
+            // アバターの足元の中ほどを、箱の床の面の中ほどに重ねる。
             var feet = new Vector3((min.x + max.x) / 2f, min.y, (min.z + max.z) / 2f);
             var floor = new Vector3((boxMin.x + boxMax.x) / 2f, boxMin.y, (boxMin.z + boxMax.z) / 2f);
             manager.transform.position = rotation * feet - rotation * (floor * unit * scale);
             room.Fit(watcher, boxMin, boxMax, unit * scale);
-            if (furniture != null)
-            {
-                // 家具の子は m で置いてあるので、Presence の子のまま、アバターと同じ向きで、世界の座標で等倍にする。
-                furniture.SetPositionAndRotation(avatar.TransformPoint(anchor), avatar.rotation);
-                furniture.localScale = Vector3.one / (unit * scale);
-            }
+            var furnitureScale = PlaceFurniture(presence, boxMin, boxMax);
             screenShadows ??= (QualitySettings.shadows, QualitySettings.shadowResolution, QualitySettings.shadowCascades, QualitySettings.shadowDistance);
             FitShadows(presence, watcher, boxMin, boxMax, ShadowResolution.High);
             Debug.Log($"[SRD] 表示の空間に合わせた: 箱 {box * scale:F3} m（SRDViewSpaceScale {scale:F2}、Presence の中の箱 {boxMax - boxMin:F4}）、"
-                + $"アバターと家具の範囲 {size:F3} m（ビルド時に数えたアバターの範囲 {extent.size:F3} m）");
+                + $"アバターの範囲 {size:F3} m（ビルド時に数えた範囲 {extent.size:F3} m）、家具の縮尺 {furnitureScale:F2}");
+        }
+
+        // 家具は、アバターの大きさと位置を変えずに、箱の中でアバターが使わない場所に収める。ELF-MN1 の箱は、アバターの
+        // 大きさで幅 0.9 m、奥行 0.8 m 前後しかなく、実寸の机（奥行 0.5 m）と身振りの範囲（幅 0.7 m）は並ばない。
+        // 家具を含めて箱を合わせると、アバターが小さくなった（SRDViewSpaceScale 13.6 から 24.7、Item 62）。
+        // 家具の根は、アバターの +X（右手、見る人から見て左）の壁に家具の +X の端を付け、奥行の中ほどに置く。
+        // 家具の高さより下でアバターが占める範囲（lowExtent）に重ならない幅に収まるよう、家具を一様に縮める。
+        // Presence の回転は、機器と SRD プラグインの既定の傾きの差だけで、ELF-MN1 では 0 なので、箱の範囲を
+        // アバターのルートの座標の軸に合わせて扱う。
+        float PlaceFurniture(Transform presence, Vector3 boxMin, Vector3 boxMax)
+        {
+            var furniture = room.Furniture;
+            if (furniture == null) return 0f;
+            var (inMin, inMax) = MinMax(Corners(new Bounds((boxMin + boxMax) / 2f, boxMax - boxMin))
+                .Select(corner => avatar.InverseTransformPoint(presence.TransformPoint(corner))));
+            var own = FurnitureBounds(furniture);
+            var free = inMax.x - lowExtent.max.x;
+            var scale = Mathf.Min(1f, free / own.size.x, (inMax.z - inMin.z) / own.size.z, (inMax.y - inMin.y) / own.size.y);
+            // 身振りの範囲が壁まで届くアバターでは、置ける場所が無いので出さない。
+            furniture.gameObject.SetActive(scale > 0f);
+            if (scale <= 0f) return 0f;
+            var root = new Vector3(inMax.x - own.max.x * scale, inMin.y - own.min.y * scale, (inMin.z + inMax.z) / 2f - own.center.z * scale);
+            furniture.SetPositionAndRotation(avatar.TransformPoint(root), avatar.rotation);
+            furniture.localScale = Vector3.one * (scale / furniture.parent.lossyScale.x);
+            return scale;
         }
 
         // 家具の根を基準にした座標で、家具のメッシュが占める範囲。根の大きさ（接続のたびに変わる）に左右されないよう、メッシュの範囲を
         // 根からの相対の行列で変換する。
-        static Bounds FurnitureBounds(Transform furniture)
+        public static Bounds FurnitureBounds(Transform furniture)
         {
             var toRoot = furniture.worldToLocalMatrix;
             var points = furniture.GetComponentsInChildren<MeshFilter>()
@@ -182,11 +194,13 @@ namespace SrdCompanion
         // Renderer.localBounds の文書）。ローカルの試験で、SampleAnimation は Humanoid の待機のクリップでも姿勢を動かし、
         // 手の動く幅が、Animator で 1 周動かしたときと同じだった。
         // ビルドのときに SceneBuilder が呼ぶ。
-        public static Bounds MeasureAnimation(GameObject avatarObject, string label = "")
+        // belowHeight より下（アバターのルートの座標）の頂点だけの範囲も、同じ 1 周で数えて below に返す。
+        public static Bounds MeasureAnimation(GameObject avatarObject, string label, float belowHeight, out Bounds below)
         {
             var animator = avatarObject.GetComponent<Animator>();
             var root = avatarObject.transform;
             var points = new List<Vector3>();
+            var lowPoints = new List<Vector3>();
             animator.enabled = false;
             try
             {
@@ -198,9 +212,17 @@ namespace SrdCompanion
                     for (var frame = 0; frame <= frames; frame++)
                     {
                         clip.SampleAnimation(avatarObject, Mathf.Min(frame / clip.frameRate, clip.length));
-                        var (min, max) = MinMax(BakedVertices(avatarObject).Select(root.InverseTransformPoint));
+                        var vertices = BakedVertices(avatarObject).Select(root.InverseTransformPoint).ToList();
+                        var (min, max) = MinMax(vertices);
                         clipPoints.Add(min);
                         clipPoints.Add(max);
+                        var low = vertices.Where(v => v.y < belowHeight).ToList();
+                        if (low.Count > 0)
+                        {
+                            var (lowMin, lowMax) = MinMax(low);
+                            lowPoints.Add(lowMin);
+                            lowPoints.Add(lowMax);
+                        }
                     }
                     // どのクリップが範囲を広げているかを、あとで配置を調整するときに読めるよう、クリップごとに出す。
                     var (clipMin, clipMax) = MinMax(clipPoints);
@@ -215,6 +237,12 @@ namespace SrdCompanion
             var (lower, upper) = MinMax(points);
             var bounds = new Bounds();
             bounds.SetMinMax(lower, upper);
+            below = new Bounds();
+            if (lowPoints.Count > 0)
+            {
+                var (lowLower, lowUpper) = MinMax(lowPoints);
+                below.SetMinMax(lowLower, lowUpper);
+            }
             return bounds;
         }
 

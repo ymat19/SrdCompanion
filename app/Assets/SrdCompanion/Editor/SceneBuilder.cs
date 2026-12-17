@@ -195,10 +195,13 @@ namespace SrdCompanion.Editor
                 ("manager", srdManager),
                 ("screenCamera", camera));
             var fit = new GameObject(nameof(SrdViewSpaceFit)).AddComponent<SrdViewSpaceFit>();
+            var room = AddRoom(srdManager);
+            var (extent, lowExtent) = MeasureAvatar(settings, FurnitureHeight());
             Set(fit,
                 ("manager", srdManager),
-                ("extent", MeasureAvatar(settings)),
-                ("room", AddRoom(srdManager)));
+                ("extent", extent),
+                ("lowExtent", lowExtent),
+                ("room", room));
             return (srdManager, srdSwitch, fit);
         }
 
@@ -233,9 +236,18 @@ namespace SrdCompanion.Editor
             return room;
         }
 
+        // 部屋の家具を縮めずに置いたときの高さ。家具は縮めて置くことがあるので、これより下を数えれば足りる。
+        static float FurnitureHeight()
+        {
+            var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(RoomPrefabPath);
+            var furniture = prefab.transform.Find("Furniture");
+            return furniture == null ? 0f : SrdViewSpaceFit.FurnitureBounds(furniture).max.y;
+        }
+
         // ELF-MN1 に合わせるアバターの範囲を、ビルドのたびに、そのビルドの VRM で数える。実行時と同じく UniVRM の
         // VrmUtility で読み、アバターごとの設定（ツノと羽を隠す）を当ててから、SrdViewSpaceFit.MeasureAnimation で数える。
-        static Bounds MeasureAvatar(Settings settings)
+        // 家具の高さより下でアバターが占める範囲（lowExtent）も、同じ 1 周で数える。
+        static (Bounds extent, Bounds lowExtent) MeasureAvatar(Settings settings, float furnitureHeight)
         {
             var path = $"Assets/StreamingAssets/Avatars/{settings.AvatarName}.vrm";
             var watch = System.Diagnostics.Stopwatch.StartNew();
@@ -248,18 +260,20 @@ namespace SrdCompanion.Editor
                 instance.ShowMeshes();
                 var profile = AvatarProfile.Parse(settings.Profile.text);
                 profile.Apply(instance.gameObject);
-                var extent = SrdViewSpaceFit.MeasureAnimation(instance.gameObject);
+                var extent = SrdViewSpaceFit.MeasureAnimation(instance.gameObject, "", furnitureHeight, out var lowExtent);
                 // 返答のタグで出す表情（エモートの記号は頭の横に出る）も、身振りの全部の姿勢で数えに入れる。記号ごとに
                 // 別の頂点なので、全部を同時に 100 にして 1 周で数える。
                 if (profile.faces.Length > 0)
                 {
                     profile.SetFaceMorphs(instance.gameObject, 100f);
-                    var withFaces = SrdViewSpaceFit.MeasureAnimation(instance.gameObject, "（表情つき）");
+                    // 表情の記号は頭の周りに出るので、家具の高さより下の範囲は変わらない。
+                    var withFaces = SrdViewSpaceFit.MeasureAnimation(instance.gameObject, "（表情つき）", furnitureHeight, out _);
                     Debug.Log($"[SRD] 表情をすべて出したときの範囲: {withFaces.size:F3} m（最小 {withFaces.min:F3}、最大 {withFaces.max:F3}）、出さないとき {extent.size:F3} m（最小 {extent.min:F3}、最大 {extent.max:F3}）");
                     extent.Encapsulate(withFaces);
                 }
-                Debug.Log($"[SRD] アバターの範囲を数えた（ビルド時、{watch.ElapsedMilliseconds} ms）: {settings.AvatarName} {extent.size:F3} m");
-                return extent;
+                Debug.Log($"[SRD] アバターの範囲を数えた（ビルド時、{watch.ElapsedMilliseconds} ms）: {settings.AvatarName} {extent.size:F3} m、"
+                    + $"家具の高さ {furnitureHeight:F2} m より下 {lowExtent.size:F3} m（最小 {lowExtent.min:F3}、最大 {lowExtent.max:F3}）");
+                return (extent, lowExtent);
             }
             finally
             {
