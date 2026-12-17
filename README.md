@@ -44,8 +44,8 @@ Spatial Reality Display（Sony ELF-MN1）向けの AI コンパニオンであ�
 | シークレットをホストに渡す処理（backend-secrets.yml） | 1Password から読んだバックエンドのシークレットを、ホストの公開鍵（deploy/host/age-recipient.txt）だけを受け手にして age で暗号化し、GitHub のリリース backend-secrets のアセットに置く |
 | バックエンドのホスト（deploy/host の create.sh、setup.sh、deploy.sh、systemd の timer） | create.sh が Proxmox に LXC を作成し、setup.sh が Docker の apt リポジトリ（download.docker.com）から、バージョンを固定して Docker をインストールする。deploy.sh は、timer から 2 分ごとに実行され、main の backend/ を取得する。同じハッシュの `tree-` のイメージがあるかを `docker buildx imagetools inspect` で GHCR に問い合わせ、あれば pull して、シークレットの暗号文を復号し、compose を切り替える。create.sh は最後に、Proxmox の vzdump でその LXC を毎日バックアップするジョブを登録する |
 | 直前の要求を保持するクラス（Item 47） | AIAvatarKit の SQLiteSessionStateManager を継承し、update_previous_request だけを上書きする。後続の発話をまとめるときに読む直前の要求を、SQLite にコミットせず、SQLiteSessionStateManager.cache にだけ書く |
-| api の server.py | バックエンドの api |
-| relay | Claude への中継。Claude Code が Web を調べ始めたら、OpenAI の function calling の tool_calls（web_research）で応答を終え、Claude Code の返答の generator を、AIAvatarKit が tool の結果を足して送る続きの要求まで保持する（Item 63） |
+| api の server.py | バックエンドの api。前置きの無い調査では、web_research が、AIAvatarKit の Tool Call with Streaming Progress で、前置きの文「ちょっと調べてみるね。」を表情と身振りのタグを付けずに話す（Item 63） |
+| relay | Claude への中継。Claude Code が Web を調べ始めたら、OpenAI の function calling の tool_calls（web_research）で応答を終え、Claude Code の返答の generator を、AIAvatarKit が tool の結果を足して送る続きの要求まで保持する。tool_calls の前に、表情と身振りのタグを除いて 1 文字以上の文を流したかを、arguments の announced で api に知らせる（Item 63） |
 
 CI とデプロイのスクリプトを自前で実装した理由と実測値は、[docs/delivery.md](docs/delivery.md) に書いている。
 

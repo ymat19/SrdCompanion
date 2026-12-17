@@ -316,6 +316,44 @@ character.md に「場所や日時などの条件が質問に無くても、聞�
 
 調べない雑談 8 個の 1 文目は、変更前が中央値 0.83 秒（0.77〜1.09）、変更後が中央値 0.805 秒（0.73〜0.87）で、遅くならなかった。
 
+#### 天気の予報と、前置きの無い調査（Item 63）
+
+上の計測で残った症状は 3 つである。1 つ目は、「明日って雨降る？」で予報を見つけられなかったこと。2 つ目は、検索が前の年の記事を返したこと。3 つ目は、前置きを言わずに調べ始め、答えが届くまで無音が続いたことである。設計のレビュー 20261217T232714Z-ce0d08ec に合格した設計で、次の 2 つを変えた。
+
+| 対象 | 変更 |
+|---|---|
+| character.md | 天気と気温の予報は、ニュース記事を検索せずに、気象庁の天気概況（`https://www.jma.go.jp/bosai/forecast/data/overview_forecast/<府県のコード>.json`）を WebFetch で読む。6 府県のコードを書き、ほかは area.json の offices を読ませる。気象庁の情報だと 1 回だけ言う。場所が分からない天気の質問では、東京と大阪の天気概況を読む。日付で記事を探すときは曜日を付ける |
+| relay.py | 1 回の応答の中で tool_calls の前に流した文から、`[face:…]` と `[anim:…]` のタグと空白を除く。1 文字以上残れば、web_research の arguments を `{"announced": true}`、残らなければ `{"announced": false}` にする。ログに「research: announced True/False」を出す |
+| server.py | web_research を AsyncGenerator にする（AIAvatarKit の documents/tools.md の「Tool Call with Streaming Progress」）。announced が false なら、先に「ちょっと調べてみるね。」を yield し、そのあと `({"status": "researching"}, True)` を yield する。aiavatar 0.9.2 の ChatGPTService は、yield した str を LLMResponse の text として流し、ほかの文と同じく音声にする。表情と身振りのタグは付けない（README の「仕様」）。announced の既定値は true である |
+
+気象庁は、天気概況と area.json の JSON の仕様を文書で公開していない。気象庁に全国の天気概況は無い（overview_forecast/010000.json は 404）。
+
+2026-12-18 08:32〜08:45 JST に、ローカルで、変更後の api と relay を同じイメージで起動し、/chat に新しい会話で送って計測した。比べる値は、上の「地名の無い質問」の計測（c4d8ffe と同じ character.md）である。
+
+| 計測 | 結果 |
+|---|---|
+| 「明日って雨降る？」（08 時台に 2 回） | 2 回とも、東京（130000）と大阪（270000）の天気概況を WebFetch で読み、明日の予報を答え、「気象庁」を 1 回だけ言った。全体 8.0 秒と 7.0 秒。14 時台の計測はしていない |
+| 地名の無い天気の質問 6 問（上の計測と同じ） | 6 回とも東京と大阪の天気概況を読んだ。WebSearch を使ったのは「今日の最高気温って何度くらい？」の 1 回だけで、検索し直した回は 0 回（変更前は 6 回中 4 回）。全体 6.3〜14.4 秒（変更前 15.8〜23.0 秒）。research: denied は 0 回で、30 秒を超えた回は 0 回 |
+| 「今日の最高気温って何度くらい？」 | 天気概況に気温の数値が無く、WebSearch を 1 回使った。答えに気温の数値は無く、分からなかったことを述べた（14.4 秒） |
+| 府県を付けた天気の質問 5 問（札幌、那覇、京都、高知、山形） | 5 回とも、その府県の天気概況を 1 回だけ読んだ。表に無い京都（260000）、高知（390000）、山形（060000）のコードも、Claude は area.json を読まずに書いた。area.json を読んだ回は 0 回で、area.json を読む経路は確認していない |
+
+前置きの計測では、上の 13 回と、そのほかの調べる質問 9 問を合わせた 22 回を数えた。9 問は、「週末の天気どうかな？」と、天気以外の 8 問（「電車止まってる？」「近くでおすすめのお店ある？」、ニュース、日経平均、ノーベル物理学賞、iPhone、ドル円、映画）である。
+
+| 項目 | 回数 |
+|---|---|
+| Claude が前置きを書かずに調べ始めた（announced が false） | 22 回中 6 回。6 回とも、api が「ちょっと調べてみるね。」を話した（tool_call のイベントの 0.001 秒後に chunk が届いた） |
+| api の前置きの chunk に、タグがあった | 6 回中 0 回（text にタグが無く、control_tags は null） |
+| Claude と api の両方が前置きを話した | 0 回 |
+| api の前置きのあとで、Claude が前置きに似た文（「調べるね」「調べるよ」）を言った | 6 回中 2 回。1 回は答えの中で、もう 1 回は 2 回目の検索の前に Claude が書いた前置き（このときの announced は true） |
+| 全体（9 問と、札幌、那覇、京都の 3 問） | 7.3〜21.6 秒。30 秒を超えた回は 0 回 |
+| /chat の SSE のイベントの最大の間隔 | 17.3 秒（「最新の iPhone ってどれ？」） |
+
+ChatdollKit の AIAvatarKitService の noDataResponseTimeoutSec（10 秒）は、downloadedBytes が 0 の間だけ判定する（AIAvatarKitService.cs の 219 行）。/chat は start のイベントを 0.007〜0.011 秒で返したので、調べている間にイベントの間隔が 10 秒を超えても、この値では打ち切られない。打ち切るのは、要求全体の responseTimeoutSec（30 秒）だけである。
+
+調べない雑談 8 個の 1 文目は、変更後が中央値 1.078 秒（1.006〜1.265）と 1.120 秒（1.085〜1.693）、c4d8ffe が中央値 1.209 秒（1.011〜1.367）で、遅くならなかった（変更後、c4d8ffe、変更後の順に、同じ 8 個を送った）。
+
+api と relay の片方だけが古い組み合わせも確認した。変更後の api と c4d8ffe の relay では、relay が arguments を `"{}"` で送り、web_research は既定値（announced が true）で動き、前置きを話さずに答えた（2 回）。c4d8ffe の api と変更後の relay では、c4d8ffe の web_research が引数を取らないので、AIAvatarKit が `TypeError: web_research() got an unexpected keyword argument 'announced'` を出し、/chat は error のイベントで終わって答えを失った（2 回中 2 回）。api と relay は同じイメージで、deploy.sh が compose を切り替えるので、この組み合わせは切り替えの間だけ起こりうる。切り替えの間の動作は確認していない。
+
 #### 調べる時間の上限
 
 アプリが使う ChatdollKit の AIAvatarKitService は、/chat の要求を全体で 30 秒（responseTimeoutSec の既定値）で打ち切る。調べる質問では、AIAvatarKit が relay に続きを求める間も、アプリへの /chat の SSE は 1 本のままなので、調べる時間はこの 30 秒に含まれる。Claude が検索を続けると、30 秒を超え、返答の後半を失う。

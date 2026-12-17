@@ -1,4 +1,5 @@
 import asyncio
+from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 import json
@@ -41,6 +42,8 @@ VOICE_IDS = [
 RELAY_URL = os.environ["RELAY_URL"]
 DB_PATH = os.environ["DB_PATH"]
 CHANNEL = "http"
+# Claude が前置きを書かずに調べ始めたときに、web_research が話す文。character.md の前置きの指示と同じ言い回しにする。
+RESEARCH_PREAMBLE = "ちょっと調べてみるね。"
 # ChatdollKit の表情 [face:名前] から Aniwaffle の感情タグへ。Aniwaffle に「楽しい」に当たるタグが無いので Fun は載せない。
 # 表に無い名前（Neutral や、これから足す表情）にはタグを付けない。parse_style は部分一致で探すので、
 # 名前が前方一致する表情（Joy と JoyXxx など）を取り違えないよう、括弧まで含めて書く。
@@ -136,14 +139,23 @@ def pass_context_id(params: dict, context_id: str, user_id: str) -> None:
     "function": {
         "name": "web_research",
         "description": "Web を調べ始めたことを知らせる。",
-        "parameters": {"type": "object", "properties": {}},
+        "parameters": {
+            "type": "object",
+            "properties": {"announced": {"type": "boolean", "description": "調べる前に、前置きの文を書いたか"}},
+        },
     },
 })
-async def web_research() -> dict:
+async def web_research(announced: bool = True) -> AsyncGenerator:
     # 調べるのは relay の Claude Code で、relay は調べ始めたときに、このツールの tool_calls で応答を終える（Item 63）。
-    # AIAvatarKit は、ツールを実行する前に tool_call のイベントをアプリに送る。ここでは何もせず、続きを relay に求めさせる。
+    # AIAvatarKit は、ツールを実行する前に tool_call のイベントをアプリに送る。
+    # Claude が前置きを書かずに調べ始めた回は、答えが届くまで無音が続くので、AIAvatarKit の「Tool Call with Streaming
+    # Progress」（documents/tools.md）で、yield した文を話させる。表情と身振りのタグは LLM だけが付ける（README の
+    # 「仕様」）ので、この文にタグを付けない。announced の既定値を True にするのは、arguments が "{}" の古い relay と
+    # 組み合わさったときに、TypeError にせず、前置きを話さない以前の動作にするため。
+    if not announced:
+        yield RESEARCH_PREAMBLE
     # 空の dict を返すと、AIAvatarKit は続きを要求しない。
-    return {"status": "researching"}
+    yield {"status": "researching"}, True
 
 
 class MergeStateInMemorySessionStateManager(SQLiteSessionStateManager):
