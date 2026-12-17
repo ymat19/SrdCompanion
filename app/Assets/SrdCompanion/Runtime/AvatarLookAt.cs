@@ -24,7 +24,8 @@ namespace SrdCompanion
         LookAtController controller;
         Animator animator;
         int additiveLayer;
-        int[] releasingStates;
+        int[] releasingAdditive;
+        int[] releasingBase;
 
         void Awake()
         {
@@ -34,10 +35,12 @@ namespace SrdCompanion
         void LateUpdate()
         {
             if (ik == null) return;
-            // うなずきと首振りの間だけ、LookAtController の weight を 0 にする。上げ下げは LookAtController が
-            // weightSmoothTime で滑らかにする（Final IK の LookAtController の「blend in/out of LookAtIK weight」）。
-            var state = animator.GetCurrentAnimatorStateInfo(additiveLayer).shortNameHash;
-            controller.weight = releasingStates.Contains(state) ? 0f : 1f;
+            // うなずき、首振り（加算のレイヤー）と調べ物（ベースのレイヤー）の間だけ、LookAtController の weight を 0 にする。
+            // 上げ下げは LookAtController が weightSmoothTime で滑らかにする（Final IK の LookAtController の
+            // 「blend in/out of LookAtIK weight」）。
+            var releasing = releasingAdditive.Contains(animator.GetCurrentAnimatorStateInfo(additiveLayer).shortNameHash)
+                || releasingBase.Contains(animator.GetCurrentAnimatorStateInfo(0).shortNameHash);
+            controller.weight = releasing ? 0f : 1f;
             if (srdManager.IsConnectionActive)
             {
                 srdCameras ??= new SRDCameras(srdManager);
@@ -67,8 +70,9 @@ namespace SrdCompanion
             avatar.GetComponent<VRMLookAtHead>().Target = target;
             this.animator = animator;
             additiveLayer = animator.GetLayerIndex(AnimatorBuilderNames.AdditiveLayerName);
-            releasingStates = AvatarProfile.Parse(profile.text).gestures.Where(g => g.layer && g.releaseLookAt)
-                .Select(g => Animator.StringToHash(g.name)).ToArray();
+            var gestures = AvatarProfile.Parse(profile.text).gestures;
+            releasingAdditive = gestures.Where(g => g.layer && g.releaseLookAt).Select(g => Animator.StringToHash(g.name)).ToArray();
+            releasingBase = gestures.Where(g => !g.layer && g.releaseLookAt).Select(g => Animator.StringToHash(g.name)).ToArray();
             Debug.Log($"[LookAt] LookAtIK を組んだ: 背骨 {spine.Length} 本、頭 {ik.solver.head.transform.name}");
         }
     }

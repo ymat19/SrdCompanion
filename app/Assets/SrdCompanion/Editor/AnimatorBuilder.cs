@@ -67,9 +67,13 @@ namespace SrdCompanion.Editor
 
         public static AnimationClip Load(string path)
         {
-            return AssetDatabase.LoadAllAssetsAtPath(path).OfType<AnimationClip>()
+            var clip = AssetDatabase.LoadAllAssetsAtPath(path).OfType<AnimationClip>()
                 .FirstOrDefault(c => !c.name.StartsWith("__preview__"))
                 ?? throw new InvalidOperationException($"アニメーションのクリップ {path} を読めない");
+            // .meta が写されず、ModelImporter の既定（Generic）で取り込まれたクリップは、VRM の Humanoid に当たらず動かない。
+            // 身振りが動かないまま TestFlight にデプロイしないよう、ビルドを止める。
+            if (!clip.isHumanMotion) throw new InvalidOperationException($"アニメーションのクリップ {path} が Humanoid でない。Unity が書いた .meta を素材リポジトリに置く");
+            return clip;
         }
 
         static AnimatorState AddState(AnimatorStateMachine machine, AnimatorState fallback, string name, AnimationClip clip, int value)

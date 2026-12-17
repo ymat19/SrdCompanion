@@ -27,6 +27,7 @@ namespace SrdCompanion
             // ループするクリップ（待機、手を振るなど）は 1 周が短いので、ChatdollKit が表情に使う既定の長さだけ続ける。
             float Duration(AvatarProfile.Motion motion)
             {
+                if (motion.holdSec > 0) return motion.holdSec;
                 var i = System.Array.IndexOf(motions, motion);
                 return loops[i] ? Mathf.Max(lengths[i], modelController.FaceController.DefaultFaceExpressionDuration) : lengths[i];
             }
@@ -63,6 +64,8 @@ namespace SrdCompanion
             var split = contentProcessor.HandleSplittedText;
             // ChatdollKit の Animation は登録した名前を持たないので、ログに出すために BaseParam の値から名前を引く。
             var baseNames = settings.idleMixes.Concat(settings.gestures.Where(g => !g.layer)).ToDictionary(settings.BaseParamOf, m => m.name);
+            string NameOf(ChatdollKit.Model.Animation a) => a.LayeredAnimationName ?? (baseNames.TryGetValue(a.ParameterValue, out var n) ? n : a.ParameterValue.ToString());
+            var held = settings.gestures.Where(g => g.holdSec > 0).Select(g => g.name).ToHashSet();
             contentProcessor.HandleSplittedText = item =>
             {
                 split?.Invoke(item);
@@ -70,8 +73,7 @@ namespace SrdCompanion
                 if (item.Data is AnimatedVoiceRequest shown)
                 {
                     var faces = shown.AnimatedVoices.SelectMany(v => v.Faces).Select(f => f.Name).ToArray();
-                    var anims = shown.AnimatedVoices.SelectMany(v => v.Animations)
-                        .Select(a => a.LayeredAnimationName ?? (baseNames.TryGetValue(a.ParameterValue, out var n) ? n : a.ParameterValue.ToString())).ToArray();
+                    var anims = shown.AnimatedVoices.SelectMany(v => v.Animations).Select(NameOf).ToArray();
                     if (faces.Length + anims.Length > 0) Debug.Log($"[AvatarGestures] 表情: {(faces.Length > 0 ? string.Join("、", faces) : "-")}  身振り: {(anims.Length > 0 ? string.Join("、", anims) : "-")}");
                 }
                 // 項目の文は「 [anim:wave_hand]」のように先頭に空白があり、ToAnimatedVoiceRequest はその空白を空の声として足すので、
@@ -79,6 +81,14 @@ namespace SrdCompanion
                 if (item.Data is AnimatedVoiceRequest request && request.AnimatedVoices.All(v => v.Voices.All(voice => string.IsNullOrWhiteSpace(voice.Text))))
                 {
                     request.StartIdlingOnEnd = false;
+                }
+                // holdSec の身振り（調べ物の research）は、調べ終わるまで続けるために長さを長く登録している。ChatdollKit の
+                // ModelController.AnimatedSay は、StartIdlingOnEnd が立った項目では話し終えたあと身振りの残りの長さを待つので、
+                // そのままだと調べ終わっても答えの文を話し始めない。待機への戻りは、次の身振りのタグ、上の OnEndAsync、
+                // AIAvatar の OnStopAsync、登録した長さのどれかが受け持つ。
+                if (item.Data is AnimatedVoiceRequest holding && holding.AnimatedVoices.SelectMany(v => v.Animations).Any(a => held.Contains(NameOf(a))))
+                {
+                    holding.StartIdlingOnEnd = false;
                 }
             };
             Debug.Log($"[AvatarGestures] 登録した身振り: {string.Join("、", settings.gestures.Select(g => g.name))}");
