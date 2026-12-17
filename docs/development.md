@@ -111,7 +111,7 @@ CompanionScreen は、ミュートのボタンで起きた入力のイベント�
 |---|---|
 | clicked | clicked を呼んだイベントのクラス（PointerUpEvent か KeyUpEvent）、変更後のミュート、ELF-MN1 の接続、下の Pointer か Key の値、下の共通の値 |
 | PointerDown、PointerUp、PointerCancel | pointerId、pointerType、position、localPosition、clickCount、pressure、radius、前回の PointerDown からの経過、下の共通の値 |
-| KeyDown、KeyUp | keyCode、modifiers。character は出さない（外部のキーボードで打った文字が Sentry に送られるため） |
+| KeyDown、KeyUp | Return、KeypadEnter、Space（App UI の KeyCodeExtensions.IsSubmitType）のときだけ、keyCode と modifiers。ほかのキーは「submit 以外のキー」とだけ出し、keyCode も character も出さない（ボタンにフォーカスが残っている間に外部のキーボードで打ったキーが Sentry に送られるため） |
 | FocusIn、FocusOut | 前回の PointerDown からの経過（この起動で無ければ「この起動で PointerDown なし」） |
 | 共通の値 | Input.touchCount と各 touch（fingerId、phase、画面の座標、Panel の座標、radius、type、tapCount）、Screen の大きさ、ボタンの worldBound、Display.displays の active、realtimeSinceStartup |
 
@@ -119,11 +119,15 @@ Input.touches の position は、画面のピクセルで、原点が左下で�
 
 | ログ | 判断 |
 |---|---|
-| PointerDown と、型が PointerUpEvent の clicked がある。経過が 50〜500 ms で、position が touch の Panel の座標と一致し、radius が指の範囲 | 利用者のタップ |
-| 上と同じで、radius が大きいか、経過が 50 ms 未満 | 意図しない接触（ELF-MN1 のケーブルを挿すときの指や手のひら） |
-| PointerUp の position が touch の Panel の座標と一致しない。または、Screen の大きさかボタンの worldBound が、PointerDown と PointerUp の間で変わった | 画面の Activate の間の座標のずれ |
-| 型が KeyUpEvent の clicked | 機器が送ったキー。keyCode で種類を推定する |
-| PointerDown の時点で Input.touchCount が 0 | 実体の無いタッチ |
+| PointerDown と、クラスが PointerUpEvent の clicked がある。position が touch の Panel の座標と一致する | タッチによる操作。利用者のタップか、意図しない接触（ELF-MN1 のケーブルを挿すときの指や手のひら）か、iOS が送った実体の無いタッチである。下の 2 行で推定する |
+| 上のうち、Input.touchCount が 2 以上か、radius が大きいか、PointerDown から PointerUp までが短い | 意図しない接触の可能性が高い（推定） |
+| 上のうち、PointerDown から PointerUp までが 50〜500 ms で、touch が 1 つ | 利用者のタップの可能性が高い（推定） |
+| PointerUp の position が touch の Panel の座標と一致しない。または、PointerDown と PointerUp の間で Screen の大きさが変わった | 座標の換算のずれ（画面の Activate の間） |
+| PointerDown と PointerUp の間で、ボタンの worldBound が変わった（Screen の大きさは変わらない） | レイアウトの変化（ELF-MN1 の接続で OnDisplayConnectionChanged がレイアウトを切り替えたときや、アプリの起動直後）。PointerUp の position が、移動したあとのボタンの中にあれば、clicked になる |
+| クラスが KeyUpEvent の clicked | 機器が送ったキー（Return、KeypadEnter、Space のどれかを keyCode で出す） |
+| PointerDown の時点で Input.touchCount が 0 で、pointerType が mouse | タッチ以外のポインターの機器による入力 |
+
+推定の行の値（50〜500 ms、「radius が大きい」「短い」）は、出典の無い仮説である。実機のログで、利用者が意図して押したときの値を集めてから決める。iOS が送った実体の無いタッチは、Input.touches に入ると考えられる。UI Toolkit は Input の touch から PointerEvent を作るためである（Unity 6000.3.30f1 の UIElementsModule.dll にある DefaultEventSystem の ProcessTouchEvents、GetTouch の名前から推定した。逆コンパイルはしていない）。そのため、このログでは、実体の無いタッチを、利用者のタップと意図しない接触から区別できない。
 
 ## Unity で確認する
 

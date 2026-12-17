@@ -348,7 +348,8 @@ namespace SrdCompanion
         // Item 58: 利用者がタップしていないのにミュートになった（ビルド 454）。App UI 2.3.3 の Pressable が clicked を
         // 呼ぶ経路は、ボタンの中の PointerUp と、フォーカス中の KeyUp（Return、KeypadEnter、Space）の 2 つなので、
         // ミュートのボタンで起きた入力のイベントを 1 行ずつ出す。子の Icon が対象のイベントも拾えるよう TrickleDown で登録する。
-        // KeyUp の character は出さない（外部のキーボードで打った文字が Sentry に送られるため。keyCode で区別できる）。
+        // キーは、Pressable が clicked を呼ぶ Return、KeypadEnter、Space（IsSubmitType）のときだけ keyCode を出し、ほかは
+        // keyCode も character も出さない。ボタンにフォーカスが残っている間に外部のキーボードで打ったキーが Sentry に送られるため。
         void LogMuteButtonEvents(FloatingActionButton button)
         {
             button.clickable.clickedWithEventInfo += evt =>
@@ -382,7 +383,7 @@ namespace SrdCompanion
         {
             IPointerEvent p => $"pointerId {p.pointerId}、pointerType {p.pointerType}、position {p.position}、localPosition {p.localPosition}、"
                 + $"clickCount {p.clickCount}、pressure {p.pressure:F2}、radius {p.radius}、{SincePointerDown()}",
-            IKeyboardEvent k => $"keyCode {k.keyCode}、modifiers {k.modifiers}",
+            IKeyboardEvent k => k.keyCode.IsSubmitType() ? $"keyCode {k.keyCode}、modifiers {k.modifiers}" : "submit 以外のキー",
             _ => "",
         };
 
