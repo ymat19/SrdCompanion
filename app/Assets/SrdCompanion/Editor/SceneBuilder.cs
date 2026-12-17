@@ -99,7 +99,8 @@ namespace SrdCompanion.Editor
                 ("EndpointUrl", settings.BackendUrl + "/synthesize"),
                 ("ApiKey", settings.AppToken),
                 ("Language", "ja-JP"),
-                ("screen", screen));
+                ("screen", screen),
+                ("dialogProcessor", dialogProcessor));
             var voices = AssetDatabase.LoadAssetAtPath<TextAsset>(VoicesPath)
                 ?? throw new InvalidOperationException($"声の一覧 {VoicesPath} を読めない");
             Set(screen,

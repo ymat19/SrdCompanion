@@ -19,6 +19,8 @@ namespace SrdCompanion
             "Error occured while processing AIAvatarKit text-to-speech: System.OperationCanceledException",
         };
 
+        const string DeserializeError = "Deserialize error: ";
+
         public override void Configure(SentryUnityOptions options)
         {
             options.SetBeforeSend((sentryEvent, _) =>
@@ -26,6 +28,10 @@ namespace SrdCompanion
                 var message = sentryEvent.Message?.Formatted ?? sentryEvent.Message?.Message;
                 return message != null && System.Array.Exists(Canceled, message.StartsWith) ? null : sentryEvent;
             });
+            // ChatdollKit の AIAvatarKitService.ReceiveData は、SSE の 1 行が 2 回の受信に分かれると、JSON として
+            // 解釈できなかった行（返答の文の一部）を、この警告に出す。警告は構造化ログとして Sentry に送られ、会話の本文を
+            // 送らない決まり（docs/delivery.md の「ログ収集」）に反するので、この警告だけを送らない。
+            options.SetBeforeSendLog(log => log.Message.StartsWith(DeserializeError, System.StringComparison.Ordinal) ? null : log);
         }
     }
 }
