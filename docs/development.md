@@ -109,7 +109,7 @@ CompanionScreen は、ミュートのボタンで起きた入力のイベント�
 
 | 行 | 出力する値 |
 |---|---|
-| clicked | clicked を呼んだイベントの型（PointerUpEvent か KeyUpEvent）、変更後のミュート、ELF-MN1 の接続、下の Pointer か Key の値、下の共通の値 |
+| clicked | clicked を呼んだイベントのクラス（PointerUpEvent か KeyUpEvent）、変更後のミュート、ELF-MN1 の接続、下の Pointer か Key の値、下の共通の値 |
 | PointerDown、PointerUp、PointerCancel | pointerId、pointerType、position、localPosition、clickCount、pressure、radius、前回の PointerDown からの経過、下の共通の値 |
 | KeyDown、KeyUp | keyCode、modifiers。character は出さない（外部のキーボードで打った文字が Sentry に送られるため） |
 | FocusIn、FocusOut | 前回の PointerDown からの経過（この起動で無ければ「この起動で PointerDown なし」） |
