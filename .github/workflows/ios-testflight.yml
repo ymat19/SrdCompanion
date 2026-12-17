@@ -189,7 +189,8 @@ jobs:
           XCODE_PROJECT_DIR: ${{ runner.temp }}/xcode
           IOS_PROFILE_NAME: ${{ steps.signing.outputs.profile_name }}
         run: bundle exec fastlane apply_signing < /dev/null
-      - run: |
+      - id: ipa
+        run: |
           ccache --zero-stats > /dev/null
           $ios/build-ipa.sh "$RUNNER_TEMP/xcode" "${{ steps.signing.outputs.profile_name }}" "$RUNNER_TEMP/ipa"
           ccache --show-stats
@@ -201,8 +202,17 @@ jobs:
       - id: ccache-pack
         if: always() && steps.ccache.outcome == 'success'
         continue-on-error: true
+        env:
+          IPA_OUTCOME: ${{ steps.ipa.outcome }}
         run: |
           if [ -d "$RUNNER_TEMP/ccache" ]; then
+            # この ship で使わなかったエントリーを消し、キャッシュを 1 回のビルドの分に保つ（上限まで増やさない。
+            # hendrikmuhs/ccache-action の evict-old-files: job と同じ処理）。ipa を作れなかった ship では、
+            # まだ使っていないエントリーまで消えるので、消さずに保存する。
+            if [ "$IPA_OUTCOME" = success ]; then
+              ccache --evict-older-than "$(( $(date +%s) - CCACHE_JOB_START ))s" \
+                || echo "::warning::ccache の古いエントリーを消せなかったので、そのまま保存する"
+            fi
             $ios/crypt.sh pack "$RUNNER_TEMP/ccache" "$RUNNER_TEMP/ccache.enc"
             echo "packed=true" >> "$GITHUB_OUTPUT"
           fi

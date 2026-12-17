@@ -27,7 +27,8 @@ done
 {
   echo "IL2CPP_TOOLCHAIN_OVERRIDE=$wrap"
   echo "CCACHE_DIR=$RUNNER_TEMP/ccache"
-  echo "CCACHE_MAXSIZE=1500M"
+  # 保存の前に、これより前の時刻のまま使われなかったエントリーを消すのに使う（ios-testflight.yml の ccache-pack）。
+  echo "CCACHE_JOB_START=$(date +%s)"
   # 成果物から展開したファイルは毎回時刻が新しくなるので、時刻ではなく中身で判定させる。
   echo "CCACHE_SLOPPINESS=include_file_mtime,include_file_ctime,time_macros"
 } >> "$GITHUB_ENV"

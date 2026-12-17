@@ -33,7 +33,7 @@ Spatial Reality Display（Sony ELF-MN1）向けの AI コンパニオンであ�
 | 素材リポジトリの取得（assets.sh） | 読み取り専用のデプロイ鍵（ASSETS_REPO_SSH_KEY）で素材リポジトリに ssh で接続し、assets.txt に書いたファイルだけを app/ にコピーする |
 | 成果物とキャッシュの暗号化（crypt.sh） | ライセンス素材を含むディレクトリ（Library、Xcode プロジェクト、ccache のキャッシュ）を、CI_ARTIFACT_KEY の鍵で age により暗号化して、成果物とキャッシュに置く。使うときに復号する |
 | 成果物を待ってダウンロードする処理（receive-artifact.sh） | ship が、同じ run の export がアップロードする成果物を、GitHub の API で待ってダウンロードし、ダウンロードしたら削除する。actions/download-artifact は、まだアップロードされていない成果物を待てないため |
-| IL2CPP に ccache を挟む処理（ccache-toolchain.sh） | clang と clang++ だけを ccache に差し替えた Xcode のツールチェーンのコピーを作成し、IL2CPP_TOOLCHAIN_OVERRIDE と ccache の設定を GITHUB_ENV に書く |
+| IL2CPP に ccache を挟む処理（ccache-toolchain.sh） | clang と clang++ だけを ccache に差し替えた Xcode のツールチェーンのコピーを作成し、IL2CPP_TOOLCHAIN_OVERRIDE と ccache の設定を GITHUB_ENV に書く。ios-testflight の ship は、ipa を作れたら、キャッシュを保存する前に、その ship で使わなかったエントリーを `ccache --evict-older-than` で消す（hendrikmuhs/ccache-action の evict-old-files: job と同じ処理） |
 | ipa の作成（build-ipa.sh、signing-summary.py） | build-ipa.sh が、fastlane の gym を使わずに xcodebuild を直接呼び、署名した ipa を作る。signing-summary.py が、プロビジョニングプロファイルと証明書の有効期限を、ジョブのサマリに書く |
 | シークレットをホストに渡す処理（backend-secrets.yml） | 1Password から読んだバックエンドのシークレットを、ホストの公開鍵（deploy/host/age-recipient.txt）だけを受け手にして age で暗号化し、GitHub のリリース backend-secrets のアセットに置く |
 | バックエンドのホスト（deploy/host の create.sh、setup.sh、deploy.sh、systemd の timer） | create.sh が Proxmox に LXC を作成し、setup.sh が Docker の apt リポジトリ（download.docker.com）から、バージョンを固定して Docker をインストールする。deploy.sh は、timer から 2 分ごとに実行され、main の backend/ を取得する。同じハッシュの `tree-` のイメージがあるかを `docker buildx imagetools inspect` で GHCR に問い合わせ、あれば pull して、シークレットの暗号文を復号し、compose を切り替える |
