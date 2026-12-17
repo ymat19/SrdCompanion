@@ -1,3 +1,4 @@
+using Sentry;
 using Sentry.Unity;
 
 namespace SrdCompanion
@@ -21,17 +22,40 @@ namespace SrdCompanion
 
         const string DeserializeError = "Deserialize error: ";
 
+        // ChatdollKit の AIAvatarKitStreamDownloadHandler は、aiavatar が返した error の JSON を、そのまま
+        // このメッセージに付けて LogError に出す。JSON は context_id（会話の鍵）と session_id を含む（SRDCOMPANION-APP-B）。
+        // イベントは、失敗が起きたことを残すために送り、メッセージだけを固定の文字列に置き換える。
+        // 構造化ログは、SentryLog の Message が init 専用で書き換えられないので、送らない。
+        const string AIAvatarKitError = "Error in AIAvatarKit: ";
+        const string AIAvatarKitErrorTitle = "Error in AIAvatarKit";
+
         public override void Configure(SentryUnityOptions options)
         {
             options.SetBeforeSend((sentryEvent, _) =>
             {
                 var message = sentryEvent.Message?.Formatted ?? sentryEvent.Message?.Message;
-                return message != null && System.Array.Exists(Canceled, message.StartsWith) ? null : sentryEvent;
+                if (message == null)
+                {
+                    return sentryEvent;
+                }
+                if (System.Array.Exists(Canceled, message.StartsWith))
+                {
+                    return null;
+                }
+                if (message.StartsWith(AIAvatarKitError, System.StringComparison.Ordinal))
+                {
+                    sentryEvent.Message = new SentryMessage { Message = AIAvatarKitErrorTitle };
+                }
+                return sentryEvent;
             });
             // ChatdollKit の AIAvatarKitService.ReceiveData は、SSE の 1 行が 2 回の受信に分かれると、JSON として
             // 解釈できなかった行（返答の文の一部）を、この警告に出す。警告は構造化ログとして Sentry に送られ、会話の本文を
             // 送らない決まり（docs/delivery.md の「ログ収集」）に反するので、この警告だけを送らない。
-            options.SetBeforeSendLog(log => log.Message.StartsWith(DeserializeError, System.StringComparison.Ordinal) ? null : log);
+            options.SetBeforeSendLog(log =>
+                log.Message.StartsWith(DeserializeError, System.StringComparison.Ordinal)
+                || log.Message.StartsWith(AIAvatarKitError, System.StringComparison.Ordinal)
+                    ? null
+                    : log);
         }
     }
 }
