@@ -136,8 +136,19 @@ namespace SrdCompanion.OutfitTools
             var baked = nadena.dev.ndmf.AvatarProcessor.ManualProcessAvatar(avatar, GenericPlatform.Instance);
             avatar.SetActive(false);
 
-            // VRMExporterWizard.ExportPath と同じ呼び出し（ルートの VRMMeta の Meta と、VRMExportSettings の既定値）。
+            foreach (var r in baked.GetComponentsInChildren<SkinnedMeshRenderer>(true).Where(r => r.sharedMesh != null && r.sharedMesh.blendShapeCount > 0))
+            {
+                var weights = Enumerable.Range(0, r.sharedMesh.blendShapeCount).Where(i => r.GetBlendShapeWeight(i) != 0)
+                    .Select(i => $"{r.sharedMesh.GetBlendShapeName(i)} {r.GetBlendShapeWeight(i)}").ToList();
+                if (weights.Count > 0) Debug.Log($"[Outfit] {r.name} のブレンドシェイプの重み: {string.Join("、", weights)}");
+            }
+
+            // VRMExporterWizard.ExportPath と同じ呼び出し（ルートの VRMMeta の Meta と、VRMExportSettings）。
             var settings = ScriptableObject.CreateInstance<VRM.VRMExportSettings>();
+            // 既定の false では、PoseFreeze がブレンドシェイプの重みを 0 にしてメッシュを固定するので、メイド服のプレハブが
+            // M_main などに設定した重み（作者の体型に合わせる形）が失われ、胸が服を突き抜けた。UniVRM のエクスポートの
+            // ウィンドウにある同じ項目を true にして、作者の重みのまま固定する。素体と表情の重みは、読み込んだときの 0 のまま。
+            settings.FreezeMeshUseCurrentBlendShapeWeight = true;
             var bytes = VRM.VRMEditorExporter.Export(baked, baked.GetComponent<VRM.VRMMeta>().Meta, settings);
             File.WriteAllBytes(output, bytes);
             var renderers = baked.GetComponentsInChildren<SkinnedMeshRenderer>(true);
