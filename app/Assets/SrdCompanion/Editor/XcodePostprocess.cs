@@ -57,7 +57,7 @@ namespace SrdCompanion.Editor
             pbx = pbx.Replace(release, "IL2CPP_CONFIG=\\\"Debug\\\"");
             Debug.Log("[XcodePostprocess] IL2CPP を Debug 構成でビルドするようにした");
 
-            // IL2CPP の C++ は DerivedData を残しても毎回すべて作り直される。CI が ccache を挟んだツールチェーンを
+            // IL2CPP の C++ は DerivedData を残しても毎回すべてリビルドされる。CI が ccache を挟んだツールチェーンを
             // IL2CPP_TOOLCHAIN_OVERRIDE で渡せるようにし、生成された C++ が変わらないファイルはコンパイルを省く。
             // 渡されなければ Unity のツールチェーンを使う。
             const string toolchain = "--tool-chain-path=\\\"$UNITY_TOOLCHAIN_DIR\\\"";

@@ -47,7 +47,7 @@ TestFlight にデプロイするビルドには、オーナーが確認中のア
 | ジョブ | ランナー | すること | 1Password から読むシークレット |
 |---|---|---|---|
 | export | Linux | 素材リポジトリから、VRM、待機アニメーション、試聴用の音声などをコピーする（コピーの対象は assets.txt に書く）。ビルド番号を run の番号から決定する。Unity 入りのイメージ（unityci/editor。バージョンは ProjectVersion.txt に従う。取得元は mirror.gcr.io、docker.io、クレデンシャルを付けない docker.io の順に試す）でライセンスを有効化し、iOS の Xcode プロジェクトへエクスポートして、ライセンスを返却する。アプリに埋め込むバックエンドの URL と Bearer、Sentry の DSN も Unity に渡す | ASC_*、ASSETS_REPO_SSH_KEY、CI_ARTIFACT_KEY、UNITY_*、BACKEND_URL、APP_TOKEN、SENTRY_DSN_APP |
-| ship | macOS | export と並行して、fastlane match（readonly）で、署名用の証明書とプロファイルをキーチェーンにインポートする。Xcode プロジェクトが届きしだい、Unity-iPhone にプロファイルを適用して ipa を作成し、App Store Connect API の build uploads で直接アップロードする。Apple の処理は待たない。署名の有効期限を、ジョブのサマリーに出力する | ASC_*、ASSETS_REPO_SSH_KEY、MATCH_PASSWORD、CI_ARTIFACT_KEY |
+| ship | macOS | export と並行して、fastlane match（readonly）で、署名用の証明書とプロファイルをキーチェーンにインポートする。export のジョブが Xcode プロジェクトを用意したら、Unity-iPhone にプロファイルを適用して ipa を作成し、App Store Connect API の build uploads で直接アップロードする。Apple の処理は待たない。署名の有効期限を、ジョブのサマリーに出力する | ASC_*、ASSETS_REPO_SSH_KEY、MATCH_PASSWORD、CI_ARTIFACT_KEY |
 | confirm | Linux | Apple の処理が完了し、内部グループ「Internal」のテスターが利用できる状態になったことを確認して、サマリーに出力する。ship が失敗した場合は、すぐに停止する | ASC_* |
 
 内部グループ「Internal」は、すべてのビルドを自動で受け取る。そのため、処理が完了した時点で、iPhone の TestFlight からインストールできる。トリガーからインストールできるまでの時間は 6〜7 分前後で、そのうち Apple の処理が 1 分 20 秒〜3 分ほどを占める。
@@ -63,7 +63,7 @@ sequenceDiagram
   G->>L: トリガー
   G->>M: 同時にトリガー
   L->>A: 最新のビルド番号を聞き、run の番号 + 283 と比べて大きい方を採る
-  L->>L: Unity のイメージを取得（裏で開始）、素材を写す
+  L->>L: Unity のイメージを取得（裏で開始）、素材をコピーする
   M->>M: fastlane match（readonly）でキーチェーンを用意
   L->>L: 有効化 → iOS へエクスポート → 返却
   L->>M: Xcode プロジェクトを暗号化し、アーティファクトで渡す（受け取ったら消す）
@@ -100,7 +100,7 @@ Apple の規則（TN2420）では、同じバージョンの中で、新しく�
 
 原因が確定するまでは、報告にも docs にも「原因」と書かない。
 
-### VALID のあと内部テスターに届かないとき
+### VALID のあと内部テスターが利用できる状態にならないとき
 
 2026-12-15 のビルド 358 では、アップロード（03:59:09、日本時間）から VALID（04:14:46）までに約 15 分かかった（それまでのビルドは約 4 分）。VALID になったあとも、約 8 分半、内部テストの状態が READY_FOR_BETA_TESTING のままだった。IN_BETA_TESTING になったのは 04:23:19 で、アップロードから約 24 分後だった。
 

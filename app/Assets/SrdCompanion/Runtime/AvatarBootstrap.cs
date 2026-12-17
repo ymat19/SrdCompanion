@@ -20,7 +20,7 @@ namespace SrdCompanion
     // 分かれ、起動からアバターが出るまで実機で約 19 秒かかっていた（ビルド 317〜339）。
     public sealed class AvatarBootstrap : MonoBehaviour
     {
-        // VRM はライセンス素材なので、シーンに置かずに CI が StreamingAssets/Avatars/ へ写し、実行時に読む。
+        // VRM はライセンス素材なので、シーンに置かずに CI が StreamingAssets/Avatars/ へコピーし、実行時に読む。
         [SerializeField] string avatarName;
         [SerializeField] TextAsset profile;
         [SerializeField] ModelController modelController;

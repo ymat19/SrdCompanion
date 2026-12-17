@@ -68,7 +68,7 @@ SrdDisplaySwitch は、「[SRD] 接続の失敗の詳細」の行に、SrdScreen
 
 Sentry で「[SRD] 接続の失敗の詳細」を検索する。ビルド 392 と同じ経路（開始から約 130 ms で「Unknown error has occurred.」、知らされたエラーなし）の行について、上から順に当てはめる。
 
-| # | ログの値 | 判定 |
+| # | ログの値 | 結論 |
 |---|---|---|
 | 1 | 試行中の通知が 1 件以上ある | 確定できない。SrdXrInit が読んだ時点の値が、出力した値と違う可能性がある。通知の時刻を、「Unknown error has occurred.」の時刻と比べる |
 | 2 | UIScreen の count が 2 未満 | 6 |
@@ -99,7 +99,7 @@ Sentry で「[SRD] 接続の失敗の詳細」を検索する。ビルド 392 �
 
 知らせは同じ値なので、アプリは経路を区別できない。Sony のモバイルのサンプル（AppController.cs）も、経路を区別せずに利用者の許可が要る失敗（"USB permission denied"）として扱っている。そのため、どちらの経路もリトライしない。1 つ目の経路は、1 回ごとにマネージャーを 5 秒有効にする（端末の画面に SRD のカメラが描く）。ログでは、「接続の失敗の詳細」の「ConnectAsync に n 秒」と、「Failed to allocate session」の有無で、2 つを見分ける。
 
-1 の判定は、次の前提（仮説）に依る。UIKit は、`[UIScreen screens]` と `nativeBounds` の変更を、メインスレッドで通知と同じ順序で反映する。iOS の Unity では、C# の TryConnect、プラグインの SelectDevice、UIScreen の通知は、すべてメインスレッドで動く。この前提は、Apple の文書では確認していない。
+1 の結論は、次の前提（仮説）に依る。UIKit は、`[UIScreen screens]` と `nativeBounds` の変更を、メインスレッドで通知と同じ順序で反映する。iOS の Unity では、C# の TryConnect、プラグインの SelectDevice、UIScreen の通知は、すべてメインスレッドで動く。この前提は、Apple の文書では確認していない。
 
 ## Unity で確認する
 

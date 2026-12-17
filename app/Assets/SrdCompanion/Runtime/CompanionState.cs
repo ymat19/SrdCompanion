@@ -3,7 +3,7 @@ using System.Collections.Generic;
 
 namespace SrdCompanion
 {
-    // 画面に出すものの、ただ 1 つの状態。入力は正規の口だけから受ける（ChatdollKit の DialogProcessor.Status と
+    // 画面に出すものの、ただ 1 つの状態。入力は、次のイベントとコールバックだけから受ける（ChatdollKit の DialogProcessor.Status と
     // OnErrorAsync、吹き出しの MessageWindowBase、SpeechAnalyzerListener の種類つきの出来事、アバターの読み込みの失敗）。
     // 画面（CompanionScreen）は、変わったことを Changed で受けて描き直す。
     public sealed class CompanionState
@@ -83,7 +83,7 @@ namespace SrdCompanion
         }
 
         // 確認用の値は画面に出さないので、Changed を出さない。音量は 0.25 秒ごとに変わり、そのたびに画面が会話の吹き出しを
-        // 全部作り直していた。値を読むのは、CompanionScreen のログと、毎フレーム SetPhase に渡す PhaseOf だけである。
+        // 全部再生成していた。値を読むのは、CompanionScreen のログと、毎フレーム SetPhase に渡す PhaseOf だけである。
         public void SetDiagnostic(string name, string value)
         {
             Diagnostics[name] = value;

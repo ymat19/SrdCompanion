@@ -72,7 +72,7 @@ docker exec backend-api-1 python -c "import sqlite3; print(sqlite3.connect('/dat
 
 Aniwaffle が 2xx 以外（400、429、500 など）を返した場合、/synthesize は 500 を返す。AIAvatarKit 0.9.2 の OpenAISpeechSynthesizer.generate は、ステータスを確認せずに応答の本文を返す。そのため、変更前の /synthesize は、Aniwaffle のエラーの JSON を 200 の audio/wav として返していた。アプリの ChatdollKit は、その JSON を WAV として読もうとして、FMOD のエラーを出力していた（Sentry の SRDCOMPANION-APP-A。返答の文が `</assistant>` で終わり、Aniwaffle が 400 を返した）。server.py は、AniwaffleSpeechSynthesizer の http_client に、httpx のドキュメント「Event Hooks」の例（`raise_on_4xx_5xx`）をそのまま登録している。httpx の raise_for_status は 2xx 以外のすべてで例外を送出するので、3xx も 500 になる（http_client は follow_redirects=False）。generate を上書きしないのは、AIAvatarKit の非公開のメソッド `_build_request` に依存しないためである。アプリの画面の表示（「声を作れませんでした。…」）は変わらない。アプリのログには、ChatdollKit の `Error occured while processing AIAvatarKit text-to-speech` が出力され、api の Sentry には HTTPStatusError のイベント（ステータスと URL）が届く。
 
-このフックは、AIAvatarKit の SpeechSynthesizer.set_config("timeout") が http_client を作り直すと消え、変更前の 200 audio/wav の動作に戻る。消えても例外は出ない。set_config を呼ぶのは AIAvatarKit の admin_legacy のルーターだけで、server.py は組み込んでいない。httpx 0.29.0 では、set_config("timeout") は作り直す前に AttributeError（`_follow_redirects`）で止まり、フックは残る。AIAvatarKit を更新するときは、次の段落と同じ方法で、/synthesize が 500 を返すことを確認する。
+このフックは、AIAvatarKit の SpeechSynthesizer.set_config("timeout") が http_client を再生成すると消え、変更前の 200 audio/wav の動作に戻る。消えても例外は出ない。set_config を呼ぶのは AIAvatarKit の admin_legacy のルーターだけで、server.py は組み込んでいない。httpx 0.29.0 では、set_config("timeout") は再生成する前に AttributeError（`_follow_redirects`）で止まり、フックは残る。AIAvatarKit を更新するときは、次の段落と同じ方法で、/synthesize が 500 を返すことを確認する。
 
 フックが消えたかどうかは、Aniwaffle が 2xx 以外を返したときの、アプリの Sentry と api の docker logs を照合して判断する。フックが消えていれば、/synthesize は変更前と同じく、Aniwaffle のエラーの JSON を 200 audio/wav で返す。アプリの Sentry には、SRDCOMPANION-APP-A と同じ FMOD のエラーが届く（同じ Issue にまとまらず、新しい Issue になる場合もある）。フックが有効なら、同じ時刻に、api の docker logs（`docker logs backend-api-1`）に `httpx.HTTPStatusError` の行が出力される。したがって、アプリの Sentry に FMOD のエラーが届き、その時刻に api の docker logs に `httpx.HTTPStatusError` が無ければ、フックが消えている。判断には、api の Sentry のイベントを使わない。api の Sentry は、初期化に失敗した場合（GET /health の sentry が ok でない場合）や送信に失敗した場合にもイベントを送らないので、イベントが無いことだけでは、フックが消えたと判断できない。docker logs はローテーションで古い行が消えるので（後述の表）、照合は FMOD のエラーが届いてから早いうちに行う。f91d9f1 を含むイメージ（9eb505c）を本番のホストにデプロイしたあと、2026-12-16 14:25 UTC に、`sentry issue resolve` で APP-A を Resolved にした。Sentry は、Resolved の Issue に新しいイベントが届くと Regressed にする。そのため、これ以後に FMOD のエラーが APP-A にまとまれば、APP-A は Regressed になる。
 
@@ -203,7 +203,7 @@ resume そのものが失敗する条件は、作れなかった。そのため�
 
 list_sessions でタグを探す時間は、セッション数に比例した（見つからない context_id を探した、全件を読む場合。122KB の transcript をコピーして数を増やした）。3 件で 0.002 秒、10 件で 0.007 秒、100 件で 0.05 秒、1,000 件で 0.49〜0.50 秒。新しい会話は、全件を探してから予備のプロセスで始めるので、この時間が 1 文目までの秒に足される。アプリが新しい会話を始めるのは、アプリを開いたまま 10 分以上話さなかったあとの最初の発話で（ChatdollKit の contextTimeout 600 秒）、2026-12-09〜16 の 7 日間で 5 回だった。
 
-既存の会話の履歴（api の SQLite）は、Claude Code のセッションに移せない（Agent SDK に、メッセージの列からセッションを作る関数が無い）。この変更を入れたあと、既存の context_id の最初の要求は新しいセッションで始まり、それより前の履歴は LLM に渡らない。
+既存の会話の履歴（api の SQLite）は、Claude Code のセッションに移せない（Agent SDK に、メッセージの列からセッションを作る関数が無い）。この変更をデプロイしたあと、既存の context_id の最初の要求は新しいセッションで始まり、それより前の履歴は LLM に渡らない。
 
 ## 設定とシークレット
 

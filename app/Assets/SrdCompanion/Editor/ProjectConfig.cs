@@ -79,8 +79,8 @@ namespace SrdCompanion.Editor
             var icon = AssetDatabase.LoadAssetAtPath<Texture2D>(IconPath)
                 ?? throw new InvalidOperationException($"アイコン {IconPath} を読めない");
             PlayerSettings.SetIcons(NamedBuildTarget.Unknown, new[] { icon }, IconKind.Any);
-            // 既定のアイコンだけでは App Store 用の 1024 の枠が埋まらず、TestFlight への送信が
-            // "Missing app icon" で弾かれたので、iOS の全種類の枠に明示的に入れる。
+            // 既定のアイコンだけでは App Store 用の 1024 の枠が埋まらず、TestFlight へのアップロードが
+            // "Missing app icon" で弾かれたので、iOS の全種類の枠に明示的に設定する。
             foreach (var kind in PlayerSettings.GetSupportedIconKinds(NamedBuildTarget.iOS))
             {
                 var icons = PlayerSettings.GetPlatformIcons(NamedBuildTarget.iOS, kind);
