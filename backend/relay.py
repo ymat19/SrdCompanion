@@ -280,7 +280,15 @@ async def answer(system: str, prompt: str, model: str, conversation: str | None 
                     elif isinstance(message, ResultMessage):
                         finished = True
                         if message.is_error:
-                            raise RuntimeError(f"Claude Code failed: {message.subtype} {message.result}")
+                            if message.subtype == "success" and message.api_error_status not in (400, 413):
+                                # API のエラーは、Claude Code がリトライしたあとに届く。新しいセッションで答え直しても
+                                # 同じ API に送るだけで、成功したときに会話の記憶だけが消える。セッションの内容が原因に
+                                # なりうる 400 と 413 だけは答え直す。
+                                retry = False
+                                logger.warning("conversation: Claude API failed (status %s); keeps the session",
+                                               message.api_error_status)
+                            raise RuntimeError(
+                                f"Claude Code failed: {message.subtype} {message.api_error_status} {message.result}")
                 completed = True
                 break
             except Exception:

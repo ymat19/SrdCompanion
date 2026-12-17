@@ -152,7 +152,7 @@ resume は、接続するときにしか指定できない。新しい context_i
 - relay の起動時: 予備のプロセスと、直近のセッションを resume したプロセスを、character.md と LLM_MODEL（api と同じ値）で接続しておく。アプリは context_id を保存して同じ会話を続けるので、再起動の直後の要求は、たいてい直近のセッションの続きになる。要求のシステムプロンプトかモデルが違えば、使わずに接続し直す。
 - 途中で切れた要求（アプリの取り消し）のあと: SDK の interrupt で生成を止め、同じプロセスを残す。止めずに閉じると、SDK の disconnect は、プロセスが応答を書き終えて終了するのを最長 5 秒待つ（ローカルで 4.4〜4.6 秒かかった）。ResultMessage を受け取ったあとの失敗では、閉じてから resume で接続しておく。
 
-resume が失敗した場合は、予備のプロセスで新しいセッションとして答え直す。対象は、resume の接続の例外と、resume したプロセスが最初の文を返す前に出した例外（ResultMessage の is_error を含む）である。答え直したセッションにも context_id のタグを付けるので、list_sessions（新しい順）で次から先に見つかる。アプリは、起動してから最初の返事を受け取るまで、保存した context_id を毎回付けるので、答え直さないと、同じセッションを探して同じ失敗を繰り返す。
+resume が失敗した場合は、予備のプロセスで新しいセッションとして答え直す。対象は、resume の接続の例外と、resume したプロセスが最初の文を返す前に出した例外である。ResultMessage の is_error のうち、Claude の API のエラーは、次の表のとおり、400 と 413 のほかは答え直さない。答え直したセッションにも context_id のタグを付けるので、list_sessions（新しい順）で次から先に見つかる。アプリは、起動してから最初の返事を受け取るまで、保存した context_id を毎回付けるので、答え直さないと、同じセッションを探して同じ失敗を繰り返す。
 
 2026-12-16 に、ローカルで、transcript を壊して resume を試した（会話ごとに 2 回送った）。どの場合も、要求は失敗しなかった。
 
@@ -164,6 +164,64 @@ resume が失敗した場合は、予備のプロセスで新しいセッショ�
 | 全部の行を JSON でない行にした、空にした、タグの行だけを残してほかの行を壊した | list_sessions がセッションを返さなかった（要約を取り出せないセッションは一覧に出ない）。予備のプロセスで新しく始めて答え、タグを付け直した。前の内容は覚えていなかった |
 
 resume そのものが失敗する条件は、作れなかった。そのため、答え直す処理は、relay のコンテナの中で relay.py を読み込み、connect と query を例外にする差し替えで確認した。resume の接続の失敗と、resume したプロセスのクエリーの失敗のどちらでも、予備のプロセスで答え直し（返答 44 文字）、そのあと find_session が見つけるセッションは、答え直した新しいセッションに変わった。
+
+### Claude の API のエラーでは、セッションを替えない
+
+| resume したプロセスの失敗 | relay の処理 |
+|---|---|
+| resume で接続するときの例外 | 予備のプロセスで、新しいセッションとして答え直す |
+| ResultMessage の is_error で、subtype が success 以外（error_during_execution など。Claude Code 自身のエラー） | 同上 |
+| ResultMessage の is_error で、subtype が success、api_error_status が 400 か 413 | 同上 |
+| ResultMessage の is_error で、subtype が success、api_error_status がそれ以外か None | 答え直さずに、要求を失敗させる。セッションは替えない。ログに `conversation: Claude API failed (status <番号>); keeps the session` を出す |
+| query と receive_response が上げる、そのほかの例外（プロセスの終了など） | 予備のプロセスで、新しいセッションとして答え直す |
+
+要求を失敗させたあとは、answer の finally が、失敗したプロセスを閉じ、同じセッションを resume で接続しておく。次の要求は、そのプロセスで答えるので、会話の内容が残る。答え終えて残したプロセス（Conversations.keep）が失敗したときは、以前から、この処理だった。
+
+API のエラーで答え直さない理由は、次のとおりである。
+
+- claude-agent-sdk 0.2.193 は、API の失敗で終わった実行を、`subtype: "success"`、`is_error: true` で返す（`_internal/query.py` の `_error_result_text` の docstring）。`api_error_status` は、そのときの HTTP ステータスである（`types.py` の ResultMessage）。Claude Code 自身のエラーは、`error_during_execution` などの subtype で届く。
+- Claude Code の CLI は、API の一時的なエラーを、ResultMessage を返す前にリトライする（https://code.claude.com/docs/en/errors の「Automatic retries」、https://code.claude.com/docs/en/env-vars の `CLAUDE_CODE_MAX_RETRIES`。既定 10 回）。relay が受け取るのは、リトライのあとのエラーである。
+- 新しいセッションに替えても、送る先は同じ API である。答え直しが成功するのは、その間にエラーが止んだ場合だけで、そのとき会話の内容が消える。
+- 答え直すのは、セッションの内容が原因になりうるエラーだけにする。https://platform.claude.com/docs/en/api/errors （Anthropic が API のエラーを一覧にした文書）で、要求の内容が原因になりうるのは、400 `invalid_request_error`（「There's an issue with the format or content of your request.」）と 413 `request_too_large`（「Request exceeds the maximum allowed number of bytes.」）である。401、402、403 は認証、請求、権限、429 はレート制限と利用上限、500、504、529 は Anthropic 側の障害である。400 には、利用上限（spend limit）も含まれる。この場合は、答え直しも失敗するので、セッションは替わらない（タグは成功したときだけ付ける）。
+
+2026-12-17 に、ローカルで、同梱の CLI 2.1.346 を、エラーを返す HTTP サーバーに向けて（ANTHROPIC_BASE_URL。`CLAUDE_CODE_MAX_RETRIES=0`、ネットワークの無いコンテナ）、ResultMessage を読んだ。
+
+| サーバーの応答 | subtype | api_error_status | terminal_reason |
+|---|---|---|---|
+| 400 invalid_request_error | success | 400 | api_error |
+| 413 request_too_large | success | 413 | image_error |
+| 429 rate_limit_error | success | 429 | api_error |
+| 500 api_error | success | 500 | api_error |
+| 529 overloaded_error | success | 529 | api_error |
+| 200 のあと、message_start の無い SSE の error イベント | success | None | api_error |
+| 接続の拒否（ECONNREFUSED） | success | None | api_error |
+
+失敗した要求で送った発言は、transcript に残る（user の行と、isApiErrorMessage が true の assistant の行）。同じプロセスで次の発言を送ると、CLI は、失敗した発言と次の発言を、1 つの user のメッセージにまとめて API に送った（API エラーを書いた assistant の行は送らなかった）。
+
+同じ日に、ローカルで、relay のコンテナの中で relay.py を読み込み、ResultMessage を API のエラーに差し替えて確認した（Claude の API は本物。差し替えたのは、relay の再起動の直後に、起動時に resume したプロセスへ送った要求の ResultMessage だけ）。会話の最初に「私の好きな果物はびわです。」と伝え、relay を再起動し、失敗させた要求のあとで「私の好きな果物は何？」と聞いた。
+
+| 差し替えた ResultMessage | 失敗させた要求 | find_session が返すセッション | 次の要求の返答 |
+|---|---|---|---|
+| success、529 | 失敗した | 同じ | びわを答えた |
+| success、503 | 同上 | 同じ | 同上 |
+| success、429 | 同上 | 同じ | 同上 |
+| success、None | 同上 | 同じ | 同上 |
+| success、400 | 新しいセッションで答え直した | 新しいセッション | 覚えていなかった |
+| error_during_execution、None | 同上 | 新しいセッション | 同上 |
+| success、529（変更前の relay。0166867） | 同上 | 新しいセッション | 同上 |
+
+同じ日に、変更前（0166867）と変更後の relay.py を、同じイメージの 2 つのコンテナで動かし、交互に /v1/chat/completions へ送って、1 文目の chunk を受信するまでの秒を測った（要求の間を 6 秒あけ、「ただいま。」を送った）。
+
+| 場面 | 変更前 | 変更後 |
+|---|---|---|
+| 新しい会話の 1 回目（12 回ずつ） | 中央値 0.827 秒（0.779〜1.454） | 中央値 0.831 秒（0.769〜1.256） |
+| 同じ会話の続き（12 回ずつ） | 中央値 0.859 秒（0.768〜1.158） | 中央値 0.798 秒（0.769〜0.914） |
+| relay を再起動した直後、直近の会話の続き（5 回ずつ） | 中央値 0.817 秒（0.788〜0.857） | 中央値 0.795 秒（0.789〜0.961） |
+| 別の会話からの切り替え（6 回ずつ） | 中央値 1.407 秒（1.377〜1.479） | 中央値 1.484 秒（1.403〜1.520） |
+| 失敗させた要求（5 回ずつ。要求を送ってから応答が終わるまで） | 中央値 3.216 秒（3.170〜3.239）。新しいセッションで答え直し、返答を返した | 中央値 1.259 秒（1.240〜1.562）。返答を返さずに失敗した |
+| 失敗させた要求の次（5 回ずつ。6 秒あけて送った） | 中央値 1.438 秒（0.810〜1.522）。前の内容を覚えていなかった（0/5） | 中央値 0.846 秒（0.806〜1.153）。前の内容を覚えていた（5/5） |
+
+切り替えの中央値の差 0.077 秒は、変更後の幅（0.117 秒）より小さい。失敗させた要求の秒は、差し替えの方式のため、本物の生成（返答は破棄する）の時間を含む。本物の API のエラーでは、CLI のリトライの時間を含む。
 
 | 項目 | 設定 | 理由 |
 |---|---|---|
