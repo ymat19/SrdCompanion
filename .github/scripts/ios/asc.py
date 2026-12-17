@@ -133,8 +133,8 @@ def wait_distributed(number):
     a = app()
     groups = call("GET", f"apps/{a['id']}/betaGroups")["data"]
     start = time.time()
-    state = internal = uploaded = None
-    while time.time() - start < 35 * 60:
+    valid_at = state = internal = uploaded = reason = None
+    while True:
         # アップロードするジョブが失敗したら、アップロードされないビルドを待ち続けない。
         if job_conclusion(os.environ["SHIP_JOB"]) in ("failure", "cancelled", "timed_out"):
             raise SystemExit(f"{os.environ['SHIP_JOB']} ジョブが失敗した")
@@ -145,7 +145,19 @@ def wait_distributed(number):
             detail = next((i for i in data.get("included", []) if i["type"] == "buildBetaDetails"), None)
             internal = detail["attributes"].get("internalBuildState") if detail else None
         print(f"{time.strftime('%H:%M:%S', time.gmtime())} processing={state} internal={internal}", flush=True)
-        if state in ("INVALID", "FAILED") or internal == "IN_BETA_TESTING":
+        if state == "VALID" and valid_at is None:
+            valid_at = time.time()
+        if internal == "IN_BETA_TESTING":
+            break
+        # IN_EXPORT_COMPLIANCE_REVIEW は、Apple の審査が終われば進む可能性があるので、即時の失敗にせず上限まで待つ。
+        if state in ("INVALID", "FAILED") or internal in ("PROCESSING_EXCEPTION", "MISSING_EXPORT_COMPLIANCE", "EXPIRED"):
+            reason = "回復しない状態になった"
+            break
+        if valid_at is None and time.time() - start >= 35 * 60:
+            reason = "開始から 35 分たっても VALID にならない"
+            break
+        if valid_at is not None and time.time() - valid_at >= 45 * 60:
+            reason = "VALID から 45 分たっても IN_BETA_TESTING にならない"
             break
         time.sleep(10)
     rows = [("ビルド番号", number), ("アップロード", uploaded), ("処理状態", state), ("内部テストの状態", internal),
@@ -156,7 +168,7 @@ def wait_distributed(number):
         f.write("## TestFlight\n\n| 項目 | 値 |\n|---|---|\n")
         f.writelines(f"| {k} | {v} |\n" for k, v in rows)
     if internal != "IN_BETA_TESTING":
-        raise SystemExit(f"内部テスターが使える状態になっていない（processing={state} internal={internal}）")
+        raise SystemExit(f"内部テスターが使える状態になっていない。{reason}（processing={state} internal={internal}）")
 
 
 commands = {"next-build-number": next_build_number, "upload": upload, "wait-distributed": wait_distributed}

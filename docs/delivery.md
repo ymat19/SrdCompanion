@@ -111,7 +111,7 @@ Apple の規則（TN2420）では、同じバージョンの中で、新しく�
 - buildUploads の state は、PROCESSING のあと COMPLETE になり、errors は空だった。warnings は、2027 年 4 月から iOS 27 SDK が必須になるという予告（90725）だけだった。
 - Apple の Developer System Status では、App Processing、App Upload、TestFlight のいずれにも、事象の表示が無かった。開発者フォーラムにも、同じ症状の直近の報告は無かった。
 
-こちらの設定とコードは変更せずに待ったところ、自動の割り当てが遅れて実行された。原因は分かっていない。VALID から 20 分たっても内部グループに含まれない場合は、App Store Connect API の POST /v1/betaGroups/{id}/relationships/builds（本文は、data の要素に type=builds と id を指定する。成功すると 204 が返る）で、そのビルドを Internal に追加する。これは、画面から手動で追加するのと同じ操作で、あとで割り当てを解除できる。この方法は、358 ではまだ使っていない。confirm のジョブは、40 分でタイムアウトして失敗と表示されることがあるが、再実行しない。
+こちらの設定とコードは変更せずに待ったところ、自動の割り当てが遅れて実行された。原因は分かっていない。VALID から 20 分たっても内部グループに含まれない場合は、App Store Connect API の POST /v1/betaGroups/{id}/relationships/builds（本文は、data の要素に type=builds と id を指定する。成功すると 204 が返る）で、そのビルドを Internal に追加する。これは、画面から手動で追加するのと同じ操作で、あとで割り当てを解除できる。この方法は、358 ではまだ使っていない。confirm のジョブは、VALID から 45 分たっても IN_BETA_TESTING にならないと、失敗と表示される。その場合は、App Store Connect でビルドが Internal に含まれたことを確認してから、confirm のジョブだけを再実行する（Re-run failed jobs）。run 全体は再実行しない。
 
 ### ship にランナーが付かないとき
 
