@@ -1,5 +1,6 @@
 import asyncio
-from contextlib import aclosing, asynccontextmanager
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
 import json
 import logging
 import os
@@ -26,6 +27,23 @@ health = {"claude": "checking", "sentry": init_sentry("relay", propagate_to=[])}
 workdir = os.environ.get("RELAY_WORKDIR") or tempfile.mkdtemp(prefix="relay-")
 os.makedirs(workdir, exist_ok=True)
 
+# Web を調べる方式（Item 63）。空なら調べない（ツールを渡さない）。
+RESEARCH_OPTIONS = {
+    "": {"tools": [], "max_turns": 1},
+    # Claude Code の組み込みのツール。検索は Anthropic の web search で、サブスクリプションの範囲で動く。
+    "websearch": {"tools": ["WebSearch", "WebFetch"], "allowed_tools": ["WebSearch", "WebFetch"]},
+    # duckduckgo-mcp-server（PyPI）を stdio の MCP サーバーとして起動する。
+    "duckduckgo": {
+        "tools": [],
+        "mcp_servers": {"duckduckgo": {"type": "stdio", "command": "duckduckgo-mcp-server"}},
+        "allowed_tools": ["mcp__duckduckgo__search", "mcp__duckduckgo__fetch_content"],
+    },
+}[os.environ.get("RELAY_RESEARCH", "")]
+# 調べ始めたことを api に知らせる OpenAI の function の名前。api（server.py）が同じ名前のツールを AIAvatarKit に登録する。
+RESEARCH_FUNCTION = "web_research"
+# answer が、調べ始めたときに文字列の代わりに返す値。
+RESEARCHING = object()
+
 
 class ChatRequest(BaseModel):
     model: str
@@ -39,6 +57,16 @@ def text_of(content) -> str:
     if isinstance(content, str):
         return content
     return "".join(part.get("text", "") for part in content if part.get("type") == "text")
+
+
+def continuation_of(messages: list[dict]) -> str | None:
+    """最後のメッセージが tool の結果なら、その tool_call_id を返す。
+
+    AIAvatarKit は、relay が返した tool_calls のツールを実行し、結果を足した messages で要求し直す。
+    この要求は、調べ始めたところで止めておいた返答の続きを求めている。
+    """
+    last = messages[-1] if messages else {}
+    return (last.get("tool_call_id") or "") if last.get("role") == "tool" else None
 
 
 def to_prompt(messages: list[dict]) -> tuple[str, str]:
@@ -104,11 +132,10 @@ async def connect(system: str, model: str, resume: str | None = None, persist: b
     client = ClaudeSDKClient(ClaudeAgentOptions(
         system_prompt=system,
         model=model,
-        tools=[],
         setting_sources=[],
         strict_mcp_config=True,
         thinking={"type": "disabled"},
-        max_turns=1,
+        **RESEARCH_OPTIONS,
         include_partial_messages=True,
         verbatim_prompts=True,
         cwd=workdir,
@@ -314,6 +341,7 @@ async def answer(system: str, prompt: str, model: str, conversation: str | None 
             client, retry = await connect(system, model), False
         while True:
             answered = False
+            researching = False
             if running:
                 running.client = client
                 if running.handed:
@@ -329,7 +357,14 @@ async def answer(system: str, prompt: str, model: str, conversation: str | None 
                         event = message.event
                         if event.get("type") == "content_block_delta" and event["delta"].get("type") == "text_delta":
                             answered = True
+                            researching = False
                             yield event["delta"]["text"]
+                        elif (event.get("type") == "content_block_start" and not researching
+                              and event["content_block"].get("type") in ("tool_use", "server_tool_use")):
+                            # 文を挟まずに続けて使うツールは、1 回の調査として 1 回だけ知らせる。
+                            logger.info("research: started (%s)", event["content_block"].get("name"))
+                            answered = researching = True
+                            yield RESEARCHING
                     elif isinstance(message, ResultMessage):
                         finished = True
                         if running:
@@ -410,22 +445,62 @@ async def lifespan(app: FastAPI):
 app = FastAPI(lifespan=lifespan)
 
 
+# 調べ始めたところで止めた返答。会話の context_id → (tool_call_id, answer の generator)。
+parked: dict[str, tuple[str, AsyncGenerator]] = {}
+
+
 @app.post("/v1/chat/completions")
 async def chat_completions(request: ChatRequest):
     if not request.stream:
         raise HTTPException(400, "only stream=true is supported")
-    system, prompt = to_prompt(request.messages)
     conversation = conversation_of(request)
+    continuation = continuation_of(request.messages)
+    # 止めた返答の続きでない要求が来たら、止めた返答を閉じる（割り込まれた返答と同じく、answer の finally が
+    # Claude Code を interrupt して残す）。閉じないと、answer が同じ会話の前の要求の終わりを待ち続ける。
+    held = parked.pop(conversation, None) if conversation else None
+    if held and held[0] != continuation:
+        await held[1].aclose()
+        held = None
+    if continuation is not None:
+        if not held:
+            logger.warning("research: no parked answer for the tool result; ends the answer")
+        texts = held[1] if held else None
+    else:
+        system, prompt = to_prompt(request.messages)
+        texts = answer(system, prompt, request.model, conversation)
     completion_id = f"chatcmpl-{uuid.uuid4().hex}"
 
     async def stream():
         yield chunk(completion_id, request.model, {"role": "assistant"})
-        # 要求が取り消されたとき、answer の finally をすぐに走らせる（閉じないと、ガベージコレクションまで遅れる）。
-        async with aclosing(answer(system, prompt, request.model, conversation)) as texts:
+        kept = False
+        if not texts:
+            yield chunk(completion_id, request.model, {}, "stop")
+            yield "data: [DONE]\n\n"
+            return
+        try:
             async for text in texts:
+                if text is RESEARCHING:
+                    if not conversation:
+                        continue
+                    # OpenAI の function calling と同じく tool_calls で応答を終える。AIAvatarKit は、これを tool_call の
+                    # イベントとしてアプリに送り、登録したツールを実行して、続きを要求する。
+                    call_id = f"call_{uuid.uuid4().hex}"
+                    parked[conversation] = (call_id, texts)
+                    kept = True
+                    yield chunk(completion_id, request.model, {"tool_calls": [{
+                        "index": 0, "id": call_id, "type": "function",
+                        "function": {"name": RESEARCH_FUNCTION, "arguments": "{}"},
+                    }]})
+                    yield chunk(completion_id, request.model, {}, "tool_calls")
+                    yield "data: [DONE]\n\n"
+                    return
                 yield chunk(completion_id, request.model, {"content": text})
-        yield chunk(completion_id, request.model, {}, "stop")
-        yield "data: [DONE]\n\n"
+            yield chunk(completion_id, request.model, {}, "stop")
+            yield "data: [DONE]\n\n"
+        finally:
+            # 要求が取り消されたとき、answer の finally をすぐに走らせる（閉じないと、ガベージコレクションまで遅れる）。
+            if not kept:
+                await texts.aclose()
 
     return StreamingResponse(stream(), media_type="text/event-stream")
 

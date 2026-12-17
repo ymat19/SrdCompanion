@@ -36,6 +36,8 @@ services:
       # 会話の transcript（Claude Code のセッション）の置き場。resume で読むので、ボリュームに置く。
       CLAUDE_CONFIG_DIR: /data/claude
       RELAY_WORKDIR: /data/workdir
+      # Web を調べる方式（relay.py の RESEARCH_OPTIONS。Item 63）。
+      RELAY_RESEARCH: websearch
     env_file:
       - path: ${SECRETS_DIR:?}/relay.env
         format: raw

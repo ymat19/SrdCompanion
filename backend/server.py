@@ -131,6 +131,21 @@ def pass_context_id(params: dict, context_id: str, user_id: str) -> None:
     params["metadata"] = {"context_id": context_id}
 
 
+@llm.tool({
+    "type": "function",
+    "function": {
+        "name": "web_research",
+        "description": "Web を調べ始めたことを知らせる。",
+        "parameters": {"type": "object", "properties": {}},
+    },
+})
+async def web_research() -> dict:
+    # 調べるのは relay の Claude Code で、relay は調べ始めたときに、このツールの tool_calls で応答を終える（Item 63）。
+    # AIAvatarKit は、ツールを実行する前に tool_call のイベントをアプリに送る。ここでは何もせず、続きを relay に求めさせる。
+    # 空の dict を返すと、AIAvatarKit は続きを要求しない。
+    return {"status": "researching"}
+
+
 class MergeStateInMemorySessionStateManager(SQLiteSessionStateManager):
     # AIAvatarKit 0.9.2 の SQLiteSessionStateManager.update_previous_request は、要求ごとに SQLite にコミットし、
     # 返答の開始が遅れる（Item 47）。直前の要求は、merge_request_threshold（3.0 秒）以内に届く要求をまとめるときにだけ
