@@ -559,8 +559,8 @@ namespace SrdCompanion
         // App UI の RadioGroup と Radio で出す（App UI の Navigation のサンプルの設定の画面と同じ組み方）。
         void OpenVoices()
         {
-            var list = new ScrollView(ScrollViewMode.Vertical) { horizontalScrollerVisibility = ScrollerVisibility.Hidden };
-            // 左右の余白は、履歴の Tray と同じ（App UI の sizing のトークン）。
+            var list = new ScrollView(ScrollViewMode.Vertical) { horizontalScrollerVisibility = ScrollerVisibility.Hidden, verticalScrollerVisibility = ScrollerVisibility.Hidden };
+            // 左右の余白と、縦のスクロールバーを出さないことは、履歴の Tray と同じ（App UI の sizing のトークン）。
             list.contentContainer.AddToClassList("companion-messages");
             var group = new RadioGroup();
             foreach (var voice in voiceList.voices)
@@ -668,7 +668,10 @@ namespace SrdCompanion
 
         void OpenHistory()
         {
-            var list = new ScrollView(ScrollViewMode.Vertical) { horizontalScrollerVisibility = ScrollerVisibility.Hidden };
+            // 縦のスクロールバーは出さない（chatgpt-2、chatgpt-3 の会話の一覧と同じ）。UI Toolkit の既定（Auto）では、
+            // 一覧が Tray に収まらないと、iOS の製品に無い常設のバーが右端に出る。タッチのドラッグとホイールの処理は、
+            // バーの表示の設定を参照しない（UIElementsModule の ScrollView.OnPointerMove、ComputeTouchScrolling、OnScrollWheel）。
+            var list = new ScrollView(ScrollViewMode.Vertical) { horizontalScrollerVisibility = ScrollerVisibility.Hidden, verticalScrollerVisibility = ScrollerVisibility.Hidden };
             list.contentContainer.AddToClassList("companion-messages");
             list.contentContainer.RegisterCallback<GeometryChangedEvent>(evt => RefitOnWidthChange(evt, list.contentContainer));
             foreach (var m in State.Conversation)
