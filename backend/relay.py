@@ -51,7 +51,8 @@ RESEARCH_FUNCTION = "web_research"
 # answer が、調べ始めたときに文字列の代わりに返す値。
 RESEARCHING = object()
 # character.md が返答に入れさせる表情と身振りのタグ。読み上げられないので、前置きを書いたかの判定では文に数えない。
-# relay は aiavatar を import しない別のプロセスなので、aiavatar の remove_control_tags は使えない。
+# aiavatar の remove_control_tags は LLMService のインスタンスメソッドで、関数として公開されていない。relay は LLMService を
+# 作らないので、それを使わない。
 CONTROL_TAG = re.compile(r"\[(?:face|anim):[^\]]*\]")
 
 
