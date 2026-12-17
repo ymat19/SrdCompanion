@@ -45,6 +45,19 @@ STSPipeline には、merge_request_threshold=3.0 を渡す（Item 47）。同じ
 
 2026-12-17 に、ローカルで次を確認した。api のイメージを Item 47 の server.py でビルドし、relay の代わりに OpenAI 互換のスタブ（固定の 1 文を返す）を置いた。同じ session_id で /chat を 1 秒おいて 2 回、5 秒おいて 1 回送ると、2 回目の start の request_text だけに既定の文が付いた。
 
+server.py は、STSPipeline の session_state_manager に、MergeStateInMemorySessionStateManager を渡す（Item 47）。このクラスは、AIAvatarKit の SQLiteSessionStateManager を継承し、update_previous_request だけを上書きする。上書きしたメソッドは、直前の要求の時刻、文、ファイルを SQLiteSessionStateManager.cache にだけ書き、SQLite には書かない。cache の更新は元のメソッドと同じである（行が無ければ作り、updated_at を更新する）。
+
+AIAvatarKit 0.9.2 の update_previous_request は、要求ごとに /data/aiavatar.db にコミットする。2026-12-17 にローカルで計測すると、1be64c7 の server.py では、このコミットに中央値 5.16 ms かかった。そのため、stt_time から stop_response_time までの区間が、abb1735 の 6.88 ms から 9.53 ms に延びた（80 要求の中央値。対にしていない計測）。上書きしたあとも、要求ごとに実行する SQLite のコミットは、abb1735 と同じく update_transaction の 1 回である。
+
+この変更で、次の 2 点が変わる。
+
+- session_states の previous_request_timestamp、previous_request_text、previous_request_files は更新されず、デプロイ前の値が残る。cache が期限切れ（cache_ttl の既定値 60 秒）になると、get_session_state はこの古い値を読む。古い値は 3.0 秒より前の時刻なので、要求はまとめない。
+- 直前の要求は、api の再起動で消える。再起動の前後の要求は、まとめない。
+
+aiavatar を更新するときは、update_previous_request の引数と、SQLiteSessionStateManager.cache の型が変わっていないかを確認する。
+
+2026-12-17 に、変更後の server.py で次を確認した。ghcr.io/ymat19/srdcompanion-backend:burrfish-item47（aiavatar 0.9.2）に server.py をマウントし、relay の代わりに OpenAI 互換のスタブを置いた。同じ session_id で /chat を 1 秒おいて 2 回、5 秒おいて 1 回送ると、2 回目の start の request_text だけに既定の文が付いた。30 回の要求のどれでも、update_previous_request は sqlite3.connect を呼ばなかった。session_states の 31 行は、すべて previous_request_timestamp が NULL だった。
+
 まとめた回数は、api のログでは数えられない。「Merge consecutive requests」の行は aiavatar.sts.pipeline の INFO で、ルートロガーの WARNING に従うので出力されない（上の確認でも 0 行だった）。同じロガーは、要求の文も INFO で出力する（「Use text in request」）ので、このロガーを INFO にすると、会話の文が docker のログと Sentry に出る。そこで、chat_histories で既定の文を含む行の数を数える（文は出力しない。performance_records の request_text は、まとめる前の文なので数えられない）。
 
 ```sh

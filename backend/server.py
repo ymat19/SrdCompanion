@@ -1,5 +1,6 @@
 import asyncio
 from contextlib import asynccontextmanager
+from datetime import datetime, timezone
 import json
 import logging
 import os
@@ -11,6 +12,7 @@ from aiavatar.adapter.http.server import AIAvatarHttpServer
 from aiavatar.sts.llm.chatgpt import ChatGPTService
 from aiavatar.sts.llm.context_manager import SQLiteContextManager
 from aiavatar.sts.pipeline import STSPipeline
+from aiavatar.sts.session_state_manager import SessionState, SQLiteSessionStateManager
 from aiavatar.sts.stt.base import SpeechRecognizerDummy
 from aiavatar.sts.tts.openai import OpenAISpeechSynthesizer
 from aiavatar.sts.tts.router import SpeechSynthesizerRouter
@@ -129,12 +131,31 @@ def pass_context_id(params: dict, context_id: str, user_id: str) -> None:
     params["metadata"] = {"context_id": context_id}
 
 
+class MergeStateInMemorySessionStateManager(SQLiteSessionStateManager):
+    # AIAvatarKit 0.9.2 の SQLiteSessionStateManager.update_previous_request は、要求ごとに SQLite にコミットし、
+    # 返答の開始が遅れる（Item 47）。直前の要求は、merge_request_threshold（3.0 秒）以内に届く要求をまとめるときにだけ
+    # 読む値なので、コンテナの再起動で消えてよい。元のメソッドから SQLite に書く処理だけを除き、cache の更新
+    # （行が無ければ作る、updated_at を更新する）は元のメソッドと同じにする。
+    async def update_previous_request(self, session_id, timestamp, text, files) -> None:
+        if not session_id:
+            raise ValueError("Error at update_previous_request: session_id cannot be None or empty")
+        now_utc = datetime.now(timezone.utc)
+        state = self.cache.get(session_id)
+        if state is None:
+            state = self.cache[session_id] = SessionState(session_id=session_id, created_at=now_utc)
+        state.previous_request_timestamp = timestamp
+        state.previous_request_text = text
+        state.previous_request_files = files
+        state.updated_at = now_utc
+
+
 sts = STSPipeline(
     vad=SpeechDetectorDummy(),
     stt=SpeechRecognizerDummy(),
     llm=llm,
     tts=tts,
     db_connection_str=DB_PATH,
+    session_state_manager=MergeStateInMemorySessionStateManager(db_path=DB_PATH),
     voice_recorder_enabled=False,
     # 録音しなくても、作るときに置き場のディレクトリを掘るので、書ける場所を指す。
     voice_recorder_dir="/data/recorded_voices",

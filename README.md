@@ -27,6 +27,7 @@ Spatial Reality Display（Sony ELF-MN1）向けの AI コンパニオンであ�
 | AvatarProfile | アバターごとの設定（IMERIS.json）に書いた、モデルの作者による表情と、マテリアルの Render Mode を、読み込み時に UniVRM と MToon の関数で適用する（MToon を参照するため、Runtime を SrdCompanion.asmdef に含める） |
 | ConversationContextStore | バックエンドが返す会話の context_id を Unity の PlayerPrefs に保存し、次回の起動後、最初の要求に、ChatdollKit の CustomParameters で付与する |
 | Unity のイメージの取得元（Item 55） | CI の unity.sh pull-start が、unityci/editor を mirror.gcr.io、docker.io、クレデンシャルを付けない docker.io（Docker CLI の環境変数 DOCKER_CONFIG に空のディレクトリを渡す）の順に `docker pull` し、取得できたイメージに `docker tag` で unityci/editor の名前を付ける。取得の前に、ランナーの config.json のキー名だけをログに出力する |
+| 直前の要求を保持するクラス（Item 47） | AIAvatarKit の SQLiteSessionStateManager を継承し、update_previous_request だけを上書きする。後続の発話をまとめるときに読む直前の要求を、SQLite にコミットせず、SQLiteSessionStateManager.cache にだけ書く |
 | api の server.py | バックエンドの api |
 | relay | Claude への中継 |
 
