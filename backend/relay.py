@@ -4,6 +4,7 @@ from contextlib import asynccontextmanager
 import json
 import logging
 import os
+import re
 from pathlib import Path
 import tempfile
 import time
@@ -49,6 +50,14 @@ RESEARCH_DEADLINE_SEC = 14
 RESEARCH_FUNCTION = "web_research"
 # answer が、調べ始めたときに文字列の代わりに返す値。
 RESEARCHING = object()
+# character.md が返答に入れさせる表情と身振りのタグ。読み上げられないので、前置きを書いたかの判定では文に数えない。
+# relay は aiavatar を import しない別のプロセスなので、aiavatar の remove_control_tags は使えない。
+CONTROL_TAG = re.compile(r"\[(?:face|anim):[^\]]*\]")
+
+
+def spoken(text: str) -> bool:
+    """タグと空白を除いて、読み上げる文字が残るか。"""
+    return bool(CONTROL_TAG.sub("", text).strip())
 
 
 class ChatRequest(BaseModel):
@@ -501,6 +510,8 @@ async def chat_completions(request: ChatRequest):
     async def stream():
         yield chunk(completion_id, request.model, {"role": "assistant"})
         kept = False
+        # この応答で tool_calls の前に流した文。前置きを書いたかを、web_research の arguments の announced で api に知らせる。
+        streamed = ""
         if not texts:
             yield chunk(completion_id, request.model, {}, "stop")
             yield "data: [DONE]\n\n"
@@ -513,13 +524,16 @@ async def chat_completions(request: ChatRequest):
                     call_id = f"call_{uuid.uuid4().hex}"
                     parked[conversation] = (call_id, texts)
                     kept = True
+                    announced = spoken(streamed)
+                    logger.info("research: announced %s", announced)
                     yield chunk(completion_id, request.model, {"tool_calls": [{
                         "index": 0, "id": call_id, "type": "function",
-                        "function": {"name": RESEARCH_FUNCTION, "arguments": "{}"},
+                        "function": {"name": RESEARCH_FUNCTION, "arguments": json.dumps({"announced": announced})},
                     }]})
                     yield chunk(completion_id, request.model, {}, "tool_calls")
                     yield "data: [DONE]\n\n"
                     return
+                streamed += text
                 yield chunk(completion_id, request.model, {"content": text})
             yield chunk(completion_id, request.model, {}, "stop")
             yield "data: [DONE]\n\n"
