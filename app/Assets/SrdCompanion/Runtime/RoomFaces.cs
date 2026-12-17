@@ -10,8 +10,7 @@ namespace SrdCompanion
     // テクスチャを貼れないので使わない。
     public sealed class RoomFaces : MonoBehaviour
     {
-        // 奥の壁の幅に並べる壁紙の枚数。実物の壁紙のリピートでは ELF-MN1 のパネルで柄が細かすぎるので、実寸ではなく箱に対して
-        // 並べる。家具を置いて SRDViewSpaceScale が上がると、アバターに対する柄の比は変わる（IMERIS と机と椅子では、水玉の直径が頭の幅の約 0.42 倍）。
+        // 奥の壁の幅に並べる壁紙の枚数（柄の見た目の大きさを、アバターに対する比で決めるため）。
         [SerializeField] float wallpaperTilesAcross;
         // 床のテクスチャ 1 枚が表す実物の幅（m）。アバターの VRM の実寸に対して並べる。
         [SerializeField] float floorTextureSize;
