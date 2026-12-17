@@ -117,6 +117,7 @@ namespace SrdCompanion.Editor
             var (srdManager, srdSwitch, fit) = AddSpatialRealityDisplay(camera, settings);
             UnityEventTools.AddPersistentListener(srdSwitch.ConnectionChanged, screen.OnDisplayConnectionChanged);
             UnityEventTools.AddPersistentListener(srdSwitch.ConnectionChanged, fit.OnDisplayConnectionChanged);
+            UnityEventTools.AddPersistentListener(srdSwitch.DeviceModelUnreadable, screen.OnDeviceModelUnreadable);
             var lookAt = AddLookAt(camera, srdManager, settings);
             var gestures = avatar.AddComponent<AvatarGestures>();
             Set(gestures, ("profile", settings.Profile), ("modelController", modelController), ("dialogProcessor", dialogProcessor));

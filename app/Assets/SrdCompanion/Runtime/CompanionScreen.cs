@@ -436,6 +436,21 @@ namespace SrdCompanion
             Render();
         }
 
+        // Item 68: ELF-MN1 の機種の情報を読めなかったプロセスでは、アプリを開きなおすまで立体表示に戻らないので、
+        // 利用者に開きなおしを知らせる（SrdDisplaySwitch.DeviceModelUnreadable から受ける）。端末の画面への表示は続く。
+        // Toast は時間で消えて読み落とすので、OK を押すまで残る AlertDialog にする（Apple の Human Interface Guidelines の Alerts）。
+        public void OnDeviceModelUnreadable()
+        {
+            var dialog = new AlertDialog
+            {
+                title = "ELF-MN1 に接続できません",
+                description = "ELF-MN1 に接続できませんでした。アプリを終了して、開きなおしてください。",
+            };
+            dialog.SetPrimaryAction(0, "OK", null);
+            Modal.Build(panel, dialog).Show();
+            Debug.Log("[CompanionScreen] ELF-MN1 に接続できないことを、AlertDialog で知らせた");
+        }
+
         void Render()
         {
             if (panel == null) return;
