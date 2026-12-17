@@ -474,11 +474,15 @@ namespace SrdCompanion
         static void FitToText(TextElement message)
         {
             var bubble = message.parent;
+            // 欄は bubble.parent ではなく hierarchy.parent で読む。履歴は ScrollView に Add するので、parent（論理的な親）は
+            // ScrollView 自身になり、欄（contentContainer）の左右の padding を含まない幅になる（iPhone 14 Plus の履歴で、
+            // 上限が欄の幅 364pt の 8 割ではなく、428pt の 8 割になった）。
+            var column = bubble.hierarchy.parent;
             // Patch は、レイアウトの前（display: none から戻した直後）にも呼ぶ。幅が 0 の間は計算せず、そのあとの
             // GeometryChangedEvent で計算する。
-            if (bubble.parent == null || bubble.parent.contentRect.width <= 0) return;
-            var limit = Mathf.Min(bubble.parent.contentRect.width * BubbleMaxWidthRatio, BubbleMaxWidth);
-            var plain = bubble.userData == null && bubble.parent.ClassListContains("companion-conversation__column");
+            if (column == null || column.contentRect.width <= 0) return;
+            var limit = Mathf.Min(column.contentRect.width * BubbleMaxWidthRatio, BubbleMaxWidth);
+            var plain = bubble.userData == null && column.ClassListContains("companion-conversation__column");
             if (!plain && !Mathf.Approximately(bubble.resolvedStyle.maxWidth.value, limit)) bubble.style.maxWidth = limit;
             var inner = limit - bubble.resolvedStyle.paddingLeft - bubble.resolvedStyle.paddingRight;
             var measured = message.MeasureTextSize(message.text, 0, VisualElement.MeasureMode.Undefined, 0, VisualElement.MeasureMode.Undefined).x;
