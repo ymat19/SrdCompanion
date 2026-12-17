@@ -69,6 +69,12 @@ namespace SrdCompanion
         VoiceList voiceList;
         System.Threading.CancellationTokenSource sampleCancel;
 
+        const string OutfitPrefsKey = "SrdCompanion.OutfitId";
+        GameObject avatar;
+        AvatarProfile avatarProfile;
+        AvatarProfile.Outfit[] outfits = System.Array.Empty<AvatarProfile.Outfit>();
+        AvatarProfile.Outfit outfit;
+
         public CompanionState State { get; } = new();
 
         Panel panel;
@@ -163,6 +169,26 @@ namespace SrdCompanion
         public void ShowAvatarSentence(string text)
         {
             State.AddAvatarSentence(text);
+        }
+
+        // AvatarBootstrap が、VRM を読み込んで AvatarProfile を当てたあとに呼ぶ。保存した服が選べなければ、IMERIS.json の
+        // defaultOutfit を着せる。
+        public void SetOutfits(GameObject avatarObject, AvatarProfile profile)
+        {
+            avatar = avatarObject;
+            avatarProfile = profile;
+            outfits = profile.AvailableOutfits(avatarObject);
+            if (outfits.Length == 0) return;
+            var saved = PlayerPrefs.GetString(OutfitPrefsKey, "");
+            var chosen = outfits.FirstOrDefault(o => o.id == saved) ?? outfits.FirstOrDefault(o => o.id == profile.defaultOutfit) ?? outfits[0];
+            Wear(chosen);
+            Debug.Log($"[Outfit] 着ている服: {chosen.id}（{chosen.label}）{(saved == chosen.id ? "" : "。保存が無いか選べないので既定")}。選べる服 {outfits.Length} 着");
+        }
+
+        void Wear(AvatarProfile.Outfit chosen)
+        {
+            avatarProfile.Wear(avatar, chosen, outfits);
+            outfit = chosen;
         }
 
         public void ShowLoadError(string text)
@@ -608,10 +634,38 @@ namespace SrdCompanion
 
         void OpenMenu(VisualElement anchor)
         {
-            MenuBuilder.Build(anchor)
+            var menu = MenuBuilder.Build(anchor)
                 .AddAction(0, "これまでの会話", "chat-circle-text", _ => OpenHistory())
-                .AddAction(1, "声", "user-sound", _ => OpenVoices())
-                .Show();
+                .AddAction(1, "声", "user-sound", _ => OpenVoices());
+            if (outfits.Length >= 2) menu.AddAction(2, "服装", "t-shirt", _ => OpenOutfits());
+            menu.Show();
+        }
+
+        // 服の一覧。声の一覧と同じく、Tray に RadioGroup と Radio で出す。行を押したら、その場で着せ替えて保存する。
+        // 服の表示を変えるだけで音声に関わらないので、返答と聞き取りは止めない。
+        void OpenOutfits()
+        {
+            var list = new ScrollView(ScrollViewMode.Vertical) { horizontalScrollerVisibility = ScrollerVisibility.Hidden, verticalScrollerVisibility = ScrollerVisibility.Hidden };
+            list.contentContainer.AddToClassList("companion-messages");
+            var group = new RadioGroup();
+            foreach (var item in outfits)
+            {
+                var radio = new Radio { label = item.label, key = item.id };
+                radio.clickable.clicked += () => SelectOutfit(item);
+                group.Add(radio);
+            }
+            group.SetValueWithoutNotify(outfit?.id);
+            list.Add(group);
+            ShowInTray(list);
+        }
+
+        void SelectOutfit(AvatarProfile.Outfit chosen)
+        {
+            if (outfit == chosen) return;
+            Wear(chosen);
+            PlayerPrefs.SetString(OutfitPrefsKey, chosen.id);
+            PlayerPrefs.Save();
+            Debug.Log($"[Outfit] 服を選んだ: {chosen.id}（{chosen.label}）");
         }
 
         // 声の一覧（ChatGPT の Settings > Voice、iPhone の設定 > Siri > 声 の、縦の一覧から 1 つ選ぶ型）を、履歴と同じ Tray に、

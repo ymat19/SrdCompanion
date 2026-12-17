@@ -43,7 +43,10 @@ namespace SrdCompanion
                 instance.GetComponent<Animator>().runtimeAnimatorController = animatorController;
                 modelController.ActivateAvatar(instance.gameObject, configureViseme: true);
                 instance.ShowMeshes();
-                AvatarProfile.Parse(profile.text).Apply(instance.gameObject);
+                var avatarProfile = AvatarProfile.Parse(profile.text);
+                avatarProfile.Apply(instance.gameObject);
+                // 表示と同じフレームで服を選ぶので、選ばない服が一瞬でも重なって描画されることはない。
+                screen.SetOutfits(instance.gameObject, avatarProfile);
                 AvatarReady.Invoke(instance.gameObject);
             }
             catch (Exception e)

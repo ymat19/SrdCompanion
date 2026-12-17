@@ -98,6 +98,33 @@
       "reason": "ツノと羽だけのメッシュ（頂点 1880 のうち 686 が Head、残りがすべて Wing_* の骨に乗り、ブレンドシェイプも Demon_horn_* と Demon_wing_* だけ）。オーナーの指摘で表示しない。"
     }
   ],
+  "defaultOutfit": "maid",
+  "outfits": [
+    {
+      "id": "maid",
+      "label": "メイド服",
+      "nodes": ["M_main", "M_skirt", "M_apron", "M_sleeve", "M_headdress", "M_garter", "M_shoes"],
+      "morphs": [
+        {
+          "mesh": "Imeris_body",
+          "name": "Shrink_Shoulder",
+          "weight": -50.0
+        },
+        {
+          "mesh": "Imeris_underwear_stocking",
+          "name": "Garter_x",
+          "weight": 100.0
+        }
+      ],
+      "source": "IMERIS_maid_ver1.02.zip の manual/4〜6.png。作者の手順は Shrink_Shoulder を 0 にする。VRM の Imeris_body には SDK3 の値の 50 が焼き込まれている（tools/outfit の CheckBakedBlendShapes）ので、-50 で 0 に戻す"
+    },
+    {
+      "id": "white",
+      "label": "ホワイトコスチューム",
+      "nodes": ["Imeris_costume_main", "Imeris_costume_top", "Imeris_nursecap", "Imeris_shoes", "Imeris_underwear_panty"],
+      "source": "メイド服の作者の手順書（manual/4.png）が、メイド服のときに Active を外すノードのうち、VRM にある 5 つ。名前は IMERIS_ver1.05.zip の ICON/White costume.png"
+    }
+  ],
   "faces": [
     {
       "name": "Niko",
@@ -702,6 +729,12 @@
       "renderMode": "TransparentWithZWrite",
       "renderQueueOffset": 0,
       "reason": "作者の VRM では 3000 で、MToon の TransparentWithZWrite の範囲（2501〜2550）の外。範囲に入れて、エモート（Transparent の 3000）より先に描く。作者の VRChat 用の lilToon でも、髪と下着（2450）はエモート（3000）より先に描かれる。"
+    },
+    {
+      "name": "Imeris_maid_mtoon",
+      "renderMode": "TransparentWithZWrite",
+      "renderQueueOffset": 0,
+      "reason": "メイド服の作者の lilToon（Transparent、ZWrite あり、renderQueue 2450）を、lilToon の「MToon(VRM)に変換」が TransparentWithZWrite の 3000 にした。髪と下着と同じく、MToon の範囲（2501〜2550）に入れて、エモート（3000）より先に描く。"
     }
   ]
 }
