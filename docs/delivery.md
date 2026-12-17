@@ -220,7 +220,7 @@ sequenceDiagram
 | /usr/local/lib/srdcompanion/ | 取得と実行のスクリプト、systemd の unit と timer | create.sh がコピーする |
 | /var/lib/srdcompanion/repo | main の backend/ だけを取得した浅いクローン | timer が毎回 main に合わせる |
 
-ホストを再作成した場合は、create.sh が最後に表示する公開鍵を [deploy/host/age-recipient.txt](../deploy/host/age-recipient.txt) に書き、main にプッシュする。backend-secrets が、その公開鍵で暗号文を再生成し、ホストは次回からシークレットを受け取れるようになる。会話履歴（Docker の名前付きボリューム）は、新しいホストには引き継がれず、失われる。履歴を保持する処理は、スクリプトに無い（どの操作で失われるかは、[backend.md](backend.md) の履歴の説明に書いている）。
+ホストを再作成した場合は、create.sh が最後に表示する公開鍵を [deploy/host/age-recipient.txt](../deploy/host/age-recipient.txt) に書き、main にプッシュする。backend-secrets が、その公開鍵で暗号文を再生成し、ホストは次回からシークレットを受け取れるようになる。会話履歴（Docker の名前付きボリューム history と、Claude Code のセッションを置く sessions）は、新しいホストには引き継がれず、失われる。履歴を保持する処理は、スクリプトに無い（どの操作で失われるかは、[backend.md](backend.md) の履歴の説明に書いている）。
 
 ## CI のバージョンの固定
 

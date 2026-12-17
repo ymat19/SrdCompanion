@@ -16,6 +16,7 @@ flowchart LR
     API["api :8000<br/>server.py（AIAvatarHttpServer）<br/>character.md・会話履歴（SQLite）"]:::config
     RELAY["relay :8001（外に出さない）<br/>relay.py（Claude Agent SDK）"]:::custom
     VOL[("ボリューム history<br/>/data/aiavatar.db")]:::stock
+    SES[("ボリューム sessions<br/>/data/claude（Claude Code のセッション）")]:::stock
   end
   CL["Claude（サブスクの OAuth トークン）"]:::stock
   AW["Aniwaffle 日本リージョン<br/>OpenAI 互換の /v1/audio/speech"]:::stock
@@ -25,6 +26,7 @@ flowchart LR
   RELAY --> CL
   API --> AW
   API --- VOL
+  RELAY --- SES
 ```
 
 | ファイル | 役割 |
@@ -129,6 +131,8 @@ character.md には、返答に付けるタグ（表情の [face:名前] と身�
 | LXC を削除して再作成する、別の VMID で作成する、rootfs が破損する | 消える（新しいホストには引き継がれない） |
 
 コンテナの再作成、down、volume prune、down -v の 4 つは、2026-12-15 に、ローカルの小規模な compose（名前付きボリュームが 1 つ）で実際に確認した。Docker の文書にも、次のように書かれている。`docker compose down` が既定で削除するのはコンテナとネットワークで、名前付きボリュームを削除するのは `-v` を付けたときである。`docker volume prune` が既定で削除するのは、名前の無いボリュームだけである。履歴が消えたあとに、アプリが以前の context_id を付けて送信した場合、サーバーにはその context_id の行が無いため、新しい context_id を生成する。エラーにはならず、新しい会話になる。
+
+relay のボリューム sessions（ホストでのボリューム名は、同じ規則で backend_sessions になる）も、上の表と同じ操作で残り、同じ操作で消える。ただし、`docker volume rm` の対象は backend_sessions に読み替える。sessions が消えると、api の SQLite に履歴が残っていても、relay の find_session は context_id のタグが付いたセッションを見つけられない。relay は予備のプロセスで新しいセッションを始めるので、Claude は前の内容を覚えていない。
 
 ## relay の作り
 
@@ -300,7 +304,7 @@ api の `GET /health` は、認証なしで呼び出せ、起動時の確認結�
 
 docker の既定のドライバ json-file は、ログをローテーションしないため、ホストのディスクを消費し続ける。そこで、Docker の推奨に従って local にしている。
 
-Sentry の Python SDK（sentry-sdk 3.1.0）は、既定では、要求の本文、要求元の IP、例外が発生した箇所のローカル変数、LLM の入出力まで送信する。どれも会話の内容か個人情報に当たるため、sentry_setup.py の data_collection で送信しないようにしている。ヘッダーは、名前に auth や token を含むもの（Authorization など）を、SDK が `[Filtered]` に置き換える。アクセスログ（uvicorn.access）の行には要求元の IP が含まれるため、Sentry のログにも、イベントのブレッドクラム（breadcrumb）にも含めない。AIAvatarKit は、会話の文を INFO のログに出力する。ただし、そのロガーはルートロガーの WARNING に従うため、INFO は出力されず、Sentry にも送信されない。ルートロガーのレベルを INFO に変更すると、会話が Sentry に送信される。
+Sentry の Python SDK（sentry-sdk 3.1.0）は、既定では、要求の本文、要求元の IP、例外が発生した箇所のローカル変数、LLM の入出力まで送信する。どれも会話の内容か個人情報に当たるため、sentry_setup.py の data_collection で送信しないようにしている。ヘッダーは、名前に auth や token を含むもの（Authorization など）を、SDK が `[Filtered]` に置き換える。アクセスログ（uvicorn.access）の行には要求元の IP が含まれるため、Sentry のログにも、イベントのブレッドクラム（breadcrumb）にも含めない。AIAvatarKit は、会話の文を INFO のログに出力する。ただし、そのロガーはルートロガーの WARNING に従うため、INFO は出力されず、Sentry にも送信されない。ルートロガーのレベルを INFO に変更すると、会話が Sentry に送信される。例外が 1 つある。aiavatar 0.9.2 の LLMService.remove_control_tags（sts/llm/base.py）は、返答の文に `<face`、`<animation`、`<language` などで始まり `>` で閉じない部分があると、その部分を WARNING で出力する（「Incomplete control tag omitted from voice text」）。この行は docker のログと Sentry のログに出る。character.md が指示するタグは `[face:名前]` の書式なので、この行が出るのは、Claude が `<face` などの書式で書いた場合だけである。
 
 アプリが送る sentry-trace と baggage のヘッダーは、SDK の FastAPI 連携が受け取り、api のイベントとログに同じ trace_id を付ける。api は、relay を呼び出すときにこのヘッダーを付け直すため、relay のイベントとログも同じ trace_id になる。トレース用のヘッダーを付けるのは、relay への呼び出しだけで、Aniwaffle への呼び出しには付けない。アプリのログとは、trace_id で照合する（`mise exec npm:sentry -- sentry log list tmp-on/<trace_id>`）。
 
