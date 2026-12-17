@@ -20,6 +20,12 @@ namespace SrdCompanion
         // 掛けて range にする係数。
         [SerializeField] float spotRangePerDistance;
 
+        // Rescale が書くもの。Fit で決める。
+        Material floorMaterial;
+        Vector2 floorSize;
+        Light spot;
+        float spotDistance;
+
         // worldPerBox は、Presence の中の 1 が、アバターの大きさでの何 m にあたるか。
         public void Fit(Transform watcher, Vector3 boxMin, Vector3 boxMax, float worldPerBox)
         {
@@ -39,10 +45,13 @@ namespace SrdCompanion
             // スポットは、合わせたときの見る人の位置（SRD の WatcherCamera）から、奥の壁の上から 3 分の 1 の高さへ向け、
             // 壁の上を明るく、下へ暗くする（room-gate2）。箱の手前の
             // 上の辺に置くと、奥の壁の上端に近すぎて、そこだけ白く飛んだ。
-            var spot = room.Find("Spot").GetComponent<Light>();
+            spot = room.Find("Spot").GetComponent<Light>();
             spot.transform.position = watcher.position;
             spot.transform.localRotation = Quaternion.LookRotation(new Vector3(center.x, boxMin.y + 0.7f * size.y, boxMax.z) - spot.transform.localPosition);
-            spot.range = spotRangePerDistance * worldPerBox * Vector3.Distance(spot.transform.localPosition, new Vector3(center.x, boxMin.y, boxMax.z));
+            spotDistance = Vector3.Distance(spot.transform.localPosition, new Vector3(center.x, boxMin.y, boxMax.z));
+            floorMaterial = room.Find("Floor").GetComponent<Renderer>().material;
+            floorSize = new Vector2(size.x, size.z);
+            Rescale(worldPerBox);
 
             // 壁は、R3 の暖かい白をそのまま環境光にする（左右の壁は、見る人の側からの光がほとんど当たらず、明るさを
             // 環境光で決めるため）。床は、色だけを暖かい白にし、明るさはシーンの既定の環境光（Skybox）にそろえる（床は
@@ -58,6 +67,15 @@ namespace SrdCompanion
                 block.CopySHCoefficientArraysFrom(new[] { sh });
                 room.Find(face).GetComponent<Renderer>().SetPropertyBlock(block);
             }
+        }
+
+        // 箱の寸法は変えずに、SRDViewSpaceScale だけが変わるとき（SrdViewSpaceFit が座る身振りの間に倍率を変える）に、毎フレーム
+        // 呼ばれる。世界の m で決まる床の柄とスポットの届く距離だけを当て直す。壁紙は箱に対して並べるので書かない。Fit の
+        // MaterialPropertyBlock、SphericalHarmonicsL2、Renderer.material の取得は割り当てを伴うので、ここでは行わない。
+        public void Rescale(float worldPerBox)
+        {
+            floorMaterial.mainTextureScale = floorSize * (worldPerBox / floorTextureSize);
+            spot.range = spotRangePerDistance * worldPerBox * spotDistance;
         }
 
         static void Place(Transform face, Vector3 position, Quaternion rotation, Vector2 size, Vector2 tiling)

@@ -35,6 +35,9 @@ namespace SrdCompanion
             public bool releaseLookAt;
             // 0 より大きければ、クリップの長さではなく、この秒数を身振りの長さとして登録する（AvatarGestures）。
             public float holdSec;
+            // true なら、椅子に座って再生する身振り。ビルド時のアバターの範囲（SrdViewSpaceFit.MeasureAnimation）に、clip を
+            // 数えない。座った姿勢は椅子の上にあり、ELF-MN1 では、座っている間だけ家具と一緒に View Space に収める（Item 62、Item 64）。
+            public bool seated;
         }
 
         // 待機（idleClip）、待機に混ぜるクリップ、身振りの順の一覧。待機は名前 idle の Motion にする。
