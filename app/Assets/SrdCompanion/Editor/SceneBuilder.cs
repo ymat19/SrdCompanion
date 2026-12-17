@@ -215,7 +215,8 @@ namespace SrdCompanion.Editor
                 ?? throw new InvalidOperationException($"部屋のプレハブ {RoomPrefabPath} の根に RoomFaces がない");
             // 壁紙は CI が素材リポジトリから .meta ごと写す。.meta が無いか guid が違うと、マテリアルの参照が切れたままビルドが
             // 進むので、ここで止める。
-            foreach (var face in room.GetComponentsInChildren<Renderer>(true))
+            // 家具（Furniture の子）は、テクスチャを使わないので確認しない。
+            foreach (var face in new[] { "Back", "Left", "Right", "Floor" }.Select(name => room.transform.Find(name).GetComponent<Renderer>()))
                 if (face.sharedMaterial == null || face.sharedMaterial.mainTexture == null)
                     throw new InvalidOperationException($"部屋の面 {face.name} のマテリアル {face.sharedMaterial?.name ?? "（無し）"} にテクスチャが無い（壁紙の .meta が写されていないか、guid が違う）");
 
