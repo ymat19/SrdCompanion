@@ -3,7 +3,7 @@
 default_platform(:ios)
 
 platform :ios do
-  # App Store 用の証明書とプロファイルを鍵束にインポートする。setup_ci が作る鍵束は既定の鍵束として残るので、
+  # App Store 用の証明書とプロファイルをキーチェーンにインポートする。setup_ci が作るキーチェーンは既定のキーチェーンとして残るので、
   # このあと別に起動する xcodebuild からもそのまま使える。
   lane :signing do
     bundle_id = ENV.fetch("BUNDLE_ID")
