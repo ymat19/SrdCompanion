@@ -5,6 +5,6 @@ httpx==0.29.0
 sentry-sdk==3.1.0
 sse-starlette==3.7.2
 uvicorn==0.56.0
-# aiavatar が import 時に読む silero-vad が torch を要る。PyPI の torch は CUDA 込みで数 GB あるので CPU 版にする。
+# aiavatar が import 時に読む silero-vad が torch を要る。PyPI の torch は CUDA 込みで数 GB あるので CPU 向けのビルドにする。
 --extra-index-url https://download.pytorch.org/whl/cpu
 torch==2.15.0+cpu

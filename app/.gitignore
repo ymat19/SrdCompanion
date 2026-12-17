@@ -11,7 +11,7 @@
 .idea/
 /fastlane/report.xml
 /fastlane/README.md
-# manifest.json で git の版をタグで固定しているので、解決の結果は lock がなくても変わらない。
+# manifest.json で git のリビジョンをタグで固定しているので、解決の結果は lock がなくても変わらない。
 /Packages/packages-lock.json
 # CI がビルドのたびに作る物（シーン、AnimatorController）。
 /Assets/Generated/

@@ -1,6 +1,6 @@
 # シークレットは、サービスごとのファイル（$SECRETS_DIR/api.env と relay.env）から env_file の format: raw で渡す。
 # raw は値を展開も解釈もしないので、$ や引用符を含む値もそのまま渡る（Compose 2.30 から）。
-# 自宅のホストでは deploy.sh が、復号したファイルの置き場所 SECRETS_DIR と、版のタグ BACKEND_TAG を渡す。
+# 自宅のホストでは deploy.sh が、復号したファイルの置き場所 SECRETS_DIR と、バージョンのタグ BACKEND_TAG を渡す。
 x-backend: &backend
   image: ghcr.io/ymat19/srdcompanion-backend:${BACKEND_TAG:-latest}
   restart: unless-stopped

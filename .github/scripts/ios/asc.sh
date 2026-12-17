@@ -5,7 +5,7 @@ set -euo pipefail
 venv="$RUNNER_TEMP/asc-venv"
 if [ ! -x "$venv/bin/python" ]; then
   python3 -m venv "$venv"
-  # 版とハッシュは asc-requirements.txt で固定する（mise exec -- uv pip compile --universal --generate-hashes で作る）。
+  # バージョンとハッシュは asc-requirements.txt で固定する（mise exec -- uv pip compile --universal --generate-hashes で作る）。
   "$venv/bin/pip" install --quiet --require-hashes --only-binary :all: -r "$(dirname "$0")/asc-requirements.txt"
 fi
 exec "$venv/bin/python" -I "$(dirname "$0")/asc.py" "$@"

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# CI で Unity をコンテナ（unityci/editor）の中で動かす。版は app/ProjectSettings/ProjectVersion.txt に従う。
+# CI で Unity をコンテナ（unityci/editor）の中で動かす。バージョンは app/ProjectSettings/ProjectVersion.txt に従う。
 # 使い方: unity.sh pull-start|pull-wait|activate|build|return
 #   activate は UNITY_EMAIL・UNITY_PASSWORD・UNITY_LICENSE を、return は前の 2 つを使う。
 #   build は BUILD_NUMBER・AVATAR_NAME・BUNDLE_ID・TEAM_ID・BACKEND_URL・APP_TOKEN・SENTRY_DSN_APP を Unity に渡し、Xcode プロジェクトを

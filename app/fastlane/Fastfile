@@ -3,7 +3,7 @@
 default_platform(:ios)
 
 platform :ios do
-  # 配布用の証明書とプロファイルを鍵束に入れる。setup_ci の鍵束は既定の鍵束として残るので、
+  # App Store 用の証明書とプロファイルを鍵束にインポートする。setup_ci が作る鍵束は既定の鍵束として残るので、
   # このあと別に起動する xcodebuild からもそのまま使える。
   lane :signing do
     bundle_id = ENV.fetch("BUNDLE_ID")
@@ -22,7 +22,7 @@ platform :ios do
     end
   end
 
-  # 書き出しは署名の素材がない Linux で行うので、プロファイルはここで当てる。xcodebuild の引数で
+  # Unity が Xcode プロジェクトをエクスポートするのは、署名の素材がない Linux 上なので、プロファイルはここで当てる。xcodebuild の引数で
   # PROVISIONING_PROFILE_SPECIFIER を渡すと UnityFramework にも効いてしまうので、Unity-iPhone にだけ当てる。
   lane :apply_signing do
     update_code_signing_settings(

@@ -43,7 +43,7 @@ done
 
 cd "$src/backend"
 SECRETS_DIR=$run BACKEND_TAG="tree-$tree" docker compose up -d --remove-orphans
-# 版のタグが付いたイメージは prune では消えないので、いまの版以外のタグを外してから消す。
+# バージョンのタグが付いたイメージは prune では消えないので、いまのバージョン以外のタグを外してから消す。
 docker images --format '{{.Repository}}:{{.Tag}}' "$image" | awk -v keep="$image:tree-$tree" '/:tree-/ && $0 != keep' \
   | xargs -r docker rmi > /dev/null
 docker image prune -f >/dev/null

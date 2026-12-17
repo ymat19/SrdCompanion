@@ -4,7 +4,7 @@
 # IL2CPP は自前のビルドシステムでコンパイラを直に呼ぶので、Xcode の CC/CXX の差し替えでは挟めない。
 # Unity のエクスポートの後処理が、Xcode の実行スクリプトをこの環境変数を読む形に書き換えている。
 set -euo pipefail
-# ccache は公式の macOS 版（ユニバーサルバイナリ）を版とハッシュを固定して取る。brew では版を固定できない。
+# ccache は、ccache/ccache の GitHub Releases にある macOS のユニバーサルバイナリを、バージョンとハッシュを固定してダウンロードする。brew ではバージョンを固定できない。
 version=4.14.4
 sha256=de1429cbcd37d761c5b01153aa99f6f7df7b9a6796d0bd6661bea72782954c72
 curl -fsSL -o "$RUNNER_TEMP/ccache.tar.gz" "https://github.com/ccache/ccache/releases/download/v$version/ccache-$version-darwin.tar.gz"

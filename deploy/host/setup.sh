@@ -13,7 +13,7 @@ export DEBIAN_FRONTEND=noninteractive
 apt-get update
 apt-get install -y --no-install-recommends ca-certificates curl git age avahi-daemon libnss-mdns
 
-# Docker は、Docker の公式の apt リポジトリから、版を固定してインストールする（docs.docker.com の Debian へのインストール手順）。
+# Docker は、Docker 社が提供する apt リポジトリから、バージョンを固定してインストールする（docs.docker.com の Debian へのインストール手順）。
 # Debian の docker-compose（trixie は 2.26）は、シークレットのファイルを展開せずに渡す env_file の format: raw（Compose 2.30 から）を読めない。
 docker_version=5:29.10.2-1~debian.13~trixie
 compose_version=5.8.1-1~debian.13~trixie
