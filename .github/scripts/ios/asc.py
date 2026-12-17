@@ -133,18 +133,23 @@ def wait_distributed(number):
     a = app()
     groups = call("GET", f"apps/{a['id']}/betaGroups")["data"]
     start = time.time()
-    valid_at = state = internal = uploaded = reason = None
+    valid_at = state = internal = included = uploaded = reason = None
     while True:
         # アップロードするジョブが失敗したら、アップロードされないビルドを待ち続けない。
         if job_conclusion(os.environ["SHIP_JOB"]) in ("failure", "cancelled", "timed_out"):
             raise SystemExit(f"{os.environ['SHIP_JOB']} ジョブが失敗した")
         data = call("GET", "builds", **{"filter[app]": a["id"], "filter[version]": number, "include": "buildBetaDetail"})
         if data["data"]:
-            attrs = data["data"][0]["attributes"]
-            state, uploaded = attrs.get("processingState"), attrs.get("uploadedDate")
+            build = data["data"][0]
+            state, uploaded = build["attributes"].get("processingState"), build["attributes"].get("uploadedDate")
             detail = next((i for i in data.get("included", []) if i["type"] == "buildBetaDetails"), None)
-            internal = detail["attributes"].get("internalBuildState") if detail else None
-        print(f"{time.strftime('%H:%M:%S', time.gmtime())} processing={state} internal={internal}", flush=True)
+            included = detail["attributes"].get("internalBuildState") if detail else None
+            # 成否は include=buildBetaDetail の included ではなく、builds/{id}/buildBetaDetail で判定する。included は
+            # 遅れて埋まり、ビルド 471 では、このエンドポイントが IN_BETA_TESTING を返したときも空だった（Item 60）。
+            # included は、2 つの照会の差を確認するためにログにだけ出す。
+            internal = call("GET", f"builds/{build['id']}/buildBetaDetail")["data"]["attributes"].get("internalBuildState")
+        print(f"{time.strftime('%H:%M:%S', time.gmtime())} processing={state} internal={internal}（buildBetaDetail）"
+              f" included={included}（include=buildBetaDetail）", flush=True)
         if state == "VALID" and valid_at is None:
             valid_at = time.time()
         if internal == "IN_BETA_TESTING":
