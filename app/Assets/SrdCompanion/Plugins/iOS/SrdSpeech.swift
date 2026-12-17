@@ -268,7 +268,9 @@ final class SrdSpeech: @unchecked Sendable {
     // 最後に区切りを始めた位置（そのときの pipelineFedEnd）。VAD が、これより前に終わった区間を返しても区切らない。
     private var lastFinishTarget: Double = 0
     private var lastTurnWordEnd: Double = 0
-    // いまの発話の最初の語の始まり（最短と比べるのに使う）。
+    // いまの発話の、本文用の確定の最初の語の始まり（最短と比べるのに使う）。bodyWordEnd と同時に値を持ち、同時に nil になる。
+    // 表示用の結果を使わないのは、volatile の結果の audioTimeRange が、解析器に渡した音声の先頭からいまの位置までの 1 語に
+    // なり、始まりが前の区切りの位置に戻るため（ビルド 463 で、0.30 秒の発話を 11516.34 秒と数えた）。
     private var utteranceStart: Double?
     // いまの発話が始まった位置（resetUtterance の boundary）。carry では進めない。VAD がこの発話を検出したかを、ここより後の
     // 「開始」で見る。
@@ -1533,6 +1535,16 @@ final class SrdSpeech: @unchecked Sendable {
         return "渡し直した区間 \(Self.seconds(carried.start))〜\(Self.seconds(carried.end)) 秒（\(when)）: 新しい解析器 語 \(carried.newWords.count) 件・文字 \(carried.newChars)、前の解析器 語 \(carried.oldWords.count) 件・文字 \(carried.oldChars)、時刻の重なる語 \(overlapping) 件"
     }
 
+    // lock の中で呼ぶ。いまの発話の長さ（本文用の確定の、最初の語の始まりから最後の語の終わりまで）。本文用の確定が無ければ nil。
+    private var speechSeconds: Double? {
+        guard let start = utteranceStart, let end = bodyWordEnd else { return nil }
+        return end - start
+    }
+
+    private static func speechNote(_ speech: Double?) -> String {
+        speech.map { "\(seconds($0)) 秒" } ?? "なし"
+    }
+
     // lock の中で呼ぶ。いまの発話の最後の語の終わり。語がまだ無ければ nil。
     private var lastWordEnd: Double? {
         [displayFinalWordEnd, volatileWordEnd, bodyWordEnd].compactMap { $0 }.max()
@@ -1554,10 +1566,10 @@ final class SrdSpeech: @unchecked Sendable {
         return (piece.start, piece.end)
     }
 
-    // 発話の最初の語なら、始まりを覚え、直前の区切りから quickNextUtteranceSeconds 以内なら、その間を返す（区切りが
-    // 早すぎた形の目印）。lock の中で、語の終わりを更新する前に呼ぶ。
+    // 本文用の確定の最初の語なら、始まりを覚え、直前の区切りから quickNextUtteranceSeconds 以内なら、その間を返す（区切りが
+    // 早すぎた形の目印）。lock の中で呼ぶ。
     private func noteUtteranceStart(_ start: Double) -> String? {
-        guard lastWordEnd == nil else { return nil }
+        guard utteranceStart == nil else { return nil }
         utteranceStart = start
         guard let turnAt = lastTurnAt else { return nil }
         lastTurnAt = nil
@@ -1616,11 +1628,9 @@ final class SrdSpeech: @unchecked Sendable {
             lock.unlock()
             return
         }
-        var startNote: String?
         var carryNote: String?
         let span = wordSpan(piece)
-        if let span {
-            startNote = noteUtteranceStart(span.start)
+        if span != nil {
             carryNote = noteFirstResultAfterCarry()
         }
         if piece.isFinal {
@@ -1638,9 +1648,6 @@ final class SrdSpeech: @unchecked Sendable {
         let changed = shown != shownText
         shownText = shown
         lock.unlock()
-        if let startNote {
-            emit("turnInfo", startNote)
-        }
         if let carryNote {
             emit("turnInfo", carryNote)
         }
@@ -1865,12 +1872,12 @@ final class SrdSpeech: @unchecked Sendable {
                 // finishTurn の .failed で送る場合と同じく、保持を空にして渡し直さない。区切りを始めたあとの pending は残し、
                 // 新しい解析器に渡す。送るかは、正常な区切りの .empty と .short と同じ規則で決める。
                 let text = bodyTexts.joined().trimmingCharacters(in: .whitespacesAndNewlines)
-                let speech = lastWordEnd.map { $0 - (utteranceStart ?? $0) } ?? 0
-                let detail = "発話の長さ \(Self.seconds(speech)) 秒（ChatdollKit の最短 \(Self.seconds(finishingMinSpeech)) 秒）。確定 \(bodyTexts.count) 件 \(text.count) 文字"
+                let speech = speechSeconds
+                let detail = "発話の長さ \(Self.speechNote(speech))（ChatdollKit の最短 \(Self.seconds(finishingMinSpeech)) 秒）。確定 \(bodyTexts.count) 件 \(text.count) 文字"
                 let notSent: String?
                 if text.isEmpty {
                     notSent = "区切ったが確定の文字が無いので送らない（表示していた文字 \(shownText.count)）。前に解析器を失ってから本文用の確定が増えていない。\(detail)"
-                } else if speech < finishingMinSpeech {
+                } else if (speech ?? 0) < finishingMinSpeech {
                     notSent = "区切ったが、発話が ChatdollKit の最短に満たないので送らない。前に解析器を失ってから本文用の確定が増えていない。\(detail)"
                 } else {
                     notSent = nil
@@ -2057,12 +2064,12 @@ final class SrdSpeech: @unchecked Sendable {
             maxGap = max(maxGap ?? gap, gap)
             if gap >= Self.longGapSeconds { longGaps += 1 }
         }
-        // 発話の長さは、最初の語の始まりから最後の語の終わりまで。ChatdollKit の RecordingSession が最短と比べる長さ
-        // （録音の始まりから止めるまでの長さから、最後の無音を引いたもの）に当たる。
-        let speech = (target - rawSilence) - (utteranceStart ?? (target - rawSilence))
+        // 発話の長さは、本文用の確定の最初の語の始まりから最後の語の終わりまで。ChatdollKit の RecordingSession が最短と比べる
+        // 長さ（録音の始まりから止めるまでの長さから、最後の無音を引いたもの）に当たる。
+        let speech = speechSeconds
         var info = "区切った条件 \(vadEnd == nil ? "checkTurn" : "VAD")。finalizeAndFinishThroughEndOfInput() から結果の列の終わりまで \(Self.seconds(finishSeconds)) 秒。"
             + "最後の語の終わりから \(Self.seconds(silence)) 秒の無音（ChatdollKit の無音 \(Self.seconds(chatdollKitSilence)) 秒）。"
-            + "発話の長さ \(Self.seconds(speech)) 秒（ChatdollKit の最短 \(Self.seconds(minSpeech)) 秒）。"
+            + "発話の長さ \(Self.speechNote(speech))（ChatdollKit の最短 \(Self.seconds(minSpeech)) 秒）。"
             + "確定 \(count) 件 \(text.count) 文字。語と語の間の無音の最大 \(maxGap.map(Self.seconds) ?? "なし") 秒、"
             + "\(Self.seconds(Self.longGapSeconds)) 秒以上の間 \(longGaps) 回。"
             + "語の終わりの取り方: audioTimeRange \(wordEndFromAttribute) 件、Result.range \(wordEndFromRange) 件。"
@@ -2088,7 +2095,7 @@ final class SrdSpeech: @unchecked Sendable {
             outcome = .carry
         } else if text.isEmpty {
             outcome = .empty
-        } else if speech < minSpeech {
+        } else if (speech ?? 0) < minSpeech {
             outcome = .short
         } else {
             outcome = .send
@@ -2163,7 +2170,7 @@ final class SrdSpeech: @unchecked Sendable {
             let ended = "解析器を終えるのに失敗し、前に解析器を失ってから本文用の確定が増えていない"
             if text.isEmpty {
                 emit("turnInfo", "区切ったが確定の文字が無いので送らない（表示していた文字 \(shownChars)）。\(ended)。\(info)")
-            } else if speech < minSpeech {
+            } else if (speech ?? 0) < minSpeech {
                 emit("turnInfo", "区切ったが、発話が ChatdollKit の最短に満たないので送らない。\(ended)。\(info)")
             } else {
                 emit("turnInfo", "\(ended)ので、受け取っていた確定を送る。\(info)")
