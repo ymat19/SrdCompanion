@@ -44,8 +44,29 @@ namespace SrdCompanion
         // 0 に戻るので、Disconnect が画面の増減を起こすと、接続と Normal の失敗を際限なく繰り返しうるため。
         // 0 に戻すのは、Normal の成功と、台数 0 の知らせ（ELF-MN1 の電源を切ったか、ケーブルを抜いた）だけである。
         int normalFailures;
-        // SrdScreenDisplay.mm に最後に知らせた、Session があるか。
-        bool nativeConnected;
+        // Item 42: バックグラウンドに回ったときに接続していたか。前面に戻ったら、Session が無ければつなぎ直す。
+        bool connectedAtBackground;
+        // willEnterForeground を受け、つなぎ直すかを次の Update で判断する。
+        bool foregroundCheckPending;
+
+        // SrdScreenDisplay.mm の通知の種類。SrdScreenDisplay.mm の enum と同じ順序。
+        enum Notice
+        {
+            didEnterBackground,
+            willEnterForeground,
+            didBecomeActive,
+            protectedDataWillBecomeUnavailable,
+            protectedDataDidBecomeAvailable,
+            UIScreenDidConnect,
+            UIScreenDidDisconnect,
+        }
+
+        delegate void NoticeCallback(int kind, int protectedDataAvailable);
+
+        // ネイティブに渡した関数ポインタが GC で回収されないよう、static に保持する。
+        static readonly NoticeCallback Callback = OnNotice;
+
+        static SrdDisplaySwitch instance;
 
         void Start()
         {
@@ -59,6 +80,10 @@ namespace SrdCompanion
             SRDApplicationContext.AddDeviceConnectionEventListener(OnDeviceCount);
             SRDApplicationContext.AddSRDErrorOccurredEventListener(OnError);
             Application.quitting += OnQuitting;
+            instance = this;
+#if UNITY_IOS && !UNITY_EDITOR
+            SrdScreenDisplay_SetCallback(Callback);
+#endif
         }
 
         void OnDestroy()
@@ -67,6 +92,7 @@ namespace SrdCompanion
             SRDApplicationContext.RemoveDeviceConnectionEventListener(OnDeviceCount);
             SRDApplicationContext.RemoveSRDErrorOccurredEventListener(OnError);
             Application.quitting -= OnQuitting;
+            if (instance == this) instance = null;
         }
 
         // Item 40: 接続に失敗した起動の直前の起動が、なぜ終わったかを見分けるため。Swift の通知（willTerminate）から出すと、
@@ -222,7 +248,7 @@ namespace SrdCompanion
             SetAutoLaunch();
         }
 
-        // Item 42: 前の起動やバックグラウンドで送った BlackScreen が、ELF-MN1 に残っているかを見るためのログ。
+        // Item 42: ビルド 459、460 がバックグラウンドで送った BlackScreen が、ELF-MN1 に残っているかを見るためのログ。
         void LogScreenDisplayMode()
         {
             try
@@ -237,7 +263,7 @@ namespace SrdCompanion
         }
 
         // Item 42: ELF-MN1 の表示モードを、アプリの出力（Normal）に戻す。BlackScreen が ELF-MN1 に残っていると、接続しても
-        // アバターが表示されないので、接続のたびと、バックグラウンドから戻るたびに呼ぶ。戻せなかったら、接続の失敗と同じく
+        // アバターが表示されないので、接続のたびに呼ぶ。戻せなかったら、接続の失敗と同じく
         // 端末の画面に戻してつなぎ直す（接続したまま黒が続く状態を作らない）。
         bool SetNormal(string trigger)
         {
@@ -286,44 +312,53 @@ namespace SrdCompanion
             TryConnect($"Normal に戻せなかったあとのリトライ {failures}/{RetryDelays.Length}");
         }
 
-        // Item 42: バックグラウンドの間は、Unity のフレームが進まず、Update も呼ばれない（Trampoline が didEnterBackground で
-        // display link を止める）。そのため、SrdScreenDisplay.mm が BlackScreen を送ったあとの最初の Update は、前面に
-        // 戻ったあとである。OnApplicationPause(false) を使わないのは、Behavior in Background が Custom のとき、Trampoline が
-        // UnityPause を呼ばず、OnApplicationPause が送られない可能性が高いため。
+        // Item 42: スリープとホーム画面を区別できるかを調べるためのログ。SrdScreenDisplay.mm が、通知を受けてメインキューから呼ぶ。
+        // Unity のフレームの外で呼ばれるので、GameObject を有効にする処理（TryConnect）は呼ばず、次の Update に回す。
+        [AOT.MonoPInvokeCallback(typeof(NoticeCallback))]
+        static void OnNotice(int kind, int protectedDataAvailable)
+        {
+            if (instance == null) return;
+            instance.LogNotice((Notice)kind, protectedDataAvailable != 0);
+        }
+
+        void LogNotice(Notice notice, bool protectedDataAvailable)
+        {
+            var active = manager.IsConnectionActive;
+            var line = $"[SRD] アプリの通知: {notice}、isProtectedDataAvailable {protectedDataAvailable}、接続 {active}";
+            if (notice == Notice.didEnterBackground)
+            {
+                connectedAtBackground = active;
+                if (active) line += $"、{ReadScreenDisplayMode()}";
+            }
+            else if (notice == Notice.willEnterForeground && connectedAtBackground)
+            {
+                connectedAtBackground = false;
+                foregroundCheckPending = true;
+            }
+            Debug.Log(line);
+        }
+
+        string ReadScreenDisplayMode()
+        {
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            try
+            {
+                var ok = manager.GetScreenDisplayMode(out var mode);
+                return $"表示モード {mode}（結果 {ok}、{watch.Elapsed.TotalMilliseconds:F1} ms）";
+            }
+            catch (Exception e)
+            {
+                return $"表示モードを読めなかった（{e.GetType().Name}: {e.Message}、{watch.Elapsed.TotalMilliseconds:F1} ms）";
+            }
+        }
+
+        // バックグラウンドに回ったときに接続していて、前面に戻ったときに Session が無ければ、つなぎ直す。
         void Update()
         {
-            // Session は、Release を通らずに無くなることがある（SRDManagerBase.Update が CheckSystemError の失敗で Disconnect を呼ぶ）。
-            // Release と OnReady で知らせる代わりに、毎フレーム IsConnectionActive に合わせ、変わったときだけ知らせる。
-            var active = manager.IsConnectionActive;
-            if (active != nativeConnected)
-            {
-                nativeConnected = active;
-                SetNativeConnected(active);
-            }
-            if (!TakeBlackResult(out var result, out var milliseconds)) return;
-            Debug.Log($"[SRD] バックグラウンドに回ったときに BlackScreen を送った: 結果 {(SrdXrResult)result}、{milliseconds:F1} ms");
-            if (manager.IsConnectionActive)
-                SetNormal("前面に戻った");
-            else if (SRDApplicationContext.ConnectedDeviceCount > 0 && Display.displays.Length >= 2)
+            if (!foregroundCheckPending) return;
+            foregroundCheckPending = false;
+            if (!manager.IsConnectionActive && SRDApplicationContext.ConnectedDeviceCount > 0 && Display.displays.Length >= 2)
                 TryConnect("前面に戻った");
-        }
-
-        static void SetNativeConnected(bool connected)
-        {
-#if UNITY_IOS && !UNITY_EDITOR
-            SrdScreenDisplay_SetConnected(connected ? 1 : 0);
-#endif
-        }
-
-        static bool TakeBlackResult(out int result, out double milliseconds)
-        {
-#if UNITY_IOS && !UNITY_EDITOR
-            return SrdScreenDisplay_TakeBlackResult(out result, out milliseconds) != 0;
-#else
-            result = 0;
-            milliseconds = 0;
-            return false;
-#endif
         }
 
         // ELF-MN1 の電源を入れたときに iOS が起動するアプリを、ELF-MN1 に設定する。Session がある間（OnReady から
@@ -390,10 +425,7 @@ namespace SrdCompanion
         static extern string SrdScreen_Describe();
 
         [DllImport("__Internal")]
-        static extern void SrdScreenDisplay_SetConnected(int connected);
-
-        [DllImport("__Internal")]
-        static extern int SrdScreenDisplay_TakeBlackResult(out int result, out double milliseconds);
+        static extern void SrdScreenDisplay_SetCallback(NoticeCallback callback);
 #endif
 
         void Release(string reason)

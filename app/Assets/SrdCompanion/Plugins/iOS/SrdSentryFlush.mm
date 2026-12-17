@@ -8,7 +8,7 @@
 // （UnityAppController.mm の applicationWillResignActive と applicationDidEnterBackground）。
 //
 // observer の中では C# を呼ばず、メインキューに積むだけで戻る。observer の中で待つと、同じ通知を受ける
-// SrdScreenDisplay.mm（ELF-MN1 を黒一色にする処理）が、呼ばれる順序によって遅れるため。
+// SrdScreenDisplay.mm（スリープの調査のログ）が、呼ばれる順序によって遅れるため。
 // Flush の完了は C# がスレッドプールで受け、SrdSentryFlush_EndTask でタスクを終える。
 //
 // バックグラウンドのタスクは、始めるたびに識別子を集合に入れ、Flush の完了か expirationHandler の早い方で 1 回だけ終える。

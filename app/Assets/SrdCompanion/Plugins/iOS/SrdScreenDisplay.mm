@@ -2,26 +2,44 @@
 #include <stdint.h>
 #include "LifeCycleListener.h"
 
-// Item 42。アプリがバックグラウンドに回ったら、ELF-MN1 の表示を黒一色にする。
-// C# の PortraitSRDManager.SetScreenDisplayMode を使わないのは、didEnterBackground の時点で C# が動かないため。
-// このアプリは Behavior in Background が Custom（ProjectConfig.cs）で、Trampoline は willResignActive で UnityPause を呼ばず、
-// didEnterBackground で display link を止める（UnityAppController.mm の applicationDidEnterBackground）。
-// willResignActive で黒にすると、コントロールセンターを開いただけでも、前面にあるアプリのアバターが消える。
-// そこで Unity の LifeCycleListener で didEnterBackground を受け、SetScreenDisplayMode が iOS で最終的に呼ぶ
-// ネイティブの関数を、同じ引数で呼ぶ（SRD プラグイン v3.0.0.11040 の SRDMobileRuntimeAdapter.SetScreenDisplaySelect）。
-// SRD プラグインを更新したら、SRDMobileRuntimeAdapter.cs の DllImport の宣言と、引数と戻り値を読み比べる。
-extern "C" int32_t SrdXrSetScreenDisplaySelect(uint32_t select_mode);
+// Item 42。電源ボタンでスリープにしたときと、ホーム画面に移ったときを、アプリが区別できるかを調べるためのログ。
+// アプリのライフサイクル、データ保護（ロック）、UIScreen の通知を受け、C# の SrdDisplaySwitch のコールバックに渡す。
+// 表示モードの読み出しは、C# が SRD プラグインの公開の API（PortraitSRDManager.GetScreenDisplayMode）で行う。
+// C# の OnApplicationPause を使わないのは、このアプリの Behavior in Background が Custom（ProjectConfig.cs）で、
+// iOS では送られないため（SrdSentryFlush.mm と同じ）。
+//
+// observer の中では C# を呼ばず、通知の時点の isProtectedDataAvailable を読んで、メインキューに積むだけで戻る。
+// 同じ通知を受ける SrdSentryFlush.mm を、呼ばれる順序によって遅らせないためである。
+// UIScreenDidConnectNotification などは Apple が deprecated にしているが、SRD プラグインのネイティブが判定に使うのが
+// [UIScreen screens] なので、SrdScreenLog.mm と同じ通知を受ける。
 
-// PortraitSRDManager.SRDScreenDisplayMode.BlackScreen の値。
-static const uint32_t kSrdBlackScreen = 1;
+typedef void (*SrdScreenDisplayCallback)(int32_t kind, int32_t protectedDataAvailable);
 
-// SrdDisplaySwitch が、PortraitSRDManager.IsConnectionActive に合わせて知らせる。PortraitSRDManager は Session が無いと
-// SetScreenDisplayMode を呼ぶ前に例外を投げるので、ここでも Session が無いときは呼ばない。
-// 読み書きは、どれもメインスレッドで行う（LifeCycleListener の通知と、Unity の C#）。
-static bool srdConnected;
-static bool srdBlackSent;
-static int32_t srdBlackResult;
-static double srdBlackMs;
+// C# の SrdDisplaySwitch.Notice と同じ順序。
+enum
+{
+    kSrdNoticeDidEnterBackground = 0,
+    kSrdNoticeWillEnterForeground,
+    kSrdNoticeDidBecomeActive,
+    kSrdNoticeProtectedDataWillBecomeUnavailable,
+    kSrdNoticeProtectedDataDidBecomeAvailable,
+    kSrdNoticeScreenDidConnect,
+    kSrdNoticeScreenDidDisconnect,
+};
+
+// 読み書きは、どれもメインスレッドで行う（通知の observer、メインキュー、Unity の C#）。
+static SrdScreenDisplayCallback noticeCallback;
+
+static void SrdScreenDisplayNotify(int32_t kind)
+{
+    if (noticeCallback == NULL)
+        return;
+    int32_t available = UIApplication.sharedApplication.isProtectedDataAvailable ? 1 : 0;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (noticeCallback != NULL)
+            noticeCallback(kind, available);
+    });
+}
 
 @interface SrdScreenDisplay : NSObject<LifeCycleListener>
 @end
@@ -33,32 +51,41 @@ static double srdBlackMs;
     static SrdScreenDisplay* listener;
     listener = [SrdScreenDisplay new];
     UnityRegisterLifeCycleListener(listener);
+    // Unity の LifeCycleListener と AppDelegateListener は、データ保護と UIScreen の通知を扱わない。
+    // UIScreen の通知を出すスレッドは Apple の文書に無いので、メインキューで受ける。
+    NSDictionary<NSNotificationName, NSNumber*>* notices = @{
+        UIApplicationProtectedDataWillBecomeUnavailable: @(kSrdNoticeProtectedDataWillBecomeUnavailable),
+        UIApplicationProtectedDataDidBecomeAvailable: @(kSrdNoticeProtectedDataDidBecomeAvailable),
+        UIScreenDidConnectNotification: @(kSrdNoticeScreenDidConnect),
+        UIScreenDidDisconnectNotification: @(kSrdNoticeScreenDidDisconnect),
+    };
+    for (NSNotificationName name in notices)
+    {
+        int32_t kind = notices[name].intValue;
+        [NSNotificationCenter.defaultCenter addObserverForName: name object: nil queue: NSOperationQueue.mainQueue usingBlock: ^(NSNotification* notification) {
+            SrdScreenDisplayNotify(kind);
+        }];
+    }
 }
 
 - (void)didEnterBackground:(NSNotification*)notification
 {
-    if (!srdConnected)
-        return;
-    NSTimeInterval startedAt = NSProcessInfo.processInfo.systemUptime;
-    srdBlackResult = SrdXrSetScreenDisplaySelect(kSrdBlackScreen);
-    srdBlackMs = (NSProcessInfo.processInfo.systemUptime - startedAt) * 1000;
-    srdBlackSent = true;
+    SrdScreenDisplayNotify(kSrdNoticeDidEnterBackground);
+}
+
+- (void)willEnterForeground:(NSNotification*)notification
+{
+    SrdScreenDisplayNotify(kSrdNoticeWillEnterForeground);
+}
+
+- (void)didBecomeActive:(NSNotification*)notification
+{
+    SrdScreenDisplayNotify(kSrdNoticeDidBecomeActive);
 }
 
 @end
 
-extern "C" void SrdScreenDisplay_SetConnected(int32_t connected)
+extern "C" void SrdScreenDisplay_SetCallback(SrdScreenDisplayCallback callback)
 {
-    srdConnected = connected != 0;
-}
-
-// BlackScreen を送っていれば 1 を返し、結果を渡して、保持した値を消す。送っていなければ 0 を返す。
-extern "C" int32_t SrdScreenDisplay_TakeBlackResult(int32_t* result, double* milliseconds)
-{
-    if (!srdBlackSent)
-        return 0;
-    *result = srdBlackResult;
-    *milliseconds = srdBlackMs;
-    srdBlackSent = false;
-    return 1;
+    noticeCallback = callback;
 }

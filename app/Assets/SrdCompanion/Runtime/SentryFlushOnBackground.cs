@@ -14,7 +14,7 @@ namespace SrdCompanion
     // OnApplicationPause を使わないのは、Behavior in Background が Custom のとき iOS では送られないため（SrdSentryFlush.mm）。
     //
     // SentrySdk.Flush(TimeSpan) を使わないのは、メインスレッドを最大 Timeout 止め、その間に前面に戻ると、聞き取りの再開と
-    // ELF-MN1 を Normal に戻す処理が遅れるため。FlushAsync をスレッドプールで始め、メインスレッドでは完了を待たない。
+    // ELF-MN1 のつなぎ直しが遅れるため。FlushAsync をスレッドプールで始め、メインスレッドでは完了を待たない。
     public sealed class SentryFlushOnBackground : MonoBehaviour
     {
         static readonly TimeSpan Timeout = TimeSpan.FromSeconds(2);
