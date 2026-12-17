@@ -250,13 +250,16 @@ namespace SrdCompanion.Editor
                 profile.Apply(instance.gameObject);
                 // 服装（outfits）は着せ替えずに、全部の服を表示したまま数える。実行時に服を替えても、SrdViewSpaceFit は大きさを
                 // 当て直さない（表示の途中では大きさを変えない）ので、どの服でも箱からはみ出さない範囲にする。
-                var extent = SrdViewSpaceFit.MeasureAnimation(instance.gameObject);
+                var seated = profile.gestures.Where(g => g.seated)
+                    .SelectMany(g => new[] { g.clip, g.upperClip }.Where(p => !string.IsNullOrEmpty(p)))
+                    .Select(AnimatorBuilder.Load).ToHashSet();
+                var extent = SrdViewSpaceFit.MeasureAnimation(instance.gameObject, skip: seated);
                 // 返答のタグで出す表情（エモートの記号は頭の横に出る）も、身振りの全部の姿勢で数えに入れる。記号ごとに
                 // 別の頂点なので、全部を同時に 100 にして 1 周で数える。
                 if (profile.faces.Length > 0)
                 {
                     profile.SetFaceMorphs(instance.gameObject, 100f);
-                    var withFaces = SrdViewSpaceFit.MeasureAnimation(instance.gameObject, "（表情つき）");
+                    var withFaces = SrdViewSpaceFit.MeasureAnimation(instance.gameObject, "（表情つき）", seated);
                     Debug.Log($"[SRD] 表情をすべて出したときの範囲: {withFaces.size:F3} m（最小 {withFaces.min:F3}、最大 {withFaces.max:F3}）、出さないとき {extent.size:F3} m（最小 {extent.min:F3}、最大 {extent.max:F3}）");
                     extent.Encapsulate(withFaces);
                 }

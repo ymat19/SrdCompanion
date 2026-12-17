@@ -11,7 +11,7 @@ namespace SrdCompanion.Editor
     // ChatdollKit の ModelController が動かせる AnimatorController を作る。形は ChatdollKit の
     // Setup Animator（ModelControllerEditor.cs）と同じで、ベースのレイヤーは整数の BaseParam の値で状態を切り替え、
     // 「Additive Layer」（加算）には、空の Default と、ModelController が CrossFadeInFixedTime で名前で呼ぶ状態を置く。
-    // upperClip を書いた身振りがあるときだけ、Setup Animator に無い上半身の同期レイヤーを、加算のレイヤーの前に足す。
+    // upperClip を書いた身振りがあるときだけ、Setup Animator に無い上半身（頭と腕）の同期レイヤーを、加算のレイヤーの前に足す。
     // ModelController.ResetLayers はこのレイヤーにも Default への CrossFade を呼ぶが、同期レイヤーは自分の状態を持たない
     // ので、状態も姿勢も変わらない（Unity 6000.3.30f1 で、IMERIS の待機と nod のスクリーンショットが、同期レイヤーの無い
     // Controller のものとピクセル単位で一致した。Item 64）。
@@ -71,7 +71,7 @@ namespace SrdCompanion.Editor
         }
 
         // 上半身のレイヤー（Unity マニュアル「Animation Layers」の Sync と Avatar Mask）。ベースのレイヤーに同期し、
-        // upperClip の身振りの状態だけ、上半身を upperClip にする。Timing は既定のオフで、upperClip はベースのクリップの長さに
+        // upperClip の身振りの状態だけ、頭と腕を upperClip にする。Timing は既定のオフで、upperClip はベースのクリップの長さに
         // 伸縮して再生される（同じマニュアル）。動きの速さを変えないよう、2 本のクリップの区間は同じ長さに切る。
         static void AddUpperBodyLayer(AnimatorController controller, AnimatorState idle,
             Dictionary<AvatarProfile.Motion, AnimatorState> baseStates, AvatarProfile.Motion[] uppers)
@@ -79,7 +79,9 @@ namespace SrdCompanion.Editor
             var mask = new AvatarMask { name = UpperBodyLayerName };
             for (var part = AvatarMaskBodyPart.Root; part < AvatarMaskBodyPart.LastBodyPart; part++)
             {
-                mask.SetHumanoidBodyPartActive(part, part is AvatarMaskBodyPart.Body or AvatarMaskBodyPart.Head
+                // Body（Hips、Spine、Chest）は下のクリップのままにする。Body も当てると、座ったクリップの腰の傾きの上に立った
+                // クリップの背骨が乗り、上体が前に倒れて顔が髪に隠れた（Item 64 のローカルのスクリーンショット）。
+                mask.SetHumanoidBodyPartActive(part, part is AvatarMaskBodyPart.Head
                     or AvatarMaskBodyPart.LeftArm or AvatarMaskBodyPart.RightArm
                     or AvatarMaskBodyPart.LeftFingers or AvatarMaskBodyPart.RightFingers);
             }

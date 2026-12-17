@@ -182,8 +182,10 @@ namespace SrdCompanion
         // Renderer.bounds は、SkinnedMeshRenderer では読み込んだときの値のままなので使わない（Unity の
         // Renderer.localBounds の文書）。ローカルの試験で、SampleAnimation は Humanoid の待機のクリップでも姿勢を動かし、
         // 手の動く幅が、Animator で 1 周動かしたときと同じだった。
+        // skip のクリップ（椅子に座って再生する身振り。AvatarProfile.Motion.seated）は数えない。SampleAnimation は
+        // ModelImporter の Bake Into Pose を反映せず、CMU のクリップを元のルートの位置のまま数えて、範囲が大きく広がった（Item 64）。
         // ビルドのときに SceneBuilder が呼ぶ。
-        public static Bounds MeasureAnimation(GameObject avatarObject, string label = "")
+        public static Bounds MeasureAnimation(GameObject avatarObject, string label = "", ICollection<AnimationClip> skip = null)
         {
             var animator = avatarObject.GetComponent<Animator>();
             var root = avatarObject.transform;
@@ -194,6 +196,7 @@ namespace SrdCompanion
                 // 同じクリップが待機と身振りの両方に使われていても、1 回だけ数える。
                 foreach (var clip in animator.runtimeAnimatorController.animationClips.Distinct())
                 {
+                    if (skip != null && skip.Contains(clip)) continue;
                     var clipPoints = new List<Vector3>();
                     var frames = Mathf.CeilToInt(clip.length * clip.frameRate);
                     for (var frame = 0; frame <= frames; frame++)
