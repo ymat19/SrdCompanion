@@ -143,6 +143,8 @@ ship（macos-26、arm64）に GitHub のランナーが割り当てられず、q
 2. キャンセルの直前に、`gh run view <run> -R ymat19/SrdCompanion --json jobs` で ship の status を読み直す。queued で、ランナーが割り当てられていないときだけ、`gh run cancel <run> -R ymat19/SrdCompanion` で run をキャンセルする。監視からの通知は数十秒前の状態を示すため、通知を根拠にキャンセルしない（2026-12-15 に、通知のあとでランナーが割り当てられて実行を開始していた ship をキャンセルし、割り当て待ちに戻してしまった）。confirm も同時に停止する。
 3. run が completed になったら、`gh run rerun <run> --failed -R ymat19/SrdCompanion` で再実行する。キャンセルされた ship と confirm だけが再実行され、export の成果物（保持期間は 1 日）とビルド番号は、そのまま使われる。
 
+ship が、成果物を受け取ったあとに失敗した場合は、`--failed` で再実行しても成果物は無い。ship は成果物をダウンロードした直後に削除するためである。このとき、[receive-artifact.sh](../.github/scripts/ios/receive-artifact.sh) は待たずに失敗し、「export は success で終わったが、成果物 xcode が無い」と出力する。この出力が出たら、`gh run rerun <run> -R ymat19/SrdCompanion`（`--failed` を付けない）で、run 全体を再実行する。
+
 別のラベルも試したが、採用しない。2026-12-15 に、ブランチで ship を macos-26-intel（Intel、4 CPU。Xcode 26.6 を含む無料のラベル）に変更して、1 回実行した。ランナーは 12 秒で割り当てられたが、ship には 15 分 42 秒かかり、arm64 の 4 分 36 秒より 11 分遅かった。ipa の作成に 11 分 2 秒かかり（arm64 は 1 分 58 秒）、arm64 で保存した ccache のキャッシュは、509 件中 1 件もヒットしなかった。arm64 が 15 分待たされる場合と同程度の時間がかかるうえ、キャッシュのキーもアーキテクチャごとに分ける必要がある。ccache（GitHub の ccache/ccache の Releases にある macOS 用のバイナリは、x86_64 と arm64 のユニバーサルバイナリ）と署名は Intel でも動作し、作成された ipa は arm64 だった。Xcode 26.6 を含むほかのラベル（-large、-xlarge）は、GitHub の Team か Enterprise Cloud のプランが必要である。macos-15 系のイメージには、Xcode 26.6 が含まれていない（[actions/runner-images](https://github.com/actions/runner-images)、[GitHub-hosted runners](https://docs.github.com/en/actions/reference/runners/github-hosted-runners)）。
 
 ### 速くした手と、採らなかった手
@@ -186,7 +188,7 @@ unity.sh pull-start は、unityci/editor を、mirror.gcr.io（Google が提供�
 
 ## バックエンドが自宅のホストにデプロイされるまで
 
-backend/ を変更して main にプッシュすると、[backend-image.yml](../.github/workflows/backend-image.yml) がイメージをビルドし、GHCR（公開）にプッシュする。タグは、`latest`、コミットの SHA、および backend/ の内容から決まる `tree-<ハッシュ>` の 3 つである。イメージにシークレットは含めない。自宅のホストは、2 分ごとに main の backend/ だけを取得する。同じハッシュの `tree-` のイメージを pull できたときだけ、compose とイメージを同時に切り替える。compose には、そのタグを `BACKEND_TAG` で渡す。`latest` は、ホストでは使わない。イメージができる前に新しい compose を取得して、古いイメージで動作してしまうことを防ぐためである。プッシュから新しいバージョンが動き始めるまでの時間は、約 2 分 15 秒である（CI が約 40 秒で、残りは timer の待ち時間）。動作中のバージョンは、`/health` の `revision` で確認できる。バックエンドの詳細は [backend.md](backend.md) に書いている。
+backend/ を変更して main にプッシュすると、[backend-image.yml](../.github/workflows/backend-image.yml) がイメージをビルドし、GHCR（公開）にプッシュする。タグは、`latest`、コミットの SHA、および backend/ の内容から決まる `tree-<ハッシュ>` の 3 つである。イメージにシークレットは含めない。自宅のホストは、2 分ごとに main の backend/ だけを取得する。同じハッシュの `tree-` のイメージを pull できたときだけ、compose とイメージを同時に切り替える。pull が Docker の `manifest unknown`（タグがまだ無い）で失敗したときは、いまのまま次の回を待ち、成功で終わる。それ以外の pull の失敗（認証、名前解決など）では、deploy.sh は Docker のエラーを出力して exit 1 で終わる。systemd の unit は failed になり、journal にエラーが残る。timer は、失敗のあとも次の回を実行する。compose には、そのタグを `BACKEND_TAG` で渡す。`latest` は、ホストでは使わない。イメージができる前に新しい compose を取得して、古いイメージで動作してしまうことを防ぐためである。プッシュから新しいバージョンが動き始めるまでの時間は、約 2 分 15 秒である（CI が約 40 秒で、残りは timer の待ち時間）。動作中のバージョンは、`/health` の `revision` で確認できる。バックエンドの詳細は [backend.md](backend.md) に書いている。
 
 ```mermaid
 sequenceDiagram
@@ -249,7 +251,7 @@ Action を、タグではなくコミットの SHA で指定している理由�
 
 ## シークレット
 
-シークレットの正本は、1Password の保管庫 SrdCompanion である。リポジトリの [secrets.op.env](../secrets.op.env) には、参照（op://保管庫/アイテム/フィールド。いずれも ID）だけを書き、CI とローカルマシンの両方がこれを読み込む。GitHub に登録する secret は、1Password にアクセスするためのサービスアカウントのトークン OP_SERVICE_ACCOUNT_TOKEN だけである。自宅のホストには、シークレットを手動で配置しない。
+シークレットの正本は、1Password の保管庫 SrdCompanion である。リポジトリの [secrets.op.env](../secrets.op.env) には、参照（op://保管庫/アイテム/フィールド。いずれも ID）だけを書き、CI とローカルマシンの両方がこれを読み込む。GitHub に登録する secret は、1Password にアクセスするためのサービスアカウントのトークン OP_SERVICE_ACCOUNT_TOKEN だけである。このトークンは、サービスアカウントが読める保管庫のアイテムをすべて読める。そのため、ワークフローの env には書かず、op-load.py を実行するステップの env にだけ書く。自宅のホストには、シークレットを手動で配置しない。
 
 ```mermaid
 flowchart LR

@@ -14,10 +14,16 @@ fi
 git -C "$src" fetch --depth 1 origin main
 # 新しい compose が古いイメージで動かないよう、backend-image.yml が backend/ の中身ごとに付けるタグの
 # イメージを取れてから、compose ごと切り替える。まだ無ければ、いまのまま次の回を待つ。
+# まだ無いことは、Docker がレジストリから返す manifest unknown で判断する。認証や名前解決などのほかの失敗は、
+# unit を failed にして journal に残す。
 tree=$(git -C "$src" rev-parse FETCH_HEAD:backend)
-if ! docker pull --quiet "$image:tree-$tree" > /dev/null 2>&1; then
-  echo "backend/ $tree のイメージがまだないので切り替えない"
-  exit 0
+if ! err=$(docker pull --quiet "$image:tree-$tree" 2>&1 > /dev/null); then
+  if [[ $err == *"manifest unknown"* ]]; then
+    echo "backend/ $tree のイメージがまだないので切り替えない"
+    exit 0
+  fi
+  echo "$err" >&2
+  exit 1
 fi
 git -C "$src" reset --hard FETCH_HEAD
 
