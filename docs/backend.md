@@ -259,11 +259,33 @@ API のエラーで答え直さない理由は、次のとおりである。
 | 項目 | 設定 | 理由 |
 |---|---|---|
 | システムプロンプト | リクエストの system をそのまま使う | Claude Code の既定のプロンプトを使わず、character.md だけにする |
-| ツール | なし（tools=[]、MCP なし） | 会話にしか使わない |
+| ツール | WebSearch と WebFetch だけ（RELAY_RESEARCH=websearch。MCP なし） | 会話の中で Web を調べる（下の「Web を調べる」） |
 | 設定ファイル | 読まない（setting_sources=[]、空の作業ディレクトリ） | ホストやローカルマシンの CLAUDE.md や設定を読み込まない |
 | 思考 | 無効 | 有効にすると、最初のトークンが遅れる |
 | 会話の保存 | する（CLAUDE_CONFIG_DIR=/data/claude、作業ディレクトリ RELAY_WORKDIR=/data/workdir。ボリューム sessions） | 次の要求で resume する。transcript の名前は作業ディレクトリから決まるので、再起動しても同じ場所にする |
 | 発言の展開 | しない（verbatim_prompts） | 利用者の発言の @path がファイル読み込みにならないようにする |
+
+### Web を調べる（Item 63）
+
+relay の Claude Code に、Claude Code の組み込みのツール WebSearch と WebFetch を渡す（compose.yaml の RELAY_RESEARCH=websearch。relay.py の RESEARCH_OPTIONS）。ツールを渡すので、max_turns=1 の制限は外した。RELAY_RESEARCH を空にすると、以前と同じくツールを渡さない。
+
+アプリが調査中かを知れるよう、relay は、Claude Code がツールを使い始めたら、OpenAI の function calling と同じく、`web_research` の tool_calls で応答を終える。Claude Code の返答の generator は、閉じずに残しておく。api（server.py）は、AIAvatarKit の `llm.tool` で `web_research` を登録している。AIAvatarKit は、tool_call のイベントを /chat の SSE でアプリに送り（ChatdollKit の AIAvatarKitService.HandleToolCall で受け取れる）、`web_research` を実行して、結果を足した messages で relay に続きを求める。relay は、最後のメッセージが tool の結果なら、残しておいた返答の続きを流す。tool_call の前の文（「ちょっと調べてみるね」）は、調べ終わるのを待たずにアプリに届く。
+
+調べている途中に、同じ会話で次の要求が来たら、残しておいた返答を閉じる。answer の finally が、割り込まれた返答と同じく、Claude Code を interrupt して残す。
+
+2026-12-17 と 12-18 に、ローカルで、2 つの方式を同じ条件で比べた。api と relay を同じイメージで起動し、雑談 8 個、新しい会話 3 個、調べる質問 5 個（東京の天気、最新の iPhone、2026 年のノーベル物理学賞、日経平均、ELF-MN1）を /chat に送った。比べた方式は、Claude Code の組み込みの WebSearch と WebFetch（websearch）と、PyPI の duckduckgo-mcp-server 0.7.0 を stdio の MCP サーバーとして渡す方式（duckduckgo）である。値は、送信から、voice_text が空でない最初の chunk までの秒（1 文目）と、全体の秒である。3 巡のうち 1 巡は、websearch の途中で Claude の週の上限（429）に達したため、その巡の websearch は 3 件だけが調べた。
+
+| 発言 | main（ツールなし） | websearch | duckduckgo |
+|---|---|---|---|
+| 雑談、1 文目 | 中央値 1.02 秒（16 回） | 中央値 1.05 秒（24 回） | 中央値 1.06 秒（24 回） |
+| 新しい会話、1 文目 | 中央値 0.95 秒（6 回） | 中央値 0.93 秒（9 回） | 中央値 1.11 秒（9 回） |
+| 調べる質問、1 文目（「ちょっと調べてみるね」） | — | 中央値 1.00 秒（15 回） | 中央値 0.94 秒（15 回） |
+| 調べる質問、全体 | — | 10.3〜25.1 秒（調べた 13 回） | 4.7〜15.6 秒（15 回） |
+| 調べた結果を答えた数 | — | 13 回中 13 回 | 15 回中 9 回（6 回は「検索がうまくいかなかった」と答えた。日経平均と ELF-MN1 は 3 巡とも失敗した） |
+
+雑談の 1 文目の差は、Claude の API の揺れの範囲に収まる（対にしていない計測）。調べた結果を答えられなかった回数が理由で、websearch を採る。
+
+同じ日に、websearch で、調べている途中に話しかける場合を計測した（tool_call から 2 秒後と 6 秒後に、同じ会話で次の発話を送り、16 ms 後に前の /chat を閉じた。各 1 回）。前の要求は止まり、後の要求は、送信から 1.65 秒と 1.13 秒で 1 文目を返した。relay のログには「interrupted and kept the Claude Code」と「a request for the same conversation is still running; interrupts it」が出て、resume は 0 回だった。AIAvatarKit は、1 回の調査で tool_call のイベントを 2 回送った。
 
 以前は、過去のやり取りを `<history>` の中に `<user>…</user>` と `<assistant>…</assistant>` で書き起こして、1 つの発言として渡していた。ビルド 414 で、LLM がこの書式をまねて返答の末尾に「</assistant>」を書き、それが音声合成に渡った（2026-12-15 23:40 UTC。FMOD のエラー）。Agent SDK のストリーミング入力が受けるのは user のメッセージだけで、役割つきの履歴を渡す方法は無い。そのため、セッションの resume に替えた。
 
