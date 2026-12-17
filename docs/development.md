@@ -118,7 +118,7 @@ SRD プラグイン v3.0.0.11040 の `SRDSession.LoadDeviceModel` は、`SRDCore
 | ログの行 | 意味 |
 |---|---|
 | LogError「[SRD] ELF-MN1 の機種の情報を読めなかった。このプロセスでは接続しない（アプリの開きなおしが必要）」 | 検出した。この試行の「[SRD] 接続の失敗の詳細」の行は、続けて出る |
-| 「[CompanionScreen] ELF-MN1 に接続できないことを、AlertDialog で知らせた」 | 利用者に、アプリの開きなおしを知らせた |
+| 「[CompanionScreen] ELF-MN1 に接続できないことを、UIAlertController で知らせた」 | 利用者に、アプリの開きなおしを知らせた |
 | 「[SRD] ELF-MN1 の機種の情報を読めなかったプロセスなので、接続しない（きっかけ）」 | 検出のあとに、画面の増減、機器の台数の知らせ、前面に戻ったことで試行しようとした |
 | 「[SRD] ネイティブのログ: 時刻 sender 本文」 | 試行の開始から検出までに、このプロセスの統合ログに出たエントリー（下の条件で絞ったもの）。libsmall_srd_runtime.a の NSLog（`SendCommandAndWait `、`Timeout waiting for data` など）を、ここで読む |
 | 「[SRD] ネイティブのログの転記: 読んだ n 件、転記 k 件、subsystem あり a 件、Unity の行 b 件（範囲）、読み出しに t ms」 | 転記の件数。k が 0 で b が 1 以上なら、NSLog のエントリーの `formatString` も `%{public}@` で、下の条件 2 で除外された可能性がある |

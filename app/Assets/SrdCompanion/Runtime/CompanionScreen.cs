@@ -438,18 +438,24 @@ namespace SrdCompanion
 
         // Item 68: ELF-MN1 の機種の情報を読めなかったプロセスでは、アプリを開きなおすまで立体表示に戻らないので、
         // 利用者に開きなおしを知らせる（SrdDisplaySwitch.DeviceModelUnreadable から受ける）。端末の画面への表示は続く。
-        // Toast は時間で消えて読み落とすので、OK を押すまで残る AlertDialog にする（Apple の Human Interface Guidelines の Alerts）。
+        // Toast は時間で消えて読み落とすので、OK を押すまで残るアラートにする（Apple の Human Interface Guidelines の Alerts）。
+        // App UI の AlertDialog にしない理由は、SrdAlert.mm に書いた。
         public void OnDeviceModelUnreadable()
         {
-            var dialog = new AlertDialog
-            {
-                title = "ELF-MN1 に接続できません",
-                description = "ELF-MN1 に接続できませんでした。アプリを終了して、開きなおしてください。",
-            };
-            dialog.SetPrimaryAction(0, "OK", null);
-            Modal.Build(panel, dialog).Show();
-            Debug.Log("[CompanionScreen] ELF-MN1 に接続できないことを、AlertDialog で知らせた");
+            const string title = "ELF-MN1 に接続できません";
+            const string message = "ELF-MN1 に接続できませんでした。アプリを終了して、開きなおしてください。";
+#if UNITY_IOS && !UNITY_EDITOR
+            SrdAlert_Show(title, message);
+            Debug.Log("[CompanionScreen] ELF-MN1 に接続できないことを、UIAlertController で知らせた");
+#else
+            Debug.Log($"[CompanionScreen] ELF-MN1 に接続できない（UIAlertController は iOS だけで出す）: {title} / {message}");
+#endif
         }
+
+#if UNITY_IOS && !UNITY_EDITOR
+        [System.Runtime.InteropServices.DllImport("__Internal")]
+        static extern void SrdAlert_Show(string title, string message);
+#endif
 
         void Render()
         {
