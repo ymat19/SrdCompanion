@@ -61,7 +61,7 @@ namespace SrdCompanion.Editor
             var framing = camera.gameObject.AddComponent<CameraFraming>();
 
             Set(new GameObject(nameof(StartupLog)).AddComponent<StartupLog>(), ("buildInfo", settings.BuildInfo));
-            new GameObject(nameof(SentryFlushOnPause)).AddComponent<SentryFlushOnPause>();
+            new GameObject(nameof(SentryFlushOnBackground)).AddComponent<SentryFlushOnBackground>();
 
             // 並びは、本家 eb5ad8f の Extension/VRM/AIAvatarVRM.prefab（この repo には写していない）と同じく、AIAvatar、
             // ModelController、FaceController、SpeechController、DialogProcessor、LLMContentProcessor、マイク、AudioSource、
