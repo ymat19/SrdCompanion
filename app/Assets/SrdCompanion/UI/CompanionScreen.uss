@@ -131,6 +131,18 @@
     color: var(--appui-color-white);
 }
 
+/* 接続中のエラーも、字幕と同じ赤い吹き出しにする。上の .companion--connected .companion-bubble と詳細度が同じなので、
+   それより後に書く。 */
+.companion--connected .companion-bubble--error {
+    background-color: var(--appui-destructive-100);
+    padding-left: var(--appui-spacing-300);
+    padding-right: var(--appui-spacing-300);
+}
+
+.companion--connected .companion-bubble--error .companion-bubble__text {
+    color: var(--appui-color-white);
+}
+
 /* 下の欄（characterai-2 の最下段）。ホームインジケーターの上に余白を取る。 */
 .companion-dock {
     flex-shrink: 0;
