@@ -40,6 +40,12 @@ namespace SrdCompanion
         // いまの試行が何回目のリトライか（0 は、画面の増減か機器の台数の知らせからの試行）。
         int retry;
         CancellationTokenSource retryWait;
+        // Item 42: ELF-MN1 の表示モードを Normal に戻せなかった回数。retry とは別に数える。retry は Release と画面の増減で
+        // 0 に戻るので、Disconnect が画面の増減を起こすと、接続と Normal の失敗を際限なく繰り返しうるため。
+        // 0 に戻すのは、Normal の成功と、台数 0 の知らせ（ELF-MN1 の電源を切ったか、ケーブルを抜いた）だけである。
+        int normalFailures;
+        // SrdScreenDisplay.mm に最後に知らせた、Session があるか。
+        bool nativeConnected;
 
         void Start()
         {
@@ -82,6 +88,7 @@ namespace SrdCompanion
             Debug.Log($"[SRD] 機器の台数: {count}（Display.displays.Length: {Display.displays.Length}）");
             if (count == 0)
             {
+                normalFailures = 0;
                 Release("機器がなくなった");
                 return;
             }
@@ -92,6 +99,11 @@ namespace SrdCompanion
         async void TryConnect(string trigger)
         {
             if (SRDApplicationContext.ConnectedDeviceCount == 0 || manager.IsConnectionActive || connecting) return;
+            if (normalFailures > RetryDelays.Length)
+            {
+                Debug.Log($"[SRD] 表示モードを Normal に {normalFailures} 回続けて戻せなかったので、ELF-MN1 の電源を入れ直すまで、つながない（{trigger}）");
+                return;
+            }
             // プラグインは、Display.displays が 2 つ未満だと、ConnectAsync の中の SRDMobileWindowController.SelectSRDisplay で
             // ERROR_DEVICE_NOT_FOUND を出し、"Failed to activate SR Display window" と "Init failed" を LogError に出して
             // 必ず失敗する（ビルド 338 と 339 で、起動のたびに 1 回）。ELF-MN1 の画面が見えるまで呼ばない。
@@ -205,7 +217,113 @@ namespace SrdCompanion
             screenCamera.cullingMask = 0;
             ConnectionChanged.Invoke(true);
             // ネイティブの同期の呼び出しが ELF-MN1 の応答を待つかは分からないので、表示の切り替えのあとに置く。
+            LogScreenDisplayMode();
+            if (!SetNormal("接続した")) return;
             SetAutoLaunch();
+        }
+
+        // Item 42: 前の起動やバックグラウンドで送った BlackScreen が、ELF-MN1 に残っているかを見るためのログ。
+        void LogScreenDisplayMode()
+        {
+            try
+            {
+                var ok = manager.GetScreenDisplayMode(out var mode);
+                Debug.Log($"[SRD] 接続した時点で ELF-MN1 が返した表示モード: {mode}（結果 {ok}）");
+            }
+            catch (Exception e)
+            {
+                Debug.LogWarning($"[SRD] ELF-MN1 の表示モードを読めなかった: {e.GetType().Name}: {e.Message}");
+            }
+        }
+
+        // Item 42: ELF-MN1 の表示モードを、アプリの出力（Normal）に戻す。BlackScreen が ELF-MN1 に残っていると、接続しても
+        // アバターが表示されないので、接続のたびと、バックグラウンドから戻るたびに呼ぶ。戻せなかったら、接続の失敗と同じく
+        // 端末の画面に戻してつなぎ直す（接続したまま黒が続く状態を作らない）。
+        bool SetNormal(string trigger)
+        {
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            bool ok;
+            string error = null;
+            try
+            {
+                ok = manager.SetScreenDisplayMode(PortraitSRDManager.SRDScreenDisplayMode.Normal);
+            }
+            catch (Exception e)
+            {
+                ok = false;
+                error = $"{e.GetType().Name}: {e.Message}";
+            }
+            watch.Stop();
+            if (ok)
+            {
+                normalFailures = 0;
+                Debug.Log($"[SRD] ELF-MN1 の表示モードを設定した: Normal、きっかけ {trigger}、結果 True、{watch.Elapsed.TotalMilliseconds:F1} ms、Normal の連続失敗 0 回");
+                return true;
+            }
+            normalFailures++;
+            Debug.LogError($"[SRD] ELF-MN1 の表示モードを設定した: Normal、きっかけ {trigger}、結果 False{(error == null ? "" : $"（{error}）")}、"
+                + $"{watch.Elapsed.TotalMilliseconds:F1} ms、Normal の連続失敗 {normalFailures} 回");
+            Release("ELF-MN1 の表示モードを Normal にできなかった");
+            var retryable = errorInAttempt == null && SRDApplicationContext.ConnectedDeviceCount > 0 && Display.displays.Length >= 2;
+            if (normalFailures > RetryDelays.Length)
+                Debug.LogError($"[SRD] ELF-MN1 の表示モードを Normal に {normalFailures} 回続けて戻せなかった。ELF-MN1 の電源を入れ直すまで、つなぎ直さない");
+            else if (retryable)
+                ReconnectAfterNormalFailure(normalFailures);
+            return false;
+        }
+
+        async void ReconnectAfterNormalFailure(int failures)
+        {
+            retryWait = CancellationTokenSource.CreateLinkedTokenSource(destroyCancellationToken);
+            try
+            {
+                await Awaitable.WaitForSecondsAsync(RetryDelays[failures - 1], retryWait.Token);
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+            TryConnect($"Normal に戻せなかったあとのリトライ {failures}/{RetryDelays.Length}");
+        }
+
+        // Item 42: バックグラウンドの間は、Unity のフレームが進まず、Update も呼ばれない（Trampoline が didEnterBackground で
+        // display link を止める）。そのため、SrdScreenDisplay.mm が BlackScreen を送ったあとの最初の Update は、前面に
+        // 戻ったあとである。OnApplicationPause(false) を使わないのは、Behavior in Background が Custom のとき、Trampoline が
+        // UnityPause を呼ばず、OnApplicationPause が送られない可能性が高いため。
+        void Update()
+        {
+            // Session は、Release を通らずに無くなることがある（SRDManagerBase.Update が CheckSystemError の失敗で Disconnect を呼ぶ）。
+            // Release と OnReady で知らせる代わりに、毎フレーム IsConnectionActive に合わせ、変わったときだけ知らせる。
+            var active = manager.IsConnectionActive;
+            if (active != nativeConnected)
+            {
+                nativeConnected = active;
+                SetNativeConnected(active);
+            }
+            if (!TakeBlackResult(out var result, out var milliseconds)) return;
+            Debug.Log($"[SRD] バックグラウンドに回ったときに BlackScreen を送った: 結果 {(SrdXrResult)result}、{milliseconds:F1} ms");
+            if (manager.IsConnectionActive)
+                SetNormal("前面に戻った");
+            else if (SRDApplicationContext.ConnectedDeviceCount > 0 && Display.displays.Length >= 2)
+                TryConnect("前面に戻った");
+        }
+
+        static void SetNativeConnected(bool connected)
+        {
+#if UNITY_IOS && !UNITY_EDITOR
+            SrdScreenDisplay_SetConnected(connected ? 1 : 0);
+#endif
+        }
+
+        static bool TakeBlackResult(out int result, out double milliseconds)
+        {
+#if UNITY_IOS && !UNITY_EDITOR
+            return SrdScreenDisplay_TakeBlackResult(out result, out milliseconds) != 0;
+#else
+            result = 0;
+            milliseconds = 0;
+            return false;
+#endif
         }
 
         // ELF-MN1 の電源を入れたときに iOS が起動するアプリを、ELF-MN1 に設定する。Session がある間（OnReady から
@@ -270,6 +388,12 @@ namespace SrdCompanion
 
         [DllImport("__Internal")]
         static extern string SrdScreen_Describe();
+
+        [DllImport("__Internal")]
+        static extern void SrdScreenDisplay_SetConnected(int connected);
+
+        [DllImport("__Internal")]
+        static extern int SrdScreenDisplay_TakeBlackResult(out int result, out double milliseconds);
 #endif
 
         void Release(string reason)

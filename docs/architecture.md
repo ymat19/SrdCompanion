@@ -378,13 +378,14 @@ AvatarGestures.Register は、AvatarBootstrap.Start が 1 回だけ発行する 
 
 ## 実機で最初に確認すること
 
-次の 3 点は、ドキュメントからは判断できない。結果が想定と異なると、構成が変わる。そのため、[ロードマップ](roadmap.md)の、該当する機能を実装するフェーズで確認する。
+次の点は、ドキュメントからは判断できない。結果が想定と異なると、構成が変わる。そのため、[ロードマップ](roadmap.md)の、該当する機能を実装するフェーズで確認する。
 
 | 確認すること | 外れた場合 | いつ |
 |---|---|---|
 | Unity が再生した音声を、iOS のエコーキャンセルで除去できるか（アバター自身の音声で、割り込みが誤って発生しないか） | 返答の音声も Swift 側の AVAudioEngine で再生し、リップシンク用の音量だけを Unity に返す（2〜5 日の追加） | 5-2 |
 | SRD プラグインが、起動後に ELF-MN1 を抜き差ししても復帰できるか | iOS の外部アクセサリーの通知を監視し、自前で再接続する（1 日程度） | 3 |
 | ELF-MN1 の電源を入れたときに、このアプリが起動するか。SrdDisplaySwitch は、ELF-MN1 と接続したとき（OnSRDManagerReadyEvent）に、表示を切り替えたあとで、PortraitSRDManager.SetIOSAutoLaunchApplicationName に Bundle ID（Application.identifier）を渡す。渡した名前の種類、値、戻り値を、「[SRD] 自動起動のアプリを設定した」の行に出力する。SRD プラグインの文書は「Application name」とだけ書いており、形式を示していない。C# の側は、文字列を加工せずにネイティブ（iOS の静的ライブラリ）に渡す。ネイティブの実装は読んでおらず、ライブラリに含まれる文字列にも、形式の手がかりは無い | 次のビルドで、表示名（SrdCompanion）を渡す。1 回の起動で両方を続けて渡すと、後の値で上書きされ、どちらが有効だったか分からない。そのため、ビルドを分ける | 6（Bundle ID を渡す実装で、2026-12-17 にオーナーが確認した。Item 42） |
+| アプリがバックグラウンドに回ったときに、ELF-MN1 が黒一色になるか。SrdScreenDisplay.mm は、didEnterBackground で、SRD プラグインが持つネイティブ関数 `SrdXrSetScreenDisplaySelect` に BlackScreen を渡す。この関数が ELF-MN1 に命令を送るかは、ライブラリのソースが無いので推測である（ライブラリに `SrdXrSetScreenDisplaySelect.cmd` という定数がある）。アプリを終了して ELF-MN1 の電源を入れ直しても黒が残るか、ELF-MN1 に対応した別のアプリを開いても黒が残るかも、文書に記載が無い。SrdDisplaySwitch は、接続した時点で ELF-MN1 が返した表示モードを「[SRD] 接続した時点で ELF-MN1 が返した表示モード」の行に出力する | 黒にならなければ、待機中の表示（roadmap.md の「6 仕上げ」）を満たさないので、別の方法を調べる。黒が別のアプリに残る場合は、オーナーに知らせて、黒にするかを決め直す | 6（Item 42） |
 
 ## MVP の進め方
 
