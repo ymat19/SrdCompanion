@@ -222,18 +222,18 @@ sequenceDiagram
 | /usr/local/lib/srdcompanion/ | 取得と実行のスクリプト、systemd の unit と timer | create.sh がコピーする |
 | /var/lib/srdcompanion/repo | main の backend/ だけを取得した浅いクローン | timer が毎回 main に合わせる |
 
-ホストを再作成した場合は、create.sh が最後に表示する公開鍵を [deploy/host/age-recipient.txt](../deploy/host/age-recipient.txt) に書き、main にプッシュする。backend-secrets が、その公開鍵で暗号文を再生成し、ホストは次回からシークレットを受け取れるようになる。会話履歴（Docker の名前付きボリューム history と、Claude Code のセッションを置く sessions）は、新しく作ったホストには引き継がれない。引き継ぐには、作り直す前に、下の「ホストのバックアップ」のアーカイブから `pct restore` で LXC を復元する（どの操作で失われるかは、[backend.md](backend.md) の履歴の説明に書いている）。
+ホストを再作成した場合は、setup.sh が表示する公開鍵（create.sh の出力の、バックアップの確認の前にある）を [deploy/host/age-recipient.txt](../deploy/host/age-recipient.txt) に書き、main にプッシュする。backend-secrets が、その公開鍵で暗号文を再生成し、ホストは次回からシークレットを受け取れるようになる。会話履歴（Docker の名前付きボリューム history と、Claude Code のセッションを置く sessions）は、新しく作ったホストには引き継がれない。引き継ぐには、作り直す前に、下の「ホストのバックアップ」のアーカイブから `pct restore` で LXC を復元する（どの操作で失われるかは、[backend.md](backend.md) の履歴の説明に書いている）。
 
 ### ホストのバックアップ
 
-create.sh は、最後（setup.sh のあと）に、Proxmox の vzdump のバックアップのジョブを、その LXC に登録する。このジョブは、create.sh を実行するまで登録されない。既に create.sh で作成したホストでは、同じ VMID で create.sh をもう一度実行すると登録される（LXC の作成はスキップされる）。create.sh を実行する前に、次の表を確認する。
+create.sh は、最後（setup.sh のあと）に、Proxmox の vzdump でその LXC を毎日バックアップするジョブを登録する。このジョブは、create.sh を実行するまで登録されない。既に create.sh で作成したホストでは、同じ VMID で create.sh をもう一度実行すると登録される（LXC の作成はスキップされる）。create.sh を実行する前に、次の表を確認する。
 
 | 項目 | 内容 |
 |---|---|
 | バックアップに含まれるもの | LXC の rootfs 全体。age のプライベートキー（/etc/srdcompanion/age-key.txt）、会話の本文（ボリューム history の aiavatar.db と、sessions の transcript）、api と relay のコンテナに渡したシークレットの平文（Docker がコンテナの環境変数を /var/lib/docker/containers の下に保存すると推測している。ホストのファイルは確認していない）を含む |
 | 置き場所と残る数 | Proxmox のストレージ local。新しいものから 3 つ残す（prune-backups の keep-last=3）。LXC を削除したあとや、ジョブが失敗し続けている間は prune が実行されず、最後の 3 つが残り続ける。不要になったら、Proxmox の Web UI か `pvesm free` で削除する |
-| 実行する時刻 | 毎日 04:00（Proxmox のホストの時刻）。圧縮は zstd、モードは snapshot（どちらも vzdump と Web UI の既定値）。snapshot は、rootfs のストレージ local-lvm がスナップショットに対応する（LVM-thin など）ことを前提にする |
-| 読める人 | アーカイブは Proxmox の中に置き、LAN の外には出ない。Proxmox の root は、いまでも LXC の rootfs を読める。Proxmox の root 以外のユーザーに、local の Datastore の権限を与えている場合は、そのユーザーもアーカイブを読める |
+| 実行する時刻 | 毎日 04:00（Proxmox のホストの時刻）。圧縮は zstd、モードは snapshot（どちらも vzdump と Web UI の既定値）。snapshot は、rootfs のストレージ local-lvm がスナップショットに対応する（LVM-thin など）ことを前提にする。Proxmox の管理ガイドの snapshot mode の節には「First, the container will be suspended to ensure data consistency」とある。local-lvm がスナップショットに対応しない場合に、vzdump がどのモードで動き、コンテナ（会話）がどれだけ止まるかは、確認していない。04:00 の圧縮と書き込みの負荷が、同じ Proxmox のほかのゲストに与える影響も、確認していない |
+| 読める人 | アーカイブは Proxmox の中に置き、LAN の外には出ない。Proxmox の root は、いまでも LXC の rootfs を読める。Proxmox の root 以外のユーザーに、local の Datastore の権限を与えている場合に、そのユーザーがアーカイブを読めるかは、確認していない |
 | シークレットのローテーション | アーカイブに age のプライベートキーが含まれる。backend-secrets の暗号文は公開リリースに置くので、古いアーカイブを持つ人は、同じ鍵あての新しい暗号文も復号できる。そのため、シークレットをローテーションするときは、age の鍵も作り直す。手順は、ホストの中で `/etc/srdcompanion/age-key.txt` を削除して `/usr/local/lib/srdcompanion/setup.sh` を実行し、表示された公開鍵を age-recipient.txt に書いて main にプッシュする。backend-secrets が暗号文を作り直すまでの間、deploy.sh の復号が失敗する（動いているコンテナは古い値のまま動く）。古い値と古い鍵は、prune で消えるまで（最長 3 日）、アーカイブに残る |
 | local の空きの確認 | create.sh は、登録の前に、local の空き（`pvesh get /nodes/<ノード>/storage/local/status` の avail）が、LXC の rootfs の使用量（`pvesh get /nodes/<ノード>/lxc/<VMID>/status/current` の disk）の 4 倍以上かを確認し、足りなければ登録せずに exit 1 で終わる。4 倍は、残す 3 つと作成中の 1 つの分である。確認は登録のときの 1 回だけである。あわせて `df -h /var/lib/vz /` を表示する。2 行が同じファイルシステムなら、local が埋まると Proxmox 本体にも影響する |
 | 登録しない場合 | local に backup のコンテンツが無い場合は、登録せずに exit 1 で終わる。この VMID を含むジョブ（すべてのゲストを対象にするジョブを含む）が既にあれば、登録しない。どちらの場合も、ホストの作成と setup.sh は済んでいる |

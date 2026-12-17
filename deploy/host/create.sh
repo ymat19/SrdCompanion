@@ -2,7 +2,7 @@
 # ローカルマシンから実行し、Proxmox に自宅のバックエンド用ホスト（LXC）を作って仕上げる。
 # 使い方: deploy/host/create.sh <Proxmox の ssh 先> <VMID> <ホスト名>
 # 既にある VMID なら作成を飛ばし、スクリプトの配置と仕上げだけをやり直す。
-# シークレットはローカルマシンから写さない。最後に表示されるホストの公開鍵を deploy/host/age-recipient.txt に書いて
+# シークレットはローカルマシンから写さない。setup.sh が表示するホストの公開鍵を deploy/host/age-recipient.txt に書いて
 # main に push すると、backend-secrets.yml がその鍵あての暗号文を作り、ホストが自分で取りに行く。
 set -euo pipefail
 
@@ -55,9 +55,14 @@ used=$(pvesh get "/nodes/$node/lxc/$vmid/status/current" --output-format json | 
 # local が Proxmox 本体のルートと同じファイルシステムかを、実行した人が判断できるように出す。
 df -h /var/lib/vz /
 echo "local の空き: $avail バイト、LXC の rootfs の使用量: $used バイト"
+# API の avail と disk は省略されうる。値が無いまま比べると、[ がエラーになって登録へ進むので、整数でなければ止める。
+if ! [[ $avail =~ ^[0-9]+$ && $used =~ ^[0-9]+$ ]]; then
+  echo "pvesh から local の空きか rootfs の使用量を読めなかった。バックアップのジョブは登録しない" >&2
+  exit 1
+fi
 # 残す 3 つと、作成中の 1 つの分。
 if [ "$avail" -lt $((used * 4)) ]; then
-  echo "local の空きが、rootfs の使用量の 4 倍に足りないので、バックアップのジョブを登録しない" >&2
+  echo "local の空きが足りないので、バックアップのジョブを登録しない（rootfs の使用量の 4 倍が要る）" >&2
   exit 1
 fi
 # mode と compress は vzdump と Web UI の Backup Job の既定値、schedule と keep-last は Proxmox に既定値が無い。

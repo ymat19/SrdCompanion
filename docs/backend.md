@@ -119,7 +119,7 @@ character.md には、返答に付けるタグ（表情の [face:名前] と身�
 
 同じ DB のテーブル performance_records には、1 往復ごとの所要時間と、要求と返答の本文（request_text、response_text）が保存される（AIAvatarKit の STSPipeline が既定で行う動作）。本文は、ログにも Sentry にも出力されない。ただし、会話の本文は、chat_histories とこのテーブルの 2 か所に残る。どちらのテーブルにも、行を削除する処理は無く、行は増え続ける。
 
-履歴の DB は、Docker の名前付きボリュームの中にだけ存在する。自宅のホストでは、deploy.sh が /var/lib/srdcompanion/repo/backend で compose を実行する。そのため、ボリューム名は backend_history になり、ホスト（LXC）の rootfs 内にある、Docker の既定のディレクトリに保存される。create.sh が登録する Proxmox の vzdump のジョブが、LXC の rootfs 全体を毎日 Proxmox の local にバックアップする（[delivery.md の「ホストのバックアップ」](delivery.md#ホストのバックアップ)）。それ以外に、ホストの外部へコピーする処理は無い。create.sh を実行する前に作成したホストでは、ジョブは登録されていない。操作ごとに履歴が残るかどうかは、次の表のとおりである。
+履歴の DB は、Docker の名前付きボリュームの中にだけ存在する。自宅のホストでは、deploy.sh が /var/lib/srdcompanion/repo/backend で compose を実行する。そのため、ボリューム名は backend_history になり、ホスト（LXC）の rootfs 内にある、Docker の既定のディレクトリに保存される。create.sh が登録する Proxmox の vzdump のジョブが、LXC の rootfs 全体を毎日 Proxmox の local にバックアップする（[delivery.md の「ホストのバックアップ」](delivery.md#ホストのバックアップ)）。それ以外に、ホストの外部へコピーする処理は無い。この変更より前の create.sh で作成したホストでは、同じ VMID で create.sh をもう一度実行するまで、ジョブは登録されていない。操作ごとに履歴が残るかどうかは、次の表のとおりである。
 
 | 操作 | 履歴 |
 |---|---|
