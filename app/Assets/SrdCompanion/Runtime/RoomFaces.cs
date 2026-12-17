@@ -20,9 +20,6 @@ namespace SrdCompanion
         // 掛けて range にする係数。
         [SerializeField] float spotRangePerDistance;
 
-        // 部屋の家具（Room.prefab の子の Furniture）。子はアバターのルートの座標（m）で置く。置く位置は SrdViewSpaceFit が決める。
-        public Transform Furniture => transform.Find("Furniture");
-
         // worldPerBox は、Presence の中の 1 が、アバターの大きさでの何 m にあたるか。
         public void Fit(Transform watcher, Vector3 boxMin, Vector3 boxMax, float worldPerBox)
         {
