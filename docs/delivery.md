@@ -113,7 +113,7 @@ Apple の規則（TN2420）では、同じバージョンの中で、新しく�
 - buildUploads の state は、PROCESSING のあと COMPLETE になり、errors は空だった。warnings は、2027 年 4 月から iOS 27 SDK が必須になるという予告（90725）だけだった。
 - Apple の Developer System Status では、App Processing、App Upload、TestFlight のいずれにも、事象の表示が無かった。開発者フォーラムにも、同じ症状の直近の報告は無かった。
 
-こちらの設定とコードは変更せずに待ったところ、自動の割り当てが遅れて実行された。原因は分かっていない。VALID から 20 分たっても内部グループに含まれない場合は、App Store Connect API の POST /v1/betaGroups/{id}/relationships/builds（本文は、data の要素に type=builds と id を指定する。成功すると 204 が返る）で、そのビルドを Internal に追加する。これは、画面から手動で追加するのと同じ操作で、あとで割り当てを解除できる。この方法は、358 ではまだ使っていない。confirm のジョブは、VALID から 45 分たっても IN_BETA_TESTING にならないと、失敗と表示される。その場合は、`GET /v1/builds/{id}/buildBetaDetail` の internalBuildState が IN_BETA_TESTING になったことを確認してから、confirm のジョブだけを再実行する（Re-run failed jobs）。run 全体は再実行しない。
+こちらの設定とコードは変更せずに待ったところ、自動の割り当てが遅れて実行された。原因は分かっていない。VALID から 20 分たっても内部グループに含まれない場合は、App Store Connect API の POST /v1/betaGroups/{id}/relationships/builds（本文は、data の要素に type=builds と id を指定する。成功すると 204 が返る）で、そのビルドを Internal に追加する。これは、画面から手動で追加するのと同じ操作で、あとで割り当てを解除できる。この方法は、358 ではまだ使っていない。confirm のジョブは、VALID から 45 分たっても IN_BETA_TESTING にならないと、失敗と表示される。その場合は、`GET /v1/builds/{id}/buildBetaDetail` の internalBuildState が IN_BETA_TESTING になったことを確認してから、confirm のジョブだけを再実行する（Re-run failed jobs）。run 全体は再実行しない。confirm が `GET builds/{id}/buildBetaDetail: HTTP 4xx` で失敗した場合も、同じ確認をしてから、confirm のジョブだけを再実行する（confirm は 4xx をリトライせず、その場で失敗にする。ビルド 472 と過去 6 件の run では、4xx は返っていない。Item 60）。
 
 ### ship にランナーが付かないとき
 
