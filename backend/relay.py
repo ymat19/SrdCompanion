@@ -154,6 +154,18 @@ def discard(task: asyncio.Task[ClaudeSDKClient] | None) -> None:
         asyncio.create_task(close())
 
 
+class Running:
+    """生成中の要求。同じ会話の後の要求が、この要求の Claude Code を引き継ぐのに使う。"""
+
+    def __init__(self, conversation: str) -> None:
+        self.conversation = conversation
+        self.client: ClaudeSDKClient | None = None  # take が返すまでと、答え直しで替える間は None
+        self.querying = False  # query を送り、ResultMessage をまだ受け取っていない
+        self.handed = False  # 後の要求に引き継いだ
+        self.interrupted = False  # 後の要求が interrupt を送った
+        self.done = asyncio.Event()
+
+
 class Conversations:
     """会話の Claude Code を、接続したまま 1 つ残し、同じ会話の次の要求で使う。
 
@@ -166,13 +178,42 @@ class Conversations:
     def __init__(self) -> None:
         # (会話の鍵, プロセス, まだこの relay で答えていない resume のプロセスか)
         self.kept: tuple[tuple[str, str, str], asyncio.Future[ClaudeSDKClient], bool] | None = None
+        self.running: Running | None = None
 
-    async def take(self, conversation: str, system: str, model: str) -> tuple[ClaudeSDKClient, bool]:
+    def start(self, conversation: str) -> tuple[Running, Running | None]:
+        """要求を生成中として登録し、同じ会話でまだ終わっていない前の要求を返す。"""
+        previous, self.running = self.running, Running(conversation)
+        if previous and (previous.conversation != conversation or previous.done.is_set()):
+            previous = None
+        return self.running, previous
+
+    def finish(self, running: Running) -> None:
+        running.done.set()
+        if self.running is running:
+            self.running = None
+
+    async def take(self, conversation: str, system: str, model: str,
+                   previous: Running | None = None) -> tuple[ClaudeSDKClient, bool]:
         """会話の Claude Code と、それがまだこの relay で答えていない resume のプロセスかを返す。
 
+        同じ会話の前の要求が生成中なら、その生成を interrupt で止め、前の要求が keep したプロセスを引き継ぐ。
+        前の要求のプロセスが書いている間に、同じセッションを resume した 2 つ目のプロセスが書かないようにする。
+        前の要求の終わりは、自前の秒数で打ち切らずに待つ。打ち切ると、2 つのプロセスが書く経路に戻るため。
         resume の接続が失敗したら、予備のプロセスで新しく始める。同じセッションを探して同じ失敗を繰り返さないため
         （アプリは、起動してから最初の返事を受け取るまで、保存した context_id を毎回付ける）。
         """
+        if previous:
+            logger.info("conversation: a request for the same conversation is still running; interrupts it")
+            previous.handed = True
+            try:
+                # query を送る前のプロセスには interrupt を送らない。前の要求は、handed を見て query せずに keep する。
+                if previous.client and previous.querying:
+                    # 送っている間に前の要求が取り消されても、前の要求の prepare が 2 回目を送らないよう、先に立てる。
+                    previous.interrupted = True
+                    await previous.client.interrupt()
+                await previous.done.wait()
+            except Exception:
+                logger.exception("conversation: failed to interrupt the running request; does not wait for it")
         if self.kept and self.kept[0] == (conversation, system, model):
             _, task, resumed = self.kept
             self.kept = None
@@ -202,10 +243,11 @@ class Conversations:
         self.hold((conversation, system, model), done, False)
 
     def prepare(self, conversation: str, system: str, model: str, resume: str | None = None,
-                after: ClaudeSDKClient | None = None, interrupted: bool = False) -> None:
+                after: ClaudeSDKClient | None = None, interrupted: bool = False, sent: bool = False) -> None:
         """次の要求の前に、この会話の Claude Code を用意しておく。
 
-        interrupted なら、after の生成を interrupt で止め、そのまま使う。止めずに閉じると、SDK の disconnect は、
+        interrupted なら、after の生成を interrupt で止め、そのまま使う。sent なら、後の要求が interrupt を送ったので、
+        ResultMessage まで読むだけにする。止めずに閉じると、SDK の disconnect は、
         プロセスが応答を書き終えて終了するのを最長 5 秒待つ（ローカルで 4.4〜4.6 秒かかった）。
         そうでなければ、after を閉じてから resume で接続する（同じセッションに 2 つのプロセスが書かない）。
         """
@@ -213,7 +255,8 @@ class Conversations:
             started = time.monotonic()
             if after and interrupted:
                 try:
-                    await after.interrupt()
+                    if not sent:
+                        await after.interrupt()
                     async for message in after.receive_response():
                         if isinstance(message, ResultMessage):
                             mark(message.session_id, conversation)
@@ -256,18 +299,28 @@ def chunk(completion_id: str, model: str, delta: dict, finish: str | None = None
 
 
 async def answer(system: str, prompt: str, model: str, conversation: str | None = None):
-    # 会話の無い要求（relay の起動時の確認）は、保存しない Claude Code で答える。予備を使うと、確認のセッションが
-    # 保存され、find_session と prepare_latest が探すセッションに混ざる。
-    if conversation:
-        client, retry = await conversations.take(conversation, system, model)
-    else:
-        client, retry = await connect(system, model), False
+    # take も try の中に置く。take の途中で取り消されても、finally で done を知らせ、後の要求の待ちを終わらせる。
+    running, previous = conversations.start(conversation) if conversation else (None, None)
+    client = None
     session = None
     completed = False
     finished = False  # ResultMessage を受け取ったか（受け取っていなければ、まだ生成している）
     try:
+        # 会話の無い要求（relay の起動時の確認）は、保存しない Claude Code で答える。予備を使うと、確認のセッションが
+        # 保存され、find_session と prepare_latest が探すセッションに混ざる。
+        if conversation:
+            client, retry = await conversations.take(conversation, system, model, previous)
+        else:
+            client, retry = await connect(system, model), False
         while True:
             answered = False
+            if running:
+                running.client = client
+                if running.handed:
+                    # 後の要求が、このプロセスをそのまま使う。
+                    completed = True
+                    break
+                running.querying = True
             try:
                 await client.query(prompt)
                 async for message in client.receive_response():
@@ -279,7 +332,10 @@ async def answer(system: str, prompt: str, model: str, conversation: str | None 
                             yield event["delta"]["text"]
                     elif isinstance(message, ResultMessage):
                         finished = True
-                        if message.is_error:
+                        if running:
+                            running.querying = False
+                        # 後の要求の interrupt で止めた結果は、is_error でも失敗にせず、後の要求に引き継ぐ。
+                        if message.is_error and not (running and running.handed):
                             if message.subtype == "success" and message.api_error_status not in (400, 413):
                                 # API のエラーは、Claude Code がリトライしたあとに届く。新しいセッションで答え直しても
                                 # 同じ API に送るだけで、成功したときに会話の記憶だけが消える。セッションの内容が原因に
@@ -294,10 +350,12 @@ async def answer(system: str, prompt: str, model: str, conversation: str | None 
             except Exception:
                 # resume したセッションが、最初の文の前に失敗したら、予備のプロセスで新しいセッションとして 1 回だけ
                 # 答え直す。答え直したセッションにタグを付けるので、list_sessions（新しい順）で次から先に見つかる。
-                if not retry or answered:
+                if not retry or answered or (running and running.handed):
                     raise
                 logger.exception("conversation: the resumed session failed; answers with a new session")
                 retry, session, finished = False, None, False
+                if running:
+                    running.client, running.querying = None, False
                 await asyncio.shield(client.disconnect())
                 client = await pool.take(system, model)
     finally:
@@ -306,10 +364,13 @@ async def answer(system: str, prompt: str, model: str, conversation: str | None 
         if conversation and completed:
             mark(session, conversation)
             conversations.keep(conversation, system, model, client)
-        elif conversation:
-            conversations.prepare(conversation, system, model, resume=session, after=client, interrupted=not finished)
-        else:
+        elif conversation and client:
+            conversations.prepare(conversation, system, model, resume=session, after=client, interrupted=not finished,
+                                  sent=running.interrupted)
+        elif client:
             await asyncio.shield(client.disconnect())
+        if running:
+            conversations.finish(running)
 
 
 async def check_claude() -> None:
