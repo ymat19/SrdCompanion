@@ -6,7 +6,8 @@ using VRM;
 namespace SrdCompanion
 {
     // アバターごとの設定。Assets/SrdCompanion/Avatars/<VRM のファイル名>.json に置く。
-    // VRM そのものはライセンス素材で改変できないので、見せ方の違いはここに書く。
+    // VRM は利用者が用意したファイル（服を足した VRM は tools/outfit の変換で作る）で、アプリは書き換えない。
+    // 見せ方の違いはここに書き、読み込んだあとに当てる。
     [Serializable]
     public sealed class AvatarProfile
     {
@@ -72,6 +73,76 @@ namespace SrdCompanion
             public string name;
             // 何を、なぜ隠すか。読む人のためだけの欄で、コードは使わない。
             public string reason;
+        }
+
+        // 服装（Item 60）。1 つの VRM に全部の服を入れ、選んだ服のノードだけを描画する。VRM を読み直さないので、切り替えは
+        // その場で終わる。outfits が無いか、VRM にノードが全部ある服が 1 着以下なら、服装は選べない。
+        public string defaultOutfit;
+        public Outfit[] outfits = Array.Empty<Outfit>();
+
+        [Serializable]
+        public sealed class Outfit
+        {
+            public string id;
+            // メニューの一覧に出す名前。
+            public string label;
+            // この服のノード（glTF のノード名）。ほかの服を着ている間は隠す。
+            public string[] nodes = Array.Empty<string>();
+            // この服を着ている間だけ当てるモーフ。ほかの服のときは 0 に戻す。
+            public OutfitMorph[] morphs = Array.Empty<OutfitMorph>();
+            // どこから取った値か。読む人のためだけの欄で、コードは使わない。
+            public string source;
+        }
+
+        [Serializable]
+        public sealed class OutfitMorph
+        {
+            // モーフを持つメッシュのノード名と、モーフの名前、SkinnedMeshRenderer の重み（負の値も当てる）。
+            public string mesh;
+            public string name;
+            public float weight;
+        }
+
+        // VRM にノードが全部ある服だけを返す。一部のノードだけを切り替えると、2 着が混ざって見えるので、1 つでも無い服は外す。
+        public Outfit[] AvailableOutfits(GameObject avatar)
+        {
+            return outfits.Where(outfit =>
+            {
+                var missing = outfit.nodes.Where(node => Find(avatar.transform, node) == null).ToArray();
+                if (missing.Length > 0) Debug.Log($"[AvatarProfile] 服 {outfit.id} のノードが VRM に無いので、選べる服から外す: {string.Join(", ", missing)}");
+                return missing.Length == 0;
+            }).ToArray();
+        }
+
+        // outfit のノードだけを描画する。モーフは、available の全部の服のモーフを 0 に戻してから、outfit のものを当てる。
+        public void Wear(GameObject avatar, Outfit outfit, Outfit[] available)
+        {
+            foreach (var other in available)
+            {
+                foreach (var node in other.nodes)
+                {
+                    foreach (var renderer in Find(avatar.transform, node).GetComponentsInChildren<Renderer>(true))
+                    {
+                        renderer.enabled = other == outfit;
+                    }
+                }
+                foreach (var morph in other.morphs)
+                {
+                    SetMorph(avatar, morph, other == outfit ? morph.weight : 0f);
+                }
+            }
+        }
+
+        static void SetMorph(GameObject avatar, OutfitMorph morph, float weight)
+        {
+            var renderer = Find(avatar.transform, morph.mesh)?.GetComponent<SkinnedMeshRenderer>();
+            var index = renderer != null && renderer.sharedMesh != null ? renderer.sharedMesh.GetBlendShapeIndex(morph.name) : -1;
+            if (index < 0)
+            {
+                Debug.LogWarning($"[AvatarProfile] 服のモーフ {morph.mesh}/{morph.name} が見つからない");
+                return;
+            }
+            renderer.SetBlendShapeWeight(index, weight);
         }
 
         // 返答のタグ [face:名前] で出す、VRM の BlendShapeAvatar に無い表情。読み込んだあとに BlendShapeClip として足す

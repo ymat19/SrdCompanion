@@ -1,10 +1,12 @@
 # 素材リポジトリから app/ に写す物。assets.sh fetch が読む。写した先は app/.gitignore で外す。
 # 種類 素材リポジトリのパス app/ の中の写し先
 # file はファイルをそのまま写す（Git LFS で置いた物は実体を取ってから写す）。{avatar} はアバター名に置き換わる。
+# file の写し元は「|」で区切って候補を並べられる。素材リポジトリにある最初の候補を写す。
 # unitypackage は、その中から写し先と同じパス（Assets/…）の物だけを、GUID を保ったまま取り出す。
 # Unity の -importPackage は丸ごとインポートするうえ、-executeMethod と同じ実行ではエクスポートより後にインポートするので、
 # エクスポートの前に Unity の実行が 1 回増える（2026-12-14 の計測で、その実行だけで 94 秒）。要る物だけを写す。
-file vrm/{avatar}.vrm Assets/StreamingAssets/Avatars/{avatar}.vrm
+# 服を足した VRM（tools/outfit の変換で作る {avatar}_outfits.vrm）があればそれを、無ければ利用者が用意した VRM を写す。
+file vrm/{avatar}_outfits.vrm|vrm/{avatar}.vrm Assets/StreamingAssets/Avatars/{avatar}.vrm
 unitypackage asset-store/AnimeGirlIdleAnimations.unitypackage Assets/AnimeGirlIdleAnimations/Animations/01_Idles/AGIA_Idle_generic_01.fbx
 unitypackage asset-store/AnimeGirlIdleAnimations.unitypackage Assets/AnimeGirlIdleAnimations/Model/AGIA_anime_girl.fbx
 file plugins/srdisplay-unity-plugin_v3.0.0.11040.tgz Packages/srdisplay-unity-plugin_v3.0.0.11040.tgz
