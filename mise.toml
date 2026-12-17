@@ -18,6 +18,8 @@ shellcheck = "0.12.0"
 actionlint = "1.7.12"
 # CI の成果物とキャッシュの暗号化（.github/scripts/ios/crypt.sh）。CI も jdx/mise-action でこのバージョンをインストールする。
 age = "1.4.0"
+# 服装の変換用の Unity プロジェクト（tools/outfit/）に、Modular Avatar と NDMF を VPM のリポジトリからインストールする（Item 60）。
+"github:vrc-get/vrc-get" = { version = "1.9.3", bin = "vrc-get" }
 
 [env]
 # bundle は既定でホームの ~/.bundle にキャッシュを書くので、リポジトリの中（git 管理外）に向ける。
