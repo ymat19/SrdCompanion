@@ -21,6 +21,20 @@ namespace SrdCompanion
 
         // ELF-MN1 につないだら true、端末の画面に戻したら false を通知する（端末の画面の UI が、アバターの領域を畳む）。
         public UnityEvent<bool> ConnectionChanged = new();
+        // Item 68: ELF-MN1 の機種の情報を読めず、このプロセスでは接続できなくなったときに、1 回だけ通知する。
+        public UnityEvent DeviceModelUnreadable = new();
+
+        // Item 68: SRD プラグイン v3.0.0.11040 の SRDSession.LoadDeviceModel が LogError に出す文字列。GetDeviceInfo の
+        // 結果コードは internal で読めず、失敗を知る公開の API が無いので、ログの文字列で検出する。プラグインを
+        // 更新したら、文字列を読み直す（変わると検出できず、リトライに戻る）。
+        const string DeviceModelError = "Failed to load device model.";
+        // 一度失敗すると、static の _activeSectionId と _srdSessions が残り、同じプロセスでは LoadDeviceModel が呼び直されない
+        // （SRDMobileRuntimeAdapter.CreateSessionWithSelectedDevice、SRDSession.WaitForRunningState）。プラグインの static と
+        // 寿命をそろえるため、static にし、プロセスが終わるまで下ろさない。
+        static bool deviceModelUnreadable;
+        static bool deviceModelUnreadableReported;
+        // OSLogStore で読む範囲の始まり（失敗した試行の開始）。UNIX 時間の秒。
+        double attemptStartedUnix;
 
         int screenCullingMask;
         bool connecting;
@@ -83,6 +97,9 @@ namespace SrdCompanion
 
         static SrdDisplaySwitch instance;
 
+        delegate void NativeLogLineCallback(string line);
+        static readonly NativeLogLineCallback NativeLogLine = OnNativeLogLine;
+
         void Start()
         {
             screenCullingMask = screenCamera.cullingMask;
@@ -95,6 +112,7 @@ namespace SrdCompanion
             SRDApplicationContext.AddDeviceConnectionEventListener(OnDeviceCount);
             SRDApplicationContext.AddSRDErrorOccurredEventListener(OnError);
             Application.quitting += OnQuitting;
+            Application.logMessageReceived += OnLogMessage;
             instance = this;
 #if UNITY_IOS && !UNITY_EDITOR
             SrdScreenDisplay_SetCallback(Callback);
@@ -107,6 +125,7 @@ namespace SrdCompanion
             SRDApplicationContext.RemoveDeviceConnectionEventListener(OnDeviceCount);
             SRDApplicationContext.RemoveSRDErrorOccurredEventListener(OnError);
             Application.quitting -= OnQuitting;
+            Application.logMessageReceived -= OnLogMessage;
             if (instance == this) instance = null;
         }
 
@@ -118,6 +137,14 @@ namespace SrdCompanion
             // BlackScreen は、アプリのプロセスが終わっても ELF-MN1 に残る（ビルド 463 の接続時の行）。
             if (blackForLock) line += $"、{RestoreFromLockBlack()}";
             Debug.Log(line);
+        }
+
+        // LoadDeviceModel は、ConnectAsync の await のあとの StartConnection から同期で呼ばれ、メインスレッドで LogError を出す
+        // （プラグインの .cs に Task.Run や ConfigureAwait は無い）ので、メインスレッドのログだけを受ける logMessageReceived で足りる。
+        // ここでは Debug.Log を呼ばない（このハンドラーが再び呼ばれるため）。知らせとログは、TryConnect の失敗の処理で行う。
+        static void OnLogMessage(string condition, string stackTrace, LogType type)
+        {
+            if (type == LogType.Error && condition == DeviceModelError) deviceModelUnreadable = true;
         }
 
         void OnDisplaysUpdated()
@@ -143,6 +170,11 @@ namespace SrdCompanion
         async void TryConnect(string trigger)
         {
             if (SRDApplicationContext.ConnectedDeviceCount == 0 || manager.IsConnectionActive || connecting) return;
+            if (deviceModelUnreadable)
+            {
+                Debug.Log($"[SRD] ELF-MN1 の機種の情報を読めなかったプロセスなので、接続しない（{trigger}）");
+                return;
+            }
             if (normalFailures > RetryDelays.Length)
             {
                 Debug.Log($"[SRD] 表示モードを Normal に {normalFailures} 回続けて戻せなかったので、ELF-MN1 の電源を入れ直すまで、つながない（{trigger}）");
@@ -164,6 +196,7 @@ namespace SrdCompanion
             var sinceLast = lastAttemptAt < 0 ? "初回" : $"前回の試行から {startedAt - lastAttemptAt:F1} 秒";
             lastAttemptAt = startedAt;
             errorInAttempt = null;
+            attemptStartedUnix = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() / 1000.0;
             Debug.Log($"[SRD] 接続を始める（{trigger}、Display.displays.Length: {Display.displays.Length}、台数: {SRDApplicationContext.ConnectedDeviceCount}、"
                 + $"試行 {attempts} 回目、{sinceLast}、起動から {startedAt:F1} 秒）");
             bool connected;
@@ -190,8 +223,11 @@ namespace SrdCompanion
                 // 区別できない。Sony のモバイルのサンプル（AppController.cs）も、経路を区別せずに利用者の許可が要る失敗
                 // （"USB permission denied"）として扱っている。また、1 つ目の経路は、1 回ごとにマネージャーを 5 秒有効にする
                 // （端末の画面に SRD のカメラが描く）。
-                var retryable = errorInAttempt == null && SRDApplicationContext.ConnectedDeviceCount > 0 && Display.displays.Length >= 2;
-                if (errorInAttempt == SRDApplicationContext.SRDErrorType.ERROR_DEVICE_NOT_FOUND)
+                var retryable = errorInAttempt == null && SRDApplicationContext.ConnectedDeviceCount > 0 && Display.displays.Length >= 2
+                    && !deviceModelUnreadable;
+                if (deviceModelUnreadable)
+                    Debug.LogError("[SRD] ELF-MN1 の機種の情報を読めなかった。このプロセスでは接続しない（アプリの開きなおしが必要）");
+                else if (errorInAttempt == SRDApplicationContext.SRDErrorType.ERROR_DEVICE_NOT_FOUND)
                     Debug.LogWarning($"[SRD] 接続の途中で ELF-MN1 の画面が消えたので、つなげなかった（Display.displays.Length: {Display.displays.Length}）");
                 else if (retryable && attemptRetry < RetryDelays.Length)
                     Debug.LogWarning($"[SRD] ELF-MN1 の画面が見えているのに、つなげなかった。{RetryDelays[attemptRetry]:F0} 秒後にリトライ {attemptRetry + 1}/{RetryDelays.Length}"
@@ -217,6 +253,12 @@ namespace SrdCompanion
                     + $"Display.displays の active: [{active}]、この起動の接続 {connections} 回、{DescribeScreens()}");
                 Release("接続できなかった");
                 if (retryable && attemptRetry < RetryDelays.Length) RetryAfterDelay(attemptRetry + 1, failedAt);
+                if (deviceModelUnreadable && !deviceModelUnreadableReported)
+                {
+                    deviceModelUnreadableReported = true;
+                    TranscribeNativeLog(attemptStartedUnix, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() / 1000.0);
+                    DeviceModelUnreadable.Invoke();
+                }
                 return;
             }
             Debug.Log($"[SRD] ConnectAsync の結果: True（IsConnectionActive: {manager.IsConnectionActive}）");
@@ -479,6 +521,22 @@ namespace SrdCompanion
 #endif
         }
 
+        // Item 68: libsmall_srd_runtime.a は、iAP2 のコマンドの送信と失敗を NSLog に出し、Unity のログには入らない。
+        // GetDeviceInfo の失敗の理由を、次に起きたときに Sentry で読めるよう、試行の開始から検出までの統合ログを
+        // SrdNativeLog.mm が OSLogStore で読み、Debug.Log に転記する。
+        static void TranscribeNativeLog(double fromUnix, double toUnix)
+        {
+#if UNITY_IOS && !UNITY_EDITOR
+            SrdNativeLog_Transcribe(fromUnix, toUnix, NativeLogLine);
+#else
+            Debug.Log("[SRD] ネイティブのログの転記: iOS の実機でだけ読む");
+#endif
+        }
+
+        // SrdNativeLog.mm が、メインキューから 1 行ずつ呼ぶ。
+        [AOT.MonoPInvokeCallback(typeof(NativeLogLineCallback))]
+        static void OnNativeLogLine(string line) => Debug.Log(line);
+
         static string DescribeScreens()
         {
 #if UNITY_IOS && !UNITY_EDITOR
@@ -497,6 +555,9 @@ namespace SrdCompanion
 
         [DllImport("__Internal")]
         static extern void SrdScreenDisplay_SetCallback(NoticeCallback callback);
+
+        [DllImport("__Internal")]
+        static extern void SrdNativeLog_Transcribe(double fromUnix, double toUnix, NativeLogLineCallback callback);
 #endif
 
         void Release(string reason)

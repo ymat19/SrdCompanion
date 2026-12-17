@@ -101,6 +101,38 @@ Sentry で「[SRD] 接続の失敗の詳細」を検索する。ビルド 392 �
 
 1 の結論は、次の前提（仮説）に依る。UIKit は、`[UIScreen screens]` と `nativeBounds` の変更を、メインスレッドで通知と同じ順序で反映する。iOS の Unity では、C# の TryConnect、プラグインの SelectDevice、UIScreen の通知は、すべてメインスレッドで動く。この前提は、Apple の文書では確認していない。
 
+#### 機種の情報を読めなかったプロセス（Item 68）
+
+SRD プラグイン v3.0.0.11040 の `SRDSession.LoadDeviceModel` は、`SRDCorePlugin.GetDeviceInfo` が失敗すると、結果コードを出さずに `Failed to load device model.` だけを LogError に出す。この失敗のあと、同じプロセスでは、リトライしても、ケーブルを抜き差ししても、立体表示に戻らない。理由は次のとおりである（プラグインのソースで確認した）。
+
+| ステップ | コード | 動作 |
+|---|---|---|
+| 1 | `SRDMobileRuntimeAdapter.CreateSessionWithSelectedDevice` | static の `_activeSectionId` が -1 でなければ、`SrdXrOpen` を呼ばずに同じ ID を返す |
+| 2 | `SRDSession.CreateSession` → `FindSession` | static の `_srdSessions` から、既存の SRDSession（`_deviceModel` が Unknown）を返す |
+| 3 | `SRDSession.WaitForRunningState` | `IsRunning()` が true のままなので、`LoadDeviceModel` を呼び直さない |
+| 4 | `SRDManagerBase.StartConnection` | `GetCompatibleDevices().Contains(Unknown)` が false なので、毎回失敗する |
+| 5 | `SRDMobileRuntimeAdapter.DestroySession` | `_activeSectionId` を -1 に戻す唯一の処理。公開の API からは `SRDManagerBase.Disconnect` だけが呼ぶが、Disconnect は `IsConnectionActive` が false なら何もしない |
+
+そのため、SrdDisplaySwitch は、この文字列を検出したら、そのプロセスでは接続しない（README の「構成」の「表示先の切り替え」）。検出の行と、そのあとの行は次のとおりである。
+
+| ログの行 | 意味 |
+|---|---|
+| LogError「[SRD] ELF-MN1 の機種の情報を読めなかった。このプロセスでは接続しない（アプリの開きなおしが必要）」 | 検出した。この試行の「[SRD] 接続の失敗の詳細」の行は、続けて出る |
+| 「[CompanionScreen] ELF-MN1 に接続できないことを、AlertDialog で知らせた」 | 利用者に、アプリの開きなおしを知らせた |
+| 「[SRD] ELF-MN1 の機種の情報を読めなかったプロセスなので、接続しない（きっかけ）」 | 検出のあとに、画面の増減、機器の台数の知らせ、前面に戻ったことで試行しようとした |
+| 「[SRD] ネイティブのログ: 時刻 sender 本文」 | 試行の開始から検出までに、このプロセスの統合ログに出たエントリー（下の条件で絞ったもの）。libsmall_srd_runtime.a の NSLog（`SendCommandAndWait `、`Timeout waiting for data` など）を、ここで読む |
+| 「[SRD] ネイティブのログの転記: 読んだ n 件、転記 k 件、subsystem あり a 件、Unity の行 b 件（範囲）、読み出しに t ms」 | 転記の件数。k が 0 で b が 1 以上なら、NSLog のエントリーの `formatString` も `%{public}@` で、下の条件 2 で除外された可能性がある |
+| 「[SRD] ネイティブのログを読めなかった（…）」 | `OSLogStore` を開けなかったか、エントリーを列挙できなかった。NSError を付ける |
+
+SrdNativeLog.mm は、次の 2 つを両方満たすエントリーだけを転記する。会話の本文と認識した文を Sentry に送らないためである（[delivery.md](delivery.md#ログ収集) の「送信しないもの」）。
+
+| # | 条件 | 除外するもの |
+|---|---|---|
+| 1 | `subsystem` が空 | SrdSpeech.swift の os.Logger（`com.ymat19.srdcompanion`。認識した文を含む）と、subsystem を付けて出す Apple のフレームワークのログ |
+| 2 | `formatString` が `%{public}@` ではない | Unity の Debug.Log の行。Unity 6000.3.30f1 の Trampoline（UnityAppController.mm の `LogToNSLogHandler`）は、デバッガが接続されていないとき、すべての Debug.Log を `os_log_with_type(OS_LOG_DEFAULT, OS_LOG_TYPE_DEFAULT, "%{public}@", …)` で出す。ChatdollKit の返答の文と context_id を含みうるうえに、接頭辞を付けると SentryFilter の StartsWith に一致しなくなる |
+
+次の 2 つは、バージョンを上げたら読み直す。SRD プラグインを上げたら、`SRDSession.LoadDeviceModel` の文字列を読み直す。変わると検出できず、リトライに戻る。Unity を上げたら、Trampoline の `LogToNSLogHandler` の書式を読み直す。変わると、条件 2 が Unity の行を除外できなくなる。
+
 ### ミュートの原因を読む
 
 App UI 2.3.3 の Pressable は、次の 2 つの経路でだけ clicked を呼ぶ（Runtime/UI/Manipulators/Pressable.cs の OnPointerUp と OnKeyUp）。1 つ目は、ボタンが捕捉したポインターの PointerUp が、ボタンの中で起きたときである。2 つ目は、ボタンにフォーカスがある状態で、Return、KeypadEnter、Space の KeyUp が届いたときである。KeyUp の経路は、先に KeyDown があったかを見ない。
