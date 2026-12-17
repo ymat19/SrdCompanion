@@ -1,4 +1,4 @@
-/* CompanionScreen の見た目。それぞれ、合わせた製品の画面（ui-survey/products/）の要素を書く。
+/* CompanionScreen の見た目。それぞれ、合わせた製品の画面（製品の公開されているスクリーンショット）の要素を書く。
    大きさと色は App UI のテーマのトークンから、製品の画面の要素にいちばん近いものを選ぶ。 */
 
 /* アバターの Image は Panel いっぱいに置く（replika-2 の、人物が画面いっぱいの型）。 */
@@ -59,7 +59,7 @@
     -unity-background-scale-mode: stretch-to-fill;
 }
 
-/* 一覧の段（chatgpt-ipad-1 の、本文の読みやすい幅の中央の段）。幅の上限は CompanionScreen が持つ。 */
+/* 一覧のカラム。iPad では、幅の上限（吹き出し 2 本分。CompanionScreen が持つ）までにして中央に寄せる。 */
 .companion-conversation__column {
     width: 100%;
     align-self: center;
@@ -109,7 +109,7 @@
     color: var(--appui-color-white);
 }
 
-/* 接続中の一覧の相手の返答は、吹き出しにせず地の文字（chatgpt-1）。 */
+/* 接続中の一覧の相手の返答は、吹き出しにせず地の文字（ChatGPT の音声会話画面（Talk it out anytime））。 */
 .companion--connected .companion-bubble {
     background-color: rgba(0, 0, 0, 0);
     padding-left: 0;
@@ -117,7 +117,7 @@
 }
 
 .companion--connected .companion-bubble--user {
-    /* 利用者は、ダークの灰色の地に白い文字（chatgpt-1 のダーク、chatgpt-ipad-1）。 */
+    /* 利用者は、ChatGPT の音声会話画面（Talk it out anytime）の右の吹き出しを、App UI のダークのテーマの灰色の地と白い文字で描く。 */
     background-color: var(--appui-backgrounds-300);
     padding-left: var(--appui-spacing-300);
     padding-right: var(--appui-spacing-300);
