@@ -307,7 +307,7 @@ sequenceDiagram
 |---|---|---|
 | Claude への経路 | 中継サーバーを自前で実装する。サブスクリプションの OAuth トークンをそのまま使う。 | wrapper は、返答の全文がそろうまで何も返さないため、音声会話では無言の時間が生じる。中継サーバーを自前で実装すれば、トークン単位でストリーミングできる。サブスクリプションのトークンを自作のプログラムから使うことが、規約の文言に照らして境界上にあることは、承知のうえで選択した。 |
 | 実行時の VRM 読み込み | UniVRM の VrmUtility.LoadBytesAsync に、UniVRM が提供する ImmediateCaller を渡して、一度に読み込む。返された RuntimeGltfInstance を ChatdollKit の ModelController.ActivateAvatar に渡し、ShowMeshes を呼び出す。読み込みの間（ローカルのエディターで約 1.2 秒）はメインスレッドが停止するが、起動直後で、アバターがまだ表示されていない時間なので、許容する。 | ChatdollKit の VRMLoader は、UniVRM の RuntimeOnlyAwaitCaller を既定のまま（1 フレームに 1 ms だけ処理する）使い、待機方法を指定する手段が無い。IMERIS（78 MB）の読み込みは約 500 フレームに分割され、起動からアバターの表示までに、実機で約 19 秒かかっていた（ビルド 317〜339 の Sentry）。ローカルで同じ VRM を ImmediateCaller で読み込むと 1.22 秒、既定では 47.79 秒・497 フレームだった。 |
-| VRM の版 | VRM 0.x のままにする。VRMA は使わない。 | ChatdollKit が 0.x 専用であるため。VRMA_01〜07 は、VRoid の鑑賞用のポーズ集で、会話には適さない。身振りには、AnimeGirlIdleAnimations などの Humanoid アニメーションを使う。 |
+| VRM のバージョン | VRM 0.x のままにする。VRMA は使わない。 | ChatdollKit が 0.x 専用であるため。VRMA_01〜07 は、VRoid の鑑賞用のポーズ集で、会話には適さない。身振りには、AnimeGirlIdleAnimations などの Humanoid アニメーションを使う。 |
 | バックエンドに接続できる範囲 | MVP では、自宅の LAN 内だけとする。 | 外部からの入口を設けずに済む。外部からの接続は、あとで追加する。 |
 | 品質保証 | 自動化しない。単体テストも E2E テストも書かない。 | MVP の各フェーズで TestFlight にデプロイし、実機で操作して確認する。自動化するのはデプロイだけである。 |
 

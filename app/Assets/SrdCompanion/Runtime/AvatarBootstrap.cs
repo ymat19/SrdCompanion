@@ -13,7 +13,7 @@ namespace SrdCompanion
 {
     // 起動時に StreamingAssets の VRM を UniVRM の VrmUtility で読み、ChatdollKit の ModelController に渡して表示する。
     // 表示したら、アバターごとの設定（ツノと羽を隠すなど）を当て、AvatarReady で、アバターを待つ側（カメラの構図、
-    // 視線、ELF-MN1 の View Space）に配る。
+    // 視線、ELF-MN1 の View Space）に通知する。
     // ChatdollKit の VRMLoader を使わないのは、中で UniVRM の RuntimeOnlyAwaitCaller を既定のまま（1 フレームに
     // 1 ms だけ処理して次のフレームに回す）使い、待ち方を渡す口がないため。IMERIS（78 MB）では約 500 フレームに
     // 分かれ、起動からアバターが出るまで実機で約 19 秒かかっていた（ビルド 317〜339）。

@@ -34,7 +34,7 @@ final class AnalyzerTimeline {
         return Double(frames) / format.sampleRate
     }
 
-    // 秒を、いまの形式でのフレーム位置に直す。切り捨てるので、その秒を含むバッファーは残る側になる。
+    // 秒を、いまの形式でのフレーム位置に直す。小数点以下を切り下げるので、その秒を含むバッファーは残る側になる。
     func frame(_ seconds: Double) -> Int64 {
         guard let format, format.sampleRate > 0 else { return 0 }
         return Int64((seconds * format.sampleRate).rounded(.down))

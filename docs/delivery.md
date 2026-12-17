@@ -143,7 +143,7 @@ ship（macos-26、arm64）に GitHub のランナーが割り当てられず、q
 2. キャンセルの直前に、`gh run view <run> -R ymat19/SrdCompanion --json jobs` で ship の status を読み直す。queued で、ランナーが割り当てられていないときだけ、`gh run cancel <run> -R ymat19/SrdCompanion` で run をキャンセルする。監視からの通知は数十秒前の状態を示すため、通知を根拠にキャンセルしない（2026-12-15 に、通知のあとでランナーが割り当てられて実行を開始していた ship をキャンセルし、割り当て待ちに戻してしまった）。confirm も同時に停止する。
 3. run が completed になったら、`gh run rerun <run> --failed -R ymat19/SrdCompanion` で再実行する。キャンセルされた ship と confirm だけが再実行され、export の成果物（保持期間は 1 日）とビルド番号は、そのまま使われる。
 
-別のラベルも試したが、採用しない。2026-12-15 に、ブランチで ship を macos-26-intel（Intel、4 CPU。Xcode 26.6 を含む無料のラベル）に変更して、1 回実行した。ランナーは 12 秒で割り当てられたが、ship には 15 分 42 秒かかり、arm64 の 4 分 36 秒より 11 分遅かった。ipa の作成に 11 分 2 秒かかり（arm64 は 1 分 58 秒）、arm64 で保存した ccache のキャッシュは、509 件中 1 件もヒットしなかった。arm64 が 15 分待たされる場合と同程度の時間がかかるうえ、キャッシュのキーもアーキテクチャごとに分ける必要がある。ccache（公式の macOS 版は、x86_64 と arm64 のユニバーサルバイナリ）と署名は Intel でも動作し、作成された ipa は arm64 だった。Xcode 26.6 を含むほかのラベル（-large、-xlarge）は、GitHub の Team か Enterprise Cloud のプランが必要である。macos-15 系のイメージには、Xcode 26.6 が含まれていない（[actions/runner-images](https://github.com/actions/runner-images)、[GitHub-hosted runners](https://docs.github.com/en/actions/reference/runners/github-hosted-runners)）。
+別のラベルも試したが、採用しない。2026-12-15 に、ブランチで ship を macos-26-intel（Intel、4 CPU。Xcode 26.6 を含む無料のラベル）に変更して、1 回実行した。ランナーは 12 秒で割り当てられたが、ship には 15 分 42 秒かかり、arm64 の 4 分 36 秒より 11 分遅かった。ipa の作成に 11 分 2 秒かかり（arm64 は 1 分 58 秒）、arm64 で保存した ccache のキャッシュは、509 件中 1 件もヒットしなかった。arm64 が 15 分待たされる場合と同程度の時間がかかるうえ、キャッシュのキーもアーキテクチャごとに分ける必要がある。ccache（GitHub の ccache/ccache の Releases にある macOS 用のバイナリは、x86_64 と arm64 のユニバーサルバイナリ）と署名は Intel でも動作し、作成された ipa は arm64 だった。Xcode 26.6 を含むほかのラベル（-large、-xlarge）は、GitHub の Team か Enterprise Cloud のプランが必要である。macos-15 系のイメージには、Xcode 26.6 が含まれていない（[actions/runner-images](https://github.com/actions/runner-images)、[GitHub-hosted runners](https://docs.github.com/en/actions/reference/runners/github-hosted-runners)）。
 
 ### 速くした手と、採らなかった手
 
@@ -222,11 +222,11 @@ sequenceDiagram
 
 ホストを再作成した場合は、create.sh が最後に表示する公開鍵を [deploy/host/age-recipient.txt](../deploy/host/age-recipient.txt) に書き、main にプッシュする。backend-secrets が、その公開鍵で暗号文を再生成し、ホストは次回からシークレットを受け取れるようになる。会話履歴（Docker の名前付きボリューム）は、新しいホストには引き継がれず、失われる。履歴を保持する処理は、スクリプトに無い（どの操作で失われるかは、[backend.md](backend.md) の履歴の説明に書いている）。
 
-## CI の版の固定
+## CI のバージョンの固定
 
 CI で使うツールのバージョンは、ランナーのイメージの更新によって意図せず変わることがないよう、次の表の箇所で固定している。バージョンを上げるときは、その箇所だけを変更し、ios-testflight を 1 回実行する。
 
-| 何の版か | 固定している所 | いまの版 |
+| 対象 | 固定している所 | いまのバージョン |
 |---|---|---|
 | ランナーの OS | 各ワークフローの runs-on | ubuntu-26.04、macos-26 |
 | Xcode | [ios-testflight.yml](../.github/workflows/ios-testflight.yml) の xcode-select | 26.6 |
@@ -234,7 +234,7 @@ CI で使うツールのバージョンは、ランナーのイメージの更�
 | fastlane | [Gemfile](../Gemfile) と [Gemfile.lock](../Gemfile.lock)（ruby/setup-ruby がインストールしてキャッシュする） | 2.242.0 |
 | Ruby | [mise.toml](../mise.toml)（ruby/setup-ruby が読む） | 3.4.13 |
 | pyjwt、cryptography、urllib3 | [asc-requirements.txt](../.github/scripts/ios/asc-requirements.txt)（ハッシュつき） | 2.15.1、51.0.1、2.8.0 |
-| ccache | [ccache-toolchain.sh](../.github/scripts/ios/ccache-toolchain.sh)（公式の macOS 版を取得し、ハッシュで検証する） | 4.14.4 |
+| ccache | [ccache-toolchain.sh](../.github/scripts/ios/ccache-toolchain.sh)（GitHub の ccache/ccache の Releases から macOS 用のバイナリを取得し、ハッシュで検証する） | 4.14.4 |
 | Unity のイメージ | [app/ProjectSettings/ProjectVersion.txt](../app/ProjectSettings/ProjectVersion.txt) | 6000.3.30f1 |
 | 1Password の CLI | 各ワークフローの install-cli-action の version | 2.42.0 |
 | ios-testflight と backend-secrets の age | [mise.toml](../mise.toml)（jdx/mise-action が age だけをインストールする） | 1.4.0 |
@@ -293,7 +293,7 @@ flowchart LR
 
 DSN は、アプリ用とバックエンド用の 2 つである。シークレットと同じく、1Password の項目 Sentry DSN app と Sentry DSN backend が正本である。SENTRY_DSN_APP は、ios-testflight の export ジョブが読み込み、BACKEND_URL や APP_TOKEN と同じく、環境変数で Unity のエクスポートに渡す。SENTRY_DSN_BACKEND は、backend-secrets が API_SECRETS と RELAY_SECRETS の両方に書いて、自宅のホストにデプロイする。api と relay には、compose.yaml の env_file で渡る。2 つの項目には実際の DSN が設定されており、アプリとバックエンドのイベントとログは、Sentry の組織 tmp-on に送信されている。当初は、https://0000000000000000000000000000000a@o0.ingest.sentry.io/0 という、形式だけが正しく、どこにもイベントを送信しない仮の DSN を設定していた。DSN を変更するときは、項目の値を置き換えるだけでよく、secrets.op.env の参照は変更しない。仮の値を渡すための入力を、ios-testflight の workflow_dispatch に追加しなかった理由は、実際の DSN に置き換えたあとに、使われない入力が残るからである。
 
-アプリでは、シーンを読み込む前に、Sentry の Unity SDK が初期化される。C# の例外と Debug.LogError は Sentry のイベントになり、Debug.Log と警告は構造化ログ（Logs）になる。設定は、app/Assets/SrdCompanion/Editor/SentryConfig.cs が、ビルドのたびにコードで生成する。リリース名は srdcompanion@<版>+<ビルド番号>、環境名は testflight である。そのため、どのビルドのログかを Sentry で絞り込める。Swift の os.Logger の出力は、Sentry に送信されない。そこで、SrdSpeech.swift が C# に送る通知（権限の許可、認識モデル、オーディオセッション、マイクの状態、エラー）は、C# へのコールバックを経由して、SpeechAnalyzerListener が Debug.Log に出力し、構造化ログとして送信される。os.Logger の出力は、subsystem com.ymat19.srdcompanion（category は permission、audio、speech）で、iPhone を Mac に接続したときに Console で読める。
+アプリでは、シーンを読み込む前に、Sentry の Unity SDK が初期化される。C# の例外と Debug.LogError は Sentry のイベントになり、Debug.Log と警告は構造化ログ（Logs）になる。設定は、app/Assets/SrdCompanion/Editor/SentryConfig.cs が、ビルドのたびにコードで生成する。リリース名は srdcompanion@<PlayerSettings.bundleVersion>+<ビルド番号>、環境名は testflight である。そのため、どのビルドのログかを Sentry で絞り込める。Swift の os.Logger の出力は、Sentry に送信されない。そこで、SrdSpeech.swift が C# に送る通知（権限の許可、認識モデル、オーディオセッション、マイクの状態、エラー）は、C# へのコールバックを経由して、SpeechAnalyzerListener が Debug.Log に出力し、構造化ログとして送信される。os.Logger の出力は、subsystem com.ymat19.srdcompanion（category は permission、audio、speech）で、iPhone を Mac に接続したときに Console で読める。
 
 Sentry の認証トークンは CI に渡さず、dSYM や IL2CPP の行番号情報は Sentry に送信しない。そのため、ネイティブのクラッシュのスタックトレースは、シンボリケーションされず、アドレスのままになる。それでも、デプロイの速度を保つこと（dSYM を作らない）と、Sentry に書き込めるシークレットを CI に増やさないことを優先した。
 

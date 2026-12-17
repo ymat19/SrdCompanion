@@ -19,7 +19,7 @@ namespace SrdCompanion
         [SerializeField] PortraitSRDManager manager;
         [SerializeField] Camera screenCamera;
 
-        // ELF-MN1 につないだら true、端末の画面に戻したら false を配る（端末の画面の UI が、アバターの領域を畳む）。
+        // ELF-MN1 につないだら true、端末の画面に戻したら false を通知する（端末の画面の UI が、アバターの領域を畳む）。
         public UnityEvent<bool> ConnectionChanged = new();
 
         int screenCullingMask;

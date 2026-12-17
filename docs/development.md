@@ -10,7 +10,7 @@ mise で管理していないのは、Docker、git、Unity Hub と Unity エデ�
 
 ツールのバージョンは、次の表のファイルで決めている。表に無い、インストール済みのもののバージョンには依存しない。
 
-| 何の版か | 決めている所 |
+| 対象 | 決めている所 |
 |---|---|
 | ローカルマシンのツール（op、sentry、node、python、uv、ruby、gh、jq、yq、shellcheck、actionlint、age） | [mise.toml](../mise.toml) |
 | Unity エディタ（CI の unityci/editor のイメージもこれに従う） | [app/ProjectSettings/ProjectVersion.txt](../app/ProjectSettings/ProjectVersion.txt) |
@@ -19,7 +19,7 @@ mise で管理していないのは、Docker、git、Unity Hub と Unity エデ�
 | バックエンドのイメージの Python | [backend/Dockerfile](../backend/Dockerfile) |
 | CI の fastlane | [Gemfile.lock](../Gemfile.lock)（`mise install ruby` のあと `mise exec -- bundle lock` で生成する） |
 | CI の pyjwt と urllib3 | [.github/scripts/ios/asc-requirements.txt](../.github/scripts/ios/asc-requirements.txt) |
-| CI のランナー、Xcode、Action、ccache | ワークフローと .github/scripts/ios/（一覧は [delivery.md](delivery.md#ci-の版の固定)） |
+| CI のランナー、Xcode、Action、ccache | ワークフローと .github/scripts/ios/（一覧は [delivery.md](delivery.md#ci-のバージョンの固定)） |
 
 ## シークレットを読む
 
@@ -145,14 +145,14 @@ BUILD_NUMBER=0 AVATAR_NAME=IMERIS BUNDLE_ID=com.ymat19.srdcompanion TEAM_ID=GQS8
   -projectPath <作業用>/app -logFile <作業用>/ios.log -executeMethod SrdCompanion.Editor.BuildIOS.Build
 ```
 
-ローカルでの確認では、Unity に音を出させない（オーナーが同じマシンで作業しているため）。使い捨てのランタイムスクリプトで、再生モードに入った時点で `AudioListener.volume = 0` を設定する（AudioSource の再生と uLipSync は、音量が 0 でも動作する）。
+ローカルでの確認では、Unity に音を出させない（オーナーが同じマシンで作業しているため）。一時的なランタイムスクリプトで、再生モードに入った時点で `AudioListener.volume = 0` を設定する（AudioSource の再生と uLipSync は、音量が 0 でも動作する）。
 
-動作は、エディタの再生モードで確認する。SRD プラグインは、エクスポートの対象を Windows 64 ビット、Android、iOS に限定しており（それ以外は BuildFailedException で停止する）、Linux の実行ファイルはエクスポートできない。使い捨てのエディタスクリプトをコピーの中に置き（リポジトリには置かない）、SceneBuilder でシーンを生成して開き、`EditorApplication.EnterPlaymode()` で再生モードに入る。会話を確認する場合は、[backend.md](backend.md#ローカルで確認する手順) の手順でローカルにバックエンドを起動し、シーンに設定するバックエンドの URL を http://127.0.0.1:8000 にする。再生モードでは、使い捨てのコンポーネントが次の処理を行う。まず、Swift が送るものと同じ turn のイベントを SpeechAnalyzerListener に追加する。次に、ReadPixels で画面のスクリーンショットを取得する。最後に、`EditorApplication.Exit(0)` でエディタを終了する。エディタは、Xvfb 上で描画を有効にして実行する（-batchmode を付けない）。Unity Hub の FHS 環境には libXi が無いので、nixpkgs の libXi を LD_LIBRARY_PATH に追加する（`^out` で本体の出力だけを取得する）。
+動作は、エディタの再生モードで確認する。SRD プラグインは、エクスポートの対象を Windows 64 ビット、Android、iOS に限定しており（それ以外は BuildFailedException で停止する）、Linux の実行ファイルはエクスポートできない。一時的なエディタスクリプトをコピーの中に置き（リポジトリには置かない）、SceneBuilder でシーンを生成して開き、`EditorApplication.EnterPlaymode()` で再生モードに入る。会話を確認する場合は、[backend.md](backend.md#ローカルで確認する手順) の手順でローカルにバックエンドを起動し、シーンに設定するバックエンドの URL を http://127.0.0.1:8000 にする。再生モードでは、一時的なコンポーネントが次の処理を行う。まず、Swift が送るものと同じ turn のイベントを SpeechAnalyzerListener に追加する。次に、ReadPixels で画面のスクリーンショットを取得する。最後に、`EditorApplication.Exit(0)` でエディタを終了する。エディタは、Xvfb 上で描画を有効にして実行する（-batchmode を付けない）。Unity Hub の FHS 環境には libXi が無いので、nixpkgs の libXi を LD_LIBRARY_PATH に追加する（`^out` で本体の出力だけを取得する）。
 
 ```sh
 xi=$(nix build --no-link --print-out-paths 'nixpkgs#xorg.libXi^out')
 nix shell nixpkgs#xvfb-run -c xvfb-run -a -s "-screen 0 1280x1600x24" "$fhs" sh -c \
-  "export LD_LIBRARY_PATH=$xi/lib:\$LD_LIBRARY_PATH; $unity -projectPath <作業用>/app -logFile <作業用>/editor.log -executeMethod <使い捨てのクラス>.<メソッド>"
+  "export LD_LIBRARY_PATH=$xi/lib:\$LD_LIBRARY_PATH; $unity -projectPath <作業用>/app -logFile <作業用>/editor.log -executeMethod <一時的なクラス>.<メソッド>"
 ```
 
 ローカルでの確認では、音を出さない（オーナーが同じマシンで作業しているため）。エディタの実行時は、上の `sh -c` の中に `export PULSE_SERVER=unix:/nonexistent` も追加し、オーディオの出力先を存在しないパスに向ける（システムのオーディオ設定は変更しない）。実行中は、`pactl list sink-inputs` に Unity のストリームが無いことを確認する。

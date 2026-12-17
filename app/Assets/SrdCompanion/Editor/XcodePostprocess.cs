@@ -70,7 +70,7 @@ namespace SrdCompanion.Editor
             File.WriteAllText(pbxPath, pbx);
             Debug.Log("[XcodePostprocess] IL2CPP のツールチェーンを差し替えられるようにした");
 
-            // Swift のプラグイン（SrdSpeech.swift）は UnityFramework で組まれるので、その言語の版を決める。
+            // Swift のプラグイン（SrdSpeech.swift）は UnityFramework で組まれるので、Swift のバージョン（SWIFT_VERSION）を決める。
             var project = new UnityEditor.iOS.Xcode.PBXProject();
             project.ReadFromFile(pbxPath);
             project.SetBuildProperty(project.GetUnityFrameworkTargetGuid(), "SWIFT_VERSION", "5.0");

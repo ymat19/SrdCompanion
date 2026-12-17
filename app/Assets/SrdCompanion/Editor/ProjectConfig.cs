@@ -7,7 +7,7 @@ using UnityEngine.Rendering;
 
 namespace SrdCompanion.Editor
 {
-    // Player Settings をコードで当てる。ローカルに CI と同じ版の Unity がなく、Inspector では設定しないため。
+    // Player Settings をコードで当てる。ローカルに CI と同じバージョンの Unity がなく、Inspector では設定しないため。
     public static class ProjectConfig
     {
         public const string IconPath = "Assets/SrdCompanion/Icons/AppIcon.png";
