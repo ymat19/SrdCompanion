@@ -37,6 +37,8 @@ namespace SrdCompanion.Editor
         // （値の理由は docs/architecture.md の部屋の行）。
         const string RoomPrefabPath = "Assets/SrdCompanion/Room/Room.prefab";
         const string RoomLayer = "Room";
+        // 家具は床と同じレイヤーにする（既定のライトとスポットで照らし、床に影を落とす）。
+        const string FurnitureLayer = "RoomFloor";
         const float SunShadowStrength = 0.4f;
 
         public sealed class Settings
@@ -195,10 +197,17 @@ namespace SrdCompanion.Editor
                 ("manager", srdManager),
                 ("screenCamera", camera));
             var fit = new GameObject(nameof(SrdViewSpaceFit)).AddComponent<SrdViewSpaceFit>();
+            var (furniture, seatPoint) = AddFurniture();
+            var (extent, seatedExtent, seatedCenter) = MeasureAvatar(settings, furniture, seatPoint);
+            // 家具は、SrdViewSpaceFit が座る身振りの間だけ有効にする。
+            furniture.gameObject.SetActive(false);
             Set(fit,
                 ("manager", srdManager),
-                ("extent", MeasureAvatar(settings)),
-                ("room", AddRoom(srdManager)));
+                ("extent", extent),
+                ("room", AddRoom(srdManager)),
+                ("furniture", furniture),
+                ("seatedExtent", seatedExtent),
+                ("seatedCenter", seatedCenter));
             return (srdManager, srdSwitch, fit);
         }
 
@@ -232,9 +241,55 @@ namespace SrdCompanion.Editor
             return room;
         }
 
+        // 机と椅子のモック（Item 62）。素材を選ぶ前なので、Unity の Cube（マニュアル「Primitive and placeholder objects」）で作り、
+        // 寸法を IKEA の製品ページの値に合わせる。机は TORALD（幅 0.65 m、奥行 0.40 m、高さ 0.75 m、天板の下の空き 0.65 m）、
+        // 椅子は ADDE（座面の高さ 0.45 m、座面の奥行 0.34 m、幅 0.39 m、高さ 0.77 m）。脚と板の太さ（0.03〜0.04 m）は、製品の寸法に
+        // 無いモックの値である。子の座標は m で、家具の根から +X に椅子、机の順に並べ、椅子は机を向く。根の位置は、接続のときに
+        // SrdViewSpaceFit が決める。Room.prefab の子にしないのは、部屋が箱（Presence）に付いて動くのに対し、家具は世界に
+        // 固定し、座る身振りの間に箱のほうを家具へ移すためである。
+        static (Transform furniture, Transform seatPoint) AddFurniture()
+        {
+            var layer = LayerMask.NameToLayer(FurnitureLayer);
+            if (layer < 0) throw new InvalidOperationException($"レイヤー {FurnitureLayer} が ProjectSettings/TagManager.asset にない");
+            var furniture = new GameObject("Furniture").transform;
+            var chair = Child(furniture, "Chair", layer);
+            Cube(chair, "Seat", new Vector3(0.3f, 0.435f, 0f), new Vector3(0.34f, 0.03f, 0.39f), layer);
+            Cube(chair, "Back", new Vector3(0.145f, 0.61f, 0f), new Vector3(0.03f, 0.32f, 0.39f), layer);
+            foreach (var (name, x, z) in new[] { ("LegBL", 0.145f, -0.18f), ("LegBR", 0.145f, 0.18f), ("LegFL", 0.455f, -0.18f), ("LegFR", 0.455f, 0.18f) })
+                Cube(chair, name, new Vector3(x, 0.21f, z), new Vector3(0.03f, 0.42f, 0.03f), layer);
+            // 座面の上面の中ほど。向きは机の方向（+X）。Item 64 の AvatarSeat が、ParentConstraint の source にする。
+            var seatPoint = Child(chair, "SeatPoint", layer);
+            seatPoint.SetLocalPositionAndRotation(new Vector3(0.3f, 0.45f, 0f), Quaternion.Euler(0f, 90f, 0f));
+            var desk = Child(furniture, "Desk", layer);
+            Cube(desk, "Top", new Vector3(0.67f, 0.7f, 0f), new Vector3(0.4f, 0.1f, 0.65f), layer);
+            foreach (var (name, x, z) in new[] { ("LegNL", 0.49f, -0.305f), ("LegNR", 0.49f, 0.305f), ("LegFL", 0.85f, -0.305f), ("LegFR", 0.85f, 0.305f) })
+                Cube(desk, name, new Vector3(x, 0.325f, z), new Vector3(0.04f, 0.65f, 0.04f), layer);
+            return (furniture, seatPoint);
+        }
+
+        static Transform Child(Transform parent, string name, int layer)
+        {
+            var child = new GameObject(name) { layer = layer }.transform;
+            child.SetParent(parent, false);
+            return child;
+        }
+
+        static void Cube(Transform parent, string name, Vector3 position, Vector3 size, int layer)
+        {
+            var cube = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            // 当たり判定は使わない。
+            UnityEngine.Object.DestroyImmediate(cube.GetComponent<Collider>());
+            cube.name = name;
+            cube.layer = layer;
+            cube.transform.SetParent(parent, false);
+            cube.transform.localPosition = position;
+            cube.transform.localScale = size;
+        }
+
         // ELF-MN1 に合わせるアバターの範囲を、ビルドのたびに、そのビルドの VRM で数える。実行時と同じく UniVRM の
         // VrmUtility で読み、アバターごとの設定（ツノと羽を隠す）を当ててから、SrdViewSpaceFit.MeasureAnimation で数える。
-        static Bounds MeasureAvatar(Settings settings)
+        // IMERIS.json に seated の身振りがあれば、その姿勢を椅子に座らせて、SrdViewSpaceFit.MeasureSeated で別に数える。
+        static (Bounds extent, Bounds seatedExtent, Vector3 seatedCenter) MeasureAvatar(Settings settings, Transform furniture, Transform seatPoint)
         {
             var path = $"Assets/StreamingAssets/Avatars/{settings.AvatarName}.vrm";
             var watch = System.Diagnostics.Stopwatch.StartNew();
@@ -247,20 +302,29 @@ namespace SrdCompanion.Editor
                 instance.ShowMeshes();
                 var profile = AvatarProfile.Parse(settings.Profile.text);
                 profile.Apply(instance.gameObject);
+                var seated = profile.gestures.Where(g => g.seated).ToArray();
+                var layered = seated.Where(g => g.layer).Select(g => g.name).ToArray();
+                if (layered.Length > 0)
+                    throw new InvalidOperationException($"seated の身振り {string.Join("、", layered)} が layer（加算のレイヤー）になっている。座る身振りはベースのレイヤーにだけ置ける");
+                var seatedClips = seated.Select(g => AnimatorBuilder.Load(g.clip)).ToArray();
                 // 服装（outfits）は着せ替えずに、全部の服を表示したまま数える。実行時に服を替えても、SrdViewSpaceFit は大きさを
                 // 当て直さない（表示の途中では大きさを変えない）ので、どの服でも箱からはみ出さない範囲にする。
-                var extent = SrdViewSpaceFit.MeasureAnimation(instance.gameObject);
+                var extent = SrdViewSpaceFit.MeasureAnimation(instance.gameObject, skip: seatedClips);
                 // 返答のタグで出す表情（エモートの記号は頭の横に出る）も、身振りの全部の姿勢で数えに入れる。記号ごとに
                 // 別の頂点なので、全部を同時に 100 にして 1 周で数える。
                 if (profile.faces.Length > 0)
                 {
                     profile.SetFaceMorphs(instance.gameObject, 100f);
-                    var withFaces = SrdViewSpaceFit.MeasureAnimation(instance.gameObject, "（表情つき）");
+                    var withFaces = SrdViewSpaceFit.MeasureAnimation(instance.gameObject, "（表情つき）", seatedClips);
                     Debug.Log($"[SRD] 表情をすべて出したときの範囲: {withFaces.size:F3} m（最小 {withFaces.min:F3}、最大 {withFaces.max:F3}）、出さないとき {extent.size:F3} m（最小 {extent.min:F3}、最大 {extent.max:F3}）");
                     extent.Encapsulate(withFaces);
                 }
                 Debug.Log($"[SRD] アバターの範囲を数えた（ビルド時、{watch.ElapsedMilliseconds} ms）: {settings.AvatarName} {extent.size:F3} m");
-                return extent;
+                if (seated.Length == 0) return (extent, new Bounds(), Vector3.zero);
+                // 表情は、上で全部を 100 にしたまま数える。
+                var (seatedExtent, seatedCenter) = SrdViewSpaceFit.MeasureSeated(instance.gameObject, furniture, seatPoint, seated.Select((g, i) => (g.name, seatedClips[i])));
+                Debug.Log($"[SRD] 座る身振りの範囲を数えた（ビルド時、{watch.ElapsedMilliseconds} ms）: {seatedExtent.size:F3} m（最小 {seatedExtent.min:F3}、最大 {seatedExtent.max:F3}、座ったアバターの中ほど {seatedCenter:F3}）");
+                return (extent, seatedExtent, seatedCenter);
             }
             finally
             {
@@ -369,6 +433,9 @@ namespace SrdCompanion.Editor
                         break;
                     case Bounds bounds:
                         property.boundsValue = bounds;
+                        break;
+                    case Vector3 vector:
+                        property.vector3Value = vector;
                         break;
                     case UnityEngine.Object reference:
                         property.objectReferenceValue = reference;
