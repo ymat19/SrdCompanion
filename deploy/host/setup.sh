@@ -36,7 +36,8 @@ apt-get update
 apt-get install -y --allow-downgrades "docker-ce=$docker_version" "docker-ce-cli=$docker_version" \
   "containerd.io=$containerd_version" "docker-buildx-plugin=$buildx_version" "docker-compose-plugin=$compose_version"
 
-# シークレットを受け取るための鍵。プライベートキーはこのホストの外に出さない。
+# シークレットを受け取るための鍵。create.sh が登録する vzdump のバックアップ（Proxmox の local）にも含まれるので、
+# シークレットをローテーションするときは、この鍵も作り直す（docs/delivery.md の「ホストのバックアップ」）。
 install -d -m 0700 /etc/srdcompanion
 [ -f "$key" ] || age-keygen -o "$key" 2>/dev/null
 chmod 0600 "$key"

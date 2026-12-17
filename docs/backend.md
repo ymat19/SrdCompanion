@@ -119,7 +119,7 @@ character.md には、返答に付けるタグ（表情の [face:名前] と身�
 
 同じ DB のテーブル performance_records には、1 往復ごとの所要時間と、要求と返答の本文（request_text、response_text）が保存される（AIAvatarKit の STSPipeline が既定で行う動作）。本文は、ログにも Sentry にも出力されない。ただし、会話の本文は、chat_histories とこのテーブルの 2 か所に残る。どちらのテーブルにも、行を削除する処理は無く、行は増え続ける。
 
-履歴の DB は、Docker の名前付きボリュームの中にだけ存在する。自宅のホストでは、deploy.sh が /var/lib/srdcompanion/repo/backend で compose を実行する。そのため、ボリューム名は backend_history になり、ホスト（LXC）の rootfs 内にある、Docker の既定のディレクトリに保存される。ホストの外部へコピーする処理は、deploy/host のスクリプトにも compose.yaml にも無い。Proxmox 側でバックアップを取得しているかどうかは、このリポジトリからは分からない。操作ごとに履歴が残るかどうかは、次の表のとおりである。
+履歴の DB は、Docker の名前付きボリュームの中にだけ存在する。自宅のホストでは、deploy.sh が /var/lib/srdcompanion/repo/backend で compose を実行する。そのため、ボリューム名は backend_history になり、ホスト（LXC）の rootfs 内にある、Docker の既定のディレクトリに保存される。create.sh が登録する Proxmox の vzdump のジョブが、LXC の rootfs 全体を毎日 Proxmox の local にバックアップする（[delivery.md の「ホストのバックアップ」](delivery.md#ホストのバックアップ)）。それ以外に、ホストの外部へコピーする処理は無い。create.sh を実行する前に作成したホストでは、ジョブは登録されていない。操作ごとに履歴が残るかどうかは、次の表のとおりである。
 
 | 操作 | 履歴 |
 |---|---|
@@ -128,7 +128,7 @@ character.md には、返答に付けるタグ（表情の [face:名前] と身�
 | ホスト（LXC）の再起動 | 残る（ボリュームは rootfs 上にあり、起動時に削除する処理は無い。実際の再起動では確認していない） |
 | 同じ VMID で、create.sh や setup.sh を再実行する | 残る（create.sh は LXC の作成をスキップし、setup.sh はボリュームを変更しない） |
 | `docker compose down -v`、`docker volume rm backend_history`、`docker volume prune -a` | 消える |
-| LXC を削除して再作成する、別の VMID で作成する、rootfs が破損する | 消える（新しいホストには引き継がれない） |
+| LXC を削除して再作成する、別の VMID で作成する、rootfs が破損する | 消える（新しいホストには引き継がれない）。vzdump のアーカイブから `pct restore` で復元すれば、最後のバックアップ（毎日 04:00）の時点まで戻る |
 
 コンテナの再作成、down、volume prune、down -v の 4 つは、2026-12-15 に、ローカルの小規模な compose（名前付きボリュームが 1 つ）で実際に確認した。Docker の文書にも、次のように書かれている。`docker compose down` が既定で削除するのはコンテナとネットワークで、名前付きボリュームを削除するのは `-v` を付けたときである。`docker volume prune` が既定で削除するのは、名前の無いボリュームだけである。履歴が消えたあとに、アプリが以前の context_id を付けて送信した場合、サーバーにはその context_id の行が無いため、新しい context_id を生成する。エラーにはならず、新しい会話になる。
 

@@ -28,3 +28,40 @@ for f in setup.sh deploy.sh srdcompanion-deploy.service srdcompanion-deploy.time
   push "$here/$f" "/usr/local/lib/srdcompanion/$f" 0755
 done
 ssh "$pve" pct exec "$vmid" -- /usr/local/lib/srdcompanion/setup.sh
+
+# ホストを作り直しても会話の履歴とセッションを戻せるよう、Proxmox の vzdump で LXC を毎日バックアップする。
+# ホストの作成と setup.sh が済んでから登録するので、ここで失敗しても、ホストはそのまま使える。
+# 何が入り、何世代残るかは docs/delivery.md の「ホストのバックアップ」。
+echo "バックアップのジョブを確認する"
+ssh "$pve" bash -s -- "$vmid" <<'REMOTE'
+set -euo pipefail
+export vmid=$1
+node=$(hostname -s)
+# pvesh の JSON は、Proxmox に標準で入っている perl の JSON::PP で読む（$d が JSON）。
+pick() { perl -MJSON::PP -0777 -ne "\$d = decode_json(\$_); $1"; }
+# pvesh の失敗を「無い」と取り違えないよう、JSON を先に変数に取る（失敗すれば set -e で止まる）。
+storages=$(pvesh get "/nodes/$node/storage" --content backup --output-format json)
+jobs=$(pvesh get /cluster/backup --output-format json)
+if ! pick 'exit !grep { $_->{storage} eq "local" } @$d' <<< "$storages"; then
+  echo "ストレージ local に backup のコンテンツが無いので、バックアップのジョブを登録しない" >&2
+  exit 1
+fi
+if pick 'exit !grep { $_->{all} || grep { $_ eq $ENV{vmid} } split /,/, ($_->{vmid} // "") } @$d' <<< "$jobs"; then
+  echo "VMID $vmid を含むバックアップのジョブが既にあるので、登録しない"
+  exit 0
+fi
+avail=$(pvesh get "/nodes/$node/storage/local/status" --output-format json | pick 'print $d->{avail}')
+used=$(pvesh get "/nodes/$node/lxc/$vmid/status/current" --output-format json | pick 'print $d->{disk}')
+# local が Proxmox 本体のルートと同じファイルシステムかを、実行した人が判断できるように出す。
+df -h /var/lib/vz /
+echo "local の空き: $avail バイト、LXC の rootfs の使用量: $used バイト"
+# 残す 3 つと、作成中の 1 つの分。
+if [ "$avail" -lt $((used * 4)) ]; then
+  echo "local の空きが、rootfs の使用量の 4 倍に足りないので、バックアップのジョブを登録しない" >&2
+  exit 1
+fi
+# mode と compress は vzdump と Web UI の Backup Job の既定値、schedule と keep-last は Proxmox に既定値が無い。
+pvesh create /cluster/backup --vmid "$vmid" --storage local --mode snapshot --compress zstd \
+  --schedule 04:00 --prune-backups keep-last=3 --enabled 1 --comment "srdcompanion $vmid"
+echo "バックアップのジョブを登録した（毎日 04:00、local に 3 つ残す）"
+REMOTE
