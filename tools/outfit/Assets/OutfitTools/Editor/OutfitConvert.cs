@@ -14,13 +14,16 @@ namespace SrdCompanion.OutfitTools
     // Item 60: IMERIS の VRM にメイド服を着せ、2 着を含む VRM 0.x を作るための、既製品の呼び出しをつなぐ処理。
     // 結合は Modular Avatar の Setup Outfit（Merge Armature）、適用は NDMF の Manual bake（Generic Avatar）、
     // マテリアルの変換は lilToon の「MToon(VRM)に変換」、エクスポートは UniVRM の VRMEditorExporter が行う。
-    // lilToon の変換は Inspector のボタンでしか実行できないので、そこだけオーナーが押す（設計書「2.」）。
+    // lilToon の変換は Inspector のボタンでしか実行できないので、Xvfb の中で開いたエディタのボタンを xdotool で押す
+    // （手順は docs/development.md の「服装の変換」）。
     public static class OutfitConvert
     {
         public const string VrmPath = "Assets/Local/IMERIS.vrm";
         public const string AvatarPrefabPath = "Assets/Local/IMERIS.prefab";
         public const string MaidPrefabPath = "Assets/IMERIS_maid/Prefab/IMERIS_maid.prefab";
         public const string LilToonMaterialPath = "Assets/IMERIS_maid/Materials_lilToon/Imeris_maid.mat";
+        // lilToon の SaveFilePanel が既定で示す名前（元の名前 + "_mtoon"）。
+        public const string MToonMaterialPath = "Assets/IMERIS_maid/Materials_lilToon/Imeris_maid_mtoon.mat";
         public const string ScenePath = "Assets/Local/Outfit.unity";
 
         // バッチモードで実行する。VRM のプレハブ（vrmAssetPostprocessor が作る）と、メイド服のパッケージ（-importPackage で
@@ -95,6 +98,75 @@ namespace SrdCompanion.OutfitTools
                 + $"メイド服のメッシュ [{string.Join(", ", maidRenderers.Select(r => $"{r.name}:{r.bones.Length}"))}]");
             Object.DestroyImmediate(baked);
             EditorApplication.Exit(0);
+        }
+
+        // バッチモードで実行する。Prepare が保存したシーンと、lilToon の「MToon(VRM)に変換」で作ったマテリアルを使い、
+        // Manual bake した 2 着入りのアバターを、VRM 0.x で OutputPath にエクスポートする。
+        public static void Build()
+        {
+            var output = System.Environment.GetCommandLineArgs().SkipWhile(a => a != "-outfitOutput").Skip(1).FirstOrDefault();
+            var lilToon = AssetDatabase.LoadAssetAtPath<Material>(LilToonMaterialPath);
+            var mtoon = AssetDatabase.LoadAssetAtPath<Material>(MToonMaterialPath);
+            if (string.IsNullOrEmpty(output) || mtoon == null || mtoon.GetTexture("_MainTex") == null)
+            {
+                Debug.LogError($"[Outfit] -outfitOutput {output ?? "無し"}、MToon のマテリアル {(mtoon == null ? "無し" : $"_MainTex {mtoon.GetTexture("_MainTex")?.name ?? "無し"}")}");
+                EditorApplication.Exit(1);
+                return;
+            }
+
+            EditorSceneManager.OpenScene(ScenePath, OpenSceneMode.Single);
+            var avatar = Object.FindObjectsByType<NDMFAvatarRoot>(FindObjectsSortMode.None).Single().gameObject;
+            var replaced = 0;
+            foreach (var r in avatar.GetComponentsInChildren<Renderer>(true))
+            {
+                var materials = r.sharedMaterials;
+                for (var i = 0; i < materials.Length; i++)
+                {
+                    if (materials[i] != lilToon) continue;
+                    materials[i] = mtoon;
+                    replaced++;
+                }
+                r.sharedMaterials = materials;
+            }
+            Debug.Log($"[Outfit] lilToon のマテリアルを MToon に置き換えた: {replaced} 枠");
+
+            // bake の前に付ける。MaidribbonB_C は、PhysBone のコライダーを外すとコンポーネントも頂点のウェイトも無いので、
+            // bake のあとでは残っていない。シーンは保存しないので、Prepare が保存したシーンは変わらない。
+            AddRibbonSpringBones(avatar);
+            var baked = nadena.dev.ndmf.AvatarProcessor.ManualProcessAvatar(avatar, GenericPlatform.Instance);
+            avatar.SetActive(false);
+
+            // VRMExporterWizard.ExportPath と同じ呼び出し（ルートの VRMMeta の Meta と、VRMExportSettings の既定値）。
+            var settings = ScriptableObject.CreateInstance<VRM.VRMExportSettings>();
+            var bytes = VRM.VRMEditorExporter.Export(baked, baked.GetComponent<VRM.VRMMeta>().Meta, settings);
+            File.WriteAllBytes(output, bytes);
+            var renderers = baked.GetComponentsInChildren<SkinnedMeshRenderer>(true);
+            Debug.Log($"[Outfit] VRM 0.x をエクスポートした: {output}（{bytes.Length} バイト、SkinnedMeshRenderer {renderers.Length} 個 "
+                + $"[{string.Join(", ", renderers.Select(r => $"{r.name}{(r.enabled && r.gameObject.activeInHierarchy ? "" : "（非表示）")}"))}]）");
+            EditorApplication.Exit(0);
+        }
+
+        // 作者の PhysBone 8 個（リボンの Maidribbon_B1〜B2、S1〜S2 の左右）を、UniVRM の VRMSpringBone の既定値で付ける。
+        // PhysBone と同じく、大きいリボン（B）だけが MaidribbonB_C のコライダー（radius 0.23、position (0, -0.21, 0)）を使う。
+        static void AddRibbonSpringBones(GameObject root)
+        {
+            var bones = root.GetComponentsInChildren<Transform>(true);
+            Debug.Log($"[Outfit] bake したリボンのボーン: {string.Join(", ", bones.Where(t => t.name.Contains("ribbon")).Select(t => $"{t.parent.name}/{t.name}"))}");
+            Transform Find(string name) => bones.Single(t => t.name == name);
+            var colliderBone = Find("MaidribbonB_C");
+            var colliderGroup = colliderBone.gameObject.AddComponent<VRM.VRMSpringBoneColliderGroup>();
+            colliderGroup.Colliders = new[] { new VRM.VRMSpringBoneColliderGroup.SphereCollider { Offset = new Vector3(0, -0.21f, 0), Radius = 0.23f } };
+
+            var secondary = root.GetComponentInChildren<VRM.VRMSpringBone>(true).gameObject;
+            var big = secondary.AddComponent<VRM.VRMSpringBone>();
+            big.m_comment = "Maidribbon_big";
+            big.RootBones = new[] { "Maidribbon_B1_L", "Maidribbon_B1_R", "Maidribbon_B2_L", "Maidribbon_B2_R" }.Select(Find).ToList();
+            big.ColliderGroups = new[] { colliderGroup };
+            var small = secondary.AddComponent<VRM.VRMSpringBone>();
+            small.m_comment = "Maidribbon_small";
+            small.RootBones = new[] { "Maidribbon_S1_L", "Maidribbon_S1_R", "Maidribbon_S2_L", "Maidribbon_S2_R" }.Select(Find).ToList();
+            small.ColliderGroups = new VRM.VRMSpringBoneColliderGroup[0];
+            Debug.Log($"[Outfit] VRMSpringBone を {secondary.name} に 2 個足した（コライダーは {colliderBone.parent.name}/{colliderBone.name}）");
         }
 
         public const string FbxPath = "Assets/Local/IMERIS.fbx";
@@ -268,13 +340,65 @@ namespace SrdCompanion.OutfitTools
             return w;
         }
 
-        // オーナーが GUI のエディタで実行する（-executeMethod）。lilToon のマテリアルを選び、Inspector に出す。
-        public static void SelectLilToonMaterial()
+        // Xvfb の中の画面ありのエディタで実行する（-executeMethod）。lilToon のマテリアルの Inspector（lilToon の ShaderGUI）だけを、
+        // 画面いっぱいのウィンドウに描く。Xvfb にはウィンドウマネージャーが無く、ドックされた Inspector が小さく、ほかのウィンドウと
+        // 重なるためである。「MToon(VRM)に変換」のボタンは、lilToon が描くボタンを、Xvfb の中の xdotool で押す。
+        public static void OpenLilToonInspector()
         {
-            var material = AssetDatabase.LoadAssetAtPath<Material>(LilToonMaterialPath);
-            Selection.activeObject = material;
-            EditorGUIUtility.PingObject(material);
-            Debug.Log($"[Outfit] lilToon のマテリアルを選んだ: {LilToonMaterialPath}");
+            var window = EditorWindow.GetWindow<LilToonInspectorWindow>(true, "Outfit lilToon");
+            window.position = new Rect(0, 0, 1600, 1200);
+            window.ShowUtility();
+            window.Focus();
+            Debug.Log("[Outfit] lilToon の Inspector のウィンドウを開いた");
+        }
+    }
+
+    public sealed class LilToonInspectorWindow : EditorWindow
+    {
+        MaterialEditor editor;
+        bool logged;
+
+        void OnGUI()
+        {
+            if (editor == null)
+            {
+                var material = AssetDatabase.LoadAssetAtPath<Material>(OutfitConvert.LilToonMaterialPath);
+                // MaterialEditor は、Inspector で開いた状態（isVisible）でないと、プロパティを描かない。
+                UnityEditorInternal.InternalEditorUtility.SetIsInspectorExpanded(material, true);
+                editor = (MaterialEditor)Editor.CreateEditor(material);
+            }
+            var isRepaint = Event.current.type == EventType.Repaint;
+            EditorGUILayout.LabelField($"Outfit lilToon: {OutfitConvert.LilToonMaterialPath}");
+            // スクロールビューは使わない（Xvfb のソフトウェア描画で、中身が表示されなかった）。
+            var start = EditorGUILayout.GetControlRect(false, 1);
+            editor.PropertiesGUI();
+            var end = EditorGUILayout.GetControlRect(false, 1);
+
+            if (!logged && isRepaint)
+            {
+                logged = true;
+                Debug.Log($"[Outfit] lilToon の Inspector を描いた（isVisible {editor.isVisible}、高さ {end.y - start.y:F0}、ウィンドウ {position}、シェーダー {((Material)editor.target).shader.name}、ShaderGUI {editor.customShaderGUI?.GetType().FullName ?? "無し"}）");
+            }
+        }
+
+        // 描き直しは、既定ではマウスの移動では起きない。lilToon の GUI は最初の描画で準備だけを行うので、定期的に描き直す。
+        void OnInspectorUpdate()
+        {
+            Repaint();
+            // lilToon の CreateMToonMaterial は、AssetDatabase.CreateAsset のあとでテクスチャと色を設定するので、ディスクの .mat は
+            // 既定値のままになる。Unity の File > Save Project と同じ AssetDatabase.SaveAssets を、変換が終わってから呼ぶ。
+            var mtoon = AssetDatabase.LoadAssetAtPath<Material>(OutfitConvert.MToonMaterialPath);
+            if (mtoon == null || mtoon.GetTexture("_MainTex") == null) return;
+            AssetDatabase.SaveAssets();
+            Debug.Log($"[Outfit] MToon のマテリアルを保存した: {OutfitConvert.MToonMaterialPath}（シェーダー {mtoon.shader.name}、"
+                + $"_MainTex {mtoon.GetTexture("_MainTex")?.name}、_ShadeTexture {mtoon.GetTexture("_ShadeTexture")?.name}、"
+                + $"_BumpMap {mtoon.GetTexture("_BumpMap")?.name}、キーワード {string.Join(",", mtoon.shaderKeywords)}、renderQueue {mtoon.renderQueue}）");
+            EditorApplication.Exit(0);
+        }
+
+        void OnDestroy()
+        {
+            if (editor != null) DestroyImmediate(editor);
         }
     }
 }
