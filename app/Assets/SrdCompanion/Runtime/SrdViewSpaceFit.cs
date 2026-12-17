@@ -62,15 +62,32 @@ namespace SrdCompanion
         {
             // 同じ OnSRDManagerReadyEvent で先に SrdDisplaySwitch.OnReady が切断していたら、部屋の影の設定を当てない。
             if (avatar == null || !manager.IsConnectionActive) return;
+            var (boxMin, boxMax) = ViewSpaceBox();
+            Arrange(manager.Presence, boxMin, boxMax, new SRDCameras(manager).WatcherCameraObject.transform);
+        }
+
+        // presence と箱は、接続中は PortraitSRDManager が作ったもの。エディタでは接続できないので、部屋のスクリーンショットを
+        // 取得する一時的なスクリプトが、プレハブの Presence と機器の寸法（SRDSettings の PanelSize と PanelTilt）で呼ぶ。
+        public void Arrange(Transform presence, Vector3 boxMin, Vector3 boxMax, Transform watcher)
+        {
             // プレハブでは見る人（WatcherAnchor）が -Z の側から +Z を見ていて、UniVRM 0.x のアバターは +Z を向くので、
             // マネージャーを Y 軸で 180 度回す。
             manager.transform.rotation = Quaternion.Euler(0f, 180f, 0f);
-            var presence = manager.Presence;
-            var (boxMin, boxMax) = ViewSpaceBox();
             // Presence はマネージャーの子で、位置は 0、向きと大きさは機器ごとの補正（PortraitSRDManager.OnSessionReady）。
             var rotation = manager.transform.rotation * presence.localRotation;
             var unit = presence.localScale.x;
-            var (min, max) = InFrame(rotation, Corners(extent).Select(avatar.TransformPoint));
+            // 家具の根は、アバターの範囲の +X（アバターの右手、見る人の左）の端の床に置く。VRM はビルドで切り替えられ、
+            // 範囲がアバターごとに違うので、家具の位置を値で持たずに範囲の端から決め、身振りと重ならないようにする。
+            var furniture = room.Furniture;
+            var anchor = new Vector3(extent.max.x, extent.min.y, extent.center.z);
+            var occupied = extent;
+            if (furniture != null)
+            {
+                var placed = FurnitureBounds(furniture);
+                placed.center += anchor;
+                occupied.Encapsulate(placed);
+            }
+            var (min, max) = InFrame(rotation, Corners(occupied).Select(avatar.TransformPoint));
             var size = max - min;
             var box = (boxMax - boxMin) * unit;
             var scale = Mathf.Max(size.x / box.x, size.y * (1f + Headroom) / box.y, size.z / box.z);
@@ -78,16 +95,34 @@ namespace SrdCompanion
             // マネージャーは SRDViewSpaceScale を次の Update で自分の大きさに当てる。部屋の光と影は世界の座標で決めるので、
             // ここで先に同じ値を当てる。
             manager.transform.localScale = Vector3.one * scale;
-            // アバターの足元の中ほどを、箱の床の面の中ほどに重ねる。
+            // アバターと家具を合わせた範囲で、足元の中ほどを、箱の床面の中ほどに重ねる。
             var feet = new Vector3((min.x + max.x) / 2f, min.y, (min.z + max.z) / 2f);
             var floor = new Vector3((boxMin.x + boxMax.x) / 2f, boxMin.y, (boxMin.z + boxMax.z) / 2f);
             manager.transform.position = rotation * feet - rotation * (floor * unit * scale);
-            var watcher = new SRDCameras(manager).WatcherCameraObject.transform;
             room.Fit(watcher, boxMin, boxMax, unit * scale);
+            if (furniture != null)
+            {
+                // 家具の子は m で置いてあるので、Presence の子のまま、アバターと同じ向きで、世界の座標で等倍にする。
+                furniture.SetPositionAndRotation(avatar.TransformPoint(anchor), avatar.rotation);
+                furniture.localScale = Vector3.one / (unit * scale);
+            }
             screenShadows ??= (QualitySettings.shadows, QualitySettings.shadowResolution, QualitySettings.shadowCascades, QualitySettings.shadowDistance);
             FitShadows(presence, watcher, boxMin, boxMax, ShadowResolution.High);
             Debug.Log($"[SRD] 表示の空間に合わせた: 箱 {box * scale:F3} m（SRDViewSpaceScale {scale:F2}、Presence の中の箱 {boxMax - boxMin:F4}）、"
-                + $"アバターの範囲 {size:F3} m（ビルド時に数えた範囲 {extent.size:F3} m）");
+                + $"アバターと家具の範囲 {size:F3} m（ビルド時に数えたアバターの範囲 {extent.size:F3} m）");
+        }
+
+        // 家具の根を基準にした座標で、家具のメッシュが占める範囲。根の大きさ（接続のたびに変わる）に左右されないよう、メッシュの範囲を
+        // 根からの相対の行列で変換する。
+        static Bounds FurnitureBounds(Transform furniture)
+        {
+            var toRoot = furniture.worldToLocalMatrix;
+            var points = furniture.GetComponentsInChildren<MeshFilter>()
+                .SelectMany(filter => Corners(filter.sharedMesh.bounds).Select(corner => (toRoot * filter.transform.localToWorldMatrix).MultiplyPoint3x4(corner)));
+            var (min, max) = MinMax(points);
+            var bounds = new Bounds();
+            bounds.SetMinMax(min, max);
+            return bounds;
         }
 
         // View Space の箱（Presence の中の座標）。DisplayEdges の 4 隅は Presence の子で、手前の下の辺と奥の上の辺なので、
