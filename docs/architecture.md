@@ -375,7 +375,7 @@ AvatarGestures.Register は、AvatarBootstrap.Start が 1 回だけ発行する 
 |---|---|---|
 | Unity が再生した音声を、iOS のエコーキャンセルで除去できるか（アバター自身の音声で、割り込みが誤って発生しないか） | 返答の音声も Swift 側の AVAudioEngine で再生し、リップシンク用の音量だけを Unity に返す（2〜5 日の追加） | 5-2 |
 | SRD プラグインが、起動後に ELF-MN1 を抜き差ししても復帰できるか | iOS の外部アクセサリーの通知を監視し、自前で再接続する（1 日程度） | 3 |
-| ELF-MN1 の電源を入れたときに、このアプリが起動するか。SrdDisplaySwitch は、ELF-MN1 と接続したとき（OnSRDManagerReadyEvent）に、表示を切り替えたあとで、PortraitSRDManager.SetIOSAutoLaunchApplicationName に Bundle ID（Application.identifier）を渡す。渡した名前の種類、値、戻り値を、「[SRD] 自動起動のアプリを設定した」の行に出力する。SRD プラグインの文書は「Application name」とだけ書いており、形式を示していない。C# の側は、文字列を加工せずにネイティブ（iOS の静的ライブラリ）に渡す。ネイティブの実装は読んでおらず、ライブラリに含まれる文字列にも、形式の手がかりは無い | 次のビルドで、表示名（SrdCompanion）を渡す。1 回の起動で両方を続けて渡すと、後の値で上書きされ、どちらが有効だったか分からない。そのため、ビルドを分ける | 6 |
+| ELF-MN1 の電源を入れたときに、このアプリが起動するか。SrdDisplaySwitch は、ELF-MN1 と接続したとき（OnSRDManagerReadyEvent）に、表示を切り替えたあとで、PortraitSRDManager.SetIOSAutoLaunchApplicationName に Bundle ID（Application.identifier）を渡す。渡した名前の種類、値、戻り値を、「[SRD] 自動起動のアプリを設定した」の行に出力する。SRD プラグインの文書は「Application name」とだけ書いており、形式を示していない。C# の側は、文字列を加工せずにネイティブ（iOS の静的ライブラリ）に渡す。ネイティブの実装は読んでおらず、ライブラリに含まれる文字列にも、形式の手がかりは無い | 次のビルドで、表示名（SrdCompanion）を渡す。1 回の起動で両方を続けて渡すと、後の値で上書きされ、どちらが有効だったか分からない。そのため、ビルドを分ける | 6（Bundle ID を渡す実装で、2026-12-17 にオーナーが確認した。Item 42） |
 
 ## MVP の進め方
 
