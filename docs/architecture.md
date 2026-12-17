@@ -70,6 +70,7 @@ AVAudioSession の設定か有効化（setCategory か setActive(true)）に失�
 
 - **起動直後**: 失敗しても run を抜けず、通知の登録と 250ms ごとの確認に進む。実際に起きた例は Sentry の SRDCOMPANION-APP-7（ビルド 368、setActive が 561015905 で失敗）。
 - **再有効化のタイミング**: フォアグラウンドに戻ったとき（didBecomeActive）と、フォアグラウンドにいて割り込み中でなければ、250ms ごとの確認のたびに、setCategory と setActive を呼び直す。回数や時間で打ち切らない。
+- **カテゴリが変わっていた場合**: エンジンが止まっていて、カテゴリが playAndRecord でなければ、エンジンを付け直す前に setCategory を呼び直す（Item 58）。ビルド 460 では、バックグラウンドから戻った時点でカテゴリが Ambient（入力なし）になっていて、エンジンを始められなかった。Ambient に変えたのはこのアプリのコードではなく、Unity か iOS かは分かっていない。エンジンが動いている間は呼ばない。mode は比べない（voice processing を有効にすると、mode が VoiceChat になるため）。回数や時間で打ち切らない。
 - **割り込み**: Apple の文書「Handling audio interruptions」（https://developer.apple.com/documentation/avfaudio/handling-audio-interruptions）の手順に合わせる。
   - began では再有効化しない（文書の例:「An interruption began. Update the UI as necessary.」）。割り込み中は、250ms ごとの確認でも setActive を呼ばない。
   - ended では、InterruptionOptions の shouldResume の有無にかかわらず再有効化する。このアプリは、利用者の操作なしに音声認識を続ける。Apple の文書は、shouldResume について「Apps that don't require user input to begin audio playback (such as games) can ignore this flag and resume playback when an interruption ends.」と書いている（https://developer.apple.com/documentation/avfaudio/avaudiosession/interruptionoptions/shouldresume）。再有効化に失敗したら、250ms ごとの確認でリトライする。

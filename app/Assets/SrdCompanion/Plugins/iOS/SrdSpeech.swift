@@ -342,6 +342,9 @@ final class SrdSpeech: @unchecked Sendable {
     private var interruption = InterruptionState.none
     // 有効にできなかった理由が前と同じなら、250ms ごとに同じ行を出さない。メインスレッドだけが触る。
     private var lastSessionProblem: String?
+    // カテゴリを設定し直したときの、設定前のカテゴリと結果。前の行と同じなら、行を出さない。didBecomeActive で nil に戻す。
+    // メインスレッドだけが触る。
+    private var lastCategoryRepair: String?
 
     func setTurnConfig(silenceSeconds: Double, minSpeechSeconds: Double) {
         lock.lock()
@@ -447,6 +450,7 @@ final class SrdSpeech: @unchecked Sendable {
             guard interruption == .none, activateSession(session, reason) else { return }
         }
         guard !engine.isRunning else { return }
+        repairCategoryIfChanged(session, reason)
         var node = engine.inputNode
         node.removeTap(onBus: 0)
         vadLock.lock()
@@ -533,6 +537,32 @@ final class SrdSpeech: @unchecked Sendable {
         // 聞き取りを止めている間にエンジンを付け直しても（前面に戻ったときなど）、止めていることは変わらない。
         emit(NativeEvent(kind: "engine", text: "付け直した（\(reason)）", engineRunning: true))
         emit(NativeEvent(kind: "listening", text: "エンジンを付け直した（\(reason)）", listening: active))
+    }
+
+    // エンジンが止まっているときに、カテゴリが playAndRecord でなければ、applyCategory で設定し直す。ビルド 460 では、
+    // 前面に戻った時点でカテゴリが Ambient（入力なし）になっていて、engine.start() が 2003329396 で失敗した。変えたのは
+    // このアプリのコードではなく、Unity か iOS かは分かっていない（Item 58）。activateSession は categoryApplied が
+    // true なら setCategory を呼ばないので、カテゴリが戻らないと聞き取りが止まったままになる。
+    // エンジンが動いている間は呼ばない（聞き取りの途中で setCategory を呼ばない）。mode は比べない。voice processing を
+    // 有効にすると mode が VoiceChat になり、比べると voice processing と取り合いになる。回数や時間で打ち切らない。
+    // メインスレッドで呼ぶ。
+    private func repairCategoryIfChanged(_ session: AVAudioSession, _ reason: String) {
+        guard session.category != .playAndRecord else { return }
+        let before = "\(session.category.rawValue) \(session.mode.rawValue)"
+        let state = UIApplication.shared.applicationState.rawValue
+        let started = ProcessInfo.processInfo.systemUptime
+        let result: String
+        do {
+            try Self.applyCategory(session)
+            result = "設定し直した"
+        } catch {
+            result = "設定し直せなかった: \(error)"
+        }
+        let milliseconds = (ProcessInfo.processInfo.systemUptime - started) * 1000
+        let key = "\(before) \(result)"
+        guard key != lastCategoryRepair else { return }
+        lastCategoryRepair = key
+        emit("session", "カテゴリを\(result)（\(reason)）: 設定前 \(before)、applicationState \(state)、setCategory \(String(format: "%.1f", milliseconds)) ms、設定後 \(Self.describe(session))")
     }
 
     // 音声のセッションを有効にする。成功したら true。失敗の行は理由が変わったときだけ、有効にし直せたときは 1 行出す。
@@ -678,16 +708,18 @@ final class SrdSpeech: @unchecked Sendable {
                 // 「Handling audio interruptions」は、legacy の通知について「the system can't deliver an end event」場合が
                 // あると書いている。
                 self.interruption = .none
+                self.lastCategoryRepair = nil
                 _ = self.activateSession(session, "became active")
                 self.restartEngineIfStopped("became active")
             }
         }
         center.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
             guard let self else { return }
-            emit("app", "前面から外れる（エンジン \(engine.isRunning ? "running" : "stopped")）")
+            emit("app", "前面から外れる（エンジン \(engine.isRunning ? "running" : "stopped")）: \(Self.describe(session))")
         }
         center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
-            self?.emit("app", "バックグラウンドに回った")
+            // Item 58: 前面に戻ったときの Ambient が、どの時点で起きたかを読むため、セッションの状態も出す。
+            self?.emit("app", "バックグラウンドに回った: \(Self.describe(session))")
         }
         // retained は、無音の間は trimRetained が vadMaxSpeechSeconds までに抑える。発話の途中は抑えないので、iOS がメモリ不足を
         // 知らせたとき（UIApplication.didReceiveMemoryWarningNotification）にも破棄する。retained は、
@@ -744,7 +776,8 @@ final class SrdSpeech: @unchecked Sendable {
         center.addObserver(forName: AVAudioSession.routeChangeNotification, object: session, queue: .main) { [weak self] note in
             guard let self else { return }
             let reason = (note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt) ?? 0
-            emit("session", "経路が変わった（理由 \(reason)、エンジン \(engine.isRunning ? "running" : "stopped")）: \(Self.describe(session))")
+            let previous = (note.userInfo?[AVAudioSessionRouteChangePreviousRouteKey] as? AVAudioSessionRouteDescription).map { Self.describe($0) } ?? "不明"
+            emit("session", "経路が変わった（理由 \(reason)、エンジン \(engine.isRunning ? "running" : "stopped")）: \(Self.describe(session))、前の経路 \(previous)")
             // 内蔵の経路で voice processing をもう一度試すのは、機器の抜き差し（newDeviceAvailable と oldDeviceUnavailable）の
             // ときだけ。voice processing を外すことや設定を戻すこと自体が経路の変更の通知（categoryChange など）を起こしうるので、
             // どの理由でも戻すと、外す → 通知 → 試す → 3 秒待つ、を繰り返す。elfDropReason は戻さない（宣言の箇所に理由）。
@@ -2156,6 +2189,10 @@ final class SrdSpeech: @unchecked Sendable {
 
     private static func seconds(_ value: Double) -> String {
         String(format: "%.2f", value)
+    }
+
+    private static func describe(_ route: AVAudioSessionRouteDescription) -> String {
+        "in=[\(route.inputs.map(\.portType.rawValue).joined(separator: ","))] out=[\(route.outputs.map(\.portType.rawValue).joined(separator: ","))]"
     }
 
     private static func describe(_ session: AVAudioSession) -> String {
