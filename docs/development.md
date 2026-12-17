@@ -191,6 +191,51 @@ nix shell nixpkgs#xvfb-run -c xvfb-run -a -s "-screen 0 1280x1600x24" "$fhs" sh 
 
 作業用のコピーとエクスポートの出力はサイズが大きい（Library と Xcode プロジェクトで約 3GB）ので、確認が終わったら削除する。ローカルで実行したエディタは、ホームディレクトリの ~/.config/unity3d/ymat19（プロジェクトの companyName と同じ名前）に、プロジェクトごとの設定と、Sentry に送れなかったログの保存先を作成する。これも削除する。バージョンが異なるエディタで開いた場合と同様に、作業用コピーの ProjectSettings に生じた差分は、リポジトリに反映しない。
 
+## 服装の変換
+
+アプリの「服装」のメニュー（Item 60）は、素材リポジトリの vrm/IMERIS_outfits.vrm を使う。この VRM は、vrm/IMERIS.vrm に、outfits/IMERIS_maid.unitypackage のメイド服を着せた VRM 0.x で、2 着（ホワイトコスチュームとメイド服）を含む。tools/outfit の変換用の Unity プロジェクトで作る。vrm/IMERIS.vrm を差し替えたら、この手順で変換し直し、vrm/IMERIS_outfits.vrm と vrm/IMERIS_outfits.source を置き直す。
+
+| ステップ | 実行するもの | 処理 |
+|---|---|---|
+| 1 | tools/outfit/setup.sh | 作業用ディレクトリに変換用プロジェクトをコピーし、VRM と FBX を Assets/Local にコピーする。Modular Avatar と NDMF を、vrc-get で vpm-manifest.json のバージョンにインストールする |
+| 2 | Unity の -importPackage | メイド服の unitypackage をインポートする |
+| 3 | OutfitConvert.Prepare | UniVRM で VRM のプレハブを作り、メイド服のプレハブを子に置き、Modular Avatar の Setup Outfit をかけたシーンを保存する |
+| 4 | OutfitConvert.OpenLilToonInspector と xdotool | Xvfb の中で開いた Unity Editor で、lilToon の「MToon(VRM)に変換」と、保存先のダイアログの「保存」を押す |
+| 5 | OutfitConvert.Build | マテリアルを MToon に置き換え、リボンに VRMSpringBone を付け、NDMF の Manual bake のあと、UniVRM で VRM 0.x にエクスポートする。エクスポートでは、メイド服のプレハブが設定したブレンドシェイプの重み（M_main の breast_big 100 など）のまま、メッシュを固定する |
+
+素材は、リポジトリの外の作業用ディレクトリにコピーする。vrm/IMERIS.vrm と outfits/IMERIS_maid.unitypackage は素材リポジトリから取得し、IMERIS.fbx は購入した IMERIS_ver1.05.zip から取り出す。Unity の実行は、すべて Xvfb の中で行う（バッチモードでも、Unity Editor の GTK が X のディスプレイを開く。DISPLAY が無いと「Error opening default X display」で終了する）。オーナーのデスクトップ（Wayland）に Unity Editor のウィンドウを開かないよう、WAYLAND_DISPLAY を外す。$fhs と $xi は「Unity で確認する」と同じである。
+
+```sh
+bash tools/outfit/setup.sh <作業用>/proj <IMERIS.vrm> <IMERIS.fbx>
+nix shell nixpkgs#xorg.xorgserver nixpkgs#xdotool nixpkgs#imagemagick -c Xvfb :99 -screen 0 1600x1200x24 -nolisten tcp &
+run() {
+  env -u WAYLAND_DISPLAY DISPLAY=:99 PULSE_SERVER=unix:/nonexistent nice -n 19 taskset -c 0-3 \
+    systemd-run --user --scope -q -p MemoryMax=8G -p MemorySwapMax=0 "$fhs" sh -c \
+    "export LD_LIBRARY_PATH=$xi/lib:\$LD_LIBRARY_PATH; exec ~/Unity/Hub/Editor/6000.3.30f1/Editor/Unity -projectPath <作業用>/proj $*"
+}
+run -batchmode -quit -importPackage <IMERIS_maid.unitypackage> -logFile <作業用>/import.log
+run -batchmode -executeMethod SrdCompanion.OutfitTools.OutfitConvert.Prepare -logFile <作業用>/prepare.log
+run -executeMethod SrdCompanion.OutfitTools.OutfitConvert.OpenLilToonInspector -logFile <作業用>/liltoon.log
+```
+
+ステップ 4 では、OpenLilToonInspector が lilToon のマテリアルの Inspector だけを、1600×1200 のウィンドウに描く。ログに「[Outfit] lilToon の Inspector を描いた」が出たら、次の順に操作する。座標は、2026-12-17 に lilToon 2.4.1 で読んだ値である。lilToon のバージョンが変わったら、スクリーンショットで読み直す。
+
+| 順 | 操作 | コマンド |
+|---|---|---|
+| 1 | Xvfb にはウィンドウマネージャーが無く、全部のウィンドウが (0,0) に重なる。「Outfit lilToon」以外のウィンドウを、画面の外に移動する | `DISPLAY=:99 xdotool search --onlyvisible --name .` で列挙し、`DISPLAY=:99 xdotool windowmove <id> 2000 2000` |
+| 2 | スクリーンショットで、ボタンの位置を読む。Unity Editor のフォントに日本語が無いので、日本語は □ で表示される。ボタンは、英字の「MToon(VRM)」と、「lilToonLite」「MToon(VRM)」「lilToonMulti」の順で見分ける | `DISPLAY=:99 import -window root <作業用>/shot.png` |
+| 3 | 「最適化」の折りたたみを開く | `DISPLAY=:99 xdotool mousemove 30 991 click 1` |
+| 4 | 「MToon(VRM)に変換」を押す | `DISPLAY=:99 xdotool mousemove 800 968 click 1` |
+| 5 | GTK のダイアログ「Save Material」で、lilToon の既定値（Assets/IMERIS_maid/Materials_lilToon/Imeris_maid_mtoon）のまま「保存」を押す | `DISPLAY=:99 xdotool mousemove 1527 1177 click 1` |
+
+保存すると、LilToonInspectorWindow が、テクスチャが入ったことを確認してから AssetDatabase.SaveAssets を呼び、Unity Editor を終了する。lilToon の CreateMToonMaterial は、AssetDatabase.CreateAsset のあとでテクスチャを設定するので、それより先に Unity Editor を終了すると、ディスクの .mat が既定値のままになる。ログの「[Outfit] MToon のマテリアルを保存した」の行で、_MainTex が IMERIS_maid であることを確認する。
+
+```sh
+run -batchmode -executeMethod SrdCompanion.OutfitTools.OutfitConvert.Build -outfitOutput <作業用>/out/IMERIS_outfits.vrm -logFile <作業用>/build.log
+```
+
+ログの「[Outfit] VRM 0.x をエクスポートした」の行に、SkinnedMeshRenderer が 17 個（M_ で始まるメイド服の 7 個を含む）出る。出力した VRM を素材リポジトリの vrm/IMERIS_outfits.vrm に置く。変換に使った vrm/IMERIS.vrm は LFS のポインタで、その oid の行（`oid sha256:…`）を vrm/IMERIS_outfits.source にコピーする。assets.sh は、2 つの oid が違うと、ビルドのログに警告を出す。メイド服のノード名を変えたら、app/Assets/SrdCompanion/Avatars/IMERIS.json の outfits も変える。終わったら、Xvfb を終了し、作業用ディレクトリを削除する。
+
 ## 全体レビューの観点
 
 全体レビューは、実装に関わっていない者が、コードと文書を読むだけで行う。コードを変更しながらのレビューはしない。

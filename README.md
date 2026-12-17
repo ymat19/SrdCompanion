@@ -28,12 +28,14 @@ Spatial Reality Display（Sony ELF-MN1）向けの AI コンパニオンであ�
 | 感情タグを付ける音声合成クラス | AIAvatarKit の style_mapper で選んだ Aniwaffle の感情タグで、合成する文を囲む。合成用の httpx のクライアントに、httpx の Event Hooks の例（raise_on_4xx_5xx）を登録し、Aniwaffle の 2xx 以外の応答を例外にする |
 | 声を選ぶ処理 | AIAvatarKit の SpeechSynthesizerRouter に、要求の style_info にある声の ID から声を選ばせる数行（オーナーの求めの「声の選択」のために追加した） |
 | AvatarProfile | アバターごとの設定（IMERIS.json）に書いた、モデルの作者による表情と、マテリアルの Render Mode を、読み込み時に UniVRM と MToon の関数で適用する（MToon を参照するため、Runtime を SrdCompanion.asmdef に含める） |
+| 服装の切り替え（Item 60） | IMERIS.json の outfits に、服ごとのノード名とモーフを書く。AvatarProfile が、VRM にノードが全部ある服だけを選べる服にし、選んだ服のノードの Renderer だけを有効にして、モーフを SkinnedMeshRenderer.SetBlendShapeWeight で当てる。CompanionScreen が、右上の App UI の Menu に「服装」を追加し、声と同じ Tray に App UI の RadioGroup と Radio で服を並べる。選んだ服の id は PlayerPrefs（SrdCompanion.OutfitId）に保存する |
+| 服を足した VRM の変換（tools/outfit、Item 60） | 変換用プロジェクト（OutfitConvert.cs）が、既製品を順に呼ぶ。Modular Avatar の Setup Outfit で結合し、lilToon で MToon に変換し、リボンに UniVRM の VRMSpringBone を付け、NDMF で bake し、UniVRM で VRM 0.x にエクスポートする。lilToon は Inspector のボタンでしか変換できないので、Xvfb で開いた Unity Editor で、ボタンを xdotool で押す。手順は [docs/development.md](docs/development.md#服装の変換) に書いている |
 | ConversationContextStore | バックエンドが返す会話の context_id を Unity の PlayerPrefs に保存し、次回の起動後、最初の要求に、ChatdollKit の CustomParameters で付与する |
 | Unity のイメージの取得元（Item 55） | CI の unity.sh pull-start が、unityci/editor を mirror.gcr.io、docker.io、クレデンシャルを付けない docker.io（Docker CLI の環境変数 DOCKER_CONFIG に空のディレクトリを渡す）の順に `docker pull` し、取得できたイメージに `docker tag` で unityci/editor の名前を付ける。取得の前に、ランナーの config.json のキー名だけをログに出力する |
 | CI で Unity を動かす処理（unity.sh） | unityci/editor のコンテナの中で、Unity の有効化、Xcode プロジェクトへのエクスポート、ライセンスの返却を行う。Unity の出力に含まれるシリアル、アクセストークン、マシンとセッションの ID を伏せてからログに出力する |
 | 1Password のシークレットを CI に渡す処理（op-load.py） | secrets.op.env の参照から、指定した名前のシークレットを 1Password CLI の `op inject` で読み、値を行ごとに add-mask してから GITHUB_ENV に書く。ios-testflight と backend-secrets が使う |
 | App Store Connect API の処理（asc.py、asc.sh） | asc.py が、ビルド番号の決定（run の番号に RUN_NUMBER_OFFSET を足し、最新のビルド番号 + 1 を下限にする）、build uploads API による ipa のアップロード、内部テスターが利用できる状態（IN_BETA_TESTING）になったかの確認を行う。asc.sh は、asc-requirements.txt で固定した pyjwt を venv にインストールして asc.py を実行する |
-| 素材リポジトリの取得（assets.sh） | 読み取り専用のデプロイ鍵（ASSETS_REPO_SSH_KEY）で素材リポジトリに ssh で接続し、assets.txt に書いたファイルだけを app/ にコピーする |
+| 素材リポジトリの取得（assets.sh） | 読み取り専用のデプロイ鍵（ASSETS_REPO_SSH_KEY）で素材リポジトリに ssh で接続し、assets.txt に書いたファイルだけを app/ にコピーする。写し元に「\|」で区切った候補があれば、素材リポジトリにある最初の候補をコピーする。服を足した VRM（vrm/{avatar}_outfits.vrm）をコピーするときは、vrm/{avatar}_outfits.source に書いた oid が vrm/{avatar}.vrm の LFS の oid と違えば、ビルドのログに警告を出す |
 | 成果物とキャッシュの暗号化（crypt.sh） | ライセンス素材を含むディレクトリ（Library、Xcode プロジェクト、ccache のキャッシュ）を、CI_ARTIFACT_KEY の鍵で age により暗号化して、成果物とキャッシュに置く。使うときに復号する |
 | 成果物を待ってダウンロードする処理（receive-artifact.sh） | ship が、同じ run の export がアップロードする成果物を、GitHub の API で待ってダウンロードし、ダウンロードしたら削除する。actions/download-artifact は、まだアップロードされていない成果物を待てないため |
 | IL2CPP に ccache を挟む処理（ccache-toolchain.sh） | clang と clang++ だけを ccache に差し替えた Xcode のツールチェーンのコピーを作成し、IL2CPP_TOOLCHAIN_OVERRIDE と ccache の設定を GITHUB_ENV に書く。ios-testflight の ship は、ipa を作れたら、キャッシュを保存する前に、その ship で使わなかったエントリーを `ccache --evict-older-than` で消す（hendrikmuhs/ccache-action の evict-old-files: job と同じ処理） |
@@ -60,6 +62,7 @@ CI とデプロイのスクリプトを自前で実装した理由と実測値�
 |---|---|
 | [app/](app/) | Unity 6000.3.30f1 のプロジェクト（Built-in RP、iOS のみ、iOS 26.0 以上）。シーンは、CI の Unity がビルドのたびに生成し、コミットしない |
 | [backend/](backend/) | バックエンドの compose、api、relay、キャラクター定義 |
+| [tools/outfit/](tools/outfit/) | VRM に服を足す変換用の Unity プロジェクト（Item 60）。素材はリポジトリの外の作業用ディレクトリにコピーして使う |
 | [deploy/host/](deploy/host/) | 自宅のバックエンド用ホストを作成するスクリプトと、ホストの中で main に追従するスクリプト |
 | [.github/](.github/) | デプロイのワークフローと、その処理を実装したスクリプト |
 | [secrets.op.env](secrets.op.env) | シークレットの参照（1Password の op:// だけで、値は書かない） |
