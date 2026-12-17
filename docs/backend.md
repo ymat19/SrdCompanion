@@ -271,6 +271,10 @@ relay の Claude Code に、Claude Code の組み込みのツール WebSearch �
 
 アプリが調査中かを知れるよう、relay は、Claude Code がツールを使い始めたら、OpenAI の function calling と同じく、`web_research` の tool_calls で応答を終える。Claude Code の返答の generator は、閉じずに残しておく。api（server.py）は、AIAvatarKit の `llm.tool` で `web_research` を登録している。AIAvatarKit は、tool_call のイベントを /chat の SSE でアプリに送り（ChatdollKit の AIAvatarKitService.HandleToolCall で受け取れる）、`web_research` を実行して、結果を足した messages で relay に続きを求める。relay は、最後のメッセージが tool の結果なら、残しておいた返答の続きを流す。tool_call の前の文（「ちょっと調べてみるね」）は、調べ終わるのを待たずにアプリに届く。
 
+AIAvatarKit 0.9.2 は、1 回の tool_calls に対して、tool_call のイベントを 2 回送る。ChatGPTService.get_llm_stream_response が、ツールを実行する前に result の無い ToolCall を返し、実行したあとに result（`{"data": {"status": "researching"}, "is_final": true}`）を付けた ToolCall を返すためである。2 回とも id は同じである。STSPipeline の tool_call_records も、この 2 回を「First yield」「Second yield」として扱う。relay が tool_calls を返すのは 1 回の調査で 1 回である（ログの「research: started」は 1 回）。アプリで調べ始めたことを扱うときは、result の無いイベントを使う。
+
+relay のコンテナは、TZ=Asia/Tokyo で動かす（compose.yaml）。Claude Code は、システムプロンプトを置き換えても、プロセスのローカルの日付だけ（時刻とタイムゾーンは無し）を、今日の日付として Claude に渡す。コンテナの既定の UTC のままでは、日本時間の 0〜9 時に、Claude は前日を今日として扱う。2026-12-18 01:08 JST に、デプロイした relay（main 909b4a2）は、東京の天気を聞かれて「見つかった予報は 18 日、つまり明日の分」と答えた（burrfish が確認した）。01:13 JST に、ローカルで、main のイメージの relay に、書かれている今日の日付を聞くと「2026 年 12 月 17 日。時刻とタイムゾーンは書かれていない」と答えた。TZ=Asia/Tokyo にすると、18 日と答え、東京の天気には「今日の東京は晴れ」と答えた。
+
 調べている途中に、同じ会話で次の要求が来たら、残しておいた返答を閉じる。answer の finally が、割り込まれた返答と同じく、Claude Code を interrupt して残す。
 
 2026-12-17 と 12-18 に、ローカルで、2 つの方式を同じ条件で比べた。api と relay を同じイメージで起動し、雑談 8 個、新しい会話 3 個、調べる質問 5 個（東京の天気、最新の iPhone、2026 年のノーベル物理学賞、日経平均、ELF-MN1）を /chat に送った。比べた方式は、Claude Code の組み込みの WebSearch と WebFetch（websearch）と、PyPI の duckduckgo-mcp-server 0.7.0 を stdio の MCP サーバーとして渡す方式（duckduckgo）である。値は、送信から、voice_text が空でない最初の chunk までの秒（1 文目）と、全体の秒である。3 巡のうち 1 巡は、websearch の途中で Claude の週の上限（429）に達したため、その巡の websearch は 3 件だけが調べた。
