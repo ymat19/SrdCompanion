@@ -1,0 +1,15 @@
+/Library/
+/Temp/
+/Obj/
+/Logs/
+/UserSettings/
+*.csproj
+*.sln
+/Packages/packages-lock.json
+# vrc-get が Packages/vpm-manifest.json に固定したバージョンでインストールする VPM のパッケージ（Modular Avatar、NDMF）。
+/Packages/nadena.dev.*/
+# 変換に使う素材（素材リポジトリと、購入した zip から写す）。非公開の素材なので、リポジトリに置かない。
+/Assets/Local/
+/Assets/Local.meta
+/Assets/IMERIS_maid/
+/Assets/IMERIS_maid.meta
