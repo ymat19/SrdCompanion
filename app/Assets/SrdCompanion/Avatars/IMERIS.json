@@ -7,8 +7,8 @@
       "layer": false
     },
     {
-      "name": "idle_cute",
-      "clip": "Assets/AnimeGirlIdleAnimations/Animations/01_Idles/AGIA_Idle_cute_01_hands_on_front.fbx",
+      "name": "idle_hands_on_back",
+      "clip": "Assets/AnimeGirlIdleAnimations/Animations/01_Idles/AGIA_Idle_calm_01_hands_on_back.fbx",
       "layer": false
     }
   ],
