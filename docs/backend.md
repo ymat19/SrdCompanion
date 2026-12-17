@@ -267,7 +267,7 @@ API のエラーで答え直さない理由は、次のとおりである。
 
 ### Web を調べる（Item 63）
 
-relay の Claude Code に、Claude Code の組み込みのツール WebSearch と WebFetch を渡す（compose.yaml の RELAY_RESEARCH=websearch。relay.py の RESEARCH_OPTIONS）。ツールを渡すので、max_turns=1 の制限は外した。RELAY_RESEARCH を空にすると、以前と同じくツールを渡さない。
+relay の Claude Code に、Claude Code の組み込みのツール WebSearch と WebFetch を渡す（compose.yaml の RELAY_RESEARCH=websearch。relay.py の RESEARCH_OPTIONS）。ツールを渡すので、max_turns=1 の制限は外した。RELAY_RESEARCH を空にすると、以前と同じくツールを渡さない。RESEARCH_MODES に無い値を書くと、relay はエラーのログを出し、空と同じ設定で起動する（起動を止めると会話もできなくなるため）。
 
 アプリが調査中かを知れるよう、relay は、Claude Code がツールを使い始めたら、OpenAI の function calling と同じく、`web_research` の tool_calls で応答を終える。Claude Code の返答の generator は、閉じずに残しておく。api（server.py）は、AIAvatarKit の `llm.tool` で `web_research` を登録している。AIAvatarKit は、tool_call のイベントを /chat の SSE でアプリに送り（ChatdollKit の AIAvatarKitService.HandleToolCall で受け取れる）、`web_research` を実行して、結果を足した messages で relay に続きを求める。relay は、最後のメッセージが tool の結果なら、残しておいた返答の続きを流す。tool_call の前の文（「ちょっと調べてみるね」）は、調べ終わるのを待たずにアプリに届く。
 
@@ -283,7 +283,27 @@ relay の Claude Code に、Claude Code の組み込みのツール WebSearch �
 | 調べる質問、全体 | — | 10.3〜25.1 秒（調べた 13 回） | 4.7〜15.6 秒（15 回） |
 | 調べた結果を答えた数 | — | 13 回中 13 回 | 15 回中 9 回（6 回は「検索がうまくいかなかった」と答えた。日経平均と ELF-MN1 は 3 巡とも失敗した） |
 
-雑談の 1 文目の差は、Claude の API の揺れの範囲に収まる（対にしていない計測）。調べた結果を答えられなかった回数が理由で、websearch を採る。
+雑談の 1 文目の差は、Claude の API の揺れの範囲に収まる（対にしていない計測）。調べた結果を答えられなかった回数が理由で、websearch を採る。採らない duckduckgo は、RESEARCH_MODES と requirements.txt から削除した。
+
+#### 調べる時間の上限
+
+アプリが使う ChatdollKit の AIAvatarKitService は、/chat の要求を全体で 30 秒（responseTimeoutSec の既定値）で打ち切る。調べる質問では、AIAvatarKit が relay に続きを求める間も、アプリへの /chat の SSE は 1 本のままなので、調べる時間はこの 30 秒に含まれる。Claude が検索を続けると、30 秒を超え、返答の後半を失う。
+
+relay は、Claude Code の PreToolUse フック（Agent SDK の HookMatcher）で、要求を受けてから RESEARCH_DEADLINE_SEC（14 秒）を過ぎたツールの使用を拒否する。拒否の理由として「これ以上は調べずに、ここまでに分かったことで答えて」を返すので、Claude は、そこまでの結果で答えの文を書く。この上限が、1 回の返答で検索する回数の上限も兼ねる。max_turns で止めない理由は、上限に達すると Claude Code が答えの文を書かずに終わる（error_max_turns）ためである。
+
+14 秒は、次の計測から決めた。2026-12-18 00:20 JST に、ローカルで、websearch に同じ調べる質問 5 個を 2 巡送り、relay のログに、Claude Code のターン数（ResultMessage.num_turns）を出力した。
+
+| ターン数 | 回数 | 全体 | tool_call から全体の終わりまで |
+|---|---|---|---|
+| 2（ツール 1 回と答えの文） | 8 | 10.9〜15.4 秒 | 9.7〜14.4 秒 |
+| 3 | 1 | 17.7 秒 | 16.6 秒 |
+| 4 | 1 | 24.1 秒 | 23.0 秒 |
+
+ツール 1 回と答えの文は、合わせて最大 14.4 秒かかった。上限の直前に使い始めたツールも、14 + 14.4 = 28.4 秒で終わる。30 秒に収まることは保証しない（Claude の API と検索が遅い時間帯には超えうる）。
+
+上限を 0 秒にした relay.py で、調べる質問 2 個を送ったところ、どちらも WebSearch を拒否し（ログ「research: denied WebSearch」）、3.3 秒と 4.2 秒で「調べる時間が足りなくて、わからなかった」と答えた。
+
+context_id の無い要求（relay の起動時の確認 check_claude）では、Claude Code がツールを使っても tool_calls を返さず、text だけを流す。上限を 0 秒にした relay に、metadata の無い要求で調べる質問を送り、tool_calls を含まず finish_reason が stop の応答になることを確認した。
 
 同じ日に、websearch で、調べている途中に話しかける場合を計測した（tool_call から 2 秒後と 6 秒後に、同じ会話で次の発話を送り、16 ms 後に前の /chat を閉じた。各 1 回）。前の要求は止まり、後の要求は、送信から 1.65 秒と 1.13 秒で 1 文目を返した。relay のログには「interrupted and kept the Claude Code」と「a request for the same conversation is still running; interrupts it」が出て、resume は 0 回だった。AIAvatarKit は、1 回の調査で tool_call のイベントを 2 回送った。
 
