@@ -2,6 +2,7 @@ import AVFoundation
 import CoreMedia
 import Foundation
 import Speech
+import Synchronization
 
 // SpeechTranscriber の結果 1 件。秒は解析器の時間軸の上の位置。
 struct TranscriptPiece: Sendable {
@@ -161,6 +162,20 @@ final class SpeechPipeline: @unchecked Sendable {
     private var originFrame: Int64?
     // finish の途中の、まだ戻っていない処理と、その始まりの時刻（ログだけに使う）。
     private var waitingFor: (what: String, since: TimeInterval)?
+    // abandon で cancelAndFinishNow を呼んだか。2 回目からは呼ばない（同じ解析器に呼び直したときの動作は文書に無い）。
+    private var abandoned = false
+    // start の中で、次に待つ API の番号（startStepNames の添字）。SrdSpeech が、start が戻らないときに読んでログに出す。
+    // endLock を使わないのは、区切りのたびに start を呼ぶので、lock の回数を増やさないため。値はログにしか使わないので、
+    // ほかの値との順序を保証しない relaxed で書く。
+    private let startStep = Atomic<Int>(0)
+    private static let startStepNames = [
+        "SpeechPipeline.start の最初の処理", "SpeechTranscriber.supportedLocale(equivalentTo:)", "AssetInventory.assetInstallationRequest(supporting:)",
+        "AssetInventory のモデルのダウンロード（downloadAndInstall()）", "SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith:)",
+        "SpeechAnalyzer.prepareToAnalyze(in:)", "SpeechAnalyzer.setVolatileRangeChangedHandler(_:)", "SpeechAnalyzer.start(inputSequence:)",
+    ]
+    private static let downloadStep = 3
+    // モデルのダウンロードの進み具合。ダウンロードしている間だけ入れる。
+    private var downloadProgress: Progress?
 
     // finish の途中で、まだ戻っていない処理があれば、その名前と経過の秒。
     var waiting: (what: String, seconds: TimeInterval)? {
@@ -182,12 +197,39 @@ final class SpeechPipeline: @unchecked Sendable {
         self.report = report
     }
 
+    // start の中で戻っていない API の名前。
+    var startStepName: String {
+        let step = startStep.load(ordering: .relaxed)
+        return Self.startStepNames.indices.contains(step) ? Self.startStepNames[step] : "不明（\(step)）"
+    }
+
+    // start がモデルをダウンロードしている途中か。ダウンロードの間は、SrdSpeech が手放さない。
+    var isDownloading: Bool {
+        startStep.load(ordering: .relaxed) == Self.downloadStep
+    }
+
+    // ダウンロードの進み具合（0〜1）。ダウンロードしていなければ nil。
+    var downloadFraction: Double? {
+        endLock.lock()
+        defer { endLock.unlock() }
+        return downloadProgress?.fractionCompleted
+    }
+
+    // この解析器に最初に渡した音声の位置（全体の時間軸の秒）。まだ渡していなければ nil。
+    var firstFedSeconds: Double? {
+        endLock.lock()
+        defer { endLock.unlock() }
+        guard let originFrame, let rate = format?.sampleRate, rate > 0 else { return nil }
+        return Double(originFrame) / rate
+    }
+
     // 認識モデルを用意して解析を始める。戻ったら feed で音声を流せる。announce が true なら、モデルが入っていることを
     // ログに出す（区切りごとに新しく作るときは、毎回は出さない）。
     func start(localeIdentifier: String, announce: Bool) async throws {
         guard SpeechTranscriber.isAvailable else {
             throw PipelineError("この端末では SpeechTranscriber を使えない")
         }
+        startStep.store(1, ordering: .relaxed)
         guard let locale = await SpeechTranscriber.supportedLocale(equivalentTo: Locale(identifier: localeIdentifier)) else {
             throw PipelineError("SpeechTranscriber が \(localeIdentifier) に対応していない")
         }
@@ -209,18 +251,27 @@ final class SpeechPipeline: @unchecked Sendable {
         self.analyzer = analyzer
         endLock.unlock()
 
+        startStep.store(2, ordering: .relaxed)
         if let request = try await AssetInventory.assetInstallationRequest(supporting: [display, body]) {
             report("model", "ダウンロード中 0%")
             progressObservation = request.progress.observe(\.fractionCompleted) { [report] progress, _ in
                 report("model", "ダウンロード中 \(Int(progress.fractionCompleted * 100))%")
             }
+            endLock.lock()
+            downloadProgress = request.progress
+            endLock.unlock()
+            startStep.store(Self.downloadStep, ordering: .relaxed)
             try await request.downloadAndInstall()
             progressObservation = nil
+            endLock.lock()
+            downloadProgress = nil
+            endLock.unlock()
             report("model", "入っている（\(locale.identifier)）")
         } else if announce {
             report("model", "入っている（\(locale.identifier)）")
         }
 
+        startStep.store(4, ordering: .relaxed)
         guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [display, body]) else {
             throw PipelineError("SpeechAnalyzer に使える音声の形式がない")
         }
@@ -229,11 +280,13 @@ final class SpeechPipeline: @unchecked Sendable {
         self.input = input
 
         // 最初の音声が届いてから行う準備を、先に済ませる（文書: 最初の入力の解析の遅れを減らす）。
+        startStep.store(5, ordering: .relaxed)
         try await analyzer.prepareToAnalyze(in: format)
 
         // 観測（Item 46）。volatileRange の変化をログに出すだけで、判定には使わない。文書の
         // setVolatileRangeChangedHandler(_:): changedStart は「prior results have been finalized」、changedEnd は
         // 「analysis of that time has started」。
+        startStep.store(6, ordering: .relaxed)
         await analyzer.setVolatileRangeChangedHandler { [weak self, report] range, changedStart, changedEnd in
             let offset = self?.originSeconds ?? 0
             let start = range.start.seconds + offset
@@ -243,6 +296,7 @@ final class SpeechPipeline: @unchecked Sendable {
         }
         displayTask = consume(display.results, name: "表示用") { [weak self] in self?.onDisplay?($0) }
         bodyTask = consume(body.results, name: "本文用") { [weak self] in self?.onBody?($0) }
+        startStep.store(7, ordering: .relaxed)
         try await analyzer.start(inputSequence: sequence)
     }
 
@@ -336,19 +390,24 @@ final class SpeechPipeline: @unchecked Sendable {
         await drain(log: log, since: since)
     }
 
-    // 区切りで終えている途中のセッションを、戻りを待たずに手放す（SrdSpeech が、finish が戻らないときに呼ぶ）。
-    // cancelAndFinishNow の戻りも待たない。待つと、戻らない場合に、呼んだ側の聞き取りも止まるため。戻ったら 1 行出す
-    // （cancelAndFinishNow で手放した解析器が終わるかは、実機のログで確認する）。
-    func abandon() {
+    // 戻らない処理の途中のセッションを、戻りを待たずに手放す（SrdSpeech が、finish か start が戻らないときと、手放した
+    // start があとで戻ったときに呼ぶ）。cancelAndFinishNow の戻りも待たない。待つと、戻らない場合に、呼んだ側の聞き取りも
+    // 止まるため。戻ったら、label を付けて 1 行出す（cancelAndFinishNow で手放した解析器が終わるかは、実機のログで確認する）。
+    func abandon(_ label: String) {
         endLock.lock()
         finishing = true
         let analyzer = self.analyzer
+        // 解析器を作る前に手放した場合は、印を付けない。あとで start が戻ったときの呼び出しで、作った解析器を終える。
+        let first = analyzer != nil && !abandoned
+        if first {
+            abandoned = true
+        }
         endLock.unlock()
-        guard let analyzer else { return }
+        guard let analyzer, first else { return }
         let started = ProcessInfo.processInfo.systemUptime
         Task { [report] in
             await analyzer.cancelAndFinishNow()
-            report("turnInfo", String(format: "手放した解析器の cancelAndFinishNow() が戻った: %.2f 秒", ProcessInfo.processInfo.systemUptime - started))
+            report("turnInfo", "手放した解析器（\(label)）の cancelAndFinishNow() が戻った: " + String(format: "%.2f 秒", ProcessInfo.processInfo.systemUptime - started))
         }
     }
 

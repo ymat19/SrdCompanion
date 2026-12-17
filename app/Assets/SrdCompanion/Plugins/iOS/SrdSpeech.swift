@@ -91,6 +91,11 @@ final class SrdSpeech: @unchecked Sendable {
     // 待ち続けないのは、戻らない場合に、利用者が操作するまで聞き取りが止まるため（ビルド 448 で 447 秒以上止まった）。
     // 手放しても、本文用で確定していない音声は新しい解析器に渡し直すので、入力は破棄しない（abandonStalledFinish）。
     private static let finishAbandonSeconds: TimeInterval = 2.0
+    // 解析器が無い状態（新しい解析器の準備か、前の解析器の cancelAndFinishNow を待つ間）がこの秒続いたら、待っている処理を
+    // 手放して、新しい解析器を作り直す。こちらで決めた値で、Apple の文書に、準備が戻るまでの時間の値は無い。ビルド 383〜448 の
+    // 88 件で、startPipeline は最大 0.45 秒（中央値 0.05 秒）だったので、その 4 倍強にする。待ち続けないのは、戻らない場合に、
+    // 利用者が操作するまで聞き取りが止まるため（Item 58）。モデルのダウンロードの間は手放さない（手放すと、最初からやり直すため）。
+    private static let startAbandonSeconds: TimeInterval = 2.0
     // 区切りが早すぎた形の目印として、区切ったあと何秒以内に次の発話が始まったら間の秒をログに出すか（コーディネーターの指定）。
     private static let quickNextUtteranceSeconds: Double = 3
     // 語と語の間の無音を、この秒以上で数える（コーディネーターの指定）。
@@ -153,6 +158,23 @@ final class SrdSpeech: @unchecked Sendable {
     private var lastStallLogSecond = 0
     // lastStallLogSecond を数えている、待っているものの名前。替わったら 0 から数え直す。
     private var lastStallWhat: String?
+    // 区切りの finish を連続して手放した回数。finish が戻った区切りで 0 に戻す。
+    private var finishAbandonCount = 0
+    // 解析器を作る処理の監視（superviseStart）。startEpoch は startPipeline の呼び出しの通し番号で、監視が手放すたびに 1 進める。
+    // 番号が違う startPipeline は、あとで戻っても何もしない。startWaitSince は、解析器を作る処理か、その前の stop を待ち始めた
+    // 時刻で、nil の間は監視しない（解析器があるときと、リトライの前に pipelineRetrySeconds を待つ間）。
+    private var startEpoch = 0
+    private var startWaitSince: TimeInterval?
+    // start を待っている解析器。stop を待っている間は nil。
+    private var startingPipeline: SpeechPipeline?
+    // startingPipeline が nil の間に待っているもの（ログに使う）と、それが stop か。
+    private var startWaitWhat = ""
+    private var startWaitIsStop = false
+    private var startAbandonCount = 0
+    private var lastStartStallLogSecond = 0
+    // 手放したまま戻っていない start と stop の数。
+    private var abandonedStarts = 0
+    private var abandonedStops = 0
     // 聞き取りを止めたときに破棄した、ためていた音声の秒（聞き取りに戻すときの discarded の行に出す）。
     private var droppedPendingSeconds: Double = 0
     private var peak: Float = 0
@@ -345,7 +367,14 @@ final class SrdSpeech: @unchecked Sendable {
         }
         emit("permission", "許可された")
 
-        await startPipeline(announce: true)
+        // 解析器の準備を待たずに、セッションを有効にして 250ms のループに入る。待つと、準備が戻らない場合にループに入らず、
+        // 準備を手放す監視（abandonStalledFinish）も働かないため。区切りのたびに、セッションが有効な状態で解析器を
+        // 作り直しているので、起動時も同じ順序になる。
+        lock.lock()
+        restarting = true
+        let epoch = startEpoch
+        lock.unlock()
+        Task { await self.startPipeline(announce: true, epoch: epoch) }
 
         let session = AVAudioSession.sharedInstance()
         emit("session", "設定前: \(Self.describe(session))")
@@ -730,24 +759,44 @@ final class SrdSpeech: @unchecked Sendable {
 
     // 解析のセッションを作って始める。失敗したら pipelineRetrySeconds おきにリトライし、始められるまで戻らない。
     // 始めたら、区切りのあいだに溜めた音声を、溜めた順に先に渡してから、新しい音声を渡すようにする。
-    private func startPipeline(announce: Bool) async {
+    // epoch は、呼び出し元が lock の中で読んだ startEpoch。監視（superviseStart）が手放して startEpoch を進めたら、この呼び出しは
+    // 何もせずに戻る。first は、呼び出し元が lock の中で startingPipeline に入れた解析器（通常の区切りの finishTurn だけが渡す。
+    // 区切りのたびに lock を取る回数を増やさないため）。
+    private func startPipeline(announce: Bool, epoch: Int, first: SpeechPipeline? = nil) async {
         var attempt = 0
         let started = ProcessInfo.processInfo.systemUptime
+        var given = first
         while true {
             attempt += 1
-            let pipeline = SpeechPipeline { [weak self] kind, text in self?.emit(kind, text) }
-            pipeline.onDisplay = { [weak self, weak pipeline] in self?.receiveDisplay($0, from: pipeline) }
-            pipeline.onBody = { [weak self, weak pipeline] in self?.receiveBody($0, from: pipeline) }
-            pipeline.onEnded = { [weak self, weak pipeline] reason in
-                guard let self, let pipeline else { return }
-                Task { await self.replacePipeline(pipeline, reason) }
+            let pipeline: SpeechPipeline
+            if let given {
+                pipeline = given
+            } else {
+                pipeline = makePipeline()
+                lock.lock()
+                guard epoch == startEpoch else {
+                    lock.unlock()
+                    return
+                }
+                _ = beginStartWait(pipeline: pipeline, what: "", isStop: false)
+                lock.unlock()
             }
+            given = nil
+            let attemptStarted = ProcessInfo.processInfo.systemUptime
             do {
                 try await pipeline.start(localeIdentifier: localeIdentifier, announce: announce && attempt == 1)
                 guard let format = pipeline.format else {
                     throw PipelineError("SpeechAnalyzer の形式が決まらなかった")
                 }
                 lock.lock()
+                guard epoch == startEpoch else {
+                    abandonedStarts -= 1
+                    let outstanding = abandonedStarts
+                    lock.unlock()
+                    pipeline.abandon("準備を手放した startEpoch \(epoch)")
+                    emit("pipeline", "手放した解析器の準備（startEpoch \(epoch)）が、\(Self.seconds(ProcessInfo.processInfo.systemUptime - attemptStarted)) 秒で戻った。使わない。手放したまま戻っていない start \(outstanding) 個")
+                    return
+                }
                 // 結果の列が、始めた直後に終わっていれば、入れずにリトライする。lock の中で見るのは、見たあと入れる前に
                 // 終わると、replacePipeline は pipeline が違うので何もせず、終わった解析器が残るため。
                 if pipeline.hasEnded {
@@ -781,14 +830,39 @@ final class SrdSpeech: @unchecked Sendable {
                 self.pipeline = pipeline
                 switching = false
                 restarting = false
+                startWaitSince = nil
+                startingPipeline = nil
+                startAbandonCount = 0
                 lock.unlock()
                 let waited = ProcessInfo.processInfo.systemUptime - started
                 emit("pipeline", "解析器が音声を受けられるようになった（\(attempt) 回目、\(Self.seconds(waited)) 秒。前の解析器から渡し直した音声 \(Self.seconds(headSeconds)) 秒と、その間にためた音声 \(Self.seconds(queuedSeconds)) 秒を先に渡した。保持している音声 \(Self.seconds(retainedNow)) 秒）")
                 return
             } catch {
+                lock.lock()
+                guard epoch == startEpoch else {
+                    abandonedStarts -= 1
+                    let outstanding = abandonedStarts
+                    lock.unlock()
+                    pipeline.abandon("準備を手放した startEpoch \(epoch)")
+                    emit("error", "\(error)")
+                    emit("pipeline", "手放した解析器の準備（startEpoch \(epoch)）が、\(Self.seconds(ProcessInfo.processInfo.systemUptime - attemptStarted)) 秒で失敗した。手放したまま戻っていない start \(outstanding) 個")
+                    return
+                }
+                _ = beginStartWait(pipeline: nil, what: "解析を始められなかった解析器の cancelAndFinishNow() が戻っていない", isStop: true)
+                lock.unlock()
                 await pipeline.stop()
                 // ためた音声は破棄せず、リトライのあいだも持ち、作れた解析器に先に渡す。
                 lock.lock()
+                guard epoch == startEpoch else {
+                    abandonedStops -= 1
+                    let outstanding = abandonedStops
+                    lock.unlock()
+                    emit("pipeline", "手放した stop（解析を始められなかった解析器、startEpoch \(epoch)）が戻った。手放したまま戻っていない stop \(outstanding) 個")
+                    return
+                }
+                // リトライの前に pipelineRetrySeconds を待つ間は、監視しない。
+                startWaitSince = nil
+                startWaitIsStop = false
                 let queuedSeconds = timeline.seconds(pending.reduce(0) { $0 + Int64($1.buffer.frameLength) })
                 lock.unlock()
                 emit("error", "\(error)")
@@ -796,6 +870,89 @@ final class SrdSpeech: @unchecked Sendable {
                 try? await Task.sleep(for: .seconds(Self.pipelineRetrySeconds))
             }
         }
+    }
+
+    private func makePipeline() -> SpeechPipeline {
+        let pipeline = SpeechPipeline { [weak self] kind, text in self?.emit(kind, text) }
+        pipeline.onDisplay = { [weak self, weak pipeline] in self?.receiveDisplay($0, from: pipeline) }
+        pipeline.onBody = { [weak self, weak pipeline] in self?.receiveBody($0, from: pipeline) }
+        pipeline.onEnded = { [weak self, weak pipeline] reason in
+            guard let self, let pipeline else { return }
+            Task { await self.replacePipeline(pipeline, reason) }
+        }
+        return pipeline
+    }
+
+    // lock の中で呼ぶ。解析器を作る処理（pipeline が nil でなければ、その start）か、その前の stop を待ち始めたことを、
+    // 監視（superviseStart）に知らせる。いまの startEpoch を返す。
+    private func beginStartWait(pipeline: SpeechPipeline?, what: String, isStop: Bool) -> Int {
+        startWaitSince = ProcessInfo.processInfo.systemUptime
+        startingPipeline = pipeline
+        startWaitWhat = what
+        startWaitIsStop = isStop
+        lastStartStallLogSecond = 0
+        return startEpoch
+    }
+
+    // lock の中で呼ぶ。解析器が無い状態が startAbandonSeconds 続いたら、待っている処理を手放して、新しい startPipeline を
+    // 呼ぶ。続いている間は 1 秒ごとに 1 行出す。lock の外で行う処理（ログと Task）を返す。250ms ごとに、
+    // abandonStalledFinish がいま取っている lock の中から呼ぶ（区切りの finish を待っている間は呼ばない）。
+    // 1 回目に手放したら、すぐに次の試行を始める。続けて手放したら、SpeechAnalyzer 全体が応答していない可能性があるので、
+    // 戻らない解析器を 2 秒ごとに増やさないよう、pipelineRetrySeconds 待ってから始める。
+    private func superviseStart(now: TimeInterval) -> (() -> Void)? {
+        guard pipeline == nil, let since = startWaitSince else { return nil }
+        let elapsed = now - since
+        let starting = startingPipeline
+        let what = starting.map { "\($0.startStepName) が戻っていない" } ?? startWaitWhat
+        if starting?.isDownloading == true || elapsed < Self.startAbandonSeconds {
+            let second = Int(elapsed)
+            guard second > lastStartStallLogSecond else { return nil }
+            lastStartStallLogSecond = second
+            let fraction = starting?.downloadFraction
+            return { [self] in
+                emit("pipeline", "解析器の準備: \(what)。\(second) 秒\(fraction.map { "（ダウンロード \(Int($0 * 100))%）" } ?? "")")
+            }
+        }
+        startEpoch += 1
+        startAbandonCount += 1
+        let epoch = startEpoch
+        let count = startAbandonCount
+        if starting != nil {
+            abandonedStarts += 1
+        } else if startWaitIsStop {
+            abandonedStops += 1
+        }
+        let delay = count >= 2
+        _ = beginStartWait(pipeline: nil, what: "新しい解析器の準備が始まっていない", isStop: false)
+        if delay {
+            startWaitSince = nil
+        }
+        let note = "解析器の準備を始めてから \(Self.seconds(elapsed)) 秒たっても、\(what)ので、手放した。startEpoch \(epoch)、"
+            + "連続して手放した回数 \(count)、手放したまま戻っていない start \(abandonedStarts) 個・stop \(abandonedStops) 個・finish \(abandonedOutstanding) 個、"
+            + "\(Self.deviceState())。次の試行を\(delay ? "\(Int(Self.pipelineRetrySeconds)) 秒後に" : "すぐに")始める"
+        return { [self] in
+            emit("pipeline", note)
+            starting?.abandon("準備を手放した startEpoch \(epoch - 1)")
+            Task {
+                if delay {
+                    try? await Task.sleep(for: .seconds(Self.pipelineRetrySeconds))
+                }
+                await self.startPipeline(announce: false, epoch: epoch)
+            }
+        }
+    }
+
+    // 端末の状態（熱と、このアプリが使えるメモリ）。止まった原因を調べるために、異常な経路の行に付ける。
+    private static func deviceState() -> String {
+        let thermal: String
+        switch ProcessInfo.processInfo.thermalState {
+        case .nominal: thermal = "nominal"
+        case .fair: thermal = "fair"
+        case .serious: thermal = "serious"
+        case .critical: thermal = "critical"
+        @unknown default: thermal = "unknown"
+        }
+        return "thermalState \(thermal)、使えるメモリ \(os_proc_available_memory() / 1_048_576) MB"
     }
 
     // 区切りのほかで結果の列が終わった・失敗したセッションを破棄し、新しいセッションで続ける（文書の SpeechAnalyzer
@@ -809,6 +966,7 @@ final class SrdSpeech: @unchecked Sendable {
         }
         pipeline = nil
         restarting = true
+        let epoch = beginStartWait(pipeline: nil, what: "区切りのほかで終わった解析器の cancelAndFinishNow() が戻っていない", isStop: true)
         generation += 1
         // 区切る前だった発話の確定は、破棄せずに送る。
         let text = listening ? bodyTexts.joined().trimmingCharacters(in: .whitespacesAndNewlines) : ""
@@ -830,7 +988,18 @@ final class SrdSpeech: @unchecked Sendable {
             emit("turn", text)
         }
         await ended.stop()
-        await startPipeline(announce: false)
+        lock.lock()
+        guard epoch == startEpoch else {
+            abandonedStops -= 1
+            let outstanding = abandonedStops
+            lock.unlock()
+            emit("pipeline", "手放した stop（区切りのほかで終わった解析器、startEpoch \(epoch)）が戻った。手放したまま戻っていない stop \(outstanding) 個")
+            return
+        }
+        startWaitIsStop = false
+        startWaitWhat = "新しい解析器の準備が始まっていない"
+        lock.unlock()
+        await startPipeline(announce: false, epoch: epoch)
     }
 
     private func feed(_ buffer: AVAudioPCMBuffer) {
@@ -1596,11 +1765,15 @@ final class SrdSpeech: @unchecked Sendable {
     // 区切りを始めてから finishAbandonSeconds たっても finish が戻らなければ、その解析器を手放し、新しい解析器で聞き取りを
     // 続ける。250ms ごとに呼ぶ。手放すたびに受け取った確定だけを送る方式にしないのは、確定していない語を破棄するため。
     // 聞き取りを切り替えていなければ、chooseAfterLost で「続ける」か「送って終える」かを選ぶ。
+    // 区切りの finish を待っていない間は、同じ lock の中で、解析器を作る処理を監視する（superviseStart）。監視のために
+    // lock を取る回数を増やさないため。
     private func abandonStalledFinish() {
         lock.lock()
         let now = ProcessInfo.processInfo.systemUptime
         guard let stalled = finishingPipeline, now - finishingSince >= Self.finishAbandonSeconds else {
+            let supervised = finishingPipeline == nil ? superviseStart(now: now) : nil
             lock.unlock()
+            supervised?()
             return
         }
         lock.unlock()
@@ -1618,9 +1791,12 @@ final class SrdSpeech: @unchecked Sendable {
         let elapsed = ProcessInfo.processInfo.systemUptime - finishingSince
         finishingPipeline = nil
         abandonedOutstanding += 1
+        finishAbandonCount += 1
         let outstanding = abandonedOutstanding
         let carriedNote = takeCarriedReport("解析器を手放した")
         let target = lastFinishTarget
+        // 保持を渡し直す処理（keepAfterLost）が retained を変える前に作る。
+        let inputNote = lostInputNote(target: target, firstFed: stalled.firstFedSeconds)
         enum Lost { case stale, keep(headSeconds: Double, shown: String?, reason: String?), end(text: String, notSent: String?) }
         let lost: Lost
         if generation != finishingGeneration || !listening {
@@ -1650,11 +1826,13 @@ final class SrdSpeech: @unchecked Sendable {
                 lost = .end(text: text, notSent: notSent)
             }
         }
+        // 下の startPipeline を、監視（superviseStart）の対象にする。
+        let epoch = beginStartWait(pipeline: nil, what: "新しい解析器の準備が始まっていない", isStop: false)
         lock.unlock()
         if let carriedNote {
             emit("turnInfo", carriedNote)
         }
-        let abandoned = "区切りを始めてから \(Self.seconds(elapsed)) 秒たっても、\(waiting)ので、解析器を手放した。"
+        let abandoned = "区切りを始めてから \(Self.seconds(elapsed)) 秒たっても、\(waiting)ので、解析器を手放した。\(inputNote)。"
         let outstandingNote = "手放したまま戻っていない解析器 \(outstanding) 個"
         switch lost {
         case .stale:
@@ -1674,11 +1852,26 @@ final class SrdSpeech: @unchecked Sendable {
                 emit("turn", text)
             }
         }
-        stalled.abandon()
+        stalled.abandon("区切りの finish を手放した")
         // run のループで待たないのは、startPipeline が、解析器を作れない間 pipelineRetrySeconds ごとのリトライで戻らず、
         // その間エンジンの付け直しも止まるため。switching は startPipeline が false に戻すまで true のままなので、
         // replacePipeline と、手放した解析器の finishTurn は、もう 1 つの startPipeline を呼ばない。
-        Task { await startPipeline(announce: false) }
+        Task { await startPipeline(announce: false, epoch: epoch) }
+    }
+
+    // lock の中で呼ぶ。区切りの finish を手放したときに、止まった原因を調べるための値を返す。区切りの位置の直前で、返答の再生で
+    // 渡さなかった区間の終わりと、そこから区切りの位置までに渡した音声（保持に残っている分）の秒と個数（区間を飛ばしたあと
+    // 少しだけ渡して区切ると戻らない、という仮説の確認に使う）、この解析器に最初に渡した位置、連続して手放した回数、端末の状態。
+    private func lostInputNote(target: Double, firstFed: Double?) -> String {
+        let skipEnd = withheld.last { $0.end <= target }?.end
+        let fromFrame = skipEnd.map { timeline.frame($0) } ?? 0
+        let targetFrame = timeline.frame(target)
+        let fed = retained.filter { $0.startFrame >= fromFrame && $0.startFrame + Int64($0.buffer.frameLength) <= targetFrame }
+        let fedSeconds = timeline.seconds(fed.reduce(0) { $0 + Int64($1.buffer.frameLength) })
+        return "返答の再生で渡さなかった直前の区間の終わり \(skipEnd.map { "\(Self.seconds($0)) 秒" } ?? "なし")、"
+            + "そこから区切りの位置までに渡した音声（保持に残っている分） \(Self.seconds(fedSeconds)) 秒 \(fed.count) 個、"
+            + "この解析器に最初に渡した位置 \(firstFed.map { "\(Self.seconds($0)) 秒" } ?? "なし")、渡し終えた位置 \(Self.seconds(target)) 秒、"
+            + "連続して手放した回数 \(finishAbandonCount)、\(Self.deviceState())"
     }
 
     private enum LostChoice { case keep(String?), end }
@@ -1779,6 +1972,9 @@ final class SrdSpeech: @unchecked Sendable {
             vadSpeaking = vad != nil && self.vadSpeaking
             vadLock.unlock()
         }
+        // 次の解析器は、lock を取る前に作る（lock を持つ時間を延ばさない）。startingPipeline に入れて、準備が戻らないときに
+        // 監視（superviseStart）が手放せるようにする。
+        let next = makePipeline()
         lock.lock()
         guard finishingPipeline === ending else {
             abandonedOutstanding -= 1
@@ -1788,6 +1984,8 @@ final class SrdSpeech: @unchecked Sendable {
             return
         }
         finishingPipeline = nil
+        finishAbandonCount = 0
+        let epoch = beginStartWait(pipeline: next, what: "", isStop: false)
         // 区切りの途中で聞き取りを切り替えた（ミュート、試し聞き）ら、setListening がいまの発話を消している。
         let stale = generation != started || !listening
         let rawSilence = target - (lastWordEnd ?? -Double.infinity)
@@ -1929,7 +2127,7 @@ final class SrdSpeech: @unchecked Sendable {
             emit("turnInfo", "区切った: \(info)")
             emit("turn", text)
         }
-        await startPipeline(announce: false)
+        await startPipeline(announce: false, epoch: epoch, first: next)
     }
 
     private static func seconds(_ value: Double) -> String {
