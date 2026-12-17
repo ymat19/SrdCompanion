@@ -88,6 +88,7 @@ namespace SrdCompanion
         float nextSummaryAt;
         bool displayConnected;
         bool muted;
+        bool scrollToEndOnRender;
         string hearingText = "";
 
         void Start()
@@ -346,6 +347,8 @@ namespace SrdCompanion
         public void OnDisplayConnectionChanged(bool connected)
         {
             displayConnected = connected;
+            // つないでいない間は一覧を display: none にしているので、吹き出しの位置で最下部を見ているかを判断できない。
+            if (connected) scrollToEndOnRender = true;
             Render();
         }
 
@@ -377,9 +380,13 @@ namespace SrdCompanion
 
             if (displayConnected)
             {
-                Fill(conversation.contentContainer, rows);
-                if (conversation.contentContainer.childCount > 0)
-                    conversation.schedule.Execute(() => conversation.ScrollTo(conversation.contentContainer[conversation.contentContainer.childCount - 1]));
+                var column = conversation.contentContainer;
+                // 一覧を上に戻して読んでいる間は、最下部へ戻さない。
+                var follow = scrollToEndOnRender || IsAtEnd();
+                var changed = Patch(column, rows);
+                if ((scrollToEndOnRender || (follow && changed)) && column.childCount > 0)
+                    conversation.schedule.Execute(() => conversation.ScrollTo(column[column.childCount - 1]));
+                scrollToEndOnRender = false;
             }
             else
             {
@@ -395,12 +402,57 @@ namespace SrdCompanion
             if (State.ErrorMessage != null) container.Add(Bubble(State.ErrorMessage, "error", false));
         }
 
+        // 接続中の一覧は件数に上限が無いので、Fill のように全部を作り直すと、途中経過 1 回の処理量が件数に比例する。
+        // 変わった行だけを書き換える。行の種類（Bubble の variant）は吹き出しの userData に持たせて比べる。
+        bool Patch(VisualElement container, List<(bool isUser, string text)> rows)
+        {
+            var wanted = rows.Select(r => (variant: r.isUser ? "user" : null, r.isUser, r.text)).ToList();
+            if (State.ErrorMessage != null) wanted.Add(("error", false, State.ErrorMessage));
+            var changed = false;
+            for (var i = 0; i < wanted.Count; i++)
+            {
+                var (variant, isUser, text) = wanted[i];
+                if (i < container.childCount && (string)container[i].userData == variant)
+                {
+                    var message = container[i].Q<Text>();
+                    if (message.text == text) continue;
+                    message.text = text;
+                    // 前の文で設定した minWidth が残るので、文が短くなって要素の大きさが変わらないと GeometryChangedEvent が
+                    // 来ず、吹き出しの幅が、前の文に合わせた値のまま残る。
+                    FitToText(message);
+                }
+                else
+                {
+                    if (i < container.childCount) container.RemoveAt(i);
+                    container.Insert(i, Bubble(text, variant, isUser));
+                }
+                changed = true;
+            }
+            while (container.childCount > wanted.Count)
+            {
+                container.RemoveAt(container.childCount - 1);
+                changed = true;
+            }
+            return changed;
+        }
+
+        // ScrollView の scrollOffset の最大値では判断しない。最後の吹き出しには下の margin があり、ScrollTo は吹き出しの
+        // 下端に合わせるので、ScrollTo したあとも scrollOffset は最大値に届かない。1 画素の許容は、UI Toolkit が位置を
+        // 画素の格子に丸める分（FitToText と同じ）。
+        bool IsAtEnd()
+        {
+            var column = conversation.contentContainer;
+            if (column.childCount == 0) return true;
+            var last = column[column.childCount - 1];
+            return last.worldBound.yMax <= conversation.contentViewport.worldBound.yMax + 1f / conversation.scaledPixelsPerPoint;
+        }
+
         // 吹き出し 1 本（見た目は UI/CompanionScreen.uss の companion-bubble とその変種 --user、--error）。
         // 並べ方は replika-1 の、相手が左、利用者が右。
         static VisualElement Bubble(string text, string variant, bool isUser)
         {
             // 影は付けない。App UI の elevation の影は角丸に沿わず、明るい地の上で四角い帯に見える。
-            var bubble = new ExVisualElement();
+            var bubble = new ExVisualElement { userData = variant };
             bubble.AddToClassList("companion-bubble");
             if (variant != null) bubble.AddToClassList("companion-bubble--" + variant);
             bubble.style.alignSelf = isUser ? Align.FlexEnd : Align.FlexStart;
@@ -419,7 +471,9 @@ namespace SrdCompanion
         static void FitToText(TextElement message)
         {
             var bubble = message.parent;
-            if (bubble.parent == null) return;
+            // Patch は、レイアウトの前（display: none から戻した直後）にも呼ぶ。幅が 0 の間は計算せず、そのあとの
+            // GeometryChangedEvent で計算する。
+            if (bubble.parent == null || bubble.parent.contentRect.width <= 0) return;
             var inner = Mathf.Min(bubble.parent.contentRect.width * BubbleMaxWidthRatio, BubbleMaxWidth) - bubble.resolvedStyle.paddingLeft - bubble.resolvedStyle.paddingRight;
             var measured = message.MeasureTextSize(message.text, 0, VisualElement.MeasureMode.Undefined, 0, VisualElement.MeasureMode.Undefined).x;
             var width = Mathf.Min(measured + 1f / message.scaledPixelsPerPoint, inner);
@@ -598,7 +652,7 @@ namespace SrdCompanion
             var list = new ScrollView(ScrollViewMode.Vertical) { horizontalScrollerVisibility = ScrollerVisibility.Hidden };
             list.contentContainer.AddToClassList("companion-messages");
             foreach (var m in State.Conversation)
-                list.Add(Bubble(m.Text, m.Speaker == CompanionState.Speaker.User ? "informative" : null, m.Speaker == CompanionState.Speaker.User));
+                list.Add(Bubble(m.Text, m.Speaker == CompanionState.Speaker.User ? "user" : null, m.Speaker == CompanionState.Speaker.User));
             ShowInTray(list);
         }
 
