@@ -48,7 +48,7 @@ defaults:
 
 env:
   # シークレットの正は 1Password。各ジョブが secrets.op.env から要るものだけを読み、スクリプトは環境変数で受け取る。
-  OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
+  # OP_SERVICE_ACCOUNT_TOKEN は保管庫のアイテムをすべて読めるので、op-load.py のステップの env にだけ書く。
   # 別のジョブが API で探す名前は、ここで決めて両側から参照する。
   EXPORT_JOB: export
   SHIP_JOB: ship
@@ -72,6 +72,8 @@ jobs:
         with:
           version: 2.42.0
       - run: python3 -I .github/scripts/op-load.py ASC_ISSUER_ID ASC_KEY_ID ASC_KEY_P8 ASSETS_REPO_SSH_KEY CI_ARTIFACT_KEY UNITY_EMAIL UNITY_PASSWORD UNITY_LICENSE BACKEND_URL APP_TOKEN SENTRY_DSN_APP
+        env:
+          OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
       # crypt.sh の age を、mise.toml に書いた版でインストールする（ほかの道具はインストールしない）。
       - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
         with:
@@ -139,6 +141,8 @@ jobs:
         with:
           version: 2.42.0
       - run: python3 -I .github/scripts/op-load.py ASC_ISSUER_ID ASC_KEY_ID ASC_KEY_P8 ASSETS_REPO_SSH_KEY MATCH_PASSWORD CI_ARTIFACT_KEY
+        env:
+          OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
       # crypt.sh の age を、mise.toml に書いた版でインストールする（ほかの道具はインストールしない）。
       - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
         with:
@@ -223,6 +227,8 @@ jobs:
         with:
           version: 2.42.0
       - run: python3 -I .github/scripts/op-load.py ASC_ISSUER_ID ASC_KEY_ID ASC_KEY_P8
+        env:
+          OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
       - env:
           GITHUB_TOKEN: ${{ github.token }}
         run: $ios/asc.sh wait-distributed "${{ needs.export.outputs.build_number }}"
