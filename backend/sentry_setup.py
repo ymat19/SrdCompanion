@@ -23,6 +23,10 @@ def init_sentry(service: str, propagate_to: list[str]) -> str:
             integrations=[LoggingIntegration(level=logging.INFO)],
             # 既定ではトレースのヘッダを全ての外向きの要求に付け、Aniwaffle にも送ってしまう。
             trace_propagation_targets=propagate_to,
+            # 既定（keep_alive なし）では、無通信が 360 秒以上続いた接続を再利用した送信が、応答の無いまま 30 秒でタイムアウトし、
+            # envelope が network_error として破棄された（2026-12-17 に backend-api-1 の中で実験した。300 秒までは成功した）。
+            # 秒数は SDK の KEEP_ALIVE_SOCKET_OPTIONS（45 秒ごと）のまま使い、socket_options で自分では決めない。
+            keep_alive=True,
             # 既定は要求の本文、IP、例外の所のローカル変数、LLM の入出力まで送る。どれも会話の中身か個人の情報になる。
             data_collection={
                 "user_info": False,
