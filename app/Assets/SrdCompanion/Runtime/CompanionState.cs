@@ -30,7 +30,8 @@ namespace SrdCompanion
 
         public Phase Current { get; private set; } = Phase.Starting;
         public List<Message> Conversation { get; } = new();
-        // 最後の失敗の、内部の詳しい文（ログにだけ出す）。利用者には ErrorMessage の短い文を画面に出す。
+        // 最後の失敗の、内部の詳しい文。RaiseError が、同じ失敗を 2 回知らせないよう比べるためにだけ使い、ログには出さない。
+        // 利用者には ErrorMessage の短い文を画面に出す。
         public string LastError { get; private set; }
         // 利用者に読ませる最後の失敗の短い文。画面の字幕の中に、利用者の次の発言まで出す。
         public string ErrorMessage { get; private set; }
