@@ -298,3 +298,10 @@ DSN は、アプリ用とバックエンド用の 2 つである。シークレ�
 Sentry の認証トークンは CI に渡さず、dSYM や IL2CPP の行番号情報は Sentry に送信しない。そのため、ネイティブのクラッシュのスタックトレースは、シンボリケーションされず、アドレスのままになる。それでも、デプロイの速度を保つこと（dSYM を作らない）と、Sentry に書き込めるシークレットを CI に増やさないことを優先した。
 
 送信しないものは、SpeechAnalyzer が認識したテキスト、会話の本文（利用者の発話と Claude の返答）、APP_TOKEN や match のパスワードなどのシークレットである。会話の内容はオーナーの私的な話であり、外部のサービスには送信しない。ログには、イベントの名前、秒数、状態、エラーの種類だけを書く。
+
+ChatdollKit の .cs は変更しないため、ChatdollKit が返答の文を含めて出力する 2 種類の警告は、アプリの側で次のように扱う。詳細は [architecture.md](architecture.md) の SentryFilter と ReportingSpeechSynthesizer の行に書いている。
+
+| 警告 | 扱い |
+|---|---|
+| AIAvatarKitService の `Deserialize error: …`（SSE の行が分かれたとき） | SentryFilter が SetBeforeSendLog で送信しない |
+| SpeechSynthesizerBase の `Download task ends with no cache: …` と `Download task for … timed out.`（キャッシュのキーを含む） | ReportingSpeechSynthesizer.GetCacheKey が、キーを HMAC-SHA256 の 16 進にする。警告は送信するが、返答の文は含まない |

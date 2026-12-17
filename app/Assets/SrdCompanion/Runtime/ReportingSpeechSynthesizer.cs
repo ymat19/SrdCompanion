@@ -1,5 +1,9 @@
+using System;
 using System.Collections.Generic;
+using System.Security.Cryptography;
+using System.Text;
 using System.Threading;
+using ChatdollKit.Dialog;
 using ChatdollKit.SpeechSynthesizer;
 using Cysharp.Threading.Tasks;
 using Newtonsoft.Json;
@@ -21,15 +25,66 @@ namespace SrdCompanion
     public sealed class ReportingSpeechSynthesizer : AIAvatarKitSpeechSynthesizer
     {
         [SerializeField] CompanionScreen screen;
+        [SerializeField] DialogProcessor dialogProcessor;
 
         // 声の ID（Aniwaffle の builtin_voice_NNN）。空なら voice を付けず、バックエンドの既定の声で合成される。
         public string VoiceId { get; set; }
 
+        // HMAC の鍵は起動ごとに RandomNumberGenerator で生成し、保存もログ出力もしない。キャッシュのキーは audioCache と
+        // audioDownloadTasks でしか使わないので、起動ごとに値が変わっても動作は同じである。
+        readonly HMACSHA256 cacheKeyHash = new HMACSHA256(NewKey());
+        bool pendingRelease;
+
+        static byte[] NewKey()
+        {
+            var key = new byte[32];
+            using (var random = RandomNumberGenerator.Create()) random.GetBytes(key);
+            return key;
+        }
+
         // 基底は合成した音声を「文と parameters」で覚えて使い回す。声の ID はそこに入らず、声を替えても同じ文は前の声のまま
         // 鳴るので、覚えるときの名前に声の ID を足す。
+        // SpeechSynthesizerBase は、このキーを警告（Download task ends with no cache など）に出し、警告は Sentry に送られる。
+        // AIAvatarKitSpeechSynthesizer.GetCacheKey は返答の文を含む値を返すので、HMAC-SHA256 の 16 進にして文を出さない。
+        // 鍵の無い SHA-256 にしないのは、短い文（「うん。」など）を候補の文のハッシュと比べて推測できるためである。
+        // SpeechSynthesizerBase と同じ string.GetHashCode にしないのは、audioCache が起動から AudioClip を溜めるので、32 ビットでは
+        // 異なる文が同じキーになり、別の文の音声が鳴る確率を無視できないためである。
         protected override string GetCacheKey(string text, Dictionary<string, object> parameters)
         {
-            return $"{base.GetCacheKey(text, parameters)}_{VoiceId}";
+            var hash = cacheKeyHash.ComputeHash(Encoding.UTF8.GetBytes($"{base.GetCacheKey(text, parameters)}_{VoiceId}"));
+            return BitConverter.ToString(hash).Replace("-", "");
+        }
+
+        // ChatdollKit は audioCache の AudioClip を解放しないので、iOS がメモリ不足を通知したときに解放する。
+        // 会話の途中で解放すると、先読みした文が鳴らなくなる。そのため、会話をしていないとき（Idling か、取り消されずに
+        // 最後まで終わった会話の OnEndAsync）まで待つ。取り消された会話の OnEndAsync では、割り込んだ次の会話が
+        // 始まっている場合がある。
+        void OnEnable() => Application.lowMemory += OnLowMemory;
+        void OnDisable() => Application.lowMemory -= OnLowMemory;
+
+        void Start()
+        {
+            // AIAvatar が Awake で設定した OnEndAsync は残したまま重ねる（AvatarGestures と同じ）。
+            var previousOnEnd = dialogProcessor.OnEndAsync;
+            dialogProcessor.OnEndAsync = async (endConversation, token) =>
+            {
+                if (pendingRelease && !token.IsCancellationRequested) ReleaseAudioCache();
+                if (previousOnEnd != null) await previousOnEnd(endConversation, token);
+            };
+        }
+
+        void OnLowMemory()
+        {
+            if (dialogProcessor.Status == DialogProcessor.DialogStatus.Idling) ReleaseAudioCache();
+            else pendingRelease = true;
+        }
+
+        // ClearCache は Dictionary を空にするだけで、AudioClip のメモリは減らない（エディタでの計測）ので、先に Destroy する。
+        void ReleaseAudioCache()
+        {
+            foreach (var clip in audioCache.Values) Destroy(clip);
+            ClearCache();
+            pendingRelease = false;
         }
 
         protected override async UniTask<AudioClip> DownloadAudioClipAsync(string text, Dictionary<string, object> parameters, CancellationToken token)

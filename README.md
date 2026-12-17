@@ -20,8 +20,8 @@ Spatial Reality Display（Sony ELF-MN1）向けの AI コンパニオンであ�
 | UI（CompanionScreen） | Unity 公式の App UI のコンポーネントに、ChatdollKit と音声認識の状態を渡す。レイアウトは通話アプリ製品の画面を、色はパステル調のアバターアプリの画面を、それぞれリファレンスにする。ELF-MN1 を接続している間は、ChatGPT の音声会話画面（ダーク）をリファレンスにする。下の帯は表示しない |
 | ビルド時の VRM のインポート | ビルド時に VRM をインポートする |
 | AvatarGestures | 返答のタグ `[anim:名前]` で再生する身振りを、ChatdollKit の ModelController に登録する。あわせて、Final IK の LookAtIK のウェイトを制御する処理と、会話の終了時に待機アニメーションへ戻す処理を接続する |
-| SentryFilter | Sentry の Unity SDK の SetBeforeSend を使い、「止める」による意図したキャンセルのエラーだけを Sentry に送らない |
-| ReportingSpeechSynthesizer | ChatdollKit は、返答の [face:名前] から TTS の style を作る。この style を、AIAvatarKit の /synthesize の style_info として送る。選択した声の ID も、同じ style_info の voice に設定して送る。合わせて数行である（声の一覧は Voices.json に定義し、選択用の一覧と試聴は CompanionScreen に実装する） |
+| SentryFilter | Sentry の Unity SDK の SetBeforeSend を使い、「止める」による意図したキャンセルのエラーだけを Sentry に送らない。SetBeforeSendLog を使い、ChatdollKit が返答の文の一部を出す警告（`Deserialize error: `）を Sentry に送らない |
+| ReportingSpeechSynthesizer | ChatdollKit は、返答の [face:名前] から TTS の style を作る。この style を、AIAvatarKit の /synthesize の style_info として送る。選択した声の ID も、同じ style_info の voice に設定して送る（声の一覧は Voices.json に定義し、選択用の一覧と試聴は CompanionScreen に実装する）。ChatdollKit が警告に出すキャッシュのキーを、返答の文を含まない HMAC-SHA256 の値にする。Unity の Application.lowMemory を受けたら、会話をしていないときに、ChatdollKit が保持する返答の音声の AudioClip を Object.Destroy し、ClearCache を呼ぶ |
 | 感情タグを付ける音声合成クラス | AIAvatarKit の style_mapper で選んだ Aniwaffle の感情タグで、合成する文を囲む。合成用の httpx のクライアントに、httpx の Event Hooks の例（raise_on_4xx_5xx）を登録し、Aniwaffle の 2xx 以外の応答を例外にする |
 | 声を選ぶ処理 | AIAvatarKit の SpeechSynthesizerRouter に、要求の style_info にある声の ID から声を選ばせる数行（オーナーの求めの「声の選択」のために追加した） |
 | AvatarProfile | アバターごとの設定（IMERIS.json）に書いた、モデルの作者による表情と、マテリアルの Render Mode を、読み込み時に UniVRM と MToon の関数で適用する（MToon を参照するため、Runtime を SrdCompanion.asmdef に含める） |
