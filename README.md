@@ -27,9 +27,21 @@ Spatial Reality Display（Sony ELF-MN1）向けの AI コンパニオンであ�
 | AvatarProfile | アバターごとの設定（IMERIS.json）に書いた、モデルの作者による表情と、マテリアルの Render Mode を、読み込み時に UniVRM と MToon の関数で適用する（MToon を参照するため、Runtime を SrdCompanion.asmdef に含める） |
 | ConversationContextStore | バックエンドが返す会話の context_id を Unity の PlayerPrefs に保存し、次回の起動後、最初の要求に、ChatdollKit の CustomParameters で付与する |
 | Unity のイメージの取得元（Item 55） | CI の unity.sh pull-start が、unityci/editor を mirror.gcr.io、docker.io、クレデンシャルを付けない docker.io（Docker CLI の環境変数 DOCKER_CONFIG に空のディレクトリを渡す）の順に `docker pull` し、取得できたイメージに `docker tag` で unityci/editor の名前を付ける。取得の前に、ランナーの config.json のキー名だけをログに出力する |
+| CI で Unity を動かす処理（unity.sh） | unityci/editor のコンテナの中で、Unity の有効化、Xcode プロジェクトへのエクスポート、ライセンスの返却を行う。Unity の出力に含まれるシリアル、アクセストークン、マシンとセッションの ID を伏せてからログに出力する |
+| 1Password のシークレットを CI に渡す処理（op-load.py） | secrets.op.env の参照から、指定した名前のシークレットを 1Password CLI の `op inject` で読み、値を行ごとに add-mask してから GITHUB_ENV に書く。ios-testflight と backend-secrets が使う |
+| App Store Connect API の処理（asc.py、asc.sh） | asc.py が、ビルド番号の決定（run の番号に RUN_NUMBER_OFFSET を足し、最新のビルド番号 + 1 を下限にする）、build uploads API による ipa のアップロード、内部テスターが利用できる状態（IN_BETA_TESTING）になったかの確認を行う。asc.sh は、asc-requirements.txt で固定した pyjwt を venv にインストールして asc.py を実行する |
+| 素材リポジトリの取得（assets.sh） | 読み取り専用のデプロイ鍵（ASSETS_REPO_SSH_KEY）で素材リポジトリに ssh で接続し、assets.txt に書いたファイルだけを app/ にコピーする |
+| 成果物とキャッシュの暗号化（crypt.sh） | ライセンス素材を含むディレクトリ（Library、Xcode プロジェクト、ccache のキャッシュ）を、CI_ARTIFACT_KEY の鍵で age により暗号化して、成果物とキャッシュに置く。使うときに復号する |
+| 成果物を待ってダウンロードする処理（receive-artifact.sh） | ship が、同じ run の export がアップロードする成果物を、GitHub の API で待ってダウンロードし、ダウンロードしたら削除する。actions/download-artifact は、まだアップロードされていない成果物を待てないため |
+| IL2CPP に ccache を挟む処理（ccache-toolchain.sh） | clang と clang++ だけを ccache に差し替えた Xcode のツールチェーンのコピーを作成し、IL2CPP_TOOLCHAIN_OVERRIDE と ccache の設定を GITHUB_ENV に書く |
+| ipa の作成（build-ipa.sh、signing-summary.py） | build-ipa.sh が、fastlane の gym を使わずに xcodebuild を直接呼び、署名した ipa を作る。signing-summary.py が、プロビジョニングプロファイルと証明書の有効期限を、ジョブのサマリに書く |
+| シークレットをホストに渡す処理（backend-secrets.yml） | 1Password から読んだバックエンドのシークレットを、ホストの公開鍵（deploy/host/age-recipient.txt）だけを受け手にして age で暗号化し、GitHub のリリース backend-secrets のアセットに置く |
+| バックエンドのホスト（deploy/host の create.sh、setup.sh、deploy.sh、systemd の timer） | create.sh が Proxmox に LXC を作成し、setup.sh が Docker の apt リポジトリ（download.docker.com）から、バージョンを固定して Docker をインストールする。deploy.sh は、timer から 2 分ごとに実行され、main の backend/ を取得する。同じハッシュの `tree-` のイメージを GHCR から pull できたら、シークレットの暗号文を復号して、compose を切り替える |
 | 直前の要求を保持するクラス（Item 47） | AIAvatarKit の SQLiteSessionStateManager を継承し、update_previous_request だけを上書きする。後続の発話をまとめるときに読む直前の要求を、SQLite にコミットせず、SQLiteSessionStateManager.cache にだけ書く |
 | api の server.py | バックエンドの api |
 | relay | Claude への中継 |
+
+CI とデプロイのスクリプトを自前で実装した理由と実測値は、[docs/delivery.md](docs/delivery.md) に書いている。
 
 各文書の内容は次のとおりである。
 
