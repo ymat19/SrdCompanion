@@ -15,10 +15,19 @@ git -C "$src" fetch --depth 1 origin main
 # 新しい compose が古いイメージで動かないよう、backend-image.yml が backend/ の中身ごとに付けるタグの
 # イメージを取れてから、compose ごと切り替える。まだ無ければ、いまのまま次の回を待つ。
 tree=$(git -C "$src" rev-parse FETCH_HEAD:backend)
-if ! docker pull --quiet "$image:tree-$tree" > /dev/null 2>&1; then
-  echo "backend/ $tree のイメージがまだないので切り替えない"
-  exit 0
+ref="$image:tree-$tree"
+# タグがまだ無いことは、pull のエラーでは判断しない。pull の文はデーモンのイメージストアで変わり、ホストの
+# containerd image store では manifest unknown が出ない。buildx の問い合わせはデーモンを通らない。
+# docker manifest inspect も同じ問い合わせができるが、CLI のヘルプで experimental とされている。
+if ! err=$(docker buildx imagetools inspect --format '{{json .Manifest}}' "$ref" 2>&1 > /dev/null); then
+  if [[ $err == *"$ref: not found"* ]]; then
+    echo "backend/ $tree のイメージがまだないので切り替えない"
+    exit 0
+  fi
+  echo "$err" >&2
+  exit 1
 fi
+docker pull --quiet "$ref" > /dev/null
 git -C "$src" reset --hard FETCH_HEAD
 
 # backend-secrets.yml が、このホストの公開鍵だけを受け手にして置いた暗号文。メモリ上にだけ復号する。
