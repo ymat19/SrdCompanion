@@ -469,6 +469,8 @@ namespace SrdCompanion
         // 行を組むときに要る幅より最大 1 画素狭くなりうるので、1 行に収まる短い文でも最後の 1 文字が次の行に落ちた
         // （「いいね、それにする。」が、測った幅 160.50、割り当てた幅 160.50 で 2 行になった）。測った幅に 1 画素を
         // 足した幅を、吹き出しの内側の上限を超えない範囲で、文字の最小の幅にする。
+        // 幅は、内側の上限を渡して AtMost で測る。Undefined で測ると、折り返さない 1 行の幅が返るので、折り返す文では
+        // 最小の幅が上限の値になり、吹き出しが折り返した行の幅まで縮まなかった（文字の右に 1 文字分以上の空きが残った）。
         // あわせて、吹き出しに maxWidth を当てる。値は、欄の幅の 8 割と 350pt で、小さいほうを使う。接続中の一覧では、
         // 相手の返答（variant が null）を地の文字として段の幅いっぱいに置くので、maxWidth を当てない。
         static void FitToText(TextElement message)
@@ -485,7 +487,7 @@ namespace SrdCompanion
             var plain = bubble.userData == null && column.ClassListContains("companion-conversation__column");
             if (!plain && !Mathf.Approximately(bubble.resolvedStyle.maxWidth.value, limit)) bubble.style.maxWidth = limit;
             var inner = limit - bubble.resolvedStyle.paddingLeft - bubble.resolvedStyle.paddingRight;
-            var measured = message.MeasureTextSize(message.text, 0, VisualElement.MeasureMode.Undefined, 0, VisualElement.MeasureMode.Undefined).x;
+            var measured = message.MeasureTextSize(message.text, inner, VisualElement.MeasureMode.AtMost, 0, VisualElement.MeasureMode.Undefined).x;
             var width = Mathf.Min(measured + 1f / message.scaledPixelsPerPoint, inner);
             if (Mathf.Approximately(message.resolvedStyle.minWidth.value, width)) return;
             message.style.minWidth = width;
