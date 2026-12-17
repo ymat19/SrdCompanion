@@ -48,6 +48,13 @@ namespace SrdCompanion
         bool connectedAtBackground;
         // willEnterForeground を受け、つなぎ直すかを次の Update で判断する。
         bool foregroundCheckPending;
+        // Item 42: ロックの間だけ ELF-MN1 を黒一色にする。ロックは UIKit のデータ保護の通知で知る。ビルド 463 では、
+        // ELF-MN1 に表示している間の電源ボタンのスリープで、willResignActive と didEnterBackground が来ず、
+        // データ保護の通知だけが来た。ホーム画面への移動では、その逆だった。
+        bool inBackground;
+        bool locked;
+        // ロックで送った BlackScreen が True を返し、まだ Normal に戻していない。
+        bool blackForLock;
 
         // SrdScreenDisplay.mm の通知の種類。SrdScreenDisplay.mm の enum と同じ順序。
         enum Notice
@@ -61,7 +68,15 @@ namespace SrdCompanion
             UIScreenDidDisconnect,
         }
 
-        delegate void NoticeCallback(int kind, int protectedDataAvailable);
+        // UIKit の UIApplicationState と同じ値。
+        enum AppState
+        {
+            active,
+            inactive,
+            background,
+        }
+
+        delegate void NoticeCallback(int kind, int protectedDataAvailable, int applicationState);
 
         // ネイティブに渡した関数ポインタが GC で回収されないよう、static に保持する。
         static readonly NoticeCallback Callback = OnNotice;
@@ -99,7 +114,10 @@ namespace SrdCompanion
         // C# のキューを通り、次の Update で出力される。そのため、終了する直前には出ない可能性が高い。Unity の通知から C# で直接出す。
         void OnQuitting()
         {
-            Debug.Log($"[SRD] アプリが終了する（Application.quitting）。起動から {Time.realtimeSinceStartup:F1} 秒、接続 {manager.IsConnectionActive}");
+            var line = $"[SRD] アプリが終了する（Application.quitting）。起動から {Time.realtimeSinceStartup:F1} 秒、接続 {manager.IsConnectionActive}";
+            // BlackScreen は、アプリのプロセスが終わっても ELF-MN1 に残る（ビルド 463 の接続時の行）。
+            if (blackForLock) line += $"、{RestoreFromLockBlack()}";
+            Debug.Log(line);
         }
 
         void OnDisplaysUpdated()
@@ -230,6 +248,7 @@ namespace SrdCompanion
         void OnReady()
         {
             connections++;
+            blackForLock = false;
             // OnReady は ConnectAsync の中で、初期化を待ったあとに呼ばれる。その間に ELF-MN1 が抜けて Release したあとでも
             // 呼ばれるので、台数を見直す（プラグインの PortraitSRDManager.OnUpdate も、台数 0 で Disconnect する）。
             if (SRDApplicationContext.ConnectedDeviceCount == 0)
@@ -312,30 +331,76 @@ namespace SrdCompanion
             TryConnect($"Normal に戻せなかったあとのリトライ {failures}/{RetryDelays.Length}");
         }
 
-        // Item 42: スリープとホーム画面を区別できるかを調べるためのログ。SrdScreenDisplay.mm が、通知を受けてメインキューから呼ぶ。
+        // Item 42: SrdScreenDisplay.mm が、通知を受けてメインキューから呼ぶ。
         // Unity のフレームの外で呼ばれるので、GameObject を有効にする処理（TryConnect）は呼ばず、次の Update に回す。
         [AOT.MonoPInvokeCallback(typeof(NoticeCallback))]
-        static void OnNotice(int kind, int protectedDataAvailable)
+        static void OnNotice(int kind, int protectedDataAvailable, int applicationState)
         {
             if (instance == null) return;
-            instance.LogNotice((Notice)kind, protectedDataAvailable != 0);
+            instance.LogNotice((Notice)kind, protectedDataAvailable != 0, (AppState)applicationState);
         }
 
-        void LogNotice(Notice notice, bool protectedDataAvailable)
+        // Item 42: ロックの間は Unity のフレームが止まる（ビルド 463 で 4.1 秒）ので、BlackScreen と Normal は Update を待たずに
+        // このコールバックで送る。送るのは SetScreenDisplayMode だけで、失敗の扱い（Release とつなぎ直し）は Update に回す。
+        void LogNotice(Notice notice, bool protectedDataAvailable, AppState applicationState)
         {
             var active = manager.IsConnectionActive;
-            var line = $"[SRD] アプリの通知: {notice}、isProtectedDataAvailable {protectedDataAvailable}、接続 {active}";
-            if (notice == Notice.didEnterBackground)
+            var line = $"[SRD] アプリの通知: {notice}、isProtectedDataAvailable {protectedDataAvailable}、applicationState {applicationState}、接続 {active}";
+            switch (notice)
             {
-                connectedAtBackground = active;
-                if (active) line += $"、{ReadScreenDisplayMode()}";
+                case Notice.didEnterBackground:
+                    inBackground = true;
+                    connectedAtBackground = active;
+                    if (active) line += $"、{ReadScreenDisplayMode()}";
+                    break;
+                case Notice.willEnterForeground:
+                    inBackground = false;
+                    if (connectedAtBackground)
+                    {
+                        connectedAtBackground = false;
+                        foregroundCheckPending = true;
+                    }
+                    break;
+                case Notice.protectedDataWillBecomeUnavailable:
+                    locked = true;
+                    if (active && !inBackground)
+                    {
+                        blackForLock = SendScreenDisplayMode(PortraitSRDManager.SRDScreenDisplayMode.BlackScreen, out var sent);
+                        line += $"、{sent}";
+                    }
+                    break;
+                case Notice.protectedDataDidBecomeAvailable:
+                    locked = false;
+                    break;
             }
-            else if (notice == Notice.willEnterForeground && connectedAtBackground)
-            {
-                connectedAtBackground = false;
-                foregroundCheckPending = true;
-            }
+            // ロック中に didEnterBackground が来た場合も、iOS が既定で行う表示に戻すため、Normal を送る。
+            if (blackForLock && notice is Notice.protectedDataDidBecomeAvailable or Notice.didEnterBackground
+                    or Notice.willEnterForeground or Notice.didBecomeActive)
+                line += $"、{RestoreFromLockBlack()}";
+            line += $"、バックグラウンド {inBackground}、ロック {locked}、ロックの黒 {blackForLock}";
             Debug.Log(line);
+        }
+
+        string RestoreFromLockBlack()
+        {
+            if (SendScreenDisplayMode(PortraitSRDManager.SRDScreenDisplayMode.Normal, out var sent)) blackForLock = false;
+            return sent;
+        }
+
+        bool SendScreenDisplayMode(PortraitSRDManager.SRDScreenDisplayMode mode, out string description)
+        {
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            try
+            {
+                var ok = manager.SetScreenDisplayMode(mode);
+                description = $"{mode} を送った（結果 {ok}、{watch.Elapsed.TotalMilliseconds:F1} ms）";
+                return ok;
+            }
+            catch (Exception e)
+            {
+                description = $"{mode} を送れなかった（{e.GetType().Name}: {e.Message}、{watch.Elapsed.TotalMilliseconds:F1} ms）";
+                return false;
+            }
         }
 
         string ReadScreenDisplayMode()
@@ -352,9 +417,15 @@ namespace SrdCompanion
             }
         }
 
-        // バックグラウンドに回ったときに接続していて、前面に戻ったときに Session が無ければ、つなぎ直す。
         void Update()
         {
+            // コールバックで Normal に戻せなかった場合は、接続したときと同じ失敗の扱い（端末の画面に戻してつなぎ直す）にする。
+            if (blackForLock && !locked)
+            {
+                blackForLock = false;
+                SetNormal("ロックが解除されたあと");
+            }
+            // バックグラウンドに回ったときに接続していて、前面に戻ったときに Session が無ければ、つなぎ直す。
             if (!foregroundCheckPending) return;
             foregroundCheckPending = false;
             if (!manager.IsConnectionActive && SRDApplicationContext.ConnectedDeviceCount > 0 && Display.displays.Length >= 2)
@@ -430,6 +501,7 @@ namespace SrdCompanion
 
         void Release(string reason)
         {
+            blackForLock = false;
             StopRetrying();
             if (manager.IsConnectionActive) manager.Disconnect();
             if (manager.gameObject.activeSelf)

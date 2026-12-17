@@ -2,18 +2,18 @@
 #include <stdint.h>
 #include "LifeCycleListener.h"
 
-// Item 42。電源ボタンでスリープにしたときと、ホーム画面に移ったときを、アプリが区別できるかを調べるためのログ。
-// アプリのライフサイクル、データ保護（ロック）、UIScreen の通知を受け、C# の SrdDisplaySwitch のコールバックに渡す。
-// 表示モードの読み出しは、C# が SRD プラグインの公開の API（PortraitSRDManager.GetScreenDisplayMode）で行う。
+// Item 42。アプリのライフサイクル、データ保護（ロック）、UIScreen の通知を受け、C# の SrdDisplaySwitch のコールバックに渡す。
+// SrdDisplaySwitch は、ロックの間だけ ELF-MN1 を黒一色にし、通知ごとにログを出す。表示モードの読み書きは、C# が
+// SRD プラグインの公開の API（PortraitSRDManager.GetScreenDisplayMode、SetScreenDisplayMode）で行う。
 // C# の OnApplicationPause を使わないのは、このアプリの Behavior in Background が Custom（ProjectConfig.cs）で、
 // iOS では送られないため（SrdSentryFlush.mm と同じ）。
 //
-// observer の中では C# を呼ばず、通知の時点の isProtectedDataAvailable を読んで、メインキューに積むだけで戻る。
+// observer の中では C# を呼ばず、通知の時点の isProtectedDataAvailable と applicationState を読んで、メインキューに積むだけで戻る。
 // 同じ通知を受ける SrdSentryFlush.mm を、呼ばれる順序によって遅らせないためである。
 // UIScreenDidConnectNotification などは Apple が deprecated にしているが、SRD プラグインのネイティブが判定に使うのが
 // [UIScreen screens] なので、SrdScreenLog.mm と同じ通知を受ける。
 
-typedef void (*SrdScreenDisplayCallback)(int32_t kind, int32_t protectedDataAvailable);
+typedef void (*SrdScreenDisplayCallback)(int32_t kind, int32_t protectedDataAvailable, int32_t applicationState);
 
 // C# の SrdDisplaySwitch.Notice と同じ順序。
 enum
@@ -34,10 +34,12 @@ static void SrdScreenDisplayNotify(int32_t kind)
 {
     if (noticeCallback == NULL)
         return;
-    int32_t available = UIApplication.sharedApplication.isProtectedDataAvailable ? 1 : 0;
+    UIApplication* application = UIApplication.sharedApplication;
+    int32_t available = application.isProtectedDataAvailable ? 1 : 0;
+    int32_t state = (int32_t)application.applicationState;
     dispatch_async(dispatch_get_main_queue(), ^{
         if (noticeCallback != NULL)
-            noticeCallback(kind, available);
+            noticeCallback(kind, available, state);
     });
 }
 
