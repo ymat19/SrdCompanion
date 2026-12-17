@@ -88,6 +88,7 @@ namespace SrdCompanion
         float nextSummaryAt;
         bool displayConnected;
         bool muted;
+        float lastMutePointerDownAt = -1;
         bool scrollToEndOnRender;
         string hearingText = "";
 
@@ -301,6 +302,7 @@ namespace SrdCompanion
             var mute = DockButton("microphone", "ミュート", ToggleMute, false);
             muteIcon = mute.Q<Icon>();
             muteLabel = mute.Q<Text>();
+            LogMuteButtonEvents(mute.Q<FloatingActionButton>());
             row.Add(mute);
             // 中央は押すボタンにせず、白い波形の記号だけを置く（replika-2 の、下の中央の波形の記号）。
             var voice = new Icon { iconName = "waveform" };
@@ -341,6 +343,60 @@ namespace SrdCompanion
             muteIcon.iconName = muted ? "microphone-slash" : "microphone";
             muteLabel.text = muted ? "ミュート中" : "ミュート";
             Render();
+        }
+
+        // Item 58: 利用者がタップしていないのにミュートになった（ビルド 454）。App UI 2.3.3 の Pressable が clicked を
+        // 呼ぶ経路は、ボタンの中の PointerUp と、フォーカス中の KeyUp（Return、KeypadEnter、Space）の 2 つなので、
+        // ミュートのボタンで起きた入力のイベントを 1 行ずつ出す。子の Icon が対象のイベントも拾えるよう TrickleDown で登録する。
+        // KeyUp の character は出さない（外部のキーボードで打った文字が Sentry に送られるため。keyCode で区別できる）。
+        void LogMuteButtonEvents(FloatingActionButton button)
+        {
+            button.clickable.clickedWithEventInfo += evt =>
+                Debug.Log($"[CompanionScreen] ミュートのボタンの clicked: {evt.GetType().Name}、ミュート {muted}、接続 {displayConnected}、"
+                    + $"{DescribeInput(evt)}、{DescribeScreen(button)}");
+            button.RegisterCallback<PointerDownEvent>(evt =>
+            {
+                // 経過時間は、前回の PointerDown からの値を出すので、出したあとで時刻を更新する。
+                Debug.Log($"[CompanionScreen] ミュートのボタンの PointerDown: {DescribeInput(evt)}、{DescribeScreen(button)}");
+                lastMutePointerDownAt = Time.realtimeSinceStartup;
+            }, TrickleDown.TrickleDown);
+            button.RegisterCallback<PointerUpEvent>(evt =>
+                Debug.Log($"[CompanionScreen] ミュートのボタンの PointerUp: {DescribeInput(evt)}、{DescribeScreen(button)}"), TrickleDown.TrickleDown);
+            button.RegisterCallback<PointerCancelEvent>(evt =>
+                Debug.Log($"[CompanionScreen] ミュートのボタンの PointerCancel: {DescribeInput(evt)}、{DescribeScreen(button)}"), TrickleDown.TrickleDown);
+            button.RegisterCallback<KeyDownEvent>(evt =>
+                Debug.Log($"[CompanionScreen] ミュートのボタンの KeyDown: {DescribeInput(evt)}"), TrickleDown.TrickleDown);
+            button.RegisterCallback<KeyUpEvent>(evt =>
+                Debug.Log($"[CompanionScreen] ミュートのボタンの KeyUp: {DescribeInput(evt)}"), TrickleDown.TrickleDown);
+            button.RegisterCallback<FocusInEvent>(_ =>
+                Debug.Log($"[CompanionScreen] ミュートのボタンの FocusIn: {SincePointerDown()}"), TrickleDown.TrickleDown);
+            button.RegisterCallback<FocusOutEvent>(_ =>
+                Debug.Log($"[CompanionScreen] ミュートのボタンの FocusOut: {SincePointerDown()}"), TrickleDown.TrickleDown);
+        }
+
+        string SincePointerDown() => lastMutePointerDownAt < 0
+            ? "この起動で PointerDown なし"
+            : $"PointerDown から {(Time.realtimeSinceStartup - lastMutePointerDownAt) * 1000:F0} ms";
+
+        string DescribeInput(EventBase evt) => evt switch
+        {
+            IPointerEvent p => $"pointerId {p.pointerId}、pointerType {p.pointerType}、position {p.position}、localPosition {p.localPosition}、"
+                + $"clickCount {p.clickCount}、pressure {p.pressure:F2}、radius {p.radius}、{SincePointerDown()}",
+            IKeyboardEvent k => $"keyCode {k.keyCode}、modifiers {k.modifiers}",
+            _ => "",
+        };
+
+        // Input.touches の position は、画面のピクセルで、原点が左下である。PointerEvent の position は Panel の座標で、
+        // 原点が左上である。比べられるよう、RuntimePanelUtils.ScreenToPanel で Panel の座標に換算した値も出す
+        // （ScreenToPanel は原点が左上の画面の座標を受けるので、y を Screen.height から引いてから渡す）。
+        string DescribeScreen(VisualElement button)
+        {
+            var touches = string.Join("; ", Input.touches.Select(t =>
+                $"fingerId {t.fingerId} {t.phase} 画面 {t.position} Panel {RuntimePanelUtils.ScreenToPanel(button.panel, new Vector2(t.position.x, Screen.height - t.position.y))} "
+                + $"radius {t.radius:F1} {t.type} tapCount {t.tapCount}"));
+            var displays = string.Join("、", System.Array.ConvertAll(Display.displays, d => d.active.ToString()));
+            return $"Input.touchCount {Input.touchCount} [{touches}]、Screen {Screen.width}x{Screen.height}、ボタンの worldBound {button.worldBound}、"
+                + $"Display.displays の active [{displays}]、realtimeSinceStartup {Time.realtimeSinceStartup:F3}";
         }
 
         // ELF-MN1 につないでいる間は、アバターは ELF-MN1 だけに出すので、画面は会話の一覧の型にする

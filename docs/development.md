@@ -101,6 +101,30 @@ Sentry で「[SRD] 接続の失敗の詳細」を検索する。ビルド 392 �
 
 1 の結論は、次の前提（仮説）に依る。UIKit は、`[UIScreen screens]` と `nativeBounds` の変更を、メインスレッドで通知と同じ順序で反映する。iOS の Unity では、C# の TryConnect、プラグインの SelectDevice、UIScreen の通知は、すべてメインスレッドで動く。この前提は、Apple の文書では確認していない。
 
+### ミュートの原因を読む
+
+App UI 2.3.3 の Pressable は、次の 2 つの経路でだけ clicked を呼ぶ（Runtime/UI/Manipulators/Pressable.cs の OnPointerUp と OnKeyUp）。1 つ目は、ボタンが捕捉したポインターの PointerUp が、ボタンの中で起きたときである。2 つ目は、ボタンにフォーカスがある状態で、Return、KeypadEnter、Space の KeyUp が届いたときである。KeyUp の経路は、先に KeyDown があったかを見ない。
+
+CompanionScreen は、ミュートのボタンで起きた入力のイベントを、「[CompanionScreen] ミュートのボタンの」で始まる行に出力する（Item 58）。
+
+| 行 | 出力する値 |
+|---|---|
+| clicked | clicked を呼んだイベントの型（PointerUpEvent か KeyUpEvent）、変更後のミュート、ELF-MN1 の接続、下の Pointer か Key の値、下の共通の値 |
+| PointerDown、PointerUp、PointerCancel | pointerId、pointerType、position、localPosition、clickCount、pressure、radius、前回の PointerDown からの経過、下の共通の値 |
+| KeyDown、KeyUp | keyCode、modifiers。character は出さない（外部のキーボードで打った文字が Sentry に送られるため） |
+| FocusIn、FocusOut | 前回の PointerDown からの経過（この起動で無ければ「この起動で PointerDown なし」） |
+| 共通の値 | Input.touchCount と各 touch（fingerId、phase、画面の座標、Panel の座標、radius、type、tapCount）、Screen の大きさ、ボタンの worldBound、Display.displays の active、realtimeSinceStartup |
+
+Input.touches の position は、画面のピクセルで、原点が左下である。PointerEvent の position は、Panel の座標で、原点が左上である。touch の「Panel」の値は、y を Screen.height から引いてから RuntimePanelUtils.ScreenToPanel で換算した値である。PointerEvent の position と比べるときは、この値を使う。
+
+| ログ | 判断 |
+|---|---|
+| PointerDown と、型が PointerUpEvent の clicked がある。経過が 50〜500 ms で、position が touch の Panel の座標と一致し、radius が指の範囲 | 利用者のタップ |
+| 上と同じで、radius が大きいか、経過が 50 ms 未満 | 意図しない接触（ELF-MN1 のケーブルを挿すときの指や手のひら） |
+| PointerUp の position が touch の Panel の座標と一致しない。または、Screen の大きさかボタンの worldBound が、PointerDown と PointerUp の間で変わった | 画面の Activate の間の座標のずれ |
+| 型が KeyUpEvent の clicked | 機器が送ったキー。keyCode で種類を推定する |
+| PointerDown の時点で Input.touchCount が 0 | 実体の無いタッチ |
+
 ## Unity で確認する
 
 エディタのログ（-logFile の出力）には、ログインしたメールアドレス、アクセストークンの先頭、シリアル、マシンの ID が出力される。そのため、読むときは必ず `grep -av -iE 'logged in|token|serial|password|licens|machine|@' <ログ> | grep -aE '<見たい語>'` の形式で、認証に関わる行を除外してから読む。これ以外の方法（cat、tail、less、認証の行を除外しない grep）では読まない。
