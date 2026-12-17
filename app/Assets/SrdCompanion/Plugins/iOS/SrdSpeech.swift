@@ -22,6 +22,7 @@ public typealias SrdSpeechCallback = @convention(c) (UnsafePointer<CChar>?) -> V
 // Item 47 の vadModel（VAD がモデルを読み込んだ結果と設定値）、obsVad（sherpa-onnx の VAD が確定した区間と、
 // 発話区間の開始）、obsVadTime（約 1 秒ごとの推論時間）、vadReset（VAD のリセット）。VAD が返した発話区間の終わりでも区切る。
 // vadStart と vadEnd（VAD が発話区間に入った、出た。C# が返答の再生中の割り込みに使う。text は空）。
+// Item 58 の soundModel、obsSound、obsSoundTime、soundError（SrdSound.swift。SoundAnalysis の speech の confidence）。
 // text は人が読む説明か、認識した文字で、状態を見るのには使わない。final は C# に送らない。
 // CompanionScreen が final で表示を消すので、partial に確定もつないで送る。
 // C# の SrdSpeechEvent と同じ形。JsonUtility は欠けた欄を既定値にするので、使わない欄も常に入れる。
@@ -78,6 +79,7 @@ final class SrdSpeech: @unchecked Sendable {
     private static let speechLog = Logger(subsystem: "com.ymat19.srdcompanion", category: "speech")
 
     private var callback: SrdSpeechCallback?
+    private let sound = SrdSound(report: { kind, text in SrdSpeech.shared.emit(kind, text) })
     // voice processing を外せなかったときに作り直すので var。メインスレッドだけが触る。
     private var engine = AVAudioEngine()
     private var configurationObserver: NSObjectProtocol?
@@ -361,6 +363,7 @@ final class SrdSpeech: @unchecked Sendable {
         self.callback = callback
         self.localeIdentifier = localeIdentifier
         startVad()
+        sound.start()
         Task {
             do {
                 try await run(localeIdentifier: localeIdentifier)
@@ -458,6 +461,7 @@ final class SrdSpeech: @unchecked Sendable {
         vadLock.lock()
         vadResetReason = "エンジンの再起動"
         vadLock.unlock()
+        sound.requestReset("エンジンの再起動")
         // voice processing を試すのは、内蔵の経路と ELF-MN1 の経路（VoiceRoute）だけ。ほかの経路（ELF-MN1 以外の USB と
         // HDMI、イヤホン、Bluetooth）で使えるかは Apple の文書で確認できておらず、入れる前と同じ動きのままにする。
         // 受話口（builtInReceiver）も試さない。defaultToSpeaker を付けているので、返答の声が受話口から出るのは意図した
@@ -1077,11 +1081,14 @@ final class SrdSpeech: @unchecked Sendable {
             replyPeak = max(replyPeak, bufferPeak)
         }
         var converted: (buffer: AVAudioPCMBuffer, startFrame: Int64)?
+        // Item 58: 音の判定に渡す音声。ミュート中と試し聞き中は渡さない。返答の再生中は渡すが、結果はログに出さない。
+        var soundItem: (buffer: AVAudioPCMBuffer, startFrame: Int64, emitAllowed: Bool)?
         do {
             if let item = try timeline.convert(buffer) {
                 converted = item
                 peak = max(peak, bufferPeak)
                 if listening {
+                    soundItem = (item.buffer, item.startFrame, replyPlayingSince == nil)
                     if replyPlayingSince != nil {
                         // setListening(false) と違い、区切る前の発話は破棄しない。
                         noteWithheld(item)
@@ -1106,6 +1113,9 @@ final class SrdSpeech: @unchecked Sendable {
         positionLock.unlock()
         if let note {
             emit("turnInfo", note)
+        }
+        if let soundItem {
+            sound.feed(soundItem.buffer, startFrame: soundItem.startFrame, emitAllowed: soundItem.emitAllowed)
         }
         // 観測の集計と行の文字列は、lock の外で作る（lock を待つ区切りの処理を遅らせない）。
         if let converted, let line = observeLevel(converted.buffer, startFrame: converted.startFrame) {
