@@ -279,6 +279,7 @@ namespace SrdCompanion
             conversation.contentContainer.AddToClassList("companion-messages");
             conversation.contentContainer.AddToClassList("companion-conversation__column");
             conversation.contentContainer.style.maxWidth = ColumnMaxWidth;
+            conversation.contentContainer.RegisterCallback<GeometryChangedEvent>(evt => RefitOnWidthChange(evt, conversation.contentContainer));
             listArea.Add(conversation);
             // 一覧の上端は、見出しの下で地の色に溶かす（chatgpt-1 の上端。切れた吹き出しの断片を見せない）。
             listFade = new VisualElement();
@@ -468,13 +469,18 @@ namespace SrdCompanion
         // 行を組むときに要る幅より最大 1 画素狭くなりうるので、1 行に収まる短い文でも最後の 1 文字が次の行に落ちた
         // （「いいね、それにする。」が、測った幅 160.50、割り当てた幅 160.50 で 2 行になった）。測った幅に 1 画素を
         // 足した幅を、吹き出しの内側の上限を超えない範囲で、文字の最小の幅にする。
+        // あわせて、吹き出しに maxWidth を当てる。値は、欄の幅の 8 割と 350pt で、小さいほうを使う。接続中の一覧では、
+        // 相手の返答（variant が null）を地の文字として段の幅いっぱいに置くので、maxWidth を当てない。
         static void FitToText(TextElement message)
         {
             var bubble = message.parent;
             // Patch は、レイアウトの前（display: none から戻した直後）にも呼ぶ。幅が 0 の間は計算せず、そのあとの
             // GeometryChangedEvent で計算する。
             if (bubble.parent == null || bubble.parent.contentRect.width <= 0) return;
-            var inner = Mathf.Min(bubble.parent.contentRect.width * BubbleMaxWidthRatio, BubbleMaxWidth) - bubble.resolvedStyle.paddingLeft - bubble.resolvedStyle.paddingRight;
+            var limit = Mathf.Min(bubble.parent.contentRect.width * BubbleMaxWidthRatio, BubbleMaxWidth);
+            var plain = bubble.userData == null && bubble.parent.ClassListContains("companion-conversation__column");
+            if (!plain && !Mathf.Approximately(bubble.resolvedStyle.maxWidth.value, limit)) bubble.style.maxWidth = limit;
+            var inner = limit - bubble.resolvedStyle.paddingLeft - bubble.resolvedStyle.paddingRight;
             var measured = message.MeasureTextSize(message.text, 0, VisualElement.MeasureMode.Undefined, 0, VisualElement.MeasureMode.Undefined).x;
             var width = Mathf.Min(measured + 1f / message.scaledPixelsPerPoint, inner);
             if (Mathf.Approximately(message.resolvedStyle.minWidth.value, width)) return;
@@ -502,18 +508,27 @@ namespace SrdCompanion
             avatarView.image = texture;
         }
 
+        // 欄の幅が変わったとき（端末を回したとき）に、吹き出しの幅の上限を付け直す。
+        static void FitBubbles(VisualElement container)
+        {
+            foreach (var bubble in container.Children()) FitToText(bubble.Q<Text>());
+        }
+
+        // 一覧の高さは吹き出しを足すたびに変わり、そのたびにこの出来事が来る。幅を比べないと、1 本足すたびに全部の
+        // 吹き出しを測り直し、Patch で件数に比例する処理を避けた目的に反する。
+        static void RefitOnWidthChange(GeometryChangedEvent evt, VisualElement container)
+        {
+            if (evt.oldRect.width == evt.newRect.width) return;
+            FitBubbles(container);
+        }
+
         // 字幕の帯を、顎の線より下に収める（replika-2 の顔の下の字幕の帯、replika-1 の胸から下の吹き出しの帯）。
         // 吹き出しは下から積むので、いちばん上（いちばん古い）の吹き出しが顎の線を越える間、古いものから出さない。
         // 顎の線は、アバターの Neck の骨（顎の下の首）をカメラで画面に写した高さ。Head の骨は顎の関節のあたりにあり、
-        // それを線にすると吹き出しが唇の下までかかった。あわせて、吹き出しの幅の上限を、欄の幅の 8 割と
-        // 350pt の小さいほうにする。
+        // それを線にすると吹き出しが唇の下までかかった。
         void FitCaptions()
         {
-            var width = Mathf.Min(captions.contentRect.width * BubbleMaxWidthRatio, BubbleMaxWidth);
-            foreach (var bubble in captions.Children())
-            {
-                if (!Mathf.Approximately(bubble.resolvedStyle.maxWidth.value, width)) bubble.style.maxWidth = width;
-            }
+            FitBubbles(captions);
             var avatar = aiAvatar.ModelController.AvatarModel;
             if (displayConnected || avatar == null || screenCamera.targetTexture == null) return;
             var neck = avatar.GetComponent<Animator>().GetBoneTransform(HumanBodyBones.Neck).position;
@@ -651,6 +666,7 @@ namespace SrdCompanion
         {
             var list = new ScrollView(ScrollViewMode.Vertical) { horizontalScrollerVisibility = ScrollerVisibility.Hidden };
             list.contentContainer.AddToClassList("companion-messages");
+            list.contentContainer.RegisterCallback<GeometryChangedEvent>(evt => RefitOnWidthChange(evt, list.contentContainer));
             foreach (var m in State.Conversation)
                 list.Add(Bubble(m.Text, m.Speaker == CompanionState.Speaker.User ? "user" : null, m.Speaker == CompanionState.Speaker.User));
             ShowInTray(list);
