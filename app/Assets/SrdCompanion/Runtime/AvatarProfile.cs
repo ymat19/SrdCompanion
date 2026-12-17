@@ -35,6 +35,9 @@ namespace SrdCompanion
             public bool releaseLookAt;
             // 0 より大きければ、クリップの長さではなく、この秒数を身振りの長さとして登録する（AvatarGestures）。
             public float holdSec;
+            // 空でなければ、この身振りの間だけ、上半身をこのクリップ（プロジェクトからのパス）にする（AnimatorBuilder の
+            // 上半身の同期レイヤー）。clip は下半身とルートに当たる。layer が false の身振りだけで使える。
+            public string upperClip;
         }
 
         // 待機（idleClip）、待機に混ぜるクリップ、身振りの順の一覧。待機は名前 idle の Motion にする。
