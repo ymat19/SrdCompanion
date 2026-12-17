@@ -10,7 +10,8 @@ import time
 import uuid
 
 from claude_agent_sdk import (
-    ClaudeAgentOptions, ClaudeSDKClient, ResultMessage, StreamEvent, get_session_info, list_sessions, tag_session,
+    ClaudeAgentOptions, ClaudeSDKClient, HookMatcher, ResultMessage, StreamEvent, get_session_info, list_sessions,
+    tag_session,
 )
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import StreamingResponse
@@ -28,17 +29,22 @@ workdir = os.environ.get("RELAY_WORKDIR") or tempfile.mkdtemp(prefix="relay-")
 os.makedirs(workdir, exist_ok=True)
 
 # Web を調べる方式（Item 63）。空なら調べない（ツールを渡さない）。
-RESEARCH_OPTIONS = {
+RESEARCH_MODES = {
     "": {"tools": [], "max_turns": 1},
     # Claude Code の組み込みのツール。検索は Anthropic の web search で、サブスクリプションの範囲で動く。
     "websearch": {"tools": ["WebSearch", "WebFetch"], "allowed_tools": ["WebSearch", "WebFetch"]},
-    # duckduckgo-mcp-server（PyPI）を stdio の MCP サーバーとして起動する。
-    "duckduckgo": {
-        "tools": [],
-        "mcp_servers": {"duckduckgo": {"type": "stdio", "command": "duckduckgo-mcp-server"}},
-        "allowed_tools": ["mcp__duckduckgo__search", "mcp__duckduckgo__fetch_content"],
-    },
-}[os.environ.get("RELAY_RESEARCH", "")]
+}
+research_mode = os.environ.get("RELAY_RESEARCH", "")
+if research_mode not in RESEARCH_MODES:
+    # 起動を止めると会話もできなくなるので、調べない設定で起動する。
+    logger.error("RELAY_RESEARCH=%r is not in RESEARCH_MODES; does not research", research_mode)
+    research_mode = ""
+RESEARCH_OPTIONS = RESEARCH_MODES[research_mode]
+# 要求を受けてからこの秒数を過ぎたら、新しいツールの使用を PreToolUse フックで拒否し、それまでに分かったことで答えさせる。
+# アプリ（ChatdollKit の AIAvatarKitService.responseTimeoutSec）は、/chat の要求を全体で 30 秒で打ち切る。
+# 2026-12-18 の計測で、ツール 1 回と答えの文は合わせて最大 14.4 秒かかったので、30 秒から引いて余裕を見た値にした。
+# max_turns で止めると、Claude Code は答えの文を書かずに終わる（error_max_turns）ので使わない。
+RESEARCH_DEADLINE_SEC = 14
 # 調べ始めたことを api に知らせる OpenAI の function の名前。api（server.py）が同じ名前のツールを AIAvatarKit に登録する。
 RESEARCH_FUNCTION = "web_research"
 # answer が、調べ始めたときに文字列の代わりに返す値。
@@ -121,6 +127,19 @@ def mark(session: str | None, conversation: str) -> None:
 
 
 async def connect(system: str, model: str, resume: str | None = None, persist: bool = False) -> ClaudeSDKClient:
+    asked_at = [time.monotonic()]
+
+    async def limit_research(hook_input, tool_use_id, context) -> dict:
+        elapsed = time.monotonic() - asked_at[0]
+        if elapsed < RESEARCH_DEADLINE_SEC:
+            return {}
+        logger.info("research: denied %s at %.1fs", hook_input["tool_name"], elapsed)
+        return {"hookSpecificOutput": {
+            "hookEventName": "PreToolUse",
+            "permissionDecision": "deny",
+            "permissionDecisionReason": "調べる時間の上限を過ぎた。これ以上は調べずに、ここまでに分かったことで答えて。",
+        }}
+
     # resume があれば、そのセッションの続きにする。persist なら、保存する新しいセッション（ID は Claude Code が付ける）、
     # どちらも無ければ保存しない（起動時の確認）。
     if resume:
@@ -136,11 +155,14 @@ async def connect(system: str, model: str, resume: str | None = None, persist: b
         strict_mcp_config=True,
         thinking={"type": "disabled"},
         **RESEARCH_OPTIONS,
+        hooks={"PreToolUse": [HookMatcher(hooks=[limit_research])]} if research_mode else None,
         include_partial_messages=True,
         verbatim_prompts=True,
         cwd=workdir,
         **persistence,
     ))
+    # フックは Claude Code のプロセスごとに呼ばれるので、そのプロセスへの要求を受けた時刻を、answer がここに書く。
+    client.asked_at = asked_at
     await client.connect()
     return client
 
@@ -341,7 +363,7 @@ async def answer(system: str, prompt: str, model: str, conversation: str | None 
             client, retry = await connect(system, model), False
         while True:
             answered = False
-            researching = False
+            researching = researched = False
             if running:
                 running.client = client
                 if running.handed:
@@ -350,6 +372,7 @@ async def answer(system: str, prompt: str, model: str, conversation: str | None 
                     break
                 running.querying = True
             try:
+                client.asked_at[0] = time.monotonic()
                 await client.query(prompt)
                 async for message in client.receive_response():
                     session = getattr(message, "session_id", None) or session
@@ -363,10 +386,15 @@ async def answer(system: str, prompt: str, model: str, conversation: str | None 
                               and event["content_block"].get("type") in ("tool_use", "server_tool_use")):
                             # 文を挟まずに続けて使うツールは、1 回の調査として 1 回だけ知らせる。
                             logger.info("research: started (%s)", event["content_block"].get("name"))
-                            answered = researching = True
-                            yield RESEARCHING
+                            answered = researching = researched = True
+                            # 会話の無い要求（起動時の確認）には、続きを求める api がいないので、知らせずに続ける。
+                            if conversation:
+                                yield RESEARCHING
                     elif isinstance(message, ResultMessage):
                         finished = True
+                        if researched:
+                            logger.info("research: finished (%s, %d turns, %.1fs)",
+                                        message.subtype, message.num_turns, message.duration_ms / 1000)
                         if running:
                             running.querying = False
                         # 後の要求の interrupt で止めた結果は、is_error でも失敗にせず、後の要求に引き継ぐ。
@@ -480,8 +508,6 @@ async def chat_completions(request: ChatRequest):
         try:
             async for text in texts:
                 if text is RESEARCHING:
-                    if not conversation:
-                        continue
                     # OpenAI の function calling と同じく tool_calls で応答を終える。AIAvatarKit は、これを tool_call の
                     # イベントとしてアプリに送り、登録したツールを実行して、続きを要求する。
                     call_id = f"call_{uuid.uuid4().hex}"
