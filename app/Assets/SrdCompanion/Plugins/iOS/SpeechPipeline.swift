@@ -124,8 +124,8 @@ final class AnalyzerTimeline {
 
 // SpeechAnalyzer に音声を流し、SpeechTranscriber の結果を受け取る。マイクや Unity には触らない（SrdSpeech.swift が
 // 持つ）。流し方は Apple のサンプル "Bringing advanced speech-to-text capabilities to your app" に合わせている。
-// 1 つの発話の分の解析のセッションだけを持つ。区切りでは finish(throughFrame:log:) で終え、結果の列が終わったことを、
-// その位置までの確定を全部読んだ合図にする。
+// 1 つの発話の分の解析のセッションだけを持つ。区切りでは finish(log:) で終え、結果の列が終わったことを、
+// 渡した音声の確定を全部読んだ合図にする。
 // 解析器の時間軸は、解析器ごとに 0 から始める。最初の入力を 0 以外の bufferStartTime で始めてよいとは、文書に
 // 書いていないため（AnalyzerInput: 「or at time-code zero if there is no previous buffer」）。最初に渡した音声の、
 // 全体の時間軸（AnalyzerTimeline）の位置を originFrame に持ち、渡すときは引き、結果の時刻には足して、全体の時間軸に直す。区切りのほかで結果の列が終わるか失敗したら、onEnded で知らせ、SrdSpeech が
@@ -205,7 +205,9 @@ final class SpeechPipeline: @unchecked Sendable {
         let body = SpeechTranscriber(
             locale: locale, transcriptionOptions: [], reportingOptions: [.fastResults], attributeOptions: [.audioTimeRange])
         let analyzer = SpeechAnalyzer(modules: [display, body])
+        endLock.lock()
         self.analyzer = analyzer
+        endLock.unlock()
 
         if let request = try await AssetInventory.assetInstallationRequest(supporting: [display, body]) {
             report("model", "ダウンロード中 0%")
@@ -301,33 +303,48 @@ final class SpeechPipeline: @unchecked Sendable {
         input.yield(AnalyzerInput(buffer: buffer, bufferStartTime: CMTime(value: startFrame - origin, timescale: CMTimeScale(rate))))
     }
 
-    // 区切りで、このセッションを終える。throughFrame（全体の時間軸の、渡し終えた最後のサンプル）までを確定させて解析を
-    // 終え（文書の finalizeAndFinish(through:)）、2 つの結果の列を読み終えるまで戻らない。文書の finish(after:):「At the
-    // return of this method, the modules' result streams will have ended … the application can read any results the
-    // modules have already published」。結果を読む Task が抜けたことが、through までの確定を全部読んだ合図になる。
-    // finalize(through:) だけでは、アプリが読み終えたことが分からない（文書: the application may not have consumed them
-    // from the results stream yet）。戻るまでの時間の上限は文書に無いので、打ち切らない。戻ったときと、Task が抜けた
-    // ときに 1 行ずつ log に出し、戻らない間は waiting で SrdSpeech がログに出す。終えたら、解析器と module を解放する。
-    func finish(throughFrame: Int64, log: @Sendable (String) -> Void) async throws {
+    // 区切りで、このセッションを終える。入力の列を閉じてから、渡した音声の終わりまでを確定させて解析を終え（文書の
+    // finalizeAndFinishThroughEndOfInput():「waits until the input sequence has been terminated and fully consumed, then
+    // finalizes like finalize(through:) and finishes analysis like finish(after:)」。Apple のサンプルの
+    // SpokenWordTranscriber.finishTranscribing と同じ順）、2 つの結果の列を読み終えるまで戻らない。
+    // 確定させる位置を引数で渡す finalizeAndFinish を使わないのは、渡していない位置を渡すと、来ない音声を待って戻らないため（文書の
+    // finalize(through:): If the analyzer hasn't already consumed that audio …, the method waits。ビルド 448 で 447 秒以上
+    // 戻らなかった）。閉じた入力の終わりで確定させれば、呼び出し側が位置を計算しないので、この状態にならない。
+    // 文書の finish(after:):「At the return of this method, the modules' result streams will have ended … the application
+    // can read any results the modules have already published」。結果を読む Task が抜けたことが、渡した音声の確定を全部
+    // 読んだ合図になる。戻ったときと、Task が抜けたときに 1 行ずつ log に出し、戻らない間は waiting で SrdSpeech がログに
+    // 出す。終えたら、解析器と module を解放する。
+    func finish(log: @Sendable (String) -> Void) async throws {
         endLock.lock()
         finishing = true
-        let local = max(0, throughFrame - (originFrame ?? throughFrame))
+        let analyzer = self.analyzer
         endLock.unlock()
-        let rate = format?.sampleRate ?? 1
         defer { release() }
         let started = ProcessInfo.processInfo.systemUptime
         func since() -> String { String(format: "%.2f", ProcessInfo.processInfo.systemUptime - started) }
-        setWaiting("finalizeAndFinish(through:) が戻っていない")
+        input?.finish()
+        setWaiting("finalizeAndFinishThroughEndOfInput() が戻っていない")
         do {
-            try await analyzer?.finalizeAndFinish(through: CMTime(value: local, timescale: CMTimeScale(rate)))
-            log("finalizeAndFinish(through:) が戻った: \(since()) 秒")
+            try await analyzer?.finalizeAndFinishThroughEndOfInput()
+            log("finalizeAndFinishThroughEndOfInput() が戻った: \(since()) 秒")
         } catch {
-            log("finalizeAndFinish(through:) が失敗した: \(since()) 秒。\(error)")
+            log("finalizeAndFinishThroughEndOfInput() が失敗した: \(since()) 秒。\(error)")
             await analyzer?.cancelAndFinishNow()
             await drain(log: log, since: since)
             throw error
         }
         await drain(log: log, since: since)
+    }
+
+    // 区切りで終えている途中のセッションを、戻りを待たずに手放す（SrdSpeech が、finish が戻らないときに呼ぶ）。
+    // cancelAndFinishNow の戻りも待たない。待つと、戻らない場合に、呼んだ側の聞き取りも止まるため。
+    func abandon() {
+        endLock.lock()
+        finishing = true
+        let analyzer = self.analyzer
+        endLock.unlock()
+        guard let analyzer else { return }
+        Task { await analyzer.cancelAndFinishNow() }
     }
 
     private func drain(log: @Sendable (String) -> Void, since: () -> String) async {
@@ -350,6 +367,7 @@ final class SpeechPipeline: @unchecked Sendable {
     func stop() async {
         endLock.lock()
         finishing = true
+        let analyzer = self.analyzer
         endLock.unlock()
         input?.finish()
         await analyzer?.cancelAndFinishNow()
@@ -359,14 +377,17 @@ final class SpeechPipeline: @unchecked Sendable {
     // 解析器、2 つの SpeechTranscriber（解析器と結果を読む Task が持つ）、結果を読む Task、入力の列を手放す。新しい解析器を
     // 作る前に呼ぶ。終えたが解放していない解析器が、同時に動かせる解析の数に数えられるかは、文書に書いていないため
     // （文書: The system normally limits simultaneous analyses …）。
+    // analyzer は abandon がほかのスレッドから読むので、endLock の中で書く。
     private func release() {
         input?.finish()
         input = nil
-        analyzer = nil
         displayTask = nil
         bodyTask = nil
         progressObservation = nil
-        setWaiting(nil)
+        endLock.lock()
+        analyzer = nil
+        waitingFor = nil
+        endLock.unlock()
     }
 
     static func describe(_ format: AVAudioFormat) -> String {
