@@ -139,6 +139,17 @@ final class SrdSpeech: @unchecked Sendable {
     private var finishingPipeline: SpeechPipeline?
     private var finishingSince: TimeInterval = 0
     private var finishingGeneration = 0
+    // 区切りを始めたときに finishTurn に渡した、比べる無音、ChatdollKit の最短、VAD の区間の終わり。手放す処理
+    // （abandonStalledFinish）が、受け取った確定を送る前の確認に使う。
+    private var finishingCompared: Double = 0
+    private var finishingMinSpeech: Double = 0
+    private var finishingVadEnd: Double?
+    // いまの発話で、解析器を失った区切り（finish の例外か、手放す処理）で「続ける」を選んだときの bodyWordEnd。外側の nil は
+    // 選んでいないこと。次に解析器を失ったときに、この値から bodyWordEnd が進んでいなければ、受け取った確定を送って発話を
+    // 終える。回数や秒で打ち切らないのは、どこで送るかの値が Apple の文書に無いため。確定が増えたかだけで判断する。
+    private var lostBodyWordEnd: Double??
+    // 手放したが、finish がまだ戻っていない解析器の数。戻らない解析器を解放する API は無いので、残った数をログで数える。
+    private var abandonedOutstanding = 0
     private var lastStallLogSecond = 0
     // lastStallLogSecond を数えている、待っているものの名前。替わったら 0 から数え直す。
     private var lastStallWhat: String?
@@ -1287,6 +1298,7 @@ final class SrdSpeech: @unchecked Sendable {
         finalizationTrimLogged = false
         idleTrimLogged = false
         bodyPieces = []
+        lostBodyWordEnd = nil
     }
 
     // lock の中で呼ぶ。渡し直した区間について、新しい解析器を終えた（または止めた）時点の比較を返し、区間を消す。
@@ -1502,7 +1514,7 @@ final class SrdSpeech: @unchecked Sendable {
             emit("obsCheck", Self.observeCheck(target: target, wordEnd: wordEnd, ends: ends, values: values, vadSpeaking: vadSpeaking, met: false))
             return
         }
-        let begun = beginFinishing(pipeline, target: target)
+        let begun = beginFinishing(pipeline, target: target, compared: threshold, vadEnd: nil)
         let measured = target - wordEnd - withheldGap
         lock.unlock()
         emit("obsCheck", Self.observeCheck(target: target, wordEnd: wordEnd, ends: ends, values: values, vadSpeaking: vadSpeaking, met: true))
@@ -1513,7 +1525,7 @@ final class SrdSpeech: @unchecked Sendable {
     }
 
     // lock の中で呼ぶ。ここから後の音声は、次の解析器に渡すまで pending にためる（feed）。
-    private func beginFinishing(_ pipeline: SpeechPipeline, target: Double) -> (generation: Int, minSpeech: Double) {
+    private func beginFinishing(_ pipeline: SpeechPipeline, target: Double, compared: Double, vadEnd: Double?) -> (generation: Int, minSpeech: Double) {
         self.pipeline = nil
         switching = true
         finishingPipeline = pipeline
@@ -1522,6 +1534,9 @@ final class SrdSpeech: @unchecked Sendable {
         lastStallLogSecond = 0
         lastStallWhat = nil
         lastFinishTarget = target
+        finishingCompared = compared
+        finishingMinSpeech = minSpeechSeconds
+        finishingVadEnd = vadEnd
         return (generation, minSpeechSeconds)
     }
 
@@ -1540,7 +1555,7 @@ final class SrdSpeech: @unchecked Sendable {
         }
         let target = timeline.seconds(targetFrame)
         let unfed = timeline.seconds(timeline.framePosition - targetFrame)
-        let begun = beginFinishing(pipeline, target: target)
+        let begun = beginFinishing(pipeline, target: target, compared: silence, vadEnd: segmentEnd)
         lock.unlock()
         emit("turnInfo", "VAD が発話区間の終わり（\(Self.seconds(segmentEnd)) 秒）を返したので、finalizeAndFinishThroughEndOfInput() を呼ぶ: 区切りの位置 \(Self.seconds(target)) 秒、変換し終えた位置との差 \(Self.seconds(unfed)) 秒")
         Task { await finishTurn(pipeline, target: target, silence: silence, compared: silence, minSpeech: begun.minSpeech, generation: begun.generation, vadEnd: segmentEnd) }
@@ -1579,9 +1594,8 @@ final class SrdSpeech: @unchecked Sendable {
     }
 
     // 区切りを始めてから finishAbandonSeconds たっても finish が戻らなければ、その解析器を手放し、新しい解析器で聞き取りを
-    // 続ける。250ms ごとに呼ぶ。いまの .failed と同じく受け取った確定だけを送る方式にしないのは、確定していない語を破棄する
-    // ため。聞き取りを切り替えていなければ、本文用の確定は残し、本文用で確定した最後の語が終わる位置より後の音声を、新しい
-    // 解析器に渡し直して、同じ発話を続ける。
+    // 続ける。250ms ごとに呼ぶ。手放すたびに受け取った確定だけを送る方式にしないのは、確定していない語を破棄するため。
+    // 聞き取りを切り替えていなければ、chooseAfterLost で「続ける」か「送って終える」かを選ぶ。
     private func abandonStalledFinish() {
         lock.lock()
         let now = ProcessInfo.processInfo.systemUptime
@@ -1589,48 +1603,132 @@ final class SrdSpeech: @unchecked Sendable {
             lock.unlock()
             return
         }
+        lock.unlock()
+        // checkTurn と同じく、lock と vadLock を同時に取らないよう、lock の外で読む。手放さない 250ms ごとの呼び出しでは
+        // vadLock を取らないよう、手放すと決まってから読み、lock を取り直したあとに、手放す解析器が同じかを見直す。
+        vadLock.lock()
+        let vadSpeaking = vad != nil && self.vadSpeaking
+        vadLock.unlock()
+        lock.lock()
+        guard finishingPipeline === stalled else {
+            lock.unlock()
+            return
+        }
         let waiting = stalled.waiting?.what ?? "finish が戻っていない"
-        let elapsed = now - finishingSince
+        let elapsed = ProcessInfo.processInfo.systemUptime - finishingSince
         finishingPipeline = nil
+        abandonedOutstanding += 1
+        let outstanding = abandonedOutstanding
         let carriedNote = takeCarriedReport("解析器を手放した")
-        var headSeconds = 0.0
-        var shown: String?
-        let continuing = generation == finishingGeneration && listening
-        if continuing {
-            // 表示用の確定は、本文用の確定と同じ文にする。表示用の確定と volatile のうち、本文用で確定していない部分は、
-            // 新しい解析器が、渡し直した音声から出し直す。
-            displayFinal = bodyTexts.joined()
-            displayVolatile = ""
-            displayFinalWordEnd = bodyWordEnd
-            volatileWordEnd = nil
-            let text = displayFinal.trimmingCharacters(in: .whitespacesAndNewlines)
-            if text != shownText {
-                shownText = text
-                shown = text
-            }
-            let head = bodyWordEnd.map { retainedTail(after: $0) } ?? retained
-            headSeconds = timeline.seconds(head.reduce(0) { $0 + Int64($1.buffer.frameLength) })
-            retained = head
-            headCount = head.count
-            pending = head + pending
-            if let first = head.first {
-                boundary = timeline.seconds(first.startFrame)
+        let target = lastFinishTarget
+        enum Lost { case stale, keep(headSeconds: Double, shown: String?, reason: String?), end(text: String, notSent: String?) }
+        let lost: Lost
+        if generation != finishingGeneration || !listening {
+            lost = .stale
+        } else {
+            switch chooseAfterLost(vadSpeaking: vadSpeaking, target: target, compared: finishingCompared, vadEnd: finishingVadEnd) {
+            case .keep(let reason):
+                let kept = keepAfterLost(target: target)
+                lost = .keep(headSeconds: kept.headSeconds, shown: kept.shown, reason: reason)
+            case .end:
+                // finishTurn の .failed で送る場合と同じく、保持を空にして渡し直さない。区切りを始めたあとの pending は残し、
+                // 新しい解析器に渡す。送るかは、正常な区切りの .empty と .short と同じ規則で決める。
+                let text = bodyTexts.joined().trimmingCharacters(in: .whitespacesAndNewlines)
+                let speech = lastWordEnd.map { $0 - (utteranceStart ?? $0) } ?? 0
+                let detail = "発話の長さ \(Self.seconds(speech)) 秒（ChatdollKit の最短 \(Self.seconds(finishingMinSpeech)) 秒）。確定 \(bodyTexts.count) 件 \(text.count) 文字"
+                let notSent: String?
+                if text.isEmpty {
+                    notSent = "区切ったが確定の文字が無いので送らない（表示していた文字 \(shownText.count)）。前に解析器を失ってから本文用の確定が増えていない。\(detail)"
+                } else if speech < finishingMinSpeech {
+                    notSent = "区切ったが、発話が ChatdollKit の最短に満たないので送らない。前に解析器を失ってから本文用の確定が増えていない。\(detail)"
+                } else {
+                    notSent = nil
+                }
+                retained = []
+                headCount = 0
+                resetUtterance(boundary: target)
+                lost = .end(text: text, notSent: notSent)
             }
         }
         lock.unlock()
         if let carriedNote {
             emit("turnInfo", carriedNote)
         }
-        emit("turnInfo", "区切りを始めてから \(Self.seconds(elapsed)) 秒たっても、\(waiting)ので、解析器を手放した。"
-            + (continuing ? "新しい解析器に渡し直す音声 \(Self.seconds(headSeconds)) 秒" : "区切りの途中で聞き取りを切り替えたので、渡し直さない"))
-        if let shown {
-            emit("partial", shown)
+        let abandoned = "区切りを始めてから \(Self.seconds(elapsed)) 秒たっても、\(waiting)ので、解析器を手放した。"
+        let outstandingNote = "手放したまま戻っていない解析器 \(outstanding) 個"
+        switch lost {
+        case .stale:
+            emit("turnInfo", abandoned + "区切りの途中で聞き取りを切り替えたので、渡し直さない。\(outstandingNote)")
+        case .keep(let headSeconds, let shown, let reason):
+            emit("turnInfo", abandoned + "新しい解析器に渡し直す音声 \(Self.seconds(headSeconds)) 秒。\(reason.map { "\($0)。" } ?? "")\(outstandingNote)")
+            if let shown {
+                emit("partial", shown)
+            }
+        case .end(let text, let notSent):
+            emit("turnInfo", abandoned + "前に解析器を失ってから本文用の確定が増えていないので、"
+                + (notSent == nil ? "受け取っていた確定を送る。" : "この発話を終える。") + outstandingNote)
+            emit("partial", "")
+            if let notSent {
+                emit("turnInfo", notSent)
+            } else {
+                emit("turn", text)
+            }
         }
         stalled.abandon()
         // run のループで待たないのは、startPipeline が、解析器を作れない間 pipelineRetrySeconds ごとのリトライで戻らず、
         // その間エンジンの付け直しも止まるため。switching は startPipeline が false に戻すまで true のままなので、
         // replacePipeline と、手放した解析器の finishTurn は、もう 1 つの startPipeline を呼ばない。
         Task { await startPipeline(announce: false) }
+    }
+
+    private enum LostChoice { case keep(String?), end }
+
+    // lock の中で呼ぶ。区切りで解析器を失った（finish が例外を投げたか、手放した）ときに、発話を続けるか、受け取った確定を
+    // 送って終えるかを選ぶ。前に「続ける」を選んでから bodyWordEnd が進んでいなければ送って終える。ただし、正常な区切りなら
+    // 送らない場合（VAD が発話を検出している、.carry と同じ規則で無音が足りない）は、続ける。続ける理由を返す。
+    private func chooseAfterLost(vadSpeaking: Bool, target: Double, compared threshold: Double, vadEnd: Double?) -> LostChoice {
+        guard let saved = lostBodyWordEnd, saved == bodyWordEnd else { return .keep(nil) }
+        let stalled = "前に解析器を失ってから本文用の確定が増えていないが、"
+        if vadSpeaking {
+            return .keep(stalled + "VAD が発話を検出しているので、送らずに続ける")
+        }
+        if vadEnd == nil, let wordEnd = lastWordEnd {
+            let silence = target - wordEnd - withheldSeconds(from: wordEnd, to: target)
+            if silence < threshold {
+                return .keep(stalled + "最後の語の終わりから \(Self.seconds(silence)) 秒で、比べた無音 \(Self.seconds(threshold)) 秒に足りないので、送らずに続ける")
+            }
+        }
+        return .end
+    }
+
+    // lock の中で呼ぶ。解析器を失った区切りで、発話を続ける。本文用の確定は残し、本文用で確定した最後の語が終わる位置より後の
+    // 音声を、新しい解析器に渡し直す。渡し直す音声の秒と、出し直す表示の文（変わらなければ nil）を返す。
+    private func keepAfterLost(target: Double) -> (headSeconds: Double, shown: String?) {
+        lostBodyWordEnd = .some(bodyWordEnd)
+        // 表示用の確定は、本文用の確定と同じ文にする。表示用の確定と volatile のうち、本文用で確定していない部分は、
+        // 新しい解析器が、渡し直した音声から出し直す。
+        displayFinal = bodyTexts.joined()
+        displayVolatile = ""
+        displayFinalWordEnd = bodyWordEnd
+        volatileWordEnd = nil
+        var shown: String?
+        let text = displayFinal.trimmingCharacters(in: .whitespacesAndNewlines)
+        if text != shownText {
+            shownText = text
+            shown = text
+        }
+        let head = bodyWordEnd.map { retainedTail(after: $0) } ?? retained
+        if let first = head.first {
+            let start = timeline.seconds(first.startFrame)
+            let oldWords = bodyWords.filter { $0.upperBound > start && $0.lowerBound < target }
+            let oldChars = bodyPieces.filter { $0.end > start && $0.start < target }.reduce(0) { $0 + $1.chars }
+            carried = (start, target, oldWords, oldChars, [], 0)
+            boundary = start
+        }
+        retained = head
+        headCount = head.count
+        pending = head + pending
+        return (timeline.seconds(head.reduce(0) { $0 + Int64($1.buffer.frameLength) }), shown)
     }
 
     // lock の中で呼ぶ。retained のうち、seconds より後の音声。seconds を含むバッファーは、その位置で分けて後ろだけにする。
@@ -1674,10 +1772,19 @@ final class SrdSpeech: @unchecked Sendable {
         vadLock.lock()
         let vadStarts = self.vadStarts
         vadLock.unlock()
+        // 解析器を失ったときだけ、受け取った確定を送る前の確認（chooseAfterLost）に使う。
+        var vadSpeaking = false
+        if failure != nil {
+            vadLock.lock()
+            vadSpeaking = vad != nil && self.vadSpeaking
+            vadLock.unlock()
+        }
         lock.lock()
         guard finishingPipeline === ending else {
+            abandonedOutstanding -= 1
+            let outstanding = abandonedOutstanding
             lock.unlock()
-            emit("turnInfo", "手放した解析器の finish が、\(Self.seconds(finishSeconds)) 秒で\(failure.map { "失敗した: \($0)" } ?? "戻った")。何もしない")
+            emit("turnInfo", "手放した解析器の finish が、\(Self.seconds(finishSeconds)) 秒で\(failure.map { "失敗した: \($0)" } ?? "戻った")。何もしない。手放したまま戻っていない解析器 \(outstanding) 個")
             return
         }
         finishingPipeline = nil
@@ -1709,12 +1816,19 @@ final class SrdSpeech: @unchecked Sendable {
         let shownChars = shownText.count
         // 終えた解析器が、前の区切りで渡し直した区間を解析した解析器なので、その区間の結果はここで出そろっている。
         let carriedNote = takeCarriedReport(stale ? "区切りの途中で聞き取りを切り替えた" : "解析器を終えた")
-        enum Outcome { case stale, failed, carry, empty, short, send }
+        enum Outcome { case stale, lost, failed, carry, empty, short, send }
         let outcome: Outcome
+        var heldReason: String?
         if stale {
             outcome = .stale
         } else if failure != nil {
-            outcome = .failed
+            switch chooseAfterLost(vadSpeaking: vadSpeaking, target: target, compared: threshold, vadEnd: vadEnd) {
+            case .keep(let reason):
+                outcome = .lost
+                heldReason = reason
+            case .end:
+                outcome = .failed
+            }
         } else if vadEnd == nil, silence < threshold {
             outcome = .carry
         } else if text.isEmpty {
@@ -1724,9 +1838,12 @@ final class SrdSpeech: @unchecked Sendable {
         } else {
             outcome = .send
         }
+        var kept: (headSeconds: Double, shown: String?) = (0, nil)
         switch outcome {
         case .stale:
             break
+        case .lost:
+            kept = keepAfterLost(target: target)
         case .carry:
             // 解析器を終えて確定させたら、候補にした位置の手前に語があった（認識の遅れで無音に見えていた）。発話は
             // 終わっていないので送らず、受け取った確定を、次の解析器の結果とつなぐ。
@@ -1779,12 +1896,24 @@ final class SrdSpeech: @unchecked Sendable {
         switch outcome {
         case .stale:
             emit("turnInfo", "区切りの途中で聞き取りを切り替えたので、送らない。\(info)")
-        case .failed:
-            // 区切りのほかで終わった場合（replacePipeline）と同じく、受け取っていた確定は送る。
+        case .lost:
             emit("error", "SpeechAnalyzer の finalizeAndFinishThroughEndOfInput() が失敗した: \(failure ?? "")")
-            emit("turnInfo", "解析器を終えるのに失敗したので、受け取っていた確定を送る。\(info)")
+            emit("turnInfo", "解析器を終えるのに失敗したので、送らずに、新しい解析器に渡し直す音声 \(Self.seconds(kept.headSeconds)) 秒。\(heldReason.map { "\($0)。" } ?? "")\(info)")
+            if let shown = kept.shown {
+                emit("partial", shown)
+            }
+        case .failed:
+            emit("error", "SpeechAnalyzer の finalizeAndFinishThroughEndOfInput() が失敗した: \(failure ?? "")")
             emit("partial", "")
-            if !text.isEmpty { emit("turn", text) }
+            let ended = "解析器を終えるのに失敗し、前に解析器を失ってから本文用の確定が増えていない"
+            if text.isEmpty {
+                emit("turnInfo", "区切ったが確定の文字が無いので送らない（表示していた文字 \(shownChars)）。\(ended)。\(info)")
+            } else if speech < minSpeech {
+                emit("turnInfo", "区切ったが、発話が ChatdollKit の最短に満たないので送らない。\(ended)。\(info)")
+            } else {
+                emit("turnInfo", "\(ended)ので、受け取っていた確定を送る。\(info)")
+                emit("turn", text)
+            }
         case .carry:
             emit("turnInfo", "解析器を終えて確定させたら、無音が ChatdollKit の値に足りなかったので、送らずに次の解析器の結果とつなぐ。\(info)")
         case .empty:

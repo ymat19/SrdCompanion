@@ -337,14 +337,19 @@ final class SpeechPipeline: @unchecked Sendable {
     }
 
     // 区切りで終えている途中のセッションを、戻りを待たずに手放す（SrdSpeech が、finish が戻らないときに呼ぶ）。
-    // cancelAndFinishNow の戻りも待たない。待つと、戻らない場合に、呼んだ側の聞き取りも止まるため。
+    // cancelAndFinishNow の戻りも待たない。待つと、戻らない場合に、呼んだ側の聞き取りも止まるため。戻ったら 1 行出す
+    // （cancelAndFinishNow で手放した解析器が終わるかは、実機のログで確認する）。
     func abandon() {
         endLock.lock()
         finishing = true
         let analyzer = self.analyzer
         endLock.unlock()
         guard let analyzer else { return }
-        Task { await analyzer.cancelAndFinishNow() }
+        let started = ProcessInfo.processInfo.systemUptime
+        Task { [report] in
+            await analyzer.cancelAndFinishNow()
+            report("turnInfo", String(format: "手放した解析器の cancelAndFinishNow() が戻った: %.2f 秒", ProcessInfo.processInfo.systemUptime - started))
+        }
     }
 
     private func drain(log: @Sendable (String) -> Void, since: () -> String) async {
