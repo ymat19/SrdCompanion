@@ -67,9 +67,9 @@ namespace SrdCompanion
             Arrange(manager.Presence, boxMin, boxMax, new SRDCameras(manager).WatcherCameraObject.transform);
         }
 
-        // presence と箱は、接続中は PortraitSRDManager が作ったもの。エディタでは接続できないので、部屋のスクリーンショットを
-        // 取得する一時的なスクリプトが、プレハブの Presence と機器の寸法（SRDSettings の PanelSize と PanelTilt）で呼ぶ。
-        public void Arrange(Transform presence, Vector3 boxMin, Vector3 boxMax, Transform watcher)
+        // presence と箱を、Apply の中で求めずに引数で受ける。エディタでは接続できず Apply が戻るので、部屋のスクリーンショットを
+        // 取るときは、プレハブの Presence と機器の寸法で、リフレクションで呼ぶ（docs/development.md の「部屋のスクリーンショットを取る」）。
+        void Arrange(Transform presence, Vector3 boxMin, Vector3 boxMax, Transform watcher)
         {
             // プレハブでは見る人（WatcherAnchor）が -Z の側から +Z を見ていて、UniVRM 0.x のアバターは +Z を向くので、
             // マネージャーを Y 軸で 180 度回す。

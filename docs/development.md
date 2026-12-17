@@ -189,6 +189,20 @@ nix shell nixpkgs#xvfb-run -c xvfb-run -a -s "-screen 0 1280x1600x24" "$fhs" sh 
 
 エディタの再生モードには、実機と異なる点が 3 つある。1 つ目は、アバターの VRM の読み込みに約 50 秒かかることである。アバターが表示されるのを待ってから確認する。2 つ目は、SRD プラグインのエディタ用ウィンドウの処理が、Linux のエディタでは NullReferenceException になることである。このとき SRD プラグインのマネージャーが自身を停止しないため、SRD のプレハブのカメラがゲームビューに描画する。その結果、取得したスクリーンショットは、端末の画面と一致しない。3 つ目は、画面に表示されるエラーの行に、エディタの検索インデックス（QuickSearch）の ArgumentOutOfRangeException が出ることがある点である。これはアプリとは関係がない。
 
+### 部屋のスクリーンショットを取る
+
+ELF-MN1 の中の部屋（Room.prefab と家具）は、エディタでは表示されない。SrdViewSpaceFit.Apply は、PortraitSRDManager が接続していないと戻り、Room はマネージャーとともに無効のままである。部屋のスクリーンショットは、一時的なエディタスクリプト（リポジトリには置かない）で、次の順に取る。
+
+| ステップ | 処理 |
+|---|---|
+| 1 | BuildIOS.Build と同じ設定で SceneBuilder.Build を呼び、シーンを生成して開く。ビルド時に数えたアバターの範囲は、ログの「[SRD] アバターの範囲を数えた（ビルド時、…）」に出る |
+| 2 | `EditorApplication.EnterPlaymode()` で再生モードに入り、SrdViewSpaceFit の avatar（private のフィールド）が入るまで待つ（VRM の読み込みに約 50 秒） |
+| 3 | SrdViewSpaceFit.Arrange（private）を System.Reflection で呼ぶ。引数は、プレハブの Presence、ELF-MN1 の箱、プレハブの WatcherAnchor である。箱は、SRD プラグインの SRDSettings にある Portrait の PanelSize（0.06804, 0.13608）と PanelTilt（25 度）から、BodyBounds と同じ式で求める（幅 0.06804、高さ 0.13608 × cos 25°、奥行 0.13608 × sin 25°） |
+| 4 | Room を、ワールドの座標を保ったまま、シーンの直下に移す（`Transform.SetParent(null, true)`）。マネージャーは無効のままにし、SRD のセッションを始めない |
+| 5 | 新しい Camera を WatcherAnchor の位置に置き、箱の中ほどへ向け、箱の 8 隅が入る Field of View にして、RenderTexture に描き、`Texture2D.ReadPixels` と `EncodeToPNG` で保存する。左右から見たスクリーンショットは、同じ位置を箱の中ほどの周りに回して取る |
+
+Arrange はリフレクションで呼ぶので、メソッド名か引数を変えると、コンパイルでは壊れたことが分からず、一時的なスクリプトの実行時に止まる。エディタは、上の再生モードの確認と同じく、Xvfb の上で描画を有効にして実行する（-batchmode を付けない）。
+
 作業用のコピーとエクスポートの出力はサイズが大きい（Library と Xcode プロジェクトで約 3GB）ので、確認が終わったら削除する。ローカルで実行したエディタは、ホームディレクトリの ~/.config/unity3d/ymat19（プロジェクトの companyName と同じ名前）に、プロジェクトごとの設定と、Sentry に送れなかったログの保存先を作成する。これも削除する。バージョンが異なるエディタで開いた場合と同様に、作業用コピーの ProjectSettings に生じた差分は、リポジトリに反映しない。
 
 ## 服装の変換
