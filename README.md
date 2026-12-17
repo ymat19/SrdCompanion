@@ -17,7 +17,7 @@ Spatial Reality Display（Sony ELF-MN1）向けの AI コンパニオンであ�
 | View Space に収める計算 | アバター全体が ELF-MN1 の View Space に収まるように、大きさと位置を計算する |
 | 部屋の壁と床 | View Space の箱の面に配置する。部屋の面、マテリアル、スポットライト、ライトの設定値は、Unity の Prefab（Room.prefab）で定義する。コードは、ELF-MN1 を接続するたびに面を箱に合わせる数十行だけを RoomFaces に書く |
 | 実行時に VRM を読み込む処理 | UniVRM の VrmUtility で VRM を読み込み、ChatdollKit の ModelController に渡す数行 |
-| UI（CompanionScreen） | Unity 公式の App UI のコンポーネントに、ChatdollKit と音声認識の状態を渡す。レイアウトは通話アプリ製品の画面を、色はパステル調のアバターアプリの画面を、それぞれリファレンスにする。ELF-MN1 を接続している間は、ChatGPT の音声会話画面（ダーク）をリファレンスにする。下の帯は表示しない。会話の一覧は、変わった行の吹き出しだけを書き換える |
+| UI（CompanionScreen） | Unity 公式の App UI のコンポーネントに、ChatdollKit と音声認識の状態を渡す。レイアウトは通話アプリ製品の画面を、色はパステル調のアバターアプリの画面を、それぞれリファレンスにする。ELF-MN1 を接続している間は、ChatGPT の音声会話画面（App Store の「Talk it out anytime」の、会話の一覧がある画面）の配置をリファレンスにし、App UI のダークのテーマで表示する。下の帯は表示しない。会話の一覧は、変わった行の吹き出しだけを書き換える |
 | ビルド時の VRM のインポート | ビルド時に VRM をインポートする |
 | AvatarGestures | 返答のタグ `[anim:名前]` で再生する身振りを、ChatdollKit の ModelController に登録する。あわせて、Final IK の LookAtIK のウェイトを制御する処理と、会話の終了時に待機アニメーションへ戻す処理を接続する |
 | SentryFilter | Sentry の Unity SDK の SetBeforeSend を使い、「止める」による意図したキャンセルのエラーだけを Sentry に送らない。SetBeforeSendLog を使い、ChatdollKit が返答の文の一部を出す警告（`Deserialize error: `）を Sentry に送らない |

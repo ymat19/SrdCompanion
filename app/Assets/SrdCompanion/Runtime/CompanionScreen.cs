@@ -12,11 +12,11 @@ namespace SrdCompanion
 {
     // iPad と iPhone の画面（1 つめのディスプレイ）。外観は、アバターを出す間はライト、ELF-MN1 につないでいる間はダーク
     // にする（OnDisplayConnectionChanged）。型は製品の画面に決め、どの部分が、
-    // どの画像（ui-survey/products/ の画像）のどの要素に当たるかを、組み立ての各所に書く。
+    // どのスクリーンショット（製品の公開されているもの）のどの要素に当たるかを、組み立ての各所に書く。
     //
     // アバターが端末の画面にいるとき（ELF-MN1 につないでいない）: 通話の画面の型（replika-2、characterai-2）。
     //   アバターを画面いっぱいに描き、UI をその上に重ねる。顔の上には何も置かず、字幕・状態・操作を下にまとめる。
-    // ELF-MN1 につないでいるとき（アバターは ELF-MN1 だけに出す）: ChatGPT の音声会話の画面の型（chatgpt-1、chatgpt-ipad-1）。
+    // ELF-MN1 につないでいるとき（アバターは ELF-MN1 だけに出す）: ChatGPT の音声会話画面（Talk it out anytime）のパターン。
     //   会話の一覧と、下の中央の声の状態と、その左右の丸いボタン。
     //
     // UI は Unity 公式の App UI の出来合いのコンポーネント（Text、Heading、FloatingActionButton、Avatar、Icon、
@@ -219,7 +219,7 @@ namespace SrdCompanion
         {
             // モバイル向けの App UI の公式のサンプル（Navigation）と同じく、大きさのコンテキストを large にする。
             // 外観は、アバターを出す間はライト（パステル調の REALITY、IRIAM の配信の画面）、ELF-MN1 につないでいる間は
-            // ダーク（chatgpt-1 のダークの音声会話の画面）にする。切り替えは Render が Panel の theme で行う。
+            // ダーク（ELF-MN1 を見ている間に眩しくしないため）にする。切り替えは Render が Panel の theme で行う。
             panel = new Panel { scale = "large", theme = "light" };
             panel.style.width = Length.Percent(100);
             panel.style.height = Length.Percent(100);
@@ -266,8 +266,8 @@ namespace SrdCompanion
             captions.RegisterCallback<GeometryChangedEvent>(_ => FitCaptions());
             safeArea.Add(captions);
 
-            // ELF-MN1 につないでいるとき: 会話の一覧（chatgpt-1 の、相手は地の文字、利用者は右の青い吹き出し）。
-            // iPad では本文の読みやすい幅の中央の段にする（chatgpt-ipad-1）。スクロールバーは出さない。
+            // ELF-MN1 につないでいるとき: 会話の一覧（ChatGPT の音声会話画面（Talk it out anytime）の、相手は地の文字、利用者は右の青い吹き出し）。
+            // iPad では、カラムの幅を吹き出し 2 本分（ColumnMaxWidth）までにして中央に寄せる。スクロールバーは出さない。
             conversation = new ScrollView(ScrollViewMode.Vertical)
             {
                 horizontalScrollerVisibility = ScrollerVisibility.Hidden,
@@ -281,7 +281,7 @@ namespace SrdCompanion
             conversation.contentContainer.style.maxWidth = ColumnMaxWidth;
             conversation.contentContainer.RegisterCallback<GeometryChangedEvent>(evt => RefitOnWidthChange(evt, conversation.contentContainer));
             listArea.Add(conversation);
-            // 一覧の上端は、見出しの下で地の色に溶かす（chatgpt-1 の上端。切れた吹き出しの断片を見せない）。
+            // 一覧の上端は、見出しの下で地の色に溶かす（ChatGPT の音声会話画面（Talk it out anytime）の上端。切れた吹き出しの断片を見せない）。
             listFade = new VisualElement();
             listFade.AddToClassList("companion-conversation__fade");
             listArea.Add(listFade);
@@ -289,7 +289,7 @@ namespace SrdCompanion
             safeArea.Add(listArea);
 
             // 下の欄。characterai-2 の最下段と同じく、中央の上に状態の文字（「Listening...」）、中央に波形の付いた丸
-            // （波形の付いた小さなアバター。chatgpt-1 の下の中央の声の球の位置）、左右に文字のラベル付きの丸いボタン
+            // （波形の付いた小さなアバター。ChatGPT の音声会話画面（Talk it out anytime）の下の中央の声の球の位置）、左右に文字のラベル付きの丸いボタン
             // （「Mute」と、赤い「End」）。
             dock = new VisualElement();
             dock.AddToClassList("companion-dock");
@@ -472,7 +472,7 @@ namespace SrdCompanion
         // 幅は、内側の上限を渡して AtMost で測る。Undefined で測ると、折り返さない 1 行の幅が返るので、折り返す文では
         // 最小の幅が上限の値になり、吹き出しが折り返した行の幅まで縮まなかった（文字の右に 1 文字分以上の空きが残った）。
         // あわせて、吹き出しに maxWidth を当てる。値は、欄の幅の 8 割と 350pt で、小さいほうを使う。接続中の一覧では、
-        // 相手の返答（variant が null）を地の文字として段の幅いっぱいに置くので、maxWidth を当てない。
+        // 相手の返答（variant が null）を地の文字としてカラムの幅いっぱいに置くので、maxWidth を当てない。
         static void FitToText(TextElement message)
         {
             var bubble = message.parent;
@@ -670,7 +670,7 @@ namespace SrdCompanion
 
         void OpenHistory()
         {
-            // 縦のスクロールバーは出さない（chatgpt-2、chatgpt-3 の会話の一覧と同じ）。UI Toolkit の既定（Auto）では、
+            // 縦のスクロールバーは出さない（ChatGPT の音声会話画面（Talk it out anytime）の会話の一覧と同じ）。UI Toolkit の既定（Auto）では、
             // 一覧が Tray に収まらないと、iOS の製品に無い常設のバーが右端に出る。タッチのドラッグとホイールの処理は、
             // バーの表示の設定を参照しない（UIElementsModule の ScrollView.OnPointerMove、ComputeTouchScrolling、OnScrollWheel）。
             var list = new ScrollView(ScrollViewMode.Vertical) { horizontalScrollerVisibility = ScrollerVisibility.Hidden, verticalScrollerVisibility = ScrollerVisibility.Hidden };
