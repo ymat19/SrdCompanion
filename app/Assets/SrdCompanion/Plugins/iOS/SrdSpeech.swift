@@ -175,6 +175,11 @@ final class SrdSpeech: @unchecked Sendable {
     // 手放したまま戻っていない start と stop の数。
     private var abandonedStarts = 0
     private var abandonedStops = 0
+    // モデルをダウンロードしているのを監視が見た解析器と、初めて見た時刻、ダウンロードが終わったのを見たときの秒。
+    // ダウンロードの秒を、手放すまでの経過に含めないために使う（superviseStart）。監視の lock の中だけで書く。
+    private var downloadSeenPipeline: SpeechPipeline?
+    private var downloadSeenSince: TimeInterval?
+    private var downloadSeconds: Double?
     // 聞き取りを止めたときに破棄した、ためていた音声の秒（聞き取りに戻すときの discarded の行に出す）。
     private var droppedPendingSeconds: Double = 0
     private var peak: Float = 0
@@ -900,12 +905,33 @@ final class SrdSpeech: @unchecked Sendable {
     // 1 回目に手放したら、すぐに次の試行を始める。続けて手放したら、SpeechAnalyzer 全体が応答していない可能性があるので、
     // 戻らない解析器を 2 秒ごとに増やさないよう、pipelineRetrySeconds 待ってから始める。
     private func superviseStart(now: TimeInterval) -> (() -> Void)? {
-        guard pipeline == nil, let since = startWaitSince else { return nil }
-        let elapsed = now - since
+        guard pipeline == nil, var since = startWaitSince else { return nil }
         let starting = startingPipeline
+        // ダウンロードの秒は、手放すまでの経過に含めない。含めると、ダウンロードが戻った直後の確認で、経過がすでに
+        // startAbandonSeconds を超えていて、その後の正常な準備（prepareToAnalyze など）を手放すため。ダウンロードが終わったのを
+        // 見たら、そこから数え直す。終わりは 250ms ごとの確認で見るので、数え直す起点は最大 0.25 秒遅れ、手放すのが遅くなる側に寄る。
+        if downloadSeenPipeline !== starting {
+            downloadSeenPipeline = nil
+            downloadSeenSince = nil
+            downloadSeconds = nil
+        }
+        let downloading = starting?.isDownloading == true
+        if let starting, downloading {
+            if downloadSeenPipeline == nil {
+                downloadSeenPipeline = starting
+                downloadSeenSince = now
+                lastStartStallLogSecond = 0
+            }
+        } else if downloadSeenPipeline != nil, downloadSeconds == nil, let seenSince = downloadSeenSince {
+            downloadSeconds = now - seenSince
+            startWaitSince = now
+            since = now
+            lastStartStallLogSecond = 0
+        }
+        let elapsed = now - since
         let what = starting.map { "\($0.startStepName) が戻っていない" } ?? startWaitWhat
-        if starting?.isDownloading == true || elapsed < Self.startAbandonSeconds {
-            let second = Int(elapsed)
+        if downloading || elapsed < Self.startAbandonSeconds {
+            let second = Int(downloading ? now - (downloadSeenSince ?? now) : elapsed)
             guard second > lastStartStallLogSecond else { return nil }
             lastStartStallLogSecond = second
             let fraction = starting?.downloadFraction
@@ -913,6 +939,7 @@ final class SrdSpeech: @unchecked Sendable {
                 emit("pipeline", "解析器の準備: \(what)。\(second) 秒\(fraction.map { "（ダウンロード \(Int($0 * 100))%）" } ?? "")")
             }
         }
+        let downloaded = downloadSeconds.map { "（その前のモデルのダウンロード \(Self.seconds($0)) 秒は含まない）" } ?? ""
         startEpoch += 1
         startAbandonCount += 1
         let epoch = startEpoch
@@ -927,7 +954,7 @@ final class SrdSpeech: @unchecked Sendable {
         if delay {
             startWaitSince = nil
         }
-        let note = "解析器の準備を始めてから \(Self.seconds(elapsed)) 秒たっても、\(what)ので、手放した。startEpoch \(epoch)、"
+        let note = "解析器の準備を始めてから \(Self.seconds(elapsed)) 秒\(downloaded)たっても、\(what)ので、手放した。startEpoch \(epoch)、"
             + "連続して手放した回数 \(count)、手放したまま戻っていない start \(abandonedStarts) 個・stop \(abandonedStops) 個・finish \(abandonedOutstanding) 個、"
             + "\(Self.deviceState())。次の試行を\(delay ? "\(Int(Self.pipelineRetrySeconds)) 秒後に" : "すぐに")始める"
         return { [self] in

@@ -154,7 +154,7 @@ AVAudioSession の設定か有効化（setCategory か setActive(true)）に失�
 - **SpeechAnalyzer の準備が戻らないとき**: SpeechAnalyzer が無い状態が 2.0 秒続いたら、待っている処理を手放し、新しい SpeechAnalyzer を生成する（Item 58）。待っている処理は、SpeechPipeline.start の中の await（supportedLocale、assetInstallationRequest、bestAvailableAudioFormat、prepareToAnalyze、setVolatileRangeChangedHandler、start）と、準備に失敗した SpeechAnalyzer と区切り以外の理由で終了した SpeechAnalyzer の cancelAndFinishNow である。これらは上限なしで await していたので、戻らない場合に、利用者が操作するまで音声認識が止まり、ログも出力されなかった。
   - 判定は、区切りの終了を手放す判定と同じ 250ms ごとの確認（run のループ）で、同じ lock の中で行う。区切りのたびに lock を取る回数と Task の数を増やさないためである。
   - 2.0 秒は独自に決めた値で、Apple の文書に、準備が戻るまでの時間の値は無い。ビルド 383〜448 の Sentry のログで、SpeechAnalyzer が音声を受け付けられるようになるまでの時間は 88 件で中央値 0.05 秒、最大 0.45 秒だったので、その 4 倍強にした。
-  - モデルのダウンロード（downloadAndInstall）の間は手放さない。手放すと、ダウンロードを最初からやり直すためである。
+  - モデルのダウンロード（downloadAndInstall）の間は手放さない。手放すと、ダウンロードを最初からやり直すためである。ダウンロードの秒は 2.0 秒に含めず、ダウンロードが終わったのを 250ms ごとの確認で見てから、数え直す。含めると、ダウンロードが戻った直後に、その後の正常な準備（prepareToAnalyze など）を手放すためである。数え直す起点は、実際の終わりより最大 0.25 秒遅れる。
   - 1 回目に手放した場合は、すぐに次の準備を始める。続けて手放した場合は、SpeechAnalyzer 全体が応答していない可能性があるので、5 秒（リトライの間隔）待ってから始める。戻らない SpeechAnalyzer を 2 秒ごとに増やさないためである。
   - 手放した準備があとで戻っても、その SpeechAnalyzer は使わず、cancelAndFinishNow を呼ぶ。呼び出しごとに番号（startEpoch）を振り、手放すたびに進めて、番号が違う呼び出しを区別する。
   - アプリの起動時も、SpeechAnalyzer の準備を待たずに、音声のセッションを有効にして 250ms ごとの確認に進む。準備を待つと、戻らない場合に確認のループに入らず、手放す判定も働かないためである。区切りのたびに、セッションが有効な状態で SpeechAnalyzer を作り直しているので、起動時もその順序になる。準備が終わるまでのマイクの音声は、形式が決まる前なので変換されず、SpeechAnalyzer に渡らない（変更前も、準備が終わるまでエンジンを起動していなかった）。
