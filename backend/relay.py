@@ -34,6 +34,13 @@ RESEARCH_MODES = {
     "": {"tools": [], "max_turns": 1},
     # Claude Code の組み込みのツール。検索は Anthropic の web search で、サブスクリプションの範囲で動く。
     "websearch": {"tools": ["WebSearch", "WebFetch"], "allowed_tools": ["WebSearch", "WebFetch"]},
+    # OpenCode の websearch の Exa（packages/core/src/plugin/websearch/exa.ts）と同じ MCP サーバーを使う。Claude Code の
+    # WebSearch は、結果のタイトルと URL だけを Claude に返し、本文と公開日を返さない。Exa は結果ごとに本文と Published を返す。
+    "exa": {
+        "tools": ["WebFetch"],
+        "allowed_tools": ["WebFetch", "mcp__exa__web_search_exa"],
+        "mcp_servers": {"exa": {"type": "http", "url": "https://mcp.exa.ai/mcp"}},
+    },
 }
 research_mode = os.environ.get("RELAY_RESEARCH", "")
 if research_mode not in RESEARCH_MODES:

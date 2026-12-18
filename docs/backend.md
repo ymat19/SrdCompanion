@@ -259,7 +259,7 @@ API のエラーで答え直さない理由は、次のとおりである。
 | 項目 | 設定 | 理由 |
 |---|---|---|
 | システムプロンプト | リクエストの system をそのまま使う | Claude Code の既定のプロンプトを使わず、character.md だけにする |
-| ツール | WebSearch と WebFetch だけ（RELAY_RESEARCH=websearch。MCP なし） | 会話の中で Web を調べる（下の「Web を調べる」） |
+| ツール | Exa の MCP サーバーの web_search_exa と、Claude Code の WebFetch（RELAY_RESEARCH=exa） | 会話の中で Web を調べる（下の「Web を調べる」） |
 | 設定ファイル | 読まない（setting_sources=[]、空の作業ディレクトリ） | ホストやローカルマシンの CLAUDE.md や設定を読み込まない |
 | 思考 | 無効 | 有効にすると、最初のトークンが遅れる |
 | 会話の保存 | する（CLAUDE_CONFIG_DIR=/data/claude、作業ディレクトリ RELAY_WORKDIR=/data/workdir。ボリューム sessions） | 次の要求で resume する。transcript の名前は作業ディレクトリから決まるので、再起動しても同じ場所にする |
@@ -267,7 +267,7 @@ API のエラーで答え直さない理由は、次のとおりである。
 
 ### Web を調べる（Item 63）
 
-relay の Claude Code に、Claude Code の組み込みのツール WebSearch と WebFetch を渡す（compose.yaml の RELAY_RESEARCH=websearch。relay.py の RESEARCH_OPTIONS）。ツールを渡すので、max_turns=1 の制限は外した。RELAY_RESEARCH を空にすると、以前と同じくツールを渡さない。RESEARCH_MODES に無い値を書くと、relay はエラーのログを出し、空と同じ設定で起動する（起動を止めると会話もできなくなるため）。
+relay の Claude Code に、Exa の MCP サーバー（https://mcp.exa.ai/mcp ）の web_search_exa と、Claude Code の組み込みのツール WebFetch を渡す（compose.yaml の RELAY_RESEARCH=exa。relay.py の RESEARCH_OPTIONS。下の「情報源を指定せずに調べる」）。RELAY_RESEARCH=websearch にすると、Claude Code の WebSearch と WebFetch を渡す。ツールを渡すので、max_turns=1 の制限は外した。RELAY_RESEARCH を空にすると、以前と同じくツールを渡さない。RESEARCH_MODES に無い値を書くと、relay はエラーのログを出し、空と同じ設定で起動する（起動を止めると会話もできなくなるため）。
 
 アプリが調査中かを知れるよう、relay は、Claude Code がツールを使い始めたら、OpenAI の function calling と同じく、`web_research` の tool_calls で応答を終える。Claude Code の返答の generator は、閉じずに残しておく。api（server.py）は、AIAvatarKit の `llm.tool` で `web_research` を登録している。AIAvatarKit は、tool_call のイベントを /chat の SSE でアプリに送り（ChatdollKit の AIAvatarKitService.HandleToolCall で受け取れる）、`web_research` を実行して、結果を足した messages で relay に続きを求める。relay は、最後のメッセージが tool の結果なら、残しておいた返答の続きを流す。tool_call の前の文（「ちょっと調べてみるね」）は、調べ終わるのを待たずにアプリに届く。
 
@@ -374,6 +374,24 @@ api と relay の片方だけが古い組み合わせも確認した。変更後
 9 回とも「気象庁」を 1 回だけ言った。research: denied は 0 回で、30 秒を超えた回は 0 回。11 時発表と 17 時発表の JSON を正しく読むかは、この計測には含まない。
 
 調べない雑談 8 個の 1 文目は、変更後が中央値 1.155 秒（0.939〜1.599）と 1.122 秒（0.909〜2.141）、6413363 が中央値 1.092 秒（1.013〜1.349）だった（変更後、6413363、変更後の順に送った）。変更後の中央値は 0.03〜0.06 秒大きいが、範囲は重なる。
+
+#### 情報源を指定せずに調べる（Item 63）
+
+オーナーの指示は「まともなエージェントと同等の自律性を持たせろ」「open codeを真似ろ」である。それまでの character.md は、天気と気温の情報源（気象庁の天気概況と予報の JSON）と、曜日を付けて検索することを指定していた。この指定を character.md から外し、検索のツールを、OpenCode の websearch と同じ Exa の MCP サーバーに替えた（設計のレビューの依頼は下の設計書）。
+
+OpenCode（https://github.com/sst/opencode 、88158bce）の websearch は、検索の結果ごとに本文と公開日（Published）をモデルに返す（packages/core/src/tool/plugin/websearch.ts）。Exa のプロバイダー（packages/core/src/plugin/websearch/exa.ts）は、https://mcp.exa.ai/mcp の web_search_exa を呼び、API キーが無ければキーを付けずに呼ぶ。Claude Code の WebSearch は、結果のタイトルと URL の一覧だけを Claude に返す（transcript の tool_result で確認した。本文と公開日は無い）。そのため Claude は、日付の分からない記事を選び、前の年の記事を読んでいた。
+
+2026-12-18 09:27〜10:05 JST に、ローカルで、同じ 10 問（天気と気温 3 問、ニュース、ドル円、ノーベル物理学賞、電車、iPhone、日経平均、展覧会）を 3 つの構成に 2 巡ずつ送った。
+
+| 構成 | 核心を答えられなかった回 | 全体 | 二重の前置き |
+|---|---|---|---|
+| C0: main cc50ba0（情報源を指定、WebSearch） | 20 回中 3 回（日経平均、ニュース、電車） | 中央値 12.2 秒（7.0〜20.3） | 20 回中 3 回 |
+| C1: 指定を外しただけ（WebSearch） | 20 回中 2 回（「明日って雨降る？」で、前の年の記事しか出ず見つからなかった。電車） | 中央値 15.5 秒（7.9〜20.2） | 20 回中 2 回 |
+| C2: 指定を外し、Exa の web_search_exa と WebFetch | 20 回中 0 回 | 中央値 4.6 秒（3.3〜6.9） | 20 回中 0 回 |
+
+C2 は、20 回とも web_search_exa を 1 回だけ使って答え、WebFetch は使わなかった。research: denied は 0 回だった。Exa の web_fetch_exa も渡した構成（10 回）では、web_fetch_exa を 1 回も使わず、C2 と同じ結果だった。そのため web_fetch_exa は渡さない。今日の最高気温は、C2 の 2 回とも東京を 16〜17 度と答えた（気象庁の 05 時発表は 16 度）。
+
+調べない雑談 8 個の 1 文目は、C0、C2、C0、C2 の順に 1 巡ずつ送り、中央値は C0 が 1.33 秒と 1.20 秒、C2 が 1.25 秒と 1.43 秒だった。差は、巡ごとの揺れの範囲に収まる。
 
 #### 調べる時間の上限
 

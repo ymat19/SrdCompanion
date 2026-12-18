@@ -37,7 +37,7 @@ services:
       CLAUDE_CONFIG_DIR: /data/claude
       RELAY_WORKDIR: /data/workdir
       # Web を調べる方式（relay.py の RESEARCH_OPTIONS。Item 63）。
-      RELAY_RESEARCH: websearch
+      RELAY_RESEARCH: exa
       # Claude Code は、プロセスのローカルの日付だけ（時刻とタイムゾーンは無し）を今日の日付として Claude に渡す。
       # コンテナの既定は UTC なので、日本時間の 0〜9 時に、Claude は前日を今日として答えていた（Item 63）。
       TZ: Asia/Tokyo
