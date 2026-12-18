@@ -49,11 +49,15 @@ PY
     # clang を直接呼ぶので、ヘッダーのあるディレクトリをすべて -I に渡す。
     includes=()
     while IFS= read -r d; do includes+=(-I "$d"); done < <(find "$classes" -name '*.h' -exec dirname {} \; | sort -u)
+    # UnityTrampolineConfigure.h は、Unity がエクスポートした Xcode プロジェクトの設定で渡す 3 つの値を要求する。
+    IFS=. read -r ver maj min < <(awk '/^m_EditorVersion:/ {print $2}' "$root/app/ProjectSettings/ProjectVersion.txt")
+    min=${min%%[!0-9]*}
     status=0
     for f in "$plugins"/*.mm; do
       echo "== $(basename "$f")"
       # フラグは Unity の trampoline の UnityFramework（Unity-iPhone.xcodeproj）に合わせる。
       xcrun -sdk iphoneos clang++ -fsyntax-only -target "arm64-apple-ios$target" -std=gnu++17 -fobjc-arc \
+        -DUNITY_VERSION_VER="$ver" -DUNITY_VERSION_MAJ="$maj" -DUNITY_VERSION_MIN="$min" \
         -include "$classes/Prefix.pch" -I "$classes" "${includes[@]}" "$f" || status=1
     done
     exit $status
