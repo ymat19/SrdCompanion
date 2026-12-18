@@ -1,5 +1,6 @@
 using ChatdollKit;
 using ChatdollKit.Model;
+using Unity.Cinemachine;
 using UnityEngine;
 
 namespace SrdCompanion
@@ -10,8 +11,9 @@ namespace SrdCompanion
     // 待機のモードを "sleep" にし、出たら "normal" に戻す。"sleep" の待機は、立っている待機と寝るクリップの抽選（AvatarGestures）。
     // 寝るクリップを再生している間（横になっている間）だけ、ELF-MN1 では、SrdViewSpaceFit が、寝ている範囲を箱（部屋）に収める
     // 倍率にする。端末の画面でも、
-    // Skybox の空中に横たわらないよう、同じ部屋（Room.prefab）を同じ計算で置き、ELF-MN1 の見る人の既定の位置から箱を収める
-    // （ELF-MN1 と同じ構図。見た目のレビューで、ELF-MN1 の構図は成り立つとされ、端末の画面の空中の構図は不合格だった）。
+    // Skybox の空中に横たわらないよう、同じ部屋（Room.prefab）を同じ計算で置く。カメラは、座っている間（AvatarSeat、Item 64）と
+    // 同じく、Cinemachine の Group Framing（既定値）で、寝ているアバターを画面の中心に撮る。箱の全体を収める構図（前の設計）では、
+    // 縦長の画面の下端にアバターが小さく映り、見た目のレビューで不合格だった（sockeye、1e2099a）。
     // 箱の寸法と見る人の位置は、接続していない間はプラグインから得られないので、SceneBuilder がビルドのときに、Sony の
     // プラグインの Portrait の既定の寸法（SRDSettings の DefaultBodyBoundsList）と、PortraitSRDisplayManager のプレハブの
     // WatcherAnchor から読んで渡す。
@@ -30,6 +32,11 @@ namespace SrdCompanion
         [SerializeField] SrdViewSpaceFit fit;
         [SerializeField] CameraFraming framing;
         [SerializeField] Camera screenCamera;
+        // 端末の画面で寝ている間のカメラ。CinemachineBrain は AvatarSeat と共用する。
+        [SerializeField] CinemachineBrain brain;
+        [SerializeField] AvatarSeat seat;
+        [SerializeField] CinemachineCamera sleepCamera;
+        [SerializeField] CinemachineTargetGroup targetGroup;
         // アバターのルートの座標での、寝るクリップの 1 周の範囲。SceneBuilder がビルドのときに数える。
         [SerializeField] Bounds sleepExtent;
         // アバターのルートの座標での、寝るクリップを通した足の最低点の高さ。寝ている間は、端末の画面の部屋の床をこの高さに置く。
@@ -61,6 +68,9 @@ namespace SrdCompanion
             avatarRoot = avatar.transform;
             animator = avatar.GetComponent<Animator>();
             sleepHashes = System.Array.ConvertAll(sleepStates, Animator.StringToHash);
+            // 頭（寝顔）、腰、両手（抱き枕を抱く腕）、両足（足先が画面の端で切れないように）。重み 1、半径 0 は AvatarSeat と同じ。
+            foreach (var bone in new[] { HumanBodyBones.Head, HumanBodyBones.Hips, HumanBodyBones.LeftHand, HumanBodyBones.RightHand, HumanBodyBones.LeftFoot, HumanBodyBones.RightFoot })
+                targetGroup.AddMember(animator.GetBoneTransform(bone), 1f, 0f);
             ready = true;
         }
 
@@ -96,6 +106,14 @@ namespace SrdCompanion
                 // その時に使っている部屋から、床と同じ環境光を当てる。
                 if (lying && sleepProp != null) (connected ? fit.Room : screenRoom).LightFurniture(sleepProp);
             }
+        }
+
+        // カメラは、AvatarSeat（DefaultExecutionOrder -2）の LateUpdate のあとで切り替える。座る身振りから寝るクリップへの
+        // クロスフェードでは、同じフレームで AvatarSeat が CinemachineBrain を止め、CameraFraming に戻すので、先に切り替えると
+        // 寝ている間のカメラが上書きされる。
+        void LateUpdate()
+        {
+            if (!ready) return;
             var wantOnScreen = lying && !connected;
             if (wantOnScreen && !onScreen)
             {
@@ -104,23 +122,30 @@ namespace SrdCompanion
             }
             else if (!wantOnScreen && onScreen)
             {
-                screenPresence.gameObject.SetActive(false);
-                framing.Restore();
+                sleepCamera.gameObject.SetActive(false);
+                // 寝るクリップから座る身振りへ移ったときは、AvatarSeat が同じ Brain と部屋で撮っている。
+                if (!seat.OnScreen)
+                {
+                    screenPresence.gameObject.SetActive(false);
+                    brain.enabled = false;
+                    framing.Restore();
+                }
                 onScreen = false;
             }
         }
 
-        // SrdViewSpaceFit.Arrange と同じく、PortraitSRDManager の向き（Y 軸で 180 度）で、寝ている範囲の足元を箱の床の中ほどに重ね、
-        // 箱に収まる倍率にする。カメラは見る人の位置に置き、縦は、奥の壁の上端から手前の床の端までが画面に収まる画角にする
-        // （箱には天井が無いので、手前の上の角まで収めると、奥の壁の上に Skybox が出た）。
-        // 端末の画面は ELF-MN1 の箱の面より縦長で、箱の左右が画面の外になる。寝ている範囲は箱の幅いっぱいに収まるので、そのままでは
-        // 足が画面の端で切れた。画面に入る箱の幅の割合だけ箱を狭めたものとして、倍率を求め直す。部屋も見る人も screenPresence の
-        // 子で一緒に拡大縮小するので、角度（割合）は倍率に依存しない。
+        // ELF-MN1 で寝ている間と同じく、寝ている範囲が箱に収まる倍率で部屋を置く。カメラの初めの位置は、ELF-MN1 を見る人の既定の
+        // 位置（screenWatcher）にし、腰へ向ける。向きと距離は Rotation Composer と Group Framing が決める。
         void EnterScreen()
         {
-            var visible = Place(boxMax - boxMin);
-            var box = boxMax - boxMin;
-            Place(new Vector3(box.x * visible, box.y, box.z));
+            var scale = PlaceScreenRoom(screenPresence, screenRoom, screenWatcher, boxMin, boxMax, boxMax - boxMin, sleepExtent, avatarRoot.localToWorldMatrix, sleepGround);
+            var start = screenWatcher.position;
+            var aim = animator.GetBoneTransform(HumanBodyBones.Hips).position;
+            sleepCamera.transform.SetPositionAndRotation(start, Quaternion.LookRotation(aim - start));
+            sleepCamera.Lens = LensSettings.FromCamera(screenCamera);
+            sleepCamera.gameObject.SetActive(true);
+            brain.enabled = true;
+            Debug.Log($"[AvatarSleep] 端末の画面の部屋: 倍率 {scale:F2}、カメラの初めの位置 {start:F3}");
         }
 
         // 端末の画面の部屋（screenPresence の子の Room.prefab）を、extent（toWorld の座標）が box の大きさの箱に収まる倍率で置き、
@@ -137,33 +162,6 @@ namespace SrdCompanion
             screenPresence.gameObject.SetActive(true);
             screenRoom.Fit(screenWatcher, boxMin, boxMax, scale);
             return scale;
-        }
-
-        // box の大きさの箱に寝ている範囲を収める倍率で部屋を置き、カメラを合わせる。画面に入る箱の幅の割合を返す。
-        float Place(Vector3 box)
-        {
-            var scale = PlaceScreenRoom(screenPresence, screenRoom, screenWatcher, boxMin, boxMax, box, sleepExtent, avatarRoot.localToWorldMatrix, sleepGround);
-
-            var position = screenWatcher.position;
-            var backTop = screenPresence.TransformPoint(new Vector3((boxMin.x + boxMax.x) / 2f, boxMax.y, boxMax.z));
-            var frontFloor = screenPresence.TransformPoint(new Vector3((boxMin.x + boxMax.x) / 2f, boxMin.y, boxMin.z));
-            // 2 点の方向の、ちょうど中ほどを向けると、両方が画面の上端と下端に来る。
-            var forward = ((backTop - position).normalized + (frontFloor - position).normalized).normalized;
-            var rotation = Quaternion.LookRotation(forward);
-            var half = Vector3.Angle(forward, backTop - position);
-            screenCamera.transform.SetPositionAndRotation(position, rotation);
-            screenCamera.fieldOfView = half * 2f;
-
-            // 箱の中ほどの奥行きで、箱の右の端までの横の角度と、画面の横の半分の角度を比べる。
-            var center = screenPresence.TransformPoint((boxMin + boxMax) / 2f);
-            var edge = screenPresence.TransformPoint(new Vector3(boxMax.x, (boxMin.y + boxMax.y) / 2f, (boxMin.z + boxMax.z) / 2f));
-            var toCenter = Quaternion.Inverse(rotation) * (center - position);
-            var toEdge = Quaternion.Inverse(rotation) * (edge - position);
-            var boxHalf = Mathf.Abs(toEdge.x / toEdge.z - toCenter.x / toCenter.z);
-            var screenHalf = Mathf.Tan(half * Mathf.Deg2Rad) * screenCamera.aspect;
-            var visible = Mathf.Min(1f, screenHalf / boxHalf);
-            Debug.Log($"[AvatarSleep] 端末の画面の部屋: 倍率 {scale:F2}、カメラ {position:F3}、縦の画角 {half * 2f:F1} 度、画面に入る箱の幅 {visible:F3}");
-            return visible;
         }
     }
 }

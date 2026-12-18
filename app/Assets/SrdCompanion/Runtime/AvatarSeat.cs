@@ -45,6 +45,8 @@ namespace SrdCompanion
         bool connected;
         // 端末の画面に家具を出し、Cinemachine で撮っている間。
         bool onScreen;
+        // 端末の画面で、座っている間のカメラと部屋を出している間。AvatarSleep が、CinemachineBrain を止めてよいかを読む。
+        public bool OnScreen => onScreen;
         // 椅子の座面の Collider（SceneBuilder.AddSeatCollider）と、それを足すアバターの VRMSpringBone（エプロンの帯、スカートなど）。
         VRM.VRMSpringBoneColliderGroup seatCollider;
         VRM.VRMSpringBone[] springs;

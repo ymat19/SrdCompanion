@@ -127,7 +127,7 @@ namespace SrdCompanion.Editor
             var screenRoom = AddScreenRoom();
             var seat = AddSeat(seatParts, framing, screen, brain, screenRoom);
             UnityEventTools.AddPersistentListener(srdSwitch.ConnectionChanged, seat.OnDisplayConnectionChanged);
-            var sleep = AddSleep(settings, aiAvatar, modelController, framing, camera, fit, sleepExtent, sleepGround, screenRoom);
+            var sleep = AddSleep(settings, aiAvatar, modelController, framing, camera, brain, seat, fit, sleepExtent, sleepGround, screenRoom);
             UnityEventTools.AddPersistentListener(srdSwitch.ConnectionChanged, sleep.OnDisplayConnectionChanged);
             if (AvatarProfile.Parse(settings.Profile.text).sleepMixes.Any(m => m.HasProp))
             {
@@ -335,10 +335,17 @@ namespace SrdCompanion.Editor
             return new ScreenRoom { Presence = screenPresence, Room = screenRoom, Watcher = screenWatcher, BoxMin = boxMin, BoxMax = boxMax };
         }
 
-        // 会話が無い間の寝る動き（Item 69）。端末の画面で寝ている間は、ELF-MN1 と同じ部屋（AddScreenRoom）を、
-        // ELF-MN1 の見る人の既定の位置から見る。
-        static AvatarSleep AddSleep(Settings settings, ChatdollKit.AIAvatar aiAvatar, ModelController modelController, CameraFraming framing, Camera camera, SrdViewSpaceFit fit, Bounds sleepExtent, float sleepGround, ScreenRoom screenRoom)
+        // 会話が無い間の寝る動き（Item 69）。端末の画面で寝ている間は、ELF-MN1 と同じ部屋（AddScreenRoom）を置き、座っている間
+        // （AddSeat）と同じ組み方の CinemachineCamera（CinemachineRotationComposer と CinemachineGroupFraming。設定は Cinemachine の
+        // 既定値のまま）で、CinemachineTargetGroup（メンバーは AvatarSleep がアバターを読み込んだあとに入れる）を撮る。
+        static AvatarSleep AddSleep(Settings settings, ChatdollKit.AIAvatar aiAvatar, ModelController modelController, CameraFraming framing, Camera camera, CinemachineBrain brain, AvatarSeat seat, SrdViewSpaceFit fit, Bounds sleepExtent, float sleepGround, ScreenRoom screenRoom)
         {
+            var targetGroup = new GameObject("SleepTargetGroup").AddComponent<CinemachineTargetGroup>();
+            var sleepCamera = new GameObject("SleepCamera").AddComponent<CinemachineCamera>();
+            sleepCamera.Target.TrackingTarget = targetGroup.transform;
+            sleepCamera.gameObject.AddComponent<CinemachineRotationComposer>();
+            sleepCamera.gameObject.AddComponent<CinemachineGroupFraming>();
+            sleepCamera.gameObject.SetActive(false);
             var sleep = new GameObject(nameof(AvatarSleep)).AddComponent<AvatarSleep>();
             Set(sleep,
                 ("aiAvatar", aiAvatar),
@@ -348,6 +355,10 @@ namespace SrdCompanion.Editor
                 ("fit", fit),
                 ("framing", framing),
                 ("screenCamera", camera),
+                ("brain", brain),
+                ("seat", seat),
+                ("sleepCamera", sleepCamera),
+                ("targetGroup", targetGroup),
                 ("sleepExtent", sleepExtent),
                 ("sleepGround", sleepGround),
                 ("screenPresence", screenRoom.Presence),
