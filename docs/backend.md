@@ -260,7 +260,7 @@ API のエラーで答え直さない理由は、次のとおりである。
 |---|---|---|
 | システムプロンプト | リクエストの system をそのまま使う | Claude Code の既定のプロンプトを使わず、character.md だけにする |
 | システムプロンプトの保存 | しない（SDK の SystemPromptCustom の snapshot を False。CLI の --system-prompt-snapshot off） | 既定（on）では、CLI は、セッションの最初の要求で送ったシステムプロンプトを transcript に保存し、resume のあとも保存したものを送る。この場合、character.md を変更しても、変更前に始めた会話では Claude に渡らない。ビルド 497 では、relay が f844af2 より前に始めた会話を resume した。research の指示が Claude に渡らず、調べる前の一言には 3 回とも [anim:research] が無かった（Item 64） |
-| ツール | Exa の MCP サーバーの web_search_exa と、Claude Code の WebFetch（RELAY_RESEARCH=exa） | 会話の中で Web を調べる（下の「Web を調べる」） |
+| ツール | Exa の MCP サーバーの web_search_exa と、Claude Code の WebFetch（RELAY_RESEARCH=exa） | 会話の中で Web を調べる（下の「Web を調べる」）。記憶の読み書きのための Read、Write、Edit、Glob、Grep も渡す（下の「記憶」） |
 | 設定ファイル | 読まない（setting_sources=[]、空の作業ディレクトリ） | ホストやローカルマシンの CLAUDE.md や設定を読み込まない |
 | 思考 | 無効 | 有効にすると、最初のトークンが遅れる |
 | 会話の保存 | する（CLAUDE_CONFIG_DIR=/data/claude、作業ディレクトリ RELAY_WORKDIR=/data/workdir。ボリューム sessions） | 次の要求で resume する。transcript の名前は作業ディレクトリから決まるので、再起動しても同じ場所にする |
@@ -495,6 +495,24 @@ context_id の無い要求（relay の起動時の確認 check_claude）では�
 list_sessions でタグを探す時間は、セッション数に比例した（見つからない context_id を探した、全件を読む場合。122KB の transcript をコピーして数を増やした）。3 件で 0.002 秒、10 件で 0.007 秒、100 件で 0.05 秒、1,000 件で 0.49〜0.50 秒。新しい会話は、全件を探してから予備のプロセスで始めるので、この時間が 1 文目までの秒に足される。2026-12-09〜16 の 7 日間に、アプリが新しい会話を始めたのは 5 回で、どれもアプリを開いたまま 10 分以上話さなかったあとの最初の発話だった（ChatdollKit の contextTimeout 600 秒）。Item 36 の変更のあとは、この場合も、ConversationContextStore が保存した context_id を付けるので、新しい会話にならない。新しい会話になるのは、保存した context_id が無いとき（再インストールしたあとなど）と、api に無い context_id を付けたときである。
 
 既存の会話の履歴（api の SQLite）は、Claude Code のセッションに移せない（Agent SDK に、メッセージの列からセッションを作る関数が無い）。この変更をデプロイしたあと、既存の context_id の最初の要求は新しいセッションで始まり、それより前の履歴は LLM に渡らない。
+
+### 記憶（Item 78）
+
+会話をまたいで覚える方式は、OpenCode の home-memory（sst/opencode の packages/core/src/plugin/home-memory.ts。調べたのは 5ea46b1）と同じである。api（server.py）は変更しない。会話履歴を relay と api が持つ仕様も変えない。
+
+| 項目 | 設定 |
+|---|---|
+| 保存場所 | relay のボリューム sessions の /data/files/memory/。Markdown のファイルを、Claude が Read、Write、Edit、Glob、Grep で読み書きする。DB と埋め込みは使わない |
+| 読み込み | 自動では読み込まない。relay.py の connect() が、システムプロンプトの末尾に、OpenCode の `<available_references>` と同じ形式でディレクトリと使い方を足す。Claude が必要なときに自分で読む。`system` 引数の値は変えない（Conversations と Pool が、プロセスを使い回すかの比較に使うため） |
+| 許可 | allowed_tools は `Read(//data/files/**)` と `Edit(//data/files/**)` だけである。Write は Edit の rule に、Glob と Grep は Read の rule に従う。/data/files の外は拒否される |
+| 調べ物の身振り | 記憶のツールでは `RESEARCHING` を返さない。調べ物の身振りと前置きは、Web を調べるツールだけに出す |
+| 整理 | relay の lifespan が、1 時間ごとに run_maintenance() を実行する。/data/memory-state.json の `last` から 1 日以上たっていれば、その後に更新された会話（最大 100 件。user と assistant の text だけ）を Claude に渡し、記憶のファイルを整理させる。初回は `last` を記録するだけである。`last` は、整理が成功したあとに進める。整理の会話は保存しない |
+
+OpenCode の `docs/`、`scripts/`、skills、`memory/projects/` は作らない。relay の Claude Code には Bash と skills が無く、プロジェクトも 1 つしかないためである。compaction は追加しない。Claude Code の auto-compact が、resume したセッションでも働くためである。
+
+ログには、整理の開始（会話の数と文字数）、結果の subtype、所要時間と、記憶のツールを使い始めた時刻から次の文までの秒数だけを出す。会話の本文と記憶のファイルの内容は、ログにも Sentry にも出さない。
+
+2026-12-19 のローカルでの確認では、「名前は〜」と話した会話で /data/files/memory/ にファイルが書かれ、context_id を付けない次の会話で名前を答えた。記憶を読む回の、ツールを使い始めてから次の文までは 1.6〜2.0 秒だった。状態ファイルの `last` を 2 日前にして relay を再起動すると、整理が 4.9 秒で success になり、`last` が進んだ。
 
 ## 設定とシークレット
 

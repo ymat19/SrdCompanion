@@ -12,7 +12,7 @@ import uuid
 
 from claude_agent_sdk import (
     ClaudeAgentOptions, ClaudeSDKClient, HookMatcher, ResultMessage, StreamEvent, SystemMessage, get_session_info,
-    list_sessions, tag_session,
+    get_session_messages, list_sessions, tag_session,
 )
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import StreamingResponse
@@ -52,6 +52,36 @@ if research_mode not in RESEARCH_MODES:
     logger.error("RELAY_RESEARCH=%r is not in RESEARCH_MODES; does not research", research_mode)
     research_mode = ""
 RESEARCH_OPTIONS = RESEARCH_MODES[research_mode]
+# 会話をまたぐ記憶（Item 78）。OpenCode の home-memory（sst/opencode の packages/core/src/plugin/home-memory.ts、5ea46b1）と
+# 同じ方式で、記憶は Markdown のファイルとして置く。DB や埋め込みは使わず、読み込みも自動ではしない。システムプロンプトに
+# ディレクトリと使い方を書き、Claude が必要なときに自分で読み書きする。ボリューム（/data）の下に置いて再起動をまたぐ。
+FILES_DIR = os.environ.get("RELAY_FILES") or str(Path(workdir).parent / "files")
+MEMORY_DIR = os.path.join(FILES_DIR, "memory")
+os.makedirs(MEMORY_DIR, exist_ok=True)
+MEMORY_STATE = Path(FILES_DIR).parent / "memory-state.json"
+MEMORY_TOOLS = ["Read", "Write", "Edit", "Glob", "Grep"]
+# allowed_tools の path は、// で始めると絶対パスになる（Claude Code の Permissions）。Write は Edit の rule に、Glob と Grep は
+# Read の rule に従う。許可の無いツールは、承認を求める相手がいないので拒否される。
+MEMORY_ALLOWED = [f"Read(/{FILES_DIR}/**)", f"Edit(/{FILES_DIR}/**)"]
+MAINTENANCE_INTERVAL_SEC = 60 * 60
+MAINTENANCE_DAY_MS = 24 * 60 * 60 * 1000
+MAINTENANCE_TIMEOUT_SEC = 15 * 60
+MESSAGE_LIMIT, MESSAGE_HEAD_LIMIT, MESSAGE_TAIL_LIMIT = 4_000, 1_500, 2_500
+SESSION_LIMIT, TOTAL_LIMIT, SESSION_COUNT_LIMIT = 40_000, 200_000, 100
+
+# OpenCode の reference/instructions.ts の render() と home-memory.ts の description() の英文から、docs、scripts、skills、
+# projects の行を除いたもの。relay の Claude Code には Bash と skills が無く、プロジェクトも 1 つしかない。
+MEMORY_INSTRUCTIONS = f"""Project references provide additional directories that can be accessed when relevant.
+<available_references>
+  <reference>
+    <name>files</name>
+    <path>{FILES_DIR}</path>
+    <description>Your personal workspace for helping this user across all sessions. It persists between conversations and nothing in it is loaded automatically, so look here before asking the user something they may have told you before.
+- {MEMORY_DIR}: what you know about the user and want to remember: preferences, people, accounts, decisions, corrections they gave you.
+Read, write, reorganize and delete anything in it whenever it helps. Keep files small and well named so grep finds them. Don't use it for throwaway scratch work.</description>
+  </reference>
+</available_references>"""
+
 # 要求を受けてからこの秒数を過ぎたら、新しいツールの使用を PreToolUse フックで拒否し、それまでに分かったことで答えさせる。
 # アプリ（ChatdollKit の AIAvatarKitService.responseTimeoutSec）は、/chat の要求を全体で 30 秒で打ち切る。
 # 2026-12-18 の計測で、ツール 1 回と答えの文は合わせて最大 14.4 秒かかったので、30 秒から引いて余裕を見た値にした。
@@ -149,6 +179,17 @@ def mark(session: str | None, conversation: str) -> None:
         logger.exception("failed to tag a session")
 
 
+def conversation_options() -> dict:
+    """RESEARCH_OPTIONS に、記憶のツールを足したもの。
+
+    調べない設定の max_turns: 1 は、ツールを呼ばせないためのものだった。記憶を読むには 2 ターン以上が要るので外す。
+    """
+    options = {k: v for k, v in RESEARCH_OPTIONS.items() if k != "max_turns"}
+    options["tools"] = [*options.get("tools", []), *MEMORY_TOOLS]
+    options["allowed_tools"] = [*options.get("allowed_tools", []), *MEMORY_ALLOWED]
+    return options
+
+
 async def connect(system: str, model: str, resume: str | None = None, persist: bool = False) -> ClaudeSDKClient:
     asked_at = [time.monotonic()]
 
@@ -175,12 +216,14 @@ async def connect(system: str, model: str, resume: str | None = None, persist: b
         # 既定の snapshot（CLI の --system-prompt-snapshot on）では、セッションの最初の要求で送ったシステムプロンプトを
         # transcript に保存し、resume しても保存したものを送るので、character.md を変更しても、変更前に始めた会話では
         # Claude に渡らない（Item 64 の research）。
-        system_prompt={"type": "custom", "prompt": system, "snapshot": False},
+        # 記憶の説明は、要求の system（Conversations と Pool が、プロセスを使い回すかの比較に使う）を変えずに、ここで足す。
+        system_prompt={"type": "custom", "prompt": f"{system}\n\n{MEMORY_INSTRUCTIONS}", "snapshot": False},
         model=model,
         setting_sources=[],
         strict_mcp_config=True,
         thinking={"type": "disabled"},
-        **RESEARCH_OPTIONS,
+        add_dirs=[FILES_DIR],
+        **conversation_options(),
         hooks={"PreToolUse": [HookMatcher(hooks=[limit_research])]} if research_mode else None,
         include_partial_messages=True,
         verbatim_prompts=True,
@@ -390,6 +433,7 @@ async def answer(system: str, prompt: str, model: str, conversation: str | None 
         while True:
             answered = False
             researching = researched = False
+            memory_started = None  # 記憶のツールを使い始めた時刻。次の文までの遅れをログに出す。
             if running:
                 running.client = client
                 if running.handed:
@@ -413,7 +457,16 @@ async def answer(system: str, prompt: str, model: str, conversation: str | None 
                         if event.get("type") == "content_block_delta" and event["delta"].get("type") == "text_delta":
                             answered = True
                             researching = False
+                            if memory_started:
+                                logger.info("memory: the next text came %.1fs after the tool started",
+                                            time.monotonic() - memory_started)
+                                memory_started = None
                             yield event["delta"]["text"]
+                        elif (event.get("type") == "content_block_start" and event["content_block"].get("type") == "tool_use"
+                              and event["content_block"].get("name") in MEMORY_TOOLS):
+                            # 記憶を読み書きするツールは、調べ物ではないので、身振りと前置きを出さない。
+                            memory_started = time.monotonic()
+                            logger.info("memory: started (%s)", event["content_block"].get("name"))
                         elif (event.get("type") == "content_block_start" and not researching
                               and event["content_block"].get("type") in ("tool_use", "server_tool_use")):
                             # 文を挟まずに続けて使うツールは、1 回の調査として 1 回だけ知らせる。
@@ -468,6 +521,139 @@ async def answer(system: str, prompt: str, model: str, conversation: str | None 
             conversations.finish(running)
 
 
+def cut(text: str) -> str:
+    if len(text) <= MESSAGE_LIMIT:
+        return text
+    return f"{text[:MESSAGE_HEAD_LIMIT]}\n[cut]\n{text[-MESSAGE_TAIL_LIMIT:]}"
+
+
+def text_blocks(content) -> str:
+    if isinstance(content, str):
+        return content
+    return "".join(b.get("text", "") for b in content if isinstance(b, dict) and b.get("type") == "text")
+
+
+def transcript(title: str, messages) -> str:
+    """会話の user と assistant の text だけを、整理に渡す形にする。user の発言が無ければ空文字。"""
+    lines = []
+    for m in messages:
+        text = text_blocks((m.message or {}).get("content", ""))
+        if text:
+            lines.append(f"{m.type}: {cut(text)}")
+    if not any(line.startswith("user: ") for line in lines):
+        return ""
+    body = "\n".join(lines)
+    return f'<conversation title="{title.replace(chr(34), chr(39))}">\n{body[-SESSION_LIMIT:]}\n</conversation>'
+
+
+def collect_transcripts(since_ms: int) -> tuple[int, str]:
+    """since_ms より後に更新された会話（新しい順に最大 100 件）の transcript と、その会話の数を返す。"""
+    sections = []
+    recent = [i for i in list_sessions(directory=workdir) if i.last_modified > since_ms]
+    for info in sorted(recent, key=lambda i: i.last_modified, reverse=True)[:SESSION_COUNT_LIMIT]:
+        try:
+            section = transcript(info.custom_title or info.summary or info.session_id,
+                                 get_session_messages(info.session_id, directory=workdir))
+        except Exception:
+            logger.exception("memory: failed to read a session")
+            continue
+        if section:
+            sections.append(section)
+    total = ""
+    for section in sections:
+        if len(total) + len(section) <= TOTAL_LIMIT:
+            total += f"{section}\n\n"
+    return len(sections), total.strip()
+
+
+def maintenance_prompt(transcripts: str) -> str:
+    """OpenCode の home-memory.ts の maintenance() の英文から、docs、scripts、skills、projects の記述を除いたもの。"""
+    return f"""Daily maintenance of your personal workspace. Nobody is watching; don't ask questions.
+
+Your personal workspace is {FILES_DIR}, with a memory/ folder. Below are the conversations the user had since the last run (user and assistant text only, long messages cut).
+
+1. Pick up anything worth remembering that isn't saved yet: preferences, facts about the user and the people and things in their life, decisions, corrections, recurring tasks. Skip one-off details and anything already saved.
+2. Update what changed and delete what's stale or wrong.
+3. Reorganize: merge duplicates, split files that grew too big, rename unclear files, keep the layout easy to grep.
+
+Work only inside {FILES_DIR}. Finish with a short summary of what you added, changed and removed.
+
+<conversations>
+{transcripts}
+</conversations>"""
+
+
+def memory_last() -> int | None:
+    try:
+        return int(json.loads(MEMORY_STATE.read_text())["last"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def set_memory_last(last: int) -> None:
+    temporary = MEMORY_STATE.with_suffix(".tmp")
+    temporary.write_text(json.dumps({"last": last}))
+    temporary.replace(MEMORY_STATE)
+
+
+async def run_maintenance() -> None:
+    """記憶の整理を 1 回確認する。OpenCode の runMaintenance() と同じ手順。
+
+    OpenCode は整理のセッションにプロンプトを渡した時点で last を進めるが、relay にはキューが無く、完了を待てるので、
+    成功してから進める。失敗したら進めず、次の確認で再実行する。
+    """
+    now = int(time.time() * 1000)
+    last = memory_last()
+    if last is None:
+        set_memory_last(now)  # 初回は、どこから整理するかの印だけを付ける。
+        return
+    if now - last < MAINTENANCE_DAY_MS:
+        return
+    sessions, transcripts = await asyncio.to_thread(collect_transcripts, last)
+    if not transcripts:
+        set_memory_last(now)
+        return
+    logger.info("memory: maintenance started (%d sessions, %d chars)", sessions, len(transcripts))
+    started = time.monotonic()
+    model = os.environ.get("LLM_MODEL") or os.environ["RELAY_CHECK_MODEL"]
+    # 整理の会話は保存せず（本文を別の transcript に複製しない）、cwd を workdir と別にする。find_session と prepare_latest が
+    # 整理のセッションを拾わないため。
+    client = ClaudeSDKClient(ClaudeAgentOptions(
+        model=model,
+        setting_sources=[],
+        strict_mcp_config=True,
+        thinking={"type": "disabled"},
+        tools=MEMORY_TOOLS,
+        allowed_tools=MEMORY_ALLOWED,
+        add_dirs=[FILES_DIR],
+        verbatim_prompts=True,
+        cwd=FILES_DIR,
+        extra_args={"no-session-persistence": None},
+    ))
+    subtype = "no result"
+    try:
+        async with asyncio.timeout(MAINTENANCE_TIMEOUT_SEC):
+            await client.connect()
+            await client.query(maintenance_prompt(transcripts))
+            async for message in client.receive_response():
+                if isinstance(message, ResultMessage):
+                    subtype = message.subtype if not message.is_error else f"error {message.subtype}"
+                    if not message.is_error:
+                        set_memory_last(now)
+    finally:
+        logger.info("memory: maintenance finished (%s, %.1fs)", subtype, time.monotonic() - started)
+        await asyncio.shield(client.disconnect())
+
+
+async def maintain_memory() -> None:
+    while True:
+        try:
+            await run_maintenance()
+        except Exception:
+            logger.exception("memory: maintenance failed")
+        await asyncio.sleep(MAINTENANCE_INTERVAL_SEC)
+
+
 async def check_claude() -> None:
     try:
         reply = "".join([t async for t in answer("", "OK とだけ答えて。", os.environ["RELAY_CHECK_MODEL"])])
@@ -498,8 +684,10 @@ def prepare_latest() -> None:
 async def lifespan(app: FastAPI):
     prepare_latest()
     check = asyncio.create_task(check_claude())
+    maintenance = asyncio.create_task(maintain_memory())
     yield
     check.cancel()
+    maintenance.cancel()
 
 
 app = FastAPI(lifespan=lifespan)
