@@ -18,7 +18,8 @@ namespace SrdCompanion
         [Serializable]
         public struct Step
         {
-            public string activity;
+            // 候補のアクティビティの id。ステップに入るたびに、同じ確率で 1 つを引く。
+            public string[] activities;
             public float minSeconds;
             public float maxSeconds;
             public bool finishOnWake;
@@ -26,6 +27,9 @@ namespace SrdCompanion
 
         const string StepKey = "AvatarRoutine.Step";
         const string RemainingKey = "AvatarRoutine.Remaining";
+        const string ActivityKey = "AvatarRoutine.Activity";
+        // stand（立っている待機）は、AvatarGestures が待機のモード "normal" に登録している。
+        const string StandId = "stand";
 
         [SerializeField] AIAvatar aiAvatar;
         [SerializeField] ModelController modelController;
@@ -35,6 +39,8 @@ namespace SrdCompanion
 
         int index;
         float remaining;
+        // このステップで引いたアクティビティの id。
+        string current;
         bool running;
         bool ready;
         string face;
@@ -45,10 +51,11 @@ namespace SrdCompanion
             if (steps.Length == 0) return;
             index = PlayerPrefs.GetInt(StepKey, 0);
             remaining = PlayerPrefs.GetFloat(RemainingKey, -1f);
-            if (index < 0 || index >= steps.Length || remaining <= 0f || remaining > steps[index].maxSeconds) Enter(0);
+            current = PlayerPrefs.GetString(ActivityKey, "");
+            if (index < 0 || index >= steps.Length || remaining <= 0f || remaining > steps[index].maxSeconds || Array.IndexOf(steps[index].activities, current) < 0) Enter(0);
             activity.Changed.AddListener(OnActivityChanged);
             ready = true;
-            Debug.Log($"[AvatarRoutine] 日課 {steps.Length} ステップ（{string.Join("、", steps.Select(s => $"{s.activity} {s.minSeconds:F0}〜{s.maxSeconds:F0} 秒"))}）。ステップ {index + 1}、残り {remaining:F0} 秒から");
+            Debug.Log($"[AvatarRoutine] 日課 {steps.Length} ステップ（{string.Join("、", steps.Select(s => $"{string.Join(" か ", s.activities)} {s.minSeconds:F0}〜{s.maxSeconds:F0} 秒"))}）。ステップ {index + 1}（{current}）、残り {remaining:F0} 秒から");
         }
 
         void Update()
@@ -58,8 +65,8 @@ namespace SrdCompanion
             if (sleepMode && !running)
             {
                 running = true;
-                Debug.Log($"[AvatarRoutine] Sleep のモードになった。ステップ {index + 1}（{steps[index].activity}、残り {remaining:F0} 秒）");
-                _ = modelController.ChangeIdlingModeAsync(steps[index].activity);
+                Debug.Log($"[AvatarRoutine] Sleep のモードになった。ステップ {index + 1}（{current}、残り {remaining:F0} 秒）");
+                _ = modelController.ChangeIdlingModeAsync(ModeOf(current));
             }
             else if (!sleepMode && running)
             {
@@ -68,7 +75,7 @@ namespace SrdCompanion
                 // （オーナーの「70秒経つ度に問答無用で寝るのか?」）。作業と休憩は、残りの時間から続ける。
                 if (steps[index].finishOnWake) Enter((index + 1) % steps.Length);
                 Save();
-                Debug.Log($"[AvatarRoutine] Sleep のモードを出た。次はステップ {index + 1}（{steps[index].activity}、残り {remaining:F0} 秒）");
+                Debug.Log($"[AvatarRoutine] Sleep のモードを出た。次はステップ {index + 1}（{current}、残り {remaining:F0} 秒）");
                 _ = modelController.ChangeIdlingModeAsync("normal");
             }
             if (!running) return;
@@ -77,20 +84,24 @@ namespace SrdCompanion
             if (remaining > 0f) return;
             Enter((index + 1) % steps.Length);
             Save();
-            Debug.Log($"[AvatarRoutine] ステップ {index + 1}（{steps[index].activity}、{remaining:F0} 秒）");
-            _ = modelController.ChangeIdlingModeAsync(steps[index].activity);
+            Debug.Log($"[AvatarRoutine] ステップ {index + 1}（{current}、{remaining:F0} 秒）");
+            _ = modelController.ChangeIdlingModeAsync(ModeOf(current));
         }
 
         void Enter(int step)
         {
             index = step;
             remaining = UnityEngine.Random.Range(steps[step].minSeconds, Mathf.Max(steps[step].minSeconds, steps[step].maxSeconds));
+            current = steps[step].activities[UnityEngine.Random.Range(0, steps[step].activities.Length)];
         }
+
+        static string ModeOf(string id) => id == StandId ? "normal" : id;
 
         void Save()
         {
             PlayerPrefs.SetInt(StepKey, index);
             PlayerPrefs.SetFloat(RemainingKey, remaining);
+            PlayerPrefs.SetString(ActivityKey, current);
             PlayerPrefs.Save();
         }
 

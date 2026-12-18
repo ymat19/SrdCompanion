@@ -1,6 +1,7 @@
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using ChatdollKit.Model;
 using Cysharp.Threading.Tasks;
 using UniGLTF;
@@ -46,10 +47,11 @@ namespace SrdCompanion
                 // 設定したときに、同期レイヤーが動かすパス（Working、Sleeping など）を結び付ける。あとから置くと Animator.Rebind が要り、
                 // ModelController が動かし始めた状態とパラメーターが既定に戻る。
                 foreach (var prop in props) prop.SetParent(instance.transform, false);
+                var avatarProfile = AvatarProfile.Parse(profile.text);
+                AddPropConstraints(instance.transform, avatarProfile);
                 instance.GetComponent<Animator>().runtimeAnimatorController = animatorController;
                 modelController.ActivateAvatar(instance.gameObject, configureViseme: true);
                 instance.ShowMeshes();
-                var avatarProfile = AvatarProfile.Parse(profile.text);
                 avatarProfile.Apply(instance.gameObject);
                 // 表示と同じフレームで服を選ぶので、選ばない服が一瞬でも重なって描画されることはない。
                 screen.SetOutfits(instance.gameObject, avatarProfile);
@@ -59,6 +61,32 @@ namespace SrdCompanion
             {
                 Debug.LogError($"[AvatarBootstrap] VRM を読み込めなかった: {e}");
                 screen.ShowLoadError(e.Message);
+            }
+        }
+
+        // VRChat の Parent Constraint が付いていた家具のノード（AvatarProfile.Activity.constraints）に、Unity の ParentConstraint を
+        // 同じ source0 の Offset と Locked で付ける。VRChat の Constraint から Unity の Constraint へ移すライブラリやツールは無い
+        // （Modular Avatar の Convert Constraints と、VRChat SDK の自動変換は、どちらも Unity から VRChat への向き）。有効かどうかは、
+        // 家具のクリップの曲線（AnimatorBuilder が m_Active に結び付け直す）が決める。
+        static void AddPropConstraints(Transform root, AvatarProfile profile)
+        {
+            var animator = root.GetComponent<Animator>();
+            foreach (var c in profile.Sequences.SelectMany(a => a.constraints))
+            {
+                var node = root.Find(c.path);
+                var bone = animator.GetBoneTransform((HumanBodyBones)Enum.Parse(typeof(HumanBodyBones), c.bone));
+                if (node == null || bone == null)
+                {
+                    Debug.LogWarning($"[AvatarBootstrap] Constraint を付けるノード {c.path} か骨 {c.bone} が無い");
+                    continue;
+                }
+                var constraint = node.gameObject.AddComponent<UnityEngine.Animations.ParentConstraint>();
+                constraint.AddSource(new UnityEngine.Animations.ConstraintSource { sourceTransform = bone, weight = 1f });
+                constraint.SetTranslationOffset(0, c.positionOffset);
+                constraint.SetRotationOffset(0, c.rotationOffset);
+                constraint.weight = 1f;
+                constraint.locked = true;
+                constraint.constraintActive = false;
             }
         }
     }

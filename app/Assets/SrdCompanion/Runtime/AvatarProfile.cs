@@ -65,6 +65,9 @@ namespace SrdCompanion
             public float holdSec;
             // VRSuya の Animator Controller（VRSuya_AFK_ActionLayer.controller）の、このモードの遷移の値（秒。Fixed Duration）。
             public Transitions transitions;
+            // 家具の木の中で、VRChat の Parent Constraint が付いていたノード（飲むモードの缶を持つ右手）。AvatarBootstrap が Unity の
+            // ParentConstraint を付け、AnimatorBuilder が家具のクリップの曲線をそれに結び付け直す。
+            public PropConstraint[] constraints = Array.Empty<PropConstraint>();
 
             public bool HasSequence => !string.IsNullOrEmpty(intro) && !string.IsNullOrEmpty(loop) && !string.IsNullOrEmpty(outro);
             public bool HasProp => HasSequence && !string.IsNullOrEmpty(prop) && !string.IsNullOrEmpty(introObject) && !string.IsNullOrEmpty(loopObject) && !string.IsNullOrEmpty(outroObject);
@@ -90,10 +93,23 @@ namespace SrdCompanion
         }
 
         [Serializable]
+        public sealed class PropConstraint
+        {
+            // アバターのルートからのパス、source にする Humanoid の骨（HumanBodyBones の名前）、source0 の Offset。
+            public string path;
+            public string bone;
+            public Vector3 positionOffset;
+            public Vector3 rotationOffset;
+            // どこから取った値か。読む人のためだけの欄で、コードは使わない。
+            public string source;
+        }
+
+        [Serializable]
         public sealed class RoutineStep
         {
-            // activities の id。
-            public string activity;
+            // 候補のアクティビティ（activities の id）。ステップに入るたびに、同じ確率で 1 つを引く（オーナーの「ランダム性を持たせろ」。
+            // 確率は ChatdollKit の ModelController.AddIdleAnimation の既定の重み 1 と同じく等しくする）。
+            public string[] activities = Array.Empty<string>();
             // 長さ（分）。maxMinutes が minutes より大きければ、ステップに入るたびに、その間の一様な乱数で決める。
             public float minutes;
             public float maxMinutes;

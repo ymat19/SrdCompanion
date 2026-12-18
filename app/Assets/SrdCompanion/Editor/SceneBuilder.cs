@@ -629,6 +629,8 @@ namespace SrdCompanion.Editor
                 var skipClips = profile.Sequences.SelectMany(a => new[] { a.intro, a.loop, a.outro })
                     .Select(AnimatorBuilder.Load)
                     .Concat(profile.Sequences.Where(a => a.HasProp).SelectMany(a => new[] { a.introObject, a.loopObject, a.outroObject }).Select(AnimatorBuilder.LoadObject))
+                    // AnimatorBuilder が Generated に作った家具のクリップの複製（缶の Constraint の曲線を結び付け直したもの）も数えない。
+                    .Concat(settings.Controller.animationClips.Where(c => !c.isHumanMotion))
                     .ToArray();
                 foreach (var (_, clip, _) in seatedStates) CheckSeatedImport(clip);
                 // 家具の大きさは変えない。VRSuya のアバター別のプレハブは、Offset でそのアバターの大きさに合わせてあり、
@@ -756,8 +758,9 @@ namespace SrdCompanion.Editor
         static AvatarRoutine AddRoutine(Settings settings, GameObject avatar, AIAvatar aiAvatar, ModelController modelController, AvatarActivity activity)
         {
             var profile = AvatarProfile.Parse(settings.Profile.text);
-            var unknown = profile.routine.Where(s => !profile.Sequences.Any(a => a.id == s.activity)).Select(s => s.activity).ToArray();
-            if (unknown.Length > 0) throw new InvalidOperationException($"routine の activity {string.Join("、", unknown)} が activities に無い（Intro、Loop、Outro のあるものだけを書ける）");
+            var unknown = profile.routine.SelectMany(s => s.activities).Where(id => !profile.activities.Any(a => a.id == id)).ToArray();
+            if (unknown.Length > 0 || profile.routine.Any(s => s.activities.Length == 0))
+                throw new InvalidOperationException($"routine の activities に、activities に無い id（{string.Join("、", unknown)}）か、空のステップがある");
             var routine = avatar.AddComponent<AvatarRoutine>();
             Set(routine, ("aiAvatar", aiAvatar), ("modelController", modelController), ("activity", activity));
             var serialized = new SerializedObject(routine);
@@ -767,7 +770,9 @@ namespace SrdCompanion.Editor
             {
                 var step = profile.routine[i];
                 var element = steps.GetArrayElementAtIndex(i);
-                element.FindPropertyRelative("activity").stringValue = step.activity;
+                var ids = element.FindPropertyRelative("activities");
+                ids.arraySize = step.activities.Length;
+                for (var k = 0; k < step.activities.Length; k++) ids.GetArrayElementAtIndex(k).stringValue = step.activities[k];
                 element.FindPropertyRelative("minSeconds").floatValue = step.minutes * 60f;
                 element.FindPropertyRelative("maxSeconds").floatValue = Mathf.Max(step.minutes, step.maxMinutes) * 60f;
                 element.FindPropertyRelative("finishOnWake").boolValue = step.finishOnWake;

@@ -144,11 +144,37 @@ namespace SrdCompanion.Editor
             var layerIndex = controller.layers.Length - 1;
             foreach (var s in sequences)
             {
-                controller.SetStateEffectiveMotion(s.intro, LoadObject(s.activity.introObject), layerIndex);
-                controller.SetStateEffectiveMotion(s.loop, LoadObject(s.activity.loopObject), layerIndex);
-                controller.SetStateEffectiveMotion(s.outro, LoadObject(s.activity.outroObject), layerIndex);
+                controller.SetStateEffectiveMotion(s.intro, Rebound(LoadObject(s.activity.introObject), s.activity), layerIndex);
+                controller.SetStateEffectiveMotion(s.loop, Rebound(LoadObject(s.activity.loopObject), s.activity), layerIndex);
+                controller.SetStateEffectiveMotion(s.outro, Rebound(LoadObject(s.activity.outroObject), s.activity), layerIndex);
             }
             Debug.Log($"[AnimatorBuilder] 家具の同期レイヤー {PropLayerName}（レイヤー {layerIndex}）: マスクのパス {paths.Length} 個（{string.Join("、", paths)}）");
+        }
+
+        // VRChat の Parent Constraint（このプロジェクトに無い）を動かす曲線（IsActive と m_Enabled）を、AvatarBootstrap が同じノードに
+        // 付ける Unity の ParentConstraint の m_Active と m_Enabled に結び付け直した複製を、Generated に作る（設計 7a48b45f の 6）。
+        // キーの時刻と値は変えない。素材リポジトリのクリップは変えない。結び付け直す曲線が無ければ、元のクリップを返す。
+        static AnimationClip Rebound(AnimationClip clip, AvatarProfile.Activity activity)
+        {
+            var paths = activity.constraints.Select(c => c.path).ToHashSet();
+            var targets = AnimationUtility.GetCurveBindings(clip)
+                .Where(b => paths.Contains(b.path) && b.type != typeof(Transform) && b.type != typeof(GameObject) && (b.propertyName == "IsActive" || b.propertyName == "m_Enabled"))
+                .ToArray();
+            if (targets.Length == 0) return clip;
+            var copy = UnityEngine.Object.Instantiate(clip);
+            copy.name = clip.name;
+            foreach (var binding in targets)
+            {
+                var curve = AnimationUtility.GetEditorCurve(copy, binding);
+                AnimationUtility.SetEditorCurve(copy, binding, null);
+                var to = EditorCurveBinding.FloatCurve(binding.path, typeof(UnityEngine.Animations.ParentConstraint), binding.propertyName == "IsActive" ? "m_Active" : "m_Enabled");
+                AnimationUtility.SetEditorCurve(copy, to, curve);
+            }
+            var path = $"{SceneBuilder.GeneratedDirectory}/{clip.name}_Rebound.anim";
+            AssetDatabase.DeleteAsset(path);
+            AssetDatabase.CreateAsset(copy, path);
+            Debug.Log($"[AnimatorBuilder] {clip.name} の曲線 {targets.Length} 本（{string.Join("、", targets.Select(b => $"{b.path} {b.type.Name}.{b.propertyName}"))}）を ParentConstraint に結び付け直した");
+            return copy;
         }
 
         // 家具のクリップは Humanoid ではない（Transform と GameObject の m_IsActive の曲線）ので、Load の Humanoid の検査を当てない。
