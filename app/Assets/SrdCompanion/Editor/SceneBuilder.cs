@@ -237,6 +237,7 @@ namespace SrdCompanion.Editor
             Fill("activityLoopExtents", measured.LoopExtents, (p, v) => p.boundsValue = v);
             Fill("activityGrounds", measured.Grounds, (p, v) => p.floatValue = v);
             Fill("activitySeated", measured.Seated, (p, v) => p.boolValue = v);
+            Fill("activityPropLoopExtents", measured.PropLoopExtents, (p, v) => p.boundsValue = v);
             serialized.ApplyModifiedPropertiesWithoutUndo();
             return (srdManager, srdSwitch, fit, new SeatParts(measured.Seated.Any(s => s), furniture, seatPoint));
         }
@@ -542,6 +543,7 @@ namespace SrdCompanion.Editor
             public Bounds[] LoopExtents = Array.Empty<Bounds>();
             public bool[] Seated = Array.Empty<bool>();
             public float[] Grounds = Array.Empty<float>();
+            public Bounds[] PropLoopExtents = Array.Empty<Bounds>();
         }
 
         static Measured MeasureAvatar(Settings settings, Transform furniture, Transform seatPoint)
@@ -587,6 +589,7 @@ namespace SrdCompanion.Editor
                 var sequences = profile.Sequences;
                 (measured.Ids, measured.Extents, measured.LoopExtents, measured.Seated, measured.Grounds) =
                     (sequences.Select(a => a.id).ToArray(), new Bounds[sequences.Length], new Bounds[sequences.Length], sequences.Select(a => a.seated).ToArray(), new float[sequences.Length]);
+                measured.PropLoopExtents = new Bounds[sequences.Length];
                 var animator = instance.GetComponent<Animator>();
                 var origin = new GameObject("MeasureOrigin").transform;
                 origin.SetPositionAndRotation(instance.transform.position, instance.transform.rotation);
@@ -612,6 +615,30 @@ namespace SrdCompanion.Editor
                             // 寝る動きは、床を足の最低点に合わせる。範囲の下端は表示していない服も含めて体より 0.2 m 低く、下端に床を
                             // 合わせると浮いた（Item 69）。ほかは、ルート（座るものは家具の根）の高さ 0。
                             measured.Grounds[i] = a.groundAtFeet ? result.footMin : 0f;
+                            // 部屋の壁を置くために、家具と小道具の Loop の間の範囲も数える（Item 74 の設計の 5 節）。家具の木をアバターの
+                            // ルートの直下に置き、同期レイヤーで動かしたまま、アバターと合わせて数える。缶のように Constraint で手に付く
+                            // 小道具は、ビルド時には Constraint が評価されず、手の中の位置に来ないので数えない（手の中はアバターの範囲に入る）。
+                            if (a.HasProp && a.constraints.Length == 0)
+                            {
+                                var prop = AddProp(settings.AvatarName, LayerMask.NameToLayer(FurnitureLayer), a.prop);
+                                prop.transform.SetParent(instance.transform, false);
+                                prop.SetActive(true);
+                                animator.Rebind();
+                                try
+                                {
+                                    var withProp = a.seated
+                                        ? SrdViewSpaceFit.MeasureSeated(instance.gameObject, furniture, seatPoint, states, new[] { a.LoopState })
+                                        : SrdViewSpaceFit.MeasureSeated(instance.gameObject, origin, origin, states, new[] { a.LoopState });
+                                    measured.PropLoopExtents[i] = withProp.poseBounds;
+                                    Debug.Log($"[SRD] {a.id} の Loop の範囲（家具と小道具を含む）: {withProp.poseBounds.size:F3} m（最小 {withProp.poseBounds.min:F3}、最大 {withProp.poseBounds.max:F3}）");
+                                }
+                                finally
+                                {
+                                    UnityEngine.Object.DestroyImmediate(prop);
+                                    animator.SetInteger(AnimatorBuilderNames.ParameterName, 0);
+                                    animator.Rebind();
+                                }
+                            }
                             Debug.Log($"[SRD] {a.id} の範囲を数えた（{(a.seated ? "家具の根" : "アバターのルート")}の座標）: 全部 {result.bounds.size:F3} m（最小 {result.bounds.min:F3}、最大 {result.bounds.max:F3}）、"
                                 + $"Loop {result.poseBounds.size:F3} m（最小 {result.poseBounds.min:F3}、最大 {result.poseBounds.max:F3}）、床 {measured.Grounds[i]:F3} m");
                         }
