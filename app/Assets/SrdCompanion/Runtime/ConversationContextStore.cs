@@ -8,10 +8,12 @@ using UnityEngine;
 namespace SrdCompanion
 {
     // アプリを開き直しても前の会話の続きになるよう、バックエンド（AIAvatarKit）の会話の context_id を PlayerPrefs に残し、
-    // 次の起動の最初の要求に付ける。ChatdollKit の AIAvatarKitService は context_id をメモリにしか持たない。
-    // 付けるのは、ChatdollKit 自身が context_id を持っていない間（起動してから、最初に返事を受け取るまで）だけにする。
-    // 要求の customParameters は、ChatdollKit が付ける context_id を上書きするので、毎回付けると、ChatdollKit の context_id と
-    // contextTimeout（話さない間に会話を区切る）が効かなくなる。
+    // ChatdollKit の AIAvatarKitService が context_id を保持していない間の要求に付ける。AIAvatarKitService は context_id を
+    // メモリにしか持たず、contextTimeout（600 秒）で破棄し、返答を取り消した要求（ResponseType が Error）の context_id を残さない。
+    // 起動後の最初の要求だけに付けていたときは、10 分以上話さなかったあとに割り込みで返答を取り消し続けると、要求のたびに
+    // 新しい会話になり、取り消した発話が AI の会話に入らなかった（ビルド 503、Item 36）。aiavatar は、chat_histories に行の無い
+    // context_id を破棄して新しい会話を作るので、取り消した要求の context_id を残しても同じ会話にならない。
+    // ChatdollKit が context_id を保持している間は付けない。customParameters は、ChatdollKit が付ける context_id を上書きする。
     // 残す値は、成功した返事のたびに、そのときの context_id で書き直す。バックエンドが知らない context_id を送ったときは、
     // バックエンドが新しい context_id を返すので、それで書き直されて、新しい会話になる。
     public sealed class ConversationContextStore : MonoBehaviour
@@ -19,7 +21,7 @@ namespace SrdCompanion
         const string Key = "SrdCompanion.ContextId";
 
         AIAvatarKitService service;
-        // この起動で、返事の context_id を一度でも受け取ったか。受け取ったあとは ChatdollKit の context_id に任せる。
+        // この起動で、返事の context_id を一度でも受信したか。付けた理由をログに出すためだけに使う。
         bool received;
 
         void Start()
@@ -41,7 +43,7 @@ namespace SrdCompanion
 
         Dictionary<string, object> Attach(Dictionary<string, object> payloads)
         {
-            if (received || !string.IsNullOrEmpty(service.GetContextId())) return payloads;
+            if (!string.IsNullOrEmpty(service.GetContextId())) return payloads;
             var saved = PlayerPrefs.GetString(Key, string.Empty);
             if (string.IsNullOrEmpty(saved)) return payloads;
             payloads ??= new Dictionary<string, object>();
@@ -49,7 +51,7 @@ namespace SrdCompanion
             parameters["context_id"] = saved;
             payloads[service.CustomParameterKey] = parameters;
             // context_id は会話の鍵なので、ログには有無と長さだけを出す。
-            Debug.Log($"[ConversationContextStore] 前の起動の context_id（{saved.Length} 文字）を要求に付けた");
+            Debug.Log($"[ConversationContextStore] 保存した context_id（{saved.Length} 文字）を要求に付けた（{(received ? "ChatdollKit の context_id が空になったあと" : "起動してから、返事を受信する前")}）");
             return payloads;
         }
 
