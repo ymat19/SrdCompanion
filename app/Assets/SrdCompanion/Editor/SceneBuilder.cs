@@ -497,7 +497,7 @@ namespace SrdCompanion.Editor
                 }
                 if (seated.Length == 0) return (extent, new Bounds(), Vector3.zero, Array.Empty<string>(), Vector3.zero, Vector3.zero, 0f, sleepExtent);
                 // 表情は、上で全部を 100 にしたまま数える。
-                var (seatedExtent, seatedCenter, hands, head, headRadius) = SrdViewSpaceFit.MeasureSeated(instance.gameObject, furniture, seatPoint, seated.Select((g, i) => (g.name, seatedClips[i])));
+                var (seatedExtent, seatedCenter, hands, head, headRadius) = SrdViewSpaceFit.MeasureSeated(instance.gameObject, furniture, seatPoint, seated.Select((g, i) => (g.name, seatedClips[i], profile.BaseParamOf(g))));
                 Debug.Log($"[SRD] 座る身振りの範囲を数えた（ビルド時、{watch.ElapsedMilliseconds} ms）: {seatedExtent.size:F3} m（最小 {seatedExtent.min:F3}、最大 {seatedExtent.max:F3}、座ったアバターの中ほど {seatedCenter:F3}、"
                     + $"両手の中ほど {hands:F3}、Head {head:F3}、Head の Radius {headRadius:F3}。家具の根の座標）");
                 return (extent, seatedExtent, seatedCenter, seated.Select(g => g.name).ToArray(), hands, head, headRadius, sleepExtent);
