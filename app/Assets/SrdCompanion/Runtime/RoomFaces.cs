@@ -4,10 +4,9 @@ using UnityEngine.Rendering;
 namespace SrdCompanion
 {
     // ELF-MN1 と端末の画面に映す部屋（Room.prefab の根）。部屋は世界に固定し、View Space の箱は、それをのぞく窓として動く
-    // （Item 74 の設計の 5 節）。部屋の 4 面（Unity の Quad。表は -Z を向く）を、SrdViewSpaceFit が求めた範囲（部屋の根の座標の m）の
-    // 奥・左・右・下の面に置き、スポットと面ごとの環境光を当てる。
-    // 並びは Sony の PortraitSRDisplayBox（壁 3 面と床。箱と同じ寸法）と同じだが、そのメッシュには UV が無く
-    // テクスチャを貼れないので使わない。
+    // （Item 74 の設計の 5 節）。奥の壁と床（Unity の Quad。表は -Z を向く）を、SrdViewSpaceFit が求めた範囲（部屋の根の座標の m）の
+    // 奥と下の面に置き、スポットと面ごとの環境光を当てる。左右の壁は置かない（オーナーの「左右の壁そもそもいらねえだろ」）。
+    // Sony の PortraitSRDisplayBox（壁 3 面と床。箱と同じ寸法）を使わないのは、そのメッシュに UV が無く、テクスチャを貼れないため。
     public sealed class RoomFaces : MonoBehaviour
     {
         // 立っている倍率のとき、ELF-MN1 の箱の幅に並べる壁紙の枚数（柄の見た目の大きさを、アバターに対する比で決めるため）。
@@ -22,10 +21,12 @@ namespace SrdCompanion
         // 掛けて range にする係数。
         [SerializeField] float spotRangePerDistance;
 
-        // boxMin と boxMax は部屋の根の座標（m）。壁紙は 1 m あたり wallTilesPerMeter 枚、床は floorTextureSize m に 1 枚並べる。
+        // boxMin と boxMax は部屋の根の座標（m）。litMin と litMax は、アバターが動く範囲（同じ座標）で、スポットの向きと届く距離を
+        // これで決める。部屋は上と左右へ大きく広げるので、部屋の大きさで決めると、スポットが壁の高い所を向いた。
+        // 壁紙は 1 m あたり wallTilesPerMeter 枚、床は floorTextureSize m に 1 枚並べる。
         // 部屋が世界に固定なので、倍率が変わると、壁紙と床の柄もアバターと同じ比で大きさを変える（オーナーの「なんで壁紙は
         // 変化ないんだよ」）。
-        public void Fit(Transform watcher, Vector3 boxMin, Vector3 boxMax, float wallTilesPerMeter)
+        public void Fit(Transform watcher, Vector3 boxMin, Vector3 boxMax, Vector3 litMin, Vector3 litMax, float wallTilesPerMeter)
         {
             var room = transform;
             var size = boxMax - boxMin;
@@ -33,8 +34,6 @@ namespace SrdCompanion
             var floor = 1f / floorTextureSize;
             var center = (boxMin + boxMax) / 2f;
             Place(room.Find("Back"), new Vector3(center.x, center.y, boxMax.z), Quaternion.identity, new Vector2(size.x, size.y), new Vector2(size.x, size.y) * wall);
-            Place(room.Find("Left"), new Vector3(boxMin.x, center.y, center.z), Quaternion.Euler(0f, -90f, 0f), new Vector2(size.z, size.y), new Vector2(size.z, size.y) * wall);
-            Place(room.Find("Right"), new Vector3(boxMax.x, center.y, center.z), Quaternion.Euler(0f, 90f, 0f), new Vector2(size.z, size.y), new Vector2(size.z, size.y) * wall);
             Place(room.Find("Floor"), new Vector3(center.x, boxMin.y, center.z), Quaternion.Euler(90f, 0f, 0f), new Vector2(size.x, size.z), new Vector2(size.x, size.z) * floor);
 
             // スポットは、合わせたときの見る人の位置（SRD の WatcherCamera）から、奥の壁の上から 3 分の 1 の高さへ向け、
@@ -42,17 +41,17 @@ namespace SrdCompanion
             // 上の辺に置くと、奥の壁の上端に近すぎて、そこだけ白く飛んだ。
             var spot = room.Find("Spot").GetComponent<Light>();
             spot.transform.position = watcher.position;
-            spot.transform.localRotation = Quaternion.LookRotation(new Vector3(center.x, boxMin.y + 0.7f * size.y, boxMax.z) - spot.transform.localPosition);
-            spot.range = spotRangePerDistance * Vector3.Distance(spot.transform.localPosition, new Vector3(center.x, boxMin.y, boxMax.z));
+            var litCenter = (litMin.x + litMax.x) / 2f;
+            spot.transform.localRotation = Quaternion.LookRotation(new Vector3(litCenter, litMin.y + 0.7f * (litMax.y - litMin.y), boxMax.z) - spot.transform.localPosition);
+            spot.range = spotRangePerDistance * Vector3.Distance(spot.transform.localPosition, new Vector3(litCenter, litMin.y, boxMax.z));
 
-            // 壁は、R3 の暖かい白をそのまま環境光にする（左右の壁は、見る人の側からの光がほとんど当たらず、明るさを
-            // 環境光で決めるため）。床は、色だけを暖かい白にし、明るさはシーンの既定の環境光（Skybox）にそろえる（床は
+            // 壁は、R3 の暖かい白をそのまま環境光にする。床は、色だけを暖かい白にし、明るさはシーンの既定の環境光（Skybox）にそろえる（床は
             // sun にも照らされ、#E8E0E4 をそのまま足すと白く飛んだ）。Renderer に環境光を保存する欄は無いので、
             // CustomProvided の光のプローブに、つなぐたびに渡す。
             var wallAmbient = new SphericalHarmonicsL2();
             wallAmbient.AddAmbientLight(roomAmbient);
             var floorAmbient = FloorAmbient(roomAmbient);
-            foreach (var (face, sh) in new[] { ("Back", wallAmbient), ("Left", wallAmbient), ("Right", wallAmbient), ("Floor", floorAmbient) })
+            foreach (var (face, sh) in new[] { ("Back", wallAmbient), ("Floor", floorAmbient) })
             {
                 var block = new MaterialPropertyBlock();
                 block.CopySHCoefficientArraysFrom(new[] { sh });

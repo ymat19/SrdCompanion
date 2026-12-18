@@ -50,7 +50,7 @@ namespace SrdCompanion
         // アバターのルートの座標での、立っている待機と身振りの 1 周の範囲。
         [SerializeField] Bounds extent;
 
-        // ELF-MN1 の中の部屋（奥と左右の壁と床）。SceneBuilder が Presence の子に置く。
+        // ELF-MN1 の中の部屋（奥の壁と床）。SceneBuilder が Presence の子に置く。
         [SerializeField] RoomFaces room;
 
         // 椅子の SeatPoint を持つ家具の根（シーンのルート。世界に固定）。座るアクティビティの範囲は、この座標で数える。
@@ -262,8 +262,8 @@ namespace SrdCompanion
             litActivity = null;
             LightProp();
             FitShadows(presence, watcher, boxMin, boxMax, ShadowResolution.High);
-            // Shadow Distance は、見る人から箱の最も遠い角までか、部屋の対角線のうち長い方の 2 倍にし、倍率に比例させる。
-            QualitySettings.shadowDistance = Mathf.Max(QualitySettings.shadowDistance, 2f * Vector3.Distance(roomMin, roomMax));
+            // Shadow Distance は、見る人から箱の最も遠い角までか、広げる前の部屋の対角線のうち長い方の 2 倍にし、倍率に比例させる。
+            QualitySettings.shadowDistance = Mathf.Max(QualitySettings.shadowDistance, 2f * Vector3.Distance(litMin, litMax));
             shadowDistancePerScale = QualitySettings.shadowDistance / scale;
             arranged = true;
         }
@@ -390,7 +390,10 @@ namespace SrdCompanion
 
         // 部屋を世界に固定する（Item 74 の設計の 5 節）。全部のアクティビティの範囲と、Loop の間の家具と小道具の範囲の外側に、
         // Headroom と同じ余白（身長の 10%）で壁を置く。窓（箱）の全部の位置と倍率について、見る人の既定の位置から見える範囲の外に、
-        // 奥の壁の上端、床の手前の端、左右の壁を置く。
+        // 奥の壁の上端、床の手前の端、奥の壁と床の左右の端を置く。左右の壁は置かない（RoomFaces）。そのうえで、奥の壁と床を、
+        // 上と左右へ、最も大きい窓の SpaceAroundWindows 倍まで広げる。窓が想定より引いても、壁と床の端が見えないようにするため
+        // である（オーナーの「上と左右に十分な空間が広がってるようにすれば底面さえ固定すればどれだけカメラを引いても破綻しないはずだ」）。
+        const float SpaceAroundWindows = 10f;
         void FixRoom(Vector3 propMin, Vector3 propMax)
         {
             var (min, max) = (standMin, standMax);
@@ -403,10 +406,12 @@ namespace SrdCompanion
             var (left, right) = (min.x - margin, max.x + margin);
             var w = watcher.localPosition * unit;
             var candidates = new List<(float scale, Vector3 feet)> { (standingScale, standingFeet) };
+            var largestWindow = 0f;
             for (var i = 0; i < activityIds.Length; i++) candidates.Add((loopScales[i], loopFeet[i]));
             foreach (var (s, f) in candidates)
             {
                 var origin = f - boxFloor * s;
+                largestWindow = Mathf.Max(largestWindow, Mathf.Max(boxSize.x, boxSize.y) * s);
                 front = Mathf.Min(front, Mathf.Min(origin.z + boxMin.z * unit * s, min.z) - margin);
                 // 箱を床より下げた窓では、パネルの下の辺を通る視線が、箱の手前の面より手前で床に当たる。床を見る人の足元まで延ばす。
                 front = Mathf.Min(front, origin.z + w.z * s);
@@ -414,7 +419,7 @@ namespace SrdCompanion
                 var edge = origin + new Vector3(0f, boxMax.y, boxMax.z) * unit * s;
                 var t = (back - eye.z) / (edge.z - eye.z);
                 top = Mathf.Max(top, eye.y + t * (edge.y - eye.y) + margin);
-                // パネルの左右の辺を通る視線が奥の壁に当たる点より外に、左右の壁を置く。辺の上の点は、見る人に近い手前の下の角ほど
+                // パネルの左右の辺を通る視線が奥の壁に当たる点より外に、奥の壁と床の左右の端を置く。辺の上の点は、見る人に近い手前の下の角ほど
                 // 奥の壁で外へ広がるので、手前の下と奥の上の両方の角で求める。
                 foreach (var corner in new[] { new Vector2(boxMin.y, boxMin.z), new Vector2(boxMax.y, boxMax.z) })
                 {
@@ -424,7 +429,9 @@ namespace SrdCompanion
                     right = Mathf.Max(right, eye.x + k * (origin.x + boxMax.x * unit * s - eye.x) + margin);
                 }
             }
-            (roomMin, roomMax) = (new Vector3(left, standGround, front), new Vector3(right, top, back));
+            (litMin, litMax) = (new Vector3(left, standGround, front), new Vector3(right, top, back));
+            var reach = SpaceAroundWindows * largestWindow;
+            (roomMin, roomMax) = (new Vector3(left - reach, standGround, front), new Vector3(right + reach, top + reach, back));
             room.gameObject.SetActive(connected);
             screenRoom.gameObject.SetActive(!connected);
             var fixedRoom = Room.transform;
@@ -432,11 +439,13 @@ namespace SrdCompanion
             fixedRoom.SetPositionAndRotation(Vector3.zero, frame);
             fixedRoom.localScale = Vector3.one;
             var tilesPerMeter = Room.WallpaperTilesAcross / (boxSize.x * standingScale);
-            Room.Fit(watcher, roomMin, roomMax, tilesPerMeter);
-            Debug.Log($"[SRD] 部屋を置いた（frame の座標、m）: {roomMin:F3}〜{roomMax:F3}、大きさ {roomMax - roomMin:F3}、余白 {margin:F3}、壁紙 1 枚 {1f / tilesPerMeter:F3} m");
+            Room.Fit(watcher, roomMin, roomMax, litMin, litMax, tilesPerMeter);
+            Debug.Log($"[SRD] 部屋を置いた（frame の座標、m）: {roomMin:F3}〜{roomMax:F3}（広げる前 {litMin:F3}〜{litMax:F3}）、余白 {margin:F3}、壁紙 1 枚 {1f / tilesPerMeter:F3} m");
         }
 
         Vector3 roomMin, roomMax;
+        // アバターが動く範囲と、どの窓からも見える範囲を覆う部屋（上と左右へ広げる前）。スポットと影の距離は、これで決める。
+        Vector3 litMin, litMax;
 
         // アクティビティが替わったフレームで、その家具の木に、いまの部屋の床と同じ環境光を当てる。家具の木はアバターの子で、部屋の
         // 子ではないので、部屋の光が届かない。
