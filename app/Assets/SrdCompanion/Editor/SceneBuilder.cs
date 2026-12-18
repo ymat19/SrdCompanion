@@ -124,9 +124,10 @@ namespace SrdCompanion.Editor
             var (srdManager, srdSwitch, fit, seatParts, sleepExtent) = AddSpatialRealityDisplay(camera, settings);
             UnityEventTools.AddPersistentListener(srdSwitch.ConnectionChanged, screen.OnDisplayConnectionChanged);
             UnityEventTools.AddPersistentListener(srdSwitch.ConnectionChanged, fit.OnDisplayConnectionChanged);
-            var seat = AddSeat(seatParts, framing, screen, brain);
+            var screenRoom = AddScreenRoom();
+            var seat = AddSeat(seatParts, framing, screen, brain, screenRoom);
             UnityEventTools.AddPersistentListener(srdSwitch.ConnectionChanged, seat.OnDisplayConnectionChanged);
-            var sleep = AddSleep(settings, aiAvatar, modelController, framing, camera, fit, sleepExtent);
+            var sleep = AddSleep(settings, aiAvatar, modelController, framing, camera, fit, sleepExtent, screenRoom);
             UnityEventTools.AddPersistentListener(srdSwitch.ConnectionChanged, sleep.OnDisplayConnectionChanged);
             UnityEventTools.AddPersistentListener(srdSwitch.DeviceModelUnreadable, screen.OnDeviceModelUnreadable);
             var lookAt = AddLookAt(camera, srdManager, settings);
@@ -235,7 +236,7 @@ namespace SrdCompanion.Editor
                 keyboardPoint = Child(furniture, "KeyboardPoint", furniture.gameObject.layer);
                 keyboardPoint.localPosition = measured.hands;
             }
-            return (srdManager, srdSwitch, fit, new SeatParts(measured.seatedStates, furniture, seatPoint, cameraPoint, keyboardPoint, measured.headRadius, room), measured.sleepExtent);
+            return (srdManager, srdSwitch, fit, new SeatParts(measured.seatedStates, furniture, seatPoint, cameraPoint, keyboardPoint, measured.headRadius, room, measured.seatedExtent), measured.sleepExtent);
         }
 
         sealed class SeatParts
@@ -244,10 +245,11 @@ namespace SrdCompanion.Editor
             public readonly Transform Furniture, SeatPoint, CameraPoint, KeyboardPoint;
             public readonly float HeadRadius;
             public readonly RoomFaces Room;
+            public readonly Bounds SeatedExtent;
 
-            public SeatParts(string[] seatedStates, Transform furniture, Transform seatPoint, Transform cameraPoint, Transform keyboardPoint, float headRadius, RoomFaces room)
+            public SeatParts(string[] seatedStates, Transform furniture, Transform seatPoint, Transform cameraPoint, Transform keyboardPoint, float headRadius, RoomFaces room, Bounds seatedExtent)
             {
-                (SeatedStates, Furniture, SeatPoint, CameraPoint, KeyboardPoint, HeadRadius, Room) = (seatedStates, furniture, seatPoint, cameraPoint, keyboardPoint, headRadius, room);
+                (SeatedStates, Furniture, SeatPoint, CameraPoint, KeyboardPoint, HeadRadius, Room, SeatedExtent) = (seatedStates, furniture, seatPoint, cameraPoint, keyboardPoint, headRadius, room, seatedExtent);
             }
         }
 
@@ -255,7 +257,7 @@ namespace SrdCompanion.Editor
         // CinemachineRotationComposer と CinemachineGroupFraming を付け、CinemachineTargetGroup（メンバーは AvatarSeat が
         // アバターを読み込んだあとに入れる）を撮る。Group Framing、Rotation Composer、Brain の設定は、どれも Cinemachine の既定値の
         // まま使う。
-        static AvatarSeat AddSeat(SeatParts parts, CameraFraming framing, CompanionScreen screen, CinemachineBrain brain)
+        static AvatarSeat AddSeat(SeatParts parts, CameraFraming framing, CompanionScreen screen, CinemachineBrain brain, ScreenRoom screenRoom)
         {
             var targetGroup = new GameObject("SeatedTargetGroup").AddComponent<CinemachineTargetGroup>();
             var seatedCamera = new GameObject("SeatedCamera").AddComponent<CinemachineCamera>();
@@ -276,16 +278,29 @@ namespace SrdCompanion.Editor
                 ("screen", screen),
                 ("brain", brain),
                 ("seatedCamera", seatedCamera),
-                ("targetGroup", targetGroup));
+                ("targetGroup", targetGroup),
+                ("seatedExtent", parts.SeatedExtent),
+                ("screenPresence", screenRoom.Presence),
+                ("screenRoom", screenRoom.Room),
+                ("screenWatcher", screenRoom.Watcher),
+                ("boxMin", screenRoom.BoxMin),
+                ("boxMax", screenRoom.BoxMax));
             return seat;
         }
 
-        // 会話が無い間の寝る動き（Item 69）。端末の画面で寝ている間は、ELF-MN1 と同じ部屋（Room.prefab の 2 つ目のインスタンス）を、
-        // ELF-MN1 の見る人の既定の位置から見る。接続していない間はプラグインから箱の寸法が得られないので、Sony のプラグインの
+        // 端末の画面の部屋。ELF-MN1 と同じ部屋（Room.prefab の 2 つ目のインスタンス）で、寝ている間（AvatarSleep、Item 69）と
+        // 座っている間（AvatarSeat、Item 64）に使う。接続していない間はプラグインから箱の寸法が得られないので、Sony のプラグインの
         // Portrait の既定の寸法（SRDSettings.SRDDeviceInfo.GetDefaultBodyBounds）をここで読む。SRDSettings は internal なので、
         // リフレクションで読む（公開の API に、接続の前に寸法を返すものが無い）。見る人の位置は、PortraitSRDisplayManager の
         // プレハブの WatcherAnchor（マネージャーの子）の位置と向きを、そのまま screenPresence の子に置く。
-        static AvatarSleep AddSleep(Settings settings, ChatdollKit.AIAvatar aiAvatar, ModelController modelController, CameraFraming framing, Camera camera, SrdViewSpaceFit fit, Bounds sleepExtent)
+        sealed class ScreenRoom
+        {
+            public Transform Presence, Watcher;
+            public RoomFaces Room;
+            public Vector3 BoxMin, BoxMax;
+        }
+
+        static ScreenRoom AddScreenRoom()
         {
             var srd = typeof(SRD.Core.PortraitSRDManager).Assembly;
             var deviceInfo = srd.GetType("SRD.Utils.SRDSettings+SRDDeviceInfo", true);
@@ -310,7 +325,13 @@ namespace SrdCompanion.Editor
             screenWatcher.SetLocalPositionAndRotation(anchorPosition, anchorRotation);
             screenPresence.gameObject.SetActive(false);
             Debug.Log($"[SceneBuilder] 端末の画面の部屋: 箱 {boxMin:F4}〜{boxMax:F4}（Sony の Portrait の既定の寸法）、見る人 {anchorPosition:F3} {anchorRotation.eulerAngles:F1}");
+            return new ScreenRoom { Presence = screenPresence, Room = screenRoom, Watcher = screenWatcher, BoxMin = boxMin, BoxMax = boxMax };
+        }
 
+        // 会話が無い間の寝る動き（Item 69）。端末の画面で寝ている間は、ELF-MN1 と同じ部屋（AddScreenRoom）を、
+        // ELF-MN1 の見る人の既定の位置から見る。
+        static AvatarSleep AddSleep(Settings settings, ChatdollKit.AIAvatar aiAvatar, ModelController modelController, CameraFraming framing, Camera camera, SrdViewSpaceFit fit, Bounds sleepExtent, ScreenRoom screenRoom)
+        {
             var sleep = new GameObject(nameof(AvatarSleep)).AddComponent<AvatarSleep>();
             Set(sleep,
                 ("aiAvatar", aiAvatar),
@@ -320,11 +341,11 @@ namespace SrdCompanion.Editor
                 ("framing", framing),
                 ("screenCamera", camera),
                 ("sleepExtent", sleepExtent),
-                ("screenPresence", screenPresence),
-                ("screenRoom", screenRoom),
-                ("screenWatcher", screenWatcher),
-                ("boxMin", boxMin),
-                ("boxMax", boxMax));
+                ("screenPresence", screenRoom.Presence),
+                ("screenRoom", screenRoom.Room),
+                ("screenWatcher", screenRoom.Watcher),
+                ("boxMin", screenRoom.BoxMin),
+                ("boxMax", screenRoom.BoxMax));
             return sleep;
         }
 

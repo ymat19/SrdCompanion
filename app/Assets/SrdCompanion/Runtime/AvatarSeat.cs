@@ -48,9 +48,15 @@ namespace SrdCompanion
         // 椅子の座面の Collider（SceneBuilder.AddSeatCollider）と、それを足すアバターの VRMSpringBone（エプロンの帯、スカートなど）。
         VRM.VRMSpringBoneColliderGroup seatCollider;
         VRM.VRMSpringBone[] springs;
-        // 端末の画面に出す部屋（Room.prefab の複製）と、そのスポットを向ける点。最初に座ったときに作る。
-        RoomFaces screenRoom;
-        Transform screenRoomWatcher;
+        // 端末の画面の部屋。AvatarSleep（Item 69）と同じ、SceneBuilder が置いた Room.prefab の 2 つ目のインスタンスと、
+        // Sony のプラグインの Portrait の既定の箱の寸法、見る人の既定の位置（WatcherAnchor）である。
+        [SerializeField] Transform screenPresence;
+        [SerializeField] RoomFaces screenRoom;
+        [SerializeField] Transform screenWatcher;
+        [SerializeField] Vector3 boxMin;
+        [SerializeField] Vector3 boxMax;
+        // 座る身振りの範囲（家具の根の座標。SrdViewSpaceFit と同じ値）。
+        [SerializeField] Bounds seatedExtent;
 
         // AvatarBootstrap.AvatarReady から受ける。
         public void Setup(GameObject avatar)
@@ -167,7 +173,8 @@ namespace SrdCompanion
             var pitch = SeatedCameraPitch * Mathf.Deg2Rad;
             var start = aim + (flat.normalized * Mathf.Cos(pitch) + Vector3.up * Mathf.Sin(pitch)) * flat.magnitude;
             seatedCamera.transform.SetPositionAndRotation(start, Quaternion.LookRotation(aim - start));
-            ShowScreenRoom(start);
+            // ELF-MN1 で座っている間と同じく、座る身振りの範囲が箱に収まる倍率で部屋を置く。
+            AvatarSleep.PlaceScreenRoom(screenPresence, screenRoom, screenWatcher, boxMin, boxMax, boxMax - boxMin, seatedExtent, furniture.localToWorldMatrix);
             seatedCamera.Lens = LensSettings.FromCamera(brain.GetComponent<Camera>());
             seatedCamera.gameObject.SetActive(true);
             brain.enabled = true;
@@ -175,32 +182,9 @@ namespace SrdCompanion
             onScreen = true;
         }
 
-        // 端末の画面にも、ELF-MN1 と同じ Room.prefab の床と壁を、座っている間だけ出す。部屋の無い Skybox を背にすると、カメラが
-        // 見下ろすほど Skybox の下の半球が単色に映り、見下ろさないと机の下の脚が宙に浮いて映った（croaker の見た目のレビュー）。
-        // 寸法は、ELF-MN1 の座っている間の部屋（View Space の箱 × SRDViewSpaceScale。ローカルの確認で幅 1.7、高さ 3.2、奥行 1.5 m）に
-        // そろえた。奥の壁は、カメラから見てアバターの向こう側に置く。
-        void ShowScreenRoom(Vector3 cameraAt)
-        {
-            var floor = new Vector3(keyboardPoint.position.x, seatPoint.position.y, keyboardPoint.position.z);
-            var away = Vector3.ProjectOnPlane(floor - cameraAt, Vector3.up).normalized;
-            if (screenRoom == null)
-            {
-                var anchor = new GameObject("ScreenRoom").transform;
-                screenRoom = Instantiate(room, anchor);
-                screenRoom.gameObject.SetActive(true);
-                screenRoomWatcher = new GameObject("ScreenRoomWatcher").transform;
-                screenRoomWatcher.SetParent(anchor, false);
-            }
-            var root = screenRoom.transform.parent;
-            root.SetPositionAndRotation(floor, Quaternion.LookRotation(away));
-            root.gameObject.SetActive(true);
-            screenRoomWatcher.position = cameraAt;
-            screenRoom.Fit(screenRoomWatcher, new Vector3(-0.9f, 0f, -0.75f), new Vector3(0.9f, 3.2f, 0.75f), 1f);
-        }
-
         void LeaveScreen(bool hideFurniture)
         {
-            if (screenRoom != null) screenRoom.transform.parent.gameObject.SetActive(false);
+            screenPresence.gameObject.SetActive(false);
             brain.enabled = false;
             seatedCamera.gameObject.SetActive(false);
             framing.Restore();
