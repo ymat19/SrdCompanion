@@ -158,8 +158,9 @@ async def web_research(announced: bool = True, gestured: bool = True) -> AsyncGe
     # Progress」（documents/tools.md）で、yield した文を話させる。前置きに調べ物の身振りのタグが無かった回は、タグも
     # yield し、アプリが調べ物のモーションを始める。announced と gestured の既定値を True にするのは、arguments が "{}" の
     # 古い relay と組み合わさったときに、TypeError にせず、以前の動作にするため。
+    # 前置きの文が無くタグだけを書いた回（announced が False で gestured が True）は、タグを付けずに前置きだけを話す。
     if not announced:
-        yield RESEARCH_TAG + RESEARCH_PREAMBLE
+        yield RESEARCH_PREAMBLE if gestured else RESEARCH_TAG + RESEARCH_PREAMBLE
     elif not gestured:
         yield RESEARCH_TAG
     # 空の dict を返すと、AIAvatarKit は続きを要求しない。
