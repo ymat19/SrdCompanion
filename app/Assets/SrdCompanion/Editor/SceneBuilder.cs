@@ -367,7 +367,6 @@ namespace SrdCompanion.Editor
         // VRSuya の「VRChat AFK 3種セット」（素材リポジトリの booth/。assets.txt が要る物だけを写す）。
         const string AfkDirectory = "Assets/VRSuya/AFK";
         const string AfkObjectController = AfkDirectory + "/Controller/VRSuya_AFK_FXLayer_Object.controller";
-        const string NotebookMaterial = "VRSuya_AFK_Notebook";
 
         // 机と椅子のモック（Item 62）。素材を選ぶ前なので、Unity の Cube（マニュアル「Primitive and placeholder objects」）で作り、
         // 寸法を IKEA の製品ページの値に合わせる。机は TORALD（幅 0.65 m、奥行 0.40 m、高さ 0.75 m、天板の下の空き 0.65 m）、
@@ -432,12 +431,10 @@ namespace SrdCompanion.Editor
                 if (mode == "Sleeping" || mode == "Drinking") t.gameObject.SetActive(false);
                 else if (t != afk.transform && !IsUnder(t, afk.transform, "Sleeping") && !IsUnder(t, afk.transform, "Drinking")) t.gameObject.SetActive(true);
             }
-            var noEmission = NotebookWithoutEmission();
             foreach (var renderer in afk.GetComponentsInChildren<Renderer>(true))
             {
                 // 環境光は、RoomFaces.LightFurniture が床と同じ値を渡す。
                 renderer.lightProbeUsage = UnityEngine.Rendering.LightProbeUsage.CustomProvided;
-                renderer.sharedMaterials = renderer.sharedMaterials.Select(m => m != null && m.name == NotebookMaterial ? noEmission : m).ToArray();
                 // プレハブの SkinnedMeshRenderer の bounds は 2 m 角で、座る範囲（MeasureSeated）を大きく数えた。メッシュの bounds にする。
                 if (renderer is SkinnedMeshRenderer skinned && skinned.sharedMesh != null) skinned.localBounds = skinned.sharedMesh.bounds;
             }
@@ -456,20 +453,6 @@ namespace SrdCompanion.Editor
             for (var p = t; p != null && p != root; p = p.parent)
                 if (p.parent == root && p.name == modeName) return true;
             return false;
-        }
-
-        // VRSuya のノートパソコンのマテリアルの複製で、lilToon の Emission を切ったもの。元のマテリアルのままでは、キーボードの面と
-        // 画面の板の裏が真っ白に描かれた（Item 64 の見た目のレビュー 2 回目）。Reflection と Backlight を切っても直らず、Emission だけを
-        // 切ると、キーボード、画面の板、ロゴが描かれた。Emission のテクスチャはキーの文字だけが白く、白く飛ぶ理由は特定していない。
-        static Material NotebookWithoutEmission()
-        {
-            var path = $"{AfkDirectory}/Material/Working/{NotebookMaterial}.mat";
-            var source = AssetDatabase.LoadAssetAtPath<Material>(path)
-                ?? throw new InvalidOperationException($"VRSuya のノートパソコンのマテリアル {path} を読めない");
-            var copy = new Material(source) { name = NotebookMaterial };
-            copy.SetFloat("_UseEmission", 0f);
-            AssetDatabase.CreateAsset(copy, GeneratedDirectory + "/" + NotebookMaterial + "_NoEmission.mat");
-            return copy;
         }
 
         static Transform Child(Transform parent, string name, int layer)
