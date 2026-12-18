@@ -81,6 +81,10 @@ namespace SrdCompanion
         Vector3 boxFloor;
         Vector3 standingFeet;
         Vector3 seatedFeet;
+        Vector3 seatedLoopFeet;
+        // いま箱の床の中ほどに重ねている点と、その変化の速さ（Mathf.SmoothDamp と同じく Vector3.SmoothDamp で変える）。
+        Vector3 feet;
+        Vector3 feetVelocity;
         float standingScale;
         float seatedScale;
         float seatedLoopScale;
@@ -184,11 +188,14 @@ namespace SrdCompanion
                 var half = Vector3.Max(max - center, center - min);
                 seatedScale = Mathf.Max(standingScale, 2f * half.x / box.x, (max.y - center.y) * (1f + Headroom) / box.y, 2f * half.z / box.z);
                 // Loop の倍率は、既定の倍率との大きい方を取らない。座ってタイピングしている間は、立っているときより寄ってよい。
-                // 中ほどは全部の範囲と同じにし、Loop に入っても、出ても、箱の中ほどを動かさない。
+                // 中ほどは Loop の範囲の幅と奥行の中ほどにする（Item 74 の設計の 5 節）。全部の範囲の中ほどのまま Loop の範囲を収めると、
+                // 幅と奥行の片側が倍率を決め、Loop の倍率が既定の 1.190 倍になった（Item 64 の画面のレビュー）。
+                var loopCenter = Quaternion.Inverse(frame) * furniture.TransformPoint(new Vector3(seatedLoopExtent.center.x, 0f, seatedLoopExtent.center.z));
                 var (loopMin, loopMax) = InFrame(frame, Corners(seatedLoopExtent).Select(furniture.TransformPoint));
-                var loopHalf = Vector3.Max(loopMax - center, center - loopMin);
-                seatedLoopScale = Mathf.Max(2f * loopHalf.x / box.x, (loopMax.y - center.y) * (1f + Headroom) / box.y, 2f * loopHalf.z / box.z);
+                var loopHalf = Vector3.Max(loopMax - loopCenter, loopCenter - loopMin);
+                seatedLoopScale = Mathf.Max(2f * loopHalf.x / box.x, (loopMax.y - loopCenter.y) * (1f + Headroom) / box.y, 2f * loopHalf.z / box.z);
                 seatedFeet = center;
+                seatedLoopFeet = loopCenter;
                 Debug.Log($"[SRD] 座る身振りの間の倍率: SRDViewSpaceScale {seatedScale:F2}（既定の {seatedScale / standingScale:F3} 倍）、Loop の間 {seatedLoopScale:F2}（既定の {seatedLoopScale / standingScale:F3} 倍）、"
                     + $"座る身振りの範囲 {max - min:F3} m（ビルド時に数えた範囲 {seatedExtent.size:F3} m）");
             }
@@ -207,6 +214,8 @@ namespace SrdCompanion
             scale = TargetScale();
             shadowTarget = scale;
             scaleVelocity = 0f;
+            feet = TargetFeet();
+            feetVelocity = Vector3.zero;
             if (HasSeated)
             {
                 room.LightFurniture(furniture);
@@ -233,6 +242,9 @@ namespace SrdCompanion
                 if (seated) furniture.gameObject.SetActive(true);
                 // 倍率を変える途中で影が切れないよう、いまと行き先の倍率のうち大きい方で当てる。
                 QualitySettings.shadowDistance = shadowDistancePerScale * Mathf.Max(scale, TargetScale());
+                // アバターが椅子と立っていた位置の間を移ったフレームは、箱の中ほども同じだけ移す（クラスのコメント）。
+                feet = TargetFeet();
+                feetVelocity = Vector3.zero;
                 Place();
             }
             var target = TargetScale();
@@ -242,6 +254,18 @@ namespace SrdCompanion
                 // うち大きい方で当てる。
                 shadowTarget = target;
                 QualitySettings.shadowDistance = shadowDistancePerScale * Mathf.Max(scale, target);
+            }
+            var targetFeet = TargetFeet();
+            if (feet != targetFeet)
+            {
+                // 座っている間に、Loop と Intro、Outro で行き先が替わる。倍率と同じ Damping で移す。
+                feet = Vector3.SmoothDamp(feet, targetFeet, ref feetVelocity, Damping);
+                if ((feet - targetFeet).sqrMagnitude < 1e-10f)
+                {
+                    feet = targetFeet;
+                    feetVelocity = Vector3.zero;
+                }
+                if (scale == target) Place();
             }
             if (scale != target)
             {
@@ -288,8 +312,10 @@ namespace SrdCompanion
             // マネージャーは SRDViewSpaceScale を次の Update で自分の大きさに当てる。部屋の光と影は世界の座標で決めるので、
             // ここで先に同じ値を当てる。
             manager.transform.localScale = Vector3.one * scale;
-            manager.transform.position = frame * (seated ? seatedFeet : arrangedSleeping ? sleepingFeet : standingFeet) - frame * (boxFloor * scale);
+            manager.transform.position = frame * feet - frame * (boxFloor * scale);
         }
+
+        Vector3 TargetFeet() => seated ? (InLoop() ? seatedLoopFeet : seatedFeet) : arrangedSleeping ? sleepingFeet : standingFeet;
 
         float TargetScale() => seated ? (InLoop() ? seatedLoopScale : seatedScale) : arrangedSleeping ? sleepingScale : standingScale;
 
