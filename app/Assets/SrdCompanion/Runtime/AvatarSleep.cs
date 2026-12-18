@@ -11,6 +11,9 @@ namespace SrdCompanion
     // 待機のモードを "sleep" にし、出たら "normal" に戻す。寝る姿勢は床に横になるので、端末の画面のカメラ（CameraFraming の立っている
     // 構図）には映らない。ELF-MN1 を接続していない間は、Cinemachine の Group Framing で、頭、腰、両足を撮る（座る身振りの
     // AvatarSeat と同じ既製品）。
+    // VRSuya の Sleeping のクリップは、体の +X に足を伸ばして横になる。そのままの向きでは、4 つの向き（Y 軸で 0、90、180、-90 度）の
+    // うち 90 度以外で、見る人からスカートの中が見えた（Item 69 のスクリーンショット）。寝ている間だけ、ルートを Y 軸で 90 度回し、
+    // 頭を見る人の側に、足を奥に向ける。
     public sealed class AvatarSleep : MonoBehaviour
     {
         public const string SleepMode = "sleep";
@@ -24,6 +27,10 @@ namespace SrdCompanion
         [SerializeField] CinemachineCamera sleepCamera;
         [SerializeField] CinemachineTargetGroup targetGroup;
 
+        const float SleepYaw = 90f;
+
+        Transform avatarRoot;
+        Quaternion awakeRotation;
         bool ready;
         bool sleeping;
         bool connected;
@@ -33,9 +40,12 @@ namespace SrdCompanion
         public void Setup(GameObject avatar)
         {
             if (!hasSleep) return;
+            avatarRoot = avatar.transform;
             var animator = avatar.GetComponent<Animator>();
+            // Radius は CinemachineTargetGroup.Target の既定値（0.5）。0 にすると、頭が手前に来る向きで、メンバーが画面の奥行きに
+            // 並んで小さく見え、Group Framing がカメラを頭に近づけすぎた。
             foreach (var bone in new[] { HumanBodyBones.Head, HumanBodyBones.Hips, HumanBodyBones.LeftFoot, HumanBodyBones.RightFoot })
-                targetGroup.AddMember(animator.GetBoneTransform(bone), 1f, 0f);
+                targetGroup.AddMember(animator.GetBoneTransform(bone), 1f, 0.5f);
             ready = true;
         }
 
@@ -53,6 +63,12 @@ namespace SrdCompanion
             {
                 sleeping = nowSleeping;
                 Debug.Log($"[AvatarSleep] 待機のモード: {(sleeping ? SleepMode : "normal")}");
+                if (sleeping)
+                {
+                    awakeRotation = avatarRoot.rotation;
+                    avatarRoot.rotation = awakeRotation * Quaternion.Euler(0f, SleepYaw, 0f);
+                }
+                else avatarRoot.rotation = awakeRotation;
                 _ = modelController.ChangeIdlingModeAsync(sleeping ? SleepMode : "normal");
             }
             var wantOnScreen = sleeping && !connected;
