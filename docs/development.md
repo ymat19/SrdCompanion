@@ -237,7 +237,7 @@ nix shell nixpkgs#xvfb-run -c xvfb-run -a -s "-screen 0 1280x1600x24" "$fhs" sh 
 | 2 | Unity の -importPackage | メイド服の unitypackage をインポートする |
 | 3 | OutfitConvert.Prepare | UniVRM で VRM のプレハブを作り、メイド服のプレハブを子に置き、Modular Avatar の Setup Outfit をかけたシーンを保存する |
 | 4 | OutfitConvert.OpenLilToonInspector と xdotool | Xvfb の中で開いた Unity Editor で、lilToon の「MToon(VRM)に変換」と、保存先のダイアログの「保存」を押す |
-| 5 | OutfitConvert.Build | マテリアルを MToon に置き換え、リボンに VRMSpringBone を付け、NDMF の Manual bake のあと、UniVRM で VRM 0.x にエクスポートする。エクスポートでは、メイド服のプレハブが設定したブレンドシェイプの重み（M_main の breast_big 100 など）のまま、メッシュを固定する |
+| 5 | OutfitConvert.Build | マテリアルを MToon に置き換え、リボンに VRMSpringBone を付け（腰から垂れる帯の Maidribbon_B2 だけ、m_gravityPower を 1.0 にする。メイド服のプレハブの PhysBone は重力 0 で、寝ている間に帯が突き出たため。Item 75 の e2685 でオーナーが了承した）、NDMF の Manual bake のあと、UniVRM で VRM 0.x にエクスポートする。エクスポートでは、メイド服のプレハブが設定したブレンドシェイプの重み（M_main の breast_big 100 など）のまま、メッシュを固定する |
 
 素材は、リポジトリの外の作業用ディレクトリにコピーする。vrm/IMERIS.vrm と outfits/IMERIS_maid.unitypackage は素材リポジトリから取得し、IMERIS.fbx は購入した IMERIS_ver1.05.zip から取り出す。Unity の実行は、すべて Xvfb の中で行う（バッチモードでも、Unity Editor の GTK が X のディスプレイを開く。DISPLAY が無いと「Error opening default X display」で終了する）。オーナーのデスクトップ（Wayland）に Unity Editor のウィンドウを開かないよう、WAYLAND_DISPLAY を外す。$fhs と $xi は「Unity で確認する」と同じである。
 

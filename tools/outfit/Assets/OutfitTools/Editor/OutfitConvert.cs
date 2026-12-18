@@ -157,8 +157,12 @@ namespace SrdCompanion.OutfitTools
             EditorApplication.Exit(0);
         }
 
-        // 作者の PhysBone 8 個（リボンの Maidribbon_B1〜B2、S1〜S2 の左右）を、UniVRM の VRMSpringBone の既定値で付ける。
+        // メイド服のプレハブの PhysBone 8 個（リボンの Maidribbon_B1〜B2、S1〜S2 の左右）を、UniVRM の VRMSpringBone の既定値で付ける。
         // PhysBone と同じく、大きいリボン（B）だけが MaidribbonB_C のコライダー（radius 0.23、position (0, -0.21, 0)）を使う。
+        // 腰から垂れる帯（B2）だけは、別の VRMSpringBone にして m_gravityPower を 1.0 にする。PhysBone も UniVRM の既定値も重力 0 で、
+        // 帯は腰に対する向きを保つので、寝ると斜め上へ突き出た（Item 75。重力を足すことはオーナーが e2685 で了承した）。1.0 は、
+        // ローカルの Unity で重力を 0〜1.0 に変えて測り、寝ている間に帯が突き出なかった最小の値である（0.5 では帯の先が腰から出た）。
+        // 首元のリボン（S）と腰の結び目（B1）にも重力を足すと、首元のリボンの羽が下がって形状が変わったので、B2 だけにする。
         static void AddRibbonSpringBones(GameObject root)
         {
             var bones = root.GetComponentsInChildren<Transform>(true);
@@ -171,13 +175,20 @@ namespace SrdCompanion.OutfitTools
             var secondary = root.GetComponentInChildren<VRM.VRMSpringBone>(true).gameObject;
             var big = secondary.AddComponent<VRM.VRMSpringBone>();
             big.m_comment = "Maidribbon_big";
-            big.RootBones = new[] { "Maidribbon_B1_L", "Maidribbon_B1_R", "Maidribbon_B2_L", "Maidribbon_B2_R" }.Select(Find).ToList();
+            big.RootBones = new[] { "Maidribbon_B1_L", "Maidribbon_B1_R" }.Select(Find).ToList();
             big.ColliderGroups = new[] { colliderGroup };
+            var tail = secondary.AddComponent<VRM.VRMSpringBone>();
+            tail.m_comment = "Maidribbon_tail";
+            tail.RootBones = new[] { "Maidribbon_B2_L", "Maidribbon_B2_R" }.Select(Find).ToList();
+            tail.ColliderGroups = new[] { colliderGroup };
+            tail.m_gravityPower = 1.0f;
             var small = secondary.AddComponent<VRM.VRMSpringBone>();
             small.m_comment = "Maidribbon_small";
             small.RootBones = new[] { "Maidribbon_S1_L", "Maidribbon_S1_R", "Maidribbon_S2_L", "Maidribbon_S2_R" }.Select(Find).ToList();
             small.ColliderGroups = new VRM.VRMSpringBoneColliderGroup[0];
-            Debug.Log($"[Outfit] VRMSpringBone を {secondary.name} に 2 個足した（コライダーは {colliderBone.parent.name}/{colliderBone.name}）");
+            Debug.Log($"[Outfit] VRMSpringBone を {secondary.name} に 3 個足した（"
+                + string.Join("、", new[] { big, tail, small }.Select(s => $"{s.m_comment} [{string.Join(", ", s.RootBones.Select(b => b.name))}] 重力 {s.m_gravityPower}"))
+                + $"。コライダーは {colliderBone.parent.name}/{colliderBone.name}）");
         }
 
         public const string FbxPath = "Assets/Local/IMERIS.fbx";
