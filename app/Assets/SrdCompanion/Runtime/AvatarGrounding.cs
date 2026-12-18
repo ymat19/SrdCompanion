@@ -1,51 +1,79 @@
+using System.Collections.Generic;
 using System.Linq;
 using UnityEngine;
 
 namespace SrdCompanion
 {
-    // アクティビティのクリップで靴が床（ルートの高さ）より下に入る分だけ、Hips の骨を上げる（Item 75、靴の点滅）。
-    // VRSuya の Drinking と Sleeping のクリップを IMERIS に当てると、靴の最低点が床より 1.9〜4.0 cm 下に入り、床の面を上下に
-    // またいで点滅した。床は ELF-MN1 の底面に固定する（オーナーの「床だけは常にelfの底面と一致させろ」）ので、床は動かさない。
+    // 靴が床（アバターのルートの高さ。座っている間は SeatPoint で、これも床の高さ）より下に入る分だけ、Hips の骨を上げる
+    // （Item 75、靴の点滅）。VRSuya の Drinking と Sleeping のクリップを IMERIS に当てると、靴の最低点が床より 1.9〜4.0 cm 下に入り、
+    // 床の面を上下にまたいで点滅した。床は ELF-MN1 の底面に固定する（オーナーの「床だけは常にelfの底面と一致させろ」）ので、
+    // 床は動かさない。家具と小道具（抱き枕など）も動かさない。
     // Unity の Foot IK（ステートの m_IKOnFeet）を使わないのは、VRSuya の VRSuya_AFK_ActionLayer.controller でも Drinking と
     // Sleeping のステートでは無効で、同じクリップの手の IK のゴールは IMERIS に合わなかった（指先が 30 cm 下がった）ため。
-    // 上げる量は、SceneBuilder がビルド時に、ステートごとに正規化時間の曲線として数える。家具と小道具（抱き枕など）は動かさない。
-    // VRMSpringBone と LookAtIK（どちらも LateUpdate）より先に動く。
+    // ビルド時にクリップを 1 フレームずつ再生して数えた量は、再生中に靴が床より下に入る時点と一致しなかった（5716fc5 の確認）ので、
+    // 毎フレーム、靴の Renderer を BakeMesh して最低点を求める。VRMSpringBone と LookAtIK（どちらも LateUpdate）より先に動く。
     [DefaultExecutionOrder(-5)]
     public sealed class AvatarGrounding : MonoBehaviour
     {
-        [SerializeField] string[] states = System.Array.Empty<string>();
-        [SerializeField] AnimationCurve[] lifts = System.Array.Empty<AnimationCurve>();
+        // 頂点のうち、この割合より多くが足の骨（Foot、Toes）に付いている Renderer を靴とみなす。IMERIS では、靴が 0.48（M_shoes）と
+        // 0.65（Imeris_shoes）、靴下が 0.13、体が 0.05 だった。
+        const float ShoeShare = 0.3f;
 
-        Animator animator;
         Transform root;
         Transform hips;
-        int[] hashes = System.Array.Empty<int>();
+        SkinnedMeshRenderer[] shoes = System.Array.Empty<SkinnedMeshRenderer>();
+        Mesh baked;
+        readonly List<Vector3> vertices = new();
 
         // AvatarBootstrap.AvatarReady から受ける。
         public void Setup(GameObject avatar)
         {
-            animator = avatar.GetComponent<Animator>();
+            var animator = avatar.GetComponent<Animator>();
             root = avatar.transform;
             hips = animator.GetBoneTransform(HumanBodyBones.Hips);
-            hashes = states.Select(Animator.StringToHash).ToArray();
-            Debug.Log($"[AvatarGrounding] Hips を上げるステート: {string.Join("、", states.Select((s, i) => $"{s}（最大 {lifts[i].keys.Max(k => k.value) * 100f:F1} cm）"))}");
-        }
-
-        float Lift(AnimatorStateInfo info)
-        {
-            var i = System.Array.IndexOf(hashes, info.shortNameHash);
-            if (i < 0) return 0f;
-            var t = info.loop ? info.normalizedTime - Mathf.Floor(info.normalizedTime) : Mathf.Clamp01(info.normalizedTime);
-            return Mathf.Max(0f, lifts[i].Evaluate(t));
+            var footBones = new[] { HumanBodyBones.LeftFoot, HumanBodyBones.RightFoot, HumanBodyBones.LeftToes, HumanBodyBones.RightToes }
+                .Select(animator.GetBoneTransform).Where(b => b != null).ToHashSet();
+            var found = new List<SkinnedMeshRenderer>();
+            foreach (var renderer in avatar.GetComponentsInChildren<SkinnedMeshRenderer>(true))
+            {
+                if (renderer.sharedMesh == null) continue;
+                var bones = renderer.bones;
+                var weights = renderer.sharedMesh.boneWeights;
+                var onFeet = weights.Count(w =>
+                {
+                    var top = w.weight0 >= w.weight1 && w.weight0 >= w.weight2 && w.weight0 >= w.weight3 ? w.boneIndex0
+                        : w.weight1 >= w.weight2 && w.weight1 >= w.weight3 ? w.boneIndex1
+                        : w.weight2 >= w.weight3 ? w.boneIndex2 : w.boneIndex3;
+                    return top < bones.Length && footBones.Contains(bones[top]);
+                });
+                // 靴の頂点は全部を見る。メイド服の靴（M_shoes）は、頂点の約半分が足の骨以外に付いていて、足の骨の頂点だけを見ると、
+                // 床より下に入った頂点を見落とした（ローカルの確認で -1.2 cm）。
+                if (weights.Length > 0 && onFeet > ShoeShare * weights.Length) found.Add(renderer);
+            }
+            shoes = found.ToArray();
+            baked = new Mesh();
+            Debug.Log($"[AvatarGrounding] 靴の Renderer: {string.Join("、", shoes.Select(s => $"{s.name}（{s.sharedMesh.vertexCount} 頂点）"))}");
         }
 
         void LateUpdate()
         {
             if (hips == null) return;
-            var lift = Lift(animator.GetCurrentAnimatorStateInfo(0));
-            // 遷移の間は、前後のステートのうち大きい方だけ上げ、どちらの姿勢でも靴を床より下に入れない。
-            if (animator.IsInTransition(0)) lift = Mathf.Max(lift, Lift(animator.GetNextAnimatorStateInfo(0)));
-            if (lift > 0f) hips.position += root.TransformVector(Vector3.up * lift);
+            var lowest = float.PositiveInfinity;
+            foreach (var renderer in shoes)
+            {
+                // 着ていない服の靴（表示していない Renderer）は数えない。
+                if (!renderer.enabled || !renderer.gameObject.activeInHierarchy) continue;
+                renderer.BakeMesh(baked, true);
+                baked.GetVertices(vertices);
+                var toRoot = root.worldToLocalMatrix * renderer.transform.localToWorldMatrix;
+                foreach (var v in vertices) lowest = Mathf.Min(lowest, toRoot.MultiplyPoint3x4(v).y);
+            }
+            if (lowest < 0f) hips.position += root.TransformVector(Vector3.up * -lowest);
+        }
+
+        void OnDestroy()
+        {
+            if (baked != null) Destroy(baked);
         }
     }
 }

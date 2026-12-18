@@ -650,7 +650,7 @@ namespace SrdCompanion
         // poseStates の状態（座って作業している Loop）だけで数える。null なら全部の状態で数える。poseBounds は poseStates の
         // 状態だけの範囲。
         // どれも家具の根の座標。ビルドのときに SceneBuilder が呼ぶ。
-        public static (Bounds bounds, Bounds poseBounds, Vector3 center, Vector3 hands, Vector3 head, Vector3 knees, float headRadius, Bounds poseAroundHips, Dictionary<string, AnimationCurve> lifts) MeasureSeated(GameObject avatarObject, Transform furniture, Transform seatPoint, IEnumerable<(string state, AnimationClip clip, int param)> motions, string[] poseStates = null)
+        public static (Bounds bounds, Bounds poseBounds, Vector3 center, Vector3 hands, Vector3 head, Vector3 knees, float headRadius, Bounds poseAroundHips) MeasureSeated(GameObject avatarObject, Transform furniture, Transform seatPoint, IEnumerable<(string state, AnimationClip clip, int param)> motions, string[] poseStates = null)
         {
             var animator = avatarObject.GetComponent<Animator>();
             var root = avatarObject.transform;
@@ -664,9 +664,6 @@ namespace SrdCompanion
             var rightKnee = animator.GetBoneTransform(HumanBodyBones.RightLowerLeg);
             var hips = animator.GetBoneTransform(HumanBodyBones.Hips);
             var aroundHips = new List<Vector3>();
-            // ステートごとに、靴が床（座標の y 0）より下に入る量を、正規化時間の曲線にする（AvatarGrounding）。
-            var feet = FootVertices(avatarObject, animator);
-            var lifts = new Dictionary<string, AnimationCurve>();
             var handsSum = Vector3.zero;
             var headSum = Vector3.zero;
             var kneesSum = Vector3.zero;
@@ -685,11 +682,9 @@ namespace SrdCompanion
                     animator.SetInteger(AnimatorBuilderNames.ParameterName, param);
                     animator.Play(state, 0, 0f);
                     var frames = Mathf.CeilToInt(clip.length * clip.frameRate);
-                    var lift = new AnimationCurve();
                     for (var frame = 0; frame <= frames; frame++)
                     {
                         animator.Update(frame == 0 ? 0f : 1f / clip.frameRate);
-                        lift.AddKey((float)frame / frames, Mathf.Max(0f, -FootMin(feet, furniture)));
                         var local = BakedVertices(avatarObject).Select(furniture.InverseTransformPoint).ToList();
                         var (min, max) = MinMax(local);
                         clipPoints.Add(min);
@@ -708,7 +703,6 @@ namespace SrdCompanion
                         kneesSum += (furniture.InverseTransformPoint(leftKnee.position) + furniture.InverseTransformPoint(rightKnee.position)) / 2f;
                         samples++;
                     }
-                    if (lift.keys.Any(k => k.value > 0f)) lifts[state] = lift;
                     var (clipMin, clipMax) = MinMax(clipPoints);
                     Debug.Log($"[SRD] 座る身振りの範囲（家具の根の座標）: {state} {clipMax - clipMin:F3} m（最小 {clipMin:F3}、最大 {clipMax:F3}）");
                     points.AddRange(clipPoints);
@@ -729,55 +723,7 @@ namespace SrdCompanion
             var (hipsLower, hipsUpper) = MinMax(aroundHips);
             var poseAroundHips = new Bounds();
             poseAroundHips.SetMinMax(hipsLower, hipsUpper);
-            return (bounds, poseBounds, center, handsSum / samples, headSum / samples, kneesSum / samples, headRadius, poseAroundHips, lifts);
-        }
-
-        // 足の頂点（Item 69、Item 75 の靴の点滅）。ボーンの重みが最も大きい骨が、Humanoid の LeftFoot、RightFoot、LeftToes、
-        // RightToes のどれかである頂点の番号を、SkinnedMeshRenderer ごとに返す。靴と、足の素肌が当たる。
-        static List<(SkinnedMeshRenderer renderer, int[] indices)> FootVertices(GameObject avatarObject, Animator animator)
-        {
-            var footBones = new[] { HumanBodyBones.LeftFoot, HumanBodyBones.RightFoot, HumanBodyBones.LeftToes, HumanBodyBones.RightToes }
-                .Select(animator.GetBoneTransform).Where(b => b != null).ToHashSet();
-            var result = new List<(SkinnedMeshRenderer, int[])>();
-            foreach (var renderer in avatarObject.GetComponentsInChildren<SkinnedMeshRenderer>())
-            {
-                if (renderer.sharedMesh == null) continue;
-                var bones = renderer.bones;
-                var weights = renderer.sharedMesh.boneWeights;
-                var indices = Enumerable.Range(0, weights.Length).Where(i =>
-                {
-                    var w = weights[i];
-                    var top = w.weight0 >= w.weight1 && w.weight0 >= w.weight2 && w.weight0 >= w.weight3 ? w.boneIndex0
-                        : w.weight1 >= w.weight2 && w.weight1 >= w.weight3 ? w.boneIndex1
-                        : w.weight2 >= w.weight3 ? w.boneIndex2 : w.boneIndex3;
-                    return top < bones.Length && footBones.Contains(bones[top]);
-                }).ToArray();
-                if (indices.Length > 0) result.Add((renderer, indices));
-            }
-            return result;
-        }
-
-        // 足の頂点の、to の座標での最低の高さ。表示していない Renderer は数えない。
-        static float FootMin(List<(SkinnedMeshRenderer renderer, int[] indices)> feet, Transform to)
-        {
-            var min = float.MaxValue;
-            var mesh = new Mesh();
-            try
-            {
-                foreach (var (renderer, indices) in feet)
-                {
-                    if (!renderer.enabled || !renderer.gameObject.activeInHierarchy) continue;
-                    renderer.BakeMesh(mesh, true);
-                    var vertices = mesh.vertices;
-                    var toWorld = renderer.transform.localToWorldMatrix;
-                    foreach (var i in indices) min = Mathf.Min(min, to.InverseTransformPoint(toWorld.MultiplyPoint3x4(vertices[i])).y);
-                }
-                return min;
-            }
-            finally
-            {
-                DestroyImmediate(mesh);
-            }
+            return (bounds, poseBounds, center, handsSum / samples, headSum / samples, kneesSum / samples, headRadius, poseAroundHips);
         }
 
         // いまの姿勢の頂点（世界の座標）。AvatarProfile が隠したもの（ツノや羽）は数えない。
