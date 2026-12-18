@@ -373,7 +373,7 @@ namespace SrdCompanion
 
         // 部屋を世界に固定する（Item 74 の設計の 5 節）。全部のアクティビティの範囲と、Loop の間の家具と小道具の範囲の外側に、
         // Headroom と同じ余白（身長の 10%）で壁を置く。窓（箱）の全部の位置と倍率について、見る人の既定の位置から見える範囲の外に、
-        // 奥の壁の上端と床の手前の端を置く。
+        // 奥の壁の上端、床の手前の端、左右の壁を置く。
         void FixRoom(Vector3 propMin, Vector3 propMax)
         {
             var (min, max) = (standMin, standMax);
@@ -383,6 +383,7 @@ namespace SrdCompanion
             var back = max.z + margin;
             var front = min.z - margin;
             var top = max.y + margin;
+            var (left, right) = (min.x - margin, max.x + margin);
             var w = watcher.localPosition * unit;
             var candidates = new List<(float scale, Vector3 feet)> { (standingScale, standingFeet) };
             for (var i = 0; i < activityIds.Length; i++) candidates.Add((loopScales[i], loopFeet[i]));
@@ -396,8 +397,17 @@ namespace SrdCompanion
                 var edge = origin + new Vector3(0f, boxMax.y, boxMax.z) * unit * s;
                 var t = (back - eye.z) / (edge.z - eye.z);
                 top = Mathf.Max(top, eye.y + t * (edge.y - eye.y) + margin);
+                // パネルの左右の辺を通る視線が奥の壁に当たる点より外に、左右の壁を置く。辺の上の点は、見る人に近い手前の下の角ほど
+                // 奥の壁で外へ広がるので、手前の下と奥の上の両方の角で求める。
+                foreach (var corner in new[] { new Vector2(boxMin.y, boxMin.z), new Vector2(boxMax.y, boxMax.z) })
+                {
+                    var cz = origin.z + corner.y * unit * s;
+                    var k = (back - eye.z) / (cz - eye.z);
+                    left = Mathf.Min(left, eye.x + k * (origin.x + boxMin.x * unit * s - eye.x) - margin);
+                    right = Mathf.Max(right, eye.x + k * (origin.x + boxMax.x * unit * s - eye.x) + margin);
+                }
             }
-            (roomMin, roomMax) = (new Vector3(min.x - margin, standGround, front), new Vector3(max.x + margin, top, back));
+            (roomMin, roomMax) = (new Vector3(left, standGround, front), new Vector3(right, top, back));
             room.gameObject.SetActive(connected);
             screenRoom.gameObject.SetActive(!connected);
             var fixedRoom = Room.transform;
