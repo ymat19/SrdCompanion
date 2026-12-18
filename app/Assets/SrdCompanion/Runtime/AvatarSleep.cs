@@ -135,7 +135,7 @@ namespace SrdCompanion
             screenPresence.localScale = Vector3.one * scale;
             screenPresence.position = frame * feet - frame * (boxFloor * scale);
             screenPresence.gameObject.SetActive(true);
-            screenRoom.Fit(screenWatcher, boxMin, boxMax, scale);
+            screenRoom.Fit(screenWatcher, boxMin, boxMax, scale, scale);
             return scale;
         }
 

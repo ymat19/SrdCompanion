@@ -8,9 +8,10 @@ using UnityEngine;
 
 namespace SrdCompanion.Editor
 {
-    // ChatdollKit の ModelController が動かせる AnimatorController を作る。形は ChatdollKit の
-    // Setup Animator（ModelControllerEditor.cs）と同じで、ベースのレイヤーは整数の BaseParam の値で状態を切り替え、
-    // 「Additive Layer」（加算）には、空の Default と、ModelController が CrossFadeInFixedTime で名前で呼ぶ状態を置く。
+    // ChatdollKit の ModelController が動かせる AnimatorController を作る。ChatdollKit の Setup Animator（ModelControllerEditor.cs）
+    // と同じく、ベースのレイヤーは整数の BaseParam の値で状態を切り替え、「Additive Layer」（加算）には、空の Default と、
+    // ModelController が CrossFadeInFixedTime で名前で呼ぶ状態を置く。Setup Animator と違い、ベースのレイヤーの状態へは
+    // Any State からではなく、各状態から直接移る（Build のコメント。椅子に座る身振りの Outro を再生するため）。
     // クリップはライセンス素材で公開リポジトリに置けないので、Controller もビルドのたびに作る。
     public static class AnimatorBuilder
     {
@@ -20,19 +21,29 @@ namespace SrdCompanion.Editor
         public const string AdditiveLayerName = AnimatorBuilderNames.AdditiveLayerName;
         const string ControllerPath = SceneBuilder.GeneratedDirectory + "/AvatarAnimator.controller";
         const float FadeLength = 0.5f;
-        // VRSuya の家具のクリップが動かす、寝るモードの家具の根のパス（アバターのルートからのパス。Item 69）。
-        public const string PropRoot = "Sleeping";
+        // VRSuya の家具のクリップが動かす、モードごとの家具の根のパス（アバターのルートからのパス）。寝るモードの抱き枕（Item 69）と、
+        // 作業のモードの机、椅子、ノートパソコン（Item 64）。
+        public const string SleepPropRoot = "Sleeping";
+        public const string WorkPropRoot = "Working";
+        static readonly string[] PropRoots = { SleepPropRoot, WorkPropRoot };
         const string PropLayerName = "AFK Object";
         const string PropMaskPath = SceneBuilder.GeneratedDirectory + "/AfkObject.mask";
-        // Intro、Loop、Outro の間の遷移は、VRSuya が配布した Animator Controller（VRSuya_AFK_ActionLayer.controller）の Sleeping の値を
-        // そのまま使う（Intro から Loop は Exit Time 0.7、Duration 0.36 秒。Loop から Outro は Duration 0.36 秒。Outro から BlendOut は
-        // Exit Time 0.94、Duration 0.56 秒。どれも Fixed Duration）。VRSuya は AFK が切れたときに Loop から Outro へ移るが、ここでは
-        // Loop を 1 周したときに移る。
-        const float IntroExitTime = 0.7f;
-        const float IntroToLoop = 0.36f;
-        const float LoopToOutro = 0.36f;
-        const float OutroExitTime = 0.94f;
-        const float OutroBlendOut = 0.56f;
+
+        // Intro、Loop、Outro の間の遷移の値。VRSuya が提供した Animator Controller（VRSuya_AFK_ActionLayer.controller と
+        // VRSuya_AFK_ActionLayer_IMERIS.controller。家具の VRSuya_AFK_FXLayer_Object.controller も同じ値）の、モードごとの値を
+        // そのまま使う。どれも Fixed Duration。
+        sealed class SequenceTiming
+        {
+            public float IntroExitTime, IntroToLoop, LoopToOutro, OutroExitTime, OutroBlendOut;
+        }
+
+        // 寝る動き（Sleeping）。VRSuya は AFK が切れたときに Loop から Outro へ移るが、Sleep のモードの待機は ChatdollKit が
+        // 抽選で替えるので、Loop を 1 周したときに移る。
+        static readonly SequenceTiming Sleeping = new() { IntroExitTime = 0.7f, IntroToLoop = 0.36f, LoopToOutro = 0.36f, OutroExitTime = 0.94f, OutroBlendOut = 0.56f };
+        // 作業（Working。椅子に座る身振り）。VRSuya と同じく、身振りが替わったとき（AFK が切れたとき）に Outro へ移る。
+        static readonly SequenceTiming Working = new() { IntroExitTime = 0.87f, IntroToLoop = 0.1f, LoopToOutro = 0.1f, OutroExitTime = 1f, OutroBlendOut = 0.5f };
+
+        static SequenceTiming TimingOf(AvatarProfile.Motion motion) => motion.seated ? Working : Sleeping;
 
         public static AnimatorController Build(AvatarProfile profile)
         {
@@ -44,31 +55,55 @@ namespace SrdCompanion.Editor
             // ベースのレイヤー: 0 が待機、続いて待機に混ぜるクリップと、加算でない身振り（AvatarProfile.BaseParamOf の順）。
             var machine = controller.layers[0].stateMachine;
             var fallback = machine.AddState("Default");
-            var idle = AddState(machine, fallback, "idle", Load(profile.idleClip), 0, FadeLength);
+            var idle = AddState(machine, fallback, "idle", Load(profile.idleClip), 0);
             // Setup Animator は Default から始めるが、それだと起動直後に素の姿勢から待機へ溶ける様子が映るので、
             // 待機から始める。
             machine.defaultState = idle;
             var sequences = new List<(AnimatorState intro, AnimatorState loop, AnimatorState outro, int value, AvatarProfile.Motion motion)>();
+            // 行き先（BaseParam の値ごとに、入る状態と、入るときの遷移の長さ）。待機の idle も行き先にする。
+            var entries = new List<Entry> { new(idle, 0, FadeLength, null) };
+            // 状態ごとに、ほかの行き先への遷移を置かない状態（椅子に座る身振りの Intro、Loop、Outro）と、置く遷移に Exit Time を
+            // 付ける状態（その Outro）。
+            var locked = new HashSet<AnimatorState>();
+            var gated = new Dictionary<AnimatorState, float>();
             foreach (var motion in profile.idleMixes.Concat(profile.sleepMixes).Concat(profile.gestures.Where(g => !g.layer)))
             {
-                // 椅子に座る身振り（seated）へは 0 秒で移る（Item 64）。0.5 秒かけて姿勢を混ぜると、混ぜている途中の立った脚が、
-                // AvatarSeat が置いた椅子の座面を貫く。抜けるときは、立っていた位置で 0.5 秒かけて立ち上がる。
-                if (motion.HasSequence) sequences.Add(AddSequence(machine, fallback, idle, motion, profile.BaseParamOf(motion)));
-                else AddState(machine, fallback, motion.name, Load(motion.clip), profile.BaseParamOf(motion), motion.seated ? 0f : FadeLength);
+                var value = profile.BaseParamOf(motion);
+                if (motion.HasSequence)
+                {
+                    var (sub, intro, loop, outro) = AddSequence(machine, fallback, idle, motion, value);
+                    entries.Add(new Entry(intro, value, FadeLength, sub));
+                    sequences.Add((intro, loop, outro, value, motion));
+                    if (!motion.seated) continue;
+                    locked.UnionWith(new[] { intro, loop, outro });
+                    gated[outro] = TimingOf(motion).OutroExitTime;
+                }
+                // 椅子に座る身振り（seated）で Intro と Outro の無いものへは 0 秒で移る（Item 64）。0.5 秒かけて姿勢を混ぜると、
+                // 混ぜている途中の立った脚が、AvatarSeat が置いた椅子の座面を貫く。Intro のあるものは、VRSuya の Prepare AFK から
+                // AFK_Intro と同じ 0.5 秒で移る（Intro は立った姿勢から始まる）。
+                else entries.Add(new Entry(AddState(machine, fallback, motion.name, Load(motion.clip), value), value, motion.seated ? 0f : FadeLength, null));
             }
 
-            // Intro へは、ベースのレイヤーのほかの状態から直接移る。Any State から移ると、Intro から Loop、Outro へ進んだあとも
-            // 条件（パラメーターが寝る値）が成り立ち続け、Intro へ戻った（サブステートマシンへの Any State の遷移でも同じ）。
-            // 状態の遷移は先頭から評価されるので、パラメーターが変わったときに抜ける遷移（Default へ）より前に置く。
-            foreach (var (intro, _, _, value, _) in sequences)
+            // Any State の遷移は使わず、各状態から各行き先へ直接移る。Any State の遷移は、いまいる状態の遷移より先に評価されるので、
+            // 椅子に座る身振りの Loop から Outro へ移る前に、次の身振りへ移ってしまう。Intro、Loop、Outro の組へは、組の外からだけ
+            // 移る（組の中から Intro へ移ると、Loop、Outro へ進んだあとも条件が成り立ち続け、Intro へ戻る）。
+            // 状態の遷移は先頭から評価されるので、パラメーターが変わったときに抜ける遷移より前に置く。
+            var all = machine.states.Select(s => (s.state, (AnimatorStateMachine)null))
+                .Concat(machine.stateMachines.SelectMany(m => m.stateMachine.states.Select(s => (s.state, m.stateMachine))));
+            foreach (var (state, owner) in all)
             {
-                foreach (var child in machine.states)
+                if (locked.Contains(state) && !gated.ContainsKey(state)) continue;
+                var added = entries.Where(e => e.State != state && (e.Owner == null || e.Owner != owner)).Select(e =>
                 {
-                    var t = new AnimatorStateTransition { destinationState = intro, duration = FadeLength, exitTime = 0, hasExitTime = false, hideFlags = HideFlags.HideInHierarchy };
-                    t.AddCondition(AnimatorConditionMode.Equals, value, ParameterName);
+                    // Interruption Source を Source にし、遷移の途中で BaseParam が替わっても、遷移元の状態の遷移で次の行き先へ
+                    // 移れるようにする（Any State の遷移が遷移の途中でも評価されるのに合わせる）。
+                    var t = new AnimatorStateTransition { destinationState = e.State, duration = e.EnterDuration, hasFixedDuration = true, exitTime = 0, hasExitTime = false, interruptionSource = TransitionInterruptionSource.Source, hideFlags = HideFlags.HideInHierarchy };
+                    if (gated.TryGetValue(state, out var exit)) (t.hasExitTime, t.exitTime) = (true, exit);
+                    t.AddCondition(AnimatorConditionMode.Equals, e.Value, ParameterName);
                     AssetDatabase.AddObjectToAsset(t, controller);
-                    child.state.transitions = new[] { t }.Concat(child.state.transitions).ToArray();
-                }
+                    return t;
+                }).ToArray();
+                state.transitions = added.Concat(state.transitions).ToArray();
             }
 
             // 加算のレイヤー（Anime Girl Idle Animations の Readme の「Animation Layers in additive mode」）。
@@ -92,11 +127,12 @@ namespace SrdCompanion.Editor
             return controller;
         }
 
-        // VRSuya の家具のクリップ（Sleeping の抱き枕。Item 69）を、ベースのレイヤーと同期するレイヤーで再生する。VRChat では
+        // VRSuya の家具のクリップ（Sleeping の抱き枕。Item 69。Working の机、椅子、ノートパソコン。Item 64）を、ベースのレイヤーと
+        // 同期するレイヤーで再生する。VRChat では
         // VRSuya の FX レイヤーがアバターの Animator のレイヤーとして評価されるのと同じく、家具をアバターの Animator で動かす。
-        // 同期レイヤーは、ベースのレイヤーと同じ状態、時刻、遷移で動き、寝る 3 状態のモーションだけを差し替える
+        // 同期レイヤーは、ベースのレイヤーと同じ状態、時刻、遷移で動き、Intro、Loop、Outro の 3 状態のモーションだけを差し替える
         // （Unity の AnimatorControllerLayer.syncedLayerIndex と AnimatorController.SetStateEffectiveMotion）。
-        // AvatarMask で Sleeping の下のパスだけを有効にし、Humanoid の部位を全部外す。モーションの無い状態の Write Defaults が、
+        // AvatarMask で Sleeping と Working の下のパスだけを有効にし、Humanoid の部位を全部外す。モーションの無い状態の Write Defaults が、
         // 下のレイヤーの姿勢と呼吸を既定の値に戻さないようにするためである。
         static void AddPropLayer(AnimatorController controller, (AnimatorState intro, AnimatorState loop, AnimatorState outro, int value, AvatarProfile.Motion motion)[] sequences)
         {
@@ -105,7 +141,7 @@ namespace SrdCompanion.Editor
             var paths = clips
                 .SelectMany(c => AnimationUtility.GetCurveBindings(c).Concat(AnimationUtility.GetObjectReferenceCurveBindings(c)))
                 .Select(b => b.path)
-                .Where(p => p == PropRoot || p.StartsWith(PropRoot + "/"))
+                .Where(p => PropRoots.Any(root => p == root || p.StartsWith(root + "/")))
                 .SelectMany(p => Enumerable.Range(1, p.Split('/').Length).Select(n => string.Join("/", p.Split('/').Take(n))))
                 .Distinct()
                 .OrderBy(p => p)
@@ -150,7 +186,7 @@ namespace SrdCompanion.Editor
             // Outro から待機への遷移）。ModelController は、この長さが過ぎると待機を選び直す。長すぎると、待機へ戻ったあとも
             // パラメーターが寝る値のままで、待機から Intro へまた移る。
             var lengths = motions.Select(m => m.HasSequence
-                ? Load(m.intro).length * IntroExitTime + Load(m.clip).length + Load(m.outro).length * OutroExitTime + OutroBlendOut
+                ? Load(m.intro).length * TimingOf(m).IntroExitTime + Load(m.clip).length + Load(m.outro).length * TimingOf(m).OutroExitTime + TimingOf(m).OutroBlendOut
                 : Load(m.clip).length).ToArray();
             var loops = motions.Select(m => !m.HasSequence && Load(m.clip).isLooping).ToArray();
             return (lengths, loops);
@@ -167,9 +203,26 @@ namespace SrdCompanion.Editor
             return clip;
         }
 
-        // Intro、clip、Outro を順に再生する。3 つをサブステートマシンにまとめ、Any State からはサブステートマシンへ遷移する。
-        static (AnimatorState intro, AnimatorState loop, AnimatorState outro, int value, AvatarProfile.Motion motion) AddSequence(AnimatorStateMachine machine, AnimatorState fallback, AnimatorState idle, AvatarProfile.Motion motion, int value)
+        // 行き先。Owner は、Intro、Loop、Outro の組のサブステートマシン（組の中からは移らない）。
+        sealed class Entry
         {
+            public readonly AnimatorState State;
+            public readonly int Value;
+            public readonly float EnterDuration;
+            public readonly AnimatorStateMachine Owner;
+
+            public Entry(AnimatorState state, int value, float enterDuration, AnimatorStateMachine owner)
+            {
+                (State, Value, EnterDuration, Owner) = (state, value, enterDuration, owner);
+            }
+        }
+
+        // Intro、clip、Outro を順に再生する。3 つをサブステートマシンにまとめる。寝る動きは、Loop を 1 周したら Outro へ移り、
+        // パラメーターが変わったらどこからでも抜ける。椅子に座る身振りは、VRSuya の AFK が切れたときと同じく、パラメーターが
+        // 変わったら Outro へ移り、Outro を最後まで再生してから抜ける（行き先への遷移は Build が Exit Time 付きで置く）。
+        static (AnimatorStateMachine sub, AnimatorState intro, AnimatorState loop, AnimatorState outro) AddSequence(AnimatorStateMachine machine, AnimatorState fallback, AnimatorState idle, AvatarProfile.Motion motion, int value)
+        {
+            var timing = TimingOf(motion);
             var sub = machine.AddStateMachine(motion.name + "_sequence");
             var intro = sub.AddState(motion.IntroState);
             intro.motion = Load(motion.intro);
@@ -178,14 +231,18 @@ namespace SrdCompanion.Editor
             var outro = sub.AddState(motion.OutroState);
             outro.motion = Load(motion.outro);
             sub.defaultState = intro;
-            foreach (var (from, to, exitTime, duration) in new[] { (intro, loop, IntroExitTime, IntroToLoop), (loop, outro, 1f, LoopToOutro), (outro, idle, OutroExitTime, OutroBlendOut) })
+            if (motion.seated)
             {
-                var next = from.AddTransition(to);
-                next.hasExitTime = true;
-                next.exitTime = exitTime;
-                next.hasFixedDuration = true;
-                next.duration = duration;
+                // VRSuya の AFK_Intro の遷移の順（Outro が先）。AFK が切れたら Exit Time で Outro へ、切れていなければ Loop へ移る。
+                Next(intro, outro, true, timing.IntroExitTime, timing.LoopToOutro).AddCondition(AnimatorConditionMode.NotEqual, value, ParameterName);
+                Next(intro, loop, true, timing.IntroExitTime, timing.IntroToLoop);
+                Next(loop, outro, false, 0f, timing.LoopToOutro).AddCondition(AnimatorConditionMode.NotEqual, value, ParameterName);
+                Next(outro, idle, true, timing.OutroExitTime, timing.OutroBlendOut);
+                return (sub, intro, loop, outro);
             }
+            Next(intro, loop, true, timing.IntroExitTime, timing.IntroToLoop);
+            Next(loop, outro, true, 1f, timing.LoopToOutro);
+            Next(outro, idle, true, timing.OutroExitTime, timing.OutroBlendOut);
             foreach (var state in new[] { intro, loop, outro })
             {
                 var leave = state.AddTransition(fallback);
@@ -193,19 +250,23 @@ namespace SrdCompanion.Editor
                 leave.exitTime = 0;
                 leave.AddCondition(AnimatorConditionMode.NotEqual, value, ParameterName);
             }
-            return (intro, loop, outro, value, motion);
+            return (sub, intro, loop, outro);
         }
 
-        static AnimatorState AddState(AnimatorStateMachine machine, AnimatorState fallback, string name, AnimationClip clip, int value, float enterDuration)
+        static AnimatorStateTransition Next(AnimatorState from, AnimatorState to, bool hasExitTime, float exitTime, float duration)
+        {
+            var next = from.AddTransition(to);
+            next.hasExitTime = hasExitTime;
+            next.exitTime = exitTime;
+            next.hasFixedDuration = true;
+            next.duration = duration;
+            return next;
+        }
+
+        static AnimatorState AddState(AnimatorStateMachine machine, AnimatorState fallback, string name, AnimationClip clip, int value)
         {
             var state = machine.AddState(name);
             state.motion = clip;
-
-            var enter = machine.AddAnyStateTransition(state);
-            enter.duration = enterDuration;
-            enter.exitTime = 0;
-            enter.canTransitionToSelf = false;
-            enter.AddCondition(AnimatorConditionMode.Equals, value, ParameterName);
 
             var leave = state.AddTransition(fallback);
             leave.duration = FadeLength;

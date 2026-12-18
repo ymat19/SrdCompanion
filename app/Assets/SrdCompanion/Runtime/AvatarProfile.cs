@@ -45,7 +45,8 @@ namespace SrdCompanion
             // true なら、椅子に座って再生する身振り。ビルド時のアバターの範囲（SrdViewSpaceFit.MeasureAnimation）に、clip を
             // 数えない。座った姿勢は椅子の上にあり、ELF-MN1 では、座っている間だけ家具と一緒に View Space に収める（Item 62、Item 64）。
             public bool seated;
-            // 寝るクリップ（sleepMixes）の前後に再生するクリップ（VRSuya の Sleeping の Intro と Outro。Item 69）。空なら clip だけ。
+            // clip の前後に再生するクリップ。寝るクリップ（sleepMixes）では VRSuya の Sleeping の Intro と Outro（Item 69）、
+            // 椅子に座る身振り（seated）では Working の Intro と Outro（Item 64）。空なら clip だけ。
             public string intro;
             public string outro;
 
