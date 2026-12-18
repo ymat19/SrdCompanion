@@ -117,6 +117,7 @@ namespace SrdCompanion.OutfitTools
             var removedRoomwear = roomwear.GetComponentsInChildren<Transform>(true).Sum(t => GameObjectUtility.RemoveMonoBehavioursWithMissingScript(t.gameObject));
             Debug.Log($"[Outfit] ルームウェアから欠けたスクリプトを {removedRoomwear} 個外した");
             DumpRoomwear(roomwear);
+            DumpPantsConstraints(roomwear);
             SetupOutfit.SetupOutfitUI(roomwear);
             var roomwearMerge = roomwear.GetComponentInChildren<ModularAvatarMergeArmature>(true);
             Debug.Log($"[Outfit] Setup Outfit（ルームウェア）: MergeArmature {(roomwearMerge != null ? $"あり（{roomwearMerge.gameObject.name}、対象 {roomwearMerge.mergeTarget?.referencePath}）" : "無し")}");
@@ -128,6 +129,11 @@ namespace SrdCompanion.OutfitTools
             StripRoomwear(roomwear);
             var baked = nadena.dev.ndmf.AvatarProcessor.ManualProcessAvatar(avatar, GenericPlatform.Instance);
             var bakedHips = baked.GetComponentsInChildren<Transform>(true).Where(t => t.name == "Hips").ToList();
+            foreach (var n in new[] { "PantsL01", "PantsL06", "ONAKA_PB01", "PantiesL_PB02" })
+            {
+                var found = baked.GetComponentsInChildren<Transform>(true).FirstOrDefault(t => t.name == n);
+                Debug.Log($"[Outfit] bake 後の {n}: {(found != null ? string.Join("/", found.GetComponentsInParent<Transform>(true).Reverse().Select(x => x.name)) : "無し")}");
+            }
             Debug.Log($"[Outfit] bake 後の SkinnedMeshRenderer: {string.Join(", ", baked.GetComponentsInChildren<SkinnedMeshRenderer>(true).Select(r => r.name))}");
             var maidRenderers = baked.GetComponentsInChildren<SkinnedMeshRenderer>(true).Where(r => r.name.StartsWith("M_")).ToList();
             var outsideAvatarBones = maidRenderers.Sum(r => r.bones.Count(b => b != null && !b.IsChildOf(bakedHips.First().parent)));
@@ -153,29 +159,85 @@ namespace SrdCompanion.OutfitTools
                     + $"ブレンドシェイプ [{(r.sharedMesh == null ? "" : string.Join(", ", Enumerable.Range(0, r.sharedMesh.blendShapeCount).Select(i => $"{r.sharedMesh.GetBlendShapeName(i)}={r.GetBlendShapeWeight(i)}")))}]");
         }
 
-        // VRChat の FX と Expressions 用で、VRM では使わないものを、bake の前に消す（設計書「2.」）。
-        // 掴む点（Group の下）、Constraint、短パンおろしの別メッシュ、スマートフォン、AudioSource、Modular Avatar のメニューとアニメーター。
+        // 掴むギミック（OutfitGrabs。Item 81 の設計書 5.3）が使う、Group の下の空の Transform。MA Bone Proxy が bake で骨の子に移し、
+        // アプリが名前で探す。PantsL01〜06 と PantsR01〜06 は短パンおろしの ParentConstraint の source、PB01 と PB02 は掴む点と先である。
+        static readonly string[] GrabNodes =
+        {
+            "PantsL01", "PantsL02", "PantsL03", "PantsL04", "PantsL05", "PantsL06",
+            "PantsR01", "PantsR02", "PantsR03", "PantsR04", "PantsR05", "PantsR06",
+            "PantiesL_PB01", "PantiesL_PB02", "PantiesR_PB01", "PantiesR_PB02", "ONAKA_PB01", "ONAKA_PB02",
+        };
+        // Group の下で、肩紐とニーハイ（OutfitGimmicks が時間とアクティビティで動かす）と、短パンの Constraint 用の物。アプリは使わない。
+        static readonly string[] DroppedGroupNodes =
+        {
+            "Constraint", "Constraint01", "Constraint02", "PantsPB01", "PantsPB02", "ShoulderstrapPB01", "ShoulderstrapPB02", "SocksPB01", "SocksPB02",
+        };
+        // 短パンおろし用のインスタンス（Pants_IMERIS.fbx）のノード名。アバターの Armature と、ルームウェアの pants と重ならないよう替える。
+        static readonly (string from, string to)[] PantsDownNames =
+        {
+            ("Pants", "PantsDown"), ("Armature", "PantsDown_Armature"), ("RootBone", "PantsDown_RootBone"),
+            ("Bone.L", "PantsDown_Bone.L"), ("Bone.R", "PantsDown_Bone.R"), ("pants", "pants_down"),
+        };
+
+        // Pants_IMERIS のインスタンスの ParentConstraint の source と Offset を、ログに出す。UniVRM は ParentConstraint をエクスポートしないので、
+        // この値を IMERIS.json の grabs に書き、アプリが付け直す。
+        static void DumpPantsConstraints(GameObject roomwear)
+        {
+            foreach (var c in roomwear.GetComponentsInChildren<UnityEngine.Animations.ParentConstraint>(true))
+            {
+                var path = string.Join("/", c.transform.GetComponentsInParent<Transform>(true).Reverse().Skip(1).Select(x => x.name));
+                var sources = Enumerable.Range(0, c.sourceCount).Select(i =>
+                {
+                    var source = c.GetSource(i);
+                    var t = c.GetTranslationOffset(i);
+                    var r = c.GetRotationOffset(i);
+                    return $"{source.sourceTransform?.name}（weight {source.weight:F3}、位置 ({t.x:F6}, {t.y:F6}, {t.z:F6})、回転 ({r.x:F4}, {r.y:F4}, {r.z:F4})）";
+                });
+                Debug.Log($"[Outfit] ParentConstraint {path}: weight {c.weight}、locked {c.locked}、active {c.constraintActive}、source [{string.Join("、", sources)}]");
+            }
+            foreach (var proxy in roomwear.GetComponentsInChildren<ModularAvatarBoneProxy>(true))
+                Debug.Log($"[Outfit] BoneProxy {proxy.name}: target {(proxy.target != null ? string.Join("/", proxy.target.GetComponentsInParent<Transform>(true).Reverse().Select(x => x.name)) : "無し")}、attachmentMode {proxy.attachmentMode}、tag {proxy.tag}");
+            var group = roomwear.GetComponentsInChildren<Transform>(true).FirstOrDefault(t => t.name == "Group");
+            if (group != null)
+                Debug.Log($"[Outfit] Group の階層: {string.Join(", ", group.GetComponentsInChildren<Transform>(true).Select(t => string.Join("/", t.GetComponentsInParent<Transform>(true).Reverse().SkipWhile(x => x != group).Select(x => x.name))))}");
+        }
+
+        // VRChat の FX と Expressions 用で、VRM では使わないものを、bake の前に消す（設計書「2.」と 5.3）。
+        // Group の下の物のうち掴む点と Pants の Transform は残し、Constraint、短パンおろしの Constraint 用の物、スマートフォン、AudioSource、
+        // Modular Avatar のメニューとアニメーターを消す。短パンおろし用のインスタンスは、名前を替えて残し、非表示を解く。
         static void StripRoomwear(GameObject roomwear)
         {
-            foreach (var group in roomwear.GetComponentsInChildren<Transform>(true).Where(t => t.name == "Group").ToList())
+            var transforms = roomwear.GetComponentsInChildren<Transform>(true);
+            foreach (var t in transforms.Where(t => DroppedGroupNodes.Contains(t.name) && t.GetComponentInParent<Transform>() != null).ToList())
             {
-                Debug.Log($"[Outfit] Group を消す: {string.Join(", ", group.GetComponentsInChildren<Transform>(true).Select(c => c.name))}");
-                Object.DestroyImmediate(group.gameObject);
+                if (t == null) continue;
+                var kept = t.GetComponentsInChildren<Transform>(true).Where(c => GrabNodes.Contains(c.name)).Select(c => c.name).ToList();
+                if (kept.Count > 0) throw new System.InvalidOperationException($"{t.name} の子孫に、残す Transform（{string.Join(", ", kept)}）がある");
+                Debug.Log($"[Outfit] Group の下から消す: {t.name}");
+                Object.DestroyImmediate(t.gameObject);
             }
-            // Pants_IMERIS.fbx のインスタンス（短パンおろしの間だけ出す別の短パンと、その骨）。
+            // 掴む点の Transform は、コンポーネントが無く、ボーンでもないので、bake の Modular Avatar の GC GameObjects が消す。MA は、名前が
+            // "end" で終わる Transform を、VRM の spring bone が使うとして残す（MA の issue 332）。コンポーネントを付けると VRM に余計な物が
+            // 出るので、名前の末尾に End を付けて残す。アプリは、末尾に End の付いた名前で探す。
+            foreach (var t in roomwear.GetComponentsInChildren<Transform>(true).Where(t => GrabNodes.Contains(t.name)).ToList()) t.name += "End";
             foreach (var pants in roomwear.transform.Cast<Transform>().Where(t => t.name == "Pants").ToList())
             {
-                Debug.Log($"[Outfit] {pants.name} を消す（短パンおろし用のインスタンス）");
-                Object.DestroyImmediate(pants.gameObject);
+                foreach (var node in pants.GetComponentsInChildren<Transform>(true).ToList())
+                {
+                    var rename = PantsDownNames.FirstOrDefault(n => n.from == node.name);
+                    if (rename.from != null) node.name = rename.to;
+                }
+                foreach (var r in pants.GetComponentsInChildren<SkinnedMeshRenderer>(true)) r.enabled = true;
+                Debug.Log($"[Outfit] 短パンおろし用のインスタンスを残す: {string.Join(", ", pants.GetComponentsInChildren<Transform>(true).Select(t => t.name))}");
             }
             foreach (var c in roomwear.GetComponentsInChildren<UnityEngine.Animations.IConstraint>(true).Cast<Component>().ToList()) Object.DestroyImmediate(c);
             foreach (var c in roomwear.GetComponentsInChildren<AudioSource>(true)) Object.DestroyImmediate(c);
-            foreach (var r in roomwear.GetComponentsInChildren<SkinnedMeshRenderer>(true).Where(r => r.name == "smartphone" || !r.enabled).ToList())
+            foreach (var r in roomwear.GetComponentsInChildren<SkinnedMeshRenderer>(true).Where(r => r.name == "smartphone").ToList())
             {
-                Debug.Log($"[Outfit] メッシュを消す: {r.name}（enabled {r.enabled}）");
+                Debug.Log($"[Outfit] メッシュを消す: {r.name}");
                 Object.DestroyImmediate(r.gameObject);
             }
-            var keep = new[] { typeof(ModularAvatarMergeArmature), typeof(ModularAvatarMeshSettings) };
+            var keep = new[] { typeof(ModularAvatarMergeArmature), typeof(ModularAvatarMeshSettings), typeof(ModularAvatarBoneProxy) };
             foreach (var c in roomwear.GetComponentsInChildren<AvatarTagComponent>(true).ToList())
             {
                 if (keep.Contains(c.GetType())) continue;
@@ -233,6 +295,8 @@ namespace SrdCompanion.OutfitTools
             AddRoomwearSpringBones(avatar);
             var baked = nadena.dev.ndmf.AvatarProcessor.ManualProcessAvatar(avatar, GenericPlatform.Instance);
             avatar.SetActive(false);
+            var bakedNames = baked.GetComponentsInChildren<Transform>(true).ToLookup(t => t.name);
+            Debug.Log($"[Outfit] 掴む点の Transform: {string.Join("、", GrabNodes.Select(n => n + "End").Select(n => $"{n} {(bakedNames[n].Any() ? string.Join("/", bakedNames[n].First().GetComponentsInParent<Transform>(true).Reverse().Select(x => x.name)) : "無し")}"))}");
 
             foreach (var r in baked.GetComponentsInChildren<SkinnedMeshRenderer>(true).Where(r => r.sharedMesh != null && r.sharedMesh.blendShapeCount > 0))
             {
