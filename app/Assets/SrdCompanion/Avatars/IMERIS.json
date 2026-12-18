@@ -16,6 +16,8 @@
     {
       "name": "sleep",
       "clip": "Assets/VRSuya/AFK/Animation/Sleeping/VRSuya_AFK_Sleeping_Loop_Action.anim",
+      "intro": "Assets/VRSuya/AFK/Animation/Sleeping/VRSuya_AFK_Sleeping_Intro_Action.anim",
+      "outro": "Assets/VRSuya/AFK/Animation/Sleeping/VRSuya_AFK_Sleeping_Outro_Action.anim",
       "layer": false,
       "releaseLookAt": true
     }

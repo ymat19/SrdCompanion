@@ -337,7 +337,7 @@ namespace SrdCompanion.Editor
                 ("aiAvatar", aiAvatar),
                 ("modelController", modelController),
                 ("hasSleep", AvatarProfile.Parse(settings.Profile.text).sleepMixes.Length > 0),
-                ("sleepStates", AvatarProfile.Parse(settings.Profile.text).sleepMixes.Select(m => m.name).ToArray()),
+                ("sleepStates", AvatarProfile.Parse(settings.Profile.text).sleepMixes.SelectMany(m => m.HasSequence ? new[] { m.IntroState, m.name, m.OutroState } : new[] { m.name }).ToArray()),
                 ("fit", fit),
                 ("framing", framing),
                 ("screenCamera", camera),
@@ -558,7 +558,7 @@ namespace SrdCompanion.Editor
                     throw new InvalidOperationException($"seated の身振り {string.Join("、", layered)} が layer（加算のレイヤー）になっている。座る身振りはベースのレイヤーにだけ置ける");
                 var seatedClips = seated.Select(g => AnimatorBuilder.Load(g.clip)).ToArray();
                 // 寝るクリップ（Item 69）も、立っている範囲に数えない。横になった姿勢で範囲が横に広がり、既定の倍率が変わるため。
-                var skipClips = seatedClips.Concat(profile.sleepMixes.Select(m => AnimatorBuilder.Load(m.clip))).ToArray();
+                var skipClips = seatedClips.Concat(profile.sleepMixes.SelectMany(m => m.HasSequence ? new[] { m.intro, m.clip, m.outro } : new[] { m.clip }).Select(AnimatorBuilder.Load)).ToArray();
                 foreach (var g in seated) CheckSeatedImport(g.clip);
                 // 家具の大きさは変えない。VRSuya のアバター別のプレハブは、Offset でそのアバターの大きさに合わせてあり、
                 // Animator.humanScale を掛けると大きさを 2 回当てる（Item 64 の設計のレビューの失うもの 8）。
@@ -590,7 +590,11 @@ namespace SrdCompanion.Editor
                         // 寝る状態から待機へ遷移し、立った姿勢を数えた。MeasureSeated が、パラメーターを寝る状態の値にしてから数える。
                         foreach (var motion in profile.sleepMixes)
                         {
-                            var measuredSleep = SrdViewSpaceFit.MeasureSeated(instance.gameObject, origin, origin, new[] { (motion.name, AnimatorBuilder.Load(motion.clip), profile.BaseParamOf(motion)) });
+                            var param = profile.BaseParamOf(motion);
+                            var states = motion.HasSequence
+                                ? new[] { (motion.IntroState, AnimatorBuilder.Load(motion.intro), param), (motion.name, AnimatorBuilder.Load(motion.clip), param), (motion.OutroState, AnimatorBuilder.Load(motion.outro), param) }
+                                : new[] { (motion.name, AnimatorBuilder.Load(motion.clip), param) };
+                            var measuredSleep = SrdViewSpaceFit.MeasureSeated(instance.gameObject, origin, origin, states);
                             if (sleepExtent.size == Vector3.zero) sleepExtent = measuredSleep.bounds;
                             else sleepExtent.Encapsulate(measuredSleep.bounds);
                         }
