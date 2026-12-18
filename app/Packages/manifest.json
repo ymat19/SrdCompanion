@@ -27,6 +27,7 @@
     "com.vrmc.gltf": "https://github.com/vrm-c/UniVRM.git?path=/Assets/UniGLTF#v0.127.2",
     "com.vrmc.univrm": "https://github.com/vrm-c/UniVRM.git?path=/Assets/VRM#v0.127.2",
     "io.sentry.unity": "https://github.com/getsentry/unity.git#4.13.0",
+    "jp.lilxyzw.liltoon": "https://github.com/lilxyzw/lilToon.git?path=Assets/lilToon#2.4.1",
     "jp.co.sony.srd": "file:srdisplay-unity-plugin_v3.0.0.11040.tgz",
     "com.rootmotion.finalik": "file:FinalIK_2.5.0.tgz"
   }

@@ -9,7 +9,7 @@ namespace SrdCompanion
     // 実在の製品のパターンは VRChat の VRC Station（座る位置の Transform に利用者を置き、座る姿勢のアニメーションを再生する）。
     // 置く手段は Unity の ParentConstraint で、座る間だけ constraintActive と weight を 1 にし、立つときは weight を 0 にして
     // At Rest の値（座る前の立っていた位置）に戻す。ELF-MN1 の側の箱と家具は SrdViewSpaceFit が受け持つ。ELF-MN1 を接続して
-    // いない間は、端末の画面に家具を出し、Cinemachine の Group Framing で、机の向こう側の上から撮る（リファレンスは App Store の
+    // いない間は、端末の画面に家具と部屋を出し、Cinemachine の Group Framing で、斜め前の上から撮る（リファレンスは App Store の
     // gogh の画面）。
     // 状態は、StateMachineBehaviour ではなく、AvatarLookAt と同じく毎フレーム shortNameHash で読む。ChatdollKit の
     // ModelController は CrossFade で身振りを替え、Unity の文書は、割り込みのときに OnStateExit をいつ呼ぶかを書いていない。
@@ -23,9 +23,9 @@ namespace SrdCompanion
         [SerializeField] Transform seatPoint;
         // 座っている間の端末の画面のカメラの見下ろしの角度。App Store の gogh の掲載の 1 枚目に合わせて決めた値で、既製品の既定値ではない。
         const float SeatedCameraPitch = 30f;
-        // 机の奥の端の中ほどの真上で、座った姿勢の Head の骨の高さに Head の Radius を足した点（家具の根の子）。高さだけを使う。
+        // 座った姿勢の Head の骨の高さに Head の Radius を足した点（家具の根の子）。高さだけを使う。
         [SerializeField] Transform cameraPoint;
-        // キーボードを置く点（天板の上面で、座った姿勢の両手の真下。家具の根の子）。字幕の帯の上端の線の基準にする。
+        // 座った姿勢の両手の中ほど（家具の根の子）。字幕の帯の上端の線と、カメラの見下ろしの中心の基準にする。
         [SerializeField] Transform keyboardPoint;
         // 座った姿勢の、Head の骨から頭の上端の頂点までの距離（家具の根の座標）。
         [SerializeField] float headRadius;

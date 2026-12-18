@@ -98,6 +98,13 @@
       "name": "listen",
       "clip": "Assets/AnimeGirlIdleAnimations/Animations/01_Idles/AGIA_Idle_calm_01_hands_on_back.fbx",
       "layer": false
+    },
+    {
+      "name": "research",
+      "clip": "Assets/VRSuya/AFK/Animation/Working/VRSuya_AFK_Working_Loop_Action.anim",
+      "layer": false,
+      "seated": true,
+      "holdSec": 30
     }
   ],
   "hiddenNodes": [

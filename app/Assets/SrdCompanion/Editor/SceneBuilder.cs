@@ -209,7 +209,7 @@ namespace SrdCompanion.Editor
                 ("manager", srdManager),
                 ("screenCamera", camera));
             var fit = new GameObject(nameof(SrdViewSpaceFit)).AddComponent<SrdViewSpaceFit>();
-            var (furniture, seatPoint) = AddFurniture();
+            var (furniture, seatPoint) = AddFurniture(settings);
             var measured = MeasureAvatar(settings, furniture, seatPoint);
             // 家具は、SrdViewSpaceFit（ELF-MN1）と AvatarSeat（端末の画面）が、座る身振りの間だけ有効にする。
             furniture.gameObject.SetActive(false);
@@ -226,14 +226,14 @@ namespace SrdCompanion.Editor
             Transform keyboardPoint = null;
             if (measured.seatedStates.Length > 0)
             {
-                // 端末の画面の座っている間のカメラの初めの位置。机の奥の端の中ほどの真上で、座った姿勢の Head の骨の高さに
-                // Head の Radius を足した高さ（gogh の画面の、机の向こう側の上から撮る構図）。向きと距離は Cinemachine が決める。
+                // 座った姿勢の Head の骨の高さに Head の Radius を足した高さの点。AvatarSeat は、この点の高さだけを使い、
+                // カメラの初めの位置の見下ろしの中心を決める。
                 cameraPoint = Child(furniture, "SeatedCameraPoint", furniture.gameObject.layer);
-                cameraPoint.localPosition = new Vector3(DeskFarEdgeX, measured.head.y + measured.headRadius, 0f);
-                // キーボードを置く点。天板の上面で、座った姿勢の両手の真下。Kenney Furniture Kit のキーボードは、research を
-                // 登録するときに、この点の子に置く（Item 64 の設計の 7）。
+                cameraPoint.localPosition = new Vector3(measured.head.x, measured.head.y + measured.headRadius, measured.head.z);
+                // 座った姿勢の両手の中ほど。VRSuya のノートパソコンのキーボードの上にある。字幕の帯の上端の線と、カメラの初めの
+                // 位置の見下ろしの中心に使う。
                 keyboardPoint = Child(furniture, "KeyboardPoint", furniture.gameObject.layer);
-                keyboardPoint.localPosition = new Vector3(measured.hands.x, DeskTopY, measured.hands.z);
+                keyboardPoint.localPosition = measured.hands;
             }
             return (srdManager, srdSwitch, fit, new SeatParts(measured.seatedStates, furniture, seatPoint, cameraPoint, keyboardPoint, measured.headRadius, room), measured.sleepExtent);
         }
@@ -363,10 +363,11 @@ namespace SrdCompanion.Editor
             return room;
         }
 
-        // 机の天板の上面の高さと、奥の端（家具の根の +X）。AddFurniture の Top の Cube（中ほど x 0.67、y 0.7、厚さ 0.1、奥行 0.4）から決まる。
-        const float DeskTopY = 0.75f;
-        const float DeskFarEdgeX = 0.87f;
         const float SeatTurnTowardViewer = 45f;
+        // VRSuya の「VRChat AFK 3種セット」（素材リポジトリの booth/。assets.txt が要る物だけを写す）。
+        const string AfkDirectory = "Assets/VRSuya/AFK";
+        const string AfkObjectController = AfkDirectory + "/Controller/VRSuya_AFK_FXLayer_Object.controller";
+        const string NotebookMaterial = "VRSuya_AFK_Notebook";
 
         // 机と椅子のモック（Item 62）。素材を選ぶ前なので、Unity の Cube（マニュアル「Primitive and placeholder objects」）で作り、
         // 寸法を IKEA の製品ページの値に合わせる。机は TORALD（幅 0.65 m、奥行 0.40 m、高さ 0.75 m、天板の下の空き 0.65 m）、
@@ -374,11 +375,13 @@ namespace SrdCompanion.Editor
         // 無いモックの値である。子の座標は m で、家具の根から +X に椅子、机の順に並べ、椅子は机を向く。根の位置は、接続のときに
         // SrdViewSpaceFit が決める。Room.prefab の子にしないのは、部屋が箱（Presence）に付いて動くのに対し、家具は世界に
         // 固定し、座る身振りの間に箱のほうを家具へ移すためである。
-        static (Transform furniture, Transform seatPoint) AddFurniture()
+        static (Transform furniture, Transform seatPoint) AddFurniture(Settings settings)
         {
             var layer = LayerMask.NameToLayer(FurnitureLayer);
             if (layer < 0) throw new InvalidOperationException($"レイヤー {FurnitureLayer} が ProjectSettings/TagManager.asset にない");
             var furniture = new GameObject("Furniture").transform;
+            if (AvatarProfile.Parse(settings.Profile.text).gestures.Any(g => g.seated))
+                return (furniture, AddAfkFurniture(furniture, settings.AvatarName, layer));
             var chair = Child(furniture, "Chair", layer);
             Cube(chair, "Seat", new Vector3(0.3f, 0.435f, 0f), new Vector3(0.34f, 0.03f, 0.39f), layer);
             Cube(chair, "Back", new Vector3(0.145f, 0.61f, 0f), new Vector3(0.03f, 0.32f, 0.39f), layer);
@@ -402,6 +405,71 @@ namespace SrdCompanion.Editor
             desk.SetParent(turn, true);
             turn.localRotation = Quaternion.Euler(0f, -SeatTurnTowardViewer, 0f);
             return (furniture, seatPoint);
+        }
+
+        // 座る身振り（IMERIS.json の seated）があれば、Cube のモックの代わりに、VRSuya の「VRChat AFK 3種セット」の、アバター別の
+        // 配置のプレハブ（机、椅子、ノートパソコン。Offset の位置と大きさは、VRSuya がそのアバターに合わせてある）を置く（Item 64）。
+        // 座るクリップは、このプレハブの机と椅子に合わせて作られていて、Cube の机と椅子では体が座面から約 0.3 m 浮いた。
+        // SeatPoint は、プレハブの根（VRChat ではアバターの根に重なる位置）で、見る人の側（家具の根の +Z）へ SeatTurnTowardViewer 度向ける。
+        static Transform AddAfkFurniture(Transform furniture, string avatarName, int layer)
+        {
+            var seatPoint = Child(furniture, "SeatPoint", layer);
+            seatPoint.SetLocalPositionAndRotation(new Vector3(0.3f, 0f, 0f), Quaternion.Euler(0f, 90f - SeatTurnTowardViewer, 0f));
+            var path = $"{AfkDirectory}/Prefab/VRSuya_AFK_Modular_{avatarName}.prefab";
+            var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(path)
+                ?? throw new InvalidOperationException($"VRSuya の家具のプレハブ {path} を読めない（assets.txt と素材リポジトリの booth/）");
+            var afk = (GameObject)PrefabUtility.InstantiatePrefab(prefab);
+            PrefabUtility.UnpackPrefabInstance(afk, PrefabUnpackMode.Completely, InteractionMode.AutomatedAction);
+            afk.transform.SetParent(seatPoint, false);
+            foreach (var t in afk.GetComponentsInChildren<Transform>(true))
+            {
+                // VRChat の SDK と Modular Avatar のコンポーネントは、このプロジェクトに無い（スクリプトが見つからない）。
+                GameObjectUtility.RemoveMonoBehavioursWithMissingScript(t.gameObject);
+                t.gameObject.layer = layer;
+                // 作業のモードの家具（Working の下）は、VRSuya の FX レイヤーが有効にする物と同じ。座る範囲を数えるときにも
+                // 机と椅子を数えるので、ビルド時に有効にしておく。寝るモードと飲むモードの物は使わない。
+                var mode = t.parent == afk.transform ? t.name : null;
+                if (mode == "Sleeping" || mode == "Drinking") t.gameObject.SetActive(false);
+                else if (t != afk.transform && !IsUnder(t, afk.transform, "Sleeping") && !IsUnder(t, afk.transform, "Drinking")) t.gameObject.SetActive(true);
+            }
+            var noEmission = NotebookWithoutEmission();
+            foreach (var renderer in afk.GetComponentsInChildren<Renderer>(true))
+            {
+                // 環境光は、RoomFaces.LightFurniture が床と同じ値を渡す。
+                renderer.lightProbeUsage = UnityEngine.Rendering.LightProbeUsage.CustomProvided;
+                renderer.sharedMaterials = renderer.sharedMaterials.Select(m => m != null && m.name == NotebookMaterial ? noEmission : m).ToArray();
+                // プレハブの SkinnedMeshRenderer の bounds は 2 m 角で、座る範囲（MeasureSeated）を大きく数えた。メッシュの bounds にする。
+                if (renderer is SkinnedMeshRenderer skinned && skinned.sharedMesh != null) skinned.localBounds = skinned.sharedMesh.bounds;
+            }
+            var animator = afk.GetComponent<Animator>();
+            // Unity の Object は == で null と比べる（?? は破棄済みや欠けたコンポーネントを null とみなさない）。
+            if (animator == null) animator = afk.AddComponent<Animator>();
+            animator.runtimeAnimatorController = AssetDatabase.LoadAssetAtPath<RuntimeAnimatorController>(AfkObjectController)
+                ?? throw new InvalidOperationException($"VRSuya の FX レイヤー {AfkObjectController} を読めない");
+            afk.AddComponent<AfkFurniture>();
+            Debug.Log($"[SRD] 家具: {path}、FX レイヤー {AfkObjectController}");
+            return seatPoint;
+        }
+
+        static bool IsUnder(Transform t, Transform root, string modeName)
+        {
+            for (var p = t; p != null && p != root; p = p.parent)
+                if (p.parent == root && p.name == modeName) return true;
+            return false;
+        }
+
+        // VRSuya のノートパソコンのマテリアルの複製で、lilToon の Emission を切ったもの。元のマテリアルのままでは、キーボードの面と
+        // 画面の板の裏が真っ白に描かれた（Item 64 の見た目のレビュー 2 回目）。Reflection と Backlight を切っても直らず、Emission だけを
+        // 切ると、キーボード、画面の板、ロゴが描かれた。Emission のテクスチャはキーの文字だけが白く、白く飛ぶ理由は特定していない。
+        static Material NotebookWithoutEmission()
+        {
+            var path = $"{AfkDirectory}/Material/Working/{NotebookMaterial}.mat";
+            var source = AssetDatabase.LoadAssetAtPath<Material>(path)
+                ?? throw new InvalidOperationException($"VRSuya のノートパソコンのマテリアル {path} を読めない");
+            var copy = new Material(source) { name = NotebookMaterial };
+            copy.SetFloat("_UseEmission", 0f);
+            AssetDatabase.CreateAsset(copy, GeneratedDirectory + "/" + NotebookMaterial + "_NoEmission.mat");
+            return copy;
         }
 
         static Transform Child(Transform parent, string name, int layer)
@@ -449,11 +517,8 @@ namespace SrdCompanion.Editor
                 // 寝るクリップ（Item 69）も、立っている範囲に数えない。横になった姿勢で範囲が横に広がり、既定の倍率が変わるため。
                 var skipClips = seatedClips.Concat(profile.sleepMixes.Select(m => AnimatorBuilder.Load(m.clip))).ToArray();
                 foreach (var g in seated) CheckSeatedImport(g.clip);
-                // 家具を、アバターの Humanoid の大きさに合わせる（Item 64）。Humanoid のクリップの腰と手の高さは humanScale に
-                // 比例して再生されるので、座面と天板の高さを同じ比で変え、クリップを記録した椅子と机に対する関係を保つ。
-                var humanScale = instance.GetComponent<Animator>().humanScale;
-                furniture.localScale = Vector3.one * humanScale;
-                Debug.Log($"[SRD] 家具の大きさ: Animator.humanScale {humanScale:F3} 倍");
+                // 家具の大きさは変えない。VRSuya のアバター別のプレハブは、Offset でそのアバターの大きさに合わせてあり、
+                // Animator.humanScale を掛けると大きさを 2 回当てる（Item 64 の設計のレビューの失うもの 8）。
                 // 服装（outfits）は着せ替えずに、全部の服を表示したまま数える。実行時に服を替えても、SrdViewSpaceFit は大きさを
                 // 当て直さない（表示の途中では大きさを変えない）ので、どの服でも箱からはみ出さない範囲にする。
                 var extent = SrdViewSpaceFit.MeasureAnimation(instance.gameObject, skip: skipClips);
