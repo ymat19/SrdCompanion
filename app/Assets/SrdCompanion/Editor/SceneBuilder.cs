@@ -31,6 +31,7 @@ namespace SrdCompanion.Editor
         const string ThemePath = "Assets/SrdCompanion/UI/CompanionTheme.tss";
         const string VoicesPath = "Assets/SrdCompanion/Voices.json";
         const string VoiceSamplesDirectory = "Assets/VoiceSamples";
+        const string PetinPath = "Assets/あいかわらぼ/relax_RoomWear/common/Animation/petin.wav";
         const string LipSyncProfilePath = "Packages/com.hecomi.ulipsync/Assets/Profiles/uLipSync-Profile-Sample-Female.asset";
         const string SrdManagerPrefabPath = "Packages/jp.co.sony.srd/Runtime/Prefabs/PortraitSRDisplayManager.prefab";
         // ELF-MN1 の中の部屋（奥と左右の壁、床、スポット）。面のレイヤー、マテリアル、スポットと部屋の光の値は Prefab が持つ
@@ -166,6 +167,12 @@ namespace SrdCompanion.Editor
             var gimmicks = avatar.AddComponent<OutfitGimmicks>();
             Set(gimmicks, ("screen", screen), ("aiAvatar", aiAvatar), ("activity", activity));
             UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, gimmicks.Setup);
+            // 掴むギミック（Item 81）。ぱんつぺちぺちの音（petin.wav）は、素材のコピー（assets.txt）から渡す。
+            var petin = AssetDatabase.LoadAssetAtPath<AudioClip>(PetinPath)
+                ?? throw new InvalidOperationException($"{PetinPath} が無い。assets.sh fetch で、素材リポジトリの outfits/relax_RoomWear_IMERIS.unitypackage から写す");
+            var grabs = avatar.AddComponent<OutfitGrabs>();
+            Set(grabs, ("screen", screen), ("screenCamera", camera), ("petin", petin), ("replyAudio", avatar.GetComponent<AudioSource>()));
+            UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, grabs.Setup);
             UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, lookAt.Setup);
             UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, fit.Fit);
             UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, seat.Setup);

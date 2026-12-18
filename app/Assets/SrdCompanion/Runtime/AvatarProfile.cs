@@ -177,6 +177,8 @@ namespace SrdCompanion
             public OutfitMorph[] morphs = Array.Empty<OutfitMorph>();
             // この服を着ている間だけ動かすギミック（OutfitGimmicks）。
             public OutfitGimmick[] gimmicks = Array.Empty<OutfitGimmick>();
+            // この服を着ている間だけ、端末の画面のドラッグで動かす、服の掴むギミック（OutfitGrabs）。
+            public OutfitGrab[] grabs = Array.Empty<OutfitGrab>();
             // どこから取った値か。読む人のためだけの欄で、コードは使わない。
             public string source;
         }
@@ -204,6 +206,58 @@ namespace SrdCompanion
             public string mesh;
             public string name;
             public float weight;
+        }
+
+        // 掴むギミック（Item 81 の設計書 5 節）。VRChat では、PhysBone を掴んで動かし、Animator Controller の状態が .anim を再生する。
+        // アプリでは、端末の画面のドラッグから同じパラメーター（Stretch、Squish）を計算し、状態の遷移を OutfitGrabs が行う。
+        [Serializable]
+        public sealed class OutfitGrab
+        {
+            public string id;
+            // "belly"（へそ出し）、"pants"（短パンおろし）、"panties"（ぱんつぺちぺち）。
+            public string kind;
+            // 掴む点のノード名。複数なら、ワールド座標の中点を使う。
+            public string[] handle = Array.Empty<string>();
+            // 掴む点の先のノード名（掴む点からの向きと長さに使う）。
+            public string tip;
+            // 放したあと、その位置で止める（PhysBone の allowPosing）。
+            public bool pose;
+            // 動かすブレンドシェイプ（belly と panties）。
+            public OutfitMorphRef morph;
+            // belly は、ドラッグの値（0〜1）がこの値を超えたらブレンドシェイプを 100 にし、下回ったら 0 にする。seconds は 0 から 100 までの秒数。
+            public float on;
+            public float seconds;
+            // pants の、履いた短パンのノードと、下ろした短パンのノード、下ろす高さの両端（上と下）のノード。
+            public string worn;
+            public string down;
+            public string[] heightNodes = Array.Empty<string>();
+            // pants の、下ろした短パンの骨に付ける ParentConstraint（UniVRM は ParentConstraint をエクスポートしない）。
+            public GrabConstraint[] constraints = Array.Empty<GrabConstraint>();
+            // panties が放したときに鳴らす音。"petin"（relax_RoomWear の petin.wav）。
+            public string sound;
+        }
+
+        [Serializable]
+        public sealed class OutfitMorphRef
+        {
+            public string mesh;
+            public string name;
+        }
+
+        [Serializable]
+        public sealed class GrabConstraint
+        {
+            public string bone;
+            public GrabSource[] sources = Array.Empty<GrabSource>();
+        }
+
+        [Serializable]
+        public sealed class GrabSource
+        {
+            // source のノード名と、プレハブの ParentConstraint が持つ Offset。
+            public string node;
+            public Vector3 position;
+            public Vector3 rotation;
         }
 
         // VRM にノードが全部ある服だけを返す。一部のノードだけを切り替えると、2 着が混ざって見えるので、1 つでも無い服は外す。

@@ -83,6 +83,11 @@ namespace SrdCompanion
         // 着ている服。OutfitGimmicks が、服のギミックを入れ替えるために読む。
         public AvatarProfile.Outfit Outfit => outfit;
         public event System.Action<AvatarProfile.Outfit> OutfitWorn;
+        // アバターを指で押さえて動かす操作（OutfitGrabs）。座標は、カメラの RenderTexture の正規化座標（左下が原点）。
+        // Begin は、押した位置と、アバターを描いた範囲の大きさ（pt）を受け、掴む点を掴んだら true を返す。
+        public event System.Func<Vector2, Vector2, bool> GrabBegan;
+        public event System.Action<Vector2> GrabMoved;
+        public event System.Action GrabEnded;
 
         public CompanionState State { get; } = new();
 
@@ -296,6 +301,7 @@ namespace SrdCompanion
             avatarView = new Image { scaleMode = ScaleMode.ScaleToFit };
             avatarView.AddToClassList("companion-fill");
             avatarView.RegisterCallback<GeometryChangedEvent>(_ => ResizeAvatarTexture());
+            RegisterAvatarGrab();
             panel.Add(avatarView);
 
             safeArea = new VisualElement();
@@ -731,6 +737,51 @@ namespace SrdCompanion
             var width = Mathf.Min(measured + 1f / message.scaledPixelsPerPoint, inner);
             if (Mathf.Approximately(message.resolvedStyle.minWidth.value, width)) return;
             message.style.minWidth = width;
+        }
+
+        // アバターの Image を押さえて動かす操作を、OutfitGrabs に渡す。端末だけで使うとき（ELF-MN1 につないでいないとき）だけである。
+        // Image は ScaleToFit で RenderTexture を中ほどに描くので、localPosition から描いた範囲を引いて、RenderTexture の正規化座標にする。
+        // PointerEvent の localPosition は、原点が左上である（docs/development.md の Input.touches の説明）。
+        void RegisterAvatarGrab()
+        {
+            int grabbing = -1;
+            bool ToViewport(Vector2 local, out Vector2 viewport, out Vector2 shownPoints)
+            {
+                var rect = avatarView.contentRect;
+                var texture = avatarView.image as Texture;
+                viewport = default;
+                shownPoints = default;
+                if (texture == null || rect.width <= 0 || rect.height <= 0) return false;
+                var scale = Mathf.Min(rect.width / texture.width, rect.height / texture.height);
+                shownPoints = new Vector2(texture.width * scale, texture.height * scale);
+                var origin = new Vector2((rect.width - shownPoints.x) / 2f, (rect.height - shownPoints.y) / 2f);
+                viewport = new Vector2((local.x - origin.x) / shownPoints.x, 1f - (local.y - origin.y) / shownPoints.y);
+                return true;
+            }
+            avatarView.RegisterCallback<PointerDownEvent>(evt =>
+            {
+                if (displayConnected || grabbing >= 0 || GrabBegan == null || !ToViewport(evt.localPosition, out var viewport, out var shown)) return;
+                if (viewport.x < 0 || viewport.x > 1 || viewport.y < 0 || viewport.y > 1) return;
+                if (!GrabBegan.Invoke(viewport, shown)) return;
+                grabbing = evt.pointerId;
+                avatarView.CapturePointer(evt.pointerId);
+                evt.StopPropagation();
+            });
+            avatarView.RegisterCallback<PointerMoveEvent>(evt =>
+            {
+                if (grabbing != evt.pointerId || !ToViewport(evt.localPosition, out var viewport, out _)) return;
+                GrabMoved?.Invoke(viewport);
+                evt.StopPropagation();
+            });
+            void End(IPointerEvent evt)
+            {
+                if (grabbing != evt.pointerId) return;
+                grabbing = -1;
+                avatarView.ReleasePointer(evt.pointerId);
+                GrabEnded?.Invoke();
+            }
+            avatarView.RegisterCallback<PointerUpEvent>(evt => End(evt));
+            avatarView.RegisterCallback<PointerCancelEvent>(evt => End(evt));
         }
 
         // アバターの領域に収まる、パネルと同じ縦横比の大きさで、カメラが描く RenderTexture を作り直す。

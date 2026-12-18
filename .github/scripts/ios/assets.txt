@@ -127,3 +127,6 @@ unitypackage booth/VRSuya_AFK.unitypackage Assets/VRSuya/AFK/Texture/Notebook/VR
 unitypackage booth/VRSuya_AFK.unitypackage Assets/VRSuya/AFK/Texture/Notebook/VRSuya_AFK_Notebook_Screen_Custom_1.png
 unitypackage booth/VRSuya_AFK.unitypackage Assets/VRSuya/AFK/Texture/Notebook/VRSuya_AFK_Notebook_Screen_Custom_3.png
 unitypackage booth/VRSuya_AFK.unitypackage Assets/VRSuya/AFK/Texture/Notebook/VRSuya_AFK_Notebook_Smoothness.png
+# あいかわらぼのルームウェアの、ぱんつぺちぺちの音（Item 81。petin.wav、0.167 秒）。OutfitGrabs が、放したときに鳴らす。
+# 利用条件は readme.txt の VN3 ライセンスなので、素材リポジトリに置いた物から、GUID を保って写す。
+unitypackage outfits/relax_RoomWear_IMERIS.unitypackage Assets/あいかわらぼ/relax_RoomWear/common/Animation/petin.wav
