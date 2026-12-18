@@ -242,3 +242,9 @@ jobs:
       - env:
           GITHUB_TOKEN: ${{ github.token }}
         run: $ios/asc.sh wait-distributed "${{ needs.export.outputs.build_number }}"
+      # 直近 1 日のアップロード数をサマリーに出す。wait-distributed が失敗した run（上限で拒否された run を含む）でも出すため
+      # always() にし、数えられなくても run の結論を変えないよう continue-on-error にする。3 分は activate、return と同じ値。
+      - if: always()
+        continue-on-error: true
+        timeout-minutes: 3
+        run: $ios/asc.sh upload-count

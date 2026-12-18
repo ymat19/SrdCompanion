@@ -1,9 +1,10 @@
 """App Store Connect API を使う CI の処理。asc.sh から呼ぶ。
 
-使い方: asc.py next-build-number | upload <ipa> | wait-distributed <ビルド番号>
+使い方: asc.py next-build-number | upload <ipa> | wait-distributed <ビルド番号> | upload-count
 環境変数: ASC_ISSUER_ID・ASC_KEY_ID・ASC_KEY_P8・BUNDLE_ID。wait-distributed は GITHUB_TOKEN と SHIP_JOB も使う。
 """
 import concurrent.futures
+import datetime
 import hashlib
 import json
 import os
@@ -176,7 +177,47 @@ def wait_distributed(number):
         raise SystemExit(f"内部テスターが使える状態になっていない。{reason}（processing={state} internal={internal}）")
 
 
-commands = {"next-build-number": next_build_number, "upload": upload, "wait-distributed": wait_distributed}
+def upload_count():
+    # Apple はアップロード数の上限を公開していない。エラーの原文「Please wait 1 day and try again.」に合わせて、
+    # 直近 1 日の数を出すだけにする。上限の数え方（ビルドかアップロードか、アプリかアカウントか）が分からないので、
+    # 2 つの一覧を合計せずに並べる（Item 73）。
+    now = datetime.datetime.now(datetime.timezone.utc)
+    since = now - datetime.timedelta(days=1)
+    recent = lambda value: value is not None and datetime.datetime.fromisoformat(value) > since
+    # filter[app] を付けず、アカウントのすべてのアプリのビルドを数える（ITMS-90383 はアカウント単位）。
+    builds = call("GET", "builds", **{"sort": "-uploadedDate", "fields[builds]": "uploadedDate,processingState",
+                                      "limit": "200"})["data"]
+    builds_recent = [b for b in builds if recent(b["attributes"].get("uploadedDate"))]
+    uploads = call("GET", f"apps/{app()['id']}/buildUploads", **{"filter[state]": "FAILED",
+                                                                "fields[buildUploads]": "createdDate,state",
+                                                                "limit": "200"})["data"]
+    failed_recent = [u for u in uploads if recent(u["attributes"].get("createdDate"))]
+    print(f"builds: 取得 {len(builds)} 件、直近 1 日 {len(builds_recent)} 件。"
+          f"buildUploads（FAILED）: 取得 {len(uploads)} 件、直近 1 日 {len(failed_recent)} 件", flush=True)
+
+    def total(recent_items, items):
+        # 1 回の取得の上限（limit の最大）が 200 なので、200 件がすべて直近 1 日なら、それ以上ある。
+        return f"{len(recent_items)} 以上" if len(items) == 200 and len(recent_items) == 200 else len(recent_items)
+
+    states = {}
+    for b in builds_recent:
+        states[b["attributes"].get("processingState")] = states.get(b["attributes"].get("processingState"), 0) + 1
+    oldest = min((b["attributes"]["uploadedDate"] for b in builds_recent),
+                 key=datetime.datetime.fromisoformat, default=None)
+    rows = [("アカウントのビルド（直近 1 日）", total(builds_recent, builds)),
+            ("そのうち processingState ごと", "、".join(f"{k}: {v}" for k, v in sorted(states.items(), key=str)) or "なし"),
+            ("このアプリで受け付けられなかったアップロード（直近 1 日）", total(failed_recent, uploads)),
+            ("最も古いビルドが 1 日を過ぎる時刻（UTC）",
+             (datetime.datetime.fromisoformat(oldest) + datetime.timedelta(days=1)).astimezone(datetime.timezone.utc)
+             .strftime("%Y-%m-%dT%H:%M:%SZ") if oldest else "なし"),
+            ("確認した時刻（UTC）", now.strftime("%Y-%m-%dT%H:%M:%SZ"))]
+    with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
+        f.write("## App Store Connect のアップロード数（直近 1 日。Apple の上限の残りではない）\n\n| 項目 | 値 |\n|---|---|\n")
+        f.writelines(f"| {k} | {v} |\n" for k, v in rows)
+
+
+commands = {"next-build-number": next_build_number, "upload": upload, "wait-distributed": wait_distributed,
+            "upload-count": upload_count}
 if len(sys.argv) < 2 or sys.argv[1] not in commands:
     raise SystemExit(f"使い方: asc.py {' | '.join(commands)} [引数]")
 commands[sys.argv[1]](*sys.argv[2:])
