@@ -143,7 +143,9 @@ jobs:
           key: ${{ steps.library.outputs.cache-primary-key }}
 
   ship:
-    runs-on: macos-26
+    # macos-26（arm64）は、GitHub の容量不足でランナーが割り当てられず、15 分でキャンセルされることがある
+    # （docs/delivery.md「ship にランナーが付かないとき」）。割り当てを待たない macos-26-intel で実行する。
+    runs-on: macos-26-intel
     timeout-minutes: 60
     env:
       FASTLANE_SKIP_UPDATE_CHECK: "1"
@@ -184,8 +186,9 @@ jobs:
         with:
           path: ${{ runner.temp }}/ccache.enc
           # 平文で置いていた前のキャッシュ（ccache-ios-<run の id>）を読まないよう名前を変えた。
-          key: ccache-ios-age-${{ github.run_id }}
-          restore-keys: ccache-ios-age-
+          # ccache はコンパイラのバイナリでハッシュを取り、別のアーキテクチャのランナーのエントリーはヒットしないので、キーを分ける。
+          key: ccache-ios-age-${{ runner.arch }}-${{ github.run_id }}
+          restore-keys: ccache-ios-age-${{ runner.arch }}-
       # 展開に失敗しても、途中まで書いたものを消して ccache なしでビルドを続ける（ccache は空から溜め直す）。
       - if: steps.ccache-cache.outputs.cache-matched-key != ''
         run: |
@@ -239,7 +242,7 @@ jobs:
         uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ${{ runner.temp }}/ccache.enc
-          key: ccache-ios-age-${{ github.run_id }}
+          key: ccache-ios-age-${{ runner.arch }}-${{ github.run_id }}
 
   # Apple の処理が済み、内部テスターが使える状態になるまでを、macOS ランナーを待たせずに Linux で待つ。
   # ship の完了を待たずに始め、処理が済んだ時刻を 10 秒の精度で拾う。ship の失敗は asc.py が API で見る。
