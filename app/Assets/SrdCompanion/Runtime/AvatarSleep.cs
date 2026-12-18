@@ -8,12 +8,14 @@ namespace SrdCompanion
     // 会話が無い間の寝る動き（Item 69）。ChatdollKit の AIAvatar は、会話が終わって idleTimeout の秒数が経つと Sleep のモードに
     // なる（AIAvatar.UpdateMode）。ChatdollKit の作者の README は、そのモードを待機のアニメーションの切り替えに使う方法として、
     // ModelController.AddIdleAnimation の mode "sleep" を挙げている。Sleep のモードの間だけ、ModelController.ChangeIdlingModeAsync で
-    // 待機のモードを "sleep" にし、出たら "normal" に戻す。寝る姿勢は床に横になるので、端末の画面のカメラ（CameraFraming の立っている
-    // 構図）には映らない。ELF-MN1 を接続していない間は、Cinemachine の Group Framing で、頭、腰、両足を撮る（座る身振りの
-    // AvatarSeat と同じ既製品）。
-    // VRSuya の Sleeping のクリップは、体の +X に足を伸ばして横になる。そのままの向きでは、4 つの向き（Y 軸で 0、90、180、-90 度）の
-    // うち 90 度以外で、見る人からスカートの中が見えた（Item 69 のスクリーンショット）。寝ている間だけ、ルートを Y 軸で 90 度回し、
-    // 頭を見る人の側に、足を奥に向ける。
+    // 待機のモードを "sleep" にし、出たら "normal" に戻す。
+    // 寝る姿勢は床に横になるので、端末の画面のカメラ（CameraFraming の立っている構図）には映らない。ELF-MN1 を接続していない間は、
+    // 座る身振りの AvatarSeat と同じ既製品（Cinemachine の Rotation Composer と Group Framing）で、頭と腰を撮る。構図のリファレンスは、
+    // VRSuya「VRChat AFK 3種セット」の BOOTH の紹介の画像（すやすや）で、横向きに寝た顔の正面、床に近い高さから撮っている。
+    // カメラは、寝ている頭の高さ、顔の正面（ルートの +Z。VRSuya の Sleeping のクリップは、ルートの +Z に顔を向けて横になる）から始め、
+    // 距離と向きは Group Framing と Rotation Composer が決める。
+    // ルートは回さない。回すと、AvatarLookAt の Final IK の LookAtController（maxRootAngle の既定値 45 度）が、見る人との角度が
+    // 45 度に収まるまでルートを戻した（Item 69 のログ）。
     public sealed class AvatarSleep : MonoBehaviour
     {
         public const string SleepMode = "sleep";
@@ -22,15 +24,15 @@ namespace SrdCompanion
         [SerializeField] ModelController modelController;
         // IMERIS.json の sleepMixes があるとき SceneBuilder が true にする。無ければ何もしない。
         [SerializeField] bool hasSleep;
+        // アバターのルートの座標での、寝るクリップの 1 周の Head の骨の位置の中ほど。SceneBuilder がビルドのときに数える。
+        [SerializeField] Vector3 sleepHead;
         [SerializeField] CameraFraming framing;
         [SerializeField] CinemachineBrain brain;
         [SerializeField] CinemachineCamera sleepCamera;
         [SerializeField] CinemachineTargetGroup targetGroup;
-
-        const float SleepYaw = 90f;
+        [SerializeField] SrdViewSpaceFit fit;
 
         Transform avatarRoot;
-        Quaternion awakeRotation;
         bool ready;
         bool sleeping;
         bool connected;
@@ -42,9 +44,8 @@ namespace SrdCompanion
             if (!hasSleep) return;
             avatarRoot = avatar.transform;
             var animator = avatar.GetComponent<Animator>();
-            // Radius は CinemachineTargetGroup.Target の既定値（0.5）。0 にすると、頭が手前に来る向きで、メンバーが画面の奥行きに
-            // 並んで小さく見え、Group Framing がカメラを頭に近づけすぎた。
-            foreach (var bone in new[] { HumanBodyBones.Head, HumanBodyBones.Hips, HumanBodyBones.LeftFoot, HumanBodyBones.RightFoot })
+            // Radius は CinemachineTargetGroup.Target の既定値（0.5）。0 では、骨の位置だけを収め、髪が画面の端で切れた。
+            foreach (var bone in new[] { HumanBodyBones.Head, HumanBodyBones.Hips })
                 targetGroup.AddMember(animator.GetBoneTransform(bone), 1f, 0.5f);
             ready = true;
         }
@@ -63,20 +64,18 @@ namespace SrdCompanion
             {
                 sleeping = nowSleeping;
                 Debug.Log($"[AvatarSleep] 待機のモード: {(sleeping ? SleepMode : "normal")}");
-                if (sleeping)
-                {
-                    awakeRotation = avatarRoot.rotation;
-                    avatarRoot.rotation = awakeRotation * Quaternion.Euler(0f, SleepYaw, 0f);
-                }
-                else avatarRoot.rotation = awakeRotation;
                 _ = modelController.ChangeIdlingModeAsync(sleeping ? SleepMode : "normal");
+                fit.SetSleeping(sleeping);
             }
             var wantOnScreen = sleeping && !connected;
             if (wantOnScreen && !onScreen)
             {
-                // 立っている構図のカメラの位置から始める。向きと距離は、Rotation Composer と Group Framing が決める。
-                var start = brain.transform.position;
-                sleepCamera.transform.SetPositionAndRotation(start, brain.transform.rotation);
+                // 立っている構図のカメラとアバターの水平の距離を保ち、寝ている頭の高さで、顔の正面に置く。
+                var head = avatarRoot.TransformPoint(sleepHead);
+                var toCamera = brain.transform.position - head;
+                var distance = Vector3.ProjectOnPlane(toCamera, Vector3.up).magnitude;
+                var start = head + avatarRoot.forward * distance;
+                sleepCamera.transform.SetPositionAndRotation(start, Quaternion.LookRotation(head - start));
                 sleepCamera.Lens = LensSettings.FromCamera(brain.GetComponent<Camera>());
                 sleepCamera.gameObject.SetActive(true);
                 brain.enabled = true;

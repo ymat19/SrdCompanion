@@ -120,12 +120,12 @@ namespace SrdCompanion.Editor
                 ("modelController", modelController),
                 ("animatorController", settings.Controller),
                 ("screen", screen));
-            var (srdManager, srdSwitch, fit, seatParts) = AddSpatialRealityDisplay(camera, settings);
+            var (srdManager, srdSwitch, fit, seatParts, sleepHead) = AddSpatialRealityDisplay(camera, settings);
             UnityEventTools.AddPersistentListener(srdSwitch.ConnectionChanged, screen.OnDisplayConnectionChanged);
             UnityEventTools.AddPersistentListener(srdSwitch.ConnectionChanged, fit.OnDisplayConnectionChanged);
             var seat = AddSeat(seatParts, framing, screen, brain);
             UnityEventTools.AddPersistentListener(srdSwitch.ConnectionChanged, seat.OnDisplayConnectionChanged);
-            var sleep = AddSleep(settings, aiAvatar, modelController, framing, brain);
+            var sleep = AddSleep(settings, aiAvatar, modelController, framing, brain, fit, sleepHead);
             UnityEventTools.AddPersistentListener(srdSwitch.ConnectionChanged, sleep.OnDisplayConnectionChanged);
             UnityEventTools.AddPersistentListener(srdSwitch.DeviceModelUnreadable, screen.OnDeviceModelUnreadable);
             var lookAt = AddLookAt(camera, srdManager, settings);
@@ -188,7 +188,7 @@ namespace SrdCompanion.Editor
         // ELF-MN1 の表示は Sony の SRD プラグインの PortraitSRDisplayManager に任せる（同梱の Quickstart のとおり、プレハブを
         // そのまま置く）。接続はサンプルと同じく手で行うので IsAutoConnectEnabled を切り、つながるまでは無効にしておく
         // （SrdDisplaySwitch）。アバターの大きさと位置は、読み込まれたときに SrdViewSpaceFit が View Space に合わせる。
-        static (SRD.Core.PortraitSRDManager, SrdDisplaySwitch, SrdViewSpaceFit, SeatParts) AddSpatialRealityDisplay(Camera camera, Settings settings)
+        static (SRD.Core.PortraitSRDManager, SrdDisplaySwitch, SrdViewSpaceFit, SeatParts, Vector3 sleepHead) AddSpatialRealityDisplay(Camera camera, Settings settings)
         {
             var srdPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(SrdManagerPrefabPath)
                 ?? throw new InvalidOperationException($"SRD プラグインのプレハブ {SrdManagerPrefabPath} を読めない");
@@ -219,7 +219,8 @@ namespace SrdCompanion.Editor
                 ("room", room),
                 ("furniture", furniture),
                 ("seatedExtent", measured.seatedExtent),
-                ("seatedCenter", measured.seatedCenter));
+                ("seatedCenter", measured.seatedCenter),
+                ("sleepExtent", measured.sleepExtent));
             Transform cameraPoint = null;
             Transform keyboardPoint = null;
             if (measured.seatedStates.Length > 0)
@@ -233,7 +234,7 @@ namespace SrdCompanion.Editor
                 keyboardPoint = Child(furniture.Find("Desk"), "KeyboardPoint", furniture.gameObject.layer);
                 keyboardPoint.localPosition = new Vector3(measured.hands.x, DeskTopY, measured.hands.z);
             }
-            return (srdManager, srdSwitch, fit, new SeatParts(measured.seatedStates, furniture, seatPoint, cameraPoint, keyboardPoint, measured.headRadius, room));
+            return (srdManager, srdSwitch, fit, new SeatParts(measured.seatedStates, furniture, seatPoint, cameraPoint, keyboardPoint, measured.headRadius, room), measured.sleepHead);
         }
 
         sealed class SeatParts
@@ -281,7 +282,7 @@ namespace SrdCompanion.Editor
         // 会話が無い間の寝る動き（Item 69）。端末の画面で寝ている間のカメラは、座る身振りと同じく、Cinemachine の CinemachineCamera に
         // CinemachineRotationComposer と CinemachineGroupFraming を付け、CinemachineTargetGroup（メンバーは AvatarSleep がアバターを
         // 読み込んだあとに入れる）を撮る。設定は Cinemachine の既定値のまま使う。
-        static AvatarSleep AddSleep(Settings settings, ChatdollKit.AIAvatar aiAvatar, ModelController modelController, CameraFraming framing, CinemachineBrain brain)
+        static AvatarSleep AddSleep(Settings settings, ChatdollKit.AIAvatar aiAvatar, ModelController modelController, CameraFraming framing, CinemachineBrain brain, SrdViewSpaceFit fit, Vector3 sleepHead)
         {
             var targetGroup = new GameObject("SleepTargetGroup").AddComponent<CinemachineTargetGroup>();
             var sleepCamera = new GameObject("SleepCamera").AddComponent<CinemachineCamera>();
@@ -297,7 +298,9 @@ namespace SrdCompanion.Editor
                 ("framing", framing),
                 ("brain", brain),
                 ("sleepCamera", sleepCamera),
-                ("targetGroup", targetGroup));
+                ("targetGroup", targetGroup),
+                ("fit", fit),
+                ("sleepHead", sleepHead));
             return sleep;
         }
 
@@ -386,7 +389,7 @@ namespace SrdCompanion.Editor
         // ELF-MN1 に合わせるアバターの範囲を、ビルドのたびに、そのビルドの VRM で数える。実行時と同じく UniVRM の
         // VrmUtility で読み、アバターごとの設定（ツノと羽を隠す）を当ててから、SrdViewSpaceFit.MeasureAnimation で数える。
         // IMERIS.json に seated の身振りがあれば、その姿勢を椅子に座らせて、SrdViewSpaceFit.MeasureSeated で別に数える。
-        static (Bounds extent, Bounds seatedExtent, Vector3 seatedCenter, string[] seatedStates, Vector3 hands, Vector3 head, float headRadius) MeasureAvatar(Settings settings, Transform furniture, Transform seatPoint)
+        static (Bounds extent, Bounds seatedExtent, Vector3 seatedCenter, string[] seatedStates, Vector3 hands, Vector3 head, float headRadius, Bounds sleepExtent, Vector3 sleepHead) MeasureAvatar(Settings settings, Transform furniture, Transform seatPoint)
         {
             var path = $"Assets/StreamingAssets/Avatars/{settings.AvatarName}.vrm";
             var watch = System.Diagnostics.Stopwatch.StartNew();
@@ -425,12 +428,42 @@ namespace SrdCompanion.Editor
                     extent.Encapsulate(withFaces);
                 }
                 Debug.Log($"[SRD] アバターの範囲を数えた（ビルド時、{watch.ElapsedMilliseconds} ms）: {settings.AvatarName} {extent.size:F3} m");
-                if (seated.Length == 0) return (extent, new Bounds(), Vector3.zero, Array.Empty<string>(), Vector3.zero, Vector3.zero, 0f);
+                // 寝るクリップ（Item 69）の範囲。MeasureAnimation の SampleAnimation は Bake Into Pose を反映しないので、座る身振りと
+                // 同じ MeasureSeated（Animator.Play で再生する）で数える。家具は無いので、家具の根と座る点に、アバターのルートの位置の
+                // 空の Transform を渡し、ルートの座標の範囲を得る。
+                var sleepExtent = new Bounds();
+                var sleepHead = Vector3.zero;
+                if (profile.sleepMixes.Length > 0)
+                {
+                    var origin = new GameObject("SleepMeasureOrigin").transform;
+                    origin.SetPositionAndRotation(instance.transform.position, instance.transform.rotation);
+                    var animator = instance.GetComponent<Animator>();
+                    try
+                    {
+                        // AnimatorBuilder の状態は、パラメーターが自分の値と違うと待機へ戻る遷移を持つ。Animator.Play だけでは、
+                        // 寝る状態から待機へ遷移し、立った姿勢を数えた。クリップごとに、パラメーターを寝る状態の値にしてから数える。
+                        foreach (var motion in profile.sleepMixes)
+                        {
+                            animator.SetInteger(AnimatorBuilderNames.ParameterName, profile.BaseParamOf(motion));
+                            var measuredSleep = SrdViewSpaceFit.MeasureSeated(instance.gameObject, origin, origin, new[] { (motion.name, AnimatorBuilder.Load(motion.clip)) });
+                            if (sleepExtent.size == Vector3.zero) sleepExtent = measuredSleep.bounds;
+                            else sleepExtent.Encapsulate(measuredSleep.bounds);
+                            sleepHead += measuredSleep.head / profile.sleepMixes.Length;
+                        }
+                    }
+                    finally
+                    {
+                        animator.SetInteger(AnimatorBuilderNames.ParameterName, 0);
+                        UnityEngine.Object.DestroyImmediate(origin.gameObject);
+                    }
+                    Debug.Log($"[SRD] 寝るクリップの範囲を数えた: {sleepExtent.size:F3} m（最小 {sleepExtent.min:F3}、最大 {sleepExtent.max:F3}、Head {sleepHead:F3}。アバターのルートの座標）");
+                }
+                if (seated.Length == 0) return (extent, new Bounds(), Vector3.zero, Array.Empty<string>(), Vector3.zero, Vector3.zero, 0f, sleepExtent, sleepHead);
                 // 表情は、上で全部を 100 にしたまま数える。
                 var (seatedExtent, seatedCenter, hands, head, headRadius) = SrdViewSpaceFit.MeasureSeated(instance.gameObject, furniture, seatPoint, seated.Select((g, i) => (g.name, seatedClips[i])));
                 Debug.Log($"[SRD] 座る身振りの範囲を数えた（ビルド時、{watch.ElapsedMilliseconds} ms）: {seatedExtent.size:F3} m（最小 {seatedExtent.min:F3}、最大 {seatedExtent.max:F3}、座ったアバターの中ほど {seatedCenter:F3}、"
                     + $"両手の中ほど {hands:F3}、Head {head:F3}、Head の Radius {headRadius:F3}。家具の根の座標）");
-                return (extent, seatedExtent, seatedCenter, seated.Select(g => g.name).ToArray(), hands, head, headRadius);
+                return (extent, seatedExtent, seatedCenter, seated.Select(g => g.name).ToArray(), hands, head, headRadius, sleepExtent, sleepHead);
             }
             finally
             {

@@ -24,6 +24,8 @@ namespace SrdCompanion
     // warp seamlessly" と同じ扱いで、位置には Damping を掛けない。倍率は Mathf.SmoothDamp で変え、smoothTime は Cinemachine の
     // CinemachineGroupFraming の Damping の既定値を使う。Cinemachine は ELF-MN1 の側には使わない（SRDViewSpaceScale を出力しない）。
     // 端末の画面の座っている間のカメラにだけ使う（Item 64、AvatarSeat）。
+    // 寝ている間（ChatdollKit の Sleep のモードの待機。Item 69、AvatarSleep）も、座る身振りと同じ方式で、床に横になった
+    // アバターを収める倍率に変える。立っている倍率のままだと、横になった体が箱の左右の壁から出た（Item 69 のスクリーンショット）。
     // マネージャーの LateUpdate（既定の順序 0）が、同じフレームで Presence の位置と大きさから SRD のカメラを決めるので、
     // それより先に動く。
     [DefaultExecutionOrder(-1)]
@@ -51,6 +53,9 @@ namespace SrdCompanion
         // 家具の根の座標での、座ったアバターの頂点だけの範囲の、幅と奥行の中ほど（y は床の 0）。
         [SerializeField] Vector3 seatedCenter;
 
+        // アバターのルートの座標での、寝るクリップの 1 周の範囲。寝るクリップが無いビルドでは大きさ 0。
+        [SerializeField] Bounds sleepExtent;
+
         Transform avatar;
         // Item 64 の AvatarSeat がアバターのルートに付ける。weight が 1 の間を、座る身振りの間とする。
         ParentConstraint seat;
@@ -70,10 +75,22 @@ namespace SrdCompanion
         float seatedScale;
         float shadowDistancePerScale;
         bool seated;
+        Vector3 sleepingFeet;
+        float sleepingScale;
+        // AvatarSleep が SetSleeping で書く。
+        bool sleeping;
+        bool arrangedSleeping;
         float scale;
         float scaleVelocity;
 
         bool HasSeated => seatedExtent.size != Vector3.zero;
+        bool HasSleep => sleepExtent.size != Vector3.zero;
+
+        // AvatarSleep から受ける。
+        public void SetSleeping(bool value)
+        {
+            sleeping = value;
+        }
 
         void Start()
         {
@@ -154,9 +171,21 @@ namespace SrdCompanion
                 Debug.Log($"[SRD] 座る身振りの間の倍率: SRDViewSpaceScale {seatedScale:F2}（既定の {seatedScale / standingScale:F3} 倍）、"
                     + $"座る身振りの範囲 {max - min:F3} m（ビルド時に数えた範囲 {seatedExtent.size:F3} m）");
             }
+            if (HasSleep)
+            {
+                // 寝ている範囲は、立っている位置と向きのルートの座標で数えた。立っている範囲と同じく、足元（床に接する面）の
+                // 中ほどを箱の床の中ほどに重ね、箱に収まる倍率にする。
+                var (min, max) = InFrame(frame, Corners(sleepExtent).Select(standing.MultiplyPoint3x4));
+                var sleepSize = max - min;
+                sleepingScale = Mathf.Max(sleepSize.x / box.x, sleepSize.y * (1f + Headroom) / box.y, sleepSize.z / box.z);
+                sleepingFeet = new Vector3((min.x + max.x) / 2f, min.y, (min.z + max.z) / 2f);
+                Debug.Log($"[SRD] 寝ている間の倍率: SRDViewSpaceScale {sleepingScale:F2}（既定の {sleepingScale / standingScale:F3} 倍）、"
+                    + $"寝ている範囲 {sleepSize:F3} m（ビルド時に数えた範囲 {sleepExtent.size:F3} m）");
+            }
+            arrangedSleeping = sleeping && !seated;
             // 接続した直後は、前の状態が無いので Damping を掛けない（CinemachineGroupFraming の
             // `var damping = vcam.PreviousStateIsValid && deltaTime >= 0 ? Damping : 0;`）。
-            scale = seated ? seatedScale : standingScale;
+            scale = TargetScale();
             scaleVelocity = 0f;
             if (HasSeated)
             {
@@ -174,17 +203,19 @@ namespace SrdCompanion
 
         void LateUpdate()
         {
-            if (!arranged || !HasSeated) return;
-            var nowSeated = IsSeated();
-            if (nowSeated != seated)
+            if (!arranged || (!HasSeated && !HasSleep)) return;
+            var nowSeated = HasSeated && IsSeated();
+            var nowSleeping = HasSleep && sleeping && !nowSeated;
+            if (nowSeated != seated || nowSleeping != arrangedSleeping)
             {
                 seated = nowSeated;
+                arrangedSleeping = nowSleeping;
                 if (seated) furniture.gameObject.SetActive(true);
                 // 倍率を変える途中で影が切れないよう、いまと行き先の倍率のうち大きい方で当てる。
-                QualitySettings.shadowDistance = shadowDistancePerScale * Mathf.Max(scale, seated ? seatedScale : standingScale);
+                QualitySettings.shadowDistance = shadowDistancePerScale * Mathf.Max(scale, TargetScale());
                 Place();
             }
-            var target = seated ? seatedScale : standingScale;
+            var target = TargetScale();
             if (scale != target)
             {
                 scale = Mathf.SmoothDamp(scale, target, ref scaleVelocity, Damping);
@@ -192,12 +223,13 @@ namespace SrdCompanion
                 {
                     scale = target;
                     scaleVelocity = 0f;
+                    QualitySettings.shadowDistance = shadowDistancePerScale * target;
                 }
                 Place();
                 room.Rescale(unit * scale);
             }
             // 座る間の倍率が既定と同じときは、立った同じフレームで戻り終わっている。
-            if (scale == target && !seated && furniture.gameObject.activeSelf)
+            if (HasSeated && scale == target && !seated && furniture.gameObject.activeSelf)
             {
                 furniture.gameObject.SetActive(false);
                 QualitySettings.shadowDistance = shadowDistancePerScale * standingScale;
@@ -229,8 +261,10 @@ namespace SrdCompanion
             // マネージャーは SRDViewSpaceScale を次の Update で自分の大きさに当てる。部屋の光と影は世界の座標で決めるので、
             // ここで先に同じ値を当てる。
             manager.transform.localScale = Vector3.one * scale;
-            manager.transform.position = frame * (seated ? seatedFeet : standingFeet) - frame * (boxFloor * scale);
+            manager.transform.position = frame * (seated ? seatedFeet : arrangedSleeping ? sleepingFeet : standingFeet) - frame * (boxFloor * scale);
         }
+
+        float TargetScale() => seated ? seatedScale : arrangedSleeping ? sleepingScale : standingScale;
 
         // View Space の箱（Presence の中の座標）。DisplayEdges の 4 隅は Presence の子で、手前の下の辺と奥の上の辺なので、
         // それを囲む箱が Gizmo の箱になる。4 隅は OnSRDManagerReadyEvent の前に、機器の寸法で置かれる。
