@@ -26,6 +26,8 @@ namespace SrdCompanion
         [SerializeField] ModelController modelController;
         [SerializeField] RuntimeAnimatorController animatorController;
         [SerializeField] CompanionScreen screen;
+        // 寝るモードの抱き枕（VRSuya の Sleeping。Item 69）。SceneBuilder が置く。無いビルドもある。
+        [SerializeField] Transform sleepProp;
 
         public UnityEvent<GameObject> AvatarReady = new();
 
@@ -40,6 +42,10 @@ namespace SrdCompanion
                 var watch = Stopwatch.StartNew();
                 var instance = await VrmUtility.LoadBytesAsync(path, bytes, new ImmediateCaller());
                 Debug.Log($"[Avatar] VRM を読み込んだ（{watch.ElapsedMilliseconds} ms、{bytes.Length} bytes）");
+                // 抱き枕は、コントローラーを設定する前にアバターのルートの直下に置く。Animator は、コントローラーを設定したときに、
+                // 同期レイヤーが動かすパス（Sleeping）を結び付ける。あとから置くと Animator.Rebind が要り、ModelController が
+                // 動かし始めた状態とパラメーターが既定に戻る。
+                if (sleepProp != null) sleepProp.SetParent(instance.transform, false);
                 instance.GetComponent<Animator>().runtimeAnimatorController = animatorController;
                 modelController.ActivateAvatar(instance.gameObject, configureViseme: true);
                 instance.ShowMeshes();

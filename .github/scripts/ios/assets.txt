@@ -42,6 +42,17 @@ unitypackage booth/VRSuya_AFK.unitypackage Assets/VRSuya/AFK/Animation/Sleeping/
 # 横になる動き（Intro）と起きる動き（Outro）。寝るクリップの前後に再生する。
 unitypackage booth/VRSuya_AFK.unitypackage Assets/VRSuya/AFK/Animation/Sleeping/VRSuya_AFK_Sleeping_Intro_Action.anim
 unitypackage booth/VRSuya_AFK.unitypackage Assets/VRSuya/AFK/Animation/Sleeping/VRSuya_AFK_Sleeping_Outro_Action.anim
+# 寝る動きと同時に、抱き枕を動かす家具のクリップと、抱き枕のマテリアルとテクスチャ（Item 69）。モデルとプレハブは、下の
+# 作業のモードの家具と一緒にコピーしている。
+unitypackage booth/VRSuya_AFK.unitypackage Assets/VRSuya/AFK/Animation/Sleeping/VRSuya_AFK_Sleeping_Intro_Object.anim
+unitypackage booth/VRSuya_AFK.unitypackage Assets/VRSuya/AFK/Animation/Sleeping/VRSuya_AFK_Sleeping_Loop_Object.anim
+unitypackage booth/VRSuya_AFK.unitypackage Assets/VRSuya/AFK/Animation/Sleeping/VRSuya_AFK_Sleeping_Outro_Object.anim
+unitypackage booth/VRSuya_AFK.unitypackage Assets/VRSuya/AFK/Material/Sleeping/VRSuya_AFK_Dakimakura_Frontside.mat
+unitypackage booth/VRSuya_AFK.unitypackage Assets/VRSuya/AFK/Material/Sleeping/VRSuya_AFK_Dakimakura_Backside.mat
+unitypackage booth/VRSuya_AFK.unitypackage Assets/VRSuya/AFK/Texture/Dakimakura/VRSuya_AFK_Dakimakura_AO.png
+unitypackage booth/VRSuya_AFK.unitypackage Assets/VRSuya/AFK/Texture/Dakimakura/VRSuya_AFK_Dakimakura_Backside.png
+unitypackage booth/VRSuya_AFK.unitypackage Assets/VRSuya/AFK/Texture/Dakimakura/VRSuya_AFK_Dakimakura_Frontside.png
+unitypackage booth/VRSuya_AFK.unitypackage Assets/VRSuya/AFK/Texture/Dakimakura/VRSuya_AFK_Dakimakura_Normal.png
 # ELF-MN1 の中の部屋の壁紙（Pixabay Content License。単体の再頒布ができないので素材リポジトリに置く）。1 枚だけ写す。
 # 素材リポジトリに置いた .meta も一緒に写し、guid と取り込みの設定を固定する。
 # 替えるときは、Room.prefab の RoomFaces の wallpaperTilesAcross を、その柄の 1 枚の個数で数え直し、.meta も Unity に書かせて置く。

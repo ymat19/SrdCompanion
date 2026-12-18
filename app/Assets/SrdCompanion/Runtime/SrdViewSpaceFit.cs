@@ -55,6 +55,11 @@ namespace SrdCompanion
 
         // アバターのルートの座標での、寝るクリップの 1 周の範囲。寝るクリップが無いビルドでは大きさ 0。
         [SerializeField] Bounds sleepExtent;
+        // アバターのルートの座標での、寝るクリップを通した足の最低点の高さ。寝ている間は、床をこの高さに置く。
+        [SerializeField] float sleepGround;
+
+        // ELF-MN1 の部屋。AvatarSleep が、寝ている間の抱き枕に、床と同じ環境光を当てるときに使う。
+        public RoomFaces Room => room;
 
         Transform avatar;
         // Item 64 の AvatarSeat がアバターのルートに付ける。weight が 1 の間を、座る身振りの間とする。
@@ -176,7 +181,7 @@ namespace SrdCompanion
                 // 寝ている範囲は、立っている位置と向きのルートの座標で数えた。立っている範囲と同じく、足元（床に接する面）の
                 // 中ほどを箱の床の中ほどに重ね、箱に収まる倍率にする。
                 Vector3 sleepSize;
-                (sleepingScale, sleepingFeet, sleepSize) = FitInBox(frame, sleepExtent, standing, box);
+                (sleepingScale, sleepingFeet, sleepSize) = FitInBox(frame, sleepExtent, standing, box, sleepGround);
                 Debug.Log($"[SRD] 寝ている間の倍率: SRDViewSpaceScale {sleepingScale:F2}（既定の {sleepingScale / standingScale:F3} 倍）、"
                     + $"寝ている範囲 {sleepSize:F3} m（ビルド時に数えた範囲 {sleepExtent.size:F3} m）");
             }
@@ -289,15 +294,16 @@ namespace SrdCompanion
         // extent（toWorld の座標の範囲）を、frame の向きの箱 box（大きさ）に収める倍率と、足元（範囲の下の面の中ほど。frame の
         // 座標）と、範囲の大きさ。立っている範囲と同じく、上には Headroom の余白を取る。端末の画面で寝ている間の部屋
         // （AvatarSleep）も、同じ計算で ELF-MN1 と同じ構図にする。
-        public static (float scale, Vector3 feet, Vector3 size) FitInBox(Quaternion frame, Bounds extent, Matrix4x4 toWorld, Vector3 box)
+        public static (float scale, Vector3 feet, Vector3 size) FitInBox(Quaternion frame, Bounds extent, Matrix4x4 toWorld, Vector3 box, float groundY)
         {
             var (min, max) = InFrame(frame, Corners(extent).Select(toWorld.MultiplyPoint3x4));
             var size = max - min;
             var scale = Mathf.Max(size.x / box.x, size.y * (1f + Headroom) / box.y, size.z / box.z);
-            // 足元の高さは、範囲の下端ではなく、アバターのルート（toWorld の原点）の高さにする。寝るクリップ（VRSuya の Sleeping）は
-            // ルートの高さを床として横になる。寝る範囲は表示していない服も含めて数えるので、下端は体より 0.2 m 低く、下端に床を
-            // 合わせると、アバターが床から浮き、影が体から離れた手前に落ちた（Item 69）。
-            var ground = (Quaternion.Inverse(frame) * toWorld.MultiplyPoint3x4(Vector3.zero)).y;
+            // 床の高さ（groundY。toWorld の座標の y）は、範囲の下端ではない。寝る範囲は表示していない服も含めて数えるので、下端は
+            // 体より 0.2 m 低く、下端に床を合わせると、アバターが床から浮き、影が体から離れた手前に落ちた（Item 69）。
+            // 寝ている間は、寝るクリップを通した足の最低点を渡す。ルートの高さ（0）では、靴の頂点の一部が床より下に入り、
+            // 床の面と重なった（Item 69、靴の点滅）。座っている間は、家具の根の高さ（0）を渡す。
+            var ground = (Quaternion.Inverse(frame) * toWorld.MultiplyPoint3x4(new Vector3(0f, groundY, 0f))).y;
             return (scale, new Vector3((min.x + max.x) / 2f, ground, (min.z + max.z) / 2f), size);
         }
 
@@ -384,7 +390,7 @@ namespace SrdCompanion
         // 幅と奥行の中ほど（y は床の 0）。hands は両手の骨（LeftHand、RightHand）の 1 周の位置の中ほど、head は Head の骨の
         // 1 周の位置の中ほど、headRadius は Head の骨から頭の上端の頂点までの距離の最大（Item 64 の端末の画面のカメラ）。
         // どれも家具の根の座標。ビルドのときに SceneBuilder が呼ぶ。
-        public static (Bounds bounds, Vector3 center, Vector3 hands, Vector3 head, float headRadius) MeasureSeated(GameObject avatarObject, Transform furniture, Transform seatPoint, IEnumerable<(string state, AnimationClip clip, int param)> motions)
+        public static (Bounds bounds, Vector3 center, Vector3 hands, Vector3 head, float headRadius, float footMin) MeasureSeated(GameObject avatarObject, Transform furniture, Transform seatPoint, IEnumerable<(string state, AnimationClip clip, int param)> motions)
         {
             var animator = avatarObject.GetComponent<Animator>();
             var root = avatarObject.transform;
@@ -397,6 +403,8 @@ namespace SrdCompanion
             var headSum = Vector3.zero;
             var samples = 0;
             var headRadius = 0f;
+            var feet = FootVertices(avatarObject, animator);
+            var footMin = float.MaxValue;
             root.SetPositionAndRotation(seatPoint.position, seatPoint.rotation);
             animator.applyRootMotion = false;
             try
@@ -420,6 +428,7 @@ namespace SrdCompanion
                         var head = furniture.InverseTransformPoint(headBone.position);
                         var top = local.Aggregate((a, b) => b.y > a.y ? b : a);
                         headRadius = Mathf.Max(headRadius, Vector3.Distance(head, top));
+                        footMin = Mathf.Min(footMin, FootMin(feet, furniture));
                         headSum += head;
                         handsSum += (furniture.InverseTransformPoint(leftHand.position) + furniture.InverseTransformPoint(rightHand.position)) / 2f;
                         samples++;
@@ -445,10 +454,58 @@ namespace SrdCompanion
             }
             var bounds = new Bounds();
             bounds.SetMinMax(lower, upper);
-            return (bounds, center, handsSum / samples, headSum / samples, headRadius);
+            return (bounds, center, handsSum / samples, headSum / samples, headRadius, footMin);
         }
 
         // いまの姿勢の頂点（世界の座標）。AvatarProfile が隠したもの（ツノや羽）は数えない。
+        // 足の頂点（Item 69、寝ている間の床）。ボーンの重みが最も大きい骨が、Humanoid の LeftFoot、RightFoot、LeftToes、
+        // RightToes のどれかである頂点の番号を、SkinnedMeshRenderer ごとに返す。靴と、足の素肌が当たる。
+        static List<(SkinnedMeshRenderer renderer, int[] indices)> FootVertices(GameObject avatarObject, Animator animator)
+        {
+            var footBones = new[] { HumanBodyBones.LeftFoot, HumanBodyBones.RightFoot, HumanBodyBones.LeftToes, HumanBodyBones.RightToes }
+                .Select(animator.GetBoneTransform).Where(b => b != null).ToHashSet();
+            var result = new List<(SkinnedMeshRenderer, int[])>();
+            foreach (var renderer in avatarObject.GetComponentsInChildren<SkinnedMeshRenderer>())
+            {
+                if (renderer.sharedMesh == null) continue;
+                var bones = renderer.bones;
+                var weights = renderer.sharedMesh.boneWeights;
+                var indices = Enumerable.Range(0, weights.Length).Where(i =>
+                {
+                    var w = weights[i];
+                    var top = w.weight0 >= w.weight1 && w.weight0 >= w.weight2 && w.weight0 >= w.weight3 ? w.boneIndex0
+                        : w.weight1 >= w.weight2 && w.weight1 >= w.weight3 ? w.boneIndex1
+                        : w.weight2 >= w.weight3 ? w.boneIndex2 : w.boneIndex3;
+                    return top < bones.Length && footBones.Contains(bones[top]);
+                }).ToArray();
+                if (indices.Length > 0) result.Add((renderer, indices));
+            }
+            return result;
+        }
+
+        // 足の頂点の、to の座標での最低の高さ。表示していない Renderer は数えない。
+        static float FootMin(List<(SkinnedMeshRenderer renderer, int[] indices)> feet, Transform to)
+        {
+            var min = float.MaxValue;
+            var mesh = new Mesh();
+            try
+            {
+                foreach (var (renderer, indices) in feet)
+                {
+                    if (!renderer.enabled || !renderer.gameObject.activeInHierarchy) continue;
+                    renderer.BakeMesh(mesh, true);
+                    var vertices = mesh.vertices;
+                    var toWorld = renderer.transform.localToWorldMatrix;
+                    foreach (var i in indices) min = Mathf.Min(min, to.InverseTransformPoint(toWorld.MultiplyPoint3x4(vertices[i])).y);
+                }
+                return min;
+            }
+            finally
+            {
+                DestroyImmediate(mesh);
+            }
+        }
+
         static List<Vector3> BakedVertices(GameObject avatarObject)
         {
             var mesh = new Mesh();

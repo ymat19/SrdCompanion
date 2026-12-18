@@ -49,7 +49,14 @@ namespace SrdCompanion
             public string intro;
             public string outro;
 
+            // intro、clip、outro と同時に再生する、VRSuya の家具のクリップ（Sleeping の抱き枕を動かす。Item 69）。
+            // AnimatorBuilder が、同期レイヤーで、寝る 3 状態のモーションをこれに差し替える。
+            public string introObject;
+            public string clipObject;
+            public string outroObject;
+
             public bool HasSequence => !string.IsNullOrEmpty(intro) && !string.IsNullOrEmpty(outro);
+            public bool HasProp => HasSequence && !string.IsNullOrEmpty(introObject) && !string.IsNullOrEmpty(clipObject) && !string.IsNullOrEmpty(outroObject);
             public string IntroState => name + "_intro";
             public string OutroState => name + "_outro";
         }

@@ -174,7 +174,7 @@ namespace SrdCompanion
             var start = aim + (flat.normalized * Mathf.Cos(pitch) + Vector3.up * Mathf.Sin(pitch)) * flat.magnitude;
             seatedCamera.transform.SetPositionAndRotation(start, Quaternion.LookRotation(aim - start));
             // ELF-MN1 で座っている間と同じく、座る身振りの範囲が箱に収まる倍率で部屋を置く。
-            AvatarSleep.PlaceScreenRoom(screenPresence, screenRoom, screenWatcher, boxMin, boxMax, boxMax - boxMin, seatedExtent, furniture.localToWorldMatrix);
+            AvatarSleep.PlaceScreenRoom(screenPresence, screenRoom, screenWatcher, boxMin, boxMax, boxMax - boxMin, seatedExtent, furniture.localToWorldMatrix, 0f);
             seatedCamera.Lens = LensSettings.FromCamera(brain.GetComponent<Camera>());
             seatedCamera.gameObject.SetActive(true);
             brain.enabled = true;
