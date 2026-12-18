@@ -7,8 +7,9 @@ namespace SrdCompanion
     // 会話が無い間の寝る動き（Item 69）。ChatdollKit の AIAvatar は、会話が終わって idleTimeout の秒数が経つと Sleep のモードに
     // なる（AIAvatar.UpdateMode）。ChatdollKit の作者（uezo）の README は、そのモードを待機のアニメーションの切り替えに使う方法として、
     // ModelController.AddIdleAnimation の mode "sleep" を挙げている。Sleep のモードの間だけ、ModelController.ChangeIdlingModeAsync で
-    // 待機のモードを "sleep" にし、出たら "normal" に戻す。
-    // 寝る姿勢は床に横になる。ELF-MN1 では、SrdViewSpaceFit が、寝ている範囲を箱（部屋）に収める倍率にする。端末の画面でも、
+    // 待機のモードを "sleep" にし、出たら "normal" に戻す。"sleep" の待機は、立っている待機と寝るクリップの抽選（AvatarGestures）。
+    // 寝るクリップを再生している間（横になっている間）だけ、ELF-MN1 では、SrdViewSpaceFit が、寝ている範囲を箱（部屋）に収める
+    // 倍率にする。端末の画面でも、
     // Skybox の空中に横たわらないよう、同じ部屋（Room.prefab）を同じ計算で置き、ELF-MN1 の見る人の既定の位置から箱を収める
     // （ELF-MN1 と同じ構図。見た目のレビューで、ELF-MN1 の構図は成り立つとされ、端末の画面の空中の構図は不合格だった）。
     // 箱の寸法と見る人の位置は、接続していない間はプラグインから得られないので、SceneBuilder がビルドのときに、Sony の
@@ -24,6 +25,8 @@ namespace SrdCompanion
         [SerializeField] ModelController modelController;
         // IMERIS.json の sleepMixes があるとき SceneBuilder が true にする。無ければ何もしない。
         [SerializeField] bool hasSleep;
+        // 寝るクリップの Animator の状態の名前（IMERIS.json の sleepMixes の name）。SceneBuilder が渡す。
+        [SerializeField] string[] sleepStates;
         [SerializeField] SrdViewSpaceFit fit;
         [SerializeField] CameraFraming framing;
         [SerializeField] Camera screenCamera;
@@ -38,8 +41,11 @@ namespace SrdCompanion
         [SerializeField] Vector3 boxMax;
 
         Transform avatarRoot;
+        Animator animator;
+        int[] sleepHashes;
         bool ready;
         bool sleeping;
+        bool lying;
         bool connected;
         bool onScreen;
 
@@ -48,6 +54,8 @@ namespace SrdCompanion
         {
             if (!hasSleep) return;
             avatarRoot = avatar.transform;
+            animator = avatar.GetComponent<Animator>();
+            sleepHashes = System.Array.ConvertAll(sleepStates, Animator.StringToHash);
             ready = true;
         }
 
@@ -66,9 +74,20 @@ namespace SrdCompanion
                 sleeping = nowSleeping;
                 Debug.Log($"[AvatarSleep] 待機のモード: {(sleeping ? SleepMode : "normal")}");
                 _ = modelController.ChangeIdlingModeAsync(sleeping ? SleepMode : "normal");
-                fit.SetSleeping(sleeping);
             }
-            var wantOnScreen = sleeping && !connected;
+            // 座る身振りの AvatarSeat と同じく、寝る状態にいるか、寝る状態へ遷移している間を、横になっている間とする。寝る状態から
+            // 遷移し始めたら起きる。
+            var inTransition = animator.IsInTransition(0);
+            var current = System.Array.IndexOf(sleepHashes, animator.GetCurrentAnimatorStateInfo(0).shortNameHash) >= 0;
+            var next = inTransition && System.Array.IndexOf(sleepHashes, animator.GetNextAnimatorStateInfo(0).shortNameHash) >= 0;
+            var nowLying = next || (current && !inTransition);
+            if (nowLying != lying)
+            {
+                lying = nowLying;
+                Debug.Log($"[AvatarSleep] 横になっている: {lying}");
+                fit.SetSleeping(lying);
+            }
+            var wantOnScreen = lying && !connected;
             if (wantOnScreen && !onScreen)
             {
                 EnterScreen();

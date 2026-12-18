@@ -24,7 +24,7 @@ namespace SrdCompanion
     // warp seamlessly" と同じ扱いで、位置には Damping を掛けない。倍率は Mathf.SmoothDamp で変え、smoothTime は Cinemachine の
     // CinemachineGroupFraming の Damping の既定値を使う。Cinemachine は ELF-MN1 の側には使わない（SRDViewSpaceScale を出力しない）。
     // 端末の画面の座っている間のカメラにだけ使う（Item 64、AvatarSeat）。
-    // 寝ている間（ChatdollKit の Sleep のモードの待機。Item 69、AvatarSleep）も、座る身振りと同じ方式で、床に横になった
+    // 横になっている間（ChatdollKit の Sleep のモードの待機で、寝るクリップを再生している間。Item 69、AvatarSleep）も、座る身振りと同じ方式で、床に横になった
     // アバターを収める倍率に変える。立っている倍率のままだと、横になった体が箱の左右の壁から出た（Item 69 のスクリーンショット）。
     // マネージャーの LateUpdate（既定の順序 0）が、同じフレームで Presence の位置と大きさから SRD のカメラを決めるので、
     // それより先に動く。
@@ -294,7 +294,11 @@ namespace SrdCompanion
             var (min, max) = InFrame(frame, Corners(extent).Select(toWorld.MultiplyPoint3x4));
             var size = max - min;
             var scale = Mathf.Max(size.x / box.x, size.y * (1f + Headroom) / box.y, size.z / box.z);
-            return (scale, new Vector3((min.x + max.x) / 2f, min.y, (min.z + max.z) / 2f), size);
+            // 足元の高さは、範囲の下端ではなく、アバターのルート（toWorld の原点）の高さにする。寝るクリップ（VRSuya の Sleeping）は
+            // ルートの高さを床として横になる。寝る範囲は表示していない服も含めて数えるので、下端は体より 0.2 m 低く、下端に床を
+            // 合わせると、アバターが床から浮き、影が体から離れた手前に落ちた（Item 69）。
+            var ground = (Quaternion.Inverse(frame) * toWorld.MultiplyPoint3x4(Vector3.zero)).y;
+            return (scale, new Vector3((min.x + max.x) / 2f, ground, (min.z + max.z) / 2f), size);
         }
 
         static (Vector3 min, Vector3 max) InFrame(Quaternion rotation, IEnumerable<Vector3> worldPoints)

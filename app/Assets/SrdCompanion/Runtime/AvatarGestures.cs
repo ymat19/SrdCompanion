@@ -40,7 +40,12 @@ namespace SrdCompanion
                 modelController.AddIdleAnimation(motion.name, Duration(motion));
             }
             // ChatdollKit の AIAvatar が Sleep のモードの間に回す待機（Item 69）。AvatarSleep が ModelController.ChangeIdlingModeAsync で
-            // "sleep" に切り替える。
+            // "sleep" に切り替える。立っている待機と寝るクリップを、AddIdleAnimation の既定の重みで一緒に抽選する。デスクトップ
+            // マスコットの Shimeji-ee（conf/behaviors.xml）が、横になる動き（LieDown）を待機の抽選に混ぜ、しばらくすると戻るのと同じ
+            // 扱いで、Sleep のモードの間ずっと横になったままにはしない。
+            modelController.AddIdleAnimation("idle", Duration(motions[0]), mode: AvatarSleep.SleepMode);
+            foreach (var motion in settings.idleMixes)
+                modelController.AddIdleAnimation(motion.name, Duration(motion), mode: AvatarSleep.SleepMode);
             foreach (var motion in settings.sleepMixes)
             {
                 modelController.RegisterAnimation(motion.name, new ChatdollKit.Model.Animation(AnimatorBuilderNames.ParameterName, settings.BaseParamOf(motion), Duration(motion)));

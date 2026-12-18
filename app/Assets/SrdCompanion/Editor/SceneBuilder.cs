@@ -337,6 +337,7 @@ namespace SrdCompanion.Editor
                 ("aiAvatar", aiAvatar),
                 ("modelController", modelController),
                 ("hasSleep", AvatarProfile.Parse(settings.Profile.text).sleepMixes.Length > 0),
+                ("sleepStates", AvatarProfile.Parse(settings.Profile.text).sleepMixes.Select(m => m.name).ToArray()),
                 ("fit", fit),
                 ("framing", framing),
                 ("screenCamera", camera),
