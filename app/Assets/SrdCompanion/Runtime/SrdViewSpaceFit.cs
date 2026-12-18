@@ -175,10 +175,8 @@ namespace SrdCompanion
             {
                 // 寝ている範囲は、立っている位置と向きのルートの座標で数えた。立っている範囲と同じく、足元（床に接する面）の
                 // 中ほどを箱の床の中ほどに重ね、箱に収まる倍率にする。
-                var (min, max) = InFrame(frame, Corners(sleepExtent).Select(standing.MultiplyPoint3x4));
-                var sleepSize = max - min;
-                sleepingScale = Mathf.Max(sleepSize.x / box.x, sleepSize.y * (1f + Headroom) / box.y, sleepSize.z / box.z);
-                sleepingFeet = new Vector3((min.x + max.x) / 2f, min.y, (min.z + max.z) / 2f);
+                Vector3 sleepSize;
+                (sleepingScale, sleepingFeet, sleepSize) = FitInBox(frame, sleepExtent, standing, box);
                 Debug.Log($"[SRD] 寝ている間の倍率: SRDViewSpaceScale {sleepingScale:F2}（既定の {sleepingScale / standingScale:F3} 倍）、"
                     + $"寝ている範囲 {sleepSize:F3} m（ビルド時に数えた範囲 {sleepExtent.size:F3} m）");
             }
@@ -286,6 +284,17 @@ namespace SrdCompanion
             QualitySettings.shadowCascades = 1;
             QualitySettings.shadowDistance = 2f * farthest;
             Debug.Log($"[SRD] 部屋の影: Shadow Distance {QualitySettings.shadowDistance:F1} m、解像度 {QualitySettings.shadowResolution}");
+        }
+
+        // extent（toWorld の座標の範囲）を、frame の向きの箱 box（大きさ）に収める倍率と、足元（範囲の下の面の中ほど。frame の
+        // 座標）と、範囲の大きさ。立っている範囲と同じく、上には Headroom の余白を取る。端末の画面で寝ている間の部屋
+        // （AvatarSleep）も、同じ計算で ELF-MN1 と同じ構図にする。
+        public static (float scale, Vector3 feet, Vector3 size) FitInBox(Quaternion frame, Bounds extent, Matrix4x4 toWorld, Vector3 box)
+        {
+            var (min, max) = InFrame(frame, Corners(extent).Select(toWorld.MultiplyPoint3x4));
+            var size = max - min;
+            var scale = Mathf.Max(size.x / box.x, size.y * (1f + Headroom) / box.y, size.z / box.z);
+            return (scale, new Vector3((min.x + max.x) / 2f, min.y, (min.z + max.z) / 2f), size);
         }
 
         static (Vector3 min, Vector3 max) InFrame(Quaternion rotation, IEnumerable<Vector3> worldPoints)
