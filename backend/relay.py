@@ -48,8 +48,16 @@ RESEARCH_OPTIONS = RESEARCH_MODES[research_mode]
 RESEARCH_DEADLINE_SEC = 14
 # 調べ始めたことを api に知らせる OpenAI の function の名前。api（server.py）が同じ名前のツールを AIAvatarKit に登録する。
 RESEARCH_FUNCTION = "web_research"
-# answer が、調べ始めたときに文字列の代わりに返す値。
-RESEARCHING = object()
+# api が前置きを話した回に、PostToolUse フックで Claude に渡す文。api が話した文は Claude Code のセッションに入らないので、
+# 知らせないと、Claude は 2 回目の調査の前に同じ前置きを書く（Item 63）。前置きの文言は server.py の RESEARCH_PREAMBLE と同じ。
+PREAMBLE_SPOKEN = "利用者には、調べ始めたときに「ちょっと調べてみるね。」と伝えてある。同じ前置きを繰り返さない。"
+
+
+class Researching:
+    """answer が、調べ始めたときに文字列の代わりに返す値。announced は、前置きを Claude が書いたか、api がすでに話したか。"""
+
+    def __init__(self, announced: bool) -> None:
+        self.announced = announced
 # character.md が返答に入れさせる表情と身振りのタグ。読み上げられないので、前置きを書いたかの判定では文に数えない。
 # aiavatar の remove_control_tags は LLMService のインスタンスメソッドで、関数として公開されていない。relay は LLMService を
 # 作らないので、それを使わない。
@@ -138,6 +146,8 @@ def mark(session: str | None, conversation: str) -> None:
 
 async def connect(system: str, model: str, resume: str | None = None, persist: bool = False) -> ClaudeSDKClient:
     asked_at = [time.monotonic()]
+    # この query で api が前置きを話すことにしたか（answer が書く）と、それを Claude に知らせたか。
+    preamble = {"by_api": False, "told": False}
 
     async def limit_research(hook_input, tool_use_id, context) -> dict:
         elapsed = time.monotonic() - asked_at[0]
@@ -149,6 +159,13 @@ async def connect(system: str, model: str, resume: str | None = None, persist: b
             "permissionDecision": "deny",
             "permissionDecisionReason": "調べる時間の上限を過ぎた。これ以上は調べずに、ここまでに分かったことで答えて。",
         }}
+
+    async def tell_preamble(hook_input, tool_use_id, context) -> dict:
+        if not preamble["by_api"] or preamble["told"]:
+            return {}
+        preamble["told"] = True
+        logger.info("research: told Claude that the api said the preamble (%s)", hook_input["tool_name"])
+        return {"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": PREAMBLE_SPOKEN}}
 
     # resume があれば、そのセッションの続きにする。persist なら、保存する新しいセッション（ID は Claude Code が付ける）、
     # どちらも無ければ保存しない（起動時の確認）。
@@ -165,7 +182,10 @@ async def connect(system: str, model: str, resume: str | None = None, persist: b
         strict_mcp_config=True,
         thinking={"type": "disabled"},
         **RESEARCH_OPTIONS,
-        hooks={"PreToolUse": [HookMatcher(hooks=[limit_research])]} if research_mode else None,
+        hooks={
+            "PreToolUse": [HookMatcher(hooks=[limit_research])],
+            "PostToolUse": [HookMatcher(hooks=[tell_preamble])],
+        } if research_mode else None,
         include_partial_messages=True,
         verbatim_prompts=True,
         cwd=workdir,
@@ -173,6 +193,7 @@ async def connect(system: str, model: str, resume: str | None = None, persist: b
     ))
     # フックは Claude Code のプロセスごとに呼ばれるので、そのプロセスへの要求を受けた時刻を、answer がここに書く。
     client.asked_at = asked_at
+    client.preamble = preamble
     await client.connect()
     return client
 
@@ -374,6 +395,8 @@ async def answer(system: str, prompt: str, model: str, conversation: str | None 
         while True:
             answered = False
             researching = researched = False
+            # 最後に調べ始めてから流した文。api の 1 回の応答で、tool_calls の前に流した文に当たる。
+            said = ""
             if running:
                 running.client = client
                 if running.handed:
@@ -383,6 +406,7 @@ async def answer(system: str, prompt: str, model: str, conversation: str | None 
                 running.querying = True
             try:
                 client.asked_at[0] = time.monotonic()
+                client.preamble.update(by_api=False, told=False)
                 await client.query(prompt)
                 async for message in client.receive_response():
                     session = getattr(message, "session_id", None) or session
@@ -391,6 +415,7 @@ async def answer(system: str, prompt: str, model: str, conversation: str | None 
                         if event.get("type") == "content_block_delta" and event["delta"].get("type") == "text_delta":
                             answered = True
                             researching = False
+                            said += event["delta"]["text"]
                             yield event["delta"]["text"]
                         elif (event.get("type") == "content_block_start" and not researching
                               and event["content_block"].get("type") in ("tool_use", "server_tool_use")):
@@ -399,7 +424,13 @@ async def answer(system: str, prompt: str, model: str, conversation: str | None 
                             answered = researching = researched = True
                             # 会話の無い要求（起動時の確認）には、続きを求める api がいないので、知らせずに続ける。
                             if conversation:
-                                yield RESEARCHING
+                                # api がこの query で一度前置きを話したら、2 回目の調査の前の文がタグや空白だけでも、
+                                # api に 2 回目を話させない。
+                                announced = spoken(said) or client.preamble["by_api"]
+                                if not announced:
+                                    client.preamble["by_api"] = True
+                                said = ""
+                                yield Researching(announced)
                     elif isinstance(message, ResultMessage):
                         finished = True
                         if researched:
@@ -511,21 +542,19 @@ async def chat_completions(request: ChatRequest):
     async def stream():
         yield chunk(completion_id, request.model, {"role": "assistant"})
         kept = False
-        # この応答で tool_calls の前に流した文。前置きを書いたかを、web_research の arguments の announced で api に知らせる。
-        streamed = ""
         if not texts:
             yield chunk(completion_id, request.model, {}, "stop")
             yield "data: [DONE]\n\n"
             return
         try:
             async for text in texts:
-                if text is RESEARCHING:
+                if isinstance(text, Researching):
                     # OpenAI の function calling と同じく tool_calls で応答を終える。AIAvatarKit は、これを tool_call の
                     # イベントとしてアプリに送り、登録したツールを実行して、続きを要求する。
                     call_id = f"call_{uuid.uuid4().hex}"
                     parked[conversation] = (call_id, texts)
                     kept = True
-                    announced = spoken(streamed)
+                    announced = text.announced
                     logger.info("research: announced %s", announced)
                     yield chunk(completion_id, request.model, {"tool_calls": [{
                         "index": 0, "id": call_id, "type": "function",
@@ -534,7 +563,6 @@ async def chat_completions(request: ChatRequest):
                     yield chunk(completion_id, request.model, {}, "tool_calls")
                     yield "data: [DONE]\n\n"
                     return
-                streamed += text
                 yield chunk(completion_id, request.model, {"content": text})
             yield chunk(completion_id, request.model, {}, "stop")
             yield "data: [DONE]\n\n"
