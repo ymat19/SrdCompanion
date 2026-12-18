@@ -21,6 +21,13 @@ final class SrdEcho: @unchecked Sendable {
     // 値は LiveKit Agents の既定値（agent_session.py の _DEFAULT_AEC_WARMUP_DURATION）。LiveKit は最初に話し始めてから 1 回だけ
     // 数えるが、このアプリは、参照信号に音があった秒数の合計で数え、AEC の状態を新しく作るたびに 0 に戻す（数え方は自前）。
     private static let warmupSeconds = 3.0
+    // Item 36: ビルド 532 で、返答の声を AEC がほとんど減らさず、返答の再生中に渡した返答の声を認識してループした。そのため、実機で
+    // 減らす量を確認するまでは、AEC の出力を使わない（観測だけ）。false の間は、process は受けたバッファーをそのまま返し、passes を
+    // true にしない。ログ（obsAec）には、参照信号に音があったフレームで、通す前、AEC だけを通したあと、前処理も通したあとの RMS を出す。
+    private static let useOutput = false
+    // refQueue に 1 秒の間ずっと残っていた参照信号を、この長さを残して破棄する。値は、ビルド 532 のレビュー（lanternfish）の計測で、
+    // ジッター 0〜20 ms で減る量が落ちなかった 512 サンプル（32 ms）。
+    private static let queueSlack = 512
     private static let referenceFormat = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16000, channels: 1, interleaved: true)!
 
     private let report: @Sendable (String, String) -> Void
@@ -38,7 +45,11 @@ final class SrdEcho: @unchecked Sendable {
     private var inFifo: [Int16] = []
     private var outFifo: [Int16] = []
     // obsAec の行に出す値を集める。
-    private var stats = (frames: 0, inSquares: 0.0, outSquares: 0.0, filledFrames: 0)
+    private var stats = (frames: 0, inSquares: 0.0, outSquares: 0.0, filledSamples: 0, droppedSamples: 0,
+                         replyFrames: 0, replyIn: 0.0, replyAec: 0.0, replyOut: 0.0)
+    // refQueue に残った長さの、約 1 秒の間の最小値。stateLock で守る。
+    private var minQueued = Int.max
+    private var queuedWindow = 0
 
     // 参照信号の FIFO は refLock で守る。pushReference（Unity のオーディオスレッド）が足し、process が 1 フレームずつ取り出す。
     // オーディオスレッドは、MDF の計算を待たないよう、refLock だけを短く取る。
@@ -76,6 +87,8 @@ final class SrdEcho: @unchecked Sendable {
             }
         }
         referenceSeconds = 0
+        minQueued = .max
+        queuedWindow = 0
         inFifo = []
         outFifo = [Int16](repeating: 0, count: Self.frame)
         let changed = updatePasses()
@@ -128,7 +141,7 @@ final class SrdEcho: @unchecked Sendable {
         guard let ints = converted.int16ChannelData?[0], converted.frameLength > 0 else { return }
         refLock.lock()
         refQueue.append(contentsOf: UnsafeBufferPointer(start: ints, count: Int(converted.frameLength)))
-        // 時計のずれで伸びた分は、フィルター長を超えたら古い方から破棄する（それより古い参照信号は AEC に使えない）。
+        // オーディオスレッドが使うメモリーの上限として、フィルター長を超えた分を古い方から破棄する。ずれへの対応は、process が行う。
         if refQueue.count > Self.tail {
             refQueue.removeFirst(refQueue.count - Self.tail)
         }
@@ -163,9 +176,23 @@ final class SrdEcho: @unchecked Sendable {
         let take = min(needed, refQueue.count)
         var refs = Array(refQueue.prefix(take))
         refQueue.removeFirst(take)
+        // 1 秒の間ずっと残っていた分は、ジッターではなく、開始時のずれか時計のずれである。残すと、組になる参照信号がエコーの元より
+        // 古くなり、AEC が効かない（ビルド 532 では、常に 350〜400 ms 残っていた）。最小値で見るのは、ジッターで一時的に伸びた分を
+        // 破棄しないためである（ビルド 532 のレビューの計測）。
+        minQueued = min(minQueued, refQueue.count)
+        queuedWindow += needed
+        if queuedWindow >= Int(Self.sampleRate) {
+            if minQueued > Self.queueSlack, minQueued != .max {
+                let drop = min(minQueued - Self.queueSlack, refQueue.count)
+                refQueue.removeFirst(drop)
+                stats.droppedSamples += drop
+            }
+            minQueued = .max
+            queuedWindow = 0
+        }
         let queued = refQueue.count
         refLock.unlock()
-        stats.filledFrames += (needed - take) / Self.frame
+        stats.filledSamples += needed - take
         refs.append(contentsOf: [Int16](repeating: 0, count: needed - take))
         var out = [Int16](repeating: 0, count: Self.frame)
         var offset = 0
@@ -174,15 +201,26 @@ final class SrdEcho: @unchecked Sendable {
             inFifo.removeFirst(Self.frame)
             let ref = Array(refs[offset..<offset + Self.frame])
             offset += Self.frame
-            if ref.contains(where: { $0 != 0 }) {
+            let replyFrame = ref.contains(where: { $0 != 0 })
+            if replyFrame {
                 referenceSeconds += Double(Self.frame) / Self.sampleRate
             }
+            var aecOnly = [Int16](repeating: 0, count: Self.frame)
             mic.withUnsafeBufferPointer { micPtr in
                 ref.withUnsafeBufferPointer { refPtr in
                     out.withUnsafeMutableBufferPointer { outPtr in
                         speex_echo_cancellation(echo, micPtr.baseAddress, refPtr.baseAddress, outPtr.baseAddress)
+                        aecOnly = Array(outPtr)
                         _ = speex_preprocess_run(preprocess, outPtr.baseAddress)
                     }
+                }
+            }
+            if replyFrame {
+                stats.replyFrames += 1
+                for i in 0..<Self.frame {
+                    stats.replyIn += Double(mic[i]) * Double(mic[i])
+                    stats.replyAec += Double(aecOnly[i]) * Double(aecOnly[i])
+                    stats.replyOut += Double(out[i]) * Double(out[i])
                 }
             }
             outFifo.append(contentsOf: out)
@@ -202,13 +240,21 @@ final class SrdEcho: @unchecked Sendable {
         if Double(stats.frames) >= Self.sampleRate {
             let inDb = 10 * log10(max(stats.inSquares / Double(stats.frames), 1) / (32768.0 * 32768.0))
             let outDb = 10 * log10(max(stats.outSquares / Double(stats.frames), 1) / (32768.0 * 32768.0))
-            line = "通す前の RMS \(Self.seconds(inDb)) dBFS、通したあとの RMS \(Self.seconds(outDb)) dBFS、参照信号に音があった秒数の合計 \(Self.seconds(referenceSeconds)) 秒、"
-                + "ためている参照信号 \(Self.seconds(Double(queued) / Self.sampleRate * 1000)) ms、参照信号が足りず 0 で埋めたフレーム \(stats.filledFrames) 個、"
-                + "返答の再生中も SpeechAnalyzer に渡す \(passes)"
-            stats = (0, 0, 0, 0)
+            var reply = "参照信号に音があったフレーム 0 個"
+            if stats.replyFrames > 0 {
+                let n = Double(stats.replyFrames * Self.frame)
+                let db = { (squares: Double) in 10 * log10(max(squares / n, 1) / (32768.0 * 32768.0)) }
+                reply = "参照信号に音があったフレーム \(stats.replyFrames) 個で、通す前 \(Self.seconds(db(stats.replyIn))) dBFS、"
+                    + "AEC だけを通したあと \(Self.seconds(db(stats.replyAec))) dBFS、前処理も通したあと \(Self.seconds(db(stats.replyOut))) dBFS"
+            }
+            line = "通す前の RMS \(Self.seconds(inDb)) dBFS、通したあとの RMS \(Self.seconds(outDb)) dBFS、\(reply)、参照信号に音があった秒数の合計 \(Self.seconds(referenceSeconds)) 秒、"
+                + "ためている参照信号 \(Self.seconds(Double(queued) / Self.sampleRate * 1000)) ms、ずれで破棄した参照信号 \(Self.seconds(Double(stats.droppedSamples) / Self.sampleRate * 1000)) ms、"
+                + "参照信号が足りず 0 で埋めた長さ \(Self.seconds(Double(stats.filledSamples) / Self.sampleRate * 1000)) ms、出力を使う \(Self.useOutput)、返答の再生中も SpeechAnalyzer に渡す \(passes)"
+            stats = (0, 0, 0, 0, 0, 0, 0, 0, 0)
         }
         let changed = updatePasses()
         stateLock.unlock()
+        guard Self.useOutput else { return (buffer, line, changed) }
         guard let result = AVAudioPCMBuffer(pcmFormat: buffer.format, frameCapacity: buffer.frameLength) else { return (buffer, line, changed) }
         result.frameLength = buffer.frameLength
         if let ints = result.int16ChannelData?[0] {
@@ -223,7 +269,7 @@ final class SrdEcho: @unchecked Sendable {
 
     // stateLock の中で呼ぶ。渡してよいかが変わったら、新しい値を返す。
     private func updatePasses() -> Bool? {
-        let now = active && echo != nil && referenceSeconds >= Self.warmupSeconds
+        let now = Self.useOutput && active && echo != nil && referenceSeconds >= Self.warmupSeconds
         guard now != passes else { return nil }
         passes = now
         return now
