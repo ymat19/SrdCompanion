@@ -150,7 +150,23 @@ namespace SrdCompanion
             // 同じ OnSRDManagerReadyEvent で先に SrdDisplaySwitch.OnReady が切断していたら、部屋を当てない。
             if (avatar == null || !manager.IsConnectionActive) return;
             var (min, max) = ViewSpaceBox();
-            Arrange(manager.Presence, min, max, new SRDCameras(manager).WatcherCameraObject.transform);
+            Arrange(manager.Presence, min, max, DefaultWatcher());
+        }
+
+        Transform defaultWatcher;
+
+        // ELF-MN1 の見る人の既定の位置（プレハブの WatcherAnchor。端末の画面と同じ screenWatcher の値）を、Presence の子に置く。
+        // SRDCameras.WatcherCameraObject を使わないのは、それが WatcherAnchor の子で、顔の追跡はアンカーの方を動かすため、
+        // localPosition がいつも原点になるからである。見る人がパネルの面上にいる計算になり、Solve の倍率が 0 から NaN になって、
+        // ELF-MN1 も端末の画面も描けなくなった（ビルド 528）。
+        Transform DefaultWatcher()
+        {
+            if (defaultWatcher == null) defaultWatcher = new GameObject("DefaultWatcher").transform;
+            var p = manager.Presence;
+            defaultWatcher.SetParent(p, false);
+            var toPresence = Quaternion.Inverse(p.localRotation);
+            defaultWatcher.SetLocalPositionAndRotation(toPresence * screenWatcher.localPosition / p.localScale.x, toPresence * screenWatcher.localRotation);
+            return defaultWatcher;
         }
 
         void ArrangeScreen()
@@ -319,6 +335,7 @@ namespace SrdCompanion
         // （bakekujira の試作で 40 回で収束した）。箱の手前の面は、nearestZ（表示している物の最も手前の点）より手前に出さない。
         // CinemachineGroupFraming の `public float FramingSize = 0.8f;`。
         const float FramingSize = 0.8f;
+        bool solveFailureLogged;
         (float scale, Vector3 feet) Solve(Vector3 min, Vector3 max, float nearestZ, float ground)
         {
             var s = boxStandingScale;
@@ -352,7 +369,11 @@ namespace SrdCompanion
                 f.x += ((uMin + uMax) / 2f - 0.5f) * boxSize.x * s * 0.8f;
                 f.y += ((vMin + vMax) / 2f - 0.5f) * boxSize.y * s * 0.8f;
             }
-            return (s, f);
+            if (float.IsFinite(s) && s > 0f && float.IsFinite(f.x) && float.IsFinite(f.y) && float.IsFinite(f.z)) return (s, f);
+            // NaN を SRDViewSpaceScale と部屋に渡すと、ELF-MN1 も端末の画面も何も描かなくなる。箱に合わせた倍率で描き続ける。
+            if (!solveFailureLogged) Debug.LogError($"[SRD] 倍率を求められなかった（倍率 {s}、位置 {f}、見る人 {w}）。箱に合わせた倍率 {boxStandingScale:F2} にする");
+            solveFailureLogged = true;
+            return (boxStandingScale, new Vector3((min.x + max.x) / 2f, ground, (min.z + max.z) / 2f));
         }
 
         (float scale, Vector3 feet) Targeted()
