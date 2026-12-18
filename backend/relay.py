@@ -170,7 +170,10 @@ async def connect(system: str, model: str, resume: str | None = None, persist: b
     else:
         persistence = {"extra_args": {"no-session-persistence": None}}
     client = ClaudeSDKClient(ClaudeAgentOptions(
-        system_prompt=system,
+        # 既定の snapshot（CLI の --system-prompt-snapshot on）では、セッションの最初の要求で送ったシステムプロンプトを
+        # transcript に保存し、resume しても保存したものを送るので、character.md を変更しても、変更前に始めた会話では
+        # Claude に渡らない（Item 64 の research）。
+        system_prompt={"type": "custom", "prompt": system, "snapshot": False},
         model=model,
         setting_sources=[],
         strict_mcp_config=True,
