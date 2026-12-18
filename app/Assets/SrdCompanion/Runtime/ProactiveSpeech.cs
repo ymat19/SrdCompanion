@@ -1,3 +1,4 @@
+using System;
 using ChatdollKit;
 using ChatdollKit.Dialog;
 using UnityEngine;
@@ -11,29 +12,60 @@ namespace SrdCompanion
     // この合図を proactive.md の本文に置き換えて LLM に渡す。
     // 既製品の AIAvatar には、利用者の発話が無い間に話しかける機能が無い（調べた範囲では、Mode の Sleep は動作の切り替えだけ）ので、
     // 数える処理だけを自前にする。
+    // 短い間隔（120〜240 秒）の合図 $proactive に加えて、長い間隔（60〜120 分）の合図 $proactive_long も送る（Item 79）。
     public sealed class ProactiveSpeech : MonoBehaviour
     {
-        // 合図の文字列。server.py の PROACTIVE_SIGNAL と同じ値にする。
+        // 合図の文字列。server.py の PROACTIVE_SIGNAL と PROACTIVE_LONG_SIGNAL と同じ値にする。
         const string Signal = "$proactive";
+        const string LongSignal = "$proactive_long";
 
         [SerializeField] AIAvatar aiAvatar;
         [SerializeField] DialogProcessor dialogProcessor;
         [SerializeField] SpeechAnalyzerListener listener;
-        // Idling が続いてから合図を送るまでの秒。伺か（sanajk）の既定値 120 秒。部屋に置くデスクトップマスコットと同じ使い方のため、
-        // 配信向けの Open-LLM-VTuber（5 秒）と AITuberKit（30 秒）の値は使わない。
-        [SerializeField] float interval = 120f;
-        // 最後の利用者の発話からこの秒が経ったら、合図を送らない。ChatdollKit の LLMServiceBase.contextTimeout（600 秒）。
-        [SerializeField] float sleepAfter = 600f;
+        // 時間は、どれもオーナーの「時間周りはランダム性を持たせろ」により、一様乱数で引く（UnityEngine.Random.Range）。
+        // 短い間隔: Idling が続いてから合図を送るまでの秒。最小値は伺か（sanajk）の既定値 120 秒。部屋に置くデスクトップマスコットと
+        // 同じ使い方のため、配信向けの Open-LLM-VTuber（5 秒）と AITuberKit（30 秒）の値は使わない。幅は、SillyTavern の
+        // Extension-Idle（randomTime）と astrbot_proactive_reply が、どちらも最大値を最小値の 2 倍にしているのに倣う。数え直すたびに引き直す。
+        [SerializeField] float intervalMin = 120f;
+        [SerializeField] float intervalMax = 240f;
+        // 最後の利用者の発話からこの秒が経ったら、短い間隔の合図を送らない。最小値は ChatdollKit の LLMServiceBase.contextTimeout
+        // （600 秒）。利用者が話すたびに引き直す。
+        [SerializeField] float sleepAfterMin = 600f;
+        [SerializeField] float sleepAfterMax = 1200f;
+        // 長い間隔（astrbot_proactive_reply の random_interval に倣う）。キャラが話し終えるたびに、次に話す時刻を引き直す。
+        [SerializeField] float longIntervalMinSeconds = 3600f;
+        [SerializeField] float longIntervalMaxSeconds = 7200f;
+        // 話さない時間帯（astrbot_proactive_reply の sleep_hours の既定値 22:00-8:00）。境目は、オーナーの指示で、
+        // 開始と終了のそれぞれに ±quietMarginMinutes 分の幅を持たせる（調べた実装は、どれも固定の時刻で、幅の手本が無い）。
+        // 幅は引き直すと境目が動いて、時間帯の途中で外れるので、時間帯を出るたびに引き直す。
+        [SerializeField] bool quietEnabled = true;
+        [SerializeField] int quietStartHour = 22;
+        [SerializeField] int quietEndHour = 8;
+        [SerializeField] float quietMarginMinutes = 30f;
 
         // Idling になった時刻（Idling でない間は、毎フレーム現在の時刻に更新して、Idling になった時点から数える）。
         float idleSince;
         float lastUserSpeech;
+        float interval;
+        float sleepAfter;
+        // 最後に利用者の発話（途中結果）を受けた時刻。
+        float lastPartial = float.MinValue;
+        // 端末の時計で数える。Time.unscaledTime は、アプリがバックグラウンドにいる間に進まない。
+        DateTime nextLong;
+        bool wasIdling = true;
+        bool wasQuiet;
+        float quietStartOffset;
+        float quietEndOffset;
 
         void Start()
         {
             idleSince = lastUserSpeech = Time.unscaledTime;
+            interval = UnityEngine.Random.Range(intervalMin, intervalMax);
+            sleepAfter = UnityEngine.Random.Range(sleepAfterMin, sleepAfterMax);
+            DrawQuietOffsets();
+            ArmLong();
             listener.NativeEventReceived += OnNativeEvent;
-            Debug.Log($"[ProactiveSpeech] {interval:F0} 秒の無音で話す。最後の発話から {sleepAfter:F0} 秒で止める");
+            Debug.Log($"[ProactiveSpeech] {interval:F0} 秒の無音で話す。最後の発話から {sleepAfter:F0} 秒で止める。長い間隔は {nextLong:HH:mm:ss}。話さない時間帯 {(quietEnabled ? $"{quietStartHour}:00 {quietStartOffset:+0;-0}分 〜 {quietEndHour}:00 {quietEndOffset:+0;-0}分" : "なし")}");
         }
 
         void OnDestroy()
@@ -41,27 +73,72 @@ namespace SrdCompanion
             if (listener != null) listener.NativeEventReceived -= OnNativeEvent;
         }
 
+        void DrawQuietOffsets()
+        {
+            quietStartOffset = UnityEngine.Random.Range(-quietMarginMinutes, quietMarginMinutes);
+            quietEndOffset = UnityEngine.Random.Range(-quietMarginMinutes, quietMarginMinutes);
+        }
+
+        void ArmLong()
+        {
+            nextLong = DateTime.Now.AddSeconds(UnityEngine.Random.Range(longIntervalMinSeconds, longIntervalMaxSeconds));
+        }
+
+        bool InQuiet(DateTime now)
+        {
+            if (!quietEnabled) return false;
+            var minutes = now.TimeOfDay.TotalMinutes;
+            var start = quietStartHour * 60 + quietStartOffset;
+            var end = quietEndHour * 60 + quietEndOffset;
+            return start > end ? minutes >= start || minutes < end : minutes >= start && minutes < end;
+        }
+
         // 利用者の発話は、SpeechAnalyzer の途中結果（partial）と、話し終えたとみなした文（turn）で見る。空の partial は区切りの合図。
         void OnNativeEvent(SrdSpeechEvent e)
         {
             if ((e.kind != "partial" && e.kind != "turn") || string.IsNullOrEmpty(e.text)) return;
             var wasSleeping = Time.unscaledTime - lastUserSpeech >= sleepAfter;
-            lastUserSpeech = idleSince = Time.unscaledTime;
+            lastUserSpeech = lastPartial = idleSince = Time.unscaledTime;
+            sleepAfter = UnityEngine.Random.Range(sleepAfterMin, sleepAfterMax);
             if (wasSleeping) Debug.Log("[ProactiveSpeech] 利用者が話したので、自発的な発話を再開する");
         }
 
         void Update()
         {
             var now = Time.unscaledTime;
-            if (dialogProcessor.Status != DialogProcessor.DialogStatus.Idling)
+            var clock = DateTime.Now;
+            var quiet = InQuiet(clock);
+            if (wasQuiet && !quiet)
+            {
+                DrawQuietOffsets();
+                Debug.Log($"[ProactiveSpeech] 話さない時間帯を出た。次の境目 開始 {quietStartOffset:+0;-0}分、終了 {quietEndOffset:+0;-0}分");
+            }
+            wasQuiet = quiet;
+            var idling = dialogProcessor.Status == DialogProcessor.DialogStatus.Idling;
+            // キャラが話し終えた（Idling に戻った）ら、長い間隔を数え直す。通常の返答も、自発的な発話も含む。
+            if (idling && !wasIdling) ArmLong();
+            wasIdling = idling;
+            if (!idling)
             {
                 idleSince = now;
                 return;
             }
+            // 利用者が話している間は送らない。
+            if (now - lastPartial < 3f) return;
+            if (clock >= nextLong && !quiet)
+            {
+                // 話さない時間帯に過ぎた分は、時間帯を出てから、この 1 回だけ話す。
+                Debug.Log($"[ProactiveSpeech] 長い間隔が来たので、合図を送る（予定 {nextLong:HH:mm:ss}、現在 {clock:HH:mm:ss}）");
+                ArmLong();
+                idleSince = now;
+                aiAvatar.Chat(LongSignal);
+                return;
+            }
             if (now - idleSince < interval) return;
             idleSince = now;
+            interval = UnityEngine.Random.Range(intervalMin, intervalMax);
             if (now - lastUserSpeech >= sleepAfter) return;
-            Debug.Log($"[ProactiveSpeech] {interval:F0} 秒の無音が続いたので、合図を送る（最後の発話から {now - lastUserSpeech:F0} 秒）");
+            Debug.Log($"[ProactiveSpeech] 無音が続いたので、合図を送る（最後の発話から {now - lastUserSpeech:F0} 秒。次の間隔 {interval:F0} 秒）");
             aiAvatar.Chat(Signal);
         }
     }

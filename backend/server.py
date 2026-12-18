@@ -1,7 +1,7 @@
 import asyncio
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import json
 import logging
 import os
@@ -61,6 +61,31 @@ FACE_TO_EMOTION_TAG = {
 # アプリが自分から話すときに送る要求の文。"$" で始まる要求は ChatdollKit が利用者の吹き出しを出さない。
 PROACTIVE_SIGNAL = "$proactive"
 PROACTIVE_PROMPT = (Path(__file__).parent / "proactive.md").read_text().strip()
+# 長い間隔（60〜120 分）の発話の合図。短い合図で始まるので、照合は長い方を先にする。
+PROACTIVE_LONG_SIGNAL = "$proactive_long"
+PROACTIVE_LONG_TEMPLATE = (Path(__file__).parent / "proactive_long.md").read_text().strip()
+# 日本は夏時間が無いので、tzdata の無いイメージでも使える固定のオフセットにする。
+JST = timezone(timedelta(hours=9))
+# astrbot_proactive_reply の user_last_message_time_ago と unreplied_count に当たる値。メモリーだけに持ち、
+# プロセスが終了して消えたら、最後に話した時刻の行は省く。上限は設けず、プロンプトに含めるだけにする。
+last_user_request_at: datetime | None = None
+unreplied_count = 0
+
+
+def describe_elapsed(delta: timedelta) -> str:
+    minutes = max(int(delta.total_seconds() // 60), 0)
+    hours, rest = divmod(minutes, 60)
+    return f"約{hours}時間{rest}分" if hours else f"約{minutes}分"
+
+
+def long_prompt() -> str:
+    now = datetime.now(JST)
+    elapsed = f"利用者が最後に話してから、{describe_elapsed(now - last_user_request_at)}が経っている。" if last_user_request_at else ""
+    return PROACTIVE_LONG_TEMPLATE.format(
+        current_time=now.strftime("%Y年%m月%d日 %H:%M"),
+        elapsed_line=elapsed,
+        unreplied=unreplied_count,
+    )
 
 logger = logging.getLogger("server")
 
@@ -219,14 +244,23 @@ sts = STSPipeline(
 async def replace_proactive_signal(request) -> None:
     # アプリの ProactiveSpeech が、利用者の発話が無い間に送る合図（Open-LLM-VTuber の ai-speak-signal と同じ方式）。
     # 通常の返答と同じ経路（タグ、文ごとの音声合成、割り込み）で話させるため、LLM に渡す直前に本文だけを置き換える。
-    if PROACTIVE_SIGNAL not in (request.text or ""):
+    global last_user_request_at, unreplied_count
+    text = (request.text or "").strip()
+    if not text:
         return
-    if request.text.strip() == PROACTIVE_SIGNAL:
+    if text == PROACTIVE_LONG_SIGNAL:
+        unreplied_count += 1
+        request.text = long_prompt()
+    elif text == PROACTIVE_SIGNAL:
+        unreplied_count += 1
         request.text = PROACTIVE_PROMPT
     else:
-        # 合図の直後（merge_request_threshold の 3.0 秒以内）に利用者が話すと、前の要求の文とつながって合図が残る。
-        # 利用者の発話だけを渡す。
-        request.text = request.text.replace(PROACTIVE_SIGNAL, "").strip()
+        # 合図以外は利用者の要求。合図の直後（merge_request_threshold の 3.0 秒以内）に利用者が話すと、前の要求の文と
+        # つながって合図が残るので、除いて利用者の発話だけを渡す。長い合図は短い合図で始まるので、先に除く。
+        if PROACTIVE_SIGNAL in text:
+            request.text = text.replace(PROACTIVE_LONG_SIGNAL, "").replace(PROACTIVE_SIGNAL, "").strip()
+        last_user_request_at = datetime.now(JST)
+        unreplied_count = 0
 
 
 aiavatar = AIAvatarHttpServer(sts=sts, api_key=app_token, channel=CHANNEL)

@@ -227,7 +227,7 @@ nix shell nixpkgs#xvfb-run -c xvfb-run -a -s "-screen 0 1280x1600x24" "$fhs" sh 
 
 会話の無い間の日課（AvatarRoutine。Item 74）は、作業 25 分を 4 回のあとに 15〜30 分寝るので、そのままでは再生モードで確認できない。確認用の一時的なエディタスクリプトで、SceneBuilder.Build のあと、シーンを保存する前に `SrdCompanion.Editor.RoutineCheck.Shorten(<秒>)` を呼び、各ステップの長さを縮める。アプリに設定の項目は足さない。会話の無い間を待たずに AIAvatar を Sleep のモードにするには、一時的なコンポーネントが、リフレクションで AIAvatar の modeTimer を 0 に近い値にする。再生モードの PlayerPrefs には、前の実行の日課の位置（AvatarRoutine.Step と AvatarRoutine.Remaining）が残るので、確認の初めに PlayerPrefs.DeleteKey で消す。
 
-自発的な発話（ProactiveSpeech。Item 79）は、既定では 120 秒の無音で話し、600 秒話しかけないと止まる。確認用の一時的なエディタスクリプトで、SceneBuilder.Build のあとに `SrdCompanion.Editor.RoutineCheck.ShortenProactive(<interval の秒>, <sleepAfter の秒>)` を呼び、縮める。利用者の発話は、一時的なコンポーネントが、リフレクションで SpeechAnalyzerListener の静的フィールド `events` に、`kind = "partial"`、`text` が空でない SrdSpeechEvent を追加して作る。バックエンドは、relay の代わりに OpenAI 互換のスタブを置き、Aniwaffle の URL をスタブに向けたコピーの server.py で起動する。
+自発的な発話（ProactiveSpeech。Item 79）は、既定では 120〜240 秒の無音で話し、600〜1200 秒話しかけないと短い間隔の発話が止まり、60〜120 分ごとに長い間隔の発話をして、22:00〜8:00 は長い間隔の発話をしない。確認用の一時的なエディタスクリプトで、SceneBuilder.Build のあとに `SrdCompanion.Editor.RoutineCheck.ShortenProactive(<interval の秒>, <sleepAfter の秒>, <長い間隔の秒>)` を呼び、縮める（最小値と最大値を同じ秒にし、話さない時間帯を無効にする）。話さない時間帯は、SerializedObject で quietStartHour と quietEndHour を現在の時刻をはさむ値にして確認できる。利用者の発話は、一時的なコンポーネントが、リフレクションで SpeechAnalyzerListener の静的フィールド `events` に、`kind = "partial"`、`text` が空でない SrdSpeechEvent を追加して作る。バックエンドは、relay の代わりに OpenAI 互換のスタブを置き、Aniwaffle の URL をスタブに向けたコピーの server.py で起動する。
 
 ## 服装の変換
 

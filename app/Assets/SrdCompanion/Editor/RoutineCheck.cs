@@ -9,16 +9,21 @@ namespace SrdCompanion.Editor
     // 「日課を縮めて確認する」）。購入した素材を含まないので、リポジトリに置く。
     public static class RoutineCheck
     {
-        // 自発的な発話（ProactiveSpeech。Item 79）の確認用。interval と sleepAfter を秒で書き換える。
-        public static void ShortenProactive(float interval, float sleepAfter)
+        // 自発的な発話（ProactiveSpeech。Item 79）の確認用。どの時間も最小値と最大値を同じ秒にし、話さない時間帯を無効にする。
+        public static void ShortenProactive(float interval, float sleepAfter, float longInterval)
         {
             var proactive = Object.FindAnyObjectByType<ProactiveSpeech>(FindObjectsInactive.Include)
                 ?? throw new System.InvalidOperationException("シーンに ProactiveSpeech が無い（SceneBuilder.Build のあとで呼ぶ）");
             var serialized = new SerializedObject(proactive);
-            serialized.FindProperty("interval").floatValue = interval;
-            serialized.FindProperty("sleepAfter").floatValue = sleepAfter;
+            serialized.FindProperty("intervalMin").floatValue = interval;
+            serialized.FindProperty("intervalMax").floatValue = interval;
+            serialized.FindProperty("sleepAfterMin").floatValue = sleepAfter;
+            serialized.FindProperty("sleepAfterMax").floatValue = sleepAfter;
+            serialized.FindProperty("longIntervalMinSeconds").floatValue = longInterval;
+            serialized.FindProperty("longIntervalMaxSeconds").floatValue = longInterval;
+            serialized.FindProperty("quietEnabled").boolValue = false;
             serialized.ApplyModifiedPropertiesWithoutUndo();
-            Debug.Log($"[RoutineCheck] 自発的な発話を interval {interval} 秒、sleepAfter {sleepAfter} 秒にした");
+            Debug.Log($"[RoutineCheck] 自発的な発話を interval {interval} 秒、sleepAfter {sleepAfter} 秒、長い間隔 {longInterval} 秒、話さない時間帯なしにした");
         }
 
         public static void Shorten(float seconds)
