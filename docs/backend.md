@@ -377,7 +377,7 @@ api と relay の片方だけが古い組み合わせも確認した。変更後
 
 #### 情報源を指定せずに調べる（Item 63）
 
-オーナーの指示は「まともなエージェントと同等の自律性を持たせろ」「open codeを真似ろ」である。それまでの character.md は、天気と気温の情報源（気象庁の天気概況と予報の JSON）と、曜日を付けて検索することを指定していた。この指定を character.md から外し、検索のツールを、OpenCode の websearch と同じ Exa の MCP サーバーに替えた（設計のレビューの依頼は下の設計書）。
+オーナーの指示は「まともなエージェントと同等の自律性を持たせろ」「open codeを真似ろ」である。それまでの character.md は、天気と気温の情報源（気象庁の天気概況と予報の JSON）と、曜日を付けて検索することを指定していた。この指定を character.md から外し、検索のツールを、OpenCode の websearch と同じ Exa の MCP サーバーに替えた（設計のレビュー 20261218T005852Z-2302d857）。
 
 OpenCode（https://github.com/sst/opencode 、88158bce）の websearch は、検索の結果ごとに本文と公開日（Published）をモデルに返す（packages/core/src/tool/plugin/websearch.ts）。Exa のプロバイダー（packages/core/src/plugin/websearch/exa.ts）は、https://mcp.exa.ai/mcp の web_search_exa を呼び、API キーが無ければキーを付けずに呼ぶ。Claude Code の WebSearch は、結果のタイトルと URL の一覧だけを Claude に返す（transcript の tool_result で確認した。本文と公開日は無い）。そのため Claude は、日付の分からない記事を選び、前の年の記事を読んでいた。
 
@@ -392,6 +392,39 @@ OpenCode（https://github.com/sst/opencode 、88158bce）の websearch は、検
 C2 は、20 回とも web_search_exa を 1 回だけ使って答え、WebFetch は使わなかった。research: denied は 0 回だった。Exa の web_fetch_exa も渡した構成（10 回）では、web_fetch_exa を 1 回も使わず、C2 と同じ結果だった。そのため web_fetch_exa は渡さない。今日の最高気温は、C2 の 2 回とも東京を 16〜17 度と答えた（気象庁の 05 時発表は 16 度）。
 
 調べない雑談 8 個の 1 文目は、C0、C2、C0、C2 の順に 1 巡ずつ送り、中央値は C0 が 1.33 秒と 1.20 秒、C2 が 1.25 秒と 1.43 秒だった。差は、巡ごとの揺れの範囲に収まる。
+
+地名の無い天気の質問 6 問（上の「地名の無い質問」と同じ）を、2026-12-18 10:15 JST に、変更後の relay（e3f9eda）に送った。6 回とも web_search_exa を 1 回だけ使い、全体は 4.4〜6.3 秒だった。6 回とも、全国か複数の地域（東京、大阪、関東、北海道、九州など）の様子を答え、そのあとで、どこのことを知りたいかを聞いた。「気象庁」とは 1 回も言わなかった。「今日の最高気温って何度くらい？」では東京を 17 度と答え、気象庁の 05 時発表（16 度）と 1 度ずれた。夕方と夜の時間帯は測っていない。
+
+#### Exa が使えないとき（Item 63）
+
+relay は、Exa の MCP サーバー（https://mcp.exa.ai/mcp ）に API キーを付けずに接続する。キー無しで使える上限、将来の有料化、提供の終了は確認していない。Exa が使えなくなっても、relay は自動では websearch に切り替えない。
+
+2026-12-18 10:04〜10:09 JST に、ローカルで、relay のコンテナの extra_hosts で mcp.exa.ai の向き先を変え、Exa に接続できない状態を作って測った（雑談 3 問と調べる質問 3 問を、6 秒間隔で新しい会話で送った）。
+
+| 状態 | relay の起動（health の claude が ok になるまで） | 雑談の全体 | 調べる質問 |
+|---|---|---|---|
+| 接続が拒否される（127.0.0.1） | 5 秒 | 1.4〜1.7 秒 | Claude は WebFetch で tenki.jp、Google、Yahoo を直接読み、10.4〜12.6 秒で答えた。「明日って雨降る？」は全国の概況だけを答え、地域ごとの予報は分からなかったと答えた |
+| 応答しない（10.255.255.1） | 35 秒 | 3 問のうち 1 問は 1 文目まで 24.1 秒、ほかの 2 問は 1.5 秒と 1.6 秒 | 1 文目まで 2.2〜24.9 秒、全体 12.6〜35.5 秒。「明日って雨降る？」は 35.5 秒で、アプリの 30 秒を超え、research: denied が 2 回出た |
+
+応答しない状態で遅れた原因は、予備の Claude Code のプロセスが Exa への接続を待っている間に要求が来て、その接続のタイムアウトまで待たされたためと考えている（仮説。Claude Code の MCP の接続のタイムアウトの値は確認していない）。この状態への対策は入れていない。
+
+どちらの状態でも、relay のログに、Exa に接続できなかったことを示す行は出なかった。Exa が使えているかは、次のどちらかで確認する。
+
+- relay のコンテナから、Exa の MCP サーバーのツールの一覧を取得する。`200 True` 以外なら、Exa に接続できていないか、web_search_exa の名前が変わっている。relay.py の RESEARCH_MODES の exa の allowed_tools は、mcp__exa__web_search_exa を名前で書いている。
+
+```sh
+docker exec backend-relay-1 python -c 'import httpx; r=httpx.post("https://mcp.exa.ai/mcp", json={"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}, headers={"Accept":"application/json, text/event-stream"}, timeout=10); print(r.status_code, "web_search_exa" in r.text)'
+```
+
+- 調べる質問のあとで、Claude Code の transcript（relay のコンテナの /data/claude/projects/）の tool_use の name を数える。mcp__exa__web_search_exa が無く、WebFetch だけになっていれば、Exa を使えていない。transcript には会話の本文が入るので、name だけを出す。
+
+Exa が使えないときは、websearch に戻す。
+
+1. backend/compose.yaml の relay の environment の `RELAY_RESEARCH: exa` を `RELAY_RESEARCH: websearch` に変える。relay.py は変えない（RESEARCH_MODES に websearch を残している）。
+2. main にプッシュする。backend-image.yml がイメージをビルドし、ホストの deploy.sh が、2 分ごとの実行で tree- のイメージを pull して compose を切り替える（[delivery.md](delivery.md)）。
+3. ホストの relay のログで、調べる質問のときに「research: started (WebSearch)」が出ることを確認する。
+
+websearch に戻すと、Claude Code の WebSearch が本文と公開日を返さないため、前の年の記事を答える症状（上の C1）に戻る。character.md の情報源の指定は外したままなので、天気の質問では C1 と同じ動作になる。
 
 #### 調べる時間の上限
 
