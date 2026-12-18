@@ -17,8 +17,12 @@ namespace SrdCompanion
     [DefaultExecutionOrder(-2)]
     public sealed class AvatarSeat : MonoBehaviour
     {
-        // SceneBuilder が IMERIS.json の seated の身振りから書く。空なら何もしない。
+        // SceneBuilder が IMERIS.json の seated の身振りから書く。空なら何もしない。Intro と Outro のある身振りは、Intro、Loop、
+        // Outro の 3 つの状態を書く。loopStates は、そのうち座ってタイピングしている Loop の状態。
         [SerializeField] string[] seatedStates;
+        [SerializeField] string[] loopStates;
+        // 作業のモードの机、椅子、ノートパソコン（VRSuya の Working。アバターのルートの子で、同期レイヤーが動かす）。無いビルドもある。
+        [SerializeField] Transform workProp;
         [SerializeField] Transform furniture;
         [SerializeField] Transform seatPoint;
         // 座っている間の端末の画面のカメラの見下ろしの角度。App Store の gogh の掲載の 1 枚目に合わせて決めた値で、既製品の既定値ではない。
@@ -40,6 +44,8 @@ namespace SrdCompanion
         Transform root;
         ParentConstraint constraint;
         int[] seatedHashes;
+        int[] loopHashes;
+        bool colliderOn;
         bool seated;
         bool releaseNextFrame;
         bool connected;
@@ -65,6 +71,7 @@ namespace SrdCompanion
             animator = avatar.GetComponent<Animator>();
             root = avatar.transform;
             seatedHashes = seatedStates.Select(Animator.StringToHash).ToArray();
+            loopHashes = loopStates.Select(Animator.StringToHash).ToArray();
             constraint = avatar.AddComponent<ParentConstraint>();
             constraint.AddSource(new ConstraintSource { sourceTransform = seatPoint, weight = 1f });
             constraint.SetTranslationOffset(0, Vector3.zero);
@@ -78,7 +85,7 @@ namespace SrdCompanion
             targetGroup.AddMember(animator.GetBoneTransform(HumanBodyBones.Head), 1f, radius);
             foreach (var bone in new[] { HumanBodyBones.LeftHand, HumanBodyBones.RightHand, HumanBodyBones.Hips })
                 targetGroup.AddMember(animator.GetBoneTransform(bone), 1f, 0f);
-            seatCollider = furniture.GetComponentInChildren<VRM.VRMSpringBoneColliderGroup>(true);
+            seatCollider = (workProp != null ? workProp : furniture).GetComponentInChildren<VRM.VRMSpringBoneColliderGroup>(true);
             springs = avatar.GetComponentsInChildren<VRM.VRMSpringBone>(true);
             // 座る、立つフレームで、ParentConstraint がルートを SeatPoint と立っていた位置の間で 1 フレームで動かす（ELF-MN1 では
             // 位置 0.76 m、向き 20 度）。VRMSpringBone の m_center が空だと、揺れものは世界の座標で前の位置から追うので、エプロンの帯が
@@ -119,6 +126,13 @@ namespace SrdCompanion
             var sat = wantSeated && !seated;
             if (sat) Sit();
             else if (!wantSeated && seated) Stand();
+            // 座面の Collider は、座ってタイピングしている Loop の間だけ足す。Intro と Outro の間は、VRSuya の家具のクリップが椅子を
+            // 動かす。椅子が動く間に Collider を足すと、エプロンの帯がはじかれ、座面の外へ水平に伸びた（Item 64 の見た目のレビュー）。
+            // Intro と Outro の無い座る身振りは、座っている間ずっと足す。
+            var inLoop = loopHashes.Length == 0
+                || (loopHashes.Contains(animator.GetCurrentAnimatorStateInfo(0).shortNameHash) && (!inTransition || loopHashes.Contains(animator.GetNextAnimatorStateInfo(0).shortNameHash)));
+            var wantCollider = seated && inLoop;
+            if (wantCollider != colliderOn) SetSeatCollider(wantCollider);
 
             var wantOnScreen = seated && !connected;
             if (wantOnScreen && !onScreen) EnterScreen();
@@ -137,14 +151,16 @@ namespace SrdCompanion
             constraint.constraintActive = true;
             releaseNextFrame = false;
             seated = true;
-            SetSeatCollider(true);
+            // 家具の木はアバターの子で、Furniture の子ではないので、SrdViewSpaceFit と EnterScreen が家具に当てる環境光が届かない。
+            if (workProp != null) room.LightFurniture(workProp);
         }
 
-        // 座っている間だけ、座面の Collider を SpringBone に足す。UniVRM 0.x は、無効な GameObject の ColliderGroup も数える
+        // 座っている間（Intro と Outro のある身振りでは Loop の間）だけ、座面の Collider を SpringBone に足す。UniVRM 0.x は、無効な GameObject の ColliderGroup も数える
         // （SpringBoneSystem が group の null だけを見る）。端末の画面では、家具を立っている位置に重ねて置くので、足したままだと
         // 立っている間にスカートが座面に当たる。
         void SetSeatCollider(bool on)
         {
+            colliderOn = on;
             if (seatCollider == null) return;
             foreach (var spring in springs)
             {

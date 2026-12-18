@@ -73,22 +73,18 @@ file voices/067_Miharu.wav Assets/VoiceSamples/067_Miharu.wav
 # 観測（Item 47）で VAD が使うモデル。snakers4/silero-vad の v6.2.1 のタグにある src/silero_vad/data/silero_vad.onnx（MIT）。
 # 著作権表示は、素材リポジトリにファイルと一緒に置く。
 file vad/silero_vad.onnx Assets/StreamingAssets/Vad/silero_vad.onnx
-# VRSuya の「VRChat AFK 3種セット」（BOOTH 4197129。素材リポジトリの booth/SOURCE.md）。調べ物の身振り（research）の作業のクリップと、
-# アバター別の配置のプレハブ（机、椅子、ノートパソコン）、家具を動かす FX レイヤーと、それらが参照する物（Item 64）。
-# 一覧は、プレハブ、FX レイヤー、作業のクリップから GUID の参照をたどり、使わない物を外した。外したのは、寝るモードと飲むモード
-# のクリップ（SceneBuilder が無効にする。プレハブが入れ子にする缶と抱き枕のプレハブとモデルは残す）、表情のクリップ、VRChat のメニューと
-# Action レイヤーの物（参照するのは、SceneBuilder がプレハブから外す VRChat の SDK と Modular Avatar のコンポーネントだけ）である。
-unitypackage booth/VRSuya_AFK.unitypackage Assets/VRSuya/AFK/Animation/VRSuya_AFK_Empty.anim
-unitypackage booth/VRSuya_AFK.unitypackage Assets/VRSuya/AFK/Animation/VRSuya_AFK_Finalize_Object.anim
-unitypackage booth/VRSuya_AFK.unitypackage Assets/VRSuya/AFK/Animation/VRSuya_AFK_Idle_Object.anim
-unitypackage booth/VRSuya_AFK.unitypackage Assets/VRSuya/AFK/Animation/VRSuya_AFK_Initialize_Object.anim
+# VRSuya の「VRChat AFK 3種セット」（BOOTH 4197129。素材リポジトリの booth/SOURCE.md）。調べ物の身振り（research）の作業のクリップ
+# （アバターの Action と、家具の Object）と、アバター別の配置のプレハブ（机、椅子、ノートパソコン）と、それらが参照する物（Item 64）。
+# 一覧は、プレハブと作業のクリップから GUID の参照をたどり、使わない物を外した。外したのは、飲むモードのクリップ（プレハブが入れ子に
+# する缶のプレハブとモデルは残す）、表情のクリップ、VRChat のメニュー、Action と FX のレイヤー（Animator Controller）と、
+# そのレイヤーだけが参照するクリップである。家具は、アバターの Animator の同期レイヤーで動かすので、FX のレイヤーは使わない
+# （AnimatorBuilder.AddPropLayer）。
 unitypackage booth/VRSuya_AFK.unitypackage Assets/VRSuya/AFK/Animation/Working/VRSuya_AFK_Working_Intro_Action.anim
 unitypackage booth/VRSuya_AFK.unitypackage Assets/VRSuya/AFK/Animation/Working/VRSuya_AFK_Working_Intro_Object.anim
 unitypackage booth/VRSuya_AFK.unitypackage Assets/VRSuya/AFK/Animation/Working/VRSuya_AFK_Working_Loop_Action.anim
 unitypackage booth/VRSuya_AFK.unitypackage Assets/VRSuya/AFK/Animation/Working/VRSuya_AFK_Working_Loop_Object.anim
 unitypackage booth/VRSuya_AFK.unitypackage Assets/VRSuya/AFK/Animation/Working/VRSuya_AFK_Working_Outro_Action.anim
 unitypackage booth/VRSuya_AFK.unitypackage Assets/VRSuya/AFK/Animation/Working/VRSuya_AFK_Working_Outro_Object.anim
-unitypackage booth/VRSuya_AFK.unitypackage Assets/VRSuya/AFK/Controller/VRSuya_AFK_FXLayer_Object.controller
 unitypackage booth/VRSuya_AFK.unitypackage Assets/VRSuya/AFK/Material/Drinking/VRSuya_AFK_Can.mat
 unitypackage booth/VRSuya_AFK.unitypackage Assets/VRSuya/AFK/Material/Working/VRSuya_AFK_Chair_Chair.mat
 unitypackage booth/VRSuya_AFK.unitypackage Assets/VRSuya/AFK/Material/Working/VRSuya_AFK_Chair_Metal.mat

@@ -107,6 +107,11 @@
     {
       "name": "research",
       "clip": "Assets/VRSuya/AFK/Animation/Working/VRSuya_AFK_Working_Loop_Action.anim",
+      "intro": "Assets/VRSuya/AFK/Animation/Working/VRSuya_AFK_Working_Intro_Action.anim",
+      "outro": "Assets/VRSuya/AFK/Animation/Working/VRSuya_AFK_Working_Outro_Action.anim",
+      "introObject": "Assets/VRSuya/AFK/Animation/Working/VRSuya_AFK_Working_Intro_Object.anim",
+      "clipObject": "Assets/VRSuya/AFK/Animation/Working/VRSuya_AFK_Working_Loop_Object.anim",
+      "outroObject": "Assets/VRSuya/AFK/Animation/Working/VRSuya_AFK_Working_Outro_Object.anim",
       "layer": false,
       "seated": true,
       "holdSec": 30
