@@ -565,11 +565,10 @@ namespace SrdCompanion.Editor
                     try
                     {
                         // AnimatorBuilder の状態は、パラメーターが自分の値と違うと待機へ戻る遷移を持つ。Animator.Play だけでは、
-                        // 寝る状態から待機へ遷移し、立った姿勢を数えた。クリップごとに、パラメーターを寝る状態の値にしてから数える。
+                        // 寝る状態から待機へ遷移し、立った姿勢を数えた。MeasureSeated が、パラメーターを寝る状態の値にしてから数える。
                         foreach (var motion in profile.sleepMixes)
                         {
-                            animator.SetInteger(AnimatorBuilderNames.ParameterName, profile.BaseParamOf(motion));
-                            var measuredSleep = SrdViewSpaceFit.MeasureSeated(instance.gameObject, origin, origin, new[] { (motion.name, AnimatorBuilder.Load(motion.clip)) });
+                            var measuredSleep = SrdViewSpaceFit.MeasureSeated(instance.gameObject, origin, origin, new[] { (motion.name, AnimatorBuilder.Load(motion.clip), profile.BaseParamOf(motion)) });
                             if (sleepExtent.size == Vector3.zero) sleepExtent = measuredSleep.bounds;
                             else sleepExtent.Encapsulate(measuredSleep.bounds);
                         }
