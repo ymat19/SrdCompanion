@@ -65,7 +65,6 @@ public func SrdSpeech_SetReplyPlaying(_ playing: Int32) {
     SrdSpeech.shared.setReplyPlaying(playing != 0)
 }
 
-// ChatdollKit の DialogProcessor.OnEndAsync（対話ごとに 1 回）で呼ぶ。SpeechAnalyzerListener が、聞き取っている間だけ呼ぶ。
 // SpeechAnalyzerListener が、返答の再生中に VAD の条件で OnBargeIn を呼び、AIAvatar が返答を止める条件に当たるときに呼ぶ
 // （Item 36）。position は、発話区間を数え始めた位置（Swift の時間軸の秒）。
 @_cdecl("SrdSpeech_BargeIn")
@@ -73,6 +72,7 @@ public func SrdSpeech_BargeIn(_ position: Double) {
     SrdSpeech.shared.bargeIn(from: position)
 }
 
+// ChatdollKit の DialogProcessor.OnEndAsync（対話ごとに 1 回）で呼ぶ。SpeechAnalyzerListener が、聞き取っている間だけ呼ぶ。
 @_cdecl("SrdSpeech_DialogEnded")
 public func SrdSpeech_DialogEnded() {
     SrdSpeech.shared.dialogEnded()
