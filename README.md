@@ -8,7 +8,7 @@ Spatial Reality Display（Sony ELF-MN1）向けの AI コンパニオンであ�
 
 自前で実装したのは、既製品どうしを接続するコードで、アプリ、バックエンド、ビルドとデプロイのそれぞれにある。
 
-- アプリ（app/）: SpeechAnalyzer を ChatdollKit に接続する Swift プラグイン、ELF-MN1 と端末の画面の切り替え、View Space にアバターを収める計算、部屋、UI、アバターの身振りとアクティビティ、服装
+- アプリ（app/）: SpeechAnalyzer を ChatdollKit に接続する Swift プラグイン、返答の声を参照信号にしたエコーキャンセル（SpeexDSP。Item 36）、ELF-MN1 と端末の画面の切り替え、View Space にアバターを収める計算、部屋、UI、アバターの身振りとアクティビティ、服装
 - バックエンド（backend/）: AIAvatarKit を起動する server.py、Aniwaffle に感情タグを渡す音声合成クラス、Claude への中継（relay）
 - ビルドとデプロイ（.github/、deploy/host/、tools/outfit/）: CI で Unity を動かして TestFlight にアップロードするスクリプト、バックエンドのホストを main に追従させるスクリプト、服を足した VRM の変換
 

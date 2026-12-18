@@ -67,6 +67,13 @@ public func SrdSpeech_SetReplyPlaying(_ playing: Int32) {
 
 // SpeechAnalyzerListener が、返答の再生中に VAD の条件で OnBargeIn を呼び、AIAvatar が返答を止める条件に当たるときに呼ぶ
 // （Item 36）。position は、発話区間を数え始めた位置（Swift の時間軸の秒）。
+// Item 36。Unity の AudioListener の OnAudioFilterRead（オーディオスレッド）から、鳴らした音声の最終のミックスを渡す。
+// data はインターリーブの float で、count はサンプルの数（フレーム数 × チャンネル数）。AEC の参照信号に使う。
+@_cdecl("SrdSpeech_PushReference")
+public func SrdSpeech_PushReference(_ data: UnsafePointer<Float>, _ count: Int32, _ channels: Int32, _ sampleRate: Int32) {
+    SrdSpeech.shared.echo.pushReference(data, count: Int(count), channels: Int(channels), sampleRate: Double(sampleRate))
+}
+
 @_cdecl("SrdSpeech_BargeIn")
 public func SrdSpeech_BargeIn(_ position: Double) {
     SrdSpeech.shared.bargeIn(from: position)
@@ -87,6 +94,10 @@ final class SrdSpeech: @unchecked Sendable {
 
     private var callback: SrdSpeechCallback?
     private let sound = SrdSound(report: { kind, text in SrdSpeech.shared.emit(kind, text) })
+    // Item 36。返答の声を参照信号にした AEC（SrdEcho.swift）。返答の再生中も SpeechAnalyzer に渡してよいかが変わったら、
+    // aec の出来事（listening にその値）で C# に知らせる。C# は、その間、途中経過の割り込みを返答の再生中も受ける。
+    let echo = SrdEcho(report: { kind, text in SrdSpeech.shared.emit(kind, text) },
+                       passesChanged: { passes in SrdSpeech.shared.emit(NativeEvent(kind: "aec", text: passes ? "返答の再生中も SpeechAnalyzer に渡す" : "返答の再生中は SpeechAnalyzer に渡さない", listening: passes)) })
     // voice processing を外せなかったときに作り直すので var。メインスレッドだけが触る。
     private var engine = AVAudioEngine()
     private var configurationObserver: NSObjectProtocol?
@@ -552,6 +563,8 @@ final class SrdSpeech: @unchecked Sendable {
         let reasonText = voiceProblem.map { " 理由: \($0)" } ?? ""
         let available = session.availableInputs?.map(\.portType.rawValue).joined(separator: ",") ?? "なし"
         emit("voiceProcessing", "enabled=\(node.isVoiceProcessingEnabled) bypassed=\(node.isVoiceProcessingBypassed)\(reasonText) \(Self.describe(session))（\(reason)）。availableInputs=[\(available)]")
+        // Item 36: voice processing が有効な経路では、Apple の AEC がすでに効いているので、SpeexDSP の AEC は通さない。
+        echo.restart(voiceProcessingEnabled: node.isVoiceProcessingEnabled, reason: reason)
         lock.lock()
         let active = listening
         lock.unlock()
@@ -1089,6 +1102,8 @@ final class SrdSpeech: @unchecked Sendable {
         vadLock.lock()
         let vadSpeaking = vad != nil && self.vadSpeaking
         vadLock.unlock()
+        // Item 36: AEC が適応したあとは、返答の再生中も SpeechAnalyzer に渡す。lock と同時に取らないよう、先に読む。
+        let echoPassesReply = echo.passesReply
         // 変換と、渡すか溜めるかを lock の中でまとめて行う。区切りのあとに溜めた音声を新しい解析器に先に渡す処理
         // （startPipeline）と、順番が入れ替わらないようにするため。
         lock.lock()
@@ -1099,12 +1114,14 @@ final class SrdSpeech: @unchecked Sendable {
         // Item 58: 音の判定に渡す音声。ミュート中と試し聞き中は渡さない。返答の再生中も渡し、その結果は「返答の再生と重なる」を付けてログに出す（Item 36）。
         var soundItem: (buffer: AVAudioPCMBuffer, startFrame: Int64, outsideReply: Bool)?
         do {
-            if let item = try timeline.convert(buffer) {
+            if let raw = try timeline.convert(buffer) {
+                // Item 36: SpeechAnalyzer、VAD、SoundAnalysis には、AEC を通した音声を渡す。AEC を通さない間は raw のまま。
+                let item = (buffer: echo.process(raw.buffer), startFrame: raw.startFrame)
                 converted = item
                 peak = max(peak, bufferPeak)
                 if listening {
                     soundItem = (item.buffer, item.startFrame, replyPlayingSince == nil)
-                    if replyPlayingSince != nil, !bargeInFeeding {
+                    if replyPlayingSince != nil, !bargeInFeeding, !echoPassesReply {
                         // setListening(false) と違い、区切る前の発話は破棄しない。
                         noteWithheld(item)
                         keepWithheldAudio(item)

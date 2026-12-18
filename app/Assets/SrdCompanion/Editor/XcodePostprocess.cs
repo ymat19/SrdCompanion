@@ -78,6 +78,10 @@ namespace SrdCompanion.Editor
             var sherpaOnnx = project.AddRemotePackageReferenceAtVersion("https://github.com/k2-fsa/sherpa-onnx.git", "2.0.4");
             project.AddRemotePackageFrameworkToProject(project.GetUnityFrameworkTargetGuid(), "sherpa-onnx", sherpaOnnx, false);
             Debug.Log("[XcodePostprocess] UnityFramework に Swift Package の sherpa-onnx（2.0.4）をリンクした");
+            // Item 36: SrdEcho.swift が import する SpeexDSP（AEC）。sbooth/CSpeex は Speex と SpeexDSP を 1 つの product（speex）にしている。
+            var cspeex = project.AddRemotePackageReferenceAtVersion("https://github.com/sbooth/CSpeex.git", "1.2.1");
+            project.AddRemotePackageFrameworkToProject(project.GetUnityFrameworkTargetGuid(), "speex", cspeex, false);
+            Debug.Log("[XcodePostprocess] UnityFramework に Swift Package の CSpeex（1.2.1、product speex）をリンクした");
             project.WriteToFile(pbxPath);
         }
     }

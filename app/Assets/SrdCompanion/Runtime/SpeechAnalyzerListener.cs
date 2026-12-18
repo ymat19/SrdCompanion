@@ -59,6 +59,8 @@ namespace SrdCompanion
         public int BargeInMinTextLength = 2;
         public float BargeInMinDuration = 1.5f;
         bool partialBargeInTriggered;
+        // Item 36: Swift の AEC が適応し、返答の再生中も SpeechAnalyzer に音声を渡しているか（aec の出来事）。
+        bool aecPassesReply;
         bool vadBargeInTriggered;
         // VAD が発話区間に入った位置（Swift の時間軸の秒）。区間の外では null。
         double? vadStartPosition;
@@ -162,13 +164,15 @@ namespace SrdCompanion
                 partialBargeInTriggered = false;
                 return;
             }
-            if (replyPlaying || partialBargeInTriggered) return;
+            // Item 36: AEC が適応している間は、返答の再生中も Swift が SpeechAnalyzer に渡すので、途中経過で割り込む（ChatdollKit の
+            // README の「Echo Cancelling」と同じく、エコーキャンセルのあるマイクで MicrophoneMuteBy None の構成になる）。
+            if ((replyPlaying && !aecPassesReply) || partialBargeInTriggered) return;
             var shouldBargeIn = BargeInCondition != null
                 ? BargeInCondition(text, 0f)
                 : text.Length >= BargeInMinTextLength;
             if (!shouldBargeIn) return;
             partialBargeInTriggered = true;
-            Debug.Log($"[SpeechAnalyzerListener] OnBargeIn を呼んだ: 条件 途中経過、{text.Length} 文字、返答の音声の再生中 {replyPlaying}、{DescribeDialog()} [位置 {latestPosition:F2} 秒]");
+            Debug.Log($"[SpeechAnalyzerListener] OnBargeIn を呼んだ: 条件 途中経過、{text.Length} 文字、返答の音声の再生中 {replyPlaying}、AEC が適応済み {aecPassesReply}、{DescribeDialog()} [位置 {latestPosition:F2} 秒]");
             OnBargeIn?.Invoke();
         }
 
@@ -212,6 +216,16 @@ namespace SrdCompanion
         void Start()
         {
             replyAudio = GetComponent<SpeechController>().AudioSource;
+            // Item 36: AEC の参照信号。AudioListener は SceneBuilder が置いたカメラにある。
+            var listener = FindAnyObjectByType<AudioListener>();
+            if (listener == null)
+            {
+                Debug.LogError("[SpeechAnalyzerListener] AudioListener が無いので、AEC の参照信号を渡せない");
+            }
+            else if (listener.GetComponent<ReplyEchoReference>() == null)
+            {
+                listener.gameObject.AddComponent<ReplyEchoReference>();
+            }
             aiAvatar = GetComponent<AIAvatar>();
             // AIAvatar が Awake で設定した OnEndAsync は残したまま重ねる（AvatarGestures と同じ）。
             var dialogProcessor = aiAvatar.DialogProcessor;
@@ -258,6 +272,9 @@ namespace SrdCompanion
                         // SpeechListenerBase と同じく、録音（発話区間）ごとに 1 回にする。
                         vadStartPosition = e.position;
                         vadBargeInTriggered = false;
+                        break;
+                    case "aec":
+                        aecPassesReply = e.listening;
                         break;
                     case "vadEnd":
                         vadStartPosition = null;

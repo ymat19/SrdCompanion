@@ -298,6 +298,16 @@ VAD が検出しない発話では、(b) は、認識結果の遅れだけで成
 | obsVadTime | acceptWaveform の回数、渡した音声の秒、推論の合計と最大のミリ秒 | 音声約 1 秒ごと |
 | vadReset | 理由（エンジンの再起動、形式の変更）、flush で確定した区間の数、新しい原点 | リセットのたび |
 
+**エコーキャンセル（Item 36）**: ELF-MN1 の USB マイクでは voice processing が使えない（上の voice processing の節）ので、返答の声を参照信号にした AEC を、SpeexDSP（Swift Package の sbooth/CSpeex 1.2.1）で行う。既存の音声エージェント（Deepgram、LiveKit Agents、Pipecat、AIAvatarKit の Web の例）は、返答の途中の割り込みを、再生中の音声を参照信号にした AEC を前提にしている。設計とローカルの比較は、設計のレビュー 20261218T105929Z-887441fb の設計書にある。
+
+- 参照信号: ReplyEchoReference が、Unity の AudioListener の OnAudioFilterRead で、鳴らした音声の最終のミックス（返答と試し聞き）を SrdSpeech_PushReference に渡す。SrdEcho.swift が、チャンネルを平均して 1ch にし、AVAudioConverter で 16000Hz、Int16 に変換して、256 サンプル（16 ms）ごとに speex_echo_playback に渡す。
+- マイクの音声: feed が 16000Hz に変換した音声を、256 サンプルごとに speex_echo_capture と speex_preprocess_run（SPEEX_PREPROCESS_SET_ECHO_STATE で echo の状態を渡す）に通す。フィルター長は 8000 サンプル（500 ms）で、SpeexDSP の文書（フレーム 10〜20 ms、フィルター長 100〜500 ms）の範囲である。フレームに満たない端数は、次のバッファーと合わせて通すので、通した音声は通す前より 1 フレーム（16 ms）遅れる。通した音声を、SpeechAnalyzer、VAD、SoundAnalysis に渡す。タップのバッファーは書き換えない。
+- 通す経路: voice processing が無効な経路だけである。エンジンを開始するたびに、inputNode.isVoiceProcessingEnabled を見て、AEC の状態を新しく作る。有効な経路（内蔵のマイクとスピーカー）では、Apple の AEC と二重にしないよう、通さない。
+- 適応の待ち: 参照信号に音があった秒数の合計が 3.0 秒（LiveKit Agents の aec_warmup_duration の既定値）に達するまでは、いままでどおり返答の再生中は SpeechAnalyzer に渡さない。達したら、返答の再生中も渡し、aec の出来事で C# に知らせる。SpeechAnalyzerListener は、その間、返答の再生中も途中経過 2 文字で OnBargeIn を呼ぶ（ChatdollKit の README の「Echo Cancelling」と同じ構成）。返答の再生中に渡した音声は、鳴っていない間と同じく、checkTurn の無音に数え、VAD が返した開始も数える。
+- 試し聞き: 試し聞きの間は、いまどおり聞き取りを止める。AEC は、その間も参照信号とマイクの音声を通し、適応を続ける。
+- ログ: obsAec の行（約 1 秒ごと）に、通す前と後の RMS、参照信号に音があった秒数の合計、参照信号のフレームの数、返答の再生中も渡すかを出す。aecInfo の行に、AEC を新しく作った理由を出す。
+- **制約**: ローカルの計測では、返答を 4.6 秒鳴らすまで、AEC が返答の声を減らす量は 17 dB に満たない。3.0〜4.6 秒の間は、返答の声で割り込む可能性がある。HDMI と ELF-MN1 のスピーカーを通る遅れが 500 ms を超えると、返答の声を消せない。次の 3 つは、実機のログで確認する。Unity の出力と USB マイクで時計がずれる影響。iPad で処理が間に合うか。要求に混ざる返答の文字数。
+
 **返答を再生している間に割り込む条件の候補（Item 36）**: ビルド 499 では、返答の再生 26 回の間に VAD が開始を返した回数が 0 で、返答の途中の割り込みが 1 回も起きなかった。返答が鳴っていない間の発話（06:33:08 UTC、SpeechAnalyzer は 7 文字を認識）でも、VAD は開始を返していない。この発話に、SoundAnalysis は speech の confidence 0.495 と 0.579 を出している。ChatdollKit の README の「Echo Cancelling」は、返答の途中の割り込みを、エコーキャンセルが有効なマイクを前提にしている。ELF-MN1 の経路では voice processing を使えない（上の voice processing の節）。そこで、Apple の SoundAnalysis の speech の confidence を、返答の再生中にも出力し、いまの VAD（obsVad）と、実機の同じ音声で比べる。返答を止める条件は変えない。
 
 - 比べる値は 2 つである。1 つ目は、オーナーの発話（本文用の確定の range）の区間で、声を検出した割合である。2 つ目は、返答の声だけが鳴っている間に、声と判断した回数（誤検出）である。どちらも、ふだんの使用のログで数える。
