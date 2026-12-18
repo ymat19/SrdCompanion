@@ -162,6 +162,7 @@ namespace SrdCompanion.Editor
             UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, lookAt.Setup);
             UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, fit.Fit);
             UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, seat.Setup);
+            UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, fit.GetComponent<AvatarGrounding>().Setup);
 
             // 合図の言葉なしで、1 文字でも聞き取れたら会話を始める。MicrophoneMuteBy は、ChatdollKit の作者のプレハブの
             // 既定値（Mute）ではなく None にする。マイクは Swift の AVAudioEngine が持ち、DummyMicrophoneManager には Mute が
@@ -239,6 +240,17 @@ namespace SrdCompanion.Editor
             Fill("activityFollow", measured.Follow, (p, v) => p.boolValue = v);
             Fill("activityPropLoopExtents", measured.PropLoopExtents, (p, v) => p.boundsValue = v);
             serialized.ApplyModifiedPropertiesWithoutUndo();
+            var grounding = fit.gameObject.AddComponent<AvatarGrounding>();
+            var serializedGrounding = new SerializedObject(grounding);
+            var statesProperty = serializedGrounding.FindProperty("states");
+            var liftsProperty = serializedGrounding.FindProperty("lifts");
+            statesProperty.arraySize = liftsProperty.arraySize = measured.Lifts.Count;
+            for (var i = 0; i < measured.Lifts.Count; i++)
+            {
+                statesProperty.GetArrayElementAtIndex(i).stringValue = measured.Lifts[i].state;
+                liftsProperty.GetArrayElementAtIndex(i).animationCurveValue = measured.Lifts[i].lift;
+            }
+            serializedGrounding.ApplyModifiedPropertiesWithoutUndo();
             return (srdManager, srdSwitch, fit, new SeatParts(measured.Seated.Any(s => s), furniture, seatPoint));
         }
 
@@ -543,6 +555,7 @@ namespace SrdCompanion.Editor
             public Bounds[] LoopExtents = Array.Empty<Bounds>();
             public bool[] Seated = Array.Empty<bool>();
             public bool[] Follow = Array.Empty<bool>();
+            public System.Collections.Generic.List<(string state, AnimationCurve lift)> Lifts = new();
             public Bounds[] PropLoopExtents = Array.Empty<Bounds>();
         }
 
@@ -612,6 +625,11 @@ namespace SrdCompanion.Editor
                                 ? SrdViewSpaceFit.MeasureSeated(instance.gameObject, furniture, seatPoint, states, new[] { a.LoopState })
                                 : SrdViewSpaceFit.MeasureSeated(instance.gameObject, origin, origin, states, new[] { a.LoopState });
                             measured.Extents[i] = result.bounds;
+                            foreach (var (state, lift) in result.lifts)
+                            {
+                                measured.Lifts.Add((state, lift));
+                                Debug.Log($"[SRD] {state} で靴が床より下に入る量: 最大 {lift.keys.Max(k => k.value) * 100f:F1} cm（{lift.keys.Count(k => k.value > 0f)}/{lift.keys.Length} フレーム）");
+                            }
                             measured.LoopExtents[i] = result.poseBounds;
                             // 横になる Loop は、頭の側の端から膝（左右の LowerLeg の骨の中ほど）までを範囲にする。脚の先は窓の横へ出る
                             // （リファレンスは VRSuya の BOOTH の寝るモードの絵と、Pokémon Sleep の App Store の画面）。実行時に骨から
