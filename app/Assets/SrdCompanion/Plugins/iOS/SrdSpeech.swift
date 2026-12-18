@@ -568,7 +568,9 @@ final class SrdSpeech: @unchecked Sendable {
         let available = session.availableInputs?.map(\.portType.rawValue).joined(separator: ",") ?? "なし"
         emit("voiceProcessing", "enabled=\(node.isVoiceProcessingEnabled) bypassed=\(node.isVoiceProcessingBypassed)\(reasonText) \(Self.describe(session))（\(reason)）。availableInputs=[\(available)]")
         // Item 36: voice processing が有効な経路では、Apple の AEC がすでに効いているので、SpeexDSP の AEC は通さない。
-        if let passes = echo.restart(voiceProcessingEnabled: node.isVoiceProcessingEnabled, reason: reason) {
+        // Item 36: ビルド 532 で、返答の声を拾って会話がループした（オーナーの報告）。原因を特定するまで、AEC を通さない
+        // （voice processing が有効な経路と同じ扱いにし、返答の再生中は SpeechAnalyzer に渡さない。ビルド 520 までの動作）。
+        if let passes = echo.restart(voiceProcessingEnabled: true, reason: reason) {
             emitEchoPasses(passes)
         }
         lock.lock()
