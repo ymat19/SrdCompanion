@@ -78,7 +78,7 @@ Sentry で「[SRD] 接続の失敗の詳細」を検索する。ビルド 392 �
 
 3 に当たり、`available` に 1920x1080 があって `current` がそれ以外なら、接続の前に `UIScreen.currentMode` を 1920x1080 のモードにすれば 8 を避けられる可能性がある（推測）。`available` に 1920x1080 が無ければ、アプリでは直せない。
 
-失敗のあと、SrdDisplaySwitch は ConnectAsync を最大 6 回呼び直す（README の「構成」の「表示先の切り替え」）。この処理（4c689bb）を含む最初のビルドは、main 500ce52 のビルド 445 である。リトライの行は、次のとおり読む。
+失敗のあと、SrdDisplaySwitch は ConnectAsync を最大 6 回呼び直す。この処理（4c689bb）を含む最初のビルドは、main 500ce52 のビルド 445 である。リトライの行は、次のとおり読む。
 
 「ログの行」の欄は、ビルド 446 より後のビルドが出力する文字列である。ビルド 445 と 446 は、この欄の「リトライ」を、「再」と「試行」をつないだ 3 文字の語で出力する。Sentry で、ビルド 445 と 446 の行もあわせて検索するときは、「ビルド 445 以降の行を検索する文字列」の欄の文字列で検索する。この欄の文字列は、「リトライ」を含まないので、どちらの文字列にも一致する。
 
@@ -113,7 +113,7 @@ SRD プラグイン v3.0.0.11040 の `SRDSession.LoadDeviceModel` は、`SRDCore
 | 4 | `SRDManagerBase.StartConnection` | `GetCompatibleDevices().Contains(Unknown)` が false なので、毎回失敗する |
 | 5 | `SRDMobileRuntimeAdapter.DestroySession` | `_activeSectionId` を -1 に戻す唯一の処理。公開の API からは `SRDManagerBase.Disconnect` だけが呼ぶが、Disconnect は `IsConnectionActive` が false なら何もしない |
 
-そのため、SrdDisplaySwitch は、この文字列を検出したら、そのプロセスでは接続しない（README の「構成」の「表示先の切り替え」）。検出の行と、そのあとの行は次のとおりである。
+そのため、SrdDisplaySwitch は、この文字列を検出したら、そのプロセスでは接続しない。検出の行と、そのあとの行は次のとおりである。
 
 | ログの行 | 意味 |
 |---|---|

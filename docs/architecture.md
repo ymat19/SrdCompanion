@@ -13,7 +13,7 @@
 - あとから追加した UI（CompanionScreen）、身振りの登録（AvatarGestures）、アバターごとの設定の適用（AvatarProfile）、部屋（RoomFaces）
 - ChatdollKit と Sentry の処理を拡張するクラス（後述の「ChatdollKit に重ねている所」）
 
-すべての一覧は、README の「構成」にある。
+領域ごとの一覧は、README の「構成」にある。
 
 バックエンドでは、AIAvatarKit の HTTP サーバー（AIAvatarHttpServer）をそのまま起動する。Aniwaffle は、AIAvatarKit の OpenAI 互換の音声合成クラスから利用する。自前で実装するのは、サーバーの起動スクリプト、キャラクター定義、表情を声色に反映するためにその音声合成クラスを継承した数行、および Claude への中継サーバーである。中継サーバーは、Agent SDK を常駐させ、OpenAI 互換のエンドポイント POST /v1/chat/completions で、トークン単位でストリーミングする。claude-code-openai-wrapper は、返答の全文がそろうまで何も返さないため、音声会話では無言の時間が生じる。そのため、使わない。バックエンドは、api と relay（Claude への中継）の 2 つのサービスで構成する。実装と実測値は [backend.md](backend.md) に書いている。
 
