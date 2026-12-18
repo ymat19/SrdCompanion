@@ -119,10 +119,11 @@ namespace SrdCompanion.Editor
             var activity = avatar.AddComponent<AvatarActivity>();
             Set(activity, ("profile", settings.Profile));
             var routine = AddRoutine(settings, avatar, aiAvatar, modelController, activity);
-            // 利用者の発話が無い間に、自分から話す（Item 79）。値（interval 120 秒、sleepAfter 600 秒）は ProactiveSpeech の既定値。
-            Set(avatar.AddComponent<ProactiveSpeech>(), ("aiAvatar", aiAvatar), ("dialogProcessor", dialogProcessor), ("listener", listener));
             var screenRoom = AddScreenRoom();
             var (srdManager, srdSwitch, fit, seatParts) = AddSpatialRealityDisplay(camera, settings, activity, screenRoom);
+            // 利用者の発話が無い間に、自分から話す（Item 79）。値は ProactiveSpeech の既定値。ELF-MN1 に接続している間は、
+            // srdManager の顔の追跡で人がいるかを検出する。
+            Set(avatar.AddComponent<ProactiveSpeech>(), ("aiAvatar", aiAvatar), ("dialogProcessor", dialogProcessor), ("listener", listener), ("srdManager", srdManager));
             UnityEventTools.AddPersistentListener(srdSwitch.ConnectionChanged, screen.OnDisplayConnectionChanged);
             UnityEventTools.AddPersistentListener(srdSwitch.ConnectionChanged, fit.OnDisplayConnectionChanged);
             Set(screen, ("fit", fit));

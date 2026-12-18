@@ -1,6 +1,7 @@
 using System;
 using ChatdollKit;
 using ChatdollKit.Dialog;
+using SRD.Core;
 using UnityEngine;
 
 namespace SrdCompanion
@@ -22,6 +23,11 @@ namespace SrdCompanion
         [SerializeField] AIAvatar aiAvatar;
         [SerializeField] DialogProcessor dialogProcessor;
         [SerializeField] SpeechAnalyzerListener listener;
+        [SerializeField] PortraitSRDManager srdManager;
+        // 最後に顔を追跡できてから、この秒の間は人がいるとみなす。AITuberKit の presence（usePresenceDetection.ts）の
+        // presenceDepartureTimeout の既定値 7 秒。顔を一瞬見失ったときに「いない」とみなさないための値で、発話の間隔ではないので、
+        // ランダムな幅は持たせない。
+        [SerializeField] float presenceTimeout = 7f;
         // 時間は、どれもオーナーの「時間周りはランダム性を持たせろ」により、一様乱数で引く（UnityEngine.Random.Range）。
         // 短い間隔: Idling が続いてから合図を送るまでの秒。最小値は伺か（sanajk）の既定値 120 秒。部屋に置くデスクトップマスコットと
         // 同じ使い方のため、配信向けの Open-LLM-VTuber（5 秒）と AITuberKit（30 秒）の値は使わない。幅は、SillyTavern の
@@ -53,6 +59,9 @@ namespace SrdCompanion
         // 端末の時計で数える。Time.unscaledTime は、アプリがバックグラウンドにいる間に進まない。
         DateTime nextLong;
         bool wasIdling = true;
+        // SRDManagerBase.OnFaceTrackStateEvent が true を通知した最後の時刻。
+        float lastFaceTracked = float.MinValue;
+        bool? wasPresent;
         bool wasQuiet;
         float quietStartOffset;
         float quietEndOffset;
@@ -65,12 +74,20 @@ namespace SrdCompanion
             DrawQuietOffsets();
             ArmLong();
             listener.NativeEventReceived += OnNativeEvent;
+            srdManager.OnFaceTrackStateEvent ??= new SRDManagerBase.SRDFaceTrackStateEvent();
+            srdManager.OnFaceTrackStateEvent.AddListener(OnFaceTrackState);
             Debug.Log($"[ProactiveSpeech] {interval:F0} 秒の無音で話す。最後の発話から {sleepAfter:F0} 秒で止める。長い間隔は {nextLong:HH:mm:ss}。話さない時間帯 {(quietEnabled ? $"{quietStartHour}:00 {quietStartOffset:+0;-0}分 〜 {quietEndHour}:00 {quietEndOffset:+0;-0}分" : "なし")}");
         }
 
         void OnDestroy()
         {
             if (listener != null) listener.NativeEventReceived -= OnNativeEvent;
+            if (srdManager != null && srdManager.OnFaceTrackStateEvent != null) srdManager.OnFaceTrackStateEvent.RemoveListener(OnFaceTrackState);
+        }
+
+        void OnFaceTrackState(bool tracked)
+        {
+            if (tracked) lastFaceTracked = Time.unscaledTime;
         }
 
         void DrawQuietOffsets()
@@ -107,13 +124,23 @@ namespace SrdCompanion
         {
             var now = Time.unscaledTime;
             var clock = DateTime.Now;
-            var quiet = InQuiet(clock);
-            if (wasQuiet && !quiet)
+            var inQuietTime = InQuiet(clock);
+            if (wasQuiet && !inQuietTime)
             {
                 DrawQuietOffsets();
                 Debug.Log($"[ProactiveSpeech] 話さない時間帯を出た。次の境目 開始 {quietStartOffset:+0;-0}分、終了 {quietEndOffset:+0;-0}分");
             }
-            wasQuiet = quiet;
+            wasQuiet = inQuietTime;
+            // ELF-MN1 に接続している間は、時間帯の代わりに顔の追跡で人がいるかを見る。接続していない間（端末の画面に表示している間）は、
+            // 顔の追跡が無いので、時間帯を使い、人はいるものとして扱う。
+            var connected = srdManager.IsConnectionActive;
+            var present = !connected || now - lastFaceTracked <= presenceTimeout;
+            var quiet = !connected && inQuietTime;
+            if (wasPresent != present)
+            {
+                if (connected || wasPresent != null) Debug.Log($"[ProactiveSpeech] {(present ? "人がいる" : "人がいない")} {clock:HH:mm:ss}（ELF-MN1 に接続 {connected}）");
+                wasPresent = present;
+            }
             var idling = dialogProcessor.Status == DialogProcessor.DialogStatus.Idling;
             // キャラが話し終えた（Idling に戻った）ら、長い間隔を数え直す。通常の返答も、自発的な発話も含む。
             if (idling && !wasIdling) ArmLong();
@@ -125,7 +152,7 @@ namespace SrdCompanion
             }
             // 利用者が話している間は送らない。
             if (now - lastPartial < 3f) return;
-            if (clock >= nextLong && !quiet)
+            if (clock >= nextLong && !quiet && present)
             {
                 // 話さない時間帯に過ぎた分は、時間帯を出てから、この 1 回だけ話す。
                 Debug.Log($"[ProactiveSpeech] 長い間隔が来たので、合図を送る（予定 {nextLong:HH:mm:ss}、現在 {clock:HH:mm:ss}）");
@@ -135,6 +162,8 @@ namespace SrdCompanion
                 return;
             }
             if (now - idleSince < interval) return;
+            // 人がいない間は、送らずに待つ（idleSince は進めない）。人がいる状態になったら、すぐ送る。
+            if (!present) return;
             idleSince = now;
             interval = UnityEngine.Random.Range(intervalMin, intervalMax);
             if (now - lastUserSpeech >= sleepAfter) return;
