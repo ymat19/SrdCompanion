@@ -45,6 +45,9 @@ namespace SrdCompanion
         bool connected;
         // 端末の画面に家具を出し、Cinemachine で撮っている間。
         bool onScreen;
+        // 椅子の座面の Collider（SceneBuilder.AddSeatCollider）と、それを足すアバターの VRMSpringBone（エプロンの帯、スカートなど）。
+        VRM.VRMSpringBoneColliderGroup seatCollider;
+        VRM.VRMSpringBone[] springs;
         // 端末の画面に出す部屋（Room.prefab の複製）と、そのスポットを向ける点。最初に座ったときに作る。
         RoomFaces screenRoom;
         Transform screenRoomWatcher;
@@ -69,7 +72,9 @@ namespace SrdCompanion
             targetGroup.AddMember(animator.GetBoneTransform(HumanBodyBones.Head), 1f, radius);
             foreach (var bone in new[] { HumanBodyBones.LeftHand, HumanBodyBones.RightHand, HumanBodyBones.Hips })
                 targetGroup.AddMember(animator.GetBoneTransform(bone), 1f, 0f);
-            Debug.Log($"[AvatarSeat] 座る身振り: {string.Join("、", seatedStates)}、Head の Radius {radius:F3} m");
+            seatCollider = furniture.GetComponentInChildren<VRM.VRMSpringBoneColliderGroup>(true);
+            springs = avatar.GetComponentsInChildren<VRM.VRMSpringBone>(true);
+            Debug.Log($"[AvatarSeat] 座る身振り: {string.Join("、", seatedStates)}、Head の Radius {radius:F3} m、座面の Collider {(seatCollider == null ? "なし" : "あり")}");
         }
 
         // SrdDisplaySwitch.ConnectionChanged から受ける。家具とカメラは、SrdViewSpaceFit と呼ばれる順序に依存しないよう、
@@ -115,6 +120,20 @@ namespace SrdCompanion
             constraint.constraintActive = true;
             releaseNextFrame = false;
             seated = true;
+            SetSeatCollider(true);
+        }
+
+        // 座っている間だけ、座面の Collider を SpringBone に足す。UniVRM 0.x は、無効な GameObject の ColliderGroup も数える
+        // （SpringBoneSystem が group の null だけを見る）。端末の画面では、家具を立っている位置に重ねて置くので、足したままだと
+        // 立っている間にスカートが座面に当たる。
+        void SetSeatCollider(bool on)
+        {
+            if (seatCollider == null) return;
+            foreach (var spring in springs)
+            {
+                var groups = (spring.ColliderGroups ?? System.Array.Empty<VRM.VRMSpringBoneColliderGroup>()).Where(g => g != seatCollider);
+                spring.ColliderGroups = (on ? groups.Append(seatCollider) : groups).ToArray();
+            }
         }
 
         void Stand()
@@ -124,6 +143,7 @@ namespace SrdCompanion
             root.localRotation = Quaternion.Euler(constraint.rotationAtRest);
             releaseNextFrame = true;
             seated = false;
+            SetSeatCollider(false);
         }
 
         // 家具を、SeatPoint が立っていた位置に重なり、椅子（SeatPoint の向き）がアバターの右を向くように置く。家具の並びは

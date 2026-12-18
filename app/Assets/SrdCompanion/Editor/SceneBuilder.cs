@@ -444,8 +444,46 @@ namespace SrdCompanion.Editor
             animator.runtimeAnimatorController = AssetDatabase.LoadAssetAtPath<RuntimeAnimatorController>(AfkObjectController)
                 ?? throw new InvalidOperationException($"VRSuya の FX レイヤー {AfkObjectController} を読めない");
             afk.AddComponent<AfkFurniture>();
+            AddSeatCollider(afk);
             Debug.Log($"[SRD] 家具: {path}、FX レイヤー {AfkObjectController}");
             return seatPoint;
+        }
+
+        // 椅子の座面を、UniVRM の SpringBone の Collider（VRMSpringBoneColliderGroup）にする。座っている間、アバターの
+        // VRMSpringBone（エプロンの帯、スカートなど）が座面を突き抜けていた（Item 64 の見た目のレビュー）。VRSuya の椅子には、
+        // VRChat の PhysBone の Collider が無い（プレハブにあるのは床の平面だけ）。UniVRM 0.x の Collider は球だけなので、
+        // 座面の板（椅子のメッシュの上面から縁の下端まで）を、板の厚みを直径にした球を並べて埋める。球の上端は、その位置の
+        // 座面の上面に合わせる。
+        static void AddSeatCollider(GameObject afk)
+        {
+            var chair = afk.GetComponentsInChildren<SkinnedMeshRenderer>(true).FirstOrDefault(r => r.name == "Chair" && r.sharedMesh != null)
+                ?? throw new InvalidOperationException("VRSuya の家具のプレハブに、椅子（Chair）の SkinnedMeshRenderer が無い");
+            // 骨の無い SkinnedMeshRenderer の頂点は、Renderer の Transform の座標である。
+            var points = chair.sharedMesh.vertices.Select(chair.transform.TransformPoint).ToArray();
+            var top = points.Max(p => p.y);
+            var upper = points.Where(p => p.y > top - 0.01f).ToArray();
+            var axis = new Vector3(upper.Average(p => p.x), 0f, upper.Average(p => p.z));
+            float Radial(Vector3 p) => Vector2.Distance(new Vector2(p.x, p.z), new Vector2(axis.x, axis.z));
+            var seatRadius = points.Where(p => p.y > top - 0.1f).Max(Radial);
+            var rim = points.Where(p => Radial(p) > seatRadius * 0.95f).ToArray();
+            var thickness = top - rim.Min(p => p.y);
+            var radius = thickness / 2f;
+            var colliders = new System.Collections.Generic.List<VRMSpringBoneColliderGroup.SphereCollider>();
+            var group = new GameObject("SeatCollider") { layer = afk.layer }.transform;
+            group.SetParent(chair.transform, false);
+            var scale = Mathf.Max(group.lossyScale.x, group.lossyScale.y, group.lossyScale.z);
+            for (var x = -seatRadius; x <= seatRadius; x += radius)
+                for (var z = -seatRadius; z <= seatRadius; z += radius)
+                {
+                    if (new Vector2(x, z).magnitude > seatRadius - radius * 0.5f) continue;
+                    // 座面は中央が盛り上がっているので、球の上端を、その位置の座面の上面（近くの頂点の最も高い点）に合わせる。
+                    var at = new Vector2(axis.x + x, axis.z + z);
+                    var surface = points.Where(p => Vector2.Distance(new Vector2(p.x, p.z), at) < radius).Select(p => p.y).DefaultIfEmpty(top).Max();
+                    var world = new Vector3(at.x, surface - radius, at.y);
+                    colliders.Add(new VRMSpringBoneColliderGroup.SphereCollider { Offset = group.InverseTransformPoint(world), Radius = radius / scale });
+                }
+            group.gameObject.AddComponent<VRMSpringBoneColliderGroup>().Colliders = colliders.ToArray();
+            Debug.Log($"[SRD] 座面の Collider: 上面 {top:F3} m、半径 {seatRadius:F3} m、厚み {thickness:F3} m、球 {colliders.Count} 個（半径 {radius:F3} m）");
         }
 
         static bool IsUnder(Transform t, Transform root, string modeName)
