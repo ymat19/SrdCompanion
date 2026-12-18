@@ -82,7 +82,6 @@ namespace SrdCompanion
         Image avatarView;
         VisualElement dock;
         Text subtitle;
-        VisualElement historyButton;
         VisualElement captions;
         VisualElement listArea;
         ScrollView conversation;
@@ -266,7 +265,7 @@ namespace SrdCompanion
             safeArea.style.flexGrow = 1;
             panel.Add(safeArea);
 
-            // 上の中央に白い名前、右に「…」（その他）のボタン（characterai-2 の上の欄）。「…」から、これまでの会話を開く。
+            // 上の中央に白い名前、右に「…」（その他）のボタン（characterai-2 の上の欄）。「…」から、これまでの会話、声、服装を開く。
             var header = new VisualElement();
             header.AddToClassList("companion-header");
             var titles = new VisualElement();
@@ -277,11 +276,10 @@ namespace SrdCompanion
             subtitle = new Text("ELF-MN1 に表示しています") { size = TextSize.S };
             titles.Add(subtitle);
             header.Add(titles);
-            IconButton history = null;
-            history = new IconButton("dots-three", () => OpenMenu(history)) { quiet = true, tooltip = "その他" };
-            history.AddToClassList("companion-header__action");
-            historyButton = history;
-            header.Add(history);
+            IconButton more = null;
+            more = new IconButton("dots-three", () => OpenMenu(more)) { quiet = true, tooltip = "その他" };
+            more.AddToClassList("companion-header__action");
+            header.Add(more);
             safeArea.Add(header);
 
             // アバターがいるとき: 顔の上を空け、字幕を下に寄せる（replika-1 の、胸から下の吹き出しの帯）。
@@ -474,8 +472,6 @@ namespace SrdCompanion
             };
             avatarView.style.display = displayConnected ? DisplayStyle.None : DisplayStyle.Flex;
             subtitle.style.display = displayConnected ? DisplayStyle.Flex : DisplayStyle.None;
-            // つないでいる間は、画面そのものが会話の一覧なので、履歴を開くボタンは置かない。
-            historyButton.style.visibility = displayConnected ? Visibility.Hidden : Visibility.Visible;
             captions.style.display = displayConnected ? DisplayStyle.None : DisplayStyle.Flex;
             listArea.style.display = displayConnected ? DisplayStyle.Flex : DisplayStyle.None;
             panel.EnableInClassList("companion--connected", displayConnected);
@@ -682,9 +678,10 @@ namespace SrdCompanion
 
         void OpenMenu(VisualElement anchor)
         {
-            var menu = MenuBuilder.Build(anchor)
-                .AddAction(0, "これまでの会話", "chat-circle-text", _ => OpenHistory())
-                .AddAction(1, "声", "user-sound", _ => OpenVoices());
+            var menu = MenuBuilder.Build(anchor);
+            // つないでいる間は、画面そのものが会話の一覧なので、これまでの会話は出さない。声と服装は、つないでいる間も選べる。
+            if (!displayConnected) menu.AddAction(0, "これまでの会話", "chat-circle-text", _ => OpenHistory());
+            menu.AddAction(1, "声", "user-sound", _ => OpenVoices());
             if (outfits.Length >= 2) menu.AddAction(2, "服装", "t-shirt", _ => OpenOutfits());
             menu.Show();
         }
