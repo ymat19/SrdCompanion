@@ -499,21 +499,30 @@ namespace SrdCompanion.Editor
         }
 
         // 座るクリップは、Root Transform の Rotation、Position (Y)、Position (XZ) の Bake Into Pose をオンにし、Position (Y) は
-        // Based Upon Original（腰の高さをクリップのまま座面に当てる）、Position (XZ) は Based Upon Center of Mass（体の重心を
-        // SeatPoint の真上に置く）にする（Item 64 の設計の 2）。Unity が書いた .meta の設定が違えば、座面から浮くか沈むので、
-        // ビルドを止める。
+        // Based Upon Original（腰の高さをクリップのまま座面に当てる）にする（Item 64 の設計の 2）。設定が違えば、座面から浮くか
+        // 沈むので、ビルドを止める。FBX は ModelImporter の設定を、.anim（VRSuya の VRChat AFK 3種セットなど）はクリップ自身の
+        // AnimationClipSettings を読む。Position (XZ) の Based Upon は問わない。VRSuya の作業のクリップは Original で、腰はルートの
+        // 真上から 3 cm 以内にあり、VRSuya の椅子と机もルートを基準に置かれているので、Center of Mass に変えた複製を作らない。
         static void CheckSeatedImport(string path)
         {
-            var importer = AssetImporter.GetAtPath(path) as ModelImporter
-                ?? throw new InvalidOperationException($"座るクリップ {path} が FBX（ModelImporter）でない");
             var clip = AnimatorBuilder.Load(path);
-            var clips = importer.clipAnimations.Length > 0 ? importer.clipAnimations : importer.defaultClipAnimations;
-            var setting = clips.FirstOrDefault(c => c.name == clip.name)
-                ?? throw new InvalidOperationException($"座るクリップ {path} の {clip.name} の設定が ModelImporter に無い");
-            if (!setting.lockRootRotation || !setting.lockRootHeightY || !setting.lockRootPositionXZ || !setting.keepOriginalPositionY || setting.keepOriginalPositionXZ)
-                throw new InvalidOperationException($"座るクリップ {path} の Root Transform の設定が違う（Bake Into Pose: Rotation {setting.lockRootRotation}、"
-                    + $"Position (Y) {setting.lockRootHeightY}、Position (XZ) {setting.lockRootPositionXZ}。Based Upon Original: Position (Y) {setting.keepOriginalPositionY}、"
-                    + $"Position (XZ) {setting.keepOriginalPositionXZ}）。Bake Into Pose を 3 つともオン、Position (Y) は Original、Position (XZ) は Center of Mass にする");
+            bool rotation, height, horizontal, originalY, originalXZ;
+            if (AssetImporter.GetAtPath(path) is ModelImporter importer)
+            {
+                var clips = importer.clipAnimations.Length > 0 ? importer.clipAnimations : importer.defaultClipAnimations;
+                var setting = clips.FirstOrDefault(c => c.name == clip.name)
+                    ?? throw new InvalidOperationException($"座るクリップ {path} の {clip.name} の設定が ModelImporter に無い");
+                (rotation, height, horizontal, originalY, originalXZ) = (setting.lockRootRotation, setting.lockRootHeightY, setting.lockRootPositionXZ, setting.keepOriginalPositionY, setting.keepOriginalPositionXZ);
+            }
+            else
+            {
+                var setting = AnimationUtility.GetAnimationClipSettings(clip);
+                (rotation, height, horizontal, originalY, originalXZ) = (setting.loopBlendOrientation, setting.loopBlendPositionY, setting.loopBlendPositionXZ, setting.keepOriginalPositionY, setting.keepOriginalPositionXZ);
+            }
+            if (!rotation || !height || !horizontal || !originalY)
+                throw new InvalidOperationException($"座るクリップ {path} の Root Transform の設定が違う（Bake Into Pose: Rotation {rotation}、Position (Y) {height}、"
+                    + $"Position (XZ) {horizontal}。Based Upon Original: Position (Y) {originalY}）。Bake Into Pose を 3 つともオン、Position (Y) は Original にする");
+            Debug.Log($"[SceneBuilder] 座るクリップ {clip.name}: Bake Into Pose は 3 つともオン、Position (Y) は Original、Position (XZ) は {(originalXZ ? "Original" : "Center of Mass")}");
         }
 
         // 視線と上半身の向きは AvatarLookAt（Final IK の LookAtIK）が決め、VRMLookAtHead の Target も入れる。
