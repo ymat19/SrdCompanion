@@ -236,6 +236,7 @@ namespace SrdCompanion.Editor
             Fill("activityExtents", measured.Extents, (p, v) => p.boundsValue = v);
             Fill("activityLoopExtents", measured.LoopExtents, (p, v) => p.boundsValue = v);
             Fill("activitySeated", measured.Seated, (p, v) => p.boolValue = v);
+            Fill("activityFollow", measured.Follow, (p, v) => p.boolValue = v);
             Fill("activityPropLoopExtents", measured.PropLoopExtents, (p, v) => p.boundsValue = v);
             serialized.ApplyModifiedPropertiesWithoutUndo();
             return (srdManager, srdSwitch, fit, new SeatParts(measured.Seated.Any(s => s), furniture, seatPoint));
@@ -541,6 +542,7 @@ namespace SrdCompanion.Editor
             public Bounds[] Extents = Array.Empty<Bounds>();
             public Bounds[] LoopExtents = Array.Empty<Bounds>();
             public bool[] Seated = Array.Empty<bool>();
+            public bool[] Follow = Array.Empty<bool>();
             public Bounds[] PropLoopExtents = Array.Empty<Bounds>();
         }
 
@@ -588,6 +590,7 @@ namespace SrdCompanion.Editor
                 (measured.Ids, measured.Extents, measured.LoopExtents, measured.Seated) =
                     (sequences.Select(a => a.id).ToArray(), new Bounds[sequences.Length], new Bounds[sequences.Length], sequences.Select(a => a.seated).ToArray());
                 measured.PropLoopExtents = new Bounds[sequences.Length];
+                measured.Follow = sequences.Select(a => a.follow).ToArray();
                 var animator = instance.GetComponent<Animator>();
                 var origin = new GameObject("MeasureOrigin").transform;
                 origin.SetPositionAndRotation(instance.transform.position, instance.transform.rotation);
@@ -613,6 +616,11 @@ namespace SrdCompanion.Editor
                             // 横になる Loop は、頭の側の端から膝（左右の LowerLeg の骨の中ほど）までを範囲にする。脚の先は窓の横へ出る
                             // （リファレンスは VRSuya の BOOTH の寝るモードの絵と、Pokémon Sleep の App Store の画面）。実行時に骨から
                             // 求めると、Intro の間は横になっていないので求められず、Intro から Loop の倍率へ向かえなかった。
+                            if (a.follow)
+                            {
+                                measured.LoopExtents[i] = result.poseAroundHips;
+                                Debug.Log($"[SRD] {a.id} の Loop の範囲を Hips からの相対にした: {result.poseAroundHips.size:F3} m（最小 {result.poseAroundHips.min:F3}、最大 {result.poseAroundHips.max:F3}）");
+                            }
                             if (a.lying)
                             {
                                 var (lo, hi) = result.head.x > result.knees.x ? (result.knees.x, result.poseBounds.max.x) : (result.poseBounds.min.x, result.knees.x);

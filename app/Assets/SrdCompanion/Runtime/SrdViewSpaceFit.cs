@@ -62,6 +62,8 @@ namespace SrdCompanion
         [SerializeField] Bounds[] activityExtents = System.Array.Empty<Bounds>();
         [SerializeField] Bounds[] activityLoopExtents = System.Array.Empty<Bounds>();
         [SerializeField] bool[] activitySeated = System.Array.Empty<bool>();
+        // true のアクティビティ（AvatarProfile.Activity.follow）は、activityLoopExtents の x と z が Hips の骨からの相対である。
+        [SerializeField] bool[] activityFollow = System.Array.Empty<bool>();
         // 家具と小道具の Loop の間の範囲（activityExtents と同じ座標）。無いアクティビティは大きさ 0。
         [SerializeField] Bounds[] activityPropLoopExtents = System.Array.Empty<Bounds>();
 
@@ -106,6 +108,9 @@ namespace SrdCompanion
         float[] propLoopMinZ = System.Array.Empty<float>();
         float boxStandingScale;
         float standGround;
+        // follow のアクティビティで、Hips のいまの位置を読む。followOrigin は、立っていたときのルートの位置（frame の座標）。
+        Transform hipsBone;
+        Vector3 followOrigin;
         // TargetScale と TargetFeet が同じフレームで同じ Solve を 2 回行わないよう、そのフレームの結果を持つ。
         (float scale, Vector3 feet) targeted;
         int targetFrame = -1;
@@ -219,6 +224,8 @@ namespace SrdCompanion
             var count = activityIds.Length;
             boxSize = box;
             (standMin, standMax) = InFrame(frame, Corners(extent).Select(standing.MultiplyPoint3x4));
+            hipsBone = avatar.GetComponent<Animator>().GetBoneTransform(HumanBodyBones.Hips);
+            followOrigin = Quaternion.Inverse(frame) * standPosition;
             boxStandingScale = standingScale;
             standGround = standingFeet.y;
             (standingScale, standingFeet) = Solve(standMin, standMax, standMin.z);
@@ -363,7 +370,17 @@ namespace SrdCompanion
             targetFrame = Time.frameCount;
             var index = arrangedIndex >= 0 && (activity.Leaving || activity.CurrentPhase == AvatarActivity.Phase.Outro)
                 ? System.Array.IndexOf(activityIds, activity.Next.id) : arrangedIndex;
-            targeted = index < 0 ? (standingScale, standingFeet) : (loopScales[index], loopFeet[index]);
+            if (index < 0) targeted = (standingScale, standingFeet);
+            else if (index < activityFollow.Length && activityFollow[index] && hipsBone != null)
+            {
+                // Loop の範囲（Hips からの相対）を、Hips のいまの位置へ動かして、毎フレーム求め直す。CinemachineGroupFraming が
+                // CinemachineTargetGroup のいまの範囲を毎フレーム枠取りするのと同じ扱いで、変化は LateUpdate の SmoothDamp がならす。
+                var delta = Quaternion.Inverse(frame) * hipsBone.position - followOrigin;
+                delta.y = 0f;
+                var (min, max) = (loopMin[index] + delta, loopMax[index] + delta);
+                targeted = Solve(min, max, min.z);
+            }
+            else targeted = (loopScales[index], loopFeet[index]);
             return targeted;
         }
 
@@ -624,7 +641,7 @@ namespace SrdCompanion
         // poseStates の状態（座って作業している Loop）だけで数える。null なら全部の状態で数える。poseBounds は poseStates の
         // 状態だけの範囲。
         // どれも家具の根の座標。ビルドのときに SceneBuilder が呼ぶ。
-        public static (Bounds bounds, Bounds poseBounds, Vector3 center, Vector3 hands, Vector3 head, Vector3 knees, float headRadius) MeasureSeated(GameObject avatarObject, Transform furniture, Transform seatPoint, IEnumerable<(string state, AnimationClip clip, int param)> motions, string[] poseStates = null)
+        public static (Bounds bounds, Bounds poseBounds, Vector3 center, Vector3 hands, Vector3 head, Vector3 knees, float headRadius, Bounds poseAroundHips) MeasureSeated(GameObject avatarObject, Transform furniture, Transform seatPoint, IEnumerable<(string state, AnimationClip clip, int param)> motions, string[] poseStates = null)
         {
             var animator = avatarObject.GetComponent<Animator>();
             var root = avatarObject.transform;
@@ -636,6 +653,8 @@ namespace SrdCompanion
             var headBone = animator.GetBoneTransform(HumanBodyBones.Head);
             var leftKnee = animator.GetBoneTransform(HumanBodyBones.LeftLowerLeg);
             var rightKnee = animator.GetBoneTransform(HumanBodyBones.RightLowerLeg);
+            var hips = animator.GetBoneTransform(HumanBodyBones.Hips);
+            var aroundHips = new List<Vector3>();
             var handsSum = Vector3.zero;
             var headSum = Vector3.zero;
             var kneesSum = Vector3.zero;
@@ -664,6 +683,9 @@ namespace SrdCompanion
                         if (poseStates != null && !poseStates.Contains(state)) continue;
                         posePoints.Add(min);
                         posePoints.Add(max);
+                        var hip = furniture.InverseTransformPoint(hips.position);
+                        aroundHips.Add(new Vector3(min.x - hip.x, min.y, min.z - hip.z));
+                        aroundHips.Add(new Vector3(max.x - hip.x, max.y, max.z - hip.z));
                         var head = furniture.InverseTransformPoint(headBone.position);
                         var top = local.Aggregate((a, b) => b.y > a.y ? b : a);
                         headRadius = Mathf.Max(headRadius, Vector3.Distance(head, top));
@@ -689,7 +711,10 @@ namespace SrdCompanion
             var (poseLower, poseUpper) = MinMax(posePoints);
             var poseBounds = new Bounds();
             poseBounds.SetMinMax(poseLower, poseUpper);
-            return (bounds, poseBounds, center, handsSum / samples, headSum / samples, kneesSum / samples, headRadius);
+            var (hipsLower, hipsUpper) = MinMax(aroundHips);
+            var poseAroundHips = new Bounds();
+            poseAroundHips.SetMinMax(hipsLower, hipsUpper);
+            return (bounds, poseBounds, center, handsSum / samples, headSum / samples, kneesSum / samples, headRadius, poseAroundHips);
         }
 
         // いまの姿勢の頂点（世界の座標）。AvatarProfile が隠したもの（ツノや羽）は数えない。

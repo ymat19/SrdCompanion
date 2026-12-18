@@ -49,6 +49,7 @@
       "outroObject": "Assets/VRSuya/AFK/Animation/Drinking/VRSuya_AFK_Drinking_Outro_Object.anim",
       "prop": "Drinking",
       "releaseLookAt": true,
+      "follow": true,
       "constraints": [
         {
           "path": "Drinking/RightHand",
