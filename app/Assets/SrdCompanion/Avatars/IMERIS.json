@@ -79,7 +79,7 @@
       "prop": "Sleeping",
       "releaseLookAt": true,
       "loopFace": "Sleep",
-      "groundAtFeet": true,
+      "lying": true,
       "transitions": {
         "enter": 0.5,
         "introExitTime": 0.7,

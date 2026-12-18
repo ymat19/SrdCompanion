@@ -16,13 +16,14 @@ namespace SrdCompanion
     // 揺れもの（SpringBone）と LookAtIK が回す分は、設定値から上限を導くと物理的に起きない向きまで含んで数倍に
     // なり、使えなかった。その分は含めない。範囲はビルドのときに SceneBuilder が数えて渡す。実行時に数えると、iPad で 6.7 秒、
     // 画面が止まった（ビルド 341）。
-    // アクティビティ（Item 74。AvatarActivity）ごとに、Intro と Outro の間は、既定の倍率と全部の範囲を収める倍率のうち大きい方へ
-    // 引き、Loop の間は Loop の範囲を収める倍率へ寄る（Item 74 の設計の 5 節）。倍率は範囲の幅と高さだけで決め、奥行では決めない
-    // （箱は奥行が最も小さく、奥行で決めると、前後に動く飲むモードが小さく映った）。横になる Loop は、頭から腰までを対象にする。
+    // アクティビティ（Item 74。AvatarActivity）に入るときは、Intro の始まりから Loop の範囲を収める倍率へ向かい、出るときは、
+    // Outro の始まりから次の状態（次のアクティビティの Loop か、立っている状態）の倍率へ向かう。Intro と Outro の間に全部の範囲を収める倍率を挟むと、引いてから寄る動きになった
+    // （オーナーの「最初から最終的な状態に向かって遷移して欲しい」）。倍率は範囲の幅と高さだけで決め、奥行では決めない
+    // （箱は奥行が最も小さく、奥行で決めると、前後に動く飲むモードが小さく映った）。横になる Loop の範囲は、SceneBuilder が頭から膝までにする。
     // 部屋は世界に固定し、箱（View Space）はそれをのぞく窓として、位置と倍率を動かす。部屋の壁は、全部のアクティビティの範囲と、
     // Loop の間の家具と小道具の範囲の外側に置くので、窓から出た家具や脚は、壁を突き抜けずに部屋の中へ続く。箱の手前の面は、
-    // 表示している物の最も手前の点に合わせ、手前の面で切れないようにする（Sony の文書の Spatial Clipping）。倍率が幅で決まり、
-    // 箱の高さが余るときは、対象を箱の高さの中ほどに置く（オーナーの「キャラは常に画面の中心だ」）。倍率と中ほどは
+    // 表示している物の最も手前の点に合わせ、手前の面で切れないようにする（Sony の文書の Spatial Clipping）。対象は箱の横の
+    // 中ほどに置き、箱の底はいつも部屋の床に置く（オーナーの「床だけは常にelfの底面と一致させろ」）。倍率と中ほどは
     // Mathf.SmoothDamp で変え、smoothTime は Cinemachine の CinemachineGroupFraming の Damping の既定値を使う。アバターが椅子と
     // 立っていた位置の間を移ったフレームだけは、中ほどを同じだけ移す（Cinemachine の OnTargetObjectWarped の "make the camera also
     // warp seamlessly" と同じ扱い）。
@@ -56,12 +57,11 @@ namespace SrdCompanion
         [SerializeField] Transform furniture;
 
         // Intro、Loop、Outro のあるアクティビティごとの範囲（SceneBuilder がビルドのときに数える）。seated のものは家具の根の座標、
-        // ほかはアバターのルートの座標。grounds は床の高さ（同じ座標の y）。
+        // ほかはアバターのルートの座標。
         [SerializeField] string[] activityIds = System.Array.Empty<string>();
         [SerializeField] Bounds[] activityExtents = System.Array.Empty<Bounds>();
         [SerializeField] Bounds[] activityLoopExtents = System.Array.Empty<Bounds>();
         [SerializeField] bool[] activitySeated = System.Array.Empty<bool>();
-        [SerializeField] float[] activityGrounds = System.Array.Empty<float>();
         // 家具と小道具の Loop の間の範囲（activityExtents と同じ座標）。無いアクティビティは大きさ 0。
         [SerializeField] Bounds[] activityPropLoopExtents = System.Array.Empty<Bounds>();
 
@@ -95,10 +95,8 @@ namespace SrdCompanion
         Vector3 boxFloor;
         float standingScale;
         Vector3 standingFeet;
-        // activityIds と同じ順に、全部の範囲と Loop の範囲の倍率と中ほど。
-        float[] fullScales = System.Array.Empty<float>();
+        // activityIds と同じ順に、Loop の範囲の倍率と中ほど。
         float[] loopScales = System.Array.Empty<float>();
-        Vector3[] fullFeet = System.Array.Empty<Vector3>();
         Vector3[] loopFeet = System.Array.Empty<Vector3>();
         int arrangedIndex = -1;
         // frame の座標での範囲（m）。
@@ -106,13 +104,11 @@ namespace SrdCompanion
         Vector3 standMin, standMax;
         Vector3[] fullMin, fullMax, loopMin, loopMax;
         float[] propLoopMinZ = System.Array.Empty<float>();
-        float[] grounds = System.Array.Empty<float>();
         float boxStandingScale;
         float standGround;
         // TargetScale と TargetFeet が同じフレームで同じ Solve を 2 回行わないよう、そのフレームの結果を持つ。
         (float scale, Vector3 feet) targeted;
         int targetFrame = -1;
-        Animator bones;
         float scale;
         float scaleVelocity;
         Vector3 feet;
@@ -225,17 +221,14 @@ namespace SrdCompanion
             (standMin, standMax) = InFrame(frame, Corners(extent).Select(standing.MultiplyPoint3x4));
             boxStandingScale = standingScale;
             standGround = standingFeet.y;
-            (standingScale, standingFeet) = Solve(standMin, standMax, standMin.z, standGround);
+            (standingScale, standingFeet) = Solve(standMin, standMax, standMin.z);
             (fullMin, fullMax, loopMin, loopMax) = (new Vector3[count], new Vector3[count], new Vector3[count], new Vector3[count]);
-            (propLoopMinZ, grounds) = (new float[count], new float[count]);
-            bones = avatar.GetComponent<Animator>();
+            propLoopMinZ = new float[count];
             var (propMin, propMax) = (Vector3.positiveInfinity, Vector3.negativeInfinity);
-            (fullScales, loopScales, fullFeet, loopFeet) = (new float[count], new float[count], new Vector3[count], new Vector3[count]);
+            (loopScales, loopFeet) = (new float[count], new Vector3[count]);
             for (var i = 0; i < count; i++)
             {
                 var toWorld = activitySeated[i] ? furniture.localToWorldMatrix : standing;
-                var (_, fullAt, fullSize) = FitInBox(frame, activityExtents[i], toWorld, box, activityGrounds[i]);
-                grounds[i] = fullAt.y;
                 (fullMin[i], fullMax[i]) = InFrame(frame, Corners(activityExtents[i]).Select(toWorld.MultiplyPoint3x4));
                 (loopMin[i], loopMax[i]) = InFrame(frame, Corners(activityLoopExtents[i]).Select(toWorld.MultiplyPoint3x4));
                 propLoopMinZ[i] = float.PositiveInfinity;
@@ -245,9 +238,8 @@ namespace SrdCompanion
                     propLoopMinZ[i] = pMin.z;
                     (propMin, propMax) = (Vector3.Min(propMin, pMin), Vector3.Max(propMax, pMax));
                 }
-                (fullScales[i], fullFeet[i]) = Solve(fullMin[i], fullMax[i], fullMin[i].z, grounds[i]);
-                (loopScales[i], loopFeet[i]) = Solve(loopMin[i], loopMax[i], Mathf.Min(loopMin[i].z, propLoopMinZ[i]), grounds[i]);
-                Debug.Log($"[SRD] {activityIds[i]} の倍率: Intro と Outro の間 {fullScales[i]:F2}（立つの {fullScales[i] / standingScale:F3} 倍）、Loop の間 {loopScales[i]:F2}（立つの {loopScales[i] / standingScale:F3} 倍）、範囲 {fullSize:F3} m");
+                (loopScales[i], loopFeet[i]) = Solve(loopMin[i], loopMax[i], Mathf.Min(loopMin[i].z, propLoopMinZ[i]));
+                Debug.Log($"[SRD] {activityIds[i]} の倍率: Intro と Loop の間 {loopScales[i]:F2}（立つの {loopScales[i] / standingScale:F3} 倍）、範囲 {fullMax[i] - fullMin[i]:F3} m");
             }
             // 接続した直後は、前の状態が無いので Damping を掛けない（CinemachineGroupFraming の
             // `var damping = vcam.PreviousStateIsValid && deltaTime >= 0 ? Damping : 0;`）。
@@ -315,31 +307,21 @@ namespace SrdCompanion
         // いまのアクティビティの番号（activityIds の中）。立っているときは -1。
         int CurrentIndex() => activity.Ready ? System.Array.IndexOf(activityIds, activity.Current.id) : -1;
 
-        // 横になる Loop では、頭から膝まで（Head の骨の側の範囲の端から、左右の LowerLeg の骨の中ほどまで。frame の x）を対象にする。
-        // 脚の先は窓の横へ出る（リファレンスは VRSuya の BOOTH の寝るモードの絵と、Pokémon Sleep の App Store の画面）。設計書の
-        // 「頭から腰まで」では、胴と抱き枕が窓の端で切れた（ローカルの確認。コーディネーターの指示で修正した）。
-        bool HeadToHips(out float lo, out float hi)
-        {
-            (lo, hi) = (0f, 0f);
-            if (arrangedIndex < 0 || !InLoop() || !activity.Current.groundAtFeet || bones == null) return false;
-            var toFrame = Quaternion.Inverse(frame);
-            var hips = (toFrame * (bones.GetBoneTransform(HumanBodyBones.LeftLowerLeg).position + bones.GetBoneTransform(HumanBodyBones.RightLowerLeg).position) / 2f).x;
-            var head = (toFrame * bones.GetBoneTransform(HumanBodyBones.Head).position).x;
-            (lo, hi) = head > hips ? (hips, loopMax[arrangedIndex].x) : (loopMin[arrangedIndex].x, hips);
-            return true;
-        }
-
         // 倍率と箱の位置を、パネルに映る範囲で決める（Item 74 の設計の 5 節。CinemachineGroupFraming と同じ、画面上の枠取り）。
         // 対象の範囲の 8 隅を、見る人の既定の位置からパネル（箱の手前の下の辺から奥の上の辺までの面）へ投影し、その範囲を
-        // パネルの中ほどに置き、幅か高さの大きい方が FramingSize になる倍率にする。投影は倍率と位置で変わるので、繰り返して求める
+        // パネルの横の中ほどに置き、幅か高さの大きい方が FramingSize になる倍率にする。投影は倍率と位置で変わるので、繰り返して求める
         // （bakekujira の試作で 40 回で収束した）。箱の手前の面は、nearestZ（表示している物の最も手前の点）より手前に出さない。
         // CinemachineGroupFraming の `public float FramingSize = 0.8f;`。
         const float FramingSize = 0.8f;
         bool solveFailureLogged;
-        (float scale, Vector3 feet) Solve(Vector3 min, Vector3 max, float nearestZ, float ground)
+        // 箱の底（ELF-MN1 の底面）は、いつも部屋の床（standGround）に置く（オーナーの「床だけは常にelfの底面と一致させろ」）。
+        // CinemachineGroupFraming のように対象を縦の中ほどへ動かすと、箱の底が床より下に出て、床の下が見えた。縦は動かさない代わりに、
+        // 対象の上端を、中ほどに置いたときと同じ高さ（FramingSize の余白の半分だけ上の辺から下）に収める。
+        (float scale, Vector3 feet) Solve(Vector3 min, Vector3 max, float nearestZ)
         {
             var s = boxStandingScale;
-            var f = new Vector3((min.x + max.x) / 2f, ground, (min.z + max.z) / 2f);
+            var f = new Vector3((min.x + max.x) / 2f, standGround, (min.z + max.z) / 2f);
+            var topLimit = 1f - (1f - FramingSize) / 2f;
             var w = watcher.localPosition * unit;
             var a = new Vector3(boxMin.x, boxMin.y, boxMin.z) * unit;
             var b = new Vector3(boxMax.x, boxMin.y, boxMin.z) * unit;
@@ -365,30 +347,23 @@ namespace SrdCompanion
                     (uMin, uMax, vMin, vMax) = (Mathf.Min(uMin, u), Mathf.Max(uMax, u), Mathf.Min(vMin, v), Mathf.Max(vMax, v));
                 }
                 var fill = Mathf.Max(uMax - uMin, vMax - vMin);
-                s *= Mathf.Pow(fill / FramingSize, 0.6f);
+                s *= Mathf.Pow(Mathf.Max(fill / FramingSize, vMax / topLimit), 0.6f);
                 f.x += ((uMin + uMax) / 2f - 0.5f) * boxSize.x * s * 0.8f;
-                f.y += ((vMin + vMax) / 2f - 0.5f) * boxSize.y * s * 0.8f;
             }
             if (float.IsFinite(s) && s > 0f && float.IsFinite(f.x) && float.IsFinite(f.y) && float.IsFinite(f.z)) return (s, f);
             // NaN を SRDViewSpaceScale と部屋に渡すと、ELF-MN1 も端末の画面も何も描かなくなる。箱に合わせた倍率で描き続ける。
             if (!solveFailureLogged) Debug.LogError($"[SRD] 倍率を求められなかった（倍率 {s}、位置 {f}、見る人 {w}）。箱に合わせた倍率 {boxStandingScale:F2} にする");
             solveFailureLogged = true;
-            return (boxStandingScale, new Vector3((min.x + max.x) / 2f, ground, (min.z + max.z) / 2f));
+            return (boxStandingScale, new Vector3((min.x + max.x) / 2f, standGround, (min.z + max.z) / 2f));
         }
 
         (float scale, Vector3 feet) Targeted()
         {
             if (targetFrame == Time.frameCount) return targeted;
             targetFrame = Time.frameCount;
-            if (arrangedIndex < 0) targeted = (standingScale, standingFeet);
-            else if (!InLoop()) targeted = (fullScales[arrangedIndex], fullFeet[arrangedIndex]);
-            else if (HeadToHips(out var lo, out var hi))
-            {
-                var i = arrangedIndex;
-                var (min, max) = (new Vector3(lo, loopMin[i].y, loopMin[i].z), new Vector3(hi, loopMax[i].y, loopMax[i].z));
-                targeted = Solve(min, max, Mathf.Min(min.z, propLoopMinZ[i]), grounds[i]);
-            }
-            else targeted = (loopScales[arrangedIndex], loopFeet[arrangedIndex]);
+            var index = arrangedIndex >= 0 && (activity.Leaving || activity.CurrentPhase == AvatarActivity.Phase.Outro)
+                ? System.Array.IndexOf(activityIds, activity.Next.id) : arrangedIndex;
+            targeted = index < 0 ? (standingScale, standingFeet) : (loopScales[index], loopFeet[index]);
             return targeted;
         }
 
@@ -410,7 +385,7 @@ namespace SrdCompanion
             var top = max.y + margin;
             var w = watcher.localPosition * unit;
             var candidates = new List<(float scale, Vector3 feet)> { (standingScale, standingFeet) };
-            for (var i = 0; i < activityIds.Length; i++) { candidates.Add((fullScales[i], fullFeet[i])); candidates.Add((loopScales[i], loopFeet[i])); }
+            for (var i = 0; i < activityIds.Length; i++) candidates.Add((loopScales[i], loopFeet[i]));
             foreach (var (s, f) in candidates)
             {
                 var origin = f - boxFloor * s;
@@ -435,8 +410,6 @@ namespace SrdCompanion
         }
 
         Vector3 roomMin, roomMax;
-
-        bool InLoop() => activity.CurrentPhase == AvatarActivity.Phase.Loop;
 
         // アクティビティが替わったフレームで、その家具の木に、いまの部屋の床と同じ環境光を当てる。家具の木はアバターの子で、部屋の
         // 子ではないので、部屋の光が届かない。
@@ -641,7 +614,7 @@ namespace SrdCompanion
         // poseStates の状態（座って作業している Loop）だけで数える。null なら全部の状態で数える。poseBounds は poseStates の
         // 状態だけの範囲。
         // どれも家具の根の座標。ビルドのときに SceneBuilder が呼ぶ。
-        public static (Bounds bounds, Bounds poseBounds, Vector3 center, Vector3 hands, Vector3 head, float headRadius, float footMin) MeasureSeated(GameObject avatarObject, Transform furniture, Transform seatPoint, IEnumerable<(string state, AnimationClip clip, int param)> motions, string[] poseStates = null)
+        public static (Bounds bounds, Bounds poseBounds, Vector3 center, Vector3 hands, Vector3 head, Vector3 knees, float headRadius) MeasureSeated(GameObject avatarObject, Transform furniture, Transform seatPoint, IEnumerable<(string state, AnimationClip clip, int param)> motions, string[] poseStates = null)
         {
             var animator = avatarObject.GetComponent<Animator>();
             var root = avatarObject.transform;
@@ -651,12 +624,13 @@ namespace SrdCompanion
             var leftHand = animator.GetBoneTransform(HumanBodyBones.LeftHand);
             var rightHand = animator.GetBoneTransform(HumanBodyBones.RightHand);
             var headBone = animator.GetBoneTransform(HumanBodyBones.Head);
+            var leftKnee = animator.GetBoneTransform(HumanBodyBones.LeftLowerLeg);
+            var rightKnee = animator.GetBoneTransform(HumanBodyBones.RightLowerLeg);
             var handsSum = Vector3.zero;
             var headSum = Vector3.zero;
+            var kneesSum = Vector3.zero;
             var samples = 0;
             var headRadius = 0f;
-            var feet = FootVertices(avatarObject, animator);
-            var footMin = float.MaxValue;
             root.SetPositionAndRotation(seatPoint.position, seatPoint.rotation);
             animator.applyRootMotion = false;
             try
@@ -677,7 +651,6 @@ namespace SrdCompanion
                         var (min, max) = MinMax(local);
                         clipPoints.Add(min);
                         clipPoints.Add(max);
-                        footMin = Mathf.Min(footMin, FootMin(feet, furniture));
                         if (poseStates != null && !poseStates.Contains(state)) continue;
                         posePoints.Add(min);
                         posePoints.Add(max);
@@ -686,6 +659,7 @@ namespace SrdCompanion
                         headRadius = Mathf.Max(headRadius, Vector3.Distance(head, top));
                         headSum += head;
                         handsSum += (furniture.InverseTransformPoint(leftHand.position) + furniture.InverseTransformPoint(rightHand.position)) / 2f;
+                        kneesSum += (furniture.InverseTransformPoint(leftKnee.position) + furniture.InverseTransformPoint(rightKnee.position)) / 2f;
                         samples++;
                     }
                     var (clipMin, clipMax) = MinMax(clipPoints);
@@ -705,55 +679,7 @@ namespace SrdCompanion
             var (poseLower, poseUpper) = MinMax(posePoints);
             var poseBounds = new Bounds();
             poseBounds.SetMinMax(poseLower, poseUpper);
-            return (bounds, poseBounds, center, handsSum / samples, headSum / samples, headRadius, footMin);
-        }
-
-        // 足の頂点（Item 69、寝ている間の床）。ボーンの重みが最も大きい骨が、Humanoid の LeftFoot、RightFoot、LeftToes、
-        // RightToes のどれかである頂点の番号を、SkinnedMeshRenderer ごとに返す。靴と、足の素肌が当たる。
-        static List<(SkinnedMeshRenderer renderer, int[] indices)> FootVertices(GameObject avatarObject, Animator animator)
-        {
-            var footBones = new[] { HumanBodyBones.LeftFoot, HumanBodyBones.RightFoot, HumanBodyBones.LeftToes, HumanBodyBones.RightToes }
-                .Select(animator.GetBoneTransform).Where(b => b != null).ToHashSet();
-            var result = new List<(SkinnedMeshRenderer, int[])>();
-            foreach (var renderer in avatarObject.GetComponentsInChildren<SkinnedMeshRenderer>())
-            {
-                if (renderer.sharedMesh == null) continue;
-                var bones = renderer.bones;
-                var weights = renderer.sharedMesh.boneWeights;
-                var indices = Enumerable.Range(0, weights.Length).Where(i =>
-                {
-                    var w = weights[i];
-                    var top = w.weight0 >= w.weight1 && w.weight0 >= w.weight2 && w.weight0 >= w.weight3 ? w.boneIndex0
-                        : w.weight1 >= w.weight2 && w.weight1 >= w.weight3 ? w.boneIndex1
-                        : w.weight2 >= w.weight3 ? w.boneIndex2 : w.boneIndex3;
-                    return top < bones.Length && footBones.Contains(bones[top]);
-                }).ToArray();
-                if (indices.Length > 0) result.Add((renderer, indices));
-            }
-            return result;
-        }
-
-        // 足の頂点の、to の座標での最低の高さ。表示していない Renderer は数えない。
-        static float FootMin(List<(SkinnedMeshRenderer renderer, int[] indices)> feet, Transform to)
-        {
-            var min = float.MaxValue;
-            var mesh = new Mesh();
-            try
-            {
-                foreach (var (renderer, indices) in feet)
-                {
-                    if (!renderer.enabled || !renderer.gameObject.activeInHierarchy) continue;
-                    renderer.BakeMesh(mesh, true);
-                    var vertices = mesh.vertices;
-                    var toWorld = renderer.transform.localToWorldMatrix;
-                    foreach (var i in indices) min = Mathf.Min(min, to.InverseTransformPoint(toWorld.MultiplyPoint3x4(vertices[i])).y);
-                }
-                return min;
-            }
-            finally
-            {
-                DestroyImmediate(mesh);
-            }
+            return (bounds, poseBounds, center, handsSum / samples, headSum / samples, kneesSum / samples, headRadius);
         }
 
         // いまの姿勢の頂点（世界の座標）。AvatarProfile が隠したもの（ツノや羽）は数えない。

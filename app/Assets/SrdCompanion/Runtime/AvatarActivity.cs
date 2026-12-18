@@ -25,10 +25,15 @@ namespace SrdCompanion
         // Outro から、次の状態への遷移を始めたか（Outro の終わり）。AvatarSeat は、ここで椅子から戻す。
         public bool Leaving { get; private set; }
         public bool Ready => animator != null;
+        // Outro の間の、次のアクティビティ。Outro から出る遷移は Animator のパラメーターの値を条件にする（AnimatorBuilder）ので、
+        // その値のアクティビティにする。Intro、Loop、Outro の無い値（待機と身振り）なら stand。SrdViewSpaceFit は、Outro の
+        // 始まりから、この行き先の倍率へ向かう。
+        public AvatarProfile.Activity Next => animator != null && byParam.TryGetValue(animator.GetInteger(AnimatorBuilderNames.ParameterName), out var next) && next != Current ? next : stand;
 
         Animator animator;
         AvatarProfile.Activity stand;
         readonly Dictionary<int, (AvatarProfile.Activity activity, Phase phase)> states = new();
+        readonly Dictionary<int, AvatarProfile.Activity> byParam = new();
 
         // AvatarBootstrap.AvatarReady から受ける。
         public void Setup(GameObject avatar)
@@ -40,6 +45,7 @@ namespace SrdCompanion
                 states[Animator.StringToHash(activity.IntroState)] = (activity, Phase.Intro);
                 states[Animator.StringToHash(activity.LoopState)] = (activity, Phase.Loop);
                 states[Animator.StringToHash(activity.OutroState)] = (activity, Phase.Outro);
+                byParam[settings.BaseParamOf(activity)] = activity;
             }
             Current = stand;
             animator = avatar.GetComponent<Animator>();

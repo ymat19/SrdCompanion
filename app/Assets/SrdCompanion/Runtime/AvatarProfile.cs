@@ -58,8 +58,8 @@ namespace SrdCompanion
             public bool releaseLookAt;
             // Loop の間だけ出す表情（faces の名前。AvatarRoutine）。
             public string loopFace;
-            // true なら、ELF-MN1 の床を、クリップを通した足の最低点に合わせる（横になる動き。Item 69）。
-            public bool groundAtFeet;
+            // true なら、横になる動き。SceneBuilder が、Loop の範囲を頭の側の端から膝までにする（脚の先は窓の横へ出る）。
+            public bool lying;
             // 返答のタグ [anim:tag] でも始める。holdSec は、そのタグで始めたときの長さ（AvatarGestures）。
             public string tag;
             public float holdSec;
