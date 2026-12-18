@@ -11,18 +11,12 @@ namespace SrdCompanion
     [Serializable]
     public sealed class AvatarProfile
     {
-        // 待機アニメのクリップ（プロジェクトからのパス）。ビルド時に AnimatorController へ組み込む。
-        public string idleClip;
+        // 姿勢と場所を持つ行動（アクティビティ。Item 74）。id が stand のものは、立っている待機のクリップ（clips）だけを持つ。
+        // ほかは、VRSuya の「VRChat AFK 3種セット」のモードで、Intro、Loop、Outro と家具のクリップを持つ。
+        public Activity[] activities = Array.Empty<Activity>();
 
-        // 普段の待機に混ぜるクリップ（idleClip のほかに）。ModelController.AddIdleAnimation で順に回す。
-        public Motion[] idleMixes = Array.Empty<Motion>();
-
-        // ChatdollKit の AIAvatar が Sleep のモード（会話が終わって idleTimeout の秒数が経ったとき）の間に回す待機（Item 69）。
-        // ModelController.AddIdleAnimation の mode "sleep" に登録する（ChatdollKit の README の Idle Animations の例）。
-        // 表情は登録しない。README の「表情と身振りは、LLM が返答に付けるタグで指定し」のとおり、寝ている間も表情は Neutral の
-        // ままにし、ChatdollKit の VRMFaceExpressionProxy が Neutral の間に続けるまばたきを止めない（README の「待機中は、呼吸、
-        // まばたき、視線の動きを続ける」）。
-        public Motion[] sleepMixes = Array.Empty<Motion>();
+        // 会話の無い間（ChatdollKit の AIAvatar の Sleep のモード）に、順に行うアクティビティ（AvatarRoutine）。
+        public RoutineStep[] routine = Array.Empty<RoutineStep>();
 
         // 返答のタグ [anim:名前] で動かす身振り。layer が true のものは、待機に重ねる加算のレイヤーに置く
         // （Anime Girl Idle Animations の Readme の「Animation Layers in additive mode」の使い方）。
@@ -37,55 +31,89 @@ namespace SrdCompanion
             public string clip;
             public bool layer;
             // true なら、この身振りの間だけ、見る人の方を向く LookAtIK の重みを 0 に下げる（AvatarLookAt。加算のレイヤーと
-            // ベースのレイヤーのどちらの身振りでも）。頭や背骨の向きを変える身振り（うなずき、首振り、机に向かう調べ物）は、
-            // LookAtIK がアニメーションのあとで頭と背骨を見る人の方へ向け直すと見えなくなる。
+            // ベースのレイヤーのどちらの身振りでも）。頭や背骨の向きを変える身振り（うなずき、首振り）は、LookAtIK が
+            // アニメーションのあとで頭と背骨を見る人の方へ向け直すと見えなくなる。
             public bool releaseLookAt;
-            // 0 より大きければ、クリップの長さではなく、この秒数を身振りの長さとして登録する（AvatarGestures）。
-            public float holdSec;
-            // true なら、椅子に座って再生する身振り。ビルド時のアバターの範囲（SrdViewSpaceFit.MeasureAnimation）に、clip を
-            // 数えない。座った姿勢は椅子の上にあり、ELF-MN1 では、座っている間だけ家具と一緒に View Space に収める（Item 62、Item 64）。
-            public bool seated;
-            // clip の前後に再生するクリップ。寝るクリップ（sleepMixes）では VRSuya の Sleeping の Intro と Outro（Item 69）、
-            // 椅子に座る身振り（seated）では Working の Intro と Outro（Item 64）。空なら clip だけ。
-            public string intro;
-            public string outro;
-
-            // intro、clip、outro と同時に再生する、VRSuya の家具のクリップ（Sleeping の抱き枕を動かす。Item 69）。
-            // AnimatorBuilder が、同期レイヤーで、寝る 3 状態のモーションをこれに差し替える。
-            public string introObject;
-            public string clipObject;
-            public string outroObject;
-
-            public bool HasSequence => !string.IsNullOrEmpty(intro) && !string.IsNullOrEmpty(outro);
-            public bool HasProp => HasSequence && !string.IsNullOrEmpty(introObject) && !string.IsNullOrEmpty(clipObject) && !string.IsNullOrEmpty(outroObject);
-            public string IntroState => name + "_intro";
-            public string OutroState => name + "_outro";
         }
 
-        // 待機（idleClip）、待機に混ぜるクリップ、Sleep のモードの待機、身振りの順の一覧。待機は名前 idle の Motion にする。
-        // Parse のたびに作り直すので、同じ AvatarProfile のインスタンスの中で比べる。
-        public Motion[] Motions()
+        [Serializable]
+        public sealed class Activity
         {
-            idle ??= new Motion { name = "idle", clip = idleClip };
-            var all = new Motion[1 + idleMixes.Length + sleepMixes.Length + gestures.Length];
-            all[0] = idle;
-            idleMixes.CopyTo(all, 1);
-            sleepMixes.CopyTo(all, 1 + idleMixes.Length);
-            gestures.CopyTo(all, 1 + idleMixes.Length + sleepMixes.Length);
-            return all;
+            // stand、work、drink、sleep。Loop の Animator のステートの名前と、ChatdollKit の待機のモードの名前にもする。
+            public string id;
+            // stand の待機のクリップ。ModelController.AddIdleAnimation で、同じ重みで抽選する。先頭が BaseParam 0。
+            public Motion[] clips = Array.Empty<Motion>();
+            // Intro、Loop、Outro のクリップと、同時に再生する家具のクリップ（同期レイヤー。AnimatorBuilder.AddPropLayer）。
+            public string intro;
+            public string loop;
+            public string outro;
+            public string introObject;
+            public string loopObject;
+            public string outroObject;
+            // 家具のクリップが動かす木の名前（アバターのルートからのパス。VRSuya の Working、Drinking、Sleeping）。
+            public string prop;
+            // true なら、アバターのルートを椅子の SeatPoint に置く（AvatarSeat）。
+            public bool seated;
+            // true なら、LookAtIK の重みを 0 にし、頭と背骨をクリップのままにする（AvatarLookAt）。
+            public bool releaseLookAt;
+            // Loop の間だけ出す表情（faces の名前。AvatarRoutine）。
+            public string loopFace;
+            // true なら、ELF-MN1 の床を、クリップを通した足の最低点に合わせる（横になる動き。Item 69）。
+            public bool groundAtFeet;
+            // 返答のタグ [anim:tag] でも始める。holdSec は、そのタグで始めたときの長さ（AvatarGestures）。
+            public string tag;
+            public float holdSec;
+            // VRSuya の Animator Controller（VRSuya_AFK_ActionLayer.controller）の、このモードの遷移の値（秒。Fixed Duration）。
+            public Transitions transitions;
+
+            public bool HasSequence => !string.IsNullOrEmpty(intro) && !string.IsNullOrEmpty(loop) && !string.IsNullOrEmpty(outro);
+            public bool HasProp => HasSequence && !string.IsNullOrEmpty(prop) && !string.IsNullOrEmpty(introObject) && !string.IsNullOrEmpty(loopObject) && !string.IsNullOrEmpty(outroObject);
+            public string IntroState => id + "_intro";
+            public string LoopState => id;
+            public string OutroState => id + "_outro";
         }
 
-        [NonSerialized] Motion idle;
+        [Serializable]
+        public sealed class Transitions
+        {
+            // ほかの状態から Intro へ（Duration）。
+            public float enter;
+            // Intro から Loop へ（Exit Time、Duration）。
+            public float introExitTime;
+            public float introToLoop;
+            // Loop から Outro へ（Duration。BaseParam が自分の値でなくなったとき）。
+            public float loopToOutro;
+            // Outro から立つ状態へ（Exit Time、Duration）と、Outro から別のモードの Intro へ（Exit Time は同じ、Duration）。
+            public float outroExitTime;
+            public float outroBlendOut;
+            public float outroToNextIntro;
+        }
 
-        // ベースのレイヤーの BaseParam の値。0 が idleClip、続いて idleMixes、sleepMixes、加算でない gestures の順。
-        // AnimatorBuilder（ビルド時）と AvatarGestures（実行時）が、同じ値を使う。
+        [Serializable]
+        public sealed class RoutineStep
+        {
+            // activities の id。
+            public string activity;
+            // 長さ（分）。maxMinutes が minutes より大きければ、ステップに入るたびに、その間の一様な乱数で決める。
+            public float minutes;
+            public float maxMinutes;
+            // true なら、このステップの途中で話しかけられたら、ステップを終え、会話のあとは次のステップから始める。
+            public bool finishOnWake;
+        }
+
+        public Activity Stand => activities.First(a => !a.HasSequence);
+        public Activity[] Sequences => activities.Where(a => a.HasSequence).ToArray();
+
+        // 立っている待機のクリップと、身振りの順の一覧（AnimatorBuilder.Measure と AvatarGestures が、この順で長さを渡す）。
+        public Motion[] Motions() => Stand.clips.Concat(gestures).ToArray();
+
+        // ベースのレイヤーの BaseParam の値。0 から立っている待機のクリップ、続いて Intro と Loop と Outro のあるアクティビティ、
+        // 加算でない gestures の順。AnimatorBuilder（ビルド時）と AvatarGestures（実行時）が、同じ値を使う。
         public int BaseParamOf(Motion motion)
         {
-            var index = Array.IndexOf(idleMixes, motion);
-            if (index >= 0) return 1 + index;
-            index = Array.IndexOf(sleepMixes, motion);
-            if (index >= 0) return 1 + idleMixes.Length + index;
-            var value = 1 + idleMixes.Length + sleepMixes.Length;
+            var index = Array.IndexOf(Stand.clips, motion);
+            if (index >= 0) return index;
+            var value = Stand.clips.Length + Sequences.Length;
             foreach (var gesture in gestures)
             {
                 if (gesture.layer) continue;
@@ -93,6 +121,13 @@ namespace SrdCompanion
                 value++;
             }
             throw new ArgumentException($"{motion.name} はベースのレイヤーに無い");
+        }
+
+        public int BaseParamOf(Activity activity)
+        {
+            var index = Array.IndexOf(Sequences, activity);
+            if (index < 0) throw new ArgumentException($"{activity.id} は Intro、Loop、Outro のあるアクティビティではない");
+            return Stand.clips.Length + index;
         }
 
         // 描画しないノード（glTF のノード名。UniVRM は同じ名前の GameObject を作る）。

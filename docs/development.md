@@ -223,6 +223,10 @@ nix shell nixpkgs#xvfb-run -c xvfb-run -a -s "-screen 0 1280x1600x24" "$fhs" sh 
 
 作業用のコピーとエクスポートの出力はサイズが大きい（Library と Xcode プロジェクトで約 3GB）ので、確認が終わったら削除する。ローカルで実行したエディタは、ホームディレクトリの ~/.config/unity3d/ymat19（プロジェクトの companyName と同じ名前）に、プロジェクトごとの設定と、Sentry に送れなかったログの保存先を作成する。これも削除する。バージョンが異なるエディタで開いた場合と同様に、作業用コピーの ProjectSettings に生じた差分は、リポジトリに反映しない。
 
+### 日課を縮めて確認する
+
+会話の無い間の日課（AvatarRoutine。Item 74）は、作業 25 分を 4 回のあとに 15〜30 分寝るので、そのままでは再生モードで確認できない。確認用の一時的なエディタスクリプトで、SceneBuilder.Build のあと、シーンを保存する前に `SrdCompanion.Editor.RoutineCheck.Shorten(<秒>)` を呼び、各ステップの長さを縮める。アプリに設定の項目は足さない。会話の無い間を待たずに AIAvatar を Sleep のモードにするには、一時的なコンポーネントが、リフレクションで AIAvatar の modeTimer を 0 に近い値にする。再生モードの PlayerPrefs には、前の実行の日課の位置（AvatarRoutine.Step と AvatarRoutine.Remaining）が残るので、確認の初めに PlayerPrefs.DeleteKey で消す。
+
 ## 服装の変換
 
 アプリの「服装」のメニュー（Item 60）は、素材リポジトリの vrm/IMERIS_outfits.vrm を使う。この VRM は、vrm/IMERIS.vrm に、outfits/IMERIS_maid.unitypackage のメイド服を着せた VRM 0.x で、2 着（ホワイトコスチュームとメイド服）を含む。tools/outfit の変換用の Unity プロジェクトで作る。vrm/IMERIS.vrm を差し替えたら、この手順で変換し直し、vrm/IMERIS_outfits.vrm と vrm/IMERIS_outfits.source を置き直す。

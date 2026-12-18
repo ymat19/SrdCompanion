@@ -1,0 +1,71 @@
+using System.Collections.Generic;
+using System.Linq;
+using UnityEngine;
+using UnityEngine.Events;
+
+namespace SrdCompanion
+{
+    // アバターのベースのレイヤーの状態から、いまのアクティビティ（AvatarProfile.activities）とフェーズを決める（Item 74）。
+    // AvatarSeat、AvatarLookAt、SrdViewSpaceFit、AvatarRoutine は、この値だけを読み、自分では Animator の状態を読まない。
+    // 状態は、StateMachineBehaviour ではなく、毎フレーム shortNameHash で読む。ChatdollKit の ModelController は CrossFade で
+    // 身振りを替え、Unity の文書は、割り込みのときに OnStateExit をいつ呼ぶかを書いていない。
+    // 読む側（AvatarSeat は -2、SrdViewSpaceFit は -1）より先に、同じフレームの LateUpdate で決める。
+    [DefaultExecutionOrder(-3)]
+    public sealed class AvatarActivity : MonoBehaviour
+    {
+        public enum Phase { Intro, Loop, Outro }
+
+        [SerializeField] TextAsset profile;
+
+        // アクティビティかフェーズが変わったフレームで 1 回呼ぶ。
+        public UnityEvent Changed = new();
+
+        public AvatarProfile.Activity Current { get; private set; }
+        public Phase CurrentPhase { get; private set; } = Phase.Loop;
+        // Outro から、次の状態への遷移を始めたか（Outro の終わり）。AvatarSeat は、ここで椅子から戻す。
+        public bool Leaving { get; private set; }
+        public bool Ready => animator != null;
+
+        Animator animator;
+        AvatarProfile.Activity stand;
+        readonly Dictionary<int, (AvatarProfile.Activity activity, Phase phase)> states = new();
+
+        // AvatarBootstrap.AvatarReady から受ける。
+        public void Setup(GameObject avatar)
+        {
+            var settings = AvatarProfile.Parse(profile.text);
+            stand = settings.Stand;
+            foreach (var activity in settings.Sequences)
+            {
+                states[Animator.StringToHash(activity.IntroState)] = (activity, Phase.Intro);
+                states[Animator.StringToHash(activity.LoopState)] = (activity, Phase.Loop);
+                states[Animator.StringToHash(activity.OutroState)] = (activity, Phase.Outro);
+            }
+            Current = stand;
+            animator = avatar.GetComponent<Animator>();
+            Debug.Log($"[AvatarActivity] アクティビティ: {string.Join("、", settings.activities.Select(a => a.id))}");
+        }
+
+        public bool Is(string id) => Current != null && Current.id == id;
+
+        void LateUpdate()
+        {
+            if (animator == null) return;
+            var current = Of(animator.GetCurrentAnimatorStateInfo(0).shortNameHash);
+            var inTransition = animator.IsInTransition(0);
+            var next = inTransition ? Of(animator.GetNextAnimatorStateInfo(0).shortNameHash) : current;
+            // 遷移中は、Intro へ入る遷移なら遷移先、Outro から出る遷移なら遷移元のアクティビティとする。同じアクティビティの
+            // Intro か Loop から Outro への遷移は、Outro とする。
+            var (activity, phase) = inTransition && next.phase == Phase.Intro && next.activity != current.activity ? next
+                : inTransition && next.phase == Phase.Outro && next.activity == current.activity ? next
+                : current;
+            var leaving = inTransition && current.phase == Phase.Outro && next.activity != current.activity && activity == current.activity;
+            if (activity == Current && phase == CurrentPhase && leaving == Leaving) return;
+            (Current, CurrentPhase, Leaving) = (activity, phase, leaving);
+            Debug.Log($"[AvatarActivity] {Current.id} {CurrentPhase}{(Leaving ? "（終わり）" : "")}");
+            Changed.Invoke();
+        }
+
+        (AvatarProfile.Activity activity, Phase phase) Of(int hash) => states.TryGetValue(hash, out var found) ? found : (stand, Phase.Loop);
+    }
+}

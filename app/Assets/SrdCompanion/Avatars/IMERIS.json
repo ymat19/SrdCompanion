@@ -1,29 +1,73 @@
 {
-  "idleClip": "Assets/AnimeGirlIdleAnimations/Animations/01_Idles/AGIA_Idle_generic_01.fbx",
-  "idleMixes": [
+  "activities": [
     {
-      "name": "idle_calm",
-      "clip": "Assets/AnimeGirlIdleAnimations/Animations/01_Idles/AGIA_Idle_calm_02_hands_on_front.fbx",
-      "layer": false
+      "id": "stand",
+      "clips": [
+        {
+          "name": "idle",
+          "clip": "Assets/AnimeGirlIdleAnimations/Animations/01_Idles/AGIA_Idle_generic_01.fbx"
+        },
+        {
+          "name": "idle_calm",
+          "clip": "Assets/AnimeGirlIdleAnimations/Animations/01_Idles/AGIA_Idle_calm_02_hands_on_front.fbx"
+        },
+        {
+          "name": "idle_hands_on_back",
+          "clip": "Assets/AnimeGirlIdleAnimations/Animations/01_Idles/AGIA_Idle_calm_01_hands_on_back.fbx"
+        }
+      ]
     },
     {
-      "name": "idle_hands_on_back",
-      "clip": "Assets/AnimeGirlIdleAnimations/Animations/01_Idles/AGIA_Idle_calm_01_hands_on_back.fbx",
-      "layer": false
-    }
-  ],
-  "sleepMixes": [
+      "id": "work",
+      "intro": "Assets/VRSuya/AFK/Animation/Working/VRSuya_AFK_Working_Intro_Action.anim",
+      "loop": "Assets/VRSuya/AFK/Animation/Working/VRSuya_AFK_Working_Loop_Action.anim",
+      "outro": "Assets/VRSuya/AFK/Animation/Working/VRSuya_AFK_Working_Outro_Action.anim",
+      "introObject": "Assets/VRSuya/AFK/Animation/Working/VRSuya_AFK_Working_Intro_Object.anim",
+      "loopObject": "Assets/VRSuya/AFK/Animation/Working/VRSuya_AFK_Working_Loop_Object.anim",
+      "outroObject": "Assets/VRSuya/AFK/Animation/Working/VRSuya_AFK_Working_Outro_Object.anim",
+      "prop": "Working",
+      "seated": true,
+      "tag": "research",
+      "holdSec": 30,
+      "transitions": {
+        "enter": 0.5,
+        "introExitTime": 0.87,
+        "introToLoop": 0.1,
+        "loopToOutro": 0.1,
+        "outroExitTime": 1.0,
+        "outroBlendOut": 0.5,
+        "outroToNextIntro": 0.1
+      }
+    },
     {
-      "name": "sleep",
-      "clip": "Assets/VRSuya/AFK/Animation/Sleeping/VRSuya_AFK_Sleeping_Loop_Action.anim",
+      "id": "sleep",
       "intro": "Assets/VRSuya/AFK/Animation/Sleeping/VRSuya_AFK_Sleeping_Intro_Action.anim",
+      "loop": "Assets/VRSuya/AFK/Animation/Sleeping/VRSuya_AFK_Sleeping_Loop_Action.anim",
       "outro": "Assets/VRSuya/AFK/Animation/Sleeping/VRSuya_AFK_Sleeping_Outro_Action.anim",
       "introObject": "Assets/VRSuya/AFK/Animation/Sleeping/VRSuya_AFK_Sleeping_Intro_Object.anim",
-      "clipObject": "Assets/VRSuya/AFK/Animation/Sleeping/VRSuya_AFK_Sleeping_Loop_Object.anim",
+      "loopObject": "Assets/VRSuya/AFK/Animation/Sleeping/VRSuya_AFK_Sleeping_Loop_Object.anim",
       "outroObject": "Assets/VRSuya/AFK/Animation/Sleeping/VRSuya_AFK_Sleeping_Outro_Object.anim",
-      "layer": false,
-      "releaseLookAt": true
+      "prop": "Sleeping",
+      "releaseLookAt": true,
+      "loopFace": "Sleep",
+      "groundAtFeet": true,
+      "transitions": {
+        "enter": 0.5,
+        "introExitTime": 0.7,
+        "introToLoop": 0.36,
+        "loopToOutro": 0.36,
+        "outroExitTime": 0.94,
+        "outroBlendOut": 0.56,
+        "outroToNextIntro": 0.27
+      }
     }
+  ],
+  "routine": [
+    { "activity": "work", "minutes": 25 },
+    { "activity": "work", "minutes": 25 },
+    { "activity": "work", "minutes": 25 },
+    { "activity": "work", "minutes": 25 },
+    { "activity": "sleep", "minutes": 15, "maxMinutes": 30, "finishOnWake": true }
   ],
   "gestures": [
     {
@@ -103,18 +147,6 @@
       "name": "listen",
       "clip": "Assets/AnimeGirlIdleAnimations/Animations/01_Idles/AGIA_Idle_calm_01_hands_on_back.fbx",
       "layer": false
-    },
-    {
-      "name": "research",
-      "clip": "Assets/VRSuya/AFK/Animation/Working/VRSuya_AFK_Working_Loop_Action.anim",
-      "intro": "Assets/VRSuya/AFK/Animation/Working/VRSuya_AFK_Working_Intro_Action.anim",
-      "outro": "Assets/VRSuya/AFK/Animation/Working/VRSuya_AFK_Working_Outro_Action.anim",
-      "introObject": "Assets/VRSuya/AFK/Animation/Working/VRSuya_AFK_Working_Intro_Object.anim",
-      "clipObject": "Assets/VRSuya/AFK/Animation/Working/VRSuya_AFK_Working_Loop_Object.anim",
-      "outroObject": "Assets/VRSuya/AFK/Animation/Working/VRSuya_AFK_Working_Outro_Object.anim",
-      "layer": false,
-      "seated": true,
-      "holdSec": 30
     }
   ],
   "hiddenNodes": [

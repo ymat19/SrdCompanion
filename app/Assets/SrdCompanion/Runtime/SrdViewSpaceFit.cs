@@ -24,7 +24,7 @@ namespace SrdCompanion
     // warp seamlessly" と同じ扱いで、位置には Damping を掛けない。倍率は Mathf.SmoothDamp で変え、smoothTime は Cinemachine の
     // CinemachineGroupFraming の Damping の既定値を使う。Cinemachine は ELF-MN1 の側には使わない（SRDViewSpaceScale を出力しない）。
     // 端末の画面の座っている間のカメラにだけ使う（Item 64、AvatarSeat）。
-    // 横になっている間（ChatdollKit の Sleep のモードの待機で、寝るクリップを再生している間。Item 69、AvatarSleep）も、座る身振りと同じ方式で、床に横になった
+    // 横になっている間（寝るアクティビティの間。Item 69、Item 74）も、座る身振りと同じ方式で、床に横になった
     // アバターを収める倍率に変える。立っている倍率のままだと、横になった体が箱の左右の壁から出た（Item 69 のスクリーンショット）。
     // マネージャーの LateUpdate（既定の順序 0）が、同じフレームで Presence の位置と大きさから SRD のカメラを決めるので、
     // それより先に動く。
@@ -56,7 +56,8 @@ namespace SrdCompanion
         // 寄せる（オーナーの「調べ物するときにカメラが引きすぎ」「カメラを寄せたり引いたりしろ」）。Intro と Outro の間は、
         // 立ち上がる姿勢を含む seatedExtent の倍率まで引く。
         [SerializeField] Bounds seatedLoopExtent;
-        [SerializeField] string[] loopStates;
+        // いまのアクティビティとフェーズ（Item 74）。Loop の間と、横になっている間（groundAtFeet のアクティビティ）を読む。
+        [SerializeField] AvatarActivity activity;
 
         // アバターのルートの座標での、寝るクリップの 1 周の範囲。寝るクリップが無いビルドでは大きさ 0。
         [SerializeField] Bounds sleepExtent;
@@ -88,27 +89,17 @@ namespace SrdCompanion
         float standingScale;
         float seatedScale;
         float seatedLoopScale;
-        int[] loopHashes;
-        Animator avatarAnimator;
         float shadowTarget;
         float shadowDistancePerScale;
         bool seated;
         Vector3 sleepingFeet;
         float sleepingScale;
-        // AvatarSleep が SetSleeping で書く。
-        bool sleeping;
         bool arrangedSleeping;
         float scale;
         float scaleVelocity;
 
         bool HasSeated => seatedExtent.size != Vector3.zero;
         bool HasSleep => sleepExtent.size != Vector3.zero;
-
-        // AvatarSleep から受ける。
-        public void SetSleeping(bool value)
-        {
-            sleeping = value;
-        }
 
         void Start()
         {
@@ -133,8 +124,6 @@ namespace SrdCompanion
         public void Fit(GameObject avatarObject)
         {
             avatar = avatarObject.transform;
-            avatarAnimator = avatarObject.GetComponent<Animator>();
-            loopHashes = (loopStates ?? System.Array.Empty<string>()).Select(Animator.StringToHash).ToArray();
             seat = null;
             if (manager.IsConnectionActive) Apply();
         }
@@ -208,7 +197,7 @@ namespace SrdCompanion
                 Debug.Log($"[SRD] 寝ている間の倍率: SRDViewSpaceScale {sleepingScale:F2}（既定の {sleepingScale / standingScale:F3} 倍）、"
                     + $"寝ている範囲 {sleepSize:F3} m（ビルド時に数えた範囲 {sleepExtent.size:F3} m）");
             }
-            arrangedSleeping = sleeping && !seated;
+            arrangedSleeping = Sleeping() && !seated;
             // 接続した直後は、前の状態が無いので Damping を掛けない（CinemachineGroupFraming の
             // `var damping = vcam.PreviousStateIsValid && deltaTime >= 0 ? Damping : 0;`）。
             scale = TargetScale();
@@ -234,7 +223,7 @@ namespace SrdCompanion
         {
             if (!arranged || (!HasSeated && !HasSleep)) return;
             var nowSeated = HasSeated && IsSeated();
-            var nowSleeping = HasSleep && sleeping && !nowSeated;
+            var nowSleeping = HasSleep && Sleeping() && !nowSeated;
             if (nowSeated != seated || nowSleeping != arrangedSleeping)
             {
                 seated = nowSeated;
@@ -319,14 +308,12 @@ namespace SrdCompanion
 
         float TargetScale() => seated ? (InLoop() ? seatedLoopScale : seatedScale) : arrangedSleeping ? sleepingScale : standingScale;
 
-        // アバターが座る身振りの Loop にいて、Outro などへの遷移中でないか。AvatarSeat と同じく shortNameHash で読む。
-        bool InLoop()
-        {
-            if (avatarAnimator == null || loopHashes.Length == 0) return false;
-            var current = System.Array.IndexOf(loopHashes, avatarAnimator.GetCurrentAnimatorStateInfo(0).shortNameHash) >= 0;
-            if (!avatarAnimator.IsInTransition(0)) return current;
-            return current && System.Array.IndexOf(loopHashes, avatarAnimator.GetNextAnimatorStateInfo(0).shortNameHash) >= 0;
-        }
+        // 座るアクティビティの Loop にいて、Outro への遷移中でないか。
+        bool InLoop() => activity.Ready && activity.Current.seated && activity.CurrentPhase == AvatarActivity.Phase.Loop;
+
+        // 横になるアクティビティ（寝る。Item 69）の Intro、Loop、Outro の間。Outro から立つ状態への遷移の間も、まだ床の上に
+        // いるので含める（AvatarActivity は、Outro から出る遷移を遷移元のアクティビティとする）。
+        bool Sleeping() => activity.Ready && activity.Current.groundAtFeet;
 
         // View Space の箱（Presence の中の座標）。DisplayEdges の 4 隅は Presence の子で、手前の下の辺と奥の上の辺なので、
         // それを囲む箱が Gizmo の箱になる。4 隅は OnSRDManagerReadyEvent の前に、機器の寸法で置かれる。

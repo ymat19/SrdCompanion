@@ -1,15 +1,9 @@
-using ChatdollKit;
-using ChatdollKit.Model;
 using UnityEngine;
 
 namespace SrdCompanion
 {
-    // 会話が無い間の寝る動き（Item 69）。ChatdollKit の AIAvatar は、会話が終わって idleTimeout の秒数が経つと Sleep のモードに
-    // なる（AIAvatar.UpdateMode）。ChatdollKit の作者（uezo）の README は、そのモードを待機のアニメーションの切り替えに使う方法として、
-    // ModelController.AddIdleAnimation の mode "sleep" を挙げている。Sleep のモードの間だけ、ModelController.ChangeIdlingModeAsync で
-    // 待機のモードを "sleep" にし、出たら "normal" に戻す。"sleep" の待機は、立っている待機と寝るクリップの抽選（AvatarGestures）。
-    // 寝るクリップを再生している間（横になっている間）だけ、ELF-MN1 では、SrdViewSpaceFit が、寝ている範囲を箱（部屋）に収める
-    // 倍率にする。端末の画面でも、
+    // 寝るアクティビティ（Item 69、Item 74）の間の、端末の画面の部屋。いつ寝るかは AvatarRoutine が、横になっている間かは
+    // AvatarActivity が決める。ELF-MN1 では、SrdViewSpaceFit が、寝ている範囲を箱（部屋）に収める倍率にする。端末の画面でも、
     // Skybox の空中に横たわらないよう、同じ部屋（Room.prefab）を同じ計算で置き、ELF-MN1 の見る人の既定の位置から箱を収める
     // （ELF-MN1 と同じ構図。見た目のレビューで、ELF-MN1 の構図は成り立つとされ、端末の画面の空中の構図は不合格だった）。
     // 箱の寸法と見る人の位置は、接続していない間はプラグインから得られないので、SceneBuilder がビルドのときに、Sony の
@@ -19,14 +13,9 @@ namespace SrdCompanion
     // 45 度に収まるまでルートを戻した（Item 69 のログ）。
     public sealed class AvatarSleep : MonoBehaviour
     {
-        public const string SleepMode = "sleep";
-
-        [SerializeField] AIAvatar aiAvatar;
-        [SerializeField] ModelController modelController;
-        // IMERIS.json の sleepMixes があるとき SceneBuilder が true にする。無ければ何もしない。
+        [SerializeField] AvatarActivity activity;
+        // IMERIS.json に groundAtFeet のアクティビティがあるとき SceneBuilder が true にする。無ければ何もしない。
         [SerializeField] bool hasSleep;
-        // 寝るクリップの Animator の状態の名前（IMERIS.json の sleepMixes の name）。SceneBuilder が渡す。
-        [SerializeField] string[] sleepStates;
         [SerializeField] SrdViewSpaceFit fit;
         [SerializeField] CameraFraming framing;
         [SerializeField] Camera screenCamera;
@@ -46,10 +35,7 @@ namespace SrdCompanion
         [SerializeField] Vector3 boxMax;
 
         Transform avatarRoot;
-        Animator animator;
-        int[] sleepHashes;
         bool ready;
-        bool sleeping;
         bool lying;
         bool connected;
         bool onScreen;
@@ -59,8 +45,6 @@ namespace SrdCompanion
         {
             if (!hasSleep) return;
             avatarRoot = avatar.transform;
-            animator = avatar.GetComponent<Animator>();
-            sleepHashes = System.Array.ConvertAll(sleepStates, Animator.StringToHash);
             ready = true;
         }
 
@@ -73,25 +57,14 @@ namespace SrdCompanion
         void Update()
         {
             if (!ready) return;
-            var nowSleeping = aiAvatar.Mode == AIAvatar.AvatarMode.Sleep;
-            if (nowSleeping != sleeping)
-            {
-                sleeping = nowSleeping;
-                Debug.Log($"[AvatarSleep] 待機のモード: {(sleeping ? SleepMode : "normal")}");
-                _ = modelController.ChangeIdlingModeAsync(sleeping ? SleepMode : "normal");
-            }
-            // 寝る状態にいるか、寝る状態へ遷移している間を、横になっている間とする。座る身振りの AvatarSeat と違い、寝る状態から
-            // 抜ける遷移の間も横になっているとする。話しかけられて Loop から抜けるとき、0.5 秒のクロスフェードの間はまだ床の上に
-            // いるので、遷移の始まりで立っている構図に戻すと、端末の画面にアバターが映らなかった（Item 69 のレビュー）。
-            var inTransition = animator.IsInTransition(0);
-            var current = System.Array.IndexOf(sleepHashes, animator.GetCurrentAnimatorStateInfo(0).shortNameHash) >= 0;
-            var next = inTransition && System.Array.IndexOf(sleepHashes, animator.GetNextAnimatorStateInfo(0).shortNameHash) >= 0;
-            var nowLying = current || next;
+            // 寝るアクティビティの Intro、Loop、Outro の間を、横になっている間とする。Outro から立つ状態への遷移の間も含む
+            // （AvatarActivity）。その間はまだ床の上にいるので、遷移の始まりで立っている構図に戻すと、端末の画面にアバターが
+            // 映らなかった（Item 69 のレビュー）。
+            var nowLying = activity.Current.groundAtFeet;
             if (nowLying != lying)
             {
                 lying = nowLying;
                 Debug.Log($"[AvatarSleep] 横になっている: {lying}");
-                fit.SetSleeping(lying);
                 // 抱き枕は家具の Furniture の子ではないので、SrdViewSpaceFit と AvatarSeat が家具に当てる環境光が届かない。
                 // その時に使っている部屋から、床と同じ環境光を当てる。
                 if (lying && sleepProp != null) (connected ? fit.Room : screenRoom).LightFurniture(sleepProp);

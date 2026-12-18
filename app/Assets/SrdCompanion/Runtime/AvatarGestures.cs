@@ -7,8 +7,9 @@ using UnityEngine;
 namespace SrdCompanion
 {
     // AnimatorBuilder がビルド時に作った状態を、ChatdollKit の ModelController に名前で登録する。返答のタグ
-    // [anim:名前] は、ここで登録した名前だけが動く（ModelController.ToAnimatedVoiceRequest）。普段の待機は
-    // ModelController.AddIdleAnimation で回す。AvatarBootstrap.AvatarReady から受ける。
+    // [anim:名前] は、ここで登録した名前だけが動く（ModelController.ToAnimatedVoiceRequest）。立っている待機は
+    // ModelController.AddIdleAnimation の "normal" のモードで回し、アクティビティ（Item 74）は、その id のモードに 1 件ずつ登録する
+    // （AvatarRoutine が ChangeIdlingModeAsync で切り替える）。AvatarBootstrap.AvatarReady から受ける。
     public sealed class AvatarGestures : MonoBehaviour
     {
         [SerializeField] TextAsset profile;
@@ -27,29 +28,25 @@ namespace SrdCompanion
             // ループするクリップ（待機、手を振るなど）は 1 周が短いので、ChatdollKit が表情に使う既定の長さだけ続ける。
             float Duration(AvatarProfile.Motion motion)
             {
-                if (motion.holdSec > 0) return motion.holdSec;
                 var i = System.Array.IndexOf(motions, motion);
                 return loops[i] ? Mathf.Max(lengths[i], modelController.FaceController.DefaultFaceExpressionDuration) : lengths[i];
             }
 
-            modelController.RegisterAnimation("idle", new ChatdollKit.Model.Animation(AnimatorBuilderNames.ParameterName, 0, Duration(motions[0])));
-            modelController.AddIdleAnimation("idle", Duration(motions[0]));
-            foreach (var motion in settings.idleMixes)
+            foreach (var motion in settings.Stand.clips)
             {
                 modelController.RegisterAnimation(motion.name, new ChatdollKit.Model.Animation(AnimatorBuilderNames.ParameterName, settings.BaseParamOf(motion), Duration(motion)));
                 modelController.AddIdleAnimation(motion.name, Duration(motion));
             }
-            // ChatdollKit の AIAvatar が Sleep のモードの間に回す待機（Item 69）。AvatarSleep が ModelController.ChangeIdlingModeAsync で
-            // "sleep" に切り替える。立っている待機と寝るクリップを、AddIdleAnimation の既定の重みで一緒に抽選する。デスクトップ
-            // マスコットの Shimeji-ee（conf/behaviors.xml）が、横になる動き（LieDown）を待機の抽選に混ぜ、しばらくすると戻るのと同じ
-            // 扱いで、Sleep のモードの間ずっと横になったままにはしない。
-            modelController.AddIdleAnimation("idle", Duration(motions[0]), mode: AvatarSleep.SleepMode);
-            foreach (var motion in settings.idleMixes)
-                modelController.AddIdleAnimation(motion.name, Duration(motion), mode: AvatarSleep.SleepMode);
-            foreach (var motion in settings.sleepMixes)
+            foreach (var activity in settings.Sequences)
             {
-                modelController.RegisterAnimation(motion.name, new ChatdollKit.Model.Animation(AnimatorBuilderNames.ParameterName, settings.BaseParamOf(motion), Duration(motion)));
-                modelController.AddIdleAnimation(motion.name, Duration(motion), mode: AvatarSleep.SleepMode);
+                var value = settings.BaseParamOf(activity);
+                // モードに 1 件だけ登録するので、ModelController が長さのあとに選び直しても同じ Animation（同じ Id）が選ばれ、
+                // ModelController.UpdateAnimation は何もしない。長さは、ModelController.AddIdleFace と同じ float.MaxValue にする。
+                modelController.RegisterAnimation(activity.id, new ChatdollKit.Model.Animation(AnimatorBuilderNames.ParameterName, value, float.MaxValue));
+                modelController.AddIdleAnimation(activity.id, float.MaxValue, mode: activity.id);
+                // 返答のタグで始めるとき（調べ物の research）は、調べ終わるまで続けるために holdSec の長さで登録する。
+                if (!string.IsNullOrEmpty(activity.tag))
+                    modelController.RegisterAnimation(activity.tag, new ChatdollKit.Model.Animation(AnimatorBuilderNames.ParameterName, value, activity.holdSec));
             }
             foreach (var motion in settings.gestures)
             {
@@ -75,9 +72,10 @@ namespace SrdCompanion
             var contentProcessor = dialogProcessor.GetComponent<LLMContentProcessor>();
             var split = contentProcessor.HandleSplittedText;
             // ChatdollKit の Animation は登録した名前を持たないので、ログに出すために BaseParam の値から名前を引く。
-            var baseNames = settings.idleMixes.Concat(settings.sleepMixes).Concat(settings.gestures.Where(g => !g.layer)).ToDictionary(settings.BaseParamOf, m => m.name);
+            var baseNames = settings.Stand.clips.Concat(settings.gestures.Where(g => !g.layer)).ToDictionary(settings.BaseParamOf, m => m.name);
+            foreach (var activity in settings.Sequences) baseNames[settings.BaseParamOf(activity)] = string.IsNullOrEmpty(activity.tag) ? activity.id : activity.tag;
             string NameOf(ChatdollKit.Model.Animation a) => a.LayeredAnimationName ?? (baseNames.TryGetValue(a.ParameterValue, out var n) ? n : a.ParameterValue.ToString());
-            var held = settings.gestures.Where(g => g.holdSec > 0).Select(g => g.name).ToHashSet();
+            var held = settings.Sequences.Where(a => !string.IsNullOrEmpty(a.tag)).Select(a => a.tag).ToHashSet();
             contentProcessor.HandleSplittedText = item =>
             {
                 split?.Invoke(item);
@@ -94,7 +92,7 @@ namespace SrdCompanion
                 {
                     request.StartIdlingOnEnd = false;
                 }
-                // holdSec の身振り（調べ物の research）は、調べ終わるまで続けるために長さを長く登録している。ChatdollKit の
+                // タグで始めるアクティビティ（調べ物の research）は、holdSec の長さで登録し、調べ終わるまで続ける。ChatdollKit の
                 // ModelController.AnimatedSay は、StartIdlingOnEnd が立った項目では話し終えたあと身振りの残りの長さを待つので、
                 // そのままだと調べ終わっても答えの文を話し始めない。待機への戻りは、次の身振りのタグ、上の OnEndAsync、
                 // AIAvatar の OnStopAsync、登録した長さのどれかが受け持つ。
@@ -103,7 +101,7 @@ namespace SrdCompanion
                     holding.StartIdlingOnEnd = false;
                 }
             };
-            Debug.Log($"[AvatarGestures] 登録した身振り: {string.Join("、", settings.gestures.Select(g => g.name))}");
+            Debug.Log($"[AvatarGestures] 登録した身振り: {string.Join("、", settings.gestures.Select(g => g.name).Concat(held))}");
         }
     }
 

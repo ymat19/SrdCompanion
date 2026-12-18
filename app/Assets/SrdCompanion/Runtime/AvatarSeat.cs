@@ -11,16 +11,14 @@ namespace SrdCompanion
     // At Rest の値（座る前の立っていた位置）に戻す。ELF-MN1 の側の箱と家具は SrdViewSpaceFit が受け持つ。ELF-MN1 を接続して
     // いない間は、端末の画面に家具と部屋を出し、Cinemachine の Group Framing で、斜め前の上から撮る（リファレンスは App Store の
     // gogh の画面）。
-    // 状態は、StateMachineBehaviour ではなく、AvatarLookAt と同じく毎フレーム shortNameHash で読む。ChatdollKit の
-    // ModelController は CrossFade で身振りを替え、Unity の文書は、割り込みのときに OnStateExit をいつ呼ぶかを書いていない。
-    // SrdViewSpaceFit（-1）が同じフレームで weight を読んで箱を移すので、それより先に動く。
+    // 座る間は、AvatarActivity のアクティビティ（seated のもの）とフェーズで決める（Item 74）。
+    // SrdViewSpaceFit（-1）が同じフレームで ParentConstraint の At Rest を読むので、それより先に動く。
     [DefaultExecutionOrder(-2)]
     public sealed class AvatarSeat : MonoBehaviour
     {
-        // SceneBuilder が IMERIS.json の seated の身振りから書く。空なら何もしない。Intro と Outro のある身振りは、Intro、Loop、
-        // Outro の 3 つの状態を書く。loopStates は、そのうち座ってタイピングしている Loop の状態。
-        [SerializeField] string[] seatedStates;
-        [SerializeField] string[] loopStates;
+        // IMERIS.json に seated のアクティビティがあるとき SceneBuilder が true にする。無ければ何もしない。
+        [SerializeField] bool hasSeat;
+        [SerializeField] AvatarActivity activity;
         // 作業のモードの机、椅子、ノートパソコン（VRSuya の Working。アバターのルートの子で、同期レイヤーが動かす）。無いビルドもある。
         [SerializeField] Transform workProp;
         [SerializeField] Transform furniture;
@@ -43,8 +41,6 @@ namespace SrdCompanion
         Animator animator;
         Transform root;
         ParentConstraint constraint;
-        int[] seatedHashes;
-        int[] loopHashes;
         bool colliderOn;
         bool seated;
         bool releaseNextFrame;
@@ -67,11 +63,9 @@ namespace SrdCompanion
         // AvatarBootstrap.AvatarReady から受ける。
         public void Setup(GameObject avatar)
         {
-            if (seatedStates.Length == 0) return;
+            if (!hasSeat) return;
             animator = avatar.GetComponent<Animator>();
             root = avatar.transform;
-            seatedHashes = seatedStates.Select(Animator.StringToHash).ToArray();
-            loopHashes = loopStates.Select(Animator.StringToHash).ToArray();
             constraint = avatar.AddComponent<ParentConstraint>();
             constraint.AddSource(new ConstraintSource { sourceTransform = seatPoint, weight = 1f });
             constraint.SetTranslationOffset(0, Vector3.zero);
@@ -97,7 +91,7 @@ namespace SrdCompanion
                 spring.m_center = root;
                 spring.Setup(true);
             }
-            Debug.Log($"[AvatarSeat] 座る身振り: {string.Join("、", seatedStates)}、Head の Radius {radius:F3} m、座面の Collider {(seatCollider == null ? "なし" : "あり")}、"
+            Debug.Log($"[AvatarSeat] 座るアクティビティあり、Head の Radius {radius:F3} m、座面の Collider {(seatCollider == null ? "なし" : "あり")}、"
                 + $"m_center をルートにした VRMSpringBone {centered.Length}/{springs.Length} 個（{string.Join("、", centered.Select(s => s.m_comment))}）、applyRootMotion {animator.applyRootMotion}");
         }
 
@@ -118,20 +112,14 @@ namespace SrdCompanion
                 constraint.constraintActive = false;
                 releaseNextFrame = false;
             }
-            var inTransition = animator.IsInTransition(0);
-            var current = seatedHashes.Contains(animator.GetCurrentAnimatorStateInfo(0).shortNameHash);
-            var next = inTransition && seatedHashes.Contains(animator.GetNextAnimatorStateInfo(0).shortNameHash);
-            // seated の状態にいるか、seated の状態へ遷移している間。seated の状態から遷移し始めたら立つ。
-            var wantSeated = next || (current && !inTransition);
+            // seated のアクティビティの Intro の始まりで座り、Outro の終わり（次の状態への遷移の始まり）で立つ。
+            var wantSeated = activity.Current.seated && !activity.Leaving;
             var sat = wantSeated && !seated;
             if (sat) Sit();
             else if (!wantSeated && seated) Stand();
             // 座面の Collider は、座ってタイピングしている Loop の間だけ足す。Intro と Outro の間は、VRSuya の家具のクリップが椅子を
-            // 動かす。椅子が動く間に Collider を足すと、エプロンの帯がはじかれ、座面の外へ水平に伸びた（Item 64 の見た目のレビュー）。
-            // Intro と Outro の無い座る身振りは、座っている間ずっと足す。
-            var inLoop = loopHashes.Length == 0
-                || (loopHashes.Contains(animator.GetCurrentAnimatorStateInfo(0).shortNameHash) && (!inTransition || loopHashes.Contains(animator.GetNextAnimatorStateInfo(0).shortNameHash)));
-            var wantCollider = seated && inLoop;
+            // 動かす。
+            var wantCollider = seated && activity.CurrentPhase == AvatarActivity.Phase.Loop;
             if (wantCollider != colliderOn) SetSeatCollider(wantCollider);
 
             var wantOnScreen = seated && !connected;
@@ -155,7 +143,7 @@ namespace SrdCompanion
             if (workProp != null) room.LightFurniture(workProp);
         }
 
-        // 座っている間（Intro と Outro のある身振りでは Loop の間）だけ、座面の Collider を SpringBone に足す。UniVRM 0.x は、無効な GameObject の ColliderGroup も数える
+        // 座っている Loop の間だけ、座面の Collider を SpringBone に足す。UniVRM 0.x は、無効な GameObject の ColliderGroup も数える
         // （SpringBoneSystem が group の null だけを見る）。端末の画面では、家具を立っている位置に重ねて置くので、足したままだと
         // 立っている間にスカートが座面に当たる。
         void SetSeatCollider(bool on)

@@ -42,6 +42,8 @@ namespace SrdCompanion.Editor
         // 家具は床と同じレイヤーにする（既定のライトとスポットで照らし、床に影を落とす）。
         const string FurnitureLayer = "RoomFloor";
         const float SunShadowStrength = 0.4f;
+        // テクスチャを検査する家具の木（抱き枕）。作業のモードのノートパソコンの画面の .mat には、VRSuya のまま _MainTex が無い（AddProp）。
+        const string TexturedPropRoot = "Sleeping";
 
         public sealed class Settings
         {
@@ -121,31 +123,34 @@ namespace SrdCompanion.Editor
                 ("modelController", modelController),
                 ("animatorController", settings.Controller),
                 ("screen", screen));
-            var (srdManager, srdSwitch, fit, seatParts, sleepExtent, sleepGround) = AddSpatialRealityDisplay(camera, settings);
+            var activity = avatar.AddComponent<AvatarActivity>();
+            Set(activity, ("profile", settings.Profile));
+            var routine = AddRoutine(settings, avatar, aiAvatar, modelController, activity);
+            var (srdManager, srdSwitch, fit, seatParts, sleepExtent, sleepGround) = AddSpatialRealityDisplay(camera, settings, activity);
             UnityEventTools.AddPersistentListener(srdSwitch.ConnectionChanged, screen.OnDisplayConnectionChanged);
             UnityEventTools.AddPersistentListener(srdSwitch.ConnectionChanged, fit.OnDisplayConnectionChanged);
             var screenRoom = AddScreenRoom();
-            var seat = AddSeat(seatParts, framing, screen, brain, screenRoom);
+            var seat = AddSeat(seatParts, activity, framing, screen, brain, screenRoom);
             UnityEventTools.AddPersistentListener(srdSwitch.ConnectionChanged, seat.OnDisplayConnectionChanged);
-            var sleep = AddSleep(settings, aiAvatar, modelController, framing, camera, fit, sleepExtent, sleepGround, screenRoom);
+            var sleep = AddSleep(settings, activity, framing, camera, fit, sleepExtent, sleepGround, screenRoom);
             UnityEventTools.AddPersistentListener(srdSwitch.ConnectionChanged, sleep.OnDisplayConnectionChanged);
-            if (AvatarProfile.Parse(settings.Profile.text).sleepMixes.Any(m => m.HasProp))
+            // アクティビティの家具の木（VRSuya の Working、Sleeping など）。アバターのルートの直下に置き、同期レイヤーで動かす。
+            // 座っている間は、ParentConstraint がアバターのルートを SeatPoint に置くので、家具もそこに描かれる。
+            var props = new System.Collections.Generic.List<Transform>();
+            foreach (var withProp in AvatarProfile.Parse(settings.Profile.text).Sequences.Where(a => a.HasProp))
             {
-                var prop = AddProp(settings.AvatarName, LayerMask.NameToLayer(FurnitureLayer), AnimatorBuilder.SleepPropRoot);
-                Set(bootstrap, ("sleepProp", prop.transform));
-                Set(sleep, ("sleepProp", prop.transform));
+                var prop = AddProp(settings.AvatarName, LayerMask.NameToLayer(FurnitureLayer), withProp.prop);
+                props.Add(prop.transform);
+                if (withProp.seated)
+                {
+                    AddSeatCollider(prop);
+                    Set(seat, ("workProp", prop.transform));
+                }
+                if (withProp.groundAtFeet) Set(sleep, ("sleepProp", prop.transform));
             }
-            // 作業のモードの机、椅子、ノートパソコン（VRSuya の Working。Item 64）。抱き枕と同じく、アバターのルートの直下に置き、
-            // 同期レイヤーで動かす。座っている間は、ParentConstraint がアバターのルートを SeatPoint に置くので、家具もそこに描かれる。
-            if (AvatarProfile.Parse(settings.Profile.text).gestures.Any(g => g.seated && g.HasProp))
-            {
-                var prop = AddProp(settings.AvatarName, LayerMask.NameToLayer(FurnitureLayer), AnimatorBuilder.WorkPropRoot);
-                AddSeatCollider(prop);
-                Set(bootstrap, ("workProp", prop.transform));
-                Set(seat, ("workProp", prop.transform));
-            }
+            Set(bootstrap, ("props", props.ToArray()));
             UnityEventTools.AddPersistentListener(srdSwitch.DeviceModelUnreadable, screen.OnDeviceModelUnreadable);
-            var lookAt = AddLookAt(camera, srdManager, settings);
+            var lookAt = AddLookAt(camera, srdManager, settings, activity);
             var gestures = avatar.AddComponent<AvatarGestures>();
             Set(gestures, ("profile", settings.Profile), ("modelController", modelController), ("dialogProcessor", dialogProcessor));
             var (lengths, loops) = AnimatorBuilder.Measure(AvatarProfile.Parse(settings.Profile.text));
@@ -161,6 +166,9 @@ namespace SrdCompanion.Editor
             }
             serializedGestures.ApplyModifiedPropertiesWithoutUndo();
             UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, gestures.Register);
+            UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, activity.Setup);
+            // 待機のモードは gestures.Register が登録するので、そのあとに日課を始める。
+            UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, routine.Setup);
             UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, framing.Frame);
             UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, lookAt.Setup);
             UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, fit.Fit);
@@ -205,7 +213,7 @@ namespace SrdCompanion.Editor
         // ELF-MN1 の表示は Sony の SRD プラグインの PortraitSRDisplayManager に任せる（同梱の Quickstart のとおり、プレハブを
         // そのまま置く）。接続はサンプルと同じく手で行うので IsAutoConnectEnabled を切り、つながるまでは無効にしておく
         // （SrdDisplaySwitch）。アバターの大きさと位置は、読み込まれたときに SrdViewSpaceFit が View Space に合わせる。
-        static (SRD.Core.PortraitSRDManager, SrdDisplaySwitch, SrdViewSpaceFit, SeatParts, Bounds sleepExtent, float sleepGround) AddSpatialRealityDisplay(Camera camera, Settings settings)
+        static (SRD.Core.PortraitSRDManager, SrdDisplaySwitch, SrdViewSpaceFit, SeatParts, Bounds sleepExtent, float sleepGround) AddSpatialRealityDisplay(Camera camera, Settings settings, AvatarActivity activity)
         {
             var srdPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(SrdManagerPrefabPath)
                 ?? throw new InvalidOperationException($"SRD プラグインのプレハブ {SrdManagerPrefabPath} を読めない");
@@ -238,7 +246,7 @@ namespace SrdCompanion.Editor
                 ("seatedExtent", measured.seatedExtent),
                 ("seatedCenter", measured.seatedCenter),
                 ("seatedLoopExtent", measured.seatedLoopExtent),
-                ("loopStates", measured.loopStates),
+                ("activity", activity),
                 ("sleepExtent", measured.sleepExtent),
                 ("sleepGround", measured.sleepGround));
             Transform cameraPoint = null;
@@ -276,7 +284,7 @@ namespace SrdCompanion.Editor
         // CinemachineRotationComposer と CinemachineGroupFraming を付け、CinemachineTargetGroup（メンバーは AvatarSeat が
         // アバターを読み込んだあとに入れる）を撮る。Group Framing、Rotation Composer、Brain の設定は、どれも Cinemachine の既定値の
         // まま使う。
-        static AvatarSeat AddSeat(SeatParts parts, CameraFraming framing, CompanionScreen screen, CinemachineBrain brain, ScreenRoom screenRoom)
+        static AvatarSeat AddSeat(SeatParts parts, AvatarActivity activity, CameraFraming framing, CompanionScreen screen, CinemachineBrain brain, ScreenRoom screenRoom)
         {
             var targetGroup = new GameObject("SeatedTargetGroup").AddComponent<CinemachineTargetGroup>();
             var seatedCamera = new GameObject("SeatedCamera").AddComponent<CinemachineCamera>();
@@ -286,8 +294,8 @@ namespace SrdCompanion.Editor
             seatedCamera.gameObject.SetActive(false);
             var seat = new GameObject(nameof(AvatarSeat)).AddComponent<AvatarSeat>();
             Set(seat,
-                ("seatedStates", parts.SeatedStates),
-                ("loopStates", parts.LoopStates),
+                ("hasSeat", parts.SeatedStates.Length > 0),
+                ("activity", activity),
                 ("furniture", parts.Furniture),
                 ("seatPoint", parts.SeatPoint),
                 ("cameraPoint", parts.CameraPoint),
@@ -348,16 +356,13 @@ namespace SrdCompanion.Editor
             return new ScreenRoom { Presence = screenPresence, Room = screenRoom, Watcher = screenWatcher, BoxMin = boxMin, BoxMax = boxMax };
         }
 
-        // 会話が無い間の寝る動き（Item 69）。端末の画面で寝ている間は、ELF-MN1 と同じ部屋（AddScreenRoom）を、
-        // ELF-MN1 の見る人の既定の位置から見る。
-        static AvatarSleep AddSleep(Settings settings, ChatdollKit.AIAvatar aiAvatar, ModelController modelController, CameraFraming framing, Camera camera, SrdViewSpaceFit fit, Bounds sleepExtent, float sleepGround, ScreenRoom screenRoom)
+        // 端末の画面で寝ている間は、ELF-MN1 と同じ部屋（AddScreenRoom）を、ELF-MN1 の見る人の既定の位置から見る（Item 69）。
+        static AvatarSleep AddSleep(Settings settings, AvatarActivity activity, CameraFraming framing, Camera camera, SrdViewSpaceFit fit, Bounds sleepExtent, float sleepGround, ScreenRoom screenRoom)
         {
             var sleep = new GameObject(nameof(AvatarSleep)).AddComponent<AvatarSleep>();
             Set(sleep,
-                ("aiAvatar", aiAvatar),
-                ("modelController", modelController),
-                ("hasSleep", AvatarProfile.Parse(settings.Profile.text).sleepMixes.Length > 0),
-                ("sleepStates", AvatarProfile.Parse(settings.Profile.text).sleepMixes.SelectMany(m => m.HasSequence ? new[] { m.IntroState, m.name, m.OutroState } : new[] { m.name }).ToArray()),
+                ("activity", activity),
+                ("hasSleep", AvatarProfile.Parse(settings.Profile.text).Sequences.Any(a => a.groundAtFeet)),
                 ("fit", fit),
                 ("framing", framing),
                 ("screenCamera", camera),
@@ -421,7 +426,7 @@ namespace SrdCompanion.Editor
             var layer = LayerMask.NameToLayer(FurnitureLayer);
             if (layer < 0) throw new InvalidOperationException($"レイヤー {FurnitureLayer} が ProjectSettings/TagManager.asset にない");
             var furniture = new GameObject("Furniture").transform;
-            if (AvatarProfile.Parse(settings.Profile.text).gestures.Any(g => g.seated))
+            if (AvatarProfile.Parse(settings.Profile.text).Sequences.Any(a => a.seated))
                 return (furniture, AddSeatPoint(furniture, layer));
             var chair = Child(furniture, "Chair", layer);
             Cube(chair, "Seat", new Vector3(0.3f, 0.435f, 0f), new Vector3(0.34f, 0.03f, 0.39f), layer);
@@ -501,7 +506,7 @@ namespace SrdCompanion.Editor
             // VRSuya の .mat のまま _MainTex が無い。
             foreach (var renderer in prop.GetComponentsInChildren<Renderer>(true))
                 foreach (var material in renderer.sharedMaterials)
-                    if (material == null || (root == AnimatorBuilder.SleepPropRoot && material.mainTexture == null))
+                    if (material == null || (root == TexturedPropRoot && material.mainTexture == null))
                         throw new InvalidOperationException($"家具（{root}）の {renderer.name} のマテリアル {material?.name ?? "（無し）"} にテクスチャが無い（assets.txt と素材リポジトリの booth/）");
             return prop;
         }
@@ -613,22 +618,17 @@ namespace SrdCompanion.Editor
                 instance.ShowMeshes();
                 var profile = AvatarProfile.Parse(settings.Profile.text);
                 profile.Apply(instance.gameObject);
-                var seated = profile.gestures.Where(g => g.seated).ToArray();
-                var layered = seated.Where(g => g.layer).Select(g => g.name).ToArray();
-                if (layered.Length > 0)
-                    throw new InvalidOperationException($"seated の身振り {string.Join("、", layered)} が layer（加算のレイヤー）になっている。座る身振りはベースのレイヤーにだけ置ける");
+                var seated = profile.Sequences.Where(a => a.seated).ToArray();
+                var sleeps = profile.Sequences.Where(a => a.groundAtFeet).ToArray();
                 // 座る身振りの状態とクリップ。Intro と Outro があれば、Intro、Loop、Outro の 3 つ（AnimatorBuilder.AddSequence）。
-                var seatedStates = seated.SelectMany(g => g.HasSequence
-                    ? new[] { (state: g.IntroState, clip: g.intro, motion: g), (state: g.name, clip: g.clip, motion: g), (state: g.OutroState, clip: g.outro, motion: g) }
-                    : new[] { (state: g.name, clip: g.clip, motion: g) }).ToArray();
-                // 寝るクリップ（Item 69）も、立っている範囲に数えない。横になった姿勢で範囲が横に広がり、既定の倍率が変わるため。
-                // 家具のクリップ（同期レイヤーのモーション。抱き枕の Sleeping と、座る身振りの Working の *_Object）も数えない。
+                var seatedStates = seated.SelectMany(a => new[] { (state: a.IntroState, clip: a.intro, activity: a), (state: a.LoopState, clip: a.loop, activity: a), (state: a.OutroState, clip: a.outro, activity: a) }).ToArray();
+                // アクティビティ（座る、寝るなど。Item 74）のクリップは、立っている範囲に数えない。座る姿勢は椅子の上にあり、横になった
+                // 姿勢は範囲が横に広がり、既定の倍率が変わるため。家具のクリップ（同期レイヤーのモーション）も数えない。
                 // Humanoid の曲線が無いクリップを SampleAnimation で当てると、アバターの最低点が -0.73 m になり、立ち姿が箱の床から
                 // 浮いた（ビルド 503）。
-                var skipClips = seatedStates.Select(s => s.clip)
-                    .Concat(profile.sleepMixes.SelectMany(m => m.HasSequence ? new[] { m.intro, m.clip, m.outro } : new[] { m.clip }))
+                var skipClips = profile.Sequences.SelectMany(a => new[] { a.intro, a.loop, a.outro })
                     .Select(AnimatorBuilder.Load)
-                    .Concat(profile.sleepMixes.Concat(seated).Where(m => m.HasProp).SelectMany(m => new[] { m.introObject, m.clipObject, m.outroObject }).Select(AnimatorBuilder.LoadObject))
+                    .Concat(profile.Sequences.Where(a => a.HasProp).SelectMany(a => new[] { a.introObject, a.loopObject, a.outroObject }).Select(AnimatorBuilder.LoadObject))
                     .ToArray();
                 foreach (var (_, clip, _) in seatedStates) CheckSeatedImport(clip);
                 // 家具の大きさは変えない。VRSuya のアバター別のプレハブは、Offset でそのアバターの大きさに合わせてあり、
@@ -651,7 +651,7 @@ namespace SrdCompanion.Editor
                 // 空の Transform を渡し、ルートの座標の範囲を得る。
                 var sleepExtent = new Bounds();
                 var sleepGround = 0f;
-                if (profile.sleepMixes.Length > 0)
+                if (sleeps.Length > 0)
                 {
                     var origin = new GameObject("SleepMeasureOrigin").transform;
                     origin.SetPositionAndRotation(instance.transform.position, instance.transform.rotation);
@@ -665,12 +665,10 @@ namespace SrdCompanion.Editor
                         {
                             var bounds = new Bounds();
                             var footMin = float.MaxValue;
-                            foreach (var motion in profile.sleepMixes)
+                            foreach (var sleep in sleeps)
                             {
-                                var param = profile.BaseParamOf(motion);
-                                var states = motion.HasSequence
-                                    ? new[] { (motion.IntroState, AnimatorBuilder.Load(motion.intro), param), (motion.name, AnimatorBuilder.Load(motion.clip), param), (motion.OutroState, AnimatorBuilder.Load(motion.outro), param) }
-                                    : new[] { (motion.name, AnimatorBuilder.Load(motion.clip), param) };
+                                var param = profile.BaseParamOf(sleep);
+                                var states = new[] { (sleep.IntroState, AnimatorBuilder.Load(sleep.intro), param), (sleep.LoopState, AnimatorBuilder.Load(sleep.loop), param), (sleep.OutroState, AnimatorBuilder.Load(sleep.outro), param) };
                                 var measured = SrdViewSpaceFit.MeasureSeated(instance.gameObject, origin, origin, states);
                                 if (bounds.size == Vector3.zero) bounds = measured.bounds;
                                 else bounds.Encapsulate(measured.bounds);
@@ -682,9 +680,9 @@ namespace SrdCompanion.Editor
                         Debug.Log($"[SRD] 寝るクリップの範囲を数えた（抱き枕なし）: {sleepExtent.size:F3} m（最小 {sleepExtent.min:F3}、最大 {sleepExtent.max:F3}。アバターのルートの座標）、足の最低点 {sleepGround:F3} m");
                         // 抱き枕（Item 69）を、実行時と同じくアバターのルートの直下に置き、同期レイヤーで動かしたまま数える。
                         // 抱き枕を範囲に含めないと、ELF-MN1 の箱と端末の画面の部屋の壁に、抱き枕が掛かる。
-                        if (profile.sleepMixes.Any(m => m.HasProp))
+                        if (sleeps.Any(a => a.HasProp))
                         {
-                            prop = AddProp(settings.AvatarName, LayerMask.NameToLayer(FurnitureLayer), AnimatorBuilder.SleepPropRoot);
+                            prop = AddProp(settings.AvatarName, LayerMask.NameToLayer(FurnitureLayer), sleeps.First(a => a.HasProp).prop);
                             prop.transform.SetParent(instance.transform, false);
                             animator.Rebind();
                             (sleepExtent, _) = MeasureSleep();
@@ -706,9 +704,9 @@ namespace SrdCompanion.Editor
                 // 表情は、上で全部を 100 にしたまま数える。
                 // 両手と頭（字幕の帯とカメラの初めの位置）と、ELF-MN1 で寄せる倍率の範囲は、座って作業している Loop の姿勢だけで数える。
                 // 家具（VRSuya の Working の木）は、このアバターの複製に置かないので、範囲に入らない。
-                var loopStates = seated.Select(g => g.name).ToArray();
+                var loopStates = seated.Select(a => a.LoopState).ToArray();
                 var (seatedExtent, seatedLoopExtent, seatedCenter, hands, head, headRadius, _) = SrdViewSpaceFit.MeasureSeated(instance.gameObject, furniture, seatPoint,
-                    seatedStates.Select(s => (s.state, AnimatorBuilder.Load(s.clip), profile.BaseParamOf(s.motion))), loopStates);
+                    seatedStates.Select(s => (s.state, AnimatorBuilder.Load(s.clip), profile.BaseParamOf(s.activity))), loopStates);
                 Debug.Log($"[SRD] 座る身振りの範囲を数えた（ビルド時、{watch.ElapsedMilliseconds} ms）: {seatedExtent.size:F3} m（最小 {seatedExtent.min:F3}、最大 {seatedExtent.max:F3}、座ったアバターの中ほど {seatedCenter:F3}、"
                     + $"Loop だけの範囲 {seatedLoopExtent.size:F3} m（最小 {seatedLoopExtent.min:F3}、最大 {seatedLoopExtent.max:F3}）、両手の中ほど {hands:F3}、Head {head:F3}、Head の Radius {headRadius:F3}。家具の根の座標）");
                 return (extent, seatedExtent, seatedLoopExtent, seatedCenter, seatedStates.Select(s => s.state).ToArray(), loopStates, hands, head, headRadius, sleepExtent, sleepGround);
@@ -747,11 +745,35 @@ namespace SrdCompanion.Editor
         }
 
         // 視線と上半身の向きは AvatarLookAt（Final IK の LookAtIK）が決め、VRMLookAtHead の Target も入れる。
-        static AvatarLookAt AddLookAt(Camera camera, SRD.Core.PortraitSRDManager srdManager, Settings settings)
+        static AvatarLookAt AddLookAt(Camera camera, SRD.Core.PortraitSRDManager srdManager, Settings settings, AvatarActivity activity)
         {
             var lookAt = new GameObject(nameof(AvatarLookAt)).AddComponent<AvatarLookAt>();
-            Set(lookAt, ("screenCamera", camera), ("srdManager", srdManager), ("profile", settings.Profile));
+            Set(lookAt, ("screenCamera", camera), ("srdManager", srdManager), ("profile", settings.Profile), ("activity", activity));
             return lookAt;
+        }
+
+        // 会話の無い間の日課（Item 74）。IMERIS.json の routine の分を秒にして渡す。確認のときは RoutineCheck.Shorten が縮める。
+        static AvatarRoutine AddRoutine(Settings settings, GameObject avatar, AIAvatar aiAvatar, ModelController modelController, AvatarActivity activity)
+        {
+            var profile = AvatarProfile.Parse(settings.Profile.text);
+            var unknown = profile.routine.Where(s => !profile.Sequences.Any(a => a.id == s.activity)).Select(s => s.activity).ToArray();
+            if (unknown.Length > 0) throw new InvalidOperationException($"routine の activity {string.Join("、", unknown)} が activities に無い（Intro、Loop、Outro のあるものだけを書ける）");
+            var routine = avatar.AddComponent<AvatarRoutine>();
+            Set(routine, ("aiAvatar", aiAvatar), ("modelController", modelController), ("activity", activity));
+            var serialized = new SerializedObject(routine);
+            var steps = serialized.FindProperty("steps");
+            steps.arraySize = profile.routine.Length;
+            for (var i = 0; i < profile.routine.Length; i++)
+            {
+                var step = profile.routine[i];
+                var element = steps.GetArrayElementAtIndex(i);
+                element.FindPropertyRelative("activity").stringValue = step.activity;
+                element.FindPropertyRelative("minSeconds").floatValue = step.minutes * 60f;
+                element.FindPropertyRelative("maxSeconds").floatValue = Mathf.Max(step.minutes, step.maxMinutes) * 60f;
+                element.FindPropertyRelative("finishOnWake").boolValue = step.finishOnWake;
+            }
+            serialized.ApplyModifiedPropertiesWithoutUndo();
+            return routine;
         }
 
         // uLipSyncHelper.ConfigureViseme は、実行時には口の形と BlendShape の対応だけを作り、uLipSync 本体と
