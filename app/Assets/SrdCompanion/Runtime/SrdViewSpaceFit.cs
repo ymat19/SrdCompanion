@@ -150,7 +150,7 @@ namespace SrdCompanion
             // 同じ OnSRDManagerReadyEvent で先に SrdDisplaySwitch.OnReady が切断していたら、部屋を当てない。
             if (avatar == null || !manager.IsConnectionActive) return;
             var (min, max) = ViewSpaceBox();
-            Arrange(manager.Presence, min, max, DefaultWatcher());
+            Arrange(manager.Presence, min, max, DefaultWatcher(manager.Presence));
         }
 
         Transform defaultWatcher;
@@ -159,10 +159,9 @@ namespace SrdCompanion
         // SRDCameras.WatcherCameraObject を使わないのは、それが WatcherAnchor の子で、顔の追跡はアンカーの方を動かすため、
         // localPosition がいつも原点になるからである。見る人がパネルの面上にいる計算になり、Solve の倍率が 0 から NaN になって、
         // ELF-MN1 も端末の画面も描けなくなった（ビルド 528）。
-        Transform DefaultWatcher()
+        Transform DefaultWatcher(Transform p)
         {
             if (defaultWatcher == null) defaultWatcher = new GameObject("DefaultWatcher").transform;
-            var p = manager.Presence;
             defaultWatcher.SetParent(p, false);
             var toPresence = Quaternion.Inverse(p.localRotation);
             defaultWatcher.SetLocalPositionAndRotation(toPresence * screenWatcher.localPosition / p.localScale.x, toPresence * screenWatcher.localRotation);
@@ -178,7 +177,8 @@ namespace SrdCompanion
         }
 
         // presence と箱を、Apply の中で求めずに引数で受ける。エディタでは接続できず Apply が戻るので、ローカルで ELF-MN1 の部屋を
-        // 描いて確認するときは、プレハブの Presence と機器の寸法で、リフレクションで呼ぶ。
+        // 描いて確認するときは、プレハブの Presence と機器の寸法で、リフレクションで呼ぶ。見る人には、実機と同じ DefaultWatcher に
+        // その Presence を渡した値を渡す（プレハブの WatcherAnchor を渡した確認では、ビルド 528 の NaN を見つけられなかった）。
         void Arrange(Transform arrangedPresence, Vector3 min, Vector3 max, Transform arrangedWatcher)
         {
             connected = arrangedPresence != screenPresence;
