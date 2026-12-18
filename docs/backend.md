@@ -406,9 +406,25 @@ relay は、Exa の MCP サーバー（https://mcp.exa.ai/mcp ）に API キー�
 | 接続が拒否される（127.0.0.1） | 5 秒 | 1.4〜1.7 秒 | Claude は WebFetch で tenki.jp、Google、Yahoo を直接読み、10.4〜12.6 秒で答えた。「明日って雨降る？」は全国の概況だけを答え、地域ごとの予報は分からなかったと答えた |
 | 応答しない（10.255.255.1） | 35 秒 | 3 問のうち 1 問は 1 文目まで 24.1 秒、ほかの 2 問は 1.5 秒と 1.6 秒 | 1 文目まで 2.2〜24.9 秒、全体 12.6〜35.5 秒。「明日って雨降る？」は 35.5 秒で、アプリの 30 秒を超え、research: denied が 2 回出た |
 
-応答しない状態で遅れた原因は、予備の Claude Code のプロセスが Exa への接続を待っている間に要求が来て、その接続のタイムアウトまで待たされたためと考えている（仮説。Claude Code の MCP の接続のタイムアウトの値は確認していない）。この状態への対策は入れていない。
+応答しない状態で遅れたのは、Claude Code が、options.mcpServers の HTTP のサーバーが接続するか失敗するまで、最初のターンを待たせるためである。Agent SDK のドキュメント（https://code.claude.com/docs/en/agent-sdk/mcp の Connection timing）は、この待ちを「Until the server connects or fails. The connection times out after `MCP_TIMEOUT`」と書き、MCP_TIMEOUT の既定値は 30000 ミリ秒である（https://code.claude.com/docs/en/env-vars ）。ローカルで、relay と同じ設定の Claude Code に「OK とだけ答えて。」を送ると、応答しない状態では init のメッセージが 29.99 秒後に届き（mcp_servers の exa は pending）、最初の文は 32.16 秒だった。予備のプロセスは前の要求のあとに起動するので、6 秒後の要求は約 24 秒待った。
 
-どちらの状態でも、relay のログに、Exa に接続できなかったことを示す行は出なかった。Exa が使えているかは、次のどちらかで確認する。
+relay は、RESEARCH_MODES の exa で、Claude Code に CLAUDE_CODE_MCP_STARTUP_WAIT_MS=0 を渡す（ClaudeAgentOptions の env）。この変数は「Set to `0` to skip that wait」（同じ Connection timing の節。Claude Code 2.1.274 以降）で、接続できていないターンは Exa の検索なしで答える。また、Claude Code の init のメッセージの mcp_servers に connected でないサーバーがあれば、relay のログに「research: MCP server exa is pending」のような WARNING を出す（会話の無い起動時の確認では出さない。接続の直後に送るので、Exa に接続できていても pending になる）。
+
+2026-12-18 10:25〜10:40 JST に、ローカルで同じ条件で測った結果は次のとおりである。
+
+| 状態 | 項目 | 変更前（a093270） | 変更後 |
+|---|---|---|---|
+| 応答しない | health の claude が ok になるまで | 35 秒 | 5 秒 |
+| 応答しない | 6 問の 1 文目 | 1.2〜24.7 秒 | 1.15〜1.97 秒（2 巡） |
+| 応答しない | 6 問の全体 | 1.7〜28.6 秒 | 1.4〜13.2 秒（2 巡） |
+| 応答しない | relay のログの WARNING | 0 行 | 要求ごとに 1 行（6 問で 6 行） |
+| 通常 | 雑談 8 個の 1 文目の中央値 | 1.20 秒 | 1.18 秒 |
+| 通常 | 調べる 10 問 | — | 10 問とも web_search_exa を 1 回使い、全体 3.6〜5.6 秒。WARNING は 0 行 |
+| 通常 | 会話を切り替えて resume した直後の調べる質問（3 回） | — | 3 回とも web_search_exa を使った。WARNING は 0 行 |
+
+応答しない状態でも、調べる質問では、Claude は WebFetch でサイトを直接読んで答える（上の表の「接続が拒否される」と同じ動作）。
+
+Exa に接続できないときは、上の WARNING が relay のログに出る。Exa が使えているかは、ほかに次のどちらかでも確認できる。
 
 - relay のコンテナから、Exa の MCP サーバーのツールの一覧を取得する。`200 True` 以外なら、Exa に接続できていないか、web_search_exa の名前が変わっている。relay.py の RESEARCH_MODES の exa の allowed_tools は、mcp__exa__web_search_exa を名前で書いている。
 

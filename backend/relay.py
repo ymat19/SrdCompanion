@@ -11,8 +11,8 @@ import time
 import uuid
 
 from claude_agent_sdk import (
-    ClaudeAgentOptions, ClaudeSDKClient, HookMatcher, ResultMessage, StreamEvent, get_session_info, list_sessions,
-    tag_session,
+    ClaudeAgentOptions, ClaudeSDKClient, HookMatcher, ResultMessage, StreamEvent, SystemMessage, get_session_info,
+    list_sessions, tag_session,
 )
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import StreamingResponse
@@ -40,6 +40,10 @@ RESEARCH_MODES = {
         "tools": ["WebFetch"],
         "allowed_tools": ["WebFetch", "mcp__exa__web_search_exa"],
         "mcp_servers": {"exa": {"type": "http", "url": "https://mcp.exa.ai/mcp"}},
+        # Claude Code は、options.mcpServers の HTTP のサーバーが接続するか失敗するまで、最初のターンを待たせる（Agent SDK の
+        # ドキュメントの Connection timing。失敗までは MCP_TIMEOUT の 30 秒）。Exa が応答しないと、雑談でも 30 秒待つので、
+        # 待たずに始め、接続できていないターンは Exa の検索なしで答えさせる。
+        "env": {"CLAUDE_CODE_MCP_STARTUP_WAIT_MS": "0"},
     },
 }
 research_mode = os.environ.get("RELAY_RESEARCH", "")
@@ -393,6 +397,12 @@ async def answer(system: str, prompt: str, model: str, conversation: str | None 
                 await client.query(prompt)
                 async for message in client.receive_response():
                     session = getattr(message, "session_id", None) or session
+                    # 起動時の確認（会話の無い要求）は、接続の直後に送るので、接続中の pending を数えない。
+                    if conversation and isinstance(message, SystemMessage) and message.subtype == "init":
+                        # Claude Code は MCP サーバーに接続できなくてもエラーにせず、そのツールなしで答える。
+                        for server in (message.data or {}).get("mcp_servers") or []:
+                            if server.get("status") != "connected":
+                                logger.warning("research: MCP server %s is %s", server.get("name"), server.get("status"))
                     if isinstance(message, StreamEvent):
                         event = message.event
                         if event.get("type") == "content_block_delta" and event["delta"].get("type") == "text_delta":
