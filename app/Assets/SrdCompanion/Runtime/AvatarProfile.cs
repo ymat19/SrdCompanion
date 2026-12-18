@@ -19,9 +19,10 @@ namespace SrdCompanion
 
         // ChatdollKit の AIAvatar が Sleep のモード（会話が終わって idleTimeout の秒数が経ったとき）の間に回す待機（Item 69）。
         // ModelController.AddIdleAnimation の mode "sleep" に登録する（ChatdollKit の README の Idle Animations の例）。
+        // 表情は登録しない。README の「表情と身振りは、LLM が返答に付けるタグで指定し」のとおり、寝ている間も表情は Neutral の
+        // ままにし、ChatdollKit の VRMFaceExpressionProxy が Neutral の間に続けるまばたきを止めない（README の「待機中は、呼吸、
+        // まばたき、視線の動きを続ける」）。
         public Motion[] sleepMixes = Array.Empty<Motion>();
-        // Sleep のモードの間の表情（faces の名前）。ModelController.AddIdleFace で mode "sleep" に登録する。空なら当てない。
-        public string sleepFace;
 
         // 返答のタグ [anim:名前] で動かす身振り。layer が true のものは、待機に重ねる加算のレイヤーに置く
         // （Anime Girl Idle Animations の Readme の「Animation Layers in additive mode」の使い方）。

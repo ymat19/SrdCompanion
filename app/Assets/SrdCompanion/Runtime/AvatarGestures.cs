@@ -46,7 +46,6 @@ namespace SrdCompanion
                 modelController.RegisterAnimation(motion.name, new ChatdollKit.Model.Animation(AnimatorBuilderNames.ParameterName, settings.BaseParamOf(motion), Duration(motion)));
                 modelController.AddIdleAnimation(motion.name, Duration(motion), mode: AvatarSleep.SleepMode);
             }
-            if (!string.IsNullOrEmpty(settings.sleepFace)) modelController.AddIdleFace(AvatarSleep.SleepMode, settings.sleepFace);
             foreach (var motion in settings.gestures)
             {
                 var animation = motion.layer
