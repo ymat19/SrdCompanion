@@ -299,14 +299,15 @@ namespace SrdCompanion
         // いまのアクティビティの番号（activityIds の中）。立っているときは -1。
         int CurrentIndex() => activity.Ready ? System.Array.IndexOf(activityIds, activity.Current.id) : -1;
 
-        // 横になる Loop では、頭から腰まで（Head の骨の側の範囲の端から Hips の骨まで。frame の x）を対象にする。脚は窓の横へ出る
-        // （リファレンスは VRSuya の BOOTH の寝るモードの絵と、Pokémon Sleep の App Store の画面）。
+        // 横になる Loop では、頭から膝まで（Head の骨の側の範囲の端から、左右の LowerLeg の骨の中ほどまで。frame の x）を対象にする。
+        // 脚の先は窓の横へ出る（リファレンスは VRSuya の BOOTH の寝るモードの絵と、Pokémon Sleep の App Store の画面）。設計書の
+        // 「頭から腰まで」では、胴と抱き枕が窓の端で切れた（ローカルの確認。コーディネーターの指示で修正した）。
         bool HeadToHips(out float lo, out float hi)
         {
             (lo, hi) = (0f, 0f);
             if (arrangedIndex < 0 || !InLoop() || !activity.Current.groundAtFeet || bones == null) return false;
             var toFrame = Quaternion.Inverse(frame);
-            var hips = (toFrame * bones.GetBoneTransform(HumanBodyBones.Hips).position).x;
+            var hips = (toFrame * (bones.GetBoneTransform(HumanBodyBones.LeftLowerLeg).position + bones.GetBoneTransform(HumanBodyBones.RightLowerLeg).position) / 2f).x;
             var head = (toFrame * bones.GetBoneTransform(HumanBodyBones.Head).position).x;
             (lo, hi) = head > hips ? (hips, loopMax[arrangedIndex].x) : (loopMin[arrangedIndex].x, hips);
             return true;
