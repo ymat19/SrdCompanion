@@ -62,6 +62,13 @@ namespace SrdCompanion
         // SRDManagerBase.OnFaceTrackStateEvent が true を通知した最後の時刻。
         float lastFaceTracked = float.MinValue;
         bool? wasPresent;
+        // 人の状態を LLM に渡すための記録（ELF-MN1 に接続している間だけ）。接続が変わるたびに数え直す。
+        bool wasConnected;
+        bool presentOnRecord;
+        float presentSince;
+        float absentSince;
+        // 人が来る前にいなかった秒。接続してから最初に人が来るまでは、接続からの秒。
+        float lastAbsentSeconds = -1f;
         bool wasQuiet;
         float quietStartOffset;
         float quietEndOffset;
@@ -120,6 +127,15 @@ namespace SrdCompanion
             if (wasSleeping) Debug.Log("[ProactiveSpeech] 利用者が話したので、自発的な発話を再開する");
         }
 
+        // server.py の PROACTIVE_SIGNAL_PATTERN が読む " present=<人が来てからの秒> absent=<来る前にいなかった秒>"。人が来たのか、前から
+        // いたのかを、LLM に伝える（オーナーの「人が今来たのか、元からいたのか」）。ELF-MN1 に接続していない間は、人の検出が無いので付けない。
+        string PresenceSuffix(float now, bool connected)
+        {
+            if (!connected) return "";
+            var text = $" present={Mathf.RoundToInt(now - presentSince)}";
+            return lastAbsentSeconds >= 0f ? text + $" absent={Mathf.RoundToInt(lastAbsentSeconds)}" : text;
+        }
+
         void Update()
         {
             var now = Time.unscaledTime;
@@ -136,6 +152,26 @@ namespace SrdCompanion
             var connected = srdManager.IsConnectionActive;
             var present = !connected || now - lastFaceTracked <= presenceTimeout;
             var quiet = !connected && inQuietTime;
+            if (connected != wasConnected)
+            {
+                wasConnected = connected;
+                presentOnRecord = false;
+                absentSince = presentSince = now;
+                lastAbsentSeconds = -1f;
+            }
+            if (connected && present != presentOnRecord)
+            {
+                presentOnRecord = present;
+                if (present)
+                {
+                    presentSince = now;
+                    lastAbsentSeconds = now - absentSince;
+                }
+                else
+                {
+                    absentSince = now;
+                }
+            }
             if (wasPresent != present)
             {
                 if (connected || wasPresent != null) Debug.Log($"[ProactiveSpeech] {(present ? "人がいる" : "人がいない")} {clock:HH:mm:ss}（ELF-MN1 に接続 {connected}）");
@@ -155,10 +191,10 @@ namespace SrdCompanion
             if (clock >= nextLong && !quiet && present)
             {
                 // 話さない時間帯に過ぎた分は、時間帯を出てから、この 1 回だけ話す。
-                Debug.Log($"[ProactiveSpeech] 長い間隔が来たので、合図を送る（予定 {nextLong:HH:mm:ss}、現在 {clock:HH:mm:ss}）");
+                Debug.Log($"[ProactiveSpeech] 長い間隔が来たので、合図を送る（予定 {nextLong:HH:mm:ss}、現在 {clock:HH:mm:ss}。人の状態「{PresenceSuffix(now, connected).Trim()}」）");
                 ArmLong();
                 idleSince = now;
-                aiAvatar.Chat(LongSignal);
+                aiAvatar.Chat(LongSignal + PresenceSuffix(now, connected));
                 return;
             }
             if (now - idleSince < interval) return;
@@ -167,8 +203,8 @@ namespace SrdCompanion
             idleSince = now;
             interval = UnityEngine.Random.Range(intervalMin, intervalMax);
             if (now - lastUserSpeech >= sleepAfter) return;
-            Debug.Log($"[ProactiveSpeech] 無音が続いたので、合図を送る（最後の発話から {now - lastUserSpeech:F0} 秒。次の間隔 {interval:F0} 秒）");
-            aiAvatar.Chat(Signal);
+            Debug.Log($"[ProactiveSpeech] 無音が続いたので、合図を送る（最後の発話から {now - lastUserSpeech:F0} 秒。次の間隔 {interval:F0} 秒。人の状態「{PresenceSuffix(now, connected).Trim()}」）");
+            aiAvatar.Chat(Signal + PresenceSuffix(now, connected));
         }
     }
 }
