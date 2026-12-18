@@ -21,7 +21,9 @@ namespace SrdCompanion
         [SerializeField] string[] seatedStates;
         [SerializeField] Transform furniture;
         [SerializeField] Transform seatPoint;
-        // 机の奥の端の中ほどの真上で、座った姿勢の Head の骨の高さに Head の Radius を足した点（家具の根の子）。
+        // 座っている間の端末の画面のカメラの見下ろしの角度。App Store の gogh の掲載の 1 枚目に合わせて決めた値で、既製品の既定値ではない。
+        const float SeatedCameraPitch = 30f;
+        // 机の奥の端の中ほどの真上で、座った姿勢の Head の骨の高さに Head の Radius を足した点（家具の根の子）。高さだけを使う。
         [SerializeField] Transform cameraPoint;
         // キーボードを置く点（天板の上面で、座った姿勢の両手の真下。家具の根の子）。字幕の帯の上端の線の基準にする。
         [SerializeField] Transform keyboardPoint;
@@ -134,7 +136,14 @@ namespace SrdCompanion
             room.LightFurniture(furniture);
             furniture.gameObject.SetActive(true);
 
-            seatedCamera.transform.SetPositionAndRotation(cameraPoint.position, Quaternion.LookRotation(seatPoint.position - cameraPoint.position));
+            // 初めの位置は、立っている間のカメラの方位から、群の中ほど（キーボードと頭の上端の中間の高さ）を SeatedCameraPitch 度
+            // 見下ろす点にする。向きと距離は Rotation Composer と Group Framing が決めるので、ここで決まるのは見下ろす角度だけである。
+            // 机の奥の端の真上（前の設計）からは、ほぼ真上から頭頂を撮り、顔が見えなかった（croaker の見た目のレビュー）。
+            var aim = keyboardPoint.position + Vector3.up * (cameraPoint.position.y - keyboardPoint.position.y) * 0.5f;
+            var flat = Vector3.ProjectOnPlane(brain.transform.position - aim, Vector3.up);
+            var pitch = SeatedCameraPitch * Mathf.Deg2Rad;
+            var start = aim + (flat.normalized * Mathf.Cos(pitch) + Vector3.up * Mathf.Sin(pitch)) * flat.magnitude;
+            seatedCamera.transform.SetPositionAndRotation(start, Quaternion.LookRotation(aim - start));
             seatedCamera.Lens = LensSettings.FromCamera(brain.GetComponent<Camera>());
             seatedCamera.gameObject.SetActive(true);
             brain.enabled = true;
