@@ -75,12 +75,13 @@ namespace SrdCompanion
                 Debug.Log($"[AvatarSleep] 待機のモード: {(sleeping ? SleepMode : "normal")}");
                 _ = modelController.ChangeIdlingModeAsync(sleeping ? SleepMode : "normal");
             }
-            // 座る身振りの AvatarSeat と同じく、寝る状態にいるか、寝る状態へ遷移している間を、横になっている間とする。寝る状態から
-            // 遷移し始めたら起きる。
+            // 寝る状態にいるか、寝る状態へ遷移している間を、横になっている間とする。座る身振りの AvatarSeat と違い、寝る状態から
+            // 抜ける遷移の間も横になっているとする。話しかけられて Loop から抜けるとき、0.5 秒のクロスフェードの間はまだ床の上に
+            // いるので、遷移の始まりで立っている構図に戻すと、端末の画面にアバターが映らなかった（Item 69 のレビュー）。
             var inTransition = animator.IsInTransition(0);
             var current = System.Array.IndexOf(sleepHashes, animator.GetCurrentAnimatorStateInfo(0).shortNameHash) >= 0;
             var next = inTransition && System.Array.IndexOf(sleepHashes, animator.GetNextAnimatorStateInfo(0).shortNameHash) >= 0;
-            var nowLying = next || (current && !inTransition);
+            var nowLying = current || next;
             if (nowLying != lying)
             {
                 lying = nowLying;
