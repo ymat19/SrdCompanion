@@ -45,6 +45,9 @@ namespace SrdCompanion
         bool connected;
         // 端末の画面に家具を出し、Cinemachine で撮っている間。
         bool onScreen;
+        // 端末の画面に出す部屋（Room.prefab の複製）と、そのスポットを向ける点。最初に座ったときに作る。
+        RoomFaces screenRoom;
+        Transform screenRoomWatcher;
 
         // AvatarBootstrap.AvatarReady から受ける。
         public void Setup(GameObject avatar)
@@ -144,6 +147,7 @@ namespace SrdCompanion
             var pitch = SeatedCameraPitch * Mathf.Deg2Rad;
             var start = aim + (flat.normalized * Mathf.Cos(pitch) + Vector3.up * Mathf.Sin(pitch)) * flat.magnitude;
             seatedCamera.transform.SetPositionAndRotation(start, Quaternion.LookRotation(aim - start));
+            ShowScreenRoom(start);
             seatedCamera.Lens = LensSettings.FromCamera(brain.GetComponent<Camera>());
             seatedCamera.gameObject.SetActive(true);
             brain.enabled = true;
@@ -151,8 +155,32 @@ namespace SrdCompanion
             onScreen = true;
         }
 
+        // 端末の画面にも、ELF-MN1 と同じ Room.prefab の床と壁を、座っている間だけ出す。部屋の無い Skybox を背にすると、カメラが
+        // 見下ろすほど Skybox の下の半球が単色に映り、見下ろさないと机の下の脚が宙に浮いて映った（croaker の見た目のレビュー）。
+        // 寸法は、ELF-MN1 の座っている間の部屋（View Space の箱 × SRDViewSpaceScale。ローカルの確認で幅 1.7、高さ 3.2、奥行 1.5 m）に
+        // そろえた。奥の壁は、カメラから見てアバターの向こう側に置く。
+        void ShowScreenRoom(Vector3 cameraAt)
+        {
+            var floor = new Vector3(keyboardPoint.position.x, seatPoint.position.y, keyboardPoint.position.z);
+            var away = Vector3.ProjectOnPlane(floor - cameraAt, Vector3.up).normalized;
+            if (screenRoom == null)
+            {
+                var anchor = new GameObject("ScreenRoom").transform;
+                screenRoom = Instantiate(room, anchor);
+                screenRoom.gameObject.SetActive(true);
+                screenRoomWatcher = new GameObject("ScreenRoomWatcher").transform;
+                screenRoomWatcher.SetParent(anchor, false);
+            }
+            var root = screenRoom.transform.parent;
+            root.SetPositionAndRotation(floor, Quaternion.LookRotation(away));
+            root.gameObject.SetActive(true);
+            screenRoomWatcher.position = cameraAt;
+            screenRoom.Fit(screenRoomWatcher, new Vector3(-0.9f, 0f, -0.75f), new Vector3(0.9f, 3.2f, 0.75f), 1f);
+        }
+
         void LeaveScreen(bool hideFurniture)
         {
+            if (screenRoom != null) screenRoom.transform.parent.gameObject.SetActive(false);
             brain.enabled = false;
             seatedCamera.gameObject.SetActive(false);
             framing.Restore();
