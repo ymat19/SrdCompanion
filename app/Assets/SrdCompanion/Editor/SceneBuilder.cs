@@ -162,6 +162,10 @@ namespace SrdCompanion.Editor
             UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, activity.Setup);
             // 待機のモードは gestures.Register が登録するので、そのあとに日課を始める。
             UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, routine.Setup);
+            // 服のギミック（Item 81）は、AvatarBootstrap が CompanionScreen.SetOutfits で服を選んだあとに、AvatarReady で始める。
+            var gimmicks = avatar.AddComponent<OutfitGimmicks>();
+            Set(gimmicks, ("screen", screen), ("aiAvatar", aiAvatar), ("activity", activity));
+            UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, gimmicks.Setup);
             UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, lookAt.Setup);
             UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, fit.Fit);
             UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, seat.Setup);

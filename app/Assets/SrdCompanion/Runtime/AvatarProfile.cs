@@ -175,8 +175,26 @@ namespace SrdCompanion
             public string[] nodes = Array.Empty<string>();
             // この服を着ている間だけ当てるモーフ。ほかの服のときは 0 に戻す。
             public OutfitMorph[] morphs = Array.Empty<OutfitMorph>();
+            // この服を着ている間だけ動かすギミック（OutfitGimmicks）。
+            public OutfitGimmick[] gimmicks = Array.Empty<OutfitGimmick>();
             // どこから取った値か。読む人のためだけの欄で、コードは使わない。
             public string source;
+        }
+
+        // 服のブレンドシェイプを、アプリの状態に合わせて 0 から 100 へ動かす（Item 81。ルームウェアの肩紐とニーハイのずれ）。
+        // VRChat では利用者が掴む、ジャンプするなどの操作で動かすので、アプリにある状態に置き換える。
+        [Serializable]
+        public sealed class OutfitGimmick
+        {
+            // ブレンドシェイプを持つメッシュのノード名と、ブレンドシェイプの名前。
+            public string mesh;
+            public string name;
+            // 0 から 100 まで動かす秒数（作者の .anim の長さ）。
+            public float seconds;
+            // 服を着た（または戻した）ときから、動かすまでの秒数の最小と最大。一様な乱数で決める。on が空のギミックだけが使う。
+            public float[] after = Array.Empty<float>();
+            // 動かす合図。"sleep_outro"（日課の sleep のアクティビティが Outro に入ったとき）。空なら after の時間で動かす。
+            public string on;
         }
 
         [Serializable]
@@ -199,23 +217,22 @@ namespace SrdCompanion
             }).ToArray();
         }
 
-        // outfit のノードだけを描画する。モーフは、available の全部の服のモーフを 0 に戻してから、outfit のものを当てる。
+        // outfit のノードだけを描画する。同じノードが 2 着に入っていても（Imeris_underwear_stocking など）、outfit に入っていれば
+        // 描画するので、服の並びの順で結果は変わらない。モーフは、available の全部の服のモーフを 0 に戻してから、outfit のものを当てる。
         public void Wear(GameObject avatar, Outfit outfit, Outfit[] available)
         {
             foreach (var other in available)
             {
+                foreach (var morph in other.morphs) SetMorph(avatar, morph, 0f);
                 foreach (var node in other.nodes)
                 {
                     foreach (var renderer in Find(avatar.transform, node).GetComponentsInChildren<Renderer>(true))
                     {
-                        renderer.enabled = other == outfit;
+                        renderer.enabled = outfit.nodes.Contains(node);
                     }
                 }
-                foreach (var morph in other.morphs)
-                {
-                    SetMorph(avatar, morph, other == outfit ? morph.weight : 0f);
-                }
             }
+            foreach (var morph in outfit.morphs) SetMorph(avatar, morph, morph.weight);
         }
 
         static void SetMorph(GameObject avatar, OutfitMorph morph, float weight)

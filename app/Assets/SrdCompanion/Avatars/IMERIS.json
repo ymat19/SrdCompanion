@@ -189,12 +189,258 @@
       "reason": "ツノと羽だけのメッシュ（頂点 1880 のうち 686 が Head、残りがすべて Wing_* の骨に乗り、ブレンドシェイプも Demon_horn_* と Demon_wing_* だけ）。オーナーの指摘で表示しない。"
     }
   ],
-  "defaultOutfit": "maid",
+  "defaultOutfit": "roomwear",
   "outfits": [
+    {
+      "id": "roomwear",
+      "label": "ルームウェア（グレー）",
+      "nodes": [
+        "innna",
+        "pants",
+        "cardigan",
+        "socks",
+        "shoes",
+        "Panties",
+        "necklace",
+        "accessory",
+        "glasses"
+      ],
+      "gimmicks": [
+        {
+          "mesh": "innna",
+          "name": "innna_.himo_L",
+          "seconds": 0.333,
+          "after": [
+            900,
+            1200
+          ]
+        },
+        {
+          "mesh": "socks",
+          "name": "socks_.zurashi",
+          "seconds": 0.167,
+          "on": "sleep_outro"
+        }
+      ],
+      "source": "あいかわらぼ「ギミック付きルームウェア #RelaxRoomWear (イメリス)」ver2.0.0（BOOTH 5106419）のプレハブ relax_RoomWear_IMERIS のメッシュ。ギミックの時間と速さは readme.txt と Shoulder strap_Anim、Socks_Anim の曲線。モーフの innna_.big 100 は、VRM の Imeris_body の胸に、インナーを合わせる値で、0 だと胸がインナーを突き抜ける（ローカルの再生モードのスクリーンショットで確認した）。",
+      "morphs": [
+        {
+          "mesh": "innna",
+          "name": "innna_.big",
+          "weight": 100.0
+        }
+      ]
+    },
+    {
+      "id": "roomwear_nocardigan",
+      "label": "ルームウェア（グレー・カーディガンなし）",
+      "nodes": [
+        "innna",
+        "pants",
+        "socks",
+        "shoes",
+        "Panties",
+        "necklace",
+        "accessory",
+        "glasses"
+      ],
+      "gimmicks": [
+        {
+          "mesh": "innna",
+          "name": "innna_.himo_L",
+          "seconds": 0.333,
+          "after": [
+            900,
+            1200
+          ]
+        },
+        {
+          "mesh": "socks",
+          "name": "socks_.zurashi",
+          "seconds": 0.167,
+          "on": "sleep_outro"
+        }
+      ],
+      "source": "あいかわらぼ「ギミック付きルームウェア #RelaxRoomWear (イメリス)」ver2.0.0（BOOTH 5106419）のプレハブ relax_RoomWear_IMERIS のメッシュ。カーディガン（cardigan）を外した組み合わせは、Expressions Menu の cardigan のトグルと同じ。ギミックの時間と速さは readme.txt と Shoulder strap_Anim、Socks_Anim の曲線。モーフの innna_.big 100 は、VRM の Imeris_body の胸に、インナーを合わせる値で、0 だと胸がインナーを突き抜ける（ローカルの再生モードのスクリーンショットで確認した）。",
+      "morphs": [
+        {
+          "mesh": "innna",
+          "name": "innna_.big",
+          "weight": 100.0
+        }
+      ]
+    },
+    {
+      "id": "roomwear_white",
+      "label": "ルームウェア（ホワイト）",
+      "nodes": [
+        "innna_white",
+        "pants_white",
+        "cardigan_white",
+        "socks_white",
+        "shoes_white",
+        "Panties_white",
+        "necklace_white",
+        "accessory_white",
+        "glasses_white"
+      ],
+      "gimmicks": [
+        {
+          "mesh": "innna_white",
+          "name": "innna_.himo_L",
+          "seconds": 0.333,
+          "after": [
+            900,
+            1200
+          ]
+        },
+        {
+          "mesh": "socks_white",
+          "name": "socks_.zurashi",
+          "seconds": 0.167,
+          "on": "sleep_outro"
+        }
+      ],
+      "source": "あいかわらぼ「ギミック付きルームウェア #RelaxRoomWear (イメリス)」ver2.0.0（BOOTH 5106419）のプレハブ relax_RoomWear_IMERIS のメッシュ。色違いは、白（white）と黒（black）のマテリアルを当てたメッシュの複製で、名前に _white を付けた。ギミックの時間と速さは readme.txt と Shoulder strap_Anim、Socks_Anim の曲線。モーフの innna_.big 100 は、VRM の Imeris_body の胸に、インナーを合わせる値で、0 だと胸がインナーを突き抜ける（ローカルの再生モードのスクリーンショットで確認した）。",
+      "morphs": [
+        {
+          "mesh": "innna_white",
+          "name": "innna_.big",
+          "weight": 100.0
+        }
+      ]
+    },
+    {
+      "id": "roomwear_white_nocardigan",
+      "label": "ルームウェア（ホワイト・カーディガンなし）",
+      "nodes": [
+        "innna_white",
+        "pants_white",
+        "socks_white",
+        "shoes_white",
+        "Panties_white",
+        "necklace_white",
+        "accessory_white",
+        "glasses_white"
+      ],
+      "gimmicks": [
+        {
+          "mesh": "innna_white",
+          "name": "innna_.himo_L",
+          "seconds": 0.333,
+          "after": [
+            900,
+            1200
+          ]
+        },
+        {
+          "mesh": "socks_white",
+          "name": "socks_.zurashi",
+          "seconds": 0.167,
+          "on": "sleep_outro"
+        }
+      ],
+      "source": "あいかわらぼ「ギミック付きルームウェア #RelaxRoomWear (イメリス)」ver2.0.0（BOOTH 5106419）のプレハブ relax_RoomWear_IMERIS のメッシュ。カーディガン（cardigan）を外した組み合わせは、Expressions Menu の cardigan のトグルと同じ。色違いは、白（white）と黒（black）のマテリアルを当てたメッシュの複製で、名前に _white を付けた。ギミックの時間と速さは readme.txt と Shoulder strap_Anim、Socks_Anim の曲線。モーフの innna_.big 100 は、VRM の Imeris_body の胸に、インナーを合わせる値で、0 だと胸がインナーを突き抜ける（ローカルの再生モードのスクリーンショットで確認した）。",
+      "morphs": [
+        {
+          "mesh": "innna_white",
+          "name": "innna_.big",
+          "weight": 100.0
+        }
+      ]
+    },
+    {
+      "id": "roomwear_black",
+      "label": "ルームウェア（ブラック）",
+      "nodes": [
+        "innna_black",
+        "pants_black",
+        "cardigan_black",
+        "socks_black",
+        "shoes_black",
+        "Panties_black",
+        "necklace_black",
+        "accessory_black",
+        "glasses_black"
+      ],
+      "gimmicks": [
+        {
+          "mesh": "innna_black",
+          "name": "innna_.himo_L",
+          "seconds": 0.333,
+          "after": [
+            900,
+            1200
+          ]
+        },
+        {
+          "mesh": "socks_black",
+          "name": "socks_.zurashi",
+          "seconds": 0.167,
+          "on": "sleep_outro"
+        }
+      ],
+      "source": "あいかわらぼ「ギミック付きルームウェア #RelaxRoomWear (イメリス)」ver2.0.0（BOOTH 5106419）のプレハブ relax_RoomWear_IMERIS のメッシュ。色違いは、白（white）と黒（black）のマテリアルを当てたメッシュの複製で、名前に _black を付けた。ギミックの時間と速さは readme.txt と Shoulder strap_Anim、Socks_Anim の曲線。モーフの innna_.big 100 は、VRM の Imeris_body の胸に、インナーを合わせる値で、0 だと胸がインナーを突き抜ける（ローカルの再生モードのスクリーンショットで確認した）。",
+      "morphs": [
+        {
+          "mesh": "innna_black",
+          "name": "innna_.big",
+          "weight": 100.0
+        }
+      ]
+    },
+    {
+      "id": "roomwear_black_nocardigan",
+      "label": "ルームウェア（ブラック・カーディガンなし）",
+      "nodes": [
+        "innna_black",
+        "pants_black",
+        "socks_black",
+        "shoes_black",
+        "Panties_black",
+        "necklace_black",
+        "accessory_black",
+        "glasses_black"
+      ],
+      "gimmicks": [
+        {
+          "mesh": "innna_black",
+          "name": "innna_.himo_L",
+          "seconds": 0.333,
+          "after": [
+            900,
+            1200
+          ]
+        },
+        {
+          "mesh": "socks_black",
+          "name": "socks_.zurashi",
+          "seconds": 0.167,
+          "on": "sleep_outro"
+        }
+      ],
+      "source": "あいかわらぼ「ギミック付きルームウェア #RelaxRoomWear (イメリス)」ver2.0.0（BOOTH 5106419）のプレハブ relax_RoomWear_IMERIS のメッシュ。カーディガン（cardigan）を外した組み合わせは、Expressions Menu の cardigan のトグルと同じ。色違いは、白（white）と黒（black）のマテリアルを当てたメッシュの複製で、名前に _black を付けた。ギミックの時間と速さは readme.txt と Shoulder strap_Anim、Socks_Anim の曲線。モーフの innna_.big 100 は、VRM の Imeris_body の胸に、インナーを合わせる値で、0 だと胸がインナーを突き抜ける（ローカルの再生モードのスクリーンショットで確認した）。",
+      "morphs": [
+        {
+          "mesh": "innna_black",
+          "name": "innna_.big",
+          "weight": 100.0
+        }
+      ]
+    },
     {
       "id": "maid",
       "label": "メイド服",
-      "nodes": ["M_main", "M_skirt", "M_apron", "M_sleeve", "M_headdress", "M_garter", "M_shoes"],
+      "nodes": [
+        "M_main",
+        "M_skirt",
+        "M_apron",
+        "M_sleeve",
+        "M_headdress",
+        "M_garter",
+        "M_shoes",
+        "Imeris_underwear_stocking"
+      ],
       "morphs": [
         {
           "mesh": "Imeris_body",
@@ -207,13 +453,20 @@
           "weight": 100.0
         }
       ],
-      "source": "IMERIS_maid_ver1.02.zip の manual/4〜6.png。作者の手順は Shrink_Shoulder を 0 にする。VRM の Imeris_body には SDK3 の値の 50 が焼き込まれている（tools/outfit の CheckBakedBlendShapes）ので、-50 で 0 に戻す"
+      "source": "IMERIS_maid_ver1.02.zip の manual/4〜6.png。作者の手順は Shrink_Shoulder を 0 にする。VRM の Imeris_body には SDK3 の値の 50 が焼き込まれている（tools/outfit の CheckBakedBlendShapes）ので、-50 で 0 に戻す。Imeris_underwear_stocking は、ルームウェアのニーハイ（socks）と重なるので、ルームウェア以外の服に足した（Item 81）"
     },
     {
       "id": "white",
       "label": "ホワイトコスチューム",
-      "nodes": ["Imeris_costume_main", "Imeris_costume_top", "Imeris_nursecap", "Imeris_shoes", "Imeris_underwear_panty"],
-      "source": "メイド服の作者の手順書（manual/4.png）が、メイド服のときに Active を外すノードのうち、VRM にある 5 つ。名前は IMERIS_ver1.05.zip の ICON/White costume.png"
+      "nodes": [
+        "Imeris_costume_main",
+        "Imeris_costume_top",
+        "Imeris_nursecap",
+        "Imeris_shoes",
+        "Imeris_underwear_panty",
+        "Imeris_underwear_stocking"
+      ],
+      "source": "メイド服の作者の手順書（manual/4.png）が、メイド服のときに Active を外すノードのうち、VRM にある 5 つ。名前は IMERIS_ver1.05.zip の ICON/White costume.png。Imeris_underwear_stocking は、ルームウェアのニーハイ（socks）と重なるので、ルームウェア以外の服に足した（Item 81）"
     }
   ],
   "faces": [
@@ -826,6 +1079,30 @@
       "renderMode": "TransparentWithZWrite",
       "renderQueueOffset": 0,
       "reason": "メイド服の作者の lilToon（Transparent、ZWrite あり、renderQueue 2450）を、lilToon の「MToon(VRM)に変換」が TransparentWithZWrite の 3000 にした。髪と下着と同じく、MToon の範囲（2501〜2550）に入れて、エモート（3000）より先に描く。"
+    },
+    {
+      "name": "gray_mtoon",
+      "renderMode": "TransparentWithZWrite",
+      "renderQueueOffset": 0,
+      "reason": "あいかわらぼのルームウェアの lilToon（Transparent、ZWrite あり、renderQueue 2455）を、lilToon の「MToon(VRM)に変換」が Transparent の 3000 にした。メイド服と同じく、髪と下着と同じ MToon の範囲（2501〜2550）に入れて、エモート（3000）より先に描く。"
+    },
+    {
+      "name": "white_mtoon",
+      "renderMode": "TransparentWithZWrite",
+      "renderQueueOffset": 0,
+      "reason": "あいかわらぼのルームウェアの lilToon（Transparent、ZWrite あり、renderQueue 2455）を、lilToon の「MToon(VRM)に変換」が Transparent の 3000 にした。メイド服と同じく、髪と下着と同じ MToon の範囲（2501〜2550）に入れて、エモート（3000）より先に描く。"
+    },
+    {
+      "name": "black_mtoon",
+      "renderMode": "TransparentWithZWrite",
+      "renderQueueOffset": 0,
+      "reason": "あいかわらぼのルームウェアの lilToon（Transparent、ZWrite あり、renderQueue 2455）を、lilToon の「MToon(VRM)に変換」が Transparent の 3000 にした。メイド服と同じく、髪と下着と同じ MToon の範囲（2501〜2550）に入れて、エモート（3000）より先に描く。"
+    },
+    {
+      "name": "_glass_mtoon",
+      "renderMode": "Transparent",
+      "renderQueueOffset": 0,
+      "reason": "メガネのレンズ。アルファ 0.055 の半透明で、深度を書くと、奥の目と髪を隠すので、ZWrite の無い Transparent にする（renderQueue 3000 のまま）。"
     }
   ]
 }

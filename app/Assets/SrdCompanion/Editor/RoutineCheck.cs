@@ -26,6 +26,17 @@ namespace SrdCompanion.Editor
             Debug.Log($"[RoutineCheck] 自発的な発話を interval {interval} 秒、sleepAfter {sleepAfter} 秒、長い間隔 {longInterval} 秒、話さない時間帯なしにした");
         }
 
+        // 服のギミック（OutfitGimmicks。Item 81）の確認用。after の秒数（肩紐は 900〜1200）にかける値を scale にする。
+        public static void ShortenGimmicks(float scale)
+        {
+            var gimmicks = Object.FindAnyObjectByType<OutfitGimmicks>(FindObjectsInactive.Include)
+                ?? throw new System.InvalidOperationException("シーンに OutfitGimmicks が無い（SceneBuilder.Build のあとで呼ぶ）");
+            var serialized = new SerializedObject(gimmicks);
+            serialized.FindProperty("afterScale").floatValue = scale;
+            serialized.ApplyModifiedPropertiesWithoutUndo();
+            Debug.Log($"[RoutineCheck] 服のギミックの after の秒数に {scale} をかけるようにした");
+        }
+
         public static void Shorten(float seconds)
         {
             var routine = Object.FindAnyObjectByType<AvatarRoutine>(FindObjectsInactive.Include)

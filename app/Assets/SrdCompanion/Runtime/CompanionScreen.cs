@@ -72,10 +72,17 @@ namespace SrdCompanion
         System.Threading.CancellationTokenSource sampleCancel;
 
         const string OutfitPrefsKey = "SrdCompanion.OutfitId";
+        // 服を選んだときの defaultOutfit。IMERIS.json の defaultOutfit を替えたとき、替える前の既定の服を保存しただけの利用者は新しい既定に
+        // し、服を選び直した（既定と違う服を選んだ）利用者は保存した服のままにするため、選んだときの既定を覚える。
+        const string OutfitDefaultPrefsKey = "SrdCompanion.OutfitDefault";
         GameObject avatar;
         AvatarProfile avatarProfile;
         AvatarProfile.Outfit[] outfits = System.Array.Empty<AvatarProfile.Outfit>();
         AvatarProfile.Outfit outfit;
+
+        // 着ている服。OutfitGimmicks が、服のギミックを入れ替えるために読む。
+        public AvatarProfile.Outfit Outfit => outfit;
+        public event System.Action<AvatarProfile.Outfit> OutfitWorn;
 
         public CompanionState State { get; } = new();
 
@@ -207,6 +214,9 @@ namespace SrdCompanion
             outfits = profile.AvailableOutfits(avatarObject);
             if (outfits.Length == 0) return;
             var saved = PlayerPrefs.GetString(OutfitPrefsKey, "");
+            // 保存した服は、選んだときの defaultOutfit が、いまの defaultOutfit と同じときだけ使う。違えば、defaultOutfit を替えたので、
+            // 新しい既定を着せる（保存のキーが無い古い保存は、保存した服が、替える前の既定だったかを区別できないので、同じく既定にする）。
+            if (PlayerPrefs.GetString(OutfitDefaultPrefsKey, "") != profile.defaultOutfit) saved = "";
             var chosen = outfits.FirstOrDefault(o => o.id == saved) ?? outfits.FirstOrDefault(o => o.id == profile.defaultOutfit) ?? outfits[0];
             Wear(chosen);
             Debug.Log($"[Outfit] 着ている服: {chosen.id}（{chosen.label}）{(saved == chosen.id ? "" : "。保存が無いか選べないので既定")}。選べる服 {outfits.Length} 着");
@@ -216,6 +226,7 @@ namespace SrdCompanion
         {
             avatarProfile.Wear(avatar, chosen, outfits);
             outfit = chosen;
+            OutfitWorn?.Invoke(chosen);
         }
 
         public void ShowLoadError(string text)
@@ -791,6 +802,7 @@ namespace SrdCompanion
             if (outfit == chosen) return;
             Wear(chosen);
             PlayerPrefs.SetString(OutfitPrefsKey, chosen.id);
+            PlayerPrefs.SetString(OutfitDefaultPrefsKey, avatarProfile.defaultOutfit);
             PlayerPrefs.Save();
             Debug.Log($"[Outfit] 服を選んだ: {chosen.id}（{chosen.label}）");
         }
