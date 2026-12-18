@@ -628,7 +628,12 @@ namespace SrdCompanion.Editor
                     throw new InvalidOperationException($"seated の身振り {string.Join("、", layered)} が layer（加算のレイヤー）になっている。座る身振りはベースのレイヤーにだけ置ける");
                 var seatedClips = seated.Select(g => AnimatorBuilder.Load(g.clip)).ToArray();
                 // 寝るクリップ（Item 69）も、立っている範囲に数えない。横になった姿勢で範囲が横に広がり、既定の倍率が変わるため。
-                var skipClips = seatedClips.Concat(profile.sleepMixes.SelectMany(m => m.HasSequence ? new[] { m.intro, m.clip, m.outro } : new[] { m.clip }).Select(AnimatorBuilder.Load)).ToArray();
+                // 抱き枕のクリップ（同期レイヤーのモーション）も数えない。Humanoid の曲線が無いクリップを SampleAnimation で
+                // 当てると、アバターの最低点が -0.73 m になり、立ち姿が箱の床から浮いた（ビルド 503）。
+                var skipClips = seatedClips
+                    .Concat(profile.sleepMixes.SelectMany(m => m.HasSequence ? new[] { m.intro, m.clip, m.outro } : new[] { m.clip }).Select(AnimatorBuilder.Load))
+                    .Concat(profile.sleepMixes.Where(m => m.HasProp).SelectMany(m => new[] { m.introObject, m.clipObject, m.outroObject }).Select(AnimatorBuilder.LoadObject))
+                    .ToArray();
                 foreach (var g in seated) CheckSeatedImport(g.clip);
                 // 家具の大きさは変えない。VRSuya のアバター別のプレハブは、Offset でそのアバターの大きさに合わせてあり、
                 // Animator.humanScale を掛けると大きさを 2 回当てる（Item 64 の設計のレビューの失うもの 8）。
