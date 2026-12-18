@@ -380,7 +380,7 @@ namespace SrdCompanion
         // 幅と奥行の中ほど（y は床の 0）。hands は両手の骨（LeftHand、RightHand）の 1 周の位置の中ほど、head は Head の骨の
         // 1 周の位置の中ほど、headRadius は Head の骨から頭の上端の頂点までの距離の最大（Item 64 の端末の画面のカメラ）。
         // どれも家具の根の座標。ビルドのときに SceneBuilder が呼ぶ。
-        public static (Bounds bounds, Vector3 center, Vector3 hands, Vector3 head, float headRadius) MeasureSeated(GameObject avatarObject, Transform furniture, Transform seatPoint, IEnumerable<(string state, AnimationClip clip)> motions)
+        public static (Bounds bounds, Vector3 center, Vector3 hands, Vector3 head, float headRadius) MeasureSeated(GameObject avatarObject, Transform furniture, Transform seatPoint, IEnumerable<(string state, AnimationClip clip, int param)> motions)
         {
             var animator = avatarObject.GetComponent<Animator>();
             var root = avatarObject.transform;
@@ -397,9 +397,13 @@ namespace SrdCompanion
             animator.applyRootMotion = false;
             try
             {
-                foreach (var (state, clip) in motions)
+                foreach (var (state, clip, param) in motions)
                 {
                     var clipPoints = new List<Vector3>();
+                    // 状態には「パラメーターが自分の値と違えば待機へ戻る」遷移がある（AnimatorBuilder.AddState）。設定しないと、
+                    // 最初の Update から待機へ戻る遷移が始まり、座った姿勢と立った姿勢を混ぜて数えた（両手の高さが 0.73 m。
+                    // 実行時の座った姿勢は 0.94 m）。実行時の ModelController と同じく、パラメーターを身振りの値にする。
+                    animator.SetInteger(AnimatorBuilderNames.ParameterName, param);
                     animator.Play(state, 0, 0f);
                     var frames = Mathf.CeilToInt(clip.length * clip.frameRate);
                     for (var frame = 0; frame <= frames; frame++)
