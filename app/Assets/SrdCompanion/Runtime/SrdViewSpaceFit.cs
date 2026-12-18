@@ -457,7 +457,6 @@ namespace SrdCompanion
             return (bounds, center, handsSum / samples, headSum / samples, headRadius, footMin);
         }
 
-        // いまの姿勢の頂点（世界の座標）。AvatarProfile が隠したもの（ツノや羽）は数えない。
         // 足の頂点（Item 69、寝ている間の床）。ボーンの重みが最も大きい骨が、Humanoid の LeftFoot、RightFoot、LeftToes、
         // RightToes のどれかである頂点の番号を、SkinnedMeshRenderer ごとに返す。靴と、足の素肌が当たる。
         static List<(SkinnedMeshRenderer renderer, int[] indices)> FootVertices(GameObject avatarObject, Animator animator)
@@ -506,6 +505,7 @@ namespace SrdCompanion
             }
         }
 
+        // いまの姿勢の頂点（世界の座標）。AvatarProfile が隠したもの（ツノや羽）は数えない。
         static List<Vector3> BakedVertices(GameObject avatarObject)
         {
             var mesh = new Mesh();
