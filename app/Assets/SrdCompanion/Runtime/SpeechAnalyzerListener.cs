@@ -2,6 +2,7 @@ using System;
 using System.Collections.Concurrent;
 using System.Runtime.InteropServices;
 using ChatdollKit;
+using ChatdollKit.Dialog;
 using ChatdollKit.Model;
 using ChatdollKit.SpeechListener;
 using Cysharp.Threading.Tasks;
@@ -181,9 +182,27 @@ namespace SrdCompanion
                 : duration >= BargeInMinDuration;
             if (!shouldBargeIn) return;
             vadBargeInTriggered = true;
-            Debug.Log($"[SpeechAnalyzerListener] OnBargeIn を呼んだ: 条件 VAD の発話区間、{duration:F2} 秒（数え始めた位置 {start:F2} 秒、区間の開始 {segmentStart:F2} 秒）、返答の音声の再生中 {replyPlaying}、{DescribeDialog()} [位置 {latestPosition:F2} 秒]");
+            // OnBargeIn の中で StopChatAsync が Status を変えうるので、呼ぶ前に読む。
+            var stopsReply = AIAvatarStopsReply();
+            Debug.Log($"[SpeechAnalyzerListener] OnBargeIn を呼んだ: 条件 VAD の発話区間、{duration:F2} 秒（数え始めた位置 {start:F2} 秒、区間の開始 {segmentStart:F2} 秒）、返答の音声の再生中 {replyPlaying}、{DescribeDialog()}、AIAvatar が返答を止める {stopsReply} [位置 {latestPosition:F2} 秒]");
             OnBargeIn?.Invoke();
+            // Item 36: 返答を止めるときだけ、割り込んだ発話の音声を SpeechAnalyzer に渡させる。止めないときに渡すと、鳴り続ける
+            // 返答の声も SpeechAnalyzer に渡る。
+            if (stopsReply)
+            {
+#if UNITY_IOS && !UNITY_EDITOR
+                SrdSpeech_BargeIn(start);
+#endif
+            }
         }
+
+        // AIAvatar.OnBargeIn（private）が返答を止める条件と同じ値を読む。ChatdollKit v0.8.16 の AIAvatar.cs の OnBargeIn は、
+        // StopResponseOnBargeIn が true で、Mode が Conversation 以上で、DialogProcessor.Status が Responding のときに
+        // StopChatAsync を呼ぶ。ChatdollKit を更新したら、この条件を読み直す。
+        bool AIAvatarStopsReply() => aiAvatar != null
+            && aiAvatar.StopResponseOnBargeIn
+            && aiAvatar.Mode >= AIAvatar.AvatarMode.Conversation
+            && aiAvatar.DialogProcessor.Status == DialogProcessor.DialogStatus.Responding;
 
         // AIAvatar.OnBargeIn は、Mode が Conversation 以上で DialogProcessor.Status が Responding のときだけ返答を止める。
         string DescribeDialog() => aiAvatar == null
@@ -320,6 +339,9 @@ namespace SrdCompanion
 
         [DllImport("__Internal")]
         static extern void SrdSpeech_DialogEnded();
+
+        [DllImport("__Internal")]
+        static extern void SrdSpeech_BargeIn(double position);
 #endif
     }
 }

@@ -66,6 +66,13 @@ public func SrdSpeech_SetReplyPlaying(_ playing: Int32) {
 }
 
 // ChatdollKit の DialogProcessor.OnEndAsync（対話ごとに 1 回）で呼ぶ。SpeechAnalyzerListener が、聞き取っている間だけ呼ぶ。
+// SpeechAnalyzerListener が、返答の再生中に VAD の条件で OnBargeIn を呼び、AIAvatar が返答を止める条件に当たるときに呼ぶ
+// （Item 36）。position は、発話区間を数え始めた位置（Swift の時間軸の秒）。
+@_cdecl("SrdSpeech_BargeIn")
+public func SrdSpeech_BargeIn(_ position: Double) {
+    SrdSpeech.shared.bargeIn(from: position)
+}
+
 @_cdecl("SrdSpeech_DialogEnded")
 public func SrdSpeech_DialogEnded() {
     SrdSpeech.shared.dialogEnded()
@@ -313,6 +320,14 @@ final class SrdSpeech: @unchecked Sendable {
     // Item 47: 返答の音声が鳴っている間に SpeechAnalyzer に渡さなかった音声の区間（全体の時間軸の秒）と、いまの再生の間の合計。
     // lock の中で触る。
     private var withheld: [(start: Double, end: Double)] = []
+    // Item 36: 返答の音声が鳴っている間に SpeechAnalyzer に渡さなかった音声。返答を止める割り込み（bargeIn）で、割り込んだ発話を
+    // SpeechAnalyzer に渡すために、最大 vadMaxSpeechSeconds 保持する。文を鳴らし始めるときと鳴らし終わるときに空にする
+    // （ChatdollKit の SpeechController.Say は文ごとに鳴らす）。鳴らし終わるときに発話区間の途中なら、空にする前に渡す。
+    // 割り込んだあとは、返答の再生が終わるまでも、新しい音声を SpeechAnalyzer に渡す（bargeInFeeding）。lock の中で触る。
+    private var withheldAudio: [(buffer: AVAudioPCMBuffer, startFrame: Int64)] = []
+    private var bargeInFeeding = false
+    // ChatdollKit の SpeechListenerBase の MaxPrerollDuration の既定値。RecordingSession は、声を検出する前のこの秒も録音に含める。
+    private static let chatdollKitPrerollSeconds = 0.2
     private var replyWithheldSeconds: Double = 0
     // いまの解析器に最後に渡した音声の終わり（timeline のフレーム）。新しい解析器にしたら、先に渡した音声の終わり（無ければ nil）にする。lock の中で触る。
     // 区切りの位置に使う。finalizeAndFinishThroughEndOfInput() が確定させる範囲（閉じた入力の終わり）と同じ位置になる。
@@ -1089,9 +1104,10 @@ final class SrdSpeech: @unchecked Sendable {
                 peak = max(peak, bufferPeak)
                 if listening {
                     soundItem = (item.buffer, item.startFrame, replyPlayingSince == nil)
-                    if replyPlayingSince != nil {
+                    if replyPlayingSince != nil, !bargeInFeeding {
                         // setListening(false) と違い、区切る前の発話は破棄しない。
                         noteWithheld(item)
+                        keepWithheldAudio(item)
                     } else if let pipeline {
                         pipeline.feed(item.buffer, startFrame: item.startFrame)
                         retained.append(item)
@@ -1384,6 +1400,68 @@ final class SrdSpeech: @unchecked Sendable {
         }
     }
 
+    // lock の中で呼ぶ。返答の再生中に渡さなかった音声を保持し、vadMaxSpeechSeconds より古い分を破棄する。
+    private func keepWithheldAudio(_ item: (buffer: AVAudioPCMBuffer, startFrame: Int64)) {
+        withheldAudio.append(item)
+        let oldest = item.startFrame + Int64(item.buffer.frameLength) - timeline.frame(Double(Self.vadMaxSpeechSeconds))
+        withheldAudio.removeAll { $0.startFrame + Int64($0.buffer.frameLength) <= oldest }
+    }
+
+    // Item 36。発話区間を数え始めた位置から遡る秒。sherpa-onnx が開始を返すのは、声の確率が最短の発話（ChatdollKit の最短の
+    // 録音時間）続き、2 窓分を処理したあとなので、その秒を遡る（voice-activity-detector.cc の区間の開始と同じ）。さらに、
+    // ChatdollKit の SpeechListenerBase が録音に含める MaxPrerollDuration の既定値を足す。lock の中で呼ぶ。
+    private var replayLookback: Double {
+        minSpeechSeconds + Self.vadTwoWindowsSeconds + Self.chatdollKitPrerollSeconds
+    }
+
+    // lock の中で呼ぶ。保持した音声のうち、position から replayLookback 秒遡った位置より後を、feed と同じく渡す（解析器があれば
+    // 渡して retained に足し、無ければ pending に積む）。保持した音声は、文を鳴らし始めてから保持したものだけで、それより前の
+    // 音声は feed がすでに渡しているので、順番は入れ替わらない。渡した区間は withheld から外す。外さないと、checkTurn がこの区間を
+    // 無音に数えず、VAD の開始も数えない。外すのは渡した区間だけなので、それより前に返答の声で VAD が返した開始は、いままで
+    // どおり数えない。保持は空にする。ログの説明を返す。
+    private func replayWithheld(from position: Double) -> String {
+        let fromFrame = timeline.frame(position - replayLookback)
+        let selected = withheldAudio.filter { $0.startFrame + Int64($0.buffer.frameLength) > fromFrame }
+        for item in selected {
+            if let pipeline {
+                pipeline.feed(item.buffer, startFrame: item.startFrame)
+                retained.append(item)
+                pipelineFedEnd = item.startFrame + Int64(item.buffer.frameLength)
+            } else {
+                pending.append(item)
+            }
+        }
+        var note = "保持した音声 \(Self.seconds(timeline.seconds(withheldAudio.reduce(0) { $0 + Int64($1.buffer.frameLength) }))) 秒のうち、渡すものは無い"
+        if let first = selected.first, let last = selected.last {
+            let start = timeline.seconds(first.startFrame)
+            let end = timeline.seconds(last.startFrame + Int64(last.buffer.frameLength))
+            withheld = withheld.compactMap { range -> (start: Double, end: Double)? in
+                range.start >= start ? nil : (start: range.start, end: min(range.end, start))
+            }
+            note = "\(Self.seconds(start))〜\(Self.seconds(end)) 秒（\(Self.seconds(end - start)) 秒）を\(pipeline == nil ? "、解析器の準備を待つ音声に足した" : " SpeechAnalyzer に渡した")"
+        }
+        withheldAudio = []
+        return "\(note)。発話区間を数え始めた位置 \(Self.seconds(position)) 秒から \(Self.seconds(replayLookback)) 秒（最短の発話 \(Self.seconds(minSpeechSeconds)) 秒、"
+            + "2 窓 \(Self.seconds(Self.vadTwoWindowsSeconds)) 秒、ChatdollKit の MaxPrerollDuration の既定値 \(Self.seconds(Self.chatdollKitPrerollSeconds)) 秒）遡った"
+    }
+
+    // Item 36。返答の再生中に VAD の条件で割り込み、AIAvatar が返答を止めるときに呼ぶ。ChatdollKit の SpeechListenerBase は、
+    // 割り込んだ録音（RecordingSession）を破棄せず、最後まで認識に使う。それと同じく、割り込んだ発話を SpeechAnalyzer に渡す。
+    // 渡したあとは、返答の再生が終わるまでも、新しい音声を渡す。
+    func bargeIn(from position: Double) {
+        lock.lock()
+        guard listening, replyPlayingSince != nil, !bargeInFeeding else {
+            let state = "聞き取り \(listening)、返答の再生中 \(replyPlayingSince != nil)、割り込んで渡している \(bargeInFeeding)"
+            lock.unlock()
+            emit("turnInfo", "返答を止める割り込みを受けたが、保持した音声を渡さない（\(state)）")
+            return
+        }
+        let note = replayWithheld(from: position)
+        bargeInFeeding = true
+        lock.unlock()
+        emit("turnInfo", "返答を止める割り込み: 返答の再生中に渡さなかった音声のうち、\(note)。返答の再生が終わるまでも、新しい音声を渡す")
+    }
+
     // lock の中で呼ぶ。from から to までのうち、返答の音声が鳴っていて SpeechAnalyzer に渡さなかった秒。
     // AIAvatarKit の VAD は、cancel_echo で渡されなかった間の音声を無音に数えないので、checkTurn の無音もそれに合わせる。
     private func withheldSeconds(from: Double, to: Double) -> Double {
@@ -1405,18 +1483,36 @@ final class SrdSpeech: @unchecked Sendable {
     // しきい値は置かず、値だけを出す。この間の音声を SpeechAnalyzer に渡さない処理は feed にある。
     func setReplyPlaying(_ value: Bool) {
         let now = ProcessInfo.processInfo.systemUptime
+        // Item 36: 文を鳴らし終わるときに、VAD が発話区間の中にあるか。lock と vadLock を同時に取らないよう、先に読む（feed と同じ）。
+        vadLock.lock()
+        let speakingStart = vad != nil && vadSpeaking ? vadStarts.last : nil
+        vadLock.unlock()
         lock.lock()
         let since = replyPlayingSince
         let measured = replyPeak
         let withheldNow = replyWithheldSeconds
+        var boundaryNote: String?
         if value, since == nil {
             replyPlayingSince = now
             replyPeak = 0
             replyWithheldSeconds = 0
+            withheldAudio = []
+            bargeInFeeding = false
         } else if !value {
+            // Item 36: ChatdollKit の SpeechController.Say は文ごとに鳴らすので、ここは文と文の境目でも呼ばれる。発話区間の途中なら、
+            // 保持した音声を、文と文の間の音声より先に渡す。空にするだけだと、次の文の再生中に割り込んだとき、この文の再生中に
+            // 話した声を渡せない（あとから渡すと、文と文の間の音声と順番が入れ替わる）。
+            if since != nil, listening, !bargeInFeeding, let speakingStart {
+                boundaryNote = replayWithheld(from: speakingStart)
+            }
             replyPlayingSince = nil
+            withheldAudio = []
+            bargeInFeeding = false
         }
         lock.unlock()
+        if let boundaryNote {
+            emit("turnInfo", "文の境目に発話区間が続いていた: 文を鳴らしていた間に渡さなかった音声のうち、\(boundaryNote)")
+        }
         guard !value, let since else { return }
         let level = measured > 0 ? 20 * log10(measured) : -160
         // inputNode はメインスレッドだけで触る。C# からの呼び出しが、どのスレッドから来るかに頼らない。
@@ -1481,6 +1577,9 @@ final class SrdSpeech: @unchecked Sendable {
             droppedRetainedSeconds = retainedSeconds
             retained = []
             headCount = 0
+            // Item 36: 返答の再生中に保持していた音声も、止める前の音声なので、次の発話に混ぜない。
+            withheldAudio = []
+            bargeInFeeding = false
         }
         let carriedNote = wasListening && !value ? takeCarriedReport("新しい解析器の途中で聞き取りを止めた") : nil
         let discarded = "表示用 \(discardedDisplay) 件、本文用 \(discardedBody) 件 \(discardedBodyChars) 文字（止める前の音声の結果が遅れて届いたもの）、止めたときに区切る前だった発話: 確定 \(droppedBodyChars) 文字・表示 \(droppedShownChars) 文字、解析器が無い間にためていた音声 \(Self.seconds(droppedPendingSeconds)) 秒、解析器に渡して保持していた音声 \(Self.seconds(droppedRetainedSeconds)) 秒、level の最大 \(Int(maxLevelWhileStopped.rounded())) dB"
