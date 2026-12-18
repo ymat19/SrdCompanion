@@ -51,13 +51,15 @@ namespace SrdCompanion
         public bool IsRecording { get; private set; } = true;
         public bool IsVoiceDetected => false;
 
-        // 割り込みの既定の条件。2 文字は ChatdollKit の AIAvatarKitStreamSpeechListener の BargeInMinTextLength、1.5 秒は
-        // SpeechListenerBase の BargeInMinDuration の既定値。SpeechAnalyzer に音声を渡している間は、途中経過が出るので
-        // ストリームのリスナーの条件を使う。返答の音声が鳴っている間は渡していないので、VAD の発話区間を録音とみなして
-        // SpeechListenerBase の条件を使う。
+        // 割り込みの条件。2 文字は ChatdollKit の AIAvatarKitStreamSpeechListener の BargeInMinTextLength の既定値。SpeechAnalyzer に
+        // 音声を渡している間は、途中経過が出るので、ストリームのリスナーの条件を使う。返答の音声が鳴っていて渡していない間は、
+        // VAD の発話区間の長さで判断する。その長さは、ChatdollKit の SpeechListenerBase の既定値 1.5 秒ではなく、LiveKit Agents の
+        // interruption.min_duration の既定値 0.5 秒にする（Item 36）。ビルド 520 では、返答の再生中に VAD が返した発話区間が 1.28 秒で、
+        // 1.5 秒に満たず割り込まなかった。1.5 秒は、録音全体を待つ SpeechListenerBase の値で、VAD が検出した区間で割り込む
+        // 音声エージェント（LiveKit Agents）の既定値は 0.5 秒である。
         [Header("Barge-in Settings")]
         public int BargeInMinTextLength = 2;
-        public float BargeInMinDuration = 1.5f;
+        public float BargeInMinDuration = 0.5f;
         bool partialBargeInTriggered;
         // Item 36: Swift の AEC が適応し、返答の再生中も SpeechAnalyzer に音声を渡しているか（aec の出来事）。
         bool aecPassesReply;
