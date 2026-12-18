@@ -14,18 +14,18 @@ namespace SrdCompanion
     // Headroom の分の壁を見せる（品質ゲートの合格の条件 3。Gatebox の筒の中の頭上の余白に合わせた 5〜10% の上端）。
     // 幅と奥行きは中ほどに置く。
     // 揺れもの（SpringBone）と LookAtIK が回す分は、設定値から上限を導くと物理的に起きない向きまで含んで数倍に
-    // なり、使えなかった（ローカルの IMERIS で、待機アニメーションの範囲 (0.39, 1.45, 0.37) m に対して (2.36, 2.79, 2.06) m）。
-    // その分は含めない。接続中に実際の頂点と箱を比べたログ（ビルド 348 以降の 14,818 件）では、はみ出しは 72 件で、
-    // すべて縦、最大 0.37 mm だった。
-    // 範囲はビルドのときに SceneBuilder が数えて extent に入れ、つながるたびに同じ大きさと位置を当てる。実行時に数えると、
-    // iPad で 6.7 秒、画面が止まった（ビルド 341）。
-    // 椅子に座る身振り（IMERIS.json の seated）の間だけ、座ったアバターを収める倍率に変える（Item 62、Item 64）。机と椅子は数えない。
-    // 箱の中ほどは、アバターが椅子へ移ったフレームで同じだけ移す。Cinemachine の OnTargetObjectWarped の "make the camera also
-    // warp seamlessly" と同じ扱いで、位置には Damping を掛けない。倍率は Mathf.SmoothDamp で変え、smoothTime は Cinemachine の
-    // CinemachineGroupFraming の Damping の既定値を使う。Cinemachine は ELF-MN1 の側には使わない（SRDViewSpaceScale を出力しない）。
-    // 端末の画面の座っている間のカメラにだけ使う（Item 64、AvatarSeat）。
-    // 横になっている間（寝るアクティビティの間。Item 69、Item 74）も、座る身振りと同じ方式で、床に横になった
-    // アバターを収める倍率に変える。立っている倍率のままだと、横になった体が箱の左右の壁から出た（Item 69 のスクリーンショット）。
+    // なり、使えなかった。その分は含めない。範囲はビルドのときに SceneBuilder が数えて渡す。実行時に数えると、iPad で 6.7 秒、
+    // 画面が止まった（ビルド 341）。
+    // アクティビティ（Item 74。AvatarActivity）ごとに、Intro と Outro の間は、既定の倍率と全部の範囲を収める倍率のうち大きい方へ
+    // 引き、Loop の間は Loop の範囲を収める倍率へ寄る。箱の中ほどは、その範囲の幅と奥行の中ほどにする。倍率と中ほどは
+    // Mathf.SmoothDamp で変え、smoothTime は Cinemachine の CinemachineGroupFraming の Damping の既定値を使う。アバターが椅子と
+    // 立っていた位置の間を移ったフレームだけは、中ほどを同じだけ移す（Cinemachine の OnTargetObjectWarped の "make the camera also
+    // warp seamlessly" と同じ扱い）。
+    // 端末の画面（ELF-MN1 を接続していない間）にも、同じ計算で ELF-MN1 と同じ内容を映す（Item 74 の設計の 5 節。オーナーの
+    // 「スマホモードもelfと同じ内容を表示するようにできないのか」）。対象は、接続しているときは PortraitSRDManager、接続していない
+    // ときは端末の画面の部屋（screenPresence。Sony のプラグインの Portrait の既定の箱の寸法）である。端末の画面のカメラは、
+    // 見る人の既定の位置（WatcherAnchor）に置き、そこからパネル（箱の手前の下の辺と奥の上の辺を結ぶ面）の 4 隅を通る、中心の
+    // ずれた視錐台で描く（Unity の Camera.projectionMatrix の文書の PerspectiveOffCenter の例）。
     // マネージャーの LateUpdate（既定の順序 0）が、同じフレームで Presence の位置と大きさから SRD のカメラを決めるので、
     // それより先に動く。
     [DefaultExecutionOrder(-1)]
@@ -34,72 +34,73 @@ namespace SrdCompanion
         const float Headroom = 0.1f;
         // CinemachineGroupFraming の `public float Damping = 2f;`（Tooltip "How aggressively the camera tries to frame the group."）。
         const float Damping = 2f;
+        // 端末の画面のカメラの描く範囲の手前と奥（世界の m。倍率が 1 のとき）。箱の中だけを描くので、Unity の Camera の既定値
+        // （0.3 と 1000）では手前の床が切れる。倍率に比例させる。
+        const float ScreenNear = 0.01f;
+        const float ScreenFar = 20f;
 
         [SerializeField] PortraitSRDManager manager;
 
-        // アバターのルートの座標での、待機アニメーションの 1 周の範囲。
+        // アバターのルートの座標での、立っている待機と身振りの 1 周の範囲。
         [SerializeField] Bounds extent;
 
-        // ELF-MN1 の中の部屋（奥と左右の壁と床）。SceneBuilder が Presence の子に置く。マネージャーの子なので、
-        // SRDViewSpaceScale とマネージャーの位置にはそのまま付いてくる。マネージャーごと、つないでいる間だけ有効になる。
+        // ELF-MN1 の中の部屋（奥と左右の壁と床）。SceneBuilder が Presence の子に置く。
         [SerializeField] RoomFaces room;
 
-        // 机と椅子（シーンのルート。世界に固定）。座る身振りの間と、立ったあとに倍率が戻り終わるまでだけ有効にする。
+        // 椅子の SeatPoint を持つ家具の根（シーンのルート。世界に固定）。座るアクティビティの範囲は、この座標で数える。
         [SerializeField] Transform furniture;
 
-        // 家具の根の座標での、座る身振りの 1 周の範囲（座ったアバターだけ）。seated の身振りが無いビルドでは大きさ 0 で、
-        // そのときは座る身振りの処理を行わない。
-        [SerializeField] Bounds seatedExtent;
-        // 家具の根の座標での、座ったアバターの頂点だけの範囲の、幅と奥行の中ほど（y は床の 0）。
-        [SerializeField] Vector3 seatedCenter;
-        // 家具の根の座標での、座ってタイピングしている Loop の状態（loopStates）だけの範囲。Loop の間は、この範囲が収まる倍率まで
-        // 寄せる（オーナーの「調べ物するときにカメラが引きすぎ」「カメラを寄せたり引いたりしろ」）。Intro と Outro の間は、
-        // 立ち上がる姿勢を含む seatedExtent の倍率まで引く。
-        [SerializeField] Bounds seatedLoopExtent;
-        // いまのアクティビティとフェーズ（Item 74）。Loop の間と、横になっている間（groundAtFeet のアクティビティ）を読む。
+        // Intro、Loop、Outro のあるアクティビティごとの範囲（SceneBuilder がビルドのときに数える）。seated のものは家具の根の座標、
+        // ほかはアバターのルートの座標。grounds は床の高さ（同じ座標の y）。
+        [SerializeField] string[] activityIds = System.Array.Empty<string>();
+        [SerializeField] Bounds[] activityExtents = System.Array.Empty<Bounds>();
+        [SerializeField] Bounds[] activityLoopExtents = System.Array.Empty<Bounds>();
+        [SerializeField] bool[] activitySeated = System.Array.Empty<bool>();
+        [SerializeField] float[] activityGrounds = System.Array.Empty<float>();
+
         [SerializeField] AvatarActivity activity;
 
-        // アバターのルートの座標での、寝るクリップの 1 周の範囲。寝るクリップが無いビルドでは大きさ 0。
-        [SerializeField] Bounds sleepExtent;
-        // アバターのルートの座標での、寝るクリップを通した足の最低点の高さ。寝ている間は、床をこの高さに置く。
-        [SerializeField] float sleepGround;
+        // 端末の画面の部屋。screenPresence は PortraitSRDManager とその Presence に当たり（向きと倍率）、子に部屋と見る人を置く。
+        [SerializeField] Transform screenPresence;
+        [SerializeField] RoomFaces screenRoom;
+        [SerializeField] Transform screenWatcher;
+        [SerializeField] Vector3 screenBoxMin;
+        [SerializeField] Vector3 screenBoxMax;
+        [SerializeField] Camera screenCamera;
 
-        // ELF-MN1 の部屋。AvatarSleep が、寝ている間の抱き枕に、床と同じ環境光を当てるときに使う。
-        public RoomFaces Room => room;
+        // いま使っている部屋（ELF-MN1 か端末の画面）。
+        public RoomFaces Room => connected ? room : screenRoom;
 
         Transform avatar;
-        // Item 64 の AvatarSeat がアバターのルートに付ける。weight が 1 の間を、座る身振りの間とする。
+        // AvatarSeat がアバターのルートに付ける。座っている間は At Rest の値が立っていた位置である。
         ParentConstraint seat;
-        // 部屋のために書き換える前の影の設定。品質の設定は全体に効くので、切断で戻し、端末の画面のアバターの影を、
-        // 一度つないだかどうかで変えない。
-        (ShadowQuality shadows, ShadowResolution resolution, int cascades, float distance)? screenShadows;
 
-        // 接続のときに Arrange が決め、LateUpdate が毎フレーム使う値。LateUpdate では割り当てをしないよう、範囲の計算は
-        // Arrange でだけ行う。
+        // Arrange が決め、LateUpdate が毎フレーム使う値。LateUpdate では割り当てをしないよう、範囲の計算は Arrange でだけ行う。
         bool arranged;
+        bool connected;
+        Transform target;
+        Transform presence;
+        Transform watcher;
+        Vector3 boxMin;
+        Vector3 boxMax;
         Quaternion frame;
         float unit;
         Vector3 boxFloor;
-        Vector3 standingFeet;
-        Vector3 seatedFeet;
-        Vector3 seatedLoopFeet;
-        // いま箱の床の中ほどに重ねている点と、その変化の速さ（Mathf.SmoothDamp と同じく Vector3.SmoothDamp で変える）。
-        Vector3 feet;
-        Vector3 feetVelocity;
         float standingScale;
-        float seatedScale;
-        float seatedLoopScale;
-        float shadowTarget;
-        float shadowDistancePerScale;
-        bool seated;
-        Vector3 sleepingFeet;
-        float sleepingScale;
-        bool arrangedSleeping;
+        Vector3 standingFeet;
+        // activityIds と同じ順に、全部の範囲と Loop の範囲の倍率と中ほど。
+        float[] fullScales = System.Array.Empty<float>();
+        float[] loopScales = System.Array.Empty<float>();
+        Vector3[] fullFeet = System.Array.Empty<Vector3>();
+        Vector3[] loopFeet = System.Array.Empty<Vector3>();
+        int arrangedIndex = -1;
         float scale;
         float scaleVelocity;
-
-        bool HasSeated => seatedExtent.size != Vector3.zero;
-        bool HasSleep => sleepExtent.size != Vector3.zero;
+        Vector3 feet;
+        Vector3 feetVelocity;
+        float shadowTarget;
+        float shadowDistancePerScale;
+        AvatarProfile.Activity litActivity;
 
         void Start()
         {
@@ -107,18 +108,12 @@ namespace SrdCompanion
         }
 
         // SrdDisplaySwitch.ConnectionChanged から受ける。
-        public void OnDisplayConnectionChanged(bool connected)
+        public void OnDisplayConnectionChanged(bool value)
         {
-            if (connected) return;
-            // 家具はマネージャーの外にあり、マネージャーと一緒には無効にならない。倍率が戻り終わるのを待たずに、ここで無効にする。
+            if (value) return;
+            connected = false;
             arranged = false;
-            if (furniture != null) furniture.gameObject.SetActive(false);
-            if (screenShadows is not { } saved) return;
-            QualitySettings.shadows = saved.shadows;
-            QualitySettings.shadowResolution = saved.resolution;
-            QualitySettings.shadowCascades = saved.cascades;
-            QualitySettings.shadowDistance = saved.distance;
-            screenShadows = null;
+            if (avatar != null) ArrangeScreen();
         }
 
         public void Fit(GameObject avatarObject)
@@ -126,93 +121,91 @@ namespace SrdCompanion
             avatar = avatarObject.transform;
             seat = null;
             if (manager.IsConnectionActive) Apply();
+            else ArrangeScreen();
         }
 
         void Apply()
         {
-            // 同じ OnSRDManagerReadyEvent で先に SrdDisplaySwitch.OnReady が切断していたら、部屋の影の設定を当てない。
+            // 同じ OnSRDManagerReadyEvent で先に SrdDisplaySwitch.OnReady が切断していたら、部屋を当てない。
             if (avatar == null || !manager.IsConnectionActive) return;
-            var (boxMin, boxMax) = ViewSpaceBox();
-            Arrange(manager.Presence, boxMin, boxMax, new SRDCameras(manager).WatcherCameraObject.transform);
+            var (min, max) = ViewSpaceBox();
+            Arrange(manager.Presence, min, max, new SRDCameras(manager).WatcherCameraObject.transform);
         }
 
-        // presence と箱を、Apply の中で求めずに引数で受ける。エディタでは接続できず Apply が戻るので、ローカルで部屋を描いて
-        // 確認するときは、プレハブの Presence と機器の寸法で、リフレクションで呼ぶ。
-        void Arrange(Transform presence, Vector3 boxMin, Vector3 boxMax, Transform watcher)
+        void ArrangeScreen()
         {
-            // プレハブでは見る人（WatcherAnchor）が -Z の側から +Z を見ていて、UniVRM 0.x のアバターは +Z を向くので、
-            // マネージャーを Y 軸で 180 度回す。
-            manager.transform.rotation = Quaternion.Euler(0f, 180f, 0f);
-            // Presence はマネージャーの子で、位置は 0、向きと大きさは機器ごとの補正（PortraitSRDManager.OnSessionReady）。
-            frame = manager.transform.rotation * presence.localRotation;
-            unit = presence.localScale.x;
+            screenPresence.gameObject.SetActive(true);
+            screenPresence.rotation = Quaternion.Euler(0f, 180f, 0f);
+            screenPresence.localScale = Vector3.one;
+            Arrange(screenPresence, screenBoxMin, screenBoxMax, screenWatcher);
+        }
+
+        // presence と箱を、Apply の中で求めずに引数で受ける。エディタでは接続できず Apply が戻るので、ローカルで ELF-MN1 の部屋を
+        // 描いて確認するときは、プレハブの Presence と機器の寸法で、リフレクションで呼ぶ。
+        void Arrange(Transform arrangedPresence, Vector3 min, Vector3 max, Transform arrangedWatcher)
+        {
+            connected = arrangedPresence != screenPresence;
+            presence = arrangedPresence;
+            watcher = arrangedWatcher;
+            (boxMin, boxMax) = (min, max);
+            screenPresence.gameObject.SetActive(!connected);
+            if (connected)
+            {
+                // プレハブでは見る人（WatcherAnchor）が -Z の側から +Z を見ていて、UniVRM 0.x のアバターは +Z を向くので、
+                // マネージャーを Y 軸で 180 度回す。Presence はマネージャーの子で、向きと大きさは機器ごとの補正。
+                manager.transform.rotation = Quaternion.Euler(0f, 180f, 0f);
+                target = manager.transform;
+                frame = manager.transform.rotation * presence.localRotation;
+                unit = presence.localScale.x;
+            }
+            else
+            {
+                target = screenPresence;
+                frame = screenPresence.rotation;
+                unit = 1f;
+            }
             var box = (boxMax - boxMin) * unit;
             boxFloor = new Vector3((boxMin.x + boxMax.x) / 2f, boxMin.y, (boxMin.z + boxMax.z) / 2f) * unit;
-            seated = IsSeated();
-            // 立った範囲と家具の位置は、座っているかに関係なく、つながるたびに立っていた位置から求める。座っている間は、
-            // アバターのルートが椅子にあるので、AvatarSeat が座る前に書いた ParentConstraint の At Rest の値を使う。
+            // 立った範囲と家具の位置は、つながるたびに立っていた位置から求める。座っている間は、アバターのルートが椅子にあるので、
+            // AvatarSeat が座る前に書いた ParentConstraint の At Rest の値を使う。
             var (standPosition, standRotation) = StandingPose();
             var standing = Matrix4x4.TRS(standPosition, standRotation, avatar.lossyScale);
-            var (standMin, standMax) = InFrame(frame, Corners(extent).Select(standing.MultiplyPoint3x4));
-            var size = standMax - standMin;
-            standingScale = Mathf.Max(size.x / box.x, size.y * (1f + Headroom) / box.y, size.z / box.z);
-            // アバターの足元の中ほどを、箱の床の面の中ほどに重ねる。
-            standingFeet = new Vector3((standMin.x + standMax.x) / 2f, standMin.y, (standMin.z + standMax.z) / 2f);
-            Debug.Log($"[SRD] 表示の空間に合わせた: 箱 {box * standingScale:F3} m（SRDViewSpaceScale {standingScale:F2}、Presence の中の箱 {boxMax - boxMin:F4}）、"
+            Vector3 size;
+            (standingScale, standingFeet, size) = FitInBox(frame, extent, standing, box, 0f);
+            Debug.Log($"[SRD] {(connected ? "ELF-MN1" : "端末の画面")}の箱に合わせた: 箱 {box * standingScale:F3} m（倍率 {standingScale:F2}、Presence の中の箱 {boxMax - boxMin:F4}）、"
                 + $"アバターの範囲 {size:F3} m（ビルド時に数えた範囲 {extent.size:F3} m）");
-            if (HasSeated)
+            if (furniture != null)
             {
-                // 家具の根は、既定の箱でのアバターの範囲の中ほどから、アバターの +X へ箱の幅の半分だけ離した床に置く。
-                // 立っている間は箱の側壁の外にある。
-                furniture.SetPositionAndRotation(
-                    standing.MultiplyPoint3x4(new Vector3(extent.center.x, extent.min.y, extent.center.z)) + standRotation * Vector3.right * (box.x * standingScale / 2f),
-                    standRotation);
+                // 家具の根（SeatPoint の親）は、立っていた向きにし、SeatPoint を立っていた位置に重ねる。座る、立つフレームに、
+                // ルートが横へ動かないようにするためである。座るアクティビティの家具（VRSuya の Working）はアバターのルートの子なので、
+                // 座っている間は SeatPoint に付いて描かれる。
+                furniture.rotation = standRotation;
+                var seatPoint = furniture.GetComponentsInChildren<Transform>(true).FirstOrDefault(t => t.name == "SeatPoint");
+                furniture.position += standPosition - (seatPoint != null ? seatPoint.position : furniture.position);
             }
-            if (HasSeated)
+            var count = activityIds.Length;
+            (fullScales, loopScales, fullFeet, loopFeet) = (new float[count], new float[count], new Vector3[count], new Vector3[count]);
+            for (var i = 0; i < count; i++)
             {
-                // 座ったアバターの中ほどを箱の床の中ほどに重ね、そこから座る身振りの範囲の最も遠い端までが箱の半分に収まる倍率と、
-                // 既定の倍率のうち、大きい方にする。
-                var center = Quaternion.Inverse(frame) * furniture.TransformPoint(new Vector3(seatedCenter.x, 0f, seatedCenter.z));
-                var (min, max) = InFrame(frame, Corners(seatedExtent).Select(furniture.TransformPoint));
-                var half = Vector3.Max(max - center, center - min);
-                seatedScale = Mathf.Max(standingScale, 2f * half.x / box.x, (max.y - center.y) * (1f + Headroom) / box.y, 2f * half.z / box.z);
-                // Loop の倍率は、既定の倍率との大きい方を取らない。座ってタイピングしている間は、立っているときより寄ってよい。
-                // 中ほどは Loop の範囲の幅と奥行の中ほどにする（Item 74 の設計の 5 節）。全部の範囲の中ほどのまま Loop の範囲を収めると、
-                // 幅と奥行の片側が倍率を決め、Loop の倍率が既定の 1.190 倍になった（Item 64 の画面のレビュー）。
-                var loopCenter = Quaternion.Inverse(frame) * furniture.TransformPoint(new Vector3(seatedLoopExtent.center.x, 0f, seatedLoopExtent.center.z));
-                var (loopMin, loopMax) = InFrame(frame, Corners(seatedLoopExtent).Select(furniture.TransformPoint));
-                var loopHalf = Vector3.Max(loopMax - loopCenter, loopCenter - loopMin);
-                seatedLoopScale = Mathf.Max(2f * loopHalf.x / box.x, (loopMax.y - loopCenter.y) * (1f + Headroom) / box.y, 2f * loopHalf.z / box.z);
-                seatedFeet = center;
-                seatedLoopFeet = loopCenter;
-                Debug.Log($"[SRD] 座る身振りの間の倍率: SRDViewSpaceScale {seatedScale:F2}（既定の {seatedScale / standingScale:F3} 倍）、Loop の間 {seatedLoopScale:F2}（既定の {seatedLoopScale / standingScale:F3} 倍）、"
-                    + $"座る身振りの範囲 {max - min:F3} m（ビルド時に数えた範囲 {seatedExtent.size:F3} m）");
+                var toWorld = activitySeated[i] ? furniture.localToWorldMatrix : standing;
+                var (full, fullAt, fullSize) = FitInBox(frame, activityExtents[i], toWorld, box, activityGrounds[i]);
+                var (loop, loopAt, _) = FitInBox(frame, activityLoopExtents[i], toWorld, box, activityGrounds[i]);
+                (fullScales[i], fullFeet[i]) = (Mathf.Max(standingScale, full), fullAt);
+                (loopScales[i], loopFeet[i]) = (loop, loopAt);
+                Debug.Log($"[SRD] {activityIds[i]} の倍率: Intro と Outro の間 {fullScales[i]:F2}（既定の {fullScales[i] / standingScale:F3} 倍）、Loop の間 {loop:F2}（既定の {loop / standingScale:F3} 倍）、範囲 {fullSize:F3} m");
             }
-            if (HasSleep)
-            {
-                // 寝ている範囲は、立っている位置と向きのルートの座標で数えた。立っている範囲と同じく、足元（床に接する面）の
-                // 中ほどを箱の床の中ほどに重ね、箱に収まる倍率にする。
-                Vector3 sleepSize;
-                (sleepingScale, sleepingFeet, sleepSize) = FitInBox(frame, sleepExtent, standing, box, sleepGround);
-                Debug.Log($"[SRD] 寝ている間の倍率: SRDViewSpaceScale {sleepingScale:F2}（既定の {sleepingScale / standingScale:F3} 倍）、"
-                    + $"寝ている範囲 {sleepSize:F3} m（ビルド時に数えた範囲 {sleepExtent.size:F3} m）");
-            }
-            arrangedSleeping = Sleeping() && !seated;
             // 接続した直後は、前の状態が無いので Damping を掛けない（CinemachineGroupFraming の
             // `var damping = vcam.PreviousStateIsValid && deltaTime >= 0 ? Damping : 0;`）。
+            arrangedIndex = CurrentIndex();
             scale = TargetScale();
-            shadowTarget = scale;
-            scaleVelocity = 0f;
             feet = TargetFeet();
-            feetVelocity = Vector3.zero;
-            if (HasSeated)
-            {
-                room.LightFurniture(furniture);
-                furniture.gameObject.SetActive(seated);
-            }
+            shadowTarget = scale;
+            (scaleVelocity, feetVelocity) = (0f, Vector3.zero);
+            if (furniture != null) furniture.gameObject.SetActive(arrangedIndex >= 0 && activitySeated[arrangedIndex]);
             Place();
-            room.Fit(watcher, boxMin, boxMax, unit * scale, unit * standingScale);
-            screenShadows ??= (QualitySettings.shadows, QualitySettings.shadowResolution, QualitySettings.shadowCascades, QualitySettings.shadowDistance);
+            Room.Fit(watcher, boxMin, boxMax, unit * scale, unit * standingScale);
+            litActivity = null;
+            LightProp();
             FitShadows(presence, watcher, boxMin, boxMax, ShadowResolution.High);
             // Shadow Distance は見る人から箱の角までの世界の距離で決まり、倍率に比例する。
             shadowDistancePerScale = QualitySettings.shadowDistance / scale;
@@ -221,66 +214,74 @@ namespace SrdCompanion
 
         void LateUpdate()
         {
-            if (!arranged || (!HasSeated && !HasSleep)) return;
-            var nowSeated = HasSeated && IsSeated();
-            var nowSleeping = HasSleep && Sleeping() && !nowSeated;
-            if (nowSeated != seated || nowSleeping != arrangedSleeping)
+            if (!arranged || avatar == null) return;
+            var index = CurrentIndex();
+            if (index != arrangedIndex)
             {
-                seated = nowSeated;
-                arrangedSleeping = nowSleeping;
-                if (seated) furniture.gameObject.SetActive(true);
-                // 倍率を変える途中で影が切れないよう、いまと行き先の倍率のうち大きい方で当てる。
-                QualitySettings.shadowDistance = shadowDistancePerScale * Mathf.Max(scale, TargetScale());
+                var wasSeated = arrangedIndex >= 0 && activitySeated[arrangedIndex];
+                arrangedIndex = index;
+                var nowSeated = index >= 0 && activitySeated[index];
+                if (furniture != null && nowSeated) furniture.gameObject.SetActive(true);
                 // アバターが椅子と立っていた位置の間を移ったフレームは、箱の中ほども同じだけ移す（クラスのコメント）。
-                feet = TargetFeet();
-                feetVelocity = Vector3.zero;
-                Place();
+                if (wasSeated != nowSeated) (feet, feetVelocity) = (TargetFeet(), Vector3.zero);
+                QualitySettings.shadowDistance = shadowDistancePerScale * Mathf.Max(scale, TargetScale());
+                LightProp();
             }
-            var target = TargetScale();
-            if (target != shadowTarget)
+            var targetScale = TargetScale();
+            if (targetScale != shadowTarget)
             {
-                // 座っている間に、Loop と Intro、Outro で行き先が替わる。倍率を変える途中で影が切れないよう、いまと行き先の倍率の
-                // うち大きい方で当てる。
-                shadowTarget = target;
-                QualitySettings.shadowDistance = shadowDistancePerScale * Mathf.Max(scale, target);
+                // 倍率を変える途中で影が切れないよう、いまと行き先の倍率のうち大きい方で当てる。
+                shadowTarget = targetScale;
+                QualitySettings.shadowDistance = shadowDistancePerScale * Mathf.Max(scale, targetScale);
             }
             var targetFeet = TargetFeet();
             if (feet != targetFeet)
             {
-                // 座っている間に、Loop と Intro、Outro で行き先が替わる。倍率と同じ Damping で移す。
                 feet = Vector3.SmoothDamp(feet, targetFeet, ref feetVelocity, Damping);
-                if ((feet - targetFeet).sqrMagnitude < 1e-10f)
-                {
-                    feet = targetFeet;
-                    feetVelocity = Vector3.zero;
-                }
-                if (scale == target) Place();
+                if ((feet - targetFeet).sqrMagnitude < 1e-10f) (feet, feetVelocity) = (targetFeet, Vector3.zero);
             }
-            if (scale != target)
+            if (scale != targetScale)
             {
-                scale = Mathf.SmoothDamp(scale, target, ref scaleVelocity, Damping);
-                if (Mathf.Approximately(scale, target))
+                scale = Mathf.SmoothDamp(scale, targetScale, ref scaleVelocity, Damping);
+                if (Mathf.Approximately(scale, targetScale))
                 {
-                    scale = target;
-                    scaleVelocity = 0f;
-                    QualitySettings.shadowDistance = shadowDistancePerScale * target;
+                    (scale, scaleVelocity) = (targetScale, 0f);
+                    QualitySettings.shadowDistance = shadowDistancePerScale * targetScale;
                 }
-                Place();
-                room.Rescale(unit * scale);
+                Room.Rescale(unit * scale);
             }
-            // 座る間の倍率が既定と同じときは、立った同じフレームで戻り終わっている。
-            if (HasSeated && scale == target && !seated && furniture.gameObject.activeSelf)
-            {
+            Place();
+            // 座るアクティビティを終え、倍率が戻り終わったら家具を隠す。
+            if (furniture != null && furniture.gameObject.activeSelf && !(arrangedIndex >= 0 && activitySeated[arrangedIndex]) && scale == targetScale)
                 furniture.gameObject.SetActive(false);
-                QualitySettings.shadowDistance = shadowDistancePerScale * standingScale;
-            }
+        }
+
+        // いまのアクティビティの番号（activityIds の中）。立っているときは -1。
+        int CurrentIndex() => activity.Ready ? System.Array.IndexOf(activityIds, activity.Current.id) : -1;
+
+        float TargetScale() => arrangedIndex < 0 ? standingScale : InLoop() ? loopScales[arrangedIndex] : fullScales[arrangedIndex];
+
+        Vector3 TargetFeet() => arrangedIndex < 0 ? standingFeet : InLoop() ? loopFeet[arrangedIndex] : fullFeet[arrangedIndex];
+
+        bool InLoop() => activity.CurrentPhase == AvatarActivity.Phase.Loop;
+
+        // アクティビティが替わったフレームで、その家具の木に、いまの部屋の床と同じ環境光を当てる。家具の木はアバターの子で、部屋の
+        // 子ではないので、部屋の光が届かない。
+        void LightProp()
+        {
+            var current = activity.Ready ? activity.Current : null;
+            if (current == litActivity) return;
+            litActivity = current;
+            var prop = current != null && !string.IsNullOrEmpty(current.prop) ? avatar.Find(current.prop) : null;
+            if (prop != null) Room.LightFurniture(prop);
+            if (furniture != null) Room.LightFurniture(furniture);
         }
 
         // 立っていた位置（世界の座標）。座っている間は ParentConstraint の At Rest の値で、Unity の文書のとおり local space
         // の値なので、ルートの親があれば親の座標から換算する（Item 64 の設計のレビューの失うもの 15）。
         (Vector3 position, Quaternion rotation) StandingPose()
         {
-            IsSeated();
+            if (seat == null) avatar.TryGetComponent(out seat);
             if (seat == null || !seat.constraintActive) return (avatar.position, avatar.rotation);
             var position = seat.translationAtRest;
             var rotation = Quaternion.Euler(seat.rotationAtRest);
@@ -288,32 +289,60 @@ namespace SrdCompanion
             return parent == null ? (position, rotation) : (parent.TransformPoint(position), parent.rotation * rotation);
         }
 
-        bool IsSeated()
-        {
-            if (seat == null && (avatar == null || !avatar.TryGetComponent(out seat))) return false;
-            return seat.constraintActive && seat.weight >= 1f;
-        }
-
-        // いまの倍率で、モードの中ほどを箱の床の面の中ほどに重ねる。
+        // いまの倍率で、いまの中ほどを箱の床の面の中ほどに重ねる。端末の画面では、カメラを見る人の位置に合わせる。
         void Place()
         {
-            manager.SRDViewSpaceScale = scale;
-            // マネージャーは SRDViewSpaceScale を次の Update で自分の大きさに当てる。部屋の光と影は世界の座標で決めるので、
-            // ここで先に同じ値を当てる。
-            manager.transform.localScale = Vector3.one * scale;
-            manager.transform.position = frame * feet - frame * (boxFloor * scale);
+            if (connected)
+            {
+                manager.SRDViewSpaceScale = scale;
+                // マネージャーは SRDViewSpaceScale を次の Update で自分の大きさに当てる。部屋の光と影は世界の座標で決めるので、
+                // ここで先に同じ値を当てる。
+                manager.transform.localScale = Vector3.one * scale;
+            }
+            else target.localScale = Vector3.one * scale;
+            target.position = frame * feet - frame * (boxFloor * scale);
+            if (!connected) PlaceScreenCamera();
         }
 
-        Vector3 TargetFeet() => seated ? (InLoop() ? seatedLoopFeet : seatedFeet) : arrangedSleeping ? sleepingFeet : standingFeet;
+        // 端末の画面のカメラを、見る人の既定の位置から、パネル（箱の手前の下の辺から奥の上の辺までの面）を通る中心のずれた視錐台に
+        // する（Robert Kooima の Generalized Perspective Projection。Unity の Camera.projectionMatrix の文書の PerspectiveOffCenter と
+        // 同じ行列を Matrix4x4.Frustum で作る）。
+        void PlaceScreenCamera()
+        {
+            var pa = screenPresence.TransformPoint(new Vector3(boxMin.x, boxMin.y, boxMin.z));
+            var pb = screenPresence.TransformPoint(new Vector3(boxMax.x, boxMin.y, boxMin.z));
+            var pc = screenPresence.TransformPoint(new Vector3(boxMin.x, boxMax.y, boxMax.z));
+            var vr = (pb - pa).normalized;
+            var vu = (pc - pa).normalized;
+            var vn = Vector3.Cross(vu, vr).normalized;
+            var eye = screenWatcher.position;
+            if (Vector3.Dot(vn, eye - pa) < 0f) vn = -vn;
+            var (va, vb, vc) = (pa - eye, pb - eye, pc - eye);
+            var distance = -Vector3.Dot(va, vn);
+            var near = ScreenNear * scale;
+            var far = ScreenFar * scale;
+            var k = near / distance;
+            screenCamera.transform.SetPositionAndRotation(eye, Quaternion.LookRotation(-vn, vu));
+            var camRight = screenCamera.transform.right;
+            var camUp = screenCamera.transform.up;
+            var l = Mathf.Min(Vector3.Dot(camRight, va), Vector3.Dot(camRight, vb)) * k;
+            var r = Mathf.Max(Vector3.Dot(camRight, va), Vector3.Dot(camRight, vb)) * k;
+            var b = Vector3.Dot(camUp, va) * k;
+            var t = Vector3.Dot(camUp, vc) * k;
+            screenCamera.nearClipPlane = near;
+            screenCamera.farClipPlane = far;
+            screenCamera.projectionMatrix = Matrix4x4.Frustum(l, r, b, t, near, far);
+        }
 
-        float TargetScale() => seated ? (InLoop() ? seatedLoopScale : seatedScale) : arrangedSleeping ? sleepingScale : standingScale;
-
-        // 座るアクティビティの Loop にいて、Outro への遷移中でないか。
-        bool InLoop() => activity.Ready && activity.Current.seated && activity.CurrentPhase == AvatarActivity.Phase.Loop;
-
-        // 横になるアクティビティ（寝る。Item 69）の Intro、Loop、Outro の間。Outro から立つ状態への遷移の間も、まだ床の上に
-        // いるので含める（AvatarActivity は、Outro から出る遷移を遷移元のアクティビティとする）。
-        bool Sleeping() => activity.Ready && activity.Current.groundAtFeet;
+        // パネルの縦横比（幅 / 高さ）。CompanionScreen が、カメラの描く RenderTexture をこの比で作る。
+        public float ScreenPanelAspect
+        {
+            get
+            {
+                var height = new Vector2(screenBoxMax.y - screenBoxMin.y, screenBoxMax.z - screenBoxMin.z).magnitude;
+                return height > 0f ? (screenBoxMax.x - screenBoxMin.x) / height : 0.5f;
+            }
+        }
 
         // View Space の箱（Presence の中の座標）。DisplayEdges の 4 隅は Presence の子で、手前の下の辺と奥の上の辺なので、
         // それを囲む箱が Gizmo の箱になる。4 隅は OnSRDManagerReadyEvent の前に、機器の寸法で置かれる。

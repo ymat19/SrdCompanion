@@ -38,6 +38,8 @@ namespace SrdCompanion
 
         [SerializeField] UIDocument document;
         [SerializeField] Camera screenCamera;
+        // 端末の画面のカメラが描く範囲の縦横比（ELF-MN1 のパネルと同じ）を読む（Item 74 の設計の 5 節）。
+        [SerializeField] SrdViewSpaceFit fit;
         [SerializeField] AIAvatar aiAvatar;
         [SerializeField] SpeechAnalyzerListener listener;
         [SerializeField] string avatarDisplayName;
@@ -96,10 +98,6 @@ namespace SrdCompanion
         float lastMutePointerDownAt = -1;
         bool scrollToEndOnRender;
         string hearingText = "";
-        // 字幕の帯の上端の線の基準。null なら Neck の骨。座る身振りの間は、AvatarSeat がキーボードを置く点を渡す。
-        Transform captionAnchor;
-        // 線の基準を替えたフレーム。0 なら判定の待ちは無い。
-        int captionRefitFrame;
 
         void Start()
         {
@@ -256,7 +254,9 @@ namespace SrdCompanion
             document.rootVisualElement.Add(panel);
 
             // アバターは、カメラが描く RenderTexture を、Panel いっぱいの Image に出す（replika-2 の、人物が画面いっぱいの型）。
-            avatarView = new Image();
+            // カメラは ELF-MN1 のパネルと同じ縦横比で描く。Image の ScaleToFit で中ほどに置き、残りはパネルのバックグラウンド（App UI のテーマの
+            // 色）の帯にする（Item 74 の設計の 5 節）。
+            avatarView = new Image { scaleMode = ScaleMode.ScaleToFit };
             avatarView.AddToClassList("companion-fill");
             avatarView.RegisterCallback<GeometryChangedEvent>(_ => ResizeAvatarTexture());
             panel.Add(avatarView);
@@ -597,13 +597,14 @@ namespace SrdCompanion
             message.style.minWidth = width;
         }
 
-        // アバターの領域の大きさに合わせて、カメラが描く RenderTexture を作り直す。CameraFraming はカメラの縦の画角で
-        // 構図を決めるので、縦横の比が変わっても、頭の上から胸の下までが収まる。
+        // アバターの領域に収まる、パネルと同じ縦横比の大きさで、カメラが描く RenderTexture を作り直す。
         void ResizeAvatarTexture()
         {
             var size = avatarView.contentRect.size * avatarView.scaledPixelsPerPoint;
-            var width = Mathf.RoundToInt(size.x);
-            var height = Mathf.RoundToInt(size.y);
+            var aspect = fit.ScreenPanelAspect;
+            var shown = size.x / size.y > aspect ? new Vector2(size.y * aspect, size.y) : new Vector2(size.x, size.x / aspect);
+            var width = Mathf.RoundToInt(shown.x);
+            var height = Mathf.RoundToInt(shown.y);
             if (width <= 0 || height <= 0) return;
             var current = screenCamera.targetTexture;
             if (current != null && current.width == width && current.height == height) return;
@@ -636,37 +637,18 @@ namespace SrdCompanion
         // 吹き出しは下から積むので、いちばん上（いちばん古い）の吹き出しが顎の線を越える間、古いものから出さない。
         // 顎の線は、アバターの Neck の骨（顎の下の首）をカメラで画面に写した高さ。Head の骨は顎の関節のあたりにあり、
         // それを線にすると吹き出しが唇の下までかかった。
-        // 字幕の帯の上端の線の基準を替える（AvatarSeat が、座る、立つ、座っている間の接続と切断のフレームで呼ぶ）。
-        // 前の線で隠した吹き出しを戻すため、全部を表示に戻す。線の判定は、このフレームでは行わず、2 フレーム後の LateUpdate で
-        // 1 回だけ行う。同じ呼び出しで判定しないのは、display を変えた要素の worldBound は UI Toolkit が次のレイアウトを
-        // 計算するまで前の値で、戻した吹き出しを隠しそこなうためである（Item 64 の設計のレビューの失うもの 32）。1 フレームでなく
-        // 2 フレーム待つのは、CinemachineBrain がカメラを動かす LateUpdate と、この LateUpdate の前後が決まっていないため
-        // である（同 38）。
-        public void SetCaptionAnchor(Transform anchor)
-        {
-            captionAnchor = anchor;
-            foreach (var bubble in captions.Children()) bubble.style.display = DisplayStyle.Flex;
-            captionRefitFrame = Time.frameCount;
-        }
-
-        void LateUpdate()
-        {
-            if (captionRefitFrame == 0 || Time.frameCount < captionRefitFrame + 2) return;
-            captionRefitFrame = 0;
-            FitCaptions();
-        }
-
         void FitCaptions()
         {
-            // 線の基準を替えた直後は、表示に戻した吹き出しで欄の大きさが変わり、この出来事が前のレイアウトのまま来る。
-            // 判定は LateUpdate に任せる。
-            if (captionRefitFrame != 0) return;
             FitBubbles(captions);
             var avatar = aiAvatar.ModelController.AvatarModel;
             if (displayConnected || avatar == null || screenCamera.targetTexture == null) return;
-            var line = captionAnchor != null ? captionAnchor.position : avatar.GetComponent<Animator>().GetBoneTransform(HumanBodyBones.Neck).position;
+            var line = avatar.GetComponent<Animator>().GetBoneTransform(HumanBodyBones.Neck).position;
             var viewport = screenCamera.WorldToViewportPoint(line);
-            var chin = avatarView.worldBound.yMin + (1f - viewport.y) * avatarView.worldBound.height;
+            // RenderTexture は ScaleToFit で中ほどに表示しているので、表示された範囲の中で換算する。
+            var bound = avatarView.worldBound;
+            var texture = screenCamera.targetTexture;
+            var shownHeight = Mathf.Min(bound.height, bound.width * texture.height / texture.width);
+            var chin = bound.yMin + (bound.height - shownHeight) / 2f + (1f - viewport.y) * shownHeight;
             var visible = captions.Children().Where(c => c.resolvedStyle.display == DisplayStyle.Flex).ToList();
             // 吹き出しは下に寄せて積むので、上の吹き出しを出さなくしても、残りの位置は変わらず、欄の GeometryChangedEvent も
             // 来ない。越えるものを 1 回で古い順にすべて出さなくする。いちばん新しい 1 本は、越えても残す（欄の外は切り取られる）。

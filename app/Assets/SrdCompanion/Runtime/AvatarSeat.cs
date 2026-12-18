@@ -1,5 +1,4 @@
 using System.Linq;
-using Unity.Cinemachine;
 using UnityEngine;
 using UnityEngine.Animations;
 
@@ -8,9 +7,7 @@ namespace SrdCompanion
     // 椅子に座る身振り（IMERIS.json の seated）の間だけ、アバターのルートを家具の SeatPoint に置く（Item 64）。
     // 実在の製品のパターンは VRChat の VRC Station（座る位置の Transform に利用者を置き、座る姿勢のアニメーションを再生する）。
     // 置く手段は Unity の ParentConstraint で、座る間だけ constraintActive と weight を 1 にし、立つときは weight を 0 にして
-    // At Rest の値（座る前の立っていた位置）に戻す。ELF-MN1 の側の箱と家具は SrdViewSpaceFit が受け持つ。ELF-MN1 を接続して
-    // いない間は、端末の画面に家具と部屋を出し、Cinemachine の Group Framing で、斜め前の上から撮る（リファレンスは App Store の
-    // gogh の画面）。
+    // At Rest の値（座る前の立っていた位置）に戻す。箱、部屋、家具の根の位置と、端末の画面の構図は SrdViewSpaceFit が受け持つ。
     // 座る間は、AvatarActivity のアクティビティ（seated のもの）とフェーズで決める（Item 74）。
     // SrdViewSpaceFit（-1）が同じフレームで ParentConstraint の At Rest を読むので、それより先に動く。
     [DefaultExecutionOrder(-2)]
@@ -23,20 +20,6 @@ namespace SrdCompanion
         [SerializeField] Transform workProp;
         [SerializeField] Transform furniture;
         [SerializeField] Transform seatPoint;
-        // 座っている間の端末の画面のカメラの見下ろしの角度。App Store の gogh の掲載の 1 枚目に合わせて決めた値で、既製品の既定値ではない。
-        const float SeatedCameraPitch = 30f;
-        // 座った姿勢の Head の骨の高さに Head の Radius を足した点（家具の根の子）。高さだけを使う。
-        [SerializeField] Transform cameraPoint;
-        // 座った姿勢の両手の中ほど（家具の根の子）。字幕の帯の上端の線と、カメラの見下ろしの中心の基準にする。
-        [SerializeField] Transform keyboardPoint;
-        // 座った姿勢の、Head の骨から頭の上端の頂点までの距離（家具の根の座標）。
-        [SerializeField] float headRadius;
-        [SerializeField] RoomFaces room;
-        [SerializeField] CameraFraming framing;
-        [SerializeField] CompanionScreen screen;
-        [SerializeField] CinemachineBrain brain;
-        [SerializeField] CinemachineCamera seatedCamera;
-        [SerializeField] CinemachineTargetGroup targetGroup;
 
         Animator animator;
         Transform root;
@@ -44,21 +27,9 @@ namespace SrdCompanion
         bool colliderOn;
         bool seated;
         bool releaseNextFrame;
-        bool connected;
-        // 端末の画面に家具を出し、Cinemachine で撮っている間。
-        bool onScreen;
         // 椅子の座面の Collider（SceneBuilder.AddSeatCollider）と、それを足すアバターの VRMSpringBone（エプロンの帯、スカートなど）。
         VRM.VRMSpringBoneColliderGroup seatCollider;
         VRM.VRMSpringBone[] springs;
-        // 端末の画面の部屋。AvatarSleep（Item 69）と同じ、SceneBuilder が置いた Room.prefab の 2 つ目のインスタンスと、
-        // Sony のプラグインの Portrait の既定の箱の寸法、見る人の既定の位置（WatcherAnchor）である。
-        [SerializeField] Transform screenPresence;
-        [SerializeField] RoomFaces screenRoom;
-        [SerializeField] Transform screenWatcher;
-        [SerializeField] Vector3 boxMin;
-        [SerializeField] Vector3 boxMax;
-        // 座る身振りの範囲（家具の根の座標。SrdViewSpaceFit と同じ値）。
-        [SerializeField] Bounds seatedExtent;
 
         // AvatarBootstrap.AvatarReady から受ける。
         public void Setup(GameObject avatar)
@@ -73,12 +44,6 @@ namespace SrdCompanion
             constraint.weight = 0f;
             constraint.locked = true;
             constraint.constraintActive = false;
-            // Group Framing は、アバターの範囲（頭、両手、腰）の中ほどを画面の中心に置く。キーボードは入れない（オーナーの
-            // 「キャラは常に画面の中心だ」）。
-            var radius = headRadius * furniture.lossyScale.x;
-            targetGroup.AddMember(animator.GetBoneTransform(HumanBodyBones.Head), 1f, radius);
-            foreach (var bone in new[] { HumanBodyBones.LeftHand, HumanBodyBones.RightHand, HumanBodyBones.Hips })
-                targetGroup.AddMember(animator.GetBoneTransform(bone), 1f, 0f);
             seatCollider = (workProp != null ? workProp : furniture).GetComponentInChildren<VRM.VRMSpringBoneColliderGroup>(true);
             springs = avatar.GetComponentsInChildren<VRM.VRMSpringBone>(true);
             // 座る、立つフレームで、ParentConstraint がルートを SeatPoint と立っていた位置の間で 1 フレームで動かす（ELF-MN1 では
@@ -91,15 +56,8 @@ namespace SrdCompanion
                 spring.m_center = root;
                 spring.Setup(true);
             }
-            Debug.Log($"[AvatarSeat] 座るアクティビティあり、Head の Radius {radius:F3} m、座面の Collider {(seatCollider == null ? "なし" : "あり")}、"
+            Debug.Log($"[AvatarSeat] 座るアクティビティあり、座面の Collider {(seatCollider == null ? "なし" : "あり")}、"
                 + $"m_center をルートにした VRMSpringBone {centered.Length}/{springs.Length} 個（{string.Join("、", centered.Select(s => s.m_comment))}）、applyRootMotion {animator.applyRootMotion}");
-        }
-
-        // SrdDisplaySwitch.ConnectionChanged から受ける。家具とカメラは、SrdViewSpaceFit と呼ばれる順序に依存しないよう、
-        // 次の LateUpdate で切り替える。
-        public void OnDisplayConnectionChanged(bool value)
-        {
-            connected = value;
         }
 
         void LateUpdate()
@@ -122,9 +80,6 @@ namespace SrdCompanion
             var wantCollider = seated && activity.CurrentPhase == AvatarActivity.Phase.Loop;
             if (wantCollider != colliderOn) SetSeatCollider(wantCollider);
 
-            var wantOnScreen = seated && !connected;
-            if (wantOnScreen && !onScreen) EnterScreen();
-            else if (!wantOnScreen && onScreen) LeaveScreen(hideFurniture: !connected);
             // Constraint は、このフレームではもう前の weight で評価し終えている。座る、立つフレームの描画でルートが前の位置に
             // 残らないよう（ローカルの確認で、立つフレームだけ体が 45 度ねじれて描かれた）、同じ値をここでも当てる。
             if (sat) root.SetPositionAndRotation(seatPoint.position, seatPoint.rotation);
@@ -139,13 +94,11 @@ namespace SrdCompanion
             constraint.constraintActive = true;
             releaseNextFrame = false;
             seated = true;
-            // 家具の木はアバターの子で、Furniture の子ではないので、SrdViewSpaceFit と EnterScreen が家具に当てる環境光が届かない。
-            if (workProp != null) room.LightFurniture(workProp);
         }
 
         // 座っている Loop の間だけ、座面の Collider を SpringBone に足す。UniVRM 0.x は、無効な GameObject の ColliderGroup も数える
-        // （SpringBoneSystem が group の null だけを見る）。端末の画面では、家具を立っている位置に重ねて置くので、足したままだと
-        // 立っている間にスカートが座面に当たる。
+        // （SpringBoneSystem が group の null だけを見る）。家具を立っている位置に重ねて置くので、足したままだと、立っている間に
+        // スカートが座面に当たる。
         void SetSeatCollider(bool on)
         {
             colliderOn = on;
@@ -165,48 +118,6 @@ namespace SrdCompanion
             releaseNextFrame = true;
             seated = false;
             SetSeatCollider(false);
-        }
-
-        // 家具を、SeatPoint が立っていた位置に重なり、椅子（SeatPoint の向き）がアバターの右を向くように置く。家具の並びは
-        // ELF-MN1 と同じ（家具の根の +X に椅子、机）で、家具の根の向きを立っていた向きにすると、SeatPoint は根の +X を向く。
-        void EnterScreen()
-        {
-            var parent = root.parent;
-            var position = parent == null ? constraint.translationAtRest : parent.TransformPoint(constraint.translationAtRest);
-            var rotation = Quaternion.Euler(constraint.rotationAtRest);
-            if (parent != null) rotation = parent.rotation * rotation;
-            furniture.rotation = rotation;
-            furniture.position += position - seatPoint.position;
-            room.LightFurniture(furniture);
-            furniture.gameObject.SetActive(true);
-
-            // 初めの位置は、立っている間のカメラの方位から、群の中ほど（キーボードと頭の上端の中間の高さ）を SeatedCameraPitch 度
-            // 見下ろす点にする。向きと距離は Rotation Composer と Group Framing が決めるので、ここで決まるのは見下ろす角度だけである。
-            // 机の奥の端の真上（前の設計）からは、ほぼ真上から頭頂を撮り、顔が見えなかった（croaker の見た目のレビュー）。
-            var aim = keyboardPoint.position + Vector3.up * (cameraPoint.position.y - keyboardPoint.position.y) * 0.5f;
-            var flat = Vector3.ProjectOnPlane(brain.transform.position - aim, Vector3.up);
-            var pitch = SeatedCameraPitch * Mathf.Deg2Rad;
-            var start = aim + (flat.normalized * Mathf.Cos(pitch) + Vector3.up * Mathf.Sin(pitch)) * flat.magnitude;
-            seatedCamera.transform.SetPositionAndRotation(start, Quaternion.LookRotation(aim - start));
-            // ELF-MN1 で座っている間と同じく、座る身振りの範囲が箱に収まる倍率で部屋を置く。
-            AvatarSleep.PlaceScreenRoom(screenPresence, screenRoom, screenWatcher, boxMin, boxMax, boxMax - boxMin, seatedExtent, furniture.localToWorldMatrix, 0f);
-            seatedCamera.Lens = LensSettings.FromCamera(brain.GetComponent<Camera>());
-            seatedCamera.gameObject.SetActive(true);
-            brain.enabled = true;
-            screen.SetCaptionAnchor(keyboardPoint);
-            onScreen = true;
-        }
-
-        void LeaveScreen(bool hideFurniture)
-        {
-            screenPresence.gameObject.SetActive(false);
-            brain.enabled = false;
-            seatedCamera.gameObject.SetActive(false);
-            framing.Restore();
-            // 接続したときは、家具の位置と有効は SrdViewSpaceFit.Arrange が決める。
-            if (hideFurniture) furniture.gameObject.SetActive(false);
-            screen.SetCaptionAnchor(null);
-            onScreen = false;
         }
     }
 }

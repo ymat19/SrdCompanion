@@ -9,8 +9,7 @@
         "UniGLTF",
         "Unity.jp.co.sony.srd",
         "Unity.AppUI",
-        "RootMotion",
-        "Unity.Cinemachine"
+        "RootMotion"
     ],
     "includePlatforms": [],
     "excludePlatforms": [],
