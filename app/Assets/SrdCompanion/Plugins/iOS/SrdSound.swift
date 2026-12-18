@@ -6,8 +6,9 @@ import SoundAnalysis
 // 観測（Item 58）。SrdSpeech の feed が、聞き取り中（listening が true）の変換後の音声を渡す。SoundAnalysis の
 // SNAudioStreamAnalyzer で、組み込みの分類器（.version1、既定の設定）にかけ、結果のうち speech の confidence だけを
 // obsSound の行に出す。ほかのラベルは、名前も confidence も読まない（家庭内の音の種類を端末の外に出さないため）。
-// 返答の再生中の音声も渡し続け、その音声にかかる結果は出さずに件数だけを数える。返答の終わりで作り直すと、窓がたまり直す
-// までの間、返答の直後の発話が判定されないため。
+// 返答の再生中の音声も渡し続ける。返答の終わりで作り直すと、窓がたまり直すまでの間、返答の直後の発話が判定されないため。
+// 返答の再生と重なる結果も出し、行に「返答の再生と重なる」を付ける（Item 36。返答を再生している間に割り込む条件に使えるかを、返答の声だけが鳴る
+// 間の値と、利用者が話した間の値を比べるため）。
 // 行は soundModel（作った結果と既定値）、obsSound、obsSoundTime（約 1 秒ごとの推論と変換の時間、破棄した音声の秒と作り直した回数）、
 // soundError（失敗。このアプリの実行の間は判定を止める。音声認識には影響させない）。
 final class SrdSound: @unchecked Sendable {
@@ -32,7 +33,7 @@ final class SrdSound: @unchecked Sendable {
     // 滞留で破棄している間か。解析待ちが 0 になるまで、新しい音声を破棄し続ける。
     private var dropping = false
     private var droppedFrames: Int64 = 0
-    private var suppressedResults = 0
+    private var replyResults = 0
     // 次に作り直す理由。次に解析キューに渡す音声で作り直す。
     private var resetReason: String?
     // 前に受け取った音声の終わりと形式。飛んだら（聞き取りを止めていた間）、作り直す。
@@ -87,8 +88,8 @@ final class SrdSound: @unchecked Sendable {
         stateLock.unlock()
     }
 
-    // feed のスレッドから、聞き取り中の変換後の音声ごとに呼ぶ。emitAllowed は、SpeechAnalyzer に渡す（返答の再生中でない）か。
-    func feed(_ buffer: AVAudioPCMBuffer, startFrame: Int64, emitAllowed: Bool) {
+    // feed のスレッドから、聞き取り中の変換後の音声ごとに呼ぶ。outsideReply は、SpeechAnalyzer に渡す（返答の再生中でない）か。
+    func feed(_ buffer: AVAudioPCMBuffer, startFrame: Int64, outsideReply: Bool) {
         let count = Int64(buffer.frameLength)
         let format = buffer.format
         guard count > 0 else { return }
@@ -167,7 +168,7 @@ final class SrdSound: @unchecked Sendable {
         }
         let convertMs = (ProcessInfo.processInfo.systemUptime - started) * 1000
         queue.async { [self] in
-            analyze(output, startFrame: startFrame, emitAllowed: emitAllowed, reset: reset, sourceFormat: format, convertMs: convertMs)
+            analyze(output, startFrame: startFrame, outsideReply: outsideReply, reset: reset, sourceFormat: format, convertMs: convertMs)
             stateLock.lock()
             pendingFrames -= count
             stateLock.unlock()
@@ -175,7 +176,7 @@ final class SrdSound: @unchecked Sendable {
     }
 
     // 解析キューの上で呼ぶ。
-    private func analyze(_ buffer: AVAudioPCMBuffer, startFrame: Int64, emitAllowed: Bool, reset: String?, sourceFormat: AVAudioFormat, convertMs: Double) {
+    private func analyze(_ buffer: AVAudioPCMBuffer, startFrame: Int64, outsideReply: Bool, reset: String?, sourceFormat: AVAudioFormat, convertMs: Double) {
         stateLock.lock()
         let isStopped = stopped
         stateLock.unlock()
@@ -203,9 +204,9 @@ final class SrdSound: @unchecked Sendable {
         stats.frames += count
         if buffer.format == Self.analyzerFormat {
             let local = startFrame - analyzerOrigin
-            if !emitAllowed {
+            if !outsideReply {
                 // 結果は analyze の中で届きうるので、渡す前に足す。
-                observer.suppress(start: Double(local) / Self.sampleRate, end: Double(local + count) / Self.sampleRate)
+                observer.markReply(start: Double(local) / Self.sampleRate, end: Double(local + count) / Self.sampleRate)
             }
             let started = ProcessInfo.processInfo.systemUptime
             analyzer.analyze(buffer, atAudioFramePosition: AVAudioFramePosition(local))
@@ -219,16 +220,16 @@ final class SrdSound: @unchecked Sendable {
         guard Double(stats.frames) >= Self.sampleRate else { return }
         stateLock.lock()
         let dropped = droppedFrames
-        let suppressed = suppressedResults
+        let overlapped = replyResults
         droppedFrames = 0
-        suppressedResults = 0
+        replyResults = 0
         stateLock.unlock()
         let reason = stats.recreated > 0 ? "（直近の理由 \(stats.lastReason)）" : ""
         report("obsSoundTime", "analyze \(stats.analyzeCalls) 回、渡した音声 \(Self.seconds(Double(stats.frames) / Self.sampleRate)) 秒、"
             + "推論の合計 \(Self.seconds(stats.analyzeTotalMs)) ms、最大 \(Self.seconds(stats.analyzeMaxMs)) ms、"
             + "feed の中の変換 \(stats.convertCalls) 回、合計 \(Self.seconds(stats.convertTotalMs)) ms、最大 \(Self.seconds(stats.convertMaxMs)) ms、"
             + "滞留で破棄した音声 \(Self.seconds(Double(dropped) / Self.sampleRate)) 秒、format の不一致で渡さなかった \(stats.mismatched) 回、"
-            + "返答の再生中にかかって出さなかった結果 \(suppressed) 件、作り直した \(stats.recreated) 回\(reason)")
+            + "返答の再生と重なった結果 \(overlapped) 件、作り直した \(stats.recreated) 回\(reason)")
         stats = (0, 0, 0, 0, 0, 0, 0, 0, 0, "")
     }
 
@@ -255,9 +256,9 @@ final class SrdSound: @unchecked Sendable {
         return true
     }
 
-    fileprivate func countSuppressed() {
+    fileprivate func countReplyResult() {
         stateLock.lock()
-        suppressedResults += 1
+        replyResults += 1
         stateLock.unlock()
     }
 
@@ -298,7 +299,7 @@ final class SrdSoundObserver: NSObject, SNResultsObserving, @unchecked Sendable 
     private weak var owner: SrdSound?
     private let originSeconds: Double
     private let lock = NSLock()
-    private var suppressed: [(start: Double, end: Double)] = []
+    private var replyRanges: [(start: Double, end: Double)] = []
     private var firstReported = false
 
     fileprivate init(owner: SrdSound, originSeconds: Double) {
@@ -306,12 +307,12 @@ final class SrdSoundObserver: NSObject, SNResultsObserving, @unchecked Sendable 
         self.originSeconds = originSeconds
     }
 
-    fileprivate func suppress(start: Double, end: Double) {
+    fileprivate func markReply(start: Double, end: Double) {
         lock.lock()
-        if let last = suppressed.last, abs(last.end - start) < 1e-6 {
-            suppressed[suppressed.count - 1].end = end
+        if let last = replyRanges.last, abs(last.end - start) < 1e-6 {
+            replyRanges[replyRanges.count - 1].end = end
         } else {
-            suppressed.append((start, end))
+            replyRanges.append((start, end))
         }
         lock.unlock()
     }
@@ -322,20 +323,22 @@ final class SrdSoundObserver: NSObject, SNResultsObserving, @unchecked Sendable 
         let start = range.start.seconds
         let end = CMTimeRangeGetEnd(range).seconds
         lock.lock()
-        suppressed.removeAll { $0.end <= start }
-        let hidden = suppressed.contains { $0.start < end && start < $0.end }
-        let first = !hidden && !firstReported
+        replyRanges.removeAll { $0.end <= start }
+        let overlapsReply = replyRanges.contains { $0.start < end && start < $0.end }
+        let first = !firstReported
         if first {
             firstReported = true
         }
         lock.unlock()
-        if hidden {
-            owner?.countSuppressed()
-            return
+        if overlapsReply {
+            owner?.countReplyResult()
         }
         // speech 以外のラベルは読まない。
         let speech = result.classification(forIdentifier: "speech").map { String(format: "%.3f", $0.confidence) } ?? "なし"
         var text = "区間 \(SrdSound.seconds(originSeconds + start))〜\(SrdSound.seconds(originSeconds + end)) 秒、speech \(speech)"
+        if overlapsReply {
+            text += "、返答の再生と重なる"
+        }
         if first {
             // timeRange が analyze に渡したフレーム位置と同じ時間軸かを、実機のログで確認するため（設計書の確認事項 6）。
             text += "。この解析器の最初の結果の timeRange: start \(range.start.value)/\(range.start.timescale)、duration \(range.duration.value)/\(range.duration.timescale)、"

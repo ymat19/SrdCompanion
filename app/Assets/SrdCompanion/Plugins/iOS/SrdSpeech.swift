@@ -1081,8 +1081,8 @@ final class SrdSpeech: @unchecked Sendable {
             replyPeak = max(replyPeak, bufferPeak)
         }
         var converted: (buffer: AVAudioPCMBuffer, startFrame: Int64)?
-        // Item 58: 音の判定に渡す音声。ミュート中と試し聞き中は渡さない。返答の再生中は渡すが、結果はログに出さない。
-        var soundItem: (buffer: AVAudioPCMBuffer, startFrame: Int64, emitAllowed: Bool)?
+        // Item 58: 音の判定に渡す音声。ミュート中と試し聞き中は渡さない。返答の再生中も渡し、その結果は「返答の再生と重なる」を付けてログに出す（Item 36）。
+        var soundItem: (buffer: AVAudioPCMBuffer, startFrame: Int64, outsideReply: Bool)?
         do {
             if let item = try timeline.convert(buffer) {
                 converted = item
@@ -1115,7 +1115,7 @@ final class SrdSpeech: @unchecked Sendable {
             emit("turnInfo", note)
         }
         if let soundItem {
-            sound.feed(soundItem.buffer, startFrame: soundItem.startFrame, emitAllowed: soundItem.emitAllowed)
+            sound.feed(soundItem.buffer, startFrame: soundItem.startFrame, outsideReply: soundItem.outsideReply)
         }
         // 観測の集計と行の文字列は、lock の外で作る（lock を待つ区切りの処理を遅らせない）。
         if let converted, let line = observeLevel(converted.buffer, startFrame: converted.startFrame) {

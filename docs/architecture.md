@@ -293,9 +293,13 @@ VAD が検出しない発話では、(b) は、認識結果の遅れだけで成
 | obsVadTime | acceptWaveform の回数、渡した音声の秒、推論の合計と最大のミリ秒 | 音声約 1 秒ごと |
 | vadReset | 理由（エンジンの再起動、形式の変更）、flush で確定した区間の数、新しい原点 | リセットのたび |
 
+**返答を再生している間に割り込む条件の候補（Item 36）**: ビルド 499 では、返答の再生 26 回の間に VAD が開始を返した回数が 0 で、返答の途中の割り込みが 1 回も起きなかった。返答が鳴っていない間の発話（06:33:08 UTC、SpeechAnalyzer は 7 文字を認識）でも、VAD は開始を返していない。この発話に、SoundAnalysis は speech の confidence 0.495 と 0.579 を出している。ChatdollKit の README の「Echo Cancelling」は、返答の途中の割り込みを、エコーキャンセルが有効なマイクを前提にしている。ELF-MN1 の経路では voice processing を使えない（上の voice processing の節）。そこで、Apple の SoundAnalysis の speech の confidence を、返答の再生中にも出力し、いまの VAD（obsVad）と、実機の同じ音声で比べる。返答を止める条件は変えない。
+
+- 比べる値は 2 つである。1 つ目は、オーナーの発話（本文用の確定の range）の区間で、声を検出した割合である。2 つ目は、返答の声だけが鳴っている間に、声と判断した回数（誤検出）である。どちらも、ふだんの使用のログで数える。
+
 **音の判定のログ（Item 58）**: SpeechTranscriber も VAD も反応しない区間の音が、取りこぼした声か、声ではない音かを、ログで判断するために出力する。区切り、送信、表示は変えない。判定のしきい値はアプリに置かず、ログを集計する側で判断する。実装は SrdSound.swift にある。
 
-- SrdSpeech.swift の feed は、聞き取り中（listening が true）の変換後の音声を SrdSound に渡す。ミュート中と試し聞き中は渡さない。返答の再生中は渡すが、その音声にかかる結果（timeRange が返答の再生中の音声と重なる結果）はログに出さず、件数だけを数える。返答の終わりで SNAudioStreamAnalyzer を作り直すと、窓がたまり直すまで、返答の直後の発話が判定されないためである。
+- SrdSpeech.swift の feed は、聞き取り中（listening が true）の変換後の音声を SrdSound に渡す。ミュート中と試し聞き中は渡さない。返答の再生中も渡し、その音声にかかる結果（timeRange が返答の再生中の音声と重なる結果）には「返答の再生と重なる」を付けて出力する（Item 36。下の「返答を再生している間に割り込む条件の候補」）。返答の終わりで SNAudioStreamAnalyzer を作り直すと、窓がたまり直すまで、返答の直後の発話が判定されないためである。
 - SrdSound は、変換後の音声を、AVAudioConverter の `convert(to:from:)` で `AVAudioFormat(standardFormatWithSampleRate: 16000, channels: 1)`（Float32）に変換する。変換は、タップのコールバックが戻る前に、新しく確保したバッファーに書き込む。変換後の音声は、入力の format が変換先と同じとき、タップのバッファーそのもの（AnalyzerTimeline.convert）なので、解析キューには渡さない。入力と出力の format が同じでも、変換を省かない。SNAudioStreamAnalyzer は、常にこの format で作る。Int16 のままで渡さないのは、SNAudioStreamAnalyzer が Int16 を受け付けるかが文書に無く、format の不一致は Swift で受けられない NSException になりうるためである。
 - SNAudioStreamAnalyzer には、組み込みの分類器 `SNClassifySoundRequest(classifierIdentifier: .version1)` を既定の設定で加える。analyze は、専用のシリアルな DispatchQueue で呼ぶ（Apple の文書「Classifying Sounds in an Audio Stream」）。
 - 結果のうち、speech の confidence だけを出す。ほかのラベルは、名前も confidence も読まない。家庭内の音の種類（笑い声、泣き声、テレビなど）を、端末の外に出さないためである。
@@ -307,11 +311,11 @@ VAD が検出しない発話では、(b) は、認識結果の遅れだけで成
 | 行 | 出力する値 | 出力する時点 |
 |---|---|---|
 | soundModel | 作成の結果、knownClassifications の件数、speech を含むか、windowDuration と overlapFactor の既定値、SNAudioStreamAnalyzer の format、変換前の format | 最初の SNAudioStreamAnalyzer を作るとき（リクエストの作成に失敗したときは、アプリの開始時） |
-| obsSound | 結果の timeRange（全体の時間軸の秒）と speech の confidence。SNAudioStreamAnalyzer ごとの最初の結果には、timeRange の value と timescale、解析器の原点も付ける | 結果が届くたび。返答の再生中にかかる結果は出さない |
-| obsSoundTime | analyze の回数、渡した音声の秒、推論の合計と最大のミリ秒、feed の中の変換の回数と合計と最大のミリ秒、滞留で破棄した音声の秒、format の不一致で渡さなかった回数、返答の再生中にかかって出さなかった結果の件数、作り直した回数と直近の理由 | 渡した音声約 1 秒ごと |
+| obsSound | 結果の timeRange（全体の時間軸の秒）と speech の confidence。SNAudioStreamAnalyzer ごとの最初の結果には、timeRange の value と timescale、解析器の原点も付ける | 結果が届くたび。返答の再生中にかかる結果には「返答の再生と重なる」を付ける |
+| obsSoundTime | analyze の回数、渡した音声の秒、推論の合計と最大のミリ秒、feed の中の変換の回数と合計と最大のミリ秒、滞留で破棄した音声の秒、format の不一致で渡さなかった回数、返答の再生と重なった結果の件数、作り直した回数と直近の理由 | 渡した音声約 1 秒ごと |
 | soundError | 失敗した呼び出しと、エラーの domain と code | 失敗したとき 1 回 |
 
-送る量: obsSound は、聞き取り中の音声 1 時間あたり数千行、obsSoundTime は最大 3,600 行の見込みである（仮説。overlapFactor の既定値は 0.5 で、windowDuration の既定値は文書に無い）。デプロイ後に、Sentry の利用量で確認する。
+送る量: obsSound は、聞き取り中の音声 1 時間あたり数千行（返答の再生中も聞き取り中に含まれるので、Item 36 で返答の再生と重なる結果を出しても、この見込みは変わらない）、obsSoundTime は最大 3,600 行の見込みである（仮説。overlapFactor の既定値は 0.5 で、windowDuration の既定値は文書に無い）。デプロイ後に、Sentry の利用量で確認する。
 
 ```mermaid
 sequenceDiagram
