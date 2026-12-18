@@ -227,6 +227,16 @@ nix shell nixpkgs#xvfb-run -c xvfb-run -a -s "-screen 0 1280x1600x24" "$fhs" sh 
 
 会話の無い間の日課（AvatarRoutine。Item 74）は、作業 25 分を 4 回のあとに 15〜30 分寝るので、そのままでは再生モードで確認できない。確認用の一時的なエディタスクリプトで、SceneBuilder.Build のあと、シーンを保存する前に `SrdCompanion.Editor.RoutineCheck.Shorten(<秒>)` を呼び、各ステップの長さを縮める。アプリに設定の項目は足さない。会話の無い間を待たずに AIAvatar を Sleep のモードにするには、一時的なコンポーネントが、リフレクションで AIAvatar の modeTimer を 0 に近い値にする。再生モードの PlayerPrefs には、前の実行の日課の位置（AvatarRoutine.Step と AvatarRoutine.Remaining）が残るので、確認の初めに PlayerPrefs.DeleteKey で消す。
 
+### ELF-MN1 と端末の画面の構図を確認する
+
+SrdViewSpaceFit の構図（倍率、箱の位置、部屋）を変えたら、スクリーンショットのレビューに出す前に、次の 3 つを確認する。Item 75 で、構図の規則が 3 回以上差し戻され、ビルド 528 では ELF-MN1 と端末の画面の両方が真っ暗になった。そのため、オーナーの指示（「同じ作業に差し戻しが2回以上発生したら直ちに再発防止策を立てろ」）を受けて、この手順を決めた。
+
+| # | 確認すること | 理由 |
+|---|---|---|
+| 1 | エディタで ELF-MN1 の計算を行うときは、Arrange に、実機と同じ入力を渡す。見る人は DefaultWatcher()、箱は機器の寸法、Presence はプレハブのものである。代わりの Transform を渡さない | ビルド 528 の NaN は、実機が渡す SRDCameras.WatcherCameraObject の localPosition が原点だったことで起きた。エディタの確認ではプレハブの WatcherAnchor を渡していたので、見つけられなかった |
+| 2 | ログの「[SRD] … の倍率」と「[SRD] 部屋を置いた」の行に、NaN、Infinity、0 が無い。ELF-MN1 と端末の画面で、同じアクティビティの倍率が同じである | 2 つは同じ寸法の箱で同じ計算を行うので、値が違えば、どちらかの入力が違う |
+| 3 | 構図の規則を文章で決めたら、実装の前に、規則が決める値（倍率、パネルに映る範囲の割合）を、全アクティビティの Intro、Loop、Outro について数値で出し、合格の条件と比較する | 5 節の差し戻しは、どれも、規則を文章で決め、スクリーンショットを見た時点で初めて条件を満たさないと分かったものである（倍率を箱の幅と高さで決めた、中ほどを全部の範囲に固定した、奥行でも倍率を決めた） |
+
 ## 服装の変換
 
 アプリの「服装」のメニュー（Item 60）は、素材リポジトリの vrm/IMERIS_outfits.vrm を使う。この VRM は、vrm/IMERIS.vrm に、outfits/IMERIS_maid.unitypackage のメイド服を着せた VRM 0.x で、2 着（ホワイトコスチュームとメイド服）を含む。tools/outfit の変換用の Unity プロジェクトで作る。vrm/IMERIS.vrm を差し替えたら、この手順で変換し直し、vrm/IMERIS_outfits.vrm と vrm/IMERIS_outfits.source を置き直す。
