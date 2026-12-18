@@ -22,9 +22,29 @@ namespace SrdCompanion.OutfitTools
         public const string AvatarPrefabPath = "Assets/Local/IMERIS.prefab";
         public const string MaidPrefabPath = "Assets/IMERIS_maid/Prefab/IMERIS_maid.prefab";
         public const string LilToonMaterialPath = "Assets/IMERIS_maid/Materials_lilToon/Imeris_maid.mat";
-        // lilToon の SaveFilePanel が既定で示す名前（元の名前 + "_mtoon"）。
-        public const string MToonMaterialPath = "Assets/IMERIS_maid/Materials_lilToon/Imeris_maid_mtoon.mat";
         public const string ScenePath = "Assets/Local/Outfit.unity";
+
+        // Item 81: あいかわらぼのルームウェア。プレハブは gray を参照する。white と black は色違いで、Build が gray のメッシュを複製して付ける。
+        const string RoomwearPrefabPath = "Assets/あいかわらぼ/relax_RoomWear/Avatar/IMERIS/relax_RoomWear_IMERIS.prefab";
+        const string RoomwearMaterialDir = "Assets/あいかわらぼ/relax_RoomWear/Material/";
+        public static readonly string[] LilToonMaterialPaths =
+        {
+            LilToonMaterialPath,
+            RoomwearMaterialDir + "gray.mat", RoomwearMaterialDir + "white.mat", RoomwearMaterialDir + "black.mat", RoomwearMaterialDir + "_glass.mat",
+        };
+        // lilToon の「MToon(VRM)に変換」が、既定で保存する先（元の名前 + "_mtoon"）。
+        public static string MToonPathOf(string lilToonPath) => lilToonPath.Replace(".mat", "_mtoon.mat");
+
+        // lilToon の CreateMToonMaterial は、AssetDatabase.CreateAsset のあとでテクスチャと色を設定する。変換が終わった（設定が済んだ）かを、
+        // テクスチャがある物は _MainTex で、_glass のようにテクスチャが無い物は _Color が元と同じになったことで判断する。
+        public static bool IsConverted(string lilToonPath)
+        {
+            var source = AssetDatabase.LoadAssetAtPath<Material>(lilToonPath);
+            var mtoon = AssetDatabase.LoadAssetAtPath<Material>(MToonPathOf(lilToonPath));
+            if (source == null || mtoon == null) return false;
+            if (source.GetTexture("_MainTex") != null) return mtoon.GetTexture("_MainTex") != null;
+            return mtoon.GetColor("_Color") == source.GetColor("_Color");
+        }
 
         // バッチモードで実行する。VRM のプレハブ（vrmAssetPostprocessor が作る）と、メイド服のパッケージ（-importPackage で
         // 別の実行でインポートする）があることを前提に、2 着を並べたシーンを作り、Setup Outfit をかけて保存する。
@@ -85,12 +105,30 @@ namespace SrdCompanion.OutfitTools
             var merge = maid.GetComponentInChildren<ModularAvatarMergeArmature>(true);
             Debug.Log($"[Outfit] Setup Outfit: MergeArmature {(merge != null ? $"あり（{merge.gameObject.name}、対象 {merge.mergeTarget?.referencePath}）" : "無し")}");
 
+            var roomwearPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(RoomwearPrefabPath);
+            if (roomwearPrefab == null)
+            {
+                Debug.LogError($"[Outfit] ルームウェアのプレハブが無い: {RoomwearPrefabPath}");
+                EditorApplication.Exit(1);
+                return;
+            }
+            var roomwear = (GameObject)PrefabUtility.InstantiatePrefab(roomwearPrefab, avatar.transform);
+            PrefabUtility.UnpackPrefabInstance(roomwear, PrefabUnpackMode.Completely, InteractionMode.AutomatedAction);
+            var removedRoomwear = roomwear.GetComponentsInChildren<Transform>(true).Sum(t => GameObjectUtility.RemoveMonoBehavioursWithMissingScript(t.gameObject));
+            Debug.Log($"[Outfit] ルームウェアから欠けたスクリプトを {removedRoomwear} 個外した");
+            DumpRoomwear(roomwear);
+            SetupOutfit.SetupOutfitUI(roomwear);
+            var roomwearMerge = roomwear.GetComponentInChildren<ModularAvatarMergeArmature>(true);
+            Debug.Log($"[Outfit] Setup Outfit（ルームウェア）: MergeArmature {(roomwearMerge != null ? $"あり（{roomwearMerge.gameObject.name}、対象 {roomwearMerge.mergeTarget?.referencePath}）" : "無し")}");
+
             EditorSceneManager.SaveScene(scene, ScenePath);
             Debug.Log($"[Outfit] シーンを保存した: {ScenePath}");
 
             // Manual bake を試す。結果のオブジェクトは確認のあとに消す（マテリアルを MToon にしてから、もう一度 bake する）。
+            StripRoomwear(roomwear);
             var baked = nadena.dev.ndmf.AvatarProcessor.ManualProcessAvatar(avatar, GenericPlatform.Instance);
             var bakedHips = baked.GetComponentsInChildren<Transform>(true).Where(t => t.name == "Hips").ToList();
+            Debug.Log($"[Outfit] bake 後の SkinnedMeshRenderer: {string.Join(", ", baked.GetComponentsInChildren<SkinnedMeshRenderer>(true).Select(r => r.name))}");
             var maidRenderers = baked.GetComponentsInChildren<SkinnedMeshRenderer>(true).Where(r => r.name.StartsWith("M_")).ToList();
             var outsideAvatarBones = maidRenderers.Sum(r => r.bones.Count(b => b != null && !b.IsChildOf(bakedHips.First().parent)));
             Debug.Log($"[Outfit] Manual bake: Hips の数 {bakedHips.Count}、メイド服のメッシュ {maidRenderers.Count} 個、"
@@ -100,30 +138,89 @@ namespace SrdCompanion.OutfitTools
             EditorApplication.Exit(0);
         }
 
+        // ルームウェアのプレハブの、Transform 以外のコンポーネントを持つオブジェクトと、直下の子を、ログに出す。
+        static void DumpRoomwear(GameObject root)
+        {
+            foreach (var t in root.GetComponentsInChildren<Transform>(true))
+            {
+                var comps = t.GetComponents<Component>().Where(c => c != null && !(c is Transform)).Select(c => c.GetType().Name).ToList();
+                if (comps.Count == 0 && t.parent != root.transform) continue;
+                var path = string.Join("/", t.GetComponentsInParent<Transform>(true).Reverse().Skip(1).Select(x => x.name));
+                Debug.Log($"[Outfit] ルームウェア {path}{(t.gameObject.activeSelf ? "" : "（非アクティブ）")}: {string.Join(", ", comps)}");
+            }
+            foreach (var r in root.GetComponentsInChildren<SkinnedMeshRenderer>(true))
+                Debug.Log($"[Outfit] ルームウェアのメッシュ {r.name}: enabled {r.enabled}、マテリアル [{string.Join(", ", r.sharedMaterials.Select(m => m != null ? m.name : "null"))}]、"
+                    + $"ブレンドシェイプ [{(r.sharedMesh == null ? "" : string.Join(", ", Enumerable.Range(0, r.sharedMesh.blendShapeCount).Select(i => $"{r.sharedMesh.GetBlendShapeName(i)}={r.GetBlendShapeWeight(i)}")))}]");
+        }
+
+        // VRChat の FX と Expressions 用で、VRM では使わないものを、bake の前に消す（設計書「2.」）。
+        // 掴む点（Group の下）、Constraint、短パンおろしの別メッシュ、スマートフォン、AudioSource、Modular Avatar のメニューとアニメーター。
+        static void StripRoomwear(GameObject roomwear)
+        {
+            foreach (var group in roomwear.GetComponentsInChildren<Transform>(true).Where(t => t.name == "Group").ToList())
+            {
+                Debug.Log($"[Outfit] Group を消す: {string.Join(", ", group.GetComponentsInChildren<Transform>(true).Select(c => c.name))}");
+                Object.DestroyImmediate(group.gameObject);
+            }
+            // Pants_IMERIS.fbx のインスタンス（短パンおろしの間だけ出す別の短パンと、その骨）。
+            foreach (var pants in roomwear.transform.Cast<Transform>().Where(t => t.name == "Pants").ToList())
+            {
+                Debug.Log($"[Outfit] {pants.name} を消す（短パンおろし用のインスタンス）");
+                Object.DestroyImmediate(pants.gameObject);
+            }
+            foreach (var c in roomwear.GetComponentsInChildren<UnityEngine.Animations.IConstraint>(true).Cast<Component>().ToList()) Object.DestroyImmediate(c);
+            foreach (var c in roomwear.GetComponentsInChildren<AudioSource>(true)) Object.DestroyImmediate(c);
+            foreach (var r in roomwear.GetComponentsInChildren<SkinnedMeshRenderer>(true).Where(r => r.name == "smartphone" || !r.enabled).ToList())
+            {
+                Debug.Log($"[Outfit] メッシュを消す: {r.name}（enabled {r.enabled}）");
+                Object.DestroyImmediate(r.gameObject);
+            }
+            var keep = new[] { typeof(ModularAvatarMergeArmature), typeof(ModularAvatarMeshSettings) };
+            foreach (var c in roomwear.GetComponentsInChildren<AvatarTagComponent>(true).ToList())
+            {
+                if (keep.Contains(c.GetType())) continue;
+                Debug.Log($"[Outfit] Modular Avatar の {c.GetType().Name} を消す（{c.gameObject.name}）");
+                Object.DestroyImmediate(c);
+            }
+        }
+
         // バッチモードで実行する。Prepare が保存したシーンと、lilToon の「MToon(VRM)に変換」で作ったマテリアルを使い、
         // Manual bake した 2 着入りのアバターを、VRM 0.x で OutputPath にエクスポートする。
         public static void Build()
         {
             var output = System.Environment.GetCommandLineArgs().SkipWhile(a => a != "-outfitOutput").Skip(1).FirstOrDefault();
-            var lilToon = AssetDatabase.LoadAssetAtPath<Material>(LilToonMaterialPath);
-            var mtoon = AssetDatabase.LoadAssetAtPath<Material>(MToonMaterialPath);
-            if (string.IsNullOrEmpty(output) || mtoon == null || mtoon.GetTexture("_MainTex") == null)
+            var pairs = LilToonMaterialPaths.Select(path => (lilToon: AssetDatabase.LoadAssetAtPath<Material>(path), mtoon: AssetDatabase.LoadAssetAtPath<Material>(MToonPathOf(path)), path)).ToList();
+            var missingMaterials = pairs.Where(x => !IsConverted(x.path)).Select(x => x.path).ToList();
+            if (string.IsNullOrEmpty(output) || missingMaterials.Count > 0)
             {
-                Debug.LogError($"[Outfit] -outfitOutput {output ?? "無し"}、MToon のマテリアル {(mtoon == null ? "無し" : $"_MainTex {mtoon.GetTexture("_MainTex")?.name ?? "無し"}")}");
+                Debug.LogError($"[Outfit] -outfitOutput {output ?? "無し"}、MToon のマテリアルが無い（または _MainTex が無い）: {string.Join(", ", missingMaterials)}");
                 EditorApplication.Exit(1);
                 return;
             }
 
+            // lilToon の「MToon(VRM)に変換」は、マットキャップの _MatCapBlendMask（当てる場所のマスク）を持ち越せない（MToon の _SphereAdd には
+            // マスクが無い）ので、服全体が金属のように光った。ルームウェアのマスクが白いのは、VRM に入れないスマートフォンの領域だけなので、
+            // マスクのある材質は _SphereAdd を外す。
+            foreach (var x in pairs.Where(x => x.lilToon.HasProperty("_MatCapBlendMask") && x.lilToon.GetTexture("_MatCapBlendMask") != null && x.mtoon.GetTexture("_SphereAdd") != null))
+            {
+                x.mtoon.SetTexture("_SphereAdd", null);
+                Debug.Log($"[Outfit] {x.mtoon.name} の _SphereAdd を外した（元の _MatCapBlendMask {x.lilToon.GetTexture("_MatCapBlendMask").name}）");
+            }
+
             EditorSceneManager.OpenScene(ScenePath, OpenSceneMode.Single);
             var avatar = Object.FindObjectsByType<NDMFAvatarRoot>(FindObjectsSortMode.None).Single().gameObject;
+            var roomwear = avatar.GetComponentsInChildren<Transform>(true).Single(t => t.name == "relax_RoomWear_IMERIS").gameObject;
+            StripRoomwear(roomwear);
+            AddColorVariants(roomwear, pairs);
             var replaced = 0;
             foreach (var r in avatar.GetComponentsInChildren<Renderer>(true))
             {
                 var materials = r.sharedMaterials;
                 for (var i = 0; i < materials.Length; i++)
                 {
-                    if (materials[i] != lilToon) continue;
-                    materials[i] = mtoon;
+                    var pair = pairs.FirstOrDefault(x => x.lilToon == materials[i]);
+                    if (pair.lilToon == null) continue;
+                    materials[i] = pair.mtoon;
                     replaced++;
                 }
                 r.sharedMaterials = materials;
@@ -133,6 +230,7 @@ namespace SrdCompanion.OutfitTools
             // bake の前に付ける。MaidribbonB_C は、PhysBone のコライダーを外すとコンポーネントも頂点のウェイトも無いので、
             // bake のあとでは残っていない。シーンは保存しないので、Prepare が保存したシーンは変わらない。
             AddRibbonSpringBones(avatar);
+            AddRoomwearSpringBones(avatar);
             var baked = nadena.dev.ndmf.AvatarProcessor.ManualProcessAvatar(avatar, GenericPlatform.Instance);
             avatar.SetActive(false);
 
@@ -155,6 +253,41 @@ namespace SrdCompanion.OutfitTools
             Debug.Log($"[Outfit] VRM 0.x をエクスポートした: {output}（{bytes.Length} バイト、SkinnedMeshRenderer {renderers.Length} 個 "
                 + $"[{string.Join(", ", renderers.Select(r => $"{r.name}{(r.enabled && r.gameObject.activeInHierarchy ? "" : "（非表示）")}"))}]）");
             EditorApplication.Exit(0);
+        }
+
+        // ルームウェアの色違い（white、black）。gray を使うメッシュを、マテリアルだけ変えて複製する（名前は _white、_black を付ける）。
+        // VRM はマテリアルをメッシュの primitive でしか持てないので、色ごとにメッシュが要る。複製は、元と同じボーンとブレンドシェイプを持つ。
+        static void AddColorVariants(GameObject roomwear, System.Collections.Generic.List<(Material lilToon, Material mtoon, string path)> pairs)
+        {
+            var gray = pairs.Single(x => x.path.EndsWith("/gray.mat")).lilToon;
+            foreach (var color in new[] { "white", "black" })
+            {
+                var colorMaterial = pairs.Single(x => x.path.EndsWith($"/{color}.mat")).lilToon;
+                foreach (var r in roomwear.GetComponentsInChildren<SkinnedMeshRenderer>(true).Where(r => r.sharedMaterials.Contains(gray) && !r.name.EndsWith("_white") && !r.name.EndsWith("_black")).ToList())
+                {
+                    var copy = Object.Instantiate(r.gameObject, r.transform.parent);
+                    copy.name = $"{r.name}_{color}";
+                    var copyRenderer = copy.GetComponent<SkinnedMeshRenderer>();
+                    copyRenderer.sharedMaterials = r.sharedMaterials.Select(m => m == gray ? colorMaterial : m).ToArray();
+                }
+            }
+            Debug.Log($"[Outfit] 色違いを足した: {string.Join(", ", roomwear.GetComponentsInChildren<SkinnedMeshRenderer>(true).Select(r => r.name))}");
+        }
+
+        // ルームウェアの PhysBone 3 個（bone_ribbon1、cardigan_root1、necklace1。rootTransform は自身）を、UniVRM の VRMSpringBone の既定値で付ける。
+        // PhysBone は、rootTransform 自身を動かさず、子孫を揺らす。VRMSpringBone は RootBones 自身も揺らすので、RootBones は、各 PhysBone の直下の子にする。
+        static void AddRoomwearSpringBones(GameObject root)
+        {
+            var secondary = root.GetComponentInChildren<VRM.VRMSpringBone>(true).gameObject;
+            foreach (var name in new[] { "bone_ribbon1", "cardigan_root1", "necklace1" })
+            {
+                var pivot = root.GetComponentsInChildren<Transform>(true).Single(t => t.name == name);
+                var spring = secondary.AddComponent<VRM.VRMSpringBone>();
+                spring.m_comment = $"Roomwear_{name}";
+                spring.RootBones = pivot.Cast<Transform>().ToList();
+                spring.ColliderGroups = new VRM.VRMSpringBoneColliderGroup[0];
+                Debug.Log($"[Outfit] VRMSpringBone: {spring.m_comment} [{string.Join(", ", spring.RootBones.Select(b => b.name))}] 子孫 {pivot.GetComponentsInChildren<Transform>(true).Length - 1} 個、重力 {spring.m_gravityPower}");
+            }
         }
 
         // メイド服のプレハブの PhysBone 8 個（リボンの Maidribbon_B1〜B2、S1〜S2 の左右）を、UniVRM の VRMSpringBone の既定値で付ける。
@@ -368,6 +501,7 @@ namespace SrdCompanion.OutfitTools
         public static void OpenLilToonInspector()
         {
             var window = EditorWindow.GetWindow<LilToonInspectorWindow>(true, "Outfit lilToon");
+            window.materialPath = System.Environment.GetCommandLineArgs().SkipWhile(a => a != "-outfitMaterial").Skip(1).FirstOrDefault() ?? OutfitConvert.LilToonMaterialPath;
             window.position = new Rect(0, 0, 1600, 1200);
             window.ShowUtility();
             window.Focus();
@@ -377,20 +511,22 @@ namespace SrdCompanion.OutfitTools
 
     public sealed class LilToonInspectorWindow : EditorWindow
     {
+        public string materialPath;
         MaterialEditor editor;
         bool logged;
+        bool loggedPending;
 
         void OnGUI()
         {
             if (editor == null)
             {
-                var material = AssetDatabase.LoadAssetAtPath<Material>(OutfitConvert.LilToonMaterialPath);
+                var material = AssetDatabase.LoadAssetAtPath<Material>(materialPath);
                 // MaterialEditor は、Inspector で開いた状態（isVisible）でないと、プロパティを描かない。
                 UnityEditorInternal.InternalEditorUtility.SetIsInspectorExpanded(material, true);
                 editor = (MaterialEditor)Editor.CreateEditor(material);
             }
             var isRepaint = Event.current.type == EventType.Repaint;
-            EditorGUILayout.LabelField($"Outfit lilToon: {OutfitConvert.LilToonMaterialPath}");
+            EditorGUILayout.LabelField($"Outfit lilToon: {materialPath}");
             // スクロールビューは使わない（Xvfb のソフトウェア描画で、中身が表示されなかった）。
             var start = EditorGUILayout.GetControlRect(false, 1);
             editor.PropertiesGUI();
@@ -409,10 +545,19 @@ namespace SrdCompanion.OutfitTools
             Repaint();
             // lilToon の CreateMToonMaterial は、AssetDatabase.CreateAsset のあとでテクスチャと色を設定するので、ディスクの .mat は
             // 既定値のままになる。Unity の File > Save Project と同じ AssetDatabase.SaveAssets を、変換が終わってから呼ぶ。
-            var mtoon = AssetDatabase.LoadAssetAtPath<Material>(OutfitConvert.MToonMaterialPath);
-            if (mtoon == null || mtoon.GetTexture("_MainTex") == null) return;
+            if (!OutfitConvert.IsConverted(materialPath))
+            {
+                var pending = AssetDatabase.LoadAssetAtPath<Material>(OutfitConvert.MToonPathOf(materialPath));
+                if (pending != null && !loggedPending)
+                {
+                    loggedPending = true;
+                    Debug.Log($"[Outfit] 変換の完了を待っている: _MainTex {pending.GetTexture("_MainTex")?.name ?? "無し"}、_Color {pending.GetColor("_Color")}");
+                }
+                return;
+            }
+            var mtoon = AssetDatabase.LoadAssetAtPath<Material>(OutfitConvert.MToonPathOf(materialPath));
             AssetDatabase.SaveAssets();
-            Debug.Log($"[Outfit] MToon のマテリアルを保存した: {OutfitConvert.MToonMaterialPath}（シェーダー {mtoon.shader.name}、"
+            Debug.Log($"[Outfit] MToon のマテリアルを保存した: {OutfitConvert.MToonPathOf(materialPath)}（シェーダー {mtoon.shader.name}、"
                 + $"_MainTex {mtoon.GetTexture("_MainTex")?.name}、_ShadeTexture {mtoon.GetTexture("_ShadeTexture")?.name}、"
                 + $"_BumpMap {mtoon.GetTexture("_BumpMap")?.name}、キーワード {string.Join(",", mtoon.shaderKeywords)}、renderQueue {mtoon.renderQueue}）");
             EditorApplication.Exit(0);

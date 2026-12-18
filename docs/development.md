@@ -219,6 +219,8 @@ nix shell nixpkgs#xvfb-run -c xvfb-run -a -s "-screen 0 1280x1600x24" "$fhs" sh 
 
 エディタは、起動直後（ライセンス確認の直後）に、エディタ自身の「Licensing async」スレッドが SIGSEGV で異常終了することがある（2026-12-14 に 4 回発生した。coredumpctl のスタックでは、いずれも UnityEditorCoreStats::OnLicenseUpdated から呼ばれた ILicensing::GetLicenseKind が、null を参照している）。このとき、-logFile のログはライセンスの節で終わっている。実行し直すと成功する。後で原因を調査できるよう、-logFile は実行ごとに時刻付きの別名にして上書きを避け、異常終了したときは `coredumpctl info` のスタックも保存する。
 
+エディタを Linux で再生モードにすると、SRD プラグインの「Fall back to 'iOS' ?」のダイアログが出て、エディタが止まる。起動の直後と、アセンブリの再読み込みのあとに出るので、そのたびに、xdotool で「No」を押す（Xvfb の 1600×1200 では (568, 101)）。
+
 エディタの再生モードには、実機と異なる点が 3 つある。1 つ目は、アバターの VRM の読み込みに約 50 秒かかることである。アバターが表示されるのを待ってから確認する。2 つ目は、SRD プラグインのエディタ用ウィンドウの処理が、Linux のエディタでは NullReferenceException になることである。このとき SRD プラグインのマネージャーが自身を停止しないため、SRD のプレハブのカメラがゲームビューに描画する。その結果、取得したスクリーンショットは、端末の画面と一致しない。3 つ目は、画面に表示されるエラーの行に、エディタの検索インデックス（QuickSearch）の ArgumentOutOfRangeException が出ることがある点である。これはアプリとは関係がない。
 
 作業用のコピーとエクスポートの出力はサイズが大きい（Library と Xcode プロジェクトで約 3GB）ので、確認が終わったら削除する。ローカルで実行したエディタは、ホームディレクトリの ~/.config/unity3d/ymat19（プロジェクトの companyName と同じ名前）に、プロジェクトごとの設定と、Sentry に送れなかったログの保存先を作成する。これも削除する。バージョンが異なるエディタで開いた場合と同様に、作業用コピーの ProjectSettings に生じた差分は、リポジトリに反映しない。
@@ -227,21 +229,23 @@ nix shell nixpkgs#xvfb-run -c xvfb-run -a -s "-screen 0 1280x1600x24" "$fhs" sh 
 
 会話の無い間の日課（AvatarRoutine。Item 74）は、作業 25 分を 4 回のあとに 15〜30 分寝るので、そのままでは再生モードで確認できない。確認用の一時的なエディタスクリプトで、SceneBuilder.Build のあと、シーンを保存する前に `SrdCompanion.Editor.RoutineCheck.Shorten(<秒>)` を呼び、各ステップの長さを縮める。アプリに設定の項目は足さない。会話の無い間を待たずに AIAvatar を Sleep のモードにするには、一時的なコンポーネントが、リフレクションで AIAvatar の modeTimer を 0 に近い値にする。再生モードの PlayerPrefs には、前の実行の日課の位置（AvatarRoutine.Step と AvatarRoutine.Remaining）が残るので、確認の初めに PlayerPrefs.DeleteKey で消す。
 
+服のギミック（OutfitGimmicks。Item 81）の肩紐は、服を着てから 15〜20 分後にずれる。確認用の一時的なエディタスクリプトで、SceneBuilder.Build のあとに `SrdCompanion.Editor.RoutineCheck.ShortenGimmicks(<倍率>)` を呼び、その時間に倍率をかける（0.02 なら 18〜24 秒）。ニーハイのずれは、日課の sleep が Outro に入ったときに起きる。どちらも、利用者が話し始めたとき（AIAvatar の Mode が Sleep を出るか、Conversation に入る）に戻る。ブレンドシェイプの重みは、SkinnedMeshRenderer.GetBlendShapeWeight で読める。
+
 自発的な発話（ProactiveSpeech。Item 79）は、既定では 120〜240 秒の無音で話し、600〜1200 秒話しかけないと短い間隔の発話が止まり、60〜120 分ごとに長い間隔の発話をして、22:00〜8:00 は長い間隔の発話をしない。確認用の一時的なエディタスクリプトで、SceneBuilder.Build のあとに `SrdCompanion.Editor.RoutineCheck.ShortenProactive(<interval の秒>, <sleepAfter の秒>, <長い間隔の秒>)` を呼び、縮める（最小値と最大値を同じ秒にし、話さない時間帯を無効にする）。話さない時間帯は、SerializedObject で quietStartHour と quietEndHour を現在の時刻をはさむ値にして確認できる。人の検出は、一時的なコンポーネントが、リフレクションで SRDManagerBase の `_isConnectionActive` を true にして接続したことにし、`OnFaceTrackStateEvent.Invoke(true)` を毎フレーム呼んで顔の追跡を模擬して確認できる。利用者の発話は、一時的なコンポーネントが、リフレクションで SpeechAnalyzerListener の静的フィールド `events` に、`kind = "partial"`、`text` が空でない SrdSpeechEvent を追加して作る。バックエンドは、relay の代わりに OpenAI 互換のスタブを置き、Aniwaffle の URL をスタブに向けたコピーの server.py で起動する。
 
 ## 服装の変換
 
-アプリの「服装」のメニュー（Item 60）は、素材リポジトリの vrm/IMERIS_outfits.vrm を使う。この VRM は、vrm/IMERIS.vrm に、outfits/IMERIS_maid.unitypackage のメイド服を着せた VRM 0.x で、2 着（ホワイトコスチュームとメイド服）を含む。tools/outfit の変換用の Unity プロジェクトで作る。vrm/IMERIS.vrm を差し替えたら、この手順で変換し直し、vrm/IMERIS_outfits.vrm と vrm/IMERIS_outfits.source を置き直す。
+アプリの「服装」のメニュー（Item 60）は、素材リポジトリの vrm/IMERIS_outfits.vrm を使う。この VRM は、vrm/IMERIS.vrm に、outfits/IMERIS_maid.unitypackage のメイド服と、outfits/relax_RoomWear_IMERIS.unitypackage のルームウェア（Item 81）を着せた VRM 0.x で、3 着（ホワイトコスチューム、メイド服、ルームウェア）を含む。ルームウェアは、グレー、ホワイト、ブラックの 3 色を、メッシュごとに複製して含める。tools/outfit の変換用の Unity プロジェクトで作る。vrm/IMERIS.vrm を差し替えたら、この手順で変換し直し、vrm/IMERIS_outfits.vrm と vrm/IMERIS_outfits.source を置き直す。
 
 | ステップ | 実行するもの | 処理 |
 |---|---|---|
 | 1 | tools/outfit/setup.sh | 作業用ディレクトリに変換用プロジェクトをコピーし、VRM と FBX を Assets/Local にコピーする。Modular Avatar と NDMF を、vrc-get で vpm-manifest.json のバージョンにインストールする |
-| 2 | Unity の -importPackage | メイド服の unitypackage をインポートする |
-| 3 | OutfitConvert.Prepare | UniVRM で VRM のプレハブを作り、メイド服のプレハブを子に置き、Modular Avatar の Setup Outfit をかけたシーンを保存する |
-| 4 | OutfitConvert.OpenLilToonInspector と xdotool | Xvfb の中で開いた Unity Editor で、lilToon の「MToon(VRM)に変換」と、保存先のダイアログの「保存」を押す |
-| 5 | OutfitConvert.Build | マテリアルを MToon に置き換え、リボンに VRMSpringBone を付け（腰から垂れる帯の Maidribbon_B2 だけ、m_gravityPower を 1.0 にする。メイド服のプレハブの PhysBone は重力 0 で、寝ている間に帯が突き出たため。Item 75 の e2685 でオーナーが了承した）、NDMF の Manual bake のあと、UniVRM で VRM 0.x にエクスポートする。エクスポートでは、メイド服のプレハブが設定したブレンドシェイプの重み（M_main の breast_big 100 など）のまま、メッシュを固定する |
+| 2 | Unity の -importPackage | メイド服、relax_RoomWear_Material.unitypackage、relax_RoomWear_IMERIS.unitypackage の順にインポートする（プレハブがマテリアルを参照するので、マテリアルを先にする）。-importPackage は 1 回の実行に 1 つしか効かないので、3 回に分ける |
+| 3 | OutfitConvert.Prepare | UniVRM で VRM のプレハブを作り、メイド服とルームウェアのプレハブを子に置き、それぞれに Modular Avatar の Setup Outfit をかけたシーンを保存する |
+| 4 | OutfitConvert.OpenLilToonInspector と xdotool | Xvfb の中で開いた Unity Editor で、lilToon の「MToon(VRM)に変換」と、保存先のダイアログの「保存」を押す。メイド服、gray、white、black、_glass の 5 つのマテリアルを、`-outfitMaterial <マテリアルのパス>` で 1 つずつ変換する |
+| 5 | OutfitConvert.Build | ルームウェアから VRChat 用の物（掴む点、Constraint、短パンおろし用の別メッシュ、スマートフォン、AudioSource、Modular Avatar のメニューとアニメーター）を消し、gray のメッシュを white と black のマテリアルで複製し、マテリアルを MToon に置き換え（lilToon の変換が持ち越せないマットキャップのマスクがある物は、マットキャップを外す）、リボンに VRMSpringBone を付け（腰から垂れる帯の Maidribbon_B2 だけ、m_gravityPower を 1.0 にする。メイド服のプレハブの PhysBone は重力 0 で、寝ている間に帯が突き出たため。Item 75 の e2685 でオーナーが了承した）、ルームウェアの揺れもの 3 個（bone_ribbon1、cardigan_root1、necklace1）にも VRMSpringBone を既定値で付け、NDMF の Manual bake のあと、UniVRM で VRM 0.x にエクスポートする。エクスポートでは、メイド服のプレハブが設定したブレンドシェイプの重み（M_main の breast_big 100 など）のまま、メッシュを固定する。ルームウェアの肩紐（innna_.himo_L）とニーハイ（socks_.zurashi）のブレンドシェイプは、アプリが動かすので、固定せず残る |
 
-素材は、リポジトリの外の作業用ディレクトリにコピーする。vrm/IMERIS.vrm と outfits/IMERIS_maid.unitypackage は素材リポジトリから取得し、IMERIS.fbx は購入した IMERIS_ver1.05.zip から取り出す。Unity の実行は、すべて Xvfb の中で行う（バッチモードでも、Unity Editor の GTK が X のディスプレイを開く。DISPLAY が無いと「Error opening default X display」で終了する）。オーナーのデスクトップ（Wayland）に Unity Editor のウィンドウを開かないよう、WAYLAND_DISPLAY を外す。$fhs と $xi は「Unity で確認する」と同じである。
+素材は、リポジトリの外の作業用ディレクトリにコピーする。vrm/IMERIS.vrm、outfits/IMERIS_maid.unitypackage、outfits/relax_RoomWear_Material.unitypackage、outfits/relax_RoomWear_IMERIS.unitypackage は素材リポジトリから取得し、IMERIS.fbx は購入した IMERIS_ver1.05.zip から取り出す。Unity の実行は、すべて Xvfb の中で行う（バッチモードでも、Unity Editor の GTK が X のディスプレイを開く。DISPLAY が無いと「Error opening default X display」で終了する）。オーナーのデスクトップ（Wayland）に Unity Editor のウィンドウを開かないよう、WAYLAND_DISPLAY を外す。$fhs と $xi は「Unity で確認する」と同じである。
 
 ```sh
 bash tools/outfit/setup.sh <作業用>/proj <IMERIS.vrm> <IMERIS.fbx>
@@ -256,7 +260,7 @@ run -batchmode -executeMethod SrdCompanion.OutfitTools.OutfitConvert.Prepare -lo
 run -executeMethod SrdCompanion.OutfitTools.OutfitConvert.OpenLilToonInspector -logFile <作業用>/liltoon.log
 ```
 
-ステップ 4 では、OpenLilToonInspector が lilToon のマテリアルの Inspector だけを、1600×1200 のウィンドウに描く。ログに「[Outfit] lilToon の Inspector を描いた」が出たら、次の順に操作する。座標は、2026-12-17 に lilToon 2.4.1 で読んだ値である。lilToon のバージョンが変わったら、スクリーンショットで読み直す。
+ステップ 4 では、OpenLilToonInspector が lilToon のマテリアルの Inspector だけを、1600×1200 のウィンドウに描く。マテリアルごとに実行し直す（直前の Unity Editor が終了してから実行する。プロジェクトのロックが残っていると、すぐ終了する）。_glass だけは、テクスチャが無いので、「メインカラーをベイクしますか?」の確認（「はい」を押す）と、ベイクしたテクスチャの保存先のダイアログ（「保存」を押す）が、続けて出る。ログに「[Outfit] lilToon の Inspector を描いた」が出たら、次の順に操作する。座標は、2026-12-17 に lilToon 2.4.1 で読んだ値である。lilToon のバージョンが変わったら、スクリーンショットで読み直す。
 
 | 順 | 操作 | コマンド |
 |---|---|---|
@@ -272,7 +276,7 @@ run -executeMethod SrdCompanion.OutfitTools.OutfitConvert.OpenLilToonInspector -
 run -batchmode -executeMethod SrdCompanion.OutfitTools.OutfitConvert.Build -outfitOutput <作業用>/out/IMERIS_outfits.vrm -logFile <作業用>/build.log
 ```
 
-ログの「[Outfit] VRM 0.x をエクスポートした」の行に、SkinnedMeshRenderer が 17 個（M_ で始まるメイド服の 7 個を含む）出る。出力した VRM を素材リポジトリの vrm/IMERIS_outfits.vrm に置く。変換に使った vrm/IMERIS.vrm は LFS のポインタで、その oid の行（`oid sha256:…`）を vrm/IMERIS_outfits.source にコピーする。assets.sh は、2 つの oid が違うと、ビルドのログに警告を出す。メイド服のノード名を変えたら、app/Assets/SrdCompanion/Avatars/IMERIS.json の outfits も変える。終わったら、Xvfb を終了し、作業用ディレクトリを削除する。
+ログの「[Outfit] VRM 0.x をエクスポートした」の行に、SkinnedMeshRenderer が 44 個（M_ で始まるメイド服の 7 個と、ルームウェアの 9 個の 3 色分を含む）出る。出力した VRM を素材リポジトリの vrm/IMERIS_outfits.vrm に置く。変換に使った vrm/IMERIS.vrm は LFS のポインタで、その oid の行（`oid sha256:…`）を vrm/IMERIS_outfits.source にコピーする。assets.sh は、2 つの oid が違うと、ビルドのログに警告を出す。メイド服のノード名を変えたら、app/Assets/SrdCompanion/Avatars/IMERIS.json の outfits も変える。終わったら、Xvfb を終了し、作業用ディレクトリを削除する。
 
 ## 全体レビューの観点
 
