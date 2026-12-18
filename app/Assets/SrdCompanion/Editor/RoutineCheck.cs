@@ -9,6 +9,18 @@ namespace SrdCompanion.Editor
     // 「日課を縮めて確認する」）。購入した素材を含まないので、リポジトリに置く。
     public static class RoutineCheck
     {
+        // 自発的な発話（ProactiveSpeech。Item 79）の確認用。interval と sleepAfter を秒で書き換える。
+        public static void ShortenProactive(float interval, float sleepAfter)
+        {
+            var proactive = Object.FindAnyObjectByType<ProactiveSpeech>(FindObjectsInactive.Include)
+                ?? throw new System.InvalidOperationException("シーンに ProactiveSpeech が無い（SceneBuilder.Build のあとで呼ぶ）");
+            var serialized = new SerializedObject(proactive);
+            serialized.FindProperty("interval").floatValue = interval;
+            serialized.FindProperty("sleepAfter").floatValue = sleepAfter;
+            serialized.ApplyModifiedPropertiesWithoutUndo();
+            Debug.Log($"[RoutineCheck] 自発的な発話を interval {interval} 秒、sleepAfter {sleepAfter} 秒にした");
+        }
+
         public static void Shorten(float seconds)
         {
             var routine = Object.FindAnyObjectByType<AvatarRoutine>(FindObjectsInactive.Include)

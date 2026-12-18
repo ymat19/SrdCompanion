@@ -58,6 +58,10 @@ FACE_TO_EMOTION_TAG = {
     **json.loads((Path(__file__).parent / "face_emotions.json").read_text()),
 }
 
+# アプリが自分から話すときに送る要求の文。"$" で始まる要求は ChatdollKit が利用者の吹き出しを出さない。
+PROACTIVE_SIGNAL = "$proactive"
+PROACTIVE_PROMPT = (Path(__file__).parent / "proactive.md").read_text().strip()
+
 logger = logging.getLogger("server")
 
 
@@ -209,6 +213,22 @@ sts = STSPipeline(
     #   AIAvatarHttpServer にこの引数は無い。割り込みは ChatdollKit の OnBargeIn が行う。
     merge_request_threshold=3.0,
 )
+
+
+@sts.on_before_llm(channels=[CHANNEL])
+async def replace_proactive_signal(request) -> None:
+    # アプリの ProactiveSpeech が、利用者の発話が無い間に送る合図（Open-LLM-VTuber の ai-speak-signal と同じ方式）。
+    # 通常の返答と同じ経路（タグ、文ごとの音声合成、割り込み）で話させるため、LLM に渡す直前に本文だけを置き換える。
+    if PROACTIVE_SIGNAL not in (request.text or ""):
+        return
+    if request.text.strip() == PROACTIVE_SIGNAL:
+        request.text = PROACTIVE_PROMPT
+    else:
+        # 合図の直後（merge_request_threshold の 3.0 秒以内）に利用者が話すと、前の要求の文とつながって合図が残る。
+        # 利用者の発話だけを渡す。
+        request.text = request.text.replace(PROACTIVE_SIGNAL, "").strip()
+
+
 aiavatar = AIAvatarHttpServer(sts=sts, api_key=app_token, channel=CHANNEL)
 
 
