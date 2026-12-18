@@ -85,6 +85,8 @@ namespace SrdCompanion
         VisualElement dock;
         Text subtitle;
         VisualElement captions;
+        ExVisualElement captionPill;
+        Text captionText;
         VisualElement listArea;
         ScrollView conversation;
         VisualElement listFade;
@@ -98,6 +100,14 @@ namespace SrdCompanion
         float lastMutePointerDownAt = -1;
         bool scrollToEndOnRender;
         string hearingText = "";
+        // 字幕に出す最後の文（利用者の確定した発話か、返答でいま鳴っている文）。返答の文かどうかと、その音声の長さも持つ。
+        string captionSource = "";
+        bool captionIsAvatar;
+        float captionClipLength = -1f;
+        float captionClipStartedAt;
+        string pagedText;
+        float pagedWidth;
+        List<string> pages = new();
 
         void Start()
         {
@@ -130,6 +140,7 @@ namespace SrdCompanion
         {
             State.SetPhase(PhaseOf(aiAvatar.DialogProcessor.Status));
             ApplySafeArea();
+            UpdateCaption();
             if (Time.realtimeSinceStartup >= nextSummaryAt)
             {
                 nextSummaryAt = Time.realtimeSinceStartup + SummaryInterval;
@@ -164,12 +175,27 @@ namespace SrdCompanion
         public void ShowUserMessage(string text)
         {
             hearingText = "";
+            captionSource = text;
+            captionIsAvatar = false;
             State.AddUserMessage(text);
         }
 
         public void ShowAvatarSentence(string text)
         {
+            // ScreenMessageWindow.ShowMessageAsync は OnSayStart（文の音声の再生開始）から呼ばれるので、最後に受けた文がいま鳴っている文である。
+            // State.AddAvatarSentence が連結する全文は、字幕には使わない。
+            captionSource = text;
+            captionIsAvatar = true;
+            captionClipLength = -1f;
             State.AddAvatarSentence(text);
+        }
+
+        // ReportingSpeechSynthesizer が文の音声を作れたときに呼ぶ。長い文のページを、音声の長さで切り替える。
+        public void NoteClipReady(string text, float seconds)
+        {
+            if (!captionIsAvatar || text != captionSource) return;
+            captionClipLength = seconds;
+            captionClipStartedAt = Time.time;
         }
 
         // AvatarBootstrap が、VRM を読み込んで AvatarProfile を当てたあとに呼ぶ。保存した服が選べなければ、IMERIS.json の
@@ -291,8 +317,16 @@ namespace SrdCompanion
             captions.style.maxWidth = ColumnMaxWidth;
             captions.style.width = Length.Percent(100);
             captions.style.alignSelf = Align.Center;
-            captions.style.overflow = Overflow.Hidden;
-            captions.RegisterCallback<GeometryChangedEvent>(_ => FitCaptions());
+            captions.pickingMode = PickingMode.Ignore;
+            captions.RegisterCallback<GeometryChangedEvent>(_ => UpdateCaption());
+            // Tolan の字幕の吹き出し（暗い半透明のピル、白い文字）1 本だけ。2 行を超える文はページに分けるので、高さは伸びない。
+            captionPill = new ExVisualElement { pickingMode = PickingMode.Ignore };
+            captionPill.AddToClassList("companion-caption");
+            captionText = new Text("") { size = TextSize.L };
+            captionText.AddToClassList("companion-caption__text");
+            captionText.RegisterCallback<GeometryChangedEvent>(_ => FitToText(captionText));
+            captionPill.Add(captionText);
+            captions.Add(captionPill);
             safeArea.Add(captions);
 
             // ELF-MN1 につないでいるとき: 会話の一覧（ChatGPT の音声会話画面（Talk it out anytime）の、相手は地の文字、利用者は右の青い吹き出し）。
@@ -495,16 +529,107 @@ namespace SrdCompanion
             }
             else
             {
-                // 字幕は、いまのやりとり（多くて 2 本と失敗の 1 本）。顎の線を越える分は FitCaptions が古いものから出さない。
-                Fill(captions, rows.Skip(System.Math.Max(0, rows.Count - 2)).ToList());
+                UpdateCaption();
             }
         }
 
-        void Fill(VisualElement container, List<(bool isUser, string text)> rows)
+        // 字幕の吹き出し 1 本の中身を決める。
+        //   失敗の文があればそれ、利用者が話している間は認識中の文の末尾 2 行、そうでなければ最後の文。
+        //   返答の文は 2 行ずつのページに分け、その文の音声の長さを文字数で割り振って順に切り替える。
+        //   音声の長さが来るまでは先頭のページを出す。
+        void UpdateCaption()
         {
-            container.Clear();
-            foreach (var (isUser, text) in rows) container.Add(Bubble(text, isUser ? "user" : null, isUser));
-            if (State.ErrorMessage != null) container.Add(Bubble(State.ErrorMessage, "error", false));
+            if (displayConnected || captionPill == null) return;
+            var failed = State.ErrorMessage != null;
+            var listening = !string.IsNullOrEmpty(hearingText);
+            var source = failed ? State.ErrorMessage : listening ? hearingText : captionSource;
+            captionPill.style.display = string.IsNullOrEmpty(source) ? DisplayStyle.None : DisplayStyle.Flex;
+            captionPill.EnableInClassList("companion-caption--error", failed);
+            if (string.IsNullOrEmpty(source)) return;
+            var width = captions.contentRect.width;
+            if (width <= 0) return;
+            var limit = Mathf.Min(width * BubbleMaxWidthRatio, BubbleMaxWidth);
+            var inner = limit - captionPill.resolvedStyle.paddingLeft - captionPill.resolvedStyle.paddingRight;
+            string shown;
+            if (captionIsAvatar && !failed && !listening)
+            {
+                if (pagedText != source || !Mathf.Approximately(pagedWidth, inner))
+                {
+                    pages = SplitPages(source, inner);
+                    pagedText = source;
+                    pagedWidth = inner;
+                }
+                var page = 0;
+                if (pages.Count > 1 && captionClipLength > 0f)
+                {
+                    var progress = (Time.time - captionClipStartedAt) / captionClipLength * source.Length;
+                    var end = 0;
+                    for (; page < pages.Count - 1; page++)
+                    {
+                        end += pages[page].Length;
+                        if (progress < end) break;
+                    }
+                }
+                shown = pages[page];
+            }
+            else
+            {
+                shown = Tail(source, inner);
+            }
+            if (captionText.text != shown)
+            {
+                captionText.text = shown;
+                FitToText(captionText);
+            }
+            captionPill.style.maxWidth = limit;
+            captionText.style.maxHeight = CaptionHeight(inner);
+        }
+
+        float CaptionHeight(float inner) => LineHeight(inner) * 2f + 1f;
+
+        float LineHeight(float inner)
+        {
+            return captionText.MeasureTextSize("あ", inner, VisualElement.MeasureMode.AtMost, 0, VisualElement.MeasureMode.Undefined).y;
+        }
+
+        bool FitsInTwoLines(string text, float inner)
+        {
+            var height = captionText.MeasureTextSize(text, inner, VisualElement.MeasureMode.AtMost, 0, VisualElement.MeasureMode.Undefined).y;
+            return height <= CaptionHeight(inner);
+        }
+
+        // 末尾の 2 行に収まる最長の接尾辞（Apple のライブキャプションと同じ）。
+        string Tail(string text, float inner)
+        {
+            var low = 0;
+            var high = text.Length - 1;
+            while (low < high)
+            {
+                var mid = (low + high) / 2;
+                if (FitsInTwoLines(text.Substring(mid), inner)) high = mid;
+                else low = mid + 1;
+            }
+            return text.Substring(low).TrimStart();
+        }
+
+        List<string> SplitPages(string text, float inner)
+        {
+            var result = new List<string>();
+            var start = 0;
+            while (start < text.Length)
+            {
+                var low = 1;
+                var high = text.Length - start;
+                while (low < high)
+                {
+                    var mid = (low + high + 1) / 2;
+                    if (FitsInTwoLines(text.Substring(start, mid), inner)) low = mid;
+                    else high = mid - 1;
+                }
+                result.Add(text.Substring(start, low));
+                start += low;
+            }
+            return result;
         }
 
         // 接続中の一覧は件数に上限が無いので、Fill のように全部を作り直すと、途中経過 1 回の処理量が件数に比例する。
@@ -631,31 +756,6 @@ namespace SrdCompanion
         {
             if (evt.oldRect.width == evt.newRect.width) return;
             FitBubbles(container);
-        }
-
-        // 字幕の帯を、顎の線より下に収める（replika-2 の顔の下の字幕の帯、replika-1 の胸から下の吹き出しの帯）。
-        // 吹き出しは下から積むので、いちばん上（いちばん古い）の吹き出しが顎の線を越える間、古いものから出さない。
-        // 顎の線は、アバターの Neck の骨（顎の下の首）をカメラで画面に写した高さ。Head の骨は顎の関節のあたりにあり、
-        // それを線にすると吹き出しが唇の下までかかった。
-        void FitCaptions()
-        {
-            FitBubbles(captions);
-            var avatar = aiAvatar.ModelController.AvatarModel;
-            if (displayConnected || avatar == null || screenCamera.targetTexture == null) return;
-            var line = avatar.GetComponent<Animator>().GetBoneTransform(HumanBodyBones.Neck).position;
-            var viewport = screenCamera.WorldToViewportPoint(line);
-            // RenderTexture は ScaleToFit で中ほどに表示しているので、表示された範囲の中で換算する。
-            var bound = avatarView.worldBound;
-            var texture = screenCamera.targetTexture;
-            var shownHeight = Mathf.Min(bound.height, bound.width * texture.height / texture.width);
-            var chin = bound.yMin + (bound.height - shownHeight) / 2f + (1f - viewport.y) * shownHeight;
-            var visible = captions.Children().Where(c => c.resolvedStyle.display == DisplayStyle.Flex).ToList();
-            // 吹き出しは下に寄せて積むので、上の吹き出しを出さなくしても、残りの位置は変わらず、欄の GeometryChangedEvent も
-            // 来ない。越えるものを 1 回で古い順にすべて出さなくする。いちばん新しい 1 本は、越えても残す（欄の外は切り取られる）。
-            for (var i = 0; i < visible.Count - 1; i++)
-            {
-                if (visible[i].worldBound.yMin < chin) visible[i].style.display = DisplayStyle.None;
-            }
         }
 
         void OpenMenu(VisualElement anchor)

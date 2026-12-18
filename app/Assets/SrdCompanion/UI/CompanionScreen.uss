@@ -44,6 +44,27 @@
     justify-content: flex-end;
 }
 
+/* 字幕の吹き出し（Tolan の、画面の下端の暗い半透明のピルと白い文字）。App UI に半透明の背景色のトークンは無いので、
+   透明度は rgba で書く。角の丸みと文字の大きさは App UI のトークンと TextSize.L。 */
+.companion-caption {
+    align-self: center;
+    margin-bottom: var(--appui-spacing-100);
+    padding: var(--appui-spacing-150) var(--appui-spacing-300);
+    border-radius: var(--appui-sizing-275);
+    background-color: rgba(0, 0, 0, 0.6);
+}
+
+.companion-caption--error {
+    background-color: var(--appui-destructive-100);
+}
+
+.companion-caption__text {
+    white-space: normal;
+    overflow: hidden;
+    color: var(--appui-color-white);
+    -unity-text-align: middle-center;
+}
+
 .companion-conversation {
     flex-grow: 1;
     overflow: hidden;
