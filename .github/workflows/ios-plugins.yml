@@ -1,0 +1,49 @@
+name: ios-plugins
+
+# Plugins/iOS の Swift と ObjC++ を、ios-testflight の ship を待たずにコンパイルする。ブランチへのプッシュで実行する。
+on:
+  push:
+    paths:
+      - "app/Assets/SrdCompanion/Plugins/iOS/**"
+      - "app/Assets/SrdCompanion/Editor/XcodePostprocess.cs"
+      - "app/ProjectSettings/ProjectSettings.asset"
+      - "app/ProjectSettings/ProjectVersion.txt"
+      - ".github/workflows/ios-plugins.yml"
+      - ".github/scripts/ios/plugin-check.sh"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-plugins-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  ios: .github/scripts/ios
+
+jobs:
+  compile:
+    # macos-26（arm64）はランナーが割り当てられないことがある（docs/delivery.md「ship にランナーが付かないとき」）。
+    runs-on: macos-26-intel
+    timeout-minutes: 10
+    steps:
+      - run: sudo xcode-select -s /Applications/Xcode_26.6.app
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      # trampoline のヘッダーは、ios-testflight の export ジョブが保存する。
+      - id: trampoline
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: .trampoline
+          key: unity-trampoline-${{ hashFiles('app/ProjectSettings/ProjectVersion.txt') }}
+          enableCrossOsArchive: true
+      - run: $ios/plugin-check.sh swift
+      # Swift が失敗しても、ObjC++ の結果も出す。
+      - if: "!cancelled() && steps.trampoline.outputs.cache-hit == 'true'"
+        run: $ios/plugin-check.sh objc .trampoline/Classes
+      - if: steps.trampoline.outputs.cache-hit != 'true'
+        run: echo "::warning::trampoline のヘッダーがキャッシュに無いので、ObjC++ はコンパイルしなかった"
