@@ -1,6 +1,7 @@
 import AVFoundation
 import Foundation
-import speex
+// CSpeex の module.modulemap は、echo canceller と前処理のヘッダーを、サブモジュール speex.dsp に置いている。
+import speex.dsp
 
 // Item 36。返答の声を参照信号にしたエコーキャンセル（AEC）。SpeexDSP（Swift Package の sbooth/CSpeex 1.2.1）の echo canceller と
 // 前処理を使う。参照信号は、Unity の AudioListener の OnAudioFilterRead が渡す最終のミックス（返答と試し聞き）である。
