@@ -10,8 +10,9 @@ namespace SrdCompanion
     // ModelController.AddIdleAnimation の mode "sleep" を挙げている。Sleep のモードの間だけ、ModelController.ChangeIdlingModeAsync で
     // 待機のモードを "sleep" にし、出たら "normal" に戻す。
     // 寝る姿勢は床に横になるので、端末の画面のカメラ（CameraFraming の立っている構図）には映らない。ELF-MN1 を接続していない間は、
-    // 座る身振りの AvatarSeat と同じ既製品（Cinemachine の Rotation Composer と Group Framing）で、頭と腰を撮る。構図のリファレンスは、
-    // VRSuya「VRChat AFK 3種セット」の BOOTH の紹介の画像（すやすや）で、横向きに寝た顔の正面、床に近い高さから撮っている。
+    // 座る身振りの AvatarSeat と同じ既製品（Cinemachine の Rotation Composer と Group Framing）で、頭と腰を画面に収める。構図の
+    // リファレンスは、VRSuya「VRChat AFK 3種セット」の BOOTH の商品ページの、寝るモード（すやすや）の紹介のスクリーンショットで、
+    // 横向きに寝た顔の正面、床に近い高さにカメラがある。
     // カメラは、寝ている頭の高さ、顔の正面（ルートの +Z。VRSuya の Sleeping のクリップは、ルートの +Z に顔を向けて横になる）から始め、
     // 距離と向きは Group Framing と Rotation Composer が決める。
     // ルートは回さない。回すと、AvatarLookAt の Final IK の LookAtController（maxRootAngle の既定値 45 度）が、見る人との角度が
@@ -26,6 +27,8 @@ namespace SrdCompanion
         [SerializeField] bool hasSleep;
         // アバターのルートの座標での、寝るクリップの 1 周の Head の骨の位置の中ほど。SceneBuilder がビルドのときに数える。
         [SerializeField] Vector3 sleepHead;
+        // Head の骨から頭の上端までの距離（アバターの大きさ）。SceneBuilder がビルドのときに、立っている待機の姿勢で数える。
+        [SerializeField] float sleepHeadRadius;
         [SerializeField] CameraFraming framing;
         [SerializeField] CinemachineBrain brain;
         [SerializeField] CinemachineCamera sleepCamera;
@@ -44,9 +47,11 @@ namespace SrdCompanion
             if (!hasSleep) return;
             avatarRoot = avatar.transform;
             var animator = avatar.GetComponent<Animator>();
-            // Radius は CinemachineTargetGroup.Target の既定値（0.5）。0 では、骨の位置だけを収め、髪が画面の端で切れた。
-            foreach (var bone in new[] { HumanBodyBones.Head, HumanBodyBones.Hips })
-                targetGroup.AddMember(animator.GetBoneTransform(bone), 1f, 0.5f);
+            // 頭は、髪の先まで収めるよう、Head の骨から頭の上端までの距離を Radius にする（座る身振りの AvatarSeat と同じ）。
+            // Radius を 0 にすると、髪が画面の端で切れた。CinemachineTargetGroup.Target の既定値 0.5 にすると、端末の画面の
+            // 縦長の画角では 6.9 m まで離れ、アバターが小さく映った。
+            targetGroup.AddMember(animator.GetBoneTransform(HumanBodyBones.Head), 1f, sleepHeadRadius);
+            targetGroup.AddMember(animator.GetBoneTransform(HumanBodyBones.Hips), 1f, 0f);
             ready = true;
         }
 
