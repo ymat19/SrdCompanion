@@ -59,6 +59,8 @@ RESEARCH_OPTIONS = RESEARCH_MODES[research_mode]
 RESEARCH_DEADLINE_SEC = 14
 # 調べ始めたことを api に知らせる OpenAI の function の名前。api（server.py）が同じ名前のツールを AIAvatarKit に登録する。
 RESEARCH_FUNCTION = "web_research"
+# 調べ物の身振りのタグ。backend/character.md は前置きに付けるよう指示しているが、Claude が付けないことがある。
+RESEARCH_TAG = "[anim:research]"
 # answer が、調べ始めたときに文字列の代わりに返す値。
 RESEARCHING = object()
 # character.md が返答に入れさせる表情と身振りのタグ。読み上げられないので、前置きを書いたかの判定では文に数えない。
@@ -546,10 +548,11 @@ async def chat_completions(request: ChatRequest):
                     parked[conversation] = (call_id, texts)
                     kept = True
                     announced = spoken(streamed)
-                    logger.info("research: announced %s", announced)
+                    gestured = RESEARCH_TAG in streamed
+                    logger.info("research: announced %s, gestured %s", announced, gestured)
                     yield chunk(completion_id, request.model, {"tool_calls": [{
                         "index": 0, "id": call_id, "type": "function",
-                        "function": {"name": RESEARCH_FUNCTION, "arguments": json.dumps({"announced": announced})},
+                        "function": {"name": RESEARCH_FUNCTION, "arguments": json.dumps({"announced": announced, "gestured": gestured})},
                     }]})
                     yield chunk(completion_id, request.model, {}, "tool_calls")
                     yield "data: [DONE]\n\n"
