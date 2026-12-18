@@ -27,17 +27,31 @@ namespace SrdCompanion
             return (headTop + (headTop - bottom) * TopMargin, bottom, head);
         }
 
+        Vector3 standingPosition;
+        Quaternion standingRotation;
+
         public void Frame(GameObject avatar)
         {
             var (top, bottom, head) = FrameBounds(avatar);
 
-            var camera = GetComponent<Camera>();
-            camera.fieldOfView = FieldOfView;
             var distance = (top - bottom) / 2f / Mathf.Tan(FieldOfView / 2f * Mathf.Deg2Rad);
             // UniVRM 0.x で読み込んだモデルは +Z を向くので、+Z 側から -Z を向いて撮る。
             var center = new Vector3(head.x, (top + bottom) / 2f, head.z);
-            transform.SetPositionAndRotation(center + Vector3.forward * distance, Quaternion.Euler(0f, 180f, 0f));
+            standingPosition = center + Vector3.forward * distance;
+            standingRotation = Quaternion.Euler(0f, 180f, 0f);
+            Restore();
+        }
+
+        // 座る身振りのあと（AvatarSeat が Cinemachine を止めたあと）に、立っている構図へ戻す。Frame を呼び直さないのは、
+        // 立ち上がる 0.5 秒の遷移の始まりの姿勢がまだ座った姿勢に近く、その骨の高さで撮ると、立ったあとの頭が画面の上に
+        // ずれるためである（Item 64 の設計のレビューの失うもの 36）。立っている位置は At Rest の値に戻るので、読み込んだ
+        // ときの構図がそのまま使える。
+        public void Restore()
+        {
+            var camera = GetComponent<Camera>();
+            camera.fieldOfView = FieldOfView;
             camera.nearClipPlane = 0.05f;
+            transform.SetPositionAndRotation(standingPosition, standingRotation);
         }
     }
 }

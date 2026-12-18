@@ -59,14 +59,32 @@ namespace SrdCompanion
             // CustomProvided の光のプローブに、つなぐたびに渡す。
             var wallAmbient = new SphericalHarmonicsL2();
             wallAmbient.AddAmbientLight(roomAmbient);
-            var scene = RenderSettings.ambientProbe;
-            var floorAmbient = wallAmbient * ((scene[0, 0] + scene[1, 0] + scene[2, 0]) / (wallAmbient[0, 0] + wallAmbient[1, 0] + wallAmbient[2, 0]));
+            var floorAmbient = FloorAmbient(roomAmbient);
             foreach (var (face, sh) in new[] { ("Back", wallAmbient), ("Left", wallAmbient), ("Right", wallAmbient), ("Floor", floorAmbient) })
             {
                 var block = new MaterialPropertyBlock();
                 block.CopySHCoefficientArraysFrom(new[] { sh });
                 room.Find(face).GetComponent<Renderer>().SetPropertyBlock(block);
             }
+        }
+
+        // 床の環境光。壁の暖かい白の色を、シーンの既定の環境光（Skybox）の明るさにそろえる。
+        static SphericalHarmonicsL2 FloorAmbient(Color roomAmbient)
+        {
+            var wallAmbient = new SphericalHarmonicsL2();
+            wallAmbient.AddAmbientLight(roomAmbient);
+            var scene = RenderSettings.ambientProbe;
+            return wallAmbient * ((scene[0, 0] + scene[1, 0] + scene[2, 0]) / (wallAmbient[0, 0] + wallAmbient[1, 0] + wallAmbient[2, 0]));
+        }
+
+        // 家具（Item 62 の机と椅子）に、床と同じ環境光を当てる。家具はシーンの既定の環境光のままだと、Skybox の青みで
+        // Default-Material の白が水色になった（Item 62 回 2 のレビュー）。家具の Renderer は、SceneBuilder が lightProbeUsage を
+        // CustomProvided にしてある。部屋が無効の間（端末の画面）も、値は Room.prefab の roomAmbient から決まる。
+        public void LightFurniture(Transform furniture)
+        {
+            var block = new MaterialPropertyBlock();
+            block.CopySHCoefficientArraysFrom(new[] { FloorAmbient(roomAmbient) });
+            foreach (var renderer in furniture.GetComponentsInChildren<Renderer>(true)) renderer.SetPropertyBlock(block);
         }
 
         // 箱の寸法は変えずに、SRDViewSpaceScale だけが変わるとき（SrdViewSpaceFit が座る身振りの間に倍率を変える）に、毎フレーム

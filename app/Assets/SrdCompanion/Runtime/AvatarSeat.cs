@@ -1,0 +1,156 @@
+using System.Linq;
+using Unity.Cinemachine;
+using UnityEngine;
+using UnityEngine.Animations;
+
+namespace SrdCompanion
+{
+    // 椅子に座る身振り（IMERIS.json の seated）の間だけ、アバターのルートを家具の SeatPoint に置く（Item 64）。
+    // 実在の製品のパターンは VRChat の VRC Station（座る位置の Transform に利用者を置き、座る姿勢のアニメーションを再生する）。
+    // 置く手段は Unity の ParentConstraint で、座る間だけ constraintActive と weight を 1 にし、立つときは weight を 0 にして
+    // At Rest の値（座る前の立っていた位置）に戻す。ELF-MN1 の側の箱と家具は SrdViewSpaceFit が受け持つ。ELF-MN1 を接続して
+    // いない間は、端末の画面に家具を出し、Cinemachine の Group Framing で、机の向こう側の上から撮る（リファレンスは App Store の
+    // gogh の画面）。
+    // 状態は、StateMachineBehaviour ではなく、AvatarLookAt と同じく毎フレーム shortNameHash で読む。ChatdollKit の
+    // ModelController は CrossFade で身振りを替え、Unity の文書は、割り込みのときに OnStateExit をいつ呼ぶかを書いていない。
+    // SrdViewSpaceFit（-1）が同じフレームで weight を読んで箱を移すので、それより先に動く。
+    [DefaultExecutionOrder(-2)]
+    public sealed class AvatarSeat : MonoBehaviour
+    {
+        // SceneBuilder が IMERIS.json の seated の身振りから書く。空なら何もしない。
+        [SerializeField] string[] seatedStates;
+        [SerializeField] Transform furniture;
+        [SerializeField] Transform seatPoint;
+        // 机の奥の端の中ほどの真上で、座った姿勢の Head の骨の高さに Head の Radius を足した点（家具の根の子）。
+        [SerializeField] Transform cameraPoint;
+        // キーボードを置く点（天板の上面で、座った姿勢の両手の真下。家具の根の子）。字幕の帯の上端の線の基準にする。
+        [SerializeField] Transform keyboardPoint;
+        // 座った姿勢の、Head の骨から頭の上端の頂点までの距離（家具の根の座標）。
+        [SerializeField] float headRadius;
+        [SerializeField] RoomFaces room;
+        [SerializeField] CameraFraming framing;
+        [SerializeField] CompanionScreen screen;
+        [SerializeField] CinemachineBrain brain;
+        [SerializeField] CinemachineCamera seatedCamera;
+        [SerializeField] CinemachineTargetGroup targetGroup;
+
+        Animator animator;
+        Transform root;
+        ParentConstraint constraint;
+        int[] seatedHashes;
+        bool seated;
+        bool releaseNextFrame;
+        bool connected;
+        // 端末の画面に家具を出し、Cinemachine で撮っている間。
+        bool onScreen;
+
+        // AvatarBootstrap.AvatarReady から受ける。
+        public void Setup(GameObject avatar)
+        {
+            if (seatedStates.Length == 0) return;
+            animator = avatar.GetComponent<Animator>();
+            root = avatar.transform;
+            seatedHashes = seatedStates.Select(Animator.StringToHash).ToArray();
+            constraint = avatar.AddComponent<ParentConstraint>();
+            constraint.AddSource(new ConstraintSource { sourceTransform = seatPoint, weight = 1f });
+            constraint.SetTranslationOffset(0, Vector3.zero);
+            constraint.SetRotationOffset(0, Vector3.zero);
+            constraint.weight = 0f;
+            constraint.locked = true;
+            constraint.constraintActive = false;
+            // Group Framing は、アバターの範囲（頭、両手、腰）の中ほどを画面の中心に置く。キーボードは入れない（オーナーの
+            // 「キャラは常に画面の中心だ」）。
+            var radius = headRadius * furniture.lossyScale.x;
+            targetGroup.AddMember(animator.GetBoneTransform(HumanBodyBones.Head), 1f, radius);
+            foreach (var bone in new[] { HumanBodyBones.LeftHand, HumanBodyBones.RightHand, HumanBodyBones.Hips })
+                targetGroup.AddMember(animator.GetBoneTransform(bone), 1f, 0f);
+            Debug.Log($"[AvatarSeat] 座る身振り: {string.Join("、", seatedStates)}、Head の Radius {radius:F3} m");
+        }
+
+        // SrdDisplaySwitch.ConnectionChanged から受ける。家具とカメラは、SrdViewSpaceFit と呼ばれる順序に依存しないよう、
+        // 次の LateUpdate で切り替える。
+        public void OnDisplayConnectionChanged(bool value)
+        {
+            connected = value;
+        }
+
+        void LateUpdate()
+        {
+            if (constraint == null) return;
+            if (releaseNextFrame)
+            {
+                // weight 0 を前のフレームで書き、Constraint がルートを At Rest に戻したあとで止める。立っている間は Constraint が
+                // ルートに書かないので、今後ルートを動かす処理を足しても上書きしない。
+                constraint.constraintActive = false;
+                releaseNextFrame = false;
+            }
+            var inTransition = animator.IsInTransition(0);
+            var current = seatedHashes.Contains(animator.GetCurrentAnimatorStateInfo(0).shortNameHash);
+            var next = inTransition && seatedHashes.Contains(animator.GetNextAnimatorStateInfo(0).shortNameHash);
+            // seated の状態にいるか、seated の状態へ遷移している間。seated の状態から遷移し始めたら立つ。
+            var wantSeated = next || (current && !inTransition);
+            var sat = wantSeated && !seated;
+            if (sat) Sit();
+            else if (!wantSeated && seated) Stand();
+
+            var wantOnScreen = seated && !connected;
+            if (wantOnScreen && !onScreen) EnterScreen();
+            else if (!wantOnScreen && onScreen) LeaveScreen(hideFurniture: !connected);
+            // Constraint は、このフレームではもう前の weight で評価し終えている。座る、立つフレームの描画でルートが前の位置に
+            // 残らないよう（ローカルの確認で、立つフレームだけ体が 45 度ねじれて描かれた）、同じ値をここでも当てる。
+            if (sat) root.SetPositionAndRotation(seatPoint.position, seatPoint.rotation);
+        }
+
+        void Sit()
+        {
+            // Unity の文書のとおり、At Rest は local space の値。
+            constraint.translationAtRest = root.localPosition;
+            constraint.rotationAtRest = root.localRotation.eulerAngles;
+            constraint.weight = 1f;
+            constraint.constraintActive = true;
+            releaseNextFrame = false;
+            seated = true;
+        }
+
+        void Stand()
+        {
+            constraint.weight = 0f;
+            root.localPosition = constraint.translationAtRest;
+            root.localRotation = Quaternion.Euler(constraint.rotationAtRest);
+            releaseNextFrame = true;
+            seated = false;
+        }
+
+        // 家具を、SeatPoint が立っていた位置に重なり、椅子（SeatPoint の向き）がアバターの右を向くように置く。家具の並びは
+        // ELF-MN1 と同じ（家具の根の +X に椅子、机）で、家具の根の向きを立っていた向きにすると、SeatPoint は根の +X を向く。
+        void EnterScreen()
+        {
+            var parent = root.parent;
+            var position = parent == null ? constraint.translationAtRest : parent.TransformPoint(constraint.translationAtRest);
+            var rotation = Quaternion.Euler(constraint.rotationAtRest);
+            if (parent != null) rotation = parent.rotation * rotation;
+            furniture.rotation = rotation;
+            furniture.position += position - seatPoint.position;
+            room.LightFurniture(furniture);
+            furniture.gameObject.SetActive(true);
+
+            seatedCamera.transform.SetPositionAndRotation(cameraPoint.position, Quaternion.LookRotation(seatPoint.position - cameraPoint.position));
+            seatedCamera.Lens = LensSettings.FromCamera(brain.GetComponent<Camera>());
+            seatedCamera.gameObject.SetActive(true);
+            brain.enabled = true;
+            screen.SetCaptionAnchor(keyboardPoint);
+            onScreen = true;
+        }
+
+        void LeaveScreen(bool hideFurniture)
+        {
+            brain.enabled = false;
+            seatedCamera.gameObject.SetActive(false);
+            framing.Restore();
+            // 接続したときは、家具の位置と有効は SrdViewSpaceFit.Arrange が決める。
+            if (hideFurniture) furniture.gameObject.SetActive(false);
+            screen.SetCaptionAnchor(null);
+            onScreen = false;
+        }
+    }
+}

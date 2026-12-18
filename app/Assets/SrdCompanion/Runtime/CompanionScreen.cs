@@ -97,6 +97,10 @@ namespace SrdCompanion
         float lastMutePointerDownAt = -1;
         bool scrollToEndOnRender;
         string hearingText = "";
+        // 字幕の帯の上端の線の基準。null なら Neck の骨。座る身振りの間は、AvatarSeat がキーボードを置く点を渡す。
+        Transform captionAnchor;
+        // 線の基準を替えたフレーム。0 なら判定の待ちは無い。
+        int captionRefitFrame;
 
         void Start()
         {
@@ -636,13 +640,36 @@ namespace SrdCompanion
         // 吹き出しは下から積むので、いちばん上（いちばん古い）の吹き出しが顎の線を越える間、古いものから出さない。
         // 顎の線は、アバターの Neck の骨（顎の下の首）をカメラで画面に写した高さ。Head の骨は顎の関節のあたりにあり、
         // それを線にすると吹き出しが唇の下までかかった。
+        // 字幕の帯の上端の線の基準を替える（AvatarSeat が、座る、立つ、座っている間の接続と切断のフレームで呼ぶ）。
+        // 前の線で隠した吹き出しを戻すため、全部を表示に戻す。線の判定は、このフレームでは行わず、2 フレーム後の LateUpdate で
+        // 1 回だけ行う。同じ呼び出しで判定しないのは、display を変えた要素の worldBound は UI Toolkit が次のレイアウトを
+        // 計算するまで前の値で、戻した吹き出しを隠しそこなうためである（Item 64 の設計のレビューの失うもの 32）。1 フレームでなく
+        // 2 フレーム待つのは、CinemachineBrain がカメラを動かす LateUpdate と、この LateUpdate の前後が決まっていないため
+        // である（同 38）。
+        public void SetCaptionAnchor(Transform anchor)
+        {
+            captionAnchor = anchor;
+            foreach (var bubble in captions.Children()) bubble.style.display = DisplayStyle.Flex;
+            captionRefitFrame = Time.frameCount;
+        }
+
+        void LateUpdate()
+        {
+            if (captionRefitFrame == 0 || Time.frameCount < captionRefitFrame + 2) return;
+            captionRefitFrame = 0;
+            FitCaptions();
+        }
+
         void FitCaptions()
         {
+            // 線の基準を替えた直後は、表示に戻した吹き出しで欄の大きさが変わり、この出来事が前のレイアウトのまま来る。
+            // 判定は LateUpdate に任せる。
+            if (captionRefitFrame != 0) return;
             FitBubbles(captions);
             var avatar = aiAvatar.ModelController.AvatarModel;
             if (displayConnected || avatar == null || screenCamera.targetTexture == null) return;
-            var neck = avatar.GetComponent<Animator>().GetBoneTransform(HumanBodyBones.Neck).position;
-            var viewport = screenCamera.WorldToViewportPoint(neck);
+            var line = captionAnchor != null ? captionAnchor.position : avatar.GetComponent<Animator>().GetBoneTransform(HumanBodyBones.Neck).position;
+            var viewport = screenCamera.WorldToViewportPoint(line);
             var chin = avatarView.worldBound.yMin + (1f - viewport.y) * avatarView.worldBound.height;
             var visible = captions.Children().Where(c => c.resolvedStyle.display == DisplayStyle.Flex).ToList();
             // 吹き出しは下に寄せて積むので、上の吹き出しを出さなくしても、残りの位置は変わらず、欄の GeometryChangedEvent も

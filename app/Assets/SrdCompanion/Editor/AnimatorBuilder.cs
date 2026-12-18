@@ -30,13 +30,15 @@ namespace SrdCompanion.Editor
             // ベースのレイヤー: 0 が待機、続いて待機に混ぜるクリップと、加算でない身振り（AvatarProfile.BaseParamOf の順）。
             var machine = controller.layers[0].stateMachine;
             var fallback = machine.AddState("Default");
-            var idle = AddState(machine, fallback, "idle", Load(profile.idleClip), 0);
+            var idle = AddState(machine, fallback, "idle", Load(profile.idleClip), 0, FadeLength);
             // Setup Animator は Default から始めるが、それだと起動直後に素の姿勢から待機へ溶ける様子が映るので、
             // 待機から始める。
             machine.defaultState = idle;
             foreach (var motion in profile.idleMixes.Concat(profile.gestures.Where(g => !g.layer)))
             {
-                AddState(machine, fallback, motion.name, Load(motion.clip), profile.BaseParamOf(motion));
+                // 椅子に座る身振り（seated）へは 0 秒で移る（Item 64）。0.5 秒かけて姿勢を混ぜると、混ぜている途中の立った脚が、
+                // AvatarSeat が置いた椅子の座面を貫く。抜けるときは、立っていた位置で 0.5 秒かけて立ち上がる。
+                AddState(machine, fallback, motion.name, Load(motion.clip), profile.BaseParamOf(motion), motion.seated ? 0f : FadeLength);
             }
 
             // 加算のレイヤー（Anime Girl Idle Animations の Readme の「Animation Layers in additive mode」）。
@@ -76,13 +78,13 @@ namespace SrdCompanion.Editor
             return clip;
         }
 
-        static AnimatorState AddState(AnimatorStateMachine machine, AnimatorState fallback, string name, AnimationClip clip, int value)
+        static AnimatorState AddState(AnimatorStateMachine machine, AnimatorState fallback, string name, AnimationClip clip, int value, float enterDuration)
         {
             var state = machine.AddState(name);
             state.motion = clip;
 
             var enter = machine.AddAnyStateTransition(state);
-            enter.duration = FadeLength;
+            enter.duration = enterDuration;
             enter.exitTime = 0;
             enter.canTransitionToSelf = false;
             enter.AddCondition(AnimatorConditionMode.Equals, value, ParameterName);

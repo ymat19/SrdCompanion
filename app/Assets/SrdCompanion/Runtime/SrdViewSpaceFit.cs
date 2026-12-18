@@ -22,7 +22,8 @@ namespace SrdCompanion
     // 椅子に座る身振り（IMERIS.json の seated）の間だけ、座ったアバターと家具（机と椅子）を収める倍率に変える（Item 62）。
     // 箱の中ほどは、アバターが椅子へ移ったフレームで同じだけ移す。Cinemachine の OnTargetObjectWarped の "make the camera also
     // warp seamlessly" と同じ扱いで、位置には Damping を掛けない。倍率は Mathf.SmoothDamp で変え、smoothTime は Cinemachine の
-    // CinemachineGroupFraming の Damping の既定値を使う。Cinemachine はパッケージとして入れない（SRDViewSpaceScale を出力しない）。
+    // CinemachineGroupFraming の Damping の既定値を使う。Cinemachine は ELF-MN1 の側には使わない（SRDViewSpaceScale を出力しない）。
+    // 端末の画面の座っている間のカメラにだけ使う（Item 64、AvatarSeat）。
     // マネージャーの LateUpdate（既定の順序 0）が、同じフレームで Presence の位置と大きさから SRD のカメラを決めるので、
     // それより先に動く。
     [DefaultExecutionOrder(-1)]
@@ -122,24 +123,24 @@ namespace SrdCompanion
             var box = (boxMax - boxMin) * unit;
             boxFloor = new Vector3((boxMin.x + boxMax.x) / 2f, boxMin.y, (boxMin.z + boxMax.z) / 2f) * unit;
             seated = IsSeated();
-            // 座っている間に再接続したときは、アバターのルートが椅子にあり、立った範囲を求められない。前の接続の値を使う。
-            if (!seated || standingScale == 0f)
+            // 立った範囲と家具の位置は、座っているかに関係なく、つながるたびに立っていた位置から求める。座っている間は、
+            // アバターのルートが椅子にあるので、AvatarSeat が座る前に書いた ParentConstraint の At Rest の値を使う。
+            var (standPosition, standRotation) = StandingPose();
+            var standing = Matrix4x4.TRS(standPosition, standRotation, avatar.lossyScale);
+            var (standMin, standMax) = InFrame(frame, Corners(extent).Select(standing.MultiplyPoint3x4));
+            var size = standMax - standMin;
+            standingScale = Mathf.Max(size.x / box.x, size.y * (1f + Headroom) / box.y, size.z / box.z);
+            // アバターの足元の中ほどを、箱の床の面の中ほどに重ねる。
+            standingFeet = new Vector3((standMin.x + standMax.x) / 2f, standMin.y, (standMin.z + standMax.z) / 2f);
+            Debug.Log($"[SRD] 表示の空間に合わせた: 箱 {box * standingScale:F3} m（SRDViewSpaceScale {standingScale:F2}、Presence の中の箱 {boxMax - boxMin:F4}）、"
+                + $"アバターの範囲 {size:F3} m（ビルド時に数えた範囲 {extent.size:F3} m）");
+            if (HasSeated)
             {
-                var (min, max) = InFrame(frame, Corners(extent).Select(avatar.TransformPoint));
-                var size = max - min;
-                standingScale = Mathf.Max(size.x / box.x, size.y * (1f + Headroom) / box.y, size.z / box.z);
-                // アバターの足元の中ほどを、箱の床の面の中ほどに重ねる。
-                standingFeet = new Vector3((min.x + max.x) / 2f, min.y, (min.z + max.z) / 2f);
-                Debug.Log($"[SRD] 表示の空間に合わせた: 箱 {box * standingScale:F3} m（SRDViewSpaceScale {standingScale:F2}、Presence の中の箱 {boxMax - boxMin:F4}）、"
-                    + $"アバターの範囲 {size:F3} m（ビルド時に数えた範囲 {extent.size:F3} m）");
-                if (HasSeated && !seated)
-                {
-                    // 家具の根は、既定の箱でのアバターの範囲の中ほどから、アバターの +X へ箱の幅の半分だけ離した床に置く。
-                    // 立っている間は箱の側壁の外にある。
-                    furniture.SetPositionAndRotation(
-                        avatar.TransformPoint(new Vector3(extent.center.x, extent.min.y, extent.center.z)) + avatar.right * (box.x * standingScale / 2f),
-                        avatar.rotation);
-                }
+                // 家具の根は、既定の箱でのアバターの範囲の中ほどから、アバターの +X へ箱の幅の半分だけ離した床に置く。
+                // 立っている間は箱の側壁の外にある。
+                furniture.SetPositionAndRotation(
+                    standing.MultiplyPoint3x4(new Vector3(extent.center.x, extent.min.y, extent.center.z)) + standRotation * Vector3.right * (box.x * standingScale / 2f),
+                    standRotation);
             }
             if (HasSeated)
             {
@@ -157,7 +158,11 @@ namespace SrdCompanion
             // `var damping = vcam.PreviousStateIsValid && deltaTime >= 0 ? Damping : 0;`）。
             scale = seated ? seatedScale : standingScale;
             scaleVelocity = 0f;
-            if (furniture != null) furniture.gameObject.SetActive(HasSeated && seated);
+            if (HasSeated)
+            {
+                room.LightFurniture(furniture);
+                furniture.gameObject.SetActive(seated);
+            }
             Place();
             room.Fit(watcher, boxMin, boxMax, unit * scale);
             screenShadows ??= (QualitySettings.shadows, QualitySettings.shadowResolution, QualitySettings.shadowCascades, QualitySettings.shadowDistance);
@@ -197,6 +202,18 @@ namespace SrdCompanion
                 furniture.gameObject.SetActive(false);
                 QualitySettings.shadowDistance = shadowDistancePerScale * standingScale;
             }
+        }
+
+        // 立っていた位置（世界の座標）。座っている間は ParentConstraint の At Rest の値で、Unity の文書のとおり local space
+        // の値なので、ルートの親があれば親の座標から換算する（Item 64 の設計のレビューの失うもの 15）。
+        (Vector3 position, Quaternion rotation) StandingPose()
+        {
+            IsSeated();
+            if (seat == null || !seat.constraintActive) return (avatar.position, avatar.rotation);
+            var position = seat.translationAtRest;
+            var rotation = Quaternion.Euler(seat.rotationAtRest);
+            var parent = avatar.parent;
+            return parent == null ? (position, rotation) : (parent.TransformPoint(position), parent.rotation * rotation);
         }
 
         bool IsSeated()
@@ -317,13 +334,22 @@ namespace SrdCompanion
         // Bake Into Pose を反映しないので、Animator.Play と Animator.Update で再生する（Item 64 のローカルの検証）。ルートの
         // 位置は実行時に ParentConstraint が seatPoint に固定するので、ここでは Root Motion を当てない。
         // 戻り値の bounds は座ったアバターと家具（Renderer.bounds）を合わせた範囲、center は座ったアバターだけの範囲の、
-        // 幅と奥行の中ほど（y は床の 0）。ビルドのときに SceneBuilder が呼ぶ。
-        public static (Bounds bounds, Vector3 center) MeasureSeated(GameObject avatarObject, Transform furniture, Transform seatPoint, IEnumerable<(string state, AnimationClip clip)> motions)
+        // 幅と奥行の中ほど（y は床の 0）。hands は両手の骨（LeftHand、RightHand）の 1 周の位置の中ほど、head は Head の骨の
+        // 1 周の位置の中ほど、headRadius は Head の骨から頭の上端の頂点までの距離の最大（Item 64 の端末の画面のカメラ）。
+        // どれも家具の根の座標。ビルドのときに SceneBuilder が呼ぶ。
+        public static (Bounds bounds, Vector3 center, Vector3 hands, Vector3 head, float headRadius) MeasureSeated(GameObject avatarObject, Transform furniture, Transform seatPoint, IEnumerable<(string state, AnimationClip clip)> motions)
         {
             var animator = avatarObject.GetComponent<Animator>();
             var root = avatarObject.transform;
             var (position, rotation, rootMotion) = (root.position, root.rotation, animator.applyRootMotion);
             var points = new List<Vector3>();
+            var leftHand = animator.GetBoneTransform(HumanBodyBones.LeftHand);
+            var rightHand = animator.GetBoneTransform(HumanBodyBones.RightHand);
+            var headBone = animator.GetBoneTransform(HumanBodyBones.Head);
+            var handsSum = Vector3.zero;
+            var headSum = Vector3.zero;
+            var samples = 0;
+            var headRadius = 0f;
             root.SetPositionAndRotation(seatPoint.position, seatPoint.rotation);
             animator.applyRootMotion = false;
             try
@@ -336,9 +362,16 @@ namespace SrdCompanion
                     for (var frame = 0; frame <= frames; frame++)
                     {
                         animator.Update(frame == 0 ? 0f : 1f / clip.frameRate);
-                        var (min, max) = MinMax(BakedVertices(avatarObject).Select(furniture.InverseTransformPoint));
+                        var local = BakedVertices(avatarObject).Select(furniture.InverseTransformPoint).ToList();
+                        var (min, max) = MinMax(local);
                         clipPoints.Add(min);
                         clipPoints.Add(max);
+                        var head = furniture.InverseTransformPoint(headBone.position);
+                        var top = local.Aggregate((a, b) => b.y > a.y ? b : a);
+                        headRadius = Mathf.Max(headRadius, Vector3.Distance(head, top));
+                        headSum += head;
+                        handsSum += (furniture.InverseTransformPoint(leftHand.position) + furniture.InverseTransformPoint(rightHand.position)) / 2f;
+                        samples++;
                     }
                     var (clipMin, clipMax) = MinMax(clipPoints);
                     Debug.Log($"[SRD] 座る身振りの範囲（家具の根の座標）: {state} {clipMax - clipMin:F3} m（最小 {clipMin:F3}、最大 {clipMax:F3}）");
@@ -361,7 +394,7 @@ namespace SrdCompanion
             }
             var bounds = new Bounds();
             bounds.SetMinMax(lower, upper);
-            return (bounds, center);
+            return (bounds, center, handsSum / samples, headSum / samples, headRadius);
         }
 
         // いまの姿勢の頂点（世界の座標）。AvatarProfile が隠したもの（ツノや羽）は数えない。

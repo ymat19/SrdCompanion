@@ -8,6 +8,7 @@ using ChatdollKit.LLM.AIAvatarKit;
 using ChatdollKit.Model;
 using ChatdollKit.SpeechListener;
 using ChatdollKit.SpeechSynthesizer;
+using Unity.Cinemachine;
 using UnityEditor;
 using UnityEditor.Events;
 using UnityEditor.SceneManagement;
@@ -61,6 +62,9 @@ namespace SrdCompanion.Editor
             camera.gameObject.AddComponent<Skybox>().material = Sky();
             camera.clearFlags = CameraClearFlags.Skybox;
             var framing = camera.gameObject.AddComponent<CameraFraming>();
+            // 座る身振りの間だけ、AvatarSeat が有効にする（Item 64）。立っている間は CameraFraming がカメラを決める。
+            var brain = camera.gameObject.AddComponent<CinemachineBrain>();
+            brain.enabled = false;
 
             Set(new GameObject(nameof(StartupLog)).AddComponent<StartupLog>(), ("buildInfo", settings.BuildInfo));
             new GameObject(nameof(SentryFlushOnBackground)).AddComponent<SentryFlushOnBackground>();
@@ -116,9 +120,11 @@ namespace SrdCompanion.Editor
                 ("modelController", modelController),
                 ("animatorController", settings.Controller),
                 ("screen", screen));
-            var (srdManager, srdSwitch, fit) = AddSpatialRealityDisplay(camera, settings);
+            var (srdManager, srdSwitch, fit, seatParts) = AddSpatialRealityDisplay(camera, settings);
             UnityEventTools.AddPersistentListener(srdSwitch.ConnectionChanged, screen.OnDisplayConnectionChanged);
             UnityEventTools.AddPersistentListener(srdSwitch.ConnectionChanged, fit.OnDisplayConnectionChanged);
+            var seat = AddSeat(seatParts, framing, screen, brain);
+            UnityEventTools.AddPersistentListener(srdSwitch.ConnectionChanged, seat.OnDisplayConnectionChanged);
             UnityEventTools.AddPersistentListener(srdSwitch.DeviceModelUnreadable, screen.OnDeviceModelUnreadable);
             var lookAt = AddLookAt(camera, srdManager, settings);
             var gestures = avatar.AddComponent<AvatarGestures>();
@@ -139,6 +145,7 @@ namespace SrdCompanion.Editor
             UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, framing.Frame);
             UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, lookAt.Setup);
             UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, fit.Fit);
+            UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, seat.Setup);
 
             // 合図の言葉なしで、1 文字でも聞き取れたら会話を始める。MicrophoneMuteBy は、ChatdollKit の作者のプレハブの
             // 既定値（Mute）ではなく None にする。マイクは Swift の AVAudioEngine が持ち、DummyMicrophoneManager には Mute が
@@ -178,7 +185,7 @@ namespace SrdCompanion.Editor
         // ELF-MN1 の表示は Sony の SRD プラグインの PortraitSRDisplayManager に任せる（同梱の Quickstart のとおり、プレハブを
         // そのまま置く）。接続はサンプルと同じく手で行うので IsAutoConnectEnabled を切り、つながるまでは無効にしておく
         // （SrdDisplaySwitch）。アバターの大きさと位置は、読み込まれたときに SrdViewSpaceFit が View Space に合わせる。
-        static (SRD.Core.PortraitSRDManager, SrdDisplaySwitch, SrdViewSpaceFit) AddSpatialRealityDisplay(Camera camera, Settings settings)
+        static (SRD.Core.PortraitSRDManager, SrdDisplaySwitch, SrdViewSpaceFit, SeatParts) AddSpatialRealityDisplay(Camera camera, Settings settings)
         {
             var srdPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(SrdManagerPrefabPath)
                 ?? throw new InvalidOperationException($"SRD プラグインのプレハブ {SrdManagerPrefabPath} を読めない");
@@ -199,17 +206,73 @@ namespace SrdCompanion.Editor
                 ("screenCamera", camera));
             var fit = new GameObject(nameof(SrdViewSpaceFit)).AddComponent<SrdViewSpaceFit>();
             var (furniture, seatPoint) = AddFurniture();
-            var (extent, seatedExtent, seatedCenter) = MeasureAvatar(settings, furniture, seatPoint);
-            // 家具は、SrdViewSpaceFit が座る身振りの間だけ有効にする。
+            var measured = MeasureAvatar(settings, furniture, seatPoint);
+            // 家具は、SrdViewSpaceFit（ELF-MN1）と AvatarSeat（端末の画面）が、座る身振りの間だけ有効にする。
             furniture.gameObject.SetActive(false);
+            var room = AddRoom(srdManager);
             Set(fit,
                 ("manager", srdManager),
-                ("extent", extent),
-                ("room", AddRoom(srdManager)),
+                ("extent", measured.extent),
+                ("room", room),
                 ("furniture", furniture),
-                ("seatedExtent", seatedExtent),
-                ("seatedCenter", seatedCenter));
-            return (srdManager, srdSwitch, fit);
+                ("seatedExtent", measured.seatedExtent),
+                ("seatedCenter", measured.seatedCenter));
+            Transform cameraPoint = null;
+            Transform keyboardPoint = null;
+            if (measured.seatedStates.Length > 0)
+            {
+                // 端末の画面の座っている間のカメラの初めの位置。机の奥の端の中ほどの真上で、座った姿勢の Head の骨の高さに
+                // Head の Radius を足した高さ（gogh の画面の、机の向こう側の上から撮る構図）。向きと距離は Cinemachine が決める。
+                cameraPoint = Child(furniture, "SeatedCameraPoint", furniture.gameObject.layer);
+                cameraPoint.localPosition = new Vector3(DeskFarEdgeX, measured.head.y + measured.headRadius, 0f);
+                // キーボードを置く点。天板の上面で、座った姿勢の両手の真下。Kenney Furniture Kit のキーボードは、research を
+                // 登録するときに、この点の子に置く（Item 64 の設計の 7）。
+                keyboardPoint = Child(furniture.Find("Desk"), "KeyboardPoint", furniture.gameObject.layer);
+                keyboardPoint.localPosition = new Vector3(measured.hands.x, DeskTopY, measured.hands.z);
+            }
+            return (srdManager, srdSwitch, fit, new SeatParts(measured.seatedStates, furniture, seatPoint, cameraPoint, keyboardPoint, measured.headRadius, room));
+        }
+
+        sealed class SeatParts
+        {
+            public readonly string[] SeatedStates;
+            public readonly Transform Furniture, SeatPoint, CameraPoint, KeyboardPoint;
+            public readonly float HeadRadius;
+            public readonly RoomFaces Room;
+
+            public SeatParts(string[] seatedStates, Transform furniture, Transform seatPoint, Transform cameraPoint, Transform keyboardPoint, float headRadius, RoomFaces room)
+            {
+                (SeatedStates, Furniture, SeatPoint, CameraPoint, KeyboardPoint, HeadRadius, Room) = (seatedStates, furniture, seatPoint, cameraPoint, keyboardPoint, headRadius, room);
+            }
+        }
+
+        // 座る身振りの処理（Item 64）。端末の画面の座っている間のカメラは、Cinemachine の CinemachineCamera に
+        // CinemachineRotationComposer と CinemachineGroupFraming を付け、CinemachineTargetGroup（メンバーは AvatarSeat が
+        // アバターを読み込んだあとに入れる）を撮る。Group Framing、Rotation Composer、Brain の設定は、どれも Cinemachine の既定値の
+        // まま使う。
+        static AvatarSeat AddSeat(SeatParts parts, CameraFraming framing, CompanionScreen screen, CinemachineBrain brain)
+        {
+            var targetGroup = new GameObject("SeatedTargetGroup").AddComponent<CinemachineTargetGroup>();
+            var seatedCamera = new GameObject("SeatedCamera").AddComponent<CinemachineCamera>();
+            seatedCamera.Target.TrackingTarget = targetGroup.transform;
+            seatedCamera.gameObject.AddComponent<CinemachineRotationComposer>();
+            seatedCamera.gameObject.AddComponent<CinemachineGroupFraming>();
+            seatedCamera.gameObject.SetActive(false);
+            var seat = new GameObject(nameof(AvatarSeat)).AddComponent<AvatarSeat>();
+            Set(seat,
+                ("seatedStates", parts.SeatedStates),
+                ("furniture", parts.Furniture),
+                ("seatPoint", parts.SeatPoint),
+                ("cameraPoint", parts.CameraPoint),
+                ("keyboardPoint", parts.KeyboardPoint),
+                ("headRadius", parts.HeadRadius),
+                ("room", parts.Room),
+                ("framing", framing),
+                ("screen", screen),
+                ("brain", brain),
+                ("seatedCamera", seatedCamera),
+                ("targetGroup", targetGroup));
+            return seat;
         }
 
         // ELF-MN1 の中の部屋（Room.prefab）を、マネージャーの Presence の子に置く（大きさと位置は SrdViewSpaceFit が箱から
@@ -242,6 +305,10 @@ namespace SrdCompanion.Editor
             return room;
         }
 
+        // 机の天板の上面の高さと、奥の端（家具の根の +X）。AddFurniture の Top の Cube（中ほど x 0.67、y 0.7、厚さ 0.1、奥行 0.4）から決まる。
+        const float DeskTopY = 0.75f;
+        const float DeskFarEdgeX = 0.87f;
+
         // 机と椅子のモック（Item 62）。素材を選ぶ前なので、Unity の Cube（マニュアル「Primitive and placeholder objects」）で作り、
         // 寸法を IKEA の製品ページの値に合わせる。机は TORALD（幅 0.65 m、奥行 0.40 m、高さ 0.75 m、天板の下の空き 0.65 m）、
         // 椅子は ADDE（座面の高さ 0.45 m、座面の奥行 0.34 m、幅 0.39 m、高さ 0.77 m）。脚と板の太さ（0.03〜0.04 m）は、製品の寸法に
@@ -258,9 +325,10 @@ namespace SrdCompanion.Editor
             Cube(chair, "Back", new Vector3(0.145f, 0.61f, 0f), new Vector3(0.03f, 0.32f, 0.39f), layer);
             foreach (var (name, x, z) in new[] { ("LegBL", 0.145f, -0.18f), ("LegBR", 0.145f, 0.18f), ("LegFL", 0.455f, -0.18f), ("LegFR", 0.455f, 0.18f) })
                 Cube(chair, name, new Vector3(x, 0.21f, z), new Vector3(0.03f, 0.42f, 0.03f), layer);
-            // 座面の上面の中ほど。向きは机の方向（+X）。Item 64 の AvatarSeat が、ParentConstraint の source にする。
+            // 座面の中ほどの真下の床。向きは机の方向（+X）。Item 64 の AvatarSeat が、ParentConstraint の source にする。床に置くのは、
+            // 座るクリップの腰の高さ（Root Transform Position (Y) の Based Upon Original）を、そのまま座面の高さに当てるためである。
             var seatPoint = Child(chair, "SeatPoint", layer);
-            seatPoint.SetLocalPositionAndRotation(new Vector3(0.3f, 0.45f, 0f), Quaternion.Euler(0f, 90f, 0f));
+            seatPoint.SetLocalPositionAndRotation(new Vector3(0.3f, 0f, 0f), Quaternion.Euler(0f, 90f, 0f));
             var desk = Child(furniture, "Desk", layer);
             Cube(desk, "Top", new Vector3(0.67f, 0.7f, 0f), new Vector3(0.4f, 0.1f, 0.65f), layer);
             foreach (var (name, x, z) in new[] { ("LegNL", 0.49f, -0.305f), ("LegNR", 0.49f, 0.305f), ("LegFL", 0.85f, -0.305f), ("LegFR", 0.85f, 0.305f) })
@@ -285,12 +353,14 @@ namespace SrdCompanion.Editor
             cube.transform.SetParent(parent, false);
             cube.transform.localPosition = position;
             cube.transform.localScale = size;
+            // 環境光は、RoomFaces.LightFurniture が床と同じ値を渡す。
+            cube.GetComponent<Renderer>().lightProbeUsage = UnityEngine.Rendering.LightProbeUsage.CustomProvided;
         }
 
         // ELF-MN1 に合わせるアバターの範囲を、ビルドのたびに、そのビルドの VRM で数える。実行時と同じく UniVRM の
         // VrmUtility で読み、アバターごとの設定（ツノと羽を隠す）を当ててから、SrdViewSpaceFit.MeasureAnimation で数える。
         // IMERIS.json に seated の身振りがあれば、その姿勢を椅子に座らせて、SrdViewSpaceFit.MeasureSeated で別に数える。
-        static (Bounds extent, Bounds seatedExtent, Vector3 seatedCenter) MeasureAvatar(Settings settings, Transform furniture, Transform seatPoint)
+        static (Bounds extent, Bounds seatedExtent, Vector3 seatedCenter, string[] seatedStates, Vector3 hands, Vector3 head, float headRadius) MeasureAvatar(Settings settings, Transform furniture, Transform seatPoint)
         {
             var path = $"Assets/StreamingAssets/Avatars/{settings.AvatarName}.vrm";
             var watch = System.Diagnostics.Stopwatch.StartNew();
@@ -308,6 +378,12 @@ namespace SrdCompanion.Editor
                 if (layered.Length > 0)
                     throw new InvalidOperationException($"seated の身振り {string.Join("、", layered)} が layer（加算のレイヤー）になっている。座る身振りはベースのレイヤーにだけ置ける");
                 var seatedClips = seated.Select(g => AnimatorBuilder.Load(g.clip)).ToArray();
+                foreach (var g in seated) CheckSeatedImport(g.clip);
+                // 家具を、アバターの Humanoid の大きさに合わせる（Item 64）。Humanoid のクリップの腰と手の高さは humanScale に
+                // 比例して再生されるので、座面と天板の高さを同じ比で変え、クリップを記録した椅子と机に対する関係を保つ。
+                var humanScale = instance.GetComponent<Animator>().humanScale;
+                furniture.localScale = Vector3.one * humanScale;
+                Debug.Log($"[SRD] 家具の大きさ: Animator.humanScale {humanScale:F3} 倍");
                 // 服装（outfits）は着せ替えずに、全部の服を表示したまま数える。実行時に服を替えても、SrdViewSpaceFit は大きさを
                 // 当て直さない（表示の途中では大きさを変えない）ので、どの服でも箱からはみ出さない範囲にする。
                 var extent = SrdViewSpaceFit.MeasureAnimation(instance.gameObject, skip: seatedClips);
@@ -321,16 +397,35 @@ namespace SrdCompanion.Editor
                     extent.Encapsulate(withFaces);
                 }
                 Debug.Log($"[SRD] アバターの範囲を数えた（ビルド時、{watch.ElapsedMilliseconds} ms）: {settings.AvatarName} {extent.size:F3} m");
-                if (seated.Length == 0) return (extent, new Bounds(), Vector3.zero);
+                if (seated.Length == 0) return (extent, new Bounds(), Vector3.zero, Array.Empty<string>(), Vector3.zero, Vector3.zero, 0f);
                 // 表情は、上で全部を 100 にしたまま数える。
-                var (seatedExtent, seatedCenter) = SrdViewSpaceFit.MeasureSeated(instance.gameObject, furniture, seatPoint, seated.Select((g, i) => (g.name, seatedClips[i])));
-                Debug.Log($"[SRD] 座る身振りの範囲を数えた（ビルド時、{watch.ElapsedMilliseconds} ms）: {seatedExtent.size:F3} m（最小 {seatedExtent.min:F3}、最大 {seatedExtent.max:F3}、座ったアバターの中ほど {seatedCenter:F3}）");
-                return (extent, seatedExtent, seatedCenter);
+                var (seatedExtent, seatedCenter, hands, head, headRadius) = SrdViewSpaceFit.MeasureSeated(instance.gameObject, furniture, seatPoint, seated.Select((g, i) => (g.name, seatedClips[i])));
+                Debug.Log($"[SRD] 座る身振りの範囲を数えた（ビルド時、{watch.ElapsedMilliseconds} ms）: {seatedExtent.size:F3} m（最小 {seatedExtent.min:F3}、最大 {seatedExtent.max:F3}、座ったアバターの中ほど {seatedCenter:F3}、"
+                    + $"両手の中ほど {hands:F3}、Head {head:F3}、Head の Radius {headRadius:F3}。家具の根の座標）");
+                return (extent, seatedExtent, seatedCenter, seated.Select(g => g.name).ToArray(), hands, head, headRadius);
             }
             finally
             {
                 instance.Dispose();
             }
+        }
+
+        // 座るクリップは、Root Transform の Rotation、Position (Y)、Position (XZ) の Bake Into Pose をオンにし、Position (Y) は
+        // Based Upon Original（腰の高さをクリップのまま座面に当てる）、Position (XZ) は Based Upon Center of Mass（体の重心を
+        // SeatPoint の真上に置く）にする（Item 64 の設計の 2）。Unity が書いた .meta の設定が違えば、座面から浮くか沈むので、
+        // ビルドを止める。
+        static void CheckSeatedImport(string path)
+        {
+            var importer = AssetImporter.GetAtPath(path) as ModelImporter
+                ?? throw new InvalidOperationException($"座るクリップ {path} が FBX（ModelImporter）でない");
+            var clip = AnimatorBuilder.Load(path);
+            var clips = importer.clipAnimations.Length > 0 ? importer.clipAnimations : importer.defaultClipAnimations;
+            var setting = clips.FirstOrDefault(c => c.name == clip.name)
+                ?? throw new InvalidOperationException($"座るクリップ {path} の {clip.name} の設定が ModelImporter に無い");
+            if (!setting.lockRootRotation || !setting.lockRootHeightY || !setting.lockRootPositionXZ || !setting.keepOriginalPositionY || setting.keepOriginalPositionXZ)
+                throw new InvalidOperationException($"座るクリップ {path} の Root Transform の設定が違う（Bake Into Pose: Rotation {setting.lockRootRotation}、"
+                    + $"Position (Y) {setting.lockRootHeightY}、Position (XZ) {setting.lockRootPositionXZ}。Based Upon Original: Position (Y) {setting.keepOriginalPositionY}、"
+                    + $"Position (XZ) {setting.keepOriginalPositionXZ}）。Bake Into Pose を 3 つともオン、Position (Y) は Original、Position (XZ) は Center of Mass にする");
         }
 
         // 視線と上半身の向きは AvatarLookAt（Final IK の LookAtIK）が決め、VRMLookAtHead の Target も入れる。
@@ -440,6 +535,13 @@ namespace SrdCompanion.Editor
                         break;
                     case UnityEngine.Object reference:
                         property.objectReferenceValue = reference;
+                        break;
+                    case null:
+                        property.objectReferenceValue = null;
+                        break;
+                    case string[] texts:
+                        property.arraySize = texts.Length;
+                        for (var i = 0; i < texts.Length; i++) property.GetArrayElementAtIndex(i).stringValue = texts[i];
                         break;
                     case UnityEngine.Object[] references:
                         property.arraySize = references.Length;
