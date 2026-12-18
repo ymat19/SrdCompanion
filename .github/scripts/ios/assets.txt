@@ -36,6 +36,9 @@ unitypackage asset-store/FarlandSkiesCloudyCrown.unitypackage Assets/FarlandSkie
 unitypackage asset-store/FarlandSkiesCloudyCrown.unitypackage Assets/FarlandSkies/Skyboxes/CloudyCrown_04_Sunset/Textures/CloudyCrown_Sunset_Left.png
 unitypackage asset-store/FarlandSkiesCloudyCrown.unitypackage Assets/FarlandSkies/Skyboxes/CloudyCrown_04_Sunset/Textures/CloudyCrown_Sunset_Right.png
 unitypackage asset-store/FarlandSkiesCloudyCrown.unitypackage Assets/FarlandSkies/Skyboxes/CloudyCrown_04_Sunset/Textures/CloudyCrown_Sunset_Up.png
+# VRSuya「VRChat AFK 3種セット」（BOOTH 4197129）の寝るクリップ。ChatdollKit の Sleep のモードの待機に使う（Item 69）。
+# 利用条件は個人的な目的での使用に限るので、素材リポジトリに置く。
+unitypackage booth/VRSuya_AFK.unitypackage Assets/VRSuya/AFK/Animation/Sleeping/VRSuya_AFK_Sleeping_Loop_Action.anim
 # ELF-MN1 の中の部屋の壁紙（Pixabay Content License。単体の再頒布ができないので素材リポジトリに置く）。1 枚だけ写す。
 # 素材リポジトリに置いた .meta も一緒に写し、guid と取り込みの設定を固定する。
 # 替えるときは、Room.prefab の RoomFaces の wallpaperTilesAcross を、その柄の 1 枚の個数で数え直し、.meta も Unity に書かせて置く。

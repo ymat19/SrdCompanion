@@ -12,6 +12,14 @@
       "layer": false
     }
   ],
+  "sleepMixes": [
+    {
+      "name": "sleep",
+      "clip": "Assets/VRSuya/AFK/Animation/Sleeping/VRSuya_AFK_Sleeping_Loop_Action.anim",
+      "layer": false,
+      "releaseLookAt": true
+    }
+  ],
   "gestures": [
     {
       "name": "nod",
