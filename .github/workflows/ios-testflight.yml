@@ -143,9 +143,7 @@ jobs:
           key: ${{ steps.library.outputs.cache-primary-key }}
 
   ship:
-    # macos-26（arm64）は、GitHub の容量不足でランナーが割り当てられず、15 分でキャンセルされることがある
-    # （docs/delivery.md「ship にランナーが付かないとき」）。割り当てを待たない macos-26-intel で実行する。
-    runs-on: macos-26-intel
+    runs-on: macos-26
     timeout-minutes: 60
     env:
       FASTLANE_SKIP_UPDATE_CHECK: "1"

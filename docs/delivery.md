@@ -254,7 +254,7 @@ CI で使うツールのバージョンは、ランナーのイメージの更�
 | GitHub の Action | 各ワークフローの uses（コミットの SHA。横にタグを書く） | actions/checkout v4.4.0 など |
 | fastlane | [Gemfile](../Gemfile) と [Gemfile.lock](../Gemfile.lock)（ruby/setup-ruby がインストールしてキャッシュする） | 2.242.0 |
 | Ruby | [mise.toml](../mise.toml)（ruby/setup-ruby が読む） | 3.4.13 |
-| pyjwt、cryptography、urllib3 | [asc-requirements.txt](../.github/scripts/ios/asc-requirements.txt)（ハッシュつき） | 2.15.1、48.0.1、2.8.0 |
+| pyjwt、cryptography、urllib3 | [asc-requirements.txt](../.github/scripts/ios/asc-requirements.txt)（ハッシュつき） | 2.15.1、51.0.1、2.8.0 |
 | ccache | [ccache-toolchain.sh](../.github/scripts/ios/ccache-toolchain.sh)（GitHub の ccache/ccache の Releases から macOS 用のバイナリを取得し、ハッシュで検証する） | 4.14.4 |
 | Unity のイメージ | [app/ProjectSettings/ProjectVersion.txt](../app/ProjectSettings/ProjectVersion.txt) | 6000.3.30f1 |
 | 1Password の CLI | 各ワークフローの install-cli-action の version | 2.42.0 |
