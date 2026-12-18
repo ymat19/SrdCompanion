@@ -281,7 +281,7 @@ namespace SrdCompanion.Editor
 
         // 会話が無い間の寝る動き（Item 69）。端末の画面で寝ている間のカメラは、座る身振りと同じく、Cinemachine の CinemachineCamera に
         // CinemachineRotationComposer と CinemachineGroupFraming を付け、CinemachineTargetGroup（メンバーは AvatarSleep がアバターを
-        // 読み込んだあとに入れる）を撮る。設定は Cinemachine の既定値のまま使う。
+        // 読み込んだあとに入れる）を画面に収める。設定は Cinemachine の既定値のまま使う。
         static AvatarSleep AddSleep(Settings settings, ChatdollKit.AIAvatar aiAvatar, ModelController modelController, CameraFraming framing, CinemachineBrain brain, SrdViewSpaceFit fit, Vector3 sleepHead, float sleepHeadRadius)
         {
             var targetGroup = new GameObject("SleepTargetGroup").AddComponent<CinemachineTargetGroup>();
