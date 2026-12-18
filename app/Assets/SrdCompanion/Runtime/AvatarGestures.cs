@@ -39,6 +39,14 @@ namespace SrdCompanion
                 modelController.RegisterAnimation(motion.name, new ChatdollKit.Model.Animation(AnimatorBuilderNames.ParameterName, settings.BaseParamOf(motion), Duration(motion)));
                 modelController.AddIdleAnimation(motion.name, Duration(motion));
             }
+            // ChatdollKit の AIAvatar が Sleep のモードの間に回す待機（Item 69）。AvatarSleep が ModelController.ChangeIdlingModeAsync で
+            // "sleep" に切り替える。
+            foreach (var motion in settings.sleepMixes)
+            {
+                modelController.RegisterAnimation(motion.name, new ChatdollKit.Model.Animation(AnimatorBuilderNames.ParameterName, settings.BaseParamOf(motion), Duration(motion)));
+                modelController.AddIdleAnimation(motion.name, Duration(motion), mode: AvatarSleep.SleepMode);
+            }
+            if (!string.IsNullOrEmpty(settings.sleepFace)) modelController.AddIdleFace(AvatarSleep.SleepMode, settings.sleepFace);
             foreach (var motion in settings.gestures)
             {
                 var animation = motion.layer
@@ -63,7 +71,7 @@ namespace SrdCompanion
             var contentProcessor = dialogProcessor.GetComponent<LLMContentProcessor>();
             var split = contentProcessor.HandleSplittedText;
             // ChatdollKit の Animation は登録した名前を持たないので、ログに出すために BaseParam の値から名前を引く。
-            var baseNames = settings.idleMixes.Concat(settings.gestures.Where(g => !g.layer)).ToDictionary(settings.BaseParamOf, m => m.name);
+            var baseNames = settings.idleMixes.Concat(settings.sleepMixes).Concat(settings.gestures.Where(g => !g.layer)).ToDictionary(settings.BaseParamOf, m => m.name);
             string NameOf(ChatdollKit.Model.Animation a) => a.LayeredAnimationName ?? (baseNames.TryGetValue(a.ParameterValue, out var n) ? n : a.ParameterValue.ToString());
             var held = settings.gestures.Where(g => g.holdSec > 0).Select(g => g.name).ToHashSet();
             contentProcessor.HandleSplittedText = item =>

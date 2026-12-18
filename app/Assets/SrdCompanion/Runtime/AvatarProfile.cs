@@ -17,6 +17,12 @@ namespace SrdCompanion
         // 普段の待機に混ぜるクリップ（idleClip のほかに）。ModelController.AddIdleAnimation で順に回す。
         public Motion[] idleMixes = Array.Empty<Motion>();
 
+        // ChatdollKit の AIAvatar が Sleep のモード（会話が終わって idleTimeout の秒数が経ったとき）の間に回す待機（Item 69）。
+        // ModelController.AddIdleAnimation の mode "sleep" に登録する（ChatdollKit の README の Idle Animations の例）。
+        public Motion[] sleepMixes = Array.Empty<Motion>();
+        // Sleep のモードの間の表情（faces の名前）。ModelController.AddIdleFace で mode "sleep" に登録する。空なら当てない。
+        public string sleepFace;
+
         // 返答のタグ [anim:名前] で動かす身振り。layer が true のものは、待機に重ねる加算のレイヤーに置く
         // （Anime Girl Idle Animations の Readme の「Animation Layers in additive mode」の使い方）。
         public Motion[] gestures = Array.Empty<Motion>();
@@ -40,27 +46,30 @@ namespace SrdCompanion
             public bool seated;
         }
 
-        // 待機（idleClip）、待機に混ぜるクリップ、身振りの順の一覧。待機は名前 idle の Motion にする。
+        // 待機（idleClip）、待機に混ぜるクリップ、Sleep のモードの待機、身振りの順の一覧。待機は名前 idle の Motion にする。
         // Parse のたびに作り直すので、同じ AvatarProfile のインスタンスの中で比べる。
         public Motion[] Motions()
         {
             idle ??= new Motion { name = "idle", clip = idleClip };
-            var all = new Motion[1 + idleMixes.Length + gestures.Length];
+            var all = new Motion[1 + idleMixes.Length + sleepMixes.Length + gestures.Length];
             all[0] = idle;
             idleMixes.CopyTo(all, 1);
-            gestures.CopyTo(all, 1 + idleMixes.Length);
+            sleepMixes.CopyTo(all, 1 + idleMixes.Length);
+            gestures.CopyTo(all, 1 + idleMixes.Length + sleepMixes.Length);
             return all;
         }
 
         [NonSerialized] Motion idle;
 
-        // ベースのレイヤーの BaseParam の値。0 が idleClip、続いて idleMixes、加算でない gestures の順。
+        // ベースのレイヤーの BaseParam の値。0 が idleClip、続いて idleMixes、sleepMixes、加算でない gestures の順。
         // AnimatorBuilder（ビルド時）と AvatarGestures（実行時）が、同じ値を使う。
         public int BaseParamOf(Motion motion)
         {
             var index = Array.IndexOf(idleMixes, motion);
             if (index >= 0) return 1 + index;
-            var value = 1 + idleMixes.Length;
+            index = Array.IndexOf(sleepMixes, motion);
+            if (index >= 0) return 1 + idleMixes.Length + index;
+            var value = 1 + idleMixes.Length + sleepMixes.Length;
             foreach (var gesture in gestures)
             {
                 if (gesture.layer) continue;

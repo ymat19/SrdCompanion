@@ -34,7 +34,7 @@ namespace SrdCompanion.Editor
             // Setup Animator は Default から始めるが、それだと起動直後に素の姿勢から待機へ溶ける様子が映るので、
             // 待機から始める。
             machine.defaultState = idle;
-            foreach (var motion in profile.idleMixes.Concat(profile.gestures.Where(g => !g.layer)))
+            foreach (var motion in profile.idleMixes.Concat(profile.sleepMixes).Concat(profile.gestures.Where(g => !g.layer)))
             {
                 // 椅子に座る身振り（seated）へは 0 秒で移る（Item 64）。0.5 秒かけて姿勢を混ぜると、混ぜている途中の立った脚が、
                 // AvatarSeat が置いた椅子の座面を貫く。抜けるときは、立っていた位置で 0.5 秒かけて立ち上がる。
@@ -56,7 +56,7 @@ namespace SrdCompanion.Editor
                 layerMachine.AddState(motion.name).motion = Load(motion.clip);
             }
 
-            Debug.Log($"[AnimatorBuilder] 待機 1 + {profile.idleMixes.Length}、身振り {profile.gestures.Length}（加算 {profile.gestures.Count(g => g.layer)}）");
+            Debug.Log($"[AnimatorBuilder] 待機 1 + {profile.idleMixes.Length}、Sleep のモードの待機 {profile.sleepMixes.Length}、身振り {profile.gestures.Length}（加算 {profile.gestures.Count(g => g.layer)}）");
             return controller;
         }
 

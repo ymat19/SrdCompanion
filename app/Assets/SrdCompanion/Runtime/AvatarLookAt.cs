@@ -72,7 +72,10 @@ namespace SrdCompanion
             additiveLayer = animator.GetLayerIndex(AnimatorBuilderNames.AdditiveLayerName);
             var gestures = AvatarProfile.Parse(profile.text).gestures;
             releasingAdditive = gestures.Where(g => g.layer && g.releaseLookAt).Select(g => Animator.StringToHash(g.name)).ToArray();
-            releasingBase = gestures.Where(g => !g.layer && g.releaseLookAt).Select(g => Animator.StringToHash(g.name)).ToArray();
+            var settings = AvatarProfile.Parse(profile.text);
+            // 寝ている間（Sleep のモードの待機。Item 69）も、横になった頭と背骨を見る人へ向け直さない。
+            releasingBase = gestures.Where(g => !g.layer && g.releaseLookAt).Concat(settings.sleepMixes.Where(m => m.releaseLookAt))
+                .Select(g => Animator.StringToHash(g.name)).ToArray();
             Debug.Log($"[LookAt] LookAtIK を組んだ: 背骨 {spine.Length} 本、頭 {ik.solver.head.transform.name}");
         }
     }

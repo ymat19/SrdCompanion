@@ -125,6 +125,8 @@ namespace SrdCompanion.Editor
             UnityEventTools.AddPersistentListener(srdSwitch.ConnectionChanged, fit.OnDisplayConnectionChanged);
             var seat = AddSeat(seatParts, framing, screen, brain);
             UnityEventTools.AddPersistentListener(srdSwitch.ConnectionChanged, seat.OnDisplayConnectionChanged);
+            var sleep = AddSleep(settings, aiAvatar, modelController, framing, brain);
+            UnityEventTools.AddPersistentListener(srdSwitch.ConnectionChanged, sleep.OnDisplayConnectionChanged);
             UnityEventTools.AddPersistentListener(srdSwitch.DeviceModelUnreadable, screen.OnDeviceModelUnreadable);
             var lookAt = AddLookAt(camera, srdManager, settings);
             var gestures = avatar.AddComponent<AvatarGestures>();
@@ -146,6 +148,7 @@ namespace SrdCompanion.Editor
             UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, lookAt.Setup);
             UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, fit.Fit);
             UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, seat.Setup);
+            UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, sleep.Setup);
 
             // 合図の言葉なしで、1 文字でも聞き取れたら会話を始める。MicrophoneMuteBy は、ChatdollKit の作者のプレハブの
             // 既定値（Mute）ではなく None にする。マイクは Swift の AVAudioEngine が持ち、DummyMicrophoneManager には Mute が
@@ -275,6 +278,29 @@ namespace SrdCompanion.Editor
             return seat;
         }
 
+        // 会話が無い間の寝る動き（Item 69）。端末の画面で寝ている間のカメラは、座る身振りと同じく、Cinemachine の CinemachineCamera に
+        // CinemachineRotationComposer と CinemachineGroupFraming を付け、CinemachineTargetGroup（メンバーは AvatarSleep がアバターを
+        // 読み込んだあとに入れる）を撮る。設定は Cinemachine の既定値のまま使う。
+        static AvatarSleep AddSleep(Settings settings, ChatdollKit.AIAvatar aiAvatar, ModelController modelController, CameraFraming framing, CinemachineBrain brain)
+        {
+            var targetGroup = new GameObject("SleepTargetGroup").AddComponent<CinemachineTargetGroup>();
+            var sleepCamera = new GameObject("SleepCamera").AddComponent<CinemachineCamera>();
+            sleepCamera.Target.TrackingTarget = targetGroup.transform;
+            sleepCamera.gameObject.AddComponent<CinemachineRotationComposer>();
+            sleepCamera.gameObject.AddComponent<CinemachineGroupFraming>();
+            sleepCamera.gameObject.SetActive(false);
+            var sleep = new GameObject(nameof(AvatarSleep)).AddComponent<AvatarSleep>();
+            Set(sleep,
+                ("aiAvatar", aiAvatar),
+                ("modelController", modelController),
+                ("hasSleep", AvatarProfile.Parse(settings.Profile.text).sleepMixes.Length > 0),
+                ("framing", framing),
+                ("brain", brain),
+                ("sleepCamera", sleepCamera),
+                ("targetGroup", targetGroup));
+            return sleep;
+        }
+
         // ELF-MN1 の中の部屋（Room.prefab）を、マネージャーの Presence の子に置く（大きさと位置は SrdViewSpaceFit が箱から
         // 決める）。マネージャーはつないでいる間だけ有効なので、部屋も ELF-MN1 の側にだけ出る。
         static RoomFaces AddRoom(SRD.Core.PortraitSRDManager srdManager)
@@ -378,6 +404,8 @@ namespace SrdCompanion.Editor
                 if (layered.Length > 0)
                     throw new InvalidOperationException($"seated の身振り {string.Join("、", layered)} が layer（加算のレイヤー）になっている。座る身振りはベースのレイヤーにだけ置ける");
                 var seatedClips = seated.Select(g => AnimatorBuilder.Load(g.clip)).ToArray();
+                // 寝るクリップ（Item 69）も、立っている範囲に数えない。横になった姿勢で範囲が横に広がり、既定の倍率が変わるため。
+                var skipClips = seatedClips.Concat(profile.sleepMixes.Select(m => AnimatorBuilder.Load(m.clip))).ToArray();
                 foreach (var g in seated) CheckSeatedImport(g.clip);
                 // 家具を、アバターの Humanoid の大きさに合わせる（Item 64）。Humanoid のクリップの腰と手の高さは humanScale に
                 // 比例して再生されるので、座面と天板の高さを同じ比で変え、クリップを記録した椅子と机に対する関係を保つ。
@@ -386,13 +414,13 @@ namespace SrdCompanion.Editor
                 Debug.Log($"[SRD] 家具の大きさ: Animator.humanScale {humanScale:F3} 倍");
                 // 服装（outfits）は着せ替えずに、全部の服を表示したまま数える。実行時に服を替えても、SrdViewSpaceFit は大きさを
                 // 当て直さない（表示の途中では大きさを変えない）ので、どの服でも箱からはみ出さない範囲にする。
-                var extent = SrdViewSpaceFit.MeasureAnimation(instance.gameObject, skip: seatedClips);
+                var extent = SrdViewSpaceFit.MeasureAnimation(instance.gameObject, skip: skipClips);
                 // 返答のタグで出す表情（エモートの記号は頭の横に出る）も、身振りの全部の姿勢で数えに入れる。記号ごとに
                 // 別の頂点なので、全部を同時に 100 にして 1 周で数える。
                 if (profile.faces.Length > 0)
                 {
                     profile.SetFaceMorphs(instance.gameObject, 100f);
-                    var withFaces = SrdViewSpaceFit.MeasureAnimation(instance.gameObject, "（表情つき）", seatedClips);
+                    var withFaces = SrdViewSpaceFit.MeasureAnimation(instance.gameObject, "（表情つき）", skipClips);
                     Debug.Log($"[SRD] 表情をすべて出したときの範囲: {withFaces.size:F3} m（最小 {withFaces.min:F3}、最大 {withFaces.max:F3}）、出さないとき {extent.size:F3} m（最小 {extent.min:F3}、最大 {extent.max:F3}）");
                     extent.Encapsulate(withFaces);
                 }
