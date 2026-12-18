@@ -467,19 +467,50 @@ namespace SrdCompanion.Editor
         // 位置と向きは、プレハブの根（VRChat ではアバターの根）に対する値のまま。無効にしておき、家具のクリップが有効にする。
         public static GameObject AddSleepProp(string avatarName, int layer)
         {
+            var prop = InstantiateSleepProp(avatarName, layer);
+            // 抱き枕のマテリアルは、FBX（VRSuya_AFK_Model_Dakimakura.fbx）の .meta の externalObjects が GUID で指す .mat である。
+            // CI が復元する Library のキャッシュに、.mat が無かったときにインポートした FBX が残っていると、.mat が増えても
+            // Unity は FBX を再インポートせず、マテリアルが null のままになった（run 50240548373）。そのときは、FBX を
+            // 再インポートしてから置き直す。
+            var stale = MissingMaterialModels(prop);
+            if (stale.Length > 0)
+            {
+                foreach (var model in stale)
+                {
+                    Debug.Log($"[SRD] 抱き枕のマテリアルが無いので、{model} を再インポートする");
+                    AssetDatabase.ImportAsset(model, ImportAssetOptions.ForceUpdate | ImportAssetOptions.ForceSynchronousImport);
+                }
+                UnityEngine.Object.DestroyImmediate(prop);
+                prop = InstantiateSleepProp(avatarName, layer);
+            }
+            // 抱き枕のマテリアルとテクスチャは、CI が素材リポジトリからコピーする。欠けると抱き枕が描けないので、ビルドを止める。
+            foreach (var renderer in prop.GetComponentsInChildren<Renderer>(true))
+                foreach (var material in renderer.sharedMaterials)
+                    if (material == null || material.mainTexture == null)
+                        throw new InvalidOperationException($"抱き枕の {renderer.name} のマテリアル {material?.name ?? "（無し）"} にテクスチャが無い（assets.txt と素材リポジトリの booth/）");
+            return prop;
+        }
+
+        static GameObject InstantiateSleepProp(string avatarName, int layer)
+        {
             var (afk, path) = InstantiateAfk(avatarName, layer);
             var prop = afk.transform.Find(AnimatorBuilder.PropRoot)
                 ?? throw new InvalidOperationException($"VRSuya の家具のプレハブ {path} に {AnimatorBuilder.PropRoot} がない");
             prop.SetParent(null, false);
             UnityEngine.Object.DestroyImmediate(afk);
             prop.gameObject.SetActive(false);
-            // 抱き枕のマテリアルとテクスチャは、CI が素材リポジトリからコピーする。欠けると抱き枕が描けないので、ビルドを止める。
-            foreach (var renderer in prop.GetComponentsInChildren<Renderer>(true))
-                foreach (var material in renderer.sharedMaterials)
-                    if (material == null || material.mainTexture == null)
-                        throw new InvalidOperationException($"抱き枕の {renderer.name} のマテリアル {material?.name ?? "（無し）"} にテクスチャが無い（assets.txt と素材リポジトリの booth/）");
             return prop.gameObject;
         }
+
+        // マテリアルの枠が null の Renderer について、メッシュを持つモデル（FBX）のパスを返す。
+        static string[] MissingMaterialModels(GameObject prop) => prop.GetComponentsInChildren<Renderer>(true)
+            .Where(r => r.sharedMaterials.Any(m => m == null))
+            .Select(r => r is SkinnedMeshRenderer s ? s.sharedMesh : r.GetComponent<MeshFilter>()?.sharedMesh)
+            .Where(mesh => mesh != null)
+            .Select(AssetDatabase.GetAssetPath)
+            .Where(p => !string.IsNullOrEmpty(p))
+            .Distinct()
+            .ToArray();
 
         // 座る身振り（IMERIS.json の seated）があれば、Cube のモックの代わりに、VRSuya の「VRChat AFK 3種セット」の、アバター別の
         // 配置のプレハブ（机、椅子、ノートパソコン。Offset の位置と大きさは、VRSuya がそのアバターに合わせてある）を置く（Item 64）。
