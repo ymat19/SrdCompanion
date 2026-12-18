@@ -80,7 +80,18 @@ namespace SrdCompanion
                 targetGroup.AddMember(animator.GetBoneTransform(bone), 1f, 0f);
             seatCollider = furniture.GetComponentInChildren<VRM.VRMSpringBoneColliderGroup>(true);
             springs = avatar.GetComponentsInChildren<VRM.VRMSpringBone>(true);
-            Debug.Log($"[AvatarSeat] 座る身振り: {string.Join("、", seatedStates)}、Head の Radius {radius:F3} m、座面の Collider {(seatCollider == null ? "なし" : "あり")}");
+            // 座る、立つフレームで、ParentConstraint がルートを SeatPoint と立っていた位置の間で 1 フレームで動かす（ELF-MN1 では
+            // 位置 0.76 m、向き 20 度）。VRMSpringBone の m_center が空だと、揺れものは世界の座標で前の位置から追うので、エプロンの帯が
+            // 前へ水平に跳ねた（Item 64 の画面のレビュー。設計は依頼 20261218T084357Z-d23831f9）。m_center をルートにし、揺れものの
+            // 前の位置をルートの座標で持たせる。VRM で m_center を設定してある揺れものは、その値を残す。
+            var centered = springs.Where(s => s.m_center == null).ToArray();
+            foreach (var spring in centered)
+            {
+                spring.m_center = root;
+                spring.Setup(true);
+            }
+            Debug.Log($"[AvatarSeat] 座る身振り: {string.Join("、", seatedStates)}、Head の Radius {radius:F3} m、座面の Collider {(seatCollider == null ? "なし" : "あり")}、"
+                + $"m_center をルートにした VRMSpringBone {centered.Length}/{springs.Length} 個（{string.Join("、", centered.Select(s => s.m_comment))}）、applyRootMotion {animator.applyRootMotion}");
         }
 
         // SrdDisplaySwitch.ConnectionChanged から受ける。家具とカメラは、SrdViewSpaceFit と呼ばれる順序に依存しないよう、
