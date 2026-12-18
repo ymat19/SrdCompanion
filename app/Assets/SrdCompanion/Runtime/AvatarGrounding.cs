@@ -18,6 +18,10 @@ namespace SrdCompanion
         // 頂点のうち、この割合より多くが足の骨（Foot、Toes）に付いている Renderer を靴とみなす。IMERIS では、靴が 0.48（M_shoes）と
         // 0.65（Imeris_shoes）、靴下が 0.13、体が 0.05 だった。
         const float ShoeShare = 0.3f;
+        // 靴の最低点を、床からこの高さ（m）まで上げる。床とちょうど同じ高さにすると、両面描画の靴（IMERIS の靴は MToon の
+        // _CullMode 0）の底と床が同じ深度になり、Z ファイティングで点滅しうる（review75h-spirula の指摘）。立つ待機では、靴は
+        // 床から 0.1 cm 浮いている。
+        const float Clearance = 0.001f;
 
         Transform root;
         Transform hips;
@@ -68,7 +72,7 @@ namespace SrdCompanion
                 var toRoot = root.worldToLocalMatrix * renderer.transform.localToWorldMatrix;
                 foreach (var v in vertices) lowest = Mathf.Min(lowest, toRoot.MultiplyPoint3x4(v).y);
             }
-            if (lowest < 0f) hips.position += root.TransformVector(Vector3.up * -lowest);
+            if (lowest < Clearance) hips.position += root.TransformVector(Vector3.up * (Clearance - lowest));
         }
 
         void OnDestroy()
