@@ -232,7 +232,7 @@ namespace SrdCompanion.Editor
                 cameraPoint.localPosition = new Vector3(DeskFarEdgeX, measured.head.y + measured.headRadius, 0f);
                 // キーボードを置く点。天板の上面で、座った姿勢の両手の真下。Kenney Furniture Kit のキーボードは、research を
                 // 登録するときに、この点の子に置く（Item 64 の設計の 7）。
-                keyboardPoint = Child(furniture.Find("Desk"), "KeyboardPoint", furniture.gameObject.layer);
+                keyboardPoint = Child(furniture, "KeyboardPoint", furniture.gameObject.layer);
                 keyboardPoint.localPosition = new Vector3(measured.hands.x, DeskTopY, measured.hands.z);
             }
             return (srdManager, srdSwitch, fit, new SeatParts(measured.seatedStates, furniture, seatPoint, cameraPoint, keyboardPoint, measured.headRadius, room), measured.sleepExtent);
@@ -366,6 +366,7 @@ namespace SrdCompanion.Editor
         // 机の天板の上面の高さと、奥の端（家具の根の +X）。AddFurniture の Top の Cube（中ほど x 0.67、y 0.7、厚さ 0.1、奥行 0.4）から決まる。
         const float DeskTopY = 0.75f;
         const float DeskFarEdgeX = 0.87f;
+        const float SeatTurnTowardViewer = 45f;
 
         // 机と椅子のモック（Item 62）。素材を選ぶ前なので、Unity の Cube（マニュアル「Primitive and placeholder objects」）で作り、
         // 寸法を IKEA の製品ページの値に合わせる。机は TORALD（幅 0.65 m、奥行 0.40 m、高さ 0.75 m、天板の下の空き 0.65 m）、
@@ -391,6 +392,15 @@ namespace SrdCompanion.Editor
             Cube(desk, "Top", new Vector3(0.67f, 0.7f, 0f), new Vector3(0.4f, 0.1f, 0.65f), layer);
             foreach (var (name, x, z) in new[] { ("LegNL", 0.49f, -0.305f), ("LegNR", 0.49f, 0.305f), ("LegFL", 0.85f, -0.305f), ("LegFR", 0.85f, 0.305f) })
                 Cube(desk, name, new Vector3(x, 0.325f, z), new Vector3(0.04f, 0.65f, 0.04f), layer);
+            // 椅子と机を、SeatPoint の真上を軸に、見る人の側（家具の根の +Z。立っているアバターが向く側）へ SeatTurnTowardViewer 度
+            // 回す。家具の根の +X（横）を向いて座ると、ELF-MN1 でも端末の画面でも、見る人には横顔か後頭部しか映らなかった
+            // （croaker の見た目のレビュー）。角度は App Store の gogh の掲載の 1 枚目（斜め前から、顔と両手とキーボードを撮る）に
+            // 合わせた値で、既製品の既定値ではない。
+            var turn = Child(furniture, "Turn", layer);
+            turn.localPosition = seatPoint.localPosition;
+            chair.SetParent(turn, true);
+            desk.SetParent(turn, true);
+            turn.localRotation = Quaternion.Euler(0f, -SeatTurnTowardViewer, 0f);
             return (furniture, seatPoint);
         }
 
