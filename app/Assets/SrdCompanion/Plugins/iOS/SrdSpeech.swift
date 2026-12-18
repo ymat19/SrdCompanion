@@ -96,8 +96,12 @@ final class SrdSpeech: @unchecked Sendable {
     private let sound = SrdSound(report: { kind, text in SrdSpeech.shared.emit(kind, text) })
     // Item 36。返答の声を参照信号にした AEC（SrdEcho.swift）。返答の再生中も SpeechAnalyzer に渡してよいかが変わったら、
     // aec の出来事（listening にその値）で C# に知らせる。C# は、その間、途中経過の割り込みを返答の再生中も受ける。
-    let echo = SrdEcho(report: { kind, text in SrdSpeech.shared.emit(kind, text) },
-                       passesChanged: { passes in SrdSpeech.shared.emit(NativeEvent(kind: "aec", text: passes ? "返答の再生中も SpeechAnalyzer に渡す" : "返答の再生中は SpeechAnalyzer に渡さない", listening: passes)) })
+    let echo = SrdEcho(report: { kind, text in SrdSpeech.shared.emit(kind, text) })
+
+    // Item 36: SrdEcho の、返答の再生中も SpeechAnalyzer に渡してよいかが変わったことを、aec の出来事（listening にその値）で C# に知らせる。
+    private func emitEchoPasses(_ passes: Bool) {
+        emit(NativeEvent(kind: "aec", text: passes ? "返答の再生中も SpeechAnalyzer に渡す" : "返答の再生中は SpeechAnalyzer に渡さない", listening: passes))
+    }
     // voice processing を外せなかったときに作り直すので var。メインスレッドだけが触る。
     private var engine = AVAudioEngine()
     private var configurationObserver: NSObjectProtocol?
@@ -564,7 +568,9 @@ final class SrdSpeech: @unchecked Sendable {
         let available = session.availableInputs?.map(\.portType.rawValue).joined(separator: ",") ?? "なし"
         emit("voiceProcessing", "enabled=\(node.isVoiceProcessingEnabled) bypassed=\(node.isVoiceProcessingBypassed)\(reasonText) \(Self.describe(session))（\(reason)）。availableInputs=[\(available)]")
         // Item 36: voice processing が有効な経路では、Apple の AEC がすでに効いているので、SpeexDSP の AEC は通さない。
-        echo.restart(voiceProcessingEnabled: node.isVoiceProcessingEnabled, reason: reason)
+        if let passes = echo.restart(voiceProcessingEnabled: node.isVoiceProcessingEnabled, reason: reason) {
+            emitEchoPasses(passes)
+        }
         lock.lock()
         let active = listening
         lock.unlock()
@@ -1104,6 +1110,8 @@ final class SrdSpeech: @unchecked Sendable {
         vadLock.unlock()
         // Item 36: AEC が適応したあとは、返答の再生中も SpeechAnalyzer に渡す。lock と同時に取らないよう、先に読む。
         let echoPassesReply = echo.passesReply
+        // SrdEcho の process が返すログの行と、渡してよいかの変化。lock の外で知らせる。
+        var echoNote: (line: String?, passes: Bool?) = (nil, nil)
         // 変換と、渡すか溜めるかを lock の中でまとめて行う。区切りのあとに溜めた音声を新しい解析器に先に渡す処理
         // （startPipeline）と、順番が入れ替わらないようにするため。
         lock.lock()
@@ -1116,7 +1124,9 @@ final class SrdSpeech: @unchecked Sendable {
         do {
             if let raw = try timeline.convert(buffer) {
                 // Item 36: SpeechAnalyzer、VAD、SoundAnalysis には、AEC を通した音声を渡す。AEC を通さない間は raw のまま。
-                let item = (buffer: echo.process(raw.buffer), startFrame: raw.startFrame)
+                let processed = echo.process(raw.buffer)
+                echoNote = (processed.line, processed.passesChanged)
+                let item = (buffer: processed.buffer, startFrame: raw.startFrame)
                 converted = item
                 peak = max(peak, bufferPeak)
                 if listening {
@@ -1146,6 +1156,12 @@ final class SrdSpeech: @unchecked Sendable {
         positionLock.unlock()
         if let note {
             emit("turnInfo", note)
+        }
+        if let line = echoNote.line {
+            emit("obsAec", line)
+        }
+        if let passes = echoNote.passes {
+            emitEchoPasses(passes)
         }
         if let soundItem {
             sound.feed(soundItem.buffer, startFrame: soundItem.startFrame, outsideReply: soundItem.outsideReply)
