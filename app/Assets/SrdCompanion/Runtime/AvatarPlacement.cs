@@ -71,7 +71,9 @@ namespace SrdCompanion
                 root.rotation = Quaternion.AngleAxis(delta.w, Vector3.up) * root.rotation;
                 applied = next;
             }
-            ShowBed(!string.IsNullOrEmpty(bedActivityId) && activity.Current.id == bedActivityId && want);
+            // 降りる（Leaving）間は、高さが戻りきるまでベッドを残す。先に消すと、体が床から 0.37 m の宙に浮いたまま降りた
+            // （ローカルの再生モードの連続スクリーンショットで確認した）。
+            ShowBed(!string.IsNullOrEmpty(bedActivityId) && (activity.Current.id == bedActivityId && want || applied.y > 0.02f));
         }
 
         // 寝るアクティビティの間だけ、床のアバターの真下にベッドを出す。部屋は 2 つ（端末の画面と ELF-MN1）あるので、両方に渡す。
