@@ -97,6 +97,8 @@ namespace SrdCompanion
         Vector3 boxFloor;
         float standingScale;
         Vector3 standingFeet;
+        // 壁紙の 1 枚の大きさを決める、立つ待機の倍率（StandingWidthFraming をかける前の値）。
+        float wallpaperScale;
         // activityIds と同じ順に、Loop の範囲の倍率と中ほど。
         float[] loopScales = System.Array.Empty<float>();
         Vector3[] loopFeet = System.Array.Empty<Vector3>();
@@ -228,7 +230,8 @@ namespace SrdCompanion
             followOrigin = Quaternion.Inverse(frame) * standPosition;
             boxStandingScale = standingScale;
             standGround = standingFeet.y;
-            (standingScale, standingFeet) = Solve(standMin, standMax, standMin.z);
+            (wallpaperScale, _) = Solve(standMin, standMax, standMin.z);
+            (standingScale, standingFeet) = Solve(standMin, standMax, standMin.z, StandingWidthFraming, StandingTopLimit);
             (fullMin, fullMax, loopMin, loopMax) = (new Vector3[count], new Vector3[count], new Vector3[count], new Vector3[count]);
             propLoopMinZ = new float[count];
             var (propMin, propMax) = (Vector3.positiveInfinity, Vector3.negativeInfinity);
@@ -320,15 +323,22 @@ namespace SrdCompanion
         // （bakekujira の試作で 40 回で収束した）。箱の手前の面は、nearestZ（表示している物の最も手前の点）より手前に出さない。
         // CinemachineGroupFraming の `public float FramingSize = 0.8f;`。
         const float FramingSize = 0.8f;
+        // 立つ待機だけ、幅の枠と上端を、FramingSize の値より外へ広げる。範囲は身振り全部（腕を広げる Idle で幅 0.71 m、立った体は
+        // 0.5 m）の手前の角を投影した範囲なので、体より大きく映る。FramingSize の枠のままだと、立った体がパネルの高さの 61% に
+        // 収まった（オーナーの「平常時の立ち姿が小さすぎる」、ビルド 555）。Replika や Tolan のように、立った体がパネルの高さの
+        // 大半を占めるまで寄る。腕を広げる身振りの手前の角は、パネルの横の辺と上の辺に触れる。頭の上には、パネルの高さの 14% の壁が映る。値は
+        // Replika と Tolan の構図に倣った経験値で、出典の数値は無い。
+        const float StandingWidthFraming = 1.3f;
+        const float StandingTopLimit = 0.98f;
         bool solveFailureLogged;
         // 箱の底（ELF-MN1 の底面）は、いつも部屋の床（standGround）に置く（オーナーの「床だけは常にelfの底面と一致させろ」）。
         // CinemachineGroupFraming のように対象を縦の中ほどへ動かすと、箱の底が床より下に出て、床の下が見えた。縦は動かさない代わりに、
         // 対象の上端を、中ほどに置いたときと同じ高さ（FramingSize の余白の半分だけ上の辺から下）に収める。
-        (float scale, Vector3 feet) Solve(Vector3 min, Vector3 max, float nearestZ)
+        (float scale, Vector3 feet) Solve(Vector3 min, Vector3 max, float nearestZ, float widthFraming = FramingSize, float? topLimitOverride = null)
         {
             var s = boxStandingScale;
             var f = new Vector3((min.x + max.x) / 2f, standGround, (min.z + max.z) / 2f);
-            var topLimit = 1f - (1f - FramingSize) / 2f;
+            var topLimit = topLimitOverride ?? 1f - (1f - FramingSize) / 2f;
             var w = watcher.localPosition * unit;
             var a = new Vector3(boxMin.x, boxMin.y, boxMin.z) * unit;
             var b = new Vector3(boxMax.x, boxMin.y, boxMin.z) * unit;
@@ -354,7 +364,7 @@ namespace SrdCompanion
                     (uMin, uMax, vMin, vMax) = (Mathf.Min(uMin, u), Mathf.Max(uMax, u), Mathf.Min(vMin, v), Mathf.Max(vMax, v));
                 }
                 var fill = Mathf.Max(uMax - uMin, vMax - vMin);
-                s *= Mathf.Pow(Mathf.Max(fill / FramingSize, vMax / topLimit), 0.6f);
+                s *= Mathf.Pow(Mathf.Max(fill / widthFraming, vMax / topLimit), 0.6f);
                 f.x += ((uMin + uMax) / 2f - 0.5f) * boxSize.x * s * 0.8f;
             }
             if (float.IsFinite(s) && s > 0f && float.IsFinite(f.x) && float.IsFinite(f.y) && float.IsFinite(f.z)) return (s, f);
@@ -438,7 +448,7 @@ namespace SrdCompanion
             fixedRoom.SetParent(null, true);
             fixedRoom.SetPositionAndRotation(Vector3.zero, frame);
             fixedRoom.localScale = Vector3.one;
-            var tilesPerMeter = Room.WallpaperTilesAcross / (boxSize.x * standingScale);
+            var tilesPerMeter = Room.WallpaperTilesAcross / (boxSize.x * wallpaperScale);
             Room.Fit(watcher, roomMin, roomMax, litMin, litMax, tilesPerMeter);
             Debug.Log($"[SRD] 部屋を置いた（frame の座標、m）: {roomMin:F3}〜{roomMax:F3}（広げる前 {litMin:F3}〜{litMax:F3}）、余白 {margin:F3}、壁紙 1 枚 {1f / tilesPerMeter:F3} m");
         }
