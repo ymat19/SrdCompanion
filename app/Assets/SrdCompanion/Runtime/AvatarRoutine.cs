@@ -31,6 +31,8 @@ namespace SrdCompanion
         const string ActivityKey = "AvatarRoutine.Activity";
         const string PomodoroStartKey = "AvatarRoutine.PomodoroStart";
         const string PomodoroPausedKey = "AvatarRoutine.PomodoroPausedAt";
+        // 始めるときに選んだ集中の分、休憩の分、回数（"25,5,4"）。次に開いたときの初期値にも、再起動後の続きにも使う。
+        const string PomodoroConfigKey = "AvatarRoutine.PomodoroConfig";
         const string PomodoroPickKey = "AvatarRoutine.PomodoroPick";
         // stand（立っている待機）は、AvatarGestures が待機のモード "normal" に登録している。
         const string StandId = "stand";
@@ -54,9 +56,25 @@ namespace SrdCompanion
         // ポモドーロを始めた（true）か、終えた（false）ときに 1 回呼ぶ。
         public UnityEvent<bool> PomodoroChanged = new();
 
+        // 設定の範囲（Chill with You の Work、Break、Loop の選択に当たる）。長い休憩は固定にする。
+        public static readonly (int min, int max) FocusRange = (5, 60), BreakRange = (1, 30), CycleRange = (1, 8);
+
         public bool PomodoroActive => pomodoroStart.HasValue;
         // 一時停止の間は、フェーズを数えず、合図も送らない（アバターは、いまのアクティビティの Loop を続ける）。
         public bool PomodoroPaused => pausedAt.HasValue;
+
+        // 設定ダイアログの初期値。前に選んだ値があればそれ、無ければ IMERIS.json の pomodoro の値。
+        public (int focus, int rest, int cycles) PomodoroSetting
+        {
+            get
+            {
+                var saved = PlayerPrefs.GetString(PomodoroConfigKey, "").Split(',');
+                var p = settings.pomodoro;
+                if (saved.Length == 3 && int.TryParse(saved[0], out var f) && int.TryParse(saved[1], out var r) && int.TryParse(saved[2], out var c))
+                    return (Mathf.Clamp(f, FocusRange.min, FocusRange.max), Mathf.Clamp(r, BreakRange.min, BreakRange.max), Mathf.Clamp(c, CycleRange.min, CycleRange.max));
+                return (Mathf.RoundToInt(p.focusMinutes), Mathf.RoundToInt(p.breakMinutes), p.cycles);
+            }
+        }
         // ポモドーロの集中の間。ProactiveSpeech が、この間は合図を送らない。
         public bool Focusing => PomodoroActive && phaseKind == PhaseKind.Focus;
         public string Current => current;
@@ -93,6 +111,7 @@ namespace SrdCompanion
             quiet.Draw();
             if (long.TryParse(PlayerPrefs.GetString(PomodoroStartKey, ""), out var ticks)) pomodoroStart = new DateTime(ticks, DateTimeKind.Utc);
             if (pomodoroStart.HasValue && long.TryParse(PlayerPrefs.GetString(PomodoroPausedKey, ""), out var pausedTicks)) pausedAt = new DateTime(pausedTicks, DateTimeKind.Utc);
+            if (pomodoroStart.HasValue) ApplySetting(PomodoroSetting);
             if (pomodoroStart.HasValue)
             {
                 // アプリを開き直しても、同じフェーズから続く。同じフェーズなら、引いたアクティビティも続ける。
@@ -219,10 +238,27 @@ namespace SrdCompanion
                 PomodoroChanged.Invoke(false);
                 return;
             }
+            StartPomodoro(PomodoroSetting);
+        }
+
+        void ApplySetting((int focus, int rest, int cycles) setting)
+        {
+            settings.pomodoro.focusMinutes = setting.focus;
+            settings.pomodoro.breakMinutes = setting.rest;
+            settings.pomodoro.cycles = setting.cycles;
+        }
+
+        // 設定のダイアログの「始める」。選んだ値を保存し、次の初期値と、再起動後の続きに使う。
+        public void StartPomodoro((int focus, int rest, int cycles) setting)
+        {
+            if (!ready || PomodoroActive) return;
+            setting = (Mathf.Clamp(setting.focus, FocusRange.min, FocusRange.max), Mathf.Clamp(setting.rest, BreakRange.min, BreakRange.max), Mathf.Clamp(setting.cycles, CycleRange.min, CycleRange.max));
+            ApplySetting(setting);
+            PlayerPrefs.SetString(PomodoroConfigKey, $"{setting.focus},{setting.rest},{setting.cycles}");
             pomodoroStart = DateTime.UtcNow;
             PlayerPrefs.SetString(PomodoroStartKey, pomodoroStart.Value.Ticks.ToString());
             PlayerPrefs.Save();
-            Debug.Log("[AvatarRoutine] ポモドーロを始めた");
+            Debug.Log($"[AvatarRoutine] ポモドーロを始めた（集中 {setting.focus} 分、休憩 {setting.rest} 分、{setting.cycles} 回）");
             PomodoroChanged.Invoke(true);
         }
 

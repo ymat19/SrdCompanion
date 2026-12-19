@@ -884,6 +884,43 @@ namespace SrdCompanion
             FitBubbles(container);
         }
 
+        // 「ポモドーロを始める」で開く設定。Chill with You の始める前の画面（Loop、Work、Break を上下の矢印で選ぶ）と同じ 3 つを、App UI の
+        // AlertDialog に、Stepper（上下で増減する）と値の文字を並べて置く。長い休憩は固定にする。
+        void OpenPomodoroSettings()
+        {
+            if (routine == null) return;
+            var (focus, rest, cycles) = routine.PomodoroSetting;
+            var dialog = new AlertDialog { title = "ポモドーロを始める", variant = AlertSemantic.Default };
+            dialog.Add(SettingRow("集中（分）", focus, AvatarRoutine.FocusRange, v => focus = v));
+            dialog.Add(SettingRow("休憩（分）", rest, AvatarRoutine.BreakRange, v => rest = v));
+            dialog.Add(SettingRow("回数", cycles, AvatarRoutine.CycleRange, v => cycles = v));
+            dialog.SetPrimaryAction(1, "始める", () => routine.StartPomodoro((focus, rest, cycles)));
+            dialog.SetCancelAction(2, "キャンセル");
+            Modal.Build(panel, dialog).Show();
+        }
+
+        static VisualElement SettingRow(string label, int initial, (int min, int max) range, System.Action<int> onChanged)
+        {
+            var row = new VisualElement();
+            row.AddToClassList("companion-setting");
+            var name = new Text(label) { size = TextSize.M };
+            name.AddToClassList("companion-setting__name");
+            var number = new Text(initial.ToString()) { size = TextSize.M };
+            number.AddToClassList("companion-setting__value");
+            var stepper = new Stepper { value = initial };
+            stepper.RegisterValueChangedCallback(evt =>
+            {
+                var clamped = Mathf.Clamp(evt.newValue, range.min, range.max);
+                stepper.SetValueWithoutNotify(clamped);
+                number.text = clamped.ToString();
+                onChanged(clamped);
+            });
+            row.Add(name);
+            row.Add(number);
+            row.Add(stepper);
+            return row;
+        }
+
         void OpenPomodoroMenu()
         {
             if (routine == null || !routine.PomodoroActive) return;
@@ -901,7 +938,7 @@ namespace SrdCompanion
             menu.AddAction(1, "声", "user-sound", _ => OpenVoices());
             if (outfits.Length >= 2) menu.AddAction(2, "服装", "t-shirt", _ => OpenOutfits());
             // 始めるのも終えるのも利用者（VPet-Simulator の WorkTimer.Start と Stop、Focus Friend の「Focus!」と同じ）。モードの間は、同じ位置の項目を替える。
-            if (routine != null) menu.AddAction(3, routine.PomodoroActive ? "ポモドーロを終える" : "ポモドーロを始める", "timer", _ => routine.TogglePomodoro());
+            if (routine != null) menu.AddAction(3, routine.PomodoroActive ? "ポモドーロを終える" : "ポモドーロを始める", "timer", _ => { if (routine.PomodoroActive) routine.TogglePomodoro(); else OpenPomodoroSettings(); });
             menu.Show();
         }
 

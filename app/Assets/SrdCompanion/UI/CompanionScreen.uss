@@ -60,6 +60,23 @@
     -unity-text-align: middle-center;
 }
 
+/* ポモドーロの設定の 1 行。名前、値、上下のボタンを並べる。 */
+.companion-setting {
+    flex-direction: row;
+    align-items: center;
+    margin-bottom: var(--appui-spacing-200);
+}
+
+.companion-setting__name {
+    flex-grow: 1;
+}
+
+.companion-setting__value {
+    margin-right: var(--appui-spacing-200);
+    min-width: var(--appui-sizing-300);
+    -unity-text-align: middle-right;
+}
+
 .companion-header__action {
     position: absolute;
     right: var(--appui-sizing-300);
