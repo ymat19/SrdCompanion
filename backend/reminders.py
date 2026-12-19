@@ -4,6 +4,7 @@ import logging
 import os
 import secrets
 import tempfile
+import threading
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -27,6 +28,11 @@ FIRED_KEEP_SECONDS = 24 * 60 * 60
 
 # 保存先。relay.py が、記憶の MEMORY_STATE と同じく、ボリュームの下（/data）に置いた値で差し替える。
 path = Path(os.environ.get("RELAY_REMINDERS") or Path(tempfile.gettempdir()) / "reminders.json")
+
+
+# relay.py の fired のエンドポイントは FastAPI のスレッドプール、add と cancel はイベントループで動き、どちらも load から save まで
+# を続けて行う。ファイルをロックしても、読んでから書くまでの間に別の変更が挟まるので、その区間全体を 1 つのロックで囲む。
+lock = threading.Lock()
 
 
 def load() -> list[dict]:
@@ -89,6 +95,11 @@ def describe(item: dict) -> str:
 
 
 def add(text: str, in_minutes: int | None, at: str | None, rrule: str | None, now: datetime | None = None) -> dict:
+    with lock:
+        return _add(text, in_minutes, at, rrule, now)
+
+
+def _add(text: str, in_minutes: int | None, at: str | None, rrule: str | None, now: datetime | None) -> dict:
     now = now or datetime.now(JST)
     if not text.strip():
         raise ValueError("text が空。")
@@ -103,7 +114,11 @@ def add(text: str, in_minutes: int | None, at: str | None, rrule: str | None, no
         due = datetime.fromisoformat(at)
         due = due.replace(tzinfo=JST) if due.tzinfo is None else due.astimezone(JST)
         if rrule:
-            due = parse_rrule(rrule, due).after(due, inc=True)
+            # at が rrule に合うなら at 自身が初回。at がすでに過ぎていれば、今より後の最初の回にする。
+            rule = parse_rrule(rrule, due)
+            due = rule.after(due, inc=True)
+            if due <= now:
+                due = rule.after(now)
     elif rrule:
         due = next_after(rrule, now)
     else:
@@ -125,28 +140,30 @@ def add(text: str, in_minutes: int | None, at: str | None, rrule: str | None, no
 
 
 def cancel(reminder_id: str) -> None:
-    items = load()
-    if all(i["id"] != reminder_id for i in active(items)):
-        raise ValueError(f"id={reminder_id} の登録は無い。")
-    save([i for i in items if i["id"] != reminder_id])
+    with lock:
+        items = load()
+        if all(i["id"] != reminder_id for i in active(items)):
+            raise ValueError(f"id={reminder_id} の登録は無い。")
+        save([i for i in items if i["id"] != reminder_id])
     logger.info("reminder: cancelled %s", reminder_id)
 
 
 def fired(reminder_id: str, due: int, now: datetime | None = None) -> bool:
     """due の回を話したと保存する。同じ回がすでに保存済みなら何もせず False を返す。"""
     now = now or datetime.now(JST)
-    items = load()
-    item = next((i for i in items if i["id"] == reminder_id), None)
-    if item is None or item["last_fired_at"] == due:
-        return False
-    if item["rrule"]:
-        # 何回も過ぎていても、まとめて 1 回として扱い、今より後の次の回へ進める。
-        item["last_fired_at"] = due
-        item["next_at"] = int(next_after(item["rrule"], max(now, datetime.fromtimestamp(due, JST))).timestamp())
-        save(items)
-    else:
-        item["last_fired_at"] = due
-        save(kept(items, now))
+    with lock:
+        items = load()
+        item = next((i for i in items if i["id"] == reminder_id), None)
+        if item is None or item["last_fired_at"] == due:
+            return False
+        if item["rrule"]:
+            # 何回も過ぎていても、まとめて 1 回として扱い、今より後の次の回へ進める。
+            item["last_fired_at"] = due
+            item["next_at"] = int(next_after(item["rrule"], max(now, datetime.fromtimestamp(due, JST))).timestamp())
+            save(items)
+        else:
+            item["last_fired_at"] = due
+            save(kept(items, now))
     logger.info("reminder: fired %s due=%s", reminder_id, due)
     return True
 
