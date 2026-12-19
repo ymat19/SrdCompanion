@@ -5,11 +5,22 @@
 set -euo pipefail
 artifact=$1 producer=$2 dest=$3
 api="repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+# 止まったときに、どの手順で止まったかをログで確定するため、各手順の開始と終了の時刻を出す（動作は変えない）。
+# run 50535553206 では、この手順が成果物のアップロードの 25 分後も戻らず、ログが残らなかった。
+log() { echo "$(date -u +%H:%M:%S) receive-artifact: $*"; }
+log "待ちを始める（成果物 $artifact、上げるジョブ $producer）"
+polls=0
 # 上げるジョブの成功より前にアップロードは終わっているので、conclusion を先に読む。成果物を読んだあとに
 # conclusion を読むと、その間に成功した場合に、成果物があるのに無いと判断する。
 while :; do
+  polls=$((polls + 1))
+  # 1 回の呼び出しが 30 秒より長くかかったら、その呼び出しの所要を出す。
+  started=$SECONDS
   state=$(gh api "$api/jobs" -q ".jobs[] | select(.name == \"$producer\") | .conclusion")
   id=$(gh api "$api/artifacts" -q ".artifacts[] | select(.name == \"$artifact\") | .id")
+  [ $((SECONDS - started)) -ge 30 ] && log "gh api（jobs と artifacts）に $((SECONDS - started)) 秒かかった（$polls 回目）"
+  # 1 分ごとに、待っていることを出す。
+  [ -z "$id" ] && [ $((polls % 12)) -eq 0 ] && log "成果物を待っている（$polls 回目、$producer の conclusion は「$state」）"
   [ -n "$id" ] && break
   case "$state" in
     failure|cancelled|timed_out) echo "$producer ジョブが $state" >&2; exit 1;;
@@ -20,9 +31,23 @@ while :; do
   esac
   sleep 5
 done
-gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$RUNNER_TEMP/$artifact.zip"
+log "成果物が見つかった（id $id、$polls 回目の確認）。ダウンロードを始める"
+zip="$RUNNER_TEMP/$artifact.zip"
+gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$zip" &
+download=$!
+# ダウンロードの間、10 秒ごとにファイルのサイズを出す。サイズが進まなければ、ダウンロードの途中で止まっている。
+# stat は macOS（BSD）と Linux（GNU）で書式が違うので、wc で読む。
+while kill -0 "$download" 2>/dev/null; do
+  sleep 10
+  kill -0 "$download" 2>/dev/null && log "ダウンロード中: $(wc -c < "$zip" | tr -d ' ') バイト"
+done
+# バックグラウンドで走らせても、失敗は set -e でそのまま終了にする（元の gh api ... > file と同じ）。
+wait "$download"
+log "ダウンロードが終わった（$(wc -c < "$zip" | tr -d ' ') バイト）"
 # 暗号化してあっても、ライセンス素材を含む成果物は公開リポジトリに残さない。
 gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$id"
+log "成果物を削除した。展開を始める"
 mkdir -p "$dest"
-unzip -q -o "$RUNNER_TEMP/$artifact.zip" -d "$dest"
-rm "$RUNNER_TEMP/$artifact.zip"
+unzip -q -o "$zip" -d "$dest"
+rm "$zip"
+log "展開が終わった"
