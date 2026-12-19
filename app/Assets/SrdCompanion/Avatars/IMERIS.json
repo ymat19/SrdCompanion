@@ -251,6 +251,7 @@
       "layer": false
     }
   ],
+  "groundWithHead": ["Body"],
   "hiddenNodes": [
     {
       "name": "Imeris_demon",

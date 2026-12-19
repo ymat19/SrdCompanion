@@ -32,6 +32,7 @@ namespace SrdCompanion
         // 素足が 6〜10 cm 入った（Item 82。オーナーの「足が埋まってる」）。
         // 靴は毎フレーム測る。体と服は、BakeMesh が重いので、座る途中と立ち上がる途中と、横になる間だけ測る（LateUpdate のコメント）。
         [SerializeField] AvatarActivity activity;
+        [SerializeField] TextAsset profile;
 
         const int PartsPerFrame = 3;
 
@@ -65,6 +66,7 @@ namespace SrdCompanion
             var headBone = animator.GetBoneTransform(HumanBodyBones.Head);
             var humanBones = System.Enum.GetValues(typeof(HumanBodyBones)).Cast<HumanBodyBones>().Where(b => b != HumanBodyBones.LastBone)
                 .Select(animator.GetBoneTransform).Where(b => b != null).ToHashSet();
+            var withHead = AvatarProfile.Parse(profile.text).groundWithHead;
             var found = new List<SkinnedMeshRenderer>();
             var others = new List<Part>();
             foreach (var renderer in avatar.GetComponentsInChildren<SkinnedMeshRenderer>(true))
@@ -81,7 +83,7 @@ namespace SrdCompanion
                 }
                 // VRM のメッシュは、Humanoid の骨に付く。家具（クッション、抱き枕、机と椅子）の骨は Humanoid ではない。
                 if (!renderer.bones.Any(humanBones.Contains)) continue;
-                if (tops.Length > 0 && tops.Count(t => t == headBone) > 0.5f * tops.Length) continue;
+                if (tops.Length > 0 && tops.Count(t => t == headBone) > 0.5f * tops.Length && !withHead.Contains(renderer.name)) continue;
                 others.Add(new Part { Renderer = renderer, Leg = tops.Select(t => t != null && legBones.Contains(t)).ToArray() });
             }
             shoes = found.ToArray();

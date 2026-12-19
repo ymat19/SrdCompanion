@@ -246,6 +246,10 @@ namespace SrdCompanion
             return Stand.clips.Length + index;
         }
 
+        // 床に合わせるメッシュのうち、頭の骨に付く頂点が半分を超えても、除かないメッシュのノード名（顔の肌。AvatarGrounding）。
+        // 髪、メガネ、髪飾りは、頭の骨に付く頂点が多く、床に広がってよいので除く。顔の肌まで除くと、横になったとき頭が 0.14 m 床へ入った（Item 82）。
+        public string[] groundWithHead = Array.Empty<string>();
+
         // 描画しないノード（glTF のノード名。UniVRM は同じ名前の GameObject を作る）。
         public HiddenNode[] hiddenNodes = Array.Empty<HiddenNode>();
 

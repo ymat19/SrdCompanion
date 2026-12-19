@@ -188,7 +188,7 @@ namespace SrdCompanion.Editor
             UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, grounding.Setup);
             var propGrounding = avatar.AddComponent<PropGrounding>();
             Set(propGrounding, ("profile", settings.Profile));
-            Set(grounding, ("propGrounding", propGrounding), ("activity", activity));
+            Set(grounding, ("propGrounding", propGrounding), ("activity", activity), ("profile", settings.Profile));
             UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, propGrounding.Setup);
             // 起動時の発話は、アバターを待つ他のリスナーが全部済んだあとに知らせるため、最後に登録する。
             UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, proactive.OnAvatarReady);
