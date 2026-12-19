@@ -46,6 +46,7 @@ namespace SrdCompanion
         [SerializeField] AIAvatar aiAvatar;
         // 「その他」のメニューの、ポモドーロを始める（終える）項目が呼ぶ（Item 82）。
         [SerializeField] AvatarRoutine routine;
+        [SerializeField] AvatarTouch avatarTouch;
         [SerializeField] SpeechAnalyzerListener listener;
         [SerializeField] string avatarDisplayName;
         [SerializeField] string buildInfo;
@@ -385,10 +386,14 @@ namespace SrdCompanion
             avatarView = new Image { scaleMode = ScaleMode.ScaleToFit };
             avatarView.AddToClassList("companion-fill");
             avatarView.RegisterCallback<GeometryChangedEvent>(_ => ResizeAvatarTexture());
+            avatarView.RegisterCallback<PointerDownEvent>(OnAvatarPointerDown);
             panel.Add(avatarView);
 
             safeArea = new VisualElement();
             safeArea.style.flexGrow = 1;
+            // safeArea は画面いっぱいに重なるので、既定のままだと、アバターへのタップを safeArea が受けて avatarView に届かない。
+            // 子（ボタン、一覧）は、それぞれ自分で受ける。
+            safeArea.pickingMode = PickingMode.Ignore;
             panel.Add(safeArea);
 
             // 上の中央に白い名前、右に「…」（その他）のボタン（characterai-2 の上の欄）。「…」から、これまでの会話、声、服装を開く。
@@ -881,6 +886,23 @@ namespace SrdCompanion
             var width = Mathf.Min(measured + 1f / message.scaledPixelsPerPoint, inner);
             if (Mathf.Approximately(message.resolvedStyle.minWidth.value, width)) return;
             message.style.minWidth = width;
+        }
+
+        // アバターのタップを、カメラの映像の中の位置（左下が原点の 0〜1）にして AvatarTouch に渡す。映像は ScaleToFit で
+        // 領域の中ほどに置かれるので、帯の部分のタップは無視する。話している間と考えている間は、身振りが返答のものと重なるので反応しない。
+        void OnAvatarPointerDown(PointerDownEvent evt)
+        {
+            if (avatarTouch == null || displayConnected || State.Current != CompanionState.Phase.Listening || !string.IsNullOrEmpty(hearingText)) return;
+            var texture = avatarView.image;
+            if (texture == null) return;
+            var area = avatarView.contentRect;
+            var scale = Mathf.Min(area.width / texture.width, area.height / texture.height);
+            var size = new Vector2(texture.width, texture.height) * scale;
+            var shown = new Rect(area.center - size / 2f, size);
+            var local = (Vector2)avatarView.WorldToLocal(evt.position);
+            if (!shown.Contains(local)) return;
+            var viewport = new Vector2((local.x - shown.x) / shown.width, 1f - (local.y - shown.y) / shown.height);
+            if (avatarTouch.Tap(viewport)) evt.StopPropagation();
         }
 
         // アバターの領域に収まる、パネルと同じ縦横比の大きさで、カメラが描く RenderTexture を作り直す。
