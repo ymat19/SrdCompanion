@@ -683,7 +683,7 @@ namespace SrdCompanion
         }
 
         // 字幕の吹き出し 1 本の中身を決める。
-        //   失敗の文があればそれ、利用者が話している間は認識中の文の末尾 2 行、そうでなければ最後の文。
+        //   失敗の文があればそれ（全文）、利用者が話している間は認識中の文の末尾 2 行、そうでなければ最後の文。
         //   返答の文は 2 行ずつのページに分け、その文の音声の長さを文字数で割り振って順に切り替える。
         //   音声の長さが来るまでは先頭のページを出す。
         void UpdateCaption()
@@ -721,6 +721,11 @@ namespace SrdCompanion
                 }
                 shown = pages[page];
             }
+            else if (failed)
+            {
+                // 失敗の文は何が失敗したかを伝えるので、末尾 2 行に切らず、全文を出す。
+                shown = source;
+            }
             else
             {
                 shown = Tail(source, inner);
@@ -731,7 +736,8 @@ namespace SrdCompanion
                 FitToText(captionText);
             }
             captionPill.style.maxWidth = limit;
-            captionText.style.maxHeight = CaptionHeight(inner);
+            if (failed) captionText.style.maxHeight = StyleKeyword.None;
+            else captionText.style.maxHeight = CaptionHeight(inner);
         }
 
         float CaptionHeight(float inner) => LineHeight(inner) * 2f + 1f;
