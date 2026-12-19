@@ -191,6 +191,12 @@ namespace SrdCompanion
             State.AddUserMessage(text);
         }
 
+        // ProactiveSpeech が、自分から話す合図を送る直前に呼ぶ。次の返答の最初の文で、新しい吹き出しを作る。
+        public void BeginAvatarMessage()
+        {
+            State.BeginAvatarMessage();
+        }
+
         public void ShowAvatarSentence(string text)
         {
             // ScreenMessageWindow.ShowMessageAsync は OnSayStart（文の音声の再生開始）から呼ばれるので、最後に受けた文がいま鳴っている文である。

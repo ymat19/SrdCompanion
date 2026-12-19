@@ -123,7 +123,8 @@ namespace SrdCompanion.Editor
             var (srdManager, srdSwitch, fit, seatParts) = AddSpatialRealityDisplay(camera, settings, activity, screenRoom);
             // 利用者の発話が無い間に、自分から話す（Item 79）。値は ProactiveSpeech の既定値。ELF-MN1 に接続している間は、
             // srdManager の顔の追跡で人がいるかを検出する。
-            Set(avatar.AddComponent<ProactiveSpeech>(), ("aiAvatar", aiAvatar), ("dialogProcessor", dialogProcessor), ("listener", listener), ("srdManager", srdManager));
+            var proactive = avatar.AddComponent<ProactiveSpeech>();
+            Set(proactive, ("aiAvatar", aiAvatar), ("dialogProcessor", dialogProcessor), ("listener", listener), ("srdManager", srdManager), ("screen", screen));
             UnityEventTools.AddPersistentListener(srdSwitch.ConnectionChanged, screen.OnDisplayConnectionChanged);
             UnityEventTools.AddPersistentListener(srdSwitch.ConnectionChanged, fit.OnDisplayConnectionChanged);
             Set(screen, ("fit", fit));
@@ -174,6 +175,8 @@ namespace SrdCompanion.Editor
             UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, fit.Fit);
             UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, seat.Setup);
             UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, avatar.AddComponent<AvatarGrounding>().Setup);
+            // 起動時の発話は、アバターを待つ他のリスナーが全部済んだあとに知らせるため、最後に登録する。
+            UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, proactive.OnAvatarReady);
 
             // 合図の言葉なしで、1 文字でも聞き取れたら会話を始める。MicrophoneMuteBy は、ChatdollKit の作者のプレハブの
             // 既定値（Mute）ではなく None にする。マイクは Swift の AVAudioEngine が持ち、DummyMicrophoneManager には Mute が

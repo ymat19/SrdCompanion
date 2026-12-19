@@ -19,11 +19,17 @@ namespace SrdCompanion
         // 合図の文字列。server.py の PROACTIVE_SIGNAL と PROACTIVE_LONG_SIGNAL と同じ値にする。
         const string Signal = "$proactive";
         const string LongSignal = "$proactive_long";
+        const string StartupSignal = "$proactive_startup";
+        // 最後の利用者の発話の時刻（UTC の ticks）。前回の会話からの経過時間を、起動時の合図に付けるために保存する。
+        const string LastSpeechKey = "ProactiveSpeech.LastUserSpeechUtcTicks";
+        // AvatarReady のあと、リスナーが設定した姿勢と配置が描画に反映されるまで待つフレーム数。
+        const int FramesAfterReady = 3;
 
         [SerializeField] AIAvatar aiAvatar;
         [SerializeField] DialogProcessor dialogProcessor;
         [SerializeField] SpeechAnalyzerListener listener;
         [SerializeField] PortraitSRDManager srdManager;
+        [SerializeField] CompanionScreen screen;
         // 最後に顔を追跡できてから、この秒の間は人がいるとみなす。AITuberKit の presence（usePresenceDetection.ts）の
         // presenceDepartureTimeout の既定値 7 秒。顔を一瞬見失ったときに「いない」とみなさないための値で、発話の間隔ではないので、
         // ランダムな幅は持たせない。
@@ -63,6 +69,13 @@ namespace SrdCompanion
         float lastFaceTracked = float.MinValue;
         bool? wasPresent;
         // 人の状態を LLM に渡すための記録（ELF-MN1 に接続している間だけ）。接続が変わるたびに数え直す。
+        // 起動時の発話（オーナーの「起動した瞬間ではなくモデルのレンダリングとか全部完了したタイミングね」）。AvatarBootstrap.AvatarReady の
+        // 全リスナー（姿勢、視線、配置、服、ELF-MN1 の構図）が済んでから、数フレーム待って 1 回だけ送る。それまでは、短い間隔も長い間隔も送らない。
+        bool avatarReady;
+        bool startupPending;
+        int readyFrame;
+        DateTime lastUserSpeechUtc;
+        bool hasLastUserSpeech;
         bool wasConnected;
         bool presentOnRecord;
         float presentSince;
@@ -80,10 +93,40 @@ namespace SrdCompanion
             sleepAfter = UnityEngine.Random.Range(sleepAfterMin, sleepAfterMax);
             DrawQuietOffsets();
             ArmLong();
+            if (long.TryParse(PlayerPrefs.GetString(LastSpeechKey, ""), out var ticks) && ticks > 0)
+            {
+                lastUserSpeechUtc = new DateTime(ticks, DateTimeKind.Utc);
+                hasLastUserSpeech = true;
+            }
             listener.NativeEventReceived += OnNativeEvent;
             srdManager.OnFaceTrackStateEvent ??= new SRDManagerBase.SRDFaceTrackStateEvent();
             srdManager.OnFaceTrackStateEvent.AddListener(OnFaceTrackState);
             Debug.Log($"[ProactiveSpeech] {interval:F0} 秒の無音で話す。最後の発話から {sleepAfter:F0} 秒で止める。長い間隔は {nextLong:HH:mm:ss}。話さない時間帯 {(quietEnabled ? $"{quietStartHour}:00 {quietStartOffset:+0;-0}分 〜 {quietEndHour}:00 {quietEndOffset:+0;-0}分" : "なし")}");
+        }
+
+        // AvatarBootstrap.AvatarReady から受ける。SceneBuilder は、このリスナーを AvatarReady の最後に登録する。
+        public void OnAvatarReady(GameObject avatar)
+        {
+            avatarReady = startupPending = true;
+            readyFrame = Time.frameCount;
+            Debug.Log($"[ProactiveSpeech] アバターの準備が済んだ。{FramesAfterReady} フレーム後に、起動時の合図を送る");
+        }
+
+        void OnApplicationPause(bool paused)
+        {
+            if (paused) SaveLastUserSpeech();
+        }
+
+        void OnApplicationQuit()
+        {
+            SaveLastUserSpeech();
+        }
+
+        void SaveLastUserSpeech()
+        {
+            if (!hasLastUserSpeech) return;
+            PlayerPrefs.SetString(LastSpeechKey, lastUserSpeechUtc.Ticks.ToString());
+            PlayerPrefs.Save();
         }
 
         void OnDestroy()
@@ -123,6 +166,10 @@ namespace SrdCompanion
             if ((e.kind != "partial" && e.kind != "turn") || string.IsNullOrEmpty(e.text)) return;
             var wasSleeping = Time.unscaledTime - lastUserSpeech >= sleepAfter;
             lastUserSpeech = lastPartial = idleSince = Time.unscaledTime;
+            lastUserSpeechUtc = DateTime.UtcNow;
+            hasLastUserSpeech = true;
+            // 話し終えた文（turn）の時点でも保存する。強制終了で OnApplicationPause が来ないことがあるため。
+            if (e.kind == "turn") SaveLastUserSpeech();
             sleepAfter = UnityEngine.Random.Range(sleepAfterMin, sleepAfterMax);
             if (wasSleeping) Debug.Log("[ProactiveSpeech] 利用者が話したので、自発的な発話を再開する");
         }
@@ -134,6 +181,13 @@ namespace SrdCompanion
             if (!connected) return "";
             var text = $" present={Mathf.RoundToInt(now - presentSince)}";
             return lastAbsentSeconds >= 0f ? text + $" absent={Mathf.RoundToInt(lastAbsentSeconds)}" : text;
+        }
+
+        // 合図を送る。利用者の吹き出しが出ないので、返答の吹き出しを新しく作るよう、画面に先に知らせる。
+        void Speak(string signal)
+        {
+            screen.BeginAvatarMessage();
+            aiAvatar.Chat(signal);
         }
 
         void Update()
@@ -188,13 +242,26 @@ namespace SrdCompanion
             }
             // 利用者が話している間は送らない。
             if (now - lastPartial < 3f) return;
+            if (!avatarReady) return;
+            if (startupPending)
+            {
+                if (Time.frameCount < readyFrame + FramesAfterReady) return;
+                startupPending = false;
+                // 前回の会話からの経過時間（アプリを閉じていた間も含む）を、LLM に渡す。記録が無い（初回の起動）ときは付けない。
+                var last = hasLastUserSpeech ? $" last={Mathf.Max(0, (int)(DateTime.UtcNow - lastUserSpeechUtc).TotalSeconds)}" : "";
+                Debug.Log($"[ProactiveSpeech] 起動時の合図を送る（アバターの準備から {Time.frameCount - readyFrame} フレーム、起動から {now:F1} 秒。人の状態「{PresenceSuffix(now, connected).Trim()}」、前回の会話「{last.Trim()}」）");
+                idleSince = now;
+                ArmLong();
+                Speak(StartupSignal + PresenceSuffix(now, connected) + last);
+                return;
+            }
             if (clock >= nextLong && !quiet && present)
             {
                 // 話さない時間帯に過ぎた分は、時間帯を出てから、この 1 回だけ話す。
                 Debug.Log($"[ProactiveSpeech] 長い間隔が来たので、合図を送る（予定 {nextLong:HH:mm:ss}、現在 {clock:HH:mm:ss}。人の状態「{PresenceSuffix(now, connected).Trim()}」）");
                 ArmLong();
                 idleSince = now;
-                aiAvatar.Chat(LongSignal + PresenceSuffix(now, connected));
+                Speak(LongSignal + PresenceSuffix(now, connected));
                 return;
             }
             if (now - idleSince < interval) return;
@@ -204,7 +271,7 @@ namespace SrdCompanion
             interval = UnityEngine.Random.Range(intervalMin, intervalMax);
             if (now - lastUserSpeech >= sleepAfter) return;
             Debug.Log($"[ProactiveSpeech] 無音が続いたので、合図を送る（最後の発話から {now - lastUserSpeech:F0} 秒。次の間隔 {interval:F0} 秒。人の状態「{PresenceSuffix(now, connected).Trim()}」）");
-            aiAvatar.Chat(Signal + PresenceSuffix(now, connected));
+            Speak(Signal + PresenceSuffix(now, connected));
         }
     }
 }

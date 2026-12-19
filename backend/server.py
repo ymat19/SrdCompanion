@@ -61,13 +61,15 @@ FACE_TO_EMOTION_TAG = {
 
 # アプリが自分から話すときに送る要求の文。"$" で始まる要求は ChatdollKit が利用者の吹き出しを出さない。
 # 合図は "$proactive"（短い間隔）か "$proactive_long"（長い間隔）で、そのあとに、ELF-MN1 の顔の追跡で分かった人の状態を
-# " present=<いる秒> absent=<来る前にいなかった秒>" の形で付ける（アプリが接続していない間は付けない）。長い合図は短い合図で
-# 始まるので、(_long)? を含む 1 つの正規表現で照合する。
-PROACTIVE_SIGNAL_PATTERN = re.compile(r"\$proactive(_long)?((?: [a-z]+=\d+)*)")
+# " present=<いる秒> absent=<来る前にいなかった秒>" の形で付ける（アプリが接続していない間は付けない）。"$proactive_startup" は、
+# アプリを開いたあと、アバターの表示が済んだ時点の合図で、" last=<前回の会話からの秒>" を付ける。長い合図と起動の合図は短い合図で
+# 始まるので、1 つの正規表現で照合する。
+PROACTIVE_SIGNAL_PATTERN = re.compile(r"\$proactive(_long|_startup)?((?: [a-z]+=\d+)*)")
 # 人が来てからこの秒以内なら、「いま来たところ」として LLM に伝える。
 ARRIVED_WITHIN_SECONDS = 60
 PROACTIVE_PROMPT = (Path(__file__).parent / "proactive.md").read_text().strip()
 PROACTIVE_LONG_TEMPLATE = (Path(__file__).parent / "proactive_long.md").read_text().strip()
+PROACTIVE_STARTUP_TEMPLATE = (Path(__file__).parent / "proactive_startup.md").read_text().strip()
 # 日本は夏時間が無いので、tzdata の無いイメージでも使える固定のオフセットにする。
 JST = timezone(timedelta(hours=9))
 # astrbot_proactive_reply の user_last_message_time_ago と unreplied_count に当たる値。メモリーだけに持ち、
@@ -82,6 +84,8 @@ def describe_elapsed(delta: timedelta) -> str:
         return f"約{seconds}秒"
     minutes = seconds // 60
     hours, rest = divmod(minutes, 60)
+    if hours >= 24:
+        return f"約{hours // 24}日{hours % 24}時間"
     return f"約{hours}時間{rest}分" if hours else f"約{minutes}分"
 
 
@@ -94,6 +98,12 @@ def presence_line(present: int | None, absent: int | None) -> str:
     if present < ARRIVED_WITHIN_SECONDS:
         return f"利用者は、いま ELF-MN1 の前に来たところ。{before}来たことを踏まえた一言にする（迎える、様子を聞くなど）。"
     return f"（参考）利用者は、{describe_elapsed(timedelta(seconds=present))}前から ELF-MN1 の前にいる。{before}この情報は、話しかけの内容に反映しなくてもよい。"
+
+
+def startup_prompt(last: int | None, presence: str) -> str:
+    now = datetime.now(JST)
+    elapsed = f"前回の会話から、{describe_elapsed(timedelta(seconds=last))}が経っている。" if last is not None else "前回の会話の記録は無い。"
+    return PROACTIVE_STARTUP_TEMPLATE.format(current_time=now.strftime("%Y年%m月%d日 %H:%M"), elapsed_line=elapsed, presence_line=presence)
 
 
 def long_prompt(presence: str) -> str:
@@ -269,9 +279,13 @@ async def replace_proactive_signal(request) -> None:
         return
     signal = PROACTIVE_SIGNAL_PATTERN.fullmatch(text)
     if signal:
+        params = {k: int(v) for k, v in re.findall(r"(\w+)=(\d+)", signal.group(2))}
+        line = presence_line(params.get("present"), params.get("absent"))
+        if signal.group(1) == "_startup":
+            # 利用者が開いたアプリの最初の発話なので、返事をしていない回数には数えない。
+            request.text = startup_prompt(params.get("last"), line)
+            return
         unreplied_count += 1
-        params = dict(re.findall(r"(\w+)=(\d+)", signal.group(2)))
-        line = presence_line(int(params["present"]) if "present" in params else None, int(params["absent"]) if "absent" in params else None)
         request.text = long_prompt(line) if signal.group(1) else PROACTIVE_PROMPT.format(presence_line=line)
     else:
         # 合図以外は利用者の要求。合図の直後（merge_request_threshold の 3.0 秒以内）に利用者が話すと、前の要求の文と

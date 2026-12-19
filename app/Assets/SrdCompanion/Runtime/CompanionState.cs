@@ -58,16 +58,26 @@ namespace SrdCompanion
         }
 
         // 返答は文ごとに届くので、利用者の発言のあとの最初の文で新しい吹き出しを作り、続きはそこに足す。
+        // 自分から話すとき（ProactiveSpeech の合図）は、"$" で始まる要求が利用者の吹き出しを出さず、直前がキャラの吹き出しのままなので、
+        // 次の文で新しい吹き出しを作るよう BeginAvatarMessage で指示する。
+        bool beginNewAvatarMessage;
+
+        public void BeginAvatarMessage()
+        {
+            beginNewAvatarMessage = true;
+        }
+
         public void AddAvatarSentence(string text)
         {
             var last = Conversation.Count > 0 ? Conversation[^1] : null;
-            if (last != null && last.Speaker == Speaker.Avatar)
+            if (last != null && last.Speaker == Speaker.Avatar && !beginNewAvatarMessage)
             {
                 last.Text += text;
             }
             else
             {
                 Conversation.Add(new Message { Speaker = Speaker.Avatar, Text = text });
+                beginNewAvatarMessage = false;
             }
             Changed?.Invoke();
         }
