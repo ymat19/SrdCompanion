@@ -145,14 +145,336 @@
         "outroBlendOut": 0.56,
         "outroToNextIntro": 0.27
       }
+    },
+    {
+      "id": "read_stand",
+      "loop": "Assets/3DHacoya/ReadingBookMotion/Motion/Motion001.anim",
+      "loopFacial": "Assets/3DHacoya/ReadingBookMotion/Motion/Face_Reading.anim",
+      "prefab": "Assets/3DHacoya/ReadingBookMotion/Book_Red.prefab",
+      "props": ["ReadingBook"],
+      "splitProp": "ReadingBook",
+      "splitRoot": "Book_AdjustPosition/Book",
+      "materialSets": [
+        {
+          "renderer": "ReadingBook/Book_AdjustPosition/Book/Book",
+          "materials": ["Assets/3DHacoya/ReadingBookMotion/MaterialTexture/M_Book_Red.mat", "Assets/3DHacoya/ReadingBookMotion/MaterialTexture/M_Book_Blue.mat", "Assets/3DHacoya/ReadingBookMotion/MaterialTexture/M_Book_Green.mat", "Assets/3DHacoya/ReadingBookMotion/MaterialTexture/M_Book_Pink.mat", "Assets/3DHacoya/ReadingBookMotion/MaterialTexture/M_Book_Purple.mat", "Assets/3DHacoya/ReadingBookMotion/MaterialTexture/M_Book_SkyBlue.mat", "Assets/3DHacoya/ReadingBookMotion/MaterialTexture/M_Book_Yellow.mat"]
+        }
+      ],
+      "releaseLookAt": true,
+      "constraints": [
+        {
+          "path": "ReadingBook",
+          "bone": "LeftHand",
+          "positionOffset": { "x": 0, "y": 0, "z": 0 },
+          "rotationOffset": { "x": 270, "y": 90, "z": 0 },
+          "active": true,
+          "source": "Book_Red.prefab の根（3D箱の読書中エモートセットの Modular Avatar の MA Bone Proxy。boneReference 17 は HumanBodyBones.LeftHand、attachmentMode は AsChildAtRoot で、根の位置と向きを骨に合わせる）。位置は 0。向きは、IMERIS.fbx の Hand_L の束縛姿勢の向き (-0.5, 0.5, 0.5, 0.5) の eulerAngles（IMERIS_ver1.05.zip）で、VRM の LeftHand は束縛姿勢で向きが単位なので、B × 単位にした。Book_AdjustPosition の位置と向きは、プレハブのまま（Hand_L の軸で書かれている）"
+        }
+      ],
+      "transitions": {
+        "enter": 0.25,
+        "introExitTime": 1.0,
+        "introToLoop": 0.25,
+        "loopToOutro": 0.25,
+        "outroExitTime": 0,
+        "outroBlendOut": 0.25,
+        "outroToNextIntro": 0.25
+      }
     }
+,
+    {
+      "id": "read_sit",
+      "loop": "Assets/3DHacoya/ReadingBookMotion/Motion/Motion002.anim",
+      "loopFacial": "Assets/3DHacoya/ReadingBookMotion/Motion/Face_Reading.anim",
+      "prefab": "Assets/3DHacoya/ReadingBookMotion/Book_Red.prefab",
+      "props": ["ReadingBook"],
+      "splitProp": "ReadingBook",
+      "splitRoot": "Book_AdjustPosition/Book",
+      "materialSets": [
+        {
+          "renderer": "ReadingBook/Book_AdjustPosition/Book/Book",
+          "materials": ["Assets/3DHacoya/ReadingBookMotion/MaterialTexture/M_Book_Red.mat", "Assets/3DHacoya/ReadingBookMotion/MaterialTexture/M_Book_Blue.mat", "Assets/3DHacoya/ReadingBookMotion/MaterialTexture/M_Book_Green.mat", "Assets/3DHacoya/ReadingBookMotion/MaterialTexture/M_Book_Pink.mat", "Assets/3DHacoya/ReadingBookMotion/MaterialTexture/M_Book_Purple.mat", "Assets/3DHacoya/ReadingBookMotion/MaterialTexture/M_Book_SkyBlue.mat", "Assets/3DHacoya/ReadingBookMotion/MaterialTexture/M_Book_Yellow.mat"]
+        }
+      ],
+      "releaseLookAt": true,
+      "placement": {
+        "lift": -0.12,
+        "bed": { "enabled": true, "x": 0, "z": -0.589, "yaw": -90, "source": "ベッド（PFB_Bed。FurnishedCabin）の MeshCollider で測った上面の高さ（格子 x 0.45〜0.7、z -0.4〜0.8 の平均 0.515 m。0.83 倍）。ベッドの長い辺（モデルの x の +側、中心から 0.804 m）の縁を、膝の裏（ふくらはぎの頂点の最後方）に合わせる。お尻の最低点 0.635 m を座面 0.515 m に合わせた（lift）。ふくらはぎの最後方 z 0.215 m" }
+      },
+      "constraints": [
+        {
+          "path": "ReadingBook",
+          "bone": "LeftHand",
+          "positionOffset": { "x": 0, "y": 0, "z": 0 },
+          "rotationOffset": { "x": 270, "y": 90, "z": 0 },
+          "active": true,
+          "source": "Book_Red.prefab の根（3D箱の読書中エモートセットの Modular Avatar の MA Bone Proxy。boneReference 17 は HumanBodyBones.LeftHand、attachmentMode は AsChildAtRoot で、根の位置と向きを骨に合わせる）。位置は 0。向きは、IMERIS.fbx の Hand_L の束縛姿勢の向き (-0.5, 0.5, 0.5, 0.5) の eulerAngles（IMERIS_ver1.05.zip）で、VRM の LeftHand は束縛姿勢で向きが単位なので、B × 単位にした。Book_AdjustPosition の位置と向きは、プレハブのまま（Hand_L の軸で書かれている）"
+        }
+      ],
+      "transitions": {
+        "enter": 0.25,
+        "introExitTime": 1.0,
+        "introToLoop": 0.25,
+        "loopToOutro": 0.25,
+        "outroExitTime": 0,
+        "outroBlendOut": 0.25,
+        "outroToNextIntro": 0.25
+      }
+    }
+,
+    {
+      "id": "read_cross",
+      "loop": "Assets/3DHacoya/ReadingBookMotion/Motion/Motion003.anim",
+      "loopFacial": "Assets/3DHacoya/ReadingBookMotion/Motion/Face_Reading.anim",
+      "prefab": "Assets/3DHacoya/ReadingBookMotion/Book_Red.prefab",
+      "props": ["ReadingBook"],
+      "splitProp": "ReadingBook",
+      "splitRoot": "Book_AdjustPosition/Book",
+      "materialSets": [
+        {
+          "renderer": "ReadingBook/Book_AdjustPosition/Book/Book",
+          "materials": ["Assets/3DHacoya/ReadingBookMotion/MaterialTexture/M_Book_Red.mat", "Assets/3DHacoya/ReadingBookMotion/MaterialTexture/M_Book_Blue.mat", "Assets/3DHacoya/ReadingBookMotion/MaterialTexture/M_Book_Green.mat", "Assets/3DHacoya/ReadingBookMotion/MaterialTexture/M_Book_Pink.mat", "Assets/3DHacoya/ReadingBookMotion/MaterialTexture/M_Book_Purple.mat", "Assets/3DHacoya/ReadingBookMotion/MaterialTexture/M_Book_SkyBlue.mat", "Assets/3DHacoya/ReadingBookMotion/MaterialTexture/M_Book_Yellow.mat"]
+        }
+      ],
+      "releaseLookAt": true,
+      "placement": {
+        "lift": -0.114,
+        "bed": { "enabled": true, "x": 0, "z": -0.561, "yaw": -90, "source": "ベッド（PFB_Bed。FurnishedCabin）の MeshCollider で測った上面の高さ（格子 x 0.45〜0.7、z -0.4〜0.8 の平均 0.515 m。0.83 倍）。ベッドの長い辺（モデルの x の +側、中心から 0.804 m）の縁を、膝の裏（ふくらはぎの頂点の最後方）に合わせる。お尻の最低点 0.629 m を座面 0.515 m に合わせた（lift）。ふくらはぎの最後方 z 0.243 m" }
+      },
+      "constraints": [
+        {
+          "path": "ReadingBook",
+          "bone": "LeftHand",
+          "positionOffset": { "x": 0, "y": 0, "z": 0 },
+          "rotationOffset": { "x": 270, "y": 90, "z": 0 },
+          "active": true,
+          "source": "Book_Red.prefab の根（3D箱の読書中エモートセットの Modular Avatar の MA Bone Proxy。boneReference 17 は HumanBodyBones.LeftHand、attachmentMode は AsChildAtRoot で、根の位置と向きを骨に合わせる）。位置は 0。向きは、IMERIS.fbx の Hand_L の束縛姿勢の向き (-0.5, 0.5, 0.5, 0.5) の eulerAngles（IMERIS_ver1.05.zip）で、VRM の LeftHand は束縛姿勢で向きが単位なので、B × 単位にした。Book_AdjustPosition の位置と向きは、プレハブのまま（Hand_L の軸で書かれている）"
+        }
+      ],
+      "transitions": {
+        "enter": 0.25,
+        "introExitTime": 1.0,
+        "introToLoop": 0.25,
+        "loopToOutro": 0.25,
+        "outroExitTime": 0,
+        "outroBlendOut": 0.25,
+        "outroToNextIntro": 0.25
+      }
+    }
+,
+    {
+      "id": "read_swing",
+      "loop": "Assets/3DHacoya/ReadingBookMotion/Motion/Motion004.anim",
+      "loopFacial": "Assets/3DHacoya/ReadingBookMotion/Motion/Face_Reading.anim",
+      "prefab": "Assets/3DHacoya/ReadingBookMotion/Book_Red.prefab",
+      "props": ["ReadingBook"],
+      "splitProp": "ReadingBook",
+      "splitRoot": "Book_AdjustPosition/Book",
+      "materialSets": [
+        {
+          "renderer": "ReadingBook/Book_AdjustPosition/Book/Book",
+          "materials": ["Assets/3DHacoya/ReadingBookMotion/MaterialTexture/M_Book_Red.mat", "Assets/3DHacoya/ReadingBookMotion/MaterialTexture/M_Book_Blue.mat", "Assets/3DHacoya/ReadingBookMotion/MaterialTexture/M_Book_Green.mat", "Assets/3DHacoya/ReadingBookMotion/MaterialTexture/M_Book_Pink.mat", "Assets/3DHacoya/ReadingBookMotion/MaterialTexture/M_Book_Purple.mat", "Assets/3DHacoya/ReadingBookMotion/MaterialTexture/M_Book_SkyBlue.mat", "Assets/3DHacoya/ReadingBookMotion/MaterialTexture/M_Book_Yellow.mat"]
+        }
+      ],
+      "releaseLookAt": true,
+      "placement": {
+        "lift": -0.089,
+        "bed": { "enabled": true, "x": 0, "z": -0.609, "yaw": -90, "source": "ベッド（PFB_Bed。FurnishedCabin）の MeshCollider で測った上面の高さ（格子 x 0.45〜0.7、z -0.4〜0.8 の平均 0.515 m。0.83 倍）。ベッドの長い辺（モデルの x の +側、中心から 0.804 m）の縁を、膝の裏（ふくらはぎの頂点の最後方）に合わせる。お尻の最低点 0.604 m を座面 0.515 m に合わせた（lift）。ふくらはぎの最後方 z 0.185〜0.209 m（足が揺れる）の平均 0.195 m" }
+      },
+      "constraints": [
+        {
+          "path": "ReadingBook",
+          "bone": "LeftHand",
+          "positionOffset": { "x": 0, "y": 0, "z": 0 },
+          "rotationOffset": { "x": 270, "y": 90, "z": 0 },
+          "active": true,
+          "source": "Book_Red.prefab の根（3D箱の読書中エモートセットの Modular Avatar の MA Bone Proxy。boneReference 17 は HumanBodyBones.LeftHand、attachmentMode は AsChildAtRoot で、根の位置と向きを骨に合わせる）。位置は 0。向きは、IMERIS.fbx の Hand_L の束縛姿勢の向き (-0.5, 0.5, 0.5, 0.5) の eulerAngles（IMERIS_ver1.05.zip）で、VRM の LeftHand は束縛姿勢で向きが単位なので、B × 単位にした。Book_AdjustPosition の位置と向きは、プレハブのまま（Hand_L の軸で書かれている）"
+        }
+      ],
+      "transitions": {
+        "enter": 0.25,
+        "introExitTime": 1.0,
+        "introToLoop": 0.25,
+        "loopToOutro": 0.25,
+        "outroExitTime": 0,
+        "outroBlendOut": 0.25,
+        "outroToNextIntro": 0.25
+      }
+    }
+,
+    {
+      "id": "read_seiza",
+      "loop": "Assets/3DHacoya/ReadingBookMotion/Motion/Motion005.anim",
+      "loopFacial": "Assets/3DHacoya/ReadingBookMotion/Motion/Face_Reading.anim",
+      "prefab": "Assets/3DHacoya/ReadingBookMotion/Book_Red.prefab",
+      "props": ["ReadingBook"],
+      "splitProp": "ReadingBook",
+      "splitRoot": "Book_AdjustPosition/Book",
+      "materialSets": [
+        {
+          "renderer": "ReadingBook/Book_AdjustPosition/Book/Book",
+          "materials": ["Assets/3DHacoya/ReadingBookMotion/MaterialTexture/M_Book_Red.mat", "Assets/3DHacoya/ReadingBookMotion/MaterialTexture/M_Book_Blue.mat", "Assets/3DHacoya/ReadingBookMotion/MaterialTexture/M_Book_Green.mat", "Assets/3DHacoya/ReadingBookMotion/MaterialTexture/M_Book_Pink.mat", "Assets/3DHacoya/ReadingBookMotion/MaterialTexture/M_Book_Purple.mat", "Assets/3DHacoya/ReadingBookMotion/MaterialTexture/M_Book_SkyBlue.mat", "Assets/3DHacoya/ReadingBookMotion/MaterialTexture/M_Book_Yellow.mat"]
+        }
+      ],
+      "releaseLookAt": true,
+      "placement": { "lift": -0.524, "source": "アプリの IMERIS.vrm（ルームウェア）に Motion005 を当てて測った、肌、ショーツ、靴下、靴（上着の裾は垂れるので除く）の最低点が、ルートの 0.524 m 上にある。その量だけ下げて床に接する" },
+      "constraints": [
+        {
+          "path": "ReadingBook",
+          "bone": "LeftHand",
+          "positionOffset": { "x": 0, "y": 0, "z": 0 },
+          "rotationOffset": { "x": 270, "y": 90, "z": 0 },
+          "active": true,
+          "source": "Book_Red.prefab の根（3D箱の読書中エモートセットの Modular Avatar の MA Bone Proxy。boneReference 17 は HumanBodyBones.LeftHand、attachmentMode は AsChildAtRoot で、根の位置と向きを骨に合わせる）。位置は 0。向きは、IMERIS.fbx の Hand_L の束縛姿勢の向き (-0.5, 0.5, 0.5, 0.5) の eulerAngles（IMERIS_ver1.05.zip）で、VRM の LeftHand は束縛姿勢で向きが単位なので、B × 単位にした。Book_AdjustPosition の位置と向きは、プレハブのまま（Hand_L の軸で書かれている）"
+        }
+      ],
+      "transitions": {
+        "enter": 0.25,
+        "introExitTime": 1.0,
+        "introToLoop": 0.25,
+        "loopToOutro": 0.25,
+        "outroExitTime": 0,
+        "outroBlendOut": 0.25,
+        "outroToNextIntro": 0.25
+      }
+    }
+,
+    {
+      "id": "read_knees",
+      "loop": "Assets/3DHacoya/ReadingBookMotion/Motion/Motion006.anim",
+      "loopFacial": "Assets/3DHacoya/ReadingBookMotion/Motion/Face_Reading.anim",
+      "prefab": "Assets/3DHacoya/ReadingBookMotion/Book_Red.prefab",
+      "props": ["ReadingBook"],
+      "splitProp": "ReadingBook",
+      "splitRoot": "Book_AdjustPosition/Book",
+      "materialSets": [
+        {
+          "renderer": "ReadingBook/Book_AdjustPosition/Book/Book",
+          "materials": ["Assets/3DHacoya/ReadingBookMotion/MaterialTexture/M_Book_Red.mat", "Assets/3DHacoya/ReadingBookMotion/MaterialTexture/M_Book_Blue.mat", "Assets/3DHacoya/ReadingBookMotion/MaterialTexture/M_Book_Green.mat", "Assets/3DHacoya/ReadingBookMotion/MaterialTexture/M_Book_Pink.mat", "Assets/3DHacoya/ReadingBookMotion/MaterialTexture/M_Book_Purple.mat", "Assets/3DHacoya/ReadingBookMotion/MaterialTexture/M_Book_SkyBlue.mat", "Assets/3DHacoya/ReadingBookMotion/MaterialTexture/M_Book_Yellow.mat"]
+        }
+      ],
+      "releaseLookAt": true,
+      "placement": { "lift": -0.498, "source": "アプリの IMERIS.vrm（ルームウェア）に Motion006 を当てて測った、肌、ショーツ、靴下、靴（上着の裾は垂れるので除く）の最低点が、ルートの 0.498 m 上にある。その量だけ下げて床に接する" },
+      "constraints": [
+        {
+          "path": "ReadingBook",
+          "bone": "LeftHand",
+          "positionOffset": { "x": 0, "y": 0, "z": 0 },
+          "rotationOffset": { "x": 270, "y": 90, "z": 0 },
+          "active": true,
+          "source": "Book_Red.prefab の根（3D箱の読書中エモートセットの Modular Avatar の MA Bone Proxy。boneReference 17 は HumanBodyBones.LeftHand、attachmentMode は AsChildAtRoot で、根の位置と向きを骨に合わせる）。位置は 0。向きは、IMERIS.fbx の Hand_L の束縛姿勢の向き (-0.5, 0.5, 0.5, 0.5) の eulerAngles（IMERIS_ver1.05.zip）で、VRM の LeftHand は束縛姿勢で向きが単位なので、B × 単位にした。Book_AdjustPosition の位置と向きは、プレハブのまま（Hand_L の軸で書かれている）"
+        }
+      ],
+      "transitions": {
+        "enter": 0.25,
+        "introExitTime": 1.0,
+        "introToLoop": 0.25,
+        "loopToOutro": 0.25,
+        "outroExitTime": 0,
+        "outroBlendOut": 0.25,
+        "outroToNextIntro": 0.25
+      }
+    }
+,
+    {
+      "id": "snack",
+      "intro": "Assets/VRSuya/AFK/Animation/Drinking/VRSuya_AFK_Drinking_Intro_Action.anim",
+      "loop": "Assets/VRSuya/AFK/Animation/Drinking/VRSuya_AFK_Drinking_Loop_Action.anim",
+      "outro": "Assets/VRSuya/AFK/Animation/Drinking/VRSuya_AFK_Drinking_Outro_Action.anim",
+      "introObject": "Assets/VRSuya/AFK/Animation/Drinking/VRSuya_AFK_Drinking_Intro_Object.anim",
+      "loopObject": "Assets/VRSuya/AFK/Animation/Drinking/VRSuya_AFK_Drinking_Loop_Object.anim",
+      "outroObject": "Assets/VRSuya/AFK/Animation/Drinking/VRSuya_AFK_Drinking_Outro_Object.anim",
+      "objectRenames": [{ "from": "Drinking/RightHand/Object", "to": "Sweets" }],
+      "prefab": "Assets/ChanmayuKobo/Gimmick_Sweets/Gimmick_Sweets.prefab",
+      "props": ["Sweets"],
+      "releaseLookAt": true,
+      "follow": true,
+      "framing": { "width": 1.4, "top": 0.98 },
+      "constraints": [
+        {
+          "path": "Sweets",
+          "bone": "RightHand",
+          "positionOffset": { "x": 0.04587, "y": -0.02303, "z": 0.00565 },
+          "rotationOffset": { "x": 1.2258, "y": 266.6183, "z": 276.9704 },
+          "active": true,
+          "scale": 1.09939,
+          "source": "付属の GmkFit.Retarget（Assets/ChanmayuKobo/GimmickCommon/Editor/GmkFit.cs。GmkFit_Gimmick_Sweets.json の parts の Sweets。bone 18 は RightHand）を、アプリの IMERIS.vrm にエディタで当てた結果。Sweets のノードの位置と向きを、VRM の RightHand の座標に直した値。大きさ 1.09939 は、GmkFit.ScaleFor（背の高さ 1.1373 m ÷ 基準のアバターの 1.0345 m）。VRM の RightHand は束縛姿勢で向きが単位なので、IMERIS.fbx の軸からの換算は要らない"
+        }
+      ],
+      "snack": {
+        "mouth": { "x": 0, "y": -0.00182, "z": 0.05735 },
+        "senderRadius": 0.032,
+        "scale": 1.09939,
+        "biteInterval": 0.5,
+        "bites": 3,
+        "refillSeconds": 3,
+        "stages": [
+          "Assets/ChanmayuKobo/Gimmick_Sweets/Animation/Gimmick_Sweets_Stage0.anim",
+          "Assets/ChanmayuKobo/Gimmick_Sweets/Animation/Gimmick_Sweets_Stage1.anim",
+          "Assets/ChanmayuKobo/Gimmick_Sweets/Animation/Gimmick_Sweets_Stage2.anim",
+          "Assets/ChanmayuKobo/Gimmick_Sweets/Animation/Gimmick_Sweets_Stage3.anim"
+        ],
+        "refill": "Assets/ChanmayuKobo/Gimmick_Sweets/Animation/Gimmick_Sweets_Refill.anim",
+        "kinds": [
+          { "name": "Donut", "clip": "Assets/ChanmayuKobo/Gimmick_Sweets/Animation/Gimmick_Sweets_Kind_Donut.anim", "receiver": "Recv_Donut", "radius": 0.03, "height": 0.118 },
+          { "name": "Cookie", "clip": "Assets/ChanmayuKobo/Gimmick_Sweets/Animation/Gimmick_Sweets_Kind_Cookie.anim", "receiver": "Recv_Cookie", "radius": 0.026, "height": 0.094 },
+          { "name": "Candy", "clip": "Assets/ChanmayuKobo/Gimmick_Sweets/Animation/Gimmick_Sweets_Kind_Candy.anim", "receiver": "Recv_Candy", "radius": 0.026, "height": 0.098 },
+          { "name": "Daifuku", "clip": "Assets/ChanmayuKobo/Gimmick_Sweets/Animation/Gimmick_Sweets_Kind_Daifuku.anim", "receiver": "Recv_Daifuku", "radius": 0.028, "height": 0.09 },
+          { "name": "Banana", "clip": "Assets/ChanmayuKobo/Gimmick_Sweets/Animation/Gimmick_Sweets_Kind_Banana.anim", "receiver": "Recv_Banana", "radius": 0.019, "height": 0.153 }
+        ],
+        "source": "Gimmick_Sweets.prefab の VRC Contact Sender（Mouth。半径 0.032 m）と Receiver（Recv_*。カプセル。半径と高さは種類ごとの値）、README の 0.5 秒、3 段、3 秒。mouth は、GmkFit.Retarget を IMERIS.vrm に当てた Mouth のノード（骨 10 は Head）の位置を、VRM の Head の座標に直した値（IMERIS の VRM に VRC Avatar Descriptor の View Position が無いので、骨から合わせた）"
+      },
+      "transitions": {
+        "enter": 0.3,
+        "introExitTime": 0.96,
+        "introToLoop": 0.3,
+        "loopToOutro": 0.3,
+        "outroExitTime": 0.86,
+        "outroBlendOut": 0.64,
+        "outroToNextIntro": 0.3
+      }
+    },
+    {
+      "id": "game",
+      "loop": "Assets/Kinako'sBox/Kirisame_AFK001/Animator/Kirisame_AFK001.anim",
+      "prefab": "Assets/MBlender3d/GameConsole/game.fbx",
+      "props": ["GameConsole"],
+      "splitProp": "GameConsole",
+      "doze": true,
+      "releaseLookAt": true,
+      "placement": { "lift": -0.357, "source": "アプリの IMERIS.vrm（ルームウェア）に Kirisame_AFK001.anim を当てて測った、肌、ショーツ、靴下、靴（上着の裾は垂れるので除く）の最低点が、ルートの 0.357 m 上にある。その量だけ下げて床に接する" },
+      "constraints": [
+        {
+          "path": "GameConsole",
+          "bone": "RightHand",
+          "positionOffset": { "x": 0.0672, "y": -0.1498, "z": -0.0016 },
+          "rotationOffset": { "x": 56.4, "y": 100.87, "z": 80.09 },
+          "active": true,
+          "scale": 0.05,
+          "source": "設計書 7.3 の値。キリサメ本体のゲーム機の代わりに、MBlender3d の無料のゲーム機（game.fbx）を、Kirisame_AFK001.anim の t=0 で、両手の中心から上へ 3 cm、前へ 3 cm に置いて求めた、VRM の RightHand に対する値。VRM の骨は束縛姿勢で向きが単位なので、IMERIS.fbx の軸からの換算は要らない。拡大率 0.05 は、FBX の単位が 1 m で、そのままだと 2.5 m になるため。lift は、アプリの IMERIS.vrm（ルームウェア）で、肌、ショーツ、靴下、靴の最低点が床に接する量（0.357 m。設計書 7.1 の約 0.36 m と同じ）"
+        }
+      ],
+      "transitions": {
+        "enter": 1,
+        "introExitTime": 1,
+        "introToLoop": 1,
+        "loopToOutro": 1,
+        "outroExitTime": 0,
+        "outroBlendOut": 1,
+        "outroToNextIntro": 1
+      }
+    }
+
   ],
   "everyday": [
     { "id": "stand", "dayWeight": 3, "nightWeight": 1, "minMinutes": 2.5, "maxMinutes": 7.5 },
     { "id": "phone", "dayWeight": 3, "nightWeight": 2, "minMinutes": 5, "maxMinutes": 15 },
     { "id": "work", "dayWeight": 2, "nightWeight": 0, "minMinutes": 12.5, "maxMinutes": 37.5 },
     { "id": "drink", "dayWeight": 1, "nightWeight": 1, "minMinutes": 2.5, "maxMinutes": 7.5 },
-    { "id": "sleep", "dayWeight": 0.3, "nightWeight": 8, "minMinutes": 15, "maxMinutes": 30, "nightMinMinutes": 60, "nightMaxMinutes": 120, "finishOnWake": true }
+    { "id": "sleep", "dayWeight": 0.3, "nightWeight": 8, "minMinutes": 15, "maxMinutes": 30, "nightMinMinutes": 60, "nightMaxMinutes": 120, "finishOnWake": true },
+    { "id": "read", "ids": ["read_stand", "read_sit", "read_cross", "read_swing", "read_seiza", "read_knees"], "dayWeight": 2, "nightWeight": 1, "minMinutes": 10, "maxMinutes": 25 },
+    { "id": "snack", "dayWeight": 1, "nightWeight": 0.3, "minMinutes": 2.5, "maxMinutes": 7.5 },
+    { "id": "game", "dayWeight": 1, "nightWeight": 2, "minMinutes": 10, "maxMinutes": 20 }
   ],
   "pomodoro": {
     "focusMinutes": 25,
@@ -160,8 +482,8 @@
     "longBreakMinutes": 20,
     "cycles": 4,
     "focus": ["work"],
-    "rest": ["drink", "phone", "stand"],
-    "longRest": ["phone", "sleep"]
+    "rest": ["drink", "phone", "stand", "read", "snack"],
+    "longRest": ["phone", "sleep", "read", "game"]
   },
   "doze": {
     "sleeping50": "Assets/VRSuya/Suyasuya/Animation/VRSuya_Suyasuya_Animation_50_Sleeping_Animation.anim",
