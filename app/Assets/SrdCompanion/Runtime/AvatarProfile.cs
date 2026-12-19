@@ -74,9 +74,6 @@ namespace SrdCompanion
             public bool seated;
             // true なら、LookAtIK の重みを 0 にし、頭と背骨をクリップのままにする（AvatarLookAt）。
             public bool releaseLookAt;
-            // true なら、LookAtIK の背骨の重み（bodyWeight）を 0 にし、頭だけを見る人の方へ向ける（AvatarLookAt）。手が胸の子で、
-            // 背骨ごと向くとタイピングの手がキーボードからずれる work で使う。releaseLookAt より優先しない（両方書いたら重みを 0 にする）。
-            public bool headOnlyLookAt;
             // Loop の間だけ出す表情（faces の名前。AvatarRoutine）。
             public string loopFace;
             // true なら、横になる動き。SceneBuilder が、Loop の範囲を頭の側の端から膝までにする（脚の先は窓の横へ出る）。

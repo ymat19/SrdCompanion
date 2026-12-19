@@ -27,8 +27,6 @@ namespace SrdCompanion
         int additiveLayer;
         int[] releasingAdditive;
         int[] releasingBase;
-        float bodyWeight;
-        float bodyWeightV;
 
         void Awake()
         {
@@ -45,10 +43,6 @@ namespace SrdCompanion
                 || releasingBase.Contains(animator.GetCurrentAnimatorStateInfo(0).shortNameHash)
                 || activity.Current.releaseLookAt;
             controller.weight = releasing ? 0f : 1f;
-            // 頭だけ向けるアクティビティ（headOnlyLookAt）は、背骨の重みを下げて、手が付いた胸を動かさない。
-            // bodyWeight は LookAtController が触らないので、同じ weightSmoothTime で自分で追わせる。
-            var bodyTarget = activity.Current.headOnlyLookAt ? 0f : bodyWeight;
-            ik.solver.bodyWeight = Mathf.SmoothDamp(ik.solver.bodyWeight, bodyTarget, ref bodyWeightV, controller.weightSmoothTime);
             if (srdManager.IsConnectionActive)
             {
                 srdCameras ??= new SRDCameras(srdManager);
@@ -70,7 +64,6 @@ namespace SrdCompanion
             ik = avatar.AddComponent<LookAtIK>();
             ik.solver.SetChain(spine, animator.GetBoneTransform(HumanBodyBones.Head), new Transform[0], avatar.transform);
             ik.solver.eyesWeight = 0f;
-            bodyWeight = ik.solver.bodyWeight;
 
             controller = avatar.AddComponent<LookAtController>();
             controller.ik = ik;

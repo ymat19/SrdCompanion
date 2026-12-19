@@ -28,7 +28,7 @@
       "props": ["Working"],
       "doze": true,
       "seated": true,
-      "headOnlyLookAt": true,
+      "releaseLookAt": true,
       "tag": "research",
       "holdSec": 30,
       "transitions": {
