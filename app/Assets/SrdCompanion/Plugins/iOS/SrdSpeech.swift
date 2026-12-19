@@ -332,6 +332,20 @@ final class SrdSpeech: @unchecked Sendable {
     // 返答の音声の再生が始まった時刻（SrdSpeech_SetReplyPlaying）と、それから入力の peak の最大。lock の中で触る。
     private var replyPlayingSince: TimeInterval?
     private var replyPeak: Float = 0
+    // Item 36: 入力のタップが 0 だけを渡し続けているかを、250ms のループで見るための値。feed が lock の中で足し、ループが lock の中で
+    // 読んで 0 に戻す。タップのバッファーが float でなければ peak を測れないので、数えない。
+    private var inputBuffers = 0
+    private var inputPeak: Float = 0
+    // ループだけが触る。0 だけが続き始めた時刻、直近の作り直しの時刻、音が戻らないまま作り直した回数。
+    private var silentSince: TimeInterval?
+    private var lastSilentRecovery: TimeInterval = 0
+    private var silentRecoveries = 0
+    // 入力がデジタル無音（サンプルがすべて 0）のまま続いたら、エンジンを作り直すまでの秒。こちらで決めた値で、Apple の文書に値は無い。
+    // 返答の再生中の入力の peak は、ビルド 589 のログで、無音の USB マイクが 20:00:55〜20:03:46 UTC の 29 件すべて -160 dB（0 のサンプル）、
+    // 正常なマイクは雑音でも -60 dBFS 前後で、0 だけが 3 秒続くことは無かったので、その 3 秒にする。
+    private static let silentInputSeconds: TimeInterval = 3
+    // 作り直しの間隔の下限。作り直しても無音のとき、作り直しを繰り返して経路の変更の通知を起こし続けないため。
+    private static let silentRecoveryIntervalSeconds: TimeInterval = 10
     // Item 47: 返答の音声が鳴っている間に SpeechAnalyzer に渡さなかった音声の区間（全体の時間軸の秒）と、いまの再生の間の合計。
     // lock の中で触る。
     private var withheld: [(start: Double, end: Double)] = []
@@ -450,6 +464,10 @@ final class SrdSpeech: @unchecked Sendable {
             abandonStalledFinish()
             lock.lock()
             let level = peak > 0 ? 20 * log10(peak) : -160
+            let tapBuffers = inputBuffers
+            let tapPeak = inputPeak
+            inputBuffers = 0
+            inputPeak = 0
             let error = feedError
             if !listening {
                 maxLevelWhileStopped = max(maxLevelWhileStopped, level)
@@ -459,10 +477,57 @@ final class SrdSpeech: @unchecked Sendable {
             lock.unlock()
             let running = await MainActor.run { engine.isRunning }
             emit(NativeEvent(kind: "level", engineRunning: running, levelDb: Double(level)))
+            let now = ProcessInfo.processInfo.systemUptime
+            if running, tapBuffers > 0, tapPeak == 0 {
+                silentSince = silentSince ?? now
+            } else {
+                silentSince = nil
+                if tapPeak > 0 {
+                    silentRecoveries = 0
+                }
+            }
+            if let since = silentSince, now - since >= Self.silentInputSeconds, now - lastSilentRecovery >= Self.silentRecoveryIntervalSeconds {
+                lastSilentRecovery = now
+                silentSince = nil
+                silentRecoveries += 1
+                let attempt = silentRecoveries
+                await MainActor.run {
+                    recoverSilentInput(attempt)
+                }
+            }
             if let error {
                 emit("error", error)
             }
         }
+    }
+
+    // Item 36: エンジンは running で、タップのバッファーも届くのに、サンプルが 0 だけのまま続くとき（ビルド 589 のログで、ELF-MN1 の
+    // 再接続と経路の変更（理由 1、2、3、8）が続いたあと、USBAudio の入力が 20:00:55 UTC から 3 分以上、すべて 0 のままだった。その間、
+    // SpeechAnalyzer は無音から「あ」の 1 文字だけを返し、確定しなかった）。エンジンが止まっていないので、restartEngineIfStopped は
+    // 働かない。そこで、エンジンとタップを作り直す。2 回続けて音が戻らなければ、音声のセッションも有効にし直す。
+    // Apple の文書に、入力が 0 のまま続く状態の検出や復帰の手順は無い。AVAudioEngine の再作成と AVAudioSession の無効化と有効化は、
+    // 文書にある操作（AVAudioEngine の stop と新しいインスタンス、setActive）の組み合わせで、効果は実機で確認する。
+    // メインスレッドで呼ぶ。
+    private func recoverSilentInput(_ attempt: Int) {
+        // 割り込みの最中（電話など）は、システムが入力を止めているので作り直さない。
+        guard UIApplication.shared.applicationState == .active, interruption == .none else { return }
+        let session = AVAudioSession.sharedInstance()
+        let again = attempt >= 2
+        emit(NativeEvent(kind: "engine", text: "入力のサンプルが 0 だけのまま \(Int(Self.silentInputSeconds)) 秒続いたので、エンジンを作り直す（\(attempt) 回目、セッションも有効にし直す \(again)）: \(Self.describe(session))", engineRunning: engine.isRunning))
+        engine.inputNode.removeTap(onBus: 0)
+        engine.stop()
+        voiceEnabledFor = nil
+        engine = AVAudioEngine()
+        observeConfigurationChange(session)
+        if again {
+            do {
+                try session.setActive(false, options: .notifyOthersOnDeactivation)
+            } catch {
+                emit("session", "入力が無音のままなので、セッションを無効にしようとして失敗した: \(error)")
+            }
+            sessionActive = false
+        }
+        restartEngineIfStopped("入力が無音")
     }
 
     // 前面にあってエンジンが止まっていれば、マイクのタップを付け直してエンジンを起動する。メインスレッドで呼ぶ。
@@ -1100,7 +1165,9 @@ final class SrdSpeech: @unchecked Sendable {
 
     private func feed(_ buffer: AVAudioPCMBuffer) {
         var bufferPeak: Float = 0
+        var peakMeasured = false
         if let samples = buffer.floatChannelData?[0] {
+            peakMeasured = true
             for i in 0..<Int(buffer.frameLength) {
                 bufferPeak = max(bufferPeak, abs(samples[i]))
             }
@@ -1118,6 +1185,10 @@ final class SrdSpeech: @unchecked Sendable {
         lock.lock()
         if replyPlayingSince != nil {
             replyPeak = max(replyPeak, bufferPeak)
+        }
+        if peakMeasured {
+            inputBuffers += 1
+            inputPeak = max(inputPeak, bufferPeak)
         }
         var converted: (buffer: AVAudioPCMBuffer, startFrame: Int64)?
         // Item 58: 音の判定に渡す音声。ミュート中と試し聞き中は渡さない。返答の再生中も渡し、その結果は「返答の再生と重なる」を付けてログに出す（Item 36）。
