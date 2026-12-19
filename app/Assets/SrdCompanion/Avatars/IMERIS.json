@@ -85,7 +85,6 @@
       "loopFacial": "Assets/VRSuya/More-AFK/Phone/Animation/AFK_MA/VRSuya_More-AFK_Phone_Loop_Facial.anim",
       "outroFacial": "Assets/VRSuya/More-AFK/Phone/Animation/AFK_MA/VRSuya_More-AFK_Phone_Outro_Facial.anim",
       "facialRenames": [{ "before": "照れ", "after": "頬染め" }],
-      "facialRemoves": ["ウィンク", "ウィンク右", "ウィンク２", "ｳｨﾝｸ２右", "にっこり", "にこり", "笑い"],
       "prefab": "Assets/VRSuya/More-AFK/Phone/Prefab/VRSuya_More-AFK_Phone_IMERIS.prefab",
       "props": ["RightHand", "Offset"],
       "materialSets": [
@@ -97,7 +96,7 @@
           ]
         }
       ],
-      "doze": false,
+      "doze": true,
       "releaseLookAt": true,
       "groundBone": "Offset/BeanBag/Armature/BeanBag_Root",
       "loopDrop": 0.438,

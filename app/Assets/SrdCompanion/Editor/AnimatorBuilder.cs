@@ -204,7 +204,7 @@ namespace SrdCompanion.Editor
             {
                 var shape = binding.propertyName.Substring("blendShape.".Length);
                 var rename = activity.facialRenames.FirstOrDefault(r => r.before == shape);
-                var blink = BlinkShapes.Contains(shape) || activity.facialRemoves.Contains(shape);
+                var blink = BlinkShapes.Contains(shape);
                 if (!blink && rename == null) continue;
                 var curve = AnimationUtility.GetEditorCurve(copy, binding);
                 AnimationUtility.SetEditorCurve(copy, binding, null);
@@ -214,7 +214,7 @@ namespace SrdCompanion.Editor
             var path = $"{SceneBuilder.GeneratedDirectory}/{clip.name}_Facial.anim";
             AssetDatabase.DeleteAsset(path);
             AssetDatabase.CreateAsset(copy, path);
-            Debug.Log($"[AnimatorBuilder] {clip.name}: まばたきと目を閉じる曲線 {removed} 本を外し、名前を {activity.facialRenames.Length} 件置き換えた複製を作った");
+            Debug.Log($"[AnimatorBuilder] {clip.name}: まばたきの曲線 {removed} 本を外し、名前を {activity.facialRenames.Length} 件置き換えた複製を作った");
             return copy;
         }
 

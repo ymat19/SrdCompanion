@@ -61,9 +61,6 @@ namespace SrdCompanion
             // 表情のクリップの BlendShape の名前を、アバターの名前に替える（VRSuya の IMERIS 用プレハブの Modular Avatar
             // Animation Clip Blendshape Rename と同じ値）。
             public BlendShapeRename[] facialRenames = Array.Empty<BlendShapeRename>();
-            // 表情のクリップから外す BlendShape（Body の MMD の名前）。目を閉じる曲線を外して、スマホを見ている間に目を閉じないようにする
-            // （オーナーの「スマホいじってる時に目閉じてるのおかしいだろ」）。まばたき（まばたき、まばたき2）は、これに書かなくても外す。
-            public string[] facialRemoves = Array.Empty<string>();
             // 家具のクリップが動かす木の名前（アバターのルートからのパス。VRSuya の Working、Drinking、Sleeping。phone は
             // スマホの RightHand とビーズクッションの Offset の 2 つ）。
             public string[] props = Array.Empty<string>();

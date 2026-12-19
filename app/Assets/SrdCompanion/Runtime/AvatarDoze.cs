@@ -4,7 +4,7 @@ using UnityEngine.Events;
 
 namespace SrdCompanion
 {
-    // 座っているアクティビティ（work。phone は、スマホを見ている間に目を閉じないよう、うとうとしない）の Loop の途中で、うとうとする（Item 82）。VRSuya の「すやすや〜アニメーション〜」は、
+    // 座っているアクティビティ（phone と work）の Loop の途中で、うとうとする（Item 82）。VRSuya の「すやすや〜アニメーション〜」は、
     // 時間が経つと、アバターが姿勢を保ったまま、すっと眠る。その表情のクリップ（Sleeping_Animation の 50 と 100、WakeUp の 50 と 100）を、
     // Animator の Doze のレイヤー（AnimatorBuilder.AddDozeLayer。BlendShape だけを動かす）で再生する。VRChat のメニューの設定
     // （時間、強さ、起きる条件）は、アプリにある状態（アクティビティの長さ、話しかけられたこと）に置き換える。
