@@ -5,15 +5,15 @@
       "clips": [
         {
           "name": "idle",
-          "clip": "Assets/AnimeGirlIdleAnimations/Animations/01_Idles/AGIA_Idle_generic_01.fbx"
-        },
-        {
-          "name": "idle_calm",
           "clip": "Assets/AnimeGirlIdleAnimations/Animations/01_Idles/AGIA_Idle_calm_02_hands_on_front.fbx"
         },
         {
-          "name": "idle_hands_on_back",
-          "clip": "Assets/AnimeGirlIdleAnimations/Animations/01_Idles/AGIA_Idle_calm_01_hands_on_back.fbx"
+          "name": "idle_waist",
+          "clip": "Assets/AnimeGirlIdleAnimations/Animations/01_Idles/AGIA_Idle_classy_01_left_hand_on_waist.fbx"
+        },
+        {
+          "name": "idle_chest",
+          "clip": "Assets/AnimeGirlIdleAnimations/Animations/01_Idles/AGIA_Idle_brave_01_hand_on_chest.fbx"
         }
       ]
     },
@@ -243,7 +243,7 @@
     },
     {
       "name": "listen",
-      "clip": "Assets/AnimeGirlIdleAnimations/Animations/01_Idles/AGIA_Idle_calm_01_hands_on_back.fbx",
+      "clip": "Assets/AnimeGirlIdleAnimations/Animations/01_Idles/AGIA_Idle_concern_01_right_hand_front.fbx",
       "layer": false
     }
   ],
