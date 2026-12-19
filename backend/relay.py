@@ -42,7 +42,8 @@ RESEARCH_MODES = {
         # Exa の MCP サーバーは web_fetch_exa も出す。WebFetch と役割が重なり、Claude が使い分けに迷うので、ツールの一覧から外す
         # （Agent SDK の README の「To block specific tools, use disallowed_tools」）。
         "disallowed_tools": ["mcp__exa__web_fetch_exa"],
-        "mcp_servers": {"exa": {"type": "http", "url": "https://mcp.exa.ai/mcp"}},
+        # EXA_API_KEY があれば URL の exaApiKey に付ける（OpenCode の exa.ts も、キーがあれば同じ形で付ける）。無ければキー無しで接続する。
+        "mcp_servers": {"exa": {"type": "http", "url": "https://mcp.exa.ai/mcp" + (f"?exaApiKey={os.environ['EXA_API_KEY']}" if os.environ.get("EXA_API_KEY") else "")}},
         # Claude Code は、options.mcpServers の HTTP のサーバーが接続するか失敗するまで、最初のターンを待たせる（Agent SDK の
         # ドキュメントの Connection timing。失敗までは MCP_TIMEOUT の 30 秒）。Exa が応答しないと、雑談でも 30 秒待つので、
         # 待たずに始め、接続できていないターンは Exa の検索なしで答えさせる。

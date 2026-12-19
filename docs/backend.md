@@ -400,7 +400,7 @@ C2 は、20 回とも web_search_exa を 1 回だけ使って答え、WebFetch �
 
 #### Exa が使えないとき（Item 63）
 
-relay は、Exa の MCP サーバー（https://mcp.exa.ai/mcp ）に API キーを付けずに接続する。キー無しで使える上限、将来の有料化、提供の終了は確認していない。Exa が使えなくなっても、relay は自動では websearch に切り替えない。
+relay は、EXA_API_KEY があれば、Exa の MCP サーバー（https://mcp.exa.ai/mcp ）の URL に exaApiKey として付けて接続する。無ければ付けずに接続する。キー無しで使える上限、将来の有料化、提供の終了は確認していない。Exa が使えなくなっても、relay は自動では websearch に切り替えない。
 
 2026-12-18 10:04〜10:09 JST に、ローカルで、relay のコンテナの extra_hosts で mcp.exa.ai の向き先を変え、Exa に接続できない状態を作って測った（雑談 3 問と調べる質問 3 問を、6 秒間隔で新しい会話で送った）。
 
@@ -522,6 +522,7 @@ OpenCode の `docs/`、`scripts/`、skills、`memory/projects/` は作らない�
 |---|---|---|
 | ANIWAFFLE_API_KEY | api（音声合成と起動時の確認） | 1Password の SrdCompanion / Aniwaffle / api_key |
 | CLAUDE_CODE_OAUTH_TOKEN | relay（Claude Code） | 1Password の SrdCompanion / Claude Code |
+| EXA_API_KEY | relay（Exa の MCP サーバーの URL に exaApiKey として付ける） | 1Password の SrdCompanion / Exa API key |
 | APP_TOKEN | api（アプリとの Bearer）、アプリ | 1Password の SrdCompanion / Backend app token / password |
 | LLM_MODEL | api が relay に指定するモデル。sonnet | compose.yaml |
 | RELAY_CHECK_MODEL | relay の起動時の確認に使うモデル。haiku | compose.yaml |
