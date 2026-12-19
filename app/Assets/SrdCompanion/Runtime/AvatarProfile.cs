@@ -72,6 +72,9 @@ namespace SrdCompanion
             public bool doze;
             // 家具のクリップが持ち上げる骨（アバターのルートからのパス）。持ち上がった分だけ、PropGrounding がアバターのルートを下げる。
             public string groundBone;
+            // groundBone が Loop で持ち上がる高さ（m）。ルートを下げる量の上限にする。Outro では骨がこれより大きく動き、ルートを
+            // 1.5 m 下げて、靴が床の下へ入った（Item 82）。
+            public float loopDrop;
             // true なら、アバターのルートを椅子の SeatPoint に置く（AvatarSeat）。
             public bool seated;
             // true なら、LookAtIK の重みを 0 にし、頭と背骨をクリップのままにする（AvatarLookAt）。

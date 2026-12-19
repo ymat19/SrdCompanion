@@ -15,16 +15,22 @@ namespace SrdCompanion
     {
         [SerializeField] TextAsset profile;
 
+        // いまルートを下げている量（m）。床の高さは、この分だけルートの原点より下になる（AvatarGrounding が靴の床を決めるのに使う）。
+        public float Lowered => applied;
+
         Transform root;
         Transform bone;
         float rest;
+        float limit;
         float applied;
 
         // AvatarBootstrap.AvatarReady から受ける。Animator が最初に評価する前なので、骨は家具のプレハブの位置にある。
         public void Setup(GameObject avatar)
         {
             root = avatar.transform;
-            var path = AvatarProfile.Parse(profile.text).Sequences.Select(a => a.groundBone).FirstOrDefault(p => !string.IsNullOrEmpty(p));
+            var activity = AvatarProfile.Parse(profile.text).Sequences.FirstOrDefault(a => !string.IsNullOrEmpty(a.groundBone));
+            var path = activity?.groundBone;
+            limit = activity?.loopDrop ?? 0f;
             bone = path == null ? null : root.Find(path);
             if (bone == null) return;
             rest = root.InverseTransformPoint(bone.position).y;
@@ -35,7 +41,7 @@ namespace SrdCompanion
         {
             if (bone == null) return;
             // ルートの子の座標で測るので、ルートを下げても値は変わらない。
-            var shift = Mathf.Max(0f, root.InverseTransformPoint(bone.position).y - rest) * root.lossyScale.y;
+            var shift = Mathf.Clamp(root.InverseTransformPoint(bone.position).y - rest, 0f, limit) * root.lossyScale.y;
             if (Mathf.Approximately(shift, applied)) return;
             root.position += Vector3.up * (applied - shift);
             applied = shift;

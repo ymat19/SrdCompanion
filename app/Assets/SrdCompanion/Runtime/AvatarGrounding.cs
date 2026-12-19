@@ -23,6 +23,10 @@ namespace SrdCompanion
         // 床から 0.1 cm 浮いている。
         const float Clearance = 0.001f;
 
+        // phone の間にルートを下げている量。床はルートの原点ではなく、その分だけ下になる。これを見ないと、ルートを下げている間に
+        // 靴がルートの原点まで持ち上げられ、床より下に入る（Item 82。オーナーの「足が床にめり込んでる」）。
+        [SerializeField] PropGrounding propGrounding;
+
         Transform root;
         Transform hips;
         SkinnedMeshRenderer[] shoes = System.Array.Empty<SkinnedMeshRenderer>();
@@ -72,7 +76,8 @@ namespace SrdCompanion
                 var toRoot = root.worldToLocalMatrix * renderer.transform.localToWorldMatrix;
                 foreach (var v in vertices) lowest = Mathf.Min(lowest, toRoot.MultiplyPoint3x4(v).y);
             }
-            if (lowest < Clearance) hips.position += root.TransformVector(Vector3.up * (Clearance - lowest));
+            var floor = (propGrounding != null ? propGrounding.Lowered / root.lossyScale.y : 0f) + Clearance;
+            if (lowest < floor) hips.position += root.TransformVector(Vector3.up * (floor - lowest));
         }
 
         void OnDestroy()

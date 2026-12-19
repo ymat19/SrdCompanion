@@ -99,6 +99,7 @@
       "doze": true,
       "releaseLookAt": true,
       "groundBone": "Offset/BeanBag/Armature/BeanBag_Root",
+      "loopDrop": 0.438,
       "constraints": [
         {
           "path": "RightHand",
