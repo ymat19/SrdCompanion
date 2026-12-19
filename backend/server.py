@@ -20,7 +20,8 @@ from aiavatar.sts.stt.base import SpeechRecognizerDummy
 from aiavatar.sts.tts.openai import OpenAISpeechSynthesizer
 from aiavatar.sts.tts.router import SpeechSynthesizerRouter
 from aiavatar.sts.vad import SpeechDetectorDummy
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI, HTTPException
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from sentry_setup import init_sentry
 
@@ -66,7 +67,9 @@ FACE_TO_EMOTION_TAG = {
 # アプリを開いたあと、アバターの表示が済んだ時点の合図で、" last=<前回の会話からの秒>" を付ける。長い合図と起動の合図は短い合図で
 # 始まるので、1 つの正規表現で照合する。ポモドーロのフェーズが替わったとき（Item 82）の合図 "$pomodoro_break"、
 # "$pomodoro_long_break"、"$pomodoro_focus"、"$pomodoro_start" も同じ正規表現で照合する（人の状態は付かず、設定の値 focus、rest、cycles と、今日終えた集中の回数 done が付く）。
-PROACTIVE_SIGNAL_PATTERN = re.compile(r"\$(?:proactive(_long|_startup)?|(pomodoro_(?:start|break|long_break|focus)))((?: [a-z]+=\d+)*)")
+# リマインダーの時刻になったときの合図 "$reminder id=<登録の ID> due=<予定の時刻の epoch 秒> late=<遅れた秒>"（Item 85）と、人が戻ったときの
+# 再通知の "$reminder id=<ID> due=<同じ回> repeat=1" も、同じ正規表現で照合する。人の状態は、$proactive と同じ present と absent で付き、いないときは away=1 が付く。
+PROACTIVE_SIGNAL_PATTERN = re.compile(r"\$(?:proactive(_long|_startup)?|(pomodoro_(?:start|break|long_break|focus))|(reminder))((?: [a-z]+=\d+)*)")
 # 人が来てからこの秒以内なら、「いま来たところ」として LLM に伝える。
 ARRIVED_WITHIN_SECONDS = 60
 PROACTIVE_PROMPT = (Path(__file__).parent / "proactive.md").read_text().strip()
@@ -79,6 +82,9 @@ PROACTIVE_STARTUP_TEMPLATE = (Path(__file__).parent / "proactive_startup.md").re
 # 2〜3 回を時事にする値として 3 分の 1 にした。
 NEWS_PROBABILITY = 1 / 3
 PROACTIVE_NEWS_TEMPLATE = (Path(__file__).parent / "proactive_news.md").read_text().strip()
+REMINDER_TEMPLATE = (Path(__file__).parent / "reminder.md").read_text().strip()
+# 予定の時刻より、この秒以上遅れて話すときは、遅れたことを LLM に伝える。
+REMINDER_LATE_SECONDS = 60
 POMODORO_TEMPLATES = {
     name: (Path(__file__).parent / f"{name}.md").read_text().strip()
     for name in ("pomodoro_start", "pomodoro_break", "pomodoro_long_break", "pomodoro_focus")
@@ -307,6 +313,37 @@ def attach_interruption_context(request) -> None:
         logger.info(f"interruption context: unanswered {len(unanswered or '')} chars, heard {len(heard or '')} chars")
 
 
+async def reminder_prompt(params: dict[str, int]) -> str:
+    # relay は、取り消された登録を返さない。AIAvatarKit の on_before_llm には要求を取り消す手段が無いので（pipeline.py は、フックのあと
+    # 必ず LLM を呼ぶ）、アプリが送る直前に一覧を取得して、取り消し済みの合図を送らない。ここに来るのは、その確認の直後に取り消された場合だけ。
+    reminder_id, due = str(params.get("id", "")), params.get("due", 0)
+    item = None
+    try:
+        async with httpx.AsyncClient(timeout=3) as client:
+            found = await client.get(f"{RELAY_URL}/reminders/{reminder_id}")
+            if found.status_code != 404:
+                found.raise_for_status()
+                item = found.json()
+            # 保存してから LLM に渡すので、同じ回を 2 回話さない。人が戻ったときの再通知（repeat=1）は、同じ回なので保存しない。
+            if item and not params.get("repeat"):
+                (await client.post(f"{RELAY_URL}/reminders/{reminder_id}/fired", json={"due": due})).raise_for_status()
+    except httpx.HTTPError as e:
+        logger.warning("reminder: relay failed: %r", e)
+    now = datetime.now(JST)
+    if item is None:
+        return "（これは利用者の発言ではない。リマインダーの時刻になったが、その登録はすでに取り消されている。リマインダーとしては話さず、短く自然な一言だけ返す。）"
+    late = params.get("late", 0)
+    if params.get("repeat"):
+        timing = f"{datetime.fromtimestamp(due, JST):%H:%M} の時刻には、利用者が ELF-MN1 の前にいなかったので、伝えそびれている。いま戻ってきたので、「さっきの件」として、もう一度だけ伝える。"
+    elif late >= REMINDER_LATE_SECONDS:
+        timing = f"予定は {datetime.fromtimestamp(due, JST):%H:%M} だったので、{describe_elapsed(timedelta(seconds=late))}遅れている。遅れたことに触れてよい。"
+    else:
+        timing = ""
+    # 人がいない（away=1）ときは、人が戻ったときの再通知があるので、短く話す。人の状態が無い（ELF-MN1 に接続していない）ときは、人がいるものとして扱う。
+    line = "利用者は ELF-MN1 の前にいないかもしれないので、ごく短く伝える。" if params.get("away") else presence_line(params.get("present"), params.get("absent"))
+    return REMINDER_TEMPLATE.format(current_time=now.strftime("%Y年%m月%d日 %H:%M"), text=item["text"], timing_line=timing, presence_line=line)
+
+
 @sts.on_before_llm(channels=[CHANNEL])
 async def replace_proactive_signal(request) -> None:
     # アプリの ProactiveSpeech が、利用者の発話が無い間に送る合図（Open-LLM-VTuber の ai-speak-signal と同じ方式）。
@@ -316,9 +353,13 @@ async def replace_proactive_signal(request) -> None:
     if not text:
         return
     signal = PROACTIVE_SIGNAL_PATTERN.fullmatch(text)
+    if signal and signal.group(3):
+        # リマインダーの合図も、ポモドーロと同じく、利用者の発言にも自発的な発話の回数にも数えない。
+        request.text = await reminder_prompt({k: int(v) for k, v in re.findall(r"(\w+)=(\d+)", signal.group(4))})
+        return
     if signal and signal.group(2):
         # ポモドーロの合図は、利用者の発言ではなく、利用者への自発的な発話の回数にも数えない。
-        params = {k: int(v) for k, v in re.findall(r"(\w+)=(\d+)", signal.group(3))}
+        params = {k: int(v) for k, v in re.findall(r"(\w+)=(\d+)", signal.group(4))}
         done = params.get("done", 0)
         request.text = POMODORO_TEMPLATES[signal.group(2)].format(
             current_time=datetime.now(JST).strftime("%Y年%m月%d日 %H:%M"),
@@ -329,7 +370,7 @@ async def replace_proactive_signal(request) -> None:
         )
         return
     if signal:
-        params = {k: int(v) for k, v in re.findall(r"(\w+)=(\d+)", signal.group(3))}
+        params = {k: int(v) for k, v in re.findall(r"(\w+)=(\d+)", signal.group(4))}
         line = presence_line(params.get("present"), params.get("absent"))
         if signal.group(1) == "_startup":
             # 利用者が開いたアプリの最初の発話なので、返事をしていない回数には数えない。
@@ -340,7 +381,7 @@ async def replace_proactive_signal(request) -> None:
     else:
         # 合図以外は利用者の要求。合図の直後（merge_request_threshold の 3.0 秒以内）に利用者が話すと、前の要求の文と
         # つながって合図が残るので、除いて利用者の発話だけを渡す。
-        if "$proactive" in text or "$pomodoro_" in text:
+        if "$proactive" in text or "$pomodoro_" in text or "$reminder" in text:
             request.text = PROACTIVE_SIGNAL_PATTERN.sub("", text).strip()
         attach_interruption_context(request)
         last_user_request_at = datetime.now(JST)
@@ -377,6 +418,17 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(lifespan=lifespan)
 app.include_router(aiavatar.get_api_router())
+
+
+@app.get("/reminders")
+async def get_reminders(credentials: HTTPAuthorizationCredentials = Depends(HTTPBearer(auto_error=False))) -> list[dict]:
+    # アプリが、時刻のチェックと、ローカル通知の予約のために取得する。認証は、AIAvatarKit の API と同じ app_token。
+    if not credentials or credentials.scheme.lower() != "bearer" or not secrets.compare_digest(credentials.credentials, app_token):
+        raise HTTPException(401, "Invalid API key")
+    async with httpx.AsyncClient(timeout=5) as client:
+        response = await client.get(f"{RELAY_URL}/reminders")
+    response.raise_for_status()
+    return response.json()
 
 
 @app.get("/health")

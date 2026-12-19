@@ -18,6 +18,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
+import reminders
 from sentry_setup import init_sentry
 
 logger = logging.getLogger("uvicorn.error")
@@ -67,7 +68,10 @@ FILES_DIR = os.environ.get("RELAY_FILES") or str(Path(workdir).parent / "files")
 MEMORY_DIR = os.path.join(FILES_DIR, "memory")
 os.makedirs(MEMORY_DIR, exist_ok=True)
 MEMORY_STATE = Path(FILES_DIR).parent / "memory-state.json"
+# リマインダー（Item 85）の保存先も、再起動をまたぐボリュームの下に置く。
+reminders.path = Path(FILES_DIR).parent / "reminders.json"
 MEMORY_TOOLS = ["Read", "Write", "Edit", "Glob", "Grep", "Bash"]
+LOCAL_TOOLS = [*MEMORY_TOOLS, *reminders.TOOL_NAMES]
 # allowed_tools の path は、// で始めると絶対パスになる（Claude Code の Permissions）。Write は Edit の rule に、Glob と Grep は
 # Read の rule に従う。許可の無いツールは、承認を求める相手がいないので拒否される。
 MEMORY_ALLOWED = [f"Read(/{FILES_DIR}/**)", f"Edit(/{FILES_DIR}/**)", f"Bash(rm {FILES_DIR}/*)"]
@@ -221,7 +225,9 @@ def conversation_options() -> dict:
     """
     options = {k: v for k, v in RESEARCH_OPTIONS.items() if k != "max_turns"}
     options["tools"] = [*options.get("tools", []), *MEMORY_TOOLS]
-    options["allowed_tools"] = [*options.get("allowed_tools", []), *MEMORY_ALLOWED]
+    options["allowed_tools"] = [*options.get("allowed_tools", []), *MEMORY_ALLOWED, *reminders.TOOL_NAMES]
+    # リマインダーのツール（Item 85）は、Web を調べるかと無関係に、どのモードでも渡す。
+    options["mcp_servers"] = {**options.get("mcp_servers", {}), reminders.SERVER_NAME: reminders.server()}
     return options
 
 
@@ -511,8 +517,8 @@ async def answer(system: str, prompt: str, model: str, conversation: str | None 
                                 memory_started = None
                             yield event["delta"]["text"]
                         elif (event.get("type") == "content_block_start" and event["content_block"].get("type") == "tool_use"
-                              and event["content_block"].get("name") in MEMORY_TOOLS):
-                            # 記憶を読み書きするツールは、調べ物ではないので、身振りと前置きを出さない。
+                              and event["content_block"].get("name") in LOCAL_TOOLS):
+                            # 記憶とリマインダーのツールは、調べ物ではないので、身振りと前置きを出さない。
                             memory_started = time.monotonic()
                             logger.info("memory: started (%s)", event["content_block"].get("name"))
                         elif (event.get("type") == "content_block_start" and not researching
@@ -811,6 +817,29 @@ async def chat_completions(request: ChatRequest):
                 await texts.aclose()
 
     return StreamingResponse(stream(), media_type="text/event-stream")
+
+
+@app.get("/reminders")
+def get_reminders() -> list[dict]:
+    return [reminders.view(i) for i in reminders.active(reminders.load())]
+
+
+@app.get("/reminders/{reminder_id}")
+def get_reminder(reminder_id: str) -> dict:
+    # 話し終えた 1 回きりの登録も返す。人が戻ったときの再通知（repeat=1）が、話す内容を引く。
+    item = reminders.find(reminder_id)
+    if item is None:
+        raise HTTPException(404, "no such reminder")
+    return item
+
+
+class Fired(BaseModel):
+    due: int
+
+
+@app.post("/reminders/{reminder_id}/fired")
+def post_reminder_fired(reminder_id: str, body: Fired) -> dict:
+    return {"recorded": reminders.fired(reminder_id, body.due)}
 
 
 @app.get("/health")

@@ -517,6 +517,22 @@ OpenCode の `docs/`、`scripts/`、skills、`memory/projects/` は作らない�
 
 2026-12-19 のローカルでの確認では、「名前は〜」と話した会話で /data/files/memory/ にファイルが書かれ、context_id を付けない次の会話で名前を答えた。記憶を読む回の、ツールを使い始めてから次の文までは 1.6〜2.0 秒だった。状態ファイルの `last` を 2 日前にして relay を再起動すると、整理が 4.9 秒で success になり、`last` が進んだ。
 
+### リマインダーとタイマー（Item 85）
+
+登録、一覧、取り消しは、relay の Claude のツール reminder_add、reminder_list、reminder_cancel（Claude Agent SDK の `create_sdk_mcp_server` と `@tool`）で行う。時刻の計算は Claude にさせず、ツールが relay の時計（TZ=Asia/Tokyo）で行う。繰り返しは、RFC 5545 の RRULE のうち、FREQ=DAILY と FREQ=WEEKLY に、BYDAY、BYHOUR、BYMINUTE を付けたものに限り、次の時刻を python-dateutil の `rrule` で計算する。ChatGPT Tasks の daily と weekly に倣う。
+
+| 項目 | 設定 |
+|---|---|
+| 保存場所 | relay のボリューム sessions の /data/reminders.json。一時ファイルに書いて置き換える |
+| 件数 | 有効な登録は 10 件まで。ChatGPT Tasks は有効なタスクを 3〜15 件に限り、iOS は保留できるローカル通知を 64 件に限るので、収まる件数にした |
+| ツール | どのモード（RELAY_RESEARCH）でも渡す。調べ物の身振りと前置きは、記憶のツールと同じく出さない |
+| relay のエンドポイント | GET /reminders（有効な登録の一覧）、GET /reminders/{id}（話し終えた 1 回きりの登録も、24 時間は返す）、POST /reminders/{id}/fired（話した回を保存し、1 回きりなら一覧から外し、繰り返しなら次の回へ進める。同じ回が 2 回来ても何もしない）。api だけが呼ぶ |
+| api のエンドポイント | GET /reminders。relay の GET /reminders を中継する。認証は app_token（Bearer） |
+| 合図 | `$reminder id=<ID> due=<予定の時刻の epoch 秒> late=<遅れた秒>`。人の状態は `$proactive` と同じ present と absent で付き、人がいないときは away=1 が付く。人が戻ったときの再通知は repeat=1 で、保存しない。server.py の replace_proactive_signal が、reminder.md の本文に置き換え、relay の fired を呼んでから LLM に渡す |
+| 取り消し済みの合図 | AIAvatarKit の on_before_llm には要求を取り消す手段が無い。アプリが送る直前に一覧を取得し直して送らない。確認の直後に取り消された場合だけ、api が「取り消されている」と LLM に伝える |
+
+ログには、ID、next_at、rrule だけを出す。リマインダーの内容は、ログにも Sentry にも出さない。
+
 ## 設定とシークレット
 
 | 名前 | 使う所 | 値の置き場 |
