@@ -8,7 +8,7 @@ namespace SrdCompanion
     // 着ているルームウェアの outfits[].toggles（Item 81）を、服装の設定の画面（CompanionScreen の Tray）のスイッチで切り替える。
     // あいかわらぼのルームウェアは、VRChat で PhysBone を掴んで動かし、Animator Controller（relax_RoomWear.controller）の状態が .anim
     // （ブレンドシェイプ、メッシュの表示、ParentConstraint の重み）を再生する。見た目を変えるのは .anim だけなので、PhysBone は再現せず、
-    // スイッチの入り切りで同じ変化を起こす。時間は .anim の値である（へそ出し 0.5 秒、短パンの重み 0.083 秒、ぱんつの紐 1 秒）。
+    // スイッチの入り切りで同じ変化を起こす。時間は .anim の値である（へそ出し 0.5 秒、短パンの重み 0.083 秒）。
     // 画面のドラッグで掴む方式は、実機で動かなかったので使わない（オーナーの指示）。作者の Animator Controller と .anim を使わないのは、
     // .anim のパスがプレハブのルートからの相対で、Modular Avatar の Merge Animator が書き換える前提であり、VRM の階層
     // （bake、リネーム、色違いの複製）と一致しないためである。
@@ -41,7 +41,7 @@ namespace SrdCompanion
         readonly List<Toggle> toggles = new();
 
         // 設定の画面に出す、いまの服のスイッチ（id、名前、いまの値）。
-        public IReadOnlyList<(string id, string label, bool analog, float value)> Items => toggles.Select(t => (t.def.id, t.def.label, t.def.analog, t.value)).ToList();
+        public IReadOnlyList<(string id, string label, bool value)> Items => toggles.Select(t => (t.def.id, t.def.label, t.value > 0.5f)).ToList();
 
         // AvatarBootstrap.AvatarReady から受ける。CompanionScreen.SetOutfits のあとに呼ばれるので、いまの服から始める。
         public void Setup(GameObject avatarObject)

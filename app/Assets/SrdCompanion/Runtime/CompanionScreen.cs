@@ -822,7 +822,7 @@ namespace SrdCompanion
 
         // 服の一覧。声の一覧と同じく、Tray に RadioGroup と Radio で出す。行を押したら、その場で着せ替えて保存する。
         // 服の表示を変えるだけで音声に関わらないので、返答と聞き取りは止めない。ルームウェアを着ている間は、一覧の下に、見た目の
-        // スイッチ（へそ出し、短パンおろし、ぱんつの紐。OutfitToggles）を、App UI の Toggle で出す（iOS の設定の、一覧とスイッチを並べる形）。
+        // スイッチ（へそ出し、短パンおろし、メガネ。OutfitToggles）を、App UI の Toggle で出す（iOS の設定の、一覧とスイッチを並べる形）。
         void OpenOutfits()
         {
             var list = new ScrollView(ScrollViewMode.Vertical) { horizontalScrollerVisibility = ScrollerVisibility.Hidden, verticalScrollerVisibility = ScrollerVisibility.Hidden };
@@ -836,21 +836,12 @@ namespace SrdCompanion
                 switches.Add(new Divider());
                 foreach (var item in items)
                 {
-                    if (item.analog)
-                    {
-                        // 0〜1 の量を選ぶ項目は、App UI の TouchSliderFloat（ラベル付きのタッチ向けスライダー）にする。
-                        var slider = new TouchSliderFloat { label = item.label, lowValue = 0f, highValue = 1f, formatString = "P0" };
-                        slider.SetValueWithoutNotify(item.value);
-                        slider.RegisterValueChangedCallback(e => Toggles.Set(item.id, e.newValue));
-                        switches.Add(slider);
-                        continue;
-                    }
                     var toggle = new Toggle { label = item.label };
                     // Toggle の label は、幅の計算が内容より狭くなり、「短パンを下ろす」の最後の 1 字が折り返して、次の行に重なった。
                     // 折り返さないようにし、行の高さは Radio の行と同じにする。
                     toggle.Q(Toggle.labelUssClassName).style.whiteSpace = WhiteSpace.NoWrap;
                     toggle.style.minHeight = 40;
-                    toggle.SetValueWithoutNotify(item.value > 0.5f);
+                    toggle.SetValueWithoutNotify(item.value);
                     toggle.RegisterValueChangedCallback(e => Toggles.Set(item.id, e.newValue ? 1f : 0f));
                     switches.Add(toggle);
                 }
