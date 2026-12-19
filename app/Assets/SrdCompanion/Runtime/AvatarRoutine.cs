@@ -40,6 +40,10 @@ namespace SrdCompanion
         const string BreakSignal = "$pomodoro_break";
         const string LongBreakSignal = "$pomodoro_long_break";
         const string FocusSignal = "$pomodoro_focus";
+        // 始めたとき（作業の内容を聞く）。
+        const string StartSignal = "$pomodoro_start";
+        const string DoneDateKey = "AvatarRoutine.DoneDate";
+        const string DoneCountKey = "AvatarRoutine.DoneCount";
 
         [SerializeField] AIAvatar aiAvatar;
         [SerializeField] ModelController modelController;
@@ -62,6 +66,17 @@ namespace SrdCompanion
         public bool PomodoroActive => pomodoroStart.HasValue;
         // 一時停止の間は、フェーズを数えず、合図も送らない（アバターは、いまのアクティビティの Loop を続ける）。
         public bool PomodoroPaused => pausedAt.HasValue;
+
+        // 今日（端末の日付）終えた集中の回数。日付が替わったら 0 に戻る。
+        public int DoneToday => PlayerPrefs.GetString(DoneDateKey, "") == DateTime.Now.ToString("yyyyMMdd") ? PlayerPrefs.GetInt(DoneCountKey, 0) : 0;
+
+        void AddDone()
+        {
+            PlayerPrefs.SetInt(DoneCountKey, DoneToday + 1);
+            PlayerPrefs.SetString(DoneDateKey, DateTime.Now.ToString("yyyyMMdd"));
+            PlayerPrefs.Save();
+            Debug.Log($"[AvatarRoutine] 集中を終えた。今日 {DoneToday} 回目");
+        }
 
         // 設定ダイアログの初期値。前に選んだ値があればそれ、無ければ IMERIS.json の pomodoro の値。
         public (int focus, int rest, int cycles) PomodoroSetting
@@ -102,6 +117,8 @@ namespace SrdCompanion
         float phaseLeft;
         float phaseLength;
         string pendingSignal;
+        // 始めた直後の最初のフェーズは、集中の合図ではなく、始めたときの合図を送る。
+        bool announceStart;
 
         // AvatarBootstrap.AvatarReady から受ける。待機のモードを登録し終えたあと（AvatarGestures.Register のあと）に呼ぶ。
         public void Setup(GameObject avatar)
@@ -255,6 +272,7 @@ namespace SrdCompanion
             setting = (Mathf.Clamp(setting.focus, FocusRange.min, FocusRange.max), Mathf.Clamp(setting.rest, BreakRange.min, BreakRange.max), Mathf.Clamp(setting.cycles, CycleRange.min, CycleRange.max));
             ApplySetting(setting);
             PlayerPrefs.SetString(PomodoroConfigKey, $"{setting.focus},{setting.rest},{setting.cycles}");
+            announceStart = true;
             pomodoroStart = DateTime.UtcNow;
             PlayerPrefs.SetString(PomodoroStartKey, pomodoroStart.Value.Ticks.ToString());
             PlayerPrefs.Save();
@@ -317,8 +335,11 @@ namespace SrdCompanion
         void TickPomodoro()
         {
             if (!pomodoroStart.HasValue) return;
+            var (previousKind, previousIndex) = (phaseKind, phaseIndex);
             var index = UpdatePhase();
             if (index == phaseIndex) return;
+            // 集中を最後まで終えて、続きのフェーズに入った（アプリを閉じていた間に飛んだときは数えない）ら、今日の回数に足す。
+            if (previousIndex >= 0 && previousKind == PhaseKind.Focus && index == previousIndex + 1) AddDone();
             EnterPomodoroPhase(announce: true);
             Apply();
         }
@@ -335,7 +356,15 @@ namespace SrdCompanion
             PlayerPrefs.Save();
             doze.Wake();
             PlanDoze(phaseLeft);
-            if (announce) pendingSignal = phaseKind switch { PhaseKind.Focus => FocusSignal, PhaseKind.Break => BreakSignal, _ => LongBreakSignal };
+            if (announce)
+            {
+                var kindSignal = phaseKind switch { PhaseKind.Focus => FocusSignal, PhaseKind.Break => BreakSignal, _ => LongBreakSignal };
+                // バックエンドが、プロンプトの「25 分」「5 分」「4 回」と、今日終えた集中の回数に埋める値。
+                var arguments = $" focus={Mathf.RoundToInt(p.focusMinutes)} rest={Mathf.RoundToInt(p.breakMinutes)} cycles={p.cycles}";
+                if (announceStart) pendingSignal = StartSignal + arguments;
+                else pendingSignal = kindSignal + arguments + (phaseKind == PhaseKind.Focus ? "" : $" done={DoneToday}");
+                announceStart = false;
+            }
             Debug.Log($"[AvatarRoutine] ポモドーロのフェーズ {index}（{phaseKind}、残り {phaseLeft:F0} 秒）: {current}");
         }
 
