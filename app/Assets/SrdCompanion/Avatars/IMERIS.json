@@ -96,6 +96,7 @@
       ],
       "doze": true,
       "releaseLookAt": true,
+      "groundBone": "Offset/BeanBag/Armature/BeanBag_Root",
       "constraints": [
         {
           "path": "RightHand",

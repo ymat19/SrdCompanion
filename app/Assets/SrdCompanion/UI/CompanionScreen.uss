@@ -27,6 +27,34 @@
     color: var(--appui-color-white);
 }
 
+/* ポモドーロの円形のタイマー。右上の「その他」の下に置く。 */
+.companion-pomodoro {
+    position: absolute;
+    right: var(--appui-sizing-300);
+    top: var(--appui-sizing-800);
+    align-items: center;
+}
+
+/* 円は、CircularProgress の既定では大きさが 0 になるので、入れ物に大きさを与え、円と「1/4」を重ねる。
+   Chill with You の円形のタイマーに倣った経験値で、出典の数値は無い。 */
+.companion-pomodoro__ring {
+    width: 56px;
+    height: 56px;
+}
+
+.companion-pomodoro__fill {
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 0;
+    bottom: 0;
+}
+
+.companion-pomodoro__cycle {
+    color: var(--appui-foregrounds-100);
+    -unity-text-align: middle-center;
+}
+
 .companion-header__action {
     position: absolute;
     right: var(--appui-sizing-300);

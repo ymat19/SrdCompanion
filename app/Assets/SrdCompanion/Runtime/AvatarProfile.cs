@@ -70,6 +70,8 @@ namespace SrdCompanion
             public PropMaterialSet[] materialSets = Array.Empty<PropMaterialSet>();
             // true なら、Loop の途中でうとうとする（AvatarDoze）。
             public bool doze;
+            // 家具のクリップが持ち上げる骨（アバターのルートからのパス）。持ち上がった分だけ、PropGrounding がアバターのルートを下げる。
+            public string groundBone;
             // true なら、アバターのルートを椅子の SeatPoint に置く（AvatarSeat）。
             public bool seated;
             // true なら、LookAtIK の重みを 0 にし、頭と背骨をクリップのままにする（AvatarLookAt）。

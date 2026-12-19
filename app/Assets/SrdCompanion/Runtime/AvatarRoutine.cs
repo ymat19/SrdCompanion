@@ -57,6 +57,13 @@ namespace SrdCompanion
         // ポモドーロの集中の間。ProactiveSpeech が、この間は合図を送らない。
         public bool Focusing => PomodoroActive && phaseKind == PhaseKind.Focus;
         public string Current => current;
+        // いまのフェーズと、その終わりまでの秒（画面の表示が読む）。
+        public PhaseKind PomodoroPhase => phaseKind;
+        public float PomodoroSecondsLeft => phaseLeft;
+        // フェーズの経過の割合（0〜1）と、何回目の集中か（1 から cycles）。休憩は、その前の集中と同じ回にする。
+        public float PomodoroProgress => phaseLength > 0f ? Mathf.Clamp01(1f - phaseLeft / phaseLength) : 0f;
+        public int PomodoroCycle => (int)(phaseIndex / 2 % Mathf.Max(1, settings.pomodoro.cycles)) + 1;
+        public int PomodoroCycles => Mathf.Max(1, settings.pomodoro.cycles);
 
         AvatarProfile settings;
         readonly QuietState quiet = new();
@@ -71,6 +78,7 @@ namespace SrdCompanion
         PhaseKind phaseKind;
         // フェーズの終わりまでの秒。
         float phaseLeft;
+        float phaseLength;
         string pendingSignal;
 
         // AvatarBootstrap.AvatarReady から受ける。待機のモードを登録し終えたあと（AvatarGestures.Register のあと）に呼ぶ。
@@ -226,19 +234,19 @@ namespace SrdCompanion
             var position = elapsed - set * setSeconds;
             for (var i = 0; i < cycles; i++)
             {
-                if (position < focus) return Set(set * cycles * 2 + i * 2, PhaseKind.Focus, focus - position);
+                if (position < focus) return Set(set * cycles * 2 + i * 2, PhaseKind.Focus, focus - position, focus);
                 position -= focus;
                 var last = i == cycles - 1;
                 var length = last ? longRest : rest;
-                if (position < length) return Set(set * cycles * 2 + i * 2 + 1, last ? PhaseKind.LongBreak : PhaseKind.Break, length - position);
+                if (position < length) return Set(set * cycles * 2 + i * 2 + 1, last ? PhaseKind.LongBreak : PhaseKind.Break, length - position, length);
                 position -= length;
             }
-            return Set(set * cycles * 2, PhaseKind.Focus, focus);
+            return Set(set * cycles * 2, PhaseKind.Focus, focus, focus);
         }
 
-        long Set(long index, PhaseKind kind, double left)
+        long Set(long index, PhaseKind kind, double left, float length)
         {
-            (phaseKind, phaseLeft) = (kind, (float)left);
+            (phaseKind, phaseLeft, phaseLength) = (kind, (float)left, length);
             return index;
         }
 

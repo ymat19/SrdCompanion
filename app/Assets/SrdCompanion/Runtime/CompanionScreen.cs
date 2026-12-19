@@ -97,6 +97,13 @@ namespace SrdCompanion
         Image avatarView;
         VisualElement dock;
         Text subtitle;
+        // ポモドーロの間だけ、右上に出す（Item 82）。円の進捗、何回目か、フェーズ、残り時間。
+        VisualElement pomodoroWidget;
+        CircularProgress pomodoroRing;
+        Text pomodoroCycle;
+        Text pomodoroPhase;
+        Text pomodoroTime;
+        string pomodoroShown;
         VisualElement captions;
         ExVisualElement captionPill;
         Text captionText;
@@ -171,11 +178,42 @@ namespace SrdCompanion
             State.SetPhase(PhaseOf(aiAvatar.DialogProcessor.Status));
             ApplySafeArea();
             UpdateCaption();
+            UpdatePomodoroWidget();
             if (Time.realtimeSinceStartup >= nextSummaryAt)
             {
                 nextSummaryAt = Time.realtimeSinceStartup + SummaryInterval;
                 Debug.Log("[SpeechAnalyzer] summary: " + string.Join("  ", State.Diagnostics.Select(d => $"{d.Key} {d.Value}")));
             }
+        }
+
+        // Chill with You の右上の円形のタイマー（円の進捗、「1/2」、「Working」、「00:05:58」）と同じ構成で、
+        // 「集中」「休憩」「長い休憩」と mm:ss を出す。文字は秒が替わったときだけ書き換える。
+        void UpdatePomodoroWidget()
+        {
+            if (pomodoroWidget == null || routine == null) return;
+            var active = routine.PomodoroActive;
+            if (!active)
+            {
+                if (pomodoroShown == null) return;
+                pomodoroShown = null;
+                pomodoroWidget.style.display = DisplayStyle.None;
+                return;
+            }
+            var left = Mathf.CeilToInt(routine.PomodoroSecondsLeft);
+            var phase = routine.PomodoroPhase switch
+            {
+                AvatarRoutine.PhaseKind.Focus => "集中",
+                AvatarRoutine.PhaseKind.Break => "休憩",
+                _ => "長い休憩",
+            };
+            pomodoroRing.value = routine.PomodoroProgress;
+            var text = $"{phase} {left / 60}:{left % 60:00} {routine.PomodoroCycle}/{routine.PomodoroCycles}";
+            if (text == pomodoroShown) return;
+            pomodoroShown = text;
+            pomodoroCycle.text = $"{routine.PomodoroCycle}/{routine.PomodoroCycles}";
+            pomodoroPhase.text = phase;
+            pomodoroTime.text = $"{left / 60}:{left % 60:00}";
+            pomodoroWidget.style.display = DisplayStyle.Flex;
         }
 
         CompanionState.Phase PhaseOf(DialogProcessor.DialogStatus status)
@@ -346,6 +384,27 @@ namespace SrdCompanion
             more = new IconButton("dots-three", () => OpenMenu(more)) { quiet = true, tooltip = "その他" };
             more.AddToClassList("companion-header__action");
             header.Add(more);
+            // ポモドーロの表示。Chill with You と同じ、右上の円形のタイマー（円の進捗、「1/2」、「Working」、「00:05:58」）。「その他」の下に置く。
+            // 端末の画面だけに出し、ELF-MN1 の中には出さない（会話の一覧を出す接続中の端末の画面にも出る）。色は App UI のテーマの色のまま。
+            pomodoroWidget = new VisualElement();
+            pomodoroWidget.AddToClassList("companion-pomodoro");
+            pomodoroWidget.style.display = DisplayStyle.None;
+            // 円の中に「1/4」を重ねるので、円と同じ大きさの入れ物に、円と文字を重ねて置く。
+            var ringBox = new VisualElement();
+            ringBox.AddToClassList("companion-pomodoro__ring");
+            pomodoroRing = new CircularProgress { variant = Unity.AppUI.UI.Progress.Variant.Determinate, size = Size.L };
+            pomodoroRing.AddToClassList("companion-pomodoro__fill");
+            pomodoroCycle = new Text { size = TextSize.S };
+            pomodoroCycle.AddToClassList("companion-pomodoro__fill");
+            pomodoroCycle.AddToClassList("companion-pomodoro__cycle");
+            ringBox.Add(pomodoroRing);
+            ringBox.Add(pomodoroCycle);
+            pomodoroWidget.Add(ringBox);
+            pomodoroPhase = new Text { size = TextSize.S };
+            pomodoroWidget.Add(pomodoroPhase);
+            pomodoroTime = new Text { size = TextSize.M };
+            pomodoroWidget.Add(pomodoroTime);
+            header.Add(pomodoroWidget);
             safeArea.Add(header);
 
             // アバターがいるとき: 顔の上を空け、字幕を下に寄せる（replika-1 の、胸から下の吹き出しの帯）。
