@@ -358,10 +358,6 @@ final class SrdSpeech: @unchecked Sendable {
     // voice processing をやめた理由。有効にできない、有効にすると始められない、形式が 0 のまま、試さない経路で外した、の
     // どれでも入れる。nil でなければ内蔵の経路で試さない。機器の抜き差しの通知で nil に戻す。
     private var voiceDropReason: String?
-    // ELF-MN1 の経路で voice processing をやめた理由。抜き差しの通知でも nil に戻さず、アプリを開き直すまで試さない。
-    // 有効にすること自体が経路を変え、その通知が抜き差しと同じ理由で届くと、voiceDropReason の扱いでは有効と無効を
-    // 繰り返しうる（Item 36 の設計書の 4。未確定）。ELF-MN1 の経路で有効にするのは、起動ごとに最大 1 回にする。
-    private var elfDropReason: String?
     // いま voice processing を有効にしている経路。有効にしたときに入れ、dropVoiceProcessing で nil に戻す。
     private var voiceEnabledFor: VoiceRoute?
     // 音声のセッションを有効にできているか（setCategory と setActive(true) が成功したか）。できていなければ、前面にいて
@@ -492,30 +488,28 @@ final class SrdSpeech: @unchecked Sendable {
         vadResetReason = "エンジンの再起動"
         vadLock.unlock()
         sound.requestReset("エンジンの再起動")
-        // voice processing を試すのは、内蔵の経路と ELF-MN1 の経路（VoiceRoute）だけ。ほかの経路（ELF-MN1 以外の USB と
-        // HDMI、イヤホン、Bluetooth）で使えるかは Apple の文書で確認できておらず、入れる前と同じ動きのままにする。
+        // voice processing を試すのは、内蔵の経路（VoiceRoute.builtIn）で、USBAudio が使えないときだけ。ほかの経路（ELF-MN1、
+        // ELF-MN1 以外の USB と HDMI、イヤホン、Bluetooth）で使えるかは Apple の文書で確認できておらず、入れる前と同じ動きのままにする。
+        // ELF-MN1 の経路（入力が USBAudio）と、USBAudio が使える間の内蔵の経路で試さないのは、VoiceProcessingIO が USBAudio を
+        // 入力にした回が、ビルド 589 のログで 4 件あり、4 件とも 1〜4 秒後に入力が 0 のサンプルだけになったため（Item 36）。
         // 受話口（builtInReceiver）も試さない。defaultToSpeaker を付けているので、返答の声が受話口から出るのは意図した
         // 経路ではなく、そこで有効にしたままにすると、声が受話口から出る状態を保つことになる。
         // 経路の入力か出力が空のあいだ（バックグラウンドから戻った直後など）は、どの経路かをまだ言えないので、
         // 有効にも外しもしない。
         // やめる規則は 1 つ: うまくいかなければ外して始め（入れる前と同じ動き）、理由を覚えて試さない。覚えないと、外すことや
-        // 設定を戻すこと自体が起こす経路の変更で、試すことを繰り返す。有効にした経路から変わったときも外す。ELF-MN1 の経路で
-        // 有効にしたあと、出力が HDMIOutput でなくなった場合も、ここで外す。
+        // 設定を戻すこと自体が起こす経路の変更で、試すことを繰り返す。有効にした経路から変わったときも外す。
         let route = Self.voiceRoute(session)
+        let usbAvailable = Self.usbAudioAvailable(session)
         if route.settled, node.isVoiceProcessingEnabled, route.kind != voiceEnabledFor {
-            let from = voiceEnabledFor == .elf ? "ELF-MN1" : "内蔵"
-            dropVoiceProcessing(session, reason, because: "\(from)の経路で有効にしたあと、経路が変わった（\(route.text)）")
+            dropVoiceProcessing(session, reason, because: "内蔵の経路で有効にしたあと、経路が変わった（\(route.text)）")
             node = engine.inputNode
-        } else if let kind = route.kind, dropReason(kind) == nil, !node.isVoiceProcessingEnabled {
+        } else if route.kind == .builtIn, !usbAvailable, voiceDropReason == nil, !node.isVoiceProcessingEnabled {
             do {
                 // 有効にすると入力の形式が変わりうるので、機器の形式を読む前に行う。
                 try node.setVoiceProcessingEnabled(true)
-                voiceEnabledFor = kind
+                voiceEnabledFor = .builtIn
             } catch {
                 voiceDropReason = "有効にできなかった: \(error)"
-                if kind == .elf {
-                    elfDropReason = voiceDropReason
-                }
             }
         }
         if !attachTap(node, session, reason) {
@@ -557,8 +551,12 @@ final class SrdSpeech: @unchecked Sendable {
         // ログに出す、無効の理由。試す経路ならやめた理由、それ以外は、いまの経路で試していない理由。
         var voiceProblem: String?
         if !node.isVoiceProcessingEnabled {
-            if let kind = route.kind {
-                voiceProblem = dropReason(kind)
+            if route.kind == .elf {
+                voiceProblem = "ELF-MN1 の経路（入力が USBAudio）では試さない（Item 36。VoiceProcessingIO が USBAudio を入力にすると 0 のサンプルだけになる）"
+            } else if route.kind == .builtIn, usbAvailable {
+                voiceProblem = voiceDropReason ?? "USBAudio が使える間は試さない（Item 36。VoiceProcessingIO が USBAudio を入力にすると 0 のサンプルだけになる）"
+            } else if route.kind == .builtIn {
+                voiceProblem = voiceDropReason
             } else {
                 voiceProblem = route.settled ? "この経路では試さない（\(route.text)）" : "経路がまだ決まっていない（\(route.text)）"
             }
@@ -635,9 +633,14 @@ final class SrdSpeech: @unchecked Sendable {
         return true
     }
 
-    // voice processing を試す経路。builtIn は入力が内蔵マイクだけで出力が内蔵スピーカーだけ、elf は ELF-MN1 をつないだ
-    // 経路（入力が USBAudio だけで出力が HDMIOutput だけ）。
+    // いまの経路の分類。builtIn は入力が内蔵マイクだけで出力が内蔵スピーカーだけ（voice processing を試す）、elf は ELF-MN1 を
+    // つないだ経路（入力が USBAudio だけで出力が HDMIOutput だけ。試さない）。
     enum VoiceRoute { case builtIn, elf }
+
+    // USBAudio が入力に使える（つながっている）か。availableInputs は、経路の入力でなくても、使える入力を含む。
+    private static func usbAudioAvailable(_ session: AVAudioSession) -> Bool {
+        session.availableInputs?.contains { $0.portType == .usbAudio } ?? false
+    }
 
     // いまの経路。settled は入力も出力も 1 つ以上あること。kind は試す経路のどれに当たるか（どれでもなければ nil）。
     private static func voiceRoute(_ session: AVAudioSession) -> (settled: Bool, kind: VoiceRoute?, text: String) {
@@ -654,25 +657,30 @@ final class SrdSpeech: @unchecked Sendable {
         return (settled, kind, text)
     }
 
-    // その経路で voice processing をやめた理由。nil なら試す。
-    private func dropReason(_ kind: VoiceRoute) -> String? {
-        kind == .elf ? elfDropReason : voiceDropReason
-    }
-
     // voice processing を外し、有効にしたことで音声のセッションの mode が変わっていれば、入れる前の設定に戻す
     // （Apple の文書: Voice-Processing I/O を使うと、mode が暗黙に voiceChat になり、使える経路が絞られる）。
     // 外せなければ、エンジンを新しく作り直す。内蔵の経路で有効にしたあと ELF-MN1 をつないだときに通る道なので、
     // 外せないままマイクが始まらない、という終わり方を残さない。呼んだあとは engine.inputNode を取り直す。
-    // やめた理由は voiceDropReason に入れ、ELF-MN1 の経路で有効にしていたなら elfDropReason にも入れる。
+    // やめた理由は voiceDropReason に入れる。
+    // 経路の入力に USBAudio があるときは、setVoiceProcessingEnabled(false) で同じエンジンから外さず、エンジンを新しく生成する。
+    // VoiceProcessingIO が USBAudio を 48000Hz で開いたあと、同じエンジンで外して 44100Hz で開き直した回は、ビルド 589 のログで 4 件とも
+    // 1〜4 秒後に入力が 0 のサンプルだけになった。USBAudio を voice processing を通さずに開き直した回（アプリを開き直した 09:31:02 など）は
+    // 戻ったので、VoiceProcessingIO のインスタンスを替えれば戻ると推測している（新しいエンジンで戻るかは、実機で確認していない）。
     // メインスレッドで呼ぶ。
     private func dropVoiceProcessing(_ session: AVAudioSession, _ reason: String, because problem: String) {
         voiceDropReason = problem
-        if voiceEnabledFor == .elf {
-            elfDropReason = problem
-        }
         voiceEnabledFor = nil
+        let usbInput = session.currentRoute.inputs.contains { $0.portType == .usbAudio }
         do {
-            try engine.inputNode.setVoiceProcessingEnabled(false)
+            if usbInput, engine.inputNode.isVoiceProcessingEnabled {
+                engine.inputNode.removeTap(onBus: 0)
+                engine.stop()
+                engine = AVAudioEngine()
+                observeConfigurationChange(session)
+                emit(NativeEvent(kind: "engine", text: "USBAudio に voice processing が掛かったので、外さずにエンジンを新しく生成した（\(Self.voiceRoute(session).text)、\(problem)、\(reason)）", engineRunning: false))
+            } else {
+                try engine.inputNode.setVoiceProcessingEnabled(false)
+            }
         } catch {
             engine.inputNode.removeTap(onBus: 0)
             engine.stop()
@@ -821,7 +829,7 @@ final class SrdSpeech: @unchecked Sendable {
             emit("session", "経路が変わった（理由 \(reason)、エンジン \(engine.isRunning ? "running" : "stopped")）: \(Self.describe(session))、前の経路 \(previous)")
             // 内蔵の経路で voice processing をもう一度試すのは、機器の抜き差し（newDeviceAvailable と oldDeviceUnavailable）の
             // ときだけ。voice processing を外すことや設定を戻すこと自体が経路の変更の通知（categoryChange など）を起こしうるので、
-            // どの理由でも戻すと、外す → 通知 → 試す → 3 秒待つ、を繰り返す。elfDropReason は戻さない（宣言の箇所に理由）。
+            // どの理由でも戻すと、外す → 通知 → 試す → 3 秒待つ、を繰り返す。
             let change = AVAudioSession.RouteChangeReason(rawValue: reason)
             if change == .newDeviceAvailable || change == .oldDeviceUnavailable {
                 voiceDropReason = nil
