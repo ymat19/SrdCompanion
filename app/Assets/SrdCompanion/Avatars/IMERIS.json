@@ -27,7 +27,7 @@
       "outroObject": "Assets/VRSuya/AFK/Animation/Working/VRSuya_AFK_Working_Outro_Object.anim",
       "prop": "Working",
       "seated": true,
-      "releaseLookAt": true,
+      "headOnlyLookAt": true,
       "tag": "research",
       "holdSec": 30,
       "transitions": {
