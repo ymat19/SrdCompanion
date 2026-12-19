@@ -66,6 +66,12 @@ namespace SrdCompanion
         bool connectedAtBackground;
         // willEnterForeground を受け、つなぎ直すかを次の Update で判断する。
         bool foregroundCheckPending;
+        // Item 68: didEnterBackground で Disconnect した。iOS はバックグラウンドのアプリを通知なしに終了させる（TestFlight の
+        // 更新、スワイプでの終了、メモリの回収）。EASession を閉じないまま終了すると、次のプロセスで ELF-MN1 が問い合わせに
+        // 応答しなくなる（調査 Item 68）。Disconnect を確実に呼べる最後の時点が didEnterBackground なので、そこで切る。
+        // Release ではなく Disconnect だけを呼ぶのは、通知のコールバックが Unity のフレームの外で呼ばれ、GameObject の
+        // 無効化や UI の更新は次の Update に回す決まりのため。UI の更新は、前面に戻ったあとの Update で行う。
+        bool disconnectedForBackground;
         // Item 42: ロックの間だけ ELF-MN1 を黒一色にする。ロックは UIKit のデータ保護の通知で知る。ビルド 463 では、
         // ELF-MN1 に表示している間の電源ボタンのスリープで、willResignActive と didEnterBackground が来ず、
         // データ保護の通知だけが来た。ホーム画面への移動では、その逆だった。
@@ -175,6 +181,12 @@ namespace SrdCompanion
         async void TryConnect(string trigger)
         {
             if (SRDApplicationContext.ConnectedDeviceCount == 0 || manager.IsConnectionActive || connecting) return;
+            // バックグラウンドで切ったあとの画面の増減や機器の台数の知らせで、つなぎ直さない。前面に戻った Update で試す。
+            if (inBackground)
+            {
+                Debug.Log($"[SRD] バックグラウンドなので接続しない（{trigger}）。前面に戻ったら試す");
+                return;
+            }
             if (deviceModelUnreadable)
             {
                 Debug.Log($"[SRD] ELF-MN1 の機種の情報を読めなかったプロセスなので、接続しない（{trigger}）");
@@ -438,11 +450,9 @@ namespace SrdCompanion
                     break;
                 case Notice.willEnterForeground:
                     inBackground = false;
-                    if (connectedAtBackground)
-                    {
-                        connectedAtBackground = false;
-                        foregroundCheckPending = true;
-                    }
+                    connectedAtBackground = false;
+                    // バックグラウンドの間の TryConnect は見送るので、切っていなくても、前面に戻ったら確かめる。
+                    foregroundCheckPending = true;
                     break;
                 case Notice.protectedDataWillBecomeUnavailable:
                     locked = true;
@@ -460,8 +470,27 @@ namespace SrdCompanion
             if (blackForLock && notice is Notice.protectedDataDidBecomeAvailable or Notice.didEnterBackground
                     or Notice.willEnterForeground or Notice.didBecomeActive)
                 line += $"、{RestoreFromLockBlack()}";
+            // ロックの黒の Normal を送ったあとに切る（切ったあとは SetScreenDisplayMode を送れない）。
+            if (notice == Notice.didEnterBackground && active) line += $"、{DisconnectForBackground()}";
             line += $"、バックグラウンド {inBackground}、ロック {locked}、ロックの黒 {blackForLock}";
             Debug.Log(line);
+        }
+
+        string DisconnectForBackground()
+        {
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            try
+            {
+                manager.Disconnect();
+            }
+            catch (Exception e)
+            {
+                return $"Disconnect を呼べなかった（{e.GetType().Name}: {e.Message}、{watch.Elapsed.TotalMilliseconds:F1} ms）";
+            }
+            disconnectedForBackground = true;
+            // 切ると ELF-MN1 は iOS の既定の表示に戻る。Normal が送れず blackForLock が残っていても、Update で Normal を送り直さない。
+            blackForLock = false;
+            return $"Disconnect を呼んだ（接続 {manager.IsConnectionActive}、{watch.Elapsed.TotalMilliseconds:F1} ms）";
         }
 
         string RestoreFromLockBlack()
@@ -508,11 +537,17 @@ namespace SrdCompanion
                 blackForLock = false;
                 SetNormal("ロックが解除されたあと");
             }
-            // バックグラウンドに回ったときに接続していて、前面に戻ったときに Session が無ければ、つなぎ直す。
+            // 前面に戻ったときに Session が無ければ、つなぎ直す。つなげない状態（ELF-MN1 が無いなど）なら、
+            // バックグラウンドで Disconnect したまま残っている「つないでいる」状態の UI を、端末の画面に戻す。
             if (!foregroundCheckPending) return;
             foregroundCheckPending = false;
-            if (!manager.IsConnectionActive && SRDApplicationContext.ConnectedDeviceCount > 0 && Display.displays.Length >= 2)
+            var wasDisconnectedForBackground = disconnectedForBackground;
+            disconnectedForBackground = false;
+            if (manager.IsConnectionActive || connecting) return;
+            if (SRDApplicationContext.ConnectedDeviceCount > 0 && Display.displays.Length >= 2)
                 TryConnect("前面に戻った");
+            else if (wasDisconnectedForBackground)
+                Release("前面に戻ったが ELF-MN1 に接続できない");
         }
 
         // ELF-MN1 の電源を入れたときに iOS が起動するアプリを、ELF-MN1 に設定する。Session がある間（OnReady から
