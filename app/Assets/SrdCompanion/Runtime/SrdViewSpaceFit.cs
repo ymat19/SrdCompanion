@@ -464,8 +464,12 @@ namespace SrdCompanion
             var current = activity.Ready ? activity.Current : null;
             if (current == litActivity) return;
             litActivity = current;
-            var prop = current != null && !string.IsNullOrEmpty(current.prop) ? avatar.Find(current.prop) : null;
-            if (prop != null) Room.LightFurniture(prop);
+            if (current != null)
+                foreach (var root in current.props)
+                {
+                    var prop = avatar.Find(root);
+                    if (prop != null) Room.LightFurniture(prop);
+                }
             if (furniture != null) Room.LightFurniture(furniture);
         }
 

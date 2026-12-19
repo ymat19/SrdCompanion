@@ -43,6 +43,8 @@ namespace SrdCompanion
         // 端末の画面のカメラが描く範囲の縦横比（ELF-MN1 のパネルと同じ）を読む（Item 74 の設計の 5 節）。
         [SerializeField] SrdViewSpaceFit fit;
         [SerializeField] AIAvatar aiAvatar;
+        // 「その他」のメニューの、ポモドーロを始める（終える）項目が呼ぶ（Item 82）。
+        [SerializeField] AvatarRoutine routine;
         [SerializeField] SpeechAnalyzerListener listener;
         [SerializeField] string avatarDisplayName;
         [SerializeField] string buildInfo;
@@ -813,6 +815,8 @@ namespace SrdCompanion
             if (!displayConnected) menu.AddAction(0, "これまでの会話", "chat-circle-text", _ => OpenHistory());
             menu.AddAction(1, "声", "user-sound", _ => OpenVoices());
             if (outfits.Length >= 2) menu.AddAction(2, "服装", "t-shirt", _ => OpenOutfits());
+            // 始めるのも終えるのも利用者（VPet-Simulator の WorkTimer.Start と Stop、Focus Friend の「Focus!」と同じ）。モードの間は、同じ位置の項目を替える。
+            if (routine != null) menu.AddAction(3, routine.PomodoroActive ? "ポモドーロを終える" : "ポモドーロを始める", "timer", _ => routine.TogglePomodoro());
             menu.Show();
         }
 

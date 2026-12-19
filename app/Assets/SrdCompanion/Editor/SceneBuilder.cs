@@ -118,13 +118,14 @@ namespace SrdCompanion.Editor
                 ("screen", screen));
             var activity = avatar.AddComponent<AvatarActivity>();
             Set(activity, ("profile", settings.Profile));
-            var routine = AddRoutine(settings, avatar, aiAvatar, modelController, activity);
+            var (routine, doze) = AddRoutine(settings, avatar, aiAvatar, modelController, dialogProcessor, screen, activity);
+            Set(screen, ("routine", routine));
             var screenRoom = AddScreenRoom();
             var (srdManager, srdSwitch, fit, seatParts) = AddSpatialRealityDisplay(camera, settings, activity, screenRoom);
             // 利用者の発話が無い間に、自分から話す（Item 79）。値は ProactiveSpeech の既定値。ELF-MN1 に接続している間は、
             // srdManager の顔の追跡で人がいるかを検出する。
             var proactive = avatar.AddComponent<ProactiveSpeech>();
-            Set(proactive, ("aiAvatar", aiAvatar), ("dialogProcessor", dialogProcessor), ("listener", listener), ("srdManager", srdManager), ("screen", screen));
+            Set(proactive, ("aiAvatar", aiAvatar), ("dialogProcessor", dialogProcessor), ("listener", listener), ("srdManager", srdManager), ("screen", screen), ("routine", routine));
             UnityEventTools.AddPersistentListener(srdSwitch.ConnectionChanged, screen.OnDisplayConnectionChanged);
             UnityEventTools.AddPersistentListener(srdSwitch.ConnectionChanged, fit.OnDisplayConnectionChanged);
             Set(screen, ("fit", fit));
@@ -134,12 +135,15 @@ namespace SrdCompanion.Editor
             var props = new System.Collections.Generic.List<Transform>();
             foreach (var withProp in AvatarProfile.Parse(settings.Profile.text).Sequences.Where(a => a.HasProp))
             {
-                var prop = AddProp(settings.AvatarName, LayerMask.NameToLayer(FurnitureLayer), withProp.prop);
-                props.Add(prop.transform);
-                if (withProp.seated)
+                foreach (var root in withProp.props)
                 {
-                    AddSeatCollider(prop);
-                    Set(seat, ("workProp", prop.transform));
+                    var prop = AddProp(settings.AvatarName, LayerMask.NameToLayer(FurnitureLayer), root, withProp.prefab);
+                    props.Add(prop.transform);
+                    if (withProp.seated)
+                    {
+                        AddSeatCollider(prop);
+                        Set(seat, ("workProp", prop.transform));
+                    }
                 }
             }
             Set(bootstrap, ("props", props.ToArray()));
@@ -162,7 +166,10 @@ namespace SrdCompanion.Editor
             UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, gestures.Register);
             UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, activity.Setup);
             // 待機のモードは gestures.Register が登録するので、そのあとに日課を始める。
+            UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, doze.Setup);
             UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, routine.Setup);
+            foreach (var materialSwitch in AddMaterialSwitches(settings, avatar, activity))
+                UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, materialSwitch.Setup);
             // 服のギミック（Item 81）は、AvatarBootstrap が CompanionScreen.SetOutfits で服を選んだあとに、AvatarReady で始める。
             var gimmicks = avatar.AddComponent<OutfitGimmicks>();
             Set(gimmicks, ("screen", screen), ("aiAvatar", aiAvatar), ("activity", activity));
@@ -399,9 +406,9 @@ namespace SrdCompanion.Editor
 
         // VRSuya の「VRChat AFK 3種セット」の、アバター別の配置のプレハブを置き、このプロジェクトで描けるように整える。作業のモードの
         // 作業のモードの家具と、寝るモードの抱き枕（AddProp）が使う。
-        static (GameObject afk, string path) InstantiateAfk(string avatarName, int layer)
+        static (GameObject afk, string path) InstantiateAfk(string avatarName, int layer, string prefabPath = null)
         {
-            var path = $"{AfkDirectory}/Prefab/VRSuya_AFK_Modular_{avatarName}.prefab";
+            var path = string.IsNullOrEmpty(prefabPath) ? $"{AfkDirectory}/Prefab/VRSuya_AFK_Modular_{avatarName}.prefab" : prefabPath;
             var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(path)
                 ?? throw new InvalidOperationException($"VRSuya の家具のプレハブ {path} を読めない（assets.txt と素材リポジトリの booth/）");
             var afk = (GameObject)PrefabUtility.InstantiatePrefab(prefab);
@@ -427,9 +434,9 @@ namespace SrdCompanion.Editor
         // パスで動かす。そこで、AvatarBootstrap が、アバターの Animator にコントローラーを設定する前に、木をアバターのルートの
         // 直下に置き、AnimatorBuilder の同期レイヤーで動かす。位置と向きは、プレハブの根（VRChat ではアバターの根）に対する値のまま。
         // 無効にしておき、家具のクリップが有効にする。
-        public static GameObject AddProp(string avatarName, int layer, string root)
+        public static GameObject AddProp(string avatarName, int layer, string root, string prefab = null)
         {
-            var prop = InstantiateProp(avatarName, layer, root);
+            var prop = InstantiateProp(avatarName, layer, root, prefab);
             // 抱き枕のマテリアルは、FBX（VRSuya_AFK_Model_Dakimakura.fbx）の .meta の externalObjects が GUID で指す .mat である。
             // CI が復元する Library のキャッシュに、.mat が無かったときにインポートした FBX が残っていると、.mat が増えても
             // Unity は FBX を再インポートせず、マテリアルが null のままになった（run 50240548373）。そのときは、FBX を
@@ -443,7 +450,7 @@ namespace SrdCompanion.Editor
                     AssetDatabase.ImportAsset(model, ImportAssetOptions.ForceUpdate | ImportAssetOptions.ForceSynchronousImport);
                 }
                 UnityEngine.Object.DestroyImmediate(prop);
-                prop = InstantiateProp(avatarName, layer, root);
+                prop = InstantiateProp(avatarName, layer, root, prefab);
             }
             // 家具のマテリアルとテクスチャは、CI が素材リポジトリからコピーする。欠けると家具が描けないので、ビルドを止める。
             // テクスチャは抱き枕でだけ見る。作業のモードのノートパソコンの画面（VRSuya_AFK_Notebook_Screen_Black.mat など）は、
@@ -455,14 +462,17 @@ namespace SrdCompanion.Editor
             return prop;
         }
 
-        static GameObject InstantiateProp(string avatarName, int layer, string root)
+        static GameObject InstantiateProp(string avatarName, int layer, string root, string prefab)
         {
-            var (afk, path) = InstantiateAfk(avatarName, layer);
+            var (afk, path) = InstantiateAfk(avatarName, layer, prefab);
             var prop = afk.transform.Find(root)
                 ?? throw new InvalidOperationException($"VRSuya の家具のプレハブ {path} に {root} がない");
             prop.SetParent(null, false);
             UnityEngine.Object.DestroyImmediate(afk);
-            prop.gameObject.SetActive(false);
+            // 木のルート（VRSuya の VRChat AFK 3種セットの Working など）は、無効にしておき、家具のクリップが有効にする。
+            // prefab を指定した木（phone の RightHand と Offset）は、ルートに IsActive の曲線が無く、子のスマホとビーズクッションが
+            // プレハブの時点で無効なので、ルートはプレハブのまま有効にする。
+            prop.gameObject.SetActive(!string.IsNullOrEmpty(prefab));
             return prop.gameObject;
         }
 
@@ -649,9 +659,12 @@ namespace SrdCompanion.Editor
                             // 小道具は、ビルド時には Constraint が評価されず、手の中の位置に来ないので数えない（手の中はアバターの範囲に入る）。
                             if (a.HasProp && a.constraints.Length == 0)
                             {
-                                var prop = AddProp(settings.AvatarName, LayerMask.NameToLayer(FurnitureLayer), a.prop);
-                                prop.transform.SetParent(instance.transform, false);
-                                prop.SetActive(true);
+                                var propRoots = a.props.Select(root => AddProp(settings.AvatarName, LayerMask.NameToLayer(FurnitureLayer), root, a.prefab)).ToArray();
+                                foreach (var prop in propRoots)
+                                {
+                                    prop.transform.SetParent(instance.transform, false);
+                                    prop.SetActive(true);
+                                }
                                 animator.Rebind();
                                 try
                                 {
@@ -663,7 +676,7 @@ namespace SrdCompanion.Editor
                                 }
                                 finally
                                 {
-                                    UnityEngine.Object.DestroyImmediate(prop);
+                                    foreach (var prop in propRoots) UnityEngine.Object.DestroyImmediate(prop);
                                     animator.SetInteger(AnimatorBuilderNames.ParameterName, 0);
                                     animator.Rebind();
                                 }
@@ -724,31 +737,43 @@ namespace SrdCompanion.Editor
             return lookAt;
         }
 
-        // 会話の無い間の日課（Item 74）。IMERIS.json の routine の分を秒にして渡す。確認のときは RoutineCheck.Shorten が縮める。
-        static AvatarRoutine AddRoutine(Settings settings, GameObject avatar, AIAvatar aiAvatar, ModelController modelController, AvatarActivity activity)
+        // 会話の無い間の過ごし方（Item 74、Item 82）。IMERIS.json の everyday（ふだんの候補）と pomodoro を AvatarRoutine が読む。
+        // 確認のときは RoutineCheck.Shorten と ShortenPomodoro が、長さを縮める。
+        static (AvatarRoutine routine, AvatarDoze doze) AddRoutine(Settings settings, GameObject avatar, AIAvatar aiAvatar, ModelController modelController, DialogProcessor dialogProcessor, CompanionScreen screen, AvatarActivity activity)
         {
             var profile = AvatarProfile.Parse(settings.Profile.text);
-            var unknown = profile.routine.SelectMany(s => s.activities).Where(id => !profile.activities.Any(a => a.id == id)).ToArray();
-            if (unknown.Length > 0 || profile.routine.Any(s => s.activities.Length == 0))
-                throw new InvalidOperationException($"routine の activities に、activities に無い id（{string.Join("、", unknown)}）か、空のステップがある");
+            var ids = profile.everyday.Select(e => e.id).Concat(profile.pomodoro.focus).Concat(profile.pomodoro.rest).Concat(profile.pomodoro.longRest);
+            var unknown = ids.Where(id => !profile.activities.Any(a => a.id == id)).Distinct().ToArray();
+            if (unknown.Length > 0 || profile.pomodoro.focus.Length == 0 || profile.pomodoro.rest.Length == 0 || profile.pomodoro.longRest.Length == 0)
+                throw new InvalidOperationException($"everyday か pomodoro に、activities に無い id（{string.Join("、", unknown)}）か、空のフェーズがある");
+            var doze = avatar.AddComponent<AvatarDoze>();
+            Set(doze, ("profile", settings.Profile));
             var routine = avatar.AddComponent<AvatarRoutine>();
-            Set(routine, ("aiAvatar", aiAvatar), ("modelController", modelController), ("activity", activity));
-            var serialized = new SerializedObject(routine);
-            var steps = serialized.FindProperty("steps");
-            steps.arraySize = profile.routine.Length;
-            for (var i = 0; i < profile.routine.Length; i++)
+            Set(routine, ("aiAvatar", aiAvatar), ("modelController", modelController), ("dialogProcessor", dialogProcessor), ("screen", screen), ("activity", activity), ("doze", doze), ("profile", settings.Profile));
+            return (routine, doze);
+        }
+
+        // アクティビティの家具のマテリアルの候補（phone のビーズクッション）。アクティビティに入るたびに、同じ確率でどれかに替える。
+        static PropMaterialSwitch[] AddMaterialSwitches(Settings settings, GameObject avatar, AvatarActivity activity)
+        {
+            var switches = new System.Collections.Generic.List<PropMaterialSwitch>();
+            foreach (var a in AvatarProfile.Parse(settings.Profile.text).Sequences)
             {
-                var step = profile.routine[i];
-                var element = steps.GetArrayElementAtIndex(i);
-                var ids = element.FindPropertyRelative("activities");
-                ids.arraySize = step.activities.Length;
-                for (var k = 0; k < step.activities.Length; k++) ids.GetArrayElementAtIndex(k).stringValue = step.activities[k];
-                element.FindPropertyRelative("minSeconds").floatValue = step.minutes * 60f;
-                element.FindPropertyRelative("maxSeconds").floatValue = Mathf.Max(step.minutes, step.maxMinutes) * 60f;
-                element.FindPropertyRelative("finishOnWake").boolValue = step.finishOnWake;
+                foreach (var set in a.materialSets)
+                {
+                    var materials = set.materials.Select(path => AssetDatabase.LoadAssetAtPath<Material>(path)
+                        ?? throw new InvalidOperationException($"家具のマテリアル {path} を読めない（assets.txt と素材リポジトリの booth/）")).ToArray();
+                    var component = avatar.AddComponent<PropMaterialSwitch>();
+                    Set(component, ("activity", activity), ("activityId", a.id), ("rendererPath", set.renderer));
+                    var serialized = new SerializedObject(component);
+                    var property = serialized.FindProperty("materials");
+                    property.arraySize = materials.Length;
+                    for (var i = 0; i < materials.Length; i++) property.GetArrayElementAtIndex(i).objectReferenceValue = materials[i];
+                    serialized.ApplyModifiedPropertiesWithoutUndo();
+                    switches.Add(component);
+                }
             }
-            serialized.ApplyModifiedPropertiesWithoutUndo();
-            return routine;
+            return switches.ToArray();
         }
 
         // uLipSyncHelper.ConfigureViseme は、実行時には口の形と BlendShape の対応だけを作り、uLipSync 本体と

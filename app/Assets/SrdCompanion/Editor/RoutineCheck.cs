@@ -4,8 +4,8 @@ using UnityEngine;
 
 namespace SrdCompanion.Editor
 {
-    // 日課（AvatarRoutine）の確認用（Item 74）。SceneBuilder が作ったシーンの AvatarRoutine の各ステップの長さを、seconds 秒に
-    // 書き換える。アプリに設定の項目は足さず、ローカルの確認のときだけ、SceneBuilder.Build のあとで呼ぶ（docs/development.md の
+    // 会話の無い間の過ごし方（AvatarRoutine）の確認用（Item 74、Item 82）。SceneBuilder が作ったシーンの AvatarRoutine の
+    // ふだんの長さを、seconds 秒に書き換える。アプリに設定の項目は足さず、ローカルの確認のときだけ、SceneBuilder.Build のあとで呼ぶ（docs/development.md の
     // 「日課を縮めて確認する」）。購入した素材を含まないので、リポジトリに置く。
     public static class RoutineCheck
     {
@@ -42,15 +42,21 @@ namespace SrdCompanion.Editor
             var routine = Object.FindAnyObjectByType<AvatarRoutine>(FindObjectsInactive.Include)
                 ?? throw new System.InvalidOperationException("シーンに AvatarRoutine が無い（SceneBuilder.Build のあとで呼ぶ）");
             var serialized = new SerializedObject(routine);
-            var steps = serialized.FindProperty("steps");
-            for (var i = 0; i < steps.arraySize; i++)
-            {
-                var element = steps.GetArrayElementAtIndex(i);
-                element.FindPropertyRelative("minSeconds").floatValue = seconds;
-                element.FindPropertyRelative("maxSeconds").floatValue = seconds;
-            }
+            serialized.FindProperty("fixedSeconds").floatValue = seconds;
             serialized.ApplyModifiedPropertiesWithoutUndo();
-            Debug.Log($"[RoutineCheck] 日課の {steps.arraySize} ステップを、どれも {seconds} 秒にした");
+            Debug.Log($"[RoutineCheck] ふだんのアクティビティの長さを、どれも {seconds} 秒にした");
+        }
+
+        // ポモドーロ（Item 82）の確認用。集中、休憩、長い休憩の「分」を、secondsPerMinute 秒で数える（1 なら、集中 25 秒、休憩 5 秒、
+        // 長い休憩 20 秒）。
+        public static void ShortenPomodoro(float secondsPerMinute)
+        {
+            var routine = Object.FindAnyObjectByType<AvatarRoutine>(FindObjectsInactive.Include)
+                ?? throw new System.InvalidOperationException("シーンに AvatarRoutine が無い（SceneBuilder.Build のあとで呼ぶ）");
+            var serialized = new SerializedObject(routine);
+            serialized.FindProperty("secondsPerMinute").floatValue = secondsPerMinute;
+            serialized.ApplyModifiedPropertiesWithoutUndo();
+            Debug.Log($"[RoutineCheck] ポモドーロの 1 分を {secondsPerMinute} 秒にした");
         }
     }
 }

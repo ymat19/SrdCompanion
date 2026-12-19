@@ -30,6 +30,8 @@ namespace SrdCompanion
         [SerializeField] SpeechAnalyzerListener listener;
         [SerializeField] PortraitSRDManager srdManager;
         [SerializeField] CompanionScreen screen;
+        // ポモドーロの集中の間は、合図を送らない（Item 82。Focus Friend の豆は、集中の間は話さずに編み物をする）。
+        [SerializeField] AvatarRoutine routine;
         // 最後に顔を追跡できてから、この秒の間は人がいるとみなす。AITuberKit の presence（usePresenceDetection.ts）の
         // presenceDepartureTimeout の既定値 7 秒。顔を一瞬見失ったときに「いない」とみなさないための値で、発話の間隔ではないので、
         // ランダムな幅は持たせない。
@@ -51,9 +53,9 @@ namespace SrdCompanion
         // 開始と終了のそれぞれに ±quietMarginMinutes 分の幅を持たせる（調べた実装は、どれも固定の時刻で、幅の手本が無い）。
         // 幅は引き直すと境目が動いて、時間帯の途中で外れるので、時間帯を出るたびに引き直す。
         [SerializeField] bool quietEnabled = true;
-        [SerializeField] int quietStartHour = 22;
-        [SerializeField] int quietEndHour = 8;
-        [SerializeField] float quietMarginMinutes = 30f;
+        [SerializeField] int quietStartHour = QuietHours.StartHour;
+        [SerializeField] int quietEndHour = QuietHours.EndHour;
+        [SerializeField] float quietMarginMinutes = QuietHours.MarginMinutes;
 
         // Idling になった時刻（Idling でない間は、毎フレーム現在の時刻に更新して、Idling になった時点から数える）。
         float idleSince;
@@ -142,8 +144,8 @@ namespace SrdCompanion
 
         void DrawQuietOffsets()
         {
-            quietStartOffset = UnityEngine.Random.Range(-quietMarginMinutes, quietMarginMinutes);
-            quietEndOffset = UnityEngine.Random.Range(-quietMarginMinutes, quietMarginMinutes);
+            quietStartOffset = QuietHours.DrawOffset(quietMarginMinutes);
+            quietEndOffset = QuietHours.DrawOffset(quietMarginMinutes);
         }
 
         void ArmLong()
@@ -153,11 +155,7 @@ namespace SrdCompanion
 
         bool InQuiet(DateTime now)
         {
-            if (!quietEnabled) return false;
-            var minutes = now.TimeOfDay.TotalMinutes;
-            var start = quietStartHour * 60 + quietStartOffset;
-            var end = quietEndHour * 60 + quietEndOffset;
-            return start > end ? minutes >= start || minutes < end : minutes >= start && minutes < end;
+            return quietEnabled && QuietHours.Contains(now, quietStartHour, quietEndHour, quietStartOffset, quietEndOffset);
         }
 
         // 利用者の発話は、SpeechAnalyzer の途中結果（partial）と、話し終えたとみなした文（turn）で見る。空の partial は区切りの合図。
@@ -253,6 +251,12 @@ namespace SrdCompanion
                 idleSince = now;
                 ArmLong();
                 Speak(StartupSignal + PresenceSuffix(now, connected) + last);
+                return;
+            }
+            if (routine != null && routine.Focusing)
+            {
+                // 集中の間に過ぎた分は、集中を出てから 1 回だけ送る（長い間隔の予定時刻は、過ぎたままにする）。短い間隔は、集中を出てから数え直す。
+                idleSince = now;
                 return;
             }
             if (clock >= nextLong && !quiet && present)

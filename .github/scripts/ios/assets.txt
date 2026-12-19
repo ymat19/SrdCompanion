@@ -127,3 +127,65 @@ unitypackage booth/VRSuya_AFK.unitypackage Assets/VRSuya/AFK/Texture/Notebook/VR
 unitypackage booth/VRSuya_AFK.unitypackage Assets/VRSuya/AFK/Texture/Notebook/VRSuya_AFK_Notebook_Screen_Custom_1.png
 unitypackage booth/VRSuya_AFK.unitypackage Assets/VRSuya/AFK/Texture/Notebook/VRSuya_AFK_Notebook_Screen_Custom_3.png
 unitypackage booth/VRSuya_AFK.unitypackage Assets/VRSuya/AFK/Texture/Notebook/VRSuya_AFK_Notebook_Smoothness.png
+# VRSuya の「モア AFK スマートフォン」（BOOTH 6817525。素材リポジトリの booth/SOURCE.md）。会話の無い間の phone（ビーズクッションに座って
+# スマホを眺める。Item 82）の Intro、Loop、Outro の Action（Humanoid）と Facial（表情）と Object（スマホとビーズクッション）のクリップ、
+# IMERIS 用の配置のプレハブ（VRSuya_More-AFK_Phone_IMERIS.prefab）と、それらが参照する物。一覧は、プレハブとクリップから GUID の参照を
+# たどり、使わない物を外した。外したのは、Animator Controller（ActionLayer、FXLayer、Offset。家具は AnimatorBuilder の同期レイヤーで
+# 動かす）と、そのレイヤーだけが参照する待機のクリップ、VRChat のメニュー、Modular Avatar のプレハブ（IMERIS 用を除く）である。
+unitypackage booth/VRSuya_More-AFK_Phone.unitypackage Assets/VRSuya/More-AFK/Phone/Animation/AFK_MA/VRSuya_More-AFK_Phone_Intro_Action.anim
+unitypackage booth/VRSuya_More-AFK_Phone.unitypackage Assets/VRSuya/More-AFK/Phone/Animation/AFK_MA/VRSuya_More-AFK_Phone_Intro_Facial.anim
+unitypackage booth/VRSuya_More-AFK_Phone.unitypackage Assets/VRSuya/More-AFK/Phone/Animation/AFK_MA/VRSuya_More-AFK_Phone_Intro_Object.anim
+unitypackage booth/VRSuya_More-AFK_Phone.unitypackage Assets/VRSuya/More-AFK/Phone/Animation/AFK_MA/VRSuya_More-AFK_Phone_Loop_Action.anim
+unitypackage booth/VRSuya_More-AFK_Phone.unitypackage Assets/VRSuya/More-AFK/Phone/Animation/AFK_MA/VRSuya_More-AFK_Phone_Loop_Facial.anim
+unitypackage booth/VRSuya_More-AFK_Phone.unitypackage Assets/VRSuya/More-AFK/Phone/Animation/AFK_MA/VRSuya_More-AFK_Phone_Loop_Object.anim
+unitypackage booth/VRSuya_More-AFK_Phone.unitypackage Assets/VRSuya/More-AFK/Phone/Animation/AFK_MA/VRSuya_More-AFK_Phone_Outro_Action.anim
+unitypackage booth/VRSuya_More-AFK_Phone.unitypackage Assets/VRSuya/More-AFK/Phone/Animation/AFK_MA/VRSuya_More-AFK_Phone_Outro_Facial.anim
+unitypackage booth/VRSuya_More-AFK_Phone.unitypackage Assets/VRSuya/More-AFK/Phone/Animation/AFK_MA/VRSuya_More-AFK_Phone_Outro_Object.anim
+unitypackage booth/VRSuya_More-AFK_Phone.unitypackage Assets/VRSuya/More-AFK/Phone/Material/BeanBag/VRSuya_More-AFK_BeanBag_Fabric.mat
+unitypackage booth/VRSuya_More-AFK_Phone.unitypackage Assets/VRSuya/More-AFK/Phone/Material/BeanBag/VRSuya_More-AFK_BeanBag_Gaming.mat
+unitypackage booth/VRSuya_More-AFK_Phone.unitypackage Assets/VRSuya/More-AFK/Phone/Material/Phone/VRSuya_More-AFK_Phone_Metal.mat
+unitypackage booth/VRSuya_More-AFK_Phone.unitypackage Assets/VRSuya/More-AFK/Phone/Material/Phone/VRSuya_More-AFK_Phone_Phone.mat
+unitypackage booth/VRSuya_More-AFK_Phone.unitypackage Assets/VRSuya/More-AFK/Phone/Material/Phone/VRSuya_More-AFK_Phone_Screen.mat
+unitypackage booth/VRSuya_More-AFK_Phone.unitypackage Assets/VRSuya/More-AFK/Phone/Material/Phone/VRSuya_More-AFK_Phone_Screen_CallScreen_1.mat
+unitypackage booth/VRSuya_More-AFK_Phone.unitypackage Assets/VRSuya/More-AFK/Phone/Material/Phone/VRSuya_More-AFK_Phone_Screen_CallScreen_2.mat
+unitypackage booth/VRSuya_More-AFK_Phone.unitypackage Assets/VRSuya/More-AFK/Phone/Material/Phone/VRSuya_More-AFK_Phone_Screen_HomeScreen.mat
+unitypackage booth/VRSuya_More-AFK_Phone.unitypackage Assets/VRSuya/More-AFK/Phone/Material/Phone/VRSuya_More-AFK_Phone_Screen_LockScreen.mat
+unitypackage booth/VRSuya_More-AFK_Phone.unitypackage Assets/VRSuya/More-AFK/Phone/Material/Phone/VRSuya_More-AFK_Phone_Screen_Movie_1.mat
+unitypackage booth/VRSuya_More-AFK_Phone.unitypackage Assets/VRSuya/More-AFK/Phone/Material/Phone/VRSuya_More-AFK_Phone_Screen_Movie_2.mat
+unitypackage booth/VRSuya_More-AFK_Phone.unitypackage Assets/VRSuya/More-AFK/Phone/Material/Phone/VRSuya_More-AFK_Phone_Screen_Movie_3.mat
+unitypackage booth/VRSuya_More-AFK_Phone.unitypackage Assets/VRSuya/More-AFK/Phone/Material/Phone/VRSuya_More-AFK_Phone_Screen_Movie_4.mat
+unitypackage booth/VRSuya_More-AFK_Phone.unitypackage Assets/VRSuya/More-AFK/Phone/Model/VRSuya_More-AFK_Phone_BeanBag.fbx
+unitypackage booth/VRSuya_More-AFK_Phone.unitypackage Assets/VRSuya/More-AFK/Phone/Model/VRSuya_More-AFK_Phone_Phone.fbx
+unitypackage booth/VRSuya_More-AFK_Phone.unitypackage Assets/VRSuya/More-AFK/Phone/Prefab/Model/VRSuya_More-AFK_BeanBag.prefab
+unitypackage booth/VRSuya_More-AFK_Phone.unitypackage Assets/VRSuya/More-AFK/Phone/Prefab/Model/VRSuya_More-AFK_Phone.prefab
+unitypackage booth/VRSuya_More-AFK_Phone.unitypackage Assets/VRSuya/More-AFK/Phone/Prefab/VRSuya_More-AFK_Phone.prefab
+unitypackage booth/VRSuya_More-AFK_Phone.unitypackage Assets/VRSuya/More-AFK/Phone/Prefab/VRSuya_More-AFK_Phone_IMERIS.prefab
+unitypackage booth/VRSuya_More-AFK_Phone.unitypackage Assets/VRSuya/More-AFK/Phone/Texture/BeanBag/Fabric/VRSuya_More-AFK_BeanBag_Fabric_AO.png
+unitypackage booth/VRSuya_More-AFK_Phone.unitypackage Assets/VRSuya/More-AFK/Phone/Texture/BeanBag/Fabric/VRSuya_More-AFK_BeanBag_Fabric_Base.png
+unitypackage booth/VRSuya_More-AFK_Phone.unitypackage Assets/VRSuya/More-AFK/Phone/Texture/BeanBag/Fabric/VRSuya_More-AFK_BeanBag_Fabric_Normal.png
+unitypackage booth/VRSuya_More-AFK_Phone.unitypackage Assets/VRSuya/More-AFK/Phone/Texture/BeanBag/Fabric/VRSuya_More-AFK_BeanBag_Fabric_Smoothness.png
+unitypackage booth/VRSuya_More-AFK_Phone.unitypackage Assets/VRSuya/More-AFK/Phone/Texture/BeanBag/Gaming/VRSuya_More-AFK_BeanBag_Gaming_AO.png
+unitypackage booth/VRSuya_More-AFK_Phone.unitypackage Assets/VRSuya/More-AFK/Phone/Texture/BeanBag/Gaming/VRSuya_More-AFK_BeanBag_Gaming_Base.png
+unitypackage booth/VRSuya_More-AFK_Phone.unitypackage Assets/VRSuya/More-AFK/Phone/Texture/BeanBag/Gaming/VRSuya_More-AFK_BeanBag_Gaming_Normal.png
+unitypackage booth/VRSuya_More-AFK_Phone.unitypackage Assets/VRSuya/More-AFK/Phone/Texture/BeanBag/Gaming/VRSuya_More-AFK_BeanBag_Gaming_Smoothness.png
+unitypackage booth/VRSuya_More-AFK_Phone.unitypackage Assets/VRSuya/More-AFK/Phone/Texture/Phone/GIF/VRSuya_More-AFK_Phone_Screen_1.png
+unitypackage booth/VRSuya_More-AFK_Phone.unitypackage Assets/VRSuya/More-AFK/Phone/Texture/Phone/GIF/VRSuya_More-AFK_Phone_Screen_2.png
+unitypackage booth/VRSuya_More-AFK_Phone.unitypackage Assets/VRSuya/More-AFK/Phone/Texture/Phone/GIF/VRSuya_More-AFK_Phone_Screen_3.png
+unitypackage booth/VRSuya_More-AFK_Phone.unitypackage Assets/VRSuya/More-AFK/Phone/Texture/Phone/GIF/VRSuya_More-AFK_Phone_Screen_4.png
+unitypackage booth/VRSuya_More-AFK_Phone.unitypackage Assets/VRSuya/More-AFK/Phone/Texture/Phone/VRSuya_More-AFK_Matcap.png
+unitypackage booth/VRSuya_More-AFK_Phone.unitypackage Assets/VRSuya/More-AFK/Phone/Texture/Phone/VRSuya_More-AFK_Phone_AO.png
+unitypackage booth/VRSuya_More-AFK_Phone.unitypackage Assets/VRSuya/More-AFK/Phone/Texture/Phone/VRSuya_More-AFK_Phone_Base.png
+unitypackage booth/VRSuya_More-AFK_Phone.unitypackage Assets/VRSuya/More-AFK/Phone/Texture/Phone/VRSuya_More-AFK_Phone_Metallic.png
+unitypackage booth/VRSuya_More-AFK_Phone.unitypackage Assets/VRSuya/More-AFK/Phone/Texture/Phone/VRSuya_More-AFK_Phone_Normal.png
+unitypackage booth/VRSuya_More-AFK_Phone.unitypackage Assets/VRSuya/More-AFK/Phone/Texture/Phone/VRSuya_More-AFK_Phone_Screen_Blank.png
+unitypackage booth/VRSuya_More-AFK_Phone.unitypackage Assets/VRSuya/More-AFK/Phone/Texture/Phone/VRSuya_More-AFK_Phone_Screen_CallScreen_1.png
+unitypackage booth/VRSuya_More-AFK_Phone.unitypackage Assets/VRSuya/More-AFK/Phone/Texture/Phone/VRSuya_More-AFK_Phone_Screen_CallScreen_2.png
+unitypackage booth/VRSuya_More-AFK_Phone.unitypackage Assets/VRSuya/More-AFK/Phone/Texture/Phone/VRSuya_More-AFK_Phone_Screen_HomeScreen.png
+unitypackage booth/VRSuya_More-AFK_Phone.unitypackage Assets/VRSuya/More-AFK/Phone/Texture/Phone/VRSuya_More-AFK_Phone_Screen_LockScreen.png
+unitypackage booth/VRSuya_More-AFK_Phone.unitypackage Assets/VRSuya/More-AFK/Phone/Texture/Phone/VRSuya_More-AFK_Phone_Smoothness.png
+# VRSuya の「すやすや〜アニメーション〜」（BOOTH 5846447）の、うとうとする表情（Sleeping_Animation の 50 と 100。4 秒のループ）と、
+# 起きる表情（WakeUp の 50 と 100。3.1 秒）。座っているアクティビティの Loop の途中で重ねる（Item 82）。
+unitypackage booth/VRSuya_Suyasuya.unitypackage Assets/VRSuya/Suyasuya/Animation/VRSuya_Suyasuya_Animation_50_Sleeping_Animation.anim
+unitypackage booth/VRSuya_Suyasuya.unitypackage Assets/VRSuya/Suyasuya/Animation/VRSuya_Suyasuya_Animation_100_Sleeping_Animation.anim
+unitypackage booth/VRSuya_Suyasuya.unitypackage Assets/VRSuya/Suyasuya/Animation/VRSuya_Suyasuya_Animation_50_WakeUp.anim
+unitypackage booth/VRSuya_Suyasuya.unitypackage Assets/VRSuya/Suyasuya/Animation/VRSuya_Suyasuya_Animation_100_WakeUp.anim

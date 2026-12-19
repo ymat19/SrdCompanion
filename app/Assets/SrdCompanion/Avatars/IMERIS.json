@@ -25,7 +25,8 @@
       "introObject": "Assets/VRSuya/AFK/Animation/Working/VRSuya_AFK_Working_Intro_Object.anim",
       "loopObject": "Assets/VRSuya/AFK/Animation/Working/VRSuya_AFK_Working_Loop_Object.anim",
       "outroObject": "Assets/VRSuya/AFK/Animation/Working/VRSuya_AFK_Working_Outro_Object.anim",
-      "prop": "Working",
+      "props": ["Working"],
+      "doze": true,
       "seated": true,
       "headOnlyLookAt": true,
       "tag": "research",
@@ -48,7 +49,7 @@
       "introObject": "Assets/VRSuya/AFK/Animation/Drinking/VRSuya_AFK_Drinking_Intro_Object.anim",
       "loopObject": "Assets/VRSuya/AFK/Animation/Drinking/VRSuya_AFK_Drinking_Loop_Object.anim",
       "outroObject": "Assets/VRSuya/AFK/Animation/Drinking/VRSuya_AFK_Drinking_Outro_Object.anim",
-      "prop": "Drinking",
+      "props": ["Drinking"],
       "releaseLookAt": true,
       "follow": true,
       "constraints": [
@@ -71,6 +72,51 @@
       }
     },
     {
+      "id": "phone",
+      "intro": "Assets/VRSuya/More-AFK/Phone/Animation/AFK_MA/VRSuya_More-AFK_Phone_Intro_Action.anim",
+      "loop": "Assets/VRSuya/More-AFK/Phone/Animation/AFK_MA/VRSuya_More-AFK_Phone_Loop_Action.anim",
+      "outro": "Assets/VRSuya/More-AFK/Phone/Animation/AFK_MA/VRSuya_More-AFK_Phone_Outro_Action.anim",
+      "introObject": "Assets/VRSuya/More-AFK/Phone/Animation/AFK_MA/VRSuya_More-AFK_Phone_Intro_Object.anim",
+      "loopObject": "Assets/VRSuya/More-AFK/Phone/Animation/AFK_MA/VRSuya_More-AFK_Phone_Loop_Object.anim",
+      "outroObject": "Assets/VRSuya/More-AFK/Phone/Animation/AFK_MA/VRSuya_More-AFK_Phone_Outro_Object.anim",
+      "introFacial": "Assets/VRSuya/More-AFK/Phone/Animation/AFK_MA/VRSuya_More-AFK_Phone_Intro_Facial.anim",
+      "loopFacial": "Assets/VRSuya/More-AFK/Phone/Animation/AFK_MA/VRSuya_More-AFK_Phone_Loop_Facial.anim",
+      "outroFacial": "Assets/VRSuya/More-AFK/Phone/Animation/AFK_MA/VRSuya_More-AFK_Phone_Outro_Facial.anim",
+      "facialRenames": [{ "before": "照れ", "after": "頬染め" }],
+      "prefab": "Assets/VRSuya/More-AFK/Phone/Prefab/VRSuya_More-AFK_Phone_IMERIS.prefab",
+      "props": ["RightHand", "Offset"],
+      "materialSets": [
+        {
+          "renderer": "Offset/BeanBag/BeanBag",
+          "materials": [
+            "Assets/VRSuya/More-AFK/Phone/Material/BeanBag/VRSuya_More-AFK_BeanBag_Fabric.mat",
+            "Assets/VRSuya/More-AFK/Phone/Material/BeanBag/VRSuya_More-AFK_BeanBag_Gaming.mat"
+          ]
+        }
+      ],
+      "doze": true,
+      "releaseLookAt": true,
+      "constraints": [
+        {
+          "path": "RightHand",
+          "bone": "RightHand",
+          "positionOffset": { "x": 0.117199957, "y": -0.030099988, "z": 0.0432999134 },
+          "rotationOffset": { "x": 7.802871, "y": 211.112823, "z": 228.480515 },
+          "active": true,
+          "source": "VRSuya_More-AFK_Phone_IMERIS.prefab の RightHand（Modular Avatar の MA Bone Proxy。boneReference 18 は HumanBodyBones.RightHand、attachmentMode 2 は AsChildKeepWorldPose）の、IMERIS 用の位置と向きの上書き。VRM の束縛姿勢の RightHand の骨（位置 (0.5133, 1.1367, -0.0055)、向きは単位）に対する位置と向きに換算した値。プレハブの位置は (0.630542, 1.1065644, 0.037791014)"
+        }
+      ],
+      "transitions": {
+        "enter": 0.3,
+        "introExitTime": 0.98,
+        "introToLoop": 0.13,
+        "loopToOutro": 0.3,
+        "outroExitTime": 0.86,
+        "outroBlendOut": 0.4,
+        "outroToNextIntro": 0.46
+      }
+    },
+    {
       "id": "sleep",
       "intro": "Assets/VRSuya/AFK/Animation/Sleeping/VRSuya_AFK_Sleeping_Intro_Action.anim",
       "loop": "Assets/VRSuya/AFK/Animation/Sleeping/VRSuya_AFK_Sleeping_Loop_Action.anim",
@@ -78,7 +124,7 @@
       "introObject": "Assets/VRSuya/AFK/Animation/Sleeping/VRSuya_AFK_Sleeping_Intro_Object.anim",
       "loopObject": "Assets/VRSuya/AFK/Animation/Sleeping/VRSuya_AFK_Sleeping_Loop_Object.anim",
       "outroObject": "Assets/VRSuya/AFK/Animation/Sleeping/VRSuya_AFK_Sleeping_Outro_Object.anim",
-      "prop": "Sleeping",
+      "props": ["Sleeping"],
       "releaseLookAt": true,
       "loopFace": "Sleep",
       "lying": true,
@@ -93,16 +139,34 @@
       }
     }
   ],
-  "routine": [
-    { "activities": ["work"], "minutes": 12.5, "maxMinutes": 37.5 },
-    { "activities": ["drink", "stand"], "minutes": 2.5, "maxMinutes": 7.5 },
-    { "activities": ["work"], "minutes": 12.5, "maxMinutes": 37.5 },
-    { "activities": ["drink", "stand"], "minutes": 2.5, "maxMinutes": 7.5 },
-    { "activities": ["work"], "minutes": 12.5, "maxMinutes": 37.5 },
-    { "activities": ["drink", "stand"], "minutes": 2.5, "maxMinutes": 7.5 },
-    { "activities": ["work"], "minutes": 12.5, "maxMinutes": 37.5 },
-    { "activities": ["sleep"], "minutes": 15, "maxMinutes": 30, "finishOnWake": true }
+  "everyday": [
+    { "id": "stand", "dayWeight": 3, "nightWeight": 1, "minMinutes": 2.5, "maxMinutes": 7.5 },
+    { "id": "phone", "dayWeight": 3, "nightWeight": 2, "minMinutes": 5, "maxMinutes": 15 },
+    { "id": "work", "dayWeight": 2, "nightWeight": 0, "minMinutes": 12.5, "maxMinutes": 37.5 },
+    { "id": "drink", "dayWeight": 1, "nightWeight": 1, "minMinutes": 2.5, "maxMinutes": 7.5 },
+    { "id": "sleep", "dayWeight": 0.3, "nightWeight": 8, "minMinutes": 15, "maxMinutes": 30, "nightMinMinutes": 60, "nightMaxMinutes": 120, "finishOnWake": true }
   ],
+  "pomodoro": {
+    "focusMinutes": 25,
+    "breakMinutes": 5,
+    "longBreakMinutes": 20,
+    "cycles": 4,
+    "focus": ["work"],
+    "rest": ["drink", "phone", "stand"],
+    "longRest": ["phone", "sleep"]
+  },
+  "doze": {
+    "sleeping50": "Assets/VRSuya/Suyasuya/Animation/VRSuya_Suyasuya_Animation_50_Sleeping_Animation.anim",
+    "sleeping100": "Assets/VRSuya/Suyasuya/Animation/VRSuya_Suyasuya_Animation_100_Sleeping_Animation.anim",
+    "wakeUp50": "Assets/VRSuya/Suyasuya/Animation/VRSuya_Suyasuya_Animation_50_WakeUp.anim",
+    "wakeUp100": "Assets/VRSuya/Suyasuya/Animation/VRSuya_Suyasuya_Animation_100_WakeUp.anim",
+    "chance": 0.3,
+    "startMin": 0.4,
+    "startMax": 0.8,
+    "deepMinMinutes": 1,
+    "deepMaxMinutes": 3,
+    "face": "Doze"
+  },
   "gestures": [
     {
       "name": "nod",
@@ -1673,6 +1737,11 @@
           "weight": 100.0
         }
       ]
+    },
+    {
+      "name": "Doze",
+      "source": "IMERIS (SDK3).unitypackage の Facial の Sleep.anim の emotion_zzZ だけ。うとうとの間（AvatarDoze）は、目と口の BlendShape を VRSuya の「すやすや〜アニメーション〜」のクリップが動かすので、眠りの記号だけを出す",
+      "morphs": [{ "name": "emotion_zzZ", "weight": 100.0 }]
     },
     {
       "name": "emotion_spark",

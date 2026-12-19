@@ -102,6 +102,8 @@ namespace SrdCompanion.Editor
             }
 
             AddPropLayer(controller, sequences.Where(s => s.activity.HasProp).ToArray());
+            AddFacialLayer(controller, sequences.Where(s => s.activity.HasFacial).ToArray());
+            AddDozeLayer(controller, profile.doze);
 
             Debug.Log($"[AnimatorBuilder] 立っている待機 {profile.Stand.clips.Length}、アクティビティ {string.Join("、", profile.Sequences.Select(a => a.id))}、身振り {profile.gestures.Length}（加算 {profile.gestures.Count(g => g.layer)}）");
             return controller;
@@ -117,7 +119,7 @@ namespace SrdCompanion.Editor
         static void AddPropLayer(AnimatorController controller, (AnimatorState intro, AnimatorState loop, AnimatorState outro, AvatarProfile.Activity activity)[] sequences)
         {
             if (sequences.Length == 0) return;
-            var roots = sequences.Select(s => s.activity.prop).ToArray();
+            var roots = sequences.SelectMany(s => s.activity.props).Distinct().ToArray();
             var clips = sequences.SelectMany(s => new[] { LoadObject(s.activity.introObject), LoadObject(s.activity.loopObject), LoadObject(s.activity.outroObject) }).ToArray();
             var paths = clips
                 .SelectMany(c => AnimationUtility.GetCurveBindings(c).Concat(AnimationUtility.GetObjectReferenceCurveBindings(c)))
@@ -149,6 +151,113 @@ namespace SrdCompanion.Editor
                 controller.SetStateEffectiveMotion(s.outro, Rebound(LoadObject(s.activity.outroObject), s.activity), layerIndex);
             }
             Debug.Log($"[AnimatorBuilder] 家具の同期レイヤー {PropLayerName}（レイヤー {layerIndex}）: マスクのパス {paths.Length} 個（{string.Join("、", paths)}）");
+        }
+
+        const string FacialLayerName = AnimatorBuilderNames.FacialLayerName;
+        const string DozeLayerName = AnimatorBuilderNames.DozeLayerName;
+        const string FacialMaskPath = SceneBuilder.GeneratedDirectory + "/Facial.mask";
+        // VRSuya の表情のクリップが動かす BlendShape を持つメッシュのノード（アバターのルートの直下）。
+        const string FacialMesh = "Body";
+        // ChatdollKit の自動のまばたきを残すため、表情のクリップから外す BlendShape（MMD の「まばたき」と「まばたき2」）。
+        static readonly string[] BlinkShapes = { "まばたき", "まばたき2" };
+
+        // VRSuya の表情のクリップ（Phone_*_Facial。Body の MMD の BlendShape の曲線）を、ベースのレイヤーと同期するレイヤーで
+        // 再生する（家具の同期レイヤーと同じ。VRChat では FX レイヤーが、アバターの Animator のレイヤーとして評価される）。
+        // 表情のクリップから、まばたきの曲線を外し、IMERIS 用の BlendShape の名前の置き換えを当てた複製を使う（README の
+        // 「待機中は、呼吸、まばたき、視線の動きを続ける」を守る）。マスクは、Humanoid の部位を全部外し、Body だけを有効にする。
+        static void AddFacialLayer(AnimatorController controller, (AnimatorState intro, AnimatorState loop, AnimatorState outro, AvatarProfile.Activity activity)[] sequences)
+        {
+            if (sequences.Length == 0) return;
+            var mask = BodyMask(FacialMaskPath);
+            var machine = new AnimatorStateMachine { name = FacialLayerName, hideFlags = HideFlags.HideInHierarchy };
+            AssetDatabase.AddObjectToAsset(machine, controller);
+            controller.AddLayer(new AnimatorControllerLayer { name = FacialLayerName, defaultWeight = 1f, syncedLayerIndex = 0, avatarMask = mask, stateMachine = machine });
+            var layerIndex = controller.layers.Length - 1;
+            foreach (var s in sequences)
+            {
+                controller.SetStateEffectiveMotion(s.intro, FacialCopy(LoadObject(s.activity.introFacial), s.activity), layerIndex);
+                controller.SetStateEffectiveMotion(s.loop, FacialCopy(LoadObject(s.activity.loopFacial), s.activity), layerIndex);
+                controller.SetStateEffectiveMotion(s.outro, FacialCopy(LoadObject(s.activity.outroFacial), s.activity), layerIndex);
+            }
+            Debug.Log($"[AnimatorBuilder] 表情の同期レイヤー {FacialLayerName}（レイヤー {layerIndex}）: {string.Join("、", sequences.Select(s => s.activity.id))}");
+        }
+
+        static AvatarMask BodyMask(string path)
+        {
+            var mask = new AvatarMask();
+            for (var part = AvatarMaskBodyPart.Root; part < AvatarMaskBodyPart.LastBodyPart; part++) mask.SetHumanoidBodyPartActive(part, false);
+            mask.transformCount = 1;
+            mask.SetTransformPath(0, FacialMesh);
+            mask.SetTransformActive(0, true);
+            AssetDatabase.DeleteAsset(path);
+            AssetDatabase.CreateAsset(mask, path);
+            return mask;
+        }
+
+        // 表情のクリップから、まばたきの BlendShape の曲線を外し、名前を置き換えた複製を作る。
+        static AnimationClip FacialCopy(AnimationClip clip, AvatarProfile.Activity activity)
+        {
+            var copy = UnityEngine.Object.Instantiate(clip);
+            copy.name = clip.name;
+            var removed = 0;
+            foreach (var binding in AnimationUtility.GetCurveBindings(clip).Where(b => b.path == FacialMesh && b.propertyName.StartsWith("blendShape.")))
+            {
+                var shape = binding.propertyName.Substring("blendShape.".Length);
+                var rename = activity.facialRenames.FirstOrDefault(r => r.before == shape);
+                var blink = BlinkShapes.Contains(shape);
+                if (!blink && rename == null) continue;
+                var curve = AnimationUtility.GetEditorCurve(copy, binding);
+                AnimationUtility.SetEditorCurve(copy, binding, null);
+                if (blink) removed++;
+                else AnimationUtility.SetEditorCurve(copy, EditorCurveBinding.FloatCurve(binding.path, binding.type, "blendShape." + rename.after), curve);
+            }
+            var path = $"{SceneBuilder.GeneratedDirectory}/{clip.name}_Facial.anim";
+            AssetDatabase.DeleteAsset(path);
+            AssetDatabase.CreateAsset(copy, path);
+            Debug.Log($"[AnimatorBuilder] {clip.name}: まばたきの曲線 {removed} 本を外し、名前を {activity.facialRenames.Length} 件置き換えた複製を作った");
+            return copy;
+        }
+
+        // うとうと（すやすや〜アニメーション〜）の BlendShape だけを動かすレイヤー。Facial のレイヤーより上に置き、うとうとの間は
+        // Phone_Loop_Facial の目の曲線より、このレイヤーの値を優先する。状態は Write Defaults を切り、うとうとしていない間は
+        // 何も書かない。AvatarDoze が、状態の名前で CrossFade する。クリップは、パス Body 以外の曲線（パス Face の英語名の
+        // BlendShape と、Selestia と Rindo の頭のパーティクル）を外した複製を使う。
+        static void AddDozeLayer(AnimatorController controller, AvatarProfile.Doze doze)
+        {
+            if (!doze.Has) return;
+            var mask = BodyMask(SceneBuilder.GeneratedDirectory + "/Doze.mask");
+            var machine = new AnimatorStateMachine { name = DozeLayerName, hideFlags = HideFlags.HideInHierarchy };
+            AssetDatabase.AddObjectToAsset(machine, controller);
+            var empty = machine.AddState("Empty");
+            empty.writeDefaultValues = false;
+            machine.defaultState = empty;
+            controller.AddLayer(new AnimatorControllerLayer { name = DozeLayerName, defaultWeight = 1f, avatarMask = mask, stateMachine = machine });
+            foreach (var (name, source) in new[] { (AnimatorBuilderNames.DozeLight, doze.sleeping50), (AnimatorBuilderNames.DozeDeep, doze.sleeping100), (AnimatorBuilderNames.WakeLight, doze.wakeUp50), (AnimatorBuilderNames.WakeDeep, doze.wakeUp100) })
+            {
+                var state = machine.AddState(name);
+                state.writeDefaultValues = false;
+                state.motion = BodyOnlyCopy(LoadObject(source));
+            }
+            Debug.Log($"[AnimatorBuilder] うとうとのレイヤー {DozeLayerName}（レイヤー {controller.layers.Length - 1}）");
+        }
+
+        static AnimationClip BodyOnlyCopy(AnimationClip clip)
+        {
+            var copy = UnityEngine.Object.Instantiate(clip);
+            copy.name = clip.name;
+            var removed = 0;
+            foreach (var binding in AnimationUtility.GetCurveBindings(clip).Where(b => b.path != FacialMesh))
+            {
+                AnimationUtility.SetEditorCurve(copy, binding, null);
+                removed++;
+            }
+            foreach (var binding in AnimationUtility.GetObjectReferenceCurveBindings(clip).Where(b => b.path != FacialMesh))
+                AnimationUtility.SetObjectReferenceCurve(copy, binding, null);
+            var path = $"{SceneBuilder.GeneratedDirectory}/{clip.name}_Body.anim";
+            AssetDatabase.DeleteAsset(path);
+            AssetDatabase.CreateAsset(copy, path);
+            Debug.Log($"[AnimatorBuilder] {clip.name}: パス Body 以外の曲線 {removed} 本を外した複製を作った（残り {AnimationUtility.GetCurveBindings(copy).Length} 本）");
+            return copy;
         }
 
         // VRChat の Parent Constraint（このプロジェクトに無い）を動かす曲線（IsActive と m_Enabled）を、AvatarBootstrap が同じノードに

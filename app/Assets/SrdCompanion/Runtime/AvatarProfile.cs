@@ -15,8 +15,12 @@ namespace SrdCompanion
         // ほかは、VRSuya の「VRChat AFK 3種セット」のモードで、Intro、Loop、Outro と家具のクリップを持つ。
         public Activity[] activities = Array.Empty<Activity>();
 
-        // 会話の無い間（ChatdollKit の AIAvatar の Sleep のモード）に、順に行うアクティビティ（AvatarRoutine）。
-        public RoutineStep[] routine = Array.Empty<RoutineStep>();
+        // 会話の無い間（ChatdollKit の AIAvatar の Sleep のモード）の過ごし方（AvatarRoutine。Item 82）。
+        // ふだん（everyday）は、条件を満たす候補から重みで抽選する。ポモドーロ（pomodoro）は、利用者がメニューで始める。
+        public Everyday[] everyday = Array.Empty<Everyday>();
+        public Pomodoro pomodoro = new();
+        // 座っているアクティビティの Loop に重ねる、うとうとする表情（すやすや〜アニメーション〜。AvatarDoze）。
+        public Doze doze = new();
 
         // 返答のタグ [anim:名前] で動かす身振り。layer が true のものは、待機に重ねる加算のレイヤーに置く
         // （Anime Girl Idle Animations の Readme の「Animation Layers in additive mode」の使い方）。
@@ -50,8 +54,22 @@ namespace SrdCompanion
             public string introObject;
             public string loopObject;
             public string outroObject;
-            // 家具のクリップが動かす木の名前（アバターのルートからのパス。VRSuya の Working、Drinking、Sleeping）。
-            public string prop;
+            // 同時に再生する表情のクリップ（Body の BlendShape の曲線。AnimatorBuilder.AddFacialLayer）。
+            public string introFacial;
+            public string loopFacial;
+            public string outroFacial;
+            // 表情のクリップの BlendShape の名前を、アバターの名前に替える（VRSuya の IMERIS 用プレハブの Modular Avatar
+            // Animation Clip Blendshape Rename と同じ値）。
+            public BlendShapeRename[] facialRenames = Array.Empty<BlendShapeRename>();
+            // 家具のクリップが動かす木の名前（アバターのルートからのパス。VRSuya の Working、Drinking、Sleeping。phone は
+            // スマホの RightHand とビーズクッションの Offset の 2 つ）。
+            public string[] props = Array.Empty<string>();
+            // 木を取り出すプレハブ（プロジェクトからのパス）。空なら VRSuya の VRChat AFK 3種セットのアバター別のプレハブ。
+            public string prefab;
+            // 家具のマテリアルを、アクティビティに入るたびに、同じ確率でどれかに替える（phone のビーズクッション）。
+            public PropMaterialSet[] materialSets = Array.Empty<PropMaterialSet>();
+            // true なら、Loop の途中でうとうとする（AvatarDoze）。
+            public bool doze;
             // true なら、アバターのルートを椅子の SeatPoint に置く（AvatarSeat）。
             public bool seated;
             // true なら、LookAtIK の重みを 0 にし、頭と背骨をクリップのままにする（AvatarLookAt）。
@@ -76,7 +94,8 @@ namespace SrdCompanion
             public PropConstraint[] constraints = Array.Empty<PropConstraint>();
 
             public bool HasSequence => !string.IsNullOrEmpty(intro) && !string.IsNullOrEmpty(loop) && !string.IsNullOrEmpty(outro);
-            public bool HasProp => HasSequence && !string.IsNullOrEmpty(prop) && !string.IsNullOrEmpty(introObject) && !string.IsNullOrEmpty(loopObject) && !string.IsNullOrEmpty(outroObject);
+            public bool HasProp => HasSequence && props.Length > 0 && !string.IsNullOrEmpty(introObject) && !string.IsNullOrEmpty(loopObject) && !string.IsNullOrEmpty(outroObject);
+            public bool HasFacial => !string.IsNullOrEmpty(introFacial) && !string.IsNullOrEmpty(loopFacial) && !string.IsNullOrEmpty(outroFacial);
             public string IntroState => id + "_intro";
             public string LoopState => id;
             public string OutroState => id + "_outro";
@@ -106,21 +125,80 @@ namespace SrdCompanion
             public string bone;
             public Vector3 positionOffset;
             public Vector3 rotationOffset;
+            // true なら、最初から ParentConstraint を有効にする。家具のクリップが IsActive（m_Active）の曲線を持たず、m_Enabled の
+            // 曲線だけを持つ（phone の RightHand）とき。
+            public bool active;
             // どこから取った値か。読む人のためだけの欄で、コードは使わない。
             public string source;
         }
 
         [Serializable]
-        public sealed class RoutineStep
+        public sealed class BlendShapeRename
         {
-            // 候補のアクティビティ（activities の id）。ステップに入るたびに、同じ確率で 1 つを引く（オーナーの「ランダム性を持たせろ」。
-            // 確率は ChatdollKit の ModelController.AddIdleAnimation の既定の重み 1 と同じく等しくする）。
-            public string[] activities = Array.Empty<string>();
-            // 長さ（分）。maxMinutes が minutes より大きければ、ステップに入るたびに、その間の一様な乱数で決める。
-            public float minutes;
+            public string before;
+            public string after;
+        }
+
+        [Serializable]
+        public sealed class PropMaterialSet
+        {
+            // 家具の木の中の、マテリアルを替える Renderer のパス（アバターのルートから）と、候補のマテリアル（プロジェクトからのパス）。
+            public string renderer;
+            public string[] materials = Array.Empty<string>();
+        }
+
+        // ふだんの候補。アクティビティが終わるたびに、直前と同じものを除いた候補から、重みに比例した確率で 1 つを引く
+        // （Shimeji-ee の Configuration.buildBehavior と同じ）。夜は、ProactiveSpeech の話さない時間帯（QuietHours）。
+        [Serializable]
+        public sealed class Everyday
+        {
+            // activities の id。
+            public string id;
+            public float dayWeight;
+            public float nightWeight;
+            // 長さ（分）。一様乱数で引く。夜の値が 0 なら、昼の値を使う。
+            public float minMinutes;
             public float maxMinutes;
-            // true なら、このステップの途中で話しかけられたら、ステップを終え、会話のあとは次のステップから始める。
+            public float nightMinMinutes;
+            public float nightMaxMinutes;
+            // true なら、このアクティビティの間に話しかけられたら、アクティビティを終え、会話のあとは次を引く。
             public bool finishOnWake;
+        }
+
+        // ポモドーロ（利用者がメニューで始め、メニューで終える）。長さは利用者の時計なので、乱数で引かない。
+        [Serializable]
+        public sealed class Pomodoro
+        {
+            public float focusMinutes = 25f;
+            public float breakMinutes = 5f;
+            public float longBreakMinutes = 20f;
+            // 集中がこの回数終わるごとに、休憩を長い休憩にする。
+            public int cycles = 4;
+            // 各フェーズのアクティビティ（activities の id）。休憩は、この中から同じ確率で 1 つを引く。
+            public string[] focus = Array.Empty<string>();
+            public string[] rest = Array.Empty<string>();
+            public string[] longRest = Array.Empty<string>();
+        }
+
+        // うとうと。VRSuya の「すやすや〜アニメーション〜」のクリップ（プロジェクトからのパス）と、時間の決め方。
+        [Serializable]
+        public sealed class Doze
+        {
+            public string sleeping50;
+            public string sleeping100;
+            public string wakeUp50;
+            public string wakeUp100;
+            // phone か work に入るたびに、この確率でうとうとする回を決める。
+            public float chance = 0.3f;
+            // うとうとし始めるまでの時間は、アクティビティの長さに、この範囲の一様乱数を掛けて決める。
+            public float startMin = 0.4f;
+            public float startMax = 0.8f;
+            // 目を半分閉じる（50）から、目を閉じる（100）に替えるまでの時間（分。一様乱数）。
+            public float deepMinMinutes = 1f;
+            public float deepMaxMinutes = 3f;
+            // うとうとの間だけ出す表情（faces の名前。BlendShape emotion_zzZ）。
+            public string face;
+            public bool Has => !string.IsNullOrEmpty(sleeping50) && !string.IsNullOrEmpty(sleeping100) && !string.IsNullOrEmpty(wakeUp50) && !string.IsNullOrEmpty(wakeUp100);
         }
 
         public Activity Stand => activities.First(a => !a.HasSequence);

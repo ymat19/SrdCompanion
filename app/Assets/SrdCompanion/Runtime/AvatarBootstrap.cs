@@ -86,7 +86,7 @@ namespace SrdCompanion
                 constraint.SetRotationOffset(0, c.rotationOffset);
                 constraint.weight = 1f;
                 constraint.locked = true;
-                constraint.constraintActive = false;
+                constraint.constraintActive = c.active;
             }
         }
     }

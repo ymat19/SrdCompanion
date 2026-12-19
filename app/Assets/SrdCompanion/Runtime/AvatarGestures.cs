@@ -110,5 +110,12 @@ namespace SrdCompanion
     {
         public const string ParameterName = "BaseParam";
         public const string AdditiveLayerName = "Additive Layer";
+        public const string FacialLayerName = "AFK Facial";
+        public const string DozeLayerName = "Doze";
+        // うとうとのレイヤーの状態の名前（AnimatorBuilder が作り、AvatarDoze が CrossFade で呼ぶ）。
+        public const string DozeLight = "Doze50";
+        public const string DozeDeep = "Doze100";
+        public const string WakeLight = "WakeUp50";
+        public const string WakeDeep = "WakeUp100";
     }
 }
