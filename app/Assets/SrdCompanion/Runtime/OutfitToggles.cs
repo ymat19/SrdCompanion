@@ -23,7 +23,9 @@ namespace SrdCompanion
         sealed class Toggle
         {
             public AvatarProfile.OutfitToggle def;
-            public bool value;
+            // 0〜1。スイッチは 0 か 1。
+            public float value;
+            public Renderer[] show = new Renderer[0];
             public SkinnedMeshRenderer[] renderers = new SkinnedMeshRenderer[0];
             public int[] indices = new int[0];
             public float weight;
@@ -39,7 +41,7 @@ namespace SrdCompanion
         readonly List<Toggle> toggles = new();
 
         // 設定の画面に出す、いまの服のスイッチ（id、名前、いまの値）。
-        public IReadOnlyList<(string id, string label, bool value)> Items => toggles.Select(t => (t.def.id, t.def.label, t.value)).ToList();
+        public IReadOnlyList<(string id, string label, bool analog, float value)> Items => toggles.Select(t => (t.def.id, t.def.label, t.def.analog, t.value)).ToList();
 
         // AvatarBootstrap.AvatarReady から受ける。CompanionScreen.SetOutfits のあとに呼ばれるので、いまの服から始める。
         public void Setup(GameObject avatarObject)
@@ -73,7 +75,8 @@ namespace SrdCompanion
             toggles.Clear();
             foreach (var def in outfit.toggles)
             {
-                var toggle = new Toggle { def = def, value = PlayerPrefs.GetInt(PrefsKeyPrefix + def.id, 0) != 0 };
+                var toggle = new Toggle { def = def, value = PlayerPrefs.GetFloat(PrefsKeyPrefix + def.id, def.defaultValue) };
+                toggle.show = def.show.SelectMany(Renderers).ToArray();
                 var renderersAndIndices = def.morphs.Select(m =>
                 {
                     var renderer = avatar.GetComponentsInChildren<SkinnedMeshRenderer>(true).FirstOrDefault(r => r.name == m.mesh);
@@ -85,12 +88,12 @@ namespace SrdCompanion
                 toggle.indices = renderersAndIndices.Select(x => x.index).ToArray();
                 if (!string.IsNullOrEmpty(def.down)) SetupPants(toggle);
                 // 服を替えた直後は、時間をかけずに保存した状態にする。
-                toggle.weight = toggle.value ? 100f : 0f;
-                toggle.sourceWeight = toggle.value ? 1f : 0f;
+                toggle.weight = toggle.value * 100f;
+                toggle.sourceWeight = toggle.value > 0.5f ? 1f : 0f;
                 Apply(toggle);
                 toggles.Add(toggle);
             }
-            Debug.Log($"[OutfitToggles] 服 {outfit.id} のスイッチ {toggles.Count} 個: {string.Join("、", toggles.Select(t => $"{t.def.id}（{(t.value ? "入" : "切")}）"))}");
+            Debug.Log($"[OutfitToggles] 服 {outfit.id} のスイッチ {toggles.Count} 個: {string.Join("、", toggles.Select(t => $"{t.def.id}（{t.value:F2}）"))}");
         }
 
         void SetupPants(Toggle toggle)
@@ -130,25 +133,28 @@ namespace SrdCompanion
             for (var i = 0; i < toggle.renderers.Length; i++) toggle.renderers[i].SetBlendShapeWeight(toggle.indices[i], 0f);
             foreach (var (constraint, _) in toggle.constraints) if (constraint != null) constraint.constraintActive = false;
             foreach (var r in toggle.down) if (r != null) r.enabled = false;
+            foreach (var r in toggle.show) if (r != null) r.enabled = false;
         }
 
-        public void Set(string id, bool value)
+        public void Set(string id, float value)
         {
             var toggle = toggles.FirstOrDefault(t => t.def.id == id);
-            if (toggle == null || toggle.value == value) return;
+            if (toggle == null || Mathf.Approximately(toggle.value, value)) return;
             toggle.value = value;
-            PlayerPrefs.SetInt(PrefsKeyPrefix + id, value ? 1 : 0);
+            PlayerPrefs.SetFloat(PrefsKeyPrefix + id, value);
             PlayerPrefs.Save();
-            Debug.Log($"[OutfitToggles] {id}: {(value ? "入" : "切")}");
+            Debug.Log($"[OutfitToggles] {id}: {value:F2}");
         }
 
         // 短パンは、下ろしたときだけ、履いた短パンを隠して、下ろした短パンを出す（作者の .anim は 0.033 秒で替える）。
         void Apply(Toggle toggle)
         {
             for (var i = 0; i < toggle.renderers.Length; i++) toggle.renderers[i].SetBlendShapeWeight(toggle.indices[i], toggle.weight);
+            foreach (var r in toggle.show) if (r != null) r.enabled = toggle.value > 0.5f;
             if (string.IsNullOrEmpty(toggle.def.down)) return;
-            foreach (var r in toggle.worn) if (r != null) r.enabled = !toggle.value;
-            foreach (var r in toggle.down) if (r != null) r.enabled = toggle.value;
+            var down = toggle.value > 0.5f;
+            foreach (var r in toggle.worn) if (r != null) r.enabled = !down;
+            foreach (var r in toggle.down) if (r != null) r.enabled = down;
             foreach (var (constraint, count) in toggle.constraints)
             {
                 if (constraint == null) continue;
@@ -166,8 +172,8 @@ namespace SrdCompanion
         {
             foreach (var toggle in toggles)
             {
-                toggle.weight = Mathf.MoveTowards(toggle.weight, toggle.value ? 100f : 0f, 100f / Mathf.Max(toggle.def.seconds, 0.01f) * Time.deltaTime);
-                toggle.sourceWeight = Mathf.MoveTowards(toggle.sourceWeight, toggle.value ? 1f : 0f, Time.deltaTime / PantsBlend);
+                toggle.weight = Mathf.MoveTowards(toggle.weight, toggle.value * 100f, 100f / Mathf.Max(toggle.def.seconds, 0.01f) * Time.deltaTime);
+                toggle.sourceWeight = Mathf.MoveTowards(toggle.sourceWeight, toggle.value > 0.5f ? 1f : 0f, Time.deltaTime / PantsBlend);
                 Apply(toggle);
             }
         }

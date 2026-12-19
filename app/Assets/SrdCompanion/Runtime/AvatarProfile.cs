@@ -208,15 +208,21 @@ namespace SrdCompanion
             public float weight;
         }
 
-        // 服の見た目を切り替えるスイッチ（Item 81。ルームウェアのへそ出し、短パンおろし、ぱんつの紐）。服装の設定の画面に出す。
-        // VRChat では PhysBone を掴んで動かすギミックを、スイッチの入り切りで同じ変化を起こす（OutfitToggles）。
+        // 服の見た目を切り替えるスイッチ（Item 81。ルームウェアのへそ出し、短パンおろし、ぱんつの紐と、全部の服のメガネ）。
+        // 服装の設定の画面に出す。VRChat では PhysBone を掴んで動かすギミックを、スイッチの入り切りで同じ変化を起こす（OutfitToggles）。
         [Serializable]
         public sealed class OutfitToggle
         {
             public string id;
             // 設定の画面に出す名前。
             public string label;
-            // 入にしたとき、0 から 100 に動かすブレンドシェイプと、その秒数。
+            // true なら、スイッチではなく 0〜1 のスライダーにする。作者の Animator Controller は、ぱんつの紐の .anim の再生位置を、
+            // 引っ張った量（PantiesL_Stretch）に結び付けていて、ブレンドシェイプの 100 は、最大まで引っ張った（紐が左右に水平に伸びた）形である。
+            // 入と切の 2 値にすると、入で最大になるので、引っ張る量を選ばせる。
+            public bool analog;
+            // 初めて開いたときの値（0〜1）。
+            public float defaultValue;
+            // 値が 1 のとき、0 から 100 に動かすブレンドシェイプと、その秒数。値が 0〜1 の間は、その割合の重みにする。
             public OutfitMorphRef[] morphs = Array.Empty<OutfitMorphRef>();
             public float seconds;
             // 短パンおろし。履いた短パンのノードと、下ろした短パンのノード。入のとき、履いた短パンを隠し、下ろした短パンを出す。
@@ -224,6 +230,8 @@ namespace SrdCompanion
             public string down;
             // 下ろした短パンの骨に付ける ParentConstraint（UniVRM は ParentConstraint をエクスポートしない）。
             public ToggleConstraint[] constraints = Array.Empty<ToggleConstraint>();
+            // 入のとき描画するノード（メガネ）。切のときは隠す。どの服の nodes にも入れないノードで、服を替えても、保存した値のままにする。
+            public string[] show = Array.Empty<string>();
         }
 
         [Serializable]

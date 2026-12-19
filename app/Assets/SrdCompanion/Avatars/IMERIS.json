@@ -199,6 +199,18 @@
     {
       "name": "pants_down_black",
       "reason": "ルームウェアの下ろした短パン（Pants_IMERIS）。VRM では表示のまま出るので、読み込んだあとに隠し、OutfitGrabs が短パンおろしのときだけ表示する（Item 81）。"
+    },
+    {
+      "name": "glasses",
+      "reason": "メガネ。VRM では全部の色が表示のまま出るので、読み込んだあとに隠し、OutfitToggles が、保存した値（メガネのスイッチ）で、服に合う色の物だけを出す（Item 81）。"
+    },
+    {
+      "name": "glasses_white",
+      "reason": "メガネ。VRM では全部の色が表示のまま出るので、読み込んだあとに隠し、OutfitToggles が、保存した値（メガネのスイッチ）で、服に合う色の物だけを出す（Item 81）。"
+    },
+    {
+      "name": "glasses_black",
+      "reason": "メガネ。VRM では全部の色が表示のまま出るので、読み込んだあとに隠し、OutfitToggles が、保存した値（メガネのスイッチ）で、服に合う色の物だけを出す（Item 81）。"
     }
   ],
   "defaultOutfit": "roomwear",
@@ -214,8 +226,7 @@
         "shoes",
         "Panties",
         "necklace",
-        "accessory",
-        "glasses"
+        "accessory"
       ],
       "gimmicks": [
         {
@@ -234,7 +245,7 @@
           "on": "sleep_outro"
         }
       ],
-      "source": "あいかわらぼ「ギミック付きルームウェア #RelaxRoomWear (イメリス)」ver2.0.0（BOOTH 5106419）のプレハブ relax_RoomWear_IMERIS のメッシュ。ギミックの時間と速さは readme.txt と Shoulder strap_Anim、Socks_Anim の曲線。モーフの innna_.big 100 は、VRM の Imeris_body の胸に、インナーを合わせる値で、0 だと胸がインナーを突き抜ける（ローカルの再生モードのスクリーンショットで確認した）。toggles は、設計書 5 節の ①④⑤（へそ出し、短パンおろし、ぱんつの紐）を、服装の設定のスイッチにしたもの。時間は .anim の値（へそ出し 0.5 秒、ぱんつの紐 1 秒、短パンの重み 0.083 秒）で、ParentConstraint の Offset はプレハブの値（どれも 0）。外すときは toggles から消す。",
+      "source": "あいかわらぼ「ギミック付きルームウェア #RelaxRoomWear (イメリス)」ver2.0.0（BOOTH 5106419）のプレハブ relax_RoomWear_IMERIS のメッシュ。ギミックの時間と速さは readme.txt と Shoulder strap_Anim、Socks_Anim の曲線。モーフの innna_.big 100 は、VRM の Imeris_body の胸に、インナーを合わせる値で、0 だと胸がインナーを突き抜ける（ローカルの再生モードのスクリーンショットで確認した）。toggles は、設計書 5 節の ①④⑤（へそ出し、短パンおろし、ぱんつの紐）を、服装の設定のスイッチにしたもの。時間は .anim の値（へそ出し 0.5 秒、ぱんつの紐 1 秒、短パンの重み 0.083 秒）で、ParentConstraint の Offset はプレハブの値（どれも 0）。外すときは toggles から消す。ぱんつの紐は、作者の .anim の再生位置が引っ張った量（PantiesL_Stretch、PantiesR_Stretch）に結び付いていて、ブレンドシェイプの 100 は最大まで引っ張った形（紐が左右に水平に伸びる）なので、スイッチではなくスライダーにした。メガネは、どの服にも使えるよう、nodes から外して toggles の show にした。",
       "morphs": [
         {
           "mesh": "innna",
@@ -326,7 +337,7 @@
         },
         {
           "id": "panties",
-          "label": "ぱんつの紐",
+          "label": "ぱんつの紐を引っ張る",
           "morphs": [
             {
               "mesh": "Panties",
@@ -337,7 +348,16 @@
               "name": "Panties_.himo_R"
             }
           ],
-          "seconds": 1.0
+          "seconds": 0.3,
+          "analog": true
+        },
+        {
+          "id": "glasses",
+          "label": "メガネ",
+          "defaultValue": 1.0,
+          "show": [
+            "glasses"
+          ]
         }
       ]
     },
@@ -351,8 +371,7 @@
         "shoes",
         "Panties",
         "necklace",
-        "accessory",
-        "glasses"
+        "accessory"
       ],
       "gimmicks": [
         {
@@ -371,7 +390,7 @@
           "on": "sleep_outro"
         }
       ],
-      "source": "あいかわらぼ「ギミック付きルームウェア #RelaxRoomWear (イメリス)」ver2.0.0（BOOTH 5106419）のプレハブ relax_RoomWear_IMERIS のメッシュ。カーディガン（cardigan）を外した組み合わせは、Expressions Menu の cardigan のトグルと同じ。ギミックの時間と速さは readme.txt と Shoulder strap_Anim、Socks_Anim の曲線。モーフの innna_.big 100 は、VRM の Imeris_body の胸に、インナーを合わせる値で、0 だと胸がインナーを突き抜ける（ローカルの再生モードのスクリーンショットで確認した）。toggles は、設計書 5 節の ①④⑤（へそ出し、短パンおろし、ぱんつの紐）を、服装の設定のスイッチにしたもの。時間は .anim の値（へそ出し 0.5 秒、ぱんつの紐 1 秒、短パンの重み 0.083 秒）で、ParentConstraint の Offset はプレハブの値（どれも 0）。外すときは toggles から消す。",
+      "source": "あいかわらぼ「ギミック付きルームウェア #RelaxRoomWear (イメリス)」ver2.0.0（BOOTH 5106419）のプレハブ relax_RoomWear_IMERIS のメッシュ。カーディガン（cardigan）を外した組み合わせは、Expressions Menu の cardigan のトグルと同じ。ギミックの時間と速さは readme.txt と Shoulder strap_Anim、Socks_Anim の曲線。モーフの innna_.big 100 は、VRM の Imeris_body の胸に、インナーを合わせる値で、0 だと胸がインナーを突き抜ける（ローカルの再生モードのスクリーンショットで確認した）。toggles は、設計書 5 節の ①④⑤（へそ出し、短パンおろし、ぱんつの紐）を、服装の設定のスイッチにしたもの。時間は .anim の値（へそ出し 0.5 秒、ぱんつの紐 1 秒、短パンの重み 0.083 秒）で、ParentConstraint の Offset はプレハブの値（どれも 0）。外すときは toggles から消す。ぱんつの紐は、作者の .anim の再生位置が引っ張った量（PantiesL_Stretch、PantiesR_Stretch）に結び付いていて、ブレンドシェイプの 100 は最大まで引っ張った形（紐が左右に水平に伸びる）なので、スイッチではなくスライダーにした。メガネは、どの服にも使えるよう、nodes から外して toggles の show にした。",
       "morphs": [
         {
           "mesh": "innna",
@@ -463,7 +482,7 @@
         },
         {
           "id": "panties",
-          "label": "ぱんつの紐",
+          "label": "ぱんつの紐を引っ張る",
           "morphs": [
             {
               "mesh": "Panties",
@@ -474,7 +493,16 @@
               "name": "Panties_.himo_R"
             }
           ],
-          "seconds": 1.0
+          "seconds": 0.3,
+          "analog": true
+        },
+        {
+          "id": "glasses",
+          "label": "メガネ",
+          "defaultValue": 1.0,
+          "show": [
+            "glasses"
+          ]
         }
       ]
     },
@@ -489,8 +517,7 @@
         "shoes_white",
         "Panties_white",
         "necklace_white",
-        "accessory_white",
-        "glasses_white"
+        "accessory_white"
       ],
       "gimmicks": [
         {
@@ -509,7 +536,7 @@
           "on": "sleep_outro"
         }
       ],
-      "source": "あいかわらぼ「ギミック付きルームウェア #RelaxRoomWear (イメリス)」ver2.0.0（BOOTH 5106419）のプレハブ relax_RoomWear_IMERIS のメッシュ。色違いは、白（white）と黒（black）のマテリアルを当てたメッシュの複製で、名前に _white を付けた。ギミックの時間と速さは readme.txt と Shoulder strap_Anim、Socks_Anim の曲線。モーフの innna_.big 100 は、VRM の Imeris_body の胸に、インナーを合わせる値で、0 だと胸がインナーを突き抜ける（ローカルの再生モードのスクリーンショットで確認した）。toggles は、設計書 5 節の ①④⑤（へそ出し、短パンおろし、ぱんつの紐）を、服装の設定のスイッチにしたもの。時間は .anim の値（へそ出し 0.5 秒、ぱんつの紐 1 秒、短パンの重み 0.083 秒）で、ParentConstraint の Offset はプレハブの値（どれも 0）。外すときは toggles から消す。",
+      "source": "あいかわらぼ「ギミック付きルームウェア #RelaxRoomWear (イメリス)」ver2.0.0（BOOTH 5106419）のプレハブ relax_RoomWear_IMERIS のメッシュ。色違いは、白（white）と黒（black）のマテリアルを当てたメッシュの複製で、名前に _white を付けた。ギミックの時間と速さは readme.txt と Shoulder strap_Anim、Socks_Anim の曲線。モーフの innna_.big 100 は、VRM の Imeris_body の胸に、インナーを合わせる値で、0 だと胸がインナーを突き抜ける（ローカルの再生モードのスクリーンショットで確認した）。toggles は、設計書 5 節の ①④⑤（へそ出し、短パンおろし、ぱんつの紐）を、服装の設定のスイッチにしたもの。時間は .anim の値（へそ出し 0.5 秒、ぱんつの紐 1 秒、短パンの重み 0.083 秒）で、ParentConstraint の Offset はプレハブの値（どれも 0）。外すときは toggles から消す。ぱんつの紐は、作者の .anim の再生位置が引っ張った量（PantiesL_Stretch、PantiesR_Stretch）に結び付いていて、ブレンドシェイプの 100 は最大まで引っ張った形（紐が左右に水平に伸びる）なので、スイッチではなくスライダーにした。メガネは、どの服にも使えるよう、nodes から外して toggles の show にした。",
       "morphs": [
         {
           "mesh": "innna_white",
@@ -601,7 +628,7 @@
         },
         {
           "id": "panties",
-          "label": "ぱんつの紐",
+          "label": "ぱんつの紐を引っ張る",
           "morphs": [
             {
               "mesh": "Panties_white",
@@ -612,7 +639,16 @@
               "name": "Panties_.himo_R"
             }
           ],
-          "seconds": 1.0
+          "seconds": 0.3,
+          "analog": true
+        },
+        {
+          "id": "glasses",
+          "label": "メガネ",
+          "defaultValue": 1.0,
+          "show": [
+            "glasses_white"
+          ]
         }
       ]
     },
@@ -626,8 +662,7 @@
         "shoes_white",
         "Panties_white",
         "necklace_white",
-        "accessory_white",
-        "glasses_white"
+        "accessory_white"
       ],
       "gimmicks": [
         {
@@ -646,7 +681,7 @@
           "on": "sleep_outro"
         }
       ],
-      "source": "あいかわらぼ「ギミック付きルームウェア #RelaxRoomWear (イメリス)」ver2.0.0（BOOTH 5106419）のプレハブ relax_RoomWear_IMERIS のメッシュ。カーディガン（cardigan）を外した組み合わせは、Expressions Menu の cardigan のトグルと同じ。色違いは、白（white）と黒（black）のマテリアルを当てたメッシュの複製で、名前に _white を付けた。ギミックの時間と速さは readme.txt と Shoulder strap_Anim、Socks_Anim の曲線。モーフの innna_.big 100 は、VRM の Imeris_body の胸に、インナーを合わせる値で、0 だと胸がインナーを突き抜ける（ローカルの再生モードのスクリーンショットで確認した）。toggles は、設計書 5 節の ①④⑤（へそ出し、短パンおろし、ぱんつの紐）を、服装の設定のスイッチにしたもの。時間は .anim の値（へそ出し 0.5 秒、ぱんつの紐 1 秒、短パンの重み 0.083 秒）で、ParentConstraint の Offset はプレハブの値（どれも 0）。外すときは toggles から消す。",
+      "source": "あいかわらぼ「ギミック付きルームウェア #RelaxRoomWear (イメリス)」ver2.0.0（BOOTH 5106419）のプレハブ relax_RoomWear_IMERIS のメッシュ。カーディガン（cardigan）を外した組み合わせは、Expressions Menu の cardigan のトグルと同じ。色違いは、白（white）と黒（black）のマテリアルを当てたメッシュの複製で、名前に _white を付けた。ギミックの時間と速さは readme.txt と Shoulder strap_Anim、Socks_Anim の曲線。モーフの innna_.big 100 は、VRM の Imeris_body の胸に、インナーを合わせる値で、0 だと胸がインナーを突き抜ける（ローカルの再生モードのスクリーンショットで確認した）。toggles は、設計書 5 節の ①④⑤（へそ出し、短パンおろし、ぱんつの紐）を、服装の設定のスイッチにしたもの。時間は .anim の値（へそ出し 0.5 秒、ぱんつの紐 1 秒、短パンの重み 0.083 秒）で、ParentConstraint の Offset はプレハブの値（どれも 0）。外すときは toggles から消す。ぱんつの紐は、作者の .anim の再生位置が引っ張った量（PantiesL_Stretch、PantiesR_Stretch）に結び付いていて、ブレンドシェイプの 100 は最大まで引っ張った形（紐が左右に水平に伸びる）なので、スイッチではなくスライダーにした。メガネは、どの服にも使えるよう、nodes から外して toggles の show にした。",
       "morphs": [
         {
           "mesh": "innna_white",
@@ -738,7 +773,7 @@
         },
         {
           "id": "panties",
-          "label": "ぱんつの紐",
+          "label": "ぱんつの紐を引っ張る",
           "morphs": [
             {
               "mesh": "Panties_white",
@@ -749,7 +784,16 @@
               "name": "Panties_.himo_R"
             }
           ],
-          "seconds": 1.0
+          "seconds": 0.3,
+          "analog": true
+        },
+        {
+          "id": "glasses",
+          "label": "メガネ",
+          "defaultValue": 1.0,
+          "show": [
+            "glasses_white"
+          ]
         }
       ]
     },
@@ -764,8 +808,7 @@
         "shoes_black",
         "Panties_black",
         "necklace_black",
-        "accessory_black",
-        "glasses_black"
+        "accessory_black"
       ],
       "gimmicks": [
         {
@@ -784,7 +827,7 @@
           "on": "sleep_outro"
         }
       ],
-      "source": "あいかわらぼ「ギミック付きルームウェア #RelaxRoomWear (イメリス)」ver2.0.0（BOOTH 5106419）のプレハブ relax_RoomWear_IMERIS のメッシュ。色違いは、白（white）と黒（black）のマテリアルを当てたメッシュの複製で、名前に _black を付けた。ギミックの時間と速さは readme.txt と Shoulder strap_Anim、Socks_Anim の曲線。モーフの innna_.big 100 は、VRM の Imeris_body の胸に、インナーを合わせる値で、0 だと胸がインナーを突き抜ける（ローカルの再生モードのスクリーンショットで確認した）。toggles は、設計書 5 節の ①④⑤（へそ出し、短パンおろし、ぱんつの紐）を、服装の設定のスイッチにしたもの。時間は .anim の値（へそ出し 0.5 秒、ぱんつの紐 1 秒、短パンの重み 0.083 秒）で、ParentConstraint の Offset はプレハブの値（どれも 0）。外すときは toggles から消す。",
+      "source": "あいかわらぼ「ギミック付きルームウェア #RelaxRoomWear (イメリス)」ver2.0.0（BOOTH 5106419）のプレハブ relax_RoomWear_IMERIS のメッシュ。色違いは、白（white）と黒（black）のマテリアルを当てたメッシュの複製で、名前に _black を付けた。ギミックの時間と速さは readme.txt と Shoulder strap_Anim、Socks_Anim の曲線。モーフの innna_.big 100 は、VRM の Imeris_body の胸に、インナーを合わせる値で、0 だと胸がインナーを突き抜ける（ローカルの再生モードのスクリーンショットで確認した）。toggles は、設計書 5 節の ①④⑤（へそ出し、短パンおろし、ぱんつの紐）を、服装の設定のスイッチにしたもの。時間は .anim の値（へそ出し 0.5 秒、ぱんつの紐 1 秒、短パンの重み 0.083 秒）で、ParentConstraint の Offset はプレハブの値（どれも 0）。外すときは toggles から消す。ぱんつの紐は、作者の .anim の再生位置が引っ張った量（PantiesL_Stretch、PantiesR_Stretch）に結び付いていて、ブレンドシェイプの 100 は最大まで引っ張った形（紐が左右に水平に伸びる）なので、スイッチではなくスライダーにした。メガネは、どの服にも使えるよう、nodes から外して toggles の show にした。",
       "morphs": [
         {
           "mesh": "innna_black",
@@ -876,7 +919,7 @@
         },
         {
           "id": "panties",
-          "label": "ぱんつの紐",
+          "label": "ぱんつの紐を引っ張る",
           "morphs": [
             {
               "mesh": "Panties_black",
@@ -887,7 +930,16 @@
               "name": "Panties_.himo_R"
             }
           ],
-          "seconds": 1.0
+          "seconds": 0.3,
+          "analog": true
+        },
+        {
+          "id": "glasses",
+          "label": "メガネ",
+          "defaultValue": 1.0,
+          "show": [
+            "glasses_black"
+          ]
         }
       ]
     },
@@ -901,8 +953,7 @@
         "shoes_black",
         "Panties_black",
         "necklace_black",
-        "accessory_black",
-        "glasses_black"
+        "accessory_black"
       ],
       "gimmicks": [
         {
@@ -921,7 +972,7 @@
           "on": "sleep_outro"
         }
       ],
-      "source": "あいかわらぼ「ギミック付きルームウェア #RelaxRoomWear (イメリス)」ver2.0.0（BOOTH 5106419）のプレハブ relax_RoomWear_IMERIS のメッシュ。カーディガン（cardigan）を外した組み合わせは、Expressions Menu の cardigan のトグルと同じ。色違いは、白（white）と黒（black）のマテリアルを当てたメッシュの複製で、名前に _black を付けた。ギミックの時間と速さは readme.txt と Shoulder strap_Anim、Socks_Anim の曲線。モーフの innna_.big 100 は、VRM の Imeris_body の胸に、インナーを合わせる値で、0 だと胸がインナーを突き抜ける（ローカルの再生モードのスクリーンショットで確認した）。toggles は、設計書 5 節の ①④⑤（へそ出し、短パンおろし、ぱんつの紐）を、服装の設定のスイッチにしたもの。時間は .anim の値（へそ出し 0.5 秒、ぱんつの紐 1 秒、短パンの重み 0.083 秒）で、ParentConstraint の Offset はプレハブの値（どれも 0）。外すときは toggles から消す。",
+      "source": "あいかわらぼ「ギミック付きルームウェア #RelaxRoomWear (イメリス)」ver2.0.0（BOOTH 5106419）のプレハブ relax_RoomWear_IMERIS のメッシュ。カーディガン（cardigan）を外した組み合わせは、Expressions Menu の cardigan のトグルと同じ。色違いは、白（white）と黒（black）のマテリアルを当てたメッシュの複製で、名前に _black を付けた。ギミックの時間と速さは readme.txt と Shoulder strap_Anim、Socks_Anim の曲線。モーフの innna_.big 100 は、VRM の Imeris_body の胸に、インナーを合わせる値で、0 だと胸がインナーを突き抜ける（ローカルの再生モードのスクリーンショットで確認した）。toggles は、設計書 5 節の ①④⑤（へそ出し、短パンおろし、ぱんつの紐）を、服装の設定のスイッチにしたもの。時間は .anim の値（へそ出し 0.5 秒、ぱんつの紐 1 秒、短パンの重み 0.083 秒）で、ParentConstraint の Offset はプレハブの値（どれも 0）。外すときは toggles から消す。ぱんつの紐は、作者の .anim の再生位置が引っ張った量（PantiesL_Stretch、PantiesR_Stretch）に結び付いていて、ブレンドシェイプの 100 は最大まで引っ張った形（紐が左右に水平に伸びる）なので、スイッチではなくスライダーにした。メガネは、どの服にも使えるよう、nodes から外して toggles の show にした。",
       "morphs": [
         {
           "mesh": "innna_black",
@@ -1013,7 +1064,7 @@
         },
         {
           "id": "panties",
-          "label": "ぱんつの紐",
+          "label": "ぱんつの紐を引っ張る",
           "morphs": [
             {
               "mesh": "Panties_black",
@@ -1024,7 +1075,16 @@
               "name": "Panties_.himo_R"
             }
           ],
-          "seconds": 1.0
+          "seconds": 0.3,
+          "analog": true
+        },
+        {
+          "id": "glasses",
+          "label": "メガネ",
+          "defaultValue": 1.0,
+          "show": [
+            "glasses_black"
+          ]
         }
       ]
     },
@@ -1053,7 +1113,17 @@
           "weight": 100.0
         }
       ],
-      "source": "IMERIS_maid_ver1.02.zip の manual/4〜6.png。作者の手順は Shrink_Shoulder を 0 にする。VRM の Imeris_body には SDK3 の値の 50 が焼き込まれている（tools/outfit の CheckBakedBlendShapes）ので、-50 で 0 に戻す。Imeris_underwear_stocking は、ルームウェアのニーハイ（socks）と重なるので、ルームウェア以外の服に足した（Item 81）"
+      "source": "IMERIS_maid_ver1.02.zip の manual/4〜6.png。作者の手順は Shrink_Shoulder を 0 にする。VRM の Imeris_body には SDK3 の値の 50 が焼き込まれている（tools/outfit の CheckBakedBlendShapes）ので、-50 で 0 に戻す。Imeris_underwear_stocking は、ルームウェアのニーハイ（socks）と重なるので、ルームウェア以外の服に足した（Item 81）",
+      "toggles": [
+        {
+          "id": "glasses",
+          "label": "メガネ",
+          "defaultValue": 1.0,
+          "show": [
+            "glasses"
+          ]
+        }
+      ]
     },
     {
       "id": "white",
@@ -1066,7 +1136,17 @@
         "Imeris_underwear_panty",
         "Imeris_underwear_stocking"
       ],
-      "source": "メイド服の作者の手順書（manual/4.png）が、メイド服のときに Active を外すノードのうち、VRM にある 5 つ。名前は IMERIS_ver1.05.zip の ICON/White costume.png。Imeris_underwear_stocking は、ルームウェアのニーハイ（socks）と重なるので、ルームウェア以外の服に足した（Item 81）"
+      "source": "メイド服の作者の手順書（manual/4.png）が、メイド服のときに Active を外すノードのうち、VRM にある 5 つ。名前は IMERIS_ver1.05.zip の ICON/White costume.png。Imeris_underwear_stocking は、ルームウェアのニーハイ（socks）と重なるので、ルームウェア以外の服に足した（Item 81）",
+      "toggles": [
+        {
+          "id": "glasses",
+          "label": "メガネ",
+          "defaultValue": 1.0,
+          "show": [
+            "glasses"
+          ]
+        }
+      ]
     }
   ],
   "faces": [
