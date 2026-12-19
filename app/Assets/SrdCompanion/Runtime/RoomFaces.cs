@@ -20,6 +20,15 @@ namespace SrdCompanion
         // Built-in の点光源とスポットの減衰は、およそ 1 / (1 + 25 (d / range)^2) である。奥の壁の下端までの距離に
         // 掛けて range にする係数。
         [SerializeField] float spotRangePerDistance;
+        // FurnishedCabin の寝室（Item 86 の 2）。SceneBuilder が根に置く。実寸は人の身長 1.75 m 向けなので、IMERIS の身長に合わせて縮める。
+        [SerializeField] Transform cabin;
+        // 窓の中心の壁の面の点（cabin の座標）。この点を、アバターの後ろの壁の面に重ねる。
+        [SerializeField] Vector3 cabinAnchor;
+        [SerializeField] float cabinScale = 0.83f;
+        // 窓の壁から手前の壁の内側の面までの奥行き（cabin の座標、m）。
+        [SerializeField] float cabinDepth = 6.1f;
+        // 寝室のランプの電球の位置。夜のランプの光は、ここから出す。
+        [SerializeField] Transform lampSource;
         // 夜のランプの強さ（時刻が夜のときの Light.intensity）。
         [SerializeField] float lampIntensity = 1.2f;
 
@@ -50,9 +59,30 @@ namespace SrdCompanion
             // 壁は、R3 の暖かい白をそのまま環境光にする。床は、色だけを暖かい白にし、明るさはシーンの既定の環境光（Skybox）にそろえる（床は
             // sun にも照らされ、#E8E0E4 をそのまま足すと白く飛んだ）。Renderer に環境光を保存する欄は無いので、
             // CustomProvided の光のプローブに、つなぐたびに渡す。
+            PlaceCabin(litMin, litMax);
             ApplyAmbient();
             PlaceLamp(boxMin, boxMax, litMin, litMax);
         }
+
+        // 寝室を、窓の中心をアバターの真後ろの壁の面（奥の壁と同じ位置）に、床を立つ床に重ねて置く。cabin は奥へ向かう向き（-Z）に
+        // 窓があるので、180 度回して、見る人の側（-Z）へ部屋が広がるようにする。奥の壁と床の面は、寝室の壁と床が代わるので隠す。
+        void PlaceCabin(Vector3 litMin, Vector3 litMax)
+        {
+            if (cabin == null) return;
+            foreach (var face in new[] { "Back", "Floor" }) transform.Find(face).GetComponent<Renderer>().enabled = false;
+            var rotation = Quaternion.Euler(0f, 180f, 0f);
+            var wall = new Vector3((litMin.x + litMax.x) / 2f, litMin.y, litMax.z);
+            cabin.localRotation = rotation;
+            cabin.localScale = Vector3.one * cabinScale;
+            cabin.localPosition = wall - rotation * (cabinAnchor * cabinScale);
+            FrontClipPoint = new Vector3(wall.x, (litMin.y + litMax.y) / 2f, wall.z - cabinDepth * cabinScale);
+            HasFrontClip = true;
+        }
+
+        // 寝室の手前の壁の内側の面（部屋の根の座標。壁の面の 1 点）。見る人の位置（端末の画面のカメラ）は、寝室の奥行きより手前にあり、
+        // 寝室の手前の壁を外側から映すので、SrdViewSpaceFit がカメラの near をこの点の奥にする。寝室が無いときは HasFrontClip が false。
+        public Vector3 FrontClipPoint { get; private set; }
+        public bool HasFrontClip { get; private set; }
 
         Color tint = Color.white;
         readonly System.Collections.Generic.List<Transform> furniture = new();
@@ -86,9 +116,10 @@ namespace SrdCompanion
                 if (renderer != null) renderer.SetPropertyBlock(block);
             }
             foreach (var lit in furniture.ToArray()) LightFurniture(lit);
+            if (cabin != null) LightFurniture(cabin);
         }
 
-        // 夜のランプ。実物のランプ（Item 86 の 2）が入るまでは、アバターが動く範囲の左奥の高い所から、奥の壁と床だけを橙の点光源で照らす。
+        // 夜のランプ。寝室のランプ（lampSource）の位置から、橙の点光源で照らす。lampSource が無いときは、アバターが動く範囲の左奥の高い所から、奥の壁と床だけを照らす。
         // 光の当たる層は、スポットと同じ（壁と床と家具。アバターには当てない）。
         void PlaceLamp(Vector3 boxMin, Vector3 boxMax, Vector3 litMin, Vector3 litMax)
         {
@@ -102,8 +133,16 @@ namespace SrdCompanion
                 lamp.shadows = LightShadows.None;
                 lamp.cullingMask = transform.Find("Spot").GetComponent<Light>().cullingMask;
             }
-            lamp.transform.localPosition = new Vector3(Mathf.Lerp(litMin.x, litMax.x, 0.15f), Mathf.Lerp(litMin.y, litMax.y, 0.65f), boxMax.z - 0.25f * (boxMax.z - boxMin.z));
-            lamp.range = Vector3.Distance(lamp.transform.localPosition, new Vector3(litMax.x, litMin.y, boxMax.z)) * 1.2f;
+            if (lampSource != null)
+            {
+                lamp.transform.position = lampSource.position + Vector3.up * 0.2f;
+                lamp.range = 2.2f;
+            }
+            else
+            {
+                lamp.transform.localPosition = new Vector3(Mathf.Lerp(litMin.x, litMax.x, 0.15f), Mathf.Lerp(litMin.y, litMax.y, 0.65f), boxMax.z - 0.25f * (boxMax.z - boxMin.z));
+                lamp.range = Vector3.Distance(lamp.transform.localPosition, new Vector3(litMax.x, litMin.y, boxMax.z)) * 1.2f;
+            }
             lamp.intensity = lampLevel * lampIntensity;
         }
 

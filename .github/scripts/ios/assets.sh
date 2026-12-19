@@ -61,7 +61,11 @@ case "$1" in
         unitypackage)
           # unitypackage は GUID ごとのディレクトリに asset・asset.meta・pathname を持つ tar.gz。
           pkg="$work/unpacked/$src"
-          if [ ! -d "$pkg" ]; then mkdir -p "$pkg" && tar -xzf "$work/$src" -C "$pkg"; fi
+          if [ ! -d "$pkg" ]; then
+            # 100MB を超えるパッケージ（FurnishedCabin）は Git LFS のポインタなので、実体を取る。LFS でない物には何もしない。
+            git -C "$work" lfs pull --include "$src"
+            mkdir -p "$pkg" && tar -xzf "$work/$src" -C "$pkg"
+          fi
           dir=$(grep -lx "$dest" "$pkg"/*/pathname | head -n 1 | xargs dirname)
           cp "$dir/asset" "$app/$dest"
           cp "$dir/asset.meta" "$app/$dest.meta"

@@ -22,6 +22,9 @@ namespace SrdCompanion
         }
 
         [SerializeField] Light sun;
+        // 窓の外の空。並びは Midday、Evening、Midnight、Sunset、Daybreak。skyboxes は、背景を空にするカメラの Skybox。
+        [SerializeField] Material[] skies;
+        [SerializeField] Skybox[] skyboxes;
         // 朝は日が低く赤みがかり、昼は白く、夕は橙、夜は月明かりの青にする。昼の sun の強さは、ノートパソコンの天板が
         // 白く飛ばない値（Item 86 の 3）に下げる。時刻は 0〜24 で、最後の設定から最初の設定へ日をまたいで補間する。
         [SerializeField]
@@ -68,6 +71,11 @@ namespace SrdCompanion
             var elapsed = hour - from.hour;
             if (elapsed < 0f) elapsed += 24f;
             var t = Mathf.SmoothStep(0f, 1f, elapsed / span);
+
+            // 6 面のスカイボックスは補間できないので、時刻の区切りで切り替える（昼 8〜16.5、日没 16.5〜18.5、夕方 18.5〜20、夜 20〜5、夜明け 5〜8）。
+            var sky = hour >= 8f && hour < 16.5f ? 0 : hour >= 16.5f && hour < 18.5f ? 3 : hour >= 18.5f && hour < 20f ? 1 : hour >= 5f && hour < 8f ? 4 : 2;
+            if (skies != null && skies.Length == 5)
+                foreach (var skybox in skyboxes) if (skybox != null) skybox.material = skies[sky];
 
             sun.color = Color.Lerp(from.sun, to.sun, t);
             sun.intensity = Mathf.Lerp(from.sunIntensity, to.sunIntensity, t);

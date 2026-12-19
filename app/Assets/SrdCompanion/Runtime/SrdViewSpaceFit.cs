@@ -521,6 +521,9 @@ namespace SrdCompanion
             var (va, vb, vc) = (pa - eye, pb - eye, pc - eye);
             var distance = -Vector3.Dot(va, vn);
             var near = ScreenNear * scale;
+            // 寝室の手前の壁より手前は描かない（RoomFaces.FrontClipPoint）。near の面を、カメラの向きに垂直なまま、その壁の点まで進める。
+            if (screenRoom != null && screenRoom.HasFrontClip)
+                near = Mathf.Max(near, Vector3.Dot(screenRoom.transform.TransformPoint(screenRoom.FrontClipPoint) - eye, -vn));
             var far = ScreenFar * scale;
             var k = near / distance;
             screenCamera.transform.SetPositionAndRotation(eye, Quaternion.LookRotation(-vn, vu));

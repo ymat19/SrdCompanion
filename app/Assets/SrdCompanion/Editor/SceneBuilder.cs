@@ -361,7 +361,56 @@ namespace SrdCompanion.Editor
             foreach (var face in room.GetComponentsInChildren<Renderer>(true))
                 if (face.sharedMaterial == null || face.sharedMaterial.mainTexture == null)
                     throw new InvalidOperationException($"部屋の面 {face.name} のマテリアル {face.sharedMaterial?.name ?? "（無し）"} にテクスチャが無い（壁紙の .meta が写されていないか、guid が違う）");
+            AddCabin(room);
             return room;
+        }
+
+        // 寝室の家具。FurnishedCabin の寝室（窓、カーテン、ベッド、ベッドサイドのランプ、椅子、ラグ）を、窓の中心の壁の面が
+        // アバターの真後ろの壁の面に重なるように、部屋の根に置く（配置は RoomFaces.Fit）。アバターの立つ場所（窓の中心の正面）は、
+        // ベッドサイドのテーブル、ランプ、椅子を左右へ動かして空ける。
+        // TimeOfDayLight.skies の並び（Midday、Evening、Midnight、Sunset、Daybreak）。
+        static readonly string[] SkyNames = { "01_Midday", "02_Evening", "03_Midnight", "04_Sunset", "05_Daybreak" };
+        const string CabinPrefabs = "Assets/FurnishedCabin/Prefabs/";
+        const float CabinWallZ = -9.45f;
+        const float CabinFloorY = 0.11f;
+        const float CabinAnchorX = 1.2f;
+
+        static void AddCabin(RoomFaces room)
+        {
+            var roomLayer = LayerMask.NameToLayer(RoomLayer);
+            var furnitureLayer = LayerMask.NameToLayer(FurnitureLayer);
+            var cabin = new GameObject("Cabin").transform;
+            GameObject Place(string prefabName, Vector3 position, float yaw)
+            {
+                var prefab = AssetDatabase.LoadAssetAtPath<GameObject>($"{CabinPrefabs}{prefabName}.prefab")
+                    ?? throw new InvalidOperationException($"寝室のプレハブ {CabinPrefabs}{prefabName}.prefab を読めない");
+                var instance = (GameObject)PrefabUtility.InstantiatePrefab(prefab, cabin);
+                instance.transform.SetPositionAndRotation(position, Quaternion.Euler(0f, yaw, 0f));
+                return instance;
+            }
+            // 位置と向きは、PFB_Building_Full の寝室の置き方（床の高さ 0.11 m）。ベッドサイドのテーブルとランプと椅子は、窓の中心
+            // （CabinAnchorX）の正面のアバターの立つ場所を空けるため、窓の中心の左へ動かした位置にする。ラグはアバターの足元に敷く。
+            Place("PFB_Building_Base", Vector3.zero, 0f);
+            Place("PFB_Bed", new Vector3(2.84f, 0.11f, -8.19f), 0f);
+            Place("PFB_BedsideTable", new Vector3(0.17f, 0.11f, -9.08f), 0f);
+            var lampSource = Place("PFB_Lamp", new Vector3(0.16f, 0.62f, -9.12f), 23f).transform;
+            Place("PFB_BedroomSofa", new Vector3(-0.91f, 0.13f, -8.83f), 123f);
+            Place("PFB_Carpet", new Vector3(CabinAnchorX, 0.12f, CabinWallZ + 1.0f), 0f);
+            foreach (var renderer in cabin.GetComponentsInChildren<Renderer>(true))
+            {
+                var shell = renderer.transform.IsChildOf(cabin.Find("PFB_Building_Base"));
+                renderer.gameObject.layer = shell ? roomLayer : furnitureLayer;
+                // 環境光は、RoomFaces が面と同じ値を渡す。
+                renderer.lightProbeUsage = UnityEngine.Rendering.LightProbeUsage.CustomProvided;
+            }
+            // 寝室の当たり判定は、アバターへのタップの Raycast（AvatarTouch）を遮るので外す。反射プローブとライトプローブも使わない。
+            foreach (var collider in cabin.GetComponentsInChildren<Collider>(true)) UnityEngine.Object.DestroyImmediate(collider);
+            foreach (var probe in cabin.GetComponentsInChildren<ReflectionProbe>(true)) UnityEngine.Object.DestroyImmediate(probe.gameObject);
+            cabin.SetParent(room.transform, false);
+            Set(room,
+                ("cabin", cabin),
+                ("cabinAnchor", new Vector3(CabinAnchorX, CabinFloorY, CabinWallZ)),
+                ("lampSource", lampSource));
         }
 
         static RoomFaces AddRoom(SRD.Core.PortraitSRDManager srdManager)
@@ -381,7 +430,20 @@ namespace SrdCompanion.Editor
             // Strength はアバターが受ける影も薄くするが、トゥーンの陰は変わらないことを、前後の比較で確認した。
             sun.shadowStrength = SunShadowStrength;
             // 光は端末の時刻で変える（Item 86 の 3）。sun の向きは変えない。
-            Set(sun.gameObject.AddComponent<TimeOfDayLight>(), ("sun", sun));
+            // 窓の外の空は、FarlandSkies の CloudyCrown の 6 面のスカイボックスを、各カメラの Skybox コンポーネントで背景にする。
+            // RenderSettings.skybox は、アバターの環境光（Skybox から求める）が時刻で変わるので使わない。
+            var skyboxes = new[] { Camera.main }.Concat(srdManager.GetComponentsInChildren<Camera>(true).Where(c => c.name is "WatcherCamera" or "LeftEyeCamera" or "RightEyeCamera"))
+                .Select(c =>
+                {
+                    c.clearFlags = CameraClearFlags.Skybox;
+                    // GetComponent は、無いと、エディタでは == null が真の別のオブジェクトを返すので、?? では足せない。
+                    return c.gameObject.TryGetComponent<Skybox>(out var existing) ? existing : c.gameObject.AddComponent<Skybox>();
+                }).ToArray();
+            var skies = SkyNames.Select(n => AssetDatabase.LoadAssetAtPath<Material>($"Assets/FarlandSkies/Skyboxes/CloudyCrown_{n}/CloudyCrown_{n.Substring(3)}.mat")
+                ?? throw new InvalidOperationException($"空のマテリアル {n} を読めない")).ToArray();
+            Debug.Log($"[SceneBuilder] 空を背景にするカメラ {skyboxes.Length} 台（欠け {skyboxes.Count(k => k == null)}）: {string.Join("、", skyboxes.Where(k => k != null).Select(k => k.name))}");
+            var timeOfDay = sun.gameObject.AddComponent<TimeOfDayLight>();
+            Set(timeOfDay, ("sun", sun), ("skyboxes", skyboxes), ("skies", skies));
             return room;
         }
 
