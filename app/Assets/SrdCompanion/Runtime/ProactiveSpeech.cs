@@ -32,6 +32,8 @@ namespace SrdCompanion
         [SerializeField] CompanionScreen screen;
         // ポモドーロの集中の間は、合図を送らない（Item 82。Focus Friend の豆は、集中の間は話さずに編み物をする）。
         [SerializeField] AvatarRoutine routine;
+        // リマインダー（Item 85）。起動時の合図の前に、時刻を過ぎた登録があるかを聞く。
+        [SerializeField] ReminderClock reminders;
         // 最後に顔を追跡できてから、この秒の間は人がいるとみなす。AITuberKit の presence（usePresenceDetection.ts）の
         // presenceDepartureTimeout の既定値 7 秒。顔を一瞬見失ったときに「いない」とみなさないための値で、発話の間隔ではないので、
         // ランダムな幅は持たせない。
@@ -90,6 +92,17 @@ namespace SrdCompanion
         bool wasQuiet;
         float quietStartOffset;
         float quietEndOffset;
+
+        // ReminderClock が、時刻どおりのリマインダーを話してよい時点（起動時の合図の判断が済んだあと）か。
+        public bool Ready => avatarReady && !startupPending;
+        // ELF-MN1 に接続していて、顔の追跡が presenceTimeout を超えて途切れている。接続していない間は、人がいるものとして扱う。
+        public bool Absent { get; private set; }
+        // 人が来た（顔の追跡が arrivalAbsence 以上途切れて戻った）。ReminderClock が、人がいない間に過ぎたリマインダーの再通知に使う。
+        public event Action Arrived;
+        bool connectedNow;
+
+        // 合図に付ける " present=... absent=..."。ELF-MN1 に接続していない間は空。
+        public string PresenceArguments => PresenceSuffix(Time.unscaledTime, connectedNow);
 
         void Start()
         {
@@ -160,6 +173,7 @@ namespace SrdCompanion
                 {
                     presentSince = now;
                     lastAbsentSeconds = gap;
+                    Arrived?.Invoke();
                 }
             }
             lastFaceTracked = now;
@@ -227,6 +241,8 @@ namespace SrdCompanion
             var connected = srdManager.IsConnectionActive;
             var present = !connected || now - lastFaceTracked <= presenceTimeout;
             var quiet = !connected && inQuietTime;
+            connectedNow = connected;
+            Absent = connected && !present;
             // 切断したら、次の接続の最初の顔を「接続の前から人がいたかは分からない」ものとして扱う（OnFaceTrackState）。
             if (!connected && wasConnected)
             {
@@ -254,6 +270,16 @@ namespace SrdCompanion
             if (startupPending)
             {
                 if (Time.frameCount < readyFrame + FramesAfterReady) return;
+                // 時刻を過ぎたリマインダーがあれば、起動時の合図の代わりに、ReminderClock がそれを話す。一覧の取得が済むまで待つ。
+                if (reminders != null && !reminders.Loaded) return;
+                if (reminders != null && reminders.HasDue)
+                {
+                    startupPending = false;
+                    idleSince = now;
+                    ArmLong();
+                    Debug.Log("[ProactiveSpeech] 時刻を過ぎたリマインダーがあるので、起動時の合図の代わりに、リマインダーを話す");
+                    return;
+                }
                 startupPending = false;
                 // 前回の会話からの経過時間（アプリを閉じていた間も含む）を、LLM に渡す。記録が無い（初回の起動）ときは付けない。
                 var last = hasLastUserSpeech ? $" last={Mathf.Max(0, (int)(DateTime.UtcNow - lastUserSpeechUtc).TotalSeconds)}" : "";

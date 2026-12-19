@@ -9,7 +9,8 @@
         "UniGLTF",
         "Unity.jp.co.sony.srd",
         "Unity.AppUI",
-        "RootMotion"
+        "RootMotion",
+        "Unity.Notifications.iOS"
     ],
     "includePlatforms": [],
     "excludePlatforms": [],

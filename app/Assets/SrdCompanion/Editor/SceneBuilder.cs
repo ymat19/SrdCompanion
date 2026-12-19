@@ -126,6 +126,10 @@ namespace SrdCompanion.Editor
             // srdManager の顔の追跡で人がいるかを検出する。
             var proactive = avatar.AddComponent<ProactiveSpeech>();
             Set(proactive, ("aiAvatar", aiAvatar), ("dialogProcessor", dialogProcessor), ("listener", listener), ("srdManager", srdManager), ("screen", screen), ("routine", routine));
+            // リマインダーとタイマー（Item 85）。バックエンドの一覧を取得し、時刻になったら合図を送る。起動時の合図の前に、期限の過ぎた登録を確認する。
+            var reminderClock = avatar.AddComponent<ReminderClock>();
+            Set(reminderClock, ("aiAvatar", aiAvatar), ("dialogProcessor", dialogProcessor), ("service", avatar.GetComponent<AIAvatarKitService>()), ("screen", screen), ("presence", proactive));
+            Set(proactive, ("reminders", reminderClock));
             // 寝る間とスマホの間の、アバターのルートの姿勢（IMERIS.json の placement）。SrdViewSpaceFit は、立っていた姿勢をここから受ける。
             var placement = avatar.AddComponent<AvatarPlacement>();
             Set(placement, ("profile", settings.Profile), ("activity", activity), ("bedActivityId", bedMeasure.activity), ("bedCenter", bedMeasure.center), ("bedYaw", bedMeasure.yaw));
