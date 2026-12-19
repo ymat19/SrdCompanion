@@ -54,6 +54,7 @@
       "props": ["Drinking"],
       "releaseLookAt": true,
       "follow": true,
+      "framing": { "width": 1.4, "top": 0.98 },
       "constraints": [
         {
           "path": "Drinking/RightHand",
