@@ -63,8 +63,9 @@ FACE_TO_EMOTION_TAG = {
 # 合図は "$proactive"（短い間隔）か "$proactive_long"（長い間隔）で、そのあとに、ELF-MN1 の顔の追跡で分かった人の状態を
 # " present=<いる秒> absent=<来る前にいなかった秒>" の形で付ける（アプリが接続していない間は付けない）。"$proactive_startup" は、
 # アプリを開いたあと、アバターの表示が済んだ時点の合図で、" last=<前回の会話からの秒>" を付ける。長い合図と起動の合図は短い合図で
-# 始まるので、1 つの正規表現で照合する。
-PROACTIVE_SIGNAL_PATTERN = re.compile(r"\$proactive(_long|_startup)?((?: [a-z]+=\d+)*)")
+# 始まるので、1 つの正規表現で照合する。ポモドーロのフェーズが替わったとき（Item 82）の合図 "$pomodoro_break"、
+# "$pomodoro_long_break"、"$pomodoro_focus" も同じ正規表現で照合する（人の状態は付かない）。
+PROACTIVE_SIGNAL_PATTERN = re.compile(r"\$(?:proactive(_long|_startup)?|(pomodoro_(?:break|long_break|focus)))((?: [a-z]+=\d+)*)")
 # 人が来てからこの秒以内なら、「いま来たところ」として LLM に伝える。
 ARRIVED_WITHIN_SECONDS = 60
 PROACTIVE_PROMPT = (Path(__file__).parent / "proactive.md").read_text().strip()
@@ -72,6 +73,10 @@ PROACTIVE_PROMPT = (Path(__file__).parent / "proactive.md").read_text().strip()
 HEARD_REPLY_NOTE = "（直前のあなたの返答は、利用者が「{heard}」まで聞いたところで遮った。それより後は、利用者は聞いていない。）\n"
 PROACTIVE_LONG_TEMPLATE = (Path(__file__).parent / "proactive_long.md").read_text().strip()
 PROACTIVE_STARTUP_TEMPLATE = (Path(__file__).parent / "proactive_startup.md").read_text().strip()
+POMODORO_TEMPLATES = {
+    name: (Path(__file__).parent / f"{name}.md").read_text().strip()
+    for name in ("pomodoro_break", "pomodoro_long_break", "pomodoro_focus")
+}
 # 日本は夏時間が無いので、tzdata の無いイメージでも使える固定のオフセットにする。
 JST = timezone(timedelta(hours=9))
 # astrbot_proactive_reply の user_last_message_time_ago と unreplied_count に当たる値。メモリーだけに持ち、
@@ -301,8 +306,12 @@ async def replace_proactive_signal(request) -> None:
     if not text:
         return
     signal = PROACTIVE_SIGNAL_PATTERN.fullmatch(text)
+    if signal and signal.group(2):
+        # ポモドーロの合図は、利用者の発言ではなく、利用者への自発的な発話の回数にも数えない。
+        request.text = POMODORO_TEMPLATES[signal.group(2)].format(current_time=datetime.now(JST).strftime("%Y年%m月%d日 %H:%M"))
+        return
     if signal:
-        params = {k: int(v) for k, v in re.findall(r"(\w+)=(\d+)", signal.group(2))}
+        params = {k: int(v) for k, v in re.findall(r"(\w+)=(\d+)", signal.group(3))}
         line = presence_line(params.get("present"), params.get("absent"))
         if signal.group(1) == "_startup":
             # 利用者が開いたアプリの最初の発話なので、返事をしていない回数には数えない。
@@ -313,7 +322,7 @@ async def replace_proactive_signal(request) -> None:
     else:
         # 合図以外は利用者の要求。合図の直後（merge_request_threshold の 3.0 秒以内）に利用者が話すと、前の要求の文と
         # つながって合図が残るので、除いて利用者の発話だけを渡す。
-        if "$proactive" in text:
+        if "$proactive" in text or "$pomodoro_" in text:
             request.text = PROACTIVE_SIGNAL_PATTERN.sub("", text).strip()
         attach_interruption_context(request)
         last_user_request_at = datetime.now(JST)
