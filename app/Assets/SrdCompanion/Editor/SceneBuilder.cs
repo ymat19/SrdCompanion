@@ -380,6 +380,8 @@ namespace SrdCompanion.Editor
             // 床の影を淡くする（R1。レビューの範囲 0.3〜0.45 から）。仰角は変えない（アバターの MToon の陰の向きが変わる）。
             // Strength はアバターが受ける影も薄くするが、トゥーンの陰は変わらないことを、前後の比較で確認した。
             sun.shadowStrength = SunShadowStrength;
+            // 光は端末の時刻で変える（Item 86 の 3）。sun の向きは変えない。
+            Set(sun.gameObject.AddComponent<TimeOfDayLight>(), ("sun", sun));
             return room;
         }
 

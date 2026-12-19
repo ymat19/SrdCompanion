@@ -20,6 +20,8 @@ namespace SrdCompanion
         // Built-in の点光源とスポットの減衰は、およそ 1 / (1 + 25 (d / range)^2) である。奥の壁の下端までの距離に
         // 掛けて range にする係数。
         [SerializeField] float spotRangePerDistance;
+        // 夜のランプの強さ（時刻が夜のときの Light.intensity）。
+        [SerializeField] float lampIntensity = 1.2f;
 
         // boxMin と boxMax は部屋の根の座標（m）。litMin と litMax は、アバターが動く範囲（同じ座標）で、スポットの向きと届く距離を
         // これで決める。部屋は上と左右へ大きく広げるので、部屋の大きさで決めると、スポットが壁の高い所を向いた。
@@ -48,15 +50,61 @@ namespace SrdCompanion
             // 壁は、R3 の暖かい白をそのまま環境光にする。床は、色だけを暖かい白にし、明るさはシーンの既定の環境光（Skybox）にそろえる（床は
             // sun にも照らされ、#E8E0E4 をそのまま足すと白く飛んだ）。Renderer に環境光を保存する欄は無いので、
             // CustomProvided の光のプローブに、つなぐたびに渡す。
+            ApplyAmbient();
+            PlaceLamp(boxMin, boxMax, litMin, litMax);
+        }
+
+        Color tint = Color.white;
+        readonly System.Collections.Generic.List<Transform> furniture = new();
+        Light lamp;
+        float lampLevel;
+
+        // 時刻による部屋の環境光の色（TimeOfDayLight）。壁、床、家具に当てる。
+        public void SetTint(Color value)
+        {
+            tint = value;
+            ApplyAmbient();
+        }
+
+        // 夜のランプの強さ（0〜1）。
+        public void SetLamp(float level)
+        {
+            lampLevel = level;
+            if (lamp != null) lamp.intensity = level * lampIntensity;
+        }
+
+        void ApplyAmbient()
+        {
             var wallAmbient = new SphericalHarmonicsL2();
-            wallAmbient.AddAmbientLight(roomAmbient);
-            var floorAmbient = FloorAmbient(roomAmbient);
+            wallAmbient.AddAmbientLight(roomAmbient * tint);
+            var floorAmbient = FloorAmbient(roomAmbient * tint);
             foreach (var (face, sh) in new[] { ("Back", wallAmbient), ("Floor", floorAmbient) })
             {
                 var block = new MaterialPropertyBlock();
                 block.CopySHCoefficientArraysFrom(new[] { sh });
-                room.Find(face).GetComponent<Renderer>().SetPropertyBlock(block);
+                var renderer = transform.Find(face)?.GetComponent<Renderer>();
+                if (renderer != null) renderer.SetPropertyBlock(block);
             }
+            foreach (var lit in furniture.ToArray()) LightFurniture(lit);
+        }
+
+        // 夜のランプ。実物のランプ（Item 86 の 2）が入るまでは、アバターが動く範囲の左奥の高い所から、奥の壁と床だけを橙の点光源で照らす。
+        // 光の当たる層は、スポットと同じ（壁と床と家具。アバターには当てない）。
+        void PlaceLamp(Vector3 boxMin, Vector3 boxMax, Vector3 litMin, Vector3 litMax)
+        {
+            if (lamp == null)
+            {
+                var holder = new GameObject("Lamp");
+                holder.transform.SetParent(transform, false);
+                lamp = holder.AddComponent<Light>();
+                lamp.type = LightType.Point;
+                lamp.color = new Color(1f, 0.68f, 0.38f);
+                lamp.shadows = LightShadows.None;
+                lamp.cullingMask = transform.Find("Spot").GetComponent<Light>().cullingMask;
+            }
+            lamp.transform.localPosition = new Vector3(Mathf.Lerp(litMin.x, litMax.x, 0.15f), Mathf.Lerp(litMin.y, litMax.y, 0.65f), boxMax.z - 0.25f * (boxMax.z - boxMin.z));
+            lamp.range = Vector3.Distance(lamp.transform.localPosition, new Vector3(litMax.x, litMin.y, boxMax.z)) * 1.2f;
+            lamp.intensity = lampLevel * lampIntensity;
         }
 
         // 床の環境光。壁の暖かい白の色を、シーンの既定の環境光（Skybox）の明るさにそろえる。
@@ -71,11 +119,12 @@ namespace SrdCompanion
         // 家具（Item 62 の机と椅子）に、床と同じ環境光を当てる。家具はシーンの既定の環境光のままだと、Skybox の青みで
         // Default-Material の白が水色になった（Item 62 回 2 のレビュー）。家具の Renderer は、SceneBuilder が lightProbeUsage を
         // CustomProvided にしてある。部屋が無効の間（端末の画面）も、値は Room.prefab の roomAmbient から決まる。
-        public void LightFurniture(Transform furniture)
+        public void LightFurniture(Transform lit)
         {
+            if (!furniture.Contains(lit)) furniture.Add(lit);
             var block = new MaterialPropertyBlock();
-            block.CopySHCoefficientArraysFrom(new[] { FloorAmbient(roomAmbient) });
-            foreach (var renderer in furniture.GetComponentsInChildren<Renderer>(true)) renderer.SetPropertyBlock(block);
+            block.CopySHCoefficientArraysFrom(new[] { FloorAmbient(roomAmbient * tint) });
+            foreach (var renderer in lit.GetComponentsInChildren<Renderer>(true)) renderer.SetPropertyBlock(block);
         }
 
         static void Place(Transform face, Vector3 position, Quaternion rotation, Vector2 size, Vector2 tiling)
