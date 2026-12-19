@@ -287,6 +287,9 @@ namespace SrdCompanion
                 return;
             }
             Debug.Log($"[SRD] ConnectAsync の結果: True（IsConnectionActive: {manager.IsConnectionActive}）");
+            // 接続の途中でバックグラウンドに回り、その間に接続が済んだ。didEnterBackground の時点では IsConnectionActive が false で
+            // 切れなかったので、ここで切る。前面に戻った Update が、つなぎ直す。
+            if (inBackground && manager.IsConnectionActive) Debug.Log($"[SRD] バックグラウンドで接続が済んだ: {DisconnectForBackground()}");
         }
 
         // Item 68: 失敗したセッションを、プラグインが Application.quitting で行う後処理（SRDSession.DisposeAll）で破棄する。
@@ -472,8 +475,19 @@ namespace SrdCompanion
                 line += $"、{RestoreFromLockBlack()}";
             // ロックの黒の Normal を送ったあとに切る（切ったあとは SetScreenDisplayMode を送れない）。
             if (notice == Notice.didEnterBackground && active) line += $"、{DisconnectForBackground()}";
+            // 接続の途中（ConnectAsync の await 中）は IsConnectionActive が false で、Disconnect は何もしない。一方、プラグインの
+            // InitAsync はセッションを作ったあとで await を挟むので、バックグラウンドで Unity のフレームが止まっている間、セッションだけが
+            // 開いたまま残り、iOS が終了させると EASession が閉じられない。セッションが作られた途中なら、ここで破棄する。
+            else if (notice == Notice.didEnterBackground && connecting) line += $"、接続の途中: {DiscardForBackground()}";
             line += $"、バックグラウンド {inBackground}、ロック {locked}、ロックの黒 {blackForLock}";
             Debug.Log(line);
+        }
+
+        // 接続の途中のセッションは、失敗したセッションと同じ DisposeAll で破棄する。ConnectAsync はそのあとで失敗として終わり、
+        // 前面に戻ったあとの TryConnect の失敗の処理（Release とリトライ）がつなぎ直す。
+        string DiscardForBackground()
+        {
+            return DiscardFailedSession() ? "セッションを破棄した" : "セッションを破棄できなかった";
         }
 
         string DisconnectForBackground()
@@ -481,7 +495,10 @@ namespace SrdCompanion
             var watch = System.Diagnostics.Stopwatch.StartNew();
             try
             {
-                manager.Disconnect();
+                // Disconnect は DestroySession の失敗で false を返し、セッションを残す。呼べたことと、切れたことは別なので、戻り値と
+                // IsConnectionActive を見る。
+                if (!manager.Disconnect() || manager.IsConnectionActive)
+                    return $"Disconnect が切れなかった（接続 {manager.IsConnectionActive}、{watch.Elapsed.TotalMilliseconds:F1} ms）";
             }
             catch (Exception e)
             {
