@@ -42,8 +42,12 @@ RESEARCH_MODES = {
         # Exa の MCP サーバーは web_fetch_exa も出す。WebFetch と役割が重なり、Claude が使い分けに迷うので、ツールの一覧から外す
         # （Agent SDK の README の「To block specific tools, use disallowed_tools」）。
         "disallowed_tools": ["mcp__exa__web_fetch_exa"],
-        # EXA_API_KEY があれば URL の exaApiKey に付ける（OpenCode の exa.ts も、キーがあれば同じ形で付ける）。無ければキー無しで接続する。
-        "mcp_servers": {"exa": {"type": "http", "url": "https://mcp.exa.ai/mcp" + (f"?exaApiKey={os.environ['EXA_API_KEY']}" if os.environ.get("EXA_API_KEY") else "")}},
+        # EXA_API_KEY があれば x-api-key ヘッダに付ける（Exa のドキュメントの MCP の認証）。無ければキー無しで接続する。
+        # OpenCode の exa.ts のように URL の exaApiKey に付けないのは、URL がエラー文とログに出るためである。キーの値は設定に
+        # 書かず、Claude Code の ${VAR} の展開（--mcp-config の headers でも効くのをコンテナで確認した）に任せる。値を書くと、
+        # --mcp-config の引数としてコンテナ内の ps に出る。
+        "mcp_servers": {"exa": {"type": "http", "url": "https://mcp.exa.ai/mcp",
+                                **({"headers": {"x-api-key": "${EXA_API_KEY}"}} if os.environ.get("EXA_API_KEY") else {})}},
         # Claude Code は、options.mcpServers の HTTP のサーバーが接続するか失敗するまで、最初のターンを待たせる（Agent SDK の
         # ドキュメントの Connection timing。失敗までは MCP_TIMEOUT の 30 秒）。Exa が応答しないと、雑談でも 30 秒待つので、
         # 待たずに始め、接続できていないターンは Exa の検索なしで答えさせる。
@@ -70,8 +74,9 @@ MEMORY_ALLOWED = [f"Read(/{FILES_DIR}/**)", f"Edit(/{FILES_DIR}/**)", f"Bash(rm 
 # 記憶を消すための Bash。OpenCode は shell の rm で消す（home-memory は専用のツールを持たない）。allowed_tools の Bash の rule は、
 # * が空白にも一致するので、rm /data/files/memory/a /data/workdir/b のように、後ろの引数を /data/files の外にできた
 # （2026-12-19 に、コンテナで /data/workdir のファイルが消えるのを確認した）。引数の範囲は rule で限れないので、
-# PreToolUse フック（guard_memory_bash）で、rm と、/data/files の下のパスだけに限る。
-MEMORY_RM = re.compile(r"rm(?: +-[rRf]+)* +[\w./*?-]+(?: +[\w./*?-]+)*")
+# PreToolUse フック（guard_memory_bash）で、rm と、memory/ の直下のファイルだけに限る。フラグは、-r（ディレクトリごと消す）を
+# 含めて一律に拒否する。'-' で始まる引数を除いて検査すると、rm /data/files/memory -r が通った。
+MEMORY_RM = re.compile(r"rm +[\w./*?-]+(?: +[\w./*?-]+)*")
 MAINTENANCE_INTERVAL_SEC = 60 * 60
 MAINTENANCE_DAY_MS = 24 * 60 * 60 * 1000
 MAINTENANCE_TIMEOUT_SEC = 15 * 60
@@ -189,12 +194,13 @@ def mark(session: str | None, conversation: str) -> None:
 
 
 def memory_rm_allowed(command: str) -> bool:
-    """コマンドが rm だけで、引数のパスを realpath で解決すると、すべて FILES_DIR の下にあるか。"""
+    """コマンドが、フラグの無い rm だけで、引数のパスを realpath で解決すると、すべて MEMORY_DIR の直下にあるか。"""
     if not MEMORY_RM.fullmatch(command.strip()):
         return False
-    paths = [a for a in command.split()[1:] if not a.startswith("-")]
-    root = os.path.realpath(FILES_DIR) + os.sep
-    return bool(paths) and all(os.path.realpath(p).startswith(root) for p in paths)
+    paths = command.split()[1:]
+    memory = os.path.realpath(MEMORY_DIR)
+    return all(not p.startswith("-") and os.path.dirname(os.path.realpath(p)) == memory
+               and not os.path.isdir(os.path.realpath(p)) for p in paths)
 
 
 async def guard_memory_bash(hook_input, tool_use_id, context) -> dict:
@@ -204,7 +210,7 @@ async def guard_memory_bash(hook_input, tool_use_id, context) -> dict:
     return {"hookSpecificOutput": {
         "hookEventName": "PreToolUse",
         "permissionDecision": "deny",
-        "permissionDecisionReason": f"Bash は、{FILES_DIR} の下のファイルを rm で消すときだけ使える。",
+        "permissionDecisionReason": f"Bash は、{MEMORY_DIR} の直下のファイルを、フラグ無しの rm で消すときだけ使える。",
     }}
 
 
@@ -235,7 +241,11 @@ async def connect(system: str, model: str, resume: str | None = None, persist: b
 
     async def log_failure(hook_input, tool_use_id, context) -> dict:
         # 失敗の原因を後から追えるよう、ツールの名前とエラーの先頭だけを出す。会話の文は出さない。
-        logger.info("research: failed %s: %s", hook_input.get("tool_name"), str(hook_input.get("error", ""))[:80])
+        # エラー文に Exa のキーが入りうる（Sentry の breadcrumb にも載る）ので、切り詰める前に伏せる。
+        error = str(hook_input.get("error", ""))
+        if key := os.environ.get("EXA_API_KEY"):
+            error = error.replace(key, "***")
+        logger.info("research: failed %s: %s", hook_input.get("tool_name"), error[:80])
         return {}
 
     # resume があれば、そのセッションの続きにする。persist なら、保存する新しいセッション（ID は Claude Code が付ける）、
@@ -571,12 +581,19 @@ def text_blocks(content) -> str:
     return "".join(b.get("text", "") for b in content if isinstance(b, dict) and b.get("type") == "text")
 
 
+# server.py が合図の本文に置き換えるテンプレートは、すべてこの文で始まる。置き換えた本文は、transcript では user の
+# メッセージになるので、そのまま渡すと、利用者が言ったこととして記憶に残りうる。
+SIGNAL_PREFIX = "（これは利用者の発言ではない。"
+
+
 def transcript(title: str, messages) -> str:
     """会話の user と assistant の text だけを、整理に渡す形にする。user の発言が無ければ空文字。"""
     lines = []
     for m in messages:
         text = text_blocks((m.message or {}).get("content", ""))
-        if text:
+        if m.type == "user" and text.lstrip().startswith(SIGNAL_PREFIX):
+            lines.append("app: (the app prompted the assistant to speak first; the user said nothing)")
+        elif text:
             lines.append(f"{m.type}: {cut(text)}")
     if not any(line.startswith("user: ") for line in lines):
         return ""
