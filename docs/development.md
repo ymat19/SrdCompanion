@@ -227,7 +227,7 @@ nix shell nixpkgs#xvfb-run -c xvfb-run -a -s "-screen 0 1280x1600x24" "$fhs" sh 
 
 ### 日課を縮めて確認する
 
-会話の無い間の日課（AvatarRoutine。Item 74）は、作業 25 分を 4 回のあとに 15〜30 分寝るので、そのままでは再生モードで確認できない。確認用の一時的なエディタスクリプトで、SceneBuilder.Build のあと、シーンを保存する前に `SrdCompanion.Editor.RoutineCheck.Shorten(<秒>)` を呼び、各ステップの長さを縮める。アプリに設定の項目は足さない。会話の無い間を待たずに AIAvatar を Sleep のモードにするには、一時的なコンポーネントが、リフレクションで AIAvatar の modeTimer を 0 に近い値にする。再生モードの PlayerPrefs には、前の実行の日課の位置（AvatarRoutine.Step と AvatarRoutine.Remaining）が残るので、確認の初めに PlayerPrefs.DeleteKey で消す。
+会話の無い間の過ごし方（AvatarRoutine。Item 74、Item 82）は、ふだんのアクティビティが 2.5〜120 分、ポモドーロが 25 分の集中と 5 分の休憩なので、そのままでは再生モードで確認できない。確認用の一時的なエディタスクリプトで、SceneBuilder.Build のあと、シーンを保存する前に、`SrdCompanion.Editor.RoutineCheck.Shorten(<秒>)`（ふだんのアクティビティの長さを、どれもこの秒にする）と `RoutineCheck.ShortenPomodoro(<秒>)`（ポモドーロの 1 分をこの秒で数える。1 なら、集中 25 秒、休憩 5 秒、長い休憩 20 秒）を呼ぶ。アプリに設定の項目は足さない。会話の無い間を待たずに AIAvatar を Sleep のモードにするには、一時的なコンポーネントが、リフレクションで AIAvatar の modeTimer を 0 に近い値にする。再生モードの PlayerPrefs には、前の実行の位置が残るので、確認の初めに PlayerPrefs.DeleteKey で消す（キーは AvatarRoutine.cs の定数）。ポモドーロは、一時的なコンポーネントが `AvatarRoutine.TogglePomodoro` を呼んで始め、終える（メニューの項目と同じ）。
 
 服のギミック（OutfitGimmicks。Item 81）の肩紐は、服を着てから 15〜20 分後にずれる。確認用の一時的なエディタスクリプトで、SceneBuilder.Build のあとに `SrdCompanion.Editor.RoutineCheck.ShortenGimmicks(<倍率>)` を呼び、その時間に倍率をかける（0.02 なら 18〜24 秒）。ニーハイのずれは、日課の sleep が Outro に入ったときに起きる。どちらも、利用者が話し始めたとき（AIAvatar の Mode が Sleep を出るか、Conversation に入る）に戻る。ブレンドシェイプの重みは、SkinnedMeshRenderer.GetBlendShapeWeight で読める。
 
