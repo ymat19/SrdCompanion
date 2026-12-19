@@ -39,6 +39,9 @@ RESEARCH_MODES = {
     "exa": {
         "tools": ["WebFetch"],
         "allowed_tools": ["WebFetch", "mcp__exa__web_search_exa"],
+        # Exa の MCP サーバーは web_fetch_exa も出す。WebFetch と役割が重なり、Claude が使い分けに迷うので、ツールの一覧から外す
+        # （Agent SDK の README の「To block specific tools, use disallowed_tools」）。
+        "disallowed_tools": ["mcp__exa__web_fetch_exa"],
         "mcp_servers": {"exa": {"type": "http", "url": "https://mcp.exa.ai/mcp"}},
         # Claude Code は、options.mcpServers の HTTP のサーバーが接続するか失敗するまで、最初のターンを待たせる（Agent SDK の
         # ドキュメントの Connection timing。失敗までは MCP_TIMEOUT の 30 秒）。Exa が応答しないと、雑談でも 30 秒待つので、
@@ -204,6 +207,11 @@ async def connect(system: str, model: str, resume: str | None = None, persist: b
             "permissionDecisionReason": "調べる時間の上限を過ぎた。これ以上は調べずに、ここまでに分かったことで答えて。",
         }}
 
+    async def log_failure(hook_input, tool_use_id, context) -> dict:
+        # 失敗の原因を後から追えるよう、ツールの名前とエラーの先頭だけを出す。会話の文は出さない。
+        logger.info("research: failed %s: %s", hook_input.get("tool_name"), str(hook_input.get("error", ""))[:80])
+        return {}
+
     # resume があれば、そのセッションの続きにする。persist なら、保存する新しいセッション（ID は Claude Code が付ける）、
     # どちらも無ければ保存しない（起動時の確認）。
     if resume:
@@ -224,7 +232,10 @@ async def connect(system: str, model: str, resume: str | None = None, persist: b
         thinking={"type": "disabled"},
         add_dirs=[FILES_DIR],
         **conversation_options(),
-        hooks={"PreToolUse": [HookMatcher(hooks=[limit_research])]} if research_mode else None,
+        hooks={
+            "PreToolUse": [HookMatcher(hooks=[limit_research])],
+            "PostToolUseFailure": [HookMatcher(hooks=[log_failure])],
+        } if research_mode else None,
         include_partial_messages=True,
         verbatim_prompts=True,
         cwd=workdir,
