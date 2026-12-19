@@ -64,8 +64,8 @@ FACE_TO_EMOTION_TAG = {
 # " present=<いる秒> absent=<来る前にいなかった秒>" の形で付ける（アプリが接続していない間は付けない）。"$proactive_startup" は、
 # アプリを開いたあと、アバターの表示が済んだ時点の合図で、" last=<前回の会話からの秒>" を付ける。長い合図と起動の合図は短い合図で
 # 始まるので、1 つの正規表現で照合する。ポモドーロのフェーズが替わったとき（Item 82）の合図 "$pomodoro_break"、
-# "$pomodoro_long_break"、"$pomodoro_focus" も同じ正規表現で照合する（人の状態は付かない）。
-PROACTIVE_SIGNAL_PATTERN = re.compile(r"\$(?:proactive(_long|_startup)?|(pomodoro_(?:break|long_break|focus)))((?: [a-z]+=\d+)*)")
+# "$pomodoro_long_break"、"$pomodoro_focus"、"$pomodoro_start" も同じ正規表現で照合する（人の状態は付かず、設定の値 focus、rest、cycles と、今日終えた集中の回数 done が付く）。
+PROACTIVE_SIGNAL_PATTERN = re.compile(r"\$(?:proactive(_long|_startup)?|(pomodoro_(?:start|break|long_break|focus)))((?: [a-z]+=\d+)*)")
 # 人が来てからこの秒以内なら、「いま来たところ」として LLM に伝える。
 ARRIVED_WITHIN_SECONDS = 60
 PROACTIVE_PROMPT = (Path(__file__).parent / "proactive.md").read_text().strip()
@@ -75,7 +75,7 @@ PROACTIVE_LONG_TEMPLATE = (Path(__file__).parent / "proactive_long.md").read_tex
 PROACTIVE_STARTUP_TEMPLATE = (Path(__file__).parent / "proactive_startup.md").read_text().strip()
 POMODORO_TEMPLATES = {
     name: (Path(__file__).parent / f"{name}.md").read_text().strip()
-    for name in ("pomodoro_break", "pomodoro_long_break", "pomodoro_focus")
+    for name in ("pomodoro_start", "pomodoro_break", "pomodoro_long_break", "pomodoro_focus")
 }
 # 日本は夏時間が無いので、tzdata の無いイメージでも使える固定のオフセットにする。
 JST = timezone(timedelta(hours=9))
@@ -308,7 +308,15 @@ async def replace_proactive_signal(request) -> None:
     signal = PROACTIVE_SIGNAL_PATTERN.fullmatch(text)
     if signal and signal.group(2):
         # ポモドーロの合図は、利用者の発言ではなく、利用者への自発的な発話の回数にも数えない。
-        request.text = POMODORO_TEMPLATES[signal.group(2)].format(current_time=datetime.now(JST).strftime("%Y年%m月%d日 %H:%M"))
+        params = {k: int(v) for k, v in re.findall(r"(\w+)=(\d+)", signal.group(3))}
+        done = params.get("done", 0)
+        request.text = POMODORO_TEMPLATES[signal.group(2)].format(
+            current_time=datetime.now(JST).strftime("%Y年%m月%d日 %H:%M"),
+            focus=params.get("focus", 25),
+            rest=params.get("rest", 5),
+            cycles=params.get("cycles", 4),
+            done_line=f"今日、集中を終えたのは、これで {done} 回目。回数に触れてもよい。" if done else "",
+        )
         return
     if signal:
         params = {k: int(v) for k, v in re.findall(r"(\w+)=(\d+)", signal.group(3))}

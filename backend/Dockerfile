@@ -3,7 +3,7 @@ FROM python:3.12.16-slim-trixie
 WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
-COPY server.py relay.py sentry_setup.py character.md proactive.md proactive_long.md proactive_startup.md pomodoro_break.md pomodoro_long_break.md pomodoro_focus.md face_emotions.json logging.json ./
+COPY server.py relay.py sentry_setup.py character.md proactive.md proactive_long.md proactive_startup.md pomodoro_start.md pomodoro_break.md pomodoro_long_break.md pomodoro_focus.md face_emotions.json logging.json ./
 # 会話履歴の置き場。名前つきボリュームは最初にこの所有者を写すので、nobody のまま書ける。
 RUN mkdir /data && chown nobody /data
 
