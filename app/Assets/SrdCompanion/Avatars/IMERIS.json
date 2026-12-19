@@ -58,9 +58,9 @@
         {
           "path": "Drinking/RightHand",
           "bone": "RightHand",
-          "positionOffset": { "x": 0.0049902415, "y": 0.07187751, "z": -0.034576736 },
-          "rotationOffset": { "x": 89.33441, "y": -178.55055, "z": 89.15626 },
-          "source": "VRSuya_AFK_Modular.prefab の Drinking/RightHand に付いた VRChat の Parent Constraint の source0（Locked 1）。VRSuya_AFK_Modular_IMERIS.prefab は上書きしていない"
+          "positionOffset": { "x": 0.07187751, "y": -0.034576736, "z": 0.0049902415 },
+          "rotationOffset": { "x": 0.665, "y": 269.983, "z": 267.707 },
+          "source": "VRSuya_AFK_Modular.prefab の Drinking/RightHand に付いた VRChat の Parent Constraint の source0（Locked 1）の Offset（位置 (0.0049902415, 0.07187751, -0.034576736)、向き (89.33441, -178.55055, 89.15626)）を、VRM の RightHand の軸に換算した値。元の値は IMERIS.fbx の Hand_R の軸で表されており、その束縛姿勢の向きは (-0.5, -0.5, -0.5, 0.5)（IMERIS_ver1.05.zip）。VRM の RightHand は束縛姿勢で向きが単位なので、位置は B × 元の位置、向きは B × Euler(元の向き) の eulerAngles にした（B は Hand_R の向き）。VRSuya_AFK_Modular_IMERIS.prefab は上書きしていない"
         }
       ],
       "transitions": {
