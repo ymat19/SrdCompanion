@@ -36,6 +36,10 @@ namespace SrdCompanion
         // presenceDepartureTimeout の既定値 7 秒。顔を一瞬見失ったときに「いない」とみなさないための値で、発話の間隔ではないので、
         // ランダムな幅は持たせない。
         [SerializeField] float presenceTimeout = 7f;
+        // 顔の追跡が途切れていた時間（最後の true から、次の true まで）がこの秒以上のときだけ、人が「来た」とみなす。Windows 11 の
+        // Presence sensing（Lock on leave）は、Present から NotPresent に変わったあと、利用者が選んだ timeout（文書の例は 2 分）が経ってから
+        // lock する。前にいる間の途切れは、顔の向きなどで数秒〜数十秒起きる（実機のログで最長 44 秒）ので、120 秒で吸収する。
+        [SerializeField] float arrivalAbsence = 120f;
         // 時間は、どれもオーナーの「時間周りはランダム性を持たせろ」により、一様乱数で引く（UnityEngine.Random.Range）。
         // 短い間隔: Idling が続いてから合図を送るまでの秒。最小値は伺か（sanajk）の既定値 120 秒。部屋に置くデスクトップマスコットと
         // 同じ使い方のため、配信向けの Open-LLM-VTuber（5 秒）と AITuberKit（30 秒）の値は使わない。幅は、SillyTavern の
@@ -79,10 +83,9 @@ namespace SrdCompanion
         DateTime lastUserSpeechUtc;
         bool hasLastUserSpeech;
         bool wasConnected;
-        bool presentOnRecord;
+        // 人が来た（顔の追跡が arrivalAbsence 以上途切れて戻った）時刻。
         float presentSince;
-        float absentSince;
-        // 人が来る前にいなかった秒。接続してから最初に人が来るまでは、接続からの秒。
+        // 人が来る前にいなかった秒（最後に顔を追跡できてから、戻るまで）。接続してから最初の顔では分からないので -1 にして、合図に付けない。
         float lastAbsentSeconds = -1f;
         bool wasQuiet;
         float quietStartOffset;
@@ -137,9 +140,29 @@ namespace SrdCompanion
             if (srdManager != null && srdManager.OnFaceTrackStateEvent != null) srdManager.OnFaceTrackStateEvent.RemoveListener(OnFaceTrackState);
         }
 
+        // SRDManagerBase.OnFaceTrackStateEvent から、毎フレーム受ける。
         void OnFaceTrackState(bool tracked)
         {
-            if (tracked) lastFaceTracked = Time.unscaledTime;
+            if (!tracked) return;
+            var now = Time.unscaledTime;
+            if (lastFaceTracked == float.MinValue)
+            {
+                // 接続してから最初に顔を追跡できた。接続の前に人がいたかは分からない。アプリを開いた人はすでに前にいるので、
+                // 「来た」とみなさない値（arrivalAbsence）から数え、来る前にいなかった秒は付けない。
+                presentSince = now - arrivalAbsence;
+                lastAbsentSeconds = -1f;
+            }
+            else
+            {
+                var gap = now - lastFaceTracked;
+                if (gap >= 1f) Debug.Log($"[ProactiveSpeech] 顔の追跡が {gap:F0} 秒途切れた（{(gap >= arrivalAbsence ? "来たとみなす" : "前からいたとみなす")}）");
+                if (gap >= arrivalAbsence)
+                {
+                    presentSince = now;
+                    lastAbsentSeconds = gap;
+                }
+            }
+            lastFaceTracked = now;
         }
 
         void DrawQuietOffsets()
@@ -204,26 +227,13 @@ namespace SrdCompanion
             var connected = srdManager.IsConnectionActive;
             var present = !connected || now - lastFaceTracked <= presenceTimeout;
             var quiet = !connected && inQuietTime;
-            if (connected != wasConnected)
+            // 切断したら、次の接続の最初の顔を「接続の前から人がいたかは分からない」ものとして扱う（OnFaceTrackState）。
+            if (!connected && wasConnected)
             {
-                wasConnected = connected;
-                presentOnRecord = false;
-                absentSince = presentSince = now;
+                lastFaceTracked = float.MinValue;
                 lastAbsentSeconds = -1f;
             }
-            if (connected && present != presentOnRecord)
-            {
-                presentOnRecord = present;
-                if (present)
-                {
-                    presentSince = now;
-                    lastAbsentSeconds = now - absentSince;
-                }
-                else
-                {
-                    absentSince = now;
-                }
-            }
+            wasConnected = connected;
             if (wasPresent != present)
             {
                 if (connected || wasPresent != null) Debug.Log($"[ProactiveSpeech] {(present ? "人がいる" : "人がいない")} {clock:HH:mm:ss}（ELF-MN1 に接続 {connected}）");
