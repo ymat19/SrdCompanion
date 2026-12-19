@@ -568,7 +568,7 @@ final class SrdSpeech: @unchecked Sendable {
         let available = session.availableInputs?.map(\.portType.rawValue).joined(separator: ",") ?? "なし"
         emit("voiceProcessing", "enabled=\(node.isVoiceProcessingEnabled) bypassed=\(node.isVoiceProcessingBypassed)\(reasonText) \(Self.describe(session))（\(reason)）。availableInputs=[\(available)]")
         // Item 36: voice processing が有効な経路では、Apple の AEC がすでに効いているので、SpeexDSP の AEC は通さない。
-        // Item 36: ビルド 532 のループのあと、SrdEcho は観測だけにしている（SrdEcho.useOutput）。出力は使わず、返答の再生中も渡さない。
+        // Item 36: AEC の出力は、SrdEcho が実行中に測った減衰が基準を満たす間だけ使う。満たさない間は、返答の再生中も渡さない。
         if let passes = echo.restart(voiceProcessingEnabled: node.isVoiceProcessingEnabled, reason: reason) {
             emitEchoPasses(passes)
         }
@@ -1112,7 +1112,7 @@ final class SrdSpeech: @unchecked Sendable {
         // Item 36: AEC が適応したあとは、返答の再生中も SpeechAnalyzer に渡す。lock と同時に取らないよう、先に読む。
         let echoPassesReply = echo.passesReply
         // SrdEcho の process が返すログの行と、渡してよいかの変化。lock の外で知らせる。
-        var echoNote: (line: String?, passes: Bool?) = (nil, nil)
+        var echoNote: (line: String?, passes: Bool?, info: [String]) = (nil, nil, [])
         // 変換と、渡すか溜めるかを lock の中でまとめて行う。区切りのあとに溜めた音声を新しい解析器に先に渡す処理
         // （startPipeline）と、順番が入れ替わらないようにするため。
         lock.lock()
@@ -1126,7 +1126,7 @@ final class SrdSpeech: @unchecked Sendable {
             if let raw = try timeline.convert(buffer) {
                 // Item 36: SpeechAnalyzer、VAD、SoundAnalysis には、AEC を通した音声を渡す。AEC を通さない間は raw のまま。
                 let processed = echo.process(raw.buffer)
-                echoNote = (processed.line, processed.passesChanged)
+                echoNote = (processed.line, processed.passesChanged, processed.info)
                 let item = (buffer: processed.buffer, startFrame: raw.startFrame)
                 converted = item
                 peak = max(peak, bufferPeak)
@@ -1160,6 +1160,9 @@ final class SrdSpeech: @unchecked Sendable {
         }
         if let line = echoNote.line {
             emit("obsAec", line)
+        }
+        for info in echoNote.info {
+            emit("aecInfo", info)
         }
         if let passes = echoNote.passes {
             emitEchoPasses(passes)

@@ -66,6 +66,17 @@ namespace SrdCompanion
         // Item 36: Swift の AEC が適応し、返答の再生中も SpeechAnalyzer に音声を渡しているか（aec の出来事）。
         bool aecPassesReply;
         bool vadBargeInTriggered;
+        // Item 36: AEC の出力を使う間（aecPassesReply）の割り込みは、LiveKit Agents と同じ 3 ステップにする。(a) 返答ごとに、再生が
+        // 始まってから 3 秒は割り込まない。値は LiveKit Agents の aec_warmup_duration の既定値。(b) 途中経過の文字（BargeInMinTextLength）で
+        // 割り込む。(c) 割り込みは、確定の文字が来るまで保留にして返答を一時停止し、文字が 2 秒出なければ返答を再開する
+        // （LiveKit Agents の false_interruption_timeout の既定値 2 秒と resume_false_interruption）。
+        public float AecWarmupSeconds = 3f;
+        public float AecResumeSeconds = 2f;
+        // 返答の再生が始まった時刻（Time.realtimeSinceStartup）。対話の終わりで null に戻し、次の返答でまた数える。
+        float? replyStartedAt;
+        // 割り込みを保留して、返答を一時停止している間 true。
+        bool holdingReply;
+        float holdDeadline;
         // VAD が発話区間に入った位置（Swift の時間軸の秒）。区間の外では null。
         double? vadStartPosition;
         // 最後に受け取った出来事の、Swift の時間軸の位置。
@@ -155,6 +166,7 @@ namespace SrdCompanion
             Debug.Log($"[SpeechAnalyzerListener] AudioSource の再生が{(playing ? "始まった" : "終わった")}（試し聞き {previewing}、SpeechAnalyzer に渡さない {reply}）");
             if (reply == replyPlaying) return;
             replyPlaying = reply;
+            if (reply && replyStartedAt == null) replyStartedAt = Time.realtimeSinceStartup;
 #if UNITY_IOS && !UNITY_EDITOR
             SrdSpeech_SetReplyPlaying(reply ? 1 : 0);
 #endif
@@ -171,18 +183,69 @@ namespace SrdCompanion
             // Item 36: AEC が適応している間は、返答の再生中も Swift が SpeechAnalyzer に渡すので、途中経過で割り込む（ChatdollKit の
             // README の「Echo Cancelling」と同じく、エコーキャンセルのあるマイクで MicrophoneMuteBy None の構成になる）。
             if ((replyPlaying && !aecPassesReply) || partialBargeInTriggered) return;
+            // 保留中は、文字が出ている間、保留を続ける（文字が 2 秒出なければ再開する）。
+            if (holdingReply)
+            {
+                holdDeadline = Time.realtimeSinceStartup + AecResumeSeconds;
+                return;
+            }
             var shouldBargeIn = BargeInCondition != null
                 ? BargeInCondition(text, 0f)
                 : text.Length >= BargeInMinTextLength;
             if (!shouldBargeIn) return;
+            // 返答を止める割り込みは、AEC の出力を使う間、warmup のあとに、保留にして確定を待つ。
+            if (replyPlaying && aecPassesReply && AIAvatarStopsReply())
+            {
+                var elapsed = replyStartedAt is float started ? Time.realtimeSinceStartup - started : 0f;
+                if (elapsed < AecWarmupSeconds) return;
+                HoldReply(text.Length, elapsed);
+                return;
+            }
             partialBargeInTriggered = true;
             Debug.Log($"[SpeechAnalyzerListener] OnBargeIn を呼んだ: 条件 途中経過、{text.Length} 文字、返答の音声の再生中 {replyPlaying}、AEC が適応済み {aecPassesReply}、{DescribeDialog()} [位置 {latestPosition:F2} 秒]");
             if (AIAvatarStopsReply()) ReplyStopping?.Invoke();
             OnBargeIn?.Invoke();
         }
 
+        // 返答の再生を AudioListener.pause で止める。AudioSource.Pause は使わない。ChatdollKit の SpeechController.Say は、
+        // AudioSource.isPlaying の間だけ次の文を待つ（SpeechController.cs の while ループ）ので、isPlaying が false になる
+        // AudioSource.Pause だと、止めている間に次の文を鳴らし始める。AudioListener.pause は isPlaying を true のままにする。
+        void HoldReply(int length, float elapsed)
+        {
+            holdingReply = true;
+            holdDeadline = Time.realtimeSinceStartup + AecResumeSeconds;
+            AudioListener.pause = true;
+            Debug.Log($"[SpeechAnalyzerListener] 割り込みを保留して返答を一時停止した: 条件 途中経過、{length} 文字、返答の再生が始まってから {elapsed:F2} 秒（適応の待ち {AecWarmupSeconds:F1} 秒）、確定が無く文字が {AecResumeSeconds:F1} 秒出なければ再開する、{DescribeDialog()} [位置 {latestPosition:F2} 秒]");
+        }
+
+        // 確定が来たら割り込みを確定し、文字が AecResumeSeconds 出なかったら返答を再開する。
+        void EndHold(bool confirmed)
+        {
+            if (!holdingReply) return;
+            holdingReply = false;
+            AudioListener.pause = false;
+            Debug.Log($"[SpeechAnalyzerListener] 保留した割り込みを{(confirmed ? "確定した（返答を止める）" : "取り消して返答を再開した（確定の文字が来なかった）")}、{DescribeDialog()} [位置 {latestPosition:F2} 秒]");
+            if (!confirmed) return;
+            partialBargeInTriggered = true;
+            if (AIAvatarStopsReply()) ReplyStopping?.Invoke();
+            OnBargeIn?.Invoke();
+        }
+
+        void OnDisable()
+        {
+            // 保留したまま無効になると、音が戻らない。
+            if (holdingReply)
+            {
+                holdingReply = false;
+                AudioListener.pause = false;
+            }
+        }
+
         void CheckVadBargeIn()
         {
+            // AEC の出力を使う間は、SpeechAnalyzer に返答の再生中も音声が渡るので、途中経過で割り込む（CheckPartialBargeIn）。
+            // VAD の区間で割り込むと、返答の warmup と保留を迂回する。
+            if (aecPassesReply) return;
             if (!ShouldListen || !replyPlaying || vadBargeInTriggered || vadStartPosition is not double segmentStart) return;
             var start = Math.Max(segmentStart, listeningResumedPosition);
             var duration = (float)(latestPosition - start);
@@ -253,6 +316,7 @@ namespace SrdCompanion
         {
             var listening = ShouldListen;
             Debug.Log($"[SpeechAnalyzerListener] 対話の終わり（DialogProcessor.OnEndAsync）: endConversation {endConversation}、取り消し済み {cancelled}、Swift に伝える {listening}（ミュート {muted}、試し聞き {previewing}） [位置 {latestPosition:F2} 秒]");
+            replyStartedAt = null;
             if (!listening) return;
 #if UNITY_IOS && !UNITY_EDITOR
             SrdSpeech_DialogEnded();
@@ -269,6 +333,7 @@ namespace SrdCompanion
                 switch (e.kind)
                 {
                     case "turn":
+                        EndHold(true);
                         Deliver(e.text);
                         break;
                     case "partial":
@@ -288,6 +353,7 @@ namespace SrdCompanion
                 }
             }
             WatchReplyAudio();
+            if (holdingReply && (!aecPassesReply || Time.realtimeSinceStartup >= holdDeadline)) EndHold(false);
             CheckVadBargeIn();
         }
 
