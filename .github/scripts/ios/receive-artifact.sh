@@ -8,7 +8,7 @@ api="repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
 # 止まったときに、どの手順で止まったかをログで確定するため、各手順の開始と終了の時刻を出す（動作は変えない）。
 # run 50535553206 では、この手順が成果物のアップロードの 25 分後も戻らず、ログが残らなかった。
 log() { echo "$(date -u +%H:%M:%S) receive-artifact: $*"; }
-log "待ちを始める（成果物 $artifact、上げるジョブ $producer）"
+log "待ちを始める（成果物 ${artifact}、上げるジョブ ${producer}）"
 polls=0
 # 上げるジョブの成功より前にアップロードは終わっているので、conclusion を先に読む。成果物を読んだあとに
 # conclusion を読むと、その間に成功した場合に、成果物があるのに無いと判断する。
@@ -20,18 +20,18 @@ while :; do
   id=$(gh api "$api/artifacts" -q ".artifacts[] | select(.name == \"$artifact\") | .id")
   [ $((SECONDS - started)) -ge 30 ] && log "gh api（jobs と artifacts）に $((SECONDS - started)) 秒かかった（$polls 回目）"
   # 1 分ごとに、待っていることを出す。
-  [ -z "$id" ] && [ $((polls % 12)) -eq 0 ] && log "成果物を待っている（$polls 回目、$producer の conclusion は「$state」）"
+  [ -z "$id" ] && [ $((polls % 12)) -eq 0 ] && log "成果物を待っている（$polls 回目、$producer の conclusion は「${state}」）"
   [ -n "$id" ] && break
   case "$state" in
     failure|cancelled|timed_out) echo "$producer ジョブが $state" >&2; exit 1;;
     # 前の試行がダウンロードして削除したので、--failed の再実行では成果物がもう出てこない。
     success|skipped)
-      echo "$producer は $state で終わったが、成果物 $artifact が無い。前の試行がダウンロードして削除した。gh run rerun $GITHUB_RUN_ID（--failed を付けない）で、run 全体を再実行する" >&2
+      echo "$producer は $state で終わったが、成果物 $artifact が無い。前の試行がダウンロードして削除した。gh run rerun ${GITHUB_RUN_ID}（--failed を付けない）で、run 全体を再実行する" >&2
       exit 1;;
   esac
   sleep 5
 done
-log "成果物が見つかった（id $id、$polls 回目の確認）。ダウンロードを始める"
+log "成果物が見つかった（id ${id}、$polls 回目の確認）。ダウンロードを始める"
 zip="$RUNNER_TEMP/$artifact.zip"
 gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$zip" &
 download=$!

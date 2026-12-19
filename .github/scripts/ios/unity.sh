@@ -105,7 +105,7 @@ print(base64.b64decode(m.group(1)).decode("utf-8", "replace")[4:] if m else "")'
     docker rm -f "$container" > /dev/null
     # 返却できても Unity が 0 以外で終わることがあるので、返却を知らせる行でも成功とみなす。
     if [ "$code" -ne 0 ] && ! grep -qE 'Successfully returned|License has been returned' "$log"; then
-      echo "ライセンスの返却が失敗（exit $code）。Unity ID の管理画面でシートを解除すること" >&2
+      echo "ライセンスの返却が失敗（exit ${code}）。Unity ID の管理画面でシートを解除すること" >&2
       exit 1
     fi
     ;;
