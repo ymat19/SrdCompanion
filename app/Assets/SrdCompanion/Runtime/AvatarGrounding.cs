@@ -41,8 +41,21 @@ namespace SrdCompanion
             public SkinnedMeshRenderer Renderer;
             // 頂点ごとに、いちばん重みの大きい骨が脚と足の骨か。
             public bool[] Leg;
+            // 頂点ごとに、いちばん重みの大きい骨が、左手と右手（手首から先。指を含む）の骨か。
+            public bool[] HandLeft;
+            public bool[] HandRight;
             public float Lowest = float.PositiveInfinity;
+            public float HandLeftLowest = float.PositiveInfinity;
+            public float HandRightLowest = float.PositiveInfinity;
         }
+
+        // 座る途中と立ち上がる途中に、左手と右手の指先が、床より下へ入る高さ（アバターのルートの座標。Hips を上げる前の値）。
+        // HandGrounding が、手首の IK で持ち上げる量を決めるのに使う。
+        public float HandLeftLowest { get; private set; } = float.PositiveInfinity;
+        public float HandRightLowest { get; private set; } = float.PositiveInfinity;
+        // いまのフレームで Hips を上げた量と、床の高さ（アバターのルートの座標）。
+        public float HipsLift { get; private set; }
+        public float Floor { get; private set; }
 
         Transform root;
         Transform hips;
@@ -66,6 +79,8 @@ namespace SrdCompanion
             var headBone = animator.GetBoneTransform(HumanBodyBones.Head);
             var humanBones = System.Enum.GetValues(typeof(HumanBodyBones)).Cast<HumanBodyBones>().Where(b => b != HumanBodyBones.LastBone)
                 .Select(animator.GetBoneTransform).Where(b => b != null).ToHashSet();
+            var leftHand = animator.GetBoneTransform(HumanBodyBones.LeftHand);
+            var rightHand = animator.GetBoneTransform(HumanBodyBones.RightHand);
             var withHead = AvatarProfile.Parse(profile.text).groundWithHead;
             var found = new List<SkinnedMeshRenderer>();
             var others = new List<Part>();
@@ -84,7 +99,13 @@ namespace SrdCompanion
                 // VRM のメッシュは、Humanoid の骨に付く。家具（クッション、抱き枕、机と椅子）の骨は Humanoid ではない。
                 if (!renderer.bones.Any(humanBones.Contains)) continue;
                 if (tops.Length > 0 && tops.Count(t => t == headBone) > 0.5f * tops.Length && !withHead.Contains(renderer.name)) continue;
-                others.Add(new Part { Renderer = renderer, Leg = tops.Select(t => t != null && legBones.Contains(t)).ToArray() });
+                others.Add(new Part
+                {
+                    Renderer = renderer,
+                    Leg = tops.Select(t => t != null && legBones.Contains(t)).ToArray(),
+                    HandLeft = tops.Select(t => t != null && leftHand != null && t.IsChildOf(leftHand)).ToArray(),
+                    HandRight = tops.Select(t => t != null && rightHand != null && t.IsChildOf(rightHand)).ToArray(),
+                });
             }
             shoes = found.ToArray();
             parts = others.ToArray();
@@ -106,18 +127,30 @@ namespace SrdCompanion
             }).ToArray();
         }
 
-        float Lowest(SkinnedMeshRenderer renderer, bool[] only)
+        float Lowest(SkinnedMeshRenderer renderer)
         {
             renderer.BakeMesh(baked, true);
             baked.GetVertices(vertices);
             var toRoot = root.worldToLocalMatrix * renderer.transform.localToWorldMatrix;
             var lowest = float.PositiveInfinity;
+            for (var i = 0; i < vertices.Count; i++) lowest = Mathf.Min(lowest, toRoot.MultiplyPoint3x4(vertices[i]).y);
+            return lowest;
+        }
+
+        // 体と服のメッシュ 1 つの最低点。all なら全部の頂点、そうでなければ脚と足の頂点だけ。手の指先の最低点も、同時に求める。
+        void Measure(Part part, bool all)
+        {
+            part.Renderer.BakeMesh(baked, true);
+            baked.GetVertices(vertices);
+            var toRoot = root.worldToLocalMatrix * part.Renderer.transform.localToWorldMatrix;
+            (part.Lowest, part.HandLeftLowest, part.HandRightLowest) = (float.PositiveInfinity, float.PositiveInfinity, float.PositiveInfinity);
             for (var i = 0; i < vertices.Count; i++)
             {
-                if (only != null && !only[i]) continue;
-                lowest = Mathf.Min(lowest, toRoot.MultiplyPoint3x4(vertices[i]).y);
+                var y = toRoot.MultiplyPoint3x4(vertices[i]).y;
+                if (all || part.Leg[i]) part.Lowest = Mathf.Min(part.Lowest, y);
+                if (part.HandLeft[i]) part.HandLeftLowest = Mathf.Min(part.HandLeftLowest, y);
+                if (part.HandRight[i]) part.HandRightLowest = Mathf.Min(part.HandRightLowest, y);
             }
-            return lowest;
         }
 
         static bool Visible(SkinnedMeshRenderer renderer) => renderer.enabled && renderer.gameObject.activeInHierarchy;
@@ -128,29 +161,38 @@ namespace SrdCompanion
             var lowest = float.PositiveInfinity;
             // 着ていない服の靴（表示していない Renderer）は数えない。
             foreach (var renderer in shoes)
-                if (Visible(renderer)) lowest = Mathf.Min(lowest, Lowest(renderer, null));
+                if (Visible(renderer)) lowest = Mathf.Min(lowest, Lowest(renderer));
             var lying = activity != null && activity.Ready && activity.Current.lying;
             // 立つ、座る、歩くの Loop の間は、靴だけを見る（体と服は、靴より下へ出ない）。座る途中と立ち上がる途中（Intro と Outro）は、
             // 体と服を毎フレーム全部測る（1 フレームおきに測ると、靴下が 6 cm 入る瞬間を見逃した）。横になる Loop は、ほとんど動かないので、
             // 1 フレームに PartsPerFrame 個ずつ順に測る。
             var moving = activity != null && activity.Ready && activity.CurrentPhase != AvatarActivity.Phase.Loop;
             var count = moving ? parts.Length : lying ? PartsPerFrame : 0;
-            if (count == 0) foreach (var part in parts) part.Lowest = float.PositiveInfinity;
+            if (count == 0)
+                foreach (var part in parts)
+                    (part.Lowest, part.HandLeftLowest, part.HandRightLowest) = (float.PositiveInfinity, float.PositiveInfinity, float.PositiveInfinity);
             for (int measured = 0, tries = 0; measured < count && tries < parts.Length; tries++)
             {
                 var part = parts[next];
                 next = (next + 1) % parts.Length;
-                if (!Visible(part.Renderer)) part.Lowest = float.PositiveInfinity;
+                if (!Visible(part.Renderer)) (part.Lowest, part.HandLeftLowest, part.HandRightLowest) = (float.PositiveInfinity, float.PositiveInfinity, float.PositiveInfinity);
                 else
                 {
-                    part.Lowest = Lowest(part.Renderer, lying ? null : part.Leg);
+                    Measure(part, lying);
                     measured++;
                 }
             }
+            (HandLeftLowest, HandRightLowest) = (float.PositiveInfinity, float.PositiveInfinity);
             foreach (var part in parts)
-                if (Visible(part.Renderer)) lowest = Mathf.Min(lowest, part.Lowest);
-            var floor = (propGrounding != null ? propGrounding.Lowered / root.lossyScale.y : 0f) + Clearance;
-            if (lowest < floor) hips.position += root.TransformVector(Vector3.up * (floor - lowest));
+            {
+                if (!Visible(part.Renderer)) continue;
+                lowest = Mathf.Min(lowest, part.Lowest);
+                HandLeftLowest = Mathf.Min(HandLeftLowest, part.HandLeftLowest);
+                HandRightLowest = Mathf.Min(HandRightLowest, part.HandRightLowest);
+            }
+            Floor = (propGrounding != null ? propGrounding.Lowered / root.lossyScale.y : 0f) + Clearance;
+            HipsLift = Mathf.Max(0f, Floor - lowest);
+            if (HipsLift > 0f) hips.position += root.TransformVector(Vector3.up * HipsLift);
         }
 
         void OnDestroy()

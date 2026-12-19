@@ -189,6 +189,13 @@ namespace SrdCompanion.Editor
             var propGrounding = avatar.AddComponent<PropGrounding>();
             Set(propGrounding, ("profile", settings.Profile));
             Set(grounding, ("propGrounding", propGrounding), ("activity", activity), ("profile", settings.Profile));
+            // 座る途中と立ち上がる途中の指先と、揺れ骨を、床より下に入れない（Item 82）。
+            var handGrounding = avatar.AddComponent<HandGrounding>();
+            Set(handGrounding, ("grounding", grounding));
+            UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, handGrounding.Setup);
+            var floorSpring = avatar.AddComponent<FloorSpringCollider>();
+            Set(floorSpring, ("propGrounding", propGrounding));
+            UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, floorSpring.Setup);
             UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, propGrounding.Setup);
             // 起動時の発話は、アバターを待つ他のリスナーが全部済んだあとに知らせるため、最後に登録する。
             UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, proactive.OnAvatarReady);
