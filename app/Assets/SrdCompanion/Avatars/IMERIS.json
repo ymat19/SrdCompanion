@@ -1741,28 +1741,34 @@
       "name": "gray_mtoon",
       "renderMode": "TransparentWithZWrite",
       "renderQueueOffset": 0,
-      "reason": "あいかわらぼのルームウェアの lilToon（Transparent、ZWrite あり、renderQueue 2455）を、lilToon の「MToon(VRM)に変換」が Transparent の 3000 にした。メイド服と同じく、髪と下着と同じ MToon の範囲（2501〜2550）に入れて、エモート（3000）より先に描く。 リム（縁の光）が強く、背後からの光で白い服の縁が白く飛んだ（オーナーの報告）。lilToon の rim は border 0.686、blur 0.628 の細い縁で、変換は MToon の _RimFresnelPower を 3.98、_RimLift を 0.0205 に換算するが、MToon のリムは広く出る。変換用のプロジェクトで、同じシーンと同じライトの lilToon と MToon を描き、リムの強さ（0〜1）と _RimFresnelPower（3.98〜14）を掃引して、lilToon の絵との平均二乗誤差が最小の値（強さ 0.5、べき乗 9。誤差は 4.505 から 2.437）にした。",
+      "reason": "あいかわらぼのルームウェアの lilToon（Transparent、ZWrite あり、renderQueue 2455）を、lilToon の「MToon(VRM)に変換」が Transparent の 3000 にした。メイド服と同じく、髪と下着と同じ MToon の範囲（2501〜2550）に入れて、エモート（3000）より先に描く。 リム（縁の光）が強く、背後からの光で白い服の縁が白く飛んだ（オーナーの報告）。lilToon の rim は border 0.686、blur 0.628 の細い縁で、変換は MToon の _RimFresnelPower を 3.98、_RimLift を 0.0205 に換算するが、MToon のリムは広く出る。変換用のプロジェクトで、同じシーンと同じライトの lilToon と MToon を描き、リムの強さ（0〜1）と _RimFresnelPower（3.98〜14）を掃引して、lilToon の絵との平均二乗誤差が最小の値（強さ 0.5、べき乗 9。誤差は 4.505 から 2.437）にした。 影の色が白に近く、肩と袖が白く飛んだ（オーナーの報告）。lilToon の変換が持ち越す ShadeColor（0.87、0.92、0.99）に、MToon は環境光（toonedGI。この点で約 0.40〜0.50）を足し、min(col, lit) で上限を明るい側の色にするので、影の側も上限に張り付く（MToonCore.cginc の 217〜221 行）。ShadeColor が約 0.55 を超えると効かなくなる。変換用のプロジェクトの再生モード（環境光あり）で、lilToon（マットキャップなし）の絵との平均二乗誤差が最小の倍率を、色ごとに掃引して決めた（gray は 0.5。誤差 2.355 から 1.162。white は 0.5。誤差 2.909 から 1.155。black は 0.6。誤差 1.239 から 1.196で、ほぼ変わらない）。",
       "adjustRim": true,
       "rimColorScale": 0.5,
-      "rimFresnelPower": 9.0
+      "rimFresnelPower": 9.0,
+      "adjustShade": true,
+      "shadeColorScale": 0.5
     },
     {
       "name": "white_mtoon",
       "renderMode": "TransparentWithZWrite",
       "renderQueueOffset": 0,
-      "reason": "あいかわらぼのルームウェアの lilToon（Transparent、ZWrite あり、renderQueue 2455）を、lilToon の「MToon(VRM)に変換」が Transparent の 3000 にした。メイド服と同じく、髪と下着と同じ MToon の範囲（2501〜2550）に入れて、エモート（3000）より先に描く。 リム（縁の光）が強く、背後からの光で白い服の縁が白く飛んだ（オーナーの報告）。lilToon の rim は border 0.686、blur 0.628 の細い縁で、変換は MToon の _RimFresnelPower を 3.98、_RimLift を 0.0205 に換算するが、MToon のリムは広く出る。変換用のプロジェクトで、同じシーンと同じライトの lilToon と MToon を描き、リムの強さ（0〜1）と _RimFresnelPower（3.98〜14）を掃引して、lilToon の絵との平均二乗誤差が最小の値（強さ 0.5、べき乗 9。誤差は 4.505 から 2.437）にした。",
+      "reason": "あいかわらぼのルームウェアの lilToon（Transparent、ZWrite あり、renderQueue 2455）を、lilToon の「MToon(VRM)に変換」が Transparent の 3000 にした。メイド服と同じく、髪と下着と同じ MToon の範囲（2501〜2550）に入れて、エモート（3000）より先に描く。 リム（縁の光）が強く、背後からの光で白い服の縁が白く飛んだ（オーナーの報告）。lilToon の rim は border 0.686、blur 0.628 の細い縁で、変換は MToon の _RimFresnelPower を 3.98、_RimLift を 0.0205 に換算するが、MToon のリムは広く出る。変換用のプロジェクトで、同じシーンと同じライトの lilToon と MToon を描き、リムの強さ（0〜1）と _RimFresnelPower（3.98〜14）を掃引して、lilToon の絵との平均二乗誤差が最小の値（強さ 0.5、べき乗 9。誤差は 4.505 から 2.437）にした。 影の色が白に近く、肩と袖が白く飛んだ（オーナーの報告）。lilToon の変換が持ち越す ShadeColor（0.87、0.92、0.99）に、MToon は環境光（toonedGI。この点で約 0.40〜0.50）を足し、min(col, lit) で上限を明るい側の色にするので、影の側も上限に張り付く（MToonCore.cginc の 217〜221 行）。ShadeColor が約 0.55 を超えると効かなくなる。変換用のプロジェクトの再生モード（環境光あり）で、lilToon（マットキャップなし）の絵との平均二乗誤差が最小の倍率を、色ごとに掃引して決めた（gray は 0.5。誤差 2.355 から 1.162。white は 0.5。誤差 2.909 から 1.155。black は 0.6。誤差 1.239 から 1.196で、ほぼ変わらない）。",
       "adjustRim": true,
       "rimColorScale": 0.5,
-      "rimFresnelPower": 9.0
+      "rimFresnelPower": 9.0,
+      "adjustShade": true,
+      "shadeColorScale": 0.5
     },
     {
       "name": "black_mtoon",
       "renderMode": "TransparentWithZWrite",
       "renderQueueOffset": 0,
-      "reason": "あいかわらぼのルームウェアの lilToon（Transparent、ZWrite あり、renderQueue 2455）を、lilToon の「MToon(VRM)に変換」が Transparent の 3000 にした。メイド服と同じく、髪と下着と同じ MToon の範囲（2501〜2550）に入れて、エモート（3000）より先に描く。 リム（縁の光）が強く、背後からの光で白い服の縁が白く飛んだ（オーナーの報告）。lilToon の rim は border 0.686、blur 0.628 の細い縁で、変換は MToon の _RimFresnelPower を 3.98、_RimLift を 0.0205 に換算するが、MToon のリムは広く出る。変換用のプロジェクトで、同じシーンと同じライトの lilToon と MToon を描き、リムの強さ（0〜1）と _RimFresnelPower（3.98〜14）を掃引して、lilToon の絵との平均二乗誤差が最小の値（強さ 0.5、べき乗 9。誤差は 4.505 から 2.437）にした。",
+      "reason": "あいかわらぼのルームウェアの lilToon（Transparent、ZWrite あり、renderQueue 2455）を、lilToon の「MToon(VRM)に変換」が Transparent の 3000 にした。メイド服と同じく、髪と下着と同じ MToon の範囲（2501〜2550）に入れて、エモート（3000）より先に描く。 リム（縁の光）が強く、背後からの光で白い服の縁が白く飛んだ（オーナーの報告）。lilToon の rim は border 0.686、blur 0.628 の細い縁で、変換は MToon の _RimFresnelPower を 3.98、_RimLift を 0.0205 に換算するが、MToon のリムは広く出る。変換用のプロジェクトで、同じシーンと同じライトの lilToon と MToon を描き、リムの強さ（0〜1）と _RimFresnelPower（3.98〜14）を掃引して、lilToon の絵との平均二乗誤差が最小の値（強さ 0.5、べき乗 9。誤差は 4.505 から 2.437）にした。 影の色が白に近く、肩と袖が白く飛んだ（オーナーの報告）。lilToon の変換が持ち越す ShadeColor（0.87、0.92、0.99）に、MToon は環境光（toonedGI。この点で約 0.40〜0.50）を足し、min(col, lit) で上限を明るい側の色にするので、影の側も上限に張り付く（MToonCore.cginc の 217〜221 行）。ShadeColor が約 0.55 を超えると効かなくなる。変換用のプロジェクトの再生モード（環境光あり）で、lilToon（マットキャップなし）の絵との平均二乗誤差が最小の倍率を、色ごとに掃引して決めた（gray は 0.5。誤差 2.355 から 1.162。white は 0.5。誤差 2.909 から 1.155。black は 0.6。誤差 1.239 から 1.196で、ほぼ変わらない）。",
       "adjustRim": true,
       "rimColorScale": 0.5,
-      "rimFresnelPower": 9.0
+      "rimFresnelPower": 9.0,
+      "adjustShade": true,
+      "shadeColorScale": 0.6
     },
     {
       "name": "_glass_mtoon",

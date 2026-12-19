@@ -429,6 +429,11 @@ namespace SrdCompanion
             public bool adjustRim;
             public float rimColorScale;
             public float rimFresnelPower;
+            // true なら、MToon の影の色（ShadeColor）を shadeColorScale 倍にする。MToon は、影の色に環境光（toonedGI。シーンの既定の
+            // 環境光で、この点では約 0.40〜0.50）を足し、min(col, lit) で上限を明るい側の色にする（MToonCore.cginc の 217〜221 行）。
+            // lilToon の変換が持ち越す影の色（0.87、0.92、0.99）は白に近く、環境光を足すと、影の側も上限に張り付いて、肩と袖が白く飛ぶ。
+            public bool adjustShade;
+            public float shadeColorScale;
             // なぜ作者の値から変えるか。読む人のためだけの欄で、コードは使わない。
             public string reason;
         }
@@ -473,6 +478,11 @@ namespace SrdCompanion
                     var parameters = MToon.Utils.GetMToonParametersFromMaterial(material);
                     parameters.Rendering.RenderMode = (MToon.RenderMode)Enum.Parse(typeof(MToon.RenderMode), setting.renderMode);
                     parameters.Rendering.RenderQueueOffsetNumber = setting.renderQueueOffset;
+                    if (setting.adjustShade)
+                    {
+                        var shade = parameters.Color.ShadeColor;
+                        parameters.Color.ShadeColor = new Color(shade.r * setting.shadeColorScale, shade.g * setting.shadeColorScale, shade.b * setting.shadeColorScale, shade.a);
+                    }
                     if (setting.adjustRim)
                     {
                         parameters.Rim.RimColor *= setting.rimColorScale;
