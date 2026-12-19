@@ -139,7 +139,9 @@ namespace SrdCompanion
                     current = saved[1];
                     phaseIndex = index;
                 }
-                else EnterPomodoroPhase(announce: true);
+                // アプリを閉じていた間にフェーズが替わっていても、フェーズの切り替えは話さない。いつ替わったかは分からず、
+                // 「集中が終わった」を長く閉じたあとに話すことになる。開いたときの発話は、ProactiveSpeech の起動時の合図が担う。
+                else EnterPomodoroPhase(announce: false);
             }
             else
             {
@@ -340,7 +342,8 @@ namespace SrdCompanion
             if (index == phaseIndex) return;
             // 集中を最後まで終えて、続きのフェーズに入った（アプリを閉じていた間に飛んだときは数えない）ら、今日の回数に足す。
             if (previousIndex >= 0 && previousKind == PhaseKind.Focus && index == previousIndex + 1) AddDone();
-            EnterPomodoroPhase(announce: true);
+            // 次のフェーズに入ったときだけ話す。複数のフェーズを飛んだなら、端末がバックグラウンドで止まっていた間の切り替えなので話さない。
+            EnterPomodoroPhase(announce: previousIndex >= 0 && index == previousIndex + 1);
             Apply();
         }
 
