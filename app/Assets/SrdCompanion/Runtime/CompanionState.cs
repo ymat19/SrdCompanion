@@ -42,6 +42,45 @@ namespace SrdCompanion
 
         public event Action Changed;
 
+        // Item 84: 返答を止めたとき、バックエンドの会話の文脈を、利用者が聞いた範囲に合わせるための値。次の要求の metadata で送る。
+        // 利用者が聞いた返答は、再生を始めた文までを画面の吹き出しに足すので、吹き出しの文が聞いた範囲と同じになる。
+        // 返答の最初の文（AddAvatarSentence）が来るまで持ち越す。割り込んだ発言への応答を聞く前に、さらに話すことがあるため。
+        string unansweredRequest;
+        bool unansweredSent;
+        string heardReply;
+
+        // 返答を止める割り込み（AIAvatar.OnBargeIn が StopChatAsync を呼ぶとき）で呼ぶ。
+        // 最後が返答の吹き出しなら、利用者が途中まで聞いた返答として覚える。最後が利用者の発言なら、返答を 1 文も再生する前に
+        // 取り消した発言として覚える。取り消した発言が続けて取り消されたときは、前の発言に続けて 1 つにする。
+        public void NoteReplyStopped()
+        {
+            var last = Conversation.Count > 0 ? Conversation[^1] : null;
+            if (last == null || string.IsNullOrEmpty(last.Text)) return;
+            if (last.Speaker == Speaker.Avatar)
+            {
+                heardReply = last.Text;
+            }
+            else
+            {
+                unansweredRequest = unansweredSent && !string.IsNullOrEmpty(unansweredRequest) ? unansweredRequest + "\n" + last.Text : last.Text;
+                unansweredSent = false;
+            }
+        }
+
+        // 次の要求の metadata。何も無ければ null。
+        public Dictionary<string, string> TakeRequestMetadata()
+        {
+            if (string.IsNullOrEmpty(unansweredRequest) && string.IsNullOrEmpty(heardReply)) return null;
+            var metadata = new Dictionary<string, string>();
+            if (!string.IsNullOrEmpty(unansweredRequest))
+            {
+                metadata["unanswered_request"] = unansweredRequest;
+                unansweredSent = true;
+            }
+            if (!string.IsNullOrEmpty(heardReply)) metadata["heard_reply"] = heardReply;
+            return metadata;
+        }
+
         public void SetPhase(Phase phase)
         {
             if (phase == Current) return;
@@ -69,6 +108,10 @@ namespace SrdCompanion
 
         public void AddAvatarSentence(string text)
         {
+            // 返答が始まったので、前の中断で持ち越した 2 つの値は、この返答の文脈には要らない。
+            unansweredRequest = null;
+            unansweredSent = false;
+            heardReply = null;
             var last = Conversation.Count > 0 ? Conversation[^1] : null;
             if (last != null && last.Speaker == Speaker.Avatar && !beginNewAvatarMessage)
             {

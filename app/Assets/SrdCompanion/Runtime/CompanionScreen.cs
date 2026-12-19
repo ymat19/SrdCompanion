@@ -109,7 +109,10 @@ namespace SrdCompanion
         bool displayConnected;
         bool muted;
         float lastMutePointerDownAt = -1;
-        bool scrollToEndOnRender;
+        // 会話の一覧が最下部に追従している間は true。利用者がスクロールを終えたときだけ変える（iOS のメッセージ系のアプリや
+        // SwiftUI の defaultScrollAnchor(.bottom) と同じ）。吹き出しの高さは Render のあとにも変わる（FitToText、折り返し）ので、
+        // Render の時点の位置では判断しない（Item 84）。
+        bool followEnd = true;
         string hearingText = "";
         // 字幕に出す最後の文（利用者の確定した発話か、返答でいま鳴っている文）。返答の文かどうかと、その音声の長さも持つ。
         string captionSource = "";
@@ -131,6 +134,19 @@ namespace SrdCompanion
             Debug.Log($"[Voice] 選んでいる声: {voice.id}（{voice.name}）{(saved == voice.id ? "" : "。保存が無いか一覧に無いので既定")}");
             State.Changed += Render;
             listener.NativeEventReceived += Receive;
+            // Item 84: 返答を止めたら、聞いた範囲と取り消した発言を、次の要求の metadata でバックエンドに知らせる。
+            listener.ReplyStopping += State.NoteReplyStopped;
+            var previousPayloads = aiAvatar.GetPayloads;
+            aiAvatar.GetPayloads = () =>
+            {
+                var payloads = previousPayloads?.Invoke();
+                var metadata = State.TakeRequestMetadata();
+                if (metadata == null) return payloads;
+                payloads ??= new Dictionary<string, object>();
+                payloads["Metadata"] = metadata;
+                Debug.Log($"[Interruption] 要求の metadata: {string.Join("、", metadata.Select(m => $"{m.Key} {m.Value.Length} 文字"))}");
+                return payloads;
+            };
             // AIAvatar は自分の Awake で、エラーのときに声と表情を返す既定の処理を入れる。それを残したまま、ここでも受ける。
             var dialog = aiAvatar.DialogProcessor;
             var previous = dialog.OnErrorAsync;
@@ -145,6 +161,7 @@ namespace SrdCompanion
         void OnDestroy()
         {
             listener.NativeEventReceived -= Receive;
+            listener.ReplyStopping -= State.NoteReplyStopped;
         }
 
         void Update()
@@ -364,6 +381,13 @@ namespace SrdCompanion
             conversation.contentContainer.AddToClassList("companion-conversation__column");
             conversation.contentContainer.style.maxWidth = ColumnMaxWidth;
             conversation.contentContainer.RegisterCallback<GeometryChangedEvent>(evt => RefitOnWidthChange(evt, conversation.contentContainer));
+            // 内容の大きさが変わるたびに、追従中なら最下部へ戻す。verticalScroller.valueChanged では followEnd を更新しない。
+            // 内容が伸びたときにも呼ばれ、追従中なのに false になるため。
+            conversation.contentContainer.RegisterCallback<GeometryChangedEvent>(_ => { if (followEnd) ScrollToEnd(); });
+            EventCallback<EventBase> userScrolled = _ => conversation.schedule.Execute(() => followEnd = IsAtEnd());
+            conversation.RegisterCallback<PointerUpEvent>(e => userScrolled(e), TrickleDown.TrickleDown);
+            conversation.RegisterCallback<PointerCancelEvent>(e => userScrolled(e), TrickleDown.TrickleDown);
+            conversation.RegisterCallback<WheelEvent>(e => userScrolled(e), TrickleDown.TrickleDown);
             listArea.Add(conversation);
             // 一覧の上端は、見出しの下で地の色に溶かす（ChatGPT の音声会話画面（Talk it out anytime）の上端。切れた吹き出しの断片を見せない）。
             listFade = new VisualElement();
@@ -489,8 +513,9 @@ namespace SrdCompanion
         {
             displayConnected = connected;
             // つないでいない間は一覧を display: none にしているので、吹き出しの位置で最下部を見ているかを判断できない。
-            if (connected) scrollToEndOnRender = true;
+            if (connected) followEnd = true;
             Render();
+            if (connected) conversation.schedule.Execute(ScrollToEnd);
         }
 
         // Item 68: ELF-MN1 の機種の情報を読めなかったプロセスでは、アプリを開きなおすまで立体表示に戻らないので、
@@ -541,12 +566,8 @@ namespace SrdCompanion
             if (displayConnected)
             {
                 var column = conversation.contentContainer;
-                // 一覧を上に戻して読んでいる間は、最下部へ戻さない。
-                var follow = scrollToEndOnRender || IsAtEnd();
-                var changed = Patch(column, rows);
-                if ((scrollToEndOnRender || (follow && changed)) && column.childCount > 0)
-                    conversation.schedule.Execute(() => conversation.ScrollTo(column[column.childCount - 1]));
-                scrollToEndOnRender = false;
+                // 最下部への追従は、column の GeometryChangedEvent（followEnd）が行う。
+                Patch(column, rows);
             }
             else
             {
@@ -685,6 +706,12 @@ namespace SrdCompanion
                 changed = true;
             }
             return changed;
+        }
+
+        void ScrollToEnd()
+        {
+            var column = conversation.contentContainer;
+            if (column.childCount > 0) conversation.ScrollTo(column[column.childCount - 1]);
         }
 
         // ScrollView の scrollOffset の最大値では判断しない。最後の吹き出しには下の margin があり、ScrollTo は吹き出しの

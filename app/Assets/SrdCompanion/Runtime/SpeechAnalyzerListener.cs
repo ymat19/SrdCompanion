@@ -47,6 +47,8 @@ namespace SrdCompanion
         }
         public Func<string, UniTask> OnRecognized { get; set; }
         public Action OnBargeIn { get; set; }
+        // OnBargeIn のうち、AIAvatar が返答を止めるものの直前に呼ぶ（Item 84）。
+        public event Action ReplyStopping;
         public Func<string, float, bool> BargeInCondition { get; set; }
         public bool IsRecording { get; private set; } = true;
         public bool IsVoiceDetected => false;
@@ -175,6 +177,7 @@ namespace SrdCompanion
             if (!shouldBargeIn) return;
             partialBargeInTriggered = true;
             Debug.Log($"[SpeechAnalyzerListener] OnBargeIn を呼んだ: 条件 途中経過、{text.Length} 文字、返答の音声の再生中 {replyPlaying}、AEC が適応済み {aecPassesReply}、{DescribeDialog()} [位置 {latestPosition:F2} 秒]");
+            if (AIAvatarStopsReply()) ReplyStopping?.Invoke();
             OnBargeIn?.Invoke();
         }
 
@@ -191,6 +194,7 @@ namespace SrdCompanion
             // OnBargeIn の中で StopChatAsync が Status を変えうるので、呼ぶ前に読む。
             var stopsReply = AIAvatarStopsReply();
             Debug.Log($"[SpeechAnalyzerListener] OnBargeIn を呼んだ: 条件 VAD の発話区間、{duration:F2} 秒（数え始めた位置 {start:F2} 秒、区間の開始 {segmentStart:F2} 秒）、返答の音声の再生中 {replyPlaying}、{DescribeDialog()}、AIAvatar が返答を止める {stopsReply} [位置 {latestPosition:F2} 秒]");
+            if (stopsReply) ReplyStopping?.Invoke();
             OnBargeIn?.Invoke();
             // Item 36: 返答を止めるときだけ、割り込んだ発話の音声を SpeechAnalyzer に渡させる。止めないときに渡すと、鳴り続ける
             // 返答の声も SpeechAnalyzer に渡る。

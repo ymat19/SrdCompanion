@@ -68,6 +68,8 @@ PROACTIVE_SIGNAL_PATTERN = re.compile(r"\$proactive(_long|_startup)?((?: [a-z]+=
 # 人が来てからこの秒以内なら、「いま来たところ」として LLM に伝える。
 ARRIVED_WITHIN_SECONDS = 60
 PROACTIVE_PROMPT = (Path(__file__).parent / "proactive.md").read_text().strip()
+# 返答の途中で利用者が割り込んだときに、要求の先頭に付ける注記（attach_interruption_context）。
+HEARD_REPLY_NOTE = "（直前のあなたの返答は、利用者が「{heard}」まで聞いたところで遮った。それより後は、利用者は聞いていない。）\n"
 PROACTIVE_LONG_TEMPLATE = (Path(__file__).parent / "proactive_long.md").read_text().strip()
 PROACTIVE_STARTUP_TEMPLATE = (Path(__file__).parent / "proactive_startup.md").read_text().strip()
 # 日本は夏時間が無いので、tzdata の無いイメージでも使える固定のオフセットにする。
@@ -269,6 +271,27 @@ sts = STSPipeline(
 )
 
 
+def attach_interruption_context(request) -> None:
+    # アプリが metadata で知らせる、利用者が聞いた範囲を要求の文に反映する（Item 84）。
+    # - unanswered_request: 返答を 1 文も再生する前に取り消した、前の発言。OpenAI Realtime と LiveKit Agents は、
+    #   返答を取り消しても利用者の発言を履歴に残す。ここでは、relay の Claude Code に取り消した発言として渡さないよう、
+    #   次の発言と 1 つの要求にする。merge_request_threshold（3.0 秒）以内なら AIAvatarKit がすでにつないでいるので重ねない。
+    #   タイムスタンプの行が先頭に付くことがあるので、merge_request_prefix は先頭ではなく文中で探す。
+    # - heard_reply: 返答の途中で割り込んだときに、利用者が聞いた範囲（再生を始めた文まで）。OpenAI Realtime の
+    #   conversation.item.truncate と同じ目的だが、Claude Agent SDK には保存した transcript の item を書き換える API が
+    #   無いので（get_session_messages は読むだけ）、要求の先頭の注記で上書きする。
+    # どちらも会話の文なので、ログには文字数だけを出す。
+    metadata = request.metadata or {}
+    unanswered = metadata.get("unanswered_request")
+    heard = metadata.get("heard_reply")
+    if isinstance(unanswered, str) and unanswered.strip() and sts.merge_request_prefix not in request.text:
+        request.text = f"{unanswered.strip()}\n{request.text}"
+    if isinstance(heard, str) and heard.strip():
+        request.text = HEARD_REPLY_NOTE.format(heard=heard.strip()) + request.text
+    if unanswered or heard:
+        logger.info(f"interruption context: unanswered {len(unanswered or '')} chars, heard {len(heard or '')} chars")
+
+
 @sts.on_before_llm(channels=[CHANNEL])
 async def replace_proactive_signal(request) -> None:
     # アプリの ProactiveSpeech が、利用者の発話が無い間に送る合図（Open-LLM-VTuber の ai-speak-signal と同じ方式）。
@@ -292,6 +315,7 @@ async def replace_proactive_signal(request) -> None:
         # つながって合図が残るので、除いて利用者の発話だけを渡す。
         if "$proactive" in text:
             request.text = PROACTIVE_SIGNAL_PATTERN.sub("", text).strip()
+        attach_interruption_context(request)
         last_user_request_at = datetime.now(JST)
         unreplied_count = 0
 

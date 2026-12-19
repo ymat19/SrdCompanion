@@ -72,6 +72,9 @@ namespace ChatdollKit.LLM.AIAvatarKit
         }
 #pragma warning restore CS1998
 
+        // SrdCompanion: payloads["Metadata"]（Dictionary<string, string>）を、要求の metadata にする。
+        public string MetadataKey { get; } = "Metadata";
+
         public override async UniTask<ILLMSession> GenerateContentAsync(List<ILLMMessage> messages, Dictionary<string, object> payloads, bool useFunctions = true, int retryCounter = 1, CancellationToken token = default)
         {
             // Custom parameters and headers
@@ -82,6 +85,11 @@ namespace ChatdollKit.LLM.AIAvatarKit
             // Start streaming session
             var aakSession = new AIAvatarKitSession();
             aakSession.Contexts = messages;
+            // SrdCompanion: STSRequest.metadata に渡す値。CustomParameters は文字列だけで dict を渡せないので、別のキーで受ける。
+            if (requestPayloads.TryGetValue(MetadataKey, out var metadata) && metadata is Dictionary<string, string> metadataDict)
+            {
+                aakSession.Metadata = metadataDict;
+            }
             aakSession.ProcessLastChunkImmediately = true;
 
             if (!string.IsNullOrEmpty(GetContextId()))
@@ -156,6 +164,11 @@ namespace ChatdollKit.LLM.AIAvatarKit
             foreach (var p in customParameters)
             {
                 data[p.Key] = p.Value;
+            }
+
+            if (aakSession.Metadata != null && aakSession.Metadata.Count > 0)
+            {
+                data["metadata"] = aakSession.Metadata;
             }
 
             // Prepare API request
@@ -409,6 +422,7 @@ namespace ChatdollKit.LLM.AIAvatarKit
 
     public class AIAvatarKitSession : LLMSession
     {
+        public Dictionary<string, string> Metadata { get; set; }
 
     }
 
