@@ -64,6 +64,9 @@ namespace SrdCompanion
         [SerializeField] bool[] activitySeated = System.Array.Empty<bool>();
         // true のアクティビティ（AvatarProfile.Activity.follow）は、activityLoopExtents の x と z が Hips の骨からの相対である。
         [SerializeField] bool[] activityFollow = System.Array.Empty<bool>();
+        // AvatarProfile.Activity.framing。0 のアクティビティは、Solve の既定の枠。
+        [SerializeField] float[] activityFramingWidth = System.Array.Empty<float>();
+        [SerializeField] float[] activityFramingTop = System.Array.Empty<float>();
         // 家具と小道具の Loop の間の範囲（activityExtents と同じ座標）。無いアクティビティは大きさ 0。
         [SerializeField] Bounds[] activityPropLoopExtents = System.Array.Empty<Bounds>();
 
@@ -248,7 +251,7 @@ namespace SrdCompanion
                     propLoopMinZ[i] = pMin.z;
                     (propMin, propMax) = (Vector3.Min(propMin, pMin), Vector3.Max(propMax, pMax));
                 }
-                (loopScales[i], loopFeet[i]) = Solve(loopMin[i], loopMax[i], Mathf.Min(loopMin[i].z, propLoopMinZ[i]));
+                (loopScales[i], loopFeet[i]) = Solve(loopMin[i], loopMax[i], Mathf.Min(loopMin[i].z, propLoopMinZ[i]), FramingWidth(i), FramingTop(i));
                 Debug.Log($"[SRD] {activityIds[i]} の倍率: Intro と Loop の間 {loopScales[i]:F2}（立つの {loopScales[i] / standingScale:F3} 倍）、範囲 {fullMax[i] - fullMin[i]:F3} m");
             }
             // 接続した直後は、前の状態が無いので Damping を掛けない（CinemachineGroupFraming の
@@ -331,6 +334,8 @@ namespace SrdCompanion
         const float StandingWidthFraming = 1.3f;
         const float StandingTopLimit = 0.98f;
         bool solveFailureLogged;
+        float FramingWidth(int i) => i < activityFramingWidth.Length && activityFramingWidth[i] > 0f ? activityFramingWidth[i] : FramingSize;
+        float? FramingTop(int i) => i < activityFramingTop.Length && activityFramingTop[i] > 0f ? activityFramingTop[i] : null;
         // 箱の底（ELF-MN1 の底面）は、いつも部屋の床（standGround）に置く（オーナーの「床だけは常にelfの底面と一致させろ」）。
         // CinemachineGroupFraming のように対象を縦の中ほどへ動かすと、箱の底が床より下に出て、床の下が見えた。縦は動かさない代わりに、
         // 対象の上端を、中ほどに置いたときと同じ高さ（FramingSize の余白の半分だけ上の辺から下）に収める。
@@ -388,7 +393,7 @@ namespace SrdCompanion
                 var delta = Quaternion.Inverse(frame) * hipsBone.position - followOrigin;
                 delta.y = 0f;
                 var (min, max) = (loopMin[index] + delta, loopMax[index] + delta);
-                targeted = Solve(min, max, min.z);
+                targeted = Solve(min, max, min.z, FramingWidth(index), FramingTop(index));
             }
             else targeted = (loopScales[index], loopFeet[index]);
             return targeted;

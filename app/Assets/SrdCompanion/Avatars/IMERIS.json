@@ -29,6 +29,8 @@
       "doze": true,
       "seated": true,
       "releaseLookAt": true,
+      "framing": { "width": 2.5, "top": 0.98 },
+      "headPitchUp": 25,
       "tag": "research",
       "holdSec": 30,
       "transitions": {

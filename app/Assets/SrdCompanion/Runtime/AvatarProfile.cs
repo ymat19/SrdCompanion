@@ -83,6 +83,10 @@ namespace SrdCompanion
             // true なら、Loop の間にアバターが歩いて動く（VRSuya の Drinking の Loop は、31 秒の間に前後へ 1.3 m 動く）。SceneBuilder が
             // Loop の範囲を Hips の骨からの相対で数え、SrdViewSpaceFit が Hips のいまの位置に足した範囲を追う。
             public bool follow;
+            // Loop の間の倍率を求める枠（SrdViewSpaceFit.Solve の widthFraming と topLimit）。0 のままなら、SrdViewSpaceFit の既定の枠。
+            public Framing framing;
+            // 0 より大きければ、Loop の間だけ、首と頭を、この角度（度）だけ起こす（AvatarHeadPitch）。
+            public float headPitchUp;
             // 返答のタグ [anim:tag] でも始める。holdSec は、そのタグで始めたときの長さ（AvatarGestures）。
             public string tag;
             public float holdSec;
@@ -98,6 +102,16 @@ namespace SrdCompanion
             public string IntroState => id + "_intro";
             public string LoopState => id;
             public string OutroState => id + "_outro";
+        }
+
+        // work の Loop は、座った頭の上端をパネルの上の辺へ近づけるまで寄り、幅は枠に収めない（机と椅子の左右はパネルの外へ出る）。
+        // 見る人の目がいつも箱の上の面より上にあるので、頭がパネルの中ほどにあると見下ろす角が約 23 度になり、前へ傾いた頭の前髪が
+        // 顔を隠す。頭を上の辺へ近づけると約 12 度になる。Chill with You と Spirit City の、頭の高さの構図に倣った経験値で、出典の数値は無い。
+        [Serializable]
+        public sealed class Framing
+        {
+            public float width;
+            public float top;
         }
 
         [Serializable]

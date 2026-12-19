@@ -179,6 +179,9 @@ namespace SrdCompanion.Editor
             Set(toggles, ("screen", screen));
             UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, toggles.Setup);
             UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, lookAt.Setup);
+            var headPitch = avatar.AddComponent<AvatarHeadPitch>();
+            Set(headPitch, ("activity", activity));
+            UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, headPitch.Setup);
             UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, fit.Fit);
             UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, seat.Setup);
             UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, avatar.AddComponent<AvatarGrounding>().Setup);
@@ -262,6 +265,8 @@ namespace SrdCompanion.Editor
             Fill("activityLoopExtents", measured.LoopExtents, (p, v) => p.boundsValue = v);
             Fill("activitySeated", measured.Seated, (p, v) => p.boolValue = v);
             Fill("activityFollow", measured.Follow, (p, v) => p.boolValue = v);
+            Fill("activityFramingWidth", measured.FramingWidth, (p, v) => p.floatValue = v);
+            Fill("activityFramingTop", measured.FramingTop, (p, v) => p.floatValue = v);
             Fill("activityPropLoopExtents", measured.PropLoopExtents, (p, v) => p.boundsValue = v);
             serialized.ApplyModifiedPropertiesWithoutUndo();
             return (srdManager, srdSwitch, fit, new SeatParts(measured.Seated.Any(s => s), furniture, seatPoint));
@@ -571,6 +576,8 @@ namespace SrdCompanion.Editor
             public Bounds[] LoopExtents = Array.Empty<Bounds>();
             public bool[] Seated = Array.Empty<bool>();
             public bool[] Follow = Array.Empty<bool>();
+            public float[] FramingWidth = Array.Empty<float>();
+            public float[] FramingTop = Array.Empty<float>();
             public Bounds[] PropLoopExtents = Array.Empty<Bounds>();
         }
 
@@ -619,6 +626,8 @@ namespace SrdCompanion.Editor
                     (sequences.Select(a => a.id).ToArray(), new Bounds[sequences.Length], new Bounds[sequences.Length], sequences.Select(a => a.seated).ToArray());
                 measured.PropLoopExtents = new Bounds[sequences.Length];
                 measured.Follow = sequences.Select(a => a.follow).ToArray();
+                measured.FramingWidth = sequences.Select(a => a.framing?.width ?? 0f).ToArray();
+                measured.FramingTop = sequences.Select(a => a.framing?.top ?? 0f).ToArray();
                 var animator = instance.GetComponent<Animator>();
                 var origin = new GameObject("MeasureOrigin").transform;
                 origin.SetPositionAndRotation(instance.transform.position, instance.transform.rotation);
