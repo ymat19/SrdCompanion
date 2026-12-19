@@ -30,9 +30,13 @@ namespace SrdCompanion
         const string DeviceModelError = "Failed to load device model.";
         // 一度失敗すると、static の _activeSectionId と _srdSessions が残り、同じプロセスでは LoadDeviceModel が呼び直されない
         // （SRDMobileRuntimeAdapter.CreateSessionWithSelectedDevice、SRDSession.WaitForRunningState）。プラグインの static と
-        // 寿命をそろえるため、static にし、プロセスが終わるまで下ろさない。
+        // 寿命をそろえるため、static にする。失敗したセッションの破棄（DiscardFailedSession）に成功したら下ろす。
         static bool deviceModelUnreadable;
         static bool deviceModelUnreadableReported;
+        // 破棄したのに続けて失敗した回数。Release が画面の増減を起こして、接続と破棄を際限なく繰り返すのを防ぐ。
+        // 0 に戻すのは、接続の成功と、台数 0 の知らせだけである。
+        int discardFailures;
+        const int MaxDiscardFailures = 3;
         // OSLogStore で読む範囲の始まり（失敗した試行の開始）。UNIX 時間の秒。
         double attemptStartedUnix;
 
@@ -160,6 +164,7 @@ namespace SrdCompanion
             if (count == 0)
             {
                 normalFailures = 0;
+                discardFailures = 0;
                 Release("機器がなくなった");
                 return;
             }
@@ -226,7 +231,7 @@ namespace SrdCompanion
                 var retryable = errorInAttempt == null && SRDApplicationContext.ConnectedDeviceCount > 0 && Display.displays.Length >= 2
                     && !deviceModelUnreadable;
                 if (deviceModelUnreadable)
-                    Debug.LogError("[SRD] ELF-MN1 の機種の情報を読めなかった。このプロセスでは接続しない（アプリの開きなおしが必要）");
+                    Debug.LogError("[SRD] ELF-MN1 の機種の情報を読めなかった。失敗したセッションを破棄する");
                 else if (errorInAttempt == SRDApplicationContext.SRDErrorType.ERROR_DEVICE_NOT_FOUND)
                     Debug.LogWarning($"[SRD] 接続の途中で ELF-MN1 の画面が消えたので、つなげなかった（Display.displays.Length: {Display.displays.Length}）");
                 else if (retryable && attemptRetry < RetryDelays.Length)
@@ -253,7 +258,15 @@ namespace SrdCompanion
                     + $"Display.displays の active: [{active}]、この起動の接続 {connections} 回、{DescribeScreens()}");
                 Release("接続できなかった");
                 if (retryable && attemptRetry < RetryDelays.Length) RetryAfterDelay(attemptRetry + 1, failedAt);
-                if (deviceModelUnreadable && !deviceModelUnreadableReported)
+                // 破棄のあとは、時間のリトライをしない（ELF-MN1 が応答しない状態は、時間では消えなかった）。
+                // ELF-MN1 の再接続（機器の台数 0 から 1）と画面の増減が、OnDeviceCount と OnDisplaysUpdated から再び接続を試す。
+                if (deviceModelUnreadable && discardFailures < MaxDiscardFailures && DiscardFailedSession())
+                {
+                    discardFailures++;
+                    deviceModelUnreadable = false;
+                    Debug.Log($"[SRD] 失敗したセッションを破棄した。ELF-MN1 の再接続か画面の増減で、もう一度つなぐ（連続 {discardFailures}/{MaxDiscardFailures} 回目）");
+                }
+                else if (deviceModelUnreadable && !deviceModelUnreadableReported)
                 {
                     deviceModelUnreadableReported = true;
                     TranscribeNativeLog(attemptStartedUnix, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() / 1000.0);
@@ -262,6 +275,33 @@ namespace SrdCompanion
                 return;
             }
             Debug.Log($"[SRD] ConnectAsync の結果: True（IsConnectionActive: {manager.IsConnectionActive}）");
+        }
+
+        // Item 68: 失敗したセッションを、プラグインが Application.quitting で行う後処理（SRDSession.DisposeAll）で破棄する。
+        // DisposeAll は internal で、失敗したセッションを破棄する公開の API は無い（PortraitSRDManager.Disconnect は
+        // IsConnectionActive が false だと何もせず、Quickstart-PortraitSRDManager.md と APIReference.md にも記載が無い）ので、
+        // リフレクションで呼ぶ。プラグイン v3.0.0.11040 の定義を読んだ。プラグインを更新したら、DisposeAll が残っているかと、
+        // _srdSessions を空にして _activeSectionId を戻すかを読み直す。見つからないか例外のときは false を返し、
+        // 呼び出し元は「このプロセスでは接続しない」に戻る。
+        static bool DiscardFailedSession()
+        {
+            try
+            {
+                var type = typeof(PortraitSRDManager).Assembly.GetType("SRD.Core.SRDSession");
+                var method = type?.GetMethod("DisposeAll", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic);
+                if (method == null)
+                {
+                    Debug.LogWarning("[SRD] SRDSession.DisposeAll が見つからないので、失敗したセッションを破棄できない");
+                    return false;
+                }
+                method.Invoke(null, null);
+                return true;
+            }
+            catch (Exception e)
+            {
+                Debug.LogWarning($"[SRD] 失敗したセッションの破棄で例外: {e.GetType().Name}: {e.Message}");
+                return false;
+            }
         }
 
         async void RetryAfterDelay(int next, float failedAt)
@@ -290,6 +330,7 @@ namespace SrdCompanion
         void OnReady()
         {
             connections++;
+            discardFailures = 0;
             blackForLock = false;
             // OnReady は ConnectAsync の中で、初期化を待ったあとに呼ばれる。その間に ELF-MN1 が抜けて Release したあとでも
             // 呼ばれるので、台数を見直す（プラグインの PortraitSRDManager.OnUpdate も、台数 0 で Disconnect する）。
