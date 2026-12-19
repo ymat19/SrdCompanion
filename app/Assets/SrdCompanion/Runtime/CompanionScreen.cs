@@ -99,6 +99,9 @@ namespace SrdCompanion
         Text subtitle;
         // ポモドーロの間だけ、右上に出す（Item 82）。円の進捗、何回目か、フェーズ、残り時間。
         VisualElement pomodoroWidget;
+        // 右上の欄。上に時刻（ポモドーロの間でなくても出す）、その下にポモドーロの表示。
+        Text clock;
+        string clockShown;
         CircularProgress pomodoroRing;
         Text pomodoroCycle;
         Text pomodoroPhase;
@@ -190,6 +193,11 @@ namespace SrdCompanion
         // 「集中」「休憩」「長い休憩」と mm:ss を出す。文字は秒が替わったときだけ書き換える。
         void UpdatePomodoroWidget()
         {
+            if (clock != null)
+            {
+                var now = System.DateTime.Now.ToString("HH:mm");
+                if (now != clockShown) clock.text = clockShown = now;
+            }
             if (pomodoroWidget == null || routine == null) return;
             var active = routine.PomodoroActive;
             if (!active)
@@ -200,7 +208,7 @@ namespace SrdCompanion
                 return;
             }
             var left = Mathf.CeilToInt(routine.PomodoroSecondsLeft);
-            var phase = routine.PomodoroPhase switch
+            var phase = routine.PomodoroPaused ? "一時停止中" : routine.PomodoroPhase switch
             {
                 AvatarRoutine.PhaseKind.Focus => "集中",
                 AvatarRoutine.PhaseKind.Break => "休憩",
@@ -386,8 +394,16 @@ namespace SrdCompanion
             header.Add(more);
             // ポモドーロの表示。Chill with You と同じ、右上の円形のタイマー（円の進捗、「1/2」、「Working」、「00:05:58」）。「その他」の下に置く。
             // 端末の画面だけに出し、ELF-MN1 の中には出さない（会話の一覧を出す接続中の端末の画面にも出る）。色は App UI のテーマの色のまま。
+            // 右上の欄（「その他」の下）。時刻を上に、ポモドーロの表示をその下に置く（Chill with You の左上の日付と時刻、Spirit City の右下の
+            // 時刻に倣い、状態の表示とまとめる）。
+            var rightColumn = new VisualElement();
+            rightColumn.AddToClassList("companion-status");
+            clock = new Text { size = TextSize.M };
+            rightColumn.Add(clock);
             pomodoroWidget = new VisualElement();
             pomodoroWidget.AddToClassList("companion-pomodoro");
+            // タップすると、一時停止（再開）と終了を選ぶメニューを開く（Chill with You の一時停止と停止のボタンを、会話の画面の型に合わせてメニューにまとめる）。
+            pomodoroWidget.RegisterCallback<ClickEvent>(_ => OpenPomodoroMenu());
             pomodoroWidget.style.display = DisplayStyle.None;
             // 円の中に「1/4」を重ねるので、円と同じ大きさの入れ物に、円と文字を重ねて置く。
             var ringBox = new VisualElement();
@@ -404,7 +420,8 @@ namespace SrdCompanion
             pomodoroWidget.Add(pomodoroPhase);
             pomodoroTime = new Text { size = TextSize.M };
             pomodoroWidget.Add(pomodoroTime);
-            header.Add(pomodoroWidget);
+            rightColumn.Add(pomodoroWidget);
+            header.Add(rightColumn);
             safeArea.Add(header);
 
             // アバターがいるとき: 顔の上を空け、字幕を下に寄せる（replika-1 の、胸から下の吹き出しの帯）。
@@ -865,6 +882,15 @@ namespace SrdCompanion
         {
             if (evt.oldRect.width == evt.newRect.width) return;
             FitBubbles(container);
+        }
+
+        void OpenPomodoroMenu()
+        {
+            if (routine == null || !routine.PomodoroActive) return;
+            var menu = MenuBuilder.Build(pomodoroWidget);
+            menu.AddAction(0, routine.PomodoroPaused ? "再開" : "一時停止", routine.PomodoroPaused ? "play" : "pause", _ => routine.TogglePause());
+            menu.AddAction(1, "ポモドーロを終える", "stop", _ => routine.TogglePomodoro());
+            menu.Show();
         }
 
         void OpenMenu(VisualElement anchor)

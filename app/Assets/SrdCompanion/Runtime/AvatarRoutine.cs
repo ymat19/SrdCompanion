@@ -30,6 +30,7 @@ namespace SrdCompanion
         const string RemainingKey = "AvatarRoutine.Remaining";
         const string ActivityKey = "AvatarRoutine.Activity";
         const string PomodoroStartKey = "AvatarRoutine.PomodoroStart";
+        const string PomodoroPausedKey = "AvatarRoutine.PomodoroPausedAt";
         const string PomodoroPickKey = "AvatarRoutine.PomodoroPick";
         // stand（立っている待機）は、AvatarGestures が待機のモード "normal" に登録している。
         const string StandId = "stand";
@@ -54,6 +55,8 @@ namespace SrdCompanion
         public UnityEvent<bool> PomodoroChanged = new();
 
         public bool PomodoroActive => pomodoroStart.HasValue;
+        // 一時停止の間は、フェーズを数えず、合図も送らない（アバターは、いまのアクティビティの Loop を続ける）。
+        public bool PomodoroPaused => pausedAt.HasValue;
         // ポモドーロの集中の間。ProactiveSpeech が、この間は合図を送らない。
         public bool Focusing => PomodoroActive && phaseKind == PhaseKind.Focus;
         public string Current => current;
@@ -74,6 +77,7 @@ namespace SrdCompanion
         bool ready;
         string face;
         DateTime? pomodoroStart;
+        DateTime? pausedAt;
         long phaseIndex = -1;
         PhaseKind phaseKind;
         // フェーズの終わりまでの秒。
@@ -88,6 +92,7 @@ namespace SrdCompanion
             if (settings.everyday.Length == 0) return;
             quiet.Draw();
             if (long.TryParse(PlayerPrefs.GetString(PomodoroStartKey, ""), out var ticks)) pomodoroStart = new DateTime(ticks, DateTimeKind.Utc);
+            if (pomodoroStart.HasValue && long.TryParse(PlayerPrefs.GetString(PomodoroPausedKey, ""), out var pausedTicks)) pausedAt = new DateTime(pausedTicks, DateTimeKind.Utc);
             if (pomodoroStart.HasValue)
             {
                 // アプリを開き直しても、同じフェーズから続く。同じフェーズなら、引いたアクティビティも続ける。
@@ -200,9 +205,11 @@ namespace SrdCompanion
             if (PomodoroActive)
             {
                 pomodoroStart = null;
+                pausedAt = null;
                 phaseIndex = -1;
                 pendingSignal = null;
                 PlayerPrefs.DeleteKey(PomodoroStartKey);
+                PlayerPrefs.DeleteKey(PomodoroPausedKey);
                 PlayerPrefs.DeleteKey(PomodoroPickKey);
                 doze.Wake();
                 Draw();
@@ -219,6 +226,27 @@ namespace SrdCompanion
             PomodoroChanged.Invoke(true);
         }
 
+        // ウィジェットの「一時停止」と「再開」。再開では、止めていた秒だけ始めた時刻を後ろへずらし、同じフェーズの同じ残りから続ける。
+        public void TogglePause()
+        {
+            if (!PomodoroActive) return;
+            if (pausedAt.HasValue)
+            {
+                pomodoroStart += DateTime.UtcNow - pausedAt.Value;
+                pausedAt = null;
+                PlayerPrefs.SetString(PomodoroStartKey, pomodoroStart.Value.Ticks.ToString());
+                PlayerPrefs.DeleteKey(PomodoroPausedKey);
+                Debug.Log("[AvatarRoutine] ポモドーロを再開した");
+            }
+            else
+            {
+                pausedAt = DateTime.UtcNow;
+                PlayerPrefs.SetString(PomodoroPausedKey, pausedAt.Value.Ticks.ToString());
+                Debug.Log("[AvatarRoutine] ポモドーロを一時停止した");
+            }
+            PlayerPrefs.Save();
+        }
+
         // 始めた時刻と端末の時計の差から、いまのフェーズを数える。集中を cycles 回、その間に休憩、最後は長い休憩。
         // フェーズの番号は、始めてからの通し番号（集中が偶数、休憩が奇数）。
         long UpdatePhase()
@@ -229,7 +257,7 @@ namespace SrdCompanion
             var longRest = p.longBreakMinutes * secondsPerMinute;
             var cycles = Mathf.Max(1, p.cycles);
             var setSeconds = cycles * focus + (cycles - 1) * rest + longRest;
-            var elapsed = Math.Max(0.0, (DateTime.UtcNow - pomodoroStart.Value).TotalSeconds);
+            var elapsed = Math.Max(0.0, ((pausedAt ?? DateTime.UtcNow) - pomodoroStart.Value).TotalSeconds);
             var set = (long)(elapsed / setSeconds);
             var position = elapsed - set * setSeconds;
             for (var i = 0; i < cycles; i++)

@@ -27,12 +27,17 @@
     color: var(--appui-color-white);
 }
 
-/* ポモドーロの円形のタイマー。右上の「その他」の下に置く。 */
-.companion-pomodoro {
+/* 右上の欄。「その他」の下に、時刻と、その下にポモドーロの円形のタイマーを置く。 */
+.companion-status {
     position: absolute;
     right: var(--appui-sizing-300);
     top: var(--appui-sizing-800);
     align-items: center;
+}
+
+.companion-pomodoro {
+    align-items: center;
+    margin-top: var(--appui-spacing-100);
 }
 
 /* 円は、CircularProgress の既定では大きさが 0 になるので、入れ物に大きさを与え、円と「1/4」を重ねる。
