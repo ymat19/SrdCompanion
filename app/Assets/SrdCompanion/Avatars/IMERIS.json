@@ -234,7 +234,7 @@
           "on": "sleep_outro"
         }
       ],
-      "source": "あいかわらぼ「ギミック付きルームウェア #RelaxRoomWear (イメリス)」ver2.0.0（BOOTH 5106419）のプレハブ relax_RoomWear_IMERIS のメッシュ。ギミックの時間と速さは readme.txt と Shoulder strap_Anim、Socks_Anim の曲線。モーフの innna_.big 100 は、VRM の Imeris_body の胸に、インナーを合わせる値で、0 だと胸がインナーを突き抜ける（ローカルの再生モードのスクリーンショットで確認した）。grabs は、設計書 5 節の掴むギミック（へそ出し、短パンおろし、ぱんつぺちぺち）。閾値と時間は relax_RoomWear.controller と .anim の値で、ParentConstraint の Offset はプレハブの値（どれも 0）。④⑤を外すときは、pants と pantiesL、pantiesR を grabs から消す。",
+      "source": "あいかわらぼ「ギミック付きルームウェア #RelaxRoomWear (イメリス)」ver2.0.0（BOOTH 5106419）のプレハブ relax_RoomWear_IMERIS のメッシュ。ギミックの時間と速さは readme.txt と Shoulder strap_Anim、Socks_Anim の曲線。モーフの innna_.big 100 は、VRM の Imeris_body の胸に、インナーを合わせる値で、0 だと胸がインナーを突き抜ける（ローカルの再生モードのスクリーンショットで確認した）。toggles は、設計書 5 節の ①④⑤（へそ出し、短パンおろし、ぱんつの紐）を、服装の設定のスイッチにしたもの。時間は .anim の値（へそ出し 0.5 秒、ぱんつの紐 1 秒、短パンの重み 0.083 秒）で、ParentConstraint の Offset はプレハブの値（どれも 0）。外すときは toggles から消す。",
       "morphs": [
         {
           "mesh": "innna",
@@ -242,36 +242,23 @@
           "weight": 100.0
         }
       ],
-      "grabs": [
+      "toggles": [
         {
           "id": "onaka",
-          "kind": "belly",
-          "handle": [
-            "ONAKA_PB01End"
+          "label": "へそ出し",
+          "morphs": [
+            {
+              "mesh": "innna",
+              "name": "innna_.heso"
+            }
           ],
-          "tip": "ONAKA_PB02End",
-          "pose": true,
-          "morph": {
-            "mesh": "innna",
-            "name": "innna_.heso"
-          },
-          "on": 0.5,
           "seconds": 0.5
         },
         {
           "id": "pants",
-          "kind": "pants",
-          "handle": [
-            "PantsDown_Bone.L",
-            "PantsDown_Bone.R"
-          ],
-          "pose": true,
+          "label": "短パンを下ろす",
           "worn": "pants",
           "down": "pants_down",
-          "heightNodes": [
-            "PantsL01End",
-            "PantsL06End"
-          ],
           "constraints": [
             {
               "bone": "PantsDown_Bone.L",
@@ -291,19 +278,6 @@
                 },
                 {
                   "node": "PantsL02End",
-                  "position": {
-                    "x": 0.0,
-                    "y": 0.0,
-                    "z": 0.0
-                  },
-                  "rotation": {
-                    "x": 0.0,
-                    "y": 0.0,
-                    "z": 0.0
-                  }
-                },
-                {
-                  "node": "PantsL06End",
                   "position": {
                     "x": 0.0,
                     "y": 0.0,
@@ -345,53 +319,25 @@
                     "y": 0.0,
                     "z": 0.0
                   }
-                },
-                {
-                  "node": "PantsR06End",
-                  "position": {
-                    "x": 0.0,
-                    "y": 0.0,
-                    "z": 0.0
-                  },
-                  "rotation": {
-                    "x": 0.0,
-                    "y": 0.0,
-                    "z": 0.0
-                  }
                 }
               ]
             }
           ]
         },
         {
-          "id": "pantiesL",
-          "kind": "panties",
-          "handle": [
-            "PantiesL_PB01End"
+          "id": "panties",
+          "label": "ぱんつの紐",
+          "morphs": [
+            {
+              "mesh": "Panties",
+              "name": "Panties_.himo_L"
+            },
+            {
+              "mesh": "Panties",
+              "name": "Panties_.himo_R"
+            }
           ],
-          "tip": "PantiesL_PB02End",
-          "pose": false,
-          "morph": {
-            "mesh": "Panties",
-            "name": "Panties_.himo_L"
-          },
-          "seconds": 1.0,
-          "sound": "petin"
-        },
-        {
-          "id": "pantiesR",
-          "kind": "panties",
-          "handle": [
-            "PantiesR_PB01End"
-          ],
-          "tip": "PantiesR_PB02End",
-          "pose": false,
-          "morph": {
-            "mesh": "Panties",
-            "name": "Panties_.himo_R"
-          },
-          "seconds": 1.0,
-          "sound": "petin"
+          "seconds": 1.0
         }
       ]
     },
@@ -425,7 +371,7 @@
           "on": "sleep_outro"
         }
       ],
-      "source": "あいかわらぼ「ギミック付きルームウェア #RelaxRoomWear (イメリス)」ver2.0.0（BOOTH 5106419）のプレハブ relax_RoomWear_IMERIS のメッシュ。カーディガン（cardigan）を外した組み合わせは、Expressions Menu の cardigan のトグルと同じ。ギミックの時間と速さは readme.txt と Shoulder strap_Anim、Socks_Anim の曲線。モーフの innna_.big 100 は、VRM の Imeris_body の胸に、インナーを合わせる値で、0 だと胸がインナーを突き抜ける（ローカルの再生モードのスクリーンショットで確認した）。grabs は、設計書 5 節の掴むギミック（へそ出し、短パンおろし、ぱんつぺちぺち）。閾値と時間は relax_RoomWear.controller と .anim の値で、ParentConstraint の Offset はプレハブの値（どれも 0）。④⑤を外すときは、pants と pantiesL、pantiesR を grabs から消す。",
+      "source": "あいかわらぼ「ギミック付きルームウェア #RelaxRoomWear (イメリス)」ver2.0.0（BOOTH 5106419）のプレハブ relax_RoomWear_IMERIS のメッシュ。カーディガン（cardigan）を外した組み合わせは、Expressions Menu の cardigan のトグルと同じ。ギミックの時間と速さは readme.txt と Shoulder strap_Anim、Socks_Anim の曲線。モーフの innna_.big 100 は、VRM の Imeris_body の胸に、インナーを合わせる値で、0 だと胸がインナーを突き抜ける（ローカルの再生モードのスクリーンショットで確認した）。toggles は、設計書 5 節の ①④⑤（へそ出し、短パンおろし、ぱんつの紐）を、服装の設定のスイッチにしたもの。時間は .anim の値（へそ出し 0.5 秒、ぱんつの紐 1 秒、短パンの重み 0.083 秒）で、ParentConstraint の Offset はプレハブの値（どれも 0）。外すときは toggles から消す。",
       "morphs": [
         {
           "mesh": "innna",
@@ -433,36 +379,23 @@
           "weight": 100.0
         }
       ],
-      "grabs": [
+      "toggles": [
         {
           "id": "onaka",
-          "kind": "belly",
-          "handle": [
-            "ONAKA_PB01End"
+          "label": "へそ出し",
+          "morphs": [
+            {
+              "mesh": "innna",
+              "name": "innna_.heso"
+            }
           ],
-          "tip": "ONAKA_PB02End",
-          "pose": true,
-          "morph": {
-            "mesh": "innna",
-            "name": "innna_.heso"
-          },
-          "on": 0.5,
           "seconds": 0.5
         },
         {
           "id": "pants",
-          "kind": "pants",
-          "handle": [
-            "PantsDown_Bone.L",
-            "PantsDown_Bone.R"
-          ],
-          "pose": true,
+          "label": "短パンを下ろす",
           "worn": "pants",
           "down": "pants_down",
-          "heightNodes": [
-            "PantsL01End",
-            "PantsL06End"
-          ],
           "constraints": [
             {
               "bone": "PantsDown_Bone.L",
@@ -482,19 +415,6 @@
                 },
                 {
                   "node": "PantsL02End",
-                  "position": {
-                    "x": 0.0,
-                    "y": 0.0,
-                    "z": 0.0
-                  },
-                  "rotation": {
-                    "x": 0.0,
-                    "y": 0.0,
-                    "z": 0.0
-                  }
-                },
-                {
-                  "node": "PantsL06End",
                   "position": {
                     "x": 0.0,
                     "y": 0.0,
@@ -536,53 +456,25 @@
                     "y": 0.0,
                     "z": 0.0
                   }
-                },
-                {
-                  "node": "PantsR06End",
-                  "position": {
-                    "x": 0.0,
-                    "y": 0.0,
-                    "z": 0.0
-                  },
-                  "rotation": {
-                    "x": 0.0,
-                    "y": 0.0,
-                    "z": 0.0
-                  }
                 }
               ]
             }
           ]
         },
         {
-          "id": "pantiesL",
-          "kind": "panties",
-          "handle": [
-            "PantiesL_PB01End"
+          "id": "panties",
+          "label": "ぱんつの紐",
+          "morphs": [
+            {
+              "mesh": "Panties",
+              "name": "Panties_.himo_L"
+            },
+            {
+              "mesh": "Panties",
+              "name": "Panties_.himo_R"
+            }
           ],
-          "tip": "PantiesL_PB02End",
-          "pose": false,
-          "morph": {
-            "mesh": "Panties",
-            "name": "Panties_.himo_L"
-          },
-          "seconds": 1.0,
-          "sound": "petin"
-        },
-        {
-          "id": "pantiesR",
-          "kind": "panties",
-          "handle": [
-            "PantiesR_PB01End"
-          ],
-          "tip": "PantiesR_PB02End",
-          "pose": false,
-          "morph": {
-            "mesh": "Panties",
-            "name": "Panties_.himo_R"
-          },
-          "seconds": 1.0,
-          "sound": "petin"
+          "seconds": 1.0
         }
       ]
     },
@@ -617,7 +509,7 @@
           "on": "sleep_outro"
         }
       ],
-      "source": "あいかわらぼ「ギミック付きルームウェア #RelaxRoomWear (イメリス)」ver2.0.0（BOOTH 5106419）のプレハブ relax_RoomWear_IMERIS のメッシュ。色違いは、白（white）と黒（black）のマテリアルを当てたメッシュの複製で、名前に _white を付けた。ギミックの時間と速さは readme.txt と Shoulder strap_Anim、Socks_Anim の曲線。モーフの innna_.big 100 は、VRM の Imeris_body の胸に、インナーを合わせる値で、0 だと胸がインナーを突き抜ける（ローカルの再生モードのスクリーンショットで確認した）。grabs は、設計書 5 節の掴むギミック（へそ出し、短パンおろし、ぱんつぺちぺち）。閾値と時間は relax_RoomWear.controller と .anim の値で、ParentConstraint の Offset はプレハブの値（どれも 0）。④⑤を外すときは、pants と pantiesL、pantiesR を grabs から消す。",
+      "source": "あいかわらぼ「ギミック付きルームウェア #RelaxRoomWear (イメリス)」ver2.0.0（BOOTH 5106419）のプレハブ relax_RoomWear_IMERIS のメッシュ。色違いは、白（white）と黒（black）のマテリアルを当てたメッシュの複製で、名前に _white を付けた。ギミックの時間と速さは readme.txt と Shoulder strap_Anim、Socks_Anim の曲線。モーフの innna_.big 100 は、VRM の Imeris_body の胸に、インナーを合わせる値で、0 だと胸がインナーを突き抜ける（ローカルの再生モードのスクリーンショットで確認した）。toggles は、設計書 5 節の ①④⑤（へそ出し、短パンおろし、ぱんつの紐）を、服装の設定のスイッチにしたもの。時間は .anim の値（へそ出し 0.5 秒、ぱんつの紐 1 秒、短パンの重み 0.083 秒）で、ParentConstraint の Offset はプレハブの値（どれも 0）。外すときは toggles から消す。",
       "morphs": [
         {
           "mesh": "innna_white",
@@ -625,36 +517,23 @@
           "weight": 100.0
         }
       ],
-      "grabs": [
+      "toggles": [
         {
           "id": "onaka",
-          "kind": "belly",
-          "handle": [
-            "ONAKA_PB01End"
+          "label": "へそ出し",
+          "morphs": [
+            {
+              "mesh": "innna_white",
+              "name": "innna_.heso"
+            }
           ],
-          "tip": "ONAKA_PB02End",
-          "pose": true,
-          "morph": {
-            "mesh": "innna_white",
-            "name": "innna_.heso"
-          },
-          "on": 0.5,
           "seconds": 0.5
         },
         {
           "id": "pants",
-          "kind": "pants",
-          "handle": [
-            "PantsDown_Bone.L",
-            "PantsDown_Bone.R"
-          ],
-          "pose": true,
+          "label": "短パンを下ろす",
           "worn": "pants_white",
           "down": "pants_down_white",
-          "heightNodes": [
-            "PantsL01End",
-            "PantsL06End"
-          ],
           "constraints": [
             {
               "bone": "PantsDown_Bone.L",
@@ -674,19 +553,6 @@
                 },
                 {
                   "node": "PantsL02End",
-                  "position": {
-                    "x": 0.0,
-                    "y": 0.0,
-                    "z": 0.0
-                  },
-                  "rotation": {
-                    "x": 0.0,
-                    "y": 0.0,
-                    "z": 0.0
-                  }
-                },
-                {
-                  "node": "PantsL06End",
                   "position": {
                     "x": 0.0,
                     "y": 0.0,
@@ -728,53 +594,25 @@
                     "y": 0.0,
                     "z": 0.0
                   }
-                },
-                {
-                  "node": "PantsR06End",
-                  "position": {
-                    "x": 0.0,
-                    "y": 0.0,
-                    "z": 0.0
-                  },
-                  "rotation": {
-                    "x": 0.0,
-                    "y": 0.0,
-                    "z": 0.0
-                  }
                 }
               ]
             }
           ]
         },
         {
-          "id": "pantiesL",
-          "kind": "panties",
-          "handle": [
-            "PantiesL_PB01End"
+          "id": "panties",
+          "label": "ぱんつの紐",
+          "morphs": [
+            {
+              "mesh": "Panties_white",
+              "name": "Panties_.himo_L"
+            },
+            {
+              "mesh": "Panties_white",
+              "name": "Panties_.himo_R"
+            }
           ],
-          "tip": "PantiesL_PB02End",
-          "pose": false,
-          "morph": {
-            "mesh": "Panties_white",
-            "name": "Panties_.himo_L"
-          },
-          "seconds": 1.0,
-          "sound": "petin"
-        },
-        {
-          "id": "pantiesR",
-          "kind": "panties",
-          "handle": [
-            "PantiesR_PB01End"
-          ],
-          "tip": "PantiesR_PB02End",
-          "pose": false,
-          "morph": {
-            "mesh": "Panties_white",
-            "name": "Panties_.himo_R"
-          },
-          "seconds": 1.0,
-          "sound": "petin"
+          "seconds": 1.0
         }
       ]
     },
@@ -808,7 +646,7 @@
           "on": "sleep_outro"
         }
       ],
-      "source": "あいかわらぼ「ギミック付きルームウェア #RelaxRoomWear (イメリス)」ver2.0.0（BOOTH 5106419）のプレハブ relax_RoomWear_IMERIS のメッシュ。カーディガン（cardigan）を外した組み合わせは、Expressions Menu の cardigan のトグルと同じ。色違いは、白（white）と黒（black）のマテリアルを当てたメッシュの複製で、名前に _white を付けた。ギミックの時間と速さは readme.txt と Shoulder strap_Anim、Socks_Anim の曲線。モーフの innna_.big 100 は、VRM の Imeris_body の胸に、インナーを合わせる値で、0 だと胸がインナーを突き抜ける（ローカルの再生モードのスクリーンショットで確認した）。grabs は、設計書 5 節の掴むギミック（へそ出し、短パンおろし、ぱんつぺちぺち）。閾値と時間は relax_RoomWear.controller と .anim の値で、ParentConstraint の Offset はプレハブの値（どれも 0）。④⑤を外すときは、pants と pantiesL、pantiesR を grabs から消す。",
+      "source": "あいかわらぼ「ギミック付きルームウェア #RelaxRoomWear (イメリス)」ver2.0.0（BOOTH 5106419）のプレハブ relax_RoomWear_IMERIS のメッシュ。カーディガン（cardigan）を外した組み合わせは、Expressions Menu の cardigan のトグルと同じ。色違いは、白（white）と黒（black）のマテリアルを当てたメッシュの複製で、名前に _white を付けた。ギミックの時間と速さは readme.txt と Shoulder strap_Anim、Socks_Anim の曲線。モーフの innna_.big 100 は、VRM の Imeris_body の胸に、インナーを合わせる値で、0 だと胸がインナーを突き抜ける（ローカルの再生モードのスクリーンショットで確認した）。toggles は、設計書 5 節の ①④⑤（へそ出し、短パンおろし、ぱんつの紐）を、服装の設定のスイッチにしたもの。時間は .anim の値（へそ出し 0.5 秒、ぱんつの紐 1 秒、短パンの重み 0.083 秒）で、ParentConstraint の Offset はプレハブの値（どれも 0）。外すときは toggles から消す。",
       "morphs": [
         {
           "mesh": "innna_white",
@@ -816,36 +654,23 @@
           "weight": 100.0
         }
       ],
-      "grabs": [
+      "toggles": [
         {
           "id": "onaka",
-          "kind": "belly",
-          "handle": [
-            "ONAKA_PB01End"
+          "label": "へそ出し",
+          "morphs": [
+            {
+              "mesh": "innna_white",
+              "name": "innna_.heso"
+            }
           ],
-          "tip": "ONAKA_PB02End",
-          "pose": true,
-          "morph": {
-            "mesh": "innna_white",
-            "name": "innna_.heso"
-          },
-          "on": 0.5,
           "seconds": 0.5
         },
         {
           "id": "pants",
-          "kind": "pants",
-          "handle": [
-            "PantsDown_Bone.L",
-            "PantsDown_Bone.R"
-          ],
-          "pose": true,
+          "label": "短パンを下ろす",
           "worn": "pants_white",
           "down": "pants_down_white",
-          "heightNodes": [
-            "PantsL01End",
-            "PantsL06End"
-          ],
           "constraints": [
             {
               "bone": "PantsDown_Bone.L",
@@ -865,19 +690,6 @@
                 },
                 {
                   "node": "PantsL02End",
-                  "position": {
-                    "x": 0.0,
-                    "y": 0.0,
-                    "z": 0.0
-                  },
-                  "rotation": {
-                    "x": 0.0,
-                    "y": 0.0,
-                    "z": 0.0
-                  }
-                },
-                {
-                  "node": "PantsL06End",
                   "position": {
                     "x": 0.0,
                     "y": 0.0,
@@ -919,53 +731,25 @@
                     "y": 0.0,
                     "z": 0.0
                   }
-                },
-                {
-                  "node": "PantsR06End",
-                  "position": {
-                    "x": 0.0,
-                    "y": 0.0,
-                    "z": 0.0
-                  },
-                  "rotation": {
-                    "x": 0.0,
-                    "y": 0.0,
-                    "z": 0.0
-                  }
                 }
               ]
             }
           ]
         },
         {
-          "id": "pantiesL",
-          "kind": "panties",
-          "handle": [
-            "PantiesL_PB01End"
+          "id": "panties",
+          "label": "ぱんつの紐",
+          "morphs": [
+            {
+              "mesh": "Panties_white",
+              "name": "Panties_.himo_L"
+            },
+            {
+              "mesh": "Panties_white",
+              "name": "Panties_.himo_R"
+            }
           ],
-          "tip": "PantiesL_PB02End",
-          "pose": false,
-          "morph": {
-            "mesh": "Panties_white",
-            "name": "Panties_.himo_L"
-          },
-          "seconds": 1.0,
-          "sound": "petin"
-        },
-        {
-          "id": "pantiesR",
-          "kind": "panties",
-          "handle": [
-            "PantiesR_PB01End"
-          ],
-          "tip": "PantiesR_PB02End",
-          "pose": false,
-          "morph": {
-            "mesh": "Panties_white",
-            "name": "Panties_.himo_R"
-          },
-          "seconds": 1.0,
-          "sound": "petin"
+          "seconds": 1.0
         }
       ]
     },
@@ -1000,7 +784,7 @@
           "on": "sleep_outro"
         }
       ],
-      "source": "あいかわらぼ「ギミック付きルームウェア #RelaxRoomWear (イメリス)」ver2.0.0（BOOTH 5106419）のプレハブ relax_RoomWear_IMERIS のメッシュ。色違いは、白（white）と黒（black）のマテリアルを当てたメッシュの複製で、名前に _black を付けた。ギミックの時間と速さは readme.txt と Shoulder strap_Anim、Socks_Anim の曲線。モーフの innna_.big 100 は、VRM の Imeris_body の胸に、インナーを合わせる値で、0 だと胸がインナーを突き抜ける（ローカルの再生モードのスクリーンショットで確認した）。grabs は、設計書 5 節の掴むギミック（へそ出し、短パンおろし、ぱんつぺちぺち）。閾値と時間は relax_RoomWear.controller と .anim の値で、ParentConstraint の Offset はプレハブの値（どれも 0）。④⑤を外すときは、pants と pantiesL、pantiesR を grabs から消す。",
+      "source": "あいかわらぼ「ギミック付きルームウェア #RelaxRoomWear (イメリス)」ver2.0.0（BOOTH 5106419）のプレハブ relax_RoomWear_IMERIS のメッシュ。色違いは、白（white）と黒（black）のマテリアルを当てたメッシュの複製で、名前に _black を付けた。ギミックの時間と速さは readme.txt と Shoulder strap_Anim、Socks_Anim の曲線。モーフの innna_.big 100 は、VRM の Imeris_body の胸に、インナーを合わせる値で、0 だと胸がインナーを突き抜ける（ローカルの再生モードのスクリーンショットで確認した）。toggles は、設計書 5 節の ①④⑤（へそ出し、短パンおろし、ぱんつの紐）を、服装の設定のスイッチにしたもの。時間は .anim の値（へそ出し 0.5 秒、ぱんつの紐 1 秒、短パンの重み 0.083 秒）で、ParentConstraint の Offset はプレハブの値（どれも 0）。外すときは toggles から消す。",
       "morphs": [
         {
           "mesh": "innna_black",
@@ -1008,36 +792,23 @@
           "weight": 100.0
         }
       ],
-      "grabs": [
+      "toggles": [
         {
           "id": "onaka",
-          "kind": "belly",
-          "handle": [
-            "ONAKA_PB01End"
+          "label": "へそ出し",
+          "morphs": [
+            {
+              "mesh": "innna_black",
+              "name": "innna_.heso"
+            }
           ],
-          "tip": "ONAKA_PB02End",
-          "pose": true,
-          "morph": {
-            "mesh": "innna_black",
-            "name": "innna_.heso"
-          },
-          "on": 0.5,
           "seconds": 0.5
         },
         {
           "id": "pants",
-          "kind": "pants",
-          "handle": [
-            "PantsDown_Bone.L",
-            "PantsDown_Bone.R"
-          ],
-          "pose": true,
+          "label": "短パンを下ろす",
           "worn": "pants_black",
           "down": "pants_down_black",
-          "heightNodes": [
-            "PantsL01End",
-            "PantsL06End"
-          ],
           "constraints": [
             {
               "bone": "PantsDown_Bone.L",
@@ -1057,19 +828,6 @@
                 },
                 {
                   "node": "PantsL02End",
-                  "position": {
-                    "x": 0.0,
-                    "y": 0.0,
-                    "z": 0.0
-                  },
-                  "rotation": {
-                    "x": 0.0,
-                    "y": 0.0,
-                    "z": 0.0
-                  }
-                },
-                {
-                  "node": "PantsL06End",
                   "position": {
                     "x": 0.0,
                     "y": 0.0,
@@ -1111,53 +869,25 @@
                     "y": 0.0,
                     "z": 0.0
                   }
-                },
-                {
-                  "node": "PantsR06End",
-                  "position": {
-                    "x": 0.0,
-                    "y": 0.0,
-                    "z": 0.0
-                  },
-                  "rotation": {
-                    "x": 0.0,
-                    "y": 0.0,
-                    "z": 0.0
-                  }
                 }
               ]
             }
           ]
         },
         {
-          "id": "pantiesL",
-          "kind": "panties",
-          "handle": [
-            "PantiesL_PB01End"
+          "id": "panties",
+          "label": "ぱんつの紐",
+          "morphs": [
+            {
+              "mesh": "Panties_black",
+              "name": "Panties_.himo_L"
+            },
+            {
+              "mesh": "Panties_black",
+              "name": "Panties_.himo_R"
+            }
           ],
-          "tip": "PantiesL_PB02End",
-          "pose": false,
-          "morph": {
-            "mesh": "Panties_black",
-            "name": "Panties_.himo_L"
-          },
-          "seconds": 1.0,
-          "sound": "petin"
-        },
-        {
-          "id": "pantiesR",
-          "kind": "panties",
-          "handle": [
-            "PantiesR_PB01End"
-          ],
-          "tip": "PantiesR_PB02End",
-          "pose": false,
-          "morph": {
-            "mesh": "Panties_black",
-            "name": "Panties_.himo_R"
-          },
-          "seconds": 1.0,
-          "sound": "petin"
+          "seconds": 1.0
         }
       ]
     },
@@ -1191,7 +921,7 @@
           "on": "sleep_outro"
         }
       ],
-      "source": "あいかわらぼ「ギミック付きルームウェア #RelaxRoomWear (イメリス)」ver2.0.0（BOOTH 5106419）のプレハブ relax_RoomWear_IMERIS のメッシュ。カーディガン（cardigan）を外した組み合わせは、Expressions Menu の cardigan のトグルと同じ。色違いは、白（white）と黒（black）のマテリアルを当てたメッシュの複製で、名前に _black を付けた。ギミックの時間と速さは readme.txt と Shoulder strap_Anim、Socks_Anim の曲線。モーフの innna_.big 100 は、VRM の Imeris_body の胸に、インナーを合わせる値で、0 だと胸がインナーを突き抜ける（ローカルの再生モードのスクリーンショットで確認した）。grabs は、設計書 5 節の掴むギミック（へそ出し、短パンおろし、ぱんつぺちぺち）。閾値と時間は relax_RoomWear.controller と .anim の値で、ParentConstraint の Offset はプレハブの値（どれも 0）。④⑤を外すときは、pants と pantiesL、pantiesR を grabs から消す。",
+      "source": "あいかわらぼ「ギミック付きルームウェア #RelaxRoomWear (イメリス)」ver2.0.0（BOOTH 5106419）のプレハブ relax_RoomWear_IMERIS のメッシュ。カーディガン（cardigan）を外した組み合わせは、Expressions Menu の cardigan のトグルと同じ。色違いは、白（white）と黒（black）のマテリアルを当てたメッシュの複製で、名前に _black を付けた。ギミックの時間と速さは readme.txt と Shoulder strap_Anim、Socks_Anim の曲線。モーフの innna_.big 100 は、VRM の Imeris_body の胸に、インナーを合わせる値で、0 だと胸がインナーを突き抜ける（ローカルの再生モードのスクリーンショットで確認した）。toggles は、設計書 5 節の ①④⑤（へそ出し、短パンおろし、ぱんつの紐）を、服装の設定のスイッチにしたもの。時間は .anim の値（へそ出し 0.5 秒、ぱんつの紐 1 秒、短パンの重み 0.083 秒）で、ParentConstraint の Offset はプレハブの値（どれも 0）。外すときは toggles から消す。",
       "morphs": [
         {
           "mesh": "innna_black",
@@ -1199,36 +929,23 @@
           "weight": 100.0
         }
       ],
-      "grabs": [
+      "toggles": [
         {
           "id": "onaka",
-          "kind": "belly",
-          "handle": [
-            "ONAKA_PB01End"
+          "label": "へそ出し",
+          "morphs": [
+            {
+              "mesh": "innna_black",
+              "name": "innna_.heso"
+            }
           ],
-          "tip": "ONAKA_PB02End",
-          "pose": true,
-          "morph": {
-            "mesh": "innna_black",
-            "name": "innna_.heso"
-          },
-          "on": 0.5,
           "seconds": 0.5
         },
         {
           "id": "pants",
-          "kind": "pants",
-          "handle": [
-            "PantsDown_Bone.L",
-            "PantsDown_Bone.R"
-          ],
-          "pose": true,
+          "label": "短パンを下ろす",
           "worn": "pants_black",
           "down": "pants_down_black",
-          "heightNodes": [
-            "PantsL01End",
-            "PantsL06End"
-          ],
           "constraints": [
             {
               "bone": "PantsDown_Bone.L",
@@ -1248,19 +965,6 @@
                 },
                 {
                   "node": "PantsL02End",
-                  "position": {
-                    "x": 0.0,
-                    "y": 0.0,
-                    "z": 0.0
-                  },
-                  "rotation": {
-                    "x": 0.0,
-                    "y": 0.0,
-                    "z": 0.0
-                  }
-                },
-                {
-                  "node": "PantsL06End",
                   "position": {
                     "x": 0.0,
                     "y": 0.0,
@@ -1302,53 +1006,25 @@
                     "y": 0.0,
                     "z": 0.0
                   }
-                },
-                {
-                  "node": "PantsR06End",
-                  "position": {
-                    "x": 0.0,
-                    "y": 0.0,
-                    "z": 0.0
-                  },
-                  "rotation": {
-                    "x": 0.0,
-                    "y": 0.0,
-                    "z": 0.0
-                  }
                 }
               ]
             }
           ]
         },
         {
-          "id": "pantiesL",
-          "kind": "panties",
-          "handle": [
-            "PantiesL_PB01End"
+          "id": "panties",
+          "label": "ぱんつの紐",
+          "morphs": [
+            {
+              "mesh": "Panties_black",
+              "name": "Panties_.himo_L"
+            },
+            {
+              "mesh": "Panties_black",
+              "name": "Panties_.himo_R"
+            }
           ],
-          "tip": "PantiesL_PB02End",
-          "pose": false,
-          "morph": {
-            "mesh": "Panties_black",
-            "name": "Panties_.himo_L"
-          },
-          "seconds": 1.0,
-          "sound": "petin"
-        },
-        {
-          "id": "pantiesR",
-          "kind": "panties",
-          "handle": [
-            "PantiesR_PB01End"
-          ],
-          "tip": "PantiesR_PB02End",
-          "pose": false,
-          "morph": {
-            "mesh": "Panties_black",
-            "name": "Panties_.himo_R"
-          },
-          "seconds": 1.0,
-          "sound": "petin"
+          "seconds": 1.0
         }
       ]
     },

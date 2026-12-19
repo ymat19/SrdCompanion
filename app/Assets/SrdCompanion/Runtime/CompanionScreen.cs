@@ -6,7 +6,9 @@ using Cysharp.Threading.Tasks;
 using Unity.AppUI.UI;
 using UnityEngine;
 using UnityEngine.UIElements;
+using Divider = Unity.AppUI.UI.Divider;
 using Text = Unity.AppUI.UI.Text;
+using Toggle = Unity.AppUI.UI.Toggle;
 
 namespace SrdCompanion
 {
@@ -83,11 +85,8 @@ namespace SrdCompanion
         // 着ている服。OutfitGimmicks が、服のギミックを入れ替えるために読む。
         public AvatarProfile.Outfit Outfit => outfit;
         public event System.Action<AvatarProfile.Outfit> OutfitWorn;
-        // アバターを指で押さえて動かす操作（OutfitGrabs）。座標は、カメラの RenderTexture の正規化座標（左下が原点）。
-        // Begin は、押した位置と、アバターを描いた範囲の大きさ（pt）を受け、掴む点を掴んだら true を返す。
-        public event System.Func<Vector2, Vector2, bool> GrabBegan;
-        public event System.Action<Vector2> GrabMoved;
-        public event System.Action GrabEnded;
+        // 着ている服のスイッチ（OutfitToggles が、AvatarReady で自分を入れる）。
+        public OutfitToggles Toggles { get; set; }
 
         public CompanionState State { get; } = new();
 
@@ -301,7 +300,6 @@ namespace SrdCompanion
             avatarView = new Image { scaleMode = ScaleMode.ScaleToFit };
             avatarView.AddToClassList("companion-fill");
             avatarView.RegisterCallback<GeometryChangedEvent>(_ => ResizeAvatarTexture());
-            RegisterAvatarGrab();
             panel.Add(avatarView);
 
             safeArea = new VisualElement();
@@ -739,51 +737,6 @@ namespace SrdCompanion
             message.style.minWidth = width;
         }
 
-        // アバターの Image を押さえて動かす操作を、OutfitGrabs に渡す。端末だけで使うとき（ELF-MN1 につないでいないとき）だけである。
-        // Image は ScaleToFit で RenderTexture を中ほどに描くので、localPosition から描いた範囲を引いて、RenderTexture の正規化座標にする。
-        // PointerEvent の localPosition は、原点が左上である（docs/development.md の Input.touches の説明）。
-        void RegisterAvatarGrab()
-        {
-            int grabbing = -1;
-            bool ToViewport(Vector2 local, out Vector2 viewport, out Vector2 shownPoints)
-            {
-                var rect = avatarView.contentRect;
-                var texture = avatarView.image as Texture;
-                viewport = default;
-                shownPoints = default;
-                if (texture == null || rect.width <= 0 || rect.height <= 0) return false;
-                var scale = Mathf.Min(rect.width / texture.width, rect.height / texture.height);
-                shownPoints = new Vector2(texture.width * scale, texture.height * scale);
-                var origin = new Vector2((rect.width - shownPoints.x) / 2f, (rect.height - shownPoints.y) / 2f);
-                viewport = new Vector2((local.x - origin.x) / shownPoints.x, 1f - (local.y - origin.y) / shownPoints.y);
-                return true;
-            }
-            avatarView.RegisterCallback<PointerDownEvent>(evt =>
-            {
-                if (displayConnected || grabbing >= 0 || GrabBegan == null || !ToViewport(evt.localPosition, out var viewport, out var shown)) return;
-                if (viewport.x < 0 || viewport.x > 1 || viewport.y < 0 || viewport.y > 1) return;
-                if (!GrabBegan.Invoke(viewport, shown)) return;
-                grabbing = evt.pointerId;
-                avatarView.CapturePointer(evt.pointerId);
-                evt.StopPropagation();
-            });
-            avatarView.RegisterCallback<PointerMoveEvent>(evt =>
-            {
-                if (grabbing != evt.pointerId || !ToViewport(evt.localPosition, out var viewport, out _)) return;
-                GrabMoved?.Invoke(viewport);
-                evt.StopPropagation();
-            });
-            void End(IPointerEvent evt)
-            {
-                if (grabbing != evt.pointerId) return;
-                grabbing = -1;
-                avatarView.ReleasePointer(evt.pointerId);
-                GrabEnded?.Invoke();
-            }
-            avatarView.RegisterCallback<PointerUpEvent>(evt => End(evt));
-            avatarView.RegisterCallback<PointerCancelEvent>(evt => End(evt));
-        }
-
         // アバターの領域に収まる、パネルと同じ縦横比の大きさで、カメラが描く RenderTexture を作り直す。
         void ResizeAvatarTexture()
         {
@@ -831,20 +784,46 @@ namespace SrdCompanion
         }
 
         // 服の一覧。声の一覧と同じく、Tray に RadioGroup と Radio で出す。行を押したら、その場で着せ替えて保存する。
-        // 服の表示を変えるだけで音声に関わらないので、返答と聞き取りは止めない。
+        // 服の表示を変えるだけで音声に関わらないので、返答と聞き取りは止めない。ルームウェアを着ている間は、一覧の下に、見た目の
+        // スイッチ（へそ出し、短パンおろし、ぱんつの紐。OutfitToggles）を、App UI の Toggle で出す（iOS の設定の、一覧とスイッチを並べる形）。
         void OpenOutfits()
         {
             var list = new ScrollView(ScrollViewMode.Vertical) { horizontalScrollerVisibility = ScrollerVisibility.Hidden, verticalScrollerVisibility = ScrollerVisibility.Hidden };
             list.contentContainer.AddToClassList("companion-messages");
+            var switches = new VisualElement();
+            void RebuildSwitches()
+            {
+                switches.Clear();
+                var items = Toggles?.Items;
+                if (items == null || items.Count == 0) return;
+                switches.Add(new Divider());
+                foreach (var item in items)
+                {
+                    var toggle = new Toggle { label = item.label };
+                    // Toggle の label は、幅の計算が内容より狭くなり、「短パンを下ろす」の最後の 1 字が折り返して、次の行に重なった。
+                    // 折り返さないようにし、行の高さは Radio の行と同じにする。
+                    toggle.Q(Toggle.labelUssClassName).style.whiteSpace = WhiteSpace.NoWrap;
+                    toggle.style.minHeight = 40;
+                    toggle.SetValueWithoutNotify(item.value);
+                    toggle.RegisterValueChangedCallback(e => Toggles.Set(item.id, e.newValue));
+                    switches.Add(toggle);
+                }
+            }
             var group = new RadioGroup();
             foreach (var item in outfits)
             {
                 var radio = new Radio { label = item.label, key = item.id };
-                radio.clickable.clicked += () => SelectOutfit(item);
+                radio.clickable.clicked += () =>
+                {
+                    SelectOutfit(item);
+                    RebuildSwitches();
+                };
                 group.Add(radio);
             }
             group.SetValueWithoutNotify(outfit?.id);
             list.Add(group);
+            list.Add(switches);
+            RebuildSwitches();
             ShowInTray(list);
         }
 
