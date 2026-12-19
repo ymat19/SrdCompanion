@@ -5,6 +5,7 @@ from datetime import datetime, timedelta, timezone
 import json
 import logging
 import os
+import random
 import re
 import secrets
 from pathlib import Path
@@ -73,6 +74,11 @@ PROACTIVE_PROMPT = (Path(__file__).parent / "proactive.md").read_text().strip()
 HEARD_REPLY_NOTE = "（直前のあなたの返答は、利用者が「{heard}」まで聞いたところで遮った。それより後は、利用者は聞いていない。）\n"
 PROACTIVE_LONG_TEMPLATE = (Path(__file__).parent / "proactive_long.md").read_text().strip()
 PROACTIVE_STARTUP_TEMPLATE = (Path(__file__).parent / "proactive_startup.md").read_text().strip()
+# 長い間隔の発話のうち、時事の話題を Web で調べて話すものの確率（Item 79）。astrbot_proactive_reply が、自発的に話すたびに、プロンプトの
+# 一覧から random.choice で 1 件を選ぶのに倣う。長い間隔（60〜120 分）で起きている間に話す回数（1 日に 6〜10 回程度）のうち、
+# 2〜3 回を時事にする値として 3 分の 1 にした。
+NEWS_PROBABILITY = 1 / 3
+PROACTIVE_NEWS_TEMPLATE = (Path(__file__).parent / "proactive_news.md").read_text().strip()
 POMODORO_TEMPLATES = {
     name: (Path(__file__).parent / f"{name}.md").read_text().strip()
     for name in ("pomodoro_start", "pomodoro_break", "pomodoro_long_break", "pomodoro_focus")
@@ -116,7 +122,11 @@ def startup_prompt(last: int | None, presence: str) -> str:
 def long_prompt(presence: str) -> str:
     now = datetime.now(JST)
     elapsed = f"利用者が最後に話してから、{describe_elapsed(now - last_user_request_at)}が経っている。" if last_user_request_at else ""
-    return PROACTIVE_LONG_TEMPLATE.format(
+    # 返事をしていない回数が多いときも、時事を選んでよい（astrbot_proactive_reply は、unreplied_count で選ぶプロンプトを変えない）。
+    news = random.random() < NEWS_PROBABILITY
+    # 割合を実機で確認するため、選んだプロンプトの名前だけを出す。会話の文は出さない。
+    logger.info("proactive_long のプロンプト: %s", "proactive_news" if news else "proactive_long")
+    return (PROACTIVE_NEWS_TEMPLATE if news else PROACTIVE_LONG_TEMPLATE).format(
         current_time=now.strftime("%Y年%m月%d日 %H:%M"),
         elapsed_line=elapsed,
         presence_line=presence,
