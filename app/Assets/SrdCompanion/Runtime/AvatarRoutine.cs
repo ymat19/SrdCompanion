@@ -147,7 +147,7 @@ namespace SrdCompanion
             {
                 current = PlayerPrefs.GetString(ActivityKey, "");
                 remaining = PlayerPrefs.GetFloat(RemainingKey, -1f);
-                var candidate = settings.everyday.FirstOrDefault(e => e.id == current);
+                var candidate = Candidate(current);
                 if (candidate == null || remaining <= 0f || remaining > Mathf.Max(candidate.maxMinutes, candidate.nightMaxMinutes) * 60f + 1f) Draw();
             }
             activity.Changed.AddListener(UpdateFace);
@@ -194,18 +194,22 @@ namespace SrdCompanion
             Apply();
         }
 
-        AvatarProfile.Everyday Candidate(string id) => settings.everyday.FirstOrDefault(e => e.id == id);
+        // activities の id から、それを含む候補を引く（読書の 6 つのポーズは、1 つの候補 read）。
+        AvatarProfile.Everyday Candidate(string id) => settings.everyday.FirstOrDefault(e => e.Includes(id));
+
+        // pomodoro の一覧の名前が、ids を持つ候補の名前なら、その中から 1 つ引く。
+        string Resolve(string name) => settings.everyday.FirstOrDefault(e => e.id == name && e.ids.Length > 0)?.Pick() ?? name;
 
         // ふだんの抽選。直前と同じアクティビティを除いた候補から、重みに比例した確率で 1 つを引き、長さを引く。
         void Draw()
         {
             var night = quiet.Now();
             float Weight(AvatarProfile.Everyday e) => night ? e.nightWeight : e.dayWeight;
-            var candidates = settings.everyday.Where(e => e.id != current && Weight(e) > 0f).ToArray();
+            var candidates = settings.everyday.Where(e => !e.Includes(current) && Weight(e) > 0f).ToArray();
             if (candidates.Length == 0) candidates = settings.everyday.Where(e => Weight(e) > 0f).ToArray();
             var pick = candidates.Length > 0 ? candidates[Roulette(candidates.Select(Weight).ToArray())] : settings.everyday.First(e => e.id == StandId);
             var (min, max) = night && pick.nightMaxMinutes > 0f ? (pick.nightMinMinutes, pick.nightMaxMinutes) : (pick.minMinutes, pick.maxMinutes);
-            current = pick.id;
+            current = pick.Pick();
             remaining = fixedSeconds > 0f ? fixedSeconds : UnityEngine.Random.Range(min, Mathf.Max(min, max)) * 60f;
             Debug.Log($"[AvatarRoutine] 抽選（{(night ? "夜" : "昼")}）: {string.Join("、", candidates.Select(c => $"{c.id} {Weight(c)}"))} から {current}、{remaining / 60f:F1} 分");
             PlanDoze(remaining);
@@ -354,7 +358,7 @@ namespace SrdCompanion
             var index = UpdatePhase();
             phaseIndex = index;
             var ids = phaseKind switch { PhaseKind.Focus => p.focus, PhaseKind.Break => p.rest, _ => p.longRest };
-            current = ids[UnityEngine.Random.Range(0, ids.Length)];
+            current = Resolve(ids[UnityEngine.Random.Range(0, ids.Length)]);
             PlayerPrefs.SetString(PomodoroPickKey, $"{index}:{current}");
             PlayerPrefs.Save();
             doze.Wake();

@@ -29,6 +29,7 @@ namespace SrdCompanion.Editor
             Directory.CreateDirectory(SceneBuilder.GeneratedDirectory);
             AssetDatabase.DeleteAsset(ControllerPath);
             var controller = AnimatorController.CreateAnimatorControllerAtPath(ControllerPath);
+            copies.Clear();
             controller.AddParameter(ParameterName, AnimatorControllerParameterType.Int);
 
             // ベースのレイヤー: 立っている待機のクリップ、Intro と Loop と Outro のあるアクティビティ、加算でない身振り
@@ -120,7 +121,8 @@ namespace SrdCompanion.Editor
         {
             if (sequences.Length == 0) return;
             var roots = sequences.SelectMany(s => s.activity.props).Distinct().ToArray();
-            var clips = sequences.SelectMany(s => new[] { LoadObject(s.activity.introObject), LoadObject(s.activity.loopObject), LoadObject(s.activity.outroObject) }).ToArray();
+            var propClips = sequences.Select(s => PropClips(s.activity)).ToArray();
+            var clips = propClips.SelectMany(c => new[] { c.intro, c.loop, c.outro }).ToArray();
             var paths = clips
                 .SelectMany(c => AnimationUtility.GetCurveBindings(c).Concat(AnimationUtility.GetObjectReferenceCurveBindings(c)))
                 .Select(b => b.path)
@@ -144,14 +146,133 @@ namespace SrdCompanion.Editor
             AssetDatabase.AddObjectToAsset(machine, controller);
             controller.AddLayer(new AnimatorControllerLayer { name = PropLayerName, defaultWeight = 1f, syncedLayerIndex = 0, avatarMask = mask, stateMachine = machine });
             var layerIndex = controller.layers.Length - 1;
-            foreach (var s in sequences)
+            for (var i = 0; i < sequences.Length; i++)
             {
-                controller.SetStateEffectiveMotion(s.intro, Rebound(LoadObject(s.activity.introObject), s.activity), layerIndex);
-                controller.SetStateEffectiveMotion(s.loop, Rebound(LoadObject(s.activity.loopObject), s.activity), layerIndex);
-                controller.SetStateEffectiveMotion(s.outro, Rebound(LoadObject(s.activity.outroObject), s.activity), layerIndex);
+                var s = sequences[i];
+                controller.SetStateEffectiveMotion(s.intro, propClips[i].intro, layerIndex);
+                controller.SetStateEffectiveMotion(s.loop, propClips[i].loop, layerIndex);
+                controller.SetStateEffectiveMotion(s.outro, propClips[i].outro, layerIndex);
             }
             Debug.Log($"[AnimatorBuilder] 家具の同期レイヤー {PropLayerName}（レイヤー {layerIndex}）: マスクのパス {paths.Length} 個（{string.Join("、", paths)}）");
         }
+
+        // アクティビティの Intro、Loop、Outro で、同期レイヤーが再生する家具のクリップ。
+        static (AnimationClip intro, AnimationClip loop, AnimationClip outro) PropClips(AvatarProfile.Activity activity)
+        {
+            if (activity.SplitsProp)
+                return (SplitPropClip(activity, PropPhase.Intro), SplitPropClip(activity, PropPhase.Loop), SplitPropClip(activity, PropPhase.Outro));
+            AnimationClip Object(string path)
+            {
+                var clip = LoadObject(path);
+                return Rebound(activity.objectRenames.Length > 0 ? RenameObject(clip, activity) : clip, activity);
+            }
+            return (Object(activity.introObject), Object(activity.loopObject), Object(activity.outroObject));
+        }
+
+        enum PropPhase { Intro, Loop, Outro }
+
+        // ベースのレイヤーに置く、アクションのクリップ。家具を分割するアクティビティ（読書）は、Loop のクリップの Humanoid の曲線だけを
+        // 残した複製にする（本の骨の曲線は、同期レイヤーが動かす）。
+        static AnimationClip ActionClip(AvatarProfile.Activity activity, string path)
+        {
+            var clip = Load(path);
+            if (!activity.SplitsProp) return clip;
+            var key = "action:" + path;
+            if (copies.TryGetValue(key, out var cached)) return cached;
+            var copy = UnityEngine.Object.Instantiate(clip);
+            copy.name = clip.name;
+            var removed = 0;
+            foreach (var binding in AnimationUtility.GetCurveBindings(clip).Where(b => b.path != ""))
+            {
+                AnimationUtility.SetEditorCurve(copy, binding, null);
+                removed++;
+            }
+            foreach (var binding in AnimationUtility.GetObjectReferenceCurveBindings(clip).Where(b => b.path != ""))
+                AnimationUtility.SetObjectReferenceCurve(copy, binding, null);
+            var assetPath = $"{SceneBuilder.GeneratedDirectory}/{clip.name}_Action.anim";
+            AssetDatabase.DeleteAsset(assetPath);
+            AssetDatabase.CreateAsset(copy, assetPath);
+            Debug.Log($"[AnimatorBuilder] {clip.name}: パスのある曲線 {removed} 本を外し、Humanoid の曲線だけの複製を作った（残り {AnimationUtility.GetCurveBindings(copy).Length} 本、Humanoid {copy.isHumanMotion}）");
+            return copies[key] = copy;
+        }
+
+        // Loop のクリップの Humanoid でない曲線（パスが空でない曲線。本の骨）を、splitProp のノードの下へ付け替えた複製。
+        // 家具のノードは、Intro の始まりで表示し、Outro の終わりで隠す（m_IsActive の曲線。Outro のクリップはループしない）。
+        // 付け替えるのは、アバターの骨の木（Armature）の名前と衝突させないため。
+        static AnimationClip SplitPropClip(AvatarProfile.Activity activity, PropPhase phase)
+        {
+            var key = $"prop:{activity.loop}:{phase}";
+            if (copies.TryGetValue(key, out var cached)) return cached;
+            var clip = Load(activity.loop);
+            var copy = UnityEngine.Object.Instantiate(clip);
+            copy.name = $"{clip.name}_Prop{phase}";
+            var moved = 0;
+            foreach (var binding in AnimationUtility.GetCurveBindings(clip))
+            {
+                var curve = AnimationUtility.GetEditorCurve(copy, binding);
+                AnimationUtility.SetEditorCurve(copy, binding, null);
+                if (binding.path == "") continue;
+                AnimationUtility.SetEditorCurve(copy, new EditorCurveBinding { path = SplitPath(activity, binding.path), type = binding.type, propertyName = binding.propertyName }, curve);
+                moved++;
+            }
+            foreach (var binding in AnimationUtility.GetObjectReferenceCurveBindings(clip))
+            {
+                var curve = AnimationUtility.GetObjectReferenceCurve(copy, binding);
+                AnimationUtility.SetObjectReferenceCurve(copy, binding, null);
+                if (binding.path == "") continue;
+                AnimationUtility.SetObjectReferenceCurve(copy, new EditorCurveBinding { path = SplitPath(activity, binding.path), type = binding.type, propertyName = binding.propertyName }, curve);
+            }
+            // 表示の曲線。階段（Constant）で、Outro は、Outro から出る遷移（Exit Time のあとの遷移の長さ）が終わる時刻に 0 にする。
+            // 最後のキーは、クリップの長さを保つ（同期レイヤーは、ベースのレイヤーと同じ正規化した時刻で再生する）。
+            var length = clip.length;
+            var step = float.PositiveInfinity;
+            var hideAt = Mathf.Clamp(activity.transitions.outroExitTime * length + activity.transitions.outroBlendOut, 0.01f, length);
+            var active = phase == PropPhase.Outro
+                ? new AnimationCurve(new Keyframe(0f, 1f, step, step), new Keyframe(hideAt, 0f, step, step), new Keyframe(length, 0f, step, step))
+                : new AnimationCurve(new Keyframe(0f, 1f, step, step), new Keyframe(length, 1f, step, step));
+            AnimationUtility.SetEditorCurve(copy, EditorCurveBinding.FloatCurve(activity.splitProp, typeof(GameObject), "m_IsActive"), active);
+            var settings = AnimationUtility.GetAnimationClipSettings(copy);
+            settings.startTime = 0f;
+            settings.stopTime = length;
+            settings.loopTime = phase != PropPhase.Outro;
+            AnimationUtility.SetAnimationClipSettings(copy, settings);
+            var assetPath = $"{SceneBuilder.GeneratedDirectory}/{copy.name}.anim";
+            AssetDatabase.DeleteAsset(assetPath);
+            AssetDatabase.CreateAsset(copy, assetPath);
+            Debug.Log($"[AnimatorBuilder] {clip.name} の曲線 {moved} 本を {activity.splitProp} の下へ付け替えた複製（{phase}）を作った");
+            return copies[key] = copy;
+        }
+
+        static string SplitPath(AvatarProfile.Activity activity, string path) =>
+            activity.splitProp + "/" + (string.IsNullOrEmpty(activity.splitRoot) ? "" : activity.splitRoot + "/") + path;
+
+        // 家具のクリップから、objectRenames の from のノードの m_IsActive の曲線だけを、to のノードの曲線にした複製を作る。
+        static AnimationClip RenameObject(AnimationClip clip, AvatarProfile.Activity activity)
+        {
+            var key = $"rename:{AssetDatabase.GetAssetPath(clip)}:{activity.id}";
+            if (copies.TryGetValue(key, out var cached)) return cached;
+            var copy = new AnimationClip { name = $"{clip.name}_{activity.id}", frameRate = clip.frameRate };
+            foreach (var rename in activity.objectRenames)
+            {
+                var from = EditorCurveBinding.FloatCurve(rename.from, typeof(GameObject), "m_IsActive");
+                var curve = AnimationUtility.GetEditorCurve(clip, from)
+                    ?? throw new InvalidOperationException($"家具のクリップ {clip.name} に {rename.from} の m_IsActive の曲線が無い");
+                AnimationUtility.SetEditorCurve(copy, EditorCurveBinding.FloatCurve(rename.to, typeof(GameObject), "m_IsActive"), curve);
+            }
+            // 長さは元のクリップに合わせる（同期レイヤーは、ベースのレイヤーと同じ正規化した時刻で再生する）。
+            var settings = AnimationUtility.GetAnimationClipSettings(clip);
+            settings.startTime = 0f;
+            settings.stopTime = clip.length;
+            AnimationUtility.SetAnimationClipSettings(copy, settings);
+            var assetPath = $"{SceneBuilder.GeneratedDirectory}/{copy.name}.anim";
+            AssetDatabase.DeleteAsset(assetPath);
+            AssetDatabase.CreateAsset(copy, assetPath);
+            Debug.Log($"[AnimatorBuilder] {clip.name} の {string.Join("、", activity.objectRenames.Select(r => $"{r.from} → {r.to}"))} の m_IsActive の曲線だけの複製を作った");
+            return copies[key] = copy;
+        }
+
+        // Build のたびに作る複製のキャッシュ（同じクリップから作る複製を、アクティビティごとに作り直すと、前の複製が壊れる）。
+        static readonly Dictionary<string, AnimationClip> copies = new();
 
         const string FacialLayerName = AnimatorBuilderNames.FacialLayerName;
         const string DozeLayerName = AnimatorBuilderNames.DozeLayerName;
@@ -175,9 +296,9 @@ namespace SrdCompanion.Editor
             var layerIndex = controller.layers.Length - 1;
             foreach (var s in sequences)
             {
-                controller.SetStateEffectiveMotion(s.intro, FacialCopy(LoadObject(s.activity.introFacial), s.activity), layerIndex);
+                controller.SetStateEffectiveMotion(s.intro, FacialCopy(LoadObject(s.activity.IntroFacial), s.activity), layerIndex);
                 controller.SetStateEffectiveMotion(s.loop, FacialCopy(LoadObject(s.activity.loopFacial), s.activity), layerIndex);
-                controller.SetStateEffectiveMotion(s.outro, FacialCopy(LoadObject(s.activity.outroFacial), s.activity), layerIndex);
+                controller.SetStateEffectiveMotion(s.outro, FacialCopy(LoadObject(s.activity.OutroFacial), s.activity), layerIndex);
             }
             Debug.Log($"[AnimatorBuilder] 表情の同期レイヤー {FacialLayerName}（レイヤー {layerIndex}）: {string.Join("、", sequences.Select(s => s.activity.id))}");
         }
@@ -197,6 +318,9 @@ namespace SrdCompanion.Editor
         // 表情のクリップから、まばたきの BlendShape の曲線を外し、名前を置き換えた複製を作る。
         static AnimationClip FacialCopy(AnimationClip clip, AvatarProfile.Activity activity)
         {
+            // 読書の 6 つのアクティビティは同じクリップを使うので、複製を 1 つだけ作る。
+            var key = $"facial:{AssetDatabase.GetAssetPath(clip)}:{string.Join(",", activity.facialRenames.Select(r => r.before + ">" + r.after))}";
+            if (copies.TryGetValue(key, out var cached)) return cached;
             var copy = UnityEngine.Object.Instantiate(clip);
             copy.name = clip.name;
             var removed = 0;
@@ -215,7 +339,7 @@ namespace SrdCompanion.Editor
             AssetDatabase.DeleteAsset(path);
             AssetDatabase.CreateAsset(copy, path);
             Debug.Log($"[AnimatorBuilder] {clip.name}: まばたきの曲線 {removed} 本を外し、名前を {activity.facialRenames.Length} 件置き換えた複製を作った");
-            return copy;
+            return copies[key] = copy;
         }
 
         // うとうと（すやすや〜アニメーション〜）の BlendShape だけを動かすレイヤー。Facial のレイヤーより上に置き、うとうとの間は
@@ -301,6 +425,18 @@ namespace SrdCompanion.Editor
             return (motions.Select(m => Load(m.clip).length).ToArray(), motions.Select(m => Load(m.clip).isLooping).ToArray());
         }
 
+        // ベースのレイヤーの、Intro、Loop、Outro の状態のクリップ（読書の Humanoid だけの複製を含む）。立っている範囲を数えるとき、
+        // アクティビティのクリップを外すのに使う（SceneBuilder.MeasureAvatar）。
+        public static AnimationClip[] ActivityClips(RuntimeAnimatorController runtime)
+        {
+            var controller = (AnimatorController)runtime;
+            return controller.layers[0].stateMachine.stateMachines
+                .SelectMany(m => m.stateMachine.states)
+                .Select(s => s.state.motion as AnimationClip)
+                .Where(c => c != null)
+                .ToArray();
+        }
+
         public static AnimationClip Load(string path)
         {
             var clip = AssetDatabase.LoadAllAssetsAtPath(path).OfType<AnimationClip>()
@@ -335,11 +471,11 @@ namespace SrdCompanion.Editor
             var timing = activity.transitions;
             var sub = machine.AddStateMachine(activity.id + "_sequence");
             var intro = sub.AddState(activity.IntroState);
-            intro.motion = Load(activity.intro);
+            intro.motion = ActionClip(activity, activity.IntroClip);
             var loop = sub.AddState(activity.LoopState);
-            loop.motion = Load(activity.loop);
+            loop.motion = ActionClip(activity, activity.loop);
             var outro = sub.AddState(activity.OutroState);
-            outro.motion = Load(activity.outro);
+            outro.motion = ActionClip(activity, activity.OutroClip);
             sub.defaultState = intro;
             // VRSuya の AFK_Intro の遷移の順（Outro が先）。AFK が切れたら Exit Time で Outro へ、切れていなければ Loop へ移る。
             Next(intro, outro, true, timing.introExitTime, timing.loopToOutro).AddCondition(AnimatorConditionMode.NotEqual, value, ParameterName);

@@ -30,6 +30,7 @@ namespace SrdCompanion
         Vector4 applied;
         Vector4 velocity;
         bool bedShown;
+        BedPose shownPose;
         RoomFaces[] rooms;
 
         // AvatarBootstrap.AvatarReady から受ける。
@@ -47,6 +48,9 @@ namespace SrdCompanion
             var yaw = Quaternion.AngleAxis(-applied.w, Vector3.up);
             return (root.position - baseRotation * new Vector3(applied.x, 0f, applied.z) - Vector3.up * applied.y, yaw * root.rotation);
         }
+
+        // いまルートに足している高さ（m。負なら下げている）。AvatarGrounding が、床の高さを決めるのに使う。
+        public float AppliedLift => applied.y;
 
         // 確認用に、現在のアクティビティの姿勢を差し替える。
         public AvatarProfile.Placement Override { get; set; }
@@ -73,18 +77,37 @@ namespace SrdCompanion
             }
             // 降りる（Leaving）間は、高さが戻りきるまでベッドを残す。先に消すと、体が床から 0.37 m の宙に浮いたまま降りた
             // （ローカルの再生モードの連続スクリーンショットで確認した）。
-            ShowBed(!string.IsNullOrEmpty(bedActivityId) && (activity.Current.id == bedActivityId && want || applied.y > 0.02f));
+            UpdateBed(want ? placement : null);
         }
 
-        // 寝るアクティビティの間だけ、床のアバターの真下にベッドを出す。部屋は 2 つ（端末の画面と ELF-MN1）あるので、両方に渡す。
-        void ShowBed(bool show)
+        // ベッドの中心（アバターのルートを立っていた姿勢に置いたときの、ルートの座標）と向き。
+        struct BedPose
         {
-            if (show == bedShown) return;
-            bedShown = show;
+            public Vector3 Center;
+            public float Yaw;
+        }
+
+        // ベッドを出すのは、寝るアクティビティ（bedActivityId。SceneBuilder が測った値）と、placement.bed を持つアクティビティの
+        // Loop の間（Item 86。読書の座り読みが、ベッドの縁に座る）。降りる間は、高さが戻りきるまで、出していたベッドを残す。
+        void UpdateBed(AvatarProfile.Placement placement)
+        {
+            BedPose? pose = null;
+            if (placement != null && placement.bed != null && placement.bed.enabled) pose = new BedPose { Center = new Vector3(placement.bed.x, 0f, placement.bed.z), Yaw = placement.bed.yaw };
+            else if (!string.IsNullOrEmpty(bedActivityId) && activity.Current.id == bedActivityId && placement != null) pose = new BedPose { Center = bedCenter, Yaw = bedYaw };
+            else if (bedShown && Mathf.Abs(applied.y) > 0.02f) pose = shownPose;
+            ShowBed(pose);
+        }
+
+        // 部屋は 2 つ（端末の画面と ELF-MN1）あるので、両方に渡す。ベッドは、床のアバターの真下に出す。
+        void ShowBed(BedPose? pose)
+        {
+            if (pose.HasValue == bedShown && (!pose.HasValue || (pose.Value.Center == shownPose.Center && pose.Value.Yaw == shownPose.Yaw))) return;
+            bedShown = pose.HasValue;
+            if (pose.HasValue) shownPose = pose.Value;
             var (position, _) = StandingPose();
-            var rotation = baseRotation * Quaternion.Euler(0f, bedYaw, 0f);
-            var center = position + baseRotation * new Vector3(bedCenter.x, 0f, bedCenter.z);
-            foreach (var room in rooms) room.ShowBed(show, center, rotation);
+            var rotation = baseRotation * Quaternion.Euler(0f, shownPose.Yaw, 0f);
+            var center = position + baseRotation * new Vector3(shownPose.Center.x, 0f, shownPose.Center.z);
+            foreach (var room in rooms) room.ShowBed(bedShown, center, rotation);
         }
     }
 }

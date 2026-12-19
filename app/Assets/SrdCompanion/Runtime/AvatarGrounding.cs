@@ -26,6 +26,8 @@ namespace SrdCompanion
         // phone の間にルートを下げている量。床はルートの原点ではなく、その分だけ下になる。これを見ないと、ルートを下げている間に
         // 靴がルートの原点まで持ち上げられ、床より下に入る（Item 82。オーナーの「足が床にめり込んでる」）。
         [SerializeField] PropGrounding propGrounding;
+        // placement.lift を負にして下げている間は、床の高さがその分だけルートの原点より上になる（Item 86。床や座面に座るポーズ）。
+        [SerializeField] AvatarPlacement placement;
         // 靴のほかに、体と服のメッシュ（VRM のメッシュのうち、髪、メガネなど、頭の骨に付く頂点が半分を超えるものを除く）の最低点も、床に合わせる。
         // 横になっている間（Activity.lying）は全部の頂点を、それ以外は、脚と足の骨に付く頂点だけを見る（スカートとエプロンは、座るとき
         // 床へ垂れてよいので数えない）。靴だけを基準にすると、寝る間に頭と体が床へ 0.2 m 入り、座る途中と立ち上がる途中に、靴下と
@@ -190,7 +192,7 @@ namespace SrdCompanion
                 HandLeftLowest = Mathf.Min(HandLeftLowest, part.HandLeftLowest);
                 HandRightLowest = Mathf.Min(HandRightLowest, part.HandRightLowest);
             }
-            Floor = (propGrounding != null ? propGrounding.Lowered / root.lossyScale.y : 0f) + Clearance;
+            Floor = ((propGrounding != null ? propGrounding.Lowered : 0f) + (placement != null ? Mathf.Max(0f, -placement.AppliedLift) : 0f)) / root.lossyScale.y + Clearance;
             HipsLift = Mathf.Max(0f, Floor - lowest);
             if (HipsLift > 0f) hips.position += root.TransformVector(Vector3.up * HipsLift);
         }

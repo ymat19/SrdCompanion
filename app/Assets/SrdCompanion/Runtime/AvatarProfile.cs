@@ -48,12 +48,23 @@ namespace SrdCompanion
             // stand の待機のクリップ。ModelController.AddIdleAnimation で、同じ重みで抽選する。先頭が BaseParam 0。
             public Motion[] clips = Array.Empty<Motion>();
             // Intro、Loop、Outro のクリップと、同時に再生する家具のクリップ（同期レイヤー。AnimatorBuilder.AddPropLayer）。
+            // intro と outro を省くと、Loop のクリップを Intro と Outro の状態にも置く（3D箱の読書中エモートセットと、きなこ置き場の寝落ちゲームのクリップは Loop だけ）。
             public string intro;
             public string loop;
             public string outro;
             public string introObject;
             public string loopObject;
             public string outroObject;
+            // 家具のクリップが無い家具の木のうち、Loop のクリップの Humanoid でない曲線（パスが空でない曲線。本の骨）が動かす木の名前。
+            // 空でなければ、Loop のクリップを AnimatorBuilder が、Humanoid の曲線だけの複製（ベースのレイヤー）と、ほかの曲線を
+            // この名前の下へ付け替えた複製（同期レイヤー）に分け、家具が見えている間だけ表示する。
+            public string splitProp;
+            // Loop のクリップの曲線のパスは、このノード（splitProp の木の中）をアバターのルートとして書かれている。空なら splitProp の直下。
+            // 本のプレハブ（Book_Red）は、本の FBX（Armature と Book のメッシュ）を Book_AdjustPosition/Book に置いている。
+            public string splitRoot;
+            // 家具のクリップ（introObject など）の、from のノードの m_IsActive の曲線だけを、to のノードの曲線に付け替えた複製を使う
+            // （食べるお菓子が、VRSuya の飲むモードの缶の表示の時刻を使う）。
+            public PropRename[] objectRenames = Array.Empty<PropRename>();
             // 同時に再生する表情のクリップ（Body の BlendShape の曲線。AnimatorBuilder.AddFacialLayer）。
             public string introFacial;
             public string loopFacial;
@@ -102,10 +113,21 @@ namespace SrdCompanion
             // 家具の木の中で、VRChat の Parent Constraint が付いていたノード（飲むモードの缶を持つ右手）。AvatarBootstrap が Unity の
             // ParentConstraint を付け、AnimatorBuilder が家具のクリップの曲線をそれに結び付け直す。
             public PropConstraint[] constraints = Array.Empty<PropConstraint>();
+            // 食べるお菓子（SnackBite）の設定。JSON に無いアクティビティも、既定の値の実体を持つので、HasSnack で見分ける。
+            public Snack snack;
+            public bool HasSnack => snack != null && snack.bites > 0;
 
-            public bool HasSequence => !string.IsNullOrEmpty(intro) && !string.IsNullOrEmpty(loop) && !string.IsNullOrEmpty(outro);
-            public bool HasProp => HasSequence && props.Length > 0 && !string.IsNullOrEmpty(introObject) && !string.IsNullOrEmpty(loopObject) && !string.IsNullOrEmpty(outroObject);
-            public bool HasFacial => !string.IsNullOrEmpty(introFacial) && !string.IsNullOrEmpty(loopFacial) && !string.IsNullOrEmpty(outroFacial);
+            public bool HasSequence => !string.IsNullOrEmpty(loop);
+            public string IntroClip => string.IsNullOrEmpty(intro) ? loop : intro;
+            public string OutroClip => string.IsNullOrEmpty(outro) ? loop : outro;
+            public bool SplitsProp => !string.IsNullOrEmpty(splitProp);
+            // 家具の木を、プレハブのまま有効にして置くか。phone の RightHand と Offset は、ルートに m_IsActive の曲線が無い。
+        // 読書の本とお菓子は、ルートの m_IsActive の曲線が、アクティビティの間だけ有効にする。
+        public bool PropStartsActive => !string.IsNullOrEmpty(prefab) && !SplitsProp && objectRenames.Length == 0;
+        public bool HasProp => HasSequence && props.Length > 0 && (SplitsProp || !string.IsNullOrEmpty(introObject) && !string.IsNullOrEmpty(loopObject) && !string.IsNullOrEmpty(outroObject));
+            public bool HasFacial => !string.IsNullOrEmpty(loopFacial);
+            public string IntroFacial => string.IsNullOrEmpty(introFacial) ? loopFacial : introFacial;
+            public string OutroFacial => string.IsNullOrEmpty(outroFacial) ? loopFacial : outroFacial;
             public string IntroState => id + "_intro";
             public string LoopState => id;
             public string OutroState => id + "_outro";
@@ -120,7 +142,35 @@ namespace SrdCompanion
             public float x;
             public float z;
             public float yaw;
+            // 負の値も書ける。立つ姿勢の高さのまま、体が宙に浮いて作られた座りのクリップ（読書の座り読み、正座など）は、
+            // 最低点が床か座面に接する量だけルートを下げる。床より下に入る分は AvatarGrounding が持ち上げる。
             public float lift;
+            // lift をどこから測ったか。読む人のためだけの欄で、コードは使わない。
+            public string source;
+            // Loop の間、ほかのアクティビティでもベッドを出す（寝るアクティビティは、SceneBuilder が測った値で出す）。
+            // null なら出さない。
+            public Bed bed;
+        }
+
+        // ベッドの中心（アバターのルートを立っていた姿勢に置いたときの、ルートの座標。床の高さ）と、向き（度。AvatarPlacement の
+        // bedYaw と同じ。ベッドの頭の端はモデルの -Z）。
+        [Serializable]
+        public sealed class Bed
+        {
+            // JsonUtility は、JSON に無い入れ子のクラスの欄を、null でなく既定の値の実体にするので、書いたかをこの欄で見分ける。
+            public bool enabled;
+            public float x;
+            public float z;
+            public float yaw;
+            // どこから測った値か。読む人のためだけの欄で、コードは使わない。
+            public string source;
+        }
+
+        [Serializable]
+        public sealed class PropRename
+        {
+            public string from;
+            public string to;
         }
 
         [Serializable]
@@ -146,6 +196,38 @@ namespace SrdCompanion
             public float outroToNextIntro;
         }
 
+        // 食べるお菓子（ちゃんまゆ工房の「食べるお菓子5種」。SnackBite）。出典は source に書く。
+        [Serializable]
+        public sealed class Snack
+        {
+            // 付属の Mouth（VRC Contact Sender）を置く位置（VRM の Head の座標。m）と、半径（m。プレハブの値）。
+            public Vector3 mouth;
+            public float senderRadius;
+            // 付属の GmkFit が背の高さの比で求める大きさ。お菓子の木と Mouth の大きさで、半径に掛ける。
+            public float scale;
+            // 1 口ごとの最短の間隔（秒）、食べ終わる口の数、食べ終わってからおかわりが出るまでの秒（付属の README の値）。
+            public float biteInterval;
+            public int bites;
+            public float refillSeconds;
+            // かじった形のクリップ（Stage0〜3。添字が口の数）と、おかわりのクリップ（Refill）。
+            public string[] stages = Array.Empty<string>();
+            public string refill;
+            public SnackKind[] kinds = Array.Empty<SnackKind>();
+            public string source;
+        }
+
+        [Serializable]
+        public sealed class SnackKind
+        {
+            public string name;
+            // 種類のクリップ（Kind_*）。
+            public string clip;
+            // 受け側のノード（お菓子の木からのパス）と、VRC Contact Receiver（カプセル）の半径と高さ（m。プレハブの値）。
+            public string receiver;
+            public float radius;
+            public float height;
+        }
+
         [Serializable]
         public sealed class PropConstraint
         {
@@ -154,6 +236,8 @@ namespace SrdCompanion
             public string bone;
             public Vector3 positionOffset;
             public Vector3 rotationOffset;
+            // 0 より大きければ、ノードの localScale をこの値の等倍にする（付属の GmkFit が、背の高さの比で小物の大きさを当てる）。
+            public float scale;
             // true なら、最初から ParentConstraint を有効にする。家具のクリップが IsActive（m_Active）の曲線を持たず、m_Enabled の
             // 曲線だけを持つ（phone の RightHand）とき。
             public bool active;
@@ -181,8 +265,10 @@ namespace SrdCompanion
         [Serializable]
         public sealed class Everyday
         {
-            // activities の id。
+            // activities の id。ids があるときは、候補の名前（pomodoro の一覧にも、この名前で書く）。
             public string id;
+            // 空でなければ、この候補が選ばれるたびに、ここに書いた activities の id から、同じ確率で 1 つを引く（読書の 6 つのポーズ）。
+            public string[] ids = Array.Empty<string>();
             public float dayWeight;
             public float nightWeight;
             // 長さ（分）。一様乱数で引く。夜の値が 0 なら、昼の値を使う。
@@ -192,6 +278,10 @@ namespace SrdCompanion
             public float nightMaxMinutes;
             // true なら、このアクティビティの間に話しかけられたら、アクティビティを終え、会話のあとは次を引く。
             public bool finishOnWake;
+
+            public bool Includes(string activityId) => id == activityId || ids.Contains(activityId);
+            // 候補から、始めるアクティビティの id を引く。
+            public string Pick() => ids.Length == 0 ? id : ids[UnityEngine.Random.Range(0, ids.Length)];
         }
 
         // ポモドーロ（利用者がメニューで始め、メニューで終える）。長さは利用者の時計なので、乱数で引かない。

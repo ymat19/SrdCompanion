@@ -142,12 +142,17 @@ namespace SrdCompanion.Editor
             // アクティビティの家具の木（VRSuya の Working、Sleeping など）。アバターのルートの直下に置き、同期レイヤーで動かす。
             // 座っている間は、ParentConstraint がアバターのルートを SeatPoint に置くので、家具もそこに描かれる。
             var props = new System.Collections.Generic.List<Transform>();
+            var placed = new System.Collections.Generic.HashSet<string>();
             foreach (var withProp in AvatarProfile.Parse(settings.Profile.text).Sequences.Where(a => a.HasProp))
             {
                 foreach (var root in withProp.props)
                 {
-                    var prop = AddProp(settings.AvatarName, LayerMask.NameToLayer(FurnitureLayer), root, withProp.prefab);
+                    // 読書の 6 つのアクティビティは、同じ本の木を使う。
+                    if (!placed.Add(withProp.prefab + "|" + root)) continue;
+                    var prop = AddProp(settings.AvatarName, LayerMask.NameToLayer(FurnitureLayer), root, withProp.prefab, withProp.PropStartsActive, withProp.SplitsProp);
                     props.Add(prop.transform);
+                    // 寝落ちゲームのゲーム機（MBlender3d の FBX）は、FBX のマテリアルの色を lilToon のマテリアルにして当てる。
+                    if (!string.IsNullOrEmpty(withProp.prefab) && withProp.prefab.EndsWith(".fbx")) ApplyLilToon(prop);
                     if (withProp.seated)
                     {
                         AddSeatCollider(prop);
@@ -156,6 +161,12 @@ namespace SrdCompanion.Editor
                 }
             }
             Set(bootstrap, ("props", props.ToArray()));
+            var snackActivity = AvatarProfile.Parse(settings.Profile.text).Sequences.FirstOrDefault(a => a.HasSnack);
+            if (snackActivity != null)
+            {
+                var bite = AddSnack(avatar, settings, snackActivity, activity, props.First(p => p.name == snackActivity.props[0]).gameObject);
+                UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, bite.Setup);
+            }
             UnityEventTools.AddPersistentListener(srdSwitch.DeviceModelUnreadable, screen.OnDeviceModelUnreadable);
             var lookAt = AddLookAt(camera, srdManager, settings, activity);
             var gestures = avatar.AddComponent<AvatarGestures>();
@@ -201,7 +212,7 @@ namespace SrdCompanion.Editor
             UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, grounding.Setup);
             var propGrounding = avatar.AddComponent<PropGrounding>();
             Set(propGrounding, ("profile", settings.Profile));
-            Set(grounding, ("propGrounding", propGrounding), ("activity", activity), ("profile", settings.Profile));
+            Set(grounding, ("propGrounding", propGrounding), ("placement", placement), ("activity", activity), ("profile", settings.Profile));
             // 座る途中と立ち上がる途中の指先と、揺れ骨を、床より下に入れない（Item 82）。
             var handGrounding = avatar.AddComponent<HandGrounding>();
             Set(handGrounding, ("grounding", grounding));
@@ -584,9 +595,9 @@ namespace SrdCompanion.Editor
         // パスで動かす。そこで、AvatarBootstrap が、アバターの Animator にコントローラーを設定する前に、木をアバターのルートの
         // 直下に置き、AnimatorBuilder の同期レイヤーで動かす。位置と向きは、プレハブの根（VRChat ではアバターの根）に対する値のまま。
         // 無効にしておき、家具のクリップが有効にする。
-        public static GameObject AddProp(string avatarName, int layer, string root, string prefab = null)
+        public static GameObject AddProp(string avatarName, int layer, string root, string prefab = null, bool? startActive = null, bool wholePrefab = false)
         {
-            var prop = InstantiateProp(avatarName, layer, root, prefab);
+            var prop = InstantiateProp(avatarName, layer, root, prefab, startActive, wholePrefab);
             // 抱き枕のマテリアルは、FBX（VRSuya_AFK_Model_Dakimakura.fbx）の .meta の externalObjects が GUID で指す .mat である。
             // CI が復元する Library のキャッシュに、.mat が無かったときにインポートした FBX が残っていると、.mat が増えても
             // Unity は FBX を再インポートせず、マテリアルが null のままになった（run 50240548373）。そのときは、FBX を
@@ -600,7 +611,7 @@ namespace SrdCompanion.Editor
                     AssetDatabase.ImportAsset(model, ImportAssetOptions.ForceUpdate | ImportAssetOptions.ForceSynchronousImport);
                 }
                 UnityEngine.Object.DestroyImmediate(prop);
-                prop = InstantiateProp(avatarName, layer, root, prefab);
+                prop = InstantiateProp(avatarName, layer, root, prefab, startActive, wholePrefab);
             }
             // 家具のマテリアルとテクスチャは、CI が素材リポジトリからコピーする。欠けると家具が描けないので、ビルドを止める。
             // テクスチャは抱き枕でだけ見る。作業のモードのノートパソコンの画面（VRSuya_AFK_Notebook_Screen_Black.mat など）は、
@@ -612,18 +623,103 @@ namespace SrdCompanion.Editor
             return prop;
         }
 
-        static GameObject InstantiateProp(string avatarName, int layer, string root, string prefab)
+        static GameObject InstantiateProp(string avatarName, int layer, string root, string prefab, bool? startActive, bool wholePrefab)
         {
             var (afk, path) = InstantiateAfk(avatarName, layer, prefab);
-            var prop = afk.transform.Find(root)
-                ?? throw new InvalidOperationException($"VRSuya の家具のプレハブ {path} に {root} がない");
-            prop.SetParent(null, false);
-            UnityEngine.Object.DestroyImmediate(afk);
+            Transform prop;
+            if (wholePrefab)
+            {
+                // 読書の本（Book_Red.prefab）とゲーム機（game.fbx）は、プレハブの根そのものが家具の木である。
+                prop = afk.transform;
+                prop.name = root;
+                prop.SetParent(null, false);
+                // Book_Red.prefab の Emote は、VRChat のメニューのプレハブ（assets.txt に写さない）への参照で、アプリでは使わない。
+                foreach (var emote in prop.Cast<Transform>().Where(c => c.name.StartsWith("Emote")).ToArray()) UnityEngine.Object.DestroyImmediate(emote.gameObject);
+                // 本の FBX の根の Animator は、Controller が設定されていない。アバターの Animator が動かす木の中に、別の Animator を残さない。
+                foreach (var animator in prop.GetComponentsInChildren<Animator>(true)) UnityEngine.Object.DestroyImmediate(animator);
+            }
+            else
+            {
+                prop = afk.transform.Find(root)
+                    ?? throw new InvalidOperationException($"VRSuya の家具のプレハブ {path} に {root} がない");
+                prop.SetParent(null, false);
+                UnityEngine.Object.DestroyImmediate(afk);
+            }
             // 木のルート（VRSuya の VRChat AFK 3種セットの Working など）は、無効にしておき、家具のクリップが有効にする。
             // prefab を指定した木（phone の RightHand と Offset）は、ルートに IsActive の曲線が無く、子のスマホとビーズクッションが
             // プレハブの時点で無効なので、ルートはプレハブのまま有効にする。
-            prop.gameObject.SetActive(!string.IsNullOrEmpty(prefab));
+            prop.gameObject.SetActive(startActive ?? !string.IsNullOrEmpty(prefab));
             return prop.gameObject;
+        }
+
+        // FBX のインポートで作られたマテリアルの色（Kd）を、lilToon のマテリアルにして当てる（寝落ちゲームのゲーム機）。
+        // lilToon は、このプロジェクトに入れてある（Packages/manifest.json）。FBX のマテリアルを使わないのは、インポートの既定が
+        // Standard シェーダーで、アバターの MToon の見た目と合わないため。
+        static void ApplyLilToon(GameObject prop)
+        {
+            var shader = Shader.Find("lilToon") ?? throw new InvalidOperationException("lilToon のシェーダーを読めない（Packages/manifest.json の jp.lilxyzw.liltoon）");
+            // 同じ FBX のマテリアルを複数の Renderer が使うので、1 つの FBX のマテリアルから 1 つだけ作る（作り直すと、前の Renderer の参照が消える）。
+            var converted = new System.Collections.Generic.Dictionary<Material, Material>();
+            foreach (var renderer in prop.GetComponentsInChildren<Renderer>(true))
+            {
+                var materials = renderer.sharedMaterials;
+                for (var i = 0; i < materials.Length; i++)
+                {
+                    var source = materials[i];
+                    if (!converted.TryGetValue(source, out var material))
+                    {
+                        var path = $"{GeneratedDirectory}/{prop.name}_{source.name}_lilToon.mat";
+                        material = new Material(shader) { name = $"{prop.name}_{source.name}" };
+                        material.SetColor("_Color", source.color);
+                        AssetDatabase.DeleteAsset(path);
+                        AssetDatabase.CreateAsset(material, path);
+                        converted[source] = material;
+                        Debug.Log($"[SceneBuilder] {prop.name} の {source.name} の色 {source.color} を lilToon のマテリアルにした");
+                    }
+                    materials[i] = material;
+                }
+                renderer.sharedMaterials = materials;
+            }
+        }
+
+        // 食べるお菓子の判定（SnackBite）を置く。クリップ（Stage0〜3、Refill、Kind_*）の m_IsActive と m_LocalScale の値を、お菓子の木からの
+        // パスで読み出して渡す。付属の「？？？」（Party）の木（Party と Sound）は使わないので、木から外す。
+        static SnackBite AddSnack(GameObject avatar, Settings settings, AvatarProfile.Activity def, AvatarActivity activity, GameObject prop)
+        {
+            foreach (var unused in new[] { "Party", "Sound" })
+            {
+                var node = prop.transform.Find(unused);
+                if (node != null) UnityEngine.Object.DestroyImmediate(node.gameObject);
+            }
+            SnackBite.Form Form(string clipPath)
+            {
+                var clip = AnimatorBuilder.LoadObject(clipPath);
+                var tracks = new System.Collections.Generic.List<SnackBite.Track>();
+                foreach (var binding in AnimationUtility.GetCurveBindings(clip))
+                {
+                    // クリップのパスは、付属のプレハブの根（Gimmick_Sweets）からで、お菓子の木はその子の Sweets である。
+                    var relative = binding.path == prop.name ? "" : binding.path.StartsWith(prop.name + "/") ? binding.path.Substring(prop.name.Length + 1) : null;
+                    if (relative == null) continue;
+                    SnackBite.Property? property = null;
+                    if (binding.type == typeof(GameObject) && binding.propertyName == "m_IsActive") property = SnackBite.Property.Active;
+                    else if (binding.type == typeof(Transform) && binding.propertyName == "m_LocalScale.x") property = SnackBite.Property.ScaleX;
+                    else if (binding.type == typeof(Transform) && binding.propertyName == "m_LocalScale.y") property = SnackBite.Property.ScaleY;
+                    else if (binding.type == typeof(Transform) && binding.propertyName == "m_LocalScale.z") property = SnackBite.Property.ScaleZ;
+                    if (property == null) continue;
+                    if (relative.Length > 0 && prop.transform.Find(relative) == null) throw new InvalidOperationException($"食べるお菓子のクリップ {clip.name} のパス {binding.path} が、お菓子の木に無い");
+                    tracks.Add(new SnackBite.Track { path = relative, property = property.Value, value = AnimationUtility.GetEditorCurve(clip, binding).Evaluate(clip.length) });
+                }
+                Debug.Log($"[SceneBuilder] 食べるお菓子のクリップ {clip.name}: 値 {tracks.Count} 個");
+                return new SnackBite.Form { name = clip.name, tracks = tracks.ToArray() };
+            }
+            var snack = def.snack;
+            var bite = avatar.AddComponent<SnackBite>();
+            Set(bite, ("activity", activity), ("profile", settings.Profile));
+            bite.Configure(
+                snack.stages.Select(Form).ToArray(),
+                Form(snack.refill),
+                snack.kinds.Select(k => new SnackBite.Kind { name = k.name, form = Form(k.clip), receiver = k.receiver, radius = k.radius, height = k.height }).ToArray());
+            return bite;
         }
 
         // マテリアルの枠が null の Renderer について、メッシュを持つモデル（FBX）のパスを返す。
@@ -744,12 +840,13 @@ namespace SrdCompanion.Editor
                 // 既定の倍率が変わるため。家具のクリップ（同期レイヤーのモーション）と、AnimatorBuilder が Generated に作ったその複製も
                 // 数えない。Humanoid の曲線が無いクリップを SampleAnimation で当てると、アバターの最低点が -0.73 m になり、立ち姿が
                 // 箱の床から浮いた（ビルド 503）。
-                var skipClips = profile.Sequences.SelectMany(a => new[] { a.intro, a.loop, a.outro })
+                var skipClips = profile.Sequences.SelectMany(a => new[] { a.IntroClip, a.loop, a.OutroClip }).Distinct()
                     .Select(AnimatorBuilder.Load)
+                    .Concat(AnimatorBuilder.ActivityClips(settings.Controller))
                     .Concat(settings.Controller.animationClips.Where(c => !c.isHumanMotion))
                     .ToArray();
                 foreach (var seated in profile.Sequences.Where(a => a.seated))
-                    foreach (var clip in new[] { seated.intro, seated.loop, seated.outro }) CheckSeatedImport(clip);
+                    foreach (var clip in new[] { seated.IntroClip, seated.loop, seated.OutroClip }.Distinct()) CheckSeatedImport(clip);
                 // 家具の大きさは変えない。VRSuya のアバター別のプレハブは、Offset でそのアバターの大きさに合わせてあり、
                 // Animator.humanScale を掛けると大きさを 2 回当てる（Item 64 の設計のレビューの失うもの 8）。
                 // 服装（outfits）は着せ替えずに、全部の服を表示したまま数える。実行時に服を替えても、SrdViewSpaceFit は大きさを
@@ -783,7 +880,7 @@ namespace SrdCompanion.Editor
                     {
                         var a = sequences[i];
                         var param = profile.BaseParamOf(a);
-                        var states = new[] { (a.IntroState, AnimatorBuilder.Load(a.intro), param), (a.LoopState, AnimatorBuilder.Load(a.loop), param), (a.OutroState, AnimatorBuilder.Load(a.outro), param) };
+                        var states = new[] { (a.IntroState, AnimatorBuilder.Load(a.IntroClip), param), (a.LoopState, AnimatorBuilder.Load(a.loop), param), (a.OutroState, AnimatorBuilder.Load(a.OutroClip), param) };
                         // 家具と小道具（机、椅子、缶、抱き枕）は数えない。箱に収まらなければ見切れてよい（Item 74 の設計の 5 節。オーナーの
                         // 「机なんて見切れてたって良い」）。VRSuya の Outro は家具と缶を投げて片付けるので、数えると飲むモードの範囲の奥行が
                         // 2.9 m になり、倍率が既定の 3.7 倍まで引いた（ローカルの確認）。
@@ -913,7 +1010,10 @@ namespace SrdCompanion.Editor
         static (AvatarRoutine routine, AvatarDoze doze) AddRoutine(Settings settings, GameObject avatar, AIAvatar aiAvatar, ModelController modelController, DialogProcessor dialogProcessor, CompanionScreen screen, AvatarActivity activity)
         {
             var profile = AvatarProfile.Parse(settings.Profile.text);
-            var ids = profile.everyday.Select(e => e.id).Concat(profile.pomodoro.focus).Concat(profile.pomodoro.rest).Concat(profile.pomodoro.longRest);
+            // ids を持つ候補の名前（読書の read）は、pomodoro の一覧にも書ける（AvatarRoutine.Resolve）。
+            var candidates = profile.everyday.Where(e => e.ids.Length > 0).Select(e => e.id).ToHashSet();
+            var ids = profile.everyday.SelectMany(e => e.ids.Length > 0 ? e.ids : new[] { e.id })
+                .Concat(profile.pomodoro.focus).Concat(profile.pomodoro.rest).Concat(profile.pomodoro.longRest).Where(id => !candidates.Contains(id));
             var unknown = ids.Where(id => !profile.activities.Any(a => a.id == id)).Distinct().ToArray();
             if (unknown.Length > 0 || profile.pomodoro.focus.Length == 0 || profile.pomodoro.rest.Length == 0 || profile.pomodoro.longRest.Length == 0)
                 throw new InvalidOperationException($"everyday か pomodoro に、activities に無い id（{string.Join("、", unknown)}）か、空のフェーズがある");

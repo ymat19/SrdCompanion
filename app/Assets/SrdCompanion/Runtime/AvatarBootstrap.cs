@@ -71,7 +71,8 @@ namespace SrdCompanion
         static void AddPropConstraints(Transform root, AvatarProfile profile)
         {
             var animator = root.GetComponent<Animator>();
-            foreach (var c in profile.Sequences.SelectMany(a => a.constraints))
+            // 読書の 6 つのアクティビティは同じ本のノードを使い、同じ Constraint を持つので、ノードごとに 1 つだけ付ける。
+            foreach (var c in profile.Sequences.SelectMany(a => a.constraints).GroupBy(c => c.path).Select(g => g.First()))
             {
                 var node = root.Find(c.path);
                 var bone = animator.GetBoneTransform((HumanBodyBones)Enum.Parse(typeof(HumanBodyBones), c.bone));
@@ -87,6 +88,7 @@ namespace SrdCompanion
                 constraint.weight = 1f;
                 constraint.locked = true;
                 constraint.constraintActive = c.active;
+                if (c.scale > 0f) node.localScale = Vector3.one * c.scale;
             }
         }
     }
