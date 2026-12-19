@@ -16,6 +16,9 @@ namespace SrdCompanion
         [SerializeField] AvatarActivity activity;
         // 姿勢の変わり方の時定数（秒）。座る、横になる動きと同じ長さで、立つ姿勢から滑らかに移る。
         [SerializeField] float smoothTime = 0.8f;
+        // 高さ（lift）だけは速く動かす。ベッドは Intro の始まりに出るので、ゆっくり上げると、体がベッドの中に沈んだまま
+        // 立つ姿勢から膝をつく姿勢へ移り、足がマットレスに埋まった（ローカルの再生モードの連続スクリーンショットで確認した）。
+        [SerializeField] float liftSmoothTime = 0.25f;
         // ベッドを出すアクティビティ（寝る）の id と、Loop の間の体の中心（アバターのルートを立っていた姿勢に置いたときの、ルートの座標）、
         // ベッドの頭の側の向き（ルートの座標の Y 軸まわりの角度。ベッドの頭の端は、モデルの -Z）。
         [SerializeField] string bedActivityId;
@@ -58,7 +61,7 @@ namespace SrdCompanion
             // applied は (x, lift, z, yaw) の並びで持つ。
             var next = new Vector4(
                 Mathf.SmoothDamp(applied.x, target.x, ref velocity.x, smoothTime),
-                Mathf.SmoothDamp(applied.y, target.y, ref velocity.y, smoothTime),
+                Mathf.SmoothDamp(applied.y, target.y, ref velocity.y, liftSmoothTime),
                 Mathf.SmoothDamp(applied.z, target.z, ref velocity.z, smoothTime),
                 Mathf.SmoothDamp(applied.w, target.w, ref velocity.w, smoothTime));
             var delta = next - current;
