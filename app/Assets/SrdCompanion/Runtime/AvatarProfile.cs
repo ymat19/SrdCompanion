@@ -407,6 +407,12 @@ namespace SrdCompanion
             // MToon.RenderMode の名前（Opaque、Cutout、Transparent、TransparentWithZWrite）。
             public string renderMode;
             public int renderQueueOffset;
+            // true なら、MToon のリム（縁の光）を rimColorScale 倍にし、フレネルのべき乗を rimFresnelPower にする。
+            // lilToon の「MToon(VRM)に変換」は、リムの border と blur（縁の細い、ぼかした帯）を、MToon のべき乗と lift に換算するが、
+            // MToon のリムは広く出て、背後からの光（シーンの既定のライト）で、白い服の縁が白く飛ぶ。
+            public bool adjustRim;
+            public float rimColorScale;
+            public float rimFresnelPower;
             // なぜ作者の値から変えるか。読む人のためだけの欄で、コードは使わない。
             public string reason;
         }
@@ -451,6 +457,11 @@ namespace SrdCompanion
                     var parameters = MToon.Utils.GetMToonParametersFromMaterial(material);
                     parameters.Rendering.RenderMode = (MToon.RenderMode)Enum.Parse(typeof(MToon.RenderMode), setting.renderMode);
                     parameters.Rendering.RenderQueueOffsetNumber = setting.renderQueueOffset;
+                    if (setting.adjustRim)
+                    {
+                        parameters.Rim.RimColor *= setting.rimColorScale;
+                        parameters.Rim.RimFresnelPowerValue = setting.rimFresnelPower;
+                    }
                     MToon.Utils.SetMToonParametersToMaterial(material, parameters);
                     Debug.Log($"[AvatarProfile] {material.name}: {setting.renderMode} renderQueue={material.renderQueue} _ZWrite={material.GetInt("_ZWrite")} keywords={string.Join(",", material.shaderKeywords)}");
                 }

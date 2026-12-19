@@ -1737,19 +1737,28 @@
       "name": "gray_mtoon",
       "renderMode": "TransparentWithZWrite",
       "renderQueueOffset": 0,
-      "reason": "あいかわらぼのルームウェアの lilToon（Transparent、ZWrite あり、renderQueue 2455）を、lilToon の「MToon(VRM)に変換」が Transparent の 3000 にした。メイド服と同じく、髪と下着と同じ MToon の範囲（2501〜2550）に入れて、エモート（3000）より先に描く。"
+      "reason": "あいかわらぼのルームウェアの lilToon（Transparent、ZWrite あり、renderQueue 2455）を、lilToon の「MToon(VRM)に変換」が Transparent の 3000 にした。メイド服と同じく、髪と下着と同じ MToon の範囲（2501〜2550）に入れて、エモート（3000）より先に描く。 リム（縁の光）が強く、背後からの光で白い服の縁が白く飛んだ（オーナーの報告）。lilToon の rim は border 0.686、blur 0.628 の細い縁で、変換は MToon の _RimFresnelPower を 3.98、_RimLift を 0.0205 に換算するが、MToon のリムは広く出る。変換用のプロジェクトで、同じシーンと同じライトの lilToon と MToon を描き、リムの強さ（0〜1）と _RimFresnelPower（3.98〜14）を掃引して、lilToon の絵との平均二乗誤差が最小の値（強さ 0.5、べき乗 9。誤差は 4.505 から 2.437）にした。",
+      "adjustRim": true,
+      "rimColorScale": 0.5,
+      "rimFresnelPower": 9.0
     },
     {
       "name": "white_mtoon",
       "renderMode": "TransparentWithZWrite",
       "renderQueueOffset": 0,
-      "reason": "あいかわらぼのルームウェアの lilToon（Transparent、ZWrite あり、renderQueue 2455）を、lilToon の「MToon(VRM)に変換」が Transparent の 3000 にした。メイド服と同じく、髪と下着と同じ MToon の範囲（2501〜2550）に入れて、エモート（3000）より先に描く。"
+      "reason": "あいかわらぼのルームウェアの lilToon（Transparent、ZWrite あり、renderQueue 2455）を、lilToon の「MToon(VRM)に変換」が Transparent の 3000 にした。メイド服と同じく、髪と下着と同じ MToon の範囲（2501〜2550）に入れて、エモート（3000）より先に描く。 リム（縁の光）が強く、背後からの光で白い服の縁が白く飛んだ（オーナーの報告）。lilToon の rim は border 0.686、blur 0.628 の細い縁で、変換は MToon の _RimFresnelPower を 3.98、_RimLift を 0.0205 に換算するが、MToon のリムは広く出る。変換用のプロジェクトで、同じシーンと同じライトの lilToon と MToon を描き、リムの強さ（0〜1）と _RimFresnelPower（3.98〜14）を掃引して、lilToon の絵との平均二乗誤差が最小の値（強さ 0.5、べき乗 9。誤差は 4.505 から 2.437）にした。",
+      "adjustRim": true,
+      "rimColorScale": 0.5,
+      "rimFresnelPower": 9.0
     },
     {
       "name": "black_mtoon",
       "renderMode": "TransparentWithZWrite",
       "renderQueueOffset": 0,
-      "reason": "あいかわらぼのルームウェアの lilToon（Transparent、ZWrite あり、renderQueue 2455）を、lilToon の「MToon(VRM)に変換」が Transparent の 3000 にした。メイド服と同じく、髪と下着と同じ MToon の範囲（2501〜2550）に入れて、エモート（3000）より先に描く。"
+      "reason": "あいかわらぼのルームウェアの lilToon（Transparent、ZWrite あり、renderQueue 2455）を、lilToon の「MToon(VRM)に変換」が Transparent の 3000 にした。メイド服と同じく、髪と下着と同じ MToon の範囲（2501〜2550）に入れて、エモート（3000）より先に描く。 リム（縁の光）が強く、背後からの光で白い服の縁が白く飛んだ（オーナーの報告）。lilToon の rim は border 0.686、blur 0.628 の細い縁で、変換は MToon の _RimFresnelPower を 3.98、_RimLift を 0.0205 に換算するが、MToon のリムは広く出る。変換用のプロジェクトで、同じシーンと同じライトの lilToon と MToon を描き、リムの強さ（0〜1）と _RimFresnelPower（3.98〜14）を掃引して、lilToon の絵との平均二乗誤差が最小の値（強さ 0.5、べき乗 9。誤差は 4.505 から 2.437）にした。",
+      "adjustRim": true,
+      "rimColorScale": 0.5,
+      "rimFresnelPower": 9.0
     },
     {
       "name": "_glass_mtoon",
