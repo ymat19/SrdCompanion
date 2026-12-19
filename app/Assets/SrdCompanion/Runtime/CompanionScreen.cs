@@ -126,6 +126,7 @@ namespace SrdCompanion
         // SwiftUI の defaultScrollAnchor(.bottom) と同じ）。吹き出しの高さは Render のあとにも変わる（FitToText、折り返し）ので、
         // Render の時点の位置では判断しない（Item 84）。
         bool followEnd = true;
+        IVisualElementScheduledItem scrollWatch;
         string hearingText = "";
         // 字幕に出す最後の文（利用者の確定した発話か、返答でいま鳴っている文）。返答の文かどうかと、その音声の長さも持つ。
         string captionSource = "";
@@ -475,7 +476,22 @@ namespace SrdCompanion
             // 内容の大きさが変わるたびに、追従中なら最下部へ戻す。verticalScroller.valueChanged では followEnd を更新しない。
             // 内容が伸びたときにも呼ばれ、追従中なのに false になるため。
             conversation.contentContainer.RegisterCallback<GeometryChangedEvent>(_ => { if (followEnd) ScrollToEnd(); });
-            EventCallback<EventBase> userScrolled = _ => conversation.schedule.Execute(() => followEnd = IsAtEnd());
+            // 指を離した瞬間はまだ最下部にいて、フリックの慣性で上へ動くのは、そのあとである。followEnd を離した瞬間の位置だけで
+            // 決めると true のままになり、次の吹き出しで最下部へ戻される。そのため、スクロール位置が止まるまで、位置を見続ける。
+            // verticalScroller.valueChanged は、吹き出しの再生成で値が丸められる分でも呼ばれるので、利用者の操作と区別できない。
+            EventCallback<EventBase> userScrolled = _ =>
+            {
+                scrollWatch?.Pause();
+                var lastValue = float.NaN;
+                var still = 0;
+                scrollWatch = conversation.schedule.Execute(() =>
+                {
+                    followEnd = IsAtEnd();
+                    var value = conversation.verticalScroller.value;
+                    still = Mathf.Approximately(value, lastValue) ? still + 1 : 0;
+                    lastValue = value;
+                }).Every(50).Until(() => still >= 3);
+            };
             conversation.RegisterCallback<PointerUpEvent>(e => userScrolled(e), TrickleDown.TrickleDown);
             conversation.RegisterCallback<PointerCancelEvent>(e => userScrolled(e), TrickleDown.TrickleDown);
             conversation.RegisterCallback<WheelEvent>(e => userScrolled(e), TrickleDown.TrickleDown);
