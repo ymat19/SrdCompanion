@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using System.Linq;
 using ChatdollKit;
 using ChatdollKit.Dialog;
+using ChatdollKit.LLM;
 using Cysharp.Threading.Tasks;
 using Unity.AppUI.UI;
 using UnityEngine;
@@ -158,6 +159,18 @@ namespace SrdCompanion
                 payloads["Metadata"] = metadata;
                 Debug.Log($"[Interruption] 要求の metadata: {string.Join("、", metadata.Select(m => $"{m.Key} {m.Value.Length} 文字"))}");
                 return payloads;
+            };
+            // 渡した要求のストリームが成功して終わったら、metadata を消す。失敗とキャンセルでは残し、次の要求で送り直す。
+            var streamingDialog = aiAvatar.DialogProcessor;
+            var previousEnd = streamingDialog.LLMServiceExtensions.OnStreamingEnd;
+            streamingDialog.LLMServiceExtensions.OnStreamingEnd = async (text, payloads, llmSession, token) =>
+            {
+                if (payloads != null && payloads.ContainsKey("Metadata") && !token.IsCancellationRequested
+                    && llmSession.ResponseType != ResponseType.Error && llmSession.ResponseType != ResponseType.Timeout)
+                {
+                    State.CommitRequestMetadata();
+                }
+                if (previousEnd != null) await previousEnd(text, payloads, llmSession, token);
             };
             // AIAvatar は自分の Awake で、エラーのときに声と表情を返す既定の処理を入れる。それを残したまま、ここでも受ける。
             var dialog = aiAvatar.DialogProcessor;

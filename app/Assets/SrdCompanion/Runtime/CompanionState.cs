@@ -44,10 +44,14 @@ namespace SrdCompanion
 
         // Item 84: 返答を止めたとき、バックエンドの会話の文脈を、利用者が聞いた範囲に合わせるための値。次の要求の metadata で送る。
         // 利用者が聞いた返答は、再生を始めた文までを画面の吹き出しに足すので、吹き出しの文が聞いた範囲と同じになる。
-        // 返答の最初の文（AddAvatarSentence）が来るまで持ち越す。割り込んだ発言への応答を聞く前に、さらに話すことがあるため。
+        // 利用者の発話の要求（GetPayloads）にだけ付け、その要求のストリームが成功して終わるまで（CommitRequestMetadata）持ち越す。
+        // 返答の最初の文で消すと、自分から話す合図の返答や、エラーと空の返答で、バックエンドに渡る前に消える。
+        // 渡した要求が失敗したときは、次の要求でもう一度送る。割り込んだ発言への応答を聞く前に、さらに話すことがあるため。
         string unansweredRequest;
         bool unansweredSent;
         string heardReply;
+        string sentUnanswered;
+        string sentHeard;
 
         // 返答を止める割り込み（AIAvatar.OnBargeIn が StopChatAsync を呼ぶとき）で呼ぶ。
         // 最後が返答の吹き出しなら、利用者が途中まで聞いた返答として覚える。最後が利用者の発言なら、返答を 1 文も再生する前に
@@ -78,7 +82,23 @@ namespace SrdCompanion
                 unansweredSent = true;
             }
             if (!string.IsNullOrEmpty(heardReply)) metadata["heard_reply"] = heardReply;
+            sentUnanswered = unansweredRequest;
+            sentHeard = heardReply;
             return metadata;
+        }
+
+        // TakeRequestMetadata で付けた要求のストリームが、成功して終わったときに呼ぶ。バックエンドに渡った値を消す。
+        // 渡したあとに NoteReplyStopped が更新した値（別の文字列）は残す。
+        public void CommitRequestMetadata()
+        {
+            if (sentUnanswered != null && ReferenceEquals(unansweredRequest, sentUnanswered))
+            {
+                unansweredRequest = null;
+                unansweredSent = false;
+            }
+            if (sentHeard != null && ReferenceEquals(heardReply, sentHeard)) heardReply = null;
+            sentUnanswered = null;
+            sentHeard = null;
         }
 
         public void SetPhase(Phase phase)
@@ -108,10 +128,6 @@ namespace SrdCompanion
 
         public void AddAvatarSentence(string text)
         {
-            // 返答が始まったので、前の中断で持ち越した 2 つの値は、この返答の文脈には要らない。
-            unansweredRequest = null;
-            unansweredSent = false;
-            heardReply = null;
             var last = Conversation.Count > 0 ? Conversation[^1] : null;
             if (last != null && last.Speaker == Speaker.Avatar && !beginNewAvatarMessage)
             {
