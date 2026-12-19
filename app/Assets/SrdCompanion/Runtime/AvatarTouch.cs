@@ -74,7 +74,12 @@ namespace SrdCompanion
             var gesture = head ? (activity.Is("stand") ? "shy" : "laugh") : "surprise";
             var face = head ? "Niko" : "Surprised";
             modelController.FaceController.SetFace(new List<FaceExpression> { new FaceExpression(face, 2.5f) });
-            modelController.Animate(new List<Animation> { modelController.GetRegisteredAnimation(gesture) });
+            var animation = modelController.GetRegisteredAnimation(gesture);
+            // 加算のレイヤーの身振りは BaseParam を 0（待機）で登録している。ModelController.UpdateAnimation はそのまま BaseParam に書くので、
+            // アクティビティの間は、いまの値で書き直す。0 のままだと、Loop から Outro へ遷移して立ち上がる（AnimatorBuilder）。
+            if (!string.IsNullOrEmpty(animation.LayeredAnimationName) && !activity.Is("stand"))
+                animation = new Animation(animation.ParameterKey, activity.BaseParam, animation.Duration, animation.LayeredAnimationName, animation.LayeredAnimationLayerName);
+            modelController.Animate(new List<Animation> { animation });
             Debug.Log($"[AvatarTouch] {(head ? "頭" : "体")}に触れた: 身振り {gesture}、表情 {face}");
             return true;
         }

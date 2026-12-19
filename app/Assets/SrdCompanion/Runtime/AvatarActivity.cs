@@ -25,6 +25,8 @@ namespace SrdCompanion
         // Outro から、次の状態への遷移を始めたか（Outro の終わり）。AvatarSeat は、ここで椅子から戻す。
         public bool Leaving { get; private set; }
         public bool Ready => animator != null;
+        // ベースのレイヤーの Animator のパラメーターの、いまの値。
+        public int BaseParam => animator.GetInteger(AnimatorBuilderNames.ParameterName);
         // Outro の間の、次のアクティビティ。Outro から出る遷移は Animator のパラメーターの値を条件にする（AnimatorBuilder）ので、
         // その値のアクティビティにする。Intro、Loop、Outro の無い値（待機と身振り）なら stand。SrdViewSpaceFit は、Outro の
         // 始まりから、この行き先の倍率へ向かう。
