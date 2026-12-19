@@ -334,3 +334,66 @@ unitypackage asset-store/FarlandSkiesCloudyCrown.unitypackage Assets/FarlandSkie
 unitypackage asset-store/FarlandSkiesCloudyCrown.unitypackage Assets/FarlandSkies/Skyboxes/CloudyCrown_05_Daybreak/Textures/CloudyCrown_Daybreak_Left.png
 unitypackage asset-store/FarlandSkiesCloudyCrown.unitypackage Assets/FarlandSkies/Skyboxes/CloudyCrown_05_Daybreak/Textures/CloudyCrown_Daybreak_Right.png
 unitypackage asset-store/FarlandSkiesCloudyCrown.unitypackage Assets/FarlandSkies/Skyboxes/CloudyCrown_05_Daybreak/Textures/CloudyCrown_Daybreak_Up.png
+# 3D箱の「読書中エモートセット【６モーション】」（BOOTH 8090468。素材リポジトリの booth/SOURCE.md。Item 86）。
+# モーション 6 本（Motion001〜006。体と本の骨を 1 本のクリップが動かす）、表情、本のプレハブ（Book_Red）と、それが参照する物。
+# 本の色は 7 色のマテリアルから入るたびに引くので、7 色のマテリアルとテクスチャをコピーする。ほかの色のプレハブ、VRChat のメニュー、
+# Animator Controller は使わない。
+unitypackage booth/3DHacoya_ReadingBook_Fullset.unitypackage Assets/3DHacoya/ReadingBookMotion/Motion/Motion001.anim
+unitypackage booth/3DHacoya_ReadingBook_Fullset.unitypackage Assets/3DHacoya/ReadingBookMotion/Motion/Motion002.anim
+unitypackage booth/3DHacoya_ReadingBook_Fullset.unitypackage Assets/3DHacoya/ReadingBookMotion/Motion/Motion003.anim
+unitypackage booth/3DHacoya_ReadingBook_Fullset.unitypackage Assets/3DHacoya/ReadingBookMotion/Motion/Motion004.anim
+unitypackage booth/3DHacoya_ReadingBook_Fullset.unitypackage Assets/3DHacoya/ReadingBookMotion/Motion/Motion005.anim
+unitypackage booth/3DHacoya_ReadingBook_Fullset.unitypackage Assets/3DHacoya/ReadingBookMotion/Motion/Motion006.anim
+unitypackage booth/3DHacoya_ReadingBook_Fullset.unitypackage Assets/3DHacoya/ReadingBookMotion/Motion/Face_Reading.anim
+unitypackage booth/3DHacoya_ReadingBook_Book.unitypackage Assets/3DHacoya/ReadingBookMotion/Book_Red.prefab
+unitypackage booth/3DHacoya_ReadingBook_Book.unitypackage Assets/3DHacoya/ReadingBookMotion/Book_Blue.prefab
+unitypackage booth/3DHacoya_ReadingBook_Book.unitypackage Assets/3DHacoya/ReadingBookMotion/FBX/Book.fbx
+unitypackage booth/3DHacoya_ReadingBook_Book.unitypackage Assets/3DHacoya/ReadingBookMotion/FBX/Book_Position.prefab
+unitypackage booth/3DHacoya_ReadingBook_Book.unitypackage Assets/3DHacoya/ReadingBookMotion/MaterialTexture/M_Book_Blue.mat
+unitypackage booth/3DHacoya_ReadingBook_Book.unitypackage Assets/3DHacoya/ReadingBookMotion/MaterialTexture/M_Book_Green.mat
+unitypackage booth/3DHacoya_ReadingBook_Book.unitypackage Assets/3DHacoya/ReadingBookMotion/MaterialTexture/M_Book_Pink.mat
+unitypackage booth/3DHacoya_ReadingBook_Book.unitypackage Assets/3DHacoya/ReadingBookMotion/MaterialTexture/M_Book_Purple.mat
+unitypackage booth/3DHacoya_ReadingBook_Book.unitypackage Assets/3DHacoya/ReadingBookMotion/MaterialTexture/M_Book_Red.mat
+unitypackage booth/3DHacoya_ReadingBook_Book.unitypackage Assets/3DHacoya/ReadingBookMotion/MaterialTexture/M_Book_SkyBlue.mat
+unitypackage booth/3DHacoya_ReadingBook_Book.unitypackage Assets/3DHacoya/ReadingBookMotion/MaterialTexture/M_Book_Yellow.mat
+unitypackage booth/3DHacoya_ReadingBook_Book.unitypackage Assets/3DHacoya/ReadingBookMotion/MaterialTexture/Tex_Book_Blue.png
+unitypackage booth/3DHacoya_ReadingBook_Book.unitypackage Assets/3DHacoya/ReadingBookMotion/MaterialTexture/Tex_Book_Green.png
+unitypackage booth/3DHacoya_ReadingBook_Book.unitypackage Assets/3DHacoya/ReadingBookMotion/MaterialTexture/Tex_Book_Pink.png
+unitypackage booth/3DHacoya_ReadingBook_Book.unitypackage Assets/3DHacoya/ReadingBookMotion/MaterialTexture/Tex_Book_Purple.png
+unitypackage booth/3DHacoya_ReadingBook_Book.unitypackage Assets/3DHacoya/ReadingBookMotion/MaterialTexture/Tex_Book_Red.png
+unitypackage booth/3DHacoya_ReadingBook_Book.unitypackage Assets/3DHacoya/ReadingBookMotion/MaterialTexture/Tex_Book_skyBlue.png
+unitypackage booth/3DHacoya_ReadingBook_Book.unitypackage Assets/3DHacoya/ReadingBookMotion/MaterialTexture/Tex_Book_Yellow.png
+# ちゃんまゆ工房の「【ギミック】食べるお菓子5種」（BOOTH 9159609。Item 86）。お菓子のプレハブ、メッシュ、マテリアル、テクスチャ、
+# かじる音とおかわりの音、かじった形の段（Stage0〜3）とおかわり（Refill）と種類（Kind_*）のクリップ。「？？？」（Party）の効果音、
+# VRChat のメニュー、Animator Controller、Editor の位置合わせは使わない。Party のパーティクルのマテリアルとテクスチャは、プレハブが参照し、
+# SceneBuilder.AddProp が、マテリアルが欠けた家具を止めるのでコピーする（Party の木そのものは、SceneBuilder.AddSnack が外す）。
+unitypackage booth/ChanmayuKobo_Gimmick_Sweets.unitypackage Assets/ChanmayuKobo/Gimmick_Sweets/Gimmick_Sweets.prefab
+unitypackage booth/ChanmayuKobo_Gimmick_Sweets.unitypackage Assets/ChanmayuKobo/Gimmick_Sweets/Models/Gimmick_Sweets.fbx
+unitypackage booth/ChanmayuKobo_Gimmick_Sweets.unitypackage Assets/ChanmayuKobo/Gimmick_Sweets/Materials/Gimmick_Sweets_Color.mat
+unitypackage booth/ChanmayuKobo_Gimmick_Sweets.unitypackage Assets/ChanmayuKobo/Gimmick_Sweets/Materials/Gimmick_Sweets_Crumbs1_P.mat
+unitypackage booth/ChanmayuKobo_Gimmick_Sweets.unitypackage Assets/ChanmayuKobo/Gimmick_Sweets/Materials/Gimmick_Sweets_Crumbs2_P.mat
+unitypackage booth/ChanmayuKobo_Gimmick_Sweets.unitypackage Assets/ChanmayuKobo/Gimmick_Sweets/Materials/Gimmick_Sweets_Crumbs3_P.mat
+unitypackage booth/ChanmayuKobo_Gimmick_Sweets.unitypackage Assets/ChanmayuKobo/Gimmick_Sweets/Materials/Gimmick_Sweets_Party_P.mat
+unitypackage booth/ChanmayuKobo_Gimmick_Sweets.unitypackage Assets/ChanmayuKobo/Gimmick_Sweets/Textures/Gimmick_Sweets_Color.png
+unitypackage booth/ChanmayuKobo_Gimmick_Sweets.unitypackage Assets/ChanmayuKobo/Gimmick_Sweets/Textures/Gimmick_Sweets_Crumbs1.png
+unitypackage booth/ChanmayuKobo_Gimmick_Sweets.unitypackage Assets/ChanmayuKobo/Gimmick_Sweets/Textures/Gimmick_Sweets_Crumbs2.png
+unitypackage booth/ChanmayuKobo_Gimmick_Sweets.unitypackage Assets/ChanmayuKobo/Gimmick_Sweets/Textures/Gimmick_Sweets_Crumbs3.png
+unitypackage booth/ChanmayuKobo_Gimmick_Sweets.unitypackage Assets/ChanmayuKobo/Gimmick_Sweets/Textures/Gimmick_Sweets_Party.png
+unitypackage booth/ChanmayuKobo_Gimmick_Sweets.unitypackage Assets/ChanmayuKobo/Gimmick_Sweets/Sounds/Gimmick_Sweets_Sweets_Bite.wav
+unitypackage booth/ChanmayuKobo_Gimmick_Sweets.unitypackage Assets/ChanmayuKobo/Gimmick_Sweets/Sounds/Gimmick_Sweets_Sweets_Pop.wav
+unitypackage booth/ChanmayuKobo_Gimmick_Sweets.unitypackage Assets/ChanmayuKobo/Gimmick_Sweets/Animation/Gimmick_Sweets_Stage0.anim
+unitypackage booth/ChanmayuKobo_Gimmick_Sweets.unitypackage Assets/ChanmayuKobo/Gimmick_Sweets/Animation/Gimmick_Sweets_Stage1.anim
+unitypackage booth/ChanmayuKobo_Gimmick_Sweets.unitypackage Assets/ChanmayuKobo/Gimmick_Sweets/Animation/Gimmick_Sweets_Stage2.anim
+unitypackage booth/ChanmayuKobo_Gimmick_Sweets.unitypackage Assets/ChanmayuKobo/Gimmick_Sweets/Animation/Gimmick_Sweets_Stage3.anim
+unitypackage booth/ChanmayuKobo_Gimmick_Sweets.unitypackage Assets/ChanmayuKobo/Gimmick_Sweets/Animation/Gimmick_Sweets_Refill.anim
+unitypackage booth/ChanmayuKobo_Gimmick_Sweets.unitypackage Assets/ChanmayuKobo/Gimmick_Sweets/Animation/Gimmick_Sweets_Kind_Banana.anim
+unitypackage booth/ChanmayuKobo_Gimmick_Sweets.unitypackage Assets/ChanmayuKobo/Gimmick_Sweets/Animation/Gimmick_Sweets_Kind_Candy.anim
+unitypackage booth/ChanmayuKobo_Gimmick_Sweets.unitypackage Assets/ChanmayuKobo/Gimmick_Sweets/Animation/Gimmick_Sweets_Kind_Cookie.anim
+unitypackage booth/ChanmayuKobo_Gimmick_Sweets.unitypackage Assets/ChanmayuKobo/Gimmick_Sweets/Animation/Gimmick_Sweets_Kind_Daifuku.anim
+unitypackage booth/ChanmayuKobo_Gimmick_Sweets.unitypackage Assets/ChanmayuKobo/Gimmick_Sweets/Animation/Gimmick_Sweets_Kind_Donut.anim
+# きなこ置き場の「【Kirisame専用】AFKモーション06‗寝落ちゲーム」（BOOTH 8692203。Item 86）。あぐらで座ってうとうとする Humanoid のクリップ。
+# ゲーム機のモデルは商品に含まれない（キリサメ本体の商品の物）ので、プレハブ、Animator Controller、VRChat のメニューは使わない。
+unitypackage booth/Kirisame_AFK001.unitypackage Assets/Kinako'sBox/Kirisame_AFK001/Animator/Kirisame_AFK001.anim
+# ゲーム機のモデルは、MBlender3d の無料の「ゲーム機」（BOOTH 4580045）で代える。利用規約でクレジット「MBlender3d」の記載が必須で、
+# データを他者に渡すことは禁止なので、素材リポジトリに置く（LICENSES.md にクレジットを書いてある）。
+file booth/MBlender3d_GameConsole/game.fbx Assets/MBlender3d/GameConsole/game.fbx
