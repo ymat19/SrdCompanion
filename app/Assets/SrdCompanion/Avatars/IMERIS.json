@@ -88,6 +88,8 @@
       "facialRenames": [{ "before": "照れ", "after": "頬染め" }],
       "prefab": "Assets/VRSuya/More-AFK/Phone/Prefab/VRSuya_More-AFK_Phone_IMERIS.prefab",
       "props": ["RightHand", "Offset"],
+      "placement": { "yaw": -45 },
+      "framing": { "width": 1.15, "top": 0.98 },
       "materialSets": [
         {
           "renderer": "Offset/BeanBag/BeanBag",
@@ -133,6 +135,7 @@
       "releaseLookAt": true,
       "loopFace": "Sleep",
       "lying": true,
+      "placement": { "lift": 0.46 },
       "transitions": {
         "enter": 0.5,
         "introExitTime": 0.7,

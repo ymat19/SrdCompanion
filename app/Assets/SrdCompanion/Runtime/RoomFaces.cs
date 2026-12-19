@@ -27,6 +27,8 @@ namespace SrdCompanion
         [SerializeField] float cabinScale = 0.83f;
         // 窓の壁から手前の壁の内側の面までの奥行き（cabin の座標、m）。
         [SerializeField] float cabinDepth = 6.1f;
+        // 寝るアクティビティの間だけ出すベッド（AvatarPlacement.ShowBed）。立つ場所の窓の前には、アバターがいるので常設しない。
+        [SerializeField] Transform sleepBed;
         // 寝室のランプの電球の位置。夜のランプの光は、ここから出す。
         [SerializeField] Transform lampSource;
         // 夜のランプの強さ（時刻が夜のときの Light.intensity）。
@@ -66,6 +68,16 @@ namespace SrdCompanion
 
         // 寝室を、窓の中心をアバターの真後ろの壁の面（奥の壁と同じ位置）に、床を立つ床に重ねて置く。cabin は奥へ向かう向き（-Z）に
         // 窓があるので、180 度回して、見る人の側（-Z）へ部屋が広がるようにする。奥の壁と床の面は、寝室の壁と床が代わるので隠す。
+        // ベッドを、床の中心 center（世界の座標）に、rotation（頭の端が -Z の向きを、世界の向きに直したもの）で出す。大きさは寝室と同じ。
+        public void ShowBed(bool show, Vector3 center, Quaternion rotation)
+        {
+            if (sleepBed == null) return;
+            sleepBed.gameObject.SetActive(show);
+            if (!show) return;
+            sleepBed.SetPositionAndRotation(new Vector3(center.x, center.y, center.z), rotation);
+            sleepBed.localScale = Vector3.one * cabinScale;
+        }
+
         void PlaceCabin(Vector3 litMin, Vector3 litMax)
         {
             if (cabin == null) return;

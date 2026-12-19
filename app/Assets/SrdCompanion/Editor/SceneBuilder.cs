@@ -126,6 +126,11 @@ namespace SrdCompanion.Editor
             // srdManager の顔の追跡で人がいるかを検出する。
             var proactive = avatar.AddComponent<ProactiveSpeech>();
             Set(proactive, ("aiAvatar", aiAvatar), ("dialogProcessor", dialogProcessor), ("listener", listener), ("srdManager", srdManager), ("screen", screen), ("routine", routine));
+            // 寝る間とスマホの間の、アバターのルートの姿勢（IMERIS.json の placement）。SrdViewSpaceFit は、立っていた姿勢をここから受ける。
+            var placement = avatar.AddComponent<AvatarPlacement>();
+            Set(placement, ("profile", settings.Profile), ("activity", activity), ("bedActivityId", bedMeasure.activity), ("bedCenter", bedMeasure.center), ("bedYaw", bedMeasure.yaw));
+            Set(fit, ("placement", placement));
+            UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, placement.Setup);
             UnityEventTools.AddPersistentListener(srdSwitch.ConnectionChanged, screen.OnDisplayConnectionChanged);
             UnityEventTools.AddPersistentListener(srdSwitch.ConnectionChanged, fit.OnDisplayConnectionChanged);
             Set(screen, ("fit", fit));
@@ -229,6 +234,9 @@ namespace SrdCompanion.Editor
         // ELF-MN1 の表示は Sony の SRD プラグインの PortraitSRDisplayManager に任せる（同梱の Quickstart のとおり、プレハブを
         // そのまま置く）。接続はサンプルと同じく手で行うので IsAutoConnectEnabled を切り、つながるまでは無効にしておく
         // （SrdDisplaySwitch）。アバターの大きさと位置は、読み込まれたときに SrdViewSpaceFit が View Space に合わせる。
+        // 寝るアクティビティの体の中心とベッドの向き（MeasureAvatar の結果。AvatarPlacement に渡す）。
+        static (string activity, Vector3 center, float yaw) bedMeasure;
+
         static (SRD.Core.PortraitSRDManager, SrdDisplaySwitch, SrdViewSpaceFit, SeatParts) AddSpatialRealityDisplay(Camera camera, Settings settings, AvatarActivity activity, ScreenRoom screenRoom)
         {
             var srdPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(SrdManagerPrefabPath)
@@ -251,6 +259,7 @@ namespace SrdCompanion.Editor
             var fit = new GameObject(nameof(SrdViewSpaceFit)).AddComponent<SrdViewSpaceFit>();
             var (furniture, seatPoint) = AddFurniture(settings);
             var measured = MeasureAvatar(settings, furniture, seatPoint);
+            bedMeasure = (measured.BedActivity, measured.BedCenter, measured.BedYaw);
             // 家具の根は、SrdViewSpaceFit が、座るアクティビティの間だけ有効にする。
             furniture.gameObject.SetActive(false);
             var room = AddRoom(srdManager);
@@ -389,12 +398,12 @@ namespace SrdCompanion.Editor
                 return instance;
             }
             // 位置と向きは、PFB_Building_Full の寝室の置き方（床の高さ 0.11 m）。ベッドサイドのテーブルとランプと椅子は、窓の中心
-            // （CabinAnchorX）の正面のアバターの立つ場所を空けるため、窓の中心の左へ動かした位置にする。ラグはアバターの足元に敷く。
-            Place("PFB_Building_Base", Vector3.zero, 0f);
-            Place("PFB_Bed", new Vector3(2.84f, 0.11f, -8.19f), 0f);
+            // （CabinAnchorX）の正面のアバターの立つ場所を空けるため、窓の中心の左右へ動かした位置にする。ラグはアバターの足元に敷く。
+            var shellObject = Place("PFB_Building_Base", Vector3.zero, 0f);
+            TrimShell(shellObject.GetComponent<MeshFilter>());
             Place("PFB_BedsideTable", new Vector3(0.17f, 0.11f, -9.08f), 0f);
             var lampSource = Place("PFB_Lamp", new Vector3(0.16f, 0.62f, -9.12f), 23f).transform;
-            Place("PFB_BedroomSofa", new Vector3(-0.91f, 0.13f, -8.83f), 123f);
+            Place("PFB_BedroomSofa", new Vector3(3.4f, 0.13f, -8.83f), 237f);
             Place("PFB_Carpet", new Vector3(CabinAnchorX, 0.12f, CabinWallZ + 1.0f), 0f);
             foreach (var renderer in cabin.GetComponentsInChildren<Renderer>(true))
             {
@@ -406,12 +415,64 @@ namespace SrdCompanion.Editor
             // 寝室の当たり判定は、アバターへのタップの Raycast（AvatarTouch）を遮るので外す。反射プローブとライトプローブも使わない。
             foreach (var collider in cabin.GetComponentsInChildren<Collider>(true)) UnityEngine.Object.DestroyImmediate(collider);
             foreach (var probe in cabin.GetComponentsInChildren<ReflectionProbe>(true)) UnityEngine.Object.DestroyImmediate(probe.gameObject);
+            // 寝るアクティビティの間だけ出すベッド（アバターの真下。AvatarPlacement.ShowBed）。
+            var bed = (GameObject)PrefabUtility.InstantiatePrefab(AssetDatabase.LoadAssetAtPath<GameObject>(CabinPrefabs + "PFB_Bed.prefab")
+                ?? throw new InvalidOperationException($"寝室のプレハブ {CabinPrefabs}PFB_Bed.prefab を読めない"), room.transform);
+            bed.name = "SleepBed";
+            foreach (var renderer in bed.GetComponentsInChildren<Renderer>(true))
+            {
+                renderer.gameObject.layer = furnitureLayer;
+                renderer.lightProbeUsage = UnityEngine.Rendering.LightProbeUsage.CustomProvided;
+            }
+            foreach (var collider in bed.GetComponentsInChildren<Collider>(true)) UnityEngine.Object.DestroyImmediate(collider);
+            bed.SetActive(false);
             cabin.SetParent(room.transform, false);
             Set(room,
+                ("sleepBed", bed.transform),
                 ("cabin", cabin),
                 ("cabinAnchor", new Vector3(CabinAnchorX, CabinFloorY, CabinWallZ)),
                 ("lampSource", lampSource));
         }
+
+        // 寝室の天井と梁、寝室の手前（寝室の外の廊下と居間）の三角形を、メッシュから外す。端末の画面と ELF-MN1 のカメラは、寝室の外の上と手前に
+        // あり、残すと、天井の梁が画面を斜めに横切り、天井の裏が映った。外した跡は、窓の外と同じ空（Skybox）が映る。
+        // 三角形の重心の高さが CabinCeilingY より上か、重心が寝室の手前の壁より手前（z が CabinFrontZ より大きい）なら外す。
+        const float CabinCeilingY = 2.7f;
+        const float CabinFrontZ = -3.0f;
+
+        static void TrimShell(MeshFilter filter)
+        {
+            var source = filter.sharedMesh;
+            var path = AssetDatabase.GetAssetPath(source);
+            // FBX のメッシュは、Read/Write が切れていると、頂点を読めない。
+            if (!source.isReadable && AssetImporter.GetAtPath(path) is ModelImporter importer)
+            {
+                importer.isReadable = true;
+                importer.SaveAndReimport();
+                source = AssetDatabase.LoadAllAssetsAtPath(path).OfType<Mesh>().First(m => m.name == source.name);
+            }
+            var vertices = source.vertices;
+            var trimmed = UnityEngine.Object.Instantiate(source);
+            trimmed.name = "CabinShell";
+            var removed = 0;
+            for (var sub = 0; sub < source.subMeshCount; sub++)
+            {
+                var triangles = source.GetTriangles(sub);
+                var kept = new System.Collections.Generic.List<int>(triangles.Length);
+                for (var t = 0; t < triangles.Length; t += 3)
+                {
+                    var centroid = (vertices[triangles[t]] + vertices[triangles[t + 1]] + vertices[triangles[t + 2]]) / 3f;
+                    if (centroid.y > CabinCeilingY || centroid.z > CabinFrontZ) { removed++; continue; }
+                    kept.AddRange(new[] { triangles[t], triangles[t + 1], triangles[t + 2] });
+                }
+                trimmed.SetTriangles(kept, sub);
+            }
+            AssetDatabase.CreateAsset(trimmed, GeneratedDirectory + "/CabinShell" + (cabinShellCount++) + ".asset");
+            filter.sharedMesh = trimmed;
+            Debug.Log($"[SceneBuilder] 寝室のメッシュから三角形 {removed} 枚を外した（残り {trimmed.triangles.Length / 3} 枚）");
+        }
+
+        static int cabinShellCount;
 
         static RoomFaces AddRoom(SRD.Core.PortraitSRDManager srdManager)
         {
@@ -656,6 +717,10 @@ namespace SrdCompanion.Editor
             public float[] FramingWidth = Array.Empty<float>();
             public float[] FramingTop = Array.Empty<float>();
             public Bounds[] PropLoopExtents = Array.Empty<Bounds>();
+            // 寝るアクティビティ（lying）の id と、体の中心と、ベッドの向き（AvatarPlacement のベッド）。
+            public string BedActivity = "";
+            public Vector3 BedCenter;
+            public float BedYaw;
         }
 
         static Measured MeasureAvatar(Settings settings, Transform furniture, Transform seatPoint)
@@ -722,9 +787,17 @@ namespace SrdCompanion.Editor
                         {
                             // AnimatorBuilder の状態は、パラメーターが自分の値と違うと出ていく遷移を持つ。MeasureSeated が、パラメーターを
                             // アクティビティの値にしてから数える。
+                            // placement のあるアクティビティは、その姿勢（床からの高さと向き）にアバターのルートを置いて数える。
+                            var placed = new GameObject("MeasurePlacement").transform;
+                            placed.SetParent(origin, false);
+                            if (a.placement != null)
+                            {
+                                placed.localPosition = new Vector3(a.placement.x, a.placement.lift, a.placement.z);
+                                placed.localRotation = Quaternion.Euler(0f, a.placement.yaw, 0f);
+                            }
                             var result = a.seated
                                 ? SrdViewSpaceFit.MeasureSeated(instance.gameObject, furniture, seatPoint, states, new[] { a.LoopState })
-                                : SrdViewSpaceFit.MeasureSeated(instance.gameObject, origin, origin, states, new[] { a.LoopState });
+                                : SrdViewSpaceFit.MeasureSeated(instance.gameObject, origin, placed, states, new[] { a.LoopState });
                             measured.Extents[i] = result.bounds;
                             measured.LoopExtents[i] = result.poseBounds;
                             // 横になる Loop は、頭の側の端から膝（左右の LowerLeg の骨の中ほど）までを範囲にする。脚の先は窓の横へ出る
@@ -737,11 +810,16 @@ namespace SrdCompanion.Editor
                             }
                             if (a.lying)
                             {
-                                var (lo, hi) = result.head.x > result.knees.x ? (result.knees.x, result.poseBounds.max.x) : (result.poseBounds.min.x, result.knees.x);
+                                // 横になった姿勢は、頭の端から足先まで全部を範囲にする（Item 86。膝までにすると、足先が端末の画面から切れた）。
+                                var (lo, hi) = (result.poseBounds.min.x, result.poseBounds.max.x);
                                 var loop = new Bounds();
                                 loop.SetMinMax(new Vector3(lo, result.poseBounds.min.y, result.poseBounds.min.z), new Vector3(hi, result.poseBounds.max.y, result.poseBounds.max.z));
                                 measured.LoopExtents[i] = loop;
-                                Debug.Log($"[SRD] {a.id} の Loop の範囲を頭から膝までにした: x {lo:F3}〜{hi:F3}（頭 {result.head.x:F3}、膝 {result.knees.x:F3}）");
+                                // ベッドは、頭から足先までの中心に置く。頭の端は、ベッドのモデルの -Z。
+                                measured.BedActivity = a.id;
+                                measured.BedCenter = result.poseBounds.center;
+                                measured.BedYaw = result.head.x > result.knees.x ? -90f : 90f;
+                                Debug.Log($"[SRD] {a.id} の Loop の範囲を頭から足先までにした: x {lo:F3}〜{hi:F3}（頭 {result.head.x:F3}、膝 {result.knees.x:F3}）");
                             }
                             // 部屋の壁を置くために、家具と小道具の Loop の間の範囲も数える（Item 74 の設計の 5 節）。家具の木をアバターの
                             // ルートの直下に置き、同期レイヤーで動かしたまま、アバターと合わせて数える。缶のように Constraint で手に付く
@@ -759,7 +837,7 @@ namespace SrdCompanion.Editor
                                 {
                                     var withProp = a.seated
                                         ? SrdViewSpaceFit.MeasureSeated(instance.gameObject, furniture, seatPoint, states, new[] { a.LoopState })
-                                        : SrdViewSpaceFit.MeasureSeated(instance.gameObject, origin, origin, states, new[] { a.LoopState });
+                                        : SrdViewSpaceFit.MeasureSeated(instance.gameObject, origin, placed, states, new[] { a.LoopState });
                                     measured.PropLoopExtents[i] = withProp.poseBounds;
                                     Debug.Log($"[SRD] {a.id} の Loop の範囲（家具と小道具を含む）: {withProp.poseBounds.size:F3} m（最小 {withProp.poseBounds.min:F3}、最大 {withProp.poseBounds.max:F3}）");
                                 }

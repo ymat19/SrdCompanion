@@ -71,6 +71,8 @@ namespace SrdCompanion
         [SerializeField] Bounds[] activityPropLoopExtents = System.Array.Empty<Bounds>();
 
         [SerializeField] AvatarActivity activity;
+        // 寝る間とスマホの間に、アバターのルートを動かす（AvatarPlacement）。立っていた姿勢は、動かした分を戻した値にする。
+        [SerializeField] AvatarPlacement placement;
 
         // 端末の画面の部屋。screenPresence は PortraitSRDManager とその Presence に当たり（向きと倍率）、子に部屋と見る人を置く。
         [SerializeField] Transform screenPresence;
@@ -483,7 +485,7 @@ namespace SrdCompanion
         (Vector3 position, Quaternion rotation) StandingPose()
         {
             if (seat == null) avatar.TryGetComponent(out seat);
-            if (seat == null || !seat.constraintActive) return (avatar.position, avatar.rotation);
+            if (seat == null || !seat.constraintActive) return placement != null ? placement.StandingPose() : (avatar.position, avatar.rotation);
             var position = seat.translationAtRest;
             var rotation = Quaternion.Euler(seat.rotationAtRest);
             var parent = avatar.parent;

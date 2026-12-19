@@ -77,6 +77,10 @@ namespace SrdCompanion
             public float loopDrop;
             // true なら、アバターのルートを椅子の SeatPoint に置く（AvatarSeat）。
             public bool seated;
+            // Loop の間だけ、アバターのルートを、ルートの座標で x、z だけ動かし、y（床からの高さ）を lift だけ上げ、yaw（度）だけ回す
+            // （AvatarPlacement）。寝る間はベッドの高さに上げ（lift）、スマホは、顔がスマホに隠れない向きへ回す（yaw）。SceneBuilder は、
+            // この姿勢で範囲を数える。
+            public Placement placement;
             // true なら、LookAtIK の重みを 0 にし、頭と背骨をクリップのままにする（AvatarLookAt）。
             public bool releaseLookAt;
             // Loop の間だけ出す表情（faces の名前。AvatarRoutine）。
@@ -110,6 +114,15 @@ namespace SrdCompanion
         // work の Loop は、座った頭の上端をパネルの上の辺へ近づけるまで寄り、幅は枠に収めない（机と椅子の左右はパネルの外へ出る）。
         // 見る人の目がいつも箱の上の面より上にあるので、頭がパネルの中ほどにあると見下ろす角が約 23 度になり、前へ傾いた頭の前髪が
         // 顔を隠す。頭を上の辺へ近づけると約 12 度になる。Chill with You と Spirit City の、頭の高さの構図に倣った経験値で、出典の数値は無い。
+        [Serializable]
+        public sealed class Placement
+        {
+            public float x;
+            public float z;
+            public float yaw;
+            public float lift;
+        }
+
         [Serializable]
         public sealed class Framing
         {
