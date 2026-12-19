@@ -231,7 +231,7 @@ namespace SrdCompanion.Editor
             var empty = machine.AddState("Empty");
             empty.writeDefaultValues = false;
             machine.defaultState = empty;
-            controller.AddLayer(new AnimatorControllerLayer { name = DozeLayerName, defaultWeight = 1f, avatarMask = mask, stateMachine = machine });
+            controller.AddLayer(new AnimatorControllerLayer { name = DozeLayerName, defaultWeight = 0f, avatarMask = mask, stateMachine = machine });
             foreach (var (name, source) in new[] { (AnimatorBuilderNames.DozeLight, doze.sleeping50), (AnimatorBuilderNames.DozeDeep, doze.sleeping100), (AnimatorBuilderNames.WakeLight, doze.wakeUp50), (AnimatorBuilderNames.WakeDeep, doze.wakeUp100) })
             {
                 var state = machine.AddState(name);

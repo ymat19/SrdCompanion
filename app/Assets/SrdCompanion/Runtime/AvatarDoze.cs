@@ -40,6 +40,7 @@ namespace SrdCompanion
             settings = AvatarProfile.Parse(profile.text).doze;
             animator = avatar.GetComponent<Animator>();
             layer = settings.Has ? animator.GetLayerIndex(AnimatorBuilderNames.DozeLayerName) : -1;
+            if (layer >= 0) animator.SetLayerWeight(layer, 0f);
             Debug.Log($"[AvatarDoze] レイヤー {layer}（確率 {settings.chance:P0}、開始 {settings.startMin}〜{settings.startMax} 倍、目を閉じるまで {settings.deepMinMinutes}〜{settings.deepMaxMinutes} 分）");
         }
 
@@ -67,16 +68,27 @@ namespace SrdCompanion
                     stateTime += deltaTime;
                     if (stateTime >= deepAt) Enter(State.Deep);
                     break;
-                case State.Waking:
-                    stateTime += deltaTime;
-                    if (stateTime >= WakeSeconds)
-                    {
-                        animator.CrossFadeInFixedTime("Empty", FadeSeconds, layer);
-                        Current = State.Awake;
-                        Debug.Log("[AvatarDoze] 起きた");
-                    }
-                    break;
             }
+        }
+
+        // Waking は Tick ではなくここで進める。会話で Sleep のモードを出ると AvatarRoutine.Update が Tick を呼ばなくなり、WakeUp が最後まで進まないため。
+        // Doze レイヤーの weight は、起きている間は 0 にしておき、WakeUp が終わってから 0.15 秒で 0 に下げる（VRSuya の FX レイヤーの
+        // WakeUp → Idle の遷移と同じ長さ）。WakeUp の最後のキーは、ウィンク２などが目を閉じた値（100）で、Write Defaults がオフの
+        // Empty はその値を書き続ける（目が閉じたままになる）。VRSuya は Write Defaults がオンの Idle で既定値に戻しているが、
+        // このプロジェクトでは AFK Facial レイヤー（phone の表情のクリップ）も同じ BlendShape を動かすので、Write Defaults がオンの
+        // Empty を置くと、その値を既定値で上書きしかねない。そのため Empty は変えず、weight で Doze レイヤーの影響を消す。
+        const float BlendOutSeconds = 0.15f;
+        void Update()
+        {
+            if (layer < 0 || Current != State.Waking) return;
+            stateTime += Time.deltaTime;
+            if (stateTime < WakeSeconds) return;
+            var w = 1f - (stateTime - WakeSeconds) / BlendOutSeconds;
+            animator.SetLayerWeight(layer, Mathf.Max(0f, w));
+            if (w > 0f) return;
+            animator.Play("Empty", layer);
+            Current = State.Awake;
+            Debug.Log("[AvatarDoze] 起きた");
         }
 
         // 話しかけられたとき、アクティビティが終わるとき、集中に入るときに呼ぶ。強さに合わせた WakeUp を再生してから、表情を戻す。
@@ -99,6 +111,7 @@ namespace SrdCompanion
             if (next == State.Light)
             {
                 deepAt = UnityEngine.Random.Range(settings.deepMinMinutes, Mathf.Max(settings.deepMinMinutes, settings.deepMaxMinutes)) * 60f;
+                animator.SetLayerWeight(layer, 1f);
                 animator.CrossFadeInFixedTime(AnimatorBuilderNames.DozeLight, FadeSeconds, layer);
                 Debug.Log($"[AvatarDoze] うとうとし始めた（50）。{deepAt:F0} 秒後に目を閉じる");
             }
