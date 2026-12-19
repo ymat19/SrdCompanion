@@ -63,10 +63,15 @@ FILES_DIR = os.environ.get("RELAY_FILES") or str(Path(workdir).parent / "files")
 MEMORY_DIR = os.path.join(FILES_DIR, "memory")
 os.makedirs(MEMORY_DIR, exist_ok=True)
 MEMORY_STATE = Path(FILES_DIR).parent / "memory-state.json"
-MEMORY_TOOLS = ["Read", "Write", "Edit", "Glob", "Grep"]
+MEMORY_TOOLS = ["Read", "Write", "Edit", "Glob", "Grep", "Bash"]
 # allowed_tools の path は、// で始めると絶対パスになる（Claude Code の Permissions）。Write は Edit の rule に、Glob と Grep は
 # Read の rule に従う。許可の無いツールは、承認を求める相手がいないので拒否される。
-MEMORY_ALLOWED = [f"Read(/{FILES_DIR}/**)", f"Edit(/{FILES_DIR}/**)"]
+MEMORY_ALLOWED = [f"Read(/{FILES_DIR}/**)", f"Edit(/{FILES_DIR}/**)", f"Bash(rm {FILES_DIR}/*)"]
+# 記憶を消すための Bash。OpenCode は shell の rm で消す（home-memory は専用のツールを持たない）。allowed_tools の Bash の rule は、
+# * が空白にも一致するので、rm /data/files/memory/a /data/workdir/b のように、後ろの引数を /data/files の外にできた
+# （2026-12-19 に、コンテナで /data/workdir のファイルが消えるのを確認した）。引数の範囲は rule で限れないので、
+# PreToolUse フック（guard_memory_bash）で、rm と、/data/files の下のパスだけに限る。
+MEMORY_RM = re.compile(r"rm(?: +-[rRf]+)* +[\w./*?-]+(?: +[\w./*?-]+)*")
 MAINTENANCE_INTERVAL_SEC = 60 * 60
 MAINTENANCE_DAY_MS = 24 * 60 * 60 * 1000
 MAINTENANCE_TIMEOUT_SEC = 15 * 60
@@ -183,6 +188,26 @@ def mark(session: str | None, conversation: str) -> None:
         logger.exception("failed to tag a session")
 
 
+def memory_rm_allowed(command: str) -> bool:
+    """コマンドが rm だけで、引数のパスを realpath で解決すると、すべて FILES_DIR の下にあるか。"""
+    if not MEMORY_RM.fullmatch(command.strip()):
+        return False
+    paths = [a for a in command.split()[1:] if not a.startswith("-")]
+    root = os.path.realpath(FILES_DIR) + os.sep
+    return bool(paths) and all(os.path.realpath(p).startswith(root) for p in paths)
+
+
+async def guard_memory_bash(hook_input, tool_use_id, context) -> dict:
+    if memory_rm_allowed(hook_input["tool_input"].get("command", "")):
+        return {}
+    logger.info("memory: denied a Bash command")
+    return {"hookSpecificOutput": {
+        "hookEventName": "PreToolUse",
+        "permissionDecision": "deny",
+        "permissionDecisionReason": f"Bash は、{FILES_DIR} の下のファイルを rm で消すときだけ使える。",
+    }}
+
+
 def conversation_options() -> dict:
     """RESEARCH_OPTIONS に、記憶のツールを足したもの。
 
@@ -234,9 +259,10 @@ async def connect(system: str, model: str, resume: str | None = None, persist: b
         add_dirs=[FILES_DIR],
         **conversation_options(),
         hooks={
-            "PreToolUse": [HookMatcher(hooks=[limit_research])],
-            "PostToolUseFailure": [HookMatcher(hooks=[log_failure])],
-        } if research_mode else None,
+            "PreToolUse": [HookMatcher(matcher="Bash", hooks=[guard_memory_bash]),
+                           *([HookMatcher(hooks=[limit_research])] if research_mode else [])],
+            **({"PostToolUseFailure": [HookMatcher(hooks=[log_failure])]} if research_mode else {}),
+        },
         include_partial_messages=True,
         verbatim_prompts=True,
         cwd=workdir,
@@ -638,6 +664,7 @@ async def run_maintenance() -> None:
         tools=MEMORY_TOOLS,
         allowed_tools=MEMORY_ALLOWED,
         add_dirs=[FILES_DIR],
+        hooks={"PreToolUse": [HookMatcher(matcher="Bash", hooks=[guard_memory_bash])]},
         verbatim_prompts=True,
         cwd=FILES_DIR,
         extra_args={"no-session-persistence": None},

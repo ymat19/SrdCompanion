@@ -506,7 +506,8 @@ list_sessions でタグを探す時間は、セッション数に比例した（
 |---|---|
 | 保存場所 | relay のボリューム sessions の /data/files/memory/。Markdown のファイルを、Claude が Read、Write、Edit、Glob、Grep で読み書きする。DB と埋め込みは使わない |
 | 読み込み | 自動では読み込まない。relay.py の connect() が、システムプロンプトの末尾に、OpenCode の `<available_references>` と同じ形式でディレクトリと使い方を足す。Claude が必要なときに自分で読む。`system` 引数の値は変えない（Conversations と Pool が、プロセスを使い回すかの比較に使うため） |
-| 許可 | allowed_tools は `Read(//data/files/**)` と `Edit(//data/files/**)` だけである。Write は Edit の rule に、Glob と Grep は Read の rule に従う。/data/files の外は拒否される |
+| 許可 | allowed_tools は `Read(//data/files/**)`、`Edit(//data/files/**)`、`Bash(rm /data/files/*)` だけである。Write は Edit の rule に、Glob と Grep は Read の rule に従う。/data/files の外は拒否される |
+| 消す | OpenCode と同じく、Claude が Bash の `rm` でファイルごと消し、Edit で 1 つの事実だけを消す。Bash の rule の `*` は空白にも一致し、`rm /data/files/memory/a /data/workdir/b` が通ったので、PreToolUse フック（guard_memory_bash）が、コマンドが `rm` だけで、引数の realpath がすべて /data/files の下のときだけ許可する |
 | 調べ物の身振り | 記憶のツールでは `RESEARCHING` を返さない。調べ物の身振りと前置きは、Web を調べるツールだけに出す |
 | 整理 | relay の lifespan が、1 時間ごとに run_maintenance() を実行する。/data/memory-state.json の `last` から 1 日以上たっていれば、その後に更新された会話（最大 100 件。user と assistant の text だけ）を Claude に渡し、記憶のファイルを整理させる。初回は `last` を記録するだけである。`last` は、整理が成功したあとに進める。整理の会話は保存しない |
 
