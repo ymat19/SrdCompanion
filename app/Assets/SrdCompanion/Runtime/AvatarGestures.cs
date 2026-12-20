@@ -64,9 +64,32 @@ namespace SrdCompanion
         }
 
         Animator animator;
+        // 解析した時点で Outro が終わるまでの秒を足す対象にした身振り。ModelController が BaseParam に書いた（再生が始まった）時点で、
+        // その時点の秒に長さを延ばす。文は解析されてから、前の文を話し終えるまでキューで待つので、解析した時点の秒を足すと、
+        // 再生する時点で Outro が終わっていても、身振りがその秒だけ長く続く。
+        readonly System.Collections.Generic.List<(ChatdollKit.Model.Animation animation, float baseDuration, bool toTag, float parsedAt)> extending = new();
+        int lastBaseParam = int.MinValue;
         // Outro の最中に research を受けた会話の、tag のアクティビティの id。会話が終わっても、その Intro を最後まで再生するまで待機に戻さない。
         string pendingTagIntro;
         float pendingTagDeadline;
+
+        void Update()
+        {
+            if (extending.Count == 0 || animator == null) return;
+            var current = animator.GetInteger(AnimatorBuilderNames.ParameterName);
+            var changed = current != lastBaseParam;
+            lastBaseParam = current;
+            for (var i = extending.Count - 1; i >= 0; i--)
+            {
+                var (animation, baseDuration, toTag, parsedAt) = extending[i];
+                if (Time.realtimeSinceStartup - parsedAt > 120f) { extending.RemoveAt(i); continue; }
+                if (!changed || current != animation.ParameterValue) continue;
+                var extra = SecondsUntilOutroEnds(toTag);
+                animation.Duration = baseDuration + extra;
+                extending.RemoveAt(i);
+                Debug.Log($"[AvatarGestures] 再生が始まったので、長さに Outro が終わるまでの {extra:F1} 秒を足した（{activity.Current.id} {activity.CurrentPhase}）");
+            }
+        }
 
         public void Register(GameObject avatar)
         {
@@ -149,9 +172,12 @@ namespace SrdCompanion
                 {
                     request.StartIdlingOnEnd = false;
                 }
-                // ベースのレイヤーの身振りは、Outro が終わるまでの秒を足した長さにして渡す。
-                if (item.Data is AnimatedVoiceRequest extending)
-                    foreach (var voice in extending.AnimatedVoices)
+                // ベースのレイヤーの身振りは、再生が始まった時点で、Outro が終わるまでの秒を足した長さにする（Update）。解析した時点で
+                // 足す対象になった項目は、話し終えたあとの待ちを延ばさないよう、StartIdlingOnEnd を下ろす。ModelController.AnimatedSay は、
+                // StartIdlingOnEnd が立った項目では、話し終えたあと、身振りの残りの長さだけ待ち、次の文が始まらない。待機への戻りは、
+                // 次の身振り、上の OnEndAsync、登録した長さのどれかが受け持つ（research と同じ）。
+                if (item.Data is AnimatedVoiceRequest toExtend)
+                    foreach (var voice in toExtend.AnimatedVoices)
                         for (var i = 0; i < voice.Animations.Count; i++)
                         {
                             var animation = voice.Animations[i];
@@ -159,8 +185,11 @@ namespace SrdCompanion
                             var isTag = held.Contains(NameOf(animation));
                             var extra = SecondsUntilOutroEnds(isTag);
                             if (extra <= 0f) continue;
-                            voice.Animations[i] = new ChatdollKit.Model.Animation(animation.ParameterKey, animation.ParameterValue, animation.Duration + extra);
-                            Debug.Log($"[AvatarGestures] {NameOf(animation)} の長さに、Outro が終わるまでの {extra:F1} 秒を足した（{activity.Current.id} {activity.CurrentPhase}）");
+                            var replaced = new ChatdollKit.Model.Animation(animation.ParameterKey, animation.ParameterValue, animation.Duration);
+                            voice.Animations[i] = replaced;
+                            extending.Add((replaced, animation.Duration, isTag, Time.realtimeSinceStartup));
+                            toExtend.StartIdlingOnEnd = false;
+                            Debug.Log($"[AvatarGestures] {NameOf(animation)} は、再生が始まった時点で、Outro が終わるまでの秒（解析した時点では {extra:F1} 秒）を足す（{activity.Current.id} {activity.CurrentPhase}）");
                             if (isTag)
                             {
                                 pendingTagIntro = tagActivityId;
