@@ -1136,12 +1136,13 @@ namespace SrdCompanion
         // アバターの領域に収まる、パネルと同じ縦横比の大きさで、カメラが描く RenderTexture を作り直す。
         void ResizeAvatarTexture()
         {
+            // RenderTexture は領域いっぱいの大きさにし、カメラの視野を領域の縦横比へ広げる（SrdViewSpaceFit.ScreenViewAspect）。パネルの縦横比で
+            // 作ると、領域が横に広いとき、左右に灰色の余白ができた。
             var size = avatarView.contentRect.size * avatarView.scaledPixelsPerPoint;
-            var aspect = fit.ScreenPanelAspect;
-            var shown = size.x / size.y > aspect ? new Vector2(size.y * aspect, size.y) : new Vector2(size.x, size.x / aspect);
-            var width = Mathf.RoundToInt(shown.x);
-            var height = Mathf.RoundToInt(shown.y);
+            var width = Mathf.RoundToInt(size.x);
+            var height = Mathf.RoundToInt(size.y);
             if (width <= 0 || height <= 0) return;
+            fit.ScreenViewAspect = (float)width / height;
             var current = screenCamera.targetTexture;
             if (current != null && current.width == width && current.height == height) return;
             screenCamera.targetTexture = null;

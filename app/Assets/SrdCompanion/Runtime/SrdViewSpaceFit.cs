@@ -509,6 +509,8 @@ namespace SrdCompanion
                 var front0 = f.z - boxSize.z * s / 2f;
                 if (nearestZ < front0) f.z -= front0 - nearestZ;
                 if (zoom > 1f) FitFace(auto, ref f, s);
+                // 箱の床を、部屋の床より下げない（下げると床の下が映る。設計書 3.4.1。オーナーの「床だけは常にelfの底面と一致させろ」）。
+                f.y = Mathf.Max(f.y, standGround);
             }
             else
             {
@@ -616,9 +618,12 @@ namespace SrdCompanion
             {
                 foreach (var wide in new[] { 1f, 1f / MinZoom })
                 {
+                  // 移動の左右の端と上の端（3.4.1）の窓も足す。
+                  foreach (var pan in new[] { Vector3.zero, new Vector3(boxSize.x * candidateScale * wide / 2f, 0f, 0f), new Vector3(-boxSize.x * candidateScale * wide / 2f, 0f, 0f), new Vector3(0f, standMax.y - standGround, 0f) })
+                  {
                     foreach (var tilted in new[] { false, true })
                     {
-                        var (s, f) = (candidateScale * wide, candidateFeet);
+                        var (s, f) = (candidateScale * wide, candidateFeet + pan);
                         var pivot = new Vector3(f.x, headY, f.z);
                         Vector3 Turn(Vector3 p) => tilted ? pivot + tiltRotation * (p - pivot) : p;
                         var origin = f - boxFloor * s;
@@ -642,6 +647,7 @@ namespace SrdCompanion
                             right = Mathf.Max(right, eye.x + kRight * (rightPoint.x - eye.x) + margin);
                         }
                     }
+                  }
                 }
             }
             (litMin, litMax) = (new Vector3(left, standGround, front), new Vector3(right, top, back));
@@ -753,6 +759,22 @@ namespace SrdCompanion
             var r = Mathf.Max(Vector3.Dot(camRight, va), Vector3.Dot(camRight, vb)) * k;
             var b = Vector3.Dot(camUp, va) * k;
             var t = Vector3.Dot(camUp, vc) * k;
+            // アバターを描く領域の縦横比（ScreenViewAspect）が、パネルと違うときは、パネルの構図の中心を変えずに、視野を広げる（領域が横に広ければ
+            // 左右、縦に長ければ上下）。ELF-MN1 のパネルと同じ構図を、左右に灰色の余白を作らず、領域いっぱいに描く（Item 89）。
+            if (ScreenViewAspect > 0f)
+            {
+                var widen = ScreenViewAspect / ScreenPanelAspect;
+                if (widen >= 1f)
+                {
+                    var (cx, hw) = ((l + r) / 2f, (r - l) / 2f * widen);
+                    (l, r) = (cx - hw, cx + hw);
+                }
+                else
+                {
+                    var (cy, hh) = ((b + t) / 2f, (t - b) / 2f / widen);
+                    (b, t) = (cy - hh, cy + hh);
+                }
+            }
             screenCamera.nearClipPlane = near;
             screenCamera.farClipPlane = far;
             screenCamera.projectionMatrix = Matrix4x4.Frustum(l, r, b, t, near, far);
@@ -841,6 +863,9 @@ namespace SrdCompanion
         {
             if (before != ViewModified) ViewModifiedChanged?.Invoke();
         }
+
+        // アバターを描く領域の縦横比（幅 / 高さ）。0 のときは、パネルと同じ。CompanionScreen が、RenderTexture の大きさから知らせる。
+        public float ScreenViewAspect { get; set; }
 
         // パネルの縦横比（幅 / 高さ）。CompanionScreen が、カメラの描く RenderTexture をこの比で作る。
         public float ScreenPanelAspect

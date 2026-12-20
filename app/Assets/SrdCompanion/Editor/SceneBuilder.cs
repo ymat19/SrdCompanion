@@ -415,6 +415,7 @@ namespace SrdCompanion.Editor
         const float CabinWallZ = -9.45f;
         const float CabinFloorY = 0.11f;
         const float CabinAnchorX = 1.2f;
+        const float CabinWallSampleMaxY = 0.7f;
 
         static void AddCabin(RoomFaces room)
         {
@@ -459,11 +460,91 @@ namespace SrdCompanion.Editor
             foreach (var collider in bed.GetComponentsInChildren<Collider>(true)) UnityEngine.Object.DestroyImmediate(collider);
             bed.SetActive(false);
             cabin.SetParent(room.transform, false);
+            var (wallMin, wallMax, depth, wallMaterial, floorMaterial) = MeasureCabinShell(shellObject.GetComponent<MeshFilter>().sharedMesh, shellObject.GetComponent<MeshRenderer>().sharedMaterial);
             Set(room,
                 ("sleepBed", bed.transform),
                 ("cabin", cabin),
                 ("cabinAnchor", new Vector3(CabinAnchorX, CabinFloorY, CabinWallZ)),
-                ("lampSource", lampSource));
+                ("lampSource", lampSource),
+                ("cabinWallMin", wallMin),
+                ("cabinWallMax", wallMax),
+                ("cabinWallDepth", depth),
+                ("cabinWallMaterial", wallMaterial),
+                ("cabinFloorMaterial", floorMaterial));
+        }
+
+        // 寝室の奥の壁の範囲（cabin の座標。x の最小と最大、y の最小と最大）と、壁の内側の面から外側の面までの厚さと、壁と床の材質を求める
+        // （Item 89 の 3.4.2。引いたとき、回したときに、寝室の外へ壁と床の板を続けて、部屋の外の空を映さないため）。
+        // 寝室の壁と床は、1 つの材質の 1 枚のテクスチャ（アトラス）を、UV で使い分けている。そこで、奥の壁と床のいちばん大きい三角形の UV を読み、
+        // その材質のコピーのテクスチャの座標を、その点だけに縮める（板には、壁と床の色と模様の一部が、同じ光で映る）。
+        static (Vector2 wallMin, Vector2 wallMax, float depth, Material wall, Material floor) MeasureCabinShell(Mesh mesh, Material shell)
+        {
+            var vertices = mesh.vertices;
+            var uvs = mesh.uv;
+            var (wallMin, wallMax) = (new Vector2(float.PositiveInfinity, float.PositiveInfinity), new Vector2(float.NegativeInfinity, float.NegativeInfinity));
+            float wallArea = 0f, floorArea = 0f;
+            Vector2 wallUv = default, floorUv = default;
+            for (var sub = 0; sub < mesh.subMeshCount; sub++)
+            {
+                var triangles = mesh.GetTriangles(sub);
+                for (var t = 0; t < triangles.Length; t += 3)
+                {
+                    var (a, b, c) = (vertices[triangles[t]], vertices[triangles[t + 1]], vertices[triangles[t + 2]]);
+                    var cross = Vector3.Cross(b - a, c - a);
+                    var area = cross.magnitude / 2f;
+                    if (area <= 0f) continue;
+                    var normal = cross.normalized;
+                    var centroid = (a + b + c) / 3f;
+                    var uv = (uvs[triangles[t]] + uvs[triangles[t + 1]] + uvs[triangles[t + 2]]) / 3f;
+                    if (Mathf.Abs(normal.z) > 0.95f && Mathf.Abs(centroid.z - CabinWallZ) < 0.05f)
+                    {
+                        foreach (var v in new[] { a, b, c })
+                        {
+                            wallMin = Vector2.Min(wallMin, new Vector2(v.x, v.y));
+                            wallMax = Vector2.Max(wallMax, new Vector2(v.x, v.y));
+                        }
+                        // 色を読む三角形は、窓より下の壁（高さ CabinWallSampleMaxY 以下）から選ぶ。窓の上の壁は、空の色のテクスチャだった。
+                        if (area > wallArea && centroid.y < CabinWallSampleMaxY) (wallArea, wallUv) = (area, uv);
+                    }
+                    else if (normal.y > 0.95f && Mathf.Abs(centroid.y - CabinFloorY) < 0.03f && area > floorArea) (floorArea, floorUv) = (area, uv);
+                }
+            }
+            if (wallArea <= 0f || floorArea <= 0f) throw new InvalidOperationException($"寝室の奥の壁（面積 {wallArea}）か床（面積 {floorArea}）の三角形が見つからない");
+            var depth = CabinWallZ - mesh.bounds.min.z;
+            Material Sample(string name, Vector2 uv)
+            {
+                var copy = new Material(shell) { name = name, mainTextureScale = Vector2.one * 0.001f, mainTextureOffset = uv };
+                // 寝室の材質は、窓のガラスのために、半透明の描き方（Fade か Transparent）のことがある。壁と床の板は、不透明にする
+                // （半透明のままだと、板を通して空が映った）。
+                if (copy.HasProperty("_Mode")) copy.SetFloat("_Mode", 0f);
+                copy.SetOverrideTag("RenderType", "Opaque");
+                if (copy.HasProperty("_SrcBlend")) copy.SetInt("_SrcBlend", (int)UnityEngine.Rendering.BlendMode.One);
+                if (copy.HasProperty("_DstBlend")) copy.SetInt("_DstBlend", (int)UnityEngine.Rendering.BlendMode.Zero);
+                if (copy.HasProperty("_ZWrite")) copy.SetInt("_ZWrite", 1);
+                copy.DisableKeyword("_ALPHATEST_ON");
+                copy.DisableKeyword("_ALPHABLEND_ON");
+                copy.DisableKeyword("_ALPHAPREMULTIPLY_ON");
+                copy.renderQueue = -1;
+                if (copy.HasProperty("_Color")) { var color = copy.color; color.a = 1f; copy.color = color; }
+                // 板は、大きいので、つやがあると、空とその太陽が映り込む。つやと法線を外し、壁と床の色だけにする。
+                if (copy.HasProperty("_Glossiness")) copy.SetFloat("_Glossiness", 0f);
+                if (copy.HasProperty("_Metallic")) copy.SetFloat("_Metallic", 0f);
+                if (copy.HasProperty("_GlossyReflections")) copy.SetFloat("_GlossyReflections", 0f);
+                if (copy.HasProperty("_SpecularHighlights")) copy.SetFloat("_SpecularHighlights", 0f);
+                copy.EnableKeyword("_GLOSSYREFLECTIONS_OFF");
+                copy.EnableKeyword("_SPECULARHIGHLIGHTS_OFF");
+                foreach (var texture in new[] { "_MetallicGlossMap", "_BumpMap", "_OcclusionMap", "_ParallaxMap" })
+                    if (copy.HasProperty(texture)) copy.SetTexture(texture, null);
+                copy.DisableKeyword("_METALLICGLOSSMAP");
+                copy.DisableKeyword("_NORMALMAP");
+                copy.DisableKeyword("_PARALLAXMAP");
+                // AddCabin は、ELF-MN1 の部屋と端末の画面の部屋の 2 回呼ばれる。同じ名前で作り直すと、先に渡した材質の参照が消えるので、番号を付ける。
+                AssetDatabase.CreateAsset(copy, $"{GeneratedDirectory}/{name}{cabinMaterialCount}.mat");
+                return copy;
+            }
+            Debug.Log($"[SceneBuilder] 寝室の奥の壁の範囲 {wallMin}〜{wallMax}（cabin の座標）、厚さ {depth:F3} m、壁の UV {wallUv}、床の UV {floorUv}");
+            cabinMaterialCount++;
+            return (wallMin, wallMax, depth, Sample("CabinWallSample", wallUv), Sample("CabinFloorSample", floorUv));
         }
 
         // 寝室の天井と梁、寝室の手前（寝室の外の廊下と居間）の三角形を、メッシュから外す。端末の画面と ELF-MN1 のカメラは、寝室の外の上と手前に
@@ -505,6 +586,7 @@ namespace SrdCompanion.Editor
         }
 
         static int cabinShellCount;
+        static int cabinMaterialCount;
 
         static RoomFaces AddRoom(SRD.Core.PortraitSRDManager srdManager)
         {
@@ -1178,6 +1260,9 @@ namespace SrdCompanion.Editor
                         break;
                     case Vector3 vector:
                         property.vector3Value = vector;
+                        break;
+                    case Vector2 vector2:
+                        property.vector2Value = vector2;
                         break;
                     case UnityEngine.Object reference:
                         property.objectReferenceValue = reference;
