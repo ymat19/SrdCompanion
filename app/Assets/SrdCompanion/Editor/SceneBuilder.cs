@@ -153,6 +153,7 @@ namespace SrdCompanion.Editor
                     props.Add(prop.transform);
                     // 寝落ちゲームのゲーム機（MBlender3d の FBX）は、FBX のマテリアルの色を lilToon のマテリアルにして当てる。
                     if (!string.IsNullOrEmpty(withProp.prefab) && withProp.prefab.EndsWith(".fbx")) ApplyLilToon(prop);
+                    ApplyIntroActiveStates(prop, root, withProp);
                     if (withProp.seated)
                     {
                         AddSeatCollider(prop);
@@ -657,6 +658,24 @@ namespace SrdCompanion.Editor
             // プレハブの時点で無効なので、ルートはプレハブのまま有効にする。
             prop.gameObject.SetActive(startActive ?? !string.IsNullOrEmpty(prefab));
             return prop.gameObject;
+        }
+
+        // 小物の木の中で、Intro の家具のクリップが m_IsActive を動かすノード（sleep の Sleeping/Offset/Dakimakura）を、そのクリップの
+        // 最初のキーの値にして置く。遷移元の状態（待機、phone の Outro）のクリップには、そのノードの曲線が無く、Write Defaults の
+        // 既定値（シーンに置いた値。プレハブの 1）になるので、遷移の間（enter の 0.5 秒）、遷移元の 1 が混ざり、抱き枕が床の上に出た（Item 88）。
+        static void ApplyIntroActiveStates(GameObject prop, string root, AvatarProfile.Activity activity)
+        {
+            if (string.IsNullOrEmpty(activity.introObject)) return;
+            var clip = AssetDatabase.LoadAssetAtPath<AnimationClip>(activity.introObject);
+            if (clip == null) return;
+            foreach (var binding in AnimationUtility.GetCurveBindings(clip).Where(b => b.type == typeof(GameObject) && b.propertyName == "m_IsActive" && b.path.StartsWith(root + "/")))
+            {
+                var node = prop.transform.Find(binding.path.Substring(root.Length + 1));
+                var keys = AnimationUtility.GetEditorCurve(clip, binding).keys;
+                if (node == null || keys.Length == 0) continue;
+                node.gameObject.SetActive(keys[0].value != 0f);
+                Debug.Log($"[SceneBuilder] {binding.path} を、{activity.id} の Intro の最初の値 {keys[0].value} で置いた");
+            }
         }
 
         // FBX のインポートで作られたマテリアルの色（Kd）を、lilToon のマテリアルにして当てる（寝落ちゲームのゲーム機）。
