@@ -174,6 +174,9 @@ namespace SrdCompanion
             // 返答が終わって Sleep のモードに戻ったら、続けるのをやめる（そのまま続いているので、立たない）。
             // Chat を呼んだ直後の数フレームは、DialogProcessor がまだ Idling で、Mode が Sleep のままなので、返答の間（keepReplying）は外さない。
             if (sleepMode && !keepReplying) keepActivity = false;
+            // タッチの返答ではない返答（自発的な発話、ポモドーロ、リマインダーの合図）が始まったら、続けるのをやめる。それらは、いままでどおり
+            // Sleep のモードを出て立つ（設計書 1.6 節）。
+            if (keepActivity && !keepReplying && dialogProcessor.Status != DialogProcessor.DialogStatus.Idling) keepActivity = false;
             // 返答が始まらないまま（Chat が失敗したなど）なら、外す。
             if (keepReplying && !replyStarted && Time.unscaledTime - keptAt > ReplyStartTimeout) keepReplying = false;
             // 返答が終わったら、返答の表情のタグが寝顔や loopFace を上書きしたままにならないよう、アクティビティの表情に戻す。

@@ -23,8 +23,9 @@
     align-items: center;
 }
 
+/* 見出しの名前は、テーマの文字の色にする。白に固定すると、ライトのテーマ（アバターを出す画面）の明るい灰色の帯の上で読めない。 */
 .companion-header__name {
-    color: var(--appui-color-white);
+    color: var(--appui-foregrounds-100);
 }
 
 /* 右上の欄。「その他」の下に、時刻と、その下にポモドーロの円形のタイマーを置く。 */
