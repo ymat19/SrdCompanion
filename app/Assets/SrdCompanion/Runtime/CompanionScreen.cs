@@ -457,11 +457,14 @@ namespace SrdCompanion
             actions.AddToClassList("companion-header__action");
             actions.AddToClassList("companion-header__actions");
             viewReset = new IconButton("arrow-counter-clockwise", () => fit.ResetView()) { quiet = true, tooltip = "視点を戻す" };
+            viewReset.AddToClassList("companion-header__button");
             viewReset.style.display = DisplayStyle.None;
             actions.Add(viewReset);
             avatarToggle = new IconButton("user-focus", ToggleAvatarWhileConnected) { quiet = true, tooltip = "アバターを表示" };
+            avatarToggle.AddToClassList("companion-header__button");
             avatarToggle.style.display = DisplayStyle.None;
             actions.Add(avatarToggle);
+            more.AddToClassList("companion-header__button");
             actions.Add(more);
             header.Add(actions);
             // ポモドーロの表示。Chill with You と同じ、右上の円形のタイマー（円の進捗、「1/2」、「Working」、「00:05:58」）。「その他」の下に置く。
@@ -471,6 +474,7 @@ namespace SrdCompanion
             var rightColumn = new VisualElement();
             rightColumn.AddToClassList("companion-status");
             clock = new Text { size = TextSize.M };
+            clock.AddToClassList("companion-status__clock");
             rightColumn.Add(clock);
             pomodoroWidget = new VisualElement();
             pomodoroWidget.AddToClassList("companion-pomodoro");

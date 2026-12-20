@@ -392,7 +392,10 @@ namespace SrdCompanion
                 }
             }
             Place();
-            if (returning && !ViewModified && scale == targetScale && feet == targetFeet && !frameDirty)
+            // SmoothDamp は、行き先に厳密には一致しないまま十数秒かかる。構図が行き先とほぼ同じ（倍率が 5% 以内、足元が身長の 5% 以内）に
+            // なったら、板を外す。厳密な一致を待つと、構図が戻ったあとも、壁の上の板と窓の外の茶色が映り続ける。
+            var nearTarget = Mathf.Abs(scale / targetScale - 1f) < ReturnTolerance && (feet - targetFeet).magnitude < ReturnTolerance * HeadHeight();
+            if (returning && !ViewModified && nearTarget && !frameDirty)
             {
                 returning = false;
                 ApplyRoomExtension();
@@ -805,6 +808,7 @@ namespace SrdCompanion
             orbitPitch = Mathf.Clamp(orbitPitch + deltaDegrees, 0f, MaxPitch);
             snapView = true;
             NotifyViewModified(before);
+            ApplyRoomExtension();
         }
 
         public float Zoom
@@ -843,6 +847,7 @@ namespace SrdCompanion
             (orbitYaw, orbitPitch, zoom, panX, panY) = (0f, 0f, 1f, 0f, 0f);
             if (turned) frameDirty = snapView = true;
             NotifyViewModified(before);
+            ApplyRoomExtension();
         }
 
         // 回す前の見る人の位置。回した視点（左右 orbitYaw、上下 orbitPitch）の見る人の位置 eye から、傾きと回転を戻し、アバターのルートの
@@ -878,12 +883,14 @@ namespace SrdCompanion
         // 視点を操作している間だけ、寝室の外へ壁と床の板を続ける（RoomFaces.SetExtended）。ELF-MN1 の部屋と端末の画面の部屋の、両方に当てる。
         // 視点を戻す途中（倍率と中ほどが、自動の構図へ SmoothDamp で戻り終えるまで）は、板を残す。すぐに外すと、引いた構図から戻る間に空が映る。
         bool returning;
+        const float ReturnTolerance = 0.05f;
 
         void ApplyRoomExtension()
         {
             var extend = ViewModified || returning;
-            if (room != null) room.SetExtended(extend);
-            if (screenRoom != null) screenRoom.SetExtended(extend);
+            var down = orbitPitch > 0f;
+            if (room != null) room.SetExtended(extend, down);
+            if (screenRoom != null) screenRoom.SetExtended(extend, down);
         }
 
         // アバターを描く領域の縦横比（幅 / 高さ）。0 のときは、パネルと同じ。CompanionScreen が、RenderTexture の大きさから知らせる。

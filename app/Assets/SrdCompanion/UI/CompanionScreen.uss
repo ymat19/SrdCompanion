@@ -32,6 +32,25 @@
     background-color: rgba(0, 0, 0, 0.55);
 }
 
+/* 見出しの右のボタン（その他、視点を戻す、アバターの切り替え）と時刻にも、名前と同じ、暗い半透明の丸い地に白い文字と記号を置く。
+   夜の光の暗い壁の上や、明るい空の上でも読めるようにする。 */
+.companion-header__button {
+    border-radius: var(--appui-sizing-800);
+    background-color: rgba(0, 0, 0, 0.55);
+    --unity-image-tint-color: var(--appui-color-white);
+}
+
+.companion-header__button .appui-icon {
+    --unity-image-tint-color: var(--appui-color-white);
+}
+
+.companion-status__clock {
+    color: var(--appui-color-white);
+    padding: 0 var(--appui-spacing-200);
+    border-radius: var(--appui-sizing-275);
+    background-color: rgba(0, 0, 0, 0.55);
+}
+
 /* 右上の欄。「その他」の下に、時刻と、その下にポモドーロの円形のタイマーを置く。 */
 .companion-status {
     position: absolute;

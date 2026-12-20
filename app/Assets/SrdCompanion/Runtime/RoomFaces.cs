@@ -148,10 +148,14 @@ namespace SrdCompanion
         Material floorOriginalMaterial;
         Vector3 floorOriginalPosition, floorOriginalScale, floorExtendedPosition, floorExtendedScale;
 
-        public void SetExtended(bool value)
+        // 床を奥へ延ばすのは、見下ろして、奥の壁の上端より向こうに空が映るとき（lookingDown）だけにする。水平に近い視線で延ばすと、
+        // 窓の外に、延ばした床の木目が映る（視点を戻す途中の、窓の外が茶色になる問題）。
+        bool lookingDown;
+
+        public void SetExtended(bool value, bool down)
         {
-            if (extended == value) return;
-            extended = value;
+            if (extended == value && lookingDown == down) return;
+            (extended, lookingDown) = (value, down);
             ApplyExtended();
         }
 
@@ -169,8 +173,8 @@ namespace SrdCompanion
             {
                 // 延ばした床の板は、窓の外の下に、奥へ向かって映るので、操作していない間は、元の位置と大きさに戻す。
                 floorFace.GetComponent<Renderer>().sharedMaterial = extended && cabinFloorMaterial != null ? cabinFloorMaterial : floorOriginalMaterial;
-                floorFace.localPosition = extended ? floorExtendedPosition : floorOriginalPosition;
-                floorFace.localScale = extended ? floorExtendedScale : floorOriginalScale;
+                floorFace.localPosition = extended && lookingDown ? floorExtendedPosition : floorOriginalPosition;
+                floorFace.localScale = extended && lookingDown ? floorExtendedScale : floorOriginalScale;
             }
         }
 
