@@ -79,9 +79,9 @@ PROACTIVE_PROMPT = (Path(__file__).parent / "proactive.md").read_text().strip()
 HEARD_REPLY_NOTE = "（直前のあなたの返答は、利用者が「{heard}」まで聞いたところで遮った。それより後は、利用者は聞いていない。）\n"
 PROACTIVE_LONG_TEMPLATE = (Path(__file__).parent / "proactive_long.md").read_text().strip()
 PROACTIVE_STARTUP_TEMPLATE = (Path(__file__).parent / "proactive_startup.md").read_text().strip()
-# 長い間隔の発話のうち、時事の話題を Web で調べて話すものの確率（Item 79）。astrbot_proactive_reply が、自発的に話すたびに、プロンプトの
-# 一覧から random.choice で 1 件を選ぶのに倣う。長い間隔（60〜120 分）で起きている間に話す回数（1 日に 6〜10 回程度）のうち、
-# 2〜3 回を時事にする値として 3 分の 1 にした。
+# 短い間隔と長い間隔の自発的な発話のうち、時事の話題を Web で調べて話すものの確率（Item 79）。astrbot_proactive_reply が、自発的に話すたびに、
+# プロンプトの一覧から random.choice で 1 件を選ぶのに倣い、合図ごとに独立に引く。長い間隔の合図だけでは 2 日に 4 回しか届かず、
+# 時事が 1 回も選ばれなかったので、短い間隔の合図も対象にした。
 NEWS_PROBABILITY = 1 / 3
 PROACTIVE_NEWS_TEMPLATE = (Path(__file__).parent / "proactive_news.md").read_text().strip()
 REMINDER_TEMPLATE = (Path(__file__).parent / "reminder.md").read_text().strip()
@@ -103,6 +103,8 @@ JST = timezone(timedelta(hours=9))
 # プロセスが終了して消えたら、最後に話した時刻の行は省く。上限は設けず、プロンプトに含めるだけにする。
 last_user_request_at: datetime | None = None
 unreplied_count = 0
+# 利用者が最後に話してから、時事を選んだか。last_user_request_at を更新する 2 か所で False に戻す。
+news_since_user = False
 
 
 def describe_elapsed(delta: timedelta) -> str:
@@ -133,19 +135,27 @@ def startup_prompt(last: int | None, presence: str) -> str:
     return PROACTIVE_STARTUP_TEMPLATE.format(current_time=now.strftime("%Y年%m月%d日 %H:%M"), elapsed_line=elapsed, presence_line=presence)
 
 
-def long_prompt(presence: str) -> str:
+def proactive_prompt(kind: str, presence: str) -> str:
+    global news_since_user
     now = datetime.now(JST)
     elapsed = f"利用者が最後に話してから、{describe_elapsed(now - last_user_request_at)}が経っている。" if last_user_request_at else ""
     # 返事をしていない回数が多いときも、時事を選んでよい（astrbot_proactive_reply は、unreplied_count で選ぶプロンプトを変えない）。
-    news = random.random() < NEWS_PROBABILITY
+    # 利用者が話さない間に時事が続かないよう、利用者が最後に話してから 1 回までにする（上限は自前の規則）。
+    news = not news_since_user and random.random() < NEWS_PROBABILITY
+    if news:
+        news_since_user = True
+    name = "proactive_news" if news else kind
     # 割合を実機で確認するため、選んだプロンプトの名前だけを出す。会話の文は出さない。
-    logger.info("proactive_long のプロンプト: %s", "proactive_news" if news else "proactive_long")
+    logger.info("proactive のプロンプト: %s → %s", kind, name)
+    if not news and kind == "proactive":
+        return PROACTIVE_PROMPT.format(presence_line=presence)
     return (PROACTIVE_NEWS_TEMPLATE if news else PROACTIVE_LONG_TEMPLATE).format(
         current_time=now.strftime("%Y年%m月%d日 %H:%M"),
         elapsed_line=elapsed,
         presence_line=presence,
         unreplied=unreplied_count,
     )
+
 
 logger = logging.getLogger("server")
 
@@ -356,7 +366,7 @@ async def reminder_prompt(params: dict[str, int]) -> str:
 async def replace_proactive_signal(request) -> None:
     # アプリの ProactiveSpeech が、利用者の発話が無い間に送る合図（Open-LLM-VTuber の ai-speak-signal と同じ方式）。
     # 通常の返答と同じ経路（タグ、文ごとの音声合成、割り込み）で話させるため、LLM に渡す直前に本文だけを置き換える。
-    global last_user_request_at, unreplied_count
+    global last_user_request_at, unreplied_count, news_since_user
     text = (request.text or "").strip()
     if not text:
         return
@@ -371,6 +381,7 @@ async def replace_proactive_signal(request) -> None:
         now = datetime.now(JST)
         last_user_request_at = now
         unreplied_count = 0
+        news_since_user = False
         request.text = TOUCH_TEMPLATE.format(
             current_time=now.strftime("%Y年%m月%d日 %H:%M"),
             part="頭" if signal.group(4) == "touch_head" else "体",
@@ -397,7 +408,7 @@ async def replace_proactive_signal(request) -> None:
             request.text = startup_prompt(params.get("last"), line)
             return
         unreplied_count += 1
-        request.text = long_prompt(line) if signal.group(1) else PROACTIVE_PROMPT.format(presence_line=line)
+        request.text = proactive_prompt("proactive_long" if signal.group(1) else "proactive", line)
     else:
         # 合図以外は利用者の要求。合図の直後（merge_request_threshold の 3.0 秒以内）に利用者が話すと、前の要求の文と
         # つながって合図が残るので、除いて利用者の発話だけを渡す。
@@ -406,6 +417,7 @@ async def replace_proactive_signal(request) -> None:
         attach_interruption_context(request)
         last_user_request_at = datetime.now(JST)
         unreplied_count = 0
+        news_since_user = False
 
 
 aiavatar = AIAvatarHttpServer(sts=sts, api_key=app_token, channel=CHANNEL)
