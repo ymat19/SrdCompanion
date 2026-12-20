@@ -120,6 +120,9 @@ namespace SrdCompanion
         Text status;
         Icon muteIcon;
         Text muteLabel;
+        Icon soundIcon;
+        Text soundLabel;
+        bool soundOff;
         Rect appliedSafeArea;
         float nextSummaryAt;
         bool displayConnected;
@@ -156,6 +159,9 @@ namespace SrdCompanion
 
         void Start()
         {
+            // 音を出さない設定は、アプリを開き直しても残す。Build が前の値でボタンを描くので、その前に読む。
+            soundOff = PlayerPrefs.GetInt(SoundOffPrefsKey, 0) == 1;
+            if (soundOff) ApplySoundOff();
             Build();
             State.SetDiagnostic("ビルド", buildInfo);
             voiceList = JsonUtility.FromJson<VoiceList>(voices.text);
@@ -555,6 +561,10 @@ namespace SrdCompanion
             muteLabel = mute.Q<Text>();
             LogMuteButtonEvents(mute.Q<FloatingActionButton>());
             row.Add(mute);
+            var sound = DockButton(soundOff ? "speaker-slash" : "speaker-high", soundOff ? "スピーカーオフ" : "スピーカー", ToggleSoundOff, false);
+            soundIcon = sound.Q<Icon>();
+            soundLabel = sound.Q<Text>();
+            row.Add(sound);
             // 中央は押すボタンにせず、白い波形の記号だけを置く（replika-2 の、下の中央の波形の記号）。
             var voice = new Icon { iconName = "waveform" };
             voice.AddToClassList("companion-dock__voice");
@@ -594,6 +604,30 @@ namespace SrdCompanion
             muteIcon.iconName = muted ? "microphone-slash" : "microphone";
             muteLabel.text = muted ? "ミュート中" : "ミュート";
             Render();
+        }
+
+        const string SoundOffPrefsKey = "SrdCompanion.SoundOff";
+
+        // 音を出さない間も、会話、吹き出し、リップシンク、割り込みは変えない。uLipSync（リップシンクの既製品）の outputSoundGain を
+        // 0 にして、口の解析に使った後の音だけを 0 にする。AudioSource.mute と AudioListener.volume は、どちらも uLipSync の
+        // OnAudioFilterRead に渡る音が 0 になるので口が動かない（エディタでの計測。口のブレンドシェイプの重みの最大が、音を出す間は 100、
+        // mute と volume 0 では 0）。AudioSource を止めたり、clip を鳴らさなかったりすると、SpeechController.Say が isPlaying を
+        // 待つ間隔が変わり、次の文の再生が崩れる。試し聞きも同じ AudioSource なので、音を出さない間は試し聞きも鳴らない。
+        void ApplySoundOff()
+        {
+            var lipSync = aiAvatar.GetComponent<uLipSync.uLipSync>();
+            if (lipSync != null) lipSync.outputSoundGain = soundOff ? 0f : 1f;
+        }
+
+        void ToggleSoundOff()
+        {
+            soundOff = !soundOff;
+            PlayerPrefs.SetInt(SoundOffPrefsKey, soundOff ? 1 : 0);
+            PlayerPrefs.Save();
+            ApplySoundOff();
+            soundIcon.iconName = soundOff ? "speaker-slash" : "speaker-high";
+            soundLabel.text = soundOff ? "スピーカーオフ" : "スピーカー";
+            Debug.Log($"[CompanionScreen] 音を出さない: {soundOff}（outputSoundGain {aiAvatar.GetComponent<uLipSync.uLipSync>()?.outputSoundGain}、接続 {displayConnected}）");
         }
 
         // Item 58: 利用者がタップしていないのにミュートになった（ビルド 454）。App UI 2.3.3 の Pressable が clicked を

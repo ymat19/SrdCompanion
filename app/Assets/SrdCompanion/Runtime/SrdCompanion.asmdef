@@ -9,6 +9,7 @@
         "UniGLTF",
         "Unity.jp.co.sony.srd",
         "Unity.AppUI",
+        "uLipSync.Runtime",
         "RootMotion",
         "Unity.Notifications.iOS"
     ],
