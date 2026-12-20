@@ -193,6 +193,7 @@ namespace SrdCompanion
             else if (!sleepMode && running && !keepActivity)
             {
                 running = false;
+                endAfterWake = false;
                 // 横になっている間に話しかけられたら、そのアクティビティを終える。会話が途切れるたびに横になるのを避けるためである
                 // （オーナーの「70秒経つ度に問答無用で寝るのか?」）。ほかは、残りの時間から続ける。ポモドーロは、フェーズのアクティビティに戻る。
                 doze.Wake(gentle: true);
@@ -204,6 +205,13 @@ namespace SrdCompanion
             if (!running) return;
             var def = settings.activities.FirstOrDefault(a => a.id == current);
             doze.Tick(Time.deltaTime, activity.CurrentPhase == AvatarActivity.Phase.Loop && activity.Is(current), def != null && def.doze && !Focusing && dialogProcessor.Status == DialogProcessor.DialogStatus.Idling, def != null && def.dozeToSleep);
+            // 昼の Deep で目を覚まし始めた回は、WakeUp が終わってから終える。WakeUp の途中で話しかけられたら（Sleep のモードを出る
+            // ときに endAfterWake を下ろす）、残りの時間から続ける。
+            if (endAfterWake && doze.Current == AvatarDoze.State.Awake)
+            {
+                endAfterWake = false;
+                remaining = 0f;
+            }
             if (PomodoroActive) return;
             // Time.deltaTime は Time.maximumDeltaTime で頭打ちになるので、バックグラウンドと端末のロックの間の時間は数えない。
             remaining -= Time.deltaTime;
@@ -216,6 +224,9 @@ namespace SrdCompanion
             Debug.Log($"[AvatarRoutine] 次は {current}（{remaining:F0} 秒）");
             Apply();
         }
+
+        // 昼の Deep で WakeUp を再生している。終わったら、アクティビティを終える。
+        bool endAfterWake;
 
         // activities の id から、それを含む候補を引く（読書の 6 つのポーズは、1 つの候補 read）。
         AvatarProfile.Everyday Candidate(string id) => settings.everyday.FirstOrDefault(e => e.Includes(id));
@@ -258,7 +269,7 @@ namespace SrdCompanion
             if (PomodoroActive || !quiet.Now())
             {
                 doze.Wake();
-                if (!PomodoroActive) remaining = 0f;
+                endAfterWake = !PomodoroActive;
                 Debug.Log($"[AvatarRoutine] うとうとが深くなったが、{(PomodoroActive ? "ポモドーロ中" : "昼")}なので sleep へ移らず目を覚ます");
                 return;
             }
