@@ -39,6 +39,10 @@ struct NativeEvent: Encodable {
     var position = 0.0
     // echoDelay の出来事だけに入れる。SrdEcho が測った、返答の声がマイクに届くまでの遅れ（ミリ秒）。
     var echoDelayMs = 0.0
+    // Item 36（設計書 4.2.1）。partial の出来事だけに入れる。表示用の最新の結果の Result.range の end（全体の時間軸の秒）。無ければ -1。
+    var heardEnd = -1.0
+    // turn の出来事だけに入れる。確定の語ごとの、text の中の文字の位置と start（秒）を「位置:start;位置:start」でつないだ文字列。
+    var runs = ""
 }
 
 @_cdecl("SrdSpeech_Start")
@@ -333,6 +337,10 @@ final class SrdSpeech: @unchecked Sendable {
     private var shownText = ""
     private var bodyTexts: [String] = []
     private var bodyWords: [ClosedRange<Double>] = []
+    // Item 36（設計書 4.2.1）。bodyWords の各要素の、bodyTexts.joined() の中の文字の位置。
+    private var bodyWordOffsets: [Int] = []
+    // 表示用の最新の結果の range の end。partial に付ける。resetUtterance で -1 に戻す。lock の中で触る。
+    private var displayRangeEnd = -1.0
     // 最後の語の終わり（秒）。表示用の確定、表示用のいまの volatile、本文用の確定で分けて持つ。volatile は、次の
     // volatile か確定で置き換わる（取り消された語の終わりを残さない）。
     private var displayFinalWordEnd: Double?
@@ -1145,6 +1153,7 @@ final class SrdSpeech: @unchecked Sendable {
         generation += 1
         // 区切る前だった発話の確定は、破棄せずに送る。
         let text = listening ? bodyTexts.joined().trimmingCharacters(in: .whitespacesAndNewlines) : ""
+        let runs = listening ? bodyRuns() : ""
         let count = bodyTexts.count
         // 終わった解析器の音声は、新しい解析器に渡し直さない（区切る前だった発話は、確定を送って終える）。
         let droppedRetained = retainedSeconds
@@ -1160,7 +1169,7 @@ final class SrdSpeech: @unchecked Sendable {
         emit("pipeline", "解析器を新しく作る。区切る前だった発話の確定 \(count) 件 \(text.count) 文字\(text.isEmpty ? "" : "を送る")。保持していた音声 \(Self.seconds(droppedRetained)) 秒を破棄した")
         if !text.isEmpty {
             emit("partial", "")
-            emit("turn", text)
+            emit(NativeEvent(kind: "turn", text: text, runs: runs))
         }
         await ended.stop()
         lock.lock()
@@ -1656,6 +1665,10 @@ final class SrdSpeech: @unchecked Sendable {
             }
         }
         lock.unlock()
+        if value, since == nil {
+            // Item 36（設計書 4.2.1）。返答の文の再生が始まった、Swift の時間軸の位置（position）を C# に渡す。
+            emit("replyStart", "")
+        }
         if let tailNote {
             emit("replyLevel", tailNote)
         }
@@ -1769,6 +1782,8 @@ final class SrdSpeech: @unchecked Sendable {
         shownText = ""
         bodyTexts = []
         bodyWords = []
+        bodyWordOffsets = []
+        displayRangeEnd = -1
         displayFinalWordEnd = nil
         volatileWordEnd = nil
         bodyWordEnd = nil
@@ -1905,12 +1920,14 @@ final class SrdSpeech: @unchecked Sendable {
         let shown = (displayFinal + displayVolatile).trimmingCharacters(in: .whitespacesAndNewlines)
         let changed = shown != shownText
         shownText = shown
+        displayRangeEnd = piece.end
+        let rangeEnd = displayRangeEnd
         lock.unlock()
         if let carryNote {
             emit("turnInfo", carryNote)
         }
         if changed {
-            emit("partial", shown)
+            emit(NativeEvent(kind: "partial", text: shown, heardEnd: rangeEnd))
         }
     }
 
@@ -1948,8 +1965,10 @@ final class SrdSpeech: @unchecked Sendable {
         if let span = wordSpan(piece) {
             startNote = noteUtteranceStart(span.start)
             carryNote = noteFirstResultAfterCarry()
+            let base = bodyTexts.joined().count
             bodyTexts.append(piece.text)
             bodyWords += piece.words
+            bodyWordOffsets += piece.wordOffsets.map { $0 + base }
             bodyWordEnd = max(bodyWordEnd ?? span.end, span.end)
             bodyPieces.append((piece.start, piece.end, piece.text.count))
             if let interval = carried, piece.end > interval.start, piece.start < interval.end {
@@ -2215,6 +2234,15 @@ final class SrdSpeech: @unchecked Sendable {
         return .end
     }
 
+    // Item 36（設計書 4.2.1）。turn の text（bodyTexts.joined() の前後の空白を除いた文字列）の中の、確定の語ごとの文字の位置と start（秒）。
+    // lock の中で呼ぶ。
+    private func bodyRuns() -> String {
+        let leading = bodyTexts.joined().prefix { $0.isWhitespace }.count
+        return zip(bodyWordOffsets, bodyWords)
+            .map { "\(max(0, $0 - leading)):\(String(format: "%.3f", $1.lowerBound))" }
+            .joined(separator: ";")
+    }
+
     // lock の中で呼ぶ。解析器を失った区切りで、発話を続ける。本文用の確定は残し、本文用で確定した最後の語が終わる位置より後の
     // 音声を、新しい解析器に渡し直す。渡し直す音声の秒と、出し直す表示の文（変わらなければ nil）を返す。
     private func keepAfterLost(target: Double) -> (headSeconds: Double, shown: String?) {
@@ -2313,6 +2341,7 @@ final class SrdSpeech: @unchecked Sendable {
         let rawSilence = target - (lastWordEnd ?? -Double.infinity)
         let silence = rawSilence - (lastWordEnd.map { withheldSeconds(from: $0, to: target) } ?? 0)
         let text = bodyTexts.joined().trimmingCharacters(in: .whitespacesAndNewlines)
+        let runs = bodyRuns()
         let count = bodyTexts.count
         let words = bodyWords.sorted { $0.lowerBound < $1.lowerBound }
         var maxGap: Double?
@@ -2432,7 +2461,7 @@ final class SrdSpeech: @unchecked Sendable {
                 emit("turnInfo", "区切ったが、発話が ChatdollKit の最短に満たないので送らない。\(ended)。\(info)")
             } else {
                 emit("turnInfo", "\(ended)ので、受け取っていた確定を送る。\(info)")
-                emit("turn", text)
+                emit(NativeEvent(kind: "turn", text: text, runs: runs))
             }
         case .carry:
             emit("turnInfo", "解析器を終えて確定させたら、無音が ChatdollKit の値に足りなかったので、送らずに次の解析器の結果とつなぐ。\(info)")
@@ -2447,7 +2476,7 @@ final class SrdSpeech: @unchecked Sendable {
         case .send:
             emit("partial", "")
             emit("turnInfo", "区切った: \(info)")
-            emit("turn", text)
+            emit(NativeEvent(kind: "turn", text: text, runs: runs))
         }
         await startPipeline(announce: false, round: round, worker: 1, first: next)
     }

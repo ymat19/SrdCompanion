@@ -24,6 +24,10 @@ namespace SrdCompanion
         public double position;
         // echoDelay の出来事だけに入る。SrdEcho が測った、返答の声がマイクに届くまでの遅れ（ミリ秒）。
         public double echoDelayMs;
+        // partial の出来事だけに入る。表示用の最新の結果の Result.range の end（Swift の時間軸の秒）。無ければ -1。
+        public double heardEnd;
+        // turn の出来事だけに入る。確定の語ごとの、text の中の文字の位置と start（秒）を「位置:start;位置:start」でつないだ文字列。
+        public string runs;
     }
 
     // 端末上の SpeechAnalyzer（Plugins/iOS/SrdSpeech.swift）との橋渡し。Swift からの出来事をログに出し、表示する側
@@ -85,7 +89,11 @@ namespace SrdCompanion
         // 比較に使う。Voice の Text は SpeechController.OnSayStart を Start で包んで受ける（ChatdollKit のソースは変えない）。
         sealed class ReplySentence
         {
+            public string Text;
             public string Normalized;
+            // 鳴る clip の長さ（秒）と、再生が始まった Swift の時間軸の位置（replyStart の出来事）。時刻でエコーを判定するために使う（設計書 4.2.1）。
+            public float? ClipLength;
+            public double? PlayStart;
             public float AddedAt;
             public float? StartedAt;
             public float? EndedAt;
@@ -96,7 +104,21 @@ namespace SrdCompanion
         const float EchoTailMarginSeconds = 0.5f;
         // 未再生のまま残った文を捨てる秒。
         const float UnplayedSentenceKeepSeconds = 10f;
+        // エコーとして消す一致の、時刻の差 d（認識した時刻 − 鳴った時刻 − 遅れ）の範囲（設計書 4.2.1。出典は無く、自前で決めた値）と、
+        // 遅れを測れていないときの値（ミリ秒。2.2 で測った 234 ms に近い値）。
+        const double EchoEarliestSeconds = -0.5;
+        const double EchoLatestSeconds = 0.6;
+        const double EchoDefaultDelayMs = 250;
         double? echoDelayMs;
+        // SpeechController.SpeechSynthesizerFunc が返した clip の長さ（本文をキーにする）。Say と PrefetchVoices のどちらもこの関数を呼び、
+        // キャッシュから返す文も通るので、鳴る文の長さを取りこぼさない。AudioSource.clip は、ChatdollKit が PlayOneShot で鳴らすので常に null で、
+        // 使えない。溜めすぎないよう、ClipLengthLimit を超えたら空にする。
+        readonly Dictionary<string, float> clipLengths = new();
+        const int ClipLengthLimit = 64;
+        // いま鳴っている文（replyStart の出来事で PlayStart を入れる）。
+        ReplySentence playingSentence;
+        // 一致のうち、時刻を使えず、時刻を見ずに消した数（clip の長さか再生の位置か、認識した時刻が無い）。ログに出す。
+        int timingMissing;
         float lastReplyEndedAt = float.MinValue;
         // 返答の再生中か、鳴り終わってから EchoTailSeconds 以内に、VAD が発話区間に入ったか、途中経過が出た。turn を渡す前に、返答の文との
         // 比較（FilterTurn）をするかを決める。
@@ -197,11 +219,9 @@ namespace SrdCompanion
             var now = Time.realtimeSinceStartup;
             if (reply)
             {
-                // 文は 1 つずつ順に鳴る（SpeechController.Say）ので、鳴り始めた時点で未再生の文は、いま鳴る文。
-                foreach (var sentence in replySentences)
-                {
-                    sentence.StartedAt ??= now;
-                }
+                // 文は 1 つずつ順に鳴る（SpeechController.Say）ので、鳴り始めた時点で未再生の先頭の文が、いま鳴る文。
+                playingSentence = replySentences.Find(sentence => sentence.StartedAt == null);
+                if (playingSentence != null) playingSentence.StartedAt = now;
             }
             else
             {
@@ -231,7 +251,27 @@ namespace SrdCompanion
         void NoteSentence(string text)
         {
             if (string.IsNullOrEmpty(text)) return;
-            replySentences.Add(new ReplySentence { Normalized = ReplyEchoMatcher.Normalize(text), AddedAt = Time.realtimeSinceStartup });
+            // 読みが空（記号だけの文）なら、比べる文字が無いので足さない。
+            var normalized = ReplyEchoMatcher.Normalize(text);
+            if (normalized.Length == 0) return;
+            replySentences.Add(new ReplySentence
+            {
+                Text = text,
+                Normalized = normalized,
+                ClipLength = clipLengths.TryGetValue(text, out var length) ? length : null,
+                AddedAt = Time.realtimeSinceStartup
+            });
+        }
+
+        void NoteClip(string text, AudioClip clip)
+        {
+            if (clip == null || string.IsNullOrEmpty(text)) return;
+            if (clipLengths.Count >= ClipLengthLimit) clipLengths.Clear();
+            clipLengths[text] = clip.length;
+            foreach (var sentence in replySentences)
+            {
+                if (sentence.Text == text) sentence.ClipLength = clip.length;
+            }
         }
 
         void PruneSentences()
@@ -243,22 +283,104 @@ namespace SrdCompanion
                 : s.StartedAt == null && now - s.AddedAt > UnplayedSentenceKeepSeconds);
         }
 
-        // 認識した文字のうち、いま残している返答の文に含まれない文字数。文が無ければ、全部が含まれない文字になる。
-        (int sentences, int matched, int unmatched) CompareWithReply(string text)
+        // 認識した時刻。turn は語ごとの start（位置、秒）。途中経過は Result.range の end（秒）。どちらも無ければ、時刻を使わない。
+        sealed class HeardTiming
+        {
+            public List<(int offset, double start)> Runs;
+            public double? RangeEnd;
+            public int OriginalLength;
+        }
+
+        static HeardTiming ParseTurnTiming(string text, string runs)
+        {
+            var parsed = new List<(int offset, double start)>();
+            foreach (var part in (runs ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries))
+            {
+                var pair = part.Split(':');
+                if (pair.Length == 2 && int.TryParse(pair[0], out var offset)
+                    && double.TryParse(pair[1], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var start))
+                {
+                    parsed.Add((offset, start));
+                }
+            }
+            return new HeardTiming { Runs = parsed, OriginalLength = text.Length };
+        }
+
+        static HeardTiming ParsePartialTiming(double heardEnd) => new HeardTiming { RangeEnd = heardEnd >= 0 ? heardEnd : null };
+
+        // 認識した文字のうち、いま残している返答の文に含まれない文字数。文が無ければ、全部が含まれない文字になる。3 文字以上の一致は、
+        // 返答のその部分が鳴った時刻にエコーが届く頃に認識したときだけ消す（設計書 4.2.1）。
+        (int sentences, int matched, int unmatched, string matches) CompareWithReply(string text, HeardTiming heard)
         {
             PruneSentences();
             var normalized = ReplyEchoMatcher.Normalize(text);
-            if (replySentences.Count == 0) return (0, 0, normalized.Length);
+            if (replySentences.Count == 0) return (0, 0, normalized.Length, "");
+            var offsets = new List<int>(replySentences.Count);
+            var length = 0;
+            foreach (var sentence in replySentences)
+            {
+                offsets.Add(length);
+                length += sentence.Normalized.Length;
+            }
             var reply = string.Concat(replySentences.ConvertAll(s => s.Normalized));
-            var (matched, unmatched) = ReplyEchoMatcher.Count(normalized, reply);
-            return (replySentences.Count, matched, unmatched);
+            var delay = (echoDelayMs ?? EchoDefaultDelayMs) / 1000.0;
+            var missing = 0;
+            var found = new List<ReplyEchoMatcher.Match>();
+            (bool, double?) Judge(int replyIndex, int textIndex, int matchLength)
+            {
+                var k = offsets.FindLastIndex(offset => offset <= replyIndex);
+                var sentence = replySentences[k];
+                var perChar = sentence.ClipLength is float clip && sentence.Normalized.Length > 0 ? clip / (double)sentence.Normalized.Length : (double?)null;
+                if (perChar == null || sentence.PlayStart == null || heard == null)
+                {
+                    missing++;
+                    return (true, null);
+                }
+                var played = sentence.PlayStart.Value + perChar.Value * (replyIndex - offsets[k]);
+                double? heardAt = null;
+                if (heard.Runs != null && heard.Runs.Count > 0 && normalized.Length > 0)
+                {
+                    // 読みに直した位置を、認識した文字の位置に按分で戻し、その位置を含む語の start を使う。
+                    var position = (int)(textIndex * (double)heard.OriginalLength / normalized.Length);
+                    var index = Math.Max(0, heard.Runs.FindLastIndex(r => r.offset <= position));
+                    heardAt = heard.Runs[index].start;
+                }
+                else if (heard.RangeEnd is double end)
+                {
+                    // 途中経過の語の時刻は当てにならない（SrdSpeech.swift の 354 行）ので、結果の終わりから、残りの読みの文字数 ×
+                    // 返答の 1 文字あたりの秒を引いて求める。
+                    heardAt = end - (normalized.Length - textIndex) * perChar.Value;
+                }
+                if (heardAt == null)
+                {
+                    missing++;
+                    return (true, null);
+                }
+                var d = heardAt.Value - (played + delay);
+                return (d >= EchoEarliestSeconds && d <= EchoLatestSeconds, d * 1000);
+            }
+            var (matched, unmatched) = ReplyEchoMatcher.Count(normalized, reply, (i, j, n) => Judge(i, j, n), found);
+            timingMissing += missing;
+            return (replySentences.Count, matched, unmatched, DescribeMatches(found, missing));
+        }
+
+        // 一致ごとの d と、消したか（本文は出さない）。多いときは先頭の 6 件。
+        static string DescribeMatches(List<ReplyEchoMatcher.Match> found, int missing)
+        {
+            var shown = new List<string>();
+            foreach (var match in found)
+            {
+                if (shown.Count == 6) break;
+                shown.Add($"{match.Length} 文字 d {(match.DMs is double d ? $"{d:F0} ms" : "なし")} {(match.Erased ? "消した" : "消さなかった")}");
+            }
+            return $"3 文字以上の一致 {found.Count} 件（{string.Join("、", shown)}）、時刻を使えず 4.2 の判定にした一致 {missing} 件";
         }
 
         string DescribeReplyTiming() => replyPlaying
             ? "返答の再生中"
             : $"返答の再生が終わってから {Time.realtimeSinceStartup - lastReplyEndedAt:F2} 秒（エコーの残り {EchoTailSeconds:F2} 秒）";
 
-        void CheckPartialBargeIn(string text)
+        void CheckPartialBargeIn(string text, double heardEnd)
         {
             // Swift は、区切ったら空の partial を送る。ChatdollKit が final で戻すのと同じく、発話ごとに 1 回にする。
             if (string.IsNullOrEmpty(text))
@@ -278,7 +400,7 @@ namespace SrdCompanion
                 return;
             }
             // Item 36: 割り込みは、VAD の区間ではなく、途中経過の文字のうち、返答の文に含まれない文字数で確定する。
-            var compared = CompareWithReply(text);
+            var compared = CompareWithReply(text, ParsePartialTiming(heardEnd));
             var shouldBargeIn = BargeInCondition != null
                 ? BargeInCondition(text, 0f)
                 : compared.unmatched >= BargeInMinTextLength;
@@ -288,7 +410,7 @@ namespace SrdCompanion
                 if (compared.matched > 0 && !echoSuppressionLogged)
                 {
                     echoSuppressionLogged = true;
-                    Debug.Log($"[SpeechAnalyzerListener] 割り込みの判定: エコーとして止めなかった。途中経過 {text.Length} 文字、返答の文に含まれた {compared.matched} 文字、含まれなかった {compared.unmatched} 文字、比べた文 {compared.sentences} 文、{DescribeReplyTiming()}、VAD の区間の開始 {DescribeVadStart()} [位置 {latestPosition:F2} 秒]");
+                    Debug.Log($"[SpeechAnalyzerListener] 割り込みの判定: エコーとして止めなかった。途中経過 {text.Length} 文字、返答の文に含まれた {compared.matched} 文字、含まれなかった {compared.unmatched} 文字、比べた文 {compared.sentences} 文、{compared.matches}、{DescribeReplyTiming()}、VAD の区間の開始 {DescribeVadStart()} [位置 {latestPosition:F2} 秒]");
                 }
                 return;
             }
@@ -301,7 +423,7 @@ namespace SrdCompanion
                 return;
             }
             partialBargeInTriggered = true;
-            Debug.Log($"[SpeechAnalyzerListener] OnBargeIn を呼んだ: 条件 途中経過のうち返答の文に含まれない文字、判定 止めた。途中経過 {text.Length} 文字、返答の文に含まれた {compared.matched} 文字、含まれなかった {compared.unmatched} 文字、比べた文 {compared.sentences} 文、{DescribeReplyTiming()}、VAD の区間の開始 {DescribeVadStart()}、AEC が適応済み {aecPassesReply}、{DescribeDialog()} [位置 {latestPosition:F2} 秒]");
+            Debug.Log($"[SpeechAnalyzerListener] OnBargeIn を呼んだ: 条件 途中経過のうち返答の文に含まれない文字、判定 止めた。途中経過 {text.Length} 文字、返答の文に含まれた {compared.matched} 文字、含まれなかった {compared.unmatched} 文字、比べた文 {compared.sentences} 文、{compared.matches}、{DescribeReplyTiming()}、VAD の区間の開始 {DescribeVadStart()}、AEC が適応済み {aecPassesReply}、{DescribeDialog()} [位置 {latestPosition:F2} 秒]");
             if (AIAvatarStopsReply()) ReplyStopping?.Invoke();
             OnBargeIn?.Invoke();
         }
@@ -388,6 +510,18 @@ namespace SrdCompanion
         {
             var speechController = GetComponent<SpeechController>();
             replyAudio = speechController.AudioSource;
+            // 鳴る文の長さを、SpeechSynthesizerFunc が返す clip から、本文をキーにして覚える（clipLengths）。AIAvatar が Awake で設定した
+            // 関数を包む。
+            var previousSynthesizer = speechController.SpeechSynthesizerFunc;
+            if (previousSynthesizer != null)
+            {
+                speechController.SpeechSynthesizerFunc = async (text, parameters, token) =>
+                {
+                    var clip = await previousSynthesizer(text, parameters, token);
+                    NoteClip(text, clip);
+                    return clip;
+                };
+            }
             // AIAvatar が Awake で設定した OnSayStart（字幕）は残したまま重ねる。鳴らす文の本文を、エコーの判定に使う。
             var previousOnSayStart = speechController.OnSayStart;
             speechController.OnSayStart = (voice, token) =>
@@ -444,7 +578,7 @@ namespace SrdCompanion
                 {
                     case "turn":
                         // 返答の文のエコーだけの発話は、保留した割り込みも確定せず、AIAvatar に渡さない。
-                        if (FilterTurn(e.text))
+                        if (FilterTurn(e.text, e.runs))
                         {
                             EndHold(true);
                             Deliver(e.text);
@@ -455,7 +589,7 @@ namespace SrdCompanion
                         }
                         break;
                     case "partial":
-                        CheckPartialBargeIn(e.text);
+                        CheckPartialBargeIn(e.text, e.heardEnd);
                         break;
                     case "vadStart":
                         // SpeechListenerBase と同じく、録音（発話区間）ごとに 1 回にする。
@@ -468,6 +602,10 @@ namespace SrdCompanion
                         break;
                     case "echoDelay":
                         echoDelayMs = e.echoDelayMs;
+                        break;
+                    case "replyStart":
+                        // Swift が SrdSpeech_SetReplyPlaying(1) を受けた時点の、時間軸の位置。いま鳴る文の再生の開始とみなす。
+                        if (playingSentence != null && playingSentence.PlayStart == null) playingSentence.PlayStart = e.position;
                         break;
                     case "vadEnd":
                         vadStartPosition = null;
@@ -497,6 +635,9 @@ namespace SrdCompanion
                 case "vadStart":
                     // 同じ位置を obsVad の「開始」の行に出している。
                     break;
+                case "replyStart":
+                    // 文ごとに 1 回届く。値は playingSentence に入れるだけで、ログには出さない。
+                    break;
                 case "listening":
                     Debug.Log($"[SpeechAnalyzer] listening: {e.listening} {e.text}{at}");
                     break;
@@ -515,14 +656,14 @@ namespace SrdCompanion
         // Item 36: 返答の再生中か、再生が終わってからエコーの残りの間に始まった発話の turn は、返答の文に含まれない文字が
         // BargeInMinTextLength 未満なら、AIAvatar に渡さない。含まれない文字が足りていれば、返答の文に含まれる部分も削らずに渡す
         // （利用者が返答の言葉を繰り返したときに、発話を変えないため）。本文は出さず、文字数だけをログに出す。渡すなら true。
-        bool FilterTurn(string text)
+        bool FilterTurn(string text, string runs)
         {
             var near = utteranceNearReply || replyPlaying || InEchoTail;
             utteranceNearReply = false;
             if (!near || string.IsNullOrEmpty(text)) return true;
-            var compared = CompareWithReply(text);
+            var compared = CompareWithReply(text, ParseTurnTiming(text, runs));
             var pass = compared.sentences == 0 || compared.unmatched >= BargeInMinTextLength;
-            Debug.Log($"[SpeechAnalyzerListener] turn の判定: {(pass ? "渡した" : "エコーとして破棄した")}。{DescribeReplyTiming()}、turn {text.Length} 文字、返答の文に含まれた {compared.matched} 文字、含まれなかった {compared.unmatched} 文字、比べた文 {compared.sentences} 文 [位置 {latestPosition:F2} 秒]");
+            Debug.Log($"[SpeechAnalyzerListener] turn の判定: {(pass ? "渡した" : "エコーとして破棄した")}。{DescribeReplyTiming()}、turn {text.Length} 文字、返答の文に含まれた {compared.matched} 文字、含まれなかった {compared.unmatched} 文字、比べた文 {compared.sentences} 文、{compared.matches} [位置 {latestPosition:F2} 秒]");
             return pass;
         }
 

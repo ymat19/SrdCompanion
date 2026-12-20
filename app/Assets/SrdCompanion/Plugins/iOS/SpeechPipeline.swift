@@ -12,6 +12,8 @@ struct TranscriptPiece: Sendable {
     let end: Double
     // 語ごとの時刻（audioTimeRange の run）。付いていない結果では空。
     let words: [ClosedRange<Double>]
+    // words の各要素の、text の中の文字の位置（Character の数）。Item 36: 認識した語の時刻を、返答の文と比べる位置に対応づけるため。
+    let wordOffsets: [Int]
     // この結果のあと、この module の結果が確定している位置（文書: resultsFinalizationTime）。
     let finalizedThrough: Double
 }
@@ -329,17 +331,22 @@ final class SpeechPipeline: @unchecked Sendable {
     // 結果を、全体の時間軸の秒（この解析器の時刻 + offset）に直す。
     private static func piece(_ result: SpeechTranscriber.Result, offset: Double) -> TranscriptPiece {
         var words: [ClosedRange<Double>] = []
+        var offsets: [Int] = []
+        var consumed = 0
         for run in result.text.runs {
+            let location = consumed
+            consumed += String(result.text[run.range].characters).count
             guard let range = run.audioTimeRange else { continue }
             let start = range.start.seconds
             let end = range.end.seconds
             guard start.isFinite, end.isFinite, end >= start else { continue }
             words.append((start + offset)...(end + offset))
+            offsets.append(location)
         }
         return TranscriptPiece(
             isFinal: result.isFinal, text: String(result.text.characters),
             start: result.range.start.seconds + offset, end: result.range.end.seconds + offset,
-            words: words, finalizedThrough: result.resultsFinalizationTime.seconds + offset)
+            words: words, wordOffsets: offsets, finalizedThrough: result.resultsFinalizationTime.seconds + offset)
     }
 
     // 変換済みの音声を、時間軸の位置を付けて解析器に渡す。返答の間の音声を解析させて結果を破棄する実装にしないのは、

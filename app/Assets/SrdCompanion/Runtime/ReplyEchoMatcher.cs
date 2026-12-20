@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using System.Text;
 
@@ -35,30 +36,72 @@ namespace SrdCompanion
             return builder.ToString();
         }
 
-        // normalizedText のうち、reply（返答の文を連ねた、Normalize 済みの文字列）に含まれる文字数と含まれない文字数。
-        public static (int matched, int unmatched) Count(string normalizedText, string reply)
+        // 一致 1 件の判定。erase は、エコーとして消すか。dMs は、時刻の差 d（ミリ秒）で、時刻を使えなかったときは null。
+        public delegate (bool erase, double? dMs) Judge(int replyIndex, int textIndex, int length);
+
+        public readonly struct Match
+        {
+            public readonly int Length;
+            public readonly double? DMs;
+            public readonly bool Erased;
+
+            public Match(int length, double? dMs, bool erased)
+            {
+                Length = length;
+                DMs = dMs;
+                Erased = erased;
+            }
+        }
+
+        // normalizedText のうち、reply（返答の文を連ねた、Normalize 済みの文字列）に含まれて消した文字数と、消さずに数えた文字数。
+        // 3 文字以上の一致ごとに judge を呼び、消してよいと答えた出現があれば、その長さを消す（設計書 4.2.1）。最長一致のどの出現も
+        // 消せなければ、その長さの全部を、消さずに数える。一致ごとの結果（最長一致の長さ、d、消したか）を matches に足す。
+        public static (int matched, int unmatched) Count(string normalizedText, string reply, Judge judge, List<Match> matches)
         {
             var matched = 0;
             var unmatched = 0;
             var i = 0;
             while (i < normalizedText.Length)
             {
-                var length = 0;
-                for (var candidate = normalizedText.Length - i; candidate >= EchoMinMatchChars; candidate--)
+                var erased = 0;
+                var longest = 0;
+                double? longestD = null;
+                for (var candidate = normalizedText.Length - i; candidate >= EchoMinMatchChars && erased == 0; candidate--)
                 {
-                    if (reply.IndexOf(normalizedText.Substring(i, candidate), StringComparison.Ordinal) < 0) continue;
-                    length = candidate;
-                    break;
+                    var part = normalizedText.Substring(i, candidate);
+                    var found = reply.IndexOf(part, StringComparison.Ordinal);
+                    while (found >= 0)
+                    {
+                        var (erase, dMs) = judge(found, i, candidate);
+                        if (longest == 0)
+                        {
+                            longest = candidate;
+                            longestD = dMs;
+                        }
+                        if (erase)
+                        {
+                            erased = candidate;
+                            matches.Add(new Match(candidate, dMs, true));
+                            break;
+                        }
+                        found = reply.IndexOf(part, found + 1, StringComparison.Ordinal);
+                    }
                 }
-                if (length == 0)
+                if (erased > 0)
                 {
-                    unmatched++;
-                    i++;
+                    matched += erased;
+                    i += erased;
+                }
+                else if (longest > 0)
+                {
+                    matches.Add(new Match(longest, longestD, false));
+                    unmatched += longest;
+                    i += longest;
                 }
                 else
                 {
-                    matched += length;
-                    i += length;
+                    unmatched++;
+                    i++;
                 }
             }
             return (matched, unmatched);
