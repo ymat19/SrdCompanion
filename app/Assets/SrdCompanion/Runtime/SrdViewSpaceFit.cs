@@ -491,28 +491,98 @@ namespace SrdCompanion
             return targeted;
         }
 
-        // 自動の構図に、ズームと移動を当てる（Item 89）。zoom が 1 より大きいときは、頭がパネルの中で同じ高さに映ったまま大きくなるよう、
-        // 箱の床を、頭の高さへ向けて上げる。1 より小さいときは、床を箱の底（部屋の床）に置いたまま、箱を大きくする（オーナーの
-        // 「床だけは常にelfの底面と一致させろ」）。手前の面の調整は Solve と同じ。
+        // 自動の構図に、ズームと移動を当てる（Item 89）。zoom が 1 より大きいときは、顔の中心（頭の骨の実際の位置から求める）へ向けて寄り、
+        // 顔の全体が、パネルの上下左右に切れずに収まるようにする。箱の床を上げる高さと、箱の横の位置を、顔の位置から決める。
+        // 立つ、座る、寝るなど、姿勢で顔のパネル上の高さが違い、自動の構図の高さのまま大きくすると、顔が上か下で切れた。
+        // 1 より小さいときは、床を箱の底（部屋の床）に置いたまま、箱を大きくする（オーナーの「床だけは常にelfの底面と一致させろ」）。
+        // 手前の面の調整は Solve と同じ。
+        const float ZoomFaceTarget = 0.6f;
+        const float ZoomEdge = 0.05f;
         (float scale, Vector3 feet) ApplyView((float scale, Vector3 feet) auto, float centerZ, float nearestZ)
         {
             if (zoom == 1f && panX == 0f && panY == 0f) return auto;
             var s = auto.scale / zoom;
             var f = auto.feet;
-            f.y = zoom >= 1f ? standGround + (FaceHeight() - standGround) * (1f - 1f / zoom) : standGround;
-            f.z = centerZ;
-            var front = f.z - boxSize.z * s / 2f;
-            if (nearestZ < front) f.z -= front - nearestZ;
+            if (zoom >= 1f)
+            {
+                f.z = centerZ;
+                var front0 = f.z - boxSize.z * s / 2f;
+                if (nearestZ < front0) f.z -= front0 - nearestZ;
+                if (zoom > 1f) FitFace(auto, ref f, s);
+            }
+            else
+            {
+                f.y = standGround;
+                f.z = centerZ;
+                var front = f.z - boxSize.z * s / 2f;
+                if (nearestZ < front) f.z -= front - nearestZ;
+            }
             f.x += panX;
             f.y += panY;
             return (s, f);
         }
 
+        // 顔が、パネルの上下左右に切れずに収まるよう、箱の位置 f の x と y を、顔を実際に投影した位置から決める（Solve と同じ、見る人からパネルへの投影）。
+        // 自動の構図での顔の中心を、ズームが大きいほど、パネルの横の中ほどと、縦の中ほどより少し上（ZoomFaceTarget）へ寄せ、顔の全体が
+        // ZoomEdge の余白の内側に入るよう、縦と横の位置を動かす。顔の位置は、頭の骨が実際にある位置から求めるので、姿勢ごとの値は持たない。
+        void FitFace((float scale, Vector3 feet) auto, ref Vector3 f, float s)
+        {
+            var face = FacePosition();
+            var (u0, v0, _, _) = FaceInPanel(face, auto.scale, auto.feet);
+            var k = 1f - 1f / zoom;
+            var targetU = Mathf.Lerp(u0, 0.5f, k);
+            var targetV = Mathf.Lerp(v0, ZoomFaceTarget, k);
+            for (var n = 0; n < 8; n++)
+            {
+                var (u, v, halfU, halfV) = FaceInPanel(face, s, f);
+                var goalU = Mathf.Clamp(targetU, ZoomEdge + halfU, 1f - ZoomEdge - halfU);
+                var goalV = Mathf.Clamp(targetV, ZoomEdge + halfV, 1f - ZoomEdge - halfV);
+                f.x += (u - goalU) * boxSize.x * s * 0.8f;
+                f.y += (v - goalV) * boxSize.y * s * 0.8f;
+            }
+        }
+
+        // 顔（中心 face、半分の幅 FaceHalfWidth、半分の高さ FaceHalfHeight。frame の座標）を、箱の位置 f、倍率 s で、見る人からパネルへ投影した、中心の (u, v) と、半分の幅と高さ。
+        (float u, float v, float halfU, float halfV) FaceInPanel(Vector3 face, float s, Vector3 f)
+        {
+            var w = watcher.localPosition * unit;
+            var origin = f - boxFloor * s;
+            var eye = origin + w * s;
+            var pa = origin + boxMin * unit * s;
+            var pb = origin + new Vector3(boxMax.x, boxMin.y, boxMin.z) * unit * s;
+            var pc = origin + new Vector3(boxMin.x, boxMax.y, boxMax.z) * unit * s;
+            var (vr, vu) = (pb - pa, pc - pa);
+            var normal = Vector3.Cross(vr, vu);
+            var (uMin, uMax, vMin, vMax) = (float.PositiveInfinity, float.NegativeInfinity, float.PositiveInfinity, float.NegativeInfinity);
+            for (var i = 0; i < 4; i++)
+            {
+                // 顔は、幅より高さが大きい（髪を含む）。奥行きの方向は、見る人から見て重ならないので数えない。
+                var p = face + (i / 2 == 0 ? Vector3.right * FaceHalfWidth : Vector3.up * FaceHalfHeight) * (i % 2 == 0 ? 1f : -1f);
+                var d = p - eye;
+                var q = eye + d * (Vector3.Dot(pa - eye, normal) / Vector3.Dot(d, normal));
+                var pu = Vector3.Dot(q - pa, vr) / vr.sqrMagnitude;
+                var pv = Vector3.Dot(q - pa, vu) / vu.sqrMagnitude;
+                (uMin, uMax, vMin, vMax) = (Mathf.Min(uMin, pu), Mathf.Max(uMax, pu), Mathf.Min(vMin, pv), Mathf.Max(vMax, pv));
+            }
+            return ((uMin + uMax) / 2f, (vMin + vMax) / 2f, (uMax - uMin) / 2f, (vMax - vMin) / 2f);
+        }
+
+        // 顔の中心（frame の座標）。頭の骨の位置から、頭の骨の上向きに少し上げる。寝ていても、頭の骨が実際にある向きで求まる。
+        Vector3 FacePosition()
+        {
+            if (headBone == null) return new Vector3(0f, standGround, 0f);
+            return Quaternion.Inverse(frame) * (headBone.position + headBone.up * (FaceCenterOffset * (standMax.y - standMin.y)));
+        }
+
+        // 顔の大きさ（髪を含む。m）と、頭の骨から顔の中心までの距離を、立つ範囲の高さに対する比で決める（姿勢ごとの値は持たない）。
+        const float FaceHalfWidthRatio = 0.06f;
+        const float FaceHalfHeightRatio = 0.08f;
+        const float FaceCenterOffset = 0.045f;
+        float FaceHalfWidth => FaceHalfWidthRatio * (standMax.y - standMin.y);
+        float FaceHalfHeight => FaceHalfHeightRatio * (standMax.y - standMin.y);
+
         // Head の骨のいまの高さ（frame の座標）。
         float HeadHeight() => headBone != null ? (Quaternion.Inverse(frame) * headBone.position).y : standGround;
-
-        // 顔の中心の高さ。Head の骨から、身長（足元から Head の骨まで）の AvatarTouch.headCenterHeight（0.055）だけ上。ズームインは顔を中心に寄る。
-        float FaceHeight() => HeadHeight() + 0.055f * (HeadHeight() - standGround);
 
         float TargetScale() => Targeted().scale;
 
