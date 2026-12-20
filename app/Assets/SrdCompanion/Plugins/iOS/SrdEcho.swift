@@ -1,102 +1,135 @@
+import Accelerate
 import AVFoundation
 import Foundation
-// CSpeex の module.modulemap は、echo canceller と前処理のヘッダーを、サブモジュール speex.dsp に置いている。
-import speex.dsp
 
-// Item 36。返答の声を参照信号にしたエコーキャンセル（AEC）。SpeexDSP（Swift Package の sbooth/CSpeex 1.2.1）の echo canceller と
-// 前処理を使う。参照信号は、Unity の AudioListener の OnAudioFilterRead が渡す最終のミックス（返答と試し聞き）である。
+// Item 36。返答の声を参照信号にしたエコーキャンセル（AEC）。WebRTC の AEC3（freedesktop の webrtc-audio-processing v2.1）を、
+// SrdApm.mm（C の関数）の経由で呼ぶ。SpeexDSP の MDF は、ELF-MN1 の経路でエコーをほとんど減らさなかった（docs/architecture.md の
+// 「エコーキャンセル」）。参照信号は、Unity の AudioListener の OnAudioFilterRead が渡す最終のミックス（返答と試し聞き）である。
 // マイクの音声は、SrdSpeech の feed が 16000Hz に変換したあとに、ここを通してから SpeechAnalyzer、VAD、SoundAnalysis に渡す。
 // voice processing が有効な経路では、Apple の AEC がすでに効いているので通さない（二重にしない）。
-// speex_echo_playback と speex_echo_capture を使わないのは、SpeexDSP が参照信号を 3 フレーム（48 ms）までしか保持しないためである。
-// feed はマイクを約 93 ms ごとに約 5.8 フレームまとめて渡すので、その呼び方では後半のフレームが AEC を通らない（ビルド 528 の
-// レビューの計測で 1 dB 前後）。参照信号は refQueue にため、マイクの 1 フレームごとに 1 フレームを取り出して、speex_echo.h が
-// 参照信号とマイクのフレームをそろえられる場合の関数とする speex_echo_cancellation に渡す。SpeexDSP の speex_buffer は CSpeex の
-// module.modulemap に入っておらず Swift から使えないので、refQueue は Swift の配列で持つ。
+// 参照信号を pushReference から ProcessReverseStream に直接渡さず、refQueue にためて、マイクの 10 ms ごとに同じ長さを取り出して
+// 渡す。feed はマイクを約 93 ms ごとにまとめて渡すので、直接渡すと、ProcessStream を続けて呼ぶ間は参照信号の位置が動かず、
+// 位置とエコーの遅れの差が 93 ms の周期で揺れる（AEC3 の適応フィルターは約 52 ms）。遅れは AEC3 が推定する。
+// Swift から C++ を直接呼ばないのは、UnityFramework の Swift 全体に C++ interop を有効にしないためである。
+@_silgen_name("SrdApm_Create") private func srdApmCreate() -> OpaquePointer?
+@_silgen_name("SrdApm_Destroy") private func srdApmDestroy(_ apm: OpaquePointer?)
+@_silgen_name("SrdApm_Render") private func srdApmRender(_ apm: OpaquePointer?, _ frame: UnsafePointer<Int16>) -> Int32
+@_silgen_name("SrdApm_Capture") private func srdApmCapture(_ apm: OpaquePointer?, _ input: UnsafePointer<Int16>, _ output: UnsafeMutablePointer<Int16>) -> Int32
+@_silgen_name("SrdApm_Stats") private func srdApmStats(_ apm: OpaquePointer?, _ out: UnsafeMutablePointer<Double>)
+
 final class SrdEcho: @unchecked Sendable {
     private static let sampleRate = 16000.0
-    // SpeexDSP の文書（フレームは 10〜20 ms、フィルター長は 100〜500 ms）の範囲で、フレーム 16 ms、フィルター長は上限の 500 ms。
-    // HDMI と ELF-MN1 のスピーカーを通る遅れが分からないので、フィルター長は上限にする。
-    private static let frame = 256
-    private static let tail = 8000
+    // AudioProcessing が 1 回で受ける長さ（10 ms）。
+    private static let frame = 160
     // 値は LiveKit Agents の既定値（agent_session.py の _DEFAULT_AEC_WARMUP_DURATION）。LiveKit は最初に話し始めてから 1 回だけ
     // 数えるが、このアプリは、参照信号に音があった秒数の合計で数え、AEC の状態を新しく作るたびに 0 に戻す（数え方は自前）。
     private static let warmupSeconds = 3.0
     // Item 36: ビルド 532 で、返答の声を AEC がほとんど減らさず、返答の再生中に渡した返答の声を認識してループした。そのため、AEC の
-    // 出力は、アプリが実行中に測った「AEC だけを通したあと」の減衰が基準を満たす間だけ使う（useOutput）。満たさない間は、process が
-    // 受けたバッファーをそのまま返し、passes を true にしない。減衰の測り方は updateOutputDecision に書いた。
-    // 15 dB は、エコー（返答の再生中の入力の中央値 −51 dBFS）を、返答が鳴っていない間の雑音（−60 dBFS）より下げるのに 9 dB、
-    // オーナーの声との差に余裕を持たせた値（item36-aec-design.md の 4-1）。
+    // 出力は、アプリが実行中に測った「エコーの成分の減衰」が基準を満たす間だけ使う（useOutput）。満たさない間は、process が
+    // 受けたバッファーをそのまま返し、passes を true にしない。減衰の測り方は measureAttenuation に書いた。
     private static let useOutputDb = 15.0
-    // 中央値を取る返答中の 1 秒ごとの減衰の数（直近）と、判断を始める最小の数。ビルド 535〜575 の集計は 1 行が約 1 秒。
+    // 中央値を取る返答中の 1 秒ごとの減衰の数（直近）と、判断を始める最小の数。
     private static let attenuationWindow = 30
     private static let attenuationMinimum = 10
-    // 1 行（約 1 秒）のうち、参照信号に音があったフレームがこの数（約 0.5 秒）に満たない行は、減衰の測定にも遅れの測定にも使わない。
-    private static let measuredReplyFrames = 31
-    // インパルス応答のピークと平均（絶対値）の比がこの dB 以上のとき、ピークが鋭いとみなして遅れを合わせる。雑音だけの応答で
-    // 比は 15 dB 前後（ガウス雑音の最大 4σ と平均 0.8σ の比）なので、それより上にする。
-    private static let sharpPeakDb = 20.0
-    // 遅れを合わせたあとに、フィルターの先頭からピークまでを置く長さ（item36-aec-design.md の 4-3 の 100 ms）と、
-    // 合わせ直す最小の差（32 ms）、合わせた直後に適応し直すのを待つ行数、遅れとして足せる上限（1.5 秒）。
-    private static let targetPeakSamples = 1600
-    private static let realignThreshold = 512
-    private static let settleLines = 4
-    private static let maxExtraDelay = 24000
-    // refQueue に 1 秒の間ずっと残っていた参照信号を、この長さに extraDelay を足した長さを残して破棄する。値は、ビルド 532 のレビュー（lanternfish）の計測で、
-    // ジッター 0〜20 ms で減る量が落ちなかった 512 サンプル（32 ms）。
-    private static let queueSlack = 512
-    // 残留エコーと雑音の中央値を取る行数、refQueue の最小値を比べる窓の行数（30 秒）、遅れを C# に伝え直す最小の差（ミリ秒）。
+    // 1 行（約 1 秒）のうち、参照信号に音があったフレームがこの数（約 0.5 秒）に満たない行は、減衰の測定に使わない。
+    private static let measuredReplyFrames = 50
+    // 雑音と返答中の入力の中央値を取る行数（約 30 秒）、refQueue の最小値を比べる窓の行数（30 秒）、遅れを C# に伝え直す最小の差（ミリ秒）。
     private static let residualWindow = 30
     private static let queueTrendLines = 30
     private static let delayReportThresholdMs = 20.0
+    // 返答が終わってからこのフレーム数（0.5 秒）の間は、エコーの残りがあるので雑音に数えない。入力が雑音よりこの dB 以上大きい行だけを
+    // 減衰の測定に使う。
+    private static let noiseTailFrames = 50
+    private static let echoAboveNoiseDb = 10.0
+    // 出力の電力から雑音を引いた値の下限（雑音の電力に対する比）。出力が雑音以下のとき、引いた値が 0 以下になって減衰を
+    // 計算できなくなるので、下限を置く。値は自前で決めた（出典は無い）。
+    private static let minimumResidualRatio = 0.001
+    // refQueue に 1 秒の間ずっと残っていた参照信号を、この長さを残して破棄する。値は、ビルド 532 のレビュー（lanternfish）の計測で、
+    // ジッター 0〜20 ms で減る量が落ちなかった 512 サンプル（32 ms）。
+    private static let queueSlack = 512
+    // 参照信号の電力を、直近のこのフレーム数（1.28 秒）の間覚えておく。AEC3 が推定した遅れ（最大約 0.5 秒）の分だけ前のフレームを引く。
+    private static let historyFrames = 128
+    // 入力の電力を覚えておくフレーム数（5.12 秒）。返答の開始の直前 1 秒と、終わった直後 3 秒を読むのに足りる長さ。
+    private static let micHistoryFrames = 512
+    // 返答が終わったとみなす、参照信号に音が無いフレーム数（0.3 秒）。文と文の間はこれより短い。
+    private static let replyEndGapFrames = 30
+    private static let postWindowFrames = 50
+    private static let postWindows = 6
+    // コヒーレンスの FFT（512 点、32 ms。半分ずつずらす）。4 帯域は、〜500 Hz、〜1 kHz、〜2 kHz、〜4 kHz。ビンは 31.25 Hz 刻み。
+    private static let fftSize = 512
+    private static let fftLog2 = 9
+    private static let coherenceBands: [(name: String, bins: Range<Int>)] = [("〜500 Hz", 1..<17), ("〜1 kHz", 17..<33), ("〜2 kHz", 33..<65), ("〜4 kHz", 65..<129)]
+    // MSC は、平均する区間が少ないと 1 に偏るので、この数に満たない行は出さない。
+    private static let coherenceMinimumSegments = 8
     private static let referenceFormat = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16000, channels: 1, interleaved: true)!
 
     private let report: @Sendable (String, String) -> Void
 
-    // MDF の計算と状態は stateLock で守る。process（feed のスレッド）と restart（メインスレッド）が取る。
+    // AudioProcessing の呼び出しと状態は stateLock で守る。process（feed のスレッド）と restart（メインスレッド）が取る。
     private let stateLock = NSLock()
-    private var echo: OpaquePointer?
-    private var preprocess: OpaquePointer?
+    private var apm: OpaquePointer?
     // voice processing が無効な経路か。SrdSpeech がエンジンを開始するたびに決める。
     private var active = false
     // 参照信号に音があった秒数の合計（返答と試し聞き）。AEC の状態を新しく作ったら 0 に戻す。
     private var referenceSeconds = 0.0
     private var passes = false
-    // 返答中の「AEC だけを通したあと」の減衰（dB）の、直近の 1 秒ごとの値。AEC の状態を新しく作ったら空にする。
+    // 返答中の「エコーの成分の減衰」（dB）の、直近の 1 秒ごとの値。AEC の状態を新しく作ったら空にする。
     private var attenuations: [Double] = []
     private var useOutput = false
-    // インパルス応答の読み取り先（GET_IMPULSE_RESPONSE_SIZE の長さ）。
-    private var impulse: [Int32] = []
-    // 参照信号とマイクのエコーの遅れを合わせるため、refQueue の先頭に足した 0 の長さ（サンプル）の合計。refLock で守る。
-    // 参照信号を遅らせるほど、フィルター上のピークの位置は先頭に寄る（遅れ = 足した長さ + ピークの位置）。
-    private var extraDelay = 0
-    // ピークが同じ位置に続いた回数と、その位置。合わせた直後に待つ行数。
-    private var stablePeaks = 0
-    private var lastPeakSample = -1
-    private var settling = 0
-    // マイクの音声で、フレームに満たない端数。出力はフレーム 1 つ分（16 ms）遅れる（outFifo に 1 フレーム分の 0 を先に置く）。
-    private var inFifo: [Int16] = []
-    private var outFifo: [Int16] = []
-    // obsAec の行に出す値を集める。
-    private var stats = (frames: 0, inSquares: 0.0, outSquares: 0.0, filledSamples: 0, droppedSamples: 0,
-                         replyFrames: 0, replyIn: 0.0, replyAec: 0.0, replyOut: 0.0, noiseFrames: 0, noiseIn: 0.0)
-    // Item 36（4.4）。直近 residualWindow 行（約 1 秒ごと）の、返答が鳴っていない間の入力（雑音）、返答中の通す前、返答中の AEC だけを
-    // 通したあとの dBFS。AEC が効いていないのか、雑音で測れないだけなのかを、obsAec の行で決めるために使う。
+    // Item 36（4.4）。直近 residualWindow 行（約 1 秒ごと）の、返答が鳴っていない間の入力（雑音）、返答中の通す前、返答中の通したあとの
+    // dBFS。AEC が効いていないのか、雑音で測れないだけなのかを、obsAec の行で決めるために使う。雑音は、減衰の測定にも使う。
     private var noiseDbs: [Double] = []
     private var replyInDbs: [Double] = []
-    private var replyAecDbs: [Double] = []
-    // refQueue の長さ（足した遅れを除く）の、queueTrendLines 行ごとの最小値と、1 つ前の窓の最小値。時計のずれで増減するかを見る。
+    private var replyOutDbs: [Double] = []
+    // refQueue の長さの、queueTrendLines 行ごとの最小値と、1 つ前の窓の最小値。時計のずれで増減するかを見る。
     private var queueWindowMin = Int.max
     private var queueWindowLines = 0
     private var previousQueueWindowMin: Int?
     private var queueTrend: Double?
     // 最後に C# に伝えた、エコーの遅れ（ミリ秒）。
     private var reportedDelayMs: Double?
-    // refQueue に残った長さの、約 1 秒の間の最小値。stateLock で守る。
+    // マイクの音声で、フレームに満たない端数。出力はフレーム 1 つ分（10 ms）遅れる（outFifo に 1 フレーム分の 0 を先に置く）。
+    private var inFifo: [Int16] = []
+    private var outFifo: [Int16] = []
+    // 1 行（約 1 秒）の間に処理したフレームの通し番号と、参照信号の電力（平均の二乗）、入力の電力の履歴。
+    private var frameIndex = 0
+    private var refPowers = [Double](repeating: 0, count: SrdEcho.historyFrames)
+    private var micPowers = [Double](repeating: 0, count: SrdEcho.micHistoryFrames)
+    // AEC3 が推定した遅れ（フレーム）。直近の行の値で、参照信号に音があったフレームを、エコーの遅れの分だけ後ろにずらす。
+    private var delayFrames = 0
+    // 1 行の間の、参照信号（先にためた分）とマイクの音声。コヒーレンスの計算に使う。
+    private var rowRef: [Int16] = []
+    private var rowMic: [Int16] = []
+    // 返答の前後の入力の読み取り。返答が始まった位置の直前 1 秒の入力と、終わった位置（最後に参照信号に音があったフレーム）の
+    // 直後の 0.5 秒ごとの入力。読み終えたら、次の obsAec の行に出す。
+    private var replyActive = false
+    private var lastReplyFrame = -1
+    private var preReplyDb: Double?
+    private var pendingEnd: Int?
+    private var edgeText: String?
+    // refQueue に残った長さの、約 1 秒の間の最小値。stateLock の中で触る。
     private var minQueued = Int.max
     private var queuedWindow = 0
+    private var stats = Row()
+    private let fft: FFTSetup?
+    private let window: [Float]
+
+    private struct Row {
+        var samples = 0
+        var inSquares = 0.0
+        var outSquares = 0.0
+        var replyFrames = 0
+        var replyIn = 0.0
+        var replyOut = 0.0
+        var replyRef = 0.0
+        var noiseSamples = 0
+        var noiseSquares = 0.0
+        var filledSamples = 0
+        var droppedSamples = 0
+    }
 
     // 参照信号の FIFO は refLock で守る。pushReference（Unity のオーディオスレッド）が足し、process が 1 フレームずつ取り出す。
-    // オーディオスレッドは、MDF の計算を待たないよう、refLock だけを短く取る。
+    // オーディオスレッドは、AudioProcessing の計算を待たないよう、refLock だけを短く取る。
     private let refLock = NSLock()
     private var refQueue: [Int16] = []
     // 以下は Unity のオーディオスレッドだけが触る。サンプルレートが変わるまで、同じものを使う。
@@ -106,6 +139,16 @@ final class SrdEcho: @unchecked Sendable {
 
     init(report: @escaping @Sendable (String, String) -> Void) {
         self.report = report
+        fft = vDSP_create_fftsetup(vDSP_Length(Self.fftLog2), FFTRadix(kFFTRadix2))
+        var w = [Float](repeating: 0, count: Self.fftSize)
+        vDSP_hann_window(&w, vDSP_Length(Self.fftSize), Int32(vDSP_HANN_NORM))
+        window = w
+    }
+
+    deinit {
+        if let fft {
+            vDSP_destroy_fftsetup(fft)
+        }
     }
 
     // 返答の再生中も SpeechAnalyzer に音声を渡してよいか（AEC が有効で、適応したあと）。
@@ -122,43 +165,44 @@ final class SrdEcho: @unchecked Sendable {
         destroyStates()
         active = !voiceProcessingEnabled
         if active {
-            echo = speex_echo_state_init(Int32(Self.frame), Int32(Self.tail))
-            var rate = Int32(Self.sampleRate)
-            speex_echo_ctl(echo, SPEEX_ECHO_SET_SAMPLING_RATE, &rate)
-            preprocess = speex_preprocess_state_init(Int32(Self.frame), Int32(Self.sampleRate))
-            if let echo {
-                speex_preprocess_ctl(preprocess, SPEEX_PREPROCESS_SET_ECHO_STATE, UnsafeMutableRawPointer(echo))
-            }
+            apm = srdApmCreate()
         }
         referenceSeconds = 0
         attenuations = []
-        useOutput = false
-        impulse = []
-        stablePeaks = 0
-        lastPeakSample = -1
-        settling = 0
-        minQueued = .max
-        queuedWindow = 0
         noiseDbs = []
         replyInDbs = []
-        replyAecDbs = []
+        replyOutDbs = []
         queueWindowMin = .max
         queueWindowLines = 0
         previousQueueWindowMin = nil
         queueTrend = nil
         reportedDelayMs = nil
+        useOutput = false
+        frameIndex = 0
+        refPowers = [Double](repeating: 0, count: Self.historyFrames)
+        micPowers = [Double](repeating: 0, count: Self.micHistoryFrames)
+        delayFrames = 0
+        rowRef = []
+        rowMic = []
+        replyActive = false
+        lastReplyFrame = -1
+        preReplyDb = nil
+        pendingEnd = nil
+        edgeText = nil
+        minQueued = .max
+        queuedWindow = 0
+        stats = Row()
         inFifo = []
         outFifo = [Int16](repeating: 0, count: Self.frame)
         let changed = updatePasses()
-        let created = active && echo != nil && preprocess != nil
+        let created = active && apm != nil
         let isActive = active
         stateLock.unlock()
         refLock.lock()
         refQueue = []
-        extraDelay = 0
         refLock.unlock()
         report("aecInfo", isActive
-            ? "AEC を新しく作った（\(reason)）: 作成 \(created)、フレーム \(Self.frame) サンプル、フィルター長 \(Self.tail) サンプル、適応の待ち \(Self.warmupSeconds) 秒、出力を使う基準 AEC だけの減衰の中央値 \(Self.seconds(Self.useOutputDb)) dB 以上"
+            ? "AEC を新しく作った（\(reason)）: 作成 \(created)、AEC3（webrtc-audio-processing）、フレーム \(Self.frame) サンプル、適応の待ち \(Self.seconds(Self.warmupSeconds)) 秒、出力を使う基準 エコーの成分の減衰の中央値 \(Self.seconds(Self.useOutputDb)) dB 以上"
             : "voice processing が有効なので、AEC を通さない（\(reason)）")
         return changed
     }
@@ -200,9 +244,9 @@ final class SrdEcho: @unchecked Sendable {
         guard let ints = converted.int16ChannelData?[0], converted.frameLength > 0 else { return }
         refLock.lock()
         refQueue.append(contentsOf: UnsafeBufferPointer(start: ints, count: Int(converted.frameLength)))
-        // オーディオスレッドが使うメモリーの上限として、フィルター長に遅れを合わせるために足した長さを加えた分を超えたら、
-        // 古い方から破棄する。ずれへの対応は、process が行う。
-        let cap = Self.tail + extraDelay
+        // オーディオスレッドが使うメモリーの上限として、AEC3 が推定できる遅れの範囲（約 512 ms）を超えたら、古い方から破棄する。
+        // ずれへの対応は、process が行う。
+        let cap = Int(Self.sampleRate / 2)
         if refQueue.count > cap {
             refQueue.removeFirst(refQueue.count - cap)
         }
@@ -226,7 +270,7 @@ final class SrdEcho: @unchecked Sendable {
             return (buffer, nil, nil, [], nil)
         }
         stateLock.lock()
-        guard active, let echo, let preprocess else {
+        guard active, let apm else {
             stateLock.unlock()
             return (buffer, nil, nil, [], nil)
         }
@@ -238,13 +282,13 @@ final class SrdEcho: @unchecked Sendable {
         var refs = Array(refQueue.prefix(take))
         refQueue.removeFirst(take)
         // 1 秒の間ずっと残っていた分は、ジッターではなく、開始時のずれか時計のずれである。残すと、組になる参照信号がエコーの元より
-        // 古くなり、AEC が効かない（ビルド 532 では、常に 350〜400 ms 残っていた）。最小値で見るのは、ジッターで一時的に伸びた分を
-        // 破棄しないためである（ビルド 532 のレビューの計測）。
+        // 古くなり、遅れが AEC3 の推定できる範囲を超える（ビルド 532 では、常に 350〜400 ms 残っていた）。最小値で見るのは、
+        // ジッターで一時的に伸びた分を破棄しないためである（ビルド 532 のレビューの計測）。
         minQueued = min(minQueued, refQueue.count)
         queuedWindow += needed
         if queuedWindow >= Int(Self.sampleRate) {
-            if minQueued > Self.queueSlack + extraDelay, minQueued != .max {
-                let drop = min(minQueued - Self.queueSlack - extraDelay, refQueue.count)
+            if minQueued > Self.queueSlack, minQueued != .max {
+                let drop = min(minQueued - Self.queueSlack, refQueue.count)
                 refQueue.removeFirst(drop)
                 stats.droppedSamples += drop
             }
@@ -255,139 +299,66 @@ final class SrdEcho: @unchecked Sendable {
         refLock.unlock()
         stats.filledSamples += needed - take
         refs.append(contentsOf: [Int16](repeating: 0, count: needed - take))
-        var out = [Int16](repeating: 0, count: Self.frame)
         var offset = 0
+        var out = [Int16](repeating: 0, count: Self.frame)
+        var produced: [Int16] = []
+        produced.reserveCapacity(needed)
         while inFifo.count >= Self.frame {
             let mic = Array(inFifo.prefix(Self.frame))
             inFifo.removeFirst(Self.frame)
             let ref = Array(refs[offset..<offset + Self.frame])
             offset += Self.frame
-            let replyFrame = ref.contains(where: { $0 != 0 })
-            if replyFrame {
+            let refPower = Self.power(ref)
+            if refPower > 0 {
                 referenceSeconds += Double(Self.frame) / Self.sampleRate
             }
-            var aecOnly = [Int16](repeating: 0, count: Self.frame)
-            mic.withUnsafeBufferPointer { micPtr in
-                ref.withUnsafeBufferPointer { refPtr in
-                    out.withUnsafeMutableBufferPointer { outPtr in
-                        speex_echo_cancellation(echo, micPtr.baseAddress, refPtr.baseAddress, outPtr.baseAddress)
-                        aecOnly = Array(outPtr)
-                        _ = speex_preprocess_run(preprocess, outPtr.baseAddress)
-                    }
+            refPowers[frameIndex % Self.historyFrames] = refPower
+            // エコーはスピーカーから鳴ってから delayFrames 後にマイクに入るので、同じ位置のフレームではなく、その分前の参照信号を見る。
+            let alignedIndex = frameIndex - delayFrames
+            let alignedPower = alignedIndex >= 0 ? refPowers[alignedIndex % Self.historyFrames] : 0
+            let replyFrame = alignedPower > 0
+            _ = ref.withUnsafeBufferPointer { srdApmRender(apm, $0.baseAddress!) }
+            _ = mic.withUnsafeBufferPointer { micPtr in
+                out.withUnsafeMutableBufferPointer { outPtr in
+                    srdApmCapture(apm, micPtr.baseAddress!, outPtr.baseAddress!)
                 }
             }
-            if !replyFrame {
-                stats.noiseFrames += 1
-                for i in 0..<Self.frame {
-                    stats.noiseIn += Double(mic[i]) * Double(mic[i])
-                }
-            }
+            let micPower = Self.power(mic)
+            let outPower = Self.power(out)
+            micPowers[frameIndex % Self.micHistoryFrames] = micPower
+            stats.samples += Self.frame
+            stats.inSquares += micPower * Double(Self.frame)
+            stats.outSquares += outPower * Double(Self.frame)
             if replyFrame {
                 stats.replyFrames += 1
-                for i in 0..<Self.frame {
-                    stats.replyIn += Double(mic[i]) * Double(mic[i])
-                    stats.replyAec += Double(aecOnly[i]) * Double(aecOnly[i])
-                    stats.replyOut += Double(out[i]) * Double(out[i])
-                }
+                stats.replyIn += micPower * Double(Self.frame)
+                stats.replyOut += outPower * Double(Self.frame)
+                stats.replyRef += alignedPower * Double(Self.frame)
+            } else if lastReplyFrame < 0 || frameIndex - lastReplyFrame > Self.noiseTailFrames {
+                stats.noiseSamples += Self.frame
+                stats.noiseSquares += micPower * Double(Self.frame)
             }
-            outFifo.append(contentsOf: out)
+            noteEdges(replyFrame: replyFrame)
+            rowRef.append(contentsOf: ref)
+            rowMic.append(contentsOf: mic)
+            produced.append(contentsOf: out)
+            frameIndex += 1
         }
+        outFifo.append(contentsOf: produced)
         // outFifo には先に 1 フレーム分の 0 を置いているので、足りなくなることは無い。足りない場合は 0 で埋める（範囲外を読まない）。
         if outFifo.count < count {
             outFifo.append(contentsOf: [Int16](repeating: 0, count: count - outFifo.count))
         }
         let output = Array(outFifo.prefix(count))
         outFifo.removeFirst(count)
-        for i in 0..<count {
-            stats.inSquares += Double(input[i]) * Double(input[i])
-            stats.outSquares += Double(output[i]) * Double(output[i])
-        }
-        stats.frames += count
         var line: String?
         var info: [String] = []
         var delayMs: Double?
-        if Double(stats.frames) >= Self.sampleRate {
-            let inDb = 10 * log10(max(stats.inSquares / Double(stats.frames), 1) / (32768.0 * 32768.0))
-            let outDb = 10 * log10(max(stats.outSquares / Double(stats.frames), 1) / (32768.0 * 32768.0))
-            var reply = "参照信号に音があったフレーム 0 個"
-            var replyAttenuation: Double?
-            if stats.replyFrames > 0 {
-                let n = Double(stats.replyFrames * Self.frame)
-                let db = { (squares: Double) in 10 * log10(max(squares / n, 1) / (32768.0 * 32768.0)) }
-                reply = "参照信号に音があったフレーム \(stats.replyFrames) 個で、通す前 \(Self.seconds(db(stats.replyIn))) dBFS、"
-                    + "AEC だけを通したあと \(Self.seconds(db(stats.replyAec))) dBFS、前処理も通したあと \(Self.seconds(db(stats.replyOut))) dBFS"
-                if stats.replyFrames >= Self.measuredReplyFrames {
-                    replyAttenuation = db(stats.replyIn) - db(stats.replyAec)
-                    replyInDbs.append(db(stats.replyIn))
-                    replyAecDbs.append(db(stats.replyAec))
-                }
-            }
-            if stats.noiseFrames >= Self.measuredReplyFrames {
-                let n = Double(stats.noiseFrames * Self.frame)
-                noiseDbs.append(10 * log10(max(stats.noiseIn / n, 1) / (32768.0 * 32768.0)))
-            }
-            Self.trim(&noiseDbs, to: Self.residualWindow)
-            Self.trim(&replyInDbs, to: Self.residualWindow)
-            Self.trim(&replyAecDbs, to: Self.residualWindow)
-            let measured = stats.replyFrames >= Self.measuredReplyFrames
-            let response = impulseResponsePeak(echo)
-            var impulseText = "インパルス応答を読めない"
-            if let response {
-                impulseText = "インパルス応答のピーク \(Self.seconds(Double(response.sample) / Self.sampleRate * 1000)) ms、ピークと平均の比 \(Self.seconds(response.ratioDb)) dB"
-                if measured, let note = alignDelay(response) {
-                    info.append(note)
-                }
-                // 返答の声がマイクに届くまでの遅れ（フィルターのピークの位置 + 足した参照信号）。SpeechAnalyzerListener が、文が鳴り終わった
-                // あとのエコーの残りを見る長さ（echoTailSeconds）に使う。ピークが鋭いときだけ伝える。
-                if measured, response.ratioDb >= Self.sharpPeakDb {
-                    refLock.lock()
-                    let added = extraDelay
-                    refLock.unlock()
-                    let ms = Double(response.sample + added) / Self.sampleRate * 1000
-                    if reportedDelayMs.map({ abs($0 - ms) >= Self.delayReportThresholdMs }) ?? true {
-                        reportedDelayMs = ms
-                        delayMs = ms
-                    }
-                }
-            }
-            if let replyAttenuation {
-                attenuations.append(replyAttenuation)
-                if attenuations.count > Self.attenuationWindow {
-                    attenuations.removeFirst(attenuations.count - Self.attenuationWindow)
-                }
-            }
-            if let note = updateOutputDecision() {
-                info.append(note)
-            }
-            let median = Self.median(attenuations)
-            refLock.lock()
-            let extra = extraDelay
-            refLock.unlock()
-            // 足した遅れを除いた、ためている参照信号の長さの、30 秒ごとの最小値の変化（ミリ秒 / 分）。
-            queueWindowMin = min(queueWindowMin, queued - extra)
-            queueWindowLines += 1
-            if queueWindowLines >= Self.queueTrendLines {
-                if let previous = previousQueueWindowMin {
-                    queueTrend = Double(queueWindowMin - previous) / Self.sampleRate * 1000 * (60.0 / Double(Self.queueTrendLines))
-                }
-                previousQueueWindowMin = queueWindowMin
-                queueWindowMin = .max
-                queueWindowLines = 0
-            }
-            var residual = "残留エコー なし（雑音 \(noiseDbs.count) 行、返答中 \(replyAecDbs.count) 行）"
-            if let noise = Self.median(noiseDbs), let aec = Self.median(replyAecDbs), let micIn = Self.median(replyInDbs) {
-                // エコーを完全に消しても雑音 N が残るので、測れる減衰の上限は 10·log10((E+N)/N)。E+N は返答中の通す前の電力。
-                residual = "直近 \(replyAecDbs.count) 行の、返答が鳴っていない間の入力（雑音）の中央値 \(Self.seconds(noise)) dBFS（\(noiseDbs.count) 行）、"
-                    + "返答中の通す前 \(Self.seconds(micIn)) dBFS、返答中の AEC だけを通したあと \(Self.seconds(aec)) dBFS、"
-                    + "残留エコー（AEC だけを通したあとと雑音の差）\(Self.seconds(aec - noise)) dB、測れる減衰の上限 \(Self.seconds(micIn - noise)) dB"
-            }
-            let trend = queueTrend.map { "\(Self.seconds($0)) ms / 分（\(Self.queueTrendLines) 秒ごとの最小値の変化）" } ?? "なし（\(Self.queueTrendLines) 秒の窓が 2 つ必要）"
-            line = "通す前の RMS \(Self.seconds(inDb)) dBFS、通したあとの RMS \(Self.seconds(outDb)) dBFS、\(reply)、参照信号に音があった秒数の合計 \(Self.seconds(referenceSeconds)) 秒、"
-                + "ためている参照信号 \(Self.seconds(Double(queued) / Self.sampleRate * 1000)) ms、ずれで破棄した参照信号 \(Self.seconds(Double(stats.droppedSamples) / Self.sampleRate * 1000)) ms、"
-                + "参照信号が足りず 0 で埋めた長さ \(Self.seconds(Double(stats.filledSamples) / Self.sampleRate * 1000)) ms、\(impulseText)、遅れを合わせるために足した参照信号 \(Self.seconds(Double(extra) / Self.sampleRate * 1000)) ms、"
-                + "AEC だけの減衰 \(replyAttenuation.map { Self.seconds($0) } ?? "なし") dB、直近 \(attenuations.count) 秒の中央値 \(median.map { Self.seconds($0) } ?? "なし") dB、"
-                + "出力を使う \(useOutput)、返答の再生中も SpeechAnalyzer に渡す \(passes)、\(residual)、ためている参照信号の最小値の変化 \(trend)"
-            stats = (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+        if Double(stats.samples) >= Self.sampleRate {
+            line = finishRow(apm, queued: queued, info: &info, delayMs: &delayMs)
+            stats = Row()
+            rowRef = []
+            rowMic = []
         }
         let changed = updatePasses()
         let usesOutput = useOutput
@@ -405,94 +376,214 @@ final class SrdEcho: @unchecked Sendable {
         return (result, line, changed, info, delayMs)
     }
 
+    // stateLock の中で呼ぶ。1 行（約 1 秒）の集計から、obsAec の行を作る。
+    private func finishRow(_ apm: OpaquePointer, queued: Int, info: inout [String], delayMs reportedDelay: inout Double?) -> String {
+        let inDb = Self.db(stats.inSquares / Double(stats.samples))
+        let outDb = Self.db(stats.outSquares / Double(stats.samples))
+        var values = [Double](repeating: .nan, count: 7)
+        values.withUnsafeMutableBufferPointer { srdApmStats(apm, $0.baseAddress!) }
+        let erle = values[0]
+        let erl = values[1]
+        let delayMs = values[2]
+        if delayMs.isFinite {
+            delayFrames = max(0, min(Self.historyFrames - 1, Int((delayMs / 10).rounded())))
+        }
+        let measured = stats.replyFrames >= Self.measuredReplyFrames
+        if stats.noiseSamples >= Self.measuredReplyFrames * Self.frame {
+            noiseDbs.append(Self.db(stats.noiseSquares / Double(stats.noiseSamples)))
+        }
+        if measured {
+            let n = Double(stats.replyFrames * Self.frame)
+            replyInDbs.append(Self.db(stats.replyIn / n))
+            replyOutDbs.append(Self.db(stats.replyOut / n))
+        }
+        Self.trim(&noiseDbs, to: Self.residualWindow)
+        Self.trim(&replyInDbs, to: Self.residualWindow)
+        Self.trim(&replyOutDbs, to: Self.residualWindow)
+        let noiseDb = Self.median(noiseDbs)
+        var reply = "参照信号に音があったフレーム 0 個"
+        var attenuation: Double?
+        if stats.replyFrames > 0 {
+            let n = Double(stats.replyFrames * Self.frame)
+            reply = "参照信号に音があったフレーム \(stats.replyFrames) 個で、通す前 \(Self.seconds(Self.db(stats.replyIn / n))) dBFS、通したあと \(Self.seconds(Self.db(stats.replyOut / n))) dBFS、"
+                + "遅れを合わせた参照信号 \(Self.seconds(Self.db(stats.replyRef / n))) dBFS、エコーの経路のゲイン（通す前 − 参照信号）\(Self.seconds(Self.db(stats.replyIn / n) - Self.db(stats.replyRef / n))) dB"
+            if let noiseDb, measured {
+                attenuation = Self.measureAttenuation(inPower: stats.replyIn / n, outPower: stats.replyOut / n, noisePower: pow(10, noiseDb / 10) * 32768.0 * 32768.0)
+            }
+        }
+        // 返答の声がマイクに届くまでの遅れ（AEC3 が推定した値）。SpeechAnalyzerListener が、文が鳴り終わったあとのエコーの残りを見る長さ
+        // （echoTailSeconds）に使う。
+        if measured, delayMs.isFinite, reportedDelayMs.map({ abs($0 - delayMs) >= Self.delayReportThresholdMs }) ?? true {
+            reportedDelayMs = delayMs
+            reportedDelay = delayMs
+        }
+        if let attenuation {
+            attenuations.append(attenuation)
+            if attenuations.count > Self.attenuationWindow {
+                attenuations.removeFirst(attenuations.count - Self.attenuationWindow)
+            }
+        }
+        if let note = updateOutputDecision() {
+            info.append(note)
+        }
+        let median = Self.median(attenuations)
+        let coherence = coherenceText(delaySamples: delayFrames * Self.frame)
+        // ためている参照信号の長さの、30 秒ごとの最小値の変化（ミリ秒 / 分）。
+        queueWindowMin = min(queueWindowMin, queued)
+        queueWindowLines += 1
+        if queueWindowLines >= Self.queueTrendLines {
+            if let previous = previousQueueWindowMin {
+                queueTrend = Double(queueWindowMin - previous) / Self.sampleRate * 1000 * (60.0 / Double(Self.queueTrendLines))
+            }
+            previousQueueWindowMin = queueWindowMin
+            queueWindowMin = .max
+            queueWindowLines = 0
+        }
+        var residual = "残留エコー なし（雑音 \(noiseDbs.count) 行、返答中 \(replyOutDbs.count) 行）"
+        if let noise = noiseDb, let out = Self.median(replyOutDbs), let micIn = Self.median(replyInDbs) {
+            // エコーを完全に消しても雑音 N が残るので、測れる減衰の上限は 10·log10((E+N)/N)。E+N は返答中の通す前の電力。
+            residual = "直近 \(replyOutDbs.count) 行の、返答が鳴っていない間の入力（雑音）の中央値 \(Self.seconds(noise)) dBFS（\(noiseDbs.count) 行）、"
+                + "返答中の通す前 \(Self.seconds(micIn)) dBFS、返答中の通したあと \(Self.seconds(out)) dBFS、"
+                + "残留エコー（通したあとと雑音の差）\(Self.seconds(out - noise)) dB、測れる減衰の上限 \(Self.seconds(micIn - noise)) dB"
+        }
+        let trend = queueTrend.map { "\(Self.seconds($0)) ms / 分（\(Self.queueTrendLines) 秒ごとの最小値の変化）" } ?? "なし（\(Self.queueTrendLines) 秒の窓が 2 つ必要）"
+        var text = "通す前の RMS \(Self.seconds(inDb)) dBFS、通したあとの RMS \(Self.seconds(outDb)) dBFS、\(reply)、参照信号に音があった秒数の合計 \(Self.seconds(referenceSeconds)) 秒、"
+            + "ためている参照信号 \(Self.seconds(Double(queued) / Self.sampleRate * 1000)) ms、ずれで破棄した参照信号 \(Self.seconds(Double(stats.droppedSamples) / Self.sampleRate * 1000)) ms、"
+            + "参照信号が足りず 0 で埋めた長さ \(Self.seconds(Double(stats.filledSamples) / Self.sampleRate * 1000)) ms、"
+            + "AEC3 の遅れ \(Self.optional(delayMs, "%.0f")) ms、ERLE \(Self.optional(erle)) dB、ERL \(Self.optional(erl)) dB、線形フィルターが発散していた割合 \(Self.optional(values[3], "%.2f"))、残留エコーの尤度 \(Self.optional(values[4], "%.2f"))、"
+            + "エコーの成分の減衰 \(attenuation.map { Self.seconds($0) } ?? "なし") dB、直近 \(attenuations.count) 秒の中央値 \(median.map { Self.seconds($0) } ?? "なし") dB、"
+            + "コヒーレンス \(coherence)、1 秒あたりの処理時間 ProcessReverseStream \(Self.optional(values[5])) ms、ProcessStream \(Self.optional(values[6])) ms、"
+            + "出力を使う \(useOutput)、返答の再生中も SpeechAnalyzer に渡す \(passes)、\(residual)、ためている参照信号の最小値の変化 \(trend)"
+        if let edgeText {
+            text += "、\(edgeText)"
+            self.edgeText = nil
+        }
+        return text
+    }
+
+    // stateLock の中で呼ぶ。返答の開始の直前 1 秒と、終わった直後 0.5 秒ごと 3 秒の入力を、参照信号に音があったフレームの
+    // 始まりと終わり（遅れを合わせたあと）で読み取る。
+    private func noteEdges(replyFrame: Bool) {
+        if replyFrame {
+            if !replyActive {
+                replyActive = true
+                preReplyDb = frameIndex >= 100 ? micRms(from: frameIndex - 100, count: 100) : nil
+            }
+            pendingEnd = nil
+            lastReplyFrame = frameIndex
+            return
+        }
+        if replyActive, frameIndex - lastReplyFrame >= Self.replyEndGapFrames {
+            replyActive = false
+            pendingEnd = lastReplyFrame
+        }
+        guard let end = pendingEnd, frameIndex - end >= Self.postWindowFrames * Self.postWindows else { return }
+        pendingEnd = nil
+        var post: [String] = []
+        for i in 0..<Self.postWindows {
+            post.append(Self.seconds(micRms(from: end + 1 + i * Self.postWindowFrames, count: Self.postWindowFrames)))
+        }
+        edgeText = "返答の開始の直前 1 秒の入力 \(preReplyDb.map { Self.seconds($0) } ?? "なし") dBFS、終わった直後 0.5 秒ごとの入力 [\(post.joined(separator: ", "))] dBFS"
+    }
+
+    // stateLock の中で呼ぶ。入力の電力の履歴の、from から count フレームの RMS（dBFS）。
+    private func micRms(from: Int, count: Int) -> Double {
+        var sum = 0.0
+        for i in from..<from + count {
+            sum += micPowers[i % Self.micHistoryFrames]
+        }
+        return Self.db(sum / Double(count))
+    }
+
+    // stateLock の中で呼ぶ。遅れを合わせた参照信号とマイクの、magnitude-squared coherence を 4 帯域で出す。1 行（約 1 秒）の間の
+    // 参照信号とマイクの音声を、512 点の区間（半分ずつずらす）に分け、区間ごとの FFT（vDSP）から、帯域ごとのビンの平均を取る。
+    private func coherenceText(delaySamples: Int) -> String {
+        let n = Self.fftSize
+        let half = n / 2
+        guard let fft, rowMic.count == rowRef.count, rowMic.count >= delaySamples + n else { return "なし" }
+        var sxx = [Float](repeating: 0, count: half)
+        var syy = [Float](repeating: 0, count: half)
+        var sxyRe = [Float](repeating: 0, count: half)
+        var sxyIm = [Float](repeating: 0, count: half)
+        var segments = 0
+        var start = delaySamples
+        while start + n <= rowMic.count {
+            let refStart = start - delaySamples
+            let refSegment = rowRef[refStart..<refStart + n]
+            if refSegment.contains(where: { $0 != 0 }) {
+                let x = spectrum(Array(refSegment), fft)
+                let y = spectrum(Array(rowMic[start..<start + n]), fft)
+                for k in 1..<half {
+                    sxx[k] += x.re[k] * x.re[k] + x.im[k] * x.im[k]
+                    syy[k] += y.re[k] * y.re[k] + y.im[k] * y.im[k]
+                    sxyRe[k] += x.re[k] * y.re[k] + x.im[k] * y.im[k]
+                    sxyIm[k] += x.re[k] * y.im[k] - x.im[k] * y.re[k]
+                }
+                segments += 1
+            }
+            start += half
+        }
+        guard segments >= Self.coherenceMinimumSegments else { return "なし（区間 \(segments) 個）" }
+        let bands = Self.coherenceBands.map { band -> String in
+            var total: Float = 0
+            for k in band.bins {
+                let denominator = sxx[k] * syy[k]
+                total += denominator > 0 ? (sxyRe[k] * sxyRe[k] + sxyIm[k] * sxyIm[k]) / denominator : 0
+            }
+            return "\(band.name) \(String(format: "%.2f", total / Float(band.bins.count)))"
+        }
+        return "（\(bands.joined(separator: "、"))、区間 \(segments) 個）"
+    }
+
+    // 窓をかけた 512 点の実数の FFT。ビン 1..<256 の実部と虚部を返す（ビン 0 は直流とナイキストが詰まっているので使わない）。
+    private func spectrum(_ samples: [Int16], _ setup: FFTSetup) -> (re: [Float], im: [Float]) {
+        let n = Self.fftSize
+        var windowed = [Float](repeating: 0, count: n)
+        for i in 0..<n {
+            windowed[i] = Float(samples[i]) * window[i]
+        }
+        var re = [Float](repeating: 0, count: n / 2)
+        var im = [Float](repeating: 0, count: n / 2)
+        re.withUnsafeMutableBufferPointer { rePtr in
+            im.withUnsafeMutableBufferPointer { imPtr in
+                var split = DSPSplitComplex(realp: rePtr.baseAddress!, imagp: imPtr.baseAddress!)
+                windowed.withUnsafeBufferPointer { wPtr in
+                    wPtr.baseAddress!.withMemoryRebound(to: DSPComplex.self, capacity: n / 2) { complex in
+                        vDSP_ctoz(complex, 2, &split, 1, vDSP_Length(n / 2))
+                    }
+                }
+                vDSP_fft_zrip(setup, &split, 1, vDSP_Length(Self.fftLog2), FFTDirection(kFFTDirection_Forward))
+            }
+        }
+        return (re, im)
+    }
+
     // stateLock の中で呼ぶ。渡してよいかが変わったら、新しい値を返す。
     private func updatePasses() -> Bool? {
-        let now = useOutput && active && echo != nil && referenceSeconds >= Self.warmupSeconds
+        let now = useOutput && active && apm != nil && referenceSeconds >= Self.warmupSeconds
         guard now != passes else { return nil }
         passes = now
         return now
     }
 
-    // stateLock の中で呼ぶ。適応したフィルターのインパルス応答（SPEEX_ECHO_GET_IMPULSE_RESPONSE）から、絶対値が最大のタップの位置
-    // （サンプル）と、最大値と平均（絶対値）の比を返す。自前の相互相関は書かず、SpeexDSP の既存の ctl を使う。
-    private func impulseResponsePeak(_ echo: OpaquePointer) -> (sample: Int, ratioDb: Double)? {
-        var size: Int32 = 0
-        speex_echo_ctl(echo, SPEEX_ECHO_GET_IMPULSE_RESPONSE_SIZE, &size)
-        guard size > 0 else { return nil }
-        if impulse.count != Int(size) {
-            impulse = [Int32](repeating: 0, count: Int(size))
-        }
-        impulse.withUnsafeMutableBufferPointer { ptr in
-            _ = speex_echo_ctl(echo, SPEEX_ECHO_GET_IMPULSE_RESPONSE, ptr.baseAddress)
-        }
-        var peak = 0.0
-        var peakIndex = 0
-        var sum = 0.0
-        for (i, tap) in impulse.enumerated() {
-            let magnitude = Double(tap).magnitude
-            sum += magnitude
-            if magnitude > peak {
-                peak = magnitude
-                peakIndex = i
-            }
-        }
-        let mean = sum / Double(impulse.count)
-        guard peak > 0, mean > 0 else { return nil }
-        return (peakIndex, 20 * log10(peak / mean))
-    }
-
-    // stateLock の中で呼ぶ。ピークが鋭く、3 回続けて同じ位置（32 ms 以内）にあるとき、ピークが先頭から 100 ms に来るように、参照信号を
-    // refQueue の先頭に足した 0 の分だけ遅らせる（ピークが遠いとき）か、足した分を減らす（近いとき）。足した直後は、MDF が適応し
-    // 直すので、settleLines 行の間は動かさない。遅れが揺れる場合は、ピークが同じ位置に続かないので動かさない。
-    private func alignDelay(_ response: (sample: Int, ratioDb: Double)) -> String? {
-        if settling > 0 {
-            settling -= 1
-            return nil
-        }
-        guard response.ratioDb >= Self.sharpPeakDb else {
-            stablePeaks = 0
-            lastPeakSample = -1
-            return nil
-        }
-        if lastPeakSample >= 0, abs(response.sample - lastPeakSample) <= Self.realignThreshold / 2 {
-            stablePeaks += 1
-        } else {
-            stablePeaks = 1
-        }
-        lastPeakSample = response.sample
-        guard stablePeaks >= 3 else { return nil }
-        let delta = response.sample - Self.targetPeakSamples
-        refLock.lock()
-        let before = extraDelay
-        var after = before
-        if delta > Self.realignThreshold {
-            after = min(before + delta, Self.maxExtraDelay)
-        } else if delta < -Self.realignThreshold {
-            after = max(before + delta, 0)
-        }
-        if after > before {
-            refQueue.insert(contentsOf: [Int16](repeating: 0, count: after - before), at: 0)
-        }
-        extraDelay = after
-        refLock.unlock()
-        guard after != before else { return nil }
-        // 足した分と、破棄の基準が変わるので、1 秒の窓を数え直す。
-        minQueued = .max
-        queuedWindow = 0
-        stablePeaks = 0
-        lastPeakSample = -1
-        settling = Self.settleLines
-        return "参照信号の遅れを合わせた: インパルス応答のピーク \(Self.seconds(Double(response.sample) / Self.sampleRate * 1000)) ms、足した参照信号 \(Self.seconds(Double(before) / Self.sampleRate * 1000)) ms から \(Self.seconds(Double(after) / Self.sampleRate * 1000)) ms"
-    }
-
-    // stateLock の中で呼ぶ。返答中の「AEC だけを通したあと」の減衰の直近の中央値が useOutputDb 以上の間だけ、AEC の出力を使う。
+    // stateLock の中で呼ぶ。返答中の「エコーの成分の減衰」の直近の中央値が useOutputDb 以上の間だけ、AEC の出力を使う。
     // 満たさない間は、ビルド 520 までと同じく、出力を使わず、返答の再生中も SpeechAnalyzer に渡さない。判断が変わったら、理由を返す。
     private func updateOutputDecision() -> String? {
         guard attenuations.count >= Self.attenuationMinimum, let median = Self.median(attenuations) else { return nil }
         let now = median >= Self.useOutputDb
         guard now != useOutput else { return nil }
         useOutput = now
-        return "AEC の出力を\(now ? "使う" : "使わない"): 返答中の AEC だけの減衰の直近 \(attenuations.count) 秒の中央値 \(Self.seconds(median)) dB（基準 \(Self.seconds(Self.useOutputDb)) dB 以上）"
+        return "AEC の出力を\(now ? "使う" : "使わない"): 返答中のエコーの成分の減衰の直近 \(attenuations.count) 秒の中央値 \(Self.seconds(median)) dB（基準 \(Self.seconds(Self.useOutputDb)) dB 以上）"
+    }
+
+    // 「通す前の電力 − 雑音」を「通したあとの電力 − 雑音」で割った比（dB）。通す前と通したあとの電力の比そのものは、雑音で上限が
+    // 決まる（雑音が −48 dBFS、返答中の入力が −45 dBFS なら、エコーを完全に消しても約 3 dB）ので、雑音を引いて、エコーの成分だけを比べる。
+    // 通す前が雑音より echoAboveNoiseDb 以上大きい行だけを使う（それ未満は、エコーの成分が雑音に埋もれて測れない）。
+    private static func measureAttenuation(inPower: Double, outPower: Double, noisePower: Double) -> Double? {
+        guard noisePower > 0, inPower >= noisePower * pow(10, echoAboveNoiseDb / 10) else { return nil }
+        let echoIn = inPower - noisePower
+        let echoOut = max(outPower - noisePower, noisePower * minimumResidualRatio)
+        return 10 * log10(echoIn / echoOut)
     }
 
     private static func trim(_ values: inout [Double], to count: Int) {
@@ -508,19 +599,32 @@ final class SrdEcho: @unchecked Sendable {
         return sorted.count % 2 == 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2
     }
 
+    // フレームの電力（サンプルの二乗の平均）。
+    private static func power(_ samples: [Int16]) -> Double {
+        var sum = 0.0
+        for s in samples {
+            sum += Double(s) * Double(s)
+        }
+        return sum / Double(samples.count)
+    }
+
+    private static func db(_ power: Double) -> Double {
+        10 * log10(max(power, 1) / (32768.0 * 32768.0))
+    }
+
     // stateLock の中で呼ぶ。
     private func destroyStates() {
-        if let preprocess {
-            speex_preprocess_state_destroy(preprocess)
+        if let apm {
+            srdApmDestroy(apm)
         }
-        if let echo {
-            speex_echo_state_destroy(echo)
-        }
-        preprocess = nil
-        echo = nil
+        apm = nil
     }
 
     private static func seconds(_ value: Double) -> String {
         String(format: "%.2f", value)
+    }
+
+    private static func optional(_ value: Double, _ format: String = "%.1f") -> String {
+        value.isFinite ? String(format: format, value) : "なし"
     }
 }

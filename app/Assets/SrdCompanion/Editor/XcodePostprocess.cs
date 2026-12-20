@@ -78,10 +78,16 @@ namespace SrdCompanion.Editor
             var sherpaOnnx = project.AddRemotePackageReferenceAtVersion("https://github.com/k2-fsa/sherpa-onnx.git", "2.0.4");
             project.AddRemotePackageFrameworkToProject(project.GetUnityFrameworkTargetGuid(), "sherpa-onnx", sherpaOnnx, false);
             Debug.Log("[XcodePostprocess] UnityFramework に Swift Package の sherpa-onnx（2.0.4）をリンクした");
-            // Item 36: SrdEcho.swift が import する SpeexDSP（AEC）。sbooth/CSpeex は Speex と SpeexDSP を 1 つの product（speex）にしている。
-            var cspeex = project.AddRemotePackageReferenceAtVersion("https://github.com/sbooth/CSpeex.git", "1.2.1");
-            project.AddRemotePackageFrameworkToProject(project.GetUnityFrameworkTargetGuid(), "speex", cspeex, false);
-            Debug.Log("[XcodePostprocess] UnityFramework に Swift Package の CSpeex（1.2.1、product speex）をリンクした");
+            // Item 36: SrdApm.mm が使う webrtc-audio-processing（AEC3）の xcframework。Unity のエクスポートは Linux で行い、xcframework は
+            // macOS の ship ジョブがビルドして、エクスポートした Xcode プロジェクトの SrdApm/ に置く（.github/scripts/ios/webrtc-apm.sh）。
+            // SPM の候補（yjking10/webrtc-audio-processing-xcframework）は、ビルドの手順が無く、upstream のソースから作られたかを
+            // 検証できないので使わない。ヘッダーの検索パスは、Xcode が xcframework から足す分に頼らず、同じ場所を明示する。
+            const string apmPath = "SrdApm/webrtc-audio-processing.xcframework";
+            var unityFramework = project.GetUnityFrameworkTargetGuid();
+            var apmFile = project.AddFile(apmPath, apmPath, UnityEditor.iOS.Xcode.PBXSourceTree.Source);
+            project.AddFileToBuildSection(unityFramework, project.GetFrameworksBuildPhaseByTarget(unityFramework), apmFile);
+            project.AddBuildProperty(unityFramework, "HEADER_SEARCH_PATHS", "$(SRCROOT)/" + apmPath + "/ios-arm64/Headers");
+            Debug.Log("[XcodePostprocess] UnityFramework に webrtc-audio-processing の xcframework（" + apmPath + "）をリンクした");
             project.WriteToFile(pbxPath);
         }
     }
