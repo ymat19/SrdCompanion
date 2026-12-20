@@ -69,7 +69,9 @@ FACE_TO_EMOTION_TAG = {
 # "$pomodoro_long_break"、"$pomodoro_focus"、"$pomodoro_start" も同じ正規表現で照合する（人の状態は付かず、設定の値 focus、rest、cycles と、今日終えた集中の回数 done が付く）。
 # リマインダーの時刻になったときの合図 "$reminder id=<登録の ID> due=<予定の時刻の epoch 秒> late=<遅れた秒>"（Item 85）と、人が戻ったときの
 # 再通知の "$reminder id=<ID> due=<同じ回> repeat=1" も、同じ正規表現で照合する。人の状態は、$proactive と同じ present と absent で付き、いないときは away=1 が付く。
-PROACTIVE_SIGNAL_PATTERN = re.compile(r"\$(?:proactive(_long|_startup)?|(pomodoro_(?:start|break|long_break|focus))|(reminder))((?: [a-z]+=\d+)*)")
+# 利用者がアバターの頭か体に触れたときの合図 "$touch_head"、"$touch_body"（Item 89）は、寝ていて起こしたときの woke=1、寝たままのときの asleep=1、
+# ポモドーロの集中の間の focus=1 を付けて、同じ正規表現で照合する。
+PROACTIVE_SIGNAL_PATTERN = re.compile(r"\$(?:proactive(_long|_startup)?|(pomodoro_(?:start|break|long_break|focus))|(reminder)|(touch_(?:head|body)))((?: [a-z]+=\d+)*)")
 # 人が来てからこの秒以内なら、「いま来たところ」として LLM に伝える。
 ARRIVED_WITHIN_SECONDS = 60
 PROACTIVE_PROMPT = (Path(__file__).parent / "proactive.md").read_text().strip()
@@ -85,6 +87,12 @@ PROACTIVE_NEWS_TEMPLATE = (Path(__file__).parent / "proactive_news.md").read_tex
 REMINDER_TEMPLATE = (Path(__file__).parent / "reminder.md").read_text().strip()
 # 予定の時刻より、この秒以上遅れて話すときは、遅れたことを LLM に伝える。
 REMINDER_LATE_SECONDS = 60
+TOUCH_TEMPLATE = (Path(__file__).parent / "touch.md").read_text().strip()
+TOUCH_STATE_LINES = (
+    ("woke", "寝ていたところを、触れられて起こされた。"),
+    ("asleep", "寝ていて、まだ目が覚めきっていない。寝ぼけた一言にする。"),
+    ("focus", "利用者はポモドーロの集中の最中なので、ひとことだけにする。"),
+)
 POMODORO_TEMPLATES = {
     name: (Path(__file__).parent / f"{name}.md").read_text().strip()
     for name in ("pomodoro_start", "pomodoro_break", "pomodoro_long_break", "pomodoro_focus")
@@ -355,11 +363,23 @@ async def replace_proactive_signal(request) -> None:
     signal = PROACTIVE_SIGNAL_PATTERN.fullmatch(text)
     if signal and signal.group(3):
         # リマインダーの合図も、ポモドーロと同じく、利用者の発言にも自発的な発話の回数にも数えない。
-        request.text = await reminder_prompt({k: int(v) for k, v in re.findall(r"(\w+)=(\d+)", signal.group(4))})
+        request.text = await reminder_prompt({k: int(v) for k, v in re.findall(r"(\w+)=(\d+)", signal.group(5))})
+        return
+    if signal and signal.group(4):
+        # 触れられた合図は利用者の操作なので、利用者の要求と同じく最後に話した時刻を更新し、返事をしていない回数を数え直す。
+        params = {k: int(v) for k, v in re.findall(r"(\w+)=(\d+)", signal.group(5))}
+        now = datetime.now(JST)
+        last_user_request_at = now
+        unreplied_count = 0
+        request.text = TOUCH_TEMPLATE.format(
+            current_time=now.strftime("%Y年%m月%d日 %H:%M"),
+            part="頭" if signal.group(4) == "touch_head" else "体",
+            state_line="".join(line for key, line in TOUCH_STATE_LINES if params.get(key)),
+        )
         return
     if signal and signal.group(2):
         # ポモドーロの合図は、利用者の発言ではなく、利用者への自発的な発話の回数にも数えない。
-        params = {k: int(v) for k, v in re.findall(r"(\w+)=(\d+)", signal.group(4))}
+        params = {k: int(v) for k, v in re.findall(r"(\w+)=(\d+)", signal.group(5))}
         done = params.get("done", 0)
         request.text = POMODORO_TEMPLATES[signal.group(2)].format(
             current_time=datetime.now(JST).strftime("%Y年%m月%d日 %H:%M"),
@@ -370,7 +390,7 @@ async def replace_proactive_signal(request) -> None:
         )
         return
     if signal:
-        params = {k: int(v) for k, v in re.findall(r"(\w+)=(\d+)", signal.group(4))}
+        params = {k: int(v) for k, v in re.findall(r"(\w+)=(\d+)", signal.group(5))}
         line = presence_line(params.get("present"), params.get("absent"))
         if signal.group(1) == "_startup":
             # 利用者が開いたアプリの最初の発話なので、返事をしていない回数には数えない。
@@ -381,7 +401,7 @@ async def replace_proactive_signal(request) -> None:
     else:
         # 合図以外は利用者の要求。合図の直後（merge_request_threshold の 3.0 秒以内）に利用者が話すと、前の要求の文と
         # つながって合図が残るので、除いて利用者の発話だけを渡す。
-        if "$proactive" in text or "$pomodoro_" in text or "$reminder" in text:
+        if "$proactive" in text or "$pomodoro_" in text or "$reminder" in text or "$touch_" in text:
             request.text = PROACTIVE_SIGNAL_PATTERN.sub("", text).strip()
         attach_interruption_context(request)
         last_user_request_at = datetime.now(JST)

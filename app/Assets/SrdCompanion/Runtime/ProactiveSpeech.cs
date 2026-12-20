@@ -101,6 +101,14 @@ namespace SrdCompanion
         public event Action Arrived;
         bool connectedNow;
 
+        // 利用者がアバターに触れた（TouchSpeech）。触れた人がいるので、最後の発話から sleepAfter が過ぎて自発的な発話が止まったままに
+        // ならないよう、利用者の発話と同じ扱いで時刻を更新する（Item 89）。
+        public void NoteUserTouch()
+        {
+            lastUserSpeech = idleSince = Time.unscaledTime;
+            sleepAfter = UnityEngine.Random.Range(sleepAfterMin, sleepAfterMax);
+        }
+
         // 合図に付ける " present=... absent=..."。ELF-MN1 に接続していない間は空。
         public string PresenceArguments => PresenceSuffix(Time.unscaledTime, connectedNow);
 

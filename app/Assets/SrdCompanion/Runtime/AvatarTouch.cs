@@ -9,7 +9,7 @@ namespace SrdCompanion
     // 当たり判定は、頭と体の骨に付けた SphereCollider（isTrigger）を、Physics.Raycast で調べる。VRM の SkinnedMeshRenderer は
     // 当たり判定を持たず、メッシュで調べると服と髪の枚数で結果が変わるため。SpringBone の判定（VRMSpringBoneColliderGroup）は
     // Unity の Collider ではないので、この Collider は髪や服の揺れに影響しない。
-    // CompanionScreen が、アバターの領域のタップを Tap に渡す。ELF-MN1 につないでいる間は、端末の画面に会話の一覧を出すので呼ばれない。
+    // CompanionScreen が、アバターの領域のタップを Tap に渡す。ELF-MN1 につないでいる間は、端末の画面に「アバター」を表示したときだけ呼ばれる。
     public sealed class AvatarTouch : MonoBehaviour
     {
         [SerializeField] ModelController modelController;
@@ -28,6 +28,9 @@ namespace SrdCompanion
         const string BodyName = "TouchBody";
 
         float nextAt;
+
+        // 触れて反応したときに出す（頭なら true、引数は「woke=1」「asleep=1」か空）。TouchSpeech が受けて、返答の合図を送る（Item 89）。
+        public event System.Action<bool, string> Touched;
 
         // AvatarBootstrap.AvatarReady から受ける。
         public void Setup(GameObject avatar)
@@ -89,9 +92,11 @@ namespace SrdCompanion
                 // 起きたときの表情は、AvatarRoutine が、アクティビティが替わったときに出す（目を開ける）。ここで出しても上書きされる。
                 if (!woke) SetReaction(head ? "Niko" : "Surprised");
                 Debug.Log($"[AvatarTouch] {(head ? "頭" : "体")}に触れた: 寝ていた（{(woke ? "起きた" : "寝たまま表情だけ")}）");
+                Touched?.Invoke(head, woke ? "woke=1" : "asleep=1");
                 return true;
             }
             // うとうとの間は、起こしてから反応する（話しかけたときと同じ）。
+            var dozed = doze.Dozing;
             doze.Wake();
             // 立っている間は、頭なら shy（全身）、体なら surprise（加算のレイヤー）。机や床で続けているアクティビティは、全身の
             // 身振りで中断せず、加算のレイヤーの laugh（頭）と surprise（体）だけを重ねる。
@@ -105,6 +110,7 @@ namespace SrdCompanion
                 animation = new Animation(animation.ParameterKey, activity.BaseParam, animation.Duration, animation.LayeredAnimationName, animation.LayeredAnimationLayerName);
             modelController.Animate(new List<Animation> { animation });
             Debug.Log($"[AvatarTouch] {(head ? "頭" : "体")}に触れた: 身振り {gesture}、表情 {face}");
+            Touched?.Invoke(head, dozed ? "woke=1" : string.Empty);
             return true;
         }
     }

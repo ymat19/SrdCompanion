@@ -47,6 +47,8 @@ namespace SrdCompanion
         // 「その他」のメニューの、ポモドーロを始める（終える）項目が呼ぶ（Item 82）。
         [SerializeField] AvatarRoutine routine;
         [SerializeField] AvatarTouch avatarTouch;
+        // 接続中に、端末の画面のカメラを描く・描かないを切り替える（Item 89）。
+        [SerializeField] SrdDisplaySwitch displaySwitch;
         [SerializeField] SpeechAnalyzerListener listener;
         [SerializeField] string avatarDisplayName;
         [SerializeField] string buildInfo;
@@ -121,6 +123,9 @@ namespace SrdCompanion
         Rect appliedSafeArea;
         float nextSummaryAt;
         bool displayConnected;
+        // ELF-MN1 に接続している間に、会話の一覧の代わりにアバターを端末の画面に出している（Item 89）。接続していない間は使わない。
+        bool avatarShownWhileConnected;
+        IconButton avatarToggle;
         bool muted;
         float lastMutePointerDownAt = -1;
         // 会話の一覧が最下部に追従している間は true。利用者がスクロールを終えたときだけ変える（iOS のメッセージ系のアプリや
@@ -386,7 +391,8 @@ namespace SrdCompanion
             avatarView = new Image { scaleMode = ScaleMode.ScaleToFit };
             avatarView.AddToClassList("companion-fill");
             avatarView.RegisterCallback<GeometryChangedEvent>(_ => ResizeAvatarTexture());
-            avatarView.RegisterCallback<PointerDownEvent>(OnAvatarPointerDown);
+            // タップは指を離した位置で判定する（1 本指のドラッグと同じ領域で受けるため）。
+            avatarView.AddManipulator(new Draggable(() => { }, OnAvatarDrag, OnAvatarUp, OnAvatarDown));
             panel.Add(avatarView);
 
             safeArea = new VisualElement();
@@ -409,8 +415,16 @@ namespace SrdCompanion
             header.Add(titles);
             IconButton more = null;
             more = new IconButton("dots-three", () => OpenMenu(more)) { quiet = true, tooltip = "その他" };
-            more.AddToClassList("companion-header__action");
-            header.Add(more);
+            // 右上のボタン。接続中だけ、会話の一覧とアバターを切り替えるボタンを「その他」の左に出す（ChatGPT の音声会話画面の、右上の
+            // ビデオのボタンと同じ位置。Item 89）。
+            var actions = new VisualElement();
+            actions.AddToClassList("companion-header__action");
+            actions.AddToClassList("companion-header__actions");
+            avatarToggle = new IconButton("user-focus", ToggleAvatarWhileConnected) { quiet = true, tooltip = "アバターを表示" };
+            avatarToggle.style.display = DisplayStyle.None;
+            actions.Add(avatarToggle);
+            actions.Add(more);
+            header.Add(actions);
             // ポモドーロの表示。Chill with You と同じ、右上の円形のタイマー（円の進捗、「1/2」、「Working」、「00:05:58」）。「その他」の下に置く。
             // 端末の画面だけに出し、ELF-MN1 の中には出さない（会話の一覧を出す接続中の端末の画面にも出る）。色は App UI のテーマの色のまま。
             // 右上の欄（「その他」の下）。時刻を上に、ポモドーロの表示をその下に置く（Chill with You の左上の日付と時刻、Spirit City の右下の
@@ -624,10 +638,15 @@ namespace SrdCompanion
         public void OnDisplayConnectionChanged(bool connected)
         {
             displayConnected = connected;
+            // 接続し直したときは、会話の一覧から始める。
+            avatarShownWhileConnected = false;
             // つないでいない間は一覧を display: none にしているので、吹き出しの位置で最下部を見ているかを判断できない。
             if (connected) followEnd = true;
             Render();
             if (connected) conversation.schedule.Execute(ScrollToEnd);
+            // 接続の有無で、カメラの描く範囲の縦横比（ELF-MN1 のパネルか、端末の画面の既定の箱）が替わる。
+            // CompanionScreen.Start の前に、SrdDisplaySwitch が切断を知らせることがあるので、組み立ての前は何もしない。
+            avatarView?.schedule.Execute(ResizeAvatarTexture);
         }
 
         // Item 68: ELF-MN1 の機種の情報を読めなかったプロセスでは、アプリを開きなおすまで立体表示に戻らないので、
@@ -662,20 +681,25 @@ namespace SrdCompanion
                 CompanionState.Phase.Speaking => "話しています…",
                 _ => "準備しています…",
             };
-            avatarView.style.display = displayConnected ? DisplayStyle.None : DisplayStyle.Flex;
+            // 接続中でも、「アバター」を押した間は、接続していないときと同じ、アバターの画面にする。
+            var list = displayConnected && !avatarShownWhileConnected;
+            avatarView.style.display = list ? DisplayStyle.None : DisplayStyle.Flex;
             subtitle.style.display = displayConnected ? DisplayStyle.Flex : DisplayStyle.None;
-            captions.style.display = displayConnected ? DisplayStyle.None : DisplayStyle.Flex;
-            listArea.style.display = displayConnected ? DisplayStyle.Flex : DisplayStyle.None;
-            panel.EnableInClassList("companion--connected", displayConnected);
-            // つないでいる間は、ELF-MN1 を見ている間の端末の画面を眩しくしないよう、App UI のダークのテーマにする。
-            panel.theme = displayConnected ? "dark" : "light";
+            captions.style.display = list ? DisplayStyle.None : DisplayStyle.Flex;
+            listArea.style.display = list ? DisplayStyle.Flex : DisplayStyle.None;
+            avatarToggle.style.display = displayConnected ? DisplayStyle.Flex : DisplayStyle.None;
+            avatarToggle.icon = avatarShownWhileConnected ? "chat-circle-text" : "user-focus";
+            avatarToggle.tooltip = avatarShownWhileConnected ? "会話を表示" : "アバターを表示";
+            panel.EnableInClassList("companion--connected", list);
+            // 会話の一覧を出している間は、ELF-MN1 を見ている間の端末の画面を眩しくしないよう、App UI のダークのテーマにする。
+            panel.theme = list ? "dark" : "light";
             // 接続中は Panel の地の色が変わるので、一覧の上端のフェードを、変わった後の地の色で塗り直す。
             panel.schedule.Execute(PaintListFade);
 
             var rows = State.Conversation.Select(m => (isUser: m.Speaker == CompanionState.Speaker.User, text: m.Text)).ToList();
             if (!string.IsNullOrEmpty(hearingText)) rows.Add((true, hearingText));
 
-            if (displayConnected)
+            if (list)
             {
                 var column = conversation.contentContainer;
                 // 最下部への追従は、column の GeometryChangedEvent（followEnd）が行う。
@@ -693,7 +717,7 @@ namespace SrdCompanion
         //   音声の長さが来るまでは先頭のページを出す。
         void UpdateCaption()
         {
-            if (displayConnected || captionPill == null) return;
+            if (displayConnected && !avatarShownWhileConnected || captionPill == null) return;
             var failed = State.ErrorMessage != null;
             var listening = !string.IsNullOrEmpty(hearingText);
             var source = failed ? State.ErrorMessage : listening ? hearingText : captionSource;
@@ -890,19 +914,45 @@ namespace SrdCompanion
 
         // アバターのタップを、カメラの映像の中の位置（左下が原点の 0〜1）にして AvatarTouch に渡す。映像は ScaleToFit で
         // 領域の中ほどに置かれるので、帯の部分のタップは無視する。話している間と考えている間は、身振りが返答のものと重なるので反応しない。
-        void OnAvatarPointerDown(PointerDownEvent evt)
+        void OnAvatarDown(Draggable draggable)
         {
-            if (avatarTouch == null || displayConnected || State.Current != CompanionState.Phase.Listening || !string.IsNullOrEmpty(hearingText)) return;
+        }
+
+        void OnAvatarDrag(Draggable draggable)
+        {
+        }
+
+        // 動かさずに指を離したら、タップとして扱う（Draggable の threshold を超えて動くと hasMoved になる）。
+        void OnAvatarUp(Draggable draggable)
+        {
+            if (draggable.hasMoved) return;
+            OnAvatarTap(draggable.position);
+        }
+
+        void OnAvatarTap(Vector2 position)
+        {
+            if (avatarTouch == null || State.Current != CompanionState.Phase.Listening || !string.IsNullOrEmpty(hearingText)) return;
             var texture = avatarView.image;
             if (texture == null) return;
             var area = avatarView.contentRect;
             var scale = Mathf.Min(area.width / texture.width, area.height / texture.height);
             var size = new Vector2(texture.width, texture.height) * scale;
             var shown = new Rect(area.center - size / 2f, size);
-            var local = (Vector2)avatarView.WorldToLocal(evt.position);
+            var local = (Vector2)avatarView.WorldToLocal(position);
             if (!shown.Contains(local)) return;
             var viewport = new Vector2((local.x - shown.x) / shown.width, 1f - (local.y - shown.y) / shown.height);
-            if (avatarTouch.Tap(viewport)) evt.StopPropagation();
+            avatarTouch.Tap(viewport);
+        }
+
+        // 接続中に、会話の一覧とアバターの画面を切り替える（Item 89）。アバターを出している間だけ、端末の画面のカメラを描く。
+        void ToggleAvatarWhileConnected()
+        {
+            avatarShownWhileConnected = !avatarShownWhileConnected;
+            displaySwitch.ShowAvatarOnScreen(avatarShownWhileConnected);
+            fit.OnAvatarShownOnScreen(avatarShownWhileConnected);
+            Render();
+            avatarView.schedule.Execute(ResizeAvatarTexture);
+            Debug.Log($"[CompanionScreen] 接続中に{(avatarShownWhileConnected ? "アバター" : "会話の一覧")}を表示した");
         }
 
         // アバターの領域に収まる、パネルと同じ縦横比の大きさで、カメラが描く RenderTexture を作り直す。
@@ -990,8 +1040,8 @@ namespace SrdCompanion
         void OpenMenu(VisualElement anchor)
         {
             var menu = MenuBuilder.Build(anchor);
-            // つないでいる間は、画面そのものが会話の一覧なので、これまでの会話は出さない。声と服装は、つないでいる間も選べる。
-            if (!displayConnected) menu.AddAction(0, "これまでの会話", "chat-circle-text", _ => OpenHistory());
+            // 接続中に会話の一覧を出している間は、画面そのものが会話の一覧なので、これまでの会話は出さない。声と服装は、つないでいる間も選べる。
+            if (!displayConnected || avatarShownWhileConnected) menu.AddAction(0, "これまでの会話", "chat-circle-text", _ => OpenHistory());
             menu.AddAction(1, "声", "user-sound", _ => OpenVoices());
             if (outfits.Length >= 2) menu.AddAction(2, "服装", "t-shirt", _ => OpenOutfits());
             // 始めるのも終えるのも利用者（VPet-Simulator の WorkTimer.Start と Stop、Focus Friend の「Focus!」と同じ）。モードの間は、同じ位置の項目を替える。

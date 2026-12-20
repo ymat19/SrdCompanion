@@ -137,7 +137,7 @@ namespace SrdCompanion.Editor
             UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, placement.Setup);
             UnityEventTools.AddPersistentListener(srdSwitch.ConnectionChanged, screen.OnDisplayConnectionChanged);
             UnityEventTools.AddPersistentListener(srdSwitch.ConnectionChanged, fit.OnDisplayConnectionChanged);
-            Set(screen, ("fit", fit));
+            Set(screen, ("fit", fit), ("displaySwitch", srdSwitch));
             var seat = AddSeat(seatParts, activity);
             // アクティビティの家具の木（VRSuya の Working、Sleeping など）。アバターのルートの直下に置き、同期レイヤーで動かす。
             // 座っている間は、ParentConstraint がアバターのルートを SeatPoint に置くので、家具もそこに描かれる。
@@ -204,6 +204,9 @@ namespace SrdCompanion.Editor
             Set(touch, ("modelController", modelController), ("activity", activity), ("routine", routine), ("doze", doze), ("screenCamera", camera));
             Set(screen, ("avatarTouch", touch));
             UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, touch.Setup);
+            // 触れたときに、Claude の短い一言も返す（Item 89）。ProactiveSpeech と同じ合図の方式で送る。
+            var touchSpeech = avatar.AddComponent<TouchSpeech>();
+            Set(touchSpeech, ("aiAvatar", aiAvatar), ("dialogProcessor", dialogProcessor), ("screen", screen), ("routine", routine), ("touch", touch), ("proactive", proactive));
             var headPitch = avatar.AddComponent<AvatarHeadPitch>();
             Set(headPitch, ("activity", activity));
             UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, headPitch.Setup);

@@ -137,6 +137,7 @@ namespace SrdCompanion
         // SrdDisplaySwitch.ConnectionChanged から受ける。
         public void OnDisplayConnectionChanged(bool value)
         {
+            avatarShownOnScreen = false;
             if (value) return;
             connected = false;
             arranged = false;
@@ -504,29 +505,40 @@ namespace SrdCompanion
             }
             else target.localScale = Vector3.one * scale;
             target.position = frame * feet - frame * (boxFloor * scale);
-            if (!connected) PlaceScreenCamera();
+            if (!connected || avatarShownOnScreen) PlaceScreenCamera();
+        }
+
+        // 接続している間に、端末の画面へアバターを出しているか（Item 89。CompanionScreen が知らせる）。出している間だけ、端末の画面のカメラを置く。
+        bool avatarShownOnScreen;
+
+        public void OnAvatarShownOnScreen(bool shown)
+        {
+            avatarShownOnScreen = shown;
+            if (shown && arranged && connected) PlaceScreenCamera();
         }
 
         // 端末の画面のカメラを、見る人の既定の位置から、パネル（箱の手前の下の辺から奥の上の辺までの面）を通る中心のずれた視錐台に
-        // する（Robert Kooima の Generalized Perspective Projection。Unity の Camera.projectionMatrix の文書の PerspectiveOffCenter と
+        // する。接続していない間は端末の画面の部屋、接続している間（Item 89）は ELF-MN1 の Presence と見る人と箱で置くので、
+        // ELF-MN1 と同じ構図で描く。（Robert Kooima の Generalized Perspective Projection。Unity の Camera.projectionMatrix の文書の PerspectiveOffCenter と
         // 同じ行列を Matrix4x4.Frustum で作る）。
         void PlaceScreenCamera()
         {
-            var pa = screenPresence.TransformPoint(new Vector3(boxMin.x, boxMin.y, boxMin.z));
-            var pb = screenPresence.TransformPoint(new Vector3(boxMax.x, boxMin.y, boxMin.z));
-            var pc = screenPresence.TransformPoint(new Vector3(boxMin.x, boxMax.y, boxMax.z));
+            var pa = presence.TransformPoint(new Vector3(boxMin.x, boxMin.y, boxMin.z));
+            var pb = presence.TransformPoint(new Vector3(boxMax.x, boxMin.y, boxMin.z));
+            var pc = presence.TransformPoint(new Vector3(boxMin.x, boxMax.y, boxMax.z));
             var vr = (pb - pa).normalized;
             var vu = (pc - pa).normalized;
             var vn = Vector3.Cross(vu, vr).normalized;
-            var eye = screenWatcher.position;
+            var eye = watcher.position;
             if (Vector3.Dot(vn, eye - pa) < 0f) vn = -vn;
             var (va, vb, vc) = (pa - eye, pb - eye, pc - eye);
             var distance = -Vector3.Dot(va, vn);
-            var near = ScreenNear * scale;
+            var world = scale * unit;
+            var near = ScreenNear * world;
             // 寝室の手前の壁より手前は描かない（RoomFaces.FrontClipPoint）。near の面を、カメラの向きに垂直なまま、その壁の点まで進める。
-            if (screenRoom != null && screenRoom.HasFrontClip)
-                near = Mathf.Max(near, Vector3.Dot(screenRoom.transform.TransformPoint(screenRoom.FrontClipPoint) - eye, -vn));
-            var far = ScreenFar * scale;
+            if (Room != null && Room.HasFrontClip)
+                near = Mathf.Max(near, Vector3.Dot(Room.transform.TransformPoint(Room.FrontClipPoint) - eye, -vn));
+            var far = ScreenFar * world;
             var k = near / distance;
             screenCamera.transform.SetPositionAndRotation(eye, Quaternion.LookRotation(-vn, vu));
             var camRight = screenCamera.transform.right;
@@ -545,8 +557,10 @@ namespace SrdCompanion
         {
             get
             {
-                var height = new Vector2(screenBoxMax.y - screenBoxMin.y, screenBoxMax.z - screenBoxMin.z).magnitude;
-                return height > 0f ? (screenBoxMax.x - screenBoxMin.x) / height : 0.5f;
+                // 接続している間は、ELF-MN1 の箱（DisplayEdges の寸法）。端末の画面の RenderTexture も、ELF-MN1 のパネルと同じ比になる。
+                var (min, max) = arranged && connected ? (boxMin, boxMax) : (screenBoxMin, screenBoxMax);
+                var height = new Vector2(max.y - min.y, max.z - min.z).magnitude;
+                return height > 0f ? (max.x - min.x) / height : 0.5f;
             }
         }
 

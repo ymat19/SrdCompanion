@@ -82,6 +82,11 @@
     right: var(--appui-sizing-300);
 }
 
+/* 接続中は、「アバター」と「その他」のボタンを横に並べる。 */
+.companion-header__actions {
+    flex-direction: row;
+}
+
 /* 字幕と会話の一覧の、画面の端からの余白。App UI の Toast の入れ物（.appui-popup-notification）と同じ。 */
 .companion-messages {
     padding-left: var(--appui-sizing-300);
