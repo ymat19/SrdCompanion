@@ -54,6 +54,15 @@ namespace SrdCompanion
             sphere.radius = worldRadius / Mathf.Max(0.0001f, holder.lossyScale.x);
         }
 
+        // 反応の表情を 2.5 秒出す。終わったら、アクティビティの表情に戻す。戻さないと、FaceController が Neutral に戻し、寝顔が外れる。
+        void SetReaction(string face)
+        {
+            var faces = new List<FaceExpression> { new FaceExpression(face, 2.5f) };
+            var resting = routine.RestingFace;
+            if (resting != null) faces.Add(new FaceExpression(resting, float.MaxValue, string.Empty));
+            modelController.FaceController.SetFace(faces);
+        }
+
         // 画面の位置（RenderTexture の左下が原点で、0〜1）のアバターを調べ、触れた部位に応じた反応を返す。反応したら true。
         public bool Tap(Vector2 viewport)
         {
@@ -71,10 +80,15 @@ namespace SrdCompanion
                 return false;
             }
             nextAt = Time.time + cooldown;
-            // 寝ている相手には、身振りも表情も返さず、寝顔のまま寝かせておく（話しかけたときは、finishOnWake で起きる）。
-            if (activity.Is("sleep") && activity.CurrentPhase == AvatarActivity.Phase.Loop)
+            // 寝ている間に触れられたら、起きる（話しかけたときと同じ Outro で立つ）。素材に、寝たまま反応する身振りが無い
+            // （AnimeGirlIdleAnimations の加算のレイヤーは立ち姿用）ので、寝たままの反応は表情だけにする。
+            var sleeping = activity.Is("sleep") && activity.CurrentPhase == AvatarActivity.Phase.Loop;
+            var woke = sleeping && routine.WakeFromTouch();
+            if (sleeping)
             {
-                Debug.Log($"[AvatarTouch] {(head ? "頭" : "体")}に触れたが、寝ているので反応しない");
+                // 起きたときの表情は、AvatarRoutine が、アクティビティが替わったときに出す（目を開ける）。ここで出しても上書きされる。
+                if (!woke) SetReaction(head ? "Niko" : "Surprised");
+                Debug.Log($"[AvatarTouch] {(head ? "頭" : "体")}に触れた: 寝ていた（{(woke ? "起きた" : "寝たまま表情だけ")}）");
                 return true;
             }
             // うとうとの間は、起こしてから反応する（話しかけたときと同じ）。
@@ -83,11 +97,7 @@ namespace SrdCompanion
             // 身振りで中断せず、加算のレイヤーの laugh（頭）と surprise（体）だけを重ねる。
             var gesture = head ? (activity.Is("stand") ? "shy" : "laugh") : "surprise";
             var face = head ? "Niko" : "Surprised";
-            // 反応の表情が終わったら、アクティビティの表情に戻す。戻さないと、FaceController が Neutral に戻し、寝顔が外れる。
-            var faces = new List<FaceExpression> { new FaceExpression(face, 2.5f) };
-            var resting = routine.RestingFace;
-            if (resting != null) faces.Add(new FaceExpression(resting, float.MaxValue, string.Empty));
-            modelController.FaceController.SetFace(faces);
+            SetReaction(face);
             var animation = modelController.GetRegisteredAnimation(gesture);
             // 加算のレイヤーの身振りは BaseParam を 0（待機）で登録している。ModelController.UpdateAnimation はそのまま BaseParam に書くので、
             // アクティビティの間は、いまの値で書き直す。0 のままだと、Loop から Outro へ遷移して立ち上がる（AnimatorBuilder）。

@@ -152,7 +152,7 @@ namespace SrdCompanion
             }
             activity.Changed.AddListener(UpdateFace);
             doze.Changed.AddListener(UpdateFace);
-            doze.SleepRequested.AddListener(MoveToSleep);
+            doze.DeepEntered.AddListener(OnDeepEntered);
             ready = true;
             Debug.Log($"[AvatarRoutine] ふだんの候補 {settings.everyday.Length} 件（{string.Join("、", settings.everyday.Select(e => $"{e.id} 重み {e.dayWeight}/{e.nightWeight} {e.minMinutes:F1}〜{e.maxMinutes:F1} 分"))}）。"
                 + (PomodoroActive ? $"ポモドーロ中（フェーズ {phaseIndex} {phaseKind}、残り {phaseLeft:F0} 秒）、{current}" : $"{current}、残り {remaining:F0} 秒から"));
@@ -175,7 +175,7 @@ namespace SrdCompanion
                 running = false;
                 // 横になっている間に話しかけられたら、そのアクティビティを終える。会話が途切れるたびに横になるのを避けるためである
                 // （オーナーの「70秒経つ度に問答無用で寝るのか?」）。ほかは、残りの時間から続ける。ポモドーロは、フェーズのアクティビティに戻る。
-                doze.Wake();
+                doze.Wake(gentle: true);
                 if (!PomodoroActive && Candidate(current)?.finishOnWake == true) Draw();
                 Save();
                 Debug.Log($"[AvatarRoutine] Sleep のモードを出た。次は {current}（{(PomodoroActive ? $"ポモドーロ {phaseKind}" : $"残り {remaining:F0} 秒")}）");
@@ -188,7 +188,9 @@ namespace SrdCompanion
             // Time.deltaTime は Time.maximumDeltaTime で頭打ちになるので、バックグラウンドと端末のロックの間の時間は数えない。
             remaining -= Time.deltaTime;
             if (remaining > 0f) return;
-            doze.Wake();
+            // うとうとのまま終わるときは、WakeUp で目を開けてから次へ移る（目を閉じたまま立ち上がらない）。
+            if (doze.Dozing) doze.Wake();
+            if (doze.Current == AvatarDoze.State.Waking) return;
             Draw();
             Save();
             Debug.Log($"[AvatarRoutine] 次は {current}（{remaining:F0} 秒）");
@@ -227,14 +229,28 @@ namespace SrdCompanion
             return weights.Length - 1;
         }
 
-        // うとうとが Deep に入る時刻に、手で物を持ち続けるアクティビティ（dozeToSleep）を終え、次を sleep にする。Animator は、
-        // phone の Outro から sleep の Intro へ直接遷移する（Item 87）。長さは、sleep の抽選と同じ範囲から引く。
+        // phone と work で、うとうとが Deep に入ったとき。夜で、ポモドーロでなければ、アクティビティを終えて sleep へ移る
+        // （Animator は、phone の Outro から sleep の Intro へ直接遷移する。Item 87）。昼とポモドーロの間は、sleep を引く重み
+        // （昼 0.3、夜 8）を変えないために移らず、はっと目を覚ます。昼は、WakeUp が終わってから次のアクティビティを引く
+        // （Update の残り時間が尽きたときと同じ順序）。ポモドーロの休憩は、利用者の時計で数えるので、アクティビティを替えない。
+        void OnDeepEntered()
+        {
+            if (PomodoroActive || !quiet.Now())
+            {
+                doze.Wake();
+                if (!PomodoroActive) remaining = 0f;
+                Debug.Log($"[AvatarRoutine] うとうとが深くなったが、{(PomodoroActive ? "ポモドーロ中" : "昼")}なので sleep へ移らず目を覚ます");
+                return;
+            }
+            MoveToSleep();
+        }
+
         void MoveToSleep()
         {
             var sleep = settings.everyday.FirstOrDefault(e => e.id == "sleep");
             if (sleep == null) return;
-            var night = quiet.Now();
-            var (min, max) = night && sleep.nightMaxMinutes > 0f ? (sleep.nightMinMinutes, sleep.nightMaxMinutes) : (sleep.minMinutes, sleep.maxMinutes);
+            doze.Wake(gentle: true);
+            var (min, max) = sleep.nightMaxMinutes > 0f ? (sleep.nightMinMinutes, sleep.nightMaxMinutes) : (sleep.minMinutes, sleep.maxMinutes);
             current = sleep.Pick();
             remaining = fixedSeconds > 0f ? fixedSeconds : UnityEngine.Random.Range(min, Mathf.Max(min, max)) * 60f;
             PlanDoze(remaining);
@@ -428,6 +444,19 @@ namespace SrdCompanion
             face = want;
             modelController.FaceController.SetFace(new List<FaceExpression> { face == null ? new FaceExpression("Neutral", 0f, string.Empty) : new FaceExpression(face, float.MaxValue, string.Empty) });
             Debug.Log($"[AvatarRoutine] 表情: {face ?? "Neutral"}");
+        }
+
+        // 寝ている相手に触れられたとき、sleep を終えて次のアクティビティへ移る（話しかけたときの finishOnWake と同じ。Outro で起きて立つ）。
+        // ポモドーロ中は、アクティビティをフェーズが決めるので移らない（false を返す）。
+        public bool WakeFromTouch()
+        {
+            if (!running || PomodoroActive || Candidate(current)?.finishOnWake != true) return false;
+            doze.Wake();
+            Draw();
+            Save();
+            Debug.Log($"[AvatarRoutine] 触れられて起きた。次は {current}（{remaining:F0} 秒）");
+            Apply();
+            return true;
         }
 
         // いま出すべき表情。AvatarTouch が、反応の表情が終わったあとに戻す先にも使う（タップで寝顔が外れたままになる不具合、Item 88）。

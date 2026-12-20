@@ -17,8 +17,8 @@ namespace SrdCompanion
 
         // 状態が替わったフレームで 1 回呼ぶ。AvatarRoutine が表情（emotion_zzZ）を出し入れする。
         public UnityEvent Changed = new();
-        // Light が Deep へ進む時刻に、Tick の toSleep が true だったとき、Wake を呼んでから 1 回呼ぶ。AvatarRoutine が sleep へ移る。
-        public UnityEvent SleepRequested = new();
+        // Deep に入ったとき（Tick の atDeepNotify が true だったとき）に 1 回呼ぶ。AvatarRoutine が、sleep へ移るか、目を覚ますかを決める。
+        public UnityEvent DeepEntered = new();
 
         public State Current { get; private set; } = State.Awake;
         public bool Dozing => Current == State.Light || Current == State.Deep;
@@ -34,6 +34,7 @@ namespace SrdCompanion
         float deepAt;
         float stateTime;
         bool deepFaceShown;
+        float blendOut = 0.15f;
         // CrossFade の長さ。VRSuya の Animator Controller の表情の遷移（0.5 秒前後）に合わせる。
         const float FadeSeconds = 0.5f;
         // WakeUp の長さ（VRSuya_Suyasuya_Animation_*_WakeUp.anim は 3.1 秒）。
@@ -58,7 +59,8 @@ namespace SrdCompanion
         }
 
         // 会話の無い間（Sleep のモード）に毎フレーム呼ぶ。loop は、座っているアクティビティの Loop の間か。
-        public void Tick(float deltaTime, bool loop, bool allowed, bool toSleep)
+        // atDeepNotify が true なら、Deep に入ったときに DeepEntered を呼ぶ（phone と work。AvatarRoutine がその先を決める）。
+        public void Tick(float deltaTime, bool loop, bool allowed, bool atDeepNotify)
         {
             if (layer < 0) return;
             switch (Current)
@@ -71,12 +73,8 @@ namespace SrdCompanion
                 case State.Light:
                     stateTime += deltaTime;
                     if (stateTime < deepAt) break;
-                    if (toSleep)
-                    {
-                        Wake();
-                        SleepRequested.Invoke();
-                    }
-                    else Enter(State.Deep);
+                    Enter(State.Deep);
+                    if (atDeepNotify) DeepEntered.Invoke();
                     break;
             }
         }
@@ -104,7 +102,7 @@ namespace SrdCompanion
             if (Current != State.Waking) return;
             stateTime += Time.deltaTime;
             if (stateTime < WakeSeconds) return;
-            var w = 1f - (stateTime - WakeSeconds) / BlendOutSeconds;
+            var w = 1f - (stateTime - WakeSeconds) / blendOut;
             animator.SetLayerWeight(layer, Mathf.Max(0f, w));
             if (w > 0f) return;
             animator.Play("Empty", layer);
@@ -113,16 +111,20 @@ namespace SrdCompanion
         }
 
         // 話しかけられたとき、アクティビティが終わるとき、集中に入るときに呼ぶ。強さに合わせた WakeUp を再生してから、表情を戻す。
-        public void Wake()
+        // gentle が true なら、WakeUp のクリップを再生せず、Doze レイヤーの weight を FadeSeconds で 0 に下げる。会話の応答や、
+        // sleep への移行を、WakeUp の 3.1 秒（目を閉じたまま立ち上がる）で遅らせないため。
+        public void Wake(bool gentle = false)
         {
+            // 予定だけがある（うとうとが始まる前の）ときも、話しかけられたら予定を消す。残すと、会話のあとにうとうとが始まる。
+            startAt = -1f;
             if (!Dozing) return;
             var deep = Current == State.Deep;
-            startAt = -1f;
             deepFaceShown = false;
             Current = State.Waking;
-            stateTime = 0f;
-            animator.CrossFadeInFixedTime(deep ? AnimatorBuilderNames.WakeDeep : AnimatorBuilderNames.WakeLight, FadeSeconds, layer);
-            Debug.Log($"[AvatarDoze] 起こす（{(deep ? "100" : "50")}）");
+            stateTime = gentle ? WakeSeconds : 0f;
+            blendOut = gentle ? FadeSeconds : BlendOutSeconds;
+            if (!gentle) animator.CrossFadeInFixedTime(deep ? AnimatorBuilderNames.WakeDeep : AnimatorBuilderNames.WakeLight, FadeSeconds, layer);
+            Debug.Log($"[AvatarDoze] 起こす（{(deep ? "100" : "50")}{(gentle ? "、WakeUp を使わず weight を下げる" : "")}）");
             Changed.Invoke();
         }
 
