@@ -221,7 +221,8 @@ namespace SrdCompanion.Editor
             UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, handGrounding.Setup);
             // phone の Outro の間、Hips を上げずに足を持ち上げる（Item 87）。
             var footGrounding = avatar.AddComponent<FootGrounding>();
-            Set(footGrounding, ("grounding", grounding), ("propGrounding", propGrounding));
+            Set(footGrounding, ("grounding", grounding));
+            Set(avatar.AddComponent<GroundingAfterIk>(), ("grounding", grounding));
             UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, footGrounding.Setup);
             var floorSpring = avatar.AddComponent<FloorSpringCollider>();
             Set(floorSpring, ("propGrounding", propGrounding));

@@ -61,6 +61,12 @@ namespace SrdCompanion
         public float HandRightLowest { get; private set; } = float.PositiveInfinity;
         // いまのフレームで Hips を上げた量と、床の高さ（アバターのルートの座標）。
         public float HipsLift { get; private set; }
+        // 足の IK（FootGrounding）に任せるか（0 か 1）。Hips を上げる量が、床に入る量に追い付くまでの間と、Hips を上げずに足を持ち上げる間は 1。
+        public float FootMode { get; private set; }
+        // アクティビティが替わる遷移の間か。この間だけ、IK を解いたあとの確認（AfterIk）で、足の IK で直らない分の Hips を上げる。
+        public bool Transition { get; private set; }
+        // IK を解いたあとの確認で、Hips を上げた量（ルートの座標）。
+        public float AfterIkLift { get; private set; }
         // 足が床より下に入る量（Hips を上げる前。ルートの座標）と、左右の足の靴の最低点（Hips を上げる前。ルートの座標）。
         public float Deficit { get; private set; }
         public float FootLeftLowest { get; private set; } = float.PositiveInfinity;
@@ -69,6 +75,7 @@ namespace SrdCompanion
 
         Transform root;
         Transform hips;
+        float loopDrop;
         SkinnedMeshRenderer[] shoes = System.Array.Empty<SkinnedMeshRenderer>();
         // 靴の頂点ごとに、左足か右足の骨（UpperLeg の下）に付くか。FootGrounding が、足ごとの靴の最低点に使う。
         readonly System.Collections.Generic.Dictionary<SkinnedMeshRenderer, (bool[] left, bool[] right)> shoeSides = new();
@@ -95,6 +102,7 @@ namespace SrdCompanion
             var rightHand = animator.GetBoneTransform(HumanBodyBones.RightHand);
             var settings = AvatarProfile.Parse(profile.text);
             var withHead = settings.groundWithHead;
+            loopDrop = settings.Sequences.FirstOrDefault(a => !string.IsNullOrEmpty(a.groundBone))?.loopDrop ?? 0f;
             var leftLeg = animator.GetBoneTransform(HumanBodyBones.LeftUpperLeg);
             var rightLeg = animator.GetBoneTransform(HumanBodyBones.RightUpperLeg);
             var found = new List<SkinnedMeshRenderer>();
@@ -248,10 +256,43 @@ namespace SrdCompanion
             lyingWeight = Mathf.Clamp01(lyingWeight);
             Deficit = lyingWeight * Mathf.Max(0f, Floor - allLowest) + (1f - lyingWeight) * Mathf.Max(0f, Floor - legLowest);
             (FootLeftLowest, FootRightLowest) = (shoeLeft, shoeRight);
-            // phone の Outro の間は、Hips を上げずに、足の IK（FootGrounding）が足を持ち上げる。Hips を上げると、Outro でクリップが
-            // 下げる Hips が、世界の座標で 0.28 m から 0.57 m まで跳ねた（Item 87 の設計書 6.3.4 節）。
-            HipsLift = Deficit * (1f - (propGrounding != null ? propGrounding.HipsMode : 0f));
+            // Hips を上げる量は、床に入る量（Deficit）が目標だが、毎秒 0.6 m までの速さでしか近づけない。残りは、いつでも足の IK が持ち上げる。
+            // 足が床に入る量は、足の高さ（Animator が muscle を混ぜた結果）と床（lift が重みに比例して動く）の差で、アクティビティが替わる
+            // 遷移の途中で 0.24 m まで増え、Hips をそのまま追わせると、体が 1 フレームに 0.077 m 浮き沈みした（Item 87 の設計書 8、9 節）。
+            // 0.6 m/秒は、30 fps の 1 フレームで 0.02 m（7.1 節の基準）。
+            // 横になるアクティビティの体の頂点は、足の IK では上げられないので、いまのまま Hips を上げる。
+            var changing = false;
+            if (activity != null && activity.Ready)
+                foreach (var (_, w) in activity.Weights) if (w > 0.001f && w < 0.999f) changing = true;
+            // phone の Outro は、ルートが床へ戻るにつれて（Lowered）、Hips を上げる割合を 0 から 1 へ増やす。足の IK だけでは、
+            // 膝と脛の頂点が床に入った（0.137 m）。
+            var prop = propGrounding != null && loopDrop > 0f ? propGrounding.HipsMode * Mathf.Clamp01(propGrounding.Lowered / root.lossyScale.y / loopDrop) : 0f;
+            Transition = changing && lyingWeight <= 0f && prop <= 0f;
+            var target = Deficit * (1f - Mathf.Max(prop, Transition ? 1f : 0f));
+            HipsLift = lyingWeight > 0f ? target : Mathf.MoveTowards(HipsLift, target, 0.6f * Time.deltaTime / root.lossyScale.y);
+            FootMode = lyingWeight <= 0f && Deficit - HipsLift > 0.0005f ? 1f : 0f;
+            AfterIkLift = 0f;
             if (HipsLift > 0f) hips.position += root.TransformVector(Vector3.up * HipsLift);
+        }
+
+        // IK を解いたあとの確認（GroundingAfterIk が呼ぶ）。足の IK で床に上げたあとでも、膝を曲げると膝の頂点が下がることがある
+        // （sleep から work の遷移の試作で、床より 0.033 m 下）。アクティビティが替わる遷移の間だけ、靴と脚の頂点をもう一度測り、
+        // まだ床に入る分だけ Hips を上げる。phone の Outro と sleep には使わない（使うと 1 フレームの変化が 0.077 m と 0.062 m に悪化した）。
+        public void AfterIk()
+        {
+            if (hips == null || !Transition) return;
+            var lowest = float.PositiveInfinity;
+            var (left, right) = (float.PositiveInfinity, float.PositiveInfinity);
+            foreach (var renderer in shoes)
+                if (Visible(renderer)) lowest = Mathf.Min(lowest, Lowest(renderer, ref left, ref right));
+            foreach (var part in parts)
+            {
+                if (!Visible(part.Renderer)) continue;
+                Measure(part);
+                lowest = Mathf.Min(lowest, part.Lowest);
+            }
+            AfterIkLift = Mathf.Max(0f, Floor - lowest);
+            if (AfterIkLift > 0f) hips.position += root.TransformVector(Vector3.up * AfterIkLift);
         }
 
         void OnDestroy()
