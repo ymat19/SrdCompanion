@@ -171,7 +171,7 @@ namespace SrdCompanion.Editor
             UnityEventTools.AddPersistentListener(srdSwitch.DeviceModelUnreadable, screen.OnDeviceModelUnreadable);
             var lookAt = AddLookAt(camera, srdManager, settings, activity);
             var gestures = avatar.AddComponent<AvatarGestures>();
-            Set(gestures, ("profile", settings.Profile), ("modelController", modelController), ("dialogProcessor", dialogProcessor));
+            Set(gestures, ("profile", settings.Profile), ("modelController", modelController), ("dialogProcessor", dialogProcessor), ("activity", activity));
             var (lengths, loops) = AnimatorBuilder.Measure(AvatarProfile.Parse(settings.Profile.text));
             var serializedGestures = new SerializedObject(gestures);
             var lengthsProperty = serializedGestures.FindProperty("lengths");
@@ -183,6 +183,11 @@ namespace SrdCompanion.Editor
                 lengthsProperty.GetArrayElementAtIndex(i).floatValue = lengths[i];
                 loopsProperty.GetArrayElementAtIndex(i).boolValue = loops[i];
             }
+            var sequences = AnimatorBuilder.MeasureSequences(AvatarProfile.Parse(settings.Profile.text));
+            var sequencesProperty = serializedGestures.FindProperty("sequences");
+            sequencesProperty.arraySize = sequences.Length;
+            for (var i = 0; i < sequences.Length; i++)
+                sequencesProperty.GetArrayElementAtIndex(i).boxedValue = sequences[i];
             serializedGestures.ApplyModifiedPropertiesWithoutUndo();
             UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, gestures.Register);
             UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, activity.Setup);

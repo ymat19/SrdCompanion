@@ -435,6 +435,32 @@ namespace SrdCompanion.Editor
             return (motions.Select(m => Load(m.clip).length).ToArray(), motions.Select(m => Load(m.clip).isLooping).ToArray());
         }
 
+        // アクティビティごとに、AvatarGestures が、Outro が終わるまでの秒を求めるための値（Item 88）。Build が決めた遷移の長さを使う
+        // ので、Build のあとに呼ぶ。tag を持つアクティビティ（research の work）へ、Outro から直接移る遷移の長さも添える。
+        public static AvatarGestures.SequenceTiming[] MeasureSequences(AvatarProfile profile)
+        {
+            // timings の辞書は、Build が使った AvatarProfile.Activity の実体をキーにする。Parse し直した実体では引けないので、id で探す。
+            AvatarProfile.Activity Original(AvatarProfile.Activity a) => timings.BlendOuts.Keys.First(k => k.id == a.id);
+            var tagged = profile.Sequences.FirstOrDefault(a => !string.IsNullOrEmpty(a.tag));
+            return profile.Sequences.Select(a =>
+            {
+                var original = Original(a);
+                var intro = string.IsNullOrEmpty(a.intro) ? 0f : Load(a.intro).length;
+                var outro = HasOutroClip(a) ? Load(a.outro).length : 0f;
+                return new AvatarGestures.SequenceTiming
+                {
+                    id = a.id,
+                    introLength = intro,
+                    introExit = intro * a.transitions.introExitTime,
+                    loopToOutro = a.transitions.loopToOutro,
+                    outroLength = outro,
+                    outroExit = outro * a.transitions.outroExitTime,
+                    blendOut = timings.BlendOut(original),
+                    toTag = tagged != null && tagged.id != a.id ? timings.OutroToNextIntro(original, Original(tagged)) : timings.BlendOut(original),
+                };
+            }).ToArray();
+        }
+
         // ベースのレイヤーの、Intro、Loop、Outro の状態のクリップ（読書の Humanoid だけの複製を含む）。立っている範囲を数えるとき、
         // アクティビティのクリップを外すのに使う（SceneBuilder.MeasureAvatar）。
         public static AnimationClip[] ActivityClips(RuntimeAnimatorController runtime)

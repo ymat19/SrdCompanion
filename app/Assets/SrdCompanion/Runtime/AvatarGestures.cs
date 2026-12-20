@@ -20,10 +20,58 @@ namespace SrdCompanion
         // 読んだクリップから SceneBuilder が書き込む。
         [SerializeField] float[] lengths;
         [SerializeField] bool[] loops;
+        [SerializeField] AvatarActivity activity;
+        // アクティビティごとの、Intro と Outro の長さと遷移の長さ（AnimatorBuilder.MeasureSequences）。
+        [SerializeField] SequenceTiming[] sequences;
+
+        [System.Serializable]
+        public sealed class SequenceTiming
+        {
+            public string id;
+            public float introLength;
+            // Intro から出る遷移を始めるまでの、Intro の始まりからの秒（Exit Time × 長さ）。Intro のクリップが無ければ 0。
+            public float introExit;
+            public float loopToOutro;
+            public float outroLength;
+            // Outro から出る遷移を始めるまでの、Outro の始まりからの秒。Outro のクリップが無ければ 0（すぐ混ぜ始める）。
+            public float outroExit;
+            public float blendOut;
+            // Outro から、tag を持つアクティビティ（research の work）の Intro へ移る遷移の長さ。
+            public float toTag;
+        }
+
+        // 返答の身振りを、ベースのレイヤーがアクティビティの Intro、Loop、Outro の中で受けたとき、その身振りの長さに足す秒。
+        // ModelController は、身振りを受けた時刻から長さを数え、尽きると待機の値に戻す。Outro から出る遷移は、遷移を始めるフレームの
+        // BaseParam の値で行き先が決まるので、Outro が終わる前に値が待機に戻ると、身振りは一度も再生されない（Item 88）。
+        // 足す秒は、いまの状態の残りと、Outro から出る遷移を始めるまでの秒と、遷移の長さの合計である。
+        public float SecondsUntilOutroEnds(bool toTag)
+        {
+            if (activity == null || !activity.Ready || sequences == null || activity.Current == null) return 0f;
+            var timing = sequences.FirstOrDefault(s => s.id == activity.Current.id);
+            if (timing == null) return 0f;
+            var state = animator.GetCurrentAnimatorStateInfo(0);
+            var elapsed = Mathf.Max(0f, state.normalizedTime);
+            var transition = toTag ? timing.toTag : timing.blendOut;
+            switch (activity.CurrentPhase)
+            {
+                case AvatarActivity.Phase.Intro:
+                    return Mathf.Max(0f, timing.introExit - elapsed * timing.introLength) + timing.loopToOutro + timing.outroExit + transition;
+                case AvatarActivity.Phase.Loop:
+                    return timing.loopToOutro + timing.outroExit + transition;
+                default:
+                    return activity.Leaving ? 0f : Mathf.Max(0f, timing.outroExit - elapsed * timing.outroLength) + transition;
+            }
+        }
+
+        Animator animator;
+        // Outro の最中に research を受けた会話の、tag のアクティビティの id。会話が終わっても、その Intro を最後まで再生するまで待機に戻さない。
+        string pendingTagIntro;
+        float pendingTagDeadline;
 
         public void Register(GameObject avatar)
         {
             var settings = AvatarProfile.Parse(profile.text);
+            animator = avatar.GetComponent<Animator>();
             var motions = settings.Motions();
             // ループするクリップ（待機、手を振るなど）は 1 周が短いので、ChatdollKit が表情に使う既定の長さだけ続ける。
             float Duration(AvatarProfile.Motion motion)
@@ -63,6 +111,14 @@ namespace SrdCompanion
             dialogProcessor.OnEndAsync = async (endConversation, token) =>
             {
                 if (previous != null) await previous(endConversation, token);
+                // Outro の最中に research を受けた会話は、調べ物が Outro より先に終わっても、tag のアクティビティの Intro を最後まで
+                // 再生してから待機に戻す（机に座って調べる動作が必ず 1 回出る）。
+                while (pendingTagIntro != null && !token.IsCancellationRequested && Time.realtimeSinceStartup < pendingTagDeadline)
+                {
+                    if (activity.Is(pendingTagIntro) && activity.CurrentPhase != AvatarActivity.Phase.Intro) break;
+                    await System.Threading.Tasks.Task.Yield();
+                }
+                pendingTagIntro = null;
                 modelController.StartIdling();
             };
             // 返答のストリームで、タグだけが先に届くと（例: 「[anim:wave_hand]」のあとに「[face:Joy]おかえり！」）、
@@ -76,6 +132,7 @@ namespace SrdCompanion
             foreach (var activity in settings.Sequences) baseNames[settings.BaseParamOf(activity)] = string.IsNullOrEmpty(activity.tag) ? activity.id : activity.tag;
             string NameOf(ChatdollKit.Model.Animation a) => a.LayeredAnimationName ?? (baseNames.TryGetValue(a.ParameterValue, out var n) ? n : a.ParameterValue.ToString());
             var held = settings.Sequences.Where(a => !string.IsNullOrEmpty(a.tag)).Select(a => a.tag).ToHashSet();
+            var tagActivityId = settings.Sequences.FirstOrDefault(a => !string.IsNullOrEmpty(a.tag))?.id;
             contentProcessor.HandleSplittedText = item =>
             {
                 split?.Invoke(item);
@@ -92,6 +149,24 @@ namespace SrdCompanion
                 {
                     request.StartIdlingOnEnd = false;
                 }
+                // ベースのレイヤーの身振りは、Outro が終わるまでの秒を足した長さにして渡す。
+                if (item.Data is AnimatedVoiceRequest extending)
+                    foreach (var voice in extending.AnimatedVoices)
+                        for (var i = 0; i < voice.Animations.Count; i++)
+                        {
+                            var animation = voice.Animations[i];
+                            if (!string.IsNullOrEmpty(animation.LayeredAnimationName) || animation.ParameterKey != AnimatorBuilderNames.ParameterName) continue;
+                            var isTag = held.Contains(NameOf(animation));
+                            var extra = SecondsUntilOutroEnds(isTag);
+                            if (extra <= 0f) continue;
+                            voice.Animations[i] = new ChatdollKit.Model.Animation(animation.ParameterKey, animation.ParameterValue, animation.Duration + extra);
+                            Debug.Log($"[AvatarGestures] {NameOf(animation)} の長さに、Outro が終わるまでの {extra:F1} 秒を足した（{activity.Current.id} {activity.CurrentPhase}）");
+                            if (isTag)
+                            {
+                                pendingTagIntro = tagActivityId;
+                                pendingTagDeadline = Time.realtimeSinceStartup + extra + 20f;
+                            }
+                        }
                 // タグで始めるアクティビティ（調べ物の research）は、holdSec の長さで登録し、調べ終わるまで続ける。ChatdollKit の
                 // ModelController.AnimatedSay は、StartIdlingOnEnd が立った項目では話し終えたあと身振りの残りの長さを待つので、
                 // そのままだと調べ終わっても答えの文を話し始めない。待機への戻りは、次の身振りのタグ、上の OnEndAsync、
