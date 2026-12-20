@@ -387,7 +387,7 @@ final class SrdEcho: @unchecked Sendable {
                 + "参照信号が足りず 0 で埋めた長さ \(Self.seconds(Double(stats.filledSamples) / Self.sampleRate * 1000)) ms、\(impulseText)、遅れを合わせるために足した参照信号 \(Self.seconds(Double(extra) / Self.sampleRate * 1000)) ms、"
                 + "AEC だけの減衰 \(replyAttenuation.map { Self.seconds($0) } ?? "なし") dB、直近 \(attenuations.count) 秒の中央値 \(median.map { Self.seconds($0) } ?? "なし") dB、"
                 + "出力を使う \(useOutput)、返答の再生中も SpeechAnalyzer に渡す \(passes)、\(residual)、ためている参照信号の最小値の変化 \(trend)"
-            stats =(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+            stats = (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
         }
         let changed = updatePasses()
         let usesOutput = useOutput
