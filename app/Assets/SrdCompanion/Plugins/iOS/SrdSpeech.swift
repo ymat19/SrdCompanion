@@ -124,9 +124,11 @@ final class SrdSpeech: @unchecked Sendable {
 
     // Item 36。text のひらがなの読み。トークンごとに Latin transcription を得て、ひらがなに変換する。得られないトークンは元の文字のまま。
     static func reading(of text: String) -> String {
+        // NSLocale と CFLocale は toll-free bridging なので、unsafeBitCast で渡す。CFLocaleCreate は、識別子の型が CFLocaleIdentifier で、
+        // 文字列から作れなかった（ios-plugins のコンパイルエラー）。
         let source = text as NSString
         let tokenizer = CFStringTokenizerCreate(kCFAllocatorDefault, text as CFString, CFRangeMake(0, source.length),
-                                                kCFStringTokenizerUnitWord, CFLocaleCreate(kCFAllocatorDefault, "ja_JP" as CFString))
+                                                kCFStringTokenizerUnitWord, unsafeBitCast(NSLocale(localeIdentifier: "ja_JP"), to: CFLocale.self))
         var result = ""
         var type = CFStringTokenizerAdvanceToNextToken(tokenizer)
         var last = 0
