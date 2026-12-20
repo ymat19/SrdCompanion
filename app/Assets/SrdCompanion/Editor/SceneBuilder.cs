@@ -1085,7 +1085,7 @@ namespace SrdCompanion.Editor
                 ?? throw new InvalidOperationException($"uLipSync のプロファイル {LipSyncProfilePath} を読めない");
             var lipSync = avatar.AddComponent<uLipSync.uLipSync>();
             lipSync.profile = profile;
-            var blendShape = avatar.AddComponent<uLipSyncBlendShape>();
+            var blendShape = avatar.AddComponent<SrdLipSyncBlendShape>();
             UnityEventTools.AddPersistentListener(lipSync.onLipSyncUpdate, blendShape.OnLipSyncUpdate);
             avatar.AddComponent<VRMuLipSyncHelper>();
         }
