@@ -634,7 +634,7 @@ final class SrdSpeech: @unchecked Sendable {
         let reasonText = voiceProblem.map { " 理由: \($0)" } ?? ""
         let available = session.availableInputs?.map(\.portType.rawValue).joined(separator: ",") ?? "なし"
         emit("voiceProcessing", "enabled=\(node.isVoiceProcessingEnabled) bypassed=\(node.isVoiceProcessingBypassed)\(reasonText) \(Self.describe(session))（\(reason)）。availableInputs=[\(available)]")
-        // Item 36: voice processing が有効な経路では、Apple の AEC がすでに効いているので、SpeexDSP の AEC は通さない。
+        // Item 36: voice processing が有効な経路では、Apple の AEC がすでに効いているので、AEC3（SrdEcho）は通さない。
         // Item 36: AEC の出力は、SrdEcho が実行中に測った減衰が基準を満たす間だけ使う。満たさない間は、返答の再生中も渡さない。
         if let passes = echo.restart(voiceProcessingEnabled: node.isVoiceProcessingEnabled, reason: reason) {
             emitEchoPasses(passes)

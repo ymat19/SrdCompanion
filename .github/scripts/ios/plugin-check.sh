@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Plugins/iOS の Swift と ObjC++ を、Unity のエクスポートを待たずにコンパイルする。
 # 使い方: plugin-check.sh swift
-#         plugin-check.sh objc <trampoline の Classes のディレクトリ>
+#         plugin-check.sh objc <trampoline の Classes のディレクトリ> <webrtc-audio-processing のヘッダーのディレクトリ>
 #         plugin-check.sh trampoline <エクスポートした Xcode プロジェクト> <保存先>（export ジョブが使う）
 set -euo pipefail
 root=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -45,6 +45,8 @@ PY
     ;;
   objc)
     classes="$2"
+    # SrdApm.mm が include する webrtc-audio-processing のヘッダー（webrtc-apm.sh headers）。
+    apm="$3"
     # Xcode はヘッダーマップで、プロジェクトのヘッダーをファイル名だけで見つける（Prefix.pch の "UnityInterface.h" など）。
     # clang を直接呼ぶので、ヘッダーのあるディレクトリをすべて -I に渡す。
     includes=()
@@ -58,7 +60,7 @@ PY
       # フラグは Unity の trampoline の UnityFramework（Unity-iPhone.xcodeproj）に合わせる。
       xcrun -sdk iphoneos clang++ -fsyntax-only -target "arm64-apple-ios$target" -std=gnu++17 -fobjc-arc \
         -DUNITY_VERSION_VER="$ver" -DUNITY_VERSION_MAJ="$maj" -DUNITY_VERSION_MIN="$min" \
-        -include "$classes/Prefix.pch" -I "$classes" "${includes[@]}" "$f" || status=1
+        -include "$classes/Prefix.pch" -I "$classes" -I "$apm" "${includes[@]}" "$f" || status=1
     done
     exit $status
     ;;
@@ -67,7 +69,7 @@ PY
     (cd "$2" && find Classes \( -name '*.h' -o -name '*.pch' \) -print0 | xargs -0 tar -cf -) | tar -xf - -C "$3"
     ;;
   *)
-    echo "使い方: $0 swift | objc <Classes> | trampoline <Xcode プロジェクト> <保存先>" >&2
+    echo "使い方: $0 swift | objc <Classes> <apm のヘッダー> | trampoline <Xcode プロジェクト> <保存先>" >&2
     exit 2
     ;;
 esac

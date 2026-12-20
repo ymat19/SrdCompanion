@@ -203,6 +203,25 @@ jobs:
         run: |
           $ios/receive-artifact.sh "$XCODE_ARTIFACT" "$EXPORT_JOB" "$RUNNER_TEMP"
           $ios/crypt.sh unpack "$RUNNER_TEMP/xcode.enc" "$RUNNER_TEMP"
+      # Item 36。SrdApm.mm がリンクする webrtc-audio-processing（AEC3）の xcframework。ios-plugins と同じキーでキャッシュを共有する。
+      # タグが変わらない間は再ビルドしない。Unity のエクスポートは Linux で行うので、macOS のここでビルドして Xcode プロジェクトに置く。
+      - id: target
+        run: echo "ios=$(awk '/iOSTargetOSVersionString:/ {print $2}' app/ProjectSettings/ProjectSettings.asset)" >> "$GITHUB_OUTPUT"
+      - id: apm
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: .webrtc-apm
+          key: webrtc-apm-ios${{ steps.target.outputs.ios }}-${{ hashFiles('.github/scripts/ios/webrtc-apm.sh', '.github/scripts/ios/webrtc-apm.env') }}
+      - if: steps.apm.outputs.cache-hit != 'true'
+        timeout-minutes: 20
+        run: $ios/webrtc-apm.sh build .webrtc-apm
+      - if: steps.apm.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: .webrtc-apm
+          key: ${{ steps.apm.outputs.cache-primary-key }}
+      - run: $ios/webrtc-apm.sh install .webrtc-apm "$RUNNER_TEMP/xcode"
       - working-directory: app
         env:
           XCODE_PROJECT_DIR: ${{ runner.temp }}/xcode

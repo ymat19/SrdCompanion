@@ -256,6 +256,7 @@ CI で使うツールのバージョンは、ランナーのイメージの更�
 | Ruby | [mise.toml](../mise.toml)（ruby/setup-ruby が読む） | 3.4.13 |
 | pyjwt、cryptography、urllib3 | [asc-requirements.txt](../.github/scripts/ios/asc-requirements.txt)（ハッシュつき） | 2.15.1、51.0.1、2.8.0 |
 | ccache | [ccache-toolchain.sh](../.github/scripts/ios/ccache-toolchain.sh)（GitHub の ccache/ccache の Releases から macOS 用のバイナリを取得し、ハッシュで検証する） | 4.14.4 |
+| webrtc-audio-processing（AEC3）と、ビルドに使う meson、ninja | [webrtc-apm.env](../.github/scripts/ios/webrtc-apm.env)（タグとコミットのハッシュで固定する。abseil は、webrtc-audio-processing の wrap がハッシュつきで取得する） | v2.1、meson 1.7.0、ninja 1.11.1.3 |
 | Unity のイメージ | [app/ProjectSettings/ProjectVersion.txt](../app/ProjectSettings/ProjectVersion.txt) | 6000.3.30f1 |
 | 1Password の CLI | 各ワークフローの install-cli-action の version | 2.42.0 |
 | ios-testflight と backend-secrets の age | [mise.toml](../mise.toml)（jdx/mise-action が age だけをインストールする） | 1.4.0 |
