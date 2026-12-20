@@ -233,16 +233,20 @@
     margin-bottom: var(--appui-spacing-200);
 }
 
+/* 3 つのボタンを等幅の列に置く（iOS の電話の通話中の画面の 3 列）。列の幅がラベルの幅で変わると、「ミュート」と「ミュート中」、
+   「スピーカー」と「スピーカーオフ」の切り替えで、ほかのボタンが左右へずれる。 */
 .companion-dock__row {
     flex-direction: row;
-    justify-content: center;
+    align-self: stretch;
     align-items: flex-start;
+    padding: 0 var(--appui-spacing-500);
 }
 
 /* 文字のラベル付きの丸いボタン（characterai-2 の「Mute」「End」）。大きさは characterai-2 の丸いボタンに近い sizing-800。 */
 .companion-dock__action {
     align-items: center;
-    margin: 0 var(--appui-spacing-500);
+    flex-grow: 1;
+    flex-basis: 0;
 }
 
 .companion-dock__action .appui-fab {
@@ -265,7 +269,7 @@
     background-color: var(--appui-destructive-100);
 }
 
-/* 中央の波形の記号（replika-2 の下の中央）。大きさは左右の丸いボタンと揃え、色は白い服と明るい空の上で読める App UI の文字の色。 */
+/* 中央の波形の記号（replika-2 の下の中央）。状態の文字の上に置く。大きさは丸いボタンと揃え、色は白い服と明るい空の上で読める App UI の文字の色。 */
 .companion-dock__voice {
     width: var(--appui-sizing-800);
     height: var(--appui-sizing-800);

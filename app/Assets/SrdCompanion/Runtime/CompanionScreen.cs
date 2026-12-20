@@ -553,6 +553,11 @@ namespace SrdCompanion
             dock.AddToClassList("companion-dock");
             status = new Text { size = TextSize.XL };
             status.AddToClassList("companion-dock__status");
+            // 波形の記号は、押すボタンにせず、状態の文字の上の中央に置く（replika-2 の、下の中央の波形の記号）。
+            // 押すボタンが 3 つ（ミュート、スピーカー、止める）の行には、中央に置けない。
+            var voice = new Icon { iconName = "waveform" };
+            voice.AddToClassList("companion-dock__voice");
+            dock.Add(voice);
             dock.Add(status);
             var row = new VisualElement();
             row.AddToClassList("companion-dock__row");
@@ -565,10 +570,6 @@ namespace SrdCompanion
             soundIcon = sound.Q<Icon>();
             soundLabel = sound.Q<Text>();
             row.Add(sound);
-            // 中央は押すボタンにせず、白い波形の記号だけを置く（replika-2 の、下の中央の波形の記号）。
-            var voice = new Icon { iconName = "waveform" };
-            voice.AddToClassList("companion-dock__voice");
-            row.Add(voice);
             row.Add(DockButton("x", "止める", () =>
             {
                 // ChatdollKit は止めたときの取り消しを「Error at Say: The operation was canceled.」として出すが、
@@ -612,11 +613,13 @@ namespace SrdCompanion
         // 0 にして、口の解析に使った後の音だけを 0 にする。AudioSource.mute と AudioListener.volume は、どちらも uLipSync の
         // OnAudioFilterRead に渡る音が 0 になるので口が動かない（エディタでの計測。口のブレンドシェイプの重みの最大が、音を出す間は 100、
         // mute と volume 0 では 0）。AudioSource を止めたり、clip を鳴らさなかったりすると、SpeechController.Say が isPlaying を
-        // 待つ間隔が変わり、次の文の再生が崩れる。試し聞きも同じ AudioSource なので、音を出さない間は試し聞きも鳴らない。
-        void ApplySoundOff()
+        // 待つ間隔が変わり、次の文の再生が崩れる。試し聞きだけは、PlaySample が鳴らす間 1 に戻す。
+        void ApplySoundOff() => SetOutputGain(soundOff ? 0f : 1f);
+
+        void SetOutputGain(float gain)
         {
             var lipSync = aiAvatar.GetComponent<uLipSync.uLipSync>();
-            if (lipSync != null) lipSync.outputSoundGain = soundOff ? 0f : 1f;
+            if (lipSync != null) lipSync.outputSoundGain = gain;
         }
 
         void ToggleSoundOff()
@@ -1275,6 +1278,8 @@ namespace SrdCompanion
             var audio = aiAvatar.GetComponent<AudioSource>();
             audio.Stop();
             listener.SetPreviewing(true);
+            // 試し聞きは、声を選ぶために利用者が押す操作なので、スピーカーオフでも鳴らす。
+            SetOutputGain(1f);
             try
             {
                 // StopChat は止める処理を待たずに返り、その中の OnStopAsync が同じ AudioSource を Stop する。合成が先に返ると
@@ -1299,6 +1304,7 @@ namespace SrdCompanion
                 {
                     sampleCancel = null;
                     listener.SetPreviewing(false);
+                    ApplySoundOff();
                 }
             }
         }
