@@ -100,9 +100,6 @@ namespace SrdCompanion
         VisualElement safeArea;
         Image avatarView;
         VisualElement dock;
-        VisualElement headerView;
-        // 字幕とエラーの吹き出し（2 行まで）の分として、アバターの下に空ける高さ。吹き出しが、アバターの足と床に重ならないようにする。
-        float captionReserve = 96f;
         Text subtitle;
         // ポモドーロの間だけ、右上に出す（Item 82）。円の進捗、何回目か、フェーズ、残り時間。
         VisualElement pomodoroWidget;
@@ -440,9 +437,7 @@ namespace SrdCompanion
 
             // 上の中央に白い名前、右に「…」（その他）のボタン（characterai-2 の上の欄）。「…」から、これまでの会話、声、服装を開く。
             var header = new VisualElement();
-            headerView = header;
             header.AddToClassList("companion-header");
-            header.RegisterCallback<GeometryChangedEvent>(_ => UpdateAvatarInsets());
             var titles = new VisualElement();
             titles.AddToClassList("companion-header__titles");
             var name = new Heading(avatarDisplayName) { size = HeadingSize.M };
@@ -599,8 +594,6 @@ namespace SrdCompanion
                 aiAvatar.StopChat();
             }, true));
             dock.Add(row);
-            dock.RegisterCallback<GeometryChangedEvent>(_ => UpdateAvatarInsets());
-            panel.RegisterCallback<GeometryChangedEvent>(_ => UpdateAvatarInsets());
             safeArea.Add(dock);
         }
 
@@ -861,13 +854,6 @@ namespace SrdCompanion
             captionPill.style.maxWidth = limit;
             if (failed || voiceFailed) captionText.style.maxHeight = StyleKeyword.None;
             else captionText.style.maxHeight = CaptionHeight(inner);
-            // 吹き出しが予約した高さに収まらなければ、アバターを描く領域を、その分だけ縮める。
-            var need = captionPill.resolvedStyle.height + captionPill.resolvedStyle.marginBottom;
-            if (!float.IsNaN(need) && need > captionReserve + 0.5f)
-            {
-                captionReserve = need;
-                UpdateAvatarInsets();
-            }
         }
 
         float CaptionHeight(float inner) => LineHeight(inner) * 2f + 1f;
@@ -1121,20 +1107,6 @@ namespace SrdCompanion
             Render();
             avatarView.schedule.Execute(ResizeAvatarTexture);
             Debug.Log($"[CompanionScreen] 接続中に{(avatarShownWhileConnected ? "アバター" : "会話の一覧")}を表示した");
-        }
-
-        // アバターを描く領域を、見出しの下から、下の欄の上の字幕の分（captionReserve）までにする。アバターを Panel いっぱいに置くと、
-        // 見出しの名前、字幕、エラーの吹き出し、状態の文字が、顔や足と床に重なった（Item 89 のレビュー）。
-        void UpdateAvatarInsets()
-        {
-            if (avatarView == null || headerView == null || dock == null || panel == null) return;
-            var bounds = panel.worldBound;
-            if (bounds.height <= 0f || float.IsNaN(headerView.worldBound.yMax) || float.IsNaN(dock.worldBound.yMin)) return;
-            var top = Mathf.Max(0f, headerView.worldBound.yMax - bounds.yMin);
-            var bottom = Mathf.Max(0f, bounds.yMax - (dock.worldBound.yMin - captionReserve));
-            if (Mathf.Abs(avatarView.resolvedStyle.top - top) < 0.5f && Mathf.Abs(avatarView.resolvedStyle.bottom - bottom) < 0.5f) return;
-            avatarView.style.top = top;
-            avatarView.style.bottom = bottom;
         }
 
         // アバターの領域に収まる、パネルと同じ縦横比の大きさで、カメラが描く RenderTexture を作り直す。
