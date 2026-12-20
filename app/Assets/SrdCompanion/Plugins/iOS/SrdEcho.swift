@@ -44,6 +44,10 @@ final class SrdEcho: @unchecked Sendable {
     // refQueue に 1 秒の間ずっと残っていた参照信号を、この長さに extraDelay を足した長さを残して破棄する。値は、ビルド 532 のレビュー（lanternfish）の計測で、
     // ジッター 0〜20 ms で減る量が落ちなかった 512 サンプル（32 ms）。
     private static let queueSlack = 512
+    // 残留エコーと雑音の中央値を取る行数、refQueue の最小値を比べる窓の行数（30 秒）、遅れを C# に伝え直す最小の差（ミリ秒）。
+    private static let residualWindow = 30
+    private static let queueTrendLines = 30
+    private static let delayReportThresholdMs = 20.0
     private static let referenceFormat = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16000, channels: 1, interleaved: true)!
 
     private let report: @Sendable (String, String) -> Void
@@ -74,7 +78,19 @@ final class SrdEcho: @unchecked Sendable {
     private var outFifo: [Int16] = []
     // obsAec の行に出す値を集める。
     private var stats = (frames: 0, inSquares: 0.0, outSquares: 0.0, filledSamples: 0, droppedSamples: 0,
-                         replyFrames: 0, replyIn: 0.0, replyAec: 0.0, replyOut: 0.0)
+                         replyFrames: 0, replyIn: 0.0, replyAec: 0.0, replyOut: 0.0, noiseFrames: 0, noiseIn: 0.0)
+    // Item 36（4.4）。直近 residualWindow 行（約 1 秒ごと）の、返答が鳴っていない間の入力（雑音）、返答中の通す前、返答中の AEC だけを
+    // 通したあとの dBFS。AEC が効いていないのか、雑音で測れないだけなのかを、obsAec の行で決めるために使う。
+    private var noiseDbs: [Double] = []
+    private var replyInDbs: [Double] = []
+    private var replyAecDbs: [Double] = []
+    // refQueue の長さ（足した遅れを除く）の、queueTrendLines 行ごとの最小値と、1 つ前の窓の最小値。時計のずれで増減するかを見る。
+    private var queueWindowMin = Int.max
+    private var queueWindowLines = 0
+    private var previousQueueWindowMin: Int?
+    private var queueTrend: Double?
+    // 最後に C# に伝えた、エコーの遅れ（ミリ秒）。
+    private var reportedDelayMs: Double?
     // refQueue に残った長さの、約 1 秒の間の最小値。stateLock で守る。
     private var minQueued = Int.max
     private var queuedWindow = 0
@@ -123,6 +139,14 @@ final class SrdEcho: @unchecked Sendable {
         settling = 0
         minQueued = .max
         queuedWindow = 0
+        noiseDbs = []
+        replyInDbs = []
+        replyAecDbs = []
+        queueWindowMin = .max
+        queueWindowLines = 0
+        previousQueueWindowMin = nil
+        queueTrend = nil
+        reportedDelayMs = nil
         inFifo = []
         outFifo = [Int16](repeating: 0, count: Self.frame)
         let changed = updatePasses()
@@ -188,9 +212,9 @@ final class SrdEcho: @unchecked Sendable {
     // feed のスレッドから、16000Hz、1ch に変換した音声を通す。feed は、SrdSpeech の lock を持ったまま呼ぶ。そのため、ログの行と、
     // 渡してよいかが変わったことは返すだけにし、呼んだ側が lock の外で知らせる。AEC を通さない間（voice processing が有効、形式が違う）は、受けたバッファーを
     // そのまま返す。通すときは、新しく確保したバッファーに書く（タップのバッファーを書き換えない）。
-    func process(_ buffer: AVAudioPCMBuffer) -> (buffer: AVAudioPCMBuffer, line: String?, passesChanged: Bool?, info: [String]) {
+    func process(_ buffer: AVAudioPCMBuffer) -> (buffer: AVAudioPCMBuffer, line: String?, passesChanged: Bool?, info: [String], delayMs: Double?) {
         let count = Int(buffer.frameLength)
-        guard count > 0, buffer.format.sampleRate == Self.sampleRate, buffer.format.channelCount == 1 else { return (buffer, nil, nil, []) }
+        guard count > 0, buffer.format.sampleRate == Self.sampleRate, buffer.format.channelCount == 1 else { return (buffer, nil, nil, [], nil) }
         var input = [Int16](repeating: 0, count: count)
         if let ints = buffer.int16ChannelData?[0] {
             input = Array(UnsafeBufferPointer(start: ints, count: count))
@@ -199,12 +223,12 @@ final class SrdEcho: @unchecked Sendable {
                 input[i] = Int16(max(-32768, min(32767, floats[i] * 32768)))
             }
         } else {
-            return (buffer, nil, nil, [])
+            return (buffer, nil, nil, [], nil)
         }
         stateLock.lock()
         guard active, let echo, let preprocess else {
             stateLock.unlock()
-            return (buffer, nil, nil, [])
+            return (buffer, nil, nil, [], nil)
         }
         inFifo.append(contentsOf: input)
         // マイクのフレームの数だけ、参照信号を先に取り出す。足りなければ 0 で埋める。
@@ -252,6 +276,12 @@ final class SrdEcho: @unchecked Sendable {
                     }
                 }
             }
+            if !replyFrame {
+                stats.noiseFrames += 1
+                for i in 0..<Self.frame {
+                    stats.noiseIn += Double(mic[i]) * Double(mic[i])
+                }
+            }
             if replyFrame {
                 stats.replyFrames += 1
                 for i in 0..<Self.frame {
@@ -275,6 +305,7 @@ final class SrdEcho: @unchecked Sendable {
         stats.frames += count
         var line: String?
         var info: [String] = []
+        var delayMs: Double?
         if Double(stats.frames) >= Self.sampleRate {
             let inDb = 10 * log10(max(stats.inSquares / Double(stats.frames), 1) / (32768.0 * 32768.0))
             let outDb = 10 * log10(max(stats.outSquares / Double(stats.frames), 1) / (32768.0 * 32768.0))
@@ -287,8 +318,17 @@ final class SrdEcho: @unchecked Sendable {
                     + "AEC だけを通したあと \(Self.seconds(db(stats.replyAec))) dBFS、前処理も通したあと \(Self.seconds(db(stats.replyOut))) dBFS"
                 if stats.replyFrames >= Self.measuredReplyFrames {
                     replyAttenuation = db(stats.replyIn) - db(stats.replyAec)
+                    replyInDbs.append(db(stats.replyIn))
+                    replyAecDbs.append(db(stats.replyAec))
                 }
             }
+            if stats.noiseFrames >= Self.measuredReplyFrames {
+                let n = Double(stats.noiseFrames * Self.frame)
+                noiseDbs.append(10 * log10(max(stats.noiseIn / n, 1) / (32768.0 * 32768.0)))
+            }
+            Self.trim(&noiseDbs, to: Self.residualWindow)
+            Self.trim(&replyInDbs, to: Self.residualWindow)
+            Self.trim(&replyAecDbs, to: Self.residualWindow)
             let measured = stats.replyFrames >= Self.measuredReplyFrames
             let response = impulseResponsePeak(echo)
             var impulseText = "インパルス応答を読めない"
@@ -296,6 +336,18 @@ final class SrdEcho: @unchecked Sendable {
                 impulseText = "インパルス応答のピーク \(Self.seconds(Double(response.sample) / Self.sampleRate * 1000)) ms、ピークと平均の比 \(Self.seconds(response.ratioDb)) dB"
                 if measured, let note = alignDelay(response) {
                     info.append(note)
+                }
+                // 返答の声がマイクに届くまでの遅れ（フィルターのピークの位置 + 足した参照信号）。SpeechAnalyzerListener が、文が鳴り終わった
+                // あとのエコーの残りを見る長さ（echoTailSeconds）に使う。ピークが鋭いときだけ伝える。
+                if measured, response.ratioDb >= Self.sharpPeakDb {
+                    refLock.lock()
+                    let added = extraDelay
+                    refLock.unlock()
+                    let ms = Double(response.sample + added) / Self.sampleRate * 1000
+                    if reportedDelayMs.map({ abs($0 - ms) >= Self.delayReportThresholdMs }) ?? true {
+                        reportedDelayMs = ms
+                        delayMs = ms
+                    }
                 }
             }
             if let replyAttenuation {
@@ -311,18 +363,37 @@ final class SrdEcho: @unchecked Sendable {
             refLock.lock()
             let extra = extraDelay
             refLock.unlock()
+            // 足した遅れを除いた、ためている参照信号の長さの、30 秒ごとの最小値の変化（ミリ秒 / 分）。
+            queueWindowMin = min(queueWindowMin, queued - extra)
+            queueWindowLines += 1
+            if queueWindowLines >= Self.queueTrendLines {
+                if let previous = previousQueueWindowMin {
+                    queueTrend = Double(queueWindowMin - previous) / Self.sampleRate * 1000 * (60.0 / Double(Self.queueTrendLines))
+                }
+                previousQueueWindowMin = queueWindowMin
+                queueWindowMin = .max
+                queueWindowLines = 0
+            }
+            var residual = "残留エコー なし（雑音 \(noiseDbs.count) 行、返答中 \(replyAecDbs.count) 行）"
+            if let noise = Self.median(noiseDbs), let aec = Self.median(replyAecDbs), let micIn = Self.median(replyInDbs) {
+                // エコーを完全に消しても雑音 N が残るので、測れる減衰の上限は 10·log10((E+N)/N)。E+N は返答中の通す前の電力。
+                residual = "直近 \(replyAecDbs.count) 行の、返答が鳴っていない間の入力（雑音）の中央値 \(Self.seconds(noise)) dBFS（\(noiseDbs.count) 行）、"
+                    + "返答中の通す前 \(Self.seconds(micIn)) dBFS、返答中の AEC だけを通したあと \(Self.seconds(aec)) dBFS、"
+                    + "残留エコー（AEC だけを通したあとと雑音の差）\(Self.seconds(aec - noise)) dB、測れる減衰の上限 \(Self.seconds(micIn - noise)) dB"
+            }
+            let trend = queueTrend.map { "\(Self.seconds($0)) ms / 分（\(Self.queueTrendLines) 秒ごとの最小値の変化）" } ?? "なし（\(Self.queueTrendLines) 秒の窓が 2 つ必要）"
             line = "通す前の RMS \(Self.seconds(inDb)) dBFS、通したあとの RMS \(Self.seconds(outDb)) dBFS、\(reply)、参照信号に音があった秒数の合計 \(Self.seconds(referenceSeconds)) 秒、"
                 + "ためている参照信号 \(Self.seconds(Double(queued) / Self.sampleRate * 1000)) ms、ずれで破棄した参照信号 \(Self.seconds(Double(stats.droppedSamples) / Self.sampleRate * 1000)) ms、"
                 + "参照信号が足りず 0 で埋めた長さ \(Self.seconds(Double(stats.filledSamples) / Self.sampleRate * 1000)) ms、\(impulseText)、遅れを合わせるために足した参照信号 \(Self.seconds(Double(extra) / Self.sampleRate * 1000)) ms、"
                 + "AEC だけの減衰 \(replyAttenuation.map { Self.seconds($0) } ?? "なし") dB、直近 \(attenuations.count) 秒の中央値 \(median.map { Self.seconds($0) } ?? "なし") dB、"
-                + "出力を使う \(useOutput)、返答の再生中も SpeechAnalyzer に渡す \(passes)"
-            stats = (0, 0, 0, 0, 0, 0, 0, 0, 0)
+                + "出力を使う \(useOutput)、返答の再生中も SpeechAnalyzer に渡す \(passes)、\(residual)、ためている参照信号の最小値の変化 \(trend)"
+            stats =(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
         }
         let changed = updatePasses()
         let usesOutput = useOutput
         stateLock.unlock()
-        guard usesOutput else { return (buffer, line, changed, info) }
-        guard let result = AVAudioPCMBuffer(pcmFormat: buffer.format, frameCapacity: buffer.frameLength) else { return (buffer, line, changed, info) }
+        guard usesOutput else { return (buffer, line, changed, info, delayMs) }
+        guard let result = AVAudioPCMBuffer(pcmFormat: buffer.format, frameCapacity: buffer.frameLength) else { return (buffer, line, changed, info, delayMs) }
         result.frameLength = buffer.frameLength
         if let ints = result.int16ChannelData?[0] {
             output.withUnsafeBufferPointer { ints.update(from: $0.baseAddress!, count: count) }
@@ -331,7 +402,7 @@ final class SrdEcho: @unchecked Sendable {
                 floats[i] = Float(output[i]) / 32768
             }
         }
-        return (result, line, changed, info)
+        return (result, line, changed, info, delayMs)
     }
 
     // stateLock の中で呼ぶ。渡してよいかが変わったら、新しい値を返す。
@@ -422,6 +493,12 @@ final class SrdEcho: @unchecked Sendable {
         guard now != useOutput else { return nil }
         useOutput = now
         return "AEC の出力を\(now ? "使う" : "使わない"): 返答中の AEC だけの減衰の直近 \(attenuations.count) 秒の中央値 \(Self.seconds(median)) dB（基準 \(Self.seconds(Self.useOutputDb)) dB 以上）"
+    }
+
+    private static func trim(_ values: inout [Double], to count: Int) {
+        if values.count > count {
+            values.removeFirst(values.count - count)
+        }
     }
 
     private static func median(_ values: [Double]) -> Double? {

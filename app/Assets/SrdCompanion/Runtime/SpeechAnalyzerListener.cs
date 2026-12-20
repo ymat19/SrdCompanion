@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using ChatdollKit;
 using ChatdollKit.Dialog;
@@ -21,6 +22,8 @@ namespace SrdCompanion
         public float levelDb;
         public double swiftMs;
         public double position;
+        // echoDelay の出来事だけに入る。SrdEcho が測った、返答の声がマイクに届くまでの遅れ（ミリ秒）。
+        public double echoDelayMs;
     }
 
     // 端末上の SpeechAnalyzer（Plugins/iOS/SrdSpeech.swift）との橋渡し。Swift からの出来事をログに出し、表示する側
@@ -77,6 +80,31 @@ namespace SrdCompanion
         // 割り込みを保留して、返答を一時停止している間 true。
         bool holdingReply;
         float holdDeadline;
+        // Item 36: 返答の文のエコーの判定（item36-echo-1220-design.md の 4.2）。ChatdollKit が鳴らした文（SpeechController.Say に渡る
+        // Voice の Text）を、鳴らし終わってから EchoSentenceKeepSeconds（遅れが長いときは EchoTailSeconds）の間残し、認識した文字との
+        // 比較に使う。Voice の Text は SpeechController.OnSayStart を Start で包んで受ける（ChatdollKit のソースは変えない）。
+        sealed class ReplySentence
+        {
+            public string Normalized;
+            public float AddedAt;
+            public float? StartedAt;
+            public float? EndedAt;
+        }
+        readonly List<ReplySentence> replySentences = new();
+        const float EchoSentenceKeepSeconds = 1f;
+        // 聞こえる遅れに足す余裕の秒（設計書 4.2 の 4）。遅れを測れていない間は、この値だけ。
+        const float EchoTailMarginSeconds = 0.5f;
+        // 未再生のまま残った文を捨てる秒。
+        const float UnplayedSentenceKeepSeconds = 10f;
+        double? echoDelayMs;
+        float lastReplyEndedAt = float.MinValue;
+        // 返答の再生中か、鳴り終わってから EchoTailSeconds 以内に、VAD が発話区間に入ったか、途中経過が出た。turn を渡す前に、返答の文との
+        // 比較（FilterTurn）をするかを決める。
+        bool utteranceNearReply;
+        // この発話で、エコーとして止めなかったことをログに出したか（途中経過ごとに出さない）。
+        bool echoSuppressionLogged;
+        // VAD の区間で保持した音声を SpeechAnalyzer に渡し始めた（Swift の bargeInFeeding）。返答の再生が終わると Swift が戻す。
+        bool feedingReply;
         // VAD が発話区間に入った位置（Swift の時間軸の秒）。区間の外では null。
         double? vadStartPosition;
         // 最後に受け取った出来事の、Swift の時間軸の位置。
@@ -166,11 +194,64 @@ namespace SrdCompanion
             Debug.Log($"[SpeechAnalyzerListener] AudioSource の再生が{(playing ? "始まった" : "終わった")}（試し聞き {previewing}、SpeechAnalyzer に渡さない {reply}）");
             if (reply == replyPlaying) return;
             replyPlaying = reply;
-            if (reply && replyStartedAt == null) replyStartedAt = Time.realtimeSinceStartup;
+            var now = Time.realtimeSinceStartup;
+            if (reply)
+            {
+                // 文は 1 つずつ順に鳴る（SpeechController.Say）ので、鳴り始めた時点で未再生の文は、いま鳴る文。
+                foreach (var sentence in replySentences)
+                {
+                    sentence.StartedAt ??= now;
+                }
+            }
+            else
+            {
+                lastReplyEndedAt = now;
+                feedingReply = false;
+                foreach (var sentence in replySentences)
+                {
+                    if (sentence.StartedAt != null) sentence.EndedAt ??= now;
+                }
+            }
+            if (reply && replyStartedAt == null) replyStartedAt = now;
 #if UNITY_IOS && !UNITY_EDITOR
             SrdSpeech_SetReplyPlaying(reply ? 1 : 0);
 #endif
         }
+
+        // 文が鳴り終わったあとに、エコーが残る秒。SrdEcho が測った遅れ（インパルス応答のピーク + 足した参照信号）に 0.5 秒を足す。
+        public float EchoTailSeconds => EchoTailMarginSeconds + (echoDelayMs is double delay ? (float)(delay / 1000.0) : 0f);
+
+        bool InEchoTail => !replyPlaying && Time.realtimeSinceStartup - lastReplyEndedAt <= EchoTailSeconds;
+
+        void NoteSentence(string text)
+        {
+            if (string.IsNullOrEmpty(text)) return;
+            replySentences.Add(new ReplySentence { Normalized = ReplyEchoMatcher.Normalize(text), AddedAt = Time.realtimeSinceStartup });
+        }
+
+        void PruneSentences()
+        {
+            var now = Time.realtimeSinceStartup;
+            var keep = Math.Max(EchoSentenceKeepSeconds, EchoTailSeconds);
+            replySentences.RemoveAll(s => s.EndedAt is float ended
+                ? now - ended > keep
+                : s.StartedAt == null && now - s.AddedAt > UnplayedSentenceKeepSeconds);
+        }
+
+        // 認識した文字のうち、いま残している返答の文に含まれない文字数。文が無ければ、全部が含まれない文字になる。
+        (int sentences, int matched, int unmatched) CompareWithReply(string text)
+        {
+            PruneSentences();
+            var normalized = ReplyEchoMatcher.Normalize(text);
+            if (replySentences.Count == 0) return (0, 0, normalized.Length);
+            var reply = string.Concat(replySentences.ConvertAll(s => s.Normalized));
+            var (matched, unmatched) = ReplyEchoMatcher.Count(normalized, reply);
+            return (replySentences.Count, matched, unmatched);
+        }
+
+        string DescribeReplyTiming() => replyPlaying
+            ? "返答の再生中"
+            : $"返答の再生が終わってから {Time.realtimeSinceStartup - lastReplyEndedAt:F2} 秒（エコーの残り {EchoTailSeconds:F2} 秒）";
 
         void CheckPartialBargeIn(string text)
         {
@@ -178,21 +259,34 @@ namespace SrdCompanion
             if (string.IsNullOrEmpty(text))
             {
                 partialBargeInTriggered = false;
+                echoSuppressionLogged = false;
                 return;
             }
-            // Item 36: AEC が適応している間は、返答の再生中も Swift が SpeechAnalyzer に渡すので、途中経過で割り込む（ChatdollKit の
-            // README の「Echo Cancelling」と同じく、エコーキャンセルのあるマイクで MicrophoneMuteBy None の構成になる）。
-            if ((replyPlaying && !aecPassesReply) || partialBargeInTriggered) return;
+            if (replyPlaying || InEchoTail) utteranceNearReply = true;
+            // Item 36: 返答の再生中に途中経過が出るのは、AEC が適応している間と、VAD の区間で保持した音声を渡し始めたあと（feedingReply）。
+            // どちらでもなければ、返答の再生中の途中経過は、この発話より前の音声に対するものなので割り込まない。
+            if ((replyPlaying && !aecPassesReply && !feedingReply) || partialBargeInTriggered) return;
             // 保留中は、文字が出ている間、保留を続ける（文字が 2 秒出なければ再開する）。
             if (holdingReply)
             {
                 holdDeadline = Time.realtimeSinceStartup + AecResumeSeconds;
                 return;
             }
+            // Item 36: 割り込みは、VAD の区間ではなく、途中経過の文字のうち、返答の文に含まれない文字数で確定する。
+            var compared = CompareWithReply(text);
             var shouldBargeIn = BargeInCondition != null
                 ? BargeInCondition(text, 0f)
-                : text.Length >= BargeInMinTextLength;
-            if (!shouldBargeIn) return;
+                : compared.unmatched >= BargeInMinTextLength;
+            if (!shouldBargeIn)
+            {
+                // 割り込みの判定のログ（本文は出さない）。エコーとして止めなかった発話ごとに 1 回。
+                if (compared.matched > 0 && !echoSuppressionLogged)
+                {
+                    echoSuppressionLogged = true;
+                    Debug.Log($"[SpeechAnalyzerListener] 割り込みの判定: エコーとして止めなかった。途中経過 {text.Length} 文字、返答の文に含まれた {compared.matched} 文字、含まれなかった {compared.unmatched} 文字、比べた文 {compared.sentences} 文、{DescribeReplyTiming()}、VAD の区間の開始 {DescribeVadStart()} [位置 {latestPosition:F2} 秒]");
+                }
+                return;
+            }
             // 返答を止める割り込みは、AEC の出力を使う間、warmup のあとに、保留にして確定を待つ。
             if (replyPlaying && aecPassesReply && AIAvatarStopsReply())
             {
@@ -202,7 +296,7 @@ namespace SrdCompanion
                 return;
             }
             partialBargeInTriggered = true;
-            Debug.Log($"[SpeechAnalyzerListener] OnBargeIn を呼んだ: 条件 途中経過、{text.Length} 文字、返答の音声の再生中 {replyPlaying}、AEC が適応済み {aecPassesReply}、{DescribeDialog()} [位置 {latestPosition:F2} 秒]");
+            Debug.Log($"[SpeechAnalyzerListener] OnBargeIn を呼んだ: 条件 途中経過のうち返答の文に含まれない文字、判定 止めた。途中経過 {text.Length} 文字、返答の文に含まれた {compared.matched} 文字、含まれなかった {compared.unmatched} 文字、比べた文 {compared.sentences} 文、{DescribeReplyTiming()}、VAD の区間の開始 {DescribeVadStart()}、AEC が適応済み {aecPassesReply}、{DescribeDialog()} [位置 {latestPosition:F2} 秒]");
             if (AIAvatarStopsReply()) ReplyStopping?.Invoke();
             OnBargeIn?.Invoke();
         }
@@ -256,18 +350,21 @@ namespace SrdCompanion
             vadBargeInTriggered = true;
             // OnBargeIn の中で StopChatAsync が Status を変えうるので、呼ぶ前に読む。
             var stopsReply = AIAvatarStopsReply();
-            Debug.Log($"[SpeechAnalyzerListener] OnBargeIn を呼んだ: 条件 VAD の発話区間、{duration:F2} 秒（数え始めた位置 {start:F2} 秒、区間の開始 {segmentStart:F2} 秒）、返答の音声の再生中 {replyPlaying}、{DescribeDialog()}、AIAvatar が返答を止める {stopsReply} [位置 {latestPosition:F2} 秒]");
-            if (stopsReply) ReplyStopping?.Invoke();
-            OnBargeIn?.Invoke();
-            // Item 36: 返答を止めるときだけ、割り込んだ発話の音声を SpeechAnalyzer に渡させる。止めないときに渡すと、鳴り続ける
-            // 返答の声も SpeechAnalyzer に渡る。
+            // Item 36: VAD の区間では返答を止めない（AIAvatar.OnBargeIn も ReplyStopping も呼ばない）。キャラの声のエコーも VAD は発話と
+            // 判定する（ビルド 602）。保持した音声を SpeechAnalyzer に渡し始め、返答は鳴らし続ける。止めるかは、途中経過のうち、
+            // 返答の文に含まれない文字数で決める（CheckPartialBargeIn）。止めない場合に渡さないのは、AIAvatar が返答を止めない
+            // とき（Mode が Conversation 未満、Status が Responding 以外）に、鳴り続ける返答の声を SpeechAnalyzer に渡さないため。
+            Debug.Log($"[SpeechAnalyzerListener] 割り込みの判定: VAD の発話区間が {duration:F2} 秒続いたので、保持した音声を SpeechAnalyzer に渡し始める（返答は止めない）。数え始めた位置 {start:F2} 秒、区間の開始 {segmentStart:F2} 秒、返答の音声の再生中 {replyPlaying}、{DescribeDialog()}、渡す {stopsReply} [位置 {latestPosition:F2} 秒]");
             if (stopsReply)
             {
+                feedingReply = true;
 #if UNITY_IOS && !UNITY_EDITOR
                 SrdSpeech_BargeIn(start);
 #endif
             }
         }
+
+        string DescribeVadStart() => vadStartPosition is double position ? $"{position:F2} 秒（長さ {latestPosition - position:F2} 秒）" : "区間の外";
 
         // AIAvatar.OnBargeIn（private）が返答を止める条件と同じ値を読む。ChatdollKit v0.8.16 の AIAvatar.cs の OnBargeIn は、
         // StopResponseOnBargeIn が true で、Mode が Conversation 以上で、DialogProcessor.Status が Responding のときに
@@ -284,7 +381,15 @@ namespace SrdCompanion
 
         void Start()
         {
-            replyAudio = GetComponent<SpeechController>().AudioSource;
+            var speechController = GetComponent<SpeechController>();
+            replyAudio = speechController.AudioSource;
+            // AIAvatar が Awake で設定した OnSayStart（字幕）は残したまま重ねる。鳴らす文の本文を、エコーの判定に使う。
+            var previousOnSayStart = speechController.OnSayStart;
+            speechController.OnSayStart = (voice, token) =>
+            {
+                previousOnSayStart?.Invoke(voice, token);
+                NoteSentence(voice.Text);
+            };
             // Item 36: AEC の参照信号。AudioListener は SceneBuilder が置いたカメラにある。
             var listener = FindAnyObjectByType<AudioListener>();
             if (listener == null)
@@ -333,8 +438,16 @@ namespace SrdCompanion
                 switch (e.kind)
                 {
                     case "turn":
-                        EndHold(true);
-                        Deliver(e.text);
+                        // 返答の文のエコーだけの発話は、保留した割り込みも確定せず、AIAvatar に渡さない。
+                        if (FilterTurn(e.text))
+                        {
+                            EndHold(true);
+                            Deliver(e.text);
+                        }
+                        else
+                        {
+                            EndHold(false);
+                        }
                         break;
                     case "partial":
                         CheckPartialBargeIn(e.text);
@@ -343,9 +456,13 @@ namespace SrdCompanion
                         // SpeechListenerBase と同じく、録音（発話区間）ごとに 1 回にする。
                         vadStartPosition = e.position;
                         vadBargeInTriggered = false;
+                        if (replyPlaying || InEchoTail) utteranceNearReply = true;
                         break;
                     case "aec":
                         aecPassesReply = e.listening;
+                        break;
+                    case "echoDelay":
+                        echoDelayMs = e.echoDelayMs;
                         break;
                     case "vadEnd":
                         vadStartPosition = null;
@@ -388,6 +505,20 @@ namespace SrdCompanion
                     Debug.Log($"[SpeechAnalyzer] {e.kind}: {e.text}{at}");
                     break;
             }
+        }
+
+        // Item 36: 返答の再生中か、再生が終わってからエコーの残りの間に始まった発話の turn は、返答の文に含まれない文字が
+        // BargeInMinTextLength 未満なら、AIAvatar に渡さない。含まれない文字が足りていれば、返答の文に含まれる部分も削らずに渡す
+        // （利用者が返答の言葉を繰り返したときに、発話を変えないため）。本文は出さず、文字数だけをログに出す。渡すなら true。
+        bool FilterTurn(string text)
+        {
+            var near = utteranceNearReply || replyPlaying || InEchoTail;
+            utteranceNearReply = false;
+            if (!near || string.IsNullOrEmpty(text)) return true;
+            var compared = CompareWithReply(text);
+            var pass = compared.sentences == 0 || compared.unmatched >= BargeInMinTextLength;
+            Debug.Log($"[SpeechAnalyzerListener] turn の判定: {(pass ? "渡した" : "エコーとして破棄した")}。{DescribeReplyTiming()}、turn {text.Length} 文字、返答の文に含まれた {compared.matched} 文字、含まれなかった {compared.unmatched} 文字、比べた文 {compared.sentences} 文 [位置 {latestPosition:F2} 秒]");
+            return pass;
         }
 
         void Deliver(string text)

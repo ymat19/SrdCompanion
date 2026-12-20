@@ -37,6 +37,8 @@ struct NativeEvent: Encodable {
     // 渡していない音声も数える。C# のログの時刻は、メインスレッドに渡ってからの時刻なので、順序はこの 2 つで並べ直す。
     var swiftMs = 0.0
     var position = 0.0
+    // echoDelay の出来事だけに入れる。SrdEcho が測った、返答の声がマイクに届くまでの遅れ（ミリ秒）。
+    var echoDelayMs = 0.0
 }
 
 @_cdecl("SrdSpeech_Start")
@@ -65,8 +67,6 @@ public func SrdSpeech_SetReplyPlaying(_ playing: Int32) {
     SrdSpeech.shared.setReplyPlaying(playing != 0)
 }
 
-// SpeechAnalyzerListener が、返答の再生中に VAD の条件で OnBargeIn を呼び、AIAvatar が返答を止める条件に当たるときに呼ぶ
-// （Item 36）。position は、発話区間を数え始めた位置（Swift の時間軸の秒）。
 // Item 36。Unity の AudioListener の OnAudioFilterRead（オーディオスレッド）から、鳴らした音声の最終のミックスを渡す。
 // data はインターリーブの float で、count はサンプルの数（フレーム数 × チャンネル数）。AEC の参照信号に使う。
 @_cdecl("SrdSpeech_PushReference")
@@ -74,9 +74,27 @@ public func SrdSpeech_PushReference(_ data: UnsafePointer<Float>, _ count: Int32
     SrdSpeech.shared.echo.pushReference(data, count: Int(count), channels: Int(channels), sampleRate: Double(sampleRate))
 }
 
+// SpeechAnalyzerListener が、返答の再生中に VAD の発話区間が BargeInMinDuration 続いたときに呼ぶ（Item 36）。返答は止めず、保持した
+// 音声を SpeechAnalyzer に渡し始める。position は、発話区間を数え始めた位置（Swift の時間軸の秒）。
 @_cdecl("SrdSpeech_BargeIn")
 public func SrdSpeech_BargeIn(_ position: Double) {
     SrdSpeech.shared.bargeIn(from: position)
+}
+
+// Item 36。SpeechAnalyzerListener が、途中経過と返答の文を比べる前に、同じ読み（ひらがな）にそろえるために呼ぶ。SpeechAnalyzer の結果と
+// 返答の文は、どちらも漢字かなまじりで、同じ語でも表記が揺れる。読みは、iOS 標準の CFStringTokenizer の
+// kCFStringTokenizerAttributeLatinTranscription を、CFStringTransform の kCFStringTransformLatinHiragana でひらがなにして得る。
+// out に UTF-8 で最大 capacity - 1 バイト書き、書いたバイト数を返す。足りなければ -1 を返す。
+@_cdecl("SrdSpeech_Reading")
+public func SrdSpeech_Reading(_ text: UnsafePointer<CChar>, _ out: UnsafeMutablePointer<CChar>, _ capacity: Int32) -> Int32 {
+    let reading = SrdSpeech.reading(of: String(cString: text))
+    let bytes = Array(reading.utf8)
+    guard bytes.count < Int(capacity) else { return -1 }
+    for (i, byte) in bytes.enumerated() {
+        out[i] = CChar(bitPattern: byte)
+    }
+    out[bytes.count] = 0
+    return Int32(bytes.count)
 }
 
 // ChatdollKit の DialogProcessor.OnEndAsync（対話ごとに 1 回）で呼ぶ。SpeechAnalyzerListener が、聞き取っている間だけ呼ぶ。
@@ -99,6 +117,44 @@ final class SrdSpeech: @unchecked Sendable {
     let echo = SrdEcho(report: { kind, text in SrdSpeech.shared.emit(kind, text) })
 
     // Item 36: SrdEcho の、返答の再生中も SpeechAnalyzer に渡してよいかが変わったことを、aec の出来事（listening にその値）で C# に知らせる。
+    // Item 36: 返答の声がマイクに届くまでの遅れ。SpeechAnalyzerListener が、文のあとのエコーの残りを見る長さに使う。
+    private func emitEchoDelay(_ milliseconds: Double) {
+        emit(NativeEvent(kind: "echoDelay", text: "返答の声がマイクに届くまでの遅れ \(Self.seconds(milliseconds)) ms", echoDelayMs: milliseconds))
+    }
+
+    // Item 36。text のひらがなの読み。トークンごとに Latin transcription を得て、ひらがなに変換する。得られないトークンは元の文字のまま。
+    static func reading(of text: String) -> String {
+        let source = text as NSString
+        let tokenizer = CFStringTokenizerCreate(kCFAllocatorDefault, text as CFString, CFRangeMake(0, source.length),
+                                                kCFStringTokenizerUnitWord, CFLocaleCreate(kCFAllocatorDefault, "ja_JP" as CFString))
+        var result = ""
+        var type = CFStringTokenizerAdvanceToNextToken(tokenizer)
+        var last = 0
+        while !type.isEmpty {
+            let range = CFStringTokenizerGetCurrentTokenRange(tokenizer)
+            if range.location > last {
+                result += source.substring(with: NSRange(location: last, length: range.location - last))
+            }
+            let original = source.substring(with: NSRange(location: range.location, length: range.length))
+            if let latin = CFStringTokenizerCopyCurrentTokenAttribute(tokenizer, kCFStringTokenizerAttributeLatinTranscription) as? String {
+                let mutable = NSMutableString(string: latin)
+                if CFStringTransform(mutable as CFMutableString, nil, kCFStringTransformLatinHiragana, false) {
+                    result += mutable as String
+                } else {
+                    result += original
+                }
+            } else {
+                result += original
+            }
+            last = range.location + range.length
+            type = CFStringTokenizerAdvanceToNextToken(tokenizer)
+        }
+        if last < source.length {
+            result += source.substring(from: last)
+        }
+        return result
+    }
+
     private func emitEchoPasses(_ passes: Bool) {
         emit(NativeEvent(kind: "aec", text: passes ? "返答の再生中も SpeechAnalyzer に渡す" : "返答の再生中は SpeechAnalyzer に渡さない", listening: passes))
     }
@@ -341,6 +397,17 @@ final class SrdSpeech: @unchecked Sendable {
     // 割り込んだあとは、返答の再生が終わるまでも、新しい音声を SpeechAnalyzer に渡す（bargeInFeeding）。lock の中で触る。
     private var withheldAudio: [(buffer: AVAudioPCMBuffer, startFrame: Int64)] = []
     private var bargeInFeeding = false
+    // Item 36（4.4）。文の再生が終わってから、入力の peak が雑音の値に戻るまでの秒を測る。雑音の値は、返答が鳴っていない間（再生の前）の
+    // 入力の peak（約 93 ms ごと）の直近 idlePeakCount 個の中央値。文が鳴り終わったら tailSince に時刻を置き、peak が雑音の値の
+    // tailReturnRatio 倍（約 3.5 dB）以下になるか、tailGiveUpSeconds 経つか、次の文が始まったら、replyLevel の行で結果を出す。
+    // C# の echoTailSeconds の値が足りているかを、ログで決めるため。lock の中で触る。
+    private var idlePeaks: [Float] = []
+    private var noisePeakBaseline: Float?
+    private var tailSince: TimeInterval?
+    private var tailBaseline: Float?
+    private static let idlePeakCount = 20
+    private static let tailReturnRatio: Float = 1.5
+    private static let tailGiveUpSeconds = 3.0
     // ChatdollKit の SpeechListenerBase の MaxPrerollDuration の既定値。RecordingSession は、声を検出する前のこの秒も録音に含める。
     private static let chatdollKitPrerollSeconds = 0.2
     private var replyWithheldSeconds: Double = 0
@@ -1120,12 +1187,27 @@ final class SrdSpeech: @unchecked Sendable {
         // Item 36: AEC が適応したあとは、返答の再生中も SpeechAnalyzer に渡す。lock と同時に取らないよう、先に読む。
         let echoPassesReply = echo.passesReply
         // SrdEcho の process が返すログの行と、渡してよいかの変化。lock の外で知らせる。
-        var echoNote: (line: String?, passes: Bool?, info: [String]) = (nil, nil, [])
+        var echoNote: (line: String?, passes: Bool?, info: [String], delayMs: Double?) = (nil, nil, [], nil)
         // 変換と、渡すか溜めるかを lock の中でまとめて行う。区切りのあとに溜めた音声を新しい解析器に先に渡す処理
         // （startPipeline）と、順番が入れ替わらないようにするため。
+        var tailNote: String?
         lock.lock()
         if replyPlayingSince != nil {
             replyPeak = max(replyPeak, bufferPeak)
+        } else if let since = tailSince, let baseline = tailBaseline {
+            let elapsed = ProcessInfo.processInfo.systemUptime - since
+            if bufferPeak <= baseline * Self.tailReturnRatio {
+                tailNote = "文の再生が終わってから、入力の peak が雑音の値（\(Self.peakDb(baseline)) dB）に戻るまで \(Self.seconds(elapsed)) 秒（いまの peak \(Self.peakDb(bufferPeak)) dB）"
+                tailSince = nil
+            } else if elapsed >= Self.tailGiveUpSeconds {
+                tailNote = "文の再生が終わってから \(Self.seconds(elapsed)) 秒経っても、入力の peak が雑音の値（\(Self.peakDb(baseline)) dB）に戻らない（いまの peak \(Self.peakDb(bufferPeak)) dB）"
+                tailSince = nil
+            }
+        } else {
+            idlePeaks.append(bufferPeak)
+            if idlePeaks.count > Self.idlePeakCount {
+                idlePeaks.removeFirst(idlePeaks.count - Self.idlePeakCount)
+            }
         }
         var converted: (buffer: AVAudioPCMBuffer, startFrame: Int64)?
         // Item 58: 音の判定に渡す音声。ミュート中と試し聞き中は渡さない。返答の再生中も渡し、その結果は「返答の再生と重なる」を付けてログに出す（Item 36）。
@@ -1134,7 +1216,7 @@ final class SrdSpeech: @unchecked Sendable {
             if let raw = try timeline.convert(buffer) {
                 // Item 36: SpeechAnalyzer、VAD、SoundAnalysis には、AEC を通した音声を渡す。AEC を通さない間は raw のまま。
                 let processed = echo.process(raw.buffer)
-                echoNote = (processed.line, processed.passesChanged, processed.info)
+                echoNote = (processed.line, processed.passesChanged, processed.info, processed.delayMs)
                 let item = (buffer: processed.buffer, startFrame: raw.startFrame)
                 converted = item
                 peak = max(peak, bufferPeak)
@@ -1174,6 +1256,12 @@ final class SrdSpeech: @unchecked Sendable {
         }
         if let passes = echoNote.passes {
             emitEchoPasses(passes)
+        }
+        if let delayMs = echoNote.delayMs {
+            emitEchoDelay(delayMs)
+        }
+        if let tailNote {
+            emit("replyLevel", tailNote)
         }
         if let soundItem {
             sound.feed(soundItem.buffer, startFrame: soundItem.startFrame, outsideReply: soundItem.outsideReply)
@@ -1537,7 +1625,14 @@ final class SrdSpeech: @unchecked Sendable {
         let measured = replyPeak
         let withheldNow = replyWithheldSeconds
         var boundaryNote: String?
+        var tailNote: String?
         if value, since == nil {
+            if let pending = tailSince {
+                tailNote = "文の再生が終わってから \(Self.seconds(now - pending)) 秒で次の文が始まった。入力の peak は雑音の値に戻る前だった"
+                tailSince = nil
+            } else {
+                noisePeakBaseline = idlePeaks.isEmpty ? nil : idlePeaks.sorted()[idlePeaks.count / 2]
+            }
             replyPlayingSince = now
             replyPeak = 0
             replyWithheldSeconds = 0
@@ -1553,8 +1648,15 @@ final class SrdSpeech: @unchecked Sendable {
             replyPlayingSince = nil
             withheldAudio = []
             bargeInFeeding = false
+            if since != nil, let baseline = noisePeakBaseline {
+                tailSince = now
+                tailBaseline = baseline
+            }
         }
         lock.unlock()
+        if let tailNote {
+            emit("replyLevel", tailNote)
+        }
         if let boundaryNote {
             emit("turnInfo", "文の境目に発話区間が続いていた: 文を鳴らしていた間に渡さなかった音声のうち、\(boundaryNote)")
         }
@@ -2346,6 +2448,10 @@ final class SrdSpeech: @unchecked Sendable {
             emit("turn", text)
         }
         await startPipeline(announce: false, round: round, worker: 1, first: next)
+    }
+
+    private static func peakDb(_ peak: Float) -> Int {
+        Int((peak > 0 ? 20 * log10(peak) : -160).rounded())
     }
 
     private static func seconds(_ value: Double) -> String {
