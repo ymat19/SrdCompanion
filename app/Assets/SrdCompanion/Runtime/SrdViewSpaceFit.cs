@@ -831,6 +831,7 @@ namespace SrdCompanion
         {
             var before = ViewModified;
             var turned = orbitYaw != 0f;
+            Debug.Log($"[SRD] 視点を戻した: 戻す前は 左右 {orbitYaw:F0} 度、上下 {orbitPitch:F0} 度、ズーム {zoom:F2}、移動 ({panX:F2}, {panY:F2}) m");
             (orbitYaw, orbitPitch, zoom, panX, panY) = (0f, 0f, 1f, 0f, 0f);
             if (turned) frameDirty = snapView = true;
             NotifyViewModified(before);

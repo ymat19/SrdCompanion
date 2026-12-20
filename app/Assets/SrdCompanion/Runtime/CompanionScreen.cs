@@ -133,16 +133,19 @@ namespace SrdCompanion
         IconButton avatarToggle;
         // 回転、ズーム、移動を、自動の構図に戻すボタン（Apple のマップのコンパスと同じく、変えた間だけ出す。Item 89）。
         IconButton viewReset;
-        // ピンチの始まりのズームと、始まりからの比。deltaMagnification は、前のイベントからの差分で来る。
-        float pinchZoomAtBegin;
-        float pinchRatio;
-        bool pinching;
-        const int PinchEndFrames = 10;
-        int lastPinchFrame = -10;
+        // 指 2 本のズームと移動。Input.touches の位置から求める（Item 89）。
+        readonly TwoFingerViewGesture twoFingers = new TwoFingerViewGesture();
+        // ダブルタップから続けて縦に動かす 1 本指のズーム（オーナーの指示）。
+        readonly DoubleTapZoomGesture doubleTap = new DoubleTapZoomGesture();
+        float doubleTapStartZoom;
+        Vector2 rotatedSinceDown;
+        // 2 本指の操作の 1 回ごとの診断（指を離したときに 1 行のログにする）。App UI の経路のどこで止まったかを知るため。
+        int diagAppUiChangedFrames, diagPanelPinchEvents;
+        string diagPinchTarget = "なし", diagPickedUnderFinger = "なし";
+        float startZoom;
+        bool twoFingersIgnored;
         // 指を置いてから、2 本目の指を置いたか。置いたなら、指を離したときにタップとして扱わない。
         bool multiTouchSinceDown;
-        bool hadTwoFingers;
-        Vector2 lastTouchCenter;
         bool muted;
         float lastMutePointerDownAt = -1;
         // 会話の一覧が最下部に追従している間は true。利用者がスクロールを終えたときだけ変える（iOS のメッセージ系のアプリや
@@ -424,7 +427,7 @@ namespace SrdCompanion
             avatarView.RegisterCallback<GeometryChangedEvent>(_ => ResizeAvatarTexture());
             // タップは指を離した位置で判定する（1 本指のドラッグと同じ領域で受けるため）。
             avatarView.AddManipulator(new Draggable(() => { }, OnAvatarDrag, OnAvatarUp, OnAvatarDown));
-            avatarView.RegisterCallback<PinchGestureEvent>(OnAvatarPinch);
+            panel.RegisterCallback<PinchGestureEvent>(OnPanelPinch, TrickleDown.TrickleDown);
             fit.ViewModifiedChanged += RefreshViewReset;
             panel.Add(avatarView);
 
@@ -1004,78 +1007,157 @@ namespace SrdCompanion
         void OnAvatarDown(Draggable draggable)
         {
             multiTouchSinceDown = Input.touchCount >= 2;
+            rotatedSinceDown = Vector2.zero;
+            if (multiTouchSinceDown)
+            {
+                doubleTap.Cancel();
+                return;
+            }
+            var now = Time.realtimeSinceStartup;
+            if (doubleTap.Down(draggable.position, now) == DoubleTapZoomGesture.DownResult.DoubleTapDown)
+            {
+                doubleTapStartZoom = fit.Zoom;
+                return;
+            }
+            // 1 回目のタップの確定待ちで、ダブルタップに収まらない指なら、先のタップをここで確定する。
+            FlushPendingTap(true);
         }
 
         // 1 本指のドラッグ。横で左右に回し、縦で上下に傾ける（three.js の OrbitControls の rotateSpeed の既定値 1 と同じ、
-        // 指の動きの距離 ÷ 領域の高さ × 360 度）。2 本目の指を置いている間と、ピンチの間は、ズームと移動に任せる。
+        // 指の動きの距離 ÷ 領域の高さ × 360 度）。2 本目の指を置いたあとは、指を離すまで、ズームと移動に任せる。
+        // ダブルタップから続けたドラッグは、回さずにズームする（上へ動かすとズームイン）。
         void OnAvatarDrag(Draggable draggable)
         {
-            if (pinching || Input.touchCount >= 2 || fit == null) return;
+            if (multiTouchSinceDown || Input.touchCount >= 2 || fit == null) return;
             var height = avatarView.contentRect.height;
             if (height <= 0f) return;
+            if (doubleTap.Active)
+            {
+                var ratio = doubleTap.Move(draggable.position, height);
+                if (doubleTap.Current == DoubleTapZoomGesture.Phase.Zooming) fit.Zoom = doubleTapStartZoom * ratio;
+                return;
+            }
+            rotatedSinceDown += draggable.deltaPos;
             fit.Orbit(-360f * draggable.deltaPos.x / height);
             fit.Tilt(360f * draggable.deltaPos.y / height);
         }
 
         // 動かさずに指を離したら、タップとして扱う（Draggable の threshold を超えて動くと hasMoved になる）。
+        // ダブルタップの 1 回目かを見分けるため、タップの確定を DoubleTapZoomGesture.DoubleTapTimeout（300 ms）待つ。
         void OnAvatarUp(Draggable draggable)
         {
             fit.EndViewGesture();
-            if (draggable.hasMoved || multiTouchSinceDown || pinching) return;
-            OnAvatarTap(draggable.position);
-        }
-
-        // ピンチでズームする。Began で始めのズームを控え、Changed の差分を足していった比を掛ける。
-        void OnAvatarPinch(PinchGestureEvent evt)
-        {
-            var gesture = evt.gesture;
-            lastPinchFrame = Time.frameCount;
-            multiTouchSinceDown = true;
-            switch (gesture.state)
+            if (multiTouchSinceDown)
             {
-                case Unity.AppUI.Core.GestureRecognizerState.Began:
-                    (pinching, pinchZoomAtBegin, pinchRatio) = (true, fit.Zoom, 1f);
-                    goto case Unity.AppUI.Core.GestureRecognizerState.Changed;
-                case Unity.AppUI.Core.GestureRecognizerState.Changed:
-                    pinchRatio += gesture.deltaMagnification;
-                    fit.Zoom = pinchZoomAtBegin * pinchRatio;
-                    break;
-                default:
-                    pinching = false;
-                    fit.EndViewGesture();
-                    break;
-            }
-            evt.StopPropagation();
-        }
-
-        // 2 本指のドラッグで、箱を左右と上へ動かす。App UI 2.3.3 には移動のジェスチャーの認識が無く、PinchGestureRecognizer は、2 本の指が
-        // 同じ向きに動いたとき、ピンチを始めない。そこで、2 本の指の位置の平均の、前のフレームからの差を使う。
-        void UpdateTwoFingerPan()
-        {
-            // ピンチの終わり（Ended）は、App UI の Panel が、1 本目の指の下の要素にだけ送る。指がボタンや字幕の上で離れると、
-            // avatarView は Ended を受けず、pinching が true のまま、回転とタップが効かなくなる。指が 2 本未満で、ピンチの出来事が
-            // しばらく無ければ、終わったとみなす。
-            if (pinching && Input.touchCount < 2 && Time.frameCount - lastPinchFrame > PinchEndFrames)
-            {
-                pinching = false;
-                fit?.EndViewGesture();
-                Debug.Log("[CompanionScreen] ピンチの終わりを受けなかったので、終わったとみなした");
-            }
-            if (fit == null || avatarView == null || avatarView.resolvedStyle.display == DisplayStyle.None || Input.touchCount != 2)
-            {
-                if (hadTwoFingers) fit?.EndViewGesture();
-                hadTwoFingers = false;
+                doubleTap.Cancel();
                 return;
             }
-            var center = (Input.GetTouch(0).position + Input.GetTouch(1).position) / 2f;
+            var now = Time.realtimeSinceStartup;
+            var wasZooming = doubleTap.Active;
+            switch (doubleTap.Up(draggable.position, now, draggable.hasMoved))
+            {
+                case DoubleTapZoomGesture.UpResult.Tapped:
+                    avatarView.schedule.Execute(() => FlushPendingTap(false)).StartingIn((long)(DoubleTapZoomGesture.DoubleTapTimeout * 1000f) + 20);
+                    break;
+                case DoubleTapZoomGesture.UpResult.DoubleTapWithoutDrag:
+                    Debug.Log("[CompanionScreen] 1 本指の操作: ダブルタップ（動かさず離した）。2 回目をタップとして扱う");
+                    OnAvatarTap(draggable.position);
+                    break;
+                case DoubleTapZoomGesture.UpResult.ZoomEnded:
+                    Debug.Log($"[CompanionScreen] 1 本指の操作: ダブルタップのズーム、ズーム {doubleTapStartZoom:F2}→{fit.Zoom:F2}");
+                    break;
+                default:
+                    if (draggable.hasMoved && !wasZooming)
+                        Debug.Log($"[CompanionScreen] 1 本指の操作: 回転、指の動き ({rotatedSinceDown.x:F0}, {rotatedSinceDown.y:F0}) pt");
+                    break;
+            }
+        }
+
+        // 確定待ちのタップを確定する。force でなければ、ダブルタップの待ち時間が過ぎているときだけ。
+        void FlushPendingTap(bool force)
+        {
+            if (fit == null || !doubleTap.Flush(Time.realtimeSinceStartup, force, out var position)) return;
+            Debug.Log("[CompanionScreen] 1 本指の操作: タップ");
+            OnAvatarTap(position);
+        }
+
+        // App UI の Panel が PinchGestureEvent を送った回数と、送った先の要素を数える（ズームは TwoFingerViewGesture が行う）。
+        // 実機（ビルド 627）では、この出来事が avatarView に届かなかった。どこで止まったかを、2 本指の操作の終わりのログで決める。
+        void OnPanelPinch(PinchGestureEvent evt)
+        {
+            diagPanelPinchEvents++;
+            diagPinchTarget = Describe(evt.target as VisualElement);
+        }
+
+        static string Describe(VisualElement element)
+        {
+            if (element == null) return "なし";
+            return string.IsNullOrEmpty(element.name) ? element.GetType().Name : $"{element.GetType().Name}#{element.name}";
+        }
+
+        // Input.touches の位置を渡して、ズームと移動を適用する。App UI 2.3.3 には移動のジェスチャーの認識が無く、PinchGestureEvent は
+        // ビルド 627 の実機で一度も来なかった（Sentry のログ）ので、どちらも自前で求める。
+        void UpdateTwoFingerPan()
+        {
+            if (injectedTouches != null)
+            {
+                ApplyTouches(injectedTouches);
+                return;
+            }
+            var touches = Input.touches;
+            var positions = new Vector2[touches.Length];
+            for (var i = 0; i < touches.Length; i++) positions[i] = touches[i].position;
+            ApplyTouches(positions);
+        }
+
+        // エディタでは実機のタッチを出せないので、検証が指の位置の列を毎フレームここへ入れる。null なら Input.touches を読む。
+        internal IReadOnlyList<Vector2> injectedTouches;
+
+        // 指の位置（画面のピクセル、原点は左下）の列を受けて、視点を動かす。
+        internal void ApplyTouches(IReadOnlyList<Vector2> positions)
+        {
+            var was = twoFingers.HasTwoFingers;
+            var usable = fit != null && avatarView != null && avatarView.resolvedStyle.display != DisplayStyle.None;
+            var has = twoFingers.Update(usable ? positions : null);
+            if (!has)
+            {
+                if (was && !twoFingersIgnored && fit != null) FinishTwoFingers();
+                twoFingersIgnored = false;
+                return;
+            }
+            if (!was) BeginTwoFingers(positions);
+            if (twoFingersIgnored) return;
             multiTouchSinceDown = true;
-            if (hadTwoFingers && Time.frameCount - lastPinchFrame > 1)
+            if (Unity.AppUI.Core.AppUIInput.pinchGestureChangedThisFrame) diagAppUiChangedFrames++;
+            if (twoFingers.CurrentMode == TwoFingerViewGesture.Mode.Pinch) fit.Zoom = startZoom * twoFingers.Ratio;
+            else if (twoFingers.PanDelta != Vector2.zero)
             {
                 // 画面の座標は上が正なので、Panel の座標（下が正）に直す。
-                var delta = (center - lastTouchCenter) / avatarView.scaledPixelsPerPoint;
+                var delta = twoFingers.PanDelta / avatarView.scaledPixelsPerPoint;
                 fit.Pan(delta.x, -delta.y, avatarView.contentRect.height);
             }
-            (lastTouchCenter, hadTwoFingers) = (center, true);
+        }
+
+        Vector2 ToPanelPoint(Vector2 screen) => RuntimePanelUtils.ScreenToPanel(panel.panel, new Vector2(screen.x, Screen.height - screen.y));
+
+        // 指が 2 本になったフレーム。どちらかの指が avatarView の外（ヘッダー、下の欄、ボタンの上）なら、この操作は無視する。
+        void BeginTwoFingers(IReadOnlyList<Vector2> positions)
+        {
+            (diagAppUiChangedFrames, diagPanelPinchEvents, diagPinchTarget) = (0, 0, "なし");
+            startZoom = fit.Zoom;
+            var first = ToPanelPoint(positions[0]);
+            diagPickedUnderFinger = Describe(panel.panel.Pick(first));
+            twoFingersIgnored = !avatarView.worldBound.Contains(first) || !avatarView.worldBound.Contains(ToPanelPoint(positions[1]));
+        }
+
+        // 指が 2 本でなくなったフレーム。操作を終えて、App UI の経路の診断を 1 行で出す。会話の本文と認識した文字は含まない。
+        void FinishTwoFingers()
+        {
+            fit.EndViewGesture();
+            var mode = twoFingers.CurrentMode switch { TwoFingerViewGesture.Mode.Pinch => "ピンチ", TwoFingerViewGesture.Mode.Pan => "移動", _ => "未定" };
+            Debug.Log($"[CompanionScreen] 2 本指の操作: {mode}、{twoFingers.Frames} フレーム、指の間隔 {twoFingers.StartDistanceValue:F0}→{twoFingers.Distance:F0} px、"
+                + $"ズーム {startZoom:F2}→{fit.Zoom:F2}、指の下の要素 {diagPickedUnderFinger}、App UI のピンチの変化 {diagAppUiChangedFrames} フレーム、"
+                + $"PinchGestureEvent {diagPanelPinchEvents} 回（送られた要素 {diagPinchTarget}）");
         }
 
         void RefreshViewReset()
