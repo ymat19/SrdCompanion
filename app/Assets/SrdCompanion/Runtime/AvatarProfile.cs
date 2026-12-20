@@ -353,6 +353,11 @@ namespace SrdCompanion
         // 髪、メガネ、髪飾りは、頭の骨に付く頂点が多く、床に広がってよいので除く。顔の肌まで除くと、横になったとき頭が 0.14 m 床へ入った（Item 82）。
         public string[] groundWithHead = Array.Empty<string>();
 
+        // 床と比べない BlendShape の名前（顔の効果のマーク。IMERIS は Body の emotion_*）。マークの頂点は、頭の骨に付き、BlendShape が
+        // 体の外へ出す（寝顔の emotion_zzZ は、ベッドの面より 0.19 m 下に出た）。体の一部ではないので、AvatarGrounding は、この
+        // BlendShape が動かす頂点を、最低点の計算から外す（Item 87）。
+        public string[] groundIgnoreShapes = Array.Empty<string>();
+
         // 描画しないノード（glTF のノード名。UniVRM は同じ名前の GameObject を作る）。
         public HiddenNode[] hiddenNodes = Array.Empty<HiddenNode>();
 
