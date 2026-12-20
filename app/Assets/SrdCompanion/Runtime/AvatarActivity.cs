@@ -62,6 +62,10 @@ namespace SrdCompanion
                 states[Animator.StringToHash(activity.IntroState)] = (activity, Phase.Intro);
                 states[Animator.StringToHash(activity.LoopState)] = (activity, Phase.Loop);
                 states[Animator.StringToHash(activity.OutroState)] = (activity, Phase.Outro);
+                if (activity.HasSkip)
+                {
+                    states[Animator.StringToHash(activity.IntroBState)] = (activity, Phase.Intro);
+                }
                 byParam[settings.BaseParamOf(activity)] = activity;
             }
             Current = stand;

@@ -128,6 +128,13 @@ namespace SrdCompanion
             public bool HasFacial => !string.IsNullOrEmpty(loopFacial);
             public string IntroFacial => string.IsNullOrEmpty(introFacial) ? loopFacial : introFacial;
             public string OutroFacial => string.IsNullOrEmpty(outroFacial) ? loopFacial : outroFacial;
+            // groundBone のあるアクティビティ（phone）は、Intro を 2 つの状態に分け、間の区間（introSkip。クリップの正規化した時刻の
+            // [始まり, 終わり]）を、Animator の遷移で飛ばす（Item 87）。足が床より下に入る区間を、クリップのとおりに再生すると、
+            // AvatarGrounding が Hips を持ち上げて、世界の座標で Hips が 0.5 m 近く跳ねるため。値の出どころは skipSource に書く。
+            public float[] introSkip = Array.Empty<float>();
+            public string skipSource;
+            public bool HasSkip => introSkip.Length == 2;
+            public string IntroBState => id + "_intro_b";
             public string IntroState => id + "_intro";
             public string LoopState => id;
             public string OutroState => id + "_outro";
