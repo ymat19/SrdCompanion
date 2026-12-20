@@ -140,6 +140,13 @@ namespace SrdCompanion
             }
             shoes = found.ToArray();
             parts = others.ToArray();
+            // 靴と、体と服の Renderer の bounds を、毎フレーム頂点から求める。既定（false）では、rootBone（Hips）の localBounds から
+            // 求めるので、game のようにルートを placement の lift で下げ、足を前へ投げ出すと、bounds は床の下の Hips の真下に残り、
+            // 足を含まない。端末の画面のカメラは足を画面の下端に収めるので、床の下の bounds が視野の外になり、靴が視錐台カリングで
+            // 描かれなかった。game の Loop で全 Renderer を測ると、靴のほかに、足首の accessory も bounds が視錐台の外だった（Item 88）。
+            // これらは、ここで毎フレーム BakeMesh しているので、増える処理は bounds の計算だけである。
+            foreach (var shoe in shoes) shoe.updateWhenOffscreen = true;
+            foreach (var part in parts) part.Renderer.updateWhenOffscreen = true;
             baked = new Mesh();
             Debug.Log($"[AvatarGrounding] 体と服の Renderer: {string.Join("、", parts.Select(b => b.Renderer.name))}");
             Debug.Log($"[AvatarGrounding] 靴の Renderer: {string.Join("、", shoes.Select(s => $"{s.name}（{s.sharedMesh.vertexCount} 頂点）"))}");
