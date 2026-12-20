@@ -15,15 +15,24 @@ namespace SrdCompanion
         [SerializeField] AvatarRoutine routine;
         [SerializeField] AvatarTouch touch;
         [SerializeField] ProactiveSpeech proactive;
+        [SerializeField] SpeechAnalyzerListener listener;
 
         void OnEnable()
         {
             touch.Touched += OnTouched;
+            listener.NativeEventReceived += OnNativeEvent;
+        }
+
+        // 利用者が声で話したら、タッチの返答のために続けていたアクティビティを、いままでどおり出る（ProactiveSpeech が利用者の発話とみなす turn と同じ条件）。
+        void OnNativeEvent(SrdSpeechEvent e)
+        {
+            if (e.kind == "turn" && !string.IsNullOrEmpty(e.text)) routine.ReleaseKeptActivity();
         }
 
         void OnDisable()
         {
             if (touch != null) touch.Touched -= OnTouched;
+            if (listener != null) listener.NativeEventReceived -= OnNativeEvent;
         }
 
         void OnTouched(bool head, string state)
@@ -33,6 +42,7 @@ namespace SrdCompanion
             var signal = (head ? "$touch_head" : "$touch_body") + (state.Length > 0 ? " " + state : "") + (routine != null && routine.Focusing ? " focus=1" : "");
             proactive.NoteUserTouch();
             screen.BeginAvatarMessage();
+            routine.KeepActivityForTouchReply();
             aiAvatar.Chat(signal);
             Debug.Log($"[TouchSpeech] 合図を送った: {signal}");
         }

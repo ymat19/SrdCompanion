@@ -207,7 +207,7 @@ namespace SrdCompanion.Editor
             UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, touch.Setup);
             // 触れたときに、Claude の短い一言も返す（Item 89）。ProactiveSpeech と同じ合図の方式で送る。
             var touchSpeech = avatar.AddComponent<TouchSpeech>();
-            Set(touchSpeech, ("aiAvatar", aiAvatar), ("dialogProcessor", dialogProcessor), ("screen", screen), ("routine", routine), ("touch", touch), ("proactive", proactive));
+            Set(touchSpeech, ("aiAvatar", aiAvatar), ("dialogProcessor", dialogProcessor), ("screen", screen), ("routine", routine), ("touch", touch), ("proactive", proactive), ("listener", listener));
             var headPitch = avatar.AddComponent<AvatarHeadPitch>();
             Set(headPitch, ("activity", activity));
             UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, headPitch.Setup);

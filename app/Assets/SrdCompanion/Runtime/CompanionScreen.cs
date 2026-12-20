@@ -135,6 +135,7 @@ namespace SrdCompanion
         float pinchZoomAtBegin;
         float pinchRatio;
         bool pinching;
+        const int PinchEndFrames = 10;
         int lastPinchFrame = -10;
         // 指を置いてから、2 本目の指を置いたか。置いたなら、指を離したときにタップとして扱わない。
         bool multiTouchSinceDown;
@@ -1020,6 +1021,15 @@ namespace SrdCompanion
         // 同じ向きに動いたとき、ピンチを始めない。そこで、2 本の指の位置の平均の、前のフレームからの差を使う。
         void UpdateTwoFingerPan()
         {
+            // ピンチの終わり（Ended）は、App UI の Panel が、1 本目の指の下の要素にだけ送る。指がボタンや字幕の上で離れると、
+            // avatarView は Ended を受けず、pinching が true のまま、回転とタップが効かなくなる。指が 2 本未満で、ピンチの出来事が
+            // しばらく無ければ、終わったとみなす。
+            if (pinching && Input.touchCount < 2 && Time.frameCount - lastPinchFrame > PinchEndFrames)
+            {
+                pinching = false;
+                fit?.EndViewGesture();
+                Debug.Log("[CompanionScreen] ピンチの終わりを受けなかったので、終わったとみなした");
+            }
             if (fit == null || avatarView == null || avatarView.resolvedStyle.display == DisplayStyle.None || Input.touchCount != 2)
             {
                 if (hadTwoFingers) fit?.EndViewGesture();

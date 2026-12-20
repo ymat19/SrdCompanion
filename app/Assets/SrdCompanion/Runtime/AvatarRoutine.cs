@@ -109,6 +109,13 @@ namespace SrdCompanion
         bool running;
         bool ready;
         string face;
+        // タッチの返答の間は、Sleep のモードを出ても、アクティビティを続ける（Item 89）。声で話しかけられたら外す。
+        bool keepActivity;
+        bool keepReplying;
+        // Chat を呼んでから、DialogProcessor が返答を始める（Idling でなくなる）までは、返答が終わったとみなさない。
+        bool replyStarted;
+        float keptAt;
+        const float ReplyStartTimeout = 5f;
         DateTime? pomodoroStart;
         DateTime? pausedAt;
         long phaseIndex = -1;
@@ -164,13 +171,26 @@ namespace SrdCompanion
             TickPomodoro();
             SendPendingSignal();
             var sleepMode = aiAvatar.Mode == AIAvatar.AvatarMode.Sleep;
+            // 返答が終わって Sleep のモードに戻ったら、続けるのをやめる（そのまま続いているので、立たない）。
+            // Chat を呼んだ直後の数フレームは、DialogProcessor がまだ Idling で、Mode が Sleep のままなので、返答の間（keepReplying）は外さない。
+            if (sleepMode && !keepReplying) keepActivity = false;
+            // 返答が始まらないまま（Chat が失敗したなど）なら、外す。
+            if (keepReplying && !replyStarted && Time.unscaledTime - keptAt > ReplyStartTimeout) keepReplying = false;
+            // 返答が終わったら、返答の表情のタグが寝顔や loopFace を上書きしたままにならないよう、アクティビティの表情に戻す。
+            if (keepReplying && dialogProcessor.Status != DialogProcessor.DialogStatus.Idling) replyStarted = true;
+            if (keepReplying && replyStarted && dialogProcessor.Status == DialogProcessor.DialogStatus.Idling)
+            {
+                keepReplying = replyStarted = false;
+                face = null;
+                UpdateFace();
+            }
             if (sleepMode && !running)
             {
                 running = true;
                 Debug.Log($"[AvatarRoutine] Sleep のモードになった。{current}（{(PomodoroActive ? $"ポモドーロ {phaseKind}" : $"残り {remaining:F0} 秒")}）");
                 _ = modelController.ChangeIdlingModeAsync(ModeOf(current));
             }
-            else if (!sleepMode && running)
+            else if (!sleepMode && running && !keepActivity)
             {
                 running = false;
                 // 横になっている間に話しかけられたら、そのアクティビティを終える。会話が途切れるたびに横になるのを避けるためである
@@ -183,7 +203,7 @@ namespace SrdCompanion
             }
             if (!running) return;
             var def = settings.activities.FirstOrDefault(a => a.id == current);
-            doze.Tick(Time.deltaTime, activity.CurrentPhase == AvatarActivity.Phase.Loop && activity.Is(current), def != null && def.doze && !Focusing, def != null && def.dozeToSleep);
+            doze.Tick(Time.deltaTime, activity.CurrentPhase == AvatarActivity.Phase.Loop && activity.Is(current), def != null && def.doze && !Focusing && dialogProcessor.Status == DialogProcessor.DialogStatus.Idling, def != null && def.dozeToSleep);
             if (PomodoroActive) return;
             // Time.deltaTime は Time.maximumDeltaTime で頭打ちになるので、バックグラウンドと端末のロックの間の時間は数えない。
             remaining -= Time.deltaTime;
@@ -444,6 +464,25 @@ namespace SrdCompanion
             face = want;
             modelController.FaceController.SetFace(new List<FaceExpression> { face == null ? new FaceExpression("Neutral", 0f, string.Empty) : new FaceExpression(face, float.MaxValue, string.Empty) });
             Debug.Log($"[AvatarRoutine] 表情: {face ?? "Neutral"}");
+        }
+
+        // TouchSpeech が、AIAvatar.Chat の直前に呼ぶ。AIAvatar は、返答の間は Mode を Conversation にする（Sleep のまま返答させる API は
+        // 無い）ので、タッチの返答だけは、Sleep のモードを出たとみなさない。アクティビティの最中（running）でなければ何もしない。
+        public void KeepActivityForTouchReply()
+        {
+            if (!running) return;
+            keepActivity = keepReplying = true;
+            replyStarted = false;
+            keptAt = Time.unscaledTime;
+            Debug.Log($"[AvatarRoutine] タッチの返答の間、{current} を続ける");
+        }
+
+        // 利用者が声で話したとき（SpeechAnalyzer の turn）に呼ぶ。次の Update で、いままでどおり Sleep のモードを出る処理をする。
+        public void ReleaseKeptActivity()
+        {
+            if (!keepActivity) return;
+            keepActivity = false;
+            Debug.Log("[AvatarRoutine] 声で話しかけられたので、タッチの返答のための継続を外す");
         }
 
         // 寝ている相手に触れられたとき、sleep を終えて次のアクティビティへ移る（話しかけたときの finishOnWake と同じ。Outro で起きて立つ）。
