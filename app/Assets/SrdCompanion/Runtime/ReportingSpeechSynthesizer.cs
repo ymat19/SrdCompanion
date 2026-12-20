@@ -93,7 +93,7 @@ namespace SrdCompanion
             if (clip != null) screen.NoteClipReady(text, clip.length);
             if (clip == null && !token.IsCancellationRequested && !string.IsNullOrWhiteSpace(text))
             {
-                screen.State.RaiseError("声を作れませんでした。返事は文字で表示しています。", "POST /synthesize が失敗した（理由はログの Error occured while processing AIAvatarKit text-to-speech）");
+                screen.State.RaiseError("声を作れませんでした。返事は文字で表示しています。", "POST /synthesize が失敗した（理由はログの Error occured while processing AIAvatarKit text-to-speech）", keepsReply: true);
             }
             return clip;
         }

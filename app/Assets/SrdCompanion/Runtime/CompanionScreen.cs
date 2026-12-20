@@ -801,9 +801,15 @@ namespace SrdCompanion
         void UpdateCaption()
         {
             if (displayConnected && !avatarShownWhileConnected || captionPill == null) return;
-            var failed = State.ErrorMessage != null;
+            // 声を作れなかった失敗は、返答の文を出せるので、エラーの文に替えず、返答の文を出す（返事は文字で表示する）。
+            // 返答の文は OnSayStart（声の合成の前）で受けているので、声が作れなくても captionSource に入っている。
+            var voiceFailed = State.ErrorMessage != null && State.ErrorKeepsReply && captionIsAvatar && !string.IsNullOrEmpty(captionSource);
+            var failed = State.ErrorMessage != null && !voiceFailed;
             var listening = !string.IsNullOrEmpty(hearingText);
-            var source = failed ? State.ErrorMessage : listening ? hearingText : captionSource;
+            // 声が無いと、文が次々に置き換わり、各文が一瞬しか出ないので、声を作れないときは、ここまでの返答の全文を出す。
+            var lastMessage = State.Conversation.Count > 0 ? State.Conversation[^1] : null;
+            var fullReply = voiceFailed && lastMessage != null && lastMessage.Speaker == CompanionState.Speaker.Avatar ? lastMessage.Text : captionSource;
+            var source = failed ? State.ErrorMessage : listening ? hearingText : voiceFailed ? fullReply : captionSource;
             captionPill.style.display = string.IsNullOrEmpty(source) ? DisplayStyle.None : DisplayStyle.Flex;
             captionPill.EnableInClassList("companion-caption--error", failed);
             if (string.IsNullOrEmpty(source)) return;
@@ -812,7 +818,7 @@ namespace SrdCompanion
             var limit = Mathf.Min(width * BubbleMaxWidthRatio, BubbleMaxWidth);
             var inner = limit - captionPill.resolvedStyle.paddingLeft - captionPill.resolvedStyle.paddingRight;
             string shown;
-            if (captionIsAvatar && !failed && !listening)
+            if (captionIsAvatar && !failed && !voiceFailed && !listening)
             {
                 if (pagedText != source || !Mathf.Approximately(pagedWidth, inner))
                 {
@@ -833,9 +839,10 @@ namespace SrdCompanion
                 }
                 shown = pages[page];
             }
-            else if (failed)
+            else if (failed || voiceFailed)
             {
-                // 失敗の文は何が失敗したかを伝えるので、末尾 2 行に切らず、全文を出す。
+                // 失敗の文は何が失敗したかを伝えるので、末尾 2 行に切らず、全文を出す。声が無いので、返答の文もページを切り替える
+                // 音声の長さが無い。全文を出す。
                 shown = source;
             }
             else
@@ -848,7 +855,7 @@ namespace SrdCompanion
                 FitToText(captionText);
             }
             captionPill.style.maxWidth = limit;
-            if (failed) captionText.style.maxHeight = StyleKeyword.None;
+            if (failed || voiceFailed) captionText.style.maxHeight = StyleKeyword.None;
             else captionText.style.maxHeight = CaptionHeight(inner);
             // 吹き出しが予約した高さに収まらなければ、アバターを描く領域を、その分だけ縮める。
             var need = captionPill.resolvedStyle.height + captionPill.resolvedStyle.marginBottom;

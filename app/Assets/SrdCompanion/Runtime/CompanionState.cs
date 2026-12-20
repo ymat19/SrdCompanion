@@ -142,11 +142,15 @@ namespace SrdCompanion
         }
 
         // 声の合成の失敗は返答の文ごとに来るので、同じ失敗は、利用者の次の発言まで 1 回だけ知らせる。
-        public void RaiseError(string message, string detail)
+        // keepsReply が true なら、返答の文が出せるので、端末の吹き出しは返答の文を出す（声の失敗。CompanionScreen.UpdateCaption）。
+        public bool ErrorKeepsReply { get; private set; }
+
+        public void RaiseError(string message, string detail, bool keepsReply = false)
         {
             if (detail == LastError && errorShownThisTurn) return;
             LastError = detail;
             ErrorMessage = message;
+            ErrorKeepsReply = keepsReply;
             errorShownThisTurn = true;
             Changed?.Invoke();
         }
