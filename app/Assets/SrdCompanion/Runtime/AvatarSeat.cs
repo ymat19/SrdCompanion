@@ -88,6 +88,19 @@ namespace SrdCompanion
             if (wantCollider != colliderOn) SetSeatCollider(wantCollider);
         }
 
+        // 座るアクティビティとの遷移の間は、立っていた姿勢（At Rest。世界の座標）。そうでなければ false。ルートは、ParentConstraint が
+        // 書き直したあとで、補正が入っていない（AvatarSeat が -2 で足す）ので、AvatarPlacement のベッドは、ここから床の位置を求める。
+        public bool TryGetStandingPose(out Vector3 position, out Quaternion rotation)
+        {
+            (position, rotation) = (default, Quaternion.identity);
+            if (constraint == null || !constraint.constraintActive) return false;
+            var parent = root.parent;
+            var local = constraint.translationAtRest;
+            var turn = Quaternion.Euler(constraint.rotationAtRest);
+            (position, rotation) = parent == null ? (local, turn) : (parent.TransformPoint(local), parent.rotation * turn);
+            return true;
+        }
+
         // At Rest（立っていた姿勢）と SeatPoint の間を weight で補間した姿勢（ParentConstraint と同じ。位置は線形、向きは球面線形）に、
         // AvatarPlacement と PropGrounding の補正の合計を足して、ルートの姿勢にする。補正は重みで薄めない。
         void WriteRoot(float weight)

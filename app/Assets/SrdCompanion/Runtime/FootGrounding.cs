@@ -9,8 +9,10 @@ namespace SrdCompanion
     // LimbIK（脚の 2 骨 IK）で、足だけを持ち上げる。膝の曲げる向きと足首の向きは、アニメーションのまま保つ。
     // 持ち上げる量は足ごとに、その足の靴の最低点が床に入る量にする。靴以外の脚の頂点が靴より下に入る分（AvatarGrounding.Deficit から、
     // 左右の大きいほうを引いた量）は、両足に足す。Hips を上げた分（HipsLift）は、足も上がっているので引く。
-    // HandGrounding と同じ実行順（-4。AvatarGrounding の後）。
-    [DefaultExecutionOrder(-4)]
+    // 実行順は 100。IK の目標は、足の骨の位置から決める。AvatarSeat（-2）が補正を足してルートを動かしたあとに決めないと、
+    // 骨の古い位置が目標になり、LimbIK（9997）が足を古い位置へ引いた（phone から work への遷移で 0.07 m。Item 87 のレビュー）。
+    // AvatarGrounding（-5）の値はルートの座標なので、ルートを動かしたあとでも使える。
+    [DefaultExecutionOrder(100)]
     public sealed class FootGrounding : MonoBehaviour
     {
         [SerializeField] AvatarGrounding grounding;
