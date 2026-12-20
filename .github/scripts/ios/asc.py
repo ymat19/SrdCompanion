@@ -28,6 +28,31 @@ http = urllib3.PoolManager(
     timeout=urllib3.Timeout(connect=10, read=60))
 
 
+# 待ちのループ（upload の受け付け待ちと wait-distributed）では、1 回の一時的な失敗でジョブを止めない。
+# urllib3 の Retry を使い切った失敗（MaxRetryError など）と HTTP 5xx は、その回の失敗として数え、連続
+# MAX_TRANSIENT 回に達したら失敗にする。4xx など、待っても変わらないエラーは、これまでどおり SystemExit にする。
+# 待ち全体の上限（3 分、35 分、45 分）は変えない。
+MAX_TRANSIENT = 5
+
+
+class Transient(Exception):
+    pass
+
+
+def tolerant(fn, streak):
+    """fn() を呼ぶ。一時的な失敗なら 1 行をログに出して None を返す。streak は連続した失敗の回数を持つ 1 要素の list。"""
+    try:
+        result = fn()
+    except (Transient, urllib3.exceptions.HTTPError) as e:
+        streak[0] += 1
+        print(f"一時的なエラー（連続 {streak[0]}/{MAX_TRANSIENT}）: {type(e).__name__}: {str(e)[:200]}", flush=True)
+        if streak[0] >= MAX_TRANSIENT:
+            raise SystemExit(f"一時的なエラーが連続 {streak[0]} 回続いた")
+        return None
+    streak[0] = 0
+    return result
+
+
 def token():
     now = int(time.time())
     t = jwt.encode(
@@ -43,6 +68,8 @@ def call(method, path, body=None, **params):
     data = json.dumps(body).encode() if body is not None else None
     r = http.request(method, url, body=data, headers={
         "Authorization": f"Bearer {token()}", "Content-Type": "application/json"})
+    if r.status >= 500:
+        raise Transient(f"{method} {path}: HTTP {r.status}")
     if r.status >= 400:
         raise SystemExit(f"{method} {path}: HTTP {r.status} {r.data.decode(errors='replace')}")
     return json.loads(r.data) if r.data else {}
@@ -107,8 +134,15 @@ def upload(ipa):
                        "sourceFileChecksums": {"file": {"hash": hashlib.md5(blob).hexdigest(), "algorithm": "MD5"}}}}})
     # 受け付けられたか（AWAITING_UPLOAD を抜けたか）までを見る。内部テスターが使える状態になったかは wait-distributed が確認する。
     deadline = time.time() + 180
+    streak = [0]
     while True:
-        state = call("GET", f"buildUploads/{upload['id']}")["data"]["attributes"].get("state") or {}
+        got = tolerant(lambda: call("GET", f"buildUploads/{upload['id']}"), streak)
+        if got is None:
+            if time.time() > deadline:
+                raise SystemExit("build upload が 3 分たっても受け付けられない")
+            time.sleep(3)
+            continue
+        state = got["data"]["attributes"].get("state") or {}
         print(f"{info['CFBundleShortVersionString']} ({info['CFBundleVersion']}): {json.dumps(state, ensure_ascii=False)}", flush=True)
         if state.get("state") == "FAILED":
             raise SystemExit(
@@ -124,6 +158,8 @@ def upload(ipa):
 def job_conclusion(name):
     url = f"https://api.github.com/repos/{os.environ['GITHUB_REPOSITORY']}/actions/runs/{os.environ['GITHUB_RUN_ID']}/jobs"
     r = http.request("GET", url, headers={"Authorization": f"Bearer {os.environ['GITHUB_TOKEN']}", "Accept": "application/vnd.github+json"})
+    if r.status >= 500:
+        raise Transient(f"GET {url}: HTTP {r.status}")
     if r.status >= 400:
         raise SystemExit(f"GET {url}: HTTP {r.status}")
     jobs = json.loads(r.data)["jobs"]
@@ -135,20 +171,37 @@ def wait_distributed(number):
     groups = call("GET", f"apps/{a['id']}/betaGroups")["data"]
     start = time.time()
     valid_at = state = internal = included = uploaded = reason = None
+    streak = [0]
     while True:
-        # アップロードするジョブが失敗したら、アップロードされないビルドを待ち続けない。
-        if job_conclusion(os.environ["SHIP_JOB"]) in ("failure", "cancelled", "timed_out"):
-            raise SystemExit(f"{os.environ['SHIP_JOB']} ジョブが失敗した")
-        data = call("GET", "builds", **{"filter[app]": a["id"], "filter[version]": number, "include": "buildBetaDetail"})
-        if data["data"]:
+        def poll():
+            # アップロードするジョブが失敗したら、アップロードされないビルドを待ち続けない。
+            if job_conclusion(os.environ["SHIP_JOB"]) in ("failure", "cancelled", "timed_out"):
+                raise SystemExit(f"{os.environ['SHIP_JOB']} ジョブが失敗した")
+            data = call("GET", "builds", **{"filter[app]": a["id"], "filter[version]": number, "include": "buildBetaDetail"})
+            if not data["data"]:
+                return None, None, None, None
             build = data["data"][0]
-            state, uploaded = build["attributes"].get("processingState"), build["attributes"].get("uploadedDate")
+            attrs = build["attributes"]
             detail = next((i for i in data.get("included", []) if i["type"] == "buildBetaDetails"), None)
             included = detail["attributes"].get("internalBuildState") if detail else None
             # 成否は include=buildBetaDetail の included ではなく、builds/{id}/buildBetaDetail で判定する。included は
             # 遅れて埋まり、ビルド 471 では、このエンドポイントが IN_BETA_TESTING を返したときも空だった（Item 60）。
             # included は、2 つの照会の差を確認するためにログにだけ出す。
             internal = call("GET", f"builds/{build['id']}/buildBetaDetail")["data"]["attributes"].get("internalBuildState")
+            return attrs.get("processingState"), attrs.get("uploadedDate"), internal, included
+
+        polled = tolerant(poll, streak)
+        if polled is None:
+            if valid_at is None and time.time() - start >= 35 * 60:
+                reason = "開始から 35 分たっても VALID にならない"
+                break
+            if valid_at is not None and time.time() - valid_at >= 45 * 60:
+                reason = "VALID から 45 分たっても IN_BETA_TESTING にならない"
+                break
+            time.sleep(10)
+            continue
+        if polled[0] is not None:
+            state, uploaded, internal, included = polled
         print(f"{time.strftime('%H:%M:%S', time.gmtime())} processing={state} internal={internal}（buildBetaDetail）"
               f" included={included}（include=buildBetaDetail）", flush=True)
         if state == "VALID" and valid_at is None:
