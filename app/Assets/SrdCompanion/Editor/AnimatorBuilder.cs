@@ -697,15 +697,21 @@ namespace SrdCompanion.Editor
         {
             // m_IsActive など、階段（Constant）の曲線は、端のキーも階段にする。
             var stepped = curve.keys.Any(k => float.IsInfinity(k.inTangent) || float.IsInfinity(k.outTangent));
-            Keyframe Edge(float t, float at)
+            // 端のキーの傾きは、区間の内側の側だけで求める。端を中心にして両側で求めると、クリップの端（時刻 0）では、外側が端の値で
+            // 止まるので、傾きが半分になり、区間の中の曲線が元と違った（Item 87 のレビュー。phone の Intro の前半で、BeanBag_Explode が
+            // 最大 0.15 ずれた）。
+            Keyframe Edge(float t, float at, bool left)
             {
-                const float e = 0.001f;
-                var slope = stepped ? float.PositiveInfinity : (curve.Evaluate(t + e) - curve.Evaluate(t - e)) / (2f * e);
+                // 3 点の片側差分（誤差は e の 2 乗）。2 点の片側差分は、傾きの変わる所で 0.2% ずれた。
+                const float e = 0.0005f;
+                var slope = stepped ? float.PositiveInfinity
+                    : left ? (-3f * curve.Evaluate(t) + 4f * curve.Evaluate(t + e) - curve.Evaluate(t + 2f * e)) / (2f * e)
+                    : (3f * curve.Evaluate(t) - 4f * curve.Evaluate(t - e) + curve.Evaluate(t - 2f * e)) / (2f * e);
                 return new Keyframe(at, curve.Evaluate(t), slope, slope);
             }
-            var keys = new List<Keyframe> { Edge(t0, 0f) };
+            var keys = new List<Keyframe> { Edge(t0, 0f, true) };
             keys.AddRange(curve.keys.Where(k => k.time > t0 && k.time < t1).Select(k => new Keyframe(k.time - t0, k.value, k.inTangent, k.outTangent)));
-            keys.Add(Edge(t1, t1 - t0));
+            keys.Add(Edge(t1, t1 - t0, false));
             return new AnimationCurve(keys.ToArray());
         }
 
