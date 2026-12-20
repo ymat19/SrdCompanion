@@ -35,6 +35,8 @@ namespace SrdCompanion.Editor
             copies.Clear();
             skips.Clear();
             controller.AddParameter(ParameterName, AnimatorControllerParameterType.Int);
+            if (profile.Sequences.Any(a => a.lying))
+                controller.AddParameter(AnimatorBuilderNames.BedRiseParameter, AnimatorControllerParameterType.Float);
             if (profile.Sequences.Any(a => !string.IsNullOrEmpty(a.groundBone)))
             {
                 controller.AddParameter(AnimatorBuilderNames.PropDropParameter, AnimatorControllerParameterType.Float);
@@ -617,6 +619,12 @@ namespace SrdCompanion.Editor
             // Outro は PropHips を 1 にして、クリップの Hips の高さで下げる量を決める（PropGrounding）。
             outro.motion = grounded ? Segment(outroClip, 0f, 1f, activity.loopDrop, 1f, true) : outroClip;
             loop.motion = grounded ? Segment(ActionClip(activity, activity.loop), 0f, 1f, activity.loopDrop, 0f) : ActionClip(activity, activity.loop);
+            if (activity.lying)
+            {
+                intro.motion = WithBedRise(activity, (AnimationClip)intro.motion, BedRisePhase.Intro);
+                outro.motion = WithBedRise(activity, (AnimationClip)outro.motion, BedRisePhase.Outro);
+                loop.motion = WithBedRise(activity, (AnimationClip)loop.motion, BedRisePhase.Loop);
+            }
             sub.defaultState = intro;
             // VRSuya の AFK_Intro の遷移の順（Outro が先）。AFK が切れたら Exit Time で Outro へ、切れていなければ Loop へ移る。
             // Intro のクリップが無いアクティビティ（読書、寝落ちゲーム。Loop のクリップを Intro にも置く）は、Intro の間も Loop と
@@ -716,6 +724,48 @@ namespace SrdCompanion.Editor
             keys.AddRange(curve.keys.Where(k => k.time > t0 && k.time < t1).Select(k => new Keyframe(k.time - t0, k.value, k.inTangent, k.outTangent)));
             keys.Add(Edge(t1, t1 - t0, false));
             return new AnimationCurve(keys.ToArray());
+        }
+
+        enum BedRisePhase { Intro, Loop, Outro }
+
+        // 横になるアクティビティ（lying）のクリップの複製に、ベッドを上げる割合（BedRise。0〜1）の曲線を足す。AvatarPlacement が、
+        // lift とベッドの高さに掛ける。AvatarActivity の重み（遷移の進み）だけで上げると、Intro の遷移（enter 0.5 秒）は、クリップの
+        // 立った姿勢の間（正規化した時刻 0.15 まで）に終わり、重みが 1 になってから膝をつくまで、靴でマットレスの上に立った（Item 88）。
+        // 割合は、クリップの RootT.y（Humanoid の体の中心の高さ。測った Hips の高さと、Intro の 0.24 までで比例した）から決める。
+        // 立つ高さ（Intro の最初、Outro の最後）で 0、膝をつく高さ（Intro の kneelAt の時刻）まで下がった時点で 1、その間は比例する。
+        // Loop は 1。Outro は、立ち上がりきるまで 1 から 0 へ下がる。
+        static AnimationClip WithBedRise(AvatarProfile.Activity activity, AnimationClip clip, BedRisePhase phase)
+        {
+            var key = $"bedrise:{clip.GetInstanceID()}:{phase}";
+            if (copies.TryGetValue(key, out var cached)) return cached;
+            var binding = EditorCurveBinding.FloatCurve("", typeof(Animator), "RootT.y");
+            var intro = AnimationUtility.GetEditorCurve(ActionClip(activity, activity.IntroClip), binding);
+            var kneelAt = activity.placement.bedRiseKneel;
+            if (intro == null || kneelAt <= 0f) throw new InvalidOperationException($"{activity.id} は lying なので、Intro のクリップの RootT.y と placement.bedRiseKneel が要る");
+            var introLength = ActionClip(activity, activity.IntroClip).length;
+            var standHeight = intro.Evaluate(0f);
+            var kneelDrop = standHeight - intro.Evaluate(kneelAt * introLength);
+            var copy = UnityEngine.Object.Instantiate(clip);
+            copy.name = $"{clip.name}_BedRise{phase}";
+            var height = AnimationUtility.GetEditorCurve(clip, binding);
+            var length = clip.length;
+            var keys = new List<Keyframe>();
+            var endHeight = height.Evaluate(length);
+            const float Step = 1f / 60f;
+            float Rise(float t) => phase == BedRisePhase.Loop ? 1f
+                : Mathf.Clamp01(((phase == BedRisePhase.Intro ? standHeight : endHeight) - height.Evaluate(t)) / kneelDrop);
+            for (var t = 0f; t < length + Step * 0.5f; t += Step)
+            {
+                var at = Mathf.Min(t, length);
+                var slope = (Rise(Mathf.Min(at + Step, length)) - Rise(Mathf.Max(at - Step, 0f))) / (Mathf.Min(at + Step, length) - Mathf.Max(at - Step, 0f));
+                keys.Add(new Keyframe(at, Rise(at), slope, slope));
+            }
+            AnimationUtility.SetEditorCurve(copy, EditorCurveBinding.FloatCurve("", typeof(Animator), AnimatorBuilderNames.BedRiseParameter), new AnimationCurve(keys.ToArray()));
+            var assetPath = $"{SceneBuilder.GeneratedDirectory}/{copy.name}.anim";
+            AssetDatabase.DeleteAsset(assetPath);
+            AssetDatabase.CreateAsset(copy, assetPath);
+            Debug.Log($"[AnimatorBuilder] {clip.name} の複製に BedRise を足した（{phase}。立つ高さ {standHeight:F3}、膝をつくまでの下がり {kneelDrop:F3}）");
+            return copies[key] = copy;
         }
 
         static bool HasOutroClip(AvatarProfile.Activity activity) => !string.IsNullOrEmpty(activity.outro);

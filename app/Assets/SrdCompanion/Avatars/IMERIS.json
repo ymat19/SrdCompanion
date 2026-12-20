@@ -139,7 +139,7 @@
       "releaseLookAt": true,
       "loopFace": "Sleep",
       "lying": true,
-      "placement": { "lift": 0.46 },
+      "placement": { "lift": 0.46, "bedRiseKneel": 0.241, "source": "bedRiseKneel は Item 88 の設計書 4.9 節の測定。Intro の正規化した時刻 0.241 で Hips−ルートが 0.447 m になり、膝をつく（立つ高さは 0.842 m）" },
       "transitions": {
         "enter": 0.5,
         "introExitTime": 0.7,

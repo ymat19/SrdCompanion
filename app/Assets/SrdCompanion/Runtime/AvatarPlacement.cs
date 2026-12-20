@@ -25,6 +25,8 @@ namespace SrdCompanion
         [SerializeField] float bedYaw;
 
         Transform root;
+        Animator animator;
+        bool hasBedRise;
         Quaternion baseRotation;
         Vector4 applied;
         bool bedShown;
@@ -35,6 +37,8 @@ namespace SrdCompanion
         public void Setup(GameObject avatar)
         {
             root = avatar.transform;
+            animator = avatar.GetComponent<Animator>();
+            hasBedRise = animator.parameters.Any(p => p.name == AnimatorBuilderNames.BedRiseParameter);
             baseRotation = root.rotation;
             rooms = FindObjectsByType<RoomFaces>(FindObjectsInactive.Include, FindObjectsSortMode.None);
             Debug.Log($"[AvatarPlacement] 姿勢を持つアクティビティ: {string.Join("、", AvatarProfile.Parse(profile.text).Sequences.Where(a => a.placement != null && (a.placement.x != 0f || a.placement.z != 0f || a.placement.yaw != 0f || a.placement.lift != 0f)).Select(a => a.id))}");
@@ -50,6 +54,11 @@ namespace SrdCompanion
             var yaw = Quaternion.AngleAxis(-applied.w, Vector3.up);
             return (position - baseRotation * new Vector3(applied.x, 0f, applied.z) - Vector3.up * applied.y, yaw * rotation);
         }
+
+        static readonly int BedRiseHash = Animator.StringToHash(AnimatorBuilderNames.BedRiseParameter);
+
+        // 横になるアクティビティ（lying）の lift とベッドの高さに掛ける割合。立っている間は 0、膝をつく間に 1 へ上がる（Item 88）。
+        float BedRise(AvatarProfile.Activity a) => a.lying && hasBedRise ? animator.GetFloat(BedRiseHash) : 1f;
 
         // いまルートに足している高さ（m。負なら下げている）。AvatarGrounding が、床の高さを決めるのに使う。
         public float AppliedLift => applied.y;
@@ -73,7 +82,7 @@ namespace SrdCompanion
             {
                 var placement = a == activity.Current && Override != null ? Override : a.seated ? null : a.placement;
                 if (placement == null || weight <= 0f) continue;
-                target += new Vector4(placement.x, placement.lift, placement.z, placement.yaw) * weight;
+                target += new Vector4(placement.x, placement.lift * BedRise(a), placement.z, placement.yaw) * weight;
                 var hasBed = placement.bed != null && placement.bed.enabled || !string.IsNullOrEmpty(bedActivityId) && a.id == bedActivityId;
                 if (hasBed && weight > bedWeight) (bedPlacement, bedOwner, bedWeight) = (placement, a, weight);
             }
@@ -105,7 +114,7 @@ namespace SrdCompanion
         void UpdateBed(AvatarProfile.Placement placement, AvatarProfile.Activity owner, float weight)
         {
             BedPose? pose = null;
-            var drop = placement != null && placement.lift > 0f ? placement.lift * (1f - weight) : 0f;
+            var drop = placement != null && placement.lift > 0f ? placement.lift * (1f - weight * BedRise(owner)) : 0f;
             if (placement != null && placement.bed != null && placement.bed.enabled) pose = new BedPose { Center = new Vector3(placement.bed.x, 0f, placement.bed.z), Yaw = placement.bed.yaw, Drop = drop };
             else if (placement != null && !string.IsNullOrEmpty(bedActivityId) && owner.id == bedActivityId) pose = new BedPose { Center = bedCenter, Yaw = bedYaw, Drop = drop };
             ShowBed(pose);

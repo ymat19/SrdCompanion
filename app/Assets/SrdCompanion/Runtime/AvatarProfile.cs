@@ -155,6 +155,9 @@ namespace SrdCompanion
             // 負の値も書ける。立つ姿勢の高さのまま、体が宙に浮いて作られた座りのクリップ（読書の座り読み、正座など）は、
             // 最低点が床か座面に接する量だけルートを下げる。床より下に入る分は AvatarGrounding が持ち上げる。
             public float lift;
+            // lying のアクティビティで、Intro のクリップが、立つ姿勢から膝をつく姿勢まで下がり終える正規化した時刻
+            // （AnimatorBuilder が BedRise の曲線を決める）。
+            public float bedRiseKneel;
             // lift をどこから測ったか。読む人のためだけの欄で、コードは使わない。
             public string source;
             // Loop の間、ほかのアクティビティでもベッドを出す（寝るアクティビティは、SceneBuilder が測った値で出す）。
