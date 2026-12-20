@@ -9,8 +9,10 @@ namespace SrdCompanion
     // AvatarSeat、AvatarLookAt、SrdViewSpaceFit、AvatarRoutine は、この値だけを読み、自分では Animator の状態を読まない。
     // 状態は、StateMachineBehaviour ではなく、毎フレーム shortNameHash で読む。ChatdollKit の ModelController は CrossFade で
     // 身振りを替え、Unity の文書は、割り込みのときに OnStateExit をいつ呼ぶかを書いていない。
-    // 読む側（AvatarSeat は -2、SrdViewSpaceFit は -1）より先に、同じフレームの LateUpdate で決める。
-    [DefaultExecutionOrder(-3)]
+    // 読む側（AvatarPlacement は -7、PropGrounding は -6、AvatarGrounding は -5、AvatarSeat は -2、SrdViewSpaceFit は -1）より先に、
+    // 同じフレームの LateUpdate で決める。Animator は LateUpdate の前に評価し終えているので、どの LateUpdate より前でも、同じフレームの状態を読める
+    // （Item 87。-3 のときは、前の 4 つが前のフレームの Weights を読み、遷移の 1 フレーム目に AppliedLift が動かないまま HipsLift が跳ねた）。
+    [DefaultExecutionOrder(-8)]
     public sealed class AvatarActivity : MonoBehaviour
     {
         public enum Phase { Intro, Loop, Outro }
@@ -51,6 +53,12 @@ namespace SrdCompanion
         readonly Dictionary<int, (AvatarProfile.Activity activity, Phase phase)> states = new();
         readonly Dictionary<int, AvatarProfile.Activity> byParam = new();
         readonly List<(AvatarProfile.Activity activity, float weight)> weights = new();
+        // 割り込まれた遷移の、割り込まれた時点の重み。
+        readonly Dictionary<AvatarProfile.Activity, float> carry = new();
+        bool wasInTransition;
+        float lastProgress;
+        int lastFrom;
+        int lastTo;
 
         // AvatarBootstrap.AvatarReady から受ける。
         public void Setup(GameObject avatar)
@@ -87,24 +95,48 @@ namespace SrdCompanion
                 : inTransition && next.phase == Phase.Outro && next.activity == current.activity ? next
                 : current;
             var leaving = inTransition && current.phase == Phase.Outro && next.activity != current.activity && activity == current.activity;
-            UpdateWeights(current.activity, inTransition ? next.activity : current.activity, inTransition);
+            UpdateWeights(current.activity, inTransition ? next.activity : current.activity, inTransition, animator.GetCurrentAnimatorStateInfo(0).shortNameHash, inTransition ? animator.GetNextAnimatorStateInfo(0).shortNameHash : 0);
             if (activity == Current && phase == CurrentPhase && leaving == Leaving) return;
             (Current, CurrentPhase, Leaving) = (activity, phase, leaving);
             Debug.Log($"[AvatarActivity] {Current.id} {CurrentPhase}{(Leaving ? "（終わり）" : "")}");
             Changed.Invoke();
         }
 
-        void UpdateWeights(AvatarProfile.Activity from, AvatarProfile.Activity to, bool inTransition)
+        // 遷移が別の遷移に割り込まれると、AnimatorTransitionInfo.normalizedTime は 0 から数え直され、遷移元と遷移先も替わる。
+        // 重みをそのまま数えなおすと、入りかけていたアクティビティの重みが 1 フレームで 0 に落ち、ルートが 1 フレームで立っていた
+        // 位置へ戻る（Item 87 のレビュー。stand から work の Intro の遷移を、stand の別の待機への遷移で割り込むと、ルートの向きが
+        // 13.4 度、1 フレームで戻った）。割り込まれた時点の重みを持ち越し、新しい遷移の間に、遷移の進みに合わせて 0 へ下げる。
+        // Outro から出る遷移は、Exit Time を過ぎたあとは割り込まれない（Unity の Exit Time は、通り過ぎたときだけ発動する）ので、
+        // 持ち越しの対象は、Exit Time の無い、待機から Intro へ入る遷移である。
+        void UpdateWeights(AvatarProfile.Activity from, AvatarProfile.Activity to, bool inTransition, int fromHash, int toHash)
         {
+            var t = inTransition ? Mathf.Clamp01(animator.GetAnimatorTransitionInfo(0).normalizedTime) : 0f;
+            var interrupted = inTransition && wasInTransition && (t < lastProgress || fromHash != lastFrom || toHash != lastTo);
+            if (interrupted)
+            {
+                carry.Clear();
+                foreach (var (a, w) in weights) carry[a] = w;
+            }
+            else if (!inTransition) carry.Clear();
+            (wasInTransition, lastProgress, lastFrom, lastTo) = (inTransition, t, fromHash, toHash);
             weights.Clear();
             if (!inTransition || from == to)
             {
                 if (from != stand) weights.Add((from, 1f));
-                return;
             }
-            var t = Mathf.Clamp01(animator.GetAnimatorTransitionInfo(0).normalizedTime);
-            if (from != stand) weights.Add((from, 1f - t));
-            if (to != stand) weights.Add((to, t));
+            else
+            {
+                if (from != stand) weights.Add((from, 1f - t));
+                if (to != stand) weights.Add((to, t));
+            }
+            if (carry.Count == 0) return;
+            foreach (var (a, w) in carry)
+            {
+                var index = weights.FindIndex(x => x.activity == a);
+                var carried = w * (1f - t);
+                if (index < 0) weights.Add((a, carried));
+                else weights[index] = (a, Mathf.Min(1f, weights[index].weight + carried));
+            }
         }
 
         (AvatarProfile.Activity activity, Phase phase) Of(int hash) => states.TryGetValue(hash, out var found) ? found : (stand, Phase.Loop);

@@ -218,6 +218,10 @@ namespace SrdCompanion.Editor
             var handGrounding = avatar.AddComponent<HandGrounding>();
             Set(handGrounding, ("grounding", grounding));
             UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, handGrounding.Setup);
+            // phone の Outro の間、Hips を上げずに足を持ち上げる（Item 87）。
+            var footGrounding = avatar.AddComponent<FootGrounding>();
+            Set(footGrounding, ("grounding", grounding), ("propGrounding", propGrounding));
+            UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, footGrounding.Setup);
             var floorSpring = avatar.AddComponent<FloorSpringCollider>();
             Set(floorSpring, ("propGrounding", propGrounding));
             UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, floorSpring.Setup);
@@ -524,7 +528,7 @@ namespace SrdCompanion.Editor
             return room;
         }
 
-        const float SeatTurnTowardViewer = 45f;
+        internal const float SeatTurnTowardViewer = 45f;
         // VRSuya の「VRChat AFK 3種セット」（素材リポジトリの booth/。assets.txt が要る物だけを写す）。
         const string AfkDirectory = "Assets/VRSuya/AFK";
 

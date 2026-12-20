@@ -39,18 +39,22 @@ namespace SrdCompanion
         }
 
         // 立っていた姿勢（SrdViewSpaceFit が、つなぐたびに、立った範囲と家具の位置をここから求める）。
-        public (Vector3 position, Quaternion rotation) StandingPose()
+        public (Vector3 position, Quaternion rotation) StandingPose() => StandingPoseOf(root.position, root.rotation);
+
+        // 与えられたルートの姿勢（placement を足したあと）から、placement の分を引いた、立っていた姿勢。AvatarSeat が、座り始めるときに、
+        // ParentConstraint の At Rest（立っていた姿勢）を決めるのに使う。
+        public (Vector3 position, Quaternion rotation) StandingPoseOf(Vector3 position, Quaternion rotation)
         {
             var yaw = Quaternion.AngleAxis(-applied.w, Vector3.up);
-            return (root.position - baseRotation * new Vector3(applied.x, 0f, applied.z) - Vector3.up * applied.y, yaw * root.rotation);
+            return (position - baseRotation * new Vector3(applied.x, 0f, applied.z) - Vector3.up * applied.y, yaw * rotation);
         }
 
         // いまルートに足している高さ（m。負なら下げている）。AvatarGrounding が、床の高さを決めるのに使う。
         public float AppliedLift => applied.y;
 
-        // このフレームにルートへ足した量（世界の座標の位置と、世界の上向きの軸まわりの角度）。AvatarSeat が、座るアクティビティとの
-        // 遷移の間、ParentConstraint が毎フレーム書き戻す At Rest に足して、この量を失わないようにする。
-        public (Vector3 position, float yaw) LastDelta { get; private set; }
+        // いまルートに足している補正の合計（世界の座標の位置と、世界の上向きの軸まわりの角度）。AvatarSeat が、座るアクティビティとの
+        // 遷移の間、ParentConstraint が毎フレーム書き直すルートの姿勢に足す。
+        public (Vector3 position, float yaw) Offset => (baseRotation * new Vector3(applied.x, 0f, applied.z) + Vector3.up * applied.y, applied.w);
 
         // 確認用に、現在のアクティビティの姿勢を差し替える。
         public AvatarProfile.Placement Override { get; set; }
@@ -72,14 +76,11 @@ namespace SrdCompanion
                 if (hasBed && weight > bedWeight) (bedPlacement, bedOwner, bedWeight) = (placement, a, weight);
             }
             var delta = target - applied;
-            LastDelta = default;
             if (delta != Vector4.zero)
             {
-                var move = baseRotation * new Vector3(delta.x, 0f, delta.z) + Vector3.up * delta.y;
-                root.position += move;
+                root.position += baseRotation * new Vector3(delta.x, 0f, delta.z) + Vector3.up * delta.y;
                 root.rotation = Quaternion.AngleAxis(delta.w, Vector3.up) * root.rotation;
                 applied = target;
-                LastDelta = (move, delta.w);
             }
             UpdateBed(bedPlacement, bedOwner);
         }

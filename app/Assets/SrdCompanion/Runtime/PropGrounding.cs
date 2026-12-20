@@ -8,12 +8,14 @@ namespace SrdCompanion
     // 座るアバターの Hips も同じ高さに来るので、アバターのルートが床のままだと、クッションの底が床から 0.44 m 浮いた
     // （ローカルの再生モードで、クッションの頂点を BakeMesh して最低点 0.438 m を測った）。
     // 床は ELF-MN1 の底面に固定する（オーナーの「床だけは常にelfの底面と一致させろ」）ので、床は動かさず、アバターと家具を下げる。
-    // 下げる量は 2 つの値を、Animator のパラメーター PropBone で混ぜる（Item 87）。
+    // 下げる量は 2 つの値を、Animator のパラメーター PropHips で混ぜる（Item 87）。
     //   PropDrop: クリップが決めた量（Intro の後半と Loop）。Intro の区間を飛ばす遷移（AnimatorBuilder.AddSequence）の間も、
     //             Animator が姿勢と同じ割合で混ぜるので、足が床に入る区間でルートを下げ続けない。
-    //   クッションの骨の高さ（Outro）: 家具の骨が持ち上がった量に合わせて毎フレーム下げる。Outro を分けて PropDrop にする案は、
-    //             遷移の間に Hips が 0.263 → 0.457 → 0.353 m と動き、HipsLift が 0.136 m になったので採らなかった。
-    // 靴が床より下に入る分は、AvatarGrounding が Hips を上げる（これより後に動く）。
+    //   Hips の高さ（Outro）: Outro に入ったフレームの Hips の高さ（座っていた高さ）を目標にし、クリップの Hips がそこへ下がる量だけ、
+    //             下げる量を減らす。増やさない。Hips が上がる Outro の後半（立ち上がり）で、ルートを下げ直さないため。
+    //             PropDrop を Outro の曲線にする案と、Outro を 2 つの状態に分ける案は、遷移の間に Animator が混ぜる muscle の足の高さと、
+    //             直線の PropDrop が合わず、AvatarGrounding が Hips を最大 0.136〜0.31 m 持ち上げたので採らなかった。
+    // 靴が床より下に入る分は、Outro の間は FootGrounding が足の IK で持ち上げ、それ以外は AvatarGrounding が Hips を上げる（どちらもこれより後に動く）。
     [DefaultExecutionOrder(-6)]
     public sealed class PropGrounding : MonoBehaviour
     {
@@ -21,44 +23,55 @@ namespace SrdCompanion
 
         // いまルートを下げている量（m）。床の高さは、この分だけルートの原点より下になる（AvatarGrounding が靴の床を決めるのに使う）。
         public float Lowered => applied;
-        // このフレームにルートへ足した位置（世界の座標）。AvatarSeat が、座るアクティビティとの遷移の間、ParentConstraint が毎フレーム
-        // 書き戻す At Rest に足して、この量を失わないようにする。
-        public Vector3 LastDelta { get; private set; }
+        // 下げる量を Hips の高さで決める割合（0〜1）。1 の間（phone の Outro）、AvatarGrounding は Hips を上げず、FootGrounding が足を持ち上げる。
+        public float HipsMode { get; private set; }
 
         static readonly int DropHash = Animator.StringToHash(AnimatorBuilderNames.PropDropParameter);
-        static readonly int BoneHash = Animator.StringToHash(AnimatorBuilderNames.PropBoneParameter);
+        static readonly int HipsHash = Animator.StringToHash(AnimatorBuilderNames.PropHipsParameter);
 
         Transform root;
-        Transform bone;
+        Transform hips;
         Animator animator;
-        float rest;
-        float limit;
         float applied;
+        // Hips の高さで決める量の状態（ルートの座標）。目標の高さと、前のフレームの量。
+        bool hipsActive;
+        float hipsTarget;
+        float hipsShift;
 
-        // AvatarBootstrap.AvatarReady から受ける。Animator が最初に評価する前なので、骨は家具のプレハブの位置にある。
+        // AvatarBootstrap.AvatarReady から受ける。
         public void Setup(GameObject avatar)
         {
             root = avatar.transform;
             var activity = AvatarProfile.Parse(profile.text).Sequences.FirstOrDefault(a => !string.IsNullOrEmpty(a.groundBone));
-            var path = activity?.groundBone;
-            limit = activity?.loopDrop ?? 0f;
-            bone = path == null ? null : root.Find(path);
-            if (bone == null) return;
+            if (activity == null) return;
             animator = avatar.GetComponent<Animator>();
-            rest = root.InverseTransformPoint(bone.position).y;
-            Debug.Log($"[PropGrounding] 骨 {path}、静止の高さ {rest:F3} m、パラメーター {AnimatorBuilderNames.PropDropParameter}、{AnimatorBuilderNames.PropBoneParameter}");
+            hips = animator.GetBoneTransform(HumanBodyBones.Hips);
+            Debug.Log($"[PropGrounding] アクティビティ {activity.id}、パラメーター {AnimatorBuilderNames.PropDropParameter}、{AnimatorBuilderNames.PropHipsParameter}");
         }
 
         void LateUpdate()
         {
-            LastDelta = Vector3.zero;
-            if (bone == null || animator.runtimeAnimatorController == null) return;
-            // ルートの子の座標で測るので、ルートを下げても値は変わらない。パラメーターもルートの座標の長さなので、箱に合わせた倍率を掛ける。
-            var fromBone = Mathf.Clamp(root.InverseTransformPoint(bone.position).y - rest, 0f, limit);
-            var shift = Mathf.Lerp(Mathf.Max(0f, animator.GetFloat(DropHash)), fromBone, Mathf.Clamp01(animator.GetFloat(BoneHash))) * root.lossyScale.y;
+            if (animator == null || animator.runtimeAnimatorController == null) return;
+            // パラメーターと Hips の高さは、ルートの座標の長さなので、箱に合わせた倍率を掛ける。ルートを下げても、ルートの座標の値は変わらない。
+            var scale = root.lossyScale.y;
+            HipsMode = Mathf.Clamp01(animator.GetFloat(HipsHash));
+            var fromHips = 0f;
+            if (HipsMode > 0f)
+            {
+                // Animator が書いたままの Hips の高さ（AvatarGrounding が上げる前。実行順 -5 より先）。
+                var height = root.InverseTransformPoint(hips.position).y;
+                if (!hipsActive)
+                {
+                    (hipsActive, hipsShift) = (true, applied / scale);
+                    hipsTarget = height - hipsShift;
+                }
+                hipsShift = Mathf.Clamp(height - hipsTarget, 0f, hipsShift);
+                fromHips = hipsShift;
+            }
+            else hipsActive = false;
+            var shift = Mathf.Lerp(Mathf.Max(0f, animator.GetFloat(DropHash)), fromHips, HipsMode) * scale;
             if (Mathf.Approximately(shift, applied)) return;
-            LastDelta = Vector3.up * (applied - shift);
-            root.position += LastDelta;
+            root.position += Vector3.up * (applied - shift);
             applied = shift;
         }
     }

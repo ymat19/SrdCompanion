@@ -19,8 +19,10 @@ namespace SrdCompanion
         [SerializeField] bool hasSeat;
         [SerializeField] AvatarActivity activity;
         // 座るアクティビティと、座らないアクティビティ（phone の向きと高さ、寝る高さ）の間の遷移では、どちらもルートを動かす。
-        // 座らない側の補正は、前のフレームとの差だけをルートに足す（AvatarPlacement、PropGrounding）ので、ParentConstraint が毎フレーム
-        // ルートを書き直すと、足した量が失われた（phone の向き -45 度が、遷移のあと -1 度になった）。この 2 つが足した量を、At Rest に足す。
+        // ParentConstraint は毎フレーム、At Rest と SeatPoint の補間でルートを書き直すので、座らない側の補正（AvatarPlacement と
+        // PropGrounding が前のフレームとの差だけをルートに足す）は、遷移の間は失われる。At Rest に足す案は、補正が重み
+        // （1 - weight）倍で描かれ、位置が重みの 2 乗で動いて、基準の遷移の 2 倍近い速さになったので採らない（Item 87）。
+        // そのため、At Rest は補正を含まない立っていた姿勢にし、ルートの姿勢は、補間のあとに補正の合計を足して、ここで書く。
         [SerializeField] AvatarPlacement placement;
         [SerializeField] PropGrounding propGrounding;
         // 作業のモードの机、椅子、ノートパソコン（VRSuya の Working。アバターのルートの子で、同期レイヤーが動かす）。無いビルドもある。
@@ -33,7 +35,6 @@ namespace SrdCompanion
         ParentConstraint constraint;
         bool colliderOn;
         bool seated;
-        bool releaseNextFrame;
         // 椅子の座面の Collider（SceneBuilder.AddSeatCollider）と、それを足すアバターの VRMSpringBone（エプロンの帯、スカートなど）。
         VRM.VRMSpringBoneColliderGroup seatCollider;
         VRM.VRMSpringBone[] springs;
@@ -70,50 +71,47 @@ namespace SrdCompanion
         void LateUpdate()
         {
             if (constraint == null) return;
-            if (releaseNextFrame)
-            {
-                // weight 0 を前のフレームで書き、Constraint がルートを At Rest に戻したあとで止める。立っている間は Constraint が
-                // ルートに書かないので、今後ルートを動かす処理を足しても上書きしない。
-                constraint.constraintActive = false;
-                releaseNextFrame = false;
-            }
             // seated のアクティビティの Intro へ入る遷移の始まりから、Outro から出る遷移の終わりまで、重みの分だけ座る。
             var weight = 0f;
             foreach (var (a, w) in activity.Weights) if (a.seated) weight += w;
             weight = Mathf.Clamp01(weight);
-            // 座り始めるフレームの量は、Sit が At Rest に写す、ルートの姿勢に入っている。
-            var followOffsets = constraint.constraintActive;
             if (weight > 0f && !seated) Sit();
             else if (weight <= 0f && seated) Stand();
-            if (seated) constraint.weight = weight;
-            if (followOffsets) FollowRootOffsets();
+            if (seated)
+            {
+                constraint.weight = weight;
+                WriteRoot(weight);
+            }
             // 座面の Collider は、座ってタイピングしている Loop の間だけ足す。Intro と Outro の間は、VRSuya の家具のクリップが椅子を
             // 動かす。
             var wantCollider = seated && activity.Current.seated && activity.CurrentPhase == AvatarActivity.Phase.Loop;
             if (wantCollider != colliderOn) SetSeatCollider(wantCollider);
         }
 
-        // AvatarPlacement と PropGrounding が、このフレームにルートへ足した量を、At Rest に足す（立っていた姿勢が、その分だけ動いたことにする）。
-        void FollowRootOffsets()
+        // At Rest（立っていた姿勢）と SeatPoint の間を weight で補間した姿勢（ParentConstraint と同じ。位置は線形、向きは球面線形）に、
+        // AvatarPlacement と PropGrounding の補正の合計を足して、ルートの姿勢にする。補正は重みで薄めない。
+        void WriteRoot(float weight)
         {
-            var move = (placement != null ? placement.LastDelta.position : Vector3.zero) + (propGrounding != null ? propGrounding.LastDelta : Vector3.zero);
-            var yaw = placement != null ? placement.LastDelta.yaw : 0f;
-            if (move == Vector3.zero && yaw == 0f) return;
             var parent = root.parent;
-            constraint.translationAtRest += parent != null ? parent.InverseTransformVector(move) : move;
-            var turn = Quaternion.AngleAxis(yaw, Vector3.up);
-            var local = Quaternion.Euler(constraint.rotationAtRest);
-            constraint.rotationAtRest = (parent != null ? Quaternion.Inverse(parent.rotation) * turn * parent.rotation * local : turn * local).eulerAngles;
+            var restPosition = parent != null ? parent.TransformPoint(constraint.translationAtRest) : constraint.translationAtRest;
+            var restRotation = (parent != null ? parent.rotation : Quaternion.identity) * Quaternion.Euler(constraint.rotationAtRest);
+            var position = Vector3.Lerp(restPosition, seatPoint.position, weight);
+            var rotation = Quaternion.Slerp(restRotation, seatPoint.rotation, weight);
+            var (move, yaw) = placement != null ? placement.Offset : (Vector3.zero, 0f);
+            position += move - Vector3.up * (propGrounding != null ? propGrounding.Lowered : 0f);
+            root.SetPositionAndRotation(position, Quaternion.AngleAxis(yaw, Vector3.up) * rotation);
         }
 
         void Sit()
         {
-            // Unity の文書のとおり、At Rest は local space の値。
-            constraint.translationAtRest = root.localPosition;
-            constraint.rotationAtRest = root.localRotation.eulerAngles;
+            // 立っていた姿勢は、AvatarPlacement と PropGrounding が足した補正を除いた姿勢。Unity の文書のとおり、At Rest は local space の値。
+            var (position, rotation) = placement != null ? placement.StandingPoseOf(root.position, root.rotation) : (root.position, root.rotation);
+            position += Vector3.up * (propGrounding != null ? propGrounding.Lowered : 0f);
+            var parent = root.parent;
+            constraint.translationAtRest = parent != null ? parent.InverseTransformPoint(position) : position;
+            constraint.rotationAtRest = (parent != null ? Quaternion.Inverse(parent.rotation) * rotation : rotation).eulerAngles;
             constraint.weight = 0f;
             constraint.constraintActive = true;
-            releaseNextFrame = false;
             seated = true;
         }
 
@@ -133,8 +131,11 @@ namespace SrdCompanion
 
         void Stand()
         {
+            // 立つフレームで、補正を足した立っていた姿勢をルートに書いてから、Constraint を止める。Constraint は、前のフレームの weight でルートを
+            // 書き直し済みで、止めたあとはルートに書かない。立っている間は、AvatarPlacement と PropGrounding が足した量が、そのまま残る。
+            WriteRoot(0f);
             constraint.weight = 0f;
-            releaseNextFrame = true;
+            constraint.constraintActive = false;
             seated = false;
             SetSeatCollider(false);
         }

@@ -38,7 +38,7 @@ namespace SrdCompanion.Editor
             if (profile.Sequences.Any(a => !string.IsNullOrEmpty(a.groundBone)))
             {
                 controller.AddParameter(AnimatorBuilderNames.PropDropParameter, AnimatorControllerParameterType.Float);
-                controller.AddParameter(AnimatorBuilderNames.PropBoneParameter, AnimatorControllerParameterType.Float);
+                controller.AddParameter(AnimatorBuilderNames.PropHipsParameter, AnimatorControllerParameterType.Float);
             }
 
             // ベースのレイヤー: 立っている待機のクリップ、Intro と Loop と Outro のあるアクティビティ、加算でない身振り
@@ -483,12 +483,31 @@ namespace SrdCompanion.Editor
             var standDifference = idles.SelectMany((a, i) => idles.Skip(i + 1).Select(b => Difference(a, b))).DefaultIfEmpty(0f).Max();
             var speed = standDifference / FadeLength;
             Debug.Log($"[AnimatorBuilder] 遷移の長さの上限の速さ: 待機のクリップ同士の差の最大 {standDifference:F3} を {FadeLength} 秒で混ぜる = {speed:F3}/秒");
-            float Decide(string label, float original, float difference)
+            // ルートの動きの上限の速さ。stand との間の遷移のうち、オーナーから報告の無いものの速さにした（Item 87 の設計書 7.1 節）。
+            // 位置（lift、x、z）は stand → sleep の Intro（lift 0.46 m を enter 0.5 秒）、向きは stand → work の Intro（45 度を 0.5 秒）。
+            const float RootSpeed = 0.92f;
+            const float YawSpeed = 90f;
+            float Decide(string label, float original, float difference, (Vector3 position, float yaw) from, (Vector3 position, float yaw) to)
             {
-                var decided = speed > 0f ? Mathf.Max(original, difference / speed) : original;
-                Debug.Log($"[AnimatorBuilder] 遷移の長さ {label}: {decided:F3} 秒（IMERIS.json {original:F3} 秒、姿勢の差 {difference:F3}）");
+                var terms = new[]
+                {
+                    ("IMERIS.json", original),
+                    ("姿勢の差", speed > 0f ? difference / speed : 0f),
+                    ("ルートの位置の差", (to.position - from.position).magnitude / RootSpeed),
+                    ("ルートの向きの差", Mathf.Abs(Mathf.DeltaAngle(from.yaw, to.yaw)) / YawSpeed),
+                };
+                var (name, decided) = terms.Aggregate((a, b) => b.Item2 > a.Item2 ? b : a);
+                Debug.Log($"[AnimatorBuilder] 遷移の長さ {label}: {decided:F3} 秒（決めた項: {name}。IMERIS.json {original:F3} 秒、姿勢の差 {difference:F3}、"
+                    + $"ルートの位置の差 {(to.position - from.position).magnitude:F3} m、向きの差 {Mathf.Abs(Mathf.DeltaAngle(from.yaw, to.yaw)):F1} 度）");
                 return decided;
             }
+            // アクティビティの、Loop の間のルートの姿勢（立っていた姿勢からの差。位置は x、lift、z）。座るアクティビティは SeatPoint の向きにする
+            // （SceneBuilder.AddSeatPoint。位置は立っていた位置に重ねる）。
+            (Vector3 position, float yaw) RootPose(AvatarProfile.Activity activity) =>
+                activity == null ? (Vector3.zero, 0f)
+                : activity.seated ? (Vector3.zero, 90f - SceneBuilder.SeatTurnTowardViewer)
+                : activity.placement == null ? (Vector3.zero, 0f)
+                : (new Vector3(activity.placement.x, activity.placement.lift, activity.placement.z), activity.placement.yaw);
             var introFirst = new Dictionary<AvatarProfile.Activity, Dictionary<string, float>>();
             var outroLast = new Dictionary<AvatarProfile.Activity, Dictionary<string, float>>();
             foreach (var activity in profile.Sequences)
@@ -499,14 +518,14 @@ namespace SrdCompanion.Editor
             foreach (var activity in profile.Sequences)
             {
                 var enter = standing.Max(s => Difference(s.pose, introFirst[activity]));
-                result.Enters[activity] = Decide($"待機・身振り → {activity.id} の Intro（enter）", activity.transitions.enter, enter);
+                result.Enters[activity] = Decide($"待機・身振り → {activity.id} の Intro（enter）", activity.transitions.enter, enter, RootPose(null), RootPose(activity));
                 var blendOut = standing.Max(s => Difference(outroLast[activity], s.pose));
-                result.BlendOuts[activity] = Decide($"{activity.id} の Outro → 待機・身振り（outroBlendOut）", activity.transitions.outroBlendOut, blendOut);
+                result.BlendOuts[activity] = Decide($"{activity.id} の Outro → 待機・身振り（outroBlendOut）", activity.transitions.outroBlendOut, blendOut, RootPose(activity), RootPose(null));
             }
             var nextIntros = new Dictionary<(AvatarProfile.Activity, AvatarProfile.Activity), float>();
             foreach (var from in profile.Sequences)
                 foreach (var to in profile.Sequences.Where(a => a != from))
-                    nextIntros[(from, to)] = Decide($"{from.id} の Outro → {to.id} の Intro（outroToNextIntro）", from.transitions.outroToNextIntro, Difference(outroLast[from], introFirst[to]));
+                    nextIntros[(from, to)] = Decide($"{from.id} の Outro → {to.id} の Intro（outroToNextIntro）", from.transitions.outroToNextIntro, Difference(outroLast[from], introFirst[to]), RootPose(from), RootPose(to));
             result.NextIntro = (from, to) => nextIntros[(from, to)];
             return result;
         }
@@ -595,7 +614,7 @@ namespace SrdCompanion.Editor
             }
             else intro.motion = introClip;
             var outroClip = ActionClip(activity, activity.OutroClip);
-            // Outro は PropBone を 1 にして、クッションの骨の高さで下げる量を決める。
+            // Outro は PropHips を 1 にして、クリップの Hips の高さで下げる量を決める（PropGrounding）。
             outro.motion = grounded ? Segment(outroClip, 0f, 1f, activity.loopDrop, 1f, true) : outroClip;
             loop.motion = grounded ? Segment(ActionClip(activity, activity.loop), 0f, 1f, activity.loopDrop, 0f) : ActionClip(activity, activity.loop);
             sub.defaultState = intro;
@@ -651,7 +670,7 @@ namespace SrdCompanion.Editor
                 AnimationUtility.SetEditorCurve(copy, EditorCurveBinding.FloatCurve("", typeof(Animator), AnimatorBuilderNames.PropDropParameter),
                     fadeDrop ? FadeOut(drop.Value, t1 - t0) : AnimationCurve.Constant(0f, t1 - t0, drop.Value));
             if (bone.HasValue)
-                AnimationUtility.SetEditorCurve(copy, EditorCurveBinding.FloatCurve("", typeof(Animator), AnimatorBuilderNames.PropBoneParameter),
+                AnimationUtility.SetEditorCurve(copy, EditorCurveBinding.FloatCurve("", typeof(Animator), AnimatorBuilderNames.PropHipsParameter),
                     AnimationCurve.Constant(0f, t1 - t0, bone.Value));
             var settings = AnimationUtility.GetAnimationClipSettings(copy);
             settings.startTime = 0f;
@@ -665,8 +684,8 @@ namespace SrdCompanion.Editor
             return copies[key] = copy;
         }
 
-        // 値を 0.35 秒保ち、0.6 秒までに 0 へ下げる曲線。Outro の PropDrop。Outro は PropBone が 1 で、下げる量はクッションの骨で
-        // 決まる。Loop から Outro への遷移（0.3 秒）の間は、Animator が PropDrop と PropBone を混ぜるので、遷移の間 PropDrop を
+        // 値を 0.35 秒保ち、0.6 秒までに 0 へ下げる曲線。Outro の PropDrop。Outro は PropHips が 1 で、下げる量はクリップの Hips の高さで
+        // 決まる。Loop から Outro への遷移（0.3 秒）の間は、Animator が PropDrop と PropHips を混ぜるので、遷移の間 PropDrop を
         // Loop と同じ値にして、下げる量を保つ。0 に戻すのは、次に phone へ入るとき、PropDrop の値が残らないようにするため。
         static AnimationCurve FadeOut(float value, float length)
         {

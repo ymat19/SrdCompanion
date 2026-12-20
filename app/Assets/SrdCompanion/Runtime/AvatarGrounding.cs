@@ -48,7 +48,9 @@ namespace SrdCompanion
             public bool[] HandRight;
             // 頂点ごとに、床と比べない BlendShape（AvatarProfile.groundIgnoreShapes）が動かす頂点か。空なら全部 false。
             public bool[] Ignore;
+            // 脚と足の頂点の最低点と、全部の頂点の最低点（どちらも、ルートの座標）。
             public float Lowest = float.PositiveInfinity;
+            public float LowestAll = float.PositiveInfinity;
             public float HandLeftLowest = float.PositiveInfinity;
             public float HandRightLowest = float.PositiveInfinity;
         }
@@ -59,11 +61,17 @@ namespace SrdCompanion
         public float HandRightLowest { get; private set; } = float.PositiveInfinity;
         // いまのフレームで Hips を上げた量と、床の高さ（アバターのルートの座標）。
         public float HipsLift { get; private set; }
+        // 足が床より下に入る量（Hips を上げる前。ルートの座標）と、左右の足の靴の最低点（Hips を上げる前。ルートの座標）。
+        public float Deficit { get; private set; }
+        public float FootLeftLowest { get; private set; } = float.PositiveInfinity;
+        public float FootRightLowest { get; private set; } = float.PositiveInfinity;
         public float Floor { get; private set; }
 
         Transform root;
         Transform hips;
         SkinnedMeshRenderer[] shoes = System.Array.Empty<SkinnedMeshRenderer>();
+        // 靴の頂点ごとに、左足か右足の骨（UpperLeg の下）に付くか。FootGrounding が、足ごとの靴の最低点に使う。
+        readonly System.Collections.Generic.Dictionary<SkinnedMeshRenderer, (bool[] left, bool[] right)> shoeSides = new();
         Part[] parts = System.Array.Empty<Part>();
         int next;
         Mesh baked;
@@ -87,6 +95,8 @@ namespace SrdCompanion
             var rightHand = animator.GetBoneTransform(HumanBodyBones.RightHand);
             var settings = AvatarProfile.Parse(profile.text);
             var withHead = settings.groundWithHead;
+            var leftLeg = animator.GetBoneTransform(HumanBodyBones.LeftUpperLeg);
+            var rightLeg = animator.GetBoneTransform(HumanBodyBones.RightUpperLeg);
             var found = new List<SkinnedMeshRenderer>();
             var others = new List<Part>();
             foreach (var renderer in avatar.GetComponentsInChildren<SkinnedMeshRenderer>(true))
@@ -99,6 +109,7 @@ namespace SrdCompanion
                 if (tops.Length > 0 && onFeet > ShoeShare * tops.Length)
                 {
                     found.Add(renderer);
+                    shoeSides[renderer] = (tops.Select(t => t != null && leftLeg != null && t.IsChildOf(leftLeg)).ToArray(), tops.Select(t => t != null && rightLeg != null && t.IsChildOf(rightLeg)).ToArray());
                     continue;
                 }
                 // VRM のメッシュは、Humanoid の骨に付く。家具（クッション、抱き枕、机と椅子）の骨は Humanoid ではない。
@@ -148,28 +159,37 @@ namespace SrdCompanion
             }).ToArray();
         }
 
-        float Lowest(SkinnedMeshRenderer renderer)
+        // 靴の最低点（ルートの座標）。左右の足ごとの最低点も、同時に求める。
+        float Lowest(SkinnedMeshRenderer renderer, ref float left, ref float right)
         {
             renderer.BakeMesh(baked, true);
             baked.GetVertices(vertices);
             var toRoot = root.worldToLocalMatrix * renderer.transform.localToWorldMatrix;
+            var (isLeft, isRight) = shoeSides[renderer];
             var lowest = float.PositiveInfinity;
-            for (var i = 0; i < vertices.Count; i++) lowest = Mathf.Min(lowest, toRoot.MultiplyPoint3x4(vertices[i]).y);
+            for (var i = 0; i < vertices.Count; i++)
+            {
+                var y = toRoot.MultiplyPoint3x4(vertices[i]).y;
+                lowest = Mathf.Min(lowest, y);
+                if (isLeft[i]) left = Mathf.Min(left, y);
+                if (isRight[i]) right = Mathf.Min(right, y);
+            }
             return lowest;
         }
 
-        // 体と服のメッシュ 1 つの最低点。all なら全部の頂点、そうでなければ脚と足の頂点だけ。手の指先の最低点も、同時に求める。
-        void Measure(Part part, bool all)
+        // 体と服のメッシュ 1 つの最低点（脚と足の頂点だけと、全部の頂点の 2 つ）。手の指先の最低点も、同時に求める。
+        void Measure(Part part)
         {
             part.Renderer.BakeMesh(baked, true);
             baked.GetVertices(vertices);
             var toRoot = root.worldToLocalMatrix * part.Renderer.transform.localToWorldMatrix;
-            (part.Lowest, part.HandLeftLowest, part.HandRightLowest) = (float.PositiveInfinity, float.PositiveInfinity, float.PositiveInfinity);
+            (part.Lowest, part.LowestAll, part.HandLeftLowest, part.HandRightLowest) = (float.PositiveInfinity, float.PositiveInfinity, float.PositiveInfinity, float.PositiveInfinity);
             for (var i = 0; i < vertices.Count; i++)
             {
                 if (part.Ignore[i]) continue;
                 var y = toRoot.MultiplyPoint3x4(vertices[i]).y;
-                if (all || part.Leg[i]) part.Lowest = Mathf.Min(part.Lowest, y);
+                part.LowestAll = Mathf.Min(part.LowestAll, y);
+                if (part.Leg[i]) part.Lowest = Mathf.Min(part.Lowest, y);
                 if (part.HandLeft[i]) part.HandLeftLowest = Mathf.Min(part.HandLeftLowest, y);
                 if (part.HandRight[i]) part.HandRightLowest = Mathf.Min(part.HandRightLowest, y);
             }
@@ -177,13 +197,17 @@ namespace SrdCompanion
 
         static bool Visible(SkinnedMeshRenderer renderer) => renderer.enabled && renderer.gameObject.activeInHierarchy;
 
+        static void Reset(Part part) =>
+            (part.Lowest, part.LowestAll, part.HandLeftLowest, part.HandRightLowest) = (float.PositiveInfinity, float.PositiveInfinity, float.PositiveInfinity, float.PositiveInfinity);
+
         void LateUpdate()
         {
             if (hips == null) return;
-            var lowest = float.PositiveInfinity;
+            var shoeLowest = float.PositiveInfinity;
+            var (shoeLeft, shoeRight) = (float.PositiveInfinity, float.PositiveInfinity);
             // 着ていない服の靴（表示していない Renderer）は数えない。
             foreach (var renderer in shoes)
-                if (Visible(renderer)) lowest = Mathf.Min(lowest, Lowest(renderer));
+                if (Visible(renderer)) shoeLowest = Mathf.Min(shoeLowest, Lowest(renderer, ref shoeLeft, ref shoeRight));
             var lying = activity != null && activity.Ready && activity.Current.lying;
             // 立つ、座る、歩くの Loop の間は、靴だけを見る（体と服は、靴より下へ出ない）。座る途中と立ち上がる途中（Intro と Outro）は、
             // 体と服を毎フレーム全部測る（1 フレームおきに測ると、靴下が 6 cm 入る瞬間を見逃した）。横になる Loop は、ほとんど動かないので、
@@ -191,29 +215,42 @@ namespace SrdCompanion
             var moving = activity != null && activity.Ready && activity.CurrentPhase != AvatarActivity.Phase.Loop;
             var count = moving ? parts.Length : lying ? PartsPerFrame : 0;
             if (count == 0)
-                foreach (var part in parts)
-                    (part.Lowest, part.HandLeftLowest, part.HandRightLowest) = (float.PositiveInfinity, float.PositiveInfinity, float.PositiveInfinity);
+                foreach (var part in parts) Reset(part);
             for (int measured = 0, tries = 0; measured < count && tries < parts.Length; tries++)
             {
                 var part = parts[next];
                 next = (next + 1) % parts.Length;
-                if (!Visible(part.Renderer)) (part.Lowest, part.HandLeftLowest, part.HandRightLowest) = (float.PositiveInfinity, float.PositiveInfinity, float.PositiveInfinity);
+                if (!Visible(part.Renderer)) Reset(part);
                 else
                 {
-                    Measure(part, lying);
+                    Measure(part);
                     measured++;
                 }
             }
             (HandLeftLowest, HandRightLowest) = (float.PositiveInfinity, float.PositiveInfinity);
+            var legLowest = shoeLowest;
+            var allLowest = shoeLowest;
             foreach (var part in parts)
             {
                 if (!Visible(part.Renderer)) continue;
-                lowest = Mathf.Min(lowest, part.Lowest);
+                legLowest = Mathf.Min(legLowest, part.Lowest);
+                allLowest = Mathf.Min(allLowest, part.LowestAll);
                 HandLeftLowest = Mathf.Min(HandLeftLowest, part.HandLeftLowest);
                 HandRightLowest = Mathf.Min(HandRightLowest, part.HandRightLowest);
             }
             Floor = ((propGrounding != null ? propGrounding.Lowered : 0f) + (placement != null ? Mathf.Max(0f, -placement.AppliedLift) : 0f)) / root.lossyScale.y + Clearance;
-            HipsLift = Mathf.Max(0f, Floor - lowest);
+            // 横になるアクティビティの重み。遷移の間は、全部の頂点で求めた量と、脚の頂点で求めた量を、この重みで混ぜる。重みを使わずに
+            // Current が替わった 1 フレームで切り替えると、脚以外の頂点が床より下にある姿勢から移るとき（寝落ちゲームから寝る）、HipsLift が
+            // 1 フレームで 0.17 m 跳ねた（Item 87 の設計書 7.3 節）。
+            var lyingWeight = 0f;
+            if (activity != null && activity.Ready)
+                foreach (var (a, w) in activity.Weights) if (a.lying) lyingWeight += w;
+            lyingWeight = Mathf.Clamp01(lyingWeight);
+            Deficit = lyingWeight * Mathf.Max(0f, Floor - allLowest) + (1f - lyingWeight) * Mathf.Max(0f, Floor - legLowest);
+            (FootLeftLowest, FootRightLowest) = (shoeLeft, shoeRight);
+            // phone の Outro の間は、Hips を上げずに、足の IK（FootGrounding）が足を持ち上げる。Hips を上げると、Outro でクリップが
+            // 下げる Hips が、世界の座標で 0.28 m から 0.57 m まで跳ねた（Item 87 の設計書 6.3.4 節）。
+            HipsLift = Deficit * (1f - (propGrounding != null ? propGrounding.HipsMode : 0f));
             if (HipsLift > 0f) hips.position += root.TransformVector(Vector3.up * HipsLift);
         }
 
