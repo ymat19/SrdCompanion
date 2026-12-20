@@ -121,6 +121,8 @@ namespace SrdCompanion
         Icon muteIcon;
         Text muteLabel;
         Icon soundIcon;
+        FloatingActionButton muteButton;
+        FloatingActionButton soundButton;
         Text soundLabel;
         bool soundOff;
         Rect appliedSafeArea;
@@ -170,6 +172,15 @@ namespace SrdCompanion
             var voice = voiceList.voices.FirstOrDefault(v => v.id == saved) ?? voiceList.voices.First(v => v.id == voiceList.defaultVoice);
             synthesizer.VoiceId = voice.id;
             Debug.Log($"[Voice] 選んでいる声: {voice.id}（{voice.name}）{(saved == voice.id ? "" : "。保存が無いか一覧に無いので既定")}");
+            // 自分から話す発話、リマインダー、ポモドーロの合図の返答は、試し聞きの最中でも始まる（どれも Idling かだけを見る）。
+            // 返答が始まると Say の StopSpeech が試し聞きの再生を止めるので、その前に出力を保存した設定に戻し、返答がスピーカーオフで鳴らないようにする。
+            var speech = aiAvatar.ModelController.SpeechController;
+            var previousSayStart = speech.OnSayStart;
+            speech.OnSayStart = (voice, token) =>
+            {
+                ApplySoundOff();
+                previousSayStart?.Invoke(voice, token);
+            };
             State.Changed += Render;
             listener.NativeEventReceived += Receive;
             // Item 84: 返答を止めたら、聞いた範囲と取り消した発言を、次の要求の metadata でバックエンドに知らせる。
@@ -565,11 +576,15 @@ namespace SrdCompanion
             var mute = DockButton("microphone", "ミュート", ToggleMute, false);
             muteIcon = mute.Q<Icon>();
             muteLabel = mute.Q<Text>();
+            muteButton = mute.Q<FloatingActionButton>();
+            muteButton.EnableInClassList(OnClass, muted);
             LogMuteButtonEvents(mute.Q<FloatingActionButton>());
             row.Add(mute);
             var sound = DockButton(soundOff ? "speaker-slash" : "speaker-high", soundOff ? "スピーカーオフ" : "スピーカー", ToggleSoundOff, false);
             soundIcon = sound.Q<Icon>();
             soundLabel = sound.Q<Text>();
+            soundButton = sound.Q<FloatingActionButton>();
+            soundButton.EnableInClassList(OnClass, soundOff);
             row.Add(sound);
             row.Add(DockButton("x", "止める", () =>
             {
@@ -605,9 +620,12 @@ namespace SrdCompanion
             listener.SetMuted(muted);
             muteIcon.iconName = muted ? "microphone-slash" : "microphone";
             muteLabel.text = muted ? "ミュート中" : "ミュート";
+            muteButton.EnableInClassList(OnClass, muted);
             Render();
         }
 
+        // 有効にしたボタンは、地の色を白に反転する（iOS の電話の通話中の画面で、ミュートとスピーカーがオンのボタン）。
+        const string OnClass = "companion-dock__on";
         const string SoundOffPrefsKey = "SrdCompanion.SoundOff";
 
         // 音を出さない間も、会話、吹き出し、リップシンク、割り込みは変えない。uLipSync（リップシンクの既製品）の outputSoundGain を
@@ -631,6 +649,7 @@ namespace SrdCompanion
             ApplySoundOff();
             soundIcon.iconName = soundOff ? "speaker-slash" : "speaker-high";
             soundLabel.text = soundOff ? "スピーカーオフ" : "スピーカー";
+            soundButton.EnableInClassList(OnClass, soundOff);
             Debug.Log($"[CompanionScreen] 音を出さない: {soundOff}（outputSoundGain {aiAvatar.GetComponent<uLipSync.uLipSync>()?.outputSoundGain}、接続 {displayConnected}）");
         }
 

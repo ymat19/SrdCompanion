@@ -275,3 +275,12 @@
     height: var(--appui-sizing-800);
     --unity-image-tint-color: var(--appui-foregrounds-100);
 }
+
+/* 有効にしたボタン（ミュート中、スピーカーオフ）は、地を白、記号を黒にする（iOS の電話の通話中の画面で、オンのボタンの地の色を反転する）。 */
+.companion-dock__on {
+    background-color: var(--appui-color-white);
+}
+
+.companion-dock__on .appui-icon {
+    --unity-image-tint-color: var(--appui-color-black);
+}
