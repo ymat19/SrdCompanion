@@ -144,7 +144,8 @@ namespace SrdCompanion
             // 求めるので、game のようにルートを placement の lift で下げ、足を前へ投げ出すと、bounds は床の下の Hips の真下に残り、
             // 足を含まない。端末の画面のカメラは足を画面の下端に収めるので、床の下の bounds が視野の外になり、靴が視錐台カリングで
             // 描かれなかった。game の Loop で全 Renderer を測ると、靴のほかに、足首の accessory も bounds が視錐台の外だった（Item 88）。
-            // これらは、ここで毎フレーム BakeMesh しているので、増える処理は bounds の計算だけである。
+            // 毎フレーム BakeMesh するのは靴だけで、体と服は座る途中、立ち上がる途中、横になる Loop でしか測らない。そのため、体と服には、
+            // 毎フレームの bounds の計算が新しく増える（顔の Body の 11,370 頂点を含む）。増える時間は測っていない。
             foreach (var shoe in shoes) shoe.updateWhenOffscreen = true;
             foreach (var part in parts) part.Renderer.updateWhenOffscreen = true;
             baked = new Mesh();
