@@ -200,7 +200,7 @@ namespace SrdCompanion.Editor
             UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, toggles.Setup);
             UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, lookAt.Setup);
             var touch = avatar.AddComponent<AvatarTouch>();
-            Set(touch, ("modelController", modelController), ("activity", activity), ("screenCamera", camera));
+            Set(touch, ("modelController", modelController), ("activity", activity), ("routine", routine), ("doze", doze), ("screenCamera", camera));
             Set(screen, ("avatarTouch", touch));
             UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, touch.Setup);
             var headPitch = avatar.AddComponent<AvatarHeadPitch>();

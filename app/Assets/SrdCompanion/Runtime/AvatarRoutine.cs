@@ -152,6 +152,7 @@ namespace SrdCompanion
             }
             activity.Changed.AddListener(UpdateFace);
             doze.Changed.AddListener(UpdateFace);
+            doze.SleepRequested.AddListener(MoveToSleep);
             ready = true;
             Debug.Log($"[AvatarRoutine] ふだんの候補 {settings.everyday.Length} 件（{string.Join("、", settings.everyday.Select(e => $"{e.id} 重み {e.dayWeight}/{e.nightWeight} {e.minMinutes:F1}〜{e.maxMinutes:F1} 分"))}）。"
                 + (PomodoroActive ? $"ポモドーロ中（フェーズ {phaseIndex} {phaseKind}、残り {phaseLeft:F0} 秒）、{current}" : $"{current}、残り {remaining:F0} 秒から"));
@@ -182,7 +183,7 @@ namespace SrdCompanion
             }
             if (!running) return;
             var def = settings.activities.FirstOrDefault(a => a.id == current);
-            doze.Tick(Time.deltaTime, activity.CurrentPhase == AvatarActivity.Phase.Loop && activity.Is(current), def != null && def.doze && !Focusing);
+            doze.Tick(Time.deltaTime, activity.CurrentPhase == AvatarActivity.Phase.Loop && activity.Is(current), def != null && def.doze && !Focusing, def != null && def.dozeToSleep);
             if (PomodoroActive) return;
             // Time.deltaTime は Time.maximumDeltaTime で頭打ちになるので、バックグラウンドと端末のロックの間の時間は数えない。
             remaining -= Time.deltaTime;
@@ -224,6 +225,22 @@ namespace SrdCompanion
                 point -= weights[i];
             }
             return weights.Length - 1;
+        }
+
+        // うとうとが Deep に入る時刻に、手で物を持ち続けるアクティビティ（dozeToSleep）を終え、次を sleep にする。Animator は、
+        // phone の Outro から sleep の Intro へ直接遷移する（Item 87）。長さは、sleep の抽選と同じ範囲から引く。
+        void MoveToSleep()
+        {
+            var sleep = settings.everyday.FirstOrDefault(e => e.id == "sleep");
+            if (sleep == null) return;
+            var night = quiet.Now();
+            var (min, max) = night && sleep.nightMaxMinutes > 0f ? (sleep.nightMinMinutes, sleep.nightMaxMinutes) : (sleep.minMinutes, sleep.maxMinutes);
+            current = sleep.Pick();
+            remaining = fixedSeconds > 0f ? fixedSeconds : UnityEngine.Random.Range(min, Mathf.Max(min, max)) * 60f;
+            PlanDoze(remaining);
+            Save();
+            Debug.Log($"[AvatarRoutine] うとうとが深くなったので、{current} へ移る（{remaining / 60f:F1} 分）");
+            Apply();
         }
 
         void PlanDoze(float seconds)
@@ -406,12 +423,21 @@ namespace SrdCompanion
         // 目を閉じるためである。
         void UpdateFace()
         {
-            var want = doze.Dozing ? doze.Face : activity.CurrentPhase == AvatarActivity.Phase.Loop ? activity.Current.loopFace : null;
-            if (string.IsNullOrEmpty(want)) want = null;
+            var want = RestingFace;
             if (want == face) return;
             face = want;
             modelController.FaceController.SetFace(new List<FaceExpression> { face == null ? new FaceExpression("Neutral", 0f, string.Empty) : new FaceExpression(face, float.MaxValue, string.Empty) });
             Debug.Log($"[AvatarRoutine] 表情: {face ?? "Neutral"}");
+        }
+
+        // いま出すべき表情。AvatarTouch が、反応の表情が終わったあとに戻す先にも使う（タップで寝顔が外れたままになる不具合、Item 88）。
+        public string RestingFace
+        {
+            get
+            {
+                var want = doze.Face ?? (activity.CurrentPhase == AvatarActivity.Phase.Loop ? activity.Current.loopFace : null);
+                return string.IsNullOrEmpty(want) ? null : want;
+            }
         }
 
         // 夜（QuietHours）の判定。時間帯を出るたびに、境目の幅を引き直す。

@@ -27,6 +27,7 @@
       "outroObject": "Assets/VRSuya/AFK/Animation/Working/VRSuya_AFK_Working_Outro_Object.anim",
       "props": ["Working"],
       "doze": true,
+      "dozeToSleep": true,
       "seated": true,
       "releaseLookAt": true,
       "framing": { "width": 2.5, "top": 0.98 },
@@ -100,6 +101,7 @@
         }
       ],
       "doze": true,
+      "dozeToSleep": true,
       "releaseLookAt": true,
       "groundBone": "Offset/BeanBag/Armature/BeanBag_Root",
       "loopDrop": 0.438,

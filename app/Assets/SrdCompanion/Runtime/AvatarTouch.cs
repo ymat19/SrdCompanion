@@ -14,6 +14,8 @@ namespace SrdCompanion
     {
         [SerializeField] ModelController modelController;
         [SerializeField] AvatarActivity activity;
+        [SerializeField] AvatarRoutine routine;
+        [SerializeField] AvatarDoze doze;
         [SerializeField] Camera screenCamera;
         // 反応のあとに、次のタップを受ける間隔（秒）。連打で身振りを頭から切り替え続けない。
         [SerializeField] float cooldown = 2f;
@@ -69,11 +71,23 @@ namespace SrdCompanion
                 return false;
             }
             nextAt = Time.time + cooldown;
+            // 寝ている相手には、身振りも表情も返さず、寝顔のまま寝かせておく（話しかけたときは、finishOnWake で起きる）。
+            if (activity.Is("sleep") && activity.CurrentPhase == AvatarActivity.Phase.Loop)
+            {
+                Debug.Log($"[AvatarTouch] {(head ? "頭" : "体")}に触れたが、寝ているので反応しない");
+                return true;
+            }
+            // うとうとの間は、起こしてから反応する（話しかけたときと同じ）。
+            doze.Wake();
             // 立っている間は、頭なら shy（全身）、体なら surprise（加算のレイヤー）。机や床で続けているアクティビティは、全身の
             // 身振りで中断せず、加算のレイヤーの laugh（頭）と surprise（体）だけを重ねる。
             var gesture = head ? (activity.Is("stand") ? "shy" : "laugh") : "surprise";
             var face = head ? "Niko" : "Surprised";
-            modelController.FaceController.SetFace(new List<FaceExpression> { new FaceExpression(face, 2.5f) });
+            // 反応の表情が終わったら、アクティビティの表情に戻す。戻さないと、FaceController が Neutral に戻し、寝顔が外れる。
+            var faces = new List<FaceExpression> { new FaceExpression(face, 2.5f) };
+            var resting = routine.RestingFace;
+            if (resting != null) faces.Add(new FaceExpression(resting, float.MaxValue, string.Empty));
+            modelController.FaceController.SetFace(faces);
             var animation = modelController.GetRegisteredAnimation(gesture);
             // 加算のレイヤーの身振りは BaseParam を 0（待機）で登録している。ModelController.UpdateAnimation はそのまま BaseParam に書くので、
             // アクティビティの間は、いまの値で書き直す。0 のままだと、Loop から Outro へ遷移して立ち上がる（AnimatorBuilder）。

@@ -17,10 +17,13 @@ namespace SrdCompanion
 
         // 状態が替わったフレームで 1 回呼ぶ。AvatarRoutine が表情（emotion_zzZ）を出し入れする。
         public UnityEvent Changed = new();
+        // Light が Deep へ進む時刻に、Tick の toSleep が true だったとき、Wake を呼んでから 1 回呼ぶ。AvatarRoutine が sleep へ移る。
+        public UnityEvent SleepRequested = new();
 
         public State Current { get; private set; } = State.Awake;
         public bool Dozing => Current == State.Light || Current == State.Deep;
-        public string Face => Dozing ? settings.face : null;
+        // zzZ は、Deep で目を閉じきってから出す。Light の Doze レイヤーのクリップは、ウィンク２などを 25 までしか閉じない（Item 88）。
+        public string Face => Current == State.Deep && deepFaceShown ? settings.face : null;
 
         AvatarProfile.Doze settings;
         Animator animator;
@@ -30,6 +33,7 @@ namespace SrdCompanion
         float elapsed;
         float deepAt;
         float stateTime;
+        bool deepFaceShown;
         // CrossFade の長さ。VRSuya の Animator Controller の表情の遷移（0.5 秒前後）に合わせる。
         const float FadeSeconds = 0.5f;
         // WakeUp の長さ（VRSuya_Suyasuya_Animation_*_WakeUp.anim は 3.1 秒）。
@@ -54,7 +58,7 @@ namespace SrdCompanion
         }
 
         // 会話の無い間（Sleep のモード）に毎フレーム呼ぶ。loop は、座っているアクティビティの Loop の間か。
-        public void Tick(float deltaTime, bool loop, bool allowed)
+        public void Tick(float deltaTime, bool loop, bool allowed, bool toSleep)
         {
             if (layer < 0) return;
             switch (Current)
@@ -66,7 +70,13 @@ namespace SrdCompanion
                     break;
                 case State.Light:
                     stateTime += deltaTime;
-                    if (stateTime >= deepAt) Enter(State.Deep);
+                    if (stateTime < deepAt) break;
+                    if (toSleep)
+                    {
+                        Wake();
+                        SleepRequested.Invoke();
+                    }
+                    else Enter(State.Deep);
                     break;
             }
         }
@@ -80,7 +90,18 @@ namespace SrdCompanion
         const float BlendOutSeconds = 0.15f;
         void Update()
         {
-            if (layer < 0 || Current != State.Waking) return;
+            if (layer < 0) return;
+            // Deep の CrossFade（FadeSeconds）が終わってから zzZ を出す。測定では、Deep に入ってからウィンク２が 99 になるまで 0.47 秒
+            // かかる。先に出すと、VRMFaceExpressionProxy の smoothTime（0.2 秒）で zzZ だけが先に出きる。
+            if (Current == State.Deep && !deepFaceShown)
+            {
+                stateTime += Time.deltaTime;
+                if (stateTime < FadeSeconds) return;
+                deepFaceShown = true;
+                Changed.Invoke();
+                return;
+            }
+            if (Current != State.Waking) return;
             stateTime += Time.deltaTime;
             if (stateTime < WakeSeconds) return;
             var w = 1f - (stateTime - WakeSeconds) / BlendOutSeconds;
@@ -97,6 +118,7 @@ namespace SrdCompanion
             if (!Dozing) return;
             var deep = Current == State.Deep;
             startAt = -1f;
+            deepFaceShown = false;
             Current = State.Waking;
             stateTime = 0f;
             animator.CrossFadeInFixedTime(deep ? AnimatorBuilderNames.WakeDeep : AnimatorBuilderNames.WakeLight, FadeSeconds, layer);
@@ -119,6 +141,7 @@ namespace SrdCompanion
             {
                 animator.CrossFadeInFixedTime(AnimatorBuilderNames.DozeDeep, FadeSeconds, layer);
                 Debug.Log("[AvatarDoze] 目を閉じた（100）");
+                return;
             }
             Changed.Invoke();
         }

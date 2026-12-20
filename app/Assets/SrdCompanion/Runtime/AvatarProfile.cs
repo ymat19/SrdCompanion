@@ -81,6 +81,9 @@ namespace SrdCompanion
             public PropMaterialSet[] materialSets = Array.Empty<PropMaterialSet>();
             // true なら、Loop の途中でうとうとする（AvatarDoze）。
             public bool doze;
+            // true なら、うとうとが Deep に入る時刻に、このアクティビティを終えて sleep へ移る（AvatarRoutine）。手で物を持ち続ける
+            // Loop（phone と work）が、目を閉じたまま物を持ち上げた姿勢にならないようにする（Item 88）。
+            public bool dozeToSleep;
             // 家具のクリップが持ち上げる骨（アバターのルートからのパス）。持ち上がった分だけ、PropGrounding がアバターのルートを下げる。
             public string groundBone;
             // groundBone が Loop で持ち上がる高さ（m）。ルートを下げる量の上限にする。Outro では骨がこれより大きく動き、ルートを
