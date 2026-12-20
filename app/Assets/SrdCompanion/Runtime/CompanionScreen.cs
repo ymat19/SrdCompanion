@@ -756,7 +756,8 @@ namespace SrdCompanion
         {
             if (panel == null) return;
             // 考えている状態は、吹き出しの「…」ではなく、この状態の文字に一本化する（characterai-2 の「Listening...」の位置）。
-            status.text = muted ? "ミュートしています" : State.Current switch
+            // 声を作れなかったときは、返答の文を吹き出しに出すので、エラーの文に替えず、ミュートと同じ状態の文字で知らせる。
+            status.text = muted ? "ミュートしています" : VoiceFailed ? "声を作れませんでした" : State.Current switch
             {
                 CompanionState.Phase.Listening => "聞いています…",
                 CompanionState.Phase.Thinking => "考えています…",
@@ -794,6 +795,9 @@ namespace SrdCompanion
             }
         }
 
+        // 声を作れなかった失敗で、返答の文を出せている間。吹き出しは返答の全文を出し、失敗は状態の文字（Render）で知らせる。
+        bool VoiceFailed => State.ErrorMessage != null && State.ErrorKeepsReply && captionIsAvatar && !string.IsNullOrEmpty(captionSource);
+
         // 字幕の吹き出し 1 本の中身を決める。
         //   失敗の文があればそれ（全文）、利用者が話している間は認識中の文の末尾 2 行、そうでなければ最後の文。
         //   返答の文は 2 行ずつのページに分け、その文の音声の長さを文字数で割り振って順に切り替える。
@@ -803,7 +807,7 @@ namespace SrdCompanion
             if (displayConnected && !avatarShownWhileConnected || captionPill == null) return;
             // 声を作れなかった失敗は、返答の文を出せるので、エラーの文に替えず、返答の文を出す（返事は文字で表示する）。
             // 返答の文は OnSayStart（声の合成の前）で受けているので、声が作れなくても captionSource に入っている。
-            var voiceFailed = State.ErrorMessage != null && State.ErrorKeepsReply && captionIsAvatar && !string.IsNullOrEmpty(captionSource);
+            var voiceFailed = VoiceFailed;
             var failed = State.ErrorMessage != null && !voiceFailed;
             var listening = !string.IsNullOrEmpty(hearingText);
             // 声が無いと、文が次々に置き換わり、各文が一瞬しか出ないので、声を作れないときは、ここまでの返答の全文を出す。
