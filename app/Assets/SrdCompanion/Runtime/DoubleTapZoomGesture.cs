@@ -44,15 +44,30 @@ namespace SrdCompanion
             return DownResult.Normal;
         }
 
-        // 指が動いた。ズームに入っていれば、領域の高さ height に対する、始めのズームからの倍率を返す。入っていなければ 1。
-        public float Move(Vector2 position, float height)
+        public enum MoveResult { None, Zoom, Abandoned }
+
+        // 指が動いた。2 回目の指が TouchSlop を超えて動いたとき、縦の動きが大きければズームに入り、横の動きが大きければ、
+        // ダブルタップを取り消す（Abandoned。呼んだ側が 1 回目のタップを確定し、回転として扱う）。
+        // ズームに入っていれば、領域の高さ height に対する、始めのズームからの倍率を ratio に入れる。
+        public MoveResult Move(Vector2 position, float height, out float ratio)
         {
-            if (!Active || height <= 0f) return 1f;
-            var up = anchor.y - position.y;
-            if (Current == Phase.SecondDown && Mathf.Abs(up) > TouchSlop) Current = Phase.Zooming;
-            if (Current != Phase.Zooming) return 1f;
-            var offset = up - Mathf.Sign(up) * TouchSlop;
-            return Mathf.Exp(Mathf.Log(RangeRatio) * offset / height);
+            ratio = 1f;
+            if (!Active || height <= 0f) return MoveResult.None;
+            var offset = position - anchor;
+            if (Current == Phase.SecondDown && offset.magnitude > TouchSlop)
+            {
+                if (Mathf.Abs(offset.y) < Mathf.Abs(offset.x))
+                {
+                    Current = Phase.Idle;
+                    return MoveResult.Abandoned;
+                }
+                Current = Phase.Zooming;
+            }
+            if (Current != Phase.Zooming) return MoveResult.None;
+            var up = -offset.y;
+            var shifted = up - Mathf.Sign(up) * Mathf.Min(TouchSlop, Mathf.Abs(up));
+            ratio = Mathf.Exp(Mathf.Log(RangeRatio) * shifted / height);
+            return MoveResult.Zoom;
         }
 
         public enum UpResult { None, Tapped, DoubleTapWithoutDrag, ZoomEnded }
@@ -84,7 +99,14 @@ namespace SrdCompanion
             return true;
         }
 
-        // 指が 2 本になったときなど、操作を取り消す。
-        public void Cancel() => Current = Phase.Idle;
+        // 指が 2 本になったときなど、操作を取り消す。1 回目のタップが未確定（確定待ちか、2 回目の指が動く前）だったときは true を返し、
+        // 呼んだ側が、そのタップを確定する。
+        public bool Cancel(out Vector2 pendingTap)
+        {
+            pendingTap = PendingTapPosition;
+            var unconfirmed = Current == Phase.TapPending || Current == Phase.SecondDown;
+            Current = Phase.Idle;
+            return unconfirmed;
+        }
     }
 }

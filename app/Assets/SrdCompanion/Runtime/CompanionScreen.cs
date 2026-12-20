@@ -1006,11 +1006,11 @@ namespace SrdCompanion
         // 領域の中ほどに置かれるので、帯の部分のタップは無視する。話している間と考えている間は、身振りが返答のものと重なるので反応しない。
         void OnAvatarDown(Draggable draggable)
         {
-            multiTouchSinceDown = Input.touchCount >= 2;
+            multiTouchSinceDown = TouchCount >= 2;
             rotatedSinceDown = Vector2.zero;
             if (multiTouchSinceDown)
             {
-                doubleTap.Cancel();
+                ConfirmUnfinishedTap();
                 return;
             }
             var now = Time.realtimeSinceStartup;
@@ -1028,13 +1028,24 @@ namespace SrdCompanion
         // ダブルタップから続けたドラッグは、回さずにズームする（上へ動かすとズームイン）。
         void OnAvatarDrag(Draggable draggable)
         {
-            if (multiTouchSinceDown || Input.touchCount >= 2 || fit == null) return;
+            if (multiTouchSinceDown || TouchCount >= 2 || fit == null) return;
             var height = avatarView.contentRect.height;
             if (height <= 0f) return;
             if (doubleTap.Active)
             {
-                var ratio = doubleTap.Move(draggable.position, height);
-                if (doubleTap.Current == DoubleTapZoomGesture.Phase.Zooming) fit.Zoom = doubleTapStartZoom * ratio;
+                switch (doubleTap.Move(draggable.position, height, out var ratio))
+                {
+                    case DoubleTapZoomGesture.MoveResult.Zoom:
+                        fit.Zoom = doubleTapStartZoom * ratio;
+                        break;
+                    case DoubleTapZoomGesture.MoveResult.Abandoned:
+                        // 横へ動かした。ダブルタップではないので、1 回目のタップを確定し、ここまでの動きも含めて回す。
+                        ConfirmTap(doubleTap.PendingTapPosition);
+                        rotatedSinceDown = draggable.deltaStartPos;
+                        fit.Orbit(-360f * draggable.deltaStartPos.x / height);
+                        fit.Tilt(360f * draggable.deltaStartPos.y / height);
+                        break;
+                }
                 return;
             }
             rotatedSinceDown += draggable.deltaPos;
@@ -1049,7 +1060,7 @@ namespace SrdCompanion
             fit.EndViewGesture();
             if (multiTouchSinceDown)
             {
-                doubleTap.Cancel();
+                ConfirmUnfinishedTap();
                 return;
             }
             var now = Time.realtimeSinceStartup;
@@ -1077,8 +1088,19 @@ namespace SrdCompanion
         void FlushPendingTap(bool force)
         {
             if (fit == null || !doubleTap.Flush(Time.realtimeSinceStartup, force, out var position)) return;
+            ConfirmTap(position);
+        }
+
+        void ConfirmTap(Vector2 position)
+        {
             Debug.Log("[CompanionScreen] 1 本指の操作: タップ");
             OnAvatarTap(position);
+        }
+
+        // 指が 2 本になった。ダブルタップを取り消し、確定していなかった 1 回目のタップは、ここで確定する（消さない）。
+        void ConfirmUnfinishedTap()
+        {
+            if (doubleTap.Cancel(out var position)) ConfirmTap(position);
         }
 
         // App UI の Panel が PinchGestureEvent を送った回数と、送った先の要素を数える（ズームは TwoFingerViewGesture が行う）。
@@ -1112,6 +1134,7 @@ namespace SrdCompanion
 
         // エディタでは実機のタッチを出せないので、検証が指の位置の列を毎フレームここへ入れる。null なら Input.touches を読む。
         internal IReadOnlyList<Vector2> injectedTouches;
+        int TouchCount => injectedTouches?.Count ?? Input.touchCount;
 
         // 指の位置（画面のピクセル、原点は左下）の列を受けて、視点を動かす。
         internal void ApplyTouches(IReadOnlyList<Vector2> positions)
@@ -1140,14 +1163,16 @@ namespace SrdCompanion
 
         Vector2 ToPanelPoint(Vector2 screen) => RuntimePanelUtils.ScreenToPanel(panel.panel, new Vector2(screen.x, Screen.height - screen.y));
 
-        // 指が 2 本になったフレーム。どちらかの指が avatarView の外（ヘッダー、下の欄、ボタンの上）なら、この操作は無視する。
+        // 指が 2 本になったフレーム。どちらかの指の下が avatarView でなければ（ヘッダー、下の欄のボタン、アバターの上に重なる Tray）、
+        // この操作は無視する。avatarView は Panel いっぱいに置くので、領域の中かでは見分けられず、Pick で選ばれる要素を見る。
         void BeginTwoFingers(IReadOnlyList<Vector2> positions)
         {
             (diagAppUiChangedFrames, diagPanelPinchEvents, diagPinchTarget) = (0, 0, "なし");
             startZoom = fit.Zoom;
-            var first = ToPanelPoint(positions[0]);
-            diagPickedUnderFinger = Describe(panel.panel.Pick(first));
-            twoFingersIgnored = !avatarView.worldBound.Contains(first) || !avatarView.worldBound.Contains(ToPanelPoint(positions[1]));
+            var pickedFirst = panel.panel.Pick(ToPanelPoint(positions[0]));
+            diagPickedUnderFinger = Describe(pickedFirst);
+            twoFingersIgnored = pickedFirst != avatarView || panel.panel.Pick(ToPanelPoint(positions[1])) != avatarView;
+            if (!twoFingersIgnored) ConfirmUnfinishedTap();
         }
 
         // 指が 2 本でなくなったフレーム。操作を終えて、App UI の経路の診断を 1 行で出す。会話の本文と認識した文字は含まない。
