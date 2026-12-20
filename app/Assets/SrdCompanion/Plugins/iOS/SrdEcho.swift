@@ -41,9 +41,6 @@ final class SrdEcho: @unchecked Sendable {
     // 減衰の測定に使う。
     private static let noiseTailFrames = 50
     private static let echoAboveNoiseDb = 10.0
-    // 出力の電力から雑音を引いた値の下限（雑音の電力に対する比）。出力が雑音以下のとき、引いた値が 0 以下になって減衰を
-    // 計算できなくなるので、下限を置く。値は自前で決めた（出典は無い）。
-    private static let minimumResidualRatio = 0.001
     // refQueue に 1 秒の間ずっと残っていた参照信号を、この長さを残して破棄する。値は、ビルド 532 のレビュー（lanternfish）の計測で、
     // ジッター 0〜20 ms で減る量が落ちなかった 512 サンプル（32 ms）。
     private static let queueSlack = 512
@@ -107,6 +104,12 @@ final class SrdEcho: @unchecked Sendable {
     private var preReplyDb: Double?
     private var pendingEnd: Int?
     private var edgeText: String?
+    // 返答の再生中に VAD が発話の区間を返している間（利用者が返答の途中で話したとき）の、通す前と通したあとの電力の合計。
+    // AEC3 が利用者の声も減らすか（ダブルトークの抑圧）を見るために使う。
+    private var talkFrames = 0
+    private var talkIn = 0.0
+    private var talkOut = 0.0
+    private var talkStart = 0.0
     // refQueue に残った長さの、約 1 秒の間の最小値。stateLock の中で触る。
     private var minQueued = Int.max
     private var queuedWindow = 0
@@ -189,6 +192,7 @@ final class SrdEcho: @unchecked Sendable {
         preReplyDb = nil
         pendingEnd = nil
         edgeText = nil
+        talkFrames = 0
         minQueued = .max
         queuedWindow = 0
         stats = Row()
@@ -256,7 +260,7 @@ final class SrdEcho: @unchecked Sendable {
     // feed のスレッドから、16000Hz、1ch に変換した音声を通す。feed は、SrdSpeech の lock を持ったまま呼ぶ。そのため、ログの行と、
     // 渡してよいかが変わったことは返すだけにし、呼んだ側が lock の外で知らせる。AEC を通さない間（voice processing が有効、形式が違う）は、受けたバッファーを
     // そのまま返す。通すときは、新しく確保したバッファーに書く（タップのバッファーを書き換えない）。
-    func process(_ buffer: AVAudioPCMBuffer) -> (buffer: AVAudioPCMBuffer, line: String?, passesChanged: Bool?, info: [String], delayMs: Double?) {
+    func process(_ buffer: AVAudioPCMBuffer, talkingOverReply: Bool, position: Double) -> (buffer: AVAudioPCMBuffer, line: String?, passesChanged: Bool?, info: [String], delayMs: Double?) {
         let count = Int(buffer.frameLength)
         guard count > 0, buffer.format.sampleRate == Self.sampleRate, buffer.format.channelCount == 1 else { return (buffer, nil, nil, [], nil) }
         var input = [Int16](repeating: 0, count: count)
@@ -338,6 +342,14 @@ final class SrdEcho: @unchecked Sendable {
                 stats.noiseSamples += Self.frame
                 stats.noiseSquares += micPower * Double(Self.frame)
             }
+            if talkingOverReply {
+                if talkFrames == 0 {
+                    talkStart = position
+                }
+                talkFrames += 1
+                talkIn += micPower
+                talkOut += outPower
+            }
             noteEdges(replyFrame: replyFrame)
             rowRef.append(contentsOf: ref)
             rowMic.append(contentsOf: mic)
@@ -354,6 +366,16 @@ final class SrdEcho: @unchecked Sendable {
         var line: String?
         var info: [String] = []
         var delayMs: Double?
+        // 区間が終わったら、通す前と通したあとの差を 1 行で知らせる。本文は出さない。割り込みの判定の行（SpeechAnalyzerListener）の
+        // 「区間の開始」と、ここの開始位置（Swift の時間軸の秒）で結びつける。
+        if !talkingOverReply, talkFrames > 0 {
+            let inDb = Self.db(talkIn / Double(talkFrames))
+            let outDb = Self.db(talkOut / Double(talkFrames))
+            info.append("返答の再生中の VAD の発話区間を AEC3 に通した: 開始 \(Self.seconds(talkStart)) 秒、\(talkFrames) フレーム（10 ms）、通す前 \(Self.seconds(inDb)) dBFS、通したあと \(Self.seconds(outDb)) dBFS、差 \(Self.seconds(inDb - outDb)) dB")
+            talkFrames = 0
+            talkIn = 0
+            talkOut = 0
+        }
         if Double(stats.samples) >= Self.sampleRate {
             line = finishRow(apm, queued: queued, info: &info, delayMs: &delayMs)
             stats = Row()
@@ -402,7 +424,7 @@ final class SrdEcho: @unchecked Sendable {
         Self.trim(&replyOutDbs, to: Self.residualWindow)
         let noiseDb = Self.median(noiseDbs)
         var reply = "参照信号に音があったフレーム 0 個"
-        var attenuation: Double?
+        var attenuation: (db: Double, lowerBound: Bool)?
         if stats.replyFrames > 0 {
             let n = Double(stats.replyFrames * Self.frame)
             reply = "参照信号に音があったフレーム \(stats.replyFrames) 個で、通す前 \(Self.seconds(Self.db(stats.replyIn / n))) dBFS、通したあと \(Self.seconds(Self.db(stats.replyOut / n))) dBFS、"
@@ -418,7 +440,7 @@ final class SrdEcho: @unchecked Sendable {
             reportedDelay = delayMs
         }
         if let attenuation {
-            attenuations.append(attenuation)
+            attenuations.append(attenuation.db)
             if attenuations.count > Self.attenuationWindow {
                 attenuations.removeFirst(attenuations.count - Self.attenuationWindow)
             }
@@ -451,7 +473,7 @@ final class SrdEcho: @unchecked Sendable {
             + "ためている参照信号 \(Self.seconds(Double(queued) / Self.sampleRate * 1000)) ms、ずれで破棄した参照信号 \(Self.seconds(Double(stats.droppedSamples) / Self.sampleRate * 1000)) ms、"
             + "参照信号が足りず 0 で埋めた長さ \(Self.seconds(Double(stats.filledSamples) / Self.sampleRate * 1000)) ms、"
             + "AEC3 の遅れ \(Self.optional(delayMs, "%.0f")) ms、ERLE \(Self.optional(erle)) dB、ERL \(Self.optional(erl)) dB、線形フィルターが発散していた割合 \(Self.optional(values[3], "%.2f"))、残留エコーの尤度 \(Self.optional(values[4], "%.2f"))、"
-            + "エコーの成分の減衰 \(attenuation.map { Self.seconds($0) } ?? "なし") dB、直近 \(attenuations.count) 秒の中央値 \(median.map { Self.seconds($0) } ?? "なし") dB、"
+            + "エコーの成分の減衰 \(attenuation.map { Self.seconds($0.db) + ($0.lowerBound ? "（下限。通したあとが雑音以下）" : "") } ?? "なし") dB、直近 \(attenuations.count) 秒の中央値 \(median.map { Self.seconds($0) } ?? "なし") dB、"
             + "コヒーレンス \(coherence)、1 秒あたりの処理時間 ProcessReverseStream \(Self.optional(values[5])) ms、ProcessStream \(Self.optional(values[6])) ms、"
             + "出力を使う \(useOutput)、返答の再生中も SpeechAnalyzer に渡す \(passes)、\(residual)、ためている参照信号の最小値の変化 \(trend)"
         if let edgeText {
@@ -579,11 +601,15 @@ final class SrdEcho: @unchecked Sendable {
     // 「通す前の電力 − 雑音」を「通したあとの電力 − 雑音」で割った比（dB）。通す前と通したあとの電力の比そのものは、雑音で上限が
     // 決まる（雑音が −48 dBFS、返答中の入力が −45 dBFS なら、エコーを完全に消しても約 3 dB）ので、雑音を引いて、エコーの成分だけを比べる。
     // 通す前が雑音より echoAboveNoiseDb 以上大きい行だけを使う（それ未満は、エコーの成分が雑音に埋もれて測れない）。
-    private static func measureAttenuation(inPower: Double, outPower: Double, noisePower: Double) -> Double? {
-        guard noisePower > 0, inPower >= noisePower * pow(10, echoAboveNoiseDb / 10) else { return nil }
+    // 通したあとが雑音以下の行は、「通したあとの電力 − 雑音」が 0 以下で、比を計算できない。その行は、通したあとの電力がすべて
+    // 残留エコーだとみなした比（下限。通したあとには雑音も含まれるので、実際の減衰はこれ以上）を返し、lowerBound を true にする。
+    private static func measureAttenuation(inPower: Double, outPower: Double, noisePower: Double) -> (db: Double, lowerBound: Bool)? {
+        guard noisePower > 0, outPower > 0, inPower >= noisePower * pow(10, echoAboveNoiseDb / 10) else { return nil }
         let echoIn = inPower - noisePower
-        let echoOut = max(outPower - noisePower, noisePower * minimumResidualRatio)
-        return 10 * log10(echoIn / echoOut)
+        if outPower > noisePower {
+            return (10 * log10(echoIn / (outPower - noisePower)), false)
+        }
+        return (10 * log10(echoIn / outPower), true)
     }
 
     private static func trim(_ values: inout [Double], to count: Int) {

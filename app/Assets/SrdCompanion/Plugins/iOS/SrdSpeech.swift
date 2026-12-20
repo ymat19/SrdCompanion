@@ -1226,7 +1226,7 @@ final class SrdSpeech: @unchecked Sendable {
         do {
             if let raw = try timeline.convert(buffer) {
                 // Item 36: SpeechAnalyzer、VAD、SoundAnalysis には、AEC を通した音声を渡す。AEC を通さない間は raw のまま。
-                let processed = echo.process(raw.buffer)
+                let processed = echo.process(raw.buffer, talkingOverReply: vadSpeaking && replyPlayingSince != nil, position: timeline.position)
                 echoNote = (processed.line, processed.passesChanged, processed.info, processed.delayMs)
                 let item = (buffer: processed.buffer, startFrame: raw.startFrame)
                 converted = item
