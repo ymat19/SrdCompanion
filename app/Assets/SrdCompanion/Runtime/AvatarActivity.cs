@@ -26,6 +26,9 @@ namespace SrdCompanion
         public Phase CurrentPhase { get; private set; } = Phase.Loop;
         // Outro から、次の状態への遷移を始めたか（Outro の終わり）。AvatarSeat は、ここで椅子から戻す。
         public bool Leaving { get; private set; }
+        // Intro から Loop への遷移を始めたか（Intro の終わり）。AvatarRoutine は、sleep の寝顔を、Loop に入る前のここから出す
+        // （横になり終えてから Loop に入るまでの間、目が開いていた。Item 88）。
+        public bool EnteringLoop { get; private set; }
         public bool Ready => animator != null;
         // アクティビティごとの重み（0〜1。AvatarSeat と AvatarPlacement が、ルートの補正を混ぜる割合）。ベースのレイヤーの
         // 遷移の進み（AnimatorTransitionInfo.normalizedTime）から決める。立つ待機と身振りは含めない。
@@ -96,9 +99,10 @@ namespace SrdCompanion
                 : current;
             var leaving = inTransition && current.phase == Phase.Outro && next.activity != current.activity && activity == current.activity;
             UpdateWeights(current.activity, inTransition ? next.activity : current.activity, inTransition, animator.GetCurrentAnimatorStateInfo(0).shortNameHash, inTransition ? animator.GetNextAnimatorStateInfo(0).shortNameHash : 0);
-            if (activity == Current && phase == CurrentPhase && leaving == Leaving) return;
-            (Current, CurrentPhase, Leaving) = (activity, phase, leaving);
-            Debug.Log($"[AvatarActivity] {Current.id} {CurrentPhase}{(Leaving ? "（終わり）" : "")}");
+            var entering = inTransition && current.phase == Phase.Intro && next.phase == Phase.Loop && next.activity == current.activity;
+            if (activity == Current && phase == CurrentPhase && leaving == Leaving && entering == EnteringLoop) return;
+            (Current, CurrentPhase, Leaving, EnteringLoop) = (activity, phase, leaving, entering);
+            Debug.Log($"[AvatarActivity] {Current.id} {CurrentPhase}{(Leaving ? "（終わり）" : "")}{(EnteringLoop ? "（Loop へ遷移中）" : "")}");
             Changed.Invoke();
         }
 

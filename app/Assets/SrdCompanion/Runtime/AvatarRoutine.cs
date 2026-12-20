@@ -464,7 +464,7 @@ namespace SrdCompanion
         {
             get
             {
-                var want = doze.Face ?? (activity.CurrentPhase == AvatarActivity.Phase.Loop ? activity.Current.loopFace : null);
+                var want = doze.Face ?? (activity.CurrentPhase == AvatarActivity.Phase.Loop || activity.EnteringLoop ? activity.Current.loopFace : null);
                 return string.IsNullOrEmpty(want) ? null : want;
             }
         }
