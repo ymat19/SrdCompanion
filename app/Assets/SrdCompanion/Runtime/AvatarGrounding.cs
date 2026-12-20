@@ -48,6 +48,9 @@ namespace SrdCompanion
             public bool[] HandRight;
             // 頂点ごとに、床と比べない BlendShape（AvatarProfile.groundIgnoreShapes）が動かす頂点か。空なら全部 false。
             public bool[] Ignore;
+            // 脚と足の頂点があるか、手の頂点があるか。どちらも無い Part（顔、袖など）は、横になる遷移と Loop 以外では測らない。
+            public bool HasLeg;
+            public bool HasHand;
             // 脚と足の頂点の最低点と、全部の頂点の最低点（どちらも、ルートの座標）。
             public float Lowest = float.PositiveInfinity;
             public float LowestAll = float.PositiveInfinity;
@@ -131,6 +134,9 @@ namespace SrdCompanion
                     HandRight = tops.Select(t => t != null && rightHand != null && t.IsChildOf(rightHand)).ToArray(),
                     Ignore = IgnoredVertices(renderer.sharedMesh, settings.groundIgnoreShapes),
                 });
+                var added = others[others.Count - 1];
+                added.HasLeg = added.Leg.Any(x => x);
+                added.HasHand = added.HandLeft.Any(x => x) || added.HandRight.Any(x => x);
             }
             shoes = found.ToArray();
             parts = others.ToArray();
@@ -210,12 +216,70 @@ namespace SrdCompanion
 
         void LateUpdate()
         {
+            var started = System.Diagnostics.Stopwatch.GetTimestamp();
+            Ground();
+            RecordFrame(System.Diagnostics.Stopwatch.GetTimestamp() - started);
+        }
+
+        // アクティビティが替わる遷移の間のフレーム時間と、この処理にかかった時間を、遷移の終わりに 1 行のログ（Sentry の構造化ログ）で出す
+        // （Item 87。遷移の間は、靴と体と服の BakeMesh が 1 フレームに 2 回分になる。実機で 30 fps の予算 33 ms に収まるかを、次のビルドで読む）。
+        // フレーム時間は、LateUpdate の間の実時間。AfterIk の時間は、AfterIk が足す。
+        bool changing;
+        bool tracking;
+        double lastFrameAt;
+        int trackFrames, trackOver;
+        double trackFrameSum, trackFrameMax, trackGroundSum, trackGroundMax, trackAfterSum, trackAfterMax;
+        string trackLabel;
+
+        void RecordFrame(long groundTicks)
+        {
+            var now = Time.realtimeSinceStartupAsDouble;
+            var ground = groundTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+            if (changing)
+            {
+                if (!tracking)
+                {
+                    (tracking, trackFrames, trackOver) = (true, 0, 0);
+                    (trackFrameSum, trackFrameMax, trackGroundSum, trackGroundMax, trackAfterSum, trackAfterMax) = (0, 0, 0, 0, 0, 0);
+                    trackLabel = string.Join("、", activity.Weights.Select(w => w.activity.id));
+                }
+                var frame = (now - lastFrameAt) * 1000.0;
+                if (trackFrames > 0)
+                {
+                    trackFrameSum += frame;
+                    trackFrameMax = System.Math.Max(trackFrameMax, frame);
+                    if (frame > 1000.0 / 30.0 + 0.5) trackOver++;
+                }
+                trackFrames++;
+                trackGroundSum += ground;
+                trackGroundMax = System.Math.Max(trackGroundMax, ground);
+            }
+            else if (tracking)
+            {
+                tracking = false;
+                if (trackFrames > 2)
+                    Debug.Log($"[AvatarGrounding] 遷移のフレーム時間（{trackLabel}）: {trackFrames} フレーム、1 フレーム 平均 {trackFrameSum / (trackFrames - 1):F1} ms・最大 {trackFrameMax:F1} ms、"
+                        + $"33 ms を超えたフレーム {trackOver}、AvatarGrounding の測定（-5）平均 {trackGroundSum / trackFrames:F2} ms・最大 {trackGroundMax:F2} ms、"
+                        + $"IK のあとの確認（AfterIk。別に足す）平均 {trackAfterSum / trackFrames:F2} ms・最大 {trackAfterMax:F2} ms");
+            }
+            lastFrameAt = now;
+        }
+
+        void Ground()
+        {
             if (hips == null) return;
             var shoeLowest = float.PositiveInfinity;
             var (shoeLeft, shoeRight) = (float.PositiveInfinity, float.PositiveInfinity);
             // 着ていない服の靴（表示していない Renderer）は数えない。
             foreach (var renderer in shoes)
                 if (Visible(renderer)) shoeLowest = Mathf.Min(shoeLowest, Lowest(renderer, ref shoeLeft, ref shoeRight));
+            // 横になるアクティビティの重み。遷移の間は、全部の頂点で求めた量と、脚の頂点で求めた量を、この重みで混ぜる。重みを使わずに
+            // Current が替わった 1 フレームで切り替えると、脚以外の頂点が床より下にある姿勢から移るとき（寝落ちゲームから寝る）、HipsLift が
+            // 1 フレームで 0.17 m 跳ねた（Item 87 の設計書 7.3 節）。
+            var lyingWeight = 0f;
+            if (activity != null && activity.Ready)
+                foreach (var (a, w) in activity.Weights) if (a.lying) lyingWeight += w;
+            lyingWeight = Mathf.Clamp01(lyingWeight);
             var lying = activity != null && activity.Ready && activity.Current.lying;
             // 立つ、座る、歩くの Loop の間は、靴だけを見る（体と服は、靴より下へ出ない）。座る途中と立ち上がる途中（Intro と Outro）は、
             // 体と服を毎フレーム全部測る（1 フレームおきに測ると、靴下が 6 cm 入る瞬間を見逃した）。横になる Loop は、ほとんど動かないので、
@@ -229,6 +293,9 @@ namespace SrdCompanion
                 var part = parts[next];
                 next = (next + 1) % parts.Length;
                 if (!Visible(part.Renderer)) Reset(part);
+                // 脚の頂点も手の頂点も無い Part は、横になるアクティビティの重みが 0 の間は、結果に効かない（Deficit は脚の頂点だけ、
+                // 手の IK は手の頂点だけを使う）ので、BakeMesh しない。顔（Body。頂点 11,370、BlendShape 312）が最も重い。
+                else if (!part.HasLeg && !part.HasHand && lyingWeight <= 0f) Reset(part);
                 else
                 {
                     Measure(part);
@@ -247,13 +314,6 @@ namespace SrdCompanion
                 HandRightLowest = Mathf.Min(HandRightLowest, part.HandRightLowest);
             }
             Floor = ((propGrounding != null ? propGrounding.Lowered : 0f) + (placement != null ? Mathf.Max(0f, -placement.AppliedLift) : 0f)) / root.lossyScale.y + Clearance;
-            // 横になるアクティビティの重み。遷移の間は、全部の頂点で求めた量と、脚の頂点で求めた量を、この重みで混ぜる。重みを使わずに
-            // Current が替わった 1 フレームで切り替えると、脚以外の頂点が床より下にある姿勢から移るとき（寝落ちゲームから寝る）、HipsLift が
-            // 1 フレームで 0.17 m 跳ねた（Item 87 の設計書 7.3 節）。
-            var lyingWeight = 0f;
-            if (activity != null && activity.Ready)
-                foreach (var (a, w) in activity.Weights) if (a.lying) lyingWeight += w;
-            lyingWeight = Mathf.Clamp01(lyingWeight);
             Deficit = lyingWeight * Mathf.Max(0f, Floor - allLowest) + (1f - lyingWeight) * Mathf.Max(0f, Floor - legLowest);
             (FootLeftLowest, FootRightLowest) = (shoeLeft, shoeRight);
             // Hips を上げる量は、床に入る量（Deficit）が目標だが、毎秒 0.6 m までの速さでしか近づけない。残りは、いつでも足の IK が持ち上げる。
@@ -261,7 +321,7 @@ namespace SrdCompanion
             // 遷移の途中で 0.24 m まで増え、Hips をそのまま追わせると、体が 1 フレームに 0.077 m 浮き沈みした（Item 87 の設計書 8、9 節）。
             // 0.6 m/秒は、30 fps の 1 フレームで 0.02 m（7.1 節の基準）。
             // 横になるアクティビティの体の頂点は、足の IK では上げられないので、いまのまま Hips を上げる。
-            var changing = false;
+            changing = false;
             if (activity != null && activity.Ready)
                 foreach (var (_, w) in activity.Weights) if (w > 0.001f && w < 0.999f) changing = true;
             // phone の Outro は、ルートが床へ戻るにつれて（Lowered）、Hips を上げる割合を 0 から 1 へ増やす。足の IK だけでは、
@@ -281,18 +341,26 @@ namespace SrdCompanion
         public void AfterIk()
         {
             if (hips == null || !Transition) return;
+            var started = System.Diagnostics.Stopwatch.GetTimestamp();
             var lowest = float.PositiveInfinity;
             var (left, right) = (float.PositiveInfinity, float.PositiveInfinity);
             foreach (var renderer in shoes)
                 if (Visible(renderer)) lowest = Mathf.Min(lowest, Lowest(renderer, ref left, ref right));
             foreach (var part in parts)
             {
-                if (!Visible(part.Renderer)) continue;
+                // 脚の頂点だけを使うので、脚の頂点が無い Part は測らない。
+                if (!part.HasLeg || !Visible(part.Renderer)) continue;
                 Measure(part);
                 lowest = Mathf.Min(lowest, part.Lowest);
             }
             AfterIkLift = Mathf.Max(0f, Floor - lowest);
             if (AfterIkLift > 0f) hips.position += root.TransformVector(Vector3.up * AfterIkLift);
+            var after = (System.Diagnostics.Stopwatch.GetTimestamp() - started) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+            if (tracking)
+            {
+                trackAfterSum += after;
+                trackAfterMax = System.Math.Max(trackAfterMax, after);
+            }
         }
 
         void OnDestroy()
