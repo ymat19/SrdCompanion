@@ -392,14 +392,6 @@ namespace SrdCompanion
                 }
             }
             Place();
-            // SmoothDamp は、行き先に厳密には一致しないまま十数秒かかる。構図が行き先とほぼ同じ（倍率が 5% 以内、足元が身長の 5% 以内）に
-            // なったら、板を外す。厳密な一致を待つと、構図が戻ったあとも、壁の上の板と窓の外の茶色が映り続ける。
-            var nearTarget = Mathf.Abs(scale / targetScale - 1f) < ReturnTolerance && (feet - targetFeet).magnitude < ReturnTolerance * HeadHeight();
-            if (returning && !ViewModified && nearTarget && !frameDirty)
-            {
-                returning = false;
-                ApplyRoomExtension();
-            }
             // 座るアクティビティを終え、倍率が戻り終わったら家具を隠す。
             if (furniture != null && furniture.gameObject.activeSelf && !(arrangedIndex >= 0 && activitySeated[arrangedIndex]) && scale == targetScale)
                 furniture.gameObject.SetActive(false);
@@ -670,7 +662,6 @@ namespace SrdCompanion
             fixedRoom.localScale = Vector3.one;
             var tilesPerMeter = Room.WallpaperTilesAcross / (boxSize.x * wallpaperScale);
             Room.Fit(watcher, roomMin, roomMax, litMin, litMax, tilesPerMeter);
-            ApplyRoomExtension();
             if (log) Debug.Log($"[SRD] 部屋を置いた（frame の座標、m）: {roomMin:F3}〜{roomMax:F3}（広げる前 {litMin:F3}〜{litMax:F3}）、余白 {margin:F3}、壁紙 1 枚 {1f / tilesPerMeter:F3} m");
         }
 
@@ -808,7 +799,6 @@ namespace SrdCompanion
             orbitPitch = Mathf.Clamp(orbitPitch + deltaDegrees, 0f, MaxPitch);
             snapView = true;
             NotifyViewModified(before);
-            ApplyRoomExtension();
         }
 
         public float Zoom
@@ -843,11 +833,9 @@ namespace SrdCompanion
             var before = ViewModified;
             var turned = orbitYaw != 0f;
             Debug.Log($"[SRD] 視点を戻した: 戻す前は 左右 {orbitYaw:F0} 度、上下 {orbitPitch:F0} 度、ズーム {zoom:F2}、移動 ({panX:F2}, {panY:F2}) m");
-            returning = before;
             (orbitYaw, orbitPitch, zoom, panX, panY) = (0f, 0f, 1f, 0f, 0f);
             if (turned) frameDirty = snapView = true;
             NotifyViewModified(before);
-            ApplyRoomExtension();
         }
 
         // 回す前の見る人の位置。回した視点（左右 orbitYaw、上下 orbitPitch）の見る人の位置 eye から、傾きと回転を戻し、アバターのルートの
@@ -876,21 +864,7 @@ namespace SrdCompanion
         void NotifyViewModified(bool before)
         {
             if (before == ViewModified) return;
-            ApplyRoomExtension();
             ViewModifiedChanged?.Invoke();
-        }
-
-        // 視点を操作している間だけ、寝室の外へ壁と床の板を続ける（RoomFaces.SetExtended）。ELF-MN1 の部屋と端末の画面の部屋の、両方に当てる。
-        // 視点を戻す途中（倍率と中ほどが、自動の構図へ SmoothDamp で戻り終えるまで）は、板を残す。すぐに外すと、引いた構図から戻る間に空が映る。
-        bool returning;
-        const float ReturnTolerance = 0.05f;
-
-        void ApplyRoomExtension()
-        {
-            var extend = ViewModified || returning;
-            var down = orbitPitch > 0f;
-            if (room != null) room.SetExtended(extend, down);
-            if (screenRoom != null) screenRoom.SetExtended(extend, down);
         }
 
         // アバターを描く領域の縦横比（幅 / 高さ）。0 のときは、パネルと同じ。CompanionScreen が、RenderTexture の大きさから知らせる。
