@@ -33,7 +33,9 @@ namespace SrdCompanion.Editor
             AssetDatabase.DeleteAsset(ControllerPath);
             var controller = AnimatorController.CreateAnimatorControllerAtPath(ControllerPath);
             copies.Clear();
+            skips.Clear();
             controller.AddParameter(ParameterName, AnimatorControllerParameterType.Int);
+            if (profile.Sequences.Any(a => !string.IsNullOrEmpty(a.groundBone))) controller.AddParameter(AnimatorBuilderNames.PropDropParameter, AnimatorControllerParameterType.Float);
 
             // ベースのレイヤー: 立っている待機のクリップ、Intro と Loop と Outro のあるアクティビティ、加算でない身振り
             // （AvatarProfile.BaseParamOf の順）。
@@ -53,7 +55,7 @@ namespace SrdCompanion.Editor
             timings = DecideTimings(profile);
             var sequences = new List<(AnimatorState intro, AnimatorState loop, AnimatorState outro, AvatarProfile.Activity activity)>();
             // Outro から出る遷移の Exit Time と、立つ状態へ移る長さ、別のアクティビティの Intro へ移る長さ（状態ごと）。
-            var outros = new Dictionary<AnimatorState, AvatarProfile.Activity>();
+            var outros = new Dictionary<AnimatorState, (AvatarProfile.Activity activity, float exitTime)>();
             var locked = new HashSet<AnimatorState>();
             foreach (var activity in profile.Sequences)
             {
@@ -62,7 +64,12 @@ namespace SrdCompanion.Editor
                 entries.Add(new Entry(intro, value, timings.Enter(activity), sub, true, activity));
                 sequences.Add((intro, loop, outro, activity));
                 locked.UnionWith(new[] { intro, loop });
-                outros[outro] = activity;
+                if (skips.TryGetValue(activity, out var skip))
+                {
+                    locked.UnionWith(new[] { skip.IntroB, outro });
+                    outros[skip.OutroB] = (activity, skip.OutroExitTime);
+                }
+                else outros[outro] = (activity, activity.transitions.outroExitTime);
             }
 
             // Any State の遷移は使わず、各状態から各行き先へ直接移る。Any State の遷移は、いまいる状態の遷移より先に評価されるので、
@@ -83,7 +90,7 @@ namespace SrdCompanion.Editor
                     // Outro からは、VRSuya の Animator Controller と同じく、Exit Time まで再生してから移る。立つ状態へは
                     // Outro から BlendOut AFK への長さで、別のモードの Intro へは Outro から次の AFK_Intro への長さで移る。
                     if (outros.TryGetValue(state, out var from))
-                        (t.hasExitTime, t.exitTime, t.duration) = (true, from.transitions.outroExitTime, e.Sequence ? timings.OutroToNextIntro(from, e.Activity) : timings.BlendOut(from));
+                        (t.hasExitTime, t.exitTime, t.duration) = (true, from.exitTime, e.Sequence ? timings.OutroToNextIntro(from.activity, e.Activity) : timings.BlendOut(from.activity));
                     t.AddCondition(AnimatorConditionMode.Equals, e.Value, ParameterName);
                     AssetDatabase.AddObjectToAsset(t, controller);
                     return t;
@@ -153,9 +160,7 @@ namespace SrdCompanion.Editor
             for (var i = 0; i < sequences.Length; i++)
             {
                 var s = sequences[i];
-                controller.SetStateEffectiveMotion(s.intro, propClips[i].intro, layerIndex);
-                controller.SetStateEffectiveMotion(s.loop, propClips[i].loop, layerIndex);
-                controller.SetStateEffectiveMotion(s.outro, propClips[i].outro, layerIndex);
+                SetSyncedMotions(controller, s.activity, s.intro, s.loop, s.outro, propClips[i].intro, propClips[i].loop, propClips[i].outro, layerIndex);
             }
             Debug.Log($"[AnimatorBuilder] 家具の同期レイヤー {PropLayerName}（レイヤー {layerIndex}）: マスクのパス {paths.Length} 個（{string.Join("、", paths)}）");
         }
@@ -300,9 +305,8 @@ namespace SrdCompanion.Editor
             var layerIndex = controller.layers.Length - 1;
             foreach (var s in sequences)
             {
-                controller.SetStateEffectiveMotion(s.intro, FacialCopy(LoadObject(s.activity.IntroFacial), s.activity), layerIndex);
-                controller.SetStateEffectiveMotion(s.loop, FacialCopy(LoadObject(s.activity.loopFacial), s.activity), layerIndex);
-                controller.SetStateEffectiveMotion(s.outro, FacialCopy(LoadObject(s.activity.OutroFacial), s.activity), layerIndex);
+                SetSyncedMotions(controller, s.activity, s.intro, s.loop, s.outro,
+                    FacialCopy(LoadObject(s.activity.IntroFacial), s.activity), FacialCopy(LoadObject(s.activity.loopFacial), s.activity), FacialCopy(LoadObject(s.activity.OutroFacial), s.activity), layerIndex);
             }
             Debug.Log($"[AnimatorBuilder] 表情の同期レイヤー {FacialLayerName}（レイヤー {layerIndex}）: {string.Join("、", sequences.Select(s => s.activity.id))}");
         }
@@ -549,29 +553,144 @@ namespace SrdCompanion.Editor
             }
         }
 
+        // phone の Intro と Outro を 2 つの状態に分けたときの、2 つ目の状態と、Outro から出る遷移の Exit Time（2 つ目の状態の正規化した時刻）。
+        sealed class Skip
+        {
+            public AnimatorState IntroB;
+            public AnimatorState OutroB;
+            public float OutroExitTime;
+        }
+
+        static readonly Dictionary<AvatarProfile.Activity, Skip> skips = new();
+
         // Intro、Loop、Outro を順に再生する。3 つをサブステートマシンにまとめる。VRSuya の AFK が切れたときと同じく、パラメーターが
         // 変わったら Outro へ移り、Outro を Exit Time まで再生してから抜ける（行き先への遷移は Build が Exit Time 付きで置く）。
+        // HasSkip のアクティビティ（phone）は、Intro と Outro を 2 つの状態に分け、間の区間を、前の状態の最後の姿勢から後の状態の
+        // 最初の姿勢への遷移（Fixed Duration は、飛ばす区間のクリップの時間）で置き換える（Item 87）。足が床より下に入る区間を
+        // クリップのとおりに再生すると、AvatarGrounding が Hips を持ち上げて、世界の座標で Hips が 0.5 m 以上跳ねる。
+        // Intro と Loop と Outro から出る遷移は、2 つ目の状態に置く（Exit Time は区間に合わせて換算する）。
         static (AnimatorStateMachine sub, AnimatorState intro, AnimatorState loop, AnimatorState outro) AddSequence(AnimatorStateMachine machine, AnimatorState idle, AvatarProfile.Activity activity, int value)
         {
             var timing = activity.transitions;
             var sub = machine.AddStateMachine(activity.id + "_sequence");
             var intro = sub.AddState(activity.IntroState);
-            intro.motion = ActionClip(activity, activity.IntroClip);
             var loop = sub.AddState(activity.LoopState);
-            loop.motion = ActionClip(activity, activity.loop);
             var outro = sub.AddState(activity.OutroState);
-            outro.motion = ActionClip(activity, activity.OutroClip);
+            var introClip = ActionClip(activity, activity.IntroClip);
+            var outroClip = ActionClip(activity, activity.OutroClip);
+            var introFrom = intro;
+            var outroFrom = outro;
+            var introExitTime = timing.introExitTime;
+            var outroExitTime = timing.outroExitTime;
+            var grounded = !string.IsNullOrEmpty(activity.groundBone);
+            if (grounded && !activity.HasSkip) throw new InvalidOperationException($"{activity.id} は groundBone があるので、introSkip と outroSkip が要る");
+            if (activity.HasSkip)
+            {
+                var (i0, i1, o0, o1) = (activity.introSkip[0], activity.introSkip[1], activity.outroSkip[0], activity.outroSkip[1]);
+                var introB = sub.AddState(activity.IntroBState);
+                var outroB = sub.AddState(activity.OutroBState);
+                // PropDrop（PropGrounding がルートを下げる量）は、状態ごとに一定の値にする。Animator が遷移の間に混ぜるので、
+                // 姿勢と同じ割合で変わる。
+                intro.motion = Segment(introClip, 0f, i0, grounded ? 0f : null);
+                introB.motion = Segment(introClip, i1, 1f, grounded ? activity.loopDrop : null);
+                outro.motion = Segment(outroClip, 0f, o0, grounded ? activity.loopDrop : null);
+                outroB.motion = Segment(outroClip, o1, 1f, grounded ? 0f : null);
+                Next(intro, introB, true, 1f, (i1 - i0) * introClip.length);
+                Next(outro, outroB, true, 1f, (o1 - o0) * outroClip.length);
+                (introFrom, outroFrom) = (introB, outroB);
+                introExitTime = Mathf.Clamp01((introExitTime - i1) / (1f - i1));
+                outroExitTime = Mathf.Clamp01((outroExitTime - o1) / (1f - o1));
+                skips[activity] = new Skip { IntroB = introB, OutroB = outroB, OutroExitTime = outroExitTime };
+            }
+            else
+            {
+                intro.motion = introClip;
+                outro.motion = outroClip;
+            }
+            loop.motion = grounded ? Segment(ActionClip(activity, activity.loop), 0f, 1f, activity.loopDrop) : ActionClip(activity, activity.loop);
             sub.defaultState = intro;
             // VRSuya の AFK_Intro の遷移の順（Outro が先）。AFK が切れたら Exit Time で Outro へ、切れていなければ Loop へ移る。
             // Intro のクリップが無いアクティビティ（読書、寝落ちゲーム。Loop のクリップを Intro にも置く）は、Intro の間も Loop と
             // 同じく、すぐ Outro へ移る。Exit Time まで待つと、Intro の長さ（寝落ちゲームは 18 秒）の間、話しかけられても座ったままだった
             // （Item 87 のレビュー）。VRSuya のクリップのような短い Intro は、導入の動きを最後まで見せるので、待つ。
-            Next(intro, outro, !string.IsNullOrEmpty(activity.intro), string.IsNullOrEmpty(activity.intro) ? 0f : timing.introExitTime, timing.loopToOutro).AddCondition(AnimatorConditionMode.NotEqual, value, ParameterName);
-            Next(intro, loop, true, timing.introExitTime, timing.introToLoop);
+            Next(introFrom, outro, !string.IsNullOrEmpty(activity.intro), string.IsNullOrEmpty(activity.intro) ? 0f : introExitTime, timing.loopToOutro).AddCondition(AnimatorConditionMode.NotEqual, value, ParameterName);
+            Next(introFrom, loop, true, introExitTime, timing.introToLoop);
             Next(loop, outro, false, 0f, timing.loopToOutro).AddCondition(AnimatorConditionMode.NotEqual, value, ParameterName);
             // 行き先のどれにも当たらない値（ModelController が設定しない値）のときに、立つ状態へ戻る。
-            Next(outro, idle, true, timing.outroExitTime, timings.BlendOut(activity));
+            Next(outroFrom, idle, true, outroExitTime, timings.BlendOut(activity));
             return (sub, intro, loop, outro);
+        }
+
+        // 同期レイヤー（家具、表情）の、Intro、Loop、Outro の状態のモーション。Intro と Outro を 2 つに分けた状態は、ベースのレイヤーと
+        // 同じ区間のクリップを当てる（同期レイヤーは、ベースのレイヤーと同じ正規化した時刻で再生する）。
+        static void SetSyncedMotions(AnimatorController controller, AvatarProfile.Activity activity, AnimatorState intro, AnimatorState loop, AnimatorState outro,
+            AnimationClip introClip, AnimationClip loopClip, AnimationClip outroClip, int layerIndex)
+        {
+            if (skips.TryGetValue(activity, out var skip))
+            {
+                var (i0, i1, o0, o1) = (activity.introSkip[0], activity.introSkip[1], activity.outroSkip[0], activity.outroSkip[1]);
+                controller.SetStateEffectiveMotion(intro, Segment(introClip, 0f, i0, null), layerIndex);
+                controller.SetStateEffectiveMotion(skip.IntroB, Segment(introClip, i1, 1f, null), layerIndex);
+                controller.SetStateEffectiveMotion(outro, Segment(outroClip, 0f, o0, null), layerIndex);
+                controller.SetStateEffectiveMotion(skip.OutroB, Segment(outroClip, o1, 1f, null), layerIndex);
+            }
+            else
+            {
+                controller.SetStateEffectiveMotion(intro, introClip, layerIndex);
+                controller.SetStateEffectiveMotion(outro, outroClip, layerIndex);
+            }
+            controller.SetStateEffectiveMotion(loop, loopClip, layerIndex);
+        }
+
+        // クリップの正規化した時刻 [from, to] の区間の複製。各曲線から、区間の中のキーを取り、区間の端の値をキーとして足し、
+        // 時刻を区間の始まりからの秒にずらす。drop があれば、PropGrounding がルートを下げる量（PropDrop。Animator の float の
+        // パラメーター）を、区間の間ずっとその値にする曲線を足す。
+        static AnimationClip Segment(AnimationClip clip, float from, float to, float? drop)
+        {
+            var key = $"segment:{clip.GetInstanceID()}:{from}:{to}:{drop}";
+            if (copies.TryGetValue(key, out var cached)) return cached;
+            var (t0, t1) = (from * clip.length, to * clip.length);
+            var copy = UnityEngine.Object.Instantiate(clip);
+            copy.name = $"{clip.name}_{from:0.000}-{to:0.000}{(drop.HasValue ? "_PropDrop" : "")}";
+            foreach (var binding in AnimationUtility.GetCurveBindings(clip))
+                AnimationUtility.SetEditorCurve(copy, binding, CutCurve(AnimationUtility.GetEditorCurve(clip, binding), t0, t1));
+            foreach (var binding in AnimationUtility.GetObjectReferenceCurveBindings(clip))
+            {
+                var keys = AnimationUtility.GetObjectReferenceCurve(clip, binding);
+                var head = keys.Where(k => k.time <= t0).DefaultIfEmpty(keys[0]).Last();
+                var cut = new List<ObjectReferenceKeyframe> { new ObjectReferenceKeyframe { time = 0f, value = head.value } };
+                cut.AddRange(keys.Where(k => k.time > t0 && k.time <= t1).Select(k => new ObjectReferenceKeyframe { time = k.time - t0, value = k.value }));
+                AnimationUtility.SetObjectReferenceCurve(copy, binding, cut.ToArray());
+            }
+            if (drop.HasValue)
+                AnimationUtility.SetEditorCurve(copy, EditorCurveBinding.FloatCurve("", typeof(Animator), AnimatorBuilderNames.PropDropParameter),
+                    AnimationCurve.Constant(0f, t1 - t0, drop.Value));
+            var settings = AnimationUtility.GetAnimationClipSettings(copy);
+            settings.startTime = 0f;
+            settings.stopTime = t1 - t0;
+            settings.loopTime = false;
+            AnimationUtility.SetAnimationClipSettings(copy, settings);
+            var assetPath = $"{SceneBuilder.GeneratedDirectory}/{copy.name}.anim";
+            AssetDatabase.DeleteAsset(assetPath);
+            AssetDatabase.CreateAsset(copy, assetPath);
+            Debug.Log($"[AnimatorBuilder] {clip.name} の区間 {t0:F3}〜{t1:F3} 秒（正規化 {from:F3}〜{to:F3}）の複製を作った（PropDrop {(drop.HasValue ? drop.Value.ToString("F3") : "なし")}、Humanoid {copy.isHumanMotion}）");
+            return copies[key] = copy;
+        }
+
+        static AnimationCurve CutCurve(AnimationCurve curve, float t0, float t1)
+        {
+            // m_IsActive など、階段（Constant）の曲線は、端のキーも階段にする。
+            var stepped = curve.keys.Any(k => float.IsInfinity(k.inTangent) || float.IsInfinity(k.outTangent));
+            Keyframe Edge(float t, float at)
+            {
+                const float e = 0.001f;
+                var slope = stepped ? float.PositiveInfinity : (curve.Evaluate(t + e) - curve.Evaluate(t - e)) / (2f * e);
+                return new Keyframe(at, curve.Evaluate(t), slope, slope);
+            }
+            var keys = new List<Keyframe> { Edge(t0, 0f) };
+            keys.AddRange(curve.keys.Where(k => k.time > t0 && k.time < t1).Select(k => new Keyframe(k.time - t0, k.value, k.inTangent, k.outTangent)));
+            keys.Add(Edge(t1, t1 - t0));
+            return new AnimationCurve(keys.ToArray());
         }
 
         static AnimatorStateTransition Next(AnimatorState from, AnimatorState to, bool hasExitTime, float exitTime, float duration)

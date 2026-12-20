@@ -113,6 +113,9 @@
           "source": "VRSuya_More-AFK_Phone_IMERIS.prefab の RightHand（Modular Avatar の MA Bone Proxy。boneReference 18 は HumanBodyBones.RightHand、attachmentMode 2 は AsChildKeepWorldPose）の、IMERIS 用の位置と向きの上書き。VRM の束縛姿勢の RightHand の骨（位置 (0.5133, 1.1367, -0.0055)、向きは単位）に対する位置と向きに換算した値。プレハブの位置は (0.630542, 1.1065644, 0.037791014)"
         }
       ],
+      "introSkip": [0.242, 0.290],
+      "outroSkip": [0.240, 0.350],
+      "skipSource": "Item 87 の設計書 6.3 節の計測（main dbbffb5 の phone の Intro と Outro を、60 fps で 1 フレームずつ測った）。Intro は、Hips が最低になる座り込み（0.242）から、脚の最低点が loopDrop 以上になる 0.290 まで。Outro は、脚の最低点が loopDrop 以上の最後の時刻の手前（0.240）から、Hips が最低になる 0.350 まで。",
       "transitions": {
         "enter": 0.3,
         "introExitTime": 0.98,

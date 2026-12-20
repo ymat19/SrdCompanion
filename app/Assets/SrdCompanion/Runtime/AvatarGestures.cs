@@ -112,6 +112,9 @@ namespace SrdCompanion
         public const string AdditiveLayerName = "Additive Layer";
         public const string FacialLayerName = "AFK Facial";
         public const string DozeLayerName = "Doze";
+        // ルートを下げる量（アバターのルートの座標、m）。AnimatorBuilder が、groundBone のあるアクティビティのクリップに、この
+        // パラメーターを動かす曲線を足す。PropGrounding が読む（Item 87）。
+        public const string PropDropParameter = "PropDrop";
         // うとうとのレイヤーの状態の名前（AnimatorBuilder が作り、AvatarDoze が CrossFade で呼ぶ）。
         public const string DozeLight = "Doze50";
         public const string DozeDeep = "Doze100";
