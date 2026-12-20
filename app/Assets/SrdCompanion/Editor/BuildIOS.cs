@@ -29,7 +29,7 @@ namespace SrdCompanion.Editor
 
             SentryConfig.Apply(RequireSentryDsn(), $"srdcompanion@{PlayerSettings.bundleVersion}+{buildNumber}", "testflight");
 
-            var controller = AnimatorBuilder.Build(AvatarProfile.Parse(profile.text));
+            var controller = AnimatorBuilder.Build(AvatarProfile.Parse(profile.text), avatar);
             var label = $"{PlayerSettings.productName}  Version {PlayerSettings.bundleVersion} ({buildNumber}) {avatar}  {(commit.Length > 7 ? commit.Substring(0, 7) : commit)}";
             var scene = SceneBuilder.Build(new SceneBuilder.Settings
             {

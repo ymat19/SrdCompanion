@@ -46,6 +46,8 @@ namespace SrdCompanion
             // 頂点ごとに、いちばん重みの大きい骨が、左手と右手（手首から先。指を含む）の骨か。
             public bool[] HandLeft;
             public bool[] HandRight;
+            // 頂点ごとに、床と比べない BlendShape（AvatarProfile.groundIgnoreShapes）が動かす頂点か。空なら全部 false。
+            public bool[] Ignore;
             public float Lowest = float.PositiveInfinity;
             public float HandLeftLowest = float.PositiveInfinity;
             public float HandRightLowest = float.PositiveInfinity;
@@ -83,7 +85,8 @@ namespace SrdCompanion
                 .Select(animator.GetBoneTransform).Where(b => b != null).ToHashSet();
             var leftHand = animator.GetBoneTransform(HumanBodyBones.LeftHand);
             var rightHand = animator.GetBoneTransform(HumanBodyBones.RightHand);
-            var withHead = AvatarProfile.Parse(profile.text).groundWithHead;
+            var settings = AvatarProfile.Parse(profile.text);
+            var withHead = settings.groundWithHead;
             var found = new List<SkinnedMeshRenderer>();
             var others = new List<Part>();
             foreach (var renderer in avatar.GetComponentsInChildren<SkinnedMeshRenderer>(true))
@@ -107,6 +110,7 @@ namespace SrdCompanion
                     Leg = tops.Select(t => t != null && legBones.Contains(t)).ToArray(),
                     HandLeft = tops.Select(t => t != null && leftHand != null && t.IsChildOf(leftHand)).ToArray(),
                     HandRight = tops.Select(t => t != null && rightHand != null && t.IsChildOf(rightHand)).ToArray(),
+                    Ignore = IgnoredVertices(renderer.sharedMesh, settings.groundIgnoreShapes),
                 });
             }
             shoes = found.ToArray();
@@ -114,6 +118,21 @@ namespace SrdCompanion
             baked = new Mesh();
             Debug.Log($"[AvatarGrounding] 体と服の Renderer: {string.Join("、", parts.Select(b => b.Renderer.name))}");
             Debug.Log($"[AvatarGrounding] 靴の Renderer: {string.Join("、", shoes.Select(s => $"{s.name}（{s.sharedMesh.vertexCount} 頂点）"))}");
+        }
+
+        // names の BlendShape が（最後のフレームの重みで）動かす頂点。
+        static bool[] IgnoredVertices(Mesh mesh, string[] names)
+        {
+            var ignored = new bool[mesh.vertexCount];
+            var delta = new Vector3[mesh.vertexCount];
+            foreach (var name in names)
+            {
+                var shape = mesh.GetBlendShapeIndex(name);
+                if (shape < 0) continue;
+                mesh.GetBlendShapeFrameVertices(shape, mesh.GetBlendShapeFrameCount(shape) - 1, delta, null, null);
+                for (var i = 0; i < delta.Length; i++) ignored[i] |= delta[i] != Vector3.zero;
+            }
+            return ignored;
         }
 
         // 頂点ごとの、いちばん重みの大きい骨。
@@ -148,6 +167,7 @@ namespace SrdCompanion
             (part.Lowest, part.HandLeftLowest, part.HandRightLowest) = (float.PositiveInfinity, float.PositiveInfinity, float.PositiveInfinity);
             for (var i = 0; i < vertices.Count; i++)
             {
+                if (part.Ignore[i]) continue;
                 var y = toRoot.MultiplyPoint3x4(vertices[i]).y;
                 if (all || part.Leg[i]) part.Lowest = Mathf.Min(part.Lowest, y);
                 if (part.HandLeft[i]) part.HandLeftLowest = Mathf.Min(part.HandLeftLowest, y);

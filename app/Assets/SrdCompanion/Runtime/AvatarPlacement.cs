@@ -3,7 +3,9 @@ using UnityEngine;
 
 namespace SrdCompanion
 {
-    // アクティビティの Loop の間だけ、アバターのルートを、IMERIS.json の placement（x、z、yaw、lift）の姿勢に動かす（Item 86）。
+    // アクティビティの重み（AvatarActivity.Weights）に比例して、アバターのルートを、IMERIS.json の placement（x、z、yaw、lift）の
+    // 姿勢に動かす（Item 86、Item 87）。重みは、ベースのレイヤーの遷移の進みなので、姿勢（Animator の遷移）とルートの高さと向きは
+    // 同じ割合で進む。自前の時定数で追うと、Animator の遷移とずれて、立つ姿勢から正座へ移る間に体がベッドに沈んだ。
     // 寝る間は、ベッドの高さ（lift）に上げ、ベッドを床のアバターの真下に出す。スマホは、顔がスマホに隠れない向き（yaw）に回す。
     // ベッドと家具の位置は世界に固定で、箱が窓として動く（SrdViewSpaceFit）ので、アバターのルートを動かす。SceneBuilder は、同じ姿勢で
     // 範囲を数え、SrdViewSpaceFit の構図はその範囲で決まる。
@@ -14,11 +16,6 @@ namespace SrdCompanion
     {
         [SerializeField] TextAsset profile;
         [SerializeField] AvatarActivity activity;
-        // 姿勢の変わり方の時定数（秒）。座る、横になる動きと同じ長さで、立つ姿勢から滑らかに移る。
-        [SerializeField] float smoothTime = 0.8f;
-        // 高さ（lift）だけは速く動かす。ベッドは Intro の始まりに出るので、ゆっくり上げると、体がベッドの中に沈んだまま
-        // 立つ姿勢から膝をつく姿勢へ移り、足がマットレスに埋まった（ローカルの再生モードの連続スクリーンショットで確認した）。
-        [SerializeField] float liftSmoothTime = 0.25f;
         // ベッドを出すアクティビティ（寝る）の id と、Loop の間の体の中心（アバターのルートを立っていた姿勢に置いたときの、ルートの座標）、
         // ベッドの頭の側の向き（ルートの座標の Y 軸まわりの角度。ベッドの頭の端は、モデルの -Z）。
         [SerializeField] string bedActivityId;
@@ -28,7 +25,6 @@ namespace SrdCompanion
         Transform root;
         Quaternion baseRotation;
         Vector4 applied;
-        Vector4 velocity;
         bool bedShown;
         BedPose shownPose;
         RoomFaces[] rooms;
@@ -52,32 +48,40 @@ namespace SrdCompanion
         // いまルートに足している高さ（m。負なら下げている）。AvatarGrounding が、床の高さを決めるのに使う。
         public float AppliedLift => applied.y;
 
+        // このフレームにルートへ足した量（世界の座標の位置と、世界の上向きの軸まわりの角度）。AvatarSeat が、座るアクティビティとの
+        // 遷移の間、ParentConstraint が毎フレーム書き戻す At Rest に足して、この量を失わないようにする。
+        public (Vector3 position, float yaw) LastDelta { get; private set; }
+
         // 確認用に、現在のアクティビティの姿勢を差し替える。
         public AvatarProfile.Placement Override { get; set; }
 
         void LateUpdate()
         {
             if (root == null || !activity.Ready) return;
-            var placement = Override ?? (activity.Current.seated ? null : activity.Current.placement);
-            var want = placement != null && !activity.Leaving;
-            var target = want ? new Vector4(placement.x, placement.lift, placement.z, placement.yaw) : Vector4.zero;
-            var current = new Vector4(applied.x, applied.y, applied.z, applied.w);
-            // applied は (x, lift, z, yaw) の並びで持つ。
-            var next = new Vector4(
-                Mathf.SmoothDamp(applied.x, target.x, ref velocity.x, smoothTime),
-                Mathf.SmoothDamp(applied.y, target.y, ref velocity.y, liftSmoothTime),
-                Mathf.SmoothDamp(applied.z, target.z, ref velocity.z, smoothTime),
-                Mathf.SmoothDamp(applied.w, target.w, ref velocity.w, smoothTime));
-            var delta = next - current;
+            // applied は (x, lift, z, yaw) の並びで持つ。遷移の間は、出るアクティビティと入るアクティビティの姿勢を、重みで混ぜる。
+            var target = Vector4.zero;
+            AvatarProfile.Placement bedPlacement = null;
+            AvatarProfile.Activity bedOwner = null;
+            var bedWeight = 0f;
+            foreach (var (a, weight) in activity.Weights)
+            {
+                var placement = a == activity.Current && Override != null ? Override : a.seated ? null : a.placement;
+                if (placement == null || weight <= 0f) continue;
+                target += new Vector4(placement.x, placement.lift, placement.z, placement.yaw) * weight;
+                var hasBed = placement.bed != null && placement.bed.enabled || !string.IsNullOrEmpty(bedActivityId) && a.id == bedActivityId;
+                if (hasBed && weight > bedWeight) (bedPlacement, bedOwner, bedWeight) = (placement, a, weight);
+            }
+            var delta = target - applied;
+            LastDelta = default;
             if (delta != Vector4.zero)
             {
-                root.position += baseRotation * new Vector3(delta.x, 0f, delta.z) + Vector3.up * delta.y;
+                var move = baseRotation * new Vector3(delta.x, 0f, delta.z) + Vector3.up * delta.y;
+                root.position += move;
                 root.rotation = Quaternion.AngleAxis(delta.w, Vector3.up) * root.rotation;
-                applied = next;
+                applied = target;
+                LastDelta = (move, delta.w);
             }
-            // 降りる（Leaving）間は、高さが戻りきるまでベッドを残す。先に消すと、体が床から 0.37 m の宙に浮いたまま降りた
-            // （ローカルの再生モードの連続スクリーンショットで確認した）。
-            UpdateBed(want ? placement : null);
+            UpdateBed(bedPlacement, bedOwner);
         }
 
         // ベッドの中心（アバターのルートを立っていた姿勢に置いたときの、ルートの座標）と向き。
@@ -87,14 +91,14 @@ namespace SrdCompanion
             public float Yaw;
         }
 
-        // ベッドを出すのは、寝るアクティビティ（bedActivityId。SceneBuilder が測った値）と、placement.bed を持つアクティビティの
-        // Loop の間（Item 86。読書の座り読みが、ベッドの縁に座る）。降りる間は、高さが戻りきるまで、出していたベッドを残す。
-        void UpdateBed(AvatarProfile.Placement placement)
+        // ベッドを出すのは、寝るアクティビティ（bedActivityId。SceneBuilder が測った値）と、placement.bed を持つアクティビティ（Item 86。
+        // 読書の座り読みが、ベッドの縁に座る）の重みが 0 より大きい間。Intro へ入る遷移の始まりで出し、Outro から出る遷移の終わりまで
+        // 残す。ベッドの高さ（lift）が、同じ重みで上がり、下がる。
+        void UpdateBed(AvatarProfile.Placement placement, AvatarProfile.Activity owner)
         {
             BedPose? pose = null;
             if (placement != null && placement.bed != null && placement.bed.enabled) pose = new BedPose { Center = new Vector3(placement.bed.x, 0f, placement.bed.z), Yaw = placement.bed.yaw };
-            else if (!string.IsNullOrEmpty(bedActivityId) && activity.Current.id == bedActivityId && placement != null) pose = new BedPose { Center = bedCenter, Yaw = bedYaw };
-            else if (bedShown && Mathf.Abs(applied.y) > 0.02f) pose = shownPose;
+            else if (placement != null && !string.IsNullOrEmpty(bedActivityId) && owner.id == bedActivityId) pose = new BedPose { Center = bedCenter, Yaw = bedYaw };
             ShowBed(pose);
         }
 
