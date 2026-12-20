@@ -219,8 +219,9 @@ namespace SrdCompanion
             var now = Time.realtimeSinceStartup;
             if (reply)
             {
-                // 文は 1 つずつ順に鳴る（SpeechController.Say）ので、鳴り始めた時点で未再生の先頭の文が、いま鳴る文。
-                playingSentence = replySentences.Find(sentence => sentence.StartedAt == null);
+                // 文は 1 つずつ順に鳴る（SpeechController.Say）ので、鳴り始めた時点で未再生の最後の文が、いま鳴る文。先頭にしないのは、
+                // 鳴らなかった文が残っていても、いま鳴る文は最後に足した文だから（NoteSentence が未再生の文を消すので、通常は 1 つだけ）。
+                playingSentence = replySentences.FindLast(sentence => sentence.StartedAt == null);
                 if (playingSentence != null) playingSentence.StartedAt = now;
             }
             else
@@ -251,6 +252,10 @@ namespace SrdCompanion
         void NoteSentence(string text)
         {
             if (string.IsNullOrEmpty(text)) return;
+            // ChatdollKit の SpeechController.Say は、OnSayStart を、文の合成の前に呼ぶ。取り消し（割り込み）や合成の失敗で鳴らなかった文は、
+            // 未再生のまま残る。Say は文を 1 つずつ処理するので、次の OnSayStart が来た時点で未再生の文は、すべて鳴らなかった文である。
+            // 残すと、次の返答で、鳴る文と再生の始まりの位置が 1 つずつずれて対応づき、時刻の比較（設計書 4.2.1）が働かない。
+            replySentences.RemoveAll(sentence => sentence.StartedAt == null);
             // 読みが空（記号だけの文）なら、比べる文字が無いので足さない。
             var normalized = ReplyEchoMatcher.Normalize(text);
             if (normalized.Length == 0) return;
