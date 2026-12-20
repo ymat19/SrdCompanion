@@ -114,7 +114,7 @@ namespace SrdCompanion
             float RoomX(float x) => wall.x - (x - cabinAnchor.x) * cabinScale;
             var (wallLeft, wallRight) = (RoomX(cabinWallMax.x), RoomX(cabinWallMin.x));
             var wallTop = wall.y + (cabinWallMax.y - cabinAnchor.y) * cabinScale;
-            var z = wall.z + cabinWallDepth * cabinScale + 0.01f;
+            var z = wall.z + cabinWallDepth * cabinScale + 0.003f;
             if (cabinWallMaterial != null) back.GetComponent<Renderer>().sharedMaterial = cabinWallMaterial;
             foreach (var name in BackFaces)
             {
@@ -124,7 +124,6 @@ namespace SrdCompanion
                     face = Instantiate(back.gameObject, transform).transform;
                     face.name = name;
                 }
-                face.GetComponent<Renderer>().enabled = true;
             }
             var minX = boxMin.x;
             var maxX = boxMax.x;
@@ -132,14 +131,47 @@ namespace SrdCompanion
             PlaceBand(back, minX, maxX, wallTop, boxMax.y, z);
             PlaceBand(transform.Find("BackLeft"), minX, wallLeft, boxMin.y, wallTop, z);
             PlaceBand(transform.Find("BackRight"), wallRight, maxX, boxMin.y, wallTop, z);
-            if (cabinFloorMaterial != null) floorFace.GetComponent<Renderer>().sharedMaterial = cabinFloorMaterial;
-            floorFace.GetComponent<Renderer>().enabled = true;
+            floorOriginalMaterial = floorFace.GetComponent<Renderer>().sharedMaterial;
+            (floorOriginalPosition, floorOriginalScale) = (floorFace.localPosition, floorFace.localScale);
             // 上から見下ろしたとき、奥の壁の上端より向こうに空が映らないよう、床の板を、奥の壁より奥へ、壁の板の高さの分だけ延ばす。
             var depthMin = boxMin.z;
             var depthMax = boxMax.z + (boxMax.y - boxMin.y);
-            floorFace.localPosition = new Vector3(floorFace.localPosition.x, boxMin.y - 0.005f, (depthMin + depthMax) / 2f);
-            var floorScale = floorFace.localScale;
-            floorFace.localScale = new Vector3(floorScale.x, depthMax - depthMin, 1f);
+            floorExtendedPosition = new Vector3(floorFace.localPosition.x, boxMin.y - 0.005f, (depthMin + depthMax) / 2f);
+            floorExtendedScale = new Vector3(floorFace.localScale.x, depthMax - depthMin, 1f);
+            ApplyExtended();
+        }
+
+        // 利用者が視点を操作している間（SrdViewSpaceFit.ViewModified）だけ、寝室の外へ壁と床の板を続ける。操作していない自動の構図では、
+        // 板を描かず、寝室と窓の外の空だけが映る（板を足す前と同じ見え方）。
+        bool extended;
+        // 床の板は、操作していない自動の構図でも消さない（寝室の外の床は、元の床の材質と大きさで映っていた）。操作している間だけ、寝室の床のコピーと、延ばした大きさに替える。
+        Material floorOriginalMaterial;
+        Vector3 floorOriginalPosition, floorOriginalScale, floorExtendedPosition, floorExtendedScale;
+
+        public void SetExtended(bool value)
+        {
+            if (extended == value) return;
+            extended = value;
+            ApplyExtended();
+        }
+
+        void ApplyExtended()
+        {
+            if (cabin == null) return;
+            // まだ Fit していない部屋（接続前の ELF-MN1 の部屋）は、板が足されていない。Fit のときに、この値が当たる。
+            foreach (var name in BackFaces)
+            {
+                var face = transform.Find(name);
+                if (face != null) face.GetComponent<Renderer>().enabled = extended;
+            }
+            var floorFace = transform.Find("Floor");
+            if (floorFace != null && floorOriginalMaterial != null)
+            {
+                // 延ばした床の板は、窓の外の下に、奥へ向かって映るので、操作していない間は、元の位置と大きさに戻す。
+                floorFace.GetComponent<Renderer>().sharedMaterial = extended && cabinFloorMaterial != null ? cabinFloorMaterial : floorOriginalMaterial;
+                floorFace.localPosition = extended ? floorExtendedPosition : floorOriginalPosition;
+                floorFace.localScale = extended ? floorExtendedScale : floorOriginalScale;
+            }
         }
 
         static void PlaceBand(Transform face, float x0, float x1, float y0, float y1, float z)

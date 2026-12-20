@@ -23,11 +23,13 @@
     align-items: center;
 }
 
-/* 見出しの名前は、アバターを画面いっぱいに描く（replika-2 の通話の画面）ので、アバターの上端に重なる。白に、暗い影を付けて、
-   明るい空の上でも、暗い部屋の上でも読めるようにする。 */
+/* 見出しの名前は、アバターの上端に重なる（アバターを画面いっぱいに描く。replika-2 の通話の画面）ので、明るい帯の上でも、明るい空や暗い部屋の
+   上でも読めるよう、字幕（.companion-caption）と同じ、暗い半透明の丸い地に白い文字を置く（Tolan の字幕のピル）。 */
 .companion-header__name {
     color: var(--appui-color-white);
-    text-shadow: 0 1px 4px rgba(0, 0, 0, 0.7);
+    padding: var(--appui-spacing-50) var(--appui-spacing-300);
+    border-radius: var(--appui-sizing-275);
+    background-color: rgba(0, 0, 0, 0.55);
 }
 
 /* 右上の欄。「その他」の下に、時刻と、その下にポモドーロの円形のタイマーを置く。 */
@@ -230,10 +232,14 @@
     padding-bottom: var(--appui-spacing-400);
 }
 
-/* 状態の文字は大きく（characterai-2 の「Listening...」）。色は、白い服と明るい空の上で読める App UI の文字の色。 */
+/* 状態の文字は大きく（characterai-2 の「Listening...」）。アバターを描く領域が画面いっぱいなので、下の欄は床と服の上に重なる。
+   見出しの名前と同じ、暗い半透明の丸い地に白い文字を置き、朝、昼、夕、夜のどの光の床でも読めるようにする（ラベルと波形の記号も同じ）。 */
 .companion-dock__status {
-    color: var(--appui-foregrounds-100);
+    color: var(--appui-color-white);
     margin-bottom: var(--appui-spacing-200);
+    padding: var(--appui-spacing-50) var(--appui-spacing-300);
+    border-radius: var(--appui-sizing-275);
+    background-color: rgba(0, 0, 0, 0.55);
 }
 
 /* 3 つのボタンを等幅の列に置く（iOS の電話の通話中の画面の 3 列）。列の幅がラベルの幅で変わると、「ミュート」と「ミュート中」、
@@ -263,7 +269,10 @@
 }
 
 .companion-dock__action .appui-text {
-    color: var(--appui-foregrounds-100);
+    color: var(--appui-color-white);
+    padding: 0 var(--appui-spacing-200);
+    border-radius: var(--appui-sizing-275);
+    background-color: rgba(0, 0, 0, 0.55);
     margin-top: var(--appui-spacing-100);
 }
 
@@ -276,7 +285,9 @@
 .companion-dock__voice {
     width: var(--appui-sizing-800);
     height: var(--appui-sizing-800);
-    --unity-image-tint-color: var(--appui-foregrounds-100);
+    --unity-image-tint-color: var(--appui-color-white);
+    border-radius: var(--appui-sizing-800);
+    background-color: rgba(0, 0, 0, 0.55);
 }
 
 /* 有効にしたボタン（ミュート中、スピーカーオフ）は、地を白、記号を黒にする（iOS の電話の通話中の画面で、オンのボタンの地の色を反転する）。 */
