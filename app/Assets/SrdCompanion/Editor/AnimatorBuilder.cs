@@ -90,7 +90,7 @@ namespace SrdCompanion.Editor
                     // Outro からは、VRSuya の Animator Controller と同じく、Exit Time まで再生してから移る。立つ状態へは
                     // Outro から BlendOut AFK への長さで、別のモードの Intro へは Outro から次の AFK_Intro への長さで移る。
                     if (outros.TryGetValue(state, out var from))
-                        (t.hasExitTime, t.exitTime, t.duration) = (true, from.exitTime, e.Sequence ? timings.OutroToNextIntro(from.activity, e.Activity) : timings.BlendOut(from.activity));
+                        (t.hasExitTime, t.exitTime, t.duration) = (HasOutroClip(from.activity), from.exitTime, e.Sequence ? timings.OutroToNextIntro(from.activity, e.Activity) : timings.BlendOut(from.activity));
                     t.AddCondition(AnimatorConditionMode.Equals, e.Value, ParameterName);
                     AssetDatabase.AddObjectToAsset(t, controller);
                     return t;
@@ -626,7 +626,10 @@ namespace SrdCompanion.Editor
             Next(introFrom, loop, true, introExitTime, timing.introToLoop);
             Next(loop, outro, false, 0f, timing.loopToOutro).AddCondition(AnimatorConditionMode.NotEqual, value, ParameterName);
             // 行き先のどれにも当たらない値（ModelController が設定しない値）のときに、立つ状態へ戻る。
-            Next(outro, idle, true, timing.outroExitTime, timings.BlendOut(activity));
+            // Outro のクリップが無いアクティビティ（game と読書。Loop のクリップを Outro にも置く）は、Exit Time を使わず、Outro に入るとすぐ
+            // 混ぜ始める。Exit Time が 0 のままだと、Loop のクリップの終わり（game は約 19 秒）まで待ち、小物が消えたあとも、
+            // 物を持つ手の形のまま座り続けた（Item 88）。
+            Next(outro, idle, HasOutroClip(activity), timing.outroExitTime, timings.BlendOut(activity));
             return (sub, intro, loop, outro);
         }
 
@@ -714,6 +717,8 @@ namespace SrdCompanion.Editor
             keys.Add(Edge(t1, t1 - t0, false));
             return new AnimationCurve(keys.ToArray());
         }
+
+        static bool HasOutroClip(AvatarProfile.Activity activity) => !string.IsNullOrEmpty(activity.outro);
 
         static AnimatorStateTransition Next(AnimatorState from, AnimatorState to, bool hasExitTime, float exitTime, float duration)
         {
