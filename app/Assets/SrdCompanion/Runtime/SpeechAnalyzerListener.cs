@@ -207,6 +207,11 @@ namespace SrdCompanion
             {
                 lastReplyEndedAt = now;
                 feedingReply = false;
+                // Swift は文の再生が終わると、保持した音声を渡す状態（bargeInFeeding）も戻す。vadBargeInTriggered を vadStart でしか
+                // 戻さないと、文の境目をまたぐ発話では、次の文で VAD の区間が続いていても SrdSpeech_BargeIn を呼べず、その文の間は
+                // 割り込みが確定せず、発話の後半が SpeechAnalyzer に渡らない。ここで戻せば、区間が続いている間は、次の文が鳴り始めた
+                // Update で CheckVadBargeIn がもう一度渡し始める（区間の長さは区間の開始から数えるので、すぐ満たす）。
+                vadBargeInTriggered = false;
                 foreach (var sentence in replySentences)
                 {
                     if (sentence.StartedAt != null) sentence.EndedAt ??= now;
