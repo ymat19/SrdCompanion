@@ -199,6 +199,7 @@ namespace SrdCompanion.Editor
             var toggles = avatar.AddComponent<OutfitToggles>();
             Set(toggles, ("screen", screen));
             UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, toggles.Setup);
+            Set(lookAt, ("fit", fit));
             UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, lookAt.Setup);
             var touch = avatar.AddComponent<AvatarTouch>();
             Set(touch, ("modelController", modelController), ("activity", activity), ("routine", routine), ("doze", doze), ("screenCamera", camera));

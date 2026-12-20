@@ -18,6 +18,10 @@ namespace SrdCompanion
         [SerializeField] PortraitSRDManager srdManager;
         [SerializeField] TextAsset profile;
         [SerializeField] AvatarActivity activity;
+        // 利用者が視点を回している間も、アバターが見る位置は、回す前の見る人の位置にする（Item 89）。見る位置を回した視点に合わせると、
+        // LookAtController の RootRotation（maxRootAngle の既定値 45 度を超えると、ルートを目標へ向ける）が、アバターのルートを視点に向け続け、
+        // 回しても側面と背面が見えない。
+        [SerializeField] SrdViewSpaceFit fit;
 
         Transform target;
         SRDCameras srdCameras;
@@ -46,12 +50,12 @@ namespace SrdCompanion
             if (srdManager.IsConnectionActive)
             {
                 srdCameras ??= new SRDCameras(srdManager);
-                target.position = srdCameras.WatcherCameraObject.transform.position;
+                target.position = fit.NeutralViewpoint(srdCameras.WatcherCameraObject.transform.position);
             }
             else
             {
                 srdCameras = null;
-                target.position = screenCamera.transform.position;
+                target.position = fit.NeutralViewpoint(screenCamera.transform.position);
             }
         }
 

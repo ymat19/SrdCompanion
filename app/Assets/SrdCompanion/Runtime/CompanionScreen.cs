@@ -126,6 +126,17 @@ namespace SrdCompanion
         // ELF-MN1 に接続している間に、会話の一覧の代わりにアバターを端末の画面に出している（Item 89）。接続していない間は使わない。
         bool avatarShownWhileConnected;
         IconButton avatarToggle;
+        // 回転、ズーム、移動を、自動の構図に戻すボタン（Apple のマップのコンパスと同じく、変えた間だけ出す。Item 89）。
+        IconButton viewReset;
+        // ピンチの始まりのズームと、始まりからの比。deltaMagnification は、前のイベントからの差分で来る。
+        float pinchZoomAtBegin;
+        float pinchRatio;
+        bool pinching;
+        int lastPinchFrame = -10;
+        // 指を置いてから、2 本目の指を置いたか。置いたなら、指を離したときにタップとして扱わない。
+        bool multiTouchSinceDown;
+        bool hadTwoFingers;
+        Vector2 lastTouchCenter;
         bool muted;
         float lastMutePointerDownAt = -1;
         // 会話の一覧が最下部に追従している間は true。利用者がスクロールを終えたときだけ変える（iOS のメッセージ系のアプリや
@@ -194,6 +205,7 @@ namespace SrdCompanion
         {
             listener.NativeEventReceived -= Receive;
             listener.ReplyStopping -= State.NoteReplyStopped;
+            if (fit != null) fit.ViewModifiedChanged -= RefreshViewReset;
         }
 
         void Update()
@@ -202,6 +214,7 @@ namespace SrdCompanion
             ApplySafeArea();
             UpdateCaption();
             UpdatePomodoroWidget();
+            UpdateTwoFingerPan();
             if (Time.realtimeSinceStartup >= nextSummaryAt)
             {
                 nextSummaryAt = Time.realtimeSinceStartup + SummaryInterval;
@@ -393,6 +406,8 @@ namespace SrdCompanion
             avatarView.RegisterCallback<GeometryChangedEvent>(_ => ResizeAvatarTexture());
             // タップは指を離した位置で判定する（1 本指のドラッグと同じ領域で受けるため）。
             avatarView.AddManipulator(new Draggable(() => { }, OnAvatarDrag, OnAvatarUp, OnAvatarDown));
+            avatarView.RegisterCallback<PinchGestureEvent>(OnAvatarPinch);
+            fit.ViewModifiedChanged += RefreshViewReset;
             panel.Add(avatarView);
 
             safeArea = new VisualElement();
@@ -420,6 +435,9 @@ namespace SrdCompanion
             var actions = new VisualElement();
             actions.AddToClassList("companion-header__action");
             actions.AddToClassList("companion-header__actions");
+            viewReset = new IconButton("arrow-counter-clockwise", () => fit.ResetView()) { quiet = true, tooltip = "視点を戻す" };
+            viewReset.style.display = DisplayStyle.None;
+            actions.Add(viewReset);
             avatarToggle = new IconButton("user-focus", ToggleAvatarWhileConnected) { quiet = true, tooltip = "アバターを表示" };
             avatarToggle.style.display = DisplayStyle.None;
             actions.Add(avatarToggle);
@@ -916,17 +934,75 @@ namespace SrdCompanion
         // 領域の中ほどに置かれるので、帯の部分のタップは無視する。話している間と考えている間は、身振りが返答のものと重なるので反応しない。
         void OnAvatarDown(Draggable draggable)
         {
+            multiTouchSinceDown = Input.touchCount >= 2;
         }
 
+        // 1 本指のドラッグ。横で左右に回し、縦で上下に傾ける（three.js の OrbitControls の rotateSpeed の既定値 1 と同じ、
+        // 指の動きの距離 ÷ 領域の高さ × 360 度）。2 本目の指を置いている間と、ピンチの間は、ズームと移動に任せる。
         void OnAvatarDrag(Draggable draggable)
         {
+            if (pinching || Input.touchCount >= 2 || fit == null) return;
+            var height = avatarView.contentRect.height;
+            if (height <= 0f) return;
+            fit.Orbit(-360f * draggable.deltaPos.x / height);
+            fit.Tilt(360f * draggable.deltaPos.y / height);
         }
 
         // 動かさずに指を離したら、タップとして扱う（Draggable の threshold を超えて動くと hasMoved になる）。
         void OnAvatarUp(Draggable draggable)
         {
-            if (draggable.hasMoved) return;
+            fit.EndViewGesture();
+            if (draggable.hasMoved || multiTouchSinceDown || pinching) return;
             OnAvatarTap(draggable.position);
+        }
+
+        // ピンチでズームする。Began で始めのズームを控え、Changed の差分を足していった比を掛ける。
+        void OnAvatarPinch(PinchGestureEvent evt)
+        {
+            var gesture = evt.gesture;
+            lastPinchFrame = Time.frameCount;
+            multiTouchSinceDown = true;
+            switch (gesture.state)
+            {
+                case Unity.AppUI.Core.GestureRecognizerState.Began:
+                    (pinching, pinchZoomAtBegin, pinchRatio) = (true, fit.Zoom, 1f);
+                    goto case Unity.AppUI.Core.GestureRecognizerState.Changed;
+                case Unity.AppUI.Core.GestureRecognizerState.Changed:
+                    pinchRatio += gesture.deltaMagnification;
+                    fit.Zoom = pinchZoomAtBegin * pinchRatio;
+                    break;
+                default:
+                    pinching = false;
+                    fit.EndViewGesture();
+                    break;
+            }
+            evt.StopPropagation();
+        }
+
+        // 2 本指のドラッグで、箱を左右と上へ動かす。App UI 2.3.3 には移動のジェスチャーの認識が無く、PinchGestureRecognizer は、2 本の指が
+        // 同じ向きに動いたとき、ピンチを始めない。そこで、2 本の指の位置の平均の、前のフレームからの差を使う。
+        void UpdateTwoFingerPan()
+        {
+            if (fit == null || avatarView == null || avatarView.resolvedStyle.display == DisplayStyle.None || Input.touchCount != 2)
+            {
+                if (hadTwoFingers) fit?.EndViewGesture();
+                hadTwoFingers = false;
+                return;
+            }
+            var center = (Input.GetTouch(0).position + Input.GetTouch(1).position) / 2f;
+            multiTouchSinceDown = true;
+            if (hadTwoFingers && Time.frameCount - lastPinchFrame > 1)
+            {
+                // 画面の座標は上が正なので、Panel の座標（下が正）に直す。
+                var delta = (center - lastTouchCenter) / avatarView.scaledPixelsPerPoint;
+                fit.Pan(delta.x, -delta.y, avatarView.contentRect.height);
+            }
+            (lastTouchCenter, hadTwoFingers) = (center, true);
+        }
+
+        void RefreshViewReset()
+        {
+            if (viewReset != null) viewReset.style.display = fit.ViewModified ? DisplayStyle.Flex : DisplayStyle.None;
         }
 
         void OnAvatarTap(Vector2 position)

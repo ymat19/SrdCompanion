@@ -129,6 +129,31 @@ namespace SrdCompanion
         float shadowDistancePerScale;
         AvatarProfile.Activity litActivity;
 
+        // 利用者が操作した視点（Item 89）。左右の回転 orbitYaw は frame に入れて部屋の向きごと替え、上下の回転 orbitPitch は箱だけを傾ける。
+        // zoom は 1 で自動の構図、panX と panY は frame の座標での箱の移動量。値は保存しない（アプリを開き直すと自動の構図）。
+        // 指に追従させるため、操作したフレームは SmoothDamp を掛けない（接続した直後に Damping を掛けないのと同じ扱い）。
+        const float MinZoom = 0.5f;
+        const float MaxZoom = 3f;
+        const float MaxPitch = 60f;
+        float orbitYaw;
+        float orbitPitch;
+        float zoom = 1f;
+        float panX;
+        float panY;
+        bool frameDirty;
+        bool snapView;
+        // 指を離したときのログに出す、操作の間の Reframe の最大の時間とフレーム数。
+        float reframeMaxMs;
+        int gestureFrames;
+        Transform headBone;
+        Vector3 standPosition;
+        Matrix4x4 standingMatrix;
+        bool wallpaperFixed;
+
+        // 視点を操作した。回した、傾けた、ズームした、動かしたのどれかが、自動の構図と違う間は true。
+        public bool ViewModified => orbitYaw != 0f || orbitPitch != 0f || zoom != 1f || panX != 0f || panY != 0f;
+        public event System.Action ViewModifiedChanged;
+
         void Start()
         {
             manager.OnSRDManagerReadyEvent.AddListener(Apply);
@@ -180,7 +205,7 @@ namespace SrdCompanion
         void ArrangeScreen()
         {
             screenPresence.gameObject.SetActive(true);
-            screenPresence.rotation = Quaternion.Euler(0f, 180f, 0f);
+            screenPresence.rotation = YawRotation();
             screenPresence.localScale = Vector3.one;
             Arrange(screenPresence, screenBoxMin, screenBoxMax, screenWatcher);
         }
@@ -199,23 +224,25 @@ namespace SrdCompanion
             {
                 // プレハブでは見る人（WatcherAnchor）が -Z の側から +Z を見ていて、UniVRM 0.x のアバターは +Z を向くので、
                 // マネージャーを Y 軸で 180 度回す。Presence はマネージャーの子で、向きと大きさは機器ごとの補正。
-                manager.transform.rotation = Quaternion.Euler(0f, 180f, 0f);
+                manager.transform.rotation = YawRotation();
                 target = manager.transform;
-                frame = manager.transform.rotation * presence.localRotation;
+                frame = YawRotation() * presence.localRotation;
                 unit = presence.localScale.x;
             }
             else
             {
                 target = screenPresence;
-                frame = screenPresence.rotation;
+                frame = YawRotation();
                 unit = 1f;
             }
             var box = (boxMax - boxMin) * unit;
             boxFloor = new Vector3((boxMin.x + boxMax.x) / 2f, boxMin.y, (boxMin.z + boxMax.z) / 2f) * unit;
             // 立った範囲と家具の位置は、つながるたびに立っていた位置から求める。座っている間は、アバターのルートが椅子にあるので、
             // AvatarSeat が座る前に書いた ParentConstraint の At Rest の値を使う。
-            var (standPosition, standRotation) = StandingPose();
+            var (standingPosition, standRotation) = StandingPose();
+            standPosition = standingPosition;
             var standing = Matrix4x4.TRS(standPosition, standRotation, avatar.lossyScale);
+            standingMatrix = standing;
             Vector3 size;
             (standingScale, standingFeet, size) = FitInBox(frame, extent, standing, box, 0f);
             Debug.Log($"[SRD] {(connected ? "ELF-MN1" : "端末の画面")}の箱に合わせた: 箱 {box * standingScale:F3} m（倍率 {standingScale:F2}、Presence の中の箱 {boxMax - boxMin:F4}）、"
@@ -229,34 +256,13 @@ namespace SrdCompanion
                 var seatPoint = furniture.GetComponentsInChildren<Transform>(true).FirstOrDefault(t => t.name == "SeatPoint");
                 furniture.position += standPosition - (seatPoint != null ? seatPoint.position : furniture.position);
             }
-            var count = activityIds.Length;
             boxSize = box;
-            (standMin, standMax) = InFrame(frame, Corners(extent).Select(standing.MultiplyPoint3x4));
             hipsBone = avatar.GetComponent<Animator>().GetBoneTransform(HumanBodyBones.Hips);
-            followOrigin = Quaternion.Inverse(frame) * standPosition;
+            headBone = avatar.GetComponent<Animator>().GetBoneTransform(HumanBodyBones.Head);
             boxStandingScale = standingScale;
             standGround = standingFeet.y;
-            (wallpaperScale, _) = Solve(standMin, standMax, standMin.z);
-            (standingScale, standingFeet) = Solve(standMin, standMax, standMin.z, StandingWidthFraming, StandingTopLimit);
-            (fullMin, fullMax, loopMin, loopMax) = (new Vector3[count], new Vector3[count], new Vector3[count], new Vector3[count]);
-            propLoopMinZ = new float[count];
-            var (propMin, propMax) = (Vector3.positiveInfinity, Vector3.negativeInfinity);
-            (loopScales, loopFeet) = (new float[count], new Vector3[count]);
-            for (var i = 0; i < count; i++)
-            {
-                var toWorld = activitySeated[i] ? furniture.localToWorldMatrix : standing;
-                (fullMin[i], fullMax[i]) = InFrame(frame, Corners(activityExtents[i]).Select(toWorld.MultiplyPoint3x4));
-                (loopMin[i], loopMax[i]) = InFrame(frame, Corners(activityLoopExtents[i]).Select(toWorld.MultiplyPoint3x4));
-                propLoopMinZ[i] = float.PositiveInfinity;
-                if (i < activityPropLoopExtents.Length && activityPropLoopExtents[i].size != Vector3.zero)
-                {
-                    var (pMin, pMax) = InFrame(frame, Corners(activityPropLoopExtents[i]).Select(toWorld.MultiplyPoint3x4));
-                    propLoopMinZ[i] = pMin.z;
-                    (propMin, propMax) = (Vector3.Min(propMin, pMin), Vector3.Max(propMax, pMax));
-                }
-                (loopScales[i], loopFeet[i]) = Solve(loopMin[i], loopMax[i], Mathf.Min(loopMin[i].z, propLoopMinZ[i]), FramingWidth(i), FramingTop(i));
-                Debug.Log($"[SRD] {activityIds[i]} の倍率: Intro と Loop の間 {loopScales[i]:F2}（立つの {loopScales[i] / standingScale:F3} 倍）、範囲 {fullMax[i] - fullMin[i]:F3} m");
-            }
+            wallpaperFixed = false;
+            var (propMin, propMax) = Reframe(true);
             // 接続した直後は、前の状態が無いので Damping を掛けない（CinemachineGroupFraming の
             // `var damping = vcam.PreviousStateIsValid && deltaTime >= 0 ? Damping : 0;`）。
             arrangedIndex = CurrentIndex();
@@ -267,7 +273,7 @@ namespace SrdCompanion
             (scaleVelocity, feetVelocity) = (0f, Vector3.zero);
             if (furniture != null) furniture.gameObject.SetActive(arrangedIndex >= 0 && activitySeated[arrangedIndex]);
             Place();
-            FixRoom(propMin, propMax);
+            FixRoom(propMin, propMax, true);
             litActivity = null;
             LightProp();
             FitShadows(presence, watcher, boxMin, boxMax, ShadowResolution.High);
@@ -275,6 +281,63 @@ namespace SrdCompanion
             QualitySettings.shadowDistance = Mathf.Max(QualitySettings.shadowDistance, 2f * Vector3.Distance(litMin, litMax));
             shadowDistancePerScale = QualitySettings.shadowDistance / scale;
             arranged = true;
+        }
+
+        // frame の向きに依存する計算（立つ範囲、アクティビティの範囲、家具と小道具の範囲、箱の倍率と中ほど）。視点を回して frame が替わるたびに、
+        // もう一度行う。壁紙の 1 枚の大きさは、回しても変わらないよう、最初の 1 回だけ決める。
+        (Vector3 propMin, Vector3 propMax) Reframe(bool log)
+        {
+            var count = activityIds.Length;
+            (standMin, standMax) = InFrame(frame, Corners(extent).Select(standingMatrix.MultiplyPoint3x4));
+            followOrigin = Quaternion.Inverse(frame) * standPosition;
+            if (!wallpaperFixed)
+            {
+                (wallpaperScale, _) = Solve(standMin, standMax, standMin.z);
+                wallpaperFixed = true;
+            }
+            (standingScale, standingFeet) = Solve(standMin, standMax, standMin.z, StandingWidthFraming, StandingTopLimit);
+            if (fullMin == null || fullMin.Length != count) (fullMin, fullMax, loopMin, loopMax) = (new Vector3[count], new Vector3[count], new Vector3[count], new Vector3[count]);
+            if (propLoopMinZ.Length != count) propLoopMinZ = new float[count];
+            var (propMin, propMax) = (Vector3.positiveInfinity, Vector3.negativeInfinity);
+            if (loopScales.Length != count) (loopScales, loopFeet) = (new float[count], new Vector3[count]);
+            for (var i = 0; i < count; i++)
+            {
+                var toWorld = activitySeated[i] ? furniture.localToWorldMatrix : standingMatrix;
+                (fullMin[i], fullMax[i]) = InFrame(frame, Corners(activityExtents[i]).Select(toWorld.MultiplyPoint3x4));
+                (loopMin[i], loopMax[i]) = InFrame(frame, Corners(activityLoopExtents[i]).Select(toWorld.MultiplyPoint3x4));
+                propLoopMinZ[i] = float.PositiveInfinity;
+                if (i < activityPropLoopExtents.Length && activityPropLoopExtents[i].size != Vector3.zero)
+                {
+                    var (pMin, pMax) = InFrame(frame, Corners(activityPropLoopExtents[i]).Select(toWorld.MultiplyPoint3x4));
+                    propLoopMinZ[i] = pMin.z;
+                    (propMin, propMax) = (Vector3.Min(propMin, pMin), Vector3.Max(propMax, pMax));
+                }
+                (loopScales[i], loopFeet[i]) = Solve(loopMin[i], loopMax[i], Mathf.Min(loopMin[i].z, propLoopMinZ[i]), FramingWidth(i), FramingTop(i));
+                if (log) Debug.Log($"[SRD] {activityIds[i]} の倍率: Intro と Loop の間 {loopScales[i]:F2}（立つの {loopScales[i] / standingScale:F3} 倍）、範囲 {fullMax[i] - fullMin[i]:F3} m");
+            }
+            return (propMin, propMax);
+        }
+
+        Quaternion YawRotation() => Quaternion.Euler(0f, 180f + orbitYaw, 0f);
+
+        // 左右の回転で frame が替わったフレームに、frame の向きを当て直し、部屋と範囲を置き直す。
+        void ApplyFrameChange()
+        {
+            var yaw = YawRotation();
+            if (connected)
+            {
+                manager.transform.rotation = yaw;
+                frame = yaw * presence.localRotation;
+            }
+            else
+            {
+                screenPresence.rotation = yaw;
+                frame = yaw;
+            }
+            var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+            var (propMin, propMax) = Reframe(false);
+            FixRoom(propMin, propMax, false);
+            reframeMaxMs = Mathf.Max(reframeMaxMs, (float)stopwatch.Elapsed.TotalMilliseconds);
         }
 
         void LateUpdate()
@@ -291,6 +354,20 @@ namespace SrdCompanion
                 if (wasSeated != nowSeated) (feet, feetVelocity) = (TargetFeet(), Vector3.zero);
                 QualitySettings.shadowDistance = shadowDistancePerScale * Mathf.Max(scale, TargetScale());
                 LightProp();
+            }
+            if (frameDirty)
+            {
+                frameDirty = false;
+                ApplyFrameChange();
+                targetFrame = -1;
+            }
+            if (snapView)
+            {
+                snapView = false;
+                gestureFrames++;
+                targetFrame = -1;
+                (scale, feet) = (TargetScale(), TargetFeet());
+                (scaleVelocity, feetVelocity) = (0f, Vector3.zero);
             }
             var targetScale = TargetScale();
             if (targetScale != shadowTarget)
@@ -388,7 +465,13 @@ namespace SrdCompanion
             targetFrame = Time.frameCount;
             var index = arrangedIndex >= 0 && (activity.Leaving || activity.CurrentPhase == AvatarActivity.Phase.Outro)
                 ? System.Array.IndexOf(activityIds, activity.Next.id) : arrangedIndex;
-            if (index < 0) targeted = (standingScale, standingFeet);
+            (float scale, Vector3 feet) auto;
+            float centerZ, nearestZ;
+            if (index < 0)
+            {
+                auto = (standingScale, standingFeet);
+                (centerZ, nearestZ) = ((standMin.z + standMax.z) / 2f, standMin.z);
+            }
             else if (index < activityFollow.Length && activityFollow[index] && hipsBone != null)
             {
                 // Loop の範囲（Hips からの相対）を、Hips のいまの位置へ動かして、毎フレーム求め直す。CinemachineGroupFraming が
@@ -396,11 +479,40 @@ namespace SrdCompanion
                 var delta = Quaternion.Inverse(frame) * hipsBone.position - followOrigin;
                 delta.y = 0f;
                 var (min, max) = (loopMin[index] + delta, loopMax[index] + delta);
-                targeted = Solve(min, max, min.z, FramingWidth(index), FramingTop(index));
+                auto = Solve(min, max, min.z, FramingWidth(index), FramingTop(index));
+                (centerZ, nearestZ) = ((min.z + max.z) / 2f, min.z);
             }
-            else targeted = (loopScales[index], loopFeet[index]);
+            else
+            {
+                auto = (loopScales[index], loopFeet[index]);
+                (centerZ, nearestZ) = ((loopMin[index].z + loopMax[index].z) / 2f, Mathf.Min(loopMin[index].z, propLoopMinZ[index]));
+            }
+            targeted = ApplyView(auto, centerZ, nearestZ);
             return targeted;
         }
+
+        // 自動の構図に、ズームと移動を当てる（Item 89）。zoom が 1 より大きいときは、頭がパネルの中で同じ高さに映ったまま大きくなるよう、
+        // 箱の床を、頭の高さへ向けて上げる。1 より小さいときは、床を箱の底（部屋の床）に置いたまま、箱を大きくする（オーナーの
+        // 「床だけは常にelfの底面と一致させろ」）。手前の面の調整は Solve と同じ。
+        (float scale, Vector3 feet) ApplyView((float scale, Vector3 feet) auto, float centerZ, float nearestZ)
+        {
+            if (zoom == 1f && panX == 0f && panY == 0f) return auto;
+            var s = auto.scale / zoom;
+            var f = auto.feet;
+            f.y = zoom >= 1f ? standGround + (FaceHeight() - standGround) * (1f - 1f / zoom) : standGround;
+            f.z = centerZ;
+            var front = f.z - boxSize.z * s / 2f;
+            if (nearestZ < front) f.z -= front - nearestZ;
+            f.x += panX;
+            f.y += panY;
+            return (s, f);
+        }
+
+        // Head の骨のいまの高さ（frame の座標）。
+        float HeadHeight() => headBone != null ? (Quaternion.Inverse(frame) * headBone.position).y : standGround;
+
+        // 顔の中心の高さ。Head の骨から、身長（足元から Head の骨まで）の AvatarTouch.headCenterHeight（0.055）だけ上。ズームインは顔を中心に寄る。
+        float FaceHeight() => HeadHeight() + 0.055f * (HeadHeight() - standGround);
 
         float TargetScale() => Targeted().scale;
 
@@ -412,7 +524,7 @@ namespace SrdCompanion
         // 上と左右へ、最も大きい窓の SpaceAroundWindows 倍まで広げる。窓が想定より引いても、壁と床の端が見えないようにするため
         // である（オーナーの「上と左右に十分な空間が広がってるようにすれば底面さえ固定すればどれだけカメラを引いても破綻しないはずだ」）。
         const float SpaceAroundWindows = 10f;
-        void FixRoom(Vector3 propMin, Vector3 propMax)
+        void FixRoom(Vector3 propMin, Vector3 propMax, bool log)
         {
             var (min, max) = (standMin, standMax);
             for (var i = 0; i < activityIds.Length; i++) (min, max) = (Vector3.Min(min, fullMin[i]), Vector3.Max(max, fullMax[i]));
@@ -426,25 +538,40 @@ namespace SrdCompanion
             var candidates = new List<(float scale, Vector3 feet)> { (standingScale, standingFeet) };
             var largestWindow = 0f;
             for (var i = 0; i < activityIds.Length; i++) candidates.Add((loopScales[i], loopFeet[i]));
-            foreach (var (s, f) in candidates)
+            // 利用者が操作した視点（Item 89）の窓も、壁と床の端が見えないよう、候補に足す。ズームアウトの最小（MinZoom）は、窓が 1 / MinZoom 倍になり、
+            // 上下の回転の最大（MaxPitch）は、窓が頭の高さを中心に傾く。両方を重ねた窓も含める。
+            var headY = standGround + 0.9f * (standMax.y - standGround);
+            var tiltRotation = Quaternion.AngleAxis(MaxPitch, Vector3.right);
+            foreach (var (candidateScale, candidateFeet) in candidates.ToArray())
             {
-                var origin = f - boxFloor * s;
-                largestWindow = Mathf.Max(largestWindow, Mathf.Max(boxSize.x, boxSize.y) * s);
-                front = Mathf.Min(front, Mathf.Min(origin.z + boxMin.z * unit * s, min.z) - margin);
-                // 箱を床より下げた窓では、パネルの下の辺を通る視線が、箱の手前の面より手前で床に当たる。床を見る人の足元まで延ばす。
-                front = Mathf.Min(front, origin.z + w.z * s);
-                var eye = origin + w * s;
-                var edge = origin + new Vector3(0f, boxMax.y, boxMax.z) * unit * s;
-                var t = (back - eye.z) / (edge.z - eye.z);
-                top = Mathf.Max(top, eye.y + t * (edge.y - eye.y) + margin);
-                // パネルの左右の辺を通る視線が奥の壁に当たる点より外に、奥の壁と床の左右の端を置く。辺の上の点は、見る人に近い手前の下の角ほど
-                // 奥の壁で外へ広がるので、手前の下と奥の上の両方の角で求める。
-                foreach (var corner in new[] { new Vector2(boxMin.y, boxMin.z), new Vector2(boxMax.y, boxMax.z) })
+                foreach (var wide in new[] { 1f, 1f / MinZoom })
                 {
-                    var cz = origin.z + corner.y * unit * s;
-                    var k = (back - eye.z) / (cz - eye.z);
-                    left = Mathf.Min(left, eye.x + k * (origin.x + boxMin.x * unit * s - eye.x) - margin);
-                    right = Mathf.Max(right, eye.x + k * (origin.x + boxMax.x * unit * s - eye.x) + margin);
+                    foreach (var tilted in new[] { false, true })
+                    {
+                        var (s, f) = (candidateScale * wide, candidateFeet);
+                        var pivot = new Vector3(f.x, headY, f.z);
+                        Vector3 Turn(Vector3 p) => tilted ? pivot + tiltRotation * (p - pivot) : p;
+                        var origin = f - boxFloor * s;
+                        largestWindow = Mathf.Max(largestWindow, Mathf.Max(boxSize.x, boxSize.y) * s);
+                        front = Mathf.Min(front, Mathf.Min(Turn(origin + new Vector3(0f, boxMin.y, boxMin.z) * unit * s).z, min.z) - margin);
+                        // 箱を床より下げた窓では、パネルの下の辺を通る視線が、箱の手前の面より手前で床に当たる。床を見る人の足元まで延ばす。
+                        var eye = Turn(origin + w * s);
+                        front = Mathf.Min(front, eye.z);
+                        var edge = Turn(origin + new Vector3(0f, boxMax.y, boxMax.z) * unit * s);
+                        var t = (back - eye.z) / (edge.z - eye.z);
+                        top = Mathf.Max(top, eye.y + t * (edge.y - eye.y) + margin);
+                        // パネルの左右の辺を通る視線が奥の壁に当たる点より外に、奥の壁と床の左右の端を置く。辺の上の点は、見る人に近い手前の下の角ほど
+                        // 奥の壁で外へ広がるので、手前の下と奥の上の両方の角で求める。
+                        foreach (var corner in new[] { new Vector2(boxMin.y, boxMin.z), new Vector2(boxMax.y, boxMax.z) })
+                        {
+                            var leftPoint = Turn(origin + new Vector3(boxMin.x, corner.x, corner.y) * unit * s);
+                            var rightPoint = Turn(origin + new Vector3(boxMax.x, corner.x, corner.y) * unit * s);
+                            var kLeft = (back - eye.z) / (leftPoint.z - eye.z);
+                            var kRight = (back - eye.z) / (rightPoint.z - eye.z);
+                            left = Mathf.Min(left, eye.x + kLeft * (leftPoint.x - eye.x) - margin);
+                            right = Mathf.Max(right, eye.x + kRight * (rightPoint.x - eye.x) + margin);
+                        }
+                    }
                 }
             }
             (litMin, litMax) = (new Vector3(left, standGround, front), new Vector3(right, top, back));
@@ -458,7 +585,7 @@ namespace SrdCompanion
             fixedRoom.localScale = Vector3.one;
             var tilesPerMeter = Room.WallpaperTilesAcross / (boxSize.x * wallpaperScale);
             Room.Fit(watcher, roomMin, roomMax, litMin, litMax, tilesPerMeter);
-            Debug.Log($"[SRD] 部屋を置いた（frame の座標、m）: {roomMin:F3}〜{roomMax:F3}（広げる前 {litMin:F3}〜{litMax:F3}）、余白 {margin:F3}、壁紙 1 枚 {1f / tilesPerMeter:F3} m");
+            if (log) Debug.Log($"[SRD] 部屋を置いた（frame の座標、m）: {roomMin:F3}〜{roomMax:F3}（広げる前 {litMin:F3}〜{litMax:F3}）、余白 {margin:F3}、壁紙 1 枚 {1f / tilesPerMeter:F3} m");
         }
 
         Vector3 roomMin, roomMax;
@@ -505,6 +632,15 @@ namespace SrdCompanion
             }
             else target.localScale = Vector3.one * scale;
             target.position = frame * feet - frame * (boxFloor * scale);
+            target.rotation = YawRotation();
+            if (orbitPitch != 0f)
+            {
+                // 見下ろす（Item 89）。箱だけを、頭の高さで、箱の横と奥行の中ほどの点を中心に、frame の X 軸の周りに傾ける。
+                // 部屋は傾けないので、利用者が傾けている間は、床と箱の底が一致しない。
+                var pivot = frame * new Vector3(feet.x, HeadHeight(), feet.z);
+                var tilt = Quaternion.AngleAxis(orbitPitch, frame * Vector3.right);
+                target.SetPositionAndRotation(pivot + tilt * (target.position - pivot), tilt * target.rotation);
+            }
             if (!connected || avatarShownOnScreen) PlaceScreenCamera();
         }
 
@@ -550,6 +686,90 @@ namespace SrdCompanion
             screenCamera.nearClipPlane = near;
             screenCamera.farClipPlane = far;
             screenCamera.projectionMatrix = Matrix4x4.Frustum(l, r, b, t, near, far);
+        }
+
+        // 左右に deltaDegrees 回す（指を右へ動かしたら、アバターの正面が右へ回る向き）。360 度、制限なし。
+        public void Orbit(float deltaDegrees)
+        {
+            if (!arranged) return;
+            var before = ViewModified;
+            orbitYaw = Mathf.Repeat(orbitYaw + deltaDegrees, 360f);
+            frameDirty = snapView = true;
+            NotifyViewModified(before);
+        }
+
+        // 上下の回転。見下ろす向きが正で、0〜MaxPitch 度。見上げると部屋の床の下が見えるので、水平より下へは回さない。
+        public void Tilt(float deltaDegrees)
+        {
+            if (!arranged) return;
+            var before = ViewModified;
+            orbitPitch = Mathf.Clamp(orbitPitch + deltaDegrees, 0f, MaxPitch);
+            snapView = true;
+            NotifyViewModified(before);
+        }
+
+        public float Zoom
+        {
+            get => zoom;
+            set
+            {
+                if (!arranged) return;
+                var before = ViewModified;
+                zoom = Mathf.Clamp(value, MinZoom, MaxZoom);
+                snapView = true;
+                NotifyViewModified(before);
+            }
+        }
+
+        // 2 本指のドラッグ。dx、dy は指の位置の平均の動き（dy は下向きが正。領域の高さ viewHeight と同じ単位）。指を右へ動かすと、
+        // アバターが右へ動いて見える。下へは動かさない（箱の底が部屋の床より下になり、床の下が見えるため）。
+        public void Pan(float dx, float dy, float viewHeight)
+        {
+            if (!arranged || viewHeight <= 0f) return;
+            var before = ViewModified;
+            var panelHeight = new Vector2(boxSize.y, boxSize.z).magnitude * scale;
+            panX = Mathf.Clamp(panX - dx / viewHeight * panelHeight, -boxSize.x * scale / 2f, boxSize.x * scale / 2f);
+            panY = Mathf.Clamp(panY + dy / viewHeight * panelHeight, 0f, standMax.y - standGround);
+            snapView = true;
+            NotifyViewModified(before);
+        }
+
+        // 回転、ズーム、移動を、自動の構図に戻す。倍率と中ほどは、SmoothDamp で戻す（向きが替わるときは、frame の座標が替わるので、すぐに替える）。
+        public void ResetView()
+        {
+            var before = ViewModified;
+            var turned = orbitYaw != 0f;
+            (orbitYaw, orbitPitch, zoom, panX, panY) = (0f, 0f, 1f, 0f, 0f);
+            if (turned) frameDirty = snapView = true;
+            NotifyViewModified(before);
+        }
+
+        // 回す前の見る人の位置。回した視点（左右 orbitYaw、上下 orbitPitch）の見る人の位置 eye から、傾きと回転を戻し、アバターのルートの
+        // 縦の軸まわりに回し戻す。AvatarLookAt が、アバターの見る先にする。
+        public Vector3 NeutralViewpoint(Vector3 eye)
+        {
+            if (!arranged || orbitYaw == 0f && orbitPitch == 0f) return eye;
+            var p = eye;
+            if (orbitPitch != 0f)
+            {
+                var pivot = frame * new Vector3(feet.x, HeadHeight(), feet.z);
+                p = pivot + Quaternion.Inverse(Quaternion.AngleAxis(orbitPitch, frame * Vector3.right)) * (p - pivot);
+            }
+            var center = avatar.position;
+            return center + Quaternion.AngleAxis(-orbitYaw, Vector3.up) * (p - center);
+        }
+
+        // 指を離したときに、操作の間の Reframe の最大の時間とフレーム数を、1 行のログに出す。
+        public void EndViewGesture()
+        {
+            if (gestureFrames == 0) return;
+            Debug.Log($"[SRD] 視点を操作した: 左右 {orbitYaw:F0} 度、上下 {orbitPitch:F0} 度、ズーム {zoom:F2}、移動 ({panX:F2}, {panY:F2}) m、Reframe 最大 {reframeMaxMs:F2} ms、{gestureFrames} フレーム");
+            (reframeMaxMs, gestureFrames) = (0f, 0);
+        }
+
+        void NotifyViewModified(bool before)
+        {
+            if (before != ViewModified) ViewModifiedChanged?.Invoke();
         }
 
         // パネルの縦横比（幅 / 高さ）。CompanionScreen が、カメラの描く RenderTexture をこの比で作る。
