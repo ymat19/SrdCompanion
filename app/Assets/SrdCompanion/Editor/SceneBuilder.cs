@@ -213,6 +213,7 @@ namespace SrdCompanion.Editor
             var propGrounding = avatar.AddComponent<PropGrounding>();
             Set(propGrounding, ("profile", settings.Profile));
             Set(grounding, ("propGrounding", propGrounding), ("placement", placement), ("activity", activity), ("profile", settings.Profile));
+            Set(seat, ("placement", placement), ("propGrounding", propGrounding));
             // 座る途中と立ち上がる途中の指先と、揺れ骨を、床より下に入れない（Item 82）。
             var handGrounding = avatar.AddComponent<HandGrounding>();
             Set(handGrounding, ("grounding", grounding));

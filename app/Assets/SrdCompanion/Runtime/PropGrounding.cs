@@ -17,6 +17,9 @@ namespace SrdCompanion
 
         // いまルートを下げている量（m）。床の高さは、この分だけルートの原点より下になる（AvatarGrounding が靴の床を決めるのに使う）。
         public float Lowered => applied;
+        // このフレームにルートへ足した位置（世界の座標）。AvatarSeat が、座るアクティビティとの遷移の間、ParentConstraint が毎フレーム
+        // 書き戻す At Rest に足して、この量を失わないようにする。
+        public Vector3 LastDelta { get; private set; }
 
         Transform root;
         Transform bone;
@@ -39,11 +42,13 @@ namespace SrdCompanion
 
         void LateUpdate()
         {
+            LastDelta = Vector3.zero;
             if (bone == null) return;
             // ルートの子の座標で測るので、ルートを下げても値は変わらない。
             var shift = Mathf.Clamp(root.InverseTransformPoint(bone.position).y - rest, 0f, limit) * root.lossyScale.y;
             if (Mathf.Approximately(shift, applied)) return;
-            root.position += Vector3.up * (applied - shift);
+            LastDelta = Vector3.up * (applied - shift);
+            root.position += LastDelta;
             applied = shift;
         }
     }

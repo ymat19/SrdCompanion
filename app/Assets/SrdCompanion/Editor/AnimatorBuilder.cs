@@ -24,6 +24,9 @@ namespace SrdCompanion.Editor
         const string PropLayerName = "AFK Object";
         const string PropMaskPath = SceneBuilder.GeneratedDirectory + "/AfkObject.mask";
 
+        // Build が決めた、アクティビティごとの遷移の長さ。SplitPropClip と AddSequence が読む。
+        static Timings timings;
+
         public static AnimatorController Build(AvatarProfile profile)
         {
             Directory.CreateDirectory(SceneBuilder.GeneratedDirectory);
@@ -41,24 +44,25 @@ namespace SrdCompanion.Editor
             foreach (var motion in profile.Stand.clips.Concat(profile.gestures.Where(g => !g.layer)))
             {
                 var value = profile.BaseParamOf(motion);
-                entries.Add(new Entry(AddState(machine, fallback, motion.name, Load(motion.clip), value), value, FadeLength, null, false));
+                entries.Add(new Entry(AddState(machine, fallback, motion.name, Load(motion.clip), value), value, FadeLength, null, false, null));
             }
             // Setup Animator は Default から始めるが、それだと起動直後に素の姿勢から待機へ溶ける様子が映るので、
             // 立っている待機の先頭から始める。
             var idle = entries[0].State;
             machine.defaultState = idle;
+            timings = DecideTimings(profile);
             var sequences = new List<(AnimatorState intro, AnimatorState loop, AnimatorState outro, AvatarProfile.Activity activity)>();
             // Outro から出る遷移の Exit Time と、立つ状態へ移る長さ、別のアクティビティの Intro へ移る長さ（状態ごと）。
-            var outros = new Dictionary<AnimatorState, AvatarProfile.Transitions>();
+            var outros = new Dictionary<AnimatorState, AvatarProfile.Activity>();
             var locked = new HashSet<AnimatorState>();
             foreach (var activity in profile.Sequences)
             {
                 var value = profile.BaseParamOf(activity);
                 var (sub, intro, loop, outro) = AddSequence(machine, idle, activity, value);
-                entries.Add(new Entry(intro, value, activity.transitions.enter, sub, true));
+                entries.Add(new Entry(intro, value, timings.Enter(activity), sub, true, activity));
                 sequences.Add((intro, loop, outro, activity));
                 locked.UnionWith(new[] { intro, loop });
-                outros[outro] = activity.transitions;
+                outros[outro] = activity;
             }
 
             // Any State の遷移は使わず、各状態から各行き先へ直接移る。Any State の遷移は、いまいる状態の遷移より先に評価されるので、
@@ -78,8 +82,8 @@ namespace SrdCompanion.Editor
                     var t = new AnimatorStateTransition { destinationState = e.State, duration = e.EnterDuration, hasFixedDuration = true, exitTime = 0, hasExitTime = false, interruptionSource = TransitionInterruptionSource.Source, hideFlags = HideFlags.HideInHierarchy };
                     // Outro からは、VRSuya の Animator Controller と同じく、Exit Time まで再生してから移る。立つ状態へは
                     // Outro から BlendOut AFK への長さで、別のモードの Intro へは Outro から次の AFK_Intro への長さで移る。
-                    if (outros.TryGetValue(state, out var timing))
-                        (t.hasExitTime, t.exitTime, t.duration) = (true, timing.outroExitTime, e.Sequence ? timing.outroToNextIntro : timing.outroBlendOut);
+                    if (outros.TryGetValue(state, out var from))
+                        (t.hasExitTime, t.exitTime, t.duration) = (true, from.transitions.outroExitTime, e.Sequence ? timings.OutroToNextIntro(from, e.Activity) : timings.BlendOut(from));
                     t.AddCondition(AnimatorConditionMode.Equals, e.Value, ParameterName);
                     AssetDatabase.AddObjectToAsset(t, controller);
                     return t;
@@ -226,7 +230,7 @@ namespace SrdCompanion.Editor
             // 最後のキーは、クリップの長さを保つ（同期レイヤーは、ベースのレイヤーと同じ正規化した時刻で再生する）。
             var length = clip.length;
             var step = float.PositiveInfinity;
-            var hideAt = Mathf.Clamp(activity.transitions.outroExitTime * length + activity.transitions.outroBlendOut, 0.01f, length);
+            var hideAt = Mathf.Clamp(activity.transitions.outroExitTime * length + timings.BlendOut(activity), 0.01f, length);
             var active = phase == PropPhase.Outro
                 ? new AnimationCurve(new Keyframe(0f, 1f, step, step), new Keyframe(hideAt, 0f, step, step), new Keyframe(length, 0f, step, step))
                 : new AnimationCurve(new Keyframe(0f, 1f, step, step), new Keyframe(length, 1f, step, step));
@@ -448,6 +452,85 @@ namespace SrdCompanion.Editor
             return clip;
         }
 
+        // 遷移の長さを、姿勢の差から決める（Item 87）。
+        //   長さ = max(IMERIS.json の値, 姿勢の差 / 上限の速さ)
+        // IMERIS.json の値は、VRSuya_AFK_ActionLayer.controller の値で、VRChat の立ち姿（腕を下ろした姿勢）から Intro に入る前提である。
+        // このアプリの待機（Anime Girl Idle Animations の 3 本）は腕の姿勢が違うので、その値では、Intro の最初の姿勢との差を短い時間で
+        // 混ぜていた。姿勢の差は、Humanoid の muscle の曲線の、最初と最後のキーの値の差の最大にする。上限の速さは、待機の選び直し
+        // （FadeLength）で使われる、待機のクリップ同士の差の最大を、FadeLength で割った値である。この速さの動きは、オーナーから
+        // 報告が無い。対象は enter、outroBlendOut、outroToNextIntro だけで、introToLoop と loopToOutro は、VRSuya が同じクリップの
+        // 続きとして作った値なので変えない。
+        // 遷移元は、立つ待機のクリップと、ベースのレイヤーの身振りの最初のキー。どの待機から入るかはビルド時に決まらないので、最大を取る。
+        sealed class Timings
+        {
+            public Dictionary<AvatarProfile.Activity, float> Enters = new();
+            public Dictionary<AvatarProfile.Activity, float> BlendOuts = new();
+            public Func<AvatarProfile.Activity, AvatarProfile.Activity, float> NextIntro;
+            public float Enter(AvatarProfile.Activity a) => Enters.TryGetValue(a, out var v) ? v : a.transitions.enter;
+            public float BlendOut(AvatarProfile.Activity a) => BlendOuts.TryGetValue(a, out var v) ? v : a.transitions.outroBlendOut;
+            public float OutroToNextIntro(AvatarProfile.Activity from, AvatarProfile.Activity to) => NextIntro(from, to);
+        }
+
+        static Timings DecideTimings(AvatarProfile profile)
+        {
+            var result = new Timings();
+            var standing = profile.Stand.clips.Concat(profile.gestures.Where(g => !g.layer)).Select(m => (name: m.name, pose: Muscles(Load(m.clip), false))).ToArray();
+            var idles = profile.Stand.clips.Select(m => Muscles(Load(m.clip), false)).ToArray();
+            var standDifference = idles.SelectMany((a, i) => idles.Skip(i + 1).Select(b => Difference(a, b))).DefaultIfEmpty(0f).Max();
+            var speed = standDifference / FadeLength;
+            Debug.Log($"[AnimatorBuilder] 遷移の長さの上限の速さ: 待機のクリップ同士の差の最大 {standDifference:F3} を {FadeLength} 秒で混ぜる = {speed:F3}/秒");
+            float Decide(string label, float original, float difference)
+            {
+                var decided = speed > 0f ? Mathf.Max(original, difference / speed) : original;
+                Debug.Log($"[AnimatorBuilder] 遷移の長さ {label}: {decided:F3} 秒（IMERIS.json {original:F3} 秒、姿勢の差 {difference:F3}）");
+                return decided;
+            }
+            var introFirst = new Dictionary<AvatarProfile.Activity, Dictionary<string, float>>();
+            var outroLast = new Dictionary<AvatarProfile.Activity, Dictionary<string, float>>();
+            foreach (var activity in profile.Sequences)
+            {
+                introFirst[activity] = Muscles(ActionClip(activity, activity.IntroClip), false);
+                outroLast[activity] = Muscles(ActionClip(activity, activity.OutroClip), true);
+            }
+            foreach (var activity in profile.Sequences)
+            {
+                var enter = standing.Max(s => Difference(s.pose, introFirst[activity]));
+                result.Enters[activity] = Decide($"待機・身振り → {activity.id} の Intro（enter）", activity.transitions.enter, enter);
+                var blendOut = standing.Max(s => Difference(outroLast[activity], s.pose));
+                result.BlendOuts[activity] = Decide($"{activity.id} の Outro → 待機・身振り（outroBlendOut）", activity.transitions.outroBlendOut, blendOut);
+            }
+            var nextIntros = new Dictionary<(AvatarProfile.Activity, AvatarProfile.Activity), float>();
+            foreach (var from in profile.Sequences)
+                foreach (var to in profile.Sequences.Where(a => a != from))
+                    nextIntros[(from, to)] = Decide($"{from.id} の Outro → {to.id} の Intro（outroToNextIntro）", from.transitions.outroToNextIntro, Difference(outroLast[from], introFirst[to]));
+            result.NextIntro = (from, to) => nextIntros[(from, to)];
+            return result;
+        }
+
+        // Humanoid の muscle の曲線の、最初（または最後）のキーの値。Root の位置と向き（RootT、RootQ）、MotionT、MotionQ、IK の曲線は
+        // muscle ではないので除く。
+        static Dictionary<string, float> Muscles(AnimationClip clip, bool last)
+        {
+            var values = new Dictionary<string, float>();
+            foreach (var binding in AnimationUtility.GetCurveBindings(clip).Where(b => b.type == typeof(Animator) && b.path == ""))
+            {
+                var name = binding.propertyName;
+                if (name.StartsWith("RootT") || name.StartsWith("RootQ") || name.StartsWith("MotionT") || name.StartsWith("MotionQ") || name.Contains(" IK ")) continue;
+                var keys = AnimationUtility.GetEditorCurve(clip, binding).keys;
+                if (keys.Length > 0) values[name] = last ? keys[keys.Length - 1].value : keys[0].value;
+            }
+            return values;
+        }
+
+        // 両方の姿勢にある muscle の差の最大。
+        static float Difference(Dictionary<string, float> a, Dictionary<string, float> b)
+        {
+            var max = 0f;
+            foreach (var (name, value) in a)
+                if (b.TryGetValue(name, out var other)) max = Mathf.Max(max, Mathf.Abs(value - other));
+            return max;
+        }
+
         // 行き先。Owner は、Intro、Loop、Outro の組のサブステートマシン（組の中からは移らない）。Sequence は、行き先が
         // アクティビティの Intro か。
         sealed class Entry
@@ -457,10 +540,12 @@ namespace SrdCompanion.Editor
             public readonly float EnterDuration;
             public readonly AnimatorStateMachine Owner;
             public readonly bool Sequence;
+            // 行き先がアクティビティの Intro のとき、そのアクティビティ。
+            public readonly AvatarProfile.Activity Activity;
 
-            public Entry(AnimatorState state, int value, float enterDuration, AnimatorStateMachine owner, bool sequence)
+            public Entry(AnimatorState state, int value, float enterDuration, AnimatorStateMachine owner, bool sequence, AvatarProfile.Activity activity)
             {
-                (State, Value, EnterDuration, Owner, Sequence) = (state, value, enterDuration, owner, sequence);
+                (State, Value, EnterDuration, Owner, Sequence, Activity) = (state, value, enterDuration, owner, sequence, activity);
             }
         }
 
@@ -478,11 +563,14 @@ namespace SrdCompanion.Editor
             outro.motion = ActionClip(activity, activity.OutroClip);
             sub.defaultState = intro;
             // VRSuya の AFK_Intro の遷移の順（Outro が先）。AFK が切れたら Exit Time で Outro へ、切れていなければ Loop へ移る。
-            Next(intro, outro, true, timing.introExitTime, timing.loopToOutro).AddCondition(AnimatorConditionMode.NotEqual, value, ParameterName);
+            // Intro のクリップが無いアクティビティ（読書、寝落ちゲーム。Loop のクリップを Intro にも置く）は、Intro の間も Loop と
+            // 同じく、すぐ Outro へ移る。Exit Time まで待つと、Intro の長さ（寝落ちゲームは 18 秒）の間、話しかけられても座ったままだった
+            // （Item 87 のレビュー）。VRSuya のクリップのような短い Intro は、導入の動きを最後まで見せるので、待つ。
+            Next(intro, outro, !string.IsNullOrEmpty(activity.intro), string.IsNullOrEmpty(activity.intro) ? 0f : timing.introExitTime, timing.loopToOutro).AddCondition(AnimatorConditionMode.NotEqual, value, ParameterName);
             Next(intro, loop, true, timing.introExitTime, timing.introToLoop);
             Next(loop, outro, false, 0f, timing.loopToOutro).AddCondition(AnimatorConditionMode.NotEqual, value, ParameterName);
             // 行き先のどれにも当たらない値（ModelController が設定しない値）のときに、立つ状態へ戻る。
-            Next(outro, idle, true, timing.outroExitTime, timing.outroBlendOut);
+            Next(outro, idle, true, timing.outroExitTime, timings.BlendOut(activity));
             return (sub, intro, loop, outro);
         }
 
