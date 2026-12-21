@@ -25,8 +25,6 @@ namespace SrdCompanion
         // 窓の中心の壁の面の点（cabin の座標）。この点を、アバターの後ろの壁の面に重ねる。
         [SerializeField] Vector3 cabinAnchor;
         [SerializeField] float cabinScale = 0.83f;
-        // 窓の壁から手前の壁の内側の面までの奥行き（cabin の座標、m）。
-        [SerializeField] float cabinDepth = 6.1f;
         // 寝るアクティビティの間だけ出すベッド（AvatarPlacement.ShowBed）。立つ場所の窓の前には、アバターがいるので常設しない。
         [SerializeField] Transform sleepBed;
         // 寝室のランプの電球の位置。夜のランプの光は、ここから出す。
@@ -87,14 +85,7 @@ namespace SrdCompanion
             cabin.localRotation = rotation;
             cabin.localScale = Vector3.one * cabinScale;
             cabin.localPosition = wall - rotation * (cabinAnchor * cabinScale);
-            FrontClipPoint = new Vector3(wall.x, (litMin.y + litMax.y) / 2f, wall.z - cabinDepth * cabinScale);
-            HasFrontClip = true;
         }
-
-        // 寝室の手前の壁の内側の面（部屋の根の座標。壁の面の 1 点）。見る人の位置（端末の画面のカメラ）は、寝室の奥行きより手前にあり、
-        // 寝室の手前の壁を外側から映すので、SrdViewSpaceFit がカメラの near をこの点の奥にする。寝室が無いときは HasFrontClip が false。
-        public Vector3 FrontClipPoint { get; private set; }
-        public bool HasFrontClip { get; private set; }
 
         Color tint = Color.white;
         readonly System.Collections.Generic.List<Transform> furniture = new();

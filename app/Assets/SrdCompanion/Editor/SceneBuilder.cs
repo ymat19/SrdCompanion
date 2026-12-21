@@ -516,7 +516,8 @@ namespace SrdCompanion.Editor
         const float BedroomFront = -3.10f;
         const float BedroomFloorY = 0.12f, BedroomWallTop = 2.59f;
         const float BedroomReach = 120f;
-        const float BedroomUp = 100f;
+        // 壁を上へ続ける高さ（m）。ズーム 0.5 倍と上下 60 度と上への移動で、最も高く映る位置より上まで覆う値。
+        const float BedroomUp = 200f;
         // 寝室の壁と床の端との重なり（すき間に空が映らないように）と、重なった所で Z ファイティングを避けるずらし。
         const float BedroomOverlap = 0.05f, BedroomWallBehind = 0.005f, BedroomFloorBelow = 0.003f;
         // アトラスの領域（UV）と、それが表す実寸（m）。寝室の三角形の UV と頂点から求めた値。
@@ -594,9 +595,16 @@ namespace SrdCompanion.Editor
                 Grid(x0, x1, BedroomFloorY - 0.01f, BedroomWallTop, BedroomWallTile, BedroomWallUv, (x, y) => new Vector3(x, y, BedroomWallInnerZ - BedroomWallBehind), Vector3.forward, wallTriangles, false);
             WallRect(BedroomLeft - BedroomReach, BedroomLeft + BedroomOverlap);
             WallRect(BedroomWallRight - BedroomOverlap, BedroomWallRight + BedroomReach);
-            // 試作（壁を上へ伸ばす案）: 壁の上端より上にも、寝室と同じ材質の壁を、左右の全部の幅で続ける。上端の蓋は、壁の裏に隠れるので置かない。
+            // 壁の上端より上にも、寝室と同じ材質の壁を、左右の全部の幅で BedroomUp だけ続ける。天井は外してあるので、壁を続けないと、引いたとき、
+            // 回したとき、動かしたときに、壁より上が全部空になる（部屋が天井の無い仕切りに映る）。上端の蓋は、壁の裏に隠れるので置かない。
+            // 寝室の壁の三角形と同じ高さの重なり（BedroomOverlap）を取り、境目にすき間を作らない。
             Grid(BedroomLeft - BedroomReach, BedroomWallRight + BedroomReach, BedroomWallTop - BedroomOverlap, BedroomWallTop + BedroomUp, BedroomWallTile, BedroomWallUv,
                 (x, y) => new Vector3(x, y, BedroomWallInnerZ - BedroomWallBehind), Vector3.forward, wallTriangles, false);
+
+            // 壁の裏（部屋の外）の地面。真上から見下ろしたとき、壁の裏側に向かう視線が何にも当たらず、空が映る。壁と同じ材質（寝室の壁の漆喰）を、
+            // 床の高さの少し下に敷く。窓から見下ろしたときにも、窓の外には、この地面が映る。
+            Grid(BedroomLeft - BedroomReach, BedroomWallRight + BedroomReach, BedroomWallOuterZ - BedroomReach, BedroomWallInnerZ, BedroomWallTile, BedroomWallUv,
+                (x, z) => new Vector3(x, BedroomFloorY - BedroomFloorBelow, z), Vector3.up, wallTriangles, true);
 
             var extension = new Mesh { name = "CabinExtension", indexFormat = UnityEngine.Rendering.IndexFormat.UInt32 };
             extension.SetVertices(positions);

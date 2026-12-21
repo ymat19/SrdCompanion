@@ -42,8 +42,10 @@ namespace SrdCompanion
         const float Damping = 2f;
         // 端末の画面のカメラの描く範囲の手前と奥（世界の m。倍率が 1 のとき）。箱の中だけを描くので、Unity の Camera の既定値
         // （0.3 と 1000）では手前の床が切れる。倍率に比例させる。
+        // 奥は、上下に傾けて見下ろしたときに、寝室の奥の壁（SceneBuilder.KeepBedroomOnly が上と左右へ続けた壁）が遠くで切れて、空が映らない距離にする。
+        // 20 では、上下 60 度で壁が途中で切れ、その向こうに空が映った。near との比（1 万程度）は、Z ファイティングを避ける重なりのずらしに足りる。
         const float ScreenNear = 0.01f;
-        const float ScreenFar = 20f;
+        const float ScreenFar = 500f;
 
         [SerializeField] PortraitSRDManager manager;
 
@@ -748,9 +750,6 @@ namespace SrdCompanion
             var distance = -Vector3.Dot(va, vn);
             var world = scale * unit;
             var near = ScreenNear * world;
-            // 寝室の手前の壁より手前は描かない（RoomFaces.FrontClipPoint）。near の面を、カメラの向きに垂直なまま、その壁の点まで進める。
-            if (Room != null && Room.HasFrontClip)
-                near = Mathf.Max(near, Vector3.Dot(Room.transform.TransformPoint(Room.FrontClipPoint) - eye, -vn));
             var far = ScreenFar * world;
             var k = near / distance;
             screenCamera.transform.SetPositionAndRotation(eye, Quaternion.LookRotation(-vn, vu));
