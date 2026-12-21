@@ -292,7 +292,7 @@ final class SpeechPipeline: @unchecked Sendable {
         // 「analysis of that time has started」。
         startStep.store(6, ordering: .relaxed)
         await analyzer.setVolatileRangeChangedHandler { [weak self, report] _, changedStart, changedEnd in
-            self?.volatileSummary.add(changedStart: changedStart.seconds, changedEnd: changedEnd.seconds, report: report)
+            self?.volatileSummary.add(changedStart: changedStart, changedEnd: changedEnd, report: report)
         }
         displayTask = consume(display.results, name: "表示用") { [weak self] in self?.onDisplay?($0) }
         bodyTask = consume(body.results, name: "本文用") { [weak self] in self?.onBody?($0) }
@@ -470,37 +470,34 @@ struct PipelineError: Error, CustomStringConvertible {
 }
 
 
-// setVolatileRangeChangedHandler は 1 秒に約 10 回呼ばれ、Sentry のログの 66% を占めていた。1 秒ごとに回数と
-// changedStart、changedEnd の最大値だけを 1 件で出す。ハンドラーは解析のスレッドから呼ばれるので、NSLock で守る。
+// setVolatileRangeChangedHandler は 1 秒に約 10 回呼ばれ、Sentry のログの 66% を占めていた。1 秒ごとに、呼ばれた回数と、
+// changedStart、changedEnd（どちらも Bool）が true だった回数を 1 件で出す。ハンドラーは解析のスレッドから呼ばれるので、
+// NSLock で守る。
 final class VolatileSummary: @unchecked Sendable {
     private let lock = NSLock()
     private var count = 0
-    private var maxStart = -Double.infinity
-    private var maxEnd = -Double.infinity
+    private var startTrue = 0
+    private var endTrue = 0
     private var since: TimeInterval?
 
-    func add(changedStart: Double, changedEnd: Double, report: @Sendable (String, String) -> Void) {
+    func add(changedStart: Bool, changedEnd: Bool, report: @Sendable (String, String) -> Void) {
         lock.lock()
         let now = ProcessInfo.processInfo.systemUptime
         count += 1
-        if changedStart.isFinite { maxStart = max(maxStart, changedStart) }
-        if changedEnd.isFinite { maxEnd = max(maxEnd, changedEnd) }
+        if changedStart { startTrue += 1 }
+        if changedEnd { endTrue += 1 }
         let first = since ?? now
         since = first
         guard now - first >= 1 else {
             lock.unlock()
             return
         }
-        let line = "volatileRange の変化 \(count) 回、changedStart の最大 \(Self.text(maxStart))、changedEnd の最大 \(Self.text(maxEnd))"
+        let line = "volatileRange の変化 \(count) 回、changedStart が true だった回数 \(startTrue)、changedEnd が true だった回数 \(endTrue)"
         count = 0
-        maxStart = -.infinity
-        maxEnd = -.infinity
+        startTrue = 0
+        endTrue = 0
         since = nil
         lock.unlock()
         report("obsVolatile", line)
-    }
-
-    private static func text(_ value: Double) -> String {
-        value.isFinite ? String(format: "%.2f 秒", value) : "なし"
     }
 }
