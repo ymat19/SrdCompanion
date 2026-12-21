@@ -460,6 +460,7 @@ namespace SrdCompanion.Editor
             bed.SetActive(false);
             cabin.SetParent(room.transform, false);
             KeepBedroomOnly(shellObject, cabin);
+            AttachFades(shellObject, cabin, bed);
             Set(room,
                 ("sleepBed", bed.transform),
                 ("cabin", cabin),
@@ -655,6 +656,52 @@ namespace SrdCompanion.Editor
                 if (!inBedroomWall) { child.enabled = false; hidden++; }
             }
             Debug.Log($"[SceneBuilder] 寝室のメッシュから三角形 {removed} 枚を外し、外へ続ける格子 {positions.Count / 4} 枚を足し、子の Renderer {hidden} 個を描かないようにした（壁と床を分けた）");
+        }
+
+
+        // 壁と家具の Renderer に、フェード用の CabinFade を付ける。Fade モードの材質の複製は、材質アセットとして作る。実行時に作ると、
+        // プレイヤーのビルドで、Standard シェーダーの _ALPHABLEND_ON の種類（variant）が含まれない。壁は、寝室の外へ続けた床と、壁の裏の床を除く。
+        static void AttachFades(GameObject shellObject, Transform cabin, GameObject bed)
+        {
+            var fadeMaterials = new System.Collections.Generic.Dictionary<Material, Material>();
+            Material FadeOf(Material source)
+            {
+                if (fadeMaterials.TryGetValue(source, out var existing)) return existing;
+                var copy = new Material(source) { name = source.name + "_Fade" + fadeMaterials.Count };
+                // Standard シェーダーの Fade モード（StandardShaderGUI の SetupMaterialWithBlendMode の Fade と同じ設定）。
+                copy.SetFloat("_Mode", 2f);
+                copy.SetOverrideTag("RenderType", "Transparent");
+                copy.SetInt("_SrcBlend", (int)UnityEngine.Rendering.BlendMode.SrcAlpha);
+                copy.SetInt("_DstBlend", (int)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
+                copy.SetInt("_ZWrite", 0);
+                copy.DisableKeyword("_ALPHATEST_ON");
+                copy.EnableKeyword("_ALPHABLEND_ON");
+                copy.DisableKeyword("_ALPHAPREMULTIPLY_ON");
+                copy.renderQueue = (int)UnityEngine.Rendering.RenderQueue.Transparent;
+                AssetDatabase.CreateAsset(copy, GeneratedDirectory + "/CabinFade" + bedroomCount + "_" + fadeMaterials.Count + ".mat");
+                fadeMaterials[source] = copy;
+                return copy;
+            }
+            void Attach(Renderer renderer, bool wall)
+            {
+                var originals = renderer.sharedMaterials;
+                var fades = new Material[originals.Length];
+                for (var i = 0; i < originals.Length; i++) fades[i] = FadeOf(originals[i]);
+                renderer.gameObject.AddComponent<CabinFade>().Setup(renderer, originals, fades, wall);
+            }
+            var shell = shellObject.transform;
+            foreach (var renderer in shell.GetComponentsInChildren<Renderer>(true))
+            {
+                if (renderer.transform == shell || !renderer.enabled || renderer.name == "CabinExtension" || renderer.name == "CabinFloorBehind") continue;
+                Attach(renderer, true);
+            }
+            foreach (var renderer in cabin.GetComponentsInChildren<Renderer>(true))
+            {
+                if (renderer.transform.IsChildOf(shell) || !renderer.enabled) continue;
+                Attach(renderer, false);
+            }
+            foreach (var renderer in bed.GetComponentsInChildren<Renderer>(true)) Attach(renderer, false);
+            bedroomCount++;
         }
 
         static int cabinShellCount;

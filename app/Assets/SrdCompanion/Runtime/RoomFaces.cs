@@ -96,35 +96,74 @@ namespace SrdCompanion
         public Vector3 FrontClipPoint { get; private set; }
         public bool HasFrontClip { get; private set; }
 
-        // カメラ（見る人の位置 eye）が、寝室の奥の壁の裏（壁の外側）にあるときは、壁、窓、カーテン（上へ続けた壁も含む）を隠し、壁の裏の床を出す
-        // （The Sims 4 の Walls Cutaway。EA の公式の文書は見つけられず、EA のフォーラムで利用者が説明している動作として、カメラと人物の間の壁だけを隠す）。
-        // 壁の面は、寝室の座標で z -9.48、表は +z。壁を一度に消す（徐々に消す処理は入れていない）。
-        bool cutaway;
+        // カメラ（見る人の位置 eye）が、寝室の奥の壁の裏（壁の外側）にあるときは、壁、窓、カーテン（上へ続けた壁も含む）をフェードして消し、
+        // 壁の裏の床を出す（The Sims 4 の Walls Cutaway。EA の公式の文書は見つけられず、EA のフォーラムで利用者が説明している動作として、
+        // カメラと人物の間の壁だけを隠す）。一度に消すと、回している途中で壁が突然無くなるので、半透明にして CutawayFadeSeconds で消す
+        // （遮るものを半透明にするのは、Unity のゲームで広く使われる。CabinFade）。壁の面は、寝室の座標で z -9.48、表は +z。
+        const float CutawayFadeSeconds = 0.35f;
+        // カメラとアバターの間に入った家具を、この不透明度まで薄くする。0 にすると家具の場所が分からなくなるので、うっすら残す。
+        const float OccludedAlpha = 0.2f;
+        const float OcclusionFadeSeconds = 0.25f;
         bool cutawayReady;
-        readonly System.Collections.Generic.List<Renderer> wallRenderers = new();
+        float wallAlpha = 1f;
+        readonly System.Collections.Generic.List<CabinFade> walls = new();
+        readonly System.Collections.Generic.List<CabinFade> occluders = new();
         Renderer floorBehind;
+
+        void PrepareFades()
+        {
+            if (cutawayReady) return;
+            cutawayReady = true;
+            foreach (var fade in GetComponentsInChildren<CabinFade>(true)) (fade.IsWall ? walls : occluders).Add(fade);
+            foreach (var r in cabin.Find("PFB_Building_Base").GetComponentsInChildren<Renderer>(true)) if (r.name == "CabinFloorBehind") floorBehind = r;
+        }
 
         public void UpdateCutaway(Vector3 eye)
         {
             if (cabin == null) return;
-            if (!cutawayReady)
-            {
-                cutawayReady = true;
-                var shell = cabin.Find("PFB_Building_Base");
-                foreach (var r in shell.GetComponentsInChildren<Renderer>(true))
-                {
-                    if (r.transform == shell) continue;
-                    if (r.name == "CabinFloorBehind") floorBehind = r;
-                    else if (r.name != "CabinExtension" && r.enabled) wallRenderers.Add(r);
-                }
-            }
+            PrepareFades();
             var plane = cabin.TransformPoint(new Vector3(0f, 0f, -9.48f));
             var normal = cabin.TransformDirection(Vector3.forward);
             var cut = Vector3.Dot(eye - plane, normal) < 0f;
-            if (cut == cutaway) return;
-            cutaway = cut;
-            foreach (var r in wallRenderers) r.enabled = !cut;
-            if (floorBehind != null) floorBehind.enabled = cut;
+            var target = cut ? 0f : 1f;
+            if (Mathf.Approximately(wallAlpha, target)) return;
+            wallAlpha = Mathf.MoveTowards(wallAlpha, target, Time.deltaTime / CutawayFadeSeconds);
+            foreach (var wall in walls) wall.SetAlpha(wallAlpha);
+            // 壁が薄くなる間は、壁の裏の床を出しておく（壁を透かして、床が見える）。
+            if (floorBehind != null) floorBehind.enabled = wallAlpha < 1f;
+        }
+
+        // カメラを回している間（active）、見る人の位置 eye から、アバターの体の点 points へ向かう線に、家具が入るときは、その家具を薄くする。
+        // 家具の範囲が点を含むとき（ベッドに寝ているアバターのベッドなど）は、アバターが家具の上にいるので、薄くしない。
+        // 実在のゲームのやり方は、CabinFade のコメント。操作していないとき（自動の構図）は、active を false にして、全部を元に戻す。
+        public void UpdateOcclusion(Vector3 eye, System.Collections.Generic.IReadOnlyList<Vector3> points, bool active)
+        {
+            if (cabin == null) return;
+            PrepareFades();
+            foreach (var fade in occluders)
+            {
+                var occluding = active && fade.gameObject.activeInHierarchy && IsOccluding(fade.Bounds, eye, points);
+                var target = occluding ? OccludedAlpha : 1f;
+                if (Mathf.Approximately(fade.Alpha, target)) continue;
+                fade.SetAlpha(Mathf.MoveTowards(fade.Alpha, target, Time.deltaTime * (1f - OccludedAlpha) / OcclusionFadeSeconds));
+            }
+        }
+
+        // 見る人の位置 eye から、アバターの体の点へ向かう線が、点に着く手前で家具の範囲に当たれば、その家具は体を遮る。
+        // 家具の範囲が点を含むとき（ベッドに寝ているアバターのベッドなど）は、線が範囲の中から始まらないよう、eye が範囲の外にあるときだけ、手前の面で当たるかを見る。
+        // 点が範囲の中にあるとき（寝ているアバターは、ベッドの範囲に体が入る）は、線が範囲に入る位置と点の距離が 0.15 m より長ければ、遮るとする
+        // （体の手前に、家具の厚みが 0.15 m 以上あるとき）。
+        static bool IsOccluding(Bounds bounds, Vector3 eye, System.Collections.Generic.IReadOnlyList<Vector3> points)
+        {
+            if (bounds.Contains(eye)) return false;
+            for (var i = 0; i < points.Count; i++)
+            {
+                var toPoint = points[i] - eye;
+                var distance = toPoint.magnitude;
+                if (distance < 0.01f) continue;
+                if (bounds.IntersectRay(new Ray(eye, toPoint / distance), out var hit) && hit < distance - 0.15f) return true;
+            }
+            return false;
         }
 
         Color tint = Color.white;

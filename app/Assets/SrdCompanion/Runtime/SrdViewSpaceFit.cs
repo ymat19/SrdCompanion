@@ -154,6 +154,7 @@ namespace SrdCompanion
         float reframeMaxMs;
         int gestureFrames;
         Transform headBone;
+        readonly Vector3[] occlusionPoints = new Vector3[2];
         Vector3 standPosition;
         Matrix4x4 standingMatrix;
         bool wallpaperFixed;
@@ -711,6 +712,13 @@ namespace SrdCompanion
             }
             // カメラが奥の壁の裏へ動いたら、壁を隠す（The Sims 4 の Walls Cutaway と同じ。カメラと人物の間の壁だけを隠す）。
             Room?.UpdateCutaway(watcher.position);
+            // カメラを回している間、カメラとアバターの間に入った家具を薄くする（RoomFaces.UpdateOcclusion）。自動の構図（回していない間）は、元のままにする。
+            if (Room != null && headBone != null)
+            {
+                occlusionPoints[0] = headBone.position;
+                occlusionPoints[1] = Vector3.Lerp(headBone.position, avatar.position, 0.4f);
+                Room.UpdateOcclusion(watcher.position, occlusionPoints, orbitYaw != 0f || orbitPitch != 0f);
+            }
             // 接続している間も、端末の画面のカメラは ELF-MN1 の構図で置く（描かない。CompanionScreen が、タップを当てるのに使う）。
             PlaceScreenCamera();
         }
