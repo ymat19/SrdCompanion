@@ -128,9 +128,6 @@ namespace SrdCompanion
         Rect appliedSafeArea;
         float nextSummaryAt;
         bool displayConnected;
-        // ELF-MN1 に接続している間に、会話の一覧の代わりにアバターを端末の画面に出している（Item 89）。接続していない間は使わない。
-        bool avatarShownWhileConnected;
-        IconButton avatarToggle;
         // 回転、ズーム、移動を、自動の構図に戻すボタン（Apple のマップのコンパスと同じく、変えた間だけ出す。Item 89）。
         IconButton viewReset;
         // 指 2 本のズームと移動。Input.touches の位置から求める（Item 89）。
@@ -460,10 +457,6 @@ namespace SrdCompanion
             viewReset.AddToClassList("companion-header__button");
             viewReset.style.display = DisplayStyle.None;
             actions.Add(viewReset);
-            avatarToggle = new IconButton("user-focus", ToggleAvatarWhileConnected) { quiet = true, tooltip = "アバターを表示" };
-            avatarToggle.AddToClassList("companion-header__button");
-            avatarToggle.style.display = DisplayStyle.None;
-            actions.Add(avatarToggle);
             more.AddToClassList("companion-header__button");
             actions.Add(more);
             header.Add(actions);
@@ -720,8 +713,13 @@ namespace SrdCompanion
         public void OnDisplayConnectionChanged(bool connected)
         {
             displayConnected = connected;
-            // 接続し直したときは、会話の一覧から始める。
-            avatarShownWhileConnected = false;
+            // 接続している間、avatarView は、会話の一覧の上に重ねる透明な操作面にする（Apple TV Remote が iPhone の画面を操作面にして、
+            // テレビを操作するのと同じ）。見出しより下で、下の欄より上の領域全体になる。
+            if (avatarView != null)
+            {
+                if (connected) listArea.Add(avatarView);
+                else panel.Insert(0, avatarView);
+            }
             // つないでいない間は一覧を display: none にしているので、吹き出しの位置で最下部を見ているかを判断できない。
             if (connected) followEnd = true;
             Render();
@@ -764,16 +762,13 @@ namespace SrdCompanion
                 CompanionState.Phase.Speaking => "話しています…",
                 _ => "準備しています…",
             };
-            // 接続中でも、「アバター」を押した間は、接続していないときと同じ、アバターの画面にする。
-            var list = displayConnected && !avatarShownWhileConnected;
-            avatarView.style.display = list ? DisplayStyle.None : DisplayStyle.Flex;
+            var list = displayConnected;
+            // 接続中は、avatarView は絵を持たない透明な操作面になる（ResizeAvatarTexture）。
+            avatarView.style.display = DisplayStyle.Flex;
             // アバターを出している間は、見出しの下の文字（「ELF-MN1 に表示しています」）を出さない。アバターを描く領域の上端に重なるため。
             subtitle.style.display = list ? DisplayStyle.Flex : DisplayStyle.None;
             captions.style.display = list ? DisplayStyle.None : DisplayStyle.Flex;
             listArea.style.display = list ? DisplayStyle.Flex : DisplayStyle.None;
-            avatarToggle.style.display = displayConnected ? DisplayStyle.Flex : DisplayStyle.None;
-            avatarToggle.icon = avatarShownWhileConnected ? "chat-circle-text" : "user-focus";
-            avatarToggle.tooltip = avatarShownWhileConnected ? "会話を表示" : "アバターを表示";
             panel.EnableInClassList("companion--connected", list);
             // 会話の一覧を出している間は、ELF-MN1 を見ている間の端末の画面を眩しくしないよう、App UI のダークのテーマにする。
             panel.theme = list ? "dark" : "light";
@@ -804,7 +799,7 @@ namespace SrdCompanion
         //   音声の長さが来るまでは先頭のページを出す。
         void UpdateCaption()
         {
-            if (displayConnected && !avatarShownWhileConnected || captionPill == null) return;
+            if (displayConnected || captionPill == null) return;
             // 声を作れなかった失敗は、返答の文を出せるので、エラーの文に替えず、返答の文を出す（返事は文字で表示する）。
             // 返答の文は OnSayStart（声の合成の前）で受けているので、声が作れなくても captionSource に入っている。
             var voiceFailed = VoiceFailed;
@@ -1197,9 +1192,18 @@ namespace SrdCompanion
         void OnAvatarTap(Vector2 position)
         {
             if (avatarTouch == null || State.Current != CompanionState.Phase.Listening || !string.IsNullOrEmpty(hearingText)) return;
+            var area = avatarView.contentRect;
+            if (displayConnected)
+            {
+                // 接続中は、操作面の全体を ELF-MN1 のパネルに伸ばして当てる（端末の画面のカメラは、ELF-MN1 のパネルと同じ構図で置いてある）。
+                if (area.width <= 0f || area.height <= 0f) return;
+                var point = (Vector2)avatarView.WorldToLocal(position);
+                if (!area.Contains(point)) return;
+                avatarTouch.Tap(new Vector2(point.x / area.width, 1f - point.y / area.height));
+                return;
+            }
             var texture = avatarView.image;
             if (texture == null) return;
-            var area = avatarView.contentRect;
             var scale = Mathf.Min(area.width / texture.width, area.height / texture.height);
             var size = new Vector2(texture.width, texture.height) * scale;
             var shown = new Rect(area.center - size / 2f, size);
@@ -1209,22 +1213,18 @@ namespace SrdCompanion
             avatarTouch.Tap(viewport);
         }
 
-        // 接続中に、会話の一覧とアバターの画面を切り替える（Item 89）。アバターを出している間だけ、端末の画面のカメラを描く。
-        void ToggleAvatarWhileConnected()
-        {
-            avatarShownWhileConnected = !avatarShownWhileConnected;
-            displaySwitch.ShowAvatarOnScreen(avatarShownWhileConnected);
-            fit.OnAvatarShownOnScreen(avatarShownWhileConnected);
-            Render();
-            avatarView.schedule.Execute(ResizeAvatarTexture);
-            Debug.Log($"[CompanionScreen] 接続中に{(avatarShownWhileConnected ? "アバター" : "会話の一覧")}を表示した");
-        }
-
         // アバターの領域に収まる、パネルと同じ縦横比の大きさで、カメラが描く RenderTexture を作り直す。
         void ResizeAvatarTexture()
         {
             // RenderTexture は領域いっぱいの大きさにし、カメラの視野を領域の縦横比へ広げる（SrdViewSpaceFit.ScreenViewAspect）。パネルの縦横比で
             // 作ると、領域が横に広いとき、左右に灰色の余白ができた。
+            if (displayConnected)
+            {
+                // 接続中は描かない。端末の画面のカメラは、タップを当てる向きのために、ELF-MN1 のパネルと同じ縦横比（0）の視野で置く。
+                fit.ScreenViewAspect = 0f;
+                avatarView.image = null;
+                return;
+            }
             var size = avatarView.contentRect.size * avatarView.scaledPixelsPerPoint;
             var width = Mathf.RoundToInt(size.x);
             var height = Mathf.RoundToInt(size.y);
@@ -1306,8 +1306,8 @@ namespace SrdCompanion
         void OpenMenu(VisualElement anchor)
         {
             var menu = MenuBuilder.Build(anchor);
-            // 接続中に会話の一覧を出している間は、画面そのものが会話の一覧なので、これまでの会話は出さない。声と服装は、つないでいる間も選べる。
-            if (!displayConnected || avatarShownWhileConnected) menu.AddAction(0, "これまでの会話", "chat-circle-text", _ => OpenHistory());
+            // 接続中の会話の一覧は、触れても動かさず最新に追従するので、過去の会話は、ここから開く。
+            menu.AddAction(0, "これまでの会話", "chat-circle-text", _ => OpenHistory());
             menu.AddAction(1, "声", "user-sound", _ => OpenVoices());
             if (outfits.Length >= 2) menu.AddAction(2, "服装", "t-shirt", _ => OpenOutfits());
             // 始めるのも終えるのも利用者（VPet-Simulator の WorkTimer.Start と Stop、Focus Friend の「Focus!」と同じ）。モードの間は、同じ位置の項目を替える。

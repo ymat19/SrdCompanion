@@ -653,14 +653,6 @@ namespace SrdCompanion
         static extern void SrdNativeLog_Transcribe(double fromUnix, double toUnix, NativeLogLineCallback callback);
 #endif
 
-        // 接続している間、端末の画面にアバターを出す間だけ、端末の画面のカメラで描く（Item 89）。ELF-MN1 の 2 つのカメラとは別に描くので、
-        // 会話の一覧を出している間は描かない。接続していない間は、いつも描く。
-        public void ShowAvatarOnScreen(bool show)
-        {
-            if (!manager.IsConnectionActive) return;
-            screenCamera.cullingMask = show ? screenCullingMask : 0;
-        }
-
         void Release(string reason)
         {
             blackForLock = false;

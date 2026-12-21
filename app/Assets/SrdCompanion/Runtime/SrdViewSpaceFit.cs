@@ -162,7 +162,6 @@ namespace SrdCompanion
         // SrdDisplaySwitch.ConnectionChanged から受ける。
         public void OnDisplayConnectionChanged(bool value)
         {
-            avatarShownOnScreen = false;
             if (value) return;
             connected = false;
             arranged = false;
@@ -718,16 +717,8 @@ namespace SrdCompanion
                 var tilt = Quaternion.AngleAxis(orbitPitch, frame * Vector3.right);
                 target.SetPositionAndRotation(pivot + tilt * (target.position - pivot), tilt * target.rotation);
             }
-            if (!connected || avatarShownOnScreen) PlaceScreenCamera();
-        }
-
-        // 接続している間に、端末の画面へアバターを出しているか（Item 89。CompanionScreen が知らせる）。出している間だけ、端末の画面のカメラを置く。
-        bool avatarShownOnScreen;
-
-        public void OnAvatarShownOnScreen(bool shown)
-        {
-            avatarShownOnScreen = shown;
-            if (shown && arranged && connected) PlaceScreenCamera();
+            // 接続している間も、端末の画面のカメラは ELF-MN1 の構図で置く（描かない。CompanionScreen が、タップを当てるのに使う）。
+            PlaceScreenCamera();
         }
 
         // 端末の画面のカメラを、見る人の既定の位置から、パネル（箱の手前の下の辺から奥の上の辺までの面）を通る中心のずれた視錐台に
