@@ -644,13 +644,17 @@ namespace SrdCompanion.Editor
             var outroClip = ActionClip(activity, activity.OutroClip);
             // Outro は PropHips を 1 にして、クリップの Hips の高さで下げる量を決める（PropGrounding）。
             outro.motion = grounded ? Segment(outroClip, 0f, 1f, activity.loopDrop, 1f, true) : outroClip;
-            loop.motion = grounded ? Segment(ActionClip(activity, activity.loop), 0f, 1f, activity.loopDrop, 0f) : ActionClip(activity, activity.loop);
+            loop.motion = grounded ? Segment(ActionClip(activity, activity.loop), 0f, 1f, activity.loopDrop, 0f, loop: true) : ActionClip(activity, activity.loop);
             if (activity.lying)
             {
                 intro.motion = WithBedRise(activity, (AnimationClip)intro.motion, BedRisePhase.Intro);
                 outro.motion = WithBedRise(activity, (AnimationClip)outro.motion, BedRisePhase.Outro);
                 loop.motion = WithBedRise(activity, (AnimationClip)loop.motion, BedRisePhase.Loop);
             }
+            // 複製が、元の Loop のクリップと違う loopTime になると、Loop が 1 周で止まる（phone。9b0029f から）。同じ取り違えを止める。
+            var loopSource = ActionClip(activity, activity.loop);
+            if (((AnimationClip)loop.motion).isLooping != loopSource.isLooping)
+                throw new InvalidOperationException($"{activity.id} の Loop のクリップ {loop.motion.name} の loopTime が、元のクリップ {loopSource.name} と違う");
             sub.defaultState = intro;
             // VRSuya の AFK_Intro の遷移の順（Outro が先）。AFK が切れたら Exit Time で Outro へ、切れていなければ Loop へ移る。
             // Intro のクリップが無いアクティビティ（読書、寝落ちゲーム。Loop のクリップを Intro にも置く）は、Intro の間も Loop と
@@ -686,9 +690,9 @@ namespace SrdCompanion.Editor
         // クリップの正規化した時刻 [from, to] の区間の複製。各曲線から、区間の中のキーを取り、区間の端の値をキーとして足し、
         // 時刻を区間の始まりからの秒にずらす。drop と bone があれば、PropGrounding がルートを下げる量（PropDrop。Animator の float の
         // パラメーター）を、区間の間ずっとその値にする曲線を足す。
-        static AnimationClip Segment(AnimationClip clip, float from, float to, float? drop, float? bone, bool fadeDrop = false)
+        static AnimationClip Segment(AnimationClip clip, float from, float to, float? drop, float? bone, bool fadeDrop = false, bool loop = false)
         {
-            var key = $"segment:{clip.GetInstanceID()}:{from}:{to}:{drop}:{bone}:{fadeDrop}";
+            var key = $"segment:{clip.GetInstanceID()}:{from}:{to}:{drop}:{bone}:{fadeDrop}:{loop}";
             if (copies.TryGetValue(key, out var cached)) return cached;
             var (t0, t1) = (from * clip.length, to * clip.length);
             var copy = UnityEngine.Object.Instantiate(clip);
@@ -712,7 +716,10 @@ namespace SrdCompanion.Editor
             var settings = AnimationUtility.GetAnimationClipSettings(copy);
             settings.startTime = 0f;
             settings.stopTime = t1 - t0;
-            settings.loopTime = false;
+            // Loop の複製（loop が true）は、元のクリップの loopTime と loopBlend を残す。常に false にすると、phone の Loop（46.97 秒）が
+            // 1 周で止まり、最後の姿勢のまま動かなかった（9b0029f から。オーナーの報告）。Intro と Outro、Intro を分けた区間は、途中で切る、または
+            // 1 回だけ再生するので false。
+            if (!loop) settings.loopTime = false;
             AnimationUtility.SetAnimationClipSettings(copy, settings);
             var assetPath = $"{SceneBuilder.GeneratedDirectory}/{copy.name}.anim";
             AssetDatabase.DeleteAsset(assetPath);
