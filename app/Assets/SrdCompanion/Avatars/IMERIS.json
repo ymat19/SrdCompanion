@@ -645,7 +645,7 @@
           "on": "sleep_outro"
         }
       ],
-      "source": "あいかわらぼ「ギミック付きルームウェア #RelaxRoomWear (イメリス)」ver2.0.0（BOOTH 5106419）のプレハブ relax_RoomWear_IMERIS のメッシュ。ギミックの時間と速さは readme.txt と Shoulder strap_Anim、Socks_Anim の曲線。モーフの innna_.big 100 は、VRM の Imeris_body の胸に、インナーを合わせる値で、0 だと胸がインナーを突き抜ける（ローカルの再生モードのスクリーンショットで確認した）。toggles は、設計書 5 節の ①④⑤（へそ出し、短パンおろし、ぱんつの紐）を、服装の設定のスイッチにしたもの。時間は .anim の値（へそ出し 0.5 秒、ぱんつの紐 1 秒、短パンの重み 0.083 秒）で、ParentConstraint の Offset はプレハブの値（どれも 0）。外すときは toggles から消す。ぱんつの紐（Panties_.himo_L、himo_R）は、オーナーの指示（「消せや」）で、スイッチもスライダーも出さず、ブレンドシェイプはいつも 0 にする（100 は、作者の .anim で最大まで引っ張った形で、左右に水平に伸びる）。メガネは、どの服にも使えるよう、nodes から外して toggles の show にした。ルームウェアの Shrink_Shoulder -100 は、肩を出す服なので元の 0 にする値（Item 81）。VRM の Imeris_body には SDK3 の値 50 が焼き込まれ、UniVRM の MeshFreezer が差分を半分（元の 50→100 が VRM の 0→100）にするので、元の 0 は -100 になる。",
+      "source": "あいかわらぼ「ギミック付きルームウェア #RelaxRoomWear (イメリス)」ver2.0.0（BOOTH 5106419）のプレハブ relax_RoomWear_IMERIS のメッシュ。ギミックの時間と速さは readme.txt と Shoulder strap_Anim、Socks_Anim の曲線。モーフの innna_.big 100 は、VRM の Imeris_body の胸に、インナーを合わせる値で、0 だと胸がインナーを突き抜ける（ローカルの再生モードのスクリーンショットで確認した）。toggles は、設計書 5 節の ①④⑤（へそ出し、短パンおろし、ぱんつの紐）を、服装の設定のスイッチにしたもの。時間は .anim の値（へそ出し 0.5 秒、ぱんつの紐 1 秒、短パンの重み 0.083 秒）で、ParentConstraint の Offset はプレハブの値（どれも 0）。外すときは toggles から消す。ぱんつの紐（Panties_.himo_L、himo_R）は、オーナーの指示（「消せや」）で、スイッチもスライダーも出さず、ブレンドシェイプはいつも 0 にする（100 は、作者の .anim で最大まで引っ張った形で、左右に水平に伸びる）。メガネは、どの服にも使えるよう、nodes から外して toggles の show にした。ルームウェアの Shrink_Shoulder -100 は、肩を出す服なので元の 0 にする値（Item 81）。VRM の Imeris_body には SDK3 の値 50 が焼き込まれ、UniVRM の MeshFreezer が差分を半分（元の 50→100 が VRM の 0→100）にするので、元の 0 は -100 になる。Foot_hill -100 も同じ理由で元の 0 にする。あいかわらぼの readme.txt が「ヒールシェイプキーには対応しておりません」と書いており、50 のままだと足首の肌がニーハイを突き抜ける（Item 81）。",
       "morphs": [
         {
           "mesh": "innna",
@@ -655,6 +655,11 @@
         {
           "mesh": "Imeris_body",
           "name": "Shrink_Shoulder",
+          "weight": -100.0
+        },
+        {
+          "mesh": "Imeris_body",
+          "name": "Foot_hill",
           "weight": -100.0
         }
       ],
@@ -779,7 +784,7 @@
           "on": "sleep_outro"
         }
       ],
-      "source": "あいかわらぼ「ギミック付きルームウェア #RelaxRoomWear (イメリス)」ver2.0.0（BOOTH 5106419）のプレハブ relax_RoomWear_IMERIS のメッシュ。カーディガン（cardigan）を外した組み合わせは、Expressions Menu の cardigan のトグルと同じ。ギミックの時間と速さは readme.txt と Shoulder strap_Anim、Socks_Anim の曲線。モーフの innna_.big 100 は、VRM の Imeris_body の胸に、インナーを合わせる値で、0 だと胸がインナーを突き抜ける（ローカルの再生モードのスクリーンショットで確認した）。toggles は、設計書 5 節の ①④⑤（へそ出し、短パンおろし、ぱんつの紐）を、服装の設定のスイッチにしたもの。時間は .anim の値（へそ出し 0.5 秒、ぱんつの紐 1 秒、短パンの重み 0.083 秒）で、ParentConstraint の Offset はプレハブの値（どれも 0）。外すときは toggles から消す。ぱんつの紐（Panties_.himo_L、himo_R）は、オーナーの指示（「消せや」）で、スイッチもスライダーも出さず、ブレンドシェイプはいつも 0 にする（100 は、作者の .anim で最大まで引っ張った形で、左右に水平に伸びる）。メガネは、どの服にも使えるよう、nodes から外して toggles の show にした。ルームウェアの Shrink_Shoulder -100 は、肩を出す服なので元の 0 にする値（Item 81）。VRM の Imeris_body には SDK3 の値 50 が焼き込まれ、UniVRM の MeshFreezer が差分を半分（元の 50→100 が VRM の 0→100）にするので、元の 0 は -100 になる。",
+      "source": "あいかわらぼ「ギミック付きルームウェア #RelaxRoomWear (イメリス)」ver2.0.0（BOOTH 5106419）のプレハブ relax_RoomWear_IMERIS のメッシュ。カーディガン（cardigan）を外した組み合わせは、Expressions Menu の cardigan のトグルと同じ。ギミックの時間と速さは readme.txt と Shoulder strap_Anim、Socks_Anim の曲線。モーフの innna_.big 100 は、VRM の Imeris_body の胸に、インナーを合わせる値で、0 だと胸がインナーを突き抜ける（ローカルの再生モードのスクリーンショットで確認した）。toggles は、設計書 5 節の ①④⑤（へそ出し、短パンおろし、ぱんつの紐）を、服装の設定のスイッチにしたもの。時間は .anim の値（へそ出し 0.5 秒、ぱんつの紐 1 秒、短パンの重み 0.083 秒）で、ParentConstraint の Offset はプレハブの値（どれも 0）。外すときは toggles から消す。ぱんつの紐（Panties_.himo_L、himo_R）は、オーナーの指示（「消せや」）で、スイッチもスライダーも出さず、ブレンドシェイプはいつも 0 にする（100 は、作者の .anim で最大まで引っ張った形で、左右に水平に伸びる）。メガネは、どの服にも使えるよう、nodes から外して toggles の show にした。ルームウェアの Shrink_Shoulder -100 は、肩を出す服なので元の 0 にする値（Item 81）。VRM の Imeris_body には SDK3 の値 50 が焼き込まれ、UniVRM の MeshFreezer が差分を半分（元の 50→100 が VRM の 0→100）にするので、元の 0 は -100 になる。Foot_hill -100 も同じ理由で元の 0 にする。あいかわらぼの readme.txt が「ヒールシェイプキーには対応しておりません」と書いており、50 のままだと足首の肌がニーハイを突き抜ける（Item 81）。",
       "morphs": [
         {
           "mesh": "innna",
@@ -789,6 +794,11 @@
         {
           "mesh": "Imeris_body",
           "name": "Shrink_Shoulder",
+          "weight": -100.0
+        },
+        {
+          "mesh": "Imeris_body",
+          "name": "Foot_hill",
           "weight": -100.0
         }
       ],
@@ -914,7 +924,7 @@
           "on": "sleep_outro"
         }
       ],
-      "source": "あいかわらぼ「ギミック付きルームウェア #RelaxRoomWear (イメリス)」ver2.0.0（BOOTH 5106419）のプレハブ relax_RoomWear_IMERIS のメッシュ。色違いは、白（white）と黒（black）のマテリアルを当てたメッシュの複製で、名前に _white を付けた。ギミックの時間と速さは readme.txt と Shoulder strap_Anim、Socks_Anim の曲線。モーフの innna_.big 100 は、VRM の Imeris_body の胸に、インナーを合わせる値で、0 だと胸がインナーを突き抜ける（ローカルの再生モードのスクリーンショットで確認した）。toggles は、設計書 5 節の ①④⑤（へそ出し、短パンおろし、ぱんつの紐）を、服装の設定のスイッチにしたもの。時間は .anim の値（へそ出し 0.5 秒、ぱんつの紐 1 秒、短パンの重み 0.083 秒）で、ParentConstraint の Offset はプレハブの値（どれも 0）。外すときは toggles から消す。ぱんつの紐（Panties_.himo_L、himo_R）は、オーナーの指示（「消せや」）で、スイッチもスライダーも出さず、ブレンドシェイプはいつも 0 にする（100 は、作者の .anim で最大まで引っ張った形で、左右に水平に伸びる）。メガネは、どの服にも使えるよう、nodes から外して toggles の show にした。ルームウェアの Shrink_Shoulder -100 は、肩を出す服なので元の 0 にする値（Item 81）。VRM の Imeris_body には SDK3 の値 50 が焼き込まれ、UniVRM の MeshFreezer が差分を半分（元の 50→100 が VRM の 0→100）にするので、元の 0 は -100 になる。",
+      "source": "あいかわらぼ「ギミック付きルームウェア #RelaxRoomWear (イメリス)」ver2.0.0（BOOTH 5106419）のプレハブ relax_RoomWear_IMERIS のメッシュ。色違いは、白（white）と黒（black）のマテリアルを当てたメッシュの複製で、名前に _white を付けた。ギミックの時間と速さは readme.txt と Shoulder strap_Anim、Socks_Anim の曲線。モーフの innna_.big 100 は、VRM の Imeris_body の胸に、インナーを合わせる値で、0 だと胸がインナーを突き抜ける（ローカルの再生モードのスクリーンショットで確認した）。toggles は、設計書 5 節の ①④⑤（へそ出し、短パンおろし、ぱんつの紐）を、服装の設定のスイッチにしたもの。時間は .anim の値（へそ出し 0.5 秒、ぱんつの紐 1 秒、短パンの重み 0.083 秒）で、ParentConstraint の Offset はプレハブの値（どれも 0）。外すときは toggles から消す。ぱんつの紐（Panties_.himo_L、himo_R）は、オーナーの指示（「消せや」）で、スイッチもスライダーも出さず、ブレンドシェイプはいつも 0 にする（100 は、作者の .anim で最大まで引っ張った形で、左右に水平に伸びる）。メガネは、どの服にも使えるよう、nodes から外して toggles の show にした。ルームウェアの Shrink_Shoulder -100 は、肩を出す服なので元の 0 にする値（Item 81）。VRM の Imeris_body には SDK3 の値 50 が焼き込まれ、UniVRM の MeshFreezer が差分を半分（元の 50→100 が VRM の 0→100）にするので、元の 0 は -100 になる。Foot_hill -100 も同じ理由で元の 0 にする。あいかわらぼの readme.txt が「ヒールシェイプキーには対応しておりません」と書いており、50 のままだと足首の肌がニーハイを突き抜ける（Item 81）。",
       "morphs": [
         {
           "mesh": "innna_white",
@@ -924,6 +934,11 @@
         {
           "mesh": "Imeris_body",
           "name": "Shrink_Shoulder",
+          "weight": -100.0
+        },
+        {
+          "mesh": "Imeris_body",
+          "name": "Foot_hill",
           "weight": -100.0
         }
       ],
@@ -1048,7 +1063,7 @@
           "on": "sleep_outro"
         }
       ],
-      "source": "あいかわらぼ「ギミック付きルームウェア #RelaxRoomWear (イメリス)」ver2.0.0（BOOTH 5106419）のプレハブ relax_RoomWear_IMERIS のメッシュ。カーディガン（cardigan）を外した組み合わせは、Expressions Menu の cardigan のトグルと同じ。色違いは、白（white）と黒（black）のマテリアルを当てたメッシュの複製で、名前に _white を付けた。ギミックの時間と速さは readme.txt と Shoulder strap_Anim、Socks_Anim の曲線。モーフの innna_.big 100 は、VRM の Imeris_body の胸に、インナーを合わせる値で、0 だと胸がインナーを突き抜ける（ローカルの再生モードのスクリーンショットで確認した）。toggles は、設計書 5 節の ①④⑤（へそ出し、短パンおろし、ぱんつの紐）を、服装の設定のスイッチにしたもの。時間は .anim の値（へそ出し 0.5 秒、ぱんつの紐 1 秒、短パンの重み 0.083 秒）で、ParentConstraint の Offset はプレハブの値（どれも 0）。外すときは toggles から消す。ぱんつの紐（Panties_.himo_L、himo_R）は、オーナーの指示（「消せや」）で、スイッチもスライダーも出さず、ブレンドシェイプはいつも 0 にする（100 は、作者の .anim で最大まで引っ張った形で、左右に水平に伸びる）。メガネは、どの服にも使えるよう、nodes から外して toggles の show にした。ルームウェアの Shrink_Shoulder -100 は、肩を出す服なので元の 0 にする値（Item 81）。VRM の Imeris_body には SDK3 の値 50 が焼き込まれ、UniVRM の MeshFreezer が差分を半分（元の 50→100 が VRM の 0→100）にするので、元の 0 は -100 になる。",
+      "source": "あいかわらぼ「ギミック付きルームウェア #RelaxRoomWear (イメリス)」ver2.0.0（BOOTH 5106419）のプレハブ relax_RoomWear_IMERIS のメッシュ。カーディガン（cardigan）を外した組み合わせは、Expressions Menu の cardigan のトグルと同じ。色違いは、白（white）と黒（black）のマテリアルを当てたメッシュの複製で、名前に _white を付けた。ギミックの時間と速さは readme.txt と Shoulder strap_Anim、Socks_Anim の曲線。モーフの innna_.big 100 は、VRM の Imeris_body の胸に、インナーを合わせる値で、0 だと胸がインナーを突き抜ける（ローカルの再生モードのスクリーンショットで確認した）。toggles は、設計書 5 節の ①④⑤（へそ出し、短パンおろし、ぱんつの紐）を、服装の設定のスイッチにしたもの。時間は .anim の値（へそ出し 0.5 秒、ぱんつの紐 1 秒、短パンの重み 0.083 秒）で、ParentConstraint の Offset はプレハブの値（どれも 0）。外すときは toggles から消す。ぱんつの紐（Panties_.himo_L、himo_R）は、オーナーの指示（「消せや」）で、スイッチもスライダーも出さず、ブレンドシェイプはいつも 0 にする（100 は、作者の .anim で最大まで引っ張った形で、左右に水平に伸びる）。メガネは、どの服にも使えるよう、nodes から外して toggles の show にした。ルームウェアの Shrink_Shoulder -100 は、肩を出す服なので元の 0 にする値（Item 81）。VRM の Imeris_body には SDK3 の値 50 が焼き込まれ、UniVRM の MeshFreezer が差分を半分（元の 50→100 が VRM の 0→100）にするので、元の 0 は -100 になる。Foot_hill -100 も同じ理由で元の 0 にする。あいかわらぼの readme.txt が「ヒールシェイプキーには対応しておりません」と書いており、50 のままだと足首の肌がニーハイを突き抜ける（Item 81）。",
       "morphs": [
         {
           "mesh": "innna_white",
@@ -1058,6 +1073,11 @@
         {
           "mesh": "Imeris_body",
           "name": "Shrink_Shoulder",
+          "weight": -100.0
+        },
+        {
+          "mesh": "Imeris_body",
+          "name": "Foot_hill",
           "weight": -100.0
         }
       ],
@@ -1183,7 +1203,7 @@
           "on": "sleep_outro"
         }
       ],
-      "source": "あいかわらぼ「ギミック付きルームウェア #RelaxRoomWear (イメリス)」ver2.0.0（BOOTH 5106419）のプレハブ relax_RoomWear_IMERIS のメッシュ。色違いは、白（white）と黒（black）のマテリアルを当てたメッシュの複製で、名前に _black を付けた。ギミックの時間と速さは readme.txt と Shoulder strap_Anim、Socks_Anim の曲線。モーフの innna_.big 100 は、VRM の Imeris_body の胸に、インナーを合わせる値で、0 だと胸がインナーを突き抜ける（ローカルの再生モードのスクリーンショットで確認した）。toggles は、設計書 5 節の ①④⑤（へそ出し、短パンおろし、ぱんつの紐）を、服装の設定のスイッチにしたもの。時間は .anim の値（へそ出し 0.5 秒、ぱんつの紐 1 秒、短パンの重み 0.083 秒）で、ParentConstraint の Offset はプレハブの値（どれも 0）。外すときは toggles から消す。ぱんつの紐（Panties_.himo_L、himo_R）は、オーナーの指示（「消せや」）で、スイッチもスライダーも出さず、ブレンドシェイプはいつも 0 にする（100 は、作者の .anim で最大まで引っ張った形で、左右に水平に伸びる）。メガネは、どの服にも使えるよう、nodes から外して toggles の show にした。ルームウェアの Shrink_Shoulder -100 は、肩を出す服なので元の 0 にする値（Item 81）。VRM の Imeris_body には SDK3 の値 50 が焼き込まれ、UniVRM の MeshFreezer が差分を半分（元の 50→100 が VRM の 0→100）にするので、元の 0 は -100 になる。",
+      "source": "あいかわらぼ「ギミック付きルームウェア #RelaxRoomWear (イメリス)」ver2.0.0（BOOTH 5106419）のプレハブ relax_RoomWear_IMERIS のメッシュ。色違いは、白（white）と黒（black）のマテリアルを当てたメッシュの複製で、名前に _black を付けた。ギミックの時間と速さは readme.txt と Shoulder strap_Anim、Socks_Anim の曲線。モーフの innna_.big 100 は、VRM の Imeris_body の胸に、インナーを合わせる値で、0 だと胸がインナーを突き抜ける（ローカルの再生モードのスクリーンショットで確認した）。toggles は、設計書 5 節の ①④⑤（へそ出し、短パンおろし、ぱんつの紐）を、服装の設定のスイッチにしたもの。時間は .anim の値（へそ出し 0.5 秒、ぱんつの紐 1 秒、短パンの重み 0.083 秒）で、ParentConstraint の Offset はプレハブの値（どれも 0）。外すときは toggles から消す。ぱんつの紐（Panties_.himo_L、himo_R）は、オーナーの指示（「消せや」）で、スイッチもスライダーも出さず、ブレンドシェイプはいつも 0 にする（100 は、作者の .anim で最大まで引っ張った形で、左右に水平に伸びる）。メガネは、どの服にも使えるよう、nodes から外して toggles の show にした。ルームウェアの Shrink_Shoulder -100 は、肩を出す服なので元の 0 にする値（Item 81）。VRM の Imeris_body には SDK3 の値 50 が焼き込まれ、UniVRM の MeshFreezer が差分を半分（元の 50→100 が VRM の 0→100）にするので、元の 0 は -100 になる。Foot_hill -100 も同じ理由で元の 0 にする。あいかわらぼの readme.txt が「ヒールシェイプキーには対応しておりません」と書いており、50 のままだと足首の肌がニーハイを突き抜ける（Item 81）。",
       "morphs": [
         {
           "mesh": "innna_black",
@@ -1193,6 +1213,11 @@
         {
           "mesh": "Imeris_body",
           "name": "Shrink_Shoulder",
+          "weight": -100.0
+        },
+        {
+          "mesh": "Imeris_body",
+          "name": "Foot_hill",
           "weight": -100.0
         }
       ],
@@ -1317,7 +1342,7 @@
           "on": "sleep_outro"
         }
       ],
-      "source": "あいかわらぼ「ギミック付きルームウェア #RelaxRoomWear (イメリス)」ver2.0.0（BOOTH 5106419）のプレハブ relax_RoomWear_IMERIS のメッシュ。カーディガン（cardigan）を外した組み合わせは、Expressions Menu の cardigan のトグルと同じ。色違いは、白（white）と黒（black）のマテリアルを当てたメッシュの複製で、名前に _black を付けた。ギミックの時間と速さは readme.txt と Shoulder strap_Anim、Socks_Anim の曲線。モーフの innna_.big 100 は、VRM の Imeris_body の胸に、インナーを合わせる値で、0 だと胸がインナーを突き抜ける（ローカルの再生モードのスクリーンショットで確認した）。toggles は、設計書 5 節の ①④⑤（へそ出し、短パンおろし、ぱんつの紐）を、服装の設定のスイッチにしたもの。時間は .anim の値（へそ出し 0.5 秒、ぱんつの紐 1 秒、短パンの重み 0.083 秒）で、ParentConstraint の Offset はプレハブの値（どれも 0）。外すときは toggles から消す。ぱんつの紐（Panties_.himo_L、himo_R）は、オーナーの指示（「消せや」）で、スイッチもスライダーも出さず、ブレンドシェイプはいつも 0 にする（100 は、作者の .anim で最大まで引っ張った形で、左右に水平に伸びる）。メガネは、どの服にも使えるよう、nodes から外して toggles の show にした。ルームウェアの Shrink_Shoulder -100 は、肩を出す服なので元の 0 にする値（Item 81）。VRM の Imeris_body には SDK3 の値 50 が焼き込まれ、UniVRM の MeshFreezer が差分を半分（元の 50→100 が VRM の 0→100）にするので、元の 0 は -100 になる。",
+      "source": "あいかわらぼ「ギミック付きルームウェア #RelaxRoomWear (イメリス)」ver2.0.0（BOOTH 5106419）のプレハブ relax_RoomWear_IMERIS のメッシュ。カーディガン（cardigan）を外した組み合わせは、Expressions Menu の cardigan のトグルと同じ。色違いは、白（white）と黒（black）のマテリアルを当てたメッシュの複製で、名前に _black を付けた。ギミックの時間と速さは readme.txt と Shoulder strap_Anim、Socks_Anim の曲線。モーフの innna_.big 100 は、VRM の Imeris_body の胸に、インナーを合わせる値で、0 だと胸がインナーを突き抜ける（ローカルの再生モードのスクリーンショットで確認した）。toggles は、設計書 5 節の ①④⑤（へそ出し、短パンおろし、ぱんつの紐）を、服装の設定のスイッチにしたもの。時間は .anim の値（へそ出し 0.5 秒、ぱんつの紐 1 秒、短パンの重み 0.083 秒）で、ParentConstraint の Offset はプレハブの値（どれも 0）。外すときは toggles から消す。ぱんつの紐（Panties_.himo_L、himo_R）は、オーナーの指示（「消せや」）で、スイッチもスライダーも出さず、ブレンドシェイプはいつも 0 にする（100 は、作者の .anim で最大まで引っ張った形で、左右に水平に伸びる）。メガネは、どの服にも使えるよう、nodes から外して toggles の show にした。ルームウェアの Shrink_Shoulder -100 は、肩を出す服なので元の 0 にする値（Item 81）。VRM の Imeris_body には SDK3 の値 50 が焼き込まれ、UniVRM の MeshFreezer が差分を半分（元の 50→100 が VRM の 0→100）にするので、元の 0 は -100 になる。Foot_hill -100 も同じ理由で元の 0 にする。あいかわらぼの readme.txt が「ヒールシェイプキーには対応しておりません」と書いており、50 のままだと足首の肌がニーハイを突き抜ける（Item 81）。",
       "morphs": [
         {
           "mesh": "innna_black",
@@ -1327,6 +1352,11 @@
         {
           "mesh": "Imeris_body",
           "name": "Shrink_Shoulder",
+          "weight": -100.0
+        },
+        {
+          "mesh": "Imeris_body",
+          "name": "Foot_hill",
           "weight": -100.0
         }
       ],
