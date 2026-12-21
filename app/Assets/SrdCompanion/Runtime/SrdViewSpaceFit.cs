@@ -129,18 +129,26 @@ namespace SrdCompanion
         float shadowDistancePerScale;
         AvatarProfile.Activity litActivity;
 
-        // 利用者が操作した視点（Item 89）。左右の回転 orbitYaw は frame に入れて部屋の向きごと替え、上下の回転 orbitPitch は箱だけを傾ける。
+        // 利用者が操作した視点（Item 89 の 3.9）。部屋とアバターは動かさず、カメラ（箱と見る人）だけを、アバターの頭の高さの点を中心に、
+        // 左右 orbitYaw、上下 orbitPitch だけ回す。出典と、Cinemachine を使わない理由は、Place のコメント。
         // zoom は 1 で自動の構図、panX と panY は frame の座標での箱の移動量。値は保存しない（アプリを開き直すと自動の構図）。
         // 指に追従させるため、操作したフレームは SmoothDamp を掛けない（接続した直後に Damping を掛けないのと同じ扱い）。
         const float MinZoom = 0.5f;
         const float MaxZoom = 3f;
-        const float MaxPitch = 60f;
+        // 上下の範囲は、Unity の Starter Assets（Third Person Controller）の既定値 TopClamp = 70、BottomClamp = -30 と同じ。負が見上げる向き。
+        const float MaxPitch = 70f;
+        const float MinPitch = -30f;
+        // カメラ（見る人の位置）を、床からこの高さ（m）より下に置かない（Cinemachine Decollider の Terrain Resolution と同じ扱い）。
+        // 床の格子と重ならず、床すれすれから見上げる構図になる値として、試作で決めた（出典の数値は無い）。
+        const float CameraFloorMargin = 0.08f;
+        // 部屋の大きさとスポットの向きを決める候補（FixRoom）に足す、上下の傾き。8d2a8e2 の値のまま。変えると、操作していない自動の構図のスポットの
+        // 向きが変わるので、MaxPitch とは分けて持つ。
+        const float RoomFitPitch = 60f;
         float orbitYaw;
         float orbitPitch;
         float zoom = 1f;
         float panX;
         float panY;
-        bool frameDirty;
         bool snapView;
         // 指を離したときのログに出す、操作の間の Reframe の最大の時間とフレーム数。
         float reframeMaxMs;
@@ -317,27 +325,8 @@ namespace SrdCompanion
             return (propMin, propMax);
         }
 
-        Quaternion YawRotation() => Quaternion.Euler(0f, 180f + orbitYaw, 0f);
-
-        // 左右の回転で frame が替わったフレームに、frame の向きを当て直し、部屋と範囲を置き直す。
-        void ApplyFrameChange()
-        {
-            var yaw = YawRotation();
-            if (connected)
-            {
-                manager.transform.rotation = yaw;
-                frame = yaw * presence.localRotation;
-            }
-            else
-            {
-                screenPresence.rotation = yaw;
-                frame = yaw;
-            }
-            var stopwatch = System.Diagnostics.Stopwatch.StartNew();
-            var (propMin, propMax) = Reframe(false);
-            FixRoom(propMin, propMax, false);
-            reframeMaxMs = Mathf.Max(reframeMaxMs, (float)stopwatch.Elapsed.TotalMilliseconds);
-        }
+        // frame と部屋は回さない。左右の回転は、カメラだけを動かす（Place）。
+        Quaternion YawRotation() => Quaternion.Euler(0f, 180f, 0f);
 
         void LateUpdate()
         {
@@ -353,12 +342,6 @@ namespace SrdCompanion
                 if (wasSeated != nowSeated) (feet, feetVelocity) = (TargetFeet(), Vector3.zero);
                 QualitySettings.shadowDistance = shadowDistancePerScale * Mathf.Max(scale, TargetScale());
                 LightProp();
-            }
-            if (frameDirty)
-            {
-                frameDirty = false;
-                ApplyFrameChange();
-                targetFrame = -1;
             }
             if (snapView)
             {
@@ -610,9 +593,9 @@ namespace SrdCompanion
             var largestWindow = 0f;
             for (var i = 0; i < activityIds.Length; i++) candidates.Add((loopScales[i], loopFeet[i]));
             // 利用者が操作した視点（Item 89）の窓も、壁と床の端が見えないよう、候補に足す。ズームアウトの最小（MinZoom）は、窓が 1 / MinZoom 倍になり、
-            // 上下の回転の最大（MaxPitch）は、窓が頭の高さを中心に傾く。両方を重ねた窓も含める。
+            // 上下の回転は、8d2a8e2 の最大（RoomFitPitch）で、窓が頭の高さを中心に傾く。両方を重ねた窓も含める。
             var headY = standGround + 0.9f * (standMax.y - standGround);
-            var tiltRotation = Quaternion.AngleAxis(MaxPitch, Vector3.right);
+            var tiltRotation = Quaternion.AngleAxis(RoomFitPitch, Vector3.right);
             foreach (var (candidateScale, candidateFeet) in candidates.ToArray())
             {
                 foreach (var wide in new[] { 1f, 1f / MinZoom })
@@ -709,14 +692,25 @@ namespace SrdCompanion
             else target.localScale = Vector3.one * scale;
             target.position = frame * feet - frame * (boxFloor * scale);
             target.rotation = YawRotation();
-            if (orbitPitch != 0f)
+            if (orbitYaw != 0f || orbitPitch != 0f)
             {
-                // 見下ろす（Item 89）。箱だけを、頭の高さで、箱の横と奥行の中ほどの点を中心に、frame の X 軸の周りに傾ける。
-                // 部屋は傾けないので、利用者が傾けている間は、床と箱の底が一致しない。
+                // カメラ（箱と見る人）を、頭の高さの点を中心に、左右 orbitYaw、上下 orbitPitch だけ回す。Cinemachine 3.1 の CinemachineOrbitalFollow
+                // （対象の周りの球面を動く FreeLook）と、three.js の OrbitControls（場面は動かさず、カメラが対象の周りを動く）と同じ動き。部屋は動かさない。
+                // Cinemachine を使わない理由: このアプリのカメラは ELF-MN1 の箱（PortraitSRDManager の位置、向き、大きさ）で、端末の画面のカメラも、
+                // その箱から中心のずれた視錐台で描く（PlaceScreenCamera）。Cinemachine は Camera の Transform を動かす（CinemachineBrain）ので、箱を直接は
+                // 動かせない。また、manifest.json に無い。
                 var pivot = frame * new Vector3(feet.x, HeadHeight(), feet.z);
-                var tilt = Quaternion.AngleAxis(orbitPitch, frame * Vector3.right);
-                target.SetPositionAndRotation(pivot + tilt * (target.position - pivot), tilt * target.rotation);
+                var orbit = Quaternion.AngleAxis(orbitYaw, Vector3.up) * Quaternion.AngleAxis(orbitPitch, frame * Vector3.right);
+                target.SetPositionAndRotation(pivot + orbit * (target.position - pivot), orbit * target.rotation);
+                // 見上げてカメラが床より下へ行くときは、角度を止めずに、カメラを頭へ向かって床の上まで寄せる（Cinemachine Decollider の Terrain Resolution、
+                // Unreal Engine の USpringArmComponent の bDoCollisionTest でアームを縮めるのと同じ）。毎フレーム元の距離から求めるので、角度を戻すと距離も戻る。
+                var eye = watcher.position;
+                var floorY = (frame * new Vector3(0f, standGround, 0f)).y + CameraFloorMargin;
+                if (eye.y < floorY && pivot.y > floorY)
+                    target.position += (floorY - eye.y) / (pivot.y - eye.y) * (pivot - eye);
             }
+            // カメラが奥の壁の裏へ動いたら、壁を隠す（The Sims 4 の Walls Cutaway と同じ。カメラと人物の間の壁だけを隠す）。
+            Room?.UpdateCutaway(watcher.position);
             // 接続している間も、端末の画面のカメラは ELF-MN1 の構図で置く（描かない。CompanionScreen が、タップを当てるのに使う）。
             PlaceScreenCamera();
         }
@@ -740,7 +734,8 @@ namespace SrdCompanion
             var world = scale * unit;
             var near = ScreenNear * world;
             // 寝室の手前の壁より手前は描かない（RoomFaces.FrontClipPoint）。near の面を、カメラの向きに垂直なまま、その壁の点まで進める。
-            if (Room != null && Room.HasFrontClip)
+            // 回している間は使わない（回すと、手前の壁の位置がカメラの横や後ろになり、アバターを切る）。
+            if (Room != null && Room.HasFrontClip && orbitYaw == 0f && orbitPitch == 0f)
                 near = Mathf.Max(near, Vector3.Dot(Room.transform.TransformPoint(Room.FrontClipPoint) - eye, -vn));
             var far = ScreenFar * world;
             var k = near / distance;
@@ -778,16 +773,16 @@ namespace SrdCompanion
             if (!arranged) return;
             var before = ViewModified;
             orbitYaw = Mathf.Repeat(orbitYaw + deltaDegrees, 360f);
-            frameDirty = snapView = true;
+            snapView = true;
             NotifyViewModified(before);
         }
 
-        // 上下の回転。見下ろす向きが正で、0〜MaxPitch 度。見上げると部屋の床の下が見えるので、水平より下へは回さない。
+        // 上下の回転。見下ろす向きが正で、MinPitch〜MaxPitch 度。見上げてカメラが床より下へ行くときは、Place が床の上へ寄せる。
         public void Tilt(float deltaDegrees)
         {
             if (!arranged) return;
             var before = ViewModified;
-            orbitPitch = Mathf.Clamp(orbitPitch + deltaDegrees, 0f, MaxPitch);
+            orbitPitch = Mathf.Clamp(orbitPitch + deltaDegrees, MinPitch, MaxPitch);
             snapView = true;
             NotifyViewModified(before);
         }
@@ -822,26 +817,20 @@ namespace SrdCompanion
         public void ResetView()
         {
             var before = ViewModified;
-            var turned = orbitYaw != 0f;
             Debug.Log($"[SRD] 視点を戻した: 戻す前は 左右 {orbitYaw:F0} 度、上下 {orbitPitch:F0} 度、ズーム {zoom:F2}、移動 ({panX:F2}, {panY:F2}) m");
             (orbitYaw, orbitPitch, zoom, panX, panY) = (0f, 0f, 1f, 0f, 0f);
-            if (turned) frameDirty = snapView = true;
+            snapView = true;
             NotifyViewModified(before);
         }
 
-        // 回す前の見る人の位置。回した視点（左右 orbitYaw、上下 orbitPitch）の見る人の位置 eye から、傾きと回転を戻し、アバターのルートの
-        // 縦の軸まわりに回し戻す。AvatarLookAt が、アバターの見る先にする。
+        // 回す前の見る人の位置。回した視点の見る人の位置 eye から、Place の回転の逆を当てた点。AvatarLookAt が、アバターの見る先にする
+        // （アバターは、カメラを回しても、自動の構図の見る人の方を見る）。
         public Vector3 NeutralViewpoint(Vector3 eye)
         {
             if (!arranged || orbitYaw == 0f && orbitPitch == 0f) return eye;
-            var p = eye;
-            if (orbitPitch != 0f)
-            {
-                var pivot = frame * new Vector3(feet.x, HeadHeight(), feet.z);
-                p = pivot + Quaternion.Inverse(Quaternion.AngleAxis(orbitPitch, frame * Vector3.right)) * (p - pivot);
-            }
-            var center = avatar.position;
-            return center + Quaternion.AngleAxis(-orbitYaw, Vector3.up) * (p - center);
+            var pivot = frame * new Vector3(feet.x, HeadHeight(), feet.z);
+            var orbit = Quaternion.AngleAxis(orbitYaw, Vector3.up) * Quaternion.AngleAxis(orbitPitch, frame * Vector3.right);
+            return pivot + Quaternion.Inverse(orbit) * (eye - pivot);
         }
 
         // 指を離したときに、操作の間の Reframe の最大の時間とフレーム数を、1 行のログに出す。

@@ -516,6 +516,8 @@ namespace SrdCompanion.Editor
         const float BedroomFront = -3.10f;
         const float BedroomFloorY = 0.12f, BedroomWallTop = 2.59f;
         const float BedroomReach = 120f;
+        // 壁を上へ続ける高さ（m）。
+        const float BedroomUp = 100f;
         // 寝室の壁と床の端との重なり（すき間に空が映らないように）と、重なった所で Z ファイティングを避けるずらし。
         const float BedroomOverlap = 0.05f, BedroomWallBehind = 0.005f, BedroomFloorBelow = 0.003f;
         // アトラスの領域（UV）と、それが表す実寸（m）。寝室の三角形の UV と頂点から求めた値。
@@ -530,11 +532,14 @@ namespace SrdCompanion.Editor
             var filter = shellObject.GetComponent<MeshFilter>();
             var source = filter.sharedMesh;
             var vertices = source.vertices;
-            var keptTriangles = new System.Collections.Generic.List<int>[source.subMeshCount];
+            // 床（PFB_Building_Base のメッシュに残す）と、壁と窓（子の CabinBedroomWall）を分ける。カメラが奥の壁の裏へ動いたとき、壁だけを隠す（RoomFaces.UpdateCutaway）。
+            var floorKept = new System.Collections.Generic.List<int>[source.subMeshCount];
+            var wallKept = new System.Collections.Generic.List<int>[source.subMeshCount];
             var removed = 0;
             for (var sub = 0; sub < source.subMeshCount; sub++)
             {
-                keptTriangles[sub] = new System.Collections.Generic.List<int>();
+                floorKept[sub] = new System.Collections.Generic.List<int>();
+                wallKept[sub] = new System.Collections.Generic.List<int>();
                 var triangles = source.GetTriangles(sub);
                 for (var t = 0; t < triangles.Length; t += 3)
                 {
@@ -545,15 +550,33 @@ namespace SrdCompanion.Editor
                     var window = m.x > 0.2f && m.x < 2.7f && m.y > 1.2f && m.y < 2.7f && m.z > -9.7f && m.z < -9.3f;
                     var floor = normal.y > 0.9f && Mathf.Abs(m.y - BedroomFloorY) < 0.03f && m.x > BedroomLeft && m.x < BedroomRight
                         && m.z > BedroomWallOuterZ && m.z < BedroomFront + 0.05f;
-                    if (wall || window || floor) keptTriangles[sub].AddRange(new[] { triangles[t], triangles[t + 1], triangles[t + 2] });
+                    if (floor) floorKept[sub].AddRange(new[] { triangles[t], triangles[t + 1], triangles[t + 2] });
+                    else if (wall || window) wallKept[sub].AddRange(new[] { triangles[t], triangles[t + 1], triangles[t + 2] });
                     else removed++;
                 }
             }
-            var kept = UnityEngine.Object.Instantiate(source);
-            kept.name = "CabinBedroom";
-            for (var sub = 0; sub < source.subMeshCount; sub++) kept.SetTriangles(keptTriangles[sub], sub);
-            AssetDatabase.CreateAsset(kept, GeneratedDirectory + "/CabinBedroom" + bedroomCount + ".asset");
-            filter.sharedMesh = kept;
+            Mesh Subset(System.Collections.Generic.List<int>[] kept, string name)
+            {
+                var mesh = UnityEngine.Object.Instantiate(source);
+                mesh.name = name;
+                for (var sub = 0; sub < source.subMeshCount; sub++) mesh.SetTriangles(kept[sub], sub);
+                AssetDatabase.CreateAsset(mesh, GeneratedDirectory + "/" + name + bedroomCount + ".asset");
+                return mesh;
+            }
+            filter.sharedMesh = Subset(floorKept, "CabinBedroom");
+            GameObject Child(string name, Mesh mesh, bool enabled)
+            {
+                var child = new GameObject(name);
+                child.transform.SetParent(shellObject.transform, false);
+                child.layer = shellObject.layer;
+                child.AddComponent<MeshFilter>().sharedMesh = mesh;
+                var renderer = child.AddComponent<MeshRenderer>();
+                renderer.sharedMaterials = shellObject.GetComponent<MeshRenderer>().sharedMaterials;
+                renderer.lightProbeUsage = UnityEngine.Rendering.LightProbeUsage.CustomProvided;
+                renderer.enabled = enabled;
+                return child;
+            }
+            var created = new System.Collections.Generic.List<GameObject> { Child("CabinBedroomWall", Subset(wallKept, "CabinBedroomWall"), true) };
 
             // 外へ続ける格子。サブメッシュは寝室と同じ並び（0: BuildingA の床、1: BuildingB の壁）。
             var positions = new System.Collections.Generic.List<Vector3>();
@@ -593,37 +616,45 @@ namespace SrdCompanion.Editor
                 Grid(x0, x1, BedroomFloorY - 0.01f, BedroomWallTop, BedroomWallTile, BedroomWallUv, (x, y) => new Vector3(x, y, BedroomWallInnerZ - BedroomWallBehind), Vector3.forward, wallTriangles, false);
             WallRect(BedroomLeft - BedroomReach, BedroomLeft + BedroomOverlap);
             WallRect(BedroomWallRight - BedroomOverlap, BedroomWallRight + BedroomReach);
-            // 壁の上端の蓋（内側の面から外側の面まで）。表は +y。
-            Grid(BedroomLeft - BedroomReach, BedroomWallRight + BedroomReach, BedroomWallOuterZ, BedroomWallInnerZ, BedroomWallTile, BedroomWallUv,
-                (x, z) => new Vector3(x, BedroomWallTop, z), Vector3.up, wallTriangles, true);
+            // 壁の上端より上にも、寝室と同じ材質の壁を、左右の全部の幅で BedroomUp だけ続ける。天井は外してあるので、続けないと、引いたとき、回したとき、
+            // 動かしたときに、壁より上が全部空になる（部屋が天井の無い仕切りに映る）。上端の蓋は、壁の裏に隠れるので置かない。
+            // 寝室の壁の三角形との重なり（BedroomOverlap）を取り、境目にすき間を作らない。
+            Grid(BedroomLeft - BedroomReach, BedroomWallRight + BedroomReach, BedroomWallTop - BedroomOverlap, BedroomWallTop + BedroomUp, BedroomWallTile, BedroomWallUv,
+                (x, y) => new Vector3(x, y, BedroomWallInnerZ - BedroomWallBehind), Vector3.forward, wallTriangles, false);
 
-            var extension = new Mesh { name = "CabinExtension", indexFormat = UnityEngine.Rendering.IndexFormat.UInt32 };
-            extension.SetVertices(positions);
-            extension.SetNormals(normals);
-            extension.SetUVs(0, uvs);
-            extension.subMeshCount = 2;
-            extension.SetTriangles(floorTriangles, 0);
-            extension.SetTriangles(wallTriangles, 1);
-            extension.RecalculateBounds();
-            extension.RecalculateTangents();
-            AssetDatabase.CreateAsset(extension, GeneratedDirectory + "/CabinExtension" + (bedroomCount++) + ".asset");
-            var extensionObject = new GameObject("CabinExtension");
-            extensionObject.transform.SetParent(shellObject.transform, false);
-            extensionObject.layer = shellObject.layer;
-            extensionObject.AddComponent<MeshFilter>().sharedMesh = extension;
-            var extensionRenderer = extensionObject.AddComponent<MeshRenderer>();
-            extensionRenderer.sharedMaterials = shellObject.GetComponent<MeshRenderer>().sharedMaterials;
-            extensionRenderer.lightProbeUsage = UnityEngine.Rendering.LightProbeUsage.CustomProvided;
+            Mesh Build(string name, System.Collections.Generic.List<int> floor, System.Collections.Generic.List<int> wall)
+            {
+                var mesh = new Mesh { name = name, indexFormat = UnityEngine.Rendering.IndexFormat.UInt32 };
+                mesh.SetVertices(positions);
+                mesh.SetNormals(normals);
+                mesh.SetUVs(0, uvs);
+                mesh.subMeshCount = 2;
+                mesh.SetTriangles(floor, 0);
+                mesh.SetTriangles(wall, 1);
+                mesh.RecalculateBounds();
+                mesh.RecalculateTangents();
+                AssetDatabase.CreateAsset(mesh, GeneratedDirectory + "/" + name + bedroomCount + ".asset");
+                return mesh;
+            }
+            var empty = new System.Collections.Generic.List<int>();
+            created.Add(Child("CabinExtension", Build("CabinExtension", floorTriangles, empty), true));
+            created.Add(Child("CabinExtensionWall", Build("CabinExtensionWall", empty, wallTriangles), true));
+            // 壁の裏の床。カメラが壁の裏に回って壁を隠している間だけ描く（窓の外に床が映らないように）。
+            var behindTriangles = new System.Collections.Generic.List<int>();
+            Grid(BedroomLeft - BedroomReach, BedroomRight + BedroomReach, BedroomWallInnerZ - BedroomReach, BedroomWallInnerZ - BedroomWallBehind + BedroomOverlap, BedroomFloorTile, BedroomFloorUv,
+                (x, z) => new Vector3(x, BedroomFloorY - BedroomFloorBelow, z), Vector3.up, behindTriangles, true);
+            created.Add(Child("CabinFloorBehind", Build("CabinFloorBehind", behindTriangles, empty), false));
+            bedroomCount++;
             // 寝室の外の子（隣の部屋の物、側壁に付いた物、天井の照明、手前の扉）は描かない。窓のカーテンは、寝室の奥の壁の中なので残る。
             var hidden = 0;
             foreach (var child in shellObject.GetComponentsInChildren<Renderer>(true))
             {
-                if (child.gameObject == extensionObject || child.gameObject == shellObject) continue;
+                if (created.Contains(child.gameObject) || child.gameObject == shellObject) continue;
                 var m = cabin.InverseTransformPoint(child.bounds.center);
                 var inBedroomWall = m.x > BedroomLeft + 0.2f && m.x < BedroomWallRight - 0.2f && m.z < -9.0f && m.y < BedroomWallTop;
                 if (!inBedroomWall) { child.enabled = false; hidden++; }
             }
-            Debug.Log($"[SceneBuilder] 寝室のメッシュから三角形 {removed} 枚を外し、外へ続ける格子 {positions.Count / 4} 枚を足し、子の Renderer {hidden} 個を描かないようにした");
+            Debug.Log($"[SceneBuilder] 寝室のメッシュから三角形 {removed} 枚を外し、外へ続ける格子 {positions.Count / 4} 枚を足し、子の Renderer {hidden} 個を描かないようにした（壁と床を分けた）");
         }
 
         static int cabinShellCount;

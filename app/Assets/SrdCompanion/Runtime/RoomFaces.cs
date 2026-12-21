@@ -96,6 +96,37 @@ namespace SrdCompanion
         public Vector3 FrontClipPoint { get; private set; }
         public bool HasFrontClip { get; private set; }
 
+        // カメラ（見る人の位置 eye）が、寝室の奥の壁の裏（壁の外側）にあるときは、壁、窓、カーテン（上へ続けた壁も含む）を隠し、壁の裏の床を出す
+        // （The Sims 4 の Walls Cutaway。EA の公式の文書は見つけられず、EA のフォーラムで利用者が説明している動作として、カメラと人物の間の壁だけを隠す）。
+        // 壁の面は、寝室の座標で z -9.48、表は +z。壁を一度に消す（徐々に消す処理は入れていない）。
+        bool cutaway;
+        bool cutawayReady;
+        readonly System.Collections.Generic.List<Renderer> wallRenderers = new();
+        Renderer floorBehind;
+
+        public void UpdateCutaway(Vector3 eye)
+        {
+            if (cabin == null) return;
+            if (!cutawayReady)
+            {
+                cutawayReady = true;
+                var shell = cabin.Find("PFB_Building_Base");
+                foreach (var r in shell.GetComponentsInChildren<Renderer>(true))
+                {
+                    if (r.transform == shell) continue;
+                    if (r.name == "CabinFloorBehind") floorBehind = r;
+                    else if (r.name != "CabinExtension" && r.enabled) wallRenderers.Add(r);
+                }
+            }
+            var plane = cabin.TransformPoint(new Vector3(0f, 0f, -9.48f));
+            var normal = cabin.TransformDirection(Vector3.forward);
+            var cut = Vector3.Dot(eye - plane, normal) < 0f;
+            if (cut == cutaway) return;
+            cutaway = cut;
+            foreach (var r in wallRenderers) r.enabled = !cut;
+            if (floorBehind != null) floorBehind.enabled = cut;
+        }
+
         Color tint = Color.white;
         readonly System.Collections.Generic.List<Transform> furniture = new();
         Light lamp;
