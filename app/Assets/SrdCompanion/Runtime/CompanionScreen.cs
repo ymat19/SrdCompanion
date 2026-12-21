@@ -131,6 +131,8 @@ namespace SrdCompanion
         bool displayConnected;
         // 回転、ズーム、移動を、自動の構図に戻すボタン（Apple のマップのコンパスと同じく、変えた間だけ出す。Item 89）。
         IconButton viewReset;
+        // 見出し。アバターを描く領域の上端が、見出しの下端より上にある分（ScreenTopInset）を、SrdViewSpaceFit に知らせるために持つ。
+        VisualElement headerView;
         // 指 2 本のズームと移動。Input.touches の位置から求める（Item 89）。
         readonly TwoFingerViewGesture twoFingers = new TwoFingerViewGesture();
         // ダブルタップから続けて縦に動かす 1 本指のズーム（オーナーの指示）。
@@ -444,7 +446,9 @@ namespace SrdCompanion
 
             // 上の中央に白い名前、右に「…」（その他）のボタン（characterai-2 の上の欄）。「…」から、これまでの会話、声、服装を開く。
             var header = new VisualElement();
+            headerView = header;
             header.AddToClassList("companion-header");
+            header.RegisterCallback<GeometryChangedEvent>(_ => ResizeAvatarTexture());
             var titles = new VisualElement();
             titles.AddToClassList("companion-header__titles");
             var name = new Heading(avatarDisplayName) { size = HeadingSize.M };
@@ -1229,6 +1233,7 @@ namespace SrdCompanion
             {
                 // 接続中は描かない。端末の画面のカメラは、タップを当てる向きのために、ELF-MN1 のパネルと同じ縦横比（0）の視野で置く。
                 fit.ScreenViewAspect = 0f;
+                fit.ScreenTopInset = 0f;
                 avatarView.image = null;
                 return;
             }
@@ -1237,6 +1242,10 @@ namespace SrdCompanion
             var height = Mathf.RoundToInt(size.y);
             if (width <= 0 || height <= 0) return;
             fit.ScreenViewAspect = (float)width / height;
+            // 見出しの下端が、アバターを描く領域の上端から何割下にあるか（SrdViewSpaceFit が、頭の上端の位置を、見出しの下端から測るため）。
+            // 領域は画面いっぱいで、見出しがその上に重なる。
+            fit.ScreenTopInset = headerView != null && headerView.layout.height > 0f && avatarView.layout.height > 0f
+                ? Mathf.Clamp01((headerView.worldBound.yMax - avatarView.worldBound.yMin) / avatarView.worldBound.height) : 0f;
             var current = screenCamera.targetTexture;
             if (current != null && current.width == width && current.height == height) return;
             screenCamera.targetTexture = null;

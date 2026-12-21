@@ -470,8 +470,142 @@ namespace SrdCompanion
                 auto = (loopScales[index], loopFeet[index]);
                 (centerZ, nearestZ) = ((loopMin[index].z + loopMax[index].z) / 2f, Mathf.Min(loopMin[index].z, propLoopMinZ[index]));
             }
+            // 自動の構図（設計書 item91 の 4.2）。上の auto は、全身の構図（4.5。main の自動の構図と同じ値）で、回したときに引く先になる。
+            // 点は毎フレームのいまの位置から取る（試作と同じ。手の動きによる揺れは、LateUpdate の SmoothDamp がならす）。
+            var whole = auto;
+            auto = SolveEssential(nearestZ, centerZ);
+            // follow のアクティビティ（drink、snack）は、歩く動きにカメラが追いつかず、頭が左右の辺で切れた（試作と同じ点の取り方で、確認中）。
+            // なめらかさの扱いが決まるまでは、いまの main と同じ全身の構図のままにする。
+            if (index >= 0 && index < activityFollow.Length && activityFollow[index]) auto = whole;
+            // 回している間は、回した角度に応じて、全身の構図へ線形に近づける（設計書 item91 の 6.2）。寄った構図は、頭が上の辺の近くにあり、
+            // 見下ろす角度が浅いので、回すと体の手前の部分が頭を隠した。t は 0 から連続して増えるので、回し始めに構図は跳ばない。
+            // 45 度で全身の構図になる。45 度は試作で決めた値で、出典の数値は無い。全身の構図の方が寄っているときは、自動の構図のまま。
+            // 上下の角度で距離を変える点は、Cinemachine 3.1 の CinemachineOrbitalFollow の Orbit Style の Three Ring と同じ考え方。
+            var yawDegrees = Mathf.Min(orbitYaw, 360f - orbitYaw);
+            var blend = Mathf.Clamp01(Mathf.Max(yawDegrees, Mathf.Abs(orbitPitch)) / OrbitBlendDegrees);
+            if (blend > 0f && whole.scale > auto.scale) auto = (Mathf.Lerp(auto.scale, whole.scale, blend), Vector3.Lerp(auto.feet, whole.feet, blend));
             targeted = ApplyView(auto, centerZ, nearestZ);
             return targeted;
+        }
+
+        // 左右と上下に回すときの中心（設計書 item91 の 6.1）。顔の中心の x と z、頭の骨の高さの点。自動の構図は、箱の中ほどが顔と手の中ほどへ動くので、
+        // 箱の中ほど（feet.x、feet.z）を中心にすると、中心が頭から外れ、回すと顔が画面の外へ出た。three.js の OrbitControls の target を、
+        // 対象の頭に置くのと同じ。
+        Vector3 OrbitPivot()
+        {
+            if (headBone == null) return new Vector3(feet.x, HeadHeight(), feet.z);
+            var face = FacePosition();
+            return new Vector3(face.x, HeadHeight(), face.z);
+        }
+
+        // 自動の構図の値（設計書 item91）。どれも、設計者の試作の結果で決めた経験値で、出典の数値は無い。
+        // 上端は、ELF-MN1 がパネルの上の辺から 5%、端末の画面が見出しの下端から描く領域の高さの 3%（Replika と Chill with You の、UI のすぐ下に頭を置く構図に合わせた。
+        // ELF-MN1 は Gatebox の筒の中の頭上の余白 5〜10% の小さい方）。左右の余白は 5%。手の半径は 0.06 m。
+        // 倍率は、全身の構図の立つ構図（standingScale）の 1.6 倍より大きくは映さない（上限が無いと、read_seiza は 1.71 倍、read_knees は 1.81 倍、game は 1.91 倍になり、
+        // 見る人に近い膝と足が画面の下半分を占めた）。構図の対象と枠取りは、Cinemachine の CinemachineTargetGroup（メンバーの位置と半径）と
+        // CinemachineGroupFraming の Framing Mode の Vertical（横の広がりで倍率を決めない）に倣った。
+        const float TopMarginScreen = 0.03f;
+        const float TopMarginElf = 0.05f;
+        const float SideMargin = 0.05f;
+        const float HandRadius = 0.06f;
+        const float EssentialCap = 1.6f;
+        // 手に持つ物として数える Renderer の一辺の上限（m）。
+        const float HoldMaxSize = 0.4f;
+        const float OrbitBlendDegrees = 45f;
+        // 端末の画面で、描く領域の上端から見出しの下端までの割合。CompanionScreen が知らせる。ELF-MN1 に接続している間は使わない。
+        public float ScreenTopInset { get; set; }
+        readonly List<Vector3> essentials = new();
+        Renderer[] propRenderers;
+
+        // 構図の対象の点（設計書 item91 の 4.1）。顔の中心（半径は縦と横に同じ。横になると頭の向きが変わる）、両手の骨、手に持つ物
+        // （アバターのルートの下の、SkinnedMeshRenderer でなく、有効で、一辺 HoldMaxSize 以下の Renderer の bounds の 8 隅）を、
+        // いまの位置から取る。脚、足、家具は含めない。IMERIS では、缶、本、ドーナツは SkinnedMeshRenderer なので入らない（試作と同じ）。
+        void EssentialPoints(out float topY)
+        {
+            essentials.Clear();
+            var face = FacePosition();
+            // 横になると頭の向きが変わるので、顔は中心から全方向に同じ半径で数える。
+            var r = Mathf.Max(FaceHalfWidth, FaceHalfHeight);
+            essentials.Add(face + new Vector3(-r, 0f, 0f)); essentials.Add(face + new Vector3(r, 0f, 0f));
+            essentials.Add(face + new Vector3(0f, -r, 0f)); essentials.Add(face + new Vector3(0f, r, 0f));
+            topY = face.y + r;
+            var animator = avatar.GetComponent<Animator>();
+            foreach (var bone in new[] { HumanBodyBones.LeftHand, HumanBodyBones.RightHand })
+            {
+                var t = animator.GetBoneTransform(bone);
+                if (t == null) continue;
+                var p = Quaternion.Inverse(frame) * t.position;
+                essentials.Add(p + new Vector3(-HandRadius, 0f, 0f)); essentials.Add(p + new Vector3(HandRadius, 0f, 0f));
+                essentials.Add(p + new Vector3(0f, HandRadius, 0f));
+                topY = Mathf.Max(topY, p.y + HandRadius);
+            }
+            propRenderers ??= avatar.GetComponentsInChildren<Renderer>(true).Where(r => r is not SkinnedMeshRenderer).ToArray();
+            foreach (var pr in propRenderers)
+            {
+                if (pr == null || !pr.enabled || !pr.gameObject.activeInHierarchy) continue;
+                var b = pr.bounds;
+                if (Mathf.Max(b.size.x, b.size.y, b.size.z) > HoldMaxSize) continue;
+                foreach (var c in Corners(b))
+                {
+                    var p = Quaternion.Inverse(frame) * c;
+                    essentials.Add(p);
+                    topY = Mathf.Max(topY, p.y);
+                }
+            }
+        }
+
+        // 自動の構図（設計書 item91 の 4.2 と 4.3）。見る人の既定の位置からパネルへ点を投影し、上端（topLimit）と左右（widthLimit）に収まる最小の倍率と、
+        // 箱の位置を、60 回の繰り返しで求める。端末の画面は、PlaceScreenCamera が視野を、描く領域の縦横比へ広げるので、広げた後の座標に直してから制約を掛ける。
+        // 床（箱の底）は、これまでどおり部屋の床（standGround）に置く。
+        (float scale, Vector3 feet) SolveEssential(float nearestZ, float centerZ)
+        {
+            EssentialPoints(out var topY);
+            var s = boxStandingScale;
+            var f = new Vector3(essentials.Average(p => p.x), standGround, centerZ);
+            var w = watcher.localPosition * unit;
+            var a = new Vector3(boxMin.x, boxMin.y, boxMin.z) * unit;
+            var b = new Vector3(boxMax.x, boxMin.y, boxMin.z) * unit;
+            var c = new Vector3(boxMin.x, boxMax.y, boxMax.z) * unit;
+            var widen = !connected && ScreenViewAspect > 0f ? ScreenViewAspect / ScreenPanelAspect : 1f;
+            var topLimit = connected ? 1f - TopMarginElf : 1f - ScreenTopInset - TopMarginScreen;
+            var widthLimit = 1f - 2f * SideMargin;
+            for (var n = 0; n < 60; n++)
+            {
+                f.z = centerZ;
+                var front = f.z - boxSize.z * s / 2f;
+                if (nearestZ < front) f.z -= front - nearestZ;
+                var o = f - boxFloor * s;
+                var eye = o + w * s;
+                var (pa, pb, pc) = (o + a * s, o + b * s, o + c * s);
+                var (vr, vu) = (pb - pa, pc - pa);
+                var normal = Vector3.Cross(vr, vu);
+                (float u, float v) Project(Vector3 p)
+                {
+                    var d = p - eye;
+                    var q = eye + d * (Vector3.Dot(pa - eye, normal) / Vector3.Dot(d, normal));
+                    var u = Vector3.Dot(q - pa, vr) / vr.sqrMagnitude;
+                    var v = Vector3.Dot(q - pa, vu) / vu.sqrMagnitude;
+                    // 描く領域（パネルを広げた視野）の座標にする。
+                    if (widen >= 1f) u = 0.5f + (u - 0.5f) / widen;
+                    else v = 0.5f + (v - 0.5f) * widen;
+                    return (u, v);
+                }
+                var (uMin, uMax, vMax) = (float.PositiveInfinity, float.NegativeInfinity, float.NegativeInfinity);
+                foreach (var p in essentials)
+                {
+                    var (u, v) = Project(p);
+                    (uMin, uMax, vMax) = (Mathf.Min(uMin, u), Mathf.Max(uMax, u), Mathf.Max(vMax, v));
+                }
+                // 頭の上端は、顔の中心の真上の点で数える。
+                var face = FacePosition();
+                vMax = Mathf.Max(vMax, Project(new Vector3(face.x, topY, face.z)).v);
+                var fill = uMax - uMin;
+                s *= Mathf.Pow(Mathf.Max(fill / widthLimit, vMax / topLimit), 0.6f);
+                s = Mathf.Max(s, standingScale / EssentialCap);
+                f.x += ((uMin + uMax) / 2f - 0.5f) * boxSize.x * s * 0.8f * Mathf.Max(widen, 1f);
+            }
+            if (float.IsFinite(s) && s > 0f && float.IsFinite(f.x) && float.IsFinite(f.z)) return (s, f);
+            return (boxStandingScale, new Vector3(0f, standGround, centerZ));
         }
 
         // 自動の構図に、ズームと移動を当てる（Item 89）。zoom が 1 より大きいときは、顔の中心（頭の骨の実際の位置から求める）へ向けて寄り、
@@ -700,7 +834,7 @@ namespace SrdCompanion
                 // Cinemachine を使わない理由: このアプリのカメラは ELF-MN1 の箱（PortraitSRDManager の位置、向き、大きさ）で、端末の画面のカメラも、
                 // その箱から中心のずれた視錐台で描く（PlaceScreenCamera）。Cinemachine は Camera の Transform を動かす（CinemachineBrain）ので、箱を直接は
                 // 動かせない。また、manifest.json に無い。
-                var pivot = frame * new Vector3(feet.x, HeadHeight(), feet.z);
+                var pivot = frame * OrbitPivot();
                 var orbit = Quaternion.AngleAxis(orbitYaw, Vector3.up) * Quaternion.AngleAxis(orbitPitch, frame * Vector3.right);
                 target.SetPositionAndRotation(pivot + orbit * (target.position - pivot), orbit * target.rotation);
                 // 見上げてカメラが床より下へ行くときは、角度を止めずに、カメラを頭へ向かって床の上まで寄せる（Cinemachine Decollider の Terrain Resolution、
@@ -836,7 +970,7 @@ namespace SrdCompanion
         public Vector3 NeutralViewpoint(Vector3 eye)
         {
             if (!arranged || orbitYaw == 0f && orbitPitch == 0f) return eye;
-            var pivot = frame * new Vector3(feet.x, HeadHeight(), feet.z);
+            var pivot = frame * OrbitPivot();
             var orbit = Quaternion.AngleAxis(orbitYaw, Vector3.up) * Quaternion.AngleAxis(orbitPitch, frame * Vector3.right);
             return pivot + Quaternion.Inverse(orbit) * (eye - pivot);
         }
