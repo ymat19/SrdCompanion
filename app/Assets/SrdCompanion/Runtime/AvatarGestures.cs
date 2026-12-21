@@ -226,6 +226,9 @@ namespace SrdCompanion
         public const string AdditiveLayerName = "Additive Layer";
         public const string FacialLayerName = "AFK Facial";
         public const string DozeLayerName = "Doze";
+        // 食べる腕のレイヤー（snack。右腕と右手の指、左腕と左手の指）。AvatarActivity が重みを動かす。
+        public const string EatRightLayerName = "Eat Right Arm";
+        public const string EatLeftLayerName = "Eat Left Arm";
         // ルートを下げる量（アバターのルートの座標、m）。AnimatorBuilder が、groundBone のあるアクティビティのクリップに、この
         // パラメーターを動かす曲線を足す。PropGrounding が読む（Item 87）。
         public const string PropDropParameter = "PropDrop";

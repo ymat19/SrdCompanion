@@ -53,6 +53,11 @@ namespace SrdCompanion
 
         Animator animator;
         AvatarProfile.Activity stand;
+        // 食べる腕のレイヤー（AnimatorBuilder.AddEatArmLayers）の番号と、いまの重み。Loop の間だけ 1 にする。
+        const float EatArmFadeSeconds = 0.3f;
+        int eatRightLayer = -1;
+        int eatLeftLayer = -1;
+        float eatArmWeight;
         readonly Dictionary<int, (AvatarProfile.Activity activity, Phase phase)> states = new();
         readonly Dictionary<int, AvatarProfile.Activity> byParam = new();
         readonly List<(AvatarProfile.Activity activity, float weight)> weights = new();
@@ -81,6 +86,8 @@ namespace SrdCompanion
             }
             Current = stand;
             animator = avatar.GetComponent<Animator>();
+            eatRightLayer = animator.GetLayerIndex(AnimatorBuilderNames.EatRightLayerName);
+            eatLeftLayer = animator.GetLayerIndex(AnimatorBuilderNames.EatLeftLayerName);
             Debug.Log($"[AvatarActivity] アクティビティ: {string.Join("、", settings.activities.Select(a => a.id))}");
         }
 
@@ -99,11 +106,23 @@ namespace SrdCompanion
                 : current;
             var leaving = inTransition && current.phase == Phase.Outro && next.activity != current.activity && activity == current.activity;
             UpdateWeights(current.activity, inTransition ? next.activity : current.activity, inTransition, animator.GetCurrentAnimatorStateInfo(0).shortNameHash, inTransition ? animator.GetNextAnimatorStateInfo(0).shortNameHash : 0);
+            UpdateEatArm(activity, phase, leaving);
             var entering = inTransition && current.phase == Phase.Intro && next.phase == Phase.Loop && next.activity == current.activity;
             if (activity == Current && phase == CurrentPhase && leaving == Leaving && entering == EnteringLoop) return;
             (Current, CurrentPhase, Leaving, EnteringLoop) = (activity, phase, leaving, entering);
             Debug.Log($"[AvatarActivity] {Current.id} {CurrentPhase}{(Leaving ? "（終わり）" : "")}{(EnteringLoop ? "（Loop へ遷移中）" : "")}");
             Changed.Invoke();
+        }
+
+        // Loop の間だけ、食べる腕のレイヤーの重みを 1 にする。Outro に入る（Loop から Outro への遷移を始める）か、別のアクティビティへ
+        // 移り始めると、0 へ戻す。
+        void UpdateEatArm(AvatarProfile.Activity activity, Phase phase, bool leaving)
+        {
+            if (eatRightLayer < 0 || eatLeftLayer < 0) return;
+            var target = activity.HasEatArm && phase == Phase.Loop && !leaving ? 1f : 0f;
+            eatArmWeight = Mathf.MoveTowards(eatArmWeight, target, Time.deltaTime / EatArmFadeSeconds);
+            animator.SetLayerWeight(eatRightLayer, eatArmWeight);
+            animator.SetLayerWeight(eatLeftLayer, eatArmWeight);
         }
 
         // 遷移が別の遷移に割り込まれると、AnimatorTransitionInfo.normalizedTime は 0 から数え直され、遷移元と遷移先も替わる。

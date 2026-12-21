@@ -382,18 +382,22 @@
 ,
     {
       "id": "snack",
-      "intro": "Assets/VRSuya/AFK/Animation/Drinking/VRSuya_AFK_Drinking_Intro_Action.anim",
-      "loop": "Assets/VRSuya/AFK/Animation/Drinking/VRSuya_AFK_Drinking_Loop_Action.anim",
-      "outro": "Assets/VRSuya/AFK/Animation/Drinking/VRSuya_AFK_Drinking_Outro_Action.anim",
-      "introObject": "Assets/VRSuya/AFK/Animation/Drinking/VRSuya_AFK_Drinking_Intro_Object.anim",
+      "loop": "Assets/3DHacoya/ReadingBookMotion/Motion/Motion002.anim",
+      "introObject": "Assets/VRSuya/AFK/Animation/Drinking/VRSuya_AFK_Drinking_Loop_Object.anim",
       "loopObject": "Assets/VRSuya/AFK/Animation/Drinking/VRSuya_AFK_Drinking_Loop_Object.anim",
-      "outroObject": "Assets/VRSuya/AFK/Animation/Drinking/VRSuya_AFK_Drinking_Outro_Object.anim",
+      "outroObject": "Assets/VRSuya/AFK/Animation/Drinking/VRSuya_AFK_Drinking_Loop_Object.anim",
+      "eatArm": "Assets/SrdCompanion/Avatars/EatArm.anim",
+      "eatLeftArm": "Assets/AnimeGirlIdleAnimations/Animations/01_Idles/AGIA_Idle_calm_02_hands_on_front.fbx",
+      "eatArmSource": "体（幹と脚）は read_sit と同じ Motion002（ベッドの端に座る）。VRSuya の Drinking の体のクリップは、立って歩き、頭を最大 110 度垂らしてふらつき、お菓子が口に届かないので使わない（Item 88）。右腕と右手の指は EatArm.anim（4 秒でループ。握った手を顎の下から口元へ運ぶ）。無料の素材に、IMERIS で肘が上がらず、袖が口を隠さない食べる動作が無かったので、座る体の上で Final IK の LimbIK を解いて作った自前のクリップで、値を変えるときは、座る体の上で解き直す。左腕と左手の指は、Motion002 が左手で本を持つ姿勢で、本の無い snack では手が浮くので、AGIA_Idle_calm_02_hands_on_front にする",
       "objectRenames": [{ "from": "Drinking/RightHand/Object", "to": "Sweets" }],
       "prefab": "Assets/ChanmayuKobo/Gimmick_Sweets/Gimmick_Sweets.prefab",
       "props": ["Sweets"],
       "releaseLookAt": true,
-      "follow": true,
       "framing": { "width": 1.4, "top": 0.98 },
+      "placement": {
+        "lift": -0.12,
+        "bed": { "enabled": true, "x": 0, "z": -0.589, "yaw": -90, "source": "ベッド（PFB_Bed。FurnishedCabin）の MeshCollider で測った上面の高さ（格子 x 0.45〜0.7、z -0.4〜0.8 の平均 0.515 m。0.83 倍）。ベッドの長い辺（モデルの x の +側、中心から 0.804 m）の縁を、膝の裏（ふくらはぎの頂点の最後方）に合わせる。お尻の最低点 0.635 m を座面 0.515 m に合わせた（lift）。ふくらはぎの最後方 z 0.215 m" }
+      },
       "constraints": [
         {
           "path": "Sweets",
@@ -429,13 +433,13 @@
         "source": "Gimmick_Sweets.prefab の VRC Contact Sender（Mouth。半径 0.032 m）と Receiver（Recv_*。カプセル。半径と高さは種類ごとの値）、README の 0.5 秒、3 段、3 秒。mouth は、GmkFit.Retarget を IMERIS.vrm に当てた Mouth のノード（骨 10 は Head）の位置を、VRM の Head の座標に直した値（IMERIS の VRM に VRC Avatar Descriptor の View Position が無いので、骨から合わせた）"
       },
       "transitions": {
-        "enter": 0.3,
-        "introExitTime": 0.96,
-        "introToLoop": 0.3,
-        "loopToOutro": 0.3,
-        "outroExitTime": 0.86,
-        "outroBlendOut": 0.64,
-        "outroToNextIntro": 0.3
+        "enter": 0.25,
+        "introExitTime": 1.0,
+        "introToLoop": 0.25,
+        "loopToOutro": 0.25,
+        "outroExitTime": 0,
+        "outroBlendOut": 0.25,
+        "outroToNextIntro": 0.25
       }
     },
     {
