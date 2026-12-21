@@ -1203,6 +1203,7 @@ final class SrdSpeech: @unchecked Sendable {
         // （startPipeline）と、順番が入れ替わらないようにするため。
         var tailNote: String?
         lock.lock()
+        let replyPlaying = replyPlayingSince != nil
         if replyPlayingSince != nil {
             replyPeak = max(replyPeak, bufferPeak)
         } else if let since = tailSince, let baseline = tailBaseline {
@@ -1251,6 +1252,7 @@ final class SrdSpeech: @unchecked Sendable {
         }
         let note = trimRetained(vadSpeaking: vadSpeaking)
         let retainedNow = retainedSeconds
+        logThrottle.setActive(vadSpeaking || replyPlaying)
         let position = timeline.position
         lock.unlock()
         positionLock.lock()
@@ -1260,7 +1262,11 @@ final class SrdSpeech: @unchecked Sendable {
             emit("turnInfo", note)
         }
         if let line = echoNote.line {
-            emit("obsAec", line)
+            // 値のある行と返答の再生中の行は、いまの書式のまま毎秒出す。それ以外は 10 秒に 1 件にする。
+            let keep = replyPlaying || !line.contains("エコーの成分の減衰 なし") || line.contains("返答の開始の直前")
+            if logThrottle.allow("obsAec", force: keep, followsActivity: false) {
+                emit("obsAec", line)
+            }
         }
         for info in echoNote.info {
             emit("aecInfo", info)
@@ -2499,7 +2505,12 @@ final class SrdSpeech: @unchecked Sendable {
         return "\(session.category.rawValue) \(session.mode.rawValue) \(Int(session.sampleRate))Hz inputAvailable=\(session.isInputAvailable) in=[\(inputs)] out=[\(outputs)]"
     }
 
+    // Sentry のログの量を減らす（約 1 秒ごとの観測の行）。発話区間と返答の再生中は毎秒、それ以外は 10 秒に 1 件にする。
+    // obsAec は、呼び出し側が force で毎秒出す行を決める。
+    private let logThrottle = ObsLogThrottle()
+
     private func emit(_ kind: String, _ text: String) {
+        if kind != "obsAec", ObsLogThrottle.kinds.contains(kind), !logThrottle.allow(kind, force: false) { return }
         emit(NativeEvent(kind: kind, text: text))
     }
 
@@ -2541,5 +2552,34 @@ final class SrdSpeech: @unchecked Sendable {
         DispatchQueue.main.async {
             json.withCString { callback($0) }
         }
+    }
+}
+
+
+// 約 1 秒ごとの観測の行（obsLevel、obsVadTime、obsSoundTime、obsAec）を、発話区間と返答の再生中以外では 10 秒に 1 件にする。
+// 種類ごとに前回出した時刻を持つ。複数のスレッドから呼ばれるので、NSLock で守る。
+final class ObsLogThrottle: @unchecked Sendable {
+    static let kinds: Set<String> = ["obsLevel", "obsVadTime", "obsSoundTime"]
+    static let idleInterval: TimeInterval = 10
+
+    private let lock = NSLock()
+    private var active = false
+    private var last: [String: TimeInterval] = [:]
+
+    func setActive(_ value: Bool) {
+        lock.lock()
+        active = value
+        lock.unlock()
+    }
+
+    func allow(_ kind: String, force: Bool, followsActivity: Bool = true) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        let now = ProcessInfo.processInfo.systemUptime
+        guard !((followsActivity && active) || force), let previous = last[kind], now - previous < Self.idleInterval else {
+            last[kind] = now
+            return true
+        }
+        return false
     }
 }

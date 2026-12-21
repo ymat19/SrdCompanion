@@ -127,6 +127,7 @@ namespace SrdCompanion
         bool soundOff;
         Rect appliedSafeArea;
         float nextSummaryAt;
+        string lastSummary;
         bool displayConnected;
         // 回転、ズーム、移動を、自動の構図に戻すボタン（Apple のマップのコンパスと同じく、変えた間だけ出す。Item 89）。
         IconButton viewReset;
@@ -236,7 +237,13 @@ namespace SrdCompanion
             if (Time.realtimeSinceStartup >= nextSummaryAt)
             {
                 nextSummaryAt = Time.realtimeSinceStartup + SummaryInterval;
-                Debug.Log("[SpeechAnalyzer] summary: " + string.Join("  ", State.Diagnostics.Select(d => $"{d.Key} {d.Value}")));
+                // 前回と同じ内容は出さない（Sentry のログの量を減らす）。
+                var summary = string.Join("  ", State.Diagnostics.Select(d => $"{d.Key} {d.Value}"));
+                if (summary != lastSummary)
+                {
+                    lastSummary = summary;
+                    Debug.Log("[SpeechAnalyzer] summary: " + summary);
+                }
             }
         }
 

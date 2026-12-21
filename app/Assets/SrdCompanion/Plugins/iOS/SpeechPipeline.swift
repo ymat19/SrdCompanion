@@ -136,6 +136,8 @@ final class AnalyzerTimeline {
 final class SpeechPipeline: @unchecked Sendable {
     // 状態の知らせ（種類, 文字）。種類は model、error、obsVolatile（観測。volatileRange の変化）。
     private let report: @Sendable (String, String) -> Void
+    // 約 10 件 / 秒の obsVolatile を、1 秒ごとの 1 件にまとめる。
+    private let volatileSummary = VolatileSummary()
     private var input: AsyncStream<AnalyzerInput>.Continuation?
     private var analyzer: SpeechAnalyzer?
     private var progressObservation: NSKeyValueObservation?
@@ -289,12 +291,8 @@ final class SpeechPipeline: @unchecked Sendable {
         // setVolatileRangeChangedHandler(_:): changedStart は「prior results have been finalized」、changedEnd は
         // 「analysis of that time has started」。
         startStep.store(6, ordering: .relaxed)
-        await analyzer.setVolatileRangeChangedHandler { [weak self, report] range, changedStart, changedEnd in
-            let offset = self?.originSeconds ?? 0
-            let start = range.start.seconds + offset
-            let end = range.end.seconds + offset
-            let text = start.isFinite && end.isFinite ? String(format: "%.2f〜%.2f 秒", start, end) : "範囲が無い"
-            report("obsVolatile", "volatileRange \(text)、changedStart=\(changedStart) changedEnd=\(changedEnd)")
+        await analyzer.setVolatileRangeChangedHandler { [weak self, report] _, changedStart, changedEnd in
+            self?.volatileSummary.add(changedStart: changedStart.seconds, changedEnd: changedEnd.seconds, report: report)
         }
         displayTask = consume(display.results, name: "表示用") { [weak self] in self?.onDisplay?($0) }
         bodyTask = consume(body.results, name: "本文用") { [weak self] in self?.onBody?($0) }
@@ -469,4 +467,40 @@ final class SpeechPipeline: @unchecked Sendable {
 struct PipelineError: Error, CustomStringConvertible {
     let description: String
     init(_ description: String) { self.description = description }
+}
+
+
+// setVolatileRangeChangedHandler は 1 秒に約 10 回呼ばれ、Sentry のログの 66% を占めていた。1 秒ごとに回数と
+// changedStart、changedEnd の最大値だけを 1 件で出す。ハンドラーは解析のスレッドから呼ばれるので、NSLock で守る。
+final class VolatileSummary: @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+    private var maxStart = -Double.infinity
+    private var maxEnd = -Double.infinity
+    private var since: TimeInterval?
+
+    func add(changedStart: Double, changedEnd: Double, report: @Sendable (String, String) -> Void) {
+        lock.lock()
+        let now = ProcessInfo.processInfo.systemUptime
+        count += 1
+        if changedStart.isFinite { maxStart = max(maxStart, changedStart) }
+        if changedEnd.isFinite { maxEnd = max(maxEnd, changedEnd) }
+        let first = since ?? now
+        since = first
+        guard now - first >= 1 else {
+            lock.unlock()
+            return
+        }
+        let line = "volatileRange の変化 \(count) 回、changedStart の最大 \(Self.text(maxStart))、changedEnd の最大 \(Self.text(maxEnd))"
+        count = 0
+        maxStart = -.infinity
+        maxEnd = -.infinity
+        since = nil
+        lock.unlock()
+        report("obsVolatile", line)
+    }
+
+    private static func text(_ value: Double) -> String {
+        value.isFinite ? String(format: "%.2f 秒", value) : "なし"
+    }
 }
