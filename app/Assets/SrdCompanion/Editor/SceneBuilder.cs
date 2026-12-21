@@ -516,6 +516,7 @@ namespace SrdCompanion.Editor
         const float BedroomFront = -3.10f;
         const float BedroomFloorY = 0.12f, BedroomWallTop = 2.59f;
         const float BedroomReach = 120f;
+        const float BedroomUp = 100f;
         // 寝室の壁と床の端との重なり（すき間に空が映らないように）と、重なった所で Z ファイティングを避けるずらし。
         const float BedroomOverlap = 0.05f, BedroomWallBehind = 0.005f, BedroomFloorBelow = 0.003f;
         // アトラスの領域（UV）と、それが表す実寸（m）。寝室の三角形の UV と頂点から求めた値。
@@ -593,9 +594,9 @@ namespace SrdCompanion.Editor
                 Grid(x0, x1, BedroomFloorY - 0.01f, BedroomWallTop, BedroomWallTile, BedroomWallUv, (x, y) => new Vector3(x, y, BedroomWallInnerZ - BedroomWallBehind), Vector3.forward, wallTriangles, false);
             WallRect(BedroomLeft - BedroomReach, BedroomLeft + BedroomOverlap);
             WallRect(BedroomWallRight - BedroomOverlap, BedroomWallRight + BedroomReach);
-            // 壁の上端の蓋（内側の面から外側の面まで）。表は +y。
-            Grid(BedroomLeft - BedroomReach, BedroomWallRight + BedroomReach, BedroomWallOuterZ, BedroomWallInnerZ, BedroomWallTile, BedroomWallUv,
-                (x, z) => new Vector3(x, BedroomWallTop, z), Vector3.up, wallTriangles, true);
+            // 試作（壁を上へ伸ばす案）: 壁の上端より上にも、寝室と同じ材質の壁を、左右の全部の幅で続ける。上端の蓋は、壁の裏に隠れるので置かない。
+            Grid(BedroomLeft - BedroomReach, BedroomWallRight + BedroomReach, BedroomWallTop - BedroomOverlap, BedroomWallTop + BedroomUp, BedroomWallTile, BedroomWallUv,
+                (x, y) => new Vector3(x, y, BedroomWallInnerZ - BedroomWallBehind), Vector3.forward, wallTriangles, false);
 
             var extension = new Mesh { name = "CabinExtension", indexFormat = UnityEngine.Rendering.IndexFormat.UInt32 };
             extension.SetVertices(positions);
