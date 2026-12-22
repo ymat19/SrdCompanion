@@ -987,7 +987,7 @@ namespace SrdCompanion.Editor
             var snack = def.snack;
             var stages = snack.stages.Select(Form).ToArray();
             foreach (var part in snack.looseParts) RemoveLooseSnackPart(prop, part, stages);
-            foreach (var cut in snack.lastBites) SnackLastBite.Cut(prop, cut);
+            SnackCut.Apply(prop, snack.kinds);
             ShadeSnack(prop);
             var bite = avatar.AddComponent<SnackBite>();
             Set(bite, ("activity", activity), ("profile", settings.Profile));

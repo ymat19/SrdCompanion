@@ -241,7 +241,6 @@ namespace SrdCompanion
             public string refill;
             public SnackKind[] kinds = Array.Empty<SnackKind>();
             public SnackLoosePart[] looseParts = Array.Empty<SnackLoosePart>();
-            public SnackLastBite[] lastBites = Array.Empty<SnackLastBite>();
             public string source;
             // SnackKind.upperBody の出典（読む人のための欄）。
             public string upperBodySource;
@@ -263,6 +262,8 @@ namespace SrdCompanion
             // 食べる動きのクリップ（背骨、首、頭、両腕、指、口と目の BlendShape）。種類ごとに分けるのは、大きさと形が違い、同じ手の位置では、
             // 小さいお菓子が口に届かないため。
             public string upperBody;
+            // 口に入る大きさへの切りなおし（SnackCut）。bites が空の種類は、付属の塊のまま使い、SnackContact で押し縮める。
+            public SnackCut cut = new();
         }
 
         // 最後の 1 口のあと、本体と細い首だけでつながって残る塊（SceneBuilder.RemoveLooseSnackPart）。neck と direction は、body の骨の座標での
@@ -276,15 +277,26 @@ namespace SrdCompanion
             public Vector3 direction;
         }
 
-        // 最後の 1 口を、口に入る大きさの円に切る。center と radius は本体の骨（body）の座標、capUv は断面の色を取るテクスチャーの座標。
+        // メッシュの座標で、turn で回し、scale 倍にして、to だけ動かしてから、bites の楕円体で順に切る。
+        // section は、断面の絵（テクスチャーの縦横 1/4 のタイル）の中心。round は、絵が丸い断面（縁から中心へ層がある）か。
         [Serializable]
-        public sealed class SnackLastBite
+        public sealed class SnackCut
         {
-            public string body;
-            public string piece;
+            public float scale = 1f;
+            public Quaternion turn = Quaternion.identity;
+            public Vector3 to;
+            public Vector2 section;
+            public bool round;
+            public SnackMorsel[] bites = Array.Empty<SnackMorsel>();
+        }
+
+        // 1 口の楕円体。axes の z が、口からお菓子への向き。
+        [Serializable]
+        public sealed class SnackMorsel
+        {
             public Vector3 center;
-            public float radius;
-            public Vector2 capUv;
+            public Quaternion axes;
+            public Vector3 radii;
         }
 
         [Serializable]

@@ -4,7 +4,8 @@ using UnityEngine;
 namespace SrdCompanion
 {
     // 口より広いお菓子を口に入れる間、口の外の肌に入る部分を、肌の手前へ押し縮める。
-    // クリップの位置合わせだけでは、口（幅は約 4 cm）より広い円盤や大福の横が、必ず頬に刺さり、肌の線で切れて見えるため（Item 88）。
+    // ドーナツだけに使う。輪をかじると、口（幅は約 4 cm）の外の左右が必ず頬に刺さり、肌の線で切れて見えるため（Item 88）。
+    // ほかの種類に使わないのは、押し縮めた分が、裂けた形や縮んだ形に見えたため。そちらは、塊を口に入る大きさに切りなおす（SnackCut）。
     // Weta Digital が「アリータ: バトル・エンジェル」で、かじるオレンジと顔の変形を、動きを付けたあとに形で直した方法と同じ考え方である
     // （https://beforesandafters.com/2019/03/20/she-eats-a-lot-during-this-film-you-know-giving-cg-characters-some-bite/）。
     // クリップごとの BlendShape に焼かないのは、実行時に首の角度（AvatarHeadPitch）と呼吸が加わり、口とお菓子の距離が数 mm 変わるため。

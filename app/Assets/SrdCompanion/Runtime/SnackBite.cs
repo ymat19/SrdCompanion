@@ -70,6 +70,9 @@ namespace SrdCompanion
         float nextBiteAt;
         float refillAt;
         bool eating;
+        AvatarProfile.SnackKind hold;
+        SnackContact contact;
+        SnackMouthful mouthful;
 
         // AvatarBootstrap.AvatarReady から受ける。
         public void Setup(GameObject avatar)
@@ -90,7 +93,10 @@ namespace SrdCompanion
             mouth.SetParent(head, false);
             mouth.localPosition = def.snack.mouth;
             var body = avatar.transform.Find("Body").GetComponent<SkinnedMeshRenderer>();
-            avatar.AddComponent<SnackContact>().Setup(head, def.snack.mouth, body, prop.GetComponentInChildren<SkinnedMeshRenderer>(true));
+            contact = avatar.AddComponent<SnackContact>();
+            contact.Setup(head, def.snack.mouth, body, prop.GetComponentInChildren<SkinnedMeshRenderer>(true));
+            mouthful = avatar.AddComponent<SnackMouthful>();
+            mouthful.Setup(head, body);
             activity.Changed.AddListener(OnChanged);
             Debug.Log($"[SnackBite] 種類 {string.Join("、", kinds.Select(k => k.name))}、Mouth {def.snack.mouth}");
         }
@@ -100,6 +106,7 @@ namespace SrdCompanion
             var now = activity.Is(def.id);
             if (now && !eating)
             {
+                mouthful.Release();
                 // アクティビティに入るたびに、5 種から 1 つを引く（付属のメニューの「お菓子」に当たる）。
                 var index = UnityEngine.Random.Range(0, kinds.Length);
                 kind = kinds[index];
@@ -131,17 +138,21 @@ namespace SrdCompanion
                 return;
             }
             // 付属のクリップのように、触れた瞬間に塊を消すと、口を閉じる前に、見えている分まで消える。口に入ったまま、上半身のクリップの
-            // BiteParameter が 1 になったとき（塊が、閉じる唇に隠れるとき）に切り替える。閉じる間に塊を少しずつ縮めると、口元で縮むのが見える（Item 88）。
+            // BiteParameter が 1 になったとき（唇を閉じ始めるとき）に切り替える。閉じる間に塊を少しずつ縮めると、口元で縮むのが見える（Item 88）。
             if (now < nextBiteAt || animator.GetFloat(AnimatorBuilderNames.BiteParameter) < 0.99f || !Touching()) return;
             stage++;
             nextBiteAt = now + def.snack.biteInterval;
-            Apply(stages[stage]);
+            var form = stages[stage];
+            if (hold.cut.bites.Length > 0) mouthful.Take(prop.Find($"Sweets/Grow/Pop/Sweet_{kind.name}/Bite_{kind.name}_{stage}"), () => Apply(form));
+            else Apply(form);
             Debug.Log($"[SnackBite] {kind.name} を {stage} 口かじった");
         }
 
         // 付属の位置は、棒を握るこぶしに合わせてあり、小さいクッキーと大福は、口元で手の陰に隠れる。種類ごとの持ち方（SnackKind.hold*）へ動かす。
         void Hold(AvatarProfile.SnackKind hold)
         {
+            this.hold = hold;
+            contact.enabled = hold.cut.bites.Length == 0;
             var constraint = prop.GetComponent<ParentConstraint>();
             var source = def.constraints.First(c => c.path == def.props[0]);
             var turn = Quaternion.Euler(hold.holdRotation);
