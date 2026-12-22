@@ -33,6 +33,8 @@ namespace SrdCompanion
             public string name;
             // クリップ（プロジェクトからのパス）。
             public string clip;
+            // clip に足す差分のクリップ（AnimatorBuilder.Fitted）。加算でない身振りと待機だけで使う。空なら clip のまま。
+            public string fit;
             public bool layer;
             // true なら、この身振りの間だけ、見る人の方を向く LookAtIK の重みを 0 に下げる（AvatarLookAt。加算のレイヤーと
             // ベースのレイヤーのどちらの身振りでも）。頭や背骨の向きを変える身振り（うなずき、首振り）は、LookAtIK が
@@ -50,10 +52,16 @@ namespace SrdCompanion
             // Intro、Loop、Outro のクリップと、同時に再生する家具のクリップ（同期レイヤー。AnimatorBuilder.AddPropLayer）。
             // intro と outro を省くと、Loop のクリップを Intro と Outro の状態にも置く（3D箱の読書中エモートセットと、きなこ置き場の寝落ちゲームのクリップは Loop だけ）。
             public string intro;
+            // intro に足す差分のクリップ（AnimatorBuilder.Fitted）。空なら intro のまま。
+            public string introFit;
             public string loop;
             public string outro;
             public string introObject;
+            // introObject に足す差分のクリップ（AnimatorBuilder.Fitted）。空なら introObject のまま。
+            public string introObjectFit;
             public string loopObject;
+            // true なら、家具の大きさも、introObject の最初の値でシーンに置く（SceneBuilder.ApplyIntroScales）。
+            public bool introScales;
             public string outroObject;
             // 家具のクリップが無い家具の木のうち、Loop のクリップの Humanoid でない曲線（パスが空でない曲線。本の骨）が動かす木の名前。
             // 空でなければ、Loop のクリップを AnimatorBuilder が、Humanoid の曲線だけの複製（ベースのレイヤー）と、ほかの曲線を

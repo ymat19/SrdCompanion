@@ -159,6 +159,7 @@ namespace SrdCompanion.Editor
                         AddSeatCollider(prop);
                         Set(seat, ("workProp", prop.transform));
                     }
+                    if (withProp.introScales) ApplyIntroScales(prop, root, withProp);
                 }
             }
             Set(bootstrap, ("props", props.ToArray()));
@@ -884,6 +885,21 @@ namespace SrdCompanion.Editor
                 if (node == null || keys.Length == 0) continue;
                 node.gameObject.SetActive(keys[0].value != 0f);
                 Debug.Log($"[SceneBuilder] {binding.path} を、{activity.id} の Intro の最初の値 {keys[0].value} で置いた");
+            }
+        }
+
+        // 小物の木の中のノードの大きさを、Intro の家具のクリップの最初の値にして置く。ApplyIntroActiveStates と同じく、シーンに置いた値が
+        // 遷移の間に混ざる。プレハブの 1 のままだと、work では、Intro で 0 から大きくなる机が、入る遷移の始めから出て、体を横切った（Item 88）。
+        static void ApplyIntroScales(GameObject prop, string root, AvatarProfile.Activity activity)
+        {
+            var clip = AssetDatabase.LoadAssetAtPath<AnimationClip>(activity.introObject);
+            foreach (var group in AnimationUtility.GetCurveBindings(clip).Where(b => b.propertyName.StartsWith("m_LocalScale.") && b.path.StartsWith(root + "/")).GroupBy(b => b.path))
+            {
+                var node = prop.transform.Find(group.Key.Substring(root.Length + 1));
+                if (node == null) continue;
+                var scale = node.localScale;
+                foreach (var binding in group) scale["xyz".IndexOf(binding.propertyName[^1])] = AnimationUtility.GetEditorCurve(clip, binding).Evaluate(0f);
+                node.localScale = scale;
             }
         }
 

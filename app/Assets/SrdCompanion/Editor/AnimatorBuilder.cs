@@ -52,7 +52,7 @@ namespace SrdCompanion.Editor
             foreach (var motion in profile.Stand.clips.Concat(profile.gestures.Where(g => !g.layer)))
             {
                 var value = profile.BaseParamOf(motion);
-                entries.Add(new Entry(AddState(machine, fallback, motion.name, Load(motion.clip), value), value, FadeLength, null, false, null));
+                entries.Add(new Entry(AddState(machine, fallback, motion.name, Fitted(Load(motion.clip), motion.fit), value), value, FadeLength, null, false, null));
             }
             // Setup Animator は Default から始めるが、それだと起動直後に素の姿勢から待機へ溶ける様子が映るので、
             // 立っている待機の先頭から始める。
@@ -175,10 +175,27 @@ namespace SrdCompanion.Editor
                 return (SplitPropClip(activity, PropPhase.Intro), SplitPropClip(activity, PropPhase.Loop), SplitPropClip(activity, PropPhase.Outro));
             AnimationClip Object(string path)
             {
-                var clip = LoadObject(path);
+                var clip = Fitted(LoadObject(path), path == activity.introObject ? activity.introObjectFit : null);
                 return Rebound(activity.objectRenames.Length > 0 ? RenameObject(clip, activity) : clip, activity);
             }
-            return (Object(activity.introObject), Object(activity.loopObject), Object(activity.outroObject));
+            var intro = Object(activity.introObject);
+            var loop = Object(activity.loopObject);
+            return (intro, activity.introScales ? WithIntroScales(loop, intro) : loop, Object(activity.outroObject));
+        }
+
+        // Intro が動かした家具の大きさを、Loop の間も保つ曲線を足した複製。VRSuya の Working の Loop のクリップには、机の大きさの曲線が
+        // 無く、Write Defaults がシーンに置いた大きさ（introScales では Intro の最初の 0）に戻して、机が消えるため。
+        static AnimationClip WithIntroScales(AnimationClip loop, AnimationClip intro)
+        {
+            var copy = UnityEngine.Object.Instantiate(loop);
+            copy.name = $"{loop.name}_Scales";
+            var existing = AnimationUtility.GetCurveBindings(loop).ToHashSet();
+            foreach (var binding in AnimationUtility.GetCurveBindings(intro).Where(b => b.propertyName.StartsWith("m_LocalScale") && !existing.Contains(b)))
+                AnimationUtility.SetEditorCurve(copy, binding, AnimationCurve.Constant(0f, loop.length, AnimationUtility.GetEditorCurve(intro, binding).Evaluate(intro.length)));
+            var assetPath = $"{SceneBuilder.GeneratedDirectory}/{copy.name}.anim";
+            AssetDatabase.DeleteAsset(assetPath);
+            AssetDatabase.CreateAsset(copy, assetPath);
+            return copy;
         }
 
         enum PropPhase { Intro, Loop, Outro }
@@ -187,7 +204,7 @@ namespace SrdCompanion.Editor
         // 残した複製にする（本の骨の曲線は、同期レイヤーが動かす）。
         static AnimationClip ActionClip(AvatarProfile.Activity activity, string path)
         {
-            var clip = Load(path);
+            var clip = Fitted(Load(path), path == activity.intro ? activity.introFit : null);
             if (!activity.SplitsProp) return clip;
             var key = "action:" + path;
             if (copies.TryGetValue(key, out var cached)) return cached;
@@ -537,8 +554,8 @@ namespace SrdCompanion.Editor
         static Timings DecideTimings(AvatarProfile profile)
         {
             var result = new Timings();
-            var standing = profile.Stand.clips.Concat(profile.gestures.Where(g => !g.layer)).Select(m => (name: m.name, pose: Muscles(Load(m.clip), false))).ToArray();
-            var idles = profile.Stand.clips.Select(m => Muscles(Load(m.clip), false)).ToArray();
+            var standing = profile.Stand.clips.Concat(profile.gestures.Where(g => !g.layer)).Select(m => (name: m.name, pose: Muscles(Fitted(Load(m.clip), m.fit), false))).ToArray();
+            var idles = profile.Stand.clips.Select(m => Muscles(Fitted(Load(m.clip), m.fit), false)).ToArray();
             var standDifference = idles.SelectMany((a, i) => idles.Skip(i + 1).Select(b => Difference(a, b))).DefaultIfEmpty(0f).Max();
             var speed = standDifference / FadeLength;
             Debug.Log($"[AnimatorBuilder] 遷移の長さの上限の速さ: 待機のクリップ同士の差の最大 {standDifference:F3} を {FadeLength} 秒で混ぜる = {speed:F3}/秒");
@@ -788,6 +805,37 @@ namespace SrdCompanion.Editor
             keys.AddRange(curve.keys.Where(k => k.time > t0 && k.time < t1).Select(k => new Keyframe(k.time - t0, k.value, k.inTangent, k.outTangent)));
             keys.Add(Edge(t1, t1 - t0, false));
             return new AnimationCurve(keys.ToArray());
+        }
+
+        // 素材のクリップに、差分のクリップ（Avatars/ の自作。muscle、RootT、家具の位置に足す量だけを持つ）を足した複製。素材は、作者のアバターの
+        // 体型で作られているので、IMERIS の体では、手や胸が物とずれる（Item 88）。直したクリップそのものをリポジトリに置かないのは、
+        // 購入した素材を含み、このリポジトリは公開されているため。実行時の IK にしないのは、待機と家具の遷移の割合に、手の補正を
+        // 合わせる処理が別に要るため。
+        static AnimationClip Fitted(AnimationClip clip, string fitPath)
+        {
+            if (string.IsNullOrEmpty(fitPath)) return clip;
+            var key = $"fit:{clip.GetInstanceID()}:{fitPath}";
+            if (copies.TryGetValue(key, out var cached)) return cached;
+            var fit = clip.isHumanMotion ? Load(fitPath) : LoadObject(fitPath);
+            if (Mathf.Abs(fit.length - clip.length) > 0.02f) throw new InvalidOperationException($"差分のクリップ {fitPath}（{fit.length:F3} 秒）の長さが、{clip.name}（{clip.length:F3} 秒）と違う");
+            var copy = UnityEngine.Object.Instantiate(clip);
+            copy.name = $"{clip.name}_Fit";
+            const float Step = 1f / 60f;
+            foreach (var binding in AnimationUtility.GetCurveBindings(fit))
+            {
+                var source = AnimationUtility.GetEditorCurve(clip, binding) ?? AnimationCurve.Constant(0f, clip.length, 0f);
+                var add = AnimationUtility.GetEditorCurve(fit, binding);
+                var count = Mathf.CeilToInt(clip.length / Step);
+                var keys = Enumerable.Range(0, count + 1).Select(i => Mathf.Min(i * Step, clip.length)).Select(t => new Keyframe(t, source.Evaluate(t) + add.Evaluate(t))).ToArray();
+                var curve = new AnimationCurve(keys);
+                for (var i = 0; i < curve.length; i++) curve.SmoothTangents(i, 0f);
+                AnimationUtility.SetEditorCurve(copy, binding, curve);
+            }
+            var assetPath = $"{SceneBuilder.GeneratedDirectory}/{copy.name}.anim";
+            AssetDatabase.DeleteAsset(assetPath);
+            AssetDatabase.CreateAsset(copy, assetPath);
+            Debug.Log($"[AnimatorBuilder] {clip.name} に差分 {fit.name} を足した（曲線 {AnimationUtility.GetCurveBindings(fit).Length} 本）");
+            return copies[key] = copy;
         }
 
         enum BedRisePhase { Intro, Loop, Outro }
