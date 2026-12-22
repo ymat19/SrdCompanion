@@ -1,0 +1,10 @@
+--- a/app/Assets/SrdCompanion/Editor/SceneBuilder.cs
++++ b/app/Assets/SrdCompanion/Editor/SceneBuilder.cs
+@@ -1079,6 +1079,7 @@
+                     .Select(AnimatorBuilder.Load)
+                     .Concat(AnimatorBuilder.ActivityClips(settings.Controller))
+                     .Concat(settings.Controller.animationClips.Where(c => !c.isHumanMotion))
++                    .Concat(settings.Controller.animationClips.Where(c => c.name == "EatArm"))  // 試作: 30bffb5 の腕だけのクリップを除外する
+                     .ToArray();
+                 foreach (var seated in profile.Sequences.Where(a => a.seated))
+                     foreach (var clip in new[] { seated.IntroClip, seated.loop, seated.OutroClip }.Distinct()) CheckSeatedImport(clip);

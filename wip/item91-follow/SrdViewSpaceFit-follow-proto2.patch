@@ -1,0 +1,201 @@
+--- a/app/Assets/SrdCompanion/Runtime/SrdViewSpaceFit.cs
++++ b/app/Assets/SrdCompanion/Runtime/SrdViewSpaceFit.cs
+@@ -360,6 +360,7 @@
+                 QualitySettings.shadowDistance = shadowDistancePerScale * Mathf.Max(scale, targetScale);
+             }
+             var targetFeet = TargetFeet();
++            feetXBefore = feet.x;
+             if (feet != targetFeet)
+             {
+                 feet = Vector3.SmoothDamp(feet, targetFeet, ref feetVelocity, Damping);
+@@ -374,6 +375,7 @@
+                     QualitySettings.shadowDistance = shadowDistancePerScale * targetScale;
+                 }
+             }
++            if (ProtoFollow && followIndex >= 0 && zoom == 1f && panX == 0f && panY == 0f && orbitYaw == 0f && orbitPitch == 0f) ProtoFollowLimits(targetFeet.x, targetScale);
+             Place();
+             // 座るアクティビティを終え、倍率が戻り終わったら家具を隠す。
+             if (furniture != null && furniture.gameObject.activeSelf && !(arrangedIndex >= 0 && activitySeated[arrangedIndex]) && scale == targetScale)
+@@ -464,6 +466,10 @@
+                 var (min, max) = (loopMin[index] + delta, loopMax[index] + delta);
+                 auto = Solve(min, max, min.z, FramingWidth(index), FramingTop(index));
+                 (centerZ, nearestZ) = ((min.z + max.z) / 2f, min.z);
++                (traceLoopCenterZ, traceLoopNearestZ) = (centerZ, nearestZ);
++                // PROTO_BODYZ=1: 箱の奥行きの中心と手前の面を、Loop の範囲ではなく、いまの体（SkinnedMeshRenderer）の範囲から取る。
++                if (ProtoBodyZ) { BodyZ(out var bMin, out var bMax); (centerZ, nearestZ) = ((bMin + bMax) / 2f, bMin); }
++                (traceCenterZ, traceNearestZ) = (centerZ, nearestZ);
+             }
+             else
+             {
+@@ -476,7 +482,38 @@
+             auto = SolveEssential(nearestZ, centerZ);
+             // follow のアクティビティ（drink、snack）は、歩く動きにカメラが追いつかず、頭が左右の辺で切れた（試作と同じ点の取り方で、確認中）。
+             // なめらかさの扱いが決まるまでは、いまの main と同じ全身の構図のままにする。
+-            if (index >= 0 && index < activityFollow.Length && activityFollow[index]) auto = whole;
++            if (index >= 0 && index < activityFollow.Length && activityFollow[index])
++            {
++                if (!ProtoFollow) auto = whole;
++                else
++                {
++                    // 試作（Item 91 の follow）。倍率は、このアクティビティで見た毎フレームの倍率の最大に固定する（縦は動かさない）。
++                    // 横は、顔の中心がデッドゾーンの中にある間は動かさない（Cinemachine の Position Composer の Dead Zone）。
++                    // PROTO_VERT=1: 倍率は、上端だけで決めた倍率（CinemachineGroupFraming の Framing Mode の Vertical）の最大に固定する。
++                    var sVert = SolveEssential(nearestZ, centerZ, true).scale;
++                    (traceFull, traceVert) = (auto.scale, sVert);
++                    traceVertLoopZ = SolveEssential(traceLoopNearestZ, traceLoopCenterZ, true).scale;
++                    var cand = ProtoVert ? sVert : auto.scale;
++                    if (followIndex != index) { followIndex = index; followMax = ProtoFixedScale > 0f ? ProtoFixedScale : cand; }
++                    if (ProtoFixedScale <= 0f) followMax = Mathf.Max(followMax, cand);
++                    var r = EssentialRange(scale, feet);
++                    float err;
++                    if (ProtoBoundsZone > 0f)
++                    {
++                        // 対象の点の範囲の左右の端が、ProtoBoundsZone〜1−ProtoBoundsZone の中にある間は動かさない。
++                        var (lo, hi) = (ProtoBoundsZone, 1f - ProtoBoundsZone);
++                        err = r.uMin < lo && r.uMax > hi ? (r.uMin + r.uMax) / 2f - 0.5f : r.uMin < lo ? r.uMin - lo : r.uMax > hi ? r.uMax - hi : 0f;
++                    }
++                    else
++                    {
++                        var half = ProtoDeadZone / 2f;
++                        err = r.faceU < 0.5f - half ? r.faceU - (0.5f - half) : r.faceU > 0.5f + half ? r.faceU - (0.5f + half) : 0f;
++                    }
++                    followTargetX = feet.x + err * boxSize.x * scale * Mathf.Max(Widen, 1f) * 0.8f;
++                    auto = (followMax * ProtoSlack, new Vector3(followTargetX, standGround, auto.feet.z));
++                }
++            }
++            else followIndex = -1;
+             // 回している間は、回した角度に応じて、全身の構図へ線形に近づける（設計書 item91 の 6.2）。寄った構図は、頭が上の辺の近くにあり、
+             // 見下ろす角度が浅いので、回すと体の手前の部分が頭を隠した。t は 0 から連続して増えるので、回し始めに構図は跳ばない。
+             // 45 度で全身の構図になる。45 度は試作で決めた値で、出典の数値は無い。全身の構図の方が寄っているときは、自動の構図のまま。
+@@ -498,6 +535,112 @@
+             return new Vector3(face.x, HeadHeight(), face.z);
+         }
+ 
++        // ===== 試作（Item 91 の follow）=====
++        static readonly bool ProtoVert = System.Environment.GetEnvironmentVariable("PROTO_VERT") == "1";
++        static readonly float ProtoFixedScale = ProtoEnv("PROTO_FIXED_SCALE", 0f);
++        static readonly string ProtoTracePath = System.Environment.GetEnvironmentVariable("PROTO_TRACE");
++        float traceFull, traceVert, traceVertLoopZ, traceLoopCenterZ, traceLoopNearestZ, traceCenterZ, traceNearestZ;
++        static readonly bool ProtoBodyZ = System.Environment.GetEnvironmentVariable("PROTO_BODYZ") == "1";
++        SkinnedMeshRenderer[] bodyRenderers;
++        void BodyZ(out float zMin, out float zMax)
++        {
++            bodyRenderers ??= avatar.GetComponentsInChildren<SkinnedMeshRenderer>(true);
++            (zMin, zMax) = (float.PositiveInfinity, float.NegativeInfinity);
++            foreach (var r in bodyRenderers)
++            {
++                if (r == null || !r.enabled || !r.gameObject.activeInHierarchy) continue;
++                foreach (var c in Corners(r.bounds)) { var z = (Quaternion.Inverse(frame) * c).z; (zMin, zMax) = (Mathf.Min(zMin, z), Mathf.Max(zMax, z)); }
++            }
++        }
++        public float ProtoLastFill, ProtoLastTop, ProtoLastUMin, ProtoLastUMax;
++        System.IO.StreamWriter traceWriter;
++        static readonly bool ProtoFollow = System.Environment.GetEnvironmentVariable("PROTO_FOLLOW") == "1";
++        static float ProtoEnv(string name, float fallback) => float.TryParse(System.Environment.GetEnvironmentVariable(name), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var v) ? v : fallback;
++        static readonly float ProtoDeadZone = ProtoEnv("PROTO_DZ", 0.3f);
++        static readonly float ProtoFollowDamp = ProtoEnv("PROTO_FOLLOW_DAMP", 1f);
++        static readonly float ProtoBoundsZone = ProtoEnv("PROTO_BOUNDS_ZONE", 0f);
++        static readonly float ProtoSlack = ProtoEnv("PROTO_SLACK", 1f);
++        int followIndex = -1;
++        float followMax;
++        float followTargetX;
++        float followXVelocity;
++        // 確認用の値（CheckDriver が読む）。
++        public float ProtoUMin, ProtoUMax, ProtoVTop, ProtoTopLimit, ProtoFaceU;
++        public int ProtoHardX, ProtoHardTop;
++        float Widen => !connected && ScreenViewAspect > 0f ? ScreenViewAspect / ScreenPanelAspect : 1f;
++
++        // 箱（倍率 s、位置 f）で、いまの構図の対象の点を投影した範囲（描く領域の座標）。
++        (float uMin, float uMax, float vTop, float faceU) EssentialRange(float s, Vector3 f)
++        {
++            EssentialPoints(out var topY);
++            var w = watcher.localPosition * unit;
++            var o = f - boxFloor * s;
++            var eye = o + w * s;
++            var pa = o + new Vector3(boxMin.x, boxMin.y, boxMin.z) * unit * s;
++            var pb = o + new Vector3(boxMax.x, boxMin.y, boxMin.z) * unit * s;
++            var pc = o + new Vector3(boxMin.x, boxMax.y, boxMax.z) * unit * s;
++            var (vr, vu) = (pb - pa, pc - pa);
++            var normal = Vector3.Cross(vr, vu);
++            var widen = Widen;
++            (float u, float v) Project(Vector3 p)
++            {
++                var d = p - eye;
++                var q = eye + d * (Vector3.Dot(pa - eye, normal) / Vector3.Dot(d, normal));
++                var u = Vector3.Dot(q - pa, vr) / vr.sqrMagnitude;
++                var v = Vector3.Dot(q - pa, vu) / vu.sqrMagnitude;
++                if (widen >= 1f) u = 0.5f + (u - 0.5f) / widen;
++                else v = 0.5f + (v - 0.5f) * widen;
++                return (u, v);
++            }
++            var (uMin, uMax, vTop) = (float.PositiveInfinity, float.NegativeInfinity, float.NegativeInfinity);
++            foreach (var p in essentials)
++            {
++                var (u, v) = Project(p);
++                (uMin, uMax, vTop) = (Mathf.Min(uMin, u), Mathf.Max(uMax, u), Mathf.Max(vTop, v));
++            }
++            var face = FacePosition();
++            vTop = Mathf.Max(vTop, Project(new Vector3(face.x, topY, face.z)).v);
++            return (uMin, uMax, vTop, Project(face).u);
++        }
++
++        // 横は、目標へ ProtoFollowDamp 秒の SmoothDamp で動かし、対象の点が左右の余白（SideMargin）を越えるなら、その分だけすぐ動かす
++        // （Position Composer の Hard Limits）。頭の上端が見出しの下端を越えるなら、倍率を目標へすぐ合わせる。
++        void ProtoFollowLimits(float targetX, float targetScale)
++        {
++            feet.x = Mathf.SmoothDamp(feetXBefore, targetX, ref followXVelocity, ProtoFollowDamp);
++            feetVelocity.x = 0f;
++            var topHard = connected ? 1f : 1f - ScreenTopInset;
++            var r = EssentialRange(scale, feet);
++            if (r.vTop > topHard && scale < targetScale) { scale = targetScale; scaleVelocity = 0f; ProtoHardTop++; r = EssentialRange(scale, feet); }
++            var k = boxSize.x * scale * Mathf.Max(Widen, 1f) * 0.8f;
++            for (var n = 0; n < 4; n++)
++            {
++                var shift = r.uMin < SideMargin ? r.uMin - SideMargin : r.uMax > 1f - SideMargin ? r.uMax - (1f - SideMargin) : 0f;
++                if (shift == 0f) break;
++                if (n == 0) ProtoHardX++;
++                feet.x += shift * k;
++                r = EssentialRange(scale, feet);
++            }
++            (ProtoUMin, ProtoUMax, ProtoVTop, ProtoTopLimit, ProtoFaceU) = (r.uMin, r.uMax, r.vTop, topHard, r.faceU);
++            if (!string.IsNullOrEmpty(ProtoTracePath))
++            {
++                if (traceWriter == null) { traceWriter = new System.IO.StreamWriter(ProtoTracePath, true) { AutoFlush = true }; traceWriter.WriteLine("frame,time,act,sFull,sVert,followMax,scale,feetX,targetX,uMin,uMax,vTop,topHard,faceU,faceX,faceY,faceZ,headTop,lhY,rhY,lhX,rhX,topY,sVertLoopZ,loopCenterZ,loopNearestZ,centerZ,nearestZ"); }
++                var ic = System.Globalization.CultureInfo.InvariantCulture;
++                traceWriter.WriteLine(string.Format(ic, "{0},{1:F3},{2},{3:F4},{4:F4},{5:F4},{6:F4},{7:F4},{8:F4},{9:F4},{10:F4},{11:F4},{12:F4},{13:F4}", Time.frameCount, Time.time, activityIds[followIndex], traceFull, traceVert, followMax, scale, feet.x, followTargetX, r.uMin, r.uMax, r.vTop, topHard, r.faceU) + TraceBones());
++            }
++        }
++        float feetXBefore;
++        string TraceBones()
++        {
++            EssentialPoints(out var topY);
++            var face = FacePosition();
++            var an = avatar.GetComponent<Animator>();
++            var lh = Quaternion.Inverse(frame) * an.GetBoneTransform(HumanBodyBones.LeftHand).position;
++            var rh = Quaternion.Inverse(frame) * an.GetBoneTransform(HumanBodyBones.RightHand).position;
++            var ic = System.Globalization.CultureInfo.InvariantCulture;
++            return string.Format(ic, ",{0:F3},{1:F3},{2:F3},{3:F3},{4:F3},{5:F3},{6:F3},{7:F3},{8:F3},{9:F4},{10:F3},{11:F3},{12:F3},{13:F3}", face.x, face.y, face.z, face.y + Mathf.Max(FaceHalfWidth, FaceHalfHeight), lh.y, rh.y, lh.x, rh.x, topY, traceVertLoopZ, traceLoopCenterZ, traceLoopNearestZ, traceCenterZ, traceNearestZ);
++        }
++
+         // 自動の構図の値（設計書 item91）。どれも、設計者の試作の結果で決めた経験値で、出典の数値は無い。
+         // 上端は、ELF-MN1 がパネルの上の辺から 5%、端末の画面が見出しの下端から描く領域の高さの 3%（Replika と Chill with You の、UI のすぐ下に頭を置く構図に合わせた。
+         // ELF-MN1 は Gatebox の筒の中の頭上の余白 5〜10% の小さい方）。左右の余白は 5%。手の半径は 0.06 m。
+@@ -557,7 +700,7 @@
+         // 自動の構図（設計書 item91 の 4.2 と 4.3）。見る人の既定の位置からパネルへ点を投影し、上端（topLimit）と左右（widthLimit）に収まる最小の倍率と、
+         // 箱の位置を、60 回の繰り返しで求める。端末の画面は、PlaceScreenCamera が視野を、描く領域の縦横比へ広げるので、広げた後の座標に直してから制約を掛ける。
+         // 床（箱の底）は、これまでどおり部屋の床（standGround）に置く。
+-        (float scale, Vector3 feet) SolveEssential(float nearestZ, float centerZ)
++        (float scale, Vector3 feet) SolveEssential(float nearestZ, float centerZ, bool vertOnly = false)
+         {
+             EssentialPoints(out var topY);
+             var s = boxStandingScale;
+@@ -600,7 +743,8 @@
+                 var face = FacePosition();
+                 vMax = Mathf.Max(vMax, Project(new Vector3(face.x, topY, face.z)).v);
+                 var fill = uMax - uMin;
+-                s *= Mathf.Pow(Mathf.Max(fill / widthLimit, vMax / topLimit), 0.6f);
++                if (!vertOnly) (ProtoLastFill, ProtoLastTop, ProtoLastUMin, ProtoLastUMax) = (fill / widthLimit, vMax / topLimit, uMin, uMax);
++                s *= Mathf.Pow(Mathf.Max(vertOnly ? 0f : fill / widthLimit, vMax / topLimit), 0.6f);
+                 s = Mathf.Max(s, standingScale / EssentialCap);
+                 f.x += ((uMin + uMax) / 2f - 0.5f) * boxSize.x * s * 0.8f * Mathf.Max(widen, 1f);
+             }
