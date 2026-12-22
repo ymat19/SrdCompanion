@@ -485,15 +485,21 @@ namespace SrdCompanion
             // 揺れを増やすので使わない。CinemachineGroupFraming のように倍率を毎フレーム合わせる案は、周期的に寄ったり引いたりした（設計書 item91 の 6.3）。
             if (index >= 0 && index < activityFollow.Length && activityFollow[index])
             {
-                if (followIndex != index) { followIndex = index; followScale = auto.scale; }
+                if (followIndex != index) { followIndex = index; followScale = auto.scale; followBaseX = feet.x - panX; }
                 followScale = Mathf.Max(followScale, auto.scale);
-                var range = EssentialRange(scale, feet);
-                float err;
-                if (range.uMin < FollowZone && range.uMax > 1f - FollowZone) err = (range.uMin + range.uMax) / 2f - 0.5f;
-                else if (range.uMin < FollowZone) err = range.uMin - FollowZone;
-                else if (range.uMax > 1f - FollowZone) err = range.uMax - (1f - FollowZone);
-                else err = 0f;
-                auto = (followScale, new Vector3(feet.x + err * boxSize.x * scale * Mathf.Max(Widen, 1f) * 0.8f, standGround, auto.feet.z));
+                // 2 本指の移動、ズーム、回転の操作中は、feet.x に操作の量が入っている（ApplyView が panX を足す）ので、feet.x を基準にすると、毎フレーム panX が足されて
+                // 箱が操作した量より大きくずれる。操作中は、操作の直前の位置を基準にして追従を止め、操作の量だけがずれるようにする（LateUpdate も同じ条件で追従を止める）。
+                var operated = zoom != 1f || panX != 0f || panY != 0f || orbitYaw != 0f || orbitPitch != 0f;
+                if (!operated) followBaseX = feet.x;
+                float err = 0f;
+                if (!operated)
+                {
+                    var range = EssentialRange(scale, feet);
+                    if (range.uMin < FollowZone && range.uMax > 1f - FollowZone) err = (range.uMin + range.uMax) / 2f - 0.5f;
+                    else if (range.uMin < FollowZone) err = range.uMin - FollowZone;
+                    else if (range.uMax > 1f - FollowZone) err = range.uMax - (1f - FollowZone);
+                }
+                auto = (followScale, new Vector3(followBaseX + err * boxSize.x * scale * Mathf.Max(Widen, 1f) * 0.8f, standGround, auto.feet.z));
             }
             else followIndex = -1;
             // 回している間は、回した角度に応じて、全身の構図へ線形に近づける（設計書 item91 の 6.2）。寄った構図は、頭が上の辺の近くにあり、
@@ -559,6 +565,7 @@ namespace SrdCompanion
         int followIndex = -1;
         float followScale;
         float followXVelocity;
+        float followBaseX;
         // 端末の画面で、PlaceScreenCamera が視野を、描く領域の縦横比へ広げる比。
         float Widen => !connected && ScreenViewAspect > 0f ? ScreenViewAspect / ScreenPanelAspect : 1f;
 
