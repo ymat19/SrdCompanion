@@ -175,22 +175,23 @@ namespace SrdCompanion.Editor
                 return (SplitPropClip(activity, PropPhase.Intro), SplitPropClip(activity, PropPhase.Loop), SplitPropClip(activity, PropPhase.Outro));
             AnimationClip Object(string path)
             {
-                var clip = Fitted(LoadObject(path), path == activity.introObject ? activity.introObjectFit : null);
+                var clip = Fitted(LoadObject(path), path == activity.introObject ? activity.introObjectFit : path == activity.outroObject ? activity.outroObjectFit : null);
                 return Rebound(activity.objectRenames.Length > 0 ? RenameObject(clip, activity) : clip, activity);
             }
             var intro = Object(activity.introObject);
             var loop = Object(activity.loopObject);
-            return (intro, activity.introScales ? WithIntroScales(loop, intro) : loop, Object(activity.outroObject));
+            return (intro, activity.introScales ? WithIntroEnd(loop, intro) : loop, Object(activity.outroObject));
         }
 
-        // Intro が動かした家具の大きさを、Loop の間も保つ曲線を足した複製。VRSuya の Working の Loop のクリップには、机の大きさの曲線が
-        // 無く、Write Defaults がシーンに置いた大きさ（introScales では Intro の最初の 0）に戻して、机が消えるため。
-        static AnimationClip WithIntroScales(AnimationClip loop, AnimationClip intro)
+        // Intro が動かした家具の大きさと位置を、Loop の間も保つ曲線を足した複製。VRSuya の Working の Loop のクリップには、机の大きさと位置の
+        // 曲線が無く、Write Defaults がシーンに置いた値（introScales では大きさ 0、位置はプレハブの値）に戻すので、机が消え、差分で
+        // ずらした位置も戻るため。
+        static AnimationClip WithIntroEnd(AnimationClip loop, AnimationClip intro)
         {
             var copy = UnityEngine.Object.Instantiate(loop);
-            copy.name = $"{loop.name}_Scales";
+            copy.name = $"{loop.name}_IntroEnd";
             var existing = AnimationUtility.GetCurveBindings(loop).ToHashSet();
-            foreach (var binding in AnimationUtility.GetCurveBindings(intro).Where(b => b.propertyName.StartsWith("m_LocalScale") && !existing.Contains(b)))
+            foreach (var binding in AnimationUtility.GetCurveBindings(intro).Where(b => (b.propertyName.StartsWith("m_LocalScale.") || b.propertyName.StartsWith("m_LocalPosition.")) && !existing.Contains(b)))
                 AnimationUtility.SetEditorCurve(copy, binding, AnimationCurve.Constant(0f, loop.length, AnimationUtility.GetEditorCurve(intro, binding).Evaluate(intro.length)));
             var assetPath = $"{SceneBuilder.GeneratedDirectory}/{copy.name}.anim";
             AssetDatabase.DeleteAsset(assetPath);
@@ -204,7 +205,7 @@ namespace SrdCompanion.Editor
         // 残した複製にする（本の骨の曲線は、同期レイヤーが動かす）。
         static AnimationClip ActionClip(AvatarProfile.Activity activity, string path)
         {
-            var clip = Fitted(Load(path), path == activity.intro ? activity.introFit : null);
+            var clip = Fitted(Load(path), path == activity.intro ? activity.introFit : path == activity.loop ? activity.loopFit : path == activity.outro ? activity.outroFit : null);
             if (!activity.SplitsProp) return clip;
             var key = "action:" + path;
             if (copies.TryGetValue(key, out var cached)) return cached;

@@ -52,17 +52,22 @@ namespace SrdCompanion
             // Intro、Loop、Outro のクリップと、同時に再生する家具のクリップ（同期レイヤー。AnimatorBuilder.AddPropLayer）。
             // intro と outro を省くと、Loop のクリップを Intro と Outro の状態にも置く（3D箱の読書中エモートセットと、きなこ置き場の寝落ちゲームのクリップは Loop だけ）。
             public string intro;
-            // intro に足す差分のクリップ（AnimatorBuilder.Fitted）。空なら intro のまま。
-            public string introFit;
             public string loop;
             public string outro;
+            // intro、loop、outro に足す差分のクリップ（AnimatorBuilder.Fitted）。空なら足さない。
+            public string introFit;
+            public string loopFit;
+            public string outroFit;
             public string introObject;
             // introObject に足す差分のクリップ（AnimatorBuilder.Fitted）。空なら introObject のまま。
             public string introObjectFit;
             public string loopObject;
-            // true なら、家具の大きさも、introObject の最初の値でシーンに置く（SceneBuilder.ApplyIntroScales）。
+            // true なら、家具の大きさも、introObject の最初の値でシーンに置く（SceneBuilder.ApplyIntroScales）。Loop の間は、
+            // introObject の最後の大きさと位置を保つ（AnimatorBuilder.WithIntroEnd）。
             public bool introScales;
             public string outroObject;
+            // outroObject に足す差分のクリップ（AnimatorBuilder.Fitted）。空なら outroObject のまま。
+            public string outroObjectFit;
             // 家具のクリップが無い家具の木のうち、Loop のクリップの Humanoid でない曲線（パスが空でない曲線。本の骨）が動かす木の名前。
             // 空でなければ、Loop のクリップを AnimatorBuilder が、Humanoid の曲線だけの複製（ベースのレイヤー）と、ほかの曲線を
             // この名前の下へ付け替えた複製（同期レイヤー）に分け、家具が見えている間だけ表示する。
