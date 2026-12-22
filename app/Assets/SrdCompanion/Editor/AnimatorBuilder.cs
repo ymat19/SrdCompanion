@@ -135,7 +135,7 @@ namespace SrdCompanion.Editor
         {
             if (sequences.Length == 0) return;
             var roots = sequences.SelectMany(s => s.activity.props).Distinct().ToArray();
-            var propClips = sequences.Select(s => PropClips(s.activity)).ToArray();
+            var propClips = HideOtherProps(sequences.Select(s => (s.activity, PropClips(s.activity))).ToArray());
             var clips = propClips.SelectMany(c => new[] { c.intro, c.loop, c.outro }).ToArray();
             var paths = clips
                 .SelectMany(c => AnimationUtility.GetCurveBindings(c).Concat(AnimationUtility.GetObjectReferenceCurveBindings(c)))
@@ -166,6 +166,36 @@ namespace SrdCompanion.Editor
                 SetSyncedMotions(controller, s.activity, s.intro, s.loop, s.outro, propClips[i].intro, propClips[i].loop, propClips[i].outro, layerIndex);
             }
             Debug.Log($"[AnimatorBuilder] 家具の同期レイヤー {PropLayerName}（レイヤー {layerIndex}）: マスクのパス {paths.Length} 個（{string.Join("、", paths)}）");
+        }
+
+        // 各アクティビティの家具のクリップに、ほかのアクティビティの家具を隠す m_IsActive の曲線を足す。Write Defaults に任せないのは、
+        // 家具のアクティビティに入る遷移を snack（曲線は Sweets の 1 本だけ）への遷移で中断すると、中断した側の家具が既定の値（非表示）に
+        // 戻らず、ゲーム機や本が残ったため（Item 88）。VRSuya の Drinking、Working、Sleeping のクリップも、互いの家具を隠す曲線を持つ。
+        static (AnimationClip intro, AnimationClip loop, AnimationClip outro)[] HideOtherProps((AvatarProfile.Activity activity, (AnimationClip intro, AnimationClip loop, AnimationClip outro) clips)[] props)
+        {
+            static IEnumerable<string> Shown(AnimationClip clip) => AnimationUtility.GetCurveBindings(clip)
+                .Where(b => b.type == typeof(GameObject) && b.propertyName == "m_IsActive").Select(b => b.path);
+            var all = props.SelectMany(p => new[] { p.clips.intro, p.clips.loop, p.clips.outro }).SelectMany(Shown).Distinct().ToArray();
+            return props.Select(p =>
+            {
+                AnimationClip Hide(AnimationClip clip)
+                {
+                    var own = Shown(clip).ToHashSet();
+                    var others = all.Where(path => !own.Contains(path) && !p.activity.props.Any(root => path == root || path.StartsWith(root + "/"))).ToArray();
+                    if (others.Length == 0) return clip;
+                    var key = $"hide:{clip.GetInstanceID()}:{string.Join(",", others)}";
+                    if (copies.TryGetValue(key, out var cached)) return cached;
+                    var copy = UnityEngine.Object.Instantiate(clip);
+                    copy.name = $"{clip.name}_HideOthers";
+                    foreach (var path in others)
+                        AnimationUtility.SetEditorCurve(copy, EditorCurveBinding.FloatCurve(path, typeof(GameObject), "m_IsActive"), AnimationCurve.Constant(0f, clip.length, 0f));
+                    var assetPath = $"{SceneBuilder.GeneratedDirectory}/{copy.name}.anim";
+                    AssetDatabase.DeleteAsset(assetPath);
+                    AssetDatabase.CreateAsset(copy, assetPath);
+                    return copies[key] = copy;
+                }
+                return (Hide(p.clips.intro), Hide(p.clips.loop), Hide(p.clips.outro));
+            }).ToArray();
         }
 
         // アクティビティの Intro、Loop、Outro で、同期レイヤーが再生する家具のクリップ。
