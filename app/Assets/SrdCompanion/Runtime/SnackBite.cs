@@ -158,12 +158,6 @@ namespace SrdCompanion
             var turn = Quaternion.Euler(hold.holdRotation);
             constraint.SetTranslationOffset(0, turn * source.positionOffset + hold.holdPosition);
             constraint.SetRotationOffset(0, (turn * Quaternion.Euler(source.rotationOffset)).eulerAngles);
-            // 付属のかけらは、どの種類でも 4 色を混ぜて出し、焦げ茶の粒が肌の上でほくろに見える。種類に合う 1 色だけにする。
-            foreach (var crumbs in prop.GetComponentsInChildren<ParticleSystem>(true))
-            {
-                var sheet = crumbs.textureSheetAnimation;
-                sheet.startFrame = (hold.crumbFrame + 0.5f) / (sheet.numTilesX * sheet.numTilesY);
-            }
         }
 
         // 口（球）と、受け側（カプセル）が触れているか。半径と高さは、お菓子の木の大きさ（GmkFit が背の高さの比で当てた値）を掛ける。

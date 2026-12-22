@@ -1014,12 +1014,35 @@ namespace SrdCompanion.Editor
             renderer.sharedMaterial = material;
             // 付属のかけら（Particles/Standard Unlit）は光を受けず、夜の部屋で光る粒に見える。Particles/Standard Surface は、奥からの光で昼に黒い粒になる。
             // お菓子の本体や肌と同じ明るさになるよう、同じ lilToon にする。
-            foreach (var crumbs in prop.GetComponentsInChildren<ParticleSystemRenderer>(true))
+            var crumb = new Material(Shader.Find("Hidden/lilToonCutout")) { mainTexture = SnackCrumb(prop.GetComponentInChildren<ParticleSystemRenderer>(true).sharedMaterial.mainTexture) };
+            crumb.SetColor("_Color", new Color(1f, 0.94f, 0.84f));
+            AssetDatabase.CreateAsset(crumb, GeneratedDirectory + "/SnackCrumb.mat");
+            foreach (var crumbs in prop.GetComponentsInChildren<ParticleSystem>(true))
             {
-                var toon = new Material(Shader.Find("Hidden/lilToonCutout")) { mainTexture = crumbs.sharedMaterial.mainTexture };
-                AssetDatabase.CreateAsset(toon, $"{GeneratedDirectory}/{crumbs.sharedMaterial.name}.mat");
-                crumbs.sharedMaterial = toon;
+                var sheet = crumbs.textureSheetAnimation;
+                sheet.enabled = false;
+                crumbs.GetComponent<ParticleSystemRenderer>().sharedMaterial = crumb;
             }
+        }
+
+        // 付属のかけらのテクスチャーは、1 枚に 4 色を 2 列 2 行で並べてある。かけらは画面で 2 px ほどになり、縮小したミップマップで
+        // 隣の焦げ茶が混ざって、肌の上でほくろに見える。Texture Sheet Animation でコマを選んでも混ざるので、白いコマ（右下）だけを切り出す。
+        static Texture2D SnackCrumb(Texture source)
+        {
+            var sheet = new Texture2D(2, 2);
+            sheet.LoadImage(System.IO.File.ReadAllBytes(AssetDatabase.GetAssetPath(source)));
+            var (width, height) = (sheet.width / 2, sheet.height / 2);
+            var pixels = sheet.GetPixels(width, 0, width, height);
+            UnityEngine.Object.DestroyImmediate(sheet);
+            var opaque = pixels.Where(c => c.a > 0.99f).ToArray();
+            var fill = opaque.Aggregate(Color.clear, (sum, c) => sum + c) / opaque.Length;
+            for (var i = 0; i < pixels.Length; i++)
+                if (pixels[i].a < 0.99f) pixels[i] = new Color(fill.r, fill.g, fill.b, pixels[i].a);
+            var crumb = new Texture2D(width, height, TextureFormat.RGBA32, true) { name = "SnackCrumb", wrapMode = TextureWrapMode.Clamp };
+            crumb.SetPixels(pixels);
+            crumb.Apply(true);
+            AssetDatabase.CreateAsset(crumb, GeneratedDirectory + "/SnackCrumb.asset");
+            return crumb;
         }
 
         // 付属のメッシュは、最後の 1 口のあと、かじり跡の間の塊が細い首だけで本体に残り、宙に浮いた破片に見える。付属のクリップが動かす骨に
