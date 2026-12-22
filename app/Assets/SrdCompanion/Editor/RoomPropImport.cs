@@ -19,6 +19,9 @@ namespace SrdCompanion.Editor
             AssetDatabase.SaveAssets();
         }
 
+        // 読書で持つ本の表紙（色ごとのアルベドと、共通の法線）。
+        const string BookCover = "BookCover";
+
         static void Import(string directory)
         {
             var name = Path.GetFileName(directory);
@@ -30,6 +33,15 @@ namespace SrdCompanion.Editor
                 (importer.textureType, importer.sRGBTexture, importer.maxTextureSize, importer.anisoLevel) = (type, srgb, 1024, 4);
                 importer.SaveAndReimport();
                 return AssetDatabase.LoadAssetAtPath<Texture2D>(importer.assetPath);
+            }
+            if (name == BookCover)
+            {
+                foreach (var file in System.IO.Directory.GetFiles(directory, "*_Albedo.png"))
+                {
+                    var color = Path.GetFileName(file).Replace("_Albedo.png", "").Substring(name.Length + 1);
+                    ImportCover($"{path}_{color}.mat", Texture($"{color}_Albedo", TextureImporterType.Default, true), Texture("Normal", TextureImporterType.NormalMap, false));
+                }
+                return;
             }
             var albedo = Texture("Albedo", TextureImporterType.Default, true);
             var normal = Texture("Normal", TextureImporterType.NormalMap, false);
@@ -76,6 +88,26 @@ namespace SrdCompanion.Editor
                 UnityEngine.Object.DestroyImmediate(instance);
             }
             Debug.Log($"[RoomPropImport] {name} のマテリアルとプレハブを用意した");
+        }
+
+        // Standard シェーダーは裏面を描かないので、めくるページが裏から見えなくなる。本の元のマテリアルと同じ lilToon で、両面を描く。
+        static void ImportCover(string path, Texture2D albedo, Texture2D normal)
+        {
+            var material = AssetDatabase.LoadAssetAtPath<Material>(path);
+            if (material == null)
+            {
+                material = new Material(Shader.Find("lilToon") ?? throw new InvalidOperationException("lilToon のシェーダーを読めない（Packages/manifest.json の jp.lilxyzw.liltoon）"));
+                AssetDatabase.CreateAsset(material, path);
+            }
+            material.SetTexture("_MainTex", albedo);
+            material.SetTexture("_BumpMap", normal);
+            material.SetFloat("_UseBumpMap", 1f);
+            material.SetFloat("_UseShadow", 1f);
+            material.SetFloat("_Cull", 0f);
+            // lilToon の既定の影の色は紫で、生成りの表紙が薄紫になる。
+            material.SetColor("_ShadowColor", new Color(0.80f, 0.77f, 0.73f));
+            material.SetColor("_Shadow2ndColor", new Color(0.66f, 0.63f, 0.60f));
+            EditorUtility.SetDirty(material);
         }
     }
 }

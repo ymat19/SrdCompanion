@@ -163,7 +163,7 @@
       "materialSets": [
         {
           "renderer": "ReadingBook/Book_AdjustPosition/Book/Book",
-          "materials": ["Assets/3DHacoya/ReadingBookMotion/MaterialTexture/M_Book_Red.mat", "Assets/3DHacoya/ReadingBookMotion/MaterialTexture/M_Book_Blue.mat", "Assets/3DHacoya/ReadingBookMotion/MaterialTexture/M_Book_Green.mat", "Assets/3DHacoya/ReadingBookMotion/MaterialTexture/M_Book_Pink.mat", "Assets/3DHacoya/ReadingBookMotion/MaterialTexture/M_Book_Purple.mat", "Assets/3DHacoya/ReadingBookMotion/MaterialTexture/M_Book_SkyBlue.mat", "Assets/3DHacoya/ReadingBookMotion/MaterialTexture/M_Book_Yellow.mat"]
+          "materials": ["Assets/SrdCompanion/Room/Props/BookCover/BookCover_Navy.mat", "Assets/SrdCompanion/Room/Props/BookCover/BookCover_Slate.mat", "Assets/SrdCompanion/Room/Props/BookCover/BookCover_Cream.mat", "Assets/SrdCompanion/Room/Props/BookCover/BookCover_Rust.mat", "Assets/SrdCompanion/Room/Props/BookCover/BookCover_Sage.mat", "Assets/SrdCompanion/Room/Props/BookCover/BookCover_Tan.mat", "Assets/SrdCompanion/Room/Props/BookCover/BookCover_Gray.mat"]
         }
       ],
       "releaseLookAt": true,
@@ -199,7 +199,7 @@
       "materialSets": [
         {
           "renderer": "ReadingBook/Book_AdjustPosition/Book/Book",
-          "materials": ["Assets/3DHacoya/ReadingBookMotion/MaterialTexture/M_Book_Red.mat", "Assets/3DHacoya/ReadingBookMotion/MaterialTexture/M_Book_Blue.mat", "Assets/3DHacoya/ReadingBookMotion/MaterialTexture/M_Book_Green.mat", "Assets/3DHacoya/ReadingBookMotion/MaterialTexture/M_Book_Pink.mat", "Assets/3DHacoya/ReadingBookMotion/MaterialTexture/M_Book_Purple.mat", "Assets/3DHacoya/ReadingBookMotion/MaterialTexture/M_Book_SkyBlue.mat", "Assets/3DHacoya/ReadingBookMotion/MaterialTexture/M_Book_Yellow.mat"]
+          "materials": ["Assets/SrdCompanion/Room/Props/BookCover/BookCover_Navy.mat", "Assets/SrdCompanion/Room/Props/BookCover/BookCover_Slate.mat", "Assets/SrdCompanion/Room/Props/BookCover/BookCover_Cream.mat", "Assets/SrdCompanion/Room/Props/BookCover/BookCover_Rust.mat", "Assets/SrdCompanion/Room/Props/BookCover/BookCover_Sage.mat", "Assets/SrdCompanion/Room/Props/BookCover/BookCover_Tan.mat", "Assets/SrdCompanion/Room/Props/BookCover/BookCover_Gray.mat"]
         }
       ],
       "releaseLookAt": true,
@@ -239,7 +239,7 @@
       "materialSets": [
         {
           "renderer": "ReadingBook/Book_AdjustPosition/Book/Book",
-          "materials": ["Assets/3DHacoya/ReadingBookMotion/MaterialTexture/M_Book_Red.mat", "Assets/3DHacoya/ReadingBookMotion/MaterialTexture/M_Book_Blue.mat", "Assets/3DHacoya/ReadingBookMotion/MaterialTexture/M_Book_Green.mat", "Assets/3DHacoya/ReadingBookMotion/MaterialTexture/M_Book_Pink.mat", "Assets/3DHacoya/ReadingBookMotion/MaterialTexture/M_Book_Purple.mat", "Assets/3DHacoya/ReadingBookMotion/MaterialTexture/M_Book_SkyBlue.mat", "Assets/3DHacoya/ReadingBookMotion/MaterialTexture/M_Book_Yellow.mat"]
+          "materials": ["Assets/SrdCompanion/Room/Props/BookCover/BookCover_Navy.mat", "Assets/SrdCompanion/Room/Props/BookCover/BookCover_Slate.mat", "Assets/SrdCompanion/Room/Props/BookCover/BookCover_Cream.mat", "Assets/SrdCompanion/Room/Props/BookCover/BookCover_Rust.mat", "Assets/SrdCompanion/Room/Props/BookCover/BookCover_Sage.mat", "Assets/SrdCompanion/Room/Props/BookCover/BookCover_Tan.mat", "Assets/SrdCompanion/Room/Props/BookCover/BookCover_Gray.mat"]
         }
       ],
       "releaseLookAt": true,
@@ -279,7 +279,7 @@
       "materialSets": [
         {
           "renderer": "ReadingBook/Book_AdjustPosition/Book/Book",
-          "materials": ["Assets/3DHacoya/ReadingBookMotion/MaterialTexture/M_Book_Red.mat", "Assets/3DHacoya/ReadingBookMotion/MaterialTexture/M_Book_Blue.mat", "Assets/3DHacoya/ReadingBookMotion/MaterialTexture/M_Book_Green.mat", "Assets/3DHacoya/ReadingBookMotion/MaterialTexture/M_Book_Pink.mat", "Assets/3DHacoya/ReadingBookMotion/MaterialTexture/M_Book_Purple.mat", "Assets/3DHacoya/ReadingBookMotion/MaterialTexture/M_Book_SkyBlue.mat", "Assets/3DHacoya/ReadingBookMotion/MaterialTexture/M_Book_Yellow.mat"]
+          "materials": ["Assets/SrdCompanion/Room/Props/BookCover/BookCover_Navy.mat", "Assets/SrdCompanion/Room/Props/BookCover/BookCover_Slate.mat", "Assets/SrdCompanion/Room/Props/BookCover/BookCover_Cream.mat", "Assets/SrdCompanion/Room/Props/BookCover/BookCover_Rust.mat", "Assets/SrdCompanion/Room/Props/BookCover/BookCover_Sage.mat", "Assets/SrdCompanion/Room/Props/BookCover/BookCover_Tan.mat", "Assets/SrdCompanion/Room/Props/BookCover/BookCover_Gray.mat"]
         }
       ],
       "releaseLookAt": true,
@@ -319,7 +319,7 @@
       "materialSets": [
         {
           "renderer": "ReadingBook/Book_AdjustPosition/Book/Book",
-          "materials": ["Assets/3DHacoya/ReadingBookMotion/MaterialTexture/M_Book_Red.mat", "Assets/3DHacoya/ReadingBookMotion/MaterialTexture/M_Book_Blue.mat", "Assets/3DHacoya/ReadingBookMotion/MaterialTexture/M_Book_Green.mat", "Assets/3DHacoya/ReadingBookMotion/MaterialTexture/M_Book_Pink.mat", "Assets/3DHacoya/ReadingBookMotion/MaterialTexture/M_Book_Purple.mat", "Assets/3DHacoya/ReadingBookMotion/MaterialTexture/M_Book_SkyBlue.mat", "Assets/3DHacoya/ReadingBookMotion/MaterialTexture/M_Book_Yellow.mat"]
+          "materials": ["Assets/SrdCompanion/Room/Props/BookCover/BookCover_Navy.mat", "Assets/SrdCompanion/Room/Props/BookCover/BookCover_Slate.mat", "Assets/SrdCompanion/Room/Props/BookCover/BookCover_Cream.mat", "Assets/SrdCompanion/Room/Props/BookCover/BookCover_Rust.mat", "Assets/SrdCompanion/Room/Props/BookCover/BookCover_Sage.mat", "Assets/SrdCompanion/Room/Props/BookCover/BookCover_Tan.mat", "Assets/SrdCompanion/Room/Props/BookCover/BookCover_Gray.mat"]
         }
       ],
       "releaseLookAt": true,
@@ -356,7 +356,7 @@
       "materialSets": [
         {
           "renderer": "ReadingBook/Book_AdjustPosition/Book/Book",
-          "materials": ["Assets/3DHacoya/ReadingBookMotion/MaterialTexture/M_Book_Red.mat", "Assets/3DHacoya/ReadingBookMotion/MaterialTexture/M_Book_Blue.mat", "Assets/3DHacoya/ReadingBookMotion/MaterialTexture/M_Book_Green.mat", "Assets/3DHacoya/ReadingBookMotion/MaterialTexture/M_Book_Pink.mat", "Assets/3DHacoya/ReadingBookMotion/MaterialTexture/M_Book_Purple.mat", "Assets/3DHacoya/ReadingBookMotion/MaterialTexture/M_Book_SkyBlue.mat", "Assets/3DHacoya/ReadingBookMotion/MaterialTexture/M_Book_Yellow.mat"]
+          "materials": ["Assets/SrdCompanion/Room/Props/BookCover/BookCover_Navy.mat", "Assets/SrdCompanion/Room/Props/BookCover/BookCover_Slate.mat", "Assets/SrdCompanion/Room/Props/BookCover/BookCover_Cream.mat", "Assets/SrdCompanion/Room/Props/BookCover/BookCover_Rust.mat", "Assets/SrdCompanion/Room/Props/BookCover/BookCover_Sage.mat", "Assets/SrdCompanion/Room/Props/BookCover/BookCover_Tan.mat", "Assets/SrdCompanion/Room/Props/BookCover/BookCover_Gray.mat"]
         }
       ],
       "releaseLookAt": true,
