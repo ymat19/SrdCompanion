@@ -1,0 +1,127 @@
+import AVFoundation
+import AudioToolbox
+
+// ELF-MN1 のマイクを、RemoteIO の Audio Unit（AUAudioUnit）で受け取る（Item 92）。
+// AVAudioEngine の inputNode を使わないのは、経路の変更（理由 8）が来るとエンジンが止まり、開始し直したあとの入力が 0 の
+// サンプルだけになることがあるため（ビルド 573〜648）。WebRTC の iOS の実装（audio_device_ios.mm の HandleSampleRateChange）は、
+// サンプルレートとバッファーの長さが同じ経路の変更では、Audio Unit を止めない。
+final class SrdInputUnit: @unchecked Sendable {
+    let sampleRate: Double
+    private let unit: AUAudioUnit
+    private let ring: InputRing
+    private let source: DispatchSourceUserDataAdd
+    // 入力を作り直しても、前の入力の音声と並行して処理しないよう、キューは 1 つにする。
+    private static let queue = DispatchQueue(label: "com.ymat19.srdcompanion.input", qos: .userInitiated)
+    private static let maxFrames: AUAudioFrameCount = 4096
+
+    init(onBuffer: @escaping (AVAudioPCMBuffer) -> Void) throws {
+        unit = try AUAudioUnit(componentDescription: AudioComponentDescription(
+            componentType: kAudioUnitType_Output, componentSubType: kAudioUnitSubType_RemoteIO,
+            componentManufacturer: kAudioUnitManufacturer_Apple, componentFlags: 0, componentFlagsMask: 0))
+        // 返答の声は Unity が出力するので、入力だけを使う。
+        unit.isInputEnabled = true
+        unit.isOutputEnabled = false
+        let hardware = unit.inputBusses[1].format
+        guard hardware.sampleRate > 0, hardware.channelCount > 0,
+              let format = AVAudioFormat(standardFormatWithSampleRate: hardware.sampleRate, channels: 1) else {
+            throw PipelineError("入力の経路を待っている: \(hardware)")
+        }
+        sampleRate = hardware.sampleRate
+        try unit.outputBusses[1].setFormat(format)
+        unit.maximumFramesToRender = Self.maxFrames
+
+        let ring = InputRing(maxFrames: Int(Self.maxFrames))
+        let source = DispatchSource.makeUserDataAddSource(queue: Self.queue)
+        self.ring = ring
+        self.source = source
+        let render = unit.renderBlock
+        // オーディオのスレッドで呼ばれるので、メモリの確保とロックをしない。feed はどちらも行うので、キューに渡す。
+        unit.inputHandler = { flags, timestamp, frames, bus in
+            guard frames <= Self.maxFrames else { return }
+            if render(flags, timestamp, frames, bus, ring.target(frames: frames), nil) == noErr, ring.commit(frames: Int(frames)) {
+                source.add(data: 1)
+            }
+        }
+        source.setEventHandler { [unowned source] in
+            ring.read(count: Int(source.data), format: format, onBuffer)
+        }
+        source.activate()
+    }
+
+    var isRunning: Bool { unit.isRunning }
+
+    func start() throws {
+        try unit.allocateRenderResources()
+        try unit.startHardware()
+    }
+
+    func stop() {
+        unit.stopHardware()
+        unit.inputHandler = nil
+        unit.deallocateRenderResources()
+        source.cancel()
+    }
+}
+
+// オーディオのスレッドが書き、キューが読む。書いた数は、DispatchSourceUserDataAdd で渡す。
+private final class InputRing: @unchecked Sendable {
+    // AVAudioEngine のタップと同じ長さにそろえる。
+    private static let framesPerBuffer = 4096
+    private static let slotCount = 32
+    private let slots: [UnsafeMutablePointer<Float>]
+    private let lengths: UnsafeMutablePointer<Int>
+    private let list: UnsafeMutablePointer<AudioBufferList>
+    private var writeIndex = 0
+    private var filled = 0
+    private var readIndex = 0
+
+    init(maxFrames: Int) {
+        let capacity = Self.framesPerBuffer + maxFrames
+        slots = (0..<Self.slotCount).map { _ in
+            let slot = UnsafeMutablePointer<Float>.allocate(capacity: capacity)
+            slot.initialize(repeating: 0, count: capacity)
+            return slot
+        }
+        lengths = .allocate(capacity: Self.slotCount)
+        lengths.initialize(repeating: 0, count: Self.slotCount)
+        list = .allocate(capacity: 1)
+        list.initialize(to: AudioBufferList(mNumberBuffers: 1, mBuffers: AudioBuffer(mNumberChannels: 1, mDataByteSize: 0, mData: nil)))
+    }
+
+    deinit {
+        slots.forEach { $0.deallocate() }
+        lengths.deallocate()
+        list.deallocate()
+    }
+
+    func target(frames: AUAudioFrameCount) -> UnsafeMutablePointer<AudioBufferList> {
+        list.pointee.mBuffers.mData = UnsafeMutableRawPointer(slots[writeIndex] + filled)
+        list.pointee.mBuffers.mDataByteSize = frames * UInt32(MemoryLayout<Float>.size)
+        return list
+    }
+
+    // 1 つ分がたまったら true。
+    func commit(frames: Int) -> Bool {
+        filled += frames
+        guard filled >= Self.framesPerBuffer else { return false }
+        lengths[writeIndex] = filled
+        writeIndex = (writeIndex + 1) % Self.slotCount
+        filled = 0
+        return true
+    }
+
+    func read(count: Int, format: AVAudioFormat, _ onBuffer: (AVAudioPCMBuffer) -> Void) {
+        // キューが約 3 秒より遅れたら、上書きされた分は読まない。
+        let lost = max(0, count - (Self.slotCount - 1))
+        readIndex = (readIndex + lost) % Self.slotCount
+        for _ in 0..<(count - lost) {
+            let length = lengths[readIndex]
+            if let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(length)), let samples = buffer.floatChannelData?[0] {
+                samples.update(from: slots[readIndex], count: length)
+                buffer.frameLength = AVAudioFrameCount(length)
+                onBuffer(buffer)
+            }
+            readIndex = (readIndex + 1) % Self.slotCount
+        }
+    }
+}

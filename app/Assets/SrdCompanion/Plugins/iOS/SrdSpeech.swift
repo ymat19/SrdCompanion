@@ -166,6 +166,13 @@ final class SrdSpeech: @unchecked Sendable {
     }
     // voice processing を外せなかったときに作り直すので var。メインスレッドだけが触る。
     private var engine = AVAudioEngine()
+    // ELF-MN1 の経路の入力。この経路では、AVAudioEngine を開始しない（理由は SrdInputUnit）。メインスレッドだけが触る。
+    private var inputUnit: SrdInputUnit?
+    private var inputUnitStartedAt: TimeInterval = 0
+    private var inputUnitSessionRate: Double = 0
+    private var inputRunning: Bool { inputUnit?.isRunning ?? engine.isRunning }
+    // 動いているはずの入力ユニットから、音声がこの秒数来なければ、開始し直す。
+    private static let inputUnitStallSeconds: TimeInterval = 2
     private var configurationObserver: NSObjectProtocol?
     private var localeIdentifier = ""
     // 起動時の準備（モデルの取得など）に失敗したとき、やり直すまでの秒。こちらで決めた値で、Apple の文書に、
@@ -447,9 +454,11 @@ final class SrdSpeech: @unchecked Sendable {
     // 場合は、次の didBecomeActive で有効にし直す。メインスレッドだけが触る。
     private enum InterruptionState { case none, ongoing }
     private var interruption = InterruptionState.none
-    // 入力の値がちょうど 0 のまま続いた秒数と、0 でない値が続いた秒数。以下の 3 つは lock の中で触る（Item 92）。
+    // 入力の値がちょうど 0 のまま続いた秒数と、0 でない値が続いた秒数。以下の 4 つは lock の中で触る（Item 92）。
     private var zeroInputSeconds: Double = 0
     private var soundInputSeconds: Double = 0
+    // 最後に音声を受け取った時刻（systemUptime）。
+    private var lastInputAt: TimeInterval = 0
     // voice processing が有効な経路か。無音を 0 で渡すことがあるので、0 を故障とみなさない。
     private var voiceProcessingActive = false
     // reopenInputIfZero が入力を開き直した回数。音が戻ったら 0 に戻す。以下の 2 つは、メインスレッドだけが触る。
@@ -548,7 +557,7 @@ final class SrdSpeech: @unchecked Sendable {
             peak = 0
             feedError = nil
             lock.unlock()
-            let running = await MainActor.run { engine.isRunning }
+            let running = await MainActor.run { self.inputRunning }
             emit(NativeEvent(kind: "level", engineRunning: running, levelDb: Double(level)))
             if let error {
                 emit("error", error)
@@ -575,7 +584,8 @@ final class SrdSpeech: @unchecked Sendable {
         if !sessionActive {
             guard interruption == .none, activateSession(session, reason) else { return }
         }
-        guard !engine.isRunning, ProcessInfo.processInfo.systemUptime >= engineHoldUntil else { return }
+        stopInputUnitIfNeeded(session, reason)
+        guard !inputRunning, ProcessInfo.processInfo.systemUptime >= engineHoldUntil else { return }
         repairCategoryIfChanged(session, reason)
         var node = engine.inputNode
         node.removeTap(onBus: 0)
@@ -607,40 +617,48 @@ final class SrdSpeech: @unchecked Sendable {
                 voiceDropReason = "有効にできなかった: \(error)"
             }
         }
-        if !attachTap(node, session, reason) {
-            // 3 秒を数えるのは、voice processing を有効にしているときだけ。それ以外は、入れる前と同じく、経路が使えるように
-            // なるのを待つだけ。
-            guard node.isVoiceProcessingEnabled else {
-                voiceWaitStartedAt = nil
-                return
+        let current = Self.voiceRoute(session)
+        // ELF-MN1 の経路の入力が一時的に空の間に、AVAudioEngine で開始しない。
+        if usbAvailable, !current.settled { return }
+        if current.kind == .elf {
+            voiceWaitStartedAt = nil
+            guard startInputUnit(session, reason) else { return }
+        } else {
+            if !attachTap(node, session, reason) {
+                // 3 秒を数えるのは、voice processing を有効にしているときだけ。それ以外は、入れる前と同じく、経路が使えるように
+                // なるのを待つだけ。
+                guard node.isVoiceProcessingEnabled else {
+                    voiceWaitStartedAt = nil
+                    return
+                }
+                let now = ProcessInfo.processInfo.systemUptime
+                let started = voiceWaitStartedAt ?? now
+                voiceWaitStartedAt = started
+                guard now - started >= Self.voiceProcessingWaitSeconds else { return }
+                dropVoiceProcessing(session, reason, because: "有効にすると入力の形式が \(Int(Self.voiceProcessingWaitSeconds)) 秒 0 のままだった")
+                node = engine.inputNode
+                guard attachTap(node, session, reason) else { return }
             }
-            let now = ProcessInfo.processInfo.systemUptime
-            let started = voiceWaitStartedAt ?? now
-            voiceWaitStartedAt = started
-            guard now - started >= Self.voiceProcessingWaitSeconds else { return }
-            dropVoiceProcessing(session, reason, because: "有効にすると入力の形式が \(Int(Self.voiceProcessingWaitSeconds)) 秒 0 のままだった")
-            node = engine.inputNode
-            guard attachTap(node, session, reason) else { return }
-        }
-        voiceWaitStartedAt = nil
-        engine.prepare()
-        do {
-            try engine.start()
-        } catch {
-            guard node.isVoiceProcessingEnabled else {
-                reportRestartProblem("マイクを始められなかった: \(error)", reason)
-                return
-            }
-            node.removeTap(onBus: 0)
-            dropVoiceProcessing(session, reason, because: "有効にするとエンジンを始められなかった: \(error)")
-            node = engine.inputNode
-            guard attachTap(node, session, reason) else { return }
+            voiceWaitStartedAt = nil
             engine.prepare()
             do {
                 try engine.start()
             } catch {
-                reportRestartProblem("マイクを始められなかった: \(error)（voice processing は外した: \(voiceDropReason ?? "")）", reason)
-                return
+                guard node.isVoiceProcessingEnabled else {
+                    reportRestartProblem("マイクを始められなかった: \(error)", reason)
+                    return
+                }
+                node.removeTap(onBus: 0)
+                dropVoiceProcessing(session, reason, because: "有効にするとエンジンを始められなかった: \(error)")
+                node = engine.inputNode
+                guard attachTap(node, session, reason) else { return }
+                engine.prepare()
+                do {
+                    try engine.start()
+                } catch {
+                    reportRestartProblem("マイクを始められなかった: \(error)（voice processing は外した: \(voiceDropReason ?? "")）", reason)
+                    return
+                }
             }
         }
         // ログに出す、無効の理由。試す経路ならやめた理由、それ以外は、いまの経路で試していない理由。
@@ -674,6 +692,56 @@ final class SrdSpeech: @unchecked Sendable {
         emit(NativeEvent(kind: "listening", text: "エンジンを付け直した（\(reason)）", listening: active))
     }
 
+    private func startInputUnit(_ session: AVAudioSession, _ reason: String) -> Bool {
+        do {
+            let unit = try SrdInputUnit { [weak self] in self?.feed($0) }
+            do {
+                try unit.start()
+            } catch {
+                unit.stop()
+                throw error
+            }
+            inputUnit = unit
+            inputUnitStartedAt = ProcessInfo.processInfo.systemUptime
+            inputUnitSessionRate = session.sampleRate
+            emit("format", "マイク RemoteIO \(Int(unit.sampleRate))Hz 1ch（\(reason)）")
+            return true
+        } catch {
+            reportRestartProblem("RemoteIO の入力を始められなかった: \(error)", reason)
+            return false
+        }
+    }
+
+    private func stopInputUnit() {
+        inputUnit?.stop()
+        inputUnit = nil
+    }
+
+    // 経路の変更だけでは止めない。止めるのは、使い続けられないときだけ。経路の入力か出力が一時的に空の間は、経路とサンプルレートを
+    // 判断しない。
+    private func stopInputUnitIfNeeded(_ session: AVAudioSession, _ reason: String) {
+        guard let unit = inputUnit else { return }
+        lock.lock()
+        let lastInputAt = self.lastInputAt
+        lock.unlock()
+        let route = Self.voiceRoute(session)
+        let silent = ProcessInfo.processInfo.systemUptime - max(lastInputAt, inputUnitStartedAt)
+        let problem: String
+        if !unit.isRunning {
+            problem = "iOS が止めた"
+        } else if route.settled, route.kind != .elf {
+            problem = "ELF-MN1 の経路ではなくなった"
+        } else if route.settled, session.sampleRate != inputUnitSessionRate {
+            problem = "サンプルレートが \(Int(inputUnitSessionRate))Hz から \(Int(session.sampleRate))Hz に変わった"
+        } else if silent >= Self.inputUnitStallSeconds {
+            problem = "音声が \(Self.seconds(silent)) 秒来ない"
+        } else {
+            return
+        }
+        stopInputUnit()
+        emit(NativeEvent(kind: "engine", text: "RemoteIO の入力を止めた（\(problem)、\(reason)）: \(Self.describe(session))", engineRunning: false))
+    }
+
     // エンジンは動いているのに、iOS が 0 のサンプルだけを渡し続けるとき、入力を閉じてから開き直す（Item 92）。ELF-MN1 の
     // USBAudio で、経路の変更（理由 8）の直後に開始し直したあと、この状態になる（ビルド 573、574、591、644、646、648）。エラーも
     // 通知も来ないので、値で判定する。Apple の文書に、この状態の検出や回復の方法は見つからなかった（Developer Forums の 836510 に
@@ -685,7 +753,7 @@ final class SrdSpeech: @unchecked Sendable {
     // iPad の内蔵マイクに切り替えないのは、利用者が ELF-MN1 の中のキャラクターに向かって話すため（オーナーの決定）。
     // setActive(false) を使わないのは、Unity の音声の出力も同じセッションを使っていて、返答の声が止まりうるため。
     private func reopenInputIfZero() {
-        guard UIApplication.shared.applicationState == .active, sessionActive, interruption == .none, engine.isRunning else { return }
+        guard UIApplication.shared.applicationState == .active, sessionActive, interruption == .none, inputRunning else { return }
         lock.lock()
         let zeroSeconds = zeroInputSeconds
         let soundSeconds = soundInputSeconds
@@ -705,6 +773,7 @@ final class SrdSpeech: @unchecked Sendable {
         let closeSeconds = Self.inputCloseSeconds[min(zeroInputAttempts, Self.inputCloseSeconds.count - 1)]
         zeroInputAttempts += 1
         engineHoldUntil = now + closeSeconds
+        stopInputUnit()
         engine.inputNode.removeTap(onBus: 0)
         engine.stop()
         engine = AVAudioEngine()
@@ -853,7 +922,7 @@ final class SrdSpeech: @unchecked Sendable {
         }
         configurationObserver = center.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { [weak self] _ in
             guard let self else { return }
-            emit("session", "音声の構成が変わった（エンジン \(engine.isRunning ? "running" : "stopped")）: \(Self.describe(session))")
+            emit("session", "音声の構成が変わった（エンジン \(inputRunning ? "running" : "stopped")）: \(Self.describe(session))")
             MainActor.assumeIsolated {
                 self.restartEngineIfStopped("audio configuration changed")
             }
@@ -898,7 +967,7 @@ final class SrdSpeech: @unchecked Sendable {
         observeConfigurationChange(session)
         center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
             guard let self else { return }
-            emit("app", "前面に戻った（エンジン \(engine.isRunning ? "running" : "stopped")）: \(Self.describe(session))")
+            emit("app", "前面に戻った（エンジン \(inputRunning ? "running" : "stopped")）: \(Self.describe(session))")
             MainActor.assumeIsolated {
                 // ended が通知されなかった割り込みも、フォアグラウンドに戻ったら終わったとみなして有効にし直す。Apple の文書
                 // 「Handling audio interruptions」は、legacy の通知について「the system can't deliver an end event」場合が
@@ -913,11 +982,13 @@ final class SrdSpeech: @unchecked Sendable {
         }
         center.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
             guard let self else { return }
-            emit("app", "前面から外れる（エンジン \(engine.isRunning ? "running" : "stopped")）: \(Self.describe(session))")
+            emit("app", "前面から外れる（エンジン \(inputRunning ? "running" : "stopped")）: \(Self.describe(session))")
         }
         center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
+            guard let self else { return }
+            stopInputUnit()
             // Item 58: 前面に戻ったときの Ambient が、どの時点で起きたかを読むため、セッションの状態も出す。
-            self?.emit("app", "バックグラウンドに回った: \(Self.describe(session))")
+            emit("app", "バックグラウンドに回った: \(Self.describe(session))")
         }
         // retained は、無音の間は trimRetained が vadMaxSpeechSeconds までに抑える。発話の途中は抑えないので、iOS がメモリ不足を
         // 知らせたとき（UIApplication.didReceiveMemoryWarningNotification）にも破棄する。retained は、
@@ -943,6 +1014,7 @@ final class SrdSpeech: @unchecked Sendable {
                     // 文書（interruptionNotification）: began のとき「the system interrupted your app's audio session and
                     // it's no longer active」。
                     self.sessionActive = false
+                    self.stopInputUnit()
                     if wasSuspended {
                         // プロセスの一時停止でセッションが外された知らせで、再開したあとに遅れて来る（文書の
                         // AVAudioSessionInterruptionWasSuspendedKey）。ほかのセッションの割り込みは続いていないので、前面に
@@ -975,7 +1047,7 @@ final class SrdSpeech: @unchecked Sendable {
             guard let self else { return }
             let reason = (note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt) ?? 0
             let previous = (note.userInfo?[AVAudioSessionRouteChangePreviousRouteKey] as? AVAudioSessionRouteDescription).map { Self.describe($0) } ?? "不明"
-            emit("session", "経路が変わった（理由 \(reason)、エンジン \(engine.isRunning ? "running" : "stopped")）: \(Self.describe(session))、前の経路 \(previous)")
+            emit("session", "経路が変わった（理由 \(reason)、エンジン \(inputRunning ? "running" : "stopped")）: \(Self.describe(session))、前の経路 \(previous)")
             // 内蔵の経路で voice processing をもう一度試すのは、機器の抜き差し（newDeviceAvailable と oldDeviceUnavailable）の
             // ときだけ。voice processing を外すことや設定を戻すこと自体が経路の変更の通知（categoryChange など）を起こしうるので、
             // どの理由でも戻すと、外す → 通知 → 試す → 3 秒待つ、を繰り返す。
@@ -1278,6 +1350,7 @@ final class SrdSpeech: @unchecked Sendable {
         // （startPipeline）と、順番が入れ替わらないようにするため。
         var tailNote: String?
         lock.lock()
+        lastInputAt = ProcessInfo.processInfo.systemUptime
         let bufferSeconds = Double(buffer.frameLength) / buffer.format.sampleRate
         zeroInputSeconds = bufferPeak == 0 ? zeroInputSeconds + bufferSeconds : 0
         soundInputSeconds = bufferPeak == 0 ? 0 : soundInputSeconds + bufferSeconds
