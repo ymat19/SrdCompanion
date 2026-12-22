@@ -70,7 +70,6 @@ namespace SrdCompanion
         float nextBiteAt;
         float refillAt;
         bool eating;
-        bool biting;
 
         // AvatarBootstrap.AvatarReady から受ける。
         public void Setup(GameObject avatar)
@@ -90,6 +89,8 @@ namespace SrdCompanion
             mouth = new GameObject("Mouth").transform;
             mouth.SetParent(head, false);
             mouth.localPosition = def.snack.mouth;
+            var body = avatar.transform.Find("Body").GetComponent<SkinnedMeshRenderer>();
+            avatar.AddComponent<SnackContact>().Setup(head, def.snack.mouth, body, prop.GetComponentInChildren<SkinnedMeshRenderer>(true));
             activity.Changed.AddListener(OnChanged);
             Debug.Log($"[SnackBite] 種類 {string.Join("、", kinds.Select(k => k.name))}、Mouth {def.snack.mouth}");
         }
@@ -106,7 +107,6 @@ namespace SrdCompanion
                 stage = 0;
                 refillAt = 0f;
                 nextBiteAt = 0f;
-                biting = false;
                 Hold(def.snack.kinds[index]);
                 Apply(kind.form);
                 Apply(stages[0]);
@@ -130,20 +130,9 @@ namespace SrdCompanion
                 Debug.Log($"[SnackBite] {kind.name} のおかわり");
                 return;
             }
-            // 付属のクリップのように、触れた瞬間に塊を消すと、口の外に見えている分まで一度に消え、口を閉じる前や、手が止まっている間にも減る。
-            // 口に触れたあと、上半身のクリップの BiteParameter（0 から 1。口の閉じ方に合わせてある）の割合だけ塊を縮め、1 で次の段にする。
-            var bitten = animator.GetFloat(AnimatorBuilderNames.BiteParameter);
-            if (!biting)
-            {
-                if (now < nextBiteAt || bitten < 0.01f || bitten > 0.9f || !Touching()) return;
-                biting = true;
-            }
-            if (bitten < 0.99f)
-            {
-                Shrink(stages[stage], stages[stage + 1], bitten);
-                return;
-            }
-            biting = false;
+            // 付属のクリップのように、触れた瞬間に塊を消すと、口を閉じる前に、見えている分まで消える。口に入ったまま、上半身のクリップの
+            // BiteParameter が 1 になったとき（塊が、閉じる唇に隠れるとき）に切り替える。閉じる間に塊を少しずつ縮めると、口元で縮むのが見える（Item 88）。
+            if (now < nextBiteAt || animator.GetFloat(AnimatorBuilderNames.BiteParameter) < 0.99f || !Touching()) return;
             stage++;
             nextBiteAt = now + def.snack.biteInterval;
             Apply(stages[stage]);
@@ -173,16 +162,6 @@ namespace SrdCompanion
             var along = Mathf.Clamp(Vector3.Dot(mouth.position - center, axis), -half, half);
             var nearest = center + axis * along;
             return Vector3.Distance(mouth.position, nearest) < radius + def.snack.senderRadius * def.snack.scale;
-        }
-
-        void Shrink(Form from, Form to, float amount)
-        {
-            foreach (var track in to.tracks)
-            {
-                if (track.property == Property.Active) continue;
-                var start = from.tracks.First(t => t.path == track.path && t.property == track.property);
-                if (start.value != track.value) Put(track, Mathf.Lerp(start.value, track.value, amount));
-            }
         }
 
         void Apply(Form form)

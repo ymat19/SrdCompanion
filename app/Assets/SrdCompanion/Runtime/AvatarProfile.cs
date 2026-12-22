@@ -241,6 +241,7 @@ namespace SrdCompanion
             public string refill;
             public SnackKind[] kinds = Array.Empty<SnackKind>();
             public SnackLoosePart[] looseParts = Array.Empty<SnackLoosePart>();
+            public SnackLastBite[] lastBites = Array.Empty<SnackLastBite>();
             public string source;
             // SnackKind.upperBody の出典（読む人のための欄）。
             public string upperBodySource;
@@ -273,6 +274,17 @@ namespace SrdCompanion
             public string body;
             public Vector3 neck;
             public Vector3 direction;
+        }
+
+        // 最後の 1 口を、口に入る大きさの円に切る。center と radius は本体の骨（body）の座標、capUv は断面の色を取るテクスチャーの座標。
+        [Serializable]
+        public sealed class SnackLastBite
+        {
+            public string body;
+            public string piece;
+            public Vector3 center;
+            public float radius;
+            public Vector2 capUv;
         }
 
         [Serializable]

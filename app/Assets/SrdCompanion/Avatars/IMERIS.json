@@ -422,6 +422,10 @@
         "looseParts": [
           { "name": "Loose_Donut", "body": "Sweets/Grow/Pop/Sweet_Donut", "neck": { "x": -0.0144, "y": 0.0552, "z": -0.0012 }, "direction": { "x": 0.1, "y": 1, "z": 0 } }
         ],
+        "lastBites": [
+          { "body": "Sweets/Grow/Pop/Sweet_Candy", "piece": "Sweets/Grow/Pop/Sweet_Candy/Bite_Candy_3", "center": { "x": 0.034, "y": 0.091, "z": 0 }, "radius": 0.019, "capUv": { "x": 0.68, "y": 0.53 } },
+          { "body": "Sweets/Grow/Pop/Sweet_Banana", "piece": "Sweets/Grow/Pop/Sweet_Banana/Bite_Banana_3", "center": { "x": 0.004, "y": 0.128, "z": 0 }, "radius": 0.034, "capUv": { "x": 0.93, "y": 0.34 } }
+        ],
         "stages": [
           "Assets/ChanmayuKobo/Gimmick_Sweets/Animation/Gimmick_Sweets_Stage0.anim",
           "Assets/ChanmayuKobo/Gimmick_Sweets/Animation/Gimmick_Sweets_Stage1.anim",
