@@ -428,6 +428,16 @@ namespace SrdCompanion
             public string reason;
         }
 
+        // 身頃の重みを調整する上着（JacketWeights）。meshes は色違いのメッシュのノード名、hemBone は裾の揺れ骨の名前の先頭。
+        public Jacket jacket = new();
+
+        [Serializable]
+        public sealed class Jacket
+        {
+            public string[] meshes = Array.Empty<string>();
+            public string hemBone;
+        }
+
         // 服装（Item 60）。1 つの VRM に全部の服を入れ、選んだ服のノードだけを描画する。VRM を読み直さないので、切り替えは
         // その場で終わる。outfits が無いか、VRM にノードが全部ある服が 1 着以下なら、服装は選べない。
         public string defaultOutfit;
@@ -618,6 +628,7 @@ namespace SrdCompanion
         {
             AddFaces(avatar);
             ApplyMaterials(avatar);
+            if (jacket.meshes.Length > 0) JacketWeights.Fit(avatar, jacket);
             foreach (var hidden in hiddenNodes)
             {
                 var node = Find(avatar.transform, hidden.name);
