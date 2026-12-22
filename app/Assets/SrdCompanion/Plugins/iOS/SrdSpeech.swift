@@ -447,6 +447,16 @@ final class SrdSpeech: @unchecked Sendable {
     // 場合は、次の didBecomeActive で有効にし直す。メインスレッドだけが触る。
     private enum InterruptionState { case none, ongoing }
     private var interruption = InterruptionState.none
+    // 入力の値がちょうど 0 のまま続いた秒数。lock の中で触る（Item 92）。
+    private var zeroInputSeconds: Double = 0
+    // reopenInputIfZero が入力を開き直した回数。音が戻ったら 0 に戻す。以下の 3 つは、メインスレッドだけが触る。
+    private var zeroInputAttempts = 0
+    private var nextZeroInputAttemptAt: TimeInterval = 0
+    // この時刻までは、止まっているエンジンを開始しない。
+    private var engineHoldUntil: TimeInterval = 0
+    // 正常な入力は、静かな部屋でも peak が -55 dBFS ほどあり、0 が 1 秒続いたことは無い（12-21 の obsLevel 938 行）。
+    private static let zeroInputLimitSeconds: Double = 1
+    private static let inputCloseSeconds: TimeInterval = 1
     // 有効にできなかった理由が前と同じなら、250ms ごとに同じ行を出さない。メインスレッドだけが触る。
     private var lastSessionProblem: String?
     // カテゴリを設定し直したときの、設定前のカテゴリと結果。前の行と同じなら、行を出さない。didBecomeActive で nil に戻す。
@@ -515,6 +525,7 @@ final class SrdSpeech: @unchecked Sendable {
             // エンジンの付け直しの規則はここだけに置く。止まる理由（音声の構成の変更、経路の変更、割り込み、バックグラウンドから
             // の復帰）ごとに通知の来方と時点が違い、通知ごとに分岐して待つ形では取りこぼした（ビルド 336）。
             await MainActor.run {
+                reopenInputIfZero()
                 restartEngineIfStopped("定期の確認")
             }
             try await Task.sleep(for: .milliseconds(250))
@@ -557,7 +568,7 @@ final class SrdSpeech: @unchecked Sendable {
         if !sessionActive {
             guard interruption == .none, activateSession(session, reason) else { return }
         }
-        guard !engine.isRunning else { return }
+        guard !engine.isRunning, ProcessInfo.processInfo.systemUptime >= engineHoldUntil else { return }
         repairCategoryIfChanged(session, reason)
         var node = engine.inputNode
         node.removeTap(onBus: 0)
@@ -653,6 +664,55 @@ final class SrdSpeech: @unchecked Sendable {
         // 聞き取りを止めている間にエンジンを付け直しても（前面に戻ったときなど）、止めていることは変わらない。
         emit(NativeEvent(kind: "engine", text: "付け直した（\(reason)）", engineRunning: true))
         emit(NativeEvent(kind: "listening", text: "エンジンを付け直した（\(reason)）", listening: active))
+    }
+
+    // エンジンは動いているのに、iOS が 0 のサンプルだけを渡し続けるとき、入力を閉じてから開き直す（Item 92）。ELF-MN1 の
+    // USBAudio で、経路の変更（理由 8）の直後に開始し直したあと、この状態になった（ビルド 573、574、591、644、646）。エラーも通知も
+    // 来ないので、値で判定する。Apple の文書に、この状態の検出や回復の方法は見つからなかった（Developer Forums の 836510 に同じ報告がある）。
+    // 同じエンジンをすぐに開始し直さず、作り直して inputCloseSeconds だけ閉じておくのは、646 で、閉じていた入力を開いた直後は
+    // 音が入り、10 ms 以内に開始し直したあとが 0 だったため。偶数回目は、カテゴリも playback に変えて、経路から入力を外す
+    // （playAndRecord へは、次の開始の repairCategoryIfChanged が戻す）。setActive(false) を使わないのは、Unity の音声の出力も
+    // 同じセッションを使っていて、返答の声が止まりうるため。どの方法で戻るかは実機で未確認なので、回数と方法をログに出す。
+    private func reopenInputIfZero() {
+        guard UIApplication.shared.applicationState == .active, sessionActive, interruption == .none, engine.isRunning else { return }
+        lock.lock()
+        let zeroSeconds = zeroInputSeconds
+        let replyPlaying = replyPlayingSince != nil
+        lock.unlock()
+        let session = AVAudioSession.sharedInstance()
+        let now = ProcessInfo.processInfo.systemUptime
+        if zeroSeconds == 0 {
+            // 開始し直した直後の一瞬だけ音が入ることがあるので、次の試行の時刻まで 0 が無ければ、戻ったとみなす。
+            if zeroInputAttempts > 0, now >= nextZeroInputAttemptAt {
+                emit(NativeEvent(kind: "engine", text: "入力に音が戻った（開き直した回数 \(zeroInputAttempts)）: \(Self.describe(session))", engineRunning: true))
+                zeroInputAttempts = 0
+            }
+            return
+        }
+        guard zeroSeconds >= Self.zeroInputLimitSeconds, now >= nextZeroInputAttemptAt, !engine.inputNode.isVoiceProcessingEnabled else { return }
+        let changesCategory = zeroInputAttempts % 2 == 1
+        // カテゴリの変更は、鳴っている返答の声を途切れさせうるので、鳴り終わるのを待つ。
+        guard !changesCategory || !replyPlaying else { return }
+        zeroInputAttempts += 1
+        nextZeroInputAttemptAt = now + min(60, 4 * pow(2, Double(min(zeroInputAttempts, 5) - 1)))
+        engineHoldUntil = now + Self.inputCloseSeconds
+        engine.inputNode.removeTap(onBus: 0)
+        engine.stop()
+        engine = AVAudioEngine()
+        observeConfigurationChange(session)
+        lock.lock()
+        zeroInputSeconds = 0
+        lock.unlock()
+        var method = "エンジンを作り直す"
+        if changesCategory {
+            do {
+                try session.setCategory(.playback, mode: .spokenAudio)
+                method = "カテゴリを playback に変えて、エンジンを作り直す"
+            } catch {
+                method = "エンジンを作り直す（カテゴリを変えられなかった: \(error)）"
+            }
+        }
+        emit(NativeEvent(kind: "engine", text: "入力が 0 のサンプルだけになった（\(Self.seconds(zeroSeconds)) 秒）。\(method)（\(zeroInputAttempts) 回目）: \(Self.describe(session))", engineRunning: false))
     }
 
     // エンジンが止まっているときに、カテゴリが playAndRecord でなければ、applyCategory で設定し直す。ビルド 460 では、
@@ -917,6 +977,10 @@ final class SrdSpeech: @unchecked Sendable {
             let route = Self.voiceRoute(session)
             if route.settled, engine.isRunning, engine.inputNode.isVoiceProcessingEnabled, route.kind != voiceEnabledFor {
                 engine.stop()
+            }
+            // 0 から開き直している間は、経路の変更の直後に開始し直すと、また 0 になりうる（reopenInputIfZero）。
+            if zeroInputAttempts > 0, !engine.isRunning {
+                engineHoldUntil = ProcessInfo.processInfo.systemUptime + Self.inputCloseSeconds
             }
             MainActor.assumeIsolated {
                 self.restartEngineIfStopped("route changed (reason \(reason))")
@@ -1203,6 +1267,7 @@ final class SrdSpeech: @unchecked Sendable {
         // （startPipeline）と、順番が入れ替わらないようにするため。
         var tailNote: String?
         lock.lock()
+        zeroInputSeconds = bufferPeak == 0 ? zeroInputSeconds + Double(buffer.frameLength) / buffer.format.sampleRate : 0
         let replyPlaying = replyPlayingSince != nil
         if replyPlayingSince != nil {
             replyPeak = max(replyPeak, bufferPeak)
