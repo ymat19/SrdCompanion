@@ -226,9 +226,14 @@ namespace SrdCompanion
         public const string AdditiveLayerName = "Additive Layer";
         public const string FacialLayerName = "AFK Facial";
         public const string DozeLayerName = "Doze";
-        // 食べる腕のレイヤー（snack。右腕と右手の指、左腕と左手の指）。AvatarActivity が重みを動かす。
-        public const string EatRightLayerName = "Eat Right Arm";
-        public const string EatLeftLayerName = "Eat Left Arm";
+        // 上半身のレイヤー（snack の食べる動き）。AvatarActivity が重みを動かす。
+        public const string UpperBodyLayerName = "Upper Body";
+        // 上半身のクリップが、かじる瞬間だけ 1 にする曲線（Animator のパラメーター）。SnackBite が読む。
+        public const string BiteParameter = "SnackBite";
+        // 上半身のクリップが、BlendShape で目を閉じている度合い（0〜1）の曲線（Animator のパラメーター）。FaceBlendShapeSum が読む。
+        public const string EyesClosedParameter = "EyesClosed";
+        // 上半身のクリップを選ぶ番号（snack.kinds の添字）。SnackBite が、種類を引いたときに書く。
+        public const string SnackKindParameter = "SnackKind";
         // ルートを下げる量（アバターのルートの座標、m）。AnimatorBuilder が、groundBone のあるアクティビティのクリップに、この
         // パラメーターを動かす曲線を足す。PropGrounding が読む（Item 87）。
         public const string PropDropParameter = "PropDrop";

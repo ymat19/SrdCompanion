@@ -18,10 +18,14 @@ namespace SrdCompanion
         ModelController modelController;
         VRMBlendShapeProxy proxy;
         BlendShapeKey[] keys;
+        Animator animator;
+        bool hasEyesClosed;
+        Behaviour blink;
 
         void Awake()
         {
             modelController = GetComponent<ModelController>();
+            blink = GetComponent<IBlink>() as Behaviour;
         }
 
         void LateUpdate()
@@ -32,6 +36,8 @@ namespace SrdCompanion
             {
                 proxy = avatar.GetComponent<VRMBlendShapeProxy>();
                 keys = null;
+                animator = avatar.GetComponent<Animator>();
+                hasEyesClosed = animator.parameters.Any(p => p.name == AnimatorBuilderNames.EyesClosedParameter);
             }
             if (proxy == null || proxy.BlendShapeAvatar == null) return;
             // AvatarProfile.AddFaces がクリップを足したあとに取り直す。
@@ -39,9 +45,13 @@ namespace SrdCompanion
             {
                 keys = proxy.BlendShapeAvatar.Clips.Select(BlendShapeKey.CreateFromClip).ToArray();
             }
+            // クリップ（snack）が別のモーフで目を閉じている間に、まばたきを足すと、まぶたが行き過ぎて目が顔から消える。
+            // VRMBlink は、このあとの LateUpdate でまばたきのモーフを直接書くので、ここで弱めるだけでは足りず、その間は更新も止める。
+            var closed = hasEyesClosed ? Mathf.Clamp01(animator.GetFloat(AnimatorBuilderNames.EyesClosedParameter)) : 0f;
+            if (blink != null) blink.enabled = closed < 0.01f;
             foreach (var key in keys)
             {
-                proxy.AccumulateValue(key, proxy.GetValue(key));
+                proxy.AccumulateValue(key, proxy.GetValue(key) * (key.Preset == BlendShapePreset.Blink ? 1f - closed : 1f));
             }
             proxy.Apply();
         }

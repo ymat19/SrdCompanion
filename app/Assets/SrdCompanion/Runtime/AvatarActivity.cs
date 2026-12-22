@@ -53,9 +53,8 @@ namespace SrdCompanion
 
         Animator animator;
         AvatarProfile.Activity stand;
-        // 食べる腕のレイヤー（AnimatorBuilder.AddEatArmLayers）の番号。
-        int eatRightLayer = -1;
-        int eatLeftLayer = -1;
+        // 上半身のレイヤー（AnimatorBuilder.AddUpperBodyLayer）の番号。
+        int upperBodyLayer = -1;
         readonly Dictionary<int, (AvatarProfile.Activity activity, Phase phase)> states = new();
         readonly Dictionary<int, AvatarProfile.Activity> byParam = new();
         readonly List<(AvatarProfile.Activity activity, float weight)> weights = new();
@@ -84,8 +83,7 @@ namespace SrdCompanion
             }
             Current = stand;
             animator = avatar.GetComponent<Animator>();
-            eatRightLayer = animator.GetLayerIndex(AnimatorBuilderNames.EatRightLayerName);
-            eatLeftLayer = animator.GetLayerIndex(AnimatorBuilderNames.EatLeftLayerName);
+            upperBodyLayer = animator.GetLayerIndex(AnimatorBuilderNames.UpperBodyLayerName);
             Debug.Log($"[AvatarActivity] アクティビティ: {string.Join("、", settings.activities.Select(a => a.id))}");
         }
 
@@ -104,7 +102,7 @@ namespace SrdCompanion
                 : current;
             var leaving = inTransition && current.phase == Phase.Outro && next.activity != current.activity && activity == current.activity;
             UpdateWeights(current.activity, inTransition ? next.activity : current.activity, inTransition, animator.GetCurrentAnimatorStateInfo(0).shortNameHash, inTransition ? animator.GetNextAnimatorStateInfo(0).shortNameHash : 0);
-            UpdateEatArm();
+            UpdateUpperBody();
             var entering = inTransition && current.phase == Phase.Intro && next.phase == Phase.Loop && next.activity == current.activity;
             if (activity == Current && phase == CurrentPhase && leaving == Leaving && entering == EnteringLoop) return;
             (Current, CurrentPhase, Leaving, EnteringLoop) = (activity, phase, leaving, entering);
@@ -112,21 +110,16 @@ namespace SrdCompanion
             Changed.Invoke();
         }
 
-        // Loop の間だけに限らない。snack の Intro と Outro の体は、本を持つ姿勢（Motion002）なので、腕のレイヤーが無いと、
+        // Loop の間だけに限らない。snack の Intro と Outro の体は、本を持つ姿勢（Motion002）なので、上半身のレイヤーが無いと、
         // お菓子が開いた手から浮く。自前の秒数でフェードしないのは、体の遷移より先に 0 になると、本を持つ腕が見えるため。
-        void UpdateEatArm()
+        void UpdateUpperBody()
         {
-            if (eatRightLayer < 0 || eatLeftLayer < 0) return;
+            if (upperBodyLayer < 0) return;
             var weight = 0f;
-            foreach (var (a, w) in weights) if (a.HasEatArm) weight += w;
-            if (weight > 0f && animator.GetLayerWeight(eatRightLayer) == 0f)
-            {
-                // 手前で持つ姿勢（クリップの始め）から見せる。
-                animator.Play(AnimatorBuilderNames.EatRightLayerName, eatRightLayer, 0f);
-                animator.Play(AnimatorBuilderNames.EatLeftLayerName, eatLeftLayer, 0f);
-            }
-            animator.SetLayerWeight(eatRightLayer, weight);
-            animator.SetLayerWeight(eatLeftLayer, weight);
+            foreach (var (a, w) in weights) if (a.HasUpperBody) weight += w;
+            // 手前で持つ姿勢（クリップの始め）から見せる。
+            if (weight > 0f && animator.GetLayerWeight(upperBodyLayer) == 0f) animator.Play(AnimatorBuilderNames.UpperBodyLayerName, upperBodyLayer, 0f);
+            animator.SetLayerWeight(upperBodyLayer, weight);
         }
 
         // 遷移が別の遷移に割り込まれると、AnimatorTransitionInfo.normalizedTime は 0 から数え直され、遷移元と遷移先も替わる。

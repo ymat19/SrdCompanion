@@ -1140,12 +1140,12 @@ namespace SrdCompanion.Editor
                 // アクティビティのクリップは、立っている範囲に数えない。座る姿勢は椅子の上にあり、横になった姿勢は範囲が横に広がり、
                 // 既定の倍率が変わるため。家具のクリップ（同期レイヤーのモーション）と、AnimatorBuilder が Generated に作ったその複製も
                 // 数えない。Humanoid の曲線が無いクリップを SampleAnimation で当てると、アバターの最低点が -0.73 m になり、立ち姿が
-                // 箱の床から浮いた（ビルド 503）。腕だけのクリップ EatArm（Hips の曲線が無い）も同じで、Hips が原点に置かれ、最低点が -0.758 m になって、
-                // 範囲の高さが 1.552 m から 2.276 m に増えた（30bffb5 のあと）。食べる腕のレイヤーのクリップ（eatArm、eatLeftArm）も数えない。
+                // 箱の床から浮いた（ビルド 503）。上半身だけのクリップ（Hips の曲線が無い。snack の食べる動き）も同じで、Hips が原点に置かれ、最低点が -0.758 m になって、
+                // 範囲の高さが 1.552 m から 2.276 m に増えた（30bffb5 のあと）。上半身のレイヤーのクリップ（upperBody）も数えない。
                 var skipClips = profile.Sequences.SelectMany(a => new[] { a.IntroClip, a.loop, a.OutroClip }).Distinct()
                     .Select(AnimatorBuilder.Load)
                     .Concat(AnimatorBuilder.ActivityClips(settings.Controller))
-                    .Concat(profile.Sequences.Where(a => a.HasEatArm).SelectMany(a => new[] { a.eatArm, a.eatLeftArm }).Select(AnimatorBuilder.Load))
+                    .Concat(profile.Sequences.Where(a => a.HasUpperBody).SelectMany(a => a.snack.kinds).Select(k => AnimatorBuilder.Load(k.upperBody)))
                     .Concat(settings.Controller.animationClips.Where(c => !c.isHumanMotion))
                     .ToArray();
                 foreach (var seated in profile.Sequences.Where(a => a.seated))

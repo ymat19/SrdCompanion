@@ -131,12 +131,8 @@ namespace SrdCompanion
             // 食べるお菓子（SnackBite）の設定。JSON に無いアクティビティも、既定の値の実体を持つので、HasSnack で見分ける。
             public Snack snack;
             public bool HasSnack => snack != null && snack.bites > 0;
-            // アクティビティの間、右腕と右手の指（eatArm）と、左腕と左手の指（eatLeftArm）を、別のクリップにするレイヤー（AnimatorBuilder.AddEatArmLayers。
-            // 重みは AvatarActivity が決める）。体は Loop のクリップのままで、腕だけを替える。eatArmSource は読む人のための欄。
-            public string eatArm;
-            public string eatLeftArm;
-            public string eatArmSource;
-            public bool HasEatArm => HasSequence && !string.IsNullOrEmpty(eatArm) && !string.IsNullOrEmpty(eatLeftArm);
+            // アクティビティの間、上半身を、お菓子の種類ごとのクリップ（SnackKind.upperBody）にするか（AnimatorBuilder.AddUpperBodyLayer）。
+            public bool HasUpperBody => HasSequence && HasSnack && snack.kinds.All(k => !string.IsNullOrEmpty(k.upperBody));
 
             public bool HasSequence => !string.IsNullOrEmpty(loop);
             public string IntroClip => string.IsNullOrEmpty(intro) ? loop : intro;
@@ -245,6 +241,8 @@ namespace SrdCompanion
             public string refill;
             public SnackKind[] kinds = Array.Empty<SnackKind>();
             public string source;
+            // SnackKind.upperBody の出典（読む人のための欄）。
+            public string upperBodySource;
         }
 
         [Serializable]
@@ -257,6 +255,9 @@ namespace SrdCompanion
             public string receiver;
             public float radius;
             public float height;
+            // 食べる動きのクリップ（背骨、首、頭、両腕、指、口と目の BlendShape）。種類ごとに分けるのは、大きさと形が違い、同じ手の位置では、
+            // 小さいお菓子が口に届かないため。
+            public string upperBody;
         }
 
         [Serializable]

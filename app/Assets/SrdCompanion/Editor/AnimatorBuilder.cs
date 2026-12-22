@@ -118,7 +118,7 @@ namespace SrdCompanion.Editor
             AddPropLayer(controller, sequences.Where(s => s.activity.HasProp).ToArray());
             AddFacialLayer(controller, sequences.Where(s => s.activity.HasFacial).ToArray());
             AddDozeLayer(controller, profile.doze);
-            AddEatArmLayers(controller, profile.Sequences.Where(s => s.HasEatArm).ToArray());
+            AddUpperBodyLayer(controller, profile.Sequences.Where(s => s.HasUpperBody).ToArray());
 
             Debug.Log($"[AnimatorBuilder] 立っている待機 {profile.Stand.clips.Length}、アクティビティ {string.Join("、", profile.Sequences.Select(a => a.id))}、身振り {profile.gestures.Length}（加算 {profile.gestures.Count(g => g.layer)}）");
             return controller;
@@ -394,34 +394,34 @@ namespace SrdCompanion.Editor
             Debug.Log($"[AnimatorBuilder] うとうとのレイヤー {DozeLayerName}（レイヤー {controller.layers.Length - 1}）");
         }
 
-        // 食べる腕のレイヤー。体（幹と脚）は、ベースのレイヤーの Loop のクリップ（座る）のままで、右腕と右手の指を eatArm、左腕と左手の指を
-        // eatLeftArm にする。VRSuya の Drinking の体のクリップは、立って歩き、頭を垂らしてふらつく（Item 88）ので、snack では使わない。
-        // 重みは AvatarActivity が決める。Write Defaults は切り、重みが 0 の間は何も書かない。AvatarMask は、
-        // AddDozeLayer と同じく new AvatarMask() から作り、Humanoid の部位を腕と指だけ有効にする。
-        static void AddEatArmLayers(AnimatorController controller, AvatarProfile.Activity[] activities)
+        // 上半身のレイヤー。脚と腰は、ベースのレイヤーの Loop のクリップ（座る）のままで、背骨、首、頭、両腕、指と、顔のメッシュの BlendShape を
+        // お菓子の種類ごとのクリップ（snack.kinds の upperBody）にする。VRSuya の Drinking の体のクリップは、立って歩き、頭を垂らしてふらつく（Item 88）ので、snack では使わない。
+        // 腕だけのレイヤーにしないのは、人は、かじるときに頭と背骨を食べ物へ近づけるため（腕だけを動かすと、止まった顔に手が当たる）。
+        // 重みは AvatarActivity が決める。Write Defaults は切り、重みが 0 の間は何も書かない。
+        static void AddUpperBodyLayer(AnimatorController controller, AvatarProfile.Activity[] activities)
         {
             if (activities.Length == 0) return;
-            if (activities.Length > 1) throw new InvalidOperationException("eatArm のレイヤーは、1 つのアクティビティだけに対応する");
-            var activity = activities[0];
-            AddEatArmLayer(controller, AnimatorBuilderNames.EatRightLayerName, activity.eatArm, AvatarMaskBodyPart.RightArm, AvatarMaskBodyPart.RightFingers);
-            AddEatArmLayer(controller, AnimatorBuilderNames.EatLeftLayerName, activity.eatLeftArm, AvatarMaskBodyPart.LeftArm, AvatarMaskBodyPart.LeftFingers);
-        }
-
-        static void AddEatArmLayer(AnimatorController controller, string name, string clipPath, params AvatarMaskBodyPart[] parts)
-        {
-            var mask = new AvatarMask();
-            for (var part = AvatarMaskBodyPart.Root; part < AvatarMaskBodyPart.LastBodyPart; part++) mask.SetHumanoidBodyPartActive(part, parts.Contains(part));
-            var maskPath = $"{SceneBuilder.GeneratedDirectory}/{name.Replace(' ', '_')}.mask";
-            AssetDatabase.DeleteAsset(maskPath);
-            AssetDatabase.CreateAsset(mask, maskPath);
-            var machine = new AnimatorStateMachine { name = name, hideFlags = HideFlags.HideInHierarchy };
+            if (activities.Length > 1) throw new InvalidOperationException("upperBody のレイヤーは、1 つのアクティビティだけに対応する");
+            const string Name = AnimatorBuilderNames.UpperBodyLayerName;
+            controller.AddParameter(AnimatorBuilderNames.BiteParameter, AnimatorControllerParameterType.Float);
+            controller.AddParameter(AnimatorBuilderNames.EyesClosedParameter, AnimatorControllerParameterType.Float);
+            controller.AddParameter(AnimatorBuilderNames.SnackKindParameter, AnimatorControllerParameterType.Float);
+            var mask = BodyMask($"{SceneBuilder.GeneratedDirectory}/{Name.Replace(' ', '_')}.mask");
+            foreach (var part in new[] { AvatarMaskBodyPart.Body, AvatarMaskBodyPart.Head, AvatarMaskBodyPart.LeftArm, AvatarMaskBodyPart.RightArm, AvatarMaskBodyPart.LeftFingers, AvatarMaskBodyPart.RightFingers })
+                mask.SetHumanoidBodyPartActive(part, true);
+            EditorUtility.SetDirty(mask);
+            var machine = new AnimatorStateMachine { name = Name, hideFlags = HideFlags.HideInHierarchy };
             AssetDatabase.AddObjectToAsset(machine, controller);
-            var state = machine.AddState(name);
+            var state = machine.AddState(Name);
             state.writeDefaultValues = false;
-            state.motion = Load(clipPath);
+            var tree = new BlendTree { name = Name, hideFlags = HideFlags.HideInHierarchy, blendType = BlendTreeType.Simple1D, blendParameter = AnimatorBuilderNames.SnackKindParameter, useAutomaticThresholds = false };
+            AssetDatabase.AddObjectToAsset(tree, controller);
+            var kinds = activities[0].snack.kinds;
+            for (var i = 0; i < kinds.Length; i++) tree.AddChild(Load(kinds[i].upperBody), i);
+            state.motion = tree;
             machine.defaultState = state;
-            controller.AddLayer(new AnimatorControllerLayer { name = name, defaultWeight = 0f, avatarMask = mask, stateMachine = machine });
-            Debug.Log($"[AnimatorBuilder] 食べる腕のレイヤー {name}（レイヤー {controller.layers.Length - 1}）: {state.motion.name}");
+            controller.AddLayer(new AnimatorControllerLayer { name = Name, defaultWeight = 0f, avatarMask = mask, stateMachine = machine });
+            Debug.Log($"[AnimatorBuilder] 上半身のレイヤー {Name}（レイヤー {controller.layers.Length - 1}）: {string.Join("、", kinds.Select(k => k.name))}");
         }
 
         static AnimationClip BodyOnlyCopy(AnimationClip clip)

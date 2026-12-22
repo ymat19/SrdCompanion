@@ -392,9 +392,6 @@
       "introObject": "Assets/VRSuya/AFK/Animation/Drinking/VRSuya_AFK_Drinking_Loop_Object.anim",
       "loopObject": "Assets/VRSuya/AFK/Animation/Drinking/VRSuya_AFK_Drinking_Loop_Object.anim",
       "outroObject": "Assets/VRSuya/AFK/Animation/Drinking/VRSuya_AFK_Drinking_Loop_Object.anim",
-      "eatArm": "Assets/SrdCompanion/Avatars/EatArm.anim",
-      "eatLeftArm": "Assets/SrdCompanion/Avatars/EatArm.anim",
-      "eatArmSource": "体（幹と脚）は read_sit と同じ Motion002（ベッドの端に座る）。VRSuya の Drinking の体のクリップは、立って歩き、頭を最大 110 度垂らしてふらつき、お菓子が口に届かないので使わない（Item 88）。両腕と両手の指は EatArm.anim（4 秒でループ。右手は、肘を約 90 度に曲げて胸の前で持ち、口元へ運ぶ。左手は左の太ももに置く）。無料の素材に、IMERIS で肘が上がらず、袖が口を隠さない食べる動作が無かったので、座る体の上で Final IK の LimbIK を解いて作った自前のクリップで、値を変えるときは、座る体の上で解き直す。左腕を Motion002 のままにすると、本を持つ姿勢なので、本の無い snack では手が浮く。立つ待機の AGIA_Idle_calm_02_hands_on_front にすると、座る体では肘が伸びきり、手が腹に埋まる",
       "objectRenames": [{ "from": "Drinking/RightHand/Object", "to": "Sweets" }],
       "prefab": "Assets/ChanmayuKobo/Gimmick_Sweets/Gimmick_Sweets.prefab",
       "props": ["Sweets"],
@@ -430,12 +427,13 @@
         ],
         "refill": "Assets/ChanmayuKobo/Gimmick_Sweets/Animation/Gimmick_Sweets_Refill.anim",
         "kinds": [
-          { "name": "Donut", "clip": "Assets/ChanmayuKobo/Gimmick_Sweets/Animation/Gimmick_Sweets_Kind_Donut.anim", "receiver": "Recv_Donut", "radius": 0.03, "height": 0.118 },
-          { "name": "Cookie", "clip": "Assets/ChanmayuKobo/Gimmick_Sweets/Animation/Gimmick_Sweets_Kind_Cookie.anim", "receiver": "Recv_Cookie", "radius": 0.026, "height": 0.094 },
-          { "name": "Candy", "clip": "Assets/ChanmayuKobo/Gimmick_Sweets/Animation/Gimmick_Sweets_Kind_Candy.anim", "receiver": "Recv_Candy", "radius": 0.026, "height": 0.098 },
-          { "name": "Daifuku", "clip": "Assets/ChanmayuKobo/Gimmick_Sweets/Animation/Gimmick_Sweets_Kind_Daifuku.anim", "receiver": "Recv_Daifuku", "radius": 0.028, "height": 0.09 },
-          { "name": "Banana", "clip": "Assets/ChanmayuKobo/Gimmick_Sweets/Animation/Gimmick_Sweets_Kind_Banana.anim", "receiver": "Recv_Banana", "radius": 0.019, "height": 0.153 }
+          { "name": "Donut", "clip": "Assets/ChanmayuKobo/Gimmick_Sweets/Animation/Gimmick_Sweets_Kind_Donut.anim", "receiver": "Recv_Donut", "radius": 0.03, "height": 0.118, "upperBody": "Assets/SrdCompanion/Avatars/SnackEat_Donut.anim" },
+          { "name": "Cookie", "clip": "Assets/ChanmayuKobo/Gimmick_Sweets/Animation/Gimmick_Sweets_Kind_Cookie.anim", "receiver": "Recv_Cookie", "radius": 0.026, "height": 0.094, "upperBody": "Assets/SrdCompanion/Avatars/SnackEat_Cookie.anim" },
+          { "name": "Candy", "clip": "Assets/ChanmayuKobo/Gimmick_Sweets/Animation/Gimmick_Sweets_Kind_Candy.anim", "receiver": "Recv_Candy", "radius": 0.026, "height": 0.098, "upperBody": "Assets/SrdCompanion/Avatars/SnackEat_Candy.anim" },
+          { "name": "Daifuku", "clip": "Assets/ChanmayuKobo/Gimmick_Sweets/Animation/Gimmick_Sweets_Kind_Daifuku.anim", "receiver": "Recv_Daifuku", "radius": 0.028, "height": 0.09, "upperBody": "Assets/SrdCompanion/Avatars/SnackEat_Daifuku.anim" },
+          { "name": "Banana", "clip": "Assets/ChanmayuKobo/Gimmick_Sweets/Animation/Gimmick_Sweets_Kind_Banana.anim", "receiver": "Recv_Banana", "radius": 0.019, "height": 0.153, "upperBody": "Assets/SrdCompanion/Avatars/SnackEat_Banana.anim" }
         ],
+        "upperBodySource": "自作。食べる動きの時間の変わり方（手の上げ下げ、頭のうなずき、体の前傾）は、CMU Graphics Lab Motion Capture Database の 79_15（人が立って両手でサンドイッチを 3 口食べる記録）から取り、手の位置と向き、指、口と目の BlendShape は、IMERIS の寸法に合わせて振り付け、座る姿勢（Motion002）の上で IK で解いた。1 周 16 秒で 3 口。79_15 をそのまま使わないのは、立って両手で持つ動きのため。購入済みのモーションには、座って片手で物を食べるものが無い（VRSuya の Drinking は立って歩く）",
         "source": "Gimmick_Sweets.prefab の VRC Contact Sender（Mouth。半径 0.032 m）と Receiver（Recv_*。カプセル。半径と高さは種類ごとの値）、README の 0.5 秒、3 段、3 秒。mouth は、GmkFit.Retarget を IMERIS.vrm に当てた Mouth のノード（骨 10 は Head）の位置を、VRM の Head の座標に直した値（IMERIS の VRM に VRC Avatar Descriptor の View Position が無いので、骨から合わせた）"
       },
       "transitions": {

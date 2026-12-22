@@ -63,6 +63,7 @@ namespace SrdCompanion
         AvatarProfile.Activity def;
         Transform prop;
         Transform mouth;
+        Animator animator;
         Kind kind;
         int stage;
         float nextBiteAt;
@@ -75,7 +76,8 @@ namespace SrdCompanion
             def = AvatarProfile.Parse(profile.text).Sequences.FirstOrDefault(a => a.HasSnack);
             if (def == null) return;
             prop = avatar.transform.Find(def.props[0]);
-            var head = avatar.GetComponent<Animator>().GetBoneTransform(HumanBodyBones.Head);
+            animator = avatar.GetComponent<Animator>();
+            var head = animator.GetBoneTransform(HumanBodyBones.Head);
             if (prop == null || head == null)
             {
                 Debug.LogWarning($"[SnackBite] お菓子の木 {def.props[0]} か Head が無い");
@@ -96,7 +98,9 @@ namespace SrdCompanion
             if (now && !eating)
             {
                 // アクティビティに入るたびに、5 種から 1 つを引く（付属のメニューの「お菓子」に当たる）。
-                kind = kinds[UnityEngine.Random.Range(0, kinds.Length)];
+                var index = UnityEngine.Random.Range(0, kinds.Length);
+                kind = kinds[index];
+                animator.SetFloat(AnimatorBuilderNames.SnackKindParameter, index);
                 stage = 0;
                 refillAt = 0f;
                 nextBiteAt = 0f;
@@ -122,7 +126,9 @@ namespace SrdCompanion
                 Debug.Log($"[SnackBite] {kind.name} のおかわり");
                 return;
             }
-            if (now < nextBiteAt || !Touching()) return;
+            // 触れている間 0.5 秒ごとに減らすと、口を閉じる前や、手が止まっている間に、お菓子が消えていく。口に触れていて、かつ、
+            // 上半身のクリップが口を閉じる瞬間（BiteParameter）に、1 口だけ進める。
+            if (now < nextBiteAt || animator.GetFloat(AnimatorBuilderNames.BiteParameter) < 0.5f || !Touching()) return;
             stage++;
             nextBiteAt = now + def.snack.biteInterval;
             Apply(stages[stage]);
