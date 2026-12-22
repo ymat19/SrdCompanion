@@ -256,6 +256,11 @@ namespace SrdCompanion
             public string receiver;
             public float radius;
             public float height;
+            // 持ち方。constraints の RightHand の Offset（付属の握り方）に掛ける回転（度）と、足す位置（m。どちらも RightHand の座標）。
+            public Vector3 holdRotation;
+            public Vector3 holdPosition;
+            // かけらのテクスチャー（Gimmick_Sweets_Crumbs*。2 × 2）のコマ。0 = 茶、1 = 焦げ茶、2 = 桃、3 = 白。
+            public int crumbFrame;
             // 食べる動きのクリップ（背骨、首、頭、両腕、指、口と目の BlendShape）。種類ごとに分けるのは、大きさと形が違い、同じ手の位置では、
             // 小さいお菓子が口に届かないため。
             public string upperBody;

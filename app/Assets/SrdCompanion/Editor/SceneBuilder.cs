@@ -1012,6 +1012,14 @@ namespace SrdCompanion.Editor
             material.SetColor("_Shadow2ndColor", new Color(0.82f, 0.78f, 0.80f));
             AssetDatabase.CreateAsset(material, GeneratedDirectory + "/Snack.mat");
             renderer.sharedMaterial = material;
+            // 付属のかけら（Particles/Standard Unlit）は光を受けず、夜の部屋で光る粒に見える。Particles/Standard Surface は、奥からの光で昼に黒い粒になる。
+            // お菓子の本体や肌と同じ明るさになるよう、同じ lilToon にする。
+            foreach (var crumbs in prop.GetComponentsInChildren<ParticleSystemRenderer>(true))
+            {
+                var toon = new Material(Shader.Find("Hidden/lilToonCutout")) { mainTexture = crumbs.sharedMaterial.mainTexture };
+                AssetDatabase.CreateAsset(toon, $"{GeneratedDirectory}/{crumbs.sharedMaterial.name}.mat");
+                crumbs.sharedMaterial = toon;
+            }
         }
 
         // 付属のメッシュは、最後の 1 口のあと、かじり跡の間の塊が細い首だけで本体に残り、宙に浮いた破片に見える。付属のクリップが動かす骨に

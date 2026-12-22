@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using UnityEngine;
+using UnityEngine.Animations;
 
 namespace SrdCompanion
 {
@@ -69,6 +70,7 @@ namespace SrdCompanion
         float nextBiteAt;
         float refillAt;
         bool eating;
+        bool biting;
 
         // AvatarBootstrap.AvatarReady から受ける。
         public void Setup(GameObject avatar)
@@ -104,6 +106,8 @@ namespace SrdCompanion
                 stage = 0;
                 refillAt = 0f;
                 nextBiteAt = 0f;
+                biting = false;
+                Hold(def.snack.kinds[index]);
                 Apply(kind.form);
                 Apply(stages[0]);
                 Debug.Log($"[SnackBite] {kind.name} を始める");
@@ -126,13 +130,40 @@ namespace SrdCompanion
                 Debug.Log($"[SnackBite] {kind.name} のおかわり");
                 return;
             }
-            // 触れている間 0.5 秒ごとに減らすと、口を閉じる前や、手が止まっている間に、お菓子が消えていく。口に触れていて、かつ、
-            // 上半身のクリップが口を閉じる瞬間（BiteParameter）に、1 口だけ進める。
-            if (now < nextBiteAt || animator.GetFloat(AnimatorBuilderNames.BiteParameter) < 0.5f || !Touching()) return;
+            // 付属のクリップのように、触れた瞬間に塊を消すと、口の外に見えている分まで一度に消え、口を閉じる前や、手が止まっている間にも減る。
+            // 口に触れたあと、上半身のクリップの BiteParameter（0 から 1。口の閉じ方に合わせてある）の割合だけ塊を縮め、1 で次の段にする。
+            var bitten = animator.GetFloat(AnimatorBuilderNames.BiteParameter);
+            if (!biting)
+            {
+                if (now < nextBiteAt || bitten < 0.01f || bitten > 0.9f || !Touching()) return;
+                biting = true;
+            }
+            if (bitten < 0.99f)
+            {
+                Shrink(stages[stage], stages[stage + 1], bitten);
+                return;
+            }
+            biting = false;
             stage++;
             nextBiteAt = now + def.snack.biteInterval;
             Apply(stages[stage]);
             Debug.Log($"[SnackBite] {kind.name} を {stage} 口かじった");
+        }
+
+        // 付属の位置は、棒を握るこぶしに合わせてあり、小さいクッキーと大福は、口元で手の陰に隠れる。種類ごとの持ち方（SnackKind.hold*）へ動かす。
+        void Hold(AvatarProfile.SnackKind hold)
+        {
+            var constraint = prop.GetComponent<ParentConstraint>();
+            var source = def.constraints.First(c => c.path == def.props[0]);
+            var turn = Quaternion.Euler(hold.holdRotation);
+            constraint.SetTranslationOffset(0, turn * source.positionOffset + hold.holdPosition);
+            constraint.SetRotationOffset(0, (turn * Quaternion.Euler(source.rotationOffset)).eulerAngles);
+            // 付属のかけらは、どの種類でも 4 色を混ぜて出し、焦げ茶の粒が肌の上でほくろに見える。種類に合う 1 色だけにする。
+            foreach (var crumbs in prop.GetComponentsInChildren<ParticleSystem>(true))
+            {
+                var sheet = crumbs.textureSheetAnimation;
+                sheet.startFrame = (hold.crumbFrame + 0.5f) / (sheet.numTilesX * sheet.numTilesY);
+            }
         }
 
         // 口（球）と、受け側（カプセル）が触れているか。半径と高さは、お菓子の木の大きさ（GmkFit が背の高さの比で当てた値）を掛ける。
@@ -150,23 +181,35 @@ namespace SrdCompanion
             return Vector3.Distance(mouth.position, nearest) < radius + def.snack.senderRadius * def.snack.scale;
         }
 
+        void Shrink(Form from, Form to, float amount)
+        {
+            foreach (var track in to.tracks)
+            {
+                if (track.property == Property.Active) continue;
+                var start = from.tracks.First(t => t.path == track.path && t.property == track.property);
+                if (start.value != track.value) Put(track, Mathf.Lerp(start.value, track.value, amount));
+            }
+        }
+
         void Apply(Form form)
         {
-            foreach (var track in form.tracks)
+            foreach (var track in form.tracks) Put(track, track.value);
+        }
+
+        void Put(Track track, float value)
+        {
+            var node = track.path.Length == 0 ? prop : prop.Find(track.path);
+            if (node == null) return;
+            if (track.property == Property.Active)
             {
-                var node = track.path.Length == 0 ? prop : prop.Find(track.path);
-                if (node == null) continue;
-                if (track.property == Property.Active)
-                {
-                    node.gameObject.SetActive(track.value > 0.5f);
-                    continue;
-                }
-                var scale = node.localScale;
-                if (track.property == Property.ScaleX) scale.x = track.value;
-                else if (track.property == Property.ScaleY) scale.y = track.value;
-                else scale.z = track.value;
-                node.localScale = scale;
+                node.gameObject.SetActive(value > 0.5f);
+                return;
             }
+            var scale = node.localScale;
+            if (track.property == Property.ScaleX) scale.x = value;
+            else if (track.property == Property.ScaleY) scale.y = value;
+            else scale.z = value;
+            node.localScale = scale;
         }
     }
 }
