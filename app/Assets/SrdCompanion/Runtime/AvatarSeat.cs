@@ -82,9 +82,9 @@ namespace SrdCompanion
                 constraint.weight = weight;
                 WriteRoot(weight);
             }
-            // 座面の Collider は、座ってタイピングしている Loop の間だけ足す。Intro と Outro の間は、VRSuya の家具のクリップが椅子を
-            // 動かす。
-            var wantCollider = seated && activity.Current.seated && activity.CurrentPhase == AvatarActivity.Phase.Loop;
+            // 座面の Collider は、Loop だけでなく、Intro と Outro の間も足す。座る途中でカーディガンの裾が座面の下へ入ると、Loop で足しても
+            // 上へ戻らず、座面を貫いたままになる。Collider は椅子の子なので、家具のクリップが椅子を動かしても、座面についていく。
+            var wantCollider = seated && activity.Current.seated;
             if (wantCollider != colliderOn) SetSeatCollider(wantCollider);
         }
 
@@ -128,7 +128,7 @@ namespace SrdCompanion
             seated = true;
         }
 
-        // 座っている Loop の間だけ、座面の Collider を SpringBone に足す。UniVRM 0.x は、無効な GameObject の ColliderGroup も数える
+        // 座っている間だけ、座面の Collider を SpringBone に足す。UniVRM 0.x は、無効な GameObject の ColliderGroup も数える
         // （SpringBoneSystem が group の null だけを見る）。家具を立っている位置に重ねて置くので、足したままだと、立っている間に
         // スカートが座面に当たる。
         void SetSeatCollider(bool on)

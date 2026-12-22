@@ -157,13 +157,14 @@ namespace SrdCompanion.Editor
                     ApplyIntroActiveStates(prop, root, withProp);
                     if (withProp.seated)
                     {
-                        AddSeatCollider(prop);
                         Set(seat, ("workProp", prop.transform));
                         // 机と椅子は、VRSuya の黒いスチール管のメッシュを、寝室のオークの家具に合わせて作ったものに替える。天板と座面の外形は
-                        // VRSuya と同じで、家具のクリップは Transform だけを動かすので、手と腰の位置は変わらない。座面の Collider は、
-                        // 服の揺れ方が変わらないよう、替える前のメッシュから作る。
+                        // VRSuya と同じで、家具のクリップは Transform だけを動かすので、手と腰の位置は変わらない。
                         ReplaceMesh(prop, "Desk", "Desk");
                         ReplaceMesh(prop, "Chair", "Stool");
+                        // VRSuya の椅子は、座面の高さをブレンドシェイプで下げているので、メッシュの頂点から Collider を作ると、描かれる座面より
+                        // 高くなる。ブレンドシェイプの無い、替えたあとのメッシュから作る。
+                        AddSeatCollider(prop);
                     }
                     if (withProp.introScales) ApplyIntroScales(prop, root, withProp);
                 }
@@ -1040,10 +1041,11 @@ namespace SrdCompanion.Editor
             // 骨の無い SkinnedMeshRenderer の頂点は、Renderer の Transform の座標である。
             var points = chair.sharedMesh.vertices.Select(chair.transform.TransformPoint).ToArray();
             var top = points.Max(p => p.y);
-            var upper = points.Where(p => p.y > top - 0.01f).ToArray();
-            var axis = new Vector3(upper.Average(p => p.x), 0f, upper.Average(p => p.z));
+            // 座面は前後に傾いているので、最も高い所の平均を軸にすると、片側へ寄る。上部の外形の中心を軸にする。
+            var upper = points.Where(p => p.y > top - 0.1f).ToArray();
+            var axis = new Vector3((upper.Min(p => p.x) + upper.Max(p => p.x)) / 2f, 0f, (upper.Min(p => p.z) + upper.Max(p => p.z)) / 2f);
             float Radial(Vector3 p) => Vector2.Distance(new Vector2(p.x, p.z), new Vector2(axis.x, axis.z));
-            var seatRadius = points.Where(p => p.y > top - 0.1f).Max(Radial);
+            var seatRadius = upper.Max(Radial);
             var rim = points.Where(p => Radial(p) > seatRadius * 0.95f).ToArray();
             var thickness = top - rim.Min(p => p.y);
             var radius = thickness / 2f;
@@ -1051,9 +1053,11 @@ namespace SrdCompanion.Editor
             var group = new GameObject("SeatCollider") { layer = afk.layer }.transform;
             group.SetParent(chair.transform, false);
             var scale = Mathf.Max(group.lossyScale.x, group.lossyScale.y, group.lossyScale.z);
-            for (var x = -seatRadius; x <= seatRadius; x += radius)
-                for (var z = -seatRadius; z <= seatRadius; z += radius)
+            var steps = Mathf.FloorToInt(seatRadius / radius);
+            for (var i = -steps; i <= steps; i++)
+                for (var j = -steps; j <= steps; j++)
                 {
+                    var (x, z) = (i * radius, j * radius);
                     if (new Vector2(x, z).magnitude > seatRadius - radius * 0.5f) continue;
                     // 座面は中央が盛り上がっているので、球の上端を、その位置の座面の上面（近くの頂点の最も高い点）に合わせる。
                     var at = new Vector2(axis.x + x, axis.z + z);
