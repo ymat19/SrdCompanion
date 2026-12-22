@@ -447,16 +447,23 @@ final class SrdSpeech: @unchecked Sendable {
     // 場合は、次の didBecomeActive で有効にし直す。メインスレッドだけが触る。
     private enum InterruptionState { case none, ongoing }
     private var interruption = InterruptionState.none
-    // 入力の値がちょうど 0 のまま続いた秒数。lock の中で触る（Item 92）。
+    // 入力の値がちょうど 0 のまま続いた秒数と、0 でない値が続いた秒数。以下の 3 つは lock の中で触る（Item 92）。
     private var zeroInputSeconds: Double = 0
-    // reopenInputIfZero が入力を開き直した回数。音が戻ったら 0 に戻す。以下の 3 つは、メインスレッドだけが触る。
+    private var soundInputSeconds: Double = 0
+    // voice processing が有効な経路か。無音を 0 で渡すことがあるので、0 を故障とみなさない。
+    private var voiceProcessingActive = false
+    // reopenInputIfZero が入力を開き直した回数。音が戻ったら 0 に戻す。以下の 2 つは、メインスレッドだけが触る。
     private var zeroInputAttempts = 0
-    private var nextZeroInputAttemptAt: TimeInterval = 0
     // この時刻までは、止まっているエンジンを開始しない。
     private var engineHoldUntil: TimeInterval = 0
-    // 正常な入力は、静かな部屋でも peak が -55 dBFS ほどあり、0 が 1 秒続いたことは無い（12-21 の obsLevel 938 行）。
-    private static let zeroInputLimitSeconds: Double = 1
-    private static let inputCloseSeconds: TimeInterval = 1
+    // 正常な入力は、静かな部屋でも peak が -55 dBFS ほどある。ELF-MN1 を接続した直後は、0 が約 1.7 秒続いてから、開き直さずに
+    // 音が入った回がある（ビルド 591）ので、それより長くする。
+    private static let zeroInputLimitSeconds: Double = 2
+    // 閉じていた USBAudio を開いた直後は、iOS がエンジンを止めるまでの 0.2〜1 秒だけ音が入り、開始し直すと 0 になる
+    // （ビルド 591、646、648）ので、それより長く続いたら、音が戻ったとみなす。
+    private static let soundReturnedSeconds: Double = 3
+    // 開き直す前に、入力を閉じておく秒（1 回目、2 回目、…。最後の値を繰り返す）。
+    private static let inputCloseSeconds: [TimeInterval] = [1, 15, 30, 60]
     // 有効にできなかった理由が前と同じなら、250ms ごとに同じ行を出さない。メインスレッドだけが触る。
     private var lastSessionProblem: String?
     // カテゴリを設定し直したときの、設定前のカテゴリと結果。前の行と同じなら、行を出さない。didBecomeActive で nil に戻す。
@@ -660,6 +667,7 @@ final class SrdSpeech: @unchecked Sendable {
         }
         lock.lock()
         let active = listening
+        voiceProcessingActive = node.isVoiceProcessingEnabled
         lock.unlock()
         // 聞き取りを止めている間にエンジンを付け直しても（前面に戻ったときなど）、止めていることは変わらない。
         emit(NativeEvent(kind: "engine", text: "付け直した（\(reason)）", engineRunning: true))
@@ -667,41 +675,43 @@ final class SrdSpeech: @unchecked Sendable {
     }
 
     // エンジンは動いているのに、iOS が 0 のサンプルだけを渡し続けるとき、入力を閉じてから開き直す（Item 92）。ELF-MN1 の
-    // USBAudio で、経路の変更（理由 8）の直後に開始し直したあと、この状態になった（ビルド 573、574、591、644、646）。エラーも通知も
-    // 来ないので、値で判定する。Apple の文書に、この状態の検出や回復の方法は見つからなかった（Developer Forums の 836510 に同じ報告がある）。
-    // 同じエンジンをすぐに開始し直さず、作り直して inputCloseSeconds だけ閉じておくのは、646 で、閉じていた入力を開いた直後は
-    // 音が入り、10 ms 以内に開始し直したあとが 0 だったため。偶数回目は、カテゴリも playback に変えて、経路から入力を外す
-    // （playAndRecord へは、次の開始の repairCategoryIfChanged が戻す）。setActive(false) を使わないのは、Unity の音声の出力も
-    // 同じセッションを使っていて、返答の声が止まりうるため。どの方法で戻るかは実機で未確認なので、回数と方法をログに出す。
+    // USBAudio で、経路の変更（理由 8）の直後に開始し直したあと、この状態になる（ビルド 573、574、591、644、646、648）。エラーも
+    // 通知も来ないので、値で判定する。Apple の文書に、この状態の検出や回復の方法は見つからなかった（Developer Forums の 836510 に
+    // 同じ報告がある）。
+    // 1 回目は、1 秒だけ閉じる。648 で、ELF-MN1 を挿し直したあとの 0 は、これで音が戻った。
+    // 2 回目からは、カテゴリを playback に変えて経路から入力を外し、15 秒以上閉じる（playAndRecord へは、次の開始の
+    // repairCategoryIfChanged が戻す）。0 が続く時期でも、バックグラウンドで約 13 秒以上閉じたあとは、開いた直後に音が入った
+    // （646、648）。1.1 秒と 1.3 秒では 0 のままだった（648）。閉じておく秒数で戻るというのは仮説で、実機で未確認。
+    // iPad の内蔵マイクに切り替えないのは、利用者が ELF-MN1 の中のキャラクターに向かって話すため（オーナーの決定）。
+    // setActive(false) を使わないのは、Unity の音声の出力も同じセッションを使っていて、返答の声が止まりうるため。
     private func reopenInputIfZero() {
         guard UIApplication.shared.applicationState == .active, sessionActive, interruption == .none, engine.isRunning else { return }
         lock.lock()
         let zeroSeconds = zeroInputSeconds
+        let soundSeconds = soundInputSeconds
         let replyPlaying = replyPlayingSince != nil
         lock.unlock()
         let session = AVAudioSession.sharedInstance()
         let now = ProcessInfo.processInfo.systemUptime
-        if zeroSeconds == 0 {
-            // 開始し直した直後の一瞬だけ音が入ることがあるので、次の試行の時刻まで 0 が無ければ、戻ったとみなす。
-            if zeroInputAttempts > 0, now >= nextZeroInputAttemptAt {
-                emit(NativeEvent(kind: "engine", text: "入力に音が戻った（開き直した回数 \(zeroInputAttempts)）: \(Self.describe(session))", engineRunning: true))
-                zeroInputAttempts = 0
-            }
+        if zeroInputAttempts > 0, soundSeconds >= Self.soundReturnedSeconds {
+            emit(NativeEvent(kind: "engine", text: "入力に音が戻った（開き直した回数 \(zeroInputAttempts)、音が続いた \(Self.seconds(soundSeconds)) 秒）: \(Self.describe(session))", engineRunning: true))
+            zeroInputAttempts = 0
             return
         }
-        guard zeroSeconds >= Self.zeroInputLimitSeconds, now >= nextZeroInputAttemptAt, !engine.inputNode.isVoiceProcessingEnabled else { return }
-        let changesCategory = zeroInputAttempts % 2 == 1
+        guard zeroSeconds >= Self.zeroInputLimitSeconds, !engine.inputNode.isVoiceProcessingEnabled else { return }
+        let changesCategory = zeroInputAttempts > 0
         // カテゴリの変更は、鳴っている返答の声を途切れさせうるので、鳴り終わるのを待つ。
         guard !changesCategory || !replyPlaying else { return }
+        let closeSeconds = Self.inputCloseSeconds[min(zeroInputAttempts, Self.inputCloseSeconds.count - 1)]
         zeroInputAttempts += 1
-        nextZeroInputAttemptAt = now + min(60, 4 * pow(2, Double(min(zeroInputAttempts, 5) - 1)))
-        engineHoldUntil = now + Self.inputCloseSeconds
+        engineHoldUntil = now + closeSeconds
         engine.inputNode.removeTap(onBus: 0)
         engine.stop()
         engine = AVAudioEngine()
         observeConfigurationChange(session)
         lock.lock()
         zeroInputSeconds = 0
+        soundInputSeconds = 0
         lock.unlock()
         var method = "エンジンを作り直す"
         if changesCategory {
@@ -712,7 +722,7 @@ final class SrdSpeech: @unchecked Sendable {
                 method = "エンジンを作り直す（カテゴリを変えられなかった: \(error)）"
             }
         }
-        emit(NativeEvent(kind: "engine", text: "入力が 0 のサンプルだけになった（\(Self.seconds(zeroSeconds)) 秒）。\(method)（\(zeroInputAttempts) 回目）: \(Self.describe(session))", engineRunning: false))
+        emit(NativeEvent(kind: "engine", text: "入力が 0 のサンプルだけになった（\(Self.seconds(zeroSeconds)) 秒）。\(method)（\(zeroInputAttempts) 回目、\(Int(closeSeconds)) 秒閉じる）: \(Self.describe(session))", engineRunning: false))
     }
 
     // エンジンが止まっているときに、カテゴリが playAndRecord でなければ、applyCategory で設定し直す。ビルド 460 では、
@@ -895,6 +905,8 @@ final class SrdSpeech: @unchecked Sendable {
                 // あると書いている。
                 self.interruption = .none
                 self.lastCategoryRepair = nil
+                // バックグラウンドにいる間も入力は閉じているので、さらに待たない。
+                self.engineHoldUntil = 0
                 _ = self.activateSession(session, "became active")
                 self.restartEngineIfStopped("became active")
             }
@@ -971,16 +983,15 @@ final class SrdSpeech: @unchecked Sendable {
             if change == .newDeviceAvailable || change == .oldDeviceUnavailable {
                 voiceDropReason = nil
                 voiceWaitStartedAt = nil
+                // ELF-MN1 のマイクは、USB を挿し直したあとに音が戻った（読んだ 5 回）ので、1 回目の方法からやり直す。
+                zeroInputAttempts = 0
+                engineHoldUntil = 0
             }
             // 有効にした経路から変わっても、エンジンが動き続けることがある（止まるかは機器と形式による）。付け直しは
             // 止まっているエンジンにしか働かないので、止めて、外す道を通す。
             let route = Self.voiceRoute(session)
             if route.settled, engine.isRunning, engine.inputNode.isVoiceProcessingEnabled, route.kind != voiceEnabledFor {
                 engine.stop()
-            }
-            // 0 から開き直している間は、経路の変更の直後に開始し直すと、また 0 になりうる（reopenInputIfZero）。
-            if zeroInputAttempts > 0, !engine.isRunning {
-                engineHoldUntil = ProcessInfo.processInfo.systemUptime + Self.inputCloseSeconds
             }
             MainActor.assumeIsolated {
                 self.restartEngineIfStopped("route changed (reason \(reason))")
@@ -1267,7 +1278,10 @@ final class SrdSpeech: @unchecked Sendable {
         // （startPipeline）と、順番が入れ替わらないようにするため。
         var tailNote: String?
         lock.lock()
-        zeroInputSeconds = bufferPeak == 0 ? zeroInputSeconds + Double(buffer.frameLength) / buffer.format.sampleRate : 0
+        let bufferSeconds = Double(buffer.frameLength) / buffer.format.sampleRate
+        zeroInputSeconds = bufferPeak == 0 ? zeroInputSeconds + bufferSeconds : 0
+        soundInputSeconds = bufferPeak == 0 ? 0 : soundInputSeconds + bufferSeconds
+        let inputIsZero = bufferPeak == 0 && !voiceProcessingActive
         let replyPlaying = replyPlayingSince != nil
         if replyPlayingSince != nil {
             replyPeak = max(replyPeak, bufferPeak)
@@ -1303,6 +1317,13 @@ final class SrdSpeech: @unchecked Sendable {
                         // setListening(false) と違い、区切る前の発話は破棄しない。
                         noteWithheld(item)
                         keepWithheldAudio(item)
+                    } else if inputIsZero {
+                        // SpeechAnalyzer は、0 のサンプルだけの音声からも 1〜6 文字を認識し、話していないのに発話として送っていた
+                        // （ビルド 646、648）。途中の発話があるときだけ、無音として渡して区切る。渡し直す音声（retained、pending）には残さない。
+                        if let pipeline, lastWordEnd != nil {
+                            pipeline.feed(item.buffer, startFrame: item.startFrame)
+                            pipelineFedEnd = item.startFrame + Int64(item.buffer.frameLength)
+                        }
                     } else if let pipeline {
                         pipeline.feed(item.buffer, startFrame: item.startFrame)
                         retained.append(item)
