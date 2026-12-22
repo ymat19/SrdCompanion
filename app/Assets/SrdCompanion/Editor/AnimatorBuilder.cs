@@ -378,7 +378,7 @@ namespace SrdCompanion.Editor
 
         // 食べる腕のレイヤー。体（幹と脚）は、ベースのレイヤーの Loop のクリップ（座る）のままで、右腕と右手の指を eatArm、左腕と左手の指を
         // eatLeftArm にする。VRSuya の Drinking の体のクリップは、立って歩き、頭を垂らしてふらつく（Item 88）ので、snack では使わない。
-        // 重みは AvatarActivity が、Loop の間だけ 1 にする。Write Defaults は切り、重みが 0 の間は何も書かない。AvatarMask は、
+        // 重みは AvatarActivity が決める。Write Defaults は切り、重みが 0 の間は何も書かない。AvatarMask は、
         // AddDozeLayer と同じく new AvatarMask() から作り、Humanoid の部位を腕と指だけ有効にする。
         static void AddEatArmLayers(AnimatorController controller, AvatarProfile.Activity[] activities)
         {
