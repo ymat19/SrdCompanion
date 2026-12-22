@@ -474,8 +474,9 @@ namespace SrdCompanion
             // 点は毎フレームのいまの位置から取る（試作と同じ。手の動きによる揺れは、LateUpdate の SmoothDamp がならす）。
             var whole = auto;
             auto = SolveEssential(nearestZ, centerZ);
-            // follow のアクティビティ（drink、snack）は、歩く動きにカメラが追いつかず、頭が左右の辺で切れた（試作と同じ点の取り方で、確認中）。
-            // なめらかさの扱いが決まるまでは、いまの main と同じ全身の構図のままにする。
+            // follow のアクティビティ（いまは drink）は、歩く動きにカメラが追いつかず、頭が左右の辺で切れた（試作と同じ点の取り方で、確認中）。
+            // なめらかさの扱いが決まるまでは、いまの main と同じ全身の構図のままにする。snack は、座る姿勢（read_sit と同じ体。follow は外した）なので、
+            // read_sit と同じく自動の構図で寄る。
             if (index >= 0 && index < activityFollow.Length && activityFollow[index]) auto = whole;
             // 回している間は、回した角度に応じて、全身の構図へ線形に近づける（設計書 item91 の 6.2）。寄った構図は、頭が上の辺の近くにあり、
             // 見下ろす角度が浅いので、回すと体の手前の部分が頭を隠した。t は 0 から連続して増えるので、回し始めに構図は跳ばない。
@@ -504,7 +505,9 @@ namespace SrdCompanion
         // 倍率は、全身の構図の立つ構図（standingScale）の 1.6 倍より大きくは映さない（上限が無いと、read_seiza は 1.71 倍、read_knees は 1.81 倍、game は 1.91 倍になり、
         // 見る人に近い膝と足が画面の下半分を占めた）。構図の対象と枠取りは、Cinemachine の CinemachineTargetGroup（メンバーの位置と半径）と
         // CinemachineGroupFraming の Framing Mode の Vertical（横の広がりで倍率を決めない）に倣った。
-        const float TopMarginScreen = 0.03f;
+        // 3% では、work の頭が見出しの下端より 6 px 上に出て、時計の下に入った（毛先と、手の動きにカメラが遅れる分が、計算上の上端に入らない）。
+        // 3.5% にした値は、試作ではなく work の実測で決めた経験値で、出典の数値は無い。
+        const float TopMarginScreen = 0.035f;
         const float TopMarginElf = 0.05f;
         const float SideMargin = 0.05f;
         const float HandRadius = 0.06f;
@@ -513,7 +516,19 @@ namespace SrdCompanion
         const float HoldMaxSize = 0.4f;
         const float OrbitBlendDegrees = 45f;
         // 端末の画面で、描く領域の上端から見出しの下端までの割合。CompanionScreen が知らせる。ELF-MN1 に接続している間は使わない。
-        public float ScreenTopInset { get; set; }
+        float screenTopInset;
+        public float ScreenTopInset
+        {
+            get => screenTopInset;
+            set
+            {
+                // 描く領域の大きさが初めて決まったとき（0 から変わったとき）は、構図を目標へ即座に合わせる。起動直後は、Arrange の時点の値（0）で
+                // 求めた構図から SmoothDamp で寄るので、数秒、引いた構図が映った（CinemachineGroupFraming の PreviousStateIsValid が偽のときに Damping を
+                // 掛けないのと同じ扱い）。以降の変化（端末を回したとき）は、なめらかに動かす。
+                if (screenTopInset == 0f && value != 0f) snapView = true;
+                screenTopInset = value;
+            }
+        }
         readonly List<Vector3> essentials = new();
         Renderer[] propRenderers;
 
@@ -990,7 +1005,16 @@ namespace SrdCompanion
         }
 
         // アバターを描く領域の縦横比（幅 / 高さ）。0 のときは、パネルと同じ。CompanionScreen が、RenderTexture の大きさから知らせる。
-        public float ScreenViewAspect { get; set; }
+        float screenViewAspect;
+        public float ScreenViewAspect
+        {
+            get => screenViewAspect;
+            set
+            {
+                if (screenViewAspect == 0f && value != 0f) snapView = true;
+                screenViewAspect = value;
+            }
+        }
 
         // パネルの縦横比（幅 / 高さ）。CompanionScreen が、カメラの描く RenderTexture をこの比で作る。
         public float ScreenPanelAspect
