@@ -240,6 +240,7 @@ namespace SrdCompanion
             public string[] stages = Array.Empty<string>();
             public string refill;
             public SnackKind[] kinds = Array.Empty<SnackKind>();
+            public SnackLoosePart[] looseParts = Array.Empty<SnackLoosePart>();
             public string source;
             // SnackKind.upperBody の出典（読む人のための欄）。
             public string upperBodySource;
@@ -258,6 +259,17 @@ namespace SrdCompanion
             // 食べる動きのクリップ（背骨、首、頭、両腕、指、口と目の BlendShape）。種類ごとに分けるのは、大きさと形が違い、同じ手の位置では、
             // 小さいお菓子が口に届かないため。
             public string upperBody;
+        }
+
+        // 最後の 1 口のあと、本体と細い首だけでつながって残る塊（SceneBuilder.RemoveLooseSnackPart）。neck と direction は、body の骨の座標での
+        // 首の位置と、首から塊への向き。
+        [Serializable]
+        public sealed class SnackLoosePart
+        {
+            public string name;
+            public string body;
+            public Vector3 neck;
+            public Vector3 direction;
         }
 
         [Serializable]

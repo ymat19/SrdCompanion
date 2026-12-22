@@ -419,6 +419,9 @@
         "biteInterval": 0.5,
         "bites": 3,
         "refillSeconds": 3,
+        "looseParts": [
+          { "name": "Loose_Donut", "body": "Sweets/Grow/Pop/Sweet_Donut", "neck": { "x": -0.0144, "y": 0.0552, "z": -0.0012 }, "direction": { "x": 0.1, "y": 1, "z": 0 } }
+        ],
         "stages": [
           "Assets/ChanmayuKobo/Gimmick_Sweets/Animation/Gimmick_Sweets_Stage0.anim",
           "Assets/ChanmayuKobo/Gimmick_Sweets/Animation/Gimmick_Sweets_Stage1.anim",
@@ -433,7 +436,7 @@
           { "name": "Daifuku", "clip": "Assets/ChanmayuKobo/Gimmick_Sweets/Animation/Gimmick_Sweets_Kind_Daifuku.anim", "receiver": "Recv_Daifuku", "radius": 0.028, "height": 0.09, "upperBody": "Assets/SrdCompanion/Avatars/SnackEat_Daifuku.anim" },
           { "name": "Banana", "clip": "Assets/ChanmayuKobo/Gimmick_Sweets/Animation/Gimmick_Sweets_Kind_Banana.anim", "receiver": "Recv_Banana", "radius": 0.019, "height": 0.153, "upperBody": "Assets/SrdCompanion/Avatars/SnackEat_Banana.anim" }
         ],
-        "upperBodySource": "自作。食べる動きの時間の変わり方（手の上げ下げ、頭のうなずき、体の前傾）は、CMU Graphics Lab Motion Capture Database の 79_15（人が立って両手でサンドイッチを 3 口食べる記録）から取り、手の位置と向き、指、口と目の BlendShape は、IMERIS の寸法に合わせて振り付け、座る姿勢（Motion002）の上で IK で解いた。1 周 16 秒で 3 口。79_15 をそのまま使わないのは、立って両手で持つ動きのため。購入済みのモーションには、座って片手で物を食べるものが無い（VRSuya の Drinking は立って歩く）",
+        "upperBodySource": "自作。食べる動きの時間の変わり方（手の上げ下げ、頭のうなずき、体の前傾）は、CMU Graphics Lab Motion Capture Database の 79_15（人が立って両手でサンドイッチを 3 口食べる記録）から取り、手の位置と向き、指、口と目の BlendShape は、IMERIS の寸法に合わせて振り付け、1 口ごとに、付属のクリップが減らす塊（Bite_*_1〜3）を口に入れる向きへ手を回し、座る姿勢（Motion002）の上で IK で解いた。1 周 16 秒で 3 口。79_15 をそのまま使わないのは、立って両手で持つ動きのため。購入済みのモーションには、座って片手で物を食べるものが無い（VRSuya の Drinking は立って歩く）",
         "source": "Gimmick_Sweets.prefab の VRC Contact Sender（Mouth。半径 0.032 m）と Receiver（Recv_*。カプセル。半径と高さは種類ごとの値）、README の 0.5 秒、3 段、3 秒。mouth は、GmkFit.Retarget を IMERIS.vrm に当てた Mouth のノード（骨 10 は Head）の位置を、VRM の Head の座標に直した値（IMERIS の VRM に VRC Avatar Descriptor の View Position が無いので、骨から合わせた）"
       },
       "transitions": {
