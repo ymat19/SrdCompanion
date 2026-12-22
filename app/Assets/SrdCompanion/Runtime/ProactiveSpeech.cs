@@ -10,7 +10,7 @@ namespace SrdCompanion
     // 一定の秒数が経つと合図を送り、返答が終わるたびに数え直す）と、Amica の Amica Life の sleep（最後の入力から一定の秒数が
     // 経つと自発的な動作を止める）に倣う。合図は AIAvatar.Chat("$proactive") で送る。"$" で始まる要求は、ChatdollKit の
     // BackgroundRequestPrefix により、利用者の吹き出しが出ない。バックエンド（server.py の replace_proactive_signal）が、
-    // この合図を proactive.md の本文に置き換えて LLM に渡す。
+    // この合図を、話題ごとのプロンプトに置き換えて LLM に渡す。
     // 既製品の AIAvatar には、利用者の発話が無い間に話しかける機能が無い（調べた範囲では、Mode の Sleep は動作の切り替えだけ）ので、
     // 数える処理だけを自前にする。
     // 短い間隔（120〜240 秒）の合図 $proactive に加えて、長い間隔（60〜120 分）の合図 $proactive_long も送る（Item 79）。
