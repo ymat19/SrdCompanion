@@ -64,6 +64,7 @@ namespace SrdCompanion
             PlaceCabin(litMin, litMax);
             ApplyAmbient();
             PlaceLamp(boxMin, boxMax, litMin, litMax);
+            PlaceDaylight();
         }
 
         // 寝室を、窓の中心をアバターの真後ろの壁の面（奥の壁と同じ位置）に、床を立つ床に重ねて置く。cabin は奥へ向かう向き（-Z）に
@@ -183,6 +184,7 @@ namespace SrdCompanion
         {
             lampLevel = level;
             if (lamp != null) lamp.intensity = level * lampIntensity;
+            if (daylight != null) daylight.intensity = (1f - level) * DaylightIntensity;
             LightShade();
         }
 
@@ -228,6 +230,8 @@ namespace SrdCompanion
                 lamp.type = LightType.Point;
                 lamp.color = new Color(1f, 0.68f, 0.38f);
                 lamp.shadows = LightShadows.None;
+                // 既定（Auto）だと、寝室の外へ続けた大きな壁では、中心がランプから遠いのでピクセルライトに選ばれず、窓の右の壁に明るさの境目が出た。
+                lamp.renderMode = LightRenderMode.ForcePixel;
                 lamp.cullingMask = transform.Find("Spot").GetComponent<Light>().cullingMask;
             }
             if (lampSource != null)
@@ -241,6 +245,31 @@ namespace SrdCompanion
                 lamp.range = Vector3.Distance(lamp.transform.localPosition, new Vector3(litMax.x, litMin.y, boxMax.z)) * 1.2f;
             }
             lamp.intensity = lampLevel * lampIntensity;
+        }
+
+        // 昼の寝室の壁と床を照らす点光源。寝室のモデルに付いている天井の照明の代わり。天井の照明は、ピクセル単位で当たるか頂点単位で当たるかが
+        // メッシュごとに変わり、寝室の壁と外へ続けた壁の境目に段差が出たので、SceneBuilder が外している。環境光を上げる方法は、壁が
+        // ほとんど明るくならず、sun も当たるラグだけが白くなったので採らなかった。位置は寝室のモデルの座標（m）。
+        static readonly Vector3 DaylightPosition = new Vector3(1.2f, 2.6f, -6.5f);
+        const float DaylightIntensity = 0.5f, DaylightRange = 9f;
+        Light daylight;
+
+        void PlaceDaylight()
+        {
+            if (cabin == null) return;
+            if (daylight == null)
+            {
+                var holder = new GameObject("Daylight");
+                holder.transform.SetParent(transform, false);
+                daylight = holder.AddComponent<Light>();
+                daylight.type = LightType.Point;
+                daylight.range = DaylightRange;
+                daylight.shadows = LightShadows.None;
+                daylight.renderMode = LightRenderMode.ForcePixel;
+                daylight.cullingMask = 1 << transform.Find("Back").gameObject.layer;
+            }
+            daylight.transform.position = cabin.TransformPoint(DaylightPosition);
+            daylight.intensity = (1f - lampLevel) * DaylightIntensity;
         }
 
         // 床の環境光。壁の暖かい白の色を、シーンの既定の環境光（Skybox）の明るさにそろえる。

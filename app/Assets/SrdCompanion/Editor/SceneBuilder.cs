@@ -474,6 +474,9 @@ namespace SrdCompanion.Editor
             // 寝室の当たり判定は、アバターへのタップの Raycast（AvatarTouch）を遮るので外す。反射プローブとライトプローブも使わない。
             foreach (var collider in cabin.GetComponentsInChildren<Collider>(true)) UnityEngine.Object.DestroyImmediate(collider);
             foreach (var probe in cabin.GetComponentsInChildren<ReflectionProbe>(true)) UnityEngine.Object.DestroyImmediate(probe.gameObject);
+            // 天井の照明（Point light）も外す。器具は隠してあるのに光だけが残り、ピクセル単位で当たるか頂点単位で当たるかが
+            // メッシュごとに変わるので、寝室の壁と外へ続けた壁の境目に明るさの段差が出た。代わりの光は RoomFaces.PlaceDaylight が置く。
+            foreach (var light in cabin.GetComponentsInChildren<Light>(true)) UnityEngine.Object.DestroyImmediate(light);
             // 寝るアクティビティの間だけ出すベッド（アバターの真下。AvatarPlacement.ShowBed）。
             var bed = (GameObject)PrefabUtility.InstantiatePrefab(AssetDatabase.LoadAssetAtPath<GameObject>(CabinPrefabs + "PFB_Bed.prefab")
                 ?? throw new InvalidOperationException($"寝室のプレハブ {CabinPrefabs}PFB_Bed.prefab を読めない"), room.transform);
@@ -549,8 +552,11 @@ namespace SrdCompanion.Editor
         // 寝室の壁と床の端との重なり（すき間に空が映らないように）と、重なった所で Z ファイティングを避けるずらし。
         const float BedroomOverlap = 0.05f, BedroomWallBehind = 0.005f, BedroomFloorBelow = 0.003f;
         // アトラスの領域（UV）と、それが表す実寸（m）。寝室の三角形の UV と頂点から求めた値。
-        static readonly Rect BedroomWallUv = new Rect(0.608f, 0.646f, 0.347f, 0.346f);
-        static readonly Vector2 BedroomWallTile = new Vector2(0.347f / 0.1187f, 0.346f / 0.1187f);
+        // 寝室の壁は、v が上へ行くほど減り、x = 2.546 の柱の左右で、アトラスの領域を貼りなおしている（右は v が 0.006 ずれる）。
+        static readonly Rect BedroomWallUv = new Rect(0.608f, 0.992f, 0.347f, -0.346f);
+        static readonly Rect BedroomWallUvRight = new Rect(0.608f, 0.986f, 0.347f, -0.346f);
+        static readonly Vector2 BedroomWallTile = new Vector2(0.347f / 0.1183f, 0.346f / 0.1183f);
+        static readonly Vector2 BedroomWallOrigin = new Vector2(-0.39f, 0.115f), BedroomWallOriginRight = new Vector2(2.546f, 0.115f);
         static readonly Rect BedroomFloorUv = new Rect(0.439f, 0.640f, 0.248f, 0.298f);
         static readonly Vector2 BedroomFloorTile = new Vector2(5.44f, 6.51f);
         static int bedroomCount;
@@ -614,15 +620,18 @@ namespace SrdCompanion.Editor
             var uvs = new System.Collections.Generic.List<Vector2>();
             var floorTriangles = new System.Collections.Generic.List<int>();
             var wallTriangles = new System.Collections.Generic.List<int>();
-            void Grid(float u0, float u1, float w0, float w1, Vector2 tile, Rect uvRect, Func<float, float, Vector3> at, Vector3 normal, System.Collections.Generic.List<int> triangles, bool horizontal)
+            void Grid(float u0, float u1, float w0, float w1, Vector2 tile, Rect uvRect, Vector2 origin, bool mirror, Func<float, float, Vector3> at, Vector3 normal, System.Collections.Generic.List<int> triangles, bool horizontal)
             {
-                for (var gu = Mathf.Floor(u0 / tile.x) * tile.x; gu < u1; gu += tile.x)
-                    for (var gw = Mathf.Floor(w0 / tile.y) * tile.y; gw < w1; gw += tile.y)
+                for (var column = Mathf.FloorToInt((u0 - origin.x) / tile.x); origin.x + column * tile.x < u1; column++)
+                    for (var row = Mathf.FloorToInt((w0 - origin.y) / tile.y); origin.y + row * tile.y < w1; row++)
                     {
+                        var (gu, gw) = (origin.x + column * tile.x, origin.y + row * tile.y);
                         var (a0, a1) = (Mathf.Max(u0, gu), Mathf.Min(u1, gu + tile.x));
                         var (b0, b1) = (Mathf.Max(w0, gw), Mathf.Min(w1, gw + tile.y));
                         if (a1 - a0 < 1e-4f || b1 - b0 < 1e-4f) continue;
-                        Vector2 Uv(float p, float q) => new Vector2(uvRect.x + (p - gu) / tile.x * uvRect.width, uvRect.y + (q - gw) / tile.y * uvRect.height);
+                        // 壁のアトラスの領域は、端どうしの明るさがつながらない。同じ向きに繰り返すと継ぎ目が縦線になるので、1 枚ごとに折り返す。
+                        float Fold(float t, int cell) => mirror && (cell & 1) != 0 ? 1f - t : t;
+                        Vector2 Uv(float p, float q) => new Vector2(uvRect.x + Fold((p - gu) / tile.x, column) * uvRect.width, uvRect.y + Fold((q - gw) / tile.y, row) * uvRect.height);
                         var i = positions.Count;
                         foreach (var (p, q) in new[] { (a0, b0), (a1, b0), (a1, b1), (a0, b1) })
                         {
@@ -637,20 +646,22 @@ namespace SrdCompanion.Editor
             }
             // 床: 寝室の床の外の 3 つの矩形（左、右、手前）。x と z の範囲。
             void FloorRect(float x0, float x1, float z0, float z1) =>
-                Grid(x0, x1, z0, z1, BedroomFloorTile, BedroomFloorUv, (x, z) => new Vector3(x, BedroomFloorY - BedroomFloorBelow, z), Vector3.up, floorTriangles, true);
+                Grid(x0, x1, z0, z1, BedroomFloorTile, BedroomFloorUv, Vector2.zero, false, (x, z) => new Vector3(x, BedroomFloorY - BedroomFloorBelow, z), Vector3.up, floorTriangles, true);
             FloorRect(BedroomLeft - BedroomReach, BedroomLeft + BedroomOverlap, BedroomWallInnerZ - BedroomWallBehind, BedroomFront + BedroomReach);
             FloorRect(BedroomRight - BedroomOverlap, BedroomRight + BedroomReach, BedroomWallInnerZ - BedroomWallBehind, BedroomFront + BedroomReach);
             FloorRect(BedroomLeft, BedroomRight, BedroomFront - BedroomOverlap, BedroomFront + BedroomReach);
             // 壁: 寝室の奥の壁の左右。x と y の範囲。表は +z。
-            void WallRect(float x0, float x1) =>
-                Grid(x0, x1, BedroomFloorY - 0.01f, BedroomWallTop, BedroomWallTile, BedroomWallUv, (x, y) => new Vector3(x, y, BedroomWallInnerZ - BedroomWallBehind), Vector3.forward, wallTriangles, false);
-            WallRect(BedroomLeft - BedroomReach, BedroomLeft + BedroomOverlap);
-            WallRect(BedroomWallRight - BedroomOverlap, BedroomWallRight + BedroomReach);
+            void WallRect(float x0, float x1, float y0, float y1, bool right) =>
+                Grid(x0, x1, y0, y1, BedroomWallTile, right ? BedroomWallUvRight : BedroomWallUv, right ? BedroomWallOriginRight : BedroomWallOrigin, true,
+                    (x, y) => new Vector3(x, y, BedroomWallInnerZ - BedroomWallBehind), Vector3.forward, wallTriangles, false);
+            WallRect(BedroomLeft - BedroomReach, BedroomLeft + BedroomOverlap, BedroomFloorY - 0.01f, BedroomWallTop - BedroomOverlap, false);
+            WallRect(BedroomWallRight - BedroomOverlap, BedroomWallRight + BedroomReach, BedroomFloorY - 0.01f, BedroomWallTop - BedroomOverlap, true);
             // 壁の上端より上にも、寝室と同じ材質の壁を、左右の全部の幅で BedroomUp だけ続ける。天井は外してあるので、続けないと、引いたとき、回したとき、
             // 動かしたときに、壁より上が全部空になる（部屋が天井の無い仕切りに映る）。上端の蓋は、壁の裏に隠れるので置かない。
-            // 寝室の壁の三角形との重なり（BedroomOverlap）を取り、境目にすき間を作らない。
-            Grid(BedroomLeft - BedroomReach, BedroomWallRight + BedroomReach, BedroomWallTop - BedroomOverlap, BedroomWallTop + BedroomUp, BedroomWallTile, BedroomWallUv,
-                (x, y) => new Vector3(x, y, BedroomWallInnerZ - BedroomWallBehind), Vector3.forward, wallTriangles, false);
+            // 寝室の壁の三角形との重なり（BedroomOverlap）を取り、境目にすき間を作らない。左右の壁とは同じ面にあるので、重ねない（重ねると、
+            // ピクセル単位の光が 2 回足されて、明るい横線が出る）。
+            WallRect(BedroomLeft - BedroomReach, BedroomWallOriginRight.x, BedroomWallTop - BedroomOverlap, BedroomWallTop + BedroomUp, false);
+            WallRect(BedroomWallOriginRight.x, BedroomWallRight + BedroomReach, BedroomWallTop - BedroomOverlap, BedroomWallTop + BedroomUp, true);
 
             Mesh Build(string name, System.Collections.Generic.List<int> floor, System.Collections.Generic.List<int> wall)
             {
@@ -671,7 +682,7 @@ namespace SrdCompanion.Editor
             created.Add(Child("CabinExtensionWall", Build("CabinExtensionWall", empty, wallTriangles), true));
             // 壁の裏の床。カメラが壁の裏に回って壁を隠している間だけ描く（窓の外に床が映らないように）。
             var behindTriangles = new System.Collections.Generic.List<int>();
-            Grid(BedroomLeft - BedroomReach, BedroomRight + BedroomReach, BedroomWallInnerZ - BedroomReach, BedroomWallInnerZ - BedroomWallBehind + BedroomOverlap, BedroomFloorTile, BedroomFloorUv,
+            Grid(BedroomLeft - BedroomReach, BedroomRight + BedroomReach, BedroomWallInnerZ - BedroomReach, BedroomWallInnerZ - BedroomWallBehind + BedroomOverlap, BedroomFloorTile, BedroomFloorUv, Vector2.zero, false,
                 (x, z) => new Vector3(x, BedroomFloorY - BedroomFloorBelow, z), Vector3.up, behindTriangles, true);
             created.Add(Child("CabinFloorBehind", Build("CabinFloorBehind", behindTriangles, empty), false));
             bedroomCount++;
