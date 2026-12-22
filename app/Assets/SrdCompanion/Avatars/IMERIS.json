@@ -19,12 +19,12 @@
     },
     {
       "id": "work",
-      "intro": "Assets/VRSuya/AFK/Animation/Working/VRSuya_AFK_Working_Intro_Action.anim",
       "loop": "Assets/VRSuya/AFK/Animation/Working/VRSuya_AFK_Working_Loop_Action.anim",
       "outro": "Assets/VRSuya/AFK/Animation/Working/VRSuya_AFK_Working_Outro_Action.anim",
-      "introObject": "Assets/VRSuya/AFK/Animation/Working/VRSuya_AFK_Working_Intro_Object.anim",
+      "introObject": "Assets/VRSuya/AFK/Animation/Working/VRSuya_AFK_Working_Loop_Object.anim",
       "loopObject": "Assets/VRSuya/AFK/Animation/Working/VRSuya_AFK_Working_Loop_Object.anim",
       "outroObject": "Assets/VRSuya/AFK/Animation/Working/VRSuya_AFK_Working_Outro_Object.anim",
+      "introSource": "VRSuya_AFK_Working_Intro_Action は使わない。IMERIS の体型では、ノートパソコンが胸に食い込み、しゃがんだ腕が天板を突き抜ける（Item 88）。intro を省くので、Intro の状態も Loop のクリップになる。introExitTime は、打鍵の姿勢がクリップの始めと一致する 4.0 秒（長さ 12.667 秒）。1.0 にすると、頭を上げる補正（headPitchUp）が Loop に入るまで効かず、12 秒あまり顔がノートパソコンに隠れる",
       "props": ["Working"],
       "doze": true,
       "dozeToSleep": true,
@@ -36,7 +36,7 @@
       "holdSec": 30,
       "transitions": {
         "enter": 0.5,
-        "introExitTime": 0.87,
+        "introExitTime": 0.3158,
         "introToLoop": 0.1,
         "loopToOutro": 0.1,
         "outroExitTime": 1.0,
