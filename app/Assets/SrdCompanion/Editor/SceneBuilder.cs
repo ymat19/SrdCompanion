@@ -998,7 +998,7 @@ namespace SrdCompanion.Editor
         }
 
         // 付属のマテリアル（lilToon）は影を使わない設定で、白い大福が、陰影の無い平らな円に見える。素材のファイルは変えず、複製で影を使う。
-        // 影の色は、lilToon の既定が紫で、白い生地が青く沈むので、生地の色に寄せる。
+        // 影の色は、lilToon の既定が紫で、白い生地が青く沈む。アバターの光は奥から当たり、見える側はほとんど影になるので、白に近い色にする。
         static void ShadeSnack(GameObject prop)
         {
             var renderer = prop.GetComponentInChildren<SkinnedMeshRenderer>(true);
@@ -1006,10 +1006,10 @@ namespace SrdCompanion.Editor
             material.SetFloat("_UseShadow", 1f);
             material.SetFloat("_ShadowBorder", 0.6f);
             material.SetFloat("_ShadowBlur", 0.4f);
-            material.SetColor("_ShadowColor", new Color(0.85f, 0.74f, 0.74f));
+            material.SetColor("_ShadowColor", new Color(0.94f, 0.91f, 0.92f));
             material.SetFloat("_Shadow2ndBorder", 0.35f);
             material.SetFloat("_Shadow2ndBlur", 0.4f);
-            material.SetColor("_Shadow2ndColor", new Color(0.74f, 0.61f, 0.62f));
+            material.SetColor("_Shadow2ndColor", new Color(0.82f, 0.78f, 0.80f));
             AssetDatabase.CreateAsset(material, GeneratedDirectory + "/Snack.mat");
             renderer.sharedMaterial = material;
         }
