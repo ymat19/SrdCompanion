@@ -48,7 +48,6 @@
     },
     {
       "id": "drink",
-      "posture": "stand",
       "intro": "Assets/VRSuya/AFK/Animation/Drinking/VRSuya_AFK_Drinking_Intro_Action.anim",
       "loop": "Assets/VRSuya/AFK/Animation/Drinking/VRSuya_AFK_Drinking_Loop_Action.anim",
       "outro": "Assets/VRSuya/AFK/Animation/Drinking/VRSuya_AFK_Drinking_Outro_Action.anim",
@@ -57,7 +56,6 @@
       "outroObject": "Assets/VRSuya/AFK/Animation/Drinking/VRSuya_AFK_Drinking_Outro_Object.anim",
       "props": ["Drinking"],
       "releaseLookAt": true,
-      "follow": true,
       "framing": { "width": 1.4, "top": 0.98 },
       "constraints": [
         {

@@ -62,18 +62,19 @@ namespace SrdCompanion
         [SerializeField] Bounds[] activityExtents = System.Array.Empty<Bounds>();
         [SerializeField] Bounds[] activityLoopExtents = System.Array.Empty<Bounds>();
         [SerializeField] bool[] activitySeated = System.Array.Empty<bool>();
-        // true のアクティビティ（AvatarProfile.Activity.follow）は、activityLoopExtents の x と z が Hips の骨からの相対である。
-        [SerializeField] bool[] activityFollow = System.Array.Empty<bool>();
         // AvatarProfile.Activity.framing。0 のアクティビティは、Solve の既定の枠。
         [SerializeField] float[] activityFramingWidth = System.Array.Empty<float>();
         [SerializeField] float[] activityFramingTop = System.Array.Empty<float>();
         // 家具と小道具の Loop の間の範囲（activityExtents と同じ座標）。無いアクティビティは大きさ 0。
         [SerializeField] Bounds[] activityPropLoopExtents = System.Array.Empty<Bounds>();
-        // 自動の構図の対象。立つ待機と身振り、アクティビティの Loop の間に、顔の中心と両手の骨が動く範囲（activityLoopExtents と同じ座標）。
-        [SerializeField] Bounds standFace;
-        [SerializeField] Bounds standHands;
-        [SerializeField] Bounds[] activityFaces = System.Array.Empty<Bounds>();
-        [SerializeField] Bounds[] activityHands = System.Array.Empty<Bounds>();
+        // 自動の構図の対象。立つ待機と身振り、アクティビティの Loop の間に、顔の中心と両手の骨が通る点（activityLoopExtents と同じ座標）。
+        [System.Serializable]
+        public struct FramingPoints
+        {
+            public Vector3[] face, hands;
+        }
+        [SerializeField] FramingPoints standPoints;
+        [SerializeField] FramingPoints[] activityPoints = System.Array.Empty<FramingPoints>();
         // AvatarProfile.Activity.posture。同じ姿勢のアクティビティは、同じ構図で映す。
         [SerializeField] string[] activityPostures = System.Array.Empty<string>();
 
@@ -122,9 +123,6 @@ namespace SrdCompanion
         float[] propLoopMinZ = System.Array.Empty<float>();
         float boxStandingScale;
         float standGround;
-        // follow のアクティビティで、Hips のいまの位置を読む。followOrigin は、立っていたときのルートの位置（frame の座標）。
-        Transform hipsBone;
-        Vector3 followOrigin;
         // TargetScale と TargetFeet が同じフレームで同じ Solve を 2 回行わないよう、そのフレームの結果を持つ。
         (float scale, Vector3 feet) targeted;
         int targetFrame = -1;
@@ -141,7 +139,8 @@ namespace SrdCompanion
         // zoom は 1 で自動の構図、panX と panY は frame の座標での箱の移動量。値は保存しない（アプリを開き直すと自動の構図）。
         // 指に追従させるため、操作したフレームは SmoothDamp を掛けない（接続した直後に Damping を掛けないのと同じ扱い）。
         const float MinZoom = 0.5f;
-        const float MaxZoom = 3f;
+        // 立つ姿勢で、頭が画面の高さの約 6 割になるまで寄れる。
+        const float MaxZoom = 3.6f;
         // 上下の範囲は、Unity の Starter Assets（Third Person Controller）の既定値 TopClamp = 70、BottomClamp = -30 と同じ。負が見上げる向き。
         const float MaxPitch = 70f;
         const float MinPitch = -30f;
@@ -272,7 +271,6 @@ namespace SrdCompanion
                 furniture.position += standPosition - (seatPoint != null ? seatPoint.position : furniture.position);
             }
             boxSize = box;
-            hipsBone = avatar.GetComponent<Animator>().GetBoneTransform(HumanBodyBones.Hips);
             headBone = avatar.GetComponent<Animator>().GetBoneTransform(HumanBodyBones.Head);
             boxStandingScale = standingScale;
             standGround = standingFeet.y;
@@ -304,7 +302,6 @@ namespace SrdCompanion
         {
             var count = activityIds.Length;
             (standMin, standMax) = InFrame(frame, Corners(extent).Select(standingMatrix.MultiplyPoint3x4));
-            followOrigin = Quaternion.Inverse(frame) * standPosition;
             if (!wallpaperFixed)
             {
                 (wallpaperScale, _) = Solve(standMin, standMax, standMin.z);
@@ -368,7 +365,6 @@ namespace SrdCompanion
                 QualitySettings.shadowDistance = shadowDistancePerScale * Mathf.Max(scale, targetScale);
             }
             var targetFeet = TargetFeet();
-            var feetXBefore = feet.x;
             if (feet != targetFeet)
             {
                 feet = Vector3.SmoothDamp(feet, targetFeet, ref feetVelocity, Damping);
@@ -383,12 +379,8 @@ namespace SrdCompanion
                     QualitySettings.shadowDistance = shadowDistancePerScale * targetScale;
                 }
             }
-            // ズーム、移動、回転の操作中は、操作の処理（ApplyView と Place）に任せ、横の追従と顔の Hard Limits を止める。
-            if (zoom == 1f && panX == 0f && panY == 0f && orbitYaw == 0f && orbitPitch == 0f)
-            {
-                if (followIndex >= 0) FollowLimits(feetXBefore, targetFeet.x, targetScale);
-                else if (scale != targetScale || feet != targetFeet) KeepFaceInView();
-            }
+            // ズーム、移動、回転の操作中は、操作の処理（ApplyView と Place）に任せる。
+            if (zoom == 1f && panX == 0f && panY == 0f && orbitYaw == 0f && orbitPitch == 0f && (scale != targetScale || feet != targetFeet)) KeepInView();
             Place();
             // 座るアクティビティを終え、倍率が戻り終わったら家具を隠す。
             if (furniture != null && furniture.gameObject.activeSelf && !(arrangedIndex >= 0 && activitySeated[arrangedIndex]) && scale == targetScale)
@@ -470,16 +462,6 @@ namespace SrdCompanion
                 auto = (standingScale, standingFeet);
                 (centerZ, nearestZ) = ((standMin.z + standMax.z) / 2f, standMin.z);
             }
-            else if (index < activityFollow.Length && activityFollow[index] && hipsBone != null)
-            {
-                // Loop の範囲（Hips からの相対）を、Hips のいまの位置へ動かして、毎フレーム求め直す。CinemachineGroupFraming が
-                // CinemachineTargetGroup のいまの範囲を毎フレーム枠取りするのと同じ扱いで、変化は LateUpdate の SmoothDamp がならす。
-                var delta = Quaternion.Inverse(frame) * hipsBone.position - followOrigin;
-                delta.y = 0f;
-                var (min, max) = (loopMin[index] + delta, loopMax[index] + delta);
-                auto = Solve(min, max, min.z, FramingWidth(index), FramingTop(index));
-                (centerZ, nearestZ) = ((min.z + max.z) / 2f, min.z);
-            }
             else
             {
                 auto = (loopScales[index], loopFeet[index]);
@@ -488,28 +470,6 @@ namespace SrdCompanion
             // 上の auto は、全身の構図で、回したときに引く先になる。自動の構図は、姿勢ごとに 1 つに固定する（Framing）。
             var whole = auto;
             auto = Framing(index);
-            // follow のアクティビティ（いまは drink）は、部屋の中を歩くので、倍率は姿勢の値のまま、横と奥行きだけを追う。横は、対象の点の範囲が領域の
-            // 10〜90% の中にある間は目標を動かさず、出たときだけ出た分ずらす（FollowLimits が 0.5 秒の Damping と左右 5% の Hard Limits を掛ける）。
-            // Cinemachine の Position Composer の Dead Zone、Damping、Hard Limits に倣った。Lookahead は、文書に "sensitive to noisy animation" とあり、
-            // 行ったり来たりする drink で揺れを増やすので使わない。
-            if (index >= 0 && index < activityFollow.Length && activityFollow[index])
-            {
-                if (followIndex != index) { followIndex = index; followBaseX = feet.x - panX; }
-                // 2 本指の移動、ズーム、回転の操作中は、feet.x に操作の量が入っている（ApplyView が panX を足す）ので、feet.x を基準にすると、毎フレーム panX が足されて
-                // 箱が操作した量より大きくずれる。操作中は、操作の直前の位置を基準にして追従を止め、操作の量だけがずれるようにする（LateUpdate も同じ条件で追従を止める）。
-                var operated = zoom != 1f || panX != 0f || panY != 0f || orbitYaw != 0f || orbitPitch != 0f;
-                if (!operated) followBaseX = feet.x;
-                float err = 0f;
-                if (!operated)
-                {
-                    var range = EssentialRange(scale, feet);
-                    if (range.uMin < FollowZone && range.uMax > 1f - FollowZone) err = (range.uMin + range.uMax) / 2f - 0.5f;
-                    else if (range.uMin < FollowZone) err = range.uMin - FollowZone;
-                    else if (range.uMax > 1f - FollowZone) err = range.uMax - (1f - FollowZone);
-                }
-                auto.feet = new Vector3(followBaseX + err * boxSize.x * scale * Mathf.Max(Widen, 1f) * 0.8f, standGround, BoxCenterZ(auto.scale, centerZ, nearestZ));
-            }
-            else followIndex = -1;
             // 回している間は、回した角度に応じて、全身の構図へ線形に近づける（設計書 item91 の 6.2）。寄った構図は、頭が上の辺の近くにあり、
             // 見下ろす角度が浅いので、回すと体の手前の部分が頭を隠した。t は 0 から連続して増えるので、回し始めに構図は跳ばない。
             // 45 度で全身の構図になる。45 度は試作で決めた値で、出典の数値は無い。全身の構図の方が寄っているときは、自動の構図のまま。
@@ -543,8 +503,6 @@ namespace SrdCompanion
         const float PostureCap = 1.33f;
         // 顔の円の上端から髪の先までの長さ（立つ範囲の高さに対する比）。IMERIS を描いた画素の上端で測った。
         const float HairTopRatio = 0.013f;
-        // 手に持つ物として数える Renderer の一辺の上限（m）。
-        const float HoldMaxSize = 0.4f;
         const float OrbitBlendDegrees = 45f;
         // 端末の画面で、描く領域の上端から見出しの下端までの割合。CompanionScreen が知らせる。ELF-MN1 に接続している間は使わない。
         float screenTopInset;
@@ -561,18 +519,6 @@ namespace SrdCompanion
                 screenTopInset = value;
             }
         }
-        readonly List<Vector3> essentials = new();
-        Renderer[] propRenderers;
-
-        // 歩く drink の横の追従（設計書 item91 の 6.3）。値は試作で決めた経験値で、出典の数値は無い（Position Composer の既定値でもない）。
-        // 対象の点の範囲の左右の端が、領域の FollowZone〜1 − FollowZone の中にある間は、箱を動かさない（Dead Zone）。
-        const float FollowZone = 0.1f;
-        // 箱の横の動きの Damping（秒）。
-        const float FollowDamping = 0.5f;
-        // 追従しているアクティビティの番号（activityIds の中）。していないときは -1。
-        int followIndex = -1;
-        float followXVelocity;
-        float followBaseX;
         // 端末の画面で、PlaceScreenCamera が視野を、描く領域の縦横比へ広げる比。
         float Widen => !connected && ScreenViewAspect > 0f ? ScreenViewAspect / ScreenPanelAspect : 1f;
 
@@ -598,49 +544,12 @@ namespace SrdCompanion
             };
         }
 
-        // 箱（倍率 s、位置 f）で、対象の点（EssentialPoints）を投影した範囲（描く領域の座標）。
-        (float uMin, float uMax, float vTop) EssentialRange(float s, Vector3 f)
-        {
-            EssentialPoints(out var topY);
-            var project = Projector(s, f);
-            var (uMin, uMax, vTop) = (float.PositiveInfinity, float.NegativeInfinity, float.NegativeInfinity);
-            foreach (var p in essentials)
-            {
-                var (u, v) = project(p);
-                (uMin, uMax, vTop) = (Mathf.Min(uMin, u), Mathf.Max(uMax, u), Mathf.Max(vTop, v));
-            }
-            var face = FacePosition();
-            vTop = Mathf.Max(vTop, project(new Vector3(face.x, topY, face.z)).v);
-            return (uMin, uMax, vTop);
-        }
-
-        // 箱の横は、目標へ FollowDamping 秒の SmoothDamp で動かし、そのあと、対象の点が左右の余白（SideMargin）を越えるなら、その分だけすぐ動かす
-        // （Position Composer の Hard Limits）。頭の上端が見出しの下端を越えるなら、倍率を目標へすぐ合わせる。
-        void FollowLimits(float feetXBefore, float targetX, float targetScale)
-        {
-            feet.x = Mathf.SmoothDamp(feetXBefore, targetX, ref followXVelocity, FollowDamping);
-            feetVelocity.x = 0f;
-            var topHard = connected ? 1f : 1f - ScreenTopInset;
-            var r = EssentialRange(scale, feet);
-            if (r.vTop > topHard && scale < targetScale) { (scale, scaleVelocity) = (targetScale, 0f); r = EssentialRange(scale, feet); }
-            var k = boxSize.x * scale * Mathf.Max(Widen, 1f) * 0.8f;
-            for (var n = 0; n < 4; n++)
-            {
-                // 対象の幅が左右の余白の内側（1 − 2 × SideMargin）より広いときは、左右の端を交互に直すと片側だけが出るので、範囲の中ほどを中央に置く。
-                var shift = r.uMax - r.uMin > 1f - 2f * SideMargin ? (r.uMin + r.uMax) / 2f - 0.5f
-                    : r.uMin < SideMargin ? r.uMin - SideMargin : r.uMax > 1f - SideMargin ? r.uMax - (1f - SideMargin) : 0f;
-                if (Mathf.Abs(shift) < 1e-4f) break;
-                feet.x += shift * k;
-                r = EssentialRange(scale, feet);
-            }
-        }
-
-        // 姿勢が替わり、構図が次の姿勢へ動いている途中だけ、頭が領域から出る分を直す（Position Composer の Hard Limits）。体は約 1 秒で
+        // 姿勢が替わり、構図が次の姿勢へ動いている途中だけ、顔と手が領域から出る分を直す（Position Composer の Hard Limits）。体は約 1 秒で
         // 立ち上がるが、構図は Damping の 2 秒で動くので、直さないと、床から立つときに頭がヘッダーに重なる。構図が止まっている間は呼ばない。
         // 横は Hard Limits のようにすぐには直さず、速さに上限を付ける。phone の Intro は、横へ倒れ込んで 0.7 秒で戻るので、すぐに直すと、
         // カメラが 0.5 秒で領域の幅の 6 割を往復した。上限は、寝る姿勢から立つときの構図の速さ（毎秒 0.19）に近い経験値で、出典の数値は無い。
-        const float KeepFaceSpeed = 0.25f;
-        void KeepFaceInView()
+        const float KeepInViewSpeed = 0.25f;
+        void KeepInView()
         {
             var face = FacePosition();
             var r = Mathf.Max(FaceHalfWidth, FaceHalfHeight);
@@ -652,61 +561,27 @@ namespace SrdCompanion
                 (scale, scaleVelocity) = (scale * top / topHard, 0f);
             }
             var project = Projector(scale, feet);
-            var outside = Mathf.Min(project(face + Vector3.left * r).u, 0f) + Mathf.Max(project(face + Vector3.right * r).u - 1f, 0f);
-            if (outside == 0f) return;
-            var step = KeepFaceSpeed * Time.deltaTime;
-            (feet.x, feetVelocity.x) = (feet.x + Mathf.Clamp(outside, -step, step) * boxSize.x * scale * Mathf.Max(Widen, 1f), 0f);
-        }
-
-        // 構図の対象の点（設計書 item91 の 4.1）。顔の中心（半径は縦と横に同じ。横になると頭の向きが変わる）、両手の骨、手に持つ物
-        // （アバターのルートの下の、SkinnedMeshRenderer でなく、有効で、一辺 HoldMaxSize 以下の Renderer の bounds の 8 隅）を、
-        // いまの位置から取る。脚、足、家具は含めない。IMERIS では、缶、本、ドーナツは SkinnedMeshRenderer なので入らない（試作と同じ）。
-        void EssentialPoints(out float topY)
-        {
-            essentials.Clear();
-            var face = FacePosition();
-            // 横になると頭の向きが変わるので、顔は中心から全方向に同じ半径で数える。
-            var r = Mathf.Max(FaceHalfWidth, FaceHalfHeight);
-            essentials.Add(face + new Vector3(-r, 0f, 0f)); essentials.Add(face + new Vector3(r, 0f, 0f));
-            essentials.Add(face + new Vector3(0f, -r, 0f)); essentials.Add(face + new Vector3(0f, r, 0f));
-            topY = face.y + r;
             var animator = avatar.GetComponent<Animator>();
+            var (left, right) = (project(face + Vector3.left * r).u, project(face + Vector3.right * r).u);
             foreach (var bone in new[] { HumanBodyBones.LeftHand, HumanBodyBones.RightHand })
             {
-                var t = animator.GetBoneTransform(bone);
-                if (t == null) continue;
-                var p = Quaternion.Inverse(frame) * t.position;
-                essentials.Add(p + new Vector3(-HandRadius, 0f, 0f)); essentials.Add(p + new Vector3(HandRadius, 0f, 0f));
-                essentials.Add(p + new Vector3(0f, HandRadius, 0f));
-                topY = Mathf.Max(topY, p.y + HandRadius);
+                var hand = Quaternion.Inverse(frame) * animator.GetBoneTransform(bone).position;
+                left = Mathf.Min(left, project(hand + Vector3.left * HandRadius).u);
+                right = Mathf.Max(right, project(hand + Vector3.right * HandRadius).u);
             }
-            propRenderers ??= avatar.GetComponentsInChildren<Renderer>(true).Where(r => r is not SkinnedMeshRenderer).ToArray();
-            foreach (var pr in propRenderers)
-            {
-                if (pr == null || !pr.enabled || !pr.gameObject.activeInHierarchy) continue;
-                var b = pr.bounds;
-                if (Mathf.Max(b.size.x, b.size.y, b.size.z) > HoldMaxSize) continue;
-                foreach (var c in Corners(b))
-                {
-                    var p = Quaternion.Inverse(frame) * c;
-                    essentials.Add(p);
-                    topY = Mathf.Max(topY, p.y);
-                }
-            }
+            var outside = Mathf.Min(left, 0f) + Mathf.Max(right - 1f, 0f);
+            if (outside == 0f) return;
+            var step = KeepInViewSpeed * Time.deltaTime;
+            (feet.x, feetVelocity.x) = (feet.x + Mathf.Clamp(outside, -step, step) * boxSize.x * scale * Mathf.Max(Widen, 1f), 0f);
         }
 
         // 姿勢ごとの構図の対象（frame の座標）。0 番が立つ姿勢、i + 1 番が activityIds の i 番。
         struct Posture
         {
-            public Vector3 FaceMin, FaceMax, HandMin, HandMax;
+            public Vector3[] Face, Hands;
+            // 体と、家具と小道具の範囲。
+            public Vector3 BodyMin, BodyMax;
             public float NearZ, FarZ;
-
-            public void Encapsulate(Posture other)
-            {
-                (FaceMin, FaceMax) = (Vector3.Min(FaceMin, other.FaceMin), Vector3.Max(FaceMax, other.FaceMax));
-                (HandMin, HandMax) = (Vector3.Min(HandMin, other.HandMin), Vector3.Max(HandMax, other.HandMax));
-                (NearZ, FarZ) = (Mathf.Min(NearZ, other.NearZ), Mathf.Max(FarZ, other.FarZ));
-            }
         }
         const string StandPosture = "stand";
         Posture[] postures = System.Array.Empty<Posture>();
@@ -714,29 +589,33 @@ namespace SrdCompanion
         (float scale, Vector3 feet)[] framings;
 
         string PostureOf(int i) => i < activityPostures.Length && !string.IsNullOrEmpty(activityPostures[i]) ? activityPostures[i] : activityIds[i];
-        bool Follows(int i) => i < activityFollow.Length && activityFollow[i];
 
         void CollectPostures()
         {
-            var own = new Posture[activityIds.Length + 1];
-            Posture Of(Bounds face, Bounds hands, Matrix4x4 toWorld, float nearZ, float farZ)
+            Posture Of(FramingPoints points, Matrix4x4 toWorld, Vector3 bodyMin, Vector3 bodyMax, Bounds props)
             {
-                var (faceMin, faceMax) = InFrame(frame, Corners(face).Select(toWorld.MultiplyPoint3x4));
-                var (handMin, handMax) = InFrame(frame, Corners(hands).Select(toWorld.MultiplyPoint3x4));
-                return new Posture { FaceMin = faceMin, FaceMax = faceMax, HandMin = handMin, HandMax = handMax, NearZ = nearZ, FarZ = farZ };
+                var toFrame = Matrix4x4.Rotate(Quaternion.Inverse(frame)) * toWorld;
+                var (nearZ, farZ) = (bodyMin.z, bodyMax.z);
+                if (props.size != Vector3.zero)
+                {
+                    var (propMin, propMax) = InFrame(frame, Corners(props).Select(toWorld.MultiplyPoint3x4));
+                    (bodyMin, bodyMax, nearZ) = (Vector3.Min(bodyMin, propMin), Vector3.Max(bodyMax, propMax), Mathf.Min(nearZ, propMin.z));
+                }
+                return new Posture
+                {
+                    Face = points.face.Select(toFrame.MultiplyPoint3x4).ToArray(), Hands = points.hands.Select(toFrame.MultiplyPoint3x4).ToArray(),
+                    BodyMin = bodyMin, BodyMax = bodyMax, NearZ = nearZ, FarZ = farZ,
+                };
             }
-            own[0] = Of(standFace, standHands, standingMatrix, standMin.z, standMax.z);
-            for (var i = 0; i < activityIds.Length; i++)
-                own[i + 1] = Of(activityFaces[i], activityHands[i], activitySeated[i] ? furniture.localToWorldMatrix : standingMatrix, Mathf.Min(loopMin[i].z, propLoopMinZ[i]), loopMax[i].z);
-            string Key(int n) => n == 0 ? StandPosture : PostureOf(n - 1);
-            postures = own.Select((self, n) =>
+            var own = activityIds.Select((_, i) => (key: PostureOf(i), posture: Of(activityPoints[i], activitySeated[i] ? furniture.localToWorldMatrix : standingMatrix,
+                    loopMin[i], loopMax[i], activityPropLoopExtents[i])))
+                .Prepend((key: StandPosture, posture: Of(standPoints, standingMatrix, standMin, standMax, default))).ToArray();
+            var merged = own.GroupBy(o => o.key, o => o.posture).ToDictionary(g => g.Key, g => new Posture
             {
-                // 歩く範囲（follow）を足すと、立つ構図が引きすぎるので足さない。
-                var same = own.Where((_, m) => Key(m) == Key(n) && !(m > 0 && Follows(m - 1))).DefaultIfEmpty(self).ToArray();
-                var all = same[0];
-                foreach (var other in same) all.Encapsulate(other);
-                return all;
-            }).ToArray();
+                Face = g.SelectMany(q => q.Face).ToArray(), Hands = g.SelectMany(q => q.Hands).ToArray(),
+                BodyMin = g.Select(q => q.BodyMin).Aggregate(Vector3.Min), BodyMax = g.Select(q => q.BodyMax).Aggregate(Vector3.Max), NearZ = g.Min(q => q.NearZ), FarZ = g.Max(q => q.FarZ),
+            });
+            postures = own.Select(o => merged[o.key]).ToArray();
             framings = null;
         }
 
@@ -763,33 +642,43 @@ namespace SrdCompanion
         (float scale, Vector3 feet) SolvePosture(Posture posture, float minScale)
         {
             var (centerZ, nearestZ) = ((posture.NearZ + posture.FarZ) / 2f, posture.NearZ);
-            var faceRadius = new Vector3(Mathf.Max(FaceHalfWidth, FaceHalfHeight), 0f, 0f);
-            var hand = new Vector3(HandRadius, 0f, 0f);
-            var face = new Bounds();
-            face.SetMinMax(posture.FaceMin - faceRadius, posture.FaceMax + faceRadius);
-            var hands = new Bounds();
-            hands.SetMinMax(posture.HandMin - hand, posture.HandMax + hand);
-            var sides = Corners(face).Concat(Corners(hands)).ToArray();
-            var faceCenter = (posture.FaceMin + posture.FaceMax) / 2f;
-            // 頭が奥にあるほど、画面では高く映るので、奥行きは範囲の奥の端にする。ビルド時の範囲は、靴底が床の下に出ている。実行時は AvatarGrounding が
-            // その分だけ体を持ち上げるので、頭も同じだけ高くする。
-            var lift = Mathf.Max(0f, standGround - standMin.y);
-            var top = new Vector3(faceCenter.x, posture.FaceMax.y + HeadTop + lift, posture.FaceMax.z);
+            var faceRadius = Mathf.Max(FaceHalfWidth, FaceHalfHeight);
+            // ビルド時の範囲は、靴底が床の下に出ている。実行時は AvatarGrounding がその分だけ体を持ち上げるので、頭も同じだけ高くする。
+            var hair = Vector3.up * (HeadTop + Mathf.Max(0f, standGround - standMin.y));
+            var tops = posture.Face.Select(p => p + hair).ToArray();
+            var sides = posture.Face.SelectMany(p => new[] { p + Vector3.left * faceRadius, p + Vector3.right * faceRadius })
+                .Concat(posture.Hands.SelectMany(p => new[] { p + Vector3.left * HandRadius, p + Vector3.right * HandRadius })).ToArray();
+            var body = new Bounds();
+            body.SetMinMax(posture.BodyMin, posture.BodyMax);
+            (float min, float max) Across(System.Func<Vector3, (float u, float v)> project, IEnumerable<Vector3> points)
+            {
+                var (min, max) = (float.PositiveInfinity, float.NegativeInfinity);
+                foreach (var p in points)
+                {
+                    var u = project(p).u;
+                    (min, max) = (Mathf.Min(min, u), Mathf.Max(max, u));
+                }
+                return (min, max);
+            }
             var topLimit = 1f - (connected ? TopMargin : Mathf.Max(TopMargin, ScreenTopInset + TopMarginScreen));
             var s = boxStandingScale;
-            var f = new Vector3(faceCenter.x, standGround, centerZ);
+            var f = new Vector3(sides.Average(p => p.x), standGround, centerZ);
             for (var n = 0; n < 60; n++)
             {
                 f.z = BoxCenterZ(s, centerZ, nearestZ);
                 var project = Projector(s, f);
-                var (uMin, uMax) = (float.PositiveInfinity, float.NegativeInfinity);
-                foreach (var p in sides)
-                {
-                    var u = project(p).u;
-                    (uMin, uMax) = (Mathf.Min(uMin, u), Mathf.Max(uMax, u));
-                }
-                s = Mathf.Max(minScale, s * Mathf.Pow(Mathf.Max(uMax - uMin, project(top).v / topLimit), 0.6f));
+                var (uMin, uMax) = Across(project, sides);
+                s = Mathf.Max(minScale, s * Mathf.Pow(Mathf.Max(uMax - uMin, tops.Max(p => project(p).v) / topLimit), 0.6f));
                 f.x += ((uMin + uMax) / 2f - 0.5f) * boxSize.x * s * 0.8f * Mathf.Max(Widen, 1f);
+            }
+            // 体と小道具の全部が画面の幅に入る姿勢は、足も切れないよう、左右に余白（SideMargin まで）を取れる位置へ横に動かす。入らない姿勢（横になる、
+            // 机に向かう）は、顔と手を中ほどに置いたままにする。
+            for (var n = 0; n < 8; n++)
+            {
+                var (uMin, uMax) = Across(Projector(s, f), Corners(body));
+                var margin = Mathf.Min(SideMargin, (1f - (uMax - uMin)) / 2f);
+                if (margin < 0f) break;
+                f.x += (Mathf.Min(uMin - margin, 0f) + Mathf.Max(uMax - (1f - margin), 0f)) * boxSize.x * s * 0.8f * Mathf.Max(Widen, 1f);
             }
             if (float.IsFinite(s) && s > 0f && float.IsFinite(f.x) && float.IsFinite(f.z)) return (s, f);
             return (boxStandingScale, new Vector3(0f, standGround, centerZ));
@@ -1327,7 +1216,7 @@ namespace SrdCompanion
         // poseStates の状態（座って作業している Loop）だけで数える。null なら全部の状態で数える。poseBounds は poseStates の
         // 状態だけの範囲。
         // どれも家具の根の座標。ビルドのときに SceneBuilder が呼ぶ。
-        public static (Bounds bounds, Bounds poseBounds, Vector3 center, Vector3 hands, Vector3 head, Vector3 knees, float headRadius, Bounds poseAroundHips) MeasureSeated(GameObject avatarObject, Transform furniture, Transform seatPoint, IEnumerable<(string state, AnimationClip clip, int param)> motions, string[] poseStates = null)
+        public static (Bounds bounds, Bounds poseBounds, Vector3 center, Vector3 hands, Vector3 head, Vector3 knees, float headRadius) MeasureSeated(GameObject avatarObject, Transform furniture, Transform seatPoint, IEnumerable<(string state, AnimationClip clip, int param)> motions, string[] poseStates = null)
         {
             var animator = avatarObject.GetComponent<Animator>();
             var root = avatarObject.transform;
@@ -1339,8 +1228,6 @@ namespace SrdCompanion
             var headBone = animator.GetBoneTransform(HumanBodyBones.Head);
             var leftKnee = animator.GetBoneTransform(HumanBodyBones.LeftLowerLeg);
             var rightKnee = animator.GetBoneTransform(HumanBodyBones.RightLowerLeg);
-            var hips = animator.GetBoneTransform(HumanBodyBones.Hips);
-            var aroundHips = new List<Vector3>();
             var handsSum = Vector3.zero;
             var headSum = Vector3.zero;
             var kneesSum = Vector3.zero;
@@ -1369,9 +1256,6 @@ namespace SrdCompanion
                         if (poseStates != null && !poseStates.Contains(state)) continue;
                         posePoints.Add(min);
                         posePoints.Add(max);
-                        var hip = furniture.InverseTransformPoint(hips.position);
-                        aroundHips.Add(new Vector3(min.x - hip.x, min.y, min.z - hip.z));
-                        aroundHips.Add(new Vector3(max.x - hip.x, max.y, max.z - hip.z));
                         var head = furniture.InverseTransformPoint(headBone.position);
                         var top = local.Aggregate((a, b) => b.y > a.y ? b : a);
                         headRadius = Mathf.Max(headRadius, Vector3.Distance(head, top));
@@ -1397,15 +1281,12 @@ namespace SrdCompanion
             var (poseLower, poseUpper) = MinMax(posePoints);
             var poseBounds = new Bounds();
             poseBounds.SetMinMax(poseLower, poseUpper);
-            var (hipsLower, hipsUpper) = MinMax(aroundHips);
-            var poseAroundHips = new Bounds();
-            poseAroundHips.SetMinMax(hipsLower, hipsUpper);
-            return (bounds, poseBounds, center, handsSum / samples, headSum / samples, kneesSum / samples, headRadius, poseAroundHips);
+            return (bounds, poseBounds, center, handsSum / samples, headSum / samples, kneesSum / samples, headRadius);
         }
 
-        // Animator のステートを 1 周再生し、顔の中心と両手の骨が動く範囲を、origin の座標で取る。ルートは placed に置く。height は、立つ範囲の高さ
+        // Animator のステートを 1 周再生し、顔の中心と両手の骨が通る点を、origin の座標で取る。ルートは placed に置く。height は、立つ範囲の高さ
         // （FacePosition と同じ式で、顔の中心を求める）。ビルドのときに SceneBuilder が呼ぶ。
-        public static (Bounds face, Bounds hands) MeasureFraming(GameObject avatarObject, Transform origin, Transform placed, IEnumerable<(string state, AnimationClip clip, int param)> motions, float height)
+        public static FramingPoints MeasureFraming(GameObject avatarObject, Transform origin, Transform placed, IEnumerable<(string state, AnimationClip clip, int param)> motions, float height, float drop = 0f)
         {
             var animator = avatarObject.GetComponent<Animator>();
             var root = avatarObject.transform;
@@ -1425,8 +1306,8 @@ namespace SrdCompanion
                     for (var i = 0; i <= frames; i++)
                     {
                         animator.Update(i == 0 ? 0f : 1f / clip.frameRate);
-                        facePoints.Add(origin.InverseTransformPoint(head.position + head.up * (FaceCenterOffset * height)));
-                        handPoints.AddRange(hands.Select(h => origin.InverseTransformPoint(h.position)));
+                        facePoints.Add(origin.InverseTransformPoint(head.position + head.up * (FaceCenterOffset * height)) + Vector3.down * drop);
+                        handPoints.AddRange(hands.Select(h => origin.InverseTransformPoint(h.position) + Vector3.down * drop));
                     }
                 }
             }
@@ -1436,15 +1317,17 @@ namespace SrdCompanion
                 root.SetPositionAndRotation(position, rotation);
                 animator.SetInteger(AnimatorBuilderNames.ParameterName, 0);
             }
-            static Bounds Around(List<Vector3> points)
-            {
-                var (min, max) = MinMax(points);
-                var bounds = new Bounds();
-                bounds.SetMinMax(min, max);
-                return bounds;
-            }
-            return (Around(facePoints), Around(handPoints));
+            return new FramingPoints { face = Outermost(facePoints), hands = Outermost(handPoints) };
         }
+
+        // 投影した範囲の端になるのは外側の点だけなので、球面に均等に置いた 200 方向（フィボナッチ格子）で最も遠い点だけを残す。
+        static Vector3[] Outermost(List<Vector3> points) => Enumerable.Range(0, 200).Select(i =>
+        {
+            var y = 1f - (2f * i + 1f) / 200f;
+            var (r, turn) = (Mathf.Sqrt(1f - y * y), i * Mathf.PI * (3f - Mathf.Sqrt(5f)));
+            var direction = new Vector3(r * Mathf.Cos(turn), y, r * Mathf.Sin(turn));
+            return points.Aggregate((a, b) => Vector3.Dot(b, direction) > Vector3.Dot(a, direction) ? b : a);
+        }).Distinct().ToArray();
 
         // いまの姿勢の頂点（世界の座標）。AvatarProfile が隠したもの（ツノや羽）は数えない。
         static List<Vector3> BakedVertices(GameObject avatarObject)

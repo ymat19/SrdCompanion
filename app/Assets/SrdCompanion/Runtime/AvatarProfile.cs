@@ -116,9 +116,6 @@ namespace SrdCompanion
             public string loopFace;
             // true なら、横になる動き。SceneBuilder が、Loop の範囲を頭の側の端から膝までにする（脚の先は窓の横へ出る）。
             public bool lying;
-            // true なら、Loop の間にアバターが歩いて動く（VRSuya の Drinking の Loop は、31 秒の間に前後へ 1.3 m 動く）。SceneBuilder が
-            // Loop の範囲を Hips の骨からの相対で数え、SrdViewSpaceFit が Hips のいまの位置に足した範囲を追う。
-            public bool follow;
             // Loop の間の倍率を求める枠（SrdViewSpaceFit.Solve の widthFraming と topLimit）。0 のままなら、SrdViewSpaceFit の既定の枠。
             public Framing framing;
             // 0 より大きければ、Loop の間だけ、首と頭を、この角度（度）だけ起こす（AvatarHeadPitch）。
