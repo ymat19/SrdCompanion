@@ -3,7 +3,7 @@ using UnityEngine;
 namespace SrdCompanion
 {
     // アクティビティに入るたびに、家具のマテリアルを、同じ確率でどれかに替える（Item 82。phone のビーズクッションの
-    // BeanBag_Fabric と BeanBag_Gaming）。VRSuya の VRChat 用の設定は、利用者がメニューで選ぶので、アプリでは入るたびに引く。
+    // BeanBag_Fabric と、tools/modeling のリネン）。VRSuya の VRChat 用の設定は、利用者がメニューで選ぶので、アプリでは入るたびに引く。
     // Intro の前のフレームで替えるので、Intro の間に切り替わる様子は映らない。
     public sealed class PropMaterialSwitch : MonoBehaviour
     {

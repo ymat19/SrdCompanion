@@ -183,6 +183,7 @@ namespace SrdCompanion
         {
             lampLevel = level;
             if (lamp != null) lamp.intensity = level * lampIntensity;
+            LightShade();
         }
 
         void ApplyAmbient()
@@ -199,6 +200,20 @@ namespace SrdCompanion
             }
             foreach (var lit in furniture.ToArray()) LightFurniture(lit);
             if (cabin != null) LightFurniture(cabin);
+            LightShade();
+        }
+
+        // ランプのかさと電球を、灯りの強さに合わせて光らせる（昼は光らせない）。LightFurniture が PropertyBlock を作り直すので、そのあとに足す。
+        void LightShade()
+        {
+            if (lampSource == null) return;
+            var block = new MaterialPropertyBlock();
+            foreach (var renderer in lampSource.GetComponentsInChildren<Renderer>(true))
+            {
+                renderer.GetPropertyBlock(block);
+                block.SetColor("_EmissionColor", Color.Lerp(new Color(1f, 0.68f, 0.38f), Color.white, 0.35f) * lampLevel);
+                renderer.SetPropertyBlock(block);
+            }
         }
 
         // 夜のランプ。寝室のランプ（lampSource）の位置から、橙の点光源で照らす。lampSource が無いときは、アバターが動く範囲の左奥の高い所から、奥の壁と床だけを照らす。

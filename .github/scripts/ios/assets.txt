@@ -394,6 +394,4 @@ unitypackage booth/ChanmayuKobo_Gimmick_Sweets.unitypackage Assets/ChanmayuKobo/
 # きなこ置き場の「【Kirisame専用】AFKモーション06‗寝落ちゲーム」（BOOTH 8692203。Item 86）。あぐらで座ってうとうとする Humanoid のクリップ。
 # ゲーム機のモデルは商品に含まれない（キリサメ本体の商品の物）ので、プレハブ、Animator Controller、VRChat のメニューは使わない。
 unitypackage booth/Kirisame_AFK001.unitypackage Assets/Kinako'sBox/Kirisame_AFK001/Animator/Kirisame_AFK001.anim
-# ゲーム機のモデルは、MBlender3d の無料の「ゲーム機」（BOOTH 4580045）で代える。利用規約でクレジット「MBlender3d」の記載が必須で、
-# データを他者に渡すことは禁止なので、素材リポジトリに置く（LICENSES.md にクレジットを書いてある）。
-file booth/MBlender3d_GameConsole/game.fbx Assets/MBlender3d/GameConsole/game.fbx
+# ゲーム機のモデルは、tools/modeling で作ったもの（Assets/SrdCompanion/Room/Props/Console）で代える。

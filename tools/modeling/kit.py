@@ -150,6 +150,32 @@ def slab(name, size, radius, mat, at=(0, 0, 0), rot=(0, 0, 0), bevel=0.0008, cor
     return obj
 
 
+def picture(name, pixels, width, height, matrix, rough=0.15, glow=0.0):
+    """pixels（行ごとの色の一覧か、行 × 列 × RGB の配列）の絵を貼った、width × height の 1 枚の四角。"""
+    if isinstance(pixels, list):
+        pixels = np.array([[[int(c[i:i + 2], 16) / 255 for i in (1, 3, 5)] for c in row] for row in pixels])
+    rows, columns = pixels.shape[:2]
+    image = bpy.data.images.new(name, columns, rows)
+    rgb = np.dstack([pixels, np.ones((rows, columns))]).astype(np.float32)
+    image.pixels.foreach_set(rgb[::-1].ravel())
+    mat = material(name, "#ffffff", rough=rough, glow=glow)
+    nodes, links = mat.node_tree.nodes, mat.node_tree.links
+    texture, uv = nodes.new("ShaderNodeTexImage"), nodes.new("ShaderNodeUVMap")
+    texture.image, texture.interpolation, uv.uv_map = image, "Closest" if rows < 64 else "Linear", "Picture"
+    links.new(uv.outputs["UV"], texture.inputs["Vector"])
+    links.new(texture.outputs["Color"], nodes["Principled BSDF"].inputs["Base Color"])
+    data = bpy.data.meshes.new(name)
+    corners = [(-1, -1), (1, -1), (1, 1), (-1, 1)]
+    data.from_pydata([matrix @ Vector((x * width / 2, y * height / 2, 0)) for x, y in corners], [], [(0, 1, 2, 3)])
+    layer = data.uv_layers.new(name="Picture")
+    for loop, (x, y) in zip(layer.data, corners):
+        loop.uv = ((x + 1) / 2, (y + 1) / 2)
+    data.materials.append(mat)
+    obj = bpy.data.objects.new(name, data)
+    bpy.context.scene.collection.objects.link(obj)
+    return obj
+
+
 def turn_all(yaw=0, offset=(0, 0, 0)):
     """これまでに作った物を、まとめて Z 軸で回し、動かす。"""
     matrix = Matrix.Translation(offset) @ Matrix.Rotation(math.radians(yaw), 4, "Z")
@@ -243,7 +269,7 @@ def preview(path, yaw=35, pitch=22, lens=60, width=900, height=700):
         bpy.data.objects.remove(obj)
 
 
-def export(name, directory, size=512, ao=0.5):
+def export(name, directory, size=512, ao=0.5, dim=True):
     """シーンの物を 1 つのメッシュにまとめ、アルベド（AO を ao の強さで掛ける）、法線、滑らかさのテクスチャを焼き、FBX にする。"""
     os.makedirs(directory, exist_ok=True)
     preview_path = os.environ.get("MODELING_PREVIEW")
@@ -261,6 +287,10 @@ def export(name, directory, size=512, ao=0.5):
         bpy.ops.object.join()
     obj = bpy.context.view_layer.objects.active
     obj.name = obj.data.name = name
+    # 絵（picture）の UV とは別に、焼き付け用の UV を作る。
+    layers = obj.data.uv_layers
+    layers.active = layers.get("UVMap") or layers.new(name="UVMap")
+    layers.active.active_render = True
     bpy.ops.object.mode_set(mode="EDIT")
     bpy.ops.mesh.select_all(action="SELECT")
     bpy.ops.mesh.quads_convert_to_tris()
@@ -293,6 +323,10 @@ def export(name, directory, size=512, ao=0.5):
 
     if any(mat.get("glow") for mat in obj.data.materials):
         light, pixels = bake_value(lambda mat: mat.get("glow", 0.0))
+        # 光る面は、部屋の明かりを受けた色と重なって白く飛ばないよう、光る分だけアルベドを暗くする。
+        if dim:
+            albedo[..., :3] *= 1 - pixels[..., :3]
+        _save(image, albedo, f"{directory}/{name}_Albedo.png")
         pixels[..., :3] *= plain
         _save(light, pixels, f"{directory}/{name}_Emission.png")
     _, metallic = bake_value(lambda mat: metal[mat.name])
@@ -302,6 +336,8 @@ def export(name, directory, size=512, ao=0.5):
     smooth.colorspace_settings.name = "Non-Color"
     smooth.alpha_mode = "CHANNEL_PACKED"
     _save(smooth, packed, f"{directory}/{name}_MetallicSmoothness.png")
+    if "Picture" in obj.data.uv_layers:
+        obj.data.uv_layers.remove(obj.data.uv_layers["Picture"])
     # 質感はテクスチャに焼いたので、材質を 1 つにする。分けたままだと、Unity でサブメッシュに分かれ、描画の回数が増える。
     obj.data.materials.clear()
     obj.data.materials.append(bpy.data.materials.new(name))

@@ -151,8 +151,9 @@ namespace SrdCompanion.Editor
                     if (!placed.Add(withProp.prefab + "|" + root)) continue;
                     var prop = AddProp(settings.AvatarName, LayerMask.NameToLayer(FurnitureLayer), root, withProp.prefab, withProp.PropStartsActive, withProp.SplitsProp);
                     props.Add(prop.transform);
-                    // 寝落ちゲームのゲーム機（MBlender3d の FBX）は、FBX のマテリアルの色を lilToon のマテリアルにして当てる。
-                    if (!string.IsNullOrEmpty(withProp.prefab) && withProp.prefab.EndsWith(".fbx")) ApplyLilToon(prop);
+                    // 飲み物の缶は、ビールの黒いラベルだけを自作のラベルで覆う。飲み口を開ける動作が缶のブレンドシェイプなので、メッシュは替えない。
+                    var can = prop.GetComponentsInChildren<SkinnedMeshRenderer>(true).FirstOrDefault(r => r.name == "Can");
+                    if (can != null) AddRoomProp("CanLabel", can.transform, can.gameObject.layer);
                     ApplyIntroActiveStates(prop, root, withProp);
                     if (withProp.seated)
                     {
@@ -422,12 +423,19 @@ namespace SrdCompanion.Editor
         const float CabinFloorY = 0.11f;
         const float CabinAnchorX = 1.2f;
 
+        const string LampProp = "Lamp";
+
         // tools/modeling で作った小物の置き場所（小屋の座標、Y の回転、大きさ）。サイドテーブルの天板は y 0.62、床は y 0.12。
         static readonly (string name, Vector3 position, float yaw, float scale)[] RoomProps =
         {
             ("Mug", new Vector3(0.36f, 0.622f, -8.98f), 35f, 1.1f),
             ("Books", new Vector3(0.02f, 0.622f, -8.95f), 80f, 1f),
             ("Plant", new Vector3(2.95f, 0.12f, -9.20f), 30f, 1f),
+            ("Shelf", new Vector3(-0.95f, 0.12f, -9.335f), 0f, 1f),
+            ("Pothos", new Vector3(-0.76f, 1.142f, -9.33f), 0f, 1f),
+            ("PictureMountain", new Vector3(-0.95f, 1.80f, -9.474f), 0f, 1f),
+            ("PictureLeaf", new Vector3(3.62f, 1.62f, -9.474f), 0f, 1f),
+            (LampProp, new Vector3(0.16f, 0.622f, -9.12f), 0f, 1f),
         };
 
         static void AddCabin(RoomFaces room)
@@ -443,13 +451,12 @@ namespace SrdCompanion.Editor
                 instance.transform.SetPositionAndRotation(position, Quaternion.Euler(0f, yaw, 0f));
                 return instance;
             }
-            // 位置と向きは、PFB_Building_Full の寝室の置き方（床の高さ 0.11 m）。ベッドサイドのテーブルとランプと椅子は、窓の中心
+            // 位置は、PFB_Building_Full の寝室の置き方（床の高さ 0.11 m）。椅子は、PFB_Building_Full の向き（237 度）だと背がカメラを向くので、逆にする。ベッドサイドのテーブルとランプと椅子は、窓の中心
             // （CabinAnchorX）の正面のアバターの立つ場所を空けるため、窓の中心の左右へ動かした位置にする。ラグはアバターの足元に敷く。
             var shellObject = Place("PFB_Building_Base", Vector3.zero, 0f);
             TrimShell(shellObject.GetComponent<MeshFilter>());
             Place("PFB_BedsideTable", new Vector3(0.17f, 0.11f, -9.08f), 0f);
-            var lampSource = Place("PFB_Lamp", new Vector3(0.16f, 0.62f, -9.12f), 23f).transform;
-            Place("PFB_BedroomSofa", new Vector3(3.4f, 0.13f, -8.83f), 237f);
+            Place("PFB_BedroomSofa", new Vector3(3.4f, 0.13f, -8.83f), 57f);
             foreach (var (name, position, yaw, scale) in RoomProps)
             {
                 var prop = (GameObject)PrefabUtility.InstantiatePrefab(LoadRoomProp(name), cabin);
@@ -485,7 +492,7 @@ namespace SrdCompanion.Editor
                 ("sleepBed", bed.transform),
                 ("cabin", cabin),
                 ("cabinAnchor", new Vector3(CabinAnchorX, CabinFloorY, CabinWallZ)),
-                ("lampSource", lampSource));
+                ("lampSource", cabin.Find(LampProp)));
         }
 
         // 寝室の天井と梁、寝室の手前（寝室の外の廊下と居間）の三角形を、メッシュから外す。端末の画面と ELF-MN1 のカメラは、寝室の外の上と手前に
@@ -568,7 +575,9 @@ namespace SrdCompanion.Editor
                     var normal = Vector3.Cross(b - a, c - a).normalized;
                     var m = (a + b + c) / 3f;
                     var wall = normal.z > 0.9f && Mathf.Abs(m.z - BedroomWallInnerZ) < 0.03f && m.x > BedroomLeft && m.x < BedroomWallRight;
-                    var window = m.x > 0.2f && m.x < 2.7f && m.y > 1.2f && m.y < 2.7f && m.z > -9.7f && m.z < -9.3f;
+                    // 天井の梁の下面は、重心が窓の範囲に入るが、左右に長いので、頂点の x で外す。
+                    var window = m.x > 0.2f && m.x < 2.7f && m.y > 1.2f && m.y < 2.7f && m.z > -9.7f && m.z < -9.3f
+                        && Mathf.Min(a.x, b.x, c.x) > -0.1f && Mathf.Max(a.x, b.x, c.x) < 3.0f;
                     var floor = normal.y > 0.9f && Mathf.Abs(m.y - BedroomFloorY) < 0.03f && m.x > BedroomLeft && m.x < BedroomRight
                         && m.z > BedroomWallOuterZ && m.z < BedroomFront + 0.05f;
                     if (floor) floorKept[sub].AddRange(new[] { triangles[t], triangles[t + 1], triangles[t + 2] });
@@ -866,7 +875,7 @@ namespace SrdCompanion.Editor
             Transform prop;
             if (wholePrefab)
             {
-                // 読書の本（Book_Red.prefab）とゲーム機（game.fbx）は、プレハブの根そのものが家具の木である。
+                // 読書の本（Book_Red.prefab）とゲーム機（Console.prefab）は、プレハブの根そのものが家具の木である。
                 prop = afk.transform;
                 prop.name = root;
                 prop.SetParent(null, false);
@@ -922,36 +931,6 @@ namespace SrdCompanion.Editor
             }
         }
 
-        // FBX のインポートで作られたマテリアルの色（Kd）を、lilToon のマテリアルにして当てる（寝落ちゲームのゲーム機）。
-        // lilToon は、このプロジェクトに入れてある（Packages/manifest.json）。FBX のマテリアルを使わないのは、インポートの既定が
-        // Standard シェーダーで、アバターの MToon の見た目と合わないため。
-        static void ApplyLilToon(GameObject prop)
-        {
-            var shader = Shader.Find("lilToon") ?? throw new InvalidOperationException("lilToon のシェーダーを読めない（Packages/manifest.json の jp.lilxyzw.liltoon）");
-            // 同じ FBX のマテリアルを複数の Renderer が使うので、1 つの FBX のマテリアルから 1 つだけ作る（作り直すと、前の Renderer の参照が消える）。
-            var converted = new System.Collections.Generic.Dictionary<Material, Material>();
-            foreach (var renderer in prop.GetComponentsInChildren<Renderer>(true))
-            {
-                var materials = renderer.sharedMaterials;
-                for (var i = 0; i < materials.Length; i++)
-                {
-                    var source = materials[i];
-                    if (!converted.TryGetValue(source, out var material))
-                    {
-                        var path = $"{GeneratedDirectory}/{prop.name}_{source.name}_lilToon.mat";
-                        material = new Material(shader) { name = $"{prop.name}_{source.name}" };
-                        material.SetColor("_Color", source.color);
-                        AssetDatabase.DeleteAsset(path);
-                        AssetDatabase.CreateAsset(material, path);
-                        converted[source] = material;
-                        Debug.Log($"[SceneBuilder] {prop.name} の {source.name} の色 {source.color} を lilToon のマテリアルにした");
-                    }
-                    materials[i] = material;
-                }
-                renderer.sharedMaterials = materials;
-            }
-        }
-
         // 食べるお菓子の判定（SnackBite）を置く。クリップ（Stage0〜3、Refill、Kind_*）の m_IsActive と m_LocalScale の値を、お菓子の木からの
         // パスで読み出して渡す。付属の「？？？」（Party）の木（Party と Sound）は使わないので、木から外す。
         static SnackBite AddSnack(GameObject avatar, Settings settings, AvatarProfile.Activity def, AvatarActivity activity, GameObject prop)
@@ -995,6 +974,16 @@ namespace SrdCompanion.Editor
         // tools/modeling で作った部屋の小物のプレハブ。
         static GameObject LoadRoomProp(string name) => AssetDatabase.LoadAssetAtPath<GameObject>($"{RoomPropImport.Directory}/{name}/{name}.prefab")
             ?? throw new InvalidOperationException($"部屋の小物 {name} のプレハブが {RoomPropImport.Directory} に無い");
+
+        static void AddRoomProp(string name, Transform parent, int layer)
+        {
+            var prop = (GameObject)PrefabUtility.InstantiatePrefab(LoadRoomProp(name), parent);
+            foreach (var renderer in prop.GetComponentsInChildren<Renderer>(true))
+            {
+                renderer.gameObject.layer = layer;
+                renderer.lightProbeUsage = UnityEngine.Rendering.LightProbeUsage.CustomProvided;
+            }
+        }
 
         static void ReplaceMesh(GameObject prop, string rendererName, string propName)
         {

@@ -103,7 +103,7 @@
           "renderer": "Offset/BeanBag/BeanBag",
           "materials": [
             "Assets/VRSuya/More-AFK/Phone/Material/BeanBag/VRSuya_More-AFK_BeanBag_Fabric.mat",
-            "Assets/VRSuya/More-AFK/Phone/Material/BeanBag/VRSuya_More-AFK_BeanBag_Gaming.mat"
+            "Assets/SrdCompanion/Room/Props/Linen/Linen.mat"
           ]
         }
       ],
@@ -452,7 +452,7 @@
     {
       "id": "game",
       "loop": "Assets/Kinako'sBox/Kirisame_AFK001/Animator/Kirisame_AFK001.anim",
-      "prefab": "Assets/MBlender3d/GameConsole/game.fbx",
+      "prefab": "Assets/SrdCompanion/Room/Props/Console/Console.prefab",
       "props": ["GameConsole"],
       "splitProp": "GameConsole",
       "doze": true,
@@ -465,8 +465,7 @@
           "positionOffset": { "x": 0.0672, "y": -0.1498, "z": -0.0016 },
           "rotationOffset": { "x": 56.4, "y": 100.87, "z": 80.09 },
           "active": true,
-          "scale": 0.05,
-          "source": "設計書 7.3 の値。キリサメ本体のゲーム機の代わりに、MBlender3d の無料のゲーム機（game.fbx）を、Kirisame_AFK001.anim の t=0 で、両手の中心から上へ 3 cm、前へ 3 cm に置いて求めた、VRM の RightHand に対する値。VRM の骨は束縛姿勢で向きが単位なので、IMERIS.fbx の軸からの換算は要らない。拡大率 0.05 は、FBX の単位が 1 m で、そのままだと 2.5 m になるため。lift は、アプリの IMERIS.vrm（ルームウェア）で、肌、ショーツ、靴下、靴の最低点が床に接する量（0.357 m。設計書 7.1 の約 0.36 m と同じ）"
+          "source": "設計書 7.3 の値。tools/modeling/console.py のゲーム機は、この値を求めた MBlender3d のゲーム機と、外形と原点が同じ。キリサメ本体のゲーム機の代わりに、MBlender3d の無料のゲーム機（game.fbx）を、Kirisame_AFK001.anim の t=0 で、両手の中心から上へ 3 cm、前へ 3 cm に置いて求めた、VRM の RightHand に対する値。VRM の骨は束縛姿勢で向きが単位なので、IMERIS.fbx の軸からの換算は要らない。lift は、アプリの IMERIS.vrm（ルームウェア）で、肌、ショーツ、靴下、靴の最低点が床に接する量（0.357 m。設計書 7.1 の約 0.36 m と同じ）"
         }
       ],
       "transitions": {
