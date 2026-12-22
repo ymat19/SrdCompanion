@@ -74,16 +74,27 @@ FACE_TO_EMOTION_TAG = {
 PROACTIVE_SIGNAL_PATTERN = re.compile(r"\$(?:proactive(_long|_startup)?|(pomodoro_(?:start|break|long_break|focus))|(reminder)|(touch_(?:head|body)))((?: [a-z]+=\d+)*)")
 # 人が来てからこの秒以内なら、「いま来たところ」として LLM に伝える。
 ARRIVED_WITHIN_SECONDS = 60
-PROACTIVE_PROMPT = (Path(__file__).parent / "proactive.md").read_text().strip()
 # 返答の途中で利用者が割り込んだときに、要求の先頭に付ける注記（attach_interruption_context）。
 HEARD_REPLY_NOTE = "（直前のあなたの返答は、利用者が「{heard}」まで聞いたところで遮った。それより後は、利用者は聞いていない。）\n"
+# 自発的な発話の材料を取得するときの User-Agent。Wikimedia は、httpx の既定の User-Agent を 403 で断る。
+FACTS_USER_AGENT = "companion-backend/1.0"
+# 記念日が多い日に、プロンプトが長くなりすぎないようにする上限。
+FACTS_MAX_CHARS = 6000
 PROACTIVE_LONG_TEMPLATE = (Path(__file__).parent / "proactive_long.md").read_text().strip()
 PROACTIVE_STARTUP_TEMPLATE = (Path(__file__).parent / "proactive_startup.md").read_text().strip()
-# 短い間隔と長い間隔の自発的な発話のうち、時事の話題を Web で調べて話すものの確率（Item 79）。astrbot_proactive_reply が、自発的に話すたびに、
-# プロンプトの一覧から random.choice で 1 件を選ぶのに倣い、合図ごとに独立に引く。長い間隔の合図だけでは 2 日に 4 回しか届かず、
-# 時事が 1 回も選ばれなかったので、短い間隔の合図も対象にした。
-NEWS_PROBABILITY = 1 / 3
-PROACTIVE_NEWS_TEMPLATE = (Path(__file__).parent / "proactive_news.md").read_text().strip()
+# 自発的な発話は、返事が要らない内容で完結させる（オーナーの「私に何か問いかけるようなせりふをやめさせろ」。Item 79）。応答を求めてよいのは、
+# 長い間放置されたときの合図（proactive_long.md）だけなので、それ以外の自発的な発話のプロンプトの末尾に付ける。
+SELF_CONTAINED_RULE = "\n" + (Path(__file__).parent / "proactive_self_contained.md").read_text().strip()
+# 短い間隔の自発的な発話の話題と、同じ話題をもう一度選ぶまでに空ける時間。astrbot_proactive_reply が、自発的に話すたびに、プロンプトの
+# 一覧から random.choice で 1 件を選ぶのに倣い、合図ごとに独立に引く。どの話題も、利用者が最後に話してから 1 回までにする（上限は自前の
+# 規則）。天気は、気象庁が予報を 5 時、11 時、17 時に発表するので、同じ予報を繰り返さないよう 6 時間空ける。何の日は、1 日の間
+# 内容が変わらないので、同じ時間を空ける。proactive（報告）は上限が無く、ほかの話題が残っていないときも選ぶ。
+TOPIC_INTERVALS = {
+    "proactive_news": timedelta(0),
+    "proactive_day": timedelta(hours=6),
+    "proactive_weather": timedelta(hours=6),
+}
+TOPIC_TEMPLATES = {name: (Path(__file__).parent / f"{name}.md").read_text().strip() for name in ("proactive", *TOPIC_INTERVALS)}
 REMINDER_TEMPLATE = (Path(__file__).parent / "reminder.md").read_text().strip()
 # 予定の時刻より、この秒以上遅れて話すときは、遅れたことを LLM に伝える。
 REMINDER_LATE_SECONDS = 60
@@ -103,8 +114,8 @@ JST = timezone(timedelta(hours=9))
 # プロセスが終了して消えたら、最後に話した時刻の行は省く。上限は設けず、プロンプトに含めるだけにする。
 last_user_request_at: datetime | None = None
 unreplied_count = 0
-# 利用者が最後に話してから、時事を選んだか。last_user_request_at を更新する 2 か所で False に戻す。
-news_since_user = False
+# 話題（TOPIC_INTERVALS）を最後に選んだ時刻。
+topic_used_at: dict[str, datetime] = {}
 
 
 def describe_elapsed(delta: timedelta) -> str:
@@ -125,36 +136,87 @@ def presence_line(present: int | None, absent: int | None) -> str:
         return ""
     before = f"その前の{describe_elapsed(timedelta(seconds=absent))}は、いなかった。" if absent is not None else ""
     if present < ARRIVED_WITHIN_SECONDS:
-        return f"利用者は、いま ELF-MN1 の前に来たところ。{before}来たことを踏まえた一言にする（迎える、様子を聞くなど）。"
+        return f"利用者は、いま ELF-MN1 の前に来たところ。{before}来たことを踏まえた一言にする（おかえりと迎えるなど）。"
     return f"（参考）利用者は、{describe_elapsed(timedelta(seconds=present))}前から ELF-MN1 の前にいる。{before}この情報は、話しかけの内容に反映しなくてもよい。"
 
 
 def startup_prompt(last: int | None, presence: str) -> str:
     now = datetime.now(JST)
     elapsed = f"前回の会話から、{describe_elapsed(timedelta(seconds=last))}が経っている。" if last is not None else "前回の会話の記録は無い。"
-    return PROACTIVE_STARTUP_TEMPLATE.format(current_time=now.strftime("%Y年%m月%d日 %H:%M"), elapsed_line=elapsed, presence_line=presence)
+    return PROACTIVE_STARTUP_TEMPLATE.format(current_time=now.strftime("%Y年%m月%d日 %H:%M"), elapsed_line=elapsed, presence_line=presence) + SELF_CONTAINED_RULE
 
 
-def proactive_prompt(kind: str, presence: str) -> str:
-    global news_since_user
+async def day_facts(now: datetime) -> str:
+    # Wikimedia の On this day の API（feed/v1/wikipedia/ja/onthisday）は、日本語版では空を返すので、日付の記事の節を読む。
+    async with httpx.AsyncClient(timeout=5, headers={"User-Agent": FACTS_USER_AGENT}) as client:
+        response = await client.get("https://ja.wikipedia.org/w/api.php", params={
+            "action": "query", "titles": f"{now.month}月{now.day}日", "prop": "extracts", "explaintext": 1,
+            "format": "json", "formatversion": 2,
+        })
+    response.raise_for_status()
+    section = re.search(r"^== 記念日・年中行事 ==\n(.*?)(?=^== |\Z)", response.json()["query"]["pages"][0]["extract"], re.M | re.S)
+    return section.group(1).strip()[:FACTS_MAX_CHARS]
+
+
+async def weather_facts(now: datetime) -> str:
+    # 気象庁のホームページが全国の天気予報の表示に使う JSON。利用者の場所はバックエンドに設定せず、都市の一覧を渡して、会話と記憶から
+    # LLM に選ばせる。文書化された Web API ではないので、内容が変わったら、呼び出し元が別の話題に切り替える。
+    async with httpx.AsyncClient(timeout=5, headers={"User-Agent": FACTS_USER_AGENT}) as client:
+        response = await client.get("https://www.jma.go.jp/bosai/forecast/data/forecast/010000.json")
+    response.raise_for_status()
+    today, tomorrow = now.date(), now.date() + timedelta(days=1)
+    lines = []
+    for city in response.json():
+        weather, _, temperature = city["srf"]["timeSeries"]
+        parts = [
+            f"{'今日' if day == today else '明日'}は{text.replace('　', '')}"
+            for at, text in zip(weather["timeDefines"], weather["areas"]["weathers"])
+            if (day := datetime.fromisoformat(at).date()) in (today, tomorrow)
+        ]
+        # 0 時の値が最低気温、9 時の値が最高気温。今日の最低気温の欄には、最高気温と同じ値が入るので使わない。
+        for at, value in zip(temperature["timeDefines"], temperature["areas"]["temps"]):
+            time = datetime.fromisoformat(at)
+            if time.date() == tomorrow or (time.date() == today and time.hour == 9):
+                parts.append(f"{'今日' if time.date() == today else '明日'}の{'最高' if time.hour == 9 else '最低'}気温{value}度")
+        lines.append(f"{city['name']}: {'、'.join(parts)}")
+    return "\n".join(lines)
+
+
+TOPIC_FACTS = {"proactive_day": day_facts, "proactive_weather": weather_facts}
+
+
+def topic_available(name: str, now: datetime) -> bool:
+    used = topic_used_at.get(name)
+    if used is None:
+        return True
+    return last_user_request_at is not None and used < last_user_request_at and now - used >= TOPIC_INTERVALS[name]
+
+
+async def proactive_prompt(long: bool, presence: str) -> str:
     now = datetime.now(JST)
-    elapsed = f"利用者が最後に話してから、{describe_elapsed(now - last_user_request_at)}が経っている。" if last_user_request_at else ""
-    # 返事をしていない回数が多いときも、時事を選んでよい（astrbot_proactive_reply は、unreplied_count で選ぶプロンプトを変えない）。
-    # 利用者が話さない間に時事が続かないよう、利用者が最後に話してから 1 回までにする（上限は自前の規則）。
-    news = not news_since_user and random.random() < NEWS_PROBABILITY
-    if news:
-        news_since_user = True
-    name = "proactive_news" if news else kind
+    values = {
+        "current_time": now.strftime("%Y年%m月%d日 %H:%M"),
+        "elapsed_line": f"利用者が最後に話してから、{describe_elapsed(now - last_user_request_at)}が経っている。" if last_user_request_at else "",
+        "presence_line": presence,
+    }
+    if long:
+        logger.info("proactive のプロンプト: proactive_long")
+        return PROACTIVE_LONG_TEMPLATE.format(**values, unreplied=unreplied_count)
+    name = random.choice(["proactive", *(topic for topic in TOPIC_INTERVALS if topic_available(topic, now))])
+    facts = ""
+    if name in TOPIC_FACTS:
+        try:
+            facts = await TOPIC_FACTS[name](now)
+        except Exception as e:
+            # 外部のサービスの障害や内容の変更で、自発的な発話を失敗させない。
+            logger.warning("proactive: %s の情報を取得できない: %r", name, e)
+        if not facts:
+            name = "proactive"
+    if name in TOPIC_INTERVALS:
+        topic_used_at[name] = now
     # 割合を実機で確認するため、選んだプロンプトの名前だけを出す。会話の文は出さない。
-    logger.info("proactive のプロンプト: %s → %s", kind, name)
-    if not news and kind == "proactive":
-        return PROACTIVE_PROMPT.format(presence_line=presence)
-    return (PROACTIVE_NEWS_TEMPLATE if news else PROACTIVE_LONG_TEMPLATE).format(
-        current_time=now.strftime("%Y年%m月%d日 %H:%M"),
-        elapsed_line=elapsed,
-        presence_line=presence,
-        unreplied=unreplied_count,
-    )
+    logger.info("proactive のプロンプト: %s", name)
+    return TOPIC_TEMPLATES[name].format(**values, facts=facts) + SELF_CONTAINED_RULE
 
 
 logger = logging.getLogger("server")
@@ -359,14 +421,14 @@ async def reminder_prompt(params: dict[str, int]) -> str:
         timing = ""
     # 人がいない（away=1）ときは、人が戻ったときの再通知があるので、短く話す。人の状態が無い（ELF-MN1 に接続していない）ときは、人がいるものとして扱う。
     line = "利用者は ELF-MN1 の前にいないかもしれないので、ごく短く伝える。" if params.get("away") else presence_line(params.get("present"), params.get("absent"))
-    return REMINDER_TEMPLATE.format(current_time=now.strftime("%Y年%m月%d日 %H:%M"), text=item["text"], timing_line=timing, presence_line=line)
+    return REMINDER_TEMPLATE.format(current_time=now.strftime("%Y年%m月%d日 %H:%M"), text=item["text"], timing_line=timing, presence_line=line) + SELF_CONTAINED_RULE
 
 
 @sts.on_before_llm(channels=[CHANNEL])
 async def replace_proactive_signal(request) -> None:
     # アプリの ProactiveSpeech が、利用者の発話が無い間に送る合図（Open-LLM-VTuber の ai-speak-signal と同じ方式）。
     # 通常の返答と同じ経路（タグ、文ごとの音声合成、割り込み）で話させるため、LLM に渡す直前に本文だけを置き換える。
-    global last_user_request_at, unreplied_count, news_since_user
+    global last_user_request_at, unreplied_count
     text = (request.text or "").strip()
     if not text:
         return
@@ -381,7 +443,6 @@ async def replace_proactive_signal(request) -> None:
         now = datetime.now(JST)
         last_user_request_at = now
         unreplied_count = 0
-        news_since_user = False
         request.text = TOUCH_TEMPLATE.format(
             current_time=now.strftime("%Y年%m月%d日 %H:%M"),
             part="頭" if signal.group(4) == "touch_head" else "体",
@@ -398,7 +459,7 @@ async def replace_proactive_signal(request) -> None:
             rest=params.get("rest", 5),
             cycles=params.get("cycles", 4),
             done_line=f"今日、集中を終えたのは、これで {done} 回目。回数に触れてもよい。" if done else "",
-        )
+        ) + SELF_CONTAINED_RULE
         return
     if signal:
         params = {k: int(v) for k, v in re.findall(r"(\w+)=(\d+)", signal.group(5))}
@@ -408,7 +469,7 @@ async def replace_proactive_signal(request) -> None:
             request.text = startup_prompt(params.get("last"), line)
             return
         unreplied_count += 1
-        request.text = proactive_prompt("proactive_long" if signal.group(1) else "proactive", line)
+        request.text = await proactive_prompt(bool(signal.group(1)), line)
     else:
         # 合図以外は利用者の要求。合図の直後（merge_request_threshold の 3.0 秒以内）に利用者が話すと、前の要求の文と
         # つながって合図が残るので、除いて利用者の発話だけを渡す。
@@ -417,7 +478,6 @@ async def replace_proactive_signal(request) -> None:
         attach_interruption_context(request)
         last_user_request_at = datetime.now(JST)
         unreplied_count = 0
-        news_since_user = False
 
 
 aiavatar = AIAvatarHttpServer(sts=sts, api_key=app_token, channel=CHANNEL)
