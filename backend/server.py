@@ -2,6 +2,7 @@ import asyncio
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
+import html
 import json
 import logging
 import os
@@ -147,15 +148,17 @@ def startup_prompt(last: int | None, presence: str) -> str:
 
 
 async def day_facts(now: datetime) -> str:
-    # Wikimedia の On this day の API（feed/v1/wikipedia/ja/onthisday）は、日本語版では空を返すので、日付の記事の節を読む。
+    # Wikimedia の On this day の API（feed/v1/wikipedia/ja/onthisday）は、日本語の Wikipedia では空を返すので、日付の記事の節を読む。
+    # 本文をテキストで返す prop=extracts は、1 月 1 日の記事でこの節を落とすので、HTML を取得してタグを除く。
     async with httpx.AsyncClient(timeout=5, headers={"User-Agent": FACTS_USER_AGENT}) as client:
         response = await client.get("https://ja.wikipedia.org/w/api.php", params={
-            "action": "query", "titles": f"{now.month}月{now.day}日", "prop": "extracts", "explaintext": 1,
+            "action": "parse", "page": f"{now.month}月{now.day}日", "prop": "text", "disableeditsection": 1,
             "format": "json", "formatversion": 2,
         })
     response.raise_for_status()
-    section = re.search(r"^== 記念日・年中行事 ==\n(.*?)(?=^== |\Z)", response.json()["query"]["pages"][0]["extract"], re.M | re.S)
-    return section.group(1).strip()[:FACTS_MAX_CHARS]
+    section = re.search(r'<h2 id="記念日・年中行事".*?</h2>(.*?)(?=<h2|\Z)', response.json()["parse"]["text"], re.S).group(1)
+    section = re.sub(r"<style.*?</style>|<sup.*?</sup>|<[^>]+>", "", section, flags=re.S)
+    return re.sub(r"\n\s*", "\n", html.unescape(section)).strip()[:FACTS_MAX_CHARS]
 
 
 async def weather_facts(now: datetime) -> str:
@@ -411,7 +414,7 @@ async def reminder_prompt(params: dict[str, int]) -> str:
         logger.warning("reminder: relay failed: %r", e)
     now = datetime.now(JST)
     if item is None:
-        return "（これは利用者の発言ではない。リマインダーの時刻になったが、その登録はすでに取り消されている。リマインダーとしては話さず、短く自然な一言だけ返す。）"
+        return "（これは利用者の発言ではない。リマインダーの時刻になったが、その登録はすでに取り消されている。リマインダーとしては話さず、短く自然な一言だけ返す。）" + SELF_CONTAINED_RULE
     late = params.get("late", 0)
     if params.get("repeat"):
         timing = f"{datetime.fromtimestamp(due, JST):%H:%M} の時刻には、利用者が ELF-MN1 の前にいなかったので、伝えそびれている。いま戻ってきたので、「さっきの件」として、もう一度だけ伝える。"
