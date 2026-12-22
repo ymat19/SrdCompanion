@@ -45,6 +45,8 @@ namespace SrdCompanion
         [Serializable]
         public sealed class Activity
         {
+            // 同じ姿勢のアクティビティに付ける名前（立つ姿勢は stand）。同じ名前のアクティビティは、同じ構図で映す（SrdViewSpaceFit）。空なら id。
+            public string posture;
             // stand、work、drink、sleep。Loop の Animator のステートの名前と、ChatdollKit の待機のモードの名前にもする。
             public string id;
             // stand の待機のクリップ。ModelController.AddIdleAnimation で、同じ重みで抽選する。先頭が BaseParam 0。

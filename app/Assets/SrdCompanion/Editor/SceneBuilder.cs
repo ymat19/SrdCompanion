@@ -306,6 +306,8 @@ namespace SrdCompanion.Editor
             Set(fit,
                 ("manager", srdManager),
                 ("extent", measured.Extent),
+                ("standFace", measured.StandFace),
+                ("standHands", measured.StandHands),
                 ("room", room),
                 ("furniture", furniture),
                 ("activity", activity),
@@ -330,6 +332,9 @@ namespace SrdCompanion.Editor
             Fill("activityFramingWidth", measured.FramingWidth, (p, v) => p.floatValue = v);
             Fill("activityFramingTop", measured.FramingTop, (p, v) => p.floatValue = v);
             Fill("activityPropLoopExtents", measured.PropLoopExtents, (p, v) => p.boundsValue = v);
+            Fill("activityFaces", measured.Faces, (p, v) => p.boundsValue = v);
+            Fill("activityHands", measured.Hands, (p, v) => p.boundsValue = v);
+            Fill("activityPostures", measured.Postures, (p, v) => p.stringValue = v);
             serialized.ApplyModifiedPropertiesWithoutUndo();
             return (srdManager, srdSwitch, fit, new SeatParts(measured.Seated.Any(s => s), furniture, seatPoint));
         }
@@ -1105,6 +1110,11 @@ namespace SrdCompanion.Editor
             public float[] FramingWidth = Array.Empty<float>();
             public float[] FramingTop = Array.Empty<float>();
             public Bounds[] PropLoopExtents = Array.Empty<Bounds>();
+            public Bounds StandFace;
+            public Bounds StandHands;
+            public Bounds[] Faces = Array.Empty<Bounds>();
+            public Bounds[] Hands = Array.Empty<Bounds>();
+            public string[] Postures = Array.Empty<string>();
             // 寝るアクティビティ（lying）の id と、体の中心と、ベッドの向き（AvatarPlacement のベッド）。
             public string BedActivity = "";
             public Vector3 BedCenter;
@@ -1164,8 +1174,14 @@ namespace SrdCompanion.Editor
                 var animator = instance.GetComponent<Animator>();
                 var origin = new GameObject("MeasureOrigin").transform;
                 origin.SetPositionAndRotation(instance.transform.position, instance.transform.rotation);
+                (measured.Faces, measured.Hands, measured.Postures) =
+                    (new Bounds[sequences.Length], new Bounds[sequences.Length], sequences.Select(a => a.posture ?? "").ToArray());
                 try
                 {
+                    // 加算のレイヤーの身振り（うなずきなど）は、立つ待機に重ねる小さな動きなので、数えない。
+                    var standing = profile.Stand.clips.Concat(profile.gestures.Where(g => !g.layer))
+                        .Select(m => (m.name, AnimatorBuilder.Load(m.clip), profile.BaseParamOf(m)));
+                    (measured.StandFace, measured.StandHands) = SrdViewSpaceFit.MeasureFraming(instance.gameObject, origin, origin, standing, extent.size.y);
                     for (var i = 0; i < sequences.Length; i++)
                     {
                         var a = sequences[i];
@@ -1189,6 +1205,11 @@ namespace SrdCompanion.Editor
                             var result = a.seated
                                 ? SrdViewSpaceFit.MeasureSeated(instance.gameObject, furniture, seatPoint, states, new[] { a.LoopState })
                                 : SrdViewSpaceFit.MeasureSeated(instance.gameObject, origin, placed, states, new[] { a.LoopState });
+                            var loop0 = new[] { (a.LoopState, AnimatorBuilder.Load(a.loop), param) };
+                            (measured.Faces[i], measured.Hands[i]) = SrdViewSpaceFit.MeasureFraming(instance.gameObject, a.seated ? furniture : origin, a.seated ? seatPoint : placed, loop0, extent.size.y);
+                            // 実行時は、PropGrounding が Loop の間、Hips を loopDrop だけ下げる。ビルド時には動かないので、ここで下げる。
+                            measured.Faces[i].center += Vector3.down * a.loopDrop;
+                            measured.Hands[i].center += Vector3.down * a.loopDrop;
                             measured.Extents[i] = result.bounds;
                             measured.LoopExtents[i] = result.poseBounds;
                             // 横になる Loop は、頭の側の端から膝（左右の LowerLeg の骨の中ほど）までを範囲にする。脚の先は窓の横へ出る
