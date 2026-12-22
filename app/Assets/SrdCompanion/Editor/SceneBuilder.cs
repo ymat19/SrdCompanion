@@ -158,6 +158,11 @@ namespace SrdCompanion.Editor
                     {
                         AddSeatCollider(prop);
                         Set(seat, ("workProp", prop.transform));
+                        // 机と椅子は、VRSuya の黒いスチール管のメッシュを、寝室のオークの家具に合わせて作ったものに替える。天板と座面の外形は
+                        // VRSuya と同じで、家具のクリップは Transform だけを動かすので、手と腰の位置は変わらない。座面の Collider は、
+                        // 服の揺れ方が変わらないよう、替える前のメッシュから作る。
+                        ReplaceMesh(prop, "Desk", "Desk");
+                        ReplaceMesh(prop, "Chair", "Stool");
                     }
                     if (withProp.introScales) ApplyIntroScales(prop, root, withProp);
                 }
@@ -417,6 +422,14 @@ namespace SrdCompanion.Editor
         const float CabinFloorY = 0.11f;
         const float CabinAnchorX = 1.2f;
 
+        // tools/modeling で作った小物の置き場所（小屋の座標、Y の回転、大きさ）。サイドテーブルの天板は y 0.62、床は y 0.12。
+        static readonly (string name, Vector3 position, float yaw, float scale)[] RoomProps =
+        {
+            ("Mug", new Vector3(0.36f, 0.622f, -8.98f), 35f, 1.1f),
+            ("Books", new Vector3(0.02f, 0.622f, -8.95f), 80f, 1f),
+            ("Plant", new Vector3(2.95f, 0.12f, -9.20f), 30f, 1f),
+        };
+
         static void AddCabin(RoomFaces room)
         {
             var roomLayer = LayerMask.NameToLayer(RoomLayer);
@@ -437,6 +450,12 @@ namespace SrdCompanion.Editor
             Place("PFB_BedsideTable", new Vector3(0.17f, 0.11f, -9.08f), 0f);
             var lampSource = Place("PFB_Lamp", new Vector3(0.16f, 0.62f, -9.12f), 23f).transform;
             Place("PFB_BedroomSofa", new Vector3(3.4f, 0.13f, -8.83f), 237f);
+            foreach (var (name, position, yaw, scale) in RoomProps)
+            {
+                var prop = (GameObject)PrefabUtility.InstantiatePrefab(LoadRoomProp(name), cabin);
+                prop.transform.SetPositionAndRotation(position, Quaternion.Euler(0f, yaw, 0f));
+                prop.transform.localScale = Vector3.one * scale;
+            }
             Place("PFB_Carpet", new Vector3(CabinAnchorX, 0.12f, CabinWallZ + 1.0f), 0f);
             foreach (var renderer in cabin.GetComponentsInChildren<Renderer>(true))
             {
@@ -971,6 +990,20 @@ namespace SrdCompanion.Editor
                 Form(snack.refill),
                 snack.kinds.Select(k => new SnackBite.Kind { name = k.name, form = Form(k.clip), receiver = k.receiver, radius = k.radius, height = k.height }).ToArray());
             return bite;
+        }
+
+        // tools/modeling で作った部屋の小物のプレハブ。
+        static GameObject LoadRoomProp(string name) => AssetDatabase.LoadAssetAtPath<GameObject>($"{RoomPropImport.Directory}/{name}/{name}.prefab")
+            ?? throw new InvalidOperationException($"部屋の小物 {name} のプレハブが {RoomPropImport.Directory} に無い");
+
+        static void ReplaceMesh(GameObject prop, string rendererName, string propName)
+        {
+            var target = prop.GetComponentsInChildren<SkinnedMeshRenderer>(true).FirstOrDefault(r => r.name == rendererName)
+                ?? throw new InvalidOperationException($"家具（{prop.name}）に {rendererName} の SkinnedMeshRenderer が無い");
+            var source = LoadRoomProp(propName);
+            target.sharedMesh = source.GetComponentInChildren<MeshFilter>().sharedMesh;
+            target.sharedMaterials = source.GetComponentInChildren<MeshRenderer>().sharedMaterials;
+            target.localBounds = target.sharedMesh.bounds;
         }
 
         // マテリアルの枠が null の Renderer について、メッシュを持つモデル（FBX）のパスを返す。

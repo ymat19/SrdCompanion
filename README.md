@@ -29,6 +29,7 @@ CI とデプロイのスクリプトを自前で実装した理由と実測値�
 | [app/](app/) | Unity 6000.3.30f1 のプロジェクト（Built-in RP、iOS のみ、iOS 26.0 以上）。シーンは、CI の Unity がビルドのたびに生成し、コミットしない |
 | [backend/](backend/) | バックエンドの compose、api、relay、キャラクター定義 |
 | [tools/outfit/](tools/outfit/) | VRM に服を足す変換用の Unity プロジェクト（Item 60）。素材はリポジトリの外の作業用ディレクトリにコピーして使う |
+| [tools/modeling/](tools/modeling/) | 部屋の家具と小物を Blender で作る Python スクリプトと、Blender 公式の MCP サーバーを起動するスクリプト。出力は app/Assets/SrdCompanion/Room/Props/ に置く |
 | [deploy/host/](deploy/host/) | 自宅のバックエンド用ホストを作成するスクリプトと、ホストの中で main に追従するスクリプト |
 | [.github/](.github/) | デプロイのワークフローと、その処理を実装したスクリプト |
 | [secrets.op.env](secrets.op.env) | シークレットの参照（1Password の op:// だけで、値は書かない） |
