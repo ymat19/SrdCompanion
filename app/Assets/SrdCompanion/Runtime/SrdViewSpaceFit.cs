@@ -360,6 +360,7 @@ namespace SrdCompanion
                 QualitySettings.shadowDistance = shadowDistancePerScale * Mathf.Max(scale, targetScale);
             }
             var targetFeet = TargetFeet();
+            var feetXBefore = feet.x;
             if (feet != targetFeet)
             {
                 feet = Vector3.SmoothDamp(feet, targetFeet, ref feetVelocity, Damping);
@@ -374,6 +375,8 @@ namespace SrdCompanion
                     QualitySettings.shadowDistance = shadowDistancePerScale * targetScale;
                 }
             }
+            // ズーム、移動、回転の操作中は、操作の処理（ApplyView と Place）に任せ、横の追従を止める。
+            if (followIndex >= 0 && zoom == 1f && panX == 0f && panY == 0f && orbitYaw == 0f && orbitPitch == 0f) FollowLimits(feetXBefore, targetFeet.x, targetScale);
             Place();
             // 座るアクティビティを終え、倍率が戻り終わったら家具を隠す。
             if (furniture != null && furniture.gameObject.activeSelf && !(arrangedIndex >= 0 && activitySeated[arrangedIndex]) && scale == targetScale)
@@ -474,10 +477,25 @@ namespace SrdCompanion
             // 点は毎フレームのいまの位置から取る（試作と同じ。手の動きによる揺れは、LateUpdate の SmoothDamp がならす）。
             var whole = auto;
             auto = SolveEssential(nearestZ, centerZ);
-            // follow のアクティビティ（いまは drink）は、歩く動きにカメラが追いつかず、頭が左右の辺で切れた（試作と同じ点の取り方で、確認中）。
-            // なめらかさの扱いが決まるまでは、いまの main と同じ全身の構図のままにする。snack は、座る姿勢（read_sit と同じ体。follow は外した）なので、
-            // read_sit と同じく自動の構図で寄る。
-            if (index >= 0 && index < activityFollow.Length && activityFollow[index]) auto = whole;
+            // follow のアクティビティ（いまは drink）は、歩く動きとかがむ姿勢で、毎フレームの目標の倍率が 3.5 秒周期で 17% 動き、頭が左右の辺で切れた。
+            // そこで、倍率は、このアクティビティで毎フレーム求めた倍率の最大（最も引いた値）に固定し、引く向きにだけ更新する（縦は動かない）。
+            // 横の位置は、対象の点の範囲が領域の 10〜90% の中にある間は目標を動かさず、出たときだけ出た分ずらす（FollowLimits が 0.5 秒の Damping と
+            // 左右 5% の Hard Limits を掛ける）。Cinemachine の Position Composer の Dead Zone、Damping、Hard Limits に倣った。倍率（距離）は、
+            // Position Composer も対象の動きで変えない。Lookahead は、文書に "sensitive to noisy animation" とあり、行ったり来たりする drink で
+            // 揺れを増やすので使わない。CinemachineGroupFraming のように倍率を毎フレーム合わせる案は、周期的に寄ったり引いたりした（設計書 item91 の 6.3）。
+            if (index >= 0 && index < activityFollow.Length && activityFollow[index])
+            {
+                if (followIndex != index) { followIndex = index; followScale = auto.scale; }
+                followScale = Mathf.Max(followScale, auto.scale);
+                var range = EssentialRange(scale, feet);
+                float err;
+                if (range.uMin < FollowZone && range.uMax > 1f - FollowZone) err = (range.uMin + range.uMax) / 2f - 0.5f;
+                else if (range.uMin < FollowZone) err = range.uMin - FollowZone;
+                else if (range.uMax > 1f - FollowZone) err = range.uMax - (1f - FollowZone);
+                else err = 0f;
+                auto = (followScale, new Vector3(feet.x + err * boxSize.x * scale * Mathf.Max(Widen, 1f) * 0.8f, standGround, auto.feet.z));
+            }
+            else followIndex = -1;
             // 回している間は、回した角度に応じて、全身の構図へ線形に近づける（設計書 item91 の 6.2）。寄った構図は、頭が上の辺の近くにあり、
             // 見下ろす角度が浅いので、回すと体の手前の部分が頭を隠した。t は 0 から連続して増えるので、回し始めに構図は跳ばない。
             // 45 度で全身の構図になる。45 度は試作で決めた値で、出典の数値は無い。全身の構図の方が寄っているときは、自動の構図のまま。
@@ -531,6 +549,73 @@ namespace SrdCompanion
         }
         readonly List<Vector3> essentials = new();
         Renderer[] propRenderers;
+
+        // 歩く drink の横の追従（設計書 item91 の 6.3）。値は試作で決めた経験値で、出典の数値は無い（Position Composer の既定値でもない）。
+        // 対象の点の範囲の左右の端が、領域の FollowZone〜1 − FollowZone の中にある間は、箱を動かさない（Dead Zone）。
+        const float FollowZone = 0.1f;
+        // 箱の横の動きの Damping（秒）。
+        const float FollowDamping = 0.5f;
+        // 追従しているアクティビティの番号（activityIds の中）。していないときは -1。followScale は、そのアクティビティで毎フレーム求めた倍率の最大。
+        int followIndex = -1;
+        float followScale;
+        float followXVelocity;
+        // 端末の画面で、PlaceScreenCamera が視野を、描く領域の縦横比へ広げる比。
+        float Widen => !connected && ScreenViewAspect > 0f ? ScreenViewAspect / ScreenPanelAspect : 1f;
+
+        // 箱（倍率 s、位置 f）で、対象の点（EssentialPoints）を投影した範囲（描く領域の座標）。SolveEssential と同じ投影である。
+        (float uMin, float uMax, float vTop) EssentialRange(float s, Vector3 f)
+        {
+            EssentialPoints(out var topY);
+            var w = watcher.localPosition * unit;
+            var o = f - boxFloor * s;
+            var eye = o + w * s;
+            var pa = o + new Vector3(boxMin.x, boxMin.y, boxMin.z) * unit * s;
+            var pb = o + new Vector3(boxMax.x, boxMin.y, boxMin.z) * unit * s;
+            var pc = o + new Vector3(boxMin.x, boxMax.y, boxMax.z) * unit * s;
+            var (vr, vu) = (pb - pa, pc - pa);
+            var normal = Vector3.Cross(vr, vu);
+            var widen = Widen;
+            (float u, float v) Project(Vector3 p)
+            {
+                var d = p - eye;
+                var q = eye + d * (Vector3.Dot(pa - eye, normal) / Vector3.Dot(d, normal));
+                var u = Vector3.Dot(q - pa, vr) / vr.sqrMagnitude;
+                var v = Vector3.Dot(q - pa, vu) / vu.sqrMagnitude;
+                if (widen >= 1f) u = 0.5f + (u - 0.5f) / widen;
+                else v = 0.5f + (v - 0.5f) * widen;
+                return (u, v);
+            }
+            var (uMin, uMax, vTop) = (float.PositiveInfinity, float.NegativeInfinity, float.NegativeInfinity);
+            foreach (var p in essentials)
+            {
+                var (u, v) = Project(p);
+                (uMin, uMax, vTop) = (Mathf.Min(uMin, u), Mathf.Max(uMax, u), Mathf.Max(vTop, v));
+            }
+            var face = FacePosition();
+            vTop = Mathf.Max(vTop, Project(new Vector3(face.x, topY, face.z)).v);
+            return (uMin, uMax, vTop);
+        }
+
+        // 箱の横は、目標へ FollowDamping 秒の SmoothDamp で動かし、そのあと、対象の点が左右の余白（SideMargin）を越えるなら、その分だけすぐ動かす
+        // （Position Composer の Hard Limits）。頭の上端が見出しの下端を越えるなら、倍率を目標へすぐ合わせる。
+        void FollowLimits(float feetXBefore, float targetX, float targetScale)
+        {
+            feet.x = Mathf.SmoothDamp(feetXBefore, targetX, ref followXVelocity, FollowDamping);
+            feetVelocity.x = 0f;
+            var topHard = connected ? 1f : 1f - ScreenTopInset;
+            var r = EssentialRange(scale, feet);
+            if (r.vTop > topHard && scale < targetScale) { (scale, scaleVelocity) = (targetScale, 0f); r = EssentialRange(scale, feet); }
+            var k = boxSize.x * scale * Mathf.Max(Widen, 1f) * 0.8f;
+            for (var n = 0; n < 4; n++)
+            {
+                // 対象の幅が左右の余白の内側（1 − 2 × SideMargin）より広いときは、左右の端を交互に直すと片側だけが出るので、範囲の中ほどを中央に置く。
+                var shift = r.uMax - r.uMin > 1f - 2f * SideMargin ? (r.uMin + r.uMax) / 2f - 0.5f
+                    : r.uMin < SideMargin ? r.uMin - SideMargin : r.uMax > 1f - SideMargin ? r.uMax - (1f - SideMargin) : 0f;
+                if (Mathf.Abs(shift) < 1e-4f) break;
+                feet.x += shift * k;
+                r = EssentialRange(scale, feet);
+            }
+        }
 
         // 構図の対象の点（設計書 item91 の 4.1）。顔の中心（半径は縦と横に同じ。横になると頭の向きが変わる）、両手の骨、手に持つ物
         // （アバターのルートの下の、SkinnedMeshRenderer でなく、有効で、一辺 HoldMaxSize 以下の Renderer の bounds の 8 隅）を、
