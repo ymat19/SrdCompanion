@@ -46,7 +46,7 @@ namespace SrdCompanion.Editor
             Vertex At(int i) => new() { position = positions[i], normal = normals[i], tangent = tangents[i], uv = uvs[i] };
             var all = Enumerable.Range(0, indices.Length / 3)
                 .Select(t => (bone: weights[indices[t * 3]], triangle: new Triangle { a = At(indices[t * 3]), b = At(indices[t * 3 + 1]), c = At(indices[t * 3 + 2]) })).ToList();
-            foreach (var kind in kinds.Where(k => k.cut.bites.Length > 0))
+            foreach (var kind in kinds)
             {
                 var body = Bone(bones, $"Sweet_{kind.name}");
                 var pieces = Enumerable.Range(1, kind.cut.bites.Length).Select(n => Bone(bones, $"Bite_{kind.name}_{n}")).ToArray();

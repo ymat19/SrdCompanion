@@ -986,7 +986,6 @@ namespace SrdCompanion.Editor
             }
             var snack = def.snack;
             var stages = snack.stages.Select(Form).ToArray();
-            foreach (var part in snack.looseParts) RemoveLooseSnackPart(prop, part, stages);
             SnackCut.Apply(prop, snack.kinds);
             ShadeSnack(prop);
             var bite = avatar.AddComponent<SnackBite>();
@@ -1044,46 +1043,6 @@ namespace SrdCompanion.Editor
             crumb.Apply(true);
             AssetDatabase.CreateAsset(crumb, GeneratedDirectory + "/SnackCrumb.asset");
             return crumb;
-        }
-
-        // 付属のメッシュは、最後の 1 口のあと、かじり跡の間の塊が細い首だけで本体に残り、宙に浮いた破片に見える。付属のクリップが動かす骨に
-        // この塊の骨は無いので、首の位置に骨を足して塊の頂点を付け、最後の段で 0 倍にして首の断面まで縮める。
-        // 最後の 1 口の骨（Bite_*_3）に付けると、縮む先がその骨の位置になり、首から離れた面が張るので、骨を分ける。
-        static void RemoveLooseSnackPart(GameObject prop, AvatarProfile.SnackLoosePart part, SnackBite.Form[] stages)
-        {
-            var renderer = prop.GetComponentInChildren<SkinnedMeshRenderer>(true);
-            var body = prop.transform.Find(part.body);
-            var bones = renderer.bones;
-            var index = Array.IndexOf(bones, body);
-            if (body == null || index < 0) throw new InvalidOperationException($"食べるお菓子の骨 {part.body} が無い");
-            var mesh = UnityEngine.Object.Instantiate(renderer.sharedMesh);
-            var bind = mesh.bindposes;
-            var toBody = bind[index];
-            var weights = mesh.boneWeights;
-            var vertices = mesh.vertices;
-            var moved = 0;
-            for (var i = 0; i < weights.Length; i++)
-            {
-                if (weights[i].boneIndex0 != index || Vector3.Dot(toBody.MultiplyPoint3x4(vertices[i]) - part.neck, part.direction.normalized) <= 0f) continue;
-                weights[i] = new BoneWeight { boneIndex0 = bones.Length, weight0 = 1f };
-                moved++;
-            }
-            if (moved == 0) throw new InvalidOperationException($"食べるお菓子の {part.body} に、首より先の頂点が無い");
-            var node = new GameObject(part.name).transform;
-            node.SetParent(body, false);
-            node.localPosition = part.neck;
-            mesh.boneWeights = weights;
-            mesh.bindposes = bind.Append(Matrix4x4.Translate(-part.neck) * toBody).ToArray();
-            AssetDatabase.CreateAsset(mesh, $"{GeneratedDirectory}/{part.name}.asset");
-            renderer.sharedMesh = mesh;
-            renderer.bones = bones.Append(node).ToArray();
-            for (var i = 0; i < stages.Length; i++)
-            {
-                var value = i == stages.Length - 1 ? 0f : 1f;
-                stages[i].tracks = stages[i].tracks.Concat(new[] { SnackBite.Property.ScaleX, SnackBite.Property.ScaleY, SnackBite.Property.ScaleZ }
-                    .Select(p => new SnackBite.Track { path = $"{part.body}/{part.name}", property = p, value = value })).ToArray();
-            }
-            Debug.Log($"[SceneBuilder] 食べるお菓子の {part.name}: 頂点 {moved} 個");
         }
 
         // tools/modeling で作った部屋の小物のプレハブ。

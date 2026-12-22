@@ -70,8 +70,6 @@ namespace SrdCompanion
         float nextBiteAt;
         float refillAt;
         bool eating;
-        AvatarProfile.SnackKind hold;
-        SnackContact contact;
         SnackMouthful mouthful;
 
         // AvatarBootstrap.AvatarReady から受ける。
@@ -93,8 +91,6 @@ namespace SrdCompanion
             mouth.SetParent(head, false);
             mouth.localPosition = def.snack.mouth;
             var body = avatar.transform.Find("Body").GetComponent<SkinnedMeshRenderer>();
-            contact = avatar.AddComponent<SnackContact>();
-            contact.Setup(head, def.snack.mouth, body, prop.GetComponentInChildren<SkinnedMeshRenderer>(true));
             mouthful = avatar.AddComponent<SnackMouthful>();
             mouthful.Setup(head, body);
             activity.Changed.AddListener(OnChanged);
@@ -143,16 +139,13 @@ namespace SrdCompanion
             stage++;
             nextBiteAt = now + def.snack.biteInterval;
             var form = stages[stage];
-            if (hold.cut.bites.Length > 0) mouthful.Take(prop.Find($"Sweets/Grow/Pop/Sweet_{kind.name}/Bite_{kind.name}_{stage}"), () => Apply(form));
-            else Apply(form);
+            mouthful.Take(prop.Find($"Sweets/Grow/Pop/Sweet_{kind.name}/Bite_{kind.name}_{stage}"), () => Apply(form));
             Debug.Log($"[SnackBite] {kind.name} を {stage} 口かじった");
         }
 
         // 付属の位置は、棒を握るこぶしに合わせてあり、小さいクッキーと大福は、口元で手の陰に隠れる。種類ごとの持ち方（SnackKind.hold*）へ動かす。
         void Hold(AvatarProfile.SnackKind hold)
         {
-            this.hold = hold;
-            contact.enabled = hold.cut.bites.Length == 0;
             var constraint = prop.GetComponent<ParentConstraint>();
             var source = def.constraints.First(c => c.path == def.props[0]);
             var turn = Quaternion.Euler(hold.holdRotation);
