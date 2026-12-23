@@ -722,8 +722,50 @@ final class SrdSpeech: @unchecked Sendable {
     ]
     // 音が戻った実績のある操作（ビルド 699）。1 回閉じて開き直すより先に行う。効かなければ、ほかの操作を順に試す。
     private static let provenStep = zeroSteps.first { $0.number == "12-5" }!
-    // アプリを開くか、挿し直すか、音が戻るたびに、もう一度行う。メインスレッドだけが触る。
+    // 以下は、メインスレッドだけが触る。
     private var provenStepTried = false
+    // 音が続かないまま provenStep を終えた回数。上限が無いと、この操作が USB をつなぎ直す端末と、音がすぐに消える端末で、
+    // ほかの操作に進まない。
+    private var provenStepRuns = 0
+    private static let provenStepMaxRuns = 2
+    // 対話が始まって provenStep をやめた回数。
+    private var provenStepAborts = 0
+    // これだけやめたら、次の回は返答の声が鳴り始めるのを待たせる。待たせないと、文字での会話が続く間、マイクが戻らない。
+    private static let provenStepMaxAborts = 2
+    private static let voiceDelayMaxSeconds: TimeInterval = 5
+    private static let voiceDelayListenSeconds: TimeInterval = 1
+    // 挿し直した直後の 0 は、1 回閉じて開き直すと戻った（zeroReopenName）ので、声を止める provenStep より先に行う。
+    private var reopensFirst = false
+    // 音が戻っても、これだけ続くまでは、試した操作を忘れない。前回の続きが UserDefaults に残っていることがあるので、最初は true。
+    private var zeroSettlePending = true
+    private static let zeroSettledSeconds: TimeInterval = 60
+
+    private func resetProvenStep() {
+        provenStepTried = false
+        provenStepRuns = 0
+        provenStepAborts = 0
+    }
+
+    private func allowProvenStep() {
+        if provenStepRuns < Self.provenStepMaxRuns { provenStepTried = false }
+    }
+
+    private func settleZero() {
+        zeroSettlePending = false
+        reopensFirst = false
+        zeroReopened = false
+        zeroRoundFinishedAt = nil
+        resetProvenStep()
+        var progress = ZeroProgress.load()
+        if progress.tried > 0 || progress.opened > 0 {
+            progress.start = (progress.start + 1) % (Self.zeroSteps.count - 1)
+        }
+        progress.engineTried = false
+        progress.tried = 0
+        progress.opened = 0
+        progress.exited = false
+        progress.save()
+    }
     // 0 番のあとは、progress.start の操作から順に試す。
     private static func zeroStep(at progress: ZeroProgress) -> ZeroStep {
         progress.engineTried ? zeroSteps[1 + (progress.start + progress.tried) % (zeroSteps.count - 1)] : zeroSteps[0]
@@ -791,6 +833,8 @@ final class SrdSpeech: @unchecked Sendable {
         var undoAt: TimeInterval?
         var probe: SrdMicProbe?
         var voiceWaitStartedAt: TimeInterval?
+        // この時刻までは、対話が始まってもやめない。
+        var delaysVoiceUntil: TimeInterval?
     }
     private enum ZeroOutcome {
         case sound, zero
@@ -1502,23 +1546,18 @@ final class SrdSpeech: @unchecked Sendable {
             zeroConnectionID = nil
             emit(NativeEvent(kind: "engine", text: "入力に音が戻った（最後の操作: \(action)、音が続いた \(Self.seconds(soundSeconds)) 秒）: \(Self.describe(session))", engineRunning: true))
             var progress = ZeroProgress.load()
-            if progress.tried > 0 || progress.opened > 0 {
-                progress.start = (progress.start + 1) % (Self.zeroSteps.count - 1)
-            }
-            progress.engineTried = false
-            progress.tried = 0
-            progress.opened = 0
-            progress.exited = false
             progress.zero = false
             progress.save()
-            zeroReopened = false
-            provenStepTried = false
+            zeroSettlePending = true
+            allowProvenStep()
             zeroInputOngoing = false
-            zeroRoundFinishedAt = nil
             soundStateLogged = false
             lastZeroAction = nil
             zeroInputRecoveries += 1
             return
+        }
+        if zeroSettlePending || reopensFirst, soundSeconds >= Self.zeroSettledSeconds, session.currentRoute.inputs.contains(where: { $0.portType == .usbAudio }) {
+            settleZero()
         }
         // ほかの USB のマイクは、ミュートで 0 を返しうる。
         guard zeroSeconds >= Self.zeroInputLimitSeconds, !engine.inputNode.isVoiceProcessingEnabled, !audioIdle, Self.usesElfInput(session) else { return }
@@ -1538,13 +1577,14 @@ final class SrdSpeech: @unchecked Sendable {
         if let connectionID, let zeroConnectionID, connectionID != zeroConnectionID {
             emit("session", "0 のサンプルが続いている間に、USB が挿し直された")
             zeroReopened = false
-            provenStepTried = false
+            reopensFirst = true
+            allowProvenStep()
             zeroRoundFinishedAt = nil
         }
         zeroConnectionID = connectionID ?? zeroConnectionID
         // 接続を待たせて開いた入力の結果が出るまで、ほかの操作をしない。
         guard !holdsDisplay else { return }
-        if !provenStepTried, !voiceActive {
+        if !provenStepTried, !voiceActive, zeroReopened || !reopensFirst {
             provenStepTried = true
             startTrial(Self.provenStep, ZeroProgress.load(), session, now)
             return
@@ -1570,7 +1610,7 @@ final class SrdSpeech: @unchecked Sendable {
             zeroRoundFinishedAt = finishedAt
             if now - finishedAt >= Self.zeroRoundIntervalSeconds {
                 zeroRoundFinishedAt = nil
-                provenStepTried = false
+                resetProvenStep()
                 progress.start = (progress.start + 1) % (Self.zeroSteps.count - 1)
                 progress.engineTried = false
                 progress.tried = 0
@@ -1626,6 +1666,9 @@ final class SrdSpeech: @unchecked Sendable {
             return
         }
         var trial = ZeroTrial(step: step, progress: progress, startedAt: now, connectionID: SrdElfDevice.connectionID, routeChanges: routeChangeCount, phase: .listening, openedAt: now)
+        if step.number == Self.provenStep.number, provenStepAborts >= Self.provenStepMaxAborts {
+            trial.delaysVoiceUntil = now + Self.voiceDelayMaxSeconds
+        }
         keptCategory = nil
         lastZeroAction = step.title
         emit("zeroTrial", "操作を始める: \(step.title): \(Self.describe(session))")
@@ -1681,8 +1724,19 @@ final class SrdSpeech: @unchecked Sendable {
         lock.unlock()
         // 声が鳴る前に、出力を戻す。
         if voiceActive, trial.outputStopped {
-            abortTrial("対話が始まった")
-            return
+            guard let limit = trial.delaysVoiceUntil else {
+                if trial.step.number == Self.provenStep.number { provenStepAborts += 1 }
+                abortTrial("対話が始まった")
+                return
+            }
+            if meter.soundRun >= Self.voiceDelayListenSeconds {
+                finishTrial(.sound)
+                return
+            }
+            if now >= limit || meter.zeroRun >= Self.voiceDelayListenSeconds {
+                finishTrial(.other("対話が始まったので打ち切った"))
+                return
+            }
         }
         if let at = trial.undoAt, now >= at {
             trial.undo?()
@@ -1793,7 +1847,9 @@ final class SrdSpeech: @unchecked Sendable {
         case .aborted(let reason):
             result = "途中でやめた（\(reason)）。あとでやり直す"
             trial.progress.save()
-            if trial.step.number == Self.provenStep.number { provenStepTried = false }
+        }
+        if trial.step.number == Self.provenStep.number {
+            if case .aborted = outcome { provenStepTried = false } else { provenStepRuns += 1 }
         }
         if finished, trial.step.probe != .capture, !usbInput {
             result += "（入力が USBAudio ではないので、比べられない）"
@@ -1907,7 +1963,7 @@ final class SrdSpeech: @unchecked Sendable {
     private func beginFirstOpen(_ trigger: String) {
         // 起動の直後にも didBecomeActive が来ることがある。まだ開いていなければ、開き方を切り替えない。
         guard firstOpen == nil || firstOpenDone else { return }
-        provenStepTried = false
+        resetProvenStep()
         let now = ProcessInfo.processInfo.systemUptime
         firstOpen = (now, nextOpenMode ?? .normal, "\(trigger)、前回離れたとき \(UserDefaults.standard.string(forKey: Self.lastExitKey) ?? "不明")")
         nextOpenMode = nil
@@ -2119,6 +2175,13 @@ final class SrdSpeech: @unchecked Sendable {
                 categoryApplied = true
             }
             try session.setActive(true, options: .notifyOthersOnDeactivation)
+            // セッションが無効な間に ELF-MN1 を外すと、経路の変更の通知では keptCategory を消せない。
+            if keptCategory != nil, !Self.usbAudioAvailable(session) {
+                keptCategory = nil
+                categoryApplied = false
+                try applyCategory(session)
+                categoryApplied = true
+            }
         } catch {
             sessionActive = false
             let problem = "\(error)"
@@ -2428,6 +2491,8 @@ final class SrdSpeech: @unchecked Sendable {
                 // 0 のサンプルが来ていたときは戻す。入力は開いていたので、止まることの繰り返しではない。
                 let resetsUnit = inputRecoveries == 0 || zeroInputOngoing
                 zeroReopened = false
+                reopensFirst = true
+                allowProvenStep()
                 zeroRoundFinishedAt = nil
                 zeroInputOngoing = false
                 if lastZeroAction != nil {
