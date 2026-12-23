@@ -1386,6 +1386,13 @@ final class SrdSpeech: @unchecked Sendable {
     }
 
     private func replaceEngine(_ session: AVAudioSession) {
+        if engine.inputNode.isVoiceProcessingEnabled {
+            // 新しいエンジンにしても、mode は voiceChat のまま残り、dropVoiceProcessing も呼ばれない。ELF-MN1 をつないでも、声が iPad の
+            // スピーカーから出続けるので、次に入力を開く前に、カテゴリを設定し直す。
+            voiceEnabledFor = nil
+            categoryApplied = false
+            sessionActive = false
+        }
         engine.inputNode.removeTap(onBus: 0)
         engine.stop()
         engine = AVAudioEngine()
