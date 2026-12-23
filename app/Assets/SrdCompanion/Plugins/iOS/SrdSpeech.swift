@@ -214,8 +214,14 @@ final class SrdSpeech: @unchecked Sendable {
     private static let inputGapLimitSeconds: TimeInterval = 10
     // 2 回目からの回復までの秒。最後の値を繰り返す。回復のたびに、アプリの音声を約 1.5 秒止めるため、間隔を延ばす。
     private static let recoveryIntervalSeconds: [TimeInterval] = [10, 20, 40, 60]
-    // 対話の間は、声を止めないよう回復を待つ。対話が終わらないときも、この秒を過ぎたら回復させる。
-    private static let recoveryVoiceWaitSeconds: TimeInterval = 60
+    // 対話の間は、声を止めないよう回復を待つ。対話が終わらない場合に備えて、待ち始めてからこの秒を過ぎたら回復させる。
+    private var recoveryVoiceWaitStartedAt: TimeInterval?
+    private static let recoveryVoiceWaitSeconds: TimeInterval = 180
+    // 最後に入力を開いた時刻と、音が来なくなってから開いた回数。開いた直後だけ音が入ることがあるので、soundReturnedSeconds 続くまでは、
+    // 戻ったとみなさない。この回数だけ開いても続かなければ、開いては止まることを繰り返しているとみなす。
+    private var inputOpenedAt: TimeInterval = 0
+    private var inputOpensInGap = 0
+    private static let inputOpensLimit = 5
     // USBAudio が使えるのに、経路の入力か出力が空のとき、経路が決まるのを待つ秒。過ぎたら、AVAudioEngine で開いてみる。
     private var routeWaitStartedAt: TimeInterval?
     private static let routeWaitSeconds: TimeInterval = 2
@@ -797,6 +803,11 @@ final class SrdSpeech: @unchecked Sendable {
             }
         }
         lastRestartProblem = nil
+        inputOpenedAt = ProcessInfo.processInfo.systemUptime
+        inputOpensInGap += 1
+        lock.lock()
+        soundInputSeconds = 0
+        lock.unlock()
         let reasonText = voiceProblem.map { " 理由: \($0)" } ?? ""
         let available = session.availableInputs?.map(\.portType.rawValue).joined(separator: ",") ?? "なし"
         emit("voiceProcessing", "enabled=\(node.isVoiceProcessingEnabled) bypassed=\(node.isVoiceProcessingBypassed)\(reasonText) \(Self.describe(session))（\(reason)）。availableInputs=[\(available)]")
@@ -879,29 +890,34 @@ final class SrdSpeech: @unchecked Sendable {
         lock.lock()
         let arriving = now - lastInputAt < 1
         let zero = zeroInputSeconds > 0 && !voiceProcessingActive
-        let steady = voiceProcessingActive || soundInputSeconds >= Self.soundReturnedSeconds
         let voiceActive = self.voiceActive
         lock.unlock()
-        if arriving, !zero {
-            // 開いた直後だけ音が入ることがあるので、続いてから、戻ったとみなす。
-            if inputGapStartedAt == nil || steady {
-                finishInputGap(now)
-            }
+        let settling = arriving && !zero && now - inputOpenedAt < Self.soundReturnedSeconds
+        if arriving, !zero, !settling {
+            finishInputGap(now)
             return
         }
         let started = inputGapStartedAt ?? now
         inputGapStartedAt = started
+        if settling, inputOpensInGap < Self.inputOpensLimit { return }
         let elapsed = now - started
         guard elapsed >= Self.inputGapLimitSeconds else { return }
         let session = AVAudioSession.sharedInstance()
         if !inputGapReported {
             inputGapReported = true
             // Sentry は ERROR を本文でまとめるので、変わる値は次の行に分ける。
-            emit("error", "入力が開かない: \(inputGapCause(session, arriving: arriving))")
+            emit("error", "入力が開かない: \(inputGapCause(session, zero: arriving && zero, settling: settling))")
             emit("session", "入力が開かない状態が \(Self.seconds(elapsed)) 秒続いた: \(Self.describe(session))、\(lastRestartProblem ?? "開始のエラーなし")、\(lastSessionProblem ?? "セッションのエラーなし")")
         }
         // 0 のサンプルが来ている間と、開き直すために閉じている間は、reopenInputIfZero が扱う。
-        guard !arriving, now >= engineHoldUntil, elapsed >= nextRecoveryAfter, !voiceActive || elapsed >= Self.recoveryVoiceWaitSeconds else { return }
+        guard !arriving || settling, now >= engineHoldUntil, elapsed >= nextRecoveryAfter else { return }
+        if voiceActive {
+            let waiting = recoveryVoiceWaitStartedAt ?? now
+            recoveryVoiceWaitStartedAt = waiting
+            guard now - waiting >= Self.recoveryVoiceWaitSeconds else { return }
+        }
+        recoveryVoiceWaitStartedAt = nil
+        inputOpensInGap = 0
         nextRecoveryAfter = elapsed + Self.recoveryIntervalSeconds[min(inputRecoveries, Self.recoveryIntervalSeconds.count - 1)]
         inputRecoveries += 1
         recoverInput(session, "入力が開かない状態が続いた（回復 \(inputRecoveries) 回目）")
@@ -915,11 +931,14 @@ final class SrdSpeech: @unchecked Sendable {
         inputGapReported = false
         inputRecoveries = 0
         nextRecoveryAfter = 0
+        recoveryVoiceWaitStartedAt = nil
+        inputOpensInGap = 0
     }
 
-    private func inputGapCause(_ session: AVAudioSession, arriving: Bool) -> String {
+    private func inputGapCause(_ session: AVAudioSession, zero: Bool, settling: Bool) -> String {
         let route = Self.voiceRoute(session)
-        if arriving { return "0 のサンプルだけが来る" }
+        if zero || audioIdle && audioIdleForZero { return "0 のサンプルだけが来る" }
+        if settling { return "開いては止まることを繰り返す" }
         if interruption != .none { return "割り込みが終わらない" }
         if audioIdle { return "アプリの音声を止めている" }
         if !sessionActive { return "音声のセッションを有効にできない" }
