@@ -38,6 +38,8 @@ HEARING = ["voiceDetection", "speechRecognition", "turnEnd"]
 FILES = {
     APP + "Plugins/iOS/SrdInputUnit.swift": ["microphone"],
     APP + "Plugins/iOS/SrdSpeech.swift": ["microphone", "speaker", *HEARING],
+    APP + "Plugins/iOS/SrdInputObserver.swift": ["microphone"],
+    APP + "Plugins/iOS/SrdMicProbe.swift": ANY,
     APP + "Plugins/iOS/SpeechPipeline.swift": ["speechRecognition", "turnEnd"],
     APP + "Plugins/iOS/SrdEcho.swift": HEARING,
     APP + "Plugins/iOS/SrdApm.mm": HEARING,
