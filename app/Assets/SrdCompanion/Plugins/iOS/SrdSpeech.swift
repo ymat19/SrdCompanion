@@ -196,7 +196,9 @@ final class SrdSpeech: @unchecked Sendable {
     private static let inputUnitSilentStartLimit = 3
     private var inputUnitStartFailingSince: TimeInterval?
     private var inputUnitStartFailedAt: TimeInterval = 0
-    private static let inputUnitStartFailingLimitSeconds: TimeInterval = 5
+    private static let inputUnitStartFailingLimitSeconds: TimeInterval = 2
+    // 起動してから、RemoteIO の音声が 1 度でも来たか。来ていなければ、音声が来ない開始 1 回で AVAudioEngine に切り替える。
+    private var inputUnitDelivered = false
     // waitForUSBInput が待ち始めた時刻と、USBAudio を入力に指定した回数と時刻。切り替わるまで、この秒数おきに指定する。
     private var usbWaitStartedAt: TimeInterval?
     private var usbRequests = 0
@@ -837,7 +839,7 @@ final class SrdSpeech: @unchecked Sendable {
 
     private func startInputUnit(_ session: AVAudioSession, _ reason: String) -> Bool {
         do {
-            let unit = try SrdInputUnit { [weak self] in self?.feed($0) }
+            let unit = try SrdInputUnit(session: session) { [weak self] in self?.feed($0) }
             do {
                 try unit.start()
             } catch {
@@ -851,10 +853,9 @@ final class SrdSpeech: @unchecked Sendable {
             emit("format", "マイク RemoteIO \(Int(unit.sampleRate))Hz 1ch（機器は \(unit.hardwareChannels)ch、\(reason)）")
             return true
         } catch {
-            // 経路の形式が決まるのを待っている間（PipelineError）は、失敗に数えない。
-            if !(error is PipelineError) {
-                noteInputUnitStartFailure(error)
-            }
+            // エラーの種類で除外しない。ビルド 683 では、待てば直るとみなして数えなかったエラーが続き、AVAudioEngine に
+            // 切り替わらず、マイクが 1 度も開かなかった。
+            noteInputUnitStartFailure(error)
             reportRestartProblem("RemoteIO の入力を始められなかった: \(error)", reason)
             return false
         }
@@ -867,7 +868,7 @@ final class SrdSpeech: @unchecked Sendable {
 
     private func noteInputUnitSilentStart() {
         inputUnitSilentStarts += 1
-        guard inputUnitSilentStarts >= Self.inputUnitSilentStartLimit else { return }
+        guard !inputUnitDelivered || inputUnitSilentStarts >= Self.inputUnitSilentStartLimit else { return }
         giveUpInputUnit("RemoteIO を開始しても音声が 1 度も来ないことが \(inputUnitSilentStarts) 回続いた")
     }
 
@@ -931,6 +932,9 @@ final class SrdSpeech: @unchecked Sendable {
         lock.unlock()
         let route = Self.voiceRoute(session)
         let silent = ProcessInfo.processInfo.systemUptime - max(lastInputAt, inputUnitStartedAt)
+        if lastInputAt > inputUnitStartedAt {
+            inputUnitDelivered = true
+        }
         let problem: String
         if !unit.isRunning {
             problem = "iOS が止めた"

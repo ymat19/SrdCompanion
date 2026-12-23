@@ -9,7 +9,7 @@ import AudioToolbox
 // 開き直すと、挿し直すまで音が入らなくなる機種がある（https://bbs.archlinux.org/viewtopic.php?id=275997）。
 final class SrdInputUnit: @unchecked Sendable {
     let sampleRate: Double
-    let hardwareChannels: AVAudioChannelCount
+    let hardwareChannels: Int
     private let unit: AUAudioUnit
     private let ring: InputRing
     private let source: DispatchSourceUserDataAdd
@@ -17,20 +17,20 @@ final class SrdInputUnit: @unchecked Sendable {
     private static let queue = DispatchQueue(label: "com.ymat19.srdcompanion.input", qos: .userInitiated)
     private static let maxFrames: AUAudioFrameCount = 4096
 
-    init(onBuffer: @escaping (AVAudioPCMBuffer) -> Void) throws {
+    init(session: AVAudioSession, onBuffer: @escaping (AVAudioPCMBuffer) -> Void) throws {
         unit = try AUAudioUnit(componentDescription: AudioComponentDescription(
             componentType: kAudioUnitType_Output, componentSubType: kAudioUnitSubType_RemoteIO,
             componentManufacturer: kAudioUnitManufacturer_Apple, componentFlags: 0, componentFlagsMask: 0))
         // 返答の声は Unity が出力するので、入力だけを使う。
         unit.isInputEnabled = true
         unit.isOutputEnabled = false
-        let hardware = unit.inputBusses[1].format
-        guard hardware.sampleRate > 0, hardware.channelCount > 0,
-              let format = AVAudioFormat(standardFormatWithSampleRate: hardware.sampleRate, channels: 1) else {
-            throw PipelineError("入力の経路を待っている: \(hardware)")
+        // unit.inputBusses[1].format で機器の形式を読まないのは、経路が USBAudio に決まっていても 0 Hz のままで、入力を 1 度も
+        // 開けなかったため（ビルド 683）。WebRTC（audio_device_ios.mm）も、セッションのサンプルレートを使う。
+        sampleRate = session.sampleRate
+        hardwareChannels = session.inputNumberOfChannels
+        guard sampleRate > 0, let format = AVAudioFormat(standardFormatWithSampleRate: sampleRate, channels: 1) else {
+            throw PipelineError("セッションのサンプルレートが \(sampleRate) Hz")
         }
-        sampleRate = hardware.sampleRate
-        hardwareChannels = hardware.channelCount
         try unit.outputBusses[1].setFormat(format)
         unit.maximumFramesToRender = Self.maxFrames
 
