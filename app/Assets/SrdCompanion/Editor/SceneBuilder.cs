@@ -243,7 +243,7 @@ namespace SrdCompanion.Editor
             Set(propGrounding, ("profile", settings.Profile));
             Set(grounding, ("propGrounding", propGrounding), ("placement", placement), ("activity", activity), ("profile", settings.Profile));
             Set(seat, ("placement", placement), ("propGrounding", propGrounding));
-            Set(placement, ("seat", seat));
+            Set(placement, ("seat", seat), ("propGrounding", propGrounding));
             // 座る途中と立ち上がる途中の指先と、揺れ骨を、床より下に入れない（Item 82）。
             var handGrounding = avatar.AddComponent<HandGrounding>();
             Set(handGrounding, ("grounding", grounding));
@@ -556,6 +556,7 @@ namespace SrdCompanion.Editor
             AttachFades(shellObject, cabin, bed);
             Set(room,
                 ("sleepBed", bed.transform),
+                ("bedDepthResets", AddDepthResets(bed)),
                 ("cabin", cabin),
                 ("cabinAnchor", new Vector3(CabinAnchorX, CabinFloorY, CabinWallZ)),
                 ("lampSource", bedside.Find(LampProp)),
@@ -940,6 +941,33 @@ namespace SrdCompanion.Editor
                 renderer.sortingOrder = renderer.name.StartsWith("BedBlanket") ? 1 : renderer.name.StartsWith("BedPillow") ? 2 : 3;
             }
             bedroomCount++;
+        }
+
+        // ベッドの Renderer ごとに、同じメッシュでデプスだけを戻す子を付ける（RoomFaces.SetBedPresence）。
+        static Renderer[] AddDepthResets(GameObject bed)
+        {
+            var path = $"{GeneratedDirectory}/DepthReset.mat";
+            var material = AssetDatabase.LoadAssetAtPath<Material>(path);
+            if (material == null)
+            {
+                material = new Material(Shader.Find("SrdCompanion/DepthReset") ?? throw new InvalidOperationException("SrdCompanion/DepthReset のシェーダーを読めない"));
+                AssetDatabase.CreateAsset(material, path);
+            }
+            return bed.GetComponentsInChildren<MeshRenderer>(true).Select(source =>
+            {
+                var child = new GameObject("DepthReset") { layer = source.gameObject.layer };
+                child.transform.SetParent(source.transform, false);
+                var mesh = source.GetComponent<MeshFilter>().sharedMesh;
+                child.AddComponent<MeshFilter>().sharedMesh = mesh;
+                var renderer = child.AddComponent<MeshRenderer>();
+                renderer.sharedMaterials = Enumerable.Repeat(material, mesh.subMeshCount).ToArray();
+                renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                renderer.receiveShadows = false;
+                // ベッド（AttachFades の 1〜3）のあと、フェードの間のアバター（RoomFaces.AvatarSortingOrder）の前。
+                renderer.sortingOrder = 4;
+                renderer.enabled = false;
+                return (Renderer)renderer;
+            }).ToArray();
         }
 
         static int cabinShellCount;

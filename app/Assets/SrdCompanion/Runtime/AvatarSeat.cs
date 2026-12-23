@@ -119,7 +119,6 @@ namespace SrdCompanion
         {
             // 立っていた姿勢は、AvatarPlacement と PropGrounding が足した補正を除いた姿勢。Unity の文書のとおり、At Rest は local space の値。
             var (position, rotation) = placement != null ? placement.StandingPoseOf(root.position, root.rotation) : (root.position, root.rotation);
-            position += Vector3.up * (propGrounding != null ? propGrounding.Lowered : 0f);
             var parent = root.parent;
             constraint.translationAtRest = parent != null ? parent.InverseTransformPoint(position) : position;
             constraint.rotationAtRest = (parent != null ? Quaternion.Inverse(parent.rotation) * rotation : rotation).eulerAngles;

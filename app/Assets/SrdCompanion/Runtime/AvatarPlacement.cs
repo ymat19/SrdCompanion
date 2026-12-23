@@ -18,6 +18,7 @@ namespace SrdCompanion
         [SerializeField] AvatarActivity activity;
         // 座るアクティビティとの遷移の間、立っていた姿勢を AvatarSeat から受ける（ベッドの位置に使う）。
         [SerializeField] AvatarSeat seat;
+        [SerializeField] PropGrounding propGrounding;
         // ベッドを出すアクティビティ（寝る）の id と、Loop の間の体の中心（アバターのルートを立っていた姿勢に置いたときの、ルートの座標）、
         // ベッドの頭の側の向き（ルートの座標の Y 軸まわりの角度。ベッドの頭の端は、モデルの -Z）。
         [SerializeField] string bedActivityId;
@@ -29,8 +30,9 @@ namespace SrdCompanion
         bool hasBedRise;
         Quaternion baseRotation;
         Vector4 applied;
-        bool bedShown;
-        BedPose shownPose;
+        // 前のフレームで部屋に渡した値。center はベッドの中心（アバターのルートを立っていた姿勢に置いたときの、ルートの座標）。
+        // drop は、ベッドを床から下へずらす量（m）。寝る遷移の間、ベッドを床の下から、体と同じ割合で上げる。
+        (bool inUse, float presence, (Vector3 center, float yaw, float drop) pose) shownBed;
         RoomFaces[] rooms;
 
         // AvatarBootstrap.AvatarReady から受ける。
@@ -41,18 +43,19 @@ namespace SrdCompanion
             hasBedRise = animator.parameters.Any(p => p.name == AnimatorBuilderNames.BedRiseParameter);
             baseRotation = root.rotation;
             rooms = FindObjectsByType<RoomFaces>(FindObjectsInactive.Include, FindObjectsSortMode.None);
+            foreach (var room in rooms) room.SetAvatar(root);
             Debug.Log($"[AvatarPlacement] 姿勢を持つアクティビティ: {string.Join("、", AvatarProfile.Parse(profile.text).Sequences.Where(a => a.placement != null && (a.placement.x != 0f || a.placement.z != 0f || a.placement.yaw != 0f || a.placement.lift != 0f)).Select(a => a.id))}");
         }
 
         // 立っていた姿勢（SrdViewSpaceFit が、つなぐたびに、立った範囲と家具の位置をここから求める）。
         public (Vector3 position, Quaternion rotation) StandingPose() => StandingPoseOf(root.position, root.rotation);
 
-        // 与えられたルートの姿勢（placement を足したあと）から、placement の分を引いた、立っていた姿勢。AvatarSeat が、座り始めるときに、
+        // 与えられたルートの姿勢（補正を足したあと）から、placement の分と、PropGrounding が下げている分を除いた、立っていた姿勢。AvatarSeat が、座り始めるときに、
         // ParentConstraint の At Rest（立っていた姿勢）を決めるのに使う。
         public (Vector3 position, Quaternion rotation) StandingPoseOf(Vector3 position, Quaternion rotation)
         {
             var yaw = Quaternion.AngleAxis(-applied.w, Vector3.up);
-            return (position - baseRotation * new Vector3(applied.x, 0f, applied.z) - Vector3.up * applied.y, yaw * rotation);
+            return (position - baseRotation * new Vector3(applied.x, 0f, applied.z) + Vector3.up * ((propGrounding != null ? propGrounding.Lowered : 0f) - applied.y), yaw * rotation);
         }
 
         static readonly int BedRiseHash = Animator.StringToHash(AnimatorBuilderNames.BedRiseParameter);
@@ -76,13 +79,15 @@ namespace SrdCompanion
             // applied は (x, lift, z, yaw) の並びで持つ。遷移の間は、出るアクティビティと入るアクティビティの姿勢を、重みで混ぜる。
             var target = Vector4.zero;
             AvatarProfile.Placement bedPlacement = null;
+            var bedPresence = 0f;
             foreach (var (a, weight) in activity.Weights)
             {
                 var placement = a == activity.Current && Override != null ? Override : a.seated ? null : a.placement;
                 if (placement == null) continue;
                 // 重みが 0 でも見る。ベッドのアクティビティどうしの遷移の最初のフレームは、入るほうの重みが 0 である。
                 var hasBed = placement.bed != null && placement.bed.enabled || !string.IsNullOrEmpty(bedActivityId) && a.id == bedActivityId;
-                if (hasBed && a == activity.Current && !activity.Leaving && (bedShown || weight >= BedShowWeight)) bedPlacement = placement;
+                if (hasBed) bedPresence += weight * Mathf.Clamp01(BedRise(a) / BedVisibleRise);
+                if (hasBed && a == activity.Current) bedPlacement = placement;
                 target += new Vector4(placement.x, placement.lift * BedRise(a), placement.z, placement.yaw) * weight;
             }
             var delta = target - applied;
@@ -92,47 +97,41 @@ namespace SrdCompanion
                 root.rotation = Quaternion.AngleAxis(delta.w, Vector3.up) * root.rotation;
                 applied = target;
             }
-            UpdateBed(bedPlacement, activity.Current, activity.Weight);
+            UpdateBed(bedPlacement, activity.Current, activity.Weight, Mathf.Clamp01(bedPresence));
         }
 
-        // ベッドの中心（アバターのルートを立っていた姿勢に置いたときの、ルートの座標）と向き。
-        struct BedPose
-        {
-            public Vector3 Center;
-            public float Yaw;
-            // ベッドを、床から下へずらす量（m）。寝る遷移の間、ベッドを床の下から、体と同じ割合で上げる。
-            public float Drop;
-        }
-
-        // 立っていた位置は、ベッドの範囲の中にある。遷移の間ずっとベッドを出しておくと、脚がベッドに埋まったり、透けたりするので、
-        // 体が立っていた位置からこの割合まで離れたら出し、離れる遷移（Leaving）が始まったら消し始める。フェードは RoomFaces が行う。
-        // 別のベッドのアクティビティから移るときは、待たずに位置を替える。
-        const float BedShowWeight = 0.65f;
+        // ベッドの不透明度は、ベッドを使うアクティビティの重みの合計にし、体の遷移と同じ割合で出し入れする。決まった秒数でフェードすると、
+        // 体の遷移とずれて、ベッドが出る前に腰が下り切り、立ち切る前に消えた（Item 95）。
+        // 寝る遷移で立っている間、布団の盛り上がりが靴の先を隠さないよう、ベッドをさらに下げる量（m）。
+        const float BedStandClearance = 0.08f;
+        // 布団の折り返しは、それでも床の上に出る。全部が隠れるまで下げると、膝をつくときに体がベッドから浮くので、ベッドがこの割合まで
+        // 上がる間に、不透明度を 0 から 1 にする。
+        const float BedVisibleRise = 0.25f;
 
         // ベッドを出すのは、寝るアクティビティ（bedActivityId。SceneBuilder が測った値）と、placement.bed を持つアクティビティ（Item 86。
         // 読書の座り読みが、ベッドの縁に座る）の間。
         // 寝る（lift が正）遷移の間は、ベッドの面を、体の足と同じ高さまで下げておき、重みに比例して上げる。ベッドを最初から全部の高さで出すと、
         // 体は Animator が混ぜた立つ姿勢のままで、lift だけが重みに比例して上がるので、足がマットレスの中に入った（Item 87 のレビュー。
         // 遷移の 0.3 秒の間）。ベッドの下の部分は、寝室の床に隠れる。
-        void UpdateBed(AvatarProfile.Placement placement, AvatarProfile.Activity owner, float weight)
+        void UpdateBed(AvatarProfile.Placement placement, AvatarProfile.Activity owner, float weight, float presence)
         {
-            BedPose? pose = null;
-            var drop = placement != null && placement.lift > 0f ? placement.lift * (1f - weight * BedRise(owner)) : 0f;
-            if (placement != null && placement.bed != null && placement.bed.enabled) pose = new BedPose { Center = new Vector3(placement.bed.x, 0f, placement.bed.z), Yaw = placement.bed.yaw, Drop = drop };
-            else if (placement != null && !string.IsNullOrEmpty(bedActivityId) && owner.id == bedActivityId) pose = new BedPose { Center = bedCenter, Yaw = bedYaw, Drop = drop };
-            ShowBed(pose);
+            (Vector3, float, float)? pose = null;
+            var drop = placement != null && placement.lift > 0f ? (placement.lift + BedStandClearance) * (1f - weight * BedRise(owner)) : 0f;
+            if (placement != null && placement.bed != null && placement.bed.enabled) pose = (new Vector3(placement.bed.x, 0f, placement.bed.z), placement.bed.yaw, drop);
+            else if (placement != null && !string.IsNullOrEmpty(bedActivityId) && owner.id == bedActivityId) pose = (bedCenter, bedYaw, drop);
+            ShowBed(pose ?? shownBed.pose, pose.HasValue && !activity.Leaving && weight > 0f, presence);
         }
 
+        // inUse は、ベッドを使うアクティビティに入る遷移から、離れる遷移が始まるまで。
         // 部屋は 2 つ（端末の画面と ELF-MN1）あるので、両方に渡す。ベッドは、床のアバターの真下に出す。
-        void ShowBed(BedPose? pose)
+        void ShowBed((Vector3 center, float yaw, float drop) pose, bool inUse, float presence)
         {
-            if (pose.HasValue == bedShown && (!pose.HasValue || (pose.Value.Center == shownPose.Center && pose.Value.Yaw == shownPose.Yaw && pose.Value.Drop == shownPose.Drop))) return;
-            bedShown = pose.HasValue;
-            if (pose.HasValue) shownPose = pose.Value;
+            if ((inUse, presence, pose).Equals(shownBed)) return;
+            shownBed = (inUse, presence, pose);
             var position = seat != null && seat.TryGetStandingPose(out var seated, out _) ? seated : StandingPose().position;
-            var rotation = baseRotation * Quaternion.Euler(0f, shownPose.Yaw, 0f);
-            var center = position + baseRotation * new Vector3(shownPose.Center.x, 0f, shownPose.Center.z) - Vector3.up * shownPose.Drop;
-            foreach (var room in rooms) room.ShowBed(bedShown, center, rotation);
+            var rotation = baseRotation * Quaternion.Euler(0f, pose.yaw, 0f);
+            var center = position + baseRotation * new Vector3(pose.center.x, 0f, pose.center.z) - Vector3.up * pose.drop;
+            foreach (var room in rooms) room.ShowBed(inUse, presence, center, rotation);
         }
     }
 }

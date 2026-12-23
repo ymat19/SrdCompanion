@@ -21,6 +21,9 @@ namespace SrdCompanion
         float presence = 1f;
         float shown = 1f;
 
+        // 出し入れの間、アバターより先に描くか（RoomFaces.SetBedPresence）。カメラを遮るときは、アバターの手前に重ねるので使わない。
+        bool beforeAvatar;
+
         public bool IsWall => isWall;
         public float Alpha => alpha;
         public Bounds Bounds => target.bounds;
@@ -38,8 +41,9 @@ namespace SrdCompanion
         }
 
         // 出し入れする家具の不透明度（RoomFaces.UpdateYields）。遮るときの不透明度に掛ける。
-        public void SetPresence(float value)
+        public void SetPresence(float value, bool drawBeforeAvatar = false)
         {
+            beforeAvatar = drawBeforeAvatar;
             presence = Mathf.Clamp01(value);
             Show(alpha * presence);
         }
@@ -65,6 +69,7 @@ namespace SrdCompanion
                 var color = material.color;
                 color.a = a;
                 material.color = color;
+                material.renderQueue = (int)(beforeAvatar ? UnityEngine.Rendering.RenderQueue.AlphaTest : UnityEngine.Rendering.RenderQueue.Transparent);
             }
             target.sharedMaterials = instances;
         }

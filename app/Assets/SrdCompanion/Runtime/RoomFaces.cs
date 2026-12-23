@@ -29,6 +29,8 @@ namespace SrdCompanion
         [SerializeField] float cabinDepth = 6.1f;
         // 寝るアクティビティの間だけ出すベッド（AvatarPlacement.ShowBed）。立つ場所の窓の前には、アバターがいるので常設しない。
         [SerializeField] Transform sleepBed;
+        // ベッドと同じ形で、色を描かずにデプスだけを、アバターより遠い値に戻す Renderer（SetBedPresence）。
+        [SerializeField] Renderer[] bedDepthResets;
         // 出したベッドの範囲に入るとき、ベッドを片づけるまでよける家具と、その移動量（cabin の座標、m）。
         [SerializeField] Transform[] bedYields;
         [SerializeField] Vector3[] bedYieldOffsets;
@@ -95,12 +97,11 @@ namespace SrdCompanion
         }
 
         const float YieldFadeSeconds = 0.35f;
-        // ベッドを消す秒。出すときと同じ 0.35 秒だと、消え切る前に、立ち上がる脚がベッドの範囲に入り、7 フレーム（30 fps）の間、脚が透けた。
-        // 離れる前の、座っている間から消し始めると、何も無い所に座って見える。体が動き始めてから脚が入るまで（約 0.13 秒）に、ほぼ消す。
-        const float BedHideSeconds = 0.15f;
         Yield[] yields;
         CabinFade[] bedFades;
-        bool bedShown;
+        // ベッドを使っている（よける家具を片づける）か、ベッドの目標の不透明度と、いまの不透明度。
+        bool bedInUse;
+        float bedPresenceTarget;
         float bedPresence;
         // ベッドを出す位置。いまの位置からこれより離れるときは、フェードして消し、見えない間に動かす。
         Vector3 bedTarget;
@@ -119,18 +120,46 @@ namespace SrdCompanion
             bedFades = sleepBed.GetComponentsInChildren<CabinFade>(true);
         }
 
+        // 立つ位置はベッドの範囲の中にあるので、半透明のベッドをアバターのあとに重ねると、脚が透けて見える。消す時間と出す時間を縮めて
+        // 避けると、ベッドの無い所に座る時間ができた。そのため、フェードの間は、部屋、ベッド、アバターの順に描く。
+        // ベッドは、内側の面が透けないようにデプスを書くので、アバターを描く前に、ベッドの範囲のデプスを戻す。
+        const int AvatarSortingOrder = 10;
+        Transform avatar;
+        Renderer[] raised;
+
+        public void SetAvatar(Transform value) => avatar = value;
+
+        void SetBedPresence(float value)
+        {
+            bedPresence = value;
+            var fading = value > 0f && value < 1f;
+            foreach (var fade in bedFades) fade.SetPresence(value, fading);
+            DrawAvatarAfterBed(fading);
+        }
+
+        void DrawAvatarAfterBed(bool on)
+        {
+            if (on == (raised != null)) return;
+            foreach (var reset in bedDepthResets) reset.enabled = on;
+            if (on) raised = avatar != null ? avatar.GetComponentsInChildren<Renderer>(true) : System.Array.Empty<Renderer>();
+            foreach (var renderer in raised) if (renderer != null) renderer.sortingOrder += on ? AvatarSortingOrder : -AvatarSortingOrder;
+            if (!on) raised = null;
+        }
+
+        void OnDisable() => DrawAvatarAfterBed(false);
+
         // ベッドを、床の中心 center（世界の座標）に、rotation（頭の端が -Z の向きを、世界の向きに直したもの）で出す。大きさは寝室と同じ。
-        public void ShowBed(bool show, Vector3 center, Quaternion rotation)
+        public void ShowBed(bool inUse, float presence, Vector3 center, Quaternion rotation)
         {
             if (sleepBed == null) return;
             PrepareYields();
-            bedShown = show;
+            (bedInUse, bedPresenceTarget) = (inUse, presence);
             var bed = default(Bounds);
-            if (show)
+            if (inUse || presence > 0f)
             {
                 (bedTarget, bedTargetRotation) = (center, rotation);
                 sleepBed.localScale = Vector3.one * cabinScale;
-                foreach (var fade in bedFades) fade.SetPresence(bedPresence);
+                SetBedPresence(bedPresence);
                 sleepBed.gameObject.SetActive(true);
                 var (position, turn) = (sleepBed.position, sleepBed.rotation);
                 sleepBed.SetPositionAndRotation(bedTarget, bedTargetRotation);
@@ -146,7 +175,7 @@ namespace SrdCompanion
             {
                 var home = FootprintOf(yield.Item);
                 home.center += yield.Item.parent.TransformVector(yield.Home - yield.Item.localPosition);
-                yield.ShouldYield = show && bed.Intersects(home);
+                yield.ShouldYield = inUse && bed.Intersects(home);
             }
         }
 
@@ -155,26 +184,24 @@ namespace SrdCompanion
         void SettleYields()
         {
             if (yields == null) return;
-            ShowBed(bedShown, bedTarget, bedTargetRotation);
+            ShowBed(bedInUse, bedPresenceTarget, bedTarget, bedTargetRotation);
             foreach (var yield in yields)
             {
                 yield.Yielded = yield.ShouldYield;
                 yield.Item.localPosition = yield.Yielded ? yield.Away : yield.Home;
                 yield.SetPresence(1f);
             }
-            bedPresence = bedShown ? 1f : 0f;
-            foreach (var fade in bedFades) fade.SetPresence(bedPresence);
-            if (bedShown) sleepBed.SetPositionAndRotation(bedTarget, bedTargetRotation);
-            sleepBed.gameObject.SetActive(bedShown);
+            SetBedPresence(bedPresenceTarget);
+            if (bedPresence > 0f) sleepBed.SetPositionAndRotation(bedTarget, bedTargetRotation);
+            sleepBed.gameObject.SetActive(bedPresence > 0f);
             if (lamp != null) PlaceLampAtSource();
             ApplyLamp();
         }
 
-        void Update() => UpdateYields(Time.deltaTime);
+        void Update() => UpdateYields(Time.deltaTime / YieldFadeSeconds);
 
-        void UpdateYields(float deltaTime)
+        void UpdateYields(float step)
         {
-            var step = deltaTime / YieldFadeSeconds;
             if (yields == null) return;
             foreach (var yield in yields)
             {
@@ -189,15 +216,15 @@ namespace SrdCompanion
                 }
                 ApplyLamp();
             }
-            var away = bedShown && BedIsAway();
-            if (bedShown && !away)
+            var wanted = bedPresenceTarget > 0f;
+            var away = wanted && BedIsAway();
+            if (wanted && !away)
                 sleepBed.SetPositionAndRotation(Vector3.MoveTowards(sleepBed.position, bedTarget, BedSlideDistance * step), bedTargetRotation);
-            var bedPresenceTarget = bedShown && !away ? 1f : 0f;
-            if (bedPresence == bedPresenceTarget) return;
-            bedPresence = Mathf.MoveTowards(bedPresence, bedPresenceTarget, bedPresenceTarget == 0f ? deltaTime / BedHideSeconds : step);
-            foreach (var fade in bedFades) fade.SetPresence(bedPresence);
+            var presence = away ? 0f : bedPresenceTarget;
+            if (bedPresence == presence) return;
+            SetBedPresence(Mathf.MoveTowards(bedPresence, presence, step));
             if (bedPresence > 0f) return;
-            if (bedShown) sleepBed.SetPositionAndRotation(bedTarget, bedTargetRotation);
+            if (wanted) sleepBed.SetPositionAndRotation(bedTarget, bedTargetRotation);
             else sleepBed.gameObject.SetActive(false);
         }
 

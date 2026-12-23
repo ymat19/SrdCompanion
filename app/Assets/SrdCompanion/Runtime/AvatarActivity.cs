@@ -126,8 +126,8 @@ namespace SrdCompanion
         // 重みをそのまま数えなおすと、入りかけていたアクティビティの重みが 1 フレームで 0 に落ち、ルートが 1 フレームで立っていた
         // 位置へ戻る（Item 87 のレビュー。stand から work の Intro の遷移を、stand の別の待機への遷移で割り込むと、ルートの向きが
         // 13.4 度、1 フレームで戻った）。割り込まれた時点の重みを持ち越し、新しい遷移の間に、遷移の進みに合わせて 0 へ下げる。
-        // Outro から出る遷移は、Exit Time を過ぎたあとは割り込まれない（Unity の Exit Time は、通り過ぎたときだけ発動する）ので、
-        // 持ち越しの対象は、Exit Time の無い、待機から Intro へ入る遷移である。
+        // 割り込んだ遷移は、割り込まれた時点の姿勢から混ざるので、遷移元の重みは持ち越した分だけにする。1 - t も足すと、Outro から出る途中で
+        // 待機が替わったときに、出るアクティビティの重みが 1 に戻り、体が 1 フレームで 4 cm 沈んだ（Item 95）。
         void UpdateWeights(AvatarProfile.Activity from, AvatarProfile.Activity to, bool inTransition, int fromHash, int toHash)
         {
             var t = inTransition ? Mathf.Clamp01(animator.GetAnimatorTransitionInfo(0).normalizedTime) : 0f;
@@ -146,7 +146,7 @@ namespace SrdCompanion
             }
             else
             {
-                if (from != stand) weights.Add((from, 1f - t));
+                if (from != stand && carry.Count == 0) weights.Add((from, 1f - t));
                 if (to != stand) weights.Add((to, t));
             }
             if (carry.Count == 0) return;
