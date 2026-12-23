@@ -241,6 +241,8 @@ namespace SrdCompanion
         // 返答か、返答を待つ間の一言が鳴っている。
         bool replyPlaying => sound != Sound.None;
         bool audioOutputStopped;
+        // マイクの操作のために、出力をわざと止めている間は true。
+        public bool AudioOutputPaused => audioOutputStopped;
 
         // VAD が発話区間の中にある。
         public bool UserSpeaking => vadStartPosition != null;

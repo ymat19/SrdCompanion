@@ -44,10 +44,12 @@ namespace SrdCompanion
         const int UnfinishedUtterances = 2;
         // 返答の間のマイクの音量が、返答の無い間の平均より、これだけ大きければ、スピーカーから出た声が届いたとみなす。
         const float SpeakerRiseDb = 10;
-        // 0 のサンプルのときの操作と、入力の回復は、Unity の出力を最長 25 秒止める（SpeechAnalyzerListener の AudioOutputStopLimitSeconds）。
+        // SpeechAnalyzerListener が StartAudioOutput をリトライしている間に始まることがあるので、長く待つ。
         const float OutputStoppedSeconds = 40;
         // 返答の文と重なる発話は、エコーとして破棄するのが正しいことがあるので、1 回では判断しない。
         const int UndeliveredTurns = 3;
+        // level は 0.25 秒ごとに来る。
+        const float SoundGapSeconds = 2;
         const float QuietSmoothing = 0.1f;
         const float MaxStepSeconds = 1f;
         const float FirstAliveSeconds = 15;
@@ -283,8 +285,9 @@ namespace SrdCompanion
             }
             messageCount = screen.State.Conversation.Count;
             if (delivered) undelivered = 0;
-            // StopAudioOutput の間は、dspTime が進まない。
-            outputStopped = AudioSettings.dspTime == outputTime ? outputStopped + step : 0;
+            // わざと止めている時間は数えない。操作が続くと、間に出力が始まる前に次の操作が止め、時間が合算されるため。
+            if (AudioSettings.dspTime != outputTime) outputStopped = 0;
+            else if (!listener.AudioOutputPaused) outputStopped += step;
             outputTime = AudioSettings.dspTime;
             if (replyAudio.isPlaying || !listener.IsEnabled) partials = 0;
             if (partials > 0 && now - lastPartialAt >= TurnWaitSeconds)
@@ -330,7 +333,8 @@ namespace SrdCompanion
 
         void ReportAlive()
         {
-            var states = string.Join(" ", signals.Select(s => $"{s.Name}={s.State.ToString().ToLowerInvariant()}"));
+            // 音が途切れてから ng にするまでの間に閉じられると、ok のまま残る。集計が確認済みとみなさないよう、いま音が無ければ unknown とする。
+            var states = string.Join(" ", signals.Select(s => $"{s.Name}={(s == microphone && s.State == State.Ok && s.Waited >= SoundGapSeconds ? State.Unknown : s.State).ToString().ToLowerInvariant()}"));
             Debug.Log($"[Health] alive 前面 {foregroundSeconds:F0} 秒 {states} / {SystemInfo.deviceModel} / {buildInfo}");
         }
 

@@ -702,9 +702,9 @@ final class SrdSpeech: @unchecked Sendable {
         }, undoesSoon: true),
         ZeroStep(number: "12-1", name: "record と measurement で開く", close: .session, category: (.record, .measurement, []), temporary: true),
         ZeroStep(number: "12-2", name: "multiRoute で開く", close: .session, category: (.multiRoute, .default, []), temporary: true),
-        ZeroStep(number: "12-3", name: "playAndRecord と measurement で開く", close: .session, category: (.playAndRecord, .measurement, [.defaultToSpeaker]), temporary: true),
-        ZeroStep(number: "12-4", name: "playAndRecord と videoRecording で開く", close: .session, category: (.playAndRecord, .videoRecording, [.defaultToSpeaker]), temporary: true),
-        ZeroStep(number: "12-5", name: "playAndRecord と voiceChat で開く", close: .session, category: (.playAndRecord, .voiceChat, [.defaultToSpeaker]), temporary: true),
+        ZeroStep(number: "12-3", name: "playAndRecord と measurement で開く", close: .session, category: (.playAndRecord, .measurement, [.defaultToSpeaker])),
+        ZeroStep(number: "12-4", name: "playAndRecord と videoRecording で開く", close: .session, category: (.playAndRecord, .videoRecording, [.defaultToSpeaker])),
+        ZeroStep(number: "12-5", name: "playAndRecord と voiceChat で開く", close: .session, category: (.playAndRecord, .voiceChat, [.defaultToSpeaker])),
         ZeroStep(number: "13", name: "mixWithOthers を付けて開く", close: .session, category: (.playAndRecord, .spokenAudio, [.defaultToSpeaker, .mixWithOthers])),
         ZeroStep(number: "14", name: "AVCaptureSession で録音する", close: .session, probe: .capture, temporary: true),
         ZeroStep(number: "15-1", name: "AVAudioRecorder で録音する", close: .session, probe: .recorder, temporary: true),
@@ -973,14 +973,15 @@ final class SrdSpeech: @unchecked Sendable {
             peak = 0
             feedError = nil
             lock.unlock()
-            let (running, method, route, actionsDone) = await MainActor.run {
+            let (running, method, route, actionsDone, trying) = await MainActor.run {
                 (self.inputRunning, self.inputUnit != nil ? "RemoteIO" : "AVAudioEngine", Self.voiceRoute(session).kind,
-                 self.zeroRoundFinishedAt != nil)
+                 self.zeroRoundFinishedAt != nil, self.trial != nil)
             }
             lock.lock()
             let zero = zeroInputSeconds > 0
             let zeroIsNormal = voiceProcessingActive
-            let sound = soundInputSeconds > (zeroIsNormal ? 0 : Self.soundReturnedSeconds) && ProcessInfo.processInfo.systemUptime - lastInputAt < 1
+            // 操作の途中の音は、操作のあとに元の開き方に戻すと消えることがあるので、マイクが動いたとみなさない。
+            let sound = !trying && soundInputSeconds > (zeroIsNormal ? 0 : Self.soundReturnedSeconds) && ProcessInfo.processInfo.systemUptime - lastInputAt < 1
             let zeroActionsDone = actionsDone && zeroInputSeconds >= Self.zeroInputLimitSeconds
             lock.unlock()
             emit(NativeEvent(kind: "level", engineRunning: running, levelDb: Double(level), inputMethod: method,
