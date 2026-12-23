@@ -93,7 +93,7 @@ EXPECTED_METHOD = "RemoteIO"
 START = re.compile(r"^\[App\] start .*\((\d+)\) \S+\s+([0-9a-f]{7,}) / .* / (\S+)$")
 TAIL = r" / (\S+) / .*\((\d+)\) \S+\s+([0-9a-f]{7,})"
 LINE = re.compile(r"^\[Health\] (\w+)=(ok|ng) \[(.*?)\] .*?" + TAIL)
-ALIVE = re.compile(r"^\[Health\] alive 前面 (\d+) 秒 microphone=(\w+) .*?" + TAIL)
+ALIVE = re.compile(r"^\[Health\] alive (前面) (\d+) 秒 microphone=(\w+) .*?" + TAIL)
 # DeviceHealth を含まないビルド（684 まで）で、マイクの音が入ったかを読む行。SrdSpeech.swift の reportInputCheck が出す。
 CHECK = re.compile(r"inputCheck: .*方式 (\w+)、受け取った音声 ([0-9.]+) 秒、.*最初の音まで (なし|[0-9.]+)")
 # 最初の alive の行（前面 15 秒）と、Sentry の SDK がログを送るまでの 5 秒に、余裕を足した値。
@@ -259,6 +259,12 @@ def collect():
             start = {"at": at, "build": int(m[1]), "sha": m[2], "device": m[3], "trace": trace}
             starts.append(start)
             by_trace[trace] = start
+    # 起動の行が、同じ起動の [Health] の行より遅れて検索に出ることがある。その間に「まだ動かしていない」と集計しない。
+    for at, text, trace in health_rows:
+        m = LINE.match(text) or ALIVE.match(text)
+        if m and not any(s["build"] == int(m[5]) and s["device"] == m[4] for s in starts):
+            starts.append({"at": at, "build": int(m[5]), "sha": m[6], "device": m[4], "trace": trace})
+    starts.sort(key=lambda s: s["at"])
     target_starts = [s for s in starts if s["device"].startswith(TARGET)]
     if not target_starts:
         raise RuntimeError(f"{TARGET} の起動の行が、14 日の間に 1 行も無い")
@@ -273,7 +279,7 @@ def collect():
             detail = f"{m[1]}{'' if m[3] != 'なし' else ' 0 のサンプルだけ' if float(m[2]) > 0 else ' 音声が来ない'}"
             rows.append({"at": at, "name": "microphone", "ok": m[3] != "なし", "detail": detail, **{k: start[k] for k in ("device", "build", "sha")}})
     rows.sort(key=lambda r: r["at"])
-    alive = [{"at": at, "seconds": int(m[1]), "microphone": m[2], "device": m[3], "build": int(m[4])} for at, text, _ in health_rows if (m := ALIVE.match(text))]
+    alive = [{"at": at, "seconds": int(m[2]), "microphone": m[3], "device": m[4], "build": int(m[5])} for at, text, _ in health_rows if (m := ALIVE.match(text))]
     for r in rows:
         r["place"] = place(r)
     return judge(target_starts, starts, rows, alive, runs)
@@ -399,7 +405,8 @@ def line(latest, results, unopened, missing, elsewhere, notes):
         parts = [f"TestFlight の最新 {latest} は、最後に開いたとき、動作の結果が 1 件も無い。"]
     elif ng or fallback:
         parts = [f"TestFlight の最新 {latest} では、" + "、".join([f"{some(ng)}が動いていない"] * bool(ng) + [f"{some(fallback)}は前の方式で動いた"] * bool(fallback)) + "。"]
-        parts += ["ほかの機能は未確認。"] if unverified else []
+        verified = len(results) > len(ng) + len(fallback) + len(unverified)
+        parts += [f"{some([SIGNALS[n] for n in unverified])}は未確認。" if verified else "ほかの機能は未確認。"] if unverified else []
     elif len(unverified) == len(results):
         parts = [f"TestFlight の最新 {latest} では、どの機能も未確認。"]
     elif unverified:
