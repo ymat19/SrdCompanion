@@ -36,6 +36,8 @@ namespace SrdCompanion
         const string PomodoroPickKey = "AvatarRoutine.PomodoroPick";
         // stand（立っている待機）は、AvatarGestures が待機のモード "normal" に登録している。
         const string StandId = "stand";
+        // server.py の ACTIVITY_LINES と同じ値にする。
+        const string DozeId = "doze";
         // server.py の POMODORO_TEMPLATES と同じ値にする。
         const string BreakSignal = "$pomodoro_break";
         const string LongBreakSignal = "$pomodoro_long_break";
@@ -91,7 +93,9 @@ namespace SrdCompanion
             }
         }
         // 画面のアバターがいましている行動の id。抽選した予定（current）ではなく、Animator の状態から決まる値を返す（会話の間は、予定が work でも立っている）。
-        public string Doing => activity.Current?.id ?? StandId;
+        // 行動を始める動作と終える動作（Intro と Outro）の間は、まだしていないか、もう終えているので null を返す。うとうとの間は、姿勢が
+        // 元の行動のままでも目を細めるか閉じているので、行動の id ではなく DozeId を返す。
+        public string Doing => activity.CurrentPhase != AvatarActivity.Phase.Loop ? null : doze.Current != AvatarDoze.State.Awake ? DozeId : activity.Current?.id ?? StandId;
         // ポモドーロの集中の間。ProactiveSpeech が、この間は合図を送らない。
         public bool Focusing => PomodoroActive && phaseKind == PhaseKind.Focus;
         public string Current => current;
