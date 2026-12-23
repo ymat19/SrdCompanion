@@ -28,10 +28,6 @@ namespace SrdCompanion
         const float SilentDb = -159f;
         // 最初の起動では認識モデルのダウンロードを待つことがあるので、長く待つ。
         const float AnalyzerWaitSeconds = 60;
-        // Swift が 0 のサンプルのときに試す操作は、対話が無ければ 40 秒ほどで終わる。対話中は始めないので、終わらなくても先へ進む。
-        const float ZeroActionsLimitSeconds = 60;
-        // 切り替えた入力が開いて、結果が出るまで待つ秒。
-        const float SwitchedInputWaitSeconds = 5;
         const string ElfRoute = "ELF-MN1";
         // ここから下の数は、どれも、こちらで決めた値。2026-12-14 から 12-23 の実機のログで、動いていた起動が ng にならない値にした。
         // 発話区間だけを数えないのは、物音だけの区間が 475 回続いた起動があるため（638）。その区間の近くには、分類器の speech が
@@ -48,6 +44,10 @@ namespace SrdCompanion
         const int UnfinishedUtterances = 2;
         // 返答の間のマイクの音量が、返答の無い間の平均より、これだけ大きければ、スピーカーから出た声が届いたとみなす。
         const float SpeakerRiseDb = 10;
+        // 0 のサンプルのときの操作と、入力の回復は、Unity の出力を最長 25 秒止める（SpeechAnalyzerListener の AudioOutputStopLimitSeconds）。
+        const float OutputStoppedSeconds = 40;
+        // 返答の文と重なる発話は、エコーとして破棄するのが正しいことがあるので、1 回では判断しない。
+        const int UndeliveredTurns = 3;
         const float QuietSmoothing = 0.1f;
         const float MaxStepSeconds = 1f;
         const float FirstAliveSeconds = 15;
@@ -85,14 +85,17 @@ namespace SrdCompanion
         DialogProcessor dialog;
         SrdSpeechEvent level;
         float analyzerWaited;
-        float? zeroSwitchedAt;
-        bool inputSounded, zeroSeen, replugTold;
+        bool inputSounded, zeroSeen;
         bool recognized, vadStarted, vadModelMissing, turned, speakerHeard;
         float lastVadStartAt = float.MinValue, lastPartialAt;
         int partialsWithoutVad, partials, unfinished;
         float? quietDb;
         bool replyFailed;
         int replyWaitCount;
+        int undelivered, messageCount;
+        bool delivered, replied;
+        double outputTime;
+        float outputStopped;
         float foregroundSeconds;
         float nextAliveSeconds = FirstAliveSeconds;
 
@@ -115,10 +118,12 @@ namespace SrdCompanion
                 if (!token.IsCancellationRequested && LastSpeaker() == CompanionState.Speaker.User) replyFailed = true;
                 if (previousEnd != null) await previousEnd(endConversation, token);
             };
+            // 内蔵マイクやイヤホンで動いた結果を、ELF-MN1 で動いたと集計しないよう、経路を付ける。
+            Func<State, string> route = _ => level?.inputRoute ?? "経路は不明";
             microphone = new Signal
             {
-                // Swift が、最初に入力を開くまで画面の接続を 5 秒まで待ち、音が 3 秒続くまで inputSound を true にしない。
-                Name = "microphone", GraceSeconds = 15,
+                // Swift が、最初に入力を開くまで画面の接続を 8 秒まで待ち、音が 3 秒続くまで inputSound を true にしない。
+                Name = "microphone", GraceSeconds = 20,
                 // エディタでは Swift のプラグインが動かない。
                 Expected = () => !Application.isEditor && !(level != null && level.inputZero && level.zeroIsNormal),
                 Observed = () => Take(ref inputSounded),
@@ -130,62 +135,70 @@ namespace SrdCompanion
                 new()
                 {
                     // SpeechAnalyzer は VAD と別に音声を受け取るので、partial を、VAD が発話を検出するはずだった証拠に使う。
-                    Name = "voiceDetection", GraceSeconds = 0,
+                    Name = "voiceDetection", GraceSeconds = 0, Detail = route,
                     Expected = () => partialsWithoutVad >= PartialsWithoutVad,
                     Observed = () => Take(ref vadStarted),
                     Failed = () => vadModelMissing,
                 },
                 new()
                 {
-                    Name = "speechRecognition", GraceSeconds = 0,
+                    Name = "speechRecognition", GraceSeconds = 0, Detail = route,
                     Expected = () => unrecognized.Count >= UnrecognizedSpeech,
                     Observed = () => Take(ref recognized),
                     Failed = () => analyzerWaited >= AnalyzerWaitSeconds,
                 },
                 new()
                 {
-                    Name = "turnEnd", GraceSeconds = 0,
+                    Name = "turnEnd", GraceSeconds = 0, Detail = route,
                     Expected = () => unfinished >= UnfinishedUtterances,
                     Observed = () => Take(ref turned),
                 },
                 new()
                 {
+                    // SpeechAnalyzerListener が発話をエコーと判断すると、対話が始まらず、利用者からは反応が無いように見える。
+                    Name = "turnDelivery", GraceSeconds = 5, Detail = route,
+                    Expected = () => undelivered >= UndeliveredTurns,
+                    Observed = () => Take(ref delivered),
+                },
+                new()
+                {
                     // バックエンドは検索してから返答することがあるので、長く待つ。
-                    Name = "reply", GraceSeconds = 60,
+                    Name = "reply", GraceSeconds = 60, Detail = route,
                     Expected = () => WaitingForReply(),
-                    Observed = () => LastSpeaker() == CompanionState.Speaker.Avatar,
+                    Observed = () => Take(ref replied),
                     Failed = () => replyFailed,
                 },
                 new()
                 {
-                    Name = "voiceOutput", GraceSeconds = 3,
+                    Name = "voiceOutput", GraceSeconds = 3, Detail = route,
                     Expected = () => replyAudio.isPlaying && !screen.SoundOff,
                     Observed = OutputSounds,
-                    Failed = () => screen.State.ErrorMessage != null && screen.State.ErrorKeepsReply,
+                    // 返答の再生中だけ見ると、マイクが動かず返答が無い間に、アプリの音声が止まったままでも分からない。
+                    Failed = () => outputStopped >= OutputStoppedSeconds || screen.State.ErrorMessage != null && screen.State.ErrorKeepsReply,
                 },
                 new()
                 {
                     // voiceOutput は Unity のミキサーの値なので、iOS の出力の経路の故障が分からない。ELF-MN1 のマイクに声が届いたことを見る。
                     // 内蔵の経路で見ないのは、voice processing が返答の声を消すため。
-                    Name = "speaker", GraceSeconds = 30, Cumulative = true,
+                    Name = "speaker", GraceSeconds = 30, Cumulative = true, Detail = route,
                     Expected = () => replyAudio.isPlaying && !screen.SoundOff && OnElf && microphone.State == State.Ok && quietDb != null,
                     Observed = () => Take(ref speakerHeard),
                 },
                 new()
                 {
                     // 機器の台数だけで判断しないのは、SRD プラグインが機器を検出しない故障を見落とすため。
-                    Name = "stereoDisplay", GraceSeconds = 30,
+                    // 切断に失敗すると、描画が止まっても IsConnectionActive は true のままになる。SrdDisplaySwitch は、そのときマネージャーを
+                    // 無効にする。長く待つのは、SrdDisplaySwitch が、マイクの確認が終わるまで接続を最長 20 秒待たせるため。
+                    Name = "stereoDisplay", GraceSeconds = 45,
                     Expected = () => SRDApplicationContext.ConnectedDeviceCount > 0 || OnElf,
-                    Observed = () => manager.IsConnectionActive,
+                    Observed = () => manager.IsConnectionActive && manager.gameObject.activeSelf,
                 },
             };
             listener.NativeEventReceived += OnNativeEvent;
-            SRDApplicationContext.AddDeviceConnectionEventListener(OnDeviceCount);
         }
 
         void OnDestroy()
         {
-            SRDApplicationContext.RemoveDeviceConnectionEventListener(OnDeviceCount);
             if (listener != null) listener.NativeEventReceived -= OnNativeEvent;
         }
 
@@ -225,6 +238,7 @@ namespace SrdCompanion
                     if (e.kind == "turn")
                     {
                         turned = true;
+                        if (hearing) undelivered++;
                         partials = unfinished = 0;
                         break;
                     }
@@ -245,7 +259,9 @@ namespace SrdCompanion
                 inputSounded = true;
                 zeroSeen = false;
             }
-            HandleZeroInput();
+            // Swift の操作が 1 周しても 0 のままなら、AVAudioEngine に切り替え、次の周の操作を AVAudioEngine で試させる。先に切り替えると、
+            // どの操作で音が戻ったかをログで比べられない。切り替えたあとと、操作の途中では、UseProvenInput は何もしない。
+            if (microphone.State == State.Ng && OnElf && e.zeroActionsDone) listener.UseProvenInput();
             if (e.levelDb <= SilentDb) return;
             if (!replyAudio.isPlaying) quietDb = quietDb is { } quiet ? Mathf.Lerp(quiet, e.levelDb, QuietSmoothing) : e.levelDb;
             else if (OnElf && quietDb is { } floor && e.levelDb >= floor + SpeakerRiseDb) speakerHeard = true;
@@ -259,6 +275,17 @@ namespace SrdCompanion
             var step = Mathf.Min(Time.unscaledDeltaTime, MaxStepSeconds);
             var now = Time.realtimeSinceStartup;
             while (unrecognized.Count > 0 && now - unrecognized.Peek() > UnrecognizedWindowSeconds) unrecognized.Dequeue();
+            // 最後の発言の話し手を毎回見ると、経路が変わっただけで、前の返答を新しい経路の結果として出す。
+            foreach (var message in screen.State.Conversation.Skip(messageCount))
+            {
+                if (message.Speaker == CompanionState.Speaker.Avatar) replied = true;
+                else delivered = true;
+            }
+            messageCount = screen.State.Conversation.Count;
+            if (delivered) undelivered = 0;
+            // StopAudioOutput の間は、dspTime が進まない。
+            outputStopped = AudioSettings.dspTime == outputTime ? outputStopped + step : 0;
+            outputTime = AudioSettings.dspTime;
             if (replyAudio.isPlaying || !listener.IsEnabled) partials = 0;
             if (partials > 0 && now - lastPartialAt >= TurnWaitSeconds)
             {
@@ -321,38 +348,7 @@ namespace SrdCompanion
             if (!changed) return;
             // Sentry が 1 つの issue にまとめるよう、値を入れない。
             if (next == State.Ng) Debug.LogError($"[Health] {signal.Name} の信号が来ない");
-            if (signal != microphone) return;
-            screen.SetMicrophoneSilent(next == State.Ng);
-            if (next != State.Ok) return;
-            zeroSwitchedAt = null;
-            replugTold = false;
-        }
-
-        // 登録したときと、台数が変わったときに呼ばれる。挿し直しても 0 のままなら、もう一度頼む。
-        void OnDeviceCount(uint count)
-        {
-            if (count == 0 || !replugTold) return;
-            replugTold = false;
-            zeroSwitchedAt = null;
-            microphone.Waited = 0;
-        }
-
-        // Swift の操作で音が戻らなければ AVAudioEngine を試し、それでも 0 なら、USB の挿し直しを頼む。
-        // Swift の操作が終わるまで切り替えないのは、途中で入力を閉じると、どの操作で音が戻ったかをログで比べられないため。
-        void HandleZeroInput()
-        {
-            if (microphone.State != State.Ng || !OnElf || !level.inputZero || replugTold) return;
-            if (!level.zeroActionsDone && microphone.Waited < ZeroActionsLimitSeconds) return;
-            var now = Time.realtimeSinceStartup;
-            // 切り替えは 1 回だけにする。Swift の回復が RemoteIO に戻すことがあり、毎回切り替えると、挿し直しを頼む時点が来ない。
-            if (zeroSwitchedAt == null && listener.UseProvenInput())
-            {
-                zeroSwitchedAt = now;
-                return;
-            }
-            if (now - zeroSwitchedAt < SwitchedInputWaitSeconds) return;
-            replugTold = true;
-            screen.OnMicrophoneNeedsReplug();
+            if (signal == microphone) screen.SetMicrophoneSilent(next == State.Ng);
         }
 
         string MicrophoneDetail(State next)

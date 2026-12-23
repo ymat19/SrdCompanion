@@ -5,7 +5,7 @@
       CI で使う。実機でしか動作が分からないファイルが FILES に無ければ失敗する。
   device-health.py report [--json]
       ローカルマシンで使う。オーナーの実機での信号と、実機でまだ動いていない変更を Sentry のログから出す。
-      終了コードは、0 = 問題なし、1 = 動いていない信号がある、2 = 実機で未確認の変更か結果がある、3 = 集計できなかった。
+      終了コードは、0 = 問題なし、1 = 動いていない信号か、オーナーに渡っていないデプロイがある、2 = 実機で未確認の変更か結果がある、3 = 集計できなかった。
   device-health.py wake <状態のファイル>
       オートメーションの precheck で使う。知らせる問題があるときだけ、内容を出して 0 で終わる。解決していない問題は、
       REMIND の間隔で繰り返し知らせる。
@@ -24,6 +24,7 @@ SIGNALS = {
     "voiceDetection": "発話の検出",
     "speechRecognition": "音声認識",
     "turnEnd": "発話の区切り",
+    "turnDelivery": "発話の受け渡し",
     "reply": "返答",
     "voiceOutput": "声の再生",
     "speaker": "スピーカーの音",
@@ -33,6 +34,9 @@ SIGNALS = {
 # 代わりに、変えたら全部の信号を未確認とみなす。
 ANY = list(SIGNALS)
 HEARING = ["voiceDetection", "speechRecognition", "turnEnd"]
+# 音量が小さいときや周囲がうるさいときも ng になる信号（ELF-MN1 の過去のログで、7 回の起動のうち 1 回）。ng でも「動いていない」とせず、
+# 未確認として扱う。アプリの音声が止まった故障は、voiceOutput が検出する。
+WEAK = {"speaker"}
 
 # 実機でしか動作が分からないファイルと、動いていれば来る信号。
 FILES = {
@@ -52,27 +56,32 @@ FILES = {
     APP + "Plugins/iOS/SrdScreenLog.mm": ANY,
     APP + "Plugins/iOS/SrdSentryFlush.mm": ANY,
     APP + "Plugins/iOS/SrdSound.swift": ANY,
-    APP + "Runtime/SpeechAnalyzerListener.cs": ["microphone", "reply", "voiceOutput", "speaker", *HEARING],
-    APP + "Runtime/ReplyEchoReference.cs": HEARING,
-    APP + "Runtime/ReplyEchoMatcher.cs": HEARING,
+    APP + "Runtime/SpeechAnalyzerListener.cs": ["microphone", "turnDelivery", "reply", "voiceOutput", "speaker", *HEARING],
+    APP + "Runtime/ReplyEchoReference.cs": [*HEARING, "turnDelivery"],
+    APP + "Runtime/ReplyEchoMatcher.cs": [*HEARING, "turnDelivery"],
+    APP + "Runtime/InterjectionVoice.cs": ["turnDelivery", "voiceOutput", "speaker"],
+    APP + "Runtime/WaitingVoice.cs": ["reply", "voiceOutput", "speaker"],
+    APP + "Runtime/TouchSpeech.cs": ["reply", "voiceOutput"],
     APP + "Runtime/SrdDisplaySwitch.cs": ["stereoDisplay"],
     APP + "Runtime/SrdViewSpaceFit.cs": ["stereoDisplay"],
     APP + "Runtime/AvatarLookAt.cs": ["stereoDisplay"],
     APP + "Runtime/ProactiveSpeech.cs": ["reply", "stereoDisplay"],
     APP + "Runtime/ReportingSpeechSynthesizer.cs": ["voiceOutput", "speaker"],
-    APP + "Runtime/CompanionScreen.cs": ["reply", "voiceOutput"],
+    APP + "Runtime/CompanionScreen.cs": ["turnDelivery", "reply", "voiceOutput"],
     APP + "Runtime/ReminderNotifications.cs": ANY,
     APP + "Runtime/SentryFlushOnBackground.cs": ANY,
     APP + "Runtime/StartupLog.cs": ANY,
     HEALTH: ANY,
     "app/Assets/ChatdollKit/*": ANY,
     "app/Packages/manifest.json": ANY,
+    SCENE: ANY,
     APP + "Editor/XcodePostprocess.cs": ANY,
     APP + "Editor/ProjectConfig.cs": ANY,
     "app/ProjectSettings/*": ANY,
 }
-NATIVE = (".swift", ".mm", ".m", ".c", ".cpp", ".h", ".a")
-DEVICE_API = re.compile(r"DllImport\(|using SRD\.|UnityEngine\.iOS|using Unity\.Notifications|AudioSettings\.Mobile|\bUNITY_IOS\b|Display\.displays|\bMicrophone\.(Start|devices)")
+NATIVE = (".swift", ".mm", ".m", ".c", ".cpp", ".h", ".a", ".dylib")
+NATIVE_FOLDER = re.compile(r"\.(xcframework|framework|bundle)/")
+DEVICE_API = re.compile(r"DllImport\(|using SRD\.|UnityEngine\.iOS|using Unity\.Notifications|AudioSettings\.Mobile|AudioListener\.(volume|pause)|\bUNITY_IOS\b|Display\.displays|\bMicrophone\.(Start|devices)")
 
 WORKFLOW = "ios-testflight.yml"
 # asc.py の RUN_NUMBER_OFFSET と同じ。
@@ -89,8 +98,11 @@ ALIVE = re.compile(r"^\[Health\] alive 前面 (\d+) 秒 .*?" + TAIL)
 CHECK = re.compile(r"inputCheck: .*方式 (\w+)、受け取った音声 ([0-9.]+) 秒、.*最初の音まで (なし|[0-9.]+)")
 # 最初の alive の行（前面 15 秒）と、Sentry の SDK がログを送るまでの 5 秒に、余裕を足した値。
 SETTLE = datetime.timedelta(minutes=3)
-REMIND = {"broken": datetime.timedelta(hours=3), "missing": datetime.timedelta(hours=3), "pending": datetime.timedelta(hours=12)}
+REMIND = {"broken": datetime.timedelta(hours=3), "missing": datetime.timedelta(hours=3), "deploy": datetime.timedelta(hours=3), "pending": datetime.timedelta(hours=12)}
 FAILURES_BEFORE_WAKE = 3
+MARK = "【実機の自動集計】"
+# 返答の本文が「直った」と書いていても、読む人が、実機の結果と区別できるようにする。
+CLOSE = "上の文がこの行と違うときは、この行が正しい。"
 FAILURES_BETWEEN_WAKES = 36
 
 
@@ -105,7 +117,7 @@ def git(*args):
 def device_only():
     """実機の機能を呼ぶファイルを、コードから探す。表への書き忘れを見つけるため、表は使わない。"""
     for path in git("ls-files", "app").splitlines():
-        if path.endswith(NATIVE):
+        if path.endswith(NATIVE) or NATIVE_FOLDER.search(path):
             yield path
         elif path.endswith(".cs") and "/Editor/" not in path and DEVICE_API.search((ROOT / path).read_text(encoding="utf-8-sig")):
             yield path
@@ -117,7 +129,7 @@ def check():
     names = set(re.findall(r'Name = "(\w+)"', (ROOT / HEALTH).read_text()))
     if names != set(SIGNALS):
         problems.append(f"{HEALTH} の信号 {sorted(names)} と、SIGNALS {sorted(SIGNALS)} が違う")
-    if "AddComponent<DeviceHealth>()" not in (ROOT / SCENE).read_text():
+    if not re.search(r"^(?!\s*//).*AddComponent<DeviceHealth>\(\)", (ROOT / SCENE).read_text(), re.M):
         problems.append(f"{SCENE} が DeviceHealth をシーンに置いていない")
     for path in found:
         if not any(fnmatch.fnmatch(path, p) for p in FILES):
@@ -141,16 +153,43 @@ def logs(text):
     return sorted((datetime.datetime.fromisoformat(r["timestamp"]), r["message"] or "", r["trace"]) for r in rows)
 
 
-def available_builds():
+def deploys():
+    """main の ios-testflight の run を、古い順に返す。"""
+    runs = json.loads(run("gh", "run", "list", "--workflow", WORKFLOW, "--branch", "main", "--limit", "200",
+                          "--json", "number,headSha,displayTitle,status,conclusion"))
+    return sorted((r for r in runs if "アップロードなし" not in r["displayTitle"]), key=lambda r: r["number"])
+
+
+def available_builds(runs):
     """TestFlight で使えるようになったビルド（番号, SHA）。main へのプッシュではなく、アップロードの完了を基準にする。"""
-    runs = json.loads(run("gh", "run", "list", "--workflow", WORKFLOW, "--branch", "main", "--status", "success", "--limit", "50",
-                          "--json", "number,headSha,displayTitle"))
-    return sorted((r["number"] + RUN_NUMBER_OFFSET, r["headSha"]) for r in runs if "アップロードなし" not in r["displayTitle"])
+    return [(r["number"] + RUN_NUMBER_OFFSET, r["headSha"]) for r in runs if r["conclusion"] == "success"]
+
+
+def stuck_deploys(runs):
+    """最後に成功したあとの run。失敗があるか、最後の run が成功せずに終わっていれば、修正がオーナーに渡っていない。"""
+    after = []
+    for r in runs:
+        after = [] if r["conclusion"] == "success" else [*after, r]
+    ended = [r for r in after if r["status"] == "completed"]
+    failed = [r for r in ended if r["conclusion"] != "cancelled"]
+    return ended if failed or (after and after[-1] in ended) else []
 
 
 def changes(name, since, until):
     paths = [p for p, s in FILES.items() if name in s]
     return git("log", "--format=%h %s", f"{since}..{until}", "--", *paths).splitlines()
+
+
+def without_signal(since, until):
+    """アプリの変更のうち、どの信号でも動作を確認できないもの。"""
+    everything = git("log", "--format=%h %s", f"{since}..{until}", "--", "app").splitlines()
+    signalled = set(git("log", "--format=%h %s", f"{since}..{until}", "--", *FILES).splitlines())
+    return [c for c in everything if c not in signalled]
+
+
+def backend_changes(since):
+    """バックエンドはアプリのビルドと別にデプロイされるので、返答が動いた時刻より後のコミットを未確認とする。"""
+    return git("log", "origin/main", f"--since={since.isoformat()}", "--format=%h %s", "--", "backend").splitlines()
 
 
 def known(sha):
@@ -163,9 +202,9 @@ def collect():
         raise RuntimeError(f"{SELF} が origin/main と違う。origin/main に更新してから実行する")
     with concurrent.futures.ThreadPoolExecutor() as pool:
         jobs = [pool.submit(logs, q) for q in ("[App] start*", "[Health]*", "*inputCheck: *")]
-        builds = pool.submit(available_builds)
+        runs = pool.submit(deploys)
         start_rows, health_rows, check_rows = (j.result() for j in jobs)
-        builds = builds.result()
+        runs = runs.result()
     starts, by_trace = [], {}
     for at, text, trace in start_rows:
         if m := START.match(text):
@@ -187,10 +226,21 @@ def collect():
             rows.append({"at": at, "name": "microphone", "ok": m[3] != "なし", "detail": detail, **{k: start[k] for k in ("device", "build", "sha")}})
     rows.sort(key=lambda r: r["at"])
     alive = [{"at": at, "seconds": int(m[1]), "device": m[2], "build": int(m[3])} for at, text, _ in health_rows if (m := ALIVE.match(text))]
-    return judge(target_starts, starts, rows, alive, builds)
+    for r in rows:
+        r["place"] = place(r)
+    return judge(target_starts, starts, rows, alive, runs)
 
 
-def judge(target_starts, starts, rows, alive, builds):
+def place(row):
+    """結果を分ける単位。iPad でも、内蔵マイクやイヤホンの経路の結果は、ELF-MN1 の結果と混ぜない。"""
+    route = next((x for x in ("内蔵", "ほか") if x in row["detail"].split()), "")
+    if not row["device"].startswith(TARGET) or not route or row["name"] == "stereoDisplay":
+        return TARGET if row["device"].startswith(TARGET) else row["device"]
+    return f"{row['device']}（{'内蔵マイク' if route == '内蔵' else 'ELF-MN1 以外の機器'}）"
+
+
+def judge(target_starts, starts, rows, alive, runs):
+    builds = available_builds(runs)
     opened = target_starts[-1]
     device = opened["device"]
     until = builds[-1] if builds else (opened["build"], opened["sha"])
@@ -201,6 +251,10 @@ def judge(target_starts, starts, rows, alive, builds):
     out = [f"{device} で最後に開いたビルド: {opened['build']}（{opened['sha']}、{opened['at'].astimezone():%m-%d %H:%M}）",
            f"TestFlight で使えるビルド: {until[0]}（{until[1][:7]}）" + (f"。まだ開いていないビルドが {len(unopened)} つある" if unopened else "")]
     broken, pending, missing = [], [], []
+    stuck = stuck_deploys(runs)
+    if stuck:
+        failed = sum(1 for r in stuck if r["conclusion"] != "cancelled")
+        out.append(f"そのあとの {len(stuck)} 回のデプロイは、失敗 {failed} 回、取り消し {len(stuck) - failed} 回（最後は {stuck[-1]['headSha'][:7]}）。その修正は、オーナーが使えない")
     seconds = [a["seconds"] for a in alive if a["device"] == device and a["build"] == opened["build"]]
     has_health = known(opened["sha"]) and subprocess.run(["git", "cat-file", "-e", f"{opened['sha']}:{HEALTH}"], cwd=ROOT, capture_output=True).returncode == 0
     if seconds:
@@ -209,12 +263,14 @@ def judge(target_starts, starts, rows, alive, builds):
         missing.append(opened["build"])
         out.append("DeviceHealth の行が無い。開いてすぐ終了したか、DeviceHealth かログの送信が動いていない。機能が動いていないとは限らないので、変更は戻さない")
     for name, label in SIGNALS.items():
-        # 内蔵マイクの経路の結果は、ELF-MN1 の経路の確認にならない。
-        mine = [r for r in rows if r["name"] == name and r["device"].startswith(TARGET) and "内蔵" not in r["detail"]]
+        mine = [r for r in rows if r["name"] == name and r["place"] == TARGET]
         good = [r for r in mine if r["ok"] and (name != "microphone" or r["detail"].startswith(EXPECTED_METHOD))]
         last = mine[-1] if mine else None
         # 起動をまたいで、最後の結果を使う。開き直しただけで、動いていない結果が消えないようにする。
-        if last and last not in good:
+        weak = last and not last["ok"] and name in WEAK
+        if weak:
+            text = f"動いたと確認できない（ビルド {last['build']}、{last['at'].astimezone():%m-%d %H:%M}）。音量が小さいか、周囲がうるさい可能性がある"
+        elif last and last not in good:
             what = "動いていない" if not last["ok"] else "新しい方式が動かず、前の方式で動いている"
             text = f"{what}（ビルド {last['build']}、{last['detail'] or '詳細なし'}、{last['at'].astimezone():%m-%d %H:%M}）"
             broken.append({"name": name, "label": label, "build": last["build"], "fallback": last["ok"],
@@ -234,32 +290,43 @@ def judge(target_starts, starts, rows, alive, builds):
             pending.append(label)
             commits = changes(name, base["sha"], until[1]) if base else []
         else:
-            commits = changes(name, base["sha"], until[1])
-            if commits:
+            commits = changes(name, base["sha"], until[1]) + (backend_changes(base["at"]) if name == "reply" else [])
+            if commits or weak:
                 pending.append(label)
         out += [f"  未確認の変更 {c}" for c in commits[:15]] + ([f"  ほか {len(commits) - 15} 件"] if len(commits) > 15 else [])
-    for other in sorted({s["device"] for s in starts if not s["device"].startswith(TARGET)}):
+    for other in sorted({r["place"] for r in rows} - {TARGET}):
         for name, label in SIGNALS.items():
-            mine = [r for r in rows if r["name"] == name and r["device"] == other]
-            if mine and not mine[-1]["ok"]:
+            mine = [r for r in rows if r["name"] == name and r["place"] == other]
+            if mine and not mine[-1]["ok"] and name not in WEAK:
                 last = mine[-1]
                 out.append(f"- {other} の {name}（{label}）: 動いていない（ビルド {last['build']}、{last['detail'] or '詳細なし'}）")
-                broken.append({"name": f"{other} {name}", "label": f"{other} の{label}", "build": last["build"], "fallback": False,
+                broken.append({"name": f"{other} {name}", "label": f"{other}の{label}", "build": last["build"], "fallback": False,
                                "fixes": changes(name, last["sha"], until[1]) if known(last["sha"]) else []})
-    return {"opened": opened["build"], "available": until[0], "broken": broken, "pending": pending, "missing": missing,
-            "notice": notice(broken, pending), "text": "\n".join(out)}
+    # 前に開いたビルドからにする。最後に開いたビルドからにすると、開いただけで、確認した事実が無いまま一覧から消える。
+    older = [s for s in target_starts if s["build"] < opened["build"] and known(s["sha"])]
+    loose = without_signal(older[-1]["sha"], until[1]) if older else []
+    if loose:
+        out += [f"- 信号の無い変更（ビルド {older[-1]['build']} のあと）: 画面や動きを見て確認する", *(f"  {c}" for c in loose[:15])]
+        out += [f"  ほか {len(loose) - 15} 件"] if len(loose) > 15 else []
+    return {"opened": opened["build"], "available": until[0], "broken": broken, "pending": pending, "missing": missing, "stuck": len(stuck),
+            "line": line(opened["build"], until[0], broken, pending, missing, len(loose), len(stuck)), "text": "\n".join(out)}
 
 
-def notice(broken, pending):
-    """オーナーにビルドを案内するとき、そのまま書く文。"""
-    lines = []
-    for b in broken:
-        what = "前の方式で動いていた" if b["fallback"] else "動いていなかった"
-        lines.append(f"ビルド {b['build']} では{b['label']}が{what}。" + ("そのあとコードを変えたが、直ったかは実機で未確認。" if b["fixes"] else "そのあと、関係するコードは変わっていない。"))
+def line(opened, available, broken, pending, missing, loose, stuck):
+    """SrdDev の返答の末尾に、そのまま付ける 1 行。動いているときも出す。返答の内容で付けるかを選ぶと、選び間違えた返答が通るため。"""
+    parts = [f"最後に開いたビルドは {opened}" + ("（動作の結果が 1 件も届いていない）" if missing else "")]
+    parts += [f"動いていない: {'、'.join(dict.fromkeys(b['label'] for b in broken if not b['fallback']))}"] if any(not b["fallback"] for b in broken) else []
+    parts += [f"前の方式で動いた: {'、'.join(b['label'] for b in broken if b['fallback'])}"] if any(b["fallback"] for b in broken) else []
     unverified = [p for p in pending if p not in {b["label"] for b in broken}]
+    rest = len(SIGNALS) - len({b["label"] for b in broken} & set(SIGNALS.values()))
     if unverified:
-        lines.append(f"実機で未確認: {'、'.join(unverified)}。")
-    return lines
+        parts.append(("ほかの機能はすべて未確認" if broken else "すべての機能が未確認") if len(unverified) == rest else f"未確認: {'、'.join(unverified)}")
+    elif not broken:
+        parts.append(f"{len(SIGNALS)} つの機能が動いた")
+    if loose:
+        parts.append(f"信号の無い変更が {loose} 件")
+    parts.append(f"TestFlight の最新は {available}" + (f"（そのあとの {stuck} 回は失敗か取り消し）" if stuck else ""))
+    return f"{MARK}{'。'.join(parts)}。{CLOSE}"
 
 
 def report(as_json):
@@ -271,8 +338,8 @@ def report(as_json):
     if as_json:
         print(json.dumps(result, ensure_ascii=False))
     else:
-        print("\n".join([result["text"], *(["オーナーに案内するときに書く文:"] if result["notice"] else []), *result["notice"]]))
-    return 1 if result["broken"] or result["missing"] else 2 if result["pending"] else 0
+        print(f"{result['text']}\n{result['line']}")
+    return 1 if result["broken"] or result["missing"] or result["stuck"] else 2 if result["pending"] else 0
 
 
 def wake(path):
@@ -295,9 +362,11 @@ def wake(path):
     # 使えるビルドごとに 1 つにする。コミットごとにすると、頼むビルドがまだ無い時点で知らせてしまう。
     if result["pending"]:
         current.append(f"pending {result['available']}")
+    if result["stuck"]:
+        current.append(f"deploy {result['available']}")
     due = [k for k in current if k not in told or now - datetime.datetime.fromisoformat(told[k]) >= REMIND[k.split()[0]]]
     path.write_text(json.dumps({"told": {k: now.isoformat() if k in due else told[k] for k in current}, "failures": 0, "last": now.isoformat()}))
-    print("\n".join([result["text"], *result["notice"]]))
+    print(f"{result['text']}\n{result['line']}")
     return 0 if due else 1
 
 
