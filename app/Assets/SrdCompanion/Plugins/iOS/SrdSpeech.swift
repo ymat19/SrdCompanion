@@ -122,7 +122,8 @@ public func SrdSpeech_DialogEnded() {
     SrdSpeech.shared.dialogEnded()
 }
 
-// DeviceHealth が、マイクの音が入らないときに、メインスレッドで呼ぶ。切り替えたら 1、もう AVAudioEngine なら 0。
+// DeviceHealth が、マイクの音が入らないときに、メインスレッドで呼ぶ。アプリが終わるまで AVAudioEngine に切り替えたら 1。もう
+// AVAudioEngine のときと、0 のサンプルが来ているとき（useProvenInput）は 0。
 @_cdecl("SrdSpeech_UseProvenInput")
 public func SrdSpeech_UseProvenInput() -> Int32 {
     SrdSpeech.shared.useProvenInput() ? 1 : 0
@@ -229,6 +230,7 @@ final class SrdSpeech: @unchecked Sendable {
     // 戻ったとみなさない。この回数だけ開いても続かなければ、開いては止まることを繰り返しているとみなす。
     private var inputOpenedAt: TimeInterval = 0
     private var inputOpensInGap = 0
+    private var inputOpenedWithUnit = false
     private static let inputOpensLimit = 5
     // USBAudio が使えるのに、経路の入力か出力が空のとき、経路が決まるのを待つ秒。過ぎたら、AVAudioEngine で開いてみる。
     private var routeWaitStartedAt: TimeInterval?
@@ -813,6 +815,7 @@ final class SrdSpeech: @unchecked Sendable {
         lastRestartProblem = nil
         inputOpenedAt = ProcessInfo.processInfo.systemUptime
         inputOpensInGap += 1
+        inputOpenedWithUnit = inputUnit != nil
         lock.lock()
         soundInputSeconds = 0
         lock.unlock()
@@ -925,10 +928,16 @@ final class SrdSpeech: @unchecked Sendable {
             guard now - waiting >= Self.recoveryVoiceWaitSeconds else { return }
         }
         recoveryVoiceWaitStartedAt = nil
+        // RemoteIO で開いても音が続かなかったら、次は AVAudioEngine で開き、それでも続かなければ RemoteIO に戻す。毎回 RemoteIO から
+        // 始めると、RemoteIO だけが動かないときに、回復を何度繰り返しても聞き取れない。
+        let unitFailed = inputOpensInGap > 0 && inputOpenedWithUnit
         inputOpensInGap = 0
         nextRecoveryAfter = elapsed + Self.recoveryIntervalSeconds[min(inputRecoveries, Self.recoveryIntervalSeconds.count - 1)]
         inputRecoveries += 1
         recoverInput(session, "入力が開かない状態が続いた（回復 \(inputRecoveries) 回目）")
+        if unitFailed {
+            giveUpInputUnit("RemoteIO で開いても音が続かなかった")
+        }
     }
 
     private func finishInputGap(_ now: TimeInterval?) {
@@ -1044,6 +1053,20 @@ final class SrdSpeech: @unchecked Sendable {
 
     func useProvenInput() -> Bool {
         guard !provenInputOnly else { return false }
+        lock.lock()
+        let zero = zeroInputOngoing || zeroInputSeconds > 0
+        lock.unlock()
+        // 0 のサンプルは、AVAudioEngine でも来る（ビルド 573〜684）ので、RemoteIO の不具合とみなさない。いまの入力は AVAudioEngine に
+        // 切り替えるが、挿し直したあとは RemoteIO から試す。false を返すのは、true だと、挿し直して音が戻ったときに DeviceHealth が
+        // 切り替えの効果とみなして保存し、次の起動から RemoteIO を試さないため。
+        if zero {
+            if inputUnit != nil {
+                stopInputUnit()
+                engineHoldUntil = max(engineHoldUntil, ProcessInfo.processInfo.systemUptime + Self.inputRestartDelaySeconds)
+            }
+            giveUpInputUnit("0 のサンプルだけが来て、DeviceHealth が切り替えを指示した")
+            return false
+        }
         provenInputOnly = true
         guard !inputUnitGivenUp else { return false }
         stopInputUnit()
@@ -1115,7 +1138,8 @@ final class SrdSpeech: @unchecked Sendable {
         }
         if lastInputAt - inputUnitStartedAt >= Self.inputUnitStableSeconds {
             resetInputUnitProblems()
-        } else if route.settled, route.kind == .elf {
+        } else if stoppedBySystem || route.settled && route.kind == .elf {
+            // iOS が止めたときは、経路が空でも数える。経路は、iOS が止めた時点で一時的に空になることがあり、除外すると上限に達しない。
             noteInputUnitSilentStart(stoppedBySystem: stoppedBySystem)
         }
         stopInputUnit()
@@ -1161,6 +1185,9 @@ final class SrdSpeech: @unchecked Sendable {
         engineHoldUntil = now + closeSeconds
         stopInputUnit()
         replaceEngine(session)
+        // 0 のサンプルになる前に開いた回数を、このあとの開き直しに足さない。足すと、開き直して音が戻った直後の入力を、superviseInput が
+        // 「開いては止まる」とみなして閉じる。
+        inputOpensInGap = 0
         lock.lock()
         zeroInputSeconds = 0
         soundInputSeconds = 0
@@ -1506,7 +1533,10 @@ final class SrdSpeech: @unchecked Sendable {
                 zeroInputAttempts = 0
                 zeroInputOngoing = false
                 engineHoldUntil = 0
-                resetInputUnitProblems()
+                // 回復の途中では戻さない。挿し直しではなく、iOS が止めるたびに USBAudio が一時的に消える場合に、断念する回数に達しない。
+                if inputRecoveries == 0 {
+                    resetInputUnitProblems()
+                }
             }
             // 有効にした経路から変わっても、エンジンが動き続けることがある（止まるかは機器と形式による）。付け直しは
             // 止まっているエンジンにしか働かないので、止めて、外す道を通す。
