@@ -9,7 +9,7 @@ namespace SrdCompanion
     // ELF-MN1 に出すアバターの全体を、Sony の文書（Spatial Clipping）の "Basically you should arrange the objects so that
     // they do not come out of the Spatial Reality Display View Space." のとおり、プラグインの Gizmo が描く View Space の
     // 箱に収める。手段は Sony の「Spatial Reality Display View Space Scaling」の、SRDViewSpaceScale による View Space の
-    // 大きさの調整である。箱の手前の面より手前に出た所は Spatial Clipping で切られ、断面が見える（ビルド 338）。
+    // 大きさの調整である。箱の手前の面より手前に出た所は、Spatial Clipping をオンにすると切られ、断面が見える（ビルド 338）。
     // 余白の取り方は Sony の文書に無い。箱の中を部屋にしたので、足を床（箱の下の面）に立たせ、頭の上に背の高さの
     // Headroom の分の壁を見せる（品質ゲートの合格の条件 3。Gatebox の筒の中の頭上の余白に合わせた 5〜10% の上端）。
     // 幅と奥行きは中ほどに置く。
@@ -384,9 +384,9 @@ namespace SrdCompanion
                     QualitySettings.shadowDistance = shadowDistancePerScale * targetScale;
                 }
             }
-            var turned = orbitYaw != 0f || orbitPitch != 0f;
-            manager.IsSpatialClippingActive = turned || Seated;
-            if (connected && !Seated && !turned && zoom <= 1f && panX == 0f && panY == 0f) KeepShoesInView();
+            manager.IsSpatialClippingActive = Seated;
+            // 回している間も動かすと、回転の中心（頭）が揺れる飲むモードで、箱が前後に行き来した。
+            if (connected && !Seated && zoom <= 1f && panX == 0f && panY == 0f && orbitYaw == 0f && orbitPitch == 0f) KeepShoesInView();
             // ズーム、移動、回転の操作中は、操作の処理（ApplyView と Place）に任せる。
             if (zoom == 1f && panX == 0f && panY == 0f && orbitYaw == 0f && orbitPitch == 0f && (scale != targetScale || feet != targetFeet)) KeepInView();
             Place();
@@ -590,9 +590,10 @@ namespace SrdCompanion
 
         // ELF-MN1 で、靴が、見る人の目とパネルの下の辺を通る面より下に出て、画面の下の辺で切れないよう、箱を手前へ出す（Item 95）。足は約 0.3 秒で
         // 0.26 m 前へ出るが、構図は Damping の 2 秒で動く。
-        // 手前の面より前へ出た物は、IsSpatialClippingActive（LateUpdate）をオフにして、切らずに飛び出させる。箱を手前へ出して全部を収める方法を採らないのは、
-        // 本を持って立つだけで部屋とアバターが動き、飲むモードでは表示する範囲が行き来したため。Sony の Design Guide の Scene も、短い間の飛び出しは認めている。
-        // オンのままにするのは、机が見る人の目の前まで飛ぶ、座るアクティビティの Outro と、部屋の物が見る人とアバターの間に入る、回している間である。
+        // 手前の面より前へ出たアバターと、持っている物は、切らずに飛び出させる。箱を手前へ出して全部を収める方法を採らないのは、本を持って立つだけで
+        // 部屋とアバターが動き、飲むモードでは表示する範囲が行き来したため。部屋と家具は、飛び出しが長く続かないよう、手前の面で切る（SceneBuilder.ClipAtFront）。
+        // Sony の Design Guide の Scene は、左右の端の飛び出しと、長く続く飛び出しを避けるよう書いている。IsSpatialClippingActive をオンにするのは、
+        // 机が見る人の目の前まで飛ぶ、座るアクティビティだけである。
         // 測った靴の位置だけを追うと、箱が足と同じ速さで急に動くので、入るときは、Loop の靴の位置へ LeadDamping で先に動かす。
         // 足が出る前に着くよう、Damping より短くする。
         const float LeadDamping = 0.3f;
@@ -979,6 +980,9 @@ namespace SrdCompanion
             }
             // 接続している間も、端末の画面のカメラは ELF-MN1 の構図で置く（描かない。CompanionScreen が、タップを当てるのに使う）。
             PlaceScreenCamera();
+            // ELF-MN1 の部屋と家具だけを、箱の手前の面で切る（SceneBuilder.ClipAtFront）。ちょうど面で切ると、パネルの下の辺の 1 列で床が欠けて、空が映る。
+            var front = new Plane(target.forward, presence.TransformPoint(boxMin - RoomFrontMargin * Vector3.forward));
+            Shader.SetGlobalVector(RoomFront, connected ? new Vector4(front.normal.x, front.normal.y, front.normal.z, front.distance) : Vector4.zero);
             if (connected) PlaceEyeNear();
         }
 
@@ -1038,13 +1042,20 @@ namespace SrdCompanion
 
         SRDCameras srdCameras;
 
-        // ELF-MN1 の左右の目のカメラの near。IsSpatialClippingActive をオフにすると、寝室の手前の壁を外側から映すので、端末の画面のカメラと同じ面で切る。
+        // ELF-MN1 の左右の目のカメラの near。プラグインの既定値の 0.01 のままだと、Spatial Clipping がオフの間、デプスの精度が足りず、
+        // 壁に掛けた絵が壁に埋もれて欠けた。目から箱の手前の面までの半分に進める。飛び出したアバターと持ち物は、そこまで届かない。
+        const float EyeNearShare = 0.5f;
         void PlaceEyeNear()
         {
             var near = srdCameras.WatcherCamera.nearClipPlane;
+            var front = presence.TransformPoint(boxMin);
             foreach (var eye in new[] { srdCameras.LeftEyeCamera, srdCameras.RightEyeCamera })
-                eye.nearClipPlane = manager.IsSpatialClippingActive ? near : NearInsideRoom(near, eye.transform.position, eye.transform.forward);
+                eye.nearClipPlane = manager.IsSpatialClippingActive ? near : Mathf.Max(near, EyeNearShare * Vector3.Dot(front - eye.transform.position, eye.transform.forward));
         }
+
+        // 実寸の m。パネルの 1 画素より大きい値にする。3 mm では、世界の寸法で約 4 cm になり、面のすぐ手前にある家具の板が映った。
+        const float RoomFrontMargin = 0.0003f;
+        static readonly int RoomFront = Shader.PropertyToID("_SrdRoomFront");
 
         // 左右に deltaDegrees 回す（指を右へ動かしたら、アバターの正面が右へ回る向き）。360 度、制限なし。
         public void Orbit(float deltaDegrees)

@@ -15,20 +15,33 @@ Shader "SrdCompanion/DepthReset"
             #pragma vertex Vertex
             #pragma fragment Fragment
             #include "UnityCG.cginc"
+            #include "RoomFront.cginc"
 
-            float4 Vertex(float4 position : POSITION) : SV_POSITION
+            struct Varyings
             {
-                float4 clip = UnityObjectToClipPos(position);
+                float4 position : SV_POSITION;
+                float3 world : TEXCOORD0;
+            };
+
+            Varyings Vertex(float4 position : POSITION)
+            {
+                Varyings o;
+                o.world = mul(unity_ObjectToWorld, position).xyz;
+                o.position = UnityObjectToClipPos(position);
                 // ちょうど最も遠い値だと、不透明の物のあとに描かれるスカイボックスが、メッシュの範囲を塗る。
                 #if defined(UNITY_REVERSED_Z)
-                clip.z = clip.w * 1e-4;
+                o.position.z = o.position.w * 1e-4;
                 #else
-                clip.z = clip.w * (1 - 1e-4);
+                o.position.z = o.position.w * (1 - 1e-4);
                 #endif
-                return clip;
+                return o;
             }
 
-            fixed4 Fragment() : SV_Target { return 0; }
+            fixed4 Fragment(Varyings i) : SV_Target
+            {
+                ClipAtRoomFront(i.world);
+                return 0;
+            }
             ENDCG
         }
     }

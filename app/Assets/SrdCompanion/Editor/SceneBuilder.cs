@@ -973,12 +973,53 @@ namespace SrdCompanion.Editor
 
         static int cabinShellCount;
 
+        // ELF-MN1 の部屋の材質を、箱の手前の面で切るシェーダーの複製に差し替える。端末の画面の部屋は、元の材質のままにする。
+        // SRD プラグインの Spatial Clipping を使わないのは、手前の面より前へ出たアバターと、持っている物も切るため。
+        static void ClipAtFront(RoomFaces room)
+        {
+            var copies = new System.Collections.Generic.Dictionary<Material, Material>();
+            Material Clipped(Material source)
+            {
+                if (source.shader.name == "SrdCompanion/DepthReset") return source;
+                if (copies.TryGetValue(source, out var existing)) return existing;
+                var standard = source.shader.name == "Standard";
+                var sprite = source.shader.name == "Sprites/Default";
+                if (!standard && !sprite && source.shader.name != "Unlit/Texture") throw new InvalidOperationException($"部屋の材質 {source.name} のシェーダー {source.shader.name} を、箱の手前の面で切れない");
+                var name = standard ? "SrdCompanion/RoomStandard" : "SrdCompanion/RoomUnlit";
+                // シェーダーを替えると、材質の renderQueue は残らない。
+                var copy = new Material(source) { shader = Shader.Find(name) ?? throw new InvalidOperationException($"{name} のシェーダーを読めない"), renderQueue = source.renderQueue };
+                if (sprite)
+                {
+                    copy.SetFloat("_Tinted", 1f);
+                    copy.SetFloat("_DstBlend", (float)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
+                    copy.SetFloat("_ZWrite", 0f);
+                    copy.SetFloat("_Cull", (float)UnityEngine.Rendering.CullMode.Off);
+                }
+                AssetDatabase.CreateAsset(copy, $"{GeneratedDirectory}/RoomFront{copies.Count}.mat");
+                return copies[source] = copy;
+            }
+            foreach (var renderer in room.GetComponentsInChildren<Renderer>(true)) renderer.sharedMaterials = renderer.sharedMaterials.Select(Clipped).ToArray();
+            foreach (var (target, names) in room.GetComponentsInChildren<CabinFade>(true).Select(f => ((UnityEngine.Object)f, new[] { "originals", "fades" }))
+                .Append((room, new[] { "windowSkies" })))
+            {
+                var serialized = new SerializedObject(target);
+                foreach (var property in names.Select(serialized.FindProperty))
+                    for (var i = 0; i < property.arraySize; i++)
+                    {
+                        var element = property.GetArrayElementAtIndex(i);
+                        element.objectReferenceValue = Clipped((Material)element.objectReferenceValue);
+                    }
+                serialized.ApplyModifiedPropertiesWithoutUndo();
+            }
+        }
+
         static RoomFaces AddRoom(SRD.Core.PortraitSRDManager srdManager)
         {
             // Presence は接続のときに作られる（SRDManagerBase の初期化が、マネージャーの子の Presence を探し、無ければ作る）ので、
             // ビルドのときは Presence のプロパティが空で、プレハブの子の Presence を名前で取る。
             var presence = srdManager.transform.Find("Presence") ?? throw new InvalidOperationException("SRD のプレハブに Presence がない");
             var room = InstantiateRoom(presence);
+            ClipAtFront(room);
             // 部屋の光は、アバターに当てない（アバター（MToon）の見え方を変えない）。シーンの既定のライト（sun）は奥の低い
             // 角度から当たり、壁は影の側で暗く沈むので、壁から外す。見る人の側からの平行光は、左右の壁にはほとんど
             // 当たらず、奥の壁だけが白く飛んだ。壁の明るさは環境光（RoomFaces）で決め、上下の差だけをスポットで付ける。
