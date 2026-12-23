@@ -29,8 +29,9 @@ namespace SrdCompanion
         [SerializeField] float cabinDepth = 6.1f;
         // 寝るアクティビティの間だけ出すベッド（AvatarPlacement.ShowBed）。立つ場所の窓の前には、アバターがいるので常設しない。
         [SerializeField] Transform sleepBed;
-        // 出したベッドの範囲に入るとき、ベッドを片づけるまで引っ込める物。
-        [SerializeField] GameObject[] bedYields;
+        // 出したベッドの範囲に入るとき、ベッドを片づけるまでよける家具と、その移動量（cabin の座標、m）。
+        [SerializeField] Transform[] bedYields;
+        [SerializeField] Vector3[] bedYieldOffsets;
         // 寝室のランプの電球の位置。夜のランプの光は、ここから出す。
         [SerializeField] Transform lampSource;
         // ランプのほかに、灯りの強さに合わせて光らせる物（窓の電球の飾り）と、そのまわりのにじむ光。
@@ -87,13 +88,31 @@ namespace SrdCompanion
                 sleepBed.SetPositionAndRotation(new Vector3(center.x, center.y, center.z), rotation);
                 sleepBed.localScale = Vector3.one * cabinScale;
             }
-            var bed = new Bounds(center, Vector3.zero);
-            if (show) foreach (var renderer in sleepBed.GetComponentsInChildren<Renderer>()) bed.Encapsulate(renderer.bounds);
-            foreach (var item in bedYields)
+            var bed = show ? FootprintOf(sleepBed) : default;
+            for (var i = 0; i < bedYields.Length; i++)
             {
-                var at = item.transform.position;
-                item.SetActive(!show || !bed.Contains(new Vector3(at.x, bed.center.y, at.z)));
+                if (!homes.TryGetValue(bedYields[i], out var home)) homes[bedYields[i]] = home = bedYields[i].localPosition;
+                bedYields[i].localPosition = home;
+                if (show && bed.Intersects(FootprintOf(bedYields[i]))) bedYields[i].localPosition = home + bedYieldOffsets[i];
             }
+            if (lamp != null) PlaceLampAtSource();
+        }
+
+        readonly System.Collections.Generic.Dictionary<Transform, Vector3> homes = new();
+
+        static Bounds FootprintOf(Transform item)
+        {
+            var renderers = item.GetComponentsInChildren<Renderer>();
+            var bounds = renderers[0].bounds;
+            foreach (var renderer in renderers) bounds.Encapsulate(renderer.bounds);
+            // 寝る遷移の間はベッドが床の下から上がるので、高さは見ない。
+            bounds.Expand(new Vector3(0f, 100f, 0f));
+            return bounds;
+        }
+
+        void PlaceLampAtSource()
+        {
+            if (lampSource != null) lamp.transform.position = lampSource.position + Vector3.up * 0.2f;
         }
 
         void PlaceCabin(Vector3 litMin, Vector3 litMax)
@@ -284,7 +303,7 @@ namespace SrdCompanion
             }
             if (lampSource != null)
             {
-                lamp.transform.position = lampSource.position + Vector3.up * 0.2f;
+                PlaceLampAtSource();
                 lamp.range = 2.2f;
             }
             else

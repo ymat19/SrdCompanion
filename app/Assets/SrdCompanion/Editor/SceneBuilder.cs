@@ -462,23 +462,31 @@ namespace SrdCompanion.Editor
             (BedMaterial, new Color(1.08f, 1.03f, 0.98f)),
         };
 
+        const string ShelfProp = "Shelf", PlantProp = "Plant";
+
         // tools/modeling で作った小物の置き場所（小屋の座標、Y の回転、大きさ）。サイドテーブルの天板は y 0.62、床は y 0.12。
+        // 壁に付ける物（WallShelf、額）の下端は、壁ぎわに出すベッドの枕と掛け布団の上端（y 0.81）より上にする。
         static readonly (string name, Vector3 position, float yaw, float scale)[] RoomProps =
         {
             ("Mug", new Vector3(0.36f, 0.622f, -8.98f), 35f, 1.1f),
             ("Books", new Vector3(0.02f, 0.622f, -8.95f), 80f, 1f),
-            ("Plant", new Vector3(1.55f, 0.12f, -9.18f), 30f, 1f),
-            ("Shelf", new Vector3(2.15f, 0.12f, -9.335f), 0f, 1f),
-            ("Pothos", new Vector3(2.32f, 1.142f, -9.33f), 0f, 1f),
-            ("PictureMountain", new Vector3(0.82f, 0.95f, -9.474f), 0f, 1f),
-            ("PictureLeaf", new Vector3(0.30f, 0.95f, -9.474f), 0f, 1f),
+            (PlantProp, new Vector3(1.48f, 0.12f, -9.11f), 100f, 1f),
+            (ShelfProp, new Vector3(2.07f, 0.12f, -9.335f), 0f, 1f),
+            ("WallShelf", new Vector3(2.07f, 0.86f, -9.335f), 0f, 1f),
+            ("Pothos", new Vector3(2.22f, 1.142f, -9.24f), 30f, 0.8f),
+            ("PictureMountain", new Vector3(0.82f, 1.033f, -9.474f), 0f, 0.77f),
+            ("PictureLeaf", new Vector3(0.42f, 1.033f, -9.474f), 0f, 0.77f),
             (LampProp, new Vector3(0.16f, 0.622f, -9.12f), 0f, 1f),
         };
 
-        // 電球の飾り（1 連 0.6 m）を、窓枠の下の辺に沿って、左右のカーテンの間につなげる。x は端の連の中心。
-        const int StringLightsCount = 3;
-        const float StringLightsSpan = 0.6f;
-        static readonly Vector3 StringLightsStart = new Vector3(0.86f, 1.36f, -9.40f);
+        // 電球の飾り。窓の下の枠に沿って渡し、両端を左右のカーテンの後ろに入れる。
+        static readonly Vector3 StringLightsPosition = new Vector3(1.47f, 1.345f, -9.46f);
+
+        // ベッドの範囲に入る家具と、そのときの移動量（寝室の座標、m）。ベッドの足元の側（x の小さい側）の壁ぎわに、重ならない順に並べる。
+        static readonly (string name, float x)[] BedYields = { (Bedside, -0.65f), (PlantProp, -2.85f), (ShelfProp, -4.30f) };
+        // サイドテーブルと、上に載せた物。まとめて動かす。
+        const string Bedside = "Bedside";
+        static readonly string[] BedsideItems = { "PFB_BedsideTable", LampProp, "Mug", "Books" };
 
         static void AddCabin(RoomFaces room)
         {
@@ -505,11 +513,10 @@ namespace SrdCompanion.Editor
                 prop.transform.SetPositionAndRotation(position, Quaternion.Euler(0f, yaw, 0f));
                 prop.transform.localScale = Vector3.one * scale;
             }
-            for (var i = 0; i < StringLightsCount; i++)
-            {
-                var lights = (GameObject)PrefabUtility.InstantiatePrefab(LoadRoomProp(StringLightsProp), cabin);
-                lights.transform.position = StringLightsStart + Vector3.right * StringLightsSpan * i;
-            }
+            ((GameObject)PrefabUtility.InstantiatePrefab(LoadRoomProp(StringLightsProp), cabin)).transform.position = StringLightsPosition;
+            var bedside = new GameObject(Bedside).transform;
+            bedside.SetParent(cabin, false);
+            foreach (var item in BedsideItems) cabin.Find(item).SetParent(bedside, true);
             Place("PFB_Carpet", new Vector3(CabinAnchorX, 0.12f, CabinWallZ + 1.0f), 0f);
             foreach (var renderer in cabin.GetComponentsInChildren<Renderer>(true))
             {
@@ -544,16 +551,14 @@ namespace SrdCompanion.Editor
                 ("sleepBed", bed.transform),
                 ("cabin", cabin),
                 ("cabinAnchor", new Vector3(CabinAnchorX, CabinFloorY, CabinWallZ)),
-                ("lampSource", cabin.Find(LampProp)),
-                ("bedYields", BedYields.Select(name => cabin.Find(name).gameObject).ToArray()),
+                ("lampSource", bedside.Find(LampProp)),
+                ("bedYields", BedYields.Select(y => cabin.Find(y.name)).ToArray()),
+                ("bedYieldOffsets", BedYields.Select(y => Vector3.right * y.x).ToArray()),
                 ("bulbs", StringLightsRenderers(cabin, false)),
                 ("halos", StringLightsRenderers(cabin, true)),
                 ("windowSky", windowSky),
                 ("windowSkies", windowSkies));
         }
-
-        // ベッドを壁ぎわに出すと、掛け布団を突き抜ける物。棚は、頭側の板の後ろに隠れるので入れない。
-        static readonly string[] BedYields = { "Plant", "PFB_BedsideTable", LampProp, "Mug", "Books" };
 
         static bool IsHalo(Renderer renderer) => renderer.name.EndsWith(RoomPropImport.HaloSuffix);
 
@@ -862,7 +867,7 @@ namespace SrdCompanion.Editor
         }
 
 
-        static readonly string[] WallProps = { "Picture", StringLightsProp };
+        static readonly string[] WallProps = { "Picture", StringLightsProp, "WallShelf", "Pothos" };
 
         // 壁と家具の Renderer に、フェード用の CabinFade を付ける。Fade モードの材質の複製は、材質アセットとして作る。実行時に作ると、
         // プレイヤーのビルドで、Standard シェーダーの _ALPHABLEND_ON の種類（variant）が含まれない。壁は、寝室の外へ続けた床と、壁の裏の床を除く。
@@ -903,8 +908,10 @@ namespace SrdCompanion.Editor
             foreach (var renderer in cabin.GetComponentsInChildren<Renderer>(true))
             {
                 if (renderer.transform.IsChildOf(shell) || !renderer.enabled || renderer.name == "WindowSky" || IsHalo(renderer)) continue;
-                // 壁に掛けた物は、壁と一緒に消す。
-                Attach(renderer, WallProps.Any(renderer.transform.name.StartsWith));
+                // 壁に掛けた物は、壁と一緒に消す。sun は壁の裏から差し、壁は影を落とさないので、額や棚だけの影がベッドに落ちないように切る。
+                var onWall = WallProps.Any(renderer.transform.name.StartsWith);
+                if (onWall) renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                Attach(renderer, onWall);
             }
             foreach (var renderer in bed.GetComponentsInChildren<Renderer>(true)) Attach(renderer, false);
             bedroomCount++;
@@ -1712,6 +1719,10 @@ namespace SrdCompanion.Editor
                     case string[] texts:
                         property.arraySize = texts.Length;
                         for (var i = 0; i < texts.Length; i++) property.GetArrayElementAtIndex(i).stringValue = texts[i];
+                        break;
+                    case Vector3[] vectors:
+                        property.arraySize = vectors.Length;
+                        for (var i = 0; i < vectors.Length; i++) property.GetArrayElementAtIndex(i).vector3Value = vectors[i];
                         break;
                     case UnityEngine.Object[] references:
                         property.arraySize = references.Length;
