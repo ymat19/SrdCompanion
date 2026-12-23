@@ -49,6 +49,18 @@ mise exec -- sentry issue view tmp-on/SRDCOMPANION-APP-1                # 1 件�
 mise exec -- sentry log list tmp-on/srdcompanion-backend --limit 50     # ログ。-q 'severity:error' で絞る。log tail で流し続ける
 ```
 
+### 実機で動いたかを読む
+
+マイク、音声認識、声の出力、立体表示は、実機でしか動作が分からない。アプリは、それぞれが動いた事実を、`[Health]` で始まる行でログに出す。次のコマンドは、オーナーの実機で最後に開いたビルドの結果と、実機でまだ動いたことを確認できていない変更を表示する。
+
+```sh
+mise exec -- python -I .github/scripts/ios/device-health.py report
+```
+
+オーナーに新しいビルドを案内する前と、実機でしか動作が分からない変更を重ねる前に実行する。「動いていない」が出たら、表示された変更を先に main から戻し、修正は戻したあとに行う。
+
+実機の機能を使うファイルを追加するときは、動いていることを示す信号を device-health.py に書く。信号が無いと、ブランチの device-health と、main の ios-testflight が失敗し、アップロードされない。
+
 ### ELF-MN1 の接続の失敗を読む
 
 SRD プラグイン v3.0.0.11040 の iOS 用ネイティブ（libsmall_srd_runtime.a）では、SrdXrInit が 6 と 8 を次の条件で返す。この条件は、逆アセンブルして読んだもので、Sony の文書には無い。プラグインのバージョンが変わったら、条件を読み直す。

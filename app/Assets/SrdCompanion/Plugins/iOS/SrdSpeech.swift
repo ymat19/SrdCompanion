@@ -122,6 +122,12 @@ public func SrdSpeech_DialogEnded() {
     SrdSpeech.shared.dialogEnded()
 }
 
+// DeviceHealth が、マイクの音が入らないときに、メインスレッドで呼ぶ。切り替えたら 1、もう AVAudioEngine なら 0。
+@_cdecl("SrdSpeech_UseProvenInput")
+public func SrdSpeech_UseProvenInput() -> Int32 {
+    SrdSpeech.shared.useProvenInput() ? 1 : 0
+}
+
 final class SrdSpeech: @unchecked Sendable {
     static let shared = SrdSpeech()
     // 端末のシステムログ（Console や log stream）で、subsystem と category を絞って読めるようにする。
@@ -192,6 +198,8 @@ final class SrdSpeech: @unchecked Sendable {
     // 開始したのに音声が 1 度も来ないことが続いた回数か、開始の失敗が続いた秒数がここの値に達したとき。開始の失敗を回数で
     // 数えないのは、250 ms ごとにリトライするので、1 秒未満の一時的な失敗でも達するため。
     private var inputUnitGivenUp = false
+    // DeviceHealth が切り替えた。アプリが終わるまで RemoteIO に戻さないので、resetInputUnitProblems で戻る inputUnitGivenUp と分ける。
+    private var provenInputOnly = false
     private var inputUnitSilentStarts = 0
     private static let inputUnitSilentStartLimit = 3
     private var inputUnitStartFailingSince: TimeInterval?
@@ -748,7 +756,7 @@ final class SrdSpeech: @unchecked Sendable {
         } else {
             routeWaitStartedAt = nil
         }
-        if current.kind == .elf, !inputUnitGivenUp {
+        if current.kind == .elf, !inputUnitGivenUp, !provenInputOnly {
             voiceWaitStartedAt = nil
             guard startInputUnit(session, reason) else { return }
         } else {
@@ -945,7 +953,7 @@ final class SrdSpeech: @unchecked Sendable {
         if !route.settled { return "経路の入力か出力が空" }
         if usbWaitStartedAt != nil { return "経路が内蔵マイクから USBAudio に切り替わらない" }
         if inputRunning { return "開始したが、音声が来ない" }
-        return route.kind == .elf && !inputUnitGivenUp ? "RemoteIO を開始できない" : "AVAudioEngine を開始できない"
+        return route.kind == .elf && !inputUnitGivenUp && !provenInputOnly ? "RemoteIO を開始できない" : "AVAudioEngine を開始できない"
     }
 
     // 音声のオブジェクトを破棄し、セッションを無効にしてから、カテゴリの設定からやり直す。ビルド 591 では、内蔵マイクのまま戻らなかった
@@ -1029,6 +1037,15 @@ final class SrdSpeech: @unchecked Sendable {
         guard !inputUnitGivenUp else { return }
         inputUnitGivenUp = true
         emit("inputCheck", "\(problem)ので、AVAudioEngine で入力を開く")
+    }
+
+    func useProvenInput() -> Bool {
+        guard !provenInputOnly else { return false }
+        provenInputOnly = true
+        guard !inputUnitGivenUp else { return false }
+        stopInputUnit()
+        emit("inputCheck", "DeviceHealth の指示で、AVAudioEngine で入力を開く")
+        return true
     }
 
     private func resetInputUnitProblems() {

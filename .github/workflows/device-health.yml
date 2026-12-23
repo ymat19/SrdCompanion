@@ -1,0 +1,22 @@
+name: device-health
+
+# 実機でしか動作が分からないコードに、動いていることを示す信号があるかを、ブランチへのプッシュで確認する。
+# ios-plugins に含めないのは、C# だけの変更で macOS のランナーを使わないため。
+on:
+  push:
+    paths:
+      - "app/Assets/SrdCompanion/Plugins/iOS/**"
+      - "app/Assets/SrdCompanion/Runtime/**"
+      - ".github/scripts/ios/device-health.py"
+      - ".github/workflows/device-health.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - run: python3 -I .github/scripts/ios/device-health.py check

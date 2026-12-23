@@ -189,6 +189,16 @@ namespace SrdCompanion
             ApplyListening(value ? "ミュート" : "ミュートの解除");
         }
 
+        // 入力を、RemoteIO から AVAudioEngine に切り替える。もう AVAudioEngine なら false。
+        public bool UseProvenInput()
+        {
+#if UNITY_IOS && !UNITY_EDITOR
+            return SrdSpeech_UseProvenInput() != 0;
+#else
+            return false;
+#endif
+        }
+
         // CompanionScreen の試し聞きの前後で呼ぶ。
         public void SetPreviewing(bool value)
         {
@@ -940,6 +950,9 @@ namespace SrdCompanion
 
         [DllImport("__Internal")]
         static extern void SrdSpeech_BargeIn(double position);
+
+        [DllImport("__Internal")]
+        static extern int SrdSpeech_UseProvenInput();
 #endif
     }
 }

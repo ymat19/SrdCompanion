@@ -186,6 +186,8 @@ namespace SrdCompanion.Editor
                 UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, bite.Setup);
             }
             UnityEventTools.AddPersistentListener(srdSwitch.DeviceModelUnreadable, screen.OnDeviceModelUnreadable);
+            Set(new GameObject(nameof(DeviceHealth)).AddComponent<DeviceHealth>(),
+                ("buildInfo", settings.BuildInfo), ("manager", srdManager), ("listener", listener), ("screen", screen));
             var lookAt = AddLookAt(camera, srdManager, settings, activity);
             var gestures = avatar.AddComponent<AvatarGestures>();
             Set(gestures, ("profile", settings.Profile), ("modelController", modelController), ("dialogProcessor", dialogProcessor), ("activity", activity));

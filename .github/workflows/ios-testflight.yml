@@ -66,6 +66,8 @@ jobs:
       AVATAR_NAME: ${{ inputs.avatar || 'IMERIS' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      # 実機で動いたかを確認する方法の無い変更を、アップロードの前に止める。
+      - run: python3 -I $ios/device-health.py check
       - run: $ios/unity.sh pull-start
       - run: grep -v '^#' $ios/config.env >> "$GITHUB_ENV"
       - uses: 1password/install-cli-action@1a3160d5e9de1ae0803eaa08a88746f5ae3daa50 # v4.1.0

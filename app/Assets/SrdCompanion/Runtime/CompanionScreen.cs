@@ -127,6 +127,7 @@ namespace SrdCompanion
         FloatingActionButton soundButton;
         Text soundLabel;
         bool soundOff;
+        bool microphoneSilent;
         Rect appliedSafeArea;
         float nextSummaryAt;
         string lastSummary;
@@ -646,6 +647,16 @@ namespace SrdCompanion
         // OnAudioFilterRead に渡る音が 0 になるので口が動かない（エディタでの計測。口のブレンドシェイプの重みの最大が、音を出す間は 100、
         // mute と volume 0 では 0）。AudioSource を止めたり、clip を鳴らさなかったりすると、SpeechController.Say が isPlaying を
         // 待つ間隔が変わり、次の文の再生が崩れる。試し聞きだけは、PlaySample が鳴らす間 1 に戻す。
+        public bool SoundOff => soundOff;
+
+        // DeviceHealth が、マイクの信号が変わったときに呼ぶ。
+        public void SetMicrophoneSilent(bool value)
+        {
+            if (microphoneSilent == value) return;
+            microphoneSilent = value;
+            Render();
+        }
+
         void ApplySoundOff() => SetOutputGain(soundOff ? 0f : 1f);
 
         void SetOutputGain(float gain)
@@ -769,7 +780,7 @@ namespace SrdCompanion
             if (panel == null) return;
             // 考えている状態は、吹き出しの「…」ではなく、この状態の文字に一本化する（characterai-2 の「Listening...」の位置）。
             // 声を作れなかったときは、返答の文を吹き出しに出すので、エラーの文に替えず、ミュートと同じ状態の文字で知らせる。
-            status.text = muted ? "ミュートしています" : VoiceFailed ? "声を作れませんでした" : State.Current switch
+            status.text = muted ? "ミュートしています" : microphoneSilent ? "マイクから音が入っていません" : VoiceFailed ? "声を作れませんでした" : State.Current switch
             {
                 CompanionState.Phase.Listening => "聞いています…",
                 CompanionState.Phase.Thinking => "考えています…",
