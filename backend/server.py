@@ -105,6 +105,13 @@ ACTIVITY_LINES = {
 # 無いことと年末が近いことを選ぶ（2026-12-23 に 32 件を生成して確認）ので、話題と同じく random.choice で 1 つを選んで渡す。
 REPORT_MEMORY = "これまでの会話に出たことか、記憶に残っている利用者の好みから 1 つを選んで、それについていま思ったこと。「〜だよね」「〜だったね」と利用者に確かめる言い方をせず、あなたが思ったこととして言い切る。日付、季節、年末が近いこと、リマインダーが無いことは、報告の内容にしない。"
 REPORT_DOING = "あなたが、話しかける直前までしていたこと（下に書いてある）と、その感想。"
+# していた行動の報告の始め方。同じ行動が続くと、LLM は毎回「さっきまで〜していたよ」で始め、「前と違う文で始める」「感想から始める」と
+# 指示しても変えない（2026-12-23 に 80 件を生成して確認）。AvatarRoutine の抽選と同じく、直前と同じものを除いて random.choice で選ぶ。
+DOING_OPENINGS = [
+    "最初の文で、していたことを話し、次の文で感想を話す。",
+    "最初の文では、していたことの良さや面白さについての感想だけを、「〜だよね」「〜だね」を使わずに言い切り、そのあとの文で、自分がそれをしていたと話す。",
+    "最初に、いまの気分を短い一言で話し、そのあとの文で、その理由として、していたことを話す。",
+]
 REPORT_REMINDER = "利用者が登録した、これから来るリマインダー: {reminders}。このうち 1 つを、時刻と内容が分かるように話す。"
 # していた行動を渡すのは、それを報告するときだけにする。何の日と天気にも渡すと、LLM が 2 つをつなげて「スマートフォンを見ていて知った」
 # のような作り話をする（2026-12-23 に 32 件を生成して確認）。
@@ -147,6 +154,8 @@ last_user_request_at: datetime | None = None
 unreplied_count = 0
 # 話題（TOPIC_INTERVALS）を最後に選んだ時刻。
 topic_used_at: dict[str, datetime] = {}
+# DOING_OPENINGS のうち、最後に選んだもの。
+last_doing_opening = ""
 
 
 def describe_elapsed(delta: timedelta) -> str:
@@ -175,7 +184,7 @@ def doing_line(arguments: str) -> str:
     # 行動を付けない古いアプリや、行動の途中でないとき（アプリが付けない）、表に無い行動のときは、空にする。
     found = re.search(r" act=([a-z0-9_]+)", arguments)
     doing = ACTIVITY_LINES.get(re.sub(r"^read_.*", "read", found.group(1))) if found else None
-    return f"- あなたは、話しかける直前まで、{doing}。話しかけるためにやめたので、「さっきまで〜していた」と過去のこととして話す。終えたかどうか、中断したこと、続きをいつするかには触れない。" if doing else ""
+    return f"- あなたは、さっきまで、{doing}。話しかけるためにやめたので、過去のこととして話す。終えたかどうか、中断したこと、続きをいつするかには触れない。" if doing else ""
 
 
 def truth_rule(line: str = NOT_DOING_LINE) -> str:
@@ -250,6 +259,7 @@ def topic_available(name: str, now: datetime) -> bool:
 
 
 async def proactive_prompt(long: bool, presence: str, doing: str) -> str:
+    global last_doing_opening
     now = datetime.now(JST)
     values = {
         "current_time": now.strftime("%Y年%m月%d日 %H:%M"),
@@ -277,7 +287,11 @@ async def proactive_prompt(long: bool, presence: str, doing: str) -> str:
         report = random.choice([REPORT_MEMORY, *([REPORT_DOING] if doing else []), *([REPORT_REMINDER.format(reminders=reminders)] if reminders else [])])
     # 割合を実機で確認するため、選んだプロンプトの名前だけを出す。会話の文は出さない。
     logger.info("proactive のプロンプト: %s", name)
-    truth = truth_rule(doing) if report == REPORT_DOING else truth_rule()
+    truth = truth_rule()
+    if report == REPORT_DOING:
+        truth = truth_rule(doing)
+        last_doing_opening = random.choice([opening for opening in DOING_OPENINGS if opening != last_doing_opening])
+        report += last_doing_opening
     return TOPIC_TEMPLATES[name].format(**values, facts=facts, report=report) + truth + SELF_CONTAINED_RULE
 
 
