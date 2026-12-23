@@ -15,6 +15,7 @@ public typealias SrdSpeechCallback = @convention(c) (UnsafePointer<CChar>?) -> V
 // turn（話し終えたとみなした発話の、確定だけの全文）、turnInfo（区切りの理由と数。文字は含めない）、pipeline（解析の
 // セッションを新しく作ったこと）、voiceProcessing（エンジンを付け直すたびの voice processing の状態と、無効なら理由）、discarded（聞き取りを止めていた間に
 // 破棄した結果の件数と文字数、その間の level の最大）、replyLevel（返答の再生中の入力の level の最大と再生の長さ）、
+// audioOutput（listening が false なら Unity の出力を止め、true なら始める。Item 92）、
 // inputCheck（入力を開いた直後と経路が変わった直後に、0 のサンプルが来た長さと、起動からの回数。Item 92）、
 // echoCancelledInput、error、観測（Item 46）の obsLevel（512 サンプルごとの peak と RMS を約 1 秒ごとに 1 行）、
 // obsResult（表示用と本文用の結果ごとの range、語ごとの始まりと終わり、文字数、isFinal、resultsFinalizationTime。
@@ -495,8 +496,18 @@ final class SrdSpeech: @unchecked Sendable {
     // 閉じていた USBAudio を開いた直後は、iOS がエンジンを止めるまでの 0.2〜1 秒だけ音が入り、開始し直すと 0 になる
     // （ビルド 591、646、648）ので、それより長く続いたら、音が戻ったとみなす。
     private static let soundReturnedSeconds: Double = 3
-    // 開き直す前に、入力を閉じておく秒（1 回目、2 回目、…。最後の値を繰り返す）。
-    private static let inputCloseSeconds: [TimeInterval] = [1, 15, 30, 60]
+    // 開き直す前に、閉じておく秒（1 回目、2 回目、3 回目）。1 回目は入力だけ、2 回目からはアプリの音声をすべて止める。3 回で
+    // 戻らなければ、返答の声を止め続けないよう、入力を開いたままにして、フォアグラウンドへの復帰か USB の挿し直しを待つ。
+    private static let inputCloseSeconds: [TimeInterval] = [1, 15, 30]
+    // アプリの音声をすべて止めている間は true。以下の 2 つは、メインスレッドだけが触る。
+    private var audioIdle = false
+    // Unity が出力を止めるのを待ってから、セッションを無効にする時刻。
+    private var sessionDeactivateAt: TimeInterval?
+    // Unity が出力を止める、または始めるのを待つ秒。C# は次のフレームで処理する。
+    private static let audioOutputSettleSeconds: TimeInterval = 0.5
+    // iOS が RemoteIO を止めたあと、開き直すまでの秒。0 になった回（ビルド 644、646、658）は、止まってから約 10 ミリ秒で開始し直して
+    // いた。Linux の snd-usb-audio も、USB のインターフェースを設定するたびに 50 ms 待つ設定（iface_delay）を持つ。
+    private static let inputRestartDelaySeconds: TimeInterval = 0.5
     // 有効にできなかった理由が前と同じなら、250ms ごとに同じ行を出さない。メインスレッドだけが触る。
     private var lastSessionProblem: String?
     // カテゴリを設定し直したときの、設定前のカテゴリと結果。前の行と同じなら、行を出さない。didBecomeActive で nil に戻す。
@@ -567,6 +578,7 @@ final class SrdSpeech: @unchecked Sendable {
             await MainActor.run {
                 finishStalledInputCheck()
                 reopenInputIfZero()
+                advanceAudioIdle()
                 restartEngineIfStopped("定期の確認")
             }
             try await Task.sleep(for: .milliseconds(250))
@@ -603,6 +615,7 @@ final class SrdSpeech: @unchecked Sendable {
             return
         }
         let session = AVAudioSession.sharedInstance()
+        guard !audioIdle else { return }
         // セッションを有効にできていなければ、フォアグラウンドにいる間、ここで有効にし直す。フォアグラウンドのまま
         // 失敗した場合は、didBecomeActive が来ないため。割り込み中は呼ばない（Apple の文書「Handling audio interruptions」:
         // began では「Update the UI as necessary」）。
@@ -795,6 +808,7 @@ final class SrdSpeech: @unchecked Sendable {
         if !unit.isRunning {
             problem = "iOS が止めた"
             inputStopsBySystem += 1
+            engineHoldUntil = max(engineHoldUntil, ProcessInfo.processInfo.systemUptime + Self.inputRestartDelaySeconds)
         } else if route.settled, route.kind != .elf {
             problem = "ELF-MN1 の経路ではなくなった"
         } else if route.settled, session.sampleRate != inputUnitSessionRate {
@@ -818,11 +832,10 @@ final class SrdSpeech: @unchecked Sendable {
     // 通知も来ないので、値で判定する。Apple の文書に、この状態の検出や回復の方法は見つからなかった（Developer Forums の 836510 に
     // 同じ報告がある）。
     // 1 回目は、1 秒だけ閉じる。648 で、ELF-MN1 を挿し直したあとの 0 は、これで音が戻った。
-    // 2 回目からは、カテゴリを playback に変えて経路から入力を外し、15 秒以上閉じる（playAndRecord へは、次の開始の
-    // repairCategoryIfChanged が戻す）。0 が続く時期でも、バックグラウンドで約 13 秒以上閉じたあとは、開いた直後に音が入った
-    // （646、648）。1.1 秒と 1.3 秒では 0 のままだった（648）。閉じておく秒数で戻るというのは仮説で、実機で未確認。
+    // 2 回目からは、Unity の出力も止め、セッションを無効にして、アプリの音声をすべて止める。0 が続く時期でも、バックグラウンドに
+    // 13 秒いたあとは、開いた直後に音が入った（646）。フォアグラウンドで入力だけを 15〜60 秒閉じた 15 回は、すべて 0 のままだった
+    // （671）。バックグラウンドと同じ状態をフォアグラウンドで作れば戻るかは、実機で未確認。
     // iPad の内蔵マイクに切り替えないのは、利用者が ELF-MN1 の中のキャラクターに向かって話すため（オーナーの決定）。
-    // setActive(false) を使わないのは、Unity の音声の出力も同じセッションを使っていて、返答の声が止まりうるため。
     private func reopenInputIfZero() {
         guard UIApplication.shared.applicationState == .active, sessionActive, interruption == .none, inputRunning else { return }
         lock.lock()
@@ -839,13 +852,14 @@ final class SrdSpeech: @unchecked Sendable {
             return
         }
         guard zeroSeconds >= Self.zeroInputLimitSeconds, !engine.inputNode.isVoiceProcessingEnabled else { return }
-        let changesCategory = zeroInputAttempts > 0
-        // カテゴリの変更は、鳴っている返答の声を途切れさせうるので、鳴り終わるのを待つ。
-        guard !changesCategory || !replyPlaying else { return }
-        if !changesCategory {
+        guard zeroInputAttempts < Self.inputCloseSeconds.count else { return }
+        let stopsOutput = zeroInputAttempts > 0
+        // 鳴っている返答の声を途切れさせないよう、鳴り終わるのを待つ。
+        guard !stopsOutput || !replyPlaying else { return }
+        if !stopsOutput {
             zeroInputCount += 1
         }
-        let closeSeconds = Self.inputCloseSeconds[min(zeroInputAttempts, Self.inputCloseSeconds.count - 1)]
+        let closeSeconds = Self.inputCloseSeconds[zeroInputAttempts]
         zeroInputAttempts += 1
         engineHoldUntil = now + closeSeconds
         stopInputUnit()
@@ -857,16 +871,43 @@ final class SrdSpeech: @unchecked Sendable {
         zeroInputSeconds = 0
         soundInputSeconds = 0
         lock.unlock()
-        var method = "エンジンを作り直す"
-        if changesCategory {
-            do {
-                try session.setCategory(.playback, mode: .spokenAudio)
-                method = "カテゴリを playback に変えて、エンジンを作り直す"
-            } catch {
-                method = "エンジンを作り直す（カテゴリを変えられなかった: \(error)）"
-            }
+        if stopsOutput {
+            audioIdle = true
+            sessionDeactivateAt = now + Self.audioOutputSettleSeconds
+            emit(NativeEvent(kind: "audioOutput", text: "Unity の出力を止める", listening: false))
         }
+        let method = stopsOutput ? "アプリの音声をすべて止めて、入力を開き直す" : "入力だけを閉じて、開き直す"
         emit(NativeEvent(kind: "engine", text: "入力が 0 のサンプルだけになった（\(Self.seconds(zeroSeconds)) 秒）。\(method)（\(zeroInputAttempts) 回目、\(Int(closeSeconds)) 秒閉じる）: \(Self.describe(session))", engineRunning: false))
+    }
+
+    // reopenInputIfZero が始めた、アプリの音声をすべて止める処理を進める。メインスレッドで呼ぶ。
+    private func advanceAudioIdle() {
+        guard audioIdle, UIApplication.shared.applicationState == .active else { return }
+        let session = AVAudioSession.sharedInstance()
+        let now = ProcessInfo.processInfo.systemUptime
+        if let at = sessionDeactivateAt, now >= at {
+            sessionDeactivateAt = nil
+            sessionActive = false
+            var result = "セッションを無効にした"
+            do {
+                try session.setActive(false)
+            } catch {
+                // isBusy でも、動いていた音声は止まり、セッションは無効になる（Apple の文書の setActive(_:options:)）。
+                result = "セッションを無効にした（\(error)）"
+            }
+            emit("session", "\(result): \(Self.describe(session))")
+        }
+        // 出力を先に始める。入力を開いたあとに出力の経路が変わると、iOS が入力を止めうるため。
+        guard now >= engineHoldUntil, interruption == .none, activateSession(session, "音声を止めたあと") else { return }
+        endAudioIdle()
+        engineHoldUntil = now + Self.audioOutputSettleSeconds
+    }
+
+    private func endAudioIdle() {
+        guard audioIdle else { return }
+        audioIdle = false
+        sessionDeactivateAt = nil
+        emit(NativeEvent(kind: "audioOutput", text: "Unity の出力を始める", listening: true))
     }
 
     // エンジンが止まっているときに、カテゴリが playAndRecord でなければ、applyCategory で設定し直す。ビルド 460 では、
@@ -1051,6 +1092,8 @@ final class SrdSpeech: @unchecked Sendable {
                 self.lastCategoryRepair = nil
                 // バックグラウンドにいる間も入力は閉じているので、さらに待たない。
                 self.engineHoldUntil = 0
+                self.zeroInputAttempts = 0
+                self.endAudioIdle()
                 _ = self.activateSession(session, "became active")
                 self.restartEngineIfStopped("became active")
             }
@@ -1134,7 +1177,10 @@ final class SrdSpeech: @unchecked Sendable {
             if change == .newDeviceAvailable || change == .oldDeviceUnavailable {
                 voiceDropReason = nil
                 voiceWaitStartedAt = nil
-                // ELF-MN1 のマイクは、USB を挿し直したあとに音が戻った（読んだ 5 回）ので、1 回目の方法からやり直す。
+            }
+            // ELF-MN1 のマイクは、USB を挿し直したあとに音が戻った（読んだ 5 回）ので、1 回目の方法からやり直す。通知の理由で
+            // 判断しないのは、セッションの無効と有効の切り替えでも、機器の着脱の通知が来うるため。
+            if sessionActive, !audioIdle, !Self.usbAudioAvailable(session) {
                 zeroInputAttempts = 0
                 engineHoldUntil = 0
                 inputUnitFailures = 0

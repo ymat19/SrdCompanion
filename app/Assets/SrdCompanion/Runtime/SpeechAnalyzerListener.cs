@@ -605,6 +605,11 @@ namespace SrdCompanion
                     case "aec":
                         aecPassesReply = e.listening;
                         break;
+                    case "audioOutput":
+                        // Item 92。止めている間の返答の声は、出力を始めたときに、止めた位置から続きが鳴る。
+                        if (e.listening) AudioSettings.Mobile.StartAudioOutput();
+                        else AudioSettings.Mobile.StopAudioOutput();
+                        break;
                     case "echoDelay":
                         echoDelayMs = e.echoDelayMs;
                         break;
