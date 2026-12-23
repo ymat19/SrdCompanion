@@ -268,30 +268,53 @@ namespace SrdCompanion
 #endif
         }
 
-        // StartAudioOutput は結果を返さず、始まらなければ返答の声が鳴らないので、始まるまで 1 秒おきにリトライする。
-        const int AudioOutputStartLimit = 10;
+        // StartAudioOutput は結果を返さず、始まらなければ返答の声が鳴らないので、始まるまでリトライする。回数でやめると、セッションを
+        // 有効にできない状態がそれより長く続いたときに、アプリの音声が戻らない。
         const float AudioOutputRetrySeconds = 1f;
-        int audioOutputStartAttempts = AudioOutputStartLimit;
-        float audioOutputStartedAt;
+        const int AudioOutputFastRetries = 10;
+        const float AudioOutputSlowRetrySeconds = 3f;
+        // Swift が始める指示を出さなくても、この秒で始める。Swift が止める最長の約 16 秒より長くする。
+        const float AudioOutputStopLimitSeconds = 20f;
+        // 始まるのを待っている間の、StartAudioOutput を呼んだ回数。待っていなければ 0。
+        int audioOutputStarts;
+        float audioOutputChangedAt;
+
+        void StopAudioOutput()
+        {
+            audioOutputStopped = true;
+            audioOutputStarts = 0;
+            audioOutputChangedAt = Time.realtimeSinceStartup;
+            AudioSettings.Mobile.StopAudioOutput();
+        }
 
         void StartAudioOutput()
         {
-            audioOutputStartAttempts++;
-            audioOutputStartedAt = Time.realtimeSinceStartup;
+            audioOutputStopped = false;
+            audioOutputStarts++;
+            audioOutputChangedAt = Time.realtimeSinceStartup;
             AudioSettings.Mobile.StartAudioOutput();
         }
 
         void RetryAudioOutput()
         {
-            if (audioOutputStartAttempts >= AudioOutputStartLimit) return;
-            if (Time.realtimeSinceStartup - audioOutputStartedAt < AudioOutputRetrySeconds) return;
-            if (AudioSettings.Mobile.audioOutputStarted)
+            var elapsed = Time.realtimeSinceStartup - audioOutputChangedAt;
+            if (audioOutputStopped)
             {
-                Debug.Log($"[SpeechAnalyzerListener] Unity の出力が始まった（StartAudioOutput {audioOutputStartAttempts} 回）");
-                audioOutputStartAttempts = AudioOutputStartLimit;
+                if (elapsed < AudioOutputStopLimitSeconds) return;
+                Debug.LogWarning($"[SpeechAnalyzerListener] Unity の出力を始める指示が {elapsed:F0} 秒来ないので、始める");
+                StartAudioOutput();
                 return;
             }
-            Debug.LogWarning($"[SpeechAnalyzerListener] Unity の出力が始まらないので、StartAudioOutput をもう一度呼ぶ（{audioOutputStartAttempts} 回呼んだ）");
+            if (audioOutputStarts == 0) return;
+            if (elapsed < (audioOutputStarts < AudioOutputFastRetries ? AudioOutputRetrySeconds : AudioOutputSlowRetrySeconds)) return;
+            if (AudioSettings.Mobile.audioOutputStarted)
+            {
+                Debug.Log($"[SpeechAnalyzerListener] Unity の出力が始まった（StartAudioOutput {audioOutputStarts} 回）");
+                audioOutputStarts = 0;
+                return;
+            }
+            if (audioOutputStarts == AudioOutputFastRetries) Debug.LogError("[SpeechAnalyzerListener] Unity の出力が始まらない");
+            else if (audioOutputStarts < AudioOutputFastRetries) Debug.LogWarning($"[SpeechAnalyzerListener] Unity の出力が始まらないので、StartAudioOutput をもう一度呼ぶ（{audioOutputStarts} 回呼んだ）");
             StartAudioOutput();
         }
 
@@ -820,32 +843,9 @@ namespace SrdCompanion
                         aecPassesReply = e.listening;
                         break;
                     case "audioOutput":
-                        audioOutputStopped = !e.listening;
                         // Item 92。止めている間の返答の声は、出力を始めたときに、止めた位置から続きが鳴る。
-                        if (e.listening)
-                        {
-                            audioOutputStartAttempts = 0;
-                            StartAudioOutput();
-                        }
-                        else
-                        {
-                            audioOutputStartAttempts = AudioOutputStartLimit;
-                            AudioSettings.Mobile.StopAudioOutput();
-                        }
-                        break;
-                    case "display":
-                        // Item 92。listening が false なら外し、true なら戻す。
-                        if (e.listening)
-                        {
-                            SrdDisplaySwitch.AttachAfterMicrophoneCheck();
-                        }
-                        else
-                        {
-                            var detached = SrdDisplaySwitch.DetachForMicrophoneCheck();
-#if UNITY_IOS && !UNITY_EDITOR
-                            SrdSpeech_DisplayDetached(detached ? 1 : 0);
-#endif
-                        }
+                        if (!e.listening) StopAudioOutput();
+                        else if (audioOutputStopped) StartAudioOutput();
                         break;
                     case "echoDelay":
                         echoDelayMs = e.echoDelayMs;
@@ -975,9 +975,6 @@ namespace SrdCompanion
 
         [DllImport("__Internal")]
         static extern int SrdSpeech_UseProvenInput();
-
-        [DllImport("__Internal")]
-        static extern void SrdSpeech_DisplayDetached(int detached);
 #endif
     }
 }

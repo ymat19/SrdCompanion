@@ -19,7 +19,6 @@ public typealias SrdSpeechCallback = @convention(c) (UnsafePointer<CChar>?) -> V
 // セッションを新しく作ったこと）、voiceProcessing（エンジンを付け直すたびの voice processing の状態と、無効なら理由）、discarded（聞き取りを止めていた間に
 // 破棄した結果の件数と文字数、その間の level の最大）、replyLevel（返答の再生中の入力の level の最大と再生の長さ）、
 // audioOutput（listening が false なら Unity の出力を止め、true なら始める。Item 92）、
-// display（listening が false なら ELF-MN1 の表示を外し、true なら戻す。Item 92）、
 // inputCheck（入力を開いた直後と経路が変わった直後に、0 のサンプルが来た長さと、起動からの回数。Item 92）、
 // echoCancelledInput、error、観測（Item 46）の obsLevel（512 サンプルごとの peak と RMS を約 1 秒ごとに 1 行）、
 // obsResult（表示用と本文用の結果ごとの range、語ごとの始まりと終わり、文字数、isFinal、resultsFinalizationTime。
@@ -137,12 +136,6 @@ public func SrdSpeech_DialogEnded() {
 @_cdecl("SrdSpeech_UseProvenInput")
 public func SrdSpeech_UseProvenInput() -> Int32 {
     SrdSpeech.shared.useProvenInput() ? 1 : 0
-}
-
-// SrdDisplaySwitch が、event の display（listening が false）を受けて ELF-MN1 の表示を外したら 1、外せなければ 0 で呼ぶ。
-@_cdecl("SrdSpeech_DisplayDetached")
-public func SrdSpeech_DisplayDetached(_ detached: Int32) {
-    DispatchQueue.main.async { SrdSpeech.shared.displayDetached(detached != 0) }
 }
 
 final class SrdSpeech: @unchecked Sendable {
@@ -602,29 +595,25 @@ final class SrdSpeech: @unchecked Sendable {
     // （ビルド 591、646、648）ので、それより長く続いたら、音が戻ったとみなす。
     private static let soundReturnedSeconds: Double = 3
     // 0 のサンプルが続くときに、上から順に 1 回ずつ試す操作。どれで音が戻ったかは「入力に音が戻った」の行に出す。どれでも戻らなければ、
-    // 入力を開いたままにして、フォアグラウンドへの復帰か USB の挿し直しを待つ。
+    // zeroRoundIntervalSeconds おきに最初から試す。使用中に SRD の接続を閉じる操作は入れない。つなぐのに
+    // 失敗すると、USB を挿し直すかアプリを開き直すまで、立体の表示が戻らないことがある（ビルド 566、573、574、591）。
     private enum ZeroInputAction: String {
         // ELF-MN1 を挿し直した直後の 0 は、もう一度開き直すと戻った（4 回。最後は 648）。
         case reopen = "入力を 1 秒閉じて開き直す"
         // 0 が続く時期に音が入った 3 回は、どれも前回、入力を動かしたまま iPadOS に止められていた。0 だった 3 回は、アプリが先に入力を
         // 閉じていた。効果は実機で未確認。
         case systemStop = "入力を動かしたままセッションを無効にして、開き直す"
-        // 音が 0 に変わる時点が、SRD の接続の開始とほぼ同時だった。効果は実機で未確認。
-        case withoutDisplay = "ELF-MN1 の表示を外して、開き直す"
     }
-    private static let zeroInputActions: [ZeroInputAction] = [.reopen, .systemStop, .withoutDisplay]
+    private static let zeroInputActions: [ZeroInputAction] = [.reopen, .systemStop]
     private static let zeroInputCloseSeconds: TimeInterval = 1
+    // 0 のまま、フォアグラウンドにも戻らず、挿し直しもされない間に、試すのをやめたままにしない。
+    private static let zeroRoundIntervalSeconds: TimeInterval = 300
+    private var zeroRoundFinishedAt: TimeInterval?
     // systemStop で閉じておく秒。音が入った 3 回で、閉じていた時間が最も短かった回に合わせる。
     private static let systemStopCloseSeconds: TimeInterval = 12
     // 0 になってから最後に行った操作。音が戻ったら nil にする。メインスレッドだけが触る。
     private var lastZeroAction: String?
-    // withoutDisplay の状態。表示が外れたら opensAt に、入力を開いてよい時刻を入れる。メインスレッドだけが触る。
-    private var displayDetach: (requestedAt: TimeInterval, opensAt: TimeInterval?)?
-    // 表示が消えるので、アプリを開くたびに 1 回だけ試す。
-    private var displayDetachUsed = false
     private static let displaySettleSeconds: TimeInterval = 1
-    // 表示を外しておく最長の秒。DeviceHealth の stereoDisplay の 30 秒より、つなぎ直す時間を含めて短くする。
-    private static let displayDetachMaxSeconds: TimeInterval = 12
     // アプリを開いて最初に入力を開く方法。画面の接続と経路の変更が終わるまで待つ方法と、待たない方法を交互に使い、最初の結果を
     // 「最初の入力の結果」の行で比べる。音が 0 に変わる時点が、画面の接続とほぼ同時だったため。メインスレッドだけが触る。
     private var firstOpen: (startedAt: TimeInterval, waits: Bool, previous: String)?
@@ -639,6 +628,7 @@ final class SrdSpeech: @unchecked Sendable {
     private var audioIdle = false
     // 音声を止めた理由が、systemStop か。false なら、superviseInput の回復。
     private var audioIdleForZero = false
+    private static let activationWaitSeconds: TimeInterval = 3
     // Unity が出力を止めるのを待ってから、セッションを無効にする時刻。
     private var sessionDeactivateAt: TimeInterval?
     // Unity が出力を止める、または始めるのを待つ秒。C# は次のフレームで処理する。
@@ -721,7 +711,6 @@ final class SrdSpeech: @unchecked Sendable {
                 superviseInput()
                 reportFirstOpen()
                 reopenInputIfZero()
-                advanceDisplayDetach()
                 advanceAudioIdle()
                 restartEngineIfStopped("定期の確認")
             }
@@ -740,7 +729,7 @@ final class SrdSpeech: @unchecked Sendable {
             lock.unlock()
             let (running, method, route, actionsDone) = await MainActor.run {
                 (self.inputRunning, self.inputUnit != nil ? "RemoteIO" : "AVAudioEngine", Self.voiceRoute(session).kind,
-                 self.zeroInputAttempts >= Self.zeroInputActions.count && !self.audioIdle && self.displayDetach == nil)
+                 self.zeroInputAttempts >= Self.zeroInputActions.count && !self.audioIdle)
             }
             lock.lock()
             let zero = zeroInputSeconds > 0
@@ -1022,7 +1011,7 @@ final class SrdSpeech: @unchecked Sendable {
 
     private func inputGapCause(_ session: AVAudioSession, zero: Bool, settling: Bool) -> String {
         let route = Self.voiceRoute(session)
-        if zero || audioIdle && audioIdleForZero || displayDetach != nil { return "0 のサンプルだけが来る" }
+        if zero || audioIdle && audioIdleForZero { return "0 のサンプルだけが来る" }
         if settling { return "開いては止まることを繰り返す" }
         if interruption != .none { return "割り込みが終わらない" }
         if audioIdle { return "アプリの音声を止めている" }
@@ -1227,24 +1216,32 @@ final class SrdSpeech: @unchecked Sendable {
         let session = AVAudioSession.sharedInstance()
         let now = ProcessInfo.processInfo.systemUptime
         if let action = lastZeroAction, soundSeconds >= Self.soundReturnedSeconds {
-            emit(NativeEvent(kind: "engine", text: "入力に音が戻った（最後の操作: \(action)、\(displayDetach == nil ? "" : "表示を外している間、")音が続いた \(Self.seconds(soundSeconds)) 秒）: \(Self.describe(session))", engineRunning: true))
+            emit(NativeEvent(kind: "engine", text: "入力に音が戻った（最後の操作: \(action)、音が続いた \(Self.seconds(soundSeconds)) 秒）: \(Self.describe(session))", engineRunning: true))
             zeroInputAttempts = 0
+            zeroRoundFinishedAt = nil
             zeroInputOngoing = false
             lastZeroAction = nil
             zeroInputRecoveries += 1
             return
         }
-        guard zeroSeconds >= Self.zeroInputLimitSeconds, !engine.inputNode.isVoiceProcessingEnabled, !audioIdle, displayDetach == nil else { return }
-        guard zeroInputAttempts < Self.zeroInputActions.count else { return }
+        guard zeroSeconds >= Self.zeroInputLimitSeconds, !engine.inputNode.isVoiceProcessingEnabled, !audioIdle else { return }
+        guard zeroInputAttempts < Self.zeroInputActions.count else {
+            let finishedAt = zeroRoundFinishedAt ?? now
+            zeroRoundFinishedAt = finishedAt
+            if now - finishedAt >= Self.zeroRoundIntervalSeconds {
+                zeroRoundFinishedAt = nil
+                zeroInputAttempts = 0
+            }
+            return
+        }
         let action = Self.zeroInputActions[zeroInputAttempts]
-        // 返答の声を途切れさせず、対話中に表示を消さないよう、対話が終わるのを待つ。
+        // 返答の声を途切れさせないよう、対話が終わるのを待つ。
         guard action == .reopen || !voiceActive else { return }
         if !zeroInputOngoing {
             zeroInputOngoing = true
             zeroInputCount += 1
         }
         zeroInputAttempts += 1
-        guard action != .withoutDisplay || !displayDetachUsed else { return }
         // isInputMuted を出すのは、アプリの入力のミュートが原因かを区別するため。このアプリは、ミュートの API を使っていない。
         emit(NativeEvent(kind: "engine", text: "入力が 0 のサンプルだけになった（\(Self.seconds(zeroSeconds)) 秒、isInputMuted=\(AVAudioApplication.shared.isInputMuted)、前の操作: \(lastZeroAction ?? "なし")）。次の操作: \(action.rawValue): \(Self.describe(session))", engineRunning: inputRunning))
         lastZeroAction = action.rawValue
@@ -1259,11 +1256,6 @@ final class SrdSpeech: @unchecked Sendable {
             engineHoldUntil = now + Self.audioOutputSettleSeconds + Self.systemStopCloseSeconds
             postponeRecovery(until: engineHoldUntil)
             emit(NativeEvent(kind: "audioOutput", text: "Unity の出力を止める", listening: false))
-        case .withoutDisplay:
-            displayDetachUsed = true
-            displayDetach = (now, nil)
-            closeInputForZero(session, now: now, seconds: Self.displayDetachMaxSeconds)
-            emit(NativeEvent(kind: "display", text: "ELF-MN1 の表示を外す", listening: false))
         }
     }
 
@@ -1290,52 +1282,6 @@ final class SrdSpeech: @unchecked Sendable {
         if let started = inputGapStartedAt {
             nextRecoveryAfter = max(nextRecoveryAfter, until + Self.inputGapLimitSeconds - started)
         }
-    }
-
-    func displayDetached(_ detached: Bool) {
-        guard displayDetach != nil else { return }
-        let now = ProcessInfo.processInfo.systemUptime
-        guard detached else {
-            displayDetach = nil
-            engineHoldUntil = now
-            emit("session", "ELF-MN1 の表示を外せなかったので、そのまま入力を開く")
-            return
-        }
-        displayDetach?.opensAt = now + Self.displaySettleSeconds
-        engineHoldUntil = now + Self.displaySettleSeconds
-    }
-
-    // 表示を外して開いた入力の結果が出るか、時間が過ぎるか、対話が始まったら、表示を戻す。メインスレッドで呼ぶ。
-    private func advanceDisplayDetach() {
-        guard let detach = displayDetach else { return }
-        let now = ProcessInfo.processInfo.systemUptime
-        lock.lock()
-        let zeroSeconds = zeroInputSeconds
-        let soundSeconds = soundInputSeconds
-        let voiceActive = self.voiceActive
-        lock.unlock()
-        let opened = detach.opensAt.map { now >= $0 && inputOpenedAt >= $0 } ?? false
-        let result: String
-        if opened, soundSeconds >= Self.soundReturnedSeconds {
-            result = "音が \(Self.seconds(soundSeconds)) 秒続いた"
-        } else if opened, zeroSeconds >= Self.zeroInputLimitSeconds {
-            result = "0 のサンプルが \(Self.seconds(zeroSeconds)) 秒続いた"
-        } else if voiceActive {
-            result = "対話が始まったので、途中でやめる"
-        } else if now - detach.requestedAt >= Self.displayDetachMaxSeconds {
-            result = "結果が出ないまま \(Self.seconds(now - detach.requestedAt)) 秒たった"
-        } else {
-            return
-        }
-        attachDisplay(result)
-    }
-
-    private func attachDisplay(_ result: String) {
-        guard displayDetach != nil else { return }
-        displayDetach = nil
-        engineHoldUntil = min(engineHoldUntil, ProcessInfo.processInfo.systemUptime)
-        emit("session", "ELF-MN1 の表示を外して開いた入力の結果: \(result): \(Self.describe(AVAudioSession.sharedInstance()))")
-        emit(NativeEvent(kind: "display", text: "ELF-MN1 の表示を戻す", listening: true))
     }
 
     // アプリを開いて最初に入力を開く方法を決める。メインスレッドで呼ぶ。
@@ -1414,7 +1360,10 @@ final class SrdSpeech: @unchecked Sendable {
             }
         }
         // 出力を先に始める。入力を開いたあとに出力の経路が変わると、iOS が入力を止めうるため。
-        guard now >= engineHoldUntil, interruption == .none, activateSession(session, "音声を止めたあと") else { return }
+        // 有効にできなくても、出力は始める。待ち続けると、返答の声も鳴らないままになる。セッションは restartEngineIfStopped が、
+        // 出力は SpeechAnalyzerListener が、始まるまでリトライする。
+        guard now >= engineHoldUntil else { return }
+        if interruption != .none || !activateSession(session, "音声を止めたあと"), now < engineHoldUntil + Self.activationWaitSeconds { return }
         endAudioIdle()
         engineHoldUntil = now + Self.audioOutputSettleSeconds
     }
@@ -1609,8 +1558,7 @@ final class SrdSpeech: @unchecked Sendable {
                 // バックグラウンドにいる間も入力は閉じているので、さらに待たない。
                 self.engineHoldUntil = 0
                 self.zeroInputAttempts = 0
-                self.displayDetachUsed = false
-                self.attachDisplay("アプリがフォアグラウンドに戻った")
+                self.zeroRoundFinishedAt = nil
                 if self.lastZeroAction != nil {
                     self.lastZeroAction = "フォアグラウンドへの復帰"
                 }
@@ -1624,10 +1572,9 @@ final class SrdSpeech: @unchecked Sendable {
                 if self.inputUnitDelivered, !self.engine.isRunning {
                     self.resetInputUnitProblems()
                 }
-                // 有効にできなければ、advanceAudioIdle がリトライし、有効にできてから出力を始める。
-                if self.activateSession(session, "became active") {
-                    self.endAudioIdle()
-                }
+                // 有効にできなければ、restartEngineIfStopped がリトライする。
+                _ = self.activateSession(session, "became active")
+                self.endAudioIdle()
                 if !self.inputRunning {
                     self.beginFirstOpen("フォアグラウンドへの復帰")
                 }
@@ -1733,12 +1680,12 @@ final class SrdSpeech: @unchecked Sendable {
             }
             // ELF-MN1 のマイクは、USB を挿し直したあとに音が戻った（読んだ 5 回）ので、1 回目の方法からやり直す。通知の理由で
             // 判断しないのは、セッションの無効と有効の切り替えでも、機器の着脱の通知が来うるため。
-            // 表示を外している間は除く。経路から USBAudio が一時的に消えたときに回数を戻すと、同じ操作を繰り返す。
-            if sessionActive, !audioIdle, displayDetach == nil, !Self.usbAudioAvailable(session) {
+            if sessionActive, !audioIdle, !Self.usbAudioAvailable(session) {
                 // 回復の途中では戻さない。挿し直しではなく、iOS が止めるたびに USBAudio が一時的に消える場合に、断念する回数に達しない。
                 // 0 のサンプルが来ていたときは戻す。入力は開いていたので、止まることの繰り返しではない。
                 let resetsUnit = inputRecoveries == 0 || zeroInputOngoing
                 zeroInputAttempts = 0
+                zeroRoundFinishedAt = nil
                 zeroInputOngoing = false
                 if lastZeroAction != nil {
                     lastZeroAction = "USB の挿しなおし"
@@ -2582,6 +2529,10 @@ final class SrdSpeech: @unchecked Sendable {
         lock.lock()
         voiceActive = value
         lock.unlock()
+        // 声が鳴り始める前に、止めている出力を戻す。250 ms ごとの確認を待たない。
+        if value {
+            DispatchQueue.main.async { [weak self] in self?.advanceAudioIdle() }
+        }
     }
 
     // 返答の音声を再生している間を、入力の peak の最大を測る区間にする。終わったら、区間の最大と長さを 1 行で出す。

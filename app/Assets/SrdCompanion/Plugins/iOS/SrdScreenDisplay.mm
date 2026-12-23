@@ -91,38 +91,3 @@ extern "C" void SrdScreenDisplay_SetCallback(SrdScreenDisplayCallback callback)
 {
     noticeCallback = callback;
 }
-
-// Item 92。ELF-MN1 の画面のウィンドウを隠すか、隠したものを戻す。Unity にも SRD プラグインにも、作った外部の画面のウィンドウを
-// 外す公開の API が無い。戻すのは、ここで隠したウィンドウだけにする。メインスレッドで呼ぶ。
-extern "C" void SrdScreenDisplay_SetExternalWindowsHidden(int32_t hidden)
-{
-    static NSMutableArray<UIWindow*>* hiddenWindows;
-    if (hiddenWindows == nil)
-        hiddenWindows = [NSMutableArray new];
-    if (hidden == 0)
-    {
-        for (UIWindow* window in hiddenWindows)
-            window.hidden = NO;
-        [hiddenWindows removeAllObjects];
-        return;
-    }
-    NSMutableArray<UIWindow*>* windows = [UIApplication.sharedApplication.windows mutableCopy];
-    for (UIScene* scene in UIApplication.sharedApplication.connectedScenes)
-    {
-        if (![scene isKindOfClass: UIWindowScene.class])
-            continue;
-        for (UIWindow* window in ((UIWindowScene*)scene).windows)
-        {
-            if (![windows containsObject: window])
-                [windows addObject: window];
-        }
-    }
-    for (UIWindow* window in windows)
-    {
-        if (window.screen == UIScreen.mainScreen || window.hidden)
-            continue;
-        window.hidden = YES;
-        [hiddenWindows addObject: window];
-    }
-    NSLog(@"[SRD] 隠した ELF-MN1 のウィンドウ: %lu 個", (unsigned long)hiddenWindows.count);
-}
