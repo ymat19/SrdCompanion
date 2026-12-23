@@ -72,6 +72,11 @@ namespace SrdCompanion
         // Release ではなく Disconnect だけを呼ぶのは、通知のコールバックが Unity のフレームの外で呼ばれ、GameObject の
         // 無効化や UI の更新は次の Update に回す決まりのため。UI の更新は、前面に戻ったあとの Update で行う。
         bool disconnectedForBackground;
+        // Item 92: マイクが 0 のサンプルだけを返すときに、表示を外した時刻。外していない間は負。外している間は、画面の増減などの
+        // 知らせでつなぎ直さない。
+        float detachedForMicrophoneAt = -1;
+        // Swift が戻す指示を出さなくても、この秒で戻す。Swift の displayDetachMaxSeconds（12 秒）より長くする。
+        const float MicrophoneDetachLimitSeconds = 15;
         // Item 42: ロックの間だけ ELF-MN1 を黒一色にする。ロックは UIKit のデータ保護の通知で知る。ビルド 463 では、
         // ELF-MN1 に表示している間の電源ボタンのスリープで、willResignActive と didEnterBackground が来ず、
         // データ保護の通知だけが来た。ホーム画面への移動では、その逆だった。
@@ -181,6 +186,11 @@ namespace SrdCompanion
         async void TryConnect(string trigger)
         {
             if (SRDApplicationContext.ConnectedDeviceCount == 0 || manager.IsConnectionActive || connecting) return;
+            if (detachedForMicrophoneAt >= 0)
+            {
+                Debug.Log($"[SRD] マイクの確認のために表示を外しているので、接続しない（{trigger}）");
+                return;
+            }
             // バックグラウンドで切ったあとの画面の増減や機器の台数の知らせで、つなぎ直さない。前面に戻った Update で試す。
             if (inBackground)
             {
@@ -429,6 +439,45 @@ namespace SrdCompanion
             TryConnect($"Normal に戻せなかったあとのリトライ {failures}/{RetryDelays.Length}");
         }
 
+        // Item 92: マイクが 0 のサンプルだけを返すときに、SRD の接続と ELF-MN1 の画面のウィンドウを外す。入力の開始と SRD の接続が
+        // 重なることが原因かを、実機で確認するため。SpeechAnalyzerListener が呼ぶ。外せたら true。
+        public static bool DetachForMicrophoneCheck()
+        {
+            var self = instance;
+            if (self == null || self.inBackground || self.connecting || !self.manager.IsConnectionActive) return false;
+            // 切れなかったら、表示を変えない。IsConnectionActive が true のまま端末の画面に戻すと、TryConnect がつなぎ直さない。
+            if (!self.manager.Disconnect() || self.manager.IsConnectionActive)
+            {
+                Debug.LogWarning("[SRD] マイクの確認のために切ろうとしたが、切れなかった");
+                return false;
+            }
+            self.detachedForMicrophoneAt = Time.realtimeSinceStartup;
+            self.Release("マイクの確認のために外した");
+            SetExternalWindowsHidden(true);
+            return true;
+        }
+
+        public static void AttachAfterMicrophoneCheck()
+        {
+            if (instance != null) instance.AttachDisplay("マイクの確認が終わった");
+        }
+
+        void AttachDisplay(string trigger)
+        {
+            if (detachedForMicrophoneAt < 0) return;
+            detachedForMicrophoneAt = -1;
+            SetExternalWindowsHidden(false);
+            // バックグラウンドにいる間は、TryConnect が見送り、前面に戻った Update がつなぎ直す。
+            TryConnect(trigger);
+        }
+
+        static void SetExternalWindowsHidden(bool hidden)
+        {
+#if UNITY_IOS && !UNITY_EDITOR
+            SrdScreenDisplay_SetExternalWindowsHidden(hidden ? 1 : 0);
+#endif
+        }
+
         // Item 42: SrdScreenDisplay.mm が、通知を受けてメインキューから呼ぶ。
         // Unity のフレームの外で呼ばれるので、GameObject を有効にする処理（TryConnect）は呼ばず、次の Update に回す。
         [AOT.MonoPInvokeCallback(typeof(NoticeCallback))]
@@ -554,6 +603,9 @@ namespace SrdCompanion
                 blackForLock = false;
                 SetNormal("ロックが解除されたあと");
             }
+            if (detachedForMicrophoneAt >= 0
+                && (foregroundCheckPending || Time.realtimeSinceStartup - detachedForMicrophoneAt >= MicrophoneDetachLimitSeconds))
+                AttachDisplay("マイクの確認の時間が過ぎたか、前面に戻った");
             // 前面に戻ったときに Session が無ければ、つなぎ直す。つなげない状態（ELF-MN1 が無いなど）なら、
             // バックグラウンドで Disconnect したまま残っている「つないでいる」状態の UI を、端末の画面に戻す。
             if (!foregroundCheckPending) return;
@@ -648,6 +700,9 @@ namespace SrdCompanion
 
         [DllImport("__Internal")]
         static extern void SrdScreenDisplay_SetCallback(NoticeCallback callback);
+
+        [DllImport("__Internal")]
+        static extern void SrdScreenDisplay_SetExternalWindowsHidden(int hidden);
 
         [DllImport("__Internal")]
         static extern void SrdNativeLog_Transcribe(double fromUnix, double toUnix, NativeLogLineCallback callback);

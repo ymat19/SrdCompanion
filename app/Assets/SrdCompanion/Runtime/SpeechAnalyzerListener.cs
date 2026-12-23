@@ -825,6 +825,20 @@ namespace SrdCompanion
                             AudioSettings.Mobile.StopAudioOutput();
                         }
                         break;
+                    case "display":
+                        // Item 92。listening が false なら外し、true なら戻す。
+                        if (e.listening)
+                        {
+                            SrdDisplaySwitch.AttachAfterMicrophoneCheck();
+                        }
+                        else
+                        {
+                            var detached = SrdDisplaySwitch.DetachForMicrophoneCheck();
+#if UNITY_IOS && !UNITY_EDITOR
+                            SrdSpeech_DisplayDetached(detached ? 1 : 0);
+#endif
+                        }
+                        break;
                     case "echoDelay":
                         echoDelayMs = e.echoDelayMs;
                         break;
@@ -953,6 +967,9 @@ namespace SrdCompanion
 
         [DllImport("__Internal")]
         static extern int SrdSpeech_UseProvenInput();
+
+        [DllImport("__Internal")]
+        static extern void SrdSpeech_DisplayDetached(int detached);
 #endif
     }
 }
