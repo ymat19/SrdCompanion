@@ -6,8 +6,6 @@ import OSLog
 
 @_silgen_name("SrdXrGetDeviceState") private func srdXrGetDeviceState(_ index: UInt32) -> Int32
 @_silgen_name("SrdXrGetHeadTrackingStatus") private func srdXrGetHeadTrackingStatus(_ status: UnsafeMutablePointer<UInt32>) -> Int32
-@_silgen_name("SrdXrStartHeadTracking") private func srdXrStartHeadTracking() -> Int32
-@_silgen_name("SrdXrStopHeadTracking") private func srdXrStopHeadTracking() -> Int32
 @_silgen_name("SrdXrGetLastErrorLog") private func srdXrGetLastErrorLog(_ text: UnsafeMutablePointer<CChar>, _ capacity: UInt32) -> Int32
 @_silgen_name("SrdXrGetLoggingData") private func srdXrGetLoggingData(_ bytes: UnsafeMutablePointer<UInt8>) -> Int32
 @_silgen_name("SrdXrGetAudioVolume") private func srdXrGetAudioVolume(_ volume: UnsafeMutablePointer<UInt32>) -> Int32
@@ -28,16 +26,6 @@ enum SrdElfDevice {
     private static var lastLogging: [UInt8]?
 
     static var isConnected: Bool { srdXrGetDeviceState(0) == inUse }
-
-    static func stopHeadTracking() -> String {
-        guard isConnected else { return "接続していない" }
-        return "結果 \(srdXrStopHeadTracking())"
-    }
-
-    static func startHeadTracking() -> String {
-        guard isConnected else { return "接続していない" }
-        return "結果 \(srdXrStartHeadTracking())"
-    }
 
     // 音量を変えないので、返答の声の大きさは変わらない。
     static func rewriteVolume() -> String {

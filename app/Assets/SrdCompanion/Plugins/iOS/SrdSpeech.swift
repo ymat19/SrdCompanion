@@ -224,6 +224,12 @@ final class SrdSpeech: @unchecked Sendable {
     private static let inputUnitStartFailingLimitSeconds: TimeInterval = 2
     // 起動してから、RemoteIO の音声が 1 度でも来たか。来ていなければ、動いているのに音声が来ない開始 1 回で AVAudioEngine に切り替える。
     private var inputUnitDelivered = false
+    // RemoteIO は 0 のサンプルだけを返し、AVAudioEngine では音が入ったときに、AVAudioEngine で最後に音が入った時刻。値がある間は、
+    // アプリに戻っても RemoteIO から試し直さない。保存しないのは、起動し直したときに、RemoteIO が直っているかを確認するため。
+    private var preferredEngineSoundAt: TimeInterval?
+    // AVAudioEngine で音が入らない状態がこの秒だけ続いたら、理由を問わず RemoteIO に戻す。接続した直後に、0 が約 1.7 秒続いてから
+    // 音が入った回があるので、それより長くする。
+    private static let preferredEngineLimitSeconds: TimeInterval = 3
     // waitForUSBInput が待ち始めた時刻と、USBAudio を入力に指定した回数と時刻。切り替わるまで、この秒数おきに指定する。
     private var usbWaitStartedAt: TimeInterval?
     private var usbRequests = 0
@@ -711,7 +717,7 @@ final class SrdSpeech: @unchecked Sendable {
     ]
     // 0 番のあとは、progress.start の操作から順に試す。
     private static func zeroStep(at progress: ZeroProgress) -> ZeroStep {
-        progress.tried == 0 ? zeroSteps[0] : zeroSteps[1 + (progress.start + progress.tried - 1) % (zeroSteps.count - 1)]
+        progress.engineTried ? zeroSteps[1 + (progress.start + progress.tried) % (zeroSteps.count - 1)] : zeroSteps[0]
     }
 
     // 0 のまますべて試し終えたあと、最初から試し直すまでの秒。やめたままにすると、フォアグラウンドに戻すか挿し直すまで、何もしない。
@@ -728,6 +734,8 @@ final class SrdSpeech: @unchecked Sendable {
     // 音が戻るたびに、始める操作を 1 つずらす。
     private struct ZeroProgress {
         var start: Int
+        // 0 番の操作を試したか。tried に含めないのは、0 番が無かったビルド（697）が保存した続きからでも、0 番を先に試すため。
+        var engineTried: Bool
         var tried: Int
         // openModes のどこまで試したか。
         var opened: Int
@@ -735,15 +743,18 @@ final class SrdSpeech: @unchecked Sendable {
         // 最後に確認した入力が、0 のサンプルだけだったか。
         var zero: Bool
 
+        var roundFinished: Bool { engineTried && tried >= SrdSpeech.zeroSteps.count - 1 }
+
         static func load() -> ZeroProgress {
             let defaults = UserDefaults.standard
-            return ZeroProgress(start: defaults.integer(forKey: "SrdSpeech.zeroStart"), tried: defaults.integer(forKey: "SrdSpeech.zeroTried"),
+            return ZeroProgress(start: defaults.integer(forKey: "SrdSpeech.zeroStart"), engineTried: defaults.bool(forKey: "SrdSpeech.zeroEngineTried"), tried: defaults.integer(forKey: "SrdSpeech.zeroTried"),
                                 opened: defaults.integer(forKey: "SrdSpeech.zeroOpened"), exited: defaults.bool(forKey: "SrdSpeech.zeroExited"), zero: defaults.bool(forKey: "SrdSpeech.zeroOngoing"))
         }
 
         func save() {
             let defaults = UserDefaults.standard
             defaults.set(start, forKey: "SrdSpeech.zeroStart")
+            defaults.set(engineTried, forKey: "SrdSpeech.zeroEngineTried")
             defaults.set(tried, forKey: "SrdSpeech.zeroTried")
             defaults.set(opened, forKey: "SrdSpeech.zeroOpened")
             defaults.set(exited, forKey: "SrdSpeech.zeroExited")
@@ -940,6 +951,7 @@ final class SrdSpeech: @unchecked Sendable {
             await MainActor.run {
                 finishStalledInputCheck()
                 superviseInput()
+                leaveSilentEngine()
                 reportFirstOpen()
                 reopenInputIfZero()
                 advanceTrial()
@@ -1365,8 +1377,30 @@ final class SrdSpeech: @unchecked Sendable {
 
     private func resetInputUnitProblems() {
         inputUnitGivenUp = false
+        preferredEngineSoundAt = nil
         inputUnitSilentStarts = 0
         inputUnitStartFailingSince = nil
+    }
+
+    // 250 ms ごとに、メインスレッドで呼ぶ。superviseInput の回復を待たないのは、始まるまで 10 秒かかるため。
+    private func leaveSilentEngine() {
+        guard let soundAt = preferredEngineSoundAt else { return }
+        let session = AVAudioSession.sharedInstance()
+        let now = ProcessInfo.processInfo.systemUptime
+        lock.lock()
+        let sounds = zeroInputSeconds == 0 && now - lastInputAt < 1
+        lock.unlock()
+        // 入力を開かないのが正しい間は、数えない。
+        let waits = UIApplication.shared.applicationState != .active || interruption != .none || audioIdle || trial != nil || waitsForDisplay(session)
+        if sounds || waits {
+            preferredEngineSoundAt = now
+            return
+        }
+        guard now - soundAt >= Self.preferredEngineLimitSeconds else { return }
+        closeInput(session)
+        resetInputUnitProblems()
+        engineHoldUntil = now + Self.inputRestartDelaySeconds
+        emit("inputCheck", "AVAudioEngine で音が \(Self.seconds(now - soundAt)) 秒入らないので、RemoteIO に戻す: \(Self.describe(session))")
     }
 
     private func beginInputCheck(_ label: String) {
@@ -1461,6 +1495,7 @@ final class SrdSpeech: @unchecked Sendable {
             if progress.tried > 0 || progress.opened > 0 {
                 progress.start = (progress.start + 1) % (Self.zeroSteps.count - 1)
             }
+            progress.engineTried = false
             progress.tried = 0
             progress.opened = 0
             progress.exited = false
@@ -1510,7 +1545,7 @@ final class SrdSpeech: @unchecked Sendable {
         guard !voiceActive else { return }
         var progress = ZeroProgress.load()
         let before = progress
-        guard progress.tried < Self.zeroSteps.count else {
+        guard !progress.roundFinished else {
             if zeroRoundFinishedAt == nil {
                 emit("zeroTrial", "使用中に行う操作をすべて試しても、0 のサンプルだけが来る。\(Int(Self.zeroRoundIntervalSeconds)) 秒後に、最初から試す")
             }
@@ -1519,13 +1554,18 @@ final class SrdSpeech: @unchecked Sendable {
             if now - finishedAt >= Self.zeroRoundIntervalSeconds {
                 zeroRoundFinishedAt = nil
                 progress.start = (progress.start + 1) % (Self.zeroSteps.count - 1)
+                progress.engineTried = false
                 progress.tried = 0
                 progress.save()
             }
             return
         }
         let step = Self.zeroStep(at: progress)
-        progress.tried += 1
+        if progress.engineTried {
+            progress.tried += 1
+        } else {
+            progress.engineTried = true
+        }
         // 途中でアプリが終了しても、次の起動で同じ操作を繰り返さないよう、始める前に保存する。
         progress.save()
         startTrial(step, before, session, now)
@@ -1747,6 +1787,9 @@ final class SrdSpeech: @unchecked Sendable {
         let method = trial.probe?.note ?? (inputUnit != nil ? "RemoteIO" : "AVAudioEngine")
         emit("zeroTrial", "操作の結果: \(trial.step.title): \(result)。最初の音まで \(first)、音が続いた長さ \(Self.seconds(meter.longestSound)) 秒、聞いた長さ \(Self.seconds(meter.seconds)) 秒、peak \(Self.peakDb(meter.peak)) dB、途中の画面と経路の変更 \(routeChangeCount - trial.routeChanges) 回、USB の再接続 \(replugged)、方式 \(method)\(trial.applied.isEmpty ? "" : "、\(trial.applied)"): \(route)")
 
+        if keeps, trial.step.usesEngine, replugged != "あり" {
+            preferredEngineSoundAt = now
+        }
         if !keeps {
             trial.undo?()
             // ほかの操作の結果を、同じ方式で比べるため、RemoteIO に戻す。
@@ -1785,6 +1828,8 @@ final class SrdSpeech: @unchecked Sendable {
         // 1 回しか出さないので、ELF-MN1 の状態を読めるようになるまで待つ。
         guard sounds, !voiceActive, Self.usbAudioAvailable(session) else { return }
         soundStateLogged = true
+        // SRD の接続は入力を開いたあとに済むので、開いた時点ではなく、ここで覚える。
+        Self.rememberElfInput(session)
         logInputState("音があるとき", session, sound: true)
     }
 
@@ -1820,7 +1865,7 @@ final class SrdSpeech: @unchecked Sendable {
             let quiet = !defaults.bool(forKey: Self.quietOpenKey)
             defaults.set(quiet, forKey: Self.quietOpenKey)
             nextOpenMode = quiet ? .settled : .normal
-        } else if progress.opened >= Self.openModes.count, progress.tried >= Self.zeroSteps.count, !progress.exited {
+        } else if progress.opened >= Self.openModes.count, progress.roundFinished, !progress.exited {
             progress.exited = true
             nextOpenMode = .exit
         } else {
@@ -1831,10 +1876,7 @@ final class SrdSpeech: @unchecked Sendable {
         zeroStateSaved = progress.zero
         holdsDisplay = nextOpenMode?.holdsDisplay ?? false
         displayHeldAt = nil
-        if nextOpenMode == .withoutConnection {
-            // SrdDisplaySwitch が、このあとで接続を閉じる。つなぎ直すと、SRD プラグインが視線認識を始める。
-            emit("session", "視線認識の停止: \(SrdElfDevice.stopHeadTracking())")
-        }
+        // 視線認識を止める命令を、ここでは送らない。SRD プラグインの切断が送るうえに、応答を待つ間、切断の開始が遅れるため。
     }
 
     private func beginFirstOpen(_ trigger: String) {
@@ -1879,11 +1921,17 @@ final class SrdSpeech: @unchecked Sendable {
         guard let firstOpen else { return }
         self.firstOpen = nil
         emit("inputCheck", "最初の入力の結果: \(result)。開き方: \(firstOpen.mode.rawValue)。\(firstOpen.previous): \(Self.describe(AVAudioSession.sharedInstance()))")
-        if firstOpen.mode == .exit, zero, holdsDisplay, Self.usbAudioAvailable(AVAudioSession.sharedInstance()) {
+        if firstOpen.mode == .exit, zero, holdsDisplay, Self.usesElfInput(AVAudioSession.sharedInstance()) {
             exitAt = ProcessInfo.processInfo.systemUptime + Self.exitDelaySeconds
             UserDefaults.standard.set("\(Self.exitPrefix)（\(exitState())）", forKey: Self.lastExitKey)
             emit("zeroTrial", "操作を始める: \(firstOpen.mode.rawValue)。\(Int(Self.exitDelaySeconds)) 秒後に終了する。結果は、次の起動の「最初の入力の結果」に出す")
             return
+        }
+        if firstOpen.mode == .exit {
+            // 終了しなかったので、次にアプリを開くときにやり直す。
+            var progress = ZeroProgress.load()
+            progress.exited = false
+            progress.save()
         }
         releaseDisplay(result)
     }
@@ -1946,10 +1994,6 @@ final class SrdSpeech: @unchecked Sendable {
         displayHeldAt = nil
         guard holdsDisplay else { return }
         holdsDisplay = false
-        // アプリを離れるときに接続を閉じられなかった場合は、つなぎ直しが起きないので、止めた視線認識をここで戻す。
-        if SrdElfDevice.isConnected {
-            emit("session", "視線認識の再開: \(SrdElfDevice.startHeadTracking())")
-        }
         emit("display", "ELF-MN1 への接続を始めてよい（\(reason)）")
     }
 
@@ -2075,10 +2119,21 @@ final class SrdSpeech: @unchecked Sendable {
         session.availableInputs?.contains { $0.portType == .usbAudio } ?? false
     }
 
-    // VoiceRoute.elf で判断しないのは、ELF-MN1 のマイクと内蔵スピーカーの経路でも、0 のサンプルが来たため。外部の画面でも判断するのは、
-    // connectionID を読めないことがあるため。
+    // VoiceRoute.elf で判断しないのは、ELF-MN1 のマイクと内蔵スピーカーの経路でも、0 のサンプルが来たため。外部の画面と、前に覚えた
+    // 入力の uid でも判断するのは、connectionID を読めないことがあるため。
     private static func usesElfInput(_ session: AVAudioSession) -> Bool {
-        session.currentRoute.inputs.contains { $0.portType == .usbAudio } && (SrdElfDevice.connectionID != nil || UIScreen.screens.count >= 2)
+        rememberElfInput(session)
+        guard let input = session.currentRoute.inputs.first(where: { $0.portType == .usbAudio }) else { return false }
+        return SrdElfDevice.connectionID != nil || UIScreen.screens.count >= 2 || input.uid == UserDefaults.standard.string(forKey: elfInputKey)
+    }
+
+    private static let elfInputKey = "SrdSpeech.elfInputUID"
+
+    // 外部の画面だけでは覚えない。ELF-MN1 ではない画面と USB のマイクを、ELF-MN1 として覚えるため。uid はログに出さない。
+    private static func rememberElfInput(_ session: AVAudioSession) {
+        let inputs = session.availableInputs?.filter { $0.portType == .usbAudio } ?? []
+        guard inputs.count == 1, SrdElfDevice.connectionID != nil || SrdElfDevice.isConnected else { return }
+        UserDefaults.standard.set(inputs[0].uid, forKey: elfInputKey)
     }
 
     // いまの経路。settled は入力も出力も 1 つ以上あること。kind は試す経路のどれに当たるか（どれでもなければ nil）。
@@ -2214,7 +2269,10 @@ final class SrdSpeech: @unchecked Sendable {
                 }
                 // RemoteIO から試し直すのは、起動してから 1 度は音声が来ていて、いま AVAudioEngine が動いていないときだけ。毎回試すと、
                 // RemoteIO が動かない端末で、フォアグラウンドに戻るたびに約 2 秒聞き取れない。
-                if self.inputUnitDelivered, !self.engine.isRunning {
+                if self.preferredEngineSoundAt != nil {
+                    self.preferredEngineSoundAt = ProcessInfo.processInfo.systemUptime
+                    self.emit("inputCheck", "RemoteIO は 0 のサンプルだけだったので、AVAudioEngine のまま開く")
+                } else if self.inputUnitDelivered, !self.engine.isRunning {
                     self.resetInputUnitProblems()
                 }
                 // 有効にできなければ、restartEngineIfStopped がリトライする。
