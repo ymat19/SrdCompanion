@@ -12,7 +12,7 @@
 
 --backend には、アプリが接続するバックエンドの URL を渡す。オーナーが話す前に、応答しないことを検出する。
 """
-import argparse, concurrent.futures, datetime, fnmatch, http.client, json, os, pathlib, re, shutil, socket, subprocess, sys, tempfile, time, urllib.error, urllib.request
+import argparse, concurrent.futures, datetime, fnmatch, http.client, json, os, pathlib, re, shutil, socket, subprocess, sys, tempfile, time, urllib.error, urllib.parse, urllib.request
 
 ROOT = pathlib.Path(__file__).resolve().parents[3]
 SELF = ".github/scripts/ios/device-health.py"
@@ -123,6 +123,9 @@ INGESTION_LIMIT_SECONDS = 600
 MARK = "【実機の自動集計】"
 UNREACHABLE = "バックエンドに、このマシンから接続できない: {}。アプリも、返答を受け取れない。ホスト、コンテナ、ネットワークを調べる"
 UNABLE = "バックエンドに接続はできるが、返答を出せない: {}。ネットワークではなく、ホストで動くコンテナを調べる"
+# App Store Connect の結果を使い回す時間と、読めないときに前の結果を使い続ける時間。
+BUILDS_FRESH = datetime.timedelta(minutes=15)
+BUILDS_LIMIT = datetime.timedelta(hours=1)
 STARTUP = "バックエンドの起動時の確認が失敗した: {}。起動し直すまで残る結果なので、いま返答が動くかは、返答の結果とバックエンドのログで判断する"
 # 返答の本文が「直った」と書いていても、読む人が、実機の結果と区別できるようにする。
 CLOSE = "「直った」とあっても、実機の結果はこの行だけ。"
@@ -241,9 +244,62 @@ def deploys():
     return sorted((r for r in runs if "アップロードなし" not in r["displayTitle"]), key=lambda r: r["number"])
 
 
-def available_builds(runs):
-    """TestFlight で使えるようになったビルド（番号, SHA）。main へのプッシュではなく、アップロードの完了を基準にする。"""
+def finished_builds(runs):
+    """デプロイが成功したビルド（番号, SHA）。main へのプッシュではなく、アップロードの完了を基準にする。"""
     return [(r["number"] + RUN_NUMBER_OFFSET, r["headSha"]) for r in runs if r["conclusion"] == "success"]
+
+
+def print_usable_builds():
+    """App Store Connect で、期限切れでないビルドの番号を出す。PyJWT とシークレットを付けて、usable_builds が別のプロセスで呼ぶ。"""
+    import jwt
+    now = int(time.time())
+    token = jwt.encode({"iss": os.environ["ASC_ISSUER_ID"], "iat": now, "exp": now + 300, "aud": "appstoreconnect-v1"},
+                       os.environ["ASC_KEY_P8"], algorithm="ES256", headers={"kid": os.environ["ASC_KEY_ID"], "typ": "JWT"})
+
+    def get(path, **params):
+        request = urllib.request.Request(f"https://api.appstoreconnect.apple.com/v1/{path}?{urllib.parse.urlencode(params)}", headers={"Authorization": f"Bearer {token}"})
+        with urllib.request.urlopen(request, timeout=8) as response:
+            return json.load(response)["data"]
+
+    bundle = re.search(r"^BUNDLE_ID=(.+)$", (ROOT / ".github/scripts/ios/config.env").read_text(), re.M)[1]
+    app = get("apps", **{"filter[bundleId]": bundle})[0]["id"]
+    builds = [b["attributes"] for b in get("builds", **{"filter[app]": app, "sort": "-uploadedDate", "limit": 200, "fields[builds]": "version,expired,processingState"})]
+    print(json.dumps([int(b["version"]) for b in builds if b["processingState"] == "VALID" and not b["expired"]]))
+    return 0
+
+
+def read_usable_builds():
+    refs = dict(re.findall(r"^(ASC_\w+)=(op://\S+)$", (ROOT / "secrets.op.env").read_text(), re.M))
+    token = (pathlib.Path.home() / ".config/op/srdcompanion-service-account-token").read_text().strip()
+    # op run は、環境変数の op:// の参照を値に替えて、コマンドにだけ渡す。値は、このプロセスにもファイルにも残らない。
+    return json.loads(run("mise", "exec", "--", "op", "run", "--", "uv", "run", "-q", "--no-project", "--no-python-downloads",
+                          "--with-requirements", ".github/scripts/ios/asc-requirements.txt", "python", "-I", SELF, "usable-builds",
+                          timeout=20, env={**os.environ, **refs, "OP_SERVICE_ACCOUNT_TOKEN": token}))
+
+
+def usable_builds(newest):
+    """TestFlight で使えるビルドの番号。成功した run だけで判断すると、不具合のために期限切れにしたビルドを、最新として案内する。
+
+    毎回読まないのは、1Password の読み取りに 1 日 1,000 回の上限があり、見張りだけで 288 回動くため。新しいビルドが増えたら、すぐ読む。"""
+    path = pathlib.Path(git("rev-parse", "--path-format=absolute", "--git-common-dir").strip()) / "device-health" / "builds.json"
+    now = datetime.datetime.now(datetime.timezone.utc)
+    try:
+        saved = json.loads(path.read_text())
+        age, builds = now - datetime.datetime.fromisoformat(saved["at"]), {int(b) for b in saved["usable"]}
+        known_newest = saved["newest"] == newest
+    except (OSError, ValueError, AttributeError, TypeError, LookupError):
+        age, builds, known_newest = datetime.timedelta.max, set(), False
+    if known_newest and age < BUILDS_FRESH:
+        return builds
+    try:
+        builds = set(read_usable_builds())
+    except (OSError, ValueError, subprocess.SubprocessError) as e:
+        if known_newest and age < BUILDS_LIMIT:
+            return builds
+        raise RuntimeError(f"App Store Connect から、期限切れのビルドを読めない（{type(e).__name__}）") from None
+    path.parent.mkdir(exist_ok=True)
+    replace(path, {"at": now.isoformat(), "newest": newest, "usable": sorted(builds)})
+    return builds
 
 
 def stuck_deploys(runs):
@@ -359,6 +415,8 @@ def collect(backend=None):
     target_starts = [s for s in starts if s["device"].startswith(TARGET)]
     if not target_starts:
         raise RuntimeError(f"{TARGET} の起動の行が、14 日の間に 1 行も無い")
+    # デプロイの確認が終わる前に開いたビルドを、期限切れとみなさないよう、開いたビルドも含めた最大の番号で読み直しを判断する。
+    usable = usable_builds(max(b for b, _ in [*finished_builds(runs), (target_starts[-1]["build"], "")]))
     rows = []
     for at, text, _ in health_rows:
         if m := LINE.match(text):
@@ -376,7 +434,7 @@ def collect(backend=None):
         r["place"] = place(r)
         # 文字数を出さない古いビルドの「発話の受け渡し」は、会話を始めないのが正しい発話も数える（708 で起きた）。
         r["weak"] = not r["ok"] and (r["name"] in WEAK or r["name"] == "turnDelivery" and "文字" not in r["detail"])
-    return judge(target_starts, starts, rows, alive, runs, down, startup)
+    return judge(target_starts, starts, rows, alive, runs, usable, down, startup)
 
 
 def place(row):
@@ -387,8 +445,9 @@ def place(row):
     return f"{row['device']}（{'内蔵マイク' if route == '内蔵' else 'ELF-MN1 以外の機器'}）"
 
 
-def judge(target_starts, starts, rows, alive, runs, down, startup):
-    builds = available_builds(runs)
+def judge(target_starts, starts, rows, alive, runs, usable, down, startup):
+    finished = finished_builds(runs)
+    builds = [b for b in finished if b[0] in usable]
     opened = target_starts[-1]
     device = opened["device"]
     until = builds[-1] if builds else (opened["build"], opened["sha"])
@@ -396,8 +455,13 @@ def judge(target_starts, starts, rows, alive, runs, down, startup):
     if opened["build"] > until[0]:
         until = (opened["build"], opened["sha"])
     unopened = [b for b, _ in builds if b > opened["build"]]
+    withdrawn = [str(b) for b, _ in finished if b > until[0]]
+    # 使えるビルドがどれも開いたビルドより古く、開いたビルドも期限切れなら、「TestFlight の最新」と書かない。
+    expired = until[0] not in usable
     out = [f"{device} で最後に開いたビルド: {opened['build']}（{opened['sha']}、{opened['at'].astimezone():%m-%d %H:%M}）",
-           f"TestFlight で使えるビルド: {until[0]}（{until[1][:7]}）" + (f"。まだ開いていないビルドが {len(unopened)} つある" if unopened else "")]
+           (f"iPad にある {until[0]} は、期限切れになっている。TestFlight で使える最新のビルドは、{builds[-1][0] if builds else '無い'}" if expired else f"TestFlight で使えるビルド: {until[0]}（{until[1][:7]}）") + (f"。まだ開いていないビルドが {len(unopened)} つある" if unopened else "")]
+    if withdrawn:
+        out.append(f"{'、'.join(withdrawn)} は、期限切れにしたか処理中なので、TestFlight で使えない。そこで加わった変更も、オーナーは使えない")
     broken, pending, missing = [], [], []
     if down:
         out.append(down)
@@ -510,14 +574,14 @@ def judge(target_starts, starts, rows, alive, runs, down, startup):
         out += [f"- 信号の無い変更（ビルド {older[-1]['build']} のあと）: 画面や動きを見て確認する", *(f"  {c}" for c in loose[:15])]
         out += [f"  ほか {len(loose) - 15} 件"] if len(loose) > 15 else []
     elsewhere = list(dict.fromkeys(SIGNALS[b["name"].split()[-1]] for b in broken if b["name"] not in (*SIGNALS, "voiceRoute", "backend") and b["build"] == until[0]))
-    notes = [f"{until[0]} より後の変更は、まだ使えない。"] * bool(stuck) + [f"画面の変更 {len(loose)} 件は、見て確認する。"] * bool(loose)
+    notes = [f"{until[0]} より後の変更は、まだ使えない。"] * bool(stuck or withdrawn) + [f"画面の変更 {len(loose)} 件は、見て確認する。"] * bool(loose)
     return {"opened": opened["build"], "available": until[0], "broken": broken, "pending": pending, "missing": missing, "stuck": len(stuck),
             "startup": startup, "unstable": unstable, "stopped": f"{opened['build']} {stopped_at:%Y-%m-%dT%H:%M:%S}" if stopped_at else None,
-            "line": line(until[0], results, opened["build"] < until[0], has_health and not latest and not closed, lost and opened["build"] == until[0], bool(missing or stopped_at), elsewhere, notes, bool(down)),
-            "short": short(until[0], results["microphone"]), "text": "\n".join(out)}
+            "line": line(until[0], results, opened["build"] < until[0], has_health and not latest and not closed, lost and opened["build"] == until[0], bool(missing or stopped_at), elsewhere, notes, bool(down), expired),
+            "short": short(until[0], results["microphone"], expired), "text": "\n".join(out)}
 
 
-def line(latest, results, unopened, empty, lost, stopped, elsewhere, notes, down):
+def line(latest, results, unopened, empty, lost, stopped, elsewhere, notes, down, expired=False):
     """SrdDev の返答の末尾に、そのまま付ける 1 行。結果は、TestFlight で使える最新のビルドのものだけを書き、前のビルドの失敗は、
     前のビルドの番号を付けて別の文にする。混ぜると、「前のビルドで失敗し、最新のビルドで直った」と読まれるため（review-3.md）。
 
@@ -528,24 +592,25 @@ def line(latest, results, unopened, empty, lost, stopped, elsewhere, notes, down
     unverified = [n for n, r in results.items() if r["state"] == "unverified"]
     before = {n: results[n]["before"] for n in unverified if results[n]["before"]}
     old = max(before.values(), default=None)
+    name = f"iPad にある期限切れの {latest}" if expired else f"TestFlight の最新 {latest}"
     if unopened:
         parts = [f"TestFlight の最新 {latest} は、まだ iPad で動かしていない。" + (MIC_UNVERIFIED if "microphone" in unverified else "")]
     elif empty:
-        parts = [f"TestFlight の最新 {latest} は、最後に開いたとき、動作の結果が 1 件も無い。"]
+        parts = [f"{name} は、最後に開いたとき、動作の結果が 1 件も無い。"]
     elif ng or fallback:
-        parts = [f"TestFlight の最新 {latest} では、" + "、".join([f"{some(ng)}が動いていない"] * bool(ng) + [f"{some(fallback)}は前の方式で動いた"] * bool(fallback)) + "。"]
+        parts = [f"{name} では、" + "、".join([f"{some(ng)}が動いていない"] * bool(ng) + [f"{some(fallback)}は前の方式で動いた"] * bool(fallback)) + "。"]
         verified = len(results) > len(ng) + len(fallback) + len(unverified)
         parts += [f"{some([SIGNALS[n] for n in unverified])}は未確認。" if verified else "ほかの機能は未確認。"] if unverified else []
     elif len(unverified) == len(results):
-        parts = [f"TestFlight の最新 {latest} では、どの機能も未確認。"]
+        parts = [f"{name} では、どの機能も未確認。"]
     elif unverified:
-        parts = [f"TestFlight の最新 {latest} では、{some([SIGNALS[n] for n in unverified])}が未確認。"]
+        parts = [f"{name} では、{some([SIGNALS[n] for n in unverified])}が未確認。"]
     else:
-        parts = [f"TestFlight の最新 {latest} で、{len(results)} つの機能が動いた。"]
+        parts = [f"{name} で、{len(results)} つの機能が動いた。"]
     rest = []
     if lost and not unopened:
-        rest = [part.replace(f"TestFlight の最新 {latest} では、", "") for part in parts]
-        parts = [f"TestFlight の最新 {latest} では、声が ELF-MN1 から出ていない。"]
+        rest = [part.replace(f"{name} では、", "") for part in parts]
+        parts = [f"{name} では、声が ELF-MN1 から出ていない。"]
     if down:
         # ほかの文で文字数が埋まっても、返答が出ないことは省かない。
         rest = parts[1:] + rest
@@ -574,10 +639,10 @@ def line(latest, results, unopened, empty, lost, stopped, elsewhere, notes, down
     return f"{MARK}{''.join(parts)}{CLOSE}"
 
 
-def short(latest, microphone):
+def short(latest, microphone, expired=False):
     """--note のように、line が入らない場所に付ける。"""
     state = {"ok": "動いた", "fallback": "前の方式で動いた", "ng": "動いていない", "unverified": "未確認"}[microphone["state"]]
-    return f"{MARK}最新 {latest} のマイクは、実機で{'動かないときがあった' if microphone['unstable'] else state}。"
+    return f"{MARK}{'期限切れの' if expired else '最新'} {latest} のマイクは、実機で{'動かないときがあった' if microphone['unstable'] else state}。"
 
 
 def some(labels):
@@ -683,12 +748,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("check")
+    sub.add_parser("usable-builds", help="report と wake が内部で使う")
     reporter, waker = sub.add_parser("report"), sub.add_parser("wake")
     reporter.add_argument("--json", action="store_true")
     waker.add_argument("state")
     for p in (reporter, waker):
         p.add_argument("--backend")
     args = parser.parse_args()
+    if args.command == "usable-builds":
+        return print_usable_builds()
     return check() if args.command == "check" else report(args.json, args.backend) if args.command == "report" else wake(args.state, args.backend)
 
 
