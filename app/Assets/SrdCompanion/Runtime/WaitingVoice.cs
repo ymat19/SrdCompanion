@@ -112,8 +112,9 @@ namespace SrdCompanion
                 if (voice.Waiting) voice.Stop();
                 return;
             }
-            // 取り消した前の会話が、次の会話の途中で Status を Finalizing にすることがあるので、終わりとはみなさない。
-            if (status == DialogProcessor.DialogStatus.Finalizing) return;
+            // 返答を待つ間に利用者が話し直すと、取り消した前の会話が、次の会話の途中で Status を Finalizing にし、次の文が届くまで
+            // 戻らない。文がまだ届いていなければ、返答を待っているとみなす。
+            if (status == DialogProcessor.DialogStatus.Finalizing && parsed > 0) return;
             // 届いた文を合成しているか、話している。
             if (parsed > shown) return;
             if (Time.realtimeSinceStartup < nextAt) return;

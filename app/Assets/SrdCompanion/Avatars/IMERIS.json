@@ -586,6 +586,34 @@
       "name": "listen",
       "clip": "Assets/AnimeGirlIdleAnimations/Animations/01_Idles/AGIA_Idle_concern_01_right_hand_front.fbx",
       "layer": false
+    },
+    {
+      "name": "giggle",
+      "clip": "Assets/AnimeGirlIdleAnimations/Animations/02_Layers/AGIA_Layer_laugh_down_01.fbx",
+      "layer": true,
+      "releaseLookAt": true
+    },
+    {
+      "name": "pout",
+      "clip": "Assets/AnimeGirlIdleAnimations/Animations/02_Layers/AGIA_Layer_look_away_angry_01.fbx",
+      "layer": true,
+      "releaseLookAt": true
+    },
+    {
+      "name": "fidget",
+      "clip": "Assets/AnimeGirlIdleAnimations/Animations/02_Layers/AGIA_Layer_swing_body_01.fbx",
+      "layer": true,
+      "releaseLookAt": true
+    },
+    {
+      "name": "shrug",
+      "clip": "Assets/AnimeGirlIdleAnimations/Animations/01_Idles/AGIA_Idle_what_01.fbx",
+      "layer": false
+    },
+    {
+      "name": "slump",
+      "clip": "Assets/AnimeGirlIdleAnimations/Animations/01_Idles/AGIA_Idle_fedup_01_slouching.fbx",
+      "layer": false
     }
   ],
   "groundWithHead": ["Body"],
