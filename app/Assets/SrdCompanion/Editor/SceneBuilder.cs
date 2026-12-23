@@ -545,6 +545,11 @@ namespace SrdCompanion.Editor
             cabin.SetParent(room.transform, false);
             WarmMaterials(room);
             KeepBedroomOnly(shellObject, cabin);
+            static Renderer[] Renderers(Transform parent, params string[] names) => names.SelectMany(n => parent.Find(n).GetComponentsInChildren<Renderer>(true)).ToArray();
+            RoomPropMerge.Merge(GeneratedDirectory, "WallProps", Renderers(cabin, "WallShelf", "Pothos", "PictureMountain", "PictureLeaf"));
+            // 灯りの強さに合わせて光らせるランプ（RoomFaces.lampSource）を先頭にする。ほかの小物は、発光のテクスチャが黒なので光らない。
+            RoomPropMerge.Merge(GeneratedDirectory, "BedsideProps", Renderers(bedside, LampProp, "Mug", "Books"));
+            RoomPropMerge.Merge(GeneratedDirectory, "BedsideTable", Renderers(bedside, "PFB_BedsideTable"));
             var (windowSky, windowSkies) = AddWindowSky(cabin);
             AttachFades(shellObject, cabin, bed);
             Set(room,
@@ -674,15 +679,7 @@ namespace SrdCompanion.Editor
 
         static void TrimShell(MeshFilter filter)
         {
-            var source = filter.sharedMesh;
-            var path = AssetDatabase.GetAssetPath(source);
-            // FBX のメッシュは、Read/Write が切れていると、頂点を読めない。
-            if (!source.isReadable && AssetImporter.GetAtPath(path) is ModelImporter importer)
-            {
-                importer.isReadable = true;
-                importer.SaveAndReimport();
-                source = AssetDatabase.LoadAllAssetsAtPath(path).OfType<Mesh>().First(m => m.name == source.name);
-            }
+            var source = RoomPropMerge.ReadableMesh(filter.sharedMesh);
             var vertices = source.vertices;
             var trimmed = UnityEngine.Object.Instantiate(source);
             trimmed.name = "CabinShell";
@@ -853,6 +850,7 @@ namespace SrdCompanion.Editor
             Grid(BedroomLeft - BedroomReach, BedroomRight + BedroomReach, BedroomWallInnerZ - BedroomReach, BedroomWallInnerZ - BedroomWallBehind + BedroomOverlap, BedroomFloorTile, BedroomFloorUv, Vector2.zero, false,
                 (x, z) => new Vector3(x, BedroomFloorY - BedroomFloorBelow, z), Vector3.up, behindTriangles, true);
             created.Add(Child("CabinFloorBehind", Build("CabinFloorBehind", behindTriangles, empty), false));
+            foreach (var part in created.Append(shellObject)) DropEmptySubmeshes(part);
             bedroomCount++;
             // 寝室の外の子（隣の部屋の物、側壁に付いた物、天井の照明、手前の扉）は描かない。窓のカーテンは、寝室の奥の壁の中なので残る。
             var hidden = 0;
@@ -867,36 +865,49 @@ namespace SrdCompanion.Editor
         }
 
 
+        // 三角形の無いサブメッシュも、Unity は光の数だけ描くので、マテリアルと一緒に外す。
+        static void DropEmptySubmeshes(GameObject part)
+        {
+            var mesh = part.GetComponent<MeshFilter>().sharedMesh;
+            var renderer = part.GetComponent<MeshRenderer>();
+            var used = Enumerable.Range(0, mesh.subMeshCount).Where(i => mesh.GetIndexCount(i) > 0).ToArray();
+            var triangles = used.Select(i => mesh.GetTriangles(i)).ToArray();
+            renderer.sharedMaterials = used.Select(i => renderer.sharedMaterials[i]).ToArray();
+            for (var i = 0; i < used.Length; i++) mesh.SetTriangles(triangles[i], i);
+            mesh.subMeshCount = used.Length;
+            EditorUtility.SetDirty(mesh);
+        }
+
         static readonly string[] WallProps = { "Picture", StringLightsProp, "WallShelf", "Pothos" };
 
         // 壁と家具の Renderer に、フェード用の CabinFade を付ける。Fade モードの材質の複製は、材質アセットとして作る。実行時に作ると、
         // プレイヤーのビルドで、Standard シェーダーの _ALPHABLEND_ON の種類（variant）が含まれない。壁は、寝室の外へ続けた床と、壁の裏の床を除く。
         static void AttachFades(GameObject shellObject, Transform cabin, GameObject bed)
         {
-            var fadeMaterials = new System.Collections.Generic.Dictionary<Material, Material>();
-            Material FadeOf(Material source)
+            var fadeMaterials = new System.Collections.Generic.Dictionary<(Material, bool), Material>();
+            Material FadeOf(Material source, bool writeDepth)
             {
-                if (fadeMaterials.TryGetValue(source, out var existing)) return existing;
+                if (fadeMaterials.TryGetValue((source, writeDepth), out var existing)) return existing;
                 var copy = new Material(source) { name = source.name + "_Fade" + fadeMaterials.Count };
                 // Standard シェーダーの Fade モード（StandardShaderGUI の SetupMaterialWithBlendMode の Fade と同じ設定）。
                 copy.SetFloat("_Mode", 2f);
                 copy.SetOverrideTag("RenderType", "Transparent");
                 copy.SetInt("_SrcBlend", (int)UnityEngine.Rendering.BlendMode.SrcAlpha);
                 copy.SetInt("_DstBlend", (int)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
-                copy.SetInt("_ZWrite", 0);
+                copy.SetInt("_ZWrite", writeDepth ? 1 : 0);
                 copy.DisableKeyword("_ALPHATEST_ON");
                 copy.EnableKeyword("_ALPHABLEND_ON");
                 copy.DisableKeyword("_ALPHAPREMULTIPLY_ON");
                 copy.renderQueue = (int)UnityEngine.Rendering.RenderQueue.Transparent;
                 AssetDatabase.CreateAsset(copy, GeneratedDirectory + "/CabinFade" + bedroomCount + "_" + fadeMaterials.Count + ".mat");
-                fadeMaterials[source] = copy;
+                fadeMaterials[(source, writeDepth)] = copy;
                 return copy;
             }
             void Attach(Renderer renderer, bool wall)
             {
                 var originals = renderer.sharedMaterials;
                 var fades = new Material[originals.Length];
-                for (var i = 0; i < originals.Length; i++) fades[i] = FadeOf(originals[i]);
+                for (var i = 0; i < originals.Length; i++) fades[i] = FadeOf(originals[i], !wall);
                 renderer.gameObject.AddComponent<CabinFade>().Setup(renderer, originals, fades, wall);
             }
             var shell = shellObject.transform;
@@ -913,7 +924,13 @@ namespace SrdCompanion.Editor
                 if (onWall) renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
                 Attach(renderer, onWall);
             }
-            foreach (var renderer in bed.GetComponentsInChildren<Renderer>(true)) Attach(renderer, false);
+            // 家具は、Fade モードの既定（デプスを書かない）だと、フェードの間に内側の面が透ける（布団の下の白いマットレスなど）ので、デプスを書く。
+            // ベッドは、外側の布団から順に描く。アバターの半透明の服（ニーソックスと靴）が、ベッドのデプスで消えないように、服のあとに描く。
+            foreach (var renderer in bed.GetComponentsInChildren<Renderer>(true))
+            {
+                Attach(renderer, false);
+                renderer.sortingOrder = renderer.name.StartsWith("BedBlanket") ? 1 : renderer.name.StartsWith("BedPillow") ? 2 : 3;
+            }
             bedroomCount++;
         }
 

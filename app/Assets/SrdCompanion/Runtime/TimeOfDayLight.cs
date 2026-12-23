@@ -115,7 +115,7 @@ namespace SrdCompanion
             // 端末の画面の部屋（無効の間もある）と ELF-MN1 の部屋の両方に当てる。
             foreach (var room in FindObjectsByType<RoomFaces>(FindObjectsInactive.Include, FindObjectsSortMode.None))
             {
-                room.SetTint(tint);
+                room.SetTint(tint, sun.color * sun.intensity);
                 room.SetLamp(lamp);
                 room.SetSky(sky);
             }

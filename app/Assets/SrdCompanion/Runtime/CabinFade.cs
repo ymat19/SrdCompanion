@@ -18,6 +18,8 @@ namespace SrdCompanion
 
         Material[] instances;
         float alpha = 1f;
+        float presence = 1f;
+        float shown = 1f;
 
         public bool IsWall => isWall;
         public float Alpha => alpha;
@@ -28,12 +30,25 @@ namespace SrdCompanion
             (target, originals, fades, isWall) = (renderer, original, fade, wall);
         }
 
-        // 1 で元の（不透明の）材質。1 より小さいとき、Fade モードの複製に替えて、色の不透明度を a にする。0 以下で描かない（壁だけ）。
-        public void SetAlpha(float a)
+        // カメラを遮るときの不透明度。
+        public void SetAlpha(float value)
         {
-            a = Mathf.Clamp01(a);
-            if (Mathf.Approximately(a, alpha) && target.enabled == (a > 0f)) return;
-            alpha = a;
+            alpha = Mathf.Clamp01(value);
+            Show(alpha * presence);
+        }
+
+        // 出し入れする家具の不透明度（RoomFaces.UpdateYields）。遮るときの不透明度に掛ける。
+        public void SetPresence(float value)
+        {
+            presence = Mathf.Clamp01(value);
+            Show(alpha * presence);
+        }
+
+        // 1 で元の（不透明の）材質。1 より小さいとき、Fade モードの複製に替えて、色の不透明度を a にする。0 で描かない。
+        void Show(float a)
+        {
+            if (Mathf.Approximately(a, shown) && target.enabled == (a > 0f)) return;
+            shown = a;
             target.enabled = a > 0f;
             if (a >= 1f)
             {

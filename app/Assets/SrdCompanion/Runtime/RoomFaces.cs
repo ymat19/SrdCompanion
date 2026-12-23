@@ -76,29 +76,97 @@ namespace SrdCompanion
             PlaceDaylight();
         }
 
-        // 寝室を、窓の中心をアバターの真後ろの壁の面（奥の壁と同じ位置）に、床を立つ床に重ねて置く。cabin は奥へ向かう向き（-Z）に
-        // 窓があるので、180 度回して、見る人の側（-Z）へ部屋が広がるようにする。奥の壁と床の面は、寝室の壁と床が代わるので隠す。
+        // 出し入れする家具（ベッドと、ベッドの範囲に入る家具）。一度に消したり動かしたりすると、寝る遷移と起きる遷移で、見えている
+        // 家具が突然消えるので、フェードして消し、見えない間に動かす。
+        sealed class Yield
+        {
+            public Transform Item;
+            public CabinFade[] Fades;
+            public Vector3 Home, Away;
+            public bool ShouldYield, Yielded;
+            public float Presence = 1f;
+
+            public void SetPresence(float value)
+            {
+                Presence = value;
+                foreach (var fade in Fades) fade.SetPresence(value);
+            }
+        }
+
+        const float YieldFadeSeconds = 0.35f;
+        Yield[] yields;
+        CabinFade[] bedFades;
+        bool bedShown;
+        float bedPresence;
+
+        void PrepareYields()
+        {
+            if (yields != null) return;
+            yields = new Yield[bedYields.Length];
+            for (var i = 0; i < yields.Length; i++)
+            {
+                var home = bedYields[i].localPosition;
+                yields[i] = new Yield { Item = bedYields[i], Fades = bedYields[i].GetComponentsInChildren<CabinFade>(true), Home = home, Away = home + bedYieldOffsets[i] };
+            }
+            bedFades = sleepBed.GetComponentsInChildren<CabinFade>(true);
+        }
+
         // ベッドを、床の中心 center（世界の座標）に、rotation（頭の端が -Z の向きを、世界の向きに直したもの）で出す。大きさは寝室と同じ。
         public void ShowBed(bool show, Vector3 center, Quaternion rotation)
         {
             if (sleepBed == null) return;
-            sleepBed.gameObject.SetActive(show);
+            PrepareYields();
+            bedShown = show;
             if (show)
             {
+                foreach (var fade in bedFades) fade.SetPresence(bedPresence);
+                sleepBed.gameObject.SetActive(true);
                 sleepBed.SetPositionAndRotation(new Vector3(center.x, center.y, center.z), rotation);
                 sleepBed.localScale = Vector3.one * cabinScale;
             }
             var bed = show ? FootprintOf(sleepBed) : default;
-            for (var i = 0; i < bedYields.Length; i++)
+            foreach (var yield in yields)
             {
-                if (!homes.TryGetValue(bedYields[i], out var home)) homes[bedYields[i]] = home = bedYields[i].localPosition;
-                bedYields[i].localPosition = home;
-                if (show && bed.Intersects(FootprintOf(bedYields[i]))) bedYields[i].localPosition = home + bedYieldOffsets[i];
+                var home = FootprintOf(yield.Item);
+                home.center += yield.Item.parent.TransformVector(yield.Home - yield.Item.localPosition);
+                yield.ShouldYield = show && bed.Intersects(home);
             }
-            if (lamp != null) PlaceLampAtSource();
         }
 
-        readonly System.Collections.Generic.Dictionary<Transform, Vector3> homes = new();
+        void Update() => UpdateYields(Time.deltaTime / YieldFadeSeconds);
+
+        void UpdateYields(float step)
+        {
+            if (yields == null) return;
+            foreach (var yield in yields)
+            {
+                var target = yield.Yielded == yield.ShouldYield ? 1f : 0f;
+                if (yield.Presence == target) continue;
+                yield.SetPresence(Mathf.MoveTowards(yield.Presence, target, step));
+                if (yield.Presence == 0f)
+                {
+                    yield.Yielded = yield.ShouldYield;
+                    yield.Item.localPosition = yield.Yielded ? yield.Away : yield.Home;
+                    if (lamp != null) PlaceLampAtSource();
+                }
+                ApplyLamp();
+            }
+            var bedTarget = bedShown ? 1f : 0f;
+            if (bedPresence == bedTarget) return;
+            bedPresence = Mathf.MoveTowards(bedPresence, bedTarget, step);
+            foreach (var fade in bedFades) fade.SetPresence(bedPresence);
+            if (bedPresence == 0f) sleepBed.gameObject.SetActive(false);
+        }
+
+        // ランプは、サイドテーブルと一緒にフェードする。
+        void ApplyLamp()
+        {
+            if (lamp == null) return;
+            var presence = 1f;
+            if (yields != null && lampSource != null)
+                foreach (var yield in yields) if (lampSource.IsChildOf(yield.Item)) presence = yield.Presence;
+            lamp.intensity = lampLevel * lampIntensity * presence;
+        }
 
         static Bounds FootprintOf(Transform item)
         {
@@ -115,6 +183,8 @@ namespace SrdCompanion
             if (lampSource != null) lamp.transform.position = lampSource.position + Vector3.up * 0.2f;
         }
 
+        // 寝室を、窓の中心をアバターの真後ろの壁の面（奥の壁と同じ位置）に、床を立つ床に重ねて置く。cabin は奥へ向かう向き（-Z）に
+        // 窓があるので、180 度回して、見る人の側（-Z）へ部屋が広がるようにする。奥の壁と床の面は、寝室の壁と床が代わるので隠す。
         void PlaceCabin(Vector3 litMin, Vector3 litMax)
         {
             if (cabin == null) return;
@@ -210,10 +280,14 @@ namespace SrdCompanion
         Light lamp;
         float lampLevel;
 
+        // sun の色に強さを掛けた値。
+        Color sunlight = Color.black;
+
         // 時刻による部屋の環境光の色（TimeOfDayLight）。壁、床、家具に当てる。
-        public void SetTint(Color value)
+        public void SetTint(Color value, Color sun)
         {
             tint = value;
+            sunlight = sun;
             ApplyAmbient();
         }
 
@@ -221,7 +295,7 @@ namespace SrdCompanion
         public void SetLamp(float level)
         {
             lampLevel = level;
-            if (lamp != null) lamp.intensity = level * lampIntensity;
+            ApplyLamp();
             if (daylight != null) daylight.intensity = (1f - level) * DaylightIntensity;
             LightShade();
         }
@@ -311,7 +385,7 @@ namespace SrdCompanion
                 lamp.transform.localPosition = new Vector3(Mathf.Lerp(litMin.x, litMax.x, 0.15f), Mathf.Lerp(litMin.y, litMax.y, 0.65f), boxMax.z - 0.25f * (boxMax.z - boxMin.z));
                 lamp.range = Vector3.Distance(lamp.transform.localPosition, new Vector3(litMax.x, litMin.y, boxMax.z)) * 1.2f;
             }
-            lamp.intensity = lampLevel * lampIntensity;
+            ApplyLamp();
         }
 
         // 昼の寝室の壁と床を照らす点光源。寝室のモデルに付いている天井の照明の代わり。天井の照明は、ピクセル単位で当たるか頂点単位で当たるかが
@@ -369,11 +443,26 @@ namespace SrdCompanion
             var ambient = FloorAmbient(roomAmbient * tint);
             var furnitureAmbient = FloorAmbient(roomAmbient * tint, FurnitureAmbient);
             var shell = transform.Find("Back").gameObject.layer;
+            // VRSuya の抱き枕やノート PC などの lilToon は、sun と環境光の和を _LightMaxLimit（1）で、色ごとに頭打ちにする。和が 1 を超えると、
+            // 夕方は赤と緑が 1 に張り付いて青だけが下がり、白い物が黄緑に寄るので、和が 1 に収まる環境光を渡す。
+            var limitedAmbient = ambient * AmbientRoom(ambient);
+            static bool LimitsLight(Renderer renderer) => System.Array.Exists(renderer.sharedMaterials, m => m != null && m.HasProperty("_LightMaxLimit"));
             foreach (var renderer in lit.GetComponentsInChildren<Renderer>(true))
             {
-                block.CopySHCoefficientArraysFrom(new[] { renderer.gameObject.layer == shell ? ambient : furnitureAmbient });
+                block.CopySHCoefficientArraysFrom(new[] { renderer.gameObject.layer == shell ? ambient : LimitsLight(renderer) ? limitedAmbient : furnitureAmbient });
                 renderer.SetPropertyBlock(block);
             }
+        }
+
+        // sunlight に足しても、どの色も 1 を超えないように、ambient に掛ける割合。このプロジェクトはガンマの色空間なので、シェーダーは
+        // 環境光をガンマの値に直してから足す。
+        float AmbientRoom(SphericalHarmonicsL2 ambient)
+        {
+            var color = new Color[1];
+            ambient.Evaluate(new[] { Vector3.up }, color);
+            var scale = 1f;
+            for (var i = 0; i < 3; i++) scale = Mathf.Min(scale, Mathf.GammaToLinearSpace(Mathf.Max(0f, 1f - sunlight[i])) / Mathf.Max(color[0][i], 0.001f));
+            return scale;
         }
 
         static void Place(Transform face, Vector3 position, Quaternion rotation, Vector2 size, Vector2 tiling)
