@@ -16,6 +16,11 @@ import Foundation
 @_silgen_name("SrdApm_Render") private func srdApmRender(_ apm: OpaquePointer?, _ frame: UnsafePointer<Int16>) -> Int32
 @_silgen_name("SrdApm_Capture") private func srdApmCapture(_ apm: OpaquePointer?, _ input: UnsafePointer<Int16>, _ output: UnsafeMutablePointer<Int16>) -> Int32
 @_silgen_name("SrdApm_Stats") private func srdApmStats(_ apm: OpaquePointer?, _ out: UnsafeMutablePointer<Double>)
+@_silgen_name("SrdEchoJudge_Create") private func srdEchoJudgeCreate() -> OpaquePointer
+@_silgen_name("SrdEchoJudge_Destroy") private func srdEchoJudgeDestroy(_ judge: OpaquePointer)
+@_silgen_name("SrdEchoJudge_Push") private func srdEchoJudgePush(_ judge: OpaquePointer, _ reference: UnsafePointer<Int16>, _ input: UnsafePointer<Int16>)
+@_silgen_name("SrdEchoJudge_Begin") private func srdEchoJudgeBegin(_ judge: OpaquePointer)
+@_silgen_name("SrdEchoJudge_Evaluate") private func srdEchoJudgeEvaluate(_ judge: OpaquePointer, _ out: UnsafeMutablePointer<Double>) -> Int32
 
 final class SrdEcho: @unchecked Sendable {
     private static let sampleRate = 16000.0
@@ -65,6 +70,8 @@ final class SrdEcho: @unchecked Sendable {
     // AudioProcessing の呼び出しと状態は stateLock で守る。process（feed のスレッド）と restart（メインスレッド）が取る。
     private let stateLock = NSLock()
     private var apm: OpaquePointer?
+    // Item 94。返答を待つ間の一言に、利用者の声が重なったかを決める（SrdEchoJudge.mm）。
+    private let judge = srdEchoJudgeCreate()
     // voice processing が無効な経路か。SrdSpeech がエンジンを開始するたびに決める。
     private var active = false
     // 参照信号に音があった秒数の合計（返答と試し聞き）。AEC の状態を新しく作ったら 0 に戻す。
@@ -149,6 +156,7 @@ final class SrdEcho: @unchecked Sendable {
     }
 
     deinit {
+        srdEchoJudgeDestroy(judge)
         if let fft {
             vDSP_destroy_fftsetup(fft)
         }
@@ -159,6 +167,23 @@ final class SrdEcho: @unchecked Sendable {
         stateLock.lock()
         defer { stateLock.unlock() }
         return passes
+    }
+
+    // Item 94。返答を待つ間の一言が鳴り始めた。
+    func beginInterjection() {
+        stateLock.lock()
+        srdEchoJudgeBegin(judge)
+        stateLock.unlock()
+    }
+
+    // Item 94。一言が鳴り始めてから今までに、マイクに利用者の声が入ったか。参照信号と比べられない間（voice processing が有効）は nil。
+    func userOverInterjection() -> (user: Bool, note: String)? {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        guard active, apm != nil else { return nil }
+        var values = [Double](repeating: 0, count: 3)
+        let user = srdEchoJudgeEvaluate(judge, &values) != 0
+        return (user, "エコーで説明できない成分の割合 \(Self.seconds(values[0]))、数 \(Int(values[1]))、エコーの遅れ \(Int(values[2])) ms")
     }
 
     // エンジンを開始するたびに、メインスレッドから呼ぶ。経路や形式が変わりうるので、AEC の状態を新しく作る。
@@ -322,6 +347,7 @@ final class SrdEcho: @unchecked Sendable {
             let alignedPower = alignedIndex >= 0 ? refPowers[alignedIndex % Self.historyFrames] : 0
             let replyFrame = alignedPower > 0
             _ = ref.withUnsafeBufferPointer { srdApmRender(apm, $0.baseAddress!) }
+            srdEchoJudgePush(judge, ref, mic)
             _ = mic.withUnsafeBufferPointer { micPtr in
                 out.withUnsafeMutableBufferPointer { outPtr in
                     srdApmCapture(apm, micPtr.baseAddress!, outPtr.baseAddress!)
