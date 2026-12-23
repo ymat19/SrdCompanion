@@ -180,10 +180,12 @@ namespace SrdCompanion
                 },
             };
             listener.NativeEventReceived += OnNativeEvent;
+            SRDApplicationContext.AddDeviceConnectionEventListener(OnDeviceCount);
         }
 
         void OnDestroy()
         {
+            SRDApplicationContext.RemoveDeviceConnectionEventListener(OnDeviceCount);
             if (listener != null) listener.NativeEventReceived -= OnNativeEvent;
         }
 
@@ -324,6 +326,15 @@ namespace SrdCompanion
             if (next != State.Ok) return;
             zeroSwitchedAt = null;
             replugTold = false;
+        }
+
+        // 登録したときと、台数が変わったときに呼ばれる。挿し直しても 0 のままなら、もう一度頼む。
+        void OnDeviceCount(uint count)
+        {
+            if (count == 0 || !replugTold) return;
+            replugTold = false;
+            zeroSwitchedAt = null;
+            microphone.Waited = 0;
         }
 
         // Swift の操作で音が戻らなければ AVAudioEngine を試し、それでも 0 なら、USB の挿し直しを頼む。

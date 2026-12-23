@@ -21,7 +21,7 @@ namespace SrdCompanion
 
         // ELF-MN1 につないだら true、端末の画面に戻したら false を通知する（端末の画面の UI が、アバターの領域を畳む）。
         public UnityEvent<bool> ConnectionChanged = new();
-        // Item 68: ELF-MN1 の機種の情報を読めず、このプロセスでは接続できなくなったときに、1 回だけ通知する。
+        // Item 68: ELF-MN1 の機種の情報を読めず、失敗したセッションを破棄しても接続できないときに、1 回だけ通知する。
         public UnityEvent DeviceModelUnreadable = new();
 
         // Item 68: SRD プラグイン v3.0.0.11040 の SRDSession.LoadDeviceModel が LogError に出す文字列。GetDeviceInfo の
@@ -58,6 +58,12 @@ namespace SrdCompanion
         // いまの試行が何回目のリトライか（0 は、画面の増減か機器の台数の知らせからの試行）。
         int retry;
         CancellationTokenSource retryWait;
+        // つながっていない状態が、この秒だけ続くたびに、もう一度つなぐ。最後の値を繰り返す。RetryDelays のあとも、リトライしない種類の失敗の
+        // あとも続ける。失敗の種類ごとに試すのをやめると、立体の表示が戻らないまま終わるため。間隔を延ばすのは、1 回ごとに最長約 5 秒、
+        // 端末の画面に SRD のカメラが描くため。最初の値は、RetryDelays の最長より長くする。
+        static readonly float[] SlowRetryDelays = { 40, 60, 120, 300 };
+        int slowRetry;
+        float disconnectedSeconds;
         // Item 42: ELF-MN1 の表示モードを Normal に戻せなかった回数。retry とは別に数える。retry は Release と画面の増減で
         // 0 に戻るので、Disconnect が画面の増減を起こすと、接続と Normal の失敗を際限なく繰り返しうるため。
         // 0 に戻すのは、Normal の成功と、台数 0 の知らせ（ELF-MN1 の電源を切ったか、ケーブルを抜いた）だけである。
@@ -72,6 +78,8 @@ namespace SrdCompanion
         // Release ではなく Disconnect だけを呼ぶのは、通知のコールバックが Unity のフレームの外で呼ばれ、GameObject の
         // 無効化や UI の更新は次の Update に回す決まりのため。UI の更新は、前面に戻ったあとの Update で行う。
         bool disconnectedForBackground;
+        // didEnterBackground の Disconnect が失敗した。描画は止まっているのに、IsConnectionActive は true のままになる。
+        bool backgroundDisconnectFailed;
         // Item 92: マイクが 0 のサンプルだけを返す原因を調べるために、Swift が接続を待たせ始めた時刻。待っていない間は負。
         // バックグラウンドで切ったあとのつなぎ直しと、起動した直後の接続だけを待たせ、使用中の接続は閉じない。
         float connectionHeldAt = -1;
@@ -178,6 +186,7 @@ namespace SrdCompanion
             {
                 normalFailures = 0;
                 discardFailures = 0;
+                slowRetry = 0;
                 Release("機器がなくなった");
                 return;
             }
@@ -205,12 +214,12 @@ namespace SrdCompanion
             }
             if (deviceModelUnreadable)
             {
-                Debug.Log($"[SRD] ELF-MN1 の機種の情報を読めなかったプロセスなので、接続しない（{trigger}）");
+                Debug.Log($"[SRD] ELF-MN1 の機種の情報を読めなかったプロセスなので、しばらく待ってからつなぐ（{trigger}）");
                 return;
             }
             if (normalFailures > RetryDelays.Length)
             {
-                Debug.Log($"[SRD] 表示モードを Normal に {normalFailures} 回続けて戻せなかったので、ELF-MN1 の電源を入れ直すまで、つながない（{trigger}）");
+                Debug.Log($"[SRD] 表示モードを Normal に {normalFailures} 回続けて戻せなかったので、しばらく待ってからつなぐ（{trigger}）");
                 return;
             }
             // プラグインは、Display.displays が 2 つ未満だと、ConnectAsync の中の SRDMobileWindowController.SelectSRDisplay で
@@ -250,7 +259,7 @@ namespace SrdCompanion
             {
                 var failedAt = Time.realtimeSinceStartup;
                 var attemptRetry = retry;
-                // プラグインがエラーを知らせた失敗は、リトライしない。ERROR_DEVICE_NOT_FOUND は画面が消えた場合で、戻れば
+                // プラグインがエラーを知らせた失敗は、短い間隔ではリトライせず、WatchConnection に任せる。ERROR_DEVICE_NOT_FOUND は画面が消えた場合で、戻れば
                 // onDisplaysUpdated で試す。ERROR_NOT_ALLOW_USB_CONNECTION を知らせる経路は 2 つある（SelectSRDisplay で 5 秒
                 // 待っても機器の準備ができなかった経路と、SRDSession.CreateSession の失敗）。知らせは同じ値なので、アプリは経路を
                 // 区別できない。Sony のモバイルのサンプル（AppController.cs）も、経路を区別せずに利用者の許可が要る失敗
@@ -286,8 +295,8 @@ namespace SrdCompanion
                     + $"Display.displays の active: [{active}]、この起動の接続 {connections} 回、{DescribeScreens()}");
                 Release("接続できなかった");
                 if (retryable && attemptRetry < RetryDelays.Length) RetryAfterDelay(attemptRetry + 1, failedAt);
-                // 破棄のあとは、時間のリトライをしない（ELF-MN1 が応答しない状態は、時間では消えなかった）。
-                // ELF-MN1 の再接続（機器の台数 0 から 1）と画面の増減が、OnDeviceCount と OnDisplaysUpdated から再び接続を試す。
+                // 破棄のあとは、短い間隔ではリトライしない（ELF-MN1 が応答しない状態は、短い時間では消えなかった）。
+                // ELF-MN1 の再接続（機器の台数 0 から 1）、画面の増減、WatchConnection が、再び接続を試す。
                 if (deviceModelUnreadable && discardFailures < MaxDiscardFailures && DiscardFailedSession())
                 {
                     discardFailures++;
@@ -313,7 +322,7 @@ namespace SrdCompanion
         // IsConnectionActive が false だと何もせず、Quickstart-PortraitSRDManager.md と APIReference.md にも記載が無い）ので、
         // リフレクションで呼ぶ。プラグイン v3.0.0.11040 の定義を読んだ。プラグインを更新したら、DisposeAll が残っているかと、
         // _srdSessions を空にして _activeSectionId を戻すかを読み直す。見つからないか例外のときは false を返し、
-        // 呼び出し元は「このプロセスでは接続しない」に戻る。
+        // 接続できないまま、WatchConnection が次の間隔で、もう一度破棄を試す。
         static bool DiscardFailedSession()
         {
             try
@@ -349,6 +358,41 @@ namespace SrdCompanion
             retry = next;
             TryConnect($"リトライ {next}/{RetryDelays.Length}（前の失敗から {Time.realtimeSinceStartup - failedAt:F1} 秒）");
         }
+
+        // 前面にいて、ELF-MN1 の画面が見えているのに、立体で表示していない状態を監視する。
+        void WatchConnection()
+        {
+            // 接続の途中で Release すると、マネージャーが無効のまま接続が済み、描画が始まらない。
+            var shown = manager.IsConnectionActive && manager.gameObject.activeSelf;
+            if (inBackground || connecting || shown)
+            {
+                disconnectedSeconds = 0;
+                return;
+            }
+            // プラグインは、セッションのエラーを見つけると、アプリに知らせずに切断する。どちらの画面にもアバターが出ない状態を残さない。
+            if (screenCamera.cullingMask != screenCullingMask) Release("つながっていない");
+            if (connectionHeldAt >= 0 || SRDApplicationContext.ConnectedDeviceCount == 0 || Display.displays.Length < 2)
+            {
+                disconnectedSeconds = 0;
+                return;
+            }
+            // バックグラウンドで止まっていた時間を数えない。
+            disconnectedSeconds += Mathf.Min(Time.unscaledDeltaTime, 1);
+            if (disconnectedSeconds < SlowRetryDelays[Mathf.Min(slowRetry, SlowRetryDelays.Length - 1)]) return;
+            disconnectedSeconds = 0;
+            slowRetry++;
+            // 読めなかったセッションか、切れなかったセッションが残っていると、つなぎ直せない。
+            if ((deviceModelUnreadable || manager.IsConnectionActive) && DiscardFailedSession()) deviceModelUnreadable = false;
+            if (manager.IsConnectionActive) DisconnectFully();
+            normalFailures = Mathf.Min(normalFailures, RetryDelays.Length);
+            StopRetrying();
+            retry = RetryDelays.Length;
+            TryConnect($"つながっていない状態が続いた（{slowRetry} 回目）");
+        }
+
+        // プラグインの Disconnect は、描画を止めたあとに失敗を返すことがあり、そのままでは表示が止まったまま、つながっている扱いになる。
+        // 2 回目は、ネイティブのセッションがもう無いので、残りの処理だけを行って成功する（SRDSession.DestroySession）。
+        bool DisconnectFully() => manager.Disconnect() && !manager.IsConnectionActive || manager.Disconnect() && !manager.IsConnectionActive;
 
         void StopRetrying()
         {
@@ -416,6 +460,7 @@ namespace SrdCompanion
             if (ok)
             {
                 normalFailures = 0;
+                slowRetry = 0;
                 Debug.Log($"[SRD] ELF-MN1 の表示モードを設定した: Normal、きっかけ {trigger}、結果 True、{watch.Elapsed.TotalMilliseconds:F1} ms、Normal の連続失敗 0 回");
                 return true;
             }
@@ -425,7 +470,7 @@ namespace SrdCompanion
             Release("ELF-MN1 の表示モードを Normal にできなかった");
             var retryable = errorInAttempt == null && SRDApplicationContext.ConnectedDeviceCount > 0 && Display.displays.Length >= 2;
             if (normalFailures > RetryDelays.Length)
-                Debug.LogError($"[SRD] ELF-MN1 の表示モードを Normal に {normalFailures} 回続けて戻せなかった。ELF-MN1 の電源を入れ直すまで、つなぎ直さない");
+                Debug.LogError($"[SRD] ELF-MN1 の表示モードを Normal に {normalFailures} 回続けて戻せなかった");
             else if (retryable)
                 ReconnectAfterNormalFailure(normalFailures);
             return false;
@@ -534,17 +579,19 @@ namespace SrdCompanion
         string DisconnectForBackground()
         {
             var watch = System.Diagnostics.Stopwatch.StartNew();
+            backgroundDisconnectFailed = true;
             try
             {
                 // Disconnect は DestroySession の失敗で false を返し、セッションを残す。呼べたことと、切れたことは別なので、戻り値と
                 // IsConnectionActive を見る。
-                if (!manager.Disconnect() || manager.IsConnectionActive)
+                if (!DisconnectFully())
                     return $"Disconnect が切れなかった（接続 {manager.IsConnectionActive}、{watch.Elapsed.TotalMilliseconds:F1} ms）";
             }
             catch (Exception e)
             {
                 return $"Disconnect を呼べなかった（{e.GetType().Name}: {e.Message}、{watch.Elapsed.TotalMilliseconds:F1} ms）";
             }
+            backgroundDisconnectFailed = false;
             disconnectedForBackground = true;
             // 切ると ELF-MN1 は iOS の既定の表示に戻る。Normal が送れず blackForLock が残っていても、Update で Normal を送り直さない。
             blackForLock = false;
@@ -602,8 +649,18 @@ namespace SrdCompanion
             }
             // 前面に戻ったときに Session が無ければ、つなぎ直す。つなげない状態（ELF-MN1 が無いなど）なら、
             // バックグラウンドで Disconnect したまま残っている「つないでいる」状態の UI を、端末の画面に戻す。
-            if (!foregroundCheckPending) return;
+            if (foregroundCheckPending) ReconnectInForeground();
+            WatchConnection();
+        }
+
+        void ReconnectInForeground()
+        {
             foregroundCheckPending = false;
+            // 前の失敗で使ったリトライの回数を持ち越さない。
+            StopRetrying();
+            slowRetry = 0;
+            if (backgroundDisconnectFailed) Release("バックグラウンドで切れなかった");
+            backgroundDisconnectFailed = false;
             var wasDisconnectedForBackground = disconnectedForBackground;
             disconnectedForBackground = false;
             if (manager.IsConnectionActive || connecting) return;
@@ -706,7 +763,7 @@ namespace SrdCompanion
         {
             blackForLock = false;
             StopRetrying();
-            if (manager.IsConnectionActive) manager.Disconnect();
+            if (manager.IsConnectionActive) DisconnectFully();
             if (manager.gameObject.activeSelf)
             {
                 manager.gameObject.SetActive(false);
