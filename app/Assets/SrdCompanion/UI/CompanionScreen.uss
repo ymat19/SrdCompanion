@@ -62,6 +62,17 @@
 .companion-pomodoro {
     align-items: center;
     margin-top: var(--appui-spacing-100);
+    padding: var(--appui-spacing-100) var(--appui-spacing-200);
+    border-radius: var(--appui-sizing-275);
+    background-color: rgba(0, 0, 0, 0.55);
+}
+
+.companion-pomodoro .appui-text {
+    color: var(--appui-color-white);
+}
+
+.companion-pomodoro .appui-circular-progress {
+    --progress-color: var(--appui-color-white);
 }
 
 /* 円は、CircularProgress の既定では大きさが 0 になるので、入れ物に大きさを与え、円と「1/4」を重ねる。
@@ -80,7 +91,6 @@
 }
 
 .companion-pomodoro__cycle {
-    color: var(--appui-foregrounds-100);
     -unity-text-align: middle-center;
 }
 
