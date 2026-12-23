@@ -276,9 +276,14 @@ final class SrdSpeech: @unchecked Sendable {
     // 時間の値は無い。ビルド 383〜448 の 88 件で、startPipeline は最大 0.45 秒（中央値 0.05 秒）だったので、その 4 倍強にする。
     // 待っている処理を手放さないのは、遅いだけの準備を手放し続けると、待てば再開する場合にも再開しなくなるため（Item 58）。
     private static let startStallSeconds: TimeInterval = 2.0
-    // 1 回の準備で並べる試行の数。1 つ目（main と同じ試行）が戻らないときに使う 2 つ目まで。増やすと、同時に準備する
-    // SpeechAnalyzer が増える（文書の「The system normally limits simultaneous analyses」に数えられるかは文書に無い）。
-    private static let startWorkersLimit = 2
+    // 2 つ目も戻らなければ、この秒から始めて、倍ずつ延ばしながら次の試行を並べる。並べる数に上限を付けないのは、上限に達したあと
+    // すべての試行が戻らないと、マイクが開いているのに、アプリを起動し直すまで聞き取りが始まらないため。間隔を延ばすのは、同時に
+    // 準備する SpeechAnalyzer を増やしすぎないため（文書の「The system normally limits simultaneous analyses」に数えられるかは
+    // 文書に無い）。どちらも、こちらで決めた値。
+    private static let startExtraSeconds: TimeInterval = 10
+    private static let startExtraMaxSeconds: TimeInterval = 300
+    // モデルのダウンロードの進み具合が、この秒の間変わらなければ、止まったとみなす。こちらで決めた値。
+    private static let downloadStallSeconds: TimeInterval = 60
     // 区切りが早すぎた形の目印として、区切ったあと何秒以内に次の発話が始まったら間の秒をログに出すか（コーディネーターの指定）。
     private static let quickNextUtteranceSeconds: Double = 3
     // 語と語の間の無音を、この秒以上で数える（コーディネーターの指定）。
@@ -362,6 +367,9 @@ final class SrdSpeech: @unchecked Sendable {
     private var downloadSeenPipeline: SpeechPipeline?
     private var downloadSeenSince: TimeInterval?
     private var downloadSeconds: Double?
+    // ダウンロードの進み具合と、それが最後に変わった時刻。
+    private var downloadFraction: Double?
+    private var downloadMovedAt: TimeInterval = 0
     // 聞き取りを止めたときに破棄した、ためていた音声の秒（聞き取りに戻すときの discarded の行に出す）。
     private var droppedPendingSeconds: Double = 0
     private var peak: Float = 0
@@ -1180,6 +1188,10 @@ final class SrdSpeech: @unchecked Sendable {
         // 0 のサンプルになる前に開いた回数を、このあとの開き直しに足さない。足すと、開き直して音が戻った直後の入力を、superviseInput が
         // 「開いては止まる」とみなして閉じる。
         inputOpensInGap = 0
+        // 閉じ終わった時点で superviseInput の回復が同時に動くと、開き直した結果を見る前に、断念した方式に戻す。開き直してから待つ。
+        if let started = inputGapStartedAt {
+            nextRecoveryAfter = max(nextRecoveryAfter, now + Self.zeroInputCloseSeconds + Self.inputGapLimitSeconds - started)
+        }
         lock.lock()
         zeroInputSeconds = 0
         soundInputSeconds = 0
@@ -1506,11 +1518,13 @@ final class SrdSpeech: @unchecked Sendable {
             // ELF-MN1 のマイクは、USB を挿し直したあとに音が戻った（読んだ 5 回）ので、1 回目の方法からやり直す。通知の理由で
             // 判断しないのは、セッションの無効と有効の切り替えでも、機器の着脱の通知が来うるため。
             if sessionActive, !audioIdle, !Self.usbAudioAvailable(session) {
+                // 回復の途中では戻さない。挿し直しではなく、iOS が止めるたびに USBAudio が一時的に消える場合に、断念する回数に達しない。
+                // 0 のサンプルが来ていたときは戻す。入力は開いていたので、止まることの繰り返しではない。
+                let resetsUnit = inputRecoveries == 0 || zeroInputOngoing
                 zeroInputAttempts = 0
                 zeroInputOngoing = false
                 engineHoldUntil = 0
-                // 回復の途中では戻さない。挿し直しではなく、iOS が止めるたびに USBAudio が一時的に消える場合に、断念する回数に達しない。
-                if inputRecoveries == 0 {
+                if resetsUnit {
                     resetInputUnitProblems()
                 }
             }
@@ -1675,7 +1689,7 @@ final class SrdSpeech: @unchecked Sendable {
     // 並べて始める。先に成功した試行を使う（startPipeline）。続いている間は 1 秒ごとに 1 行出す。lock の外で行う処理（ログと
     // Task）を返す。250ms ごとに、abandonStalledFinish がいま取っている lock の中から呼ぶ（区切りの finish を待っている間は
     // 呼ばない）。待っている処理を手放さないのは、main と同じ 1 つ目の試行を待ち続ければ、遅いだけの準備でも main と同じく
-    // 再開するため。並べる試行を startWorkersLimit までにするのは、戻らない解析器を増やし続けないため。
+    // 再開するため。2 つ目も戻らなければ、間隔を延ばしながら 3 つ目からを並べる（startExtraSeconds）。
     private func superviseStart(now: TimeInterval) -> (() -> Void)? {
         guard pipeline == nil, var since = startWaitSince else { return nil }
         let starting = startingPipeline
@@ -1692,7 +1706,14 @@ final class SrdSpeech: @unchecked Sendable {
             if downloadSeenPipeline == nil {
                 downloadSeenPipeline = starting
                 downloadSeenSince = now
+                downloadFraction = nil
+                downloadMovedAt = now
                 lastStartStallLogSecond = 0
+            }
+            let fraction = starting.downloadFraction
+            if fraction != downloadFraction {
+                downloadFraction = fraction
+                downloadMovedAt = now
             }
         } else if downloadSeenPipeline != nil, downloadSeconds == nil, let seenSince = downloadSeenSince {
             downloadSeconds = now - seenSince
@@ -1702,8 +1723,13 @@ final class SrdSpeech: @unchecked Sendable {
         }
         let elapsed = now - since
         let what = starting.map { "\($0.startStepName) が戻っていない" } ?? startWaitWhat
-        // ダウンロードの間と、2 つ目を並べたあとは、1 秒ごとの行だけを出す。
-        if downloading || elapsed < Self.startStallSeconds || startWorkers >= Self.startWorkersLimit {
+        // 次の試行を並べるまでは、1 秒ごとの行だけを出す。
+        var limit = startWorkers < 2 ? Self.startStallSeconds : min(Self.startExtraSeconds * pow(2, Double(startWorkers - 2)), Self.startExtraMaxSeconds)
+        if downloading {
+            limit = max(limit, Self.downloadStallSeconds)
+        }
+        let stalled = downloading ? now - downloadMovedAt : elapsed
+        if stalled < limit {
             let second = Int(downloading ? now - (downloadSeenSince ?? now) : elapsed)
             guard second > lastStartStallLogSecond else { return nil }
             lastStartStallLogSecond = second
@@ -1717,10 +1743,15 @@ final class SrdSpeech: @unchecked Sendable {
         startWorkers += 1
         let worker = startWorkers
         let round = beginStartWait(pipeline: nil, what: "\(worker) つ目の試行の準備が始まっていない")
-        let note = "解析器の準備を待ち始めてから \(Self.seconds(elapsed)) 秒\(downloaded)たっても、\(what)ので、待ったまま \(worker) つ目の試行を始める。"
+        let waited = downloading ? "モデルのダウンロードが進まなくなってから \(Self.seconds(stalled)) 秒" : "解析器の準備を待ち始めてから \(Self.seconds(elapsed)) 秒\(downloaded)"
+        let note = "\(waited)たっても、\(what)ので、待ったまま \(worker) つ目の試行を始める。"
             + "startRound \(round)、前の回の試行で、まだ戻っていないもの \(lateWorkers) 個、手放したまま戻っていない区切りの finish \(abandonedOutstanding) 個、"
             + Self.deviceState()
         return { [self] in
+            // Sentry は ERROR を本文でまとめるので、変わる値は次の行に分ける。
+            if downloading || worker > 2 {
+                emit("error", "聞き取りが始まらない: \(downloading ? "認識モデルのダウンロードが進まない" : "解析器の準備が戻らない")")
+            }
             emit("pipeline", note)
             Task { await self.startPipeline(announce: false, round: round, worker: worker) }
         }
