@@ -15,6 +15,7 @@ public typealias SrdSpeechCallback = @convention(c) (UnsafePointer<CChar>?) -> V
 // turn（話し終えたとみなした発話の、確定だけの全文）、turnInfo（区切りの理由と数。文字は含めない）、pipeline（解析の
 // セッションを新しく作ったこと）、voiceProcessing（エンジンを付け直すたびの voice processing の状態と、無効なら理由）、discarded（聞き取りを止めていた間に
 // 破棄した結果の件数と文字数、その間の level の最大）、replyLevel（返答の再生中の入力の level の最大と再生の長さ）、
+// inputCheck（入力を開いた直後と経路が変わった直後に、0 のサンプルが来た長さと、起動からの回数。Item 92）、
 // echoCancelledInput、error、観測（Item 46）の obsLevel（512 サンプルごとの peak と RMS を約 1 秒ごとに 1 行）、
 // obsResult（表示用と本文用の結果ごとの range、語ごとの始まりと終わり、文字数、isFinal、resultsFinalizationTime。
 // 64 語を超えた分は obsWords に続ける）、obsCheck（発話の途中の 250ms ごとの区切りの判定の値）、obsVolatile
@@ -173,6 +174,29 @@ final class SrdSpeech: @unchecked Sendable {
     private var inputRunning: Bool { inputUnit?.isRunning ?? engine.isRunning }
     // 動いているはずの入力ユニットから、音声がこの秒数来なければ、開始し直す。
     private static let inputUnitStallSeconds: TimeInterval = 2
+    // RemoteIO が音声を 1 度も渡さずに止まった回数。この回数に達したら、聞き取りを失わないよう、AVAudioEngine で入力を開く。
+    private var inputUnitFailures = 0
+    private static let inputUnitFailureLimit = 3
+    // 0 のサンプルだけになる症状を防げたか、戻ったかを、ログの数字で比べるための集計（Item 92）。起動からの合計。
+    // メインスレッドだけが触る。
+    private var routeChangesWhileRunning = 0
+    private var inputStopsBySystem = 0
+    private var zeroInputCount = 0
+    private var zeroInputRecoveries = 0
+    private struct InputCheck {
+        let label: String
+        let method: String
+        let startedAt: TimeInterval
+        var seconds = 0.0
+        var zeroSeconds = 0.0
+        var firstSoundAt: Double?
+        var peak: Float = 0
+    }
+    // 入力を開いた直後か、経路が変わった直後の音声の集計。lock の中で触る。
+    private var inputCheck: InputCheck?
+    private static let inputCheckSeconds = 5.0
+    // 音声が来ないときに、来た分だけで結果を出すまでの秒数。
+    private static let inputCheckGiveUpSeconds: TimeInterval = 10
     private var configurationObserver: NSObjectProtocol?
     private var localeIdentifier = ""
     // 起動時の準備（モデルの取得など）に失敗したとき、やり直すまでの秒。こちらで決めた値で、Apple の文書に、
@@ -541,6 +565,7 @@ final class SrdSpeech: @unchecked Sendable {
             // エンジンの付け直しの規則はここだけに置く。止まる理由（音声の構成の変更、経路の変更、割り込み、バックグラウンドから
             // の復帰）ごとに通知の来方と時点が違い、通知ごとに分岐して待つ形では取りこぼした（ビルド 336）。
             await MainActor.run {
+                finishStalledInputCheck()
                 reopenInputIfZero()
                 restartEngineIfStopped("定期の確認")
             }
@@ -620,7 +645,7 @@ final class SrdSpeech: @unchecked Sendable {
         let current = Self.voiceRoute(session)
         // ELF-MN1 の経路の入力が一時的に空の間に、AVAudioEngine で開始しない。
         if usbAvailable, !current.settled { return }
-        if current.kind == .elf {
+        if current.kind == .elf, inputUnitFailures < Self.inputUnitFailureLimit {
             voiceWaitStartedAt = nil
             guard startInputUnit(session, reason) else { return }
         } else {
@@ -689,6 +714,7 @@ final class SrdSpeech: @unchecked Sendable {
         lock.unlock()
         // 聞き取りを止めている間にエンジンを付け直しても（前面に戻ったときなど）、止めていることは変わらない。
         emit(NativeEvent(kind: "engine", text: "付け直した（\(reason)）", engineRunning: true))
+        beginInputCheck(zeroInputAttempts > 0 ? "\(zeroInputAttempts) 回目の開き直しのあと" : "入力を開いたあと（\(reason)）")
         emit(NativeEvent(kind: "listening", text: "エンジンを付け直した（\(reason)）", listening: active))
     }
 
@@ -704,9 +730,13 @@ final class SrdSpeech: @unchecked Sendable {
             inputUnit = unit
             inputUnitStartedAt = ProcessInfo.processInfo.systemUptime
             inputUnitSessionRate = session.sampleRate
-            emit("format", "マイク RemoteIO \(Int(unit.sampleRate))Hz 1ch（\(reason)）")
+            emit("format", "マイク RemoteIO \(Int(unit.sampleRate))Hz 1ch（機器は \(unit.hardwareChannels)ch、\(reason)）")
             return true
         } catch {
+            // 経路の形式が決まるのを待っている間（PipelineError）は、失敗に数えない。
+            if !(error is PipelineError) {
+                noteInputUnitFailure()
+            }
             reportRestartProblem("RemoteIO の入力を始められなかった: \(error)", reason)
             return false
         }
@@ -715,6 +745,41 @@ final class SrdSpeech: @unchecked Sendable {
     private func stopInputUnit() {
         inputUnit?.stop()
         inputUnit = nil
+    }
+
+    private func noteInputUnitFailure() {
+        inputUnitFailures += 1
+        guard inputUnitFailures == Self.inputUnitFailureLimit else { return }
+        emit("inputCheck", "RemoteIO から音声が 1 度も来ないことが \(inputUnitFailures) 回続いたので、AVAudioEngine で入力を開く")
+    }
+
+    private func beginInputCheck(_ label: String) {
+        lock.lock()
+        let previous = inputCheck
+        inputCheck = InputCheck(label: label, method: inputUnit != nil ? "RemoteIO" : "AVAudioEngine", startedAt: ProcessInfo.processInfo.systemUptime)
+        lock.unlock()
+        if let previous {
+            reportInputCheck(previous)
+        }
+    }
+
+    // 音声が来ないまま時間が過ぎた集計も、結果を出す。
+    private func finishStalledInputCheck() {
+        lock.lock()
+        var stalled: InputCheck?
+        if let check = inputCheck, ProcessInfo.processInfo.systemUptime - check.startedAt >= Self.inputCheckGiveUpSeconds {
+            stalled = check
+            inputCheck = nil
+        }
+        lock.unlock()
+        if let stalled {
+            reportInputCheck(stalled)
+        }
+    }
+
+    private func reportInputCheck(_ check: InputCheck) {
+        let first = check.firstSoundAt.map { "\(Self.seconds($0)) 秒" } ?? "なし"
+        emit("inputCheck", "\(check.label): 方式 \(check.method)、受け取った音声 \(Self.seconds(check.seconds)) 秒、うち 0 のサンプルだけ \(Self.seconds(check.zeroSeconds)) 秒、最初の音まで \(first)、peak \(Self.peakDb(check.peak)) dB。起動からの合計: 入力が動いている間の経路の変更 \(routeChangesWhileRunning) 回、iOS が RemoteIO を止めた \(inputStopsBySystem) 回、0 のサンプルだけになった \(zeroInputCount) 回、開き直して戻った \(zeroInputRecoveries) 回")
     }
 
     // 経路の変更だけでは止めない。止めるのは、使い続けられないときだけ。経路の入力か出力が一時的に空の間は、経路とサンプルレートを
@@ -729,6 +794,7 @@ final class SrdSpeech: @unchecked Sendable {
         let problem: String
         if !unit.isRunning {
             problem = "iOS が止めた"
+            inputStopsBySystem += 1
         } else if route.settled, route.kind != .elf {
             problem = "ELF-MN1 の経路ではなくなった"
         } else if route.settled, session.sampleRate != inputUnitSessionRate {
@@ -737,6 +803,11 @@ final class SrdSpeech: @unchecked Sendable {
             problem = "音声が \(Self.seconds(silent)) 秒来ない"
         } else {
             return
+        }
+        if lastInputAt >= inputUnitStartedAt {
+            inputUnitFailures = 0
+        } else if route.settled, route.kind == .elf {
+            noteInputUnitFailure()
         }
         stopInputUnit()
         emit(NativeEvent(kind: "engine", text: "RemoteIO の入力を止めた（\(problem)、\(reason)）: \(Self.describe(session))", engineRunning: false))
@@ -764,12 +835,16 @@ final class SrdSpeech: @unchecked Sendable {
         if zeroInputAttempts > 0, soundSeconds >= Self.soundReturnedSeconds {
             emit(NativeEvent(kind: "engine", text: "入力に音が戻った（開き直した回数 \(zeroInputAttempts)、音が続いた \(Self.seconds(soundSeconds)) 秒）: \(Self.describe(session))", engineRunning: true))
             zeroInputAttempts = 0
+            zeroInputRecoveries += 1
             return
         }
         guard zeroSeconds >= Self.zeroInputLimitSeconds, !engine.inputNode.isVoiceProcessingEnabled else { return }
         let changesCategory = zeroInputAttempts > 0
         // カテゴリの変更は、鳴っている返答の声を途切れさせうるので、鳴り終わるのを待つ。
         guard !changesCategory || !replyPlaying else { return }
+        if !changesCategory {
+            zeroInputCount += 1
+        }
         let closeSeconds = Self.inputCloseSeconds[min(zeroInputAttempts, Self.inputCloseSeconds.count - 1)]
         zeroInputAttempts += 1
         engineHoldUntil = now + closeSeconds
@@ -1052,12 +1127,17 @@ final class SrdSpeech: @unchecked Sendable {
             // ときだけ。voice processing を外すことや設定を戻すこと自体が経路の変更の通知（categoryChange など）を起こしうるので、
             // どの理由でも戻すと、外す → 通知 → 試す → 3 秒待つ、を繰り返す。
             let change = AVAudioSession.RouteChangeReason(rawValue: reason)
+            if inputRunning {
+                routeChangesWhileRunning += 1
+                beginInputCheck("経路の変更（理由 \(reason)）を、入力を止めずに越えたあと")
+            }
             if change == .newDeviceAvailable || change == .oldDeviceUnavailable {
                 voiceDropReason = nil
                 voiceWaitStartedAt = nil
                 // ELF-MN1 のマイクは、USB を挿し直したあとに音が戻った（読んだ 5 回）ので、1 回目の方法からやり直す。
                 zeroInputAttempts = 0
                 engineHoldUntil = 0
+                inputUnitFailures = 0
             }
             // 有効にした経路から変わっても、エンジンが動き続けることがある（止まるかは機器と形式による）。付け直しは
             // 止まっているエンジンにしか働かないので、止めて、外す道を通す。
@@ -1355,6 +1435,19 @@ final class SrdSpeech: @unchecked Sendable {
         zeroInputSeconds = bufferPeak == 0 ? zeroInputSeconds + bufferSeconds : 0
         soundInputSeconds = bufferPeak == 0 ? 0 : soundInputSeconds + bufferSeconds
         let inputIsZero = bufferPeak == 0 && !voiceProcessingActive
+        var finishedCheck: InputCheck?
+        if var check = inputCheck {
+            if bufferPeak == 0 {
+                check.zeroSeconds += bufferSeconds
+            } else if check.firstSoundAt == nil {
+                check.firstSoundAt = check.seconds
+            }
+            check.seconds += bufferSeconds
+            check.peak = max(check.peak, bufferPeak)
+            let finished = check.seconds >= Self.inputCheckSeconds
+            inputCheck = finished ? nil : check
+            finishedCheck = finished ? check : nil
+        }
         let replyPlaying = replyPlayingSince != nil
         if replyPlayingSince != nil {
             replyPeak = max(replyPeak, bufferPeak)
@@ -1438,6 +1531,9 @@ final class SrdSpeech: @unchecked Sendable {
         }
         if let tailNote {
             emit("replyLevel", tailNote)
+        }
+        if let finishedCheck {
+            DispatchQueue.main.async { [weak self] in self?.reportInputCheck(finishedCheck) }
         }
         if let soundItem {
             sound.feed(soundItem.buffer, startFrame: soundItem.startFrame, outsideReply: soundItem.outsideReply)

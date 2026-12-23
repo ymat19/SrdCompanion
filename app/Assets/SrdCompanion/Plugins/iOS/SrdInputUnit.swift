@@ -3,10 +3,13 @@ import AudioToolbox
 
 // ELF-MN1 のマイクを、RemoteIO の Audio Unit（AUAudioUnit）で受け取る（Item 92）。
 // AVAudioEngine の inputNode を使わないのは、経路の変更（理由 8）が来るとエンジンが止まり、開始し直したあとの入力が 0 の
-// サンプルだけになることがあるため（ビルド 573〜648）。WebRTC の iOS の実装（audio_device_ios.mm の HandleSampleRateChange）は、
-// サンプルレートとバッファーの長さが同じ経路の変更では、Audio Unit を止めない。
+// サンプルだけになることがあるため（ビルド 573〜648）。RemoteIO を使う既製の実装は、この経路の変更では Audio Unit を止めない。
+// WebRTC（audio_device_ios.mm の HandleSampleRateChange）はサンプルレートとバッファーの長さが同じなら、JUCE
+// （juce_Audio_ios.cpp の handleRouteChange）は理由が RouteConfigurationChange なら、何もしない。USB のマイクには、閉じて
+// 開き直すと、挿し直すまで音が入らなくなる機種がある（https://bbs.archlinux.org/viewtopic.php?id=275997）。
 final class SrdInputUnit: @unchecked Sendable {
     let sampleRate: Double
+    let hardwareChannels: AVAudioChannelCount
     private let unit: AUAudioUnit
     private let ring: InputRing
     private let source: DispatchSourceUserDataAdd
@@ -27,6 +30,7 @@ final class SrdInputUnit: @unchecked Sendable {
             throw PipelineError("入力の経路を待っている: \(hardware)")
         }
         sampleRate = hardware.sampleRate
+        hardwareChannels = hardware.channelCount
         try unit.outputBusses[1].setFormat(format)
         unit.maximumFramesToRender = Self.maxFrames
 
