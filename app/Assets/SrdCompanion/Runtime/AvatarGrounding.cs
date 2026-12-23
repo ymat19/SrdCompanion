@@ -86,17 +86,32 @@ namespace SrdCompanion
         int next;
         Mesh baked;
         readonly List<Vector3> vertices = new();
-        // このフレームで測った靴の頂点（ルートの座標）。
-        readonly List<Vector3> shoeVertices = new();
+        // このフレームで測った靴の頂点（ルートの座標）と、左右の足の側か。床へ入った分を持ち上げる前の位置。
+        readonly List<(Vector3 position, bool left, bool right)> shoeVertices = new();
 
-        // 靴の頂点のうち、direction（世界の座標の単位ベクトル）の向きに最も遠い点の、その向きの座標。靴を履いていなければ null。
+        // 靴の頂点と direction（世界の座標）の内積の、最も大きい値。靴を履いていなければ null。
         public float? ShoeReach(Vector3 direction)
         {
             if (shoeVertices.Count == 0) return null;
             var local = Quaternion.Inverse(root.rotation) * direction;
+            // 持ち上げたあとの位置で求める。前の位置を使うと、床へ入った足の分だけ下に見積もり、箱が余分に動いて戻った（Item 95）。
+            float Lift(float lowest) => FootMode > 0f ? Mathf.Max(HipsLift, Floor - lowest) : HipsLift;
+            var (liftLeft, liftRight) = (Lift(FootLeftLowest), Lift(FootRightLowest));
             var reach = float.NegativeInfinity;
-            foreach (var v in shoeVertices) reach = Mathf.Max(reach, Vector3.Dot(v, local));
+            foreach (var (v, left, right) in shoeVertices)
+                reach = Mathf.Max(reach, Vector3.Dot(v + Vector3.up * (left ? liftLeft : right ? liftRight : HipsLift), local));
             return Vector3.Dot(root.position, direction) + reach * root.lossyScale.y;
+        }
+
+        static HashSet<Transform> FootBones(Animator animator) => new[] { HumanBodyBones.LeftFoot, HumanBodyBones.RightFoot, HumanBodyBones.LeftToes, HumanBodyBones.RightToes }
+            .Select(animator.GetBoneTransform).Where(b => b != null).ToHashSet();
+        static bool IsShoe(Transform[] tops, HashSet<Transform> footBones) => tops.Length > 0 && tops.Count(t => t != null && footBones.Contains(t)) > ShoeShare * tops.Length;
+
+        // アバターの靴の Renderer。ビルドのときに SceneBuilder が、靴の範囲を測るために呼ぶ。
+        public static SkinnedMeshRenderer[] ShoesOf(GameObject avatar)
+        {
+            var footBones = FootBones(avatar.GetComponent<Animator>());
+            return avatar.GetComponentsInChildren<SkinnedMeshRenderer>(true).Where(r => r.sharedMesh != null && IsShoe(TopBones(r), footBones)).ToArray();
         }
 
         // AvatarBootstrap.AvatarReady から受ける。
@@ -105,8 +120,7 @@ namespace SrdCompanion
             var animator = avatar.GetComponent<Animator>();
             root = avatar.transform;
             hips = animator.GetBoneTransform(HumanBodyBones.Hips);
-            var footBones = new[] { HumanBodyBones.LeftFoot, HumanBodyBones.RightFoot, HumanBodyBones.LeftToes, HumanBodyBones.RightToes }
-                .Select(animator.GetBoneTransform).Where(b => b != null).ToHashSet();
+            var footBones = FootBones(animator);
             var legBones = new[] { HumanBodyBones.LeftUpperLeg, HumanBodyBones.RightUpperLeg, HumanBodyBones.LeftLowerLeg, HumanBodyBones.RightLowerLeg }
                 .Select(animator.GetBoneTransform).Where(b => b != null).ToHashSet();
             legBones.UnionWith(footBones);
@@ -126,10 +140,9 @@ namespace SrdCompanion
             {
                 if (renderer.sharedMesh == null) continue;
                 var tops = TopBones(renderer);
-                var onFeet = tops.Count(t => t != null && footBones.Contains(t));
                 // 靴の頂点は全部を見る。メイド服の靴（M_shoes）は、頂点の約半分が足の骨以外に付いていて、足の骨の頂点だけを見ると、
                 // 床より下に入った頂点を見落とした（ローカルの確認で -1.2 cm）。
-                if (tops.Length > 0 && onFeet > ShoeShare * tops.Length)
+                if (IsShoe(tops, footBones))
                 {
                     found.Add(renderer);
                     shoeSides[renderer] = (tops.Select(t => t != null && leftLeg != null && t.IsChildOf(leftLeg)).ToArray(), tops.Select(t => t != null && rightLeg != null && t.IsChildOf(rightLeg)).ToArray());
@@ -208,6 +221,7 @@ namespace SrdCompanion
                 lowest = Mathf.Min(lowest, y);
                 if (isLeft[i]) left = Mathf.Min(left, y);
                 if (isRight[i]) right = Mathf.Min(right, y);
+                shoeVertices.Add((vertices[i], isLeft[i], isRight[i]));
             }
             return lowest;
         }
@@ -294,11 +308,7 @@ namespace SrdCompanion
             shoeVertices.Clear();
             // 着ていない服の靴（表示していない Renderer）は数えない。
             foreach (var renderer in shoes)
-            {
-                if (!Visible(renderer)) continue;
-                shoeLowest = Mathf.Min(shoeLowest, Lowest(renderer, ref shoeLeft, ref shoeRight));
-                shoeVertices.AddRange(vertices);
-            }
+                if (Visible(renderer)) shoeLowest = Mathf.Min(shoeLowest, Lowest(renderer, ref shoeLeft, ref shoeRight));
             // 横になるアクティビティの重み。遷移の間は、全部の頂点で求めた量と、脚の頂点で求めた量を、この重みで混ぜる。重みを使わずに
             // Current が替わった 1 フレームで切り替えると、脚以外の頂点が床より下にある姿勢から移るとき（寝落ちゲームから寝る）、HipsLift が
             // 1 フレームで 0.17 m 跳ねた（Item 87 の設計書 7.3 節）。
