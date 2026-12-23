@@ -17,7 +17,7 @@ final class SrdInputUnit: @unchecked Sendable {
     private static let queue = DispatchQueue(label: "com.ymat19.srdcompanion.input", qos: .userInitiated)
     private static let maxFrames: AUAudioFrameCount = 4096
 
-    init(session: AVAudioSession, onBuffer: @escaping (AVAudioPCMBuffer) -> Void) throws {
+    init(session: AVAudioSession, onBuffer: @escaping (AVAudioPCMBuffer, InputTime) -> Void) throws {
         unit = try AUAudioUnit(componentDescription: AudioComponentDescription(
             componentType: kAudioUnitType_Output, componentSubType: kAudioUnitSubType_RemoteIO,
             componentManufacturer: kAudioUnitManufacturer_Apple, componentFlags: 0, componentFlagsMask: 0))
@@ -42,6 +42,7 @@ final class SrdInputUnit: @unchecked Sendable {
         // オーディオのスレッドで呼ばれるので、メモリの確保とロックをしない。feed はどちらも行うので、キューに渡す。
         unit.inputHandler = { flags, timestamp, frames, bus in
             guard frames <= Self.maxFrames else { return }
+            ring.note(timestamp.pointee, frames: Int(frames))
             if render(flags, timestamp, frames, bus, ring.target(frames: frames), nil) == noErr, ring.commit(frames: Int(frames)) {
                 source.add(data: 1)
             }
@@ -76,6 +77,19 @@ private final class InputRing: @unchecked Sendable {
     private let slots: [UnsafeMutablePointer<Float>]
     private let lengths: UnsafeMutablePointer<Int>
     private let list: UnsafeMutablePointer<AudioBufferList>
+    // 1 つ分の時刻と、その中でコールバックが始まった位置。飛びは、受け取る側が前の 1 つ分の終わりと比べて調べる。
+    private struct Times {
+        var sampleTime = 0.0
+        var hostTime: UInt64 = 0
+        var rateScalar = 0.0
+        var callbacks = 0
+        var maxHostInterval: UInt64 = 0
+        var callbackFrames = 0
+    }
+    private static let callbackLimit = 256
+    private let times: UnsafeMutablePointer<Times>
+    private let starts: UnsafeMutablePointer<Int>
+    private var lastHostTime: UInt64 = 0
     private var writeIndex = 0
     private var filled = 0
     private var readIndex = 0
@@ -89,6 +103,10 @@ private final class InputRing: @unchecked Sendable {
         }
         lengths = .allocate(capacity: Self.slotCount)
         lengths.initialize(repeating: 0, count: Self.slotCount)
+        times = .allocate(capacity: Self.slotCount)
+        times.initialize(repeating: Times(), count: Self.slotCount)
+        starts = .allocate(capacity: Self.slotCount * Self.callbackLimit)
+        starts.initialize(repeating: 0, count: Self.slotCount * Self.callbackLimit)
         list = .allocate(capacity: 1)
         list.initialize(to: AudioBufferList(mNumberBuffers: 1, mBuffers: AudioBuffer(mNumberChannels: 1, mDataByteSize: 0, mData: nil)))
     }
@@ -96,7 +114,26 @@ private final class InputRing: @unchecked Sendable {
     deinit {
         slots.forEach { $0.deallocate() }
         lengths.deallocate()
+        times.deallocate()
+        starts.deallocate()
         list.deallocate()
+    }
+
+    // オーディオのスレッドで、target の前に呼ぶ。
+    func note(_ stamp: AudioTimeStamp, frames: Int) {
+        let slot = times + writeIndex
+        if filled == 0 {
+            slot.pointee = Times(sampleTime: stamp.mSampleTime, hostTime: stamp.mHostTime, rateScalar: stamp.mFlags.contains(.rateScalarValid) ? stamp.mRateScalar : 0)
+        }
+        if lastHostTime > 0, stamp.mHostTime > lastHostTime {
+            slot.pointee.maxHostInterval = max(slot.pointee.maxHostInterval, stamp.mHostTime - lastHostTime)
+        }
+        lastHostTime = stamp.mHostTime
+        slot.pointee.callbackFrames = frames
+        if slot.pointee.callbacks < Self.callbackLimit {
+            starts[writeIndex * Self.callbackLimit + slot.pointee.callbacks] = filled
+            slot.pointee.callbacks += 1
+        }
     }
 
     func target(frames: AUAudioFrameCount) -> UnsafeMutablePointer<AudioBufferList> {
@@ -115,7 +152,7 @@ private final class InputRing: @unchecked Sendable {
         return true
     }
 
-    func read(count: Int, format: AVAudioFormat, _ onBuffer: (AVAudioPCMBuffer) -> Void) {
+    func read(count: Int, format: AVAudioFormat, _ onBuffer: (AVAudioPCMBuffer, InputTime) -> Void) {
         // キューが約 3 秒より遅れたら、上書きされた分は読まない。
         let lost = max(0, count - (Self.slotCount - 1))
         readIndex = (readIndex + lost) % Self.slotCount
@@ -124,7 +161,12 @@ private final class InputRing: @unchecked Sendable {
             if let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(length)), let samples = buffer.floatChannelData?[0] {
                 samples.update(from: slots[readIndex], count: length)
                 buffer.frameLength = AVAudioFrameCount(length)
-                onBuffer(buffer)
+                let time = times[readIndex]
+                onBuffer(buffer, InputTime(
+                    sampleTime: time.sampleTime, hostSeconds: AVAudioTime.seconds(forHostTime: time.hostTime), rateScalar: time.rateScalar,
+                    callbackStarts: (0..<time.callbacks).map { starts[readIndex * Self.callbackLimit + $0] },
+                    maxCallbackInterval: AVAudioTime.seconds(forHostTime: time.maxHostInterval),
+                    callbackSeconds: Double(time.callbackFrames) / format.sampleRate))
             }
             readIndex = (readIndex + 1) % Self.slotCount
         }

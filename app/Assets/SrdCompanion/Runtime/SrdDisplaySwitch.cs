@@ -72,6 +72,13 @@ namespace SrdCompanion
         // Release ではなく Disconnect だけを呼ぶのは、通知のコールバックが Unity のフレームの外で呼ばれ、GameObject の
         // 無効化や UI の更新は次の Update に回す決まりのため。UI の更新は、前面に戻ったあとの Update で行う。
         bool disconnectedForBackground;
+        // Item 92: マイクが 0 のサンプルだけを返す原因を調べるために、Swift が接続を待たせ始めた時刻。待っていない間は負。
+        // バックグラウンドで切ったあとのつなぎ直しと、起動した直後の接続だけを待たせ、使用中の接続は閉じない。
+        float connectionHeldAt = -1;
+        // Swift が待つのをやめる指示を出さなくても、この秒でつなぐ。Swift が待たせる最長の 15 秒より長くする。Swift が
+        // アプリを終了させる操作（18 番）の間に、つなぎ始めないようにするため。
+        const float ConnectionHoldLimitSeconds = 20;
+        bool connectionHoldExpired;
         // Item 42: ロックの間だけ ELF-MN1 を黒一色にする。ロックは UIKit のデータ保護の通知で知る。ビルド 463 では、
         // ELF-MN1 に表示している間の電源ボタンのスリープで、willResignActive と didEnterBackground が来ず、
         // データ保護の通知だけが来た。ホーム画面への移動では、その逆だった。
@@ -181,6 +188,15 @@ namespace SrdCompanion
         async void TryConnect(string trigger)
         {
             if (SRDApplicationContext.ConnectedDeviceCount == 0 || manager.IsConnectionActive || connecting) return;
+            if (connectionHeldAt >= 0) return;
+            if (!inBackground && !connectionHoldExpired && MicrophoneHoldsConnection())
+            {
+                connectionHeldAt = Time.realtimeSinceStartup;
+                Debug.Log($"[SRD] マイクの確認が終わるまで、接続を待つ（{trigger}）");
+                // 待つ間にアバターがどの画面にも出ない状態を作らない。
+                Release("マイクの確認を待つ");
+                return;
+            }
             // バックグラウンドで切ったあとの画面の増減や機器の台数の知らせで、つなぎ直さない。前面に戻った Update で試す。
             if (inBackground)
             {
@@ -429,6 +445,28 @@ namespace SrdCompanion
             TryConnect($"Normal に戻せなかったあとのリトライ {failures}/{RetryDelays.Length}");
         }
 
+        // SpeechAnalyzerListener が、Swift の event の display を受けて呼ぶ。
+        public static void ConnectAfterMicrophoneCheck()
+        {
+            if (instance != null) instance.EndConnectionHold("マイクの確認が終わった");
+        }
+
+        void EndConnectionHold(string trigger)
+        {
+            if (connectionHeldAt < 0) return;
+            connectionHeldAt = -1;
+            TryConnect(trigger);
+        }
+
+        static bool MicrophoneHoldsConnection()
+        {
+#if UNITY_IOS && !UNITY_EDITOR
+            return SrdSpeech_HoldsDisplay() != 0;
+#else
+            return false;
+#endif
+        }
+
         // Item 42: SrdScreenDisplay.mm が、通知を受けてメインキューから呼ぶ。
         // Unity のフレームの外で呼ばれるので、GameObject を有効にする処理（TryConnect）は呼ばず、次の Update に回す。
         [AOT.MonoPInvokeCallback(typeof(NoticeCallback))]
@@ -449,6 +487,9 @@ namespace SrdCompanion
                 case Notice.didEnterBackground:
                     inBackground = true;
                     connectedAtBackground = active;
+                    // 前面に戻った Update が、待つかを決め直してつなぐ。
+                    connectionHeldAt = -1;
+                    connectionHoldExpired = false;
                     if (active) line += $"、{ReadScreenDisplayMode()}";
                     break;
                 case Notice.willEnterForeground:
@@ -554,6 +595,11 @@ namespace SrdCompanion
                 blackForLock = false;
                 SetNormal("ロックが解除されたあと");
             }
+            if (connectionHeldAt >= 0 && Time.realtimeSinceStartup - connectionHeldAt >= ConnectionHoldLimitSeconds)
+            {
+                connectionHoldExpired = true;
+                EndConnectionHold("マイクの確認が終わらない");
+            }
             // 前面に戻ったときに Session が無ければ、つなぎ直す。つなげない状態（ELF-MN1 が無いなど）なら、
             // バックグラウンドで Disconnect したまま残っている「つないでいる」状態の UI を、端末の画面に戻す。
             if (!foregroundCheckPending) return;
@@ -640,6 +686,9 @@ namespace SrdCompanion
         }
 
 #if UNITY_IOS && !UNITY_EDITOR
+        [DllImport("__Internal")]
+        static extern int SrdSpeech_HoldsDisplay();
+
         [DllImport("__Internal")]
         static extern void SrdScreen_BeginAttempt();
 

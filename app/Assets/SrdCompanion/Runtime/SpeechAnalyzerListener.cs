@@ -273,8 +273,8 @@ namespace SrdCompanion
         const float AudioOutputRetrySeconds = 1f;
         const int AudioOutputFastRetries = 10;
         const float AudioOutputSlowRetrySeconds = 3f;
-        // Swift が始める指示を出さなくても、この秒で始める。Swift が止める最長の約 16 秒より長くする。
-        const float AudioOutputStopLimitSeconds = 20f;
+        // Swift が始める指示を出さなくても、この秒で始める。Swift が止める最長の約 22 秒より長くする。
+        const float AudioOutputStopLimitSeconds = 25f;
         // 始まるのを待っている間の、StartAudioOutput を呼んだ回数。待っていなければ 0。
         int audioOutputStarts;
         float audioOutputChangedAt;
@@ -846,6 +846,9 @@ namespace SrdCompanion
                         // Item 92。止めている間の返答の声は、出力を始めたときに、止めた位置から続きが鳴る。
                         if (!e.listening) StopAudioOutput();
                         else if (audioOutputStopped) StartAudioOutput();
+                        break;
+                    case "display":
+                        SrdDisplaySwitch.ConnectAfterMicrophoneCheck();
                         break;
                     case "echoDelay":
                         echoDelayMs = e.echoDelayMs;
