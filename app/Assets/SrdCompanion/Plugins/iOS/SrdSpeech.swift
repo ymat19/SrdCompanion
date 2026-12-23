@@ -748,7 +748,8 @@ final class SrdSpeech: @unchecked Sendable {
     private static let zeroVoiceWaitSeconds: TimeInterval = 600
     // 挿し直した直後の 0 は、1 回閉じて開き直すと戻った（zeroReopenName）ので、声を止める provenStep より先に行う。
     private var reopensFirst = false
-    // 挿し直しのあとの開き直しを、先に行ったか。開き直すたびに USB がつなぎ直される端末で、開き直しだけを繰り返さないため。
+    // 挿し直しのあとの開き直しを、先に行ったか。ほかの操作を 1 つ終えるまで、もう一度先に行わない。開き直すたびに USB が
+    // つなぎ直される端末で、開き直しだけを繰り返さないため。
     private var replugReopened = false
     // 音が戻っても、これだけ続くまでは、試した操作を忘れない。前回の続きが UserDefaults に残っていることがあるので、最初は true。
     private var zeroSettlePending = true
@@ -773,7 +774,18 @@ final class SrdSpeech: @unchecked Sendable {
         replugReopened = true
         zeroReopened = false
         reopensFirst = true
-        zeroRoundFinishedAt = nil
+    }
+
+    // ELF-MN1 のマイクだと判断できない入力で、操作を始めるまでの、0 のサンプルが続いた秒。ほかの USB のマイクはミュートで 0 を返しうる
+    // ので長く待つが、何もしないと、判断できない間はマイクが 0 のまま戻らない。
+    private static let unknownInputZeroSeconds: Double = 30
+    // 判断できない入力で、0 のサンプルが続いたか。音が戻ったかを、同じ条件で見るため。
+    private var zeroOnUnknownInput = false
+
+    // 経路の入力が空のまま、音声が来続けることもある。
+    private static func mayUseElfInput(_ session: AVAudioSession) -> Bool {
+        let inputs = session.currentRoute.inputs
+        return inputs.isEmpty || inputs.contains { $0.portType == .usbAudio }
     }
 
     private func settleZero() {
@@ -1569,9 +1581,10 @@ final class SrdSpeech: @unchecked Sendable {
         let session = AVAudioSession.sharedInstance()
         let now = ProcessInfo.processInfo.systemUptime
         // ELF-MN1 を外している間の、ほかのマイクの音は数えない。
-        if lastZeroAction != nil || zeroStateSaved, soundSeconds >= Self.soundReturnedSeconds, Self.usesElfInput(session) {
+        if lastZeroAction != nil || zeroStateSaved, soundSeconds >= Self.soundReturnedSeconds, Self.usesElfInput(session) || zeroOnUnknownInput && Self.mayUseElfInput(session) {
             let action = lastZeroAction ?? "アプリを開き直した"
             zeroStateSaved = false
+            zeroOnUnknownInput = false
             zeroConnectionID = nil
             emit(NativeEvent(kind: "engine", text: "入力に音が戻った（最後の操作: \(action)、音が続いた \(Self.seconds(soundSeconds)) 秒）: \(Self.describe(session))", engineRunning: true))
             var progress = ZeroProgress.load()
@@ -1593,8 +1606,23 @@ final class SrdSpeech: @unchecked Sendable {
         if zeroSettlePending || reopensFirst, soundSeconds >= Self.zeroSettledSeconds, session.currentRoute.inputs.contains(where: { $0.portType == .usbAudio }) {
             settleZero()
         }
-        // ほかの USB のマイクは、ミュートで 0 を返しうる。
-        guard zeroSeconds >= Self.zeroInputLimitSeconds, !engine.inputNode.isVoiceProcessingEnabled, !audioIdle, Self.usesElfInput(session) else { return }
+        guard zeroSeconds >= Self.zeroInputLimitSeconds, !audioIdle else { return }
+        guard !engine.inputNode.isVoiceProcessingEnabled else {
+            // voice processing は無音を 0 で渡すことがあるが、使うのは内蔵の経路だけである。ほかの経路に変わっても外せずに残っていたら、
+            // 入力を作り直す。
+            if zeroSeconds >= Self.unknownInputZeroSeconds, Self.mayUseElfInput(session) {
+                emit("session", "voice processing が有効なまま、0 のサンプルが \(Self.seconds(zeroSeconds)) 秒続いたので、入力を作り直す: \(Self.describe(session))")
+                closeInput(session)
+            }
+            return
+        }
+        if !Self.usesElfInput(session) {
+            guard zeroSeconds >= Self.unknownInputZeroSeconds, Self.mayUseElfInput(session) else { return }
+            if !zeroOnUnknownInput {
+                zeroOnUnknownInput = true
+                emit("session", "ELF-MN1 のマイクか判断できない入力で、0 のサンプルが \(Self.seconds(zeroSeconds)) 秒続いたので、音を戻す操作を行う: \(Self.describe(session))")
+            }
+        }
         if !zeroInputOngoing {
             zeroInputOngoing = true
             zeroInputCount += 1
@@ -1898,12 +1926,15 @@ final class SrdSpeech: @unchecked Sendable {
         }
         if case .aborted = outcome {
             if trial.step.number == Self.provenStep.number { provenStepTried = false }
-        } else if trial.step.number == Self.provenStep.number {
-            provenStepRuns += 1
-            provenStepEndedAt = now
         } else {
-            stepVoiceAborts = 0
-            if provenStepWorked { provenStepTried = false }
+            replugReopened = false
+            if trial.step.number == Self.provenStep.number {
+                provenStepRuns += 1
+                provenStepEndedAt = now
+            } else {
+                stepVoiceAborts = 0
+                if provenStepWorked { provenStepTried = false }
+            }
         }
         if finished, trial.step.probe != .capture, !usbInput {
             result += "（入力が USBAudio ではないので、比べられない）"
