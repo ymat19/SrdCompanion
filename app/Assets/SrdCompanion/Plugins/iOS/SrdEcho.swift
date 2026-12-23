@@ -177,13 +177,14 @@ final class SrdEcho: @unchecked Sendable {
     }
 
     // Item 94。一言が鳴り始めてから今までに、マイクに利用者の声が入ったか。参照信号と比べられない間（voice processing が有効）は nil。
-    func userOverInterjection() -> (user: Bool, note: String)? {
+    // onset は、利用者の声が入り始めてから今までの秒。
+    func userOverInterjection() -> (user: Bool, onset: Double, note: String)? {
         stateLock.lock()
         defer { stateLock.unlock() }
         guard active, apm != nil else { return nil }
-        var values = [Double](repeating: 0, count: 3)
+        var values = [Double](repeating: 0, count: 4)
         let user = srdEchoJudgeEvaluate(judge, &values) != 0
-        return (user, "エコーで説明できない成分の割合 \(Self.seconds(values[0]))、数 \(Int(values[1]))、エコーの遅れ \(Int(values[2])) ms")
+        return (user, values[3], "エコーで説明できない成分の割合 \(Self.seconds(values[0]))、数 \(Int(values[1]))、エコーの遅れ \(Int(values[2])) ms")
     }
 
     // エンジンを開始するたびに、メインスレッドから呼ぶ。経路や形式が変わりうるので、AEC の状態を新しく作る。

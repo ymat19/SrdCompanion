@@ -30,8 +30,9 @@ constexpr float kNoisePercentile = 0.2f;
 constexpr float kNoiseMarginDb = 3.0f;
 // エコーの遅れを探す範囲。実機の測定は 216〜266 ms。
 constexpr int kMaxLag = 40;
-// 部屋の響きで、エコーの音量が 10 ms ごとに下がる量（残響時間 0.6 秒に当たる）。
-constexpr float kDecayDb = 1.0f;
+// 部屋の響きで、エコーの音量が 10 ms ごとに下がる量。残響時間 0.6、0.9、1.2 秒に当たる。部屋によって違うので、マイクの音に最も
+// 近いものを使う。1 つに決めると、それより響く部屋で、エコーの響きを利用者の声と誤る。
+constexpr float kDecaysDb[] = {1.0f, 0.67f, 0.5f};
 // 参照信号のこの範囲（最大から）だけで、帯域ごとの音量の差を決める。
 constexpr float kActiveRangeDb = 30.0f;
 constexpr float kAudibleDb = 8.0f;
@@ -42,6 +43,9 @@ constexpr float kDistortionDb = 30.0f;
 // 利用者の声があるとみなす、超えた成分の割合と数。
 constexpr float kUserRatio = 0.04f;
 constexpr int kUserCells = 40;
+// 利用者の声が入り始めたとみなす、連続するフレーム数と、その中の超えた成分の数。
+constexpr int kOnsetFrames = 5;
+constexpr int kOnsetCells = 8;
 
 using Bands = float[kBands];
 
@@ -131,60 +135,86 @@ struct Judge {
         }
     }
 
-    // 遅れごとに、参照信号から予想したマイクの音量を作り、実際の音量との差が最も小さい遅れで比べる。
+    struct Fit {
+        float cost = 1e9f;
+        int lag = 0;
+        int audible = 0;
+        int excess = 0;
+        // 利用者の声が入り始めたフレーム。無ければ -1。
+        int onset = -1;
+    };
+
+    // 参照信号から、遅れが lag、響きの減り方が decay のときのマイクの音量を予想し、実際の音量と比べる。
+    Fit Compare(int64_t first, int frames, int lag, float decay) const {
+        const int lead = static_cast<int>(std::min<int64_t>(kMaxLag, first));
+        std::vector<float> envelope(frames * kBands);
+        Bands held;
+        Bands peak;
+        std::fill(held, held + kBands, kFloorDb);
+        std::fill(peak, peak + kBands, kFloorDb);
+        for (int t = -lead; t < frames - lag; t++) {
+            for (int b = 0; b < kBands; b++) {
+                const float value = ref[(first + t) % kHistory][b];
+                held[b] = std::max(value, held[b] - decay);
+                peak[b] = std::max(peak[b], value);
+                if (t + lag >= 0) envelope[(t + lag) * kBands + b] = held[b];
+            }
+        }
+        Bands gain;
+        std::vector<float> differences;
+        for (int b = 0; b < kBands; b++) {
+            differences.clear();
+            for (int t = 0; t < frames; t++) {
+                const float e = envelope[t * kBands + b];
+                if (e > peak[b] - kActiveRangeDb && e > kFloorDb + 20.0f) differences.push_back(mic[(first + t) % kHistory][b] - e);
+            }
+            gain[b] = differences.empty() ? kFloorDb : Percentile(differences, 0.5f);
+        }
+        Fit fit;
+        float cost = 0;
+        std::vector<int> totals(frames + 1);
+        for (int t = 0; t < frames; t++) {
+            float loudest = kFloorDb;
+            for (int b = 0; b < kBands; b++) loudest = std::max(loudest, envelope[t * kBands + b] + gain[b]);
+            for (int b = 0; b < kBands; b++) {
+                const float heard = std::max(mic[(first + t) % kHistory][b], noise[b]);
+                const float expected = std::max(envelope[t * kBands + b] + gain[b], noise[b]);
+                if (heard <= noise[b] + kAudibleDb && expected <= noise[b] + kAudibleDb) continue;
+                fit.audible++;
+                cost += std::abs(heard - expected);
+                if (heard - std::max(expected, loudest - kDistortionDb) > kExcessDb) fit.excess++;
+            }
+            totals[t + 1] = fit.excess;
+            const int from = std::max(0, t + 1 - kOnsetFrames);
+            if (fit.onset < 0 && totals[t + 1] - totals[from] >= kOnsetCells) fit.onset = from;
+        }
+        if (fit.audible > 0) fit.cost = cost / fit.audible;
+        fit.lag = lag;
+        return fit;
+    }
+
+    // マイクの音量との差が最も小さい遅れと減り方で決める。
     bool Evaluate(double* out) const {
         const int64_t first = std::max(begin, count - kHistory + kMaxLag + 1);
         const int frames = static_cast<int>(count - first);
-        out[0] = out[1] = out[2] = 0;
+        out[0] = out[1] = out[2] = out[3] = 0;
         if (frames <= 0) return false;
-        const int lead = static_cast<int>(std::min<int64_t>(kMaxLag, first));
-        const int total = frames + lead;
-        std::vector<float> envelope(total * kBands);
-        Bands peak;
-        std::fill(peak, peak + kBands, kFloorDb);
-        for (int t = 0; t < total; t++) {
-            for (int b = 0; b < kBands; b++) {
-                const float value = ref[(first - lead + t) % kHistory][b];
-                envelope[t * kBands + b] = t == 0 ? value : std::max(value, envelope[(t - 1) * kBands + b] - kDecayDb);
-                peak[b] = std::max(peak[b], value);
-            }
+        Fit best;
+        for (int lag = 0; lag <= std::min<int64_t>(kMaxLag, first) && lag < frames; lag++) {
+            const Fit fit = Compare(first, frames, lag, kDecaysDb[0]);
+            if (fit.cost < best.cost) best = fit;
         }
-        float bestCost = 1e9f;
-        std::vector<float> differences;
-        for (int lag = 0; lag <= lead; lag++) {
-            Bands gain;
-            for (int b = 0; b < kBands; b++) {
-                differences.clear();
-                for (int t = 0; t < frames; t++) {
-                    const float e = envelope[(t + lead - lag) * kBands + b];
-                    if (e > peak[b] - kActiveRangeDb && e > kFloorDb + 20.0f) differences.push_back(mic[(first + t) % kHistory][b] - e);
-                }
-                gain[b] = differences.empty() ? kFloorDb : Percentile(differences, 0.5f);
-            }
-            float cost = 0;
-            int audible = 0;
-            int excess = 0;
-            for (int t = 0; t < frames; t++) {
-                float loudest = kFloorDb;
-                for (int b = 0; b < kBands; b++) loudest = std::max(loudest, envelope[(t + lead - lag) * kBands + b] + gain[b]);
-                for (int b = 0; b < kBands; b++) {
-                    const float heard = std::max(mic[(first + t) % kHistory][b], noise[b]);
-                    const float expected = std::max(envelope[(t + lead - lag) * kBands + b] + gain[b], noise[b]);
-                    if (heard <= noise[b] + kAudibleDb && expected <= noise[b] + kAudibleDb) continue;
-                    audible++;
-                    cost += std::abs(heard - expected);
-                    if (heard - std::max(expected, loudest - kDistortionDb) > kExcessDb) excess++;
-                }
-            }
-            if (audible == 0) continue;
-            cost /= audible;
-            if (cost >= bestCost) continue;
-            bestCost = cost;
-            out[0] = static_cast<double>(excess) / audible;
-            out[1] = excess;
-            out[2] = lag * 10;
+        const int lag = best.lag;
+        for (const float decay : kDecaysDb) {
+            const Fit fit = Compare(first, frames, lag, decay);
+            if (fit.cost < best.cost) best = fit;
         }
-        return out[0] > kUserRatio && out[1] >= kUserCells;
+        if (best.audible == 0) return false;
+        out[0] = static_cast<double>(best.excess) / best.audible;
+        out[1] = best.excess;
+        out[2] = best.lag * 10;
+        out[3] = static_cast<double>(count - first - std::max(best.onset, 0)) * kHop / kSampleRate;
+        return out[0] > kUserRatio && best.excess >= kUserCells;
     }
 };
 
@@ -201,7 +231,8 @@ void SrdEchoJudge_Push(void* judge, const int16_t* reference, const int16_t* inp
 // 一言が鳴り始めた。
 void SrdEchoJudge_Begin(void* judge) { static_cast<Judge*>(judge)->Begin(); }
 
-// 鳴り始めてから今までに、利用者の声が入ったか。out は、超えた成分の割合、数、エコーの遅れ（ミリ秒）。
+// 鳴り始めてから今までに、利用者の声が入ったか。out は、超えた成分の割合、数、エコーの遅れ（ミリ秒）、声が
+// 入り始めてから今までの秒。
 int32_t SrdEchoJudge_Evaluate(void* judge, double* out) { return static_cast<Judge*>(judge)->Evaluate(out) ? 1 : 0; }
 
 }

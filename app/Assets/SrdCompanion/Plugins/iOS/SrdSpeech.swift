@@ -480,6 +480,11 @@ final class SrdSpeech: @unchecked Sendable {
     // 一言が鳴り終わってから、エコーが届き終わるまでの秒。実機で測った遅れの最大（0.27 秒）に、マイクの音声をまとめて受ける
     // 0.09 秒と、部屋の響きの分を足した値。
     private static let interjectionTailSeconds = 0.5
+    // エコーが届き終わる位置を過ぎても、エコーか利用者の声かを決めずに待つ最長の秒。VAD の発話区間が続いている間だけ待つ。VAD は、
+    // 声が終わってから無音（ChatdollKit の 0.4 秒）を待って区間を閉じるので、エコーだけなら、この秒の前に閉じる。
+    private static let interjectionWaitSeconds = 0.8
+    // エコーが届き終わる位置から、この秒より後に始まるか終わる発話区間を、利用者の声とみなす。
+    private static let interjectionEchoMarginSeconds = 0.12
     // 参照信号と比べられない経路（voice processing）で、利用者の声とみなす発話区間の秒。SpeechAnalyzerListener.BargeInMinDuration と同じ値。
     private static let interjectionSpeechSeconds = 0.5
     // Item 36（4.4）。文の再生が終わってから、入力の peak が雑音の値に戻るまでの秒を測る。雑音の値は、返答が鳴っていない間（再生の前）の
@@ -1611,6 +1616,7 @@ final class SrdSpeech: @unchecked Sendable {
         vadLock.lock()
         let vadSpeaking = vad != nil && self.vadSpeaking
         let vadStarts = self.vadStarts
+        let vadLastEnd = self.vadLastEnd
         vadLock.unlock()
         // Item 36: AEC が適応したあとは、返答の再生中も SpeechAnalyzer に渡す。lock と同時に取らないよう、先に読む。
         let echoPassesReply = echo.passesReply
@@ -1694,7 +1700,7 @@ final class SrdSpeech: @unchecked Sendable {
             feedError = "\(error)"
         }
         if interjection != nil {
-            interjectionNote = checkInterjection(vadSpeaking: vadSpeaking, vadStarts: vadStarts, closing: false)
+            interjectionNote = checkInterjection(vadSpeaking: vadSpeaking, vadStarts: vadStarts, vadLastEnd: vadLastEnd, closing: false)
         }
         let note = trimRetained(vadSpeaking: vadSpeaking)
         let retainedNow = retainedSeconds
@@ -2072,8 +2078,9 @@ final class SrdSpeech: @unchecked Sendable {
     }
 
     // Item 94。lock の中で呼ぶ。一言が鳴っている間と、そのエコーが届き終わるまでに保持した音声を、渡すか破棄するかを決める。
-    // 利用者の声が入っていれば、発話区間の始まりから渡し、以降の音声も渡す。closing は、続けて返答の文が鳴り始めるとき。
-    private func checkInterjection(vadSpeaking: Bool, vadStarts: [Double], closing: Bool) -> (user: Bool, text: String)? {
+    // 利用者の声が入っていれば、声の始まりから渡し、以降の音声も渡す。音で分けられない小さい声も、一言のエコーが届き終わったあとまで
+    // 続いていれば、VAD の発話区間で利用者の声と分かる。closing は、続けて返答の文が鳴り始めるとき。
+    private func checkInterjection(vadSpeaking: Bool, vadStarts: [Double], vadLastEnd: Double?, closing: Bool) -> (user: Bool, text: String)? {
         guard let current = interjection else { return nil }
         let position = timeline.position
         let ended = closing || current.end.map { position >= $0 } ?? false
@@ -2086,10 +2093,24 @@ final class SrdSpeech: @unchecked Sendable {
         let started = vadStarts.first { $0 >= current.start } ?? (vadSpeaking ? vadStarts.last : nil)
         guard vadSpeaking || ended else { return nil }
         let judged = echo.userOverInterjection()
-        let user = judged?.user ?? (vadSpeaking && started.map { position - $0 >= Self.interjectionSpeechSeconds } ?? false)
-        let reason = judged?.note ?? "参照信号と比べられないので、VAD の発話区間の長さで決めた"
+        var user = judged?.user ?? (vadSpeaking && started.map { position - $0 >= Self.interjectionSpeechSeconds } ?? false)
+        var reason = judged?.note ?? "参照信号と比べられないので、VAD の発話区間の長さで決めた"
+        // VAD の開始ではなく、音で分けた声の始まりを使う。VAD の区間はエコーで始まることも、声より遅れて始まることもある。
+        var from = started ?? position
+        if let judged, judged.user {
+            from = position - judged.onset
+        } else if !user, !closing, let end = current.end, position >= end {
+            let limit = end + Self.interjectionEchoMarginSeconds
+            if vadSpeaking, position < end + Self.interjectionWaitSeconds {
+                return nil
+            }
+            if vadSpeaking || vadLastEnd.map({ $0 >= limit }) ?? false {
+                user = true
+                reason += "。一言のエコーが届き終わったあとも、VAD の発話区間が続いた"
+            }
+        }
         if user {
-            let note = replayWithheld(from: started ?? position)
+            let note = replayWithheld(from: from)
             // 続けて返答の文が鳴る場合は、その文のエコーを渡さないよう、割り込みの判定（bargeIn）からやり直す。
             bargeInFeeding = replyPlayingSince != nil && !closing
             interjection = nil
@@ -2150,7 +2171,7 @@ final class SrdSpeech: @unchecked Sendable {
         if value, since == nil {
             // 一言のエコーが届き終わる前に、次の音声が鳴り始めた。
             let continued = interjection != nil
-            interjectionNote = checkInterjection(vadSpeaking: speakingStart != nil, vadStarts: vadStarts, closing: true)
+            interjectionNote = checkInterjection(vadSpeaking: speakingStart != nil, vadStarts: vadStarts, vadLastEnd: nil, closing: true)
             if let pending = tailSince {
                 tailNote = "文の再生が終わってから \(Self.seconds(now - pending)) 秒で次の文が始まった。入力の peak は雑音の値に戻る前だった"
                 tailSince = nil
