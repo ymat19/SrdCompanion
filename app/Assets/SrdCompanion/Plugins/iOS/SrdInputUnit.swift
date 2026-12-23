@@ -46,7 +46,8 @@ final class SrdInputUnit: @unchecked Sendable {
                 source.add(data: 1)
             }
         }
-        source.setEventHandler { [unowned source] in
+        // source を強参照する。stop と同時に処理が始まっても、解放済みの source を読まない。循環参照は、stop の cancel で解ける。
+        source.setEventHandler {
             ring.read(count: Int(source.data), format: format, onBuffer)
         }
         source.activate()

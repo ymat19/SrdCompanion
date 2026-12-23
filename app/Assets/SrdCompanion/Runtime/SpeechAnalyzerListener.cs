@@ -204,6 +204,49 @@ namespace SrdCompanion
         bool replyAudioPlaying;
         bool replyPlaying;
 
+        bool voiceActive;
+
+        // 対話が続いている間と、声が鳴っている間は、Swift がアプリの出力を止めないようにする（Item 92）。isPlaying だけで判断しないのは、
+        // 文と文の間でも false になるため。
+        void WatchVoiceActive()
+        {
+            var active = previewing
+                || (replyAudio != null && replyAudio.isPlaying)
+                || (aiAvatar != null && aiAvatar.DialogProcessor.Status != DialogProcessor.DialogStatus.Idling);
+            if (active == voiceActive) return;
+            voiceActive = active;
+#if UNITY_IOS && !UNITY_EDITOR
+            SrdSpeech_SetVoiceActive(active ? 1 : 0);
+#endif
+        }
+
+        // StartAudioOutput は結果を返さず、始まらなければ返答の声が鳴らないので、始まるまで 1 秒おきにリトライする。
+        const int AudioOutputStartLimit = 10;
+        const float AudioOutputRetrySeconds = 1f;
+        int audioOutputStartAttempts = AudioOutputStartLimit;
+        float audioOutputStartedAt;
+
+        void StartAudioOutput()
+        {
+            audioOutputStartAttempts++;
+            audioOutputStartedAt = Time.realtimeSinceStartup;
+            AudioSettings.Mobile.StartAudioOutput();
+        }
+
+        void RetryAudioOutput()
+        {
+            if (audioOutputStartAttempts >= AudioOutputStartLimit) return;
+            if (Time.realtimeSinceStartup - audioOutputStartedAt < AudioOutputRetrySeconds) return;
+            if (AudioSettings.Mobile.audioOutputStarted)
+            {
+                Debug.Log($"[SpeechAnalyzerListener] Unity の出力が始まった（StartAudioOutput {audioOutputStartAttempts} 回）");
+                audioOutputStartAttempts = AudioOutputStartLimit;
+                return;
+            }
+            Debug.LogWarning($"[SpeechAnalyzerListener] Unity の出力が始まらないので、StartAudioOutput をもう一度呼ぶ（{audioOutputStartAttempts} 回呼んだ）");
+            StartAudioOutput();
+        }
+
         // ChatdollKit の SpeechController.Say は、AudioSource.isPlaying の間、次の文の再生を待つ。同じ値の変化を、再生の
         // 始まりと終わりとしてログに出す。試し聞きでなければ返答の再生とみなし、Swift に伝える。Swift は、その間の音声を
         // SpeechAnalyzer に渡さない（AIAvatarKit の cancel_echo と同じ条件）。
@@ -607,8 +650,16 @@ namespace SrdCompanion
                         break;
                     case "audioOutput":
                         // Item 92。止めている間の返答の声は、出力を始めたときに、止めた位置から続きが鳴る。
-                        if (e.listening) AudioSettings.Mobile.StartAudioOutput();
-                        else AudioSettings.Mobile.StopAudioOutput();
+                        if (e.listening)
+                        {
+                            audioOutputStartAttempts = 0;
+                            StartAudioOutput();
+                        }
+                        else
+                        {
+                            audioOutputStartAttempts = AudioOutputStartLimit;
+                            AudioSettings.Mobile.StopAudioOutput();
+                        }
                         break;
                     case "echoDelay":
                         echoDelayMs = e.echoDelayMs;
@@ -623,6 +674,8 @@ namespace SrdCompanion
                 }
             }
             WatchReplyAudio();
+            WatchVoiceActive();
+            RetryAudioOutput();
             if (holdingReply && (!aecPassesReply || Time.realtimeSinceStartup >= holdDeadline)) EndHold(false);
             CheckVadBargeIn();
         }
@@ -712,6 +765,9 @@ namespace SrdCompanion
 
         [DllImport("__Internal")]
         static extern void SrdSpeech_SetReplyPlaying(int playing);
+
+        [DllImport("__Internal")]
+        static extern void SrdSpeech_SetVoiceActive(int active);
 
         [DllImport("__Internal")]
         static extern void SrdSpeech_DialogEnded();

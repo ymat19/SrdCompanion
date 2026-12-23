@@ -73,6 +73,13 @@ public func SrdSpeech_SetReplyPlaying(_ playing: Int32) {
     SrdSpeech.shared.setReplyPlaying(playing != 0)
 }
 
+// 対話が続いている間（考えている間と、文と文の間を含む）と、AudioSource が鳴っている間は 1、どちらでもなければ 0。
+// SpeechAnalyzerListener が、変わったときに呼ぶ。
+@_cdecl("SrdSpeech_SetVoiceActive")
+public func SrdSpeech_SetVoiceActive(_ active: Int32) {
+    SrdSpeech.shared.setVoiceActive(active != 0)
+}
+
 // Item 36。Unity の AudioListener の OnAudioFilterRead（オーディオスレッド）から、鳴らした音声の最終のミックスを渡す。
 // data はインターリーブの float で、count はサンプルの数（フレーム数 × チャンネル数）。AEC の参照信号に使う。
 @_cdecl("SrdSpeech_PushReference")
@@ -175,15 +182,24 @@ final class SrdSpeech: @unchecked Sendable {
     private var inputRunning: Bool { inputUnit?.isRunning ?? engine.isRunning }
     // 動いているはずの入力ユニットから、音声がこの秒数来なければ、開始し直す。
     private static let inputUnitStallSeconds: TimeInterval = 2
-    // RemoteIO が音声を 1 度も渡さずに止まった回数。この回数に達したら、聞き取りを失わないよう、AVAudioEngine で入力を開く。
-    private var inputUnitFailures = 0
-    private static let inputUnitFailureLimit = 3
+    // RemoteIO を使えないとき、聞き取りを失わないよう、AVAudioEngine で入力を開く（inputUnitGivenUp）。使えないとみなすのは、
+    // 開始したのに音声が 1 度も来ないことが続いた回数か、開始の失敗が続いた秒数がここの値に達したとき。開始の失敗を回数で
+    // 数えないのは、250 ms ごとにリトライするので、1 秒未満の一時的な失敗でも達するため。
+    private var inputUnitGivenUp = false
+    private var inputUnitSilentStarts = 0
+    private static let inputUnitSilentStartLimit = 3
+    private var inputUnitStartFailingSince: TimeInterval?
+    private var inputUnitStartFailedAt: TimeInterval = 0
+    private static let inputUnitStartFailingLimitSeconds: TimeInterval = 5
     // 0 のサンプルだけになる症状を防げたか、戻ったかを、ログの数字で比べるための集計（Item 92）。起動からの合計。
     // メインスレッドだけが触る。
     private var routeChangesWhileRunning = 0
     private var inputStopsBySystem = 0
     private var zeroInputCount = 0
     private var zeroInputRecoveries = 0
+    // 0 のサンプルだけになってから、音が戻るまで true。フォアグラウンドへの復帰で zeroInputAttempts を 0 に戻しても、同じ症状を
+    // もう 1 回と数えない。
+    private var zeroInputOngoing = false
     private struct InputCheck {
         let label: String
         let method: String
@@ -499,6 +515,8 @@ final class SrdSpeech: @unchecked Sendable {
     // 開き直す前に、閉じておく秒（1 回目、2 回目、3 回目）。1 回目は入力だけ、2 回目からはアプリの音声をすべて止める。3 回で
     // 戻らなければ、返答の声を止め続けないよう、入力を開いたままにして、フォアグラウンドへの復帰か USB の挿し直しを待つ。
     private static let inputCloseSeconds: [TimeInterval] = [1, 15, 30]
+    // SrdSpeech_SetVoiceActive の値。lock の中で触る。
+    private var voiceActive = false
     // アプリの音声をすべて止めている間は true。以下の 2 つは、メインスレッドだけが触る。
     private var audioIdle = false
     // Unity が出力を止めるのを待ってから、セッションを無効にする時刻。
@@ -623,6 +641,7 @@ final class SrdSpeech: @unchecked Sendable {
             guard interruption == .none, activateSession(session, reason) else { return }
         }
         stopInputUnitIfNeeded(session, reason)
+        guard !waitForUSBInput(session, reason) else { return }
         guard !inputRunning, ProcessInfo.processInfo.systemUptime >= engineHoldUntil else { return }
         repairCategoryIfChanged(session, reason)
         var node = engine.inputNode
@@ -658,7 +677,7 @@ final class SrdSpeech: @unchecked Sendable {
         let current = Self.voiceRoute(session)
         // ELF-MN1 の経路の入力が一時的に空の間に、AVAudioEngine で開始しない。
         if usbAvailable, !current.settled { return }
-        if current.kind == .elf, inputUnitFailures < Self.inputUnitFailureLimit {
+        if current.kind == .elf, !inputUnitGivenUp {
             voiceWaitStartedAt = nil
             guard startInputUnit(session, reason) else { return }
         } else {
@@ -731,6 +750,36 @@ final class SrdSpeech: @unchecked Sendable {
         emit(NativeEvent(kind: "listening", text: "エンジンを付け直した（\(reason)）", listening: active))
     }
 
+    // USBAudio（ELF-MN1）が使えるのに、iOS が内蔵マイクの経路を選んだとき、内蔵マイクで開かずに、USBAudio を入力に指定して、
+    // 切り替わるのを待つ。待っている間は true。聞き取りは ELF-MN1 のマイクで行う（オーナーの決定）。ビルド 555〜591 では、
+    // この経路のまま内蔵マイクで開いた。
+    private func waitForUSBInput(_ session: AVAudioSession, _ reason: String) -> Bool {
+        let inputs = session.currentRoute.inputs
+        guard !inputs.isEmpty, !inputs.contains(where: { $0.portType == .usbAudio }),
+              let port = session.availableInputs?.first(where: { $0.portType == .usbAudio }) else { return false }
+        if engine.isRunning {
+            engine.inputNode.removeTap(onBus: 0)
+            engine.stop()
+            emit(NativeEvent(kind: "engine", text: "USBAudio が使えるので、内蔵マイクの入力を止めた（\(reason)）: \(Self.describe(session))", engineRunning: false))
+        }
+        // voice processing は mode を変えて、使える経路を絞るので、先に外す。
+        if engine.inputNode.isVoiceProcessingEnabled {
+            dropVoiceProcessing(session, reason, because: "USBAudio が使えるようになった")
+        }
+        if session.preferredInput?.uid != port.uid {
+            do {
+                try session.setPreferredInput(port)
+                emit("session", "USBAudio を入力に指定した（\(reason)）: \(Self.describe(session))")
+            } catch {
+                reportRestartProblem("USBAudio を入力に指定できなかった: \(error)", reason)
+                return true
+            }
+        }
+        guard !session.currentRoute.inputs.contains(where: { $0.portType == .usbAudio }) else { return false }
+        reportRestartProblem("入力が USBAudio に切り替わるのを待っている: \(Self.voiceRoute(session).text)", reason)
+        return true
+    }
+
     private func startInputUnit(_ session: AVAudioSession, _ reason: String) -> Bool {
         do {
             let unit = try SrdInputUnit { [weak self] in self?.feed($0) }
@@ -743,12 +792,13 @@ final class SrdSpeech: @unchecked Sendable {
             inputUnit = unit
             inputUnitStartedAt = ProcessInfo.processInfo.systemUptime
             inputUnitSessionRate = session.sampleRate
+            inputUnitStartFailingSince = nil
             emit("format", "マイク RemoteIO \(Int(unit.sampleRate))Hz 1ch（機器は \(unit.hardwareChannels)ch、\(reason)）")
             return true
         } catch {
             // 経路の形式が決まるのを待っている間（PipelineError）は、失敗に数えない。
             if !(error is PipelineError) {
-                noteInputUnitFailure()
+                noteInputUnitStartFailure(error)
             }
             reportRestartProblem("RemoteIO の入力を始められなかった: \(error)", reason)
             return false
@@ -760,10 +810,32 @@ final class SrdSpeech: @unchecked Sendable {
         inputUnit = nil
     }
 
-    private func noteInputUnitFailure() {
-        inputUnitFailures += 1
-        guard inputUnitFailures == Self.inputUnitFailureLimit else { return }
-        emit("inputCheck", "RemoteIO から音声が 1 度も来ないことが \(inputUnitFailures) 回続いたので、AVAudioEngine で入力を開く")
+    private func noteInputUnitSilentStart() {
+        inputUnitSilentStarts += 1
+        guard inputUnitSilentStarts >= Self.inputUnitSilentStartLimit else { return }
+        giveUpInputUnit("RemoteIO を開始しても音声が 1 度も来ないことが \(inputUnitSilentStarts) 回続いた")
+    }
+
+    private func noteInputUnitStartFailure(_ error: Error) {
+        let now = ProcessInfo.processInfo.systemUptime
+        // 前の失敗から間が空いていれば、続いた失敗とみなさない。
+        let since = now - inputUnitStartFailedAt <= 1 ? inputUnitStartFailingSince ?? now : now
+        inputUnitStartFailingSince = since
+        inputUnitStartFailedAt = now
+        guard now - since >= Self.inputUnitStartFailingLimitSeconds else { return }
+        giveUpInputUnit("RemoteIO の開始の失敗が \(Self.seconds(now - since)) 秒続いた（\(error)）")
+    }
+
+    private func giveUpInputUnit(_ problem: String) {
+        guard !inputUnitGivenUp else { return }
+        inputUnitGivenUp = true
+        emit("inputCheck", "\(problem)ので、AVAudioEngine で入力を開く")
+    }
+
+    private func resetInputUnitProblems() {
+        inputUnitGivenUp = false
+        inputUnitSilentStarts = 0
+        inputUnitStartFailingSince = nil
     }
 
     private func beginInputCheck(_ label: String) {
@@ -792,7 +864,7 @@ final class SrdSpeech: @unchecked Sendable {
 
     private func reportInputCheck(_ check: InputCheck) {
         let first = check.firstSoundAt.map { "\(Self.seconds($0)) 秒" } ?? "なし"
-        emit("inputCheck", "\(check.label): 方式 \(check.method)、受け取った音声 \(Self.seconds(check.seconds)) 秒、うち 0 のサンプルだけ \(Self.seconds(check.zeroSeconds)) 秒、最初の音まで \(first)、peak \(Self.peakDb(check.peak)) dB。起動からの合計: 入力が動いている間の経路の変更 \(routeChangesWhileRunning) 回、iOS が RemoteIO を止めた \(inputStopsBySystem) 回、0 のサンプルだけになった \(zeroInputCount) 回、開き直して戻った \(zeroInputRecoveries) 回")
+        emit("inputCheck", "\(check.label): 方式 \(check.method)、受け取った音声 \(Self.seconds(check.seconds)) 秒、うち 0 のサンプルだけ \(Self.seconds(check.zeroSeconds)) 秒、最初の音まで \(first)、peak \(Self.peakDb(check.peak)) dB。起動からの合計: USBAudio の入力が動いている間の経路の変更 \(routeChangesWhileRunning) 回、iOS が RemoteIO を止めた \(inputStopsBySystem) 回、0 のサンプルだけになった \(zeroInputCount) 回、そのうち音が戻った \(zeroInputRecoveries) 回")
     }
 
     // 経路の変更だけでは止めない。止めるのは、使い続けられないときだけ。経路の入力か出力が一時的に空の間は、経路とサンプルレートを
@@ -819,9 +891,9 @@ final class SrdSpeech: @unchecked Sendable {
             return
         }
         if lastInputAt >= inputUnitStartedAt {
-            inputUnitFailures = 0
+            resetInputUnitProblems()
         } else if route.settled, route.kind == .elf {
-            noteInputUnitFailure()
+            noteInputUnitSilentStart()
         }
         stopInputUnit()
         emit(NativeEvent(kind: "engine", text: "RemoteIO の入力を止めた（\(problem)、\(reason)）: \(Self.describe(session))", engineRunning: false))
@@ -841,22 +913,24 @@ final class SrdSpeech: @unchecked Sendable {
         lock.lock()
         let zeroSeconds = zeroInputSeconds
         let soundSeconds = soundInputSeconds
-        let replyPlaying = replyPlayingSince != nil
+        let voiceActive = self.voiceActive
         lock.unlock()
         let session = AVAudioSession.sharedInstance()
         let now = ProcessInfo.processInfo.systemUptime
-        if zeroInputAttempts > 0, soundSeconds >= Self.soundReturnedSeconds {
+        if zeroInputOngoing, soundSeconds >= Self.soundReturnedSeconds {
             emit(NativeEvent(kind: "engine", text: "入力に音が戻った（開き直した回数 \(zeroInputAttempts)、音が続いた \(Self.seconds(soundSeconds)) 秒）: \(Self.describe(session))", engineRunning: true))
             zeroInputAttempts = 0
+            zeroInputOngoing = false
             zeroInputRecoveries += 1
             return
         }
         guard zeroSeconds >= Self.zeroInputLimitSeconds, !engine.inputNode.isVoiceProcessingEnabled else { return }
         guard zeroInputAttempts < Self.inputCloseSeconds.count else { return }
         let stopsOutput = zeroInputAttempts > 0
-        // 鳴っている返答の声を途切れさせないよう、鳴り終わるのを待つ。
-        guard !stopsOutput || !replyPlaying else { return }
-        if !stopsOutput {
+        // 返答の声を途切れさせないよう、対話が終わるのを待つ。replyPlayingSince で判断しないのは、文と文の間でも nil になるため。
+        guard !stopsOutput || !voiceActive else { return }
+        if !zeroInputOngoing {
+            zeroInputOngoing = true
             zeroInputCount += 1
         }
         let closeSeconds = Self.inputCloseSeconds[zeroInputAttempts]
@@ -885,6 +959,16 @@ final class SrdSpeech: @unchecked Sendable {
         guard audioIdle, UIApplication.shared.applicationState == .active else { return }
         let session = AVAudioSession.sharedInstance()
         let now = ProcessInfo.processInfo.systemUptime
+        lock.lock()
+        let voiceActive = self.voiceActive
+        lock.unlock()
+        // 止めている間に対話が始まったら、声が鳴る前に出力を戻す。途中でやめた回は数えず、対話が終わったあとにやり直す。
+        if voiceActive, engineHoldUntil > now {
+            sessionDeactivateAt = nil
+            engineHoldUntil = now
+            zeroInputAttempts -= 1
+            emit("session", "対話が始まったので、音声を止めるのを途中でやめる: \(Self.describe(session))")
+        }
         if let at = sessionDeactivateAt, now >= at {
             sessionDeactivateAt = nil
             sessionActive = false
@@ -1093,8 +1177,16 @@ final class SrdSpeech: @unchecked Sendable {
                 // バックグラウンドにいる間も入力は閉じているので、さらに待たない。
                 self.engineHoldUntil = 0
                 self.zeroInputAttempts = 0
-                self.endAudioIdle()
-                _ = self.activateSession(session, "became active")
+                self.sessionDeactivateAt = nil
+                if self.inputUnitGivenUp {
+                    self.resetInputUnitProblems()
+                    self.engine.inputNode.removeTap(onBus: 0)
+                    self.engine.stop()
+                }
+                // 有効にできなければ、advanceAudioIdle がリトライし、有効にできてから出力を始める。
+                if self.activateSession(session, "became active") {
+                    self.endAudioIdle()
+                }
                 self.restartEngineIfStopped("became active")
             }
         }
@@ -1170,7 +1262,7 @@ final class SrdSpeech: @unchecked Sendable {
             // ときだけ。voice processing を外すことや設定を戻すこと自体が経路の変更の通知（categoryChange など）を起こしうるので、
             // どの理由でも戻すと、外す → 通知 → 試す → 3 秒待つ、を繰り返す。
             let change = AVAudioSession.RouteChangeReason(rawValue: reason)
-            if inputRunning {
+            if inputRunning, Self.usbAudioAvailable(session) {
                 routeChangesWhileRunning += 1
                 beginInputCheck("経路の変更（理由 \(reason)）を、入力を止めずに越えたあと")
             }
@@ -1182,8 +1274,9 @@ final class SrdSpeech: @unchecked Sendable {
             // 判断しないのは、セッションの無効と有効の切り替えでも、機器の着脱の通知が来うるため。
             if sessionActive, !audioIdle, !Self.usbAudioAvailable(session) {
                 zeroInputAttempts = 0
+                zeroInputOngoing = false
                 engineHoldUntil = 0
-                inputUnitFailures = 0
+                resetInputUnitProblems()
             }
             // 有効にした経路から変わっても、エンジンが動き続けることがある（止まるかは機器と形式による）。付け直しは
             // 止まっているエンジンにしか働かないので、止めて、外す道を通す。
@@ -1928,6 +2021,12 @@ final class SrdSpeech: @unchecked Sendable {
         vadStarts.filter { position in
             position >= turnStart && !withheld.contains { $0.start < position && position <= $0.end }
         }.count
+    }
+
+    func setVoiceActive(_ value: Bool) {
+        lock.lock()
+        voiceActive = value
+        lock.unlock()
     }
 
     // 返答の音声を再生している間を、入力の peak の最大を測る区間にする。終わったら、区間の最大と長さを 1 行で出す。
