@@ -191,6 +191,11 @@ final class SrdSpeech: @unchecked Sendable {
     private var inputUnitStartFailingSince: TimeInterval?
     private var inputUnitStartFailedAt: TimeInterval = 0
     private static let inputUnitStartFailingLimitSeconds: TimeInterval = 5
+    // waitForUSBInput が待ち始めた時刻と、USBAudio を入力に指定した回数と時刻。切り替わるまで、この秒数おきに指定する。
+    private var usbWaitStartedAt: TimeInterval?
+    private var usbRequests = 0
+    private var usbRequestedAt: TimeInterval = 0
+    private static let usbRequestIntervalSeconds: TimeInterval = 1
     // 0 のサンプルだけになる症状を防げたか、戻ったかを、ログの数字で比べるための集計（Item 92）。起動からの合計。
     // メインスレッドだけが触る。
     private var routeChangesWhileRunning = 0
@@ -750,13 +755,21 @@ final class SrdSpeech: @unchecked Sendable {
         emit(NativeEvent(kind: "listening", text: "エンジンを付け直した（\(reason)）", listening: active))
     }
 
-    // USBAudio（ELF-MN1）が使えるのに、iOS が内蔵マイクの経路を選んだとき、内蔵マイクで開かずに、USBAudio を入力に指定して、
-    // 切り替わるのを待つ。待っている間は true。聞き取りは ELF-MN1 のマイクで行う（オーナーの決定）。ビルド 555〜591 では、
-    // この経路のまま内蔵マイクで開いた。
+    // USBAudio（ELF-MN1）が使えるのに、経路の入力が内蔵マイクのとき、内蔵マイクで開かずに、USBAudio に切り替わるのを待つ。
+    // 待っている間は true。待つ時間に上限を付けて内蔵マイクで開かないのは、聞き取りを ELF-MN1 のマイクで行うため（オーナーの決定）。
+    // ビルド 591 では、フォアグラウンドに戻ったときの override（経路の変更の理由 4）で内蔵マイクに変わり、アプリを起動し直すまで
+    // 続いた。このアプリのコードは override を呼ばない（呼ぶのは Unity と推測）。Apple の文書によると、overrideOutputAudioPort の
+    // .speaker は、ほかの設定に関係なく内蔵のスピーカーとマイクに切り替え、.none を呼ぶか経路が変わるまで続く。
+    // setPreferredInput だけでは切り替わらない場合があるので、先に解除する。
     private func waitForUSBInput(_ session: AVAudioSession, _ reason: String) -> Bool {
         let inputs = session.currentRoute.inputs
-        guard !inputs.isEmpty, !inputs.contains(where: { $0.portType == .usbAudio }),
-              let port = session.availableInputs?.first(where: { $0.portType == .usbAudio }) else { return false }
+        // 経路の入力が一時的に空の間は、判断しない。
+        guard !inputs.isEmpty else { return false }
+        guard !inputs.contains(where: { $0.portType == .usbAudio }),
+              let port = session.availableInputs?.first(where: { $0.portType == .usbAudio }) else {
+            finishUSBWait(session, reason)
+            return false
+        }
         if engine.isRunning {
             engine.inputNode.removeTap(onBus: 0)
             engine.stop()
@@ -766,18 +779,33 @@ final class SrdSpeech: @unchecked Sendable {
         if engine.inputNode.isVoiceProcessingEnabled {
             dropVoiceProcessing(session, reason, because: "USBAudio が使えるようになった")
         }
-        if session.preferredInput?.uid != port.uid {
-            do {
-                try session.setPreferredInput(port)
-                emit("session", "USBAudio を入力に指定した（\(reason)）: \(Self.describe(session))")
-            } catch {
-                reportRestartProblem("USBAudio を入力に指定できなかった: \(error)", reason)
-                return true
-            }
+        let now = ProcessInfo.processInfo.systemUptime
+        if usbWaitStartedAt == nil {
+            usbWaitStartedAt = now
+            usbRequests = 0
         }
-        guard !session.currentRoute.inputs.contains(where: { $0.portType == .usbAudio }) else { return false }
+        guard usbRequests == 0 || now - usbRequestedAt >= Self.usbRequestIntervalSeconds else { return true }
+        usbRequestedAt = now
+        usbRequests += 1
+        do {
+            try session.overrideOutputAudioPort(.none)
+            try session.setPreferredInput(port)
+        } catch {
+            reportRestartProblem("USBAudio を入力に指定できなかった: \(error)", reason)
+            return true
+        }
+        guard !session.currentRoute.inputs.contains(where: { $0.portType == .usbAudio }) else {
+            finishUSBWait(session, reason)
+            return false
+        }
         reportRestartProblem("入力が USBAudio に切り替わるのを待っている: \(Self.voiceRoute(session).text)", reason)
         return true
+    }
+
+    private func finishUSBWait(_ session: AVAudioSession, _ reason: String) {
+        guard let started = usbWaitStartedAt else { return }
+        usbWaitStartedAt = nil
+        emit("session", "USBAudio への切り替わりを待つのを終えた（\(Self.seconds(ProcessInfo.processInfo.systemUptime - started)) 秒、指定 \(usbRequests) 回、\(reason)）: \(Self.describe(session))")
     }
 
     private func startInputUnit(_ session: AVAudioSession, _ reason: String) -> Bool {
