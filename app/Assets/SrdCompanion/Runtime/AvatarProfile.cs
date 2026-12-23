@@ -239,6 +239,8 @@ namespace SrdCompanion
             public float biteInterval;
             public int bites;
             public float refillSeconds;
+            // 食べ終わってから、食べ残しを器に置くまでの秒数。refillSeconds までの間は、手に何も持たない。
+            public float putSeconds;
             // かじった形のクリップ（Stage0〜3。添字が口の数）と、おかわりのクリップ（Refill）。
             public string[] stages = Array.Empty<string>();
             public string refill;

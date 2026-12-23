@@ -882,6 +882,23 @@ namespace SrdCompanion.Editor
 
         static readonly string[] WallProps = { "Picture", StringLightsProp, "WallShelf", "Pothos" };
 
+        // Standard シェーダーの Fade モード（StandardShaderGUI の SetupMaterialWithBlendMode の Fade と同じ設定）の複製。
+        static Material FadeMaterial(Material source, string name, bool writeDepth)
+        {
+            var copy = new Material(source) { name = name };
+            copy.SetFloat("_Mode", 2f);
+            copy.SetOverrideTag("RenderType", "Transparent");
+            copy.SetInt("_SrcBlend", (int)UnityEngine.Rendering.BlendMode.SrcAlpha);
+            copy.SetInt("_DstBlend", (int)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
+            copy.SetInt("_ZWrite", writeDepth ? 1 : 0);
+            copy.DisableKeyword("_ALPHATEST_ON");
+            copy.EnableKeyword("_ALPHABLEND_ON");
+            copy.DisableKeyword("_ALPHAPREMULTIPLY_ON");
+            copy.renderQueue = (int)UnityEngine.Rendering.RenderQueue.Transparent;
+            AssetDatabase.CreateAsset(copy, $"{GeneratedDirectory}/{name}.mat");
+            return copy;
+        }
+
         // 壁と家具の Renderer に、フェード用の CabinFade を付ける。Fade モードの材質の複製は、材質アセットとして作る。実行時に作ると、
         // プレイヤーのビルドで、Standard シェーダーの _ALPHABLEND_ON の種類（variant）が含まれない。壁は、寝室の外へ続けた床と、壁の裏の床を除く。
         static void AttachFades(GameObject shellObject, Transform cabin, GameObject bed)
@@ -890,18 +907,7 @@ namespace SrdCompanion.Editor
             Material FadeOf(Material source, bool writeDepth)
             {
                 if (fadeMaterials.TryGetValue((source, writeDepth), out var existing)) return existing;
-                var copy = new Material(source) { name = source.name + "_Fade" + fadeMaterials.Count };
-                // Standard シェーダーの Fade モード（StandardShaderGUI の SetupMaterialWithBlendMode の Fade と同じ設定）。
-                copy.SetFloat("_Mode", 2f);
-                copy.SetOverrideTag("RenderType", "Transparent");
-                copy.SetInt("_SrcBlend", (int)UnityEngine.Rendering.BlendMode.SrcAlpha);
-                copy.SetInt("_DstBlend", (int)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
-                copy.SetInt("_ZWrite", writeDepth ? 1 : 0);
-                copy.DisableKeyword("_ALPHATEST_ON");
-                copy.EnableKeyword("_ALPHABLEND_ON");
-                copy.DisableKeyword("_ALPHAPREMULTIPLY_ON");
-                copy.renderQueue = (int)UnityEngine.Rendering.RenderQueue.Transparent;
-                AssetDatabase.CreateAsset(copy, GeneratedDirectory + "/CabinFade" + bedroomCount + "_" + fadeMaterials.Count + ".mat");
+                var copy = FadeMaterial(source, "CabinFade" + bedroomCount + "_" + fadeMaterials.Count, writeDepth);
                 fadeMaterials[(source, writeDepth)] = copy;
                 return copy;
             }
@@ -1207,18 +1213,41 @@ namespace SrdCompanion.Editor
             var bowl = new GameObject(snack.bowl).transform;
             bowl.SetParent(prop.transform, false);
             AddRoomProp("Bowl", bowl, layer);
+            // Standard シェーダー用の複製（AttachFades）で描くと、消え始めたフレームで、お菓子の色と陰影が変わる。
+            // lilToon.Editor の SetupMaterialWithRenderingMode は、自動参照の対象外なので呼べない。その Transparent と同じ値を設定する。
+            var fade = new Material(renderer.sharedMaterial) { shader = Shader.Find("Hidden/lilToonTransparent"), renderQueue = (int)UnityEngine.Rendering.RenderQueue.Transparent + 1 };
+            fade.SetOverrideTag("RenderType", "TransparentCutout");
+            fade.SetInt("_SrcBlend", (int)UnityEngine.Rendering.BlendMode.One);
+            fade.SetInt("_DstBlend", (int)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
+            fade.SetInt("_ZWrite", 1);
+            AssetDatabase.CreateAsset(fade, GeneratedDirectory + "/SnackFade.mat");
+            var rest = new GameObject(SnackBite.RestName, typeof(MeshFilter), typeof(MeshRenderer)) { layer = layer };
+            rest.transform.SetParent(bowl, false);
+            rest.GetComponent<MeshRenderer>().sharedMaterial = renderer.sharedMaterial;
             foreach (var kind in snack.kinds)
             {
                 var whole = SnackCut.Whole(renderer, kind.name);
-                var mesh = new Mesh { name = $"SnackBowl_{kind.name}" };
-                mesh.CombineMeshes(kind.pieces.Select(p => new CombineInstance { mesh = whole, transform = Matrix4x4.TRS(p.position, Quaternion.Euler(p.rotation), Vector3.one) }).ToArray());
+                var pieces = AddSnackPieces(bowl, kind.name, whole, kind.pieces.Skip(1).ToArray(), renderer);
+                AddSnackPieces(pieces, SnackBite.NextName, whole, kind.pieces.Take(1).ToArray(), renderer);
                 UnityEngine.Object.DestroyImmediate(whole);
-                AssetDatabase.CreateAsset(mesh, $"{GeneratedDirectory}/{mesh.name}.asset");
-                var pieces = new GameObject(kind.name, typeof(MeshFilter), typeof(MeshRenderer)) { layer = layer };
-                pieces.transform.SetParent(bowl, false);
-                pieces.GetComponent<MeshFilter>().sharedMesh = mesh;
-                pieces.GetComponent<MeshRenderer>().sharedMaterial = renderer.sharedMaterial;
             }
+            foreach (var part in bowl.GetComponentsInChildren<Renderer>(true))
+            {
+                var original = part.sharedMaterials;
+                part.gameObject.AddComponent<CabinFade>().Setup(part, original, original.Select(m => m == renderer.sharedMaterial ? fade : FadeMaterial(m, "SnackBowlFade", true)).ToArray(), false);
+            }
+        }
+
+        static Transform AddSnackPieces(Transform parent, string name, Mesh whole, AvatarProfile.SnackPiece[] places, SkinnedMeshRenderer source)
+        {
+            var mesh = new Mesh { name = $"SnackBowl_{parent.name}_{name}" };
+            mesh.CombineMeshes(places.Select(p => new CombineInstance { mesh = whole, transform = Matrix4x4.TRS(p.position, Quaternion.Euler(p.rotation), Vector3.one) }).ToArray());
+            AssetDatabase.CreateAsset(mesh, $"{GeneratedDirectory}/{mesh.name}.asset");
+            var node = new GameObject(name, typeof(MeshFilter), typeof(MeshRenderer)) { layer = source.gameObject.layer };
+            node.transform.SetParent(parent, false);
+            node.GetComponent<MeshFilter>().sharedMesh = mesh;
+            node.GetComponent<MeshRenderer>().sharedMaterial = source.sharedMaterial;
+            return node.transform;
         }
 
         // 付属のマテリアル（lilToon）は影を使わない設定で、白い大福が、陰影の無い平らな円に見える。素材のファイルは変えず、複製で影を使う。

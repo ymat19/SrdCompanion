@@ -61,9 +61,30 @@ namespace SrdCompanion
             this.kinds = kinds;
         }
 
+        // 器の中の、食べ残しのノードの名前。
+        public const string RestName = "Rest";
+        // 器の中の、手が次につかむお菓子（SnackKind.pieces の先頭）のノードの名前。
+        public const string NextName = "Next";
+        // 器を出し入れする秒数。立ち始める前の Outro（約 0.3 秒）の間に消し終える。
+        const float BowlFadeSeconds = 0.25f;
+        // 器に次のお菓子を足し、食べ残しを片付ける秒数。
+        const float RestockSeconds = 0.8f;
+
         AvatarProfile.Activity def;
         Transform prop;
         Transform bowl;
+        // 器と、その中のお菓子（SceneBuilder.AddSnackBowl）。
+        CabinFade[] bowlFades;
+        float bowlPresence;
+        SkinnedMeshRenderer held;
+        // 器に置いた食べ残し。
+        MeshFilter rest;
+        CabinFade restFade;
+        float restPresence;
+        // 手が次につかむお菓子。つかむと手の側だけに表示し、次の 1 口目のあとに器へ足す。
+        CabinFade next;
+        float nextPresence;
+        float putAt;
         Transform mouth;
         Animator animator;
         Kind kind;
@@ -88,6 +109,11 @@ namespace SrdCompanion
                 return;
             }
             bowl = prop.Find(def.snack.bowl);
+            bowlFades = bowl.GetComponentsInChildren<CabinFade>(true);
+            foreach (var fade in bowlFades) fade.SetPresence(0f);
+            held = prop.GetComponentInChildren<SkinnedMeshRenderer>(true);
+            rest = bowl.Find(RestName).GetComponent<MeshFilter>();
+            restFade = rest.GetComponent<CabinFade>();
             // 付属の Mouth（VRC Contact Sender）に当たる。位置は、GmkFit.Retarget を IMERIS に当てた結果（IMERIS.json の snack.mouth）。
             mouth = new GameObject("Mouth").transform;
             mouth.SetParent(head, false);
@@ -111,11 +137,16 @@ namespace SrdCompanion
                 animator.SetFloat(AnimatorBuilderNames.SnackKindParameter, index);
                 stage = 0;
                 refillAt = 0f;
+                putAt = 0f;
                 nextBiteAt = 0f;
+                held.enabled = true;
+                restPresence = 0f;
                 Hold(def.snack.kinds[index]);
                 Apply(kind.form);
                 Apply(stages[0]);
                 foreach (var k in kinds) bowl.Find(k.name).gameObject.SetActive(k == kind);
+                next = bowl.Find($"{kind.name}/{NextName}").GetComponent<CabinFade>();
+                nextPresence = 1f;
                 Debug.Log($"[SnackBite] {kind.name} を始める");
             }
             eating = now;
@@ -123,14 +154,30 @@ namespace SrdCompanion
 
         void LateUpdate()
         {
-            if (def == null || !eating || kind == null || !prop.gameObject.activeInHierarchy) return;
-            // お菓子の木と一緒に出すと、座る途中と立つ途中に、膝が無いまま腰の前に浮く。
-            bowl.gameObject.SetActive(activity.Weight >= 1f);
+            if (def == null || kind == null || !prop.gameObject.activeInHierarchy) return;
+            // お菓子の木と一緒に出すと、座る途中と立つ途中に、膝が無いまま腰の前に浮く。GameObject を無効にして隠すと、ParentConstraint も止まり、
+            // 有効にした最初の 1 フレームは、止まる前の位置に描かれる（Item 88）。
+            var seated = eating && activity.Weight >= 1f && activity.CurrentPhase != AvatarActivity.Phase.Outro;
+            bowlPresence = Mathf.MoveTowards(bowlPresence, seated ? 1f : 0f, Time.deltaTime / BowlFadeSeconds);
+            if (stage > 0 && stage < def.snack.bites)
+            {
+                // 器のお菓子には限りがある。視線が口元に集まる、食べている間に入れ替える。
+                nextPresence = Mathf.MoveTowards(nextPresence, 1f, Time.deltaTime / RestockSeconds);
+                restPresence = Mathf.MoveTowards(restPresence, 0f, Time.deltaTime / RestockSeconds);
+            }
+            foreach (var fade in bowlFades) fade.SetPresence(bowlPresence * (fade == next ? nextPresence : fade == restFade ? restPresence : 1f));
+            if (!eating) return;
             var now = Time.time;
             if (stage >= def.snack.bites)
             {
-                if (refillAt == 0f) refillAt = now + def.snack.refillSeconds;
+                // 立ち始める前に器は消える。そのあとに置くと、手の食べ残しが 1 フレームで消える。
+                if (!seated) return;
+                if (refillAt == 0f) (putAt, refillAt) = (now + def.snack.putSeconds, now + def.snack.refillSeconds);
+                if (held.enabled && now >= putAt) PutDown();
                 if (now < refillAt) return;
+                held.enabled = true;
+                nextPresence = 0f;
+                next.SetPresence(0f);
                 stage = 0;
                 refillAt = 0f;
                 Apply(stages[0]);
@@ -146,6 +193,22 @@ namespace SrdCompanion
             var form = stages[stage];
             mouthful.Take(prop.Find($"Sweets/Grow/Pop/Sweet_{kind.name}/Bite_{kind.name}_{stage}"), () => Apply(form));
             Debug.Log($"[SnackBite] {kind.name} を {stage} 口かじった");
+        }
+
+        // 食べ残しを、いまの位置のまま器に残す。手の中で丸ごとに戻すと、食べ残しが 1 フレームで元に戻るのが見える（Item 88）。
+        // 手は、器の中の別の 1 つ（SnackKind.pieces の先頭と同じ位置）で閉じ、refillSeconds で丸ごとを持つ。
+        void PutDown()
+        {
+            if (rest.sharedMesh == null) rest.sharedMesh = new Mesh { name = RestName };
+            held.BakeMesh(rest.sharedMesh, true);
+            var (from, to) = (held.transform, rest.transform);
+            to.SetPositionAndRotation(from.position, from.rotation);
+            var (size, parent) = (from.lossyScale, to.parent.lossyScale);
+            to.localScale = new Vector3(size.x / parent.x, size.y / parent.y, size.z / parent.z);
+            held.enabled = false;
+            restPresence = 1f;
+            restFade.SetPresence(bowlPresence);
+            Debug.Log($"[SnackBite] {kind.name} の食べ残しを器に置いた");
         }
 
         // 付属の位置は、棒を握るこぶしに合わせてあり、小さいクッキーと大福は、口元で手の陰に隠れる。種類ごとの持ち方（SnackKind.hold*）へ動かす。

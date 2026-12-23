@@ -12,13 +12,14 @@ import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import kit
 
-SCALE = 0.45
+# 横だけを広げて、食べ残しを置く場所と、次のお菓子を取る場所を分ける。奥行きは、膝の先とスカートの裾の間に収まる長さ。
+SCALE = (0.6075, 0.45, 0.45)
 SIZE = 512
 source, directory = sys.argv[-2:]
 kit.reset()
 bpy.ops.import_scene.fbx(filepath=f"{source}/wooden_bowl_01_1k.fbx")
 bowl = next(o for o in bpy.context.scene.objects if o.type == "MESH")
-bowl.scale = [s * SCALE for s in bowl.scale]
+bowl.scale = [a * b for a, b in zip(bowl.scale, SCALE)]
 bpy.ops.object.select_all(action="DESELECT")
 bowl.select_set(True)
 bpy.context.view_layer.objects.active = bowl
