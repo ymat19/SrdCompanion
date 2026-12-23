@@ -953,7 +953,21 @@ namespace SrdCompanion.Editor
             // Strength はアバターが受ける影も薄くするが、トゥーンの陰は変わらないことを、前後の比較で確認した。
             sun.shadowStrength = SunShadowStrength;
             AddTimeOfDay(sun, srdManager);
+            AddOpaqueTarget(Camera.main);
             return room;
+        }
+
+        static void AddOpaqueTarget(Camera camera)
+        {
+            // Unity の GL クラスの文書の例が使う、組み込みのシェーダー。
+            var material = new Material(Shader.Find("Hidden/Internal-Colored"));
+            material.SetInt("_SrcBlend", (int)UnityEngine.Rendering.BlendMode.One);
+            material.SetInt("_DstBlend", (int)UnityEngine.Rendering.BlendMode.One);
+            material.SetInt("_Cull", (int)UnityEngine.Rendering.CullMode.Off);
+            material.SetInt("_ZWrite", 0);
+            material.SetInt("_ZTest", (int)UnityEngine.Rendering.CompareFunction.Always);
+            AssetDatabase.CreateAsset(material, $"{GeneratedDirectory}/OpaqueTarget.mat");
+            Set(camera.gameObject.AddComponent<OpaqueTarget>(), ("material", material));
         }
 
         static void AddTimeOfDay(Light sun, SRD.Core.PortraitSRDManager srdManager)

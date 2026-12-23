@@ -76,15 +76,14 @@ namespace SrdCompanion
             // applied は (x, lift, z, yaw) の並びで持つ。遷移の間は、出るアクティビティと入るアクティビティの姿勢を、重みで混ぜる。
             var target = Vector4.zero;
             AvatarProfile.Placement bedPlacement = null;
-            AvatarProfile.Activity bedOwner = null;
-            var bedWeight = 0f;
             foreach (var (a, weight) in activity.Weights)
             {
                 var placement = a == activity.Current && Override != null ? Override : a.seated ? null : a.placement;
-                if (placement == null || weight <= 0f) continue;
-                target += new Vector4(placement.x, placement.lift * BedRise(a), placement.z, placement.yaw) * weight;
+                if (placement == null) continue;
+                // 重みが 0 でも見る。ベッドのアクティビティどうしの遷移の最初のフレームは、入るほうの重みが 0 である。
                 var hasBed = placement.bed != null && placement.bed.enabled || !string.IsNullOrEmpty(bedActivityId) && a.id == bedActivityId;
-                if (hasBed && weight > bedWeight) (bedPlacement, bedOwner, bedWeight) = (placement, a, weight);
+                if (hasBed && a == activity.Current && !activity.Leaving && (bedShown || weight >= BedShowWeight)) bedPlacement = placement;
+                target += new Vector4(placement.x, placement.lift * BedRise(a), placement.z, placement.yaw) * weight;
             }
             var delta = target - applied;
             if (delta != Vector4.zero)
@@ -93,7 +92,7 @@ namespace SrdCompanion
                 root.rotation = Quaternion.AngleAxis(delta.w, Vector3.up) * root.rotation;
                 applied = target;
             }
-            UpdateBed(bedPlacement, bedOwner, bedWeight);
+            UpdateBed(bedPlacement, activity.Current, activity.Weight);
         }
 
         // ベッドの中心（アバターのルートを立っていた姿勢に置いたときの、ルートの座標）と向き。
@@ -105,9 +104,13 @@ namespace SrdCompanion
             public float Drop;
         }
 
+        // 立っていた位置は、ベッドの範囲の中にある。遷移の間ずっとベッドを出しておくと、脚がベッドに埋まったり、透けたりするので、
+        // 体が立っていた位置からこの割合まで離れたら出し、離れる遷移（Leaving）が始まったら消し始める。フェードは RoomFaces が行う。
+        // 別のベッドのアクティビティから移るときは、待たずに位置を替える。
+        const float BedShowWeight = 0.5f;
+
         // ベッドを出すのは、寝るアクティビティ（bedActivityId。SceneBuilder が測った値）と、placement.bed を持つアクティビティ（Item 86。
-        // 読書の座り読みが、ベッドの縁に座る）の重みが 0 より大きい間。Intro へ入る遷移の始まりで出し、Outro から出る遷移の終わりまで
-        // 残す。ベッドの高さ（lift）が、同じ重みで上がり、下がる。
+        // 読書の座り読みが、ベッドの縁に座る）の間。
         // 寝る（lift が正）遷移の間は、ベッドの面を、体の足と同じ高さまで下げておき、重みに比例して上げる。ベッドを最初から全部の高さで出すと、
         // 体は Animator が混ぜた立つ姿勢のままで、lift だけが重みに比例して上がるので、足がマットレスの中に入った（Item 87 のレビュー。
         // 遷移の 0.3 秒の間）。ベッドの下の部分は、寝室の床に隠れる。

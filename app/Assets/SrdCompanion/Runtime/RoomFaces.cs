@@ -98,6 +98,10 @@ namespace SrdCompanion
         CabinFade[] bedFades;
         bool bedShown;
         float bedPresence;
+        // ベッドを出す位置。いまの位置からこれより離れるときは、フェードして消し、見えない間に動かす。
+        Vector3 bedTarget;
+        Quaternion bedTargetRotation;
+        const float BedSlideDistance = 0.1f, BedSlideAngle = 1f;
 
         void PrepareYields()
         {
@@ -117,14 +121,23 @@ namespace SrdCompanion
             if (sleepBed == null) return;
             PrepareYields();
             bedShown = show;
+            var bed = default(Bounds);
             if (show)
             {
+                (bedTarget, bedTargetRotation) = (center, rotation);
+                sleepBed.localScale = Vector3.one * cabinScale;
                 foreach (var fade in bedFades) fade.SetPresence(bedPresence);
                 sleepBed.gameObject.SetActive(true);
-                sleepBed.SetPositionAndRotation(new Vector3(center.x, center.y, center.z), rotation);
-                sleepBed.localScale = Vector3.one * cabinScale;
+                var (position, turn) = (sleepBed.position, sleepBed.rotation);
+                sleepBed.SetPositionAndRotation(bedTarget, bedTargetRotation);
+                bed = FootprintOf(sleepBed);
+                if (bedPresence > 0f)
+                {
+                    sleepBed.SetPositionAndRotation(position, turn);
+                    // 寝る遷移では、体を載せて上がるので、高さはその場で合わせる。
+                    if (!BedIsAway()) sleepBed.position = new Vector3(position.x, bedTarget.y, position.z);
+                }
             }
-            var bed = show ? FootprintOf(sleepBed) : default;
             foreach (var yield in yields)
             {
                 var home = FootprintOf(yield.Item);
@@ -151,11 +164,23 @@ namespace SrdCompanion
                 }
                 ApplyLamp();
             }
-            var bedTarget = bedShown ? 1f : 0f;
-            if (bedPresence == bedTarget) return;
-            bedPresence = Mathf.MoveTowards(bedPresence, bedTarget, step);
+            var away = bedShown && BedIsAway();
+            if (bedShown && !away)
+                sleepBed.SetPositionAndRotation(Vector3.MoveTowards(sleepBed.position, bedTarget, BedSlideDistance * step), bedTargetRotation);
+            var bedPresenceTarget = bedShown && !away ? 1f : 0f;
+            if (bedPresence == bedPresenceTarget) return;
+            bedPresence = Mathf.MoveTowards(bedPresence, bedPresenceTarget, step);
             foreach (var fade in bedFades) fade.SetPresence(bedPresence);
-            if (bedPresence == 0f) sleepBed.gameObject.SetActive(false);
+            if (bedPresence > 0f) return;
+            if (bedShown) sleepBed.SetPositionAndRotation(bedTarget, bedTargetRotation);
+            else sleepBed.gameObject.SetActive(false);
+        }
+
+        bool BedIsAway()
+        {
+            var offset = bedTarget - sleepBed.position;
+            offset.y = 0f;
+            return offset.magnitude > BedSlideDistance || Quaternion.Angle(sleepBed.rotation, bedTargetRotation) > BedSlideAngle;
         }
 
         // ランプは、サイドテーブルと一緒にフェードする。
