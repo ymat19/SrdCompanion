@@ -587,6 +587,8 @@ final class SrdSpeech: @unchecked Sendable {
     private var sessionActive = false
     // setCategory（applyCategory）が成功したか。失敗していれば、activateSession が setActive の前に設定し直す。
     private var categoryApplied = false
+    // 操作で音が戻ったときの設定。次の操作を始めるか、USBAudio が無くなるまで使う。
+    private var keptCategory: ZeroStep.Category?
     // 割り込みの状態。Apple の文書「Handling audio interruptions」の手順に合わせ、began では有効にし直さない。ended では、
     // shouldResume の有無にかかわらず有効にし直す。理由は、observe で ended を処理する箇所に書いた。ended が通知されなかった
     // 場合は、次の didBecomeActive で有効にし直す。メインスレッドだけが触る。
@@ -625,6 +627,7 @@ final class SrdSpeech: @unchecked Sendable {
             // iPadOS に止められていた。0 だった 3 回は、アプリが先に入力を閉じていた。
             case sessionWhileRunning
         }
+        typealias Category = (AVAudioSession.Category, AVAudioSession.Mode, AVAudioSession.CategoryOptions)
         // 設定を変えて、ログに出す文と、元に戻す処理を返す。
         typealias Apply = (AVAudioSession) throws -> (text: String, undo: (() -> Void)?)
 
@@ -633,7 +636,7 @@ final class SrdSpeech: @unchecked Sendable {
         var close = Close.none
         var closedSeconds: TimeInterval = 1
         var waitsForQuiet = false
-        var category: (AVAudioSession.Category, AVAudioSession.Mode, AVAudioSession.CategoryOptions)?
+        var category: Category?
         var probe: SrdMicProbeKind?
         // 返答の声が出ないか、聞き取りに使えない方法。音が入っても、普段の開き方に戻す。
         var temporary = false
@@ -973,15 +976,15 @@ final class SrdSpeech: @unchecked Sendable {
             peak = 0
             feedError = nil
             lock.unlock()
-            let (running, method, route, actionsDone, trying) = await MainActor.run {
+            let (running, method, route, actionsDone, temporary) = await MainActor.run {
                 (self.inputRunning, self.inputUnit != nil ? "RemoteIO" : "AVAudioEngine", Self.voiceRoute(session).kind,
-                 self.zeroRoundFinishedAt != nil, self.trial != nil)
+                 self.zeroRoundFinishedAt != nil, self.trial?.step.temporary ?? false)
             }
             lock.lock()
             let zero = zeroInputSeconds > 0
             let zeroIsNormal = voiceProcessingActive
-            // 操作の途中の音は、操作のあとに元の開き方に戻すと消えることがあるので、マイクが動いたとみなさない。
-            let sound = !trying && soundInputSeconds > (zeroIsNormal ? 0 : Self.soundReturnedSeconds) && ProcessInfo.processInfo.systemUptime - lastInputAt < 1
+            // 音が入っても元の開き方に戻す操作では、戻したあとに消えることがあるので、マイクが動いたとみなさない。
+            let sound = !temporary && soundInputSeconds > (zeroIsNormal ? 0 : Self.soundReturnedSeconds) && ProcessInfo.processInfo.systemUptime - lastInputAt < 1
             let zeroActionsDone = actionsDone && zeroInputSeconds >= Self.zeroInputLimitSeconds
             lock.unlock()
             emit(NativeEvent(kind: "level", engineRunning: running, levelDb: Double(level), inputMethod: method,
@@ -1609,6 +1612,7 @@ final class SrdSpeech: @unchecked Sendable {
             return
         }
         var trial = ZeroTrial(step: step, progress: progress, startedAt: now, connectionID: SrdElfDevice.connectionID, routeChanges: routeChangeCount, phase: .listening, openedAt: now)
+        keptCategory = nil
         lastZeroAction = step.title
         emit("zeroTrial", "操作を始める: \(step.title): \(Self.describe(session))")
         lock.lock()
@@ -1764,7 +1768,8 @@ final class SrdSpeech: @unchecked Sendable {
         switch outcome {
         case .sound:
             result = "音"
-            keeps = !trial.step.temporary
+            // USBAudio 以外の入力の音で、開き方を選ばない。
+            keeps = !trial.step.temporary && usbInput
             finished = true
         case .zero:
             result = "0 のサンプル"
@@ -1788,6 +1793,9 @@ final class SrdSpeech: @unchecked Sendable {
         let method = trial.probe?.note ?? (inputUnit != nil ? "RemoteIO" : "AVAudioEngine")
         emit("zeroTrial", "操作の結果: \(trial.step.title): \(result)。最初の音まで \(first)、音が続いた長さ \(Self.seconds(meter.longestSound)) 秒、聞いた長さ \(Self.seconds(meter.seconds)) 秒、peak \(Self.peakDb(meter.peak)) dB、途中の画面と経路の変更 \(routeChangeCount - trial.routeChanges) 回、USB の再接続 \(replugged)、方式 \(method)\(trial.applied.isEmpty ? "" : "、\(trial.applied)"): \(route)")
 
+        if keeps, let category = trial.step.category {
+            keptCategory = category
+        }
         if keeps, trial.step.usesEngine, replugged != "あり" {
             preferredEngineSoundAt = now
         }
@@ -2070,7 +2078,7 @@ final class SrdSpeech: @unchecked Sendable {
         let started = ProcessInfo.processInfo.systemUptime
         let result: String
         do {
-            try Self.applyCategory(session)
+            try applyCategory(session)
             result = "設定し直した"
         } catch {
             result = "設定し直せなかった: \(error)"
@@ -2090,7 +2098,7 @@ final class SrdSpeech: @unchecked Sendable {
     private func activateSession(_ session: AVAudioSession, _ reason: String) -> Bool {
         do {
             if !categoryApplied {
-                try Self.applyCategory(session)
+                try applyCategory(session)
                 categoryApplied = true
             }
             try session.setActive(true, options: .notifyOthersOnDeactivation)
@@ -2185,7 +2193,7 @@ final class SrdSpeech: @unchecked Sendable {
         }
         if session.mode != .spokenAudio {
             do {
-                try Self.applyCategory(session)
+                try applyCategory(session)
                 emit("session", "voice processing を外して設定を戻した: \(Self.describe(session))")
             } catch {
                 emit("session", "voice processing を外したが設定を戻せなかった: \(error) \(Self.describe(session))")
@@ -2211,8 +2219,10 @@ final class SrdSpeech: @unchecked Sendable {
     // 音声のセッションはここだけで決める。playAndRecord の既定の出力は受話口なので、返答の声（Unity が鳴らす）が
     // 内蔵スピーカーから出るよう defaultToSpeaker を付ける。Unity の Player Settings の側も同じ向きにそろえてある
     // （ProjectConfig の Prepare IOS For Recording と Force IOS Speakers When Recording）。
-    private static func applyCategory(_ session: AVAudioSession) throws {
-        try session.setCategory(.playAndRecord, mode: .spokenAudio, options: [.defaultToSpeaker])
+    // 0 のサンプルが続いたときの操作で音が戻ったら、その設定を使う。
+    private func applyCategory(_ session: AVAudioSession) throws {
+        let (category, mode, options) = keptCategory ?? (.playAndRecord, .spokenAudio, [.defaultToSpeaker])
+        try session.setCategory(category, mode: mode, options: options)
     }
 
     // 機器の形式を読み、それでマイクのタップを付ける。入力の経路がまだなければ、付けずに false を返す。
@@ -2409,6 +2419,13 @@ final class SrdSpeech: @unchecked Sendable {
                 engineHoldUntil = 0
                 if resetsUnit {
                     resetInputUnitProblems()
+                }
+                if keptCategory != nil {
+                    // 内蔵マイクを、ELF-MN1 のために選んだ設定で開かない。
+                    keptCategory = nil
+                    closeInput(session)
+                    categoryApplied = false
+                    sessionActive = false
                 }
             }
             // 有効にした経路から変わっても、エンジンが動き続けることがある（止まるかは機器と形式による）。付け直しは

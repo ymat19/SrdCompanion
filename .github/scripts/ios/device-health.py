@@ -10,7 +10,7 @@
       オートメーションの precheck で使う。知らせる問題があるときだけ、内容を出して 0 で終わる。解決していない問題は、
       REMIND の間隔で繰り返し知らせる。
 """
-import argparse, concurrent.futures, datetime, fnmatch, json, pathlib, re, subprocess, sys
+import argparse, concurrent.futures, datetime, fnmatch, json, os, pathlib, re, subprocess, sys, tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parents[3]
 SELF = ".github/scripts/ios/device-health.py"
@@ -102,6 +102,11 @@ REMIND = {"broken": datetime.timedelta(hours=3), "missing": datetime.timedelta(h
 # 2026-12-23 までに成功した 20 回のうち 19 回は、キューの待ちを含めて 77 分以内に終わった。
 DEPLOY_WAIT = datetime.timedelta(minutes=90)
 FAILURES_BEFORE_WAKE = 3
+# Sentry の検索が 1 回に返す行数の上限。
+PAGE = 1000
+READS = 3
+# 普段の遅れは 60〜80 秒だった。これを超えると、開いたばかりのビルドを「まだ動かしていない」と集計しうる。
+INGESTION_LIMIT_SECONDS = 600
 MARK = "【実機の自動集計】"
 # 返答の本文が「直った」と書いていても、読む人が、実機の結果と区別できるようにする。
 CLOSE = "「直った」とあっても、実機の結果はこの行だけ。"
@@ -110,8 +115,8 @@ LINE_LIMIT = 115
 FAILURES_BETWEEN_WAKES = 36
 
 
-def run(*command, timeout=20):
-    return subprocess.run(command, cwd=ROOT, check=True, capture_output=True, text=True, timeout=timeout).stdout
+def run(*command, timeout=20, env=None):
+    return subprocess.run(command, cwd=ROOT, check=True, capture_output=True, text=True, timeout=timeout, env=env).stdout
 
 
 def git(*args):
@@ -150,11 +155,48 @@ def check():
     return 1 if problems else 0
 
 
+def fetch(text):
+    """text に一致する 14 日分の行を、Sentry から 1 回読む。
+
+    `sentry log list` を使わないのは、100 行ずつのページが欠けても、終了コード 0 で返し、全部を読んだかを出力しないため（2026-12-23 に
+    45 回中 3 回欠けた）。"""
+    fields = ("dataset=logs", "field=sentry.item_id", "field=timestamp", "field=timestamp_precise", "field=message", "field=trace", f"per_page={PAGE}", "statsPeriod=14d", "sort=-timestamp",
+              "sampling=HIGHEST_ACCURACY", f'query=project:srdcompanion-app message:"{text}"')
+    command = ["mise", "exec", "--", "sentry", "api", "organizations/tmp-on/events/"] + [x for f in fields for x in ("-f", f)]
+    answer = json.loads(run(*command, timeout=12, env={**os.environ, "SENTRY_NO_CACHE": "1"}))
+    meta = answer["meta"]
+    if meta.get("dataScanned") != "full":
+        raise RuntimeError(f"Sentry が、ログの一部しか読んでいない（dataScanned={meta.get('dataScanned')}）")
+    if len(answer["data"]) >= PAGE:
+        raise RuntimeError(f"{text} の行が {PAGE} 行以上あり、1 回で読めない")
+    delay = (meta.get("ingestion") or {}).get("delaySeconds")
+    if delay is None or delay > INGESTION_LIMIT_SECONDS:
+        raise RuntimeError(f"Sentry が、新しいログをまだ検索に出していない（遅れ {delay} 秒）")
+    return {r["sentry.item_id"]: [r["timestamp_precise"], r["message"] or "", r["trace"]] for r in answer["data"]}
+
+
 def logs(text):
-    rows = json.loads(run("mise", "exec", "--", "sentry", "log", "list", "tmp-on/srdcompanion-app", "--fresh", "--json",
-                          "--fields", "timestamp,message,trace", "--period", "14d", "--limit", "1000", "--query", f'message:"{text}"', timeout=25))
-    rows = rows["data"] if isinstance(rows, dict) else rows
-    return sorted((datetime.datetime.fromisoformat(r["timestamp"]), r["message"] or "", r["trace"]) for r in rows)
+    """同じ検索を 2 回行い、2 回の結果と、前に読んだ行が一致するまで繰り返す。欠けたまま集計すると、動いていない結果が消えるため。"""
+    path = pathlib.Path(git("rev-parse", "--path-format=absolute", "--git-common-dir").strip()) / "device-health" / (re.sub(r"\W", "", text) + ".json")
+    # 境目の行は、Sentry の検索の期間から先に外れることがある。
+    oldest = (datetime.datetime.now() - datetime.timedelta(days=13)).timestamp() * 1e9
+    problem = None
+    for _ in range(READS):
+        try:
+            known_rows = {k: v for k, v in json.loads(path.read_text()).items() if v[0] > oldest} if path.exists() else {}
+            with concurrent.futures.ThreadPoolExecutor() as pool:
+                first, second = pool.map(fetch, (text, text))
+        except (RuntimeError, ValueError, KeyError, subprocess.SubprocessError) as e:
+            problem = e
+            continue
+        if first.keys() == second.keys() and known_rows.keys() <= first.keys():
+            path.parent.mkdir(exist_ok=True)
+            with tempfile.NamedTemporaryFile("w", dir=path.parent, delete=False) as f:
+                json.dump(first, f, ensure_ascii=False)
+            os.replace(f.name, path)
+            return [(datetime.datetime.fromtimestamp(at / 1e9, datetime.timezone.utc), message, trace) for at, message, trace in sorted(first.values())]
+        problem = RuntimeError(f"{text} の検索の結果が欠けている（{len(first)} 行と {len(second)} 行、前に読んだ行のうち {len(known_rows.keys() - first.keys())} 行が無い）")
+    raise problem
 
 
 def deploys():
@@ -231,7 +273,7 @@ def collect():
             detail = f"{m[1]}{'' if m[3] != 'なし' else ' 0 のサンプルだけ' if float(m[2]) > 0 else ' 音声が来ない'}"
             rows.append({"at": at, "name": "microphone", "ok": m[3] != "なし", "detail": detail, **{k: start[k] for k in ("device", "build", "sha")}})
     rows.sort(key=lambda r: r["at"])
-    alive = [{"at": at, "seconds": int(m[1]), "microphone": m[2], "device": m[3], "build": int(m[4]), "trace": trace} for at, text, trace in health_rows if (m := ALIVE.match(text))]
+    alive = [{"at": at, "seconds": int(m[1]), "microphone": m[2], "device": m[3], "build": int(m[4])} for at, text, _ in health_rows if (m := ALIVE.match(text))]
     for r in rows:
         r["place"] = place(r)
     return judge(target_starts, starts, rows, alive, runs)
@@ -262,17 +304,19 @@ def judge(target_starts, starts, rows, alive, runs):
         waiting = sum(1 for r in stuck if r["status"] != "completed")
         cancelled = sum(1 for r in stuck if r["conclusion"] == "cancelled")
         out.append(f"そのあとの {len(stuck)} 回のデプロイは、失敗 {len(stuck) - waiting - cancelled} 回、取り消し {cancelled} 回、待ちか実行中 {waiting} 回（最後は {stuck[-1]['headSha'][:7]}）。その修正は、オーナーが使えない")
-    seconds = [a["seconds"] for a in alive if a["device"] == device and a["build"] == opened["build"]]
     has_health = known(opened["sha"]) and subprocess.run(["git", "cat-file", "-e", f"{opened['sha']}:{HEALTH}"], cwd=ROOT, capture_output=True).returncode == 0
-    if seconds:
-        out.append(f"前面にいた時間: 1 回の起動で最長 {max(seconds)} 秒以上")
-    elif has_health and datetime.datetime.now(datetime.timezone.utc) - opened["at"] > SETTLE:
-        missing.append(opened["build"])
-        out.append("DeviceHealth の行が無い。開いてすぐ終了したか、DeviceHealth かログの送信が動いていない。機能が動いていないとは限らないので、変更は戻さない")
-    closed = next((a for a in reversed(alive) if a["trace"] == opened["trace"]), None)
-    silent = closed and closed["microphone"] != "ok"
-    if silent:
-        out.append(f"最後に開いたとき（前面 {closed['seconds']} 秒）は、マイクに音が入っていることを確認する前に閉じたか、音が入っていない")
+    # 最後に開いてからの行だけを見る。同じビルドを前に開いたときの行で判断すると、開き直して固まったことが分からない。
+    since = [a for a in alive if a["device"] == device and a["build"] == opened["build"] and a["at"] >= opened["at"]]
+    closed = since[-1] if since else None
+    silent = has_health and (not closed or closed["microphone"] != "ok")
+    if not closed:
+        if has_health and datetime.datetime.now(datetime.timezone.utc) - opened["at"] > SETTLE:
+            missing.append(opened["build"])
+            out.append("最後に開いてから、DeviceHealth の行が無い。固まったか、すぐ終了したか、DeviceHealth かログの送信が動いていない。機能が動いていないとは限らないので、変更は戻さない")
+    else:
+        out.append(f"最後に開いてから、前面にいた時間: {closed['seconds']} 秒以上")
+        if silent:
+            out.append("最後に開いたときは、マイクに音が入っていることを確認する前に閉じたか、音が入っていない")
     results = {}
     for name, label in SIGNALS.items():
         mine = [r for r in rows if r["name"] == name and r["place"] == TARGET]
@@ -281,9 +325,16 @@ def judge(target_starts, starts, rows, alive, runs):
         # 起動をまたいで、最後の結果を使う。開き直しただけで、動いていない結果が消えないようにする。
         weak = last and not last["ok"] and name in WEAK
         now = last if last and last["build"] == until[0] and not weak and not (name == "microphone" and last["ok"] and silent) else None
-        failure = next((r for r in reversed(mine) if r["build"] < until[0]), None) if name not in WEAK else None
+        if name == "reply" and now and now["ok"] and backend_changes(now["at"]):
+            now = None
+        stopped = sum(1 for r in mine if not r["ok"] and last and r["build"] == last["build"])
+        earlier = [r for r in mine if r["build"] < until[0]] if name not in WEAK else []
+        previous = [r for r in earlier if r["build"] == earlier[-1]["build"]]
         results[name] = {"state": "unverified" if not now else "ng" if not now["ok"] else "ok" if now in good else "fallback",
-                         "before": failure["build"] if failure and not failure["ok"] else None}
+                         # 同じビルドで、動いたときと動かなかったときがある。
+                         "unstable": bool(last and last["build"] == until[0] and last["ok"] and stopped) and name not in WEAK,
+                         "before": previous[-1]["build"] if any(not r["ok"] for r in previous) else None,
+                         "before_unstable": any(r["ok"] for r in previous)}
         if weak:
             text = f"動いたと確認できない（ビルド {last['build']}、{last['at'].astimezone():%m-%d %H:%M}）。音量が小さいか、周囲がうるさい可能性がある"
         elif last and last not in good:
@@ -292,8 +343,7 @@ def judge(target_starts, starts, rows, alive, runs):
             broken.append({"name": name, "label": label, "build": last["build"], "fallback": last["ok"],
                            "fixes": changes(name, last["sha"], until[1]) if known(last["sha"]) else []})
         elif last:
-            stops = sum(1 for r in mine if not r["ok"] and r["build"] == last["build"])
-            text = f"動いた（ビルド {last['build']}）" + (f"。その前に {stops} 回、動いていない" if stops else "")
+            text = f"動いた（ビルド {last['build']}）" + (f"。その前に {stopped} 回、動いていない" if stopped else "")
         else:
             text = "結果がまだ無い"
         out.append(f"- {name}（{label}）: {text}")
@@ -327,7 +377,8 @@ def judge(target_starts, starts, rows, alive, runs):
     elsewhere = list(dict.fromkeys(SIGNALS[b["name"].split()[-1]] for b in broken if b["name"] not in SIGNALS and b["build"] == until[0]))
     notes = [f"{until[0]} より後の変更は、まだ使えない。"] * bool(stuck) + [f"画面の変更 {len(loose)} 件は、見て確認する。"] * bool(loose)
     return {"opened": opened["build"], "available": until[0], "broken": broken, "pending": pending, "missing": missing, "stuck": len(stuck),
-            "line": line(until[0], results, opened["build"] < until[0], missing, elsewhere, notes), "text": "\n".join(out)}
+            "line": line(until[0], results, opened["build"] < until[0], has_health and not closed, elsewhere, notes),
+            "short": short(until[0], results["microphone"]), "text": "\n".join(out)}
 
 
 def line(latest, results, unopened, missing, elsewhere, notes):
@@ -345,7 +396,7 @@ def line(latest, results, unopened, missing, elsewhere, notes):
     if unopened:
         parts = [f"TestFlight の最新 {latest} は、まだ iPad で動かしていない。" + ("マイクも未確認。" if "microphone" in unverified else "")]
     elif missing:
-        parts = [f"TestFlight の最新 {latest} は、開いたのに動作の結果が 1 件も無い。"]
+        parts = [f"TestFlight の最新 {latest} は、最後に開いたとき、動作の結果が 1 件も無い。"]
     elif ng or fallback:
         parts = [f"TestFlight の最新 {latest} では、" + "、".join([f"{some(ng)}が動いていない"] * bool(ng) + [f"{some(fallback)}は前の方式で動いた"] * bool(fallback)) + "。"]
         parts += ["ほかの機能は未確認。"] if unverified else []
@@ -355,13 +406,22 @@ def line(latest, results, unopened, missing, elsewhere, notes):
         parts = [f"TestFlight の最新 {latest} では、{some([SIGNALS[n] for n in unverified])}が未確認。"]
     else:
         parts = [f"TestFlight の最新 {latest} で、{len(results)} つの機能が動いた。"]
-    more = [f"前の {old} では、{some(failed_before)}が動かなかった。"] * bool(failed_before)
+    unstable = [SIGNALS[n] for n, r in results.items() if r["unstable"]]
+    more = [f"{some(unstable)}は、動かないときがあった。"] * bool(unstable)
+    past = "動かないときがあった" if all(results[n]["before_unstable"] for n, b in before.items() if b == old) else "動かなかった"
+    more += [f"前の {old} では、{some(failed_before)}が{past}。"] * bool(failed_before)
     more += [f"別の端末では、{some(elsewhere)}が動いていない。"] * bool(elsewhere)
     # 収まらない文は省く。report の出力には、すべて出る。
     for note in more + notes:
         if len(MARK) + sum(map(len, [*parts, note, CLOSE])) <= LINE_LIMIT:
             parts.append(note)
     return f"{MARK}{''.join(parts)}{CLOSE}"
+
+
+def short(latest, microphone):
+    """--note のように、line が入らない場所に付ける。"""
+    state = {"ok": "動いた", "fallback": "前の方式で動いた", "ng": "動いていない", "unverified": "未確認"}[microphone["state"]]
+    return f"{MARK}最新 {latest} のマイクは、実機で{'動かないときがあった' if microphone['unstable'] else state}。"
 
 
 def some(labels):
