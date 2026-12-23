@@ -19,7 +19,7 @@ namespace SrdCompanion
         const float AcknowledgeSeconds = 0.2f;
         const float ThinkSeconds = 1.8f;
         // 2 つ目は、最初の文が届く直前に始まると、返答の音声で途中から切れる。切れる割合を下げるため、短い方からこの数の句だけを使う。
-        const int ThinkPhrases = 2;
+        const int ThinkPhrases = 4;
         const float WaitSeconds = 5f;
         const float RepeatSeconds = 8f;
         // 返答の途中で、届いた文を全部話し終えて、次の文を待っているときの、1 つ目を鳴らす秒。
@@ -61,7 +61,9 @@ namespace SrdCompanion
             {
                 previousSplit?.Invoke(item);
                 // タグだけの項目は音声が無いので、数えない。
-                if (HasVoice(item)) parsed++;
+                if (!HasVoice(item)) return;
+                parsed++;
+                voice.TrailOff();
             };
             var previousShow = contentProcessor.ShowContentItemAsync;
             contentProcessor.ShowContentItemAsync = async (item, token) =>

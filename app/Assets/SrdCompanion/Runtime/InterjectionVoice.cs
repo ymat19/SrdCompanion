@@ -37,6 +37,8 @@ namespace SrdCompanion
 
         // 返答の音声が鳴り始めたときと、利用者が話し始めたときに、音量を 0 まで下げる秒。
         const float FadeSeconds = 0.08f;
+        // 返答の最初の文が届いてから、音声が鳴り始めるまでに、一言の音量を 0 まで下げる秒。合成にかかる時間（約 0.77 秒）より短くする。
+        const float TrailSeconds = 0.6f;
         // 相槌は、利用者の声に重なるので、返答より小さく鳴らす。
         const float ListenVolume = 0.6f;
 
@@ -51,10 +53,12 @@ namespace SrdCompanion
 
         Phrase[] all;
         readonly Dictionary<string, AudioClip> byName = new();
-        // 直前に鳴らした句の id。同じ句を続けて鳴らさない。
-        string previousId;
+        // 種類ごとの、直前に鳴らした句の id。同じ句を続けて鳴らさない。種類を分けないと、2 つ目の一言の間に受け止める一言が入るので、
+        // 毎回同じ句になりうる。
+        readonly Dictionary<string, string> previousIds = new();
         float volume;
         float? fadeStartedAt;
+        float fadeSeconds;
 
         // 鳴らし始めた句と、その長さ（秒）。
         public event Action<Phrase, float> Sounded;
@@ -88,10 +92,10 @@ namespace SrdCompanion
         public bool Play(string[] ids, string[] kinds)
         {
             if (source.isPlaying || speechController.AudioSource.isPlaying || string.IsNullOrEmpty(synthesizer.VoiceId)) return false;
-            var candidates = all.Where(p => kinds.Contains(p.kind) && (ids == null || ids.Contains(p.id)) && p.id != previousId && byName.ContainsKey(ClipName(synthesizer.VoiceId, p.id))).ToArray();
+            var candidates = all.Where(p => kinds.Contains(p.kind) && (ids == null || ids.Contains(p.id)) && p.id != previousIds.GetValueOrDefault(p.kind) && byName.ContainsKey(ClipName(synthesizer.VoiceId, p.id))).ToArray();
             if (candidates.Length == 0) return false;
             Current = candidates[UnityEngine.Random.Range(0, candidates.Length)];
-            previousId = Current.id;
+            previousIds[Current.kind] = Current.id;
             Waiting = Current.kind != Listen;
             volume = Waiting ? 1f : ListenVolume;
             fadeStartedAt = null;
@@ -109,9 +113,29 @@ namespace SrdCompanion
             .OrderBy(p => byName[ClipName(synthesizer.VoiceId, p.id)].length)
             .Take(count).Select(p => p.id).ToArray();
 
-        public void Stop()
+        public void Stop() => Fade(FadeSeconds);
+
+        // 返答の音声がまもなく鳴る。残りが短ければ言い終え、長ければ、途中で切れて聞こえないよう、だんだん小さくする。
+        public void TrailOff()
         {
-            if (source.isPlaying) fadeStartedAt ??= Time.realtimeSinceStartup;
+            if (Waiting && source.isPlaying && source.clip.length - source.time > TrailSeconds) Fade(TrailSeconds);
+        }
+
+        void Fade(float seconds)
+        {
+            if (!source.isPlaying) return;
+            var now = Time.realtimeSinceStartup;
+            if (fadeStartedAt is not float started)
+            {
+                fadeStartedAt = now;
+                fadeSeconds = seconds;
+            }
+            else if (seconds < fadeSeconds)
+            {
+                // 下げている途中で、返答の音声か利用者の声が始まった。いまの音量から、短い秒で下げる。
+                fadeStartedAt = now - (now - started) / fadeSeconds * seconds;
+                fadeSeconds = seconds;
+            }
         }
 
         // スピーカーオフ（CompanionScreen.SetOutputGain）。返答の声と同じく、口の解析に使った後の音だけを変える。
@@ -138,7 +162,7 @@ namespace SrdCompanion
                 // 返答を遅らせないよう、返答の音声が始まったら、一言の途中でも止める。
                 if (speechController.AudioSource.isPlaying) Stop();
                 if (fadeStartedAt is not float started) return;
-                source.volume = volume * Mathf.Clamp01(1f - (Time.realtimeSinceStartup - started) / FadeSeconds);
+                source.volume = volume * Mathf.Clamp01(1f - (Time.realtimeSinceStartup - started) / fadeSeconds);
                 if (source.volume > 0f) return;
                 source.Stop();
             }

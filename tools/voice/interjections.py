@@ -6,7 +6,7 @@
 
 句は app/Assets/SrdCompanion/Interjections.json、声は Voices.json から読む。ANIWAFFLE_API_KEY を環境変数に入れて実行する。
   uv run tools/voice/interjections.py <素材リポジトリの clone> [声の番号 ...]
-1 句を TAKES 回合成し、認識した文字が句と合うテイクのうち、長さが中央に最も近いものを選ぶ。
+すでにある音声は作り直さない。作り直すときは、ファイルを消してから実行する。1 句を TAKES 回合成し、認識した文字が句と合うテイクのうち、長さが中央に最も近いものを選ぶ。
 """
 import concurrent.futures
 import io
@@ -29,7 +29,7 @@ TAKES = 5
 ACCEPTED = {
     "un": "う*ん+|ふん|うんうん", "un2": "う*ん+|ふん|うんうん", "unun": "(うん)+|ん+|ううん|(ふん)+", "hee": "へ[えぇ]*", "sokka": "そっか",
     "naruhodo": "なるほど(ね[えぇ]?)?", "nn": "[うんぅ]+", "eeto": "え[えぇ]*っ?と[おぉ]*", "ettone": "え[えぇ]*っ?とね[えぇ]*",
-    "soudana": "そうだな[あぁ]*", "uunto": "う*ん+っ?とね[えぇ]*", "matte": "ちょっと待ってね", "mousukoshi": "もうちょっと待ってね",
+    "soudana": "そうだな[あぁ]*", "etto": "え[えぇ]*っ?と[おぉ]*", "soudana2": "そうだな[あぁ]*", "uunto": "う*ん+っ?とね[えぇ]*", "matte": "ちょっと待ってね", "mousukoshi": "もうちょっと待ってね",
 }
 MARKS = re.compile(r"[\s。、,.!?！？…・~〜ー－-]")
 
@@ -90,6 +90,8 @@ def main() -> None:
         # 音量は、その声の試し聞きの音声にそろえる。
         reference = voiced_rms(*soundfile.read(assets / "voices" / voice["sample"]))
         for phrase, text in phrases.items():
+            if (out / f"{number}_{phrase}.wav").exists():
+                continue
             with concurrent.futures.ThreadPoolExecutor(TAKES) as pool:
                 takes = [(trim(s, r), r) for s, r in pool.map(lambda _: synthesize(voice["id"], text), range(TAKES))]
             median = np.median([len(s) for s, _ in takes])

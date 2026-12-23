@@ -429,7 +429,8 @@ namespace SrdCompanion
             if (normalized.Length == 0) return false;
             foreach (var echo in interjectionEchoes)
             {
-                if (!echo.normalized.Contains(normalized)) continue;
+                var contained = echo.normalized.Contains(normalized);
+                if (!contained && !Resembles(echo.normalized, normalized)) continue;
                 var first = echo.start + EchoDelaySeconds - InterjectionEchoMarginSeconds;
                 var last = echo.end + EchoDelaySeconds + InterjectionEchoMarginSeconds;
                 if (heard.Runs != null && heard.Runs.Count > 0)
@@ -440,14 +441,38 @@ namespace SrdCompanion
                 {
                     if (end >= first && end <= last + InterjectionEchoMarginSeconds) return true;
                 }
-                else if (PositionNow - echo.end <= InterjectionKeepSeconds) return true;
+                else if (contained && PositionNow - echo.end <= InterjectionKeepSeconds) return true;
             }
             return false;
         }
 
+        // 認識は、「そっか」のエコーを「そうか」や「どっか」とも書くので、違いが、短い句は 1 文字、4 文字を超える句は 2 文字までなら、
+        // 同じ句とみなす（編集距離）。
+        static bool Resembles(string phrase, string heard)
+        {
+            var limit = phrase.Length <= 4 ? 1 : 2;
+            if (phrase.Length < 2 || heard.Length < 2 || Math.Abs(phrase.Length - heard.Length) > limit) return false;
+            var row = new int[heard.Length + 1];
+            for (var j = 0; j <= heard.Length; j++) row[j] = j;
+            for (var i = 1; i <= phrase.Length; i++)
+            {
+                var diagonal = row[0];
+                row[0] = i;
+                for (var j = 1; j <= heard.Length; j++)
+                {
+                    var above = row[j];
+                    row[j] = Math.Min(Math.Min(above, row[j - 1]) + 1, diagonal + (phrase[i - 1] == heard[j - 1] ? 0 : 1));
+                    diagonal = above;
+                }
+            }
+            return row[heard.Length] <= limit;
+        }
+
         // 句読点か文の始まりのあとにある、相槌の形。後ろが句読点か文の終わりでないときは、「思うんだ」の「うん」のように、利用者の
-        // 言葉の一部であることが多い文字が続くものを除く。
-        static readonly Regex listenEcho = new(@"(?<=^|[、。！？\s])(?:う[ーぅう]*ん[ー]*|んー*|へ[えぇー]+)+(?:[、。！？\s]+|$|(?![だでじなすっとざ]))");
+        // 言葉の一部であることが多い文字が続くものを除く。句読点が無いときは、助詞など、文節の終わりに多い文字のあとだけを見る。
+        // どこでもよいことにすると、「思うん」の「うん」も除く。
+        static readonly Regex listenEcho = new(@"(?<=^|[、。！？\s])(?>(?:う[ーぅう]*ん[ー]*|んー*|へ[えぇー]+)+)(?:[、。！？\s]+|$|(?![だでじなすっとざ]))"
+            + @"|(?<=[はがをにでもへやてのとねよかたら])(?>(?:う[ーぅう]*ん[ー]*)+|へ[えぇー]+)(?:[、。！？\s]+|$|(?![だでじなすっとざちめどこぱ]))");
 
         // 相槌の声は、利用者が話している間に鳴らすので、AEC が適応する前は、利用者の文の途中に認識されることがある。エコーが届く時間に
         // 始まる相槌の形だけを除く。全部が相槌の形なら、IsInterjectionEcho で決めるので、除かない。

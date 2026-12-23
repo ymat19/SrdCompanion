@@ -13,6 +13,8 @@
     { "id": "ettone", "kind": "think", "text": "えっとね…" },
     { "id": "soudana", "kind": "think", "text": "そうだなあ…" },
     { "id": "uunto", "kind": "think", "text": "うーんとね…" },
+    { "id": "etto", "kind": "think", "text": "えっと。" },
+    { "id": "soudana2", "kind": "think", "text": "そうだな。" },
     { "id": "matte", "kind": "wait", "text": "ちょっと待ってね。" },
     { "id": "mousukoshi", "kind": "wait", "text": "もうちょっと待ってね。" }
   ]
