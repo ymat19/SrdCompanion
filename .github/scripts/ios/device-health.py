@@ -121,6 +121,8 @@ READS = 3
 # 普段の遅れは 60〜80 秒だった。これを超えると、開いたばかりのビルドを「まだ動かしていない」と集計しうる。
 INGESTION_LIMIT_SECONDS = 600
 MARK = "【実機の自動集計】"
+UNREACHABLE = "バックエンドに、このマシンから接続できない: {}。アプリも、返答を受け取れない。ホスト、コンテナ、ネットワークを調べる"
+UNABLE = "バックエンドに接続はできるが、返答を出せない: {}。ネットワークではなく、ホストで動くコンテナを調べる"
 STARTUP = "バックエンドの起動時の確認が失敗した: {}。起動し直すまで残る結果なので、いま返答が動くかは、返答の結果とバックエンドのログで判断する"
 # 返答の本文が「直った」と書いていても、読む人が、実機の結果と区別できるようにする。
 CLOSE = "「直った」とあっても、実機の結果はこの行だけ。"
@@ -274,7 +276,7 @@ def backend_changes(since):
 
 
 def backend_state(url):
-    """バックエンドがいま返答できない理由と、起動時の確認で失敗した項目を返す。どちらも、無ければ None。
+    """バックエンドがいま返答できないことを示す文と、起動時の確認で失敗した項目を返す。どちらも、無ければ None。
 
     ホストの中から調べないのは、名前だけが消えた障害（2026-12-24）が見えないため。/health の status で判断しないのは、起動時の確認の
     結果が残り、そのあと返答が動いていても error のままになるため。いまの状態は、応答と、relay に接続できるかだけに出る。"""
@@ -288,18 +290,20 @@ def backend_state(url):
             # 値には例外の内容が入ることがあるので、名前だけを出す。
             failed = [k for k, v in answer.items() if k not in ("status", "revision") and v not in ("ok", "disabled", "checking")]
             if answer["app_token"] != "ok":
-                reason = "応答はあるが、APP_TOKEN が無く、要求をすべて拒否する"
+                down = UNABLE.format("APP_TOKEN が無く、要求をすべて拒否する")
             elif answer["claude"].startswith("unreachable"):
-                reason = "応答はあるが、relay に接続できない"
+                down = UNABLE.format("api が relay に接続できない")
             else:
                 return None, f"{'、'.join(failed)} {str(answer.get('revision'))[:7]}" if failed else None
         except urllib.error.HTTPError as e:
-            reason = f"HTTP {e.code}"
-        except (OSError, ValueError, LookupError, AttributeError, TypeError, http.client.HTTPException) as e:
+            down = UNABLE.format(f"/health が HTTP {e.code} を返す")
+        except (ValueError, LookupError, AttributeError, TypeError, http.client.HTTPException, ConnectionResetError) as e:
+            down = UNABLE.format(f"/health の応答を読めない（{type(e).__name__}）")
+        except OSError as e:
             cause = getattr(e, "reason", e)
-            reason = "ホストの名前が見つからない" if isinstance(cause, socket.gaierror) else type(cause).__name__
+            down = UNREACHABLE.format("ホストの名前が見つからない" if isinstance(cause, socket.gaierror) else type(cause).__name__)
         if time.monotonic() >= until:
-            return reason, None
+            return down, None
         time.sleep(3)
 
 
@@ -396,7 +400,7 @@ def judge(target_starts, starts, rows, alive, runs, down, startup):
            f"TestFlight で使えるビルド: {until[0]}（{until[1][:7]}）" + (f"。まだ開いていないビルドが {len(unopened)} つある" if unopened else "")]
     broken, pending, missing = [], [], []
     if down:
-        out.append(f"バックエンドに、このマシンから接続できない: {down}。アプリも、返答を受け取れない")
+        out.append(down)
         broken.append({"name": "backend", "label": "バックエンド", "build": 0, "fallback": False, "fixes": []})
     if startup:
         out.append(STARTUP.format(startup))
@@ -545,7 +549,7 @@ def line(latest, results, unopened, empty, lost, stopped, elsewhere, notes, down
     if down:
         # ほかの文で文字数が埋まっても、返答が出ないことは省かない。
         rest = parts[1:] + rest
-        parts = [parts[0], "いま、バックエンドに接続できず、返答が出ない。"]
+        parts = [parts[0], "いま、バックエンドの障害で、返答が出ない。"]
     unstable = [SIGNALS[n] for n, r in results.items() if r["unstable"]]
     more = rest + ["最後に開いたときは、結果が途中で途切れた。"] * (stopped and not empty and not unopened)
     more += [f"{some(unstable)}は、動かないときがあった。"] * bool(unstable)
@@ -652,7 +656,7 @@ def wake(path, backend):
         down, startup = backend_state(backend)
         current = ["broken backend"] * bool(down) + [f"startup {startup}"] * bool(startup) + [lost_sight] * bool(lost_sight)
         text = f"集計できなかった（続けて {failures} 回目）: {type(e).__name__}: {e}"
-        text += f"\nバックエンドに、このマシンから接続できない: {down}" if down else ""
+        text += f"\n{down}" if down else ""
         text += "\n" + STARTUP.format(startup) if startup else ""
         text += "\n実機の結果を見張れていない。report を実行して原因を直す" if lost_sight else ""
     else:
