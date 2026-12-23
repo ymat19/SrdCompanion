@@ -205,7 +205,7 @@ final class SrdSpeech: @unchecked Sendable {
     private var inputUnitStartFailingSince: TimeInterval?
     private var inputUnitStartFailedAt: TimeInterval = 0
     private static let inputUnitStartFailingLimitSeconds: TimeInterval = 2
-    // 起動してから、RemoteIO の音声が 1 度でも来たか。来ていなければ、音声が来ない開始 1 回で AVAudioEngine に切り替える。
+    // 起動してから、RemoteIO の音声が 1 度でも来たか。来ていなければ、動いているのに音声が来ない開始 1 回で AVAudioEngine に切り替える。
     private var inputUnitDelivered = false
     // waitForUSBInput が待ち始めた時刻と、USBAudio を入力に指定した回数と時刻。切り替わるまで、この秒数おきに指定する。
     private var usbWaitStartedAt: TimeInterval?
@@ -1017,9 +1017,12 @@ final class SrdSpeech: @unchecked Sendable {
         inputUnit = nil
     }
 
-    private func noteInputUnitSilentStart() {
+    // iOS が止めた開始は、音声が 1 度も来ていなくても 1 回では断念しない。ELF-MN1 では、開始の約 0.3〜0.4 秒後に経路の変更（理由 8）で
+    // 止められ、RemoteIO で音声が来るかを確認する前に AVAudioEngine に切り替わっていた（ビルド 684）。iOS が止めた
+    // Audio Unit を開始し直す方法は、jitsi/webrtc の PR（未マージ。https://github.com/jitsi/webrtc/pull/12）と同じ。
+    private func noteInputUnitSilentStart(stoppedBySystem: Bool) {
         inputUnitSilentStarts += 1
-        guard !inputUnitDelivered || inputUnitSilentStarts >= Self.inputUnitSilentStartLimit else { return }
+        guard !(inputUnitDelivered || stoppedBySystem) || inputUnitSilentStarts >= Self.inputUnitSilentStartLimit else { return }
         giveUpInputUnit("RemoteIO を開始しても音声が続かないことが \(inputUnitSilentStarts) 回続いた")
     }
 
@@ -1095,8 +1098,9 @@ final class SrdSpeech: @unchecked Sendable {
         if lastInputAt > inputUnitStartedAt {
             inputUnitDelivered = true
         }
+        let stoppedBySystem = !unit.isRunning
         let problem: String
-        if !unit.isRunning {
+        if stoppedBySystem {
             problem = "iOS が止めた"
             inputStopsBySystem += 1
             engineHoldUntil = max(engineHoldUntil, ProcessInfo.processInfo.systemUptime + Self.inputRestartDelaySeconds)
@@ -1112,7 +1116,7 @@ final class SrdSpeech: @unchecked Sendable {
         if lastInputAt - inputUnitStartedAt >= Self.inputUnitStableSeconds {
             resetInputUnitProblems()
         } else if route.settled, route.kind == .elf {
-            noteInputUnitSilentStart()
+            noteInputUnitSilentStart(stoppedBySystem: stoppedBySystem)
         }
         stopInputUnit()
         emit(NativeEvent(kind: "engine", text: "RemoteIO の入力を止めた（\(problem)、\(reason)）: \(Self.describe(session))", engineRunning: false))
@@ -1125,7 +1129,7 @@ final class SrdSpeech: @unchecked Sendable {
     // 1 回目は、1 秒だけ閉じる。648 で、ELF-MN1 を挿し直したあとの 0 は、これで音が戻った。
     // 2 回目からは、Unity の出力も止め、セッションを無効にして、アプリの音声をすべて止める。0 が続く時期でも、バックグラウンドに
     // 13 秒いたあとは、開いた直後に音が入った（646）。フォアグラウンドで入力だけを 15〜60 秒閉じた 15 回は、すべて 0 のままだった
-    // （671）。バックグラウンドと同じ状態をフォアグラウンドで作れば戻るかは、実機で未確認。
+    // （671）。アプリの音声をすべて止めて 15 秒と 30 秒閉じた回も、0 のままだった（684）。
     // iPad の内蔵マイクに切り替えないのは、利用者が ELF-MN1 の中のキャラクターに向かって話すため（オーナーの決定）。
     private func reopenInputIfZero() {
         guard UIApplication.shared.applicationState == .active, sessionActive, interruption == .none, inputRunning else { return }
