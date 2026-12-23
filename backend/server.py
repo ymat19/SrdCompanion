@@ -66,7 +66,7 @@ FACE_TO_EMOTION_TAG = {
 # 合図は "$proactive"（短い間隔）か "$proactive_long"（長い間隔）で、そのあとに、ELF-MN1 の顔の追跡で分かった人の状態を
 # " present=<いる秒> absent=<来る前にいなかった秒>" の形で付ける（アプリが接続していない間は付けない）。"$proactive_startup" は、
 # アプリを開いたあと、アバターの表示が済んだ時点の合図で、" last=<前回の会話からの秒>" を付ける。長い合図と起動の合図は短い合図で
-# 始まるので、1 つの正規表現で照合する。この 3 つには、合図を送る直前に画面のキャラがしていた行動を " act=<ACTIVITY_LINES の名前>" で付ける。ポモドーロのフェーズが替わったとき（Item 82）の合図 "$pomodoro_break"、
+# 始まるので、1 つの正規表現で照合する。この 3 つには、合図を送る直前に画面のキャラがしていた行動を " act=<ACTIVITY_LINES の名前>" で付ける（行動の始めと終わりの動作の間は付けない）。ポモドーロのフェーズが替わったとき（Item 82）の合図 "$pomodoro_break"、
 # "$pomodoro_long_break"、"$pomodoro_focus"、"$pomodoro_start" も同じ正規表現で照合する（人の状態は付かず、設定の値 focus、rest、cycles と、今日終えた集中の回数 done が付く）。
 # リマインダーの時刻になったときの合図 "$reminder id=<登録の ID> due=<予定の時刻の epoch 秒> late=<遅れた秒>"（Item 85）と、人が戻ったときの
 # 再通知の "$reminder id=<ID> due=<同じ回> repeat=1" も、同じ正規表現で照合する。人の状態は、$proactive と同じ present と absent で付き、いないときは away=1 が付く。
@@ -93,12 +93,28 @@ TRUTH_TEMPLATE = "\n" + (Path(__file__).parent / "proactive_truth.md").read_text
 ACTIVITY_LINES = {
     "stand": "部屋に立っていて、特に何もしていなかった",
     "work": "机に座って、ノートパソコンを使っていた",
-    "drink": "飲み物を飲んでいた",
+    "drink": "缶のレモンサワーを飲んでいた",
     "phone": "座って、スマートフォンを見ていた",
     "sleep": "ベッドで寝ていた",
     "read": "本を読んでいた",
     "snack": "お菓子を食べていた",
     "game": "携帯ゲーム機で遊んでいた",
+    "doze": "うとうとしていた",
+}
+# 報告（proactive.md）で話すことの候補。1 つのプロンプトに並べて LLM に選ばせると、していた行動があれば毎回それを、無ければリマインダーが
+# 無いことと年末が近いことを選ぶ（2026-12-23 に 32 件を生成して確認）ので、話題と同じく random.choice で 1 つを選んで渡す。
+REPORT_MEMORY = "これまでの会話に出たことか、記憶に残っている利用者の好みから 1 つを選んで、それについていま思ったこと。「〜だよね」「〜だったね」と利用者に確かめる言い方をせず、あなたが思ったこととして言い切る。日付、季節、年末が近いこと、リマインダーが無いことは、報告の内容にしない。"
+REPORT_DOING = "あなたが、話しかける直前までしていたこと（下に書いてある）と、その感想。"
+REPORT_REMINDER = "利用者が登録した、これから来るリマインダー: {reminders}。このうち 1 つを、時刻と内容が分かるように話す。"
+# していた行動を渡すのは、それを報告するときだけにする。何の日と天気にも渡すと、LLM が 2 つをつなげて「スマートフォンを見ていて知った」
+# のような作り話をする（2026-12-23 に 32 件を生成して確認）。
+NOT_DOING_LINE = "- 直前まで何をしていたかには、触れない。"
+# ポモドーロの集中の間の行動は、IMERIS.json の pomodoro.focus の work に決まっている。
+POMODORO_DOING_LINES = {
+    "pomodoro_start": "- これからの集中の間、あなたは机に座って、ノートパソコンを使う。",
+    "pomodoro_focus": "- これからの集中の間、あなたは机に座って、ノートパソコンを使う。",
+    "pomodoro_break": "- いままでの集中の間、あなたは机に座って、ノートパソコンを使っていた。",
+    "pomodoro_long_break": "- いままでの集中の間、あなたは机に座って、ノートパソコンを使っていた。",
 }
 # 短い間隔の自発的な発話の話題と、同じ話題をもう一度選ぶまでに空ける時間。astrbot_proactive_reply が、自発的に話すたびに、プロンプトの
 # 一覧から random.choice で 1 件を選ぶのに倣い、合図ごとに独立に引く。どの話題も、利用者が最後に話してから 1 回までにする（上限は自前の
@@ -155,18 +171,34 @@ def presence_line(present: int | None, absent: int | None) -> str:
     return f"（参考）利用者は、{describe_elapsed(timedelta(seconds=present))}前から ELF-MN1 の前にいる。{before}この情報は、話しかけの内容に反映しなくてもよい。"
 
 
-def truth_rule(arguments: str) -> str:
+def doing_line(arguments: str) -> str:
+    # 行動を付けない古いアプリや、行動の途中でないとき（アプリが付けない）、表に無い行動のときは、空にする。
     found = re.search(r" act=([a-z0-9_]+)", arguments)
     doing = ACTIVITY_LINES.get(re.sub(r"^read_.*", "read", found.group(1))) if found else None
-    # 行動を付けない古いアプリや、表に無い行動のときも、分からないと伝えて、作り話をさせない。
-    line = f"- あなたは、話しかける直前まで、{doing}。" if doing else "- あなたが直前まで何をしていたかは、分からない。していたことには触れない。"
+    return f"- あなたは、話しかける直前まで、{doing}。話しかけるためにやめたので、「さっきまで〜していた」と過去のこととして話す。終えたかどうか、中断したこと、続きをいつするかには触れない。" if doing else ""
+
+
+def truth_rule(line: str = NOT_DOING_LINE) -> str:
     return TRUTH_TEMPLATE.format(activity_line=line)
 
 
-def startup_prompt(last: int | None, presence: str, truth: str) -> str:
+async def coming_reminders(now: datetime) -> str:
+    try:
+        async with httpx.AsyncClient(timeout=3) as client:
+            response = await client.get(f"{RELAY_URL}/reminders")
+        response.raise_for_status()
+        items = response.json()
+    except httpx.HTTPError as e:
+        logger.warning("proactive: リマインダーの一覧を取得できない: %r", e)
+        return ""
+    coming = sorted((at, item["text"]) for item in items for at in map(lambda t: datetime.fromtimestamp(t, JST), item["upcoming"]) if at.date() <= now.date() + timedelta(days=1))
+    return "、".join(f"{'今日' if at.date() == now.date() else '明日'}の {at:%H:%M} に「{text}」" for at, text in coming)
+
+
+def startup_prompt(last: int | None, presence: str) -> str:
     now = datetime.now(JST)
     elapsed = f"前回の会話は {now - timedelta(seconds=last):%Y年%m月%d日 %H:%M} で、それから{describe_elapsed(timedelta(seconds=last))}が経っている。" if last is not None else "前回の会話の記録は無い。"
-    return PROACTIVE_STARTUP_TEMPLATE.format(current_time=now.strftime("%Y年%m月%d日 %H:%M"), elapsed_line=elapsed, presence_line=presence) + truth + SELF_CONTAINED_RULE
+    return PROACTIVE_STARTUP_TEMPLATE.format(current_time=now.strftime("%Y年%m月%d日 %H:%M"), elapsed_line=elapsed, presence_line=presence) + truth_rule() + SELF_CONTAINED_RULE
 
 
 async def day_facts(now: datetime) -> str:
@@ -217,7 +249,7 @@ def topic_available(name: str, now: datetime) -> bool:
     return last_user_request_at is not None and used < last_user_request_at and now - used >= TOPIC_INTERVALS[name]
 
 
-async def proactive_prompt(long: bool, presence: str, truth: str) -> str:
+async def proactive_prompt(long: bool, presence: str, doing: str) -> str:
     now = datetime.now(JST)
     values = {
         "current_time": now.strftime("%Y年%m月%d日 %H:%M"),
@@ -226,7 +258,7 @@ async def proactive_prompt(long: bool, presence: str, truth: str) -> str:
     }
     if long:
         logger.info("proactive のプロンプト: proactive_long")
-        return PROACTIVE_LONG_TEMPLATE.format(**values, unreplied=unreplied_count) + truth
+        return PROACTIVE_LONG_TEMPLATE.format(**values, unreplied=unreplied_count) + truth_rule()
     name = random.choice(["proactive", *(topic for topic in TOPIC_INTERVALS if topic_available(topic, now))])
     facts = ""
     if name in TOPIC_FACTS:
@@ -239,9 +271,14 @@ async def proactive_prompt(long: bool, presence: str, truth: str) -> str:
             name = "proactive"
     if name in TOPIC_INTERVALS:
         topic_used_at[name] = now
+    report = ""
+    if name == "proactive":
+        reminders = await coming_reminders(now)
+        report = random.choice([REPORT_MEMORY, *([REPORT_DOING] if doing else []), *([REPORT_REMINDER.format(reminders=reminders)] if reminders else [])])
     # 割合を実機で確認するため、選んだプロンプトの名前だけを出す。会話の文は出さない。
     logger.info("proactive のプロンプト: %s", name)
-    return TOPIC_TEMPLATES[name].format(**values, facts=facts) + truth + SELF_CONTAINED_RULE
+    truth = truth_rule(doing) if report == REPORT_DOING else truth_rule()
+    return TOPIC_TEMPLATES[name].format(**values, facts=facts, report=report) + truth + SELF_CONTAINED_RULE
 
 
 logger = logging.getLogger("server")
@@ -484,18 +521,17 @@ async def replace_proactive_signal(request) -> None:
             rest=params.get("rest", 5),
             cycles=params.get("cycles", 4),
             done_line=f"今日、集中を終えたのは、これで {done} 回目。回数に触れてもよい。" if done else "",
-        ) + SELF_CONTAINED_RULE
+        ) + truth_rule(POMODORO_DOING_LINES[signal.group(2)]) + SELF_CONTAINED_RULE
         return
     if signal:
         params = {k: int(v) for k, v in re.findall(r"(\w+)=(\d+)", signal.group(5))}
         line = presence_line(params.get("present"), params.get("absent"))
-        truth = truth_rule(signal.group(5))
         if signal.group(1) == "_startup":
             # 利用者が開いたアプリの最初の発話なので、返事をしていない回数には数えない。
-            request.text = startup_prompt(params.get("last"), line, truth)
+            request.text = startup_prompt(params.get("last"), line)
             return
         unreplied_count += 1
-        request.text = await proactive_prompt(bool(signal.group(1)), line, truth)
+        request.text = await proactive_prompt(bool(signal.group(1)), line, doing_line(signal.group(5)))
     else:
         # 合図以外は利用者の要求。合図の直後（merge_request_threshold の 3.0 秒以内）に利用者が話すと、前の要求の文と
         # つながって合図が残るので、除いて利用者の発話だけを渡す。
