@@ -1220,6 +1220,8 @@ namespace SrdCompanion.Editor
             fade.SetInt("_SrcBlend", (int)UnityEngine.Rendering.BlendMode.One);
             fade.SetInt("_DstBlend", (int)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
             fade.SetInt("_ZWrite", 1);
+            // 不透明用の 0.5 のままだと、不透明度が 0.5 を下回る間は描かれず、フェードの途中で 1 フレームで消える。0.001 は lilToon のインスペクターの値。
+            fade.SetFloat("_Cutoff", 0.001f);
             AssetDatabase.CreateAsset(fade, GeneratedDirectory + "/SnackFade.mat");
             var rest = new GameObject(SnackBite.RestName, typeof(MeshFilter), typeof(MeshRenderer)) { layer = layer };
             rest.transform.SetParent(bowl, false);
