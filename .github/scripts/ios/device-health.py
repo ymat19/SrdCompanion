@@ -12,7 +12,7 @@
 
 --backend には、アプリが接続するバックエンドの URL を渡す。オーナーが話す前に、応答しないことを検出する。
 """
-import argparse, concurrent.futures, datetime, fnmatch, json, os, pathlib, re, shutil, socket, subprocess, sys, tempfile, time, urllib.error, urllib.request
+import argparse, concurrent.futures, datetime, fnmatch, http.client, json, os, pathlib, re, shutil, socket, subprocess, sys, tempfile, time, urllib.error, urllib.request
 
 ROOT = pathlib.Path(__file__).resolve().parents[3]
 SELF = ".github/scripts/ios/device-health.py"
@@ -102,13 +102,13 @@ CHECK = re.compile(r"inputCheck: .*方式 (\w+)、受け取った音声 ([0-9.]+
 # 最初の alive の行（前面 15 秒）と、Sentry の SDK がログを送るまでの 5 秒に、余裕を足した値。
 SETTLE = datetime.timedelta(minutes=3)
 REMIND = {"broken": datetime.timedelta(hours=3), "missing": datetime.timedelta(hours=3), "deploy": datetime.timedelta(hours=3), "failed": datetime.timedelta(hours=3), "pending": datetime.timedelta(hours=12),
-          # 直ったあとも消えないので、1 件につき 1 回だけ知らせる。
-          "unstable": datetime.timedelta.max, "stopped": datetime.timedelta.max}
+          # 直ったあとも残るので、1 件につき 1 回だけ知らせる。
+          "unstable": datetime.timedelta.max, "startup": datetime.timedelta.max, "stopped": datetime.timedelta.max}
 # SrdDev に渡せなかった知らせを、やり直す間隔。見張りのたびにやり直すと、利用の上限で止まっている間、同じ依頼がチャットにたまる。
 RETRY = datetime.timedelta(minutes=15)
 UNDELIVERED = {"dispatch_failed", "skipped_precheck", "skipped_missed", "skipped_unavailable", "skipped_needs_interactive_auth"}
-# バックエンドのデプロイでは、コンテナを作り直す間だけ応答が無い。
-BACKEND_TRIES = 3
+# バックエンドのデプロイでは、コンテナを入れ替える約 7 秒の間だけ応答が無い。返答に行を付けるゲートも待つので、長くしない。
+BACKEND_SECONDS = 9
 # 2026-12-23 までに成功した 20 回のうち 19 回は、キューの待ちを含めて 77 分以内に終わった。
 DEPLOY_WAIT = datetime.timedelta(minutes=90)
 FAILURES_BEFORE_WAKE = 3
@@ -121,10 +121,12 @@ READS = 3
 # 普段の遅れは 60〜80 秒だった。これを超えると、開いたばかりのビルドを「まだ動かしていない」と集計しうる。
 INGESTION_LIMIT_SECONDS = 600
 MARK = "【実機の自動集計】"
+STARTUP = "バックエンドの起動時の確認が失敗した: {}。起動し直すまで残る結果なので、いま返答が動くかは、返答の結果とバックエンドのログで判断する"
 # 返答の本文が「直った」と書いていても、読む人が、実機の結果と区別できるようにする。
 CLOSE = "「直った」とあっても、実機の結果はこの行だけ。"
 # Item の --note は 200 文字までで、SrdDev の書く文と、この行の両方を入れる。
 LINE_LIMIT = 115
+MIC_UNVERIFIED = "マイクも未確認。"
 
 
 def run(*command, timeout=20, env=None):
@@ -271,25 +273,34 @@ def backend_changes(since):
     return git("log", "origin/main", f"--since={since.isoformat()}", "--format=%h %s", "--", "backend").splitlines()
 
 
-def backend_problem(url):
-    """バックエンドがアプリに返答できなければ、理由を返す。ホストの中から調べないのは、名前だけが消えた障害（2026-12-24）が見えないため。"""
+def backend_state(url):
+    """バックエンドがいま返答できない理由と、起動時の確認で失敗した項目を返す。どちらも、無ければ None。
+
+    ホストの中から調べないのは、名前だけが消えた障害（2026-12-24）が見えないため。/health の status で判断しないのは、起動時の確認の
+    結果が残り、そのあと返答が動いていても error のままになるため。いまの状態は、応答と、relay に接続できるかだけに出る。"""
     if not url:
-        return None
-    for i in range(BACKEND_TRIES):
-        time.sleep(5 if i else 0)
+        return None, None
+    until = time.monotonic() + BACKEND_SECONDS
+    while True:
         try:
             with urllib.request.urlopen(url.rstrip("/") + "/health", timeout=5) as response:
                 answer = json.load(response)
-            if answer.get("status") in ("ok", "checking"):
-                return None
             # 値には例外の内容が入ることがあるので、名前だけを出す。
-            reason = "応答はあるが、" + "、".join(k for k, v in answer.items() if k not in ("status", "revision") and v not in ("ok", "disabled")) + " が動いていない"
+            failed = [k for k, v in answer.items() if k not in ("status", "revision") and v not in ("ok", "disabled", "checking")]
+            if answer["app_token"] != "ok":
+                reason = "応答はあるが、APP_TOKEN が無く、要求をすべて拒否する"
+            elif answer["claude"].startswith("unreachable"):
+                reason = "応答はあるが、relay に接続できない"
+            else:
+                return None, f"{'、'.join(failed)} {str(answer.get('revision'))[:7]}" if failed else None
         except urllib.error.HTTPError as e:
             reason = f"HTTP {e.code}"
-        except (OSError, ValueError, AttributeError) as e:
+        except (OSError, ValueError, LookupError, AttributeError, TypeError, http.client.HTTPException) as e:
             cause = getattr(e, "reason", e)
             reason = "ホストの名前が見つからない" if isinstance(cause, socket.gaierror) else type(cause).__name__
-    return reason
+        if time.monotonic() >= until:
+            return reason, None
+        time.sleep(3)
 
 
 def alive_limit(sha):
@@ -323,9 +334,9 @@ def collect(backend=None):
         raise RuntimeError(f"{SELF} が origin/main と違う。origin/main に更新してから実行する")
     with concurrent.futures.ThreadPoolExecutor() as pool:
         jobs = [pool.submit(logs, q) for q in ("[App] start*", "[Health]*")]
-        runs, down = pool.submit(deploys), pool.submit(backend_problem, backend)
+        runs, state = pool.submit(deploys), pool.submit(backend_state, backend)
         start_rows, health_rows = (j.result() for j in jobs)
-        runs, down = runs.result(), down.result()
+        runs, (down, startup) = runs.result(), state.result()
     # inputCheck の行は、マイクが 0 のサンプルだけの間、1 時間に 200 行ほど増える。DeviceHealth を含むビルドを開いたあとは使わないので、読まない。
     measured_at = next((at for at, text, _ in health_rows if (m := LINE.match(text) or ALIVE.match(text)) and m[4].startswith(TARGET)), None)
     check_rows = logs("*inputCheck: *", measured_at)
@@ -361,7 +372,7 @@ def collect(backend=None):
         r["place"] = place(r)
         # 文字数を出さない古いビルドの「発話の受け渡し」は、会話を始めないのが正しい発話も数える（708 で起きた）。
         r["weak"] = not r["ok"] and (r["name"] in WEAK or r["name"] == "turnDelivery" and "文字" not in r["detail"])
-    return judge(target_starts, starts, rows, alive, runs, down)
+    return judge(target_starts, starts, rows, alive, runs, down, startup)
 
 
 def place(row):
@@ -372,7 +383,7 @@ def place(row):
     return f"{row['device']}（{'内蔵マイク' if route == '内蔵' else 'ELF-MN1 以外の機器'}）"
 
 
-def judge(target_starts, starts, rows, alive, runs, down):
+def judge(target_starts, starts, rows, alive, runs, down, startup):
     builds = available_builds(runs)
     opened = target_starts[-1]
     device = opened["device"]
@@ -387,6 +398,8 @@ def judge(target_starts, starts, rows, alive, runs, down):
     if down:
         out.append(f"バックエンドに、このマシンから接続できない: {down}。アプリも、返答を受け取れない")
         broken.append({"name": "backend", "label": "バックエンド", "build": 0, "fallback": False, "fixes": []})
+    if startup:
+        out.append(STARTUP.format(startup))
     stuck = stuck_deploys(runs)
     if stuck:
         waiting = sum(1 for r in stuck if r["status"] != "completed")
@@ -495,7 +508,7 @@ def judge(target_starts, starts, rows, alive, runs, down):
     elsewhere = list(dict.fromkeys(SIGNALS[b["name"].split()[-1]] for b in broken if b["name"] not in (*SIGNALS, "voiceRoute", "backend") and b["build"] == until[0]))
     notes = [f"{until[0]} より後の変更は、まだ使えない。"] * bool(stuck) + [f"画面の変更 {len(loose)} 件は、見て確認する。"] * bool(loose)
     return {"opened": opened["build"], "available": until[0], "broken": broken, "pending": pending, "missing": missing, "stuck": len(stuck),
-            "unstable": unstable, "stopped": f"{opened['build']} {stopped_at:%Y-%m-%dT%H:%M:%S}" if stopped_at else None,
+            "startup": startup, "unstable": unstable, "stopped": f"{opened['build']} {stopped_at:%Y-%m-%dT%H:%M:%S}" if stopped_at else None,
             "line": line(until[0], results, opened["build"] < until[0], has_health and not latest and not closed, lost and opened["build"] == until[0], bool(missing or stopped_at), elsewhere, notes, bool(down)),
             "short": short(until[0], results["microphone"]), "text": "\n".join(out)}
 
@@ -512,7 +525,7 @@ def line(latest, results, unopened, empty, lost, stopped, elsewhere, notes, down
     before = {n: results[n]["before"] for n in unverified if results[n]["before"]}
     old = max(before.values(), default=None)
     if unopened:
-        parts = [f"TestFlight の最新 {latest} は、まだ iPad で動かしていない。" + ("マイクも未確認。" if "microphone" in unverified else "")]
+        parts = [f"TestFlight の最新 {latest} は、まだ iPad で動かしていない。" + (MIC_UNVERIFIED if "microphone" in unverified else "")]
     elif empty:
         parts = [f"TestFlight の最新 {latest} は、最後に開いたとき、動作の結果が 1 件も無い。"]
     elif ng or fallback:
@@ -529,18 +542,31 @@ def line(latest, results, unopened, empty, lost, stopped, elsewhere, notes, down
     if lost and not unopened:
         rest = [part.replace(f"TestFlight の最新 {latest} では、", "") for part in parts]
         parts = [f"TestFlight の最新 {latest} では、声が ELF-MN1 から出ていない。"]
+    if down:
+        # ほかの文で文字数が埋まっても、返答が出ないことは省かない。
+        rest = parts[1:] + rest
+        parts = [parts[0], "いま、バックエンドに接続できず、返答が出ない。"]
     unstable = [SIGNALS[n] for n, r in results.items() if r["unstable"]]
-    more = ["いま、バックエンドに接続できず、返答が出ない。"] * down + rest + ["最後に開いたときは、結果が途中で途切れた。"] * (stopped and not empty and not unopened)
+    more = rest + ["最後に開いたときは、結果が途中で途切れた。"] * (stopped and not empty and not unopened)
     more += [f"{some(unstable)}は、動かないときがあった。"] * bool(unstable)
     how = {h: [SIGNALS[n] for n, b in before.items() if b == old and results[n]["before_how"] == h] for h in ("途中から動いていない", "動かなかった", "動かないときがあった")}
     more += [f"前の {old} では、{some(names)}が{h}。" for h, names in how.items() if names]
     more += [f"別の端末では、{some(elsewhere)}が動いていない。"] * bool(elsewhere)
     # 収まらない文は省く。report の出力には、すべて出る。
+    fits = lambda *added: len(MARK) + sum(map(len, [*parts, *added, CLOSE])) <= LINE_LIMIT
+    unsaid = "microphone" in unverified and not any("未確認" in part or "1 件も無い" in part for part in parts)
     for note in more + notes:
+        if unsaid and "未確認" in note and fits(note):
+            unsaid = False
+        elif unsaid and not fits(note, MIC_UNVERIFIED):
+            # 省いた文のせいで、マイクが動いたと読まれないようにする。
+            continue
         if any(part.startswith(f"前の {old} では、") for part in parts):
             note = note.replace(f"前の {old} では、", f"同じ {old} で、")
-        if len(MARK) + sum(map(len, [*parts, note, CLOSE])) <= LINE_LIMIT:
+        if fits(note):
             parts.append(note)
+    if unsaid:
+        parts.append(MIC_UNVERIFIED)
     return f"{MARK}{''.join(parts)}{CLOSE}"
 
 
@@ -564,7 +590,7 @@ def report(as_json, backend):
         print(json.dumps(result, ensure_ascii=False))
     else:
         print(f"{result['text']}\n{result['line']}")
-    return 1 if result["broken"] or result["missing"] or result["stuck"] else 2 if result["pending"] else 0
+    return 1 if result["broken"] or result["missing"] or result["stuck"] or result["startup"] else 2 if result["pending"] else 0
 
 
 def run_history(path):
@@ -623,14 +649,16 @@ def wake(path, backend):
         result = collect(backend)
     except Exception as e:
         # Sentry か GitHub が使えない間も、バックエンドの障害は知らせる。
-        down = backend_problem(backend)
-        current = ["broken backend"] * bool(down) + [lost_sight] * bool(lost_sight)
+        down, startup = backend_state(backend)
+        current = ["broken backend"] * bool(down) + [f"startup {startup}"] * bool(startup) + [lost_sight] * bool(lost_sight)
         text = f"集計できなかった（続けて {failures} 回目）: {type(e).__name__}: {e}"
         text += f"\nバックエンドに、このマシンから接続できない: {down}" if down else ""
+        text += "\n" + STARTUP.format(startup) if startup else ""
         text += "\n実機の結果を見張れていない。report を実行して原因を直す" if lost_sight else ""
     else:
         failures = 0
         current = [f"broken {b['name']} {b['build']}" if b["build"] else f"broken {b['name']}" for b in result["broken"]] + [f"missing {b}" for b in result["missing"]]
+        current += [f"startup {result['startup']}"] * bool(result["startup"])
         current += [f"stopped {result['stopped']}"] * bool(result["stopped"])
         # 見張りの間隔より短い間に動かなくなって直ると、broken には 1 度も出ない。
         current += [f"unstable {u}" for u in result["unstable"]]
