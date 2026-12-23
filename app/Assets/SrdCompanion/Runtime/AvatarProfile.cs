@@ -40,6 +40,9 @@ namespace SrdCompanion
             // ベースのレイヤーのどちらの身振りでも）。頭や背骨の向きを変える身振り（うなずき、首振り）は、LookAtIK が
             // アニメーションのあとで頭と背骨を見る人の方へ向け直すと見えなくなる。
             public bool releaseLookAt;
+            // 返答の身振りで、ループするクリップを続ける秒。0 なら、ChatdollKit が表情に使う既定の長さ（AvatarGestures.Register）。
+            // 1 つの姿勢で止まるクリップは、既定の長さでは止まって見えるので、短くする。
+            public float seconds;
         }
 
         [Serializable]

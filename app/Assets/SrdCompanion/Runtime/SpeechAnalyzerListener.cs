@@ -2,6 +2,7 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
+using System.Text.RegularExpressions;
 using ChatdollKit;
 using ChatdollKit.Dialog;
 using ChatdollKit.Model;
@@ -100,8 +101,13 @@ namespace SrdCompanion
         }
         readonly List<ReplySentence> replySentences = new();
         const float EchoSentenceKeepSeconds = 1f;
-        // 相槌と一言を、鳴り終わってから、エコーの turn と比べる秒。turn は、無音（0.4 秒）と認識の確定のあとに届く。
-        const float InterjectionKeepSeconds = 3f;
+        // 鳴らした相槌と一言。Start と End は、鳴り始めと鳴り終わりの、Swift の時間軸の位置。
+        readonly List<(string normalized, bool listen, double start, double end)> interjectionEchoes = new();
+        // 認識した時刻が無い文字を、鳴り終わってからエコーと比べる秒。turn は、無音（0.4 秒）と認識の確定のあとに届く。
+        const double InterjectionKeepSeconds = 3;
+        // 認識した時刻が、エコーの届く時間に入るかを見るときの余裕（秒）。鳴り始めの位置は、直前の出来事の位置から求めるので、
+        // マイクの音声をまとめて受ける長さ（約 0.09 秒）と、語の時刻の誤差の分だけずれる。
+        const double InterjectionEchoMarginSeconds = 0.3;
         // 聞こえる遅れに足す余裕の秒（設計書 4.2 の 4）。遅れを測れていない間は、この値だけ。
         const float EchoTailMarginSeconds = 0.5f;
         // 未再生のまま残った文を捨てる秒。
@@ -133,6 +139,12 @@ namespace SrdCompanion
         double? vadStartPosition;
         // 最後に受け取った出来事の、Swift の時間軸の位置。
         double latestPosition;
+        float latestPositionAt;
+        // いまの位置。出来事は 0.25 秒ごとにしか届かないので、最後の出来事からたった時間を足す。
+        double PositionNow => latestPosition + (Time.realtimeSinceStartup - latestPositionAt);
+        // 返答を待つ間の一言に続けて返答の文が鳴り始めた位置。VAD の発話区間の長さは、この位置以降で数える。一言のエコーで始まった
+        // 区間を数えると、返答の文が鳴り始めてすぐ、割り込みとみなすためである。
+        double replyAfterInterjectionPosition = double.MinValue;
         // 聞き取りに戻したときの latestPosition。VAD の発話区間の長さは、区間の開始ではなく、この位置以降で数える。Swift は
         // 聞き取りに戻すときに、戻す前の音声を次の発話に使わない（SrdSpeech.swift の resetUtterance(boundary:)）。区間の開始から
         // 数えると、ミュート中から続く区間で、解除した直後に OnBargeIn を呼ぶためである。
@@ -279,6 +291,7 @@ namespace SrdCompanion
             var next = playing ? (previewing ? Sound.None : Sound.Reply)
                 : interjections.Playing && interjections.Waiting ? Sound.Waiting : Sound.None;
             if (next == sound) return;
+            if (next == Sound.Reply && (sound == Sound.Waiting || NearInterjection)) replyAfterInterjectionPosition = PositionNow;
             // 一言から返答に切り替わるときは、一度終わらせる。Swift の replyStart の位置を、返答の文の再生の開始に合わせるため。
             if (sound != Sound.None) ApplySound(Sound.None);
             if (next != Sound.None) ApplySound(next);
@@ -325,7 +338,7 @@ namespace SrdCompanion
             }
             if (next == Sound.Reply && replyStartedAt == null) replyStartedAt = now;
 #if UNITY_IOS && !UNITY_EDITOR
-            SrdSpeech_SetReplyPlaying(next != Sound.None ? 1 : 0);
+            SrdSpeech_SetReplyPlaying(next == Sound.None ? 0 : next == Sound.Reply ? 1 : 2);
 #endif
         }
 
@@ -398,6 +411,71 @@ namespace SrdCompanion
 
         static HeardTiming ParsePartialTiming(double heardEnd) => new HeardTiming { RangeEnd = heardEnd >= 0 ? heardEnd : null };
 
+        void NoteInterjection(InterjectionVoice.Phrase phrase, float length)
+        {
+            var start = PositionNow;
+            interjectionEchoes.RemoveAll(e => start - e.end > UnplayedSentenceKeepSeconds);
+            interjectionEchoes.Add((InterjectionVoice.NormalizeForEcho(phrase.text), phrase.kind == InterjectionVoice.Listen, start, start + length));
+        }
+
+        double EchoDelaySeconds => (echoDelayMs ?? EchoDefaultDelayMs) / 1000.0;
+
+        // 認識した文字の全部が、鳴らした相槌か一言に含まれ、そのエコーが届く時間に認識したものか。ReplyEchoMatcher は 3 文字未満の
+        // 一致をエコーとみなさないので、「うん」のような短い句は、ここで比べる。時刻も見るのは、「ちょっと待ってね」のあとの
+        // 利用者の「待って」のように、同じ言葉を続けて言った発話を破棄しないためである。
+        bool IsInterjectionEcho(string text, HeardTiming heard)
+        {
+            var normalized = InterjectionVoice.NormalizeForEcho(text);
+            if (normalized.Length == 0) return false;
+            foreach (var echo in interjectionEchoes)
+            {
+                if (!echo.normalized.Contains(normalized)) continue;
+                var first = echo.start + EchoDelaySeconds - InterjectionEchoMarginSeconds;
+                var last = echo.end + EchoDelaySeconds + InterjectionEchoMarginSeconds;
+                if (heard.Runs != null && heard.Runs.Count > 0)
+                {
+                    if (heard.Runs[0].start >= first && heard.Runs[^1].start <= last) return true;
+                }
+                else if (heard.RangeEnd is double end)
+                {
+                    if (end >= first && end <= last + InterjectionEchoMarginSeconds) return true;
+                }
+                else if (PositionNow - echo.end <= InterjectionKeepSeconds) return true;
+            }
+            return false;
+        }
+
+        // 句読点か文の始まりのあとにある、相槌の形。後ろが句読点か文の終わりでないときは、「思うんだ」の「うん」のように、利用者の
+        // 言葉の一部であることが多い文字が続くものを除く。
+        static readonly Regex listenEcho = new(@"(?<=^|[、。！？\s])(?:う[ーぅう]*ん[ー]*|んー*|へ[えぇー]+)+(?:[、。！？\s]+|$|(?![だでじなすっとざ]))");
+
+        // 相槌の声は、利用者が話している間に鳴らすので、AEC が適応する前は、利用者の文の途中に認識されることがある。エコーが届く時間に
+        // 始まる相槌の形だけを除く。全部が相槌の形なら、IsInterjectionEcho で決めるので、除かない。
+        void RemoveListenEcho(SrdSpeechEvent e)
+        {
+            if (aecPassesReply || string.IsNullOrEmpty(e.text)) return;
+            var runs = ParseTurnTiming(e.text, e.runs).Runs;
+            if (runs.Count == 0) return;
+            var removed = 0;
+            foreach (Match match in listenEcho.Matches(e.text))
+            {
+                var run = runs.FindLastIndex(r => r.offset <= match.Index);
+                if (run < 0 || match.Length == 0 || match.Length == e.text.Length) continue;
+                var at = runs[run].start;
+                if (!interjectionEchoes.Exists(i => i.listen
+                    && at >= i.start + EchoDelaySeconds - InterjectionEchoMarginSeconds
+                    && at <= i.end + EchoDelaySeconds + InterjectionEchoMarginSeconds)) continue;
+                var index = match.Index - removed;
+                e.text = e.text.Remove(index, match.Length);
+                runs = runs.FindAll(r => r.offset < index || r.offset >= index + match.Length)
+                    .ConvertAll(r => r.offset < index ? r : (r.offset - match.Length, r.start));
+                removed += match.Length;
+            }
+            if (removed == 0) return;
+            e.runs = string.Join(";", runs.ConvertAll(r => FormattableString.Invariant($"{r.offset}:{r.start}")));
+            Debug.Log($"[SpeechAnalyzerListener] 利用者の文に混ざった相槌のエコーを {removed} 文字除いた [位置 {latestPosition:F2} 秒]");
+        }
+
         // 認識した文字のうち、いま残している返答の文に含まれない文字数。文が無ければ、全部が含まれない文字になる。3 文字以上の一致は、
         // 返答のその部分が鳴った時刻にエコーが届く頃に認識したときだけ消す（設計書 4.2.1）。
         (int sentences, int matched, int unmatched, string matches) CompareWithReply(string text, HeardTiming heard)
@@ -413,7 +491,7 @@ namespace SrdCompanion
                 length += sentence.Normalized.Length;
             }
             var reply = string.Concat(replySentences.ConvertAll(s => s.Normalized));
-            var delay = (echoDelayMs ?? EchoDefaultDelayMs) / 1000.0;
+            var delay = EchoDelaySeconds;
             var missing = 0;
             var found = new List<ReplyEchoMatcher.Match>();
             (bool, double?) Judge(int replyIndex, int textIndex, int matchLength)
@@ -481,7 +559,7 @@ namespace SrdCompanion
             }
             if (replyPlaying || InEchoTail || NearInterjection) utteranceNearReply = true;
             // 相槌と一言のエコーでは、割り込まない。
-            if (utteranceNearReply && interjections.IsEcho(text, InterjectionKeepSeconds)) return;
+            if (utteranceNearReply && IsInterjectionEcho(text, ParsePartialTiming(heardEnd))) return;
             // Item 36: 返答の再生中に途中経過が出るのは、AEC が適応している間と、VAD の区間で保持した音声を渡し始めたあと（feedingReply）。
             // どちらでもなければ、返答の再生中の途中経過は、この発話より前の音声に対するものなので割り込まない。
             if ((replyPlaying && !aecPassesReply && !feedingReply) || partialBargeInTriggered) return;
@@ -560,8 +638,10 @@ namespace SrdCompanion
             // AEC の出力を使う間は、SpeechAnalyzer に返答の再生中も音声が渡るので、途中経過で割り込む（CheckPartialBargeIn）。
             // VAD の区間で割り込むと、返答の warmup と保留を迂回する。
             if (aecPassesReply) return;
+            // 返答を待つ間の一言は、エコーと利用者の声を Swift が音で分ける（interjectionUser の出来事）。
+            if (sound == Sound.Waiting) return;
             if (!ShouldListen || !replyPlaying || vadBargeInTriggered || vadStartPosition is not double segmentStart) return;
-            var start = Math.Max(segmentStart, listeningResumedPosition);
+            var start = Math.Max(Math.Max(segmentStart, listeningResumedPosition), replyAfterInterjectionPosition);
             var duration = (float)(latestPosition - start);
             var shouldBargeIn = BargeInCondition != null
                 ? BargeInCondition(null, duration)
@@ -569,8 +649,7 @@ namespace SrdCompanion
             if (!shouldBargeIn) return;
             vadBargeInTriggered = true;
             // OnBargeIn の中で StopChatAsync が Status を変えうるので、呼ぶ前に読む。
-            // 返答を待つ間の一言は、AIAvatar が返答を止めないときも、利用者の発話で止めるので渡す。
-            var stopsReply = AIAvatarStopsReply() || sound == Sound.Waiting;
+            var stopsReply = AIAvatarStopsReply();
             // Item 36: VAD の区間では返答を止めない（AIAvatar.OnBargeIn も ReplyStopping も呼ばない）。キャラの声のエコーも VAD は発話と
             // 判定する（ビルド 602）。保持した音声を SpeechAnalyzer に渡し始め、返答は鳴らし続ける。止めるかは、途中経過のうち、
             // 返答の文に含まれない文字数で決める（CheckPartialBargeIn）。止めない場合に渡さないのは、AIAvatar が返答を止めない
@@ -633,6 +712,7 @@ namespace SrdCompanion
             {
                 listener.gameObject.AddComponent<ReplyEchoReference>();
             }
+            interjections.Sounded += NoteInterjection;
             aiAvatar = GetComponent<AIAvatar>();
             // AIAvatar が Awake で設定した OnEndAsync は残したまま重ねる（AvatarGestures と同じ）。
             var dialogProcessor = aiAvatar.DialogProcessor;
@@ -666,6 +746,8 @@ namespace SrdCompanion
             while (events.TryDequeue(out var e))
             {
                 latestPosition = e.position;
+                latestPositionAt = Time.realtimeSinceStartup;
+                if (e.kind == "turn") RemoveListenEcho(e);
                 Log(e);
                 NativeEventReceived?.Invoke(e);
                 switch (e.kind)
@@ -717,6 +799,9 @@ namespace SrdCompanion
                         break;
                     case "vadEnd":
                         vadStartPosition = null;
+                        break;
+                    case "interjectionUser":
+                        interjections.Stop();
                         break;
                 }
             }
@@ -774,12 +859,13 @@ namespace SrdCompanion
             var near = utteranceNearReply || replyPlaying || InEchoTail || NearInterjection;
             utteranceNearReply = false;
             if (!near || string.IsNullOrEmpty(text)) return true;
-            if (interjections.IsEcho(text, InterjectionKeepSeconds))
+            var heard = ParseTurnTiming(text, runs);
+            if (IsInterjectionEcho(text, heard))
             {
                 Debug.Log($"[SpeechAnalyzerListener] turn の判定: 相槌か一言のエコーとして破棄した。turn {text.Length} 文字 [位置 {latestPosition:F2} 秒]");
                 return false;
             }
-            var compared = CompareWithReply(text, ParseTurnTiming(text, runs));
+            var compared = CompareWithReply(text, heard);
             var pass = compared.sentences == 0 || compared.unmatched >= BargeInMinTextLength;
             Debug.Log($"[SpeechAnalyzerListener] turn の判定: {(pass ? "渡した" : "エコーとして破棄した")}。{DescribeReplyTiming()}、turn {text.Length} 文字、返答の文に含まれた {compared.matched} 文字、含まれなかった {compared.unmatched} 文字、比べた文 {compared.sentences} 文、{compared.matches} [位置 {latestPosition:F2} 秒]");
             return pass;

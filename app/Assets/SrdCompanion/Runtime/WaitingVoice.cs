@@ -18,6 +18,8 @@ namespace SrdCompanion
         // 最初の文が届く 1.25〜1.5 秒より後の値。以降の間隔は Inworld の min_filler_gap_ms の例（8 秒）。
         const float AcknowledgeSeconds = 0.2f;
         const float ThinkSeconds = 1.8f;
+        // 2 つ目は、最初の文が届く直前に始まると、返答の音声で途中から切れる。切れる割合を下げるため、短い方からこの数の句だけを使う。
+        const int ThinkPhrases = 2;
         const float WaitSeconds = 5f;
         const float RepeatSeconds = 8f;
         // 返答の途中で、届いた文を全部話し終えて、次の文を待っているときの、1 つ目を鳴らす秒。
@@ -128,7 +130,7 @@ namespace SrdCompanion
                 1 => new[] { InterjectionVoice.Think },
                 _ => new[] { InterjectionVoice.Wait },
             };
-            if (!voice.Play(kinds)) return;
+            if (!voice.Play(step == 1 ? voice.Shortest(InterjectionVoice.Think, ThinkPhrases) : null, kinds)) return;
             Debug.Log($"[WaitingVoice] 返答を待つ間の一言: {step + 1} 段目、待ち始めてから {Time.realtimeSinceStartup - waitingSince:F2} 秒");
             step++;
             nextAt = step switch

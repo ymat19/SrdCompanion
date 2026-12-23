@@ -102,6 +102,7 @@ namespace SrdCompanion
             // ループするクリップ（待機、手を振るなど）は 1 周が短いので、ChatdollKit が表情に使う既定の長さだけ続ける。
             float Duration(AvatarProfile.Motion motion)
             {
+                if (motion.seconds > 0f) return motion.seconds;
                 var i = System.Array.IndexOf(motions, motion);
                 return loops[i] ? Mathf.Max(lengths[i], modelController.FaceController.DefaultFaceExpressionDuration) : lengths[i];
             }

@@ -112,7 +112,12 @@ namespace SrdCompanion.Editor
             layerMachine.defaultState = layerMachine.AddState("Default");
             foreach (var motion in profile.gestures.Where(g => g.layer))
             {
-                layerMachine.AddState(motion.name).motion = Load(motion.clip);
+                var state = layerMachine.AddState(motion.name);
+                var clip = Load(motion.clip);
+                state.motion = clip;
+                // ModelController は、次に別のクリップを出すまでこのレイヤーを戻さないので、クリップの最後の姿勢と、AvatarLookAt が
+                // 視線を外した状態が、数秒残る。クリップが終わるところで、自分で Default に戻す。
+                if (!clip.isLooping) Next(state, layerMachine.defaultState, true, Mathf.Max(0f, 1f - FadeLength / clip.length), FadeLength);
             }
 
             AddPropLayer(controller, sequences.Where(s => s.activity.HasProp).ToArray());

@@ -608,7 +608,8 @@
     {
       "name": "shrug",
       "clip": "Assets/AnimeGirlIdleAnimations/Animations/01_Idles/AGIA_Idle_what_01.fbx",
-      "layer": false
+      "layer": false,
+      "seconds": 1.8
     },
     {
       "name": "slump",

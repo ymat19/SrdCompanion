@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.RegularExpressions;
 using ChatdollKit.Dialog;
 using ChatdollKit.Model;
 using UnityEngine;
@@ -52,9 +53,11 @@ namespace SrdCompanion
         readonly Dictionary<string, AudioClip> byName = new();
         // 直前に鳴らした句の id。同じ句を続けて鳴らさない。
         string previousId;
-        readonly List<(float endsAt, string normalized)> sounded = new();
         float volume;
         float? fadeStartedAt;
+
+        // 鳴らし始めた句と、その長さ（秒）。
+        public event Action<Phrase, float> Sounded;
 
         public bool Playing => source.isPlaying;
         // 返答を待つ間の一言が鳴っているか（相槌では false）。
@@ -79,10 +82,13 @@ namespace SrdCompanion
         static string ClipName(string voiceId, string phraseId) => $"{voiceId.Substring(voiceId.LastIndexOf('_') + 1)}_{phraseId}";
 
         // kinds のどれかの句を 1 つ選んで鳴らす。鳴らしている間と、返答の音声が鳴っている間は、何もしない。
-        public bool Play(params string[] kinds)
+        public bool Play(params string[] kinds) => Play(null, kinds);
+
+        // ids があれば、その中から選ぶ。
+        public bool Play(string[] ids, string[] kinds)
         {
             if (source.isPlaying || speechController.AudioSource.isPlaying || string.IsNullOrEmpty(synthesizer.VoiceId)) return false;
-            var candidates = all.Where(p => kinds.Contains(p.kind) && p.id != previousId && byName.ContainsKey(ClipName(synthesizer.VoiceId, p.id))).ToArray();
+            var candidates = all.Where(p => kinds.Contains(p.kind) && (ids == null || ids.Contains(p.id)) && p.id != previousId && byName.ContainsKey(ClipName(synthesizer.VoiceId, p.id))).ToArray();
             if (candidates.Length == 0) return false;
             Current = candidates[UnityEngine.Random.Range(0, candidates.Length)];
             previousId = Current.id;
@@ -92,10 +98,16 @@ namespace SrdCompanion
             source.volume = volume;
             source.clip = byName[ClipName(synthesizer.VoiceId, Current.id)];
             source.Play();
-            sounded.Add((Time.realtimeSinceStartup + source.clip.length, NormalizeForEcho(Current.text)));
+            Sounded?.Invoke(Current, source.clip.length);
             Debug.Log($"[InterjectionVoice] 鳴らした: {Current.kind} {Current.id}（{source.clip.length:F2} 秒）");
             return true;
         }
+
+        // 選んでいる声で、kind の句のうち短い方から数えて count 個の id。
+        public string[] Shortest(string kind, int count) => all
+            .Where(p => p.kind == kind && byName.ContainsKey(ClipName(synthesizer.VoiceId, p.id)))
+            .OrderBy(p => byName[ClipName(synthesizer.VoiceId, p.id)].length)
+            .Take(count).Select(p => p.id).ToArray();
 
         public void Stop()
         {
@@ -135,19 +147,12 @@ namespace SrdCompanion
             Waiting = false;
         }
 
-        // 認識した文字の全部が、直近に鳴らした句に含まれるか。ReplyEchoMatcher は 3 文字未満の一致をエコーとみなさないので、
-        // 「うん」のような短い句は、ここで比べる。
-        public bool IsEcho(string text, float keepSeconds)
+        // 認識は「んー」を「うーん」や「ううん」、「えーっと」を「えっと」や「ええっと」のように書くので、長音と促音を除き、
+        // 同じ母音の連続を 1 つにし、「うん」と「ん」を同じにする。
+        public static string NormalizeForEcho(string text)
         {
-            var now = Time.realtimeSinceStartup;
-            sounded.RemoveAll(s => now - s.endsAt > keepSeconds);
-            if (sounded.Count == 0) return false;
-            var heard = NormalizeForEcho(text);
-            return heard.Length > 0 && sounded.Any(s => s.normalized.Contains(heard));
+            var plain = ReplyEchoMatcher.Normalize(text).Replace("ー", "").Replace("っ", "").Replace("ぇ", "え").Replace("ぁ", "あ").Replace("ぅ", "う");
+            return Regex.Replace(Regex.Replace(plain, @"([あえう])\1+", "$1"), "う?ん+", "ん");
         }
-
-        // 認識は「んー」を「うーん」、「えーっと」を「えっと」のように書くので、長音と促音を除き、「うん」と「ん」を同じにする。
-        static string NormalizeForEcho(string text) => ReplyEchoMatcher.Normalize(text)
-            .Replace("ー", "").Replace("っ", "").Replace("ぇ", "え").Replace("ぁ", "あ").Replace("うん", "ん");
     }
 }
