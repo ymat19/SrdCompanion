@@ -1,0 +1,52 @@
+name: ios-testflight-requeue
+
+# GitHub は、ランナーが混んでいて割り当てられないジョブを 15 分で打ち切る。GitHub がホストするランナーでは、この期限を
+# 設定で延ばせない（ジョブの timeout-minutes は、開始したあとの時間にだけ効く）。そのため、ship がこの理由で終わった
+# ときだけ、同じ run の失敗したジョブを再実行して、待ちに戻す。export の成果物とビルド番号は、前の試行のものを使う。
+# ios-testflight.yml と .github/scripts/ios/ に書かないのは、そこを変更したプッシュで TestFlight へのデプロイが始まるため。
+on:
+  workflow_run:
+    workflows: [ios-testflight]
+    types: [completed]
+
+permissions:
+  actions: write
+  # ship が終わった理由は、ジョブの注釈にだけ書かれている。
+  checks: read
+
+jobs:
+  requeue:
+    if: github.event.workflow_run.conclusion == 'failure'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RUN_ID: ${{ github.event.workflow_run.id }}
+      ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+      BRANCH: ${{ github.event.workflow_run.head_branch }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - run: |
+          jobs=$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID/attempts/$ATTEMPT/jobs")
+          ship=$(jq -r 'if any(.jobs[]; .name == "export" and .conclusion == "success")
+            then .jobs[] | select(.name == "ship" and .conclusion == "cancelled") | .id else empty end' <<< "$jobs")
+          if [ -z "$ship" ]; then
+            echo "export が成功して ship だけがキャンセルされた run ではないので、再実行しない"
+            exit 0
+          fi
+          reasons=$(gh api "repos/$GH_REPO/check-runs/$ship/annotations" --jq '.[].message')
+          if [[ "$reasons" != *"was not acquired by Runner"* ]]; then
+            echo "ship が終わった理由はランナーの待ちではないので、再実行しない: $reasons"
+            exit 0
+          fi
+          # 新しい run があるときに再実行すると、concurrency の待ちの 1 本を古いコミットで置き換えてしまう。
+          newest=$(gh run list --workflow ios-testflight.yml --branch "$BRANCH" --limit 1 --json databaseId --jq '.[0].databaseId')
+          if [ "$newest" != "$RUN_ID" ]; then
+            echo "同じブランチに新しい run（$newest）があるので、再実行しない"
+            exit 0
+          fi
+          gh run rerun "$RUN_ID" --failed
+          echo "ランナーを待つため、run $RUN_ID の失敗したジョブを再実行した（$ATTEMPT 回目の試行のあと）"
