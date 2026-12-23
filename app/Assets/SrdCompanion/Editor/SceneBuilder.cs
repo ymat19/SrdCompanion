@@ -239,6 +239,7 @@ namespace SrdCompanion.Editor
             UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, seat.Setup);
             var grounding = avatar.AddComponent<AvatarGrounding>();
             UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, grounding.Setup);
+            Set(fit, ("grounding", grounding));
             var propGrounding = avatar.AddComponent<PropGrounding>();
             Set(propGrounding, ("profile", settings.Profile));
             Set(grounding, ("propGrounding", propGrounding), ("placement", placement), ("activity", activity), ("profile", settings.Profile));
@@ -340,6 +341,7 @@ namespace SrdCompanion.Editor
             Fill("activityFramingWidth", measured.FramingWidth, (p, v) => p.floatValue = v);
             Fill("activityFramingTop", measured.FramingTop, (p, v) => p.floatValue = v);
             Fill("activityPropLoopExtents", measured.PropLoopExtents, (p, v) => p.boundsValue = v);
+            Fill("activityHeldReach", measured.HeldReach, (p, v) => p.floatValue = v);
             void SetPoints(SerializedProperty property, SrdViewSpaceFit.FramingPoints points)
             {
                 foreach (var (name, values) in new[] { ("face", points.face), ("hands", points.hands) })
@@ -1449,6 +1451,7 @@ namespace SrdCompanion.Editor
             public float[] FramingWidth = Array.Empty<float>();
             public float[] FramingTop = Array.Empty<float>();
             public Bounds[] PropLoopExtents = Array.Empty<Bounds>();
+            public float[] HeldReach = Array.Empty<float>();
             public SrdViewSpaceFit.FramingPoints StandPoints;
             public SrdViewSpaceFit.FramingPoints[] Points = Array.Empty<SrdViewSpaceFit.FramingPoints>();
             public string[] Postures = Array.Empty<string>();
@@ -1504,7 +1507,7 @@ namespace SrdCompanion.Editor
                 var sequences = profile.Sequences;
                 (measured.Ids, measured.Extents, measured.LoopExtents, measured.Seated) =
                     (sequences.Select(a => a.id).ToArray(), new Bounds[sequences.Length], new Bounds[sequences.Length], sequences.Select(a => a.seated).ToArray());
-                measured.PropLoopExtents = new Bounds[sequences.Length];
+                (measured.PropLoopExtents, measured.HeldReach) = (new Bounds[sequences.Length], new float[sequences.Length]);
                 measured.FramingWidth = sequences.Select(a => a.framing?.width ?? 0f).ToArray();
                 measured.FramingTop = sequences.Select(a => a.framing?.top ?? 0f).ToArray();
                 var animator = instance.GetComponent<Animator>();
@@ -1562,8 +1565,7 @@ namespace SrdCompanion.Editor
                                 Debug.Log($"[SRD] {a.id} の Loop の範囲を頭から足先までにした: x {lo:F3}〜{hi:F3}（頭 {result.head.x:F3}、膝 {result.knees.x:F3}）");
                             }
                             // 部屋の壁を置くために、家具と小道具の Loop の間の範囲も数える（Item 74 の設計の 5 節）。家具の木をアバターの
-                            // ルートの直下に置き、同期レイヤーで動かしたまま、アバターと合わせて数える。缶のように Constraint で手に付く
-                            // 小道具は、ビルド時には Constraint が評価されず、手の中の位置に来ないので数えない（手の中はアバターの範囲に入る）。
+                            // ルートの直下に置き、同期レイヤーで動かしたまま、アバターと合わせて数える。
                             if (a.HasProp && a.constraints.Length == 0)
                             {
                                 var propRoots = a.props.Select(root => AddProp(settings.AvatarName, LayerMask.NameToLayer(FurnitureLayer), root, a.prefab)).ToArray();
@@ -1588,6 +1590,14 @@ namespace SrdCompanion.Editor
                                     animator.Rebind();
                                 }
                             }
+                            // 手に持つ小道具は、体より手前へ出る長さだけを数える。手の中に収まるとみなして数えないと、正座で膝の先まで出る本の角が、
+                            // 箱の手前の面で切れた（Item 95）。
+                            if (a.HasProp && a.constraints.Length > 0)
+                            {
+                                var held = MeasureHeld(instance.gameObject, settings.AvatarName, a, a.seated ? furniture : origin, a.seated ? seatPoint : placed, param);
+                                Debug.Log($"[SRD] {a.id} の手に持つ小道具の Loop の範囲: 最小 {held.min:F3}、最大 {held.max:F3}");
+                                if (held.size != Vector3.zero) measured.HeldReach[i] = Mathf.Max(0f, held.max.z - result.poseBounds.max.z);
+                            }
                             Debug.Log($"[SRD] {a.id} の範囲を数えた（{(a.seated ? "家具の根" : "アバターのルート")}の座標）: 全部 {result.bounds.size:F3} m（最小 {result.bounds.min:F3}、最大 {result.bounds.max:F3}）、"
                                 + $"Loop {result.poseBounds.size:F3} m（最小 {result.poseBounds.min:F3}、最大 {result.poseBounds.max:F3}）");
                         }
@@ -1606,6 +1616,37 @@ namespace SrdCompanion.Editor
             finally
             {
                 instance.Dispose();
+            }
+        }
+
+        // 手に持つ小道具の、Loop の間の範囲（origin の座標）。ビルドのときは ParentConstraint が評価されないので、AvatarBootstrap.AddPropConstraints が
+        // 付ける Offset で、骨のいまの位置に合わせる。
+        static Bounds MeasureHeld(GameObject avatar, string avatarName, AvatarProfile.Activity activity, Transform origin, Transform placed, int param)
+        {
+            var animator = avatar.GetComponent<Animator>();
+            var props = activity.props.Select(root => AddProp(avatarName, LayerMask.NameToLayer(FurnitureLayer), root, activity.prefab, activity.PropStartsActive, activity.SplitsProp)).ToArray();
+            try
+            {
+                foreach (var prop in props)
+                {
+                    prop.transform.SetParent(avatar.transform, false);
+                    prop.SetActive(true);
+                }
+                animator.Rebind();
+                var links = activity.constraints.Select(c => (link: c, node: avatar.transform.Find(c.path), bone: animator.GetBoneTransform((HumanBodyBones)Enum.Parse(typeof(HumanBodyBones), c.bone))))
+                    .Where(l => l.node != null && l.bone != null).ToArray();
+                foreach (var (link, node, _) in links) if (link.scale > 0f) node.localScale = Vector3.one * link.scale;
+                return SrdViewSpaceFit.MeasureHeld(avatar, origin, placed, activity.LoopState, AnimatorBuilder.Load(activity.loop), param, links.Select(l => l.node).ToArray(), () =>
+                {
+                    foreach (var (link, node, bone) in links)
+                        node.SetPositionAndRotation(bone.position + bone.rotation * link.positionOffset, bone.rotation * Quaternion.Euler(link.rotationOffset));
+                });
+            }
+            finally
+            {
+                foreach (var prop in props) UnityEngine.Object.DestroyImmediate(prop);
+                animator.SetInteger(AnimatorBuilderNames.ParameterName, 0);
+                animator.Rebind();
             }
         }
 

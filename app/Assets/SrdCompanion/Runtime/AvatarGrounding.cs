@@ -86,6 +86,18 @@ namespace SrdCompanion
         int next;
         Mesh baked;
         readonly List<Vector3> vertices = new();
+        // このフレームで測った靴の頂点（ルートの座標）。
+        readonly List<Vector3> shoeVertices = new();
+
+        // 靴の頂点のうち、direction（世界の座標の単位ベクトル）の向きに最も遠い点の、その向きの座標。靴を履いていなければ null。
+        public float? ShoeReach(Vector3 direction)
+        {
+            if (shoeVertices.Count == 0) return null;
+            var local = Quaternion.Inverse(root.rotation) * direction;
+            var reach = float.NegativeInfinity;
+            foreach (var v in shoeVertices) reach = Mathf.Max(reach, Vector3.Dot(v, local));
+            return Vector3.Dot(root.position, direction) + reach * root.lossyScale.y;
+        }
 
         // AvatarBootstrap.AvatarReady から受ける。
         public void Setup(GameObject avatar)
@@ -191,7 +203,8 @@ namespace SrdCompanion
             var lowest = float.PositiveInfinity;
             for (var i = 0; i < vertices.Count; i++)
             {
-                var y = toRoot.MultiplyPoint3x4(vertices[i]).y;
+                vertices[i] = toRoot.MultiplyPoint3x4(vertices[i]);
+                var y = vertices[i].y;
                 lowest = Mathf.Min(lowest, y);
                 if (isLeft[i]) left = Mathf.Min(left, y);
                 if (isRight[i]) right = Mathf.Min(right, y);
@@ -278,9 +291,14 @@ namespace SrdCompanion
             if (hips == null) return;
             var shoeLowest = float.PositiveInfinity;
             var (shoeLeft, shoeRight) = (float.PositiveInfinity, float.PositiveInfinity);
+            shoeVertices.Clear();
             // 着ていない服の靴（表示していない Renderer）は数えない。
             foreach (var renderer in shoes)
-                if (Visible(renderer)) shoeLowest = Mathf.Min(shoeLowest, Lowest(renderer, ref shoeLeft, ref shoeRight));
+            {
+                if (!Visible(renderer)) continue;
+                shoeLowest = Mathf.Min(shoeLowest, Lowest(renderer, ref shoeLeft, ref shoeRight));
+                shoeVertices.AddRange(vertices);
+            }
             // 横になるアクティビティの重み。遷移の間は、全部の頂点で求めた量と、脚の頂点で求めた量を、この重みで混ぜる。重みを使わずに
             // Current が替わった 1 フレームで切り替えると、脚以外の頂点が床より下にある姿勢から移るとき（寝落ちゲームから寝る）、HipsLift が
             // 1 フレームで 0.17 m 跳ねた（Item 87 の設計書 7.3 節）。

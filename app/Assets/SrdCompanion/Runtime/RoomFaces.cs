@@ -134,7 +134,8 @@ namespace SrdCompanion
             bedPresence = value;
             var fading = value > 0f && value < 1f;
             foreach (var fade in bedFades) fade.SetPresence(value, fading);
-            DrawAvatarAfterBed(fading);
+            // 使っていない側の部屋にも ShowBed が値を渡す。その部屋では Update が動かず、アバターの描画順を戻せない（Item 95）。
+            DrawAvatarAfterBed(fading && isActiveAndEnabled);
         }
 
         void DrawAvatarAfterBed(bool on)
