@@ -14,6 +14,8 @@ on:
       - "app/**"
       - ".github/workflows/ios-testflight.yml"
       - ".github/scripts/ios/**"
+      # 集計だけの変更でビルドを始めると、待っているアプリの run を置き換えるため。チェックの変更は、device-health が確認する。
+      - "!.github/scripts/ios/device-health.py"
       - ".github/scripts/op-load.py"
       - "secrets.op.env"
       - "Gemfile"
