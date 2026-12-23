@@ -51,6 +51,16 @@ struct NativeEvent: Encodable {
     var heardEnd = -1.0
     // turn の出来事だけに入れる。確定の語ごとの、text の中の文字の位置と start（秒）を「位置:start;位置:start」でつないだ文字列。
     var runs = ""
+    // level の出来事だけに入れる。DeviceHealth が、どの方式と経路で音が入ったかと、入らない理由を区別するために使う。
+    var inputMethod = ""
+    var inputRoute = ""
+    // 解析器に渡す前の入力に音があるか。levelDb は、解析器の準備が終わるまで、音が来ていても -160 になる。
+    var inputSound = false
+    var inputZero = false
+    // voice processing は、無音を 0 のサンプルで渡すことがある。
+    var zeroIsNormal = false
+    // zeroInputActions をすべて試しても、0 のサンプルが続いているか。
+    var zeroActionsDone = false
 }
 
 @_cdecl("SrdSpeech_Start")
@@ -123,8 +133,7 @@ public func SrdSpeech_DialogEnded() {
     SrdSpeech.shared.dialogEnded()
 }
 
-// DeviceHealth が、マイクの音が入らないときに、メインスレッドで呼ぶ。アプリが終わるまで AVAudioEngine に切り替えたら 1。もう
-// AVAudioEngine のときと、0 のサンプルが来ているとき（useProvenInput）は 0。
+// DeviceHealth が、マイクの音が入らないときに、メインスレッドで呼ぶ。AVAudioEngine に切り替えたら 1。
 @_cdecl("SrdSpeech_UseProvenInput")
 public func SrdSpeech_UseProvenInput() -> Int32 {
     SrdSpeech.shared.useProvenInput() ? 1 : 0
@@ -206,8 +215,6 @@ final class SrdSpeech: @unchecked Sendable {
     // 開始したのに音声が 1 度も来ないことが続いた回数か、開始の失敗が続いた秒数がここの値に達したとき。開始の失敗を回数で
     // 数えないのは、250 ms ごとにリトライするので、1 秒未満の一時的な失敗でも達するため。
     private var inputUnitGivenUp = false
-    // DeviceHealth が切り替えた。アプリが終わるまで RemoteIO に戻さないので、resetInputUnitProblems で戻る inputUnitGivenUp と分ける。
-    private var provenInputOnly = false
     private var inputUnitSilentStarts = 0
     private static let inputUnitSilentStartLimit = 3
     private var inputUnitStartFailingSince: TimeInterval?
@@ -731,8 +738,19 @@ final class SrdSpeech: @unchecked Sendable {
             peak = 0
             feedError = nil
             lock.unlock()
-            let running = await MainActor.run { self.inputRunning }
-            emit(NativeEvent(kind: "level", engineRunning: running, levelDb: Double(level)))
+            let (running, method, route, actionsDone) = await MainActor.run {
+                (self.inputRunning, self.inputUnit != nil ? "RemoteIO" : "AVAudioEngine", Self.voiceRoute(session).kind,
+                 self.zeroInputAttempts >= Self.zeroInputActions.count && !self.audioIdle && self.displayDetach == nil)
+            }
+            lock.lock()
+            let zero = zeroInputSeconds > 0
+            let zeroIsNormal = voiceProcessingActive
+            let sound = soundInputSeconds > (zeroIsNormal ? 0 : Self.soundReturnedSeconds) && ProcessInfo.processInfo.systemUptime - lastInputAt < 1
+            let zeroActionsDone = actionsDone && zeroInputSeconds >= Self.zeroInputLimitSeconds
+            lock.unlock()
+            emit(NativeEvent(kind: "level", engineRunning: running, levelDb: Double(level), inputMethod: method,
+                             inputRoute: route == .elf ? "ELF-MN1" : route == .builtIn ? "内蔵" : "ほか", inputSound: sound, inputZero: zero, zeroIsNormal: zeroIsNormal,
+                             zeroActionsDone: zeroActionsDone))
             if let error {
                 emit("error", error)
             }
@@ -807,7 +825,7 @@ final class SrdSpeech: @unchecked Sendable {
         } else {
             routeWaitStartedAt = nil
         }
-        if current.kind == .elf, !inputUnitGivenUp, !provenInputOnly {
+        if current.kind == .elf, !inputUnitGivenUp {
             voiceWaitStartedAt = nil
             guard startInputUnit(session, reason) else { return }
         } else {
@@ -1012,7 +1030,7 @@ final class SrdSpeech: @unchecked Sendable {
         if !route.settled { return "経路の入力か出力が空" }
         if usbWaitStartedAt != nil { return "経路が内蔵マイクから USBAudio に切り替わらない" }
         if inputRunning { return "開始したが、音声が来ない" }
-        return route.kind == .elf && !inputUnitGivenUp && !provenInputOnly ? "RemoteIO を開始できない" : "AVAudioEngine を開始できない"
+        return route.kind == .elf && !inputUnitGivenUp ? "RemoteIO を開始できない" : "AVAudioEngine を開始できない"
     }
 
     // 音声のオブジェクトを破棄し、セッションを無効にしてから、カテゴリの設定からやり直す。ビルド 591 では、内蔵マイクのまま戻らなかった
@@ -1101,26 +1119,22 @@ final class SrdSpeech: @unchecked Sendable {
         emit("inputCheck", "\(problem)ので、AVAudioEngine で入力を開く")
     }
 
+    // 切り替えるのは、0 のサンプルが来ているときだけ。開かないときと止まるときは、superviseInput と stopInputUnitIfNeeded が切り替える。
+    // 0 のサンプルは、AVAudioEngine でも来る（ビルド 573〜684）ので、RemoteIO の不具合とは限らない。挿し直したあとは RemoteIO から試す。
     func useProvenInput() -> Bool {
-        guard !provenInputOnly else { return false }
         lock.lock()
         let zero = zeroInputOngoing || zeroInputSeconds > 0
         lock.unlock()
-        // 0 のサンプルは、AVAudioEngine でも来る（ビルド 573〜684）ので、RemoteIO の不具合とみなさない。いまの入力は AVAudioEngine に
-        // 切り替えるが、挿し直したあとは RemoteIO から試す。false を返すのは、true だと、挿し直して音が戻ったときに DeviceHealth が
-        // 切り替えの効果とみなして保存し、次の起動から RemoteIO を試さないため。
-        if zero {
-            if inputUnit != nil {
-                stopInputUnit()
-                engineHoldUntil = max(engineHoldUntil, ProcessInfo.processInfo.systemUptime + Self.inputRestartDelaySeconds)
-            }
-            giveUpInputUnit("0 のサンプルだけが来て、DeviceHealth が切り替えを指示した")
-            return false
+        guard zero, !inputUnitGivenUp else { return false }
+        if inputUnit != nil {
+            stopInputUnit()
+            // 残すと、開き直した直後に、前の 0 の秒数で閉じる。
+            lock.lock()
+            zeroInputSeconds = 0
+            lock.unlock()
+            engineHoldUntil = max(engineHoldUntil, ProcessInfo.processInfo.systemUptime + Self.inputRestartDelaySeconds)
         }
-        provenInputOnly = true
-        guard !inputUnitGivenUp else { return false }
-        stopInputUnit()
-        emit("inputCheck", "DeviceHealth の指示で、AVAudioEngine で入力を開く")
+        giveUpInputUnit("0 のサンプルだけが来て、DeviceHealth が切り替えを指示した")
         return true
     }
 

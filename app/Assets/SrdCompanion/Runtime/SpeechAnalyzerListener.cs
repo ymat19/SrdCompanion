@@ -29,6 +29,14 @@ namespace SrdCompanion
         public double heardEnd;
         // turn の出来事だけに入る。確定の語ごとの、text の中の文字の位置と start（秒）を「位置:start;位置:start」でつないだ文字列。
         public string runs;
+        // level の出来事だけに入る。入力の方式（RemoteIO、AVAudioEngine）、経路（ELF-MN1、内蔵、ほか）、解析器に渡す前の入力に音が
+        // あるか、0 のサンプルだけが来ているか、それが異常ではないか（voice processing）、Swift が音を戻す操作をすべて試し終えたか。
+        public string inputMethod;
+        public string inputRoute;
+        public bool inputSound;
+        public bool inputZero;
+        public bool zeroIsNormal;
+        public bool zeroActionsDone;
     }
 
     // 端末上の SpeechAnalyzer（Plugins/iOS/SrdSpeech.swift）との橋渡し。Swift からの出来事をログに出し、表示する側
@@ -189,7 +197,7 @@ namespace SrdCompanion
             ApplyListening(value ? "ミュート" : "ミュートの解除");
         }
 
-        // 入力を、RemoteIO から AVAudioEngine に切り替える。もう AVAudioEngine なら false。
+        // 0 のサンプルだけが来ている入力を、RemoteIO から AVAudioEngine に切り替える。もう AVAudioEngine なら false。
         public bool UseProvenInput()
         {
 #if UNITY_IOS && !UNITY_EDITOR

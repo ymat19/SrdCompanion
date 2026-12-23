@@ -758,15 +758,19 @@ namespace SrdCompanion
         // 利用者に開きなおしを知らせる（SrdDisplaySwitch.DeviceModelUnreadable から受ける）。端末の画面への表示は続く。
         // Toast は時間で消えて読み落とすので、OK を押すまで残るアラートにする（Apple の Human Interface Guidelines の Alerts）。
         // App UI の AlertDialog にしない理由は、SrdAlert.mm に書いた。
-        public void OnDeviceModelUnreadable()
+        public void OnDeviceModelUnreadable() => ShowAlert("ELF-MN1 に接続できません", "ELF-MN1 に接続できませんでした。アプリを終了して、開きなおしてください。");
+
+        // DeviceHealth が、ELF-MN1 のマイクが 0 のサンプルだけを返すときに呼ぶ。Item 92。アプリからの開き直しでは音が戻らず、読んだ 5 回の
+        // 回復は、どれも USB の抜き差しのあとだった。
+        public void OnMicrophoneNeedsReplug() => ShowAlert("マイクから音が入っていません", "ELF-MN1 の USB ケーブルを抜いて、挿し直してください。");
+
+        static void ShowAlert(string title, string message)
         {
-            const string title = "ELF-MN1 に接続できません";
-            const string message = "ELF-MN1 に接続できませんでした。アプリを終了して、開きなおしてください。";
 #if UNITY_IOS && !UNITY_EDITOR
             SrdAlert_Show(title, message);
-            Debug.Log("[CompanionScreen] ELF-MN1 に接続できないことを、UIAlertController で知らせた");
+            Debug.Log($"[CompanionScreen] UIAlertController で知らせた: {title}");
 #else
-            Debug.Log($"[CompanionScreen] ELF-MN1 に接続できない（UIAlertController は iOS だけで出す）: {title} / {message}");
+            Debug.Log($"[CompanionScreen] UIAlertController は iOS だけで出す: {title} / {message}");
 #endif
         }
 
