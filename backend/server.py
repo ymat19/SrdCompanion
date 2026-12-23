@@ -66,13 +66,13 @@ FACE_TO_EMOTION_TAG = {
 # 合図は "$proactive"（短い間隔）か "$proactive_long"（長い間隔）で、そのあとに、ELF-MN1 の顔の追跡で分かった人の状態を
 # " present=<いる秒> absent=<来る前にいなかった秒>" の形で付ける（アプリが接続していない間は付けない）。"$proactive_startup" は、
 # アプリを開いたあと、アバターの表示が済んだ時点の合図で、" last=<前回の会話からの秒>" を付ける。長い合図と起動の合図は短い合図で
-# 始まるので、1 つの正規表現で照合する。ポモドーロのフェーズが替わったとき（Item 82）の合図 "$pomodoro_break"、
+# 始まるので、1 つの正規表現で照合する。この 3 つには、合図を送る直前に画面のキャラがしていた行動を " act=<ACTIVITY_LINES の名前>" で付ける。ポモドーロのフェーズが替わったとき（Item 82）の合図 "$pomodoro_break"、
 # "$pomodoro_long_break"、"$pomodoro_focus"、"$pomodoro_start" も同じ正規表現で照合する（人の状態は付かず、設定の値 focus、rest、cycles と、今日終えた集中の回数 done が付く）。
 # リマインダーの時刻になったときの合図 "$reminder id=<登録の ID> due=<予定の時刻の epoch 秒> late=<遅れた秒>"（Item 85）と、人が戻ったときの
 # 再通知の "$reminder id=<ID> due=<同じ回> repeat=1" も、同じ正規表現で照合する。人の状態は、$proactive と同じ present と absent で付き、いないときは away=1 が付く。
 # 利用者がアバターの頭か体に触れたときの合図 "$touch_head"、"$touch_body"（Item 89）は、寝ていて起こしたときの woke=1、寝たままのときの asleep=1、
 # ポモドーロの集中の間の focus=1 を付けて、同じ正規表現で照合する。
-PROACTIVE_SIGNAL_PATTERN = re.compile(r"\$(?:proactive(_long|_startup)?|(pomodoro_(?:start|break|long_break|focus))|(reminder)|(touch_(?:head|body)))((?: [a-z]+=\d+)*)")
+PROACTIVE_SIGNAL_PATTERN = re.compile(r"\$(?:proactive(_long|_startup)?|(pomodoro_(?:start|break|long_break|focus))|(reminder)|(touch_(?:head|body)))((?: [a-z]+=[a-z0-9_]+)*)")
 # 人が来てからこの秒以内なら、「いま来たところ」として LLM に伝える。
 ARRIVED_WITHIN_SECONDS = 60
 # 返答の途中で利用者が割り込んだときに、要求の先頭に付ける注記（attach_interruption_context）。
@@ -86,6 +86,20 @@ PROACTIVE_STARTUP_TEMPLATE = (Path(__file__).parent / "proactive_startup.md").re
 # 自発的な発話は、返事が要らない内容で完結させる（オーナーの「私に何か問いかけるようなせりふをやめさせろ」。Item 79）。応答を求めてよいのは、
 # 長い間放置されたときの合図（proactive_long.md）だけなので、それ以外の自発的な発話のプロンプトの末尾に付ける。
 SELF_CONTAINED_RULE = "\n" + (Path(__file__).parent / "proactive_self_contained.md").read_text().strip()
+# 自発的な発話で、キャラが自分の行動を作り話しないための指示（オーナーの「まるで実態とあってない嘘ばかりついてるんだが」。Item 79）。
+# astrbot_proactive_reply の既定の TIME_GUIDE が、時刻について、渡した値だけを事実とし、推測と作り話を禁じるのに倣う。
+TRUTH_TEMPLATE = "\n" + (Path(__file__).parent / "proactive_truth.md").read_text().strip()
+# アプリの IMERIS.json の activities の id と、LLM に渡す説明。読書は姿勢ごとに id が分かれているので、read にまとめる。
+ACTIVITY_LINES = {
+    "stand": "部屋に立っていて、特に何もしていなかった",
+    "work": "机に座って、ノートパソコンを使っていた",
+    "drink": "飲み物を飲んでいた",
+    "phone": "座って、スマートフォンを見ていた",
+    "sleep": "ベッドで寝ていた",
+    "read": "本を読んでいた",
+    "snack": "お菓子を食べていた",
+    "game": "携帯ゲーム機で遊んでいた",
+}
 # 短い間隔の自発的な発話の話題と、同じ話題をもう一度選ぶまでに空ける時間。astrbot_proactive_reply が、自発的に話すたびに、プロンプトの
 # 一覧から random.choice で 1 件を選ぶのに倣い、合図ごとに独立に引く。どの話題も、利用者が最後に話してから 1 回までにする（上限は自前の
 # 規則）。天気は、気象庁が予報を 5 時、11 時、17 時に発表するので、同じ予報を繰り返さないよう 6 時間空ける。何の日は、1 日の間
@@ -141,10 +155,18 @@ def presence_line(present: int | None, absent: int | None) -> str:
     return f"（参考）利用者は、{describe_elapsed(timedelta(seconds=present))}前から ELF-MN1 の前にいる。{before}この情報は、話しかけの内容に反映しなくてもよい。"
 
 
-def startup_prompt(last: int | None, presence: str) -> str:
+def truth_rule(arguments: str) -> str:
+    found = re.search(r" act=([a-z0-9_]+)", arguments)
+    doing = ACTIVITY_LINES.get(re.sub(r"^read_.*", "read", found.group(1))) if found else None
+    # 行動を付けない古いアプリや、表に無い行動のときも、分からないと伝えて、作り話をさせない。
+    line = f"- あなたは、話しかける直前まで、{doing}。" if doing else "- あなたが直前まで何をしていたかは、分からない。していたことには触れない。"
+    return TRUTH_TEMPLATE.format(activity_line=line)
+
+
+def startup_prompt(last: int | None, presence: str, truth: str) -> str:
     now = datetime.now(JST)
-    elapsed = f"前回の会話から、{describe_elapsed(timedelta(seconds=last))}が経っている。" if last is not None else "前回の会話の記録は無い。"
-    return PROACTIVE_STARTUP_TEMPLATE.format(current_time=now.strftime("%Y年%m月%d日 %H:%M"), elapsed_line=elapsed, presence_line=presence) + SELF_CONTAINED_RULE
+    elapsed = f"前回の会話は {now - timedelta(seconds=last):%Y年%m月%d日 %H:%M} で、それから{describe_elapsed(timedelta(seconds=last))}が経っている。" if last is not None else "前回の会話の記録は無い。"
+    return PROACTIVE_STARTUP_TEMPLATE.format(current_time=now.strftime("%Y年%m月%d日 %H:%M"), elapsed_line=elapsed, presence_line=presence) + truth + SELF_CONTAINED_RULE
 
 
 async def day_facts(now: datetime) -> str:
@@ -195,7 +217,7 @@ def topic_available(name: str, now: datetime) -> bool:
     return last_user_request_at is not None and used < last_user_request_at and now - used >= TOPIC_INTERVALS[name]
 
 
-async def proactive_prompt(long: bool, presence: str) -> str:
+async def proactive_prompt(long: bool, presence: str, truth: str) -> str:
     now = datetime.now(JST)
     values = {
         "current_time": now.strftime("%Y年%m月%d日 %H:%M"),
@@ -204,7 +226,7 @@ async def proactive_prompt(long: bool, presence: str) -> str:
     }
     if long:
         logger.info("proactive のプロンプト: proactive_long")
-        return PROACTIVE_LONG_TEMPLATE.format(**values, unreplied=unreplied_count)
+        return PROACTIVE_LONG_TEMPLATE.format(**values, unreplied=unreplied_count) + truth
     name = random.choice(["proactive", *(topic for topic in TOPIC_INTERVALS if topic_available(topic, now))])
     facts = ""
     if name in TOPIC_FACTS:
@@ -219,7 +241,7 @@ async def proactive_prompt(long: bool, presence: str) -> str:
         topic_used_at[name] = now
     # 割合を実機で確認するため、選んだプロンプトの名前だけを出す。会話の文は出さない。
     logger.info("proactive のプロンプト: %s", name)
-    return TOPIC_TEMPLATES[name].format(**values, facts=facts) + SELF_CONTAINED_RULE
+    return TOPIC_TEMPLATES[name].format(**values, facts=facts) + truth + SELF_CONTAINED_RULE
 
 
 logger = logging.getLogger("server")
@@ -467,12 +489,13 @@ async def replace_proactive_signal(request) -> None:
     if signal:
         params = {k: int(v) for k, v in re.findall(r"(\w+)=(\d+)", signal.group(5))}
         line = presence_line(params.get("present"), params.get("absent"))
+        truth = truth_rule(signal.group(5))
         if signal.group(1) == "_startup":
             # 利用者が開いたアプリの最初の発話なので、返事をしていない回数には数えない。
-            request.text = startup_prompt(params.get("last"), line)
+            request.text = startup_prompt(params.get("last"), line, truth)
             return
         unreplied_count += 1
-        request.text = await proactive_prompt(bool(signal.group(1)), line)
+        request.text = await proactive_prompt(bool(signal.group(1)), line, truth)
     else:
         # 合図以外は利用者の要求。合図の直後（merge_request_threshold の 3.0 秒以内）に利用者が話すと、前の要求の文と
         # つながって合図が残るので、除いて利用者の発話だけを渡す。
