@@ -29,8 +29,16 @@ namespace SrdCompanion
         [SerializeField] float cabinDepth = 6.1f;
         // 寝るアクティビティの間だけ出すベッド（AvatarPlacement.ShowBed）。立つ場所の窓の前には、アバターがいるので常設しない。
         [SerializeField] Transform sleepBed;
+        // 出したベッドの範囲に入るとき、ベッドを片づけるまで引っ込める物。
+        [SerializeField] GameObject[] bedYields;
         // 寝室のランプの電球の位置。夜のランプの光は、ここから出す。
         [SerializeField] Transform lampSource;
+        // ランプのほかに、灯りの強さに合わせて光らせる物（窓の電球の飾り）と、そのまわりのにじむ光。
+        [SerializeField] Renderer[] bulbs;
+        [SerializeField] Renderer[] halos;
+        // 窓の外の空の板と、空ごとのマテリアル（TimeOfDayLight.skies の並びで、1 つの空につき板のサブメッシュの数だけ続く）。
+        [SerializeField] Renderer windowSky;
+        [SerializeField] Material[] windowSkies;
         // 夜のランプの強さ（時刻が夜のときの Light.intensity）。
         [SerializeField] float lampIntensity = 1.2f;
 
@@ -74,9 +82,18 @@ namespace SrdCompanion
         {
             if (sleepBed == null) return;
             sleepBed.gameObject.SetActive(show);
-            if (!show) return;
-            sleepBed.SetPositionAndRotation(new Vector3(center.x, center.y, center.z), rotation);
-            sleepBed.localScale = Vector3.one * cabinScale;
+            if (show)
+            {
+                sleepBed.SetPositionAndRotation(new Vector3(center.x, center.y, center.z), rotation);
+                sleepBed.localScale = Vector3.one * cabinScale;
+            }
+            var bed = new Bounds(center, Vector3.zero);
+            if (show) foreach (var renderer in sleepBed.GetComponentsInChildren<Renderer>()) bed.Encapsulate(renderer.bounds);
+            foreach (var item in bedYields)
+            {
+                var at = item.transform.position;
+                item.SetActive(!show || !bed.Contains(new Vector3(at.x, bed.center.y, at.z)));
+            }
         }
 
         void PlaceCabin(Vector3 litMin, Vector3 litMax)
@@ -130,6 +147,8 @@ namespace SrdCompanion
             if (Mathf.Approximately(wallAlpha, target)) return;
             wallAlpha = Mathf.MoveTowards(wallAlpha, target, Time.deltaTime / CutawayFadeSeconds);
             foreach (var wall in walls) wall.SetAlpha(wallAlpha);
+            LightShade();
+            if (windowSky != null) windowSky.enabled = wallAlpha > 0f;
             // 壁が薄くなる間は、壁の裏の床を出しておく（壁を透かして、床が見える）。
             if (floorBehind != null) floorBehind.enabled = wallAlpha < 1f;
         }
@@ -202,21 +221,50 @@ namespace SrdCompanion
             }
             foreach (var lit in furniture.ToArray()) LightFurniture(lit);
             if (cabin != null) LightFurniture(cabin);
+            if (sleepBed != null) LightFurniture(sleepBed);
             LightShade();
         }
 
-        // ランプのかさと電球を、灯りの強さに合わせて光らせる（昼は光らせない）。LightFurniture が PropertyBlock を作り直すので、そのあとに足す。
+        // 窓の外の空。index は TimeOfDayLight.skies の番号。
+        public void SetSky(int index)
+        {
+            if (windowSky == null) return;
+            var count = windowSkies.Length / SkyCount;
+            var materials = new Material[count];
+            System.Array.Copy(windowSkies, index * count, materials, 0, count);
+            windowSky.sharedMaterials = materials;
+        }
+
+        // TimeOfDayLight.skies の数。
+        public const int SkyCount = 4;
+
+        // 昼も電球の飾りは少し光らせる（消すと、窓の下の茶色の粒にしか見えない）。
+        const float DayBulbLevel = 0.55f;
+
+        // ランプのかさ、電球を、灯りの強さに合わせて光らせる（ランプは、昼は光らせない）。LightFurniture が PropertyBlock を作り直すので、そのあとに足す。
         void LightShade()
         {
-            if (lampSource == null) return;
             var block = new MaterialPropertyBlock();
-            foreach (var renderer in lampSource.GetComponentsInChildren<Renderer>(true))
+            void Glow(Renderer renderer, string property, Color color)
             {
                 renderer.GetPropertyBlock(block);
-                block.SetColor("_EmissionColor", Color.Lerp(new Color(1f, 0.68f, 0.38f), Color.white, 0.35f) * lampLevel);
+                block.SetColor(property, color);
                 renderer.SetPropertyBlock(block);
             }
+            if (lampSource != null)
+                foreach (var renderer in lampSource.GetComponentsInChildren<Renderer>(true))
+                    Glow(renderer, "_EmissionColor", Color.Lerp(LampColor, Color.white, 0.35f) * lampLevel);
+            var level = Mathf.Lerp(DayBulbLevel, 1f, lampLevel);
+            foreach (var bulb in bulbs) Glow(bulb, "_EmissionColor", Color.white * level);
+            // にじむ光は、暗い部屋でだけ目立たせる。壁を消している間は、壁と一緒に消す。
+            foreach (var halo in halos)
+            {
+                Glow(halo, "_Color", new Color(1f, 0.74f, 0.42f, Mathf.Lerp(0.18f, 0.75f, lampLevel) * wallAlpha));
+                halo.enabled = wallAlpha > 0f;
+            }
         }
+
+        static readonly Color LampColor = new Color(1f, 0.68f, 0.38f);
 
         // 夜のランプ。寝室のランプ（lampSource）の位置から、橙の点光源で照らす。lampSource が無いときは、アバターが動く範囲の左奥の高い所から、奥の壁と床だけを照らす。
         // 光の当たる層は、スポットと同じ（壁と床と家具。アバターには当てない）。
@@ -228,7 +276,7 @@ namespace SrdCompanion
                 holder.transform.SetParent(transform, false);
                 lamp = holder.AddComponent<Light>();
                 lamp.type = LightType.Point;
-                lamp.color = new Color(1f, 0.68f, 0.38f);
+                lamp.color = LampColor;
                 lamp.shadows = LightShadows.None;
                 // 既定（Auto）だと、寝室の外へ続けた大きな壁では、中心がランプから遠いのでピクセルライトに選ばれず、窓の右の壁に明るさの境目が出た。
                 lamp.renderMode = LightRenderMode.ForcePixel;
@@ -251,7 +299,7 @@ namespace SrdCompanion
         // メッシュごとに変わり、寝室の壁と外へ続けた壁の境目に段差が出たので、SceneBuilder が外している。環境光を上げる方法は、壁が
         // ほとんど明るくならず、sun も当たるラグだけが白くなったので採らなかった。位置は寝室のモデルの座標（m）。
         static readonly Vector3 DaylightPosition = new Vector3(1.2f, 2.6f, -6.5f);
-        const float DaylightIntensity = 0.5f, DaylightRange = 9f;
+        const float DaylightIntensity = 0.75f, DaylightRange = 9f;
         Light daylight;
 
         void PlaceDaylight()
@@ -273,23 +321,40 @@ namespace SrdCompanion
         }
 
         // 床の環境光。壁の暖かい白の色を、シーンの既定の環境光（Skybox）の明るさにそろえる。
-        static SphericalHarmonicsL2 FloorAmbient(Color roomAmbient)
+        static SphericalHarmonicsL2 FloorAmbient(Color roomAmbient) => FloorAmbient(roomAmbient, Color.white);
+
+        // scale は、明るさをそろえたあとに掛ける色。
+        static SphericalHarmonicsL2 FloorAmbient(Color roomAmbient, Color scale)
         {
             var wallAmbient = new SphericalHarmonicsL2();
             wallAmbient.AddAmbientLight(roomAmbient);
             var scene = RenderSettings.ambientProbe;
-            return wallAmbient * ((scene[0, 0] + scene[1, 0] + scene[2, 0]) / (wallAmbient[0, 0] + wallAmbient[1, 0] + wallAmbient[2, 0]));
+            var level = (scene[0, 0] + scene[1, 0] + scene[2, 0]) / (wallAmbient[0, 0] + wallAmbient[1, 0] + wallAmbient[2, 0]);
+            var scaled = new SphericalHarmonicsL2();
+            for (var channel = 0; channel < 3; channel++)
+                for (var i = 0; i < 9; i++) scaled[channel, i] = wallAmbient[channel, i] * level * scale[channel];
+            return scaled;
         }
 
-        // 家具（Item 62 の机と椅子）に、床と同じ環境光を当てる。家具はシーンの既定の環境光のままだと、Skybox の青みで
+        // 家具の、見る人の側の面は sun の陰になり、床と同じ環境光だけだと壁より暗い灰色に沈む。昼の点光源を家具にも当てる方法は、
+        // 家具の数だけ描く回数が増えるので採らず、環境光を上げる。
+        static readonly Color FurnitureAmbient = new Color(1.80f, 1.62f, 1.46f);
+
+        // 家具（Item 62 の机と椅子）に、床と同じ色の環境光を当てる。家具はシーンの既定の環境光のままだと、Skybox の青みで
         // Default-Material の白が水色になった（Item 62 回 2 のレビュー）。家具の Renderer は、SceneBuilder が lightProbeUsage を
         // CustomProvided にしてある。部屋が無効の間（端末の画面）も、値は Room.prefab の roomAmbient から決まる。
         public void LightFurniture(Transform lit)
         {
             if (!furniture.Contains(lit)) furniture.Add(lit);
             var block = new MaterialPropertyBlock();
-            block.CopySHCoefficientArraysFrom(new[] { FloorAmbient(roomAmbient * tint) });
-            foreach (var renderer in lit.GetComponentsInChildren<Renderer>(true)) renderer.SetPropertyBlock(block);
+            var ambient = FloorAmbient(roomAmbient * tint);
+            var furnitureAmbient = FloorAmbient(roomAmbient * tint, FurnitureAmbient);
+            var shell = transform.Find("Back").gameObject.layer;
+            foreach (var renderer in lit.GetComponentsInChildren<Renderer>(true))
+            {
+                block.CopySHCoefficientArraysFrom(new[] { renderer.gameObject.layer == shell ? ambient : furnitureAmbient });
+                renderer.SetPropertyBlock(block);
+            }
         }
 
         static void Place(Transform face, Vector3 position, Quaternion rotation, Vector2 size, Vector2 tiling)

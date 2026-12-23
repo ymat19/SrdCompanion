@@ -437,27 +437,48 @@ namespace SrdCompanion.Editor
         // 寝室の家具。FurnishedCabin の寝室（窓、カーテン、ベッド、ベッドサイドのランプ、椅子、ラグ）を、窓の中心の壁の面が
         // アバターの真後ろの壁の面に重なるように、部屋の根に置く（配置は RoomFaces.Fit）。アバターの立つ場所（窓の中心の正面）は、
         // ベッドサイドのテーブル、ランプ、椅子を左右へ動かして空ける。
-        // TimeOfDayLight.skies の並び（Midday、Evening、Midnight、Sunset、Daybreak）。
-        static readonly string[] SkyNames = { "01_Midday", "02_Evening", "03_Midnight", "04_Sunset", "05_Daybreak" };
+        // TimeOfDayLight.skies の並び。
+        static readonly string[] SkyNames = { "01_Midday", "03_Midnight", "04_Sunset", "05_Daybreak" };
+        // 窓の外の絵を下へずらす量（絵の高さに対する比）。夜の絵は下の雲が明るく、そのままだと窓が部屋より明るくなる。
+        static readonly float[] SkyShifts = { 0f, 0.10f, 0f, 0f };
+        const string SkyDirectory = "Assets/FarlandSkies/Skyboxes/CloudyCrown_";
         const string CabinPrefabs = "Assets/FurnishedCabin/Prefabs/";
         const float CabinWallZ = -9.45f;
         const float CabinFloorY = 0.11f;
         const float CabinAnchorX = 1.2f;
 
         const string LampProp = "Lamp";
+        const string StringLightsProp = "StringLights";
+
+        const string BedMaterial = "Bed_Sink_MAT";
+
+        // 灰色の寝室に掛ける暖色（Item 94 の案 A）。アバターの髪と服は青と灰色なので、部屋を暖色にすると輪郭が分かれる
+        // （Animates がキャラクターごとに部屋の色を決めているのと同じ考え方）。元のテクスチャが暗いので、1 を超える値を掛ける。
+        static readonly (string material, Color color)[] WarmColors =
+        {
+            ("BuildingB_MAT", new Color(1.90f, 1.42f, 1.24f)),
+            ("BuildingA_MAT", new Color(1.45f, 1.20f, 1.02f)),
+            ("Rug_Curtains_MAT", new Color(1.12f, 0.94f, 0.84f)),
+            (BedMaterial, new Color(1.08f, 1.03f, 0.98f)),
+        };
 
         // tools/modeling で作った小物の置き場所（小屋の座標、Y の回転、大きさ）。サイドテーブルの天板は y 0.62、床は y 0.12。
         static readonly (string name, Vector3 position, float yaw, float scale)[] RoomProps =
         {
             ("Mug", new Vector3(0.36f, 0.622f, -8.98f), 35f, 1.1f),
             ("Books", new Vector3(0.02f, 0.622f, -8.95f), 80f, 1f),
-            ("Plant", new Vector3(2.95f, 0.12f, -9.20f), 30f, 1f),
-            ("Shelf", new Vector3(-0.95f, 0.12f, -9.335f), 0f, 1f),
-            ("Pothos", new Vector3(-0.76f, 1.142f, -9.33f), 0f, 1f),
-            ("PictureMountain", new Vector3(-0.95f, 1.80f, -9.474f), 0f, 1f),
-            ("PictureLeaf", new Vector3(3.62f, 1.62f, -9.474f), 0f, 1f),
+            ("Plant", new Vector3(1.55f, 0.12f, -9.18f), 30f, 1f),
+            ("Shelf", new Vector3(2.15f, 0.12f, -9.335f), 0f, 1f),
+            ("Pothos", new Vector3(2.32f, 1.142f, -9.33f), 0f, 1f),
+            ("PictureMountain", new Vector3(0.82f, 0.95f, -9.474f), 0f, 1f),
+            ("PictureLeaf", new Vector3(0.30f, 0.95f, -9.474f), 0f, 1f),
             (LampProp, new Vector3(0.16f, 0.622f, -9.12f), 0f, 1f),
         };
+
+        // 電球の飾り（1 連 0.6 m）を、窓枠の下の辺に沿って、左右のカーテンの間につなげる。x は端の連の中心。
+        const int StringLightsCount = 3;
+        const float StringLightsSpan = 0.6f;
+        static readonly Vector3 StringLightsStart = new Vector3(0.86f, 1.36f, -9.40f);
 
         static void AddCabin(RoomFaces room)
         {
@@ -483,6 +504,11 @@ namespace SrdCompanion.Editor
                 var prop = (GameObject)PrefabUtility.InstantiatePrefab(LoadRoomProp(name), cabin);
                 prop.transform.SetPositionAndRotation(position, Quaternion.Euler(0f, yaw, 0f));
                 prop.transform.localScale = Vector3.one * scale;
+            }
+            for (var i = 0; i < StringLightsCount; i++)
+            {
+                var lights = (GameObject)PrefabUtility.InstantiatePrefab(LoadRoomProp(StringLightsProp), cabin);
+                lights.transform.position = StringLightsStart + Vector3.right * StringLightsSpan * i;
             }
             Place("PFB_Carpet", new Vector3(CabinAnchorX, 0.12f, CabinWallZ + 1.0f), 0f);
             foreach (var renderer in cabin.GetComponentsInChildren<Renderer>(true))
@@ -510,13 +536,129 @@ namespace SrdCompanion.Editor
             foreach (var collider in bed.GetComponentsInChildren<Collider>(true)) UnityEngine.Object.DestroyImmediate(collider);
             bed.SetActive(false);
             cabin.SetParent(room.transform, false);
+            WarmMaterials(room);
             KeepBedroomOnly(shellObject, cabin);
+            var (windowSky, windowSkies) = AddWindowSky(cabin);
             AttachFades(shellObject, cabin, bed);
             Set(room,
                 ("sleepBed", bed.transform),
                 ("cabin", cabin),
                 ("cabinAnchor", new Vector3(CabinAnchorX, CabinFloorY, CabinWallZ)),
-                ("lampSource", cabin.Find(LampProp)));
+                ("lampSource", cabin.Find(LampProp)),
+                ("bedYields", BedYields.Select(name => cabin.Find(name).gameObject).ToArray()),
+                ("bulbs", StringLightsRenderers(cabin, false)),
+                ("halos", StringLightsRenderers(cabin, true)),
+                ("windowSky", windowSky),
+                ("windowSkies", windowSkies));
+        }
+
+        // ベッドを壁ぎわに出すと、掛け布団を突き抜ける物。棚は、頭側の板の後ろに隠れるので入れない。
+        static readonly string[] BedYields = { "Plant", "PFB_BedsideTable", LampProp, "Mug", "Books" };
+
+        static bool IsHalo(Renderer renderer) => renderer.name.EndsWith(RoomPropImport.HaloSuffix);
+
+        static Renderer[] StringLightsRenderers(Transform cabin, bool halo) => cabin.Cast<Transform>().Where(t => t.name.StartsWith(StringLightsProp))
+            .SelectMany(t => t.GetComponentsInChildren<Renderer>(true)).Where(r => IsHalo(r) == halo).ToArray();
+
+        // 素材のマテリアルは変えず、暖色を掛けた複製に差し替える。
+        static void WarmMaterials(RoomFaces room)
+        {
+            var warm = new System.Collections.Generic.Dictionary<Material, Material>();
+            foreach (var renderer in room.GetComponentsInChildren<Renderer>(true))
+                renderer.sharedMaterials = renderer.sharedMaterials.Select(source =>
+                {
+                    var color = WarmColors.FirstOrDefault(w => source != null && w.material == source.name).color;
+                    if (color == default) return source;
+                    if (warm.TryGetValue(source, out var existing)) return existing;
+                    var copy = new Material(source) { color = color };
+                    if (source.name == BedMaterial) copy.mainTexture = WarmBedTexture(source.mainTexture);
+                    AssetDatabase.CreateAsset(copy, $"{GeneratedDirectory}/{source.name}_Warm{warmCount}.mat");
+                    return warm[source] = copy;
+                }).ToArray();
+            warmCount++;
+            var missing = WarmColors.Where(w => warm.Keys.All(m => m.name != w.material)).Select(w => w.material).ToArray();
+            if (missing.Length > 0) throw new InvalidOperationException($"寝室に無いマテリアル: {string.Join("、", missing)}");
+        }
+
+        static int warmCount;
+
+        // ベッドの掛け布団（青）と土台（黒に近い紺）を、暖色に描き直したテクスチャ。色を掛けるだけだと、枕と敷布まで同じ割合で赤くなり、
+        // 黒い土台は黒いまま残る（掛けても明るくならない）。青みのある画素だけを、明るさに応じて 2 色の間に置き換える。
+        static readonly Color BedDark = new Color(0.30f, 0.205f, 0.165f), BedLight = new Color(0.60f, 0.445f, 0.395f);
+
+        static Texture2D WarmBedTexture(Texture source)
+        {
+            var path = $"{GeneratedDirectory}/BedWarm.png";
+            var texture = new Texture2D(2, 2);
+            texture.LoadImage(System.IO.File.ReadAllBytes(AssetDatabase.GetAssetPath(source)));
+            var pixels = texture.GetPixels();
+            for (var i = 0; i < pixels.Length; i++)
+            {
+                var c = pixels[i];
+                // 白い布（明るさ 0.75 以上）は残す。
+                var blue = Mathf.Clamp01((c.b - c.r) / 0.04f) * Mathf.Clamp01((0.75f - c.grayscale) / 0.1f);
+                var warm = Color.LerpUnclamped(BedDark, BedLight, (c.grayscale - 0.16f) / 0.29f);
+                warm.a = c.a;
+                pixels[i] = Color.Lerp(c, warm, blue);
+            }
+            texture.SetPixels(pixels);
+            System.IO.File.WriteAllBytes(path, texture.EncodeToPNG());
+            UnityEngine.Object.DestroyImmediate(texture);
+            AssetDatabase.ImportAsset(path);
+            return AssetDatabase.LoadAssetAtPath<Texture2D>(path);
+        }
+
+        // 窓の外の空。FarlandSkies の空は下半分が単色で、カメラは窓を上から見下ろすので、スカイボックスのままだと雲が窓に入らない。
+        // 空の側面 4 枚を横につないだ板を窓の外に立て、雲の帯を窓の高さに合わせる。スカイボックスを回して合わせる方法は、
+        // 6 面のシェーダー（Skybox/6 Sided）が上下に回せないので採れない。距離を取るのは、ELF-MN1 で窓より遠くに見せるため。
+        // 値は寝室の座標（m）。面の順は、隣り合う端の画素が一致する並び。
+        static readonly string[] SkySides = { "Front", "Left", "Back", "Right" };
+        const float SkyDistance = 5f, SkyTile = 2.4f, SkyTop = 1.45f;
+        const int SkyRepeat = 3;
+
+        static (Renderer, Material[]) AddWindowSky(Transform cabin)
+        {
+            var count = SkySides.Length * SkyRepeat;
+            var positions = new System.Collections.Generic.List<Vector3>();
+            var uvs = new System.Collections.Generic.List<Vector2>();
+            var triangles = SkySides.Select(_ => new System.Collections.Generic.List<int>()).ToArray();
+            // 絵の上と下は単色なので、端の画素を伸ばして、窓のどの高さから見ても空で埋める。
+            const float Extend = 4f;
+            for (var i = 0; i < count; i++)
+            {
+                var at = positions.Count;
+                // 見る人は -z を向くので、右が -x になる。
+                var left = CabinAnchorX + (count / 2f - i) * SkyTile;
+                foreach (var (x, v) in new[] { (0f, -Extend), (1f, -Extend), (1f, 1f + Extend), (0f, 1f + Extend) })
+                {
+                    positions.Add(new Vector3(left - x * SkyTile, SkyTop - (1f - v) * SkyTile, 0f));
+                    uvs.Add(new Vector2(x, v));
+                }
+                triangles[i % SkySides.Length].AddRange(new[] { at, at + 2, at + 1, at, at + 3, at + 2 });
+            }
+            var mesh = new Mesh { name = "WindowSky", subMeshCount = SkySides.Length };
+            mesh.SetVertices(positions);
+            mesh.SetUVs(0, uvs);
+            for (var i = 0; i < triangles.Length; i++) mesh.SetTriangles(triangles[i], i);
+            mesh.RecalculateBounds();
+            AssetDatabase.CreateAsset(mesh, $"{GeneratedDirectory}/WindowSky{warmCount}.asset");
+            var sky = new GameObject("WindowSky");
+            sky.transform.SetParent(cabin, false);
+            sky.transform.localPosition = new Vector3(0f, 0f, BedroomWallOuterZ - SkyDistance);
+            sky.layer = LayerMask.NameToLayer(RoomLayer);
+            sky.AddComponent<MeshFilter>().sharedMesh = mesh;
+            var renderer = sky.AddComponent<MeshRenderer>();
+            (renderer.shadowCastingMode, renderer.receiveShadows) = (UnityEngine.Rendering.ShadowCastingMode.Off, false);
+            if (SkyNames.Length != RoomFaces.SkyCount) throw new InvalidOperationException("空の数が RoomFaces.SkyCount と違う");
+            var materials = SkyNames.SelectMany((name, index) => SkySides.Select(side =>
+            {
+                var path = $"{SkyDirectory}{name}/Textures/CloudyCrown_{name.Substring(3)}_{side}.png";
+                var material = new Material(Shader.Find("Unlit/Texture")) { mainTextureOffset = Vector2.up * SkyShifts[index], mainTexture = AssetDatabase.LoadAssetAtPath<Texture2D>(path) ?? throw new InvalidOperationException($"空の絵 {path} を読めない") };
+                AssetDatabase.CreateAsset(material, $"{GeneratedDirectory}/WindowSky{warmCount}_{name}_{side}.mat");
+                return material;
+            })).ToArray();
+            renderer.sharedMaterials = materials.Take(SkySides.Length).ToArray();
+            return (renderer, materials);
         }
 
         // 寝室の天井と梁、寝室の手前（寝室の外の廊下と居間）の三角形を、メッシュから外す。端末の画面と ELF-MN1 のカメラは、寝室の外の上と手前に
@@ -720,6 +862,8 @@ namespace SrdCompanion.Editor
         }
 
 
+        static readonly string[] WallProps = { "Picture", StringLightsProp };
+
         // 壁と家具の Renderer に、フェード用の CabinFade を付ける。Fade モードの材質の複製は、材質アセットとして作る。実行時に作ると、
         // プレイヤーのビルドで、Standard シェーダーの _ALPHABLEND_ON の種類（variant）が含まれない。壁は、寝室の外へ続けた床と、壁の裏の床を除く。
         static void AttachFades(GameObject shellObject, Transform cabin, GameObject bed)
@@ -758,8 +902,9 @@ namespace SrdCompanion.Editor
             }
             foreach (var renderer in cabin.GetComponentsInChildren<Renderer>(true))
             {
-                if (renderer.transform.IsChildOf(shell) || !renderer.enabled) continue;
-                Attach(renderer, false);
+                if (renderer.transform.IsChildOf(shell) || !renderer.enabled || renderer.name == "WindowSky" || IsHalo(renderer)) continue;
+                // 壁に掛けた物は、壁と一緒に消す。
+                Attach(renderer, WallProps.Any(renderer.transform.name.StartsWith));
             }
             foreach (var renderer in bed.GetComponentsInChildren<Renderer>(true)) Attach(renderer, false);
             bedroomCount++;
@@ -783,6 +928,12 @@ namespace SrdCompanion.Editor
             // 床の影を淡くする（R1。レビューの範囲 0.3〜0.45 から）。仰角は変えない（アバターの MToon の陰の向きが変わる）。
             // Strength はアバターが受ける影も薄くするが、トゥーンの陰は変わらないことを、前後の比較で確認した。
             sun.shadowStrength = SunShadowStrength;
+            AddTimeOfDay(sun, srdManager);
+            return room;
+        }
+
+        static void AddTimeOfDay(Light sun, SRD.Core.PortraitSRDManager srdManager)
+        {
             // 光は端末の時刻で変える（Item 86 の 3）。sun の向きは変えない。
             // 窓の外の空は、FarlandSkies の CloudyCrown の 6 面のスカイボックスを、各カメラの Skybox コンポーネントで背景にする。
             // RenderSettings.skybox は、アバターの環境光（Skybox から求める）が時刻で変わるので使わない。
@@ -793,12 +944,28 @@ namespace SrdCompanion.Editor
                     // GetComponent は、無いと、エディタでは == null が真の別のオブジェクトを返すので、?? では足せない。
                     return c.gameObject.TryGetComponent<Skybox>(out var existing) ? existing : c.gameObject.AddComponent<Skybox>();
                 }).ToArray();
-            var skies = SkyNames.Select(n => AssetDatabase.LoadAssetAtPath<Material>($"Assets/FarlandSkies/Skyboxes/CloudyCrown_{n}/CloudyCrown_{n.Substring(3)}.mat")
+            var skies = SkyNames.Select(n => AssetDatabase.LoadAssetAtPath<Material>($"{SkyDirectory}{n}/CloudyCrown_{n.Substring(3)}.mat")
                 ?? throw new InvalidOperationException($"空のマテリアル {n} を読めない")).ToArray();
             Debug.Log($"[SceneBuilder] 空を背景にするカメラ {skyboxes.Length} 台（欠け {skyboxes.Count(k => k == null)}）: {string.Join("、", skyboxes.Where(k => k != null).Select(k => k.name))}");
             var timeOfDay = sun.gameObject.AddComponent<TimeOfDayLight>();
-            Set(timeOfDay, ("sun", sun), ("skyboxes", skyboxes), ("skies", skies));
-            return room;
+            Set(timeOfDay, ("sun", sun), ("rim", AddRim()), ("skyboxes", skyboxes), ("skies", skies));
+        }
+
+        // アバターの輪郭に、窓の側から当てる光（Fenestra の窓からの光）。sun は窓の側の、見る人から見て左の上から当たるので、右の低い側に置く。
+        // 真後ろに近い向きにするのは、MToon が 2 灯目以降の光を、裏を向いた面にも弱く足すため（横から当てると、昼の肌が白く飛んだ）。
+        // ピクセル単位の光が 1 つ増えると、当たる物をもう 1 回描く（Unity Manual「Forward rendering path in the Built-In Render Pipeline」）。
+        // 部屋の全部を描き直さないよう、壁と家具には当てない。影も付けない。
+        static readonly Vector3 RimDirection = new Vector3(0.60f, -0.15f, 0.80f);
+
+        static Light AddRim()
+        {
+            var rim = new GameObject("Rim").AddComponent<Light>();
+            rim.type = LightType.Directional;
+            rim.shadows = LightShadows.None;
+            rim.renderMode = LightRenderMode.ForcePixel;
+            rim.cullingMask = ~LayerMask.GetMask(RoomLayer, FurnitureLayer);
+            rim.transform.rotation = Quaternion.LookRotation(RimDirection);
+            return rim;
         }
 
         internal const float SeatTurnTowardViewer = 45f;

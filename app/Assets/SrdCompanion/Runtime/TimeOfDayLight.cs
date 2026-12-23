@@ -2,11 +2,9 @@ using UnityEngine;
 
 namespace SrdCompanion
 {
-    // 端末の時刻に合わせて、部屋の光を朝・昼・夕・夜で変える（Item 86 の 3。Chill with You の夕焼けと夜のランプ）。
-    // Directional Light（sun）の色と強さ、環境光の強さ、部屋の面の環境光の色（RoomFaces.SetTint）、夜のランプ
-    // （RoomFaces.SetLamp）を、時刻の前後の 2 つの設定の間で補間して決める。sun の向きは変えない。アバター（MToon）の
-    // 陰の向きが、時刻で変わってしまうため。部屋の窓と実物のランプ（Item 86 の 2）が入ったら、窓のスカイボックスと
-    // ランプの位置を、この設定に足す。
+    // 端末の時刻に合わせて、部屋とアバターの光、窓の外の空を、朝・昼・夕・夜で変える（Item 86 の 3、Item 94 の案 A。
+    // Chill with You の夕焼けと夜のランプ）。時刻の前後の 2 つの設定の間で補間して決める。
+    // sun の向きは変えない。アバター（MToon）の陰の向きが、時刻で変わってしまうため。
     public sealed class TimeOfDayLight : MonoBehaviour
     {
         [System.Serializable]
@@ -15,6 +13,9 @@ namespace SrdCompanion
             public float hour;
             public Color sun;
             public float sunIntensity;
+            // アバターの輪郭に、窓の側から当てる光。
+            public Color rim;
+            public float rimIntensity;
             // 部屋の面の環境光の色に掛ける。
             public Color roomTint;
             public float ambientIntensity;
@@ -22,22 +23,29 @@ namespace SrdCompanion
         }
 
         [SerializeField] Light sun;
-        // 窓の外の空。並びは Midday、Evening、Midnight、Sunset、Daybreak。skyboxes は、背景を空にするカメラの Skybox。
+        [SerializeField] Light rim;
+        // 窓の外の空。並びは SceneBuilder.SkyNames（Midday、Midnight、Sunset、Daybreak）。skyboxes は、背景を空にするカメラの Skybox。
         [SerializeField] Material[] skies;
         [SerializeField] Skybox[] skyboxes;
-        // 朝は日が低く赤みがかり、昼は白く、夕は橙、夜は月明かりの青にする。昼の sun の強さは、ノートパソコンの天板が
-        // 白く飛ばない値（Item 86 の 3）に下げる。時刻は 0〜24 で、最後の設定から最初の設定へ日をまたいで補間する。
+        // 夜の sun は、月明かりの青ではなく、部屋の灯りの暖色にする。青だと顔が沈み、暗い部屋に埋もれる。夜の青は、窓の側の rim で出す。
+        // MToon は sun と環境光の和を素材の色で頭打ちにするので、昼の和が 1 を超えると陰が消え、rim の分だけ肌が白く飛ぶ。
+        // 時刻は 0〜24 で、最後の設定から最初の設定へ日をまたいで補間する。
         [SerializeField]
         Preset[] presets =
         {
-            new Preset { hour = 0f, sun = new Color(0.50f, 0.58f, 0.95f), sunIntensity = 0.30f, roomTint = new Color(0.50f, 0.56f, 0.80f), ambientIntensity = 0.55f, lamp = 1f },
-            new Preset { hour = 5.5f, sun = new Color(0.50f, 0.58f, 0.95f), sunIntensity = 0.30f, roomTint = new Color(0.50f, 0.56f, 0.80f), ambientIntensity = 0.55f, lamp = 1f },
-            new Preset { hour = 7.5f, sun = new Color(1.00f, 0.80f, 0.62f), sunIntensity = 0.70f, roomTint = new Color(1.00f, 0.93f, 0.86f), ambientIntensity = 0.90f, lamp = 0f },
-            new Preset { hour = 11f, sun = new Color(1.00f, 0.96f, 0.88f), sunIntensity = 0.70f, roomTint = Color.white, ambientIntensity = 1f, lamp = 0f },
-            new Preset { hour = 15f, sun = new Color(1.00f, 0.95f, 0.84f), sunIntensity = 0.70f, roomTint = Color.white, ambientIntensity = 1f, lamp = 0f },
-            new Preset { hour = 17.5f, sun = new Color(1.00f, 0.55f, 0.30f), sunIntensity = 0.80f, roomTint = new Color(1.00f, 0.80f, 0.66f), ambientIntensity = 0.85f, lamp = 0.4f },
-            new Preset { hour = 20f, sun = new Color(0.50f, 0.58f, 0.95f), sunIntensity = 0.30f, roomTint = new Color(0.50f, 0.56f, 0.80f), ambientIntensity = 0.55f, lamp = 1f },
+            Night(0f),
+            Night(5f),
+            new Preset { hour = 7f, sun = new Color(1.00f, 0.84f, 0.72f), sunIntensity = 0.62f, rim = new Color(1.00f, 0.72f, 0.50f), rimIntensity = 0.45f, roomTint = new Color(1.00f, 0.90f, 0.84f), ambientIntensity = 0.75f, lamp = 0.25f },
+            new Preset { hour = 10f, sun = new Color(1.00f, 0.96f, 0.91f), sunIntensity = 0.58f, rim = new Color(1.00f, 0.95f, 0.86f), rimIntensity = 0.35f, roomTint = Color.white, ambientIntensity = 0.80f, lamp = 0f },
+            new Preset { hour = 15f, sun = new Color(1.00f, 0.96f, 0.91f), sunIntensity = 0.58f, rim = new Color(1.00f, 0.95f, 0.86f), rimIntensity = 0.35f, roomTint = Color.white, ambientIntensity = 0.80f, lamp = 0f },
+            new Preset { hour = 17.5f, sun = new Color(1.00f, 0.74f, 0.56f), sunIntensity = 0.66f, rim = new Color(1.00f, 0.56f, 0.32f), rimIntensity = 0.70f, roomTint = new Color(1.00f, 0.78f, 0.68f), ambientIntensity = 0.60f, lamp = 0.6f },
+            Night(20f),
         };
+
+        static Preset Night(float hour) => new Preset { hour = hour, sun = new Color(1.00f, 0.82f, 0.70f), sunIntensity = 0.60f, rim = new Color(0.55f, 0.66f, 1.00f), rimIntensity = 0.85f, roomTint = new Color(0.42f, 0.36f, 0.52f), ambientIntensity = 0.45f, lamp = 1f };
+
+        // 空を切り替える時刻と、skies の番号。6 面の絵は補間できないので、区切りで切り替える。
+        static readonly (float from, int sky)[] SkyHours = { (0f, 1), (5f, 3), (7.5f, 0), (16.5f, 3), (18.25f, 2), (19.25f, 1) };
 
         // 部屋の面と家具の環境光は、時刻が変わるたびではなく、値が目に見えて変わる間隔で書き直す。
         const float UpdateIntervalSeconds = 30f;
@@ -72,13 +80,14 @@ namespace SrdCompanion
             if (elapsed < 0f) elapsed += 24f;
             var t = Mathf.SmoothStep(0f, 1f, elapsed / span);
 
-            // 6 面のスカイボックスは補間できないので、時刻の区切りで切り替える（昼 8〜16.5、日没 16.5〜18.5、夕方 18.5〜20、夜 20〜5、夜明け 5〜8）。
-            var sky = hour >= 8f && hour < 16.5f ? 0 : hour >= 16.5f && hour < 18.5f ? 3 : hour >= 18.5f && hour < 20f ? 1 : hour >= 5f && hour < 8f ? 4 : 2;
-            if (skies != null && skies.Length == 5)
-                foreach (var skybox in skyboxes) if (skybox != null) skybox.material = skies[sky];
+            var sky = 0;
+            foreach (var (since, index) in SkyHours) if (hour >= since) sky = index;
+            foreach (var skybox in skyboxes) if (skybox != null) skybox.material = skies[sky];
 
             sun.color = Color.Lerp(from.sun, to.sun, t);
             sun.intensity = Mathf.Lerp(from.sunIntensity, to.sunIntensity, t);
+            rim.color = Color.Lerp(from.rim, to.rim, t);
+            rim.intensity = Mathf.Lerp(from.rimIntensity, to.rimIntensity, t);
             RenderSettings.ambientIntensity = Mathf.Lerp(from.ambientIntensity, to.ambientIntensity, t);
             var tint = Color.Lerp(from.roomTint, to.roomTint, t);
             var lamp = Mathf.Lerp(from.lamp, to.lamp, t);
@@ -87,8 +96,9 @@ namespace SrdCompanion
             {
                 room.SetTint(tint);
                 room.SetLamp(lamp);
+                room.SetSky(sky);
             }
-            Debug.Log($"[TimeOfDayLight] {hour:F1} 時: sun {sun.color} {sun.intensity:F2}、環境光 {RenderSettings.ambientIntensity:F2}、部屋 {tint}、ランプ {lamp:F2}");
+            Debug.Log($"[TimeOfDayLight] {hour:F1} 時: sun {sun.color} {sun.intensity:F2}、輪郭 {rim.color} {rim.intensity:F2}、空 {sky}、環境光 {RenderSettings.ambientIntensity:F2}、部屋 {tint}、ランプ {lamp:F2}");
         }
     }
 }
