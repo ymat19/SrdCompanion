@@ -74,6 +74,7 @@ namespace SrdCompanion
             ApplyAmbient();
             PlaceLamp(boxMin, boxMax, litMin, litMax);
             PlaceDaylight();
+            SettleYields();
         }
 
         // 出し入れする家具（ベッドと、ベッドの範囲に入る家具）。一度に消したり動かしたりすると、寝る遷移と起きる遷移で、見えている
@@ -94,6 +95,9 @@ namespace SrdCompanion
         }
 
         const float YieldFadeSeconds = 0.35f;
+        // ベッドを消す秒。出すときと同じ 0.35 秒だと、消え切る前に、立ち上がる脚がベッドの範囲に入り、7 フレーム（30 fps）の間、脚が透けた。
+        // 離れる前の、座っている間から消し始めると、何も無い所に座って見える。体が動き始めてから脚が入るまで（約 0.13 秒）に、ほぼ消す。
+        const float BedHideSeconds = 0.15f;
         Yield[] yields;
         CabinFade[] bedFades;
         bool bedShown;
@@ -146,10 +150,31 @@ namespace SrdCompanion
             }
         }
 
-        void Update() => UpdateYields(Time.deltaTime / YieldFadeSeconds);
-
-        void UpdateYields(float step)
+        // 部屋を置き直したあと、ベッドと、よける家具を、いまのアクティビティの位置に出す。ELF-MN1 をつなぐまで、その部屋は無効で、まだ置かれて
+        // いない。その間に ShowBed が求めた値は、部屋を置くと使えない。フェードしないのは、つないだ直後の構図を動かさない（SrdViewSpaceFit.Arrange）のと同じ。
+        void SettleYields()
         {
+            if (yields == null) return;
+            ShowBed(bedShown, bedTarget, bedTargetRotation);
+            foreach (var yield in yields)
+            {
+                yield.Yielded = yield.ShouldYield;
+                yield.Item.localPosition = yield.Yielded ? yield.Away : yield.Home;
+                yield.SetPresence(1f);
+            }
+            bedPresence = bedShown ? 1f : 0f;
+            foreach (var fade in bedFades) fade.SetPresence(bedPresence);
+            if (bedShown) sleepBed.SetPositionAndRotation(bedTarget, bedTargetRotation);
+            sleepBed.gameObject.SetActive(bedShown);
+            if (lamp != null) PlaceLampAtSource();
+            ApplyLamp();
+        }
+
+        void Update() => UpdateYields(Time.deltaTime);
+
+        void UpdateYields(float deltaTime)
+        {
+            var step = deltaTime / YieldFadeSeconds;
             if (yields == null) return;
             foreach (var yield in yields)
             {
@@ -169,7 +194,7 @@ namespace SrdCompanion
                 sleepBed.SetPositionAndRotation(Vector3.MoveTowards(sleepBed.position, bedTarget, BedSlideDistance * step), bedTargetRotation);
             var bedPresenceTarget = bedShown && !away ? 1f : 0f;
             if (bedPresence == bedPresenceTarget) return;
-            bedPresence = Mathf.MoveTowards(bedPresence, bedPresenceTarget, step);
+            bedPresence = Mathf.MoveTowards(bedPresence, bedPresenceTarget, bedPresenceTarget == 0f ? deltaTime / BedHideSeconds : step);
             foreach (var fade in bedFades) fade.SetPresence(bedPresence);
             if (bedPresence > 0f) return;
             if (bedShown) sleepBed.SetPositionAndRotation(bedTarget, bedTargetRotation);

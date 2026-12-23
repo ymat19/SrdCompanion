@@ -107,7 +107,7 @@ namespace SrdCompanion
         // 立っていた位置は、ベッドの範囲の中にある。遷移の間ずっとベッドを出しておくと、脚がベッドに埋まったり、透けたりするので、
         // 体が立っていた位置からこの割合まで離れたら出し、離れる遷移（Leaving）が始まったら消し始める。フェードは RoomFaces が行う。
         // 別のベッドのアクティビティから移るときは、待たずに位置を替える。
-        const float BedShowWeight = 0.5f;
+        const float BedShowWeight = 0.65f;
 
         // ベッドを出すのは、寝るアクティビティ（bedActivityId。SceneBuilder が測った値）と、placement.bed を持つアクティビティ（Item 86。
         // 読書の座り読みが、ベッドの縁に座る）の間。
