@@ -214,6 +214,36 @@ def mesh(name, vertices, faces, mat, smooth=60):
     return _object(name, bm, mat, smooth)
 
 
+def halo(name, directory, centers, size, pixels=128):
+    """電球のまわりのにじむ光。正面（-Y）を向く四角を centers に 1 枚ずつ置き、中心から外へ薄くなるテクスチャを貼る。"""
+    for obj in list(bpy.context.scene.objects):
+        bpy.data.objects.remove(obj)
+    corners = [(-1, -1), (1, -1), (1, 1), (-1, 1)]
+    data = bpy.data.meshes.new(f"{name}_Halo")
+    data.from_pydata([(x + u * size / 2, y, z + v * size / 2) for x, y, z in centers for u, v in corners], [], [tuple(range(4 * i, 4 * i + 4)) for i in range(len(centers))])
+    layer = data.uv_layers.new(name="UVMap")
+    for i, loop in enumerate(layer.data):
+        loop.uv = [(c + 1) / 2 for c in corners[i % 4]]
+    data.materials.append(bpy.data.materials.new(f"{name}_Halo"))
+    obj = bpy.data.objects.new(data.name, data)
+    bpy.context.scene.collection.objects.link(obj)
+    y, x = (np.mgrid[0:pixels, 0:pixels] + 0.5) / pixels * 2 - 1
+    r = np.clip(np.hypot(x, y), 0, 1)
+    alpha = (1 - r) ** 2 * (0.35 + 0.65 * np.exp(-(r / 0.28) ** 2))
+    image = bpy.data.images.new(f"{name}_Halo", pixels, pixels, alpha=True)
+    image.alpha_mode = "CHANNEL_PACKED"
+    _save(image, np.dstack([np.ones((pixels, pixels, 3)), alpha]).astype(np.float32), f"{directory}/{name}_Halo.png")
+    _fbx(obj, f"{directory}/{name}_Halo.fbx")
+
+
+def _fbx(obj, path):
+    bpy.ops.object.select_all(action="DESELECT")
+    obj.select_set(True)
+    bpy.context.view_layer.objects.active = obj
+    bpy.ops.export_scene.fbx(filepath=path, use_selection=True, object_types={"MESH"}, axis_forward="-Z", axis_up="Y",
+                             bake_space_transform=True, apply_scale_options="FBX_SCALE_UNITS", mesh_smooth_type="OFF", use_tspace=True, add_leaf_bones=False)
+
+
 def _bake(obj, kind, size, colorspace):
     image = bpy.data.images.new(f"{obj.name}_{kind}", size, size, alpha=False, float_buffer=False)
     image.colorspace_settings.name = colorspace
@@ -342,8 +372,7 @@ def export(name, directory, size=512, ao=0.5, dim=True):
     obj.data.materials.clear()
     obj.data.materials.append(bpy.data.materials.new(name))
     obj.data.polygons.foreach_set("material_index", [0] * len(obj.data.polygons))
-    bpy.ops.export_scene.fbx(filepath=f"{directory}/{name}.fbx", use_selection=True, object_types={"MESH"}, axis_forward="-Z", axis_up="Y",
-                             bake_space_transform=True, apply_scale_options="FBX_SCALE_UNITS", mesh_smooth_type="OFF", use_tspace=True, add_leaf_bones=False)
+    _fbx(obj, f"{directory}/{name}.fbx")
     obj.data.calc_loop_triangles()
     print(f"[kit] {name}: 三角形 {len(obj.data.loop_triangles)}、大きさ {[round(v, 3) for v in obj.dimensions]}")
     return obj

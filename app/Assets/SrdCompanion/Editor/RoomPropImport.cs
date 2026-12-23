@@ -81,6 +81,7 @@ namespace SrdCompanion.Editor
             {
                 instance.name = name;
                 foreach (var renderer in instance.GetComponentsInChildren<Renderer>()) renderer.sharedMaterial = material;
+                if (File.Exists($"{path}{HaloSuffix}.fbx")) AddHalo(instance.transform, path, Texture("Halo", TextureImporterType.Default, true));
                 PrefabUtility.SaveAsPrefabAsset(instance, $"{path}.prefab");
             }
             finally
@@ -88,6 +89,34 @@ namespace SrdCompanion.Editor
                 UnityEngine.Object.DestroyImmediate(instance);
             }
             Debug.Log($"[RoomPropImport] {name} のマテリアルとプレハブを用意した");
+        }
+
+        public const string HaloSuffix = "_Halo";
+
+        // 電球のまわりのにじむ光。Bloom（Post Processing）は、画面全体を何度も描き直すので使わず、光る物が決まっているので、
+        // 電球ごとの半透明の板で描く。シェーダーは、透明度を _Color で変えられる Unity の Sprites/Default。
+        static void AddHalo(Transform parent, string path, Texture2D texture)
+        {
+            var file = $"{path}{HaloSuffix}";
+            var material = AssetDatabase.LoadAssetAtPath<Material>($"{file}.mat");
+            if (material == null)
+            {
+                material = new Material(Shader.Find("Sprites/Default"));
+                AssetDatabase.CreateAsset(material, $"{file}.mat");
+            }
+            material.mainTexture = texture;
+            EditorUtility.SetDirty(material);
+            var model = (ModelImporter)AssetImporter.GetAtPath($"{file}.fbx");
+            (model.materialImportMode, model.animationType, model.importAnimation) = (ModelImporterMaterialImportMode.None, ModelImporterAnimationType.None, false);
+            model.SaveAndReimport();
+            var halo = UnityEngine.Object.Instantiate(AssetDatabase.LoadAssetAtPath<GameObject>($"{file}.fbx"), parent, false);
+            halo.name = Path.GetFileName(file);
+            foreach (var renderer in halo.GetComponentsInChildren<Renderer>())
+            {
+                renderer.sharedMaterial = material;
+                renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                renderer.receiveShadows = false;
+            }
         }
 
         // Standard シェーダーは裏面を描かないので、めくるページが裏から見えなくなる。本の元のマテリアルと同じ lilToon で、両面を描く。
