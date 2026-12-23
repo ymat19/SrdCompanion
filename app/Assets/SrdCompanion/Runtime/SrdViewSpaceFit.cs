@@ -1229,6 +1229,27 @@ namespace SrdCompanion
             }
         }
 
+        // 範囲を数える前に、アバターのメッシュを軽くする。数えるのは頂点の位置だけなのに、SkinnedMeshRenderer.BakeMesh は、法線と接線も
+        // 毎フレーム計算し、設定で省けない。形とボーンが同じ色違いの服は、頂点が同じ位置に来るので、1 着だけ残す。
+        // 描画には使えなくなるので、数えたあとに破棄するアバターだけに使う。
+        public static void PrepareForMeasure(GameObject avatarObject)
+        {
+            var kept = new List<SkinnedMeshRenderer>();
+            foreach (var renderer in avatarObject.GetComponentsInChildren<SkinnedMeshRenderer>().Where(r => r.enabled && r.sharedMesh != null))
+            {
+                var mesh = renderer.sharedMesh;
+                (mesh.normals, mesh.tangents) = (null, null);
+                // BlendShape があると、重みしだいで形が変わるので、残す。
+                if (mesh.blendShapeCount == 0 && kept.Any(k => SameShape(k, renderer))) renderer.enabled = false;
+                else kept.Add(renderer);
+            }
+        }
+
+        static bool SameShape(SkinnedMeshRenderer a, SkinnedMeshRenderer b) =>
+            a.sharedMesh.blendShapeCount == 0 && a.sharedMesh.vertexCount == b.sharedMesh.vertexCount && a.transform.localToWorldMatrix == b.transform.localToWorldMatrix
+            && a.bones.SequenceEqual(b.bones) && a.sharedMesh.vertices.SequenceEqual(b.sharedMesh.vertices)
+            && a.sharedMesh.boneWeights.SequenceEqual(b.sharedMesh.boneWeights) && a.sharedMesh.bindposes.SequenceEqual(b.sharedMesh.bindposes);
+
         // Animator の全部のクリップを、クリップ自身のフレームごとに AnimationClip.SampleAnimation で姿勢にし、
         // SkinnedMeshRenderer.BakeMesh の頂点で、アバターのルートの座標の範囲を取る。数えている間は Animator を止める。
         // Renderer.bounds は、SkinnedMeshRenderer では読み込んだときの値のままなので使わない（Unity の
@@ -1255,7 +1276,7 @@ namespace SrdCompanion
                     for (var frame = 0; frame <= frames; frame++)
                     {
                         clip.SampleAnimation(avatarObject, Mathf.Min(frame / clip.frameRate, clip.length));
-                        var (min, max) = MinMax(BakedVertices(avatarObject).Select(root.InverseTransformPoint));
+                        var (min, max) = BakedRange(avatarObject, root);
                         clipPoints.Add(min);
                         clipPoints.Add(max);
                     }
@@ -1281,28 +1302,22 @@ namespace SrdCompanion
         // 位置は実行時に ParentConstraint が seatPoint に固定するので、ここでは Root Motion を当てない。
         // 戻り値の bounds は座ったアバターだけの範囲で、家具は数えない。机と椅子は、箱に収まらなければ見切れてよい（オーナーの
         // 「机なんて見切れてたって良い」。家具を数えると、ELF-MN1 の倍率が既定の 1.848 倍になり、カメラが引きすぎた）。
-        // center は bounds の幅と奥行の中ほど（y は床の 0）。hands は両手の骨（LeftHand、RightHand）の位置の中ほど、head は
-        // Head の骨の位置の中ほど、headRadius は Head の骨から頭の上端の頂点までの距離の最大（Item 64 の端末の画面のカメラ）で、
-        // poseStates の状態（座って作業している Loop）だけで数える。null なら全部の状態で数える。poseBounds は poseStates の
-        // 状態だけの範囲。
+        // head は Head の骨、knees は左右の LowerLeg の骨の位置の中ほどで、poseStates の状態（座って作業している Loop）だけで数える。
+        // null なら全部の状態で数える。poseBounds は poseStates の状態だけの範囲。
         // どれも家具の根の座標。ビルドのときに SceneBuilder が呼ぶ。
-        public static (Bounds bounds, Bounds poseBounds, Vector3 center, Vector3 hands, Vector3 head, Vector3 knees, float headRadius) MeasureSeated(GameObject avatarObject, Transform furniture, Transform seatPoint, IEnumerable<(string state, AnimationClip clip, int param)> motions, string[] poseStates = null)
+        public static (Bounds bounds, Bounds poseBounds, Vector3 head, Vector3 knees) MeasureSeated(GameObject avatarObject, Transform furniture, Transform seatPoint, IEnumerable<(string state, AnimationClip clip, int param)> motions, string[] poseStates = null)
         {
             var animator = avatarObject.GetComponent<Animator>();
             var root = avatarObject.transform;
             var (position, rotation, rootMotion) = (root.position, root.rotation, animator.applyRootMotion);
             var points = new List<Vector3>();
             var posePoints = new List<Vector3>();
-            var leftHand = animator.GetBoneTransform(HumanBodyBones.LeftHand);
-            var rightHand = animator.GetBoneTransform(HumanBodyBones.RightHand);
             var headBone = animator.GetBoneTransform(HumanBodyBones.Head);
             var leftKnee = animator.GetBoneTransform(HumanBodyBones.LeftLowerLeg);
             var rightKnee = animator.GetBoneTransform(HumanBodyBones.RightLowerLeg);
-            var handsSum = Vector3.zero;
             var headSum = Vector3.zero;
             var kneesSum = Vector3.zero;
             var samples = 0;
-            var headRadius = 0f;
             root.SetPositionAndRotation(seatPoint.position, seatPoint.rotation);
             animator.applyRootMotion = false;
             try
@@ -1319,18 +1334,13 @@ namespace SrdCompanion
                     for (var frame = 0; frame <= frames; frame++)
                     {
                         animator.Update(frame == 0 ? 0f : 1f / clip.frameRate);
-                        var local = BakedVertices(avatarObject).Select(furniture.InverseTransformPoint).ToList();
-                        var (min, max) = MinMax(local);
+                        var (min, max) = BakedRange(avatarObject, furniture);
                         clipPoints.Add(min);
                         clipPoints.Add(max);
                         if (poseStates != null && !poseStates.Contains(state)) continue;
                         posePoints.Add(min);
                         posePoints.Add(max);
-                        var head = furniture.InverseTransformPoint(headBone.position);
-                        var top = local.Aggregate((a, b) => b.y > a.y ? b : a);
-                        headRadius = Mathf.Max(headRadius, Vector3.Distance(head, top));
-                        headSum += head;
-                        handsSum += (furniture.InverseTransformPoint(leftHand.position) + furniture.InverseTransformPoint(rightHand.position)) / 2f;
+                        headSum += furniture.InverseTransformPoint(headBone.position);
                         kneesSum += (furniture.InverseTransformPoint(leftKnee.position) + furniture.InverseTransformPoint(rightKnee.position)) / 2f;
                         samples++;
                     }
@@ -1345,13 +1355,12 @@ namespace SrdCompanion
                 root.SetPositionAndRotation(position, rotation);
             }
             var (lower, upper) = MinMax(points);
-            var center = new Vector3((lower.x + upper.x) / 2f, 0f, (lower.z + upper.z) / 2f);
             var bounds = new Bounds();
             bounds.SetMinMax(lower, upper);
             var (poseLower, poseUpper) = MinMax(posePoints);
             var poseBounds = new Bounds();
             poseBounds.SetMinMax(poseLower, poseUpper);
-            return (bounds, poseBounds, center, handsSum / samples, headSum / samples, kneesSum / samples, headRadius);
+            return (bounds, poseBounds, headSum / samples, kneesSum / samples);
         }
 
         // Animator のステートを 1 周再生し、顔の中心と両手の骨が通る点を、origin の座標で取る。ルートは placed に置く。height は、立つ範囲の高さ
@@ -1379,7 +1388,7 @@ namespace SrdCompanion
                         facePoints.Add(origin.InverseTransformPoint(head.position + head.up * (FaceCenterOffset * height)) + Vector3.down * drop);
                         handPoints.AddRange(hands.Select(h => origin.InverseTransformPoint(h.position) + Vector3.down * drop));
                         if (shoes != null && i <= Damping * clip.frameRate)
-                            shoePoints.AddRange(Outermost(shoes.SelectMany(s => BakedVertices(s.gameObject)).Select(v => origin.InverseTransformPoint(v) + Vector3.down * drop).ToList()));
+                            shoePoints.AddRange(Outermost(shoes.SelectMany(s => BakedVertices(s.gameObject, origin)).SelectMany(v => v).Select(v => v + Vector3.down * drop).ToArray()));
                     }
                 }
             }
@@ -1389,33 +1398,57 @@ namespace SrdCompanion
                 root.SetPositionAndRotation(position, rotation);
                 animator.SetInteger(AnimatorBuilderNames.ParameterName, 0);
             }
-            return new FramingPoints { face = Outermost(facePoints), hands = Outermost(handPoints), shoes = shoes == null ? System.Array.Empty<Vector3>() : Outermost(shoePoints) };
+            return new FramingPoints { face = Outermost(facePoints.ToArray()), hands = Outermost(handPoints.ToArray()), shoes = shoes == null ? System.Array.Empty<Vector3>() : Outermost(shoePoints.ToArray()) };
         }
 
         // 投影した範囲の端になるのは外側の点だけなので、球面に均等に置いた 200 方向（フィボナッチ格子）で最も遠い点だけを残す。
-        static Vector3[] Outermost(List<Vector3> points) => Enumerable.Range(0, 200).Select(i =>
+        static Vector3[] Outermost(Vector3[] points) => Enumerable.Range(0, 200).Select(i =>
         {
             var y = 1f - (2f * i + 1f) / 200f;
             var (r, turn) = (Mathf.Sqrt(1f - y * y), i * Mathf.PI * (3f - Mathf.Sqrt(5f)));
             var direction = new Vector3(r * Mathf.Cos(turn), y, r * Mathf.Sin(turn));
-            return points.Aggregate((a, b) => Vector3.Dot(b, direction) > Vector3.Dot(a, direction) ? b : a);
+            var (farthest, distance) = (points[0], Vector3.Dot(points[0], direction));
+            foreach (var p in points)
+            {
+                var d = p.x * direction.x + p.y * direction.y + p.z * direction.z;
+                if (d > distance) (farthest, distance) = (p, d);
+            }
+            return farthest;
         }).Distinct().ToArray();
 
-        // いまの姿勢の頂点（世界の座標）。AvatarProfile が隠したもの（ツノや羽）は数えない。
-        static List<Vector3> BakedVertices(GameObject avatarObject)
+        // いまの姿勢の頂点の範囲。頂点は 1 フレームに約 14 万個あり、Vector3.Min と LINQ で比べると、ビルドの計測が 10 分前後かかった。
+        static (Vector3 min, Vector3 max) BakedRange(GameObject avatarObject, Transform space)
+        {
+            var (min, max) = (Vector3.positiveInfinity, Vector3.negativeInfinity);
+            foreach (var vertices in BakedVertices(avatarObject, space))
+                foreach (var v in vertices)
+                {
+                    if (v.x < min.x) min.x = v.x;
+                    if (v.y < min.y) min.y = v.y;
+                    if (v.z < min.z) min.z = v.z;
+                    if (v.x > max.x) max.x = v.x;
+                    if (v.y > max.y) max.y = v.y;
+                    if (v.z > max.z) max.z = v.z;
+                }
+            return (min, max);
+        }
+
+        // いまの姿勢の頂点（space の座標）を、メッシュごとに返す。AvatarProfile が隠したもの（ツノや羽）は数えない。
+        static IEnumerable<Vector3[]> BakedVertices(GameObject avatarObject, Transform space)
         {
             var mesh = new Mesh();
             try
             {
-                var points = new List<Vector3>();
                 foreach (var renderer in avatarObject.GetComponentsInChildren<SkinnedMeshRenderer>())
                 {
                     if (!renderer.enabled || !renderer.gameObject.activeInHierarchy) continue;
                     renderer.BakeMesh(mesh, true);
                     var toWorld = renderer.transform.localToWorldMatrix;
-                    points.AddRange(mesh.vertices.Select(v => toWorld.MultiplyPoint3x4(v)));
+                    var vertices = mesh.vertices;
+                    for (var i = 0; i < vertices.Length; i++) vertices[i] = toWorld.MultiplyPoint3x4(vertices[i]);
+                    space.InverseTransformPoints(vertices);
+                    yield return vertices;
                 }
-                return points;
             }
             finally
             {

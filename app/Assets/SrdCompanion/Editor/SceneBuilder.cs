@@ -1513,6 +1513,8 @@ namespace SrdCompanion.Editor
                 instance.ShowMeshes();
                 var profile = AvatarProfile.Parse(settings.Profile.text);
                 profile.Apply(instance.gameObject);
+                SrdViewSpaceFit.PrepareForMeasure(instance.gameObject);
+                var visible = instance.GetComponentsInChildren<SkinnedMeshRenderer>().Where(r => r.enabled).ToArray();
                 // アクティビティのクリップは、立っている範囲に数えない。座る姿勢は椅子の上にあり、横になった姿勢は範囲が横に広がり、
                 // 既定の倍率が変わるため。家具のクリップ（同期レイヤーのモーション）と、AnimatorBuilder が Generated に作ったその複製も
                 // 数えない。Humanoid の曲線が無いクリップを SampleAnimation で当てると、アバターの最低点が -0.73 m になり、立ち姿が
@@ -1532,12 +1534,16 @@ namespace SrdCompanion.Editor
                 // 当て直さない（表示の途中では大きさを変えない）ので、どの服でも箱からはみ出さない範囲にする。
                 var extent = SrdViewSpaceFit.MeasureAnimation(instance.gameObject, skip: skipClips);
                 // 返答のタグで出す表情（エモートの記号は頭の横に出る）も、全部の姿勢で数えに入れる。記号ごとに別の頂点なので、
-                // 全部を同時に 100 にして 1 周で数える。アクティビティの範囲も、表情を出したまま数える（寝顔の記号）。
+                // 全部を同時に 100 にして 1 周で数える。アクティビティの範囲も、表情を出したまま数える（寝顔の記号）。表情で形が変わらない
+                // メッシュは、上で数えた範囲と同じなので、この 1 周では数えない。
                 if (profile.faces.Length > 0)
                 {
                     profile.SetFaceMorphs(instance.gameObject, 100f);
-                    var withFaces = SrdViewSpaceFit.MeasureAnimation(instance.gameObject, "（表情つき）", skipClips);
-                    Debug.Log($"[SRD] 表情をすべて出したときの範囲: {withFaces.size:F3} m（最小 {withFaces.min:F3}、最大 {withFaces.max:F3}）、出さないとき {extent.size:F3} m（最小 {extent.min:F3}、最大 {extent.max:F3}）");
+                    var still = visible.Where(r => Enumerable.Range(0, r.sharedMesh.blendShapeCount).All(i => r.GetBlendShapeWeight(i) == 0f)).ToArray();
+                    foreach (var r in still) r.enabled = false;
+                    var withFaces = SrdViewSpaceFit.MeasureAnimation(instance.gameObject, "（表情の出るメッシュだけ）", skipClips);
+                    foreach (var r in still) r.enabled = true;
+                    Debug.Log($"[SRD] 表情をすべて出したときの、表情の出るメッシュの範囲: {withFaces.size:F3} m（最小 {withFaces.min:F3}、最大 {withFaces.max:F3}）、出さないとき {extent.size:F3} m（最小 {extent.min:F3}、最大 {extent.max:F3}）");
                     extent.Encapsulate(withFaces);
                 }
                 Debug.Log($"[SRD] アバターの範囲を数えた（ビルド時、{watch.ElapsedMilliseconds} ms）: {settings.AvatarName} {extent.size:F3} m");
@@ -1563,7 +1569,9 @@ namespace SrdCompanion.Editor
                     {
                         var a = sequences[i];
                         var param = profile.BaseParamOf(a);
-                        var states = new[] { (a.IntroState, AnimatorBuilder.Load(a.IntroClip), param), (a.LoopState, AnimatorBuilder.Load(a.loop), param), (a.OutroState, AnimatorBuilder.Load(a.OutroClip), param) };
+                        // Intro と Outro のクリップが無いアクティビティは、どの状態も Loop のクリップを再生するので、1 回だけ数える。
+                        var states = new[] { (a.LoopState, clip: AnimatorBuilder.Load(a.loop), param), (a.IntroState, clip: AnimatorBuilder.Load(a.IntroClip), param), (a.OutroState, clip: AnimatorBuilder.Load(a.OutroClip), param) }
+                            .GroupBy(s => s.clip).Select(g => g.First()).ToArray();
                         // 家具と小道具（机、椅子、缶、抱き枕）は数えない。箱に収まらなければ見切れてよい（Item 74 の設計の 5 節。オーナーの
                         // 「机なんて見切れてたって良い」）。VRSuya の Outro は家具と缶を投げて片付けるので、数えると飲むモードの範囲の奥行が
                         // 2.9 m になり、倍率が既定の 3.7 倍まで引いた（ローカルの確認）。
@@ -1606,6 +1614,7 @@ namespace SrdCompanion.Editor
                             // 部屋の壁を置くために、家具と小道具の Loop の間の範囲も数える（Item 74 の設計の 5 節）。家具の木をアバターの
                             // ルートの直下に置き、同期レイヤーで動かしたまま、アバターと合わせて数える。缶のように Constraint で手に付く
                             // 小道具は、ビルド時には Constraint が評価されず、手の中の位置に来ないので数えない（手の中はアバターの範囲に入る）。
+                            // アバターの Loop の範囲は上で数えたので、家具と小道具だけを数えて足す。
                             if (a.HasProp && a.constraints.Length == 0)
                             {
                                 var propRoots = a.props.Select(root => AddProp(settings.AvatarName, LayerMask.NameToLayer(FurnitureLayer), root, a.prefab)).ToArray();
@@ -1614,17 +1623,20 @@ namespace SrdCompanion.Editor
                                     prop.transform.SetParent(instance.transform, false);
                                     prop.SetActive(true);
                                 }
+                                foreach (var r in visible) r.enabled = false;
                                 animator.Rebind();
                                 try
                                 {
                                     var withProp = a.seated
-                                        ? SrdViewSpaceFit.MeasureSeated(instance.gameObject, furniture, seatPoint, states, new[] { a.LoopState })
-                                        : SrdViewSpaceFit.MeasureSeated(instance.gameObject, origin, placed, states, new[] { a.LoopState });
+                                        ? SrdViewSpaceFit.MeasureSeated(instance.gameObject, furniture, seatPoint, loop0)
+                                        : SrdViewSpaceFit.MeasureSeated(instance.gameObject, origin, placed, loop0);
+                                    withProp.poseBounds.SetMinMax(Vector3.Min(withProp.poseBounds.min, result.poseBounds.min), Vector3.Max(withProp.poseBounds.max, result.poseBounds.max));
                                     measured.PropLoopExtents[i] = withProp.poseBounds;
                                     Debug.Log($"[SRD] {a.id} の Loop の範囲（家具と小道具を含む）: {withProp.poseBounds.size:F3} m（最小 {withProp.poseBounds.min:F3}、最大 {withProp.poseBounds.max:F3}）");
                                 }
                                 finally
                                 {
+                                    foreach (var r in visible) r.enabled = true;
                                     foreach (var prop in propRoots) UnityEngine.Object.DestroyImmediate(prop);
                                     animator.SetInteger(AnimatorBuilderNames.ParameterName, 0);
                                     animator.Rebind();
