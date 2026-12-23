@@ -21,6 +21,9 @@ enum SrdElfDevice {
     private static let loggingBytes = 28
     // 応答しない機器を待つと、1 つの命令で最大 2 秒、画面が止まる。1 つがこの秒より長くかかったら、残りを読まない。
     private static let slowSeconds: TimeInterval = 0.3
+    // 1 つの命令がこの秒より長くかかったら、アプリを開き直すまで、状態を読む命令を送らない。正常な応答は、最長で約 0.5 秒だった。
+    private static let unresponsiveSeconds: TimeInterval = 1
+    private static var unresponsive = false
     private static var soundLogging: [UInt8]?
     private static var lastLogging: [UInt8]?
 
@@ -52,13 +55,17 @@ enum SrdElfDevice {
         let errorText = errorResult == 0 ? maskLongNumbers(String(cString: error)) : "結果 \(errorResult)"
         var text = "DeviceState \(state)、LastErrorLog「\(errorText)」"
         guard state == inUse else { return text + "、接続していないので命令は送らない" }
+        guard !unresponsive else { return text + "、前に応答が遅かったので命令は送らない" }
         let started = ProcessInfo.processInfo.systemUptime
         var tracking: UInt32 = 0
         let trackingResult = srdXrGetHeadTrackingStatus(&tracking)
         text += "、HeadTrackingStatus \(trackingResult == 0 ? "\(tracking)" : "結果 \(trackingResult)")"
-        guard ProcessInfo.processInfo.systemUptime - started < slowSeconds else { return text + "、応答が遅いので LoggingData は読まない" }
+        let trackingSeconds = ProcessInfo.processInfo.systemUptime - started
+        unresponsive = trackingSeconds >= unresponsiveSeconds
+        guard trackingSeconds < slowSeconds else { return text + "、応答が遅いので LoggingData は読まない" }
         var logging = [UInt8](repeating: 0, count: 64)
         let loggingResult = srdXrGetLoggingData(&logging)
+        unresponsive = ProcessInfo.processInfo.systemUptime - started >= unresponsiveSeconds
         guard loggingResult == 0 else { return text + "、LoggingData 結果 \(loggingResult)" }
         let bytes = Array(logging.prefix(loggingBytes))
         // 内容が公開されておらず、シリアル番号を含みうるので、値は出さない。
