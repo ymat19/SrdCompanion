@@ -90,6 +90,8 @@ namespace SrdCompanion
                 return (Mathf.RoundToInt(p.focusMinutes), Mathf.RoundToInt(p.breakMinutes), p.cycles);
             }
         }
+        // 画面のアバターがいましている行動の id。抽選した予定（current）ではなく、Animator の状態から決まる値を返す（会話の間は、予定が work でも立っている）。
+        public string Doing => activity.Current?.id ?? StandId;
         // ポモドーロの集中の間。ProactiveSpeech が、この間は合図を送らない。
         public bool Focusing => PomodoroActive && phaseKind == PhaseKind.Focus;
         public string Current => current;
