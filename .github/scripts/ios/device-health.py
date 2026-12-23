@@ -3,14 +3,16 @@
 
   device-health.py check
       CI で使う。実機でしか動作が分からないファイルが FILES に無ければ失敗する。
-  device-health.py report [--json]
+  device-health.py report [--json] [--backend <URL>]
       ローカルマシンで使う。オーナーの実機での信号と、実機でまだ動いていない変更を Sentry のログから出す。
       終了コードは、0 = 問題なし、1 = 動いていない信号か、オーナーに渡っていないデプロイがある、2 = 実機で未確認の変更か結果がある、3 = 集計できなかった。
-  device-health.py wake <状態のファイル>
+  device-health.py wake <状態のファイル> [--backend <URL>]
       オートメーションの precheck で使う。知らせる問題があるときだけ、内容を出して 0 で終わる。解決していない問題は、
       REMIND の間隔で繰り返し知らせる。
+
+--backend には、アプリが接続するバックエンドの URL を渡す。オーナーが話す前に、応答しないことを検出する。
 """
-import argparse, concurrent.futures, datetime, fnmatch, json, os, pathlib, re, subprocess, sys, tempfile
+import argparse, concurrent.futures, datetime, fnmatch, json, os, pathlib, re, shutil, socket, subprocess, sys, tempfile, time, urllib.error, urllib.request
 
 ROOT = pathlib.Path(__file__).resolve().parents[3]
 SELF = ".github/scripts/ios/device-health.py"
@@ -93,14 +95,20 @@ EXPECTED_METHOD = "RemoteIO"
 START = re.compile(r"^\[App\] start .*\((\d+)\) \S+\s+([0-9a-f]{7,}) / .* / (\S+)$")
 TAIL = r" / (\S+) / .*\((\d+)\) \S+\s+([0-9a-f]{7,})"
 LINE = re.compile(r"^\[Health\] (\w+)=(ok|ng) \[(.*?)\] .*?" + TAIL)
+FIRST_ALIVE_SECONDS = 15
 ALIVE = re.compile(r"^\[Health\] alive (前面) (\d+) 秒 microphone=(\w+) .*?" + TAIL)
 # DeviceHealth を含まないビルド（684 まで）で、マイクの音が入ったかを読む行。SrdSpeech.swift の reportInputCheck が出す。
 CHECK = re.compile(r"inputCheck: .*方式 (\w+)、受け取った音声 ([0-9.]+) 秒、.*最初の音まで (なし|[0-9.]+)")
 # 最初の alive の行（前面 15 秒）と、Sentry の SDK がログを送るまでの 5 秒に、余裕を足した値。
 SETTLE = datetime.timedelta(minutes=3)
-REMIND = {"broken": datetime.timedelta(hours=3), "missing": datetime.timedelta(hours=3), "deploy": datetime.timedelta(hours=3), "pending": datetime.timedelta(hours=12),
-          # 直ったあとも、同じビルドの間は消えないので、1 回だけ知らせる。
-          "unstable": datetime.timedelta.max}
+REMIND = {"broken": datetime.timedelta(hours=3), "missing": datetime.timedelta(hours=3), "deploy": datetime.timedelta(hours=3), "failed": datetime.timedelta(hours=3), "pending": datetime.timedelta(hours=12),
+          # 直ったあとも消えないので、1 件につき 1 回だけ知らせる。
+          "unstable": datetime.timedelta.max, "stopped": datetime.timedelta.max}
+# SrdDev に渡せなかった知らせを、やり直す間隔。見張りのたびにやり直すと、利用の上限で止まっている間、同じ依頼がチャットにたまる。
+RETRY = datetime.timedelta(minutes=15)
+UNDELIVERED = {"dispatch_failed", "skipped_precheck", "skipped_missed", "skipped_unavailable", "skipped_needs_interactive_auth"}
+# バックエンドのデプロイでは、コンテナを作り直す間だけ応答が無い。
+BACKEND_TRIES = 3
 # 2026-12-23 までに成功した 20 回のうち 19 回は、キューの待ちを含めて 77 分以内に終わった。
 DEPLOY_WAIT = datetime.timedelta(minutes=90)
 FAILURES_BEFORE_WAKE = 3
@@ -117,7 +125,6 @@ MARK = "【実機の自動集計】"
 CLOSE = "「直った」とあっても、実機の結果はこの行だけ。"
 # Item の --note は 200 文字までで、SrdDev の書く文と、この行の両方を入れる。
 LINE_LIMIT = 115
-FAILURES_BETWEEN_WAKES = 36
 
 
 def run(*command, timeout=20, env=None):
@@ -264,19 +271,61 @@ def backend_changes(since):
     return git("log", "origin/main", f"--since={since.isoformat()}", "--format=%h %s", "--", "backend").splitlines()
 
 
+def backend_problem(url):
+    """バックエンドがアプリに返答できなければ、理由を返す。ホストの中から調べないのは、名前だけが消えた障害（2026-12-24）が見えないため。"""
+    if not url:
+        return None
+    for i in range(BACKEND_TRIES):
+        time.sleep(5 if i else 0)
+        try:
+            with urllib.request.urlopen(url.rstrip("/") + "/health", timeout=5) as response:
+                answer = json.load(response)
+            if answer.get("status") in ("ok", "checking"):
+                return None
+            # 値には例外の内容が入ることがあるので、名前だけを出す。
+            reason = "応答はあるが、" + "、".join(k for k, v in answer.items() if k not in ("status", "revision") and v not in ("ok", "disabled")) + " が動いていない"
+        except urllib.error.HTTPError as e:
+            reason = f"HTTP {e.code}"
+        except (OSError, ValueError, AttributeError) as e:
+            cause = getattr(e, "reason", e)
+            reason = "ホストの名前が見つからない" if isinstance(cause, socket.gaierror) else type(cause).__name__
+    return reason
+
+
+def alive_limit(sha):
+    """ビルドの DeviceHealth が、前面にいる間に alive を出す間隔の上限。この値が無いビルド（713 より前）は、間隔が延び続ける。"""
+    if not known(sha):
+        return None
+    source = subprocess.run(["git", "show", f"{sha}:{HEALTH}"], cwd=ROOT, capture_output=True, text=True).stdout
+    m = re.search(r"MaxAliveIntervalSeconds = (\d+)", source)
+    return int(m[1]) if m else None
+
+
+def cut_off(last, limit, now):
+    """前面にいたまま、次の alive が来るはずの時刻を過ぎたか。アプリは、前面でなくなるときにも alive を出す。"""
+    if last["closed"] is None:
+        # どちらの alive かを書かないビルドでは、決まった秒数（15、30、60、…）の行を、前面にいる間の行とみなす。
+        closed = not any(abs(last["seconds"] - FIRST_ALIVE_SECONDS * 2 ** k) <= 2 for k in range(20))
+    else:
+        closed = last["closed"]
+    gap = max(FIRST_ALIVE_SECONDS, min(last["seconds"], limit or last["seconds"]))
+    # アプリは、フレームが遅れた時間を、前面にいた時間に数えない。
+    return not closed and now - last["at"] > datetime.timedelta(seconds=gap * 1.05) + SETTLE
+
+
 def known(sha):
     return subprocess.run(["git", "cat-file", "-e", f"{sha}^{{commit}}"], cwd=ROOT, capture_output=True).returncode == 0
 
 
-def collect():
+def collect(backend=None):
     git("fetch", "-q", "origin", "main")
     if git("diff", "--name-only", "HEAD", "origin/main", "--", SELF):
         raise RuntimeError(f"{SELF} が origin/main と違う。origin/main に更新してから実行する")
     with concurrent.futures.ThreadPoolExecutor() as pool:
         jobs = [pool.submit(logs, q) for q in ("[App] start*", "[Health]*")]
-        runs = pool.submit(deploys)
+        runs, down = pool.submit(deploys), pool.submit(backend_problem, backend)
         start_rows, health_rows = (j.result() for j in jobs)
-        runs = runs.result()
+        runs, down = runs.result(), down.result()
     # inputCheck の行は、マイクが 0 のサンプルだけの間、1 時間に 200 行ほど増える。DeviceHealth を含むビルドを開いたあとは使わないので、読まない。
     measured_at = next((at for at, text, _ in health_rows if (m := LINE.match(text) or ALIVE.match(text)) and m[4].startswith(TARGET)), None)
     check_rows = logs("*inputCheck: *", measured_at)
@@ -306,10 +355,13 @@ def collect():
             detail = f"{m[1]}{'' if m[3] != 'なし' else ' 0 のサンプルだけ' if float(m[2]) > 0 else ' 音声が来ない'}"
             rows.append({"at": at, "name": "microphone", "ok": m[3] != "なし", "detail": detail, **{k: start[k] for k in ("device", "build", "sha")}})
     rows.sort(key=lambda r: r["at"])
-    alive = [{"at": at, "seconds": int(m[2]), "microphone": m[3], "device": m[4], "build": int(m[5])} for at, text, _ in health_rows if (m := ALIVE.match(text))]
+    alive = [{"at": at, "seconds": int(m[2]), "microphone": m[3], "device": m[4], "build": int(m[5]),
+              "closed": {"background": True, "foreground": False}.get((re.search(r" app=(\w+)", text) or [None, None])[1])} for at, text, _ in health_rows if (m := ALIVE.match(text))]
     for r in rows:
         r["place"] = place(r)
-    return judge(target_starts, starts, rows, alive, runs)
+        # 文字数を出さない古いビルドの「発話の受け渡し」は、会話を始めないのが正しい発話も数える（708 で起きた）。
+        r["weak"] = not r["ok"] and (r["name"] in WEAK or r["name"] == "turnDelivery" and "文字" not in r["detail"])
+    return judge(target_starts, starts, rows, alive, runs, down)
 
 
 def place(row):
@@ -320,7 +372,7 @@ def place(row):
     return f"{row['device']}（{'内蔵マイク' if route == '内蔵' else 'ELF-MN1 以外の機器'}）"
 
 
-def judge(target_starts, starts, rows, alive, runs):
+def judge(target_starts, starts, rows, alive, runs, down):
     builds = available_builds(runs)
     opened = target_starts[-1]
     device = opened["device"]
@@ -332,6 +384,9 @@ def judge(target_starts, starts, rows, alive, runs):
     out = [f"{device} で最後に開いたビルド: {opened['build']}（{opened['sha']}、{opened['at'].astimezone():%m-%d %H:%M}）",
            f"TestFlight で使えるビルド: {until[0]}（{until[1][:7]}）" + (f"。まだ開いていないビルドが {len(unopened)} つある" if unopened else "")]
     broken, pending, missing = [], [], []
+    if down:
+        out.append(f"バックエンドに、このマシンから接続できない: {down}。アプリも、返答を受け取れない")
+        broken.append({"name": "backend", "label": "バックエンド", "build": 0, "fallback": False, "fixes": []})
     stuck = stuck_deploys(runs)
     if stuck:
         waiting = sum(1 for r in stuck if r["status"] != "completed")
@@ -343,6 +398,7 @@ def judge(target_starts, starts, rows, alive, runs):
     closed = since[-1] if since else None
     now_at = datetime.datetime.now(datetime.timezone.utc)
     latest = [r for r in rows if r["device"] == device and r["build"] == opened["build"] and r["at"] >= opened["at"]]
+    limit, stopped_at = alive_limit(opened["sha"]), None
     silent = has_health and (not closed or closed["microphone"] != "ok")
     if not closed:
         if has_health and now_at - opened["at"] > SETTLE:
@@ -351,43 +407,52 @@ def judge(target_starts, starts, rows, alive, runs):
             out.append(f"最後に開いてから、{what}。固まったか、すぐ終了したか、DeviceHealth かログの送信が動いていない。機能が動いていないとは限らないので、変更は戻さない")
     else:
         out.append(f"最後に開いてから、前面にいた時間: {closed['seconds']} 秒以上")
+        if has_health and cut_off(closed, limit, now_at):
+            stopped_at = closed["at"]
+            out.append(f"前面にいたまま、{stopped_at.astimezone():%m-%d %H:%M} のあとの行が無い。アプリが落ちたか固まったか、iPad の電源かネットワークが切れた")
         if silent:
             out.append("最後に開いたときは、マイクに音が入っていることを確認する前に閉じたか、音が入っていない")
     # アプリは、経路が変わるたびにマイクの結果を出し直す。最後の経路が ELF-MN1 でなければ、声は ELF-MN1 から出ていない。
-    # 立体表示の結果を条件にし、内蔵の経路を除くのは、ELF-MN1 をつながずに使っている間と、途中で外したあとを、故障としないため。
-    routed = [r for r in latest if r["name"] != "stereoDisplay" and any(x in r["detail"].split() for x in ("ELF-MN1", "内蔵", "ほか"))]
+    # マイク以外の結果を ELF-MN1 に戻ったことにだけ使うのは、音を戻す操作の途中の数秒に返答が来ても、そのあとに出し直されないため。
+    # ELF-MN1 をつながずに使っている間と、途中で外したあとは、故障としない。それを書かないビルドでは、立体表示の結果があり、
+    # 内蔵の経路でないことで判断する。
+    routed = [r for r in latest if r["name"] != "stereoDisplay" and ("ELF-MN1" in r["detail"].split() or r["name"] == "microphone" and {"内蔵", "ほか"} & set(r["detail"].split()))]
     away = next((r for i, r in enumerate(routed) if all(x["place"] != TARGET for x in routed[i:])), None)
-    lost = bool(away and now_at - away["at"] >= ROUTE_SETTLE and "ほか" in routed[-1]["detail"].split() and any(r["name"] == "stereoDisplay" for r in latest))
+    lost = bool(away and now_at - away["at"] >= ROUTE_SETTLE and "接続なし" not in routed[-1]["detail"].split()
+                and (limit or "ほか" in routed[-1]["detail"].split()) and any(r["name"] == "stereoDisplay" for r in latest))
     if lost:
         out.append(f"声が ELF-MN1 から出ていない（{away['at'].astimezone():%H:%M:%S} から、{away['detail']}）。下の結果のうち、ELF-MN1 で動いたものは、その前のもの")
         broken.append({"name": "voiceRoute", "label": "声の経路", "build": opened["build"], "fallback": False, "fixes": changes("microphone", opened["sha"], until[1]) if known(opened["sha"]) else []})
     elif away:
         out.append(f"最後の音声の経路は、ELF-MN1 ではない（{away['at'].astimezone():%H:%M:%S} から、{routed[-1]['detail']}）")
     sounded = lost and any(r["name"] == "microphone" and r["ok"] for r in routed[routed.index(away):])
-    results = {}
+    results, unstable = {}, []
     for name, label in SIGNALS.items():
         mine = [r for r in rows if r["name"] == name and r["place"] == TARGET]
         good = [r for r in mine if r["ok"] and (name != "microphone" or r["detail"].startswith(EXPECTED_METHOD))]
         last = mine[-1] if mine else None
         # 起動をまたいで、最後の結果を使う。開き直しただけで、動いていない結果が消えないようにする。
-        weak = last and not last["ok"] and name in WEAK
+        weak = last and last["weak"]
         now = last if last and last["build"] == until[0] and not weak and not (name == "microphone" and last["ok"] and silent) else None
-        if name == "reply" and now and now["ok"] and backend_changes(now["at"]):
+        if name == "reply" and now and now["ok"] and (down or backend_changes(now["at"])):
             now = None
         # 別の経路で音が入ったなら、前の経路で 0 だった結果を、いまの故障として出さない。
         moved = name == "microphone" and sounded or lost and name in ("voiceOutput", "speaker")
         if moved and now and (now["ok"] or name == "microphone"):
             now = None
-        stopped = sum(1 for r in mine if not r["ok"] and last and r["build"] == last["build"])
-        earlier = [r for r in mine if r["build"] < until[0]] if name not in WEAK else []
+        stopped = sum(1 for r in mine if not r["ok"] and not r["weak"] and last and r["build"] == last["build"])
+        earlier = [r for r in mine if r["build"] < until[0] and not r["weak"]]
         previous = [r for r in earlier if r["build"] == earlier[-1]["build"]]
+        if last and last["ok"] and stopped:
+            unstable.append(f"{name} {last['build']} {[r for r in mine if not r['ok'] and not r['weak']][-1]['at']:%Y-%m-%dT%H:%M:%S}")
         results[name] = {"state": "unverified" if not now else "ng" if not now["ok"] else "ok" if now in good else "fallback",
                          # 同じビルドで、動いたときと動かなかったときがある。
-                         "unstable": bool(last and last["build"] == until[0] and last["ok"] and stopped) and name not in WEAK,
+                         "unstable": bool(last and last["build"] == until[0] and last["ok"] and stopped),
                          "before": previous[-1]["build"] if any(not r["ok"] for r in previous) else None,
-                         "before_unstable": any(r["ok"] for r in previous)}
+                         # 前のビルドで、いまも動いていないのか、動かないときがあっただけなのか。
+                         "before_how": "動かなかった" if not any(r["ok"] for r in previous) else "動かないときがあった" if previous[-1]["ok"] else "途中から動いていない"}
         if weak:
-            text = f"動いたと確認できない（ビルド {last['build']}、{last['at'].astimezone():%m-%d %H:%M}）。音量が小さいか、周囲がうるさい可能性がある"
+            text = f"動いたと確認できない（ビルド {last['build']}、{last['at'].astimezone():%m-%d %H:%M}）。{'音量が小さいか、周囲がうるさい' if name in WEAK else '物音を発話として数えた'}可能性がある"
         elif last and moved and not last["ok"] and name == "microphone":
             text = f"ELF-MN1 では動いていない（ビルド {last['build']}、{last['detail']}、{last['at'].astimezone():%m-%d %H:%M}）。そのあと、{away['detail']} で音が入った"
         elif last and last not in good:
@@ -416,7 +481,7 @@ def judge(target_starts, starts, rows, alive, runs):
     for other in sorted({r["place"] for r in rows} - {TARGET}):
         for name, label in SIGNALS.items():
             mine = [r for r in rows if r["name"] == name and r["place"] == other]
-            if mine and not mine[-1]["ok"] and name not in WEAK:
+            if mine and not mine[-1]["ok"] and not mine[-1]["weak"]:
                 last = mine[-1]
                 out.append(f"- {other} の {name}（{label}）: 動いていない（ビルド {last['build']}、{last['detail'] or '詳細なし'}）")
                 broken.append({"name": f"{other} {name}", "label": f"{other}の{label}", "build": last["build"], "fallback": False,
@@ -427,15 +492,15 @@ def judge(target_starts, starts, rows, alive, runs):
     if loose:
         out += [f"- 信号の無い変更（ビルド {older[-1]['build']} のあと）: 画面や動きを見て確認する", *(f"  {c}" for c in loose[:15])]
         out += [f"  ほか {len(loose) - 15} 件"] if len(loose) > 15 else []
-    elsewhere = list(dict.fromkeys(SIGNALS[b["name"].split()[-1]] for b in broken if b["name"] not in (*SIGNALS, "voiceRoute") and b["build"] == until[0]))
+    elsewhere = list(dict.fromkeys(SIGNALS[b["name"].split()[-1]] for b in broken if b["name"] not in (*SIGNALS, "voiceRoute", "backend") and b["build"] == until[0]))
     notes = [f"{until[0]} より後の変更は、まだ使えない。"] * bool(stuck) + [f"画面の変更 {len(loose)} 件は、見て確認する。"] * bool(loose)
     return {"opened": opened["build"], "available": until[0], "broken": broken, "pending": pending, "missing": missing, "stuck": len(stuck),
-            "unstable": [n for n, r in results.items() if r["unstable"]],
-            "line": line(until[0], results, opened["build"] < until[0], has_health and not latest and not closed, lost and opened["build"] == until[0], bool(missing), elsewhere, notes),
+            "unstable": unstable, "stopped": f"{opened['build']} {stopped_at:%Y-%m-%dT%H:%M:%S}" if stopped_at else None,
+            "line": line(until[0], results, opened["build"] < until[0], has_health and not latest and not closed, lost and opened["build"] == until[0], bool(missing or stopped_at), elsewhere, notes, bool(down)),
             "short": short(until[0], results["microphone"]), "text": "\n".join(out)}
 
 
-def line(latest, results, unopened, empty, lost, stopped, elsewhere, notes):
+def line(latest, results, unopened, empty, lost, stopped, elsewhere, notes, down):
     """SrdDev の返答の末尾に、そのまま付ける 1 行。結果は、TestFlight で使える最新のビルドのものだけを書き、前のビルドの失敗は、
     前のビルドの番号を付けて別の文にする。混ぜると、「前のビルドで失敗し、最新のビルドで直った」と読まれるため（review-3.md）。
 
@@ -446,7 +511,6 @@ def line(latest, results, unopened, empty, lost, stopped, elsewhere, notes):
     unverified = [n for n, r in results.items() if r["state"] == "unverified"]
     before = {n: results[n]["before"] for n in unverified if results[n]["before"]}
     old = max(before.values(), default=None)
-    failed_before = [SIGNALS[n] for n, b in before.items() if b == old]
     if unopened:
         parts = [f"TestFlight の最新 {latest} は、まだ iPad で動かしていない。" + ("マイクも未確認。" if "microphone" in unverified else "")]
     elif empty:
@@ -466,13 +530,15 @@ def line(latest, results, unopened, empty, lost, stopped, elsewhere, notes):
         rest = [part.replace(f"TestFlight の最新 {latest} では、", "") for part in parts]
         parts = [f"TestFlight の最新 {latest} では、声が ELF-MN1 から出ていない。"]
     unstable = [SIGNALS[n] for n, r in results.items() if r["unstable"]]
-    more = rest + ["最後に開いたときは、結果が途中で途切れた。"] * (stopped and not empty and not unopened)
+    more = ["いま、バックエンドに接続できず、返答が出ない。"] * down + rest + ["最後に開いたときは、結果が途中で途切れた。"] * (stopped and not empty and not unopened)
     more += [f"{some(unstable)}は、動かないときがあった。"] * bool(unstable)
-    past = "動かないときがあった" if all(results[n]["before_unstable"] for n, b in before.items() if b == old) else "動かなかった"
-    more += [f"前の {old} では、{some(failed_before)}が{past}。"] * bool(failed_before)
+    how = {h: [SIGNALS[n] for n, b in before.items() if b == old and results[n]["before_how"] == h] for h in ("途中から動いていない", "動かなかった", "動かないときがあった")}
+    more += [f"前の {old} では、{some(names)}が{h}。" for h, names in how.items() if names]
     more += [f"別の端末では、{some(elsewhere)}が動いていない。"] * bool(elsewhere)
     # 収まらない文は省く。report の出力には、すべて出る。
     for note in more + notes:
+        if any(part.startswith(f"前の {old} では、") for part in parts):
+            note = note.replace(f"前の {old} では、", f"同じ {old} で、")
         if len(MARK) + sum(map(len, [*parts, note, CLOSE])) <= LINE_LIMIT:
             parts.append(note)
     return f"{MARK}{''.join(parts)}{CLOSE}"
@@ -488,9 +554,9 @@ def some(labels):
     return "、".join(labels) if len(labels) <= 2 else f"{labels[0]}など {len(labels)} つ"
 
 
-def report(as_json):
+def report(as_json, backend):
     try:
-        result = collect()
+        result = collect(backend)
     except Exception as e:
         print(f"集計できなかった: {type(e).__name__}: {e}", file=sys.stderr if as_json else sys.stdout)
         return 3
@@ -501,36 +567,83 @@ def report(as_json):
     return 1 if result["broken"] or result["missing"] or result["stuck"] else 2 if result["pending"] else 0
 
 
-def wake(path):
-    path = pathlib.Path(path)
+def run_history(path):
+    """この見張りのオートメーションの、最近の実行。Orca が SrdDev に渡せたかは、ここにだけ残る。"""
+    orca = os.environ.get("ORCA_CLI_COMMAND") or shutil.which("orca-ide") or str(pathlib.Path.home() / ".config/orca/linux-orca-cli-shim/orca-ide")
+    mine = [a["id"] for a in json.loads(run(orca, "automations", "list", "--json"))["result"]["automations"] if str(path) in ((a.get("precheck") or {}).get("command") or "")]
+    runs = [r for i in mine for r in json.loads(run(orca, "automations", "runs", "--id", i, "--limit", "100", "--json"))["result"]["runs"]]
+    return sorted(((r["precheckResult"] or r)["startedAt"] / 1000, r["status"]) for r in runs if (r["precheckResult"] or r)["startedAt"])
+
+
+def delivery(at, runs):
+    """at に出した知らせを、SrdDev に渡せたか。True は渡せた、False は渡せなかった、None は実行中。履歴に無ければ、渡せなかったとみなす。"""
+    near = [status for begun, status in runs if 0 <= at.timestamp() - begun < 600]
+    status = near[-1] if near else "skipped_missed"
+    return status == "completed" or (False if status in UNDELIVERED else None)
+
+
+def read_state(path):
+    """知らせた問題（時刻と、SrdDev に渡せたか）と、続けて失敗した回数。壊れたファイルで見張りが止まり続けないよう、読めなければ空とする。"""
     try:
         state = json.loads(path.read_text())
-    except (OSError, ValueError):
-        state = {}
+        return {k: (datetime.datetime.fromisoformat(at).astimezone(), delivered is True) for k, (at, delivered) in state["told"].items() if k.split()[0] in REMIND}, int(state["failures"])
+    except (OSError, ValueError, AttributeError, TypeError, LookupError):
+        return {}, 0
+
+
+def wake(path, backend):
+    path = pathlib.Path(path)
     now = datetime.datetime.now(datetime.timezone.utc)
-    told = state.get("told", {})
+    told, failures = read_state(path)
+
+    def save(failures):
+        replace(path, {"told": {k: [at.isoformat(), delivered] for k, (at, delivered) in told.items()}, "failures": failures, "last": now.isoformat()})
+
     # 先に失敗を数えて保存する。precheck の制限時間で止められると、あとの処理が実行されないため。
-    failures = state.get("failures", 0) + 1
-    replace(path, {"told": told, "failures": failures, "last": now.isoformat()})
-    if failures > FAILURES_BEFORE_WAKE and (failures - FAILURES_BEFORE_WAKE - 1) % FAILURES_BETWEEN_WAKES == 0:
-        print(f"集計が {failures - 1} 回続けて失敗した。実機の結果を見張れていない。report を実行して原因を直す")
-        return 0
+    failures += 1
+    save(failures)
+    waiting = {}
+    if any(not delivered for _, delivered in told.values()):
+        try:
+            runs = run_history(path)
+        except Exception as e:
+            print(f"前の知らせを SrdDev に渡せたかを、Orca の履歴から読めない: {type(e).__name__}")
+            runs = []
+        waiting = {k: delivery(at, runs) for k, (at, delivered) in told.items() if not delivered}
+        told.update({k: (told[k][0], True) for k, done in waiting.items() if done})
+    current, lost_sight = [], failures > FAILURES_BEFORE_WAKE and "failed collect"
+
+    def is_due(key):
+        return key not in told or now - told[key][0] >= (RETRY if waiting.get(key) is False else REMIND[key.split()[0]])
+
     try:
-        result = collect()
+        if lost_sight and is_due(lost_sight):
+            # 集計が制限時間で止められ続けているときも知らせられるよう、集計しない。
+            raise RuntimeError("続けて失敗しているので、この回は集計しない")
+        result = collect(backend)
     except Exception as e:
-        print(f"集計できなかった（続けて {failures} 回目）: {type(e).__name__}: {e}")
-        return 1
-    current = [f"broken {b['name']} {b['build']}" for b in result["broken"]] + [f"missing {b}" for b in result["missing"]]
-    # 見張りの間隔より短い間に動かなくなって直ると、broken には 1 度も出ない。
-    current += [f"unstable {n} {result['available']}" for n in result["unstable"]]
-    # 使えるビルドごとに 1 つにする。コミットごとにすると、頼むビルドがまだ無い時点で知らせてしまう。
-    if result["pending"]:
-        current.append(f"pending {result['available']}")
-    if result["stuck"]:
-        current.append(f"deploy {result['available']}")
-    due = [k for k in current if k not in told or now - datetime.datetime.fromisoformat(told[k]) >= REMIND[k.split()[0]]]
-    replace(path, {"told": {k: now.isoformat() if k in due else told[k] for k in current}, "failures": 0, "last": now.isoformat()})
-    print(f"{result['text']}\n{result['line']}")
+        # Sentry か GitHub が使えない間も、バックエンドの障害は知らせる。
+        down = backend_problem(backend)
+        current = ["broken backend"] * bool(down) + [lost_sight] * bool(lost_sight)
+        text = f"集計できなかった（続けて {failures} 回目）: {type(e).__name__}: {e}"
+        text += f"\nバックエンドに、このマシンから接続できない: {down}" if down else ""
+        text += "\n実機の結果を見張れていない。report を実行して原因を直す" if lost_sight else ""
+    else:
+        failures = 0
+        current = [f"broken {b['name']} {b['build']}" if b["build"] else f"broken {b['name']}" for b in result["broken"]] + [f"missing {b}" for b in result["missing"]]
+        current += [f"stopped {result['stopped']}"] * bool(result["stopped"])
+        # 見張りの間隔より短い間に動かなくなって直ると、broken には 1 度も出ない。
+        current += [f"unstable {u}" for u in result["unstable"]]
+        # 使えるビルドごとに 1 つにする。コミットごとにすると、頼むビルドがまだ無い時点で知らせてしまう。
+        current += [f"pending {result['available']}"] * bool(result["pending"]) + [f"deploy {result['available']}"] * bool(result["stuck"])
+        text = f"{result['text']}\n{result['line']}"
+        told = {k: v for k, v in told.items() if k in current}
+    # 渡せなかった知らせは、1 回の依頼にまとめる。
+    due = [k for k in current if is_due(k)]
+    due += [k for k in current if due and k not in due and waiting.get(k) is False]
+    told.update({k: (now, False) for k in due})
+    save(failures)
+    print(f"{text}\n知らせる問題: {'、'.join(due) or 'なし'}")
     return 0 if due else 1
 
 
@@ -538,10 +651,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("check")
-    sub.add_parser("report").add_argument("--json", action="store_true")
-    sub.add_parser("wake").add_argument("state")
+    reporter, waker = sub.add_parser("report"), sub.add_parser("wake")
+    reporter.add_argument("--json", action="store_true")
+    waker.add_argument("state")
+    for p in (reporter, waker):
+        p.add_argument("--backend")
     args = parser.parse_args()
-    return check() if args.command == "check" else report(args.json) if args.command == "report" else wake(args.state)
+    return check() if args.command == "check" else report(args.json, args.backend) if args.command == "report" else wake(args.state, args.backend)
 
 
 if __name__ == "__main__":
