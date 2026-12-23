@@ -243,6 +243,9 @@ namespace SrdCompanion
             public string[] stages = Array.Empty<string>();
             public string refill;
             public SnackKind[] kinds = Array.Empty<SnackKind>();
+            // お菓子の木の中の、おかわりを入れる器のノードの名前。位置は constraints に書く。
+            public string bowl;
+            public string bowlSource;
             public string source;
             // SnackKind.upperBody の出典（読む人のための欄）。
             public string upperBodySource;
@@ -266,6 +269,15 @@ namespace SrdCompanion
             public string upperBody;
             // 口に入る大きさへの切りなおし（SnackCut）。
             public SnackCut cut = new();
+            // 器に入れておく、この種類のお菓子の位置と向き（器の座標）。
+            public SnackPiece[] pieces = Array.Empty<SnackPiece>();
+        }
+
+        [Serializable]
+        public sealed class SnackPiece
+        {
+            public Vector3 position;
+            public Vector3 rotation;
         }
 
         // メッシュの座標で、turn で回し、scale 倍にして、to だけ動かしてから、bites の楕円体で順に切る。

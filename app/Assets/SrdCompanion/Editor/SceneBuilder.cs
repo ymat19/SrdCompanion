@@ -1172,6 +1172,7 @@ namespace SrdCompanion.Editor
             var stages = snack.stages.Select(Form).ToArray();
             SnackCut.Apply(prop, snack.kinds);
             ShadeSnack(prop);
+            AddSnackBowl(prop, snack);
             var bite = avatar.AddComponent<SnackBite>();
             Set(bite, ("activity", activity), ("profile", settings.Profile));
             bite.Configure(
@@ -1179,6 +1180,29 @@ namespace SrdCompanion.Editor
                 Form(snack.refill),
                 snack.kinds.Select(k => new SnackBite.Kind { name = k.name, form = Form(k.clip), receiver = k.receiver, radius = k.radius, height = k.height }).ToArray());
             return bite;
+        }
+
+        // 付属のおかわりは、手の中で小さい状態から膨らむ演出（Refill のクリップ）で、新しいお菓子を取る動作が無い。体の後ろで持ち替えると、
+        // 食べるたびにお菓子を隠すように見えた（Item 88）。膝の上の器から取る。器の中身は、手に持つお菓子と同じメッシュにする。
+        static void AddSnackBowl(GameObject prop, AvatarProfile.Snack snack)
+        {
+            var renderer = prop.GetComponentInChildren<SkinnedMeshRenderer>(true);
+            var layer = renderer.gameObject.layer;
+            var bowl = new GameObject(snack.bowl).transform;
+            bowl.SetParent(prop.transform, false);
+            AddRoomProp("Bowl", bowl, layer);
+            foreach (var kind in snack.kinds)
+            {
+                var whole = SnackCut.Whole(renderer, kind.name);
+                var mesh = new Mesh { name = $"SnackBowl_{kind.name}" };
+                mesh.CombineMeshes(kind.pieces.Select(p => new CombineInstance { mesh = whole, transform = Matrix4x4.TRS(p.position, Quaternion.Euler(p.rotation), Vector3.one) }).ToArray());
+                UnityEngine.Object.DestroyImmediate(whole);
+                AssetDatabase.CreateAsset(mesh, $"{GeneratedDirectory}/{mesh.name}.asset");
+                var pieces = new GameObject(kind.name, typeof(MeshFilter), typeof(MeshRenderer)) { layer = layer };
+                pieces.transform.SetParent(bowl, false);
+                pieces.GetComponent<MeshFilter>().sharedMesh = mesh;
+                pieces.GetComponent<MeshRenderer>().sharedMaterial = renderer.sharedMaterial;
+            }
         }
 
         // 付属のマテリアル（lilToon）は影を使わない設定で、白い大福が、陰影の無い平らな円に見える。素材のファイルは変えず、複製で影を使う。

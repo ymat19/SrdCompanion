@@ -63,6 +63,7 @@ namespace SrdCompanion
 
         AvatarProfile.Activity def;
         Transform prop;
+        Transform bowl;
         Transform mouth;
         Animator animator;
         Kind kind;
@@ -86,6 +87,7 @@ namespace SrdCompanion
                 def = null;
                 return;
             }
+            bowl = prop.Find(def.snack.bowl);
             // 付属の Mouth（VRC Contact Sender）に当たる。位置は、GmkFit.Retarget を IMERIS に当てた結果（IMERIS.json の snack.mouth）。
             mouth = new GameObject("Mouth").transform;
             mouth.SetParent(head, false);
@@ -113,6 +115,7 @@ namespace SrdCompanion
                 Hold(def.snack.kinds[index]);
                 Apply(kind.form);
                 Apply(stages[0]);
+                foreach (var k in kinds) bowl.Find(k.name).gameObject.SetActive(k == kind);
                 Debug.Log($"[SnackBite] {kind.name} を始める");
             }
             eating = now;
@@ -121,6 +124,8 @@ namespace SrdCompanion
         void LateUpdate()
         {
             if (def == null || !eating || kind == null || !prop.gameObject.activeInHierarchy) return;
+            // お菓子の木と一緒に出すと、座る途中と立つ途中に、膝が無いまま腰の前に浮く。
+            bowl.gameObject.SetActive(activity.Weight >= 1f);
             var now = Time.time;
             if (stage >= def.snack.bites)
             {

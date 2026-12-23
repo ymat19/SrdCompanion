@@ -36,6 +36,34 @@ namespace SrdCompanion.Editor
             public Vector3 Normal => Vector3.Cross((b.position - a.position) * 1000f, (c.position - a.position) * 1000f).normalized;
         }
 
+        // 1 種類の、かじる前のお菓子だけの静的なメッシュ。原点は Sweet_* の骨。
+        public static Mesh Whole(SkinnedMeshRenderer renderer, string kind)
+        {
+            var source = renderer.sharedMesh;
+            var body = renderer.bones.First(b => b.name == $"Sweet_{kind}");
+            // body.worldToLocalMatrix は使わない。選ばれていない種類の骨は、付属のプレハブで大きさが 0 で、逆行列が無い。
+            Matrix4x4 FromBody(Transform b) => b == body ? Matrix4x4.identity : FromBody(b.parent) * Matrix4x4.TRS(b.localPosition, b.localRotation, b.localScale);
+            var places = renderer.bones.Select((b, i) => b.IsChildOf(body) ? FromBody(b) * source.bindposes[i] : (Matrix4x4?)null).ToArray();
+            var owners = source.boneWeights.Select(w => w.boneIndex0).ToArray();
+            // Mesh.CombineMeshes は、使わない頂点（ほかの種類）も残す。
+            var used = Enumerable.Range(0, owners.Length).Where(v => places[owners[v]] != null).ToArray();
+            var index = used.Select((v, i) => (v, i)).ToDictionary(p => p.v, p => p.i);
+            var (positions, normals, tangents, uvs) = (source.vertices, source.normals, source.tangents, source.uv);
+            var mesh = new Mesh { name = $"SnackWhole_{kind}" };
+            mesh.SetVertices(used.Select(v => places[owners[v]].Value.MultiplyPoint3x4(positions[v])).ToList());
+            mesh.SetNormals(used.Select(v => places[owners[v]].Value.MultiplyVector(normals[v]).normalized).ToList());
+            mesh.SetTangents(used.Select(v =>
+            {
+                Vector4 tangent = places[owners[v]].Value.MultiplyVector(tangents[v]).normalized;
+                tangent.w = tangents[v].w;
+                return tangent;
+            }).ToList());
+            mesh.SetUVs(0, used.Select(v => uvs[v]).ToList());
+            mesh.SetTriangles(source.triangles.Where(index.ContainsKey).Select(v => index[v]).ToArray(), 0);
+            mesh.RecalculateBounds();
+            return mesh;
+        }
+
         public static void Apply(GameObject prop, IEnumerable<AvatarProfile.SnackKind> kinds)
         {
             var renderer = prop.GetComponentInChildren<SkinnedMeshRenderer>(true);
