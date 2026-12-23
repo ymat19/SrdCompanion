@@ -53,6 +53,8 @@ namespace SrdCompanion
         const float QuietSmoothing = 0.1f;
         const float MaxStepSeconds = 1f;
         const float FirstAliveSeconds = 15;
+        // 使っている途中で落ちたことを、集計が、行の途切れで判断する。device-health.py は、この値をビルドのソースから読む。
+        const float MaxAliveIntervalSeconds = 600;
 
         enum State
         {
@@ -84,6 +86,7 @@ namespace SrdCompanion
         List<Signal> signals;
         Signal microphone;
         AudioSource replyAudio;
+        AIAvatar avatar;
         DialogProcessor dialog;
         SrdSpeechEvent level;
         float analyzerWaited;
@@ -94,7 +97,7 @@ namespace SrdCompanion
         float? quietDb;
         bool replyFailed;
         int replyWaitCount;
-        int undelivered, messageCount;
+        int undelivered, undeliveredLength, messageCount;
         bool delivered, replied;
         double outputTime;
         float outputStopped;
@@ -103,10 +106,14 @@ namespace SrdCompanion
 
         bool OnElf => level?.inputRoute == ElfRoute;
 
+        // ELF-MN1 を外して使っているのか、つないでいるのに経路が違うのかを、集計で区別する。
+        string Route => level == null ? "経路は不明" : OnElf || SRDApplicationContext.ConnectedDeviceCount > 0 ? level.inputRoute : $"{level.inputRoute} 接続なし";
+
         void Start()
         {
             replyAudio = listener.GetComponent<SpeechController>().AudioSource;
-            dialog = listener.GetComponent<AIAvatar>().DialogProcessor;
+            avatar = listener.GetComponent<AIAvatar>();
+            dialog = avatar.DialogProcessor;
             var previousError = dialog.OnErrorAsync;
             dialog.OnErrorAsync = async (text, payloads, error, token) =>
             {
@@ -121,7 +128,7 @@ namespace SrdCompanion
                 if (previousEnd != null) await previousEnd(endConversation, token);
             };
             // 内蔵マイクやイヤホンで動いた結果を、ELF-MN1 で動いたと集計しないよう、経路を付ける。
-            Func<State, string> route = _ => level?.inputRoute ?? "経路は不明";
+            Func<State, string> route = _ => Route;
             microphone = new Signal
             {
                 // Swift が、最初に入力を開くまで画面の接続を 8 秒まで待ち、音が 3 秒続くまで inputSound を true にしない。
@@ -158,7 +165,8 @@ namespace SrdCompanion
                 new()
                 {
                     // SpeechAnalyzerListener が発話をエコーと判断すると、対話が始まらず、利用者からは反応が無いように見える。
-                    Name = "turnDelivery", GraceSeconds = 5, Detail = route,
+                    Name = "turnDelivery", GraceSeconds = 5,
+                    Detail = next => next == State.Ng ? $"{Route} 最後の発話は {undeliveredLength} 文字" : Route,
                     Expected = () => undelivered >= UndeliveredTurns,
                     Observed = () => Take(ref delivered),
                 },
@@ -240,7 +248,13 @@ namespace SrdCompanion
                     if (e.kind == "turn")
                     {
                         turned = true;
-                        if (hearing) undelivered++;
+                        // AIAvatar は、句読点だけの発話では会話を始めない。708 では、物音から 1 文字の発話が 3 回来て、会話は始まらなかった。
+                        var length = avatar.IgnoreWords.Aggregate(e.text, (text, word) => text.Replace(word, "")).Trim().Length;
+                        if (hearing && length > 0)
+                        {
+                            undelivered++;
+                            undeliveredLength = length;
+                        }
                         partials = unfinished = 0;
                         break;
                     }
@@ -321,21 +335,21 @@ namespace SrdCompanion
             analyzerWaited = level != null && level.inputSound && level.levelDb <= SilentDb ? analyzerWaited + step : 0;
             foregroundSeconds += step;
             if (foregroundSeconds < nextAliveSeconds) return;
-            nextAliveSeconds *= 2;
-            ReportAlive();
+            nextAliveSeconds += Mathf.Min(nextAliveSeconds, MaxAliveIntervalSeconds);
+            ReportAlive(true);
         }
 
         // 信号の行が無いのが、使われていないためか、開いてすぐ閉じたためか、DeviceHealth が動いていないためかを、集計で区別するため。
         void OnApplicationFocus(bool focused)
         {
-            if (!focused && signals != null) ReportAlive();
+            if (signals != null) ReportAlive(focused);
         }
 
-        void ReportAlive()
+        void ReportAlive(bool foreground)
         {
             // 音が途切れてから ng にするまでの間に閉じられると、ok のまま残る。集計が確認済みとみなさないよう、いま音が無ければ unknown とする。
             var states = string.Join(" ", signals.Select(s => $"{s.Name}={(s == microphone && s.State == State.Ok && s.Waited >= SoundGapSeconds ? State.Unknown : s.State).ToString().ToLowerInvariant()}"));
-            Debug.Log($"[Health] alive 前面 {foregroundSeconds:F0} 秒 {states} / {SystemInfo.deviceModel} / {buildInfo}");
+            Debug.Log($"[Health] alive 前面 {foregroundSeconds:F0} 秒 {states} app={(foreground ? "foreground" : "background")} / {SystemInfo.deviceModel} / {buildInfo}");
         }
 
         void Change(Signal signal, State next)
@@ -358,7 +372,7 @@ namespace SrdCompanion
         string MicrophoneDetail(State next)
         {
             if (level == null) return "SrdSpeech から level が来ない";
-            var input = $"{level.inputMethod} {level.inputRoute}";
+            var input = $"{level.inputMethod} {Route}";
             if (next == State.Ok) return input;
             return input + (zeroSeen ? " 0 のサンプルだけ" : level.engineRunning ? " 音声が来ない" : " 開いていない");
         }
