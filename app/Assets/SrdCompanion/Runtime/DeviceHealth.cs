@@ -181,7 +181,7 @@ namespace SrdCompanion
                 new()
                 {
                     Name = "voiceOutput", GraceSeconds = 3, Detail = route,
-                    Expected = () => replyAudio.isPlaying && !screen.SoundOff,
+                    Expected = () => replyAudio.isPlaying && !screen.SoundOff && !listener.AudioOutputPaused,
                     Observed = OutputSounds,
                     // 返答の再生中だけ見ると、マイクが動かず返答が無い間に、アプリの音声が止まったままでも分からない。
                     Failed = () => outputStopped >= OutputStoppedSeconds || screen.State.ErrorMessage != null && screen.State.ErrorKeepsReply,
@@ -191,7 +191,7 @@ namespace SrdCompanion
                     // voiceOutput は Unity のミキサーの値なので、iOS の出力の経路の故障が分からない。ELF-MN1 のマイクに声が届いたことを見る。
                     // 内蔵の経路で見ないのは、voice processing が返答の声を消すため。
                     Name = "speaker", GraceSeconds = 30, Cumulative = true, Detail = route,
-                    Expected = () => replyAudio.isPlaying && !screen.SoundOff && OnElf && microphone.State == State.Ok && quietDb != null,
+                    Expected = () => replyAudio.isPlaying && !screen.SoundOff && !listener.AudioOutputPaused && OnElf && microphone.State == State.Ok && quietDb != null,
                     Observed = () => Take(ref speakerHeard),
                 },
                 new()
