@@ -456,10 +456,10 @@ namespace SrdCompanion.Editor
         // （Animates がキャラクターごとに部屋の色を決めているのと同じ考え方）。元のテクスチャが暗いので、1 を超える値を掛ける。
         static readonly (string material, Color color)[] WarmColors =
         {
-            ("BuildingB_MAT", new Color(1.90f, 1.42f, 1.24f)),
-            ("BuildingA_MAT", new Color(1.45f, 1.20f, 1.02f)),
-            ("Rug_Curtains_MAT", new Color(1.12f, 0.94f, 0.84f)),
-            (BedMaterial, new Color(1.08f, 1.03f, 0.98f)),
+            ("BuildingB_MAT", new Color(1.40f, 1.05f, 0.92f)),
+            ("BuildingA_MAT", new Color(1.20f, 1.00f, 0.85f)),
+            ("Rug_Curtains_MAT", new Color(0.72f, 0.60f, 0.53f)),
+            (BedMaterial, new Color(0.88f, 0.84f, 0.80f)),
         };
 
         const string ShelfProp = "Shelf", PlantProp = "Plant";
@@ -955,24 +955,8 @@ namespace SrdCompanion.Editor
                 ?? throw new InvalidOperationException($"空のマテリアル {n} を読めない")).ToArray();
             Debug.Log($"[SceneBuilder] 空を背景にするカメラ {skyboxes.Length} 台（欠け {skyboxes.Count(k => k == null)}）: {string.Join("、", skyboxes.Where(k => k != null).Select(k => k.name))}");
             var timeOfDay = sun.gameObject.AddComponent<TimeOfDayLight>();
-            Set(timeOfDay, ("sun", sun), ("rim", AddRim()), ("skyboxes", skyboxes), ("skies", skies));
-        }
-
-        // アバターの輪郭に、窓の側から当てる光（Fenestra の窓からの光）。sun は窓の側の、見る人から見て左の上から当たるので、右の低い側に置く。
-        // 真後ろに近い向きにするのは、MToon が 2 灯目以降の光を、裏を向いた面にも弱く足すため（横から当てると、昼の肌が白く飛んだ）。
-        // ピクセル単位の光が 1 つ増えると、当たる物をもう 1 回描く（Unity Manual「Forward rendering path in the Built-In Render Pipeline」）。
-        // 部屋の全部を描き直さないよう、壁と家具には当てない。影も付けない。
-        static readonly Vector3 RimDirection = new Vector3(0.60f, -0.15f, 0.80f);
-
-        static Light AddRim()
-        {
-            var rim = new GameObject("Rim").AddComponent<Light>();
-            rim.type = LightType.Directional;
-            rim.shadows = LightShadows.None;
-            rim.renderMode = LightRenderMode.ForcePixel;
-            rim.cullingMask = ~LayerMask.GetMask(RoomLayer, FurnitureLayer);
-            rim.transform.rotation = Quaternion.LookRotation(RimDirection);
-            return rim;
+            Set(timeOfDay, ("sun", sun), ("skyboxes", skyboxes), ("skies", skies));
+            UnityEventTools.AddPersistentListener(UnityEngine.Object.FindFirstObjectByType<AvatarBootstrap>().AvatarReady, timeOfDay.SetupAvatar);
         }
 
         internal const float SeatTurnTowardViewer = 45f;

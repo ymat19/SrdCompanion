@@ -258,7 +258,7 @@ namespace SrdCompanion
         public const int SkyCount = 4;
 
         // 昼も電球の飾りは少し光らせる（消すと、窓の下の茶色の粒にしか見えない）。
-        const float DayBulbLevel = 0.55f;
+        const float DayBulbLevel = 0.45f;
 
         // ランプのかさ、電球を、灯りの強さに合わせて光らせる（ランプは、昼は光らせない）。LightFurniture が PropertyBlock を作り直すので、そのあとに足す。
         void LightShade()

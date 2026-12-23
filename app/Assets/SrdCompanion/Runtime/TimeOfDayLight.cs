@@ -1,3 +1,5 @@
+using System.Collections.Generic;
+using System.Linq;
 using UnityEngine;
 
 namespace SrdCompanion
@@ -13,7 +15,7 @@ namespace SrdCompanion
             public float hour;
             public Color sun;
             public float sunIntensity;
-            // アバターの輪郭に、窓の側から当てる光。
+            // アバターの輪郭に入る、窓の側からの光。
             public Color rim;
             public float rimIntensity;
             // 部屋の面の環境光の色に掛ける。
@@ -23,26 +25,25 @@ namespace SrdCompanion
         }
 
         [SerializeField] Light sun;
-        [SerializeField] Light rim;
         // 窓の外の空。並びは SceneBuilder.SkyNames（Midday、Midnight、Sunset、Daybreak）。skyboxes は、背景を空にするカメラの Skybox。
         [SerializeField] Material[] skies;
         [SerializeField] Skybox[] skyboxes;
-        // 夜の sun は、月明かりの青ではなく、部屋の灯りの暖色にする。青だと顔が沈み、暗い部屋に埋もれる。夜の青は、窓の側の rim で出す。
-        // MToon は sun と環境光の和を素材の色で頭打ちにするので、昼の和が 1 を超えると陰が消え、rim の分だけ肌が白く飛ぶ。
+        // 夜の sun は、月明かりの青ではなく、部屋の灯りの暖色にする。青だと顔が沈み、暗い部屋に埋もれる。夜の青は、輪郭の rim で出す。
+        // アバターを部屋より明るくするときは、ここの sun を上げ、部屋の側は SceneBuilder.WarmColors で下げる（sun は壁に当たらない）。
         // 時刻は 0〜24 で、最後の設定から最初の設定へ日をまたいで補間する。
         [SerializeField]
         Preset[] presets =
         {
             Night(0f),
             Night(5f),
-            new Preset { hour = 7f, sun = new Color(1.00f, 0.84f, 0.72f), sunIntensity = 0.62f, rim = new Color(1.00f, 0.72f, 0.50f), rimIntensity = 0.45f, roomTint = new Color(1.00f, 0.90f, 0.84f), ambientIntensity = 0.75f, lamp = 0.25f },
-            new Preset { hour = 10f, sun = new Color(1.00f, 0.96f, 0.91f), sunIntensity = 0.58f, rim = new Color(1.00f, 0.95f, 0.86f), rimIntensity = 0.35f, roomTint = Color.white, ambientIntensity = 0.80f, lamp = 0f },
-            new Preset { hour = 15f, sun = new Color(1.00f, 0.96f, 0.91f), sunIntensity = 0.58f, rim = new Color(1.00f, 0.95f, 0.86f), rimIntensity = 0.35f, roomTint = Color.white, ambientIntensity = 0.80f, lamp = 0f },
-            new Preset { hour = 17.5f, sun = new Color(1.00f, 0.74f, 0.56f), sunIntensity = 0.66f, rim = new Color(1.00f, 0.56f, 0.32f), rimIntensity = 0.70f, roomTint = new Color(1.00f, 0.78f, 0.68f), ambientIntensity = 0.60f, lamp = 0.6f },
+            new Preset { hour = 7f, sun = new Color(1.00f, 0.84f, 0.72f), sunIntensity = 0.70f, rim = new Color(1.00f, 0.72f, 0.50f), rimIntensity = 0.45f, roomTint = new Color(1.00f, 0.90f, 0.84f), ambientIntensity = 0.92f, lamp = 0.25f },
+            new Preset { hour = 10f, sun = new Color(1.00f, 0.96f, 0.91f), sunIntensity = 0.70f, rim = new Color(1.00f, 0.95f, 0.86f), rimIntensity = 0.35f, roomTint = Color.white, ambientIntensity = 1.00f, lamp = 0f },
+            new Preset { hour = 15f, sun = new Color(1.00f, 0.96f, 0.91f), sunIntensity = 0.70f, rim = new Color(1.00f, 0.95f, 0.86f), rimIntensity = 0.35f, roomTint = Color.white, ambientIntensity = 1.00f, lamp = 0f },
+            new Preset { hour = 17.5f, sun = new Color(1.00f, 0.74f, 0.56f), sunIntensity = 0.80f, rim = new Color(1.00f, 0.56f, 0.32f), rimIntensity = 0.70f, roomTint = new Color(1.00f, 0.78f, 0.68f), ambientIntensity = 0.80f, lamp = 0.6f },
             Night(20f),
         };
 
-        static Preset Night(float hour) => new Preset { hour = hour, sun = new Color(1.00f, 0.82f, 0.70f), sunIntensity = 0.60f, rim = new Color(0.55f, 0.66f, 1.00f), rimIntensity = 0.85f, roomTint = new Color(0.42f, 0.36f, 0.52f), ambientIntensity = 0.45f, lamp = 1f };
+        static Preset Night(float hour) => new Preset { hour = hour, sun = new Color(1.00f, 0.82f, 0.70f), sunIntensity = 0.85f, rim = new Color(0.55f, 0.66f, 1.00f), rimIntensity = 0.70f, roomTint = new Color(0.42f, 0.36f, 0.52f), ambientIntensity = 0.55f, lamp = 1f };
 
         // 空を切り替える時刻と、skies の番号。6 面の絵は補間できないので、区切りで切り替える。
         static readonly (float from, int sky)[] SkyHours = { (0f, 1), (5f, 3), (7.5f, 0), (16.5f, 3), (18.25f, 2), (19.25f, 1) };
@@ -52,6 +53,26 @@ namespace SrdCompanion
 
         float nextAt;
         float hourOverride = -1f;
+
+        // アバターの輪郭の光は、MToon のリムの色で出す。窓の側に 2 灯目の Directional Light を置く方法は、採らなかった。MToon は
+        // 明るい側と陰の側を、面の向きのしきい値（_ShadeShift）で分け、部屋着ではしきい値が負なので、真後ろから当てても、
+        // 見る人を向いた胸と袖までまだらに明るくなった。アバターの全部をもう 1 回描くことにもなる。
+        // 幅と強さは、マテリアルの値（AvatarProfile.materials）のままにし、色だけを時刻で変える。
+        readonly List<(Material material, float strength)> rims = new();
+
+        // AvatarBootstrap.AvatarReady から受ける。リムの無いマテリアル（顔など）には足さない。
+        public void SetupAvatar(GameObject avatar)
+        {
+            rims.Clear();
+            foreach (var material in avatar.GetComponentsInChildren<Renderer>(true).SelectMany(r => r.sharedMaterials).Where(m => m != null && m.shader.name == MToon.Utils.ShaderName).Distinct())
+            {
+                var strength = material.GetColor(MToon.Utils.PropRimColor).maxColorComponent;
+                if (strength <= 0f) continue;
+                material.SetFloat(MToon.Utils.PropRimLightingMix, 0f);
+                rims.Add((material, strength));
+            }
+            nextAt = 0f;
+        }
 
         // 確認用に、時刻を固定する。負の値で端末の時刻に戻す。
         public void SetHour(float hour)
@@ -86,8 +107,8 @@ namespace SrdCompanion
 
             sun.color = Color.Lerp(from.sun, to.sun, t);
             sun.intensity = Mathf.Lerp(from.sunIntensity, to.sunIntensity, t);
-            rim.color = Color.Lerp(from.rim, to.rim, t);
-            rim.intensity = Mathf.Lerp(from.rimIntensity, to.rimIntensity, t);
+            var rim = Color.Lerp(from.rim * from.rimIntensity, to.rim * to.rimIntensity, t);
+            foreach (var (material, strength) in rims) material.SetColor(MToon.Utils.PropRimColor, rim * strength);
             RenderSettings.ambientIntensity = Mathf.Lerp(from.ambientIntensity, to.ambientIntensity, t);
             var tint = Color.Lerp(from.roomTint, to.roomTint, t);
             var lamp = Mathf.Lerp(from.lamp, to.lamp, t);
@@ -98,7 +119,7 @@ namespace SrdCompanion
                 room.SetLamp(lamp);
                 room.SetSky(sky);
             }
-            Debug.Log($"[TimeOfDayLight] {hour:F1} 時: sun {sun.color} {sun.intensity:F2}、輪郭 {rim.color} {rim.intensity:F2}、空 {sky}、環境光 {RenderSettings.ambientIntensity:F2}、部屋 {tint}、ランプ {lamp:F2}");
+            Debug.Log($"[TimeOfDayLight] {hour:F1} 時: sun {sun.color} {sun.intensity:F2}、輪郭 {rim}、空 {sky}、環境光 {RenderSettings.ambientIntensity:F2}、部屋 {tint}、ランプ {lamp:F2}");
         }
     }
 }
