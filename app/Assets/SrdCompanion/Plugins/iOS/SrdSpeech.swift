@@ -618,7 +618,8 @@ final class SrdSpeech: @unchecked Sendable {
     // 0 になってから最後に行った操作。音が戻ったら nil にする。メインスレッドだけが触る。
     private var lastZeroAction: String?
 
-    // 0 のサンプルが続くときに試す操作（Item 92）。どれも効果は実機で未確認で、Apple と Sony の文書にも、この状態の回復の方法は無い。
+    // 0 のサンプルが続くときに試す操作（Item 92）。音が戻ったのは 12-5 番だけ（ビルド 699）で、Apple と Sony の文書にも、この状態の
+    // 回復の方法は無い。
     // どれで音が戻るかを、普段の使用のログだけで比べるため、1 回に 1 つだけ実行し、結果を「操作の結果」の行に出す。
     private struct ZeroStep {
         enum Close {
@@ -707,7 +708,8 @@ final class SrdSpeech: @unchecked Sendable {
         ZeroStep(number: "12-2", name: "multiRoute で開く", close: .session, category: (.multiRoute, .default, []), temporary: true),
         ZeroStep(number: "12-3", name: "playAndRecord と measurement で開く", close: .session, category: (.playAndRecord, .measurement, [.defaultToSpeaker])),
         ZeroStep(number: "12-4", name: "playAndRecord と videoRecording で開く", close: .session, category: (.playAndRecord, .videoRecording, [.defaultToSpeaker])),
-        ZeroStep(number: "12-5", name: "playAndRecord と voiceChat で開く", close: .session, category: (.playAndRecord, .voiceChat, [.defaultToSpeaker])),
+        // 音が戻ったあとも voiceChat のままにしないのは、出力が ELF-MN1 から iPad のスピーカーに変わるため。
+        ZeroStep(number: "12-5", name: "playAndRecord と voiceChat で開く", close: .session, category: (.playAndRecord, .voiceChat, [.defaultToSpeaker]), temporary: true),
         ZeroStep(number: "13", name: "mixWithOthers を付けて開く", close: .session, category: (.playAndRecord, .spokenAudio, [.defaultToSpeaker, .mixWithOthers])),
         ZeroStep(number: "14", name: "AVCaptureSession で録音する", close: .session, probe: .capture, temporary: true),
         ZeroStep(number: "15-1", name: "AVAudioRecorder で録音する", close: .session, probe: .recorder, temporary: true),
@@ -718,6 +720,10 @@ final class SrdSpeech: @unchecked Sendable {
             (SrdElfDevice.rewriteVolume(), nil)
         }),
     ]
+    // 音が戻った実績のある操作（ビルド 699）。1 回閉じて開き直すより先に行う。効かなければ、ほかの操作を順に試す。
+    private static let provenStep = zeroSteps.first { $0.number == "12-5" }!
+    // アプリを開くか、挿し直すか、音が戻るたびに、もう一度行う。メインスレッドだけが触る。
+    private var provenStepTried = false
     // 0 番のあとは、progress.start の操作から順に試す。
     private static func zeroStep(at progress: ZeroProgress) -> ZeroStep {
         progress.engineTried ? zeroSteps[1 + (progress.start + progress.tried) % (zeroSteps.count - 1)] : zeroSteps[0]
@@ -1477,8 +1483,8 @@ final class SrdSpeech: @unchecked Sendable {
     // USBAudio で、経路の変更（理由 8）の直後に開始し直したあと、この状態になる（ビルド 573、574、591、644、646、648）。エラーも
     // 通知も来ないので、値で判定する。Apple の文書に、この状態の検出や回復の方法は見つからなかった（Developer Forums の 836510 に
     // 同じ報告がある）。
-    // 0 が続く状態を、アプリだけで戻せたと確認できた回は無い。入力だけを 15〜60 秒閉じても（671）、入力を閉じてからセッションを 15 秒か
-    // 30 秒無効にしても（684）0 のままだったので、まだ試していない操作（zeroSteps）を 1 つずつ試す。
+    // 入力だけを 15〜60 秒閉じても（671）、入力を閉じてからセッションを 15 秒か 30 秒無効にしても（684）0 のままだったが、
+    // voiceChat で開くと戻り、普段の設定に戻しても音が続いた（699）。戻らなければ、ほかの操作（zeroSteps）を 1 つずつ試す。
     // iPad の内蔵マイクに切り替えないのは、利用者が ELF-MN1 の中のキャラクターに向かって話すため（オーナーの決定）。
     private func reopenInputIfZero() {
         guard UIApplication.shared.applicationState == .active, sessionActive, interruption == .none, inputRunning, trial == nil else { return }
@@ -1506,6 +1512,7 @@ final class SrdSpeech: @unchecked Sendable {
             progress.zero = false
             progress.save()
             zeroReopened = false
+            provenStepTried = false
             zeroInputOngoing = false
             zeroRoundFinishedAt = nil
             soundStateLogged = false
@@ -1531,11 +1538,17 @@ final class SrdSpeech: @unchecked Sendable {
         if let connectionID, let zeroConnectionID, connectionID != zeroConnectionID {
             emit("session", "0 のサンプルが続いている間に、USB が挿し直された")
             zeroReopened = false
+            provenStepTried = false
             zeroRoundFinishedAt = nil
         }
         zeroConnectionID = connectionID ?? zeroConnectionID
         // 接続を待たせて開いた入力の結果が出るまで、ほかの操作をしない。
         guard !holdsDisplay else { return }
+        if !provenStepTried, !voiceActive {
+            provenStepTried = true
+            startTrial(Self.provenStep, ZeroProgress.load(), session, now)
+            return
+        }
         if !zeroReopened {
             zeroReopened = true
             lastZeroAction = Self.zeroReopenName
@@ -1557,6 +1570,7 @@ final class SrdSpeech: @unchecked Sendable {
             zeroRoundFinishedAt = finishedAt
             if now - finishedAt >= Self.zeroRoundIntervalSeconds {
                 zeroRoundFinishedAt = nil
+                provenStepTried = false
                 progress.start = (progress.start + 1) % (Self.zeroSteps.count - 1)
                 progress.engineTried = false
                 progress.tried = 0
@@ -1779,6 +1793,7 @@ final class SrdSpeech: @unchecked Sendable {
         case .aborted(let reason):
             result = "途中でやめた（\(reason)）。あとでやり直す"
             trial.progress.save()
+            if trial.step.number == Self.provenStep.number { provenStepTried = false }
         }
         if finished, trial.step.probe != .capture, !usbInput {
             result += "（入力が USBAudio ではないので、比べられない）"
@@ -1870,7 +1885,8 @@ final class SrdSpeech: @unchecked Sendable {
         let defaults = UserDefaults.standard
         if (defaults.string(forKey: Self.lastExitKey) ?? "").hasPrefix(Self.exitPrefix) {
             nextOpenMode = .quiet
-        } else if !progress.zero {
+        } else if !progress.zero || !provenStepTried {
+            // ELF-MN1 への接続を待たせる開き方は、音が戻った実績のある操作が効かなかったときだけ使う。
             let quiet = !defaults.bool(forKey: Self.quietOpenKey)
             defaults.set(quiet, forKey: Self.quietOpenKey)
             nextOpenMode = quiet ? .settled : .normal
@@ -1891,6 +1907,7 @@ final class SrdSpeech: @unchecked Sendable {
     private func beginFirstOpen(_ trigger: String) {
         // 起動の直後にも didBecomeActive が来ることがある。まだ開いていなければ、開き方を切り替えない。
         guard firstOpen == nil || firstOpenDone else { return }
+        provenStepTried = false
         let now = ProcessInfo.processInfo.systemUptime
         firstOpen = (now, nextOpenMode ?? .normal, "\(trigger)、前回離れたとき \(UserDefaults.standard.string(forKey: Self.lastExitKey) ?? "不明")")
         nextOpenMode = nil
