@@ -6,6 +6,9 @@ import os
 import SherpaOnnx
 import UIKit
 
+@_silgen_name("SrdBackchannel_Create") private func srdBackchannelCreate() -> OpaquePointer
+@_silgen_name("SrdBackchannel_Push") private func srdBackchannelPush(_ state: OpaquePointer, _ samples: UnsafePointer<Float>, _ count: Int32) -> Int32
+
 // SpeechAnalyzerListener.cs から呼ぶ。マイクの音声を SpeechPipeline に流し、出来事を 1 件ずつ JSON（NativeEvent）で
 // C# に返す。C# は JsonUtility で読む。
 public typealias SrdSpeechCallback = @convention(c) (UnsafePointer<CChar>?) -> Void
@@ -23,6 +26,8 @@ public typealias SrdSpeechCallback = @convention(c) (UnsafePointer<CChar>?) -> V
 // （volatileRange の変化）。どの出来事にも swiftMs と position を付ける。
 // Item 47 の vadModel（VAD がモデルを読み込んだ結果と設定値）、obsVad（sherpa-onnx の VAD が確定した区間と、
 // 発話区間の開始）、obsVadTime（約 1 秒ごとの推論時間）、vadReset（VAD のリセット）。VAD が返した発話区間の終わりでも区切る。
+// backchannel（利用者が話している間に、うなずきと相槌を返してよい時点。SrdBackchannel.mm。text は、うなずく時点が cue、相槌を打つ時点が、
+// 利用者の声が途切れていれば pause、話していれば speech）。
 // vadStart と vadEnd（VAD が発話区間に入った、出た。C# が返答の再生中の割り込みに使う。text は空）。
 // Item 58 の soundModel、obsSound、obsSoundTime、soundError（SrdSound.swift。SoundAnalysis の speech の confidence）。
 // text は人が読む説明か、認識した文字で、状態を見るのには使わない。final は C# に送らない。
@@ -351,6 +356,8 @@ final class SrdSpeech: @unchecked Sendable {
     // ChatdollKit の値が続けて変わっても、最後の値の VAD が最後に入れ替わる。
     private let vadQueue = DispatchQueue(label: "com.ymat19.srdcompanion.vad")
     private var vad: SherpaOnnxVoiceActivityDetectorWrapper?
+    // Item 94: 相槌とうなずきの時点の検出。vadLock の中で使う。SrdSpeech は shared の 1 つだけなので、解放しない。
+    private let backchannel = srdBackchannelCreate()
     // VAD の通し番号 0 に当たる timeline のフレームと、そこから渡したサンプル数。
     private var vadOriginFrame: Int64?
     private var vadPassed: Int64 = 0
@@ -1710,7 +1717,7 @@ final class SrdSpeech: @unchecked Sendable {
             emit("obsLevel", "\(line)。保持している音声 \(Self.seconds(retainedNow)) 秒")
         }
         if let converted {
-            observeVad(converted.buffer, startFrame: converted.startFrame)
+            observeVad(converted.buffer, startFrame: converted.startFrame, userOnly: soundItem?.outsideReply == true && !inputIsZero)
         }
     }
 
@@ -1791,7 +1798,8 @@ final class SrdSpeech: @unchecked Sendable {
     // Item 47。変換後の音声を VAD に渡し、確定した区間をログに出して、区間の終わりで区切る（finishTurnByVad）。聞き取りを
     // 止めている間も渡す。512 サンプルずつ渡すのは、sherpa-onnx が、1 回の呼び出しに含まれる窓を OR でまとめ、区間の終わりを
     // 呼び出しの末尾から数えるため。
-    private func observeVad(_ buffer: AVAudioPCMBuffer, startFrame: Int64) {
+    // userOnly は、聞き取っていて、返答が鳴っていないか。
+    private func observeVad(_ buffer: AVAudioPCMBuffer, startFrame: Int64, userOnly: Bool) {
         var lines: [(kind: String, text: String)] = []
         var ends: [Double] = []
         vadLock.lock()
@@ -1822,6 +1830,12 @@ final class SrdSpeech: @unchecked Sendable {
         } else {
             vadLock.unlock()
             return
+        }
+        if userOnly {
+            let timing = srdBackchannelPush(backchannel, samples, Int32(count))
+            if timing & 1 != 0 { lines.append(("backchannel", "cue")) }
+            if timing & 2 != 0 { lines.append(("backchannel", "pause")) }
+            if timing & 4 != 0 { lines.append(("backchannel", "speech")) }
         }
         if let reason = vadResetReason {
             vadResetReason = nil

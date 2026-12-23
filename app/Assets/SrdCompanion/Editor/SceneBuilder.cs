@@ -31,6 +31,8 @@ namespace SrdCompanion.Editor
         const string ThemePath = "Assets/SrdCompanion/UI/CompanionTheme.tss";
         const string VoicesPath = "Assets/SrdCompanion/Voices.json";
         const string VoiceSamplesDirectory = "Assets/VoiceSamples";
+        const string InterjectionsPath = "Assets/SrdCompanion/Interjections.json";
+        const string InterjectionsDirectory = "Assets/Interjections";
         const string LipSyncProfilePath = "Packages/com.hecomi.ulipsync/Assets/Profiles/uLipSync-Profile-Sample-Female.asset";
         const string SrdManagerPrefabPath = "Packages/jp.co.sony.srd/Runtime/Prefabs/PortraitSRDisplayManager.prefab";
         // ELF-MN1 の中の部屋（奥と左右の壁、床、スポット）。面のレイヤー、マテリアル、スポットと部屋の光の値は Prefab が持つ
@@ -83,7 +85,7 @@ namespace SrdCompanion.Editor
             var audioSource = avatar.AddComponent<AudioSource>();
             audioSource.playOnAwake = false;
             Set(speechController, ("AudioSource", audioSource));
-            AddLipSync(avatar);
+            var mouth = AddLipSync(avatar);
             avatar.AddComponent<VRMFaceExpressionProxy>();
             avatar.AddComponent<VRMBlink>();
             avatar.AddComponent<FaceBlendShapeSum>();
@@ -109,6 +111,10 @@ namespace SrdCompanion.Editor
                 ("synthesizer", synthesizer),
                 ("voices", voices),
                 ("voiceSamples", VoiceSamples(voices)));
+            var interjections = AddInterjections(avatar, mouth, speechController, synthesizer, voices);
+            Set(screen, ("interjections", interjections));
+            Set(listener, ("interjections", interjections));
+            Set(avatar.AddComponent<WaitingVoice>(), ("dialogProcessor", dialogProcessor), ("contentProcessor", contentProcessor), ("listener", listener), ("voice", interjections));
             var bootstrap = avatar.AddComponent<AvatarBootstrap>();
             Set(bootstrap,
                 ("avatarName", settings.AvatarName),
@@ -118,6 +124,9 @@ namespace SrdCompanion.Editor
                 ("screen", screen));
             var activity = avatar.AddComponent<AvatarActivity>();
             Set(activity, ("profile", settings.Profile));
+            var reactions = avatar.AddComponent<ListeningReactions>();
+            Set(reactions, ("listener", listener), ("dialogProcessor", dialogProcessor), ("activity", activity), ("voice", interjections));
+            UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, reactions.Setup);
             var (routine, doze) = AddRoutine(settings, avatar, aiAvatar, modelController, dialogProcessor, screen, activity);
             Set(screen, ("routine", routine));
             var screenRoom = AddScreenRoom();
@@ -1405,15 +1414,41 @@ namespace SrdCompanion.Editor
 
         // uLipSyncHelper.ConfigureViseme は、実行時には口の形と BlendShape の対応だけを作り、uLipSync 本体と
         // そのイベントのつなぎは Editor でしか作らない（#if UNITY_EDITOR）。同じものをここで作っておく。
-        static void AddLipSync(GameObject avatar)
+        static SrdLipSyncBlendShape AddLipSync(GameObject avatar)
         {
             var profile = AssetDatabase.LoadAssetAtPath<Profile>(LipSyncProfilePath)
                 ?? throw new InvalidOperationException($"uLipSync のプロファイル {LipSyncProfilePath} を読めない");
             var lipSync = avatar.AddComponent<uLipSync.uLipSync>();
             lipSync.profile = profile;
             var blendShape = avatar.AddComponent<SrdLipSyncBlendShape>();
-            UnityEventTools.AddPersistentListener(lipSync.onLipSyncUpdate, blendShape.OnLipSyncUpdate);
             avatar.AddComponent<VRMuLipSyncHelper>();
+            return blendShape;
+        }
+
+        // 相槌と一言（Item 94）の AudioSource と uLipSync。uLipSync は、同じ GameObject の AudioSource の音だけを読むので、返答のもの
+        // とは別の GameObject に置く。口の形は、鳴っている方の値を InterjectionVoice が選んで渡す。
+        static InterjectionVoice AddInterjections(GameObject avatar, SrdLipSyncBlendShape mouth, SpeechController speechController, ReportingSpeechSynthesizer synthesizer, TextAsset voices)
+        {
+            var phrases = AssetDatabase.LoadAssetAtPath<TextAsset>(InterjectionsPath)
+                ?? throw new InvalidOperationException($"相槌と一言の一覧 {InterjectionsPath} を読めない");
+            var names = InterjectionVoice.ClipNames(phrases.text, JsonUtility.FromJson<VoiceSampleList>(voices.text).voices.Select(v => v.id)).ToArray();
+            var clips = names.Select(n => AssetDatabase.LoadAssetAtPath<AudioClip>($"{InterjectionsDirectory}/{n}.wav")).ToArray();
+            var missing = names.Where((n, i) => clips[i] == null).ToArray();
+            if (missing.Length > 0)
+                throw new InvalidOperationException($"相槌と一言の音声 {string.Join("、", missing)} が {InterjectionsDirectory} に無い（素材リポジトリの interjections/ を見る。生成は tools/voice/interjections.py）");
+            var holder = new GameObject(nameof(InterjectionVoice));
+            holder.transform.SetParent(avatar.transform, false);
+            var source = holder.AddComponent<AudioSource>();
+            source.playOnAwake = false;
+            var replyLipSync = avatar.GetComponent<uLipSync.uLipSync>();
+            var lipSync = holder.AddComponent<uLipSync.uLipSync>();
+            lipSync.profile = replyLipSync.profile;
+            var interjections = holder.AddComponent<InterjectionVoice>();
+            Set(interjections, ("phrases", phrases), ("clips", clips), ("source", source), ("speechController", speechController), ("synthesizer", synthesizer), ("lipSync", lipSync), ("mouth", mouth));
+            UnityEventTools.AddPersistentListener(replyLipSync.onLipSyncUpdate, interjections.OnReplyLipSync);
+            UnityEventTools.AddPersistentListener(lipSync.onLipSyncUpdate, interjections.OnInterjectionLipSync);
+            Debug.Log($"[SceneBuilder] 相槌と一言の音声 {clips.Length} 個");
+            return interjections;
         }
 
         // iPad と iPhone の画面は UI Toolkit の UIDocument に、Unity 公式の App UI で描く。PanelSettings のテーマは
@@ -1457,6 +1492,7 @@ namespace SrdCompanion.Editor
         [Serializable]
         sealed class VoiceSample
         {
+            public string id;
             public string sample;
         }
 

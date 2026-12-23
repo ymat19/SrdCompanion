@@ -57,6 +57,8 @@ namespace SrdCompanion
         [SerializeField] TextAsset voices;
         // 試し聞きの音声（素材リポジトリの voices/ から Assets/VoiceSamples に写した物）。Voices.json の sample と名前で引く。
         [SerializeField] AudioClip[] voiceSamples;
+        // スピーカーオフを、相槌と一言（Item 94）にも適用する。
+        [SerializeField] InterjectionVoice interjections;
 
         const string VoicePrefsKey = "SrdCompanion.VoiceId";
         const string VoiceSampleText = "おかえり。今日はどんな一日だった？";
@@ -650,6 +652,7 @@ namespace SrdCompanion
         {
             var lipSync = aiAvatar.GetComponent<uLipSync.uLipSync>();
             if (lipSync != null) lipSync.outputSoundGain = gain;
+            interjections.SetOutputGain(gain);
         }
 
         void ToggleSoundOff()

@@ -100,6 +100,8 @@ namespace SrdCompanion
         }
         readonly List<ReplySentence> replySentences = new();
         const float EchoSentenceKeepSeconds = 1f;
+        // 相槌と一言を、鳴り終わってから、エコーの turn と比べる秒。turn は、無音（0.4 秒）と認識の確定のあとに届く。
+        const float InterjectionKeepSeconds = 3f;
         // 聞こえる遅れに足す余裕の秒（設計書 4.2 の 4）。遅れを測れていない間は、この値だけ。
         const float EchoTailMarginSeconds = 0.5f;
         // 未再生のまま残った文を捨てる秒。
@@ -202,7 +204,22 @@ namespace SrdCompanion
         // OnBargeIn の行に、AIAvatar.OnBargeIn が返答を止めるかを決める値（Mode と DialogProcessor.Status）を出すため。
         AIAvatar aiAvatar;
         bool replyAudioPlaying;
-        bool replyPlaying;
+        // Item 94。相槌と、返答を待つ間の一言を鳴らす。一言が鳴っている間は、返答と同じく、エコーを SpeechAnalyzer に渡さない。
+        [SerializeField] InterjectionVoice interjections;
+        enum Sound { None, Waiting, Reply }
+        Sound sound;
+        // 返答か、返答を待つ間の一言が鳴っている。
+        bool replyPlaying => sound != Sound.None;
+        bool audioOutputStopped;
+
+        // VAD が発話区間の中にある。
+        public bool UserSpeaking => vadStartPosition != null;
+        // AEC が適応し、鳴らした音声のエコーを消せる。
+        public bool EchoCancelled => aecPassesReply;
+        // 相槌か一言を鳴らしてよい（聞き取っていて、ほかの音声が鳴っておらず、アプリの出力が止まっていない）。
+        public bool CanInterject => ShouldListen && !replyPlaying && !interjections.Playing && !audioOutputStopped;
+        // 相槌か一言が鳴っているか、そのエコーが残る間。
+        bool NearInterjection => interjections.Playing || Time.realtimeSinceStartup - interjections.LastEndedAt <= EchoTailSeconds;
 
         bool voiceActive;
 
@@ -212,6 +229,7 @@ namespace SrdCompanion
         {
             var active = previewing
                 || (replyAudio != null && replyAudio.isPlaying)
+                || interjections.Playing
                 || (aiAvatar != null && aiAvatar.DialogProcessor.Status != DialogProcessor.DialogStatus.Idling);
             if (active == voiceActive) return;
             voiceActive = active;
@@ -253,14 +271,38 @@ namespace SrdCompanion
         void WatchReplyAudio()
         {
             var playing = replyAudio != null && replyAudio.isPlaying;
-            if (playing == replyAudioPlaying) return;
-            replyAudioPlaying = playing;
-            var reply = playing && !previewing;
-            Debug.Log($"[SpeechAnalyzerListener] AudioSource の再生が{(playing ? "始まった" : "終わった")}（試し聞き {previewing}、SpeechAnalyzer に渡さない {reply}）");
-            if (reply == replyPlaying) return;
-            replyPlaying = reply;
+            if (playing != replyAudioPlaying)
+            {
+                replyAudioPlaying = playing;
+                Debug.Log($"[SpeechAnalyzerListener] AudioSource の再生が{(playing ? "始まった" : "終わった")}（試し聞き {previewing}、SpeechAnalyzer に渡さない {playing && !previewing}）");
+            }
+            var next = playing ? (previewing ? Sound.None : Sound.Reply)
+                : interjections.Playing && interjections.Waiting ? Sound.Waiting : Sound.None;
+            if (next == sound) return;
+            // 一言から返答に切り替わるときは、一度終わらせる。Swift の replyStart の位置を、返答の文の再生の開始に合わせるため。
+            if (sound != Sound.None) ApplySound(Sound.None);
+            if (next != Sound.None) ApplySound(next);
+        }
+
+        void ApplySound(Sound next)
+        {
+            sound = next;
             var now = Time.realtimeSinceStartup;
-            if (reply)
+            if (next == Sound.Waiting)
+            {
+                // NoteSentence を使わないのは、合成を待っている返答の文（未再生）を消すためである。
+                var phrase = interjections.Current;
+                playingSentence = new ReplySentence
+                {
+                    Text = phrase.text,
+                    Normalized = ReplyEchoMatcher.Normalize(phrase.text),
+                    ClipLength = interjections.CurrentLength,
+                    AddedAt = now,
+                    StartedAt = now
+                };
+                replySentences.Add(playingSentence);
+            }
+            else if (next == Sound.Reply)
             {
                 // 文は 1 つずつ順に鳴る（SpeechController.Say）ので、鳴り始めた時点で未再生の最後の文が、いま鳴る文。先頭にしないのは、
                 // 鳴らなかった文が残っていても、いま鳴る文は最後に足した文だから（NoteSentence が未再生の文を消すので、通常は 1 つだけ）。
@@ -281,9 +323,9 @@ namespace SrdCompanion
                     if (sentence.StartedAt != null) sentence.EndedAt ??= now;
                 }
             }
-            if (reply && replyStartedAt == null) replyStartedAt = now;
+            if (next == Sound.Reply && replyStartedAt == null) replyStartedAt = now;
 #if UNITY_IOS && !UNITY_EDITOR
-            SrdSpeech_SetReplyPlaying(reply ? 1 : 0);
+            SrdSpeech_SetReplyPlaying(next != Sound.None ? 1 : 0);
 #endif
         }
 
@@ -437,7 +479,9 @@ namespace SrdCompanion
                 echoSuppressionLogged = false;
                 return;
             }
-            if (replyPlaying || InEchoTail) utteranceNearReply = true;
+            if (replyPlaying || InEchoTail || NearInterjection) utteranceNearReply = true;
+            // 相槌と一言のエコーでは、割り込まない。
+            if (utteranceNearReply && interjections.IsEcho(text, InterjectionKeepSeconds)) return;
             // Item 36: 返答の再生中に途中経過が出るのは、AEC が適応している間と、VAD の区間で保持した音声を渡し始めたあと（feedingReply）。
             // どちらでもなければ、返答の再生中の途中経過は、この発話より前の音声に対するものなので割り込まない。
             if ((replyPlaying && !aecPassesReply && !feedingReply) || partialBargeInTriggered) return;
@@ -463,7 +507,7 @@ namespace SrdCompanion
                 return;
             }
             // 返答を止める割り込みは、AEC の出力を使う間、warmup のあとに、保留にして確定を待つ。
-            if (replyPlaying && aecPassesReply && AIAvatarStopsReply())
+            if (sound == Sound.Reply && aecPassesReply && AIAvatarStopsReply())
             {
                 var elapsed = replyStartedAt is float started ? Time.realtimeSinceStartup - started : 0f;
                 if (elapsed < AecWarmupSeconds) return;
@@ -471,6 +515,7 @@ namespace SrdCompanion
                 return;
             }
             partialBargeInTriggered = true;
+            interjections.Stop();
             Debug.Log($"[SpeechAnalyzerListener] OnBargeIn を呼んだ: 条件 途中経過のうち返答の文に含まれない文字、判定 止めた。途中経過 {text.Length} 文字、返答の文に含まれた {compared.matched} 文字、含まれなかった {compared.unmatched} 文字、比べた文 {compared.sentences} 文、{compared.matches}、{DescribeReplyTiming()}、VAD の区間の開始 {DescribeVadStart()}、AEC が適応済み {aecPassesReply}、{DescribeDialog()} [位置 {latestPosition:F2} 秒]");
             if (AIAvatarStopsReply()) ReplyStopping?.Invoke();
             OnBargeIn?.Invoke();
@@ -524,7 +569,8 @@ namespace SrdCompanion
             if (!shouldBargeIn) return;
             vadBargeInTriggered = true;
             // OnBargeIn の中で StopChatAsync が Status を変えうるので、呼ぶ前に読む。
-            var stopsReply = AIAvatarStopsReply();
+            // 返答を待つ間の一言は、AIAvatar が返答を止めないときも、利用者の発話で止めるので渡す。
+            var stopsReply = AIAvatarStopsReply() || sound == Sound.Waiting;
             // Item 36: VAD の区間では返答を止めない（AIAvatar.OnBargeIn も ReplyStopping も呼ばない）。キャラの声のエコーも VAD は発話と
             // 判定する（ビルド 602）。保持した音声を SpeechAnalyzer に渡し始め、返答は鳴らし続ける。止めるかは、途中経過のうち、
             // 返答の文に含まれない文字数で決める（CheckPartialBargeIn）。止めない場合に渡さないのは、AIAvatar が返答を止めない
@@ -643,12 +689,13 @@ namespace SrdCompanion
                         // SpeechListenerBase と同じく、録音（発話区間）ごとに 1 回にする。
                         vadStartPosition = e.position;
                         vadBargeInTriggered = false;
-                        if (replyPlaying || InEchoTail) utteranceNearReply = true;
+                        if (replyPlaying || InEchoTail || NearInterjection) utteranceNearReply = true;
                         break;
                     case "aec":
                         aecPassesReply = e.listening;
                         break;
                     case "audioOutput":
+                        audioOutputStopped = !e.listening;
                         // Item 92。止めている間の返答の声は、出力を始めたときに、止めた位置から続きが鳴る。
                         if (e.listening)
                         {
@@ -698,6 +745,9 @@ namespace SrdCompanion
                 case "vadStart":
                     // 同じ位置を obsVad の「開始」の行に出している。
                     break;
+                case "backchannel":
+                    // 1 分に 20〜30 回届く。反応したときに、ListeningReactions がログに出す。
+                    break;
                 case "replyStart":
                     // 文ごとに 1 回届く。値は playingSentence に入れるだけで、ログには出さない。
                     break;
@@ -721,9 +771,14 @@ namespace SrdCompanion
         // （利用者が返答の言葉を繰り返したときに、発話を変えないため）。本文は出さず、文字数だけをログに出す。渡すなら true。
         bool FilterTurn(string text, string runs)
         {
-            var near = utteranceNearReply || replyPlaying || InEchoTail;
+            var near = utteranceNearReply || replyPlaying || InEchoTail || NearInterjection;
             utteranceNearReply = false;
             if (!near || string.IsNullOrEmpty(text)) return true;
+            if (interjections.IsEcho(text, InterjectionKeepSeconds))
+            {
+                Debug.Log($"[SpeechAnalyzerListener] turn の判定: 相槌か一言のエコーとして破棄した。turn {text.Length} 文字 [位置 {latestPosition:F2} 秒]");
+                return false;
+            }
             var compared = CompareWithReply(text, ParseTurnTiming(text, runs));
             var pass = compared.sentences == 0 || compared.unmatched >= BargeInMinTextLength;
             Debug.Log($"[SpeechAnalyzerListener] turn の判定: {(pass ? "渡した" : "エコーとして破棄した")}。{DescribeReplyTiming()}、turn {text.Length} 文字、返答の文に含まれた {compared.matched} 文字、含まれなかった {compared.unmatched} 文字、比べた文 {compared.sentences} 文、{compared.matches} [位置 {latestPosition:F2} 秒]");

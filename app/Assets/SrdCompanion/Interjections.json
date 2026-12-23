@@ -1,0 +1,19 @@
+{
+  "phrases": [
+    { "id": "un", "kind": "listen", "text": "うん。" },
+    { "id": "un2", "kind": "listen", "text": "うん。" },
+    { "id": "unun", "kind": "listen", "text": "うんうん。" },
+    { "id": "hee", "kind": "listen", "text": "へえ。" },
+    { "id": "un", "kind": "acknowledge", "text": "うん。" },
+    { "id": "unun", "kind": "acknowledge", "text": "うんうん。" },
+    { "id": "sokka", "kind": "acknowledgeLong", "text": "そっか。" },
+    { "id": "naruhodo", "kind": "acknowledgeLong", "text": "なるほどね。" },
+    { "id": "nn", "kind": "think", "text": "んー…" },
+    { "id": "eeto", "kind": "think", "text": "えーっと…" },
+    { "id": "ettone", "kind": "think", "text": "えっとね…" },
+    { "id": "soudana", "kind": "think", "text": "そうだなあ…" },
+    { "id": "uunto", "kind": "think", "text": "うーんとね…" },
+    { "id": "matte", "kind": "wait", "text": "ちょっと待ってね。" },
+    { "id": "mousukoshi", "kind": "wait", "text": "もうちょっと待ってね。" }
+  ]
+}

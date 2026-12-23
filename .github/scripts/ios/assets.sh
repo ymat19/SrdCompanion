@@ -21,7 +21,7 @@ case "$1" in
     rm -rf "$work"
     # LFS の実体は大きいので、一覧に書いた物だけを取る。file の種類は、素材リポジトリに .meta と .source があれば一緒に取る。
     GIT_LFS_SKIP_SMUDGE=1 git clone --quiet --depth 1 --filter=blob:none --no-checkout "$ASSETS_REPO" "$work"
-    mapfile -t paths < <(awk '$1 != "file" {print "/" $2}
+    mapfile -t paths < <(awk '$1 == "directory" {print "/" $2 "/"} $1 == "unitypackage" {print "/" $2}
       $1 == "file" {n = split($2, c, "|"); for (i = 1; i <= n; i++) {base = c[i]; sub(/\.[^.\/]*$/, "", base); print "/" c[i]; print "/" c[i] ".meta"; print "/" base ".source"}}' <<< "$list" | sort -u)
     git -C "$work" sparse-checkout set --no-cone "${paths[@]}"
     GIT_LFS_SKIP_SMUDGE=1 git -C "$work" checkout --quiet
@@ -57,6 +57,15 @@ case "$1" in
           cp "$work/$src" "$app/$dest"
           # .meta があれば一緒に写し、guid と取り込みの設定を固定する（無ければ、Unity が取り込みのときに作る）。
           if [ -f "$work/$src.meta" ]; then cp "$work/$src.meta" "$app/$dest.meta"; fi
+          ;;
+        directory)
+          # .meta も含めて、ディレクトリの中のファイルを全部写す。Git LFS で置いた物は扱わない。
+          if [ ! -d "$work/$src" ]; then
+            echo "$src が素材リポジトリに無い" >&2
+            exit 1
+          fi
+          mkdir -p "$app/$dest"
+          cp "$work/$src"/* "$app/$dest/"
           ;;
         unitypackage)
           # unitypackage は GUID ごとのディレクトリに asset・asset.meta・pathname を持つ tar.gz。

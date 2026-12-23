@@ -2,6 +2,7 @@
 # 種類 素材リポジトリのパス app/ の中の写し先
 # file はファイルをそのまま写す（Git LFS で置いた物は実体を取ってから写す）。{avatar} はアバター名に置き換わる。
 # file の写し元は「|」で区切って候補を並べられる。素材リポジトリにある最初の候補を写す。
+# directory は、ディレクトリの中のファイルを全部、そのまま写す。
 # unitypackage は、その中から写し先と同じパス（Assets/…）の物だけを、GUID を保ったまま取り出す。
 # Unity の -importPackage は丸ごとインポートするうえ、-executeMethod と同じ実行ではエクスポートより後にインポートするので、
 # エクスポートの前に Unity の実行が 1 回増える（2026-12-14 の計測で、その実行だけで 94 秒）。要る物だけを写す。
@@ -63,6 +64,8 @@ file voices/048_Ritsuka.wav Assets/VoiceSamples/048_Ritsuka.wav
 file voices/070_Chinatsu.wav Assets/VoiceSamples/070_Chinatsu.wav
 file voices/051_Maki.wav Assets/VoiceSamples/051_Maki.wav
 file voices/067_Miharu.wav Assets/VoiceSamples/067_Miharu.wav
+# 相槌と、返答を待つ間の一言の音声（Item 94）。tools/voice/interjections.py で合成した WAV。名前は「<声の番号>_<Interjections.json の id>」。
+directory interjections Assets/Interjections
 # 観測（Item 47）で VAD が使うモデル。snakers4/silero-vad の v6.2.1 のタグにある src/silero_vad/data/silero_vad.onnx（MIT）。
 # 著作権表示は、素材リポジトリにファイルと一緒に置く。
 file vad/silero_vad.onnx Assets/StreamingAssets/Vad/silero_vad.onnx
