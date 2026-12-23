@@ -10,11 +10,13 @@ pve=$1 vmid=$2 name=$3
 here=$(cd "$(dirname "$0")" && pwd)
 template=debian-13-standard_13.6-1_amd64.tar.zst
 
+# ip6=dhcp にしないのは、別の機器が使用中のアドレスを DHCPv6 サーバーが割り当てると、アドレスの更新のときに avahi が名前の衝突と判断し、
+# <ホスト名>.local でアプリから接続できなくなるため。
 if ! ssh "$pve" pct status "$vmid" >/dev/null 2>&1; then
   ssh "$pve" "pveam list local | grep -q $template || pveam download local $template"
   ssh "$pve" pct create "$vmid" "local:vztmpl/$template" \
     --hostname "$name" --cores 2 --memory 2048 --swap 512 \
-    --rootfs local-lvm:16 --net0 name=eth0,bridge=vmbr0,ip=dhcp,ip6=dhcp \
+    --rootfs local-lvm:16 --net0 name=eth0,bridge=vmbr0,ip=dhcp,ip6=auto \
     --unprivileged 1 --features nesting=1,keyctl=1 --onboot 1 --ostype debian
   ssh "$pve" pct start "$vmid"
 fi
