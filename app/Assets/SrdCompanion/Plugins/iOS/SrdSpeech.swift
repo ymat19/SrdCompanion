@@ -73,9 +73,10 @@ public func SrdSpeech_SetListening(_ listening: Int32) {
 // 返答の音声を再生している間は 1、終わったら 0。SpeechAnalyzerListener が、ChatdollKit の SpeechController が待つ
 // AudioSource.isPlaying の変化で呼ぶ。その間の音声は SpeechAnalyzer に渡さない（VAD には渡す）。その間の入力の音量の最大を、
 // 終わったときにログに出す。
+// 0 は再生していない、1 は返答の文、2 は返答を待つ間の一言（Item 94）。
 @_cdecl("SrdSpeech_SetReplyPlaying")
 public func SrdSpeech_SetReplyPlaying(_ playing: Int32) {
-    SrdSpeech.shared.setReplyPlaying(playing != 0)
+    SrdSpeech.shared.setReplyPlaying(playing != 0, interjection: playing == 2)
 }
 
 // 対話が続いている間（考えている間と、文と文の間を含む）と、AudioSource が鳴っている間は 1、どちらでもなければ 0。
@@ -467,6 +468,20 @@ final class SrdSpeech: @unchecked Sendable {
     // 割り込んだあとは、返答の再生が終わるまでも、新しい音声を SpeechAnalyzer に渡す（bargeInFeeding）。lock の中で触る。
     private var withheldAudio: [(buffer: AVAudioPCMBuffer, startFrame: Int64)] = []
     private var bargeInFeeding = false
+    // Item 94: 返答を待つ間の一言が鳴り始めてから、そのエコーが届き終わるまでの状態。返答と違い、保持した音声は、利用者の声が
+    // 入ったと SrdEcho が答えたときだけ渡す。一言は短く、エコーは鳴り終わったあとも VAD の発話区間の中にあるので、返答の文と同じ
+    // 条件（鳴り終わったときに発話区間の途中なら渡す）では、AEC が適応する前は毎回エコーを渡す。lock の中で触る。
+    private struct Interjection {
+        var start: Double
+        // エコーが届き終わる位置。鳴っている間は nil。
+        var end: Double?
+    }
+    private var interjection: Interjection?
+    // 一言が鳴り終わってから、エコーが届き終わるまでの秒。実機で測った遅れの最大（0.27 秒）に、マイクの音声をまとめて受ける
+    // 0.09 秒と、部屋の響きの分を足した値。
+    private static let interjectionTailSeconds = 0.5
+    // 参照信号と比べられない経路（voice processing）で、利用者の声とみなす発話区間の秒。SpeechAnalyzerListener.BargeInMinDuration と同じ値。
+    private static let interjectionSpeechSeconds = 0.5
     // Item 36（4.4）。文の再生が終わってから、入力の peak が雑音の値に戻るまでの秒を測る。雑音の値は、返答が鳴っていない間（再生の前）の
     // 入力の peak（約 93 ms ごと）の直近 idlePeakCount 個の中央値。文が鳴り終わったら tailSince に時刻を置き、peak が雑音の値の
     // tailReturnRatio 倍（約 3.5 dB）以下になるか、tailGiveUpSeconds 経つか、次の文が始まったら、replyLevel の行で結果を出す。
@@ -1595,6 +1610,7 @@ final class SrdSpeech: @unchecked Sendable {
         // trimRetained が見る VAD の状態。lock と vadLock を同時に取らないよう、先に読む。
         vadLock.lock()
         let vadSpeaking = vad != nil && self.vadSpeaking
+        let vadStarts = self.vadStarts
         vadLock.unlock()
         // Item 36: AEC が適応したあとは、返答の再生中も SpeechAnalyzer に渡す。lock と同時に取らないよう、先に読む。
         let echoPassesReply = echo.passesReply
@@ -1603,6 +1619,7 @@ final class SrdSpeech: @unchecked Sendable {
         // 変換と、渡すか溜めるかを lock の中でまとめて行う。区切りのあとに溜めた音声を新しい解析器に先に渡す処理
         // （startPipeline）と、順番が入れ替わらないようにするため。
         var tailNote: String?
+        var interjectionNote: (user: Bool, text: String)?
         lock.lock()
         lastInputAt = ProcessInfo.processInfo.systemUptime
         let bufferSeconds = Double(buffer.frameLength) / buffer.format.sampleRate
@@ -1653,7 +1670,7 @@ final class SrdSpeech: @unchecked Sendable {
                 peak = max(peak, bufferPeak)
                 if listening {
                     soundItem = (item.buffer, item.startFrame, replyPlayingSince == nil)
-                    if replyPlayingSince != nil, !bargeInFeeding, !echoPassesReply {
+                    if replyPlayingSince != nil || interjection != nil, !bargeInFeeding, !echoPassesReply {
                         // setListening(false) と違い、区切る前の発話は破棄しない。
                         noteWithheld(item)
                         keepWithheldAudio(item)
@@ -1676,6 +1693,9 @@ final class SrdSpeech: @unchecked Sendable {
         } catch {
             feedError = "\(error)"
         }
+        if interjection != nil {
+            interjectionNote = checkInterjection(vadSpeaking: vadSpeaking, vadStarts: vadStarts, closing: false)
+        }
         let note = trimRetained(vadSpeaking: vadSpeaking)
         let retainedNow = retainedSeconds
         logThrottle.setActive(vadSpeaking || replyPlaying)
@@ -1686,6 +1706,9 @@ final class SrdSpeech: @unchecked Sendable {
         positionLock.unlock()
         if let note {
             emit("turnInfo", note)
+        }
+        if let interjectionNote {
+            emitInterjection(interjectionNote)
         }
         if let line = echoNote.line {
             // 値のある行と返答の再生中の行は、いまの書式のまま毎秒出す。それ以外は 10 秒に 1 件にする。
@@ -2048,6 +2071,43 @@ final class SrdSpeech: @unchecked Sendable {
         emit("turnInfo", "返答を止める割り込み: 返答の再生中に渡さなかった音声のうち、\(note)。返答の再生が終わるまでも、新しい音声を渡す")
     }
 
+    // Item 94。lock の中で呼ぶ。一言が鳴っている間と、そのエコーが届き終わるまでに保持した音声を、渡すか破棄するかを決める。
+    // 利用者の声が入っていれば、発話区間の始まりから渡し、以降の音声も渡す。closing は、続けて返答の文が鳴り始めるとき。
+    private func checkInterjection(vadSpeaking: Bool, vadStarts: [Double], closing: Bool) -> (user: Bool, text: String)? {
+        guard let current = interjection else { return nil }
+        let position = timeline.position
+        let ended = closing || current.end.map { position >= $0 } ?? false
+        guard listening, !bargeInFeeding, !echo.passesReply else {
+            if ended {
+                interjection = nil
+            }
+            return nil
+        }
+        let started = vadStarts.first { $0 >= current.start } ?? (vadSpeaking ? vadStarts.last : nil)
+        guard vadSpeaking || ended else { return nil }
+        let judged = echo.userOverInterjection()
+        let user = judged?.user ?? (vadSpeaking && started.map { position - $0 >= Self.interjectionSpeechSeconds } ?? false)
+        let reason = judged?.note ?? "参照信号と比べられないので、VAD の発話区間の長さで決めた"
+        if user {
+            let note = replayWithheld(from: started ?? position)
+            // 続けて返答の文が鳴る場合は、その文のエコーを渡さないよう、割り込みの判定（bargeIn）からやり直す。
+            bargeInFeeding = replyPlayingSince != nil && !closing
+            interjection = nil
+            return (true, "返答を待つ間の一言に、利用者の声が重なった（\(reason)）。\(note)")
+        }
+        guard ended else { return nil }
+        interjection = nil
+        // 続けて返答の文が鳴る場合は、保持した音声を残す。いま話し始めた声が、このあとの割り込みで渡る。
+        if !closing {
+            withheldAudio = []
+        }
+        return started == nil ? nil : (false, "返答を待つ間の一言のエコーだけだったので、保持した音声を渡さない（\(reason)）")
+    }
+
+    private func emitInterjection(_ note: (user: Bool, text: String)) {
+        emit(note.user ? "interjectionUser" : "turnInfo", note.text)
+    }
+
     // lock の中で呼ぶ。from から to までのうち、返答の音声が鳴っていて SpeechAnalyzer に渡さなかった秒。
     // AIAvatarKit の VAD は、cancel_echo で渡されなかった間の音声を無音に数えないので、checkTurn の無音もそれに合わせる。
     private func withheldSeconds(from: Double, to: Double) -> Double {
@@ -2073,12 +2133,14 @@ final class SrdSpeech: @unchecked Sendable {
 
     // 返答の音声を再生している間を、入力の peak の最大を測る区間にする。終わったら、区間の最大と長さを 1 行で出す。
     // しきい値は置かず、値だけを出す。この間の音声を SpeechAnalyzer に渡さない処理は feed にある。
-    func setReplyPlaying(_ value: Bool) {
+    func setReplyPlaying(_ value: Bool, interjection isInterjection: Bool) {
         let now = ProcessInfo.processInfo.systemUptime
         // Item 36: 文を鳴らし終わるときに、VAD が発話区間の中にあるか。lock と vadLock を同時に取らないよう、先に読む（feed と同じ）。
         vadLock.lock()
         let speakingStart = vad != nil && vadSpeaking ? vadStarts.last : nil
+        let vadStarts = self.vadStarts
         vadLock.unlock()
+        var interjectionNote: (user: Bool, text: String)?
         lock.lock()
         let since = replyPlayingSince
         let measured = replyPeak
@@ -2086,6 +2148,9 @@ final class SrdSpeech: @unchecked Sendable {
         var boundaryNote: String?
         var tailNote: String?
         if value, since == nil {
+            // 一言のエコーが届き終わる前に、次の音声が鳴り始めた。
+            let continued = interjection != nil
+            interjectionNote = checkInterjection(vadSpeaking: speakingStart != nil, vadStarts: vadStarts, closing: true)
             if let pending = tailSince {
                 tailNote = "文の再生が終わってから \(Self.seconds(now - pending)) 秒で次の文が始まった。入力の peak は雑音の値に戻る前だった"
                 tailSince = nil
@@ -2095,17 +2160,27 @@ final class SrdSpeech: @unchecked Sendable {
             replyPlayingSince = now
             replyPeak = 0
             replyWithheldSeconds = 0
-            withheldAudio = []
+            if !continued {
+                withheldAudio = []
+            }
             bargeInFeeding = false
+            if isInterjection {
+                interjection = Interjection(start: timeline.position)
+                echo.beginInterjection()
+            }
         } else if !value {
             // Item 36: ChatdollKit の SpeechController.Say は文ごとに鳴らすので、ここは文と文の境目でも呼ばれる。発話区間の途中なら、
             // 保持した音声を、文と文の間の音声より先に渡す。空にするだけだと、次の文の再生中に割り込んだとき、この文の再生中に
             // 話した声を渡せない（あとから渡すと、文と文の間の音声と順番が入れ替わる）。
-            if since != nil, listening, !bargeInFeeding, let speakingStart {
+            if since != nil, interjection == nil, listening, !bargeInFeeding, let speakingStart {
                 boundaryNote = replayWithheld(from: speakingStart)
             }
             replyPlayingSince = nil
-            withheldAudio = []
+            if interjection != nil {
+                interjection?.end = timeline.position + Self.interjectionTailSeconds
+            } else {
+                withheldAudio = []
+            }
             bargeInFeeding = false
             if since != nil, let baseline = noisePeakBaseline {
                 tailSince = now
@@ -2113,6 +2188,9 @@ final class SrdSpeech: @unchecked Sendable {
             }
         }
         lock.unlock()
+        if let interjectionNote {
+            emitInterjection(interjectionNote)
+        }
         if value, since == nil {
             // Item 36（設計書 4.2.1）。返答の文の再生が始まった、Swift の時間軸の位置（position）を C# に渡す。
             emit("replyStart", "")
@@ -2190,6 +2268,7 @@ final class SrdSpeech: @unchecked Sendable {
             // Item 36: 返答の再生中に保持していた音声も、止める前の音声なので、次の発話に混ぜない。
             withheldAudio = []
             bargeInFeeding = false
+            interjection = nil
         }
         let carriedNote = wasListening && !value ? takeCarriedReport("新しい解析器の途中で聞き取りを止めた") : nil
         let discarded = "表示用 \(discardedDisplay) 件、本文用 \(discardedBody) 件 \(discardedBodyChars) 文字（止める前の音声の結果が遅れて届いたもの）、止めたときに区切る前だった発話: 確定 \(droppedBodyChars) 文字・表示 \(droppedShownChars) 文字、解析器が無い間にためていた音声 \(Self.seconds(droppedPendingSeconds)) 秒、解析器に渡して保持していた音声 \(Self.seconds(droppedRetainedSeconds)) 秒、level の最大 \(Int(maxLevelWhileStopped.rounded())) dB"
