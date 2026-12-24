@@ -336,7 +336,27 @@
 }
 
 .companion-tracks {
-    margin-bottom: var(--appui-spacing-200);
+    margin-bottom: var(--appui-spacing-100);
+}
+
+.companion-track {
+    margin-bottom: var(--appui-spacing-100);
+    padding-left: var(--appui-spacing-200);
+    background-color: var(--appui-backgrounds-300);
+}
+
+/* 選んでいる曲（Chill with You の、色の付いたカード）。 */
+.companion-track--current {
+    background-color: var(--appui-accent-100);
+}
+
+.companion-track--current .appui-icon {
+    --unity-image-tint-color: var(--appui-alias-actions-accent-foreground-color-default);
+}
+
+.companion-track--current .appui-listview-item__title,
+.companion-track--current .appui-listview-item__subtitle {
+    color: var(--appui-alias-actions-accent-foreground-color-default);
 }
 
 .companion-sound__titles {

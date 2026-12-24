@@ -1461,7 +1461,7 @@ namespace SrdCompanion
 
         // 音楽と環境音。上に、Spirit City の画面の下のプレーヤー（曲名と作者、前へ、再生と一時停止、次へ、音量）、下に、Chill with You の
         // 「環境」の一覧（丸いアイコンの入切と、音ごとの音量）を、App UI の IconButton、ActionButton、SliderFloat で並べる。曲の一覧は、
-        // Chill with You と同じくプレーヤーのボタンで開き、声の一覧と同じ RadioGroup で選ぶ。
+        // Chill with You の「プレイリスト」（1 曲ずつのカードに、再生のアイコン、曲名、作者）を、App UI の ListViewItem で並べる。
         void OpenAmbience()
         {
             var list = new ScrollView(ScrollViewMode.Vertical) { horizontalScrollerVisibility = ScrollerVisibility.Hidden, verticalScrollerVisibility = ScrollerVisibility.Hidden };
@@ -1476,14 +1476,19 @@ namespace SrdCompanion
             titles.Add(title);
             titles.Add(artist);
             var play = new IconButton("play", ambience.ToggleMusic) { primary = true };
-            var tracks = new RadioGroup();
+            var tracks = new VisualElement();
             tracks.AddToClassList("companion-tracks");
-            foreach (var track in ambience.Tracks)
+            var rows = ambience.Tracks.Select(track =>
             {
-                var radio = new Radio { label = track.title, key = track.id };
-                radio.clickable.clicked += () => ambience.Play(track);
-                tracks.Add(radio);
-            }
+                var row = new ListViewItem { title = track.title, subtitle = track.artist };
+                row.AddToClassList("companion-track");
+                row.optionsButton.style.display = DisplayStyle.None;
+                var state = new Icon { iconName = "play", pickingMode = PickingMode.Ignore };
+                row.leadingContainer.Add(state);
+                row.AddManipulator(new Pressable(() => ambience.Play(track)));
+                tracks.Add(row);
+                return (track, row, state);
+            }).ToArray();
             tracks.style.display = DisplayStyle.None;
             var open = new ActionButton { icon = "playlist", quiet = true, tooltip = "曲の一覧" };
             open.clicked += () =>
@@ -1531,7 +1536,12 @@ namespace SrdCompanion
             {
                 title.text = ambience.CurrentTrack.title;
                 artist.text = ambience.CurrentTrack.artist;
-                tracks.SetValueWithoutNotify(ambience.CurrentTrack.id);
+                foreach (var (track, row, state) in rows)
+                {
+                    var current = track == ambience.CurrentTrack;
+                    row.EnableInClassList("companion-track--current", current);
+                    state.iconName = current && ambience.MusicPlaying ? "equalizer" : "play";
+                }
                 play.icon = ambience.MusicPlaying ? "pause" : "play";
                 play.tooltip = ambience.MusicPlaying ? "一時停止" : "再生";
             }
