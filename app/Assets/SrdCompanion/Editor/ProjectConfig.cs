@@ -37,6 +37,8 @@ namespace SrdCompanion.Editor
             GraphicsSettings.defaultRenderPipeline = null;
             QualitySettings.renderPipeline = null;
             PlayerSettings.SplashScreen.show = false;
+            // オフだと、リリースのビルドで FrameTimingManager の値が 0 になる（FrameRateLog）。
+            PlayerSettings.enableFrameTimingStats = true;
             // ChatdollKit がマイクとカメラの API を参照しているので、用途の文言がないと審査で弾かれる。
             PlayerSettings.iOS.microphoneUsageDescription = "話しかけた声を文字にして、会話に使います。";
             PlayerSettings.iOS.cameraUsageDescription = "カメラに映ったものを会話に使います。";
