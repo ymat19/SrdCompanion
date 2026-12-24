@@ -20,6 +20,7 @@ namespace SrdCompanion
         {
             public LimbIK Ik;
             public Transform Hand;
+            public float Weight;
             public float Velocity;
             public bool Left;
         }
@@ -61,9 +62,12 @@ namespace SrdCompanion
                 var lowest = side.Left ? grounding.HandLeftLowest : grounding.HandRightLowest;
                 // Hips を上げた分は、手も上がっている。
                 var lift = float.IsInfinity(lowest) ? 0f : Mathf.Max(0f, grounding.Floor - (lowest + grounding.HipsLift));
-                side.Ik.solver.IKPositionWeight = Mathf.SmoothDamp(side.Ik.solver.IKPositionWeight, lift > 0f ? 1f : 0f, ref side.Velocity, SmoothTime);
-                if (lift > 0f) side.Ik.solver.IKPosition = side.Hand.position + root.TransformVector(Vector3.up * lift);
-                else if (side.Ik.solver.IKPositionWeight > 0f) side.Ik.solver.IKPosition = side.Hand.position;
+                // Hips を下げたせいで床に入った分。下げる量は少しずつ変わるので、そのまま持ち上げても手首は跳ねない。SmoothTime で遅らせると、
+                // 床に付いた手が、その間だけ床に入る。
+                var lowered = Mathf.Min(lift, Mathf.Max(0f, -grounding.HipsLift));
+                side.Weight = Mathf.SmoothDamp(side.Weight, lift > lowered ? 1f : 0f, ref side.Velocity, SmoothTime);
+                side.Ik.solver.IKPositionWeight = lift > 0f ? 1f : 0f;
+                side.Ik.solver.IKPosition = side.Hand.position + root.TransformVector(Vector3.up * (lowered + (lift - lowered) * side.Weight));
             }
         }
     }

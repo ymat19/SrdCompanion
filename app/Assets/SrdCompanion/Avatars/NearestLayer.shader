@@ -5,8 +5,9 @@ Shader "SrdCompanion/NearestLayer"
 {
     SubShader
     {
-        // 不透明の肌（2000）のあと、MToon の TransparentWithZWrite（2501〜2550）の前に描く。
-        Tags { "Queue" = "Transparent-500" "IgnoreProjector" = "True" }
+        // スカイボックス（2500 のあと）より後に描く。先に描くと、デプスを書いた部分に空が描かれず、布の縁に空が透けない。MToon の
+        // TransparentWithZWrite の服と髪は、これより後に描くよう、IMERIS.json の renderQueueOffset を 1（2502）にしている。
+        Tags { "Queue" = "Transparent-499" "IgnoreProjector" = "True" }
         Pass
         {
             ColorMask 0
