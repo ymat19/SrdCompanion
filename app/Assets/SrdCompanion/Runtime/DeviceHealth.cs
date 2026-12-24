@@ -33,11 +33,16 @@ namespace SrdCompanion
         // 発話区間だけを数えないのは、物音だけの区間が 475 回続いた起動があるため（638）。その区間の近くには、分類器の speech が
         // 0.1 以上の結果が 1 件も無かった。
         const float SpeechConfidence = 0.1f;
-        const float SpeechNearVadSeconds = 10;
+        const float SpeechNearSeconds = 10;
         const int UnrecognizedSpeech = 3;
         const float UnrecognizedWindowSeconds = 300;
-        // 発話区間が無いまま partial が続いた回数は、動いていた起動で最大 4 回だった。
-        const int PartialsWithoutVad = 8;
+        // partial の回数で判断しないのは、1 つの発話の間に何度も来るため。8 回で ng にすると、VAD が検出した発話でも、
+        // 長く話すだけで ng になる。turn ごとに 1〜3 点を付け、合計で判断する。VAD は、物音からの短い認識も、離れた声も検出しないので、
+        // 1 つの短い発話では ng にしない。10 文字以上で speech もある発話は、ほとんどを VAD が検出していたので、1 つで ng にする。
+        const int MissedVoiceLength = 4;
+        const int LongMissedVoiceLength = 10;
+        const int MissedVoicePoints = 3;
+        const float MissedVoiceWindowSeconds = 3600;
         // partial が 3 回以上出たのに区切られなかった発話は、14 日の間に 4 回で、続けては起きていない。
         const int PartialsPerUtterance = 3;
         const float TurnWaitSeconds = 20;
@@ -83,6 +88,8 @@ namespace SrdCompanion
         static readonly Regex SpeechResult = new(@"speech ([0-9.]+)");
         readonly float[] output = new float[256];
         readonly Queue<float> unrecognized = new();
+        // VAD が検出しなかった発話の点数。1 点につき、turn の時刻を 1 つ入れる。
+        readonly Queue<float> missedVoice = new();
         List<Signal> signals;
         Signal microphone;
         AudioSource replyAudio;
@@ -92,8 +99,10 @@ namespace SrdCompanion
         float analyzerWaited;
         bool inputSounded, zeroSeen;
         bool recognized, vadStarted, vadModelMissing, turned, speakerHeard;
-        float lastVadStartAt = float.MinValue, lastPartialAt;
-        int partialsWithoutVad, partials, unfinished;
+        // 前の turn のあとに、VAD が発話区間の開始か終わりを返したか。
+        bool vadSinceTurn;
+        float lastVadStartAt = float.MinValue, lastSpeechAt = float.MinValue, lastPartialAt;
+        int missedVoiceLength, partials, unfinished;
         float? quietDb;
         bool replyFailed;
         int replyWaitCount;
@@ -143,9 +152,11 @@ namespace SrdCompanion
                 microphone,
                 new()
                 {
-                    // SpeechAnalyzer は VAD と別に音声を受け取るので、partial を、VAD が発話を検出するはずだった証拠に使う。
-                    Name = "voiceDetection", GraceSeconds = 0, Detail = route,
-                    Expected = () => partialsWithoutVad >= PartialsWithoutVad,
+                    // SpeechAnalyzer は VAD と別に音声を受け取るので、turn を、VAD が発話を検出するはずだった証拠に使う。
+                    // device-health.py は、「文字」も「モデル」も無い ng を、partial の回数で判断していたビルドの結果とみなす。
+                    Name = "voiceDetection", GraceSeconds = 0,
+                    Detail = next => next != State.Ng ? Route : vadModelMissing ? $"{Route} モデルが無い" : $"{Route} 最後の発話は {missedVoiceLength} 文字",
+                    Expected = () => missedVoice.Count >= MissedVoicePoints,
                     Observed = () => Take(ref vadStarted),
                     Failed = () => vadModelMissing,
                 },
@@ -226,14 +237,19 @@ namespace SrdCompanion
                     vadModelMissing = e.text.StartsWith("ファイルが無い");
                     break;
                 case "vadStart":
-                    vadStarted = true;
-                    partialsWithoutVad = 0;
+                    vadStarted = vadSinceTurn = true;
+                    missedVoice.Clear();
                     if (hearing) lastVadStartAt = now;
                     break;
+                case "vadEnd":
+                    vadSinceTurn = true;
+                    break;
                 case "obsSound":
-                    if (!hearing || now - lastVadStartAt > SpeechNearVadSeconds || e.text.Contains("返答の再生と重なる")) break;
+                    if (!hearing || e.text.Contains("返答の再生と重なる")) break;
                     var speech = SpeechResult.Match(e.text);
                     if (!speech.Success || float.Parse(speech.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture) < SpeechConfidence) break;
+                    lastSpeechAt = now;
+                    if (now - lastVadStartAt > SpeechNearSeconds) break;
                     unrecognized.Enqueue(now);
                     // 1 つの発話区間を、2 回数えない。
                     lastVadStartAt = float.MinValue;
@@ -255,10 +271,16 @@ namespace SrdCompanion
                             undelivered++;
                             undeliveredLength = length;
                         }
+                        if (hearing && !vadSinceTurn && e.text.Length >= MissedVoiceLength)
+                        {
+                            missedVoiceLength = e.text.Length;
+                            var points = now - lastSpeechAt > SpeechNearSeconds ? 1 : missedVoiceLength < LongMissedVoiceLength ? 2 : 3;
+                            for (var i = 0; i < points; i++) missedVoice.Enqueue(now);
+                        }
+                        vadSinceTurn = false;
                         partials = unfinished = 0;
                         break;
                     }
-                    partialsWithoutVad++;
                     partials++;
                     lastPartialAt = now;
                     break;
@@ -291,6 +313,7 @@ namespace SrdCompanion
             var step = Mathf.Min(Time.unscaledDeltaTime, MaxStepSeconds);
             var now = Time.realtimeSinceStartup;
             while (unrecognized.Count > 0 && now - unrecognized.Peek() > UnrecognizedWindowSeconds) unrecognized.Dequeue();
+            while (missedVoice.Count > 0 && now - missedVoice.Peek() > MissedVoiceWindowSeconds) missedVoice.Dequeue();
             // 最後の発言の話し手を毎回見ると、経路が変わっただけで、前の返答を新しい経路の結果として出す。
             foreach (var message in screen.State.Conversation.Skip(messageCount))
             {

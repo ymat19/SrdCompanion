@@ -39,6 +39,8 @@ HEARING = ["voiceDetection", "speechRecognition", "turnEnd"]
 # 音量が小さいときや周囲がうるさいときも ng になる信号（ELF-MN1 の過去のログで、7 回の起動のうち 1 回）。ng でも「動いていない」とせず、
 # 未確認として扱う。アプリの音声が止まった故障は、voiceOutput が検出する。
 WEAK = {"speaker"}
+# 古いビルドが、動いていても ng にすることがある信号と、その理由。
+MISCOUNTED = {"turnDelivery": "物音を発話として数えた", "voiceDetection": "物音か長い発話を数えた"}
 
 # 実機でしか動作が分からないファイルと、動いていれば来る信号。
 FILES = {
@@ -432,8 +434,9 @@ def collect(backend=None):
               "closed": {"background": True, "foreground": False}.get((re.search(r" app=(\w+)", text) or [None, None])[1])} for at, text, _ in health_rows if (m := ALIVE.match(text))]
     for r in rows:
         r["place"] = place(r)
-        # 文字数を出さない古いビルドの「発話の受け渡し」は、会話を始めないのが正しい発話も数える（708 で起きた）。
-        r["weak"] = not r["ok"] and (r["name"] in WEAK or r["name"] == "turnDelivery" and "文字" not in r["detail"])
+        # 文字数を出さない古いビルドの「発話の受け渡し」は、会話を始めないのが正しい発話も数える。「発話の検出」は、物音からの短い認識と、
+        # 検出した長い発話も数える（どちらも 708 で確かめた）。
+        r["weak"] = not r["ok"] and (r["name"] in WEAK or r["name"] in MISCOUNTED and not re.search("文字|モデル", r["detail"]))
     return judge(target_starts, starts, rows, alive, runs, usable, down, startup)
 
 
@@ -533,7 +536,7 @@ def judge(target_starts, starts, rows, alive, runs, usable, down, startup):
                          # 前のビルドで、いまも動いていないのか、動かないときがあっただけなのか。
                          "before_how": "動かなかった" if not any(r["ok"] for r in previous) else "動かないときがあった" if previous[-1]["ok"] else "途中から動いていない"}
         if weak:
-            text = f"動いたと確認できない（ビルド {last['build']}、{last['at'].astimezone():%m-%d %H:%M}）。{'音量が小さいか、周囲がうるさい' if name in WEAK else '物音を発話として数えた'}可能性がある"
+            text = f"動いたと確認できない（ビルド {last['build']}、{last['at'].astimezone():%m-%d %H:%M}）。{'音量が小さいか、周囲がうるさい' if name in WEAK else MISCOUNTED[name]}可能性がある"
         elif last and moved and not last["ok"] and name == "microphone":
             text = f"ELF-MN1 では動いていない（ビルド {last['build']}、{last['detail']}、{last['at'].astimezone():%m-%d %H:%M}）。そのあと、{away['detail']} で音が入った"
         elif last and last not in good:
