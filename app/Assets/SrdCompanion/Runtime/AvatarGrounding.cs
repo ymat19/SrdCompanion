@@ -16,8 +16,10 @@ namespace SrdCompanion
     public sealed class AvatarGrounding : MonoBehaviour
     {
         // 頂点のうち、この割合より多くが足の骨（Foot、Toes）に付いている Renderer を靴とみなす。IMERIS では、靴が 0.48（M_shoes）と
-        // 0.65（Imeris_shoes）、靴下が 0.13、体が 0.05 だった。
+        // 0.65（Imeris_shoes）、靴下が 0.13（Imeris_underwear_stocking）と 0.21（socks）、体が 0.05 だった。
         const float ShoeShare = 0.3f;
+        // ShoeShare 以下で、この割合より多い Renderer を靴下とみなす。靴を履かない服（ルームウェア）では、靴の代わりに靴下を床に合わせる。
+        const float SockShare = 0.1f;
         // 靴の最低点を、床からこの高さ（m）まで上げる。床とちょうど同じ高さにすると、両面描画の靴（IMERIS の靴は MToon の
         // _CullMode 0）の底と床が同じ深度になり、Z ファイティングで点滅しうる（review75h-spirula の指摘）。立つ待機では、靴は
         // 床から 0.1 cm 浮いている。
@@ -62,7 +64,7 @@ namespace SrdCompanion
         // HandGrounding が、手首の IK で持ち上げる量を決めるのに使う。
         public float HandLeftLowest { get; private set; } = float.PositiveInfinity;
         public float HandRightLowest { get; private set; } = float.PositiveInfinity;
-        // いまのフレームで Hips を上げた量と、床の高さ（アバターのルートの座標）。
+        // いまのフレームで Hips を上げた量（靴を履かずに床にいる間は、下げた量が負の値になる）と、床の高さ（アバターのルートの座標）。
         public float HipsLift { get; private set; }
         // 足の IK（FootGrounding）に任せるか（0 か 1）。Hips を上げる量が、床に入る量に追い付くまでの間と、Hips を上げずに足を持ち上げる間は 1。
         public float FootMode { get; private set; }
@@ -80,7 +82,13 @@ namespace SrdCompanion
         Transform hips;
         float loopDrop;
         SkinnedMeshRenderer[] shoes = System.Array.Empty<SkinnedMeshRenderer>();
-        // 靴の頂点ごとに、左足か右足の骨（UpperLeg の下）に付くか。FootGrounding が、足ごとの靴の最低点に使う。
+        SkinnedMeshRenderer[] socks = System.Array.Empty<SkinnedMeshRenderer>();
+        // 靴を履かない間、床に立つか座るアクティビティで Hips を下げる量の上限（靴下の Renderer ごと。ルートの座標）。立つクリップと、床に座る
+        // placement.lift は、靴の底を床に合わせてあり、靴を外すと体が床から浮く。T ポーズで靴下の底が床から離れている高さを、靴の底の厚さとみなす。
+        // 上限を付けないと、両足が床を離れる身振りで、体が床へ引き戻される。
+        readonly Dictionary<SkinnedMeshRenderer, float> soleHeights = new();
+        // 靴の頂点ごとに、左足か右足の骨（UpperLeg の下）に付くか。FootGrounding が、足ごとの靴の最低点に使う。靴下は、足の骨に付く
+        // 頂点だけを左右の足とみなす。膝まで含めると、床に膝をつく姿勢で、箱が膝を収めようとして前へ動く（ShoeReach）。
         readonly System.Collections.Generic.Dictionary<SkinnedMeshRenderer, (bool[] left, bool[] right)> shoeSides = new();
         Part[] parts = System.Array.Empty<Part>();
         int next;
@@ -135,6 +143,7 @@ namespace SrdCompanion
             var leftLeg = animator.GetBoneTransform(HumanBodyBones.LeftUpperLeg);
             var rightLeg = animator.GetBoneTransform(HumanBodyBones.RightUpperLeg);
             var found = new List<SkinnedMeshRenderer>();
+            var foundSocks = new List<SkinnedMeshRenderer>();
             var others = new List<Part>();
             foreach (var renderer in avatar.GetComponentsInChildren<SkinnedMeshRenderer>(true))
             {
@@ -147,6 +156,13 @@ namespace SrdCompanion
                     found.Add(renderer);
                     shoeSides[renderer] = (tops.Select(t => t != null && leftLeg != null && t.IsChildOf(leftLeg)).ToArray(), tops.Select(t => t != null && rightLeg != null && t.IsChildOf(rightLeg)).ToArray());
                     continue;
+                }
+                var onFoot = tops.Select(t => t != null && footBones.Contains(t)).ToArray();
+                if (tops.Length > 0 && onFoot.Count(x => x) > SockShare * tops.Length)
+                {
+                    foundSocks.Add(renderer);
+                    shoeSides[renderer] = (tops.Select((t, i) => onFoot[i] && t.IsChildOf(leftLeg)).ToArray(), tops.Select((t, i) => onFoot[i] && t.IsChildOf(rightLeg)).ToArray());
+                    soleHeights[renderer] = Mathf.Max(0f, renderer.sharedMesh.vertices.Where((_, i) => onFoot[i]).Min(v => v.y));
                 }
                 // VRM のメッシュは、Humanoid の骨に付く。家具（クッション、抱き枕、机と椅子）の骨は Humanoid ではない。
                 if (!renderer.bones.Any(humanBones.Contains)) continue;
@@ -164,6 +180,7 @@ namespace SrdCompanion
                 added.HasHand = added.HandLeft.Any(x => x) || added.HandRight.Any(x => x);
             }
             shoes = found.ToArray();
+            socks = foundSocks.ToArray();
             parts = others.ToArray();
             // 靴と、体と服の Renderer の bounds を、毎フレーム頂点から求める。既定（false）では、rootBone（Hips）の localBounds から
             // 求めるので、game のようにルートを placement の lift で下げ、足を前へ投げ出すと、bounds は床の下の Hips の真下に残り、
@@ -176,6 +193,7 @@ namespace SrdCompanion
             baked = new Mesh();
             Debug.Log($"[AvatarGrounding] 体と服の Renderer: {string.Join("、", parts.Select(b => b.Renderer.name))}");
             Debug.Log($"[AvatarGrounding] 靴の Renderer: {string.Join("、", shoes.Select(s => $"{s.name}（{s.sharedMesh.vertexCount} 頂点）"))}");
+            Debug.Log($"[AvatarGrounding] 靴下の Renderer: {string.Join("、", socks.Select(s => $"{s.name}（底の高さ {soleHeights[s]:F3} m）"))}");
         }
 
         // names の BlendShape が（最後のフレームの重みで）動かす頂点。
@@ -213,6 +231,7 @@ namespace SrdCompanion
             baked.GetVertices(vertices);
             var toRoot = root.worldToLocalMatrix * renderer.transform.localToWorldMatrix;
             var (isLeft, isRight) = shoeSides[renderer];
+            var sock = soleHeights.ContainsKey(renderer);
             var lowest = float.PositiveInfinity;
             for (var i = 0; i < vertices.Count; i++)
             {
@@ -221,7 +240,7 @@ namespace SrdCompanion
                 lowest = Mathf.Min(lowest, y);
                 if (isLeft[i]) left = Mathf.Min(left, y);
                 if (isRight[i]) right = Mathf.Min(right, y);
-                shoeVertices.Add((vertices[i], isLeft[i], isRight[i]));
+                if (!sock || isLeft[i] || isRight[i]) shoeVertices.Add((vertices[i], isLeft[i], isRight[i]));
             }
             return lowest;
         }
@@ -243,6 +262,9 @@ namespace SrdCompanion
                 if (part.HandRight[i]) part.HandRightLowest = Mathf.Min(part.HandRightLowest, y);
             }
         }
+
+        // 床に合わせる履物。着ていない服の靴（表示していない Renderer）は数えない。靴を履いていなければ、靴下。
+        IEnumerable<SkinnedMeshRenderer> Footwear => shoes.Any(Visible) ? shoes.Where(Visible) : socks.Where(Visible);
 
         static bool Visible(SkinnedMeshRenderer renderer) => renderer.enabled && renderer.gameObject.activeInHierarchy;
 
@@ -306,9 +328,12 @@ namespace SrdCompanion
             var shoeLowest = float.PositiveInfinity;
             var (shoeLeft, shoeRight) = (float.PositiveInfinity, float.PositiveInfinity);
             shoeVertices.Clear();
-            // 着ていない服の靴（表示していない Renderer）は数えない。
-            foreach (var renderer in shoes)
-                if (Visible(renderer)) shoeLowest = Mathf.Min(shoeLowest, Lowest(renderer, ref shoeLeft, ref shoeRight));
+            var sole = 0f;
+            foreach (var renderer in Footwear)
+            {
+                shoeLowest = Mathf.Min(shoeLowest, Lowest(renderer, ref shoeLeft, ref shoeRight));
+                if (soleHeights.TryGetValue(renderer, out var height)) sole = height;
+            }
             // 横になるアクティビティの重み。遷移の間は、全部の頂点で求めた量と、脚の頂点で求めた量を、この重みで混ぜる。重みを使わずに
             // Current が替わった 1 フレームで切り替えると、脚以外の頂点が床より下にある姿勢から移るとき（寝落ちゲームから寝る）、HipsLift が
             // 1 フレームで 0.17 m 跳ねた（Item 87 の設計書 7.3 節）。
@@ -365,10 +390,17 @@ namespace SrdCompanion
             var prop = propGrounding != null && loopDrop > 0f ? propGrounding.HipsMode * Mathf.Clamp01(propGrounding.Lowered / root.lossyScale.y / loopDrop) : 0f;
             Transition = changing && lyingWeight <= 0f && prop <= 0f;
             var target = Deficit * (1f - Mathf.Max(prop, Transition ? 1f : 0f));
+            // 椅子、ベッド、クッションに座る姿勢は、体の高さを座面に合わせてあるので、下げない。
+            if (sole > 0f && Deficit <= 0f && activity != null && activity.Ready)
+            {
+                var onFloor = 1f;
+                foreach (var (a, w) in activity.Weights) if (a.seated || a.lying || a.loopDrop > 0f || a.placement is { bed: { enabled: true } }) onFloor -= w;
+                target = -Mathf.Min(sole, legLowest - Floor) * Mathf.Clamp01(onFloor);
+            }
             HipsLift = lyingWeight > 0f ? target : Mathf.MoveTowards(HipsLift, target, 0.6f * Time.deltaTime / root.lossyScale.y);
-            FootMode = lyingWeight <= 0f && Deficit - HipsLift > 0.0005f ? 1f : 0f;
+            FootMode = lyingWeight <= 0f && Floor - legLowest - HipsLift > 0.0005f ? 1f : 0f;
             AfterIkLift = 0f;
-            if (HipsLift > 0f) hips.position += root.TransformVector(Vector3.up * HipsLift);
+            if (HipsLift != 0f) hips.position += root.TransformVector(Vector3.up * HipsLift);
         }
 
         // IK を解いたあとの確認（GroundingAfterIk が呼ぶ）。足の IK で床に上げたあとでも、膝を曲げると膝の頂点が下がることがある
@@ -380,8 +412,7 @@ namespace SrdCompanion
             var started = System.Diagnostics.Stopwatch.GetTimestamp();
             var lowest = float.PositiveInfinity;
             var (left, right) = (float.PositiveInfinity, float.PositiveInfinity);
-            foreach (var renderer in shoes)
-                if (Visible(renderer)) lowest = Mathf.Min(lowest, Lowest(renderer, ref left, ref right));
+            foreach (var renderer in Footwear) lowest = Mathf.Min(lowest, Lowest(renderer, ref left, ref right));
             foreach (var part in parts)
             {
                 // 脚の頂点だけを使うので、脚の頂点が無い Part は測らない。

@@ -60,9 +60,11 @@ namespace SrdCompanion
             if (grounding == null) return;
             var mode = grounding.FootMode;
             var floor = grounding.Floor;
-            var left = float.IsInfinity(grounding.FootLeftLowest) ? 0f : Mathf.Max(0f, floor - grounding.FootLeftLowest);
-            var right = float.IsInfinity(grounding.FootRightLowest) ? 0f : Mathf.Max(0f, floor - grounding.FootRightLowest);
-            var extra = Mathf.Max(0f, grounding.Deficit - Mathf.Max(left, right));
+            // Hips を下げた間（靴を履かずに床にいる間）は、床から離れている高さも数える。数えないと、床に着いていない足まで持ち上げる。
+            var above = grounding.HipsLift < 0f ? float.NegativeInfinity : 0f;
+            var left = float.IsInfinity(grounding.FootLeftLowest) ? 0f : Mathf.Max(above, floor - grounding.FootLeftLowest);
+            var right = float.IsInfinity(grounding.FootRightLowest) ? 0f : Mathf.Max(above, floor - grounding.FootRightLowest);
+            var extra = Mathf.Max(0f, grounding.Deficit - Mathf.Max(0f, left, right));
             foreach (var side in sides)
             {
                 // Hips を上げた分（mode が 1 でない間）は、足も上がっている。
