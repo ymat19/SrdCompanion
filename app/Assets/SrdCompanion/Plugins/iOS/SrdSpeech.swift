@@ -915,11 +915,10 @@ final class SrdSpeech: @unchecked Sendable {
     private static let quietMaxWaitSeconds: TimeInterval = 8
     private let observer = SrdInputObserver()
     // アプリを開いて最初に入力を開く方法。音が 0 に変わる時点は画面の接続とほぼ同時だったが、接続を待っても 0 が減る根拠は無く、
-    // 聞き取りの開始が遅れるので、音が正常に入っている間は待たない。メインスレッドだけが触る。
-    // 0 のサンプルが続いているときは、openModes を順に使う。
+    // 聞き取りの開始が遅れるので、待つ開き方は使わない。0 のサンプルが続いているときも使わないのは、離れている間に音が戻っていても
+    // 待つため。0 が続いているときは、openModes を順に使う。メインスレッドだけが触る。
     private enum OpenMode: String {
         case normal = "待たない"
-        case quiet = "2（画面の接続と経路の変更から 3 秒待って開く）"
         // 音が 0 に変わる時点が、SRD の接続の開始とほぼ同時だった。アプリに戻ったときは、SRD の接続がもう閉じているので、つなぎ直すのを
         // 入力の結果が出るまで待たせる。使用中に閉じないのは、つなぎ直しに失敗すると、USB を挿し直すかアプリを開き直すまで、立体の表示が
         // 戻らないことがあるため（ビルド 566、573、574、591）。
@@ -932,7 +931,8 @@ final class SrdSpeech: @unchecked Sendable {
 
         var holdsDisplay: Bool { self == .withoutConnection || self == .withoutWindow || self == .exit }
     }
-    private static let openModes: [OpenMode] = [.quiet, .withoutConnection, .withoutWindow]
+    // normal を除かないのは、残りの 2 つが、立体の表示が始まるのを遅らせるため。
+    private static let openModes: [OpenMode] = [.normal, .withoutConnection, .withoutWindow]
     // 次に入力を開くときの方法。アプリを離れるときと、起動したときに決める。C# が、アプリに戻った直後の接続の前に読むため。
     private var nextOpenMode: OpenMode?
     // ZeroProgress の zero と同じ値。250 ms ごとに UserDefaults を読まないため。
@@ -946,7 +946,7 @@ final class SrdSpeech: @unchecked Sendable {
     private static let displayHoldMaxSeconds: TimeInterval = 12
     private static let exitDelaySeconds: TimeInterval = 3
     private static let exitPrefix = "18 番の操作で終了"
-    private var firstOpen: (startedAt: TimeInterval, mode: OpenMode, previous: String)?
+    private var firstOpen: (mode: OpenMode, previous: String)?
     private var firstOpenDone = false
     private var routeChangedAt: TimeInterval = 0
     private static let lastExitKey = "SrdSpeech.lastExit"
@@ -1103,7 +1103,6 @@ final class SrdSpeech: @unchecked Sendable {
         stopInputUnitIfNeeded(session, reason)
         guard !waitForUSBInput(session, reason) else { return }
         guard !inputRunning, ProcessInfo.processInfo.systemUptime >= engineHoldUntil else { return }
-        guard !waitsForDisplay(session) else { return }
         repairCategoryIfChanged(session, reason)
         var node = engine.inputNode
         node.removeTap(onBus: 0)
@@ -1487,7 +1486,7 @@ final class SrdSpeech: @unchecked Sendable {
         let sounds = zeroInputSeconds == 0 && now - lastInputAt < 1
         lock.unlock()
         // 入力を開かないのが正しい間は、数えない。
-        let waits = UIApplication.shared.applicationState != .active || interruption != .none || audioIdle || trial != nil || waitsForDisplay(session)
+        let waits = UIApplication.shared.applicationState != .active || interruption != .none || audioIdle || trial != nil
         if sounds || waits {
             preferredEngineSoundAt = now
             return
@@ -2025,9 +2024,7 @@ final class SrdSpeech: @unchecked Sendable {
     // アプリを開いて最初に入力を開く方法を決める。メインスレッドで呼ぶ。
     private func chooseOpenMode() {
         var progress = ZeroProgress.load()
-        if (UserDefaults.standard.string(forKey: Self.lastExitKey) ?? "").hasPrefix(Self.exitPrefix) {
-            nextOpenMode = .quiet
-        } else if !progress.zero || !provenStepTried {
+        if !progress.zero || !provenStepTried {
             // ELF-MN1 への接続を待たせる開き方は、音が戻った実績のある操作が効かなかったときだけ使う。
             nextOpenMode = .normal
         } else if progress.opened >= Self.openModes.count, progress.roundFinished, !progress.exited {
@@ -2048,18 +2045,11 @@ final class SrdSpeech: @unchecked Sendable {
         // 起動の直後にも didBecomeActive が来ることがある。まだ開いていなければ、開き方を切り替えない。
         guard firstOpen == nil || firstOpenDone else { return }
         resetProvenStep()
-        let now = ProcessInfo.processInfo.systemUptime
-        firstOpen = (now, nextOpenMode ?? .normal, "\(trigger)、前回離れたとき \(UserDefaults.standard.string(forKey: Self.lastExitKey) ?? "不明")")
+        firstOpen = (nextOpenMode ?? .normal, "\(trigger)、前回離れたとき \(UserDefaults.standard.string(forKey: Self.lastExitKey) ?? "不明")")
         nextOpenMode = nil
         firstOpenDone = false
-        routeChangedAt = now
+        routeChangedAt = ProcessInfo.processInfo.systemUptime
         clearZeroInput()
-    }
-
-    private func waitsForDisplay(_ session: AVAudioSession) -> Bool {
-        guard let firstOpen, firstOpen.mode == .quiet, !firstOpenDone, Self.usbAudioAvailable(session) else { return false }
-        let now = ProcessInfo.processInfo.systemUptime
-        return now - firstOpen.startedAt < Self.quietMaxWaitSeconds && !isQuiet(now, for: Self.quietSeconds)
     }
 
     // USB の機器を短い間隔で止めて開き直すと無音になる、という報告がある（https://github.com/ilmimris/usb-audio-guard）。
