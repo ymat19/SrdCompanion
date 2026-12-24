@@ -120,6 +120,12 @@ RESEARCH_DEADLINE_SEC = 14
 RESEARCH_FUNCTION = "web_research"
 # 調べ物の身振りのタグ。backend/character.md は前置きに付けるよう指示しているが、Claude が付けないことがある。
 RESEARCH_TAG = "[anim:research]"
+# 調べ終えたツールの結果に足す文。調べる前の一言は、Claude が書くか、書かなければ api の web_research が話す（server.py）。
+# api が話した文は Claude の会話に残らないので、知らせないと、Claude は調べたあとに自分で一言を書くことがある。
+# character.md と proactive_news.md の指示だけでは、調べる前に書かなかった回をこれで防げない。
+PREAMBLE_SPOKEN = ("調べる前の一言は、利用者にもう聞こえている（あなたが書かなかった場合は、アプリが代わりに話した）。"
+                   "調べる前の一言を繰り返したり言い換えたりせず、分かった内容から話し始める。")
+RESEARCH_TOOL_MATCHER = "WebSearch|WebFetch|mcp__exa__web_search_exa"
 # answer が、調べ始めたときに文字列の代わりに返す値。
 RESEARCHING = object()
 # character.md が返答に入れさせる表情と身振りのタグ。読み上げられないので、前置きを書いたかの判定では文に数えない。
@@ -265,6 +271,9 @@ async def connect(system: str, model: str, resume: str | None = None, persist: b
         logger.info("research: failed %s: %s", hook_input.get("tool_name"), error[:80])
         return {}
 
+    async def note_preamble(hook_input, tool_use_id, context) -> dict:
+        return {"hookSpecificOutput": {"hookEventName": hook_input["hook_event_name"], "additionalContext": PREAMBLE_SPOKEN}}
+
     # resume があれば、そのセッションの続きにする。persist なら、保存する新しいセッション（ID は Claude Code が付ける）、
     # どちらも無ければ保存しない（起動時の確認）。
     if resume:
@@ -288,7 +297,9 @@ async def connect(system: str, model: str, resume: str | None = None, persist: b
         hooks={
             "PreToolUse": [HookMatcher(matcher="Bash", hooks=[guard_memory_bash]),
                            *([HookMatcher(hooks=[limit_research])] if research_mode else [])],
-            **({"PostToolUseFailure": [HookMatcher(hooks=[log_failure])]} if research_mode else {}),
+            **({"PostToolUse": [HookMatcher(matcher=RESEARCH_TOOL_MATCHER, hooks=[note_preamble])],
+                "PostToolUseFailure": [HookMatcher(hooks=[log_failure]),
+                                       HookMatcher(matcher=RESEARCH_TOOL_MATCHER, hooks=[note_preamble])]} if research_mode else {}),
         },
         include_partial_messages=True,
         verbatim_prompts=True,
