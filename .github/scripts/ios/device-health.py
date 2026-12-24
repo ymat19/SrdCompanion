@@ -12,7 +12,7 @@
 
 --backend には、アプリが接続するバックエンドの URL を渡す。オーナーが話す前に、応答しないことを検出する。
 """
-import argparse, concurrent.futures, datetime, fnmatch, http.client, json, os, pathlib, re, shutil, socket, subprocess, sys, tempfile, time, urllib.error, urllib.parse, urllib.request
+import argparse, concurrent.futures, datetime, fnmatch, http.client, json, os, pathlib, re, shutil, socket, struct, subprocess, sys, tempfile, time, urllib.error, urllib.parse, urllib.request
 
 ROOT = pathlib.Path(__file__).resolve().parents[3]
 SELF = ".github/scripts/ios/device-health.py"
@@ -333,18 +333,53 @@ def backend_changes(since):
     return git("log", "origin/main", f"--since={since.isoformat()}", "--format=%h %s", "--", "backend").splitlines()
 
 
+def last_address(host, port=None):
+    """port があれば、host の IPv4 アドレスを引いて保存する。無ければ、前に保存したアドレスを返す。"""
+    path = pathlib.Path(git("rev-parse", "--path-format=absolute", "--git-common-dir").strip()) / "device-health" / "backend.json"
+    try:
+        if port:
+            path.parent.mkdir(exist_ok=True)
+            replace(path, {host: socket.getaddrinfo(host, port, socket.AF_INET)[0][4][0]})
+        return json.loads(path.read_text())[host]
+    except (OSError, ValueError, LookupError, TypeError):
+        return None
+
+
+def keeps_name(host, address):
+    """address のホストが、いまも host の名前に答えるか。mDNS の問い合わせを、そのホストに直接送る。
+
+    getaddrinfo をやり直すだけにしないのは、avahi が、1 度失敗した名前をしばらく「無い」と返し続け、リトライがすべて失敗するため。"""
+    query = struct.pack(">6H", 0, 0, 1, 0, 0, 0) + b"".join(bytes([len(x)]) + x.encode() for x in host.split(".")) + struct.pack(">B2H", 0, 1, 1)
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        s.settimeout(1)
+        for _ in range(3):
+            try:
+                s.sendto(query, (address, 5353))
+                answer, (sender, _) = s.recvfrom(9000)
+            except OSError:
+                continue
+            if sender == address and len(answer) >= 12 and struct.unpack(">6H", answer[:12])[3]:
+                return True
+    return False
+
+
 def backend_state(url):
     """バックエンドがいま返答できないことを示す文と、起動時の確認で失敗した項目を返す。どちらも、無ければ None。
 
     ホストの中から調べないのは、名前だけが消えた障害（2026-12-24）が見えないため。/health の status で判断しないのは、起動時の確認の
-    結果が残り、そのあと返答が動いていても error のままになるため。いまの状態は、応答と、relay に接続できるかだけに出る。"""
+    結果が残り、そのあと返答が動いていても error のままになるため。いまの状態は、応答と、relay に接続できるかだけに出る。
+
+    このマシンで名前が引けないだけなら障害としない。ホストが前と同じ名前に答えるかを直接確かめ、答えればアドレスで接続する。"""
     if not url:
         return None, None
+    target, address = urllib.parse.urlsplit(url), None
     until = time.monotonic() + BACKEND_SECONDS
     while True:
         try:
             with urllib.request.urlopen(url.rstrip("/") + "/health", timeout=5) as response:
                 answer = json.load(response)
+            if not address:
+                last_address(target.hostname, target.port or target.scheme)
             # 値には例外の内容が入ることがあるので、名前だけを出す。
             failed = [k for k, v in answer.items() if k not in ("status", "revision") and v not in ("ok", "disabled", "checking")]
             if answer["app_token"] != "ok":
@@ -359,6 +394,9 @@ def backend_state(url):
             down = UNABLE.format(f"/health の応答を読めない（{type(e).__name__}）")
         except OSError as e:
             cause = getattr(e, "reason", e)
+            if isinstance(cause, socket.gaierror) and not address and (address := last_address(target.hostname)) and keeps_name(target.hostname, address):
+                url = target._replace(netloc=f"{address}:{target.port}" if target.port else address).geturl()
+                continue
             down = UNREACHABLE.format("ホストの名前が見つからない" if isinstance(cause, socket.gaierror) else type(cause).__name__)
         if time.monotonic() >= until:
             return down, None
@@ -681,21 +719,21 @@ def delivery(at, runs):
 
 
 def read_state(path):
-    """知らせた問題（時刻と、SrdDev に渡せたか）と、続けて失敗した回数。壊れたファイルで見張りが止まり続けないよう、読めなければ空とする。"""
+    """知らせた問題（時刻と、SrdDev に渡せたか）と、続けて失敗した回数と、前の回でバックエンドに接続できなかったか。壊れたファイルで見張りが止まり続けないよう、読めなければ空とする。"""
     try:
         state = json.loads(path.read_text())
-        return {k: (datetime.datetime.fromisoformat(at).astimezone(), delivered is True) for k, (at, delivered) in state["told"].items() if k.split()[0] in REMIND}, int(state["failures"])
+        return {k: (datetime.datetime.fromisoformat(at).astimezone(), delivered is True) for k, (at, delivered) in state["told"].items() if k.split()[0] in REMIND}, int(state["failures"]), state.get("unreachable") is True
     except (OSError, ValueError, AttributeError, TypeError, LookupError):
-        return {}, 0
+        return {}, 0, False
 
 
 def wake(path, backend):
     path = pathlib.Path(path)
     now = datetime.datetime.now(datetime.timezone.utc)
-    told, failures = read_state(path)
+    told, failures, unreachable = read_state(path)
 
     def save(failures):
-        replace(path, {"told": {k: [at.isoformat(), delivered] for k, (at, delivered) in told.items()}, "failures": failures, "last": now.isoformat()})
+        replace(path, {"told": {k: [at.isoformat(), delivered] for k, (at, delivered) in told.items()}, "failures": failures, "unreachable": unreachable, "last": now.isoformat()})
 
     # 先に失敗を数えて保存する。precheck の制限時間で止められると、あとの処理が実行されないため。
     failures += 1
@@ -738,6 +776,11 @@ def wake(path, backend):
         current += [f"pending {result['available']}"] * bool(result["pending"]) + [f"deploy {result['available']}"] * bool(result["stuck"])
         text = f"{result['text']}\n{result['line']}"
         told = {k: v for k, v in told.items() if k in current}
+    # このマシンのネットワークが数十秒だけ切れることがある（2026-12-24）ので、次の回でも接続できないときに知らせる。
+    before, unreachable = unreachable, UNREACHABLE.split("{}")[0] in text
+    if unreachable and not before:
+        current = [k for k in current if k != "broken backend"]
+        text += "\n接続できないのは、この回が最初。次の回でも接続できなければ知らせる"
     # 渡せなかった知らせは、1 回の依頼にまとめる。
     due = [k for k in current if is_due(k)]
     due += [k for k in current if due and k not in due and waiting.get(k) is False]
