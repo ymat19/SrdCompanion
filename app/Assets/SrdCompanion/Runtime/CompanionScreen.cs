@@ -1432,7 +1432,8 @@ namespace SrdCompanion
         }
 
         // 音楽と環境音。上に、Spirit City の画面の下のプレーヤー（曲名と作者、前へ、再生と一時停止、次へ、音量）、下に、Chill with You の
-        // 「環境」の一覧（丸いアイコンの入切と、音ごとの音量）を、App UI の IconButton、ActionButton、SliderFloat で並べる。
+        // 「環境」の一覧（丸いアイコンの入切と、音ごとの音量）を、App UI の IconButton、ActionButton、SliderFloat で並べる。曲の一覧は、
+        // Chill with You と同じくプレーヤーのボタンで開き、声の一覧と同じ RadioGroup で選ぶ。
         void OpenAmbience()
         {
             var list = new ScrollView(ScrollViewMode.Vertical) { horizontalScrollerVisibility = ScrollerVisibility.Hidden, verticalScrollerVisibility = ScrollerVisibility.Hidden };
@@ -1447,6 +1448,22 @@ namespace SrdCompanion
             titles.Add(title);
             titles.Add(artist);
             var play = new IconButton("play", ambience.ToggleMusic) { primary = true };
+            var tracks = new RadioGroup();
+            tracks.AddToClassList("companion-tracks");
+            foreach (var track in ambience.Tracks)
+            {
+                var radio = new Radio { label = track.title, key = track.id };
+                radio.clickable.clicked += () => ambience.Play(track);
+                tracks.Add(radio);
+            }
+            tracks.style.display = DisplayStyle.None;
+            var open = new ActionButton { icon = "playlist", quiet = true, tooltip = "曲の一覧" };
+            open.clicked += () =>
+            {
+                open.selected = !open.selected;
+                tracks.style.display = open.selected ? DisplayStyle.Flex : DisplayStyle.None;
+            };
+            player.Add(open);
             player.Add(titles);
             player.Add(new IconButton("skip-back", () => ambience.Skip(-1)) { quiet = true, tooltip = "前の曲" });
             player.Add(play);
@@ -1457,6 +1474,7 @@ namespace SrdCompanion
             volume.Add(new Icon { iconName = "speaker-high" });
             volume.Add(VolumeSlider(ambience.MusicVolume, ambience.SetMusicVolume));
             list.Add(volume);
+            list.Add(tracks);
             list.Add(new Divider());
 
             foreach (var sound in ambience.Sounds)
@@ -1485,6 +1503,7 @@ namespace SrdCompanion
             {
                 title.text = ambience.CurrentTrack.title;
                 artist.text = ambience.CurrentTrack.artist;
+                tracks.SetValueWithoutNotify(ambience.CurrentTrack.id);
                 play.icon = ambience.MusicPlaying ? "pause" : "play";
                 play.tooltip = ambience.MusicPlaying ? "一時停止" : "再生";
             }

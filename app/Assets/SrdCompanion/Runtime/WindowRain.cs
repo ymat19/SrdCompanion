@@ -5,7 +5,7 @@ namespace SrdCompanion
     // 窓の外の雨（Spirit City の、雨の音と窓の雨の連動に倣う）。雨粒は Unity の ParticleSystem、空を曇らせる霧は、空の手前の半透明の板で描く。
     public sealed class WindowRain : MonoBehaviour
     {
-        const float FadeSeconds = 3f;
+        public const float FadeSeconds = 3f;
         // 雨の量が 1 のときの、1 秒に落とす雨粒の数。
         const float DropsPerSecond = 2200f;
         // 霧は、空の雲の形が少し残る濃さにする。色は、昼の雨雲と、夜の空に合わせる。

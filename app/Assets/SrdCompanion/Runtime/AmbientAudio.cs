@@ -65,11 +65,12 @@ namespace SrdCompanion
         }
 
         const string PrefsKey = "SrdCompanion.Ambience";
-        const float DefaultVolume = 0.7f;
-        // 素材（-23 LUFS）の AudioSource.volume の、音量が最大のときの値と、重ねた音の合計の上限。AEC3 v2.1 と silero-vad v6.2.1 に、実機のエコーの
-        // 遅れとゲインを当てたシミュレーションで、この値なら、ふだんの声（-38 dBFS）を VAD が検出する割合は、音楽なしの 0.59 に対して
-        // 0.57〜0.59 だった。小さい声（-46 dBFS）は、音楽なしの 0.34 に対して 0.26〜0.35 で、曲によって下がる。
-        const float MaxGain = 0.56f;
+        const float DefaultVolume = 0.65f;
+        // 素材（-23 LUFS）の AudioSource.volume の、音量が最大のときの値と、重ねた音の合計の上限。silero-vad v6.2.1 のシミュレーション（実機のエコーの
+        // 遅れとゲイン、27 音、11 発話）で、AEC3 の出力を使う間の、ふだんの声（-38 dBFS）の検出が 0.5 秒を超えて遅れない最大の値。0.56 では、
+        // 297 のうち 1 つが 2.2 秒遅れた。DefaultVolume は、AEC3 の出力を使い始める前の、小さい声（-46 dBFS）の検出の遅れが、音楽なしに
+        // 近い値（遅れる割合は、音楽なしが 9%、この値が 11%、0.274 では 16%）。
+        const float MaxGain = 0.45f;
         // 話している間の倍率（約 -12 dB）と、下げる秒、戻す秒。
         const float DuckedGain = 0.25f;
         const float DuckSeconds = 0.15f;
@@ -91,6 +92,7 @@ namespace SrdCompanion
         [SerializeField] SpeechAnalyzerListener listener;
         [SerializeField] CompanionScreen screen;
         [SerializeField] AvatarActivity activity;
+        [SerializeField] TimeOfDayLight daylight;
 
         Catalog items;
         Setting setting;
@@ -106,6 +108,7 @@ namespace SrdCompanion
         // 曲か、再生と一時停止が変わった。
         public event Action MusicChanged;
 
+        public IReadOnlyList<Track> Tracks => items.music;
         public IReadOnlyList<Sound> Sounds => items.sounds;
         public Track CurrentTrack => items.music[TrackIndex];
         public bool MusicPlaying => setting.playing;
@@ -204,9 +207,18 @@ namespace SrdCompanion
         }
 
         // 曲を offset だけ進める。最後の次は最初に戻る。
-        public void Skip(int offset)
+        public void Skip(int offset) => Change(items.music[(TrackIndex + offset + items.music.Length) % items.music.Length]);
+
+        // 一覧から選んだ曲を、最初から再生する。
+        public void Play(Track track)
         {
-            setting.track = items.music[(TrackIndex + offset + items.music.Length) % items.music.Length].id;
+            setting.playing = true;
+            Change(track);
+        }
+
+        void Change(Track track)
+        {
+            setting.track = track.id;
             music.Source.Stop();
             music.Source.clip = Clip(setting.track);
             music.Position = 0f;
@@ -236,6 +248,7 @@ namespace SrdCompanion
             var amount = items.sounds.Where(IsOn).Select(s => s.rain).DefaultIfEmpty(0f).Max();
             // 端末の画面の部屋（無効の間もある）と ELF-MN1 の部屋の両方に降らせる。
             foreach (var rain in FindObjectsByType<WindowRain>(FindObjectsInactive.Include, FindObjectsSortMode.None)) rain.SetAmount(amount);
+            daylight.SetRain(amount);
         }
 
         static float GainOf(float volume) => volume * volume * MaxGain;

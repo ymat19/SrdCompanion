@@ -335,7 +335,12 @@
     margin-bottom: var(--appui-spacing-200);
 }
 
+.companion-tracks {
+    margin-bottom: var(--appui-spacing-200);
+}
+
 .companion-sound__titles {
+    margin-left: var(--appui-spacing-200);
     flex-grow: 1;
     flex-shrink: 1;
 }

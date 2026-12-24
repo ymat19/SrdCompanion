@@ -140,6 +140,7 @@ namespace SrdCompanion.Editor
             Set(screen, ("routine", routine));
             var screenRoom = AddScreenRoom();
             var (srdManager, srdSwitch, fit, seatParts) = AddSpatialRealityDisplay(camera, settings, activity, screenRoom);
+            Set(ambience, ("daylight", UnityEngine.Object.FindFirstObjectByType<TimeOfDayLight>() ?? throw new InvalidOperationException("TimeOfDayLight が無い")));
             // 利用者の発話が無い間に、自分から話す（Item 79）。値は ProactiveSpeech の既定値。ELF-MN1 に接続している間は、
             // srdManager の顔の追跡で人がいるかを検出する。
             var proactive = avatar.AddComponent<ProactiveSpeech>();

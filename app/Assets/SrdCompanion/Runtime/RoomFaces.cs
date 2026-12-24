@@ -357,6 +357,7 @@ namespace SrdCompanion
         readonly System.Collections.Generic.List<Transform> furniture = new();
         Light lamp;
         float lampLevel;
+        float dayLevel = 1f;
 
         // sun の色に強さを掛けた値。
         Color sunlight = Color.black;
@@ -373,12 +374,13 @@ namespace SrdCompanion
             ApplyAmbient();
         }
 
-        // 夜のランプの強さ（0〜1）。
-        public void SetLamp(float level)
+        // 夜のランプの強さ（0〜1）と、昼の光に掛ける強さ（雨の日は下げる）。
+        public void SetLamp(float level, float day)
         {
             lampLevel = level;
+            dayLevel = day;
             ApplyLamp();
-            if (daylight != null) daylight.intensity = (1f - level) * DaylightIntensity;
+            if (daylight != null) daylight.intensity = (1f - level) * day * DaylightIntensity;
             LightShade();
         }
 
@@ -492,7 +494,7 @@ namespace SrdCompanion
                 daylight.cullingMask = 1 << transform.Find("Back").gameObject.layer;
             }
             daylight.transform.position = cabin.TransformPoint(DaylightPosition);
-            daylight.intensity = (1f - lampLevel) * DaylightIntensity;
+            daylight.intensity = (1f - lampLevel) * dayLevel * DaylightIntensity;
         }
 
         // 床の環境光。壁の暖かい白の色を、シーンの既定の環境光（Skybox）の明るさにそろえる。

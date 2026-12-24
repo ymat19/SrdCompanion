@@ -51,7 +51,15 @@ namespace SrdCompanion
         // 部屋の面と家具の環境光は、時刻が変わるたびではなく、値が目に見えて変わる間隔で書き直す。
         const float UpdateIntervalSeconds = 30f;
 
+        // 雨の日の、昼の部屋とアバターの光に掛ける色と強さ（Spirit City は、雨の音を足すと、窓の空と一緒に部屋も暗くなる）。
+        // 夜は、部屋の灯りで照らしているので変えない。アバターは部屋より明るく残す。
+        static readonly Color RainTint = new Color(0.74f, 0.80f, 0.90f);
+        const float RainSun = 0.82f, RainAmbient = 0.72f, RainDaylight = 0.45f;
+        // 雨のフェードの間も、部屋の面の環境光は、見て分かる段階ごとにだけ書き直す。
+        const float RainStep = 0.08f;
+
         float nextAt;
+        float rainTarget, rain, appliedRain;
         float hourOverride = -1f;
 
         // アバターの輪郭の光は、MToon のリムの色で出す。窓の側に 2 灯目の Directional Light を置く方法は、採らなかった。MToon は
@@ -81,8 +89,13 @@ namespace SrdCompanion
             nextAt = 0f;
         }
 
+        // 窓の外の雨の量（0〜1）。弱い雨でも曇る。
+        public void SetRain(float amount) => rainTarget = amount > 0f ? Mathf.Lerp(0.5f, 1f, amount) : 0f;
+
         void Update()
         {
+            rain = Mathf.MoveTowards(rain, rainTarget, Time.deltaTime / WindowRain.FadeSeconds);
+            if (rain != appliedRain && (rain == rainTarget || Mathf.Abs(rain - appliedRain) >= RainStep)) nextAt = 0f;
             if (Time.unscaledTime < nextAt) return;
             nextAt = Time.unscaledTime + UpdateIntervalSeconds;
             var now = System.DateTime.Now;
@@ -101,25 +114,29 @@ namespace SrdCompanion
             if (elapsed < 0f) elapsed += 24f;
             var t = Mathf.SmoothStep(0f, 1f, elapsed / span);
 
+            appliedRain = rain;
+            var lamp = Mathf.Lerp(from.lamp, to.lamp, t);
+            var overcast = rain * (1f - lamp);
+
             var sky = 0;
             foreach (var (since, index) in SkyHours) if (hour >= since) sky = index;
             foreach (var skybox in skyboxes) if (skybox != null) skybox.material = skies[sky];
 
             sun.color = Color.Lerp(from.sun, to.sun, t);
-            sun.intensity = Mathf.Lerp(from.sunIntensity, to.sunIntensity, t);
+            sun.intensity = Mathf.Lerp(from.sunIntensity, to.sunIntensity, t) * Mathf.Lerp(1f, RainSun, overcast);
             var rim = Color.Lerp(from.rim * from.rimIntensity, to.rim * to.rimIntensity, t);
             foreach (var (material, strength) in rims) material.SetColor(MToon.Utils.PropRimColor, rim * strength);
-            RenderSettings.ambientIntensity = Mathf.Lerp(from.ambientIntensity, to.ambientIntensity, t);
-            var tint = Color.Lerp(from.roomTint, to.roomTint, t);
-            var lamp = Mathf.Lerp(from.lamp, to.lamp, t);
+            RenderSettings.ambientIntensity = Mathf.Lerp(from.ambientIntensity, to.ambientIntensity, t) * Mathf.Lerp(1f, RainAmbient, overcast);
+            var tint = Color.Lerp(from.roomTint, to.roomTint, t) * Color.Lerp(Color.white, RainTint, overcast);
             // 端末の画面の部屋（無効の間もある）と ELF-MN1 の部屋の両方に当てる。
             foreach (var room in FindObjectsByType<RoomFaces>(FindObjectsInactive.Include, FindObjectsSortMode.None))
             {
                 room.SetTint(tint, sun.color * sun.intensity);
-                room.SetLamp(lamp);
+                room.SetLamp(lamp, Mathf.Lerp(1f, RainDaylight, overcast));
                 room.SetSky(sky);
             }
-            Debug.Log($"[TimeOfDayLight] {hour:F1} 時: sun {sun.color} {sun.intensity:F2}、輪郭 {rim}、空 {sky}、環境光 {RenderSettings.ambientIntensity:F2}、部屋 {tint}、ランプ {lamp:F2}");
+            if (rain != rainTarget) return;
+            Debug.Log($"[TimeOfDayLight] {hour:F1} 時: sun {sun.color} {sun.intensity:F2}、輪郭 {rim}、空 {sky}、環境光 {RenderSettings.ambientIntensity:F2}、部屋 {tint}、ランプ {lamp:F2}、雨 {rain:F2}");
         }
     }
 }

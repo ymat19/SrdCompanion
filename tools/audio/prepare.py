@@ -111,6 +111,24 @@ def shuffle_typing(samples: np.ndarray, seconds: float = 75.0) -> np.ndarray:
     return out
 
 
+def lengthen(samples: np.ndarray, seconds: float = 180.0) -> np.ndarray:
+    """20〜30 秒の雨の音を、長さと位置を変えて区切り、つなぎ直す。そのまま繰り返すと、30 分に 60〜90 回、同じ音になるため。
+    Freesound の CC0 の長い録音を使わないのは、音量の変化が大きく（中央値から 5〜19 dB）、流し続けると目立つためである。"""
+    random = np.random.default_rng(7)
+    fade = RATE
+    angle = np.linspace(0, np.pi / 2, fade)
+    start, out = 0, samples[:4 * RATE].copy()
+    while len(out) < seconds * RATE:
+        length = int(random.uniform(4, 8) * RATE)
+        chosen = int(random.integers(len(samples) - length))
+        if abs(chosen - start) < 3 * RATE:
+            continue
+        start, part = chosen, samples[chosen:chosen + length].copy()
+        out[-fade:] = out[-fade:] * np.cos(angle) + part[:fade] * np.sin(angle)
+        out = np.concatenate([out, part[fade:]])
+    return out
+
+
 def level_out(samples: np.ndarray) -> np.ndarray:
     """大きさを LOUDNESS にそろえ、薪のはぜる音などの短いピークを、波形を歪ませずに PEAK まで下げる。"""
     samples = samples - samples.mean()
@@ -132,7 +150,7 @@ def convert(job: tuple[str, dict, Path, Path]) -> str:
     elif item["id"] == "keyboard":
         samples = loop(shuffle_typing(samples), 0.02)
     else:
-        samples = loop(samples, 3.0 if len(samples) > 30 * RATE else 2.0)
+        samples = loop(lengthen(samples) if len(samples) < 60 * RATE else samples, 3.0)
     samples = level_out(samples)
     with soundfile.SoundFile(out, "w", RATE, 1, format="OGG", subtype="VORBIS", compression_level=0.4) as file:
         # libsndfile の Vorbis は、長い配列を 1 回で書くと落ちる。
