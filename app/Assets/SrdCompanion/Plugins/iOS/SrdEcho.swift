@@ -18,11 +18,11 @@ import Foundation
 @_silgen_name("SrdApm_Render") private func srdApmRender(_ apm: OpaquePointer?, _ frame: UnsafePointer<Int16>) -> Int32
 @_silgen_name("SrdApm_Capture") private func srdApmCapture(_ apm: OpaquePointer?, _ input: UnsafePointer<Int16>, _ output: UnsafeMutablePointer<Int16>) -> Int32
 @_silgen_name("SrdApm_Stats") private func srdApmStats(_ apm: OpaquePointer?, _ out: UnsafeMutablePointer<Double>)
-// 次に SrdSpeech_PushReference で渡す音声を 32 等分した区間ごとに、声が鳴っているか（最下位のビットが先頭）。同じオーディオスレッドから、
+// 次に SrdSpeech_PushReference で渡す音声のうち、声（返答、試し聞き、一言）だけの音。長さとチャンネル数は同じ。同じオーディオスレッドから、
 // その直前に呼ぶ。
 @_cdecl("SrdEcho_SetVoice")
-public func SrdEcho_SetVoice(_ voice: Int32) {
-    SrdSpeech.shared.echo.nextVoice = UInt32(bitPattern: voice)
+public func SrdEcho_SetVoice(_ data: UnsafePointer<Float>, _ count: Int32) {
+    SrdSpeech.shared.echo.setVoice(data, count: Int(count))
 }
 
 @_silgen_name("SrdEchoJudge_Create") private func srdEchoJudgeCreate() -> OpaquePointer
@@ -92,6 +92,8 @@ final class SrdEcho: @unchecked Sendable {
     // Item 36（4.4）。直近 residualWindow 行（約 1 秒ごと）の、返答が鳴っていない間の入力（雑音）、返答中の通す前、返答中の通したあとの
     // dBFS。AEC が効いていないのか、雑音で測れないだけなのかを、obsAec の行で決めるために使う。雑音は、減衰の測定にも使う。
     private var noiseDbs: [Double] = []
+    // noiseDbs と同じ行の、AEC を通す前の入力の dBFS。
+    private var noiseInDbs: [Double] = []
     private var replyInDbs: [Double] = []
     private var replyOutDbs: [Double] = []
     // refQueue の長さの、queueTrendLines 行ごとの最小値と、1 つ前の窓の最小値。時計のずれで増減するかを見る。
@@ -145,22 +147,77 @@ final class SrdEcho: @unchecked Sendable {
         var replyRef = 0.0
         var noiseSamples = 0
         var noiseSquares = 0.0
+        var noiseInSquares = 0.0
         var filledSamples = 0
         var droppedSamples = 0
+    }
+
+    private struct Voice {
+        // 出力の同じブロックで、声が鳴っていたか。
+        var playing: Bool
+        // 参照信号と同じ変換をしたあとも、声が残っているか。変換する前の大きさで決めないのは、合成した声の無音の間に残る小さい雑音が、
+        // 変換のあとで 0 になるかを、変換する前の大きさでは決められないため。音楽が無ければ、参照信号に音があるかと同じになる。
+        var audible: Bool
+    }
+
+    // Unity の音声（インターリーブの float）を、参照信号の形式に変換する。AVAudioConverter は前のブロックの続きを持つので、信号ごとに作る。
+    private final class Converter {
+        let sampleRate: Double
+        let capacity: Int
+        private let converter: AVAudioConverter
+        private let mono: AVAudioPCMBuffer
+        private let converted: AVAudioPCMBuffer
+
+        init?(sampleRate: Double, frames: Int) {
+            guard let monoFormat = AVAudioFormat(standardFormatWithSampleRate: sampleRate, channels: 1),
+                  let converter = AVAudioConverter(from: monoFormat, to: SrdEcho.referenceFormat),
+                  let mono = AVAudioPCMBuffer(pcmFormat: monoFormat, frameCapacity: AVAudioFrameCount(frames)),
+                  let converted = AVAudioPCMBuffer(pcmFormat: SrdEcho.referenceFormat, frameCapacity: AVAudioFrameCount(Double(frames) * SrdEcho.sampleRate / sampleRate) + 32)
+            else { return nil }
+            self.sampleRate = sampleRate
+            capacity = frames
+            self.converter = converter
+            self.mono = mono
+            self.converted = converted
+        }
+
+        // 返す領域は、次に呼ぶまで使える。
+        func convert(_ data: UnsafePointer<Float>, frames: Int, channels: Int) -> UnsafeBufferPointer<Int16> {
+            mono.frameLength = AVAudioFrameCount(frames)
+            let out = mono.floatChannelData![0]
+            for i in 0..<frames {
+                var sum: Float = 0
+                for c in 0..<channels {
+                    sum += data[i * channels + c]
+                }
+                out[i] = sum / Float(channels)
+            }
+            converted.frameLength = 0
+            var given = false
+            _ = converter.convert(to: converted, error: nil) { [mono] _, status in
+                if given {
+                    status.pointee = .noDataNow
+                    return nil
+                }
+                given = true
+                status.pointee = .haveData
+                return mono
+            }
+            return UnsafeBufferPointer(start: converted.int16ChannelData?[0], count: Int(converted.frameLength))
+        }
     }
 
     // 参照信号の FIFO は refLock で守る。pushReference（Unity のオーディオスレッド）が足し、process が 1 フレームずつ取り出す。
     // オーディオスレッドは、AudioProcessing の計算を待たないよう、refLock だけを短く取る。
     private let refLock = NSLock()
     private var refQueue: [Int16] = []
-    // refQueue の各サンプルを鳴らしたときに、声が入っていたか。refQueue と、足す長さと取り出す長さをいつもそろえる。
-    private var voiceQueue: [Bool] = []
+    // refQueue の各サンプルを鳴らしたときの声。refQueue と、足す長さと取り出す長さをいつもそろえる。
+    private var voiceQueue: [Voice] = []
     // 以下は Unity のオーディオスレッドだけが触る。サンプルレートが変わるまで、同じものを使う。
-    // 声が鳴っている区間を受け取る前（nil）は、参照信号に音があれば声とみなす。
-    fileprivate var nextVoice: UInt32?
-    private var refConverter: AVAudioConverter?
-    private var refMono: AVAudioPCMBuffer?
-    private var refConverted: AVAudioPCMBuffer?
+    // 声だけの音を受け取る前（長さが違う）は、参照信号をすべて声とみなす。
+    private var nextVoice: [Float] = []
+    private var refConverter: Converter?
+    private var voiceConverter: Converter?
 
     init(report: @escaping @Sendable (String, String) -> Void) {
         self.report = report
@@ -214,6 +271,7 @@ final class SrdEcho: @unchecked Sendable {
         referenceSeconds = 0
         attenuations = []
         noiseDbs = []
+        noiseInDbs = []
         replyInDbs = []
         replyOutDbs = []
         queueWindowMin = .max
@@ -254,47 +312,32 @@ final class SrdEcho: @unchecked Sendable {
         return changed
     }
 
+    fileprivate func setVoice(_ data: UnsafePointer<Float>, count: Int) {
+        nextVoice.removeAll(keepingCapacity: true)
+        nextVoice.append(contentsOf: UnsafeBufferPointer(start: data, count: count))
+    }
+
     // Unity のオーディオスレッドから、鳴らした音声（インターリーブの float）を受ける。1ch の 16000Hz、Int16 に変換して refQueue に足す。
     func pushReference(_ data: UnsafePointer<Float>, count: Int, channels: Int, sampleRate: Double) {
         guard count > 0, channels > 0, sampleRate > 0 else { return }
         let frames = count / channels
-        if refConverter == nil || refMono?.format.sampleRate != sampleRate || (refMono?.frameCapacity ?? 0) < AVAudioFrameCount(frames) {
-            guard let monoFormat = AVAudioFormat(standardFormatWithSampleRate: sampleRate, channels: 1),
-                  let mono = AVAudioPCMBuffer(pcmFormat: monoFormat, frameCapacity: AVAudioFrameCount(frames)),
-                  let converted = AVAudioPCMBuffer(pcmFormat: Self.referenceFormat, frameCapacity: AVAudioFrameCount(Double(frames) * Self.sampleRate / sampleRate) + 32)
-            else { return }
-            refConverter = AVAudioConverter(from: monoFormat, to: Self.referenceFormat)
-            refMono = mono
-            refConverted = converted
+        if refConverter == nil || refConverter?.sampleRate != sampleRate || (refConverter?.capacity ?? 0) < frames {
+            refConverter = Converter(sampleRate: sampleRate, frames: frames)
+            voiceConverter = Converter(sampleRate: sampleRate, frames: frames)
         }
-        guard let refConverter, let mono = refMono, let converted = refConverted else { return }
-        mono.frameLength = AVAudioFrameCount(frames)
-        let out = mono.floatChannelData![0]
-        for i in 0..<frames {
-            var sum: Float = 0
-            for c in 0..<channels {
-                sum += data[i * channels + c]
-            }
-            out[i] = sum / Float(channels)
-        }
-        converted.frameLength = 0
-        var given = false
-        _ = refConverter.convert(to: converted, error: nil) { _, status in
-            if given {
-                status.pointee = .noDataNow
-                return nil
-            }
-            given = true
-            status.pointee = .haveData
-            return mono
-        }
-        guard let ints = converted.int16ChannelData?[0], converted.frameLength > 0 else { return }
-        let added = UnsafeBufferPointer(start: ints, count: Int(converted.frameLength))
-        let voice = nextVoice ?? (added.contains { $0 != 0 } ? .max : 0)
+        guard let refConverter, let voiceConverter else { return }
+        let added = refConverter.convert(data, frames: frames, channels: channels)
+        let known = nextVoice.count == count
+        // 声が鳴っていない間も変換するのは、2 つの変換の位置をそろえるためである。
+        let voice = known
+            ? nextVoice.withUnsafeBufferPointer { voiceConverter.convert($0.baseAddress!, frames: frames, channels: channels) }
+            : voiceConverter.convert(data, frames: frames, channels: channels)
+        guard added.count > 0 else { return }
+        let playing = known ? nextVoice.contains(where: { $0 != 0 }) : added.contains(where: { $0 != 0 })
         refLock.lock()
         refQueue.append(contentsOf: added)
         for i in 0..<added.count {
-            voiceQueue.append(voice >> UInt32(i * 32 / added.count) & 1 == 1)
+            voiceQueue.append(Voice(playing: playing, audible: i < voice.count && voice[i] != 0))
         }
         // オーディオスレッドが使うメモリーの上限として、AEC3 が推定できる遅れの範囲（約 512 ms）を超えたら、古い方から破棄する。
         // ずれへの対応は、process が行う。
@@ -355,7 +398,7 @@ final class SrdEcho: @unchecked Sendable {
         refLock.unlock()
         stats.filledSamples += needed - take
         refs.append(contentsOf: [Int16](repeating: 0, count: needed - take))
-        voices.append(contentsOf: repeatElement(false, count: needed - take))
+        voices.append(contentsOf: repeatElement(Voice(playing: false, audible: false), count: needed - take))
         var offset = 0
         var out = [Int16](repeating: 0, count: Self.frame)
         var produced: [Int16] = []
@@ -364,11 +407,13 @@ final class SrdEcho: @unchecked Sendable {
             let mic = Array(inFifo.prefix(Self.frame))
             inFifo.removeFirst(Self.frame)
             let ref = Array(refs[offset..<offset + Self.frame])
-            let hasVoice = voices[offset..<offset + Self.frame].contains(true)
+            let voice = voices[offset..<offset + Self.frame]
+            let hasVoice = voice.contains(where: { $0.playing })
             offset += Self.frame
-            // 声が鳴っている間だけの、参照信号の電力。音楽と環境音は、その間は小さくしている（AmbientAudio）。
-            let refPower = hasVoice ? Self.power(ref) : 0
-            if !hasVoice, ref.contains(where: { $0 != 0 }) {
+            // 声が鳴っている間だけの、参照信号の電力。音楽と環境音は、その間は小さくしている（AmbientAudio）。声の無音の間はエコーも無いので、
+            // 音楽の間だけそれを数えると、減衰が低く出る。
+            let refPower = hasVoice && voice.contains(where: { $0.audible }) ? Self.power(ref) : 0
+            if refPower == 0, ref.contains(where: { $0 != 0 }) {
                 lastMusicFrame = frameIndex
             }
             if refPower > 0 {
@@ -404,6 +449,7 @@ final class SrdEcho: @unchecked Sendable {
                 let music = lastMusicFrame.map { frameIndex - $0 <= Self.noiseTailFrames } ?? false
                 stats.noiseSamples += Self.frame
                 stats.noiseSquares += (music ? outPower : micPower) * Double(Self.frame)
+                stats.noiseInSquares += micPower * Double(Self.frame)
             }
             if talkingOverReply {
                 if talkFrames == 0 {
@@ -476,6 +522,7 @@ final class SrdEcho: @unchecked Sendable {
         let measured = stats.replyFrames >= Self.measuredReplyFrames
         if stats.noiseSamples >= Self.measuredReplyFrames * Self.frame {
             noiseDbs.append(Self.db(stats.noiseSquares / Double(stats.noiseSamples)))
+            noiseInDbs.append(Self.db(stats.noiseInSquares / Double(stats.noiseSamples)))
         }
         if measured {
             let n = Double(stats.replyFrames * Self.frame)
@@ -483,6 +530,7 @@ final class SrdEcho: @unchecked Sendable {
             replyOutDbs.append(Self.db(stats.replyOut / n))
         }
         Self.trim(&noiseDbs, to: Self.residualWindow)
+        Self.trim(&noiseInDbs, to: Self.residualWindow)
         Self.trim(&replyInDbs, to: Self.residualWindow)
         Self.trim(&replyOutDbs, to: Self.residualWindow)
         let noiseDb = Self.median(noiseDbs)
@@ -492,8 +540,11 @@ final class SrdEcho: @unchecked Sendable {
             let n = Double(stats.replyFrames * Self.frame)
             reply = "参照信号に音があったフレーム \(stats.replyFrames) 個で、通す前 \(Self.seconds(Self.db(stats.replyIn / n))) dBFS、通したあと \(Self.seconds(Self.db(stats.replyOut / n))) dBFS、"
                 + "遅れを合わせた参照信号 \(Self.seconds(Self.db(stats.replyRef / n))) dBFS、エコーの経路のゲイン（通す前 − 参照信号）\(Self.seconds(Self.db(stats.replyIn / n) - Self.db(stats.replyRef / n))) dB"
-            if let noiseDb, measured {
-                attenuation = Self.measureAttenuation(inPower: stats.replyIn / n, outPower: stats.replyOut / n, noisePower: pow(10, noiseDb / 10) * 32768.0 * 32768.0)
+            if let noiseDb, let quietestDb = noiseInDbs.min(), measured {
+                // AEC3 は、音楽のエコーと一緒に雑音も減らすので、音楽の間の雑音は実際より小さく測定される。そのまま比べると、エコーが小さく、
+                // 減衰が低くしか出ない行まで測定に入る。通す前の最小値も実際の雑音をほぼ超えないので、行を選ぶときは大きい方を使う。
+                // 音楽が無ければ、最小値は中央値以下なので、何も変わらない。
+                attenuation = Self.measureAttenuation(inPower: stats.replyIn / n, outPower: stats.replyOut / n, noisePower: Self.squares(noiseDb), floorPower: Self.squares(max(noiseDb, quietestDb)))
             }
         }
         // 返答の声がマイクに届くまでの遅れ（AEC3 が推定した値）。SpeechAnalyzerListener が、文が鳴り終わったあとのエコーの残りを見る長さ
@@ -666,8 +717,8 @@ final class SrdEcho: @unchecked Sendable {
     // 通す前が雑音より echoAboveNoiseDb 以上大きい行だけを使う（それ未満は、エコーの成分が雑音に埋もれて測れない）。
     // 通したあとが雑音以下の行は、「通したあとの電力 − 雑音」が 0 以下で、比を計算できない。その行は、通したあとの電力がすべて
     // 残留エコーだとみなした比（下限。通したあとには雑音も含まれるので、実際の減衰はこれ以上）を返し、lowerBound を true にする。
-    private static func measureAttenuation(inPower: Double, outPower: Double, noisePower: Double) -> (db: Double, lowerBound: Bool)? {
-        guard noisePower > 0, outPower > 0, inPower >= noisePower * pow(10, echoAboveNoiseDb / 10) else { return nil }
+    private static func measureAttenuation(inPower: Double, outPower: Double, noisePower: Double, floorPower: Double) -> (db: Double, lowerBound: Bool)? {
+        guard noisePower > 0, outPower > 0, inPower >= floorPower * pow(10, echoAboveNoiseDb / 10) else { return nil }
         let echoIn = inPower - noisePower
         if outPower > noisePower {
             return (10 * log10(echoIn / (outPower - noisePower)), false)
@@ -699,6 +750,11 @@ final class SrdEcho: @unchecked Sendable {
 
     private static func db(_ power: Double) -> Double {
         10 * log10(max(power, 1) / (32768.0 * 32768.0))
+    }
+
+    // db の逆。
+    private static func squares(_ db: Double) -> Double {
+        pow(10, db / 10) * 32768.0 * 32768.0
     }
 
     // stateLock の中で呼ぶ。

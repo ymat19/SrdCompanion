@@ -10,6 +10,7 @@ namespace SrdCompanion
     public sealed class ReplyEchoReference : MonoBehaviour
     {
         int sampleRate;
+        float[] voice = new float[0];
 
         void Awake()
         {
@@ -19,16 +20,17 @@ namespace SrdCompanion
 
         void OnAudioFilterRead(float[] data, int channels)
         {
-            var voice = VoiceSignal.TakeBlock();
+            if (voice.Length != data.Length) voice = new float[data.Length];
+            VoiceSignal.TakeBlock(voice);
 #if UNITY_IOS && !UNITY_EDITOR
-            SrdEcho_SetVoice(voice);
+            SrdEcho_SetVoice(voice, voice.Length);
             SrdSpeech_PushReference(data, data.Length, channels, sampleRate);
 #endif
         }
 
 #if UNITY_IOS && !UNITY_EDITOR
         [DllImport("__Internal")]
-        static extern void SrdEcho_SetVoice(int voice);
+        static extern void SrdEcho_SetVoice(float[] voice, int count);
 
         [DllImport("__Internal")]
         static extern void SrdSpeech_PushReference(float[] data, int count, int channels, int sampleRate);
