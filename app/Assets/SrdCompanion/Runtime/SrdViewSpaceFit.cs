@@ -23,7 +23,7 @@ namespace SrdCompanion
     // 部屋は世界に固定し、箱（View Space）はそれをのぞく窓として、位置と倍率を動かす。部屋の壁は、全部のアクティビティの範囲と、
     // Loop の間の家具と小道具の範囲の外側に置くので、窓から出た家具や脚は、壁を突き抜けずに部屋の中へ続く。箱の手前の面は、
     // Loop で表示する物の最も手前の点に合わせる（Sony の文書の Spatial Clipping）。遷移の途中でそれより前へ出る物は、箱を動かさずに
-    // 面の上に平らに描く（KeepShoesInView、SrdFrontView）。対象は箱の横の
+    // 面の上に平らに描く（KeepShoesInView、SrdFrontViews）。対象は箱の横の
     // 中ほどに置き、箱の底はいつも部屋の床に置く（オーナーの「床だけは常にelfの底面と一致させろ」）。倍率と中ほどは
     // Mathf.SmoothDamp で変え、smoothTime は Cinemachine の CinemachineGroupFraming の Damping の既定値を使う。アバターが椅子と
     // 立っていた位置の間を移ったフレームだけは、中ほどを同じだけ移す（Cinemachine の OnTargetObjectWarped の "make the camera also
@@ -96,6 +96,8 @@ namespace SrdCompanion
 
         // いま使っている部屋（ELF-MN1 か端末の画面）。
         public RoomFaces Room => connected ? room : screenRoom;
+        public bool OnElf => connected;
+        public SrdFrontViews FrontViews { get; private set; }
 
         Transform avatar;
         // AvatarSeat がアバターのルートに付ける。座っている間は At Rest の値が立っていた位置である。
@@ -192,6 +194,8 @@ namespace SrdCompanion
         public void Fit(GameObject avatarObject)
         {
             avatar = avatarObject.transform;
+            if (FrontViews == null) FrontViews = gameObject.AddComponent<SrdFrontViews>();
+            FrontViews.Fit(avatarObject);
             seat = null;
             if (manager.IsConnectionActive) Apply();
             else ArrangeScreen();
@@ -235,15 +239,7 @@ namespace SrdCompanion
         {
             connected = arrangedPresence != screenPresence;
             srdCameras = connected ? new SRDCameras(manager) : null;
-            if (connected && frontViews.Length == 0)
-            {
-                var (left, right) = (srdCameras.LeftEyeCamera, srdCameras.RightEyeCamera);
-                frontViews = new[] { SrdFrontView.Create(left, right), SrdFrontView.Create(right, left) };
-            }
-            var renderers = avatar.GetComponentsInChildren<Renderer>(true);
-            bones = renderers.OfType<SkinnedMeshRenderer>().SelectMany(r => r.bones.Where(b => b != null).Select(b => (bone: b, skin: r)))
-                .GroupBy(x => x.bone, x => x.skin).Select(g => (g.Key, g.ToArray())).ToArray();
-            heldProps = renderers.Where(r => r is not SkinnedMeshRenderer).ToArray();
+            if (connected) FrontViews.Arrange(srdCameras.LeftEyeCamera, srdCameras.RightEyeCamera);
             presence = arrangedPresence;
             watcher = arrangedWatcher;
             (boxMin, boxMax) = (min, max);
@@ -995,31 +991,8 @@ namespace SrdCompanion
             if (connected)
             {
                 PlaceEyeNear();
-                var flatten = !Seated && NearFront(front);
-                foreach (var view in frontViews) view.Show(front, flatten);
+                FrontViews.Place(front, Seated);
             }
-        }
-
-        // 最も手前の骨より、頂点が手前へ出る長さの上限（世界の m）。全部のアクティビティで測った最大は、つま先の 0.09 m。
-        const float SkinReach = 0.15f;
-        (Transform bone, SkinnedMeshRenderer[] skins)[] bones = System.Array.Empty<(Transform, SkinnedMeshRenderer[])>();
-        Renderer[] heldProps = System.Array.Empty<Renderer>();
-
-        // 手前の面より前へ、アバターか持ち物が出ることがあるか。SkinnedMeshRenderer.bounds を使わないのは、全部のポーズを含む大きさで、
-        // いつも面を越えるため。
-        bool NearFront(Plane front)
-        {
-            static bool Shown(Renderer r) => r.enabled && r.gameObject.activeInHierarchy;
-            foreach (var (bone, skins) in bones)
-                if (front.GetDistanceToPoint(bone.position) < SkinReach && System.Array.Exists(skins, Shown)) return true;
-            foreach (var prop in heldProps)
-            {
-                if (!Shown(prop)) continue;
-                var (n, e) = (front.normal, prop.bounds.extents);
-                var reach = Mathf.Abs(n.x) * e.x + Mathf.Abs(n.y) * e.y + Mathf.Abs(n.z) * e.z;
-                if (front.GetDistanceToPoint(prop.bounds.center) < reach) return true;
-            }
-            return false;
         }
 
         // 端末の画面のカメラを、見る人の既定の位置から、パネル（箱の手前の下の辺から奥の上の辺までの面）を通る中心のずれた視錐台に
@@ -1077,7 +1050,6 @@ namespace SrdCompanion
             ? Mathf.Max(near, Vector3.Dot(Room.transform.TransformPoint(Room.FrontClipPoint) - eye, forward)) : near;
 
         SRDCameras srdCameras;
-        SrdFrontView[] frontViews = System.Array.Empty<SrdFrontView>();
 
         // ELF-MN1 の左右の目のカメラの near。プラグインの既定値の 0.01 のままだと、Spatial Clipping がオフの間、デプスの精度が足りず、
         // 壁に掛けた絵が壁に埋もれて欠けた。目から箱の手前の面までの半分に進める。

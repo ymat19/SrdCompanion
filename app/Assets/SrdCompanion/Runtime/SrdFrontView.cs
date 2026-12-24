@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.Rendering;
 
@@ -19,11 +20,11 @@ namespace SrdCompanion
         // プラグインの MobileSRDEyeViewRenderer が、目のカメラの描画後の処理を足すイベント。
         const CameraEvent PluginEvent = CameraEvent.AfterImageEffects;
 
-        static readonly int RoomFront = Shader.PropertyToID("_SrdRoomFront");
-
         Camera eye, otherEye, view;
         Plane front;
-        Vector4 roomFront;
+        HashSet<Renderer> shown;
+        Renderer[] scene;
+        readonly List<(Renderer renderer, ShadowCastingMode shadow, bool off)> hidden = new();
 
         public static SrdFrontView Create(Camera eye, Camera otherEye)
         {
@@ -36,17 +37,14 @@ namespace SrdCompanion
             created.view.enabled = false;
             created.view.clearFlags = CameraClearFlags.Depth;
             created.view.depth = Mathf.Max(eye.depth, otherEye.depth) + 1f;
-            // 部屋と家具は、目のカメラだけが描く。ここでも描くと、面の後ろの脚の上に、半透明にした家具が重なる。レイヤーで外さないのは、持ち物が
-            // 家具と同じレイヤーのため。影には家具も使うので、影を描いたあとで切り替える。
-            var hideRoom = new CommandBuffer { name = "Hide Room" };
-            hideRoom.SetGlobalVector(RoomFront, new Vector4(0f, 0f, 0f, -1f));
-            created.view.AddCommandBuffer(CameraEvent.BeforeForwardOpaque, hideRoom);
             return created;
         }
 
-        public void Show(Plane plane, bool flatten)
+        // shown は、面を越えた物。scene は、シーンの全部の物。
+        public void Show(Plane plane, HashSet<Renderer> shown, Renderer[] scene)
         {
-            front = plane;
+            (front, this.shown, this.scene) = (plane, shown, scene);
+            var flatten = shown.Count > 0;
             view.targetTexture = eye.targetTexture;
             view.enabled = flatten && eye.isActiveAndEnabled;
             // プラグインが目の射影を決めたあとに切るよう、毎フレーム、最後に登録し直す。プラグインは接続のたびに登録し直す。
@@ -85,10 +83,22 @@ namespace SrdCompanion
         void OnPreCull()
         {
             Aim(view, eye, (eye.transform.position + otherEye.transform.position) / 2f, front);
-            roomFront = Shader.GetGlobalVector(RoomFront);
+            // 面を越えない物は、描いても映らないので、影だけを残して外す。半透明にした家具は、面の後ろまで少し重ねて描く分が脚に重なるので、
+            // 外さないと見える。cullingMask を使わないのは、影も消え、持ち物が家具と同じレイヤーのため。
+            hidden.Clear();
+            foreach (var renderer in scene)
+            {
+                if (renderer == null || !renderer.enabled || shown.Contains(renderer) || !renderer.gameObject.activeInHierarchy) continue;
+                hidden.Add((renderer, renderer.shadowCastingMode, renderer.forceRenderingOff));
+                if (renderer.shadowCastingMode == ShadowCastingMode.Off) renderer.forceRenderingOff = true;
+                else renderer.shadowCastingMode = ShadowCastingMode.ShadowsOnly;
+            }
         }
 
-        void OnPostRender() => Shader.SetGlobalVector(RoomFront, roomFront);
+        void OnPostRender()
+        {
+            foreach (var (renderer, shadow, off) in hidden) (renderer.shadowCastingMode, renderer.forceRenderingOff) = (shadow, off);
+        }
 
         public static void Aim(Camera view, Camera eye, Vector3 head, Plane front)
         {

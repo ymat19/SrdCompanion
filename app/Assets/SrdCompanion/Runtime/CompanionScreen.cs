@@ -365,6 +365,7 @@ namespace SrdCompanion
             avatarProfile.Wear(avatar, chosen, outfits);
             outfit = chosen;
             OutfitWorn?.Invoke(chosen);
+            if (fit.FrontViews != null) fit.FrontViews.Fit(avatar);
         }
 
         public void ShowLoadError(string text)
