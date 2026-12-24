@@ -720,16 +720,11 @@ async def run_maintenance() -> None:
         await asyncio.shield(client.disconnect())
 
 
-async def wait_until_idle() -> None:
-    """返答の生成と同じホストで Claude Code を動かすので、生成中の要求が終わるまで待つ。"""
-    while conversations.running:
-        await conversations.running.done.wait()
-
-
 async def maintain() -> None:
     while True:
         try:
-            await diary.write_pending(workdir, os.environ["DIARY_MODEL"], line_of, wait_until_idle)
+            # 返答の終わりは待たない。調べ物の途中で止めた返答（parked）は、続きの要求が来なければ終わらず、待つと日記と整理が止まる。
+            await diary.write_pending(workdir, os.environ["DIARY_MODEL"], line_of)
         except Exception:
             logger.exception("diary: failed")
         try:

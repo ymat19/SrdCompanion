@@ -126,7 +126,7 @@ async def compose(day: date, transcript: str, model: str) -> dict:
         await asyncio.shield(client.disconnect())
 
 
-async def write_pending(workdir: str, model: str, line_of: Callable[[str, object], str], idle: Callable) -> None:
+async def write_pending(workdir: str, model: str, line_of: Callable[[str, object], str]) -> None:
     """まだ書いていない日の日記を書く。失敗した日は残し、次の確認でもう一度書く。"""
     days = pending(datetime.now(JST).date())
     if not days:
@@ -136,7 +136,6 @@ async def write_pending(workdir: str, model: str, line_of: Callable[[str, object
         if not said[day]:
             save(day, "")
             continue
-        await idle()
         started = time.monotonic()
         try:
             entry = await compose(day, said[day], model)
