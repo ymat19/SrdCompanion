@@ -11,6 +11,12 @@ namespace SrdCompanion
     // 前のフレームの値は積み上がらない。FaceBlendShapeSum が、母音の BlendShape も毎フレーム全クリップの合計で書き直すため。
     public sealed class SrdLipSyncBlendShape : uLipSyncBlendShape
     {
+        static readonly string[] vowels = { "A", "I", "U", "E", "O" };
+        float[] song;
+
+        // 歌の口の形（A、I、U、E、O の重み。0〜1）。返答の口の形に足す。歌っていなければ null。
+        public void SetSong(float[] weights) => song = weights;
+
         protected override void OnApplyBlendShapes()
         {
             if (!skinnedMeshRenderer) return;
@@ -18,6 +24,8 @@ namespace SrdCompanion
             {
                 if (bs.index < 0) continue;
                 var weight = skinnedMeshRenderer.GetBlendShapeWeight(bs.index) + bs.weight * bs.maxWeight * volume * 100f;
+                var vowel = song == null ? -1 : System.Array.IndexOf(vowels, bs.phoneme);
+                if (vowel >= 0) weight += song[vowel] * 100f;
                 skinnedMeshRenderer.SetBlendShapeWeight(bs.index, Mathf.Min(weight, 100f));
             }
         }

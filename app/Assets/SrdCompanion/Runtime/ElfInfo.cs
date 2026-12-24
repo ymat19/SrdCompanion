@@ -52,7 +52,8 @@ namespace SrdCompanion
         bool hearing;
         // captionText には、改行を足した文が入る。
         string captionSource;
-        float shownAt, activeAt = float.NegativeInfinity, alpha;
+        float shownAt, activeAt = float.NegativeInfinity, alpha, clockAlpha = 1f;
+        MaterialPropertyBlock timerColor;
         Renderer[] captionRenderers = System.Array.Empty<Renderer>();
 
         static event System.Action<string> Saved;
@@ -148,8 +149,21 @@ namespace SrdCompanion
             if (CaptionOn) UpdateCaption();
         }
 
+        // 踊る間は、上げた手が時計とタイマーに重なるので、消す。
+        void FadeClock()
+        {
+            var next = Mathf.MoveTowards(clockAlpha, routine.Dancing ? 0f : 1f, Time.deltaTime / FadeSeconds);
+            if (next == clockAlpha) return;
+            clockAlpha = next;
+            foreach (var label in new[] { date, time, timerCycle, timerLeft, timerPhase }) label.alpha = clockAlpha;
+            timerColor ??= new MaterialPropertyBlock();
+            timerColor.SetColor("_Color", new Color(1f, 1f, 1f, clockAlpha));
+            foreach (var shape in new[] { timerDisc, timerTrack, timerRing }) shape.GetComponent<MeshRenderer>().SetPropertyBlock(timerColor);
+        }
+
         void UpdateClock()
         {
+            FadeClock();
             var now = System.DateTime.Now;
             var text = now.ToString("HH:mm");
             if (text != timeShown)

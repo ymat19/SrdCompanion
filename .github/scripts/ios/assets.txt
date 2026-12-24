@@ -73,6 +73,8 @@ file voices/067_Miharu.wav Assets/VoiceSamples/067_Miharu.wav
 directory interjections Assets/Interjections
 # 音楽と環境音。tools/audio/prepare.py で変換した Ogg Vorbis。名前は Ambience.json の id。
 directory ambience Assets/Ambience
+# 踊る曲、モーション、口の動き（unitychan-crs）。tools/audio/dance.py で取得して変換する。
+directory dance Assets/Dance
 # 観測（Item 47）で VAD が使うモデル。snakers4/silero-vad の v6.2.1 のタグにある src/silero_vad/data/silero_vad.onnx（MIT）。
 # 著作権表示は、素材リポジトリにファイルと一緒に置く。
 file vad/silero_vad.onnx Assets/StreamingAssets/Vad/silero_vad.onnx

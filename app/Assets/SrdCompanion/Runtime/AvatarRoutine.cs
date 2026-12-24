@@ -53,6 +53,7 @@ namespace SrdCompanion
         [SerializeField] CompanionScreen screen;
         [SerializeField] AvatarActivity activity;
         [SerializeField] AvatarDoze doze;
+        [SerializeField] AvatarDance dance;
         [SerializeField] TextAsset profile;
         // 確認用（RoutineCheck.Shorten）。0 より大きければ、ふだんの長さを、どれもこの秒にする。
         [SerializeField] float fixedSeconds;
@@ -99,6 +100,7 @@ namespace SrdCompanion
         // ポモドーロの集中の間。ProactiveSpeech が、この間は合図を送らない。
         public bool Focusing => PomodoroActive && phaseKind == PhaseKind.Focus;
         public string Current => current;
+        public bool Dancing => dance.Active || dance.Moving;
         // いまのフェーズと、その終わりまでの秒（画面の表示が読む）。
         public PhaseKind PomodoroPhase => phaseKind;
         public float PomodoroSecondsLeft => phaseLeft;
@@ -176,7 +178,9 @@ namespace SrdCompanion
             if (!ready) return;
             TickPomodoro();
             SendPendingSignal();
-            var sleepMode = aiAvatar.Mode == AIAvatar.AvatarMode.Sleep;
+            // 踊る間は、アクティビティを終えて立ち、踊り終えたら戻る。
+            var sleepMode = aiAvatar.Mode == AIAvatar.AvatarMode.Sleep && !Dancing;
+            if (Dancing) keepActivity = false;
             // 返答が終わって Sleep のモードに戻ったら、続けるのをやめる（そのまま続いているので、立たない）。
             // Chat を呼んだ直後の数フレームは、DialogProcessor がまだ Idling で、Mode が Sleep のままなので、返答の間（keepReplying）は外さない。
             if (sleepMode && !keepReplying) keepActivity = false;
@@ -206,7 +210,7 @@ namespace SrdCompanion
                 // 横になっている間に話しかけられたら、そのアクティビティを終える。会話が途切れるたびに横になるのを避けるためである
                 // （オーナーの「70秒経つ度に問答無用で寝るのか?」）。ほかは、残りの時間から続ける。ポモドーロは、フェーズのアクティビティに戻る。
                 doze.Wake(gentle: true);
-                if (!PomodoroActive && Candidate(current)?.finishOnWake == true) Draw();
+                if (!PomodoroActive && !Dancing && Candidate(current)?.finishOnWake == true) Draw();
                 Save();
                 Debug.Log($"[AvatarRoutine] Sleep のモードを出た。次は {current}（{(PomodoroActive ? $"ポモドーロ {phaseKind}" : $"残り {remaining:F0} 秒")}）");
                 _ = modelController.ChangeIdlingModeAsync("normal");

@@ -301,9 +301,9 @@ namespace SrdCompanion
                 Speak(StartupSignal + PresenceSuffix(now, connected) + last);
                 return;
             }
-            if (routine != null && routine.Focusing)
+            if (routine != null && (routine.Focusing || routine.Dancing))
             {
-                // 集中の間に過ぎた分は、集中を出てから 1 回だけ送る（長い間隔の予定時刻は、過ぎたままにする）。短い間隔は、集中を出てから数え直す。
+                // 集中と踊りの間に過ぎた分は、終わってから 1 回だけ送る（長い間隔の予定時刻は、過ぎたままにする）。短い間隔は、集中を出てから数え直す。
                 idleSince = now;
                 return;
             }

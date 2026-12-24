@@ -1,0 +1,25 @@
+{
+  "songs": [
+    {
+      "id": "unite_in_the_sky_short",
+      "tag": "dance",
+      "title": "UNITE IN THE SKY（ショート）",
+      "artist": "© Unity Technologies Japan/UCL",
+      "sections": [
+        { "song": 0, "motion": 2.01667 },
+        { "song": 58.48, "motion": 190.78667 }
+      ],
+      "end": 107.7
+    },
+    {
+      "id": "unite_in_the_sky",
+      "tag": "dance_full",
+      "title": "UNITE IN THE SKY",
+      "artist": "© Unity Technologies Japan/UCL",
+      "sections": [
+        { "song": 0, "motion": 2.01667 }
+      ],
+      "end": 238.0
+    }
+  ]
+}

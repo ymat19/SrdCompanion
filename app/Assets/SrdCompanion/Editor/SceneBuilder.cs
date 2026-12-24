@@ -37,6 +37,8 @@ namespace SrdCompanion.Editor
         const string InterjectionsDirectory = "Assets/Interjections";
         const string AmbiencePath = "Assets/SrdCompanion/Ambience.json";
         const string AmbienceDirectory = "Assets/Ambience";
+        const string DancePath = "Assets/SrdCompanion/Dance.json";
+        const string DanceDirectory = "Assets/Dance";
         const string InfoFontPath = "Assets/SrdCompanion/Fonts/NotoSansJP-Regular.otf";
         const string LipSyncProfilePath = "Packages/com.hecomi.ulipsync/Assets/Profiles/uLipSync-Profile-Sample-Female.asset";
         const string SrdManagerPrefabPath = "Packages/jp.co.sony.srd/Runtime/Prefabs/PortraitSRDisplayManager.prefab";
@@ -143,6 +145,10 @@ namespace SrdCompanion.Editor
             UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, reactions.Setup);
             var (routine, doze) = AddRoutine(settings, avatar, aiAvatar, modelController, dialogProcessor, screen, activity);
             Set(screen, ("routine", routine));
+            var dance = AddDance(settings, avatar, ambience, activity, routine, dialogProcessor, speechController, modelController, listener, mouth);
+            Set(screen, ("dance", dance));
+            Set(routine, ("dance", dance));
+            UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, dance.Setup);
             var screenRoom = AddScreenRoom();
             var (srdManager, srdSwitch, fit, seatParts) = AddSpatialRealityDisplay(camera, settings, activity, screenRoom);
             Set(ambience, ("daylight", UnityEngine.Object.FindFirstObjectByType<TimeOfDayLight>() ?? throw new InvalidOperationException("TimeOfDayLight が無い")));
@@ -208,7 +214,7 @@ namespace SrdCompanion.Editor
             Set(new GameObject(nameof(FrameRateLog)).AddComponent<FrameRateLog>(), ("activity", activity), ("fit", fit));
             var lookAt = AddLookAt(camera, srdManager, settings, activity);
             var gestures = avatar.AddComponent<AvatarGestures>();
-            Set(gestures, ("profile", settings.Profile), ("modelController", modelController), ("dialogProcessor", dialogProcessor), ("activity", activity));
+            Set(gestures, ("profile", settings.Profile), ("modelController", modelController), ("dialogProcessor", dialogProcessor), ("activity", activity), ("dance", dance));
             var (lengths, loops) = AnimatorBuilder.Measure(AvatarProfile.Parse(settings.Profile.text));
             var serializedGestures = new SerializedObject(gestures);
             var lengthsProperty = serializedGestures.FindProperty("lengths");
@@ -241,7 +247,7 @@ namespace SrdCompanion.Editor
             var toggles = avatar.AddComponent<OutfitToggles>();
             Set(toggles, ("screen", screen));
             UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, toggles.Setup);
-            Set(lookAt, ("fit", fit));
+            Set(lookAt, ("fit", fit), ("dance", dance));
             UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, lookAt.Setup);
             var touch = avatar.AddComponent<AvatarTouch>();
             Set(touch, ("modelController", modelController), ("activity", activity), ("routine", routine), ("doze", doze), ("screenCamera", camera));
@@ -1954,6 +1960,72 @@ namespace SrdCompanion.Editor
             Set(ambience, ("catalog", catalog), ("clips", clips), ("listener", listener), ("screen", screen), ("activity", activity));
             Debug.Log($"[SceneBuilder] 音楽と環境音 {clips.Length} 個");
             return ambience;
+        }
+
+        static AvatarDance AddDance(Settings settings, GameObject avatar, AmbientAudio ambience, AvatarActivity activity, AvatarRoutine routine, DialogProcessor dialogProcessor, SpeechController speechController, ModelController modelController, SpeechAnalyzerListener listener, SrdLipSyncBlendShape mouth)
+        {
+            var catalog = AssetDatabase.LoadAssetAtPath<TextAsset>(DancePath)
+                ?? throw new InvalidOperationException($"踊る曲の一覧 {DancePath} を読めない");
+            T Load<T>(string file) where T : UnityEngine.Object => AssetDatabase.LoadAllAssetsAtPath($"{DanceDirectory}/{file}").OfType<T>().FirstOrDefault(a => !a.name.StartsWith("__"))
+                ?? throw new InvalidOperationException($"{DanceDirectory}/{file} が無い（素材リポジトリの dance/ を見る。取得は tools/audio/dance.py）");
+            var clips = AvatarDance.ClipNames(catalog.text).Select(id => Load<AudioClip>($"{id}.ogg")).ToArray();
+            var motion = Load<AnimationClip>("dance.fbx");
+            var dance = avatar.AddComponent<AvatarDance>();
+            Set(dance, ("profile", settings.Profile), ("catalog", catalog), ("clips", clips), ("motion", motion), ("ambience", ambience), ("activity", activity), ("routine", routine),
+                ("dialogProcessor", dialogProcessor), ("speechController", speechController), ("modelController", modelController), ("listener", listener), ("mouth", mouth));
+            // 口の動きは、unitychan-crs の LipSyncController が、5 つのノードの Z（1〜3 cm）を 0〜1 の重みに直し、合計が 1 を超えないよう
+            // A、I、U、E、O の順に割り当てる。VRM の口の形に当てるので、その重みを曲線にしておく。
+            var lipSync = Load<AnimationClip>("lipsync.fbx");
+            var nodes = new[] { "A", "I", "U", "E", "O" }.Select(vowel => AnimationUtility.GetEditorCurve(lipSync, EditorCurveBinding.FloatCurve($"rsyncRoot/rsync_{vowel}", typeof(Transform), "m_LocalPosition.z"))
+                ?? throw new InvalidOperationException($"lipsync.fbx に、口の形 {vowel} の動きが無い")).ToArray();
+            const float Rate = 30f;
+            var frames = Enumerable.Range(0, Mathf.CeilToInt(lipSync.length * Rate) + 1).Select(frame =>
+            {
+                var rest = 1f;
+                return nodes.Select(node =>
+                {
+                    var weight = Mathf.Min(rest, Mathf.InverseLerp(0.01f, 0.03f, node.Evaluate(frame / Rate)));
+                    rest -= weight;
+                    return weight;
+                }).ToArray();
+            }).ToArray();
+            // 前後と同じ値のフレームは、キーにしない。
+            var curves = nodes.Select((_, i) => new AnimationCurve(Enumerable.Range(0, frames.Length)
+                .Where(f => f == 0 || f == frames.Length - 1 || frames[f][i] != frames[f - 1][i] || frames[f][i] != frames[f + 1][i])
+                .Select(f => new Keyframe(f / Rate, frames[f][i], 0f, 0f)).ToArray())).ToArray();
+            // 体の位置を、前後 2 秒のハン窓でならしたもの。短くすると足の滑りが増え、長くすると画面の端へ寄る。
+            const float Window = 2f;
+            const float Step = 0.1f;
+            AnimationCurve Travel(string axis)
+            {
+                var body = AnimationUtility.GetEditorCurve(motion, EditorCurveBinding.FloatCurve("", typeof(Animator), $"RootT.{axis}"))
+                    ?? throw new InvalidOperationException($"dance.fbx に、体の位置 RootT.{axis} が無い");
+                var smoothed = new AnimationCurve();
+                for (var t = 0f; t <= motion.length; t += Step)
+                {
+                    var (sum, total) = (0f, 0f);
+                    for (var d = -Window; d <= Window; d += Step)
+                    {
+                        var share = 1f + Mathf.Cos(Mathf.PI * d / Window);
+                        sum += body.Evaluate(Mathf.Clamp(t + d, 0f, motion.length)) * share;
+                        total += share;
+                    }
+                    smoothed.AddKey(t, sum / total);
+                }
+                return smoothed;
+            }
+            var serialized = new SerializedObject(dance);
+            void SetCurves(string name, AnimationCurve[] values)
+            {
+                var property = serialized.FindProperty(name);
+                property.arraySize = values.Length;
+                for (var i = 0; i < values.Length; i++) property.GetArrayElementAtIndex(i).animationCurveValue = values[i];
+            }
+            SetCurves("mouthCurves", curves);
+            SetCurves("travelCurves", new[] { Travel("x"), Travel("z") });
+            serialized.ApplyModifiedPropertiesWithoutUndo();
+            Debug.Log($"[SceneBuilder] 踊る曲 {clips.Length} 個、モーション {lipSync.length:F1} 秒分の口の動き");
+            return dance;
         }
 
         // ELF-MN1 の中の時計、タイマー、字幕（ElfInfo）。座標と大きさの単位は、パネルの幅を 1 とする。
