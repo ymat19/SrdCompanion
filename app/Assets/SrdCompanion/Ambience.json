@@ -1,0 +1,33 @@
+{
+  "music": [
+    { "id": "still-life", "title": "Still Life", "artist": "HoliznaCC0", "source": "X2xAunfMENT4KSm1XpnQC2qUUC4hcMVbDXBMw9GI" },
+    { "id": "moon-unit", "title": "Moon Unit", "artist": "HoliznaCC0", "source": "CbNZO1QUuJq1f50RHzZ5kykNj1hdqT04UaWOYSNf" },
+    { "id": "reminders", "title": "Reminders", "artist": "HoliznaCC0", "source": "r7Y9jjWggY2LIKonpPhkYrAQNJgm2daRHr5Kcc0I" },
+    { "id": "tranquil-mindscape", "title": "Tranquil Mindscape", "artist": "HoliznaCC0", "source": "uxGaqYrlWHy1w4jA6fJki0NlNx6xkkFG5BMwI8JN" },
+    { "id": "theta-frequency", "title": "Theta Frequency", "artist": "HoliznaCC0", "source": "rSIDyunfJfiKNelwFuwbGKoLj5TO8eHFbdSa1zAb" },
+    { "id": "peaceful-drift", "title": "Peaceful Drift", "artist": "HoliznaCC0", "source": "SQvtLguk6S1VSthv0oXWycoB6ipUS0pt8jzAxxPq" },
+    { "id": "color-of-a-soul", "title": "Color Of A Soul", "artist": "HoliznaCC0", "source": "xRID4LBzd558K0DI9fjemJnZrxLueiba0GTOxUwL" },
+    { "id": "walking-away", "title": "Walking Away", "artist": "HoliznaCC0", "source": "WOtcP3GhbgTD8CuC6sEgpQOEXMyNeXYbTNmHjgN6" },
+    { "id": "into-the-mist", "title": "Into The Mist", "artist": "HoliznaCC0", "source": "cI5iv9Xga0OOvGsS7mGZn9BlTshZdzAqLW7bmArA" },
+    { "id": "dreamy-reverie", "title": "Dreamy Reverie", "artist": "HoliznaCC0", "source": "Bo2XWazV4kHpnPksjJGRRLr16EmOE44NZnMITZaB" },
+    { "id": "wave-maker", "title": "Wave Maker", "artist": "HoliznaCC0", "source": "SbPJTWMnBmT5yBsXP4jLfp6RsvWLhfOnbw2PxXol" },
+    { "id": "saturation", "title": "Saturation", "artist": "HoliznaCC0", "source": "AzjU0CJxOfUq7297vkoAR1oh6oz2JHI3aOlzjVOV" },
+    { "id": "the-best-of-times", "title": "The Best Of Times", "artist": "HoliznaCC0", "source": "HCZ95XWg57g1Y9ZyGLt8Fo9od9G1BzKhJySWaSPt" },
+    { "id": "tetrapod", "title": "Tetrapod", "artist": "HoliznaCC0", "source": "72xovHrx2omG9GVZFccmSNfUYd59V4HdR7Rt9ioJ" },
+    { "id": "ode-to-forgetting", "title": "Ode To Forgetting", "artist": "HoliznaCC0", "source": "PLQGg8DdEVSSXOKsRcI8y1yqEzOVoPA6yIdI7OLR" },
+    { "id": "fire-place", "title": "Fire Place", "artist": "HoliznaCC0", "source": "qUQGTyL3bMTaIVqsuZ3dUS2u2ep2ZmVr86sWwZ0j" }
+  ],
+  "sounds": [
+    { "id": "light-rain", "label": "小雨", "icon": "cloud-rain", "source": "rain/light-rain", "rain": 0.45 },
+    { "id": "heavy-rain", "label": "強い雨", "icon": "cloud-rain", "source": "rain/heavy-rain", "rain": 1.0 },
+    { "id": "rain-on-window", "label": "窓を打つ雨", "icon": "drop", "source": "rain/rain-on-window", "rain": 0.7 },
+    { "id": "thunder", "label": "雷", "icon": "cloud-lightning", "source": "rain/thunder" },
+    { "id": "campfire", "label": "焚き火", "icon": "campfire", "source": "nature/campfire" },
+    { "id": "waves", "label": "波", "icon": "waves", "source": "nature/waves" },
+    { "id": "river", "label": "川", "icon": "fish", "source": "nature/river" },
+    { "id": "wind", "label": "風", "icon": "wind", "source": "nature/wind" },
+    { "id": "wind-chimes", "label": "風鈴", "icon": "bell-simple", "source": "things/wind-chimes" },
+    { "id": "night-village", "label": "夜の虫の声", "icon": "moon", "source": "places/night-village" },
+    { "id": "keyboard", "label": "作業中のキーボード", "icon": "keyboard", "source": "things/keyboard", "activity": "work" }
+  ]
+}

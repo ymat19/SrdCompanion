@@ -361,6 +361,10 @@ namespace SrdCompanion
         // sun の色に強さを掛けた値。
         Color sunlight = Color.black;
 
+        // 壁の不透明度と、夜のランプの強さ。窓の外の雨（WindowRain）が合わせる。
+        public float WallAlpha => wallAlpha;
+        public float LampLevel => lampLevel;
+
         // 時刻による部屋の環境光の色（TimeOfDayLight）。壁、床、家具に当てる。
         public void SetTint(Color value, Color sun)
         {

@@ -59,6 +59,7 @@ namespace SrdCompanion
         [SerializeField] AudioClip[] voiceSamples;
         // スピーカーオフを、相槌と一言（Item 94）にも適用する。
         [SerializeField] InterjectionVoice interjections;
+        [SerializeField] AmbientAudio ambience;
 
         const string VoicePrefsKey = "SrdCompanion.VoiceId";
         const string VoiceSampleText = "おかえり。今日はどんな一日だった？";
@@ -1342,6 +1343,7 @@ namespace SrdCompanion
             menu.AddAction(0, "これまでの会話", "chat-circle-text", _ => OpenHistory());
             menu.AddAction(1, "声", "user-sound", _ => OpenVoices());
             if (outfits.Length >= 2) menu.AddAction(2, "服装", "t-shirt", _ => OpenOutfits());
+            menu.AddAction(4, "音楽と環境音", "music-notes", _ => OpenAmbience());
             // 始めるのも終えるのも利用者（VPet-Simulator の WorkTimer.Start と Stop、Focus Friend の「Focus!」と同じ）。モードの間は、同じ位置の項目を替える。
             if (routine != null) menu.AddAction(3, routine.PomodoroActive ? "ポモドーロを終える" : "ポモドーロを始める", "timer", _ => { if (routine.PomodoroActive) routine.TogglePomodoro(); else OpenPomodoroSettings(); });
             menu.Show();
@@ -1391,6 +1393,86 @@ namespace SrdCompanion
             ShowInTray(list);
         }
 
+        // 音楽と環境音。上に、Spirit City の画面の下のプレーヤー（曲名と作者、前へ、再生と一時停止、次へ、音量）、下に、Chill with You の
+        // 「環境」の一覧（丸いアイコンの入切と、音ごとの音量）を、App UI の IconButton、ActionButton、SliderFloat で並べる。
+        void OpenAmbience()
+        {
+            var list = new ScrollView(ScrollViewMode.Vertical) { horizontalScrollerVisibility = ScrollerVisibility.Hidden, verticalScrollerVisibility = ScrollerVisibility.Hidden };
+            list.contentContainer.AddToClassList("companion-messages");
+
+            var player = new VisualElement();
+            player.AddToClassList("companion-sound");
+            var titles = new VisualElement();
+            titles.AddToClassList("companion-sound__titles");
+            var title = new Text { size = TextSize.L, primary = true };
+            var artist = new Text { size = TextSize.S, primary = false };
+            titles.Add(title);
+            titles.Add(artist);
+            var play = new IconButton("play", ambience.ToggleMusic) { primary = true };
+            player.Add(titles);
+            player.Add(new IconButton("skip-back", () => ambience.Skip(-1)) { quiet = true, tooltip = "前の曲" });
+            player.Add(play);
+            player.Add(new IconButton("skip-forward", () => ambience.Skip(1)) { quiet = true, tooltip = "次の曲" });
+            list.Add(player);
+            var volume = new VisualElement();
+            volume.AddToClassList("companion-sound");
+            volume.Add(new Icon { iconName = "speaker-high" });
+            volume.Add(VolumeSlider(ambience.MusicVolume, ambience.SetMusicVolume));
+            list.Add(volume);
+            list.Add(new Divider());
+
+            foreach (var sound in ambience.Sounds)
+            {
+                var row = new VisualElement();
+                row.AddToClassList("companion-sound");
+                var slider = VolumeSlider(ambience.VolumeOf(sound), v => ambience.SetVolume(sound, v));
+                slider.SetEnabled(ambience.IsOn(sound));
+                var toggle = new ActionButton { icon = sound.icon, accent = true, selected = ambience.IsOn(sound), tooltip = sound.label };
+                toggle.AddToClassList("companion-sound__toggle");
+                toggle.clicked += () =>
+                {
+                    ambience.SetOn(sound, !ambience.IsOn(sound));
+                    toggle.selected = ambience.IsOn(sound);
+                    slider.SetEnabled(ambience.IsOn(sound));
+                };
+                var name = new Text(sound.label) { size = TextSize.M };
+                name.AddToClassList("companion-sound__name");
+                row.Add(toggle);
+                row.Add(name);
+                row.Add(slider);
+                list.Add(row);
+            }
+
+            void ShowMusic()
+            {
+                title.text = ambience.CurrentTrack.title;
+                artist.text = ambience.CurrentTrack.artist;
+                play.icon = ambience.MusicPlaying ? "pause" : "play";
+                play.tooltip = ambience.MusicPlaying ? "一時停止" : "再生";
+            }
+            ShowMusic();
+            ambience.MusicChanged += ShowMusic;
+            ShowInTray(list).dismissed += (_, _) =>
+            {
+                ambience.MusicChanged -= ShowMusic;
+                ambience.SaveVolumes();
+            };
+        }
+
+        SliderFloat VolumeSlider(float initial, System.Action<float> onChanging)
+        {
+            var slider = new SliderFloat { lowValue = 0f, highValue = 1f, track = TrackDisplayType.On };
+            slider.AddToClassList("companion-sound__slider");
+            slider.SetValueWithoutNotify(initial);
+            slider.RegisterValueChangingCallback(e => onChanging(e.newValue));
+            slider.RegisterValueChangedCallback(e =>
+            {
+                onChanging(e.newValue);
+                ambience.SaveVolumes();
+            });
+            return slider;
+        }
+
         void SelectOutfit(AvatarProfile.Outfit chosen)
         {
             if (outfit == chosen) return;
@@ -1426,7 +1508,7 @@ namespace SrdCompanion
         // 下の余白を、そのまま一覧の中身の下に足し、開いている間は端末を回すたびに付け直す。付け直しの合図を safeArea
         // ではなく dock の GeometryChangedEvent で受けるのは、safeArea 自身は padding が変わっても大きさが変わらず、
         // この出来事が出ないため（エディタで 21pt → 34pt に変えて、safeArea は 0 回、その下端の dock は 1 回）。
-        void ShowInTray(ScrollView list)
+        Tray ShowInTray(ScrollView list)
         {
             EventCallback<GeometryChangedEvent> repad = _ => PadForSafeArea(list);
             PadForSafeArea(list);
@@ -1434,6 +1516,7 @@ namespace SrdCompanion
             var tray = Tray.Build(panel, list);
             tray.dismissed += (_, _) => dock.UnregisterCallback(repad);
             tray.Show();
+            return tray;
         }
 
         void PadForSafeArea(ScrollView list)

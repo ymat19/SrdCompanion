@@ -254,6 +254,8 @@ namespace SrdCompanion
         bool NearInterjection => interjections.Playing || Time.realtimeSinceStartup - interjections.LastEndedAt <= EchoTailSeconds;
 
         bool voiceActive;
+        // 対話が続いているか、声（返答、試し聞き、一言）が鳴っている。
+        public bool VoiceActive => voiceActive;
 
         // 対話が続いている間と、声が鳴っている間は、Swift がアプリの出力を止めないようにする（Item 92）。isPlaying だけで判断しないのは、
         // 文と文の間でも false になるため。

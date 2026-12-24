@@ -327,3 +327,31 @@
 .companion-dock__on .appui-icon {
     --unity-image-tint-color: var(--appui-color-black);
 }
+
+/* 音楽と環境音の 1 行。 */
+.companion-sound {
+    flex-direction: row;
+    align-items: center;
+    margin-bottom: var(--appui-spacing-200);
+}
+
+.companion-sound__titles {
+    flex-grow: 1;
+    flex-shrink: 1;
+}
+
+/* 音の入切は、Chill with You の丸いアイコンに合わせる。 */
+.companion-sound__toggle {
+    border-radius: var(--appui-sizing-300);
+}
+
+.companion-sound__name {
+    width: 40%;
+    margin-left: var(--appui-spacing-200);
+}
+
+.companion-sound__slider {
+    flex-grow: 1;
+    flex-shrink: 1;
+    margin-left: var(--appui-spacing-200);
+}

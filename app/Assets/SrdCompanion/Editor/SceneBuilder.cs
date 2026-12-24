@@ -33,6 +33,8 @@ namespace SrdCompanion.Editor
         const string VoiceSamplesDirectory = "Assets/VoiceSamples";
         const string InterjectionsPath = "Assets/SrdCompanion/Interjections.json";
         const string InterjectionsDirectory = "Assets/Interjections";
+        const string AmbiencePath = "Assets/SrdCompanion/Ambience.json";
+        const string AmbienceDirectory = "Assets/Ambience";
         const string LipSyncProfilePath = "Packages/com.hecomi.ulipsync/Assets/Profiles/uLipSync-Profile-Sample-Female.asset";
         const string SrdManagerPrefabPath = "Packages/jp.co.sony.srd/Runtime/Prefabs/PortraitSRDisplayManager.prefab";
         // ELF-MN1 の中の部屋（奥と左右の壁、床、スポット）。面のレイヤー、マテリアル、スポットと部屋の光の値は Prefab が持つ
@@ -126,6 +128,9 @@ namespace SrdCompanion.Editor
                 ("screen", screen));
             var activity = avatar.AddComponent<AvatarActivity>();
             Set(activity, ("profile", settings.Profile));
+            var ambience = AddAmbience(listener, screen, activity);
+            Set(screen, ("ambience", ambience));
+            UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, ambience.Setup);
             var reactions = avatar.AddComponent<ListeningReactions>();
             Set(reactions, ("listener", listener), ("dialogProcessor", dialogProcessor), ("activity", activity), ("voice", interjections));
             UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, reactions.Setup);
@@ -558,6 +563,7 @@ namespace SrdCompanion.Editor
             RoomPropMerge.Merge(GeneratedDirectory, "BedsideTable", Renderers(bedside, "PFB_BedsideTable"));
             var (windowSky, windowSkies) = AddWindowSky(cabin);
             AttachFades(shellObject, cabin, bed);
+            AddWindowRain(room, cabin);
             Set(room,
                 ("sleepBed", bed.transform),
                 ("bedDepthResets", AddDepthResets(bed)),
@@ -676,6 +682,62 @@ namespace SrdCompanion.Editor
             })).ToArray();
             renderer.sharedMaterials = materials.Take(SkySides.Length).ToArray();
             return (renderer, materials);
+        }
+
+        // 窓の外の雨。窓の壁の外側と空の板の間に、雨粒と、空を曇らせる霧の板を置く。値は寝室の座標（m）。
+        static void AddWindowRain(RoomFaces room, Transform cabin)
+        {
+            const float Depth = 2.4f, DropSpeed = 8f, Top = 3.2f;
+            var root = new GameObject("WindowRain").transform;
+            root.SetParent(cabin, false);
+            root.localPosition = new Vector3(CabinAnchorX, 0f, BedroomWallOuterZ);
+            // 空の色と重ねるので、頂点の色と透明度を使う Sprites/Default で描く。ELF-MN1 の部屋では、ClipAtFront が差し替える。
+            var mistMaterial = new Material(Shader.Find("Sprites/Default"));
+            AssetDatabase.CreateAsset(mistMaterial, $"{GeneratedDirectory}/WindowMist{warmCount}.mat");
+            // 雨粒の筋の、端へ向かって薄くなる絵。
+            const int StreakSize = 32;
+            var streak = new Texture2D(StreakSize, StreakSize, TextureFormat.RGBA32, true) { wrapMode = TextureWrapMode.Clamp };
+            float Soft(int i) => Mathf.Sin(Mathf.PI * (i + 0.5f) / StreakSize);
+            streak.SetPixels(Enumerable.Range(0, StreakSize * StreakSize).Select(i => new Color(1f, 1f, 1f, Soft(i % StreakSize) * Soft(i / StreakSize))).ToArray());
+            streak.Apply();
+            AssetDatabase.CreateAsset(streak, $"{GeneratedDirectory}/WindowRain{warmCount}.asset");
+            var dropMaterial = new Material(Shader.Find("Sprites/Default")) { mainTexture = streak };
+            AssetDatabase.CreateAsset(dropMaterial, $"{GeneratedDirectory}/WindowRain{warmCount}.mat");
+            var mistMesh = new Mesh { name = "WindowMist" };
+            mistMesh.SetVertices(new[] { new Vector3(-15f, -9f), new Vector3(-15f, 11f), new Vector3(15f, 11f), new Vector3(15f, -9f) });
+            mistMesh.SetUVs(0, new[] { Vector2.zero, Vector2.up, Vector2.one, Vector2.right });
+            mistMesh.SetColors(Enumerable.Repeat(Color.white, 4).ToArray());
+            mistMesh.SetTriangles(new[] { 0, 1, 2, 0, 2, 3 }, 0);
+            mistMesh.RecalculateBounds();
+            AssetDatabase.CreateAsset(mistMesh, $"{GeneratedDirectory}/WindowMist{warmCount}.asset");
+            var mist = new GameObject("Mist");
+            mist.transform.SetParent(root, false);
+            mist.transform.localPosition = Vector3.back * (SkyDistance - 0.5f);
+            mist.AddComponent<MeshFilter>().sharedMesh = mistMesh;
+            var mistRenderer = mist.AddComponent<MeshRenderer>();
+            mistRenderer.sharedMaterial = mistMaterial;
+
+            var dropObject = new GameObject("Drops");
+            dropObject.transform.SetParent(root, false);
+            dropObject.transform.localPosition = new Vector3(0f, Top, -0.2f - Depth / 2f);
+            var drops = dropObject.AddComponent<ParticleSystem>();
+            var main = drops.main;
+            // 部屋は、箱の倍率と一緒に大きさが変わる。
+            (main.scalingMode, main.simulationSpace) = (ParticleSystemScalingMode.Hierarchy, ParticleSystemSimulationSpace.Local);
+            (main.startLifetime, main.startSpeed, main.startSize, main.maxParticles) = (0.6f, new ParticleSystem.MinMaxCurve(DropSpeed * 0.85f, DropSpeed * 1.15f), new ParticleSystem.MinMaxCurve(0.004f, 0.009f), 2000);
+            // 下（少し斜め）へ落とす。ShapeModule.rotation では、厚さ 0 の箱から出す向きが変わらなかった。
+            dropObject.transform.localRotation = Quaternion.Euler(90f, 0f, 0f) * Quaternion.Euler(0f, 4f, 0f);
+            var shape = drops.shape;
+            (shape.shapeType, shape.scale) = (ParticleSystemShapeType.Box, new Vector3(6f, Depth, 0f));
+            var dropRenderer = dropObject.GetComponent<ParticleSystemRenderer>();
+            (dropRenderer.renderMode, dropRenderer.velocityScale, dropRenderer.lengthScale) = (ParticleSystemRenderMode.Stretch, 0.03f, 1f);
+            dropRenderer.sharedMaterial = dropMaterial;
+            foreach (var renderer in new Renderer[] { mistRenderer, dropRenderer })
+            {
+                renderer.gameObject.layer = LayerMask.NameToLayer(RoomLayer);
+                (renderer.shadowCastingMode, renderer.receiveShadows) = (UnityEngine.Rendering.ShadowCastingMode.Off, false);
+            }
+            Set(root.gameObject.AddComponent<WindowRain>(), ("room", room), ("drops", drops), ("mist", mistRenderer));
         }
 
         // 寝室の天井と梁、寝室の手前（寝室の外の廊下と居間）の三角形を、メッシュから外す。端末の画面と ELF-MN1 のカメラは、寝室の外の上と手前に
@@ -1781,6 +1843,21 @@ namespace SrdCompanion.Editor
             UnityEventTools.AddPersistentListener(lipSync.onLipSyncUpdate, interjections.OnInterjectionLipSync);
             Debug.Log($"[SceneBuilder] 相槌と一言の音声 {clips.Length} 個");
             return interjections;
+        }
+
+        static AmbientAudio AddAmbience(SpeechAnalyzerListener listener, CompanionScreen screen, AvatarActivity activity)
+        {
+            var catalog = AssetDatabase.LoadAssetAtPath<TextAsset>(AmbiencePath)
+                ?? throw new InvalidOperationException($"音楽と環境音の一覧 {AmbiencePath} を読めない");
+            var names = AmbientAudio.ClipNames(catalog.text).ToArray();
+            var clips = names.Select(n => AssetDatabase.LoadAssetAtPath<AudioClip>($"{AmbienceDirectory}/{n}.ogg")).ToArray();
+            var missing = names.Where((n, i) => clips[i] == null).ToArray();
+            if (missing.Length > 0)
+                throw new InvalidOperationException($"音楽と環境音 {string.Join("、", missing)} が {AmbienceDirectory} に無い（素材リポジトリの ambience/ を見る。変換は tools/audio/prepare.py）");
+            var ambience = new GameObject(nameof(AmbientAudio)).AddComponent<AmbientAudio>();
+            Set(ambience, ("catalog", catalog), ("clips", clips), ("listener", listener), ("screen", screen), ("activity", activity));
+            Debug.Log($"[SceneBuilder] 音楽と環境音 {clips.Length} 個");
+            return ambience;
         }
 
         // iPad と iPhone の画面は UI Toolkit の UIDocument に、Unity 公式の App UI で描く。PanelSettings のテーマは

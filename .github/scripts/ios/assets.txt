@@ -71,6 +71,8 @@ file voices/051_Maki.wav Assets/VoiceSamples/051_Maki.wav
 file voices/067_Miharu.wav Assets/VoiceSamples/067_Miharu.wav
 # 相槌と、返答を待つ間の一言の音声（Item 94）。tools/voice/interjections.py で合成した WAV。名前は「<声の番号>_<Interjections.json の id>」。
 directory interjections Assets/Interjections
+# 音楽と環境音。tools/audio/prepare.py で変換した Ogg Vorbis。名前は Ambience.json の id。
+directory ambience Assets/Ambience
 # 観測（Item 47）で VAD が使うモデル。snakers4/silero-vad の v6.2.1 のタグにある src/silero_vad/data/silero_vad.onnx（MIT）。
 # 著作権表示は、素材リポジトリにファイルと一緒に置く。
 file vad/silero_vad.onnx Assets/StreamingAssets/Vad/silero_vad.onnx
