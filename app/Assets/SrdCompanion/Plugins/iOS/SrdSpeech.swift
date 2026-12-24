@@ -913,16 +913,12 @@ final class SrdSpeech: @unchecked Sendable {
     private static let trialMaxListenSeconds: TimeInterval = 12
     private static let quietSeconds: TimeInterval = 3
     private static let quietMaxWaitSeconds: TimeInterval = 8
-    private static let settledSeconds: TimeInterval = 1
-    private static let settledMaxWaitSeconds: TimeInterval = 5
     private let observer = SrdInputObserver()
-    // アプリを開いて最初に入力を開く方法。画面の接続と経路の変更が終わるまで待つ方法と、待たない方法を交互に使い、最初の結果を
-    // 「最初の入力の結果」の行で比べる。音が 0 に変わる時点が、画面の接続とほぼ同時だったため。メインスレッドだけが触る。
+    // アプリを開いて最初に入力を開く方法。音が 0 に変わる時点は画面の接続とほぼ同時だったが、接続を待っても 0 が減る根拠は無く、
+    // 聞き取りの開始が遅れるので、音が正常に入っている間は待たない。メインスレッドだけが触る。
     // 0 のサンプルが続いているときは、openModes を順に使う。
     private enum OpenMode: String {
         case normal = "待たない"
-        // 音が正常に入っている間に使う。正常なマイクで聞き取りの開始を遅らせないよう、2 番より短くする。
-        case settled = "画面の接続と経路の変更から 1 秒待って開く"
         case quiet = "2（画面の接続と経路の変更から 3 秒待って開く）"
         // 音が 0 に変わる時点が、SRD の接続の開始とほぼ同時だった。アプリに戻ったときは、SRD の接続がもう閉じているので、つなぎ直すのを
         // 入力の結果が出るまで待たせる。使用中に閉じないのは、つなぎ直しに失敗すると、USB を挿し直すかアプリを開き直すまで、立体の表示が
@@ -937,7 +933,6 @@ final class SrdSpeech: @unchecked Sendable {
         var holdsDisplay: Bool { self == .withoutConnection || self == .withoutWindow || self == .exit }
     }
     private static let openModes: [OpenMode] = [.quiet, .withoutConnection, .withoutWindow]
-    private static let quietOpenKey = "SrdSpeech.waitsForDisplay"
     // 次に入力を開くときの方法。アプリを離れるときと、起動したときに決める。C# が、アプリに戻った直後の接続の前に読むため。
     private var nextOpenMode: OpenMode?
     // ZeroProgress の zero と同じ値。250 ms ごとに UserDefaults を読まないため。
@@ -2030,14 +2025,11 @@ final class SrdSpeech: @unchecked Sendable {
     // アプリを開いて最初に入力を開く方法を決める。メインスレッドで呼ぶ。
     private func chooseOpenMode() {
         var progress = ZeroProgress.load()
-        let defaults = UserDefaults.standard
-        if (defaults.string(forKey: Self.lastExitKey) ?? "").hasPrefix(Self.exitPrefix) {
+        if (UserDefaults.standard.string(forKey: Self.lastExitKey) ?? "").hasPrefix(Self.exitPrefix) {
             nextOpenMode = .quiet
         } else if !progress.zero || !provenStepTried {
             // ELF-MN1 への接続を待たせる開き方は、音が戻った実績のある操作が効かなかったときだけ使う。
-            let quiet = !defaults.bool(forKey: Self.quietOpenKey)
-            defaults.set(quiet, forKey: Self.quietOpenKey)
-            nextOpenMode = quiet ? .settled : .normal
+            nextOpenMode = .normal
         } else if progress.opened >= Self.openModes.count, progress.roundFinished, !progress.exited {
             progress.exited = true
             nextOpenMode = .exit
@@ -2065,13 +2057,9 @@ final class SrdSpeech: @unchecked Sendable {
     }
 
     private func waitsForDisplay(_ session: AVAudioSession) -> Bool {
-        guard let firstOpen, !firstOpenDone, Self.usbAudioAvailable(session) else { return false }
+        guard let firstOpen, firstOpen.mode == .quiet, !firstOpenDone, Self.usbAudioAvailable(session) else { return false }
         let now = ProcessInfo.processInfo.systemUptime
-        switch firstOpen.mode {
-        case .settled: return now - firstOpen.startedAt < Self.settledMaxWaitSeconds && !isQuiet(now, for: Self.settledSeconds)
-        case .quiet: return now - firstOpen.startedAt < Self.quietMaxWaitSeconds && !isQuiet(now, for: Self.quietSeconds)
-        default: return false
-        }
+        return now - firstOpen.startedAt < Self.quietMaxWaitSeconds && !isQuiet(now, for: Self.quietSeconds)
     }
 
     // USB の機器を短い間隔で止めて開き直すと無音になる、という報告がある（https://github.com/ilmimris/usb-audio-guard）。
