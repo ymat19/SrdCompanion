@@ -913,17 +913,16 @@ final class SrdSpeech: @unchecked Sendable {
     private static let trialMaxListenSeconds: TimeInterval = 12
     private static let quietSeconds: TimeInterval = 3
     private static let quietMaxWaitSeconds: TimeInterval = 8
-    // iOS が止めたあとに開き直すまでの秒（inputRestartDelaySeconds）と同じにする。画面の接続を待たずに開いても、接続の時点で止められて
-    // 開き直すので、聞き取りが続くようになる時刻は変わらない。
-    private static let settledSeconds: TimeInterval = inputRestartDelaySeconds
+    private static let settledSeconds: TimeInterval = 1
     private static let settledMaxWaitSeconds: TimeInterval = 5
     private let observer = SrdInputObserver()
-    // アプリを開いて最初に入力を開く方法。待たずに開かないのは、開いて音が入っても、画面の接続で iOS に止められ、開き直した時点で
-    // 0 に変わった回があるため（ビルド 644〜658）。メインスレッドだけが触る。
+    // アプリを開いて最初に入力を開く方法。画面の接続と経路の変更が終わるまで待つ方法と、待たない方法を交互に使い、最初の結果を
+    // 「最初の入力の結果」の行で比べる。音が 0 に変わる時点が、画面の接続とほぼ同時だったため。メインスレッドだけが触る。
     // 0 のサンプルが続いているときは、openModes を順に使う。
     private enum OpenMode: String {
+        case normal = "待たない"
         // 音が正常に入っている間に使う。正常なマイクで聞き取りの開始を遅らせないよう、2 番より短くする。
-        case settled = "画面の接続と経路の変更から 0.5 秒待って開く"
+        case settled = "画面の接続と経路の変更から 1 秒待って開く"
         case quiet = "2（画面の接続と経路の変更から 3 秒待って開く）"
         // 音が 0 に変わる時点が、SRD の接続の開始とほぼ同時だった。アプリに戻ったときは、SRD の接続がもう閉じているので、つなぎ直すのを
         // 入力の結果が出るまで待たせる。使用中に閉じないのは、つなぎ直しに失敗すると、USB を挿し直すかアプリを開き直すまで、立体の表示が
@@ -938,6 +937,7 @@ final class SrdSpeech: @unchecked Sendable {
         var holdsDisplay: Bool { self == .withoutConnection || self == .withoutWindow || self == .exit }
     }
     private static let openModes: [OpenMode] = [.quiet, .withoutConnection, .withoutWindow]
+    private static let quietOpenKey = "SrdSpeech.waitsForDisplay"
     // 次に入力を開くときの方法。アプリを離れるときと、起動したときに決める。C# が、アプリに戻った直後の接続の前に読むため。
     private var nextOpenMode: OpenMode?
     // ZeroProgress の zero と同じ値。250 ms ごとに UserDefaults を読まないため。
@@ -951,29 +951,9 @@ final class SrdSpeech: @unchecked Sendable {
     private static let displayHoldMaxSeconds: TimeInterval = 12
     private static let exitDelaySeconds: TimeInterval = 3
     private static let exitPrefix = "18 番の操作で終了"
-    private var firstOpen: (mode: OpenMode, previous: String)?
+    private var firstOpen: (startedAt: TimeInterval, mode: OpenMode, previous: String)?
     private var firstOpenDone = false
     private var routeChangedAt: TimeInterval = 0
-    // 使用中に USBAudio が使えるようになった時刻。画面は 1.4〜3.1 秒あとにつながり、その時点で止められて開き直した入力が、0 の
-    // サンプルだけになった（ビルド 566〜591）ので、起動や復帰のときと同じく、画面の接続と経路の変更が終わるのを待つ。
-    // メインスレッドだけが触る。
-    private var usbArrivedAt: TimeInterval?
-    // 画面の接続を待った秒の合計。挿し直しや復帰のたびに 0 に戻さないのは、着脱、割り込み、アプリの切り替えが待つ最長の秒より短い間隔で
-    // 続くと、USBAudio の入力を 1 度も開けないため。USBAudio の入力で聞き取れたときだけ 0 に戻す。メインスレッドだけが触る。
-    private var displayWaited: TimeInterval = 0
-    private var displayWaitedAt: TimeInterval = 0
-    private static let displayWaitStepSeconds: TimeInterval = 0.5
-    // 画面がつながらなくても、USBAudio の入力がこの秒数動き続けたら、挿し直しは終わったとみなす。操作のあとに聞く秒
-    // （trialListenSeconds）より短くする。
-    private static let connectionStableSeconds: TimeInterval = 2
-    // 最長まで待っても外部の画面がつながらなかった。次に開くときは、画面を待たない。メインスレッドだけが触る。
-    private var displayMissing = false
-    // 音声を止めている間と割り込みの間は、USBAudio の有無で挿し直しを判断できないので、始まる前の値と比べる。
-    private var connectionIDBeforeGap: Int?
-    private var inConnectionGap = false
-    private var usbWasAvailable = false
-    // AVAudioEngine で ELF-MN1 の入力を開いている間は true。iOS が止めたことを、次に開く前に知るため。メインスレッドだけが触る。
-    private var engineOpenOnElf = false
     private static let lastExitKey = "SrdSpeech.lastExit"
     // SrdSpeech_SetVoiceActive の値。lock の中で触る。
     private var voiceActive = false
@@ -1126,20 +1106,9 @@ final class SrdSpeech: @unchecked Sendable {
             guard interruption == .none, activateSession(session, reason) else { return }
         }
         stopInputUnitIfNeeded(session, reason)
-        if engineOpenOnElf, trial == nil, !engine.isRunning {
-            engineOpenOnElf = false
-            holdInput()
-        }
         guard !waitForUSBInput(session, reason) else { return }
-        finishDisplayWaitIfConnected(session)
         guard !inputRunning, ProcessInfo.processInfo.systemUptime >= engineHoldUntil else { return }
-        guard !waitsForDisplay(session) else {
-            let now = ProcessInfo.processInfo.systemUptime
-            // 前の確認からの秒だけを足すと、USBAudio が使える間に 1 回しか確認できない着脱が続くとき、合計が増えない。
-            displayWaited += min(now - displayWaitedAt, Self.displayWaitStepSeconds)
-            displayWaitedAt = now
-            return
-        }
+        guard !waitsForDisplay(session) else { return }
         repairCategoryIfChanged(session, reason)
         var node = engine.inputNode
         node.removeTap(onBus: 0)
@@ -1242,7 +1211,6 @@ final class SrdSpeech: @unchecked Sendable {
         inputOpenedAt = ProcessInfo.processInfo.systemUptime
         inputOpensInGap += 1
         inputOpenedWithUnit = inputUnit != nil
-        engineOpenOnElf = trial == nil && current.kind == .elf && inputUnit == nil
         firstOpenDone = true
         lock.lock()
         soundInputSeconds = 0
@@ -1411,7 +1379,6 @@ final class SrdSpeech: @unchecked Sendable {
         // すでに止めている間は、advanceAudioIdle が有効にするのをリトライしている。
         guard !audioIdle else { return }
         audioIdle = true
-        beginConnectionGap()
         let now = ProcessInfo.processInfo.systemUptime
         sessionDeactivateAt = now + Self.audioOutputSettleSeconds
         engineHoldUntil = now + Self.audioOutputSettleSeconds * 2
@@ -1426,7 +1393,6 @@ final class SrdSpeech: @unchecked Sendable {
             categoryApplied = false
             sessionActive = false
         }
-        engineOpenOnElf = false
         engine.inputNode.removeTap(onBus: 0)
         engine.stop()
         engine = AVAudioEngine()
@@ -1457,10 +1423,6 @@ final class SrdSpeech: @unchecked Sendable {
             reportRestartProblem("RemoteIO の入力を始められなかった: \(error)", reason)
             return false
         }
-    }
-
-    private func holdInput() {
-        engineHoldUntil = max(engineHoldUntil, ProcessInfo.processInfo.systemUptime + Self.inputRestartDelaySeconds)
     }
 
     private func stopInputUnit() {
@@ -1508,7 +1470,7 @@ final class SrdSpeech: @unchecked Sendable {
             lock.lock()
             zeroInputSeconds = 0
             lock.unlock()
-            holdInput()
+            engineHoldUntil = max(engineHoldUntil, ProcessInfo.processInfo.systemUptime + Self.inputRestartDelaySeconds)
         }
         giveUpInputUnit("0 のサンプルだけが来て、DeviceHealth が切り替えを指示した")
         return true
@@ -1588,15 +1550,13 @@ final class SrdSpeech: @unchecked Sendable {
         if stoppedBySystem {
             problem = "iOS が止めた"
             inputStopsBySystem += 1
-            holdInput()
+            engineHoldUntil = max(engineHoldUntil, ProcessInfo.processInfo.systemUptime + Self.inputRestartDelaySeconds)
         } else if route.settled, route.kind != .elf {
             problem = "ELF-MN1 の経路ではなくなった"
         } else if route.settled, session.sampleRate != inputUnitSessionRate {
             problem = "サンプルレートが \(Int(inputUnitSessionRate))Hz から \(Int(session.sampleRate))Hz に変わった"
-            holdInput()
         } else if silent >= Self.inputUnitStallSeconds {
             problem = "音声が \(Self.seconds(silent)) 秒来ない"
-            holdInput()
         } else {
             return
         }
@@ -1992,7 +1952,6 @@ final class SrdSpeech: @unchecked Sendable {
             replugged = before == connectionID ? "なし" : "あり"
             if before != connectionID { lastZeroAction = "USB の挿しなおし" }
         }
-        noteConnectionChange(from: trial.connectionID, to: connectionID)
         let first = meter.firstSoundAt.map { "\(Self.seconds($0)) 秒" } ?? "なし"
         let method = trial.probe?.note ?? (inputUnit != nil ? "RemoteIO" : "AVAudioEngine")
         emit("zeroTrial", "操作の結果: \(trial.step.title): \(result)。最初の音まで \(first)、音が続いた長さ \(Self.seconds(meter.longestSound)) 秒、聞いた長さ \(Self.seconds(meter.seconds)) 秒、peak \(Self.peakDb(meter.peak)) dB、途中の画面と経路の変更 \(routeChangeCount - trial.routeChanges) 回、USB の再接続 \(replugged)、方式 \(method)\(trial.applied.isEmpty ? "" : "、\(trial.applied)"): \(route)")
@@ -2076,7 +2035,9 @@ final class SrdSpeech: @unchecked Sendable {
             nextOpenMode = .quiet
         } else if !progress.zero || !provenStepTried {
             // ELF-MN1 への接続を待たせる開き方は、音が戻った実績のある操作が効かなかったときだけ使う。
-            nextOpenMode = .settled
+            let quiet = !defaults.bool(forKey: Self.quietOpenKey)
+            defaults.set(quiet, forKey: Self.quietOpenKey)
+            nextOpenMode = quiet ? .settled : .normal
         } else if progress.opened >= Self.openModes.count, progress.roundFinished, !progress.exited {
             progress.exited = true
             nextOpenMode = .exit
@@ -2095,90 +2056,21 @@ final class SrdSpeech: @unchecked Sendable {
         // 起動の直後にも didBecomeActive が来ることがある。まだ開いていなければ、開き方を切り替えない。
         guard firstOpen == nil || firstOpenDone else { return }
         resetProvenStep()
-        firstOpen = (nextOpenMode ?? .settled, "\(trigger)、前回離れたとき \(UserDefaults.standard.string(forKey: Self.lastExitKey) ?? "不明")")
+        let now = ProcessInfo.processInfo.systemUptime
+        firstOpen = (now, nextOpenMode ?? .normal, "\(trigger)、前回離れたとき \(UserDefaults.standard.string(forKey: Self.lastExitKey) ?? "不明")")
         nextOpenMode = nil
         firstOpenDone = false
-        routeChangedAt = ProcessInfo.processInfo.systemUptime
-        // バックグラウンドの間の変化を、挿し直しと数えない。正常なマイクで、待つ時間が延びるため。
-        usbArrivedAt = nil
-        let session = AVAudioSession.sharedInstance()
-        usbWasAvailable = session.availableInputs == nil || Self.usbAudioAvailable(session)
+        routeChangedAt = now
         clearZeroInput()
     }
 
     private func waitsForDisplay(_ session: AVAudioSession) -> Bool {
-        guard Self.usbAudioAvailable(session) else { return false }
+        guard let firstOpen, !firstOpenDone, Self.usbAudioAvailable(session) else { return false }
         let now = ProcessInfo.processInfo.systemUptime
-        let mode = firstOpenDone ? nil : firstOpen?.mode
-        if usbArrivedAt != nil || mode == .settled {
-            if isSettled(now, for: Self.settledSeconds, session) {
-                usbArrivedAt = nil
-            } else if displayWaited < Self.settledMaxWaitSeconds {
-                return true
-            } else {
-                noteDisplayMissing()
-            }
-        }
-        return mode == .quiet && displayWaited < Self.quietMaxWaitSeconds && !isQuiet(now, for: Self.quietSeconds)
-    }
-
-    private func finishDisplayWaitIfConnected(_ session: AVAudioSession) {
-        guard usbArrivedAt != nil || displayWaited > 0, inputRunning,
-              session.currentRoute.inputs.contains(where: { $0.portType == .usbAudio }) else { return }
-        let runningFor = ProcessInfo.processInfo.systemUptime - max(inputOpenedAt, usbArrivedAt ?? 0)
-        guard UIScreen.screens.count >= 2 || runningFor >= Self.connectionStableSeconds else { return }
-        usbArrivedAt = nil
-        displayWaited = 0
-    }
-
-    private func isSettled(_ now: TimeInterval, for seconds: TimeInterval, _ session: AVAudioSession) -> Bool {
-        now - routeChangedAt >= seconds && (UIScreen.screens.count >= 2 || displayMissing || Self.isOtherUSBInput(session))
-    }
-
-    private func noteDisplayMissing() {
-        if UIScreen.screens.count < 2 {
-            displayMissing = true
-        }
-    }
-
-    // ELF-MN1 を 1 度も覚えていない間は、ELF-MN1 の可能性があるので false。
-    private static func isOtherUSBInput(_ session: AVAudioSession) -> Bool {
-        guard let known = UserDefaults.standard.string(forKey: elfInputKey), SrdElfDevice.connectionID == nil, !SrdElfDevice.isConnected else { return false }
-        let inputs = session.availableInputs?.filter { $0.portType == .usbAudio } ?? []
-        return !inputs.isEmpty && !inputs.contains { $0.uid == known }
-    }
-
-    private func noteRouteChange() {
-        routeChangedAt = ProcessInfo.processInfo.systemUptime
-        routeChangeCount += 1
-    }
-
-    private func noteUSBArrival() {
-        guard usbArrivedAt == nil else { return }
-        usbArrivedAt = ProcessInfo.processInfo.systemUptime
-        // 画面を戻すために挿し直したときは、画面がつながりうる。
-        displayMissing = false
-    }
-
-    private func beginConnectionGap() {
-        guard !inConnectionGap else { return }
-        inConnectionGap = true
-        connectionIDBeforeGap = SrdElfDevice.connectionID
-    }
-
-    private func noteArrivalAfterGap() {
-        guard inConnectionGap else { return }
-        inConnectionGap = false
-        noteConnectionChange(from: connectionIDBeforeGap, to: SrdElfDevice.connectionID)
-    }
-
-    // 読めないのは、USB が抜けている間とみなす。抜けたままなら、次に USBAudio が現れた通知を、挿し直しとして扱う。
-    private func noteConnectionChange(from before: Int?, to after: Int?) {
-        guard before != after else { return }
-        if after == nil {
-            usbWasAvailable = false
-        } else {
-            noteUSBArrival()
+        switch firstOpen.mode {
+        case .settled: return now - firstOpen.startedAt < Self.settledMaxWaitSeconds && !isQuiet(now, for: Self.settledSeconds)
+        case .quiet: return now - firstOpen.startedAt < Self.quietMaxWaitSeconds && !isQuiet(now, for: Self.quietSeconds)
+        default: return false
         }
     }
 
@@ -2333,7 +2225,6 @@ final class SrdSpeech: @unchecked Sendable {
     private func endAudioIdle() {
         guard audioIdle else { return }
         audioIdle = false
-        noteArrivalAfterGap()
         sessionDeactivateAt = nil
         emit(NativeEvent(kind: "audioOutput", text: "Unity の出力を始める", listening: true))
     }
@@ -2570,7 +2461,6 @@ final class SrdSpeech: @unchecked Sendable {
                 // 有効にできなければ、restartEngineIfStopped がリトライする。
                 _ = self.activateSession(session, "became active")
                 self.endAudioIdle()
-                self.inConnectionGap = false
                 if !self.inputRunning {
                     self.beginFirstOpen("フォアグラウンドへの復帰")
                 }
@@ -2579,11 +2469,9 @@ final class SrdSpeech: @unchecked Sendable {
         }
         for name in [UIScreen.didConnectNotification, UIScreen.didDisconnectNotification] {
             center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                self?.noteRouteChange()
+                self?.routeChangedAt = ProcessInfo.processInfo.systemUptime
+                self?.routeChangeCount += 1
             }
-        }
-        center.addObserver(forName: UIScreen.didConnectNotification, object: nil, queue: .main) { [weak self] _ in
-            self?.displayMissing = false
         }
         center.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
             guard let self else { return }
@@ -2639,10 +2527,7 @@ final class SrdSpeech: @unchecked Sendable {
                     // 文書（interruptionNotification）: began のとき「the system interrupted your app's audio session and
                     // it's no longer active」。
                     self.sessionActive = false
-                    if self.inputUnit != nil {
-                        self.stopInputUnit()
-                        self.holdInput()
-                    }
+                    self.stopInputUnit()
                     if wasSuspended {
                         // プロセスの一時停止でセッションが外された知らせで、再開したあとに遅れて来る（文書の
                         // AVAudioSessionInterruptionWasSuspendedKey）。ほかのセッションの割り込みは続いていないので、前面に
@@ -2652,7 +2537,6 @@ final class SrdSpeech: @unchecked Sendable {
                         self.restartEngineIfStopped("interruption began (was suspended)")
                     } else {
                         self.interruption = .ongoing
-                        self.beginConnectionGap()
                         self.emit("session", "割り込みが始まった。終わるまで有効にし直さない")
                     }
                 case .ended:
@@ -2662,7 +2546,6 @@ final class SrdSpeech: @unchecked Sendable {
                     // resume playback when an interruption ends.」。失敗したら、フォアグラウンドにいる間、250ms ごとの
                     // restartEngineIfStopped がリトライする。
                     self.interruption = .none
-                    if !self.audioIdle { self.noteArrivalAfterGap() }
                     self.emit("session", "割り込みが終わった（shouldResume \(options.contains(.shouldResume) ? "あり" : "なし")）。有効にし直す")
                     self.restartEngineIfStopped("interruption ended")
                 default:
@@ -2675,7 +2558,8 @@ final class SrdSpeech: @unchecked Sendable {
         // サンプルレートが変わらないままエンジンが止まった（ビルド 336）。
         center.addObserver(forName: AVAudioSession.routeChangeNotification, object: session, queue: .main) { [weak self] note in
             guard let self else { return }
-            noteRouteChange()
+            routeChangedAt = ProcessInfo.processInfo.systemUptime
+            routeChangeCount += 1
             let reason = (note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt) ?? 0
             let previous = (note.userInfo?[AVAudioSessionRouteChangePreviousRouteKey] as? AVAudioSessionRouteDescription).map { Self.describe($0) } ?? "不明"
             emit("session", "経路が変わった（理由 \(reason)、エンジン \(inputRunning ? "running" : "stopped")）: \(Self.describe(session))、前の経路 \(previous)")
@@ -2690,13 +2574,6 @@ final class SrdSpeech: @unchecked Sendable {
             if change == .newDeviceAvailable || change == .oldDeviceUnavailable {
                 voiceDropReason = nil
                 voiceWaitStartedAt = nil
-            }
-            if sessionActive, !audioIdle, trial == nil {
-                let available = Self.usbAudioAvailable(session)
-                if available, !usbWasAvailable {
-                    noteUSBArrival()
-                }
-                usbWasAvailable = available
             }
             // ELF-MN1 のマイクは、USB を挿し直したあとに音が戻った（読んだ 5 回）ので、1 回目の方法からやり直す。通知の理由で
             // 判断しないのは、セッションの無効と有効の切り替えでも、機器の着脱の通知が来うるため。
