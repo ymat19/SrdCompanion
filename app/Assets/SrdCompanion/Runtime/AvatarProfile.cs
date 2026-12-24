@@ -563,23 +563,25 @@ namespace SrdCompanion
         // 描画するので、服の並びの順で結果は変わらない。モーフは、available の全部の服のモーフを 0 に戻してから、outfit のものを当てる。
         public void Wear(GameObject avatar, Outfit outfit, Outfit[] available)
         {
+            // 服のノードごとに Find で探さないのは、毎回アバターの全部の骨をたどり、画面が止まるため。
+            var found = avatar.GetComponentsInChildren<Transform>(true).ToLookup(t => t.name);
             foreach (var other in available)
             {
-                foreach (var morph in other.morphs) SetMorph(avatar, morph, 0f);
+                foreach (var morph in other.morphs) SetMorph(found, morph, 0f);
                 foreach (var node in other.nodes)
                 {
-                    foreach (var renderer in Find(avatar.transform, node).GetComponentsInChildren<Renderer>(true))
+                    foreach (var renderer in found[node].First().GetComponentsInChildren<Renderer>(true))
                     {
                         renderer.enabled = outfit.nodes.Contains(node);
                     }
                 }
             }
-            foreach (var morph in outfit.morphs) SetMorph(avatar, morph, morph.weight);
+            foreach (var morph in outfit.morphs) SetMorph(found, morph, morph.weight);
         }
 
-        static void SetMorph(GameObject avatar, OutfitMorph morph, float weight)
+        static void SetMorph(ILookup<string, Transform> found, OutfitMorph morph, float weight)
         {
-            var renderer = Find(avatar.transform, morph.mesh)?.GetComponent<SkinnedMeshRenderer>();
+            var renderer = found[morph.mesh].FirstOrDefault()?.GetComponent<SkinnedMeshRenderer>();
             var index = renderer != null && renderer.sharedMesh != null ? renderer.sharedMesh.GetBlendShapeIndex(morph.name) : -1;
             if (index < 0)
             {

@@ -26,7 +26,7 @@ namespace SrdCompanion
         // 面を越えた物を描いている。
         public bool Showing => shown.Count > 0;
 
-        // 服を着せたあとにも呼ぶ。服が、メッシュの形を変えるため。
+        // 服を替えたときに呼び直さないのは、頂点の読み直しで画面が止まるため。服が変える表示とシェイプの重みは、FrontReach が毎フレーム読む。
         public void Fit(GameObject avatar) => reach = new FrontReach(avatar);
 
         public void Arrange(Camera left, Camera right)

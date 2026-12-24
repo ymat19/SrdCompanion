@@ -56,12 +56,21 @@ namespace SrdCompanion
             void Learn(int shape)
             {
                 var deltas = Deltas(renderer.sharedMesh, shape);
+                var (points, moved) = (new List<int>(), new List<Vector3>());
                 foreach (var part in parts)
                 {
-                    var points = Enumerable.Range(0, part.vertices.Length).Where(i => deltas[part.vertices[i]] != Vector3.zero).ToArray();
-                    if (points.Length == 0) continue;
-                    var moved = points.Select(i => part.bindpose.MultiplyVector(deltas[part.vertices[i]])).ToArray();
-                    part.morphs[shape] = new Morph { points = points, deltas = moved, range = GeometryUtility.CalculateBounds(moved, Matrix4x4.identity) };
+                    points.Clear();
+                    moved.Clear();
+                    for (var i = 0; i < part.vertices.Length; i++)
+                    {
+                        var delta = deltas[part.vertices[i]];
+                        if (delta == Vector3.zero) continue;
+                        points.Add(i);
+                        moved.Add(part.bindpose.MultiplyVector(delta));
+                    }
+                    if (points.Count == 0) continue;
+                    var array = moved.ToArray();
+                    part.morphs[shape] = new Morph { points = points.ToArray(), deltas = array, range = GeometryUtility.CalculateBounds(array, Matrix4x4.identity) };
                 }
             }
         }
