@@ -44,7 +44,7 @@ namespace SrdCompanion
         // 踊り始める前の、立つ構図へ動く時間。踊りは構図が止まってから始めるので（Settled）、待つ時間を短くする。
         const float DanceDamping = 1f;
         // 構図が目標に着いたとみなす差（m と、倍率の比）。
-        const float SettledDistance = 0.005f;
+        const float SettledDistance = 0.001f;
         // 端末の画面のカメラの描く範囲の手前と奥（世界の m。倍率が 1 のとき）。箱の中だけを描くので、Unity の Camera の既定値
         // （0.3 と 1000）では手前の床が切れる。倍率に比例させる。
         const float ScreenNear = 0.01f;

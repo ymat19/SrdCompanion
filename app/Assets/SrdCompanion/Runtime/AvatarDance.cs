@@ -76,7 +76,7 @@ namespace SrdCompanion
         // 立ち上がるのと返答が終わるのを、この秒より長く待ったら始めない。
         const float StartTimeout = 40f;
         // 立ってから構図が止まるのを待つ秒の上限。利用者が視点を動かし続けている間は、止まらない。
-        const float SettleTimeout = 5f;
+        const float SettleTimeout = 8f;
         // 踊る間の、上着の裾の揺れ骨の硬さと減衰。元の値（1 と 0.4）は、踊る速さではとなりの骨と別々に振れて、裾が裂けて見える。
         // イメリスのスカートの揺れ骨と同じ値にする。ふだんの柔らかい揺れは変えない。
         const float HemStiffness = 3.5f;
