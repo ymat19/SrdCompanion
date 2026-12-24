@@ -25,7 +25,7 @@ namespace SrdCompanion
         public bool Showing => shown.Count > 0;
 
         // 服を着せたあとにも呼ぶ。服が、メッシュの形を変えるため。
-        public void Fit(GameObject avatar) => reach = new FrontReach(avatar);
+        public void Fit(GameObject avatar, AvatarProfile.Outfit outfit) => reach = new FrontReach(avatar, outfit);
 
         public void Arrange(Camera left, Camera right)
         {

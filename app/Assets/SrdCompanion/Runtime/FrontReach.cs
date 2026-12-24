@@ -21,44 +21,56 @@ namespace SrdCompanion
 
         readonly (Transform node, Part[] parts)[] nodes;
 
-        public FrontReach(GameObject avatar)
+        // outfit は、着ている服。服を選べないアバターでは null。
+        public FrontReach(GameObject avatar, AvatarProfile.Outfit outfit)
         {
-            nodes = avatar.GetComponentsInChildren<Renderer>(true).SelectMany(Parts).GroupBy(x => x.node, x => x.part).Select(g => (g.Key, g.ToArray())).ToArray();
+            var moving = new HashSet<(string mesh, string shape)>();
+            if (outfit != null)
+            {
+                moving.UnionWith(outfit.toggles.SelectMany(t => t.morphs).Select(m => (m.mesh, m.name)));
+                moving.UnionWith(outfit.gimmicks.Select(g => (g.mesh, g.name)));
+            }
+            nodes = avatar.GetComponentsInChildren<Renderer>(true).SelectMany(r => Parts(r, moving)).GroupBy(x => x.node, x => x.part).Select(g => (g.Key, g.ToArray())).ToArray();
         }
 
-        static IEnumerable<(Transform node, Part part)> Parts(Renderer renderer)
+        static IEnumerable<(Transform node, Part part)> Parts(Renderer renderer, HashSet<(string mesh, string shape)> moving)
         {
             if (renderer is not SkinnedMeshRenderer skin || skin.sharedMesh == null || skin.bones.Length == 0) return new[] { (renderer.transform, new Part { renderer = renderer }) };
             var mesh = skin.sharedMesh;
-            var (bones, bindposes, vertices) = (skin.bones, mesh.bindposes, Shaped(skin));
+            var (bones, bindposes, shaped) = (skin.bones, mesh.bindposes, Shaped(skin, moving));
             var points = bones.Select(_ => new HashSet<Vector3>()).ToArray();
             using var counts = mesh.GetBonesPerVertex();
             using var weights = mesh.GetAllBoneWeights();
             var next = 0;
-            for (var v = 0; v < vertices.Length; v++)
+            for (var v = 0; v < counts.Length; v++)
                 for (var end = next + counts[v]; next < end; next++)
-                    if (weights[next].weight > 0f) points[weights[next].boneIndex].Add(bindposes[weights[next].boneIndex].MultiplyPoint3x4(vertices[v]));
+                    if (weights[next].weight > 0f)
+                        foreach (var vertices in shaped) points[weights[next].boneIndex].Add(bindposes[weights[next].boneIndex].MultiplyPoint3x4(vertices[v]));
             return bones.Select((bone, i) => (bone, part: new Part { renderer = renderer, points = points[i].ToArray() }))
                 .Where(x => x.bone != null && x.part.points.Length > 0)
                 .Select(x => { x.part.range = GeometryUtility.CalculateBounds(x.part.points, Matrix4x4.identity); return x; }).ToArray();
         }
 
-        // いまのブレンドシェイプの重みを足した頂点。服は、素足をつま先立ちの形にする重みなど、着ている間は変わらない重みを当てる。
+        // いまのブレンドシェイプの重みを足した頂点。moving は、着ている間に重みが変わる物で、0 のときと 100 のときの頂点を両方返す。途中の
+        // 頂点は、その間にある。重みが変わるたびに数え直さないのは、数え直しに 1 フレームより長くかかり、切り替えの途中で止まるため。
         // BakeMesh を使わないのは、骨で動かしたあとの頂点を返すため。
-        static Vector3[] Shaped(SkinnedMeshRenderer skin)
+        static Vector3[][] Shaped(SkinnedMeshRenderer skin, HashSet<(string mesh, string shape)> moving)
         {
             var mesh = skin.sharedMesh;
-            var (vertices, delta) = (mesh.vertices, new Vector3[mesh.vertexCount]);
+            var delta = new Vector3[mesh.vertexCount];
+            var shaped = new[] { mesh.vertices };
             for (var shape = 0; shape < mesh.blendShapeCount; shape++)
             {
-                var weight = skin.GetBlendShapeWeight(shape);
+                var moves = moving.Contains((skin.name, mesh.GetBlendShapeName(shape)));
+                var weight = moves ? 100f : skin.GetBlendShapeWeight(shape);
                 if (weight == 0f) continue;
                 var last = mesh.GetBlendShapeFrameCount(shape) - 1;
                 mesh.GetBlendShapeFrameVertices(shape, last, delta, null, null);
                 weight /= mesh.GetBlendShapeFrameWeight(shape, last);
-                for (var v = 0; v < vertices.Length; v++) vertices[v] += delta[v] * weight;
+                var moved = shaped.Select(vertices => vertices.Select((p, v) => p + delta[v] * weight).ToArray()).ToArray();
+                shaped = moves ? shaped.Concat(moved).ToArray() : moved;
             }
-            return vertices;
+            return shaped;
         }
 
         // 面を越えている物に、いまの時刻を付ける。
