@@ -106,6 +106,8 @@ SETTLE = datetime.timedelta(minutes=3)
 REMIND = {"broken": datetime.timedelta(hours=3), "missing": datetime.timedelta(hours=3), "deploy": datetime.timedelta(hours=3), "failed": datetime.timedelta(hours=3),
           # 直ったあとも残るので、1 件につき 1 回だけ知らせる。
           "unstable": datetime.timedelta.max, "startup": datetime.timedelta.max, "stopped": datetime.timedelta.max}
+# 故障のあとに、その機能を変えたコミットが使えるビルドに入ったときの間隔。次に開かれるまで結果は変わらないが、その変更が修正とは限らない。
+REMIND_CHANGED = datetime.timedelta(hours=12)
 # SrdDev に渡せなかった知らせを、やり直す間隔。見張りのたびにやり直すと、利用の上限で止まっている間、同じ依頼がチャットにたまる。
 RETRY = datetime.timedelta(minutes=15)
 UNDELIVERED = {"dispatch_failed", "skipped_precheck", "skipped_missed", "skipped_unavailable", "skipped_needs_interactive_auth"}
@@ -626,21 +628,21 @@ def delivery(at, runs):
 
 
 def read_state(path):
-    """知らせた問題（時刻と、SrdDev に渡せたか）と、続けて失敗した回数と、前の回でバックエンドに接続できなかったか。壊れたファイルで見張りが止まり続けないよう、読めなければ空とする。"""
+    """知らせた問題（時刻と、SrdDev に渡せたか）と、続けて失敗した回数と、前の回でバックエンドに接続できなかったかと、動いていない機能と未確認の機能の名前（SrdDev の返答の検査が読む）。壊れたファイルで見張りが止まり続けないよう、読めなければ空とする。"""
     try:
         state = json.loads(path.read_text())
-        return {k: (datetime.datetime.fromisoformat(at).astimezone(), delivered is True) for k, (at, delivered) in state["told"].items() if k.split()[0] in REMIND}, int(state["failures"]), state.get("unreachable") is True
+        return {k: (datetime.datetime.fromisoformat(at).astimezone(), delivered is True) for k, (at, delivered) in state["told"].items() if k.split()[0] in REMIND}, int(state["failures"]), state.get("unreachable") is True, {k: list(state.get(k, [])) for k in ("broken", "unproven")}
     except (OSError, ValueError, AttributeError, TypeError, LookupError):
-        return {}, 0, False
+        return {}, 0, False, {"broken": [], "unproven": []}
 
 
 def wake(path, backend):
     path = pathlib.Path(path)
     now = datetime.datetime.now(datetime.timezone.utc)
-    told, failures, unreachable = read_state(path)
+    told, failures, unreachable, labels = read_state(path)
 
     def save(failures):
-        replace(path, {"told": {k: [at.isoformat(), delivered] for k, (at, delivered) in told.items()}, "failures": failures, "unreachable": unreachable, "last": now.isoformat()})
+        replace(path, {"told": {k: [at.isoformat(), delivered] for k, (at, delivered) in told.items()}, "failures": failures, "unreachable": unreachable, **labels, "last": now.isoformat()})
 
     # 先に失敗を数えて保存する。precheck の制限時間で止められると、あとの処理が実行されないため。
     failures += 1
@@ -662,7 +664,7 @@ def wake(path, backend):
             return True
         if waiting.get(key) is False:
             return now - told[key][0] >= RETRY
-        return key not in changed and now - told[key][0] >= REMIND[key.split()[0]]
+        return now - told[key][0] >= (REMIND_CHANGED if key in changed else REMIND[key.split()[0]])
 
     try:
         if lost_sight and is_due(lost_sight):
@@ -686,9 +688,9 @@ def wake(path, backend):
         current += [f"unstable {u}" for u in result["unstable"]]
         # 未確認の変更だけでは知らせない。知らせると、SrdDev がオーナーに、アプリを開くように繰り返し頼む（2026-12-24）。
         current += [f"deploy {result['available']}"] * bool(result["stuck"])
-        # 使えるビルドに、関係する変更がもう入っている。次に開かれるまで、調べることは無い。
         changed = {f"broken {b['name']} {b['build']}" for b in result["broken"] if b["fixes"]}
         text = result["text"]
+        labels = {"broken": sorted({b["label"] for b in result["broken"]} | {SIGNALS[u.split()[0]] for u in result["unstable"]}), "unproven": sorted(set(result["pending"]))}
         told = {k: v for k, v in told.items() if k in current}
     # このマシンのネットワークが数十秒だけ切れることがある（2026-12-24）ので、次の回でも接続できないときに知らせる。
     before, unreachable = unreachable, UNREACHABLE.split("{}")[0] in text
