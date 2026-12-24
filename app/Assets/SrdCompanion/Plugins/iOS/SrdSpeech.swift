@@ -1632,7 +1632,7 @@ final class SrdSpeech: @unchecked Sendable {
             progress.save()
             zeroStateSaved = true
             emit(NativeEvent(kind: "engine", text: "入力が 0 のサンプルだけになった（\(Self.seconds(zeroSeconds)) 秒）: \(Self.describe(session))", engineRunning: true))
-            logInputState("0 を検出したとき", session, sound: false)
+            logInputState("0 を検出したとき", session)
             logAudioFramework(changedAt: Date(timeIntervalSinceNow: -zeroSeconds))
         }
         // 操作の途中で挿し直されると、経路の変更の通知では分からない。挿し直した直後の 0 は、1 秒閉じる開き直しで戻るので、先に行う。
@@ -1979,7 +1979,7 @@ final class SrdSpeech: @unchecked Sendable {
         }
         postponeRecovery(until: max(now, engineHoldUntil))
         if finished {
-            logInputState("操作 \(trial.step.number) のあと", session, sound: !trial.step.temporary && keeps)
+            logInputState("操作 \(trial.step.number) のあと", session)
         }
     }
 
@@ -1996,10 +1996,10 @@ final class SrdSpeech: @unchecked Sendable {
         soundStateLogged = true
         // SRD の接続は入力を開いたあとに済むので、開いた時点ではなく、ここで覚える。
         Self.rememberElfInput(session)
-        logInputState("音があるとき", session, sound: true)
+        logInputState("音があるとき", session)
     }
 
-    private func logInputState(_ label: String, _ session: AVAudioSession, sound: Bool) {
+    private func logInputState(_ label: String, _ session: AVAudioSession) {
         let port = session.currentRoute.inputs.first
         let sources = port?.dataSources?.map(\.dataSourceName).joined(separator: ",") ?? ""
         emit("inputState", "\(label): isInputMuted=\(AVAudioApplication.shared.isInputMuted)、inputGain \(session.inputGain)（設定\(session.isInputGainSettable ? "できる" : "できない")）、inputLatency \(String(format: "%.4f", session.inputLatency)) 秒、ioBufferDuration \(String(format: "%.4f", session.ioBufferDuration)) 秒、入力のチャンネル \(session.inputNumberOfChannels)/\(session.maximumInputNumberOfChannels)、入力の種類 [\(sources)]: \(Self.describe(session))")
@@ -2007,7 +2007,7 @@ final class SrdSpeech: @unchecked Sendable {
         let voiceActive = self.voiceActive
         lock.unlock()
         // ELF-MN1 への命令は画面を止めうるので、対話の間は送らない。
-        let device = voiceActive ? "対話中なので ELF-MN1 の状態は読まない" : SrdElfDevice.describe(sound: sound)
+        let device = voiceActive ? "対話中なので ELF-MN1 の状態は読まない" : SrdElfDevice.describe()
         emit("inputState", "\(label): \(device)、\(SrdElfDevice.describeConnection(session))")
     }
 

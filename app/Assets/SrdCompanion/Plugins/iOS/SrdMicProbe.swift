@@ -7,7 +7,6 @@ import OSLog
 @_silgen_name("SrdXrGetDeviceState") private func srdXrGetDeviceState(_ index: UInt32) -> Int32
 @_silgen_name("SrdXrGetHeadTrackingStatus") private func srdXrGetHeadTrackingStatus(_ status: UnsafeMutablePointer<UInt32>) -> Int32
 @_silgen_name("SrdXrGetLastErrorLog") private func srdXrGetLastErrorLog(_ text: UnsafeMutablePointer<CChar>, _ capacity: UInt32) -> Int32
-@_silgen_name("SrdXrGetLoggingData") private func srdXrGetLoggingData(_ bytes: UnsafeMutablePointer<UInt8>) -> Int32
 @_silgen_name("SrdXrGetAudioVolume") private func srdXrGetAudioVolume(_ volume: UnsafeMutablePointer<UInt32>) -> Int32
 @_silgen_name("SrdXrSetAudioVolume") private func srdXrSetAudioVolume(_ volume: UInt32) -> Int32
 
@@ -15,15 +14,10 @@ import OSLog
 // 送れないので、ここもメインスレッドだけで呼ぶ。
 enum SrdElfDevice {
     private static let inUse: Int32 = 4
-    // SrdXrGetLoggingData が書くのは 28 バイト（libsmall_srd_runtime.a を逆アセンブルして確認した）。
-    private static let loggingBytes = 28
-    // 応答しない機器を待つと、1 つの命令で最大 2 秒、画面が止まる。1 つがこの秒より長くかかったら、残りを読まない。
-    private static let slowSeconds: TimeInterval = 0.3
-    // 1 つの命令がこの秒より長くかかったら、アプリを開き直すまで、状態を読む命令を送らない。正常な応答は、最長で約 0.5 秒だった。
+    // 応答しない機器を待つと、1 つの命令で最大 2 秒、画面が止まる。1 つの命令がこの秒より長くかかったら、アプリを
+    // 開き直すまで、状態を読む命令を送らない。正常な応答は、最長で約 0.5 秒だった。
     private static let unresponsiveSeconds: TimeInterval = 1
     private static var unresponsive = false
-    private static var soundLogging: [UInt8]?
-    private static var lastLogging: [UInt8]?
 
     static var isConnected: Bool { srdXrGetDeviceState(0) == inUse }
 
@@ -35,7 +29,7 @@ enum SrdElfDevice {
         return "音量 \(volume) を書いた（結果 \(srdXrSetAudioVolume(volume))）"
     }
 
-    static func describe(sound: Bool) -> String {
+    static func describe() -> String {
         let state = srdXrGetDeviceState(0)
         var error = [CChar](repeating: 0, count: 256)
         let errorResult = srdXrGetLastErrorLog(&error, UInt32(error.count))
@@ -48,24 +42,9 @@ enum SrdElfDevice {
         var tracking: UInt32 = 0
         let trackingResult = srdXrGetHeadTrackingStatus(&tracking)
         text += "、HeadTrackingStatus \(trackingResult == 0 ? "\(tracking)" : "結果 \(trackingResult)")"
-        let trackingSeconds = ProcessInfo.processInfo.systemUptime - started
-        unresponsive = trackingSeconds >= unresponsiveSeconds
-        guard trackingSeconds < slowSeconds else { return text + "、応答が遅いので LoggingData は読まない" }
-        var logging = [UInt8](repeating: 0, count: 64)
-        let loggingResult = srdXrGetLoggingData(&logging)
         unresponsive = ProcessInfo.processInfo.systemUptime - started >= unresponsiveSeconds
-        guard loggingResult == 0 else { return text + "、LoggingData 結果 \(loggingResult)" }
-        let bytes = Array(logging.prefix(loggingBytes))
-        // 内容が公開されておらず、シリアル番号を含みうるので、値は出さない。
-        text += "、LoggingData で変わったバイトの位置: 前回から \(changes(bytes, lastLogging))、音があったときから \(changes(bytes, soundLogging))"
-        lastLogging = bytes
-        if sound { soundLogging = bytes }
+        // SrdXrGetLoggingData は読まない。ビルド 699〜729 の 4 回の起動で 1 度も値を返さず、そのたびに画面を 2 秒止めた。
         return text
-    }
-
-    private static func changes(_ bytes: [UInt8], _ before: [UInt8]?) -> String {
-        guard let before else { return "比べる値がまだ無い" }
-        return "[\(zip(bytes, before).enumerated().filter { $0.element.0 != $0.element.1 }.map { "\($0.offset)" }.joined(separator: " "))]"
     }
 
     // シリアル番号や機器の識別子を、ログに出さない。
