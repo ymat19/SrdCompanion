@@ -642,7 +642,7 @@ def line(latest, results, unopened, empty, lost, stopped, elsewhere, notes, down
 def short(latest, microphone, expired=False):
     """--note のように、line が入らない場所に付ける。"""
     state = {"ok": "動いた", "fallback": "前の方式で動いた", "ng": "動いていない", "unverified": "未確認"}[microphone["state"]]
-    return f"{MARK}{'期限切れの' if expired else '最新'} {latest} のマイクは、実機で{'動かないときがあった' if microphone['unstable'] else state}。"
+    return f"{MARK}{f'期限切れの {latest} では、マイクが' if expired else f'最新 {latest} のマイクは、'}実機で{'動かないときがあった' if microphone['unstable'] else state}。"
 
 
 def some(labels):
