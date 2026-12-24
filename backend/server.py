@@ -588,15 +588,28 @@ app = FastAPI(lifespan=lifespan)
 app.include_router(aiavatar.get_api_router())
 
 
-@app.get("/reminders")
-async def get_reminders(credentials: HTTPAuthorizationCredentials = Depends(HTTPBearer(auto_error=False))) -> list[dict]:
-    # アプリが、時刻のチェックと、ローカル通知の予約のために取得する。認証は、AIAvatarKit の API と同じ app_token。
+def require_app_token(credentials: HTTPAuthorizationCredentials = Depends(HTTPBearer(auto_error=False))) -> None:
+    # AIAvatarKit の API と同じ app_token。
     if not credentials or credentials.scheme.lower() != "bearer" or not secrets.compare_digest(credentials.credentials, app_token):
         raise HTTPException(401, "Invalid API key")
+
+
+async def from_relay(path: str) -> list[dict]:
     async with httpx.AsyncClient(timeout=5) as client:
-        response = await client.get(f"{RELAY_URL}/reminders")
+        response = await client.get(f"{RELAY_URL}{path}")
     response.raise_for_status()
     return response.json()
+
+
+@app.get("/reminders", dependencies=[Depends(require_app_token)])
+async def get_reminders() -> list[dict]:
+    # アプリが、時刻のチェックと、ローカル通知の予約のために取得する。
+    return await from_relay("/reminders")
+
+
+@app.get("/diary", dependencies=[Depends(require_app_token)])
+async def get_diary() -> list[dict]:
+    return await from_relay("/diary")
 
 
 @app.get("/health")

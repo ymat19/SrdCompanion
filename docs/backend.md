@@ -35,6 +35,7 @@ flowchart LR
 | [backend/character.md](../backend/character.md) | キャラクター定義。api がシステムプロンプトとして relay に渡す |
 | [backend/face_emotions.json](../backend/face_emotions.json) | アバターに固有の表情 [face:名前] と、Aniwaffle の感情タグとの対応表。VRM の標準プリセット（Joy、Sorrow、Angry）の対応は、server.py に定義している |
 | [backend/relay.py](../backend/relay.py) | relay。OpenAI 互換のエンドポイント POST /v1/chat/completions で要求を受け、Claude Code の返答をトークン単位でストリーミングする |
+| [backend/diary.py](../backend/diary.py)、[backend/diary.md](../backend/diary.md) | 日記の生成と保存、日記を書かせるプロンプト。relay が使う（「日記」） |
 | [backend/compose.yaml](../backend/compose.yaml) | 2 サービスとボリュームの定義。ホストの deploy.sh がこれを実行する |
 | [backend/logging.json](../backend/logging.json) | uvicorn のログの書式。api と relay のログの各行に、タイムゾーン付きの時刻を付ける |
 | [backend/sentry_setup.py](../backend/sentry_setup.py) | api と relay が起動時に呼び出す、Sentry の Python SDK の初期化処理 |
@@ -517,6 +518,20 @@ OpenCode の `docs/`、`scripts/`、skills、`memory/projects/` は作らない�
 
 2026-12-19 のローカルでの確認では、「名前は〜」と話した会話で /data/files/memory/ にファイルが書かれ、context_id を付けない次の会話で名前を答えた。記憶を読む回の、ツールを使い始めてから次の文までは 1.6〜2.0 秒だった。状態ファイルの `last` を 2 日前にして relay を再起動すると、整理が 4.9 秒で success になり、`last` が進んだ。
 
+### 日記
+
+キャラが、会話のあった日ごとに、短い日記を 1 件書く。日が変わったあと、relay が、前日の会話だけを Claude に渡して書かせる。api の GET /diary（認証は app_token）が、新しい順の一覧を返し、アプリが「その他」の「日記」に表示する。
+
+| 項目 | 動作 |
+|---|---|
+| 書く日 | 過去 7 日のうち、会話があって、日記がまだ無い日。アプリを開いただけの日と、キャラが話しかけて返事が無かった日は書かない |
+| 書く時点 | 日付が変わってから、約 1 時間以内。返答を生成している間は始めない |
+| 内容 | 会話で話したことと、それについてのキャラの感想だけを書く。会話に無い出来事は書かせない |
+| 訂正と削除 | 日記の誤りを会話で伝えると、キャラが日記を直す。消すように頼むと消し、同じ日の日記を書き直さない |
+| モデル | opus。合成した会話で比べたところ、sonnet は 21 件中 2 件で、発言した人か出来事の順序を取り違えた。opus は 20 件中 0 件だった |
+
+ログには、日付、文字数、所要時間だけを出す。会話と日記の本文は、ログにも Sentry にも出さない。
+
 ### リマインダーとタイマー（Item 85）
 
 登録、一覧、取り消しは、relay の Claude のツール reminder_add、reminder_list、reminder_cancel（Claude Agent SDK の `create_sdk_mcp_server` と `@tool`）で行う。時刻の計算は Claude にさせず、ツールが relay の時計（TZ=Asia/Tokyo）で行う。繰り返しは、RFC 5545 の RRULE のうち、FREQ=DAILY と FREQ=WEEKLY に、BYDAY、BYHOUR、BYMINUTE を付けたものに限り、次の時刻を python-dateutil の `rrule` で計算する。ChatGPT Tasks の daily と weekly に倣う。
@@ -543,6 +558,7 @@ OpenCode の `docs/`、`scripts/`、skills、`memory/projects/` は作らない�
 | APP_TOKEN | api（アプリとの Bearer）、アプリ | 1Password の SrdCompanion / Backend app token / password |
 | LLM_MODEL | api が relay に指定するモデル。sonnet | compose.yaml |
 | RELAY_CHECK_MODEL | relay の起動時の確認に使うモデル。haiku | compose.yaml |
+| DIARY_MODEL | relay が日記を書くときに使うモデル。opus | compose.yaml |
 | SENTRY_DSN_BACKEND | api と relay（Sentry のプロジェクト srdcompanion-backend） | 1Password の SrdCompanion / Sentry DSN backend / dsn |
 
 シークレットは、サービスごとのファイル（`$SECRETS_DIR/api.env` と `relay.env`）に書く。各ファイルには、上の表の「使う所」でそのサービスが使うとした名前だけを書き、compose.yaml の env_file に format: raw で渡す。raw は、値を展開も解釈もしないため、`$` や引用符を含む値もそのまま渡る（Compose 2.30 から）。APP_TOKEN が無い場合、api は、誰にも知らせない乱数をトークンにして、すべてのリクエストを拒否し、その状態を /health に出力する。AIAvatarHttpServer は、キーが空だと認証を無効にするためである。

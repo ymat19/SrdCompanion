@@ -3,6 +3,7 @@ using System.Linq;
 using ChatdollKit;
 using ChatdollKit.Dialog;
 using ChatdollKit.LLM;
+using ChatdollKit.LLM.AIAvatarKit;
 using Cysharp.Threading.Tasks;
 using Unity.AppUI.UI;
 using UnityEngine;
@@ -61,6 +62,7 @@ namespace SrdCompanion
         [SerializeField] InterjectionVoice interjections;
         [SerializeField] AmbientAudio ambience;
         [SerializeField] ElfInfo elfInfo;
+        [SerializeField] AIAvatarKitService service;
 
         const string VoicePrefsKey = "SrdCompanion.VoiceId";
         const string VoiceSampleText = "おかえり。今日はどんな一日だった？";
@@ -1378,6 +1380,7 @@ namespace SrdCompanion
             var menu = MenuBuilder.Build(anchor);
             // 接続中の会話の一覧は、触れても動かさず最新に追従するので、過去の会話は、ここから開く。
             menu.AddAction(0, "これまでの会話", "chat-circle-text", _ => OpenHistory());
+            menu.AddAction(6, "日記", "book-open", _ => OpenDiary());
             menu.AddAction(1, "声", "user-sound", _ => OpenVoices());
             if (outfits.Length >= 2) menu.AddAction(2, "服装", "t-shirt", _ => OpenOutfits());
             menu.AddAction(4, "音楽と環境音", "music-notes", _ => OpenAmbience());
@@ -1683,6 +1686,14 @@ namespace SrdCompanion
             foreach (var m in State.Conversation)
                 list.Add(Bubble(m.Text, m.Speaker == CompanionState.Speaker.User ? "user" : null, m.Speaker == CompanionState.Speaker.User));
             ShowInTray(list);
+        }
+
+        void OpenDiary()
+        {
+            var view = new DiaryView(avatarDisplayName, ColumnMaxWidth);
+            var closed = new System.Threading.CancellationTokenSource();
+            ShowInTray(view).dismissed += (_, _) => closed.Cancel();
+            view.LoadAsync(service.BaseUrl, service.ApiKey, closed.Token).Forget();
         }
 
         // App UI にも UI Toolkit にもセーフエリアのコンポーネントが無いので、OS が返す Screen.safeArea を、パネルの座標に

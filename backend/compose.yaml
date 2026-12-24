@@ -33,6 +33,9 @@ services:
       RELAY_CHECK_MODEL: haiku
       # 起動時に直近の会話を resume で接続しておくときのモデル。api と同じ値にする。
       LLM_MODEL: *llm_model
+      # 日記を書くモデル。sonnet は、どちらが先に言ったかと話の順序を取り違えることがあった（合成した会話で 21 件中 2 件。opus は 20 件中 0 件）。
+      # 書くのは 1 日 1 回で、返答の速さに関わらない。
+      DIARY_MODEL: opus
       # 会話の transcript（Claude Code のセッション）の置き場。resume で読むので、ボリュームに置く。
       CLAUDE_CONFIG_DIR: /data/claude
       RELAY_WORKDIR: /data/workdir

@@ -18,6 +18,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
+import diary
 import reminders
 from sentry_setup import init_sentry
 
@@ -70,11 +71,16 @@ os.makedirs(MEMORY_DIR, exist_ok=True)
 MEMORY_STATE = Path(FILES_DIR).parent / "memory-state.json"
 # リマインダー（Item 85）の保存先も、再起動をまたぐボリュームの下に置く。
 reminders.path = Path(FILES_DIR).parent / "reminders.json"
+# 日記の保存先。記憶の整理が書き換えないよう、FILES_DIR の外に置く。
+diary.directory = Path(FILES_DIR).parent / "diary"
+diary.directory.mkdir(exist_ok=True)
 MEMORY_TOOLS = ["Read", "Write", "Edit", "Glob", "Grep", "Bash"]
 LOCAL_TOOLS = [*MEMORY_TOOLS, *reminders.TOOL_NAMES]
 # allowed_tools の path は、// で始めると絶対パスになる（Claude Code の Permissions）。Write は Edit の rule に、Glob と Grep は
 # Read の rule に従う。許可の無いツールは、承認を求める相手がいないので拒否される。
 MEMORY_ALLOWED = [f"Read(/{FILES_DIR}/**)", f"Edit(/{FILES_DIR}/**)", f"Bash(rm {FILES_DIR}/*)"]
+# 会話で日記のことを聞かれたら読み、誤りを指摘されたら直せるようにする。
+DIARY_ALLOWED = [f"Read(/{diary.directory}/**)", f"Edit(/{diary.directory}/**)"]
 # 記憶を消すための Bash。OpenCode は shell の rm で消す（home-memory は専用のツールを持たない）。allowed_tools の Bash の rule は、
 # * が空白にも一致するので、rm /data/files/memory/a /data/workdir/b のように、後ろの引数を /data/files の外にできた
 # （2026-12-19 に、コンテナで /data/workdir のファイルが消えるのを確認した）。引数の範囲は rule で限れないので、
@@ -97,6 +103,11 @@ MEMORY_INSTRUCTIONS = f"""Project references provide additional directories that
     <description>Your personal workspace for helping this user across all sessions. It persists between conversations and nothing in it is loaded automatically, so look here before asking the user something they may have told you before.
 - {MEMORY_DIR}: what you know about the user and want to remember: preferences, people, accounts, decisions, corrections they gave you.
 Read, write, reorganize and delete anything in it whenever it helps. Keep files small and well named so grep finds them. Don't use it for throwaway scratch work.</description>
+  </reference>
+  <reference>
+    <name>diary</name>
+    <path>{diary.directory}</path>
+    <description>Your own diary, one file per day named YYYY-MM-DD.md: "# title", a blank line, then the body. After each day ends, the app has you write that day's entry from its conversations; the user reads it in the app. Don't write new entries during a conversation. Read it when the user talks about your diary. If the user says an entry is wrong, fix that entry. If they want it gone, overwrite the file with empty content.</description>
   </reference>
 </available_references>"""
 
@@ -225,7 +236,7 @@ def conversation_options() -> dict:
     """
     options = {k: v for k, v in RESEARCH_OPTIONS.items() if k != "max_turns"}
     options["tools"] = [*options.get("tools", []), *MEMORY_TOOLS]
-    options["allowed_tools"] = [*options.get("allowed_tools", []), *MEMORY_ALLOWED, *reminders.TOOL_NAMES]
+    options["allowed_tools"] = [*options.get("allowed_tools", []), *MEMORY_ALLOWED, *DIARY_ALLOWED, *reminders.TOOL_NAMES]
     # リマインダーのツール（Item 85）は、Web を調べるかと無関係に、どのモードでも渡す。
     options["mcp_servers"] = {**options.get("mcp_servers", {}), reminders.SERVER_NAME: reminders.server()}
     return options
@@ -272,7 +283,7 @@ async def connect(system: str, model: str, resume: str | None = None, persist: b
         setting_sources=[],
         strict_mcp_config=True,
         thinking={"type": "disabled"},
-        add_dirs=[FILES_DIR],
+        add_dirs=[FILES_DIR, str(diary.directory)],
         **conversation_options(),
         hooks={
             "PreToolUse": [HookMatcher(matcher="Bash", hooks=[guard_memory_bash]),
@@ -592,15 +603,17 @@ def text_blocks(content) -> str:
 SIGNAL_PREFIX = "（これは利用者の発言ではない。"
 
 
+def line_of(speaker: str, content) -> str:
+    """メッセージ 1 つの text を、整理と日記に渡す形にする。text が無ければ空文字。"""
+    text = text_blocks(content)
+    if speaker == "user" and text.lstrip().startswith(SIGNAL_PREFIX):
+        return "app: (the app prompted the assistant to speak first; the user said nothing)"
+    return f"{speaker}: {cut(text)}" if text else ""
+
+
 def transcript(title: str, messages) -> str:
     """会話の user と assistant の text だけを、整理に渡す形にする。user の発言が無ければ空文字。"""
-    lines = []
-    for m in messages:
-        text = text_blocks((m.message or {}).get("content", ""))
-        if m.type == "user" and text.lstrip().startswith(SIGNAL_PREFIX):
-            lines.append("app: (the app prompted the assistant to speak first; the user said nothing)")
-        elif text:
-            lines.append(f"{m.type}: {cut(text)}")
+    lines = [line for m in messages if (line := line_of(m.type, (m.message or {}).get("content", "")))]
     if not any(line.startswith("user: ") for line in lines):
         return ""
     body = "\n".join(lines)
@@ -707,8 +720,18 @@ async def run_maintenance() -> None:
         await asyncio.shield(client.disconnect())
 
 
-async def maintain_memory() -> None:
+async def wait_until_idle() -> None:
+    """返答の生成と同じホストで Claude Code を動かすので、生成中の要求が終わるまで待つ。"""
+    while conversations.running:
+        await conversations.running.done.wait()
+
+
+async def maintain() -> None:
     while True:
+        try:
+            await diary.write_pending(workdir, os.environ["DIARY_MODEL"], line_of, wait_until_idle)
+        except Exception:
+            logger.exception("diary: failed")
         try:
             await run_maintenance()
         except Exception:
@@ -746,7 +769,7 @@ def prepare_latest() -> None:
 async def lifespan(app: FastAPI):
     prepare_latest()
     check = asyncio.create_task(check_claude())
-    maintenance = asyncio.create_task(maintain_memory())
+    maintenance = asyncio.create_task(maintain())
     yield
     check.cancel()
     maintenance.cancel()
@@ -840,6 +863,11 @@ class Fired(BaseModel):
 @app.post("/reminders/{reminder_id}/fired")
 def post_reminder_fired(reminder_id: str, body: Fired) -> dict:
     return {"recorded": reminders.fired(reminder_id, body.due)}
+
+
+@app.get("/diary")
+def get_diary() -> list[dict]:
+    return diary.entries()
 
 
 @app.get("/health")

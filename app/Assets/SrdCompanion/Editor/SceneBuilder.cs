@@ -158,7 +158,7 @@ namespace SrdCompanion.Editor
             UnityEventTools.AddPersistentListener(srdSwitch.ConnectionChanged, fit.OnDisplayConnectionChanged);
             var info = AddElfInfo(screen, routine);
             Set(fit, ("info", info));
-            Set(screen, ("fit", fit), ("displaySwitch", srdSwitch), ("elfInfo", info));
+            Set(screen, ("fit", fit), ("displaySwitch", srdSwitch), ("elfInfo", info), ("service", avatar.GetComponent<AIAvatarKitService>()));
             var seat = AddSeat(seatParts, activity);
             // アクティビティの家具の木（VRSuya の Working、Sleeping など）。アバターのルートの直下に置き、同期レイヤーで動かす。
             // 座っている間は、ParentConstraint がアバターのルートを SeatPoint に置くので、家具もそこに描かれる。
@@ -1985,6 +1985,7 @@ namespace SrdCompanion.Editor
             panelSettings.scaleMode = PanelScaleMode.ConstantPhysicalSize;
             panelSettings.referenceDpi = 127.5f;
             panelSettings.fallbackDpi = 96f;
+            panelSettings.textSettings = AddTextSettings();
             AssetDatabase.CreateAsset(panelSettings, GeneratedDirectory + "/PanelSettings.asset");
 
             var screenObject = new GameObject(nameof(CompanionScreen));
@@ -2003,6 +2004,24 @@ namespace SrdCompanion.Editor
             var characterWindow = screenObject.AddComponent<ScreenMessageWindow>();
             Set(characterWindow, ("screen", screen), ("isUser", false));
             return (screen, userWindow, characterWindow);
+        }
+
+        // PanelTextSettings の既定には禁則の文字が無く、行の頭に「、」や「。」が来る。TextMesh Pro に付いている禁則の文字を使う。
+        // 設定する API が公開されていないので、SerializedObject で書く。
+        static PanelTextSettings AddTextSettings()
+        {
+            static TextAsset Characters(string kind)
+            {
+                var path = $"Assets/TextMesh Pro/Resources/LineBreaking {kind} Characters.txt";
+                return AssetDatabase.LoadAssetAtPath<TextAsset>(path) ?? throw new InvalidOperationException($"禁則の文字 {path} を読めない");
+            }
+
+            var textSettings = ScriptableObject.CreateInstance<PanelTextSettings>();
+            Set(textSettings,
+                ("m_UnicodeLineBreakingRules.m_LeadingCharacters", Characters("Leading")),
+                ("m_UnicodeLineBreakingRules.m_FollowingCharacters", Characters("Following")));
+            AssetDatabase.CreateAsset(textSettings, GeneratedDirectory + "/PanelTextSettings.asset");
+            return textSettings;
         }
 
         [Serializable]

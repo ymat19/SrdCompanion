@@ -360,3 +360,37 @@
     flex-shrink: 1;
     margin-left: var(--appui-spacing-200);
 }
+
+/* 日記の 1 日分（「エルフの時間」の日記帳の、紙のカード）。シートの地（backgrounds-200）と同じ色ではカードが見えないので、
+   App UI のテーマの、シートと差が付く色を使う。 */
+.companion-diary {
+    margin-top: var(--appui-spacing-300);
+    padding: var(--appui-spacing-400);
+    border-radius: var(--appui-sizing-100);
+    background-color: var(--appui-backgrounds-300);
+}
+
+.appui--light .companion-diary {
+    background-color: var(--appui-backgrounds-50);
+}
+
+.companion-diary__title {
+    margin-top: var(--appui-spacing-100);
+    white-space: normal;
+}
+
+.companion-diary__body {
+    margin-top: var(--appui-spacing-200);
+    white-space: normal;
+}
+
+.companion-diary__signature {
+    margin-top: var(--appui-spacing-200);
+    align-self: flex-end;
+}
+
+/* 読み込み中の円と、日記が無いときの文。 */
+.companion-diary__message {
+    align-self: center;
+    margin: var(--appui-spacing-500) 0;
+}
