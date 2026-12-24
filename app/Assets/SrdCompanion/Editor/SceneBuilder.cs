@@ -14,6 +14,7 @@ using UnityEditor.Events;
 using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.UIElements;
+using TMPro;
 using UniGLTF;
 using VRM;
 using uLipSync;
@@ -35,6 +36,7 @@ namespace SrdCompanion.Editor
         const string InterjectionsDirectory = "Assets/Interjections";
         const string AmbiencePath = "Assets/SrdCompanion/Ambience.json";
         const string AmbienceDirectory = "Assets/Ambience";
+        const string InfoFontPath = "Assets/SrdCompanion/Fonts/NotoSansJP-Regular.otf";
         const string LipSyncProfilePath = "Packages/com.hecomi.ulipsync/Assets/Profiles/uLipSync-Profile-Sample-Female.asset";
         const string SrdManagerPrefabPath = "Packages/jp.co.sony.srd/Runtime/Prefabs/PortraitSRDisplayManager.prefab";
         // ELF-MN1 の中の部屋（奥と左右の壁、床、スポット）。面のレイヤー、マテリアル、スポットと部屋の光の値は Prefab が持つ
@@ -153,7 +155,9 @@ namespace SrdCompanion.Editor
             UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, placement.Setup);
             UnityEventTools.AddPersistentListener(srdSwitch.ConnectionChanged, screen.OnDisplayConnectionChanged);
             UnityEventTools.AddPersistentListener(srdSwitch.ConnectionChanged, fit.OnDisplayConnectionChanged);
-            Set(screen, ("fit", fit), ("displaySwitch", srdSwitch));
+            var info = AddElfInfo(screen, routine);
+            Set(fit, ("info", info));
+            Set(screen, ("fit", fit), ("displaySwitch", srdSwitch), ("elfInfo", info));
             var seat = AddSeat(seatParts, activity);
             // アクティビティの家具の木（VRSuya の Working、Sleeping など）。アバターのルートの直下に置き、同期レイヤーで動かす。
             // 座っている間は、ParentConstraint がアバターのルートを SeatPoint に置くので、家具もそこに描かれる。
@@ -1858,6 +1862,114 @@ namespace SrdCompanion.Editor
             Set(ambience, ("catalog", catalog), ("clips", clips), ("listener", listener), ("screen", screen), ("activity", activity));
             Debug.Log($"[SceneBuilder] 音楽と環境音 {clips.Length} 個");
             return ambience;
+        }
+
+        // ELF-MN1 の中の時計、タイマー、字幕（ElfInfo）。座標と大きさの単位は、パネルの幅を 1 とする。
+        static ElfInfo AddElfInfo(CompanionScreen screen, AvatarRoutine routine)
+        {
+            var source = AssetDatabase.LoadAssetAtPath<Font>(InfoFontPath) ?? throw new InvalidOperationException($"字幕の書体 {InfoFontPath} を読めない");
+            // 返答にどの漢字が来るかは決まっていないので、アトラスに無い字は、実行時に足す（Dynamic）。毎回使う字は、先に入れておく。
+            var font = TMP_FontAsset.CreateFontAsset(source, 64, 6, UnityEngine.TextCore.LowLevel.GlyphRenderMode.SDFAA, 2048, 2048);
+            AssetDatabase.CreateAsset(font, $"{GeneratedDirectory}/ElfInfoFont.asset");
+            Set(font, ("m_ClearDynamicDataOnBuild", false));
+            var common = string.Concat(Enumerable.Range(0x20, 0x5f).Concat(Enumerable.Range(0x3041, 0x56)).Concat(Enumerable.Range(0x30a1, 0x5a)).Select(c => (char)c)) + "ー、。！？「」…・年月日火水木金土集中休憩長一時停止";
+            if (!font.TryAddCharacters(common, out var missing)) throw new InvalidOperationException($"字幕の書体に「{missing}」が無い");
+            foreach (var texture in font.atlasTextures) AssetDatabase.AddObjectToAsset(texture, font);
+            AssetDatabase.AddObjectToAsset(font.material, font);
+            // 明るい空の前でも読めるよう、時計の文字に、TextMesh Pro の Underlay で暗い影を付ける。
+            var shadowed = new Material(font.material) { name = "ElfInfoClock" };
+            shadowed.EnableKeyword(ShaderUtilities.Keyword_Underlay);
+            shadowed.SetColor(ShaderUtilities.ID_UnderlayColor, new Color(0f, 0f, 0f, 0.85f));
+            shadowed.SetFloat(ShaderUtilities.ID_UnderlayDilate, 0.2f);
+            shadowed.SetFloat(ShaderUtilities.ID_UnderlaySoftness, 0.6f);
+            AssetDatabase.CreateAsset(shadowed, $"{GeneratedDirectory}/ElfInfoClock.mat");
+            // 字幕だけ ZTest を変える（ElfInfo.Awake）ので、時計とタイマーのマテリアルと分ける。
+            var captionMaterial = new Material(font.material) { name = "ElfInfoCaption" };
+            AssetDatabase.CreateAsset(captionMaterial, $"{GeneratedDirectory}/ElfInfoCaption.mat");
+            var pillMaterial = new Material(Shader.Find("UI/Default"));
+            AssetDatabase.CreateAsset(pillMaterial, $"{GeneratedDirectory}/ElfInfoPillMaterial.mat");
+
+            var root = new GameObject(nameof(ElfInfo));
+            Transform Group(string name, Transform parent, Vector3 position)
+            {
+                var group = new GameObject(name).transform;
+                group.SetParent(parent, false);
+                group.localPosition = position;
+                return group;
+            }
+            T Plain<T>(T renderer, int order) where T : Renderer
+            {
+                (renderer.shadowCastingMode, renderer.receiveShadows, renderer.sortingOrder) = (UnityEngine.Rendering.ShadowCastingMode.Off, false, order);
+                return renderer;
+            }
+            TextMeshPro Label(string name, Transform parent, Vector3 position, float size, TextAlignmentOptions alignment, Vector2 area, Material material)
+            {
+                var label = new GameObject(name).AddComponent<TextMeshPro>();
+                label.transform.SetParent(parent, false);
+                label.rectTransform.sizeDelta = area;
+                label.rectTransform.pivot = new Vector2(alignment == TextAlignmentOptions.Left ? 0f : 0.5f, 0.5f);
+                label.transform.localPosition = position;
+                (label.font, label.fontSharedMaterial, label.alignment, label.color) = (font, material, alignment, Color.white);
+                // 3D の TextMesh Pro では、fontSize の 10 が、1 の高さになる。
+                (label.fontSize, label.richText, label.textWrappingMode) = (size * 10f, false, TextWrappingModes.NoWrap);
+                Plain(label.GetComponent<MeshRenderer>(), 2);
+                return label;
+            }
+            var discMaterial = new Material(Shader.Find("Sprites/Default"));
+            AssetDatabase.CreateAsset(discMaterial, $"{GeneratedDirectory}/ElfInfoTimer.mat");
+            MeshFilter Shape(string name, Transform parent, int order)
+            {
+                var shape = new GameObject(name).AddComponent<MeshFilter>();
+                shape.transform.SetParent(parent, false);
+                Plain(shape.gameObject.AddComponent<MeshRenderer>(), order).sharedMaterial = discMaterial;
+                return shape;
+            }
+
+            var clock = Group("Clock", root.transform, Vector3.zero);
+            var date = Label("Date", clock, new Vector3(-0.45f, -0.035f, 0f), 0.05f, TextAlignmentOptions.Left, new Vector2(0.5f, 0.07f), shadowed);
+            var time = Label("Time", clock, new Vector3(-0.455f, -0.125f, 0f), 0.15f, TextAlignmentOptions.Left, new Vector2(0.5f, 0.2f), shadowed);
+            var timer = Group("Timer", clock, new Vector3(0.32f, -0.135f, 0f));
+            var disc = Shape("Disc", timer, 0);
+            var ring = Shape("Ring", timer, 1);
+            var cycle = Label("Cycle", timer, new Vector3(0f, 0.062f, 0f), 0.036f, TextAlignmentOptions.Center, new Vector2(0.2f, 0.05f), font.material);
+            var left = Label("Left", timer, Vector3.zero, 0.072f, TextAlignmentOptions.Center, new Vector2(0.24f, 0.09f), font.material);
+            var phase = Label("Phase", timer, new Vector3(0f, -0.062f, 0f), 0.036f, TextAlignmentOptions.Center, new Vector2(0.2f, 0.05f), font.material);
+            timer.gameObject.SetActive(false);
+
+            var caption = Group("Caption", root.transform, Vector3.zero);
+            var text = Label("Text", caption, Vector3.zero, 0.058f, TextAlignmentOptions.Center, new Vector2(0.86f, 0.16f), captionMaterial);
+            // 2 行ずつに分けて出す。
+            (text.textWrappingMode, text.overflowMode, text.lineSpacing) = (TextWrappingModes.Normal, TextOverflowModes.Page, -20f);
+            var pill = new GameObject("Pill").AddComponent<SpriteRenderer>();
+            pill.transform.SetParent(caption, false);
+            (pill.sprite, pill.drawMode, pill.sharedMaterial) = (RoundedSprite(), SpriteDrawMode.Sliced, pillMaterial);
+            Plain(pill, 10);
+            text.GetComponent<MeshRenderer>().sortingOrder = 11;
+            caption.gameObject.SetActive(false);
+            root.SetActive(false);
+            var info = root.AddComponent<ElfInfo>();
+            Set(info, ("screen", screen), ("routine", routine), ("clockRoot", clock), ("date", date), ("time", time), ("timerRoot", timer.gameObject),
+                ("timerCycle", cycle), ("timerLeft", left), ("timerPhase", phase), ("timerDisc", disc), ("timerRing", ring),
+                ("captionRoot", caption), ("captionText", text), ("captionPill", pill));
+            return info;
+        }
+
+        // 角の丸い地。角の半径は、パネルの幅の 4%。Unity の組み込みの UI のスプライトは角が 4 画素で、この大きさに伸ばすと、縁がぼやける。
+        static Sprite RoundedSprite()
+        {
+            const int Size = 128;
+            const float Radius = 0.04f;
+            var texture = new Texture2D(Size, Size, TextureFormat.RGBA32, true) { wrapMode = TextureWrapMode.Clamp };
+            texture.SetPixels(Enumerable.Range(0, Size * Size).Select(i =>
+            {
+                var fromCenter = new Vector2(i % Size + 0.5f, i / Size + 0.5f) - Vector2.one * (Size / 2f);
+                return new Color(1f, 1f, 1f, Mathf.Clamp01(Size / 2f - fromCenter.magnitude));
+            }).ToArray());
+            texture.Apply();
+            AssetDatabase.CreateAsset(texture, $"{GeneratedDirectory}/ElfInfoPill.asset");
+            var sprite = Sprite.Create(texture, new Rect(0f, 0f, Size, Size), Vector2.one / 2f, Size / 2f / Radius, 0, SpriteMeshType.FullRect, Vector4.one * (Size / 2f - 1f));
+            AssetDatabase.AddObjectToAsset(sprite, texture);
+            return sprite;
         }
 
         // iPad と iPhone の画面は UI Toolkit の UIDocument に、Unity 公式の App UI で描く。PanelSettings のテーマは

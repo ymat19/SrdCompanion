@@ -21,6 +21,8 @@ namespace SrdCompanion
         Plane front;
         bool placed, clipped;
 
+        public ElfInfo Info { private get; set; }
+
         // 面を越えた物を描いている。
         public bool Showing => shown.Count > 0;
 
@@ -47,6 +49,8 @@ namespace SrdCompanion
             else reach.Crossing(front, crossedAt);
             foreach (var (renderer, time) in crossedAt)
                 if (Time.time - time < HoldSeconds && renderer != null) shown.Add(renderer);
+            // 目のカメラは面より前を切り、SrdFrontView はそのあとに描く。字幕も描かないと、面を越えた足の下に隠れる。
+            if (shown.Count > 0) foreach (var renderer in Info.CaptionRenderers) shown.Add(renderer);
             foreach (var view in views) view.Show(front, shown, scene);
         }
     }

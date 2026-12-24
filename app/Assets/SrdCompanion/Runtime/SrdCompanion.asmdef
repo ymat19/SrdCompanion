@@ -11,6 +11,7 @@
         "Unity.AppUI",
         "uLipSync.Runtime",
         "RootMotion",
+        "Unity.TextMeshPro",
         "Unity.Notifications.iOS"
     ],
     "includePlatforms": [],

@@ -60,6 +60,7 @@ namespace SrdCompanion
         // スピーカーオフを、相槌と一言（Item 94）にも適用する。
         [SerializeField] InterjectionVoice interjections;
         [SerializeField] AmbientAudio ambience;
+        [SerializeField] ElfInfo elfInfo;
 
         const string VoicePrefsKey = "SrdCompanion.VoiceId";
         const string VoiceSampleText = "おかえり。今日はどんな一日だった？";
@@ -160,6 +161,7 @@ namespace SrdCompanion
         string hearingText = "";
         // 字幕に出す最後の文（利用者の確定した発話か、返答でいま鳴っている文）。返答の文かどうかと、その音声の長さも持つ。
         string captionSource = "";
+        int captionId;
         bool captionIsAvatar;
         float captionClipLength = -1f;
         float captionClipStartedAt;
@@ -272,12 +274,7 @@ namespace SrdCompanion
                 return;
             }
             var left = Mathf.CeilToInt(routine.PomodoroSecondsLeft);
-            var phase = routine.PomodoroPaused ? "一時停止中" : routine.PomodoroPhase switch
-            {
-                AvatarRoutine.PhaseKind.Focus => "集中",
-                AvatarRoutine.PhaseKind.Break => "休憩",
-                _ => "長い休憩",
-            };
+            var phase = PomodoroLabel(routine);
             pomodoroRing.value = routine.PomodoroProgress;
             var text = $"{phase} {left / 60}:{left % 60:00} {routine.PomodoroCycle}/{routine.PomodoroCycles}";
             if (text == pomodoroShown) return;
@@ -287,6 +284,13 @@ namespace SrdCompanion
             pomodoroTime.text = $"{left / 60}:{left % 60:00}";
             pomodoroWidget.style.display = DisplayStyle.Flex;
         }
+
+        public static string PomodoroLabel(AvatarRoutine routine) => routine.PomodoroPaused ? "一時停止中" : routine.PomodoroPhase switch
+        {
+            AvatarRoutine.PhaseKind.Focus => "集中",
+            AvatarRoutine.PhaseKind.Break => "休憩",
+            _ => "長い休憩",
+        };
 
         CompanionState.Phase PhaseOf(DialogProcessor.DialogStatus status)
         {
@@ -316,6 +320,7 @@ namespace SrdCompanion
         {
             hearingText = "";
             captionSource = text;
+            captionId++;
             captionIsAvatar = false;
             State.AddUserMessage(text);
         }
@@ -331,6 +336,7 @@ namespace SrdCompanion
             // ScreenMessageWindow.ShowMessageAsync は OnSayStart（文の音声の再生開始）から呼ばれるので、最後に受けた文がいま鳴っている文である。
             // State.AddAvatarSentence が連結する全文は、字幕には使わない。
             captionSource = text;
+            captionId++;
             captionIsAvatar = true;
             captionClipLength = -1f;
             State.AddAvatarSentence(text);
@@ -477,7 +483,7 @@ namespace SrdCompanion
             actions.Add(more);
             header.Add(actions);
             // ポモドーロの表示。Chill with You と同じ、右上の円形のタイマー（円の進捗、「1/2」、「Working」、「00:05:58」）。「その他」の下に置く。
-            // 端末の画面だけに出し、ELF-MN1 の中には出さない（会話の一覧を出す接続中の端末の画面にも出る）。色は App UI のテーマの色のまま。
+            // 会話の一覧を出す接続中の端末の画面にも出す。ELF-MN1 の中の時計とタイマーは、ElfInfo が出す。色は App UI のテーマの色のまま。
             // 右上の欄（「その他」の下）。時刻を上に、ポモドーロの表示をその下に置く（Chill with You の左上の日付と時刻、Spirit City の右下の
             // 時刻に倣い、状態の表示とまとめる）。
             var rightColumn = new VisualElement();
@@ -821,13 +827,31 @@ namespace SrdCompanion
         // 声を作れなかった失敗で、返答の文を出せている間。吹き出しは返答の全文を出し、失敗は状態の文字（Render）で知らせる。
         bool VoiceFailed => State.ErrorMessage != null && State.ErrorKeepsReply && captionIsAvatar && !string.IsNullOrEmpty(captionSource);
 
-        // 字幕の吹き出し 1 本の中身を決める。
-        //   失敗の文があればそれ（全文）、利用者が話している間は認識中の文の末尾 2 行、そうでなければ最後の文。
-        //   返答の文は 2 行ずつのページに分け、その文の音声の長さを文字数で割り振って順に切り替える。
-        //   音声の長さが来るまでは先頭のページを出す。
-        void UpdateCaption()
+        public enum CaptionKind
         {
-            if (displayConnected || captionPill == null) return;
+            // 認識の途中の文。
+            Hearing,
+            User,
+            Avatar,
+            // 声の無い文（失敗の文と、声を作れなかった返答の全文）。
+            Silent,
+        }
+
+        public readonly struct Caption
+        {
+            // Id は、発言と返答の文ごとに増える。同じ文が続いても、別の字幕だと分かる。Progress は、文の音声が鳴った割合。
+            public readonly int Id;
+            public readonly CaptionKind Kind;
+            public readonly string Text;
+            public readonly float Progress;
+
+            public Caption(int id, CaptionKind kind, string text, float progress) => (Id, Kind, Text, Progress) = (id, kind, text, progress);
+        }
+
+        // 字幕に出す文。端末の画面の吹き出しと、ELF-MN1 の中の字幕（ElfInfo）が読む。
+        //   失敗の文があればそれ、利用者が話している間は認識中の文、そうでなければ最後の文。
+        public Caption CurrentCaption()
+        {
             // 声を作れなかった失敗は、返答の文を出せるので、エラーの文に替えず、返答の文を出す（返事は文字で表示する）。
             // 返答の文は OnSayStart（声の合成の前）で受けているので、声が作れなくても captionSource に入っている。
             var voiceFailed = VoiceFailed;
@@ -837,6 +861,19 @@ namespace SrdCompanion
             var lastMessage = State.Conversation.Count > 0 ? State.Conversation[^1] : null;
             var fullReply = voiceFailed && lastMessage != null && lastMessage.Speaker == CompanionState.Speaker.Avatar ? lastMessage.Text : captionSource;
             var source = failed ? State.ErrorMessage : listening ? hearingText : voiceFailed ? fullReply : captionSource;
+            var kind = failed ? CaptionKind.Silent : listening ? CaptionKind.Hearing : voiceFailed ? CaptionKind.Silent : captionIsAvatar ? CaptionKind.Avatar : CaptionKind.User;
+            return new Caption(captionId, kind, source, captionClipLength > 0f ? (Time.time - captionClipStartedAt) / captionClipLength : 0f);
+        }
+
+        // 字幕の吹き出し 1 本の中身を決める。認識中の文は末尾 2 行、失敗の文は全文を出す。
+        //   返答の文は 2 行ずつのページに分け、その文の音声の長さを文字数で割り振って順に切り替える。
+        //   音声の長さが来るまでは先頭のページを出す。
+        void UpdateCaption()
+        {
+            if (displayConnected || captionPill == null) return;
+            var caption = CurrentCaption();
+            var source = caption.Text;
+            var failed = State.ErrorMessage != null && !VoiceFailed;
             captionPill.style.display = string.IsNullOrEmpty(source) ? DisplayStyle.None : DisplayStyle.Flex;
             captionPill.EnableInClassList("companion-caption--error", failed);
             if (string.IsNullOrEmpty(source)) return;
@@ -845,7 +882,7 @@ namespace SrdCompanion
             var limit = Mathf.Min(width * BubbleMaxWidthRatio, BubbleMaxWidth);
             var inner = limit - captionPill.resolvedStyle.paddingLeft - captionPill.resolvedStyle.paddingRight;
             string shown;
-            if (captionIsAvatar && !failed && !voiceFailed && !listening)
+            if (caption.Kind == CaptionKind.Avatar)
             {
                 if (pagedText != source || !Mathf.Approximately(pagedWidth, inner))
                 {
@@ -856,7 +893,7 @@ namespace SrdCompanion
                 var page = 0;
                 if (pages.Count > 1 && captionClipLength > 0f)
                 {
-                    var progress = (Time.time - captionClipStartedAt) / captionClipLength * source.Length;
+                    var progress = caption.Progress * source.Length;
                     var end = 0;
                     for (; page < pages.Count - 1; page++)
                     {
@@ -866,7 +903,7 @@ namespace SrdCompanion
                 }
                 shown = pages[page];
             }
-            else if (failed || voiceFailed)
+            else if (caption.Kind == CaptionKind.Silent)
             {
                 // 失敗の文は何が失敗したかを伝えるので、末尾 2 行に切らず、全文を出す。声が無いので、返答の文もページを切り替える
                 // 音声の長さが無い。全文を出す。
@@ -882,7 +919,7 @@ namespace SrdCompanion
                 FitToText(captionText);
             }
             captionPill.style.maxWidth = limit;
-            if (failed || voiceFailed) captionText.style.maxHeight = StyleKeyword.None;
+            if (caption.Kind == CaptionKind.Silent) captionText.style.maxHeight = StyleKeyword.None;
             else captionText.style.maxHeight = CaptionHeight(inner);
         }
 
@@ -1344,6 +1381,7 @@ namespace SrdCompanion
             menu.AddAction(1, "声", "user-sound", _ => OpenVoices());
             if (outfits.Length >= 2) menu.AddAction(2, "服装", "t-shirt", _ => OpenOutfits());
             menu.AddAction(4, "音楽と環境音", "music-notes", _ => OpenAmbience());
+            menu.AddAction(5, "ELF-MN1 の時計と字幕", "clock", _ => OpenElfInfo());
             // 始めるのも終えるのも利用者（VPet-Simulator の WorkTimer.Start と Stop、Focus Friend の「Focus!」と同じ）。モードの間は、同じ位置の項目を替える。
             if (routine != null) menu.AddAction(3, routine.PomodoroActive ? "ポモドーロを終える" : "ポモドーロを始める", "timer", _ => { if (routine.PomodoroActive) routine.TogglePomodoro(); else OpenPomodoroSettings(); });
             menu.Show();
@@ -1457,6 +1495,23 @@ namespace SrdCompanion
                 ambience.MusicChanged -= ShowMusic;
                 ambience.SaveVolumes();
             };
+        }
+
+        void OpenElfInfo()
+        {
+            var list = new ScrollView(ScrollViewMode.Vertical) { horizontalScrollerVisibility = ScrollerVisibility.Hidden, verticalScrollerVisibility = ScrollerVisibility.Hidden };
+            list.contentContainer.AddToClassList("companion-messages");
+            Toggle Row(string label, bool on, System.Action<bool> changed)
+            {
+                var toggle = new Toggle { label = label };
+                toggle.style.minHeight = 40;
+                toggle.SetValueWithoutNotify(on);
+                toggle.RegisterValueChangedCallback(e => changed(e.newValue));
+                return toggle;
+            }
+            list.Add(Row("時計", elfInfo.ClockOn, on => elfInfo.ClockOn = on));
+            list.Add(Row("字幕", elfInfo.CaptionOn, on => elfInfo.CaptionOn = on));
+            ShowInTray(list);
         }
 
         SliderFloat VolumeSlider(float initial, System.Action<float> onChanging)

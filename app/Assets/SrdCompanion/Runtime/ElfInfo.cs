@@ -1,0 +1,279 @@
+using System.Collections.Generic;
+using TMPro;
+using UnityEngine;
+
+namespace SrdCompanion
+{
+    // ELF-MN1 の中に立体で置く、時計、ポモドーロのタイマー、字幕。端末の画面には、CompanionScreen の UI があるので出さない。
+    // 配置は Chill with You（左上に日付と時刻、右上に円形のタイマー、下に字幕）、文字をアバターを囲む弧に沿わせるのは CHARA³ CLOCK
+    // （note.com/yorimiya/n/n5d0bd50064a0。平らに置くと板が浮いて見えるため）、字幕の暗い半透明の地は、Fenestra と端末の画面の字幕に倣う。
+    // アバターではなくパネルに対して置く。アクティビティが替わっても、いつも同じ場所で読めるようにするためである。
+    // 座標の単位は、パネルの幅を 1 とする。
+    public sealed class ElfInfo : MonoBehaviour
+    {
+        const string ClockKey = "SrdCompanion.ElfClock";
+        const string CaptionKey = "SrdCompanion.ElfCaption";
+        // 時計の弧の半径。
+        const float ArcRadius = 0.62f;
+        // 時計の弧の上端と、字幕の中ほどの高さ（パネルの下の辺が 0、上の辺が 1）。
+        const float ClockTop = 0.975f;
+        const float CaptionHeight = 0.105f;
+        // 壁と、壁に掛けた物から離す長さ（世界の m）。
+        const float WallMargin = 0.1f;
+        // 字幕を、箱の手前の面からずらす長さ（世界の m）。
+        const float FrontMargin = 0.01f;
+        const float FadeSeconds = 0.25f;
+        // 声が終わってから、字幕を消すまでの秒数。
+        const float HoldSeconds = 2.5f;
+        // 声の無い文（エラーと、声を作れなかった返答）を出す時間。日本の映画の字幕の目安の、1 秒に 4 文字。
+        const float SilentCharactersPerSecond = 4f;
+        const float PillMarginX = 0.035f, PillMarginY = 0.02f;
+        static readonly Color PillColor = new Color(0f, 0f, 0f, 0.6f);
+        // 利用者の発話は、字幕の色で話者を分ける。
+        static readonly Color UserColor = new Color(0.72f, 0.88f, 1f);
+
+        [SerializeField] CompanionScreen screen;
+        [SerializeField] AvatarRoutine routine;
+        [SerializeField] Transform clockRoot;
+        [SerializeField] TextMeshPro date, time;
+        [SerializeField] GameObject timerRoot;
+        [SerializeField] TextMeshPro timerCycle, timerLeft, timerPhase;
+        [SerializeField] MeshFilter timerDisc, timerRing;
+        [SerializeField] Transform captionRoot;
+        [SerializeField] TextMeshPro captionText;
+        [SerializeField] SpriteRenderer captionPill;
+
+        string timeShown, timerShown;
+        int ringShown = -1;
+        (int id, CompanionScreen.CaptionKind kind, string text) shown;
+        bool hearing;
+        float shownAt, activeAt = float.NegativeInfinity, alpha;
+        Renderer[] captionRenderers = System.Array.Empty<Renderer>();
+
+        public bool ClockOn
+        {
+            get => PlayerPrefs.GetInt(ClockKey, 1) == 1;
+            set => Save(ClockKey, value);
+        }
+
+        public bool CaptionOn
+        {
+            get => PlayerPrefs.GetInt(CaptionKey, 1) == 1;
+            set => Save(CaptionKey, value);
+        }
+
+        // 見えている字幕。SrdFrontViews が、面より前へ出たアバターの上に描く。
+        public IReadOnlyList<Renderer> CaptionRenderers => captionRoot.gameObject.activeInHierarchy ? captionRenderers : System.Array.Empty<Renderer>();
+
+        void Save(string key, bool value)
+        {
+            PlayerPrefs.SetInt(key, value ? 1 : 0);
+            PlayerPrefs.Save();
+            Apply();
+            Debug.Log($"[ElfInfo] 時計 {ClockOn}、字幕 {CaptionOn}");
+        }
+
+        void Awake()
+        {
+            foreach (var label in new[] { date, time, timerCycle, timerLeft, timerPhase }) label.OnPreRenderText += Bend;
+            timerDisc.mesh = Ring(0f, 0.125f, 1f, new Color(0f, 0f, 0f, 0.5f));
+            timerRing.mesh = new Mesh();
+            // 面を越えて平らに描いた足（SrdFrontView）に、字幕の文字が隠れないようにする。TMP_Text.isOverlay は、TextMeshPro（3D）では ZTest を
+            // 変えない。シェーダーが宣言していないプロパティで、アセットに保存できないので、ここで設定する。
+            foreach (var material in new[] { captionText.fontSharedMaterial, captionPill.sharedMaterial })
+                material.SetInt(ShaderUtilities.ShaderTag_ZTestMode, (int)UnityEngine.Rendering.CompareFunction.Always);
+            Apply();
+        }
+
+        void Apply()
+        {
+            clockRoot.gameObject.SetActive(ClockOn);
+            if (!CaptionOn) captionRoot.gameObject.SetActive(false);
+        }
+
+        void OnDisable()
+        {
+            (activeAt, alpha) = (float.NegativeInfinity, 0f);
+            captionRoot.gameObject.SetActive(false);
+        }
+
+        void Update()
+        {
+            if (clockRoot.gameObject.activeSelf) UpdateClock();
+            if (CaptionOn) UpdateCaption();
+        }
+
+        void UpdateClock()
+        {
+            var now = System.DateTime.Now;
+            var text = now.ToString("HH:mm");
+            if (text != timeShown)
+            {
+                time.text = timeShown = text;
+                date.text = $"{now.Month}月{now.Day}日({"日月火水木金土"[(int)now.DayOfWeek]})";
+            }
+            if (timerRoot.activeSelf != routine.PomodoroActive) timerRoot.SetActive(routine.PomodoroActive);
+            if (!routine.PomodoroActive) return;
+            var left = Mathf.CeilToInt(routine.PomodoroSecondsLeft);
+            var phase = CompanionScreen.PomodoroLabel(routine);
+            text = $"{phase}{left}";
+            if (text != timerShown)
+            {
+                timerShown = text;
+                timerCycle.text = $"{routine.PomodoroCycle}/{routine.PomodoroCycles}";
+                timerLeft.text = $"{left / 60}:{left % 60:00}";
+                timerPhase.text = phase;
+            }
+            // 円は 1 周を 360 に分け、進んだときだけ作り直す。
+            var step = Mathf.RoundToInt(routine.PomodoroProgress * 360f);
+            if (step == ringShown) return;
+            ringShown = step;
+            Destroy(timerRing.sharedMesh);
+            timerRing.sharedMesh = Ring(0.112f, 0.125f, step / 360f, Color.white);
+        }
+
+        void UpdateCaption()
+        {
+            var caption = screen.CurrentCaption();
+            var isHearing = caption.Kind == CompanionScreen.CaptionKind.Hearing;
+            // 認識が確定してから発言になるまでの間は、CurrentCaption が前の返答に戻るので、聞き取った文を出したままにする。
+            var next = (caption.Id, caption.Kind, caption.Text);
+            if (isHearing || next != (shown.id, shown.kind, shown.text))
+            {
+                // エラーの文が消えると、CurrentCaption が、もう出した返答に戻る。
+                var again = !isHearing && shown.kind == CompanionScreen.CaptionKind.Silent && next.Id == shown.id;
+                var changed = !again && (isHearing ? caption.Text != captionText.text : !string.IsNullOrEmpty(caption.Text));
+                if (!isHearing) shown = next;
+                hearing = isHearing;
+                if (changed) SetText(caption);
+                activeAt = again ? float.NegativeInfinity : Time.time;
+            }
+            else if (!hearing && (caption.Progress is > 0f and < 1f || screen.State.Current is CompanionState.Phase.Thinking or CompanionState.Phase.Speaking) && !float.IsNegativeInfinity(activeAt)) activeAt = Time.time;
+
+            var silent = shown.kind == CompanionScreen.CaptionKind.Silent;
+            var length = captionText.textInfo.characterCount;
+            var hold = !hearing && silent ? Mathf.Max(HoldSeconds, length / SilentCharactersPerSecond + shownAt - activeAt) : HoldSeconds;
+            var visible = !string.IsNullOrEmpty(captionText.text) && Time.time - activeAt < hold;
+            alpha = Mathf.MoveTowards(alpha, visible ? 1f : 0f, Time.deltaTime / FadeSeconds);
+            if (captionRoot.gameObject.activeSelf != alpha > 0f) captionRoot.gameObject.SetActive(alpha > 0f);
+            if (alpha <= 0f) return;
+            captionText.alpha = alpha;
+            captionPill.color = new Color(PillColor.r, PillColor.g, PillColor.b, PillColor.a * alpha);
+            // 聞き取りの途中は最後のページ、返答は声の長さ、声の無い文は読む速さで、ページを進める。
+            var pages = captionText.textInfo.pageCount;
+            var page = pages;
+            if (!hearing && shown.kind != CompanionScreen.CaptionKind.User)
+            {
+                var reached = silent ? (Time.time - shownAt) * SilentCharactersPerSecond : caption.Progress * length;
+                for (page = 1; page < pages && captionText.textInfo.pageInfo[page - 1].lastCharacterIndex < reached;) page++;
+            }
+            if (page != captionText.pageToDisplay) ShowPage(page);
+        }
+
+        void SetText(CompanionScreen.Caption caption)
+        {
+            shownAt = Time.time;
+            captionRoot.gameObject.SetActive(true);
+            captionText.color = caption.Kind is CompanionScreen.CaptionKind.Hearing or CompanionScreen.CaptionKind.User ? UserColor : Color.white;
+            captionText.alpha = alpha;
+            captionText.text = caption.Text;
+            captionText.pageToDisplay = 1;
+            captionText.ForceMeshUpdate();
+            // 文字が 1 枚のアトラスに収まらないと、TextMesh Pro が子に描く物を足す。
+            captionRenderers = captionRoot.GetComponentsInChildren<Renderer>(true);
+            ShowPage(1);
+        }
+
+        // 地の大きさを、そのページの行に合わせる。
+        void ShowPage(int page)
+        {
+            captionText.pageToDisplay = page;
+            var info = captionText.textInfo;
+            if (info.pageCount < page) return;
+            var (first, last) = (info.pageInfo[page - 1].firstCharacterIndex, info.pageInfo[page - 1].lastCharacterIndex);
+            var (firstLine, lastLine) = (info.characterInfo[first].lineNumber, info.characterInfo[last].lineNumber);
+            var width = 0f;
+            for (var i = firstLine; i <= lastLine; i++) width = Mathf.Max(width, info.lineInfo[i].lineExtents.max.x - info.lineInfo[i].lineExtents.min.x);
+            var height = info.lineInfo[firstLine].ascender - info.lineInfo[lastLine].descender;
+            captionPill.size = new Vector2(width + PillMarginX * 2f, height + PillMarginY * 2f);
+        }
+
+        // SrdViewSpaceFit が、箱を置いたあとに毎フレーム呼ぶ。eye は、見る人の既定の位置。顔の追跡の位置を使うと、頭を動かしても文字が
+        // 付いてきて、奥行きが分からない。lowerLeft、lowerRight、upperLeft は、パネルの角。clip は、手前の面より前を描かない間。
+        public void Place(Vector3 eye, Vector3 lowerLeft, Vector3 lowerRight, Vector3 upperLeft, Plane front, bool clip, Plane wall, Plane floor)
+        {
+            Vector3 OnPanel(float u, float v) => lowerLeft + (lowerRight - lowerLeft) * u + (upperLeft - lowerLeft) * v;
+            var width = Vector3.Distance(lowerLeft, lowerRight);
+            // 時計は、視差の無いパネルの面に置く。壁か床に埋もれるときは、見える大きさを変えずに、手前へ寄せる。
+            var top = OnPanel(0.5f, ClockTop);
+            var nearer = 1f;
+            foreach (var plane in new[] { wall, floor })
+            {
+                var room = plane.GetDistanceToPoint(eye) - WallMargin;
+                var reach = plane.GetDistanceToPoint(eye) - plane.GetDistanceToPoint(top);
+                if (room > 0f && reach > 0f) nearer = Mathf.Min(nearer, room / reach);
+            }
+            clockRoot.SetPositionAndRotation(eye + (top - eye) * nearer, Quaternion.LookRotation(top - eye, upperLeft - lowerLeft));
+            clockRoot.localScale = Vector3.one * (width * nearer);
+
+            // 字幕は、箱の手前の面に置く。それより奥では、手前の物に重ねて描いたときに、奥行きと重なりの順が食い違う。
+            var shift = clip ? FrontMargin : -FrontMargin;
+            Vector3 OnFront(float u, float v)
+            {
+                var ray = OnPanel(u, v) - eye;
+                return eye + ray * ((shift - front.GetDistanceToPoint(eye)) / Vector3.Dot(front.normal, ray));
+            }
+            var (left, right) = (OnFront(0f, CaptionHeight), OnFront(1f, CaptionHeight));
+            var panelHeight = Vector3.Distance(lowerLeft, upperLeft) / width;
+            const float Half = 0.05f;
+            var up = OnFront(0.5f, CaptionHeight + Half) - OnFront(0.5f, CaptionHeight - Half);
+            captionRoot.SetPositionAndRotation(OnFront(0.5f, CaptionHeight), Quaternion.LookRotation(front.normal, up));
+            // 面を斜めに見下ろすので、縦に縮まない高さにする。
+            captionRoot.localScale = new Vector3(Vector3.Distance(left, right), up.magnitude / (2f * Half * panelHeight), 1f);
+        }
+
+        // 時計の面の点を、アバターを囲む弧の上へ移す。
+        static Vector3 OnArc(Vector3 p) => new Vector3(ArcRadius * Mathf.Sin(p.x / ArcRadius), p.y, p.z - ArcRadius * (1f - Mathf.Cos(p.x / ArcRadius)));
+
+        void Bend(TMP_TextInfo info)
+        {
+            var offset = info.textComponent.transform.localPosition + (info.textComponent.transform.parent == clockRoot ? Vector3.zero : timerRoot.transform.localPosition);
+            for (var m = 0; m < info.materialCount; m++)
+            {
+                var vertices = info.meshInfo[m].vertices;
+                for (var i = 0; i < info.meshInfo[m].vertexCount; i++) vertices[i] = OnArc(vertices[i] + offset) - offset;
+            }
+        }
+
+        // 12 時から時計回りに share だけ進んだ輪。UI の Image（Filled）は Canvas が要り、SrdFrontView が描く物を選ぶ Renderer にならないので使わない。
+        Mesh Ring(float inner, float outer, float share, Color color)
+        {
+            const int Segments = 96;
+            // 縁を、この幅で透明にして、ギザギザを消す（iPad は MSAA を使わない）。
+            const float Feather = 0.003f;
+            var radii = new[] { Mathf.Max(0f, inner - Feather), inner, outer, outer + Feather };
+            var clear = new Color(color.r, color.g, color.b, 0f);
+            var colors = new[] { inner > 0f ? clear : color, color, color, clear };
+            var count = Mathf.Max(1, Mathf.CeilToInt(Segments * share));
+            var offset = timerRoot.transform.localPosition;
+            var (vertices, tints, triangles) = (new List<Vector3>(), new List<Color>(), new List<int>());
+            for (var i = 0; i <= count; i++)
+            {
+                var angle = 2f * Mathf.PI * share * i / count;
+                for (var r = 0; r < radii.Length; r++)
+                {
+                    vertices.Add(OnArc(new Vector3(Mathf.Sin(angle), Mathf.Cos(angle)) * radii[r] + offset) - offset);
+                    tints.Add(colors[r]);
+                    if (i == count || r == radii.Length - 1) continue;
+                    var v = i * radii.Length + r;
+                    triangles.AddRange(new[] { v, v + 1, v + radii.Length, v + 1, v + radii.Length + 1, v + radii.Length });
+                }
+            }
+            var mesh = new Mesh();
+            mesh.SetVertices(vertices);
+            mesh.SetColors(tints);
+            mesh.SetTriangles(triangles, 0);
+            return mesh;
+        }
+    }
+}

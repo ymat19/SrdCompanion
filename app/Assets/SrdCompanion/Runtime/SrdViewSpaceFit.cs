@@ -83,6 +83,7 @@ namespace SrdCompanion
         [SerializeField] string[] activityPostures = System.Array.Empty<string>();
 
         [SerializeField] AvatarActivity activity;
+        [SerializeField] ElfInfo info;
         // 寝る間とスマホの間に、アバターのルートを動かす（AvatarPlacement）。立っていた姿勢は、動かした分を戻した値にする。
         [SerializeField] AvatarPlacement placement;
 
@@ -188,6 +189,7 @@ namespace SrdCompanion
             arranged = false;
             // 部屋は世界に固定し、マネージャーの子から外してあるので、マネージャーと一緒には無効にならない。
             room.gameObject.SetActive(false);
+            info.gameObject.SetActive(false);
             if (avatar != null) ArrangeScreen();
         }
 
@@ -195,6 +197,7 @@ namespace SrdCompanion
         {
             avatar = avatarObject.transform;
             if (FrontViews == null) FrontViews = gameObject.AddComponent<SrdFrontViews>();
+            FrontViews.Info = info;
             FrontViews.Fit(avatarObject);
             seat = null;
             if (manager.IsConnectionActive) Apply();
@@ -908,6 +911,7 @@ namespace SrdCompanion
             fixedRoom.SetPositionAndRotation(Vector3.zero, frame);
             fixedRoom.localScale = Vector3.one;
             var tilesPerMeter = Room.WallpaperTilesAcross / (boxSize.x * wallpaperScale);
+            info.gameObject.SetActive(connected);
             Room.Fit(watcher, roomMin, roomMax, litMin, litMax, tilesPerMeter);
             if (log) Debug.Log($"[SRD] 部屋を置いた（frame の座標、m）: {roomMin:F3}〜{roomMax:F3}（広げる前 {litMin:F3}〜{litMax:F3}）、余白 {margin:F3}、壁紙 1 枚 {1f / tilesPerMeter:F3} m");
         }
@@ -992,6 +996,9 @@ namespace SrdCompanion
             {
                 PlaceEyeNear();
                 FrontViews.Place(front, Seated);
+                info.Place(watcher.position, presence.TransformPoint(boxMin), presence.TransformPoint(new Vector3(boxMax.x, boxMin.y, boxMin.z)),
+                    presence.TransformPoint(new Vector3(boxMin.x, boxMax.y, boxMax.z)), front, Seated,
+                    new Plane(frame * Vector3.back, frame * roomMax), new Plane(frame * Vector3.up, frame * roomMin));
             }
         }
 
