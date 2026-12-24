@@ -18,10 +18,11 @@ import Foundation
 @_silgen_name("SrdApm_Render") private func srdApmRender(_ apm: OpaquePointer?, _ frame: UnsafePointer<Int16>) -> Int32
 @_silgen_name("SrdApm_Capture") private func srdApmCapture(_ apm: OpaquePointer?, _ input: UnsafePointer<Int16>, _ output: UnsafeMutablePointer<Int16>) -> Int32
 @_silgen_name("SrdApm_Stats") private func srdApmStats(_ apm: OpaquePointer?, _ out: UnsafeMutablePointer<Double>)
-// 次に SrdSpeech_PushReference で渡す音声に、声が入っているか（1 か 0）。同じオーディオスレッドから、その直前に呼ぶ。
+// 次に SrdSpeech_PushReference で渡す音声を 32 等分した区間ごとに、声が鳴っているか（最下位のビットが先頭）。同じオーディオスレッドから、
+// その直前に呼ぶ。
 @_cdecl("SrdEcho_SetVoice")
 public func SrdEcho_SetVoice(_ voice: Int32) {
-    SrdSpeech.shared.echo.nextHasVoice = voice != 0
+    SrdSpeech.shared.echo.nextVoice = UInt32(bitPattern: voice)
 }
 
 @_silgen_name("SrdEchoJudge_Create") private func srdEchoJudgeCreate() -> OpaquePointer
@@ -155,8 +156,8 @@ final class SrdEcho: @unchecked Sendable {
     // refQueue の各サンプルを鳴らしたときに、声が入っていたか。refQueue と、足す長さと取り出す長さをいつもそろえる。
     private var voiceQueue: [Bool] = []
     // 以下は Unity のオーディオスレッドだけが触る。サンプルレートが変わるまで、同じものを使う。
-    // 声が入っているかを受け取る前（nil）は、参照信号に音があれば声とみなす。
-    fileprivate var nextHasVoice: Bool?
+    // 声が鳴っている区間を受け取る前（nil）は、参照信号に音があれば声とみなす。
+    fileprivate var nextVoice: UInt32?
     private var refConverter: AVAudioConverter?
     private var refMono: AVAudioPCMBuffer?
     private var refConverted: AVAudioPCMBuffer?
@@ -289,10 +290,12 @@ final class SrdEcho: @unchecked Sendable {
         }
         guard let ints = converted.int16ChannelData?[0], converted.frameLength > 0 else { return }
         let added = UnsafeBufferPointer(start: ints, count: Int(converted.frameLength))
-        let hasVoice = nextHasVoice ?? added.contains { $0 != 0 }
+        let voice = nextVoice ?? (added.contains { $0 != 0 } ? .max : 0)
         refLock.lock()
         refQueue.append(contentsOf: added)
-        voiceQueue.append(contentsOf: repeatElement(hasVoice, count: added.count))
+        for i in 0..<added.count {
+            voiceQueue.append(voice >> UInt32(i * 32 / added.count) & 1 == 1)
+        }
         // オーディオスレッドが使うメモリーの上限として、AEC3 が推定できる遅れの範囲（約 512 ms）を超えたら、古い方から破棄する。
         // ずれへの対応は、process が行う。
         let cap = Int(Self.sampleRate / 2)

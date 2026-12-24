@@ -9,24 +9,30 @@ namespace SrdCompanion
     // AudioSource.isPlaying を使わないのは、スピーカーオフの間も true で、文の中の無音の間も区別できないため。
     public sealed class VoiceSignal : MonoBehaviour
     {
+        // 出力の 1 ブロックを等分した区間の数。区間ごとに 1 ビットで、声が鳴っているかを表す。
+        const int Segments = 32;
+        // 参照信号は Int16 なので、これより小さい音は 0 になる。0 でないだけで声とみなすと、合成した声の、聞こえない雑音だけの間も声に数える。
+        // その間は、音楽が無ければ参照信号が 0 なので数えず、音楽があると数えるので、エコーの減衰が、音楽の間だけ低く測定された。
+        const float Audible = 0.5f / 32768f;
         static int sounding;
         static long heardAt = long.MinValue / 2;
 
         void OnAudioFilterRead(float[] data, int channels)
         {
-            foreach (var sample in data)
+            var mask = 0;
+            for (var i = 0; i < data.Length; i++)
             {
-                if (sample == 0f) continue;
-                Volatile.Write(ref sounding, 1);
-                return;
+                if (Mathf.Abs(data[i]) >= Audible) mask |= 1 << (int)((long)i * Segments / data.Length);
             }
+            Volatile.Write(ref sounding, Volatile.Read(ref sounding) | mask);
         }
 
         // ReplyEchoReference が、出力のブロックごとに呼ぶ。Unity は、音源の OnAudioFilterRead を、AudioListener のものより先に呼ぶ。
-        public static bool TakeBlock()
+        // 返すのは、声が鳴っている区間のビット。
+        public static int TakeBlock()
         {
-            var voice = Interlocked.Exchange(ref sounding, 0) == 1;
-            if (voice) Volatile.Write(ref heardAt, Stopwatch.GetTimestamp());
+            var voice = Interlocked.Exchange(ref sounding, 0);
+            if (voice != 0) Volatile.Write(ref heardAt, Stopwatch.GetTimestamp());
             return voice;
         }
 

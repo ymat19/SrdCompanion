@@ -21,7 +21,7 @@ namespace SrdCompanion
         {
             var voice = VoiceSignal.TakeBlock();
 #if UNITY_IOS && !UNITY_EDITOR
-            SrdEcho_SetVoice(voice ? 1 : 0);
+            SrdEcho_SetVoice(voice);
             SrdSpeech_PushReference(data, data.Length, channels, sampleRate);
 #endif
         }
