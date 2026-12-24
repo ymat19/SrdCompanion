@@ -5,8 +5,8 @@ import Foundation
 // Item 36。返答の声を参照信号にしたエコーキャンセル（AEC）。WebRTC の AEC3（freedesktop の webrtc-audio-processing v2.1）を、
 // SrdApm.mm（C の関数）の経由で呼ぶ。SpeexDSP の MDF は、ELF-MN1 の経路でエコーをほとんど減らさなかった（docs/architecture.md の
 // 「エコーキャンセル」）。参照信号は、Unity の AudioListener の OnAudioFilterRead が渡す最終のミックス（返答、試し聞き、一言、音楽、環境音）である。
-// 減衰、雑音、適応の秒数は、声（返答、試し聞き、一言）が鳴っている間だけで測る。音楽を流し続けると、参照信号にはずっと音があり、
-// 雑音を測れず、音楽の小さいエコーの減衰が混ざるため。
+// 減衰と適応の秒数は、声（返答、試し聞き、一言）が鳴っている間だけで、雑音は、声が鳴っていない間だけで測る。音楽を流し続けると、
+// 参照信号にはずっと音があり、参照信号の有無で分けると、雑音を測れず、音楽の小さいエコーの減衰が混ざるため。
 // マイクの音声は、SrdSpeech の feed が 16000Hz に変換したあとに、ここを通してから SpeechAnalyzer、VAD、SoundAnalysis に渡す。
 // voice processing が有効な経路では、Apple の AEC がすでに効いているので通さない（二重にしない）。
 // 参照信号を pushReference から ProcessReverseStream に直接渡さず、refQueue にためて、マイクの 10 ms ごとに同じ長さを取り出して
@@ -26,7 +26,7 @@ public func SrdEcho_SetVoice(_ voice: Int32) {
 
 @_silgen_name("SrdEchoJudge_Create") private func srdEchoJudgeCreate() -> OpaquePointer
 @_silgen_name("SrdEchoJudge_Destroy") private func srdEchoJudgeDestroy(_ judge: OpaquePointer)
-@_silgen_name("SrdEchoJudge_Push") private func srdEchoJudgePush(_ judge: OpaquePointer, _ reference: UnsafePointer<Int16>, _ input: UnsafePointer<Int16>)
+@_silgen_name("SrdEchoJudge_Push") private func srdEchoJudgePush(_ judge: OpaquePointer, _ reference: UnsafePointer<Int16>, _ input: UnsafePointer<Int16>, _ voice: Int32)
 @_silgen_name("SrdEchoJudge_Begin") private func srdEchoJudgeBegin(_ judge: OpaquePointer)
 @_silgen_name("SrdEchoJudge_Evaluate") private func srdEchoJudgeEvaluate(_ judge: OpaquePointer, _ out: UnsafeMutablePointer<Double>) -> Int32
 
@@ -116,6 +116,8 @@ final class SrdEcho: @unchecked Sendable {
     // 直後の 0.5 秒ごとの入力。読み終えたら、次の obsAec の行に出す。
     private var replyActive = false
     private var lastReplyFrame = -1
+    // 音楽か環境音が、声と重ならずに参照信号にあった、最後のフレーム。
+    private var lastMusicFrame: Int?
     private var preReplyDb: Double?
     private var pendingEnd: Int?
     private var edgeText: String?
@@ -227,6 +229,7 @@ final class SrdEcho: @unchecked Sendable {
         rowMic = []
         replyActive = false
         lastReplyFrame = -1
+        lastMusicFrame = nil
         preReplyDb = nil
         pendingEnd = nil
         edgeText = nil
@@ -362,6 +365,9 @@ final class SrdEcho: @unchecked Sendable {
             offset += Self.frame
             // 声が鳴っている間だけの、参照信号の電力。音楽と環境音は、その間は小さくしている（AmbientAudio）。
             let refPower = hasVoice ? Self.power(ref) : 0
+            if !hasVoice, ref.contains(where: { $0 != 0 }) {
+                lastMusicFrame = frameIndex
+            }
             if refPower > 0 {
                 referenceSeconds += Double(Self.frame) / Self.sampleRate
             }
@@ -371,7 +377,7 @@ final class SrdEcho: @unchecked Sendable {
             let alignedPower = alignedIndex >= 0 ? refPowers[alignedIndex % Self.historyFrames] : 0
             let replyFrame = alignedPower > 0
             _ = ref.withUnsafeBufferPointer { srdApmRender(apm, $0.baseAddress!) }
-            srdEchoJudgePush(judge, ref, mic)
+            srdEchoJudgePush(judge, ref, mic, hasVoice ? 1 : 0)
             _ = mic.withUnsafeBufferPointer { micPtr in
                 out.withUnsafeMutableBufferPointer { outPtr in
                     srdApmCapture(apm, micPtr.baseAddress!, outPtr.baseAddress!)
@@ -389,8 +395,12 @@ final class SrdEcho: @unchecked Sendable {
                 stats.replyOut += outPower * Double(Self.frame)
                 stats.replyRef += alignedPower * Double(Self.frame)
             } else if lastReplyFrame < 0 || frameIndex - lastReplyFrame > Self.noiseTailFrames {
+                // 音楽と環境音の間は、通したあとの電力を雑音とする。通す前の電力には、声が鳴っている間より大きい音楽のエコーが入り、返答中の
+                // 入力との差が echoAboveNoiseDb に届かなくなる。音楽を小さくしている間だけで測ると、直前の利用者の声が入る。AEC が効いて
+                // いなければ、通したあとも通す前と同じ大きさなので、効いているとは誤らない。
+                let music = lastMusicFrame.map { frameIndex - $0 <= Self.noiseTailFrames } ?? false
                 stats.noiseSamples += Self.frame
-                stats.noiseSquares += micPower * Double(Self.frame)
+                stats.noiseSquares += (music ? outPower : micPower) * Double(Self.frame)
             }
             if talkingOverReply {
                 if talkFrames == 0 {

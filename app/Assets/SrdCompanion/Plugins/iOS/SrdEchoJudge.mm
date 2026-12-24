@@ -103,7 +103,9 @@ struct Judge {
     float micSamples[kFft] = {};
     Bands ref[kHistory];
     Bands mic[kHistory];
-    bool silent[kHistory];
+    bool voiced[kHistory];
+    // 声（返答、試し聞き、一言）が最後に鳴ったフレーム。
+    int64_t voicedAt = -kFft;
     int64_t count = 0;
     int64_t begin = 0;
     Bands noise;
@@ -113,23 +115,26 @@ struct Judge {
         for (int i = 0; i < kHop; i++) samples[kFft - kHop + i] = added[i] / 32768.0f;
     }
 
-    void Push(const int16_t* reference, const int16_t* input) {
+    void Push(const int16_t* reference, const int16_t* input, bool voice) {
         Shift(refSamples, reference);
         Shift(micSamples, input);
         const int at = count % kHistory;
         spectrum.Measure(refSamples, ref[at]);
         spectrum.Measure(micSamples, mic[at]);
-        silent[at] = std::all_of(refSamples, refSamples + kFft, [](float v) { return v == 0.0f; });
+        if (voice) voicedAt = count;
+        voiced[at] = count - voicedAt <= kFft / kHop;
         count++;
     }
 
+    // 参照信号が無音のフレームで測らないのは、音楽と環境音を流す間は無音にならないためである。流している間の雑音には、小さくした
+    // 音楽のエコーも入る。
     void Begin() {
         begin = count;
         std::vector<float> values;
         for (int b = 0; b < kBands; b++) {
             values.clear();
             for (int64_t t = std::max<int64_t>(0, count - kNoiseFrames); t < count; t++) {
-                if (silent[t % kHistory]) values.push_back(mic[t % kHistory][b]);
+                if (!voiced[t % kHistory]) values.push_back(mic[t % kHistory][b]);
             }
             noise[b] = static_cast<int>(values.size()) < kMinNoiseFrames ? -60.0f : Percentile(values, kNoisePercentile) + kNoiseMarginDb;
         }
@@ -226,7 +231,8 @@ void* SrdEchoJudge_Create() { return new Judge(); }
 
 void SrdEchoJudge_Destroy(void* judge) { delete static_cast<Judge*>(judge); }
 
-void SrdEchoJudge_Push(void* judge, const int16_t* reference, const int16_t* input) { static_cast<Judge*>(judge)->Push(reference, input); }
+// voice は、この 10 ms の参照信号に、声が入っているか。
+void SrdEchoJudge_Push(void* judge, const int16_t* reference, const int16_t* input, int32_t voice) { static_cast<Judge*>(judge)->Push(reference, input, voice != 0); }
 
 // 一言が鳴り始めた。
 void SrdEchoJudge_Begin(void* judge) { static_cast<Judge*>(judge)->Begin(); }
