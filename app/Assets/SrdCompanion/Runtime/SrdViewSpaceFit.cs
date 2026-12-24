@@ -41,6 +41,10 @@ namespace SrdCompanion
         const float Headroom = 0.1f;
         // CinemachineGroupFraming の `public float Damping = 2f;`（Tooltip "How aggressively the camera tries to frame the group."）。
         const float Damping = 2f;
+        // 踊り始める前の、立つ構図へ動く時間。踊りは構図が止まってから始めるので（Settled）、待つ時間を短くする。
+        const float DanceDamping = 1f;
+        // 構図が目標に着いたとみなす差（m と、倍率の比）。
+        const float SettledDistance = 0.005f;
         // 端末の画面のカメラの描く範囲の手前と奥（世界の m。倍率が 1 のとき）。箱の中だけを描くので、Unity の Camera の既定値
         // （0.3 と 1000）では手前の床が切れる。倍率に比例させる。
         const float ScreenNear = 0.01f;
@@ -381,14 +385,15 @@ namespace SrdCompanion
                 QualitySettings.shadowDistance = shadowDistancePerScale * Mathf.Max(scale, targetScale);
             }
             var targetFeet = TargetFeet();
+            var damping = routine.Dancing ? DanceDamping : Damping;
             if (feet != targetFeet)
             {
-                feet = Vector3.SmoothDamp(feet, targetFeet, ref feetVelocity, Damping);
+                feet = Vector3.SmoothDamp(feet, targetFeet, ref feetVelocity, damping);
                 if ((feet - targetFeet).sqrMagnitude < 1e-10f) (feet, feetVelocity) = (targetFeet, Vector3.zero);
             }
             if (scale != targetScale)
             {
-                scale = Mathf.SmoothDamp(scale, targetScale, ref scaleVelocity, Damping);
+                scale = Mathf.SmoothDamp(scale, targetScale, ref scaleVelocity, damping);
                 if (Mathf.Approximately(scale, targetScale))
                 {
                     (scale, scaleVelocity) = (targetScale, 0f);
@@ -397,14 +402,28 @@ namespace SrdCompanion
             }
             manager.IsSpatialClippingActive = Seated;
             // 回している間も動かすと、回転の中心（頭）が揺れる飲むモードで、箱が前後に行き来した。
-            if (connected && !Seated && zoom <= 1f && panX == 0f && panY == 0f && orbitYaw == 0f && orbitPitch == 0f) KeepShoesInView();
+            // 踊る間は、体と足が画面に収まるように動きの側を合わせてある（AvatarDance）。振り付けの手足を追うと、部屋が左右に揺れる。
+            if (!routine.Performing && connected && !Seated && zoom <= 1f && panX == 0f && panY == 0f && orbitYaw == 0f && orbitPitch == 0f) KeepShoesInView();
             // ズーム、移動、回転の操作中は、操作の処理（ApplyView と Place）に任せる。
-            if (zoom == 1f && panX == 0f && panY == 0f && orbitYaw == 0f && orbitPitch == 0f && (scale != targetScale || feet != targetFeet)) KeepInView();
+            if (!routine.Performing && zoom == 1f && panX == 0f && panY == 0f && orbitYaw == 0f && orbitPitch == 0f && (scale != targetScale || feet != targetFeet)) KeepInView();
             Place();
             // 座るアクティビティを終え、倍率が戻り終わったら家具を隠す。
             if (furniture != null && furniture.gameObject.activeSelf && !(arrangedIndex >= 0 && activitySeated[arrangedIndex]) && scale == targetScale)
                 furniture.gameObject.SetActive(false);
         }
+
+        // 立つ構図での、世界の点の画面の位置（左下が 0、右上が 1）と、画面の右の向き、見る人の既定の目の位置。利用者がズーム、移動、回転した視点は含めない。
+        public (System.Func<Vector3, (float u, float v)> project, Vector3 right, Vector3 eye) StandingView()
+        {
+            var (s, f) = Framing(-1);
+            var project = Projector(s, f);
+            var toFrame = Quaternion.Inverse(frame);
+            return (p => project(toFrame * p), frame * Vector3.right, frame * (f - boxFloor * s + watcher.localPosition * unit * s));
+        }
+
+        // 立つ構図で止まっているか。
+        public bool Settled => arranged && arrangedIndex < 0 && TargetIndex < 0
+            && (feet - TargetFeet()).magnitude < SettledDistance && Mathf.Abs(scale / TargetScale() - 1f) < SettledDistance;
 
         bool Seated => arrangedIndex >= 0 && activitySeated[arrangedIndex];
 

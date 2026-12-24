@@ -2,7 +2,7 @@
 # requires-python = ">=3.11"
 # dependencies = ["numpy", "scipy", "soundfile", "pyloudnorm"]
 # ///
-"""ダンスのモーションと曲を unitychan-crs（ユニティちゃんライセンス）からダウンロードし、素材リポジトリの dance/ に書く。
+"""ダンスのモーション、曲、舞台の素材を unitychan-crs（ユニティちゃんライセンス）からダウンロードし、素材リポジトリの dance/ に書く。
 
   uv run tools/audio/dance.py <素材リポジトリの clone>
 すでにあるファイルは作り直さない。
@@ -27,6 +27,27 @@ MODELS = {
     "dance": "UnityChan/Animations/C86unitychan_001_SAK01_Final.fbx",
     "lipsync": "UniteInTheSky/Animation/LipSync.FBX",
 }
+# 踊る間の床の輪と紙吹雪。互いに .meta の GUID で参照するので、.meta も一緒に置く。
+STAGE = {
+    "ring.fbx": "UnityChanStage/Effects/Ring Fx/Ring Fx.FBX",
+    "confetti.fbx": "UnityChanStage/Effects/Confetti/Confetti.fbx",
+    "confetti.mat": "UnityChanStage/Effects/Confetti/Confetti.mat",
+    "confetti.shader": "UnityChanStage/Effects/Shaders/Confetti.shader",
+    "confetti.prefab": "UnityChanStage/Prefabs/Confetti.prefab",
+}
+LOGO = "WebPlayerTemplates/Temp4/license_logo.png"
+TEXTURE_META = """fileFormatVersion: 2
+guid: {guid}
+TextureImporter:
+  serializedVersion: 13
+  mipmaps:
+    enableMipMap: 0
+  alphaIsTransparency: 1
+  nPOTScale: 0
+  textureType: 0
+  textureShape: 1
+  maxTextureSize: 2048
+"""
 
 
 def url(path: str) -> str:
@@ -59,6 +80,19 @@ def main() -> None:
             # アプリはルートモーションを使わないので、体の移動を、クリップの姿勢に含める。
             out.with_name(out.name + ".meta").write_text(meta.replace("loopBlendPositionXZ: 0", "loopBlendPositionXZ: 1"))
             print(out.name)
+        for name, path in STAGE.items():
+            out = target / name
+            if out.exists():
+                continue
+            out.write_bytes(download(url(path), cache).read_bytes())
+            out.with_name(out.name + ".meta").write_bytes(download(url(path + ".meta"), cache).read_bytes())
+            print(out.name)
+        logo = target / "license_logo.png"
+        if not logo.exists():
+            logo.write_bytes(download(url(LOGO), cache).read_bytes())
+            guid = hashlib.md5(b"SrdCompanion/license_logo.png").hexdigest()
+            logo.with_name(logo.name + ".meta").write_text(TEXTURE_META.format(guid=guid))
+            print(logo.name)
 
 
 if __name__ == "__main__":

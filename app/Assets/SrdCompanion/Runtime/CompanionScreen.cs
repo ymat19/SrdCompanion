@@ -62,6 +62,7 @@ namespace SrdCompanion
         [SerializeField] InterjectionVoice interjections;
         [SerializeField] AmbientAudio ambience;
         [SerializeField] AvatarDance dance;
+        [SerializeField] Texture2D danceLicenseLogo;
         [SerializeField] AIAvatarKitService service;
 
         const string VoicePrefsKey = "SrdCompanion.VoiceId";
@@ -1576,6 +1577,10 @@ namespace SrdCompanion
                 tracks.Add(row);
             }
             list.Add(tracks);
+            // ユニティちゃんライセンスの素材には、ライセンスのロゴを表示する。
+            var logo = new Image { image = danceLicenseLogo, scaleMode = ScaleMode.ScaleToFit, pickingMode = PickingMode.Ignore };
+            logo.AddToClassList("companion-license-logo");
+            list.Add(logo);
             tray = ShowInTray(list);
         }
 

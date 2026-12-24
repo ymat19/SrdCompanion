@@ -35,6 +35,10 @@ namespace SrdCompanion
             public string artist;
             // 曲の時刻と、そこで踊るモーションの時刻（秒）。ショートは、途中でモーションの先へ飛ぶ。
             public Section[] sections;
+            // 曲の時刻（秒）と、そこから出す表情（VRM の表情か、IMERIS.json の faces の名前）。
+            public Face[] faces;
+            // 紙吹雪を降らせる、曲の時刻（秒）の区間。
+            public Span[] confetti;
             // 踊り終える、曲の時刻（秒）。曲より後まで続く。
             public float end;
         }
@@ -46,9 +50,24 @@ namespace SrdCompanion
             public float motion;
         }
 
+        [Serializable]
+        public sealed class Face
+        {
+            public float song;
+            public string name;
+        }
+
+        [Serializable]
+        public sealed class Span
+        {
+            public float from;
+            public float to;
+        }
+
         // 曲より先に踊り始める秒。曲の始まりに合わせた動きは、モーションの 2 秒目から始まる。
         const float LeadIn = 1.5f;
         const float FadeInSeconds = 0.6f;
+        const float LegEaseSeconds = 0.4f;
         const float FadeOutSeconds = 0.8f;
         // ショートで、モーションの先へ飛ぶときに混ぜる秒（unitychan-crs の StageDirector と同じ）。
         const float SectionBlend = 0.5f;
@@ -56,14 +75,22 @@ namespace SrdCompanion
         const float ResyncSeconds = 0.2f;
         // 立ち上がるのと返答が終わるのを、この秒より長く待ったら始めない。
         const float StartTimeout = 40f;
+        // 立ってから構図が止まるのを待つ秒の上限。利用者が視点を動かし続けている間は、止まらない。
+        const float SettleTimeout = 5f;
         // 踊る間の、上着の裾の揺れ骨の硬さと減衰。元の値（1 と 0.4）は、踊る速さではとなりの骨と別々に振れて、裾が裂けて見える。
         // イメリスのスカートの揺れ骨と同じ値にする。ふだんの柔らかい揺れは変えない。
         const float HemStiffness = 3.5f;
         const float HemDrag = 1f;
         const string StopTag = "dance_stop";
 
-        // 踊りをやめる言葉。認識の途中では、「やめ」のあとに「ないで」が続くかがまだ分からないので、語尾まで見る。
-        static readonly Regex stopWords = new(@"(?:や|辞|止|(?<!ま)と)め(?:て|ろ|よう|なさい|ます|た$|$)|[止と]まって|ストップ|もういい|おしまい|終わりに");
+        // 踊りをやめる言葉。「仕事をやめて」「電車が止まって」のように、別の物事の話では止めないよう、前に来る言葉を限る。
+        // 一致しない言い方では、返答のタグ（dance_stop）で止まる。
+        static readonly Regex stopWords = new(
+            @"(?:^|もう|ちょっと|そろそろ|いったん|一旦|一回|から|ので|踊り|おどり|踊るの|おどるの|ダンス|曲|歌|音楽|それ|これ|[、。,\s])(?:を|は|も)?"
+            + @"(?:(?:や|辞|止)め(?:て(?!る|た|いる|いた|よか)|ろ|よう|なさい|ます|たい|に[しす]|$)|[止と]めて(?!る|た|いる|いた)|[止と]まって(?!る|た|いる|いた)|[待ま]って(?!る|た|いる|いた|ま)"
+            + @"|(?:踊|おど)らない(?:で|$)|ストップ(?!ウ)|おしまい|終了|終わって|終わりに[しす])|もういい(?:よ|から|や|です|$)");
+        // 続きの言葉で意味が変わる終わり方。認識の途中では止めず、文が終わるのを待つ。
+        static readonly Regex unfinished = new("(?:め|まって|待って|ない|ストップ|もういい)$");
 
         [SerializeField] TextAsset profile;
         [SerializeField] TextAsset catalog;
@@ -72,11 +99,11 @@ namespace SrdCompanion
         [SerializeField] AnimationClip motion;
         // A、I、U、E、O の、モーションの時刻ごとの重み（0〜1）。
         [SerializeField] AnimationCurve[] mouthCurves;
-        // モーションの時刻ごとの、体の移動のうちゆっくりした分（X と Z。Humanoid の体の座標）。
+        // モーションの時刻ごとの、体の移動のうち引く分（X と Z。Humanoid の体の座標。SceneBuilder の DanceTravel）。
         [SerializeField] AnimationCurve[] travelCurves;
         [SerializeField] AmbientAudio ambience;
         [SerializeField] AvatarActivity activity;
-        [SerializeField] AvatarRoutine routine;
+        [SerializeField] SrdViewSpaceFit fit;
         [SerializeField] DialogProcessor dialogProcessor;
         [SerializeField] SpeechController speechController;
         [SerializeField] ModelController modelController;
@@ -86,14 +113,24 @@ namespace SrdCompanion
         Song[] songs;
         Animator animator;
         Transform hips;
+        Transform[] legs = Array.Empty<Transform>();
+        Quaternion[] legShown, legOffsets;
+        float legEase;
+        bool graphWasValid;
         (VRMSpringBone spring, float stiffness, float drag)[] hems;
         Song requested;
         float requestedAt;
+        // 返答のタグで頼まれたか。
+        bool requestedByReply;
+        float standingSince;
         Song playing;
         // 曲の時刻（秒）。始まる前は負。
         float time;
         float weight;
         bool stopping;
+        // 返答の声が鳴り始めてから、返答が終わるまで。
+        bool replying;
+        string face;
         PlayableGraph graph;
         AnimationPlayableOutput output;
         AnimationMixerPlayable mixer;
@@ -106,6 +143,10 @@ namespace SrdCompanion
         public bool Active => requested != null || playing != null && !stopping;
         // モーションが姿勢を決めている（やめて待機に混ぜている間を含む）。
         public bool Moving => playing != null;
+        // 待機の姿勢に対する、踊る姿勢の割合。
+        public float Share => playing != null ? output.GetWeight() : 0f;
+        // 曲の、紙吹雪を降らせる区間か。
+        public bool Celebrating => playing != null && playing.confetti.Any(c => time >= c.from && time < c.to);
         public Song Current => requested ?? playing;
         public IEnumerable<string> Tags => songs.Select(s => s.tag).Append(StopTag);
 
@@ -116,12 +157,14 @@ namespace SrdCompanion
             songs = JsonUtility.FromJson<Catalog>(catalog.text).songs;
             listener.PartialHeard += OnPartial;
             listener.TurnAccepted += OnTurn;
+            listener.ReplyStopping += OnReplyStopping;
         }
 
         void OnDestroy()
         {
             listener.PartialHeard -= OnPartial;
             listener.TurnAccepted -= OnTurn;
+            listener.ReplyStopping -= OnReplyStopping;
             if (graph.IsValid()) graph.Destroy();
         }
 
@@ -130,6 +173,10 @@ namespace SrdCompanion
         {
             animator = avatar.GetComponent<Animator>();
             hips = animator.GetBoneTransform(HumanBodyBones.Hips);
+            legs = new[] { HumanBodyBones.LeftUpperLeg, HumanBodyBones.LeftLowerLeg, HumanBodyBones.LeftFoot, HumanBodyBones.RightUpperLeg, HumanBodyBones.RightLowerLeg, HumanBodyBones.RightFoot }
+                .Select(animator.GetBoneTransform).ToArray();
+            legShown = legs.Select(l => l.localRotation).ToArray();
+            legOffsets = new Quaternion[legs.Length];
             var hemBone = AvatarProfile.Parse(profile.text).jacket.hemBone;
             hems = avatar.GetComponentsInChildren<VRMSpringBone>(true)
                 .Where(s => !string.IsNullOrEmpty(hemBone) && s.RootBones.Any(b => b != null && b.name.StartsWith(hemBone)))
@@ -147,6 +194,7 @@ namespace SrdCompanion
             var song = songs.FirstOrDefault(s => s.tag == tag);
             if (song == null) return false;
             Request(song);
+            requestedByReply = true;
             return true;
         }
 
@@ -154,6 +202,7 @@ namespace SrdCompanion
         public void Request(Song song)
         {
             requested = song;
+            requestedByReply = false;
             requestedAt = Time.realtimeSinceStartup;
             if (playing != null) stopping = true;
             Debug.Log($"[AvatarDance] 踊る曲: {song.id}（{activity.Current?.id} {activity.CurrentPhase} から）");
@@ -171,12 +220,18 @@ namespace SrdCompanion
 
         void OnPartial(string text)
         {
-            if (Active && stopWords.Match(text) is { Success: true } match && !match.Value.EndsWith("め")) Stop("認識の途中の言葉");
+            if (Active && stopWords.IsMatch(text) && !unfinished.IsMatch(text)) Stop("認識の途中の言葉");
         }
 
         void OnTurn(string text)
         {
             if (Active && stopWords.IsMatch(text)) Stop("利用者の言葉");
+        }
+
+        // 「踊って」への返答を、利用者が途中で止めた。
+        void OnReplyStopping()
+        {
+            if (requested != null && requestedByReply && playing == null) Stop("返答への割り込み");
         }
 
         bool Speaking => dialogProcessor.Status != DialogProcessor.DialogStatus.Idling || speechController.AudioSource.isPlaying;
@@ -186,8 +241,10 @@ namespace SrdCompanion
             if (animator == null) return;
             if (requested != null && playing == null)
             {
+                var standing = activity.Is("stand") && !animator.IsInTransition(0);
+                if (!standing) standingSince = Time.realtimeSinceStartup;
                 if (Speaking) requestedAt = Time.realtimeSinceStartup;
-                else if (activity.Is("stand") && !animator.IsInTransition(0)) Begin();
+                else if (standing && (fit.Settled || Time.realtimeSinceStartup - standingSince > SettleTimeout)) Begin();
                 else if (Time.realtimeSinceStartup - requestedAt > StartTimeout) Stop("立ち上がらない");
             }
             if (playing != null) Advance();
@@ -196,7 +253,7 @@ namespace SrdCompanion
         void Begin()
         {
             (playing, requested) = (requested, null);
-            (time, weight, stopping) = (-LeadIn, 0f, false);
+            (time, weight, stopping, replying, face) = (-LeadIn, 0f, false, false, null);
             ambience.PrepareSong(clips.First(c => c.name == playing.id));
             graph = PlayableGraph.Create(nameof(AvatarDance));
             output = AnimationPlayableOutput.Create(graph, nameof(AvatarDance), animator);
@@ -212,7 +269,6 @@ namespace SrdCompanion
             output.SetWeight(0f);
             graph.Play();
             foreach (var (spring, _, _) in hems) (spring.m_stiffnessForce, spring.m_dragForce) = (HemStiffness, HemDrag);
-            modelController.FaceController.SetFace(new List<FaceExpression> { new("Fun", float.MaxValue, string.Empty) });
             Debug.Log($"[AvatarDance] 踊り始めた: {playing.id}");
             Changed?.Invoke();
         }
@@ -241,14 +297,48 @@ namespace SrdCompanion
             Place(1, playing.sections[Mathf.Max(0, index - 1)], 1f - blend);
             output.SetWeight(Mathf.SmoothStep(0f, 1f, weight));
             var at = MotionTime(section);
-            // 返答の声が鳴っている間は、返答の口の形だけにする。
-            mouth.SetSong(speechController.AudioSource.isPlaying ? null : mouthCurves.Select(c => c.Evaluate(at) * weight).ToArray());
+            // 返答の声が鳴り始めてから返答が終わるまでは、文の間も、返答の口の形だけにする。
+            replying = speechController.AudioSource.isPlaying || replying && Speaking;
+            UpdateFace();
+            mouth.SetSong(replying ? null : mouthCurves.Select(c => c.Evaluate(at) * weight).ToArray());
         }
 
-        // モーションは舞台の上を 1 m 以上移動するので、そのままでは画面から出る。ルートモーションとして全部捨てると、足が床を滑って見えるので、
-        // ゆっくりした移動だけを引き、足踏みに合う揺れは残す。
+        // 曲に合わせた表情。返答の間は、返答の表情に任せ、終わったら戻す。
+        void UpdateFace()
+        {
+            if (Speaking)
+            {
+                face = null;
+                return;
+            }
+            var next = playing.faces.LastOrDefault(f => time >= f.song)?.name ?? playing.faces[0].name;
+            if (next == face) return;
+            face = next;
+            modelController.FaceController.SetFace(new List<FaceExpression> { new(face, float.MaxValue, string.Empty) });
+        }
+
+        // PlayableGraph をつないだフレームと外したフレームで、足の IK が重みに関係なく切り替わり、脚が数 cm 飛ぶ。IK を使わないと足の滑りが
+        // 増えるので、切り替わりの差を足して、時間をかけて消す。
+        void EaseLegs()
+        {
+            if (graph.IsValid() != graphWasValid)
+            {
+                graphWasValid = graph.IsValid();
+                legEase = 1f;
+                for (var i = 0; i < legs.Length; i++) legOffsets[i] = legShown[i] * Quaternion.Inverse(legs[i].localRotation);
+            }
+            legEase = Mathf.MoveTowards(legEase, 0f, Time.deltaTime / LegEaseSeconds);
+            for (var i = 0; i < legs.Length; i++)
+            {
+                if (legEase > 0f) legs[i].localRotation = Quaternion.Slerp(Quaternion.identity, legOffsets[i], Mathf.SmoothStep(0f, 1f, legEase)) * legs[i].localRotation;
+                legShown[i] = legs[i].localRotation;
+            }
+        }
+
+        // モーションは舞台の上を 1 m 以上移動するので、画面に収まる分だけを残して引く。
         void LateUpdate()
         {
+            EaseLegs();
             if (playing == null) return;
             var travel = Vector3.zero;
             for (var i = 0; i < sections.Length; i++)
@@ -290,7 +380,7 @@ namespace SrdCompanion
             mouth.SetSong(null);
             playing = null;
             stopping = false;
-            modelController.FaceController.SetFace(new List<FaceExpression> { new("Neutral", 0f, string.Empty) });
+            if (face != null) modelController.FaceController.SetFace(new List<FaceExpression> { new("Neutral", 0f, string.Empty) });
             Changed?.Invoke();
         }
     }
