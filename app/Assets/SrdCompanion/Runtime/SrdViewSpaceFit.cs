@@ -927,7 +927,14 @@ namespace SrdCompanion
                 infoRequest = ElfInfo.LoadAsync();
                 infoRequest.completed += _ =>
                 {
-                    info = ElfInfo.Create((GameObject)infoRequest.asset, screen, routine);
+                    var prefab = (GameObject)infoRequest.asset;
+                    infoRequest = null;
+                    if (prefab == null)
+                    {
+                        Debug.LogError("[SRD] 時計と字幕を読み込めなかった。次に接続したときに、もう一度読み込む");
+                        return;
+                    }
+                    info = ElfInfo.Create(prefab, screen, routine);
                     FrontViews.Info = info;
                     ShowInfo();
                     // SrdFrontViews は、接続したときにシーンの Renderer を集める。そのあとに増えた時計を、集め直して含める。
