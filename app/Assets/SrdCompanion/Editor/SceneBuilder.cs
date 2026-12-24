@@ -146,8 +146,7 @@ namespace SrdCompanion.Editor
             var (routine, doze) = AddRoutine(settings, avatar, aiAvatar, modelController, dialogProcessor, screen, activity);
             Set(screen, ("routine", routine));
             var dance = avatar.AddComponent<AvatarDance>();
-            Set(screen, ("dance", dance), ("danceLicenseLogo", AssetDatabase.LoadAssetAtPath<Texture2D>($"{DanceDirectory}/license_logo.png")
-                ?? throw new InvalidOperationException($"{DanceDirectory}/license_logo.png が無い（取得は tools/audio/dance.py）")));
+            Set(screen, ("dance", dance), ("danceLicenseLogo", LoadDance<Texture2D>("license_logo.png")));
             Set(routine, ("dance", dance));
             UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, dance.Setup);
             var screenRoom = AddScreenRoom();
@@ -170,7 +169,7 @@ namespace SrdCompanion.Editor
             UnityEventTools.AddPersistentListener(srdSwitch.ConnectionChanged, fit.OnDisplayConnectionChanged);
             AddElfInfo();
             Set(fit, ("screen", screen), ("routine", routine));
-            SetupDance(dance, settings, ambience, activity, dialogProcessor, speechController, modelController, listener, mouth, humanScale);
+            SetupDance(dance, settings, ambience, activity, dialogProcessor, speechController, modelController, listener, mouth);
             Set(dance, ("fit", fit));
             var danceArms = avatar.AddComponent<DanceArms>();
             Set(danceArms, ("dance", dance), ("fit", fit));
@@ -326,6 +325,7 @@ namespace SrdCompanion.Editor
         // 寝るアクティビティの体の中心とベッドの向き（MeasureAvatar の結果。AvatarPlacement に渡す）。
         static (string activity, Vector3 center, float yaw) bedMeasure;
         static float humanScale;
+        static Vector3[] danceHead;
 
         static (SRD.Core.PortraitSRDManager, SrdDisplaySwitch, SrdViewSpaceFit, SeatParts) AddSpatialRealityDisplay(Camera camera, Settings settings, AvatarActivity activity, ScreenRoom screenRoom)
         {
@@ -350,7 +350,7 @@ namespace SrdCompanion.Editor
             var (furniture, seatPoint) = AddFurniture(settings);
             var measured = MeasureAvatar(settings, furniture, seatPoint);
             bedMeasure = (measured.BedActivity, measured.BedCenter, measured.BedYaw);
-            humanScale = measured.HumanScale;
+            (humanScale, danceHead) = (measured.HumanScale, measured.DanceHead);
             // 家具の根は、SrdViewSpaceFit が、座るアクティビティの間だけ有効にする。
             furniture.gameObject.SetActive(false);
             var room = AddRoom(srdManager);
@@ -1678,6 +1678,7 @@ namespace SrdCompanion.Editor
             public Vector3 BedCenter;
             public float BedYaw;
             public float HumanScale;
+            public Vector3[] DanceHead;
         }
 
         static Measured MeasureAvatar(Settings settings, Transform furniture, Transform seatPoint)
@@ -1728,7 +1729,7 @@ namespace SrdCompanion.Editor
                 }
                 Debug.Log($"[SRD] アバターの範囲を数えた（ビルド時、{watch.ElapsedMilliseconds} ms）: {settings.AvatarName} {extent.size:F3} m");
 
-                var measured = new Measured { Extent = extent, HumanScale = instance.GetComponent<Animator>().humanScale };
+                var measured = new Measured { Extent = extent, HumanScale = instance.GetComponent<Animator>().humanScale, DanceHead = DanceTravel.Head(instance.GetComponent<Animator>(), LoadDance<AnimationClip>("dance.fbx")) };
                 var sequences = profile.Sequences;
                 (measured.Ids, measured.Extents, measured.LoopExtents, measured.Seated) =
                     (sequences.Select(a => a.id).ToArray(), new Bounds[sequences.Length], new Bounds[sequences.Length], sequences.Select(a => a.seated).ToArray());
@@ -1975,11 +1976,13 @@ namespace SrdCompanion.Editor
             return ambience;
         }
 
+        static T LoadDance<T>(string file, string name = null) where T : UnityEngine.Object =>
+            AssetDatabase.LoadAllAssetsAtPath($"{DanceDirectory}/{file}").OfType<T>().FirstOrDefault(a => name == null ? !a.name.StartsWith("__") : a.name == name)
+                ?? throw new InvalidOperationException($"{DanceDirectory}/{file} が無い（素材リポジトリの dance/ を見る。取得は tools/audio/dance.py）");
+
         // 踊る間の舞台。原点はアバターの足元で、+Z がアバターの正面。
         static DanceStage AddDanceStage(AvatarDance dance)
         {
-            T Load<T>(string file, string name = null) where T : UnityEngine.Object => AssetDatabase.LoadAllAssetsAtPath($"{DanceDirectory}/{file}").OfType<T>().FirstOrDefault(a => name == null || a.name == name)
-                ?? throw new InvalidOperationException($"{DanceDirectory}/{file} が無い（素材リポジトリの dance/ を見る。取得は tools/audio/dance.py）");
             // 端に向かって透けるメッシュ。頂点の透明度で描くので、テクスチャは要らない。
             Mesh Soft(string name, int columns, int rows, Func<float, float, (Vector3 position, float alpha)> at)
             {
@@ -2021,9 +2024,9 @@ namespace SrdCompanion.Editor
             var beams = new[] { (x: -0.75f, z: -0.70f, tilt: 20f, color: new Color(0.35f, 0.75f, 1f, 0.55f)), (x: 0.75f, z: -0.72f, tilt: -20f, color: new Color(0.45f, 0.6f, 1f, 0.55f)), (x: 0f, z: -0.68f, tilt: 0f, color: new Color(0.75f, 0.9f, 1f, 0.35f)) }.Select((b, i) =>
                 Add($"DanceBeam{i}", beamMesh, Glow($"Beam{i}", b.color), new Vector3(b.x, 2.6f, b.z), Quaternion.Euler(0f, 0f, b.tilt), Vector3.one)).ToArray();
             var pool = Add("DancePool", Soft("Pool", 48, 8, (u, v) => (Quaternion.AngleAxis(u * 360f, Vector3.up) * Vector3.forward * (0.75f * v), Mathf.Pow(1f - v, 1.2f))), Glow("Pool", new Color(0.5f, 0.75f, 1f, 0.55f)), new Vector3(0f, 0.012f, 0f), Quaternion.identity, Vector3.one);
-            var ring = Add("DanceRing", Load<Mesh>("ring.fbx", "Ring"), Glow("Ring", new Color(0.55f, 0.85f, 1f, 0.8f)), new Vector3(0f, 0.018f, 0f), Quaternion.identity, new Vector3(0.42f, 0.02f, 0.42f));
+            var ring = Add("DanceRing", LoadDance<Mesh>("ring.fbx", "Ring"), Glow("Ring", new Color(0.55f, 0.85f, 1f, 0.8f)), new Vector3(0f, 0.018f, 0f), Quaternion.identity, new Vector3(0.42f, 0.02f, 0.42f));
             // prefab は、このプロジェクトに無いスクリプト（PropActivator）と照明を含むので、紙吹雪の ParticleSystem だけを使う。
-            var source = Load<GameObject>("confetti.prefab", "confetti").GetComponentInChildren<ParticleSystem>(true).gameObject;
+            var source = LoadDance<GameObject>("confetti.prefab", "confetti").GetComponentInChildren<ParticleSystem>(true).gameObject;
             var confetti = UnityEngine.Object.Instantiate(source, parts).GetComponent<ParticleSystem>();
             GameObjectUtility.RemoveMonoBehavioursWithMissingScript(confetti.gameObject);
             confetti.name = "Confetti";
@@ -2042,19 +2045,17 @@ namespace SrdCompanion.Editor
             return stage;
         }
 
-        static void SetupDance(AvatarDance dance, Settings settings, AmbientAudio ambience, AvatarActivity activity, DialogProcessor dialogProcessor, SpeechController speechController, ModelController modelController, SpeechAnalyzerListener listener, SrdLipSyncBlendShape mouth, float humanScale)
+        static void SetupDance(AvatarDance dance, Settings settings, AmbientAudio ambience, AvatarActivity activity, DialogProcessor dialogProcessor, SpeechController speechController, ModelController modelController, SpeechAnalyzerListener listener, SrdLipSyncBlendShape mouth)
         {
             var catalog = AssetDatabase.LoadAssetAtPath<TextAsset>(DancePath)
                 ?? throw new InvalidOperationException($"踊る曲の一覧 {DancePath} を読めない");
-            T Load<T>(string file) where T : UnityEngine.Object => AssetDatabase.LoadAllAssetsAtPath($"{DanceDirectory}/{file}").OfType<T>().FirstOrDefault(a => !a.name.StartsWith("__"))
-                ?? throw new InvalidOperationException($"{DanceDirectory}/{file} が無い（素材リポジトリの dance/ を見る。取得は tools/audio/dance.py）");
-            var clips = AvatarDance.ClipNames(catalog.text).Select(id => Load<AudioClip>($"{id}.ogg")).ToArray();
-            var motion = Load<AnimationClip>("dance.fbx");
+            var clips = AvatarDance.ClipNames(catalog.text).Select(id => LoadDance<AudioClip>($"{id}.ogg")).ToArray();
+            var motion = LoadDance<AnimationClip>("dance.fbx");
             Set(dance, ("profile", settings.Profile), ("catalog", catalog), ("clips", clips), ("motion", motion), ("ambience", ambience), ("activity", activity),
                 ("dialogProcessor", dialogProcessor), ("speechController", speechController), ("modelController", modelController), ("listener", listener), ("mouth", mouth));
             // 口の動きは、unitychan-crs の LipSyncController が、5 つのノードの Z（1〜3 cm）を 0〜1 の重みに直し、合計が 1 を超えないよう
             // A、I、U、E、O の順に割り当てる。VRM の口の形に当てるので、その重みを曲線にしておく。
-            var lipSync = Load<AnimationClip>("lipsync.fbx");
+            var lipSync = LoadDance<AnimationClip>("lipsync.fbx");
             var nodes = new[] { "A", "I", "U", "E", "O" }.Select(vowel => AnimationUtility.GetEditorCurve(lipSync, EditorCurveBinding.FloatCurve($"rsyncRoot/rsync_{vowel}", typeof(Transform), "m_LocalPosition.z"))
                 ?? throw new InvalidOperationException($"lipsync.fbx に、口の形 {vowel} の動きが無い")).ToArray();
             const float Rate = 30f;
@@ -2080,7 +2081,7 @@ namespace SrdCompanion.Editor
                 for (var i = 0; i < values.Length; i++) property.GetArrayElementAtIndex(i).animationCurveValue = values[i];
             }
             SetCurves("mouthCurves", curves);
-            SetCurves("travelCurves", DanceTravel.Solve(motion, humanScale));
+            SetCurves("travelCurves", DanceTravel.Solve(motion, humanScale, danceHead));
             serialized.ApplyModifiedPropertiesWithoutUndo();
             Debug.Log($"[SceneBuilder] 踊る曲 {clips.Length} 個、モーション {lipSync.length:F1} 秒分の口の動き");
         }
