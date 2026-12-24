@@ -249,6 +249,10 @@ namespace SrdCompanion.Editor
             var headPitch = avatar.AddComponent<AvatarHeadPitch>();
             Set(headPitch, ("activity", activity));
             UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, headPitch.Setup);
+            // SrdViewSpaceFit は、メッシュの骨を Fit で読むので、骨を足すほうを先に登録する。
+            var lyingMark = avatar.AddComponent<LyingMark>();
+            Set(lyingMark, ("profile", settings.Profile), ("activity", activity));
+            UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, lyingMark.Setup);
             UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, fit.Fit);
             UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, seat.Setup);
             var grounding = avatar.AddComponent<AvatarGrounding>();

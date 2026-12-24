@@ -434,6 +434,9 @@ namespace SrdCompanion
         // BlendShape が動かす頂点を、最低点の計算から外す（Item 87）。
         public string[] groundIgnoreShapes = Array.Empty<string>();
 
+        // 横になっている間、頭の上になる側に出す記号の BlendShape の名前（LyingMark）。
+        public string lyingMark = "";
+
         // 描画しないノード（glTF のノード名。UniVRM は同じ名前の GameObject を作る）。
         public HiddenNode[] hiddenNodes = Array.Empty<HiddenNode>();
 

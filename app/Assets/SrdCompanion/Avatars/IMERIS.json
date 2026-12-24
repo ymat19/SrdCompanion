@@ -635,6 +635,7 @@
   ],
   "groundWithHead": ["Body"],
   "groundIgnoreShapes": ["emotion_!", "emotion_?", "emotion_angry", "emotion_despair", "emotion_flower", "emotion_good", "emotion_guruguru", "emotion_heart", "emotion_music", "emotion_spark", "emotion_sweat", "emotion_sweat 2", "emotion_yuge", "emotion_zzZ"],
+  "lyingMark": "emotion_zzZ",
   "jacket": {
     "meshes": [
       "cardigan",
