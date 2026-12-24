@@ -165,7 +165,6 @@ namespace SrdCompanion
         // 指を離したときのログに出す、操作の間の Reframe の最大の時間とフレーム数。
         float reframeMaxMs;
         int gestureFrames;
-        AvatarProfile.Outfit outfit;
         Transform headBone;
         readonly Vector3[] occlusionPoints = new Vector3[2];
         Vector3 standPosition;
@@ -192,18 +191,11 @@ namespace SrdCompanion
             if (avatar != null) ArrangeScreen();
         }
 
-        // CompanionScreen が、服を着せたあとに呼ぶ。最初の服は、Fit より前に着せる。
-        public void Wear(AvatarProfile.Outfit worn)
-        {
-            outfit = worn;
-            if (FrontViews != null) FrontViews.Fit(avatar.gameObject, outfit);
-        }
-
         public void Fit(GameObject avatarObject)
         {
             avatar = avatarObject.transform;
             if (FrontViews == null) FrontViews = gameObject.AddComponent<SrdFrontViews>();
-            FrontViews.Fit(avatarObject, outfit);
+            FrontViews.Fit(avatarObject);
             seat = null;
             if (manager.IsConnectionActive) Apply();
             else ArrangeScreen();

@@ -15,78 +15,126 @@ namespace SrdCompanion
         sealed class Part
         {
             public Renderer renderer;
+            public Skin skin;
+            public Matrix4x4 bindpose;
+            public int[] vertices;
             public Vector3[] points;
+            public Bounds range;
+            public readonly Dictionary<int, Morph> morphs = new();
+        }
+
+        // ブレンドシェイプの重みが 1 増えるごとに、Part の頂点が動く量。
+        sealed class Morph
+        {
+            public int[] points;
+            public Vector3[] deltas;
             public Bounds range;
         }
 
-        readonly (Transform node, Part[] parts)[] nodes;
-
-        // outfit は、着ている服。服を選べないアバターでは null。
-        public FrontReach(GameObject avatar, AvatarProfile.Outfit outfit)
+        // 頂点は、作ったときの重み（fitted）の位置で持つ。表情、口の動き、服のスイッチは、そのあとに重みを変えるので、変わった分を changed に入れる。
+        sealed class Skin
         {
-            var moving = new HashSet<(string mesh, string shape)>();
-            if (outfit != null)
+            public SkinnedMeshRenderer renderer;
+            public float[] fitted;
+            public Part[] parts;
+            public readonly List<(int shape, float weight)> changed = new();
+            readonly HashSet<int> known = new();
+
+            // ブレンドシェイプが動かす頂点は、初めて重みが変わったときに調べる。全部を先に調べると、服を替えるたびに止まるため。
+            public void Read()
             {
-                moving.UnionWith(outfit.toggles.SelectMany(t => t.morphs).Select(m => (m.mesh, m.name)));
-                moving.UnionWith(outfit.gimmicks.Select(g => (g.mesh, g.name)));
+                changed.Clear();
+                for (var shape = 0; shape < fitted.Length; shape++)
+                {
+                    var weight = renderer.GetBlendShapeWeight(shape) - fitted[shape];
+                    if (weight == 0f) continue;
+                    changed.Add((shape, weight));
+                    if (known.Add(shape)) Learn(shape);
+                }
             }
-            nodes = avatar.GetComponentsInChildren<Renderer>(true).SelectMany(r => Parts(r, moving)).GroupBy(x => x.node, x => x.part).Select(g => (g.Key, g.ToArray())).ToArray();
+
+            void Learn(int shape)
+            {
+                var deltas = Deltas(renderer.sharedMesh, shape);
+                foreach (var part in parts)
+                {
+                    var points = Enumerable.Range(0, part.vertices.Length).Where(i => deltas[part.vertices[i]] != Vector3.zero).ToArray();
+                    if (points.Length == 0) continue;
+                    var moved = points.Select(i => part.bindpose.MultiplyVector(deltas[part.vertices[i]])).ToArray();
+                    part.morphs[shape] = new Morph { points = points, deltas = moved, range = GeometryUtility.CalculateBounds(moved, Matrix4x4.identity) };
+                }
+            }
         }
 
-        static IEnumerable<(Transform node, Part part)> Parts(Renderer renderer, HashSet<(string mesh, string shape)> moving)
+        readonly (Transform node, Part[] parts)[] nodes;
+        readonly Skin[] skins;
+        readonly float[] shifts;
+
+        public FrontReach(GameObject avatar)
         {
-            if (renderer is not SkinnedMeshRenderer skin || skin.sharedMesh == null || skin.bones.Length == 0) return new[] { (renderer.transform, new Part { renderer = renderer }) };
-            var mesh = skin.sharedMesh;
-            var (bones, bindposes, shaped) = (skin.bones, mesh.bindposes, Shaped(skin, moving));
-            var points = bones.Select(_ => new HashSet<Vector3>()).ToArray();
+            var parts = avatar.GetComponentsInChildren<Renderer>(true).SelectMany(Parts).ToArray();
+            nodes = parts.GroupBy(x => x.node, x => x.part).Select(g => (g.Key, g.ToArray())).ToArray();
+            skins = parts.Select(x => x.part.skin).Where(s => s != null).Distinct().ToArray();
+            shifts = new float[parts.Max(x => x.part.points?.Length ?? 0)];
+        }
+
+        static IEnumerable<(Transform node, Part part)> Parts(Renderer renderer)
+        {
+            if (renderer is not SkinnedMeshRenderer skinned || skinned.sharedMesh == null || skinned.bones.Length == 0) return new[] { (renderer.transform, new Part { renderer = renderer }) };
+            var mesh = skinned.sharedMesh;
+            var (bones, bindposes, fitted) = (skinned.bones, mesh.bindposes, mesh.vertices);
+            var skin = new Skin { renderer = skinned, fitted = Enumerable.Range(0, mesh.blendShapeCount).Select(skinned.GetBlendShapeWeight).ToArray() };
+            // BakeMesh を使わないのは、骨で動かしたあとの頂点を返すため。
+            for (var shape = 0; shape < skin.fitted.Length; shape++)
+            {
+                if (skin.fitted[shape] == 0f) continue;
+                var deltas = Deltas(mesh, shape);
+                for (var v = 0; v < fitted.Length; v++) fitted[v] += deltas[v] * skin.fitted[shape];
+            }
+            var vertices = bones.Select(_ => new List<int>()).ToArray();
             using var counts = mesh.GetBonesPerVertex();
             using var weights = mesh.GetAllBoneWeights();
             var next = 0;
             for (var v = 0; v < counts.Length; v++)
                 for (var end = next + counts[v]; next < end; next++)
-                    if (weights[next].weight > 0f)
-                        foreach (var vertices in shaped) points[weights[next].boneIndex].Add(bindposes[weights[next].boneIndex].MultiplyPoint3x4(vertices[v]));
-            return bones.Select((bone, i) => (bone, part: new Part { renderer = renderer, points = points[i].ToArray() }))
-                .Where(x => x.bone != null && x.part.points.Length > 0)
-                .Select(x => { x.part.range = GeometryUtility.CalculateBounds(x.part.points, Matrix4x4.identity); return x; }).ToArray();
+                    if (weights[next].weight > 0f) vertices[weights[next].boneIndex].Add(v);
+            var parts = bones.Select((bone, i) => (bone, part: new Part { renderer = renderer, skin = skin, bindpose = bindposes[i], vertices = vertices[i].ToArray() }))
+                .Where(x => x.bone != null && x.part.vertices.Length > 0).ToArray();
+            foreach (var (_, part) in parts)
+            {
+                part.points = part.vertices.Select(v => part.bindpose.MultiplyPoint3x4(fitted[v])).ToArray();
+                part.range = GeometryUtility.CalculateBounds(part.points, Matrix4x4.identity);
+            }
+            skin.parts = parts.Select(x => x.part).ToArray();
+            return parts;
         }
 
-        // いまのブレンドシェイプの重みを足した頂点。moving は、着ている間に重みが変わる物で、0 のときと 100 のときの頂点を両方返す。途中の
-        // 頂点は、その間にある。重みが変わるたびに数え直さないのは、数え直しに 1 フレームより長くかかり、切り替えの途中で止まるため。
-        // BakeMesh を使わないのは、骨で動かしたあとの頂点を返すため。
-        static Vector3[][] Shaped(SkinnedMeshRenderer skin, HashSet<(string mesh, string shape)> moving)
+        static Vector3[] Deltas(Mesh mesh, int shape)
         {
-            var mesh = skin.sharedMesh;
-            var delta = new Vector3[mesh.vertexCount];
-            var shaped = new[] { mesh.vertices };
-            for (var shape = 0; shape < mesh.blendShapeCount; shape++)
-            {
-                var moves = moving.Contains((skin.name, mesh.GetBlendShapeName(shape)));
-                var weight = moves ? 100f : skin.GetBlendShapeWeight(shape);
-                if (weight == 0f) continue;
-                var last = mesh.GetBlendShapeFrameCount(shape) - 1;
-                mesh.GetBlendShapeFrameVertices(shape, last, delta, null, null);
-                weight /= mesh.GetBlendShapeFrameWeight(shape, last);
-                var moved = shaped.Select(vertices => vertices.Select((p, v) => p + delta[v] * weight).ToArray()).ToArray();
-                shaped = moves ? shaped.Concat(moved).ToArray() : moved;
-            }
-            return shaped;
+            var deltas = new Vector3[mesh.vertexCount];
+            var last = mesh.GetBlendShapeFrameCount(shape) - 1;
+            mesh.GetBlendShapeFrameVertices(shape, last, deltas, null, null);
+            var weight = mesh.GetBlendShapeFrameWeight(shape, last);
+            for (var v = 0; v < deltas.Length; v++) deltas[v] /= weight;
+            return deltas;
         }
 
         // 面を越えている物に、いまの時刻を付ける。
         public void Crossing(Plane front, Dictionary<Renderer, float> crossedAt)
         {
+            foreach (var skin in skins) if (Drawn(skin.renderer)) skin.Read();
             foreach (var (node, parts) in nodes)
             {
                 Plane? local = null;
                 foreach (var part in parts)
                 {
-                    if (!part.renderer.enabled || !part.renderer.gameObject.activeInHierarchy || (crossedAt.TryGetValue(part.renderer, out var time) && time == Time.time)) continue;
-                    var plane = local ??= Local(front, node.localToWorldMatrix);
-                    if (Crosses(plane, part.points == null ? part.renderer.localBounds : part.range) && (part.points == null || Crosses(plane, part.points))) crossedAt[part.renderer] = Time.time;
+                    if (!Drawn(part.renderer) || (crossedAt.TryGetValue(part.renderer, out var time) && time == Time.time)) continue;
+                    if (Crosses(local ??= Local(front, node.localToWorldMatrix), part)) crossedAt[part.renderer] = Time.time;
                 }
             }
         }
+
+        static bool Drawn(Renderer renderer) => renderer.enabled && renderer.gameObject.activeInHierarchy;
 
         // node の座標での面。法線の長さは 1 にしない。距離の符号だけを使うため。
         static Plane Local(Plane front, Matrix4x4 matrix)
@@ -95,16 +143,39 @@ namespace SrdCompanion
             return new Plane { normal = row, distance = row.w };
         }
 
-        static bool Crosses(Plane plane, Bounds range)
+        bool Crosses(Plane plane, Part part)
         {
-            var (n, e) = (plane.normal, range.extents);
-            return plane.GetDistanceToPoint(range.center) < Mathf.Abs(n.x) * e.x + Mathf.Abs(n.y) * e.y + Mathf.Abs(n.z) * e.z;
+            if (part.points == null) return plane.distance + Lowest(plane.normal, part.renderer.localBounds) < 0f;
+            var (lowest, moved) = (plane.distance + Lowest(plane.normal, part.range), false);
+            foreach (var (shape, weight) in part.skin.changed)
+            {
+                if (!part.morphs.TryGetValue(shape, out var morph)) continue;
+                moved = true;
+                lowest += Mathf.Min(0f, Lowest(plane.normal * weight, morph.range));
+            }
+            if (lowest >= 0f) return false;
+            var points = part.points;
+            if (!moved)
+            {
+                foreach (var point in points) if (plane.GetDistanceToPoint(point) < 0f) return true;
+                return false;
+            }
+            System.Array.Clear(shifts, 0, points.Length);
+            foreach (var (shape, weight) in part.skin.changed)
+            {
+                if (!part.morphs.TryGetValue(shape, out var morph)) continue;
+                var normal = plane.normal * weight;
+                for (var i = 0; i < morph.points.Length; i++) shifts[morph.points[i]] += Vector3.Dot(normal, morph.deltas[i]);
+            }
+            for (var i = 0; i < points.Length; i++) if (plane.GetDistanceToPoint(points[i]) + shifts[i] < 0f) return true;
+            return false;
         }
 
-        static bool Crosses(Plane plane, Vector3[] points)
+        // 範囲の中の点と normal の内積の、いちばん小さい値。
+        static float Lowest(Vector3 normal, Bounds range)
         {
-            foreach (var point in points) if (plane.GetDistanceToPoint(point) < 0f) return true;
-            return false;
+            var (n, e) = (normal, range.extents);
+            return Vector3.Dot(n, range.center) - (Mathf.Abs(n.x) * e.x + Mathf.Abs(n.y) * e.y + Mathf.Abs(n.z) * e.z);
         }
     }
 }
