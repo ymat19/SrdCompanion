@@ -690,7 +690,8 @@ namespace SrdCompanion.Editor
             return (renderer, materials);
         }
 
-        // 窓の外の雨。窓の壁の外側と空の板の間に、雨粒と、空を曇らせる霧の板を置く。値は寝室の座標（m）。
+        // 窓の外の雨。窓の壁の外側と空の板の間に、雨粒と、空を曇らせる霧の板を置き、窓の壁の外側の面に、ガラスに付く水滴と流れ落ちる水滴を置く。
+        // 値は寝室の座標（m）。
         static void AddWindowRain(RoomFaces room, Transform cabin)
         {
             const float Depth = 2.4f, DropSpeed = 8f, Top = 3.2f;
@@ -738,12 +739,94 @@ namespace SrdCompanion.Editor
             var dropRenderer = dropObject.GetComponent<ParticleSystemRenderer>();
             (dropRenderer.renderMode, dropRenderer.velocityScale, dropRenderer.lengthScale) = (ParticleSystemRenderMode.Stretch, 0.03f, 1f);
             dropRenderer.sharedMaterial = dropMaterial;
-            foreach (var renderer in new Renderer[] { mistRenderer, dropRenderer })
+            var beadMaterial = GlassDropMaterial();
+            var beads = AddGlassDrops("Beads", root, beadMaterial, dropMaterial);
+            var runs = AddGlassDrops("Runs", root, beadMaterial, dropMaterial);
+            foreach (var renderer in new Renderer[] { mistRenderer, dropRenderer, beads.GetComponent<Renderer>(), runs.GetComponent<Renderer>() })
             {
                 renderer.gameObject.layer = LayerMask.NameToLayer(RoomLayer);
                 (renderer.shadowCastingMode, renderer.receiveShadows) = (UnityEngine.Rendering.ShadowCastingMode.Off, false);
             }
-            Set(root.gameObject.AddComponent<WindowRain>(), ("room", room), ("drops", drops), ("mist", mistRenderer));
+            Set(root.gameObject.AddComponent<WindowRain>(), ("room", room), ("drops", drops), ("beads", beads), ("runs", runs), ("mist", mistRenderer));
+        }
+
+        // 窓ガラスの水滴（Spirit City の雨の窓の、縁の明るい水滴と、流れ落ちた跡）。GitHub と Unity Asset Store には、ビルトインの
+        // レンダーパイプラインで使える無料の窓の雨が見つからなかった（Window Rain VFX は有料、Heartfelt の移植は非営利のライセンス）。
+        // Unity の ParticleSystem で、水滴の絵を散らす。向こう側の景色はゆがませない。Spirit City の水滴も、縁と光だけで描いている。
+        static ParticleSystem AddGlassDrops(string name, Transform root, Material bead, Material trail)
+        {
+            const float Width = 6f, Bottom = 1.25f, Top = 3.2f;
+            var running = name == "Runs";
+            var item = new GameObject(name);
+            item.transform.SetParent(root, false);
+            item.transform.localPosition = new Vector3(0f, running ? Top - 0.4f : (Bottom + Top) / 2f, -0.02f);
+            var system = item.AddComponent<ParticleSystem>();
+            var main = system.main;
+            (main.scalingMode, main.simulationSpace) = (ParticleSystemScalingMode.Hierarchy, ParticleSystemSimulationSpace.Local);
+            (main.startSpeed, main.maxParticles) = (0f, 6000);
+            (main.startLifetime, main.startSize) = running
+                ? (new ParticleSystem.MinMaxCurve(3f, 6f), new ParticleSystem.MinMaxCurve(0.016f, 0.026f))
+                : (new ParticleSystem.MinMaxCurve(4f, 9f), new ParticleSystem.MinMaxCurve(0.008f, 0.024f));
+            main.startRotation = new ParticleSystem.MinMaxCurve(-0.35f, 0.35f);
+            var shape = system.shape;
+            (shape.shapeType, shape.scale) = (ParticleSystemShapeType.Box, new Vector3(Width, running ? 0.8f : Top - Bottom, 0f));
+            var fade = system.colorOverLifetime;
+            fade.enabled = true;
+            var gradient = new Gradient();
+            gradient.SetKeys(new[] { new GradientColorKey(Color.white, 0f) }, new[] { new GradientAlphaKey(0f, 0f), new GradientAlphaKey(1f, 0.04f), new GradientAlphaKey(1f, 0.75f), new GradientAlphaKey(0f, 1f) });
+            fade.color = gradient;
+            var sheet = system.textureSheetAnimation;
+            (sheet.enabled, sheet.numTilesX, sheet.numTilesY) = (true, 2, 2);
+            sheet.frameOverTime = 0f;
+            sheet.startFrame = new ParticleSystem.MinMaxCurve(0f, 0.999f);
+            var renderer = item.GetComponent<ParticleSystemRenderer>();
+            renderer.sharedMaterial = bead;
+            if (!running) return system;
+            // 止まりながら落ちる。
+            var velocity = system.velocityOverLifetime;
+            velocity.enabled = true;
+            (velocity.x, velocity.z) = (new ParticleSystem.MinMaxCurve(-0.01f, 0.01f), new ParticleSystem.MinMaxCurve(0f, 0f));
+            velocity.y = new ParticleSystem.MinMaxCurve(-0.6f, -0.25f);
+            velocity.speedModifier = new ParticleSystem.MinMaxCurve(1f, new AnimationCurve(new Keyframe(0f, 0.05f), new Keyframe(0.2f, 0.6f), new Keyframe(0.35f, 0.1f), new Keyframe(0.6f, 1f), new Keyframe(0.75f, 0.2f), new Keyframe(1f, 1f)));
+            var trails = system.trails;
+            (trails.enabled, trails.dieWithParticles, trails.inheritParticleColor, trails.sizeAffectsWidth) = (true, false, true, true);
+            trails.lifetime = 0.5f;
+            trails.widthOverTrail = 0.5f;
+            var tail = new Gradient();
+            tail.SetKeys(new[] { new GradientColorKey(Color.white, 0f) }, new[] { new GradientAlphaKey(0.8f, 0f), new GradientAlphaKey(0f, 1f) });
+            trails.colorOverTrail = tail;
+            renderer.trailMaterial = trail;
+            return system;
+        }
+
+        // 水滴の形の違う絵を 2 × 2 に並べる。水滴は景色を上下逆に映すので、上の縁を暗く、下の縁を明るくする。明るい空でも暗い空でも縁が見える。
+        static Material GlassDropMaterial()
+        {
+            const int Cell = 64;
+            var random = new System.Random(7);
+            var lobes = Enumerable.Range(0, 4).Select(_ => Enumerable.Range(0, 3).Select(_ => (float)random.NextDouble()).ToArray()).ToArray();
+            var texture = new Texture2D(Cell * 2, Cell * 2, TextureFormat.RGBA32, true) { wrapMode = TextureWrapMode.Clamp };
+            for (var y = 0; y < Cell * 2; y++)
+            {
+                for (var x = 0; x < Cell * 2; x++)
+                {
+                    var lobe = lobes[x / Cell + y / Cell * 2];
+                    var p = new Vector2((x % Cell + 0.5f) / Cell * 2f - 1f, (y % Cell + 0.5f) / Cell * 2f - 1f);
+                    var angle = Mathf.Atan2(p.y, p.x);
+                    var edge = 0.72f + 0.1f * Mathf.Sin(angle * 2f + lobe[0] * 6.28f) + 0.07f * Mathf.Sin(angle * 3f + lobe[1] * 6.28f);
+                    var r = p.magnitude / edge;
+                    var inside = 1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.88f, 1.05f, r));
+                    var rim = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.5f, 0.9f, r));
+                    var shine = 1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.08f, 0.24f, (p - new Vector2(-0.25f + 0.1f * lobe[2], 0.28f)).magnitude));
+                    var light = Mathf.Lerp(0.55f, 1f, Mathf.InverseLerp(0.35f, -0.35f, p.y));
+                    texture.SetPixel(x, y, Color.Lerp(new Color(light, light, light, inside * Mathf.Lerp(0.12f, 0.9f, rim)), Color.white, shine));
+                }
+            }
+            texture.Apply();
+            AssetDatabase.CreateAsset(texture, $"{GeneratedDirectory}/WindowBead{warmCount}.asset");
+            var material = new Material(Shader.Find("Sprites/Default")) { mainTexture = texture };
+            AssetDatabase.CreateAsset(material, $"{GeneratedDirectory}/WindowBead{warmCount}.mat");
+            return material;
         }
 
         // 寝室の天井と梁、寝室の手前（寝室の外の廊下と居間）の三角形を、メッシュから外す。端末の画面と ELF-MN1 のカメラは、寝室の外の上と手前に
