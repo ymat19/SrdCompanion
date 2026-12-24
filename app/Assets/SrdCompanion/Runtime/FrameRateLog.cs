@@ -13,7 +13,7 @@ namespace SrdCompanion
         const float ReportSeconds = 300f;
         // これより短い区間は、遷移の途中の値なので出さない。
         const float MinSeconds = 10f;
-        // バックグラウンドから戻ったときと、読み込みの間の、1 回だけの長いフレームを数えない。
+        // バックグラウンドにいた時間は、戻ったあとのフレームの長さに入るので数えない。前面にいる間の停止は、これより長くても数える。
         const float MaxFrameSeconds = 1f;
 
         [SerializeField] AvatarActivity activity;
@@ -36,7 +36,7 @@ namespace SrdCompanion
         readonly FrameTiming[] timings = new FrameTiming[1];
         Load plain, flattened;
         string current;
-        bool onElf;
+        bool onElf, returned;
 
         void Update()
         {
@@ -48,7 +48,8 @@ namespace SrdCompanion
             }
             FrameTimingManager.CaptureFrameTimings();
             var step = Time.unscaledDeltaTime;
-            if (current == null || !Application.isFocused || step > MaxFrameSeconds) return;
+            if (current == null || !Application.isFocused || returned && step > MaxFrameSeconds) return;
+            returned = false;
             Add(ref fit.FrontViews.Showing ? ref flattened : ref plain, step);
         }
 
@@ -66,7 +67,8 @@ namespace SrdCompanion
 
         void OnApplicationFocus(bool focused)
         {
-            if (!focused) Report();
+            if (focused) returned = true;
+            else Report();
         }
 
         void Report()
