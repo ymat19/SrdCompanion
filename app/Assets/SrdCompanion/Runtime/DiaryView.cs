@@ -54,6 +54,8 @@ namespace SrdCompanion
                 return;
             }
             Debug.Log($"[Diary] 日記を表示した（{entries.Count} 件）");
+            // 会話で伝えると日記が直ることは、「エルフの時間」の日記帳と同じ言葉で知らせる。
+            Add(new Text("まちがってたら教えてね") { size = TextSize.M, primary = false });
             foreach (var entry in entries) Add(Card(entry));
         }
 

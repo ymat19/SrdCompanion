@@ -952,6 +952,16 @@ namespace SrdCompanion
             return text.Substring(low).TrimStart();
         }
 
+        // UI Toolkit の禁則処理は 1 つの Text の中の改行にしか効かないので、ページの境目は、TextMesh Pro が公開している同じ禁則の文字で決める。
+        // end から前に戻り、次のページの先頭に「。」や「」」が来ず、このページの末尾に「「」が来ない位置を返す。無ければ end のままにする。
+        static int LineBreakBefore(string text, int start, int end)
+        {
+            var rules = TMPro.TMP_Settings.linebreakingRules;
+            for (var i = end; i > start && i < text.Length; i--)
+                if (!rules.followingCharacters.Contains(text[i]) && !rules.leadingCharacters.Contains(text[i - 1])) return i;
+            return end;
+        }
+
         List<string> SplitPages(string text, float inner)
         {
             var result = new List<string>();
@@ -966,6 +976,7 @@ namespace SrdCompanion
                     if (FitsInTwoLines(text.Substring(start, mid), inner)) low = mid;
                     else high = mid - 1;
                 }
+                low = LineBreakBefore(text, start, start + low) - start;
                 result.Add(text.Substring(start, low));
                 start += low;
             }
