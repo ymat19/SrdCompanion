@@ -86,6 +86,8 @@ namespace SrdCompanion.Editor
             audioSource.playOnAwake = false;
             Set(speechController, ("AudioSource", audioSource));
             var mouth = AddLipSync(avatar);
+            // スピーカーオフは uLipSync が音を 0 にするので、uLipSync より後ろに置く。
+            avatar.AddComponent<VoiceSignal>();
             avatar.AddComponent<VRMFaceExpressionProxy>();
             avatar.AddComponent<VRMBlink>();
             avatar.AddComponent<FaceBlendShapeSum>();
@@ -1772,6 +1774,7 @@ namespace SrdCompanion.Editor
             var replyLipSync = avatar.GetComponent<uLipSync.uLipSync>();
             var lipSync = holder.AddComponent<uLipSync.uLipSync>();
             lipSync.profile = replyLipSync.profile;
+            holder.AddComponent<VoiceSignal>();
             var interjections = holder.AddComponent<InterjectionVoice>();
             Set(interjections, ("phrases", phrases), ("clips", clips), ("source", source), ("speechController", speechController), ("synthesizer", synthesizer), ("lipSync", lipSync), ("mouth", mouth));
             UnityEventTools.AddPersistentListener(replyLipSync.onLipSyncUpdate, interjections.OnReplyLipSync);

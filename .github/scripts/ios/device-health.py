@@ -62,6 +62,7 @@ FILES = {
     APP + "Plugins/iOS/SrdSound.swift": ANY,
     APP + "Runtime/SpeechAnalyzerListener.cs": ["microphone", "turnDelivery", "reply", "voiceOutput", "speaker", *HEARING],
     APP + "Runtime/ReplyEchoReference.cs": [*HEARING, "turnDelivery"],
+    APP + "Runtime/VoiceSignal.cs": ["voiceOutput", *HEARING],
     APP + "Runtime/ReplyEchoMatcher.cs": [*HEARING, "turnDelivery"],
     APP + "Runtime/InterjectionVoice.cs": ["turnDelivery", "voiceOutput", "speaker"],
     APP + "Runtime/WaitingVoice.cs": ["reply", "voiceOutput", "speaker"],

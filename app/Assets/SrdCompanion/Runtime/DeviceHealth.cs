@@ -86,7 +86,6 @@ namespace SrdCompanion
         }
 
         static readonly Regex SpeechResult = new(@"speech ([0-9.]+)");
-        readonly float[] output = new float[256];
         readonly Queue<float> unrecognized = new();
         // VAD が検出しなかった発話の点数。1 点につき、turn の時刻を 1 つ入れる。
         readonly Queue<float> missedVoice = new();
@@ -414,12 +413,7 @@ namespace SrdCompanion
             return LastSpeaker() == CompanionState.Speaker.User && dialog.Status != DialogProcessor.DialogStatus.Idling;
         }
 
-        bool OutputSounds()
-        {
-            if (!replyAudio.isPlaying) return false;
-            AudioListener.GetOutputData(output, 0);
-            return Array.Exists(output, sample => sample != 0f);
-        }
+        bool OutputSounds() => replyAudio.isPlaying && VoiceSignal.HeardWithin(0.3f);
 
         static bool Take(ref bool flag)
         {

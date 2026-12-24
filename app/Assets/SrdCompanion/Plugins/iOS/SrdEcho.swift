@@ -4,7 +4,9 @@ import Foundation
 
 // Item 36。返答の声を参照信号にしたエコーキャンセル（AEC）。WebRTC の AEC3（freedesktop の webrtc-audio-processing v2.1）を、
 // SrdApm.mm（C の関数）の経由で呼ぶ。SpeexDSP の MDF は、ELF-MN1 の経路でエコーをほとんど減らさなかった（docs/architecture.md の
-// 「エコーキャンセル」）。参照信号は、Unity の AudioListener の OnAudioFilterRead が渡す最終のミックス（返答と試し聞き）である。
+// 「エコーキャンセル」）。参照信号は、Unity の AudioListener の OnAudioFilterRead が渡す最終のミックス（返答、試し聞き、一言、音楽、環境音）である。
+// 減衰、雑音、適応の秒数は、声（返答、試し聞き、一言）が鳴っている間だけで測る。音楽を流し続けると、参照信号にはずっと音があり、
+// 雑音を測れず、音楽の小さいエコーの減衰が混ざるため。
 // マイクの音声は、SrdSpeech の feed が 16000Hz に変換したあとに、ここを通してから SpeechAnalyzer、VAD、SoundAnalysis に渡す。
 // voice processing が有効な経路では、Apple の AEC がすでに効いているので通さない（二重にしない）。
 // 参照信号を pushReference から ProcessReverseStream に直接渡さず、refQueue にためて、マイクの 10 ms ごとに同じ長さを取り出して
@@ -16,6 +18,12 @@ import Foundation
 @_silgen_name("SrdApm_Render") private func srdApmRender(_ apm: OpaquePointer?, _ frame: UnsafePointer<Int16>) -> Int32
 @_silgen_name("SrdApm_Capture") private func srdApmCapture(_ apm: OpaquePointer?, _ input: UnsafePointer<Int16>, _ output: UnsafeMutablePointer<Int16>) -> Int32
 @_silgen_name("SrdApm_Stats") private func srdApmStats(_ apm: OpaquePointer?, _ out: UnsafeMutablePointer<Double>)
+// 次に SrdSpeech_PushReference で渡す音声に、声が入っているか（1 か 0）。同じオーディオスレッドから、その直前に呼ぶ。
+@_cdecl("SrdEcho_SetVoice")
+public func SrdEcho_SetVoice(_ voice: Int32) {
+    SrdSpeech.shared.echo.nextHasVoice = voice != 0
+}
+
 @_silgen_name("SrdEchoJudge_Create") private func srdEchoJudgeCreate() -> OpaquePointer
 @_silgen_name("SrdEchoJudge_Destroy") private func srdEchoJudgeDestroy(_ judge: OpaquePointer)
 @_silgen_name("SrdEchoJudge_Push") private func srdEchoJudgePush(_ judge: OpaquePointer, _ reference: UnsafePointer<Int16>, _ input: UnsafePointer<Int16>)
@@ -74,7 +82,7 @@ final class SrdEcho: @unchecked Sendable {
     private let judge = srdEchoJudgeCreate()
     // voice processing が無効な経路か。SrdSpeech がエンジンを開始するたびに決める。
     private var active = false
-    // 参照信号に音があった秒数の合計（返答と試し聞き）。AEC の状態を新しく作ったら 0 に戻す。
+    // 声（返答、試し聞き、一言）が鳴っていた秒数の合計。ログの行の「参照信号に音があった」も、声が鳴っていたことを指す。AEC の状態を新しく作ったら 0 に戻す。
     private var referenceSeconds = 0.0
     private var passes = false
     // 返答中の「エコーの成分の減衰」（dB）の、直近の 1 秒ごとの値。AEC の状態を新しく作ったら空にする。
@@ -142,7 +150,11 @@ final class SrdEcho: @unchecked Sendable {
     // オーディオスレッドは、AudioProcessing の計算を待たないよう、refLock だけを短く取る。
     private let refLock = NSLock()
     private var refQueue: [Int16] = []
+    // refQueue の各サンプルを鳴らしたときに、声が入っていたか。refQueue と、足す長さと取り出す長さをいつもそろえる。
+    private var voiceQueue: [Bool] = []
     // 以下は Unity のオーディオスレッドだけが触る。サンプルレートが変わるまで、同じものを使う。
+    // 声が入っているかを受け取る前（nil）は、参照信号に音があれば声とみなす。
+    fileprivate var nextHasVoice: Bool?
     private var refConverter: AVAudioConverter?
     private var refMono: AVAudioPCMBuffer?
     private var refConverted: AVAudioPCMBuffer?
@@ -230,6 +242,7 @@ final class SrdEcho: @unchecked Sendable {
         stateLock.unlock()
         refLock.lock()
         refQueue = []
+        voiceQueue = []
         refLock.unlock()
         report("aecInfo", isActive
             ? "AEC を新しく作った（\(reason)）: 作成 \(created)、AEC3（webrtc-audio-processing）、フレーム \(Self.frame) サンプル、適応の待ち \(Self.seconds(Self.warmupSeconds)) 秒、出力を使う基準 エコーの成分の減衰の中央値 \(Self.seconds(Self.useOutputDb)) dB 以上"
@@ -272,12 +285,16 @@ final class SrdEcho: @unchecked Sendable {
             return mono
         }
         guard let ints = converted.int16ChannelData?[0], converted.frameLength > 0 else { return }
+        let added = UnsafeBufferPointer(start: ints, count: Int(converted.frameLength))
+        let hasVoice = nextHasVoice ?? added.contains { $0 != 0 }
         refLock.lock()
-        refQueue.append(contentsOf: UnsafeBufferPointer(start: ints, count: Int(converted.frameLength)))
+        refQueue.append(contentsOf: added)
+        voiceQueue.append(contentsOf: repeatElement(hasVoice, count: added.count))
         // オーディオスレッドが使うメモリーの上限として、AEC3 が推定できる遅れの範囲（約 512 ms）を超えたら、古い方から破棄する。
         // ずれへの対応は、process が行う。
         let cap = Int(Self.sampleRate / 2)
         if refQueue.count > cap {
+            voiceQueue.removeFirst(refQueue.count - cap)
             refQueue.removeFirst(refQueue.count - cap)
         }
         refLock.unlock()
@@ -311,6 +328,8 @@ final class SrdEcho: @unchecked Sendable {
         let take = min(needed, refQueue.count)
         var refs = Array(refQueue.prefix(take))
         refQueue.removeFirst(take)
+        var voices = Array(voiceQueue.prefix(take))
+        voiceQueue.removeFirst(take)
         // 1 秒の間ずっと残っていた分は、ジッターではなく、開始時のずれか時計のずれである。残すと、組になる参照信号がエコーの元より
         // 古くなり、遅れが AEC3 の推定できる範囲を超える（ビルド 532 では、常に 350〜400 ms 残っていた）。最小値で見るのは、
         // ジッターで一時的に伸びた分を破棄しないためである（ビルド 532 のレビューの計測）。
@@ -320,6 +339,7 @@ final class SrdEcho: @unchecked Sendable {
             if minQueued > Self.queueSlack, minQueued != .max {
                 let drop = min(minQueued - Self.queueSlack, refQueue.count)
                 refQueue.removeFirst(drop)
+                voiceQueue.removeFirst(drop)
                 stats.droppedSamples += drop
             }
             minQueued = .max
@@ -329,6 +349,7 @@ final class SrdEcho: @unchecked Sendable {
         refLock.unlock()
         stats.filledSamples += needed - take
         refs.append(contentsOf: [Int16](repeating: 0, count: needed - take))
+        voices.append(contentsOf: repeatElement(false, count: needed - take))
         var offset = 0
         var out = [Int16](repeating: 0, count: Self.frame)
         var produced: [Int16] = []
@@ -337,8 +358,10 @@ final class SrdEcho: @unchecked Sendable {
             let mic = Array(inFifo.prefix(Self.frame))
             inFifo.removeFirst(Self.frame)
             let ref = Array(refs[offset..<offset + Self.frame])
+            let hasVoice = voices[offset..<offset + Self.frame].contains(true)
             offset += Self.frame
-            let refPower = Self.power(ref)
+            // 声が鳴っている間だけの、参照信号の電力。音楽と環境音は、その間は小さくしている（AmbientAudio）。
+            let refPower = hasVoice ? Self.power(ref) : 0
             if refPower > 0 {
                 referenceSeconds += Double(Self.frame) / Self.sampleRate
             }
