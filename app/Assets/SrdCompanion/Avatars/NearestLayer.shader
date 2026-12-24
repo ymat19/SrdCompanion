@@ -13,8 +13,8 @@ Shader "SrdCompanion/NearestLayer"
             ColorMask 0
             ZWrite On
             Cull Off
-            // このあとに同じ位置へ描く布が、計算の誤差で欠けないようにする。
-            Offset 1, 1
+            // Offset でデプスを奥にずらさない。ずらすと、ふくらはぎと太ももの布が交わる線の近くで、2 枚とも描かれて暗い線になる。同じ位置へ
+            // 描く布は、MToon と同じ UnityObjectToClipPos で計算したデプスが一致するので、ずらさなくても欠けない。
             CGPROGRAM
             #pragma vertex Vertex
             #pragma fragment Fragment

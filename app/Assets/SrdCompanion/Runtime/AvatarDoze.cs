@@ -119,9 +119,11 @@ namespace SrdCompanion
             startAt = -1f;
             if (!Dozing) return;
             var deep = Current == State.Deep;
+            // zzZ が消えるまでは、目を閉じておく（SleepMark）。
+            var hold = deepFaceShown ? SleepMark.FadeSeconds : 0f;
             deepFaceShown = false;
             Current = State.Waking;
-            stateTime = gentle ? WakeSeconds : 0f;
+            stateTime = gentle ? WakeSeconds - hold : 0f;
             blendOut = gentle ? FadeSeconds : BlendOutSeconds;
             if (!gentle) animator.CrossFadeInFixedTime(deep ? AnimatorBuilderNames.WakeDeep : AnimatorBuilderNames.WakeLight, FadeSeconds, layer);
             Debug.Log($"[AvatarDoze] 起こす（{(deep ? "100" : "50")}{(gentle ? "、WakeUp を使わず weight を下げる" : "")}）");

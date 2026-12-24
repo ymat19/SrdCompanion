@@ -434,8 +434,8 @@ namespace SrdCompanion
         // BlendShape が動かす頂点を、最低点の計算から外す（Item 87）。
         public string[] groundIgnoreShapes = Array.Empty<string>();
 
-        // 横になっている間、頭の上になる側に出す記号の BlendShape の名前（LyingMark）。
-        public string lyingMark = "";
+        // 目を閉じている間だけ出す、眠りの記号の BlendShape の名前（SleepMark）。
+        public string sleepMark = "";
 
         // 描画しないノード（glTF のノード名。UniVRM は同じ名前の GameObject を作る）。
         public HiddenNode[] hiddenNodes = Array.Empty<HiddenNode>();
@@ -618,6 +618,27 @@ namespace SrdCompanion
         // 自分に重なったときに、いちばん手前の 1 枚だけを描く、半透明の服の Renderer の名前（NearestLayer.shader）。
         public string[] nearestLayerNodes = Array.Empty<string>();
 
+        // MToon の輪郭線を描かない範囲。範囲は、マテリアルのテクスチャの UV の矩形で指定し、MToon の Outline Width のテクスチャに設定する。
+        // Outline Width の値はマテリアルに 1 つだけなので、値を 0 にすると、ほかの場所の輪郭線も消える。
+        public HiddenOutline[] hiddenOutlines = Array.Empty<HiddenOutline>();
+
+        [Serializable]
+        public sealed class HiddenOutline
+        {
+            public string material;
+            public Area[] areas = Array.Empty<Area>();
+            // 描かない理由。読む人のためだけの欄で、コードは使わない。
+            public string reason;
+        }
+
+        // Rect を使わないのは、JsonUtility が、x、y、width、height で書いた Rect を読み込まず、空のままにするため。
+        [Serializable]
+        public sealed class Area
+        {
+            public Vector2 min;
+            public Vector2 max;
+        }
+
         // マテリアルごとの MToon の Render Mode と renderQueue のオフセット。読み込んだあとに、MToon の公式の
         // Utils.GetMToonParametersFromMaterial と SetMToonParametersToMaterial で当てる。
         public MaterialMode[] materials = Array.Empty<MaterialMode>();
@@ -654,6 +675,7 @@ namespace SrdCompanion
             AddFaces(avatar);
             ApplyMaterials(avatar);
             AddNearestLayers(avatar);
+            HideOutlines(avatar);
             if (jacket.meshes.Length > 0) JacketWeights.Fit(avatar, jacket);
             foreach (var hidden in hiddenNodes)
             {
@@ -699,6 +721,26 @@ namespace SrdCompanion
                     MToon.Utils.SetMToonParametersToMaterial(material, parameters);
                     Debug.Log($"[AvatarProfile] {material.name}: {setting.renderMode} renderQueue={material.renderQueue} _ZWrite={material.GetInt("_ZWrite")} keywords={string.Join(",", material.shaderKeywords)}");
                 }
+            }
+        }
+
+        void HideOutlines(GameObject avatar)
+        {
+            foreach (var hidden in hiddenOutlines)
+            {
+                var materials = avatar.GetComponentsInChildren<Renderer>(true).SelectMany(r => r.sharedMaterials).Where(m => m != null && m.name == hidden.material).Distinct().ToArray();
+                if (materials.Length == 0) Debug.LogWarning($"[AvatarProfile] 輪郭線を消すマテリアル {hidden.material} が見つからない");
+                const int Size = 256;
+                var pixels = new byte[Size * Size];
+                for (var i = 0; i < pixels.Length; i++)
+                {
+                    var uv = new Vector2((i % Size + 0.5f) / Size, (i / Size + 0.5f) / Size);
+                    pixels[i] = hidden.areas.Any(a => Rect.MinMaxRect(a.min.x, a.min.y, a.max.x, a.max.y).Contains(uv)) ? (byte)0 : (byte)255;
+                }
+                var mask = new Texture2D(Size, Size, TextureFormat.R8, false, true) { name = "OutlineWidth" };
+                mask.SetPixelData(pixels, 0);
+                mask.Apply(false, true);
+                foreach (var material in materials) material.SetTexture(MToon.Utils.PropOutlineWidthTexture, mask);
             }
         }
 

@@ -93,6 +93,9 @@ namespace SrdCompanion.Editor
             var mouth = AddLipSync(avatar);
             // スピーカーオフは uLipSync が音を 0 にするので、uLipSync より後ろに置く。
             avatar.AddComponent<VoiceSignal>();
+            // FaceController は GetComponent<IFaceExpressionProxy> で最初の 1 つを使うので、VRMFaceExpressionProxy より先に付ける。
+            var sleepMark = avatar.AddComponent<SleepMark>();
+            Set(sleepMark, ("profile", settings.Profile));
             avatar.AddComponent<VRMFaceExpressionProxy>();
             avatar.AddComponent<VRMBlink>();
             avatar.AddComponent<FaceBlendShapeSum>();
@@ -130,6 +133,7 @@ namespace SrdCompanion.Editor
                 ("animatorController", settings.Controller),
                 ("screen", screen));
             var activity = avatar.AddComponent<AvatarActivity>();
+            Set(sleepMark, ("activity", activity));
             Set(activity, ("profile", settings.Profile));
             var ambience = AddAmbience(listener, screen, activity);
             Set(screen, ("ambience", ambience));
@@ -249,10 +253,6 @@ namespace SrdCompanion.Editor
             var headPitch = avatar.AddComponent<AvatarHeadPitch>();
             Set(headPitch, ("activity", activity));
             UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, headPitch.Setup);
-            // SrdViewSpaceFit は、メッシュの骨を Fit で読むので、骨を足すほうを先に登録する。
-            var lyingMark = avatar.AddComponent<LyingMark>();
-            Set(lyingMark, ("profile", settings.Profile), ("activity", activity));
-            UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, lyingMark.Setup);
             UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, fit.Fit);
             UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, seat.Setup);
             var grounding = avatar.AddComponent<AvatarGrounding>();

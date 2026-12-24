@@ -635,7 +635,7 @@
   ],
   "groundWithHead": ["Body"],
   "groundIgnoreShapes": ["emotion_!", "emotion_?", "emotion_angry", "emotion_despair", "emotion_flower", "emotion_good", "emotion_guruguru", "emotion_heart", "emotion_music", "emotion_spark", "emotion_sweat", "emotion_sweat 2", "emotion_yuge", "emotion_zzZ"],
-  "lyingMark": "emotion_zzZ",
+  "sleepMark": "emotion_zzZ",
   "jacket": {
     "meshes": [
       "cardigan",
@@ -2315,5 +2315,15 @@
     "socks",
     "socks_white",
     "socks_black"
+  ],
+  "hiddenOutlines": [
+    {
+      "material": "Imeris_body_mtoon",
+      "areas": [
+        { "min": { "x": 0, "y": 0.2 }, "max": { "x": 0.22, "y": 0.44 } },
+        { "min": { "x": 0.78, "y": 0.2 }, "max": { "x": 1, "y": 0.44 } }
+      ],
+      "reason": "左右の脚の、すねから太ももまで（素体の高さ 12〜61 cm）。どの服も、靴下かストッキングで覆う。正座で膝を深く曲げると、脚の輪郭線が、半透明の靴下越しに暗い線に見える。"
+    }
   ]
 }
