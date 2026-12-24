@@ -953,13 +953,18 @@ namespace SrdCompanion
         }
 
         // UI Toolkit の禁則処理は 1 つの Text の中の改行にしか効かないので、ページの境目は、TextMesh Pro が公開している同じ禁則の文字で決める。
+        // その表は「…」「‥」「—」を行の末尾に来ない文字に入れているので、そのまま使うと「…」の前まで戻り、次のページが「…」から始まる。
+        // この 3 字は、前の文字から離さず、後ろで分ける。
         // end から前に戻り、次のページの先頭に「。」や「」」が来ず、このページの末尾に「「」が来ない位置を返す。無ければ end のままにする。
         static int LineBreakBefore(string text, int start, int end)
         {
             var rules = TMPro.TMP_Settings.linebreakingRules;
             for (var i = end; i > start && i < text.Length; i--)
-                if (!rules.followingCharacters.Contains(text[i]) && !rules.leadingCharacters.Contains(text[i - 1])) return i;
+                if (!IsDash(text[i]) && !rules.followingCharacters.Contains(text[i])
+                    && (IsDash(text[i - 1]) || !rules.leadingCharacters.Contains(text[i - 1]))) return i;
             return end;
+
+            static bool IsDash(char c) => c is '…' or '‥' or '—';
         }
 
         List<string> SplitPages(string text, float inner)
