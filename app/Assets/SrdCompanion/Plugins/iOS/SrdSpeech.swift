@@ -951,14 +951,20 @@ final class SrdSpeech: @unchecked Sendable {
     private static let displayHoldMaxSeconds: TimeInterval = 12
     private static let exitDelaySeconds: TimeInterval = 3
     private static let exitPrefix = "18 番の操作で終了"
-    private var firstOpen: (startedAt: TimeInterval, mode: OpenMode, previous: String)?
+    private var firstOpen: (mode: OpenMode, previous: String)?
     private var firstOpenDone = false
     private var routeChangedAt: TimeInterval = 0
     // 使用中に USBAudio が使えるようになった時刻。画面は 1.4〜3.1 秒あとにつながり、その時点で止められて開き直した入力が、0 の
     // サンプルだけになった（ビルド 566〜591）ので、起動や復帰のときと同じく、画面の接続と経路の変更が終わるのを待つ。
-    // 短い間隔の着脱が続く間は、時刻を更新しない。更新すると、待つ最長の秒に達せず、入力を開けない。メインスレッドだけが触る。
+    // メインスレッドだけが触る。
     private var usbArrivedAt: TimeInterval?
-    // 開いた入力がこの秒数動き続けたら、挿し直しは終わったとみなす。操作のあとに聞く秒（trialListenSeconds）より短くする。
+    // 画面の接続を待った秒の合計。挿し直しや復帰のたびに 0 に戻さないのは、着脱、割り込み、アプリの切り替えが待つ最長の秒より短い間隔で
+    // 続くと、USBAudio の入力を 1 度も開けないため。USBAudio の入力で聞き取れたときだけ 0 に戻す。メインスレッドだけが触る。
+    private var displayWaited: TimeInterval = 0
+    private var displayWaitedAt: TimeInterval = 0
+    private static let displayWaitStepSeconds: TimeInterval = 0.5
+    // 画面がつながらなくても、USBAudio の入力がこの秒数動き続けたら、挿し直しは終わったとみなす。操作のあとに聞く秒
+    // （trialListenSeconds）より短くする。
     private static let connectionStableSeconds: TimeInterval = 2
     // 最長まで待っても外部の画面がつながらなかった。次に開くときは、画面を待たない。メインスレッドだけが触る。
     private var displayMissing = false
@@ -1120,17 +1126,20 @@ final class SrdSpeech: @unchecked Sendable {
             guard interruption == .none, activateSession(session, reason) else { return }
         }
         stopInputUnitIfNeeded(session, reason)
-        // 挿し直しのあとに開いた入力が動き続けたら、接続は続いている。残すと、次の挿し直しで、待つ最長の秒を過ぎているとみなす。
-        if let arrivedAt = usbArrivedAt, inputRunning, inputOpenedAt > arrivedAt, ProcessInfo.processInfo.systemUptime - inputOpenedAt >= Self.connectionStableSeconds {
-            usbArrivedAt = nil
-        }
         if engineOpenOnElf, trial == nil, !engine.isRunning {
             engineOpenOnElf = false
             holdInput()
         }
         guard !waitForUSBInput(session, reason) else { return }
+        finishDisplayWaitIfConnected(session)
         guard !inputRunning, ProcessInfo.processInfo.systemUptime >= engineHoldUntil else { return }
-        guard !waitsForDisplay(session) else { return }
+        guard !waitsForDisplay(session) else {
+            let now = ProcessInfo.processInfo.systemUptime
+            // 前の確認からの秒だけを足すと、USBAudio が使える間に 1 回しか確認できない着脱が続くとき、合計が増えない。
+            displayWaited += min(now - displayWaitedAt, Self.displayWaitStepSeconds)
+            displayWaitedAt = now
+            return
+        }
         repairCategoryIfChanged(session, reason)
         var node = engine.inputNode
         node.removeTap(onBus: 0)
@@ -2086,11 +2095,10 @@ final class SrdSpeech: @unchecked Sendable {
         // 起動の直後にも didBecomeActive が来ることがある。まだ開いていなければ、開き方を切り替えない。
         guard firstOpen == nil || firstOpenDone else { return }
         resetProvenStep()
-        let now = ProcessInfo.processInfo.systemUptime
-        firstOpen = (now, nextOpenMode ?? .settled, "\(trigger)、前回離れたとき \(UserDefaults.standard.string(forKey: Self.lastExitKey) ?? "不明")")
+        firstOpen = (nextOpenMode ?? .settled, "\(trigger)、前回離れたとき \(UserDefaults.standard.string(forKey: Self.lastExitKey) ?? "不明")")
         nextOpenMode = nil
         firstOpenDone = false
-        routeChangedAt = now
+        routeChangedAt = ProcessInfo.processInfo.systemUptime
         // バックグラウンドの間の変化を、挿し直しと数えない。正常なマイクで、待つ時間が延びるため。
         usbArrivedAt = nil
         let session = AVAudioSession.sharedInstance()
@@ -2101,25 +2109,26 @@ final class SrdSpeech: @unchecked Sendable {
     private func waitsForDisplay(_ session: AVAudioSession) -> Bool {
         guard Self.usbAudioAvailable(session) else { return false }
         let now = ProcessInfo.processInfo.systemUptime
-        if let arrivedAt = usbArrivedAt {
+        let mode = firstOpenDone ? nil : firstOpen?.mode
+        if usbArrivedAt != nil || mode == .settled {
             if isSettled(now, for: Self.settledSeconds, session) {
                 usbArrivedAt = nil
-            } else if now - arrivedAt < Self.settledMaxWaitSeconds {
+            } else if displayWaited < Self.settledMaxWaitSeconds {
                 return true
             } else {
                 noteDisplayMissing()
             }
         }
-        guard let firstOpen, !firstOpenDone else { return false }
-        switch firstOpen.mode {
-        case .settled:
-            if isSettled(now, for: Self.settledSeconds, session) { return false }
-            if now - firstOpen.startedAt < Self.settledMaxWaitSeconds { return true }
-            noteDisplayMissing()
-            return false
-        case .quiet: return now - firstOpen.startedAt < Self.quietMaxWaitSeconds && !isQuiet(now, for: Self.quietSeconds)
-        case .withoutConnection, .withoutWindow, .exit: return false
-        }
+        return mode == .quiet && displayWaited < Self.quietMaxWaitSeconds && !isQuiet(now, for: Self.quietSeconds)
+    }
+
+    private func finishDisplayWaitIfConnected(_ session: AVAudioSession) {
+        guard usbArrivedAt != nil || displayWaited > 0, inputRunning,
+              session.currentRoute.inputs.contains(where: { $0.portType == .usbAudio }) else { return }
+        let runningFor = ProcessInfo.processInfo.systemUptime - max(inputOpenedAt, usbArrivedAt ?? 0)
+        guard UIScreen.screens.count >= 2 || runningFor >= Self.connectionStableSeconds else { return }
+        usbArrivedAt = nil
+        displayWaited = 0
     }
 
     private func isSettled(_ now: TimeInterval, for seconds: TimeInterval, _ session: AVAudioSession) -> Bool {
@@ -2140,11 +2149,7 @@ final class SrdSpeech: @unchecked Sendable {
     }
 
     private func noteRouteChange() {
-        let now = ProcessInfo.processInfo.systemUptime
-        if now - routeChangedAt >= Self.settledMaxWaitSeconds {
-            usbArrivedAt = nil
-        }
-        routeChangedAt = now
+        routeChangedAt = ProcessInfo.processInfo.systemUptime
         routeChangeCount += 1
     }
 
