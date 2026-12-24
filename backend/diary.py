@@ -21,7 +21,7 @@ BACKFILL_DAYS = 7
 # 1 日分の会話を Claude に渡す文字数の上限。超えたら、その日の後ろの会話を残す。
 TRANSCRIPT_LIMIT = 200_000
 TIMEOUT_SEC = 5 * 60
-# 会話と照らして直させる回数の上限。超えても誤りが残る日は書かず、次の確認で書き直す。
+# 会話と照らして直させる回数の上限。超えても誤りが残る日は書かず、翌日にもう一度書く。
 REVISIONS = 3
 PROMPT = (Path(__file__).parent / "diary.md").read_text().strip()
 CHECK_PROMPT = (Path(__file__).parent / "diary_check.md").read_text().strip()
@@ -73,13 +73,39 @@ def save(day: date, text: str) -> None:
     os.replace(temporary, path_of(day))
 
 
+class Unresolved(RuntimeError):
+    """直させても、会話と合わない箇所が残った。"""
+
+
+def attempts_path() -> Path:
+    # 会話中の Claude が読める directory の外に置く。
+    return directory.with_name(f"{directory.name}-attempts.json")
+
+
+def attempts() -> dict[str, str]:
+    """直らなかった日と、それを最後に試した日。"""
+    try:
+        return json.loads(attempts_path().read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def note_attempt(day: date, today: date) -> None:
+    kept = {key: value for key, value in attempts().items() if value == today.isoformat()}
+    temporary = attempts_path().with_suffix(".tmp")
+    temporary.write_text(json.dumps({**kept, day.isoformat(): today.isoformat()}))
+    os.replace(temporary, attempts_path())
+
+
 def pending(today: date) -> list[date]:
     """終わった日のうち、まだ書いていない日を、古い順に返す。"""
     written = [date.fromisoformat(file.stem) for file in directory.glob("*.md") if FILE_NAME.fullmatch(file.stem)]
     # relay が BACKFILL_DAYS を超えて止まっても、止まる直前の会話を書くため、最後に書いた日の翌日まで戻る。
     first = min([today - timedelta(days=BACKFILL_DAYS)] + ([max(written) + timedelta(days=1)] if written else []))
     days = [first + timedelta(days=n) for n in range((today - first).days)]
-    return [day for day in days if not path_of(day).exists()]
+    # 直らなかった日は、確認のたびに試すと、1 時間ごとに何度も Claude を呼ぶ。
+    tried = attempts()
+    return [day for day in days if not path_of(day).exists() and tried.get(day.isoformat()) != today.isoformat()]
 
 
 def transcripts(workdir: str, days: Iterable[date], line_of: Callable[[str, object], str]) -> dict[date, str]:
@@ -163,12 +189,13 @@ async def compose(day: date, transcript: str, model: str) -> tuple[dict, int]:
             entry = await ask(system, f"{conversation}\n{written}\n<problems>\n{found}\n</problems>\n"
                               "diary は、あなたが書いた日記です。problems の箇所は会話と合っていません。その箇所を直すか、除いて、日記を書き直してください。",
                               SCHEMA, model)
-    raise RuntimeError(f"no diary: {len(problems)} problems remain after {REVISIONS} revisions")
+    raise Unresolved(f"{len(problems)} problems remain after {REVISIONS} revisions")
 
 
 async def write_pending(workdir: str, model: str, line_of: Callable[[str, object], str]) -> None:
-    """まだ書いていない日の日記を書く。失敗した日は残し、次の確認でもう一度書く。"""
-    days = pending(datetime.now(JST).date())
+    """まだ書いていない日の日記を書く。失敗した日は残し、次の確認（直らなかった日は翌日）でもう一度書く。"""
+    today = datetime.now(JST).date()
+    days = pending(today)
     if not days:
         return
     said = await asyncio.to_thread(transcripts, workdir, days, line_of)
@@ -179,6 +206,10 @@ async def write_pending(workdir: str, model: str, line_of: Callable[[str, object
         started = time.monotonic()
         try:
             entry, revised = await compose(day, said[day], model)
+        except Unresolved as e:
+            note_attempt(day, today)
+            logger.warning("diary: gave up %s for today (%s)", day, e)
+            continue
         except Exception:
             logger.exception("diary: failed to write %s", day)
             continue
