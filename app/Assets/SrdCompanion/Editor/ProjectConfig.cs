@@ -111,15 +111,15 @@ namespace SrdCompanion.Editor
             settings.ApplyModifiedPropertiesWithoutUndo();
         }
 
-        // AvatarProfile.nearestLayerNodes の Renderer に使う。
-        const string NearestLayerPath = "Assets/SrdCompanion/Avatars/NearestLayer.shader";
+        // AvatarProfile.nearestLayerNodes と foldedOutline の Renderer に使う。
+        static readonly string[] AvatarShaderPaths = { "Assets/SrdCompanion/Avatars/NearestLayer.shader", "Assets/SrdCompanion/Avatars/FoldedOutline.shader" };
 
         // VRM を実行時に読み込むと、UniVRM はシェーダーを Shader.Find で探すので、ビルドに必ず含める。
         static void IncludeVrmShaders()
         {
             var shaders = AssetDatabase.FindAssets("t:Shader", new[] { "Packages/com.vrmc.gltf", "Packages/com.vrmc.univrm" })
                 .Select(guid => AssetDatabase.LoadAssetAtPath<Shader>(AssetDatabase.GUIDToAssetPath(guid)))
-                .Append(AssetDatabase.LoadAssetAtPath<Shader>(NearestLayerPath) ?? throw new InvalidOperationException($"{NearestLayerPath} が無い"))
+                .Concat(AvatarShaderPaths.Select(path => AssetDatabase.LoadAssetAtPath<Shader>(path) ?? throw new InvalidOperationException($"{path} が無い")))
                 .Where(s => s != null)
                 .ToList();
             var settings = new SerializedObject(AssetDatabase.LoadAllAssetsAtPath("ProjectSettings/GraphicsSettings.asset")[0]);

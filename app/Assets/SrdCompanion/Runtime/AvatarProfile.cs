@@ -631,6 +631,25 @@ namespace SrdCompanion
             public string reason;
         }
 
+        // 膝を深く曲げている間だけ、膝の裏の布の上に出る輪郭線を隠す（FoldedOutline）。
+        public FoldedOutlineArea foldedOutline = new();
+
+        [Serializable]
+        public sealed class FoldedOutlineArea
+        {
+            // 対象の Renderer の名前。空なら隠さない。
+            public string node;
+            // 両膝の曲げ角度（度）が、どちらもこの範囲にある間だけ隠す。
+            public float minKneeDegrees;
+            public float maxKneeDegrees;
+            // 布のデプスをカメラに寄せる距離（アバターの倍率が 1 のときの m）。
+            public float pullMeters;
+            // 寄せる布の範囲（UV の矩形）。FoldedOutline.shader の MAX_AREAS（8）個まで。
+            public Area[] areas = Array.Empty<Area>();
+            // 隠す理由と、値の根拠。読む人のためだけの欄で、コードは使わない。
+            public string reason;
+        }
+
         // Rect を使わないのは、JsonUtility が、x、y、width、height で書いた Rect を読み込まず、空のままにするため。
         [Serializable]
         public sealed class Area
@@ -822,7 +841,7 @@ namespace SrdCompanion
             return string.Join("/", names);
         }
 
-        static Transform Find(Transform root, string name)
+        internal static Transform Find(Transform root, string name)
         {
             if (root.name == name)
             {

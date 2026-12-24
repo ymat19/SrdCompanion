@@ -272,6 +272,9 @@ namespace SrdCompanion.Editor
             Set(footGrounding, ("grounding", grounding));
             Set(avatar.AddComponent<GroundingAfterIk>(), ("grounding", grounding));
             UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, footGrounding.Setup);
+            var foldedOutline = avatar.AddComponent<FoldedOutline>();
+            Set(foldedOutline, ("profile", settings.Profile));
+            UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, foldedOutline.Setup);
             var floorSpring = avatar.AddComponent<FloorSpringCollider>();
             Set(floorSpring, ("propGrounding", propGrounding));
             UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, floorSpring.Setup);
