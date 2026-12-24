@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.Linq;
 using UnityEngine;
+using UnityEngine.Animations;
 
 namespace SrdCompanion
 {
@@ -80,6 +81,10 @@ namespace SrdCompanion
 
         Transform root;
         Transform hips;
+        // Hips か、その下の骨に ParentConstraint で付く持ち物（本、ゲーム機、缶、スマートフォン、お菓子と器）。親を先に並べる。ParentConstraint は
+        // LateUpdate より前に解かれるので、ここで Hips だけを動かすと、持ち物が元の高さに残り、手から離れる。
+        ParentConstraint[] carried = System.Array.Empty<ParentConstraint>();
+        Vector3[] carriedPositions = System.Array.Empty<Vector3>();
         float loopDrop;
         SkinnedMeshRenderer[] shoes = System.Array.Empty<SkinnedMeshRenderer>();
         SkinnedMeshRenderer[] socks = System.Array.Empty<SkinnedMeshRenderer>();
@@ -128,6 +133,9 @@ namespace SrdCompanion
             var animator = avatar.GetComponent<Animator>();
             root = avatar.transform;
             hips = animator.GetBoneTransform(HumanBodyBones.Hips);
+            carried = avatar.GetComponentsInChildren<ParentConstraint>(true).Where(c => !c.transform.IsChildOf(hips)
+                && Enumerable.Range(0, c.sourceCount).Any(i => c.GetSource(i).sourceTransform is { } source && source.IsChildOf(hips))).ToArray();
+            carriedPositions = new Vector3[carried.Length];
             var footBones = FootBones(animator);
             var legBones = new[] { HumanBodyBones.LeftUpperLeg, HumanBodyBones.RightUpperLeg, HumanBodyBones.LeftLowerLeg, HumanBodyBones.RightLowerLeg }
                 .Select(animator.GetBoneTransform).Where(b => b != null).ToHashSet();
@@ -389,26 +397,49 @@ namespace SrdCompanion
             // 膝と脛の頂点が床に入った（0.137 m）。
             var prop = propGrounding != null && loopDrop > 0f ? propGrounding.HipsMode * Mathf.Clamp01(propGrounding.Lowered / root.lossyScale.y / loopDrop) : 0f;
             Transition = changing && lyingWeight <= 0f && prop <= 0f;
+            var seated = false;
             var target = Deficit * (1f - Mathf.Max(prop, Transition ? 1f : 0f));
-            // 椅子、ベッド、クッションに座る姿勢は、体の高さを座面に合わせてあるので、下げない。
+            // 椅子、ベッド、クッションに座る姿勢は、体の高さを座面に合わせてあるので、下げない。その出入りで立っている間は下げる。work では、
+            // 座っている間も腰の高さが立つ姿勢とほぼ同じなので、腰ではなく、足が床から離れた高さで見分ける。
             if (sole > 0f && Deficit <= 0f && activity != null && activity.Ready)
             {
-                var onFloor = 1f;
-                foreach (var (a, w) in activity.Weights) if (a.seated || a.lying || a.loopDrop > 0f || a.placement is { bed: { enabled: true } }) onFloor -= w;
-                target = -Mathf.Min(sole, legLowest - Floor) * Mathf.Clamp01(onFloor);
+                var gap = legLowest - Floor;
+                var (onFloor, onSeat) = (1f, 0f);
+                foreach (var (a, w) in activity.Weights)
+                {
+                    if (!a.seated && !a.lying && a.loopDrop <= 0f && a.placement is not { bed: { enabled: true } }) continue;
+                    onFloor -= w;
+                    // 寝る間は、ベッドの面が床になり、足が床に近いままなので、ベッドへ上がった割合で減らす。
+                    onSeat += w * (a.lying && placement != null ? 1f - Mathf.Clamp01(placement.AppliedLift / a.placement.lift) : 1f);
+                }
+                seated = onSeat > 0f;
+                target = -Mathf.Min(sole, gap) * Mathf.Clamp01(onFloor) - Mathf.Clamp(2f * sole - gap, 0f, gap) * Mathf.Clamp01(onSeat);
             }
-            HipsLift = lyingWeight > 0f ? target : Mathf.MoveTowards(HipsLift, target, 0.6f * Time.deltaTime / root.lossyScale.y);
+            var step = Time.deltaTime / root.lossyScale.y;
+            // 座る動きと立ち上がる動きでは、足が一瞬だけ床の近くを通る。0.6 m/秒のまま下げると、体が 1 フレームだけ 2 cm 沈んで戻る。
+            var lowest = seated ? Mathf.Min(HipsLift, 0f) - 0.15f * step : float.NegativeInfinity;
+            HipsLift = lyingWeight > 0f ? target : Mathf.Max(lowest, Mathf.MoveTowards(HipsLift, target, 0.6f * step));
             FootMode = lyingWeight <= 0f && Floor - legLowest - HipsLift > 0.0005f ? 1f : 0f;
             AfterIkLift = 0f;
-            if (HipsLift != 0f) hips.position += root.TransformVector(Vector3.up * HipsLift);
+            if (HipsLift != 0f) MoveHips(HipsLift);
+        }
+
+        void MoveHips(float lift)
+        {
+            var move = root.TransformVector(Vector3.up * lift);
+            hips.position += move;
+            for (var i = 0; i < carried.Length; i++) carriedPositions[i] = carried[i].transform.position;
+            for (var i = 0; i < carried.Length; i++)
+                // 止まっている ParentConstraint は、次のフレームに位置を書き直さないので、動かすとずれが積み重なる。
+                carried[i].transform.position = carriedPositions[i] + (carried[i].isActiveAndEnabled && carried[i].constraintActive ? move * carried[i].weight : Vector3.zero);
         }
 
         // IK を解いたあとの確認（GroundingAfterIk が呼ぶ）。足の IK で床に上げたあとでも、膝を曲げると膝の頂点が下がることがある
-        // （sleep から work の遷移の試作で、床より 0.033 m 下）。アクティビティが替わる遷移の間だけ、靴と脚の頂点をもう一度測り、
-        // まだ床に入る分だけ Hips を上げる。phone の Outro と sleep には使わない（使うと 1 フレームの変化が 0.077 m と 0.062 m に悪化した）。
+        // （sleep から work の遷移の試作で、床より 0.033 m 下）。アクティビティが替わる遷移の間と、足の IK で持ち上げている間だけ、靴と脚の
+        // 頂点をもう一度測り、まだ床に入る分だけ Hips を上げる。sleep には使わない（使うと 1 フレームの変化が 0.062 m に悪化した）。
         public void AfterIk()
         {
-            if (hips == null || !Transition) return;
+            if (hips == null || !Transition && FootMode <= 0f) return;
             var started = System.Diagnostics.Stopwatch.GetTimestamp();
             var lowest = float.PositiveInfinity;
             var (left, right) = (float.PositiveInfinity, float.PositiveInfinity);
@@ -421,7 +452,7 @@ namespace SrdCompanion
                 lowest = Mathf.Min(lowest, part.Lowest);
             }
             AfterIkLift = Mathf.Max(0f, Floor - lowest);
-            if (AfterIkLift > 0f) hips.position += root.TransformVector(Vector3.up * AfterIkLift);
+            if (AfterIkLift > 0f) MoveHips(AfterIkLift);
             var after = (System.Diagnostics.Stopwatch.GetTimestamp() - started) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
             if (tracking)
             {

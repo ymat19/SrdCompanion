@@ -2309,5 +2309,10 @@
       "renderQueueOffset": 0,
       "reason": "メガネのレンズ。アルファ 0.055 の半透明で、深度を書くと、奥の目と髪を隠すので、ZWrite の無い Transparent にする（renderQueue 3000 のまま）。"
     }
+  ],
+  "nearestLayerNodes": [
+    "socks",
+    "socks_white",
+    "socks_black"
   ]
 }

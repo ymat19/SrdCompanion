@@ -610,6 +610,9 @@ namespace SrdCompanion
             public float weight;
         }
 
+        // 自分に重なったときに、いちばん手前の 1 枚だけを描く、半透明の服の Renderer の名前（NearestLayer.shader）。
+        public string[] nearestLayerNodes = Array.Empty<string>();
+
         // マテリアルごとの MToon の Render Mode と renderQueue のオフセット。読み込んだあとに、MToon の公式の
         // Utils.GetMToonParametersFromMaterial と SetMToonParametersToMaterial で当てる。
         public MaterialMode[] materials = Array.Empty<MaterialMode>();
@@ -645,6 +648,7 @@ namespace SrdCompanion
         {
             AddFaces(avatar);
             ApplyMaterials(avatar);
+            AddNearestLayers(avatar);
             if (jacket.meshes.Length > 0) JacketWeights.Fit(avatar, jacket);
             foreach (var hidden in hiddenNodes)
             {
@@ -690,6 +694,29 @@ namespace SrdCompanion
                     MToon.Utils.SetMToonParametersToMaterial(material, parameters);
                     Debug.Log($"[AvatarProfile] {material.name}: {setting.renderMode} renderQueue={material.renderQueue} _ZWrite={material.GetInt("_ZWrite")} keywords={string.Join(",", material.shaderKeywords)}");
                 }
+            }
+        }
+
+        void AddNearestLayers(GameObject avatar)
+        {
+            if (nearestLayerNodes.Length == 0) return;
+            var shader = Shader.Find("SrdCompanion/NearestLayer");
+            if (shader == null)
+            {
+                Debug.LogWarning("[AvatarProfile] SrdCompanion/NearestLayer のシェーダーが無い");
+                return;
+            }
+            var layer = new Material(shader);
+            foreach (var name in nearestLayerNodes)
+            {
+                var node = Find(avatar.transform, name);
+                if (node == null || !node.TryGetComponent<Renderer>(out var renderer))
+                {
+                    Debug.LogWarning($"[AvatarProfile] 手前の 1 枚だけを描く Renderer {name} が見つからない");
+                    continue;
+                }
+                // サブメッシュの数より多いマテリアルは、最後のサブメッシュをもう一度描く（Unity の Renderer.materials の仕様）。
+                renderer.sharedMaterials = renderer.sharedMaterials.Append(layer).ToArray();
             }
         }
 
