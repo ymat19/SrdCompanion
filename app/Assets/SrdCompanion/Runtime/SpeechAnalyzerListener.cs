@@ -242,7 +242,8 @@ namespace SrdCompanion
         bool replyPlaying => sound != Sound.None;
         bool audioOutputStopped;
         // マイクの操作のために、出力をわざと止めている間は true。
-        public bool AudioOutputPaused => audioOutputStopped;
+        // 割り込みを保留して返答を一時停止している間も含む。
+        public bool AudioOutputPaused => audioOutputStopped || holdingReply;
 
         // VAD が発話区間の中にある。
         public bool UserSpeaking => vadStartPosition != null;
@@ -671,7 +672,9 @@ namespace SrdCompanion
 
         // 返答の再生を AudioListener.pause で止める。AudioSource.Pause は使わない。ChatdollKit の SpeechController.Say は、
         // AudioSource.isPlaying の間だけ次の文を待つ（SpeechController.cs の while ループ）ので、isPlaying が false になる
-        // AudioSource.Pause だと、止めている間に次の文を鳴らし始める。AudioListener.pause は isPlaying を true のままにする。
+        // AudioSource.Pause だと、止めている間に次の文を鳴らし始める。AudioListener.pause は、
+        // Say が使う PlayOneShot で鳴らした音の isPlaying を true のままにする。Play で鳴らした音では false になる（Unity 6000.3.30f1 の
+        // エディターで測定）ので、返答を Play で鳴らす実装に変えると、この方法は使えない。
         void HoldReply(int length, float elapsed)
         {
             holdingReply = true;
