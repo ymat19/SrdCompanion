@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
 using ChatdollKit;
@@ -1869,14 +1870,27 @@ namespace SrdCompanion.Editor
         static ElfInfo AddElfInfo(CompanionScreen screen, AvatarRoutine routine)
         {
             var source = AssetDatabase.LoadAssetAtPath<Font>(InfoFontPath) ?? throw new InvalidOperationException($"字幕の書体 {InfoFontPath} を読めない");
-            // 返答にどの漢字が来るかは決まっていないので、アトラスに無い字は、実行時に足す（Dynamic）。毎回使う字は、先に入れておく。
-            var font = TMP_FontAsset.CreateFontAsset(source, 64, 6, UnityEngine.TextCore.LowLevel.GlyphRenderMode.SDFAA, 2048, 2048);
-            AssetDatabase.CreateAsset(font, $"{GeneratedDirectory}/ElfInfoFont.asset");
-            Set(font, ("m_ClearDynamicDataOnBuild", false));
-            var common = string.Concat(Enumerable.Range(0x20, 0x5f).Concat(Enumerable.Range(0x3041, 0x56)).Concat(Enumerable.Range(0x30a1, 0x5a)).Select(c => (char)c)) + "ー、。！？「」…・年月日火水木金土集中休憩長一時停止";
-            if (!font.TryAddCharacters(common, out var missing)) throw new InvalidOperationException($"字幕の書体に「{missing}」が無い");
-            foreach (var texture in font.atlasTextures) AssetDatabase.AddObjectToAsset(texture, font);
-            AssetDatabase.AddObjectToAsset(font.material, font);
+            // 字を実行時に足すと、その間、描画が止まる。JIS の記号、かな、第 1 水準の漢字は先に入れ、それ以外の字だけを、実行時に足す（rare）。
+            TMP_FontAsset InfoFont(string name, int atlasSize, string characters)
+            {
+                var asset = TMP_FontAsset.CreateFontAsset(source, 56, 6, UnityEngine.TextCore.LowLevel.GlyphRenderMode.SDFAA, atlasSize, atlasSize);
+                AssetDatabase.CreateAsset(asset, $"{GeneratedDirectory}/{name}.asset");
+                // JIS の記号には、この書体に無い字がある。
+                if (!asset.TryAddCharacters(characters, out var missing) && missing.Any(char.IsLetter)) throw new InvalidOperationException($"字幕の書体に「{missing}」が無い");
+                foreach (var texture in asset.atlasTextures) AssetDatabase.AddObjectToAsset(texture, asset);
+                AssetDatabase.AddObjectToAsset(asset.material, asset);
+                return asset;
+            }
+            var jis = System.Text.Encoding.GetEncoding("euc-jp");
+            var common = string.Concat(Enumerable.Range(1, 47).Where(row => row <= 5 || row >= 16)
+                .SelectMany(row => Enumerable.Range(1, 94).Select(cell => jis.GetString(new[] { (byte)(0xa0 + row), (byte)(0xa0 + cell) })))
+                .Where(c => c.Length == 1 && c[0] > 0x7f && c[0] != '\ufffd')) + string.Concat(Enumerable.Range(0x20, 0x5f).Select(c => (char)c));
+            var font = InfoFont("ElfInfoFont", 4096, common);
+            if (font.atlasTextures.Length != 1) throw new InvalidOperationException("字幕の書体が 1 枚のアトラスに収まらない");
+            font.fallbackFontAssetTable = new List<TMP_FontAsset> { InfoFont("ElfInfoFontRare", 1024, " ") };
+            font.atlasPopulationMode = AtlasPopulationMode.Static;
+            // 字を足さないアトラスは、CPU 側のメモリに複製を残さない。
+            Set(font.atlasTexture, ("m_IsReadable", false));
             // 明るい空の前でも読めるよう、時計の文字に、TextMesh Pro の Underlay で暗い影を付ける。
             var shadowed = new Material(font.material) { name = "ElfInfoClock" };
             shadowed.EnableKeyword(ShaderUtilities.Keyword_Underlay);
@@ -1931,7 +1945,8 @@ namespace SrdCompanion.Editor
             var time = Label("Time", clock, new Vector3(-0.455f, -0.125f, 0f), 0.15f, TextAlignmentOptions.Left, new Vector2(0.5f, 0.2f), shadowed);
             var timer = Group("Timer", clock, new Vector3(0.32f, -0.135f, 0f));
             var disc = Shape("Disc", timer, 0);
-            var ring = Shape("Ring", timer, 1);
+            var track = Shape("Track", timer, 1);
+            var ring = Shape("Ring", timer, 2);
             var cycle = Label("Cycle", timer, new Vector3(0f, 0.062f, 0f), 0.036f, TextAlignmentOptions.Center, new Vector2(0.2f, 0.05f), font.material);
             var left = Label("Left", timer, Vector3.zero, 0.072f, TextAlignmentOptions.Center, new Vector2(0.24f, 0.09f), font.material);
             var phase = Label("Phase", timer, new Vector3(0f, -0.062f, 0f), 0.036f, TextAlignmentOptions.Center, new Vector2(0.2f, 0.05f), font.material);
@@ -1950,7 +1965,7 @@ namespace SrdCompanion.Editor
             root.SetActive(false);
             var info = root.AddComponent<ElfInfo>();
             Set(info, ("screen", screen), ("routine", routine), ("clockRoot", clock), ("date", date), ("time", time), ("timerRoot", timer.gameObject),
-                ("timerCycle", cycle), ("timerLeft", left), ("timerPhase", phase), ("timerDisc", disc), ("timerRing", ring),
+                ("timerCycle", cycle), ("timerLeft", left), ("timerPhase", phase), ("timerDisc", disc), ("timerTrack", track), ("timerRing", ring),
                 ("captionRoot", caption), ("captionText", text), ("captionPill", pill));
             return info;
         }

@@ -999,6 +999,7 @@ namespace SrdCompanion
                 info.Place(watcher.position, presence.TransformPoint(boxMin), presence.TransformPoint(new Vector3(boxMax.x, boxMin.y, boxMin.z)),
                     presence.TransformPoint(new Vector3(boxMin.x, boxMax.y, boxMax.z)), front, Seated,
                     new Plane(frame * Vector3.back, frame * roomMax), new Plane(frame * Vector3.up, frame * roomMin));
+                info.FaceTimer((srdCameras.LeftEyeCamera.transform.position + srdCameras.RightEyeCamera.transform.position) / 2f);
             }
         }
 

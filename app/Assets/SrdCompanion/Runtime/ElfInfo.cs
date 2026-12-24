@@ -1,5 +1,7 @@
 using System.Collections.Generic;
+using System.Text;
 using TMPro;
+using UniBudouX;
 using UnityEngine;
 
 namespace SrdCompanion
@@ -22,6 +24,7 @@ namespace SrdCompanion
         const float WallMargin = 0.1f;
         // 字幕を、箱の手前の面からずらす長さ（世界の m）。
         const float FrontMargin = 0.01f;
+        const float RingInner = 0.112f, RingOuter = 0.125f;
         const float FadeSeconds = 0.25f;
         // 声が終わってから、字幕を消すまでの秒数。
         const float HoldSeconds = 2.5f;
@@ -38,7 +41,7 @@ namespace SrdCompanion
         [SerializeField] TextMeshPro date, time;
         [SerializeField] GameObject timerRoot;
         [SerializeField] TextMeshPro timerCycle, timerLeft, timerPhase;
-        [SerializeField] MeshFilter timerDisc, timerRing;
+        [SerializeField] MeshFilter timerDisc, timerTrack, timerRing;
         [SerializeField] Transform captionRoot;
         [SerializeField] TextMeshPro captionText;
         [SerializeField] SpriteRenderer captionPill;
@@ -47,6 +50,8 @@ namespace SrdCompanion
         int ringShown = -1;
         (int id, CompanionScreen.CaptionKind kind, string text) shown;
         bool hearing;
+        // captionText には、改行を足した文が入る。
+        string captionSource;
         float shownAt, activeAt = float.NegativeInfinity, alpha;
         Renderer[] captionRenderers = System.Array.Empty<Renderer>();
 
@@ -70,32 +75,48 @@ namespace SrdCompanion
             PlayerPrefs.SetInt(key, value ? 1 : 0);
             PlayerPrefs.Save();
             Apply();
+            if (key == CaptionKey) StartCaption();
             Debug.Log($"[ElfInfo] 時計 {ClockOn}、字幕 {CaptionOn}");
         }
 
         void Awake()
         {
-            foreach (var label in new[] { date, time, timerCycle, timerLeft, timerPhase }) label.OnPreRenderText += Bend;
-            timerDisc.mesh = Ring(0f, 0.125f, 1f, new Color(0f, 0f, 0f, 0.5f));
+            foreach (var label in new[] { date, time }) label.OnPreRenderText += Bend;
+            timerRoot.transform.localPosition = OnArc(timerRoot.transform.localPosition);
+            timerDisc.mesh = Ring(0f, RingOuter, 1f, new Color(0f, 0f, 0f, 0.5f));
+            timerTrack.mesh = Ring(RingInner, RingOuter, 1f, new Color(1f, 1f, 1f, 0.25f));
             timerRing.mesh = new Mesh();
-            // 面を越えて平らに描いた足（SrdFrontView）に、字幕の文字が隠れないようにする。TMP_Text.isOverlay は、TextMeshPro（3D）では ZTest を
-            // 変えない。シェーダーが宣言していないプロパティで、アセットに保存できないので、ここで設定する。
-            foreach (var material in new[] { captionText.fontSharedMaterial, captionPill.sharedMaterial })
-                material.SetInt(ShaderUtilities.ShaderTag_ZTestMode, (int)UnityEngine.Rendering.CompareFunction.Always);
+            // UniBudouX は、最初の呼び出しでモデルを読み込む。最初の字幕を出すときに描画が止まらないよう、接続したときに済ませる。
+            Parser.Parse("字幕");
             Apply();
         }
 
         void Apply()
         {
             clockRoot.gameObject.SetActive(ClockOn);
-            if (!CaptionOn) captionRoot.gameObject.SetActive(false);
         }
 
-        void OnDisable()
+        void OnEnable() => StartCaption();
+
+        void OnDisable() => captionRoot.gameObject.SetActive(false);
+
+        // 接続したときと、字幕を付けたときに、それより前に終わった文を出さない。
+        void StartCaption()
         {
-            (activeAt, alpha) = (float.NegativeInfinity, 0f);
+            (activeAt, alpha, hearing) = (float.NegativeInfinity, 0f, false);
             captionRoot.gameObject.SetActive(false);
+            var caption = screen.CurrentCaption();
+            shown = Continues(caption) ? default : (caption.Id, caption.Kind, caption.Text);
         }
+
+        // 利用者の発言は返答を待つ間、返答の文は声が鳴り終わるまで続く。自分から話す返答を待つ間も Phase は Speaking になるので、
+        // Phase だけで判断すると、終わった返答が残る。
+        bool Continues(CompanionScreen.Caption caption) => caption.Kind switch
+        {
+            CompanionScreen.CaptionKind.User => screen.State.Current == CompanionState.Phase.Thinking,
+            CompanionScreen.CaptionKind.Avatar => caption.Progress < 1f && (caption.Progress > 0f || screen.State.Current == CompanionState.Phase.Speaking),
+            _ => false,
+        };
 
         void Update()
         {
@@ -129,7 +150,7 @@ namespace SrdCompanion
             if (step == ringShown) return;
             ringShown = step;
             Destroy(timerRing.sharedMesh);
-            timerRing.sharedMesh = Ring(0.112f, 0.125f, step / 360f, Color.white);
+            timerRing.sharedMesh = Ring(RingInner, RingOuter, step / 360f, Color.white);
         }
 
         void UpdateCaption()
@@ -142,13 +163,13 @@ namespace SrdCompanion
             {
                 // エラーの文が消えると、CurrentCaption が、もう出した返答に戻る。
                 var again = !isHearing && shown.kind == CompanionScreen.CaptionKind.Silent && next.Id == shown.id;
-                var changed = !again && (isHearing ? caption.Text != captionText.text : !string.IsNullOrEmpty(caption.Text));
+                var changed = !again && (isHearing ? caption.Text != captionSource : !string.IsNullOrEmpty(caption.Text));
                 if (!isHearing) shown = next;
                 hearing = isHearing;
                 if (changed) SetText(caption);
                 activeAt = again ? float.NegativeInfinity : Time.time;
             }
-            else if (!hearing && (caption.Progress is > 0f and < 1f || screen.State.Current is CompanionState.Phase.Thinking or CompanionState.Phase.Speaking) && !float.IsNegativeInfinity(activeAt)) activeAt = Time.time;
+            else if (!hearing && Time.time - activeAt < HoldSeconds && Continues(caption)) activeAt = Time.time;
 
             var silent = shown.kind == CompanionScreen.CaptionKind.Silent;
             var length = captionText.textInfo.characterCount;
@@ -167,7 +188,7 @@ namespace SrdCompanion
                 var reached = silent ? (Time.time - shownAt) * SilentCharactersPerSecond : caption.Progress * length;
                 for (page = 1; page < pages && captionText.textInfo.pageInfo[page - 1].lastCharacterIndex < reached;) page++;
             }
-            if (page != captionText.pageToDisplay) ShowPage(page);
+            if (visible && page != captionText.pageToDisplay) ShowPage(page);
         }
 
         void SetText(CompanionScreen.Caption caption)
@@ -176,12 +197,39 @@ namespace SrdCompanion
             captionRoot.gameObject.SetActive(true);
             captionText.color = caption.Kind is CompanionScreen.CaptionKind.Hearing or CompanionScreen.CaptionKind.User ? UserColor : Color.white;
             captionText.alpha = alpha;
-            captionText.text = caption.Text;
+            captionSource = caption.Text;
+            captionText.text = BreakLines(caption.Text);
             captionText.pageToDisplay = 1;
             captionText.ForceMeshUpdate();
-            // 文字が 1 枚のアトラスに収まらないと、TextMesh Pro が子に描く物を足す。
+            // フォールバックの書体の字は、TextMesh Pro が、子に足した別の Renderer とマテリアルで描く。
             captionRenderers = captionRoot.GetComponentsInChildren<Renderer>(true);
+            // 面を越えて平らに描いた足（SrdFrontView）に、字幕の文字が隠れないようにする。TMP_Text.isOverlay は、TextMeshPro（3D）では ZTest を
+            // 変えない。シェーダーが宣言していないプロパティで、アセットに保存できないので、ここで設定する。
+            foreach (var part in captionRenderers)
+                if (part.sharedMaterial != null) part.sharedMaterial.SetInt(ShaderUtilities.ShaderTag_ZTestMode, (int)UnityEngine.Rendering.CompareFunction.Always);
             ShowPage(1);
+        }
+
+        // 文節の間で改行する。TextMesh Pro の改行は、日本語では禁則だけを見て、単語の途中でも折り返す。
+        string BreakLines(string text)
+        {
+            if (string.IsNullOrEmpty(text)) return text;
+            var width = captionText.rectTransform.rect.width;
+            var (lines, used) = (new StringBuilder(), 0f);
+            foreach (var chunk in Parser.Parse(text))
+            {
+                var length = captionText.GetPreferredValues(chunk).x;
+                // BudouX は、絵文字などのサロゲートペアの間でも分ける。
+                if (used > 0f && used + length > width && !char.IsLowSurrogate(chunk[0]))
+                {
+                    lines.Append('\n');
+                    used = 0f;
+                }
+                lines.Append(chunk);
+                // 1 行に収まらない文節は、TextMesh Pro が折り返す。
+                used = (used + length) % width;
+            }
+            return lines.ToString();
         }
 
         // 地の大きさを、そのページの行に合わせる。
@@ -232,12 +280,19 @@ namespace SrdCompanion
             captionRoot.localScale = new Vector3(Vector3.Distance(left, right), up.magnitude / (2f * Half * panelHeight), 1f);
         }
 
+        // タイマーの円を、頭の位置へ向ける。弧に沿わせると、頭を横へ動かしたときに、細長い楕円に見える。置く場所は変えないので、奥行きは残る。
+        public void FaceTimer(Vector3 viewer)
+        {
+            var timer = timerRoot.transform;
+            timer.rotation = Quaternion.LookRotation(timer.position - viewer, clockRoot.up);
+        }
+
         // 時計の面の点を、アバターを囲む弧の上へ移す。
         static Vector3 OnArc(Vector3 p) => new Vector3(ArcRadius * Mathf.Sin(p.x / ArcRadius), p.y, p.z - ArcRadius * (1f - Mathf.Cos(p.x / ArcRadius)));
 
         void Bend(TMP_TextInfo info)
         {
-            var offset = info.textComponent.transform.localPosition + (info.textComponent.transform.parent == clockRoot ? Vector3.zero : timerRoot.transform.localPosition);
+            var offset = info.textComponent.transform.localPosition;
             for (var m = 0; m < info.materialCount; m++)
             {
                 var vertices = info.meshInfo[m].vertices;
@@ -246,7 +301,7 @@ namespace SrdCompanion
         }
 
         // 12 時から時計回りに share だけ進んだ輪。UI の Image（Filled）は Canvas が要り、SrdFrontView が描く物を選ぶ Renderer にならないので使わない。
-        Mesh Ring(float inner, float outer, float share, Color color)
+        static Mesh Ring(float inner, float outer, float share, Color color)
         {
             const int Segments = 96;
             // 縁を、この幅で透明にして、ギザギザを消す（iPad は MSAA を使わない）。
@@ -255,14 +310,13 @@ namespace SrdCompanion
             var clear = new Color(color.r, color.g, color.b, 0f);
             var colors = new[] { inner > 0f ? clear : color, color, color, clear };
             var count = Mathf.Max(1, Mathf.CeilToInt(Segments * share));
-            var offset = timerRoot.transform.localPosition;
             var (vertices, tints, triangles) = (new List<Vector3>(), new List<Color>(), new List<int>());
             for (var i = 0; i <= count; i++)
             {
                 var angle = 2f * Mathf.PI * share * i / count;
                 for (var r = 0; r < radii.Length; r++)
                 {
-                    vertices.Add(OnArc(new Vector3(Mathf.Sin(angle), Mathf.Cos(angle)) * radii[r] + offset) - offset);
+                    vertices.Add(new Vector3(Mathf.Sin(angle), Mathf.Cos(angle)) * radii[r]);
                     tints.Add(colors[r]);
                     if (i == count || r == radii.Length - 1) continue;
                     var v = i * radii.Length + r;

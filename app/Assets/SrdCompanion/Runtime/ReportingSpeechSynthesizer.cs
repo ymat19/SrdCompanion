@@ -90,7 +90,6 @@ namespace SrdCompanion
         protected override async UniTask<AudioClip> DownloadAudioClipAsync(string text, Dictionary<string, object> parameters, CancellationToken token)
         {
             var clip = await RequestAsync(text, parameters, VoiceId, token);
-            if (clip != null) screen.NoteClipReady(text, clip.length);
             if (clip == null && !token.IsCancellationRequested && !string.IsNullOrWhiteSpace(text))
             {
                 screen.State.RaiseError("声を作れませんでした。返事は文字で表示しています。", "POST /synthesize が失敗した（理由はログの Error occured while processing AIAvatarKit text-to-speech）", keepsReply: true);

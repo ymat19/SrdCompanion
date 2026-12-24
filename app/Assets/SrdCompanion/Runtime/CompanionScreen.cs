@@ -192,6 +192,15 @@ namespace SrdCompanion
                 ApplySoundOff();
                 previousSayStart?.Invoke(voice, token);
             };
+            // ReportingSpeechSynthesizer の DownloadAudioClipAsync で受けないのは、ChatdollKit が 2 文目から先の音声を、前の文が鳴っている間に
+            // 取得し、鳴らすときはキャッシュから返すため。SpeechController.Say は、文を鳴らす直前にも、この関数を呼ぶ。
+            var synthesize = speech.SpeechSynthesizerFunc;
+            speech.SpeechSynthesizerFunc = async (text, parameters, token) =>
+            {
+                var clip = await synthesize(text, parameters, token);
+                if (clip != null) NoteClipReady(text, clip.length);
+                return clip;
+            };
             State.Changed += Render;
             listener.NativeEventReceived += Receive;
             // Item 84: 返答を止めたら、聞いた範囲と取り消した発言を、次の要求の metadata でバックエンドに知らせる。
@@ -344,10 +353,10 @@ namespace SrdCompanion
             State.AddAvatarSentence(text);
         }
 
-        // ReportingSpeechSynthesizer が文の音声を作れたときに呼ぶ。長い文のページを、音声の長さで切り替える。
+        // 文の音声を取得したときに呼ぶ。長い文のページを、音声の長さで切り替える。同じ文が後にもあると、鳴っている間に先読みでも呼ばれる。
         public void NoteClipReady(string text, float seconds)
         {
-            if (!captionIsAvatar || text != captionSource) return;
+            if (!captionIsAvatar || text != captionSource || captionClipLength > 0f) return;
             captionClipLength = seconds;
             captionClipStartedAt = Time.time;
         }

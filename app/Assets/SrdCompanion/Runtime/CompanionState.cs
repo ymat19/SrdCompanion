@@ -33,7 +33,7 @@ namespace SrdCompanion
         // 最後の失敗の、内部の詳しい文。RaiseError が、同じ失敗を 2 回知らせないよう比べるためにだけ使い、ログには出さない。
         // 利用者には ErrorMessage の短い文を画面に出す。
         public string LastError { get; private set; }
-        // 利用者に読ませる最後の失敗の短い文。画面の字幕の中に、利用者の次の発言まで出す。
+        // 利用者に読ませる最後の失敗の短い文。画面の字幕の中に、利用者の次の発言か、アバターの次の返答まで出す。
         public string ErrorMessage { get; private set; }
         bool errorShownThisTurn;
         // 確認用の値（マイクの許可、音量、エンジン、ELF-MN1 の接続など）。名前ごとに最新の値だけを持ち、CompanionScreen が
@@ -111,9 +111,14 @@ namespace SrdCompanion
         public void AddUserMessage(string text)
         {
             Conversation.Add(new Message { Speaker = Speaker.User, Text = text });
+            ClearError();
+            Changed?.Invoke();
+        }
+
+        void ClearError()
+        {
             errorShownThisTurn = false;
             ErrorMessage = null;
-            Changed?.Invoke();
         }
 
         // 返答は文ごとに届くので、利用者の発言のあとの最初の文で新しい吹き出しを作り、続きはそこに足す。
@@ -124,10 +129,14 @@ namespace SrdCompanion
         public void BeginAvatarMessage()
         {
             beginNewAvatarMessage = true;
+            ClearError();
+            Changed?.Invoke();
         }
 
         public void AddAvatarSentence(string text)
         {
+            // 声の失敗（ErrorKeepsReply）を残すのは、文の合成の失敗が、その文がここに届く前に来ることがあるため。
+            if (!ErrorKeepsReply) ErrorMessage = null;
             var last = Conversation.Count > 0 ? Conversation[^1] : null;
             if (last != null && last.Speaker == Speaker.Avatar && !beginNewAvatarMessage)
             {
