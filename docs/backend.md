@@ -35,7 +35,7 @@ flowchart LR
 | [backend/character.md](../backend/character.md) | キャラクター定義。api がシステムプロンプトとして relay に渡す |
 | [backend/face_emotions.json](../backend/face_emotions.json) | アバターに固有の表情 [face:名前] と、Aniwaffle の感情タグとの対応表。VRM の標準プリセット（Joy、Sorrow、Angry）の対応は、server.py に定義している |
 | [backend/relay.py](../backend/relay.py) | relay。OpenAI 互換のエンドポイント POST /v1/chat/completions で要求を受け、Claude Code の返答をトークン単位でストリーミングする |
-| [backend/diary.py](../backend/diary.py)、[backend/diary.md](../backend/diary.md) | 日記の生成と保存、日記を書かせるプロンプト。relay が使う（「日記」） |
+| [backend/diary.py](../backend/diary.py)、[backend/diary.md](../backend/diary.md)、[backend/diary_check.md](../backend/diary_check.md) | 日記の生成と保存、日記を書かせるプロンプト、会話と照らすプロンプト。relay が使う（「日記」） |
 | [backend/compose.yaml](../backend/compose.yaml) | 2 サービスとボリュームの定義。ホストの deploy.sh がこれを実行する |
 | [backend/logging.json](../backend/logging.json) | uvicorn のログの書式。api と relay のログの各行に、タイムゾーン付きの時刻を付ける |
 | [backend/sentry_setup.py](../backend/sentry_setup.py) | api と relay が起動時に呼び出す、Sentry の Python SDK の初期化処理 |
@@ -524,9 +524,10 @@ OpenCode の `docs/`、`scripts/`、skills、`memory/projects/` は作らない�
 
 | 項目 | 動作 |
 |---|---|
-| 書く日 | 過去 7 日のうち、会話があって、日記がまだ無い日。アプリを開いただけの日と、キャラが話しかけて返事が無かった日は書かない |
-| 書く時点 | 日付が変わってから、約 1 時間以内。返答を生成している間は始めない |
-| 内容 | 会話で話したことと、それについてのキャラの感想だけを書く。会話に無い出来事は書かせない |
+| 書く日 | 会話があって、日記がまだ無い日。過去 7 日と、最後に書いた日より後の日が対象である。アプリを開いただけの日と、キャラが話しかけて返事が無かった日は書かない |
+| 書く時点 | 日付が変わってから、約 1 時間以内 |
+| 内容 | 会話で話したことと、それについてのキャラの感想だけを書く。会話に無い出来事、会話より強めた程度、キャラが話す以外にした動作は書かせない |
+| 照合 | 書いた日記を、別の呼び出しの Claude が会話と照らす。合わない箇所があれば直させ、直らなければその日の日記は出さず、次の確認で書き直す |
 | 訂正と削除 | 日記の誤りを会話で伝えると、キャラが日記を直す。消すように頼むと消し、同じ日の日記を書き直さない |
 | モデル | opus。合成した会話で比べたところ、sonnet は 21 件中 2 件で、発言した人か出来事の順序を取り違えた。opus は 20 件中 0 件だった |
 

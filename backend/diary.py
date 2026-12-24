@@ -16,16 +16,32 @@ logger = logging.getLogger("uvicorn.error")
 
 # 日本は夏時間が無いので、tzdata の無いイメージでも使える固定のオフセットにする。
 JST = timezone(timedelta(hours=9))
-# さかのぼって書く日数。relay が止まっていた日と、書くのに失敗した日を、次の確認で書く。
+# さかのぼって書く日数。書くのに失敗した日を、次の確認で書く。
 BACKFILL_DAYS = 7
 # 1 日分の会話を Claude に渡す文字数の上限。超えたら、その日の後ろの会話を残す。
 TRANSCRIPT_LIMIT = 200_000
 TIMEOUT_SEC = 5 * 60
+# 会話と照らして直させる回数の上限。超えても誤りが残る日は書かず、次の確認で書き直す。
+REVISIONS = 3
 PROMPT = (Path(__file__).parent / "diary.md").read_text().strip()
+CHECK_PROMPT = (Path(__file__).parent / "diary_check.md").read_text().strip()
+# [face:Joy] と [anim:nod]。身振りの指定を渡すと、キャラがその動作をしたと日記に書く。
+TAG = re.compile(r"\[(?:face|anim):[^\]]*\]")
 SCHEMA = {
     "type": "object",
     "properties": {"title": {"type": "string"}, "body": {"type": "string"}},
     "required": ["title", "body"],
+    "additionalProperties": False,
+}
+CHECK_SCHEMA = {
+    "type": "object",
+    "properties": {"problems": {"type": "array", "items": {
+        "type": "object",
+        "properties": {"quote": {"type": "string"}, "reason": {"type": "string"}},
+        "required": ["quote", "reason"],
+        "additionalProperties": False,
+    }}},
+    "required": ["problems"],
     "additionalProperties": False,
 }
 FILE_NAME = re.compile(r"\d{4}-\d{2}-\d{2}")
@@ -59,7 +75,10 @@ def save(day: date, text: str) -> None:
 
 def pending(today: date) -> list[date]:
     """終わった日のうち、まだ書いていない日を、古い順に返す。"""
-    days = [today - timedelta(days=n) for n in range(BACKFILL_DAYS, 0, -1)]
+    written = [date.fromisoformat(file.stem) for file in directory.glob("*.md") if FILE_NAME.fullmatch(file.stem)]
+    # relay が BACKFILL_DAYS を超えて止まっても、止まる直前の会話を書くため、最後に書いた日の翌日まで戻る。
+    first = min([today - timedelta(days=BACKFILL_DAYS)] + ([max(written) + timedelta(days=1)] if written else []))
+    days = [first + timedelta(days=n) for n in range((today - first).days)]
     return [day for day in days if not path_of(day).exists()]
 
 
@@ -96,17 +115,16 @@ def transcripts(workdir: str, days: Iterable[date], line_of: Callable[[str, obje
     }
 
 
-async def compose(day: date, transcript: str, model: str) -> dict:
-    weekday = "月火水木金土日"[day.weekday()]
+async def ask(system: str, prompt: str, schema: dict, model: str) -> dict:
     # 会話の本文を別の transcript に複製しないよう、保存しない。
     client = ClaudeSDKClient(ClaudeAgentOptions(
-        system_prompt=PROMPT.format(day=f"{day.year}年{day.month}月{day.day}日（{weekday}）"),
+        system_prompt=system,
         model=model,
         setting_sources=[],
         strict_mcp_config=True,
         thinking={"type": "disabled"},
         tools=[],
-        output_format={"type": "json_schema", "schema": SCHEMA},
+        output_format={"type": "json_schema", "schema": schema},
         verbatim_prompts=True,
         cwd=directory,
         extra_args={"no-session-persistence": None},
@@ -114,7 +132,7 @@ async def compose(day: date, transcript: str, model: str) -> dict:
     try:
         async with asyncio.timeout(TIMEOUT_SEC):
             await client.connect()
-            await client.query(f"<conversation>\n{transcript}\n</conversation>")
+            await client.query(prompt)
             async for message in client.receive_response():
                 if isinstance(message, ResultMessage):
                     if message.is_error or not message.structured_output:
@@ -124,6 +142,28 @@ async def compose(day: date, transcript: str, model: str) -> dict:
         raise RuntimeError("no diary: no result")
     finally:
         await asyncio.shield(client.disconnect())
+
+
+async def compose(day: date, transcript: str, model: str) -> tuple[dict, int]:
+    """日記と、会話と照らして直した回数を返す。
+
+    照合は、書いた Claude とは別の呼び出しでする。同じ呼び出しの中で照合させると、文が味気なくなり、誤りも残った。
+    """
+    weekday = "月火水木金土日"[day.weekday()]
+    system = PROMPT.format(day=f"{day.year}年{day.month}月{day.day}日（{weekday}）")
+    conversation = f"<conversation>\n{TAG.sub('', transcript)}\n</conversation>"
+    entry = await ask(system, conversation, SCHEMA, model)
+    for revised in range(REVISIONS + 1):
+        written = f"<diary>\n{entry['title']}\n\n{entry['body']}\n</diary>"
+        problems = (await ask(CHECK_PROMPT, f"{conversation}\n{written}", CHECK_SCHEMA, model))["problems"]
+        if not problems:
+            return entry, revised
+        if revised < REVISIONS:
+            found = "\n".join(f"- 「{p['quote']}」: {p['reason']}" for p in problems)
+            entry = await ask(system, f"{conversation}\n{written}\n<problems>\n{found}\n</problems>\n"
+                              "diary は、あなたが書いた日記です。problems の箇所は会話と合っていません。その箇所を直すか、除いて、日記を書き直してください。",
+                              SCHEMA, model)
+    raise RuntimeError(f"no diary: {len(problems)} problems remain after {REVISIONS} revisions")
 
 
 async def write_pending(workdir: str, model: str, line_of: Callable[[str, object], str]) -> None:
@@ -138,11 +178,12 @@ async def write_pending(workdir: str, model: str, line_of: Callable[[str, object
             continue
         started = time.monotonic()
         try:
-            entry = await compose(day, said[day], model)
+            entry, revised = await compose(day, said[day], model)
         except Exception:
             logger.exception("diary: failed to write %s", day)
             continue
         title = " ".join(entry["title"].split())
         save(day, f"# {title}\n\n{entry['body'].strip()}\n")
         # 日記の文は会話の内容なので、ログには文字数だけを出す。
-        logger.info("diary: wrote %s (%d chars from %d chars, %.1fs)", day, len(entry["body"]), len(said[day]), time.monotonic() - started)
+        logger.info("diary: wrote %s (%d chars from %d chars, %d revisions, %.1fs)",
+                    day, len(entry["body"]), len(said[day]), revised, time.monotonic() - started)
