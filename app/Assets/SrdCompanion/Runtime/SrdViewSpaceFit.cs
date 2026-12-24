@@ -83,7 +83,10 @@ namespace SrdCompanion
         [SerializeField] string[] activityPostures = System.Array.Empty<string>();
 
         [SerializeField] AvatarActivity activity;
-        [SerializeField] ElfInfo info;
+        [SerializeField] CompanionScreen screen;
+        [SerializeField] AvatarRoutine routine;
+        ElfInfo info;
+        ResourceRequest infoRequest;
         // 寝る間とスマホの間に、アバターのルートを動かす（AvatarPlacement）。立っていた姿勢は、動かした分を戻した値にする。
         [SerializeField] AvatarPlacement placement;
 
@@ -189,7 +192,7 @@ namespace SrdCompanion
             arranged = false;
             // 部屋は世界に固定し、マネージャーの子から外してあるので、マネージャーと一緒には無効にならない。
             room.gameObject.SetActive(false);
-            info.gameObject.SetActive(false);
+            ShowInfo();
             if (avatar != null) ArrangeScreen();
         }
 
@@ -911,9 +914,26 @@ namespace SrdCompanion
             fixedRoom.SetPositionAndRotation(Vector3.zero, frame);
             fixedRoom.localScale = Vector3.one;
             var tilesPerMeter = Room.WallpaperTilesAcross / (boxSize.x * wallpaperScale);
-            info.gameObject.SetActive(connected);
+            ShowInfo();
             Room.Fit(watcher, roomMin, roomMax, litMin, litMax, tilesPerMeter);
             if (log) Debug.Log($"[SRD] 部屋を置いた（frame の座標、m）: {roomMin:F3}〜{roomMax:F3}（広げる前 {litMin:F3}〜{litMax:F3}）、余白 {margin:F3}、壁紙 1 枚 {1f / tilesPerMeter:F3} m");
+        }
+
+        void ShowInfo()
+        {
+            if (info != null) info.gameObject.SetActive(connected);
+            else if (connected && infoRequest == null)
+            {
+                infoRequest = ElfInfo.LoadAsync();
+                infoRequest.completed += _ =>
+                {
+                    info = ElfInfo.Create((GameObject)infoRequest.asset, screen, routine);
+                    FrontViews.Info = info;
+                    ShowInfo();
+                    // SrdFrontViews は、接続したときにシーンの Renderer を集める。そのあとに増えた時計を、集め直して含める。
+                    if (connected) FrontViews.Arrange(srdCameras.LeftEyeCamera, srdCameras.RightEyeCamera);
+                };
+            }
         }
 
         Vector3 roomMin, roomMax;
@@ -996,6 +1016,7 @@ namespace SrdCompanion
             {
                 PlaceEyeNear();
                 FrontViews.Place(front, Seated);
+                if (info == null) return;
                 info.Place(watcher.position, presence.TransformPoint(boxMin), presence.TransformPoint(new Vector3(boxMax.x, boxMin.y, boxMin.z)),
                     presence.TransformPoint(new Vector3(boxMin.x, boxMax.y, boxMax.z)), front, Seated,
                     new Plane(frame * Vector3.back, frame * roomMax), new Plane(frame * Vector3.up, frame * roomMin));

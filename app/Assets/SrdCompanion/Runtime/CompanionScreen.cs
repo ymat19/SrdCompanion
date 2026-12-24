@@ -61,7 +61,6 @@ namespace SrdCompanion
         // スピーカーオフを、相槌と一言（Item 94）にも適用する。
         [SerializeField] InterjectionVoice interjections;
         [SerializeField] AmbientAudio ambience;
-        [SerializeField] ElfInfo elfInfo;
         [SerializeField] AIAvatarKitService service;
 
         const string VoicePrefsKey = "SrdCompanion.VoiceId";
@@ -1566,8 +1565,8 @@ namespace SrdCompanion
                 toggle.RegisterValueChangedCallback(e => changed(e.newValue));
                 return toggle;
             }
-            list.Add(Row("時計", elfInfo.ClockOn, on => elfInfo.ClockOn = on));
-            list.Add(Row("字幕", elfInfo.CaptionOn, on => elfInfo.CaptionOn = on));
+            list.Add(Row("時計", ElfInfo.ClockOn, on => ElfInfo.ClockOn = on));
+            list.Add(Row("字幕", ElfInfo.CaptionOn, on => ElfInfo.CaptionOn = on));
             ShowInTray(list);
         }
 

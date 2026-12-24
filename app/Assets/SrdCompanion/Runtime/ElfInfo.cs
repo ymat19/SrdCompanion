@@ -35,8 +35,6 @@ namespace SrdCompanion
         // 利用者の発話は、字幕の色で話者を分ける。
         static readonly Color UserColor = new Color(0.72f, 0.88f, 1f);
 
-        [SerializeField] CompanionScreen screen;
-        [SerializeField] AvatarRoutine routine;
         [SerializeField] Transform clockRoot;
         [SerializeField] TextMeshPro date, time;
         [SerializeField] GameObject timerRoot;
@@ -46,6 +44,8 @@ namespace SrdCompanion
         [SerializeField] TextMeshPro captionText;
         [SerializeField] SpriteRenderer captionPill;
 
+        CompanionScreen screen;
+        AvatarRoutine routine;
         string timeShown, timerShown;
         int ringShown = -1;
         (int id, CompanionScreen.CaptionKind kind, string text) shown;
@@ -55,13 +55,15 @@ namespace SrdCompanion
         float shownAt, activeAt = float.NegativeInfinity, alpha;
         Renderer[] captionRenderers = System.Array.Empty<Renderer>();
 
-        public bool ClockOn
+        static event System.Action<string> Saved;
+
+        public static bool ClockOn
         {
             get => PlayerPrefs.GetInt(ClockKey, 1) == 1;
             set => Save(ClockKey, value);
         }
 
-        public bool CaptionOn
+        public static bool CaptionOn
         {
             get => PlayerPrefs.GetInt(CaptionKey, 1) == 1;
             set => Save(CaptionKey, value);
@@ -70,13 +72,23 @@ namespace SrdCompanion
         // 見えている字幕。SrdFrontViews が、面より前へ出たアバターの上に描く。
         public IReadOnlyList<Renderer> CaptionRenderers => captionRoot.gameObject.activeInHierarchy ? captionRenderers : System.Array.Empty<Renderer>();
 
-        void Save(string key, bool value)
+        static void Save(string key, bool value)
         {
             PlayerPrefs.SetInt(key, value ? 1 : 0);
             PlayerPrefs.Save();
-            Apply();
-            if (key == CaptionKey) StartCaption();
+            Saved?.Invoke(key);
             Debug.Log($"[ElfInfo] 時計 {ClockOn}、字幕 {CaptionOn}");
+        }
+
+        // 字幕のフォントは大きいので、シーンから参照しない。参照すると、ELF-MN1 を使わない端末でも、アプリを開くときに読み込む。
+        public static ResourceRequest LoadAsync() => Resources.LoadAsync<GameObject>(nameof(ElfInfo));
+
+        // プレハブは無効にして保存してある。
+        public static ElfInfo Create(GameObject prefab, CompanionScreen screen, AvatarRoutine routine)
+        {
+            var info = Instantiate(prefab).GetComponent<ElfInfo>();
+            (info.screen, info.routine) = (screen, routine);
+            return info;
         }
 
         void Awake()
@@ -86,19 +98,31 @@ namespace SrdCompanion
             timerDisc.mesh = Ring(0f, RingOuter, 1f, new Color(0f, 0f, 0f, 0.5f));
             timerTrack.mesh = Ring(RingInner, RingOuter, 1f, new Color(1f, 1f, 1f, 0.25f));
             timerRing.mesh = new Mesh();
-            // UniBudouX は、最初の呼び出しでモデルを読み込む。最初の字幕を出すときに描画が止まらないよう、接続したときに済ませる。
-            Parser.Parse("字幕");
-            Apply();
+            // UniBudouX のモデルと、字幕の 3 つの書体（SceneBuilder の AddElfInfo）は、最初に使うときの準備で描画が止まる。会話の途中に
+            // 止まらないよう、どの書体も 1 字ずつ使って、接続したときに済ませる。
+            captionRoot.gameObject.SetActive(true);
+            captionText.text = BreakLines("字鬱髙");
+            captionText.ForceMeshUpdate();
         }
 
-        void Apply()
+        void Apply(string key)
         {
-            clockRoot.gameObject.SetActive(ClockOn);
+            if (key == ClockKey) clockRoot.gameObject.SetActive(ClockOn);
+            else StartCaption();
         }
 
-        void OnEnable() => StartCaption();
+        void OnEnable()
+        {
+            Saved += Apply;
+            Apply(ClockKey);
+            Apply(CaptionKey);
+        }
 
-        void OnDisable() => captionRoot.gameObject.SetActive(false);
+        void OnDisable()
+        {
+            Saved -= Apply;
+            captionRoot.gameObject.SetActive(false);
+        }
 
         // 接続したときと、字幕を付けたときに、それより前に終わった文を出さない。
         void StartCaption()

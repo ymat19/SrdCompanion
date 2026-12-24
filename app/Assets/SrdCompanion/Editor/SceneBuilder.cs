@@ -157,9 +157,9 @@ namespace SrdCompanion.Editor
             UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, placement.Setup);
             UnityEventTools.AddPersistentListener(srdSwitch.ConnectionChanged, screen.OnDisplayConnectionChanged);
             UnityEventTools.AddPersistentListener(srdSwitch.ConnectionChanged, fit.OnDisplayConnectionChanged);
-            var info = AddElfInfo(screen, routine);
-            Set(fit, ("info", info));
-            Set(screen, ("fit", fit), ("displaySwitch", srdSwitch), ("elfInfo", info), ("service", avatar.GetComponent<AIAvatarKitService>()));
+            AddElfInfo();
+            Set(fit, ("screen", screen), ("routine", routine));
+            Set(screen, ("fit", fit), ("displaySwitch", srdSwitch), ("service", avatar.GetComponent<AIAvatarKitService>()));
             var seat = AddSeat(seatParts, activity);
             // アクティビティの家具の木（VRSuya の Working、Sleeping など）。アバターのルートの直下に置き、同期レイヤーで動かす。
             // 座っている間は、ParentConstraint がアバターのルートを SeatPoint に置くので、家具もそこに描かれる。
@@ -1950,10 +1950,10 @@ namespace SrdCompanion.Editor
         }
 
         // ELF-MN1 の中の時計、タイマー、字幕（ElfInfo）。座標と大きさの単位は、パネルの幅を 1 とする。
-        static ElfInfo AddElfInfo(CompanionScreen screen, AvatarRoutine routine)
+        static void AddElfInfo()
         {
             var source = AssetDatabase.LoadAssetAtPath<Font>(InfoFontPath) ?? throw new InvalidOperationException($"字幕の書体 {InfoFontPath} を読めない");
-            // 字を実行時に足すと、その間、描画が止まる。JIS の記号、かな、第 1 水準の漢字は先に入れ、それ以外の字だけを、実行時に足す（rare）。
+            // 字を実行時に足すと、その間、描画が止まる。JIS の記号、かな、第 1 水準と第 2 水準の漢字は先に入れ、それ以外の字だけを、実行時に足す（rare）。
             TMP_FontAsset InfoFont(string name, int atlasSize, string characters)
             {
                 var asset = TMP_FontAsset.CreateFontAsset(source, 56, 6, UnityEngine.TextCore.LowLevel.GlyphRenderMode.SDFAA, atlasSize, atlasSize);
@@ -1964,16 +1964,21 @@ namespace SrdCompanion.Editor
                 AssetDatabase.AddObjectToAsset(asset.material, asset);
                 return asset;
             }
-            var jis = System.Text.Encoding.GetEncoding("euc-jp");
-            var common = string.Concat(Enumerable.Range(1, 47).Where(row => row <= 5 || row >= 16)
-                .SelectMany(row => Enumerable.Range(1, 94).Select(cell => jis.GetString(new[] { (byte)(0xa0 + row), (byte)(0xa0 + cell) })))
-                .Where(c => c.Length == 1 && c[0] > 0x7f && c[0] != '\ufffd')) + string.Concat(Enumerable.Range(0x20, 0x5f).Select(c => (char)c));
-            var font = InfoFont("ElfInfoFont", 4096, common);
-            if (font.atlasTextures.Length != 1) throw new InvalidOperationException("字幕の書体が 1 枚のアトラスに収まらない");
-            font.fallbackFontAssetTable = new List<TMP_FontAsset> { InfoFont("ElfInfoFontRare", 1024, " ") };
-            font.atlasPopulationMode = AtlasPopulationMode.Static;
-            // 字を足さないアトラスは、CPU 側のメモリに複製を残さない。
-            Set(font.atlasTexture, ("m_IsReadable", false));
+            TMP_FontAsset FixedFont(string name, string characters)
+            {
+                var asset = InfoFont(name, 4096, characters);
+                if (asset.atlasTextures.Length != 1) throw new InvalidOperationException($"{name} が 1 枚のアトラスに収まらない");
+                asset.atlasPopulationMode = AtlasPopulationMode.Static;
+                // 字を足さないアトラスは、CPU 側のメモリに複製を残さない。
+                Set(asset.atlasTexture, ("m_IsReadable", false));
+                return asset;
+            }
+            var eucJp = System.Text.Encoding.GetEncoding("euc-jp");
+            string Jis(int firstRow, int lastRow) => string.Concat(Enumerable.Range(firstRow, lastRow - firstRow + 1)
+                .SelectMany(row => Enumerable.Range(1, 94).Select(cell => eucJp.GetString(new[] { (byte)(0xa0 + row), (byte)(0xa0 + cell) })))
+                .Where(c => c.Length == 1 && c[0] > 0x7f && c[0] != '\ufffd'));
+            var font = FixedFont("ElfInfoFont", string.Concat(Enumerable.Range(0x20, 0x5f).Select(c => (char)c)) + Jis(1, 5) + Jis(16, 47));
+            font.fallbackFontAssetTable = new List<TMP_FontAsset> { FixedFont("ElfInfoFontLevel2", Jis(48, 84)), InfoFont("ElfInfoFontRare", 1024, " ") };
             // 明るい空の前でも読めるよう、時計の文字に、TextMesh Pro の Underlay で暗い影を付ける。
             var shadowed = new Material(font.material) { name = "ElfInfoClock" };
             shadowed.EnableKeyword(ShaderUtilities.Keyword_Underlay);
@@ -2047,10 +2052,12 @@ namespace SrdCompanion.Editor
             caption.gameObject.SetActive(false);
             root.SetActive(false);
             var info = root.AddComponent<ElfInfo>();
-            Set(info, ("screen", screen), ("routine", routine), ("clockRoot", clock), ("date", date), ("time", time), ("timerRoot", timer.gameObject),
+            Set(info, ("clockRoot", clock), ("date", date), ("time", time), ("timerRoot", timer.gameObject),
                 ("timerCycle", cycle), ("timerLeft", left), ("timerPhase", phase), ("timerDisc", disc), ("timerTrack", track), ("timerRing", ring),
                 ("captionRoot", caption), ("captionText", text), ("captionPill", pill));
-            return info;
+            System.IO.Directory.CreateDirectory($"{GeneratedDirectory}/Resources");
+            PrefabUtility.SaveAsPrefabAsset(root, $"{GeneratedDirectory}/Resources/{nameof(ElfInfo)}.prefab");
+            UnityEngine.Object.DestroyImmediate(root);
         }
 
         // 角の丸い地。角の半径は、パネルの幅の 4%。Unity の組み込みの UI のスプライトは角が 4 画素で、この大きさに伸ばすと、縁がぼやける。
