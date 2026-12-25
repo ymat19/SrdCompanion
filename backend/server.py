@@ -66,14 +66,14 @@ FACE_TO_EMOTION_TAG = {
 # " present=<いる秒> absent=<来る前にいなかった秒>" の形で付ける（アプリが接続していない間は付けない）。"$proactive_startup" は、
 # アプリを開いたあと、アバターの表示が済んだ時点の合図で、" last=<前回の会話からの秒>" が付くが、端末ごとの値で、ほかの端末での会話を含まないので使わない（proactive.py の Past で数える）。長い合図と起動の合図は短い合図で
 # 始まるので、1 つの正規表現で照合する。この 3 つには、合図を送る直前に画面のキャラがしていた行動を " act=<ACTIVITY_LINES の名前>" で付ける（行動の始めと終わりの動作の間は付けない）。ポモドーロのフェーズが替わったとき（Item 82）の合図 "$pomodoro_break"、
-# "$pomodoro_long_break"、"$pomodoro_focus"、"$pomodoro_start" も同じ正規表現で照合する（人の状態は付かず、設定の値 focus、rest、cycles と、今日終えた集中の回数 done が付く）。
+# "$pomodoro_long_break"、"$pomodoro_focus"、"$pomodoro_start"、集中を途中で止めてレベルが上がったときの "$pomodoro_stop" も同じ正規表現で照合する（人の状態は付かず、設定の値 focus、rest、cycles と、今日終えた集中の回数 done が付く）。
 # リマインダーの時刻になったときの合図 "$reminder id=<登録の ID> due=<予定の時刻の epoch 秒> late=<遅れた秒>"（Item 85）と、人が戻ったときの
 # 再通知の "$reminder id=<ID> due=<同じ回> repeat=1" も、同じ正規表現で照合する。人の状態は、$proactive と同じ present と absent で付き、いないときは away=1 が付く。
 # 利用者がアバターの頭か体に触れたときの合図 "$touch_head"、"$touch_body"（Item 89）は、寝ていて起こしたときの woke=1、寝たままのときの asleep=1、
 # ポモドーロの集中の間の focus=1 を付けて、同じ正規表現で照合する。
 # ポモドーロの合図には、取り組む項目の " todo=<ID>"（決めていなければ 0）と、集中の時間がたまってレベルが上がったときの
 # " level=<レベル> unlock=<UNLOCKS の名前>" も付く。長い休憩でポモドーロが終わるときは " ends=1" も付く。アプリの一覧で項目を終えたときの合図が "$todo_done id=<ID>"。
-PROACTIVE_SIGNAL_PATTERN = re.compile(r"\$(?:proactive(_long|_startup)?|(pomodoro_(?:start|break|long_break|focus))|(reminder)|(touch_(?:head|body))|(todo_done))((?: [a-z]+=[a-z0-9_]+)*)")
+PROACTIVE_SIGNAL_PATTERN = re.compile(r"\$(?:proactive(_long|_startup)?|(pomodoro_(?:start|break|long_break|focus|stop))|(reminder)|(touch_(?:head|body))|(todo_done))((?: [a-z]+=[a-z0-9_]+)*)")
 # 返答の途中で利用者が割り込んだときに、要求の先頭に付ける注記（attach_interruption_context）。
 HEARD_REPLY_NOTE = "（直前のあなたの返答は、利用者が「{heard}」まで聞いたところで遮った。それより後は、利用者は聞いていない。）\n"
 # ポモドーロの集中の間の行動は、IMERIS.json の pomodoro.focus の work に決まっている。
@@ -82,6 +82,7 @@ POMODORO_DOING_LINES = {
     "pomodoro_focus": "これからの集中の間、あなたは机に座って、ノートパソコンを使う。",
     "pomodoro_break": "いままでの集中の間、あなたは机に座って、ノートパソコンを使っていた。",
     "pomodoro_long_break": "いままでの集中の間、あなたは机に座って、ノートパソコンを使っていた。",
+    "pomodoro_stop": "いままでの集中の間、あなたは机に座って、ノートパソコンを使っていた。",
 }
 REMINDER_TEMPLATE = (Path(__file__).parent / "reminder.md").read_text().strip()
 # 予定の時刻より、この秒以上遅れて話すときは、遅れたことを LLM に伝える。
@@ -94,7 +95,7 @@ TOUCH_STATE_LINES = (
 )
 POMODORO_TEMPLATES = {
     name: (Path(__file__).parent / f"{name}.md").read_text().strip()
-    for name in ("pomodoro_start", "pomodoro_break", "pomodoro_long_break", "pomodoro_focus")
+    for name in ("pomodoro_start", "pomodoro_break", "pomodoro_long_break", "pomodoro_focus", "pomodoro_stop")
 }
 TODO_DONE_TEMPLATE = (Path(__file__).parent / "todo_done.md").read_text().strip()
 # レベルが上がると使える物。名前は、アプリの WorkLevel.Unlocks と同じにする。
@@ -359,6 +360,14 @@ def spent_line(todo: dict) -> str:
     return f"この項目に集中した時間は、合わせて {todo['spent']}。" if todo["spent"] else ""
 
 
+async def todo_done_prompt(arguments: str) -> str:
+    todo = await fetch_todo(int(re.search(r" id=(\d+)", arguments).group(1)))
+    return TODO_DONE_TEMPLATE.format(
+        current_time=describe_time(datetime.now(JST)),
+        todo_line=f"終えた項目は「{todo['title']}」で、もうリストから外してある。{spent_line(todo)}" if todo else "",
+    ) + truth_rule() + SELF_CONTAINED_RULE
+
+
 async def pomodoro_prompt(name: str, arguments: str) -> str:
     params = {k: int(v) for k, v in re.findall(r"(\w+)=(\d+)\b", arguments)}
     done = params.get("done", 0)
@@ -408,16 +417,11 @@ async def replace_proactive_signal(request) -> None:
             state_line="".join(line for key, line in TOUCH_STATE_LINES if params.get(key)),
         )
         return
-    if signal and signal.group(2):
-        # ポモドーロの合図は、利用者の発言ではなく、利用者への自発的な発話の回数にも数えない。
-        request.text = await pomodoro_prompt(signal.group(2), signal.group(6))
-        return
-    if signal and signal.group(5):
-        todo = await fetch_todo(int(re.search(r" id=(\d+)", signal.group(6)).group(1)))
-        request.text = TODO_DONE_TEMPLATE.format(
-            current_time=describe_time(datetime.now(JST)),
-            todo_line=f"終えた項目は「{todo['title']}」。{spent_line(todo)}" if todo else "",
-        ) + truth_rule() + SELF_CONTAINED_RULE
+    # ポモドーロと、項目を終えた合図は、利用者の発言ではなく、利用者への自発的な発話の回数にも数えない。
+    signals = [signal] if signal else list(PROACTIVE_SIGNAL_PATTERN.finditer(text))
+    if signals and all(s.group(2) or s.group(5) for s in signals) and not PROACTIVE_SIGNAL_PATTERN.sub("", text).replace(sts.merge_request_prefix, "").strip():
+        # merge_request_threshold の 3.0 秒以内に 2 つの合図が届くと、AIAvatarKit が 1 つの要求につなぐ。
+        request.text = "\n\n".join([await (pomodoro_prompt(s.group(2), s.group(6)) if s.group(2) else todo_done_prompt(s.group(6))) for s in signals])
         return
     if signal:
         request.text = await proactive.prompt(signal.group(1) or "", signal.group(6), request.user_id)
@@ -492,6 +496,11 @@ async def get_work() -> dict:
 @app.post("/work/todos/{todo_id}/done", dependencies=[Depends(require_app_token)])
 async def post_todo_done(todo_id: int) -> dict:
     return await from_relay(f"/work/todos/{todo_id}/done", "POST")
+
+
+@app.post("/work/todos/{todo_id}/reopen", dependencies=[Depends(require_app_token)])
+async def post_todo_reopen(todo_id: int) -> dict:
+    return await from_relay(f"/work/todos/{todo_id}/reopen", "POST")
 
 
 @app.delete("/work/todos/{todo_id}", dependencies=[Depends(require_app_token)])

@@ -310,10 +310,12 @@ asides = Asides(ASIDES_STATE)
 ASIDE_INSTRUCTIONS = (Path(__file__).parent / "character_aside.md").read_text().strip()
 
 
-# Claude は、ツールを使ったあとの文に、ツールの呼び出しの閉じタグ（</parameter>）や </br> を書くことがある（2026-12-25 の計測では、
-# transcript の文そのものに入っていた）。声と字幕に出る文なので、取り除く。
-MARKUP = re.compile(r"</?[A-Za-z][^<>]*>")
-PARTIAL_MARKUP = re.compile(r"</?(?:[A-Za-z][^<>]{0,40})?$")
+# Claude は、返答の最後に、ツールの呼び出しの閉じタグ（</parameter>）や </br> を書くことがある（2026-12-25 の計測では、transcript の
+# 文そのものに入っていた。ポモドーロの開始の質問に答えて todo_start を使ったあとの返答で 25 件中 2 件、本番の返答で約 640 件中 1 件）。声と字幕に出る文なので、取り除く。「A<B と C>D」や List<String> は残すよう、小文字の名前と、
+# name="…" の形の属性だけを、タグとみなす。
+MARKUP = re.compile(r"""</?[a-z][a-z0-9_:.-]*(?:\s+[a-z][a-z0-9_:.-]*=(?:"[^"<>]*"|'[^'<>]*'))*\s*/?>""")
+# 途中まで届いたタグ。長い属性も待つが、閉じない "<" で文を止め続けないよう、200 文字までにする。
+PARTIAL_MARKUP = re.compile(r"""<(?=.{0,200}$)/?(?:[a-z][a-z0-9_:.-]*(?:\s+[a-z][a-z0-9_:.-]*=(?:"[^"<>]*"|'[^'<>]*'))*(?:\s+(?:[a-z][a-z0-9_:.-]*(?:=(?:"[^"<>]*|'[^'<>]*)?)?)?|\s*/)?)?$""", re.S)
 
 
 class WithoutMarkup:
@@ -330,7 +332,8 @@ class WithoutMarkup:
 
     def flush(self) -> str:
         held, self.held = self.held, ""
-        return held
+        # 閉じないまま終わったタグ（"</parameter" など）も出さない。
+        return "" if re.match(r"</[a-z]", held) else held
 
 
 def aside_memory() -> str:
@@ -1124,6 +1127,13 @@ def post_todo_done(todo_id: str) -> dict:
     return work.view()
 
 
+@app.post("/work/todos/{todo_id}/reopen")
+def post_todo_reopen(todo_id: str) -> dict:
+    if not work.reopen(todo_id):
+        raise HTTPException(404, "no such todo")
+    return work.view()
+
+
 @app.delete("/work/todos/{todo_id}")
 def delete_todo(todo_id: str) -> dict:
     work.remove_by_id(todo_id)
@@ -1148,12 +1158,13 @@ class Focus(BaseModel):
     started_at: int
     seconds: int
     todo: str | None = None
+    part: bool = False
 
 
 @app.post("/work/focus")
 def post_focus(body: Focus) -> dict:
     try:
-        work.record_focus(body.started_at, body.seconds, body.todo)
+        work.record_focus(body.started_at, body.seconds, body.todo, body.part)
     except ValueError as e:
         raise HTTPException(422, str(e)) from None
     return work.view()

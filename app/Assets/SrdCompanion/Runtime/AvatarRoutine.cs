@@ -42,6 +42,8 @@ namespace SrdCompanion
         // server.py の POMODORO_TEMPLATES と同じ値にする。
         const string BreakSignal = "$pomodoro_break";
         const string LongBreakSignal = "$pomodoro_long_break";
+        // 集中を途中で止めて、レベルが上がったときだけ送る。
+        const string StopSignal = "$pomodoro_stop";
         const string FocusSignal = "$pomodoro_focus";
         // 始めたとき（作業の内容を聞く）。
         const string StartSignal = "$pomodoro_start";
@@ -204,6 +206,7 @@ namespace SrdCompanion
         {
             if (!ready) return;
             TickPomodoro();
+            work.Working = PomodoroActive;
             SendPendingSignal();
             var sleepMode = aiAvatar.Mode == AIAvatar.AvatarMode.Sleep;
             if (dialogProcessor.Status != DialogProcessor.DialogStatus.Idling) replying = true;
@@ -399,8 +402,9 @@ namespace SrdCompanion
             if (!ready) return;
             if (PomodoroActive)
             {
-                if (phaseKind == PhaseKind.Focus) work.AddFocus(DateTime.UtcNow.AddSeconds(phaseLeft - phaseLength), phaseLength - phaseLeft, stopped: true);
+                if (phaseKind == PhaseKind.Focus) work.EndFocus(phaseLength - phaseLeft, stopped: true);
                 EndPomodoro();
+                if (work.LevelArguments != "") pendingSignal = StopSignal + work.SignalArguments(resting: true);
                 return;
             }
             StartPomodoro(PomodoroSetting);
@@ -424,6 +428,7 @@ namespace SrdCompanion
             phaseIndex = -1;
             pendingSignal = null;
             settle = asked = pausedByAbsence = false;
+            work.DropFocus();
             PlayerPrefs.DeleteKey(PomodoroStartKey);
             PlayerPrefs.DeleteKey(PomodoroPausedKey);
             PlayerPrefs.DeleteKey(PomodoroAwayKey);
@@ -530,10 +535,11 @@ namespace SrdCompanion
             }
             else if (!PomodoroPaused && phaseKind == PhaseKind.Focus && unseen >= AwaySeconds)
             {
-                // 前のフェーズまで戻すと、終えた集中を 2 回数えるので、戻すのは、いまの集中の始まりまでにする。
-                var back = Mathf.Min(unseen, phaseLength - phaseLeft);
+                // 前のフェーズか、前の項目まで戻すと、同じ時間を 2 回数えるので、戻すのは、いまの記録の始まりまでにする。
+                var back = Mathf.Min(unseen, phaseLength - phaseLeft - work.FocusFrom);
                 Debug.Log($"[AvatarRoutine] 人が {unseen:F0} 秒見つからないので、{back:F0} 秒前に戻してポモドーロを一時停止する");
                 Pause(DateTime.UtcNow.AddSeconds(-back), away: true);
+                work.RewindFocus(phaseLength - phaseLeft - back);
             }
         }
 
@@ -554,12 +560,16 @@ namespace SrdCompanion
             }
             var index = UpdatePhase();
             CheckAbsence();
-            if (index == phaseIndex) return;
+            if (index == phaseIndex)
+            {
+                if (phaseKind == PhaseKind.Focus && !PomodoroPaused) work.TickFocus(index, phaseLength - phaseLeft, presence.SecondsUnseen < 60f);
+                return;
+            }
             // 集中を最後まで終えて、続きのフェーズに入った（アプリを閉じていた間に飛んだときは数えない）ら、今日の回数に足す。
             if (previousIndex >= 0 && previousKind == PhaseKind.Focus && index == previousIndex + 1)
             {
                 AddDone();
-                work.AddFocus(DateTime.UtcNow.AddSeconds(phaseLeft - phaseLength - previousLength), previousLength, stopped: false);
+                work.EndFocus(previousLength, stopped: false);
             }
             // 始めたときと、次のフェーズに入ったときだけ話す。複数のフェーズを飛んだなら、端末がバックグラウンドで止まっていた間の切り替えなので話さない。
             EnterPomodoroPhase(announce: announceStart || (previousIndex >= 0 && index == previousIndex + 1));
@@ -601,6 +611,7 @@ namespace SrdCompanion
             Debug.Log($"[AvatarRoutine] 合図を送る: {pendingSignal}");
             var signal = pendingSignal;
             pendingSignal = null;
+            if (signal.Contains(" level=")) work.LevelAnnounced();
             (settle, replying) = (true, false);
             // 利用者の吹き出しが出ないので、返答の吹き出しを新しく作るよう、画面に先に知らせる（ProactiveSpeech.Speak と同じ）。
             screen.BeginAvatarMessage();

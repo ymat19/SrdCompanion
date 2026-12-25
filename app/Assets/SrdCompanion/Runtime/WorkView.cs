@@ -50,6 +50,19 @@ namespace SrdCompanion
             if (this.panel != null) Toast.Build(panel, text, NotificationDuration.Short).Show();
         }
 
+        // 終えた直後に戻せるのは、Todoist と同じ。
+        void OfferUndo(string id)
+        {
+            Toast.Build(panel, "項目を終えました", NotificationDuration.Long)
+                .AddAction(1, "元に戻す", _ => UndoAsync(id).Forget())
+                .Show();
+        }
+
+        async UniTaskVoid UndoAsync(string id)
+        {
+            if (!await work.ReopenAsync(id)) Notify("通信できませんでした");
+        }
+
         static DateTime StartOfWeek(DateTime day) => day.Date.AddDays(-(int)day.DayOfWeek);
 
         static VisualElement Card()
@@ -115,20 +128,30 @@ namespace SrdCompanion
                 var remove = new IconButton("trash") { quiet = true, tooltip = "消す" };
                 var titles = Group("companion-work__titles", Styled(new Text(todo.Title) { size = TextSize.L }, "companion-work__wrap"));
                 var notes = new List<string>();
-                if (todo == work.Current) notes.Add("取り組み中");
+                if (work.Working && todo == work.Current) notes.Add("取り組み中");
                 if (todo.Seconds >= 60) notes.Add($"集中 {Duration(todo.Seconds)}");
                 if (notes.Count > 0) titles.Add(new Text(string.Join("・", notes)) { size = TextSize.S, primary = false });
                 var row = Group("companion-work__row", check, titles, remove);
-                async UniTaskVoid Change(Func<string, UniTask<bool>> change)
+                async UniTaskVoid Change(Func<string, UniTask<bool>> change, bool undo = false)
                 {
                     row.SetEnabled(false);
-                    if (await change(todo.Id)) return;
+                    if (await change(todo.Id))
+                    {
+                        if (undo) OfferUndo(todo.Id);
+                        return;
+                    }
                     check.SetValueWithoutNotify(CheckboxState.Unchecked);
                     row.SetEnabled(true);
                     Notify("通信できませんでした。もう一度押してください");
                 }
-                check.RegisterValueChangedCallback(_ => Change(work.CompleteAsync).Forget());
-                remove.clicked += () => Change(work.RemoveAsync).Forget();
+                check.RegisterValueChangedCallback(_ => Change(work.CompleteAsync, undo: true).Forget());
+                remove.clicked += () =>
+                {
+                    var dialog = new AlertDialog { title = $"「{todo.Title}」を消しますか？", variant = AlertSemantic.Destructive };
+                    dialog.SetPrimaryAction(1, "消す", () => Change(work.RemoveAsync).Forget());
+                    dialog.SetCancelAction(2, "キャンセル");
+                    Modal.Build(panel, dialog).Show();
+                };
                 todos.Add(row);
             }
         }

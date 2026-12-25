@@ -38,6 +38,9 @@ def load() -> dict:
         return json.loads(path.read_text())
     except FileNotFoundError:
         return {"todos": [], "current": None, "focus": []}
+    except json.JSONDecodeError:
+        # ValueError のままだと、受け付けられない値として 422 を返し、アプリが集中の記録を破棄する。項目の内容を含む元の例外は残さない。
+        raise RuntimeError("work.json を読めない") from None
 
 
 def save(data: dict) -> None:
@@ -153,6 +156,18 @@ def finish_by_id(todo_id: str) -> bool:
     return _settle(todo_id, _finish)
 
 
+def reopen(todo_id: str) -> bool:
+    """間違えて終えた項目を、一覧に戻す。項目が無ければ False。"""
+    with lock:
+        data = load()
+        todo = next((t for t in data["todos"] if t["id"] == todo_id), None)
+        if todo and not is_open(todo):
+            todo["done_at"] = None
+            save(data)
+            logger.info("todo: reopened %s", todo_id)
+    return todo is not None
+
+
 def remove_by_id(todo_id: str) -> bool:
     return _settle(todo_id, _remove)
 
@@ -180,8 +195,9 @@ def remove(key: str) -> dict:
     return todo
 
 
-def record_focus(started_at: int, seconds: int, todo: str | None) -> bool:
-    """集中した時間を足す。アプリは届くまで送り直すので、始めた時刻が同じ記録は 1 回だけ保存する。"""
+def record_focus(started_at: int, seconds: int, todo: str | None, part: bool = False) -> bool:
+    """集中した時間を保存する。始めた時刻が同じ記録は、届いた値に書き換える。アプリは、集中の途中でも 1 分ごとに送り、届くまで送り直す。
+    part は、途中で項目を替えたあとの記録。回数に数えない。"""
     if not 0 < seconds <= FOCUS_LIMIT_SECONDS:
         raise ValueError("seconds が範囲の外。")
     # 日付に変換できない時刻を 1 件でも保存すると、以後の view がすべて失敗する。端末の時計のずれは 1 日まで認める。
@@ -189,9 +205,14 @@ def record_focus(started_at: int, seconds: int, todo: str | None) -> bool:
         raise ValueError("started_at が範囲の外。")
     with lock:
         data = load()
-        if any(f["started_at"] == started_at for f in data["focus"]):
+        record = {"started_at": started_at, "seconds": seconds, "todo": todo, "part": part}
+        same = next((f for f in data["focus"] if f["started_at"] == started_at), None)
+        if same == record:
             return False
-        data["focus"].append({"started_at": started_at, "seconds": seconds, "todo": todo})
+        if same is None:
+            data["focus"].append(record)
+        else:
+            same.update(record)
         save(data)
     logger.info("focus: recorded %ds", seconds)
     return True
@@ -219,7 +240,7 @@ def view() -> dict:
     for f in data["focus"]:
         entry = day(f["started_at"])
         entry["seconds"] += f["seconds"]
-        entry["sessions"] += 1
+        entry["sessions"] += not f.get("part")
     for t in data["todos"]:
         if not is_open(t):
             day(t["done_at"])["done"] += 1
