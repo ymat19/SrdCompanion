@@ -212,7 +212,7 @@ SAID_QUIET = re.compile(r"時.{0,8}話して|静かに|しずかに|話しかけ
 SAID_SLEEP = re.compile(r"寝|(?<!早)起き|起こ|おやすみ")
 SAID_OTHER_DAY = re.compile("明日|あした|あさって|明後日|[月火水木金土日]曜日?|来週|週末")
 # 終わりの時刻と、そのすぐ前に付いて、日か時間帯か始まりを決める言葉。付いていれば、書き写すだけで決まるので、何も添えない。
-SAID_UNTIL = re.compile(r"(?<!\d)(?:2[0-4]|1\d|\d)\s*(?::[0-5]\d|時(?!間)(?:半|\s*[0-5]?\d\s*分)?)(?=(?:ごろ|頃|くらい|ぐらい)?まで|.*それまで|からは|(?<=いいのは.時)から|(?<=いいのは..時)から)")
+SAID_UNTIL = re.compile(r"(?:正午|(?<!\d)(?:2[0-4]|1\d|\d)\s*(?::[0-5]\d|時(?!間)(?:半|\s*[0-5]?\d\s*分)?))(?=(?:ごろ|頃|くらい|ぐらい)?まで|.*それまで|からは|(?<=いいのは.時)から|(?<=いいのは..時)から)")
 SAID_WHICH = re.compile(r"(?:朝|昼|夕方|夜|晩|夜中|深夜|午前|午後|明日|あした|明後日|あさって|翌日|曜日?|\d日|[時半分]から)[のは、]?\s*\Z")
 
 
@@ -306,14 +306,14 @@ def clock_note() -> str:
     if not asked:
         return ""
     at = meant(word, now, now)
-    if re.match(r"(?:ごろ|頃|くらい|ぐらい)?まで(?:は|、|\s|ゆっくり)*[寝眠]", heard[clocks[-1].end():]) and at.hour >= 12:
+    if re.match(r"(?:ごろ|頃|くらい|ぐらい)?まで(?:は|、|\s|ゆっくり)*[寝眠]", heard[clocks[-1].end():]) and at.hour >= 12 and word != "正午":
         # 「9 時まで寝かせて」の 9 時は、起きる時刻である。昼寝のこともあるので、朝とは決めない。
         return (f"いまは {now:%H:%M}。quiet_until に {word} と書くと、次に来る今日の {at:%H:%M} まで、朝の{word} と書くと、次の朝まで登録される。"
                 f"利用者がいまから寝て、朝のその時刻に起きる頼みのときだけ、朝の{word} と書く。quiet_from は省く。")
     text = f"いまは {now:%H:%M}。利用者の言う「{word}まで」は、いまから、次に来る{'今日' if at.date() == now.date() else '明日'}の {at:%H:%M} まで。quiet_until には {word} と書き、quiet_from は省く。"
     if other := SAID_OTHER_DAY.search(heard):
         text += f"「{word}」に「{other[0]}」や「朝」は付いていない。"
-    if SAID_SLEEP.search(heard):
+    if SAID_SLEEP.search(heard) and word != "正午":
         text += f"朝まで寝る頼みなら、朝の{word} と書く。"
     return text
 
