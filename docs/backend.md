@@ -497,12 +497,12 @@ list_sessions でタグを探す時間は、セッション数に比例した（
 
 ### 記憶（Item 78）
 
-会話をまたいで覚える方式は、OpenCode の home-memory（sst/opencode の packages/core/src/plugin/home-memory.ts。調べたのは 5ea46b1）と同じである。api（server.py）は変更しない。会話履歴を relay と api が持つ仕様も変えない。
+会話をまたいで覚える方式は、OpenCode の home-memory（sst/opencode の packages/core/src/plugin/home-memory.ts。調べたのは 5ea46b1）を基にする。読み込みだけは、Claude Code の自動メモリー（[公式の説明](https://code.claude.com/docs/en/memory)）と同じく、会話の始めに本文を渡す。api（server.py）は変更しない。会話履歴を relay と api が持つ仕様も変えない。
 
 | 項目 | 設定 |
 |---|---|
 | 保存場所 | relay のボリューム sessions の /data/files/memory/。Markdown のファイルを、Claude が Read、Write、Edit、Glob、Grep で読み書きする。DB と埋め込みは使わない |
-| 読み込み | 自動では読み込まない。relay.py の connect() が、システムプロンプトの末尾に、OpenCode の `<available_references>` と同じ形式でディレクトリと使い方を足す。Claude が必要なときに自分で読む。`system` 引数の値は変えない（Conversations と Pool が、プロセスを使い回すかの比較に使うため） |
+| 読み込み | relay が Claude Code に接続したあとの最初の要求で、記憶の本文をフックで渡す（4,000 文字まで。超えた分は、Claude が必要なときに自分で読む）。OpenCode のように、読むかどうかを Claude に決めさせると、「おすすめの映画ある？」のような発言でも先に検索し、返事が約 3 秒遅れることがある。ディレクトリと使い方は、relay.py の connect() が、システムプロンプトの末尾に、OpenCode の `<available_references>` と同じ形式で足す。`system` 引数の値は変えない（Conversations と Pool が、プロセスを使い回すかの比較に使うため） |
 | 許可 | allowed_tools は `Read(//data/files/**)`、`Edit(//data/files/**)`、`Bash(rm /data/files/*)` だけである。Write は Edit の rule に、Glob と Grep は Read の rule に従う。/data/files の外は拒否される |
 | 消す | OpenCode と同じく、Claude が Bash の `rm` でファイルごと消し、Edit で 1 つの事実だけを消す。Bash の rule の `*` は空白にも一致し、`rm /data/files/memory/a /data/workdir/b` が通ったので、PreToolUse フック（guard_memory_bash）が、コマンドが `rm` だけで、引数の realpath がすべて /data/files の下のときだけ許可する |
 | 調べ物の身振り | 記憶のツールでは `RESEARCHING` を返さない。調べ物の身振りと前置きは、Web を調べるツールだけに出す |

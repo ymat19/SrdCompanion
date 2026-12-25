@@ -73,8 +73,8 @@ LOCAL_TOOLS = [*MEMORY_TOOLS, *reminders.TOOL_NAMES, *work.TOOL_NAMES, *wishes.T
 MEMORY_ALLOWED = [f"Read(/{FILES_DIR}/**)", f"Edit(/{FILES_DIR}/**)", f"Bash(rm {FILES_DIR}/*)"]
 # 会話で日記のことを聞かれたら読み、誤りを指摘されたら直せるようにする。
 DIARY_ALLOWED = [f"Read(/{diary.directory}/**)", f"Edit(/{diary.directory}/**)"]
-# 自発的な発話のセッションに渡す記憶の上限。2026-12-25 の記憶は、全部で約 1,100 文字である。
-ASIDE_MEMORY_CHARS = 4_000
+# セッションの最初に渡す記憶の上限。2026-12-25 の記憶は、全部で約 1,100 文字である。
+MEMORY_CHARS = 4_000
 # 記憶を消すための Bash。OpenCode は shell の rm で消す（home-memory は専用のツールを持たない）。allowed_tools の Bash の rule は、
 # * が空白にも一致するので、rm /data/files/memory/a /data/workdir/b のように、後ろの引数を /data/files の外にできた
 # （2026-12-19 に、コンテナで /data/workdir のファイルが消えるのを確認した）。引数の範囲は rule で限れないので、
@@ -102,7 +102,7 @@ MEMORY_INSTRUCTIONS = f"""Project references provide additional directories that
   <reference>
     <name>files</name>
     <path>{FILES_DIR}</path>
-    <description>Your personal workspace for helping this user across all sessions. It persists between conversations and nothing in it is loaded automatically, so look here before asking the user something they may have told you before.
+    <description>Your personal workspace for helping this user across all sessions. It persists between conversations. The memory files are loaded into the conversation when it starts, so you already know what they say. Look here only when that text says it was cut off, or when you change a file. Use what you know only when it bears on what the user just said; don't bring up unrelated facts.
 - {MEMORY_DIR}: what you know about the user and want to remember: preferences, people, accounts, decisions, corrections they gave you.
 Read, write, reorganize and delete anything in it whenever it helps. Keep files small and well named so grep finds them. Don't use it for throwaway scratch work.</description>
   </reference>
@@ -368,16 +368,25 @@ class WithoutMarkup:
         return text
 
 
-def aside_memory() -> str:
-    """記憶のファイルの本文。読むツールを渡しても、Claude は読まずに、住んでいる場所などを推測で話す。"""
-    texts = [path.read_text().strip() for path in sorted(Path(MEMORY_DIR).rglob("*.md"))]
-    return "あなたが利用者について覚えていること:\n" + "\n\n".join(texts)[:ASIDE_MEMORY_CHARS] if texts else ""
+def loaded_memory() -> str:
+    """記憶のファイルの本文。
+
+    自発的な発話では、読むツールを渡しても、Claude は読まずに、住んでいる場所などを推測で話す。会話では、OpenCode の home-memory のように
+    読むかどうかを Claude に決めさせると、「おすすめの映画ある？」のような発言でも先に検索して、返事が約 3 秒遅れることがある。その頻度は、
+    関係の無いツールの説明を 1 文変えるだけで、24 回中 0 回から 23 回まで変わった（2026-12-25 の計測）。
+    """
+    text = "\n\n".join(path.read_text().strip() for path in sorted(Path(MEMORY_DIR).rglob("*.md")))
+    if not text:
+        return ""
+    cut = f"\n（長いので、ここで切った。残りは {MEMORY_DIR} にある）" if len(text) > MEMORY_CHARS else ""
+    return f"あなたが利用者について覚えていること:\n{text[:MEMORY_CHARS]}{cut}"
 
 
 async def connect(system: str, model: str, resume: str | None = None, persist: bool = False,
                   commands: bool = False, aside: bool = False) -> ClaudeSDKClient:
     asked_at = [time.monotonic()]
     notes: list[str] = []
+    load_memory = [not commands]
     search_unavailable = [False]  # 直前の web_search が、どの提供元も使えずに終わったか
 
     async def limit_research(hook_input, tool_use_id, context) -> dict:
@@ -420,7 +429,8 @@ async def connect(system: str, model: str, resume: str | None = None, persist: b
     async def attach_notes(hook_input, tool_use_id, context) -> dict:
         # 要求の文に足すと、日記と記憶の整理が、利用者の発言として読む。
         # 記憶をシステムプロンプトに入れると、Claude Code の起動の引数になり、プロセスの一覧に本文が出る。
-        text = "\n".join([*notes, *([aside_memory()] if aside else [])])
+        text = "\n".join([*notes, *([loaded_memory()] if load_memory[0] else [])])
+        load_memory[0] = False
         notes.clear()
         return {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": text}} if text else {}
 
