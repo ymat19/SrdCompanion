@@ -268,9 +268,15 @@ namespace SrdCompanion
                 // 頼みは、バックエンドが合図を受けたときにも守るので、確認できなくても送る。
                 Debug.LogWarning($"[ProactiveSpeech] 話してよいかを確認できなかったので、合図を送る: {e.Message}");
             }
-            // 確認している間に、会話か集中が始まっていたら送らない。
+            // 確認している間に、会話か、集中か、踊りが始まっていたら送らない。
             var now = Time.unscaledTime;
-            if (this == null || dialogProcessor.Status != DialogProcessor.DialogStatus.Idling || now - lastPartial < 3f || (routine != null && routine.Focusing)) return;
+            if (this == null || dialogProcessor.Status != DialogProcessor.DialogStatus.Idling || now - lastPartial < 3f) return;
+            if (routine != null && (routine.Focusing || routine.Dancing))
+            {
+                // 長い間隔は、確認の前に次の予定（1〜2 時間後）を引いているので、過ぎた予定に戻し、集中か踊りが終わってから送る。
+                if (signal == LongSignal) nextLong = DateTime.Now;
+                return;
+            }
             Speak(signal + PresenceSuffix(now, connectedNow));
         }
 
@@ -330,6 +336,8 @@ namespace SrdCompanion
                     Debug.Log("[ProactiveSpeech] 時刻を過ぎたリマインダーがあるので、起動時の合図の代わりに、リマインダーを話す");
                     return;
                 }
+                // 一覧の取得を待つ間に踊り始めたら、踊り終えてから送る。
+                if (routine != null && routine.Dancing) return;
                 startupPending = false;
                 // 前回の会話からの経過時間（アプリを閉じていた間も含む）を、LLM に渡す。記録が無い（初回の起動）ときは付けない。
                 var last = hasLastUserSpeech ? $" last={Mathf.Max(0, (int)(DateTime.UtcNow - lastUserSpeechUtc).TotalSeconds)}" : "";
