@@ -20,7 +20,8 @@ namespace SrdCompanion.Editor
             // yaw は、記録の部屋の向きと、アバターの向き（+Z）の差（度）。
             // mugUp は、右手の座標で、記録の人が持つマグの上の向き。手首のマーカーの付き方が記録ごとに違い、同じ持ち方でも最大で約 50 度ずれるので、
             // 区間の全体で 1 つの角度だけ手首を回して、MugUp にそろえる。0 なら回さない。
-            public (string record, float start, float end, float yaw, Vector3 mugUp)[] parts;
+            // mugTurn は、続けて、マグの上の向きの軸のまわりに回す角度（度）。マグが胸の服に入らない角度にする。
+            public (string record, float start, float end, float yaw, Vector3 mugUp, float mugTurn)[] parts;
             // 区間の全体で下げる量（m）。どの服の靴も、全部のフレームで床に届く値。床に入る分は、AvatarGrounding が上げる。
             public float drop;
             // 両手の手首に、区間の全体で足す 1 つの回転（手の座標のオイラー角）。
@@ -31,10 +32,11 @@ namespace SrdCompanion.Editor
 
         public static readonly Take[] Takes =
         {
-            new() { name = "Kitchen_Coffee", parts = new[] { ("80_31", 1.70f, 3.45f, 0f, Vector3.zero), ("80_31", 6.50f, 9.70f, 0f, Vector3.zero) }, drop = 0.050f, leftWrist = new Vector3(5.96f, -4.29f, -48.8f), rightWrist = new Vector3(-16.16f, 8.4f, -5.56f), once = true },
-            new() { name = "Kitchen_Drink", parts = new[] { ("137_26", 6.80f, 13.00f, -145f, new Vector3(0.25f, 0.53f, 0.81f)), ("137_21", 8.50f, 15.50f, -115f, new Vector3(0.26f, 0.95f, 0.16f)), ("137_17", 7.00f, 14.50f, -140f, new Vector3(0.26f, 0.11f, 0.96f)), ("79_41", 1.70f, 8.10f, -3f, new Vector3(0.26f, 0.42f, 0.87f)) }, drop = 0.050f },
-            new() { name = "Kitchen_Sweep", parts = new[] { ("14_16", 15.50f, 35.70f, 0f, Vector3.zero) }, drop = 0.070f },
-            new() { name = "Kitchen_Window", parts = new[] { ("13_21", 6.97f, 21.70f, 180f, Vector3.zero) }, drop = 0.051f },
+            new() { name = "Kitchen_Coffee", parts = new[] { ("80_31", 1.70f, 3.45f, 0f, Vector3.zero, 0f), ("80_31", 6.50f, 9.70f, 0f, Vector3.zero, 0f) }, drop = 0.050f, leftWrist = new Vector3(5.96f, -4.29f, -48.8f), rightWrist = new Vector3(-16.16f, 8.4f, -5.56f), once = true },
+            new() { name = "Kitchen_Drink", parts = new[] { ("137_26", 6.80f, 9.90f, -145f, new Vector3(0.25f, 0.53f, 0.81f), 0f), ("137_21", 8.50f, 15.50f, -115f, new Vector3(0.26f, 0.95f, 0.16f), 0f), ("137_17", 7.00f, 14.50f, -140f, new Vector3(0.26f, 0.11f, 0.96f), 25f), ("79_41", 1.70f, 8.10f, -3f, new Vector3(0.26f, 0.42f, 0.87f), 0f) }, drop = 0.050f },
+            new() { name = "Kitchen_Sweep", parts = new[] { ("14_16", 29.70f, 42.90f, 290f, Vector3.zero, 0f) }, drop = 0.070f },
+            new() { name = "Kitchen_Window", parts = new[] { ("13_21", 6.97f, 21.70f, 180f, Vector3.zero, 0f) }, drop = 0.051f },
+            new() { name = "Kitchen_WindowTurn", parts = new[] { ("69_17", 0.80f, 4.20f, 180f, Vector3.zero, 0f) }, drop = 0.051f, once = true },
         };
 
         const float BlendSeconds = 0.8f;
@@ -102,11 +104,11 @@ namespace SrdCompanion.Editor
             return existing;
         }
 
-        static HumanPose[] Cut((string record, float start, float end, float yaw, Vector3 mugUp) part, string records, Take take)
+        static HumanPose[] Cut((string record, float start, float end, float yaw, Vector3 mugUp, float mugTurn) part, string records, Take take)
         {
             using var record = new MocapRecord(Path.Combine(records, part.record + ".bvh")) 
             {
-                rightWrist = part.mugUp == Vector3.zero ? Quaternion.Euler(take.rightWrist) : Quaternion.FromToRotation(MugUp, part.mugUp),
+                rightWrist = part.mugUp == Vector3.zero ? Quaternion.Euler(take.rightWrist) : Quaternion.FromToRotation(MugUp, part.mugUp) * Quaternion.AngleAxis(part.mugTurn, MugUp),
                 leftWrist = Quaternion.Euler(take.leftWrist),
             };
             var poses = Enumerable.Range(0, Mathf.RoundToInt((part.end - part.start) * FrameRate) + 1).Select(i => record.Pose(part.start + i / FrameRate)).ToArray();

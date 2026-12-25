@@ -601,6 +601,7 @@
     {
       "id": "kitchen_window",
       "loop": "Assets/SrdCompanion/Avatars/Kitchen_Window.anim",
+      "outro": "Assets/SrdCompanion/Avatars/Kitchen_WindowTurn.anim",
       "fingers": "Assets/VRSuya/AFK/Animation/Drinking/VRSuya_AFK_Drinking_Loop_Action.anim",
       "fingersOfRightOnly": true,
       "prefab": "Assets/SrdCompanion/Room/Props/Dustcloth/Dustcloth.prefab",
@@ -624,7 +625,7 @@
         "introExitTime": 1,
         "introToLoop": 1,
         "loopToOutro": 0.25,
-        "outroExitTime": 0,
+        "outroExitTime": 0.85,
         "outroBlendOut": 0.5,
         "outroToNextIntro": 0.5
       }

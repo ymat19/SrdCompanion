@@ -27,6 +27,7 @@ namespace SrdCompanion
         [SerializeField] string[] heldProps = System.Array.Empty<string>();
         [SerializeField] GameObject[] restingProps = System.Array.Empty<GameObject>();
         string[][] heldNames;
+        Vector3[] restingScales;
 
         public string Id => id;
         public Vector3 Anchor => anchor;
@@ -37,19 +38,18 @@ namespace SrdCompanion
         public Renderer[] Halos => halos;
         public Renderer WindowSky => windowSky;
 
-        // アバターが持っている間は、置いてある物を隠す。
-        public void ShowResting(Transform avatar)
+        public string[][] HeldNames => heldNames ??= System.Array.ConvertAll(heldProps, names => names.Split(','));
+
+        // 置いてある物を、アバターが持っていない割合（free に物の名前を渡すと返る 0〜1）の大きさにする。
+        public void ShowResting(System.Func<string, float> free)
         {
-            heldNames ??= System.Array.ConvertAll(heldProps, names => names.Split(','));
+            restingScales ??= System.Array.ConvertAll(restingProps, prop => prop.transform.localScale);
             for (var i = 0; i < restingProps.Length; i++)
             {
-                var free = true;
-                foreach (var name in heldNames[i])
-                {
-                    var held = avatar.Find(name);
-                    if (held != null && held.gameObject.activeSelf) free = false;
-                }
-                restingProps[i].SetActive(free);
+                var size = 1f;
+                foreach (var name in HeldNames[i]) size = Mathf.Min(size, free(name));
+                restingProps[i].SetActive(size > 0f);
+                restingProps[i].transform.localScale = restingScales[i] * size;
             }
         }
 

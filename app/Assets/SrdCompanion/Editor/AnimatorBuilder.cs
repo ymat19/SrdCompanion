@@ -290,11 +290,12 @@ namespace SrdCompanion.Editor
             }
             // 表示の曲線。階段（Constant）で、Outro は、Outro から出る遷移（Exit Time のあとの遷移の長さ）が終わる時刻に 0 にする。
             // 最後のキーは、クリップの長さを保つ（同期レイヤーは、ベースのレイヤーと同じ正規化した時刻で再生する）。
-            var length = clip.length;
+            var turns = phase == PropPhase.Outro && HasOutroClip(activity);
+            var length = turns ? Load(activity.outro).length : clip.length;
             var step = float.PositiveInfinity;
-            // キッチンの動作は、Outro のクリップが無いので、Loop から Outro への遷移の長さも足し、立つ姿勢に戻ってから隠す。使っていない間は
+            // キッチンの動作は、窓拭きのほかは Outro のクリップが無いので、Loop から Outro への遷移の長さも足し、立つ姿勢に戻ってから隠す。使っていない間は
             // 部屋の中に置くので、途中で隠すと、道具が手から壁ぎわへ一瞬で移る。寝室の動作は、小物を部屋に置かないので、足さない。
-            var settle = activity.room.name != "" ? activity.transitions.loopToOutro : 0f;
+            var settle = activity.room.name != "" && !turns ? activity.transitions.loopToOutro : 0f;
             var hideAt = Mathf.Clamp(activity.transitions.outroExitTime * length + settle + timings.BlendOut(activity), 0.01f, length);
             var active = phase == PropPhase.Outro
                 ? new AnimationCurve(new Keyframe(0f, 1f, step, step), new Keyframe(hideAt, 0f, step, step), new Keyframe(length, 0f, step, step))

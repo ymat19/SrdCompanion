@@ -27,6 +27,8 @@ namespace SrdCompanion
         Transform avatar;
         RoomFaces[] rooms;
         RoomInterior[] interiors;
+        // アバターが持つ物と、その元の大きさ。
+        (Transform node, Vector3 scale)[] held;
         HemCollider hem;
         // どのカメラからも、画面の外と判断されない大きさの板。
         Mesh screen;
@@ -43,6 +45,7 @@ namespace SrdCompanion
             settings = AvatarProfile.Parse(profile.text);
             rooms = FindObjectsByType<RoomFaces>(FindObjectsInactive.Include, FindObjectsSortMode.None);
             interiors = rooms.SelectMany(r => r.GetComponentsInChildren<RoomInterior>(true)).ToArray();
+            held = interiors.SelectMany(i => i.HeldNames).SelectMany(names => names).Distinct().Select(name => avatar.Find(name)).Where(node => node != null).Select(node => (node, node.localScale)).ToArray();
             hem = HemCollider.Create(instance, settings.jacket);
             screen = new Mesh { vertices = new[] { new Vector3(-0.5f, -0.5f), new Vector3(-0.5f, 0.5f), new Vector3(0.5f, 0.5f), new Vector3(0.5f, -0.5f) }, triangles = new[] { 0, 1, 2, 0, 2, 3 } };
             screen.bounds = new Bounds(Vector3.zero, Vector3.one * 1e5f);
@@ -78,7 +81,8 @@ namespace SrdCompanion
             {
                 Change("normal");
                 // キッチンから移るときは、立つ姿勢に戻る前から暗くする。持っていた道具は、暗い間に、置き場所へ戻る。
-                hidden = Standing || here.name != "";
+                // 窓から振り向く動作は見せて、終わりから暗くする。始まりから暗くすると、振り向く間（約 3 秒）、真っ暗になる。
+                hidden = Standing || here.name != "" && (string.IsNullOrEmpty(activity.Current.outro) || activity.Leaving);
                 if (Standing && darkness == 1f)
                 {
                     here = wanted.room;
@@ -97,16 +101,27 @@ namespace SrdCompanion
             // 起動の直後の長いフレームで、フェードを飛ばさない。
             var step = Mathf.Min(Time.unscaledDeltaTime, 1f / 15f);
             darkness = Mathf.MoveTowards(darkness, hidden ? 1f : 0f, step / (hidden ? FadeOutSeconds : FadeInSeconds));
-            if (darkness == 1f) fit.SnapView();
+            // 寝室では、動作に入ったあとは、ふだんと同じ速さで構図を移す。寝る動作は横になるまで数秒かかり、先に構図を替えると、体が画面からはみ出す。
+            if (darkness == 1f && (here.name != "" || Standing)) fit.SnapView();
         }
 
         // 持ち物も家具も出ていない、立つ待機か。
         bool Standing => activity.Ready && activity.Weights.Count == 0;
 
+        // 話しかけられて動作を終えるときは、画面を暗くしないので、立つ姿勢へ移る前半で、手の中の物を小さくして消し、後半で、置いてある物を出す
+        // （VRSuya の AFK の Outro も、手の中の物を小さくして消す）。1 フレームで消すと、手から置き場所へ一瞬で移って見える。
+        float HeldWeight(string prop)
+        {
+            var sum = 0f;
+            foreach (var (a, weight) in activity.Weights) if (System.Array.IndexOf(a.props, prop) >= 0) sum += weight;
+            return sum;
+        }
+
         void LateUpdate()
         {
             if (rooms == null) return;
-            foreach (var interior in interiors) if (interior.gameObject.activeSelf) interior.ShowResting(avatar);
+            foreach (var interior in interiors) if (interior.gameObject.activeSelf) interior.ShowResting(prop => Mathf.Clamp01(1f - 2f * HeldWeight(prop)));
+            foreach (var (node, scale) in held) node.localScale = scale * Mathf.Clamp01(2f * HeldWeight(node.name) - 1f);
             if (darkness <= 0f) return;
             fade.SetFloat(Level, 1f - Mathf.SmoothStep(0f, 1f, darkness));
             Graphics.DrawMesh(screen, Matrix4x4.identity, fade, 0, null, 0, null, false, false, false);
