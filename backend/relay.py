@@ -328,20 +328,27 @@ FULL_WIDTH_BRACKETS = str.maketrans("［］", "[]")
 PLAN = re.compile(r"[^。！？\n\]]*(?:伝える|話す|選ぶ|添える|触れる|合いそう)。\s*")
 # 予告かを見分けるために、最初の文を残しておく長さ。api は 50 文字を超えると読点でも区切って音声にするので、それより短くする。
 PLAN_CHARS = 40
+# relay が「わかった。」と話したあとの文の、同じ返事。「もう聞こえている」と伝えても、23 件に 10 件ほど残る（2026-12-25 の再生）。
+ACCEPTED_AGAIN = re.compile(r"^((?:\s*\[[^\]]*\])*)\s*(?:(?:わかった|了解|うん|はい|オッケー|OK)(?:よ|ね|だよ)?[、。！]\s*)+")
 
 
 class WithoutMarkup:
-    """流れてくる文からタグを除く。タグの途中かもしれない末尾だけを次まで残し、ほかの文は待たせない。aside では、最初の予告も除く。"""
+    """流れてくる文からタグを除く。タグの途中かもしれない末尾だけを次まで残し、ほかの文は待たせない。最初の文からは、opening_rule に合う部分も除く。"""
 
     def __init__(self, aside: bool = False):
         self.held = ""
-        self.opening = "" if aside else None
+        self.opening = self.opening_rule = None
+        if aside:
+            self.watch_opening(PLAN, "")
+
+    def watch_opening(self, pattern: re.Pattern, replacement: str) -> None:
+        self.opening, self.opening_rule = "", (pattern, replacement)
 
     def feed(self, text: str) -> str:
         text = MARKUP.sub("", self.held + text.translate(FULL_WIDTH_BRACKETS))
         partial = PARTIAL_MARKUP.search(text)
         self.held = partial.group() if partial else ""
-        return self.without_plan(text[:len(text) - len(self.held)])
+        return self.without_opening(text[:len(text) - len(self.held)])
 
     def flush(self) -> str:
         held, self.held = self.held, ""
@@ -351,13 +358,13 @@ class WithoutMarkup:
             held, self.opening = self.opening + held, None
         return held
 
-    def without_plan(self, text: str) -> str:
+    def without_opening(self, text: str) -> str:
         if self.opening is None:
             return text
         self.opening += text
         if len(CONTROL_TAG.sub("", self.opening)) < PLAN_CHARS and not re.search(r"[。！？]", self.opening):
             return ""
-        text, self.opening = PLAN.sub("", self.opening, count=1), None
+        text, self.opening = self.opening_rule[0].sub(self.opening_rule[1], self.opening, count=1), None
         return text
 
 
@@ -736,7 +743,7 @@ async def answer(system: str, prompt: str, model: str, conversation: str | None 
         else:
             client, retry = await connect(system, model), False
         while True:
-            answered = False
+            answered = accepting = False
             researching = researched = False
             memory_started = None  # 記憶のツールを使い始めた時刻。次の文までの遅れをログに出す。
             if running:
@@ -787,13 +794,20 @@ async def answer(system: str, prompt: str, model: str, conversation: str | None 
                             # 記憶とリマインダーのツールは、調べ物ではないので、身振りと前置きを出さない。
                             memory_started = time.monotonic()
                             logger.info("memory: started (%s)", event["content_block"].get("name"))
+                            accepting = event["content_block"]["name"] in wishes.TOOL_NAMES and not answered
+                        elif (event.get("type") == "content_block_delta" and accepting
+                              and '"' in event["delta"].get("partial_json", "")):
+                            # 引数の無い呼び出しは、いまの登録を聞かれたときの確認なので、「わかった」とは答えない。
+                            accepting, answered = False, True
+                            markup.watch_opening(ACCEPTED_AGAIN, r"\1")
+                            yield wishes.ACCEPTED
                         elif (event.get("type") == "content_block_start" and not researching
                               and event["content_block"].get("type") in ("tool_use", "server_tool_use")):
                             # 文を挟まずに続けて使うツールは、1 回の調査として 1 回だけ知らせる。
                             logger.info("research: started (%s)", event["content_block"].get("name"))
                             answered = researching = researched = True
                             if aside:
-                                markup.opening = ""  # 調べたあとの最初の文にも、予告を書くことがある。
+                                markup.watch_opening(PLAN, "")  # 調べたあとの最初の文にも、予告を書くことがある。
                             # 会話の無い要求（起動時の確認）には、続きを求める api がいないので、知らせずに続ける。
                             if conversation:
                                 yield RESEARCHING

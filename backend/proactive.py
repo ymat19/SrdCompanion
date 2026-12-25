@@ -44,8 +44,9 @@ RECENT_HOURS, RECENT_LIMIT, RECENT_CHARS = 48, 20, 60
 TALK_DAYS, TALK_SAMPLES, TALK_MIN_CHARS = 30, 5, 10
 # 話しかけ方への頼み。会話の話題の材料がこれだけのときに渡すと、LLM が話題にせず、何も話さない（2026-12-25 の再生で 1 件）。
 SELF_TALK_REQUEST = re.compile("話しかけ|そっとして|静かに|黙って")
-# 「回数は元に戻して」のように、発言だけでは分からない頼みは、返事の決まった言い方（wishes.py の describe）で分かる。
-SELF_TALK_REPLY = re.compile("話しかけ|自分から|いつもどおり")
+# 「豆知識はもういらない」「回数は元に戻して」のように、発言だけでは分からない頼みは、返事で分かる。relay は、頼みを登録するときに必ず
+# 「わかった。」（wishes.py の ACCEPTED）から話す。
+SELF_TALK_REPLY = re.compile(r"^\s*わかった。|話しかけ|自分から|いつもどおり")
 STOCK_INTERVAL_SEC = 30 * 60
 # 話した文の語（漢字、カタカナ、英数字の並び）のうち、ニュースの行にもあるものがこの割合以上なら、同じ出来事を話したとみなす。2026-12-25 の
 # 再生では、話したニュースの行は 0.6 以上、続報は 0.5 以上、別のニュースは 0.38 以下だった。
@@ -631,11 +632,13 @@ class Proactive:
         params = {k: int(v) for k, v in re.findall(r"(\w+)=(\d+)", arguments)}
         wishes = await self.wishes()
         quiet, avoid = wishes.get("quiet"), wishes.get("avoid", [])
-        # 開いた直後のあいさつは、利用者がアプリを開いたことへの返事なので、静かにする頼みがあっても 1 文だけ返す。
-        if signal != "_startup" and held_back(wishes, past, now):
+        # 開いた直後のあいさつは、利用者がアプリを開いたことへの返事なので、静かにする頼みがあっても、あいさつもいらないと
+        # 言われていなければ、1 文だけ返す。
+        if held_back(wishes, past, now) if signal != "_startup" else not wishes.get("greeting", True):
             return SILENT
         closing = past.manners() + (AVOID_RULE.format(avoid="、".join(avoid)) if avoid else "")
-        avoided = set().union(*(AVOIDED_TOPICS.get(word, ()) for word in avoid))
+        resting = [word for word, hours in wishes.get("less", {}).items() if not all(self.state.due(user_id, name, timedelta(hours=hours), now) for name in AVOIDED_TOPICS[word])]
+        avoided = set().union(*(AVOIDED_TOPICS.get(word, ()) for word in [*avoid, *resting]))
         values = {
             "current_time": describe_time(now),
             "elapsed_line": f"利用者が最後に話したのは {describe_time(past.last_user_at)} で、それから{describe_elapsed(now - past.last_user_at)}が経っている。" if past.last_user_at else "",
