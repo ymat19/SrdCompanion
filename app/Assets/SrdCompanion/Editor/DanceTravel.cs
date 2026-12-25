@@ -7,15 +7,27 @@ namespace SrdCompanion.Editor
 {
     // 踊る体の横と前後の移動のうち、引く分を決める。モーションは舞台の上を 1 m 以上移動するので、そのままでは画面から出る。
     // 一定の窓でならした移動を引くと、床に付いた足まで動いて滑る。足が付いている間は引く量を変えず、体の移動は足が離れている間に引き、
-    // 頭と手が画面の幅から出る分だけ、体を中ほどへ寄せる。その 3 つの重みつき最小二乗を、曲の全部のフレームについて 1 度に解く。
+    // 頭、胴、腰、脚、足が画面の幅から出る分だけ、体を中ほどへ寄せる。腕を広げた手は、体を寄せても収まらないので、条件に入れない。その 3 つの重みつき最小二乗を、曲の全部のフレームについて 1 度に解く。
     // Unity のアニメーションのインポートの設定（Root Transform Position の Bake Into Pose と Center of Mass）は、全部を残すか全部を引くかしか
     // 選べない。Timeline の Match Offsets は、クリップの始まりだけを合わせる。
     static class DanceTravel
     {
         public const float Rate = 30f;
-        // 画面の中ほどから、手と、頭の中心を収める幅（m。身長 1.6 m の体。Humanoid の体の座標は、これを Animator.humanScale で割ったもの）。
-        const float HalfWidth = 0.4f;
-        const float HeadLimit = 0.25f;
+        // ELF-MN1 の立つ構図で、アバターの足元の高さに映る幅の半分（m）と、高さと手前への 1 m ごとに狭くなる割合。iPad の画面は、これより広い。
+        const float HalfWidth = 0.465f;
+        const float ShrinkPerHeight = 0.087f;
+        const float ShrinkPerDepth = 0.186f;
+        // 画面に収める点。骨の位置から、骨の前へ ahead だけ進んだ点の、髪、服、靴の表面までの幅が radius（m）。
+        // VRM の骨は、T ポーズでルートと同じ向きなので、足の骨の前は足先を指す。
+        static readonly (HumanBodyBones bone, float ahead, float radius)[] Points =
+        {
+            (HumanBodyBones.Head, 0f, 0.15f),
+            (HumanBodyBones.LeftUpperArm, 0f, 0.13f), (HumanBodyBones.RightUpperArm, 0f, 0.13f),
+            (HumanBodyBones.LeftUpperLeg, 0f, 0.19f), (HumanBodyBones.RightUpperLeg, 0f, 0.19f),
+            (HumanBodyBones.LeftLowerLeg, 0f, 0.08f), (HumanBodyBones.RightLowerLeg, 0f, 0.08f),
+            (HumanBodyBones.LeftFoot, 0f, 0.115f), (HumanBodyBones.RightFoot, 0f, 0.115f),
+            (HumanBodyBones.LeftFoot, 0.17f, 0.05f), (HumanBodyBones.RightFoot, 0.17f, 0.05f),
+        };
         // 前後は、体を立つ位置からこの幅に収める。
         const float HalfDepth = 0.12f;
         // 足がこれより前へ出ると、画面の下の端で切れる。
@@ -24,13 +36,13 @@ namespace SrdCompanion.Editor
         const float ContactHeight = 0.02f;
         const float ContactSpeed = 0.25f;
         const float FrameWeight = 0.3f;
-        // 頭と足は、足の滑りより優先して画面に収める。
-        const float HeadWeight = 100f;
+        // 体は、足の滑りより優先して画面に収める。
+        const float EdgeWeight = 20000f;
         const float SmoothWeight = 1e-4f;
         const float CenterWeight = 1e-3f;
 
-        // 頭の位置（m。アバターのルートから）。頭の目標の曲線は無いので、骨格に姿勢を当てて求める。
-        public static Vector3[] Head(Animator animator, AnimationClip motion)
+        // Points ごとの、フレームごとの位置（m。アバターのルートから）。頭や腰の目標の曲線は無いので、骨格に姿勢を当てて求める。
+        public static Vector3[][] Track(Animator animator, AnimationClip motion)
         {
             var curves = AnimationUtility.GetCurveBindings(motion).Where(b => b.type == typeof(Animator)).ToDictionary(b => b.propertyName, b => AnimationUtility.GetEditorCurve(motion, b));
             float At(string name, float time) => curves.TryGetValue(name, out var curve) ? curve.Evaluate(time) : 0f;
@@ -38,24 +50,25 @@ namespace SrdCompanion.Editor
             var (before, pose) = (new HumanPose(), new HumanPose());
             handler.GetHumanPose(ref before);
             handler.GetHumanPose(ref pose);
-            var bone = animator.GetBoneTransform(HumanBodyBones.Head);
-            var track = Enumerable.Range(0, Count(motion)).Select(i =>
+            var bones = Points.Select(p => animator.GetBoneTransform(p.bone)).ToArray();
+            var tracks = bones.Select(_ => new Vector3[Count(motion)]).ToArray();
+            for (var i = 0; i < Count(motion); i++)
             {
                 var time = Mathf.Min(i / Rate, motion.length);
                 pose.bodyPosition = new Vector3(At("RootT.x", time), At("RootT.y", time), At("RootT.z", time));
                 pose.bodyRotation = new Quaternion(At("RootQ.x", time), At("RootQ.y", time), At("RootQ.z", time), At("RootQ.w", time)).normalized;
                 for (var m = 0; m < pose.muscles.Length; m++) pose.muscles[m] = At(HumanTrait.MuscleName[m], time);
                 handler.SetHumanPose(ref pose);
-                return animator.transform.InverseTransformPoint(bone.position);
-            }).ToArray();
+                for (var b = 0; b < bones.Length; b++) tracks[b][i] = animator.transform.InverseTransformPoint(bones[b].position + bones[b].forward * Points[b].ahead);
+            }
             handler.SetHumanPose(ref before);
-            return track;
+            return tracks;
         }
 
         static int Count(AnimationClip motion) => Mathf.CeilToInt(motion.length * Rate) + 1;
 
         // 引く量（Humanoid の体の座標）の、X と Z の曲線。
-        public static AnimationCurve[] Solve(AnimationClip motion, float humanScale, Vector3[] head)
+        public static AnimationCurve[] Solve(AnimationClip motion, float humanScale, Vector3[][] tracks)
         {
             var count = Count(motion);
             float[] Curve(string name)
@@ -73,29 +86,42 @@ namespace SrdCompanion.Editor
                 return Enumerable.Range(0, count).Select(i => (new Vector3(tx[i], ty[i], tz[i]) + new Quaternion(qx[i], qy[i], qz[i], qw[i]).normalized * new Vector3(x[i], y[i], z[i])) * humanScale).ToArray();
             }
             var feet = new[] { Goal("LeftFootT"), Goal("RightFootT") };
-            var hands = new[] { Goal("LeftHandT"), Goal("RightHandT") };
             var body = Enumerable.Range(0, count).Select(i => new Vector3(tx[i], ty[i], tz[i]) * humanScale).ToArray();
             var contacts = feet.Select(foot =>
             {
                 var floor = foot.Select(p => p.y).OrderBy(y => y).ElementAt(count / 20) + ContactHeight;
                 return Enumerable.Range(0, count).Select(i => foot[i].y < floor && Mathf.Abs(foot[Mathf.Min(i + 1, count - 1)].y - foot[Mathf.Max(i - 1, 0)].y) * Rate / 2f < ContactSpeed).ToArray();
             }).ToArray();
-            AnimationCurve Along(int axis, (Vector3[] points, float low, float high, float weight)[] bounds)
+            double[] Along(int axis, (Vector3[] points, Func<int, float> low, Func<int, float> high, float weight)[] bounds)
             {
                 var offset = Minimize(count, feet.Select(f => f.Select(p => (double)p[axis]).ToArray()).ToArray(), contacts,
-                    bounds.Select(b => (b.points.Select(p => (double)p[axis]).ToArray(), (double)b.low, (double)b.high, (double)b.weight)).ToArray());
+                    bounds.Select(b => (b.points.Select(p => (double)p[axis]).ToArray(), Enumerable.Range(0, count).Select(i => (double)b.low(i)).ToArray(), Enumerable.Range(0, count).Select(i => (double)b.high(i)).ToArray(), (double)b.weight)).ToArray());
                 var before = Slide(feet, contacts, axis, i => 0.0);
                 Debug.Log($"[DanceTravel] {"xyz"[axis]}: 足の滑り 元のモーション {before:F2} m、引いたあと {Slide(feet, contacts, axis, i => offset[i]):F2} m、引く量 {offset.Min():F2}〜{offset.Max():F2} m");
-                // Advance が毎フレーム読むので、キーは 0.1 秒ごとにする。
-                const int Every = 3;
-                return new AnimationCurve(Enumerable.Range(0, (count - 1) / Every + 1).Select(k => new Keyframe(k * Every / Rate, (float)(-offset[k * Every] / humanScale),
-                    Tangent(offset, k * Every, humanScale), Tangent(offset, k * Every, humanScale))).ToArray());
+                return offset;
             }
-            return new[]
+            // 点の表面が画面の端に付く、横の位置。
+            float Edge(int b, int i, double back) => HalfWidth * (1f - ShrinkPerHeight * tracks[b][i].y - ShrinkPerDepth * (tracks[b][i].z + (float)back)) - Points[b].radius;
+            var all = Enumerable.Range(0, Points.Length).ToArray();
+            // 横の位置をどこに寄せても体が画面の幅に収まらないフレームは、足りない幅の分だけ後ろへ下げる。
+            float Retreat(int i) => Mathf.Max(0f, all.Max(b => -Edge(b, i, 0) - tracks[b][i].x) - all.Min(b => Edge(b, i, 0) - tracks[b][i].x)) / (2f * HalfWidth * ShrinkPerDepth);
+            var retreats = Enumerable.Range(0, count).Select(Retreat).ToArray();
+            var z = Along(2, new (Vector3[], Func<int, float>, Func<int, float>, float)[]
             {
-                Along(0, new[] { (hands[0], -HalfWidth, HalfWidth, FrameWeight), (hands[1], -HalfWidth, HalfWidth, FrameWeight), (head, -HeadLimit, HeadLimit, HeadWeight) }),
-                Along(2, new[] { (body, -HalfDepth, HalfDepth, FrameWeight), (feet[0], float.NegativeInfinity, FootFront, HeadWeight), (feet[1], float.NegativeInfinity, FootFront, HeadWeight) }),
-            };
+                (body, _ => -HalfDepth, _ => HalfDepth, FrameWeight),
+                (body, _ => float.NegativeInfinity, i => retreats[i] > 0f ? body[i].z - retreats[i] : float.PositiveInfinity, EdgeWeight),
+                (feet[0], _ => float.NegativeInfinity, _ => FootFront, EdgeWeight), (feet[1], _ => float.NegativeInfinity, _ => FootFront, EdgeWeight),
+            });
+            var x = Along(0, all.Select(b => (tracks[b], (Func<int, float>)(i => -Edge(b, i, z[i])), (Func<int, float>)(i => Edge(b, i, z[i])), EdgeWeight)).ToArray());
+            return new[] { ToCurve(x, humanScale), ToCurve(z, humanScale) };
+        }
+
+        static AnimationCurve ToCurve(double[] offset, float humanScale)
+        {
+            // AvatarDance が毎フレーム読むので、キーは 0.1 秒ごとにする。
+            const int Every = 3;
+            return new AnimationCurve(Enumerable.Range(0, (offset.Length - 1) / Every + 1).Select(k => new Keyframe(k * Every / Rate, (float)(-offset[k * Every] / humanScale),
+                Tangent(offset, k * Every, humanScale), Tangent(offset, k * Every, humanScale))).ToArray());
         }
 
         static float Tangent(double[] offset, int i, float humanScale) =>
@@ -105,7 +131,7 @@ namespace SrdCompanion.Editor
             Enumerable.Range(0, foot.Length - 1).Where(i => contacts[f][i] && contacts[f][i + 1]).Sum(i => Math.Abs(foot[i + 1][axis] - foot[i][axis] + offset(i + 1) - offset(i)))).Sum();
 
         // 位置に足す量 o を求める。枠の外に出た点だけを枠の辺へ引くので、出る点が変わらなくなるまで繰り返す。
-        static double[] Minimize(int n, double[][] feet, bool[][] contacts, (double[] points, double low, double high, double weight)[] bounds)
+        static double[] Minimize(int n, double[][] feet, bool[][] contacts, (double[] points, double[] low, double[] high, double weight)[] bounds)
         {
             var o = new double[n];
             for (var round = 0; round < 200; round++)
@@ -133,9 +159,9 @@ namespace SrdCompanion.Editor
                 for (var i = 0; i < n; i++)
                 {
                     var at = points[i] + o[i];
-                    if (at >= low && at <= high) continue;
+                    if (at >= low[i] && at <= high[i]) continue;
                     d0[i] += weight;
-                    g[i] += weight * ((at < low ? low : high) - points[i]);
+                    g[i] += weight * ((at < low[i] ? low[i] : high[i]) - points[i]);
                 }
                 var next = SolveBand(d0, d1, d2, g);
                 var change = 0.0;

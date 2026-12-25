@@ -172,7 +172,7 @@ namespace SrdCompanion.Editor
             SetupDance(dance, settings, ambience, activity, dialogProcessor, speechController, modelController, listener, mouth);
             Set(dance, ("fit", fit));
             var danceArms = avatar.AddComponent<DanceArms>();
-            Set(danceArms, ("dance", dance), ("fit", fit));
+            Set(danceArms, ("dance", dance));
             UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, danceArms.Setup);
             var danceCloth = avatar.AddComponent<DanceCloth>();
             Set(danceCloth, ("profile", settings.Profile), ("dance", dance), ("body", danceArms));
@@ -325,7 +325,7 @@ namespace SrdCompanion.Editor
         // 寝るアクティビティの体の中心とベッドの向き（MeasureAvatar の結果。AvatarPlacement に渡す）。
         static (string activity, Vector3 center, float yaw) bedMeasure;
         static float humanScale;
-        static Vector3[] danceHead;
+        static Vector3[][] danceTracks;
 
         static (SRD.Core.PortraitSRDManager, SrdDisplaySwitch, SrdViewSpaceFit, SeatParts) AddSpatialRealityDisplay(Camera camera, Settings settings, AvatarActivity activity, ScreenRoom screenRoom)
         {
@@ -350,7 +350,7 @@ namespace SrdCompanion.Editor
             var (furniture, seatPoint) = AddFurniture(settings);
             var measured = MeasureAvatar(settings, furniture, seatPoint);
             bedMeasure = (measured.BedActivity, measured.BedCenter, measured.BedYaw);
-            (humanScale, danceHead) = (measured.HumanScale, measured.DanceHead);
+            (humanScale, danceTracks) = (measured.HumanScale, measured.DanceTracks);
             // 家具の根は、SrdViewSpaceFit が、座るアクティビティの間だけ有効にする。
             furniture.gameObject.SetActive(false);
             var room = AddRoom(srdManager);
@@ -1678,7 +1678,7 @@ namespace SrdCompanion.Editor
             public Vector3 BedCenter;
             public float BedYaw;
             public float HumanScale;
-            public Vector3[] DanceHead;
+            public Vector3[][] DanceTracks;
         }
 
         static Measured MeasureAvatar(Settings settings, Transform furniture, Transform seatPoint)
@@ -1729,7 +1729,7 @@ namespace SrdCompanion.Editor
                 }
                 Debug.Log($"[SRD] アバターの範囲を数えた（ビルド時、{watch.ElapsedMilliseconds} ms）: {settings.AvatarName} {extent.size:F3} m");
 
-                var measured = new Measured { Extent = extent, HumanScale = instance.GetComponent<Animator>().humanScale, DanceHead = DanceTravel.Head(instance.GetComponent<Animator>(), LoadDance<AnimationClip>("dance.fbx")) };
+                var measured = new Measured { Extent = extent, HumanScale = instance.GetComponent<Animator>().humanScale, DanceTracks = DanceTravel.Track(instance.GetComponent<Animator>(), LoadDance<AnimationClip>("dance.fbx")) };
                 var sequences = profile.Sequences;
                 (measured.Ids, measured.Extents, measured.LoopExtents, measured.Seated) =
                     (sequences.Select(a => a.id).ToArray(), new Bounds[sequences.Length], new Bounds[sequences.Length], sequences.Select(a => a.seated).ToArray());
@@ -2081,7 +2081,7 @@ namespace SrdCompanion.Editor
                 for (var i = 0; i < values.Length; i++) property.GetArrayElementAtIndex(i).animationCurveValue = values[i];
             }
             SetCurves("mouthCurves", curves);
-            SetCurves("travelCurves", DanceTravel.Solve(motion, humanScale, danceHead));
+            SetCurves("travelCurves", DanceTravel.Solve(motion, humanScale, danceTracks));
             serialized.ApplyModifiedPropertiesWithoutUndo();
             Debug.Log($"[SceneBuilder] 踊る曲 {clips.Length} 個、モーション {lipSync.length:F1} 秒分の口の動き");
         }

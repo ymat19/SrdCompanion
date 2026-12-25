@@ -412,15 +412,6 @@ namespace SrdCompanion
                 furniture.gameObject.SetActive(false);
         }
 
-        // 立つ構図での、世界の点の画面の位置（左下が 0、右上が 1）と、画面の右の向き、見る人の既定の目の位置。利用者がズーム、移動、回転した視点は含めない。
-        public (System.Func<Vector3, (float u, float v)> project, Vector3 right, Vector3 eye) StandingView()
-        {
-            var (s, f) = Framing(-1);
-            var project = Projector(s, f);
-            var toFrame = Quaternion.Inverse(frame);
-            return (p => project(toFrame * p), frame * Vector3.right, frame * (f - boxFloor * s + watcher.localPosition * unit * s));
-        }
-
         // 立つ構図で止まっているか。
         public bool Settled => arranged && arrangedIndex < 0 && TargetIndex < 0
             && (feet - TargetFeet()).magnitude < SettledDistance && Mathf.Abs(scale / TargetScale() - 1f) < SettledDistance;
