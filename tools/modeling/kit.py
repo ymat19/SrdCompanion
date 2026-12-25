@@ -236,9 +236,10 @@ def halo(name, directory, centers, size, pixels=128):
     _fbx(obj, f"{directory}/{name}_Halo.fbx")
 
 
-def _fbx(obj, path):
+def _fbx(obj, path, children=()):
     bpy.ops.object.select_all(action="DESELECT")
-    obj.select_set(True)
+    for selected in (obj, *children):
+        selected.select_set(True)
     bpy.context.view_layer.objects.active = obj
     bpy.ops.export_scene.fbx(filepath=path, use_selection=True, object_types={"MESH"}, axis_forward="-Z", axis_up="Y",
                              bake_space_transform=True, apply_scale_options="FBX_SCALE_UNITS", mesh_smooth_type="OFF", use_tspace=True, add_leaf_bones=False)
