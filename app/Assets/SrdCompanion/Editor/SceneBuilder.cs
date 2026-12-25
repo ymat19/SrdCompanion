@@ -2047,9 +2047,11 @@ namespace SrdCompanion.Editor
             var beams = new[] { (x: -0.75f, z: -0.70f, tilt: 20f, color: new Color(0.35f, 0.75f, 1f, 0.55f)), (x: 0.75f, z: -0.72f, tilt: -20f, color: new Color(0.45f, 0.6f, 1f, 0.55f)), (x: 0f, z: -0.68f, tilt: 0f, color: new Color(0.75f, 0.9f, 1f, 0.35f)) }.Select((b, i) =>
                 Add($"DanceBeam{i}", beamMesh, Glow($"Beam{i}", b.color), new Vector3(b.x, 2.6f, b.z), Quaternion.Euler(0f, 0f, b.tilt), Vector3.one)).ToArray();
             var pool = Add("DancePool", Soft("Pool", 48, 8, (u, v) => (Quaternion.AngleAxis(u * 360f, Vector3.up) * Vector3.forward * (0.75f * v), Mathf.Pow(1f - v, 1.2f))), Glow("Pool", new Color(0.5f, 0.75f, 1f, 0.55f)), new Vector3(0f, 0.0145f, 0f), Quaternion.identity, Vector3.one);
-            // ラグの色と、部屋の家具の影を隠す、暗い舞台の床。壁より後ろまで続けるのは、中心の遠い順に描く半透明の面の順番で、上に重ねる光より
-            // 先に描くためである。
-            var floor = Add("DanceFloor", Soft("Floor", 1, 1, (u, v) => (new Vector3((u - 0.5f) * 3.6f, 0f, Mathf.Lerp(-1.4f, 0.95f, v)), 1f)), Glow("Floor", new Color(0.02f, 0.04f, 0.12f, 0.93f)), new Vector3(0f, 0.0125f, 0f), Quaternion.identity, Vector3.one);
+            // ラグの色と、部屋の家具の影を隠す、暗い舞台の床。壁の足元で終わらせる。描く順番を番号で決めるのは、半透明の面は中心の遠い順に描かれ、
+            // 広い床が、上に重ねる光を後から覆うためである。
+            const float WallDepth = -0.78f;
+            var floor = Add("DanceFloor", Soft("Floor", 1, 1, (u, v) => (new Vector3((u - 0.5f) * 3.6f, 0f, Mathf.Lerp(WallDepth, 1.3f, v)), 1f)), Glow("Floor", new Color(0.02f, 0.04f, 0.12f, 0.93f)), new Vector3(0f, 0.0125f, 0f), Quaternion.identity, Vector3.one);
+            floor.sortingOrder = -1;
             // unitychan-crs の床の輪（Ring Fx）を使わないのは、模様の無い一様な線で、操作の目印に見えるためである。
             var emblem = Glow("Circle", new Color(0.55f, 0.85f, 1f, 0.9f));
             emblem.mainTexture = LoadDance<Texture2D>("circle.png");
@@ -2061,7 +2063,7 @@ namespace SrdCompanion.Editor
             wallMesh.SetColors(wallMesh.vertices.Select(p => WallColor(p.x / WallWidth, p.y / WallHeight)).ToArray());
             var panel = Glow("Wall", Color.white);
             panel.mainTexture = Dots();
-            var wall = Add("DanceWall", wallMesh, panel, new Vector3(0f, 0f, -0.78f), Quaternion.identity, Vector3.one);
+            var wall = Add("DanceWall", wallMesh, panel, new Vector3(0f, 0f, WallDepth), Quaternion.identity, Vector3.one);
             // prefab は、このプロジェクトに無いスクリプト（PropActivator）と照明を含むので、紙吹雪の ParticleSystem だけを使う。
             var source = LoadDance<GameObject>("confetti.prefab", "confetti").GetComponentInChildren<ParticleSystem>(true).gameObject;
             var confetti = UnityEngine.Object.Instantiate(source, parts).GetComponent<ParticleSystem>();
