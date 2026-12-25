@@ -8,7 +8,7 @@ namespace SrdCompanion.Editor
     // 踊る体の横と前後の移動のうち、引く分を決める。モーションは舞台の上を 1 m 以上移動するので、そのままでは画面から出る。
     // 一定の窓でならした移動を引くと、床に付いた足まで動いて滑る。足が付いている間は引く量を変えず、体の移動は足が離れている間に引き、
     // 頭と手が画面の幅から出る分だけ、体を中ほどへ寄せる。その 3 つの重みつき最小二乗を、曲の全部のフレームについて 1 度に解く。
-    // Unity のアニメーションの取り込みの設定（Root Transform Position の Bake Into Pose と Center of Mass）は、全部を残すか全部を引くかしか
+    // Unity のアニメーションのインポートの設定（Root Transform Position の Bake Into Pose と Center of Mass）は、全部を残すか全部を引くかしか
     // 選べない。Timeline の Match Offsets は、クリップの始まりだけを合わせる。
     static class DanceTravel
     {
