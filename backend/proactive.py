@@ -99,12 +99,13 @@ NEWS_GENRES = {
     None: "", "domestic": "国内", "world": "国際", "business": "経済", "entertainment": "エンタメ",
     "sports": "スポーツ", "it": "IT", "science": "科学", "local": "地域",
 }
-NEWS_FROM_TASTE = "記憶に残っている利用者の好みと、最近の会話から、利用者が関心を持ちそうな時事の話題を 1 つ選ぶ。好みが分からなければ、日本の時事から選ぶ。"
+NEWS_EXCLUDED = "事件、事故、災害、訃報と、暴力や犯罪や不祥事の話は選ばない。"
+NEWS_FROM_TASTE = "記憶に残っている利用者の好みと、最近の会話から、利用者が関心を持ちそうな時事の話題を 1 つ選ぶ。好みが分からなければ、日本の時事から選ぶ。" + NEWS_EXCLUDED
 NEWS_FROM_HEADLINES = """次は、{genre}のニュースの、いまの見出しである。
 <headlines>
 {headlines}
 </headlines>
-この中から、机の上の相棒が世間話として話すのに合うものを 1 つ選ぶ。事件、事故、災害、訃報は選ばない。どれも合わなければ、同じ分野のほかのニュースを選ぶ。記憶は読まない。"""
+この中から、机の上の相棒が世間話として話すのに合うものを 1 つ選ぶ。""" + NEWS_EXCLUDED + """どれも合わなければ、同じ分野のほかのニュースを選ぶ。記憶は読まない。"""
 # 開いた直後のあいさつに添える話。時刻だけを渡すと、時刻を読み上げて「あたたかくしてね」で終わる。
 STARTUP_EXTRAS = {
     "proactive_reminder": "あいさつに続けて、利用者が登録した、これから来るリマインダーを 1 つ、時刻と内容が分かるように伝える: {facts}",
@@ -116,7 +117,8 @@ STARTUP_ONLY_GREETING = "短いあいさつを 1 文だけ話す。"
 PLEAS = [
     "端末の画面で、頭をなでてほしいとねだる。",
     "しりとりに誘い、最初の言葉を 1 つ言う。",
-    "なぞなぞか、やさしいクイズを 1 問出す。答えは、まだ言わない。",
+    "だれでも知っている定番のなぞなぞを 1 問、よく知られた文のまま出す。答えは、まだ言わない。",
+    "答えが 1 つに決まる、動物か食べ物のやさしいクイズを 1 問出す。答えは、まだ言わない。",
     "アプリの音楽をかけてほしいとねだる。",
     "アプリの服装のメニューで、別の服に着替えさせてほしいとねだる。",
     "身近な物の二択を 1 つ出して、どっちが好きかを聞く。",
@@ -150,7 +152,7 @@ def presence_line(present: int | None, absent: int | None, welcomed: bool = Fals
         return ""
     before = f"その前の{describe_elapsed(timedelta(seconds=absent))}は、いなかった。" if absent is not None else ""
     if present >= ARRIVED_WITHIN_SECONDS:
-        return f"（参考）利用者は、{describe_elapsed(timedelta(seconds=present))}前から ELF-MN1 の前にいる。{before}この情報は、話しかけの内容に反映しなくてもよい。"
+        return f"（参考）利用者は、{describe_elapsed(timedelta(seconds=present))}前から ELF-MN1 の前にいる。{before}「おかえり」とは言わない。この情報は、話しかけの内容に反映しなくてもよい。"
     greeting = "少し前にも迎えたので、今回は「おかえり」と言わず、内容から話し始める。" if welcomed else "最初に「おかえり」と短く迎えてから、内容を話す。"
     return f"利用者は、いま ELF-MN1 の前に来たところ。{before}{greeting}"
 
@@ -392,11 +394,14 @@ class Proactive:
         """signal は "$proactive" のあとの部分で、短い間隔は空文字、ほかは "_long" か "_startup"。"""
         now = datetime.now(JST)
         past = await asyncio.to_thread(Past, self.db_path, user_id, now)
+        welcomed = past.welcomed(now)
         params = {k: int(v) for k, v in re.findall(r"(\w+)=(\d+)", arguments)}
         values = {
             "current_time": describe_time(now),
             "elapsed_line": f"利用者が最後に話したのは {describe_time(past.last_user_at)} で、それから{describe_elapsed(now - past.last_user_at)}が経っている。" if past.last_user_at else "",
-            "presence_line": presence_line(params.get("present"), params.get("absent"), past.welcomed(now)),
+            "presence_line": presence_line(params.get("present"), params.get("absent"), welcomed),
+            # 調べる前の一言の例。迎えないときにも「おかえり」の入った例を見せると、それをまねて迎える。
+            "opening": "おかえり。" if params.get("present", ARRIVED_WITHIN_SECONDS) < ARRIVED_WITHIN_SECONDS and not welcomed else "",
         }
         if signal == "_long":
             plea = self.state.least_recent(user_id, "plea:", PLEAS)
