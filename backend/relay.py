@@ -322,7 +322,7 @@ ASIDE_INSTRUCTIONS = (Path(__file__).parent / "character_aside.md").read_text().
 # 文そのものに入っていた。ポモドーロの開始の質問に答えて todo_start を使ったあとの返答で 25 件中 2 件、本番の返答で約 640 件中 1 件）。
 # 混ざるのは、文の終わりか行の先頭だけである。「改行には </br> タグを使うよ」のように、文の途中にあるものは、そのタグについての返事なので残す。
 TOOL_TAG = r"(?:antml:)?(?:parameter|invoke|function_calls|function_results?)"
-MARKUP = re.compile(rf"""(?:(?<=[。！？!?\n\]>…♪〜])|(?<=[。！？!?\]][ \t]))(?:</?{TOOL_TAG}(?:\s[^<>]{{0,200}})?>|</br>)(?![ \t]*[はがをもとのにでっ、，」』`"'])""")
+MARKUP = re.compile(rf"""(?:(?<=[。！？!?\n\]>…♪〜])|(?<=[。！？!?\]][ \t]))(?:</?{TOOL_TAG}(?:\s[^<>]{{0,200}})?>|</br>)(?![ \t]*(?:[はがをもとのにでっ、，」』`"']|じゃな))""")
 UNCLOSED_MARKUP = re.compile(rf"""(?<![「『`"'])</?{TOOL_TAG}(?:\s[^<>]*)?\Z""")
 # WebSearch の結果には、最後に「Sources:」で出典を並べる指示が付く。character.md で断っても、「Sources: 出典は省くね」のように書くことが
 # ある（2026-12-25 の再生で、約 200 件に 1 件）。調べたあとの、行の先頭にあるものだけを、返事の終わりまで除く。
@@ -358,8 +358,8 @@ PLAIN = re.compile(r"(?:だ|よ|ね|な|の|さ|かな|っけ)\Z")
 QUOTED = re.compile(r"「[^」]*」")
 # 敬語で話すよう頼む発言。「敬語でメールを書いて」「『行く』を敬語で言うと」は、話し方の頼みではない。
 ASKS_POLITE = re.compile(r"\A(?!.*(?:書|文面|文章|メール|返信|言うと|言ったら|言い方|言い換え|直して|何て|まね)).*"
-                         r"(?:(?:敬語|丁寧語|です.?ます調?|丁寧な(?:言葉|言葉づかい|口調|話し方))(?:で(?:、|これから|ずっと|も)*(?:お?話|おはな|はな|しゃべ|喋|お願|おねが|答え|接し|いて|くれ|[。！!]|\Z)|に(?:して|なって|変え|切り替え|戻)|を?使って|がいい)|丁寧に(?:話して|しゃべって|喋って))", re.S)
-ASKS_PLAIN = re.compile(r"(?:敬語|丁寧語|です.?ます調?).{0,8}(?:やめ|なし|無し|いらない|要らない|じゃな|でなくて|使わな|禁止)|[タた]メ口|ため口|くだけた|(?:普通|ふつう|いつも).{0,6}(?:話して(?!くれ[てた])|しゃべって|喋って|話し方|口調)")
+                         r"(?:(?:敬語(?:モード)?|丁寧語|(?:です.?ます|デス.?マス)調?|(?:丁寧|ていねい)な(?:言葉|言葉づかい|口調|話し方))(?:で(?:、|これから|ずっと|も)*(?:お?話|おはな|はな|しゃべ|喋|お願|おねが|答え|接し|いて|くれ|[。！!]|\Z)|に(?:して|なって|変え|切り替え|戻)|を?使って|がいい)|(?:丁寧|ていねい)に(?:話して|しゃべって|喋って))", re.S)
+ASKS_PLAIN = re.compile(r"(?:敬語|丁寧語|(?:です.?ます|デス.?マス)調?).{0,8}(?:やめ|なし|無し|いらない|要らない|じゃな|でなくて|使わな|禁止)|[タた]メ口|ため口|くだけた|(?:普通|ふつう|いつも).{0,6}(?:話して(?!くれ[てた])|しゃべって|喋って|話し方|口調)")
 
 
 class Manner:
@@ -471,6 +471,9 @@ async def connect(system: str, model: str, resume: str | None = None, persist: b
 
     async def limit_research(hook_input, tool_use_id, context) -> dict:
         elapsed = time.monotonic() - asked_at[0]
+        if hook_input["tool_name"] in (*reminders.TOOL_NAMES, *work.TOOL_NAMES, *wishes.TOOL_NAMES):
+            # 頼まれた登録は調べ物ではない。上限のあとに断ると、頼みを登録できない。
+            return {}
         if elapsed < RESEARCH_DEADLINE_SEC:
             if hook_input["tool_name"] == "WebSearch" and research_mode == "free" and not search_unavailable[0]:
                 # WebSearch を渡しておくと、Claude は web_search が使えるときにも選ぶ（2026-12-25 の計測で、自発的な発話 4 件中 3 件）。

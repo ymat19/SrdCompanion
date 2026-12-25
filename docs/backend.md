@@ -446,7 +446,7 @@ main に入れた実装でも、同じ 20 問を送った。Exa と Parallel の
 
 アプリが使う ChatdollKit の AIAvatarKitService は、/chat の要求を全体で 30 秒（responseTimeoutSec の既定値）で打ち切る。調べる質問では、AIAvatarKit が relay に続きを求める間も、アプリへの /chat の SSE は 1 本のままなので、調べる時間はこの 30 秒に含まれる。Claude が検索を続けると、30 秒を超え、返答の後半を失う。
 
-relay は、Claude Code の PreToolUse フック（Agent SDK の HookMatcher）で、要求を受けてから RESEARCH_DEADLINE_SEC（14 秒）を過ぎたツールの使用を拒否する。拒否の理由として「これ以上は調べずに、ここまでに分かったことで答えて」を返すので、Claude は、そこまでの結果で答えの文を書く。この上限が、1 回の返答で検索する回数の上限も兼ねる。max_turns で止めない理由は、上限に達すると Claude Code が答えの文を書かずに終わる（error_max_turns）ためである。
+relay は、Claude Code の PreToolUse フック（Agent SDK の HookMatcher）で、要求を受けてから RESEARCH_DEADLINE_SEC（14 秒）を過ぎたツールの使用を拒否する。リマインダー、やること、自分から話すことへの頼みを登録するツールは、調べ物ではないので拒否しない。拒否の理由として「これ以上は調べずに、ここまでに分かったことで答えて」を返すので、Claude は、そこまでの結果で答えの文を書く。この上限が、1 回の返答で検索する回数の上限も兼ねる。max_turns で止めない理由は、上限に達すると Claude Code が答えの文を書かずに終わる（error_max_turns）ためである。
 
 14 秒は、次の計測から決めた。2026-12-18 00:20 JST に、ローカルで、websearch に同じ調べる質問 5 個を 2 巡送り、relay のログに、Claude Code のターン数（ResultMessage.num_turns）を出力した。
 
