@@ -207,7 +207,7 @@ namespace SrdCompanion
             // 内容は会話の文なので、ログには ID と時刻だけを出す。
             Debug.Log($"[ReminderClock] 合図を送る: {signal}");
             screen.BeginAvatarMessage();
-            aiAvatar.Chat(signal);
+            aiAvatar.GetComponent<ConversationContextStore>().SendSignal(signal);
         }
     }
 }

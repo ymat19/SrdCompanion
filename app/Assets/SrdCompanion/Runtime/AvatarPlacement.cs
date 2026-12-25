@@ -108,6 +108,18 @@ namespace SrdCompanion
         // 上がる間に、不透明度を 0 から 1 にする。
         const float BedVisibleRise = 0.25f;
 
+        public bool BedShown => shownBed.inUse || shownBed.presence > 0f;
+
+        // 部屋は 2 つあるので、表示中の部屋のうち、高いほうを使う。
+        public bool TryGetBlanketHeight(Vector3 point, out float height)
+        {
+            height = float.NegativeInfinity;
+            if (!BedShown) return false;
+            foreach (var room in rooms)
+                if (room.TryGetBlanketHeight(point, out var y)) height = Mathf.Max(height, y);
+            return !float.IsInfinity(height);
+        }
+
         // ベッドを出すのは、寝るアクティビティ（bedActivityId。SceneBuilder が測った値）と、placement.bed を持つアクティビティ（Item 86。
         // 読書の座り読みが、ベッドの縁に座る）の間。
         // 寝る（lift が正）遷移の間は、ベッドの面を、体の足と同じ高さまで下げておき、重みに比例して上げる。ベッドを最初から全部の高さで出すと、

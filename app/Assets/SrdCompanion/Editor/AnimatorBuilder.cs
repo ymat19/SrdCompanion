@@ -241,6 +241,7 @@ namespace SrdCompanion.Editor
         static AnimationClip ActionClip(AvatarProfile.Activity activity, string path)
         {
             var clip = Fitted(Load(path), path == activity.intro ? activity.introFit : path == activity.loop ? activity.loopFit : path == activity.outro ? activity.outroFit : null);
+            clip = WithFingers(clip, activity);
             if (!activity.SplitsProp) return clip;
             var key = "action:" + path;
             if (copies.TryGetValue(key, out var cached)) return cached;
@@ -289,9 +290,13 @@ namespace SrdCompanion.Editor
             }
             // 表示の曲線。階段（Constant）で、Outro は、Outro から出る遷移（Exit Time のあとの遷移の長さ）が終わる時刻に 0 にする。
             // 最後のキーは、クリップの長さを保つ（同期レイヤーは、ベースのレイヤーと同じ正規化した時刻で再生する）。
-            var length = clip.length;
+            var turns = phase == PropPhase.Outro && HasOutroClip(activity);
+            var length = turns ? Load(activity.outro).length : clip.length;
             var step = float.PositiveInfinity;
-            var hideAt = Mathf.Clamp(activity.transitions.outroExitTime * length + timings.BlendOut(activity), 0.01f, length);
+            // キッチンの動作は、窓拭きのほかは Outro のクリップが無いので、Loop から Outro への遷移の長さも足し、立つ姿勢に戻ってから隠す。使っていない間は
+            // 部屋の中に置くので、途中で隠すと、道具が手から壁ぎわへ一瞬で移る。寝室の動作は、小物を部屋に置かないので、足さない。
+            var settle = activity.room.name != "" && !turns ? activity.transitions.loopToOutro : 0f;
+            var hideAt = Mathf.Clamp(activity.transitions.outroExitTime * length + settle + timings.BlendOut(activity), 0.01f, length);
             var active = phase == PropPhase.Outro
                 ? new AnimationCurve(new Keyframe(0f, 1f, step, step), new Keyframe(hideAt, 0f, step, step), new Keyframe(length, 0f, step, step))
                 : new AnimationCurve(new Keyframe(0f, 1f, step, step), new Keyframe(length, 1f, step, step));
@@ -871,6 +876,31 @@ namespace SrdCompanion.Editor
             AssetDatabase.DeleteAsset(assetPath);
             AssetDatabase.CreateAsset(copy, assetPath);
             Debug.Log($"[AnimatorBuilder] {clip.name} に差分 {fit.name} を足した（曲線 {AnimationUtility.GetCurveBindings(fit).Length} 本）");
+            return copies[key] = copy;
+        }
+
+        // 指の動きが無いモーションキャプチャーのクリップに、導入済みのクリップの、物を握った右手の指の値を足した複製。左手にも、右手の値を使う。
+        // 足したクリップをリポジトリに置かないのは、購入した素材の値を含み、このリポジトリは公開されているため。
+        static AnimationClip WithFingers(AnimationClip clip, AvatarProfile.Activity activity)
+        {
+            if (string.IsNullOrEmpty(activity.fingers)) return clip;
+            var key = "fingers:" + clip.name;
+            if (copies.TryGetValue(key, out var cached)) return cached;
+            const string Right = "RightHand.";
+            var copy = UnityEngine.Object.Instantiate(clip);
+            copy.name = $"{clip.name}_Fingers";
+            void Hold(string path, string hand)
+            {
+                var source = Load(path);
+                foreach (var binding in AnimationUtility.GetCurveBindings(source).Where(b => b.path == "" && b.propertyName.StartsWith(Right)))
+                    AnimationUtility.SetEditorCurve(copy, EditorCurveBinding.FloatCurve("", typeof(Animator), hand + binding.propertyName.Substring(Right.Length)),
+                        AnimationCurve.Constant(0f, clip.length, AnimationUtility.GetEditorCurve(source, binding).Evaluate(0f)));
+            }
+            if (!activity.fingersOfRightOnly) Hold(activity.fingers, "LeftHand.");
+            Hold(string.IsNullOrEmpty(activity.rightFingers) ? activity.fingers : activity.rightFingers, Right);
+            var assetPath = $"{SceneBuilder.GeneratedDirectory}/{copy.name}.anim";
+            AssetDatabase.DeleteAsset(assetPath);
+            AssetDatabase.CreateAsset(copy, assetPath);
             return copies[key] = copy;
         }
 

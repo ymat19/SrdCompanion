@@ -25,7 +25,7 @@ namespace SrdCompanion.Editor
     // アプリのシーンをビルドのたびに組み立てる。シーンはコミットしない。
     // ChatdollKit のコンポーネント（AIAvatar、ModelController など）は、シーン上の 1 つの GameObject に並べ、
     // 非公開の SerializeField で設定する前提で書かれている。Inspector では設定しないので、ここで SerializedObject を使う。
-    public static class SceneBuilder
+    public static partial class SceneBuilder
     {
         // CI がビルドのたびに作る物の置き場所。app/.gitignore で外す。
         public const string GeneratedDirectory = "Assets/Generated";
@@ -160,15 +160,23 @@ namespace SrdCompanion.Editor
             var reminderClock = avatar.AddComponent<ReminderClock>();
             Set(reminderClock, ("aiAvatar", aiAvatar), ("dialogProcessor", dialogProcessor), ("service", avatar.GetComponent<AIAvatarKitService>()), ("screen", screen), ("presence", proactive));
             Set(proactive, ("reminders", reminderClock));
+            var work = avatar.AddComponent<WorkLog>();
+            Set(work, ("aiAvatar", aiAvatar), ("dialogProcessor", dialogProcessor), ("service", avatar.GetComponent<AIAvatarKitService>()), ("screen", screen), ("proactive", proactive));
+            Set(routine, ("work", work), ("presence", proactive));
+            Set(screen, ("work", work));
             // 寝る間とスマホの間の、アバターのルートの姿勢（IMERIS.json の placement）。SrdViewSpaceFit は、立っていた姿勢をここから受ける。
             var placement = avatar.AddComponent<AvatarPlacement>();
+            var roomChange = avatar.AddComponent<RoomChange>();
+            Set(roomChange, ("profile", settings.Profile), ("modelController", modelController), ("activity", activity), ("placement", placement), ("fit", fit), ("fade", RoomFadeMaterial()));
+            Set(routine, ("roomChange", roomChange));
+            UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, roomChange.Setup);
             Set(placement, ("profile", settings.Profile), ("activity", activity), ("bedActivityId", bedMeasure.activity), ("bedCenter", bedMeasure.center), ("bedYaw", bedMeasure.yaw));
             Set(fit, ("placement", placement));
             UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, placement.Setup);
             UnityEventTools.AddPersistentListener(srdSwitch.ConnectionChanged, screen.OnDisplayConnectionChanged);
             UnityEventTools.AddPersistentListener(srdSwitch.ConnectionChanged, fit.OnDisplayConnectionChanged);
             AddElfInfo();
-            Set(fit, ("screen", screen), ("routine", routine));
+            Set(fit, ("screen", screen), ("routine", routine), ("work", work));
             SetupDance(dance, settings, ambience, activity, dialogProcessor, speechController, modelController, listener, mouth);
             Set(dance, ("fit", fit));
             var danceArms = avatar.AddComponent<DanceArms>();
@@ -184,6 +192,7 @@ namespace SrdCompanion.Editor
             // 座っている間は、ParentConstraint がアバターのルートを SeatPoint に置くので、家具もそこに描かれる。
             var props = new System.Collections.Generic.List<Transform>();
             var placed = new System.Collections.Generic.HashSet<string>();
+            var unlocked = new List<Transform>();
             foreach (var withProp in AvatarProfile.Parse(settings.Profile.text).Sequences.Where(a => a.HasProp))
             {
                 foreach (var root in withProp.props)
@@ -203,6 +212,7 @@ namespace SrdCompanion.Editor
                         // VRSuya と同じで、家具のクリップは Transform だけを動かすので、手と腰の位置は変わらない。
                         ReplaceMesh(prop, "Desk", "Desk");
                         ReplaceMesh(prop, "Chair", "Stool");
+                        unlocked.AddRange(AddDeskItems(prop));
                         // VRSuya の椅子は、座面の高さをブレンドシェイプで下げているので、メッシュの頂点から Collider を作ると、描かれる座面より
                         // 高くなる。ブレンドシェイプの無い、替えたあとのメッシュから作る。
                         AddSeatCollider(prop);
@@ -211,6 +221,9 @@ namespace SrdCompanion.Editor
                 }
             }
             Set(bootstrap, ("props", props.ToArray()));
+            foreach (var room in UnityEngine.Object.FindObjectsByType<RoomFaces>(FindObjectsInactive.Include, FindObjectsSortMode.None))
+                unlocked.Add(room.transform.Find("Cabin").Find(MoonLamp));
+            Set(avatar.AddComponent<WorkUnlocks>(), ("work", work), ("items", unlocked.ToArray()));
             var snackActivity = AvatarProfile.Parse(settings.Profile.text).Sequences.FirstOrDefault(a => a.HasSnack);
             if (snackActivity != null)
             {
@@ -223,7 +236,7 @@ namespace SrdCompanion.Editor
             Set(new GameObject(nameof(FrameRateLog)).AddComponent<FrameRateLog>(), ("activity", activity), ("fit", fit));
             var lookAt = AddLookAt(camera, srdManager, settings, activity);
             var gestures = avatar.AddComponent<AvatarGestures>();
-            Set(gestures, ("profile", settings.Profile), ("modelController", modelController), ("dialogProcessor", dialogProcessor), ("activity", activity), ("dance", dance));
+            Set(gestures, ("profile", settings.Profile), ("modelController", modelController), ("dialogProcessor", dialogProcessor), ("activity", activity), ("routine", routine), ("dance", dance));
             var (lengths, loops) = AnimatorBuilder.Measure(AvatarProfile.Parse(settings.Profile.text));
             var serializedGestures = new SerializedObject(gestures);
             var lengthsProperty = serializedGestures.FindProperty("lengths");
@@ -280,7 +293,7 @@ namespace SrdCompanion.Editor
             Set(placement, ("seat", seat), ("propGrounding", propGrounding));
             // 座る途中と立ち上がる途中の指先と、揺れ骨を、床より下に入れない（Item 82）。
             var handGrounding = avatar.AddComponent<HandGrounding>();
-            Set(handGrounding, ("grounding", grounding));
+            Set(handGrounding, ("grounding", grounding), ("placement", placement), ("activity", activity));
             UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, handGrounding.Setup);
             // phone の Outro の間、Hips を上げずに足を持ち上げる（Item 87）。
             var footGrounding = avatar.AddComponent<FootGrounding>();
@@ -524,8 +537,12 @@ namespace SrdCompanion.Editor
         // 電球の飾り。窓の下の枠に沿って渡し、両端を左右のカーテンの後ろに入れる。
         static readonly Vector3 StringLightsPosition = new Vector3(1.47f, 1.345f, -9.46f);
 
+        // レベルが上がると出す、床に置く月のランプ（WorkUnlocks）。iPad の縦でも ELF-MN1 でも、立つアバターと机の横に見える位置に置く。
+        const string MoonLampProp = "MoonLamp", MoonLamp = MoonLampProp + "_moon";
+        static readonly Vector3 MoonLampPosition = new Vector3(0.72f, 0.12f, -9.25f);
+
         // ベッドの範囲に入る家具と、そのときの移動量（寝室の座標、m）。ベッドの足元の側（x の小さい側）の壁ぎわに、重ならない順に並べる。
-        static readonly (string name, float x)[] BedYields = { (Bedside, -0.65f), (PlantProp, -2.85f), (ShelfProp, -4.30f) };
+        static readonly (string name, float x)[] BedYields = { (Bedside, -0.65f), (MoonLamp, -1.73f), (PlantProp, -2.92f), (ShelfProp, -4.30f) };
         // サイドテーブルと、上に載せた物。まとめて動かす。
         const string Bedside = "Bedside", SofaProp = "PFB_BedroomSofa";
         static readonly string[] BedsideItems = { "PFB_BedsideTable", LampProp, "Mug", "Books" };
@@ -556,6 +573,8 @@ namespace SrdCompanion.Editor
                 prop.transform.localScale = Vector3.one * scale;
             }
             ((GameObject)PrefabUtility.InstantiatePrefab(LoadRoomProp(StringLightsProp), cabin)).transform.position = StringLightsPosition;
+            var moon = ((GameObject)PrefabUtility.InstantiatePrefab(LoadRoomProp(MoonLampProp), cabin)).transform;
+            (moon.name, moon.position) = (MoonLamp, MoonLampPosition);
             var bedside = new GameObject(Bedside).transform;
             bedside.SetParent(cabin, false);
             foreach (var item in BedsideItems) cabin.Find(item).SetParent(bedside, true);
@@ -583,45 +602,65 @@ namespace SrdCompanion.Editor
                 renderer.lightProbeUsage = UnityEngine.Rendering.LightProbeUsage.CustomProvided;
             }
             foreach (var collider in bed.GetComponentsInChildren<Collider>(true)) UnityEngine.Object.DestroyImmediate(collider);
+            var blanket = bed.GetComponentsInChildren<MeshFilter>(true).FirstOrDefault(f => f.name == "BedBlanket")
+                ?? throw new InvalidOperationException("PFB_Bed に、掛け布団（BedBlanket）のメッシュが無い");
+            var blanketSurface = new GameObject("BlanketSurface") { layer = LayerMask.NameToLayer("Ignore Raycast") }.AddComponent<MeshCollider>();
+            blanketSurface.transform.SetParent(blanket.transform, false);
+            blanketSurface.sharedMesh = blanket.sharedMesh;
             bed.SetActive(false);
             cabin.SetParent(room.transform, false);
-            WarmMaterials(room);
+            var warm = WarmMaterials(room);
             KeepBedroomOnly(shellObject, cabin);
             static Renderer[] Renderers(Transform parent, params string[] names) => names.SelectMany(n => parent.Find(n).GetComponentsInChildren<Renderer>(true)).ToArray();
             RoomPropMerge.Merge(GeneratedDirectory, "WallProps", Renderers(cabin, "WallShelf", "Pothos", "PictureMountain", "PictureLeaf"));
             // 灯りの強さに合わせて光らせるランプ（RoomFaces.lampSource）を先頭にする。ほかの小物は、発光のテクスチャが黒なので光らない。
             RoomPropMerge.Merge(GeneratedDirectory, "BedsideProps", Renderers(bedside, LampProp, "Mug", "Books"));
             RoomPropMerge.Merge(GeneratedDirectory, "BedsideTable", Renderers(bedside, "PFB_BedsideTable"));
-            var (windowSky, windowSkies) = AddWindowSky(cabin);
-            AttachFades(shellObject, cabin, bed);
-            AddWindowRain(room, cabin);
+            var windowSky = AddWindowSky(cabin, CabinAnchorX, BedroomWallOuterZ);
+            var skies = SkyMaterials();
+            windowSky.sharedMaterials = skies.Take(SkySides.Length).ToArray();
+            AttachFades(shellObject.transform, cabin, bed);
+            AddWindowRain(room, cabin, CabinAnchorX, BedroomWallOuterZ, 6f);
+            var bedroom = cabin.gameObject.AddComponent<RoomInterior>();
+            Set(bedroom,
+                ("anchor", new Vector3(CabinAnchorX, CabinFloorY, CabinWallZ)),
+                ("wallZ", BedroomWallInnerZ),
+                ("daylight", new Vector3(1.2f, 2.6f, -6.5f)),
+                ("lampSource", bedside.Find(LampProp)),
+                ("bulbs", BulbRenderers(cabin, false)),
+                ("halos", BulbRenderers(cabin, true)),
+                ("windowSky", windowSky),
+                ("windowSkies", skies));
             Set(room,
                 ("sleepBed", bed.transform),
+                ("blanketSurface", blanketSurface),
                 ("bedDepthResets", AddDepthResets(bed)),
-                ("cabin", cabin),
-                ("cabinAnchor", new Vector3(CabinAnchorX, CabinFloorY, CabinWallZ)),
-                ("lampSource", bedside.Find(LampProp)),
                 ("bedYields", BedYields.Select(y => cabin.Find(y.name)).ToArray()),
                 ("bedYieldOffsets", BedYields.Select(y => Vector3.right * y.x).ToArray()),
-                ("bulbs", StringLightsRenderers(cabin, false)),
-                ("halos", StringLightsRenderers(cabin, true)),
-                ("windowSky", windowSky),
-                ("windowSkies", windowSkies));
+                ("interiors", new[] { bedroom, AddKitchen(room, warm, skies) }));
         }
 
         static bool IsHalo(Renderer renderer) => renderer.name.EndsWith(RoomPropImport.HaloSuffix);
 
-        static Renderer[] StringLightsRenderers(Transform cabin, bool halo) => cabin.Cast<Transform>().Where(t => t.name.StartsWith(StringLightsProp))
+        static Renderer[] BulbRenderers(Transform cabin, bool halo) => cabin.Cast<Transform>().Where(t => t.name.StartsWith(StringLightsProp) || t.name == MoonLamp)
             .SelectMany(t => t.GetComponentsInChildren<Renderer>(true)).Where(r => IsHalo(r) == halo).ToArray();
 
         // 素材のマテリアルは変えず、暖色を掛けた複製に差し替える。
-        static void WarmMaterials(RoomFaces room)
+        static System.Collections.Generic.Dictionary<Material, Material> WarmMaterials(RoomFaces room)
         {
             var warm = new System.Collections.Generic.Dictionary<Material, Material>();
-            foreach (var renderer in room.GetComponentsInChildren<Renderer>(true))
+            Warm(room.transform, warm);
+            var missing = WarmColors.Where(w => warm.Keys.All(m => m.name != w.material)).Select(w => w.material).ToArray();
+            if (missing.Length > 0) throw new InvalidOperationException($"寝室に無いマテリアル: {string.Join("、", missing)}");
+            return warm;
+        }
+
+        static void Warm(Transform root, System.Collections.Generic.Dictionary<Material, Material> warm)
+        {
+            foreach (var renderer in root.GetComponentsInChildren<Renderer>(true))
                 renderer.sharedMaterials = renderer.sharedMaterials.Select(source =>
                 {
-                    var color = WarmColors.FirstOrDefault(w => source != null && w.material == source.name).color;
+                    var color = WarmColors.Append(KitchenColor).FirstOrDefault(w => source != null && w.material == source.name).color;
                     if (color == default) return source;
                     if (warm.TryGetValue(source, out var existing)) return existing;
                     var copy = new Material(source) { color = color };
@@ -630,8 +669,6 @@ namespace SrdCompanion.Editor
                     return warm[source] = copy;
                 }).ToArray();
             warmCount++;
-            var missing = WarmColors.Where(w => warm.Keys.All(m => m.name != w.material)).Select(w => w.material).ToArray();
-            if (missing.Length > 0) throw new InvalidOperationException($"寝室に無いマテリアル: {string.Join("、", missing)}");
         }
 
         static int warmCount;
@@ -670,7 +707,7 @@ namespace SrdCompanion.Editor
         const float SkyDistance = 5f, SkyTile = 2.4f, SkyTop = 1.45f;
         const int SkyRepeat = 3;
 
-        static (Renderer, Material[]) AddWindowSky(Transform cabin)
+        static Renderer AddWindowSky(Transform cabin, float centerX, float outerZ)
         {
             var count = SkySides.Length * SkyRepeat;
             var positions = new System.Collections.Generic.List<Vector3>();
@@ -682,7 +719,7 @@ namespace SrdCompanion.Editor
             {
                 var at = positions.Count;
                 // 見る人は -z を向くので、右が -x になる。
-                var left = CabinAnchorX + (count / 2f - i) * SkyTile;
+                var left = centerX + (count / 2f - i) * SkyTile;
                 foreach (var (x, v) in new[] { (0f, -Extend), (1f, -Extend), (1f, 1f + Extend), (0f, 1f + Extend) })
                 {
                     positions.Add(new Vector3(left - x * SkyTile, SkyTop - (1f - v) * SkyTile, 0f));
@@ -698,31 +735,34 @@ namespace SrdCompanion.Editor
             AssetDatabase.CreateAsset(mesh, $"{GeneratedDirectory}/WindowSky{warmCount}.asset");
             var sky = new GameObject("WindowSky");
             sky.transform.SetParent(cabin, false);
-            sky.transform.localPosition = new Vector3(0f, 0f, BedroomWallOuterZ - SkyDistance);
+            sky.transform.localPosition = new Vector3(0f, 0f, outerZ - SkyDistance);
             sky.layer = LayerMask.NameToLayer(RoomLayer);
             sky.AddComponent<MeshFilter>().sharedMesh = mesh;
             var renderer = sky.AddComponent<MeshRenderer>();
             (renderer.shadowCastingMode, renderer.receiveShadows) = (UnityEngine.Rendering.ShadowCastingMode.Off, false);
+            return renderer;
+        }
+
+        static Material[] SkyMaterials()
+        {
             if (SkyNames.Length != RoomFaces.SkyCount) throw new InvalidOperationException("空の数が RoomFaces.SkyCount と違う");
-            var materials = SkyNames.SelectMany((name, index) => SkySides.Select(side =>
+            return SkyNames.SelectMany((name, index) => SkySides.Select(side =>
             {
                 var path = $"{SkyDirectory}{name}/Textures/CloudyCrown_{name.Substring(3)}_{side}.png";
                 var material = new Material(Shader.Find("Unlit/Texture")) { mainTextureOffset = Vector2.up * SkyShifts[index], mainTexture = AssetDatabase.LoadAssetAtPath<Texture2D>(path) ?? throw new InvalidOperationException($"空の絵 {path} を読めない") };
                 AssetDatabase.CreateAsset(material, $"{GeneratedDirectory}/WindowSky{warmCount}_{name}_{side}.mat");
                 return material;
             })).ToArray();
-            renderer.sharedMaterials = materials.Take(SkySides.Length).ToArray();
-            return (renderer, materials);
         }
 
         // 窓の外の雨。窓の壁の外側と空の板の間に、雨粒と、空を曇らせる霧の板を置き、窓の壁の外側の面に、ガラスに付く水滴と流れ落ちる水滴を置く。
         // 値は寝室の座標（m）。
-        static void AddWindowRain(RoomFaces room, Transform cabin)
+        static void AddWindowRain(RoomFaces room, Transform cabin, float centerX, float outerZ, float width)
         {
             const float Depth = 2.4f, DropSpeed = 8f, Top = 3.2f;
             var root = new GameObject("WindowRain").transform;
             root.SetParent(cabin, false);
-            root.localPosition = new Vector3(CabinAnchorX, 0f, BedroomWallOuterZ);
+            root.localPosition = new Vector3(centerX, 0f, outerZ);
             // 空の色と重ねるので、頂点の色と透明度を使う Sprites/Default で描く。ELF-MN1 の部屋では、ClipAtFront が差し替える。
             var mistMaterial = new Material(Shader.Find("Sprites/Default"));
             AssetDatabase.CreateAsset(mistMaterial, $"{GeneratedDirectory}/WindowMist{warmCount}.mat");
@@ -760,13 +800,13 @@ namespace SrdCompanion.Editor
             // 下（少し斜め）へ落とす。ShapeModule.rotation では、厚さ 0 の箱から出す向きが変わらなかった。
             dropObject.transform.localRotation = Quaternion.Euler(90f, 0f, 0f) * Quaternion.Euler(0f, 4f, 0f);
             var shape = drops.shape;
-            (shape.shapeType, shape.scale) = (ParticleSystemShapeType.Box, new Vector3(6f, Depth, 0f));
+            (shape.shapeType, shape.scale) = (ParticleSystemShapeType.Box, new Vector3(width, Depth, 0f));
             var dropRenderer = dropObject.GetComponent<ParticleSystemRenderer>();
             (dropRenderer.renderMode, dropRenderer.velocityScale, dropRenderer.lengthScale) = (ParticleSystemRenderMode.Stretch, 0.03f, 1f);
             dropRenderer.sharedMaterial = dropMaterial;
             var beadMaterial = GlassDropMaterial();
-            var beads = AddGlassDrops("Beads", root, beadMaterial, dropMaterial);
-            var runs = AddGlassDrops("Runs", root, beadMaterial, dropMaterial);
+            var beads = AddGlassDrops("Beads", root, width, beadMaterial, dropMaterial);
+            var runs = AddGlassDrops("Runs", root, width, beadMaterial, dropMaterial);
             foreach (var renderer in new Renderer[] { mistRenderer, dropRenderer, beads.GetComponent<Renderer>(), runs.GetComponent<Renderer>() })
             {
                 renderer.gameObject.layer = LayerMask.NameToLayer(RoomLayer);
@@ -778,9 +818,9 @@ namespace SrdCompanion.Editor
         // 窓ガラスの水滴（Spirit City の雨の窓の、縁の明るい水滴と、流れ落ちた跡）。GitHub と Unity Asset Store には、ビルトインの
         // レンダーパイプラインで使える無料の窓の雨が見つからなかった（Window Rain VFX は有料、Heartfelt の移植は非営利のライセンス）。
         // Unity の ParticleSystem で、水滴の絵を散らす。向こう側の景色はゆがませない。Spirit City の水滴も、縁と光だけで描いている。
-        static ParticleSystem AddGlassDrops(string name, Transform root, Material bead, Material trail)
+        static ParticleSystem AddGlassDrops(string name, Transform root, float width, Material bead, Material trail)
         {
-            const float Width = 6f, Bottom = 1.25f, Top = 3.2f;
+            const float Bottom = 1.25f, Top = 3.2f;
             var running = name == "Runs";
             var item = new GameObject(name);
             item.transform.SetParent(root, false);
@@ -794,7 +834,7 @@ namespace SrdCompanion.Editor
                 : (new ParticleSystem.MinMaxCurve(4f, 9f), new ParticleSystem.MinMaxCurve(0.008f, 0.024f));
             main.startRotation = new ParticleSystem.MinMaxCurve(-0.35f, 0.35f);
             var shape = system.shape;
-            (shape.shapeType, shape.scale) = (ParticleSystemShapeType.Box, new Vector3(Width, running ? 0.8f : Top - Bottom, 0f));
+            (shape.shapeType, shape.scale) = (ParticleSystemShapeType.Box, new Vector3(width, running ? 0.8f : Top - Bottom, 0f));
             var fade = system.colorOverLifetime;
             fade.enabled = true;
             var gradient = new Gradient();
@@ -899,14 +939,6 @@ namespace SrdCompanion.Editor
         const float BedroomUp = 100f;
         // 寝室の壁と床の端との重なり（すき間に空が映らないように）と、重なった所で Z ファイティングを避けるずらし。
         const float BedroomOverlap = 0.05f, BedroomWallBehind = 0.005f, BedroomFloorBelow = 0.003f;
-        // アトラスの領域（UV）と、それが表す実寸（m）。寝室の三角形の UV と頂点から求めた値。
-        // 寝室の壁は、v が上へ行くほど減り、x = 2.546 の柱の左右で、アトラスの領域を貼りなおしている（右は v が 0.006 ずれる）。
-        static readonly Rect BedroomWallUv = new Rect(0.608f, 0.992f, 0.347f, -0.346f);
-        static readonly Rect BedroomWallUvRight = new Rect(0.608f, 0.986f, 0.347f, -0.346f);
-        static readonly Vector2 BedroomWallTile = new Vector2(0.347f / 0.1183f, 0.346f / 0.1183f);
-        static readonly Vector2 BedroomWallOrigin = new Vector2(-0.39f, 0.115f), BedroomWallOriginRight = new Vector2(2.546f, 0.115f);
-        static readonly Rect BedroomFloorUv = new Rect(0.439f, 0.640f, 0.248f, 0.298f);
-        static readonly Vector2 BedroomFloorTile = new Vector2(5.44f, 6.51f);
         static int bedroomCount;
 
         static void KeepBedroomOnly(GameObject shellObject, Transform cabin)
@@ -962,76 +994,36 @@ namespace SrdCompanion.Editor
             }
             var created = new System.Collections.Generic.List<GameObject> { Child("CabinBedroomWall", Subset(wallKept, "CabinBedroomWall"), true) };
 
-            // 外へ続ける格子。サブメッシュは寝室と同じ並び（0: BuildingA の床、1: BuildingB の壁）。
-            var positions = new System.Collections.Generic.List<Vector3>();
-            var normals = new System.Collections.Generic.List<Vector3>();
-            var uvs = new System.Collections.Generic.List<Vector2>();
+            // 外へ続ける格子。
+            var grid = new ShellGrid();
             var floorTriangles = new System.Collections.Generic.List<int>();
             var wallTriangles = new System.Collections.Generic.List<int>();
-            void Grid(float u0, float u1, float w0, float w1, Vector2 tile, Rect uvRect, Vector2 origin, bool mirror, Func<float, float, Vector3> at, Vector3 normal, System.Collections.Generic.List<int> triangles, bool horizontal)
-            {
-                for (var column = Mathf.FloorToInt((u0 - origin.x) / tile.x); origin.x + column * tile.x < u1; column++)
-                    for (var row = Mathf.FloorToInt((w0 - origin.y) / tile.y); origin.y + row * tile.y < w1; row++)
-                    {
-                        var (gu, gw) = (origin.x + column * tile.x, origin.y + row * tile.y);
-                        var (a0, a1) = (Mathf.Max(u0, gu), Mathf.Min(u1, gu + tile.x));
-                        var (b0, b1) = (Mathf.Max(w0, gw), Mathf.Min(w1, gw + tile.y));
-                        if (a1 - a0 < 1e-4f || b1 - b0 < 1e-4f) continue;
-                        // 壁のアトラスの領域は、端どうしの明るさがつながらない。同じ向きに繰り返すと継ぎ目が縦線になるので、1 枚ごとに折り返す。
-                        float Fold(float t, int cell) => mirror && (cell & 1) != 0 ? 1f - t : t;
-                        Vector2 Uv(float p, float q) => new Vector2(uvRect.x + Fold((p - gu) / tile.x, column) * uvRect.width, uvRect.y + Fold((q - gw) / tile.y, row) * uvRect.height);
-                        var i = positions.Count;
-                        foreach (var (p, q) in new[] { (a0, b0), (a1, b0), (a1, b1), (a0, b1) })
-                        {
-                            positions.Add(at(p, q));
-                            normals.Add(normal);
-                            uvs.Add(Uv(p, q));
-                        }
-                        // 表の向き: 床と蓋は +y、壁は +z を向く三角形の巻き方にする。
-                        if (horizontal) triangles.AddRange(new[] { i, i + 2, i + 1, i, i + 3, i + 2 });
-                        else triangles.AddRange(new[] { i, i + 1, i + 2, i, i + 2, i + 3 });
-                    }
-            }
             // 床: 寝室の床の外の 3 つの矩形（左、右、手前）。x と z の範囲。
             void FloorRect(float x0, float x1, float z0, float z1) =>
-                Grid(x0, x1, z0, z1, BedroomFloorTile, BedroomFloorUv, Vector2.zero, false, (x, z) => new Vector3(x, BedroomFloorY - BedroomFloorBelow, z), Vector3.up, floorTriangles, true);
+                grid.Floor(x0, x1, z0, z1, BedroomFloorY - BedroomFloorBelow, floorTriangles);
             FloorRect(BedroomLeft - BedroomReach, BedroomLeft + BedroomOverlap, BedroomWallInnerZ - BedroomWallBehind, BedroomFront + BedroomReach);
             FloorRect(BedroomRight - BedroomOverlap, BedroomRight + BedroomReach, BedroomWallInnerZ - BedroomWallBehind, BedroomFront + BedroomReach);
             FloorRect(BedroomLeft, BedroomRight, BedroomFront - BedroomOverlap, BedroomFront + BedroomReach);
             // 壁: 寝室の奥の壁の左右。x と y の範囲。表は +z。
             void WallRect(float x0, float x1, float y0, float y1, bool right) =>
-                Grid(x0, x1, y0, y1, BedroomWallTile, right ? BedroomWallUvRight : BedroomWallUv, right ? BedroomWallOriginRight : BedroomWallOrigin, true,
-                    (x, y) => new Vector3(x, y, BedroomWallInnerZ - BedroomWallBehind), Vector3.forward, wallTriangles, false);
+                grid.Wall(x0, x1, y0, y1, BedroomWallInnerZ - BedroomWallBehind, right, wallTriangles);
             WallRect(BedroomLeft - BedroomReach, BedroomLeft + BedroomOverlap, BedroomFloorY - 0.01f, BedroomWallTop - BedroomOverlap, false);
             WallRect(BedroomWallRight - BedroomOverlap, BedroomWallRight + BedroomReach, BedroomFloorY - 0.01f, BedroomWallTop - BedroomOverlap, true);
             // 壁の上端より上にも、寝室と同じ材質の壁を、左右の全部の幅で BedroomUp だけ続ける。天井は外してあるので、続けないと、引いたとき、回したとき、
             // 動かしたときに、壁より上が全部空になる（部屋が天井の無い仕切りに映る）。上端の蓋は、壁の裏に隠れるので置かない。
             // 寝室の壁の三角形との重なり（BedroomOverlap）を取り、境目にすき間を作らない。左右の壁とは同じ面にあるので、重ねない（重ねると、
             // ピクセル単位の光が 2 回足されて、明るい横線が出る）。
-            WallRect(BedroomLeft - BedroomReach, BedroomWallOriginRight.x, BedroomWallTop - BedroomOverlap, BedroomWallTop + BedroomUp, false);
-            WallRect(BedroomWallOriginRight.x, BedroomWallRight + BedroomReach, BedroomWallTop - BedroomOverlap, BedroomWallTop + BedroomUp, true);
+            WallRect(BedroomLeft - BedroomReach, ShellGrid.WallOriginRight.x, BedroomWallTop - BedroomOverlap, BedroomWallTop + BedroomUp, false);
+            WallRect(ShellGrid.WallOriginRight.x, BedroomWallRight + BedroomReach, BedroomWallTop - BedroomOverlap, BedroomWallTop + BedroomUp, true);
 
-            Mesh Build(string name, System.Collections.Generic.List<int> floor, System.Collections.Generic.List<int> wall)
-            {
-                var mesh = new Mesh { name = name, indexFormat = UnityEngine.Rendering.IndexFormat.UInt32 };
-                mesh.SetVertices(positions);
-                mesh.SetNormals(normals);
-                mesh.SetUVs(0, uvs);
-                mesh.subMeshCount = 2;
-                mesh.SetTriangles(floor, 0);
-                mesh.SetTriangles(wall, 1);
-                mesh.RecalculateBounds();
-                mesh.RecalculateTangents();
-                AssetDatabase.CreateAsset(mesh, GeneratedDirectory + "/" + name + bedroomCount + ".asset");
-                return mesh;
-            }
+            Mesh Build(string name, System.Collections.Generic.List<int> floor, System.Collections.Generic.List<int> wall) =>
+                grid.Build(name, floor, wall, GeneratedDirectory + "/" + name + bedroomCount + ".asset");
             var empty = new System.Collections.Generic.List<int>();
             created.Add(Child("CabinExtension", Build("CabinExtension", floorTriangles, empty), true));
             created.Add(Child("CabinExtensionWall", Build("CabinExtensionWall", empty, wallTriangles), true));
             // 壁の裏の床。カメラが壁の裏に回って壁を隠している間だけ描く（窓の外に床が映らないように）。
             var behindTriangles = new System.Collections.Generic.List<int>();
-            Grid(BedroomLeft - BedroomReach, BedroomRight + BedroomReach, BedroomWallInnerZ - BedroomReach, BedroomWallInnerZ - BedroomWallBehind + BedroomOverlap, BedroomFloorTile, BedroomFloorUv, Vector2.zero, false,
-                (x, z) => new Vector3(x, BedroomFloorY - BedroomFloorBelow, z), Vector3.up, behindTriangles, true);
+            grid.Floor(BedroomLeft - BedroomReach, BedroomRight + BedroomReach, BedroomWallInnerZ - BedroomReach, BedroomWallInnerZ - BedroomWallBehind + BedroomOverlap, BedroomFloorY - BedroomFloorBelow, behindTriangles);
             created.Add(Child("CabinFloorBehind", Build("CabinFloorBehind", behindTriangles, empty), false));
             foreach (var part in created.Append(shellObject)) DropEmptySubmeshes(part);
             bedroomCount++;
@@ -1044,7 +1036,7 @@ namespace SrdCompanion.Editor
                 var inBedroomWall = m.x > BedroomLeft + 0.2f && m.x < BedroomWallRight - 0.2f && m.z < -9.0f && m.y < BedroomWallTop;
                 if (!inBedroomWall) { child.enabled = false; hidden++; }
             }
-            Debug.Log($"[SceneBuilder] 寝室のメッシュから三角形 {removed} 枚を外し、外へ続ける格子 {positions.Count / 4} 枚を足し、子の Renderer {hidden} 個を描かないようにした（壁と床を分けた）");
+            Debug.Log($"[SceneBuilder] 寝室のメッシュから三角形 {removed} 枚を外し、外へ続ける格子 {grid.Count} 枚を足し、子の Renderer {hidden} 個を描かないようにした（壁と床を分けた）");
         }
 
 
@@ -1059,6 +1051,8 @@ namespace SrdCompanion.Editor
             for (var i = 0; i < used.Length; i++) mesh.SetTriangles(triangles[i], i);
             mesh.subMeshCount = used.Length;
             EditorUtility.SetDirty(mesh);
+            // 保存しないまま、あとの処理がアセットを読み直すと、外したサブメッシュが戻り、マテリアルの数と合わず、壁が描かれない。
+            AssetDatabase.SaveAssetIfDirty(mesh);
         }
 
         static readonly string[] WallProps = { "Picture", StringLightsProp, "WallShelf", "Pothos" };
@@ -1082,7 +1076,7 @@ namespace SrdCompanion.Editor
 
         // 壁と家具の Renderer に、フェード用の CabinFade を付ける。Fade モードの材質の複製は、材質アセットとして作る。実行時に作ると、
         // プレイヤーのビルドで、Standard シェーダーの _ALPHABLEND_ON の種類（variant）が含まれない。壁は、寝室の外へ続けた床と、壁の裏の床を除く。
-        static void AttachFades(GameObject shellObject, Transform cabin, GameObject bed)
+        static void AttachFades(Transform shell, Transform cabin, GameObject bed)
         {
             var fadeMaterials = new System.Collections.Generic.Dictionary<(Material, bool), Material>();
             Material FadeOf(Material source, bool writeDepth)
@@ -1099,7 +1093,6 @@ namespace SrdCompanion.Editor
                 for (var i = 0; i < originals.Length; i++) fades[i] = FadeOf(originals[i], !wall);
                 renderer.gameObject.AddComponent<CabinFade>().Setup(renderer, originals, fades, wall);
             }
-            var shell = shellObject.transform;
             foreach (var renderer in shell.GetComponentsInChildren<Renderer>(true))
             {
                 if (renderer.transform == shell || !renderer.enabled || renderer.name == "CabinExtension" || renderer.name == "CabinFloorBehind") continue;
@@ -1115,7 +1108,7 @@ namespace SrdCompanion.Editor
             }
             // 家具は、Fade モードの既定（デプスを書かない）だと、フェードの間に内側の面が透ける（布団の下の白いマットレスなど）ので、デプスを書く。
             // ベッドは、外側の布団から順に描く。アバターの半透明の服（ニーソックスと靴）が、ベッドのデプスで消えないように、服のあとに描く。
-            foreach (var renderer in bed.GetComponentsInChildren<Renderer>(true))
+            foreach (var renderer in bed != null ? bed.GetComponentsInChildren<Renderer>(true) : Array.Empty<Renderer>())
             {
                 Attach(renderer, false);
                 renderer.sortingOrder = renderer.name.StartsWith("BedBlanket") ? 1 : renderer.name.StartsWith("BedPillow") ? 2 : 3;
@@ -1179,7 +1172,7 @@ namespace SrdCompanion.Editor
             }
             foreach (var renderer in room.GetComponentsInChildren<Renderer>(true)) renderer.sharedMaterials = renderer.sharedMaterials.Select(Clipped).ToArray();
             foreach (var (target, names) in room.GetComponentsInChildren<CabinFade>(true).Select(f => ((UnityEngine.Object)f, new[] { "originals", "fades" }))
-                .Append((room, new[] { "windowSkies" })))
+                .Concat(room.GetComponentsInChildren<RoomInterior>(true).Select(i => ((UnityEngine.Object)i, new[] { "windowSkies" }))))
             {
                 var serialized = new SerializedObject(target);
                 foreach (var property in names.Select(serialized.FindProperty))
@@ -1243,7 +1236,7 @@ namespace SrdCompanion.Editor
                 ?? throw new InvalidOperationException($"空のマテリアル {n} を読めない")).ToArray();
             Debug.Log($"[SceneBuilder] 空を背景にするカメラ {skyboxes.Length} 台（欠け {skyboxes.Count(k => k == null)}）: {string.Join("、", skyboxes.Where(k => k != null).Select(k => k.name))}");
             var timeOfDay = sun.gameObject.AddComponent<TimeOfDayLight>();
-            Set(timeOfDay, ("sun", sun), ("skyboxes", skyboxes), ("skies", skies));
+            Set(timeOfDay, ("sun", sun), ("skyboxes", skyboxes), ("skies", skies), ("screen", UnityEngine.Object.FindFirstObjectByType<CompanionScreen>(FindObjectsInactive.Include) ?? throw new InvalidOperationException("CompanionScreen が無い")));
             UnityEventTools.AddPersistentListener(UnityEngine.Object.FindFirstObjectByType<AvatarBootstrap>().AvatarReady, timeOfDay.SetupAvatar);
         }
 
@@ -1560,6 +1553,30 @@ namespace SrdCompanion.Editor
             {
                 renderer.gameObject.layer = layer;
                 renderer.lightProbeUsage = UnityEngine.Rendering.LightProbeUsage.CustomProvided;
+            }
+        }
+
+        // レベルが上がると仕事の机に出す小物（WorkUnlocks）。位置は、机のメッシュの天板の上（右、奥、m）。
+        static readonly (string id, string prop, float x, float z, float yaw, float scale)[] DeskItems =
+        {
+            ("clock", "AlarmClock", 0f, 0.165f, 0f, 0.8f),
+            ("elephant", "Elephant", -0.29f, 0.16f, 0f, 1f),
+            ("duck", "RubberDuck", -0.15f, 0.17f, 0f, 0.25f),
+        };
+
+        static IEnumerable<Transform> AddDeskItems(GameObject workProp)
+        {
+            var desk = workProp.GetComponentsInChildren<SkinnedMeshRenderer>(true).First(r => r.name == "Desk");
+            foreach (var (id, name, x, z, yaw, scale) in DeskItems)
+            {
+                AddRoomProp(name, desk.transform, desk.gameObject.layer);
+                var item = desk.transform.GetChild(desk.transform.childCount - 1);
+                item.name = "Desk_" + id;
+                var bounds = desk.sharedMesh.bounds;
+                item.localPosition = new Vector3(bounds.center.x + x, bounds.max.y, bounds.center.z + z);
+                item.localRotation = Quaternion.Euler(0f, yaw, 0f);
+                item.localScale = Vector3.one * scale;
+                yield return item;
             }
         }
 
@@ -2220,22 +2237,33 @@ namespace SrdCompanion.Editor
             var cycle = Label("Cycle", timer, new Vector3(0f, 0.062f, 0f), 0.036f, TextAlignmentOptions.Center, new Vector2(0.2f, 0.05f), font.material);
             var left = Label("Left", timer, Vector3.zero, 0.072f, TextAlignmentOptions.Center, new Vector2(0.24f, 0.09f), font.material);
             var phase = Label("Phase", timer, new Vector3(0f, -0.062f, 0f), 0.036f, TextAlignmentOptions.Center, new Vector2(0.2f, 0.05f), font.material);
+            // 取り組む項目の名前。2 行にすると、仕事をするアバターの髪に重なるので、1 行に収まらない名前は末尾を省く。
+            var todo = Label("Todo", timer, new Vector3(0.03f, -0.225f, 0f), 0.036f, TextAlignmentOptions.Top, new Vector2(0.22f, 0.12f), font.material);
+            (todo.overflowMode, todo.textWrappingMode) = (TextOverflowModes.Ellipsis, TextWrappingModes.NoWrap);
             timer.gameObject.SetActive(false);
 
             var caption = Group("Caption", root.transform, Vector3.zero);
             var text = Label("Text", caption, Vector3.zero, 0.058f, TextAlignmentOptions.Center, new Vector2(0.86f, 0.16f), captionMaterial);
             // 2 行ずつに分けて出す。
             (text.textWrappingMode, text.overflowMode, text.lineSpacing) = (TextWrappingModes.Normal, TextOverflowModes.Page, -20f);
-            var pill = new GameObject("Pill").AddComponent<SpriteRenderer>();
-            pill.transform.SetParent(caption, false);
-            (pill.sprite, pill.drawMode, pill.sharedMaterial) = (RoundedSprite(), SpriteDrawMode.Sliced, pillMaterial);
-            Plain(pill, 10);
+            var rounded = RoundedSprite();
+            SpriteRenderer Pill(string name, Transform parent, int order)
+            {
+                var pill = new GameObject(name).AddComponent<SpriteRenderer>();
+                pill.transform.SetParent(parent, false);
+                (pill.sprite, pill.drawMode, pill.sharedMaterial) = (rounded, SpriteDrawMode.Sliced, pillMaterial);
+                Plain(pill, order);
+                return pill;
+            }
+            var pill = Pill("Pill", caption, 10);
+            var todoPill = Pill("TodoPill", timer, 1);
+            todoPill.enabled = false;
             text.GetComponent<MeshRenderer>().sortingOrder = 11;
             caption.gameObject.SetActive(false);
             root.SetActive(false);
             var info = root.AddComponent<ElfInfo>();
             Set(info, ("clockRoot", clock), ("date", date), ("time", time), ("timerRoot", timer.gameObject),
-                ("timerCycle", cycle), ("timerLeft", left), ("timerPhase", phase), ("timerDisc", disc), ("timerTrack", track), ("timerRing", ring),
+                ("timerCycle", cycle), ("timerLeft", left), ("timerPhase", phase), ("timerTodo", todo), ("timerTodoPill", todoPill), ("timerDisc", disc), ("timerTrack", track), ("timerRing", ring),
                 ("captionRoot", caption), ("captionText", text), ("captionPill", pill));
             System.IO.Directory.CreateDirectory($"{GeneratedDirectory}/Resources");
             PrefabUtility.SaveAsPrefabAsset(root, $"{GeneratedDirectory}/Resources/{nameof(ElfInfo)}.prefab");

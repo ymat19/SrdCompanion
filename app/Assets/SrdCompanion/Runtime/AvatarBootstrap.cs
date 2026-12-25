@@ -81,6 +81,12 @@ namespace SrdCompanion
                     Debug.LogWarning($"[AvatarBootstrap] Constraint を付けるノード {c.path} か骨 {c.bone} が無い");
                     continue;
                 }
+                if (c.scale > 0f) node.localScale = Vector3.one * c.scale;
+                if (!string.IsNullOrEmpty(c.otherBone))
+                {
+                    node.gameObject.AddComponent<TwoHandProp>().Setup(root, animator, c);
+                    continue;
+                }
                 var constraint = node.gameObject.AddComponent<UnityEngine.Animations.ParentConstraint>();
                 constraint.AddSource(new UnityEngine.Animations.ConstraintSource { sourceTransform = bone, weight = 1f });
                 constraint.SetTranslationOffset(0, c.positionOffset);
@@ -88,7 +94,6 @@ namespace SrdCompanion
                 constraint.weight = 1f;
                 constraint.locked = true;
                 constraint.constraintActive = c.active;
-                if (c.scale > 0f) node.localScale = Vector3.one * c.scale;
             }
         }
     }

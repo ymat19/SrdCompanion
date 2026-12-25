@@ -24,6 +24,7 @@ namespace SrdCompanion
             public float lamp;
         }
 
+        [SerializeField] CompanionScreen screen;
         [SerializeField] Light sun;
         // 窓の外の空。並びは SceneBuilder.SkyNames（Midday、Midnight、Sunset、Daybreak）。skyboxes は、背景を空にするカメラの Skybox。
         [SerializeField] Material[] skies;
@@ -78,9 +79,19 @@ namespace SrdCompanion
         public void SetupAvatar(GameObject avatar)
         {
             rims.Clear();
+            CollectRims(avatar);
+            screen.OutfitWorn += _ => CollectRims(avatar);
+        }
+
+        // 色違いの服のマテリアルは、着たときに複製される（AvatarProfile.Wear）ので、着替えるたびに集める。
+        void CollectRims(GameObject avatar)
+        {
             foreach (var material in avatar.GetComponentsInChildren<Renderer>(true).SelectMany(r => r.sharedMaterials).Where(m => m != null && m.shader.name == MToon.Utils.ShaderName).Distinct())
             {
-                var strength = material.GetColor(MToon.Utils.PropRimColor).maxColorComponent;
+                if (rims.Any(r => r.material == material)) continue;
+                // 複製の色は、時刻で書き換えたあとの値なので、強さは、同じ名前の複製元のものを使う。
+                var original = rims.FirstOrDefault(r => r.material.name == material.name);
+                var strength = original.material != null ? original.strength : material.GetColor(MToon.Utils.PropRimColor).maxColorComponent;
                 if (strength <= 0f) continue;
                 material.SetFloat(MToon.Utils.PropRimLightingMix, 0f);
                 rims.Add((material, strength));

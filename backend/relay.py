@@ -1,6 +1,7 @@
 import asyncio
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
+from datetime import datetime, timedelta
 import json
 import logging
 import os
@@ -12,7 +13,7 @@ import uuid
 
 from claude_agent_sdk import (
     ClaudeAgentOptions, ClaudeSDKClient, HookMatcher, ResultMessage, StreamEvent, SystemMessage, get_session_info,
-    get_session_messages, list_sessions, tag_session,
+    list_sessions, tag_session,
 )
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import StreamingResponse
@@ -20,6 +21,9 @@ from pydantic import BaseModel
 
 import diary
 import reminders
+import search
+import wishes
+import work
 from sentry_setup import init_sentry
 
 logger = logging.getLogger("uvicorn.error")
@@ -36,25 +40,9 @@ RESEARCH_MODES = {
     "": {"tools": [], "max_turns": 1},
     # Claude Code の組み込みのツール。検索は Anthropic の web search で、サブスクリプションの範囲で動く。
     "websearch": {"tools": ["WebSearch", "WebFetch"], "allowed_tools": ["WebSearch", "WebFetch"]},
-    # OpenCode の websearch の Exa（packages/core/src/plugin/websearch/exa.ts）と同じ MCP サーバーを使う。Claude Code の
-    # WebSearch は、結果のタイトルと URL だけを Claude に返し、本文と公開日を返さない。Exa は結果ごとに本文と Published を返す。
-    "exa": {
-        "tools": ["WebFetch"],
-        "allowed_tools": ["WebFetch", "mcp__exa__web_search_exa"],
-        # Exa の MCP サーバーは web_fetch_exa も出す。WebFetch と役割が重なり、Claude が使い分けに迷うので、ツールの一覧から外す
-        # （Agent SDK の README の「To block specific tools, use disallowed_tools」）。
-        "disallowed_tools": ["mcp__exa__web_fetch_exa"],
-        # EXA_API_KEY があれば x-api-key ヘッダに付ける（Exa のドキュメントの MCP の認証）。無ければキー無しで接続する。
-        # OpenCode の exa.ts のように URL の exaApiKey に付けないのは、URL がエラー文とログに出るためである。キーの値は設定に
-        # 書かず、Claude Code の ${VAR} の展開（--mcp-config の headers でも効くのをコンテナで確認した）に任せる。値を書くと、
-        # --mcp-config の引数としてコンテナ内の ps に出る。
-        "mcp_servers": {"exa": {"type": "http", "url": "https://mcp.exa.ai/mcp",
-                                **({"headers": {"x-api-key": "${EXA_API_KEY}"}} if os.environ.get("EXA_API_KEY") else {})}},
-        # Claude Code は、options.mcpServers の HTTP のサーバーが接続するか失敗するまで、最初のターンを待たせる（Agent SDK の
-        # ドキュメントの Connection timing。失敗までは MCP_TIMEOUT の 30 秒）。Exa が応答しないと、雑談でも 30 秒待つので、
-        # 待たずに始め、接続できていないターンは Exa の検索なしで答えさせる。
-        "env": {"CLAUDE_CODE_MCP_STARTUP_WAIT_MS": "0"},
-    },
+    # search.py のツール。Claude Code の WebSearch は、結果のタイトルと URL だけを Claude に返し、本文と公開日を返さない。
+    # search.py が使う提供元は、結果ごとに本文と公開日を返す。WebSearch は、提供元がどちらも使えないときのために渡す。
+    "free": {"tools": ["WebSearch", "WebFetch"], "allowed_tools": ["WebSearch", "WebFetch", search.TOOL]},
 }
 research_mode = os.environ.get("RELAY_RESEARCH", "")
 if research_mode not in RESEARCH_MODES:
@@ -71,16 +59,22 @@ os.makedirs(MEMORY_DIR, exist_ok=True)
 MEMORY_STATE = Path(FILES_DIR).parent / "memory-state.json"
 # リマインダー（Item 85）の保存先も、再起動をまたぐボリュームの下に置く。
 reminders.path = Path(FILES_DIR).parent / "reminders.json"
+work.path = Path(FILES_DIR).parent / "work.json"
+wishes.path = Path(FILES_DIR).parent / "wishes.json"
 # 日記の保存先。記憶の整理が書き換えないよう、FILES_DIR の外に置く。
 diary.directory = Path(FILES_DIR).parent / "diary"
 diary.directory.mkdir(exist_ok=True)
+# 自分から話した発話（Asides）の保存先も、同じ場所に置く。
+ASIDES_STATE = Path(FILES_DIR).parent / "asides.json"
 MEMORY_TOOLS = ["Read", "Write", "Edit", "Glob", "Grep", "Bash"]
-LOCAL_TOOLS = [*MEMORY_TOOLS, *reminders.TOOL_NAMES]
+LOCAL_TOOLS = [*MEMORY_TOOLS, *reminders.TOOL_NAMES, *work.TOOL_NAMES, *wishes.TOOL_NAMES]
 # allowed_tools の path は、// で始めると絶対パスになる（Claude Code の Permissions）。Write は Edit の rule に、Glob と Grep は
 # Read の rule に従う。許可の無いツールは、承認を求める相手がいないので拒否される。
 MEMORY_ALLOWED = [f"Read(/{FILES_DIR}/**)", f"Edit(/{FILES_DIR}/**)", f"Bash(rm {FILES_DIR}/*)"]
 # 会話で日記のことを聞かれたら読み、誤りを指摘されたら直せるようにする。
 DIARY_ALLOWED = [f"Read(/{diary.directory}/**)", f"Edit(/{diary.directory}/**)"]
+# セッションの最初に渡す記憶の上限。2026-12-25 の記憶は、全部で約 1,100 文字である。
+MEMORY_CHARS = 4_000
 # 記憶を消すための Bash。OpenCode は shell の rm で消す（home-memory は専用のツールを持たない）。allowed_tools の Bash の rule は、
 # * が空白にも一致するので、rm /data/files/memory/a /data/workdir/b のように、後ろの引数を /data/files の外にできた
 # （2026-12-19 に、コンテナで /data/workdir のファイルが消えるのを確認した）。引数の範囲は rule で限れないので、
@@ -91,7 +85,15 @@ MAINTENANCE_INTERVAL_SEC = 60 * 60
 MAINTENANCE_DAY_MS = 24 * 60 * 60 * 1000
 MAINTENANCE_TIMEOUT_SEC = 15 * 60
 MESSAGE_LIMIT, MESSAGE_HEAD_LIMIT, MESSAGE_TAIL_LIMIT = 4_000, 1_500, 2_500
-SESSION_LIMIT, TOTAL_LIMIT, SESSION_COUNT_LIMIT = 40_000, 200_000, 100
+DAY_LIMIT, TOTAL_LIMIT = 40_000, 200_000
+# 会話の文脈がこのトークン数を超えたら、答え終えたあとに圧縮しておく。会話は 1 本がずっと続き、1 時間空くとキャッシュが切れて、
+# 次の返答で文脈の全部を 2 倍の重みで書き直す。Claude Code の自動圧縮は、文脈が上限（2026-12-25 の計測で 367,000）に近づくまで
+# 始まらず、それまで 1 回の返答で数十万トークンを使う。始まったときも、話し始めまで 33 秒かかり、アプリが要求を打ち切る
+# 30 秒を超えた。圧縮した直後の文脈は約 15,000 トークンである。
+COMPACT_TOKENS = 40_000
+# 答え終えてから、この秒数だけ次の要求が無いときに圧縮を始める。会話が続いている間に始めると、次の返答のたびに圧縮をやめて
+# 接続し直すことになり、話し始めが約 1 秒遅くなる。アプリが自分から話す間隔（約 3 分）より、圧縮の約 30 秒を引いても短くする。
+COMPACT_IDLE_SEC = 60
 
 # OpenCode の reference/instructions.ts の render() と home-memory.ts の description() の英文から、docs、scripts、skills、
 # projects の行を除いたもの。relay の Claude Code には Bash と skills が無く、プロジェクトも 1 つしかない。
@@ -100,7 +102,7 @@ MEMORY_INSTRUCTIONS = f"""Project references provide additional directories that
   <reference>
     <name>files</name>
     <path>{FILES_DIR}</path>
-    <description>Your personal workspace for helping this user across all sessions. It persists between conversations and nothing in it is loaded automatically, so look here before asking the user something they may have told you before.
+    <description>Your personal workspace for helping this user across all sessions. It persists between conversations. The memory files are loaded into the conversation when it starts, so you already know what they say. Look here only when that text says it was cut off, or when you change a file. Use what you know only when it bears on what the user just said; don't bring up unrelated facts.
 - {MEMORY_DIR}: what you know about the user and want to remember: preferences, people, accounts, decisions, corrections they gave you.
 Read, write, reorganize and delete anything in it whenever it helps. Keep files small and well named so grep finds them. Don't use it for throwaway scratch work.</description>
   </reference>
@@ -124,8 +126,9 @@ RESEARCH_TAG = "[anim:research]"
 # api が話した文は Claude の会話に残らないので、知らせないと、Claude は調べたあとに自分で一言を書くことがある。
 # character.md と proactive_news.md の指示だけでは、調べる前に書かなかった回をこれで防げない。
 PREAMBLE_SPOKEN = ("調べる前の一言は、利用者にもう聞こえている（あなたが書かなかった場合は、アプリが代わりに話した）。"
-                   "調べる前の一言を繰り返したり言い換えたりせず、分かった内容から話し始める。")
-RESEARCH_TOOL_MATCHER = "WebSearch|WebFetch|mcp__exa__web_search_exa"
+                   "調べる前の一言を繰り返したり言い換えたりせず、分かった内容から話し始める。"
+                   "すべて読み上げられるので、出典の一覧（Sources）は書かず、省いたことも書かない。")
+RESEARCH_TOOL_MATCHER = f"WebSearch|WebFetch|{search.TOOL}"
 # answer が、調べ始めたときに文字列の代わりに返す値。
 RESEARCHING = object()
 # character.md が返答に入れさせる表情と身振りのタグ。読み上げられないので、前置きを書いたかの判定では文に数えない。
@@ -143,7 +146,8 @@ class ChatRequest(BaseModel):
     model: str
     messages: list[dict]
     stream: bool = False
-    # api（server.py）が、aiavatar の会話の context_id を {"context_id": ...} で入れる。
+    # api（server.py）が、aiavatar の会話の context_id を {"context_id": ...} で、自発的な発話の要求なら "aside": "1" も、話さない合図なら
+    # "silent": "1" も入れる。
     metadata: dict | None = None
 
 
@@ -235,25 +239,189 @@ async def guard_memory_bash(hook_input, tool_use_id, context) -> dict:
     }}
 
 
-def conversation_options() -> dict:
-    """RESEARCH_OPTIONS に、記憶のツールを足したもの。
+def conversation_options(aside: bool) -> dict:
+    """RESEARCH_OPTIONS に、記憶のツールを足したもの。aside（自発的な発話）には、調べるツールだけを渡す。
 
     調べない設定の max_turns: 1 は、ツールを呼ばせないためのものだった。記憶を読むには 2 ターン以上が要るので外す。
     """
     options = {k: v for k, v in RESEARCH_OPTIONS.items() if k != "max_turns"}
+    if search.TOOL in options.get("allowed_tools", []):
+        options["mcp_servers"] = {search.SERVER_NAME: search.server(ASIDE_SEARCH_RESULTS, ASIDE_RESULT_CHARS) if aside else search.server()}
+    if aside:
+        # Sonnet 5.5 以降は thinking を無効にできず（Claude Code の文書の「Where you can't turn thinking off」）、話し始めが
+        # 1 秒ほど遅れる。減らすには effort を下げる。
+        options["effort"] = "low"
+        # サブスクリプションで使う Claude Code は、キャッシュを 1 時間保持し、書き込みの重みが 2 倍になる。1 回で終わるセッションは
+        # 読み直さないので、重みが 1.25 倍の 5 分にする。
+        options["env"] = {**options.get("env", {}), "CLAUDE_CODE_PROMPT_CACHE_TTL": "5m"}
+        return options
     options["tools"] = [*options.get("tools", []), *MEMORY_TOOLS]
-    options["allowed_tools"] = [*options.get("allowed_tools", []), *MEMORY_ALLOWED, *DIARY_ALLOWED, *reminders.TOOL_NAMES]
-    # リマインダーのツール（Item 85）は、Web を調べるかと無関係に、どのモードでも渡す。
-    options["mcp_servers"] = {**options.get("mcp_servers", {}), reminders.SERVER_NAME: reminders.server()}
+    options["allowed_tools"] = [*options.get("allowed_tools", []), *MEMORY_ALLOWED, *DIARY_ALLOWED, *reminders.TOOL_NAMES, *work.TOOL_NAMES, *wishes.TOOL_NAMES]
+    # リマインダー（Item 85）とやること、自分から話すことへの頼みのツールは、Web を調べるかと無関係に、どのモードでも渡す。
+    options["mcp_servers"] = {**options.get("mcp_servers", {}), reminders.SERVER_NAME: reminders.server(), work.SERVER_NAME: work.server(), wishes.SERVER_NAME: wishes.server()}
     return options
 
 
-async def connect(system: str, model: str, resume: str | None = None, persist: bool = False) -> ClaudeSDKClient:
+# 以前に保存した自発的な発話のセッションのタグ。いまは保存しない。続きに使わないうえ、合図のたびに渡す記憶と発言の写しが、記憶を消した
+# あとも残るためである。
+ASIDE_TAG = "aside"
+# 自発的な発話の検索で受け取る結果の数と、1 件の文字数。話すのは 1 つの事実だけなので、会話の検索より減らす。
+ASIDE_SEARCH_RESULTS, ASIDE_RESULT_CHARS = 3, 900
+
+
+class Asides:
+    """自分から話した発話のうち、利用者の会話にまだ伝えていないもの。
+
+    自発的な発話は、利用者の会話とは別のセッションで作る。同じセッションで続けると、合図ごとの材料と検索の結果（1 件で約 1 万
+    トークン）が会話に残り、1 時間空いてキャッシュが切れるたびに全部を書き直す（2026-12-25 の再生で、使うトークンが約 6 倍に
+    なった）。話した文だけを、次に利用者が話したときに会話へ伝える。デプロイで忘れないよう、ファイルに残す。
+    """
+    LIMIT = 10
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        try:
+            self.spoken: dict[str, list[dict]] = json.loads(path.read_text())
+        except (OSError, ValueError):
+            self.spoken = {}
+
+    def start(self, conversation: str) -> dict:
+        """これから話す発話を登録する。話している途中で利用者が話しても伝えられるよう、text は、話すたびに書き足す。"""
+        entry = {"at": datetime.now(diary.JST).strftime("%m/%d %H:%M"), "text": ""}
+        self.spoken[conversation] = [*self.spoken.get(conversation, []), entry][-self.LIMIT:]
+        return entry
+
+    def save(self) -> None:
+        temporary = self.path.with_suffix(".tmp")
+        temporary.write_text(json.dumps(self.spoken, ensure_ascii=False))
+        temporary.replace(self.path)
+
+    def take(self, conversation: str) -> str:
+        """会話に伝える文を返し、伝えたものとして消す。"""
+        lines = [f"- {e['at']} {text}" for e in self.spoken.pop(conversation, [])
+                 if (text := " ".join(CONTROL_TAG.sub("", e["text"]).split()))]
+        if not lines:
+            return ""
+        self.save()
+        return ("利用者が前に話してから今までに、あなたは自分から次のことを話した（古い順）。利用者には聞こえている。"
+                "利用者が直前に聞いたのは、いちばん下の発話である。途中で切れているものは、利用者がそこで遮った。"
+                "利用者の発言がこれへの返事か、「いまの」「さっきの」のように指しているときは、いちばん下の発話の続きとして答える。"
+                "関係が無ければ、触れない。あなたがしていたと話した行動は、本当のことなので、取り消したり謝ったりしない。\n" + "\n".join(lines))
+
+
+asides = Asides(ASIDES_STATE)
+# character.md に書くと、ポモドーロ、やること、リマインダーの合図でも「利用者が知らなかったことを、必ず 1 つ入れる」に従い、関係の無い
+# 豆知識を話す（2026-12-25 の再生で、項目の無い合図 10 件中 7 件）。自発的な発話を作るセッションにだけ渡す。
+ASIDE_INSTRUCTIONS = (Path(__file__).parent / "character_aside.md").read_text().strip()
+
+
+# 話さない文を取り除く規則。どれも、質問への返事に同じ文字が出るので（コメントの書き方の「//」、HTML の <br>、パスの \ など）、Claude が
+# 実際に書いた形にだけ一致させる。位置や形を問わずに除くと、返事が途中で切れる。迷う形は、除かずに残す。
+#
+# Claude は、返答の最後に、ツールの呼び出しの閉じタグ（</parameter>）や </br> を書くことがある（2026-12-25 の計測では、transcript の
+# 文そのものに入っていた。ポモドーロの開始の質問に答えて todo_start を使ったあとの返答で 25 件中 2 件、本番の返答で約 640 件中 1 件）。
+# 引用符のあとか、助詞の前にあるものは、そのタグについての返事なので残す。
+TOOL_TAG = r"(?:antml:)?(?:parameter|invoke|function_calls|function_results?)"
+MARKUP = re.compile(rf"""(?<![「『`"'])(?:</?{TOOL_TAG}(?:\s[^<>]{{0,200}})?>|</br>)(?![はがをもとのにでっ、，」』`"'])""")
+UNCLOSED_MARKUP = re.compile(rf"""(?<![「『`"'])</?{TOOL_TAG}(?:\s[^<>]*)?\Z""")
+# WebSearch の結果には、最後に「Sources:」で出典を並べる指示が付く。character.md で断っても、「Sources: 出典は省くね」のように書くことが
+# ある（2026-12-25 の再生で、約 200 件に 1 件）。調べたあとの、行の先頭にあるものだけを、返事の終わりまで除く。
+SOURCES = re.compile(r"(?<=\n)[ \t]*\**Sources?\**[:：]")
+# 文末の指示を守れなかったときに、「//直します。//」と書いて言い直すことがある（同じく 1 件）。言い直しは同じ内容なので、終わりまで除く。
+REDONE = re.compile(r"//[^/\n「」]{0,16}ます。?//")
+# 身振りのタグの括弧に \ を付けることや、括弧を全角で書くことがある（2026-12-25 の再生で 1 件）。アプリはタグとみなさず、声に出す。
+MISWRITTEN_TAG = re.compile(r"\\?[\[［]((?:face|anim):[^\[\]［］\\\n]{1,60})\\?[\]］]")
+# ここまでの規則に一致する途中かもしれない末尾。続きが届くまで残す。
+PARTIAL = re.compile(rf"""</?(?:{TOOL_TAG}(?:\s[^<>]{{0,200}})?|[a-z:_]{{0,24}})>?\Z|/(?:/[^/\n「」]{{0,20}}/?)?\Z"""
+                     r"""|\\\Z|\\?[\[［](?:[a-z]{0,4}|(?:face|anim):[^\[\]［］\n]{0,60})\Z""")
+PARTIAL_SOURCES = re.compile(r"(?<=\n)[ \t]*\**(?:S(?:o(?:u(?:r(?:c(?:es?)?)?)?)?)?)?\**\Z")
+# 自発的な発話の最初に、これから話すことの予告や選んだ理由を「〇〇の天気を伝える。」「この話が合いそう。」と書くことがある（2026-12-25 の再生で、約 100 件に 1 件）。
+# 「予告を書かない」と指示しても残る。キャラの話す文は、この形で終わらない（同じ再生の全件で確認した）。
+PLAN = re.compile(r"^((?:\s*\[[^\]]*\])*)\s*[^。！？!?\n\]]*(?:伝える|話す|選ぶ|添える|触れる|合いそう)。\s*")
+# 予告かを見分けるために、最初の文を残しておく長さ。api は 50 文字を超えると読点でも区切って音声にするので、それより短くする。
+PLAN_CHARS = 40
+# 会話でも、ツールを使う前に、手順を「まず現在の登録を確認せず、解除するために登録します。」と書くことがある（2026-12-25 の再生で、頼みへの
+# 返事約 250 件に 1 件）。「〜を確認します。」だけで一致させると、敬語の言い方を聞かれたときの返事が欠ける。
+STEPS = re.compile(r"^((?:\s*\[[^\]]*\])*)\s*[^。！？!?\n\]「]*現在の登録[^。！？!?\n\]「]*します。\s*")
+# relay が「わかった。」と話したあとの文の、同じ返事。「もう聞こえている」と伝えても、23 件に 10 件ほど残る（2026-12-25 の再生）。
+ACCEPTED_AGAIN = re.compile(r"^((?:\s*\[[^\]]*\])*)\s*(?:(?:わかった|了解|うん|はい|オッケー|OK)(?:よ|ね|だよ)?[、。！]\s*)+")
+
+
+class WithoutMarkup:
+    """流れてくる文からタグを除く。タグの途中かもしれない末尾だけを次まで残し、ほかの文は待たせない。最初の文からは、opening_rule に合う部分も除く。"""
+
+    def __init__(self, aside: bool = False):
+        self.before, self.held = "\n", ""  # before は、最後に渡した文字。引用符のあとか、行の先頭かを見分ける。
+        self.ended = False  # 話さない部分に入ったか
+        self.searched = False  # この返答で調べたか
+        self.watch_opening(PLAN if aside else STEPS)
+
+    def watch_opening(self, pattern: re.Pattern) -> None:
+        self.opening, self.opening_rule = "", pattern
+
+    def feed(self, text: str) -> str:
+        if self.ended:
+            return ""
+        text = MISWRITTEN_TAG.sub(r"[\1]", self.before + self.held + text)
+        if tail := REDONE.search(text) or (self.searched and SOURCES.search(text)):
+            self.ended, self.held, text = True, "", text[:tail.start()]
+        else:
+            partial = (self.searched and PARTIAL_SOURCES.search(text)) or PARTIAL.search(text, len(self.before))
+            self.held = partial.group() if partial else ""
+            text = text[:len(text) - len(self.held)]
+        text = MARKUP.sub("", text)[len(self.before):]
+        self.before = text[-1:] or self.before
+        return self.without_opening(text)
+
+    def flush(self) -> str:
+        # 閉じないまま終わったタグ（"</parameter" など）も出さない。
+        held = UNCLOSED_MARKUP.sub("", MARKUP.sub("", self.before + self.held))[len(self.before):]
+        self.before, self.held, self.ended = "\n", "", False
+        if self.opening:
+            held, self.opening = self.opening + held, None
+        return held
+
+    def without_opening(self, text: str) -> str:
+        if self.opening is None:
+            return text
+        self.opening += text
+        if len(CONTROL_TAG.sub("", self.opening)) < PLAN_CHARS and not re.search(r"[。！？!?\n]", self.opening):
+            return ""
+        text, self.opening = self.opening_rule.sub(r"\1", self.opening), None
+        return text
+
+
+def loaded_memory() -> str:
+    """記憶のファイルの本文。
+
+    自発的な発話では、読むツールを渡しても、Claude は読まずに、住んでいる場所などを推測で話す。会話では、OpenCode の home-memory のように
+    読むかどうかを Claude に決めさせると、「おすすめの映画ある？」のような発言でも先に検索して、返事が約 3 秒遅れることがある。その頻度は、
+    関係の無いツールの説明を 1 文変えるだけで、24 回中 0 回から 23 回まで変わった（2026-12-25 の計測）。
+    """
+    text = "\n\n".join(path.read_text().strip() for path in sorted(Path(MEMORY_DIR).rglob("*.md")))
+    if not text:
+        return ""
+    cut = f"\n（長いので、ここで切った。残りは {MEMORY_DIR} にある）" if len(text) > MEMORY_CHARS else ""
+    return f"あなたが利用者について覚えていること:\n{text[:MEMORY_CHARS]}{cut}"
+
+
+async def connect(system: str, model: str, resume: str | None = None, persist: bool = False,
+                  commands: bool = False, aside: bool = False) -> ClaudeSDKClient:
     asked_at = [time.monotonic()]
+    notes: list[str] = []
+    load_memory = [not commands]
+    search_unavailable = [False]  # 直前の web_search が、どの提供元も使えずに終わったか
 
     async def limit_research(hook_input, tool_use_id, context) -> dict:
         elapsed = time.monotonic() - asked_at[0]
         if elapsed < RESEARCH_DEADLINE_SEC:
+            if hook_input["tool_name"] == "WebSearch" and research_mode == "free" and not search_unavailable[0]:
+                # WebSearch を渡しておくと、Claude は web_search が使えるときにも選ぶ（2026-12-25 の計測で、自発的な発話 4 件中 3 件）。
+                return {"hookSpecificOutput": {
+                    "hookEventName": "PreToolUse",
+                    "permissionDecision": "deny",
+                    "permissionDecisionReason": f"WebSearch ではなく、{search.TOOL} で調べる。",
+                }}
             return {}
         logger.info("research: denied %s at %.1fs", hook_input["tool_name"], elapsed)
         return {"hookSpecificOutput": {
@@ -263,16 +431,31 @@ async def connect(system: str, model: str, resume: str | None = None, persist: b
         }}
 
     async def log_failure(hook_input, tool_use_id, context) -> dict:
-        # 失敗の原因を後から追えるよう、ツールの名前とエラーの先頭だけを出す。会話の文は出さない。
-        # エラー文に Exa のキーが入りうる（Sentry の breadcrumb にも載る）ので、切り詰める前に伏せる。
-        error = str(hook_input.get("error", ""))
-        if key := os.environ.get("EXA_API_KEY"):
-            error = error.replace(key, "***")
-        logger.info("research: failed %s: %s", hook_input.get("tool_name"), error[:80])
+        # 失敗の原因を後から追えるよう、ツールの名前と HTTP のステータスだけを出す。引数の誤りのエラー文には、検索の文が入る。
+        # 記憶、リマインダー、やることのツールのエラー文には、項目の内容やファイルの名前が入るので、ツールの名前だけにする。
+        if hook_input.get("tool_name") in LOCAL_TOOLS:
+            logger.info("memory: failed %s", hook_input["tool_name"])
+            return {}
+        status = re.search(r"\bstatus code (\d{3})\b", str(hook_input.get("error", "")))
+        logger.info("research: failed %s (status %s)", hook_input.get("tool_name"), status.group(1) if status else "none")
         return {}
 
     async def note_preamble(hook_input, tool_use_id, context) -> dict:
-        return {"hookSpecificOutput": {"hookEventName": hook_input["hook_event_name"], "additionalContext": PREAMBLE_SPOKEN}}
+        if hook_input["tool_name"] == search.TOOL:
+            search_unavailable[0] = search.UNAVAILABLE in json.dumps(hook_input.get("tool_response"), ensure_ascii=False)
+        # Claude Code が Claude に渡すのは今日の日付だけで、時刻が無いと、取引中の株価を終値として話す（2026-12-25 に、記録した検索の
+        # 結果で再生すると、15 問中 7 問）。取引が終わったあとも、今日の行の「終値」の列に途中の値を載せる株価の一覧表があり、
+        # 表のとおりに終値として話す（同じく 12 問中 8 問）。
+        now = f"{datetime.now(diary.JST):いまは %Y年%m月%d日 %H時%M分（日本時間）。}まだ続いている取引や試合の途中の値を、終わったものとして話さない。終わったあとは、値の時刻か記事の公開の時刻が、終わった時刻以降なら、最終の値として話す。どちらも無ければ、一覧表の今日の行の「終値」も途中の値かもしれないので、何時ごろの値かを添え、最終の値は確認できていないと伝える。"
+        return {"hookSpecificOutput": {"hookEventName": hook_input["hook_event_name"], "additionalContext": f"{PREAMBLE_SPOKEN}\n{now}"}}
+
+    async def attach_notes(hook_input, tool_use_id, context) -> dict:
+        # 要求の文に足すと、日記と記憶の整理が、利用者の発言として読む。
+        # 記憶をシステムプロンプトに入れると、Claude Code の起動の引数になり、プロセスの一覧に本文が出る。
+        text = "\n".join([*notes, *([loaded_memory()] if load_memory[0] else [])])
+        load_memory[0] = False
+        notes.clear()
+        return {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": text}} if text else {}
 
     # resume があれば、そのセッションの続きにする。persist なら、保存する新しいセッション（ID は Claude Code が付ける）、
     # どちらも無ければ保存しない（起動時の確認）。
@@ -287,14 +470,15 @@ async def connect(system: str, model: str, resume: str | None = None, persist: b
         # transcript に保存し、resume しても保存したものを送るので、character.md を変更しても、変更前に始めた会話では
         # Claude に渡らない（Item 64 の research）。
         # 記憶の説明は、要求の system（Conversations と Pool が、プロセスを使い回すかの比較に使う）を変えずに、ここで足す。
-        system_prompt={"type": "custom", "prompt": f"{system}\n\n{MEMORY_INSTRUCTIONS}", "snapshot": False},
+        system_prompt={"type": "custom", "prompt": "\n\n".join([system, ASIDE_INSTRUCTIONS if aside else MEMORY_INSTRUCTIONS]), "snapshot": False},
         model=model,
         setting_sources=[],
         strict_mcp_config=True,
         thinking={"type": "disabled"},
-        add_dirs=[FILES_DIR, str(diary.directory)],
-        **conversation_options(),
+        add_dirs=[] if aside else [FILES_DIR, str(diary.directory)],
+        **conversation_options(aside),
         hooks={
+            "UserPromptSubmit": [HookMatcher(hooks=[attach_notes])],
             "PreToolUse": [HookMatcher(matcher="Bash", hooks=[guard_memory_bash]),
                            *([HookMatcher(hooks=[limit_research])] if research_mode else [])],
             **({"PostToolUse": [HookMatcher(matcher=RESEARCH_TOOL_MATCHER, hooks=[note_preamble])],
@@ -302,14 +486,30 @@ async def connect(system: str, model: str, resume: str | None = None, persist: b
                                        HookMatcher(matcher=RESEARCH_TOOL_MATCHER, hooks=[note_preamble])]} if research_mode else {}),
         },
         include_partial_messages=True,
-        verbatim_prompts=True,
+        # 利用者の発言が / で始まっても、Claude Code のコマンドとして実行させない。コマンドを送る接続（compact）だけ外す。
+        verbatim_prompts=not commands,
         cwd=workdir,
         **persistence,
     ))
     # フックは Claude Code のプロセスごとに呼ばれるので、そのプロセスへの要求を受けた時刻を、answer がここに書く。
     client.asked_at = asked_at
+    client.notes = notes
     await client.connect()
     return client
+
+
+async def wait_for_tools(client: ClaudeSDKClient) -> None:
+    """MCP サーバーがつながるまで待つ。
+
+    connect は、MCP サーバーにつながる前に戻る。その間に要求を送ると、Claude は検索のツールが無いまま「調べものの道具が
+    つながらない」と答える。つながらなくても会話は続けられるよう、2 秒で待つのをやめる。
+    """
+    try:
+        async with asyncio.timeout(2):
+            while any(server["status"] == "pending" for server in (await client.get_mcp_status())["mcpServers"]):
+                await asyncio.sleep(0.1)
+    except TimeoutError:
+        logger.warning("research: MCP servers are still pending")
 
 
 class Pool:
@@ -320,25 +520,26 @@ class Pool:
     1 回ごとに新しいプロセスを使い、起動を応答の外へ追い出す。
     """
 
-    def __init__(self) -> None:
+    def __init__(self, aside: bool = False) -> None:
+        self.aside = aside
         self.key: tuple[str, str] | None = None
         self.spare: asyncio.Task[ClaudeSDKClient] | None = None
 
     def prepare(self, system: str, model: str) -> None:
         self.key = (system, model)
-        self.spare = asyncio.create_task(connect(system, model, persist=True))
+        self.spare = asyncio.create_task(connect(system, model, persist=not self.aside, aside=self.aside))
 
     async def take(self, system: str, model: str) -> ClaudeSDKClient:
         if self.key == (system, model) and self.spare:
             spare = self.spare
         else:
             discard(self.spare)
-            spare = asyncio.create_task(connect(system, model, persist=True))
+            spare = asyncio.create_task(connect(system, model, persist=not self.aside, aside=self.aside))
         self.prepare(system, model)
         return await spare
 
 
-def discard(task: asyncio.Task[ClaudeSDKClient] | None) -> None:
+def discard(task: asyncio.Future[ClaudeSDKClient] | None) -> None:
     async def close() -> None:
         try:
             await (await task).disconnect()
@@ -373,6 +574,8 @@ class Conversations:
         # (会話の鍵, プロセス, まだこの relay で答えていない resume のプロセスか)
         self.kept: tuple[tuple[str, str, str], asyncio.Future[ClaudeSDKClient], bool] | None = None
         self.running: Running | None = None
+        # 圧縮を待つ間と、圧縮している間だけ入る。やめさせるときに立てる。
+        self.compacting: asyncio.Event | None = None
 
     def start(self, conversation: str) -> tuple[Running, Running | None]:
         """要求を生成中として登録し、同じ会話でまだ終わっていない前の要求を返す。"""
@@ -411,6 +614,7 @@ class Conversations:
         if self.kept and self.kept[0] == (conversation, system, model):
             _, task, resumed = self.kept
             self.kept = None
+            self.stop_compacting()
             logger.info("conversation: uses the kept Claude Code (ready: %s)", task.done())
             try:
                 return await task, resumed
@@ -435,6 +639,62 @@ class Conversations:
         done = asyncio.get_running_loop().create_future()
         done.set_result(client)
         self.hold((conversation, system, model), done, False)
+
+    def stop_compacting(self) -> None:
+        if self.compacting:
+            self.compacting.set()
+            self.compacting = None
+
+    def compact(self, conversation: str, system: str, model: str, client: ClaudeSDKClient, session: str) -> None:
+        """次の要求を待つ間に会話を圧縮し、この会話の Claude Code を接続し直しておく。
+
+        圧縮の途中で次の要求が来たら、圧縮をやめて、圧縮していない会話の続きで答える。圧縮は、次に答え終えたときにやり直す。
+        """
+        requested = asyncio.Event()
+
+        async def run() -> ClaudeSDKClient:
+            try:
+                await asyncio.wait_for(requested.wait(), COMPACT_IDLE_SEC)
+                return client
+            except TimeoutError:
+                pass
+            started = time.monotonic()
+            await client.disconnect()
+            result = "failed"
+            try:
+                compactor = await connect(system, model, resume=session, commands=True)
+                try:
+                    if requested.is_set():
+                        result = "canceled"
+                    else:
+                        await compactor.query("/compact")
+
+                        async def cancel() -> None:
+                            await requested.wait()
+                            await compactor.interrupt()
+                        canceling = asyncio.create_task(cancel())
+                        try:
+                            async for message in compactor.receive_response():
+                                if isinstance(message, SystemMessage) and message.subtype == "compact_boundary":
+                                    result = "done"
+                        finally:
+                            canceling.cancel()
+                        if requested.is_set() and result != "done":
+                            result = "canceled"
+                finally:
+                    await compactor.disconnect()
+            except Exception:
+                logger.exception("conversation: failed to compact")
+            finally:
+                if self.compacting is requested:
+                    self.compacting = None
+            mark(session, conversation)
+            prepared = await connect(system, model, resume=session)
+            await wait_for_tools(prepared)
+            logger.info("conversation: compaction %s (%.1fs)", result, time.monotonic() - started)
+            return prepared
+        self.hold((conversation, system, model), asyncio.create_task(run()), True)
+        self.compacting = requested
 
     def prepare(self, conversation: str, system: str, model: str, resume: str | None = None,
                 after: ClaudeSDKClient | None = None, interrupted: bool = False, sent: bool = False) -> None:
@@ -472,12 +732,14 @@ class Conversations:
         self.hold((conversation, system, model), asyncio.create_task(run()), True)
 
     def hold(self, key: tuple[str, str, str], task, resumed: bool) -> None:
+        self.stop_compacting()
         previous, self.kept = self.kept, (key, task, resumed)
         if previous:
             discard(previous[1])
 
 
 pool = Pool()
+aside_pool = Pool(aside=True)
 conversations = Conversations()
 
 
@@ -492,22 +754,29 @@ def chunk(completion_id: str, model: str, delta: dict, finish: str | None = None
     return f"data: {json.dumps(body, ensure_ascii=False)}\n\n"
 
 
-async def answer(system: str, prompt: str, model: str, conversation: str | None = None):
+async def answer(system: str, prompt: str, model: str, conversation: str | None = None, aside: bool = False):
+    """aside は、自発的な発話の要求か。利用者の会話とは別のセッションで作り、話した文だけを Asides に残す。"""
     # take も try の中に置く。take の途中で取り消されても、finally で done を知らせ、後の要求の待ちを終わらせる。
-    running, previous = conversations.start(conversation) if conversation else (None, None)
+    running, previous = conversations.start(conversation) if conversation and not aside else (None, None)
+    spoken_aside = asides.start(conversation) if aside else None
     client = None
     session = None
     completed = False
     finished = False  # ResultMessage を受け取ったか（受け取っていなければ、まだ生成している）
+    note = ""  # 会話に伝える、自分から話した発話。答え直すときも伝える。
+    context = 0  # 最後に Claude に送った文脈のトークン数
+    markup = WithoutMarkup(aside)
     try:
         # 会話の無い要求（relay の起動時の確認）は、保存しない Claude Code で答える。予備を使うと、確認のセッションが
         # 保存され、find_session と prepare_latest が探すセッションに混ざる。
-        if conversation:
+        if aside:
+            client, retry = await aside_pool.take(system, model), False
+        elif conversation:
             client, retry = await conversations.take(conversation, system, model, previous)
         else:
             client, retry = await connect(system, model), False
         while True:
-            answered = False
+            answered = accepting = False
             researching = researched = False
             memory_started = None  # 記憶のツールを使い始めた時刻。次の文までの遅れをログに出す。
             if running:
@@ -519,6 +788,9 @@ async def answer(system: str, prompt: str, model: str, conversation: str | None 
                 running.querying = True
             try:
                 client.asked_at[0] = time.monotonic()
+                note = note or (asides.take(conversation) if running else "")
+                if note:
+                    client.notes.append(note)
                 await client.query(prompt)
                 async for message in client.receive_response():
                     session = getattr(message, "session_id", None) or session
@@ -530,6 +802,10 @@ async def answer(system: str, prompt: str, model: str, conversation: str | None 
                                 logger.warning("research: MCP server %s is %s", server.get("name"), server.get("status"))
                     if isinstance(message, StreamEvent):
                         event = message.event
+                        if event.get("type") == "message_start":
+                            usage = event["message"].get("usage") or {}
+                            context = sum(usage.get(key) or 0 for key in (
+                                "input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"))
                         if event.get("type") == "content_block_delta" and event["delta"].get("type") == "text_delta":
                             answered = True
                             researching = False
@@ -537,17 +813,34 @@ async def answer(system: str, prompt: str, model: str, conversation: str | None 
                                 logger.info("memory: the next text came %.1fs after the tool started",
                                             time.monotonic() - memory_started)
                                 memory_started = None
-                            yield event["delta"]["text"]
+                            if text := markup.feed(event["delta"]["text"]):
+                                if spoken_aside:
+                                    spoken_aside["text"] += text
+                                yield text
+                        elif event.get("type") == "content_block_stop":
+                            if text := markup.flush():
+                                if spoken_aside:
+                                    spoken_aside["text"] += text
+                                yield text
                         elif (event.get("type") == "content_block_start" and event["content_block"].get("type") == "tool_use"
                               and event["content_block"].get("name") in LOCAL_TOOLS):
                             # 記憶とリマインダーのツールは、調べ物ではないので、身振りと前置きを出さない。
                             memory_started = time.monotonic()
                             logger.info("memory: started (%s)", event["content_block"].get("name"))
+                            accepting = event["content_block"]["name"] in wishes.TOOL_NAMES and not answered
+                        elif (event.get("type") == "content_block_delta" and accepting
+                              and '"' in event["delta"].get("partial_json", "")):
+                            # 引数の無い呼び出しは、いまの登録を聞かれたときの確認なので、「わかった」とは答えない。
+                            accepting, answered = False, True
+                            markup.watch_opening(ACCEPTED_AGAIN)
+                            yield wishes.ACCEPTED
                         elif (event.get("type") == "content_block_start" and not researching
                               and event["content_block"].get("type") in ("tool_use", "server_tool_use")):
                             # 文を挟まずに続けて使うツールは、1 回の調査として 1 回だけ知らせる。
                             logger.info("research: started (%s)", event["content_block"].get("name"))
-                            answered = researching = researched = True
+                            answered = researching = researched = markup.searched = True
+                            if aside:
+                                markup.watch_opening(PLAN)  # 調べたあとの最初の文にも、予告を書くことがある。
                             # 会話の無い要求（起動時の確認）には、続きを求める api がいないので、知らせずに続ける。
                             if conversation:
                                 yield RESEARCHING
@@ -585,9 +878,20 @@ async def answer(system: str, prompt: str, model: str, conversation: str | None 
     finally:
         # 途中で切れた（アプリが取り消した、失敗した）プロセスは、続きの応答が残りうるので、そのままは使い回さない。
         # 取り消されたときは、ここでの await も取り消されるので、閉じることと接続しておくことはタスクに任せる。
-        if conversation and completed:
+        if aside:
+            asides.save()
+            if client:
+                closing = asyncio.get_running_loop().create_future()
+                closing.set_result(client)
+                discard(closing)
+        elif conversation and completed:
             mark(session, conversation)
-            conversations.keep(conversation, system, model, client)
+            # 後の要求に引き継いだプロセスは、すぐに使われるので圧縮しない。
+            if context > COMPACT_TOKENS and session and not running.handed:
+                logger.info("conversation: compacts the context (%d tokens)", context)
+                conversations.compact(conversation, system, model, client, session)
+            else:
+                conversations.keep(conversation, system, model, client)
         elif conversation and client:
             conversations.prepare(conversation, system, model, resume=session, after=client, interrupted=not finished,
                                   sent=running.interrupted)
@@ -612,38 +916,30 @@ def text_blocks(content) -> str:
 # server.py が合図の本文に置き換えるテンプレートは、すべてこの文で始まる。置き換えた本文は、transcript では user の
 # メッセージになるので、そのまま渡すと、利用者が言ったこととして記憶に残りうる。
 SIGNAL_PREFIX = "（これは利用者の発言ではない。"
+# Claude Code は、relay が送った /compact とその結果も、user のメッセージとして transcript に残す。
+COMMAND_PREFIXES = ("<command-name>", "<local-command-stdout>")
 
 
 def line_of(speaker: str, content) -> str:
     """メッセージ 1 つの text を、整理と日記に渡す形にする。text が無ければ空文字。"""
     text = text_blocks(content)
+    if speaker == "user" and text.lstrip().startswith(COMMAND_PREFIXES):
+        return ""
     if speaker == "user" and text.lstrip().startswith(SIGNAL_PREFIX):
         return "app: (the app prompted the assistant to speak first; the user said nothing)"
     return f"{speaker}: {cut(text)}" if text else ""
 
 
-def transcript(title: str, messages) -> str:
-    """会話の user と assistant の text だけを、整理に渡す形にする。user の発言が無ければ空文字。"""
-    lines = [line for m in messages if (line := line_of(m.type, (m.message or {}).get("content", "")))]
-    if not any(line.startswith("user: ") for line in lines):
-        return ""
-    body = "\n".join(lines)
-    return f'<conversation title="{title.replace(chr(34), chr(39))}">\n{body[-SESSION_LIMIT:]}\n</conversation>'
-
-
 def collect_transcripts(since_ms: int) -> tuple[int, str]:
-    """since_ms より後に更新された会話（新しい順に最大 100 件）の transcript と、その会話の数を返す。"""
-    sections = []
-    recent = [i for i in list_sessions(directory=workdir) if i.last_modified > since_ms]
-    for info in sorted(recent, key=lambda i: i.last_modified, reverse=True)[:SESSION_COUNT_LIMIT]:
-        try:
-            section = transcript(info.custom_title or info.summary or info.session_id,
-                                 get_session_messages(info.session_id, directory=workdir))
-        except Exception:
-            logger.exception("memory: failed to read a session")
-            continue
-        if section:
-            sections.append(section)
+    """since_ms の日から今日までの、利用者が話した日の会話（新しい順）と、その日数を返す。
+
+    SDK の get_session_messages は、圧縮より前の発言を返さず、圧縮の要約を利用者の発言として返すので、日記と同じ読み方をする。
+    """
+    today = datetime.now(diary.JST).date()
+    first = datetime.fromtimestamp(since_ms / 1000, diary.JST).date()
+    days = [today - timedelta(days=n) for n in range((today - first).days + 1)]
+    said = diary.transcripts(workdir, days, line_of)
+    sections = [f'<conversation title="{day}">\n{said[day][-DAY_LIMIT:]}\n</conversation>' for day in days if said[day]]
     total = ""
     for section in sections:
         if len(total) + len(section) <= TOTAL_LIMIT:
@@ -657,7 +953,7 @@ def maintenance_prompt(transcripts: str) -> str:
 
 Your personal workspace is {FILES_DIR}, with a memory/ folder. Below are the conversations the user had since the last run (user and assistant text only, long messages cut).
 
-1. Pick up anything worth remembering that isn't saved yet: preferences, facts about the user and the people and things in their life, decisions, corrections, recurring tasks. Skip one-off details and anything already saved.
+1. Pick up anything worth remembering that isn't saved yet: preferences, facts about the user and the people and things in their life, decisions, corrections, recurring tasks. Skip one-off details and anything already saved. Don't save requests about the assistant speaking first (when to stay quiet, how often, which topics to avoid): the app keeps those with their expiry, and a copy here would outlive it.
 2. Update what changed and delete what's stale or wrong.
 3. Reorganize: merge duplicates, split files that grew too big, rename unclear files, keep the layout easy to grep.
 
@@ -694,11 +990,11 @@ async def run_maintenance() -> None:
         return
     if now - last < MAINTENANCE_DAY_MS:
         return
-    sessions, transcripts = await asyncio.to_thread(collect_transcripts, last)
+    days, transcripts = await asyncio.to_thread(collect_transcripts, last)
     if not transcripts:
         set_memory_last(now)
         return
-    logger.info("memory: maintenance started (%d sessions, %d chars)", sessions, len(transcripts))
+    logger.info("memory: maintenance started (%d days, %d chars)", days, len(transcripts))
     started = time.monotonic()
     model = os.environ.get("LLM_MODEL") or os.environ["RELAY_CHECK_MODEL"]
     # 整理の会話は保存せず（本文を別の transcript に複製しない）、cwd を workdir と別にする。find_session と prepare_latest が
@@ -766,9 +1062,10 @@ def prepare_latest() -> None:
         return
     system = (Path(__file__).parent / "character.md").read_text()
     pool.prepare(system, model)
-    latest = list_sessions(directory=workdir, limit=1)
+    aside_pool.prepare(system, model)
+    latest = next((info for info in list_sessions(directory=workdir) if info.tag != ASIDE_TAG), None)
     if latest:
-        conversations.prepare(latest[0].tag or latest[0].session_id, system, model, resume=latest[0].session_id)
+        conversations.prepare(latest.tag or latest.session_id, system, model, resume=latest.session_id)
 
 
 @asynccontextmanager
@@ -786,6 +1083,11 @@ app = FastAPI(lifespan=lifespan)
 
 # 調べ始めたところで止めた返答。会話の context_id → (tool_call_id, answer の generator)。
 parked: dict[str, tuple[str, AsyncGenerator]] = {}
+
+
+async def silence():
+    """話さない合図への応答。AIAvatarKit には、フックから要求を取り消す手段が無く、必ず LLM を呼ぶので、話す文の無い応答を返す。"""
+    yield "[face:Neutral]"
 
 
 @app.post("/v1/chat/completions")
@@ -806,7 +1108,8 @@ async def chat_completions(request: ChatRequest):
         texts = held[1] if held else None
     else:
         system, prompt = to_prompt(request.messages)
-        texts = answer(system, prompt, request.model, conversation)
+        metadata = request.metadata or {}
+        texts = silence() if metadata.get("silent") else answer(system, prompt, request.model, conversation, bool(conversation and metadata.get("aside")))
     completion_id = f"chatcmpl-{uuid.uuid4().hex}"
 
     async def stream():
@@ -869,6 +1172,75 @@ class Fired(BaseModel):
 @app.post("/reminders/{reminder_id}/fired")
 def post_reminder_fired(reminder_id: str, body: Fired) -> dict:
     return {"recorded": reminders.fired(reminder_id, body.due)}
+
+
+@app.get("/wishes")
+def get_wishes() -> dict:
+    return wishes.view()
+
+
+@app.get("/work")
+def get_work() -> dict:
+    return work.view()
+
+
+@app.get("/work/todos/{todo_id}")
+def get_todo(todo_id: str) -> dict:
+    # 終えた項目も返す。終えた直後の合図が、話す内容を引く。
+    item = work.get(todo_id)
+    if item is None:
+        raise HTTPException(404, "no such todo")
+    return item
+
+
+@app.post("/work/todos/{todo_id}/done")
+def post_todo_done(todo_id: str) -> dict:
+    if not work.finish_by_id(todo_id):
+        raise HTTPException(404, "no such todo")
+    return work.view()
+
+
+@app.post("/work/todos/{todo_id}/reopen")
+def post_todo_reopen(todo_id: str) -> dict:
+    if not work.reopen(todo_id):
+        raise HTTPException(404, "no such todo")
+    return work.view()
+
+
+@app.delete("/work/todos/{todo_id}")
+def delete_todo(todo_id: str) -> dict:
+    work.remove_by_id(todo_id)
+    return work.view()
+
+
+class Current(BaseModel):
+    todo: str | None
+
+
+@app.post("/work/current")
+def post_current(body: Current) -> dict:
+    try:
+        work.start(body.todo)
+    except ValueError:
+        # 例外の文には項目の内容が入るので、応答に含めない。
+        raise HTTPException(404, "no such todo") from None
+    return work.view()
+
+
+class Focus(BaseModel):
+    started_at: int
+    seconds: int
+    todo: str | None = None
+    part: bool = False
+
+
+@app.post("/work/focus")
+def post_focus(body: Focus) -> dict:
+    try:
+        work.record_focus(body.started_at, body.seconds, body.todo, body.part)
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from None
+    return work.view()
 
 
 @app.get("/diary")

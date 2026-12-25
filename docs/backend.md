@@ -33,9 +33,12 @@ flowchart LR
 |---|---|
 | [backend/server.py](../backend/server.py) | api。AIAvatarKit の STSPipeline（ChatGPTService と OpenAISpeechSynthesizer）と AIAvatarHttpServer を組み合わせ、エンドポイント POST /chat、POST /synthesize、GET /health を提供する |
 | [backend/character.md](../backend/character.md) | キャラクター定義。api がシステムプロンプトとして relay に渡す |
+| [backend/character_aside.md](../backend/character_aside.md) | 自発的な発話に共通の決まり。relay が、自発的な発話を作るセッションのシステムプロンプトにだけ足す |
 | [backend/face_emotions.json](../backend/face_emotions.json) | アバターに固有の表情 [face:名前] と、Aniwaffle の感情タグとの対応表。VRM の標準プリセット（Joy、Sorrow、Angry）の対応は、server.py に定義している |
 | [backend/relay.py](../backend/relay.py) | relay。OpenAI 互換のエンドポイント POST /v1/chat/completions で要求を受け、Claude Code の返答をトークン単位でストリーミングする |
 | [backend/diary.py](../backend/diary.py)、[backend/diary.md](../backend/diary.md)、[backend/diary_check.md](../backend/diary_check.md) | 日記の生成と保存、日記を書かせるプロンプト、会話と照らすプロンプト。relay が使う（「日記」） |
+| [backend/wishes.py](../backend/wishes.py) | 自分から話すことへの利用者の頼みの保存（「自分から話すことへの頼み」） |
+| [backend/work.py](../backend/work.py)、[backend/todo_done.md](../backend/todo_done.md) | やることリストと集中した時間の保存、項目を終えたときの合図の本文（「やることリストと集中した時間」） |
 | [backend/compose.yaml](../backend/compose.yaml) | 2 サービスとボリュームの定義。ホストの deploy.sh がこれを実行する |
 | [backend/logging.json](../backend/logging.json) | uvicorn のログの書式。api と relay のログの各行に、タイムゾーン付きの時刻を付ける |
 | [backend/sentry_setup.py](../backend/sentry_setup.py) | api と relay が起動時に呼び出す、Sentry の Python SDK の初期化処理 |
@@ -149,7 +152,12 @@ Agent SDK は、Claude Code のプロセスを起動して通信する。プロ�
 | 同じ会話のプロセスが残っている | そのプロセスに続けて query する（relay.py の Conversations。残すのは直近の 1 つだけ）。残るのは、答え終えたプロセス、relay の起動時に直近のセッション（list_sessions）を resume で接続しておいたもの、途中で切れた要求のプロセス（interrupt で生成を止めたもの）である |
 | 会話のセッションがある | resume で接続する。探す順は、ID が context_id のセッション（get_session_info。b63b3b2〜b4339e6 で、セッション ID を context_id にして始めたもの）、次に list_sessions でタグが context_id のセッション |
 | 会話のセッションが無い（新しい会話） | 起動しておいた予備のプロセス（Pool の spare。保存する）で答える |
+| 自発的な発話（合図の要求） | 会話のセッションを使わず、専用の予備のプロセスで、1 回ごとに新しいセッションを作って答える。このセッションは保存しない。話した文は、次に利用者が話したときに、会話のセッションへ伝える。記憶のファイルの本文は、要求ごとにフックで渡す（システムプロンプトに入れると、起動の引数に本文が出る） |
 | context_id が無い（起動時の確認） | 保存しない Claude Code で答える。予備を使うと、確認のセッションが保存され、探す対象と直近のセッションに混ざるため |
+
+自発的な発話を会話のセッションで続けない理由は、使うトークンの量である。材料と検索の結果が会話に残り、1 時間空くたびに、会話の全部をキャッシュに書き直す。2026-12-25 に本番の 60 件の合図を再生すると、使うトークンが、材料を渡す前の約 6 倍になった。
+
+会話のセッションの内容は、自発的な発話のセッションには渡らない。呼び方や話し方への頼みに従えるよう、利用者の直近の発言（2 日以内）と記憶の本文を渡す。自分から話すことへの頼みは、これとは別に保存する（「自分から話すことへの頼み」）。
 
 答え終えるたびに、そのセッションに tag_session で context_id のタグを付け直す。list_sessions は、タグを transcript の末尾 64KB（SDK の LITE_READ_BUF_SIZE）からしか読まないので、最初の 1 回だけでは、会話が長くなるとタグを読めなくなる。tag_session は、ファイルを O_WRONLY | O_APPEND で開いて追記する。relay がタグを付けるのは、ResultMessage を受け取ったあと（そのプロセスが次の query まで書かない間）だけである。
 
@@ -263,15 +271,15 @@ API のエラーで答え直さない理由は、次のとおりである。
 |---|---|---|
 | システムプロンプト | リクエストの system をそのまま使う | Claude Code の既定のプロンプトを使わず、character.md だけにする |
 | システムプロンプトの保存 | しない（SDK の SystemPromptCustom の snapshot を False。CLI の --system-prompt-snapshot off） | 既定（on）では、CLI は、セッションの最初の要求で送ったシステムプロンプトを transcript に保存し、resume のあとも保存したものを送る。この場合、character.md を変更しても、変更前に始めた会話では Claude に渡らない。ビルド 497 では、relay が f844af2 より前に始めた会話を resume した。research の指示が Claude に渡らず、調べる前の一言には 3 回とも [anim:research] が無かった（Item 64） |
-| ツール | Exa の MCP サーバーの web_search_exa と、Claude Code の WebFetch（RELAY_RESEARCH=exa） | 会話の中で Web を調べる（下の「Web を調べる」）。記憶の読み書きのための Read、Write、Edit、Glob、Grep も渡す（下の「記憶」） |
+| ツール | 検索のツール web_search と、Claude Code の WebSearch と WebFetch（RELAY_RESEARCH=free） | 会話の中で Web を調べる（下の「Web を調べる」）。記憶の読み書きのための Read、Write、Edit、Glob、Grep も渡す（下の「記憶」） |
 | 設定ファイル | 読まない（setting_sources=[]、空の作業ディレクトリ） | ホストやローカルマシンの CLAUDE.md や設定を読み込まない |
-| 思考 | 無効 | 有効にすると、最初のトークンが遅れる |
+| 思考 | 無効を指定する。Sonnet 5.5 以降では無効にならない（https://code.claude.com/docs/en/model-config ）ので、自発的な発話だけは effort も low にする | 思考すると、最初のトークンが遅れる |
 | 会話の保存 | する（CLAUDE_CONFIG_DIR=/data/claude、作業ディレクトリ RELAY_WORKDIR=/data/workdir。ボリューム sessions） | 次の要求で resume する。transcript の名前は作業ディレクトリから決まるので、再起動しても同じ場所にする |
 | 発言の展開 | しない（verbatim_prompts） | 利用者の発言の @path がファイル読み込みにならないようにする |
 
 ### Web を調べる（Item 63）
 
-relay の Claude Code に、Exa の MCP サーバー（https://mcp.exa.ai/mcp ）の web_search_exa と、Claude Code の組み込みのツール WebFetch を渡す（compose.yaml の RELAY_RESEARCH=exa。relay.py の RESEARCH_OPTIONS。下の「情報源を指定せずに調べる」）。RELAY_RESEARCH=websearch にすると、Claude Code の WebSearch と WebFetch を渡す。ツールを渡すので、max_turns=1 の制限は外した。RELAY_RESEARCH を空にすると、以前と同じくツールを渡さない。RESEARCH_MODES に無い値を書くと、relay はエラーのログを出し、空と同じ設定で起動する（起動を止めると会話もできなくなるため）。
+relay は、Claude Code に、relay の search.py で実装した検索のツール web_search を渡す（compose.yaml の RELAY_RESEARCH=free）。web_search は、Exa と Parallel の MCP サーバーを、API キーを付けずに使う。先に Exa で調べ、上限のエラーが返るか 3 秒で応答しなければ、Parallel で調べる。両方とも使えないときだけ、Claude Code の WebSearch で調べる。この方式を採用した理由と実測値は、下の「費用のかからない検索」に書いている。RELAY_RESEARCH を websearch にすると、WebSearch だけで調べる。空にすると、Web を調べない。
 
 アプリが調査中かを知れるよう、relay は、Claude Code がツールを使い始めたら、OpenAI の function calling と同じく、`web_research` の tool_calls で応答を終える。Claude Code の返答の generator は、閉じずに残しておく。api（server.py）は、AIAvatarKit の `llm.tool` で `web_research` を登録している。AIAvatarKit は、tool_call のイベントを /chat の SSE でアプリに送り（ChatdollKit の AIAvatarKitService.HandleToolCall で受け取れる）、`web_research` を実行して、結果を足した messages で relay に続きを求める。relay は、最後のメッセージが tool の結果なら、残しておいた返答の続きを流す。tool_call の前の文（「ちょっと調べてみるね」）は、調べ終わるのを待たずにアプリに届く。
 
@@ -399,52 +407,40 @@ C2 は、20 回とも web_search_exa を 1 回だけ使って答え、WebFetch �
 
 地名の無い天気の質問 6 問（上の「地名の無い質問」と同じ）を、2026-12-18 10:15 JST に、変更後の relay（e3f9eda）に送った。6 回とも web_search_exa を 1 回だけ使い、全体は 4.4〜6.3 秒だった。6 回とも、全国か複数の地域（東京、大阪、関東、北海道、九州など）の様子を答え、そのあとで、どこのことを知りたいかを聞いた。「気象庁」とは 1 回も言わなかった。「今日の最高気温って何度くらい？」では東京を 17 度と答え、気象庁の 05 時発表（16 度）と 1 度ずれた。夕方と夜の時間帯は測っていない。
 
-#### Exa が使えないとき（Item 63）
+#### 費用のかからない検索
 
-relay は、EXA_API_KEY があれば、Exa の MCP サーバー（https://mcp.exa.ai/mcp ）の URL に exaApiKey として付けて接続する。無ければ付けずに接続する。キー無しで使える上限、将来の有料化、提供の終了は確認していない。Exa が使えなくなっても、relay は自動では websearch に切り替えない。
+2026-12-18 から、API キーを付けた Exa の無料枠（毎月 10 ドル）で調べていた。2026-12-25 に無料枠を使い切り、検索が 402 で失敗して、IMERIS が利用者にチャージを頼んだ。オーナーの指示（「他を手段探せ 無料の方式を考えろ」）で、費用のかからない方式を比べた。
 
-2026-12-18 10:04〜10:09 JST に、ローカルで、relay のコンテナの extra_hosts で mcp.exa.ai の向き先を変え、Exa に接続できない状態を作って測った（雑談 3 問と調べる質問 3 問を、6 秒間隔で新しい会話で送った）。
+2026-12-25 13:52〜14:04 JST に、ローカルで、同じ 20 問（天気、株価、為替、ニュース、スポーツなど）を relay に送った。返答が正しいかは、公式の発表などで調べた事実と照らして、別の Claude（opus）が判定した。「一部だけ」は、古い情報だと断ったうえで、いまの情報が見つからないと伝えた返答などである。どの方式でも、話し始めの中央値は 0.7〜0.9 秒だった。
 
-| 状態 | relay の起動（health の claude が ok になるまで） | 雑談の全体 | 調べる質問 |
-|---|---|---|---|
-| 接続が拒否される（127.0.0.1） | 5 秒 | 1.4〜1.7 秒 | Claude は WebFetch で tenki.jp、Google、Yahoo を直接読み、10.4〜12.6 秒で答えた。「明日って雨降る？」は全国の概況だけを答え、地域ごとの予報は分からなかったと答えた |
-| 応答しない（10.255.255.1） | 35 秒 | 3 問のうち 1 問は 1 文目まで 24.1 秒、ほかの 2 問は 1.5 秒と 1.6 秒 | 1 文目まで 2.2〜24.9 秒、全体 12.6〜35.5 秒。「明日って雨降る？」は 35.5 秒で、アプリの 30 秒を超え、research: denied が 2 回出た |
+| 方式 | 正しい | 一部だけ | 誤り、古い情報 | 答えられない | 話し終わり（調べた回の中央値） |
+|---|---|---|---|---|---|
+| Exa（キーなし）から Parallel（キーなし）に切り替える | 20 | 0 | 0 | 0 | 5.0 秒 |
+| Parallel から Exa に切り替える | 20 | 0 | 0 | 0 | 5.0 秒 |
+| Exa（キーなし）だけ（2 回） | 20、19 | 0 | 0 | 0、1 | 4.5、4.8 秒 |
+| Parallel（キーなし）だけ（2 回） | 20、17 | 0、2 | 0 | 0、1 | 4.6、5.1 秒 |
+| ddgs で検索し、ページを読む | 18 | 1 | 1 | 0 | 10.3 秒 |
+| SearXNG で検索し、ページを読む | 17 | 3 | 0 | 0 | 6.3 秒 |
+| Bing の RSS で検索し、ページを読む | 16 | 4 | 0 | 0 | 6.3 秒 |
+| WebSearch（2 回） | 13、12 | 7、6 | 0 | 0 | 10.5、10.2 秒 |
+| WebSearch の結果のページを読み、公開日を足す | 12 | 5 | 2 | 1 | 11.6 秒 |
 
-応答しない状態で遅れたのは、Claude Code が、options.mcpServers の HTTP のサーバーが接続するか失敗するまで、最初のターンを待たせるためである。Agent SDK のドキュメント（https://code.claude.com/docs/en/agent-sdk/mcp の Connection timing）は、この待ちを「Until the server connects or fails. The connection times out after `MCP_TIMEOUT`」と書き、MCP_TIMEOUT の既定値は 30000 ミリ秒である（https://code.claude.com/docs/en/env-vars ）。ローカルで、relay と同じ設定の Claude Code に「OK とだけ答えて。」を送ると、応答しない状態では init のメッセージが 29.99 秒後に届き（mcp_servers の exa は pending）、最初の文は 32.16 秒だった。予備のプロセスは前の要求のあとに起動するので、6 秒後の要求は約 24 秒待った。
+- WebSearch の 2 回目は、18 問だけを判定した。
+- Tavily と Firecrawl は、キーなしでは上限か利用不可のエラーを返し、比べられなかった（3 問ずつ）。
+- 上限の回数は、Exa も Parallel も文書で公表していない。Exa が公開しているソースの既定値は、1 秒 2 回、1 日 50 回だが、実際の上限とは合わない。2026-12-25 は、同じ IP アドレスから約 200 回検索したところで、Exa が 1 日の上限に達した。解除は、翌日の 9:00 JST（0:00 UTC）である。Exa には、1 秒あたりの上限もある。Parallel は、検索が集中すると約 1 分続けて上限のエラーを返したが、1 日の上限には達しなかった（100 回以上）。
+- 本番の検索は、2026-12-19〜25 で 1 日 3〜10 回、最大は 12 月 18 日の 66 回である。
+- 切り替えずに Exa だけを使うと、上限に達したときに、課金に触れる発話が 1 件あった。切り替える方式では 0 件だった。
+- 上限は IP アドレスごとなので、自宅のマシンから Exa と Parallel を使う再生は、本番と同じ上限を使う。
 
-relay は、RESEARCH_MODES の exa で、Claude Code に CLAUDE_CODE_MCP_STARTUP_WAIT_MS=0 を渡す（ClaudeAgentOptions の env）。この変数は「Set to `0` to skip that wait」（同じ Connection timing の節。Claude Code 2.1.274 以降）で、接続できていないターンは Exa の検索なしで答える。また、Claude Code の init のメッセージの mcp_servers に connected でないサーバーがあれば、relay のログに「research: MCP server exa is pending」のような WARNING を出す（会話の無い起動時の確認では出さない。接続の直後に送るので、Exa に接続できていても pending になる）。
+main に入れた実装でも、同じ 20 問を送った。Exa と Parallel の両方が上限のエラーを返す状態でも、20 問を送った。
 
-2026-12-18 10:25〜10:40 JST に、ローカルで同じ条件で測った結果は次のとおりである。
+| 状態 | 正しい | 一部だけ | 誤り | 答えられない | 課金に触れた発話 | 話し終わり（中央値） |
+|---|---|---|---|---|---|---|
+| 通常 | 19 | 1 | 0 | 0 | 0 | 4.7 秒 |
+| 両方が上限（WebSearch で調べる） | 11 | 4 | 1 | 4 | 0 | 11.2 秒 |
+| 両方が応答しない（WebSearch で調べる） | 10 | 7 | 2 | 1 | 0 | 16.4 秒（最大 19.2 秒） |
 
-| 状態 | 項目 | 変更前（a093270） | 変更後 |
-|---|---|---|---|
-| 応答しない | health の claude が ok になるまで | 35 秒 | 5 秒 |
-| 応答しない | 6 問の 1 文目 | 1.2〜24.7 秒 | 1.15〜1.97 秒（2 巡） |
-| 応答しない | 6 問の全体 | 1.7〜28.6 秒 | 1.4〜13.2 秒（2 巡） |
-| 応答しない | relay のログの WARNING | 0 行 | 要求ごとに 1 行（6 問で 6 行） |
-| 通常 | 雑談 8 個の 1 文目の中央値 | 1.20 秒 | 1.18 秒 |
-| 通常 | 調べる 10 問 | — | 10 問とも web_search_exa を 1 回使い、全体 3.6〜5.6 秒。WARNING は 0 行 |
-| 通常 | 会話を切り替えて resume した直後の調べる質問（3 回） | — | 3 回とも web_search_exa を使った。WARNING は 0 行 |
-
-応答しない状態でも、調べる質問では、Claude は WebFetch でサイトを直接読んで答える（上の表の「接続が拒否される」と同じ動作）。
-
-Exa に接続できないときは、上の WARNING が relay のログに出る。Exa が使えているかは、ほかに次のどちらかでも確認できる。
-
-- relay のコンテナから、Exa の MCP サーバーのツールの一覧を取得する。`200 True` 以外なら、Exa に接続できていないか、web_search_exa の名前が変わっている。relay.py の RESEARCH_MODES の exa の allowed_tools は、mcp__exa__web_search_exa を名前で書いている。
-
-```sh
-docker exec backend-relay-1 python -c 'import httpx; r=httpx.post("https://mcp.exa.ai/mcp", json={"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}, headers={"Accept":"application/json, text/event-stream"}, timeout=10); print(r.status_code, "web_search_exa" in r.text)'
-```
-
-- 調べる質問のあとで、Claude Code の transcript（relay のコンテナの /data/claude/projects/）の tool_use の name を数える。mcp__exa__web_search_exa が無く、WebFetch だけになっていれば、Exa を使えていない。transcript には会話の本文が入るので、name だけを出す。
-
-Exa が使えないときは、websearch に戻す。
-
-1. backend/compose.yaml の relay の environment の `RELAY_RESEARCH: exa` を `RELAY_RESEARCH: websearch` に変える。relay.py は変えない（RESEARCH_MODES に websearch を残している）。
-2. main にプッシュする。backend-image.yml がイメージをビルドし、ホストの deploy.sh が、2 分ごとの実行で tree- のイメージを pull して compose を切り替える（[delivery.md](delivery.md)）。
-3. ホストの relay のログで、調べる質問のときに「research: started (WebSearch)」が出ることを確認する。
-
-websearch に戻すと、Claude Code の WebSearch が本文と公開日を返さないため、前の年の記事を答える症状（上の C1）に戻る。character.md の情報源の指定は外したままなので、天気の質問では C1 と同じ動作になる。
+検索の質問の文は、Exa と、Exa が使えないときは Parallel に送られる。
 
 #### 調べる時間の上限
 
@@ -501,20 +497,22 @@ list_sessions でタグを探す時間は、セッション数に比例した（
 
 ### 記憶（Item 78）
 
-会話をまたいで覚える方式は、OpenCode の home-memory（sst/opencode の packages/core/src/plugin/home-memory.ts。調べたのは 5ea46b1）と同じである。api（server.py）は変更しない。会話履歴を relay と api が持つ仕様も変えない。
+会話をまたいで覚える方式は、OpenCode の home-memory（sst/opencode の packages/core/src/plugin/home-memory.ts。調べたのは 5ea46b1）を基にする。読み込みだけは、Claude Code の自動メモリー（[公式の説明](https://code.claude.com/docs/en/memory)）と同じく、会話の始めに本文を渡す。api（server.py）は変更しない。会話履歴を relay と api が持つ仕様も変えない。
 
 | 項目 | 設定 |
 |---|---|
 | 保存場所 | relay のボリューム sessions の /data/files/memory/。Markdown のファイルを、Claude が Read、Write、Edit、Glob、Grep で読み書きする。DB と埋め込みは使わない |
-| 読み込み | 自動では読み込まない。relay.py の connect() が、システムプロンプトの末尾に、OpenCode の `<available_references>` と同じ形式でディレクトリと使い方を足す。Claude が必要なときに自分で読む。`system` 引数の値は変えない（Conversations と Pool が、プロセスを使い回すかの比較に使うため） |
+| 読み込み | relay が Claude Code に接続したあとの最初の要求で、記憶の本文をフックで渡す（4,000 文字まで。超えた分は、Claude が必要なときに自分で読む）。OpenCode のように、読むかどうかを Claude に決めさせると、「おすすめの映画ある？」のような発言でも先に検索し、返事が約 3 秒遅れることがある。ディレクトリと使い方は、relay.py の connect() が、システムプロンプトの末尾に、OpenCode の `<available_references>` と同じ形式で足す。`system` 引数の値は変えない（Conversations と Pool が、プロセスを使い回すかの比較に使うため） |
 | 許可 | allowed_tools は `Read(//data/files/**)`、`Edit(//data/files/**)`、`Bash(rm /data/files/*)` だけである。Write は Edit の rule に、Glob と Grep は Read の rule に従う。/data/files の外は拒否される |
 | 消す | OpenCode と同じく、Claude が Bash の `rm` でファイルごと消し、Edit で 1 つの事実だけを消す。Bash の rule の `*` は空白にも一致し、`rm /data/files/memory/a /data/workdir/b` が通ったので、PreToolUse フック（guard_memory_bash）が、コマンドが `rm` だけで、引数の realpath がすべて /data/files の下のときだけ許可する |
 | 調べ物の身振り | 記憶のツールでは `RESEARCHING` を返さない。調べ物の身振りと前置きは、Web を調べるツールだけに出す |
-| 整理 | relay の lifespan が、1 時間ごとに run_maintenance() を実行する。/data/memory-state.json の `last` から 1 日以上たっていれば、その後に更新された会話（最大 100 件。user と assistant の text だけ）を Claude に渡し、記憶のファイルを整理させる。初回は `last` を記録するだけである。`last` は、整理が成功したあとに進める。整理の会話は保存しない |
+| 整理 | relay の lifespan が、1 時間ごとに run_maintenance() を実行する。/data/memory-state.json の `last` から 1 日以上たっていれば、`last` の日から今日までの、利用者が話した日の会話（user と assistant の text だけ）を Claude に渡し、記憶のファイルを整理させる。初回は `last` を記録するだけである。`last` は、整理が成功したあとに進める。整理の会話は保存しない |
 
-OpenCode の `docs/`、`scripts/`、skills、`memory/projects/` は作らない。relay の Claude Code には Bash と skills が無く、プロジェクトも 1 つしかないためである。compaction は追加しない。Claude Code の auto-compact が、resume したセッションでも働くためである。
+OpenCode の `docs/`、`scripts/`、skills、`memory/projects/` は作らない。relay の Claude Code には Bash と skills が無く、プロジェクトも 1 つしかないためである。会話の圧縮は、Claude Code の `/compact` を使う。
 
-ログには、整理の開始（会話の数と文字数）、結果の subtype、所要時間と、記憶のツールを使い始めた時刻から次の文までの秒数だけを出す。会話の本文と記憶のファイルの内容は、ログにも Sentry にも出さない。
+Claude Code の自動圧縮は、文脈が上限に近づいたときに、次の要求に答える前に実行される。2026-12-25 の計測では、圧縮に 29 秒かかり、話し始めが、アプリが要求を打ち切る 30 秒を超えた。また、会話は 1 本がずっと続くので、1 時間以上空いたあとの返答では、文脈の全部をキャッシュに書き直す。そのため relay は、文脈が 4 万トークンを超えたら、要求が 60 秒来ないときに先に圧縮しておく。圧縮している間に要求が来たら、圧縮をやめて答える。この場合の話し始めは 2.1〜3.2 秒だった（3 回）。
+
+ログには、整理の開始（日数と文字数）、結果の subtype、所要時間と、記憶のツールを使い始めた時刻から次の文までの秒数だけを出す。会話の本文と記憶のファイルの内容は、ログにも Sentry にも出さない。
 
 2026-12-19 のローカルでの確認では、「名前は〜」と話した会話で /data/files/memory/ にファイルが書かれ、context_id を付けない次の会話で名前を答えた。記憶を読む回の、ツールを使い始めてから次の文までは 1.6〜2.0 秒だった。状態ファイルの `last` を 2 日前にして relay を再起動すると、整理が 4.9 秒で success になり、`last` が進んだ。
 
@@ -549,13 +547,48 @@ OpenCode の `docs/`、`scripts/`、skills、`memory/projects/` は作らない�
 
 ログには、ID、next_at、rrule だけを出す。リマインダーの内容は、ログにも Sentry にも出さない。
 
+### 自分から話すことへの頼み
+
+「そっとしておいて」「話しかける回数を減らして」「豆知識はいらない」のような頼みは、relay の Claude のツール self_talk_set で登録する。api は、自発的な発話の合図のたびに登録を読み、話すかどうかと、選ぶ話題を決める。
+
+| 頼み | 動作 |
+|---|---|
+| 静かにする | 決めた時刻まで話さない。時刻を決めていなければ翌朝 5 時まで、「ちょっと」なら 1 時間、話さない。毎日の時間帯も登録できる |
+| 回数を減らす | 前に自分から話してから、登録した時間が過ぎるまで話さない。「減らして」は 1 時間、「たまに」は 3 時間とする |
+| 話の種類を断る、減らす | 断った種類の話題は、取り消すまで選ばない。減らす種類は、豆知識とニュースを 3 時間に 1 回、天気と予定を 1 日に 1 回までにする |
+| アプリを開いたときのあいさつを断る | アプリを開いても話さない。断られていなければ、静かにする間も、開いた直後だけは短くあいさつする |
+
+頼みは重ねられる。一度きりの期間と毎日の時間帯は別に保存し、あとの頼みで、ほかの頼みを消さない。毎日の時間帯の間に「いまは話していい」と頼まれたら、その回だけ話し、次の回から戻す。曜日を条件にした頼みは登録できないので、Claude がそう答える。
+
+「1 時間」と「3 時間」は、頻度を段階で選べる Nomi の、よく話すほうの 2 段階（約 1 時間と約 3 時間）に合わせた（[Proactive AI Companions: Nomi, Replika, Kindroid Compared](https://weavai.app/blog/en/2026/08/13/proactive-ai-companions-nomi-replika-kindroid-compared/)）。
+
+リマインダー、ポモドーロ、触れたときの発話には影響しない。登録は、relay のボリューム sessions の /data/wishes.json に保存する。記憶の整理は、これらの頼みを記憶に残さない。期限と取り消しが、記憶には反映されないためである。
+
+アプリは、合図を送る前に、api の GET /proactive?user_id=<ID>（認証は app_token）で、話してよいかを確かめる。合図を送ると、返事が無言でも、アバターが行動をやめて立つためである。それでも届いた、話さない合図には、relay が Claude を呼ばずに、表情のタグだけを返す。
+
+ログには、変えた項目の名前だけを出す。頼みの内容は、ログにも Sentry にも出さない。
+
+### やることリストと集中した時間
+
+項目の追加、一覧、開始、完了、削除は、relay の Claude のツール todo_add、todo_list、todo_start、todo_done、todo_remove で行う。集中した時間は、アプリが送る。
+
+| 項目 | 設定 |
+|---|---|
+| 保存場所 | relay のボリューム sessions の /data/work.json。一時ファイルに書いて置き換える |
+| 件数 | 終えていない項目は 30 件まで |
+| エンドポイント | GET /work（終えていない項目、取り組んでいる項目、日ごとの集計）、POST /work/todos/{id}/done、POST /work/todos/{id}/reopen（終えた項目を一覧に戻す）、DELETE /work/todos/{id}、POST /work/current（取り組む項目を決める）、POST /work/focus（集中した時間を保存する。アプリは集中の途中でも 1 分ごとに送り、始めた時刻が同じ記録は、届いた値に書き換える）。api が relay に中継する。認証は app_token（Bearer） |
+| 合図 | ポモドーロの合図に、取り組む項目の `todo=<ID>`（決めていなければ 0）が付く。レベルが上がったときは、休憩の合図に `level=<レベル> unlock=<増えた物の名前>` が付く。集中を途中で止めてレベルが上がったときは、`$pomodoro_stop` に同じ値を付けて送る。長い休憩で終わるポモドーロでは、長い休憩の合図に `ends=1` が付く。アプリの一覧で項目を終えたときは `$todo_done id=<ID>` を送る。server.py が、ID から項目の内容を調べて、合図の本文に入れる |
+
+項目を決めずにポモドーロを始めたときの発話だけは、何をするかを尋ねる。ほかの合図の発話は、問いかけない。
+
+ログには、ID と秒数だけを出す。項目の内容は、ログにも Sentry にも出さない。
+
 ## 設定とシークレット
 
 | 名前 | 使う所 | 値の置き場 |
 |---|---|---|
 | ANIWAFFLE_API_KEY | api（音声合成と起動時の確認） | 1Password の SrdCompanion / Aniwaffle / api_key |
 | CLAUDE_CODE_OAUTH_TOKEN | relay（Claude Code） | 1Password の SrdCompanion / Claude Code |
-| EXA_API_KEY | relay（Exa の MCP サーバーの URL に exaApiKey として付ける） | 1Password の SrdCompanion / Exa API key |
 | APP_TOKEN | api（アプリとの Bearer）、アプリ | 1Password の SrdCompanion / Backend app token / password |
 | LLM_MODEL | api が relay に指定するモデル。sonnet | compose.yaml |
 | RELAY_CHECK_MODEL | relay の起動時の確認に使うモデル。haiku | compose.yaml |

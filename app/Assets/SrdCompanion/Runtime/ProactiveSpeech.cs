@@ -1,8 +1,12 @@
 using System;
 using ChatdollKit;
 using ChatdollKit.Dialog;
+using ChatdollKit.LLM.AIAvatarKit;
+using Cysharp.Threading.Tasks;
+using Newtonsoft.Json.Linq;
 using SRD.Core;
 using UnityEngine;
+using UnityEngine.Networking;
 
 namespace SrdCompanion
 {
@@ -100,6 +104,11 @@ namespace SrdCompanion
         // 人が来た（顔の追跡が arrivalAbsence 以上途切れて戻った）。ReminderClock が、人がいない間に過ぎたリマインダーの再通知に使う。
         public event Action Arrived;
         bool connectedNow;
+        float connectedAt;
+        // 最後に人がいると分かって（ELF-MN1 が顔を見つけたか、話したか、触れて）からの秒。
+        public float SecondsSinceSeen => Time.unscaledTime - Mathf.Max(lastFaceTracked, lastUserSpeech);
+        // ELF-MN1 が人を見つけられずにいる秒。接続していない間は、離席が分からないので 0。
+        public float SecondsUnseen => connectedNow ? Mathf.Min(SecondsSinceSeen, Time.unscaledTime - connectedAt) : 0f;
 
         // 利用者がアバターに触れた（TouchSpeech）。触れた人がいるので、最後の発話から sleepAfter が過ぎて自発的な発話が止まったままに
         // ならないよう、利用者の発話と同じ扱いで時刻を更新する（Item 89）。
@@ -228,13 +237,40 @@ namespace SrdCompanion
 
         // 合図を送る。利用者の吹き出しが出ないので、返答の吹き出しを新しく作るよう、画面に先に知らせる。
         // 話し始めると行動をやめて立つので、いましている行動を先に読み、" act=<id>" で付ける。LLM が、していないことを話さないようにするため
-        // （オーナーの「まるで実態とあってない嘘ばかりついてるんだが」）。server.py の ACTIVITY_LINES が、この id を文にする。行動が決まらない間（Doing が null）は付けない。
+        // （オーナーの「まるで実態とあってない嘘ばかりついてるんだが」）。proactive.py の ACTIVITY_LINES が、この id を文にする。行動が決まらない間（Doing が null）は付けない。
         void Speak(string signal)
         {
             if (routine != null && routine.Doing is { } doing) signal += $" act={doing}";
             Debug.Log($"[ProactiveSpeech] 合図: {signal}");
             screen.BeginAvatarMessage();
-            aiAvatar.Chat(signal);
+            aiAvatar.GetComponent<ConversationContextStore>().SendSignal(signal);
+        }
+
+        // 「そっとしておいて」「回数を減らして」と頼まれている間は、合図を送らない。送ると、返事が無言でも、行動をやめて立つ。
+        async UniTaskVoid SpeakIfAllowedAsync(string signal)
+        {
+            try
+            {
+                var service = aiAvatar.GetComponent<AIAvatarKitService>();
+                using var request = UnityWebRequest.Get($"{service.BaseUrl.TrimEnd('/')}/proactive?user_id={UnityWebRequest.EscapeURL(service.User)}");
+                request.SetRequestHeader("Authorization", $"Bearer {service.ApiKey}");
+                request.timeout = 5;
+                await request.SendWebRequest();
+                if (JObject.Parse(request.downloadHandler.text).Value<bool>("speaks") == false)
+                {
+                    Debug.Log("[ProactiveSpeech] 利用者の頼みで、合図を送らない");
+                    return;
+                }
+            }
+            catch (Exception e)
+            {
+                // 頼みは、バックエンドが合図を受けたときにも守るので、確認できなくても送る。
+                Debug.LogWarning($"[ProactiveSpeech] 話してよいかを確認できなかったので、合図を送る: {e.Message}");
+            }
+            // 確認している間に、会話か集中が始まっていたら送らない。
+            var now = Time.unscaledTime;
+            if (this == null || dialogProcessor.Status != DialogProcessor.DialogStatus.Idling || now - lastPartial < 3f || (routine != null && routine.Focusing)) return;
+            Speak(signal + PresenceSuffix(now, connectedNow));
         }
 
         void Update()
@@ -253,6 +289,7 @@ namespace SrdCompanion
             var connected = srdManager.IsConnectionActive;
             var present = !connected || now - lastFaceTracked <= presenceTimeout;
             var quiet = !connected && inQuietTime;
+            if (connected && !connectedNow) connectedAt = now;
             connectedNow = connected;
             Absent = connected && !present;
             // 切断したら、次の接続の最初の顔を「接続の前から人がいたかは分からない」ものとして扱う（OnFaceTrackState）。
@@ -313,7 +350,7 @@ namespace SrdCompanion
                 Debug.Log($"[ProactiveSpeech] 長い間隔が来たので、合図を送る（予定 {nextLong:HH:mm:ss}、現在 {clock:HH:mm:ss}。人の状態「{PresenceSuffix(now, connected).Trim()}」）");
                 ArmLong();
                 idleSince = now;
-                Speak(LongSignal + PresenceSuffix(now, connected));
+                SpeakIfAllowedAsync(LongSignal).Forget();
                 return;
             }
             if (now - idleSince < interval) return;
@@ -323,7 +360,7 @@ namespace SrdCompanion
             interval = UnityEngine.Random.Range(intervalMin, intervalMax);
             if (now - lastUserSpeech >= sleepAfter) return;
             Debug.Log($"[ProactiveSpeech] 無音が続いたので、合図を送る（最後の発話から {now - lastUserSpeech:F0} 秒。次の間隔 {interval:F0} 秒。人の状態「{PresenceSuffix(now, connected).Trim()}」）");
-            Speak(Signal + PresenceSuffix(now, connected));
+            SpeakIfAllowedAsync(Signal).Forget();
         }
     }
 }

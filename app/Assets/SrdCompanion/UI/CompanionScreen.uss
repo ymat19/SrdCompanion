@@ -420,3 +420,198 @@
     align-self: center;
     margin: var(--appui-spacing-500) 0;
 }
+
+/* ポモドーロで取り組む項目の名前。長い名前は末尾を省く。 */
+.companion-pomodoro__todo {
+    max-width: 96px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+/* やることと成長。カードは日記と同じ。 */
+.companion-work__row {
+    flex-direction: row;
+    align-items: center;
+    min-height: var(--appui-sizing-500);
+    padding: var(--appui-spacing-100) 0;
+}
+
+.companion-work__header {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: var(--appui-spacing-200);
+}
+
+.companion-work__pager {
+    flex-direction: row;
+    align-items: center;
+}
+
+.companion-work__titles {
+    flex-grow: 1;
+    flex-shrink: 1;
+    margin-left: var(--appui-spacing-200);
+}
+
+.companion-work__wrap {
+    white-space: normal;
+}
+
+.companion-work__nowrap {
+    white-space: nowrap;
+}
+
+.companion-work__label {
+    -unity-text-align: upper-center;
+}
+
+/* レベルの円（Chill with You の右上の「Level」）。 */
+.companion-work__ring {
+    width: 72px;
+    height: 72px;
+    margin-right: var(--appui-spacing-200);
+}
+
+.companion-work__ring .appui-circular-progress {
+    width: 72px;
+    height: 72px;
+    --progress-color: var(--appui-accent-100);
+}
+
+.companion-work__tiles {
+    flex-direction: row;
+    flex-wrap: wrap;
+    margin: 0 -4px;
+}
+
+.companion-work__tile {
+    flex-grow: 1;
+    flex-basis: 20%;
+    min-width: 116px;
+    margin: 4px;
+    padding: var(--appui-spacing-200) var(--appui-spacing-100);
+    align-items: center;
+    border-radius: var(--appui-sizing-100);
+    background-color: var(--appui-backgrounds-200);
+}
+
+/* 棒グラフ（Fenestra の「作業統計」の「作業時間」）。目盛りの線は薄くし、棒はアクセントの色 1 色にする。 */
+.companion-work__chart {
+    flex-direction: row;
+    margin-top: var(--appui-spacing-500);
+}
+
+.companion-work__axis {
+    width: 44px;
+    height: 180px;
+}
+
+.companion-work__tick {
+    position: absolute;
+    right: var(--appui-spacing-200);
+    translate: 0 50%;
+}
+
+/* 右は、平均の線の名前を置く幅。 */
+.companion-work__area {
+    flex-grow: 1;
+    margin-right: 32px;
+}
+
+.companion-work__average {
+    position: absolute;
+    left: 100%;
+    margin-left: var(--appui-spacing-100);
+    translate: 0 50%;
+}
+
+.companion-work__plot {
+    height: 180px;
+}
+
+.companion-work__rule {
+    position: absolute;
+    left: 0;
+    right: 0;
+    height: 0;
+    border-top-width: 1px;
+}
+
+.companion-work__rule--grid {
+    border-top-color: var(--appui-backgrounds-300);
+}
+
+.appui--dark .companion-work__rule--grid {
+    border-top-color: var(--appui-primary-600);
+}
+
+.companion-work__rule--average {
+    border-top-color: var(--appui-foregrounds-200);
+}
+
+.companion-work__columns {
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 0;
+    bottom: 0;
+    flex-direction: row;
+}
+
+.companion-work__column {
+    flex-grow: 1;
+    flex-basis: 0;
+    align-items: center;
+    justify-content: flex-end;
+}
+
+.companion-work__bar {
+    width: 24px;
+    align-items: center;
+    border-top-left-radius: 4px;
+    border-top-right-radius: 4px;
+    background-color: var(--appui-accent-100);
+    opacity: 0.55;
+}
+
+.companion-work__bar--shown {
+    opacity: 1;
+}
+
+.companion-work__value {
+    position: absolute;
+    bottom: 100%;
+    margin-bottom: 2px;
+}
+
+.companion-work__names {
+    flex-direction: row;
+    margin-top: var(--appui-spacing-100);
+}
+
+.companion-work__name {
+    flex-grow: 1;
+    flex-basis: 0;
+    -unity-text-align: upper-center;
+}
+
+.companion-work__unlock {
+    flex-basis: 30%;
+    flex-grow: 1;
+    align-items: center;
+    margin: 4px;
+    padding: var(--appui-spacing-200);
+    border-radius: var(--appui-sizing-100);
+    background-color: var(--appui-backgrounds-200);
+}
+
+.companion-work__unlock--locked {
+    opacity: 0.6;
+}
+
+/* 開始のダイアログの「やること」。 */
+.companion-setting__choice {
+    width: 60%;
+}

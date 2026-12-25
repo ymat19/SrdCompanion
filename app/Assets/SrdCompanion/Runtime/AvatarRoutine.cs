@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using ChatdollKit;
 using ChatdollKit.Dialog;
@@ -20,27 +21,32 @@ namespace SrdCompanion
     // - ふだん（既定）: アクティビティが終わるたびに、直前と同じものを除いた候補から、重みに比例した確率で 1 つを引く。長さは候補ごとの
     //   範囲から一様乱数で引く。Shimeji-ee の Configuration.buildBehavior（条件を満たす候補の Frequency の合計に Math.random() を
     //   掛けて引く）と、VPet-Simulator の MainLogic.EventTimer_Elapsed に倣う。
-    // - ポモドーロ: 利用者がメニューで始め、メニューで終える（Focus Friend の「Focus!」、VPet-Simulator の WorkTimer と同じ）。
-    //   集中、休憩、長い休憩を端末の時計（DateTime.UtcNow）で数え、会話の間もバックグラウンドの間も進む。長さは利用者の時計なので、
-    //   乱数で引かない。
+    // - ポモドーロ: 利用者がメニューで始める。選んだ回数の集中と、長い休憩が終わるか、メニューで止めると終わる（Windows のフォーカス
+    //   セッションも、選んだ長さで終わる）。集中、休憩、長い休憩を端末の時計（DateTime.UtcNow）で数え、会話の間もバックグラウンドの間も
+    //   進む。長さは利用者の時計なので、乱数で引かない。
     public sealed class AvatarRoutine : MonoBehaviour
     {
         public enum PhaseKind { Focus, Break, LongBreak }
 
         const string RemainingKey = "AvatarRoutine.Remaining";
         const string ActivityKey = "AvatarRoutine.Activity";
+        // current のあとに続ける動作（SavedPhase、頼まれたことか、1 つの長さ、残りの id）。
+        const string LineKey = "AvatarRoutine.Line";
         const string PomodoroStartKey = "AvatarRoutine.PomodoroStart";
         const string PomodoroPausedKey = "AvatarRoutine.PomodoroPausedAt";
+        const string PomodoroAwayKey = "AvatarRoutine.PomodoroAway";
         // 始めるときに選んだ集中の分、休憩の分、回数（"25,5,4"）。次に開いたときの初期値にも、再起動後の続きにも使う。
         const string PomodoroConfigKey = "AvatarRoutine.PomodoroConfig";
         const string PomodoroPickKey = "AvatarRoutine.PomodoroPick";
         // stand（立っている待機）は、AvatarGestures が待機のモード "normal" に登録している。
         const string StandId = "stand";
-        // server.py の ACTIVITY_LINES と同じ値にする。
+        // proactive.py の ACTIVITY_LINES と同じ値にする。
         const string DozeId = "doze";
         // server.py の POMODORO_TEMPLATES と同じ値にする。
         const string BreakSignal = "$pomodoro_break";
         const string LongBreakSignal = "$pomodoro_long_break";
+        // 集中を途中で止めて、レベルが上がったときだけ送る。
+        const string StopSignal = "$pomodoro_stop";
         const string FocusSignal = "$pomodoro_focus";
         // 始めたとき（作業の内容を聞く）。
         const string StartSignal = "$pomodoro_start";
@@ -54,6 +60,9 @@ namespace SrdCompanion
         [SerializeField] AvatarActivity activity;
         [SerializeField] AvatarDoze doze;
         [SerializeField] AvatarDance dance;
+        [SerializeField] RoomChange roomChange;
+        [SerializeField] WorkLog work;
+        [SerializeField] ProactiveSpeech presence;
         [SerializeField] TextAsset profile;
         // 確認用（RoutineCheck.Shorten）。0 より大きければ、ふだんの長さを、どれもこの秒にする。
         [SerializeField] float fixedSeconds;
@@ -116,6 +125,16 @@ namespace SrdCompanion
         float remaining;
         // いまのアクティビティの id。
         string current = "";
+        // current のあとに続けてするアクティビティと、1 つの長さ（キッチンの候補と、頼まれたこと）。
+        readonly Queue<string> upcoming = new();
+        float stepSeconds;
+        // ポモドーロのフェーズが選んだアクティビティ。頼まれたことが終わったら、これに戻る。
+        string phaseActivity = "";
+        // 頼まれたことをしているか。返答が終わってから始めるので、それまでは pendingErrand に置く。
+        bool errand;
+        AvatarProfile.Errand pendingErrand;
+        // 頼まれたことを、Sleep のモードになるのを待たずに始めているか。次に話しかけられるまで。
+        bool early;
         bool running;
         bool ready;
         string face;
@@ -124,8 +143,19 @@ namespace SrdCompanion
         bool keepReplying;
         // Chat を呼んでから、DialogProcessor が返答を始める（Idling でなくなる）までは、返答が終わったとみなさない。
         bool replyStarted;
+        // 合図を送ったか、利用者が話してから、返答が始まったか。
+        bool replying;
         float keptAt;
         const float ReplyStartTimeout = 5f;
+        // ポモドーロの合図の返答が終わったら、Sleep のモードを待たずに、フェーズのアクティビティへ移るか。次に話しかけられるまで。
+        bool settle;
+        // 開始の合図で、何をするかを尋ねた。答えへの返答のあとも、すぐに移る。
+        bool asked;
+        // 集中の間に ELF-MN1 がこの秒続けて人を見つけられなければ、離席とみなして一時停止し、離れていた分を集中に数えない（Cherry Tomato は
+        // 離席の間だけ時計を止め、TimeMate は離席の分を除く）。実機で前にいる間の途切れは最長 694 秒だった（2026-12-24〜25 の 1000 件。
+        // 次に長いものは 2387 秒）ので、机に向かって作業しているだけでは止まらない長さにする。
+        const float AwaySeconds = 1200f;
+        bool pausedByAbsence;
         DateTime? pomodoroStart;
         DateTime? pausedAt;
         long phaseIndex = -1;
@@ -146,6 +176,10 @@ namespace SrdCompanion
             if (long.TryParse(PlayerPrefs.GetString(PomodoroStartKey, ""), out var ticks)) pomodoroStart = new DateTime(ticks, DateTimeKind.Utc);
             if (pomodoroStart.HasValue && long.TryParse(PlayerPrefs.GetString(PomodoroPausedKey, ""), out var pausedTicks)) pausedAt = new DateTime(pausedTicks, DateTimeKind.Utc);
             if (pomodoroStart.HasValue) ApplySetting(PomodoroSetting);
+            // アプリを開いた人がいる。
+            if (pausedAt.HasValue && PlayerPrefs.HasKey(PomodoroAwayKey)) Pause(null);
+            // アプリを閉じていた間に、選んだ回数が終わった。
+            if (pomodoroStart.HasValue && Elapsed >= SetSeconds) ClearPomodoro();
             if (pomodoroStart.HasValue)
             {
                 // アプリを開き直しても、同じフェーズから続く。同じフェーズなら、引いたアクティビティも続ける。
@@ -153,8 +187,9 @@ namespace SrdCompanion
                 var index = UpdatePhase();
                 if (saved.Length == 2 && long.TryParse(saved[0], out var savedIndex) && savedIndex == index && settings.activities.Any(a => a.id == saved[1]))
                 {
-                    current = saved[1];
+                    current = phaseActivity = saved[1];
                     phaseIndex = index;
+                    RestoreLine();
                 }
                 // アプリを閉じていた間にフェーズが替わっていても、フェーズの切り替えは話さない。いつ替わったかは分からず、
                 // 「集中が終わった」を長く閉じたあとに話すことになる。開いたときの発話は、ProactiveSpeech の起動時の合図が担う。
@@ -162,8 +197,7 @@ namespace SrdCompanion
             }
             else
             {
-                current = PlayerPrefs.GetString(ActivityKey, "");
-                remaining = PlayerPrefs.GetFloat(RemainingKey, -1f);
+                if (!RestoreLine()) (current, remaining) = (PlayerPrefs.GetString(ActivityKey, ""), PlayerPrefs.GetFloat(RemainingKey, -1f));
                 var candidate = Candidate(current);
                 if (candidate == null || remaining <= 0f || remaining > Mathf.Max(candidate.maxMinutes, candidate.nightMaxMinutes) * 60f + 1f) Draw();
             }
@@ -179,10 +213,12 @@ namespace SrdCompanion
         {
             if (!ready) return;
             TickPomodoro();
+            work.Working = PomodoroActive;
             SendPendingSignal();
             // 踊る間は、アクティビティを終えて立ち、踊り終えたら戻る。
             var sleepMode = aiAvatar.Mode == AIAvatar.AvatarMode.Sleep && !Dancing;
             if (Dancing) keepActivity = false;
+            if (dialogProcessor.Status != DialogProcessor.DialogStatus.Idling) replying = true;
             // 返答が終わって Sleep のモードに戻ったら、続けるのをやめる（そのまま続いているので、立たない）。
             // Chat を呼んだ直後の数フレームは、DialogProcessor がまだ Idling で、Mode が Sleep のままなので、返答の間（keepReplying）は外さない。
             if (sleepMode && !keepReplying) keepActivity = false;
@@ -199,13 +235,22 @@ namespace SrdCompanion
                 face = null;
                 UpdateFace();
             }
-            if (sleepMode && !running)
+            if (dialogProcessor.Status == DialogProcessor.DialogStatus.Idling)
+            {
+                // 会話が無いまま Sleep のモードになったら、あとの自発的な発話には使わない。
+                if (settle && replying) (settle, early) = (!sleepMode, !sleepMode);
+                StartPendingErrand(sleepMode);
+            }
+            else if (!keepActivity) early = false;
+            if (sleepMode) early = false;
+            var active = sleepMode || early;
+            if (active && !running)
             {
                 running = true;
-                Debug.Log($"[AvatarRoutine] Sleep のモードになった。{current}（{(PomodoroActive ? $"ポモドーロ {phaseKind}" : $"残り {remaining:F0} 秒")}）");
-                _ = modelController.ChangeIdlingModeAsync(ModeOf(current));
+                Debug.Log($"[AvatarRoutine] {(!early ? "Sleep のモードになった" : settle ? "合図の返答が終わった" : "頼まれたことを始める")}。{current}（{(PomodoroActive ? $"ポモドーロ {phaseKind}" : $"残り {remaining:F0} 秒")}）");
+                roomChange.Go(current);
             }
-            else if (!sleepMode && running && !keepActivity)
+            else if (!active && running && !keepActivity)
             {
                 running = false;
                 endAfterWake = false;
@@ -213,9 +258,10 @@ namespace SrdCompanion
                 // （オーナーの「70秒経つ度に問答無用で寝るのか?」）。ほかは、残りの時間から続ける。ポモドーロは、フェーズのアクティビティに戻る。
                 doze.Wake(gentle: true);
                 if (!PomodoroActive && !Dancing && Candidate(current)?.finishOnWake == true) Draw();
+                if (FixedSeconds(current) is > 0f and var once) remaining = once;
                 Save();
                 Debug.Log($"[AvatarRoutine] Sleep のモードを出た。次は {current}（{(PomodoroActive ? $"ポモドーロ {phaseKind}" : $"残り {remaining:F0} 秒")}）");
-                _ = modelController.ChangeIdlingModeAsync("normal");
+                roomChange.Stay();
             }
             if (!running) return;
             var def = settings.activities.FirstOrDefault(a => a.id == current);
@@ -227,17 +273,91 @@ namespace SrdCompanion
                 endAfterWake = false;
                 remaining = 0f;
             }
-            if (PomodoroActive) return;
+            if (PomodoroActive && !errand && upcoming.Count == 0) return;
+            // 1 度だけ見せる動作は、画面を暗くして部屋を移る間を数えない。
+            if (FixedSeconds(current) > 0f && !activity.Is(current)) return;
             // Time.deltaTime は Time.maximumDeltaTime で頭打ちになるので、バックグラウンドと端末のロックの間の時間は数えない。
             remaining -= Time.deltaTime;
             if (remaining > 0f) return;
             // うとうとのまま終わるときは、WakeUp で目を開けてから次へ移る（目を閉じたまま立ち上がらない）。
             if (doze.Dozing) doze.Wake();
             if (doze.Current == AvatarDoze.State.Waking) return;
-            Draw();
+            var finished = errand && upcoming.Count == 0;
+            if (upcoming.Count > 0) (current, remaining) = (upcoming.Peek(), StepSeconds(upcoming.Dequeue()));
+            else if (PomodoroActive) (current, errand) = (phaseActivity, false);
+            else Draw();
             Save();
             Debug.Log($"[AvatarRoutine] 次は {current}（{remaining:F0} 秒）");
+            if (finished && early)
+            {
+                // 会話の続きを待っている間に終わった。寝室に戻って立ち、Sleep のモードになったら次を始める。
+                early = running = false;
+                roomChange.Go(StandId);
+                return;
+            }
             Apply();
+        }
+
+        // 返答のタグで頼まれたとき（AvatarGestures）。
+        public void Request(string tag)
+        {
+            if (!ready || settings.errands.FirstOrDefault(e => e.tag == tag) is not { } found) return;
+            if (found.ids.Length == 0)
+            {
+                CancelErrand();
+                return;
+            }
+            pendingErrand = found;
+            Debug.Log($"[AvatarRoutine] 頼まれた: {tag}（返答のあとに始める）");
+        }
+
+        void CancelErrand()
+        {
+            Debug.Log($"[AvatarRoutine] 頼まれたことを取り消す（{(pendingErrand != null ? "始める前" : errand ? "途中" : "無い")}）");
+            pendingErrand = null;
+            if (!errand) return;
+            if (PomodoroActive)
+            {
+                upcoming.Clear();
+                (current, errand) = (phaseActivity, false);
+            }
+            else Draw();
+            Save();
+            Apply();
+        }
+
+        void StartPendingErrand(bool sleepMode)
+        {
+            if (pendingErrand == null) return;
+            var seconds = fixedSeconds > 0f ? fixedSeconds : pendingErrand.minutes * 60f;
+            Line(pendingErrand.ids, seconds);
+            pendingErrand = null;
+            errand = true;
+            early = !sleepMode;
+            doze.Wake(gentle: true);
+            PlanDoze(remaining);
+            Save();
+            if (running) Apply();
+        }
+
+        // ids を順番に、seconds 秒ずつする。
+        void Line(string[] ids, float seconds)
+        {
+            upcoming.Clear();
+            foreach (var id in ids.Skip(1)) upcoming.Enqueue(id);
+            stepSeconds = seconds;
+            (current, remaining) = (ids[0], StepSeconds(ids[0]));
+        }
+
+        float FixedSeconds(string id) => settings.activities.FirstOrDefault(a => a.id == id)?.seconds ?? 0f;
+        float StepSeconds(string id) => FixedSeconds(id) is > 0f and var once ? once : stepSeconds;
+
+        // 候補を、合わせて seconds 秒する。
+        void Take(AvatarProfile.Everyday pick, float seconds)
+        {
+            errand = false;
+            if (pick.inOrder) Line(pick.ids, seconds / Mathf.Max(1, pick.ids.Count(id => FixedSeconds(id) <= 0f)));
+            else Line(new[] { pick.Pick() }, seconds);
         }
 
         // 昼の Deep で WakeUp を再生している。終わったら、アクティビティを終える。
@@ -245,9 +365,6 @@ namespace SrdCompanion
 
         // activities の id から、それを含む候補を引く（読書の 6 つのポーズは、1 つの候補 read）。
         AvatarProfile.Everyday Candidate(string id) => settings.everyday.FirstOrDefault(e => e.Includes(id));
-
-        // pomodoro の一覧の名前が、ids を持つ候補の名前なら、その中から 1 つ引く。
-        string Resolve(string name) => settings.everyday.FirstOrDefault(e => e.id == name && e.ids.Length > 0)?.Pick() ?? name;
 
         // ふだんの抽選。直前と同じアクティビティを除いた候補から、重みに比例した確率で 1 つを引き、長さを引く。
         void Draw()
@@ -258,8 +375,7 @@ namespace SrdCompanion
             if (candidates.Length == 0) candidates = settings.everyday.Where(e => Weight(e) > 0f).ToArray();
             var pick = candidates.Length > 0 ? candidates[Roulette(candidates.Select(Weight).ToArray())] : settings.everyday.First(e => e.id == StandId);
             var (min, max) = night && pick.nightMaxMinutes > 0f ? (pick.nightMinMinutes, pick.nightMaxMinutes) : (pick.minMinutes, pick.maxMinutes);
-            current = pick.Pick();
-            remaining = fixedSeconds > 0f ? fixedSeconds : UnityEngine.Random.Range(min, Mathf.Max(min, max)) * 60f;
+            Take(pick, fixedSeconds > 0f ? fixedSeconds * (pick.inOrder ? pick.ids.Length : 1) : UnityEngine.Random.Range(min, Mathf.Max(min, max)) * 60f);
             Debug.Log($"[AvatarRoutine] 抽選（{(night ? "夜" : "昼")}）: {string.Join("、", candidates.Select(c => $"{c.id} {Weight(c)}"))} から {current}、{remaining / 60f:F1} 分");
             PlanDoze(remaining);
         }
@@ -297,8 +413,7 @@ namespace SrdCompanion
             if (sleep == null) return;
             doze.Wake(gentle: true);
             var (min, max) = sleep.nightMaxMinutes > 0f ? (sleep.nightMinMinutes, sleep.nightMaxMinutes) : (sleep.minMinutes, sleep.maxMinutes);
-            current = sleep.Pick();
-            remaining = fixedSeconds > 0f ? fixedSeconds : UnityEngine.Random.Range(min, Mathf.Max(min, max)) * 60f;
+            Take(sleep, fixedSeconds > 0f ? fixedSeconds : UnityEngine.Random.Range(min, Mathf.Max(min, max)) * 60f);
             PlanDoze(remaining);
             Save();
             Debug.Log($"[AvatarRoutine] うとうとが深くなったので、{current} へ移る（{remaining / 60f:F1} 分）");
@@ -314,10 +429,8 @@ namespace SrdCompanion
         // 引いたアクティビティを待機のモードにする。Sleep のモードの間だけ。
         void Apply()
         {
-            if (running) _ = modelController.ChangeIdlingModeAsync(ModeOf(current));
+            if (running) roomChange.Go(current);
         }
-
-        static string ModeOf(string id) => id == StandId ? "normal" : id;
 
         // メニューの「ポモドーロを始める」と「ポモドーロを終える」。
         public void TogglePomodoro()
@@ -325,22 +438,37 @@ namespace SrdCompanion
             if (!ready) return;
             if (PomodoroActive)
             {
-                pomodoroStart = null;
-                pausedAt = null;
-                phaseIndex = -1;
-                pendingSignal = null;
-                PlayerPrefs.DeleteKey(PomodoroStartKey);
-                PlayerPrefs.DeleteKey(PomodoroPausedKey);
-                PlayerPrefs.DeleteKey(PomodoroPickKey);
-                doze.Wake();
-                Draw();
-                Save();
-                Debug.Log($"[AvatarRoutine] ポモドーロを終えた。次は {current}");
-                Apply();
-                PomodoroChanged.Invoke(false);
+                if (phaseKind == PhaseKind.Focus) work.EndFocus(phaseLength - phaseLeft, stopped: true);
+                EndPomodoro();
+                if (work.LevelArguments != "") pendingSignal = StopSignal + work.SignalArguments(resting: true);
                 return;
             }
             StartPomodoro(PomodoroSetting);
+        }
+
+        void EndPomodoro()
+        {
+            ClearPomodoro();
+            doze.Wake();
+            Draw();
+            Save();
+            Debug.Log($"[AvatarRoutine] ポモドーロを終えた。次は {current}");
+            Apply();
+            PomodoroChanged.Invoke(false);
+        }
+
+        void ClearPomodoro()
+        {
+            pomodoroStart = null;
+            pausedAt = null;
+            phaseIndex = -1;
+            pendingSignal = null;
+            settle = asked = pausedByAbsence = false;
+            work.DropFocus();
+            PlayerPrefs.DeleteKey(PomodoroStartKey);
+            PlayerPrefs.DeleteKey(PomodoroPausedKey);
+            PlayerPrefs.DeleteKey(PomodoroAwayKey);
+            PlayerPrefs.DeleteKey(PomodoroPickKey);
         }
 
         void ApplySetting((int focus, int rest, int cycles) setting)
@@ -369,7 +497,18 @@ namespace SrdCompanion
         public void TogglePause()
         {
             if (!PomodoroActive) return;
-            if (pausedAt.HasValue)
+            // 人が操作したので、離席の秒を数え直す（ELF-MN1 から見えない所で作業している人が再開しても、すぐにまた止めない）。
+            presence.NoteUserTouch();
+            Pause(pausedAt.HasValue ? null : DateTime.UtcNow);
+        }
+
+        // at が null なら、再開する。away は、離席による一時停止か。
+        void Pause(DateTime? at, bool away = false)
+        {
+            pausedByAbsence = away;
+            if (away) PlayerPrefs.SetInt(PomodoroAwayKey, 1);
+            else PlayerPrefs.DeleteKey(PomodoroAwayKey);
+            if (at == null)
             {
                 pomodoroStart += DateTime.UtcNow - pausedAt.Value;
                 pausedAt = null;
@@ -379,7 +518,7 @@ namespace SrdCompanion
             }
             else
             {
-                pausedAt = DateTime.UtcNow;
+                pausedAt = at;
                 PlayerPrefs.SetString(PomodoroPausedKey, pausedAt.Value.Ticks.ToString());
                 Debug.Log("[AvatarRoutine] ポモドーロを一時停止した");
             }
@@ -387,7 +526,7 @@ namespace SrdCompanion
         }
 
         // 始めた時刻と端末の時計の差から、いまのフェーズを数える。集中を cycles 回、その間に休憩、最後は長い休憩。
-        // フェーズの番号は、始めてからの通し番号（集中が偶数、休憩が奇数）。
+        // フェーズの番号は、始めてからの通し番号（集中が偶数、休憩が奇数）。終わりを過ぎていれば、最後の長い休憩の 0 秒にする。
         long UpdatePhase()
         {
             var p = settings.pomodoro;
@@ -395,20 +534,49 @@ namespace SrdCompanion
             var rest = p.breakMinutes * secondsPerMinute;
             var longRest = p.longBreakMinutes * secondsPerMinute;
             var cycles = Mathf.Max(1, p.cycles);
-            var setSeconds = cycles * focus + (cycles - 1) * rest + longRest;
-            var elapsed = Math.Max(0.0, ((pausedAt ?? DateTime.UtcNow) - pomodoroStart.Value).TotalSeconds);
-            var set = (long)(elapsed / setSeconds);
-            var position = elapsed - set * setSeconds;
+            var position = Elapsed;
             for (var i = 0; i < cycles; i++)
             {
-                if (position < focus) return Set(set * cycles * 2 + i * 2, PhaseKind.Focus, focus - position, focus);
+                if (position < focus) return Set(i * 2, PhaseKind.Focus, focus - position, focus);
                 position -= focus;
                 var last = i == cycles - 1;
                 var length = last ? longRest : rest;
-                if (position < length) return Set(set * cycles * 2 + i * 2 + 1, last ? PhaseKind.LongBreak : PhaseKind.Break, length - position, length);
+                if (last || position < length) return Set(i * 2 + 1, last ? PhaseKind.LongBreak : PhaseKind.Break, Math.Max(0.0, length - position), length);
                 position -= length;
             }
-            return Set(set * cycles * 2, PhaseKind.Focus, focus, focus);
+            throw new InvalidOperationException("最後の長い休憩で返るので、ここには来ない");
+        }
+
+        double Elapsed => Math.Max(0.0, ((pausedAt ?? DateTime.UtcNow) - pomodoroStart.Value).TotalSeconds);
+
+        double SetSeconds
+        {
+            get
+            {
+                var p = settings.pomodoro;
+                var cycles = Mathf.Max(1, p.cycles);
+                return (cycles * p.focusMinutes + (cycles - 1) * p.breakMinutes + p.longBreakMinutes) * secondsPerMinute;
+            }
+        }
+
+        // 集中の間だけ見る。休憩の間に席を離れるのは、ふつうの使い方である。
+        void CheckAbsence()
+        {
+            var unseen = presence.SecondsUnseen;
+            if (pausedByAbsence)
+            {
+                if (presence.SecondsSinceSeen >= 1f) return;
+                Debug.Log("[AvatarRoutine] 人が戻ったので、ポモドーロを再開する");
+                Pause(null);
+            }
+            else if (!PomodoroPaused && phaseKind == PhaseKind.Focus && unseen >= AwaySeconds)
+            {
+                // 前のフェーズか、前の項目まで戻すと、同じ時間を 2 回数えるので、戻すのは、いまの記録の始まりまでにする。
+                var back = Mathf.Min(unseen, phaseLength - phaseLeft - work.FocusFrom);
+                Debug.Log($"[AvatarRoutine] 人が {unseen:F0} 秒見つからないので、{back:F0} 秒前に戻してポモドーロを一時停止する");
+                Pause(DateTime.UtcNow.AddSeconds(-back), away: true);
+                work.RewindFocus(phaseLength - phaseLeft - back);
+            }
         }
 
         long Set(long index, PhaseKind kind, double left, float length)
@@ -420,13 +588,27 @@ namespace SrdCompanion
         void TickPomodoro()
         {
             if (!pomodoroStart.HasValue) return;
-            var (previousKind, previousIndex) = (phaseKind, phaseIndex);
+            var (previousKind, previousIndex, previousLength) = (phaseKind, phaseIndex, phaseLength);
+            if (Elapsed >= SetSeconds)
+            {
+                EndPomodoro();
+                return;
+            }
             var index = UpdatePhase();
-            if (index == phaseIndex) return;
+            CheckAbsence();
+            if (index == phaseIndex)
+            {
+                if (phaseKind == PhaseKind.Focus && !PomodoroPaused) work.TickFocus(index, phaseLength - phaseLeft, presence.SecondsUnseen < 60f);
+                return;
+            }
             // 集中を最後まで終えて、続きのフェーズに入った（アプリを閉じていた間に飛んだときは数えない）ら、今日の回数に足す。
-            if (previousIndex >= 0 && previousKind == PhaseKind.Focus && index == previousIndex + 1) AddDone();
-            // 次のフェーズに入ったときだけ話す。複数のフェーズを飛んだなら、端末がバックグラウンドで止まっていた間の切り替えなので話さない。
-            EnterPomodoroPhase(announce: previousIndex >= 0 && index == previousIndex + 1);
+            if (previousIndex >= 0 && previousKind == PhaseKind.Focus && index == previousIndex + 1)
+            {
+                AddDone();
+                work.EndFocus(previousLength, stopped: false);
+            }
+            // 始めたときと、次のフェーズに入ったときだけ話す。複数のフェーズを飛んだなら、端末がバックグラウンドで止まっていた間の切り替えなので話さない。
+            EnterPomodoroPhase(announce: announceStart || (previousIndex >= 0 && index == previousIndex + 1));
             Apply();
         }
 
@@ -437,40 +619,63 @@ namespace SrdCompanion
             var index = UpdatePhase();
             phaseIndex = index;
             var ids = phaseKind switch { PhaseKind.Focus => p.focus, PhaseKind.Break => p.rest, _ => p.longRest };
-            current = Resolve(ids[UnityEngine.Random.Range(0, ids.Length)]);
-            PlayerPrefs.SetString(PomodoroPickKey, $"{index}:{current}");
-            PlayerPrefs.Save();
+            var name = ids[UnityEngine.Random.Range(0, ids.Length)];
+            // ids を持つ候補（読書、キッチン）の名前も書ける。
+            Take(settings.everyday.FirstOrDefault(e => e.id == name && e.ids.Length > 0) ?? new AvatarProfile.Everyday { id = name }, phaseLeft);
+            // 順にする動作では、最後の動作をフェーズの終わりまで続ける。
+            phaseActivity = upcoming.Count > 0 ? upcoming.Last() : current;
+            PlayerPrefs.SetString(PomodoroPickKey, $"{index}:{phaseActivity}");
+            Save();
             doze.Wake();
             PlanDoze(phaseLeft);
             if (announce)
             {
                 var kindSignal = phaseKind switch { PhaseKind.Focus => FocusSignal, PhaseKind.Break => BreakSignal, _ => LongBreakSignal };
                 // バックエンドが、プロンプトの「25 分」「5 分」「4 回」と、今日終えた集中の回数に埋める値。
-                var arguments = $" focus={Mathf.RoundToInt(p.focusMinutes)} rest={Mathf.RoundToInt(p.breakMinutes)} cycles={p.cycles}";
+                var arguments = $" focus={Mathf.RoundToInt(p.focusMinutes)} rest={Mathf.RoundToInt(p.breakMinutes)} cycles={p.cycles}{work.SignalArguments(resting: phaseKind != PhaseKind.Focus)}";
+                asked = announceStart && work.Current == null;
                 if (announceStart) pendingSignal = StartSignal + arguments;
-                else pendingSignal = kindSignal + arguments + (phaseKind == PhaseKind.Focus ? "" : $" done={DoneToday}");
+                else pendingSignal = kindSignal + arguments + (phaseKind == PhaseKind.Focus ? "" : $" done={DoneToday}") + (phaseKind == PhaseKind.LongBreak ? " ends=1" : "");
                 announceStart = false;
             }
             Debug.Log($"[AvatarRoutine] ポモドーロのフェーズ {index}（{phaseKind}、残り {phaseLeft:F0} 秒）: {current}");
         }
 
-        // フェーズが替わったことを、アバターが話して知らせる。会話の途中なら、会話が終わってから送る。
+        // フェーズが替わったことを、アバターが話して知らせる。会話の途中なら、会話が終わってから送る。離席で止めた集中の合図は、人が戻ってから送る。
         void SendPendingSignal()
         {
-            if (pendingSignal == null || dialogProcessor.Status != DialogProcessor.DialogStatus.Idling) return;
+            if (pendingSignal == null || PomodoroPaused || work.Sending || dialogProcessor.Status != DialogProcessor.DialogStatus.Idling) return;
             Debug.Log($"[AvatarRoutine] 合図を送る: {pendingSignal}");
             var signal = pendingSignal;
             pendingSignal = null;
+            if (signal.Contains(" level=")) work.LevelAnnounced();
+            (settle, replying) = (true, false);
             // 利用者の吹き出しが出ないので、返答の吹き出しを新しく作るよう、画面に先に知らせる（ProactiveSpeech.Speak と同じ）。
             screen.BeginAvatarMessage();
-            aiAvatar.Chat(signal);
+            aiAvatar.GetComponent<ConversationContextStore>().SendSignal(signal);
         }
 
         void Save()
         {
             PlayerPrefs.SetFloat(RemainingKey, remaining);
             PlayerPrefs.SetString(ActivityKey, current);
+            PlayerPrefs.SetString(LineKey, string.Join(",", new[] { SavedPhase.ToString(), errand ? "1" : "0", stepSeconds.ToString("F1", CultureInfo.InvariantCulture) }.Concat(upcoming)));
             PlayerPrefs.Save();
+        }
+
+        long SavedPhase => PomodoroActive ? phaseIndex : -1;
+
+        // 順にする動作の途中でアプリを閉じたとき、残りの動作も続ける。別のフェーズで保存した値なら、戻さない。
+        bool RestoreLine()
+        {
+            var saved = PlayerPrefs.GetString(LineKey, "").Split(',');
+            var id = PlayerPrefs.GetString(ActivityKey, "");
+            if (saved.Length < 3 || !long.TryParse(saved[0], out var phase) || phase != SavedPhase || saved.Skip(3).Append(id).Any(x => settings.activities.All(a => a.id != x))) return false;
+            errand = saved[1] == "1";
+            float.TryParse(saved[2], NumberStyles.Float, CultureInfo.InvariantCulture, out stepSeconds);
+            foreach (var next in saved.Skip(3)) upcoming.Enqueue(next);
+            (current, remaining) = (id, PlayerPrefs.GetFloat(RemainingKey, 0f));
+            return true;
         }
 
         void OnApplicationPause(bool paused)
@@ -506,6 +711,7 @@ namespace SrdCompanion
         // 利用者が声で話したとき（SpeechAnalyzer の turn）に呼ぶ。次の Update で、いままでどおり Sleep のモードを出る処理をする。
         public void ReleaseKeptActivity()
         {
+            (settle, asked, replying) = (asked, false, false);
             if (!keepActivity) return;
             keepActivity = false;
             Debug.Log("[AvatarRoutine] 声で話しかけられたので、タッチの返答のための継続を外す");

@@ -39,6 +39,12 @@ namespace SrdCompanion
             beadRenderer = beads.GetComponent<ParticleSystemRenderer>();
             runRenderer = runs.GetComponent<ParticleSystemRenderer>();
             block = new MaterialPropertyBlock();
+        }
+
+        // 内装を替えて有効になったときに、降っている雨を 0 から出し直さない。
+        void OnEnable()
+        {
+            amount = target;
             Show();
         }
 

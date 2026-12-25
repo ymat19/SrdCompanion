@@ -490,8 +490,146 @@
         "outroBlendOut": 1,
         "outroToNextIntro": 1
       }
+    },
+    {
+      "id": "kitchen_coffee",
+      "loop": "Assets/SrdCompanion/Avatars/Kitchen_Coffee.anim",
+      "fingers": "Assets/VRSuya/AFK/Animation/Drinking/VRSuya_AFK_Drinking_Loop_Action.anim",
+      "rightFingers": "Assets/SrdCompanion/Avatars/SnackEat_Candy.anim",
+      "prefab": "Assets/SrdCompanion/Room/KitchenCoffee.prefab",
+      "props": ["KitchenCoffee"],
+      "splitProp": "KitchenCoffee",
+      "seconds": 4.2,
+      "room": { "name": "Kitchen", "x": 0, "wall": 1.48 },
+      "releaseLookAt": true,
+      "constraints": [
+        {
+          "path": "KitchenCoffee/Mug",
+          "bone": "LeftHand",
+          "positionOffset": { "x": -0.071, "y": -0.047, "z": -0.029 },
+          "rotationOffset": { "x": 11.17, "y": 80.96, "z": 88.23 },
+          "active": true,
+          "scale": 0.85,
+          "source": "CMU の記録 80_31 を IMERIS に当て、左手の親指側が上を向く向きに合わせて、マグを水平にした。手首は、マグが胸に入らない向きに回した（MocapClip）"
+        },
+        {
+          "path": "KitchenCoffee/MilkBottle",
+          "bone": "RightHand",
+          "positionOffset": { "x": 0.075, "y": -0.034, "z": -0.03 },
+          "rotationOffset": { "x": 60.15, "y": 53.22, "z": 81.73 },
+          "active": true,
+          "scale": 1,
+          "source": "CMU の記録 80_31 の右手は、親指側を下へ向けて注ぐ。取っ手ではなく胴を握り、注ぐ間は口がマグの上に来て、体とマグに入らない持ち方を、全フレームで探した"
+        }
+      ],
+      "transitions": {
+        "enter": 0.5,
+        "introExitTime": 1,
+        "introToLoop": 1,
+        "loopToOutro": 0.25,
+        "outroExitTime": 0,
+        "outroBlendOut": 0.5,
+        "outroToNextIntro": 0.5
+      }
+    },
+    {
+      "id": "kitchen_drink",
+      "loop": "Assets/SrdCompanion/Avatars/Kitchen_Drink.anim",
+      "fingers": "Assets/VRSuya/AFK/Animation/Drinking/VRSuya_AFK_Drinking_Loop_Action.anim",
+      "fingersOfRightOnly": true,
+      "prefab": "Assets/SrdCompanion/Room/Props/Mug/Mug.prefab",
+      "props": ["Mug"],
+      "splitProp": "Mug",
+      "room": { "name": "Kitchen", "x": -3.95, "wall": 1.2 },
+      "releaseLookAt": true,
+      "constraints": [
+        {
+          "path": "Mug",
+          "bone": "RightHand",
+          "positionOffset": { "x": 0.0736, "y": -0.0462, "z": -0.0128 },
+          "rotationOffset": { "x": 11.17, "y": 279.04, "z": 271.77 },
+          "active": true,
+          "scale": 0.85,
+          "source": "kitchen_coffee の左手の値を、左右を反対にした"
+        }
+      ],
+      "transitions": {
+        "enter": 0.5,
+        "introExitTime": 1,
+        "introToLoop": 1,
+        "loopToOutro": 0.25,
+        "outroExitTime": 0,
+        "outroBlendOut": 0.5,
+        "outroToNextIntro": 0.5
+      }
+    },
+    {
+      "id": "kitchen_sweep",
+      "loop": "Assets/SrdCompanion/Avatars/Kitchen_Sweep.anim",
+      "fingers": "Assets/SrdCompanion/Avatars/SnackEat_Candy.anim",
+      "prefab": "Assets/SrdCompanion/Room/Props/Broom/Broom.prefab",
+      "props": ["Broom"],
+      "splitProp": "Broom",
+      "room": { "name": "Kitchen", "x": -2.2, "wall": 1.48 },
+      "releaseLookAt": true,
+      "constraints": [
+        {
+          "path": "Broom",
+          "bone": "RightHand",
+          "positionOffset": { "x": 0.07, "y": -0.03, "z": 0.0 },
+          "rotationOffset": { "x": 0.0, "y": 0.0, "z": 0.0 },
+          "otherBone": "LeftHand",
+          "otherOffset": { "x": -0.07, "y": -0.03, "z": 0 },
+          "length": 0.67,
+          "shaftAxis": { "x": -0.5, "y": 0, "z": 0.87 },
+          "otherShaftAxis": { "x": -0.2, "y": 0, "z": 0.98 },
+          "active": true,
+          "scale": 1,
+          "source": "CMU の記録 14_16 を IMERIS に当て、右手の握る点から柄に沿った、床までの長さ（0.61〜0.86 m）の中央の値"
+        }
+      ],
+      "transitions": {
+        "enter": 0.5,
+        "introExitTime": 1,
+        "introToLoop": 1,
+        "loopToOutro": 0.25,
+        "outroExitTime": 0,
+        "outroBlendOut": 0.5,
+        "outroToNextIntro": 0.5
+      }
+    },
+    {
+      "id": "kitchen_window",
+      "loop": "Assets/SrdCompanion/Avatars/Kitchen_Window.anim",
+      "outro": "Assets/SrdCompanion/Avatars/Kitchen_WindowTurn.anim",
+      "fingers": "Assets/VRSuya/AFK/Animation/Drinking/VRSuya_AFK_Drinking_Loop_Action.anim",
+      "fingersOfRightOnly": true,
+      "prefab": "Assets/SrdCompanion/Room/Props/Dustcloth/Dustcloth.prefab",
+      "props": ["Dustcloth"],
+      "splitProp": "Dustcloth",
+      "room": { "name": "Kitchen", "x": -3.95, "wall": 0.47 },
+      "releaseLookAt": true,
+      "constraints": [
+        {
+          "path": "Dustcloth",
+          "bone": "RightHand",
+          "positionOffset": { "x": 0.085, "y": -0.03, "z": 0.0 },
+          "rotationOffset": { "x": 0.0, "y": 90.0, "z": 0.0 },
+          "active": true,
+          "scale": 1,
+          "source": "布の面を、右の手のひらに合わせた"
+        }
+      ],
+      "transitions": {
+        "enter": 0.5,
+        "introExitTime": 1,
+        "introToLoop": 1,
+        "loopToOutro": 0.25,
+        "outroExitTime": 0.85,
+        "outroBlendOut": 0.5,
+        "outroToNextIntro": 0.5
+      }
     }
-
   ],
   "everyday": [
     { "id": "stand", "dayWeight": 3, "nightWeight": 1, "minMinutes": 2.5, "maxMinutes": 7.5 },
@@ -501,7 +639,13 @@
     { "id": "sleep", "dayWeight": 0.3, "nightWeight": 8, "minMinutes": 15, "maxMinutes": 30, "nightMinMinutes": 60, "nightMaxMinutes": 120, "finishOnWake": true },
     { "id": "read", "ids": ["read_stand", "read_sit", "read_cross", "read_swing", "read_seiza", "read_knees"], "dayWeight": 2, "nightWeight": 1, "minMinutes": 10, "maxMinutes": 25 },
     { "id": "snack", "dayWeight": 1, "nightWeight": 0.3, "minMinutes": 2.5, "maxMinutes": 7.5 },
-    { "id": "game", "dayWeight": 1, "nightWeight": 2, "minMinutes": 10, "maxMinutes": 20 }
+    { "id": "game", "dayWeight": 1, "nightWeight": 2, "minMinutes": 10, "maxMinutes": 20 },
+    { "id": "kitchen", "ids": ["kitchen_coffee", "kitchen_drink", "kitchen_sweep", "kitchen_window"], "inOrder": true, "dayWeight": 1, "nightWeight": 0.3, "minMinutes": 3.5, "maxMinutes": 6 }
+  ],
+  "errands": [
+    { "tag": "make_coffee", "ids": ["kitchen_coffee", "kitchen_drink"], "minutes": 1.5 },
+    { "tag": "clean_up", "ids": ["kitchen_sweep", "kitchen_window"], "minutes": 1 },
+    { "tag": "never_mind" }
   ],
   "pomodoro": {
     "focusMinutes": 25,
@@ -509,7 +653,7 @@
     "longBreakMinutes": 20,
     "cycles": 4,
     "focus": ["work"],
-    "rest": ["drink", "phone", "stand", "read", "snack"],
+    "rest": ["drink", "phone", "stand", "read", "snack", "kitchen"],
     "longRest": ["phone", "sleep", "read", "game"]
   },
   "doze": {
@@ -642,7 +786,9 @@
       "cardigan_white",
       "cardigan_black"
     ],
-    "hemBone": "cardigan_"
+    "hemBone": "cardigan_",
+    "hipSphere": { "offset": { "x": 0.06, "y": -0.1, "z": -0.03 }, "radius": 0.105 },
+    "legSphere": { "offset": { "x": 0.018, "y": -0.076, "z": -0.02 }, "radius": 0.11 }
   },
   "skirt": {
     "meshes": [
@@ -692,6 +838,18 @@
     {
       "name": "shoes_black",
       "reason": "ルームウェアの靴。オーナーの指示（「ルームウェアの靴がゴツすぎる」「外して」）で履かせない。VRM では表示のまま出て、服の nodes から外しただけでは消えないので、読み込んだあとに隠す。"
+    },
+    {
+      "name": "accessory",
+      "reason": "ルームウェアの、左の足首に付くプールの鍵。オーナーの指示（「外す」）で着けない。VRM では表示のまま出て、服の nodes から外しただけでは消えないので、読み込んだあとに隠す。"
+    },
+    {
+      "name": "accessory_white",
+      "reason": "ルームウェアの、左の足首に付くプールの鍵。オーナーの指示（「外す」）で着けない。VRM では表示のまま出て、服の nodes から外しただけでは消えないので、読み込んだあとに隠す。"
+    },
+    {
+      "name": "accessory_black",
+      "reason": "ルームウェアの、左の足首に付くプールの鍵。オーナーの指示（「外す」）で着けない。VRM では表示のまま出て、服の nodes から外しただけでは消えないので、読み込んだあとに隠す。"
     }
   ],
   "defaultOutfit": "roomwear",
@@ -705,8 +863,7 @@
         "cardigan",
         "socks",
         "Panties",
-        "necklace",
-        "accessory"
+        "necklace"
       ],
       "gimmicks": [
         {
@@ -858,8 +1015,7 @@
         "pants",
         "socks",
         "Panties",
-        "necklace",
-        "accessory"
+        "necklace"
       ],
       "gimmicks": [
         {
@@ -1007,8 +1163,7 @@
         "cardigan_white",
         "socks_white",
         "Panties_white",
-        "necklace_white",
-        "accessory_white"
+        "necklace_white"
       ],
       "gimmicks": [
         {
@@ -1160,8 +1315,7 @@
         "pants_white",
         "socks_white",
         "Panties_white",
-        "necklace_white",
-        "accessory_white"
+        "necklace_white"
       ],
       "gimmicks": [
         {
@@ -1309,8 +1463,7 @@
         "cardigan_black",
         "socks_black",
         "Panties_black",
-        "necklace_black",
-        "accessory_black"
+        "necklace_black"
       ],
       "gimmicks": [
         {
@@ -1462,8 +1615,7 @@
         "pants_black",
         "socks_black",
         "Panties_black",
-        "necklace_black",
-        "accessory_black"
+        "necklace_black"
       ],
       "gimmicks": [
         {
@@ -1658,6 +1810,390 @@
           "defaultValue": 1.0,
           "show": [
             "glasses"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "roomwear_pink",
+      "label": "ルームウェア（ピンク）",
+      "unlock": "outfit_pink",
+      "source": "ルームウェア（ホワイト）と同じノードとモーフ。色は、白のマテリアルに tints を掛けて付ける。",
+      "tints": [
+        {
+          "nodes": [
+            "cardigan_white",
+            "socks_white"
+          ],
+          "color": {
+            "r": 1.0,
+            "g": 0.72,
+            "b": 0.78,
+            "a": 1.0
+          }
+        },
+        {
+          "nodes": [
+            "pants_white",
+            "pants_down_white"
+          ],
+          "color": {
+            "r": 0.86,
+            "g": 0.56,
+            "b": 0.64,
+            "a": 1.0
+          }
+        },
+        {
+          "nodes": [
+            "innna_white",
+            "Panties_white"
+          ],
+          "color": {
+            "r": 1.0,
+            "g": 0.93,
+            "b": 0.94,
+            "a": 1.0
+          }
+        }
+      ],
+      "nodes": [
+        "innna_white",
+        "pants_white",
+        "cardigan_white",
+        "socks_white",
+        "Panties_white",
+        "necklace_white"
+      ],
+      "gimmicks": [
+        {
+          "mesh": "innna_white",
+          "name": "innna_.himo_L",
+          "seconds": 0.333,
+          "after": [
+            900,
+            1200
+          ]
+        },
+        {
+          "mesh": "socks_white",
+          "name": "socks_.zurashi",
+          "seconds": 0.167,
+          "on": "sleep_outro"
+        }
+      ],
+      "morphs": [
+        {
+          "mesh": "innna_white",
+          "name": "innna_.big",
+          "weight": 100.0
+        },
+        {
+          "mesh": "Imeris_body",
+          "name": "Shrink_Shoulder",
+          "weight": -100.0
+        },
+        {
+          "mesh": "Imeris_body",
+          "name": "Foot_hill",
+          "weight": -100.0
+        },
+        {
+          "mesh": "Imeris_body",
+          "name": "Shrink_UpperArm",
+          "weight": 20.0
+        },
+        {
+          "mesh": "Imeris_body",
+          "name": "Shrink_Foot",
+          "weight": 10.0
+        },
+        {
+          "mesh": "Imeris_body",
+          "name": "Shrink_Knee",
+          "weight": 10.0
+        }
+      ],
+      "toggles": [
+        {
+          "id": "onaka",
+          "label": "へそ出し",
+          "morphs": [
+            {
+              "mesh": "innna_white",
+              "name": "innna_.heso"
+            }
+          ],
+          "seconds": 0.5
+        },
+        {
+          "id": "pants",
+          "label": "短パンを下ろす",
+          "worn": "pants_white",
+          "down": "pants_down_white",
+          "constraints": [
+            {
+              "bone": "PantsDown_Bone.L",
+              "sources": [
+                {
+                  "node": "PantsL01End",
+                  "position": {
+                    "x": 0.0,
+                    "y": 0.0,
+                    "z": 0.0
+                  },
+                  "rotation": {
+                    "x": 0.0,
+                    "y": 0.0,
+                    "z": 0.0
+                  }
+                },
+                {
+                  "node": "PantsL02End",
+                  "position": {
+                    "x": 0.0,
+                    "y": 0.0,
+                    "z": 0.0
+                  },
+                  "rotation": {
+                    "x": 0.0,
+                    "y": 0.0,
+                    "z": 0.0
+                  }
+                }
+              ]
+            },
+            {
+              "bone": "PantsDown_Bone.R",
+              "sources": [
+                {
+                  "node": "PantsR01End",
+                  "position": {
+                    "x": 0.0,
+                    "y": 0.0,
+                    "z": 0.0
+                  },
+                  "rotation": {
+                    "x": 0.0,
+                    "y": 0.0,
+                    "z": 0.0
+                  }
+                },
+                {
+                  "node": "PantsR02End",
+                  "position": {
+                    "x": 0.0,
+                    "y": 0.0,
+                    "z": 0.0
+                  },
+                  "rotation": {
+                    "x": 0.0,
+                    "y": 0.0,
+                    "z": 0.0
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "glasses",
+          "label": "メガネ",
+          "defaultValue": 1.0,
+          "show": [
+            "glasses_white"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "roomwear_blue",
+      "label": "ルームウェア（水色）",
+      "unlock": "outfit_blue",
+      "source": "ルームウェア（ホワイト）と同じノードとモーフ。色は、白のマテリアルに tints を掛けて付ける。",
+      "tints": [
+        {
+          "nodes": [
+            "cardigan_white",
+            "socks_white"
+          ],
+          "color": {
+            "r": 0.68,
+            "g": 0.84,
+            "b": 1.0,
+            "a": 1.0
+          }
+        },
+        {
+          "nodes": [
+            "pants_white",
+            "pants_down_white"
+          ],
+          "color": {
+            "r": 0.45,
+            "g": 0.6,
+            "b": 0.82,
+            "a": 1.0
+          }
+        },
+        {
+          "nodes": [
+            "innna_white",
+            "Panties_white"
+          ],
+          "color": {
+            "r": 0.93,
+            "g": 0.97,
+            "b": 1.0,
+            "a": 1.0
+          }
+        }
+      ],
+      "nodes": [
+        "innna_white",
+        "pants_white",
+        "cardigan_white",
+        "socks_white",
+        "Panties_white",
+        "necklace_white"
+      ],
+      "gimmicks": [
+        {
+          "mesh": "innna_white",
+          "name": "innna_.himo_L",
+          "seconds": 0.333,
+          "after": [
+            900,
+            1200
+          ]
+        },
+        {
+          "mesh": "socks_white",
+          "name": "socks_.zurashi",
+          "seconds": 0.167,
+          "on": "sleep_outro"
+        }
+      ],
+      "morphs": [
+        {
+          "mesh": "innna_white",
+          "name": "innna_.big",
+          "weight": 100.0
+        },
+        {
+          "mesh": "Imeris_body",
+          "name": "Shrink_Shoulder",
+          "weight": -100.0
+        },
+        {
+          "mesh": "Imeris_body",
+          "name": "Foot_hill",
+          "weight": -100.0
+        },
+        {
+          "mesh": "Imeris_body",
+          "name": "Shrink_UpperArm",
+          "weight": 20.0
+        },
+        {
+          "mesh": "Imeris_body",
+          "name": "Shrink_Foot",
+          "weight": 10.0
+        },
+        {
+          "mesh": "Imeris_body",
+          "name": "Shrink_Knee",
+          "weight": 10.0
+        }
+      ],
+      "toggles": [
+        {
+          "id": "onaka",
+          "label": "へそ出し",
+          "morphs": [
+            {
+              "mesh": "innna_white",
+              "name": "innna_.heso"
+            }
+          ],
+          "seconds": 0.5
+        },
+        {
+          "id": "pants",
+          "label": "短パンを下ろす",
+          "worn": "pants_white",
+          "down": "pants_down_white",
+          "constraints": [
+            {
+              "bone": "PantsDown_Bone.L",
+              "sources": [
+                {
+                  "node": "PantsL01End",
+                  "position": {
+                    "x": 0.0,
+                    "y": 0.0,
+                    "z": 0.0
+                  },
+                  "rotation": {
+                    "x": 0.0,
+                    "y": 0.0,
+                    "z": 0.0
+                  }
+                },
+                {
+                  "node": "PantsL02End",
+                  "position": {
+                    "x": 0.0,
+                    "y": 0.0,
+                    "z": 0.0
+                  },
+                  "rotation": {
+                    "x": 0.0,
+                    "y": 0.0,
+                    "z": 0.0
+                  }
+                }
+              ]
+            },
+            {
+              "bone": "PantsDown_Bone.R",
+              "sources": [
+                {
+                  "node": "PantsR01End",
+                  "position": {
+                    "x": 0.0,
+                    "y": 0.0,
+                    "z": 0.0
+                  },
+                  "rotation": {
+                    "x": 0.0,
+                    "y": 0.0,
+                    "z": 0.0
+                  }
+                },
+                {
+                  "node": "PantsR02End",
+                  "position": {
+                    "x": 0.0,
+                    "y": 0.0,
+                    "z": 0.0
+                  },
+                  "rotation": {
+                    "x": 0.0,
+                    "y": 0.0,
+                    "z": 0.0
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "glasses",
+          "label": "メガネ",
+          "defaultValue": 1.0,
+          "show": [
+            "glasses_white"
           ]
         }
       ]

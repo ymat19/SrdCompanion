@@ -89,6 +89,7 @@ namespace SrdCompanion
         [SerializeField] AvatarActivity activity;
         [SerializeField] CompanionScreen screen;
         [SerializeField] AvatarRoutine routine;
+        [SerializeField] WorkLog work;
         ElfInfo info;
         ResourceRequest infoRequest;
         // 寝る間とスマホの間に、アバターのルートを動かす（AvatarPlacement）。立っていた姿勢は、動かした分を戻した値にする。
@@ -944,7 +945,7 @@ namespace SrdCompanion
                         Debug.LogError("[SRD] 時計と字幕を読み込めなかった。次に接続したときに、もう一度読み込む");
                         return;
                     }
-                    info = ElfInfo.Create(prefab, screen, routine);
+                    info = ElfInfo.Create(prefab, screen, routine, work);
                     FrontViews.Info = info;
                     ShowInfo();
                     // SrdFrontViews は、接続したときにシーンの Renderer を集める。そのあとに増えた時計を、集め直して含める。
@@ -1111,6 +1112,9 @@ namespace SrdCompanion
         // 実寸の m。パネルの 1 画素より大きい値にする。3 mm では、世界の寸法で約 4 cm になり、面のすぐ手前にある家具の板が映った。
         const float RoomFrontMargin = 0.0003f;
         static readonly int RoomFront = Shader.PropertyToID("_SrdRoomFront");
+
+        // 画面を暗くして内装を替える間（RoomChange）に、次のアクティビティの構図へ、動かさずに替える。
+        public void SnapView() => snapView = arranged;
 
         // 左右に deltaDegrees 回す（指を右へ動かしたら、アバターの正面が右へ回る向き）。360 度、制限なし。
         public void Orbit(float deltaDegrees)

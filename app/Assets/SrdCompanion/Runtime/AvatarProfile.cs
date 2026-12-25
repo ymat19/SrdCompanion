@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using UnityEngine;
 using VRM;
@@ -19,6 +20,8 @@ namespace SrdCompanion
         // ふだん（everyday）は、条件を満たす候補から重みで抽選する。ポモドーロ（pomodoro）は、利用者がメニューで始める。
         public Everyday[] everyday = Array.Empty<Everyday>();
         public Pomodoro pomodoro = new();
+        // 利用者に頼まれてすること（「コーヒーいれて」「掃除して」）。
+        public Errand[] errands = Array.Empty<Errand>();
         // 座っているアクティビティの Loop に重ねる、うとうとする表情（すやすや〜アニメーション〜。AvatarDoze）。
         public Doze doze = new();
 
@@ -63,6 +66,11 @@ namespace SrdCompanion
             public string introFit;
             public string loopFit;
             public string outroFit;
+            // 指の動きが無いクリップに、右手の指の値を足すクリップ（AnimatorBuilder.WithFingers）。左手にも同じ値を足す。
+            public string fingers;
+            public bool fingersOfRightOnly;
+            // 右手だけ別の物を持つとき、右手の指に使うクリップ。
+            public string rightFingers;
             public string introObject;
             // introObject に足す差分のクリップ（AnimatorBuilder.Fitted）。空なら introObject のまま。
             public string introObjectFit;
@@ -113,6 +121,10 @@ namespace SrdCompanion
             // （AvatarPlacement）。寝る間はベッドの高さに上げ（lift）、スマホは、顔がスマホに隠れない向きへ回す（yaw）。SceneBuilder は、
             // この姿勢で範囲を数える。
             public Placement placement;
+            // アクティビティをする内装。書かなければ寝室。
+            public Room room = new();
+            // 0 より大きければ、候補や頼まれたことの長さによらず、この秒数だけする（1 度だけ見せる動作。AvatarRoutine）。
+            public float seconds;
             // true なら、LookAtIK の重みを 0 にし、頭と背骨をクリップのままにする（AvatarLookAt）。
             public bool releaseLookAt;
             // Loop の間だけ出す表情（faces の名前。AvatarRoutine）。
@@ -180,6 +192,17 @@ namespace SrdCompanion
             // Loop の間、ほかのアクティビティでもベッドを出す（寝るアクティビティは、SceneBuilder が測った値で出す）。
             // null なら出さない。
             public Bed bed;
+        }
+
+        // 内装（RoomInterior.id。寝室は空）と、アバターの立つ位置。x は壁に沿った位置（内装の座標、m）、wall は、立つ位置から奥の壁の面までの距離（m）。
+        [Serializable]
+        public sealed class Room
+        {
+            public string name = "";
+            public float x;
+            public float wall;
+
+            public bool Same(Room other) => name == other.name && x == other.x && wall == other.wall;
         }
 
         // ベッドの中心（アバターのルートを立っていた姿勢に置いたときの、ルートの座標。床の高さ）と、向き（度。AvatarPlacement の
@@ -317,6 +340,14 @@ namespace SrdCompanion
             // true なら、最初から ParentConstraint を有効にする。家具のクリップが IsActive（m_Active）の曲線を持たず、m_Enabled の
             // 曲線だけを持つ（phone の RightHand）とき。
             public bool active;
+            // 両手で持つ物（TwoHandProp）の、もう片方の手の骨、その手の中の握る点と、bone の手の握る点から物の先までの長さ（m）。
+            // otherBone が空なら、ParentConstraint で bone に固定する。
+            public string otherBone;
+            public Vector3 otherOffset;
+            public float length;
+            // それぞれの手の座標での、柄の向き（親指の側が先）。
+            public Vector3 shaftAxis;
+            public Vector3 otherShaftAxis;
             // どこから取った値か。読む人のためだけの欄で、コードは使わない。
             public string source;
         }
@@ -356,8 +387,20 @@ namespace SrdCompanion
             public bool finishOnWake;
 
             public bool Includes(string activityId) => id == activityId || ids.Contains(activityId);
+            // true なら、ids から 1 つを引かず、並びの順に全部をする（長さは、activities の seconds が無いもので等分する）。
+            public bool inOrder;
             // 候補から、始めるアクティビティの id を引く。
             public string Pick() => ids.Length == 0 ? id : ids[UnityEngine.Random.Range(0, ids.Length)];
+        }
+
+        // 返答のタグ [anim:tag] で頼まれたら、返答のあとに、ids を順番に、それぞれ minutes 分ずつする（AvatarRoutine）。
+        // ids が空のタグは、頼まれたことを取り消す。
+        [Serializable]
+        public sealed class Errand
+        {
+            public string tag;
+            public string[] ids = Array.Empty<string>();
+            public float minutes;
         }
 
         // ポモドーロ（利用者がメニューで始め、メニューで終える）。長さは利用者の時計なので、乱数で引かない。
@@ -460,6 +503,16 @@ namespace SrdCompanion
         {
             public string[] meshes = Array.Empty<string>();
             public string hemBone;
+            // 裾を外へ押す球（HemCollider）。位置は、Hips と RightUpperLeg の座標（m）。左は、左右を反転して使う。
+            public Sphere hipSphere;
+            public Sphere legSphere;
+        }
+
+        [Serializable]
+        public struct Sphere
+        {
+            public Vector3 offset;
+            public float radius;
         }
 
         // 服装（Item 60）。1 つの VRM に全部の服を入れ、選んだ服のノードだけを描画する。VRM を読み直さないので、切り替えは
@@ -483,6 +536,17 @@ namespace SrdCompanion
             public OutfitToggle[] toggles = Array.Empty<OutfitToggle>();
             // どこから取った値か。読む人のためだけの欄で、コードは使わない。
             public string source;
+            // レベルが上がると使える服の、WorkLevel.Unlocks の Id。空なら、はじめから使える。
+            public string unlock;
+            // 色違いの服。ノードのマテリアルの色に掛ける。
+            public OutfitTint[] tints = Array.Empty<OutfitTint>();
+        }
+
+        [Serializable]
+        public sealed class OutfitTint
+        {
+            public string[] nodes = Array.Empty<string>();
+            public Color color;
         }
 
         // 服のブレンドシェイプを、アプリの状態に合わせて 0 から 100 へ動かす（Item 81。ルームウェアの肩紐とニーハイのずれ）。
@@ -584,6 +648,31 @@ namespace SrdCompanion
                 }
             }
             foreach (var morph in outfit.morphs) SetMorph(found, morph, morph.weight);
+            foreach (var (renderer, original) in tinted) renderer.sharedMaterials = original;
+            tinted.Clear();
+            foreach (var tint in outfit.tints)
+                foreach (var renderer in tint.nodes.SelectMany(node => found[node].First().GetComponentsInChildren<Renderer>(true)))
+                {
+                    tinted.Add((renderer, renderer.sharedMaterials));
+                    renderer.sharedMaterials = renderer.sharedMaterials.Select(m => m.HasProperty("_ShadeColor") ? Tinted(m, tint.color) : m).ToArray();
+                }
+        }
+
+        readonly List<(Renderer renderer, Material[] original)> tinted = new();
+        readonly Dictionary<(Material, Color), Material> tintedMaterials = new();
+
+        // MaterialPropertyBlock を使わないのは、FoldedOutline が同じ Renderer の値を消すため。
+        Material Tinted(Material source, Color color)
+        {
+            if (tintedMaterials.TryGetValue((source, color), out var copy)) return copy;
+            copy = new Material(source);
+            foreach (var property in new[] { "_Color", "_ShadeColor" })
+            {
+                var value = source.GetColor(property) * color;
+                value.a = source.GetColor(property).a;
+                copy.SetColor(property, value);
+            }
+            return tintedMaterials[(source, color)] = copy;
         }
 
         static void SetMorph(ILookup<string, Transform> found, OutfitMorph morph, float weight)
