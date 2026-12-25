@@ -1,3 +1,4 @@
+using System.Linq;
 using UnityEngine;
 
 namespace SrdCompanion
@@ -28,6 +29,7 @@ namespace SrdCompanion
 
         ParticleSystemRenderer dropRenderer, beadRenderer, runRenderer;
         MaterialPropertyBlock block;
+        (Material material, int queue)[] materials;
         float target;
         float amount;
 
@@ -39,6 +41,21 @@ namespace SrdCompanion
             beadRenderer = beads.GetComponent<ParticleSystemRenderer>();
             runRenderer = runs.GetComponent<ParticleSystemRenderer>();
             block = new MaterialPropertyBlock();
+            materials = new[] { mist, dropRenderer, beadRenderer, runRenderer }.SelectMany(r => r.materials).Where(m => m != null).Select(m => (m, m.renderQueue)).ToArray();
+        }
+
+        void OnDestroy()
+        {
+            foreach (var (material, _) in materials) Destroy(material);
+        }
+
+        // 部屋の側から見る間は、雨は部屋の奥にあるので、ベッドの前に描く（SceneBuilder.MistQueue）。壁の裏から見る間は、雨が部屋の手前になる。
+        // 同じ順では、あとから描くスカイボックスと、フェードしている壁が雨を塗りつぶすので、既定の半透明の順に戻す。
+        // Update で替えないのは、視点が壁の裏へ動いたフレーム（SrdViewSpaceFit の LateUpdate）だけ、雨が消えるため。
+        void LateUpdate()
+        {
+            foreach (var (material, queue) in materials)
+                material.renderQueue = room.EyeBehindWall ? (int)UnityEngine.Rendering.RenderQueue.Transparent : queue;
         }
 
         // 内装を替えて有効になったときに、降っている雨を 0 から出し直さない。

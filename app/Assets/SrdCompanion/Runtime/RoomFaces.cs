@@ -369,14 +369,17 @@ namespace SrdCompanion
             if (floorBehind != null) floorBehind.enabled = wallAlpha < 1f;
         }
 
+        // カメラ（見る人）が、奥の壁の裏にある。
+        public bool EyeBehindWall { get; private set; }
+
         public void UpdateCutaway(Vector3 eye)
         {
             if (cabin == null) return;
             PrepareFades();
             var plane = cabin.TransformPoint(new Vector3(0f, 0f, Interior.WallZ));
             var normal = cabin.TransformDirection(Vector3.forward);
-            var cut = Vector3.Dot(eye - plane, normal) < 0f;
-            var target = cut ? 0f : 1f;
+            EyeBehindWall = Vector3.Dot(eye - plane, normal) < 0f;
+            var target = EyeBehindWall ? 0f : 1f;
             if (Mathf.Approximately(wallAlpha, target)) return;
             wallAlpha = Mathf.MoveTowards(wallAlpha, target, Time.deltaTime / CutawayFadeSeconds);
             foreach (var wall in walls) wall.SetAlpha(wallAlpha);
