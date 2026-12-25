@@ -27,6 +27,7 @@ namespace SrdCompanion
         [SerializeField] float cabinDepth = 6.1f;
         // 寝るアクティビティの間だけ出すベッド（AvatarPlacement.ShowBed）。立つ場所の窓の前には、アバターがいるので常設しない。
         [SerializeField] Transform sleepBed;
+        [SerializeField] MeshCollider blanketSurface;
         // ベッドと同じ形で、色を描かずにデプスだけを、アバターより遠い値に戻す Renderer（SetBedPresence）。
         [SerializeField] Renderer[] bedDepthResets;
         // 出したベッドの範囲に入るとき、ベッドを片づけるまでよける家具と、その移動量（cabin の座標、m）。
@@ -218,6 +219,18 @@ namespace SrdCompanion
                 home.center += yield.Item.parent.TransformVector(yield.Home - yield.Item.localPosition);
                 yield.ShouldYield = inUse && bed.Intersects(home);
             }
+        }
+
+        // 掛け布団の、point の真下か真上の表面の高さ（世界の座標）。
+        public bool TryGetBlanketHeight(Vector3 point, out float height)
+        {
+            height = 0f;
+            if (blanketSurface == null || !blanketSurface.gameObject.activeInHierarchy) return false;
+            var bounds = blanketSurface.bounds;
+            var from = new Vector3(point.x, bounds.max.y + 0.01f, point.z);
+            if (!blanketSurface.Raycast(new Ray(from, Vector3.down), out var hit, bounds.size.y + 0.02f)) return false;
+            height = hit.point.y;
+            return true;
         }
 
         // 部屋を置き直したあと、ベッドと、よける家具を、いまのアクティビティの位置に出す。ELF-MN1 をつなぐまで、その部屋は無効で、まだ置かれて

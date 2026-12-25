@@ -70,7 +70,7 @@ namespace SrdCompanion
         public bool Tap(Vector2 viewport)
         {
             if (Time.time < nextAt || modelController == null || !activity.Ready) return false;
-            if (!Physics.Raycast(screenCamera.ViewportPointToRay(viewport), out var hit, 100f, ~0, QueryTriggerInteraction.Collide))
+            if (!Physics.Raycast(screenCamera.ViewportPointToRay(viewport), out var hit, 100f, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Collide))
             {
                 Debug.Log($"[AvatarTouch] 何にも当たらない: viewport {viewport}");
                 return false;

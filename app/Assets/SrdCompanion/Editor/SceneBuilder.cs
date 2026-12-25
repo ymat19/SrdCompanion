@@ -278,7 +278,7 @@ namespace SrdCompanion.Editor
             Set(placement, ("seat", seat), ("propGrounding", propGrounding));
             // 座る途中と立ち上がる途中の指先と、揺れ骨を、床より下に入れない（Item 82）。
             var handGrounding = avatar.AddComponent<HandGrounding>();
-            Set(handGrounding, ("grounding", grounding));
+            Set(handGrounding, ("grounding", grounding), ("placement", placement), ("activity", activity));
             UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, handGrounding.Setup);
             // phone の Outro の間、Hips を上げずに足を持ち上げる（Item 87）。
             var footGrounding = avatar.AddComponent<FootGrounding>();
@@ -583,6 +583,11 @@ namespace SrdCompanion.Editor
                 renderer.lightProbeUsage = UnityEngine.Rendering.LightProbeUsage.CustomProvided;
             }
             foreach (var collider in bed.GetComponentsInChildren<Collider>(true)) UnityEngine.Object.DestroyImmediate(collider);
+            var blanket = bed.GetComponentsInChildren<MeshFilter>(true).FirstOrDefault(f => f.name == "BedBlanket")
+                ?? throw new InvalidOperationException("PFB_Bed に、掛け布団（BedBlanket）のメッシュが無い");
+            var blanketSurface = new GameObject("BlanketSurface") { layer = LayerMask.NameToLayer("Ignore Raycast") }.AddComponent<MeshCollider>();
+            blanketSurface.transform.SetParent(blanket.transform, false);
+            blanketSurface.sharedMesh = blanket.sharedMesh;
             bed.SetActive(false);
             cabin.SetParent(room.transform, false);
             var warm = WarmMaterials(room);
@@ -609,6 +614,7 @@ namespace SrdCompanion.Editor
                 ("windowSkies", skies));
             Set(room,
                 ("sleepBed", bed.transform),
+                ("blanketSurface", blanketSurface),
                 ("bedDepthResets", AddDepthResets(bed)),
                 ("bedYields", BedYields.Select(y => cabin.Find(y.name)).ToArray()),
                 ("bedYieldOffsets", BedYields.Select(y => Vector3.right * y.x).ToArray()),
