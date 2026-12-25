@@ -45,13 +45,15 @@ TALK_DAYS, TALK_SAMPLES, TALK_MIN_CHARS = 30, 5, 10
 # 話しかけ方への頼み。会話の話題の材料がこれだけのときに渡すと、LLM が話題にせず、何も話さない（2026-12-25 の再生で 1 件）。
 SELF_TALK_REQUEST = re.compile("話しかけ|そっとして|静かに|黙って")
 # 「豆知識はもういらない」「回数は元に戻して」のように、発言だけでは分からない頼みは、返事で分かる。relay は、頼みを登録するときに必ず
-# 「わかった。」（wishes.py の ACCEPTED）から話す。
-SELF_TALK_REPLY = re.compile(r"^\s*わかった。|話しかけ|自分から|いつもどおり")
+# 「わかった。」か「わかりました。」（wishes.py の ACCEPTED）から話す。
+SELF_TALK_REPLY = re.compile(r"^\s*(?:わかった|わかりました)。|話しかけ|自分から|いつもどおり")
 STOCK_INTERVAL_SEC = 30 * 60
 # 話した文の語（漢字、カタカナ、英数字の並び）のうち、ニュースの行にもあるものがこの割合以上なら、同じ出来事を話したとみなす。2026-12-25 の
 # 再生では、話したニュースの行は 0.6 以上、続報は 0.5 以上、別のニュースは 0.38 以下だった。
 WORDS = re.compile("[一-龥々]{2,}|[ァ-ヶー]{2,}|[A-Za-z0-9]{2,}")
 TOLD_SHARE = 0.5
+# どの物事の話にも出るので、同じ話かを見分けるのに使わない語。
+COMMON_WORDS = {"今日", "昨日", "明日", "最近", "情報", "話題", "自分", "時間", "仕事"}
 # だれでも知っている日。由来を話しても、利用者が知らなかったことにならない。
 KNOWN_DAYS = re.compile("クリスマス|元日|大晦日|節分|バレンタイン|ひな祭り|七夕|ハロウィ")
 # 発話の種類を残す件数と、合図を受けてから話し終えるまでの最長の時間。アプリは要求を 30 秒で打ち切る。
@@ -118,7 +120,7 @@ ACTIVITY_LINES = {
 DOING_STYLES = [
     "最初の文で、さっきまでしていたことを短く話し、続けて、それにまつわる事実を話す。",
     "最初の文から、事実を話し始める。最後に、さっきまでそれをしていたと、短い文で付ける。「この話をした」とは言わない。",
-    "していたことと事実を、最初の 1 文の中でつなげる（例:「さっきまで使っていたノートパソコンは、〜」「さっき寝ていたベッドは、〜」）。",
+    "していたことと事実を、最初の 1 文の中でつなげる（例:「さっきまで使っていたノートパソコンは、〜」「さっき寝ていたベッドは、〜」）。事実が、していたことに出てくる物の話でなければ、つなげずに、していたことを 1 文で話してから、事実を話す。",
 ]
 DOING_SPOKEN = "さっきまで、{doing}。話しかけるためにやめたので、過去のこととして話す。記事の題名の物を、実際に使った、食べた、読んだとは言わない。"
 # 前に利用者と話した物事を、いま話す理由の言い方。例を 1 つだけ見せると、LLM は毎回それをまねる（2026-12-25 の再生で、118 件中
@@ -180,6 +182,8 @@ NEWS_DAYS, NEWS_MAX_CHARS = 3, 600
 # 世間話に合わないニュースと記事の段落の語。LLM にも同じことを指示するが、候補のほとんどが暗い話だと、選ぶ途中の考えをそのまま話すことがある
 # （2026-12-25 の再生で、「選べるのは、〜あたりです」と話した）ので、先に除く。
 GRIM = re.compile("事件|自殺|追悼|事故|逮捕|容疑|捜査|告発|起訴|裁判|判決|違反|処分|指導|不正|虐待|暴力|被害|死亡|死去|死者|遺体|火災|火事|地震|津波|災害|大雪|警報|障害|戦争|停戦|攻撃|ミサイル|軍|感染|倒産")
+# 「くぁwせdrftgyふじこlp」のように、声にできない文字列のある段落。
+UNREADABLE = re.compile("[ぁ-ん][a-z][ぁ-ん]")
 NEWS_EXCLUDED = "事件、事故、災害、訃報、暴力、犯罪、不祥事、行政処分の話は選ばない。"
 NEWS_SEARCH = """
 選んだら、一言（今回の言い方:「[anim:research]{opening}{example}」。〇〇は、「AI のニュース」のような分野の名前ではなく、具体的な話題にする）を話して、Web で調べてから話す。ここ 3 日以内のニュースだけを話す。日は、検索の結果に書いてある日のとおりに話し、分からなければ言わない。"""
@@ -449,6 +453,14 @@ def new_news(summaries: str, past: "Past") -> str:
                      if not any(sum(word in line for word in words) >= len(words) * TOLD_SHARE for words in speeches))
 
 
+def new_talks(past: "Past") -> list[str]:
+    """前に調べて話した物事を除く。「すでに取り上げた物事は選ばない」と指示しても、会話の材料が少ないと、同じ物の話を 5 日間に 3〜4 回する。"""
+    # 調べる前の一言（TALK_OPENINGS）が、何の話かを表す。
+    told = {word for kind, text in past.speeches if kind == "proactive_talk"
+            for word in WORDS.findall(text.removeprefix("おかえり。").split("。")[0])} - COMMON_WORDS
+    return [talk for talk in past.talks if not told & set(WORDS.findall(talk.split(" → あなたの返事: ")[0]))]
+
+
 def some_lines(text: str, limit: int) -> str:
     """乱数で並べ替えた行を、limit 文字まで。"""
     lines = text.split("\n")
@@ -465,7 +477,7 @@ async def article(title: str) -> str:
     response = await get(WIKIPEDIA_API, action="query", prop="extracts", explaintext="1", redirects="1", titles=title, format="json", formatversion="2")
     paragraphs = [line for line in response.json()["query"]["pages"][0]["extract"].split("\n") if len(line) > 40]
     # スマートフォンの記事から、自撮り中の死亡事故を話した（2026-12-25 の再生）。
-    paragraphs[1:] = [line for line in paragraphs[1:] if not GRIM.search(line)]
+    paragraphs[1:] = [line for line in paragraphs[1:] if not GRIM.search(line) and not UNREADABLE.search(line)]
     start = random.randrange(1, max(len(paragraphs), 2))
     return f"「{title}」\n" + "\n".join([paragraphs[0][:200], *paragraphs[start:]])[:ARTICLE_MAX_CHARS]
 
@@ -577,7 +589,7 @@ class Proactive:
         self.state.use(user_id, prefix + option, now)
         return option
 
-    async def material(self, name: str, user_id: str, past: Past, activity: str, now: datetime, opening: str) -> dict[str, str] | None:
+    async def material(self, name: str, user_id: str, past: Past, activity: str, now: datetime, opening: str, again: bool = False) -> dict[str, str] | None:
         """話題のテンプレートに埋める材料。無ければ None を返し、その話題を選ばない。"""
         if name == "proactive_news":
             genre = random.choice([*NEWS_SUMMARIES, *NEWS_HEADLINES])
@@ -596,7 +608,8 @@ class Proactive:
             doing = ACTIVITY_LINES[activity]
             return {"doing": doing, "facts": text, "style": self.in_turn(user_id, "doing:", DOING_STYLES, now), "truth": DOING_SPOKEN.format(doing=doing)}
         if name == "proactive_talk":
-            talks = random.sample(past.talks, min(len(past.talks), TALK_SAMPLES))
+            talks = past.talks if again else new_talks(past)
+            talks = random.sample(talks, min(len(talks), TALK_SAMPLES))
             return {"talks": "\n".join(f"- {talk}" for talk in talks), "example": self.in_turn(user_id, "talk:", TALK_OPENINGS, now)} if talks else None
         source = {"proactive_day": self.stock.day, "proactive_weather": self.stock.weather, "proactive_reminder": self.reminders}[name]
         text = await source(now)
@@ -617,7 +630,32 @@ class Proactive:
     async def speaks(self, user_id: str) -> bool:
         now = datetime.now(JST)
         past = await asyncio.to_thread(Past, self.db_path, user_id, now, [])
-        return not held_back(await self.wishes(), past, now)
+        wishes = await self.wishes()
+        if held_back(wishes, past, now):
+            return False
+        # アプリは、この答えのあとで立つ。話題が無いまま合図を受けると、立つだけで何も話さない。
+        avoided = self.avoided(wishes, user_id, now)
+        for name in TOPIC_INTERVALS:
+            if name not in avoided and self.state.due(user_id, name, TOPIC_INTERVALS[name], now) and await self.has_material(name, past, now):
+                return True
+        logger.info("proactive: 話せる話題が無い")
+        return False
+
+    async def has_material(self, name: str, past: Past, now: datetime) -> bool:
+        """material と違い、材料を使わない。していた行動は、合図が来るまで分からないので、どれかの記事があれば、あるとみなす。"""
+        if name == "proactive_doing":
+            return any(key.startswith("article:") for key in self.stock.texts)
+        if name == "proactive_talk":
+            return bool(past.talks)
+        if name == "proactive_day":
+            return bool(new_days(await self.stock.day(now), past))
+        source = {"proactive_weather": self.stock.weather, "proactive_reminder": self.reminders}.get(name)
+        return bool(await source(now)) if source else True
+
+    def avoided(self, wishes: dict, user_id: str, now: datetime) -> set[str]:
+        """利用者の頼みで、いまは選ばない話題。"""
+        resting = [word for word, hours in wishes.get("less", {}).items() if not all(self.state.due(user_id, name, timedelta(hours=hours), now) for name in AVOIDED_TOPICS[word])]
+        return set().union(*(AVOIDED_TOPICS.get(word, ()) for word in [*wishes.get("avoid", []), *resting]))
 
     @staticmethod
     def owns(prompt: str) -> bool:
@@ -637,13 +675,12 @@ class Proactive:
         if held_back(wishes, past, now) if signal != "_startup" else not wishes.get("greeting", True):
             return SILENT
         closing = past.manners() + (AVOID_RULE.format(avoid="、".join(avoid)) if avoid else "")
-        resting = [word for word, hours in wishes.get("less", {}).items() if not all(self.state.due(user_id, name, timedelta(hours=hours), now) for name in AVOIDED_TOPICS[word])]
-        avoided = set().union(*(AVOIDED_TOPICS.get(word, ()) for word in [*avoid, *resting]))
+        avoided = self.avoided(wishes, user_id, now)
         values = {
             "current_time": describe_time(now),
             "elapsed_line": f"利用者が最後に話したのは {describe_time(past.last_user_at)} で、それから{describe_elapsed(now - past.last_user_at)}が経っている。" if past.last_user_at else "",
             "presence_line": presence_line(params.get("present"), params.get("absent"), welcomed),
-            "wanted": TALK_WANTED_NEWS if "豆知識" in [*avoid, *resting] else TALK_WANTED,
+            "wanted": TALK_WANTED_NEWS if "proactive_doing" in avoided else TALK_WANTED,
             # 調べる前の一言の例。迎えないときにも「おかえり」の入った例を見せると、それをまねて迎える。
             "opening": "おかえり。" if params.get("present", ARRIVED_WITHIN_SECONDS) < ARRIVED_WITHIN_SECONDS and not welcomed else "",
         }
@@ -666,6 +703,14 @@ class Proactive:
         random.shuffle(names)
         names.sort(key=lambda name: name == last)
         chosen = await self.choose(names, user_id, past, activity_of(arguments), now, values["opening"])
+        if not chosen:
+            # 立っているだけの合図で、していた行動の話ができず、ほかの話題も空ける時間の途中の場合。何の日は、同じ日を 2 回話さない。それも
+            # 無ければ、前に話した物事の、別の事実を話す。
+            for name in ("proactive_day", "proactive_talk"):
+                if name not in avoided and (facts := await self.material(name, user_id, past, "", now, values["opening"], again=True)):
+                    chosen = name, facts
+                    self.state.use(user_id, name, now)
+                    break
         if not chosen:
             logger.info("proactive: 話せる話題が無いので話さない")
             return SILENT
