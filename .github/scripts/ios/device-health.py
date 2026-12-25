@@ -738,12 +738,15 @@ def wake(path, backend):
             raise RuntimeError("続けて失敗しているので、この回は集計しない")
         result = collect(backend)
     except Exception as e:
+        expired = time.monotonic() >= deadline
         # backend_state は git を実行する。期限を残すと、期限切れのあとに例外で終わり、バックエンドの障害を知らせられない。
         deadline = None
         # Sentry か GitHub が使えない間も、バックエンドの障害は知らせる。
         down, startup = backend_state(backend)
         current = ["broken backend"] * bool(down) + [f"startup {startup}"] * bool(startup) + [lost_sight] * bool(lost_sight)
-        text = f"集計できなかった（続けて {failures} 回目）: {type(e).__name__}: {e}"
+        # 期限で止めた外部コマンドの失敗は、呼び出し元の例外（App Store Connect を読めない、など）になるので、相手の障害と区別できるようにする。
+        cut = f"期限の {WAKE_SECONDS} 秒を過ぎて打ち切った。次のエラーは、打ち切りで起きたことがある。" if expired else ""
+        text = f"集計できなかった（続けて {failures} 回目）: {cut}{type(e).__name__}: {e}"
         text += f"\n{down}" if down else ""
         text += "\n" + STARTUP.format(startup) if startup else ""
         text += "\n実機の結果を見張れていない。report を実行して原因を直す" if lost_sight else ""
