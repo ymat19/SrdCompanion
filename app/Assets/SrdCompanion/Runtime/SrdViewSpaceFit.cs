@@ -3,6 +3,7 @@ using System.Linq;
 using SRD.Core;
 using UnityEngine;
 using UnityEngine.Animations;
+using VRM;
 
 namespace SrdCompanion
 {
@@ -1442,6 +1443,14 @@ namespace SrdCompanion
             var (position, rotation, rootMotion) = (root.position, root.rotation, animator.applyRootMotion);
             var head = animator.GetBoneTransform(HumanBodyBones.Head);
             var hands = new[] { animator.GetBoneTransform(HumanBodyBones.LeftHand), animator.GetBoneTransform(HumanBodyBones.RightHand) };
+            // 体の左右の端に、揺れ骨（VRMSpringBone）の付く頂点は数えない。ビルド時には揺れ骨が動かず、前かがみの姿勢でエプロンが真横に突き出したまま
+            // 数えられ、実行時（下に垂れる）の体が画面の中央からずれる。
+            var sway = new HashSet<Transform>(body ? avatarObject.GetComponentsInChildren<VRMSpringBone>(true).SelectMany(b => b.RootBones).Where(b => b != null).SelectMany(b => b.GetComponentsInChildren<Transform>()) : Enumerable.Empty<Transform>());
+            var still = !body ? null : avatarObject.GetComponentsInChildren<SkinnedMeshRenderer>().Where(r => r.sharedMesh != null).ToDictionary(r => r, r =>
+            {
+                var bones = r.bones;
+                return r.sharedMesh.boneWeights.Select((w, i) => (w, i)).Where(p => !sway.Contains(bones[p.w.boneIndex0])).Select(p => p.i).ToArray();
+            });
             var (facePoints, handPoints, shoePoints, bodyPoints) = (new List<Vector3>(), new List<Vector3>(), new List<Vector3>(), new List<Vector3>());
             root.SetPositionAndRotation(placed.position, placed.rotation);
             animator.applyRootMotion = false;
@@ -1461,7 +1470,7 @@ namespace SrdCompanion
                             shoePoints.AddRange(Outermost(shoes.SelectMany(s => BakedVertices(s.gameObject, origin)).SelectMany(v => v).Select(v => v + Vector3.down * drop).ToArray()));
                         if (!body) continue;
                         var (left, right) = (Vector3.positiveInfinity, Vector3.negativeInfinity);
-                        foreach (var vertices in BakedVertices(avatarObject, origin))
+                        foreach (var vertices in BakedVertices(avatarObject, origin, still))
                             foreach (var v in vertices)
                             {
                                 if (v.x < left.x) left = v;
@@ -1514,7 +1523,7 @@ namespace SrdCompanion
         }
 
         // いまの姿勢の頂点（space の座標）を、メッシュごとに返す。AvatarProfile が隠したもの（ツノや羽）は数えない。
-        static IEnumerable<Vector3[]> BakedVertices(GameObject avatarObject, Transform space)
+        static IEnumerable<Vector3[]> BakedVertices(GameObject avatarObject, Transform space, Dictionary<SkinnedMeshRenderer, int[]> only = null)
         {
             var mesh = new Mesh();
             try
@@ -1525,6 +1534,7 @@ namespace SrdCompanion
                     renderer.BakeMesh(mesh, true);
                     var toWorld = renderer.transform.localToWorldMatrix;
                     var vertices = mesh.vertices;
+                    if (only != null) vertices = System.Array.ConvertAll(only[renderer], i => vertices[i]);
                     for (var i = 0; i < vertices.Length; i++) vertices[i] = toWorld.MultiplyPoint3x4(vertices[i]);
                     space.InverseTransformPoints(vertices);
                     yield return vertices;
