@@ -2039,7 +2039,9 @@ namespace SrdCompanion.Editor
         static DanceStage AddDanceStage(AvatarDance dance, RoomChange roomChange)
         {
             // 端に向かって透けるメッシュ。頂点の透明度で描くので、テクスチャは要らない。
-            Mesh Soft(string name, int columns, int rows, Func<float, float, (Vector3 position, float alpha)> at)
+            // paint は、アセットを作る前に、メッシュに模様を付ける。作ったあとに付けると、同じプロセスの 2 回目のビルドで、SetDirty を呼んでも
+            // ディスクに保存されなかった。
+            Mesh Soft(string name, int columns, int rows, Func<float, float, (Vector3 position, float alpha)> at, Action<Mesh> paint = null)
             {
                 var points = Enumerable.Range(0, (columns + 1) * (rows + 1)).Select(i => at((float)(i % (columns + 1)) / columns, (float)(i / (columns + 1)) / rows)).ToArray();
                 var mesh = new Mesh { name = name };
@@ -2047,6 +2049,7 @@ namespace SrdCompanion.Editor
                 mesh.SetColors(points.Select(p => new Color(1f, 1f, 1f, p.alpha)).ToArray());
                 mesh.SetTriangles(Enumerable.Range(0, columns * rows).Select(i => i / columns * (columns + 1) + i % columns)
                     .SelectMany(i => new[] { i, i + columns + 1, i + 1, i + 1, i + columns + 1, i + columns + 2 }).ToArray(), 0);
+                paint?.Invoke(mesh);
                 AssetDatabase.CreateAsset(mesh, $"{GeneratedDirectory}/Dance{name}.asset");
                 return mesh;
             }
@@ -2112,10 +2115,11 @@ namespace SrdCompanion.Editor
             var circle = Add("DanceCircle", Quad(), emblem, new Vector3(0f, 0.0165f, 0f), Quaternion.Euler(90f, 0f, 0f), Vector3.one * 0.92f);
             // 部屋の家具と窓を隠す、LED パネルの壁（Gatebox の DigitalFigureBox のライブの画面と同じ）。点の並びと光の帯だけなので、テクスチャは 1 点分で足りる。
             const float WallWidth = 3.6f, WallHeight = 2.7f, DotPitch = 0.028f;
-            var wallMesh = Soft("Wall", 48, 32, (u, v) => (new Vector3((u - 0.5f) * WallWidth, v * WallHeight, 0f), 1f));
-            wallMesh.SetUVs(0, wallMesh.vertices.Select(p => new Vector2(p.x, p.y) / DotPitch).ToArray());
-            wallMesh.SetColors(wallMesh.vertices.Select(p => WallColor(p.x / WallWidth, p.y / WallHeight)).ToArray());
-            EditorUtility.SetDirty(wallMesh);
+            var wallMesh = Soft("Wall", 48, 32, (u, v) => (new Vector3((u - 0.5f) * WallWidth, v * WallHeight, 0f), 1f), mesh =>
+            {
+                mesh.SetUVs(0, mesh.vertices.Select(p => new Vector2(p.x, p.y) / DotPitch).ToArray());
+                mesh.SetColors(mesh.vertices.Select(p => WallColor(p.x / WallWidth, p.y / WallHeight)).ToArray());
+            });
             var panel = Glow("Wall", Color.white, Dots());
             var wall = Add("DanceWall", wallMesh, panel, new Vector3(0f, 0f, WallDepth), Quaternion.identity, Vector3.one);
             // prefab は、このプロジェクトに無いスクリプト（PropActivator）と照明を含むので、紙吹雪の ParticleSystem だけを使う。
