@@ -755,6 +755,11 @@ namespace SrdCompanion.Editor
             })).ToArray();
         }
 
+        // 雨の描画順（霧、雨粒、水滴の順に重ねる）。半透明の既定の順（Transparent）にしないのは、あとから描くと、フェードしているベッド
+        // （AttachFades）の範囲を、雨が塗るため。空の板と壁のあと、ベッドの前に描く。
+        const int MistQueue = (int)UnityEngine.Rendering.RenderQueue.GeometryLast - 2;
+        const int DropQueue = MistQueue + 1, BeadQueue = MistQueue + 2;
+
         // 窓の外の雨。窓の壁の外側と空の板の間に、雨粒と、空を曇らせる霧の板を置き、窓の壁の外側の面に、ガラスに付く水滴と流れ落ちる水滴を置く。
         // 値は寝室の座標（m）。
         static void AddWindowRain(RoomFaces room, Transform cabin, float centerX, float outerZ, float width)
@@ -764,7 +769,7 @@ namespace SrdCompanion.Editor
             root.SetParent(cabin, false);
             root.localPosition = new Vector3(centerX, 0f, outerZ);
             // 空の色と重ねるので、頂点の色と透明度を使う Sprites/Default で描く。ELF-MN1 の部屋では、ClipAtFront が差し替える。
-            var mistMaterial = new Material(Shader.Find("Sprites/Default"));
+            var mistMaterial = new Material(Shader.Find("Sprites/Default")) { renderQueue = MistQueue };
             AssetDatabase.CreateAsset(mistMaterial, $"{GeneratedDirectory}/WindowMist{warmCount}.mat");
             // 雨粒の筋の、端へ向かって薄くなる絵。
             const int StreakSize = 32;
@@ -773,7 +778,7 @@ namespace SrdCompanion.Editor
             streak.SetPixels(Enumerable.Range(0, StreakSize * StreakSize).Select(i => new Color(1f, 1f, 1f, Soft(i % StreakSize) * Soft(i / StreakSize))).ToArray());
             streak.Apply();
             AssetDatabase.CreateAsset(streak, $"{GeneratedDirectory}/WindowRain{warmCount}.asset");
-            var dropMaterial = new Material(Shader.Find("Sprites/Default")) { mainTexture = streak };
+            var dropMaterial = new Material(Shader.Find("Sprites/Default")) { mainTexture = streak, renderQueue = DropQueue };
             AssetDatabase.CreateAsset(dropMaterial, $"{GeneratedDirectory}/WindowRain{warmCount}.mat");
             var mistMesh = new Mesh { name = "WindowMist" };
             mistMesh.SetVertices(new[] { new Vector3(-15f, -9f), new Vector3(-15f, 11f), new Vector3(15f, 11f), new Vector3(15f, -9f) });
@@ -889,7 +894,7 @@ namespace SrdCompanion.Editor
             }
             texture.Apply();
             AssetDatabase.CreateAsset(texture, $"{GeneratedDirectory}/WindowBead{warmCount}.asset");
-            var material = new Material(Shader.Find("Sprites/Default")) { mainTexture = texture };
+            var material = new Material(Shader.Find("Sprites/Default")) { mainTexture = texture, renderQueue = BeadQueue };
             AssetDatabase.CreateAsset(material, $"{GeneratedDirectory}/WindowBead{warmCount}.mat");
             return material;
         }
