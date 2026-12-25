@@ -178,6 +178,8 @@ namespace SrdCompanion
             DrawAvatarAfterBed(fading && isActiveAndEnabled);
         }
 
+        public bool BedFading => raised != null;
+
         void DrawAvatarAfterBed(bool on)
         {
             if (on == (raised != null)) return;

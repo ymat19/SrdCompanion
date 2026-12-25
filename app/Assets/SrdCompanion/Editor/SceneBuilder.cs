@@ -1270,6 +1270,8 @@ namespace SrdCompanion.Editor
             var skies = SkyNames.Select(n => AssetDatabase.LoadAssetAtPath<Material>($"{SkyDirectory}{n}/CloudyCrown_{n.Substring(3)}.mat")
                 ?? throw new InvalidOperationException($"空のマテリアル {n} を読めない")).ToArray();
             Debug.Log($"[SceneBuilder] 空を背景にするカメラ {skyboxes.Length} 台（欠け {skyboxes.Count(k => k == null)}）: {string.Join("、", skyboxes.Where(k => k != null).Select(k => k.name))}");
+            var rooms = UnityEngine.Object.FindObjectsByType<RoomFaces>(FindObjectsInactive.Include, FindObjectsSortMode.None);
+            foreach (var skybox in skyboxes) Set(skybox.gameObject.AddComponent<SkyBeforeBed>(), ("rooms", rooms));
             var timeOfDay = sun.gameObject.AddComponent<TimeOfDayLight>();
             Set(timeOfDay, ("sun", sun), ("skyboxes", skyboxes), ("skies", skies), ("screen", UnityEngine.Object.FindFirstObjectByType<CompanionScreen>(FindObjectsInactive.Include) ?? throw new InvalidOperationException("CompanionScreen が無い")));
             UnityEventTools.AddPersistentListener(UnityEngine.Object.FindFirstObjectByType<AvatarBootstrap>().AvatarReady, timeOfDay.SetupAvatar);
