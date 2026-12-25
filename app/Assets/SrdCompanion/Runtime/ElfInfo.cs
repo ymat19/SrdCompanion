@@ -157,11 +157,14 @@ namespace SrdCompanion
             var next = Mathf.MoveTowards(clockAlpha, routine.Dancing ? 0f : 1f, Time.deltaTime / FadeSeconds);
             if (next == clockAlpha) return;
             clockAlpha = next;
-            foreach (var label in new[] { date, time, timerCycle, timerLeft, timerPhase }) label.alpha = clockAlpha;
+            foreach (var label in new[] { date, time, timerCycle, timerLeft, timerPhase, timerTodo }) label.alpha = clockAlpha;
+            timerTodoPill.color = TodoPillColor;
             timerColor ??= new MaterialPropertyBlock();
             timerColor.SetColor("_Color", new Color(1f, 1f, 1f, clockAlpha));
             foreach (var shape in new[] { timerDisc, timerTrack, timerRing }) shape.GetComponent<MeshRenderer>().SetPropertyBlock(timerColor);
         }
+
+        Color TodoPillColor => new Color(PillColor.r, PillColor.g, PillColor.b, PillColor.a * clockAlpha);
 
         void UpdateClock()
         {
@@ -201,7 +204,7 @@ namespace SrdCompanion
             timerTodo.ForceMeshUpdate();
             var bounds = timerTodo.textBounds;
             timerTodoPill.enabled = todo != "";
-            timerTodoPill.color = PillColor;
+            timerTodoPill.color = TodoPillColor;
             timerTodoPill.size = new Vector2(bounds.size.x + TodoMarginX * 2f, bounds.size.y + TodoMarginY * 2f);
             timerTodoPill.transform.localPosition = timerTodo.transform.localPosition + bounds.center;
         }
