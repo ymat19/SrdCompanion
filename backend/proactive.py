@@ -553,6 +553,15 @@ class Stock:
             await asyncio.sleep(STOCK_INTERVAL_SEC)
 
 
+def held_back(wishes: dict, past: Past, now: datetime) -> bool:
+    """利用者の頼みで、いまは話さないか。"""
+    interval = timedelta(minutes=wishes.get("interval_minutes", 0))
+    if not wishes.get("quiet") and not (past.spoke_at and now - past.spoke_at < interval):
+        return False
+    logger.info("proactive: 利用者の頼みで話さない（%s）", "静かにする" if wishes.get("quiet") else "回数")
+    return True
+
+
 class Proactive:
     def __init__(self, db_path: str, reminders, wishes) -> None:
         self.db_path = db_path
@@ -604,6 +613,11 @@ class Proactive:
                     return name, values
         return None
 
+    async def speaks(self, user_id: str) -> bool:
+        now = datetime.now(JST)
+        past = await asyncio.to_thread(Past, self.db_path, user_id, now, [])
+        return not held_back(await self.wishes(), past, now)
+
     @staticmethod
     def owns(prompt: str) -> bool:
         """prompt() が作った文か。どのテンプレートも、最初の行は埋める値の無い固定の文である。"""
@@ -617,10 +631,8 @@ class Proactive:
         params = {k: int(v) for k, v in re.findall(r"(\w+)=(\d+)", arguments)}
         wishes = await self.wishes()
         quiet, avoid = wishes.get("quiet"), wishes.get("avoid", [])
-        interval = timedelta(minutes=wishes.get("interval_minutes", 0))
         # 開いた直後のあいさつは、利用者がアプリを開いたことへの返事なので、静かにする頼みがあっても 1 文だけ返す。
-        if signal != "_startup" and (quiet or past.spoke_at and now - past.spoke_at < interval):
-            logger.info("proactive: 利用者の頼みで話さない（%s）", "静かにする" if quiet else "回数")
+        if signal != "_startup" and held_back(wishes, past, now):
             return SILENT
         closing = past.manners() + (AVOID_RULE.format(avoid="、".join(avoid)) if avoid else "")
         avoided = set().union(*(AVOIDED_TOPICS.get(word, ()) for word in avoid))

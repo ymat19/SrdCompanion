@@ -488,6 +488,12 @@ async def get_reminders() -> list[dict]:
     return await from_relay("/reminders")
 
 
+@app.get("/proactive", dependencies=[Depends(require_app_token)])
+async def get_proactive(user_id: str) -> dict:
+    # 合図を送ると、返事が無言でも、アバターは行動をやめて立つ。アプリは、送る前にこれを確かめる。
+    return {"speaks": await proactive.speaks(user_id)}
+
+
 @app.get("/work", dependencies=[Depends(require_app_token)])
 async def get_work() -> dict:
     return await from_relay("/work")

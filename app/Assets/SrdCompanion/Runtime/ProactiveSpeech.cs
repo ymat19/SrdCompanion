@@ -1,8 +1,12 @@
 using System;
 using ChatdollKit;
 using ChatdollKit.Dialog;
+using ChatdollKit.LLM.AIAvatarKit;
+using Cysharp.Threading.Tasks;
+using Newtonsoft.Json.Linq;
 using SRD.Core;
 using UnityEngine;
+using UnityEngine.Networking;
 
 namespace SrdCompanion
 {
@@ -242,6 +246,33 @@ namespace SrdCompanion
             aiAvatar.GetComponent<ConversationContextStore>().SendSignal(signal);
         }
 
+        // 「そっとしておいて」「回数を減らして」と頼まれている間は、合図を送らない。送ると、返事が無言でも、行動をやめて立つ。
+        async UniTaskVoid SpeakIfAllowedAsync(string signal)
+        {
+            try
+            {
+                var service = aiAvatar.GetComponent<AIAvatarKitService>();
+                using var request = UnityWebRequest.Get($"{service.BaseUrl.TrimEnd('/')}/proactive?user_id={UnityWebRequest.EscapeURL(service.User)}");
+                request.SetRequestHeader("Authorization", $"Bearer {service.ApiKey}");
+                request.timeout = 5;
+                await request.SendWebRequest();
+                if (JObject.Parse(request.downloadHandler.text).Value<bool>("speaks") == false)
+                {
+                    Debug.Log("[ProactiveSpeech] 利用者の頼みで、合図を送らない");
+                    return;
+                }
+            }
+            catch (Exception e)
+            {
+                // 頼みは、バックエンドが合図を受けたときにも守るので、確認できなくても送る。
+                Debug.LogWarning($"[ProactiveSpeech] 話してよいかを確認できなかったので、合図を送る: {e.Message}");
+            }
+            // 確認している間に、会話か集中が始まっていたら送らない。
+            var now = Time.unscaledTime;
+            if (this == null || dialogProcessor.Status != DialogProcessor.DialogStatus.Idling || now - lastPartial < 3f || (routine != null && routine.Focusing)) return;
+            Speak(signal + PresenceSuffix(now, connectedNow));
+        }
+
         void Update()
         {
             var now = Time.unscaledTime;
@@ -319,7 +350,7 @@ namespace SrdCompanion
                 Debug.Log($"[ProactiveSpeech] 長い間隔が来たので、合図を送る（予定 {nextLong:HH:mm:ss}、現在 {clock:HH:mm:ss}。人の状態「{PresenceSuffix(now, connected).Trim()}」）");
                 ArmLong();
                 idleSince = now;
-                Speak(LongSignal + PresenceSuffix(now, connected));
+                SpeakIfAllowedAsync(LongSignal).Forget();
                 return;
             }
             if (now - idleSince < interval) return;
@@ -329,7 +360,7 @@ namespace SrdCompanion
             interval = UnityEngine.Random.Range(intervalMin, intervalMax);
             if (now - lastUserSpeech >= sleepAfter) return;
             Debug.Log($"[ProactiveSpeech] 無音が続いたので、合図を送る（最後の発話から {now - lastUserSpeech:F0} 秒。次の間隔 {interval:F0} 秒。人の状態「{PresenceSuffix(now, connected).Trim()}」）");
-            Speak(Signal + PresenceSuffix(now, connected));
+            SpeakIfAllowedAsync(Signal).Forget();
         }
     }
 }
