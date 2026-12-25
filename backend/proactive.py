@@ -43,7 +43,7 @@ def read(name: str) -> str:
     return (Path(__file__).parent / f"{name}.md").read_text().strip()
 
 
-# 自発的な発話に共通の決まりは、character.md の「自分から話すとき」に書く。合図のたびに渡すと、キャッシュが効かず、使うトークンが増える。
+# 自発的な発話に共通の決まりは、character_aside.md に書く。合図のたびに渡すと、キャッシュが効かず、使うトークンが増える。
 # 自発的な発話は、返事が要らない内容で完結させる（オーナーの「私に何か問いかけるようなせりふをやめさせろ」。Item 79）。応答を求めてよいのは、
 # 長い間放置されたときの合図（proactive_long.md）だけなので、それ以外の自発的な発話のプロンプトの末尾に付ける。
 SELF_CONTAINED_RULE = "\n" + read("proactive_self_contained")

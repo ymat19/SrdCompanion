@@ -323,6 +323,9 @@ class Asides:
 
 
 asides = Asides(ASIDES_STATE)
+# character.md に書くと、ポモドーロ、やること、リマインダーの合図でも「利用者が知らなかったことを、必ず 1 つ入れる」に従い、関係の無い
+# 豆知識を話す（2026-12-25 の再生で、項目の無い合図 10 件中 7 件）。自発的な発話を作るセッションにだけ渡す。
+ASIDE_INSTRUCTIONS = (Path(__file__).parent / "character_aside.md").read_text().strip()
 
 
 # Claude は、ツールを使ったあとの文に、ツールの呼び出しの閉じタグ（</parameter>）や </br> を書くことがある（2026-12-25 の計測では、
@@ -410,7 +413,7 @@ async def connect(system: str, model: str, resume: str | None = None, persist: b
         # transcript に保存し、resume しても保存したものを送るので、character.md を変更しても、変更前に始めた会話では
         # Claude に渡らない（Item 64 の research）。
         # 記憶の説明は、要求の system（Conversations と Pool が、プロセスを使い回すかの比較に使う）を変えずに、ここで足す。
-        system_prompt={"type": "custom", "prompt": f"{system}\n\n{MEMORY_INSTRUCTIONS}", "snapshot": False},
+        system_prompt={"type": "custom", "prompt": "\n\n".join([system, *([ASIDE_INSTRUCTIONS] if aside else []), MEMORY_INSTRUCTIONS]), "snapshot": False},
         model=model,
         setting_sources=[],
         strict_mcp_config=True,
