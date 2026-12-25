@@ -148,7 +148,7 @@ namespace SrdCompanion
             foreach (var room in FindObjectsByType<RoomFaces>(FindObjectsInactive.Include, FindObjectsSortMode.None))
             {
                 room.SetTint(tint, sun.color * sun.intensity);
-                room.SetLamp(lamp, Mathf.Lerp(1f, RainDaylight, overcast));
+                room.SetLamp(lamp, Mathf.Lerp(1f, RainDaylight, overcast) * (1f - stage), Mathf.Max(lamp, stage));
                 room.SetSky(sky);
             }
             if (rain != rainTarget || stage != stageTarget) return;

@@ -59,11 +59,11 @@ namespace SrdCompanion
             Emit(runs, RunsPerSecond);
             if (visible <= 0f) return;
             // 弱い雨でも曇らせるので、霧は、雨の量より先に濃くする。
-            Paint(mist, Color.Lerp(DayMist, NightMist, room.LampLevel), MistAlpha * Mathf.Clamp01(amount / 0.45f) * room.WallAlpha);
-            var drop = Color.Lerp(DayDrop, NightDrop, room.LampLevel);
+            Paint(mist, Color.Lerp(DayMist, NightMist, room.NightLevel), MistAlpha * Mathf.Clamp01(amount / 0.45f) * room.WallAlpha);
+            var drop = Color.Lerp(DayDrop, NightDrop, room.NightLevel);
             Paint(dropRenderer, drop, drop.a * room.WallAlpha);
             // 雨がやむときは、水滴を、空が晴れるのに合わせて薄くする。
-            var bead = Color.Lerp(DayBead, NightBead, room.LampLevel);
+            var bead = Color.Lerp(DayBead, NightBead, room.NightLevel);
             var beadAlpha = bead.a * Mathf.Clamp01(amount / 0.45f) * room.WallAlpha;
             Paint(beadRenderer, bead, beadAlpha);
             Paint(runRenderer, bead, beadAlpha);
