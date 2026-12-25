@@ -183,7 +183,7 @@ namespace SrdCompanion.Editor
             Set(danceArms, ("dance", dance));
             UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, danceArms.Setup);
             var danceCloth = avatar.AddComponent<DanceCloth>();
-            Set(danceCloth, ("profile", settings.Profile), ("dance", dance), ("body", danceArms));
+            Set(danceCloth, ("profile", settings.Profile), ("dance", dance), ("body", danceArms), ("activity", activity));
             UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, danceCloth.Setup);
             UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, AddDanceStage(dance, roomChange).Setup);
             Set(screen, ("fit", fit), ("displaySwitch", srdSwitch), ("service", avatar.GetComponent<AIAvatarKitService>()));

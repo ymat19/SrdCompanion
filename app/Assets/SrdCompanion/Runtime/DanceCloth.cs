@@ -5,7 +5,7 @@ using VRM;
 
 namespace SrdCompanion
 {
-    // 踊る間、服が裂けて見えないように、揺れ骨の動きを直す。上着の裾は、列をとなりの列とそろえる。VRMSpringBone は列ごとに独立して計算し、列どうしをつなぐ設定が無いので
+    // 踊る間と、ベッドで横になる間、服が裂けたり、肌が服の外へ出たりしないように、揺れ骨の動きを直す。上着の裾は、列をとなりの列とそろえる。VRMSpringBone は列ごとに独立して計算し、列どうしをつなぐ設定が無いので
     // （UniVRM の VRMSpringBone の設定は、硬さ、重力、減衰、当たり判定だけ）、速い動きでは列が離れて、裾が裂ける。
     // 揺れ骨（11000）が決めた回転を、そのフレームの表示だけ直す。揺れ骨は毎フレーム元の向きから計算し直すので、結果は次のフレームに残らない。
     [DefaultExecutionOrder(11002)]
@@ -20,12 +20,16 @@ namespace SrdCompanion
         // 胸と腰の揺れ骨の、元の向きからの角度（度）の上限。胸は、交差した腕に押されると 7〜10 cm 動いて、キャミソールが伸びる。腰は、踊る速さで
         // 振れて、上着を突き抜ける。
         const float SoftLimit = 18f;
+        // ベッドで横になる間の、同じ角度の上限。左を下にして寝るので、左の胸が左腕に下から押されて 50 度ほど曲がり、肌が服の外へ出る。
+        // SoftLimit を使わないのは、胸が元の向きに近いほど、下にある左腕が服の手前に出て見えるため。
+        const float LyingLimit = 40f;
         // 上着の裾の、元の向きからの角度（度）の上限。回る踊りでは、前の端の列が真横まで振れて、裾の角が突き出す。
         const float HemLimit = 35f;
 
         [SerializeField] TextAsset profile;
         [SerializeField] AvatarDance dance;
         [SerializeField] DanceArms body;
+        [SerializeField] AvatarActivity activity;
 
         sealed class Joint
         {
@@ -87,11 +91,11 @@ namespace SrdCompanion
 
         void LateUpdate()
         {
+            var lying = 0f;
+            foreach (var (a, weight) in activity.Weights) if (a.lying) lying += weight;
+            if (lying > 0f) LimitSoft(LyingLimit, lying);
             if (!dance.Moving) return;
-            foreach (var (bone, rest) in soft)
-            {
-                bone.localRotation = Quaternion.Slerp(bone.localRotation, Limit(rest, bone.localRotation, SoftLimit), dance.Share);
-            }
+            LimitSoft(SoftLimit, dance.Share);
             Physics.SyncTransforms();
             foreach (var hem in hems)
             {
@@ -102,6 +106,12 @@ namespace SrdCompanion
                     KeepOutOfBody(hem.Columns);
                 }
             }
+        }
+
+        void LimitSoft(float limit, float share)
+        {
+            foreach (var (bone, rest) in soft)
+                bone.localRotation = Quaternion.Slerp(bone.localRotation, Limit(rest, bone.localRotation, limit), share);
         }
 
         // rest からの角度を、limit に近づくように縮める。
