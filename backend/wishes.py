@@ -259,8 +259,8 @@ SAID_EVENT_END = re.compile(rf"(?<!\d){SAID_START}(?:ごろ|頃|くらい|ぐら
 SAID_IN_THREE_DAYS = re.compile("しあさって|明々後日|明明後日")
 SAID_PAST_RANGE = re.compile(rf"(?:昨日の?)?{SAID_PART}から[、\s]*{SAID_CLOCK}まで[^、。]{{0,8}}?(?:た(?:から|の|ん|し|けど)|てて?疲)")
 SAID_DATED = re.compile(rf"(?<!\d)(?:{SAID_DAY}[のは、]?)?(?:{SAID_PART}の?)?(?:{SAID_CLOCK}|正午)(?!間)")
-# 「疲れたから 9 時まで」の「から」は、理由である。
-SAID_UNKNOWN_START = re.compile(rf"(?<!いま)(?<!今)(?<!これ)(?<!さっき)(?<![るたいだ])から[、\s]*{SAID_CLOCK}(?:ごろ|頃|くらい|ぐらい)?まで\Z")
+# 「疲れたから 9 時まで」「仕込むから 7 時まで」の「から」は、理由である。
+SAID_UNKNOWN_START = re.compile(rf"(?<!いま)(?<!今)(?<!これ)(?<!さっき)(?<![うくぐすつぬぶむるたいだ])から[、\s]*{SAID_CLOCK}(?:ごろ|頃|くらい|ぐらい)?まで\Z")
 SAID_EVERY = re.compile("毎|いつも|ずっと|平日|普段|ふだん")
 SAID_EVERY_DAY = re.compile("毎|いつも|平日|普段|ふだん")
 SAID_TOMORROW = re.compile("(?:明日|あした)(?:の.{0,6}(?:\\d|朝|昼|夕方|夜)|は.{0,3}(?:一日|1日|ずっと|静か))")
