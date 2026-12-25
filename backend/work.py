@@ -127,6 +127,8 @@ def start_or_add(title: str) -> dict:
 
 def _finish(data: dict, todo: dict) -> None:
     todo["done_at"] = int(time.time())
+    # 間違えて終えた項目を戻したとき（reopen）に、残りの集中もこの項目に付ける。
+    todo["was_current"] = data["current"] == todo["id"]
     _leave(data, todo)
 
 
@@ -163,6 +165,9 @@ def reopen(todo_id: str) -> bool:
         todo = next((t for t in data["todos"] if t["id"] == todo_id), None)
         if todo and not is_open(todo):
             todo["done_at"] = None
+            # 終えたあとに別の項目を選んでいたら、そちらを続ける。
+            if todo.pop("was_current", False) and data["current"] is None:
+                data["current"] = todo_id
             save(data)
             logger.info("todo: reopened %s", todo_id)
     return todo is not None
