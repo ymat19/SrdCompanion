@@ -28,7 +28,7 @@ namespace SrdCompanion
         // 寝るアクティビティの間だけ出すベッド（AvatarPlacement.ShowBed）。立つ場所の窓の前には、アバターがいるので常設しない。
         [SerializeField] Transform sleepBed;
         [SerializeField] MeshCollider blanketSurface;
-        // ベッドと同じ形で、色を描かずにデプスだけを、奥の壁の面まで戻す Renderer（SetBedPresence）。
+        // ベッドと同じ形で、色を描かずにデプスだけを、奥の壁のすぐ奥まで戻す Renderer（SetBedPresence）。
         [SerializeField] Renderer[] bedDepthResets;
         // 出したベッドの範囲に入るとき、ベッドを片づけるまでよける家具と、その移動量（cabin の座標、m）。
         [SerializeField] Transform[] bedYields;
@@ -162,7 +162,7 @@ namespace SrdCompanion
 
         // 立つ位置はベッドの範囲の中にあるので、半透明のベッドをアバターのあとに重ねると、脚が透けて見える。消す時間と出す時間を縮めて
         // 避けると、ベッドの無い所に座る時間ができた。そのため、フェードの間は、部屋、ベッド、アバターの順に描く。
-        // ベッドは、内側の面が透けないようにデプスを書くので、アバターを描く前に、ベッドの範囲のデプスを、奥の壁まで戻す。
+        // ベッドは、内側の面が透けないようにデプスを書くので、アバターを描く前に、ベッドの範囲のデプスを、奥の壁のすぐ奥まで戻す。
         const int AvatarSortingOrder = 10;
         Transform avatar;
         Renderer[] raised;
@@ -170,6 +170,9 @@ namespace SrdCompanion
         public void SetAvatar(Transform value) => avatar = value;
 
         static readonly int BackWallPlane = Shader.PropertyToID("_SrdBackWall");
+        // デプスを戻す面を、壁の部屋の側の面からこの距離（cabin の座標、m）だけ奥にする。部屋の側の面に重ねると、壁がフェードしている間
+        // （UpdateCutaway）、あとから描く半透明の壁が、ベッドの範囲だけ消える。壁の厚み（0.13 m）より奥、窓の水滴（0.15 m）より手前にする。
+        const float BedDepthBehindWall = 0.14f;
 
         void SetBedPresence(float value)
         {
@@ -180,7 +183,7 @@ namespace SrdCompanion
             var drawing = fading && isActiveAndEnabled;
             if (drawing)
             {
-                var wall = BackWall();
+                var wall = BackWall(BedDepthBehindWall);
                 Shader.SetGlobalVector(BackWallPlane, new Vector4(wall.normal.x, wall.normal.y, wall.normal.z, wall.distance));
             }
             DrawAvatarAfterBed(drawing);
@@ -377,8 +380,8 @@ namespace SrdCompanion
             if (floorBehind != null) floorBehind.enabled = wallAlpha < 1f;
         }
 
-        // 奥の壁の、部屋の側の面（世界の座標）。
-        Plane BackWall() => new(cabin.TransformDirection(Vector3.forward), cabin.TransformPoint(new Vector3(0f, 0f, Interior.WallZ)));
+        // 奥の壁の、部屋の側の面（世界の座標）を、behind（cabin の座標、m）だけ奥へずらした面。
+        Plane BackWall(float behind = 0f) => new(cabin.TransformDirection(Vector3.forward), cabin.TransformPoint(new Vector3(0f, 0f, Interior.WallZ - behind)));
 
         public void UpdateCutaway(Vector3 eye)
         {

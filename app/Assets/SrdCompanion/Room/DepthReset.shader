@@ -1,4 +1,4 @@
-// 色を描かずに、メッシュの範囲のデプスを、奥の壁の面まで戻す（RoomFaces.SetBedPresence）。Hidden/Internal-Colored を使わないのは、
+// 色を描かずに、メッシュの範囲のデプスを、奥の壁のすぐ奥まで戻す（RoomFaces.SetBedPresence）。Hidden/Internal-Colored を使わないのは、
 // メッシュの位置のデプスしか書けないため。最も遠い値にしないのは、壁の奥にあって後から描かれる雨と霧（WindowRain）が、メッシュの範囲を塗るため。
 Shader "SrdCompanion/DepthReset"
 {
@@ -31,7 +31,7 @@ Shader "SrdCompanion/DepthReset"
                 return o;
             }
 
-            // 奥の壁の面（世界の座標の平面。RoomFaces.SetBedPresence が設定する）。
+            // 奥の壁のすぐ奥の面（世界の座標の平面。RoomFaces.SetBedPresence が設定する）。
             float4 _SrdBackWall;
 
             float Fragment(Varyings i) : SV_Depth
