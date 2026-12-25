@@ -9,6 +9,7 @@ import os
 import re
 import tempfile
 import threading
+import unicodedata
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -111,22 +112,13 @@ def describe(data: dict) -> str:
 # いま返事をしている発言。relay が書く。
 said = ""
 SAID_NO_GREETING = re.compile(r"挨拶|あいさつ|開い|起動|(?:何|なに|一言|ひとこと|ひと言)も|完全|全部|いらない|要らない|声")
-SAID_START = re.compile(r"時(?:半|[0-9０-９一二三四五六七八九十]+分)?から.*(?:まで|間)")
-# 「明日は一日」「明日の朝から」のように、静かにし始める日を決める言葉。
-SAID_LATER = re.compile(r"一日|(?:朝|昼|夕方|夜|晩|明日|あした|曜|日|時|分|半)から")
-SAID_DAY = r"明日|あした|あす|明後日|あさって|翌日|翌朝|翌|[月火水木金土日]曜日?|日付|[0-9０-９一二三四五六七八九十]+日"
-SAID_MORNING, SAID_NOON = r"朝早く|朝|午前中?|未明|明け方|明けがた", r"お?昼過ぎ|お?昼"
-SAID_EVENING, SAID_NIGHT = r"夕方|夕べ|夕|午後", r"今夜|夜中|夜遅く|夜|今晩|晩|深夜"
-# 時刻のすぐ前に付いて、午前か午後か、どの日かを決める言葉。「明日の朝の 8 時」「夜は 9 時」のように、重ねても、助詞をはさんでもよい。
-SAID_TIME = re.compile(rf"(?P<which>(?:(?:{SAID_DAY}|{SAID_MORNING}|{SAID_NOON}|{SAID_EVENING}|{SAID_NIGHT})(?:の[^、。\s]{{1,8}}は)?[のはに、\s]*)*)"
-                       r"(?P<hour>[0-9０-９]{1,2}|[一二三四五六七八九十]{1,3}|零)\s*(?:時(?!間)|[:：][0-5０-５])")
-# 「明日は休みだから、9 時まで寝かせて」の 9 時は、起きる時刻である。
-SAID_SLEEP = re.compile(r"(?<!昼)寝|おやすみ|(?<!早)起き|起こ")
-# 「会議が 5 時までだから、静かにして」の 5 時は、静かにする終わりとは限らないので、「まで」のすぐあとに続く頼みだけに一致させる。
-SAID_UNTIL = re.compile(r"(?P<hour>[0-9０-９]{1,2}|[一二三四五六七八九十]{1,3}|零)\s*時(?P<minute>半|[0-9０-９]{1,2}分)?(?:ごろ|頃|くらい|ぐらい)?まで"
-                        r"(?:は|、|\s|ちょっと|少し|しばらく|ずっと|わたしに|私に|僕に|俺に)*(?:静か|話しかけ|黙っ|そっと|声(?:を|は)?かけ|(?:一人|ひとり)に|話さない)")
-TOMORROW = re.compile("明日|あした|あす")
-KANJI_HOURS = {text: hour for hour, text in enumerate("零 一 二 三 四 五 六 七 八 九 十 十一 十二 十三 十四 十五 十六 十七 十八 十九 二十 二十一 二十二 二十三 二十四".split())}
+# 時刻を添える発言。リマインダーの「5 時に起こして」には添えない。
+SAID_TIME = re.compile(r"(?:時|分|半|[:：][0-9]{2})\s*まで|時.{0,8}話して|静かに|静かで|しずかに|話しかけ|黙|そっと|邪魔")
+SAID_CLOCK = re.compile(r"(?<!\d)((2[0-4]|1\d|\d)\s*(?::([0-5]\d)|時(?!間)(?:(半)|\s*([0-5]?\d)\s*分)?))\s*(から|まで)?")
+# 日か時間帯が、すぐ前に付いた時刻。「次に来る時刻」を添えると、「朝の 7 時まで」を今夜の 19 時とすることがあるので、Claude に任せる。
+SAID_WHICH = re.compile(r"(?:朝|昼|夕方|夜|晩|夜中|深夜|午前|午後|明日|あした|明後日|あさって|翌日|曜日?|\d日)[のは、]?\s*\Z")
+KANJI_HOUR = re.compile("(?<![一二三四五六七八九十])(十[一二]?|[一二三四五六七八九])(?=時)")
+KANJI_HOURS = {text: str(hour) for hour, text in enumerate("一 二 三 四 五 六 七 八 九 十 十一 十二".split(), 1)}
 
 
 def clock(text: str, form: str) -> str:
@@ -136,92 +128,62 @@ def clock(text: str, form: str) -> str:
         raise ValueError(f"時刻「{text}」は、{'HH:MM' if form == TIME_FORMAT else 'YYYY-MM-DD HH:MM'} で書く。") from None
 
 
-def said_time(hour: int, now: datetime) -> tuple[int, bool, bool] | None:
-    """発言の中の、hour 時（12 時間の違いは問わない）。24 時間で表した時、午前か午後かが決まっているか、日を言われたかを返す。
+def clock_note() -> str:
+    """時刻を言う頼みに添える、いまの時刻と、言われた時刻が次に来る時刻。
 
-    発言のどこかに「明日」や「夜」があるだけで決まっているとみなすと、「明日早いから準備するね。5 時まで話しかけないで」を、翌朝の 5 時と
-    登録する。時刻のすぐ前の言葉だけを使う。
+    「明日」や「寝る」のような言葉から、コードが時刻を決めることはしない。その言葉が時刻のことか用事のことかは、発言の全体を読まないと決まらず、
+    言葉を足すたびに、別の発言で違う時刻を登録した（2026-12-25 の 3 回のレビュー）。いまの時刻だけを渡しても、Claude は 17 時の「7 時まで」を
+    翌朝の 7 時とする。
     """
-    times = [(int(text) if text.isdecimal() else KANJI_HOURS.get(text, -1), which) for which, text in SAID_TIME.findall(said)]
-    times = [(at, which) for at, which in times if at % 12 == hour % 12]
-    if not times:
-        return None
-    at, which = next((time for time in times if time[1]), times[-1])
-    day = bool(re.search(SAID_DAY, which))
-    if at == 0 or at > 12:
-        return at % 24, True, day
-    if re.search(f"{SAID_MORNING}|翌朝", which):
-        return at % 12, True, day
-    if re.search(SAID_NOON, which):
-        return at if at >= 10 else at + 12, True, day
-    if re.search(SAID_EVENING, which):
-        return at % 12 + 12, True, day
-    if re.search(SAID_NIGHT, which):
-        return at % 12 + (12 if 6 <= at < 12 else 0), True, day
-    if SAID_SLEEP.search(said) and (now.hour >= 18 or now.hour < 5):
-        return at % 12, True, day
-    return hour, day, day
-
-
-def meant(time: str, after: datetime, now: datetime) -> str:
-    """「8 時まで」のように時刻を言われたとき、after のあとで、次に来るその時刻。午前か午後かを言われていなければ、先に来るほうにする。
-
-    Claude は、いまの時刻を知らない。16 時に「8 時まで」と聞いて、過ぎた今日の 8 時を渡し、13 時に「6 時からは話していい」と聞いて、翌朝の
-    6 時を渡す（いまの時刻を発言のたびに渡しても、10 件中 6 件）。エラーを返して選び直させると、返事が数秒遅れ、選び直す理由を英語で話す
-    ことがある（2026-12-25 のレビュー）。そのため、言われた数字だけを受け取り、日と、午前か午後かは、発言から決める。
-    """
-    only_time = len(time.strip()) <= 5
-    if not SAID_TIME.search(said) and (fixed := re.search("日付が変わ|正午", said)):
-        time = "12:00" if fixed.group() == "正午" else "00:00"
-        only_time = True
-    at = datetime.strptime(clock(time, TIME_FORMAT if only_time else FORMAT), TIME_FORMAT if only_time else FORMAT).replace(tzinfo=JST)
-    if only_time:
-        at = at.replace(year=now.year, month=now.month, day=now.day)
-        if re.search("明後日|あさって", said):
-            at += timedelta(days=2)
-    found = said_time(at.hour, now)
-    if not found:
-        # 「朝まで」や、「2 時から 1 時間だけ」の終わりのように、Claude が決めた時刻。あとのほうは、午前か午後かが分からない。
-        step = timedelta(hours=12 if only_time and SAID_TIME.search(said) else 24)
-        if only_time:
-            at = after.replace(hour=at.hour % 12 if step == timedelta(hours=12) else at.hour, minute=at.minute, second=0, microsecond=0)
-        while at <= after:
-            at += step
-        return at.strftime(FORMAT)
-    hour, sure, day = found
-    step = timedelta(days=1)
-    if day:
-        at = at.replace(hour=hour)
-        if only_time and at.date() == now.date() and re.search("明日|あした|あす|翌", said):
-            at += step
-    else:
-        at = after.replace(hour=hour if sure else hour % 12, minute=at.minute, second=0, microsecond=0)
-        step = step if sure else timedelta(hours=12)
-    while at <= after:
-        at += step
-    return at.strftime(FORMAT)
-
-
-def hint() -> str:
-    """「明日は早起きだから、10 時まで話しかけないで」のように、「明日」が用事の日の頼みに添える、時刻の意味。
-
-    登録の結果で時刻を伝えても、Claude は、先に明日の 10 時のことだと考えているので、登録し直し、「うまく登録できなかった」と話す（2026-12-25 の
-    再生で 144 件中 4 件）。結果に話す文を書いても、登録と違う時刻を話す。考える前に渡す。
-    """
-    asked = SAID_UNTIL.search(said) if TOMORROW.search(said) and not re.search("時.{0,4}から|(?:朝|昼|夕方|夜|晩|明日|あした)から", said) else None
-    if not asked:
-        return ""
-    hour, minute = asked["hour"], asked["minute"] or ""
-    hour = int(hour) if hour.isdecimal() else KANJI_HOURS.get(hour, 24)
-    minute = 30 if minute == "半" else int(minute[:-1] or 0) if minute[:-1].isdecimal() else 0
-    if hour > 23 or minute > 59:
+    heard = KANJI_HOUR.sub(lambda match: KANJI_HOURS[match[1]], unicodedata.normalize("NFKC", said))
+    # 「しばらく」や「夕方まで」にも添えると、Claude が考える回が増えて、話し始めが遅れる。
+    if not SAID_TIME.search(heard) or not SAID_CLOCK.search(heard):
         return ""
     now = datetime.now(JST)
-    until = meant(f"{hour:02}:{minute:02}", now, now)
-    if until[:10] != now.strftime(FORMAT)[:10]:
-        return ""
-    return (f"いまは {now:%H:%M}。利用者が「{asked['hour']}時{asked['minute'] or ''}まで」と言ったのは、今日の {until[11:]} までのことである。「明日」は、用事の日を言っている。"
-            f"quiet_until には {until[11:]} を渡す。返事の最後に、明日の {hour} 時のことだったら教えてほしいと、短く添える。")
+    text = f"いまは {now:%Y-%m-%d %H:%M}（{'月火水木金土日'[now.weekday()]}曜日）。"
+    if now.hour < DAY_STARTS_AT:
+        text += f"日付が変わったばかりなので、「明日の朝」は、{now:%m-%d} の朝のこと。"
+    clocks = []
+    for match in SAID_CLOCK.finditer(heard):
+        word, hour, colon, half, minute, particle = match.groups()
+        # 13 時や 0 時のように、午前か午後かが決まっている時刻は、1 日に 1 回来る。
+        step = timedelta(hours=12 if 1 <= int(hour) <= 12 else 24)
+        at = now.replace(hour=int(hour) % 24, minute=30 if half else int(colon or minute or 0), second=0, microsecond=0) - timedelta(days=1)
+        while at <= now:
+            at += step
+        # 「明日の 1 時から 3 時まで」の 3 時も、明日のことである。
+        which = bool(SAID_WHICH.search(heard[:match.start()])) or bool(clocks and clocks[-1][1] == "から" and clocks[-1][4])
+        clocks.append((word, particle, at, step, which))
+    for index, (word, particle, at, step, which) in enumerate(clocks):
+        until = next((clock[2] for clock in clocks[index + 1:] if clock[1] == "まで"), None)
+        if which:
+            continue
+        if particle == "から" and until and until < at:
+            # 「1 時から 3 時まで会議だから」を 13 時半に聞くと、次に来る 1 時は、夜中の 1 時である。
+            text += f"「{word}から」はもう始まっている（{at - step:%H:%M}）ので、quiet_from を省く。"
+        elif step < timedelta(days=1):
+            line = f"次に来る「{word}」は{'今日' if at.date() == now.date() else '明日'}の {at:%H:%M}。"
+            text += line if line not in text else ""
+    return text + ("「明日は早起きだから」の「明日」は用事の日で、時刻の日ではない。「9 時まで寝かせて」のように朝だと分かるときは、朝にする。"
+                   "ほかは、次に来る時刻で、迷わず、すぐに登録する。" if "次に来る" in text else "")
+
+
+def later(time: str, after: str) -> str:
+    """Claude が決めた時刻。日付を省いたときと、過ぎた時刻を渡したときだけ、after のあとで先に来るその時刻にする。
+
+    過ぎた時刻をエラーにして選び直させると、返事が数秒遅れ、選び直す理由を英語で話すことがある（2026-12-25 のレビュー）。
+    """
+    form = TIME_FORMAT if len(time.strip()) <= 5 else FORMAT
+    at = datetime.strptime(clock(time, form), form)
+    start = datetime.strptime(after, FORMAT)
+    if form == TIME_FORMAT:
+        at = start.replace(hour=at.hour, minute=at.minute)
+        while at <= start:
+            at += timedelta(days=1)
+    else:
+        while at <= start:
+            at += timedelta(hours=12)
+    return at.strftime(FORMAT)
 
 
 def add_quiet(data: dict, args: dict, now: datetime) -> None:
@@ -233,26 +195,20 @@ def add_quiet(data: dict, args: dict, now: datetime) -> None:
         # 重なる時間帯は、「やっぱり 10 時からに変えて」のような言い直しである。
         data["daily"] = [w for w in data["daily"] if not in_window(w, window["from"]) and not in_window(window, w["from"])] + [window]
         return
-    start = args.get("quiet_from") if args.get("quiet_from") and not re.search("(?:いま|今)から", said) else at
-    if start != at and args.get("quiet_until") and not SAID_LATER.search(said):
-        found = said_time(int(args["quiet_until"].strip()[-5:-3]), now)
-        if found and not found[2]:
-            # 「明日は早起きだから、10 時まで話しかけないで」を、Claude は明日の 0 時からと受け取ることがある。
-            start = at
-    if len(start.strip()) <= 5 or SAID_START.search(said) and start != at:
-        start = meant(start, now, now)
-    start = clock(start, FORMAT)
+    start = (args.get("quiet_from") or at).strip()
+    if len(start) <= 5:
+        # 「今から」に、いまの時刻を渡すことがある。過ぎたばかりの時刻は、翌日ではなく、いまのこととする。
+        start = later(start, (now - timedelta(hours=1)).strftime(FORMAT))
+    start = max(clock(start, FORMAT), at)
     if args.get("quiet_minutes"):
-        begin = max(now, datetime.strptime(start, FORMAT).replace(tzinfo=JST))
-        until = (begin + timedelta(minutes=int(args["quiet_minutes"]))).strftime(FORMAT)
+        until = (datetime.strptime(start, FORMAT) + timedelta(minutes=int(args["quiet_minutes"]))).strftime(FORMAT)
     elif args.get("quiet_until"):
-        until = meant(args["quiet_until"], max(now, datetime.strptime(start, FORMAT).replace(tzinfo=JST)), now)
+        until = later(args["quiet_until"], start)
     else:
         begin = datetime.strptime(start, FORMAT).replace(tzinfo=JST)
         # 「明日は一日」は 0 時から始まる。そのまま渡すと、その日の朝に終わる。
         end = end_of_day(begin if start <= at else max(begin, begin.replace(hour=12)))
-        # 「日付が変わるまで」でも、Claude は quiet_until を省くことがある。
-        until = ((now + timedelta(days=1)).replace(hour=0, minute=0) if "日付が変わ" in said else end).strftime(FORMAT)
+        until = end.strftime(FORMAT)
     if until <= max(start, at):
         raise ValueError(f"quiet_until が過ぎている。いまは {at}。")
     # いま始める期間は、いま続いている期間の言い直しである。先の日の期間は、始まる日が同じものだけを言い直しとみなす。
@@ -312,9 +268,9 @@ def change(args: dict) -> dict:
         "quiet": {"type": "string", "enum": ["on", "resume", "cancel_daily", "cancel_later"], "description":
                   "on: 静かにする期間か時間帯を足す。resume: 「もう話していいよ」「いまは話していい」。いま静かにしているのをやめる。「今夜だけは話していい」のように、毎日の時間帯を 1 回だけ飛ばすときも使う。毎日の時間帯は、その次の回から戻る。"
                   "cancel_daily: 毎日の時間帯を、これからずっとやめる。いくつかあるうちの 1 つだけなら、その始まりの時刻を quiet_from に渡す（ほかの時間帯は残る）。cancel_later: 明日からの分など、まだ始まっていない期間をやめる。"},
-        "quiet_until": {"type": "string", "description": "話すのを再開する時刻。「8 時まで」なら 08:00、「夜の 9 時まで」なら 21:00 のように、言われた時刻だけを HH:MM で渡す。どの日か、午前か午後かは登録のときに決まるので、いまの時刻を調べず、聞き返さない。日付を言われたときだけ YYYY-MM-DD HH:MM。利用者が終わりの時刻を決めたときだけ渡す。「しばらく」「いまは」「今日は」「明日は一日」のように決めていなければ省く。省くと、その日が終わって朝になるまで。"},
+        "quiet_until": {"type": "string", "description": "話すのを再開する時刻（24 時間制の HH:MM）。午前か午後かを言われていなければ、発言に添えた「次に来る」時刻を渡す。次に来るその時刻より先の日のことなら、日付も付ける（YYYY-MM-DD HH:MM）。「明日は早起きだから、10 時まで」の「明日」のように、用事の日を言っているだけなら、日付を付けず、次に来る時刻を渡す。「日付が変わるまで」は 00:00、「正午」は 12:00。聞き返さず、決めた時刻を返事で伝える。利用者が終わりの時刻を決めたときだけ渡す。「しばらく」「いまは」「今日は」「明日は一日」のように決めていなければ省く。省くと、その日が終わって朝になるまで。"},
         "quiet_minutes": {"type": "integer", "description": "「3 時間くらい」のように、長さで言われたとき、いまから何分間か。quiet_until の代わりに渡す。「ちょっと」「少し」「もう少し」のように、短い間だと言われたら 60。"},
-        "quiet_from": {"type": "string", "description": "いまからでないときの、静かにし始める時刻。「3 時から 5 時まで」なら 03:00。「明日は一日」のように、始まる日を言われたら YYYY-MM-DD HH:MM。"},
+        "quiet_from": {"type": "string", "description": "いまからでないときの、静かにし始める時刻。quiet_until と同じように書く。「明日の 1 時から 3 時まで」なら、夜中ではなく、明日の 13:00 から 15:00 まで。「3 時に電話があるから、4 時まで」のように、用事の時刻を言われただけなら、いまからなので省く。"},
         "daily": {"type": "boolean", "description": "「夜の 10 時から朝の 7 時までは話しかけないで」のように、毎日同じ時間帯なら true。quiet_from と quiet_until に、時刻だけ（HH:MM）を渡す。言われた時間が「毎晩」「毎日」か、日を限らない時刻の範囲のときに使う。"},
         "no_greeting": {"type": "boolean", "description": "静かにする間、アプリを開いたときのあいさつもいらない、と言われたら true。言われていなければ省く。"},
         "interval_minutes": {"type": "integer", "description": "自分から話す間隔の下限（分）。ふだんは 3 分ほど。「減らして」「控えめに」なら 60、「たまにでいい」「ときどき」なら 180、時間を言われたらその値。0 で元に戻す。1 つの種類の話だけを減らすときは、less を使う。"},
@@ -327,14 +283,6 @@ async def self_talk_set(args: dict) -> dict:
     try:
         data = change(args) if args else load()
         text = describe(data)
-        if args.get("quiet") == "on" and args.get("quiet_until") and not args.get("daily"):
-            until = data["periods"][-1]["until"]
-            now, end = datetime.now(JST), datetime.strptime(until, FORMAT)
-            days = (end.date() - now.date()).days
-            if not until.endswith(args["quiet_until"].strip()) or days and not re.search(SAID_DAY, said):
-                # 理由を先に伝えないと、Claude は「うまく登録できなかった」と謝るか、元の時刻で登録し直す。
-                day = {0: "今日", 1: "明日"}.get(days, f"{end:%m-%d}")
-                text = f"いまは {now:%H:%M} なので、利用者の言った時刻は、{day}の {end:%H:%M} のことである。そのとおりに登録した。登録し直さず、その時刻を伝える。{text}"
         return reply(text)
     except ValueError as e:
         return reply(str(e), error=True)
