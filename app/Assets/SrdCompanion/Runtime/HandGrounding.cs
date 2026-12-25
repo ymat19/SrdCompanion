@@ -25,10 +25,16 @@ namespace SrdCompanion
         {
             public LimbIK Ik;
             public LimbIK LyingIk;
+            public Transform Upper;
+            public Transform Lower;
             public Transform Hand;
             public Transform[] Bones;
             public float Weight;
             public float Velocity;
+            public float ElbowWeight;
+            public float ElbowAngle;
+            public float ElbowVelocity;
+            public bool Lifted;
             public bool Left;
         }
 
@@ -61,17 +67,23 @@ namespace SrdCompanion
                     return ik;
                 }
                 // LimbIK は、曲げる面と腕のひねりの基準を、初期化した時点の姿勢（立つ姿勢）から決める。横になると、この面が実際の肘の位置と
-                // 合わず、手首を少し上げるだけで肘が布団の中へ回った。寝る間は、解く直前の姿勢を毎フレーム基準にし直す。bendModifierWeight を
-                // 0 にして面だけを渡す方法は、ひねりの基準が初期化した時点のまま残るので使わない。ほかのアクティビティと LimbIK を分けるのは、
+                // 合わず、手首を少し上げるだけで肘が布団の中へ回った。寝る間は、解く直前の姿勢を毎フレーム基準にし直す。面だけを渡す
+                // 方法は、ひねりの基準が初期化した時点のまま残るので使わない。ほかのアクティビティと LimbIK を分けるのは、
                 // 椅子に座る途中で腕がまっすぐ伸びるフレームでは、姿勢から求めた面が裏返り、肘が 1 フレームで 28 cm 動いたため。
                 var lyingIk = Chain();
+                // 面は RaiseElbow が決める。既定の 1 では、LimbIK がアニメーションの面に戻す。基準を毎フレームし直すので、ひねりは残らない。
+                lyingIk.solver.bendModifierWeight = 0f;
+                var side = new Side { Ik = Chain(), LyingIk = lyingIk, Upper = upper, Lower = lower, Hand = hand, Bones = hand.GetComponentsInChildren<Transform>(), Left = left };
                 lyingIk.solver.OnPreUpdate += () =>
                 {
                     if (lyingIk.solver.IKPositionWeight <= 0f) return;
                     lyingIk.solver.SetBendPlaneToCurrent();
                     lyingIk.solver.InitiateBones();
+                    // 手首を上げないときの目標は、解く時点の手首にする。LateUpdate の時点の位置では、寝始めのフレームで手首が 1.6 cm ずれた。
+                    if (!side.Lifted) lyingIk.solver.IKPosition = hand.position;
+                    RaiseElbow(side);
                 };
-                list.Add(new Side { Ik = Chain(), LyingIk = lyingIk, Hand = hand, Bones = hand.GetComponentsInChildren<Transform>(), Left = left });
+                list.Add(side);
             }
             sides = list.ToArray();
             Debug.Log($"[HandGrounding] LimbIK を、左右 {sides.Length} 本の腕に組んだ");
@@ -100,11 +112,41 @@ namespace SrdCompanion
                 if (overBed && !float.IsInfinity(lowest)) lowered = Mathf.Max(lowered, AboveBlanket(side, lowest + grounding.HipsLift) * blanketWeight * lying);
                 lift = Mathf.Max(lift, lowered);
                 side.Weight = Mathf.SmoothDamp(side.Weight, lift > lowered ? 1f : 0f, ref side.Velocity, SmoothTime);
+                side.ElbowWeight = overBed ? blanketWeight * lying : 0f;
                 var (ik, other) = lying > 0f ? (side.LyingIk, side.Ik) : (side.Ik, side.LyingIk);
                 other.solver.IKPositionWeight = 0f;
-                ik.solver.IKPositionWeight = lift > 0f ? 1f : 0f;
+                // 手が布団より上にあっても、肘だけが沈むフレームがあるので、ベッドで寝る間は、手首を上げないときも解く。
+                side.Lifted = lift > 0f;
+                ik.solver.IKPositionWeight = side.Lifted || overBed ? 1f : 0f;
                 ik.solver.IKPosition = side.Hand.position + root.TransformVector(Vector3.up * (lowered + (lift - lowered) * side.Weight));
             }
+        }
+
+        // 手首は動かさず、肩と手首を結ぶ軸のまわりに腕を回して、肘の骨を掛け布団の面まで上げる。腕の太さの分（約 3 cm）まで上げないのは、
+        // 体が腕の上に乗っていて、0.5 cm 高くするだけで、上腕が服を突き抜けて見えるため。肘を目標の点へ向ける BendModifier.Goal を
+        // 使わないのは、目標の点から曲げる面を求めなおすので、上げ始めるフレームで腕のひねりが変わるため。
+        void RaiseElbow(Side side)
+        {
+            var solver = side.LyingIk.solver;
+            var shoulder = side.Upper.position;
+            var axis = solver.IKPosition - shoulder;
+            var (upper, lower, reach) = ((side.Lower.position - shoulder).magnitude, (side.Hand.position - side.Lower.position).magnitude, axis.magnitude);
+            axis /= reach;
+            var along = (reach * reach + upper * upper - lower * lower) / (2f * reach);
+            var radius = Mathf.Sqrt(Mathf.Max(0f, upper * upper - along * along));
+            var bend = Vector3.Cross(axis, solver.bendNormal).normalized;
+            var elbow = shoulder + axis * along + bend * radius;
+            var raise = placement != null && placement.TryGetBlanketHeight(elbow, out var height)
+                ? Mathf.Max(0f, (height - elbow.y) * side.ElbowWeight) : 0f;
+            // 軸のまわりに angle だけ回した肘の高さは、中心から radius * top * cos(angle - peak)。
+            var side90 = Vector3.Cross(axis, bend).y;
+            var (peak, top) = (Mathf.Atan2(side90, bend.y), Mathf.Sqrt(side90 * side90 + bend.y * bend.y));
+            var angle = 0f;
+            if (raise > 0f && radius * top > 1e-5f)
+                angle = (peak - Mathf.Sign(peak) * Mathf.Acos(Mathf.Clamp(bend.y / top + raise / (radius * top), -1f, 1f))) * Mathf.Rad2Deg;
+            // 起き上がりで腕が布団を離れるときに、要る角度が 1 フレームで 0 に落ちるので、なめらかに変える。
+            side.ElbowAngle = Mathf.SmoothDamp(side.ElbowAngle, angle, ref side.ElbowVelocity, SmoothTime);
+            solver.bendNormal = Quaternion.AngleAxis(side.ElbowAngle, axis) * solver.bendNormal;
         }
 
         // 手（最低点の高さ lowest。ルートの座標）を、掛け布団の表面まで上げる量。AvatarGrounding.Floor を使わないのは、寝る間の Floor が
