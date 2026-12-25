@@ -118,7 +118,7 @@ namespace SrdCompanion
                 praisePending = null;
                 proactive.NoteUserTouch();
                 screen.BeginAvatarMessage();
-                aiAvatar.Chat(signal);
+                aiAvatar.GetComponent<ConversationContextStore>().SendSignal(signal);
             }
         }
 
