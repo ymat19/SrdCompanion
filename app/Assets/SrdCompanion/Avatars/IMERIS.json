@@ -490,8 +490,110 @@
         "outroBlendOut": 1,
         "outroToNextIntro": 1
       }
+    },
+    {
+      "id": "kitchen_coffee",
+      "loop": "Assets/SrdCompanion/Avatars/Kitchen_Coffee.anim",
+      "fingers": "Assets/VRSuya/AFK/Animation/Drinking/VRSuya_AFK_Drinking_Loop_Action.anim",
+      "prefab": "Assets/SrdCompanion/Room/KitchenCoffee.prefab",
+      "props": ["KitchenCoffee"],
+      "splitProp": "KitchenCoffee",
+      "room": { "name": "Kitchen", "x": 0, "wall": 1.48 },
+      "releaseLookAt": true,
+      "constraints": [
+        {
+          "path": "KitchenCoffee/Mug",
+          "bone": "LeftHand",
+          "positionOffset": { "x": -0.0736, "y": -0.0462, "z": -0.0128 },
+          "rotationOffset": { "x": 11.17, "y": 80.96, "z": 88.23 },
+          "active": true,
+          "scale": 0.85,
+          "source": "CMU の記録 80_31 を IMERIS に当て、左手の親指側が上を向く向きに合わせて、マグを水平にした"
+        },
+        {
+          "path": "KitchenCoffee/Kettle",
+          "bone": "RightHand",
+          "positionOffset": { "x": -0.0128, "y": -0.074, "z": 0.0374 },
+          "rotationOffset": { "x": 19.38, "y": 25.3, "z": 1.32 },
+          "active": true,
+          "scale": 1,
+          "source": "CMU の記録 80_31 を IMERIS に当て、注ぐ間は注ぎ口がマグの中心の真上に来て、マグを通り抜けない持ち方を、全フレームで探した"
+        }
+      ],
+      "transitions": {
+        "enter": 0.5,
+        "introExitTime": 1,
+        "introToLoop": 1,
+        "loopToOutro": 1,
+        "outroExitTime": 0,
+        "outroBlendOut": 0.5,
+        "outroToNextIntro": 0.5
+      }
+    },
+    {
+      "id": "kitchen_sweep",
+      "loop": "Assets/SrdCompanion/Avatars/Kitchen_Sweep.anim",
+      "fingers": "Assets/VRSuya/AFK/Animation/Drinking/VRSuya_AFK_Drinking_Loop_Action.anim",
+      "prefab": "Assets/SrdCompanion/Room/Props/Broom/Broom.prefab",
+      "props": ["Broom"],
+      "splitProp": "Broom",
+      "room": { "name": "Kitchen", "x": -2.2, "wall": 1.48 },
+      "releaseLookAt": true,
+      "constraints": [
+        {
+          "path": "Broom",
+          "bone": "RightHand",
+          "positionOffset": { "x": 0.07, "y": -0.03, "z": 0.0 },
+          "rotationOffset": { "x": 0.0, "y": 0.0, "z": 0.0 },
+          "otherBone": "LeftHand",
+          "otherOffset": { "x": -0.07, "y": -0.03, "z": 0 },
+          "length": 0.67,
+          "active": true,
+          "scale": 1,
+          "source": "CMU の記録 14_16 を IMERIS に当て、右手の握る点から柄に沿った、床までの長さ（0.61〜0.86 m）の中央の値"
+        }
+      ],
+      "transitions": {
+        "enter": 0.5,
+        "introExitTime": 1,
+        "introToLoop": 1,
+        "loopToOutro": 1,
+        "outroExitTime": 0,
+        "outroBlendOut": 0.5,
+        "outroToNextIntro": 0.5
+      }
+    },
+    {
+      "id": "kitchen_window",
+      "loop": "Assets/SrdCompanion/Avatars/Kitchen_Window.anim",
+      "fingers": "Assets/VRSuya/AFK/Animation/Drinking/VRSuya_AFK_Drinking_Loop_Action.anim",
+      "fingersOfRightOnly": true,
+      "prefab": "Assets/SrdCompanion/Room/Props/Dustcloth/Dustcloth.prefab",
+      "props": ["Dustcloth"],
+      "splitProp": "Dustcloth",
+      "room": { "name": "Kitchen", "x": -3.95, "wall": 0.47 },
+      "releaseLookAt": true,
+      "constraints": [
+        {
+          "path": "Dustcloth",
+          "bone": "RightHand",
+          "positionOffset": { "x": 0.085, "y": -0.03, "z": 0.0 },
+          "rotationOffset": { "x": 0.0, "y": 90.0, "z": 0.0 },
+          "active": true,
+          "scale": 1,
+          "source": "布の面を、右の手のひらに合わせた"
+        }
+      ],
+      "transitions": {
+        "enter": 0.5,
+        "introExitTime": 1,
+        "introToLoop": 1,
+        "loopToOutro": 1,
+        "outroExitTime": 0,
+        "outroBlendOut": 0.5,
+        "outroToNextIntro": 0.5
+      }
     }
-
   ],
   "everyday": [
     { "id": "stand", "dayWeight": 3, "nightWeight": 1, "minMinutes": 2.5, "maxMinutes": 7.5 },
@@ -501,7 +603,12 @@
     { "id": "sleep", "dayWeight": 0.3, "nightWeight": 8, "minMinutes": 15, "maxMinutes": 30, "nightMinMinutes": 60, "nightMaxMinutes": 120, "finishOnWake": true },
     { "id": "read", "ids": ["read_stand", "read_sit", "read_cross", "read_swing", "read_seiza", "read_knees"], "dayWeight": 2, "nightWeight": 1, "minMinutes": 10, "maxMinutes": 25 },
     { "id": "snack", "dayWeight": 1, "nightWeight": 0.3, "minMinutes": 2.5, "maxMinutes": 7.5 },
-    { "id": "game", "dayWeight": 1, "nightWeight": 2, "minMinutes": 10, "maxMinutes": 20 }
+    { "id": "game", "dayWeight": 1, "nightWeight": 2, "minMinutes": 10, "maxMinutes": 20 },
+    { "id": "kitchen", "ids": ["kitchen_coffee", "kitchen_sweep", "kitchen_window"], "inOrder": true, "dayWeight": 1, "nightWeight": 0.3, "minMinutes": 3.5, "maxMinutes": 6 }
+  ],
+  "errands": [
+    { "tag": "make_coffee", "ids": ["kitchen_coffee"], "minutes": 1.5 },
+    { "tag": "clean_up", "ids": ["kitchen_sweep", "kitchen_window"], "minutes": 1 }
   ],
   "pomodoro": {
     "focusMinutes": 25,
@@ -509,7 +616,7 @@
     "longBreakMinutes": 20,
     "cycles": 4,
     "focus": ["work"],
-    "rest": ["drink", "phone", "stand", "read", "snack"],
+    "rest": ["drink", "phone", "stand", "read", "snack", "kitchen"],
     "longRest": ["phone", "sleep", "read", "game"]
   },
   "doze": {
@@ -642,7 +749,9 @@
       "cardigan_white",
       "cardigan_black"
     ],
-    "hemBone": "cardigan_"
+    "hemBone": "cardigan_",
+    "hipSphere": { "offset": { "x": 0.06, "y": -0.1, "z": -0.03 }, "radius": 0.105 },
+    "legSphere": { "offset": { "x": 0.018, "y": -0.076, "z": -0.02 }, "radius": 0.11 }
   },
   "hiddenNodes": [
     {

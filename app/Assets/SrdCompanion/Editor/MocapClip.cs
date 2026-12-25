@@ -1,0 +1,219 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using UnityEditor;
+using UnityEngine;
+
+namespace SrdCompanion.Editor
+{
+    // CMU Graphics Lab Motion Capture Database（mocap.cs.cmu.edu。無料で、再配布できる）の記録の一区間を、体の動きを変えずに、Humanoid の
+    // クリップ（Avatars/Kitchen_*.anim）にする。BVH は、B. Hahne が変換した cgspeed の一式を使う。
+    // BVH をそのままインポートしないのは、Unity の ModelImporter が BVH を読めないため。
+    // 指は、CMU の記録に無いので、AnimatorBuilder.WithFingers が、ビルドのときに足す。
+    public static class MocapClip
+    {
+        public sealed class Take
+        {
+            public string name, record;
+            public float start, end;
+            // 記録の部屋の向きと、アバターの向き（+Z）の差（度）。
+            public float yaw;
+            // 区間の全体で下げる量（m）。どの服の靴も、全部のフレームで床に届く値。床に入る分は、AvatarGrounding が上げる。
+            public float drop;
+        }
+
+        public static readonly Take[] Takes =
+        {
+            new() { name = "Kitchen_Coffee", record = "80_31", start = 5.07f, end = 9.77f, drop = 0.050f },
+            new() { name = "Kitchen_Sweep", record = "14_16", start = 9.70f, end = 15.83f, yaw = -40f, drop = 0.070f },
+            new() { name = "Kitchen_Window", record = "13_21", start = 6.97f, end = 21.70f, yaw = 180f, drop = 0.051f },
+        };
+
+        const float FrameRate = 15f;
+        // IMERIS の Animator.humanScale。クリップの RootT は、これで割った長さ。
+        const float HumanScale = 0.8277f;
+
+        // records は、BVH のファイル（80_31.bvh など）を置いたディレクトリ。
+        public static void Bake(string records)
+        {
+            foreach (var take in Takes) Bake(take, records);
+            AssetDatabase.SaveAssets();
+        }
+
+        public static AnimationClip Bake(Take take, string records)
+        {
+            using var record = new MocapRecord(Path.Combine(records, take.record + ".bvh"));
+            var count = Mathf.RoundToInt((take.end - take.start) * FrameRate) + 1;
+            var poses = Enumerable.Range(0, count).Select(i => record.Pose(take.start + i / FrameRate)).ToArray();
+            // 部屋の中の位置と向きは、区間の全体で 1 つの値だけ動かす。フレームごとに動かすと、床に着いた足が滑る。
+            var turn = Quaternion.Euler(0f, take.yaw, 0f);
+            var (min, max) = (poses.Select(p => turn * p.bodyPosition).Aggregate(Vector3.Min), poses.Select(p => turn * p.bodyPosition).Aggregate(Vector3.Max));
+            var center = new Vector3((min.x + max.x) / 2f, take.drop / HumanScale, (min.z + max.z) / 2f);
+
+            var clip = new AnimationClip { name = take.name, frameRate = FrameRate };
+            void Curve(string property, Func<int, float> value)
+            {
+                var curve = new AnimationCurve(Enumerable.Range(0, count).Select(i => new Keyframe(i / FrameRate, value(i))).ToArray());
+                for (var i = 0; i < count; i++) curve.SmoothTangents(i, 0f);
+                AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve("", typeof(Animator), property), curve);
+            }
+            for (var axis = 0; axis < 3; axis++)
+            {
+                var a = axis;
+                Curve("RootT." + "xyz"[a], i => (turn * poses[i].bodyPosition - center)[a]);
+            }
+            var rotations = poses.Select(p => turn * p.bodyRotation).ToArray();
+            for (var i = 1; i < count; i++)
+                if (Quaternion.Dot(rotations[i - 1], rotations[i]) < 0f) rotations[i] = new Quaternion(-rotations[i].x, -rotations[i].y, -rotations[i].z, -rotations[i].w);
+            for (var axis = 0; axis < 4; axis++)
+            {
+                var a = axis;
+                Curve("RootQ." + "xyzw"[a], i => rotations[i][a]);
+            }
+            for (var m = 0; m < HumanTrait.MuscleCount; m++)
+            {
+                var muscle = m;
+                if (!IsFinger(HumanTrait.MuscleName[m])) Curve(HumanTrait.MuscleName[m], i => poses[i].muscles[muscle]);
+            }
+            var settings = AnimationUtility.GetAnimationClipSettings(clip);
+            (settings.startTime, settings.stopTime) = (0f, (count - 1) / FrameRate);
+            // 継ぎ目は、Unity の Loop Pose がならす。
+            (settings.loopTime, settings.loopBlend) = (true, true);
+            (settings.loopBlendOrientation, settings.loopBlendPositionY, settings.loopBlendPositionXZ) = (true, true, true);
+            (settings.keepOriginalOrientation, settings.keepOriginalPositionY, settings.keepOriginalPositionXZ) = (true, true, true);
+            AnimationUtility.SetAnimationClipSettings(clip, settings);
+
+            var path = $"Assets/SrdCompanion/Avatars/{take.name}.anim";
+            var existing = AssetDatabase.LoadAssetAtPath<AnimationClip>(path);
+            if (existing == null)
+            {
+                AssetDatabase.CreateAsset(clip, path);
+                return clip;
+            }
+            // GUID を変えない。
+            EditorUtility.CopySerialized(clip, existing);
+            UnityEngine.Object.DestroyImmediate(clip);
+            return existing;
+        }
+
+        // HumanTrait の指の筋肉の名前は、Left Index 1 Stretched など。
+        static bool IsFinger(string muscle) => muscle.Split(' ')[1] is "Thumb" or "Index" or "Middle" or "Ring" or "Little";
+    }
+
+    // BVH を骨の木と Humanoid の Avatar にして、時刻ごとの姿勢（HumanPose）を読む。
+    public sealed class MocapRecord : IDisposable
+    {
+        // CMU の長さの単位（1/0.45 インチ）を m にする。
+        const float Unit = 0.0254f / 0.45f;
+        static readonly (HumanBodyBones bone, string joint)[] Joints =
+        {
+            (HumanBodyBones.Hips, "Hips"), (HumanBodyBones.Spine, "LowerBack"), (HumanBodyBones.Chest, "Spine"), (HumanBodyBones.UpperChest, "Spine1"),
+            (HumanBodyBones.Neck, "Neck"), (HumanBodyBones.Head, "Head"),
+            (HumanBodyBones.LeftUpperLeg, "LeftUpLeg"), (HumanBodyBones.LeftLowerLeg, "LeftLeg"), (HumanBodyBones.LeftFoot, "LeftFoot"), (HumanBodyBones.LeftToes, "LeftToeBase"),
+            (HumanBodyBones.RightUpperLeg, "RightUpLeg"), (HumanBodyBones.RightLowerLeg, "RightLeg"), (HumanBodyBones.RightFoot, "RightFoot"), (HumanBodyBones.RightToes, "RightToeBase"),
+            (HumanBodyBones.LeftShoulder, "LeftShoulder"), (HumanBodyBones.LeftUpperArm, "LeftArm"), (HumanBodyBones.LeftLowerArm, "LeftForeArm"), (HumanBodyBones.LeftHand, "LeftHand"),
+            (HumanBodyBones.RightShoulder, "RightShoulder"), (HumanBodyBones.RightUpperArm, "RightArm"), (HumanBodyBones.RightLowerArm, "RightForeArm"), (HumanBodyBones.RightHand, "RightHand"),
+        };
+
+        readonly GameObject root = new("MocapRecord");
+        readonly List<(Transform joint, string[] channels)> channels = new();
+        readonly List<float[]> frames = new();
+        readonly float frameTime;
+        readonly Avatar avatar;
+        readonly HumanPoseHandler handler;
+
+        public float Length => (frames.Count - 1) * frameTime;
+
+        static float Number(string text) => float.Parse(text, CultureInfo.InvariantCulture);
+
+        public MocapRecord(string path)
+        {
+            var lines = File.ReadLines(path).Select(line => line.Split((char[])null, StringSplitOptions.RemoveEmptyEntries)).Where(words => words.Length > 0).ToArray();
+            var parents = new Stack<Transform>();
+            var current = root.transform;
+            var at = 0;
+            for (var ends = 0; lines[at][0] != "MOTION"; at++)
+            {
+                var words = lines[at];
+                switch (words[0])
+                {
+                    case "ROOT" or "JOINT" or "End":
+                        parents.Push(current);
+                        var child = new GameObject(words[0] == "End" ? $"End{ends++}" : words[1]).transform;
+                        child.SetParent(current, false);
+                        current = child;
+                        break;
+                    // BVH は右手系なので、x を反転する。
+                    case "OFFSET": current.localPosition = new Vector3(-Number(words[1]), Number(words[2]), Number(words[3])) * Unit; break;
+                    case "CHANNELS": channels.Add((current, words.Skip(2).ToArray())); break;
+                    case "}": current = parents.Pop(); break;
+                }
+            }
+            frameTime = Number(lines[at + 2][2]);
+            foreach (var words in lines.Skip(at + 3)) frames.Add(words.Select(Number).ToArray());
+
+            // BVH の束縛姿勢は、脚が外へ約 20 度開いている。Avatar の基準は T ポーズなので、真下へ向ける。
+            Transform Find(string name) => root.GetComponentsInChildren<Transform>().First(t => t.name == name);
+            void Point(string joint, string next, Vector3 direction)
+            {
+                var from = Find(joint);
+                from.rotation = Quaternion.FromToRotation(Find(next).position - from.position, direction) * from.rotation;
+            }
+            foreach (var side in new[] { "Left", "Right" })
+            {
+                Point(side + "UpLeg", side + "Leg", Vector3.down);
+                Point(side + "Leg", side + "Foot", Vector3.down);
+                var toe = Find(side + "ToeBase").position - Find(side + "Foot").position;
+                Point(side + "Foot", side + "ToeBase", new Vector3(0f, toe.y, Mathf.Sqrt(toe.x * toe.x + toe.z * toe.z)));
+                Point(side + "Arm", side + "ForeArm", side == "Left" ? Vector3.left : Vector3.right);
+            }
+            Find("Hips").localPosition = Vector3.up * (Find("Hips").position.y - Find("LeftToeBase").position.y);
+
+            avatar = AvatarBuilder.BuildHumanAvatar(root, new HumanDescription
+            {
+                human = Joints.Select(j => new HumanBone { humanName = HumanTrait.BoneName[(int)j.bone], boneName = j.joint, limit = new HumanLimit { useDefaultValues = true } }).ToArray(),
+                skeleton = root.GetComponentsInChildren<Transform>().Select(t => new SkeletonBone { name = t.name, position = t.localPosition, rotation = t.localRotation, scale = Vector3.one }).ToArray(),
+                upperArmTwist = 0.5f, lowerArmTwist = 0.5f, upperLegTwist = 0.5f, lowerLegTwist = 0.5f, armStretch = 0.05f, legStretch = 0.05f,
+            });
+            if (!avatar.isValid || !avatar.isHuman) throw new InvalidOperationException($"{path} から Humanoid の Avatar を作れない");
+            handler = new HumanPoseHandler(avatar, root.transform);
+        }
+
+        public HumanPose Pose(float time)
+        {
+            var values = frames[Mathf.Clamp(Mathf.RoundToInt(time / frameTime), 0, frames.Count - 1)];
+            var at = 0;
+            foreach (var (joint, names) in channels)
+            {
+                var (position, rotation, moves) = (Vector3.zero, Quaternion.identity, false);
+                foreach (var name in names)
+                {
+                    var value = values[at++];
+                    switch (name)
+                    {
+                        case "Xposition": position.x = -value; moves = true; break;
+                        case "Yposition": position.y = value; break;
+                        case "Zposition": position.z = value; break;
+                        case "Xrotation": rotation *= Quaternion.AngleAxis(value, Vector3.right); break;
+                        case "Yrotation": rotation *= Quaternion.AngleAxis(-value, Vector3.up); break;
+                        case "Zrotation": rotation *= Quaternion.AngleAxis(-value, Vector3.forward); break;
+                    }
+                }
+                if (moves) joint.localPosition = position * Unit;
+                joint.localRotation = rotation;
+            }
+            var pose = new HumanPose();
+            handler.GetHumanPose(ref pose);
+            return pose;
+        }
+
+        public void Dispose()
+        {
+            handler.Dispose();
+            UnityEngine.Object.DestroyImmediate(avatar);
+            UnityEngine.Object.DestroyImmediate(root);
+        }
+    }
+}

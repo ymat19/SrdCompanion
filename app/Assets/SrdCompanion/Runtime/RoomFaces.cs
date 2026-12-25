@@ -20,10 +20,8 @@ namespace SrdCompanion
         // Built-in の点光源とスポットの減衰は、およそ 1 / (1 + 25 (d / range)^2) である。奥の壁の下端までの距離に
         // 掛けて range にする係数。
         [SerializeField] float spotRangePerDistance;
-        // FurnishedCabin の寝室（Item 86 の 2）。SceneBuilder が根に置く。実寸は人の身長 1.75 m 向けなので、IMERIS の身長に合わせて縮める。
-        [SerializeField] Transform cabin;
-        // 窓の中心の壁の面の点（cabin の座標）。この点を、アバターの後ろの壁の面に重ねる。
-        [SerializeField] Vector3 cabinAnchor;
+        // FurnishedCabin の内装（先頭は寝室。Item 86 の 2）。SceneBuilder が根に置く。実寸は人の身長 1.75 m 向けなので、IMERIS の身長に合わせて縮める。
+        [SerializeField] RoomInterior[] interiors = System.Array.Empty<RoomInterior>();
         [SerializeField] float cabinScale = 0.83f;
         // 窓の壁から手前の壁の内側の面までの奥行き（cabin の座標、m）。
         [SerializeField] float cabinDepth = 6.1f;
@@ -34,16 +32,60 @@ namespace SrdCompanion
         // 出したベッドの範囲に入るとき、ベッドを片づけるまでよける家具と、その移動量（cabin の座標、m）。
         [SerializeField] Transform[] bedYields;
         [SerializeField] Vector3[] bedYieldOffsets;
-        // 寝室のランプの電球の位置。夜のランプの光は、ここから出す。
-        [SerializeField] Transform lampSource;
-        // ランプのほかに、灯りの強さに合わせて光らせる物（窓の電球の飾り）と、そのまわりのにじむ光。
-        [SerializeField] Renderer[] bulbs;
-        [SerializeField] Renderer[] halos;
-        // 窓の外の空の板と、空ごとのマテリアル（TimeOfDayLight.skies の並びで、1 つの空につき板のサブメッシュの数だけ続く）。
-        [SerializeField] Renderer windowSky;
-        [SerializeField] Material[] windowSkies;
         // 夜のランプの強さ（時刻が夜のときの Light.intensity）。
         [SerializeField] float lampIntensity = 1.2f;
+
+        RoomInterior interior;
+        // いまの内装の、アバターの真後ろに重ねる点。
+        Vector3 anchor;
+        // 寝室でないとき、anchor を置く点を決める、アバターの立つ位置（世界の座標）と、壁までの距離（m）。ELF-MN1 の部屋の向きは、
+        // つなぐまで決まらないので、置く点は、内装を置くときに求める。
+        Vector3 standingAt;
+        float wallDistance;
+        // Fit が受けた範囲。内装を替えたときに、同じ範囲へ置き直す。
+        (Vector3 boxMin, Vector3 boxMax, Vector3 litMin, Vector3 litMax)? fitted;
+
+        RoomInterior Interior
+        {
+            get
+            {
+                if (interior == null && interiors.Length > 0) (interior, anchor) = (interiors[0], interiors[0].Anchor);
+                return interior;
+            }
+        }
+        Transform cabin => Interior != null ? Interior.transform : null;
+        bool InBedroom => Interior == null || Interior == interiors[0];
+
+        // 内装を替える。寝室のほかは、アバターの立つ位置 standing（世界の座標）から測って置く。手がガラスに届く距離が、
+        // アクティビティの範囲（litMax）の変化で変わらないようにするため。
+        public void Enter(AvatarProfile.Room place, Vector3 standing)
+        {
+            var next = System.Array.Find(interiors, i => i.Id == place.name) ?? throw new System.ArgumentException($"内装 {place.name} が無い");
+            foreach (var other in interiors) other.gameObject.SetActive(other == next);
+            interior = next;
+            anchor = InBedroom ? next.Anchor : new Vector3(place.x, next.Anchor.y, next.Anchor.z);
+            (standingAt, wallDistance) = (standing, place.wall);
+            if (!InBedroom && bedFades != null)
+            {
+                SetBedPresence(0f);
+                sleepBed.gameObject.SetActive(false);
+            }
+            PrepareFades();
+            foreach (var wall in walls) wall.SetAlpha(wallAlpha);
+            foreach (var occluder in occluders) occluder.SetAlpha(1f);
+            ShowWallParts();
+            if (fitted is not var (boxMin, boxMax, litMin, litMax)) return;
+            PlaceInterior(boxMin, boxMax, litMin, litMax);
+        }
+
+        void PlaceInterior(Vector3 boxMin, Vector3 boxMax, Vector3 litMin, Vector3 litMax)
+        {
+            PlaceCabin(litMin, litMax);
+            ApplyAmbient();
+            PlaceLamp(boxMin, boxMax, litMin, litMax);
+            PlaceDaylight();
+            SettleYields();
+        }
 
         // boxMin と boxMax は部屋の根の座標（m）。litMin と litMax は、アバターが動く範囲（同じ座標）で、スポットの向きと届く距離を
         // これで決める。部屋は上と左右へ大きく広げるので、部屋の大きさで決めると、スポットが壁の高い所を向いた。
@@ -72,11 +114,8 @@ namespace SrdCompanion
             // 壁は、R3 の暖かい白をそのまま環境光にする。床は、色だけを暖かい白にし、明るさはシーンの既定の環境光（Skybox）にそろえる（床は
             // sun にも照らされ、#E8E0E4 をそのまま足すと白く飛んだ）。Renderer に環境光を保存する欄は無いので、
             // CustomProvided の光のプローブに、つなぐたびに渡す。
-            PlaceCabin(litMin, litMax);
-            ApplyAmbient();
-            PlaceLamp(boxMin, boxMax, litMin, litMax);
-            PlaceDaylight();
-            SettleYields();
+            fitted = (boxMin, boxMax, litMin, litMax);
+            PlaceInterior(boxMin, boxMax, litMin, litMax);
         }
 
         // 出し入れする家具（ベッドと、ベッドの範囲に入る家具）。一度に消したり動かしたりすると、寝る遷移と起きる遷移で、見えている
@@ -155,6 +194,7 @@ namespace SrdCompanion
             if (sleepBed == null) return;
             PrepareYields();
             (bedInUse, bedPresenceTarget) = (inUse, presence);
+            if (!InBedroom) return;
             var bed = default(Bounds);
             if (inUse || presence > 0f)
             {
@@ -184,7 +224,7 @@ namespace SrdCompanion
         // いない。その間に ShowBed が求めた値は、部屋を置くと使えない。フェードしないのは、つないだ直後の構図を動かさない（SrdViewSpaceFit.Arrange）のと同じ。
         void SettleYields()
         {
-            if (yields == null) return;
+            if (yields == null || !InBedroom) return;
             ShowBed(bedInUse, bedPresenceTarget, bedTarget, bedTargetRotation);
             foreach (var yield in yields)
             {
@@ -203,7 +243,7 @@ namespace SrdCompanion
 
         void UpdateYields(float step)
         {
-            if (yields == null) return;
+            if (yields == null || !InBedroom) return;
             foreach (var yield in yields)
             {
                 var target = yield.Yielded == yield.ShouldYield ? 1f : 0f;
@@ -241,8 +281,8 @@ namespace SrdCompanion
         {
             if (lamp == null) return;
             var presence = 1f;
-            if (yields != null && lampSource != null)
-                foreach (var yield in yields) if (lampSource.IsChildOf(yield.Item)) presence = yield.Presence;
+            if (yields != null && Interior?.LampSource != null)
+                foreach (var yield in yields) if (Interior.LampSource.IsChildOf(yield.Item)) presence = yield.Presence;
             lamp.intensity = lampLevel * lampIntensity * presence;
         }
 
@@ -258,10 +298,10 @@ namespace SrdCompanion
 
         void PlaceLampAtSource()
         {
-            if (lampSource != null) lamp.transform.position = lampSource.position + Vector3.up * 0.2f;
+            if (Interior?.LampSource != null) lamp.transform.position = Interior.LampSource.position + Vector3.up * 0.2f;
         }
 
-        // 寝室を、窓の中心をアバターの真後ろの壁の面（奥の壁と同じ位置）に、床を立つ床に重ねて置く。cabin は奥へ向かう向き（-Z）に
+        // 内装を、anchor をアバターの真後ろの壁の面（奥の壁と同じ位置）に、床を立つ床に重ねて置く。cabin は奥へ向かう向き（-Z）に
         // 窓があるので、180 度回して、見る人の側（-Z）へ部屋が広がるようにする。奥の壁と床の面は、寝室の壁と床が代わるので隠す。
         void PlaceCabin(Vector3 litMin, Vector3 litMax)
         {
@@ -271,7 +311,8 @@ namespace SrdCompanion
             var wall = new Vector3((litMin.x + litMax.x) / 2f, litMin.y, litMax.z);
             cabin.localRotation = rotation;
             cabin.localScale = Vector3.one * cabinScale;
-            cabin.localPosition = wall - rotation * (cabinAnchor * cabinScale);
+            var at = InBedroom ? wall : transform.InverseTransformPoint(standingAt + transform.forward * wallDistance);
+            cabin.localPosition = new Vector3(at.x, wall.y, at.z) - rotation * (anchor * cabinScale);
             FrontClipPoint = new Vector3(wall.x, (litMin.y + litMax.y) / 2f, wall.z - cabinDepth * cabinScale);
             HasFrontClip = true;
         }
@@ -284,12 +325,13 @@ namespace SrdCompanion
         // カメラ（見る人の位置 eye）が、寝室の奥の壁の裏（壁の外側）にあるときは、壁、窓、カーテン（上へ続けた壁も含む）をフェードして消し、
         // 壁の裏の床を出す（The Sims 4 の Walls Cutaway。EA の公式の文書は見つけられず、EA のフォーラムで利用者が説明している動作として、
         // カメラと人物の間の壁だけを隠す）。一度に消すと、回している途中で壁が突然無くなるので、半透明にして CutawayFadeSeconds で消す
-        // （遮るものを半透明にするのは、Unity のゲームで広く使われる。CabinFade）。壁の面は、寝室の座標で z -9.48、表は +z。
+        // （遮るものを半透明にするのは、Unity のゲームで広く使われる。CabinFade）。壁の表は +z。
         const float CutawayFadeSeconds = 0.35f;
         // カメラとアバターの間に入った家具を、この不透明度まで薄くする。0 にすると家具の場所が分からなくなるので、うっすら残す。
         const float OccludedAlpha = 0.2f;
         const float OcclusionFadeSeconds = 0.25f;
-        bool cutawayReady;
+        // walls と occluders を集めた内装。
+        RoomInterior cutawayFor;
         float wallAlpha = 1f;
         readonly System.Collections.Generic.List<CabinFade> walls = new();
         readonly System.Collections.Generic.List<CabinFade> occluders = new();
@@ -297,27 +339,35 @@ namespace SrdCompanion
 
         void PrepareFades()
         {
-            if (cutawayReady) return;
-            cutawayReady = true;
-            foreach (var fade in GetComponentsInChildren<CabinFade>(true)) (fade.IsWall ? walls : occluders).Add(fade);
-            foreach (var r in cabin.Find("PFB_Building_Base").GetComponentsInChildren<Renderer>(true)) if (r.name == "CabinFloorBehind") floorBehind = r;
+            if (cutawayFor == Interior) return;
+            cutawayFor = Interior;
+            walls.Clear();
+            occluders.Clear();
+            foreach (var fade in cabin.GetComponentsInChildren<CabinFade>(true)) (fade.IsWall ? walls : occluders).Add(fade);
+            if (InBedroom) occluders.AddRange(sleepBed.GetComponentsInChildren<CabinFade>(true));
+            floorBehind = System.Array.Find(cabin.GetComponentsInChildren<Renderer>(true), r => r.name == "CabinFloorBehind");
+        }
+
+        void ShowWallParts()
+        {
+            LightShade();
+            if (Interior.WindowSky != null) Interior.WindowSky.enabled = wallAlpha > 0f;
+            // 壁が薄くなる間は、壁の裏の床を出しておく（壁を透かして、床が見える）。
+            if (floorBehind != null) floorBehind.enabled = wallAlpha < 1f;
         }
 
         public void UpdateCutaway(Vector3 eye)
         {
             if (cabin == null) return;
             PrepareFades();
-            var plane = cabin.TransformPoint(new Vector3(0f, 0f, -9.48f));
+            var plane = cabin.TransformPoint(new Vector3(0f, 0f, Interior.WallZ));
             var normal = cabin.TransformDirection(Vector3.forward);
             var cut = Vector3.Dot(eye - plane, normal) < 0f;
             var target = cut ? 0f : 1f;
             if (Mathf.Approximately(wallAlpha, target)) return;
             wallAlpha = Mathf.MoveTowards(wallAlpha, target, Time.deltaTime / CutawayFadeSeconds);
             foreach (var wall in walls) wall.SetAlpha(wallAlpha);
-            LightShade();
-            if (windowSky != null) windowSky.enabled = wallAlpha > 0f;
-            // 壁が薄くなる間は、壁の裏の床を出しておく（壁を透かして、床が見える）。
-            if (floorBehind != null) floorBehind.enabled = wallAlpha < 1f;
+            ShowWallParts();
         }
 
         // カメラを回している間（active）、見る人の位置 eye から、アバターの体の点 points へ向かう線に、家具が入るときは、その家具を薄くする。
@@ -405,11 +455,7 @@ namespace SrdCompanion
         // 窓の外の空。index は TimeOfDayLight.skies の番号。
         public void SetSky(int index)
         {
-            if (windowSky == null) return;
-            var count = windowSkies.Length / SkyCount;
-            var materials = new Material[count];
-            System.Array.Copy(windowSkies, index * count, materials, 0, count);
-            windowSky.sharedMaterials = materials;
+            foreach (var i in interiors) i.SetSky(index);
         }
 
         // TimeOfDayLight.skies の数。
@@ -428,13 +474,14 @@ namespace SrdCompanion
                 block.SetColor(property, color);
                 renderer.SetPropertyBlock(block);
             }
-            if (lampSource != null)
-                foreach (var renderer in lampSource.GetComponentsInChildren<Renderer>(true))
+            if (Interior == null) return;
+            if (Interior.LampSource != null)
+                foreach (var renderer in Interior.LampSource.GetComponentsInChildren<Renderer>(true))
                     Glow(renderer, "_EmissionColor", Color.Lerp(LampColor, Color.white, 0.35f) * lampLevel);
             var level = Mathf.Lerp(DayBulbLevel, 1f, lampLevel);
-            foreach (var bulb in bulbs) Glow(bulb, "_EmissionColor", Color.white * level);
+            foreach (var bulb in Interior.Bulbs) Glow(bulb, "_EmissionColor", Color.white * level);
             // にじむ光は、暗い部屋でだけ目立たせる。壁を消している間は、壁と一緒に消す。
-            foreach (var halo in halos)
+            foreach (var halo in Interior.Halos)
             {
                 Glow(halo, "_Color", new Color(1f, 0.74f, 0.42f, Mathf.Lerp(0.18f, 0.75f, lampLevel) * wallAlpha));
                 halo.enabled = wallAlpha > 0f;
@@ -443,7 +490,7 @@ namespace SrdCompanion
 
         static readonly Color LampColor = new Color(1f, 0.68f, 0.38f);
 
-        // 夜のランプ。寝室のランプ（lampSource）の位置から、橙の点光源で照らす。lampSource が無いときは、アバターが動く範囲の左奥の高い所から、奥の壁と床だけを照らす。
+        // 夜のランプ。内装のランプ（RoomInterior.LampSource）の位置から、橙の点光源で照らす。無いときは、アバターが動く範囲の左奥の高い所から、奥の壁と床だけを照らす。
         // 光の当たる層は、スポットと同じ（壁と床と家具。アバターには当てない）。
         void PlaceLamp(Vector3 boxMin, Vector3 boxMax, Vector3 litMin, Vector3 litMax)
         {
@@ -459,7 +506,7 @@ namespace SrdCompanion
                 lamp.renderMode = LightRenderMode.ForcePixel;
                 lamp.cullingMask = transform.Find("Spot").GetComponent<Light>().cullingMask;
             }
-            if (lampSource != null)
+            if (Interior?.LampSource != null)
             {
                 PlaceLampAtSource();
                 lamp.range = 2.2f;
@@ -474,8 +521,7 @@ namespace SrdCompanion
 
         // 昼の寝室の壁と床を照らす点光源。寝室のモデルに付いている天井の照明の代わり。天井の照明は、ピクセル単位で当たるか頂点単位で当たるかが
         // メッシュごとに変わり、寝室の壁と外へ続けた壁の境目に段差が出たので、SceneBuilder が外している。環境光を上げる方法は、壁が
-        // ほとんど明るくならず、sun も当たるラグだけが白くなったので採らなかった。位置は寝室のモデルの座標（m）。
-        static readonly Vector3 DaylightPosition = new Vector3(1.2f, 2.6f, -6.5f);
+        // ほとんど明るくならず、sun も当たるラグだけが白くなったので採らなかった。位置は内装ごとに決める（RoomInterior.Daylight）。
         const float DaylightIntensity = 0.75f, DaylightRange = 9f;
         Light daylight;
 
@@ -493,7 +539,7 @@ namespace SrdCompanion
                 daylight.renderMode = LightRenderMode.ForcePixel;
                 daylight.cullingMask = 1 << transform.Find("Back").gameObject.layer;
             }
-            daylight.transform.position = cabin.TransformPoint(DaylightPosition);
+            daylight.transform.position = cabin.TransformPoint(Interior.Daylight);
             daylight.intensity = (1f - lampLevel) * dayLevel * DaylightIntensity;
         }
 

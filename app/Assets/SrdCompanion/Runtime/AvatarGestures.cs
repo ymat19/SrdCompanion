@@ -21,6 +21,7 @@ namespace SrdCompanion
         [SerializeField] float[] lengths;
         [SerializeField] bool[] loops;
         [SerializeField] AvatarActivity activity;
+        [SerializeField] AvatarRoutine routine;
         // アクティビティごとの、Intro と Outro の長さと遷移の長さ（AnimatorBuilder.MeasureSequences）。
         [SerializeField] SequenceTiming[] sequences;
 
@@ -170,6 +171,8 @@ namespace SrdCompanion
             contentProcessor.HandleSplittedText = item =>
             {
                 split?.Invoke(item);
+                // 頼まれたことのタグは、身振りとして登録しない。ModelController は、登録した身振りを、いまの内装のまま返答の途中で始める。
+                foreach (var errand in settings.errands) if (item.Text.Contains($"[anim:{errand.tag}]")) routine.Request(errand.tag);
                 // 出した身振りと表情の名前だけを残す（会話の本文はログに出さない決まり）。
                 if (item.Data is AnimatedVoiceRequest shown)
                 {

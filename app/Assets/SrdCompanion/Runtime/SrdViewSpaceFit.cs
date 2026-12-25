@@ -1102,6 +1102,9 @@ namespace SrdCompanion
         const float RoomFrontMargin = 0.0003f;
         static readonly int RoomFront = Shader.PropertyToID("_SrdRoomFront");
 
+        // 画面を暗くして内装を替える間（RoomChange）に、次のアクティビティの構図へ、動かさずに替える。
+        public void SnapView() => snapView = arranged;
+
         // 左右に deltaDegrees 回す（指を右へ動かしたら、アバターの正面が右へ回る向き）。360 度、制限なし。
         public void Orbit(float deltaDegrees)
         {

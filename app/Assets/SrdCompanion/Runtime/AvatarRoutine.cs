@@ -53,6 +53,7 @@ namespace SrdCompanion
         [SerializeField] CompanionScreen screen;
         [SerializeField] AvatarActivity activity;
         [SerializeField] AvatarDoze doze;
+        [SerializeField] RoomChange roomChange;
         [SerializeField] TextAsset profile;
         // 確認用（RoutineCheck.Shorten）。0 より大きければ、ふだんの長さを、どれもこの秒にする。
         [SerializeField] float fixedSeconds;
@@ -112,6 +113,16 @@ namespace SrdCompanion
         float remaining;
         // いまのアクティビティの id。
         string current = "";
+        // current のあとに続けてするアクティビティと、1 つの長さ（キッチンの候補と、頼まれたこと）。
+        readonly Queue<string> upcoming = new();
+        float stepSeconds;
+        // ポモドーロのフェーズが選んだアクティビティ。頼まれたことが終わったら、これに戻る。
+        string phaseActivity = "";
+        // 頼まれたことをしているか。返答が終わってから始めるので、それまでは pendingErrand に置く。
+        bool errand;
+        AvatarProfile.Errand pendingErrand;
+        // 頼まれたことを、Sleep のモードになるのを待たずに始めているか。次に話しかけられるまで。
+        bool early;
         bool running;
         bool ready;
         string face;
@@ -149,7 +160,7 @@ namespace SrdCompanion
                 var index = UpdatePhase();
                 if (saved.Length == 2 && long.TryParse(saved[0], out var savedIndex) && savedIndex == index && settings.activities.Any(a => a.id == saved[1]))
                 {
-                    current = saved[1];
+                    current = phaseActivity = saved[1];
                     phaseIndex = index;
                 }
                 // アプリを閉じていた間にフェーズが替わっていても、フェーズの切り替えは話さない。いつ替わったかは分からず、
@@ -193,13 +204,17 @@ namespace SrdCompanion
                 face = null;
                 UpdateFace();
             }
-            if (sleepMode && !running)
+            if (dialogProcessor.Status == DialogProcessor.DialogStatus.Idling) StartPendingErrand(sleepMode);
+            else if (!keepActivity) early = false;
+            if (sleepMode) early = false;
+            var active = sleepMode || early;
+            if (active && !running)
             {
                 running = true;
-                Debug.Log($"[AvatarRoutine] Sleep のモードになった。{current}（{(PomodoroActive ? $"ポモドーロ {phaseKind}" : $"残り {remaining:F0} 秒")}）");
-                _ = modelController.ChangeIdlingModeAsync(ModeOf(current));
+                Debug.Log($"[AvatarRoutine] {(early ? "頼まれたことを始める" : "Sleep のモードになった")}。{current}（{(PomodoroActive ? $"ポモドーロ {phaseKind}" : $"残り {remaining:F0} 秒")}）");
+                roomChange.Go(current);
             }
-            else if (!sleepMode && running && !keepActivity)
+            else if (!active && running && !keepActivity)
             {
                 running = false;
                 endAfterWake = false;
@@ -209,7 +224,7 @@ namespace SrdCompanion
                 if (!PomodoroActive && Candidate(current)?.finishOnWake == true) Draw();
                 Save();
                 Debug.Log($"[AvatarRoutine] Sleep のモードを出た。次は {current}（{(PomodoroActive ? $"ポモドーロ {phaseKind}" : $"残り {remaining:F0} 秒")}）");
-                _ = modelController.ChangeIdlingModeAsync("normal");
+                roomChange.Stay();
             }
             if (!running) return;
             var def = settings.activities.FirstOrDefault(a => a.id == current);
@@ -221,17 +236,65 @@ namespace SrdCompanion
                 endAfterWake = false;
                 remaining = 0f;
             }
-            if (PomodoroActive) return;
+            if (PomodoroActive && !errand && upcoming.Count == 0) return;
             // Time.deltaTime は Time.maximumDeltaTime で頭打ちになるので、バックグラウンドと端末のロックの間の時間は数えない。
             remaining -= Time.deltaTime;
             if (remaining > 0f) return;
             // うとうとのまま終わるときは、WakeUp で目を開けてから次へ移る（目を閉じたまま立ち上がらない）。
             if (doze.Dozing) doze.Wake();
             if (doze.Current == AvatarDoze.State.Waking) return;
-            Draw();
+            var finished = errand && upcoming.Count == 0;
+            if (upcoming.Count > 0) (current, remaining) = (upcoming.Dequeue(), stepSeconds);
+            else if (PomodoroActive) (current, errand) = (phaseActivity, false);
+            else Draw();
             Save();
             Debug.Log($"[AvatarRoutine] 次は {current}（{remaining:F0} 秒）");
+            if (finished && early)
+            {
+                // 会話の続きを待っている間に終わった。寝室に戻って立ち、Sleep のモードになったら次を始める。
+                early = running = false;
+                roomChange.Go(StandId);
+                return;
+            }
             Apply();
+        }
+
+        // 返答のタグで頼まれたとき（AvatarGestures）。
+        public void Request(string tag)
+        {
+            if (!ready || settings.errands.FirstOrDefault(e => e.tag == tag) is not { } found) return;
+            pendingErrand = found;
+            Debug.Log($"[AvatarRoutine] 頼まれた: {tag}（返答のあとに始める）");
+        }
+
+        void StartPendingErrand(bool sleepMode)
+        {
+            if (pendingErrand == null) return;
+            var seconds = fixedSeconds > 0f ? fixedSeconds : pendingErrand.minutes * 60f;
+            Line(pendingErrand.ids, seconds);
+            pendingErrand = null;
+            errand = true;
+            early = !sleepMode;
+            doze.Wake(gentle: true);
+            PlanDoze(remaining);
+            Save();
+            if (running) Apply();
+        }
+
+        // ids を順番に、seconds 秒ずつする。
+        void Line(string[] ids, float seconds)
+        {
+            upcoming.Clear();
+            foreach (var id in ids.Skip(1)) upcoming.Enqueue(id);
+            (current, remaining, stepSeconds) = (ids[0], seconds, seconds);
+        }
+
+        // 候補を、合わせて seconds 秒する。
+        void Take(AvatarProfile.Everyday pick, float seconds)
+        {
+            errand = false;
+            if (pick.inOrder) Line(pick.ids, seconds / pick.ids.Length);
+            else Line(new[] { pick.Pick() }, seconds);
         }
 
         // 昼の Deep で WakeUp を再生している。終わったら、アクティビティを終える。
@@ -239,9 +302,6 @@ namespace SrdCompanion
 
         // activities の id から、それを含む候補を引く（読書の 6 つのポーズは、1 つの候補 read）。
         AvatarProfile.Everyday Candidate(string id) => settings.everyday.FirstOrDefault(e => e.Includes(id));
-
-        // pomodoro の一覧の名前が、ids を持つ候補の名前なら、その中から 1 つ引く。
-        string Resolve(string name) => settings.everyday.FirstOrDefault(e => e.id == name && e.ids.Length > 0)?.Pick() ?? name;
 
         // ふだんの抽選。直前と同じアクティビティを除いた候補から、重みに比例した確率で 1 つを引き、長さを引く。
         void Draw()
@@ -252,8 +312,7 @@ namespace SrdCompanion
             if (candidates.Length == 0) candidates = settings.everyday.Where(e => Weight(e) > 0f).ToArray();
             var pick = candidates.Length > 0 ? candidates[Roulette(candidates.Select(Weight).ToArray())] : settings.everyday.First(e => e.id == StandId);
             var (min, max) = night && pick.nightMaxMinutes > 0f ? (pick.nightMinMinutes, pick.nightMaxMinutes) : (pick.minMinutes, pick.maxMinutes);
-            current = pick.Pick();
-            remaining = fixedSeconds > 0f ? fixedSeconds : UnityEngine.Random.Range(min, Mathf.Max(min, max)) * 60f;
+            Take(pick, fixedSeconds > 0f ? fixedSeconds * (pick.inOrder ? pick.ids.Length : 1) : UnityEngine.Random.Range(min, Mathf.Max(min, max)) * 60f);
             Debug.Log($"[AvatarRoutine] 抽選（{(night ? "夜" : "昼")}）: {string.Join("、", candidates.Select(c => $"{c.id} {Weight(c)}"))} から {current}、{remaining / 60f:F1} 分");
             PlanDoze(remaining);
         }
@@ -291,8 +350,7 @@ namespace SrdCompanion
             if (sleep == null) return;
             doze.Wake(gentle: true);
             var (min, max) = sleep.nightMaxMinutes > 0f ? (sleep.nightMinMinutes, sleep.nightMaxMinutes) : (sleep.minMinutes, sleep.maxMinutes);
-            current = sleep.Pick();
-            remaining = fixedSeconds > 0f ? fixedSeconds : UnityEngine.Random.Range(min, Mathf.Max(min, max)) * 60f;
+            Take(sleep, fixedSeconds > 0f ? fixedSeconds : UnityEngine.Random.Range(min, Mathf.Max(min, max)) * 60f);
             PlanDoze(remaining);
             Save();
             Debug.Log($"[AvatarRoutine] うとうとが深くなったので、{current} へ移る（{remaining / 60f:F1} 分）");
@@ -308,10 +366,8 @@ namespace SrdCompanion
         // 引いたアクティビティを待機のモードにする。Sleep のモードの間だけ。
         void Apply()
         {
-            if (running) _ = modelController.ChangeIdlingModeAsync(ModeOf(current));
+            if (running) roomChange.Go(current);
         }
-
-        static string ModeOf(string id) => id == StandId ? "normal" : id;
 
         // メニューの「ポモドーロを始める」と「ポモドーロを終える」。
         public void TogglePomodoro()
@@ -431,7 +487,10 @@ namespace SrdCompanion
             var index = UpdatePhase();
             phaseIndex = index;
             var ids = phaseKind switch { PhaseKind.Focus => p.focus, PhaseKind.Break => p.rest, _ => p.longRest };
-            current = Resolve(ids[UnityEngine.Random.Range(0, ids.Length)]);
+            var name = ids[UnityEngine.Random.Range(0, ids.Length)];
+            // ids を持つ候補（読書、キッチン）の名前も書ける。
+            Take(settings.everyday.FirstOrDefault(e => e.id == name && e.ids.Length > 0) ?? new AvatarProfile.Everyday { id = name }, phaseLeft);
+            phaseActivity = current;
             PlayerPrefs.SetString(PomodoroPickKey, $"{index}:{current}");
             PlayerPrefs.Save();
             doze.Wake();
@@ -500,6 +559,7 @@ namespace SrdCompanion
         // 利用者が声で話したとき（SpeechAnalyzer の turn）に呼ぶ。次の Update で、いままでどおり Sleep のモードを出る処理をする。
         public void ReleaseKeptActivity()
         {
+            pendingErrand = null;
             if (!keepActivity) return;
             keepActivity = false;
             Debug.Log("[AvatarRoutine] 声で話しかけられたので、タッチの返答のための継続を外す");

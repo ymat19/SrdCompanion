@@ -241,6 +241,7 @@ namespace SrdCompanion.Editor
         static AnimationClip ActionClip(AvatarProfile.Activity activity, string path)
         {
             var clip = Fitted(Load(path), path == activity.intro ? activity.introFit : path == activity.loop ? activity.loopFit : path == activity.outro ? activity.outroFit : null);
+            clip = WithFingers(clip, activity);
             if (!activity.SplitsProp) return clip;
             var key = "action:" + path;
             if (copies.TryGetValue(key, out var cached)) return cached;
@@ -871,6 +872,29 @@ namespace SrdCompanion.Editor
             AssetDatabase.DeleteAsset(assetPath);
             AssetDatabase.CreateAsset(copy, assetPath);
             Debug.Log($"[AnimatorBuilder] {clip.name} に差分 {fit.name} を足した（曲線 {AnimationUtility.GetCurveBindings(fit).Length} 本）");
+            return copies[key] = copy;
+        }
+
+        // 指の動きが無いモーションキャプチャーのクリップに、導入済みのクリップの、物を握った右手の指の値を足した複製。左手にも、右手の値を使う。
+        // 足したクリップをリポジトリに置かないのは、購入した素材の値を含み、このリポジトリは公開されているため。
+        static AnimationClip WithFingers(AnimationClip clip, AvatarProfile.Activity activity)
+        {
+            if (string.IsNullOrEmpty(activity.fingers)) return clip;
+            var key = "fingers:" + clip.name;
+            if (copies.TryGetValue(key, out var cached)) return cached;
+            const string Right = "RightHand.";
+            var source = Load(activity.fingers);
+            var copy = UnityEngine.Object.Instantiate(clip);
+            copy.name = $"{clip.name}_Fingers";
+            foreach (var binding in AnimationUtility.GetCurveBindings(source).Where(b => b.path == "" && b.propertyName.StartsWith(Right)))
+            {
+                var held = AnimationCurve.Constant(0f, clip.length, AnimationUtility.GetEditorCurve(source, binding).Evaluate(0f));
+                foreach (var hand in activity.fingersOfRightOnly ? new[] { Right } : new[] { Right, "LeftHand." })
+                    AnimationUtility.SetEditorCurve(copy, EditorCurveBinding.FloatCurve("", typeof(Animator), hand + binding.propertyName.Substring(Right.Length)), held);
+            }
+            var assetPath = $"{SceneBuilder.GeneratedDirectory}/{copy.name}.anim";
+            AssetDatabase.DeleteAsset(assetPath);
+            AssetDatabase.CreateAsset(copy, assetPath);
             return copies[key] = copy;
         }
 
