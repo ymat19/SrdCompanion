@@ -21,6 +21,7 @@ from pydantic import BaseModel
 
 import diary
 import reminders
+import work
 from sentry_setup import init_sentry
 
 logger = logging.getLogger("uvicorn.error")
@@ -72,11 +73,12 @@ os.makedirs(MEMORY_DIR, exist_ok=True)
 MEMORY_STATE = Path(FILES_DIR).parent / "memory-state.json"
 # リマインダー（Item 85）の保存先も、再起動をまたぐボリュームの下に置く。
 reminders.path = Path(FILES_DIR).parent / "reminders.json"
+work.path = Path(FILES_DIR).parent / "work.json"
 # 日記の保存先。記憶の整理が書き換えないよう、FILES_DIR の外に置く。
 diary.directory = Path(FILES_DIR).parent / "diary"
 diary.directory.mkdir(exist_ok=True)
 MEMORY_TOOLS = ["Read", "Write", "Edit", "Glob", "Grep", "Bash"]
-LOCAL_TOOLS = [*MEMORY_TOOLS, *reminders.TOOL_NAMES]
+LOCAL_TOOLS = [*MEMORY_TOOLS, *reminders.TOOL_NAMES, *work.TOOL_NAMES]
 # allowed_tools の path は、// で始めると絶対パスになる（Claude Code の Permissions）。Write は Edit の rule に、Glob と Grep は
 # Read の rule に従う。許可の無いツールは、承認を求める相手がいないので拒否される。
 MEMORY_ALLOWED = [f"Read(/{FILES_DIR}/**)", f"Edit(/{FILES_DIR}/**)", f"Bash(rm {FILES_DIR}/*)"]
@@ -250,9 +252,9 @@ def conversation_options() -> dict:
     """
     options = {k: v for k, v in RESEARCH_OPTIONS.items() if k != "max_turns"}
     options["tools"] = [*options.get("tools", []), *MEMORY_TOOLS]
-    options["allowed_tools"] = [*options.get("allowed_tools", []), *MEMORY_ALLOWED, *DIARY_ALLOWED, *reminders.TOOL_NAMES]
-    # リマインダーのツール（Item 85）は、Web を調べるかと無関係に、どのモードでも渡す。
-    options["mcp_servers"] = {**options.get("mcp_servers", {}), reminders.SERVER_NAME: reminders.server()}
+    options["allowed_tools"] = [*options.get("allowed_tools", []), *MEMORY_ALLOWED, *DIARY_ALLOWED, *reminders.TOOL_NAMES, *work.TOOL_NAMES]
+    # リマインダー（Item 85）とやることのツールは、Web を調べるかと無関係に、どのモードでも渡す。
+    options["mcp_servers"] = {**options.get("mcp_servers", {}), reminders.SERVER_NAME: reminders.server(), work.SERVER_NAME: work.server()}
     return options
 
 
@@ -955,6 +957,68 @@ class Fired(BaseModel):
 @app.post("/reminders/{reminder_id}/fired")
 def post_reminder_fired(reminder_id: str, body: Fired) -> dict:
     return {"recorded": reminders.fired(reminder_id, body.due)}
+
+
+@app.get("/work")
+def get_work() -> dict:
+    return work.view()
+
+
+@app.get("/work/todos/{todo_id}")
+def get_todo(todo_id: str) -> dict:
+    # 終えた項目も返す。終えた直後の合図が、話す内容を引く。
+    item = work.get(todo_id)
+    if item is None:
+        raise HTTPException(404, "no such todo")
+    return item
+
+
+@app.post("/work/todos/{todo_id}/done")
+def post_todo_done(todo_id: str) -> dict:
+    # アプリが同じ項目を 2 回送っても、エラーにしない。
+    item = work.get(todo_id)
+    if item is None:
+        raise HTTPException(404, "no such todo")
+    if work.is_open(item):
+        work.done(todo_id)
+    return work.view()
+
+
+@app.delete("/work/todos/{todo_id}")
+def delete_todo(todo_id: str) -> dict:
+    item = work.get(todo_id)
+    if item and work.is_open(item):
+        work.remove(todo_id)
+    return work.view()
+
+
+class Current(BaseModel):
+    todo: str | None
+
+
+@app.post("/work/current")
+def post_current(body: Current) -> dict:
+    try:
+        work.start(body.todo)
+    except ValueError:
+        # 例外の文には項目の内容が入るので、応答に含めない。
+        raise HTTPException(404, "no such todo") from None
+    return work.view()
+
+
+class Focus(BaseModel):
+    started_at: int
+    seconds: int
+    todo: str | None = None
+
+
+@app.post("/work/focus")
+def post_focus(body: Focus) -> dict:
+    try:
+        work.record_focus(body.started_at, body.seconds, body.todo)
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from None
+    return work.view()
 
 
 @app.get("/diary")

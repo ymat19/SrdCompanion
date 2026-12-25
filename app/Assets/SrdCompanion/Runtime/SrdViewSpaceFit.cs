@@ -85,6 +85,7 @@ namespace SrdCompanion
         [SerializeField] AvatarActivity activity;
         [SerializeField] CompanionScreen screen;
         [SerializeField] AvatarRoutine routine;
+        [SerializeField] WorkLog work;
         ElfInfo info;
         ResourceRequest infoRequest;
         // 寝る間とスマホの間に、アバターのルートを動かす（AvatarPlacement）。立っていた姿勢は、動かした分を戻した値にする。
@@ -934,7 +935,7 @@ namespace SrdCompanion
                         Debug.LogError("[SRD] 時計と字幕を読み込めなかった。次に接続したときに、もう一度読み込む");
                         return;
                     }
-                    info = ElfInfo.Create(prefab, screen, routine);
+                    info = ElfInfo.Create(prefab, screen, routine, work);
                     FrontViews.Info = info;
                     ShowInfo();
                     // SrdFrontViews は、接続したときにシーンの Renderer を集める。そのあとに増えた時計を、集め直して含める。

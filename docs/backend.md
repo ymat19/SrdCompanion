@@ -36,6 +36,7 @@ flowchart LR
 | [backend/face_emotions.json](../backend/face_emotions.json) | アバターに固有の表情 [face:名前] と、Aniwaffle の感情タグとの対応表。VRM の標準プリセット（Joy、Sorrow、Angry）の対応は、server.py に定義している |
 | [backend/relay.py](../backend/relay.py) | relay。OpenAI 互換のエンドポイント POST /v1/chat/completions で要求を受け、Claude Code の返答をトークン単位でストリーミングする |
 | [backend/diary.py](../backend/diary.py)、[backend/diary.md](../backend/diary.md)、[backend/diary_check.md](../backend/diary_check.md) | 日記の生成と保存、日記を書かせるプロンプト、会話と照らすプロンプト。relay が使う（「日記」） |
+| [backend/work.py](../backend/work.py)、[backend/todo_done.md](../backend/todo_done.md) | やることリストと集中した時間の保存、項目を終えたときの合図の本文（「やることリストと集中した時間」） |
 | [backend/compose.yaml](../backend/compose.yaml) | 2 サービスとボリュームの定義。ホストの deploy.sh がこれを実行する |
 | [backend/logging.json](../backend/logging.json) | uvicorn のログの書式。api と relay のログの各行に、タイムゾーン付きの時刻を付ける |
 | [backend/sentry_setup.py](../backend/sentry_setup.py) | api と relay が起動時に呼び出す、Sentry の Python SDK の初期化処理 |
@@ -550,6 +551,21 @@ Claude Code の自動圧縮は、文脈が上限に近づいたときに、次�
 | 取り消し済みの合図 | AIAvatarKit の on_before_llm には要求を取り消す手段が無い。アプリが送る直前に一覧を取得し直して送らない。確認の直後に取り消された場合だけ、api が「取り消されている」と LLM に伝える |
 
 ログには、ID、next_at、rrule だけを出す。リマインダーの内容は、ログにも Sentry にも出さない。
+
+### やることリストと集中した時間
+
+項目の追加、一覧、開始、完了、削除は、relay の Claude のツール todo_add、todo_list、todo_start、todo_done、todo_remove で行う。集中した時間は、アプリが送る。
+
+| 項目 | 設定 |
+|---|---|
+| 保存場所 | relay のボリューム sessions の /data/work.json。一時ファイルに書いて置き換える |
+| 件数 | 終えていない項目は 30 件まで |
+| エンドポイント | GET /work（終えていない項目、取り組んでいる項目、日ごとの集計）、POST /work/todos/{id}/done、DELETE /work/todos/{id}、POST /work/current（取り組む項目を決める）、POST /work/focus（集中した時間を足す。始めた時刻が同じ記録は、2 回届いても 1 回だけ数える）。api が relay に中継する。認証は app_token（Bearer） |
+| 合図 | ポモドーロの合図に、取り組む項目の `todo=<ID>`（決めていなければ 0）が付く。レベルが上がったときは、休憩の合図に `level=<レベル> unlock=<増えた物の名前>` が付く。アプリの一覧で項目を終えたときは `$todo_done id=<ID>` を送る。server.py が、ID から項目の内容を調べて、合図の本文に入れる |
+
+項目を決めずにポモドーロを始めたときの発話だけは、何をするかを尋ねる。ほかの合図の発話は、問いかけない。
+
+ログには、ID と秒数だけを出す。項目の内容は、ログにも Sentry にも出さない。
 
 ## 設定とシークレット
 

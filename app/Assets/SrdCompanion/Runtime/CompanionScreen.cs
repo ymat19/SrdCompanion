@@ -47,6 +47,7 @@ namespace SrdCompanion
         [SerializeField] AIAvatar aiAvatar;
         // 「その他」のメニューの、ポモドーロを始める（終える）項目が呼ぶ（Item 82）。
         [SerializeField] AvatarRoutine routine;
+        [SerializeField] WorkLog work;
         [SerializeField] AvatarTouch avatarTouch;
         // 接続中に、端末の画面のカメラを描く・描かないを切り替える（Item 89）。
         [SerializeField] SrdDisplaySwitch displaySwitch;
@@ -115,6 +116,7 @@ namespace SrdCompanion
         Text pomodoroCycle;
         Text pomodoroPhase;
         Text pomodoroTime;
+        Text pomodoroTodo;
         string pomodoroShown;
         VisualElement captions;
         ExVisualElement captionPill;
@@ -286,12 +288,15 @@ namespace SrdCompanion
             var left = Mathf.CeilToInt(routine.PomodoroSecondsLeft);
             var phase = PomodoroLabel(routine);
             pomodoroRing.value = routine.PomodoroProgress;
-            var text = $"{phase} {left / 60}:{left % 60:00} {routine.PomodoroCycle}/{routine.PomodoroCycles}";
+            var todo = work.Current?.Title ?? "";
+            var text = $"{phase} {left / 60}:{left % 60:00} {routine.PomodoroCycle}/{routine.PomodoroCycles} {todo}";
             if (text == pomodoroShown) return;
             pomodoroShown = text;
             pomodoroCycle.text = $"{routine.PomodoroCycle}/{routine.PomodoroCycles}";
             pomodoroPhase.text = phase;
             pomodoroTime.text = $"{left / 60}:{left % 60:00}";
+            pomodoroTodo.text = todo;
+            pomodoroTodo.style.display = todo == "" ? DisplayStyle.None : DisplayStyle.Flex;
             pomodoroWidget.style.display = DisplayStyle.Flex;
         }
 
@@ -520,6 +525,9 @@ namespace SrdCompanion
             pomodoroWidget.Add(pomodoroPhase);
             pomodoroTime = new Text { size = TextSize.M };
             pomodoroWidget.Add(pomodoroTime);
+            pomodoroTodo = new Text { size = TextSize.S };
+            pomodoroTodo.AddToClassList("companion-pomodoro__todo");
+            pomodoroWidget.Add(pomodoroTodo);
             rightColumn.Add(pomodoroWidget);
             header.Add(rightColumn);
             safeArea.Add(header);
@@ -1359,10 +1367,31 @@ namespace SrdCompanion
             if (routine == null) return;
             var (focus, rest, cycles) = routine.PomodoroSetting;
             var dialog = new AlertDialog { title = "ポモドーロを始める", variant = AlertSemantic.Default };
+            // 取り組む項目を選ぶ（Todoist の Pomodoro の連携と Focus To-Do の、項目を選んで始める方式）。決めずに始めると、アバターが何をするかを尋ねる。
+            var todos = work.Todos.ToArray();
+            var choices = todos.Select(t => t.Title).Prepend("決めない").ToArray();
+            var todo = System.Array.IndexOf(todos, work.Current) + 1;
+            if (todos.Length > 0)
+            {
+                var dropdown = new Dropdown(choices, (item, i) => item.label = choices[i], defaultIndices: new[] { todo });
+                dropdown.AddToClassList("companion-setting__choice");
+                dropdown.RegisterValueChangedCallback(e => todo = e.newValue.First());
+                var name = new Text("やること") { size = TextSize.M };
+                name.AddToClassList("companion-setting__name");
+                var row = new VisualElement();
+                row.AddToClassList("companion-setting");
+                row.Add(name);
+                row.Add(dropdown);
+                dialog.Add(row);
+            }
             dialog.Add(SettingRow("集中（分）", focus, AvatarRoutine.FocusRange, v => focus = v));
             dialog.Add(SettingRow("休憩（分）", rest, AvatarRoutine.BreakRange, v => rest = v));
             dialog.Add(SettingRow("回数", cycles, AvatarRoutine.CycleRange, v => cycles = v));
-            dialog.SetPrimaryAction(1, "始める", () => routine.StartPomodoro((focus, rest, cycles)));
+            dialog.SetPrimaryAction(1, "始める", () =>
+            {
+                work.SetCurrent(todo == 0 ? null : todos[todo - 1].Id);
+                routine.StartPomodoro((focus, rest, cycles));
+            });
             dialog.SetCancelAction(2, "キャンセル");
             Modal.Build(panel, dialog).Show();
         }
@@ -1403,6 +1432,7 @@ namespace SrdCompanion
             var menu = MenuBuilder.Build(anchor);
             // 接続中の会話の一覧は、触れても動かさず最新に追従するので、過去の会話は、ここから開く。
             menu.AddAction(0, "これまでの会話", "chat-circle-text", _ => OpenHistory());
+            menu.AddAction(7, "やることと成長", "list-checks", _ => ShowInTray(new WorkView(work, panel, ColumnMaxWidth)));
             menu.AddAction(6, "日記", "book-open", _ => OpenDiary());
             menu.AddAction(1, "声", "user-sound", _ => OpenVoices());
             if (outfits.Length >= 2) menu.AddAction(2, "服装", "t-shirt", _ => OpenOutfits());
@@ -1442,7 +1472,10 @@ namespace SrdCompanion
             var group = new RadioGroup();
             foreach (var item in outfits)
             {
-                var radio = new Radio { label = item.label, key = item.id };
+                var unlock = string.IsNullOrEmpty(item.unlock) ? null : WorkLevel.Find(item.unlock);
+                var locked = unlock != null && unlock.Level > work.Level;
+                var radio = new Radio { label = locked ? $"{item.label}　レベル {unlock.Level} で使えます" : item.label, key = item.id };
+                radio.SetEnabled(!locked);
                 radio.clickable.clicked += () =>
                 {
                     SelectOutfit(item);

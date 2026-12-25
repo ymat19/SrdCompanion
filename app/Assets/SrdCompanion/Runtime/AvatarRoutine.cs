@@ -54,6 +54,7 @@ namespace SrdCompanion
         [SerializeField] AvatarActivity activity;
         [SerializeField] AvatarDoze doze;
         [SerializeField] RoomChange roomChange;
+        [SerializeField] WorkLog work;
         [SerializeField] TextAsset profile;
         // 確認用（RoutineCheck.Shorten）。0 より大きければ、ふだんの長さを、どれもこの秒にする。
         [SerializeField] float fixedSeconds;
@@ -375,6 +376,7 @@ namespace SrdCompanion
             if (!ready) return;
             if (PomodoroActive)
             {
+                if (phaseKind == PhaseKind.Focus) work.AddFocus(DateTime.UtcNow.AddSeconds(phaseLeft - phaseLength), phaseLength - phaseLeft, stopped: true);
                 pomodoroStart = null;
                 pausedAt = null;
                 phaseIndex = -1;
@@ -470,11 +472,15 @@ namespace SrdCompanion
         void TickPomodoro()
         {
             if (!pomodoroStart.HasValue) return;
-            var (previousKind, previousIndex) = (phaseKind, phaseIndex);
+            var (previousKind, previousIndex, previousLength) = (phaseKind, phaseIndex, phaseLength);
             var index = UpdatePhase();
             if (index == phaseIndex) return;
             // 集中を最後まで終えて、続きのフェーズに入った（アプリを閉じていた間に飛んだときは数えない）ら、今日の回数に足す。
-            if (previousIndex >= 0 && previousKind == PhaseKind.Focus && index == previousIndex + 1) AddDone();
+            if (previousIndex >= 0 && previousKind == PhaseKind.Focus && index == previousIndex + 1)
+            {
+                AddDone();
+                work.AddFocus(DateTime.UtcNow.AddSeconds(phaseLeft - phaseLength - previousLength), previousLength, stopped: false);
+            }
             // 次のフェーズに入ったときだけ話す。複数のフェーズを飛んだなら、端末がバックグラウンドで止まっていた間の切り替えなので話さない。
             EnterPomodoroPhase(announce: previousIndex >= 0 && index == previousIndex + 1);
             Apply();
@@ -499,7 +505,7 @@ namespace SrdCompanion
             {
                 var kindSignal = phaseKind switch { PhaseKind.Focus => FocusSignal, PhaseKind.Break => BreakSignal, _ => LongBreakSignal };
                 // バックエンドが、プロンプトの「25 分」「5 分」「4 回」と、今日終えた集中の回数に埋める値。
-                var arguments = $" focus={Mathf.RoundToInt(p.focusMinutes)} rest={Mathf.RoundToInt(p.breakMinutes)} cycles={p.cycles}";
+                var arguments = $" focus={Mathf.RoundToInt(p.focusMinutes)} rest={Mathf.RoundToInt(p.breakMinutes)} cycles={p.cycles}{work.SignalArguments(resting: phaseKind != PhaseKind.Focus)}";
                 if (announceStart) pendingSignal = StartSignal + arguments;
                 else pendingSignal = kindSignal + arguments + (phaseKind == PhaseKind.Focus ? "" : $" done={DoneToday}");
                 announceStart = false;
@@ -510,7 +516,7 @@ namespace SrdCompanion
         // フェーズが替わったことを、アバターが話して知らせる。会話の途中なら、会話が終わってから送る。
         void SendPendingSignal()
         {
-            if (pendingSignal == null || dialogProcessor.Status != DialogProcessor.DialogStatus.Idling) return;
+            if (pendingSignal == null || work.Sending || dialogProcessor.Status != DialogProcessor.DialogStatus.Idling) return;
             Debug.Log($"[AvatarRoutine] 合図を送る: {pendingSignal}");
             var signal = pendingSignal;
             pendingSignal = null;

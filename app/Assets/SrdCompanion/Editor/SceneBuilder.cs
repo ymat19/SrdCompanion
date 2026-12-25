@@ -154,6 +154,10 @@ namespace SrdCompanion.Editor
             var reminderClock = avatar.AddComponent<ReminderClock>();
             Set(reminderClock, ("aiAvatar", aiAvatar), ("dialogProcessor", dialogProcessor), ("service", avatar.GetComponent<AIAvatarKitService>()), ("screen", screen), ("presence", proactive));
             Set(proactive, ("reminders", reminderClock));
+            var work = avatar.AddComponent<WorkLog>();
+            Set(work, ("aiAvatar", aiAvatar), ("dialogProcessor", dialogProcessor), ("service", avatar.GetComponent<AIAvatarKitService>()), ("screen", screen), ("proactive", proactive));
+            Set(routine, ("work", work));
+            Set(screen, ("work", work));
             // 寝る間とスマホの間の、アバターのルートの姿勢（IMERIS.json の placement）。SrdViewSpaceFit は、立っていた姿勢をここから受ける。
             var placement = avatar.AddComponent<AvatarPlacement>();
             var roomChange = avatar.AddComponent<RoomChange>();
@@ -166,13 +170,14 @@ namespace SrdCompanion.Editor
             UnityEventTools.AddPersistentListener(srdSwitch.ConnectionChanged, screen.OnDisplayConnectionChanged);
             UnityEventTools.AddPersistentListener(srdSwitch.ConnectionChanged, fit.OnDisplayConnectionChanged);
             AddElfInfo();
-            Set(fit, ("screen", screen), ("routine", routine));
+            Set(fit, ("screen", screen), ("routine", routine), ("work", work));
             Set(screen, ("fit", fit), ("displaySwitch", srdSwitch), ("service", avatar.GetComponent<AIAvatarKitService>()));
             var seat = AddSeat(seatParts, activity);
             // アクティビティの家具の木（VRSuya の Working、Sleeping など）。アバターのルートの直下に置き、同期レイヤーで動かす。
             // 座っている間は、ParentConstraint がアバターのルートを SeatPoint に置くので、家具もそこに描かれる。
             var props = new System.Collections.Generic.List<Transform>();
             var placed = new System.Collections.Generic.HashSet<string>();
+            var unlocked = new List<Transform>();
             foreach (var withProp in AvatarProfile.Parse(settings.Profile.text).Sequences.Where(a => a.HasProp))
             {
                 foreach (var root in withProp.props)
@@ -192,6 +197,7 @@ namespace SrdCompanion.Editor
                         // VRSuya と同じで、家具のクリップは Transform だけを動かすので、手と腰の位置は変わらない。
                         ReplaceMesh(prop, "Desk", "Desk");
                         ReplaceMesh(prop, "Chair", "Stool");
+                        unlocked.AddRange(AddDeskItems(prop));
                         // VRSuya の椅子は、座面の高さをブレンドシェイプで下げているので、メッシュの頂点から Collider を作ると、描かれる座面より
                         // 高くなる。ブレンドシェイプの無い、替えたあとのメッシュから作る。
                         AddSeatCollider(prop);
@@ -200,6 +206,9 @@ namespace SrdCompanion.Editor
                 }
             }
             Set(bootstrap, ("props", props.ToArray()));
+            foreach (var room in UnityEngine.Object.FindObjectsByType<RoomFaces>(FindObjectsInactive.Include, FindObjectsSortMode.None))
+                unlocked.AddRange(room.transform.Find("Cabin").Cast<Transform>().Where(t => t.name.StartsWith(StringLightsProp + "_")));
+            Set(avatar.AddComponent<WorkUnlocks>(), ("work", work), ("items", unlocked.ToArray()));
             var snackActivity = AvatarProfile.Parse(settings.Profile.text).Sequences.FirstOrDefault(a => a.HasSnack);
             if (snackActivity != null)
             {
@@ -510,6 +519,9 @@ namespace SrdCompanion.Editor
         // 電球の飾り。窓の下の枠に沿って渡し、両端を左右のカーテンの後ろに入れる。
         static readonly Vector3 StringLightsPosition = new Vector3(1.47f, 1.345f, -9.46f);
 
+        // レベルが上がると出す 2 本目（WorkUnlocks）。額の下端（y 1.033）とベッドの枕の上端（y 0.81）の間に渡す。
+        static readonly Vector3 UnlockedLightsPosition = new Vector3(1.47f, 0.83f, -9.46f);
+
         // ベッドの範囲に入る家具と、そのときの移動量（寝室の座標、m）。ベッドの足元の側（x の小さい側）の壁ぎわに、重ならない順に並べる。
         static readonly (string name, float x)[] BedYields = { (Bedside, -0.65f), (PlantProp, -2.85f), (ShelfProp, -4.30f) };
         // サイドテーブルと、上に載せた物。まとめて動かす。
@@ -542,6 +554,8 @@ namespace SrdCompanion.Editor
                 prop.transform.localScale = Vector3.one * scale;
             }
             ((GameObject)PrefabUtility.InstantiatePrefab(LoadRoomProp(StringLightsProp), cabin)).transform.position = StringLightsPosition;
+            var second = ((GameObject)PrefabUtility.InstantiatePrefab(LoadRoomProp(StringLightsProp), cabin)).transform;
+            (second.name, second.position) = (StringLightsProp + "_lights", UnlockedLightsPosition);
             var bedside = new GameObject(Bedside).transform;
             bedside.SetParent(cabin, false);
             foreach (var item in BedsideItems) cabin.Find(item).SetParent(bedside, true);
@@ -1517,6 +1531,30 @@ namespace SrdCompanion.Editor
             }
         }
 
+        // レベルが上がると仕事の机に出す小物（WorkUnlocks）。位置は、机のメッシュの天板の上（右、奥、m）。
+        static readonly (string id, string prop, float x, float z, float yaw, float scale)[] DeskItems =
+        {
+            ("mug", "Mug", 0f, 0.165f, 35f, 0.85f),
+            ("plant", "Pothos", -0.29f, 0.16f, 30f, 0.42f),
+            ("books", "Books", 0.19f, 0.13f, 20f, 0.6f),
+        };
+
+        static IEnumerable<Transform> AddDeskItems(GameObject workProp)
+        {
+            var desk = workProp.GetComponentsInChildren<SkinnedMeshRenderer>(true).First(r => r.name == "Desk");
+            foreach (var (id, name, x, z, yaw, scale) in DeskItems)
+            {
+                AddRoomProp(name, desk.transform, desk.gameObject.layer);
+                var item = desk.transform.GetChild(desk.transform.childCount - 1);
+                item.name = "Desk_" + id;
+                var bounds = desk.sharedMesh.bounds;
+                item.localPosition = new Vector3(bounds.center.x + x, bounds.max.y, bounds.center.z + z);
+                item.localRotation = Quaternion.Euler(0f, yaw, 0f);
+                item.localScale = Vector3.one * scale;
+                yield return item;
+            }
+        }
+
         static void ReplaceMesh(GameObject prop, string rendererName, string propName)
         {
             var target = prop.GetComponentsInChildren<SkinnedMeshRenderer>(true).FirstOrDefault(r => r.name == rendererName)
@@ -2017,22 +2055,33 @@ namespace SrdCompanion.Editor
             var cycle = Label("Cycle", timer, new Vector3(0f, 0.062f, 0f), 0.036f, TextAlignmentOptions.Center, new Vector2(0.2f, 0.05f), font.material);
             var left = Label("Left", timer, Vector3.zero, 0.072f, TextAlignmentOptions.Center, new Vector2(0.24f, 0.09f), font.material);
             var phase = Label("Phase", timer, new Vector3(0f, -0.062f, 0f), 0.036f, TextAlignmentOptions.Center, new Vector2(0.2f, 0.05f), font.material);
+            // 取り組む項目の名前。2 行に収まらない名前は末尾を省く。仕事をするアバターの頭に掛からない幅にし、右に寄せる。
+            var todo = Label("Todo", timer, new Vector3(0.03f, -0.225f, 0f), 0.036f, TextAlignmentOptions.Top, new Vector2(0.22f, 0.12f), font.material);
+            (todo.overflowMode, todo.textWrappingMode) = (TextOverflowModes.Ellipsis, TextWrappingModes.Normal);
             timer.gameObject.SetActive(false);
 
             var caption = Group("Caption", root.transform, Vector3.zero);
             var text = Label("Text", caption, Vector3.zero, 0.058f, TextAlignmentOptions.Center, new Vector2(0.86f, 0.16f), captionMaterial);
             // 2 行ずつに分けて出す。
             (text.textWrappingMode, text.overflowMode, text.lineSpacing) = (TextWrappingModes.Normal, TextOverflowModes.Page, -20f);
-            var pill = new GameObject("Pill").AddComponent<SpriteRenderer>();
-            pill.transform.SetParent(caption, false);
-            (pill.sprite, pill.drawMode, pill.sharedMaterial) = (RoundedSprite(), SpriteDrawMode.Sliced, pillMaterial);
-            Plain(pill, 10);
+            var rounded = RoundedSprite();
+            SpriteRenderer Pill(string name, Transform parent, int order)
+            {
+                var pill = new GameObject(name).AddComponent<SpriteRenderer>();
+                pill.transform.SetParent(parent, false);
+                (pill.sprite, pill.drawMode, pill.sharedMaterial) = (rounded, SpriteDrawMode.Sliced, pillMaterial);
+                Plain(pill, order);
+                return pill;
+            }
+            var pill = Pill("Pill", caption, 10);
+            var todoPill = Pill("TodoPill", timer, 1);
+            todoPill.enabled = false;
             text.GetComponent<MeshRenderer>().sortingOrder = 11;
             caption.gameObject.SetActive(false);
             root.SetActive(false);
             var info = root.AddComponent<ElfInfo>();
             Set(info, ("clockRoot", clock), ("date", date), ("time", time), ("timerRoot", timer.gameObject),
-                ("timerCycle", cycle), ("timerLeft", left), ("timerPhase", phase), ("timerDisc", disc), ("timerTrack", track), ("timerRing", ring),
+                ("timerCycle", cycle), ("timerLeft", left), ("timerPhase", phase), ("timerTodo", todo), ("timerTodoPill", todoPill), ("timerDisc", disc), ("timerTrack", track), ("timerRing", ring),
                 ("captionRoot", caption), ("captionText", text), ("captionPill", pill));
             System.IO.Directory.CreateDirectory($"{GeneratedDirectory}/Resources");
             PrefabUtility.SaveAsPrefabAsset(root, $"{GeneratedDirectory}/Resources/{nameof(ElfInfo)}.prefab");

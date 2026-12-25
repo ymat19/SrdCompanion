@@ -31,6 +31,7 @@ namespace SrdCompanion
         // 声の無い文（エラーと、声を作れなかった返答）を出す時間。日本の映画の字幕の目安の、1 秒に 4 文字。
         const float SilentCharactersPerSecond = 4f;
         const float PillMarginX = 0.035f, PillMarginY = 0.02f;
+        const float TodoMarginX = 0.022f, TodoMarginY = 0.013f;
         static readonly Color PillColor = new Color(0f, 0f, 0f, 0.6f);
         // 利用者の発話は、字幕の色で話者を分ける。
         static readonly Color UserColor = new Color(0.72f, 0.88f, 1f);
@@ -38,14 +39,15 @@ namespace SrdCompanion
         [SerializeField] Transform clockRoot;
         [SerializeField] TextMeshPro date, time;
         [SerializeField] GameObject timerRoot;
-        [SerializeField] TextMeshPro timerCycle, timerLeft, timerPhase;
+        [SerializeField] TextMeshPro timerCycle, timerLeft, timerPhase, timerTodo;
         [SerializeField] MeshFilter timerDisc, timerTrack, timerRing;
         [SerializeField] Transform captionRoot;
         [SerializeField] TextMeshPro captionText;
-        [SerializeField] SpriteRenderer captionPill;
+        [SerializeField] SpriteRenderer captionPill, timerTodoPill;
 
         CompanionScreen screen;
         AvatarRoutine routine;
+        WorkLog work;
         string timeShown, timerShown;
         int ringShown = -1;
         (int id, CompanionScreen.CaptionKind kind, string text) shown;
@@ -84,10 +86,10 @@ namespace SrdCompanion
         public static ResourceRequest LoadAsync() => Resources.LoadAsync<GameObject>(nameof(ElfInfo));
 
         // プレハブは無効にして保存してある。
-        public static ElfInfo Create(GameObject prefab, CompanionScreen screen, AvatarRoutine routine)
+        public static ElfInfo Create(GameObject prefab, CompanionScreen screen, AvatarRoutine routine, WorkLog work)
         {
             var info = Instantiate(prefab).GetComponent<ElfInfo>();
-            (info.screen, info.routine) = (screen, routine);
+            (info.screen, info.routine, info.work) = (screen, routine, work);
             return info;
         }
 
@@ -161,13 +163,15 @@ namespace SrdCompanion
             if (!routine.PomodoroActive) return;
             var left = Mathf.CeilToInt(routine.PomodoroSecondsLeft);
             var phase = CompanionScreen.PomodoroLabel(routine);
-            text = $"{phase}{left}";
+            var todo = work.Current?.Title ?? "";
+            text = $"{phase}{left}{todo}";
             if (text != timerShown)
             {
                 timerShown = text;
                 timerCycle.text = $"{routine.PomodoroCycle}/{routine.PomodoroCycles}";
                 timerLeft.text = $"{left / 60}:{left % 60:00}";
                 timerPhase.text = phase;
+                if (timerTodo.text != todo) ShowTodo(todo);
             }
             // 円は 1 周を 360 に分け、進んだときだけ作り直す。
             var step = Mathf.RoundToInt(routine.PomodoroProgress * 360f);
@@ -175,6 +179,17 @@ namespace SrdCompanion
             ringShown = step;
             Destroy(timerRing.sharedMesh);
             timerRing.sharedMesh = Ring(RingInner, RingOuter, step / 360f, Color.white);
+        }
+
+        void ShowTodo(string todo)
+        {
+            timerTodo.text = todo;
+            timerTodo.ForceMeshUpdate();
+            var bounds = timerTodo.textBounds;
+            timerTodoPill.enabled = todo != "";
+            timerTodoPill.color = PillColor;
+            timerTodoPill.size = new Vector2(bounds.size.x + TodoMarginX * 2f, bounds.size.y + TodoMarginY * 2f);
+            timerTodoPill.transform.localPosition = timerTodo.transform.localPosition + bounds.center;
         }
 
         void UpdateCaption()

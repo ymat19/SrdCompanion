@@ -71,7 +71,9 @@ FACE_TO_EMOTION_TAG = {
 # 再通知の "$reminder id=<ID> due=<同じ回> repeat=1" も、同じ正規表現で照合する。人の状態は、$proactive と同じ present と absent で付き、いないときは away=1 が付く。
 # 利用者がアバターの頭か体に触れたときの合図 "$touch_head"、"$touch_body"（Item 89）は、寝ていて起こしたときの woke=1、寝たままのときの asleep=1、
 # ポモドーロの集中の間の focus=1 を付けて、同じ正規表現で照合する。
-PROACTIVE_SIGNAL_PATTERN = re.compile(r"\$(?:proactive(_long|_startup)?|(pomodoro_(?:start|break|long_break|focus))|(reminder)|(touch_(?:head|body)))((?: [a-z]+=[a-z0-9_]+)*)")
+# ポモドーロの合図には、取り組む項目の " todo=<ID>"（決めていなければ 0）と、集中の時間がたまってレベルが上がったときの
+# " level=<レベル> unlock=<UNLOCKS の名前>" も付く。アプリの一覧で項目を終えたときの合図が "$todo_done id=<ID>"。
+PROACTIVE_SIGNAL_PATTERN = re.compile(r"\$(?:proactive(_long|_startup)?|(pomodoro_(?:start|break|long_break|focus))|(reminder)|(touch_(?:head|body))|(todo_done))((?: [a-z]+=[a-z0-9_]+)*)")
 # 返答の途中で利用者が割り込んだときに、要求の先頭に付ける注記（attach_interruption_context）。
 HEARD_REPLY_NOTE = "（直前のあなたの返答は、利用者が「{heard}」まで聞いたところで遮った。それより後は、利用者は聞いていない。）\n"
 # ポモドーロの集中の間の行動は、IMERIS.json の pomodoro.focus の work に決まっている。
@@ -93,6 +95,16 @@ TOUCH_STATE_LINES = (
 POMODORO_TEMPLATES = {
     name: (Path(__file__).parent / f"{name}.md").read_text().strip()
     for name in ("pomodoro_start", "pomodoro_break", "pomodoro_long_break", "pomodoro_focus")
+}
+TODO_DONE_TEMPLATE = (Path(__file__).parent / "todo_done.md").read_text().strip()
+# レベルが上がると使える物。名前は、アプリの WorkLevel.Unlocks と同じにする。
+UNLOCKS = {
+    "mug": "仕事の机に置くマグカップ",
+    "plant": "仕事の机に置く小さな観葉植物",
+    "outfit_pink": "ピンクの服",
+    "lights": "部屋の壁の電球の飾りの 2 本目",
+    "books": "仕事の机に置く本",
+    "outfit_blue": "水色の服",
 }
 
 
@@ -315,6 +327,50 @@ async def reminder_prompt(params: dict[str, int]) -> str:
     return REMINDER_TEMPLATE.format(current_time=describe_time(now), text=item["text"], timing_line=timing, presence_line=line) + SELF_CONTAINED_RULE
 
 
+async def fetch_todo(todo_id: int | None) -> dict | None:
+    if not todo_id:
+        return None
+    try:
+        async with httpx.AsyncClient(timeout=3) as client:
+            response = await client.get(f"{RELAY_URL}/work/todos/{todo_id}")
+        response.raise_for_status()
+        return response.json()
+    except httpx.HTTPError as e:
+        # 項目の内容に触れないだけで、合図の発話は続ける。
+        logger.warning("todo: relay failed: %r", e)
+        return None
+
+
+def spent_line(todo: dict) -> str:
+    return f"この項目に集中した時間は、合わせて {todo['spent']}。" if todo["spent"] else ""
+
+
+async def pomodoro_prompt(name: str, arguments: str) -> str:
+    params = {k: int(v) for k, v in re.findall(r"(\w+)=(\d+)\b", arguments)}
+    done = params.get("done", 0)
+    todo = await fetch_todo(params.get("todo"))
+    # 開始は利用者の操作なので、項目を決めずに始めたときだけは、それへの返答として、何をするかを尋ねる（オーナーが選んだ機能の動作）。
+    # todo が無い合図は、項目を選べない以前のアプリのもの。
+    asks = name == "pomodoro_start" and params.get("todo") == 0
+    if asks:
+        todo_line = "取り組む項目は、まだ決まっていない。始める一言のあとに、これから何をするかを、短く 1 回だけ尋ねる。"
+    elif todo and todo["done_at"] is None:
+        todo_line = f"利用者が取り組む項目は「{todo['title']}」。まだ終えていない。" + ("" if name == "pomodoro_start" else spent_line(todo)) + "この項目に触れる。"
+    else:
+        todo_line = ""
+    unlock = UNLOCKS.get(next(iter(re.findall(r" unlock=(\w+)", arguments)), ""))
+    if params.get("level") and unlock:
+        todo_line += f"集中した時間がたまって、レベルが {params['level']} に上がり、{unlock}が新しく使えるようになった。このことを、うれしそうに伝える。"
+    return POMODORO_TEMPLATES[name].format(
+        current_time=describe_time(datetime.now(JST)),
+        focus=params.get("focus", 25),
+        rest=params.get("rest", 5),
+        cycles=params.get("cycles", 4),
+        done_line=f"今日、集中を終えたのは、これで {done} 回目。回数に触れてもよい。" if done else "",
+        todo_line=todo_line,
+    ) + truth_rule(POMODORO_DOING_LINES[name]) + ("" if asks else SELF_CONTAINED_RULE)
+
+
 @sts.on_before_llm(channels=[CHANNEL])
 async def replace_proactive_signal(request) -> None:
     # アプリの ProactiveSpeech が、利用者の発話が無い間に送る合図（Open-LLM-VTuber の ai-speak-signal と同じ方式）。
@@ -325,10 +381,10 @@ async def replace_proactive_signal(request) -> None:
     signal = PROACTIVE_SIGNAL_PATTERN.fullmatch(text)
     if signal and signal.group(3):
         # リマインダーの合図も、ポモドーロと同じく、利用者の発言にも自発的な発話の回数にも数えない。
-        request.text = await reminder_prompt({k: int(v) for k, v in re.findall(r"(\w+)=(\d+)", signal.group(5))})
+        request.text = await reminder_prompt({k: int(v) for k, v in re.findall(r"(\w+)=(\d+)", signal.group(6))})
         return
     if signal and signal.group(4):
-        params = {k: int(v) for k, v in re.findall(r"(\w+)=(\d+)", signal.group(5))}
+        params = {k: int(v) for k, v in re.findall(r"(\w+)=(\d+)", signal.group(6))}
         request.text = TOUCH_TEMPLATE.format(
             current_time=describe_time(datetime.now(JST)),
             part="頭" if signal.group(4) == "touch_head" else "体",
@@ -337,22 +393,21 @@ async def replace_proactive_signal(request) -> None:
         return
     if signal and signal.group(2):
         # ポモドーロの合図は、利用者の発言ではなく、利用者への自発的な発話の回数にも数えない。
-        params = {k: int(v) for k, v in re.findall(r"(\w+)=(\d+)", signal.group(5))}
-        done = params.get("done", 0)
-        request.text = POMODORO_TEMPLATES[signal.group(2)].format(
+        request.text = await pomodoro_prompt(signal.group(2), signal.group(6))
+        return
+    if signal and signal.group(5):
+        todo = await fetch_todo(int(re.search(r" id=(\d+)", signal.group(6)).group(1)))
+        request.text = TODO_DONE_TEMPLATE.format(
             current_time=describe_time(datetime.now(JST)),
-            focus=params.get("focus", 25),
-            rest=params.get("rest", 5),
-            cycles=params.get("cycles", 4),
-            done_line=f"今日、集中を終えたのは、これで {done} 回目。回数に触れてもよい。" if done else "",
-        ) + truth_rule(POMODORO_DOING_LINES[signal.group(2)]) + SELF_CONTAINED_RULE
+            todo_line=f"終えた項目は「{todo['title']}」。{spent_line(todo)}" if todo else "",
+        ) + truth_rule() + SELF_CONTAINED_RULE
         return
     if signal:
-        request.text = await proactive.prompt(signal.group(1) or "", signal.group(5), request.user_id)
+        request.text = await proactive.prompt(signal.group(1) or "", signal.group(6), request.user_id)
     else:
         # 合図以外は利用者の要求。合図の直後（merge_request_threshold の 3.0 秒以内）に利用者が話すと、前の要求の文と
         # つながって合図が残るので、除いて利用者の発話だけを渡す。
-        if "$proactive" in text or "$pomodoro_" in text or "$reminder" in text or "$touch_" in text:
+        if "$proactive" in text or "$pomodoro_" in text or "$reminder" in text or "$touch_" in text or "$todo_done" in text:
             request.text = PROACTIVE_SIGNAL_PATTERN.sub("", text).strip()
         attach_interruption_context(request)
 
@@ -396,9 +451,12 @@ def require_app_token(credentials: HTTPAuthorizationCredentials = Depends(HTTPBe
         raise HTTPException(401, "Invalid API key")
 
 
-async def from_relay(path: str) -> list[dict]:
+async def from_relay(path: str, method: str = "GET", body: dict | None = None):
     async with httpx.AsyncClient(timeout=5) as client:
-        response = await client.get(f"{RELAY_URL}{path}")
+        response = await client.request(method, f"{RELAY_URL}{path}", json=body)
+    if response.status_code in (404, 422):
+        # アプリが、送り直しても通らない要求だと分かるように、そのまま返す。
+        raise HTTPException(response.status_code, "rejected by relay")
     response.raise_for_status()
     return response.json()
 
@@ -407,6 +465,31 @@ async def from_relay(path: str) -> list[dict]:
 async def get_reminders() -> list[dict]:
     # アプリが、時刻のチェックと、ローカル通知の予約のために取得する。
     return await from_relay("/reminders")
+
+
+@app.get("/work", dependencies=[Depends(require_app_token)])
+async def get_work() -> dict:
+    return await from_relay("/work")
+
+
+@app.post("/work/todos/{todo_id}/done", dependencies=[Depends(require_app_token)])
+async def post_todo_done(todo_id: int) -> dict:
+    return await from_relay(f"/work/todos/{todo_id}/done", "POST")
+
+
+@app.delete("/work/todos/{todo_id}", dependencies=[Depends(require_app_token)])
+async def delete_todo(todo_id: int) -> dict:
+    return await from_relay(f"/work/todos/{todo_id}", "DELETE")
+
+
+@app.post("/work/current", dependencies=[Depends(require_app_token)])
+async def post_current(body: dict) -> dict:
+    return await from_relay("/work/current", "POST", body)
+
+
+@app.post("/work/focus", dependencies=[Depends(require_app_token)])
+async def post_focus(body: dict) -> dict:
+    return await from_relay("/work/focus", "POST", body)
 
 
 @app.get("/diary", dependencies=[Depends(require_app_token)])

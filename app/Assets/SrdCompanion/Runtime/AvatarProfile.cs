@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using UnityEngine;
 using VRM;
@@ -523,6 +524,17 @@ namespace SrdCompanion
             public OutfitToggle[] toggles = Array.Empty<OutfitToggle>();
             // どこから取った値か。読む人のためだけの欄で、コードは使わない。
             public string source;
+            // レベルが上がると使える服の、WorkLevel.Unlocks の Id。空なら、はじめから使える。
+            public string unlock;
+            // 色違いの服。ノードのマテリアルの色に掛ける。
+            public OutfitTint[] tints = Array.Empty<OutfitTint>();
+        }
+
+        [Serializable]
+        public sealed class OutfitTint
+        {
+            public string[] nodes = Array.Empty<string>();
+            public Color color;
         }
 
         // 服のブレンドシェイプを、アプリの状態に合わせて 0 から 100 へ動かす（Item 81。ルームウェアの肩紐とニーハイのずれ）。
@@ -624,6 +636,31 @@ namespace SrdCompanion
                 }
             }
             foreach (var morph in outfit.morphs) SetMorph(found, morph, morph.weight);
+            foreach (var (renderer, original) in tinted) renderer.sharedMaterials = original;
+            tinted.Clear();
+            foreach (var tint in outfit.tints)
+                foreach (var renderer in tint.nodes.SelectMany(node => found[node].First().GetComponentsInChildren<Renderer>(true)))
+                {
+                    tinted.Add((renderer, renderer.sharedMaterials));
+                    renderer.sharedMaterials = renderer.sharedMaterials.Select(m => m.HasProperty("_ShadeColor") ? Tinted(m, tint.color) : m).ToArray();
+                }
+        }
+
+        readonly List<(Renderer renderer, Material[] original)> tinted = new();
+        readonly Dictionary<(Material, Color), Material> tintedMaterials = new();
+
+        // MaterialPropertyBlock を使わないのは、FoldedOutline が同じ Renderer の値を消すため。
+        Material Tinted(Material source, Color color)
+        {
+            if (tintedMaterials.TryGetValue((source, color), out var copy)) return copy;
+            copy = new Material(source);
+            foreach (var property in new[] { "_Color", "_ShadeColor" })
+            {
+                var value = source.GetColor(property) * color;
+                value.a = source.GetColor(property).a;
+                copy.SetColor(property, value);
+            }
+            return tintedMaterials[(source, color)] = copy;
         }
 
         static void SetMorph(ILookup<string, Transform> found, OutfitMorph morph, float weight)
