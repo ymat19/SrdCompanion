@@ -1546,9 +1546,45 @@ namespace SrdCompanion.Editor
             ("duck", "RubberDuck", -0.15f, 0.17f, 0f, 0.25f),
         };
 
+        // sun の影は斜めに落ち、強さも 0.4（SunShadowStrength）なので、小さな物は机から浮いて見える。物の真下に、丸くぼけた影の板を敷く
+        // （Unity の Standard Assets の Blob Shadow と同じ方式。Projector は受ける面をもう 1 回描くので使わない）。
+        const float ContactShadowAlpha = 0.45f, ContactShadowSpread = 1.4f;
+
+        static Material ContactShadowMaterial()
+        {
+            // 物の底の範囲は同じ濃さにし、その外側だけをぼかす。
+            const int size = 64;
+            var texture = new Texture2D(size, size, TextureFormat.RGBA32, true) { wrapMode = TextureWrapMode.Clamp };
+            texture.SetPixels(Enumerable.Range(0, size * size).Select(i =>
+            {
+                var radius = new Vector2(i % size + 0.5f - size / 2f, i / size + 0.5f - size / 2f).magnitude / (size / 2f);
+                return new Color(1f, 1f, 1f, Mathf.SmoothStep(1f, 0f, Mathf.InverseLerp(0.35f, 1f, radius)));
+            }).ToArray());
+            texture.Apply();
+            AssetDatabase.CreateAsset(texture, $"{GeneratedDirectory}/ContactShadowTexture.asset");
+            var material = new Material(Shader.Find("Sprites/Default")) { mainTexture = texture, color = new Color(0f, 0f, 0f, ContactShadowAlpha) };
+            AssetDatabase.CreateAsset(material, $"{GeneratedDirectory}/ContactShadow.mat");
+            return material;
+        }
+
+        static void AddContactShadow(Transform item, Material material)
+        {
+            var body = item.GetComponentsInChildren<MeshFilter>(true).Select(f => f.sharedMesh.bounds).OrderByDescending(b => b.size.y).First();
+            var shadow = new GameObject("Contact", typeof(MeshFilter), typeof(MeshRenderer)) { layer = item.GetComponentInChildren<Renderer>(true).gameObject.layer };
+            shadow.transform.SetParent(item, false);
+            // 机の面と重なってちらつかないよう、1 mm 浮かせる。
+            shadow.transform.localPosition = new Vector3(body.center.x, 0.001f / item.localScale.y, body.center.z);
+            shadow.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
+            shadow.transform.localScale = new Vector3(body.size.x, body.size.z, 1f) * ContactShadowSpread;
+            shadow.GetComponent<MeshFilter>().sharedMesh = Resources.GetBuiltinResource<Mesh>("Quad.fbx");
+            var renderer = shadow.GetComponent<MeshRenderer>();
+            (renderer.sharedMaterial, renderer.shadowCastingMode, renderer.receiveShadows) = (material, UnityEngine.Rendering.ShadowCastingMode.Off, false);
+        }
+
         static IEnumerable<Transform> AddDeskItems(GameObject workProp)
         {
             var desk = workProp.GetComponentsInChildren<SkinnedMeshRenderer>(true).First(r => r.name == "Desk");
+            var contact = ContactShadowMaterial();
             foreach (var (id, name, x, z, yaw, scale) in DeskItems)
             {
                 AddRoomProp(name, desk.transform, desk.gameObject.layer);
@@ -1558,6 +1594,8 @@ namespace SrdCompanion.Editor
                 item.localPosition = new Vector3(bounds.center.x + x, bounds.max.y, bounds.center.z + z);
                 item.localRotation = Quaternion.Euler(0f, yaw, 0f);
                 item.localScale = Vector3.one * scale;
+                if (id == "clock") Set(item.gameObject.AddComponent<DeskClock>(), ("hourHand", item.Find("HourHand")), ("minuteHand", item.Find("MinuteHand")), ("secondHand", item.Find("SecondHand")));
+                AddContactShadow(item, contact);
                 yield return item;
             }
         }

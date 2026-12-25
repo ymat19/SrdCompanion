@@ -25,6 +25,8 @@ MODELS = (
     ("Elephant", "carved_wooden_elephant", "", 0.6),
     ("RubberDuck", "rubber_duck_toy", "", 0.4),
 )
+# 端末の時計で回す（DeskClock）ので、1 つのメッシュにまとめずに残すオブジェクトと、出力での名前。
+HANDS = {"_hour_hand": "HourHand", "_minute_hand": "MinuteHand", "_second_hand": "SecondHand"}
 SIZE = 512
 source, target = sys.argv[-2:]
 # カンマ区切りの出力の名前。空なら全部を変換する。
@@ -55,8 +57,15 @@ for name, slug, part, ratio in MODELS:
     bpy.ops.object.select_all(action="DESELECT")
     for obj in meshes:
         obj.select_set(True)
-    bpy.context.view_layer.objects.active = meshes[0]
     bpy.ops.object.parent_clear(type="CLEAR_KEEP_TRANSFORM")
+    hands = [o for o in meshes if o.name.endswith(tuple(HANDS))]
+    for hand in hands:
+        # 針のメッシュは 12 時を指し、アーマチュアのモディファイアが 11 時 52 分に回している。
+        hand.modifiers.clear()
+        hand.select_set(False)
+        meshes.remove(hand)
+        hand.name = next(label for suffix, label in HANDS.items() if hand.name.endswith(suffix))
+    bpy.context.view_layer.objects.active = meshes[0]
     if len(meshes) > 1:
         bpy.ops.object.join()
     obj = bpy.context.view_layer.objects.active
@@ -77,6 +86,8 @@ for name, slug, part, ratio in MODELS:
     offset[2] = corners[:, 2].min()
     for vertex in obj.data.vertices:
         vertex.co = [a - b for a, b in zip(vertex.co, offset)]
+    for hand in hands:
+        hand.location = [a - b for a, b in zip(hand.location, offset)]
     obj.name = obj.data.name = name
     albedo, normal, rough, metal = (pixels(directory, k) for k in ("diff", "nor_gl", "rough", "metal"))
     solid = np.ones((SIZE, SIZE, 1), dtype=np.float32)
@@ -86,5 +97,5 @@ for name, slug, part, ratio in MODELS:
         image = bpy.data.images.new(f"{name}_{suffix}", SIZE, SIZE, alpha=True)
         image.colorspace_settings.name, image.alpha_mode = space, "CHANNEL_PACKED"
         kit._save(image, data.astype(np.float32), f"{out}/{name}_{suffix}.png")
-    kit._fbx(obj, f"{out}/{name}.fbx")
+    kit._fbx(obj, f"{out}/{name}.fbx", hands)
     print("[polyhaven]", name, "三角形", sum(len(p.vertices) - 2 for p in obj.data.polygons))

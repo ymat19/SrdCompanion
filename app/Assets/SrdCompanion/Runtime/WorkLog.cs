@@ -92,6 +92,8 @@ namespace SrdCompanion
         float sendingUntil;
 
         public event Action Changed;
+        // 項目を終えたことを褒める合図を送る直前に呼ぶ。
+        public event Action Praising;
         public bool Loaded { get; private set; }
         public IReadOnlyList<Todo> Todos => view.Todos;
         public Todo Current => view.Todos.FirstOrDefault(t => t.Id == view.Current);
@@ -150,6 +152,7 @@ namespace SrdCompanion
                 var signal = praisePending;
                 praisePending = null;
                 proactive.NoteUserTouch();
+                Praising?.Invoke();
                 screen.BeginAvatarMessage();
                 aiAvatar.GetComponent<ConversationContextStore>().SendSignal(signal);
             }

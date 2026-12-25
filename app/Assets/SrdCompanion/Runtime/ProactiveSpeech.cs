@@ -105,10 +105,11 @@ namespace SrdCompanion
         public event Action Arrived;
         bool connectedNow;
         float connectedAt;
-        // 最後に人がいると分かって（ELF-MN1 が顔を見つけたか、話したか、触れて）からの秒。
-        public float SecondsSinceSeen => Time.unscaledTime - Mathf.Max(lastFaceTracked, lastUserSpeech);
-        // ELF-MN1 が人を見つけられずにいる秒。接続していない間は、離席が分からないので 0。
-        public float SecondsUnseen => connectedNow ? Mathf.Min(SecondsSinceSeen, Time.unscaledTime - connectedAt) : 0f;
+        // 最後に人がいると分かって（ELF-MN1 が顔を見つけたか、話したか、触れて）からの秒。接続していない間は、離席が分からないので 0。
+        // 離席の間に ELF-MN1 を外したら、外した人がいる（実機の 2026-12-23〜25 の 1519 行に、離席の間にひとりでに切れたことは無い）。
+        public float SecondsSinceSeen => connectedNow ? Time.unscaledTime - Mathf.Max(lastFaceTracked, lastUserSpeech) : 0f;
+        // ELF-MN1 が人を見つけられずにいる秒。
+        public float SecondsUnseen => Mathf.Min(SecondsSinceSeen, Time.unscaledTime - connectedAt);
 
         // 利用者がアバターに触れた（TouchSpeech）。触れた人がいるので、最後の発話から sleepAfter が過ぎて自発的な発話が止まったままに
         // ならないよう、利用者の発話と同じ扱いで時刻を更新する（Item 89）。

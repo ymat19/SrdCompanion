@@ -143,7 +143,8 @@ namespace SrdCompanion
         bool replying;
         float keptAt;
         const float ReplyStartTimeout = 5f;
-        // ポモドーロの合図の返答が終わったら、Sleep のモードを待たずに、フェーズのアクティビティへ移るか。次に話しかけられるまで。
+        // ポモドーロの合図か、ポモドーロの間に項目を終えた合図の返答が終わったら、Sleep のモードを待たずに、フェーズのアクティビティへ
+        // 移るか。次に話しかけられるまで。
         bool settle;
         // 開始の合図で、何をするかを尋ねた。答えへの返答のあとも、すぐに移る。
         bool asked;
@@ -200,6 +201,10 @@ namespace SrdCompanion
             activity.Changed.AddListener(UpdateFace);
             doze.Changed.AddListener(UpdateFace);
             doze.DeepEntered.AddListener(OnDeepEntered);
+            work.Praising += () =>
+            {
+                if (PomodoroActive) (settle, replying) = (true, false);
+            };
             ready = true;
             Debug.Log($"[AvatarRoutine] ふだんの候補 {settings.everyday.Length} 件（{string.Join("、", settings.everyday.Select(e => $"{e.id} 重み {e.dayWeight}/{e.nightWeight} {e.minMinutes:F1}〜{e.maxMinutes:F1} 分"))}）。"
                 + (PomodoroActive ? $"ポモドーロ中（フェーズ {phaseIndex} {phaseKind}、残り {phaseLeft:F0} 秒）、{current}" : $"{current}、残り {remaining:F0} 秒から"));
