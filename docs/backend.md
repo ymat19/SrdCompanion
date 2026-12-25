@@ -427,9 +427,10 @@ C2 は、20 回とも web_search_exa を 1 回だけ使って答え、WebFetch �
 
 - WebSearch の 2 回目は、18 問だけを判定した。
 - Tavily と Firecrawl は、キーなしでは上限か利用不可のエラーを返し、比べられなかった（3 問ずつ）。
-- Exa も Parallel も、計測の途中で上限のエラーを返した。どちらも数分以内に、また使えるようになった。上限の回数は、どちらの提供元も公表していない。Exa の MCP サーバーの公開ソースにある既定値は、IP アドレスごとに 1 秒 2 回、1 日 50 回である（https://github.com/exa-labs/exa-mcp-server の api/mcp.ts ）。本番の検索は、2026-12-18〜25 で 99 回だった。
+- 上限の回数は、Exa も Parallel も公表していない。2026-12-25 は、同じ IP アドレスから約 200 回検索したところで、Exa が 1 日の上限に達した。解除は、翌日の 9:00 JST（0:00 UTC）である。Exa には、1 秒あたりの上限もある。Parallel は、検索が集中すると約 1 分続けて上限のエラーを返したが、1 日の上限には達しなかった（100 回以上）。
+- 本番の検索は、2026-12-19〜25 で 1 日 3〜10 回、最大は 12 月 18 日の 66 回である。
 - 切り替えずに Exa だけを使うと、上限に達したときに、課金に触れる発話が 1 件あった。切り替える方式では 0 件だった。
-- Exa を先に使うのは、この日に同じ IP アドレスから 113 回検索しても、1 秒あたりの上限のほかには、上限に達しなかったためである。Parallel は、検索が集中すると、約 1 分続けて上限のエラーを返した。
+- 上限は IP アドレスごとなので、自宅のマシンから Exa と Parallel を使う再生は、本番と同じ上限を使う。
 
 main に入れた実装でも、同じ 20 問を送った。Exa と Parallel の両方が上限のエラーを返す状態でも、20 問を送った。
 
@@ -582,7 +583,6 @@ Claude Code の自動圧縮は、文脈が上限に近づいたときに、次�
 |---|---|---|
 | ANIWAFFLE_API_KEY | api（音声合成と起動時の確認） | 1Password の SrdCompanion / Aniwaffle / api_key |
 | CLAUDE_CODE_OAUTH_TOKEN | relay（Claude Code） | 1Password の SrdCompanion / Claude Code |
-| EXA_API_KEY | 使っていない（2026-12-25 に、キーの要らない検索に替えた） | 1Password の SrdCompanion / Exa API key |
 | APP_TOKEN | api（アプリとの Bearer）、アプリ | 1Password の SrdCompanion / Backend app token / password |
 | LLM_MODEL | api が relay に指定するモデル。sonnet | compose.yaml |
 | RELAY_CHECK_MODEL | relay の起動時の確認に使うモデル。haiku | compose.yaml |

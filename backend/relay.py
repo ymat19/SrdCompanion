@@ -364,18 +364,22 @@ async def connect(system: str, model: str, resume: str | None = None, persist: b
         }}
 
     async def log_failure(hook_input, tool_use_id, context) -> dict:
-        # 失敗の原因を後から追えるよう、ツールの名前とエラーの先頭だけを出す。会話の文は出さない。
+        # 失敗の原因を後から追えるよう、ツールの名前と HTTP のステータスだけを出す。引数の誤りのエラー文には、検索の文が入る。
         # 記憶、リマインダー、やることのツールのエラー文には、項目の内容やファイルの名前が入るので、ツールの名前だけにする。
         if hook_input.get("tool_name") in LOCAL_TOOLS:
             logger.info("memory: failed %s", hook_input["tool_name"])
             return {}
-        logger.info("research: failed %s: %s", hook_input.get("tool_name"), str(hook_input.get("error", ""))[:80])
+        status = re.search(r"\bstatus code (\d{3})\b", str(hook_input.get("error", "")))
+        logger.info("research: failed %s (status %s)", hook_input.get("tool_name"), status.group(1) if status else "none")
         return {}
 
     async def note_preamble(hook_input, tool_use_id, context) -> dict:
         if hook_input["tool_name"] == search.TOOL:
             search_unavailable[0] = search.UNAVAILABLE in json.dumps(hook_input.get("tool_response"), ensure_ascii=False)
-        return {"hookSpecificOutput": {"hookEventName": hook_input["hook_event_name"], "additionalContext": PREAMBLE_SPOKEN}}
+        # Claude Code が Claude に渡すのは今日の日付だけで、時刻が無いと、取引中の株価を終値として話す（2026-12-25 に、記録した検索の
+        # 結果で再生すると、15 問中 7 問）。
+        now = f"{datetime.now(diary.JST):いまは %Y年%m月%d日 %H時%M分（日本時間）。}まだ続いている取引や試合の途中の値を、終わったものとして話さない。"
+        return {"hookSpecificOutput": {"hookEventName": hook_input["hook_event_name"], "additionalContext": f"{PREAMBLE_SPOKEN}\n{now}"}}
 
     async def attach_notes(hook_input, tool_use_id, context) -> dict:
         # 要求の文に足すと、日記と記憶の整理が、利用者の発言として読む。
