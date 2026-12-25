@@ -86,7 +86,7 @@ LOCAL_TOOLS = [*MEMORY_TOOLS, *reminders.TOOL_NAMES, *work.TOOL_NAMES]
 MEMORY_ALLOWED = [f"Read(/{FILES_DIR}/**)", f"Edit(/{FILES_DIR}/**)", f"Bash(rm {FILES_DIR}/*)"]
 # 会話で日記のことを聞かれたら読み、誤りを指摘されたら直せるようにする。
 DIARY_ALLOWED = [f"Read(/{diary.directory}/**)", f"Edit(/{diary.directory}/**)"]
-# 自発的な発話のシステムプロンプトに入れる記憶の上限。2026-12-25 の記憶は、全部で約 1,100 文字である。
+# 自発的な発話のセッションに渡す記憶の上限。2026-12-25 の記憶は、全部で約 1,100 文字である。
 ASIDE_MEMORY_CHARS = 4_000
 # 記憶を消すための Bash。OpenCode は shell の rm で消す（home-memory は専用のツールを持たない）。allowed_tools の Bash の rule は、
 # * が空白にも一致するので、rm /data/files/memory/a /data/workdir/b のように、後ろの引数を /data/files の外にできた
@@ -400,7 +400,8 @@ async def connect(system: str, model: str, resume: str | None = None, persist: b
 
     async def attach_notes(hook_input, tool_use_id, context) -> dict:
         # 要求の文に足すと、日記と記憶の整理が、利用者の発言として読む。
-        text = "\n".join(notes)
+        # 記憶をシステムプロンプトに入れると、Claude Code の起動の引数になり、プロセスの一覧に本文が出る。
+        text = "\n".join([*notes, *([aside_memory()] if aside else [])])
         notes.clear()
         return {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": text}} if text else {}
 
@@ -417,7 +418,7 @@ async def connect(system: str, model: str, resume: str | None = None, persist: b
         # transcript に保存し、resume しても保存したものを送るので、character.md を変更しても、変更前に始めた会話では
         # Claude に渡らない（Item 64 の research）。
         # 記憶の説明は、要求の system（Conversations と Pool が、プロセスを使い回すかの比較に使う）を変えずに、ここで足す。
-        system_prompt={"type": "custom", "prompt": "\n\n".join([system, *([ASIDE_INSTRUCTIONS, aside_memory()] if aside else [MEMORY_INSTRUCTIONS])]), "snapshot": False},
+        system_prompt={"type": "custom", "prompt": "\n\n".join([system, ASIDE_INSTRUCTIONS if aside else MEMORY_INSTRUCTIONS]), "snapshot": False},
         model=model,
         setting_sources=[],
         strict_mcp_config=True,
