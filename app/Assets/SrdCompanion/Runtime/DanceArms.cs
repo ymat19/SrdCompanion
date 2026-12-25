@@ -1,0 +1,147 @@
+using System.Collections.Generic;
+using System.Linq;
+using UnityEngine;
+
+namespace SrdCompanion
+{
+    // 踊る間、体に入った手を、腕の全体を肩からわずかに回して外へ出す。モーションは別の体型のために作られていて、腰や胸に当てた手が体に入る。
+    // 肘と手首の角度は変えない。IK（Final IK の LimbIK）で手首を動かすと、肘の面が元の動きと変わり、肘が飛んで手首が折れる。
+    // Final IK 2.5.0 の PenetrationAvoidance を使わないのは、FullBodyBipedIK の全身の計算が要り、1 本の Raycast で 1 点しか調べないので、
+    // 指が体に入る分を求められないためである。Unity の Humanoid のリターゲットにも、手と体の表面を離す機能は無い（AnimationClipPlayable、
+    // HumanPoseHandler、ModelImporter の文書を見た）。
+    // 腕を広げた手が画面の外に出るのは、そのままにする。画面に収めるために腕を動かすと、振り付けが別の動きに変わる。
+    // 体の位置と構図が決まったあと、足の IK（9997）より先に動かす。
+    [DefaultExecutionOrder(9000)]
+    public sealed class DanceArms : MonoBehaviour
+    {
+        // 指の骨から、指の表面までの長さ。
+        const float FingerRadius = 0.010f;
+        const float RayLength = 0.6f;
+        // 腕を回す角度（度）の上限。これより深く入った手は、残りが体に入ったままになる。
+        const float TurnLimit = 8f;
+        const float TurnSmoothTime = 0.08f;
+
+        [SerializeField] AvatarDance dance;
+
+        sealed class Arm
+        {
+            public Transform Shoulder, Hand;
+            public Transform[] Points, Ends;
+            // 肩から回す向きと角度（度）。
+            public Vector3 Turn, TurnVelocity;
+        }
+
+        Arm[] arms = System.Array.Empty<Arm>();
+        MeshCollider[] body = System.Array.Empty<MeshCollider>();
+        Transform hips, neck;
+
+        // AvatarBootstrap.AvatarReady から受ける。
+        public void Setup(GameObject avatar)
+        {
+            var animator = avatar.GetComponent<Animator>();
+            (hips, neck) = (animator.GetBoneTransform(HumanBodyBones.Hips), animator.GetBoneTransform(HumanBodyBones.Neck));
+            arms = new[] { true, false }.Select(left =>
+            {
+                var hand = animator.GetBoneTransform(left ? HumanBodyBones.LeftHand : HumanBodyBones.RightHand);
+                var upper = animator.GetBoneTransform(left ? HumanBodyBones.LeftUpperArm : HumanBodyBones.RightUpperArm);
+                var bones = Enumerable.Range((int)(left ? HumanBodyBones.LeftThumbProximal : HumanBodyBones.RightThumbProximal), 15)
+                    .Select(i => animator.GetBoneTransform((HumanBodyBones)i)).Where(t => t != null).Prepend(hand).ToArray();
+                var ends = Enumerable.Range(0, 5).Select(i => animator.GetBoneTransform((left ? HumanBodyBones.LeftThumbDistal : HumanBodyBones.RightThumbDistal) + i * 3)).Where(t => t != null).ToArray();
+                return new Arm { Shoulder = upper, Hand = hand, Points = bones, Ends = ends };
+            }).ToArray();
+            BuildBody(avatar, animator);
+        }
+
+        // 胴と太ももの表面。骨ごとの頂点の凸包にする（Unreal Engine の Physics Asset の Single Convex Hull と同じ）。
+        void BuildBody(GameObject avatar, Animator animator)
+        {
+            Transform[] Bones(params HumanBodyBones[] ids) => ids.Select(animator.GetBoneTransform).Where(t => t != null).ToArray();
+            var parts = Bones(HumanBodyBones.Hips, HumanBodyBones.Spine, HumanBodyBones.Chest, HumanBodyBones.UpperChest, HumanBodyBones.LeftUpperLeg, HumanBodyBones.RightUpperLeg);
+            var ends = Bones(HumanBodyBones.LeftShoulder, HumanBodyBones.RightShoulder, HumanBodyBones.Neck, HumanBodyBones.LeftLowerLeg, HumanBodyBones.RightLowerLeg);
+            var hands = arms.Select(a => a.Hand).ToArray();
+            Transform PartOf(Transform bone)
+            {
+                for (; bone != null; bone = bone.parent)
+                {
+                    if (ends.Contains(bone)) return null;
+                    if (parts.Contains(bone)) return bone;
+                }
+                return null;
+            }
+            // 手の皮膚を持つメッシュを、体の皮膚とみなす。
+            var skin = avatar.GetComponentsInChildren<SkinnedMeshRenderer>(true).Where(r => r.sharedMesh != null)
+                .OrderByDescending(r => r.sharedMesh.boneWeights.Count(w => hands.Any(h => r.bones[w.boneIndex0] != null && r.bones[w.boneIndex0].IsChildOf(h)))).First();
+            var (vertices, weights, bones) = (skin.sharedMesh.vertices, skin.sharedMesh.boneWeights, skin.bones);
+            var partOfBone = bones.Select(b => b == null ? null : PartOf(b)).ToArray();
+            var points = parts.ToDictionary(p => p, _ => new List<Vector3>());
+            for (var i = 0; i < vertices.Length; i++)
+            {
+                var part = partOfBone[weights[i].boneIndex0];
+                if (part != null) points[part].Add(vertices[i]);
+            }
+            body = points.Where(p => p.Value.Count > 3 && System.Array.IndexOf(bones, p.Key) >= 0).Select(p =>
+            {
+                var toBone = skin.sharedMesh.bindposes[System.Array.IndexOf(bones, p.Key)];
+                var local = p.Value.Select(toBone.MultiplyPoint3x4).ToArray();
+                var mesh = new Mesh { name = p.Key.name, vertices = local, triangles = Enumerable.Range(0, local.Length / 3 * 3).ToArray() };
+                var collider = new GameObject("DanceBody").AddComponent<MeshCollider>();
+                collider.transform.SetParent(p.Key, false);
+                (collider.convex, collider.isTrigger, collider.sharedMesh, collider.enabled) = (true, true, mesh, false);
+                return collider;
+            }).ToArray();
+            Debug.Log($"[DanceArms] 体の表面 {string.Join("、", body.Select(b => $"{b.sharedMesh.name} {b.sharedMesh.vertexCount}"))}");
+        }
+
+        void LateUpdate()
+        {
+            var on = dance.Moving && body.Length > 0;
+            if (body.Length > 0 && body[0].enabled != on)
+            {
+                foreach (var part in body) part.enabled = on;
+                foreach (var arm in arms) (arm.Turn, arm.TurnVelocity) = (Vector3.zero, Vector3.zero);
+            }
+            if (!on) return;
+            Physics.SyncTransforms();
+            foreach (var arm in arms) KeepOutOfBody(arm, dance.Share);
+        }
+
+        // 手首、指の関節、指先。指先の骨は無いので、第 1 関節から、その手前の骨と同じ長さだけ先とみなす。
+        static Vector3 PointOf(Arm arm, int i) =>
+            i < arm.Points.Length ? arm.Points[i].position : arm.Ends[i - arm.Points.Length].position * 2f - arm.Ends[i - arm.Points.Length].parent.position;
+
+        // 体の軸から点への、水平の向き。
+        public Vector3 Outward(Vector3 point)
+        {
+            var spine = (neck.position - hips.position).normalized;
+            return Vector3.ProjectOnPlane(point - hips.position - spine * Vector3.Dot(point - hips.position, spine), Vector3.up).normalized;
+        }
+
+        // 点を outward の向きに動かして、体の表面から margin だけ離すのに要る長さ。
+        public float Depth(Vector3 point, Vector3 outward, float margin)
+        {
+            var depth = 0f;
+            foreach (var part in body)
+                if (part.Raycast(new Ray(point + outward * RayLength, -outward), out var hit, RayLength + margin)) depth = Mathf.Max(depth, RayLength + margin - hit.distance);
+            return depth;
+        }
+
+        // 手を、体の軸から水平に外へ動かす。ComputePenetration の向きを使わないのは、骨ごとの凸包のいちばん近い面が、隣の骨との境目（体の中）に
+        // なることがあり、腰に当てた手が脇の下まで上がるためである。
+        void KeepOutOfBody(Arm arm, float share)
+        {
+            var count = arm.Points.Length + arm.Ends.Length;
+            var center = Vector3.zero;
+            for (var i = 0; i < count; i++) center += PointOf(arm, i) / count;
+            var outward = Outward(center);
+            var depth = 0f;
+            for (var i = 0; i < count; i++) depth = Mathf.Max(depth, Depth(PointOf(arm, i), outward, FingerRadius));
+            // 肩から手への向きに垂直な成分だけが、回して動かせる分である。
+            var reach = center - arm.Shoulder.position;
+            var axis = Vector3.Cross(reach, outward);
+            var turn = axis * Mathf.Min(depth * Mathf.Rad2Deg / Mathf.Max(axis.sqrMagnitude, 1e-4f), TurnLimit / Mathf.Max(axis.magnitude, 1e-4f));
+            arm.Turn = Vector3.SmoothDamp(arm.Turn, turn, ref arm.TurnVelocity, TurnSmoothTime);
+            var angle = arm.Turn.magnitude * share;
+            if (angle > 0.01f) arm.Shoulder.rotation = Quaternion.AngleAxis(angle, arm.Turn) * arm.Shoulder.rotation;
+        }
+    }
+}

@@ -345,6 +345,12 @@
     background-color: var(--appui-backgrounds-300);
 }
 
+.companion-license-logo {
+    height: 88px;
+    margin-top: var(--appui-spacing-200);
+    margin-bottom: var(--appui-spacing-200);
+}
+
 /* 選んでいる曲（Chill with You の、色の付いたカード）。 */
 .companion-track--current {
     background-color: var(--appui-accent-100);

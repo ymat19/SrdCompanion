@@ -51,6 +51,9 @@ namespace SrdCompanion
         float minRecordingDuration = float.MinValue;
 
         public event Action<SrdSpeechEvent> NativeEventReceived;
+        // 返答の声のエコーではありえない途中経過と、AIAvatar に渡す文。
+        public event Action<string> PartialHeard;
+        public event Action<string> TurnAccepted;
 
         delegate void NativeEvent(IntPtr json);
         static readonly ConcurrentQueue<SrdSpeechEvent> events = new();
@@ -839,6 +842,7 @@ namespace SrdCompanion
                         break;
                     case "partial":
                         CheckPartialBargeIn(e.text, e.heardEnd);
+                        if (ShouldListen && !utteranceNearReply && !string.IsNullOrEmpty(e.text)) PartialHeard?.Invoke(e.text);
                         break;
                     case "vadStart":
                         // SpeechListenerBase と同じく、録音（発話区間）ごとに 1 回にする。
@@ -951,6 +955,7 @@ namespace SrdCompanion
                 Debug.Log($"[SpeechAnalyzerListener] 聞き取りを止めている間にキューに入った発話（{text.Length} 文字）を破棄した（ミュート {muted}、試し聞き {previewing}）");
                 return;
             }
+            TurnAccepted?.Invoke(text);
             OnRecognized(text).Forget();
         }
 

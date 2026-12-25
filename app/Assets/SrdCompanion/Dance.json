@@ -1,0 +1,53 @@
+{
+  "songs": [
+    {
+      "id": "unite_in_the_sky_short",
+      "tag": "dance",
+      "title": "UNITE IN THE SKY（ショート）",
+      "artist": "© Unity Technologies Japan/UCL",
+      "sections": [
+        { "song": 0, "motion": 2.01667 },
+        { "song": 58.48, "motion": 190.78667 }
+      ],
+      "faces": [
+        { "song": 0, "name": "Niko" }, { "song": 10, "name": "Joy" }, { "song": 13, "name": "Niko" }, { "song": 22, "name": "Wink" },
+        { "song": 24.5, "name": "Niko" }, { "song": 46.9, "name": "Smile" }, { "song": 49, "name": "Niko" }, { "song": 53.9, "name": "Wink" },
+        { "song": 55.5, "name": "Niko" }, { "song": 58.5, "name": "Joy" }, { "song": 61.7, "name": "Niko" }, { "song": 69.7, "name": "Joy" },
+        { "song": 73.7, "name": "Niko" }, { "song": 79.7, "name": "Wink" }, { "song": 81.7, "name": "Niko" }, { "song": 85.3, "name": "Smile" },
+        { "song": 88.7, "name": "Niko" }, { "song": 94.7, "name": "Joy" }, { "song": 99.7, "name": "Smile" }
+      ],
+      "confetti": [
+        { "from": 58.5, "to": 100 }
+      ],
+      "end": 107.7
+    },
+    {
+      "id": "unite_in_the_sky",
+      "tag": "dance_full",
+      "title": "UNITE IN THE SKY",
+      "artist": "© Unity Technologies Japan/UCL",
+      "sections": [
+        { "song": 0, "motion": 2.01667 }
+      ],
+      "faces": [
+        { "song": 0, "name": "Niko" }, { "song": 10, "name": "Joy" }, { "song": 13, "name": "Niko" }, { "song": 22, "name": "Wink" },
+        { "song": 24.5, "name": "Niko" }, { "song": 46.9, "name": "Smile" }, { "song": 49, "name": "Niko" }, { "song": 53.9, "name": "Wink" },
+        { "song": 55.5, "name": "Niko" }, { "song": 58.5, "name": "Joy" }, { "song": 62, "name": "Niko" }, { "song": 70, "name": "Joy" },
+        { "song": 74, "name": "Niko" }, { "song": 80, "name": "Wink" }, { "song": 82, "name": "Joy" }, { "song": 87, "name": "Niko" },
+        { "song": 89, "name": "Smile" }, { "song": 94, "name": "Niko" }, { "song": 97, "name": "Wink" }, { "song": 99, "name": "Niko" },
+        { "song": 119.5, "name": "Wink" }, { "song": 121, "name": "Niko" }, { "song": 132, "name": "Joy" }, { "song": 136, "name": "Niko" },
+        { "song": 144, "name": "Joy" }, { "song": 148, "name": "Niko" }, { "song": 155, "name": "Wink" }, { "song": 157, "name": "Joy" },
+        { "song": 160, "name": "Niko" }, { "song": 162.1, "name": "Smile" }, { "song": 167, "name": "Niko" }, { "song": 179.2, "name": "Wink" },
+        { "song": 181, "name": "Niko" }, { "song": 188.8, "name": "Joy" }, { "song": 192, "name": "Niko" }, { "song": 200, "name": "Joy" },
+        { "song": 204, "name": "Niko" }, { "song": 210, "name": "Wink" }, { "song": 212, "name": "Niko" }, { "song": 215.6, "name": "Smile" },
+        { "song": 219, "name": "Niko" }, { "song": 225, "name": "Joy" }, { "song": 230, "name": "Smile" }
+      ],
+      "confetti": [
+        { "from": 58.5, "to": 87 },
+        { "from": 132, "to": 160 },
+        { "from": 188.8, "to": 230 }
+      ],
+      "end": 238.0
+    }
+  ]
+}

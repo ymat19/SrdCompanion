@@ -69,7 +69,7 @@ namespace SrdCompanion
         // 画面の位置（RenderTexture の左下が原点で、0〜1）のアバターを調べ、触れた部位に応じた反応を返す。反応したら true。
         public bool Tap(Vector2 viewport)
         {
-            if (Time.time < nextAt || modelController == null || !activity.Ready) return false;
+            if (Time.time < nextAt || modelController == null || !activity.Ready || routine.Dancing) return false;
             if (!Physics.Raycast(screenCamera.ViewportPointToRay(viewport), out var hit, 100f, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Collide))
             {
                 Debug.Log($"[AvatarTouch] 何にも当たらない: viewport {viewport}");

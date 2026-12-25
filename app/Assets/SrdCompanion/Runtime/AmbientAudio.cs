@@ -98,6 +98,9 @@ namespace SrdCompanion
         Setting setting;
         Player music;
         Player[] players;
+        // 踊る曲（AvatarDance）。準備してから止めるまで、音楽と環境音は鳴らさない。
+        Player song;
+        bool performing;
         float duck = 1f;
         float voiceAt = float.MinValue;
         bool dirty;
@@ -131,6 +134,7 @@ namespace SrdCompanion
                 setting.sounds.Add(new SoundSetting { id = sound.id, on = !string.IsNullOrEmpty(sound.activity), volume = DefaultVolume });
             music = AddPlayer(CurrentTrack.id, false);
             players = items.sounds.Select(s => AddPlayer(s.id, true)).ToArray();
+            song = AddPlayer(CurrentTrack.id, false);
         }
 
         void Start()
@@ -227,6 +231,42 @@ namespace SrdCompanion
             MusicChanged?.Invoke();
         }
 
+        public float SongLength => song.Source.clip.length;
+
+        public void PrepareSong(AudioClip clip)
+        {
+            song.Source.Stop();
+            song.Source.clip = clip;
+            (song.Position, song.Gain) = (0f, 0f);
+            performing = true;
+        }
+
+        // 曲を time から鳴らし、いま鳴っている位置を返す。音量が 0 の間と、出力が止まっている間は null。
+        public float? PlaySong(float time)
+        {
+            if (song.Target <= 0f)
+            {
+                song.Target = GainOf(setting.volume);
+                song.Position = time;
+                // 曲の始まりは、フェードで小さくしない。
+                song.Gain = screen.SoundOff ? 0f : song.Target;
+                return null;
+            }
+            return song.Source.isPlaying && !listener.AudioOutputPaused ? song.Source.time : null;
+        }
+
+        public void SeekSong(float time)
+        {
+            song.Position = time;
+            if (song.Source.isPlaying) song.Source.time = time;
+        }
+
+        public void StopSong()
+        {
+            song.Target = 0f;
+            performing = false;
+        }
+
         // スライダーを動かしている間は保存せず、離したとき（パネルを閉じたときを含む）に保存する。
         public void SaveVolumes()
         {
@@ -255,14 +295,15 @@ namespace SrdCompanion
 
         void Update()
         {
-            music.Target = setting.playing ? GainOf(setting.volume) : 0f;
+            music.Target = setting.playing && !performing ? GainOf(setting.volume) : 0f;
+            if (song.Target > 0f) song.Target = GainOf(setting.volume);
             for (var i = 0; i < players.Length; i++)
             {
                 var sound = items.sounds[i];
-                var heard = IsOn(sound) && (string.IsNullOrEmpty(sound.activity) || Working(sound.activity));
+                var heard = !performing && IsOn(sound) && (string.IsNullOrEmpty(sound.activity) || Working(sound.activity));
                 players[i].Target = heard ? GainOf(VolumeOf(sound)) : 0f;
             }
-            var total = music.Target * music.Target;
+            var total = music.Target * music.Target + song.Target * song.Target;
             foreach (var player in players) total += player.Target * player.Target;
             var scale = screen.SoundOff ? 0f : total > MaxGain * MaxGain ? MaxGain / Mathf.Sqrt(total) : 1f;
 
@@ -274,6 +315,7 @@ namespace SrdCompanion
             // 曲が終わったら次へ進める。出力の機器が変わったときも、Unity が再生を止めるので、止まった位置で区別する。
             if (setting.playing && !music.Source.isPlaying && music.Position >= music.Source.clip.length - 1f) Skip(1);
             Drive(music, scale, FadeSeconds);
+            Drive(song, scale, FadeSeconds);
             for (var i = 0; i < players.Length; i++) Drive(players[i], scale, string.IsNullOrEmpty(items.sounds[i].activity) ? FadeSeconds : TypingFadeSeconds);
         }
 

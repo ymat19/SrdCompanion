@@ -37,6 +37,8 @@ namespace SrdCompanion.Editor
         const string InterjectionsDirectory = "Assets/Interjections";
         const string AmbiencePath = "Assets/SrdCompanion/Ambience.json";
         const string AmbienceDirectory = "Assets/Ambience";
+        const string DancePath = "Assets/SrdCompanion/Dance.json";
+        const string DanceDirectory = "Assets/Dance";
         const string InfoFontPath = "Assets/SrdCompanion/Fonts/NotoSansJP-Regular.otf";
         const string LipSyncProfilePath = "Packages/com.hecomi.ulipsync/Assets/Profiles/uLipSync-Profile-Sample-Female.asset";
         const string SrdManagerPrefabPath = "Packages/jp.co.sony.srd/Runtime/Prefabs/PortraitSRDisplayManager.prefab";
@@ -143,6 +145,10 @@ namespace SrdCompanion.Editor
             UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, reactions.Setup);
             var (routine, doze) = AddRoutine(settings, avatar, aiAvatar, modelController, dialogProcessor, screen, activity);
             Set(screen, ("routine", routine));
+            var dance = avatar.AddComponent<AvatarDance>();
+            Set(screen, ("dance", dance), ("danceLicenseLogo", LoadDance<Texture2D>("license_logo.png")));
+            Set(routine, ("dance", dance));
+            UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, dance.Setup);
             var screenRoom = AddScreenRoom();
             var (srdManager, srdSwitch, fit, seatParts) = AddSpatialRealityDisplay(camera, settings, activity, screenRoom);
             Set(ambience, ("daylight", UnityEngine.Object.FindFirstObjectByType<TimeOfDayLight>() ?? throw new InvalidOperationException("TimeOfDayLight が無い")));
@@ -171,6 +177,15 @@ namespace SrdCompanion.Editor
             UnityEventTools.AddPersistentListener(srdSwitch.ConnectionChanged, fit.OnDisplayConnectionChanged);
             AddElfInfo();
             Set(fit, ("screen", screen), ("routine", routine), ("work", work));
+            SetupDance(dance, settings, ambience, activity, dialogProcessor, speechController, modelController, listener, mouth);
+            Set(dance, ("fit", fit), ("roomChange", roomChange));
+            var danceArms = avatar.AddComponent<DanceArms>();
+            Set(danceArms, ("dance", dance));
+            UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, danceArms.Setup);
+            var danceCloth = avatar.AddComponent<DanceCloth>();
+            Set(danceCloth, ("profile", settings.Profile), ("dance", dance), ("body", danceArms));
+            UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, danceCloth.Setup);
+            UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, AddDanceStage(dance, roomChange).Setup);
             Set(screen, ("fit", fit), ("displaySwitch", srdSwitch), ("service", avatar.GetComponent<AIAvatarKitService>()));
             var seat = AddSeat(seatParts, activity);
             // アクティビティの家具の木（VRSuya の Working、Sleeping など）。アバターのルートの直下に置き、同期レイヤーで動かす。
@@ -221,7 +236,7 @@ namespace SrdCompanion.Editor
             Set(new GameObject(nameof(FrameRateLog)).AddComponent<FrameRateLog>(), ("activity", activity), ("fit", fit));
             var lookAt = AddLookAt(camera, srdManager, settings, activity);
             var gestures = avatar.AddComponent<AvatarGestures>();
-            Set(gestures, ("profile", settings.Profile), ("modelController", modelController), ("dialogProcessor", dialogProcessor), ("activity", activity), ("routine", routine));
+            Set(gestures, ("profile", settings.Profile), ("modelController", modelController), ("dialogProcessor", dialogProcessor), ("activity", activity), ("routine", routine), ("dance", dance));
             var (lengths, loops) = AnimatorBuilder.Measure(AvatarProfile.Parse(settings.Profile.text));
             var serializedGestures = new SerializedObject(gestures);
             var lengthsProperty = serializedGestures.FindProperty("lengths");
@@ -254,7 +269,7 @@ namespace SrdCompanion.Editor
             var toggles = avatar.AddComponent<OutfitToggles>();
             Set(toggles, ("screen", screen));
             UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, toggles.Setup);
-            Set(lookAt, ("fit", fit));
+            Set(lookAt, ("fit", fit), ("dance", dance));
             UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, lookAt.Setup);
             var touch = avatar.AddComponent<AvatarTouch>();
             Set(touch, ("modelController", modelController), ("activity", activity), ("routine", routine), ("doze", doze), ("screenCamera", camera));
@@ -322,6 +337,8 @@ namespace SrdCompanion.Editor
         // （SrdDisplaySwitch）。アバターの大きさと位置は、読み込まれたときに SrdViewSpaceFit が View Space に合わせる。
         // 寝るアクティビティの体の中心とベッドの向き（MeasureAvatar の結果。AvatarPlacement に渡す）。
         static (string activity, Vector3 center, float yaw) bedMeasure;
+        static float humanScale;
+        static Vector3[][] danceTracks;
 
         static (SRD.Core.PortraitSRDManager, SrdDisplaySwitch, SrdViewSpaceFit, SeatParts) AddSpatialRealityDisplay(Camera camera, Settings settings, AvatarActivity activity, ScreenRoom screenRoom)
         {
@@ -346,6 +363,7 @@ namespace SrdCompanion.Editor
             var (furniture, seatPoint) = AddFurniture(settings);
             var measured = MeasureAvatar(settings, furniture, seatPoint);
             bedMeasure = (measured.BedActivity, measured.BedCenter, measured.BedYaw);
+            (humanScale, danceTracks) = (measured.HumanScale, measured.DanceTracks);
             // 家具の根は、SrdViewSpaceFit が、座るアクティビティの間だけ有効にする。
             furniture.gameObject.SetActive(false);
             var room = AddRoom(srdManager);
@@ -526,7 +544,7 @@ namespace SrdCompanion.Editor
         // ベッドの範囲に入る家具と、そのときの移動量（寝室の座標、m）。ベッドの足元の側（x の小さい側）の壁ぎわに、重ならない順に並べる。
         static readonly (string name, float x)[] BedYields = { (Bedside, -0.65f), (MoonLamp, -1.73f), (PlantProp, -2.92f), (ShelfProp, -4.30f) };
         // サイドテーブルと、上に載せた物。まとめて動かす。
-        const string Bedside = "Bedside";
+        const string Bedside = "Bedside", SofaProp = "PFB_BedroomSofa";
         static readonly string[] BedsideItems = { "PFB_BedsideTable", LampProp, "Mug", "Books" };
 
         static void AddCabin(RoomFaces room)
@@ -547,7 +565,7 @@ namespace SrdCompanion.Editor
             var shellObject = Place("PFB_Building_Base", Vector3.zero, 0f);
             TrimShell(shellObject.GetComponent<MeshFilter>());
             Place("PFB_BedsideTable", new Vector3(0.17f, 0.11f, -9.08f), 0f);
-            Place("PFB_BedroomSofa", new Vector3(3.4f, 0.13f, -8.83f), 57f);
+            Place(SofaProp, new Vector3(3.4f, 0.13f, -8.83f), 57f);
             foreach (var (name, position, yaw, scale) in RoomProps)
             {
                 var prop = (GameObject)PrefabUtility.InstantiatePrefab(LoadRoomProp(name), cabin);
@@ -1714,6 +1732,8 @@ namespace SrdCompanion.Editor
             public string BedActivity = "";
             public Vector3 BedCenter;
             public float BedYaw;
+            public float HumanScale;
+            public Vector3[][] DanceTracks;
         }
 
         static Measured MeasureAvatar(Settings settings, Transform furniture, Transform seatPoint)
@@ -1764,7 +1784,7 @@ namespace SrdCompanion.Editor
                 }
                 Debug.Log($"[SRD] アバターの範囲を数えた（ビルド時、{watch.ElapsedMilliseconds} ms）: {settings.AvatarName} {extent.size:F3} m");
 
-                var measured = new Measured { Extent = extent };
+                var measured = new Measured { Extent = extent, HumanScale = instance.GetComponent<Animator>().humanScale, DanceTracks = DanceTravel.Track(instance.GetComponent<Animator>(), LoadDance<AnimationClip>("dance.fbx")) };
                 var sequences = profile.Sequences;
                 (measured.Ids, measured.Extents, measured.LoopExtents, measured.Seated) =
                     (sequences.Select(a => a.id).ToArray(), new Bounds[sequences.Length], new Bounds[sequences.Length], sequences.Select(a => a.seated).ToArray());
@@ -2009,6 +2029,164 @@ namespace SrdCompanion.Editor
             Set(ambience, ("catalog", catalog), ("clips", clips), ("listener", listener), ("screen", screen), ("activity", activity));
             Debug.Log($"[SceneBuilder] 音楽と環境音 {clips.Length} 個");
             return ambience;
+        }
+
+        static T LoadDance<T>(string file, string name = null) where T : UnityEngine.Object =>
+            AssetDatabase.LoadAllAssetsAtPath($"{DanceDirectory}/{file}").OfType<T>().FirstOrDefault(a => name == null ? !a.name.StartsWith("__") : a.name == name)
+                ?? throw new InvalidOperationException($"{DanceDirectory}/{file} が無い（素材リポジトリの dance/ を見る。取得は tools/audio/dance.py）");
+
+        // 踊る間の舞台。原点はアバターの足元で、+Z がアバターの正面。
+        static DanceStage AddDanceStage(AvatarDance dance, RoomChange roomChange)
+        {
+            // 端に向かって透けるメッシュ。頂点の透明度で描くので、テクスチャは要らない。
+            // paint は、アセットを作る前に、メッシュに模様を付ける。作ったあとに付けると、同じプロセスの 2 回目のビルドで、SetDirty を呼んでも
+            // ディスクに保存されなかった。
+            Mesh Soft(string name, int columns, int rows, Func<float, float, (Vector3 position, float alpha)> at, Action<Mesh> paint = null)
+            {
+                var points = Enumerable.Range(0, (columns + 1) * (rows + 1)).Select(i => at((float)(i % (columns + 1)) / columns, (float)(i / (columns + 1)) / rows)).ToArray();
+                var mesh = new Mesh { name = name };
+                mesh.SetVertices(points.Select(p => p.position).ToArray());
+                mesh.SetColors(points.Select(p => new Color(1f, 1f, 1f, p.alpha)).ToArray());
+                mesh.SetTriangles(Enumerable.Range(0, columns * rows).Select(i => i / columns * (columns + 1) + i % columns)
+                    .SelectMany(i => new[] { i, i + columns + 1, i + 1, i + 1, i + columns + 1, i + columns + 2 }).ToArray(), 0);
+                paint?.Invoke(mesh);
+                AssetDatabase.CreateAsset(mesh, $"{GeneratedDirectory}/Dance{name}.asset");
+                return mesh;
+            }
+            Material Glow(string name, Color color, Texture texture = null)
+            {
+                var material = new Material(Shader.Find("Sprites/Default")) { color = color, mainTexture = texture };
+                AssetDatabase.CreateAsset(material, $"{GeneratedDirectory}/Dance{name}.mat");
+                return material;
+            }
+            Mesh Quad() => Resources.GetBuiltinResource<Mesh>("Quad.fbx");
+            // 上は明るい青緑の帯、中ほどは青、下は暗い紺。
+            Color WallColor(float x, float y)
+            {
+                var band = Mathf.Exp(-Mathf.Pow((y - 0.72f - 0.06f * Mathf.Sin(x * 9f)) / 0.13f, 2f));
+                var color = Color.Lerp(new Color(0.02f, 0.05f, 0.18f), new Color(0.05f, 0.16f, 0.50f), Mathf.SmoothStep(0f, 1f, y * 1.4f));
+                return color + new Color(0.02f, 0.42f, 0.55f, 0f) * band;
+            }
+            // LED の 1 点。点の間は暗く残す。
+            Texture2D Dots()
+            {
+                const int Size = 32;
+                var texture = new Texture2D(Size, Size, TextureFormat.RGBA32, true) { name = "DanceDots", wrapMode = TextureWrapMode.Repeat, filterMode = FilterMode.Trilinear, anisoLevel = 4 };
+                texture.SetPixels(Enumerable.Range(0, Size * Size).Select(i =>
+                {
+                    var distance = new Vector2(i % Size + 0.5f - Size / 2f, i / Size + 0.5f - Size / 2f).magnitude / Size;
+                    var level = Mathf.Lerp(0.45f, 1f, Mathf.SmoothStep(1f, 0f, Mathf.InverseLerp(0.24f, 0.36f, distance)));
+                    return new Color(level, level, level, 1f);
+                }).ToArray());
+                texture.Apply(true);
+                AssetDatabase.CreateAsset(texture, $"{GeneratedDirectory}/DanceDots.asset");
+                return texture;
+            }
+            var stage = new GameObject("DanceStage").AddComponent<DanceStage>();
+            var parts = new GameObject("Parts").transform;
+            parts.SetParent(stage.transform, false);
+            Renderer Add(string name, Mesh mesh, Material material, Vector3 position, Quaternion rotation, Vector3 scale)
+            {
+                var part = new GameObject(name, typeof(MeshFilter), typeof(MeshRenderer));
+                part.transform.SetParent(parts, false);
+                part.transform.SetLocalPositionAndRotation(position, rotation);
+                part.transform.localScale = scale;
+                part.GetComponent<MeshFilter>().sharedMesh = mesh;
+                var renderer = part.GetComponent<MeshRenderer>();
+                renderer.sharedMaterial = material;
+                renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                renderer.receiveShadows = false;
+                return renderer;
+            }
+            // unitychan-crs の Light Beam を使わないのは、シェーダーが、頂点のローカル座標からカメラのワールド座標を引いて光の筋の縁を決めるので、
+            // 部屋の大きさに縮めて下へ向けると、筋にならず、先の楕円だけが浮いて出るためである。
+            const float BeamLength = 2.9f;
+            var beamMesh = Soft("Beam", 16, 12, (u, v) => (new Vector3((u - 0.5f) * Mathf.Lerp(0.10f, 1.0f, v), -BeamLength * v, 0f), Mathf.Pow(Mathf.Sin(Mathf.PI * u), 2f) * Mathf.Pow(1f - v, 0.7f)));
+            var beams = new[] { (x: -0.75f, z: -0.70f, tilt: 20f, color: new Color(0.35f, 0.75f, 1f, 0.55f)), (x: 0.75f, z: -0.72f, tilt: -20f, color: new Color(0.45f, 0.6f, 1f, 0.55f)), (x: 0f, z: -0.68f, tilt: 0f, color: new Color(0.75f, 0.9f, 1f, 0.35f)) }.Select((b, i) =>
+                Add($"DanceBeam{i}", beamMesh, Glow($"Beam{i}", b.color), new Vector3(b.x, 2.6f, b.z), Quaternion.Euler(0f, 0f, b.tilt), Vector3.one)).ToArray();
+            var pool = Add("DancePool", Soft("Pool", 48, 8, (u, v) => (Quaternion.AngleAxis(u * 360f, Vector3.up) * Vector3.forward * (0.75f * v), Mathf.Pow(1f - v, 1.2f))), Glow("Pool", new Color(0.5f, 0.75f, 1f, 0.55f)), new Vector3(0f, 0.0145f, 0f), Quaternion.identity, Vector3.one);
+            // ラグの色と、部屋の家具の影を隠す、暗い舞台の床。壁の足元で終わらせる。描く順番を番号で決めるのは、半透明の面は中心の遠い順に描かれ、
+            // 広い床が、上に重ねる光を後から覆うためである。
+            const float WallDepth = -0.78f;
+            var floor = Add("DanceFloor", Soft("Floor", 1, 1, (u, v) => (new Vector3((u - 0.5f) * 3.6f, 0f, Mathf.Lerp(WallDepth, 1.3f, v)), 1f)), Glow("Floor", new Color(0.02f, 0.04f, 0.12f, 0.93f)), new Vector3(0f, 0.0125f, 0f), Quaternion.identity, Vector3.one);
+            floor.sortingOrder = -1;
+            // unitychan-crs の床の輪（Ring Fx）を使わないのは、模様の無い一様な線で、操作の目印に見えるためである。
+            var emblem = Glow("Circle", new Color(0.55f, 0.85f, 1f, 0.9f), LoadDance<Texture2D>("circle.png"));
+            var circle = Add("DanceCircle", Quad(), emblem, new Vector3(0f, 0.0165f, 0f), Quaternion.Euler(90f, 0f, 0f), Vector3.one * 0.92f);
+            // 部屋の家具と窓を隠す、LED パネルの壁（Gatebox の DigitalFigureBox のライブの画面と同じ）。点の並びと光の帯だけなので、テクスチャは 1 点分で足りる。
+            const float WallWidth = 3.6f, WallHeight = 2.7f, DotPitch = 0.028f;
+            var wallMesh = Soft("Wall", 48, 32, (u, v) => (new Vector3((u - 0.5f) * WallWidth, v * WallHeight, 0f), 1f), mesh =>
+            {
+                mesh.SetUVs(0, mesh.vertices.Select(p => new Vector2(p.x, p.y) / DotPitch).ToArray());
+                mesh.SetColors(mesh.vertices.Select(p => WallColor(p.x / WallWidth, p.y / WallHeight)).ToArray());
+            });
+            var panel = Glow("Wall", Color.white, Dots());
+            var wall = Add("DanceWall", wallMesh, panel, new Vector3(0f, 0f, WallDepth), Quaternion.identity, Vector3.one);
+            // prefab は、このプロジェクトに無いスクリプト（PropActivator）と照明を含むので、紙吹雪の ParticleSystem だけを使う。
+            var source = LoadDance<GameObject>("confetti.prefab", "confetti").GetComponentInChildren<ParticleSystem>(true).gameObject;
+            var confetti = UnityEngine.Object.Instantiate(source, parts).GetComponent<ParticleSystem>();
+            GameObjectUtility.RemoveMonoBehavioursWithMissingScript(confetti.gameObject);
+            confetti.name = "Confetti";
+            confetti.gameObject.SetActive(true);
+            confetti.transform.SetLocalPositionAndRotation(new Vector3(0f, 2.2f, 0f), Quaternion.identity);
+            confetti.transform.localScale = Vector3.one;
+            var main = confetti.main;
+            (main.startSize, main.loop, main.playOnAwake) = (0.16f, true, true);
+            var shape = confetti.shape;
+            (shape.shapeType, shape.scale) = (ParticleSystemShapeType.Box, new Vector3(1.6f, 0.2f, 1f));
+            var emission = confetti.emission;
+            (emission.enabled, emission.rateOverTime) = (false, 40f);
+            parts.gameObject.SetActive(false);
+            // LED パネルの壁より前へ出る家具。
+            var covered = new[] { PlantProp, Bedside, SofaProp }.SelectMany(name =>
+            {
+                var renderers = UnityEngine.Object.FindObjectsByType<Transform>(FindObjectsInactive.Include, FindObjectsSortMode.None).Where(t => t.name == name).SelectMany(t => t.GetComponentsInChildren<Renderer>(true)).ToArray();
+                return renderers.Length > 0 ? renderers : throw new InvalidOperationException($"部屋に {name} が無い");
+            }).ToArray();
+            Set(stage, ("covered", covered), ("dance", dance), ("roomChange", roomChange), ("daylight", UnityEngine.Object.FindFirstObjectByType<TimeOfDayLight>() ?? throw new InvalidOperationException("TimeOfDayLight が無い")), ("parts", parts.gameObject),
+                ("beams", beams.Select(b => b.transform).ToArray()), ("glows", beams.Append(pool).Append(circle).Append(wall).Append(floor).ToArray()), ("confetti", confetti));
+            return stage;
+        }
+
+        static void SetupDance(AvatarDance dance, Settings settings, AmbientAudio ambience, AvatarActivity activity, DialogProcessor dialogProcessor, SpeechController speechController, ModelController modelController, SpeechAnalyzerListener listener, SrdLipSyncBlendShape mouth)
+        {
+            var catalog = AssetDatabase.LoadAssetAtPath<TextAsset>(DancePath)
+                ?? throw new InvalidOperationException($"踊る曲の一覧 {DancePath} を読めない");
+            var clips = AvatarDance.ClipNames(catalog.text).Select(id => LoadDance<AudioClip>($"{id}.ogg")).ToArray();
+            var motion = LoadDance<AnimationClip>("dance.fbx");
+            Set(dance, ("profile", settings.Profile), ("catalog", catalog), ("clips", clips), ("motion", motion), ("ambience", ambience), ("activity", activity),
+                ("dialogProcessor", dialogProcessor), ("speechController", speechController), ("modelController", modelController), ("listener", listener), ("mouth", mouth));
+            // 口の動きは、unitychan-crs の LipSyncController が、5 つのノードの Z（1〜3 cm）を 0〜1 の重みに直し、合計が 1 を超えないよう
+            // A、I、U、E、O の順に割り当てる。VRM の口の形に当てるので、その重みを曲線にしておく。
+            var lipSync = LoadDance<AnimationClip>("lipsync.fbx");
+            var nodes = new[] { "A", "I", "U", "E", "O" }.Select(vowel => AnimationUtility.GetEditorCurve(lipSync, EditorCurveBinding.FloatCurve($"rsyncRoot/rsync_{vowel}", typeof(Transform), "m_LocalPosition.z"))
+                ?? throw new InvalidOperationException($"lipsync.fbx に、口の形 {vowel} の動きが無い")).ToArray();
+            const float Rate = 30f;
+            var frames = Enumerable.Range(0, Mathf.CeilToInt(lipSync.length * Rate) + 1).Select(frame =>
+            {
+                var rest = 1f;
+                return nodes.Select(node =>
+                {
+                    var weight = Mathf.Min(rest, Mathf.InverseLerp(0.01f, 0.03f, node.Evaluate(frame / Rate)));
+                    rest -= weight;
+                    return weight;
+                }).ToArray();
+            }).ToArray();
+            // 前後と同じ値のフレームは、キーにしない。
+            var curves = nodes.Select((_, i) => new AnimationCurve(Enumerable.Range(0, frames.Length)
+                .Where(f => f == 0 || f == frames.Length - 1 || frames[f][i] != frames[f - 1][i] || frames[f][i] != frames[f + 1][i])
+                .Select(f => new Keyframe(f / Rate, frames[f][i], 0f, 0f)).ToArray())).ToArray();
+            var serialized = new SerializedObject(dance);
+            void SetCurves(string name, AnimationCurve[] values)
+            {
+                var property = serialized.FindProperty(name);
+                property.arraySize = values.Length;
+                for (var i = 0; i < values.Length; i++) property.GetArrayElementAtIndex(i).animationCurveValue = values[i];
+            }
+            SetCurves("mouthCurves", curves);
+            SetCurves("travelCurves", DanceTravel.Solve(motion, humanScale, danceTracks));
+            serialized.ApplyModifiedPropertiesWithoutUndo();
+            Debug.Log($"[SceneBuilder] 踊る曲 {clips.Length} 個、モーション {lipSync.length:F1} 秒分の口の動き");
         }
 
         // ELF-MN1 の中の時計、タイマー、字幕（ElfInfo）。座標と大きさの単位は、パネルの幅を 1 とする。

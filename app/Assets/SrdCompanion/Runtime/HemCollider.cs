@@ -13,7 +13,7 @@ namespace SrdCompanion
         VRMSpringBoneColliderGroup[] groups = System.Array.Empty<VRMSpringBoneColliderGroup>();
         bool shown;
 
-        public static HemCollider Create(GameObject avatar, AvatarProfile.Jacket jacket)
+        public static HemCollider Create(GameObject avatar, AvatarProfile.Garment jacket)
         {
             var hem = avatar.AddComponent<HemCollider>();
             if (string.IsNullOrEmpty(jacket.hemBone) || jacket.hipSphere.radius <= 0f) return hem;

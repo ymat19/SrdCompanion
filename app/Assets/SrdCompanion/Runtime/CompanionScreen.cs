@@ -62,6 +62,8 @@ namespace SrdCompanion
         // スピーカーオフを、相槌と一言（Item 94）にも適用する。
         [SerializeField] InterjectionVoice interjections;
         [SerializeField] AmbientAudio ambience;
+        [SerializeField] AvatarDance dance;
+        [SerializeField] Texture2D danceLicenseLogo;
         [SerializeField] AIAvatarKitService service;
 
         const string VoicePrefsKey = "SrdCompanion.VoiceId";
@@ -1437,6 +1439,7 @@ namespace SrdCompanion
             menu.AddAction(1, "声", "user-sound", _ => OpenVoices());
             if (outfits.Length >= 2) menu.AddAction(2, "服装", "t-shirt", _ => OpenOutfits());
             menu.AddAction(4, "音楽と環境音", "music-notes", _ => OpenAmbience());
+            menu.AddAction(7, dance.Active ? "ダンスをやめる" : "ダンス", "person-arms-spread", _ => { if (dance.Active) dance.Stop("メニュー"); else OpenDance(); });
             menu.AddAction(5, "ELF-MN1 の時計と字幕", "clock", _ => OpenElfInfo());
             // 始めるのも終えるのも利用者（VPet-Simulator の WorkTimer.Start と Stop、Focus Friend の「Focus!」と同じ）。モードの間は、同じ位置の項目を替える。
             if (routine != null) menu.AddAction(3, routine.PomodoroActive ? "ポモドーロを終える" : "ポモドーロを始める", "timer", _ => { if (routine.PomodoroActive) routine.TogglePomodoro(); else OpenPomodoroSettings(); });
@@ -1583,6 +1586,35 @@ namespace SrdCompanion
                 ambience.MusicChanged -= ShowMusic;
                 ambience.SaveVolumes();
             };
+        }
+
+        // 踊る曲の一覧。音楽の曲の一覧（OpenAmbience）と同じ行で並べ、選んだら閉じる。
+        void OpenDance()
+        {
+            var list = new ScrollView(ScrollViewMode.Vertical) { horizontalScrollerVisibility = ScrollerVisibility.Hidden, verticalScrollerVisibility = ScrollerVisibility.Hidden };
+            list.contentContainer.AddToClassList("companion-messages");
+            var tracks = new VisualElement();
+            tracks.AddToClassList("companion-tracks");
+            Tray tray = null;
+            foreach (var song in dance.Songs)
+            {
+                var row = new ListViewItem { title = song.title, subtitle = song.artist };
+                row.AddToClassList("companion-track");
+                row.optionsButton.style.display = DisplayStyle.None;
+                row.leadingContainer.Add(new Icon { iconName = "play", pickingMode = PickingMode.Ignore });
+                row.AddManipulator(new Pressable(() =>
+                {
+                    dance.Request(song);
+                    tray.Dismiss();
+                }));
+                tracks.Add(row);
+            }
+            list.Add(tracks);
+            // ユニティちゃんライセンスの素材には、ライセンスのロゴを表示する。
+            var logo = new Image { image = danceLicenseLogo, scaleMode = ScaleMode.ScaleToFit, pickingMode = PickingMode.Ignore };
+            logo.AddToClassList("companion-license-logo");
+            list.Add(logo);
+            tray = ShowInTray(list);
         }
 
         void OpenElfInfo()

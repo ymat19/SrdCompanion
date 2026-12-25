@@ -436,9 +436,9 @@ namespace SrdCompanion
         // sun の色に強さを掛けた値。
         Color sunlight = Color.black;
 
-        // 壁の不透明度と、夜のランプの強さ。窓の外の雨（WindowRain）が合わせる。
+        // 壁の不透明度と、窓の外の夜の度合い。窓の外の雨（WindowRain）が合わせる。
         public float WallAlpha => wallAlpha;
-        public float LampLevel => lampLevel;
+        public float NightLevel { get; private set; }
 
         // 時刻による部屋の環境光の色（TimeOfDayLight）。壁、床、家具に当てる。
         public void SetTint(Color value, Color sun)
@@ -448,9 +448,11 @@ namespace SrdCompanion
             ApplyAmbient();
         }
 
-        // 夜のランプの強さ（0〜1）と、昼の光に掛ける強さ（雨の日は下げる）。
-        public void SetLamp(float level, float day)
+        // 夜のランプの強さ（0〜1）、昼の光に掛ける強さ（雨の日は下げる）、窓の外の夜の度合い（0〜1）。
+        // 踊る間は、ランプを消したまま窓の外を夜にするので、ランプの強さとは別に受け取る。
+        public void SetLamp(float level, float day, float night)
         {
+            NightLevel = night;
             lampLevel = level;
             dayLevel = day;
             ApplyLamp();

@@ -59,7 +59,13 @@ namespace SrdCompanion
         // 雨のフェードの間も、部屋の面の環境光は、見て分かる段階ごとにだけ書き直す。
         const float RainStep = 0.08f;
 
+        // 踊る間の舞台の光。部屋を暗い青に落とし、アバターだけを明るく残す（Gatebox の DigitalFigureBox のライブの画面と同じ）。
+        static readonly Color StageRoom = new Color(0.10f, 0.14f, 0.45f), StageSun = new Color(1.00f, 0.95f, 0.97f), StageRim = new Color(0.45f, 0.75f, 1.00f);
+        const float StageSunIntensity = 0.90f, StageRimIntensity = 0.5f, StageAmbient = 0.30f, StageLamp = 0.1f, StageSeconds = 1.2f;
+        const int NightSky = 1;
+
         float nextAt;
+        float stageTarget, stage, appliedStage;
         float rainTarget, rain, appliedRain;
         float hourOverride = -1f;
 
@@ -103,8 +109,13 @@ namespace SrdCompanion
         // 窓の外の雨の量（0〜1）。弱い雨でも曇る。
         public void SetRain(float amount) => rainTarget = amount > 0f ? Mathf.Lerp(0.5f, 1f, amount) : 0f;
 
+        // 踊る間の舞台の光（0 か 1）。
+        public void SetStage(bool on) => stageTarget = on ? 1f : 0f;
+
         void Update()
         {
+            stage = Mathf.MoveTowards(stage, stageTarget, Time.deltaTime / StageSeconds);
+            if (stage != appliedStage && (stage == stageTarget || Mathf.Abs(stage - appliedStage) >= RainStep)) nextAt = 0f;
             rain = Mathf.MoveTowards(rain, rainTarget, Time.deltaTime / WindowRain.FadeSeconds);
             if (rain != appliedRain && (rain == rainTarget || Mathf.Abs(rain - appliedRain) >= RainStep)) nextAt = 0f;
             if (Time.unscaledTime < nextAt) return;
@@ -125,28 +136,33 @@ namespace SrdCompanion
             if (elapsed < 0f) elapsed += 24f;
             var t = Mathf.SmoothStep(0f, 1f, elapsed / span);
 
-            appliedRain = rain;
-            var lamp = Mathf.Lerp(from.lamp, to.lamp, t);
+            (appliedRain, appliedStage) = (rain, stage);
+            var lamp = Mathf.Lerp(Mathf.Lerp(from.lamp, to.lamp, t), StageLamp, stage);
             var overcast = rain * (1f - lamp);
 
             var sky = 0;
             foreach (var (since, index) in SkyHours) if (hour >= since) sky = index;
+            if (stage > 0.5f) sky = NightSky;
             foreach (var skybox in skyboxes) if (skybox != null) skybox.material = skies[sky];
 
             sun.color = Color.Lerp(from.sun, to.sun, t);
             sun.intensity = Mathf.Lerp(from.sunIntensity, to.sunIntensity, t) * Mathf.Lerp(1f, RainSun, overcast);
-            var rim = Color.Lerp(from.rim * from.rimIntensity, to.rim * to.rimIntensity, t);
+            sun.color = Color.Lerp(sun.color, StageSun, stage);
+            sun.intensity = Mathf.Lerp(sun.intensity, StageSunIntensity, stage);
+            var rim = Color.Lerp(Color.Lerp(from.rim * from.rimIntensity, to.rim * to.rimIntensity, t), StageRim * StageRimIntensity, stage);
             foreach (var (material, strength) in rims) material.SetColor(MToon.Utils.PropRimColor, rim * strength);
             RenderSettings.ambientIntensity = Mathf.Lerp(from.ambientIntensity, to.ambientIntensity, t) * Mathf.Lerp(1f, RainAmbient, overcast);
+            RenderSettings.ambientIntensity = Mathf.Lerp(RenderSettings.ambientIntensity, StageAmbient, stage);
             var tint = Color.Lerp(from.roomTint, to.roomTint, t) * Color.Lerp(Color.white, RainTint, overcast);
+            tint = Color.Lerp(tint, StageRoom, stage);
             // 端末の画面の部屋（無効の間もある）と ELF-MN1 の部屋の両方に当てる。
             foreach (var room in FindObjectsByType<RoomFaces>(FindObjectsInactive.Include, FindObjectsSortMode.None))
             {
                 room.SetTint(tint, sun.color * sun.intensity);
-                room.SetLamp(lamp, Mathf.Lerp(1f, RainDaylight, overcast));
+                room.SetLamp(lamp, Mathf.Lerp(1f, RainDaylight, overcast) * (1f - stage), Mathf.Max(lamp, stage));
                 room.SetSky(sky);
             }
-            if (rain != rainTarget) return;
+            if (rain != rainTarget || stage != stageTarget) return;
             Debug.Log($"[TimeOfDayLight] {hour:F1} 時: sun {sun.color} {sun.intensity:F2}、輪郭 {rim}、空 {sky}、環境光 {RenderSettings.ambientIntensity:F2}、部屋 {tint}、ランプ {lamp:F2}、雨 {rain:F2}");
         }
     }

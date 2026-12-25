@@ -791,6 +791,14 @@
     "hipSphere": { "offset": { "x": 0.06, "y": -0.1, "z": -0.03 }, "radius": 0.105 },
     "legSphere": { "offset": { "x": 0.018, "y": -0.076, "z": -0.02 }, "radius": 0.11 }
   },
+  "skirt": {
+    "meshes": [
+      "Imeris_costume_main",
+      "M_skirt"
+    ],
+    "hemBone": "Skirt_"
+  },
+  "danceSoftBones": ["Breast_L", "Breast_R", "Butt_L", "Butt_R"],
   "hiddenNodes": [
     {
       "name": "Imeris_demon",

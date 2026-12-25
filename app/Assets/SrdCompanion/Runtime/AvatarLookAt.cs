@@ -22,6 +22,7 @@ namespace SrdCompanion
         // LookAtController の RootRotation（maxRootAngle の既定値 45 度を超えると、ルートを目標へ向ける）が、アバターのルートを視点に向け続け、
         // 回しても側面と背面が見えない。
         [SerializeField] SrdViewSpaceFit fit;
+        [SerializeField] AvatarDance dance;
 
         Transform target;
         SRDCameras srdCameras;
@@ -45,7 +46,8 @@ namespace SrdCompanion
             // 滑らかにする（Final IK の LookAtController の「blend in/out of LookAtIK weight」）。
             var releasing = releasingAdditive.Contains(animator.GetCurrentAnimatorStateInfo(additiveLayer).shortNameHash)
                 || releasingBase.Contains(animator.GetCurrentAnimatorStateInfo(0).shortNameHash)
-                || activity.Current.releaseLookAt;
+                || activity.Current.releaseLookAt
+                || dance.Moving;
             controller.weight = releasing ? 0f : 1f;
             if (srdManager.IsConnectionActive)
             {

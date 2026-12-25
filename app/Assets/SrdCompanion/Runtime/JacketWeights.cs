@@ -19,7 +19,7 @@ namespace SrdCompanion
         const int Smoothing = 60;
         const float Epsilon = 1e-4f;
 
-        public static void Fit(GameObject avatar, AvatarProfile.Jacket jacket)
+        public static void Fit(GameObject avatar, AvatarProfile.Garment jacket)
         {
             var watch = Stopwatch.StartNew();
             var animator = avatar.GetComponent<Animator>();

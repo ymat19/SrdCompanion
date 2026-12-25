@@ -22,6 +22,7 @@ namespace SrdCompanion
         [SerializeField] bool[] loops;
         [SerializeField] AvatarActivity activity;
         [SerializeField] AvatarRoutine routine;
+        [SerializeField] AvatarDance dance;
         // アクティビティごとの、Intro と Outro の長さと遷移の長さ（AnimatorBuilder.MeasureSequences）。
         [SerializeField] SequenceTiming[] sequences;
 
@@ -132,6 +133,8 @@ namespace SrdCompanion
                     : new ChatdollKit.Model.Animation(AnimatorBuilderNames.ParameterName, settings.BaseParamOf(motion), Duration(motion));
                 modelController.RegisterAnimation(motion.name, animation);
             }
+            // ダンスのタグは、ModelController が知らない名前を読み飛ばすので登録する。再生はせず、HandleSplittedText で AvatarDance に渡す。
+            foreach (var tag in dance.Tags) modelController.RegisterAnimation(tag, new ChatdollKit.Model.Animation(AnimatorBuilderNames.ParameterName, 0, 0f, tag, AnimatorBuilderNames.AdditiveLayerName));
             // 会話が終わったら（エラーで終わったときも）、身振りを待機に戻す。ChatdollKit の ModelController.AnimatedSay は、
             // 話し終えたあと、動いている身振りの残りの長さだけ待ってから待機に戻すので、感情の姿勢が聞き取りに戻ったあとも
             // 続いた。AIAvatar が自分の Awake で入れる OnEndAsync は残したまま重ねる。
@@ -180,6 +183,13 @@ namespace SrdCompanion
                     var anims = shown.AnimatedVoices.SelectMany(v => v.Animations).Select(NameOf).ToArray();
                     if (faces.Length + anims.Length > 0) Debug.Log($"[AvatarGestures] 表情: {(faces.Length > 0 ? string.Join("、", faces) : "-")}  身振り: {(anims.Length > 0 ? string.Join("、", anims) : "-")}");
                 }
+                if (item.Data is AnimatedVoiceRequest dancing)
+                    foreach (var voice in dancing.AnimatedVoices)
+                    {
+                        voice.Animations.RemoveAll(a => dance.Handle(a.LayeredAnimationName));
+                        // 踊る間に全身の身振りを受けると、家具を出すアクティビティ（research）に移ることがある。
+                        if (dance.Active) voice.Animations.RemoveAll(a => string.IsNullOrEmpty(a.LayeredAnimationName));
+                    }
                 // 項目の文は「 [anim:wave_hand]」のように先頭に空白があり、ToAnimatedVoiceRequest はその空白を空の声として足すので、
                 // 声の文が空かで見る。
                 if (item.Data is AnimatedVoiceRequest request && request.AnimatedVoices.All(v => v.Voices.All(voice => string.IsNullOrWhiteSpace(voice.Text))))
