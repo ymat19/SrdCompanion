@@ -644,6 +644,7 @@
     ],
     "hemBone": "cardigan_"
   },
+  "skirtBone": "Skirt_",
   "danceSoftBones": ["Breast_L", "Breast_R", "Butt_L", "Butt_R"],
   "hiddenNodes": [
     {

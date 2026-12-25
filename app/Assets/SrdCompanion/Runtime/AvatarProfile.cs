@@ -452,6 +452,8 @@ namespace SrdCompanion
         public Jacket jacket = new();
         // 踊る間に、動く角度を抑える揺れ骨の名前。
         public string[] danceSoftBones = Array.Empty<string>();
+        // スカートの揺れ骨の名前の先頭。踊る間、DanceCloth が体の外へ出す。
+        public string skirtBone;
 
         [Serializable]
         public sealed class Jacket

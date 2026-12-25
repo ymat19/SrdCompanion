@@ -33,8 +33,16 @@ namespace SrdCompanion
             public Quaternion Swing;
         }
 
-        // 列を、後ろを挟んで左前から右前へ並べる。前は開いているので、端どうしはつながない。
-        Joint[][] columns = System.Array.Empty<Joint[]>();
+        // 上着の裾かスカート。列を、後ろを挟んで左前から右前へ並べる。上着は前が開いているので、端どうしはつながない。
+        sealed class Hem
+        {
+            public Joint[][] Columns;
+            // スカートの列はそろえない。そろえると、上げた脚の上の布が下がり、脚が布を突き抜ける。
+            public bool Even;
+            public SkinnedMeshRenderer[] Cloths;
+        }
+
+        Hem[] hems = System.Array.Empty<Hem>();
 
         (Transform bone, Quaternion rest)[] soft = System.Array.Empty<(Transform, Quaternion)>();
 
@@ -43,17 +51,21 @@ namespace SrdCompanion
         {
             var settings = AvatarProfile.Parse(profile.text);
             soft = avatar.GetComponentsInChildren<Transform>(true).Where(t => settings.danceSoftBones.Contains(t.name)).Select(t => (t, t.localRotation)).ToArray();
-            var hemBone = settings.jacket.hemBone;
-            if (string.IsNullOrEmpty(hemBone)) return;
-            var heads = avatar.GetComponentsInChildren<VRMSpringBone>(true).SelectMany(s => s.RootBones).Where(b => b != null && b.name.StartsWith(hemBone)).Distinct().ToArray();
-            if (heads.Length < 3) return;
+            hems = new[] { FindHem(avatar, settings.jacket.hemBone, true), FindHem(avatar, settings.skirtBone, false) }.Where(h => h != null).ToArray();
+        }
+
+        static Hem FindHem(GameObject avatar, string prefix, bool even)
+        {
+            if (string.IsNullOrEmpty(prefix)) return null;
+            var heads = avatar.GetComponentsInChildren<VRMSpringBone>(true).SelectMany(s => s.RootBones).Where(b => b != null && b.name.StartsWith(prefix)).Distinct().ToArray();
+            if (heads.Length < 3) return null;
             var center = heads.Aggregate(Vector3.zero, (sum, h) => sum + avatar.transform.InverseTransformPoint(h.position)) / heads.Length;
             float Angle(Transform head)
             {
                 var p = avatar.transform.InverseTransformPoint(head.position) - center;
                 return Mathf.Atan2(p.x, -p.z);
             }
-            columns = heads.OrderBy(Angle).Select(head =>
+            var columns = heads.OrderBy(Angle).Select(head =>
             {
                 var joints = new List<Joint>();
                 var parent = Quaternion.Inverse(avatar.transform.rotation) * head.parent.rotation;
@@ -64,7 +76,10 @@ namespace SrdCompanion
                 }
                 return joints.ToArray();
             }).ToArray();
+            var bones = columns.SelectMany(c => c).Select(j => j.Bone).ToHashSet();
+            var cloths = avatar.GetComponentsInChildren<SkinnedMeshRenderer>(true).Where(r => r.bones.Any(bones.Contains)).ToArray();
             Debug.Log($"[DanceCloth] 裾の列 {string.Join("、", columns.Select(c => $"{c[0].Bone.name} {c.Length}"))}");
+            return new Hem { Columns = columns, Even = even, Cloths = cloths };
         }
 
         void LateUpdate()
@@ -77,16 +92,19 @@ namespace SrdCompanion
                 var limited = SoftLimit * (1f - Mathf.Exp(-angle / SoftLimit));
                 bone.localRotation = Quaternion.Slerp(bone.localRotation, Quaternion.Slerp(rest, bone.localRotation, limited / angle), dance.Share);
             }
-            if (columns.Length == 0) return;
             Physics.SyncTransforms();
-            for (var round = 0; round < Rounds; round++)
+            foreach (var hem in hems)
             {
-                Even();
-                KeepOutOfBody();
+                if (!hem.Cloths.Any(c => c.enabled && c.gameObject.activeInHierarchy)) continue;
+                for (var round = 0; round < Rounds; round++)
+                {
+                    if (hem.Even) Even(hem.Columns);
+                    KeepOutOfBody(hem.Columns);
+                }
             }
         }
 
-        void Even()
+        void Even(Joint[][] columns)
         {
             foreach (var column in columns)
             foreach (var joint in column)
@@ -114,7 +132,7 @@ namespace SrdCompanion
         }
 
         // VRMSpringBone の当たり判定は球だけで、腰と太ももが、球の間から裾を突き抜ける。骨の先を、体の表面の外へ出す。
-        void KeepOutOfBody()
+        void KeepOutOfBody(Joint[][] columns)
         {
             foreach (var column in columns)
             for (var i = 0; i < column.Length; i++)
