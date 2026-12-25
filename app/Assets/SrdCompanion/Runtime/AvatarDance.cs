@@ -114,6 +114,7 @@ namespace SrdCompanion
         [SerializeField] AmbientAudio ambience;
         [SerializeField] AvatarActivity activity;
         [SerializeField] SrdViewSpaceFit fit;
+        [SerializeField] RoomChange roomChange;
         [SerializeField] DialogProcessor dialogProcessor;
         [SerializeField] SpeechController speechController;
         [SerializeField] ModelController modelController;
@@ -152,6 +153,8 @@ namespace SrdCompanion
         public IReadOnlyList<Song> Songs => songs;
         // 踊っているか、踊り始めるのを待っている。
         public bool Active => requested != null || playing != null && !stopping;
+        // 返答を話し終えて、寝室に立つのを待っている。
+        public bool Waiting => requested != null && playing == null && !Speaking;
         // モーションが姿勢を決めている（やめて待機に混ぜている間を含む）。
         public bool Moving => playing != null;
         // 待機の姿勢に対する、踊る姿勢の割合。
@@ -262,7 +265,7 @@ namespace SrdCompanion
             if (animator == null) return;
             if (requested != null && playing == null)
             {
-                var standing = activity.Is("stand") && !animator.IsInTransition(0);
+                var standing = activity.Is("stand") && !animator.IsInTransition(0) && roomChange.InBedroom && !roomChange.Dark;
                 if (!standing) standingSince = Time.realtimeSinceStartup;
                 if (Speaking) requestedAt = Time.realtimeSinceStartup;
                 else if (standing && (fit.Settled || Time.realtimeSinceStartup - standingSince > SettleTimeout)) Begin();

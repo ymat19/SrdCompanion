@@ -136,6 +136,8 @@ namespace SrdCompanion
         // 頼まれたことを、Sleep のモードになるのを待たずに始めているか。次に話しかけられるまで。
         bool early;
         bool running;
+        // 踊るために、寝室へ移り始めたか。
+        bool clearing;
         bool ready;
         string face;
         // タッチの返答の間は、Sleep のモードを出ても、アクティビティを続ける（Item 89）。声で話しかけられたら外す。
@@ -239,11 +241,12 @@ namespace SrdCompanion
             {
                 // 会話が無いまま Sleep のモードになったら、あとの自発的な発話には使わない。
                 if (settle && replying) (settle, early) = (!sleepMode, !sleepMode);
-                StartPendingErrand(sleepMode);
+                if (!Dancing) StartPendingErrand(sleepMode);
             }
             else if (!keepActivity) early = false;
             if (sleepMode) early = false;
-            var active = sleepMode || early;
+            // 頼まれたことの途中（early）でも、踊る間は立ち、踊り終えたら続ける。
+            var active = (sleepMode || early) && !Dancing;
             if (active && !running)
             {
                 running = true;
@@ -263,6 +266,8 @@ namespace SrdCompanion
                 Debug.Log($"[AvatarRoutine] Sleep のモードを出た。次は {current}（{(PomodoroActive ? $"ポモドーロ {phaseKind}" : $"残り {remaining:F0} 秒")}）");
                 roomChange.Stay();
             }
+            if (dance.Waiting && !clearing) roomChange.Go(StandId);
+            clearing = dance.Waiting;
             if (!running) return;
             var def = settings.activities.FirstOrDefault(a => a.id == current);
             doze.Tick(Time.deltaTime, activity.CurrentPhase == AvatarActivity.Phase.Loop && activity.Is(current), def != null && def.doze && !Focusing && dialogProcessor.Status == DialogProcessor.DialogStatus.Idling, def != null && def.dozeToSleep);
@@ -308,6 +313,8 @@ namespace SrdCompanion
                 return;
             }
             pendingErrand = found;
+            // 踊り始める前なら、踊り終えてから始める（「踊ってから、コーヒーをいれて」）。
+            if (Performing) dance.Stop("頼まれごと");
             Debug.Log($"[AvatarRoutine] 頼まれた: {tag}（返答のあとに始める）");
         }
 

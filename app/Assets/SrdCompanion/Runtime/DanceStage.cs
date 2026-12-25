@@ -15,6 +15,7 @@ namespace SrdCompanion
 
         [SerializeField] AvatarDance dance;
         [SerializeField] TimeOfDayLight daylight;
+        [SerializeField] RoomChange roomChange;
         [SerializeField] GameObject parts;
         [SerializeField] Transform[] beams;
         [SerializeField] Renderer[] glows;
@@ -54,6 +55,12 @@ namespace SrdCompanion
             }
             if (!parts.activeSelf) return;
             level = Mathf.MoveTowards(level, on ? 1f : 0f, Time.deltaTime / FadeSeconds);
+            // 踊り終えてすぐにキッチンへ移ると、消える途中の光と、落ちる途中の紙吹雪が、キッチンに出る。
+            if (!roomChange.InBedroom)
+            {
+                level = 0f;
+                confetti.Clear();
+            }
             // enabled は、部屋の側が切り替えることがあるので使わない。
             foreach (var renderer in covered) renderer.forceRenderingOff = level > 0.5f;
             var emission = confetti.emission;

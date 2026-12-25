@@ -58,6 +58,10 @@ namespace SrdCompanion
             mode = null;
         }
 
+        // 踊る舞台は寝室の壁に合わせて置くので、踊る前に寝室へ移る。
+        public bool InBedroom => here.name == "";
+        public bool Dark => darkness > 0f;
+
         // 会話の間。いまの内装のまま立つ。
         public void Stay()
         {

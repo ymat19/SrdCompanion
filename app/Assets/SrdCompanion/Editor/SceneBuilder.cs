@@ -178,14 +178,14 @@ namespace SrdCompanion.Editor
             AddElfInfo();
             Set(fit, ("screen", screen), ("routine", routine), ("work", work));
             SetupDance(dance, settings, ambience, activity, dialogProcessor, speechController, modelController, listener, mouth);
-            Set(dance, ("fit", fit));
+            Set(dance, ("fit", fit), ("roomChange", roomChange));
             var danceArms = avatar.AddComponent<DanceArms>();
             Set(danceArms, ("dance", dance));
             UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, danceArms.Setup);
             var danceCloth = avatar.AddComponent<DanceCloth>();
             Set(danceCloth, ("profile", settings.Profile), ("dance", dance), ("body", danceArms));
             UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, danceCloth.Setup);
-            UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, AddDanceStage(dance).Setup);
+            UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, AddDanceStage(dance, roomChange).Setup);
             Set(screen, ("fit", fit), ("displaySwitch", srdSwitch), ("service", avatar.GetComponent<AIAvatarKitService>()));
             var seat = AddSeat(seatParts, activity);
             // アクティビティの家具の木（VRSuya の Working、Sleeping など）。アバターのルートの直下に置き、同期レイヤーで動かす。
@@ -1998,7 +1998,7 @@ namespace SrdCompanion.Editor
                 ?? throw new InvalidOperationException($"{DanceDirectory}/{file} が無い（素材リポジトリの dance/ を見る。取得は tools/audio/dance.py）");
 
         // 踊る間の舞台。原点はアバターの足元で、+Z がアバターの正面。
-        static DanceStage AddDanceStage(AvatarDance dance)
+        static DanceStage AddDanceStage(AvatarDance dance, RoomChange roomChange)
         {
             // 端に向かって透けるメッシュ。頂点の透明度で描くので、テクスチャは要らない。
             Mesh Soft(string name, int columns, int rows, Func<float, float, (Vector3 position, float alpha)> at)
@@ -2012,9 +2012,9 @@ namespace SrdCompanion.Editor
                 AssetDatabase.CreateAsset(mesh, $"{GeneratedDirectory}/Dance{name}.asset");
                 return mesh;
             }
-            Material Glow(string name, Color color)
+            Material Glow(string name, Color color, Texture texture = null)
             {
-                var material = new Material(Shader.Find("Sprites/Default")) { color = color };
+                var material = new Material(Shader.Find("Sprites/Default")) { color = color, mainTexture = texture };
                 AssetDatabase.CreateAsset(material, $"{GeneratedDirectory}/Dance{name}.mat");
                 return material;
             }
@@ -2070,16 +2070,14 @@ namespace SrdCompanion.Editor
             var floor = Add("DanceFloor", Soft("Floor", 1, 1, (u, v) => (new Vector3((u - 0.5f) * 3.6f, 0f, Mathf.Lerp(WallDepth, 1.3f, v)), 1f)), Glow("Floor", new Color(0.02f, 0.04f, 0.12f, 0.93f)), new Vector3(0f, 0.0125f, 0f), Quaternion.identity, Vector3.one);
             floor.sortingOrder = -1;
             // unitychan-crs の床の輪（Ring Fx）を使わないのは、模様の無い一様な線で、操作の目印に見えるためである。
-            var emblem = Glow("Circle", new Color(0.55f, 0.85f, 1f, 0.9f));
-            emblem.mainTexture = LoadDance<Texture2D>("circle.png");
+            var emblem = Glow("Circle", new Color(0.55f, 0.85f, 1f, 0.9f), LoadDance<Texture2D>("circle.png"));
             var circle = Add("DanceCircle", Quad(), emblem, new Vector3(0f, 0.0165f, 0f), Quaternion.Euler(90f, 0f, 0f), Vector3.one * 0.92f);
             // 部屋の家具と窓を隠す、LED パネルの壁（Gatebox の DigitalFigureBox のライブの画面と同じ）。点の並びと光の帯だけなので、テクスチャは 1 点分で足りる。
             const float WallWidth = 3.6f, WallHeight = 2.7f, DotPitch = 0.028f;
             var wallMesh = Soft("Wall", 48, 32, (u, v) => (new Vector3((u - 0.5f) * WallWidth, v * WallHeight, 0f), 1f));
             wallMesh.SetUVs(0, wallMesh.vertices.Select(p => new Vector2(p.x, p.y) / DotPitch).ToArray());
             wallMesh.SetColors(wallMesh.vertices.Select(p => WallColor(p.x / WallWidth, p.y / WallHeight)).ToArray());
-            var panel = Glow("Wall", Color.white);
-            panel.mainTexture = Dots();
+            var panel = Glow("Wall", Color.white, Dots());
             var wall = Add("DanceWall", wallMesh, panel, new Vector3(0f, 0f, WallDepth), Quaternion.identity, Vector3.one);
             // prefab は、このプロジェクトに無いスクリプト（PropActivator）と照明を含むので、紙吹雪の ParticleSystem だけを使う。
             var source = LoadDance<GameObject>("confetti.prefab", "confetti").GetComponentInChildren<ParticleSystem>(true).gameObject;
@@ -2102,7 +2100,7 @@ namespace SrdCompanion.Editor
                 var renderers = UnityEngine.Object.FindObjectsByType<Transform>(FindObjectsInactive.Include, FindObjectsSortMode.None).Where(t => t.name == name).SelectMany(t => t.GetComponentsInChildren<Renderer>(true)).ToArray();
                 return renderers.Length > 0 ? renderers : throw new InvalidOperationException($"部屋に {name} が無い");
             }).ToArray();
-            Set(stage, ("covered", covered), ("dance", dance), ("daylight", UnityEngine.Object.FindFirstObjectByType<TimeOfDayLight>() ?? throw new InvalidOperationException("TimeOfDayLight が無い")), ("parts", parts.gameObject),
+            Set(stage, ("covered", covered), ("dance", dance), ("roomChange", roomChange), ("daylight", UnityEngine.Object.FindFirstObjectByType<TimeOfDayLight>() ?? throw new InvalidOperationException("TimeOfDayLight が無い")), ("parts", parts.gameObject),
                 ("beams", beams.Select(b => b.transform).ToArray()), ("glows", beams.Append(pool).Append(circle).Append(wall).Append(floor).ToArray()), ("confetti", confetti));
             return stage;
         }
