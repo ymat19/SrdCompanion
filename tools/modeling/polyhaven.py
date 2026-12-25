@@ -4,6 +4,7 @@ import glob
 import os
 import sys
 
+import bmesh
 import bpy
 import numpy as np
 
@@ -20,9 +21,16 @@ MODELS = (
     ("Pears", "food_pears_asian_01", "", 0.3),
     ("Bucket", "wooden_bucket_01", "", 0.7),
     ("Succulent", "potted_plant_04", "", 0.8),
+    ("AlarmClock", "alarm_clock_01", "", 0.6),
+    ("Elephant", "carved_wooden_elephant", "", 0.6),
+    ("RubberDuck", "rubber_duck_toy", "", 0.4),
 )
 SIZE = 512
 source, target = sys.argv[-2:]
+# カンマ区切りの出力の名前。空なら全部を変換する。
+only = os.environ.get("MODELING_ONLY")
+if only:
+    MODELS = [m for m in MODELS if m[0] in only.split(",")]
 
 
 def pixels(directory, kind):
@@ -52,6 +60,14 @@ for name, slug, part, ratio in MODELS:
     if len(meshes) > 1:
         bpy.ops.object.join()
     obj = bpy.context.view_layer.objects.active
+    # 時計の文字盤のガラスは、不透明の Standard シェーダーでは文字盤を隠すので外す。
+    mesh = bmesh.new()
+    mesh.from_mesh(obj.data)
+    bmesh.ops.delete(mesh, geom=[f for f in mesh.faces if "glass" in obj.data.materials[f.material_index].name], context="FACES")
+    mesh.to_mesh(obj.data)
+    mesh.free()
+    for i in reversed(range(1, len(obj.data.materials))):
+        obj.data.materials.pop(index=i)
     bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
     if ratio < 1:
         obj.modifiers.new("Decimate", "DECIMATE").ratio = ratio

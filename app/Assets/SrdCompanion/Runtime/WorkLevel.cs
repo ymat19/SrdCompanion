@@ -17,11 +17,11 @@ namespace SrdCompanion
 
         public static readonly Unlock[] Unlocks =
         {
-            new() { Level = 2, Id = "mug", Label = "机のマグカップ", Icon = "coffee" },
-            new() { Level = 3, Id = "plant", Label = "机の観葉植物", Icon = "potted-plant" },
+            new() { Level = 2, Id = "clock", Label = "机の目覚まし時計", Icon = "alarm" },
+            new() { Level = 3, Id = "elephant", Label = "机の木彫りのゾウ", Icon = "paw-print" },
             new() { Level = 4, Id = "outfit_pink", Label = "ルームウェア（ピンク）", Icon = "t-shirt" },
-            new() { Level = 5, Id = "lights", Label = "電球の飾りの 2 本目", Icon = "lightbulb" },
-            new() { Level = 6, Id = "books", Label = "机の本", Icon = "books" },
+            new() { Level = 5, Id = "moon", Label = "床の月のランプ", Icon = "moon" },
+            new() { Level = 6, Id = "duck", Label = "机のアヒルのおもちゃ", Icon = "bird" },
             new() { Level = 7, Id = "outfit_blue", Label = "ルームウェア（水色）", Icon = "t-shirt" },
         };
 

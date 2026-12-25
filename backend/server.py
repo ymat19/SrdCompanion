@@ -99,11 +99,11 @@ POMODORO_TEMPLATES = {
 TODO_DONE_TEMPLATE = (Path(__file__).parent / "todo_done.md").read_text().strip()
 # レベルが上がると使える物。名前は、アプリの WorkLevel.Unlocks と同じにする。
 UNLOCKS = {
-    "mug": "仕事の机に置くマグカップ",
-    "plant": "仕事の机に置く小さな観葉植物",
+    "clock": "仕事の机に置く目覚まし時計",
+    "elephant": "仕事の机に置く木彫りのゾウ",
     "outfit_pink": "ピンクの服",
-    "lights": "部屋の壁の電球の飾りの 2 本目",
-    "books": "仕事の机に置く本",
+    "moon": "部屋の床に置く月のランプ",
+    "duck": "仕事の机に置くアヒルのおもちゃ",
     "outfit_blue": "水色の服",
 }
 

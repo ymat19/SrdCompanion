@@ -152,7 +152,7 @@ namespace SrdCompanion.Editor
             Set(proactive, ("aiAvatar", aiAvatar), ("dialogProcessor", dialogProcessor), ("listener", listener), ("srdManager", srdManager), ("screen", screen), ("routine", routine));
             // リマインダーとタイマー（Item 85）。バックエンドの一覧を取得し、時刻になったら合図を送る。起動時の合図の前に、期限の過ぎた登録を確認する。
             var reminderClock = avatar.AddComponent<ReminderClock>();
-            Set(reminderClock, ("aiAvatar", aiAvatar), ("dialogProcessor", dialogProcessor), ("service", avatar.GetComponent<AIAvatarKitService>()), ("screen", screen), ("presence", proactive));
+            Set(reminderClock, ("aiAvatar", aiAvatar), ("dialogProcessor", dialogProcessor), ("service", avatar.GetComponent<AIAvatarKitService>()), ("screen", screen));
             Set(proactive, ("reminders", reminderClock));
             var work = avatar.AddComponent<WorkLog>();
             Set(work, ("aiAvatar", aiAvatar), ("dialogProcessor", dialogProcessor), ("service", avatar.GetComponent<AIAvatarKitService>()), ("screen", screen), ("proactive", proactive));
@@ -207,7 +207,7 @@ namespace SrdCompanion.Editor
             }
             Set(bootstrap, ("props", props.ToArray()));
             foreach (var room in UnityEngine.Object.FindObjectsByType<RoomFaces>(FindObjectsInactive.Include, FindObjectsSortMode.None))
-                unlocked.AddRange(room.transform.Find("Cabin").Cast<Transform>().Where(t => t.name.StartsWith(StringLightsProp + "_")));
+                unlocked.Add(room.transform.Find("Cabin").Find(MoonLamp));
             Set(avatar.AddComponent<WorkUnlocks>(), ("work", work), ("items", unlocked.ToArray()));
             var snackActivity = AvatarProfile.Parse(settings.Profile.text).Sequences.FirstOrDefault(a => a.HasSnack);
             if (snackActivity != null)
@@ -519,11 +519,12 @@ namespace SrdCompanion.Editor
         // 電球の飾り。窓の下の枠に沿って渡し、両端を左右のカーテンの後ろに入れる。
         static readonly Vector3 StringLightsPosition = new Vector3(1.47f, 1.345f, -9.46f);
 
-        // レベルが上がると出す 2 本目（WorkUnlocks）。額の下端（y 1.033）とベッドの枕の上端（y 0.81）の間に渡す。
-        static readonly Vector3 UnlockedLightsPosition = new Vector3(1.47f, 0.83f, -9.46f);
+        // レベルが上がると出す、床に置く月のランプ（WorkUnlocks）。iPad の縦でも ELF-MN1 でも、立つアバターと机の横に見える位置に置く。
+        const string MoonLampProp = "MoonLamp", MoonLamp = MoonLampProp + "_moon";
+        static readonly Vector3 MoonLampPosition = new Vector3(0.72f, 0.12f, -9.25f);
 
         // ベッドの範囲に入る家具と、そのときの移動量（寝室の座標、m）。ベッドの足元の側（x の小さい側）の壁ぎわに、重ならない順に並べる。
-        static readonly (string name, float x)[] BedYields = { (Bedside, -0.65f), (PlantProp, -2.85f), (ShelfProp, -4.30f) };
+        static readonly (string name, float x)[] BedYields = { (Bedside, -0.65f), (MoonLamp, -1.62f), (PlantProp, -2.85f), (ShelfProp, -4.30f) };
         // サイドテーブルと、上に載せた物。まとめて動かす。
         const string Bedside = "Bedside";
         static readonly string[] BedsideItems = { "PFB_BedsideTable", LampProp, "Mug", "Books" };
@@ -554,8 +555,8 @@ namespace SrdCompanion.Editor
                 prop.transform.localScale = Vector3.one * scale;
             }
             ((GameObject)PrefabUtility.InstantiatePrefab(LoadRoomProp(StringLightsProp), cabin)).transform.position = StringLightsPosition;
-            var second = ((GameObject)PrefabUtility.InstantiatePrefab(LoadRoomProp(StringLightsProp), cabin)).transform;
-            (second.name, second.position) = (StringLightsProp + "_lights", UnlockedLightsPosition);
+            var moon = ((GameObject)PrefabUtility.InstantiatePrefab(LoadRoomProp(MoonLampProp), cabin)).transform;
+            (moon.name, moon.position) = (MoonLamp, MoonLampPosition);
             var bedside = new GameObject(Bedside).transform;
             bedside.SetParent(cabin, false);
             foreach (var item in BedsideItems) cabin.Find(item).SetParent(bedside, true);
@@ -608,8 +609,8 @@ namespace SrdCompanion.Editor
                 ("wallZ", BedroomWallInnerZ),
                 ("daylight", new Vector3(1.2f, 2.6f, -6.5f)),
                 ("lampSource", bedside.Find(LampProp)),
-                ("bulbs", StringLightsRenderers(cabin, false)),
-                ("halos", StringLightsRenderers(cabin, true)),
+                ("bulbs", BulbRenderers(cabin, false)),
+                ("halos", BulbRenderers(cabin, true)),
                 ("windowSky", windowSky),
                 ("windowSkies", skies));
             Set(room,
@@ -623,7 +624,7 @@ namespace SrdCompanion.Editor
 
         static bool IsHalo(Renderer renderer) => renderer.name.EndsWith(RoomPropImport.HaloSuffix);
 
-        static Renderer[] StringLightsRenderers(Transform cabin, bool halo) => cabin.Cast<Transform>().Where(t => t.name.StartsWith(StringLightsProp))
+        static Renderer[] BulbRenderers(Transform cabin, bool halo) => cabin.Cast<Transform>().Where(t => t.name.StartsWith(StringLightsProp) || t.name == MoonLamp)
             .SelectMany(t => t.GetComponentsInChildren<Renderer>(true)).Where(r => IsHalo(r) == halo).ToArray();
 
         // 素材のマテリアルは変えず、暖色を掛けた複製に差し替える。
@@ -1540,9 +1541,9 @@ namespace SrdCompanion.Editor
         // レベルが上がると仕事の机に出す小物（WorkUnlocks）。位置は、机のメッシュの天板の上（右、奥、m）。
         static readonly (string id, string prop, float x, float z, float yaw, float scale)[] DeskItems =
         {
-            ("mug", "Mug", 0f, 0.165f, 35f, 0.85f),
-            ("plant", "Pothos", -0.29f, 0.16f, 30f, 0.42f),
-            ("books", "Books", 0.19f, 0.13f, 20f, 0.6f),
+            ("clock", "AlarmClock", 0f, 0.165f, 0f, 0.8f),
+            ("elephant", "Elephant", -0.29f, 0.16f, 0f, 1f),
+            ("duck", "RubberDuck", -0.15f, 0.17f, 0f, 0.25f),
         };
 
         static IEnumerable<Transform> AddDeskItems(GameObject workProp)
