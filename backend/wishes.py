@@ -221,6 +221,7 @@ SAID_CLOCK = r"(?:2[0-4]|1\d|\d)\s*(?::[0-5]\d|時(?!間)(?:半|\s*[0-5]?\d\s*�
 SAID_RANGE = re.compile(rf"(?<!\d)({SAID_CLOCK})(?:ごろ|頃)?から[、\s]*({SAID_CLOCK})(?:ごろ|頃)?まで")
 SAID_EVERY = re.compile("毎|いつも|ずっと|平日|普段|ふだん")
 SAID_TOMORROW = re.compile("(?:明日|あした)(?:の.{0,6}(?:\\d|朝|昼|夕方|夜)|は.{0,3}(?:一日|1日|ずっと|静か))")
+SAID_WHOLE_TOMORROW = re.compile("\\A(?!.*(?:まで|\\d\\s*時)).*(?:明日|あした)は.{0,3}(?:一日|1日)", re.S)
 # 登録した頼みがあるときの、「やっぱり 9 時までにしてくれる？」のような短い発言。
 SAID_AGAIN = re.compile(r"\A.{0,20}(?:まで|からは).{0,12}\Z")
 # 毎日の時間帯の言い直しとみなす間。毎日の時間帯は消えないので、いつまでも言い直しとみなすと、関係の無い頼みにも添える。
@@ -291,6 +292,10 @@ def clock_note() -> str:
     asked = any(SAID_QUIET.search(part) and ("ないで" in part or not SAID_TOLD.search(part)) for part in re.split("(?<=[。！!？?\n])", heard))
     if not clocks:
         if asked and now.hour < DAY_STARTS_AT and SAID_TOMORROW.search(heard):
+            if SAID_WHOLE_TOMORROW.search(heard):
+                until = end_of_day(now.replace(hour=12))
+                return (f"いまは {now:%H:%M} で、日付が変わったばかり。利用者の言う「明日は一日」は、いまから、明日（{until.day}日）の {until:%H:%M} まで。"
+                        "quiet_from には 明日の0時 と書き、quiet_until は省く。")
             # 添えないと、日付のとおりに数えて、約 36 時間あとまで登録することがある。
             return f"いまは {now:%H:%M} で、日付が変わったばかり。利用者の言う「明日」は、寝て起きたあとの、今日（{now.day}日）のこと。quiet_from と quiet_until には、明日の を付けたまま書く。"
         if asked and (found := SAID_RANGE.search(heard)) and not SAID_WHICH.search(heard[:found.start()]) and not SAID_EVERY.search(heard):
