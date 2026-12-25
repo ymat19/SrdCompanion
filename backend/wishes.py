@@ -6,6 +6,7 @@
 import json
 import logging
 import os
+import re
 import tempfile
 import threading
 from datetime import datetime, timedelta
@@ -107,11 +108,38 @@ def describe(data: dict) -> str:
     return f"利用者には「わかった」か「わかりました」と、もう聞こえている。繰り返さず、どうするかから話す。いまの登録: {'。'.join(lines) or '無し（ふつうに話す）'}。{kept}ポモドーロの集中の間は、もともと自分からは話さない。"
 
 
+# いま返事をしている発言。relay が書く。
+said = ""
+SAID_HOUR = re.compile(r"[0-9０-９一二三四五六七八九十]\s*時(?!間)")
+SAID_START = re.compile(r"時(?:半|[0-9０-９一二三四五六七八九十]+分)?から.*(?:まで|間)")
+# 午前か午後か、どの日かが分かる言葉。「15 時」のような 24 時間の言い方も含む。
+SAID_WHICH = re.compile(r"朝|昼|夕|夜|晩|午前|午後|深夜|未明|明け方|明日|あした|あす|明後日|あさって|翌|曜|日付|\d日|(?:1[3-9]|2[0-4]|十[三四五六七八九]|二十.?)\s*時")
+
+
 def clock(text: str, form: str) -> str:
     try:
         return datetime.strptime(text.strip(), form).strftime(form)
     except ValueError:
         raise ValueError(f"時刻「{text}」は、{'HH:MM' if form == TIME_FORMAT else 'YYYY-MM-DD HH:MM'} で書く。") from None
+
+
+def meant(time: str, after: datetime, morning: bool = False) -> str:
+    """「8 時まで」のように時刻を言われたとき、after のあとで、次に来るその時刻。午前か午後かを言われていなければ、先に来るほうにする。
+
+    Claude は、16 時に「8 時まで」と聞いて、過ぎた今日の 8 時を渡し、13 時に「やっぱり 6 時からは話していい」と聞いて、翌朝の 6 時を渡す。
+    エラーを返して選び直させると、返事が数秒遅れ、選び直す理由を英語で話すことがあるので、発言を見て直す（2026-12-25 のレビュー）。
+    """
+    at = datetime.strptime(time, FORMAT).replace(tzinfo=JST)
+    if not SAID_HOUR.search(said):
+        return time
+    step = timedelta(days=1)
+    if not morning and not SAID_WHICH.search(said):
+        # いまの時刻を発言のたびに渡しても、Claude は、13 時の「6 時からは話していい」を翌朝と受け取る（2026-12-25 の再生で 10 件中 6 件）
+        # ので、渡された値の午前と午後は使わない。
+        at, step = after.replace(hour=at.hour % 12, minute=at.minute, second=0, microsecond=0), timedelta(hours=12)
+    while at <= after:
+        at += step
+    return at.strftime(FORMAT)
 
 
 def add_quiet(data: dict, args: dict, now: datetime) -> None:
@@ -123,18 +151,18 @@ def add_quiet(data: dict, args: dict, now: datetime) -> None:
         data["daily"] = [w for w in data["daily"] if not in_window(w, window["from"]) and not in_window(window, w["from"])] + [window]
         return
     start = clock(args["quiet_from"], FORMAT) if args.get("quiet_from") else at
+    if args.get("quiet_from") and SAID_START.search(said):
+        start = meant(start, now)
     if args.get("quiet_minutes"):
         until = (now + timedelta(minutes=int(args["quiet_minutes"]))).strftime(FORMAT)
     elif args.get("quiet_until"):
-        until = clock(args["quiet_until"], FORMAT)
-        # Claude はいまの時刻を知らないので、13 時に「6 時からは話していい」と聞いて、翌朝と受け取る。説明に書いても、10 回に 5 回間違えた。
-        evening = datetime.strptime(until, FORMAT).replace(tzinfo=JST) - timedelta(hours=12)
-        if evening > now and evening.hour >= 12 and evening.date() == now.date() and not args.get("morning"):
-            raise ValueError(f"いまは {at}。利用者が「朝」「明日」と言ったなら、morning を true にして、もう一度登録する。言っていなければ、quiet_until を {evening:{FORMAT}} にして、もう一度登録する。")
+        until = meant(clock(args["quiet_until"], FORMAT), max(now, datetime.strptime(start, FORMAT).replace(tzinfo=JST)), args.get("morning", False))
     else:
         begin = datetime.strptime(start, FORMAT).replace(tzinfo=JST)
         # 「明日は一日」は 0 時から始まる。そのまま渡すと、その日の朝に終わる。
-        until = end_of_day(begin if start <= at else max(begin, begin.replace(hour=12))).strftime(FORMAT)
+        end = end_of_day(begin if start <= at else max(begin, begin.replace(hour=12)))
+        # 「日付が変わるまで」でも、Claude は quiet_until を省くことがある。
+        until = ((now + timedelta(days=1)).replace(hour=0, minute=0) if "日付が変わ" in said else end).strftime(FORMAT)
     if until <= max(start, at):
         raise ValueError(f"quiet_until が過ぎている。いまは {at}。")
     # いま始める期間は、いま続いている期間の言い直しである。先の日の期間は、始まる日が同じものだけを言い直しとみなす。
@@ -208,7 +236,14 @@ def change(args: dict) -> dict:
 )
 async def self_talk_set(args: dict) -> dict:
     try:
-        return reply(describe(change(args) if args else load()))
+        data = change(args) if args else load()
+        text = describe(data)
+        if args.get("quiet") == "on" and args.get("quiet_until") and not args.get("daily"):
+            until = data["periods"][-1]["until"]
+            if until != args["quiet_until"].strip():
+                # 理由を先に伝えないと、Claude は「うまく登録できなかった」と謝るか、元の時刻で登録し直す。
+                text = f"いまは {datetime.now(JST):%H:%M} なので、利用者の言った時刻は、{until} のことである。そのとおりに登録した。登録し直さず、その時刻を伝える。{text}"
+        return reply(text)
     except ValueError as e:
         return reply(str(e), error=True)
 

@@ -790,6 +790,7 @@ async def answer(system: str, prompt: str, model: str, conversation: str | None 
         if aside:
             client, retry = await aside_pool.take(system, model), False
         elif conversation:
+            wishes.said = prompt
             client, retry = await conversations.take(conversation, system, model, previous)
         else:
             client, retry = await connect(system, model), False
