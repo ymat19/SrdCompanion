@@ -184,10 +184,16 @@ namespace SrdCompanion
         {
             if (on == (raised != null)) return;
             foreach (var reset in bedDepthResets) reset.enabled = on;
-            if (on) raised = avatar != null ? avatar.GetComponentsInChildren<Renderer>(true) : System.Array.Empty<Renderer>();
+            if (on) raised = avatar != null ? System.Array.FindAll(avatar.GetComponentsInChildren<Renderer>(true), DrawsWithBed) : System.Array.Empty<Renderer>();
             foreach (var renderer in raised) if (renderer != null) renderer.sortingOrder += on ? AvatarSortingOrder : -AvatarSortingOrder;
             if (!on) raised = null;
         }
+
+        // アバターの Renderer を全部は上げない。半透明の服も上げると、フェード中の家具より後に描かれ、家具が書いたデプスで、カメラと
+        // アバターの間にある家具の形に欠ける。服は、上げなくても、ベッド（フェードの間は不透明の物と一緒に描く）より後に描かれる。
+        // CabinFade を付けた持ち物（お菓子の器）は、フェードを終えると不透明の材質に替わるので、いま半透明でも上げる。
+        static bool DrawsWithBed(Renderer renderer) => renderer.TryGetComponent<CabinFade>(out _)
+            || System.Array.Exists(renderer.sharedMaterials, m => m != null && m.renderQueue <= (int)UnityEngine.Rendering.RenderQueue.GeometryLast);
 
         void OnDisable() => DrawAvatarAfterBed(false);
 
