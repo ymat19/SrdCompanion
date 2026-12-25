@@ -510,11 +510,13 @@ list_sessions でタグを探す時間は、セッション数に比例した（
 | 許可 | allowed_tools は `Read(//data/files/**)`、`Edit(//data/files/**)`、`Bash(rm /data/files/*)` だけである。Write は Edit の rule に、Glob と Grep は Read の rule に従う。/data/files の外は拒否される |
 | 消す | OpenCode と同じく、Claude が Bash の `rm` でファイルごと消し、Edit で 1 つの事実だけを消す。Bash の rule の `*` は空白にも一致し、`rm /data/files/memory/a /data/workdir/b` が通ったので、PreToolUse フック（guard_memory_bash）が、コマンドが `rm` だけで、引数の realpath がすべて /data/files の下のときだけ許可する |
 | 調べ物の身振り | 記憶のツールでは `RESEARCHING` を返さない。調べ物の身振りと前置きは、Web を調べるツールだけに出す |
-| 整理 | relay の lifespan が、1 時間ごとに run_maintenance() を実行する。/data/memory-state.json の `last` から 1 日以上たっていれば、その後に更新された会話（最大 100 件。user と assistant の text だけ）を Claude に渡し、記憶のファイルを整理させる。初回は `last` を記録するだけである。`last` は、整理が成功したあとに進める。整理の会話は保存しない |
+| 整理 | relay の lifespan が、1 時間ごとに run_maintenance() を実行する。/data/memory-state.json の `last` から 1 日以上たっていれば、`last` の日から今日までの、利用者が話した日の会話（user と assistant の text だけ）を Claude に渡し、記憶のファイルを整理させる。初回は `last` を記録するだけである。`last` は、整理が成功したあとに進める。整理の会話は保存しない |
 
-OpenCode の `docs/`、`scripts/`、skills、`memory/projects/` は作らない。relay の Claude Code には Bash と skills が無く、プロジェクトも 1 つしかないためである。compaction は追加しない。Claude Code の auto-compact が、resume したセッションでも働くためである。
+OpenCode の `docs/`、`scripts/`、skills、`memory/projects/` は作らない。relay の Claude Code には Bash と skills が無く、プロジェクトも 1 つしかないためである。会話の圧縮は、Claude Code の `/compact` を使う。
 
-ログには、整理の開始（会話の数と文字数）、結果の subtype、所要時間と、記憶のツールを使い始めた時刻から次の文までの秒数だけを出す。会話の本文と記憶のファイルの内容は、ログにも Sentry にも出さない。
+Claude Code の自動圧縮は、文脈が上限に近づいたときに、次の要求に答える前に実行される。2026-12-25 の計測では、圧縮に 29 秒かかり、話し始めが、アプリが要求を打ち切る 30 秒を超えた。そのため relay は、文脈が上限の半分ほどになったら、要求が 60 秒来ないときに先に圧縮しておく。圧縮している間に要求が来たら、圧縮をやめて答える。この場合の話し始めは 2.1〜3.2 秒だった（3 回）。
+
+ログには、整理の開始（日数と文字数）、結果の subtype、所要時間と、記憶のツールを使い始めた時刻から次の文までの秒数だけを出す。会話の本文と記憶のファイルの内容は、ログにも Sentry にも出さない。
 
 2026-12-19 のローカルでの確認では、「名前は〜」と話した会話で /data/files/memory/ にファイルが書かれ、context_id を付けない次の会話で名前を答えた。記憶を読む回の、ツールを使い始めてから次の文までは 1.6〜2.0 秒だった。状態ファイルの `last` を 2 日前にして relay を再起動すると、整理が 4.9 秒で success になり、`last` が進んだ。
 

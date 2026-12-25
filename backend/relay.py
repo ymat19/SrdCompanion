@@ -1,6 +1,7 @@
 import asyncio
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
+from datetime import datetime, timedelta
 import json
 import logging
 import os
@@ -12,7 +13,7 @@ import uuid
 
 from claude_agent_sdk import (
     ClaudeAgentOptions, ClaudeSDKClient, HookMatcher, ResultMessage, StreamEvent, SystemMessage, get_session_info,
-    get_session_messages, list_sessions, tag_session,
+    list_sessions, tag_session,
 )
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import StreamingResponse
@@ -91,7 +92,14 @@ MAINTENANCE_INTERVAL_SEC = 60 * 60
 MAINTENANCE_DAY_MS = 24 * 60 * 60 * 1000
 MAINTENANCE_TIMEOUT_SEC = 15 * 60
 MESSAGE_LIMIT, MESSAGE_HEAD_LIMIT, MESSAGE_TAIL_LIMIT = 4_000, 1_500, 2_500
-SESSION_LIMIT, TOTAL_LIMIT, SESSION_COUNT_LIMIT = 40_000, 200_000, 100
+DAY_LIMIT, TOTAL_LIMIT = 40_000, 200_000
+# 会話の文脈がこのトークン数を超えたら、答え終えたあとに圧縮しておく。Claude Code の自動圧縮は、文脈が上限（2026-12-25 の
+# 計測で 367,000）に近づいたときに、次の要求に答える前に実行される。そのときは話し始めまで 33 秒かかり、アプリが要求を
+# 打ち切る 30 秒を超えた。途中でやめた圧縮を、上限までに何度もやり直せるよう、上限の半分ほどにする。
+COMPACT_TOKENS = 180_000
+# 答え終えてから、この秒数だけ次の要求が無いときに圧縮を始める。会話が続いている間に始めると、次の返答のたびに圧縮をやめて
+# 接続し直すことになり、話し始めが約 1 秒遅くなる。アプリが自分から話す間隔（約 3 分）より、圧縮の約 30 秒を引いても短くする。
+COMPACT_IDLE_SEC = 60
 
 # OpenCode の reference/instructions.ts の render() と home-memory.ts の description() の英文から、docs、scripts、skills、
 # projects の行を除いたもの。relay の Claude Code には Bash と skills が無く、プロジェクトも 1 つしかない。
@@ -248,7 +256,8 @@ def conversation_options() -> dict:
     return options
 
 
-async def connect(system: str, model: str, resume: str | None = None, persist: bool = False) -> ClaudeSDKClient:
+async def connect(system: str, model: str, resume: str | None = None, persist: bool = False,
+                  commands: bool = False) -> ClaudeSDKClient:
     asked_at = [time.monotonic()]
 
     async def limit_research(hook_input, tool_use_id, context) -> dict:
@@ -302,7 +311,8 @@ async def connect(system: str, model: str, resume: str | None = None, persist: b
                                        HookMatcher(matcher=RESEARCH_TOOL_MATCHER, hooks=[note_preamble])]} if research_mode else {}),
         },
         include_partial_messages=True,
-        verbatim_prompts=True,
+        # 利用者の発言が / で始まっても、Claude Code のコマンドとして実行させない。コマンドを送る接続（compact）だけ外す。
+        verbatim_prompts=not commands,
         cwd=workdir,
         **persistence,
     ))
@@ -373,6 +383,8 @@ class Conversations:
         # (会話の鍵, プロセス, まだこの relay で答えていない resume のプロセスか)
         self.kept: tuple[tuple[str, str, str], asyncio.Future[ClaudeSDKClient], bool] | None = None
         self.running: Running | None = None
+        # 圧縮を待つ間と、圧縮している間だけ入る。やめさせるときに立てる。
+        self.compacting: asyncio.Event | None = None
 
     def start(self, conversation: str) -> tuple[Running, Running | None]:
         """要求を生成中として登録し、同じ会話でまだ終わっていない前の要求を返す。"""
@@ -411,6 +423,7 @@ class Conversations:
         if self.kept and self.kept[0] == (conversation, system, model):
             _, task, resumed = self.kept
             self.kept = None
+            self.stop_compacting()
             logger.info("conversation: uses the kept Claude Code (ready: %s)", task.done())
             try:
                 return await task, resumed
@@ -435,6 +448,61 @@ class Conversations:
         done = asyncio.get_running_loop().create_future()
         done.set_result(client)
         self.hold((conversation, system, model), done, False)
+
+    def stop_compacting(self) -> None:
+        if self.compacting:
+            self.compacting.set()
+            self.compacting = None
+
+    def compact(self, conversation: str, system: str, model: str, client: ClaudeSDKClient, session: str) -> None:
+        """次の要求を待つ間に会話を圧縮し、この会話の Claude Code を接続し直しておく。
+
+        圧縮の途中で次の要求が来たら、圧縮をやめて、圧縮していない会話の続きで答える。圧縮は、次に答え終えたときにやり直す。
+        """
+        requested = asyncio.Event()
+
+        async def run() -> ClaudeSDKClient:
+            try:
+                await asyncio.wait_for(requested.wait(), COMPACT_IDLE_SEC)
+                return client
+            except TimeoutError:
+                pass
+            started = time.monotonic()
+            await client.disconnect()
+            result = "failed"
+            try:
+                compactor = await connect(system, model, resume=session, commands=True)
+                try:
+                    if requested.is_set():
+                        result = "canceled"
+                    else:
+                        await compactor.query("/compact")
+
+                        async def cancel() -> None:
+                            await requested.wait()
+                            await compactor.interrupt()
+                        canceling = asyncio.create_task(cancel())
+                        try:
+                            async for message in compactor.receive_response():
+                                if isinstance(message, SystemMessage) and message.subtype == "compact_boundary":
+                                    result = "done"
+                        finally:
+                            canceling.cancel()
+                        if requested.is_set() and result != "done":
+                            result = "canceled"
+                finally:
+                    await compactor.disconnect()
+            except Exception:
+                logger.exception("conversation: failed to compact")
+            finally:
+                if self.compacting is requested:
+                    self.compacting = None
+            mark(session, conversation)
+            prepared = await connect(system, model, resume=session)
+            logger.info("conversation: compaction %s (%.1fs)", result, time.monotonic() - started)
+            return prepared
+        self.hold((conversation, system, model), asyncio.create_task(run()), True)
+        self.compacting = requested
 
     def prepare(self, conversation: str, system: str, model: str, resume: str | None = None,
                 after: ClaudeSDKClient | None = None, interrupted: bool = False, sent: bool = False) -> None:
@@ -472,6 +540,7 @@ class Conversations:
         self.hold((conversation, system, model), asyncio.create_task(run()), True)
 
     def hold(self, key: tuple[str, str, str], task, resumed: bool) -> None:
+        self.stop_compacting()
         previous, self.kept = self.kept, (key, task, resumed)
         if previous:
             discard(previous[1])
@@ -499,6 +568,7 @@ async def answer(system: str, prompt: str, model: str, conversation: str | None 
     session = None
     completed = False
     finished = False  # ResultMessage を受け取ったか（受け取っていなければ、まだ生成している）
+    context = 0  # 最後に Claude に送った文脈のトークン数
     try:
         # 会話の無い要求（relay の起動時の確認）は、保存しない Claude Code で答える。予備を使うと、確認のセッションが
         # 保存され、find_session と prepare_latest が探すセッションに混ざる。
@@ -530,6 +600,10 @@ async def answer(system: str, prompt: str, model: str, conversation: str | None 
                                 logger.warning("research: MCP server %s is %s", server.get("name"), server.get("status"))
                     if isinstance(message, StreamEvent):
                         event = message.event
+                        if event.get("type") == "message_start":
+                            usage = event["message"].get("usage") or {}
+                            context = sum(usage.get(key) or 0 for key in (
+                                "input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"))
                         if event.get("type") == "content_block_delta" and event["delta"].get("type") == "text_delta":
                             answered = True
                             researching = False
@@ -587,7 +661,12 @@ async def answer(system: str, prompt: str, model: str, conversation: str | None 
         # 取り消されたときは、ここでの await も取り消されるので、閉じることと接続しておくことはタスクに任せる。
         if conversation and completed:
             mark(session, conversation)
-            conversations.keep(conversation, system, model, client)
+            # 後の要求に引き継いだプロセスは、すぐに使われるので圧縮しない。
+            if context > COMPACT_TOKENS and session and not running.handed:
+                logger.info("conversation: compacts the context (%d tokens)", context)
+                conversations.compact(conversation, system, model, client, session)
+            else:
+                conversations.keep(conversation, system, model, client)
         elif conversation and client:
             conversations.prepare(conversation, system, model, resume=session, after=client, interrupted=not finished,
                                   sent=running.interrupted)
@@ -612,38 +691,30 @@ def text_blocks(content) -> str:
 # server.py が合図の本文に置き換えるテンプレートは、すべてこの文で始まる。置き換えた本文は、transcript では user の
 # メッセージになるので、そのまま渡すと、利用者が言ったこととして記憶に残りうる。
 SIGNAL_PREFIX = "（これは利用者の発言ではない。"
+# Claude Code は、relay が送った /compact とその結果も、user のメッセージとして transcript に残す。
+COMMAND_PREFIXES = ("<command-name>", "<local-command-stdout>")
 
 
 def line_of(speaker: str, content) -> str:
     """メッセージ 1 つの text を、整理と日記に渡す形にする。text が無ければ空文字。"""
     text = text_blocks(content)
+    if speaker == "user" and text.lstrip().startswith(COMMAND_PREFIXES):
+        return ""
     if speaker == "user" and text.lstrip().startswith(SIGNAL_PREFIX):
         return "app: (the app prompted the assistant to speak first; the user said nothing)"
     return f"{speaker}: {cut(text)}" if text else ""
 
 
-def transcript(title: str, messages) -> str:
-    """会話の user と assistant の text だけを、整理に渡す形にする。user の発言が無ければ空文字。"""
-    lines = [line for m in messages if (line := line_of(m.type, (m.message or {}).get("content", "")))]
-    if not any(line.startswith("user: ") for line in lines):
-        return ""
-    body = "\n".join(lines)
-    return f'<conversation title="{title.replace(chr(34), chr(39))}">\n{body[-SESSION_LIMIT:]}\n</conversation>'
-
-
 def collect_transcripts(since_ms: int) -> tuple[int, str]:
-    """since_ms より後に更新された会話（新しい順に最大 100 件）の transcript と、その会話の数を返す。"""
-    sections = []
-    recent = [i for i in list_sessions(directory=workdir) if i.last_modified > since_ms]
-    for info in sorted(recent, key=lambda i: i.last_modified, reverse=True)[:SESSION_COUNT_LIMIT]:
-        try:
-            section = transcript(info.custom_title or info.summary or info.session_id,
-                                 get_session_messages(info.session_id, directory=workdir))
-        except Exception:
-            logger.exception("memory: failed to read a session")
-            continue
-        if section:
-            sections.append(section)
+    """since_ms の日から今日までの、利用者が話した日の会話（新しい順）と、その日数を返す。
+
+    SDK の get_session_messages は、圧縮より前の発言を返さず、圧縮の要約を利用者の発言として返すので、日記と同じ読み方をする。
+    """
+    today = datetime.now(diary.JST).date()
+    first = datetime.fromtimestamp(since_ms / 1000, diary.JST).date()
+    days = [today - timedelta(days=n) for n in range((today - first).days + 1)]
+    said = diary.transcripts(workdir, days, line_of)
+    sections = [f'<conversation title="{day}">\n{said[day][-DAY_LIMIT:]}\n</conversation>' for day in days if said[day]]
     total = ""
     for section in sections:
         if len(total) + len(section) <= TOTAL_LIMIT:
@@ -694,11 +765,11 @@ async def run_maintenance() -> None:
         return
     if now - last < MAINTENANCE_DAY_MS:
         return
-    sessions, transcripts = await asyncio.to_thread(collect_transcripts, last)
+    days, transcripts = await asyncio.to_thread(collect_transcripts, last)
     if not transcripts:
         set_memory_last(now)
         return
-    logger.info("memory: maintenance started (%d sessions, %d chars)", sessions, len(transcripts))
+    logger.info("memory: maintenance started (%d days, %d chars)", days, len(transcripts))
     started = time.monotonic()
     model = os.environ.get("LLM_MODEL") or os.environ["RELAY_CHECK_MODEL"]
     # 整理の会話は保存せず（本文を別の transcript に複製しない）、cwd を workdir と別にする。find_session と prepare_latest が
