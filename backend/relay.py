@@ -329,11 +329,16 @@ UNCLOSED_MARKUP = re.compile(rf"""(?<![「『`"'])</?{TOOL_TAG}(?:\s[^<>]*)?\Z""
 SOURCES = re.compile(r"(?<=\n)[ \t]*\**Sources?\**[:：]")
 # 文末の指示を守れなかったときに、「//直します。//」と書いて言い直すことがある（同じく 1 件）。言い直しは同じ内容なので、終わりまで除く。
 REDONE = re.compile(r"//[^/\n「」]{0,16}ます。?//")
+# 自発的な発話では、話し終えたあとに「//週末の旅行の話は、日が合わないので触れない」のようなメモを書く（同じ合図を続けた再生で 30 件に 2 件）。
+# 会話の返事では、改行のあとに「// 合計を計算する」とコードの例を書くので、除かない。
+ASIDE_MEMO = re.compile(r"(?<=[。！？!?\n])[ \t]*//")
 # 身振りのタグの括弧に \ を付けることや、括弧を全角で書くことがある（2026-12-25 の再生で 1 件）。アプリはタグとみなさず、声に出す。
 MISWRITTEN_TAG = re.compile(r"\\?[\[［]((?:face|anim):[^\[\]［］\\\n]{1,60})\\?[\]］]")
 # ここまでの規則に一致する途中かもしれない末尾。続きが届くまで残す。
 PARTIAL = re.compile(rf"""</?(?:{TOOL_TAG}(?:\s[^<>]{{0,200}})?|[a-z:_]{{0,24}})>?\Z|/(?:/[^/\n「」]{{0,20}}/?)?\Z"""
                      r"""|\\\Z|\\?[\[［](?:[a-z]{0,4}|(?:face|anim):[^\[\]［］\n]{0,60})\Z""")
+# 閉じタグを書きかけて、「2度だよ。/」のように終わることがある（2026-12-25 の再生で 30 件に 2 件）。
+STRAY_END = re.compile(r"(?<=[。！？!?\n])(?:</?|/)\Z")
 PARTIAL_SOURCES = re.compile(r"(?<=\n)[ \t]*\**(?:S(?:o(?:u(?:r(?:c(?:es?)?)?)?)?)?)?\**\Z")
 # 自発的な発話の最初に、これから話すことの予告や選んだ理由を「〇〇の天気を伝える。」「この話が合いそう。」と書くことがある（2026-12-25 の再生で、約 100 件に 1 件）。
 # 「予告を書かない」と指示しても残る。キャラの話す文は、この形で終わらない（同じ再生の全件で確認した）。
@@ -344,13 +349,18 @@ PLAN_CHARS = 40
 # 返事約 250 件に 1 件）。「〜を確認します。」だけで一致させると、敬語の言い方を聞かれたときの返事が欠ける。
 STEPS = re.compile(r"^((?:\s*\[[^\]]*\])*)\s*[^。！？!?\n\]「]*現在の登録[^。！？!?\n\]「]*します。\s*")
 # relay が「わかった。」と話したあとの文の、同じ返事。「もう聞こえている」と伝えても、23 件に 10 件ほど残る（2026-12-25 の再生）。
-ACCEPTED_AGAIN = re.compile(r"^((?:\s*\[[^\]]*\])*)\s*(?:(?:わかった|了解|うん|はい|オッケー|OK)(?:よ|ね|だよ)?[、。！]\s*)+")
+ACCEPTED_AGAIN = re.compile(r"^((?:\s*\[[^\]]*\])*)\s*(?:(?:わかった|わかりました|承知しました|かしこまりました|了解しました|了解|うん|はい|オッケー|OK)(?:よ|ね|だよ)?[、。！]\s*)+")
+
+# 敬語で終わる文。例として引用した敬語は数えない。
+POLITE = re.compile(r"(?:です|ます|ました|ません|でした|でしょう)(?:か|ね|よ)*[。！？!?]")
+QUOTED = re.compile(r"「[^」]*」")
 
 
 class WithoutMarkup:
     """流れてくる文からタグを除く。タグの途中かもしれない末尾だけを次まで残し、ほかの文は待たせない。最初の文からは、opening_rule に合う部分も除く。"""
 
     def __init__(self, aside: bool = False):
+        self.aside = aside
         self.before, self.held = "\n", ""  # before は、最後に渡した文字。引用符のあとか、行の先頭かを見分ける。
         self.ended = False  # 話さない部分に入ったか
         self.searched = False  # この返答で調べたか
@@ -363,7 +373,7 @@ class WithoutMarkup:
         if self.ended:
             return ""
         text = MISWRITTEN_TAG.sub(r"[\1]", self.before + self.held + text)
-        if tail := REDONE.search(text) or (self.searched and SOURCES.search(text)):
+        if tail := REDONE.search(text) or (self.searched and SOURCES.search(text)) or (self.aside and ASIDE_MEMO.search(text)):
             self.ended, self.held, text = True, "", text[:tail.start()]
         else:
             partial = (self.searched and PARTIAL_SOURCES.search(text)) or PARTIAL.search(text, len(self.before))
@@ -375,7 +385,7 @@ class WithoutMarkup:
 
     def flush(self) -> str:
         # 閉じないまま終わったタグ（"</parameter" など）も出さない。
-        held = UNCLOSED_MARKUP.sub("", MARKUP.sub("", self.before + self.held))[len(self.before):]
+        held = STRAY_END.sub("", UNCLOSED_MARKUP.sub("", MARKUP.sub("", self.before + self.held)))[len(self.before):]
         self.before, self.held, self.ended = "\n", "", False
         if self.opening:
             held, self.opening = self.opening + held, None
@@ -391,7 +401,12 @@ class WithoutMarkup:
         return text
 
 
-def loaded_memory() -> str:
+# 記憶を始めから渡すと、「ちょっと眠い」に好きな飲み物を勧めるように、関係の無い返事に持ち出す（2026-12-25 のレビューで、記憶が多いとき 92 件中
+# 約 20 件）。記憶の説明（MEMORY_INSTRUCTIONS）の「関係があるときだけ使う」では足りず、本文のすぐあとに書くと減る。
+MEMORY_USE = "（覚えていることは、ここまで。利用者がそれについて話したか、聞いたか、おすすめを求めたときと、答えるのに要るとき（天気を聞かれたときの、住んでいる場所など）だけ使う。「眠い」「暗いな」のようなひとことには、その言葉だけに答え、覚えている好きな物を勧めたり、趣味、予定、仕事、家族の話を持ち出したりしない。）"
+
+
+def loaded_memory(use: str = "") -> str:
     """記憶のファイルの本文。
 
     自発的な発話では、読むツールを渡しても、Claude は読まずに、住んでいる場所などを推測で話す。会話では、OpenCode の home-memory のように
@@ -402,7 +417,7 @@ def loaded_memory() -> str:
     if not text:
         return ""
     cut = f"\n（長いので、ここで切った。残りは {MEMORY_DIR} にある）" if len(text) > MEMORY_CHARS else ""
-    return f"あなたが利用者について覚えていること:\n{text[:MEMORY_CHARS]}{cut}"
+    return f"あなたが利用者について覚えていること:\n{text[:MEMORY_CHARS]}{cut}" + (f"\n{use}" if use else "")
 
 
 async def connect(system: str, model: str, resume: str | None = None, persist: bool = False,
@@ -452,7 +467,7 @@ async def connect(system: str, model: str, resume: str | None = None, persist: b
     async def attach_notes(hook_input, tool_use_id, context) -> dict:
         # 要求の文に足すと、日記と記憶の整理が、利用者の発言として読む。
         # 記憶をシステムプロンプトに入れると、Claude Code の起動の引数になり、プロセスの一覧に本文が出る。
-        text = "\n".join([*notes, *([loaded_memory()] if load_memory[0] else [])])
+        text = "\n".join([*notes, *([loaded_memory("" if aside else MEMORY_USE)] if load_memory[0] else [])])
         load_memory[0] = False
         notes.clear()
         return {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": text}} if text else {}
@@ -576,6 +591,8 @@ class Conversations:
         self.running: Running | None = None
         # 圧縮を待つ間と、圧縮している間だけ入る。やめさせるときに立てる。
         self.compacting: asyncio.Event | None = None
+        # 直前の返事が敬語だったか。頼まれて敬語で話している間に、relay が「わかった。」と話すと、口調が合わない。
+        self.polite = False
 
     def start(self, conversation: str) -> tuple[Running, Running | None]:
         """要求を生成中として登録し、同じ会話でまだ終わっていない前の要求を返す。"""
@@ -766,6 +783,7 @@ async def answer(system: str, prompt: str, model: str, conversation: str | None 
     note = ""  # 会話に伝える、自分から話した発話。答え直すときも伝える。
     context = 0  # 最後に Claude に送った文脈のトークン数
     markup = WithoutMarkup(aside)
+    said = ""
     try:
         # 会話の無い要求（relay の起動時の確認）は、保存しない Claude Code で答える。予備を使うと、確認のセッションが
         # 保存され、find_session と prepare_latest が探すセッションに混ざる。
@@ -814,11 +832,13 @@ async def answer(system: str, prompt: str, model: str, conversation: str | None 
                                             time.monotonic() - memory_started)
                                 memory_started = None
                             if text := markup.feed(event["delta"]["text"]):
+                                said += text
                                 if spoken_aside:
                                     spoken_aside["text"] += text
                                 yield text
                         elif event.get("type") == "content_block_stop":
                             if text := markup.flush():
+                                said += text
                                 if spoken_aside:
                                     spoken_aside["text"] += text
                                 yield text
@@ -833,7 +853,7 @@ async def answer(system: str, prompt: str, model: str, conversation: str | None 
                             # 引数の無い呼び出しは、いまの登録を聞かれたときの確認なので、「わかった」とは答えない。
                             accepting, answered = False, True
                             markup.watch_opening(ACCEPTED_AGAIN)
-                            yield wishes.ACCEPTED
+                            yield wishes.ACCEPTED_POLITELY if conversations.polite else wishes.ACCEPTED
                         elif (event.get("type") == "content_block_start" and not researching
                               and event["content_block"].get("type") in ("tool_use", "server_tool_use")):
                             # 文を挟まずに続けて使うツールは、1 回の調査として 1 回だけ知らせる。
@@ -886,6 +906,7 @@ async def answer(system: str, prompt: str, model: str, conversation: str | None 
                 discard(closing)
         elif conversation and completed:
             mark(session, conversation)
+            conversations.polite = bool(POLITE.search(QUOTED.sub("", said)))
             # 後の要求に引き継いだプロセスは、すぐに使われるので圧縮しない。
             if context > COMPACT_TOKENS and session and not running.handed:
                 logger.info("conversation: compacts the context (%d tokens)", context)

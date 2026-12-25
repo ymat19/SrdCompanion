@@ -30,7 +30,7 @@ LESS_HOURS = {"豆知識": 3, "ニュース": 3, "天気": 24, "予定": 24}
 FORMAT, TIME_FORMAT = "%Y-%m-%d %H:%M", "%H:%M"
 # 登録の間の無音を埋める、relay が話す一言。「先に『わかった』と話してから使う」と Claude に指示すると、関係の無い返事の動作まで変わり、
 # 話し始めが 3 秒を超える回が増えた（2026-12-25 の計測）。
-ACCEPTED = "[anim:nod]わかった。"
+ACCEPTED, ACCEPTED_POLITELY = "[anim:nod]わかった。", "[anim:nod]わかりました。"
 # avoid のうち、アプリを開いた直後のあいさつを表す語。
 GREETING = "あいさつ"
 
@@ -104,7 +104,7 @@ def describe(data: dict) -> str:
     if quiet:
         greeting = "アプリを開いたときの短いあいさつと、" if all(p["greeting"] for _, p in quiet) and GREETING not in data["avoid"] else ""
         kept = f"{greeting}リマインダーと、ポモドーロの知らせは、いつもどおりする（静かにする頼みへの返事では、これも一言で伝える）。"
-    return f"利用者には「わかった」と、もう聞こえている。繰り返さず、どうするかから話す。いまの登録: {'。'.join(lines) or '無し（ふつうに話す）'}。{kept}ポモドーロの集中の間は、もともと自分からは話さない。"
+    return f"利用者には「わかった」か「わかりました」と、もう聞こえている。繰り返さず、どうするかから話す。いまの登録: {'。'.join(lines) or '無し（ふつうに話す）'}。{kept}ポモドーロの集中の間は、もともと自分からは話さない。"
 
 
 def clock(text: str, form: str) -> str:
@@ -127,6 +127,10 @@ def add_quiet(data: dict, args: dict, now: datetime) -> None:
         until = (now + timedelta(minutes=int(args["quiet_minutes"]))).strftime(FORMAT)
     elif args.get("quiet_until"):
         until = clock(args["quiet_until"], FORMAT)
+        # Claude はいまの時刻を知らないので、13 時に「6 時からは話していい」と聞いて、翌朝と受け取る。説明に書いても、10 回に 5 回間違えた。
+        evening = datetime.strptime(until, FORMAT).replace(tzinfo=JST) - timedelta(hours=12)
+        if evening > now and evening.hour >= 12 and evening.date() == now.date() and not args.get("morning"):
+            raise ValueError(f"いまは {at}。利用者が「朝」「明日」と言ったなら、morning を true にして、もう一度登録する。言っていなければ、quiet_until を {evening:{FORMAT}} にして、もう一度登録する。")
     else:
         begin = datetime.strptime(start, FORMAT).replace(tzinfo=JST)
         # 「明日は一日」は 0 時から始まる。そのまま渡すと、その日の朝に終わる。
@@ -163,7 +167,9 @@ def change(args: dict) -> dict:
         elif quiet == "resume":
             resume(data, now)
         elif quiet == "cancel_daily":
-            data["daily"], data["talk_until"] = [], None
+            # 1 つだけやめるときに、全部を消して残りを登録し直すと、「夜の分も消えてしまったから、入れ直した」と話す。
+            at = clock(str(args["quiet_from"])[-5:], TIME_FORMAT) if args.get("quiet_from") else None
+            data["daily"], data["talk_until"] = [w for w in data["daily"] if at and not in_window(w, at)], None
         elif quiet == "cancel_later":
             data["periods"] = [p for p in data["periods"] if p["from"] <= now.strftime(FORMAT)]
         if args.get("interval_minutes") is not None:
@@ -187,8 +193,9 @@ def change(args: dict) -> dict:
     {"type": "object", "properties": {
         "quiet": {"type": "string", "enum": ["on", "resume", "cancel_daily", "cancel_later"], "description":
                   "on: 静かにする期間か時間帯を足す。resume: 「もう話していいよ」「いまは話していい」。いま静かにしているのをやめる。「今夜だけは話していい」のように、毎日の時間帯を 1 回だけ飛ばすときも使う。毎日の時間帯は、その次の回から戻る。"
-                  "cancel_daily: 毎日の時間帯を、これからずっとやめる。cancel_later: 明日からの分など、まだ始まっていない期間をやめる。"},
+                  "cancel_daily: 毎日の時間帯を、これからずっとやめる。いくつかあるうちの 1 つだけなら、その始まりの時刻を quiet_from に渡す（ほかの時間帯は残る）。cancel_later: 明日からの分など、まだ始まっていない期間をやめる。"},
         "quiet_until": {"type": "string", "description": "話すのを再開する時刻（YYYY-MM-DD HH:MM）。利用者が終わりの時刻を決めたときだけ渡す。「しばらく」「いまは」「今日は」「明日は一日」のように決めていなければ省く。省くと、その日が終わって朝になるまで。"},
+        "morning": {"type": "boolean", "description": "quiet_until が次の日の朝で、利用者が「朝」か「明日」と言ったら true。"},
         "quiet_minutes": {"type": "integer", "description": "「3 時間くらい」のように、長さで言われたとき、いまから何分間か。quiet_until の代わりに渡す。「ちょっと」「少し」「もう少し」のように、短い間だと言われたら 60。"},
         "quiet_from": {"type": "string", "description": "いまからでないときの、静かにし始める時刻（YYYY-MM-DD HH:MM）。"},
         "daily": {"type": "boolean", "description": "「夜の 10 時から朝の 7 時までは話しかけないで」のように、毎日同じ時間帯なら true。quiet_from と quiet_until に、時刻だけ（HH:MM）を渡す。言われた時間が「毎晩」「毎日」か、日を限らない時刻の範囲のときに使う。"},
