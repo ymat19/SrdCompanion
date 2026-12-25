@@ -44,7 +44,7 @@ async def exa(query: str, objective: str, results: int, chars: int) -> str:
 
 
 async def parallel(query: str, objective: str, results: int, chars: int) -> str:
-    text = await call("https://search.parallel.ai/mcp", "web_search", {"objective": objective, "search_queries": [query]})
+    text = await call("https://mcp.parallel.ai/mcp", "web_search", {"objective": objective, "search_queries": [query]})
     found = json.loads(text)["results"]
     if not found:
         raise RuntimeError("no results")
