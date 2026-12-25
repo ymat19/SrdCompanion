@@ -527,7 +527,7 @@ namespace SrdCompanion.Editor
         // ベッドの範囲に入る家具と、そのときの移動量（寝室の座標、m）。ベッドの足元の側（x の小さい側）の壁ぎわに、重ならない順に並べる。
         static readonly (string name, float x)[] BedYields = { (Bedside, -0.65f), (PlantProp, -2.85f), (ShelfProp, -4.30f) };
         // サイドテーブルと、上に載せた物。まとめて動かす。
-        const string Bedside = "Bedside";
+        const string Bedside = "Bedside", SofaProp = "PFB_BedroomSofa";
         static readonly string[] BedsideItems = { "PFB_BedsideTable", LampProp, "Mug", "Books" };
 
         static void AddCabin(RoomFaces room)
@@ -548,7 +548,7 @@ namespace SrdCompanion.Editor
             var shellObject = Place("PFB_Building_Base", Vector3.zero, 0f);
             TrimShell(shellObject.GetComponent<MeshFilter>());
             Place("PFB_BedsideTable", new Vector3(0.17f, 0.11f, -9.08f), 0f);
-            Place("PFB_BedroomSofa", new Vector3(3.4f, 0.13f, -8.83f), 57f);
+            Place(SofaProp, new Vector3(3.4f, 0.13f, -8.83f), 57f);
             foreach (var (name, position, yaw, scale) in RoomProps)
             {
                 var prop = (GameObject)PrefabUtility.InstantiatePrefab(LoadRoomProp(name), cabin);
@@ -2001,6 +2001,29 @@ namespace SrdCompanion.Editor
                 AssetDatabase.CreateAsset(material, $"{GeneratedDirectory}/Dance{name}.mat");
                 return material;
             }
+            Mesh Quad() => Resources.GetBuiltinResource<Mesh>("Quad.fbx");
+            // 上は明るい青緑の帯、中ほどは青、下は暗い紺。
+            Color WallColor(float x, float y)
+            {
+                var band = Mathf.Exp(-Mathf.Pow((y - 0.72f - 0.06f * Mathf.Sin(x * 9f)) / 0.13f, 2f));
+                var color = Color.Lerp(new Color(0.02f, 0.05f, 0.18f), new Color(0.05f, 0.16f, 0.50f), Mathf.SmoothStep(0f, 1f, y * 1.4f));
+                return color + new Color(0.02f, 0.42f, 0.55f, 0f) * band;
+            }
+            // LED の 1 点。点の間は暗く残す。
+            Texture2D Dots()
+            {
+                const int Size = 32;
+                var texture = new Texture2D(Size, Size, TextureFormat.RGBA32, true) { name = "DanceDots", wrapMode = TextureWrapMode.Repeat, filterMode = FilterMode.Trilinear, anisoLevel = 4 };
+                texture.SetPixels(Enumerable.Range(0, Size * Size).Select(i =>
+                {
+                    var distance = new Vector2(i % Size + 0.5f - Size / 2f, i / Size + 0.5f - Size / 2f).magnitude / Size;
+                    var level = Mathf.Lerp(0.45f, 1f, Mathf.SmoothStep(1f, 0f, Mathf.InverseLerp(0.24f, 0.36f, distance)));
+                    return new Color(level, level, level, 1f);
+                }).ToArray());
+                texture.Apply(true);
+                AssetDatabase.CreateAsset(texture, $"{GeneratedDirectory}/DanceDots.asset");
+                return texture;
+            }
             var stage = new GameObject("DanceStage").AddComponent<DanceStage>();
             var parts = new GameObject("Parts").transform;
             parts.SetParent(stage.transform, false);
@@ -2023,8 +2046,22 @@ namespace SrdCompanion.Editor
             var beamMesh = Soft("Beam", 16, 12, (u, v) => (new Vector3((u - 0.5f) * Mathf.Lerp(0.10f, 1.0f, v), -BeamLength * v, 0f), Mathf.Pow(Mathf.Sin(Mathf.PI * u), 2f) * Mathf.Pow(1f - v, 0.7f)));
             var beams = new[] { (x: -0.75f, z: -0.70f, tilt: 20f, color: new Color(0.35f, 0.75f, 1f, 0.55f)), (x: 0.75f, z: -0.72f, tilt: -20f, color: new Color(0.45f, 0.6f, 1f, 0.55f)), (x: 0f, z: -0.68f, tilt: 0f, color: new Color(0.75f, 0.9f, 1f, 0.35f)) }.Select((b, i) =>
                 Add($"DanceBeam{i}", beamMesh, Glow($"Beam{i}", b.color), new Vector3(b.x, 2.6f, b.z), Quaternion.Euler(0f, 0f, b.tilt), Vector3.one)).ToArray();
-            var pool = Add("DancePool", Soft("Pool", 48, 8, (u, v) => (Quaternion.AngleAxis(u * 360f, Vector3.up) * Vector3.forward * (0.75f * v), Mathf.Pow(1f - v, 1.2f))), Glow("Pool", new Color(0.5f, 0.75f, 1f, 0.55f)), new Vector3(0f, 0.012f, 0f), Quaternion.identity, Vector3.one);
-            var ring = Add("DanceRing", LoadDance<Mesh>("ring.fbx", "Ring"), Glow("Ring", new Color(0.55f, 0.85f, 1f, 0.8f)), new Vector3(0f, 0.018f, 0f), Quaternion.identity, new Vector3(0.42f, 0.02f, 0.42f));
+            var pool = Add("DancePool", Soft("Pool", 48, 8, (u, v) => (Quaternion.AngleAxis(u * 360f, Vector3.up) * Vector3.forward * (0.75f * v), Mathf.Pow(1f - v, 1.2f))), Glow("Pool", new Color(0.5f, 0.75f, 1f, 0.55f)), new Vector3(0f, 0.0145f, 0f), Quaternion.identity, Vector3.one);
+            // ラグの色と、部屋の家具の影を隠す、暗い舞台の床。壁より後ろまで続けるのは、中心の遠い順に描く半透明の面の順番で、上に重ねる光より
+            // 先に描くためである。
+            var floor = Add("DanceFloor", Soft("Floor", 1, 1, (u, v) => (new Vector3((u - 0.5f) * 3.6f, 0f, Mathf.Lerp(-1.4f, 0.95f, v)), 1f)), Glow("Floor", new Color(0.02f, 0.04f, 0.12f, 0.93f)), new Vector3(0f, 0.0125f, 0f), Quaternion.identity, Vector3.one);
+            // unitychan-crs の床の輪（Ring Fx）を使わないのは、模様の無い一様な線で、操作の目印に見えるためである。
+            var emblem = Glow("Circle", new Color(0.55f, 0.85f, 1f, 0.9f));
+            emblem.mainTexture = LoadDance<Texture2D>("circle.png");
+            var circle = Add("DanceCircle", Quad(), emblem, new Vector3(0f, 0.0165f, 0f), Quaternion.Euler(90f, 0f, 0f), Vector3.one * 0.92f);
+            // 部屋の家具と窓を隠す、LED パネルの壁（Gatebox の DigitalFigureBox のライブの画面と同じ）。点の並びと光の帯だけなので、テクスチャは 1 点分で足りる。
+            const float WallWidth = 3.6f, WallHeight = 2.7f, DotPitch = 0.028f;
+            var wallMesh = Soft("Wall", 48, 32, (u, v) => (new Vector3((u - 0.5f) * WallWidth, v * WallHeight, 0f), 1f));
+            wallMesh.SetUVs(0, wallMesh.vertices.Select(p => new Vector2(p.x, p.y) / DotPitch).ToArray());
+            wallMesh.SetColors(wallMesh.vertices.Select(p => WallColor(p.x / WallWidth, p.y / WallHeight)).ToArray());
+            var panel = Glow("Wall", Color.white);
+            panel.mainTexture = Dots();
+            var wall = Add("DanceWall", wallMesh, panel, new Vector3(0f, 0f, -0.78f), Quaternion.identity, Vector3.one);
             // prefab は、このプロジェクトに無いスクリプト（PropActivator）と照明を含むので、紙吹雪の ParticleSystem だけを使う。
             var source = LoadDance<GameObject>("confetti.prefab", "confetti").GetComponentInChildren<ParticleSystem>(true).gameObject;
             var confetti = UnityEngine.Object.Instantiate(source, parts).GetComponent<ParticleSystem>();
@@ -2040,8 +2077,14 @@ namespace SrdCompanion.Editor
             var emission = confetti.emission;
             (emission.enabled, emission.rateOverTime) = (false, 40f);
             parts.gameObject.SetActive(false);
-            Set(stage, ("dance", dance), ("daylight", UnityEngine.Object.FindFirstObjectByType<TimeOfDayLight>() ?? throw new InvalidOperationException("TimeOfDayLight が無い")), ("parts", parts.gameObject),
-                ("beams", beams.Select(b => b.transform).ToArray()), ("glows", beams.Append(pool).Append(ring).ToArray()), ("confetti", confetti));
+            // LED パネルの壁より前へ出る家具。
+            var covered = new[] { PlantProp, Bedside, SofaProp }.SelectMany(name =>
+            {
+                var renderers = UnityEngine.Object.FindObjectsByType<Transform>(FindObjectsInactive.Include, FindObjectsSortMode.None).Where(t => t.name == name).SelectMany(t => t.GetComponentsInChildren<Renderer>(true)).ToArray();
+                return renderers.Length > 0 ? renderers : throw new InvalidOperationException($"部屋に {name} が無い");
+            }).ToArray();
+            Set(stage, ("covered", covered), ("dance", dance), ("daylight", UnityEngine.Object.FindFirstObjectByType<TimeOfDayLight>() ?? throw new InvalidOperationException("TimeOfDayLight が無い")), ("parts", parts.gameObject),
+                ("beams", beams.Select(b => b.transform).ToArray()), ("glows", beams.Append(pool).Append(circle).Append(wall).Append(floor).ToArray()), ("confetti", confetti));
             return stage;
         }
 

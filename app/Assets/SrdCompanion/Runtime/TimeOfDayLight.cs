@@ -60,7 +60,7 @@ namespace SrdCompanion
 
         // 踊る間の舞台の光。部屋を暗い青に落とし、アバターだけを明るく残す（Gatebox の DigitalFigureBox のライブの画面と同じ）。
         static readonly Color StageRoom = new Color(0.10f, 0.14f, 0.45f), StageSun = new Color(1.00f, 0.95f, 0.97f), StageRim = new Color(0.45f, 0.75f, 1.00f);
-        const float StageSunIntensity = 0.90f, StageRimIntensity = 1.0f, StageAmbient = 0.30f, StageLamp = 0.1f, StageSeconds = 1.2f;
+        const float StageSunIntensity = 0.90f, StageRimIntensity = 0.5f, StageAmbient = 0.30f, StageLamp = 0.1f, StageSeconds = 1.2f;
         const int NightSky = 1;
 
         float nextAt;

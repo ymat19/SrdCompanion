@@ -2,9 +2,9 @@ using UnityEngine;
 
 namespace SrdCompanion
 {
-    // 踊る間だけ、部屋をライブの舞台にする。部屋の光は TimeOfDayLight が落とし、ここでは、上からの光の筋、床の光の輪、紙吹雪を出す。
-    // 床の輪と紙吹雪は、モーションと同じ unitychan-crs のステージの物（素材リポジトリの dance/）。ステージの全部を使わないのは、
-    // ELF-MN1 の箱（高さ 2 m 弱）に収まる大きさではないためである。
+    // 踊る間だけ、部屋をライブの舞台にする。部屋の光は TimeOfDayLight が落とし、ここでは、後ろの LED パネルの壁、上からの光の筋、
+    // 床の光の円、紙吹雪を出す。紙吹雪は、モーションと同じ unitychan-crs のステージの物（素材リポジトリの dance/）。ステージの全部を
+    // 使わないのは、ELF-MN1 の箱（高さ 2 m 弱）に収まる大きさではないためである。
     public sealed class DanceStage : MonoBehaviour
     {
         const float FadeSeconds = 1.2f;
@@ -19,6 +19,8 @@ namespace SrdCompanion
         [SerializeField] Transform[] beams;
         [SerializeField] Renderer[] glows;
         [SerializeField] ParticleSystem confetti;
+        // 舞台を出す間だけ描かない、部屋の物。
+        [SerializeField] Renderer[] covered;
 
         Transform avatar;
         Quaternion[] beamRotations;
@@ -52,6 +54,8 @@ namespace SrdCompanion
             }
             if (!parts.activeSelf) return;
             level = Mathf.MoveTowards(level, on ? 1f : 0f, Time.deltaTime / FadeSeconds);
+            // enabled は、部屋の側が切り替えることがあるので使わない。
+            foreach (var renderer in covered) renderer.forceRenderingOff = level > 0.5f;
             var emission = confetti.emission;
             emission.enabled = on && dance.Celebrating;
             for (var i = 0; i < glows.Length; i++)
