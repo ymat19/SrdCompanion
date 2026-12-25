@@ -28,7 +28,7 @@ namespace SrdCompanion
         // 寝るアクティビティの間だけ出すベッド（AvatarPlacement.ShowBed）。立つ場所の窓の前には、アバターがいるので常設しない。
         [SerializeField] Transform sleepBed;
         [SerializeField] MeshCollider blanketSurface;
-        // ベッドと同じ形で、色を描かずにデプスだけを、アバターより遠い値に戻す Renderer（SetBedPresence）。
+        // ベッドと同じ形で、色を描かずにデプスだけを、奥の壁の面まで戻す Renderer（SetBedPresence）。
         [SerializeField] Renderer[] bedDepthResets;
         // 出したベッドの範囲に入るとき、ベッドを片づけるまでよける家具と、その移動量（cabin の座標、m）。
         [SerializeField] Transform[] bedYields;
@@ -162,12 +162,14 @@ namespace SrdCompanion
 
         // 立つ位置はベッドの範囲の中にあるので、半透明のベッドをアバターのあとに重ねると、脚が透けて見える。消す時間と出す時間を縮めて
         // 避けると、ベッドの無い所に座る時間ができた。そのため、フェードの間は、部屋、ベッド、アバターの順に描く。
-        // ベッドは、内側の面が透けないようにデプスを書くので、アバターを描く前に、ベッドの範囲のデプスを戻す。
+        // ベッドは、内側の面が透けないようにデプスを書くので、アバターを描く前に、ベッドの範囲のデプスを、奥の壁まで戻す。
         const int AvatarSortingOrder = 10;
         Transform avatar;
         Renderer[] raised;
 
         public void SetAvatar(Transform value) => avatar = value;
+
+        static readonly int BackWallPlane = Shader.PropertyToID("_SrdBackWall");
 
         void SetBedPresence(float value)
         {
@@ -175,7 +177,13 @@ namespace SrdCompanion
             var fading = value > 0f && value < 1f;
             foreach (var fade in bedFades) fade.SetPresence(value, fading);
             // 使っていない側の部屋にも ShowBed が値を渡す。その部屋では Update が動かず、アバターの描画順を戻せない（Item 95）。
-            DrawAvatarAfterBed(fading && isActiveAndEnabled);
+            var drawing = fading && isActiveAndEnabled;
+            if (drawing)
+            {
+                var wall = BackWall();
+                Shader.SetGlobalVector(BackWallPlane, new Vector4(wall.normal.x, wall.normal.y, wall.normal.z, wall.distance));
+            }
+            DrawAvatarAfterBed(drawing);
         }
 
         void DrawAvatarAfterBed(bool on)
@@ -369,14 +377,14 @@ namespace SrdCompanion
             if (floorBehind != null) floorBehind.enabled = wallAlpha < 1f;
         }
 
+        // 奥の壁の、部屋の側の面（世界の座標）。
+        Plane BackWall() => new(cabin.TransformDirection(Vector3.forward), cabin.TransformPoint(new Vector3(0f, 0f, Interior.WallZ)));
+
         public void UpdateCutaway(Vector3 eye)
         {
             if (cabin == null) return;
             PrepareFades();
-            var plane = cabin.TransformPoint(new Vector3(0f, 0f, Interior.WallZ));
-            var normal = cabin.TransformDirection(Vector3.forward);
-            var cut = Vector3.Dot(eye - plane, normal) < 0f;
-            var target = cut ? 0f : 1f;
+            var target = BackWall().GetSide(eye) ? 1f : 0f;
             if (Mathf.Approximately(wallAlpha, target)) return;
             wallAlpha = Mathf.MoveTowards(wallAlpha, target, Time.deltaTime / CutawayFadeSeconds);
             foreach (var wall in walls) wall.SetAlpha(wallAlpha);
