@@ -684,6 +684,18 @@
     {
       "name": "shoes_black",
       "reason": "ルームウェアの靴。オーナーの指示（「ルームウェアの靴がゴツすぎる」「外して」）で履かせない。VRM では表示のまま出て、服の nodes から外しただけでは消えないので、読み込んだあとに隠す。"
+    },
+    {
+      "name": "accessory",
+      "reason": "ルームウェアの、左の足首に付くプールの鍵。オーナーの指示（「外す」）で着けない。VRM では表示のまま出て、服の nodes から外しただけでは消えないので、読み込んだあとに隠す。"
+    },
+    {
+      "name": "accessory_white",
+      "reason": "ルームウェアの、左の足首に付くプールの鍵。オーナーの指示（「外す」）で着けない。VRM では表示のまま出て、服の nodes から外しただけでは消えないので、読み込んだあとに隠す。"
+    },
+    {
+      "name": "accessory_black",
+      "reason": "ルームウェアの、左の足首に付くプールの鍵。オーナーの指示（「外す」）で着けない。VRM では表示のまま出て、服の nodes から外しただけでは消えないので、読み込んだあとに隠す。"
     }
   ],
   "defaultOutfit": "roomwear",
@@ -697,8 +709,7 @@
         "cardigan",
         "socks",
         "Panties",
-        "necklace",
-        "accessory"
+        "necklace"
       ],
       "gimmicks": [
         {
@@ -850,8 +861,7 @@
         "pants",
         "socks",
         "Panties",
-        "necklace",
-        "accessory"
+        "necklace"
       ],
       "gimmicks": [
         {
@@ -999,8 +1009,7 @@
         "cardigan_white",
         "socks_white",
         "Panties_white",
-        "necklace_white",
-        "accessory_white"
+        "necklace_white"
       ],
       "gimmicks": [
         {
@@ -1152,8 +1161,7 @@
         "pants_white",
         "socks_white",
         "Panties_white",
-        "necklace_white",
-        "accessory_white"
+        "necklace_white"
       ],
       "gimmicks": [
         {
@@ -1301,8 +1309,7 @@
         "cardigan_black",
         "socks_black",
         "Panties_black",
-        "necklace_black",
-        "accessory_black"
+        "necklace_black"
       ],
       "gimmicks": [
         {
@@ -1454,8 +1461,7 @@
         "pants_black",
         "socks_black",
         "Panties_black",
-        "necklace_black",
-        "accessory_black"
+        "necklace_black"
       ],
       "gimmicks": [
         {
