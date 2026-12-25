@@ -313,8 +313,9 @@ namespace SrdCompanion.Editor
             return copies[key] = copy;
         }
 
+        // splitProp のノードそのものの曲線（TwoHandProp が読むずれ）は、付け替えない。
         static string SplitPath(AvatarProfile.Activity activity, string path) =>
-            activity.splitProp + "/" + (string.IsNullOrEmpty(activity.splitRoot) ? "" : activity.splitRoot + "/") + path;
+            path == activity.splitProp ? path : activity.splitProp + "/" + (string.IsNullOrEmpty(activity.splitRoot) ? "" : activity.splitRoot + "/") + path;
 
         // 家具のクリップから、objectRenames の from のノードの m_IsActive の曲線だけを、to のノードの曲線にした複製を作る。
         static AnimationClip RenameObject(AnimationClip clip, AvatarProfile.Activity activity)

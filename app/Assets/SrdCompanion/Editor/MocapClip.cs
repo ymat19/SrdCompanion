@@ -26,17 +26,37 @@ namespace SrdCompanion.Editor
             public float drop;
             // 両手の手首に、区間の全体で足す 1 つの回転（手の座標のオイラー角）。
             public Vector3 leftWrist, rightWrist;
+            // 右腕を体から離す量（Right Arm Down-Up の筋肉の値に、どの時刻でも足す。0.1 で約 6 度）。CMU の記録の人より IMERIS の腰と服が広く、
+            // そのままだと、下ろした手の布が腰に入る。
+            public float rightArmUp;
             // 1 度だけ見せる動作は、最後を最初につながない。
             public bool once;
+            // 両手で持つ物（TwoHandProp）の名前と、手の中のずれ。lift は柄に沿って持ち上げる長さ（m）、turn は柄の向きからの回転（度。y は柄の軸のまわり）。
+            // クリップの長さを等分した時刻の値である。
+            public string prop;
+            public (float lift, Vector3 turn)[] propKeys;
         }
+
+        // ほうきが足と頭に入らないずれ。CMU の記録の人と IMERIS で脚と腕の長さが違い、柄を両手に通すだけだと、穂が足に入る。体の動きは変えない。
+        static readonly (float lift, Vector3 turn)[] BroomKeys =
+        {
+            (0.041f, new Vector3(-4.7f, 47.9f, -4.6f)), (0.072f, new Vector3(-5.7f, 30.1f, -2.4f)), (0.040f, new Vector3(-5.3f, 20.7f, -1.8f)), (0.018f, new Vector3(-1.8f, 21.2f, -0.8f)),
+            (0.008f, new Vector3(-2.1f, 22.0f, -0.6f)), (0.010f, new Vector3(-1.5f, 23.2f, -0.4f)), (0.022f, new Vector3(-2.3f, 21.6f, -1.3f)), (0.023f, new Vector3(-1.6f, 23.6f, -1.2f)),
+            (0.014f, new Vector3(-1.1f, 23.5f, -0.5f)), (0.017f, new Vector3(-2.3f, 23.1f, -0.3f)), (0.036f, new Vector3(-1.6f, 24.9f, -0.8f)), (0.071f, new Vector3(-1.9f, 21.8f, -0.4f)),
+            (0.114f, new Vector3(-0.7f, 44.2f, -2.2f)), (0.109f, new Vector3(-1.5f, 44.4f, -0.8f)), (0.089f, new Vector3(-2.0f, 42.6f, 0.3f)), (0.106f, new Vector3(-3.5f, 45.5f, -0.5f)),
+            (0.123f, new Vector3(-5.3f, 46.8f, 0.6f)), (0.105f, new Vector3(-3.4f, 46.1f, -0.6f)), (0.127f, new Vector3(-5.6f, 47.4f, 0.9f)), (0.091f, new Vector3(-3.0f, 44.8f, -0.7f)),
+            (0.038f, new Vector3(-5.0f, 43.0f, -0.6f)), (0.012f, new Vector3(-2.0f, 44.9f, 0.4f)), (0.004f, new Vector3(-1.3f, 45.6f, 0.5f)), (0.003f, new Vector3(-2.3f, 46.3f, -0.3f)),
+            (0.018f, new Vector3(-2.2f, 42.2f, -0.3f)), (0.064f, new Vector3(-1.4f, 44.7f, -0.1f)), (0.148f, new Vector3(-2.5f, 43.3f, -0.1f)), (0.143f, new Vector3(-1.7f, 44.0f, -0.2f)),
+            (0.012f, new Vector3(-3.7f, 44.7f, -4.3f)),
+        };
 
         public static readonly Take[] Takes =
         {
             new() { name = "Kitchen_Coffee", parts = new[] { ("80_31", 1.70f, 3.45f, 0f, Vector3.zero, 0f), ("80_31", 6.50f, 9.70f, 0f, Vector3.zero, 0f) }, drop = 0.050f, leftWrist = new Vector3(5.96f, -4.29f, -48.8f), rightWrist = new Vector3(-16.16f, 8.4f, -5.56f), once = true },
-            new() { name = "Kitchen_Drink", parts = new[] { ("137_26", 6.80f, 9.90f, -145f, new Vector3(0.25f, 0.53f, 0.81f), 0f), ("137_21", 8.50f, 15.50f, -115f, new Vector3(0.26f, 0.95f, 0.16f), 0f), ("137_17", 7.00f, 14.50f, -140f, new Vector3(0.26f, 0.11f, 0.96f), 25f), ("79_41", 1.70f, 8.10f, -3f, new Vector3(0.26f, 0.42f, 0.87f), 0f) }, drop = 0.050f },
-            new() { name = "Kitchen_Sweep", parts = new[] { ("14_16", 29.70f, 42.90f, 290f, Vector3.zero, 0f) }, drop = 0.070f },
-            new() { name = "Kitchen_Window", parts = new[] { ("13_21", 6.97f, 21.70f, 180f, Vector3.zero, 0f) }, drop = 0.051f },
-            new() { name = "Kitchen_WindowTurn", parts = new[] { ("69_17", 0.80f, 4.20f, 180f, Vector3.zero, 0f) }, drop = 0.051f, once = true },
+            new() { name = "Kitchen_Drink", parts = new[] { ("137_26", 6.80f, 9.90f, -145f, new Vector3(0.372f, 0.448f, 0.813f), 0f), ("137_21", 8.50f, 15.50f, -115f, new Vector3(0.364f, 0.921f, 0.141f), 0f), ("137_17", 7.00f, 14.50f, -140f, new Vector3(0.26f, 0.11f, 0.96f), 25f), ("79_41", 1.70f, 8.10f, -3f, new Vector3(0.470f, 0.337f, 0.816f), 5f) }, drop = 0.050f },
+            new() { name = "Kitchen_Sweep", parts = new[] { ("14_16", 6.58f, 10.92f, 300f, Vector3.zero, 0f), ("14_16", 13.62f, 16.52f, 270f, Vector3.zero, 0f) }, drop = 0.070f, prop = "Broom", propKeys = BroomKeys },
+            new() { name = "Kitchen_Window", parts = new[] { ("13_21", 7.12f, 11.52f, 180f, Vector3.zero, 0f), ("13_21", 21.98f, 24.98f, 180f, Vector3.zero, 0f) }, drop = 0.051f },
+            new() { name = "Kitchen_WindowTurn", parts = new[] { ("69_17", 0.80f, 4.20f, 180f, Vector3.zero, 0f) }, drop = 0.051f, rightArmUp = 0.2f, once = true },
         };
 
         const float BlendSeconds = 0.8f;
@@ -82,7 +102,28 @@ namespace SrdCompanion.Editor
             for (var m = 0; m < HumanTrait.MuscleCount; m++)
             {
                 var muscle = m;
-                if (!IsFinger(HumanTrait.MuscleName[m])) Curve(HumanTrait.MuscleName[m], i => poses[i].muscles[muscle]);
+                var offset = HumanTrait.MuscleName[m] == "Right Arm Down-Up" ? take.rightArmUp : 0f;
+                if (!IsFinger(HumanTrait.MuscleName[m])) Curve(HumanTrait.MuscleName[m], i => poses[i].muscles[muscle] + offset);
+            }
+            if (take.prop != null)
+            {
+                var (keys, step) = (take.propKeys, (count - 1) / FrameRate / take.propKeys.Length);
+                void PropCurve(string property, Func<(float lift, Vector3 turn), float> value)
+                {
+                    // 傾きは前後のキーから決め、クリップの終わりと始まりをつなぐ。
+                    var curve = Enumerable.Range(0, keys.Length + 1).Select(i =>
+                    {
+                        var slope = (value(keys[(i + 1) % keys.Length]) - value(keys[(i + keys.Length - 1) % keys.Length])) / (2f * step);
+                        return new Keyframe(i * step, value(keys[i % keys.Length]), slope, slope);
+                    });
+                    AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve(take.prop, typeof(Transform), property), new AnimationCurve(curve.ToArray()));
+                }
+                PropCurve("m_LocalPosition.x", _ => 0f);
+                PropCurve("m_LocalPosition.y", k => k.lift);
+                PropCurve("m_LocalPosition.z", _ => 0f);
+                PropCurve("localEulerAnglesRaw.x", k => k.turn.x);
+                PropCurve("localEulerAnglesRaw.y", k => k.turn.y);
+                PropCurve("localEulerAnglesRaw.z", k => k.turn.z);
             }
             var settings = AnimationUtility.GetAnimationClipSettings(clip);
             (settings.startTime, settings.stopTime) = (0f, (count - 1) / FrameRate);

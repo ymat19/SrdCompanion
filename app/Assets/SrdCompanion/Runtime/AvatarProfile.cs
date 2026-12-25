@@ -133,6 +133,8 @@ namespace SrdCompanion
             public bool lying;
             // Loop の間の倍率を求める枠（SrdViewSpaceFit.Solve の widthFraming と topLimit）。0 のままなら、SrdViewSpaceFit の既定の枠。
             public Framing framing;
+            // true なら、Loop の間、顔と手ではなく、体と服の左右の端を中央に置く（SrdViewSpaceFit.SolvePosture）。
+            public bool centerBody;
             // 0 より大きければ、Loop の間だけ、首と頭を、この角度（度）だけ起こす（AvatarHeadPitch）。
             public float headPitchUp;
             // 返答のタグ [anim:tag] でも始める。holdSec は、そのタグで始めたときの長さ（AvatarGestures）。

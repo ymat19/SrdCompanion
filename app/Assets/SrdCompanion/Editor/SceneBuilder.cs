@@ -377,7 +377,7 @@ namespace SrdCompanion.Editor
             Fill("activityPropLoopExtents", measured.PropLoopExtents, (p, v) => p.boundsValue = v);
             void SetPoints(SerializedProperty property, SrdViewSpaceFit.FramingPoints points)
             {
-                foreach (var (name, values) in new[] { ("face", points.face), ("hands", points.hands), ("shoes", points.shoes) })
+                foreach (var (name, values) in new[] { ("face", points.face), ("hands", points.hands), ("shoes", points.shoes), ("body", points.body) })
                 {
                     var array = property.FindPropertyRelative(name);
                     array.arraySize = values.Length;
@@ -1770,7 +1770,7 @@ namespace SrdCompanion.Editor
                                 : SrdViewSpaceFit.MeasureSeated(instance.gameObject, origin, placed, states, new[] { a.LoopState });
                             var loop0 = new[] { (a.LoopState, AnimatorBuilder.Load(a.loop), param) };
                             // 実行時は、PropGrounding が Loop の間、Hips を loopDrop だけ下げる。ビルド時には動かないので、ここで下げる。
-                            measured.Points[i] = SrdViewSpaceFit.MeasureFraming(instance.gameObject, a.seated ? furniture : origin, a.seated ? seatPoint : placed, loop0, extent.size.y, a.loopDrop, AvatarGrounding.ShoesOf(instance.gameObject));
+                            measured.Points[i] = SrdViewSpaceFit.MeasureFraming(instance.gameObject, a.seated ? furniture : origin, a.seated ? seatPoint : placed, loop0, extent.size.y, a.loopDrop, AvatarGrounding.ShoesOf(instance.gameObject), a.centerBody);
                             measured.Extents[i] = result.bounds;
                             measured.LoopExtents[i] = result.poseBounds;
                             // 横になる Loop は、頭の側の端から膝（左右の LowerLeg の骨の中ほど）までを範囲にする。脚の先は窓の横へ出る
