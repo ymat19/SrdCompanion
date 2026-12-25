@@ -526,7 +526,7 @@
         "enter": 0.5,
         "introExitTime": 1,
         "introToLoop": 1,
-        "loopToOutro": 1,
+        "loopToOutro": 0.25,
         "outroExitTime": 0,
         "outroBlendOut": 0.5,
         "outroToNextIntro": 0.5
@@ -557,7 +557,7 @@
         "enter": 0.5,
         "introExitTime": 1,
         "introToLoop": 1,
-        "loopToOutro": 1,
+        "loopToOutro": 0.25,
         "outroExitTime": 0,
         "outroBlendOut": 0.5,
         "outroToNextIntro": 0.5
@@ -592,7 +592,7 @@
         "enter": 0.5,
         "introExitTime": 1,
         "introToLoop": 1,
-        "loopToOutro": 1,
+        "loopToOutro": 0.25,
         "outroExitTime": 0,
         "outroBlendOut": 0.5,
         "outroToNextIntro": 0.5
@@ -623,7 +623,7 @@
         "enter": 0.5,
         "introExitTime": 1,
         "introToLoop": 1,
-        "loopToOutro": 1,
+        "loopToOutro": 0.25,
         "outroExitTime": 0,
         "outroBlendOut": 0.5,
         "outroToNextIntro": 0.5

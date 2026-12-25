@@ -4,7 +4,7 @@ using UnityEngine;
 
 namespace SrdCompanion
 {
-    // 日課のアクティビティを、その内装（寝室かキッチン）で始める。内装が替わるときは、立つ姿勢に戻ってから画面を暗くし、暗い間に内装を替えて、
+    // 日課のアクティビティを、その内装（寝室かキッチン）で始める。内装が替わるときは、画面を暗くし、立つ姿勢に戻ったあと、暗い間に内装を替えて、
     // 次のアクティビティを始める（The Sims や Animal Crossing の、部屋を移るときの暗転と同じ）。遷移の途中で替えると、前の持ち物と
     // ベッドが、次の内装に一瞬出る。
     // Unity UI の Image で画面を覆わないのは、ELF-MN1 の映像が、SRD プラグインのカメラ（左右の目）の描画で、UI が重ならないため。
@@ -77,8 +77,9 @@ namespace SrdCompanion
             if (moving)
             {
                 Change("normal");
-                hidden = Standing;
-                if (hidden && darkness == 1f)
+                // キッチンから移るときは、立つ姿勢に戻る前から暗くする。持っていた道具は、暗い間に、置き場所へ戻る。
+                hidden = Standing || here.name != "";
+                if (Standing && darkness == 1f)
                 {
                     here = wanted.room;
                     foreach (var room in rooms) room.Enter(here, placement.StandingPose().position);
