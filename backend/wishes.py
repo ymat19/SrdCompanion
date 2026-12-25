@@ -124,14 +124,19 @@ KANJI_HOUR = re.compile("(?<![一二三四五六七八九十])(十[一二]?|[一
 KANJI_HOURS = {text: str(hour) for hour, text in enumerate("一 二 三 四 五 六 七 八 九 十 十一 十二".split(), 1)}
 
 
-def spoken(text: str) -> tuple[str | int | tuple | None, str | None, int, int]:
-    """Claude が書き写した時刻の、日、時間帯、時（24 時間制。時間帯が無ければ、言われた数字）、分。"""
-    words = KANJI_HOUR.sub(lambda match: KANJI_HOURS[match[1]], unicodedata.normalize("NFKC", str(text)))
-    words = re.sub("日付が変.*|正午", lambda match: "昼12:00" if match[0] == "正午" else "0:00", words)
+def in_digits(words: str) -> str:
+    """「夕方」「明日の朝」のように、数字の無い時刻を、「夕方の5時」「明日の朝の7時」に直す。"""
     for pattern, clock in SPOKEN_ROUGHLY if not SPOKEN_CLOCK.search(words) else []:
         words, found = re.subn(rf"(?:{pattern})\s*(?:まで|ごろ|頃)*\Z", clock, words)
         if found:
             break
+    return words
+
+
+def spoken(text: str) -> tuple[str | int | tuple | None, str | None, int, int]:
+    """Claude が書き写した時刻の、日、時間帯、時（24 時間制。時間帯が無ければ、言われた数字）、分。"""
+    words = KANJI_HOUR.sub(lambda match: KANJI_HOURS[match[1]], unicodedata.normalize("NFKC", str(text)))
+    words = in_digits(re.sub("日付が変.*|正午", lambda match: "昼12:00" if match[0] == "正午" else "0:00", words))
     clocks = list(SPOKEN_CLOCK.finditer(words))
     if not clocks:
         raise ValueError(f"まだ登録していない。「{text}」を、「10時」「朝の7時半」「明日の昼の1時」のような数字の時刻に直して、もう一度このツールを使う。")
@@ -219,6 +224,16 @@ SAID_WHICH = re.compile(r"(?:朝|昼|夕方|夜|晩|夜中|深夜|午前|午後|
 # 日も時間帯も付いていない範囲。
 SAID_CLOCK = r"(?:2[0-4]|1\d|\d)\s*(?::[0-5]\d|時(?!間)(?:半|\s*[0-5]?\d\s*分)?)"
 SAID_RANGE = re.compile(rf"(?<!\d)({SAID_CLOCK})(?:ごろ|頃)?から[、\s]*({SAID_CLOCK})(?:ごろ|頃)?まで")
+# 始まりを数字で言わない範囲。「9 時まで」だけを見ると、いまから始まる頼みと区別できない。
+SAID_DAY = r"(?:今日|明日|あした|あさって|明後日|(?:来週の?)?[月火水木金土日]曜日?|\d{1,2}日)"
+SAID_PART = r"(?:(?<!今)朝|お?昼(?:過ぎ|すぎ)?|午後|夕方|今夜|今晩|夜中|深夜|夜|晩)"
+SAID_PART_RANGE = re.compile(rf"(?:({SAID_DAY})[のは、]?)?({SAID_PART})(?:ごろ|頃|くらい|ぐらい)?からは?[、\s]*(?:ずっと)?((?:{SAID_DAY}の?)?(?:{SAID_PART}の?)?{SAID_CLOCK})(?:ごろ|頃)?まで")
+# 「夕飯のあとから 11 時まで」「帰ってから 9 時まで」。
+SAID_EVENT_RANGE = re.compile(rf"([^、。\s]{{1,10}}(?:あと|後|[てで]))からは?[、\s]*({SAID_CLOCK})(?:ごろ|頃)?まで")
+# 「夕方から仕事で 9 時まで」と「朝から忙しくて 8 時まで」は、始まりがいまかどうかが、言葉の並びからは決まらない。
+SAID_PART_LOOSE = re.compile(rf"(?:({SAID_DAY})[のは、]?)?({SAID_PART})から(?:(?!から|ので|[、。]).){{1,8}}?(?<!\d)({SAID_CLOCK})(?:ごろ|頃)?まで")
+# 「朝から 5 時まで仕事だったから」は、もう終わった範囲で、頼みの時刻ではない。
+SAID_PAST_RANGE = re.compile(rf"(?:昨日の?)?{SAID_PART}から[、\s]*{SAID_CLOCK}まで[^、。]{{0,8}}?(?:た(?:から|の|ん|し|けど)|てて?疲)")
 SAID_EVERY = re.compile("毎|いつも|ずっと|平日|普段|ふだん")
 SAID_TOMORROW = re.compile("(?:明日|あした)(?:の.{0,6}(?:\\d|朝|昼|夕方|夜)|は.{0,3}(?:一日|1日|ずっと|静か))")
 SAID_WHOLE_TOMORROW = re.compile("\\A(?!.*(?:まで|\\d\\s*時)).*(?:明日|あした)は.{0,3}(?:一日|1日)", re.S)
@@ -280,6 +295,16 @@ def revision_note(word: str, now: datetime) -> str:
             f"いまから静かにする、別の新しい頼みなら、quiet_until を {word} にして、quiet_from は省く。{read(new, now)} まで登録される。")
 
 
+def range_note(words: str, first: str, last: str, now: datetime, once: str = "1 回だけの頼み") -> str:
+    """範囲を言う 1 回だけの頼みに添える、登録される始まりと終わり。
+
+    添えないと、18 時の「8 時から 10 時まで」や、「夕方から 9 時まで」に「朝の」を足して、次の朝に登録することがある。
+    """
+    start = coming(first, last, now)
+    when = f"次に来る{read(start, now)} から {read(meant(last, start, now), now)} まで" if start else f"もう始まっていて、{read(meant(last, now, now), now)} まで"
+    return f"いまは {now:%H:%M}。{once}なら、「{words}」は、{when}。quiet_from には {first}、quiet_until には {last} と書く。"
+
+
 def clock_note() -> str:
     """「10 時まで」のように、時刻だけを言う頼みに添える、登録される時刻。
 
@@ -287,9 +312,21 @@ def clock_note() -> str:
     考える回が減って、話し始めが早くなる。
     """
     heard = KANJI_HOUR.sub(lambda match: KANJI_HOURS[match[1]], unicodedata.normalize("NFKC", said))
+    heard = SAID_PAST_RANGE.sub("", heard)
     clocks = [match for match in SAID_UNTIL.finditer(heard) if not SAID_WHICH.search(heard[:match.start()])]
     now = datetime.now(JST)
     asked = any(SAID_QUIET.search(part) and ("ないで" in part or not SAID_TOLD.search(part)) for part in re.split("(?<=[。！!？?\n])", heard))
+    if asked and (from_part := SAID_PART_RANGE.search(heard)):
+        day, part, last = from_part.groups()
+        if SAID_EVERY.search(heard) or not day and SAID_OTHER_DAY.search(heard[:from_part.start()] + heard[from_part.end():]):
+            return ""
+        return range_note(from_part[0], in_digits(f"{day}の{part}" if day else part), last, now)
+    if asked and (event := SAID_EVENT_RANGE.search(heard)) and not SAID_EVERY.search(heard):
+        return f"いまは {now:%H:%M}。「{event[1]}から」なので、いまからではない。quiet_from には、それがふつう始まる時刻を、夜の7時 のような数字で書き、quiet_until には {event[2]} と書く。"
+    if asked and (loose := SAID_PART_LOOSE.search(heard)) and not SAID_EVERY.search(heard):
+        day, part, last = loose.groups()
+        return (range_note(loose[0], in_digits(f"{day}の{part}" if day else part), last, now, f"静かにし始めるのが「{part}」の頼み")
+                + f"「{part}から」が、いままでの様子の話なら、いまから、{read(meant(last, now, now), now)} まで。quiet_until には {last} と書き、quiet_from は省く。")
     if not clocks:
         if asked and now.hour < DAY_STARTS_AT and SAID_TOMORROW.search(heard):
             if SAID_WHOLE_TOMORROW.search(heard):
@@ -299,11 +336,8 @@ def clock_note() -> str:
             # 添えないと、日付のとおりに数えて、約 36 時間あとまで登録することがある。
             return f"いまは {now:%H:%M} で、日付が変わったばかり。利用者の言う「明日」は、寝て起きたあとの、今日（{now.day}日）のこと。quiet_from と quiet_until には、明日の を付けたまま書く。"
         if asked and (found := SAID_RANGE.search(heard)) and not SAID_WHICH.search(heard[:found.start()]) and not SAID_EVERY.search(heard):
-            # 添えないと、18 時の「8 時から 10 時まで」に「朝の」を足して、次の朝に登録することがある。
             first, last = found.groups()
-            start = coming(first, last, now)
-            when = f"次に来る{read(start, now)} から {read(meant(last, start, now), now)} まで" if start else f"もう始まっていて、{read(meant(last, now, now), now)} まで"
-            return f"いまは {now:%H:%M}。1 回だけの頼みなら、「{first}から{last}まで」は、{when}。quiet_from には {first}、quiet_until には {last} と書く。"
+            return range_note(f"{first}から{last}まで", first, last, now)
         return ""
     word = clocks[-1][0]
     if (asked or SAID_AGAIN.search(heard) and not SAID_TOLD.search(heard)) and (note := revision_note(word, now)):
