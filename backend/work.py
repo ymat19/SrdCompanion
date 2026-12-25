@@ -122,6 +122,41 @@ def start_or_add(title: str) -> dict:
     return todo
 
 
+def _finish(data: dict, todo: dict) -> None:
+    todo["done_at"] = int(time.time())
+    _leave(data, todo)
+
+
+def _leave(data: dict, todo: dict) -> None:
+    if data["current"] == todo["id"]:
+        data["current"] = None
+
+
+def _remove(data: dict, todo: dict) -> None:
+    data["todos"].remove(todo)
+    _leave(data, todo)
+
+
+def _settle(todo_id: str, change) -> bool:
+    """アプリの一覧からの操作。声で先に終えた項目への操作と、2 回目の要求は、何も変えずに成功にする。項目が無ければ False。"""
+    with lock:
+        data = load()
+        todo = next((t for t in data["todos"] if t["id"] == todo_id), None)
+        if todo and is_open(todo):
+            change(data, todo)
+            save(data)
+            logger.info("todo: settled %s", todo_id)
+    return todo is not None
+
+
+def finish_by_id(todo_id: str) -> bool:
+    return _settle(todo_id, _finish)
+
+
+def remove_by_id(todo_id: str) -> bool:
+    return _settle(todo_id, _remove)
+
+
 def done(key: str | None) -> dict:
     """項目を終える。key が無ければ、いま取り組んでいる項目。"""
     with lock:
@@ -129,9 +164,7 @@ def done(key: str | None) -> dict:
         if not key and not data["current"]:
             raise ValueError(f"いま取り組んでいる項目が決まっていない。どれを終えたかを title で指定する。いまの項目: {titles(data)}")
         todo = find(data, key or data["current"])
-        todo["done_at"] = int(time.time())
-        if data["current"] == todo["id"]:
-            data["current"] = None
+        _finish(data, todo)
         save(data)
     logger.info("todo: done %s", todo["id"])
     return todo
@@ -141,9 +174,7 @@ def remove(key: str) -> dict:
     with lock:
         data = load()
         todo = find(data, key)
-        data["todos"].remove(todo)
-        if data["current"] == todo["id"]:
-            data["current"] = None
+        _remove(data, todo)
         save(data)
     logger.info("todo: removed %s", todo["id"])
     return todo
@@ -153,6 +184,9 @@ def record_focus(started_at: int, seconds: int, todo: str | None) -> bool:
     """集中した時間を足す。アプリは届くまで送り直すので、始めた時刻が同じ記録は 1 回だけ保存する。"""
     if not 0 < seconds <= FOCUS_LIMIT_SECONDS:
         raise ValueError("seconds が範囲の外。")
+    # 日付に変換できない時刻を 1 件でも保存すると、以後の view がすべて失敗する。端末の時計のずれは 1 日まで認める。
+    if not 0 < started_at <= time.time() + 24 * 60 * 60:
+        raise ValueError("started_at が範囲の外。")
     with lock:
         data = load()
         if any(f["started_at"] == started_at for f in data["focus"]):

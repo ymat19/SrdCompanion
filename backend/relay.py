@@ -325,6 +325,29 @@ class Asides:
 asides = Asides(ASIDES_STATE)
 
 
+# Claude は、ツールを使ったあとの文に、ツールの呼び出しの閉じタグ（</parameter>）や </br> を書くことがある（2026-12-25 の計測では、
+# transcript の文そのものに入っていた）。声と字幕に出る文なので、取り除く。
+MARKUP = re.compile(r"</?[A-Za-z][^<>]*>")
+PARTIAL_MARKUP = re.compile(r"</?(?:[A-Za-z][^<>]{0,40})?$")
+
+
+class WithoutMarkup:
+    """流れてくる文からタグを除く。タグの途中かもしれない末尾だけを次まで残し、ほかの文は待たせない。"""
+
+    def __init__(self):
+        self.held = ""
+
+    def feed(self, text: str) -> str:
+        text = MARKUP.sub("", self.held + text)
+        partial = PARTIAL_MARKUP.search(text)
+        self.held = partial.group() if partial else ""
+        return text[:len(text) - len(self.held)]
+
+    def flush(self) -> str:
+        held, self.held = self.held, ""
+        return held
+
+
 async def connect(system: str, model: str, resume: str | None = None, persist: bool = False,
                   commands: bool = False, aside: bool = False) -> ClaudeSDKClient:
     asked_at = [time.monotonic()]
@@ -349,6 +372,10 @@ async def connect(system: str, model: str, resume: str | None = None, persist: b
 
     async def log_failure(hook_input, tool_use_id, context) -> dict:
         # 失敗の原因を後から追えるよう、ツールの名前とエラーの先頭だけを出す。会話の文は出さない。
+        # 記憶、リマインダー、やることのツールのエラー文には、項目の内容やファイルの名前が入るので、ツールの名前だけにする。
+        if hook_input.get("tool_name") in LOCAL_TOOLS:
+            logger.info("memory: failed %s", hook_input["tool_name"])
+            return {}
         # エラー文に Exa のキーが入りうる（Sentry の breadcrumb にも載る）ので、切り詰める前に伏せる。
         error = str(hook_input.get("error", ""))
         if key := os.environ.get("EXA_API_KEY"):
@@ -678,6 +705,7 @@ async def answer(system: str, prompt: str, model: str, conversation: str | None 
     finished = False  # ResultMessage を受け取ったか（受け取っていなければ、まだ生成している）
     note = ""  # 会話に伝える、自分から話した発話。答え直すときも伝える。
     context = 0  # 最後に Claude に送った文脈のトークン数
+    markup = WithoutMarkup()
     try:
         # 会話の無い要求（relay の起動時の確認）は、保存しない Claude Code で答える。予備を使うと、確認のセッションが
         # 保存され、find_session と prepare_latest が探すセッションに混ざる。
@@ -725,9 +753,15 @@ async def answer(system: str, prompt: str, model: str, conversation: str | None 
                                 logger.info("memory: the next text came %.1fs after the tool started",
                                             time.monotonic() - memory_started)
                                 memory_started = None
-                            if spoken_aside:
-                                spoken_aside["text"] += event["delta"]["text"]
-                            yield event["delta"]["text"]
+                            if text := markup.feed(event["delta"]["text"]):
+                                if spoken_aside:
+                                    spoken_aside["text"] += text
+                                yield text
+                        elif event.get("type") == "content_block_stop":
+                            if text := markup.flush():
+                                if spoken_aside:
+                                    spoken_aside["text"] += text
+                                yield text
                         elif (event.get("type") == "content_block_start" and event["content_block"].get("type") == "tool_use"
                               and event["content_block"].get("name") in LOCAL_TOOLS):
                             # 記憶とリマインダーのツールは、調べ物ではないので、身振りと前置きを出さない。
@@ -1083,20 +1117,14 @@ def get_todo(todo_id: str) -> dict:
 
 @app.post("/work/todos/{todo_id}/done")
 def post_todo_done(todo_id: str) -> dict:
-    # アプリが同じ項目を 2 回送っても、エラーにしない。
-    item = work.get(todo_id)
-    if item is None:
+    if not work.finish_by_id(todo_id):
         raise HTTPException(404, "no such todo")
-    if work.is_open(item):
-        work.done(todo_id)
     return work.view()
 
 
 @app.delete("/work/todos/{todo_id}")
 def delete_todo(todo_id: str) -> dict:
-    item = work.get(todo_id)
-    if item and work.is_open(item):
-        work.remove(todo_id)
+    work.remove_by_id(todo_id)
     return work.view()
 
 
