@@ -30,6 +30,8 @@ namespace SrdCompanion.Editor
             // そのままだと、前腕と手が体に入る。1 つだけ書くと、全部の区間に使う。省くと足さない。
             // 腕だけを体の外へ動かす IK を使わないのは、フレームごとに量が変わり、記録の動きと別物になるため。
             public (string muscle, float degrees)[][] offsets;
+            // 区間ごとに、立つ位置を動かす量（m。x は横、y は前後）。体と持ち物が画面に映る範囲を、区間の間でそろえる。省くと 0。
+            public Vector2[] shift;
             // 1 度だけ見せる動作は、最後を最初につながない。
             public bool once;
             // 両手で持つ物（TwoHandProp）の名前と、手の中のずれ。lift は柄に沿って持ち上げる長さ（m）、turn は柄の向きからの回転（度。y は柄の軸のまわり）。
@@ -41,14 +43,22 @@ namespace SrdCompanion.Editor
         // ほうきが足と頭に入らないずれ。CMU の記録の人と IMERIS で脚と腕の長さが違い、柄を両手に通すだけだと、穂が足に入る。体の動きは変えない。
         static readonly (float lift, Vector3 turn)[] BroomKeys =
         {
-            (0.041f, new Vector3(-4.7f, 47.9f, -4.6f)), (0.072f, new Vector3(-5.7f, 30.1f, -2.4f)), (0.040f, new Vector3(-5.3f, 20.7f, -1.8f)), (0.018f, new Vector3(-1.8f, 21.2f, -0.8f)),
-            (0.008f, new Vector3(-2.1f, 22.0f, -0.6f)), (0.010f, new Vector3(-1.5f, 23.2f, -0.4f)), (0.022f, new Vector3(-2.3f, 21.6f, -1.3f)), (0.023f, new Vector3(-1.6f, 23.6f, -1.2f)),
-            (0.014f, new Vector3(-1.1f, 23.5f, -0.5f)), (0.017f, new Vector3(-2.3f, 23.1f, -0.3f)), (0.036f, new Vector3(-1.6f, 24.9f, -0.8f)), (0.071f, new Vector3(-1.9f, 21.8f, -0.4f)),
-            (0.114f, new Vector3(-0.7f, 44.2f, -2.2f)), (0.109f, new Vector3(-1.5f, 44.4f, -0.8f)), (0.089f, new Vector3(-2.0f, 42.6f, 0.3f)), (0.106f, new Vector3(-3.5f, 45.5f, -0.5f)),
-            (0.123f, new Vector3(-5.3f, 46.8f, 0.6f)), (0.105f, new Vector3(-3.4f, 46.1f, -0.6f)), (0.127f, new Vector3(-5.6f, 47.4f, 0.9f)), (0.091f, new Vector3(-3.0f, 44.8f, -0.7f)),
-            (0.038f, new Vector3(-5.0f, 43.0f, -0.6f)), (0.012f, new Vector3(-2.0f, 44.9f, 0.4f)), (0.004f, new Vector3(-1.3f, 45.6f, 0.5f)), (0.003f, new Vector3(-2.3f, 46.3f, -0.3f)),
-            (0.018f, new Vector3(-2.2f, 42.2f, -0.3f)), (0.064f, new Vector3(-1.4f, 44.7f, -0.1f)), (0.148f, new Vector3(-2.5f, 43.3f, -0.1f)), (0.143f, new Vector3(-1.7f, 44.0f, -0.2f)),
-            (0.012f, new Vector3(-3.7f, 44.7f, -4.3f)),
+            (0.014f, new Vector3(-0.4f, 15.1f, 1.8f)), (0.024f, new Vector3(-4.0f, 2.9f, 1.6f)), (0.037f, new Vector3(-5.8f, 4.8f, -0.1f)), (0.083f, new Vector3(-1.4f, 1.9f, 5.5f)),
+            (0.093f, new Vector3(8.1f, -42.2f, 0.6f)), (0.062f, new Vector3(4.6f, -20.9f, -4.8f)), (0.053f, new Vector3(2.6f, -8.1f, -5.7f)), (0.023f, new Vector3(1.9f, -17.9f, -2.0f)),
+            (0.001f, new Vector3(7.4f, -35.4f, -2.9f)), (0.000f, new Vector3(9.7f, 5.2f, 1.8f)), (0.000f, new Vector3(1.9f, 63.3f, 4.6f)), (0.001f, new Vector3(0.6f, 35.7f, -1.1f)),
+            (0.001f, new Vector3(0.0f, 18.6f, -0.3f)), (0.002f, new Vector3(-0.1f, 14.9f, -0.5f)), (0.005f, new Vector3(-0.7f, 16.5f, -1.5f)), (0.009f, new Vector3(-0.3f, 18.6f, -0.6f)),
+            (0.017f, new Vector3(-0.7f, 24.5f, -1.6f)), (0.027f, new Vector3(-3.5f, 35.0f, -5.7f)), (0.019f, new Vector3(-3.3f, 35.8f, -0.6f)), (0.014f, new Vector3(-0.3f, 31.1f, 4.6f)),
+            (0.017f, new Vector3(-4.9f, 33.4f, -2.7f)), (0.015f, new Vector3(-2.1f, 32.0f, -4.5f)), (0.009f, new Vector3(1.8f, 27.8f, -1.7f)), (0.007f, new Vector3(4.5f, 27.0f, -2.6f)),
+            (0.006f, new Vector3(4.7f, 25.9f, -3.1f)), (0.004f, new Vector3(0.9f, 20.8f, -0.5f)), (0.002f, new Vector3(-0.1f, 16.8f, 0.1f)), (0.001f, new Vector3(0.4f, 14.7f, -0.2f)),
+            (0.001f, new Vector3(0.8f, 14.0f, -0.5f)), (0.000f, new Vector3(0.1f, 14.6f, -0.0f)), (0.000f, new Vector3(-0.1f, 15.6f, 0.1f)), (0.001f, new Vector3(0.2f, 16.5f, -0.1f)),
+            (0.003f, new Vector3(1.7f, 17.3f, -0.8f)), (0.009f, new Vector3(3.3f, 17.5f, -2.1f)), (0.022f, new Vector3(2.5f, 16.8f, -2.6f)), (0.046f, new Vector3(1.8f, 15.1f, -1.7f)),
+            (0.068f, new Vector3(2.4f, 12.8f, -1.9f)), (0.052f, new Vector3(2.4f, 11.4f, -2.8f)), (0.040f, new Vector3(2.9f, 15.1f, -3.1f)), (0.023f, new Vector3(1.5f, 19.8f, -0.7f)),
+            (0.019f, new Vector3(3.8f, 32.4f, -0.4f)), (0.023f, new Vector3(6.4f, 44.4f, -1.6f)), (0.027f, new Vector3(3.9f, 39.7f, -1.5f)), (0.041f, new Vector3(-0.3f, 48.6f, -5.0f)),
+            (0.075f, new Vector3(-5.7f, 77.8f, -2.5f)), (0.105f, new Vector3(-2.2f, 140.1f, 6.7f)), (0.070f, new Vector3(-2.7f, 100.0f, -7.3f)), (0.034f, new Vector3(6.9f, 86.5f, 0.8f)),
+            (0.001f, new Vector3(1.1f, 97.7f, -1.7f)), (0.004f, new Vector3(-1.0f, 79.4f, 2.6f)), (0.004f, new Vector3(-0.3f, 46.4f, -0.4f)), (0.006f, new Vector3(1.1f, 29.6f, -2.9f)),
+            (0.007f, new Vector3(0.5f, 24.6f, -2.7f)), (0.004f, new Vector3(-3.1f, 24.0f, 3.6f)), (0.002f, new Vector3(-2.5f, 21.3f, 3.0f)), (0.001f, new Vector3(-0.5f, 18.0f, 0.4f)),
+            (0.000f, new Vector3(0.1f, 16.0f, -0.1f)), (0.001f, new Vector3(-0.1f, 16.3f, -0.0f)), (0.002f, new Vector3(-0.1f, 20.6f, 0.1f)), (0.004f, new Vector3(1.1f, 31.5f, -0.2f)),
+            (0.006f, new Vector3(4.4f, 46.6f, -1.6f)), (0.007f, new Vector3(5.7f, 51.2f, -2.4f)), (0.009f, new Vector3(1.8f, 34.9f, -0.4f)),
         };
 
         public static readonly Take[] Takes =
@@ -64,8 +74,16 @@ namespace SrdCompanion.Editor
                 new[] { ("Right Arm Down-Up", 8.0f), ("Right Arm Front-Back", 5.7f), ("Right Forearm Stretch", 8.7f), ("Right Forearm Twist In-Out", 7.0f), ("Right Hand Down-Up", -3.6f), ("Right Hand In-Out", -11.6f), ("Left Arm Down-Up", 1.2f), ("Left Arm Front-Back", 12.5f), ("Left Arm Twist In-Out", -2.5f), ("Left Forearm Stretch", -11.5f), ("Left Forearm Twist In-Out", -2.2f), ("Left Hand In-Out", 1.7f), ("Right Arm Twist In-Out", -1.3f) },
                 new[] { ("Right Arm Down-Up", 15.0f), ("Right Arm Front-Back", 3.3f), ("Right Arm Twist In-Out", -3.1f), ("Right Forearm Twist In-Out", 9.4f), ("Right Hand Down-Up", 5.9f), ("Right Hand In-Out", -8.8f), ("Left Arm Down-Up", 9.2f), ("Left Arm Twist In-Out", -1.8f), ("Left Forearm Stretch", 1.4f), ("Left Forearm Twist In-Out", 3.2f), ("Left Hand Down-Up", -1.5f) },
             } },
-            new() { name = "Kitchen_Sweep", parts = new[] { ("14_16", 6.58f, 10.92f, 300f, Vector3.zero, 0f), ("14_16", 13.62f, 16.52f, 270f, Vector3.zero, 0f) }, drop = 0.070f, prop = "Broom", propKeys = BroomKeys },
-            new() { name = "Kitchen_Window", parts = new[] { ("13_21", 7.12f, 11.52f, 180f, Vector3.zero, 0f), ("13_21", 21.98f, 24.98f, 180f, Vector3.zero, 0f) }, drop = 0.051f },
+            new() { name = "Kitchen_Sweep", parts = new[] { ("13_23", 11.45f, 14.05f, 310f, Vector3.zero, 0f), ("13_23", 0.72f, 3.85f, 270f, Vector3.zero, 0f), ("13_24", 22.38f, 24.92f, 190f, Vector3.zero, 0f), ("13_23", 15.18f, 17.78f, 330f, Vector3.zero, 0f), ("13_23", 5.00f, 7.45f, 200f, Vector3.zero, 0f), ("13_23", 8.05f, 11.65f, 270f, Vector3.zero, 0f) }, shift = new Vector2[] { new(-0.03f, 0f), new(-0.01f, -0.01f), new(-0.06f, -0.25f), new(-0.01f, -0.18f), new(0.03f, -0.31f), new(0.08f, -0.14f) }, drop = 0.070f, prop = "Broom", propKeys = BroomKeys, offsets = new[]
+            {
+                new[] { ("Right Arm Down-Up", 39.1f), ("Right Arm Front-Back", -19.9f), ("Right Arm Twist In-Out", -8.1f), ("Right Forearm Stretch", 2.4f), ("Right Forearm Twist In-Out", 51.6f), ("Right Hand Down-Up", -36.2f), ("Right Hand In-Out", 2.0f), ("Left Arm Down-Up", 8.6f), ("Left Arm Twist In-Out", -1.9f), ("Left Forearm Stretch", 9.1f), ("Left Forearm Twist In-Out", -42.0f), ("Left Hand Down-Up", -30.3f), ("Left Hand In-Out", -59.9f) },
+                new[] { ("Right Arm Down-Up", 35.4f), ("Right Arm Front-Back", -30.8f), ("Right Arm Twist In-Out", -2.4f), ("Right Forearm Stretch", 13.9f), ("Right Forearm Twist In-Out", 34.5f), ("Right Hand Down-Up", 35.2f), ("Right Hand In-Out", 24.9f), ("Left Arm Down-Up", 20.1f), ("Left Arm Front-Back", -2.2f), ("Left Arm Twist In-Out", -11.1f), ("Left Forearm Stretch", 4.2f), ("Left Forearm Twist In-Out", 32.3f), ("Left Hand Down-Up", -45.3f), ("Left Hand In-Out", -40.2f) },
+                new[] { ("Right Arm Down-Up", 34.8f), ("Right Arm Front-Back", -3.0f), ("Right Arm Twist In-Out", -2.7f), ("Right Forearm Stretch", 5.0f), ("Right Forearm Twist In-Out", 24.5f), ("Right Hand Down-Up", -6.1f), ("Right Hand In-Out", 11.3f), ("Left Arm Down-Up", 5.7f), ("Left Arm Front-Back", -1.9f), ("Left Arm Twist In-Out", -3.4f), ("Left Forearm Stretch", 3.3f), ("Left Forearm Twist In-Out", 21.5f), ("Left Hand Down-Up", -11.1f), ("Left Hand In-Out", -22.0f) },
+                new[] { ("Right Arm Down-Up", 40.5f), ("Right Arm Front-Back", -21.1f), ("Right Arm Twist In-Out", -8.2f), ("Right Forearm Stretch", 12.6f), ("Right Forearm Twist In-Out", 34.6f), ("Right Hand Down-Up", 32.1f), ("Right Hand In-Out", 19.9f), ("Left Arm Down-Up", 10.2f), ("Left Arm Front-Back", 0.6f), ("Left Forearm Stretch", 1.4f), ("Left Forearm Twist In-Out", 13.0f), ("Left Hand Down-Up", -7.9f), ("Left Hand In-Out", -19.5f) },
+                new[] { ("Right Arm Down-Up", 23.7f), ("Right Arm Front-Back", -14.2f), ("Right Arm Twist In-Out", -3.4f), ("Right Forearm Stretch", 5.3f), ("Right Forearm Twist In-Out", 28.6f), ("Right Hand Down-Up", 28.2f), ("Right Hand In-Out", 44.4f), ("Left Arm Down-Up", 20.6f), ("Left Arm Front-Back", 7.3f), ("Left Arm Twist In-Out", -21.4f), ("Left Forearm Stretch", -10.9f), ("Left Forearm Twist In-Out", 39.1f), ("Left Hand Down-Up", -11.2f), ("Left Hand In-Out", -32.1f) },
+                new[] { ("Right Arm Down-Up", 36.7f), ("Right Arm Front-Back", -31.5f), ("Right Arm Twist In-Out", -6.6f), ("Right Forearm Stretch", 9.5f), ("Right Forearm Twist In-Out", 49.1f), ("Right Hand Down-Up", 27.4f), ("Right Hand In-Out", 5.2f), ("Left Arm Down-Up", 17.0f), ("Left Arm Front-Back", -1.6f), ("Left Arm Twist In-Out", 12.5f), ("Left Forearm Stretch", 16.3f), ("Left Forearm Twist In-Out", 0.6f), ("Left Hand Down-Up", -44.2f), ("Left Hand In-Out", -56.2f) },
+            } },
+            new() { name = "Kitchen_Window", parts = new[] { ("13_22", 6.12f, 9.52f, 150f, Vector3.zero, 0f), ("13_21", 17.18f, 19.72f, 170f, Vector3.zero, 0f), ("13_22", 18.12f, 22.38f, 160f, Vector3.zero, 0f), ("13_21", 21.85f, 24.72f, 180f, Vector3.zero, 0f), ("13_21", 7.32f, 11.45f, 190f, Vector3.zero, 0f) }, shift = new Vector2[] { new(0f, 0f), new(0.02f, 0f), new(-0.06f, 0.01f), new(0.01f, 0f), new(0.05f, 0f) }, drop = 0.054f },
             new() { name = "Kitchen_WindowTurn", parts = new[] { ("69_17", 0.80f, 4.20f, 180f, Vector3.zero, 0f) }, drop = 0.051f, offsets = new[] { new[] { ("Right Arm Down-Up", 12.0f) } }, once = true },
         };
 
@@ -86,7 +104,7 @@ namespace SrdCompanion.Editor
 
         public static AnimationClip Bake(Take take, string records)
         {
-            var poses = Join(take.parts.Select((part, i) => Cut(part, take.offsets?[Mathf.Min(i, take.offsets.Length - 1)], records, take)).ToArray(), take.once);
+            var poses = Join(take.parts.Select((part, i) => Cut(part, take.offsets?[Mathf.Min(i, take.offsets.Length - 1)], take.shift?[i] ?? Vector2.zero, records, take)).ToArray(), take.once);
             var count = poses.Length;
 
             var clip = new AnimationClip { name = take.name, frameRate = FrameRate };
@@ -154,7 +172,7 @@ namespace SrdCompanion.Editor
             return existing;
         }
 
-        static HumanPose[] Cut((string record, float start, float end, float yaw, Vector3 mugUp, float mugTurn) part, (string muscle, float degrees)[] offsets, string records, Take take)
+        static HumanPose[] Cut((string record, float start, float end, float yaw, Vector3 mugUp, float mugTurn) part, (string muscle, float degrees)[] offsets, Vector2 shift, string records, Take take)
         {
             using var record = new MocapRecord(Path.Combine(records, part.record + ".bvh")) 
             {
@@ -170,7 +188,7 @@ namespace SrdCompanion.Editor
             // 部屋の中の位置と向きは、区間の全体で 1 つの値だけ動かす。フレームごとに動かすと、床に着いた足が滑る。
             var turn = Quaternion.Euler(0f, part.yaw, 0f);
             var (min, max) = (poses.Select(p => turn * p.bodyPosition).Aggregate(Vector3.Min), poses.Select(p => turn * p.bodyPosition).Aggregate(Vector3.Max));
-            var center = new Vector3((min.x + max.x) / 2f, take.drop / HumanScale, (min.z + max.z) / 2f);
+            var center = new Vector3((min.x + max.x) / 2f - shift.x / HumanScale, take.drop / HumanScale, (min.z + max.z) / 2f - shift.y / HumanScale);
             for (var i = 0; i < poses.Length; i++) (poses[i].bodyPosition, poses[i].bodyRotation) = (turn * poses[i].bodyPosition - center, turn * poses[i].bodyRotation);
             return poses;
         }

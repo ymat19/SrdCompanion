@@ -571,21 +571,22 @@
       "props": ["Broom"],
       "splitProp": "Broom",
       "room": { "name": "Kitchen", "x": -2.2, "wall": 1.48 },
+      "centerBody": true,
       "releaseLookAt": true,
       "constraints": [
         {
           "path": "Broom",
-          "bone": "RightHand",
-          "positionOffset": { "x": 0.07, "y": -0.03, "z": 0.0 },
+          "bone": "LeftHand",
+          "positionOffset": { "x": -0.07, "y": -0.03, "z": 0.0 },
           "rotationOffset": { "x": 0.0, "y": 0.0, "z": 0.0 },
-          "otherBone": "LeftHand",
-          "otherOffset": { "x": -0.07, "y": -0.03, "z": 0 },
-          "length": 0.67,
-          "shaftAxis": { "x": -0.5, "y": 0, "z": 0.87 },
-          "otherShaftAxis": { "x": -0.2, "y": 0, "z": 0.98 },
+          "otherBone": "RightHand",
+          "otherOffset": { "x": 0.07, "y": -0.03, "z": 0 },
+          "length": 1.05,
+          "shaftAxis": { "x": -0.2, "y": 0, "z": 0.98 },
+          "otherShaftAxis": { "x": -0.5, "y": 0, "z": 0.87 },
           "active": true,
           "scale": 1,
-          "source": "CMU の記録 14_16 を IMERIS に当て、右手の握る点から柄に沿った、床までの長さ（0.61〜0.86 m）の中央の値"
+          "source": "CMU の録画 13_23、13_24 を IMERIS に当て、左手の握る点から柄に沿った、床までの長さ（0.66〜0.91 m）より長い値。穂先が必ず床に着く"
         }
       ],
       "transitions": {
@@ -607,7 +608,7 @@
       "prefab": "Assets/SrdCompanion/Room/Props/Dustcloth/Dustcloth.prefab",
       "props": ["Dustcloth"],
       "splitProp": "Dustcloth",
-      "room": { "name": "Kitchen", "x": -3.95, "wall": 0.47 },
+      "room": { "name": "Kitchen", "x": -3.95, "wall": 0.495 },
       "releaseLookAt": true,
       "centerBody": true,
       "constraints": [

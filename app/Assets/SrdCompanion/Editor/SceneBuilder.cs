@@ -1864,8 +1864,11 @@ namespace SrdCompanion.Editor
                                 ? SrdViewSpaceFit.MeasureSeated(instance.gameObject, furniture, seatPoint, states, new[] { a.LoopState })
                                 : SrdViewSpaceFit.MeasureSeated(instance.gameObject, origin, placed, states, new[] { a.LoopState });
                             var loop0 = new[] { (a.LoopState, AnimatorBuilder.Load(a.loop), param) };
+                            // 体の左右の端は、表情の記号を消して測る。記号は頭の片側に出るので、出したまま測ると、体が画面の中央からずれる。
+                            if (a.centerBody) profile.SetFaceMorphs(instance.gameObject, 0f);
                             // 実行時は、PropGrounding が Loop の間、Hips を loopDrop だけ下げる。ビルド時には動かないので、ここで下げる。
                             measured.Points[i] = SrdViewSpaceFit.MeasureFraming(instance.gameObject, a.seated ? furniture : origin, a.seated ? seatPoint : placed, loop0, extent.size.y, a.loopDrop, AvatarGrounding.ShoesOf(instance.gameObject), a.centerBody);
+                            if (a.centerBody) profile.SetFaceMorphs(instance.gameObject, 100f);
                             measured.Extents[i] = result.bounds;
                             measured.LoopExtents[i] = result.poseBounds;
                             // 横になる Loop は、頭の側の端から膝（左右の LowerLeg の骨の中ほど）までを範囲にする。脚の先は窓の横へ出る
