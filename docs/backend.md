@@ -270,7 +270,7 @@ API のエラーで答え直さない理由は、次のとおりである。
 |---|---|---|
 | システムプロンプト | リクエストの system をそのまま使う | Claude Code の既定のプロンプトを使わず、character.md だけにする |
 | システムプロンプトの保存 | しない（SDK の SystemPromptCustom の snapshot を False。CLI の --system-prompt-snapshot off） | 既定（on）では、CLI は、セッションの最初の要求で送ったシステムプロンプトを transcript に保存し、resume のあとも保存したものを送る。この場合、character.md を変更しても、変更前に始めた会話では Claude に渡らない。ビルド 497 では、relay が f844af2 より前に始めた会話を resume した。research の指示が Claude に渡らず、調べる前の一言には 3 回とも [anim:research] が無かった（Item 64） |
-| ツール | Claude Code の WebSearch と WebFetch（RELAY_RESEARCH=websearch）。Exa の無料枠が戻る 2027-01-01 までの設定で、通常は Exa の MCP サーバーの web_search_exa と WebFetch（RELAY_RESEARCH=exa）を渡す | 会話の中で Web を調べる（下の「Web を調べる」）。記憶の読み書きのための Read、Write、Edit、Glob、Grep も渡す（下の「記憶」） |
+| ツール | 検索のツール web_search と、Claude Code の WebSearch と WebFetch（RELAY_RESEARCH=free） | 会話の中で Web を調べる（下の「Web を調べる」）。記憶の読み書きのための Read、Write、Edit、Glob、Grep も渡す（下の「記憶」） |
 | 設定ファイル | 読まない（setting_sources=[]、空の作業ディレクトリ） | ホストやローカルマシンの CLAUDE.md や設定を読み込まない |
 | 思考 | 無効 | 有効にすると、最初のトークンが遅れる |
 | 会話の保存 | する（CLAUDE_CONFIG_DIR=/data/claude、作業ディレクトリ RELAY_WORKDIR=/data/workdir。ボリューム sessions） | 次の要求で resume する。transcript の名前は作業ディレクトリから決まるので、再起動しても同じ場所にする |
@@ -278,7 +278,7 @@ API のエラーで答え直さない理由は、次のとおりである。
 
 ### Web を調べる（Item 63）
 
-relay の Claude Code に、Exa の MCP サーバー（https://mcp.exa.ai/mcp ）の web_search_exa と、Claude Code の組み込みのツール WebFetch を渡す（compose.yaml の RELAY_RESEARCH=exa。relay.py の RESEARCH_OPTIONS。下の「情報源を指定せずに調べる」）。RELAY_RESEARCH=websearch にすると、Claude Code の WebSearch と WebFetch を渡す。ツールを渡すので、max_turns=1 の制限は外した。RELAY_RESEARCH を空にすると、以前と同じくツールを渡さない。RESEARCH_MODES に無い値を書くと、relay はエラーのログを出し、空と同じ設定で起動する（起動を止めると会話もできなくなるため）。
+relay は、Claude Code に、relay の search.py で実装した検索のツール web_search を渡す（compose.yaml の RELAY_RESEARCH=free）。web_search は、Exa と Parallel の MCP サーバーを、API キーを付けずに使う。先に Exa で調べ、上限のエラーが返るか 4 秒で応答しなければ、Parallel で調べる。両方とも使えないときだけ、Claude Code の WebSearch で調べる。この方式を採用した理由と実測値は、下の「費用のかからない検索」に書いている。RELAY_RESEARCH を websearch にすると、WebSearch だけで調べる。空にすると、Web を調べない。
 
 アプリが調査中かを知れるよう、relay は、Claude Code がツールを使い始めたら、OpenAI の function calling と同じく、`web_research` の tool_calls で応答を終える。Claude Code の返答の generator は、閉じずに残しておく。api（server.py）は、AIAvatarKit の `llm.tool` で `web_research` を登録している。AIAvatarKit は、tool_call のイベントを /chat の SSE でアプリに送り（ChatdollKit の AIAvatarKitService.HandleToolCall で受け取れる）、`web_research` を実行して、結果を足した messages で relay に続きを求める。relay は、最後のメッセージが tool の結果なら、残しておいた返答の続きを流す。tool_call の前の文（「ちょっと調べてみるね」）は、調べ終わるのを待たずにアプリに届く。
 
@@ -406,54 +406,38 @@ C2 は、20 回とも web_search_exa を 1 回だけ使って答え、WebFetch �
 
 地名の無い天気の質問 6 問（上の「地名の無い質問」と同じ）を、2026-12-18 10:15 JST に、変更後の relay（e3f9eda）に送った。6 回とも web_search_exa を 1 回だけ使い、全体は 4.4〜6.3 秒だった。6 回とも、全国か複数の地域（東京、大阪、関東、北海道、九州など）の様子を答え、そのあとで、どこのことを知りたいかを聞いた。「気象庁」とは 1 回も言わなかった。「今日の最高気温って何度くらい？」では東京を 17 度と答え、気象庁の 05 時発表（16 度）と 1 度ずれた。夕方と夜の時間帯は測っていない。
 
-#### Exa が使えないとき（Item 63）
+#### 費用のかからない検索
 
-relay は、EXA_API_KEY があれば、Exa の MCP サーバー（https://mcp.exa.ai/mcp ）の URL に exaApiKey として付けて接続する。無ければ付けずに接続する。キー無しで使える上限、将来の有料化、提供の終了は確認していない。Exa が使えなくなっても、relay は自動では websearch に切り替えない。
+2026-12-18 から、API キーを付けた Exa の無料枠（毎月 10 ドル）で調べていた。2026-12-25 に無料枠を使い切り、検索が 402 で失敗して、IMERIS が利用者にチャージを頼んだ。オーナーの指示（「他を手段探せ 無料の方式を考えろ」）で、費用のかからない方式を比べた。
 
-2026-12-18 10:04〜10:09 JST に、ローカルで、relay のコンテナの extra_hosts で mcp.exa.ai の向き先を変え、Exa に接続できない状態を作って測った（雑談 3 問と調べる質問 3 問を、6 秒間隔で新しい会話で送った）。
+2026-12-25 13:52〜14:04 JST に、ローカルで、同じ 20 問（天気、株価、為替、ニュース、スポーツなど）を relay に送った。返答が正しいかは、公式の発表などで調べた事実と照らして、別の Claude（opus）が判定した。「一部だけ」は、古い情報だと断ったうえで、いまの情報が見つからないと伝えた返答などである。どの方式でも、話し始めの中央値は 0.7〜0.9 秒だった。
 
-| 状態 | relay の起動（health の claude が ok になるまで） | 雑談の全体 | 調べる質問 |
-|---|---|---|---|
-| 接続が拒否される（127.0.0.1） | 5 秒 | 1.4〜1.7 秒 | Claude は WebFetch で tenki.jp、Google、Yahoo を直接読み、10.4〜12.6 秒で答えた。「明日って雨降る？」は全国の概況だけを答え、地域ごとの予報は分からなかったと答えた |
-| 応答しない（10.255.255.1） | 35 秒 | 3 問のうち 1 問は 1 文目まで 24.1 秒、ほかの 2 問は 1.5 秒と 1.6 秒 | 1 文目まで 2.2〜24.9 秒、全体 12.6〜35.5 秒。「明日って雨降る？」は 35.5 秒で、アプリの 30 秒を超え、research: denied が 2 回出た |
+| 方式 | 正しい | 一部だけ | 誤り、古い情報 | 答えられない | 話し終わり（調べた回の中央値） |
+|---|---|---|---|---|---|
+| Exa（キーなし）から Parallel（キーなし）に切り替える | 20 | 0 | 0 | 0 | 5.0 秒 |
+| Parallel から Exa に切り替える | 20 | 0 | 0 | 0 | 5.0 秒 |
+| Exa（キーなし）だけ（2 回） | 20、19 | 0 | 0 | 0、1 | 4.5、4.8 秒 |
+| Parallel（キーなし）だけ（2 回） | 20、17 | 0、2 | 0 | 0、1 | 4.6、5.1 秒 |
+| ddgs で検索し、ページを読む | 18 | 1 | 1 | 0 | 10.3 秒 |
+| SearXNG で検索し、ページを読む | 17 | 3 | 0 | 0 | 6.3 秒 |
+| Bing の RSS で検索し、ページを読む | 16 | 4 | 0 | 0 | 6.3 秒 |
+| WebSearch（2 回） | 13、12 | 7、6 | 0 | 0 | 10.5、10.2 秒 |
+| WebSearch の結果のページを読み、公開日を足す | 12 | 5 | 2 | 1 | 11.6 秒 |
 
-応答しない状態で遅れたのは、Claude Code が、options.mcpServers の HTTP のサーバーが接続するか失敗するまで、最初のターンを待たせるためである。Agent SDK のドキュメント（https://code.claude.com/docs/en/agent-sdk/mcp の Connection timing）は、この待ちを「Until the server connects or fails. The connection times out after `MCP_TIMEOUT`」と書き、MCP_TIMEOUT の既定値は 30000 ミリ秒である（https://code.claude.com/docs/en/env-vars ）。ローカルで、relay と同じ設定の Claude Code に「OK とだけ答えて。」を送ると、応答しない状態では init のメッセージが 29.99 秒後に届き（mcp_servers の exa は pending）、最初の文は 32.16 秒だった。予備のプロセスは前の要求のあとに起動するので、6 秒後の要求は約 24 秒待った。
+- WebSearch の 2 回目は、18 問だけを判定した。
+- Tavily と Firecrawl は、キーなしでは上限か利用不可のエラーを返し、比べられなかった（3 問ずつ）。
+- Exa も Parallel も、計測の途中で上限のエラーを返した。どちらも数分以内に、また使えるようになった。上限の回数は、どちらの提供元も公表していない。Exa の MCP サーバーの公開ソースにある既定値は、IP アドレスごとに 1 秒 2 回、1 日 50 回である（https://github.com/exa-labs/exa-mcp-server の api/mcp.ts ）。本番の検索は、2026-12-18〜25 で 99 回だった。
+- 切り替えずに Exa だけを使うと、上限に達したときに、課金に触れる発話が 1 件あった。切り替える方式では 0 件だった。
+- Exa を先に使うのは、この日に同じ IP アドレスから 113 回検索しても、1 秒あたりの上限のほかには、上限に達しなかったためである。Parallel は、検索が集中すると、約 1 分続けて上限のエラーを返した。
 
-relay は、RESEARCH_MODES の exa で、Claude Code に CLAUDE_CODE_MCP_STARTUP_WAIT_MS=0 を渡す（ClaudeAgentOptions の env）。この変数は「Set to `0` to skip that wait」（同じ Connection timing の節。Claude Code 2.1.274 以降）で、接続できていないターンは Exa の検索なしで答える。また、Claude Code の init のメッセージの mcp_servers に connected でないサーバーがあれば、relay のログに「research: MCP server exa is pending」のような WARNING を出す（会話の無い起動時の確認では出さない。接続の直後に送るので、Exa に接続できていても pending になる）。
+main に入れた実装でも、同じ 20 問を送った。Exa と Parallel の両方が上限のエラーを返す状態でも、20 問を送った。
 
-2026-12-18 10:25〜10:40 JST に、ローカルで同じ条件で測った結果は次のとおりである。
+| 状態 | 正しい | 一部だけ | 誤り | 答えられない | 課金に触れた発話 | 話し終わり（中央値） |
+|---|---|---|---|---|---|---|
+| 通常 | 19 | 1 | 0 | 0 | 0 | 4.7 秒 |
+| 両方が上限（WebSearch で調べる） | 11 | 4 | 1 | 4 | 0 | 11.2 秒 |
 
-| 状態 | 項目 | 変更前（a093270） | 変更後 |
-|---|---|---|---|
-| 応答しない | health の claude が ok になるまで | 35 秒 | 5 秒 |
-| 応答しない | 6 問の 1 文目 | 1.2〜24.7 秒 | 1.15〜1.97 秒（2 巡） |
-| 応答しない | 6 問の全体 | 1.7〜28.6 秒 | 1.4〜13.2 秒（2 巡） |
-| 応答しない | relay のログの WARNING | 0 行 | 要求ごとに 1 行（6 問で 6 行） |
-| 通常 | 雑談 8 個の 1 文目の中央値 | 1.20 秒 | 1.18 秒 |
-| 通常 | 調べる 10 問 | — | 10 問とも web_search_exa を 1 回使い、全体 3.6〜5.6 秒。WARNING は 0 行 |
-| 通常 | 会話を切り替えて resume した直後の調べる質問（3 回） | — | 3 回とも web_search_exa を使った。WARNING は 0 行 |
-
-応答しない状態でも、調べる質問では、Claude は WebFetch でサイトを直接読んで答える（上の表の「接続が拒否される」と同じ動作）。
-
-Exa に接続できないときは、上の WARNING が relay のログに出る。Exa が使えているかは、ほかに次のどちらかでも確認できる。
-
-- relay のコンテナから、Exa の MCP サーバーのツールの一覧を取得する。`200 True` 以外なら、Exa に接続できていないか、web_search_exa の名前が変わっている。relay.py の RESEARCH_MODES の exa の allowed_tools は、mcp__exa__web_search_exa を名前で書いている。
-
-```sh
-docker exec backend-relay-1 python -c 'import httpx; r=httpx.post("https://mcp.exa.ai/mcp", json={"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}, headers={"Accept":"application/json, text/event-stream"}, timeout=10); print(r.status_code, "web_search_exa" in r.text)'
-```
-
-- 調べる質問のあとで、Claude Code の transcript（relay のコンテナの /data/claude/projects/）の tool_use の name を数える。mcp__exa__web_search_exa が無く、WebFetch だけになっていれば、Exa を使えていない。transcript には会話の本文が入るので、name だけを出す。
-
-Exa が使えないときは、websearch に戻す。
-
-Exa の無料枠は毎月 10 ドルで、毎月 1 日に戻る（https://exa.ai/docs/admin/billing.md ）。使い切ると、検索が 402 で失敗し、Claude は「利用枠が無いので調べられない」と話す。2026-12-25 に複製の再生で使い切ったため、websearch にしている。本番と同じ API キーで再生するときは、先に残りを確認する。
-
-1. backend/compose.yaml の relay の environment の `RELAY_RESEARCH: exa` を `RELAY_RESEARCH: websearch` に変える。relay.py は変えない（RESEARCH_MODES に websearch を残している）。
-2. main にプッシュする。backend-image.yml がイメージをビルドし、ホストの deploy.sh が、2 分ごとの実行で tree- のイメージを pull して compose を切り替える（[delivery.md](delivery.md)）。
-3. ホストの relay のログで、調べる質問のときに「research: started (WebSearch)」が出ることを確認する。
-
-websearch に戻すと、Claude Code の WebSearch が本文と公開日を返さないため、前の年の記事を答える症状（上の C1）に戻る。character.md の情報源の指定は外したままなので、天気の質問では C1 と同じ動作になる。
+検索の質問の文は、Exa と、Exa が使えないときは Parallel に送られる。
 
 #### 調べる時間の上限
 
@@ -581,7 +565,7 @@ Claude Code の自動圧縮は、文脈が上限に近づいたときに、次�
 |---|---|---|
 | ANIWAFFLE_API_KEY | api（音声合成と起動時の確認） | 1Password の SrdCompanion / Aniwaffle / api_key |
 | CLAUDE_CODE_OAUTH_TOKEN | relay（Claude Code） | 1Password の SrdCompanion / Claude Code |
-| EXA_API_KEY | relay（Exa の MCP サーバーの URL に exaApiKey として付ける） | 1Password の SrdCompanion / Exa API key |
+| EXA_API_KEY | 使っていない（2026-12-25 に、キーの要らない検索に替えた） | 1Password の SrdCompanion / Exa API key |
 | APP_TOKEN | api（アプリとの Bearer）、アプリ | 1Password の SrdCompanion / Backend app token / password |
 | LLM_MODEL | api が relay に指定するモデル。sonnet | compose.yaml |
 | RELAY_CHECK_MODEL | relay の起動時の確認に使うモデル。haiku | compose.yaml |

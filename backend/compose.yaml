@@ -39,9 +39,8 @@ services:
       # 会話の transcript（Claude Code のセッション）の置き場。resume で読むので、ボリュームに置く。
       CLAUDE_CONFIG_DIR: /data/claude
       RELAY_WORKDIR: /data/workdir
-      # Web を調べる方式（relay.py の RESEARCH_OPTIONS。Item 63）。
-      # 本文と公開日を返す exa の方が良いが、2026-12-25 に無料枠を使い切り、2027-01-01 まで検索が 402 で失敗する。
-      RELAY_RESEARCH: websearch
+      # Web を調べる方式（relay.py の RESEARCH_MODES。Item 63）。free は、登録も費用も要らない検索を使う。
+      RELAY_RESEARCH: free
       # Claude Code は、プロセスのローカルの日付だけ（時刻とタイムゾーンは無し）を今日の日付として Claude に渡す。
       # コンテナの既定は UTC なので、日本時間の 0〜9 時に、Claude は前日を今日として答えていた（Item 63）。
       TZ: Asia/Tokyo

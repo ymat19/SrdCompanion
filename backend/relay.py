@@ -21,6 +21,7 @@ from pydantic import BaseModel
 
 import diary
 import reminders
+import search
 import work
 from sentry_setup import init_sentry
 
@@ -38,25 +39,9 @@ RESEARCH_MODES = {
     "": {"tools": [], "max_turns": 1},
     # Claude Code の組み込みのツール。検索は Anthropic の web search で、サブスクリプションの範囲で動く。
     "websearch": {"tools": ["WebSearch", "WebFetch"], "allowed_tools": ["WebSearch", "WebFetch"]},
-    # OpenCode の websearch の Exa（packages/core/src/plugin/websearch/exa.ts）と同じ MCP サーバーを使う。Claude Code の
-    # WebSearch は、結果のタイトルと URL だけを Claude に返し、本文と公開日を返さない。Exa は結果ごとに本文と Published を返す。
-    "exa": {
-        "tools": ["WebFetch"],
-        "allowed_tools": ["WebFetch", "mcp__exa__web_search_exa"],
-        # Exa の MCP サーバーは web_fetch_exa も出す。WebFetch と役割が重なり、Claude が使い分けに迷うので、ツールの一覧から外す
-        # （Agent SDK の README の「To block specific tools, use disallowed_tools」）。
-        "disallowed_tools": ["mcp__exa__web_fetch_exa"],
-        # EXA_API_KEY があれば x-api-key ヘッダに付ける（Exa のドキュメントの MCP の認証）。無ければキー無しで接続する。
-        # OpenCode の exa.ts のように URL の exaApiKey に付けないのは、URL がエラー文とログに出るためである。キーの値は設定に
-        # 書かず、Claude Code の ${VAR} の展開（--mcp-config の headers でも効くのをコンテナで確認した）に任せる。値を書くと、
-        # --mcp-config の引数としてコンテナ内の ps に出る。
-        "mcp_servers": {"exa": {"type": "http", "url": "https://mcp.exa.ai/mcp",
-                                **({"headers": {"x-api-key": "${EXA_API_KEY}"}} if os.environ.get("EXA_API_KEY") else {})}},
-        # Claude Code は、options.mcpServers の HTTP のサーバーが接続するか失敗するまで、最初のターンを待たせる（Agent SDK の
-        # ドキュメントの Connection timing。失敗までは MCP_TIMEOUT の 30 秒）。Exa が応答しないと、雑談でも 30 秒待つので、
-        # 待たずに始め、接続できていないターンは Exa の検索なしで答えさせる。
-        "env": {"CLAUDE_CODE_MCP_STARTUP_WAIT_MS": "0"},
-    },
+    # search.py のツール。Claude Code の WebSearch は、結果のタイトルと URL だけを Claude に返し、本文と公開日を返さない。
+    # search.py が使う提供元は、結果ごとに本文と公開日を返す。WebSearch は、提供元がどちらも使えないときのために渡す。
+    "free": {"tools": ["WebSearch", "WebFetch"], "allowed_tools": ["WebSearch", "WebFetch", search.TOOL]},
 }
 research_mode = os.environ.get("RELAY_RESEARCH", "")
 if research_mode not in RESEARCH_MODES:
@@ -140,8 +125,7 @@ RESEARCH_TAG = "[anim:research]"
 # character.md と proactive_news.md の指示だけでは、調べる前に書かなかった回をこれで防げない。
 PREAMBLE_SPOKEN = ("調べる前の一言は、利用者にもう聞こえている（あなたが書かなかった場合は、アプリが代わりに話した）。"
                    "調べる前の一言を繰り返したり言い換えたりせず、分かった内容から話し始める。")
-EXA_SEARCH = "mcp__exa__web_search_exa"
-RESEARCH_TOOL_MATCHER = f"WebSearch|WebFetch|{EXA_SEARCH}"
+RESEARCH_TOOL_MATCHER = f"WebSearch|WebFetch|{search.TOOL}"
 # answer が、調べ始めたときに文字列の代わりに返す値。
 RESEARCHING = object()
 # character.md が返答に入れさせる表情と身振りのタグ。読み上げられないので、前置きを書いたかの判定では文に数えない。
@@ -257,6 +241,8 @@ def conversation_options(aside: bool) -> dict:
     調べない設定の max_turns: 1 は、ツールを呼ばせないためのものだった。記憶を読むには 2 ターン以上が要るので外す。
     """
     options = {k: v for k, v in RESEARCH_OPTIONS.items() if k != "max_turns"}
+    if search.TOOL in options.get("allowed_tools", []):
+        options["mcp_servers"] = {search.SERVER_NAME: search.server(ASIDE_SEARCH_RESULTS, ASIDE_RESULT_CHARS) if aside else search.server()}
     if aside:
         # サブスクリプションで使う Claude Code は、キャッシュを 1 時間保持し、書き込みの重みが 2 倍になる。1 回で終わるセッションは
         # 読み直さないので、重みが 1.25 倍の 5 分にする。
@@ -271,13 +257,8 @@ def conversation_options(aside: bool) -> dict:
 
 # 自発的な発話のセッションに、会話の context_id の代わりに付けるタグ。
 ASIDE_TAG = "aside"
-# 自発的な発話の検索で受け取る結果の数と、1 件の文字数。Exa の既定の 10 件は約 7,000〜17,000 トークンになる。話すのは 1 つの
-# 事実だけなので減らす。Exa の web_search_exa には、1 件の長さを指定する引数が無い。
+# 自発的な発話の検索で受け取る結果の数と、1 件の文字数。話すのは 1 つの事実だけなので、会話の検索より減らす。
 ASIDE_SEARCH_RESULTS, ASIDE_RESULT_CHARS = 3, 900
-
-
-def shorten_results(text: str) -> str:
-    return "\n\nTitle: ".join(result[:ASIDE_RESULT_CHARS] for result in text.split("\n\nTitle: "))
 
 
 class Asides:
@@ -359,15 +340,17 @@ async def connect(system: str, model: str, resume: str | None = None, persist: b
                   commands: bool = False, aside: bool = False) -> ClaudeSDKClient:
     asked_at = [time.monotonic()]
     notes: list[str] = []
+    search_unavailable = [False]  # 直前の web_search が、どの提供元も使えずに終わったか
 
     async def limit_research(hook_input, tool_use_id, context) -> dict:
         elapsed = time.monotonic() - asked_at[0]
         if elapsed < RESEARCH_DEADLINE_SEC:
-            if aside and hook_input["tool_name"] == EXA_SEARCH:
+            if hook_input["tool_name"] == "WebSearch" and research_mode == "free" and not search_unavailable[0]:
+                # WebSearch を渡しておくと、Claude は web_search が使えるときにも選ぶ（2026-12-25 の計測で、自発的な発話 4 件中 3 件）。
                 return {"hookSpecificOutput": {
                     "hookEventName": "PreToolUse",
-                    "permissionDecision": "allow",
-                    "updatedInput": {**hook_input["tool_input"], "numResults": ASIDE_SEARCH_RESULTS},
+                    "permissionDecision": "deny",
+                    "permissionDecisionReason": f"WebSearch ではなく、{search.TOOL} で調べる。",
                 }}
             return {}
         logger.info("research: denied %s at %.1fs", hook_input["tool_name"], elapsed)
@@ -383,20 +366,13 @@ async def connect(system: str, model: str, resume: str | None = None, persist: b
         if hook_input.get("tool_name") in LOCAL_TOOLS:
             logger.info("memory: failed %s", hook_input["tool_name"])
             return {}
-        # エラー文に Exa のキーが入りうる（Sentry の breadcrumb にも載る）ので、切り詰める前に伏せる。
-        error = str(hook_input.get("error", ""))
-        if key := os.environ.get("EXA_API_KEY"):
-            error = error.replace(key, "***")
-        logger.info("research: failed %s: %s", hook_input.get("tool_name"), error[:80])
+        logger.info("research: failed %s: %s", hook_input.get("tool_name"), str(hook_input.get("error", ""))[:80])
         return {}
 
     async def note_preamble(hook_input, tool_use_id, context) -> dict:
-        output = {"hookEventName": hook_input["hook_event_name"], "additionalContext": PREAMBLE_SPOKEN}
-        if aside and hook_input["tool_name"] == EXA_SEARCH and isinstance(hook_input.get("tool_response"), list):
-            output["updatedToolOutput"] = [
-                {**block, "text": shorten_results(block["text"])} if block.get("type") == "text" else block
-                for block in hook_input["tool_response"]]
-        return {"hookSpecificOutput": output}
+        if hook_input["tool_name"] == search.TOOL:
+            search_unavailable[0] = search.UNAVAILABLE in json.dumps(hook_input.get("tool_response"), ensure_ascii=False)
+        return {"hookSpecificOutput": {"hookEventName": hook_input["hook_event_name"], "additionalContext": PREAMBLE_SPOKEN}}
 
     async def attach_notes(hook_input, tool_use_id, context) -> dict:
         # 要求の文に足すと、日記と記憶の整理が、利用者の発言として読む。
@@ -449,8 +425,8 @@ async def connect(system: str, model: str, resume: str | None = None, persist: b
 async def wait_for_tools(client: ClaudeSDKClient) -> None:
     """MCP サーバーがつながるまで待つ。
 
-    connect は、Exa につながる前に戻る（2026-12-25 の計測で 0.5〜0.6 秒早い）。その間に要求を送ると、Claude は検索のツールが
-    無いまま「調べものの道具がつながらない」と答える。Exa が止まっていても会話は続けられるよう、2 秒で待つのをやめる。
+    connect は、MCP サーバーにつながる前に戻る。その間に要求を送ると、Claude は検索のツールが無いまま「調べものの道具が
+    つながらない」と答える。つながらなくても会話は続けられるよう、2 秒で待つのをやめる。
     """
     try:
         async with asyncio.timeout(2):
