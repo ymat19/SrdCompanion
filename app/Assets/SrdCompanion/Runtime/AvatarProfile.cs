@@ -449,14 +449,14 @@ namespace SrdCompanion
         }
 
         // 身頃の重みを調整する上着（JacketWeights）。meshes は色違いのメッシュのノード名、hemBone は裾の揺れ骨の名前の先頭。
-        public Jacket jacket = new();
+        public Garment jacket = new();
+        // 踊る間、DanceCloth が体の外へ出すスカート。meshes はスカートのメッシュのノード名、hemBone は揺れ骨の名前の先頭。
+        public Garment skirt = new();
         // 踊る間に、動く角度を抑える揺れ骨の名前。
         public string[] danceSoftBones = Array.Empty<string>();
-        // スカートの揺れ骨の名前の先頭。踊る間、DanceCloth が体の外へ出す。
-        public string skirtBone;
 
         [Serializable]
-        public sealed class Jacket
+        public sealed class Garment
         {
             public string[] meshes = Array.Empty<string>();
             public string hemBone;

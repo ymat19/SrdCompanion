@@ -51,13 +51,13 @@ namespace SrdCompanion
         {
             var settings = AvatarProfile.Parse(profile.text);
             soft = avatar.GetComponentsInChildren<Transform>(true).Where(t => settings.danceSoftBones.Contains(t.name)).Select(t => (t, t.localRotation)).ToArray();
-            hems = new[] { FindHem(avatar, settings.jacket.hemBone, true), FindHem(avatar, settings.skirtBone, false) }.Where(h => h != null).ToArray();
+            hems = new[] { FindHem(avatar, settings.jacket, true), FindHem(avatar, settings.skirt, false) }.Where(h => h != null).ToArray();
         }
 
-        static Hem FindHem(GameObject avatar, string prefix, bool even)
+        static Hem FindHem(GameObject avatar, AvatarProfile.Garment garment, bool even)
         {
-            if (string.IsNullOrEmpty(prefix)) return null;
-            var heads = avatar.GetComponentsInChildren<VRMSpringBone>(true).SelectMany(s => s.RootBones).Where(b => b != null && b.name.StartsWith(prefix)).Distinct().ToArray();
+            if (string.IsNullOrEmpty(garment.hemBone)) return null;
+            var heads = avatar.GetComponentsInChildren<VRMSpringBone>(true).SelectMany(s => s.RootBones).Where(b => b != null && b.name.StartsWith(garment.hemBone)).Distinct().ToArray();
             if (heads.Length < 3) return null;
             var center = heads.Aggregate(Vector3.zero, (sum, h) => sum + avatar.transform.InverseTransformPoint(h.position)) / heads.Length;
             float Angle(Transform head)
@@ -76,8 +76,7 @@ namespace SrdCompanion
                 }
                 return joints.ToArray();
             }).ToArray();
-            var bones = columns.SelectMany(c => c).Select(j => j.Bone).ToHashSet();
-            var cloths = avatar.GetComponentsInChildren<SkinnedMeshRenderer>(true).Where(r => r.bones.Any(bones.Contains)).ToArray();
+            var cloths = avatar.GetComponentsInChildren<SkinnedMeshRenderer>(true).Where(r => garment.meshes.Contains(r.name)).ToArray();
             Debug.Log($"[DanceCloth] 裾の列 {string.Join("、", columns.Select(c => $"{c[0].Bone.name} {c.Length}"))}");
             return new Hem { Columns = columns, Even = even, Cloths = cloths };
         }
