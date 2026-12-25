@@ -174,6 +174,28 @@ def check():
     return 1 if problems else 0
 
 
+def accepted_after(written):
+    """written（ミリ秒の Unix 時刻）の分より後の分に、Sentry が受け付けたログの件数。"""
+    answer = json.loads(run("mise", "exec", "--", "sentry", "api", "organizations/tmp-on/stats_v2/", "-f", "field=sum(quantity)", "-f", "category=log_item",
+                            "-f", "outcome=accepted", "-f", "interval=1m", "-f", "statsPeriod=2h", "-f", "project=-1", timeout=12,
+                            env={**os.environ, "SENTRY_NO_CACHE": "1"}))
+    return sum(n for group in answer["groups"] for at, n in zip(answer["intervals"], group["series"]["sum(quantity)"])
+               if datetime.datetime.fromisoformat(at).timestamp() > written // 60000 * 60)
+
+
+def check_ingestion(ingestion):
+    """受け付けたログが検索に出ていない可能性があれば、例外を出す。
+
+    idle は、直近 60 分に書き込んだ行も受け付けたログも無い状態で、delaySeconds が無くてもよい。stalled は、それだけでは失敗にしない。Sentry は
+    受け付けた件数を分単位で数えるので、最後に書き込んだログ自身が数えられ、ログが途切れるたびに stalled になる
+    （2026-12-25 に、1 行だけ送って確認した）。https://github.com/getsentry/sentry/blob/7a09e625/src/sentry/ingestion_delay/status.py"""
+    status, delay, written = (ingestion.get(k) for k in ("status", "delaySeconds", "completeThrough"))
+    behind = status not in ("healthy", "idle", "stalled") or (delay is not None and delay > INGESTION_LIMIT_SECONDS)
+    # stalled の completeThrough は、最後に書き込んだ時刻。
+    if behind or (status == "stalled" and (written is None or accepted_after(written))):
+        raise RuntimeError(f"Sentry が、新しいログをまだ検索に出していない（状態 {status}、遅れ {delay} 秒）")
+
+
 def fetch(text, since, until):
     """text に一致する行を、Sentry から全部読む。
 
@@ -190,9 +212,7 @@ def fetch(text, since, until):
         meta, page = answer["meta"], answer["data"]
         if meta.get("dataScanned") != "full":
             raise RuntimeError(f"Sentry が、ログの一部しか読んでいない（dataScanned={meta.get('dataScanned')}）")
-        delay = (meta.get("ingestion") or {}).get("delaySeconds")
-        if delay is None or delay > INGESTION_LIMIT_SECONDS:
-            raise RuntimeError(f"Sentry が、新しいログをまだ検索に出していない（遅れ {delay} 秒）")
+        check_ingestion(meta.get("ingestion") or {})
         rows.update({r["sentry.item_id"]: [r["timestamp_precise"], r["message"] or "", r["trace"]] for r in page})
         offset += len(page)
     return rows
