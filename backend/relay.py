@@ -321,6 +321,11 @@ ASIDE_INSTRUCTIONS = (Path(__file__).parent / "character_aside.md").read_text().
 MARKUP = re.compile(r"""</?[a-z][a-z0-9_:.-]*(?:\s+[a-z][a-z0-9_:.-]*=(?:"[^"<>]*"|'[^'<>]*'))*\s*/?>|\\""")
 # 途中まで届いたタグ。長い属性も待つが、閉じない "<" で文を止め続けないよう、200 文字までにする。
 PARTIAL_MARKUP = re.compile(r"""<(?=.{0,200}$)/?(?:[a-z][a-z0-9_:.-]*(?:\s+[a-z][a-z0-9_:.-]*=(?:"[^"<>]*"|'[^'<>]*'))*(?:\s+(?:[a-z][a-z0-9_:.-]*(?:=(?:"[^"<>]*|'[^'<>]*)?)?)?|\s*/)?)?$""", re.S)
+# WebSearch の結果には、最後に「Sources:」で出典を並べる指示が付く。character.md で断っても、「Sources: 出典は省くね」のように書くことが
+# ある（2026-12-25 の再生で、約 200 件に 1 件）。また、文末の指示を守れなかったときに、「//直します。//」と書いて言い直すことがある（同じく 1 件）。
+# どちらも、ここから後ろは話さない。
+UNSPOKEN_TAIL = re.compile(r"\s*\**(?:Sources?|出典)\**[:：]|\s*(?<!:)//")
+PARTIAL_TAIL = re.compile(r"\s*\**(?:S(?:o(?:u(?:r(?:c(?:es?)?)?)?)?)?|出典?)?\**$|\s*(?<!:)/$")
 # 身振りのタグの括弧を全角で書くことがある（2026-12-25 の再生で 1 件）。アプリはタグとみなさず、声に出す。
 FULL_WIDTH_BRACKETS = str.maketrans("［］", "[]")
 # 自発的な発話の最初に、これから話すことの予告や選んだ理由を「〇〇の天気を伝える。」「この話が合いそう。」と書くことがある（2026-12-25 の再生で、約 100 件に 1 件）。
@@ -328,6 +333,9 @@ FULL_WIDTH_BRACKETS = str.maketrans("［］", "[]")
 PLAN = re.compile(r"[^。！？\n\]]*(?:伝える|話す|選ぶ|添える|触れる|合いそう)。\s*")
 # 予告かを見分けるために、最初の文を残しておく長さ。api は 50 文字を超えると読点でも区切って音声にするので、それより短くする。
 PLAN_CHARS = 40
+# 会話でも、ツールを使う前に、手順を「まず現在の登録を確認せず、解除するために登録します。」と書くことがある（2026-12-25 の再生で、頼みへの
+# 返事約 250 件に 1 件）。キャラは「〜します」と話さない。
+STEPS = re.compile(r"[^。！？!?\n\]]*(?:登録|確認|解除|実行|取得)します。\s*")
 # relay が「わかった。」と話したあとの文の、同じ返事。「もう聞こえている」と伝えても、23 件に 10 件ほど残る（2026-12-25 の再生）。
 ACCEPTED_AGAIN = re.compile(r"^((?:\s*\[[^\]]*\])*)\s*(?:(?:わかった|了解|うん|はい|オッケー|OK)(?:よ|ね|だよ)?[、。！]\s*)+")
 
@@ -337,21 +345,24 @@ class WithoutMarkup:
 
     def __init__(self, aside: bool = False):
         self.held = ""
-        self.opening = self.opening_rule = None
-        if aside:
-            self.watch_opening(PLAN, "")
+        self.ended = False  # 話さない部分に入ったか
+        self.watch_opening(PLAN if aside else STEPS, "")
 
     def watch_opening(self, pattern: re.Pattern, replacement: str) -> None:
         self.opening, self.opening_rule = "", (pattern, replacement)
 
     def feed(self, text: str) -> str:
         text = MARKUP.sub("", self.held + text.translate(FULL_WIDTH_BRACKETS))
-        partial = PARTIAL_MARKUP.search(text)
+        if self.ended:
+            return ""
+        if tail := UNSPOKEN_TAIL.search(text):
+            self.ended, text = True, text[:tail.start()]
+        partial = PARTIAL_MARKUP.search(text) or PARTIAL_TAIL.search(text)
         self.held = partial.group() if partial else ""
         return self.without_opening(text[:len(text) - len(self.held)])
 
     def flush(self) -> str:
-        held, self.held = self.held, ""
+        held, self.held, self.ended = self.held, "", False
         # 閉じないまま終わったタグ（"</parameter" など）も出さない。
         held = "" if re.match(r"</[a-z]", held) else held
         if self.opening:
@@ -362,7 +373,7 @@ class WithoutMarkup:
         if self.opening is None:
             return text
         self.opening += text
-        if len(CONTROL_TAG.sub("", self.opening)) < PLAN_CHARS and not re.search(r"[。！？]", self.opening):
+        if len(CONTROL_TAG.sub("", self.opening)) < PLAN_CHARS and not re.search(r"[。！？!?\n]", self.opening):
             return ""
         text, self.opening = self.opening_rule[0].sub(self.opening_rule[1], self.opening, count=1), None
         return text
