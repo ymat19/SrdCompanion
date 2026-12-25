@@ -322,27 +322,27 @@ ASIDE_INSTRUCTIONS = (Path(__file__).parent / "character_aside.md").read_text().
 # 文そのものに入っていた。ポモドーロの開始の質問に答えて todo_start を使ったあとの返答で 25 件中 2 件、本番の返答で約 640 件中 1 件）。
 # 引用符のあとか、助詞の前にあるものは、そのタグについての返事なので残す。
 TOOL_TAG = r"(?:antml:)?(?:parameter|invoke|function_calls|function_results?)"
-MARKUP = re.compile(rf"""(?<![「『`"'])(?:</?{TOOL_TAG}(?:\s[^<>]{{0,200}})?>|</br>)(?![はがをもとのにでっ、，」』`"'])""")
+MARKUP = re.compile(rf"""(?<![「『`"'])(?:</?{TOOL_TAG}(?:\s[^<>]{{0,200}})?>|</br>)(?![ \t]*[はがをもとのにでっ、，」』`"'])""")
 UNCLOSED_MARKUP = re.compile(rf"""(?<![「『`"'])</?{TOOL_TAG}(?:\s[^<>]*)?\Z""")
 # WebSearch の結果には、最後に「Sources:」で出典を並べる指示が付く。character.md で断っても、「Sources: 出典は省くね」のように書くことが
 # ある（2026-12-25 の再生で、約 200 件に 1 件）。調べたあとの、行の先頭にあるものだけを、返事の終わりまで除く。
 SOURCES = re.compile(r"(?<=\n)[ \t]*\**Sources?\**[:：]")
 # 文末の指示を守れなかったときに、「//直します。//」と書いて言い直すことがある（同じく 1 件）。言い直しは同じ内容なので、終わりまで除く。
-REDONE = re.compile(r"//[^/\n「」]{0,16}ます。?//")
+REDONE = re.compile(r"//[^/\n「」]{0,12}直します。?//")
 # 自発的な発話では、話し終えたあとに「//週末の旅行の話は、日が合わないので触れない」のようなメモを書く（同じ合図を続けた再生で 30 件に 2 件）。
 # 会話の返事では、改行のあとに「// 合計を計算する」とコードの例を書くので、除かない。
 ASIDE_MEMO = re.compile(r"(?<=[。！？!?\n])[ \t]*//")
 # 身振りのタグの括弧に \ を付けることや、括弧を全角で書くことがある（2026-12-25 の再生で 1 件）。アプリはタグとみなさず、声に出す。
 MISWRITTEN_TAG = re.compile(r"\\?[\[［]((?:face|anim):[^\[\]［］\\\n]{1,60})\\?[\]］]")
 # ここまでの規則に一致する途中かもしれない末尾。続きが届くまで残す。
-PARTIAL = re.compile(rf"""</?(?:{TOOL_TAG}(?:\s[^<>]{{0,200}})?|[a-z:_]{{0,24}})>?\Z|/(?:/[^/\n「」]{{0,20}}/?)?\Z"""
+PARTIAL = re.compile(rf"""</?(?:{TOOL_TAG}(?:\s[^<>]{{0,200}})?|[a-z:_]{{0,24}})>?[ \t]*\Z|/(?:/[^/\n「」]{{0,20}}/?)?\Z"""
                      r"""|\\\Z|\\?[\[［](?:[a-z]{0,4}|(?:face|anim):[^\[\]［］\n]{0,60})\Z""")
 # 閉じタグを書きかけて、「2度だよ。/」のように終わることがある（2026-12-25 の再生で 30 件に 2 件）。
 STRAY_END = re.compile(r"(?<=[。！？!?\n])(?:</?|/)\Z")
 PARTIAL_SOURCES = re.compile(r"(?<=\n)[ \t]*\**(?:S(?:o(?:u(?:r(?:c(?:es?)?)?)?)?)?)?\**\Z")
 # 自発的な発話の最初に、これから話すことの予告や選んだ理由を「〇〇の天気を伝える。」「この話が合いそう。」と書くことがある（2026-12-25 の再生で、約 100 件に 1 件）。
 # 「予告を書かない」と指示しても残る。キャラの話す文は、この形で終わらない（同じ再生の全件で確認した）。
-PLAN = re.compile(r"^((?:\s*\[[^\]]*\])*)\s*[^。！？!?\n\]]*(?:伝える|話す|選ぶ|添える|触れる|合いそう)。\s*")
+PLAN = re.compile(r"^((?:\s*\[[^\]]*\])*)\s*[^。！？!?\n\]]*(?:伝える|話す|選ぶ|選ぶね|(?:話|話題|ニュース)にする[よね]?|添える|触れる|合いそう)。\s*")
 # 予告かを見分けるために、最初の文を残しておく長さ。api は 50 文字を超えると読点でも区切って音声にするので、それより短くする。
 PLAN_CHARS = 40
 # 会話でも、ツールを使う前に、手順を「まず現在の登録を確認せず、解除するために登録します。」と書くことがある（2026-12-25 の再生で、頼みへの
@@ -352,8 +352,24 @@ STEPS = re.compile(r"^((?:\s*\[[^\]]*\])*)\s*[^。！？!?\n\]「]*現在の登�
 ACCEPTED_AGAIN = re.compile(r"^((?:\s*\[[^\]]*\])*)\s*(?:(?:わかった|わかりました|承知しました|かしこまりました|了解しました|了解|うん|はい|オッケー|OK)(?:よ|ね|だよ)?[、。！]\s*)+")
 
 # 敬語で終わる文。例として引用した敬語は数えない。
-POLITE = re.compile(r"(?:です|ます|ました|ません|でした|でしょう)(?:か|ね|よ)*[。！？!?]")
+POLITE = re.compile(r"(?:です|ます|ました|ません|でした|でしょう|ください)(?:か|ね|よ)*\Z")
 QUOTED = re.compile(r"「[^」]*」")
+
+
+# 敬語で話すよう頼む発言。
+ASKS_POLITE = re.compile(r"敬語|丁寧|ていねい|です.?ます")
+
+
+def polite_replies(before: int, asked: str, said: str) -> int:
+    """敬語の返事が、いくつ続いているか。敬語を頼まれたあとは、2 つ続いたものと数える。
+
+    敬語の返事が 1 つあるだけで敬語の会話とみなすと、駅のアナウンスやニュースのまねをした直後の頼みに、「わかりました。」と話す
+    （2026-12-25 のレビューで 6 件中 4 件）。全部の文が敬語のまねもあるので、返事の文だけでは見分けられない。
+    """
+    sentences = [text for text in re.split(r"[。！？!?\n]+", CONTROL_TAG.sub("", QUOTED.sub("", said))) if text.strip()]
+    if not sentences or not all(POLITE.search(text.strip()) for text in (sentences[0], sentences[-1])):
+        return 0
+    return 2 if ASKS_POLITE.search(asked) else before + 1
 
 
 class WithoutMarkup:
@@ -403,7 +419,7 @@ class WithoutMarkup:
 
 # 記憶を始めから渡すと、「ちょっと眠い」に好きな飲み物を勧めるように、関係の無い返事に持ち出す（2026-12-25 のレビューで、記憶が多いとき 92 件中
 # 約 20 件）。記憶の説明（MEMORY_INSTRUCTIONS）の「関係があるときだけ使う」では足りず、本文のすぐあとに書くと減る。
-MEMORY_USE = "（覚えていることは、ここまで。利用者がそれについて話したか、聞いたか、おすすめを求めたときと、答えるのに要るとき（天気を聞かれたときの、住んでいる場所など）だけ使う。「眠い」「暗いな」のようなひとことには、その言葉だけに答え、覚えている好きな物を勧めたり、趣味、予定、仕事、家族の話を持ち出したりしない。）"
+MEMORY_USE = "（覚えていることは、ここまで。利用者がそれについて話したか、聞いたか、おすすめを求めたときと、答えるのに要るとき（天気を聞かれたときの、住んでいる場所など）だけ使う。「眠い」「暗いな」のようなひとことには、その言葉だけに答え、覚えている好きな物を勧めたり、趣味、予定、仕事、家族の話を持ち出したりしない。相手の言葉を言い換えるだけで終わらせず、だれにでも言える感想か、すぐできることを 1 つ足す。）"
 
 
 def loaded_memory(use: str = "") -> str:
@@ -591,8 +607,8 @@ class Conversations:
         self.running: Running | None = None
         # 圧縮を待つ間と、圧縮している間だけ入る。やめさせるときに立てる。
         self.compacting: asyncio.Event | None = None
-        # 直前の返事が敬語だったか。頼まれて敬語で話している間に、relay が「わかった。」と話すと、口調が合わない。
-        self.polite = False
+        # 敬語の返事が続いている数。頼まれて敬語で話している間に、relay が「わかった。」と話すと、口調が合わない。
+        self.polite_replies = 0
 
     def start(self, conversation: str) -> tuple[Running, Running | None]:
         """要求を生成中として登録し、同じ会話でまだ終わっていない前の要求を返す。"""
@@ -790,6 +806,7 @@ async def answer(system: str, prompt: str, model: str, conversation: str | None 
         if aside:
             client, retry = await aside_pool.take(system, model), False
         elif conversation:
+            wishes.said = prompt
             client, retry = await conversations.take(conversation, system, model, previous)
         else:
             client, retry = await connect(system, model), False
@@ -853,7 +870,7 @@ async def answer(system: str, prompt: str, model: str, conversation: str | None 
                             # 引数の無い呼び出しは、いまの登録を聞かれたときの確認なので、「わかった」とは答えない。
                             accepting, answered = False, True
                             markup.watch_opening(ACCEPTED_AGAIN)
-                            yield wishes.ACCEPTED_POLITELY if conversations.polite else wishes.ACCEPTED
+                            yield wishes.ACCEPTED_POLITELY if conversations.polite_replies >= 2 else wishes.ACCEPTED
                         elif (event.get("type") == "content_block_start" and not researching
                               and event["content_block"].get("type") in ("tool_use", "server_tool_use")):
                             # 文を挟まずに続けて使うツールは、1 回の調査として 1 回だけ知らせる。
@@ -906,7 +923,7 @@ async def answer(system: str, prompt: str, model: str, conversation: str | None 
                 discard(closing)
         elif conversation and completed:
             mark(session, conversation)
-            conversations.polite = bool(POLITE.search(QUOTED.sub("", said)))
+            conversations.polite_replies = polite_replies(conversations.polite_replies, prompt, said)
             # 後の要求に引き継いだプロセスは、すぐに使われるので圧縮しない。
             if context > COMPACT_TOKENS and session and not running.handed:
                 logger.info("conversation: compacts the context (%d tokens)", context)
