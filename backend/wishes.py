@@ -10,6 +10,7 @@ import re
 import tempfile
 import threading
 import unicodedata
+from calendar import monthrange
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -194,6 +195,9 @@ def meant(text: str, after: datetime, now: datetime) -> datetime:
         at -= timedelta(days=1)
     elif isinstance(day, tuple):
         month = day[0] or now.month + (day[1] < now.day)
+        # 2 月 1 日に言う「30 日」は、3 月 30 日である。
+        while not day[0] and monthrange(now.year + (month > 12), (month - 1) % 12 + 1)[1] < day[1] <= 31:
+            month += 1
         at = at.replace(year=now.year + (month > 12 or month < now.month), month=(month - 1) % 12 + 1, day=day[1])
     else:
         # 7 からの番号は、来週の曜日である。
@@ -383,6 +387,17 @@ def times_note(heard: str, now: datetime) -> str:
 
 
 def clock_note() -> str:
+    """頼みの時刻を計算して添える文。計算できなければ、何も添えない。"""
+    try:
+        return computed_note()
+    except Exception as e:
+        # 添える文が無くても Claude は登録できるので、2 月に「31 日の 8 時から寝てなくて」と言われた ValueError で、返事を止めない。例外の文には
+        # 発言が入るので、ログに出さない。
+        logger.error("wishes: failed to compute the times in a request (%s)", type(e).__name__)
+        return ""
+
+
+def computed_note() -> str:
     """「10 時まで」のように、時刻だけを言う頼みに添える、登録される時刻。
 
     添えないと、「明日は早起きだから、10 時まで」を、明日の朝の 10 時のことだと考える。「明日」が時刻に付いていないことも事実として添えると、
