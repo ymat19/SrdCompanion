@@ -278,7 +278,7 @@ API のエラーで答え直さない理由は、次のとおりである。
 
 ### Web を調べる（Item 63）
 
-relay は、Claude Code に、relay の search.py で実装した検索のツール web_search を渡す（compose.yaml の RELAY_RESEARCH=free）。web_search は、Exa と Parallel の MCP サーバーを、API キーを付けずに使う。先に Exa で調べ、上限のエラーが返るか 4 秒で応答しなければ、Parallel で調べる。両方とも使えないときだけ、Claude Code の WebSearch で調べる。この方式を採用した理由と実測値は、下の「費用のかからない検索」に書いている。RELAY_RESEARCH を websearch にすると、WebSearch だけで調べる。空にすると、Web を調べない。
+relay は、Claude Code に、relay の search.py で実装した検索のツール web_search を渡す（compose.yaml の RELAY_RESEARCH=free）。web_search は、Exa と Parallel の MCP サーバーを、API キーを付けずに使う。先に Exa で調べ、上限のエラーが返るか 3 秒で応答しなければ、Parallel で調べる。両方とも使えないときだけ、Claude Code の WebSearch で調べる。この方式を採用した理由と実測値は、下の「費用のかからない検索」に書いている。RELAY_RESEARCH を websearch にすると、WebSearch だけで調べる。空にすると、Web を調べない。
 
 アプリが調査中かを知れるよう、relay は、Claude Code がツールを使い始めたら、OpenAI の function calling と同じく、`web_research` の tool_calls で応答を終える。Claude Code の返答の generator は、閉じずに残しておく。api（server.py）は、AIAvatarKit の `llm.tool` で `web_research` を登録している。AIAvatarKit は、tool_call のイベントを /chat の SSE でアプリに送り（ChatdollKit の AIAvatarKitService.HandleToolCall で受け取れる）、`web_research` を実行して、結果を足した messages で relay に続きを求める。relay は、最後のメッセージが tool の結果なら、残しておいた返答の続きを流す。tool_call の前の文（「ちょっと調べてみるね」）は、調べ終わるのを待たずにアプリに届く。
 

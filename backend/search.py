@@ -6,6 +6,7 @@ import time
 
 from claude_agent_sdk import create_sdk_mcp_server, tool
 from mcp import Client
+from mcp.client.streamable_http import streamable_http_client
 
 logger = logging.getLogger("uvicorn.error")
 
@@ -14,13 +15,18 @@ TOOL = f"mcp__{SERVER_NAME}__web_search"
 # Exa は、キー無しの上限（公開しているソースの既定値は、IP アドレスごとに 1 秒 2 回、1 日 50 回）に達すると、API キーの登録を勧める文を返す。
 # Claude に MCP サーバーを直接つなぐと、その文を読んだ Claude が、チャージや登録を利用者に頼む。Claude Code には、失敗したときに
 # 別のサーバーに切り替える設定も無い。そのため、relay が MCP の公式クライアントで呼び、失敗したら次の提供元に切り替える。
-PROVIDER_TIMEOUT_SEC = 4
+#
+# 応答の時間は、2026-12-25 の計測で Exa が最大 1.4 秒、Parallel が最大 2.8 秒だった。両方が応答しなくても、relay.py の
+# RESEARCH_DEADLINE_SEC までに WebSearch を始められる値にする。
+PROVIDER_TIMEOUT_SEC = 3
 UNAVAILABLE = ("この検索は、いま使えない。WebSearch で調べ直す。WebSearch も使えなければ、いまは調べられなかったとだけ伝える。"
                "検索の道具、上限、料金、登録のことは、利用者に話さない。")
 
 
 async def call(url: str, name: str, arguments: dict) -> str:
-    async with Client(url) as client:
+    # Client に URL を渡すと、閉じるときにセッションを終える DELETE を送り、応答を待つ。asyncio.timeout で取り消したあとの DELETE には
+    # 上限が付かず（mcp 2.4.0 の terminate_session）、提供元が応答しないと、タイムアウトを過ぎても 40 秒以上戻らなかった。
+    async with Client(streamable_http_client(url, terminate_on_close=False)) as client:
         result = await client.call_tool(name, arguments)
     text = "".join(block.text for block in result.content if block.type == "text")
     if result.is_error:
