@@ -19,31 +19,36 @@ JST = timezone(timedelta(hours=9))
 # 材料を取得するときの User-Agent。Wikimedia は、httpx の既定の User-Agent を 403 で断る。
 USER_AGENT = "companion-backend/1.0"
 WIKIPEDIA_API = "https://ja.wikipedia.org/w/api.php"
-# 記念日が多い日に、プロンプトが長くなりすぎないようにする上限。
-DAY_MAX_CHARS = 6000
-ARTICLE_MAX_CHARS = 3000
+# 1 回に渡す材料の上限。話すのは 1 つの事実だけなので、多くは渡さず、毎回違う部分を渡す。
+DAY_MAX_CHARS = 1000
+ARTICLE_MAX_CHARS = 1000
 # 人が来てからこの秒以内なら、「いま来たところ」として LLM に伝える。
 ARRIVED_WITHIN_SECONDS = 60
 # 一度「おかえり」と言ったら、この間は、席を外して戻るたびに迎えない（2026-12-24 に、22 分間で 4 回迎えていた）。
 WELCOME_INTERVAL = timedelta(hours=1)
 # 同じ話を避けるために LLM に渡す、過去の自発的な発話の範囲。
-PAST_DAYS, PAST_LIMIT = 7, 115
-# 全部を全文で渡すと、合図のたびに会話の文脈が大きくなる。古いものは、何の話だったかが分かる先頭だけを渡す。
-PAST_FULL, PAST_HEAD_CHARS = 15, 60
-TALK_DAYS, TALK_SAMPLES, TALK_MIN_CHARS = 30, 15, 10
+PAST_DAYS, PAST_LIMIT = 7, 25
+# 全部の種類を全文で渡すと 1 万文字になり、使うトークンの半分を占める（2026-12-25）。同じ種類のものだけを、何の話だったかが
+# 分かる長さで渡す。
+PAST_HEAD_CHARS = 45
+# どの話にも付く決まった文。話題が分からなくなるので、先頭を取る前に除く。
+PAST_BOILERPLATE = re.compile(r"おかえり。|さっきまで[^。]*。|、?(?:ちょっと)?(?:調べて|見て)みるね。?")
+TALK_DAYS, TALK_SAMPLES, TALK_MIN_CHARS = 30, 12, 10
 STOCK_INTERVAL_SEC = 30 * 60
+# 発話の種類を残す件数と、合図を受けてから話し終えるまでの最長の時間。アプリは要求を 30 秒で打ち切る。
+LOG_LIMIT, KIND_WINDOW = 300, timedelta(minutes=1)
 
 
 def read(name: str) -> str:
     return (Path(__file__).parent / f"{name}.md").read_text().strip()
 
 
+# 自発的な発話に共通の決まりは、character.md の「自分から話すとき」に書く。合図のたびに渡すと、キャッシュが効かず、使うトークンが増える。
 # 自発的な発話は、返事が要らない内容で完結させる（オーナーの「私に何か問いかけるようなせりふをやめさせろ」。Item 79）。応答を求めてよいのは、
 # 長い間放置されたときの合図（proactive_long.md）だけなので、それ以外の自発的な発話のプロンプトの末尾に付ける。
 SELF_CONTAINED_RULE = "\n" + read("proactive_self_contained")
 # 自発的な発話で、キャラが自分の行動を作り話しないための指示（オーナーの「まるで実態とあってない嘘ばかりついてるんだが」。Item 79）。
 TRUTH_TEMPLATE = "\n" + read("proactive_truth")
-CONTENT_RULE = "\n" + read("proactive_content")
 PAST_TEMPLATE = "\n" + read("proactive_past")
 LONG_TEMPLATE = read("proactive_long")
 STARTUP_TEMPLATE = read("proactive_startup")
@@ -174,13 +179,17 @@ def truth_rule(activity_line: str = "") -> str:
     return TRUTH_TEMPLATE.format(activity_line=activity_line or "いまの気持ちと、話題への感想だけを話してよい。直前まで何をしていたかには、触れない。")
 
 
+def own_facts(activity_line: str = "") -> str:
+    return "\nあなた自身のことで話してよい事実: " + (activity_line or "いまの気持ちと、話題への感想だけ。直前まで何をしていたかには、触れない。")
+
+
 class Past:
     """AIAvatarKit が要求ごとに残す performance_records から読む、利用者の要求と自発的な発話。
 
     会話（Claude Code のセッション）は端末ごとに分かれ、プロセスのメモリーはデプロイで消えるので、どちらも同じ話を避ける根拠にできない。
     """
 
-    def __init__(self, db_path: str, user_id: str, now: datetime) -> None:
+    def __init__(self, db_path: str, user_id: str, now: datetime, kinds: list[tuple[datetime, str]]) -> None:
         since = (now - timedelta(days=TALK_DAYS)).astimezone(timezone.utc)
         connection = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=1)
         try:
@@ -189,7 +198,8 @@ class Past:
                 " WHERE user_id = ? AND created_at >= ? ORDER BY created_at DESC", (user_id, str(since))).fetchall()
         finally:
             connection.close()
-        self.speeches: list[tuple[datetime, str]] = []
+        self.speeches: list[tuple[str, str]] = []  # 種類と、話した文
+        self.welcomed = False
         self.talks: list[str] = []
         self.last_user_at: datetime | None = None
         self.unreplied = 0
@@ -198,20 +208,20 @@ class Past:
             if request.startswith("$proactive"):
                 if self.last_user_at is None and not request.startswith("$proactive_startup"):
                     self.unreplied += 1
-                if response and now - at < timedelta(days=PAST_DAYS) and len(self.speeches) < PAST_LIMIT:
-                    self.speeches.append((at, " ".join(response.split())))
+                if response and now - at < timedelta(days=PAST_DAYS):
+                    # 行は話し終えたあとに書かれるので、その直前に選んだ種類が、その発話の種類である。
+                    kind = next((name for chosen, name in reversed(kinds) if timedelta(0) <= at - chosen < KIND_WINDOW), "")
+                    self.speeches.append((kind, " ".join(response.split())))
+                    self.welcomed = self.welcomed or now - at < WELCOME_INTERVAL and "おかえり" in response
             elif not request.startswith("$") or request.startswith("$touch_"):
                 self.last_user_at = self.last_user_at or at
                 if not request.startswith("$") and len(request) >= TALK_MIN_CHARS:
-                    self.talks.append(f"{at:%m/%d} {request[:200]}")
+                    self.talks.append(f"{at:%m/%d} {request[:80]}")
 
-    def welcomed(self, now: datetime) -> bool:
-        return any(now - at < WELCOME_INTERVAL and "おかえり" in text for at, text in self.speeches)
-
-    def rule(self) -> str:
-        lines = "\n".join(f"- {at:%m/%d %H:%M} {text if i < PAST_FULL or len(text) <= PAST_HEAD_CHARS else text[:PAST_HEAD_CHARS] + '…'}"
-                          for i, (at, text) in enumerate(self.speeches))
-        return PAST_TEMPLATE.format(speeches=lines) if lines else ""
+    def rule(self, kind: str) -> str:
+        """同じ種類の、前に話したこと。種類の分からない、種類を残す前の発話も含める。"""
+        texts = [PAST_BOILERPLATE.sub("", text).strip() for past_kind, text in self.speeches if past_kind in (kind, "")][:PAST_LIMIT]
+        return PAST_TEMPLATE.format(speeches="\n".join(f"- {text[:PAST_HEAD_CHARS]}" for text in texts)) if texts else ""
 
 
 class State:
@@ -231,9 +241,20 @@ class State:
         used = self.used_at(user_id)
         used.pop(name, None)
         used[name] = now.isoformat()  # 選んだ順に並ぶ
+        self.save()
+
+    def save(self) -> None:
         temporary = self.path.with_suffix(".tmp")
         temporary.write_text(json.dumps(self.users, ensure_ascii=False))
         temporary.replace(self.path)
+
+    def log(self, user_id: str, kind: str, now: datetime) -> None:
+        """合図を受けた時刻と、選んだ話の種類。use と違い、1 回ごとに残す。"""
+        self.users[f"log:{user_id}"] = [*self.users.get(f"log:{user_id}", []), [now.isoformat(), kind]][-LOG_LIMIT:]
+        self.save()
+
+    def kinds(self, user_id: str) -> list[tuple[datetime, str]]:
+        return [(datetime.fromisoformat(at), kind) for at, kind in self.users.get(f"log:{user_id}", [])]
 
     def due(self, user_id: str, name: str, interval: timedelta, now: datetime) -> bool:
         used = self.used_at(user_id).get(name)
@@ -251,8 +272,8 @@ async def day_facts(now: datetime) -> str:
     # 本文をテキストで返す prop=extracts は、1 月 1 日の記事でこの節を落とすので、HTML を取得してタグを除く。
     response = await get(WIKIPEDIA_API, action="parse", page=f"{now.month}月{now.day}日", prop="text", disableeditsection="1", format="json", formatversion="2")
     section = re.search(r'<h2 id="記念日・年中行事".*?</h2>(.*?)(?=<h2|\Z)', response.json()["parse"]["text"], re.S).group(1)
-    section = re.sub(r"<style.*?</style>|<sup.*?</sup>|<[^>]+>", "", section, flags=re.S)
-    return re.sub(r"\n\s*", "\n", html.unescape(section)).strip()[:DAY_MAX_CHARS]
+    days = [re.sub(r"<style.*?</style>|<sup.*?</sup>|<[^>]+>", "", day, flags=re.S) for day in section.split("</dl>")]
+    return "\n".join(re.sub(r"\s*\n\s*", ": ", html.unescape(day).strip()) for day in days if day.strip())
 
 
 async def weather_facts(now: datetime) -> str:
@@ -283,12 +304,23 @@ async def headlines(genre: str) -> str:
     return "\n".join(f"- {item.findtext('title')}" for item in items)
 
 
+def some_lines(text: str, limit: int) -> str:
+    """乱数で並べ替えた行を、limit 文字まで。"""
+    lines = text.split("\n")
+    random.shuffle(lines)
+    chosen = ""
+    for line in lines:
+        if not chosen or len(chosen) + len(line) < limit:
+            chosen += f"{line}\n"
+    return chosen.strip()
+
+
 async def article(title: str) -> str:
     """記事の冒頭と、本文から乱数で選んだ一続きの段落。いつも冒頭だけを渡すと、同じ事実ばかりを話す。"""
     response = await get(WIKIPEDIA_API, action="query", prop="extracts", explaintext="1", redirects="1", titles=title, format="json", formatversion="2")
     paragraphs = [line for line in response.json()["query"]["pages"][0]["extract"].split("\n") if len(line) > 40]
     start = random.randrange(1, max(len(paragraphs), 2))
-    return f"「{title}」\n" + "\n".join([paragraphs[0], *paragraphs[start:]])[:ARTICLE_MAX_CHARS]
+    return f"「{title}」\n" + "\n".join([paragraphs[0][:200], *paragraphs[start:]])[:ARTICLE_MAX_CHARS]
 
 
 async def get(url: str, **params: str) -> httpx.Response:
@@ -385,6 +417,8 @@ class Proactive:
             return {"talks": "\n".join(f"- {talk}" for talk in talks)} if talks else None
         source = {"proactive_day": self.stock.day, "proactive_weather": self.stock.weather, "proactive_reminder": self.reminders}[name]
         text = await source(now)
+        if name == "proactive_day":
+            text = some_lines(text, DAY_MAX_CHARS)
         return {"facts": text} if text else None
 
     async def choose(self, names: list[str], user_id: str, past: Past, activity: str, now: datetime) -> tuple[str, dict[str, str]] | None:
@@ -396,11 +430,16 @@ class Proactive:
                     return name, values
         return None
 
+    @staticmethod
+    def owns(prompt: str) -> bool:
+        """prompt() が作った文か。どのテンプレートも、最初の行は埋める値の無い固定の文である。"""
+        return prompt.startswith(tuple(t.split("\n", 1)[0] for t in (LONG_TEMPLATE, STARTUP_TEMPLATE, *TOPIC_TEMPLATES.values())))
+
     async def prompt(self, signal: str, arguments: str, user_id: str) -> str:
         """signal は "$proactive" のあとの部分で、短い間隔は空文字、ほかは "_long" か "_startup"。"""
         now = datetime.now(JST)
-        past = await asyncio.to_thread(Past, self.db_path, user_id, now)
-        welcomed = past.welcomed(now)
+        past = await asyncio.to_thread(Past, self.db_path, user_id, now, self.state.kinds(user_id))
+        welcomed = past.welcomed
         params = {k: int(v) for k, v in re.findall(r"(\w+)=(\d+)", arguments)}
         values = {
             "current_time": describe_time(now),
@@ -412,20 +451,23 @@ class Proactive:
         if signal == "_long":
             plea = self.state.least_recent(user_id, "plea:", PLEAS)
             self.state.use(user_id, f"plea:{plea}", now)
+            self.state.log(user_id, "proactive_long", now)
             logger.info("proactive のプロンプト: proactive_long")
-            return LONG_TEMPLATE.format(**values, unreplied=past.unreplied + 1, plea=plea) + truth_rule() + past.rule()
+            return LONG_TEMPLATE.format(**values, unreplied=past.unreplied + 1, plea=plea) + own_facts() + past.rule("proactive_long")
         if signal == "_startup":
             chosen = await self.choose(["proactive_reminder", "proactive_weather", "proactive_day"], user_id, past, "", now)
+            self.state.log(user_id, chosen[0] if chosen else "proactive_startup", now)
             logger.info("proactive のプロンプト: proactive_startup（%s）", chosen[0] if chosen else "あいさつだけ")
             extra = STARTUP_EXTRAS[chosen[0]].format(**chosen[1]) if chosen else STARTUP_ONLY_GREETING
-            return STARTUP_TEMPLATE.format(**values, extra=extra) + truth_rule() + SELF_CONTAINED_RULE + past.rule()
+            return STARTUP_TEMPLATE.format(**values, extra=extra) + own_facts() + past.rule(chosen[0] if chosen else "proactive_startup")
         # 直前と同じ話題は、ほかの話題の材料がどれも無いときだけ選ぶ。
         last = next((name for name in reversed(self.state.used_at(user_id)) if name in TOPIC_INTERVALS), None)
         names = random.sample(list(TOPIC_INTERVALS), len(TOPIC_INTERVALS))
         names.sort(key=lambda name: name == last)
         name, material = await self.choose(names, user_id, past, activity_of(arguments), now)
+        self.state.log(user_id, name, now)
         # 割合を実機で確認するため、選んだプロンプトの名前だけを出す。会話の文は出さない。
         logger.info("proactive のプロンプト: %s", name)
         # していた行動は、それを話すときだけ渡す。何の日と天気にも渡すと、LLM が 2 つをつなげて「スマートフォンを見ていて知った」
         # のような作り話をする（2026-12-23 に 32 件を生成して確認）。
-        return TOPIC_TEMPLATES[name].format(**values, **material) + truth_rule(material.get("truth", "")) + CONTENT_RULE + SELF_CONTAINED_RULE + past.rule()
+        return TOPIC_TEMPLATES[name].format(**values, **material) + own_facts(material.get("truth", "")) + past.rule(name)

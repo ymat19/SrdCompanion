@@ -198,7 +198,10 @@ llm = ChatGPTService(
 def pass_context_id(params: dict, context_id: str, user_id: str) -> None:
     # relay は、会話を Claude Code のセッション（context_id と同じ ID）に保存し、次の要求で resume する。
     # aiavatar は OpenAI 互換の要求に context_id を入れないので、OpenAI の metadata に入れて渡す。
-    params["metadata"] = {"context_id": context_id}
+    # 自発的な発話の要求は、relay が別のセッションで答える。
+    content = params["messages"][-1].get("content") or ""
+    text = content if isinstance(content, str) else "".join(part.get("text", "") for part in content)
+    params["metadata"] = {"context_id": context_id, **({"aside": "1"} if proactive.owns(text) else {})}
 
 
 @llm.tool({
