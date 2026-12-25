@@ -20,6 +20,8 @@ namespace SrdCompanion
         // 胸と腰の揺れ骨の、元の向きからの角度（度）の上限。胸は、交差した腕に押されると 7〜10 cm 動いて、キャミソールが伸びる。腰は、踊る速さで
         // 振れて、上着を突き抜ける。
         const float SoftLimit = 18f;
+        // 上着の裾の、元の向きからの角度（度）の上限。回る踊りでは、前の端の列が真横まで振れて、裾の角が突き出す。
+        const float HemLimit = 35f;
 
         [SerializeField] TextAsset profile;
         [SerializeField] AvatarDance dance;
@@ -30,13 +32,15 @@ namespace SrdCompanion
             public Transform Bone;
             // 元の向きと、共通の親から測った、骨の親の元の向き。
             public Quaternion Rest, Parent;
-            public Quaternion Swing;
+            public Quaternion Swing, Before;
         }
 
         // 上着の裾かスカート。列を、後ろを挟んで左前から右前へ並べる。上着は前が開いているので、端どうしはつながない。
         sealed class Hem
         {
             public Joint[][] Columns;
+            // 同じ段の骨を、列の並びのまま並べたもの。
+            public Joint[][] Rows;
             // スカートの列はそろえない。そろえると、上げた脚の上の布が下がり、脚が布を突き抜ける。
             public bool Even;
             public SkinnedMeshRenderer[] Cloths;
@@ -78,7 +82,7 @@ namespace SrdCompanion
             }).ToArray();
             var cloths = avatar.GetComponentsInChildren<SkinnedMeshRenderer>(true).Where(r => garment.meshes.Contains(r.name)).ToArray();
             Debug.Log($"[DanceCloth] 裾の列 {string.Join("、", columns.Select(c => $"{c[0].Bone.name} {c.Length}"))}");
-            return new Hem { Columns = columns, Even = even, Cloths = cloths };
+            return new Hem { Columns = columns, Rows = Enumerable.Range(0, columns.Max(c => c.Length)).Select(level => columns.Where(c => c.Length > level).Select(c => c[level]).ToArray()).ToArray(), Even = even, Cloths = cloths };
         }
 
         void LateUpdate()
@@ -86,45 +90,52 @@ namespace SrdCompanion
             if (!dance.Moving) return;
             foreach (var (bone, rest) in soft)
             {
-                var angle = Quaternion.Angle(rest, bone.localRotation);
-                if (angle < 0.1f) continue;
-                var limited = SoftLimit * (1f - Mathf.Exp(-angle / SoftLimit));
-                bone.localRotation = Quaternion.Slerp(bone.localRotation, Quaternion.Slerp(rest, bone.localRotation, limited / angle), dance.Share);
+                bone.localRotation = Quaternion.Slerp(bone.localRotation, Limit(rest, bone.localRotation, SoftLimit), dance.Share);
             }
             Physics.SyncTransforms();
             foreach (var hem in hems)
             {
-                if (!hem.Cloths.Any(c => c.enabled && c.gameObject.activeInHierarchy)) continue;
+                if (!Worn(hem.Cloths)) continue;
                 for (var round = 0; round < Rounds; round++)
                 {
-                    if (hem.Even) Even(hem.Columns);
+                    if (hem.Even) Even(hem.Rows);
                     KeepOutOfBody(hem.Columns);
                 }
             }
         }
 
-        void Even(Joint[][] columns)
+        // rest からの角度を、limit に近づくように縮める。
+        static Quaternion Limit(Quaternion rest, Quaternion rotation, float limit)
         {
-            foreach (var column in columns)
-            foreach (var joint in column)
-                joint.Swing = joint.Parent * joint.Bone.localRotation * Quaternion.Inverse(joint.Rest) * Quaternion.Inverse(joint.Parent);
-            for (var level = 0; level < columns.Max(c => c.Length); level++)
+            var angle = Quaternion.Angle(rest, rotation);
+            return angle < 0.1f ? rotation : Quaternion.Slerp(rest, rotation, limit * (1f - Mathf.Exp(-angle / limit)) / angle);
+        }
+
+        static bool Worn(SkinnedMeshRenderer[] cloths)
+        {
+            foreach (var cloth in cloths)
+                if (cloth.enabled && cloth.gameObject.activeInHierarchy) return true;
+            return false;
+        }
+
+        void Even(Joint[][] rows)
+        {
+            foreach (var row in rows)
             {
-                var row = columns.Where(c => c.Length > level).Select(c => c[level]).ToArray();
-                var swings = row.Select(j => j.Swing).ToArray();
+                foreach (var joint in row)
+                    joint.Swing = Limit(Quaternion.identity, joint.Parent * joint.Bone.localRotation * Quaternion.Inverse(joint.Rest) * Quaternion.Inverse(joint.Parent), HemLimit);
                 for (var pass = 0; pass < Passes; pass++)
                 {
-                    var before = swings.ToArray();
+                    foreach (var joint in row) joint.Before = joint.Swing;
                     for (var i = 0; i < row.Length; i++)
                     {
-                        var around = Quaternion.Slerp(before[Mathf.Max(0, i - 1)], before[Mathf.Min(row.Length - 1, i + 1)], 0.5f);
-                        swings[i] = Quaternion.Slerp(before[i], around, 0.5f);
+                        var around = Quaternion.Slerp(row[Mathf.Max(0, i - 1)].Before, row[Mathf.Min(row.Length - 1, i + 1)].Before, 0.5f);
+                        row[i].Swing = Quaternion.Slerp(row[i].Before, around, 0.5f);
                     }
                 }
-                for (var i = 0; i < row.Length; i++)
+                foreach (var joint in row)
                 {
-                    var joint = row[i];
-                    var even = Quaternion.Inverse(joint.Parent) * swings[i] * joint.Parent * joint.Rest;
+                    var even = Quaternion.Inverse(joint.Parent) * joint.Swing * joint.Parent * joint.Rest;
                     joint.Bone.localRotation = Quaternion.Slerp(joint.Bone.localRotation, even, dance.Share);
                 }
             }

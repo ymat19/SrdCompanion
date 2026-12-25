@@ -83,7 +83,7 @@ namespace SrdCompanion
         const float HemDrag = 1f;
         const string StopTag = "dance_stop";
 
-        // 踊りをやめる言葉。「仕事をやめて」「電車が止まって」のように、別の物事の話では止めないよう、前に来る言葉を限る。
+        // 踊りをやめる言葉。「仕事をやめて」「電車が止まって」のように、別の物事をやめる話では止めないよう、前に来る言葉を限る。
         // 一致しない言い方では、返答のタグ（dance_stop）で止まる。
         const string Dancing = "(?:(?:踊り|おどり|ダンス|曲|歌|音楽|それ|これ|(?:踊る|おどる|歌う|うたう|動く)の)(?:を|は|も)?)";
         // 言い切りの形。「やめて」だけで命令になるので、別の物事を示す助詞が直前に無ければ止める。
@@ -141,6 +141,7 @@ namespace SrdCompanion
         // 返答の声が鳴り始めてから、返答が終わるまで。
         bool replying;
         string face;
+        float[] mouthShape;
         PlayableGraph graph;
         AnimationPlayableOutput output;
         AnimationMixerPlayable mixer;
@@ -156,7 +157,16 @@ namespace SrdCompanion
         // 待機の姿勢に対する、踊る姿勢の割合。
         public float Share => playing != null ? output.GetWeight() : 0f;
         // 曲の、紙吹雪を降らせる区間か。
-        public bool Celebrating => playing != null && playing.confetti.Any(c => time >= c.from && time < c.to);
+        public bool Celebrating
+        {
+            get
+            {
+                if (playing == null) return false;
+                foreach (var span in playing.confetti)
+                    if (time >= span.from && time < span.to) return true;
+                return false;
+            }
+        }
         public Song Current => requested ?? playing;
         public IEnumerable<string> Tags => songs.Select(s => s.tag).Append(StopTag);
 
@@ -183,6 +193,7 @@ namespace SrdCompanion
         {
             animator = avatar.GetComponent<Animator>();
             hips = animator.GetBoneTransform(HumanBodyBones.Hips);
+            mouthShape = new float[mouthCurves.Length];
             legs = new[] { HumanBodyBones.LeftUpperLeg, HumanBodyBones.LeftLowerLeg, HumanBodyBones.LeftFoot, HumanBodyBones.RightUpperLeg, HumanBodyBones.RightLowerLeg, HumanBodyBones.RightFoot }
                 .Select(animator.GetBoneTransform).ToArray();
             legShown = legs.Select(l => l.localRotation).ToArray();
@@ -300,7 +311,8 @@ namespace SrdCompanion
                 return;
             }
             if (stopping) ambience.StopSong();
-            var index = Array.FindLastIndex(playing.sections, s => time >= s.song);
+            var index = playing.sections.Length - 1;
+            while (index >= 0 && time < playing.sections[index].song) index--;
             var section = playing.sections[Mathf.Max(0, index)];
             var blend = index > 0 ? Mathf.Clamp01((time - section.song) / SectionBlend) : 1f;
             Place(0, section, blend);
@@ -310,7 +322,8 @@ namespace SrdCompanion
             // 返答の声が鳴り始めてから返答が終わるまでは、文の間も、返答の口の形だけにする。
             replying = speechController.AudioSource.isPlaying || replying && Speaking;
             UpdateFace();
-            mouth.SetSong(replying ? null : mouthCurves.Select(c => c.Evaluate(at) * weight).ToArray());
+            for (var i = 0; i < mouthShape.Length; i++) mouthShape[i] = mouthCurves[i].Evaluate(at) * weight;
+            mouth.SetSong(replying ? null : mouthShape);
         }
 
         // 曲に合わせた表情。返答の間は、返答の表情に任せ、終わったら戻す。
@@ -321,7 +334,9 @@ namespace SrdCompanion
                 face = null;
                 return;
             }
-            var next = playing.faces.LastOrDefault(f => time >= f.song)?.name ?? playing.faces[0].name;
+            var index = playing.faces.Length - 1;
+            while (index > 0 && time < playing.faces[index].song) index--;
+            var next = playing.faces[index].name;
             if (next == face) return;
             face = next;
             modelController.FaceController.SetFace(new List<FaceExpression> { new(face, float.MaxValue, string.Empty) });
