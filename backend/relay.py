@@ -320,9 +320,9 @@ ASIDE_INSTRUCTIONS = (Path(__file__).parent / "character_aside.md").read_text().
 #
 # Claude は、返答の最後に、ツールの呼び出しの閉じタグ（</parameter>）や </br> を書くことがある（2026-12-25 の計測では、transcript の
 # 文そのものに入っていた。ポモドーロの開始の質問に答えて todo_start を使ったあとの返答で 25 件中 2 件、本番の返答で約 640 件中 1 件）。
-# 引用符のあとか、助詞の前にあるものは、そのタグについての返事なので残す。
+# 混ざるのは、文の終わりか行の先頭だけである。「改行には </br> タグを使うよ」のように、文の途中にあるものは、そのタグについての返事なので残す。
 TOOL_TAG = r"(?:antml:)?(?:parameter|invoke|function_calls|function_results?)"
-MARKUP = re.compile(rf"""(?<![「『`"'])(?:</?{TOOL_TAG}(?:\s[^<>]{{0,200}})?>|</br>)(?![ \t]*[はがをもとのにでっ、，」』`"'])""")
+MARKUP = re.compile(rf"""(?:(?<=[。！？!?\n\]>…♪〜])|(?<=[。！？!?\]][ \t]))(?:</?{TOOL_TAG}(?:\s[^<>]{{0,200}})?>|</br>)(?![ \t]*[はがをもとのにでっ、，」』`"'])""")
 UNCLOSED_MARKUP = re.compile(rf"""(?<![「『`"'])</?{TOOL_TAG}(?:\s[^<>]*)?\Z""")
 # WebSearch の結果には、最後に「Sources:」で出典を並べる指示が付く。character.md で断っても、「Sources: 出典は省くね」のように書くことが
 # ある（2026-12-25 の再生で、約 200 件に 1 件）。調べたあとの、行の先頭にあるものだけを、返事の終わりまで除く。
@@ -351,25 +351,51 @@ STEPS = re.compile(r"^((?:\s*\[[^\]]*\])*)\s*[^。！？!?\n\]「]*現在の登�
 # relay が「わかった。」と話したあとの文の、同じ返事。「もう聞こえている」と伝えても、23 件に 10 件ほど残る（2026-12-25 の再生）。
 ACCEPTED_AGAIN = re.compile(r"^((?:\s*\[[^\]]*\])*)\s*(?:(?:わかった|わかりました|承知しました|かしこまりました|了解しました|了解|うん|はい|オッケー|OK)(?:よ|ね|だよ)?[、。！]\s*)+")
 
-# 敬語で終わる文。例として引用した敬語は数えない。
-POLITE = re.compile(r"(?:です|ます|ました|ません|でした|でしょう|ください)(?:か|ね|よ)*\Z")
+# 敬語で終わる文と、敬語でない口調で終わる文。「お疲れさま」「1、2、3」のように、どちらでもない文もある。引用した敬語は数えない。
+POLITE = re.compile(r"(?:です|ます|ました|ません|ませ|でした|でしょう|ましょう|ください)(?:か|ね|よ)*\Z")
+POLITE_WORD = re.compile(r"です|ます|ました|ませ|でした|でしょう|ましょう|ください")
+PLAIN = re.compile(r"(?:だ|よ|ね|な|の|さ|かな|っけ)\Z")
 QUOTED = re.compile(r"「[^」]*」")
+# 敬語で話すよう頼む発言。「敬語でメールを書いて」「『行く』を敬語で言うと」は、話し方の頼みではない。
+ASKS_POLITE = re.compile(r"\A(?!.*(?:書|文面|文章|メール|返信|言うと|言ったら|言い方|言い換え|直して|何て|まね)).*"
+                         r"(?:(?:敬語|丁寧語|です.?ます調?|丁寧な(?:言葉|言葉づかい|口調|話し方))(?:で(?:、|これから|ずっと|も)*(?:お?話|おはな|はな|しゃべ|喋|お願|おねが|答え|接し|いて|くれ|[。！!]|\Z)|に(?:して|なって|変え|切り替え|戻)|を?使って|がいい)|丁寧に(?:話して|しゃべって|喋って))", re.S)
+ASKS_PLAIN = re.compile(r"(?:敬語|丁寧語|です.?ます調?).{0,8}(?:やめ|なし|無し|いらない|要らない|じゃな|でなくて|使わな|禁止)|[タた]メ口|ため口|くだけた|(?:普通|ふつう|いつも).{0,6}(?:話して(?!くれ[てた])|しゃべって|喋って|話し方|口調)")
 
 
-# 敬語で話すよう頼む発言。
-ASKS_POLITE = re.compile(r"敬語|丁寧|ていねい|です.?ます")
+class Manner:
+    """返事の口調。頼まれて敬語で話している間に、relay が「わかった。」と話すと、口調が合わない。
 
-
-def polite_replies(before: int, asked: str, said: str) -> int:
-    """敬語の返事が、いくつ続いているか。敬語を頼まれたあとは、2 つ続いたものと数える。
-
-    敬語の返事が 1 つあるだけで敬語の会話とみなすと、駅のアナウンスやニュースのまねをした直後の頼みに、「わかりました。」と話す
-    （2026-12-25 のレビューで 6 件中 4 件）。全部の文が敬語のまねもあるので、返事の文だけでは見分けられない。
+    敬語の返事が 1 つあるだけで敬語の会話とみなすと、駅のアナウンスのまねをした直後の頼みに「わかりました。」と話す（2026-12-25 の
+    レビューで 6 件中 4 件）。敬語の返事が続くことだけを見ると、敬語を頼まれた会話でも、「おかえりなさいませ。」のような返事の
+    あとの頼みに「わかった。」と話す（同じく 16 件中 5 件）。そのため、敬語を頼まれたことを、やめる頼みがあるまで覚えておく。
     """
-    sentences = [text for text in re.split(r"[。！？!?\n]+", CONTROL_TAG.sub("", QUOTED.sub("", said))) if text.strip()]
-    if not sentences or not all(POLITE.search(text.strip()) for text in (sentences[0], sentences[-1])):
-        return 0
-    return 2 if ASKS_POLITE.search(asked) else before + 1
+
+    def __init__(self) -> None:
+        self.conversation: str | None = None
+        self.asked = False
+        self.replies = 0  # 敬語の返事が続いている数。ほかの言い方で頼まれたときに使う。
+
+    @property
+    def polite(self) -> bool:
+        return self.asked or self.replies >= 2
+
+    def heard(self, conversation: str, prompt: str) -> None:
+        if conversation != self.conversation:
+            # 前の会話の口調は、新しい会話の Claude には伝わらない。伝わるのは、記憶に残した頼みだけである。
+            self.conversation, self.replies = conversation, 0
+            self.asked = any(ASKS_POLITE.search(line) and not ASKS_PLAIN.search(line) for line in loaded_memory().splitlines())
+        if ASKS_PLAIN.search(prompt):
+            self.asked, self.replies = False, 0
+        elif ASKS_POLITE.search(prompt):
+            self.asked = True
+
+    def spoke(self, said: str) -> None:
+        sentences = [text.strip() for text in re.split(r"[。！？!?\n]+", CONTROL_TAG.sub("", QUOTED.sub("", said))) if text.strip()]
+        polite = [bool(POLITE.search(text)) for text in sentences]
+        self.replies = self.replies + 1 if polite and polite[0] and polite[-1] else 0
+        # 敬語の文が無く、敬語でない口調で話したなら、Claude は、もう敬語で話していない。
+        if not any(POLITE_WORD.search(text) for text in sentences) and any(PLAIN.search(text) for text in sentences):
+            self.asked = False
 
 
 class WithoutMarkup:
@@ -377,7 +403,7 @@ class WithoutMarkup:
 
     def __init__(self, aside: bool = False):
         self.aside = aside
-        self.before, self.held = "\n", ""  # before は、最後に渡した文字。引用符のあとか、行の先頭かを見分ける。
+        self.before, self.held = "\n", ""  # before は、最後に渡した 2 文字。文の終わりか、行の先頭かを見分ける。
         self.ended = False  # 話さない部分に入ったか
         self.searched = False  # この返答で調べたか
         self.watch_opening(PLAN if aside else STEPS)
@@ -396,7 +422,7 @@ class WithoutMarkup:
             self.held = partial.group() if partial else ""
             text = text[:len(text) - len(self.held)]
         text = MARKUP.sub("", text)[len(self.before):]
-        self.before = text[-1:] or self.before
+        self.before = (self.before + text)[-2:]
         return self.without_opening(text)
 
     def flush(self) -> str:
@@ -607,8 +633,7 @@ class Conversations:
         self.running: Running | None = None
         # 圧縮を待つ間と、圧縮している間だけ入る。やめさせるときに立てる。
         self.compacting: asyncio.Event | None = None
-        # 敬語の返事が続いている数。頼まれて敬語で話している間に、relay が「わかった。」と話すと、口調が合わない。
-        self.polite_replies = 0
+        self.manner = Manner()
 
     def start(self, conversation: str) -> tuple[Running, Running | None]:
         """要求を生成中として登録し、同じ会話でまだ終わっていない前の要求を返す。"""
@@ -807,6 +832,7 @@ async def answer(system: str, prompt: str, model: str, conversation: str | None 
             client, retry = await aside_pool.take(system, model), False
         elif conversation:
             wishes.said = prompt
+            conversations.manner.heard(conversation, prompt)
             client, retry = await conversations.take(conversation, system, model, previous)
         else:
             client, retry = await connect(system, model), False
@@ -870,7 +896,7 @@ async def answer(system: str, prompt: str, model: str, conversation: str | None 
                             # 引数の無い呼び出しは、いまの登録を聞かれたときの確認なので、「わかった」とは答えない。
                             accepting, answered = False, True
                             markup.watch_opening(ACCEPTED_AGAIN)
-                            yield wishes.ACCEPTED_POLITELY if conversations.polite_replies >= 2 else wishes.ACCEPTED
+                            yield wishes.ACCEPTED_POLITELY if conversations.manner.polite else wishes.ACCEPTED
                         elif (event.get("type") == "content_block_start" and not researching
                               and event["content_block"].get("type") in ("tool_use", "server_tool_use")):
                             # 文を挟まずに続けて使うツールは、1 回の調査として 1 回だけ知らせる。
@@ -923,7 +949,7 @@ async def answer(system: str, prompt: str, model: str, conversation: str | None 
                 discard(closing)
         elif conversation and completed:
             mark(session, conversation)
-            conversations.polite_replies = polite_replies(conversations.polite_replies, prompt, said)
+            conversations.manner.spoke(said)
             # 後の要求に引き継いだプロセスは、すぐに使われるので圧縮しない。
             if context > COMPACT_TOKENS and session and not running.handed:
                 logger.info("conversation: compacts the context (%d tokens)", context)
