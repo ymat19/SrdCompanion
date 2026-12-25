@@ -179,31 +179,52 @@ def sentry(path, *fields):
     return json.loads(run(*command, timeout=12, env={**os.environ, "SENTRY_NO_CACHE": "1"}))
 
 
+def unsearchable():
+    """(分の始まり（Unix 時刻）, その分以降に受け付けて、検索に無いログの件数)。"""
+    def events(*fields):
+        answer = sentry("organizations/tmp-on/events/", "dataset=logs", f"statsPeriod={PERIOD.days}d", "sampling=HIGHEST_ACCURACY", *fields)
+        if answer["meta"].get("dataScanned") != "full" or not answer["data"]:
+            raise RuntimeError("Sentry から、アプリのログの受信時刻と行数を読めない")
+        return answer["data"][0]
+
+    received = "tags[sentry._internal.received_at,number]"
+    newest = events("field=project.id", f"field=max({received})", "query=project:srdcompanion-app")
+    # 最後の行と同じ分にも、検索に無いログがありうるので、この分から数えて、検索に出ている行を引く。
+    start = int(newest[f"max({received})"]) // 60 * 60
+    # 受け付けてから 10 分以内のログは、まだ書き込み中でありうるので数えない。
+    end = (int(time.time()) - INGESTION_LIMIT_SECONDS) // 60 * 60
+    if start >= end:
+        return start, 0
+    found = events("field=count()", f"query=project:srdcompanion-app {received}:>={start}")["count()"]
+    # stats_v2 は、1 回の応答が約 1,000 区間を超える要求を拒否するので、間は 1 時間の区切りで数える。
+    first_hour, last_hour = -(-start // 3600) * 3600, end // 3600 * 3600
+    parts = [(start, end, "1m")] if first_hour >= last_hour else [(start, first_hour, "1m"), (first_hour, last_hour, "1h"), (last_hour, end, "1m")]
+    accepted = 0
+    for since, until, interval in parts:
+        if since < until:
+            since, until = (f"{datetime.datetime.fromtimestamp(t, datetime.timezone.utc):%Y-%m-%dT%H:%M:%S}" for t in (since, until))
+            answer = sentry("organizations/tmp-on/stats_v2/", "field=sum(quantity)", "category=log_item", "outcome=accepted", f"interval={interval}",
+                            f"start={since}", f"end={until}", f"project={newest['project.id']}")
+            accepted += sum(sum(g["series"]["sum(quantity)"]) for g in answer["groups"])
+    return start, accepted - found
+
+
 def check_searchable():
     """アプリのログを Sentry が受け付けたのに、検索に出ていなければ、例外を出す。
 
     events の応答の meta.ingestion で判定しないのは、遅れと状態が組織全体で測られ、アプリだけの停滞が出ず、ログが途切れただけでも stalled に
-    なるため（2026-12-25）。受付件数の分は、行の received_at の分と一致した（アプリの 227 分、17,731 行で差が 0）。
+    なるため（2026-12-25）。受付件数の分は、行の received_at の分と一致した（アプリの 2,620 分、222,084 行で差が 0）。
     受付件数を数える前で Sentry が停滞した場合は、検出できない。"""
-    received = "max(tags[sentry._internal.received_at,number])"
-    newest = sentry("organizations/tmp-on/events/", "dataset=logs", "field=project.id", f"field={received}", f"statsPeriod={PERIOD.days}d",
-                    "sampling=HIGHEST_ACCURACY", "query=project:srdcompanion-app")
-    if newest["meta"].get("dataScanned") != "full" or not newest["data"]:
-        raise RuntimeError("Sentry から、検索に出ている最後の行の受信時刻を読めない")
-    # 最後の行と同じ分は数えない。受け付けてから 10 分以内のログも、まだ書き込み中でありうるので数えない。
-    start = (int(newest["data"][0][received]) // 60 + 1) * 60
-    end = (int(time.time()) - INGESTION_LIMIT_SECONDS) // 60 * 60
-    interval = "1m"
-    # stats_v2 は、1 回の応答が約 1,000 区間を超える要求を拒否する。
-    if end - start > 12 * 3600:
-        start, end, interval = -(-start // 3600) * 3600, end // 3600 * 3600, "1h"
-    if start >= end:
-        return
-    since, until = (f"{datetime.datetime.fromtimestamp(t, datetime.timezone.utc):%Y-%m-%dT%H:%M:%S}" for t in (start, end))
-    answer = sentry("organizations/tmp-on/stats_v2/", "field=sum(quantity)", "category=log_item", "outcome=accepted", f"interval={interval}",
-                    f"start={since}", f"end={until}", f"project={newest['data'][0]['project.id']}")
-    if missing := sum(sum(g["series"]["sum(quantity)"]) for g in answer["groups"]):
-        raise RuntimeError(f"Sentry が、新しいログをまだ検索に出していない（{since}（UTC）以降に受け付けた {missing} 件が、検索に無い）")
+    for attempt in range(READS):
+        try:
+            start, missing = unsearchable()
+            break
+        except (RuntimeError, ValueError, KeyError, subprocess.SubprocessError):
+            if attempt == READS - 1:
+                raise
+    if missing > 0:
+        since = datetime.datetime.fromtimestamp(start, datetime.timezone.utc)
+        raise RuntimeError(f"Sentry が、新しいログをまだ検索に出していない（{since:%Y-%m-%d %H:%M}（UTC）以降に受け付けた {missing} 件が、検索に無い）")
 
 
 def fetch(text, since, until):
