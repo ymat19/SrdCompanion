@@ -267,7 +267,7 @@ API のエラーで答え直さない理由は、次のとおりである。
 |---|---|---|
 | システムプロンプト | リクエストの system をそのまま使う | Claude Code の既定のプロンプトを使わず、character.md だけにする |
 | システムプロンプトの保存 | しない（SDK の SystemPromptCustom の snapshot を False。CLI の --system-prompt-snapshot off） | 既定（on）では、CLI は、セッションの最初の要求で送ったシステムプロンプトを transcript に保存し、resume のあとも保存したものを送る。この場合、character.md を変更しても、変更前に始めた会話では Claude に渡らない。ビルド 497 では、relay が f844af2 より前に始めた会話を resume した。research の指示が Claude に渡らず、調べる前の一言には 3 回とも [anim:research] が無かった（Item 64） |
-| ツール | Exa の MCP サーバーの web_search_exa と、Claude Code の WebFetch（RELAY_RESEARCH=exa） | 会話の中で Web を調べる（下の「Web を調べる」）。記憶の読み書きのための Read、Write、Edit、Glob、Grep も渡す（下の「記憶」） |
+| ツール | Claude Code の WebSearch と WebFetch（RELAY_RESEARCH=websearch）。Exa の無料枠が戻る 2027-01-01 までの設定で、通常は Exa の MCP サーバーの web_search_exa と WebFetch（RELAY_RESEARCH=exa）を渡す | 会話の中で Web を調べる（下の「Web を調べる」）。記憶の読み書きのための Read、Write、Edit、Glob、Grep も渡す（下の「記憶」） |
 | 設定ファイル | 読まない（setting_sources=[]、空の作業ディレクトリ） | ホストやローカルマシンの CLAUDE.md や設定を読み込まない |
 | 思考 | 無効 | 有効にすると、最初のトークンが遅れる |
 | 会話の保存 | する（CLAUDE_CONFIG_DIR=/data/claude、作業ディレクトリ RELAY_WORKDIR=/data/workdir。ボリューム sessions） | 次の要求で resume する。transcript の名前は作業ディレクトリから決まるので、再起動しても同じ場所にする |
@@ -443,6 +443,8 @@ docker exec backend-relay-1 python -c 'import httpx; r=httpx.post("https://mcp.e
 - 調べる質問のあとで、Claude Code の transcript（relay のコンテナの /data/claude/projects/）の tool_use の name を数える。mcp__exa__web_search_exa が無く、WebFetch だけになっていれば、Exa を使えていない。transcript には会話の本文が入るので、name だけを出す。
 
 Exa が使えないときは、websearch に戻す。
+
+Exa の無料枠は毎月 10 ドルで、毎月 1 日に戻る（https://exa.ai/docs/admin/billing.md ）。使い切ると、検索が 402 で失敗し、Claude は「利用枠が無いので調べられない」と話す。2026-12-25 に複製の再生で使い切ったため、websearch にしている。本番と同じ API キーで再生するときは、先に残りを確認する。
 
 1. backend/compose.yaml の relay の environment の `RELAY_RESEARCH: exa` を `RELAY_RESEARCH: websearch` に変える。relay.py は変えない（RESEARCH_MODES に websearch を残している）。
 2. main にプッシュする。backend-image.yml がイメージをビルドし、ホストの deploy.sh が、2 分ごとの実行で tree- のイメージを pull して compose を切り替える（[delivery.md](delivery.md)）。
