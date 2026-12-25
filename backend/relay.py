@@ -22,6 +22,7 @@ from pydantic import BaseModel
 import diary
 import reminders
 import search
+import wishes
 import work
 from sentry_setup import init_sentry
 
@@ -59,13 +60,14 @@ MEMORY_STATE = Path(FILES_DIR).parent / "memory-state.json"
 # リマインダー（Item 85）の保存先も、再起動をまたぐボリュームの下に置く。
 reminders.path = Path(FILES_DIR).parent / "reminders.json"
 work.path = Path(FILES_DIR).parent / "work.json"
+wishes.path = Path(FILES_DIR).parent / "wishes.json"
 # 日記の保存先。記憶の整理が書き換えないよう、FILES_DIR の外に置く。
 diary.directory = Path(FILES_DIR).parent / "diary"
 diary.directory.mkdir(exist_ok=True)
 # 自分から話した発話（Asides）の保存先も、同じ場所に置く。
 ASIDES_STATE = Path(FILES_DIR).parent / "asides.json"
 MEMORY_TOOLS = ["Read", "Write", "Edit", "Glob", "Grep", "Bash"]
-LOCAL_TOOLS = [*MEMORY_TOOLS, *reminders.TOOL_NAMES, *work.TOOL_NAMES]
+LOCAL_TOOLS = [*MEMORY_TOOLS, *reminders.TOOL_NAMES, *work.TOOL_NAMES, *wishes.TOOL_NAMES]
 # allowed_tools の path は、// で始めると絶対パスになる（Claude Code の Permissions）。Write は Edit の rule に、Glob と Grep は
 # Read の rule に従う。許可の無いツールは、承認を求める相手がいないので拒否される。
 MEMORY_ALLOWED = [f"Read(/{FILES_DIR}/**)", f"Edit(/{FILES_DIR}/**)", f"Bash(rm {FILES_DIR}/*)"]
@@ -143,7 +145,8 @@ class ChatRequest(BaseModel):
     model: str
     messages: list[dict]
     stream: bool = False
-    # api（server.py）が、aiavatar の会話の context_id を {"context_id": ...} で、自発的な発話の要求なら "aside": "1" も入れる。
+    # api（server.py）が、aiavatar の会話の context_id を {"context_id": ...} で、自発的な発話の要求なら "aside": "1" も、話さない合図なら
+    # "silent": "1" も入れる。
     metadata: dict | None = None
 
 
@@ -249,9 +252,9 @@ def conversation_options(aside: bool) -> dict:
         options["env"] = {**options.get("env", {}), "CLAUDE_CODE_PROMPT_CACHE_TTL": "5m"}
         return options
     options["tools"] = [*options.get("tools", []), *MEMORY_TOOLS]
-    options["allowed_tools"] = [*options.get("allowed_tools", []), *MEMORY_ALLOWED, *DIARY_ALLOWED, *reminders.TOOL_NAMES, *work.TOOL_NAMES]
-    # リマインダー（Item 85）とやることのツールは、Web を調べるかと無関係に、どのモードでも渡す。
-    options["mcp_servers"] = {**options.get("mcp_servers", {}), reminders.SERVER_NAME: reminders.server(), work.SERVER_NAME: work.server()}
+    options["allowed_tools"] = [*options.get("allowed_tools", []), *MEMORY_ALLOWED, *DIARY_ALLOWED, *reminders.TOOL_NAMES, *work.TOOL_NAMES, *wishes.TOOL_NAMES]
+    # リマインダー（Item 85）とやること、自分から話すことへの頼みのツールは、Web を調べるかと無関係に、どのモードでも渡す。
+    options["mcp_servers"] = {**options.get("mcp_servers", {}), reminders.SERVER_NAME: reminders.server(), work.SERVER_NAME: work.server(), wishes.SERVER_NAME: wishes.server()}
     return options
 
 
@@ -869,7 +872,7 @@ def maintenance_prompt(transcripts: str) -> str:
 
 Your personal workspace is {FILES_DIR}, with a memory/ folder. Below are the conversations the user had since the last run (user and assistant text only, long messages cut).
 
-1. Pick up anything worth remembering that isn't saved yet: preferences, facts about the user and the people and things in their life, decisions, corrections, recurring tasks. Skip one-off details and anything already saved. Always save what the user wants from the assistant when it speaks first (topics they don't want, how often, when to stay quiet), except a request that only covers that day, and delete it once they take it back.
+1. Pick up anything worth remembering that isn't saved yet: preferences, facts about the user and the people and things in their life, decisions, corrections, recurring tasks. Skip one-off details and anything already saved. Don't save requests about the assistant speaking first (when to stay quiet, how often, which topics to avoid): the app keeps those with their expiry, and a copy here would outlive it.
 2. Update what changed and delete what's stale or wrong.
 3. Reorganize: merge duplicates, split files that grew too big, rename unclear files, keep the layout easy to grep.
 
@@ -1001,6 +1004,11 @@ app = FastAPI(lifespan=lifespan)
 parked: dict[str, tuple[str, AsyncGenerator]] = {}
 
 
+async def silence():
+    """話さない合図への応答。AIAvatarKit には、フックから要求を取り消す手段が無く、必ず LLM を呼ぶので、話す文の無い応答を返す。"""
+    yield "[face:Neutral]"
+
+
 @app.post("/v1/chat/completions")
 async def chat_completions(request: ChatRequest):
     if not request.stream:
@@ -1019,8 +1027,8 @@ async def chat_completions(request: ChatRequest):
         texts = held[1] if held else None
     else:
         system, prompt = to_prompt(request.messages)
-        aside = bool(conversation and (request.metadata or {}).get("aside"))
-        texts = answer(system, prompt, request.model, conversation, aside)
+        metadata = request.metadata or {}
+        texts = silence() if metadata.get("silent") else answer(system, prompt, request.model, conversation, bool(conversation and metadata.get("aside")))
     completion_id = f"chatcmpl-{uuid.uuid4().hex}"
 
     async def stream():
@@ -1083,6 +1091,11 @@ class Fired(BaseModel):
 @app.post("/reminders/{reminder_id}/fired")
 def post_reminder_fired(reminder_id: str, body: Fired) -> dict:
     return {"recorded": reminders.fired(reminder_id, body.due)}
+
+
+@app.get("/wishes")
+def get_wishes() -> dict:
+    return wishes.view()
 
 
 @app.get("/work")

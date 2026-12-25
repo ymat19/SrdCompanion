@@ -33,8 +33,8 @@ PAST_DAYS, PAST_LIMIT = 7, 25
 PAST_HEAD_CHARS = 45
 # どの話にも付く決まった文。話題が分からなくなるので、先頭を取る前に除く。
 PAST_BOILERPLATE = re.compile(r"おかえり。|さっきまで[^。]*。|、?(?:ちょっと)?(?:調べて|見て)みるね。?")
-# 利用者の発言のうち、すべての合図に付ける範囲。自発的な発話は会話と別のセッションで作るので、渡さないと、「そっとしておいて」と頼まれても
-# 話し続ける。長く残る希望は、1 日ごとの記憶の整理が記憶に残すので、それまでの 2 日分でよい。
+# 利用者の発言のうち、すべての合図に付ける範囲。自発的な発話は会話と別のセッションで作るので、渡さないと、頼まれた呼び方や話し方に
+# ならない。長く残る希望は、1 日ごとの記憶の整理が記憶に残すので、それまでの 2 日分でよい。
 RECENT_HOURS, RECENT_LIMIT, RECENT_CHARS = 48, 20, 60
 TALK_DAYS, TALK_SAMPLES, TALK_MIN_CHARS = 30, 12, 10
 STOCK_INTERVAL_SEC = 30 * 60
@@ -69,6 +69,17 @@ TOPIC_INTERVALS = {
     "proactive_weather": timedelta(hours=6),
 }
 TOPIC_TEMPLATES = {name: read(name) for name in TOPIC_INTERVALS}
+
+# 利用者が断った種類（wishes.py のツールの avoid の語）と、選ばない話題。渡して LLM に判断させると、話せる話題が残っていても黙る。
+AVOIDED_TOPICS = {
+    "豆知識": {"proactive_doing", "proactive_day"},
+    "ニュース": {"proactive_news"},
+    "天気": {"proactive_weather"},
+    "予定": {"proactive_reminder"},
+}
+AVOID_RULE = "\n利用者が、あなたから話さないでほしいと頼んだもの: {avoid}。どの指示よりも優先して、これに当たることは話さない。ほかの内容で話す。"
+# 話さないときに、LLM に渡す文の代わりに返す値。
+SILENT = "$silent"
 
 # アプリの IMERIS.json の activities の id と、LLM に渡す説明。読書は姿勢ごとに id が分かれているので、read にまとめる。
 ACTIVITY_LINES = {
@@ -204,6 +215,7 @@ class Past:
             connection.close()
         self.speeches: list[tuple[str, str]] = []  # 種類と、話した文
         self.welcomed = False
+        self.spoke_at: datetime | None = None  # 最後に自分から話した時刻
         self.talks: list[str] = []
         self.recent: list[str] = []
         self.last_user_at: datetime | None = None
@@ -211,6 +223,8 @@ class Past:
         for created_at, request, response in rows:
             at, request = datetime.fromisoformat(created_at).astimezone(JST), (request or "").strip()
             if request.startswith("$proactive"):
+                if response:
+                    self.spoke_at = self.spoke_at or at
                 if response and self.last_user_at is None and not request.startswith("$proactive_startup"):
                     self.unreplied += 1
                 if response and now - at < timedelta(days=PAST_DAYS):
@@ -225,7 +239,7 @@ class Past:
                 if not request.startswith("$") and len(request) >= TALK_MIN_CHARS:
                     self.talks.append(f"{at:%m/%d} {request[:80]}")
 
-    def requests(self) -> str:
+    def manners(self) -> str:
         return RECENT_TEMPLATE.format(recent="\n".join(self.recent)) if self.recent else ""
 
     def rule(self, kind: str) -> str:
@@ -402,8 +416,9 @@ class Stock:
 
 
 class Proactive:
-    def __init__(self, db_path: str, reminders) -> None:
+    def __init__(self, db_path: str, reminders, wishes) -> None:
         self.db_path = db_path
+        self.wishes = wishes  # 自分から話すことへの利用者の頼みを返す関数
         self.reminders = reminders  # 今日と明日に来るリマインダーを、1 つの文にして返す関数
         self.state = State(Path(db_path).with_name("proactive.json"))
         self.stock = Stock(self.state)
@@ -451,6 +466,15 @@ class Proactive:
         past = await asyncio.to_thread(Past, self.db_path, user_id, now, self.state.kinds(user_id))
         welcomed = past.welcomed
         params = {k: int(v) for k, v in re.findall(r"(\w+)=(\d+)", arguments)}
+        wishes = await self.wishes()
+        quiet, avoid = wishes.get("quiet"), wishes.get("avoid", [])
+        interval = timedelta(minutes=wishes.get("interval_minutes", 0))
+        # 開いた直後のあいさつは、利用者がアプリを開いたことへの返事なので、静かにする頼みがあっても 1 文だけ返す。
+        if signal != "_startup" and (quiet or past.spoke_at and now - past.spoke_at < interval):
+            logger.info("proactive: 利用者の頼みで話さない（%s）", "静かにする" if quiet else "回数")
+            return SILENT
+        closing = past.manners() + (AVOID_RULE.format(avoid="、".join(avoid)) if avoid else "")
+        avoided = set().union(*(AVOIDED_TOPICS.get(word, ()) for word in avoid))
         values = {
             "current_time": describe_time(now),
             "elapsed_line": f"利用者が最後に話したのは {describe_time(past.last_user_at)} で、それから{describe_elapsed(now - past.last_user_at)}が経っている。" if past.last_user_at else "",
@@ -459,25 +483,32 @@ class Proactive:
             "opening": "おかえり。" if params.get("present", ARRIVED_WITHIN_SECONDS) < ARRIVED_WITHIN_SECONDS and not welcomed else "",
         }
         if signal == "_long":
-            plea = self.state.least_recent(user_id, "plea:", PLEAS)
+            words = [*avoid, *(["なぞなぞ"] if "クイズ" in avoid else [])]
+            plea = self.state.least_recent(user_id, "plea:", [p for p in PLEAS if not any(word in p for word in words)])
             self.state.use(user_id, f"plea:{plea}", now)
             self.state.log(user_id, "proactive_long", now)
             logger.info("proactive のプロンプト: proactive_long")
-            return LONG_TEMPLATE.format(**values, unreplied=past.unreplied + 1, plea=plea) + own_facts() + past.rule("proactive_long") + past.requests()
+            return LONG_TEMPLATE.format(**values, unreplied=past.unreplied + 1, plea=plea) + own_facts() + past.rule("proactive_long") + closing
         if signal == "_startup":
-            chosen = await self.choose(["proactive_reminder", "proactive_weather", "proactive_day"], user_id, past, "", now)
+            topics = [] if quiet else [name for name in ("proactive_reminder", "proactive_weather", "proactive_day") if name not in avoided]
+            chosen = await self.choose(topics, user_id, past, "", now)
             self.state.log(user_id, chosen[0] if chosen else "proactive_startup", now)
             logger.info("proactive のプロンプト: proactive_startup（%s）", chosen[0] if chosen else "あいさつだけ")
             extra = STARTUP_EXTRAS[chosen[0]].format(**chosen[1]) if chosen else STARTUP_ONLY_GREETING
-            return STARTUP_TEMPLATE.format(**values, extra=extra) + own_facts() + past.rule(chosen[0] if chosen else "proactive_startup") + past.requests()
+            return STARTUP_TEMPLATE.format(**values, extra=extra) + own_facts() + past.rule(chosen[0] if chosen else "proactive_startup") + closing
         # 直前と同じ話題は、ほかの話題の材料がどれも無いときだけ選ぶ。
         last = next((name for name in reversed(self.state.used_at(user_id)) if name in TOPIC_INTERVALS), None)
-        names = random.sample(list(TOPIC_INTERVALS), len(TOPIC_INTERVALS))
+        names = [name for name in TOPIC_INTERVALS if name not in avoided]
+        random.shuffle(names)
         names.sort(key=lambda name: name == last)
-        name, material = await self.choose(names, user_id, past, activity_of(arguments), now)
+        chosen = await self.choose(names, user_id, past, activity_of(arguments), now)
+        if not chosen:
+            logger.info("proactive: 話せる話題が無いので話さない")
+            return SILENT
+        name, material = chosen
         self.state.log(user_id, name, now)
         # 割合を実機で確認するため、選んだプロンプトの名前だけを出す。会話の文は出さない。
         logger.info("proactive のプロンプト: %s", name)
         # していた行動は、それを話すときだけ渡す。何の日と天気にも渡すと、LLM が 2 つをつなげて「スマートフォンを見ていて知った」
         # のような作り話をする（2026-12-23 に 32 件を生成して確認）。
-        return TOPIC_TEMPLATES[name].format(**values, **material) + own_facts(material.get("truth", "")) + past.rule(name) + past.requests()
+        return TOPIC_TEMPLATES[name].format(**values, **material) + own_facts(material.get("truth", "")) + past.rule(name) + closing

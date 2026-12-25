@@ -22,7 +22,7 @@ from aiavatar.sts.vad import SpeechDetectorDummy
 from fastapi import Depends, FastAPI, HTTPException
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
-from proactive import JST, SELF_CONTAINED_RULE, Proactive, describe_elapsed, describe_time, presence_line, truth_rule
+from proactive import JST, SELF_CONTAINED_RULE, SILENT, Proactive, describe_elapsed, describe_time, presence_line, truth_rule
 from sentry_setup import init_sentry
 
 ANIWAFFLE_URL = "https://jp.aniwaffle.com/v1"
@@ -121,7 +121,18 @@ async def coming_reminders(now: datetime) -> str:
     return "、".join(f"{'今日' if at.date() == now.date() else '明日'}の {at:%H:%M} に「{text}」" for at, text in coming)
 
 
-proactive = Proactive(DB_PATH, coming_reminders)
+async def current_wishes() -> dict:
+    try:
+        async with httpx.AsyncClient(timeout=3) as client:
+            response = await client.get(f"{RELAY_URL}/wishes")
+        response.raise_for_status()
+        return response.json()
+    except httpx.HTTPError as e:
+        logger.warning("proactive: 利用者の頼みを取得できない: %r", e)
+        return {}
+
+
+proactive = Proactive(DB_PATH, coming_reminders, current_wishes)
 logger = logging.getLogger("server")
 
 
@@ -201,7 +212,7 @@ def pass_context_id(params: dict, context_id: str, user_id: str) -> None:
     # 自発的な発話の要求は、relay が別のセッションで答える。
     content = params["messages"][-1].get("content") or ""
     text = content if isinstance(content, str) else "".join(part.get("text", "") for part in content)
-    params["metadata"] = {"context_id": context_id, **({"aside": "1"} if proactive.owns(text) else {})}
+    params["metadata"] = {"context_id": context_id, **({"silent": "1"} if text == SILENT else {"aside": "1"} if proactive.owns(text) else {})}
 
 
 @llm.tool({
