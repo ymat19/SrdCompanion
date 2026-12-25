@@ -41,9 +41,10 @@ namespace SrdCompanion
         public IReadOnlyList<(AvatarProfile.Activity activity, float weight)> Weights => weights;
         // Current の重み。
         public float Weight => WeightOf(Current);
+        // 参照で比べないのは、呼び出し元の RoomChange が、IMERIS.json を別に読んだ AvatarProfile を持つため。
         public float WeightOf(AvatarProfile.Activity activity)
         {
-            foreach (var (a, w) in weights) if (a == activity) return w;
+            foreach (var (a, w) in weights) if (a.id == activity?.id) return w;
             return 0f;
         }
         // ベースのレイヤーの Animator のパラメーターの、いまの値。
