@@ -20,6 +20,7 @@ namespace SrdCompanion
     {
         const string Key = "SrdCompanion.ContextId";
 
+        AIAvatar aiAvatar;
         AIAvatarKitService service;
         // この起動で、返事の context_id を一度でも受信したか。付けた理由をログに出すためだけに使う。
         bool received;
@@ -27,7 +28,7 @@ namespace SrdCompanion
         void Start()
         {
             service = GetComponent<AIAvatarKitService>();
-            var aiAvatar = GetComponent<AIAvatar>();
+            aiAvatar = GetComponent<AIAvatar>();
             var dialog = GetComponent<DialogProcessor>();
             // どちらも、前に入っていた処理を残したまま重ねる。OnStreamingEnd は、要求のたびに LLMServiceExtensions から
             // LLM のサービスに入れ直されるので、LLMServiceExtensions の側に入れる。
@@ -40,6 +41,11 @@ namespace SrdCompanion
                 if (previousEnd != null) await previousEnd(text, payloads, llmSession, token);
             };
         }
+
+        // アプリの合図（"$" で始まる要求）を、利用者の発話と同じ会話の続きとして送る。AIAvatar.Chat は GetPayloads を呼ばないので、
+        // context_id を付けずに送ると、contextTimeout のあとは合図のたびに新しい会話になり、Save がその context_id で上書きして、
+        // 利用者との会話も続かなくなる。GetPayloads を渡さないのは、利用者の発話にだけ付ける値（TakeRequestMetadata）も入るため。
+        public void SendSignal(string signal) => aiAvatar.Chat(signal, Attach(null));
 
         Dictionary<string, object> Attach(Dictionary<string, object> payloads)
         {

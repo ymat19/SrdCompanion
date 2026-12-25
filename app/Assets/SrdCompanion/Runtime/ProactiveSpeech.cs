@@ -228,13 +228,13 @@ namespace SrdCompanion
 
         // 合図を送る。利用者の吹き出しが出ないので、返答の吹き出しを新しく作るよう、画面に先に知らせる。
         // 話し始めると行動をやめて立つので、いましている行動を先に読み、" act=<id>" で付ける。LLM が、していないことを話さないようにするため
-        // （オーナーの「まるで実態とあってない嘘ばかりついてるんだが」）。server.py の ACTIVITY_LINES が、この id を文にする。行動が決まらない間（Doing が null）は付けない。
+        // （オーナーの「まるで実態とあってない嘘ばかりついてるんだが」）。proactive.py の ACTIVITY_LINES が、この id を文にする。行動が決まらない間（Doing が null）は付けない。
         void Speak(string signal)
         {
             if (routine != null && routine.Doing is { } doing) signal += $" act={doing}";
             Debug.Log($"[ProactiveSpeech] 合図: {signal}");
             screen.BeginAvatarMessage();
-            aiAvatar.Chat(signal);
+            aiAvatar.GetComponent<ConversationContextStore>().SendSignal(signal);
         }
 
         void Update()

@@ -43,7 +43,7 @@ namespace SrdCompanion
             proactive.NoteUserTouch();
             screen.BeginAvatarMessage();
             routine.KeepActivityForTouchReply();
-            aiAvatar.Chat(signal);
+            aiAvatar.GetComponent<ConversationContextStore>().SendSignal(signal);
             Debug.Log($"[TouchSpeech] 合図を送った: {signal}");
         }
     }

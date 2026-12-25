@@ -36,7 +36,7 @@ namespace SrdCompanion
         const string PomodoroPickKey = "AvatarRoutine.PomodoroPick";
         // stand（立っている待機）は、AvatarGestures が待機のモード "normal" に登録している。
         const string StandId = "stand";
-        // server.py の ACTIVITY_LINES と同じ値にする。
+        // proactive.py の ACTIVITY_LINES と同じ値にする。
         const string DozeId = "doze";
         // server.py の POMODORO_TEMPLATES と同じ値にする。
         const string BreakSignal = "$pomodoro_break";
@@ -457,7 +457,7 @@ namespace SrdCompanion
             pendingSignal = null;
             // 利用者の吹き出しが出ないので、返答の吹き出しを新しく作るよう、画面に先に知らせる（ProactiveSpeech.Speak と同じ）。
             screen.BeginAvatarMessage();
-            aiAvatar.Chat(signal);
+            aiAvatar.GetComponent<ConversationContextStore>().SendSignal(signal);
         }
 
         void Save()
