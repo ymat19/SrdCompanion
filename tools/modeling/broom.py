@@ -9,7 +9,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import kit
 import palette
 
-LENGTH = 1.12
+LENGTH = 1.0
 
 kit.reset()
 straw = kit.material("Straw", "#cfae72", "#8f6d3b", rough=0.9, pattern="wood", scale=60, stretch=(3, 3, 0.06), bump=0.6)

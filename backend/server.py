@@ -397,6 +397,24 @@ async def pomodoro_prompt(name: str, arguments: str) -> str:
     ) + truth_rule(POMODORO_DOING_LINES[name]) + ("" if asks else SELF_CONTAINED_RULE)
 
 
+async def signal_prompt(signal: re.Match, user_id: str) -> str:
+    kind, pomodoro, reminder, touch, todo_done, arguments = signal.groups()
+    if pomodoro:
+        return await pomodoro_prompt(pomodoro, arguments)
+    if todo_done:
+        return await todo_done_prompt(arguments)
+    if not reminder and not touch:
+        return await proactive.prompt(kind or "", arguments, user_id)
+    params = {k: int(v) for k, v in re.findall(r"(\w+)=(\d+)", arguments)}
+    if reminder:
+        return await reminder_prompt(params)
+    return TOUCH_TEMPLATE.format(
+        current_time=describe_time(datetime.now(JST)),
+        part="頭" if touch == "touch_head" else "体",
+        state_line="".join(line for key, line in TOUCH_STATE_LINES if params.get(key)),
+    )
+
+
 @sts.on_before_llm(channels=[CHANNEL])
 async def replace_proactive_signal(request) -> None:
     # アプリの ProactiveSpeech が、利用者の発話が無い間に送る合図（Open-LLM-VTuber の ai-speak-signal と同じ方式）。
@@ -404,33 +422,19 @@ async def replace_proactive_signal(request) -> None:
     text = (request.text or "").strip()
     if not text:
         return
-    signal = PROACTIVE_SIGNAL_PATTERN.fullmatch(text)
-    if signal and signal.group(3):
-        # リマインダーの合図も、ポモドーロと同じく、利用者の発言にも自発的な発話の回数にも数えない。
-        request.text = await reminder_prompt({k: int(v) for k, v in re.findall(r"(\w+)=(\d+)", signal.group(6))})
+    signals = list(PROACTIVE_SIGNAL_PATTERN.finditer(text))
+    spoken = PROACTIVE_SIGNAL_PATTERN.sub("", text)
+    if signals and not spoken.replace(sts.merge_request_prefix, "").strip():
+        # merge_request_threshold の 3.0 秒以内に 2 つ以上の合図が届くと、AIAvatarKit が 1 つの要求につなぐ。利用者に伝えることのある合図
+        # （ポモドーロ、リマインダー、項目を終えた）は、どれも話す。自発的な発話とタッチへの反応だけなら、最後のものだけを話す。
+        told = [s for s in signals if s.group(2) or s.group(3) or s.group(5)]
+        request.text = "\n\n".join([await signal_prompt(s, request.user_id) for s in told or signals[-1:]])
         return
-    if signal and signal.group(4):
-        params = {k: int(v) for k, v in re.findall(r"(\w+)=(\d+)", signal.group(6))}
-        request.text = TOUCH_TEMPLATE.format(
-            current_time=describe_time(datetime.now(JST)),
-            part="頭" if signal.group(4) == "touch_head" else "体",
-            state_line="".join(line for key, line in TOUCH_STATE_LINES if params.get(key)),
-        )
-        return
-    # ポモドーロと、項目を終えた合図は、利用者の発言ではなく、利用者への自発的な発話の回数にも数えない。
-    signals = [signal] if signal else list(PROACTIVE_SIGNAL_PATTERN.finditer(text))
-    if signals and all(s.group(2) or s.group(5) for s in signals) and not PROACTIVE_SIGNAL_PATTERN.sub("", text).replace(sts.merge_request_prefix, "").strip():
-        # merge_request_threshold の 3.0 秒以内に 2 つの合図が届くと、AIAvatarKit が 1 つの要求につなぐ。
-        request.text = "\n\n".join([await (pomodoro_prompt(s.group(2), s.group(6)) if s.group(2) else todo_done_prompt(s.group(6))) for s in signals])
-        return
-    if signal:
-        request.text = await proactive.prompt(signal.group(1) or "", signal.group(6), request.user_id)
-    else:
-        # 合図以外は利用者の要求。合図の直後（merge_request_threshold の 3.0 秒以内）に利用者が話すと、前の要求の文と
-        # つながって合図が残るので、除いて利用者の発話だけを渡す。
-        if "$proactive" in text or "$pomodoro_" in text or "$reminder" in text or "$touch_" in text or "$todo_done" in text:
-            request.text = PROACTIVE_SIGNAL_PATTERN.sub("", text).strip()
-        attach_interruption_context(request)
+    # 合図以外は利用者の要求。合図の直後（merge_request_threshold の 3.0 秒以内）に利用者が話すと、前の要求の文と
+    # つながって合図が残るので、除いて利用者の発話だけを渡す。
+    if signals:
+        request.text = spoken.strip()
+    attach_interruption_context(request)
 
 
 aiavatar = AIAvatarHttpServer(sts=sts, api_key=app_token, channel=CHANNEL)

@@ -609,6 +609,7 @@
       "splitProp": "Dustcloth",
       "room": { "name": "Kitchen", "x": -3.95, "wall": 0.47 },
       "releaseLookAt": true,
+      "centerBody": true,
       "constraints": [
         {
           "path": "Dustcloth",

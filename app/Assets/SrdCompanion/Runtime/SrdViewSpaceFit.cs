@@ -79,6 +79,8 @@ namespace SrdCompanion
             public Vector3[] face, hands;
             // Loop の始めの 2 秒（Damping）の間の、靴の頂点の外側の点。
             public Vector3[] shoes;
+            // 体と服の左右の端。AvatarProfile.Activity.centerBody が true のアクティビティだけが持つ。
+            public Vector3[] body;
         }
         [SerializeField] AvatarGrounding grounding;
         [SerializeField] FramingPoints standPoints;
@@ -647,7 +649,7 @@ namespace SrdCompanion
         // 姿勢ごとの構図の対象（frame の座標）。0 番が立つ姿勢、i + 1 番が activityIds の i 番。
         struct Posture
         {
-            public Vector3[] Face, Hands;
+            public Vector3[] Face, Hands, Body;
             // 体と、家具と小道具の範囲。
             public Vector3 BodyMin, BodyMax;
             public float NearZ, FarZ;
@@ -673,6 +675,7 @@ namespace SrdCompanion
                 return new Posture
                 {
                     Face = points.face.Select(toFrame.MultiplyPoint3x4).ToArray(), Hands = points.hands.Select(toFrame.MultiplyPoint3x4).ToArray(),
+                    Body = points.body.Select(toFrame.MultiplyPoint3x4).ToArray(),
                     BodyMin = bodyMin, BodyMax = bodyMax, NearZ = nearZ, FarZ = farZ,
                 };
             }
@@ -681,7 +684,7 @@ namespace SrdCompanion
                 .Prepend((key: StandPosture, posture: Of(standPoints, standingMatrix, standMin, standMax, default))).ToArray();
             var merged = own.GroupBy(o => o.key, o => o.posture).ToDictionary(g => g.Key, g => new Posture
             {
-                Face = g.SelectMany(q => q.Face).ToArray(), Hands = g.SelectMany(q => q.Hands).ToArray(),
+                Face = g.SelectMany(q => q.Face).ToArray(), Hands = g.SelectMany(q => q.Hands).ToArray(), Body = g.SelectMany(q => q.Body).ToArray(),
                 BodyMin = g.Select(q => q.BodyMin).Aggregate(Vector3.Min), BodyMax = g.Select(q => q.BodyMax).Aggregate(Vector3.Max), NearZ = g.Min(q => q.NearZ), FarZ = g.Max(q => q.FarZ),
             });
             postures = own.Select(o => merged[o.key]).ToArray();
@@ -748,6 +751,14 @@ namespace SrdCompanion
                 var margin = Mathf.Min(SideMargin, (1f - (uMax - uMin)) / 2f);
                 if (margin < 0f) break;
                 f.x += (Mathf.Min(uMin - margin, 0f) + Mathf.Max(uMax - (1f - margin), 0f)) * boxSize.x * s * 0.8f * Mathf.Max(Widen, 1f);
+            }
+            // 前かがみで腰が顔と手の横へ出る動作（窓拭き）は、上の 2 つの方法では上着の端が切れるので、体と服の左右の端を中央に置く。倍率には使わない。
+            // Body はビルドのときに全部の服を重ねて測った値で、実際に着る服より広く、倍率に使うとアバターが小さく映る。
+            for (var n = 0; n < 8 && posture.Body.Length > 0; n++)
+            {
+                var project = Projector(s, f);
+                var ((bodyMin, bodyMax), (uMin, uMax)) = (Across(project, posture.Body), Across(project, sides));
+                f.x += Mathf.Clamp((bodyMin + bodyMax) / 2f - 0.5f, uMax - 1f, Mathf.Max(uMin, uMax - 1f)) * boxSize.x * s * 0.8f * Mathf.Max(Widen, 1f);
             }
             if (float.IsFinite(s) && s > 0f && float.IsFinite(f.x) && float.IsFinite(f.z)) return (s, f);
             return (boxStandingScale, new Vector3(0f, standGround, centerZ));
@@ -1424,14 +1435,14 @@ namespace SrdCompanion
 
         // Animator のステートを 1 周再生し、顔の中心と両手の骨が通る点を、origin の座標で取る。ルートは placed に置く。height は、立つ範囲の高さ
         // （FacePosition と同じ式で、顔の中心を求める）。ビルドのときに SceneBuilder が呼ぶ。
-        public static FramingPoints MeasureFraming(GameObject avatarObject, Transform origin, Transform placed, IEnumerable<(string state, AnimationClip clip, int param)> motions, float height, float drop = 0f, SkinnedMeshRenderer[] shoes = null)
+        public static FramingPoints MeasureFraming(GameObject avatarObject, Transform origin, Transform placed, IEnumerable<(string state, AnimationClip clip, int param)> motions, float height, float drop = 0f, SkinnedMeshRenderer[] shoes = null, bool body = false)
         {
             var animator = avatarObject.GetComponent<Animator>();
             var root = avatarObject.transform;
             var (position, rotation, rootMotion) = (root.position, root.rotation, animator.applyRootMotion);
             var head = animator.GetBoneTransform(HumanBodyBones.Head);
             var hands = new[] { animator.GetBoneTransform(HumanBodyBones.LeftHand), animator.GetBoneTransform(HumanBodyBones.RightHand) };
-            var (facePoints, handPoints, shoePoints) = (new List<Vector3>(), new List<Vector3>(), new List<Vector3>());
+            var (facePoints, handPoints, shoePoints, bodyPoints) = (new List<Vector3>(), new List<Vector3>(), new List<Vector3>(), new List<Vector3>());
             root.SetPositionAndRotation(placed.position, placed.rotation);
             animator.applyRootMotion = false;
             try
@@ -1448,6 +1459,16 @@ namespace SrdCompanion
                         handPoints.AddRange(hands.Select(h => origin.InverseTransformPoint(h.position) + Vector3.down * drop));
                         if (shoes != null && i <= Damping * clip.frameRate)
                             shoePoints.AddRange(Outermost(shoes.SelectMany(s => BakedVertices(s.gameObject, origin)).SelectMany(v => v).Select(v => v + Vector3.down * drop).ToArray()));
+                        if (!body) continue;
+                        var (left, right) = (Vector3.positiveInfinity, Vector3.negativeInfinity);
+                        foreach (var vertices in BakedVertices(avatarObject, origin))
+                            foreach (var v in vertices)
+                            {
+                                if (v.x < left.x) left = v;
+                                if (v.x > right.x) right = v;
+                            }
+                        bodyPoints.Add(left + Vector3.down * drop);
+                        bodyPoints.Add(right + Vector3.down * drop);
                     }
                 }
             }
@@ -1457,7 +1478,7 @@ namespace SrdCompanion
                 root.SetPositionAndRotation(position, rotation);
                 animator.SetInteger(AnimatorBuilderNames.ParameterName, 0);
             }
-            return new FramingPoints { face = Outermost(facePoints.ToArray()), hands = Outermost(handPoints.ToArray()), shoes = shoes == null ? System.Array.Empty<Vector3>() : Outermost(shoePoints.ToArray()) };
+            return new FramingPoints { face = Outermost(facePoints.ToArray()), hands = Outermost(handPoints.ToArray()), shoes = shoes == null ? System.Array.Empty<Vector3>() : Outermost(shoePoints.ToArray()), body = body ? Outermost(bodyPoints.ToArray()) : System.Array.Empty<Vector3>() };
         }
 
         // 投影した範囲の端になるのは外側の点だけなので、球面に均等に置いた 200 方向（フィボナッチ格子）で最も遠い点だけを残す。

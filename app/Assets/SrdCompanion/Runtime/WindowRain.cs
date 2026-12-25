@@ -46,6 +46,13 @@ namespace SrdCompanion
         {
             amount = target;
             Show();
+            if (amount == 0f) return;
+            // 無効の間に消えた粒を、落ち続けていたときの数まで進める。
+            foreach (var system in new[] { drops, beads, runs })
+            {
+                system.Simulate(system.main.startLifetime.constantMax, true, true);
+                system.Play();
+            }
         }
 
         void Update()
