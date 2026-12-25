@@ -33,6 +33,9 @@ PAST_DAYS, PAST_LIMIT = 7, 25
 PAST_HEAD_CHARS = 45
 # どの話にも付く決まった文。話題が分からなくなるので、先頭を取る前に除く。
 PAST_BOILERPLATE = re.compile(r"おかえり。|さっきまで[^。]*。|、?(?:ちょっと)?(?:調べて|見て)みるね。?")
+# 利用者の発言のうち、すべての合図に付ける範囲。自発的な発話は会話と別のセッションで作るので、渡さないと、「そっとしておいて」と頼まれても
+# 話し続ける。長く残る希望は、1 日ごとの記憶の整理が記憶に残すので、それまでの 2 日分でよい。
+RECENT_HOURS, RECENT_LIMIT, RECENT_CHARS = 48, 20, 60
 TALK_DAYS, TALK_SAMPLES, TALK_MIN_CHARS = 30, 12, 10
 STOCK_INTERVAL_SEC = 30 * 60
 # 発話の種類を残す件数と、合図を受けてから話し終えるまでの最長の時間。アプリは要求を 30 秒で打ち切る。
@@ -50,6 +53,7 @@ SELF_CONTAINED_RULE = "\n" + read("proactive_self_contained")
 # 自発的な発話で、キャラが自分の行動を作り話しないための指示（オーナーの「まるで実態とあってない嘘ばかりついてるんだが」。Item 79）。
 TRUTH_TEMPLATE = "\n" + read("proactive_truth")
 PAST_TEMPLATE = "\n" + read("proactive_past")
+RECENT_TEMPLATE = "\n" + read("proactive_recent")
 LONG_TEMPLATE = read("proactive_long")
 STARTUP_TEMPLATE = read("proactive_startup")
 
@@ -201,12 +205,13 @@ class Past:
         self.speeches: list[tuple[str, str]] = []  # 種類と、話した文
         self.welcomed = False
         self.talks: list[str] = []
+        self.recent: list[str] = []
         self.last_user_at: datetime | None = None
         self.unreplied = 0
         for created_at, request, response in rows:
             at, request = datetime.fromisoformat(created_at).astimezone(JST), (request or "").strip()
             if request.startswith("$proactive"):
-                if self.last_user_at is None and not request.startswith("$proactive_startup"):
+                if response and self.last_user_at is None and not request.startswith("$proactive_startup"):
                     self.unreplied += 1
                 if response and now - at < timedelta(days=PAST_DAYS):
                     # 行は話し終えたあとに書かれるので、その直前に選んだ種類が、その発話の種類である。
@@ -215,8 +220,13 @@ class Past:
                     self.welcomed = self.welcomed or now - at < WELCOME_INTERVAL and "おかえり" in response
             elif not request.startswith("$") or request.startswith("$touch_"):
                 self.last_user_at = self.last_user_at or at
+                if not request.startswith("$") and now - at < timedelta(hours=RECENT_HOURS) and len(self.recent) < RECENT_LIMIT:
+                    self.recent.append(f"- {at:%m/%d %H:%M} {' '.join(request.split())[:RECENT_CHARS]}")
                 if not request.startswith("$") and len(request) >= TALK_MIN_CHARS:
                     self.talks.append(f"{at:%m/%d} {request[:80]}")
+
+    def requests(self) -> str:
+        return RECENT_TEMPLATE.format(recent="\n".join(self.recent)) if self.recent else ""
 
     def rule(self, kind: str) -> str:
         """同じ種類の、前に話したこと。種類の分からない、種類を残す前の発話も含める。"""
@@ -453,13 +463,13 @@ class Proactive:
             self.state.use(user_id, f"plea:{plea}", now)
             self.state.log(user_id, "proactive_long", now)
             logger.info("proactive のプロンプト: proactive_long")
-            return LONG_TEMPLATE.format(**values, unreplied=past.unreplied + 1, plea=plea) + own_facts() + past.rule("proactive_long")
+            return LONG_TEMPLATE.format(**values, unreplied=past.unreplied + 1, plea=plea) + own_facts() + past.rule("proactive_long") + past.requests()
         if signal == "_startup":
             chosen = await self.choose(["proactive_reminder", "proactive_weather", "proactive_day"], user_id, past, "", now)
             self.state.log(user_id, chosen[0] if chosen else "proactive_startup", now)
             logger.info("proactive のプロンプト: proactive_startup（%s）", chosen[0] if chosen else "あいさつだけ")
             extra = STARTUP_EXTRAS[chosen[0]].format(**chosen[1]) if chosen else STARTUP_ONLY_GREETING
-            return STARTUP_TEMPLATE.format(**values, extra=extra) + own_facts() + past.rule(chosen[0] if chosen else "proactive_startup")
+            return STARTUP_TEMPLATE.format(**values, extra=extra) + own_facts() + past.rule(chosen[0] if chosen else "proactive_startup") + past.requests()
         # 直前と同じ話題は、ほかの話題の材料がどれも無いときだけ選ぶ。
         last = next((name for name in reversed(self.state.used_at(user_id)) if name in TOPIC_INTERVALS), None)
         names = random.sample(list(TOPIC_INTERVALS), len(TOPIC_INTERVALS))
@@ -470,4 +480,4 @@ class Proactive:
         logger.info("proactive のプロンプト: %s", name)
         # していた行動は、それを話すときだけ渡す。何の日と天気にも渡すと、LLM が 2 つをつなげて「スマートフォンを見ていて知った」
         # のような作り話をする（2026-12-23 に 32 件を生成して確認）。
-        return TOPIC_TEMPLATES[name].format(**values, **material) + own_facts(material.get("truth", "")) + past.rule(name)
+        return TOPIC_TEMPLATES[name].format(**values, **material) + own_facts(material.get("truth", "")) + past.rule(name) + past.requests()

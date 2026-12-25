@@ -86,8 +86,8 @@ LOCAL_TOOLS = [*MEMORY_TOOLS, *reminders.TOOL_NAMES, *work.TOOL_NAMES]
 MEMORY_ALLOWED = [f"Read(/{FILES_DIR}/**)", f"Edit(/{FILES_DIR}/**)", f"Bash(rm {FILES_DIR}/*)"]
 # 会話で日記のことを聞かれたら読み、誤りを指摘されたら直せるようにする。
 DIARY_ALLOWED = [f"Read(/{diary.directory}/**)", f"Edit(/{diary.directory}/**)"]
-READ_TOOLS = ["Read", "Glob", "Grep"]
-READ_ALLOWED = [f"Read(/{FILES_DIR}/**)", f"Read(/{diary.directory}/**)"]
+# 自発的な発話のシステムプロンプトに入れる記憶の上限。2026-12-25 の記憶は、全部で約 1,100 文字である。
+ASIDE_MEMORY_CHARS = 4_000
 # 記憶を消すための Bash。OpenCode は shell の rm で消す（home-memory は専用のツールを持たない）。allowed_tools の Bash の rule は、
 # * が空白にも一致するので、rm /data/files/memory/a /data/workdir/b のように、後ろの引数を /data/files の外にできた
 # （2026-12-19 に、コンテナで /data/workdir のファイルが消えるのを確認した）。引数の範囲は rule で限れないので、
@@ -252,14 +252,12 @@ async def guard_memory_bash(hook_input, tool_use_id, context) -> dict:
 
 
 def conversation_options(aside: bool) -> dict:
-    """RESEARCH_OPTIONS に、記憶のツールを足したもの。aside（自発的な発話）には、調べるツールと、記憶を読むツールだけを渡す。
+    """RESEARCH_OPTIONS に、記憶のツールを足したもの。aside（自発的な発話）には、調べるツールだけを渡す。
 
     調べない設定の max_turns: 1 は、ツールを呼ばせないためのものだった。記憶を読むには 2 ターン以上が要るので外す。
     """
     options = {k: v for k, v in RESEARCH_OPTIONS.items() if k != "max_turns"}
     if aside:
-        options["tools"] = [*options.get("tools", []), *READ_TOOLS]
-        options["allowed_tools"] = [*options.get("allowed_tools", []), *READ_ALLOWED]
         # サブスクリプションで使う Claude Code は、キャッシュを 1 時間保持し、書き込みの重みが 2 倍になる。1 回で終わるセッションは
         # 読み直さないので、重みが 1.25 倍の 5 分にする。
         options["env"] = {**options.get("env", {}), "CLAUDE_CODE_PROMPT_CACHE_TTL": "5m"}
@@ -351,6 +349,12 @@ class WithoutMarkup:
         return held
 
 
+def aside_memory() -> str:
+    """記憶のファイルの本文。読むツールを渡しても、Claude は読まずに、住んでいる場所などを推測で話す。"""
+    texts = [path.read_text().strip() for path in sorted(Path(MEMORY_DIR).rglob("*.md"))]
+    return "あなたが利用者について覚えていること:\n" + "\n\n".join(texts)[:ASIDE_MEMORY_CHARS] if texts else ""
+
+
 async def connect(system: str, model: str, resume: str | None = None, persist: bool = False,
                   commands: bool = False, aside: bool = False) -> ClaudeSDKClient:
     asked_at = [time.monotonic()]
@@ -413,12 +417,12 @@ async def connect(system: str, model: str, resume: str | None = None, persist: b
         # transcript に保存し、resume しても保存したものを送るので、character.md を変更しても、変更前に始めた会話では
         # Claude に渡らない（Item 64 の research）。
         # 記憶の説明は、要求の system（Conversations と Pool が、プロセスを使い回すかの比較に使う）を変えずに、ここで足す。
-        system_prompt={"type": "custom", "prompt": "\n\n".join([system, *([ASIDE_INSTRUCTIONS] if aside else []), MEMORY_INSTRUCTIONS]), "snapshot": False},
+        system_prompt={"type": "custom", "prompt": "\n\n".join([system, *([ASIDE_INSTRUCTIONS, aside_memory()] if aside else [MEMORY_INSTRUCTIONS])]), "snapshot": False},
         model=model,
         setting_sources=[],
         strict_mcp_config=True,
         thinking={"type": "disabled"},
-        add_dirs=[FILES_DIR, str(diary.directory)],
+        add_dirs=[] if aside else [FILES_DIR, str(diary.directory)],
         **conversation_options(aside),
         hooks={
             "UserPromptSubmit": [HookMatcher(hooks=[attach_notes])],
@@ -888,7 +892,7 @@ def maintenance_prompt(transcripts: str) -> str:
 
 Your personal workspace is {FILES_DIR}, with a memory/ folder. Below are the conversations the user had since the last run (user and assistant text only, long messages cut).
 
-1. Pick up anything worth remembering that isn't saved yet: preferences, facts about the user and the people and things in their life, decisions, corrections, recurring tasks. Skip one-off details and anything already saved.
+1. Pick up anything worth remembering that isn't saved yet: preferences, facts about the user and the people and things in their life, decisions, corrections, recurring tasks. Skip one-off details and anything already saved. Always save what the user wants from the assistant when it speaks first (topics they don't want, how often, when to stay quiet), except a request that only covers that day, and delete it once they take it back.
 2. Update what changed and delete what's stale or wrong.
 3. Reorganize: merge duplicates, split files that grew too big, rename unclear files, keep the layout easy to grep.
 
