@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using ChatdollKit;
 using ChatdollKit.Dialog;
@@ -29,6 +30,8 @@ namespace SrdCompanion
 
         const string RemainingKey = "AvatarRoutine.Remaining";
         const string ActivityKey = "AvatarRoutine.Activity";
+        // current のあとに続ける動作（SavedPhase、頼まれたことか、1 つの長さ、残りの id）。
+        const string LineKey = "AvatarRoutine.Line";
         const string PomodoroStartKey = "AvatarRoutine.PomodoroStart";
         const string PomodoroPausedKey = "AvatarRoutine.PomodoroPausedAt";
         const string PomodoroAwayKey = "AvatarRoutine.PomodoroAway";
@@ -182,6 +185,7 @@ namespace SrdCompanion
                 {
                     current = phaseActivity = saved[1];
                     phaseIndex = index;
+                    RestoreLine();
                 }
                 // アプリを閉じていた間にフェーズが替わっていても、フェーズの切り替えは話さない。いつ替わったかは分からず、
                 // 「集中が終わった」を長く閉じたあとに話すことになる。開いたときの発話は、ProactiveSpeech の起動時の合図が担う。
@@ -189,8 +193,7 @@ namespace SrdCompanion
             }
             else
             {
-                current = PlayerPrefs.GetString(ActivityKey, "");
-                remaining = PlayerPrefs.GetFloat(RemainingKey, -1f);
+                if (!RestoreLine()) (current, remaining) = (PlayerPrefs.GetString(ActivityKey, ""), PlayerPrefs.GetFloat(RemainingKey, -1f));
                 var candidate = Candidate(current);
                 if (candidate == null || remaining <= 0f || remaining > Mathf.Max(candidate.maxMinutes, candidate.nightMaxMinutes) * 60f + 1f) Draw();
             }
@@ -613,9 +616,10 @@ namespace SrdCompanion
             var name = ids[UnityEngine.Random.Range(0, ids.Length)];
             // ids を持つ候補（読書、キッチン）の名前も書ける。
             Take(settings.everyday.FirstOrDefault(e => e.id == name && e.ids.Length > 0) ?? new AvatarProfile.Everyday { id = name }, phaseLeft);
-            phaseActivity = current;
-            PlayerPrefs.SetString(PomodoroPickKey, $"{index}:{current}");
-            PlayerPrefs.Save();
+            // 順にする動作では、最後の動作をフェーズの終わりまで続ける。
+            phaseActivity = upcoming.Count > 0 ? upcoming.Last() : current;
+            PlayerPrefs.SetString(PomodoroPickKey, $"{index}:{phaseActivity}");
+            Save();
             doze.Wake();
             PlanDoze(phaseLeft);
             if (announce)
@@ -649,7 +653,23 @@ namespace SrdCompanion
         {
             PlayerPrefs.SetFloat(RemainingKey, remaining);
             PlayerPrefs.SetString(ActivityKey, current);
+            PlayerPrefs.SetString(LineKey, string.Join(",", new[] { SavedPhase.ToString(), errand ? "1" : "0", stepSeconds.ToString("F1", CultureInfo.InvariantCulture) }.Concat(upcoming)));
             PlayerPrefs.Save();
+        }
+
+        long SavedPhase => PomodoroActive ? phaseIndex : -1;
+
+        // 順にする動作の途中でアプリを閉じたとき、残りの動作も続ける。別のフェーズで保存した値なら、戻さない。
+        bool RestoreLine()
+        {
+            var saved = PlayerPrefs.GetString(LineKey, "").Split(',');
+            var id = PlayerPrefs.GetString(ActivityKey, "");
+            if (saved.Length < 3 || !long.TryParse(saved[0], out var phase) || phase != SavedPhase || saved.Skip(3).Append(id).Any(x => settings.activities.All(a => a.id != x))) return false;
+            errand = saved[1] == "1";
+            float.TryParse(saved[2], NumberStyles.Float, CultureInfo.InvariantCulture, out stepSeconds);
+            foreach (var next in saved.Skip(3)) upcoming.Enqueue(next);
+            (current, remaining) = (id, PlayerPrefs.GetFloat(RemainingKey, 0f));
+            return true;
         }
 
         void OnApplicationPause(bool paused)
