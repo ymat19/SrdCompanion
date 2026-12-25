@@ -424,7 +424,7 @@ def computed_note() -> str:
         day, clock, event = found.groups()
         first = in_digits(f"{day}の{clock}" if day else clock)
         start = coming(first, None, now) or now
-        return f"いまは {now:%H:%M}。1 回だけの頼みなら、「{found[0]}」は、{read(start, now)} から。quiet_from には {first} と書き、quiet_until には、「{event}」がふつう来る時刻を、夜の7時 のような数字で書く。"
+        return f"いまは {now:%H:%M}。1 回だけの頼みなら、「{found[0]}」は、{read(start, now)} から。quiet_from には {first} と書き、quiet_until には、「{event}」がふつう来る時刻を、数字で書く。"
     ends = [match.end() for match in re.finditer(rf"{SAID_CLOCK}(?:ごろ|頃|くらい|ぐらい)?まで", heard)]
     # 「夕方から 9 時までバイトだから、3 時まで寝るね」の夕方からは、頼みの範囲ではない。どちらも計算して並べ、Claude に選ばせると、両方を登録する。
     lone = len(ends) < 2
@@ -438,8 +438,10 @@ def computed_note() -> str:
         if SAID_EVERY.search(heard) or not day and SAID_OTHER_DAY.search(heard[:from_part.start()] + heard[from_part.end():]):
             return ""
         return range_note(from_part[0], in_digits(f"{day}の{part}" if day else part), last, now)
+    # 書き方の例に「夜の7時」と書くと、「日が暮れてから」も 19 時から登録する。「夕方の5時」と書くと、「お風呂に入ってから」が 17 時からになる
+    # （2026-12-26 の再生で 2 件中 2 件）。
     if asked and lone and (event := SAID_EVENT_RANGE.search(heard)) and not SAID_EVERY.search(heard):
-        return f"いまは {now:%H:%M}。「{event[1]}から」なので、いまからではない。quiet_from には、それがふつう始まる時刻を、夜の7時 のような数字で書き、quiet_until には {event[2]} と書く。"
+        return f"いまは {now:%H:%M}。1 回だけの頼みなら、「{event[1]}から」なので、いまからではない。quiet_from には、それがふつう始まる時刻を、数字で書き、quiet_until には {event[2]} と書く。"
     if asked and lone and (loose := SAID_PART_LOOSE.search(heard)) and not SAID_EVERY.search(heard):
         day, part, last = loose.groups()
         return (range_note(loose[0], in_digits(f"{day}の{part}" if day else part), last, now, f"静かにし始めるのが「{part}」の頼み")
