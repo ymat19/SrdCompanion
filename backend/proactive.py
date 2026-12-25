@@ -432,9 +432,9 @@ async def news_summaries(genre: str) -> str:
 # 「今月中旬に始める予定」「12 月 23 日に開く予定」の、予定の時期。来年の日、期間（「10 日間」）、回数（「1 日 3 回」）、「25 日、来月に始める予定と
 # 発表した」の発表の日は、過ぎた予定ではない。月を書かずに読点をまたぐ「25 日、…予定」は、発表の日と区別できないので、見つけない。
 # 「販売開始予定は 12 月中旬」「12 月 23 日にオープンする。」も、同じである。
-PLANNED = re.compile(r"(?P<plan>予定(?:日|時期)?(?:は|が|、|:)[^。、\d]{0,12})?(?P<when>(?<![\d来翌去昨]年)(?<![来翌]年の)(?<![月\d])(?P<of>今月|(?P<month>\d{1,2})月)?(?:(?P<day>\d{1,2})日(?!間|あたり|当たり|\d)|(?P<part>[上中]旬)))"
-                     r"(?(plan)|(?=(?:(?!来年|来月|翌年|翌月|来春|年度|\d日|(?<!未)発表|会見|明らか)(?(of)[^。]|[^。、])){0,60}予定"
-                     r"|(?(of)(?:に|から)(?:(?!来年|来月|翌年|翌月|来春|年度|\d日|(?<!未)発表|会見|明らか)[^。]){0,40}(?:する|開く|始まる|始める|行う|われる|かれる)(?:。|\Z)|(?!))))")
+PLANNED = re.compile(r"(?P<plan>予定(?:日|時期)?(?:は|が|、|:)[^。、\d]{0,12})?(?P<when>(?<![\d来翌去昨]年)(?<![来翌]年の)(?<![月\d])(?P<of>今月|(?P<month>\d{1,2})月)?(?:(?P<day>\d{1,2})日(?!間|あたり|当たり|\d)|(?P<part>[上中下]旬|半ば|末)))"
+                     r"(?(plan)|(?=(?:(?!来年|来月|翌年|翌月|来春|年度|\d日|(?<!未)発表|会見|明らか)(?(of)[^。]|[^。、])){0,60}(?:予定|見通し|見込み)"
+                     r"|(?(of)(?:ごろ|頃)?(?:に|から)(?:(?!来年|来月|翌年|翌月|来春|年度|\d日|(?<!未)発表|会見|明らか)[^。]){0,40}(?:する|開く|始まる|始める|行う|われる|かれる)(?:。|\Z)|(?!))))")
 
 
 def past_plans(line: str, now: datetime) -> str:
@@ -444,17 +444,20 @@ def past_plans(line: str, now: datetime) -> str:
     「〜する予定だった」と話すように添えることはしない。「22 日に決定した予算案は、国会に提出される予定」のように、過ぎたのが予定の日ではない
     ニュースも、終わった予定のように話す（同じく 10 件中 6 件）。どちらなのかを Claude に決めさせても、20 件中 8 件で取り違えた。"""
     date, _, text = line.partition(": ")
-    for plan in PLANNED.finditer(text):
+    notes = ""
+    for plan in PLANNED.finditer(text.replace(f"{now.year}年", "")):
         month = int(plan["month"] or now.month)
-        end = int(plan["day"]) if plan["day"] else {"上旬": 10, "中旬": 20}[plan["part"]]
+        end = int(plan["day"]) if plan["day"] else {"上旬": 10, "中旬": 20, "半ば": 20, "下旬": 31, "末": 31}[plan["part"]]
         # 12 月に見る「1 月 10 日」は、来年のことである。
         if 0 < now.month - month < 6 or month == now.month and end < now.day:
             try:
                 passed = f"{(now.date() - now.date().replace(month=month, day=end)).days} 日前に" if plan["day"] else "もう"
             except ValueError:  # 「11 月 31 日」のような誤記で、ほかのニュースまで失わない
                 continue
-            text += f"（「{plan['when']}」は、{passed}過ぎた。この予定が済んだのか、これからなのかは書いていないので、どちらにも決めずに、「〜する予定だと伝えられていた」と話す）"
-    return date + _ + text
+            # 添えるだけだと、12 件に 2 件は、本文の「〜する予定」のまま話す（同じ日のレビュー）。
+            text = re.sub(rf"({re.escape(plan['when'])}[^。]*?予定)(?:です|だ)?(?=。|\Z)", r"\1だと伝えられていた", text, count=1)
+            notes += f"（「{plan['when']}」は、{passed}過ぎた。この予定が済んだのか、これからなのかは書いていないので、どちらにも決めずに、「〜する予定だと伝えられていた」と話す）"
+    return date + _ + text + notes
 
 
 def with_days(summaries: str, now: datetime) -> str:
