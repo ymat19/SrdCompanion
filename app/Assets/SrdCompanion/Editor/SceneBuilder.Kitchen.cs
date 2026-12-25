@@ -32,6 +32,7 @@ namespace SrdCompanion.Editor
             ("WoodenBowl", new Vector3(-0.98f, KitchenTop, -4.45f), new Vector3(0f, 0f, 0f), 1.2f),
             ("Apple", new Vector3(-0.99f, KitchenTop + 0.03f, -4.45f), new Vector3(0f, 0f, 0f), 1.1f),
             ("Pears", new Vector3(-0.52f, KitchenTop, -4.42f), new Vector3(0f, 20f, 0f), 1.2f),
+            ("Kettle", new Vector3(0.20f, KitchenTop, -4.52f), new Vector3(0f, 20f, 0f), 1f),
             ("Dripper", new Vector3(0.40f, KitchenTop, -4.50f), new Vector3(0f, 200f, 0f), 1.1f),
             ("Succulent", new Vector3(0.62f, KitchenTop, -4.72f), new Vector3(0f, 0f, 0f), 1.1f),
             ("Bucket", new Vector3(-2.60f, 0.12f, -4.62f), new Vector3(0f, 25f, 0f), 1.2f),
@@ -48,11 +49,11 @@ namespace SrdCompanion.Editor
         // 調理台の前に敷くラグの中心。
         static readonly Vector3 KitchenRug = new Vector3(0f, 0.12f, KitchenWallZ + 1.48f);
 
-        // アバターが使う物の、使っていない間の置き場所。held は、アバターのルートの下のノードの名前（IMERIS.json の props）。
+        // アバターが使う物の、使っていない間の置き場所。held は、アバターのルートの下のノードの名前（IMERIS.json の props）で、複数ならコンマで区切る。
         static readonly (string held, string name, Vector3 position, Vector3 turn, float scale)[] KitchenTools =
         {
-            ("KitchenCoffee", "Kettle", new Vector3(0.20f, KitchenTop, -4.45f), new Vector3(0f, 20f, 0f), 1f),
-            ("KitchenCoffee", "Mug", new Vector3(-0.08f, KitchenTop, -4.42f), new Vector3(0f, -30f, 0f), 1f),
+            ("KitchenCoffee", "MilkBottle", new Vector3(0.10f, KitchenTop, -4.40f), Vector3.zero, 1f),
+            ("KitchenCoffee,Mug", "Mug", new Vector3(-0.08f, KitchenTop, -4.42f), new Vector3(0f, -30f, 0f), 1f),
             ("Broom", "Broom", new Vector3(-2.95f, 0.12f, -4.72f), new Vector3(-8f, 10f, 0f), 1.2f),
             ("Dustcloth", "Dustcloth", new Vector3(1.55f, KitchenTop, -4.42f), new Vector3(0f, 25f, 0f), 1.2f),
         };

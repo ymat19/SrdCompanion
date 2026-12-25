@@ -69,6 +69,8 @@ namespace SrdCompanion
             // 指の動きが無いクリップに、右手の指の値を足すクリップ（AnimatorBuilder.WithFingers）。左手にも同じ値を足す。
             public string fingers;
             public bool fingersOfRightOnly;
+            // 右手だけ別の物を持つとき、右手の指に使うクリップ。
+            public string rightFingers;
             public string introObject;
             // introObject に足す差分のクリップ（AnimatorBuilder.Fitted）。空なら introObject のまま。
             public string introObjectFit;
@@ -121,6 +123,8 @@ namespace SrdCompanion
             public Placement placement;
             // アクティビティをする内装。書かなければ寝室。
             public Room room = new();
+            // 0 より大きければ、候補や頼まれたことの長さによらず、この秒数だけする（1 度だけ見せる動作。AvatarRoutine）。
+            public float seconds;
             // true なら、LookAtIK の重みを 0 にし、頭と背骨をクリップのままにする（AvatarLookAt）。
             public bool releaseLookAt;
             // Loop の間だけ出す表情（faces の名前。AvatarRoutine）。
@@ -383,13 +387,14 @@ namespace SrdCompanion
             public bool finishOnWake;
 
             public bool Includes(string activityId) => id == activityId || ids.Contains(activityId);
-            // true なら、ids から 1 つを引かず、並びの順に全部をする（長さは等分する）。
+            // true なら、ids から 1 つを引かず、並びの順に全部をする（長さは、activities の seconds が無いもので等分する）。
             public bool inOrder;
             // 候補から、始めるアクティビティの id を引く。
             public string Pick() => ids.Length == 0 ? id : ids[UnityEngine.Random.Range(0, ids.Length)];
         }
 
         // 返答のタグ [anim:tag] で頼まれたら、返答のあとに、ids を順番に、それぞれ minutes 分ずつする（AvatarRoutine）。
+        // ids が空のタグは、頼まれたことを取り消す。
         [Serializable]
         public sealed class Errand
         {

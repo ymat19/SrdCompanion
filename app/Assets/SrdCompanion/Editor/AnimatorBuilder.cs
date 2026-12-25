@@ -883,15 +883,17 @@ namespace SrdCompanion.Editor
             var key = "fingers:" + clip.name;
             if (copies.TryGetValue(key, out var cached)) return cached;
             const string Right = "RightHand.";
-            var source = Load(activity.fingers);
             var copy = UnityEngine.Object.Instantiate(clip);
             copy.name = $"{clip.name}_Fingers";
-            foreach (var binding in AnimationUtility.GetCurveBindings(source).Where(b => b.path == "" && b.propertyName.StartsWith(Right)))
+            void Hold(string path, string hand)
             {
-                var held = AnimationCurve.Constant(0f, clip.length, AnimationUtility.GetEditorCurve(source, binding).Evaluate(0f));
-                foreach (var hand in activity.fingersOfRightOnly ? new[] { Right } : new[] { Right, "LeftHand." })
-                    AnimationUtility.SetEditorCurve(copy, EditorCurveBinding.FloatCurve("", typeof(Animator), hand + binding.propertyName.Substring(Right.Length)), held);
+                var source = Load(path);
+                foreach (var binding in AnimationUtility.GetCurveBindings(source).Where(b => b.path == "" && b.propertyName.StartsWith(Right)))
+                    AnimationUtility.SetEditorCurve(copy, EditorCurveBinding.FloatCurve("", typeof(Animator), hand + binding.propertyName.Substring(Right.Length)),
+                        AnimationCurve.Constant(0f, clip.length, AnimationUtility.GetEditorCurve(source, binding).Evaluate(0f)));
             }
+            if (!activity.fingersOfRightOnly) Hold(activity.fingers, "LeftHand.");
+            Hold(string.IsNullOrEmpty(activity.rightFingers) ? activity.fingers : activity.rightFingers, Right);
             var assetPath = $"{SceneBuilder.GeneratedDirectory}/{copy.name}.anim";
             AssetDatabase.DeleteAsset(assetPath);
             AssetDatabase.CreateAsset(copy, assetPath);

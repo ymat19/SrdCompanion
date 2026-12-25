@@ -8,28 +8,38 @@ using UnityEngine;
 
 namespace SrdCompanion.Editor
 {
-    // CMU Graphics Lab Motion Capture Database（mocap.cs.cmu.edu。無料で、再配布できる）の記録の一区間を、体の動きを変えずに、Humanoid の
-    // クリップ（Avatars/Kitchen_*.anim）にする。BVH は、B. Hahne が変換した cgspeed の一式を使う。
+    // CMU Graphics Lab Motion Capture Database（mocap.cs.cmu.edu。無料で、再配布できる）の記録の区間を、体の動きを変えずに、Humanoid の
+    // クリップ（Avatars/Kitchen_*.anim）にする。複数の区間は、BlendSeconds だけ重ねてつなぐ。BVH は、B. Hahne が変換した cgspeed の一式を使う。
     // BVH をそのままインポートしないのは、Unity の ModelImporter が BVH を読めないため。
     // 指は、CMU の記録に無いので、AnimatorBuilder.WithFingers が、ビルドのときに足す。
     public static class MocapClip
     {
         public sealed class Take
         {
-            public string name, record;
-            public float start, end;
-            // 記録の部屋の向きと、アバターの向き（+Z）の差（度）。
-            public float yaw;
+            public string name;
+            // yaw は、記録の部屋の向きと、アバターの向き（+Z）の差（度）。
+            // mugUp は、右手の座標で、記録の人が持つマグの上の向き。手首のマーカーの付き方が記録ごとに違い、同じ持ち方でも最大で約 50 度ずれるので、
+            // 区間の全体で 1 つの角度だけ手首を回して、MugUp にそろえる。0 なら回さない。
+            public (string record, float start, float end, float yaw, Vector3 mugUp)[] parts;
             // 区間の全体で下げる量（m）。どの服の靴も、全部のフレームで床に届く値。床に入る分は、AvatarGrounding が上げる。
             public float drop;
+            // 両手の手首に、区間の全体で足す 1 つの回転（手の座標のオイラー角）。
+            public Vector3 leftWrist, rightWrist;
+            // 1 度だけ見せる動作は、最後を最初につながない。
+            public bool once;
         }
 
         public static readonly Take[] Takes =
         {
-            new() { name = "Kitchen_Coffee", record = "80_31", start = 5.07f, end = 9.77f, drop = 0.050f },
-            new() { name = "Kitchen_Sweep", record = "14_16", start = 9.70f, end = 15.83f, yaw = -40f, drop = 0.070f },
-            new() { name = "Kitchen_Window", record = "13_21", start = 6.97f, end = 21.70f, yaw = 180f, drop = 0.051f },
+            new() { name = "Kitchen_Coffee", parts = new[] { ("80_31", 1.70f, 3.45f, 0f, Vector3.zero), ("80_31", 6.50f, 9.70f, 0f, Vector3.zero) }, drop = 0.050f, leftWrist = new Vector3(5.96f, -4.29f, -48.8f), rightWrist = new Vector3(-16.16f, 8.4f, -5.56f), once = true },
+            new() { name = "Kitchen_Drink", parts = new[] { ("137_26", 6.80f, 13.00f, -145f, new Vector3(0.25f, 0.53f, 0.81f)), ("137_21", 8.50f, 15.50f, -115f, new Vector3(0.26f, 0.95f, 0.16f)), ("137_17", 7.00f, 14.50f, -140f, new Vector3(0.26f, 0.11f, 0.96f)), ("79_41", 1.70f, 8.10f, -3f, new Vector3(0.26f, 0.42f, 0.87f)) }, drop = 0.050f },
+            new() { name = "Kitchen_Sweep", parts = new[] { ("14_16", 15.50f, 35.70f, 0f, Vector3.zero) }, drop = 0.070f },
+            new() { name = "Kitchen_Window", parts = new[] { ("13_21", 6.97f, 21.70f, 180f, Vector3.zero) }, drop = 0.051f },
         };
+
+        const float BlendSeconds = 0.8f;
+        // IMERIS.json の kitchen_drink の Mug の上の向き（右手の座標）。
+        static readonly Vector3 MugUp = new(0.16f, 0.03f, 0.99f);
 
         const float FrameRate = 15f;
         // IMERIS の Animator.humanScale。クリップの RootT は、これで割った長さ。
@@ -44,13 +54,8 @@ namespace SrdCompanion.Editor
 
         public static AnimationClip Bake(Take take, string records)
         {
-            using var record = new MocapRecord(Path.Combine(records, take.record + ".bvh"));
-            var count = Mathf.RoundToInt((take.end - take.start) * FrameRate) + 1;
-            var poses = Enumerable.Range(0, count).Select(i => record.Pose(take.start + i / FrameRate)).ToArray();
-            // 部屋の中の位置と向きは、区間の全体で 1 つの値だけ動かす。フレームごとに動かすと、床に着いた足が滑る。
-            var turn = Quaternion.Euler(0f, take.yaw, 0f);
-            var (min, max) = (poses.Select(p => turn * p.bodyPosition).Aggregate(Vector3.Min), poses.Select(p => turn * p.bodyPosition).Aggregate(Vector3.Max));
-            var center = new Vector3((min.x + max.x) / 2f, take.drop / HumanScale, (min.z + max.z) / 2f);
+            var poses = Join(take.parts.Select(part => Cut(part, records, take)).ToArray(), take.once);
+            var count = poses.Length;
 
             var clip = new AnimationClip { name = take.name, frameRate = FrameRate };
             void Curve(string property, Func<int, float> value)
@@ -62,9 +67,9 @@ namespace SrdCompanion.Editor
             for (var axis = 0; axis < 3; axis++)
             {
                 var a = axis;
-                Curve("RootT." + "xyz"[a], i => (turn * poses[i].bodyPosition - center)[a]);
+                Curve("RootT." + "xyz"[a], i => poses[i].bodyPosition[a]);
             }
-            var rotations = poses.Select(p => turn * p.bodyRotation).ToArray();
+            var rotations = poses.Select(p => p.bodyRotation).ToArray();
             for (var i = 1; i < count; i++)
                 if (Quaternion.Dot(rotations[i - 1], rotations[i]) < 0f) rotations[i] = new Quaternion(-rotations[i].x, -rotations[i].y, -rotations[i].z, -rotations[i].w);
             for (var axis = 0; axis < 4; axis++)
@@ -79,8 +84,7 @@ namespace SrdCompanion.Editor
             }
             var settings = AnimationUtility.GetAnimationClipSettings(clip);
             (settings.startTime, settings.stopTime) = (0f, (count - 1) / FrameRate);
-            // 継ぎ目は、Unity の Loop Pose がならす。
-            (settings.loopTime, settings.loopBlend) = (true, true);
+            (settings.loopTime, settings.loopBlend) = (!take.once, !take.once);
             (settings.loopBlendOrientation, settings.loopBlendPositionY, settings.loopBlendPositionXZ) = (true, true, true);
             (settings.keepOriginalOrientation, settings.keepOriginalPositionY, settings.keepOriginalPositionXZ) = (true, true, true);
             AnimationUtility.SetAnimationClipSettings(clip, settings);
@@ -97,6 +101,45 @@ namespace SrdCompanion.Editor
             UnityEngine.Object.DestroyImmediate(clip);
             return existing;
         }
+
+        static HumanPose[] Cut((string record, float start, float end, float yaw, Vector3 mugUp) part, string records, Take take)
+        {
+            using var record = new MocapRecord(Path.Combine(records, part.record + ".bvh")) 
+            {
+                rightWrist = part.mugUp == Vector3.zero ? Quaternion.Euler(take.rightWrist) : Quaternion.FromToRotation(MugUp, part.mugUp),
+                leftWrist = Quaternion.Euler(take.leftWrist),
+            };
+            var poses = Enumerable.Range(0, Mathf.RoundToInt((part.end - part.start) * FrameRate) + 1).Select(i => record.Pose(part.start + i / FrameRate)).ToArray();
+            // 部屋の中の位置と向きは、区間の全体で 1 つの値だけ動かす。フレームごとに動かすと、床に着いた足が滑る。
+            var turn = Quaternion.Euler(0f, part.yaw, 0f);
+            var (min, max) = (poses.Select(p => turn * p.bodyPosition).Aggregate(Vector3.Min), poses.Select(p => turn * p.bodyPosition).Aggregate(Vector3.Max));
+            var center = new Vector3((min.x + max.x) / 2f, take.drop / HumanScale, (min.z + max.z) / 2f);
+            for (var i = 0; i < poses.Length; i++) (poses[i].bodyPosition, poses[i].bodyRotation) = (turn * poses[i].bodyPosition - center, turn * poses[i].bodyRotation);
+            return poses;
+        }
+
+        // 区間を並べ、前の区間の終わりと次の区間の始まりを重ねる。once でなければ、最後の区間の終わりを、最初の区間の始まりに重ねる。
+        static HumanPose[] Join(HumanPose[][] parts, bool once)
+        {
+            var overlap = Mathf.RoundToInt(BlendSeconds * FrameRate);
+            var joined = new List<HumanPose>();
+            for (var k = 0; k < parts.Length; k++)
+            {
+                var before = parts[(k + parts.Length - 1) % parts.Length];
+                var end = once && k == parts.Length - 1 ? 0 : overlap;
+                for (var i = 0; i < parts[k].Length - end; i++)
+                    joined.Add(i < overlap && (k > 0 || !once) ? Mix(before[before.Length - overlap + i], parts[k][i], Mathf.SmoothStep(0f, 1f, (i + 1f) / (overlap + 1f))) : parts[k][i]);
+            }
+            if (!once) joined.Add(joined[0]);
+            return joined.ToArray();
+        }
+
+        static HumanPose Mix(HumanPose a, HumanPose b, float weight) => new()
+        {
+            bodyPosition = Vector3.Lerp(a.bodyPosition, b.bodyPosition, weight),
+            bodyRotation = Quaternion.Slerp(a.bodyRotation, b.bodyRotation, weight),
+            muscles = a.muscles.Zip(b.muscles, (x, y) => Mathf.Lerp(x, y, weight)).ToArray(),
+        };
 
         // HumanTrait の指の筋肉の名前は、Left Index 1 Stretched など。
         static bool IsFinger(string muscle) => muscle.Split(' ')[1] is "Thumb" or "Index" or "Middle" or "Ring" or "Little";
@@ -123,6 +166,8 @@ namespace SrdCompanion.Editor
         readonly float frameTime;
         readonly Avatar avatar;
         readonly HumanPoseHandler handler;
+        // 手首に、どの時刻でも足す回転。
+        public Quaternion leftWrist = Quaternion.identity, rightWrist = Quaternion.identity;
 
         public float Length => (frames.Count - 1) * frameTime;
 
@@ -202,7 +247,7 @@ namespace SrdCompanion.Editor
                     }
                 }
                 if (moves) joint.localPosition = position * Unit;
-                joint.localRotation = rotation;
+                joint.localRotation = joint.name switch { "LeftHand" => rotation * leftWrist, "RightHand" => rotation * rightWrist, _ => rotation };
             }
             var pose = new HumanPose();
             handler.GetHumanPose(ref pose);

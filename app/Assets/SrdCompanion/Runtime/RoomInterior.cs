@@ -23,9 +23,10 @@ namespace SrdCompanion
         // 窓の外の空の板と、空ごとのマテリアル（TimeOfDayLight.skies の並びで、1 つの空につき板のサブメッシュの数だけ続く）。
         [SerializeField] Renderer windowSky;
         [SerializeField] Material[] windowSkies = System.Array.Empty<Material>();
-        // アバターが持つ物（アバターのルートの下のノードの名前）と、使っていない間に部屋に置いてある同じ物。
+        // アバターが持つ物（アバターのルートの下のノードの名前。コンマで区切る）と、使っていない間に部屋に置いてある同じ物。
         [SerializeField] string[] heldProps = System.Array.Empty<string>();
         [SerializeField] GameObject[] restingProps = System.Array.Empty<GameObject>();
+        string[][] heldNames;
 
         public string Id => id;
         public Vector3 Anchor => anchor;
@@ -39,10 +40,16 @@ namespace SrdCompanion
         // アバターが持っている間は、置いてある物を隠す。
         public void ShowResting(Transform avatar)
         {
+            heldNames ??= System.Array.ConvertAll(heldProps, names => names.Split(','));
             for (var i = 0; i < restingProps.Length; i++)
             {
-                var held = avatar.Find(heldProps[i]);
-                restingProps[i].SetActive(held == null || !held.gameObject.activeSelf);
+                var free = true;
+                foreach (var name in heldNames[i])
+                {
+                    var held = avatar.Find(name);
+                    if (held != null && held.gameObject.activeSelf) free = false;
+                }
+                restingProps[i].SetActive(free);
             }
         }
 

@@ -249,6 +249,7 @@ namespace SrdCompanion
                 // （オーナーの「70秒経つ度に問答無用で寝るのか?」）。ほかは、残りの時間から続ける。ポモドーロは、フェーズのアクティビティに戻る。
                 doze.Wake(gentle: true);
                 if (!PomodoroActive && Candidate(current)?.finishOnWake == true) Draw();
+                if (FixedSeconds(current) is > 0f and var once) remaining = once;
                 Save();
                 Debug.Log($"[AvatarRoutine] Sleep のモードを出た。次は {current}（{(PomodoroActive ? $"ポモドーロ {phaseKind}" : $"残り {remaining:F0} 秒")}）");
                 roomChange.Stay();
@@ -264,6 +265,8 @@ namespace SrdCompanion
                 remaining = 0f;
             }
             if (PomodoroActive && !errand && upcoming.Count == 0) return;
+            // 1 度だけ見せる動作は、画面を暗くして部屋を移る間を数えない。
+            if (FixedSeconds(current) > 0f && !activity.Is(current)) return;
             // Time.deltaTime は Time.maximumDeltaTime で頭打ちになるので、バックグラウンドと端末のロックの間の時間は数えない。
             remaining -= Time.deltaTime;
             if (remaining > 0f) return;
@@ -271,7 +274,7 @@ namespace SrdCompanion
             if (doze.Dozing) doze.Wake();
             if (doze.Current == AvatarDoze.State.Waking) return;
             var finished = errand && upcoming.Count == 0;
-            if (upcoming.Count > 0) (current, remaining) = (upcoming.Dequeue(), stepSeconds);
+            if (upcoming.Count > 0) (current, remaining) = (upcoming.Peek(), StepSeconds(upcoming.Dequeue()));
             else if (PomodoroActive) (current, errand) = (phaseActivity, false);
             else Draw();
             Save();
@@ -290,8 +293,28 @@ namespace SrdCompanion
         public void Request(string tag)
         {
             if (!ready || settings.errands.FirstOrDefault(e => e.tag == tag) is not { } found) return;
+            if (found.ids.Length == 0)
+            {
+                CancelErrand();
+                return;
+            }
             pendingErrand = found;
             Debug.Log($"[AvatarRoutine] 頼まれた: {tag}（返答のあとに始める）");
+        }
+
+        void CancelErrand()
+        {
+            Debug.Log($"[AvatarRoutine] 頼まれたことを取り消す（{(pendingErrand != null ? "始める前" : errand ? "途中" : "無い")}）");
+            pendingErrand = null;
+            if (!errand) return;
+            if (PomodoroActive)
+            {
+                upcoming.Clear();
+                (current, errand) = (phaseActivity, false);
+            }
+            else Draw();
+            Save();
+            Apply();
         }
 
         void StartPendingErrand(bool sleepMode)
@@ -313,14 +336,18 @@ namespace SrdCompanion
         {
             upcoming.Clear();
             foreach (var id in ids.Skip(1)) upcoming.Enqueue(id);
-            (current, remaining, stepSeconds) = (ids[0], seconds, seconds);
+            stepSeconds = seconds;
+            (current, remaining) = (ids[0], StepSeconds(ids[0]));
         }
+
+        float FixedSeconds(string id) => settings.activities.FirstOrDefault(a => a.id == id)?.seconds ?? 0f;
+        float StepSeconds(string id) => FixedSeconds(id) is > 0f and var once ? once : stepSeconds;
 
         // 候補を、合わせて seconds 秒する。
         void Take(AvatarProfile.Everyday pick, float seconds)
         {
             errand = false;
-            if (pick.inOrder) Line(pick.ids, seconds / pick.ids.Length);
+            if (pick.inOrder) Line(pick.ids, seconds / Mathf.Max(1, pick.ids.Count(id => FixedSeconds(id) <= 0f)));
             else Line(new[] { pick.Pick() }, seconds);
         }
 
@@ -658,7 +685,6 @@ namespace SrdCompanion
         // 利用者が声で話したとき（SpeechAnalyzer の turn）に呼ぶ。次の Update で、いままでどおり Sleep のモードを出る処理をする。
         public void ReleaseKeptActivity()
         {
-            pendingErrand = null;
             (settle, asked, replying) = (asked, false, false);
             if (!keepActivity) return;
             keepActivity = false;
