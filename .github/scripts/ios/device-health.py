@@ -115,6 +115,9 @@ RETRY = datetime.timedelta(minutes=15)
 UNDELIVERED = {"dispatch_failed", "skipped_precheck", "skipped_missed", "skipped_unavailable", "skipped_needs_interactive_auth"}
 # バックエンドのデプロイでは、コンテナを入れ替える約 7 秒の間だけ応答が無い。
 BACKEND_SECONDS = 9
+# wake の中の外部コマンドを終える期限。オートメーションの precheck は 120 秒で止められ、止められた回は何も知らせない。残りの 40 秒は、
+# 前の git pull と、期限のあとに backend_state がかける約 15 秒に使う。
+WAKE_SECONDS = 80
 # 2026-12-23 までに成功した 20 回のうち 19 回は、キューの待ちを含めて 77 分以内に終わった。
 DEPLOY_WAIT = datetime.timedelta(minutes=90)
 FAILURES_BEFORE_WAKE = 3
@@ -134,7 +137,12 @@ BUILDS_LIMIT = datetime.timedelta(hours=1)
 STARTUP = "バックエンドの起動時の確認が失敗した: {}。起動し直すまで残る結果なので、いま返答が動くかは、返答の結果とバックエンドのログで判断する"
 
 
+deadline = None
+
+
 def run(*command, timeout=20, env=None):
+    if deadline:
+        timeout = max(0, min(timeout, deadline - time.monotonic()))
     return subprocess.run(command, cwd=ROOT, check=True, capture_output=True, text=True, timeout=timeout, env=env).stdout
 
 
@@ -693,6 +701,8 @@ def read_state(path):
 
 
 def wake(path, backend):
+    global deadline
+    deadline = time.monotonic() + WAKE_SECONDS
     path = pathlib.Path(path)
     now = datetime.datetime.now(datetime.timezone.utc)
     told, failures, unreachable, labels = read_state(path)
@@ -728,10 +738,15 @@ def wake(path, backend):
             raise RuntimeError("続けて失敗しているので、この回は集計しない")
         result = collect(backend)
     except Exception as e:
+        expired = time.monotonic() >= deadline
+        # backend_state は git を実行する。期限を残すと、期限切れのあとに例外で終わり、バックエンドの障害を知らせられない。
+        deadline = None
         # Sentry か GitHub が使えない間も、バックエンドの障害は知らせる。
         down, startup = backend_state(backend)
         current = ["broken backend"] * bool(down) + [f"startup {startup}"] * bool(startup) + [lost_sight] * bool(lost_sight)
-        text = f"集計できなかった（続けて {failures} 回目）: {type(e).__name__}: {e}"
+        # 期限で止めた外部コマンドの失敗は、呼び出し元の例外（App Store Connect を読めない、など）になるので、相手の障害と区別できるようにする。
+        cut = f"期限の {WAKE_SECONDS} 秒を過ぎて打ち切った。次のエラーは、打ち切りで起きたことがある。" if expired else ""
+        text = f"集計できなかった（続けて {failures} 回目）: {cut}{type(e).__name__}: {e}"
         text += f"\n{down}" if down else ""
         text += "\n" + STARTUP.format(startup) if startup else ""
         text += "\n実機の結果を見張れていない。report を実行して原因を直す" if lost_sight else ""

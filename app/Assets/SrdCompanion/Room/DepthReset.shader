@@ -20,7 +20,8 @@ Shader "SrdCompanion/DepthReset"
             struct Varyings
             {
                 float4 position : SV_POSITION;
-                float3 world : TEXCOORD0;
+                // 既定の補間では、メッシュの縁の画素で座標が面の外へ外れ、壁に当たらない画素が残る。
+                centroid float3 world : TEXCOORD0;
             };
 
             Varyings Vertex(float4 position : POSITION)
