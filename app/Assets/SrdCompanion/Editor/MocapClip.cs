@@ -22,8 +22,6 @@ namespace SrdCompanion.Editor
             // 区間の全体で 1 つの角度だけ手首を回して、MugUp にそろえる。0 なら回さない。
             // mugTurn は、続けて、マグの上の向きの軸のまわりに回す角度（度）。マグが胸の服に入らない角度にする。
             public (string record, float start, float end, float yaw, Vector3 mugUp, float mugTurn)[] parts;
-            // 区間ごとに、立つ位置を動かす量（m。x は横、y は前後）。体と持ち物が画面に映る範囲を、区間の間でそろえる。省くと 0。
-            public Vector2[] shift;
             // 区間の全体で下げる量（m）。どの服の靴も、全部のフレームで床に届く値。床に入る分は、AvatarGrounding が上げる。
             public float drop;
             // 両手の手首に、区間の全体で足す 1 つの回転（手の座標のオイラー角）。
@@ -39,33 +37,25 @@ namespace SrdCompanion.Editor
             public (float lift, Vector3 turn)[] propKeys;
         }
 
-        // ほうきが足と頭に入らず、穂先が床に着くずれ。CMU の記録の人と IMERIS で脚と腕の長さが違い、柄を両手に通すだけだと、穂が足に入る。体の動きは変えない。
+        // ほうきが足と頭に入らないずれ。CMU の記録の人と IMERIS で脚と腕の長さが違い、柄を両手に通すだけだと、穂が足に入る。体の動きは変えない。
         static readonly (float lift, Vector3 turn)[] BroomKeys =
         {
-            (0.002f, new Vector3(4.7f, 45.9f, -4.0f)), (0.010f, new Vector3(8.8f, 64.2f, -4.4f)), (0.000f, new Vector3(-0.3f, 42.6f, -8.0f)), (0.001f, new Vector3(5.7f, 44.6f, 3.5f)),
-            (0.000f, new Vector3(-1.2f, 35.2f, 4.4f)), (0.000f, new Vector3(5.5f, 54.6f, -5.1f)), (0.002f, new Vector3(6.4f, 35.2f, 1.4f)), (0.000f, new Vector3(-2.2f, 49.2f, -1.9f)),
-            (0.000f, new Vector3(0.0f, 42.7f, 0.9f)), (0.000f, new Vector3(1.0f, 38.3f, 7.9f)), (0.002f, new Vector3(7.9f, 36.5f, -2.1f)), (0.000f, new Vector3(1.3f, 44.8f, -4.7f)),
-            (0.000f, new Vector3(-1.6f, 40.7f, 1.5f)), (0.000f, new Vector3(-0.5f, 43.5f, 0.3f)), (0.000f, new Vector3(-0.6f, 35.0f, 0.3f)), (0.000f, new Vector3(-1.5f, 36.1f, 0.6f)),
-            (0.000f, new Vector3(-0.1f, 41.0f, -0.3f)), (0.000f, new Vector3(-0.5f, 44.8f, 1.2f)), (0.000f, new Vector3(-2.2f, 38.5f, 7.5f)), (0.003f, new Vector3(8.0f, 72.0f, -2.7f)),
-            (0.002f, new Vector3(8.1f, 54.5f, -2.5f)), (0.000f, new Vector3(-2.5f, 32.5f, 2.9f)), (0.001f, new Vector3(6.7f, 47.4f, -4.7f)), (0.000f, new Vector3(4.1f, 45.5f, -4.5f)),
-            (0.000f, new Vector3(3.1f, 34.6f, -0.2f)), (0.000f, new Vector3(5.2f, 39.2f, 0.8f)), (0.000f, new Vector3(3.1f, 36.0f, -0.3f)), (0.000f, new Vector3(-0.7f, 37.4f, 0.0f)),
-            (0.000f, new Vector3(3.7f, 40.2f, 1.9f)), (0.000f, new Vector3(6.5f, 34.7f, 4.1f)), (0.000f, new Vector3(0.2f, 30.0f, 0.2f)), (0.000f, new Vector3(0.3f, 35.3f, -0.2f)),
-            (0.000f, new Vector3(1.5f, 38.9f, 0.6f)), (0.001f, new Vector3(-1.7f, 38.9f, -0.3f)), (0.000f, new Vector3(-5.1f, 41.3f, -2.4f)), (0.008f, new Vector3(7.3f, 37.7f, -1.5f)),
-            (0.044f, new Vector3(6.2f, 33.8f, 3.1f)), (0.003f, new Vector3(-1.0f, 41.9f, -4.1f)), (0.001f, new Vector3(-0.9f, 38.4f, -0.1f)), (0.000f, new Vector3(0.7f, 31.5f, 1.8f)),
-            (0.001f, new Vector3(3.0f, 38.1f, 2.3f)), (0.000f, new Vector3(1.2f, 48.1f, 0.1f)), (0.000f, new Vector3(0.0f, 39.7f, 0.1f)), (0.000f, new Vector3(0.0f, 33.3f, 0.6f)),
-            (0.000f, new Vector3(-0.6f, 42.5f, 1.1f)), (0.001f, new Vector3(-0.8f, 36.3f, 3.0f)), (0.000f, new Vector3(-4.9f, 36.5f, 4.9f)), (0.005f, new Vector3(4.9f, 39.8f, -5.5f)),
-            (0.009f, new Vector3(7.2f, 35.2f, -4.3f)), (0.000f, new Vector3(2.4f, 43.0f, -2.2f)), (0.002f, new Vector3(5.2f, 39.8f, -7.1f)), (0.000f, new Vector3(-1.7f, 34.5f, 2.7f)),
-            (0.000f, new Vector3(-2.3f, 42.1f, 2.1f)), (0.000f, new Vector3(-5.7f, 39.0f, 3.6f)), (0.000f, new Vector3(-0.4f, 36.7f, 5.6f)), (0.000f, new Vector3(1.5f, 38.7f, 1.0f)),
-            (0.000f, new Vector3(2.2f, 34.5f, 1.0f)), (0.002f, new Vector3(-1.1f, 40.7f, 0.2f)), (0.000f, new Vector3(-6.6f, 39.8f, 4.4f)), (0.010f, new Vector3(6.3f, 46.5f, -6.1f)),
-            (0.009f, new Vector3(6.8f, 38.5f, -4.9f)), (0.000f, new Vector3(-1.8f, 33.0f, 7.2f)),
+            (0.041f, new Vector3(-4.7f, 47.9f, -4.6f)), (0.072f, new Vector3(-5.7f, 30.1f, -2.4f)), (0.040f, new Vector3(-5.3f, 20.7f, -1.8f)), (0.018f, new Vector3(-1.8f, 21.2f, -0.8f)),
+            (0.008f, new Vector3(-2.1f, 22.0f, -0.6f)), (0.010f, new Vector3(-1.5f, 23.2f, -0.4f)), (0.022f, new Vector3(-2.3f, 21.6f, -1.3f)), (0.023f, new Vector3(-1.6f, 23.6f, -1.2f)),
+            (0.014f, new Vector3(-1.1f, 23.5f, -0.5f)), (0.017f, new Vector3(-2.3f, 23.1f, -0.3f)), (0.036f, new Vector3(-1.6f, 24.9f, -0.8f)), (0.071f, new Vector3(-1.9f, 21.8f, -0.4f)),
+            (0.114f, new Vector3(-0.7f, 44.2f, -2.2f)), (0.109f, new Vector3(-1.5f, 44.4f, -0.8f)), (0.089f, new Vector3(-2.0f, 42.6f, 0.3f)), (0.106f, new Vector3(-3.5f, 45.5f, -0.5f)),
+            (0.123f, new Vector3(-5.3f, 46.8f, 0.6f)), (0.105f, new Vector3(-3.4f, 46.1f, -0.6f)), (0.127f, new Vector3(-5.6f, 47.4f, 0.9f)), (0.091f, new Vector3(-3.0f, 44.8f, -0.7f)),
+            (0.038f, new Vector3(-5.0f, 43.0f, -0.6f)), (0.012f, new Vector3(-2.0f, 44.9f, 0.4f)), (0.004f, new Vector3(-1.3f, 45.6f, 0.5f)), (0.003f, new Vector3(-2.3f, 46.3f, -0.3f)),
+            (0.018f, new Vector3(-2.2f, 42.2f, -0.3f)), (0.064f, new Vector3(-1.4f, 44.7f, -0.1f)), (0.148f, new Vector3(-2.5f, 43.3f, -0.1f)), (0.143f, new Vector3(-1.7f, 44.0f, -0.2f)),
+            (0.012f, new Vector3(-3.7f, 44.7f, -4.3f)),
         };
 
         public static readonly Take[] Takes =
         {
             new() { name = "Kitchen_Coffee", parts = new[] { ("80_31", 1.70f, 3.45f, 0f, Vector3.zero, 0f), ("80_31", 6.50f, 9.70f, 0f, Vector3.zero, 0f) }, drop = 0.050f, leftWrist = new Vector3(5.96f, -4.29f, -48.8f), rightWrist = new Vector3(-16.16f, 8.4f, -5.56f), once = true },
             new() { name = "Kitchen_Drink", parts = new[] { ("137_26", 6.80f, 9.90f, -145f, new Vector3(0.372f, 0.448f, 0.813f), 0f), ("137_21", 8.50f, 15.50f, -115f, new Vector3(0.364f, 0.921f, 0.141f), 0f), ("137_17", 7.00f, 14.50f, -140f, new Vector3(0.26f, 0.11f, 0.96f), 25f), ("79_41", 1.70f, 8.10f, -3f, new Vector3(0.470f, 0.337f, 0.816f), 5f) }, drop = 0.050f },
-            new() { name = "Kitchen_Sweep", parts = new[] { ("13_23", 11.45f, 14.05f, 310f, Vector3.zero, 0f), ("13_23", 0.72f, 3.85f, 270f, Vector3.zero, 0f), ("13_24", 22.38f, 24.92f, 190f, Vector3.zero, 0f), ("13_23", 15.18f, 17.78f, 330f, Vector3.zero, 0f), ("13_24", 8.12f, 10.52f, 220f, Vector3.zero, 0f), ("13_23", 8.05f, 11.65f, 270f, Vector3.zero, 0f) }, shift = new Vector2[] { new(0.03f, 0f), new(0.01f, -0.01f), new(-0.06f, -0.14f), new(-0.06f, -0.04f), new(0.075f, -0.11f), new(0.055f, -0.15f) }, drop = 0.070f, prop = "Broom", propKeys = BroomKeys },
-            new() { name = "Kitchen_Window", parts = new[] { ("13_22", 6.12f, 9.52f, 150f, Vector3.zero, 0f), ("13_21", 17.18f, 19.72f, 170f, Vector3.zero, 0f), ("13_22", 18.12f, 22.38f, 160f, Vector3.zero, 0f), ("13_21", 21.85f, 24.72f, 180f, Vector3.zero, 0f), ("13_21", 7.32f, 11.45f, 190f, Vector3.zero, 0f) }, shift = new Vector2[] { new(0f, 0f), new(0.02f, 0f), new(-0.06f, 0.01f), new(0.01f, 0f), new(0.05f, 0f) }, drop = 0.054f },
+            new() { name = "Kitchen_Sweep", parts = new[] { ("14_16", 6.58f, 10.92f, 300f, Vector3.zero, 0f), ("14_16", 13.62f, 16.52f, 270f, Vector3.zero, 0f) }, drop = 0.070f, prop = "Broom", propKeys = BroomKeys },
+            new() { name = "Kitchen_Window", parts = new[] { ("13_21", 7.12f, 11.52f, 180f, Vector3.zero, 0f), ("13_21", 21.98f, 24.98f, 180f, Vector3.zero, 0f) }, drop = 0.051f },
             new() { name = "Kitchen_WindowTurn", parts = new[] { ("69_17", 0.80f, 4.20f, 180f, Vector3.zero, 0f) }, drop = 0.051f, rightArmUp = 0.2f, once = true },
         };
 
@@ -86,7 +76,7 @@ namespace SrdCompanion.Editor
 
         public static AnimationClip Bake(Take take, string records)
         {
-            var poses = Join(take.parts.Select((part, i) => Cut(part, take.shift?[i] ?? Vector2.zero, records, take)).ToArray(), take.once);
+            var poses = Join(take.parts.Select(part => Cut(part, records, take)).ToArray(), take.once);
             var count = poses.Length;
 
             var clip = new AnimationClip { name = take.name, frameRate = FrameRate };
@@ -155,7 +145,7 @@ namespace SrdCompanion.Editor
             return existing;
         }
 
-        static HumanPose[] Cut((string record, float start, float end, float yaw, Vector3 mugUp, float mugTurn) part, Vector2 shift, string records, Take take)
+        static HumanPose[] Cut((string record, float start, float end, float yaw, Vector3 mugUp, float mugTurn) part, string records, Take take)
         {
             using var record = new MocapRecord(Path.Combine(records, part.record + ".bvh")) 
             {
@@ -166,7 +156,7 @@ namespace SrdCompanion.Editor
             // 部屋の中の位置と向きは、区間の全体で 1 つの値だけ動かす。フレームごとに動かすと、床に着いた足が滑る。
             var turn = Quaternion.Euler(0f, part.yaw, 0f);
             var (min, max) = (poses.Select(p => turn * p.bodyPosition).Aggregate(Vector3.Min), poses.Select(p => turn * p.bodyPosition).Aggregate(Vector3.Max));
-            var center = new Vector3((min.x + max.x) / 2f - shift.x / HumanScale, take.drop / HumanScale, (min.z + max.z) / 2f - shift.y / HumanScale);
+            var center = new Vector3((min.x + max.x) / 2f, take.drop / HumanScale, (min.z + max.z) / 2f);
             for (var i = 0; i < poses.Length; i++) (poses[i].bodyPosition, poses[i].bodyRotation) = (turn * poses[i].bodyPosition - center, turn * poses[i].bodyRotation);
             return poses;
         }
