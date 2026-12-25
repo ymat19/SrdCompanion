@@ -122,6 +122,10 @@ SAID_TIME = re.compile(rf"(?P<which>(?:(?:{SAID_DAY}|{SAID_MORNING}|{SAID_NOON}|
                        r"(?P<hour>[0-9０-９]{1,2}|[一二三四五六七八九十]{1,3}|零)\s*(?:時(?!間)|[:：][0-5０-５])")
 # 「明日は休みだから、9 時まで寝かせて」の 9 時は、起きる時刻である。
 SAID_SLEEP = re.compile(r"(?<!昼)寝|おやすみ|(?<!早)起き|起こ")
+# 「会議が 5 時までだから、静かにして」の 5 時は、静かにする終わりとは限らないので、「まで」のすぐあとに続く頼みだけに一致させる。
+SAID_UNTIL = re.compile(r"(?P<hour>[0-9０-９]{1,2}|[一二三四五六七八九十]{1,3}|零)\s*時(?P<minute>半|[0-9０-９]{1,2}分)?(?:ごろ|頃|くらい|ぐらい)?まで"
+                        r"(?:は|、|\s|ちょっと|少し|しばらく|ずっと|わたしに|私に|僕に|俺に)*(?:静か|話しかけ|黙っ|そっと|声(?:を|は)?かけ|(?:一人|ひとり)に|話さない)")
+TOMORROW = re.compile("明日|あした|あす")
 KANJI_HOURS = {text: hour for hour, text in enumerate("零 一 二 三 四 五 六 七 八 九 十 十一 十二 十三 十四 十五 十六 十七 十八 十九 二十 二十一 二十二 二十三 二十四".split())}
 
 
@@ -196,6 +200,28 @@ def meant(time: str, after: datetime, now: datetime) -> str:
     while at <= after:
         at += step
     return at.strftime(FORMAT)
+
+
+def hint() -> str:
+    """「明日は早起きだから、10 時まで話しかけないで」のように、「明日」が用事の日の頼みに添える、時刻の意味。
+
+    登録の結果で時刻を伝えても、Claude は、先に明日の 10 時のことだと考えているので、登録し直し、「うまく登録できなかった」と話す（2026-12-25 の
+    再生で 144 件中 4 件）。結果に話す文を書いても、登録と違う時刻を話す。考える前に渡す。
+    """
+    asked = SAID_UNTIL.search(said) if TOMORROW.search(said) and not re.search("時.{0,4}から|(?:朝|昼|夕方|夜|晩|明日|あした)から", said) else None
+    if not asked:
+        return ""
+    hour, minute = asked["hour"], asked["minute"] or ""
+    hour = int(hour) if hour.isdecimal() else KANJI_HOURS.get(hour, 24)
+    minute = 30 if minute == "半" else int(minute[:-1] or 0) if minute[:-1].isdecimal() else 0
+    if hour > 23 or minute > 59:
+        return ""
+    now = datetime.now(JST)
+    until = meant(f"{hour:02}:{minute:02}", now, now)
+    if until[:10] != now.strftime(FORMAT)[:10]:
+        return ""
+    return (f"いまは {now:%H:%M}。利用者が「{asked['hour']}時{asked['minute'] or ''}まで」と言ったのは、今日の {until[11:]} までのことである。「明日」は、用事の日を言っている。"
+            f"quiet_until には {until[11:]} を渡す。返事の最後に、明日の {hour} 時のことだったら教えてほしいと、短く添える。")
 
 
 def add_quiet(data: dict, args: dict, now: datetime) -> None:
@@ -303,14 +329,12 @@ async def self_talk_set(args: dict) -> dict:
         text = describe(data)
         if args.get("quiet") == "on" and args.get("quiet_until") and not args.get("daily"):
             until = data["periods"][-1]["until"]
-            if not until.endswith(args["quiet_until"].strip()):
+            now, end = datetime.now(JST), datetime.strptime(until, FORMAT)
+            days = (end.date() - now.date()).days
+            if not until.endswith(args["quiet_until"].strip()) or days and not re.search(SAID_DAY, said):
                 # 理由を先に伝えないと、Claude は「うまく登録できなかった」と謝るか、元の時刻で登録し直す。
-                now, end = datetime.now(JST), datetime.strptime(until, FORMAT)
-                day = {0: "今日", 1: "明日"}.get((end.date() - now.date()).days, f"{end:%m-%d}")
+                day = {0: "今日", 1: "明日"}.get(days, f"{end:%m-%d}")
                 text = f"いまは {now:%H:%M} なので、利用者の言った時刻は、{day}の {end:%H:%M} のことである。そのとおりに登録した。登録し直さず、その時刻を伝える。{text}"
-                if day == "今日" and (word := re.search("明日|あした|あす", said)):
-                    # 用事の日だと伝えないと、Claude は翌朝の時刻で登録し直し、「登録できなかった」と謝る（2026-12-25 の再生で 36 件中 12 件。決まりとして説明する文では、48 件中 29 件）。
-                    text = f"「{word.group()}」は用事の日で、静かにする日ではない。{text}最後に、明日の {end.hour % 12} 時のことなら言ってほしいと、短く添える。"
         return reply(text)
     except ValueError as e:
         return reply(str(e), error=True)

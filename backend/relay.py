@@ -849,7 +849,7 @@ async def answer(system: str, prompt: str, model: str, conversation: str | None 
                 running.querying = True
             try:
                 client.asked_at[0] = time.monotonic()
-                note = note or (asides.take(conversation) if running else "")
+                note = note or "\n".join(filter(None, [asides.take(conversation), wishes.hint()] if running else []))
                 if note:
                     client.notes.append(note)
                 await client.query(prompt)
