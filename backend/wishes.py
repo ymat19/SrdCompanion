@@ -118,7 +118,7 @@ SPOKEN_DATE = re.compile(r"(?:(\d{1,2})(?:-|月))?(\d{1,2})(?:日|(?=\s))")
 # 日の数え方が決まらない言葉。違う日に登録するより、日付に直させる。
 SPOKEN_FAR = re.compile(r"[\d一二三四五六七八九十]\s*(?:日|週間|か月|ヶ月|カ月)後|来月|再来|来年|年末|年始|年明け|月末|月初|週末|来週(?!.{0,2}[月火水木金土日]曜)")
 # 数字を言わない「夕方まで」の時刻。Claude には数字で書くように指示しているが、「夕方」とだけ書くことがある。
-SPOKEN_ROUGHLY = [("午前中", "昼の12時"), ("夜中|深夜", "夜の12時"), ("昼(?:過ぎ|すぎ)|午後", "午後1時"), ("夕方", "夕方の5時"), ("朝", "朝の7時"), ("昼", "昼の12時"), ("夜|晩", "夜の7時")]
+SPOKEN_ROUGHLY = [("午前中", "昼の12時"), ("夜中|深夜", "夜の12時"), ("お?昼(?:過ぎ|すぎ)|午後", "午後1時"), ("夕方", "夕方の5時"), ("朝", "朝の7時"), ("昼", "昼の12時"), ("夜|晩", "夜の7時")]
 SPOKEN_PARTS = [("morning", "朝|午前"), ("noon", "昼|正午"), ("evening", "夕方|午後"), ("midnight", "夜中|深夜|未明"), ("night", "夜|晩")]
 KANJI_HOUR = re.compile("(?<![一二三四五六七八九十])(十[一二]?|[一二三四五六七八九])(?=時)")
 MINUTES_BEFORE = re.compile(r"(?<!\d)(\d{1,2})時の?\s*(\d{1,2})分前")
@@ -230,10 +230,13 @@ SAID_QUIET = re.compile(r"時.{0,8}話して|静かに|しずかに|話しかけ
 SAID_SLEEP = re.compile(r"寝|(?<!早)起き|起こ|おやすみ")
 SAID_OTHER_DAY = re.compile("明日|あした|あさって|明後日|[月火水木金土日]曜日?|来週|週末")
 # 終わりの時刻と、そのすぐ前に付いて、日か時間帯か始まりを決める言葉。付いていれば、書き写すだけで決まるので、何も添えない。
-SAID_UNTIL = re.compile(r"(?:正午|(?<!\d)(?:2[0-4]|1\d|\d)\s*(?::[0-5]\d|時(?!間)(?:半|\s*[0-5]?\d\s*分)?))(?=(?:ごろ|頃|くらい|ぐらい)?まで|.*それまで|からは|(?<=いいのは.時)から|(?<=いいのは..時)から)")
+SAID_UNTIL = re.compile(r"(?:正午|(?<!\d)(?:2[0-4]|1\d|\d)\s*(?::[0-5]\d|時(?!間)(?:半|\s*[0-5]?\d\s*分)?))(?=(?:ごろ|頃|くらい|ぐらい)?まで|.*それまで|からは|になったら[、\s]*(?:また|もう)?[、\s]*(?:話して|話しかけて)も?(?:いい|大丈夫)|(?<=いいのは.時)から|(?<=いいのは..時)から)")
 SAID_WHICH = re.compile(r"(?:朝|昼|夕方|夜|晩|夜中|深夜|午前|午後|明日|あした|明後日|あさって|翌日|曜日?|\d日|[時半分]から)[のは、]?\s*\Z")
 
 
+# 日本語の日時を取り出すライブラリは使わない。2026-12-26 に調べたうち、ja-timex 0.2.8 は「夕方」「しあさって」「正午」を取り出さず、「朝の 7 時半」の
+# 「朝」を落とす。これで取り出す方式は、同じ頼み 276 件の誤りが 17 件で、この方式の元になった正規表現の方式は 8 件だった。pynormalizenumexp 0.2.1 も
+# 「夕方」と「しあさって」を取り出さない。dateparser 1.5.1 は、13 時に言われた「8 時」を 8 時間後の 21 時とする。
 # 日も時間帯も付いていない範囲。
 SAID_CLOCK = r"(?:2[0-4]|1\d|\d)\s*(?::[0-5]\d|時(?!間)(?:半|\s*[0-5]?\d\s*分)?)"
 SAID_RANGE = re.compile(rf"(?<!\d)({SAID_CLOCK})(?:ごろ|頃)?から[、\s]*({SAID_CLOCK})(?:ごろ|頃)?まで")
@@ -255,6 +258,9 @@ SAID_NO_END = re.compile(rf"(?<!\d){SAID_START}(?:ごろ|頃|くらい|ぐらい
 SAID_EVENT_END = re.compile(rf"(?<!\d){SAID_START}(?:ごろ|頃|くらい|ぐらい)?から[、\s]*((?:(?!から|{SAID_PART}まで|起き|日付|寝)[^、。\d]){{2,12}})まで")
 SAID_IN_THREE_DAYS = re.compile("しあさって|明々後日|明明後日")
 SAID_PAST_RANGE = re.compile(rf"(?:昨日の?)?{SAID_PART}から[、\s]*{SAID_CLOCK}まで[^、。]{{0,8}}?(?:た(?:から|の|ん|し|けど)|てて?疲)")
+SAID_DATED = re.compile(rf"(?<!\d)(?:{SAID_DAY}[のは、]?)?(?:{SAID_PART}の?)?(?:{SAID_CLOCK}|正午)(?!間)")
+# 「疲れたから 9 時まで」の「から」は、理由である。
+SAID_UNKNOWN_START = re.compile(rf"(?<!いま)(?<!今)(?<!これ)(?<!さっき)(?<![るたいだ])から[、\s]*{SAID_CLOCK}(?:ごろ|頃|くらい|ぐらい)?まで\Z")
 SAID_EVERY = re.compile("毎|いつも|ずっと|平日|普段|ふだん")
 SAID_EVERY_DAY = re.compile("毎|いつも|平日|普段|ふだん")
 SAID_TOMORROW = re.compile("(?:明日|あした)(?:の.{0,6}(?:\\d|朝|昼|夕方|夜)|は.{0,3}(?:一日|1日|ずっと|静か))")
@@ -350,6 +356,32 @@ def ranges_note(ranges: list[re.Match], now: datetime) -> str:
     return f"いまは {now:%H:%M}。頼まれた範囲は {len(ranges)} つで、{'と、'.join(times)}。self_talk_set を {len(ranges)} 回使って、1 つずつ登録する。{'、'.join(calls)} と書く。"
 
 
+def times_note(heard: str, now: datetime) -> str:
+    """日が付いた時刻を計算した結果。どれが静かにする時刻かは、Claude が決める。
+
+    添えないと、「金曜の 9 時から 11 時まで」を、曜日の登録はできないと断るか、日を数えるために話し始めが遅れる。
+    """
+    facts, words = [], []
+    for found in SAID_ANY_RANGE.finditer(heard):
+        day, clock, last = found.groups()
+        first = in_digits(f"{day}の{clock}" if day else clock)
+        start = coming(first, last, now)
+        until = read(meant(last, start or now, now), now)
+        facts.append(f"「{found[0]}」は、" + (f"{read(start, now)} から {until} まで" if start else f"もう始まっていて、{until} まで"))
+        words += [first, last]
+    rest = SAID_ANY_RANGE.sub("。", heard)
+    for found in SAID_DATED.finditer(rest):
+        # 「明日の昼休みから 2 時まで」の 2 時だけを取り出しても、日が決まらない。
+        if not re.match(SAID_DAY, found[0]) and re.search(rf"{SAID_DAY}[^、。]*から[、\s]*\Z", rest[:found.start()]):
+            continue
+        word = in_digits(re.sub("[は、]", "の", found[0]))
+        facts.append(f"「{found[0]}」は、{read(meant(word, now, now), now)}")
+        words.append(word)
+    if not any(re.match(SAID_DAY, word) for word in words):
+        return ""
+    return f"いまは {now:%H:%M}。発言の時刻を計算すると、{'。'.join(facts)}。どれが静かにする時刻で、どれが用事の時刻かは、発言を読んで決める。登録には、{'、'.join(dict.fromkeys(words))} のように書く。"
+
+
 def clock_note() -> str:
     """「10 時まで」のように、時刻だけを言う頼みに添える、登録される時刻。
 
@@ -378,17 +410,28 @@ def clock_note() -> str:
         first = in_digits(f"{day}の{clock}" if day else clock)
         start = coming(first, None, now) or now
         return f"いまは {now:%H:%M}。1 回だけの頼みなら、「{found[0]}」は、{read(start, now)} から。quiet_from には {first} と書き、quiet_until には、「{event}」がふつう来る時刻を、夜の7時 のような数字で書く。"
-    if asked and (from_part := SAID_PART_RANGE.search(heard)):
+    ends = [match.end() for match in re.finditer(rf"{SAID_CLOCK}(?:ごろ|頃|くらい|ぐらい)?まで", heard)]
+    # 「夕方から 9 時までバイトだから、3 時まで寝るね」の夕方からは、頼みの範囲ではない。どちらも計算して並べ、Claude に選ばせると、両方を登録する。
+    lone = len(ends) < 2
+    if asked and lone and (from_part := SAID_PART_RANGE.search(heard)):
         day, part, last = from_part.groups()
+        if re.search("毎日|いつも", heard) and not day and not SAID_OTHER_DAY.search(heard):
+            # 添えないと、「夕方から 8 時まで」の 8 時を、朝の 8 時として登録することがある。
+            start = coming(in_digits(part), None, now)
+            until = meant(last, start, now)
+            return f"毎日の頼みなら、「{from_part[0]}」は、{start:%H:%M} から {until:%H:%M} まで。quiet_from には {written(start, day=False)}、quiet_until には {written(until, day=False)} と書く。"
         if SAID_EVERY.search(heard) or not day and SAID_OTHER_DAY.search(heard[:from_part.start()] + heard[from_part.end():]):
             return ""
         return range_note(from_part[0], in_digits(f"{day}の{part}" if day else part), last, now)
-    if asked and (event := SAID_EVENT_RANGE.search(heard)) and not SAID_EVERY.search(heard):
+    if asked and lone and (event := SAID_EVENT_RANGE.search(heard)) and not SAID_EVERY.search(heard):
         return f"いまは {now:%H:%M}。「{event[1]}から」なので、いまからではない。quiet_from には、それがふつう始まる時刻を、夜の7時 のような数字で書き、quiet_until には {event[2]} と書く。"
-    if asked and (loose := SAID_PART_LOOSE.search(heard)) and not SAID_EVERY.search(heard):
+    if asked and lone and (loose := SAID_PART_LOOSE.search(heard)) and not SAID_EVERY.search(heard):
         day, part, last = loose.groups()
         return (range_note(loose[0], in_digits(f"{day}の{part}" if day else part), last, now, f"静かにし始めるのが「{part}」の頼み")
                 + f"「{part}から」が、いままでの様子の話なら、いまから、{read(meant(last, now, now), now)} まで。quiet_until には {last} と書き、quiet_from は省く。")
+    if asked and ends and not SAID_RANGE.search(heard) and SAID_UNKNOWN_START.search(heard[:ends[-1]]):
+        # 「昼休みから 2 時まで」の始まりは、計算できない。「2 時まで」だけに添えると、いまからになる。
+        return ""
     if not clocks:
         if asked and now.hour < DAY_STARTS_AT and SAID_TOMORROW.search(heard):
             if SAID_WHOLE_TOMORROW.search(heard):
@@ -399,22 +442,32 @@ def clock_note() -> str:
             return f"いまは {now:%H:%M} で、日付が変わったばかり。利用者の言う「明日」は、寝て起きたあとの、今日（{now.day}日）のこと。quiet_from と quiet_until には、明日の を付けたまま書く。"
         if asked and (found := SAID_RANGE.search(heard)) and not SAID_WHICH.search(heard[:found.start()]) and not SAID_EVERY.search(heard):
             first, last = found.groups()
-            return range_note(f"{first}から{last}まで", first, last, now)
-        return ""
+            note = range_note(f"{first}から{last}まで", first, last, now)
+            # 「夜は静かにしてて。8 時から 11 時まで」を午前に聞くと、次に来る 8 時は、夜の 8 時ではない。「今夜は飲み会だから」の夜は、用事のことなので、
+            # 夜のある文が、頼みの文のときだけにする。
+            evening = any(re.search("夜|晩", part) and SAID_QUIET.search(part) and not SAID_RANGE.search(part) for part in re.split("(?<=[。！!？?\n])", heard))
+            start = meant(f"夜の{first}", now, now) if evening and re.match(r"([5-9]|1[01])\D", first) else None
+            if start and start != coming(first, last, now):
+                until = meant(last, start, now)
+                note += f"夜の頼みなら、{read(start, now)} から {read(until, now)} まで。夜の{first} と {written(until, day=False)} と書く。"
+            return note
+        return times_note(heard, now) if asked and not SAID_EVERY_DAY.search(heard) else ""
     word = clocks[-1][0]
     if (asked or SAID_AGAIN.search(heard) and not SAID_TOLD.search(heard)) and (note := revision_note(word, now)):
         return note
     if not asked:
         return ""
     at = meant(word, now, now)
-    if re.match(r"(?:ごろ|頃|くらい|ぐらい)?まで(?:は|、|\s|ゆっくり)*[寝眠]", heard[clocks[-1].end():]) and at.hour >= 12 and word != "正午":
+    # 昼に「6 時まで寝る」「6 時に起きるから、それまで」と言うのは、昼寝である。朝の書き方も添えると、次の朝まで登録する。
+    nap = DAY_STARTS_AT <= now.hour < 17 and not SAID_OTHER_DAY.search(heard)
+    if re.match(r"(?:ごろ|頃|くらい|ぐらい)?まで(?:は|、|\s|ゆっくり)*[寝眠]", heard[clocks[-1].end():]) and at.hour >= 12 and word != "正午" and not nap:
         # 「9 時まで寝かせて」の 9 時は、起きる時刻である。昼寝のこともあるので、朝とは決めない。
         return (f"いまは {now:%H:%M}。quiet_until に {word} と書くと、次に来る今日の {at:%H:%M} まで、朝の{word} と書くと、次の朝まで登録される。"
                 f"利用者がいまから寝て、朝のその時刻に起きる頼みのときだけ、朝の{word} と書く。quiet_from は省く。")
     text = f"いまは {now:%H:%M}。利用者の言う「{word}まで」は、いまから、次に来る{'今日' if at.date() == now.date() else '明日'}の {at:%H:%M} まで。quiet_until には {word} と書き、quiet_from は省く。"
     if other := SAID_OTHER_DAY.search(heard):
         text += f"「{word}」に「{other[0]}」や「朝」は付いていない。"
-    if SAID_SLEEP.search(heard) and word != "正午":
+    if SAID_SLEEP.search(heard) and word != "正午" and not nap:
         text += f"朝まで寝る頼みなら、朝の{word} と書く。"
     return text
 
