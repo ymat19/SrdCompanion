@@ -13,6 +13,8 @@ namespace SrdCompanion
         Vector3 grip, otherGrip;
         float length;
         Vector3 halfSize;
+        Vector3 axis, otherAxis;
+        float shown;
 
         public void Setup(Transform root, Animator animator, AvatarProfile.PropConstraint def)
         {
@@ -20,12 +22,32 @@ namespace SrdCompanion
             hand = animator.GetBoneTransform(System.Enum.Parse<HumanBodyBones>(def.bone));
             otherHand = animator.GetBoneTransform(System.Enum.Parse<HumanBodyBones>(def.otherBone));
             (grip, otherGrip, length) = (def.positionOffset, def.otherOffset, def.length);
+            (axis, otherAxis) = (def.shaftAxis.normalized, def.otherShaftAxis.normalized);
             // 柄は穂より細いので、メッシュの幅と厚さは、穂の幅と厚さである。
             halfSize = Vector3.Scale(GetComponentInChildren<MeshFilter>().sharedMesh.bounds.extents, transform.localScale);
         }
 
+        void OnEnable() => shown = 0f;
+
+        // 手首だけを回して、手の中の柄の軸を、柄の向きに合わせる。CMU の記録は手首の向きの誤差が大きく、そのままでは柄が手首を通り抜ける。
+        // 腕と体の動きは変えない。両手が柄から離れる遷移の間は、合わせない。
+        void Turn(Transform hand, Vector3 axis, Vector3 shaft)
+        {
+            var from = hand.TransformDirection(axis);
+            var weight = shown * Mathf.InverseLerp(90f, 60f, Vector3.Angle(from, shaft));
+            hand.rotation = Quaternion.Slerp(Quaternion.identity, Quaternion.FromToRotation(from, shaft), weight) * hand.rotation;
+        }
+
         void LateUpdate()
         {
+            shown = Mathf.MoveTowards(shown, 1f, Time.deltaTime / 0.3f);
+            // 手首を回すと握る点も動き、柄の向きが変わるので、2 回合わせる。
+            for (var i = 0; i < 2; i++)
+            {
+                var along = (otherHand.TransformPoint(otherGrip) - hand.TransformPoint(grip)).normalized;
+                Turn(hand, axis, along);
+                Turn(otherHand, otherAxis, along);
+            }
             var at = root.InverseTransformPoint(hand.TransformPoint(grip));
             var shaft = (root.InverseTransformPoint(otherHand.TransformPoint(otherGrip)) - at).normalized;
             var tip = at - shaft * length;

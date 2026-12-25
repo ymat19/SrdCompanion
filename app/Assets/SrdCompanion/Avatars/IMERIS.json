@@ -533,7 +533,7 @@
     {
       "id": "kitchen_sweep",
       "loop": "Assets/SrdCompanion/Avatars/Kitchen_Sweep.anim",
-      "fingers": "Assets/VRSuya/AFK/Animation/Drinking/VRSuya_AFK_Drinking_Loop_Action.anim",
+      "fingers": "Assets/SrdCompanion/Avatars/SnackEat_Candy.anim",
       "prefab": "Assets/SrdCompanion/Room/Props/Broom/Broom.prefab",
       "props": ["Broom"],
       "splitProp": "Broom",
@@ -548,6 +548,8 @@
           "otherBone": "LeftHand",
           "otherOffset": { "x": -0.07, "y": -0.03, "z": 0 },
           "length": 0.67,
+          "shaftAxis": { "x": -0.5, "y": 0, "z": 0.87 },
+          "otherShaftAxis": { "x": -0.2, "y": 0, "z": 0.98 },
           "active": true,
           "scale": 1,
           "source": "CMU の記録 14_16 を IMERIS に当て、右手の握る点から柄に沿った、床までの長さ（0.61〜0.86 m）の中央の値"

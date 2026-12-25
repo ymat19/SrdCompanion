@@ -341,6 +341,9 @@ namespace SrdCompanion
             public string otherBone;
             public Vector3 otherOffset;
             public float length;
+            // それぞれの手の座標での、柄の向き（親指の側が先）。
+            public Vector3 shaftAxis;
+            public Vector3 otherShaftAxis;
             // どこから取った値か。読む人のためだけの欄で、コードは使わない。
             public string source;
         }
