@@ -54,7 +54,7 @@ namespace SrdCompanion.Editor
         {
             ("KitchenCoffee", "MilkBottle", new Vector3(0.10f, KitchenTop, -4.40f), Vector3.zero, 1f),
             ("KitchenCoffee,Mug", "Mug", new Vector3(-0.08f, KitchenTop, -4.42f), new Vector3(0f, -30f, 0f), 1f),
-            ("Broom", "Broom", new Vector3(-2.95f, 0.12f, -4.72f), new Vector3(-8f, 10f, 0f), 1.2f),
+            ("Broom", "Broom", new Vector3(-2.95f, 0.12f, -4.72f), new Vector3(-8f, 10f, 0f), 1.248f),
             ("Dustcloth", "Dustcloth", new Vector3(1.28f, KitchenTop, -4.42f), new Vector3(0f, 25f, 0f), 1.2f),
         };
 
