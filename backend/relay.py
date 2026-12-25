@@ -133,6 +133,9 @@ PREAMBLE_SPOKEN = ("調べる前の一言は、利用者にもう聞こえてい
 RESEARCH_TOOL_MATCHER = f"WebSearch|WebFetch|{search.TOOL}"
 # answer が、調べ始めたときに文字列の代わりに返す値。
 RESEARCHING = object()
+# 自発的な発話で調べた記事に、「今月中旬に始まる予定」のように、もう過ぎた時期の予定が書いてあると、これからのことのように話す（2026-12-26 の
+# レビューで 177 件中 2 件）。
+PAST_PLANS = "記事に「〜する予定」とあっても、その時期がいまより前なら、「〜する予定だと伝えられていた」と話す。"
 # character.md が返答に入れさせる表情と身振りのタグ。読み上げられないので、前置きを書いたかの判定では文に数えない。
 # aiavatar の remove_control_tags は LLMService のインスタンスメソッドで、関数として公開されていない。relay は LLMService を
 # 作らないので、それを使わない。
@@ -524,7 +527,7 @@ async def connect(system: str, model: str, resume: str | None = None, persist: b
         # 結果で再生すると、15 問中 7 問）。取引が終わったあとも、今日の行の「終値」の列に途中の値を載せる株価の一覧表があり、
         # 表のとおりに終値として話す（同じく 12 問中 8 問）。
         now = f"{datetime.now(diary.JST):いまは %Y年%m月%d日 %H時%M分（日本時間）。}まだ続いている取引や試合の途中の値を、終わったものとして話さない。終わったあとは、値の時刻か記事の公開の時刻が、終わった時刻以降なら、最終の値として話す。どちらも無ければ、一覧表の今日の行の「終値」も途中の値かもしれないので、何時ごろの値かを添え、最終の値は確認できていないと伝える。"
-        return {"hookSpecificOutput": {"hookEventName": hook_input["hook_event_name"], "additionalContext": f"{PREAMBLE_SPOKEN}\n{now}{unavailable}"}}
+        return {"hookSpecificOutput": {"hookEventName": hook_input["hook_event_name"], "additionalContext": f"{PREAMBLE_SPOKEN}\n{now}{unavailable}{PAST_PLANS if aside else ''}"}}
 
     async def attach_notes(hook_input, tool_use_id, context) -> dict:
         # 要求の文に足すと、日記と記憶の整理が、利用者の発言として読む。

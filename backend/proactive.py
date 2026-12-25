@@ -429,6 +429,34 @@ async def news_summaries(genre: str) -> str:
     return "\n".join(lines)
 
 
+# 「今月中旬に始める予定」「12 月 23 日に開く予定」の、予定の時期。来年の日、期間（「10 日間」）、回数（「1 日 3 回」）、「25 日、来月に始める予定と
+# 発表した」の発表の日は、過ぎた予定ではない。月を書かずに読点をまたぐ「25 日、…予定」は、発表の日と区別できないので、見つけない。
+# 「販売開始予定は 12 月中旬」「12 月 23 日にオープンする。」も、同じである。
+PLANNED = re.compile(r"(?P<plan>予定(?:日|時期)?(?:は|が|、|:)[^。、\d]{0,12})?(?P<when>(?<![\d来翌去昨]年)(?<![来翌]年の)(?<![月\d])(?P<of>今月|(?P<month>\d{1,2})月)?(?:(?P<day>\d{1,2})日(?!間|あたり|当たり|\d)|(?P<part>[上中]旬)))"
+                     r"(?(plan)|(?=(?:(?!来年|来月|翌年|翌月|来春|年度|\d日|(?<!未)発表|会見|明らか)(?(of)[^。]|[^。、])){0,60}予定"
+                     r"|(?(of)(?:に|から)(?:(?!来年|来月|翌年|翌月|来春|年度|\d日|(?<!未)発表|会見|明らか)[^。]){0,40}(?:する|開く|始まる|始める|行う|われる|かれる)(?:。|\Z)|(?!))))")
+
+
+def past_plans(line: str, now: datetime) -> str:
+    """ニュースの 1 行に、書いてある予定の時期がもう過ぎていれば、そのことを添える。添えないと、12 月 24 日に「今月中旬に始まる予定」と話す
+    （2026-12-26 のレビューで 118 件中 2 件）。全部のニュースに「過ぎた予定は…」と指示すると、選ぶのに考える回が増え、話し始めが遅れる。
+
+    「〜する予定だった」と話すように添えることはしない。「22 日に決定した予算案は、国会に提出される予定」のように、過ぎたのが予定の日ではない
+    ニュースも、終わった予定のように話す（同じく 10 件中 6 件）。どちらなのかを Claude に決めさせても、20 件中 8 件で取り違えた。"""
+    date, _, text = line.partition(": ")
+    for plan in PLANNED.finditer(text):
+        month = int(plan["month"] or now.month)
+        end = int(plan["day"]) if plan["day"] else {"上旬": 10, "中旬": 20}[plan["part"]]
+        # 12 月に見る「1 月 10 日」は、来年のことである。
+        if 0 < now.month - month < 6 or month == now.month and end < now.day:
+            try:
+                passed = f"{(now.date() - now.date().replace(month=month, day=end)).days} 日前に" if plan["day"] else "もう"
+            except ValueError:  # 「11 月 31 日」のような誤記で、ほかのニュースまで失わない
+                continue
+            text += f"（「{plan['when']}」は、{passed}過ぎた。この予定が済んだのか、これからなのかは書いていないので、どちらにも決めずに、「〜する予定だと伝えられていた」と話す）"
+    return date + _ + text
+
+
 def with_days(summaries: str, now: datetime) -> str:
     """news_summaries の行の日に、「きのう」のような言い方を付ける。LLM に数えさせると、話しながら日を言い直す。取得したまま日付が
     変わることがあるので、渡すときに付ける。"""
@@ -436,7 +464,7 @@ def with_days(summaries: str, now: datetime) -> str:
         at = now - timedelta(days=days)
         date = f"{at.month}月{at.day}日"
         summaries = summaries.replace(f"- {date} ", f"- {describe_day(at, now) if days < 3 else date}: ")
-    return summaries
+    return "\n".join(past_plans(line, now) for line in summaries.splitlines())
 
 
 def new_days(facts: str, past: "Past") -> str:
