@@ -24,6 +24,7 @@ namespace SrdCompanion
         sealed class Side
         {
             public LimbIK Ik;
+            public LimbIK LyingIk;
             public Transform Hand;
             public Transform[] Bones;
             public float Weight;
@@ -47,24 +48,43 @@ namespace SrdCompanion
                 var lower = animator.GetBoneTransform(left ? HumanBodyBones.LeftLowerArm : HumanBodyBones.RightLowerArm);
                 var hand = animator.GetBoneTransform(left ? HumanBodyBones.LeftHand : HumanBodyBones.RightHand);
                 if (upper == null || lower == null || hand == null) continue;
-                var ik = avatar.AddComponent<LimbIK>();
-                ik.solver.SetChain(upper, lower, hand, avatar.transform);
-                ik.solver.goal = left ? AvatarIKGoal.LeftHand : AvatarIKGoal.RightHand;
-                // 曲げる向きと手首の向きは、アニメーションのまま。
-                ik.solver.bendModifier = IKSolverLimb.BendModifier.Animation;
-                ik.solver.maintainRotationWeight = 1f;
-                ik.solver.IKPositionWeight = 0f;
-                ik.solver.IKRotationWeight = 0f;
-                list.Add(new Side { Ik = ik, Hand = hand, Bones = hand.GetComponentsInChildren<Transform>(), Left = left });
+                LimbIK Chain()
+                {
+                    var ik = avatar.AddComponent<LimbIK>();
+                    ik.solver.SetChain(upper, lower, hand, avatar.transform);
+                    ik.solver.goal = left ? AvatarIKGoal.LeftHand : AvatarIKGoal.RightHand;
+                    // 曲げる向きと手首の向きは、アニメーションのまま。
+                    ik.solver.bendModifier = IKSolverLimb.BendModifier.Animation;
+                    ik.solver.maintainRotationWeight = 1f;
+                    ik.solver.IKPositionWeight = 0f;
+                    ik.solver.IKRotationWeight = 0f;
+                    return ik;
+                }
+                // LimbIK は、曲げる面と腕のひねりの基準を、初期化した時点の姿勢（立つ姿勢）から決める。横になると、この面が実際の肘の位置と
+                // 合わず、手首を少し上げるだけで肘が布団の中へ回った。寝る間は、解く直前の姿勢を毎フレーム基準にし直す。bendModifierWeight を
+                // 0 にして面だけを渡す方法は、ひねりの基準が初期化した時点のまま残るので使わない。ほかのアクティビティと LimbIK を分けるのは、
+                // 椅子に座る途中で腕がまっすぐ伸びるフレームでは、姿勢から求めた面が裏返り、肘が 1 フレームで 28 cm 動いたため。
+                var lyingIk = Chain();
+                lyingIk.solver.OnPreUpdate += () =>
+                {
+                    if (lyingIk.solver.IKPositionWeight <= 0f) return;
+                    lyingIk.solver.SetBendPlaneToCurrent();
+                    lyingIk.solver.InitiateBones();
+                };
+                list.Add(new Side { Ik = Chain(), LyingIk = lyingIk, Hand = hand, Bones = hand.GetComponentsInChildren<Transform>(), Left = left });
             }
             sides = list.ToArray();
-            Debug.Log($"[HandGrounding] LimbIK を {sides.Length} 本組んだ");
+            Debug.Log($"[HandGrounding] LimbIK を、左右 {sides.Length} 本の腕に組んだ");
         }
 
         void LateUpdate()
         {
             if (grounding == null) return;
-            var overBed = placement != null && placement.BedShown;
+            // ベッドが出ているかだけで決めない。ベッドは、縁に座るアクティビティの間も出ていて、膝の上の手や、ベッドを離れる途中の手まで、
+            // 掛け布団の高さへ持ち上がる。
+            var lying = 0f;
+            foreach (var (a, weight) in activity.Weights) if (a.lying) lying += weight;
+            var overBed = lying > 0f && placement != null && placement.BedShown;
             // 寝る遷移では、このフレームの中でベッドが動く。既定では、Collider の位置は次の物理の更新まで古い。
             if (overBed) Physics.SyncTransforms();
             var looping = overBed && (activity.CurrentPhase == AvatarActivity.Phase.Loop || activity.EnteringLoop || activity.LeavingLoop);
@@ -77,11 +97,13 @@ namespace SrdCompanion
                 // Hips を下げたせいで床に入った分。下げる量は少しずつ変わるので、そのまま持ち上げても手首は跳ねない。SmoothTime で遅らせると、
                 // 床に付いた手が、その間だけ床に入る。
                 var lowered = Mathf.Min(lift, Mathf.Max(0f, -grounding.HipsLift));
-                if (overBed && !float.IsInfinity(lowest)) lowered = Mathf.Max(lowered, AboveBlanket(side, lowest + grounding.HipsLift) * blanketWeight);
+                if (overBed && !float.IsInfinity(lowest)) lowered = Mathf.Max(lowered, AboveBlanket(side, lowest + grounding.HipsLift) * blanketWeight * lying);
                 lift = Mathf.Max(lift, lowered);
                 side.Weight = Mathf.SmoothDamp(side.Weight, lift > lowered ? 1f : 0f, ref side.Velocity, SmoothTime);
-                side.Ik.solver.IKPositionWeight = lift > 0f ? 1f : 0f;
-                side.Ik.solver.IKPosition = side.Hand.position + root.TransformVector(Vector3.up * (lowered + (lift - lowered) * side.Weight));
+                var (ik, other) = lying > 0f ? (side.LyingIk, side.Ik) : (side.Ik, side.LyingIk);
+                other.solver.IKPositionWeight = 0f;
+                ik.solver.IKPositionWeight = lift > 0f ? 1f : 0f;
+                ik.solver.IKPosition = side.Hand.position + root.TransformVector(Vector3.up * (lowered + (lift - lowered) * side.Weight));
             }
         }
 
