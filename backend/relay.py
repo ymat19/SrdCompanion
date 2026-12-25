@@ -315,27 +315,34 @@ asides = Asides(ASIDES_STATE)
 ASIDE_INSTRUCTIONS = (Path(__file__).parent / "character_aside.md").read_text().strip()
 
 
+# 話さない文を取り除く規則。どれも、質問への返事に同じ文字が出るので（コメントの書き方の「//」、HTML の <br>、パスの \ など）、Claude が
+# 実際に書いた形にだけ一致させる。位置や形を問わずに除くと、返事が途中で切れる。迷う形は、除かずに残す。
+#
 # Claude は、返答の最後に、ツールの呼び出しの閉じタグ（</parameter>）や </br> を書くことがある（2026-12-25 の計測では、transcript の
-# 文そのものに入っていた。ポモドーロの開始の質問に答えて todo_start を使ったあとの返答で 25 件中 2 件、本番の返答で約 640 件中 1 件）。声と字幕に出る文なので、取り除く。「A<B と C>D」や List<String> は残すよう、小文字の名前と、
-# name="…" の形の属性だけを、タグとみなす。身振りのタグの括弧に \ を付けることもあるので、それも取り除く。
-MARKUP = re.compile(r"""</?[a-z][a-z0-9_:.-]*(?:\s+[a-z][a-z0-9_:.-]*=(?:"[^"<>]*"|'[^'<>]*'))*\s*/?>|\\""")
-# 途中まで届いたタグ。長い属性も待つが、閉じない "<" で文を止め続けないよう、200 文字までにする。
-PARTIAL_MARKUP = re.compile(r"""<(?=.{0,200}$)/?(?:[a-z][a-z0-9_:.-]*(?:\s+[a-z][a-z0-9_:.-]*=(?:"[^"<>]*"|'[^'<>]*'))*(?:\s+(?:[a-z][a-z0-9_:.-]*(?:=(?:"[^"<>]*|'[^'<>]*)?)?)?|\s*/)?)?$""", re.S)
+# 文そのものに入っていた。ポモドーロの開始の質問に答えて todo_start を使ったあとの返答で 25 件中 2 件、本番の返答で約 640 件中 1 件）。
+# 引用符のあとか、助詞の前にあるものは、そのタグについての返事なので残す。
+TOOL_TAG = r"(?:antml:)?(?:parameter|invoke|function_calls|function_results?)"
+MARKUP = re.compile(rf"""(?<![「『`"'])(?:</?{TOOL_TAG}(?:\s[^<>]{{0,200}})?>|</br>)(?![はがをもとのにでっ、，」』`"'])""")
+UNCLOSED_MARKUP = re.compile(rf"""(?<![「『`"'])</?{TOOL_TAG}(?:\s[^<>]*)?\Z""")
 # WebSearch の結果には、最後に「Sources:」で出典を並べる指示が付く。character.md で断っても、「Sources: 出典は省くね」のように書くことが
-# ある（2026-12-25 の再生で、約 200 件に 1 件）。また、文末の指示を守れなかったときに、「//直します。//」と書いて言い直すことがある（同じく 1 件）。
-# どちらも、ここから後ろは話さない。
-UNSPOKEN_TAIL = re.compile(r"\s*\**(?:Sources?|出典)\**[:：]|\s*(?<!:)//")
-PARTIAL_TAIL = re.compile(r"\s*\**(?:S(?:o(?:u(?:r(?:c(?:es?)?)?)?)?)?|出典?)?\**$|\s*(?<!:)/$")
-# 身振りのタグの括弧を全角で書くことがある（2026-12-25 の再生で 1 件）。アプリはタグとみなさず、声に出す。
-FULL_WIDTH_BRACKETS = str.maketrans("［］", "[]")
+# ある（2026-12-25 の再生で、約 200 件に 1 件）。調べたあとの、行の先頭にあるものだけを、返事の終わりまで除く。
+SOURCES = re.compile(r"(?<=\n)[ \t]*\**Sources?\**[:：]")
+# 文末の指示を守れなかったときに、「//直します。//」と書いて言い直すことがある（同じく 1 件）。言い直しは同じ内容なので、終わりまで除く。
+REDONE = re.compile(r"//[^/\n「」]{0,16}ます。?//")
+# 身振りのタグの括弧に \ を付けることや、括弧を全角で書くことがある（2026-12-25 の再生で 1 件）。アプリはタグとみなさず、声に出す。
+MISWRITTEN_TAG = re.compile(r"\\?[\[［]((?:face|anim):[^\[\]［］\\\n]{1,60})\\?[\]］]")
+# ここまでの規則に一致する途中かもしれない末尾。続きが届くまで残す。
+PARTIAL = re.compile(rf"""</?(?:{TOOL_TAG}(?:\s[^<>]{{0,200}})?|[a-z:_]{{0,24}})>?\Z|/(?:/[^/\n「」]{{0,20}}/?)?\Z"""
+                     r"""|\\\Z|\\?[\[［](?:[a-z]{0,4}|(?:face|anim):[^\[\]［］\n]{0,60})\Z""")
+PARTIAL_SOURCES = re.compile(r"(?<=\n)[ \t]*\**(?:S(?:o(?:u(?:r(?:c(?:es?)?)?)?)?)?)?\**\Z")
 # 自発的な発話の最初に、これから話すことの予告や選んだ理由を「〇〇の天気を伝える。」「この話が合いそう。」と書くことがある（2026-12-25 の再生で、約 100 件に 1 件）。
 # 「予告を書かない」と指示しても残る。キャラの話す文は、この形で終わらない（同じ再生の全件で確認した）。
-PLAN = re.compile(r"[^。！？\n\]]*(?:伝える|話す|選ぶ|添える|触れる|合いそう)。\s*")
+PLAN = re.compile(r"^((?:\s*\[[^\]]*\])*)\s*[^。！？!?\n\]]*(?:伝える|話す|選ぶ|添える|触れる|合いそう)。\s*")
 # 予告かを見分けるために、最初の文を残しておく長さ。api は 50 文字を超えると読点でも区切って音声にするので、それより短くする。
 PLAN_CHARS = 40
 # 会話でも、ツールを使う前に、手順を「まず現在の登録を確認せず、解除するために登録します。」と書くことがある（2026-12-25 の再生で、頼みへの
-# 返事約 250 件に 1 件）。キャラは「〜します」と話さない。
-STEPS = re.compile(r"[^。！？!?\n\]]*(?:登録|確認|解除|実行|取得)します。\s*")
+# 返事約 250 件に 1 件）。「〜を確認します。」だけで一致させると、敬語の言い方を聞かれたときの返事が欠ける。
+STEPS = re.compile(r"^((?:\s*\[[^\]]*\])*)\s*[^。！？!?\n\]「]*現在の登録[^。！？!?\n\]「]*します。\s*")
 # relay が「わかった。」と話したあとの文の、同じ返事。「もう聞こえている」と伝えても、23 件に 10 件ほど残る（2026-12-25 の再生）。
 ACCEPTED_AGAIN = re.compile(r"^((?:\s*\[[^\]]*\])*)\s*(?:(?:わかった|了解|うん|はい|オッケー|OK)(?:よ|ね|だよ)?[、。！]\s*)+")
 
@@ -344,27 +351,32 @@ class WithoutMarkup:
     """流れてくる文からタグを除く。タグの途中かもしれない末尾だけを次まで残し、ほかの文は待たせない。最初の文からは、opening_rule に合う部分も除く。"""
 
     def __init__(self, aside: bool = False):
-        self.held = ""
+        self.before, self.held = "\n", ""  # before は、最後に渡した文字。引用符のあとか、行の先頭かを見分ける。
         self.ended = False  # 話さない部分に入ったか
-        self.watch_opening(PLAN if aside else STEPS, "")
+        self.searched = False  # この返答で調べたか
+        self.watch_opening(PLAN if aside else STEPS)
 
-    def watch_opening(self, pattern: re.Pattern, replacement: str) -> None:
-        self.opening, self.opening_rule = "", (pattern, replacement)
+    def watch_opening(self, pattern: re.Pattern) -> None:
+        self.opening, self.opening_rule = "", pattern
 
     def feed(self, text: str) -> str:
-        text = MARKUP.sub("", self.held + text.translate(FULL_WIDTH_BRACKETS))
         if self.ended:
             return ""
-        if tail := UNSPOKEN_TAIL.search(text):
-            self.ended, text = True, text[:tail.start()]
-        partial = PARTIAL_MARKUP.search(text) or PARTIAL_TAIL.search(text)
-        self.held = partial.group() if partial else ""
-        return self.without_opening(text[:len(text) - len(self.held)])
+        text = MISWRITTEN_TAG.sub(r"[\1]", self.before + self.held + text)
+        if tail := REDONE.search(text) or (self.searched and SOURCES.search(text)):
+            self.ended, self.held, text = True, "", text[:tail.start()]
+        else:
+            partial = (self.searched and PARTIAL_SOURCES.search(text)) or PARTIAL.search(text, len(self.before))
+            self.held = partial.group() if partial else ""
+            text = text[:len(text) - len(self.held)]
+        text = MARKUP.sub("", text)[len(self.before):]
+        self.before = text[-1:] or self.before
+        return self.without_opening(text)
 
     def flush(self) -> str:
-        held, self.held, self.ended = self.held, "", False
         # 閉じないまま終わったタグ（"</parameter" など）も出さない。
-        held = "" if re.match(r"</[a-z]", held) else held
+        held = UNCLOSED_MARKUP.sub("", MARKUP.sub("", self.before + self.held))[len(self.before):]
+        self.before, self.held, self.ended = "\n", "", False
         if self.opening:
             held, self.opening = self.opening + held, None
         return held
@@ -375,7 +387,7 @@ class WithoutMarkup:
         self.opening += text
         if len(CONTROL_TAG.sub("", self.opening)) < PLAN_CHARS and not re.search(r"[。！？!?\n]", self.opening):
             return ""
-        text, self.opening = self.opening_rule[0].sub(self.opening_rule[1], self.opening, count=1), None
+        text, self.opening = self.opening_rule.sub(r"\1", self.opening), None
         return text
 
 
@@ -820,15 +832,15 @@ async def answer(system: str, prompt: str, model: str, conversation: str | None 
                               and '"' in event["delta"].get("partial_json", "")):
                             # 引数の無い呼び出しは、いまの登録を聞かれたときの確認なので、「わかった」とは答えない。
                             accepting, answered = False, True
-                            markup.watch_opening(ACCEPTED_AGAIN, r"\1")
+                            markup.watch_opening(ACCEPTED_AGAIN)
                             yield wishes.ACCEPTED
                         elif (event.get("type") == "content_block_start" and not researching
                               and event["content_block"].get("type") in ("tool_use", "server_tool_use")):
                             # 文を挟まずに続けて使うツールは、1 回の調査として 1 回だけ知らせる。
                             logger.info("research: started (%s)", event["content_block"].get("name"))
-                            answered = researching = researched = True
+                            answered = researching = researched = markup.searched = True
                             if aside:
-                                markup.watch_opening(PLAN, "")  # 調べたあとの最初の文にも、予告を書くことがある。
+                                markup.watch_opening(PLAN)  # 調べたあとの最初の文にも、予告を書くことがある。
                             # 会話の無い要求（起動時の確認）には、続きを求める api がいないので、知らせずに続ける。
                             if conversation:
                                 yield RESEARCHING
