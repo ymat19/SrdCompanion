@@ -124,7 +124,7 @@ PERIOD = datetime.timedelta(days=14)
 # Sentry の検索が 1 回に返す行数の上限。
 PAGE = 1000
 READS = 3
-# 普段の遅れは 60〜80 秒だった。これを超えると、開いたばかりのビルドを「まだ動かしていない」と集計しうる。
+# 受け付けたログが検索に出るまで待つ時間。これより短いと、開いた直後の書き込み中のログで失敗しうる。
 INGESTION_LIMIT_SECONDS = 600
 UNREACHABLE = "バックエンドに、このマシンから接続できない: {}。アプリも、返答を受け取れない。ホスト、コンテナ、ネットワークを調べる"
 UNABLE = "バックエンドに接続はできるが、返答を出せない: {}。ネットワークではなく、ホストで動くコンテナを調べる"
@@ -174,26 +174,36 @@ def check():
     return 1 if problems else 0
 
 
-def accepted_after(written):
-    """written（ミリ秒の Unix 時刻）の分より後の分に、Sentry が受け付けたログの件数。"""
-    answer = json.loads(run("mise", "exec", "--", "sentry", "api", "organizations/tmp-on/stats_v2/", "-f", "field=sum(quantity)", "-f", "category=log_item",
-                            "-f", "outcome=accepted", "-f", "interval=1m", "-f", "statsPeriod=2h", "-f", "project=-1", timeout=12,
-                            env={**os.environ, "SENTRY_NO_CACHE": "1"}))
-    return sum(n for group in answer["groups"] for at, n in zip(answer["intervals"], group["series"]["sum(quantity)"])
-               if datetime.datetime.fromisoformat(at).timestamp() > written // 60000 * 60)
+def sentry(path, *fields):
+    command = ["mise", "exec", "--", "sentry", "api", path] + [x for f in fields for x in ("-f", f)]
+    return json.loads(run(*command, timeout=12, env={**os.environ, "SENTRY_NO_CACHE": "1"}))
 
 
-def check_ingestion(ingestion):
-    """受け付けたログが検索に出ていない可能性があれば、例外を出す。
+def check_searchable():
+    """アプリのログを Sentry が受け付けたのに、検索に出ていなければ、例外を出す。
 
-    idle は、直近 60 分に書き込んだ行も受け付けたログも無い状態で、delaySeconds が無くてもよい。stalled は、それだけでは失敗にしない。Sentry は
-    受け付けた件数を分単位で数えるので、最後に書き込んだログ自身が数えられ、ログが途切れるたびに stalled になる
-    （2026-12-25 に、1 行だけ送って確認した）。https://github.com/getsentry/sentry/blob/7a09e625/src/sentry/ingestion_delay/status.py"""
-    status, delay, written = (ingestion.get(k) for k in ("status", "delaySeconds", "completeThrough"))
-    behind = status not in ("healthy", "idle", "stalled") or (delay is not None and delay > INGESTION_LIMIT_SECONDS)
-    # stalled の completeThrough は、最後に書き込んだ時刻。
-    if behind or (status == "stalled" and (written is None or accepted_after(written))):
-        raise RuntimeError(f"Sentry が、新しいログをまだ検索に出していない（状態 {status}、遅れ {delay} 秒）")
+    events の応答の meta.ingestion で判定しないのは、遅れと状態が組織全体で測られ、アプリだけの停滞が出ず、ログが途切れただけでも stalled に
+    なるため（2026-12-25）。受付件数の分は、行の received_at の分と一致した（アプリの 227 分、17,731 行で差が 0）。
+    受付件数を数える前で Sentry が停滞した場合は、検出できない。"""
+    received = "max(tags[sentry._internal.received_at,number])"
+    newest = sentry("organizations/tmp-on/events/", "dataset=logs", "field=project.id", f"field={received}", f"statsPeriod={PERIOD.days}d",
+                    "sampling=HIGHEST_ACCURACY", "query=project:srdcompanion-app")
+    if newest["meta"].get("dataScanned") != "full" or not newest["data"]:
+        raise RuntimeError("Sentry から、検索に出ている最後の行の受信時刻を読めない")
+    # 最後の行と同じ分は数えない。受け付けてから 10 分以内のログも、まだ書き込み中でありうるので数えない。
+    start = (int(newest["data"][0][received]) // 60 + 1) * 60
+    end = (int(time.time()) - INGESTION_LIMIT_SECONDS) // 60 * 60
+    interval = "1m"
+    # stats_v2 は、1 回の応答が約 1,000 区間を超える要求を拒否する。
+    if end - start > 12 * 3600:
+        start, end, interval = -(-start // 3600) * 3600, end // 3600 * 3600, "1h"
+    if start >= end:
+        return
+    since, until = (f"{datetime.datetime.fromtimestamp(t, datetime.timezone.utc):%Y-%m-%dT%H:%M:%S}" for t in (start, end))
+    answer = sentry("organizations/tmp-on/stats_v2/", "field=sum(quantity)", "category=log_item", "outcome=accepted", f"interval={interval}",
+                    f"start={since}", f"end={until}", f"project={newest['data'][0]['project.id']}")
+    if missing := sum(sum(g["series"]["sum(quantity)"]) for g in answer["groups"]):
+        raise RuntimeError(f"Sentry が、新しいログをまだ検索に出していない（{since}（UTC）以降に受け付けた {missing} 件が、検索に無い）")
 
 
 def fetch(text, since, until):
@@ -204,15 +214,13 @@ def fetch(text, since, until):
     fields = ("dataset=logs", "field=sentry.item_id", "field=timestamp", "field=timestamp_precise", "field=message", "field=trace", f"per_page={PAGE}",
               f"start={since:%Y-%m-%dT%H:%M:%S}", f"end={until:%Y-%m-%dT%H:%M:%S}", "utc=true", "sort=-timestamp",
               "sampling=HIGHEST_ACCURACY", f'query=project:srdcompanion-app message:"{text}"')
-    command = ["mise", "exec", "--", "sentry", "api", "organizations/tmp-on/events/"] + [x for f in fields for x in ("-f", f)]
     rows, page = {}, None
     offset = 0
     while page is None or len(page) >= PAGE:
-        answer = json.loads(run(*command, "-f", f"cursor=0:{offset}:0", timeout=12, env={**os.environ, "SENTRY_NO_CACHE": "1"}))
+        answer = sentry("organizations/tmp-on/events/", *fields, f"cursor=0:{offset}:0")
         meta, page = answer["meta"], answer["data"]
         if meta.get("dataScanned") != "full":
             raise RuntimeError(f"Sentry が、ログの一部しか読んでいない（dataScanned={meta.get('dataScanned')}）")
-        check_ingestion(meta.get("ingestion") or {})
         rows.update({r["sentry.item_id"]: [r["timestamp_precise"], r["message"] or "", r["trace"]] for r in page})
         offset += len(page)
     return rows
@@ -292,9 +300,11 @@ def read_usable_builds():
     refs = dict(re.findall(r"^(ASC_\w+)=(op://\S+)$", (ROOT / "secrets.op.env").read_text(), re.M))
     token = (pathlib.Path.home() / ".config/op/srdcompanion-service-account-token").read_text().strip()
     # op run は、環境変数の op:// の参照を値に替えて、コマンドにだけ渡す。値は、このプロセスにもファイルにも残らない。
+    # Orca のオートメーションから実行すると SSL_CERT_FILE が無く、uv の Python は NixOS の /etc/ssl/certs から CA を見つけられない。
+    env = {"SSL_CERT_FILE": "/etc/ssl/certs/ca-certificates.crt", **os.environ, **refs, "OP_SERVICE_ACCOUNT_TOKEN": token}
     return json.loads(run("mise", "exec", "--", "op", "run", "--", "uv", "run", "-q", "--no-project", "--no-python-downloads",
                           "--with-requirements", ".github/scripts/ios/asc-requirements.txt", "python", "-I", SELF, "usable-builds",
-                          timeout=20, env={**os.environ, **refs, "OP_SERVICE_ACCOUNT_TOKEN": token}))
+                          timeout=20, env=env))
 
 
 def usable_builds(newest):
@@ -316,7 +326,9 @@ def usable_builds(newest):
     except (OSError, ValueError, subprocess.SubprocessError) as e:
         if known_newest and age < BUILDS_LIMIT:
             return builds
-        raise RuntimeError(f"App Store Connect から、期限切れのビルドを読めない（{type(e).__name__}）") from None
+        # op run は、出力に含まれるシークレットの値を伏せる。
+        cause = (getattr(e, "stderr", None) or "").strip().splitlines()
+        raise RuntimeError(f"App Store Connect から、期限切れのビルドを読めない（{type(e).__name__}: {cause[-1][:200] if cause else ''}）") from None
     path.parent.mkdir(exist_ok=True)
     replace(path, {"at": now.isoformat(), "newest": newest, "usable": sorted(builds)})
     return builds
@@ -452,9 +464,10 @@ def collect(backend=None):
         raise RuntimeError(f"{SELF} が origin/main と違う。origin/main に更新してから実行する")
     with concurrent.futures.ThreadPoolExecutor() as pool:
         jobs = [pool.submit(logs, q) for q in ("[App] start*", "[Health]*")]
-        runs, state = pool.submit(deploys), pool.submit(backend_state, backend)
+        searchable, runs, state = pool.submit(check_searchable), pool.submit(deploys), pool.submit(backend_state, backend)
         start_rows, health_rows = (j.result() for j in jobs)
         runs, (down, startup) = runs.result(), state.result()
+        searchable.result()
     # inputCheck の行は、マイクが 0 のサンプルだけの間、1 時間に 200 行ほど増える。DeviceHealth を含むビルドを開いたあとは使わないので、読まない。
     measured_at = next((at for at, text, _ in health_rows if (m := LINE.match(text) or ALIVE.match(text)) and m[4].startswith(TARGET)), None)
     check_rows = logs("*inputCheck: *", measured_at)
