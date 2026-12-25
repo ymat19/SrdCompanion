@@ -27,7 +27,9 @@ ARRIVED_WITHIN_SECONDS = 60
 # 一度「おかえり」と言ったら、この間は、席を外して戻るたびに迎えない（2026-12-24 に、22 分間で 4 回迎えていた）。
 WELCOME_INTERVAL = timedelta(hours=1)
 # 同じ話を避けるために LLM に渡す、過去の自発的な発話の範囲。
-PAST_DAYS, PAST_LIMIT = 7, 40
+PAST_DAYS, PAST_LIMIT = 7, 115
+# 全部を全文で渡すと、合図のたびに会話の文脈が大きくなる。古いものは、何の話だったかが分かる先頭だけを渡す。
+PAST_FULL, PAST_HEAD_CHARS = 15, 60
 TALK_DAYS, TALK_SAMPLES, TALK_MIN_CHARS = 30, 15, 10
 STOCK_INTERVAL_SEC = 30 * 60
 
@@ -48,12 +50,13 @@ STARTUP_TEMPLATE = read("proactive_startup")
 
 # 短い間隔の話題と、同じ話題をもう一度選ぶまでに空ける時間。astrbot_proactive_reply が、自発的に話すたびに random.choice で 1 件を
 # 選ぶのに倣う。天気は、気象庁が予報を 5 時、11 時、17 時に発表するので、同じ予報を繰り返さないよう 6 時間空ける。
+# リマインダーは、同じ予定を何度も話すと、残り時間のような中身の無い話になるので、半日空ける。時刻になれば、別に知らせる。
 TOPIC_INTERVALS = {
     "proactive_news": timedelta(0),
     "proactive_doing": timedelta(0),
     "proactive_talk": timedelta(0),
     "proactive_day": timedelta(hours=3),
-    "proactive_reminder": timedelta(hours=3),
+    "proactive_reminder": timedelta(hours=12),
     "proactive_weather": timedelta(hours=6),
 }
 TOPIC_TEMPLATES = {name: read(name) for name in TOPIC_INTERVALS}
@@ -68,6 +71,14 @@ ACTIVITY_LINES = {
     "snack": "お菓子を食べていた",
     "game": "携帯ゲーム機で遊んでいた",
     "doze": "うとうとしていた",
+}
+# していた行動の話し方と、そのときに渡す行動の制約。同じ行動が続くと、LLM は毎回「さっきまで〜していたよ」で始め、「前と違う文で始める」
+# と指示しても変えない（2026-12-23 に 80 件、12-25 に 59 件を生成して確認）ので、コードで順番に選ぶ。
+DOING_SPOKEN = "さっきまで、{doing}。話しかけるためにやめたので、過去のこととして話す。"
+DOING_STYLES = {
+    "最初の文で、さっきまでしていたことを短く話し、続けて、次の事実を話す。": DOING_SPOKEN,
+    "最初の文から、次の事実を話し始める。そのあとの短い文で、さっきまでそれをしていたと話す。": DOING_SPOKEN,
+    "さっきまでしていたことは言わずに、最初の文から、次の事実だけを話す。": "直前まで何をしていたかには、触れない。",
 }
 # 行動の報告に添える豆知識のもとにする、日本語の Wikipedia の記事。行動だけを渡すと、話せるのは気分だけになり、中身の無い発話になる
 # （2026-12-23〜25 の本番の発話 16 件すべて）。立っているだけ（stand）は、話すことが無いので載せない。
@@ -190,7 +201,8 @@ class Past:
         return any(now - at < WELCOME_INTERVAL and "おかえり" in text for at, text in self.speeches)
 
     def rule(self) -> str:
-        lines = "\n".join(f"- {at:%m/%d %H:%M} {text}" for at, text in self.speeches)
+        lines = "\n".join(f"- {at:%m/%d %H:%M} {text if i < PAST_FULL or len(text) <= PAST_HEAD_CHARS else text[:PAST_HEAD_CHARS] + '…'}"
+                          for i, (at, text) in enumerate(self.speeches))
         return PAST_TEMPLATE.format(speeches=lines) if lines else ""
 
 
@@ -354,7 +366,12 @@ class Proactive:
             return {"choice": NEWS_FROM_HEADLINES.format(genre=NEWS_GENRES[genre], headlines=titles) if titles else NEWS_FROM_TASTE}
         if name == "proactive_doing":
             text = await self.stock.article(activity) if activity else ""
-            return {"doing": ACTIVITY_LINES[activity], "facts": text} if text else None
+            if not text:
+                return None
+            style = self.state.least_recent(user_id, "doing:", list(DOING_STYLES))
+            self.state.use(user_id, f"doing:{style}", now)
+            doing = ACTIVITY_LINES[activity]
+            return {"doing": doing, "facts": text, "style": style, "truth": DOING_STYLES[style].format(doing=doing)}
         if name == "proactive_talk":
             talks = random.sample(past.talks, min(len(past.talks), TALK_SAMPLES))
             return {"talks": "\n".join(f"- {talk}" for talk in talks)} if talks else None
@@ -400,5 +417,4 @@ class Proactive:
         logger.info("proactive のプロンプト: %s", name)
         # していた行動は、それを話すときだけ渡す。何の日と天気にも渡すと、LLM が 2 つをつなげて「スマートフォンを見ていて知った」
         # のような作り話をする（2026-12-23 に 32 件を生成して確認）。
-        doing = f"さっきまで、{material['doing']}。話しかけるためにやめたので、過去のこととして話す。" if name == "proactive_doing" else ""
-        return TOPIC_TEMPLATES[name].format(**values, **material) + truth_rule(doing) + CONTENT_RULE + SELF_CONTAINED_RULE + past.rule()
+        return TOPIC_TEMPLATES[name].format(**values, **material) + truth_rule(material.get("truth", "")) + CONTENT_RULE + SELF_CONTAINED_RULE + past.rule()
