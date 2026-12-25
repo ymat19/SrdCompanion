@@ -26,9 +26,10 @@ namespace SrdCompanion.Editor
             public float drop;
             // 両手の手首に、区間の全体で足す 1 つの回転（手の座標のオイラー角）。
             public Vector3 leftWrist, rightWrist;
-            // 右腕を体から離す量（Right Arm Down-Up の筋肉の値に、どの時刻でも足す。0.1 で約 6 度）。CMU の記録の人より IMERIS の腰と服が広く、
-            // そのままだと、下ろした手の布が腰に入る。
-            public float rightArmUp;
+            // 腕を体から離すために、区間ごとに、どの時刻でも同じ角度（度）を筋肉（HumanTrait の名前）に足す。CMU の記録の人より IMERIS の胸と腰と服が大きく、
+            // そのままだと、前腕と手が体に入る。1 つだけ書くと、全部の区間に使う。省くと足さない。
+            // 腕だけを体の外へ動かす IK を使わないのは、フレームごとに量が変わり、記録の動きと別物になるため。
+            public (string muscle, float degrees)[][] offsets;
             // 1 度だけ見せる動作は、最後を最初につながない。
             public bool once;
             // 両手で持つ物（TwoHandProp）の名前と、手の中のずれ。lift は柄に沿って持ち上げる長さ（m）、turn は柄の向きからの回転（度。y は柄の軸のまわり）。
@@ -52,11 +53,14 @@ namespace SrdCompanion.Editor
 
         public static readonly Take[] Takes =
         {
-            new() { name = "Kitchen_Coffee", parts = new[] { ("80_31", 1.70f, 3.45f, 0f, Vector3.zero, 0f), ("80_31", 6.50f, 9.70f, 0f, Vector3.zero, 0f) }, drop = 0.050f, leftWrist = new Vector3(5.96f, -4.29f, -48.8f), rightWrist = new Vector3(-16.16f, 8.4f, -5.56f), once = true },
+            new() { name = "Kitchen_Coffee", parts = new[] { ("80_31", 1.70f, 3.45f, 0f, Vector3.zero, 0f), ("80_31", 6.50f, 9.70f, 0f, Vector3.zero, 0f) }, drop = 0.050f, leftWrist = new Vector3(5.96f, -4.29f, -48.8f), rightWrist = new Vector3(-16.16f, 8.4f, -5.56f), once = true, offsets = new[]
+            {
+                new[] { ("Right Arm Down-Up", 15.5f), ("Right Arm Front-Back", 2.8f), ("Right Arm Twist In-Out", -8.9f), ("Right Forearm Stretch", 8.9f), ("Right Forearm Twist In-Out", 7.3f), ("Right Hand Down-Up", 13.5f), ("Right Hand In-Out", -1.8f), ("Left Arm Down-Up", 19.3f), ("Left Arm Front-Back", -17.0f), ("Left Arm Twist In-Out", -20.6f), ("Left Forearm Stretch", 14.5f), ("Left Forearm Twist In-Out", 22.4f), ("Left Hand Down-Up", 25.2f), ("Left Hand In-Out", -1.6f) },
+            } },
             new() { name = "Kitchen_Drink", parts = new[] { ("137_26", 6.80f, 9.90f, -145f, new Vector3(0.372f, 0.448f, 0.813f), 0f), ("137_21", 8.50f, 15.50f, -115f, new Vector3(0.364f, 0.921f, 0.141f), 0f), ("137_17", 7.00f, 14.50f, -140f, new Vector3(0.26f, 0.11f, 0.96f), 25f), ("79_41", 1.70f, 8.10f, -3f, new Vector3(0.470f, 0.337f, 0.816f), 5f) }, drop = 0.050f },
             new() { name = "Kitchen_Sweep", parts = new[] { ("14_16", 6.58f, 10.92f, 300f, Vector3.zero, 0f), ("14_16", 13.62f, 16.52f, 270f, Vector3.zero, 0f) }, drop = 0.070f, prop = "Broom", propKeys = BroomKeys },
             new() { name = "Kitchen_Window", parts = new[] { ("13_21", 7.12f, 11.52f, 180f, Vector3.zero, 0f), ("13_21", 21.98f, 24.98f, 180f, Vector3.zero, 0f) }, drop = 0.051f },
-            new() { name = "Kitchen_WindowTurn", parts = new[] { ("69_17", 0.80f, 4.20f, 180f, Vector3.zero, 0f) }, drop = 0.051f, rightArmUp = 0.2f, once = true },
+            new() { name = "Kitchen_WindowTurn", parts = new[] { ("69_17", 0.80f, 4.20f, 180f, Vector3.zero, 0f) }, drop = 0.051f, offsets = new[] { new[] { ("Right Arm Down-Up", 12.0f) } }, once = true },
         };
 
         const float BlendSeconds = 0.8f;
@@ -76,7 +80,7 @@ namespace SrdCompanion.Editor
 
         public static AnimationClip Bake(Take take, string records)
         {
-            var poses = Join(take.parts.Select(part => Cut(part, records, take)).ToArray(), take.once);
+            var poses = Join(take.parts.Select((part, i) => Cut(part, take.offsets?[Mathf.Min(i, take.offsets.Length - 1)], records, take)).ToArray(), take.once);
             var count = poses.Length;
 
             var clip = new AnimationClip { name = take.name, frameRate = FrameRate };
@@ -102,8 +106,7 @@ namespace SrdCompanion.Editor
             for (var m = 0; m < HumanTrait.MuscleCount; m++)
             {
                 var muscle = m;
-                var offset = HumanTrait.MuscleName[m] == "Right Arm Down-Up" ? take.rightArmUp : 0f;
-                if (!IsFinger(HumanTrait.MuscleName[m])) Curve(HumanTrait.MuscleName[m], i => poses[i].muscles[muscle] + offset);
+                if (!IsFinger(HumanTrait.MuscleName[m])) Curve(HumanTrait.MuscleName[m], i => poses[i].muscles[muscle]);
             }
             if (take.prop != null)
             {
@@ -145,7 +148,7 @@ namespace SrdCompanion.Editor
             return existing;
         }
 
-        static HumanPose[] Cut((string record, float start, float end, float yaw, Vector3 mugUp, float mugTurn) part, string records, Take take)
+        static HumanPose[] Cut((string record, float start, float end, float yaw, Vector3 mugUp, float mugTurn) part, (string muscle, float degrees)[] offsets, string records, Take take)
         {
             using var record = new MocapRecord(Path.Combine(records, part.record + ".bvh")) 
             {
@@ -153,12 +156,26 @@ namespace SrdCompanion.Editor
                 leftWrist = Quaternion.Euler(take.leftWrist),
             };
             var poses = Enumerable.Range(0, Mathf.RoundToInt((part.end - part.start) * FrameRate) + 1).Select(i => record.Pose(part.start + i / FrameRate)).ToArray();
+            foreach (var (name, degrees) in offsets ?? Array.Empty<(string, float)>())
+            {
+                var muscle = Array.IndexOf(HumanTrait.MuscleName, name);
+                foreach (var pose in poses) pose.muscles[muscle] = Turn(muscle, pose.muscles[muscle], degrees);
+            }
             // 部屋の中の位置と向きは、区間の全体で 1 つの値だけ動かす。フレームごとに動かすと、床に着いた足が滑る。
             var turn = Quaternion.Euler(0f, part.yaw, 0f);
             var (min, max) = (poses.Select(p => turn * p.bodyPosition).Aggregate(Vector3.Min), poses.Select(p => turn * p.bodyPosition).Aggregate(Vector3.Max));
             var center = new Vector3((min.x + max.x) / 2f, take.drop / HumanScale, (min.z + max.z) / 2f);
             for (var i = 0; i < poses.Length; i++) (poses[i].bodyPosition, poses[i].bodyRotation) = (turn * poses[i].bodyPosition - center, turn * poses[i].bodyRotation);
             return poses;
+        }
+
+        // 筋肉の値に、角度（度）を足す。値に同じ数を足さないのは、値の 1 が表す角度が、正の側と負の側で違うため（Arm Down-Up は 100 度と 60 度）。
+        // 同じ数を足すと、値が 0 をまたぐ所で、記録より速く動く。
+        static float Turn(int muscle, float value, float degrees)
+        {
+            var (down, up) = (-HumanTrait.GetMuscleDefaultMin(muscle), HumanTrait.GetMuscleDefaultMax(muscle));
+            var angle = value * (value < 0f ? down : up) + degrees;
+            return angle / (angle < 0f ? down : up);
         }
 
         // 区間を並べ、前の区間の終わりと次の区間の始まりを重ねる。once でなければ、最後の区間の終わりを、最初の区間の始まりに重ねる。

@@ -506,7 +506,7 @@
         {
           "path": "KitchenCoffee/Mug",
           "bone": "LeftHand",
-          "positionOffset": { "x": -0.071, "y": -0.047, "z": -0.029 },
+          "positionOffset": { "x": -0.0728, "y": -0.0434, "z": -0.0358 },
           "rotationOffset": { "x": 11.17, "y": 80.96, "z": 88.23 },
           "active": true,
           "scale": 0.85,
@@ -515,8 +515,8 @@
         {
           "path": "KitchenCoffee/MilkBottle",
           "bone": "RightHand",
-          "positionOffset": { "x": 0.075, "y": -0.034, "z": -0.03 },
-          "rotationOffset": { "x": 60.15, "y": 53.22, "z": 81.73 },
+          "positionOffset": { "x": 0.0940, "y": -0.0311, "z": -0.0338 },
+          "rotationOffset": { "x": 55.15, "y": 22.59, "z": 61.88 },
           "active": true,
           "scale": 1,
           "source": "CMU の記録 80_31 の右手は、親指側を下へ向けて注ぐ。取っ手ではなく胴を握り、注ぐ間は口がマグの上に来て、体とマグに入らない持ち方を、全フレームで探した"
