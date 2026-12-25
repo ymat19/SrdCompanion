@@ -1188,6 +1188,36 @@ namespace SrdCompanion.Editor
                     }
                 serialized.ApplyModifiedPropertiesWithoutUndo();
             }
+            AddFloorUnder(room);
+        }
+
+        // 箱の下の辺は、アバターが立つ床（CabinFloorY）の高さにあり、映る床の面（BedroomFloorY）は、それより少し高い。パネルの下の辺を通る視線は、
+        // 箱の手前の面より手前で床に当たるので、床をその面で切ると、下の辺に沿って空が映る。切った床の下を通った視線が当たるように、
+        // 同じ床を、箱の下の辺より下にもう 1 枚置く。床だけを切らずに残さないのは、SrdFrontView が目のカメラを同じ面で切る間に、また欠けるため。
+        const float FloorUnderDepth = 0.02f;
+        static void AddFloorUnder(RoomFaces room)
+        {
+            var copies = new System.Collections.Generic.Dictionary<Material, Material>();
+            Material Under(Material source)
+            {
+                if (copies.TryGetValue(source, out var existing)) return existing;
+                // ほとんどが上の床に隠れるので、上の床のあとに描いて、隠れた分の塗りを省く。
+                var copy = new Material(source) { renderQueue = source.renderQueue + 1 };
+                AssetDatabase.CreateAsset(copy, $"{GeneratedDirectory}/FloorUnder{copies.Count}.mat");
+                return copies[source] = copy;
+            }
+            foreach (var interior in room.GetComponentsInChildren<RoomInterior>(true))
+                foreach (var source in interior.GetComponentsInChildren<MeshRenderer>(true).Where(r => r.name is "PFB_Building_Base" or "CabinExtension").ToArray())
+                {
+                    var under = new GameObject("CabinFloorUnder") { layer = source.gameObject.layer };
+                    under.transform.SetParent(source.transform, false);
+                    under.transform.position -= interior.transform.up * (FloorUnderDepth * interior.transform.lossyScale.y);
+                    under.AddComponent<MeshFilter>().sharedMesh = source.GetComponent<MeshFilter>().sharedMesh;
+                    var renderer = under.AddComponent<MeshRenderer>();
+                    renderer.sharedMaterials = source.sharedMaterials.Select(Under).ToArray();
+                    renderer.lightProbeUsage = source.lightProbeUsage;
+                    renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                }
         }
 
         static RoomFaces AddRoom(SRD.Core.PortraitSRDManager srdManager)
