@@ -51,9 +51,10 @@ namespace SrdCompanion
         }
 
         // 終えた直後に戻せるのは、Todoist と同じ。
+        // App UI の Long は 2.75 秒で、読んで押すには短い。ミリ秒の値なので、Material の Snackbar で最長の 10 秒を渡す。
         void OfferUndo(string id)
         {
-            Toast.Build(panel, "項目を終えました", NotificationDuration.Long)
+            Toast.Build(panel, "項目を終えました", (NotificationDuration)10000)
                 .AddAction(1, "元に戻す", _ => UndoAsync(id).Forget())
                 .Show();
         }
@@ -147,7 +148,7 @@ namespace SrdCompanion
                 check.RegisterValueChangedCallback(_ => Change(work.CompleteAsync, undo: true).Forget());
                 remove.clicked += () =>
                 {
-                    var dialog = new AlertDialog { title = $"「{todo.Title}」を消しますか？", variant = AlertSemantic.Destructive };
+                    var dialog = new AlertDialog { title = "この項目を消しますか？", description = todo.Title, variant = AlertSemantic.Destructive };
                     dialog.SetPrimaryAction(1, "消す", () => Change(work.RemoveAsync).Forget());
                     dialog.SetCancelAction(2, "キャンセル");
                     Modal.Build(panel, dialog).Show();

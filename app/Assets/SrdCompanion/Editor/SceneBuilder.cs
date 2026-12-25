@@ -524,7 +524,7 @@ namespace SrdCompanion.Editor
         static readonly Vector3 MoonLampPosition = new Vector3(0.72f, 0.12f, -9.25f);
 
         // ベッドの範囲に入る家具と、そのときの移動量（寝室の座標、m）。ベッドの足元の側（x の小さい側）の壁ぎわに、重ならない順に並べる。
-        static readonly (string name, float x)[] BedYields = { (Bedside, -0.65f), (MoonLamp, -1.62f), (PlantProp, -2.85f), (ShelfProp, -4.30f) };
+        static readonly (string name, float x)[] BedYields = { (Bedside, -0.65f), (MoonLamp, -1.73f), (PlantProp, -2.92f), (ShelfProp, -4.30f) };
         // サイドテーブルと、上に載せた物。まとめて動かす。
         const string Bedside = "Bedside";
         static readonly string[] BedsideItems = { "PFB_BedsideTable", LampProp, "Mug", "Books" };
