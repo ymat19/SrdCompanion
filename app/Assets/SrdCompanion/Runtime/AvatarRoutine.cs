@@ -481,8 +481,8 @@ namespace SrdCompanion
                 AddDone();
                 work.AddFocus(DateTime.UtcNow.AddSeconds(phaseLeft - phaseLength - previousLength), previousLength, stopped: false);
             }
-            // 次のフェーズに入ったときだけ話す。複数のフェーズを飛んだなら、端末がバックグラウンドで止まっていた間の切り替えなので話さない。
-            EnterPomodoroPhase(announce: previousIndex >= 0 && index == previousIndex + 1);
+            // 始めたときと、次のフェーズに入ったときだけ話す。複数のフェーズを飛んだなら、端末がバックグラウンドで止まっていた間の切り替えなので話さない。
+            EnterPomodoroPhase(announce: announceStart || (previousIndex >= 0 && index == previousIndex + 1));
             Apply();
         }
 
