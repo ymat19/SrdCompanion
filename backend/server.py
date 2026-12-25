@@ -72,7 +72,7 @@ FACE_TO_EMOTION_TAG = {
 # 利用者がアバターの頭か体に触れたときの合図 "$touch_head"、"$touch_body"（Item 89）は、寝ていて起こしたときの woke=1、寝たままのときの asleep=1、
 # ポモドーロの集中の間の focus=1 を付けて、同じ正規表現で照合する。
 # ポモドーロの合図には、取り組む項目の " todo=<ID>"（決めていなければ 0）と、集中の時間がたまってレベルが上がったときの
-# " level=<レベル> unlock=<UNLOCKS の名前>" も付く。アプリの一覧で項目を終えたときの合図が "$todo_done id=<ID>"。
+# " level=<レベル> unlock=<UNLOCKS の名前>" も付く。長い休憩でポモドーロが終わるときは " ends=1" も付く。アプリの一覧で項目を終えたときの合図が "$todo_done id=<ID>"。
 PROACTIVE_SIGNAL_PATTERN = re.compile(r"\$(?:proactive(_long|_startup)?|(pomodoro_(?:start|break|long_break|focus))|(reminder)|(touch_(?:head|body))|(todo_done))((?: [a-z]+=[a-z0-9_]+)*)")
 # 返答の途中で利用者が割り込んだときに、要求の先頭に付ける注記（attach_interruption_context）。
 HEARD_REPLY_NOTE = "（直前のあなたの返答は、利用者が「{heard}」まで聞いたところで遮った。それより後は、利用者は聞いていない。）\n"
@@ -375,6 +375,9 @@ async def pomodoro_prompt(name: str, arguments: str) -> str:
     unlock = UNLOCKS.get(next(iter(re.findall(r" unlock=(\w+)", arguments)), ""))
     if params.get("level") and unlock:
         todo_line += f"集中した時間がたまって、レベルが {params['level']} に上がり、{unlock}が新しく使えるようになった。このことを、うれしそうに伝える。"
+    # 長い休憩が終わるとポモドーロも終わるアプリだけが付ける。以前のアプリは、止めるまで繰り返す。
+    if params.get("ends"):
+        todo_line += "今回のポモドーロは、この休憩で終わりになる。続けるかは尋ねない。"
     return POMODORO_TEMPLATES[name].format(
         current_time=describe_time(datetime.now(JST)),
         focus=params.get("focus", 25),

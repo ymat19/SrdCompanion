@@ -100,6 +100,11 @@ namespace SrdCompanion
         // 人が来た（顔の追跡が arrivalAbsence 以上途切れて戻った）。ReminderClock が、人がいない間に過ぎたリマインダーの再通知に使う。
         public event Action Arrived;
         bool connectedNow;
+        float connectedAt;
+        // 最後に人がいると分かって（ELF-MN1 が顔を見つけたか、話したか、触れて）からの秒。
+        public float SecondsSinceSeen => Time.unscaledTime - Mathf.Max(lastFaceTracked, lastUserSpeech);
+        // ELF-MN1 が人を見つけられずにいる秒。接続していない間は、離席が分からないので 0。
+        public float SecondsUnseen => connectedNow ? Mathf.Min(SecondsSinceSeen, Time.unscaledTime - connectedAt) : 0f;
 
         // 利用者がアバターに触れた（TouchSpeech）。触れた人がいるので、最後の発話から sleepAfter が過ぎて自発的な発話が止まったままに
         // ならないよう、利用者の発話と同じ扱いで時刻を更新する（Item 89）。
@@ -253,6 +258,7 @@ namespace SrdCompanion
             var connected = srdManager.IsConnectionActive;
             var present = !connected || now - lastFaceTracked <= presenceTimeout;
             var quiet = !connected && inQuietTime;
+            if (connected && !connectedNow) connectedAt = now;
             connectedNow = connected;
             Absent = connected && !present;
             // 切断したら、次の接続の最初の顔を「接続の前から人がいたかは分からない」ものとして扱う（OnFaceTrackState）。

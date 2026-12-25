@@ -152,11 +152,11 @@ namespace SrdCompanion.Editor
             Set(proactive, ("aiAvatar", aiAvatar), ("dialogProcessor", dialogProcessor), ("listener", listener), ("srdManager", srdManager), ("screen", screen), ("routine", routine));
             // リマインダーとタイマー（Item 85）。バックエンドの一覧を取得し、時刻になったら合図を送る。起動時の合図の前に、期限の過ぎた登録を確認する。
             var reminderClock = avatar.AddComponent<ReminderClock>();
-            Set(reminderClock, ("aiAvatar", aiAvatar), ("dialogProcessor", dialogProcessor), ("service", avatar.GetComponent<AIAvatarKitService>()), ("screen", screen));
+            Set(reminderClock, ("aiAvatar", aiAvatar), ("dialogProcessor", dialogProcessor), ("service", avatar.GetComponent<AIAvatarKitService>()), ("screen", screen), ("presence", proactive));
             Set(proactive, ("reminders", reminderClock));
             var work = avatar.AddComponent<WorkLog>();
             Set(work, ("aiAvatar", aiAvatar), ("dialogProcessor", dialogProcessor), ("service", avatar.GetComponent<AIAvatarKitService>()), ("screen", screen), ("proactive", proactive));
-            Set(routine, ("work", work));
+            Set(routine, ("work", work), ("presence", proactive));
             Set(screen, ("work", work));
             // 寝る間とスマホの間の、アバターのルートの姿勢（IMERIS.json の placement）。SrdViewSpaceFit は、立っていた姿勢をここから受ける。
             var placement = avatar.AddComponent<AvatarPlacement>();
