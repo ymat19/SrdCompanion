@@ -152,7 +152,7 @@ Agent SDK は、Claude Code のプロセスを起動して通信する。プロ�
 | 同じ会話のプロセスが残っている | そのプロセスに続けて query する（relay.py の Conversations。残すのは直近の 1 つだけ）。残るのは、答え終えたプロセス、relay の起動時に直近のセッション（list_sessions）を resume で接続しておいたもの、途中で切れた要求のプロセス（interrupt で生成を止めたもの）である |
 | 会話のセッションがある | resume で接続する。探す順は、ID が context_id のセッション（get_session_info。b63b3b2〜b4339e6 で、セッション ID を context_id にして始めたもの）、次に list_sessions でタグが context_id のセッション |
 | 会話のセッションが無い（新しい会話） | 起動しておいた予備のプロセス（Pool の spare。保存する）で答える |
-| 自発的な発話（合図の要求） | 会話のセッションを使わず、専用の予備のプロセスで、1 回ごとに新しいセッションを作って答える。話した文は、次に利用者が話したときに、会話のセッションへ伝える |
+| 自発的な発話（合図の要求） | 会話のセッションを使わず、専用の予備のプロセスで、1 回ごとに新しいセッションを作って答える。このセッションは保存しない。話した文は、次に利用者が話したときに、会話のセッションへ伝える。記憶のファイルの本文は、要求ごとにフックで渡す（システムプロンプトに入れると、起動の引数に本文が出る） |
 | context_id が無い（起動時の確認） | 保存しない Claude Code で答える。予備を使うと、確認のセッションが保存され、探す対象と直近のセッションに混ざるため |
 
 自発的な発話を会話のセッションで続けない理由は、使うトークンの量である。材料と検索の結果が会話に残り、1 時間空くたびに、会話の全部をキャッシュに書き直す。2026-12-25 に本番の 60 件の合図を再生すると、使うトークンが、材料を渡す前の約 6 倍になった。
@@ -273,7 +273,7 @@ API のエラーで答え直さない理由は、次のとおりである。
 | システムプロンプトの保存 | しない（SDK の SystemPromptCustom の snapshot を False。CLI の --system-prompt-snapshot off） | 既定（on）では、CLI は、セッションの最初の要求で送ったシステムプロンプトを transcript に保存し、resume のあとも保存したものを送る。この場合、character.md を変更しても、変更前に始めた会話では Claude に渡らない。ビルド 497 では、relay が f844af2 より前に始めた会話を resume した。research の指示が Claude に渡らず、調べる前の一言には 3 回とも [anim:research] が無かった（Item 64） |
 | ツール | 検索のツール web_search と、Claude Code の WebSearch と WebFetch（RELAY_RESEARCH=free） | 会話の中で Web を調べる（下の「Web を調べる」）。記憶の読み書きのための Read、Write、Edit、Glob、Grep も渡す（下の「記憶」） |
 | 設定ファイル | 読まない（setting_sources=[]、空の作業ディレクトリ） | ホストやローカルマシンの CLAUDE.md や設定を読み込まない |
-| 思考 | 無効 | 有効にすると、最初のトークンが遅れる |
+| 思考 | 無効を指定する。Sonnet 5.5 以降では無効にならない（https://code.claude.com/docs/en/model-config ）ので、自発的な発話だけは effort も low にする | 思考すると、最初のトークンが遅れる |
 | 会話の保存 | する（CLAUDE_CONFIG_DIR=/data/claude、作業ディレクトリ RELAY_WORKDIR=/data/workdir。ボリューム sessions） | 次の要求で resume する。transcript の名前は作業ディレクトリから決まるので、再起動しても同じ場所にする |
 | 発言の展開 | しない（verbatim_prompts） | 利用者の発言の @path がファイル読み込みにならないようにする |
 

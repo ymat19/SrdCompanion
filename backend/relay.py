@@ -126,7 +126,8 @@ RESEARCH_TAG = "[anim:research]"
 # api が話した文は Claude の会話に残らないので、知らせないと、Claude は調べたあとに自分で一言を書くことがある。
 # character.md と proactive_news.md の指示だけでは、調べる前に書かなかった回をこれで防げない。
 PREAMBLE_SPOKEN = ("調べる前の一言は、利用者にもう聞こえている（あなたが書かなかった場合は、アプリが代わりに話した）。"
-                   "調べる前の一言を繰り返したり言い換えたりせず、分かった内容から話し始める。")
+                   "調べる前の一言を繰り返したり言い換えたりせず、分かった内容から話し始める。"
+                   "すべて読み上げられるので、出典の一覧（Sources）は書かず、省いたことも書かない。")
 RESEARCH_TOOL_MATCHER = f"WebSearch|WebFetch|{search.TOOL}"
 # answer が、調べ始めたときに文字列の代わりに返す値。
 RESEARCHING = object()
@@ -247,6 +248,9 @@ def conversation_options(aside: bool) -> dict:
     if search.TOOL in options.get("allowed_tools", []):
         options["mcp_servers"] = {search.SERVER_NAME: search.server(ASIDE_SEARCH_RESULTS, ASIDE_RESULT_CHARS) if aside else search.server()}
     if aside:
+        # Sonnet 5.5 以降は thinking を無効にできず（Claude Code の文書の「Where you can't turn thinking off」）、話し始めが
+        # 1 秒ほど遅れる。減らすには effort を下げる。
+        options["effort"] = "low"
         # サブスクリプションで使う Claude Code は、キャッシュを 1 時間保持し、書き込みの重みが 2 倍になる。1 回で終わるセッションは
         # 読み直さないので、重みが 1.25 倍の 5 分にする。
         options["env"] = {**options.get("env", {}), "CLAUDE_CODE_PROMPT_CACHE_TTL": "5m"}
@@ -258,7 +262,8 @@ def conversation_options(aside: bool) -> dict:
     return options
 
 
-# 自発的な発話のセッションに、会話の context_id の代わりに付けるタグ。
+# 以前に保存した自発的な発話のセッションのタグ。いまは保存しない。続きに使わないうえ、合図のたびに渡す記憶と発言の写しが、記憶を消した
+# あとも残るためである。
 ASIDE_TAG = "aside"
 # 自発的な発話の検索で受け取る結果の数と、1 件の文字数。話すのは 1 つの事実だけなので、会話の検索より減らす。
 ASIDE_SEARCH_RESULTS, ASIDE_RESULT_CHARS = 3, 900
@@ -312,28 +317,48 @@ ASIDE_INSTRUCTIONS = (Path(__file__).parent / "character_aside.md").read_text().
 
 # Claude は、返答の最後に、ツールの呼び出しの閉じタグ（</parameter>）や </br> を書くことがある（2026-12-25 の計測では、transcript の
 # 文そのものに入っていた。ポモドーロの開始の質問に答えて todo_start を使ったあとの返答で 25 件中 2 件、本番の返答で約 640 件中 1 件）。声と字幕に出る文なので、取り除く。「A<B と C>D」や List<String> は残すよう、小文字の名前と、
-# name="…" の形の属性だけを、タグとみなす。
-MARKUP = re.compile(r"""</?[a-z][a-z0-9_:.-]*(?:\s+[a-z][a-z0-9_:.-]*=(?:"[^"<>]*"|'[^'<>]*'))*\s*/?>""")
+# name="…" の形の属性だけを、タグとみなす。身振りのタグの括弧に \ を付けることもあるので、それも取り除く。
+MARKUP = re.compile(r"""</?[a-z][a-z0-9_:.-]*(?:\s+[a-z][a-z0-9_:.-]*=(?:"[^"<>]*"|'[^'<>]*'))*\s*/?>|\\""")
 # 途中まで届いたタグ。長い属性も待つが、閉じない "<" で文を止め続けないよう、200 文字までにする。
 PARTIAL_MARKUP = re.compile(r"""<(?=.{0,200}$)/?(?:[a-z][a-z0-9_:.-]*(?:\s+[a-z][a-z0-9_:.-]*=(?:"[^"<>]*"|'[^'<>]*'))*(?:\s+(?:[a-z][a-z0-9_:.-]*(?:=(?:"[^"<>]*|'[^'<>]*)?)?)?|\s*/)?)?$""", re.S)
+# 身振りのタグの括弧を全角で書くことがある（2026-12-25 の再生で 1 件）。アプリはタグとみなさず、声に出す。
+FULL_WIDTH_BRACKETS = str.maketrans("［］", "[]")
+# 自発的な発話の最初に、これから話すことの予告や選んだ理由を「〇〇の天気を伝える。」「この話が合いそう。」と書くことがある（2026-12-25 の再生で、約 100 件に 1 件）。
+# 「予告を書かない」と指示しても残る。キャラの話す文は、この形で終わらない（同じ再生の全件で確認した）。
+PLAN = re.compile(r"[^。！？\n\]]*(?:伝える|話す|選ぶ|添える|触れる|合いそう)。\s*")
+# 予告かを見分けるために、最初の文を残しておく長さ。api は 50 文字を超えると読点でも区切って音声にするので、それより短くする。
+PLAN_CHARS = 40
 
 
 class WithoutMarkup:
-    """流れてくる文からタグを除く。タグの途中かもしれない末尾だけを次まで残し、ほかの文は待たせない。"""
+    """流れてくる文からタグを除く。タグの途中かもしれない末尾だけを次まで残し、ほかの文は待たせない。aside では、最初の予告も除く。"""
 
-    def __init__(self):
+    def __init__(self, aside: bool = False):
         self.held = ""
+        self.opening = "" if aside else None
 
     def feed(self, text: str) -> str:
-        text = MARKUP.sub("", self.held + text)
+        text = MARKUP.sub("", self.held + text.translate(FULL_WIDTH_BRACKETS))
         partial = PARTIAL_MARKUP.search(text)
         self.held = partial.group() if partial else ""
-        return text[:len(text) - len(self.held)]
+        return self.without_plan(text[:len(text) - len(self.held)])
 
     def flush(self) -> str:
         held, self.held = self.held, ""
         # 閉じないまま終わったタグ（"</parameter" など）も出さない。
-        return "" if re.match(r"</[a-z]", held) else held
+        held = "" if re.match(r"</[a-z]", held) else held
+        if self.opening:
+            held, self.opening = self.opening + held, None
+        return held
+
+    def without_plan(self, text: str) -> str:
+        if self.opening is None:
+            return text
+        self.opening += text
+        if len(CONTROL_TAG.sub("", self.opening)) < PLAN_CHARS and not re.search(r"[。！？]", self.opening):
+            return ""
+        text, self.opening = PLAN.sub("", self.opening, count=1), None
+        return text
 
 
 def aside_memory() -> str:
@@ -462,14 +487,14 @@ class Pool:
 
     def prepare(self, system: str, model: str) -> None:
         self.key = (system, model)
-        self.spare = asyncio.create_task(connect(system, model, persist=True, aside=self.aside))
+        self.spare = asyncio.create_task(connect(system, model, persist=not self.aside, aside=self.aside))
 
     async def take(self, system: str, model: str) -> ClaudeSDKClient:
         if self.key == (system, model) and self.spare:
             spare = self.spare
         else:
             discard(self.spare)
-            spare = asyncio.create_task(connect(system, model, persist=True, aside=self.aside))
+            spare = asyncio.create_task(connect(system, model, persist=not self.aside, aside=self.aside))
         self.prepare(system, model)
         return await spare
 
@@ -700,7 +725,7 @@ async def answer(system: str, prompt: str, model: str, conversation: str | None 
     finished = False  # ResultMessage を受け取ったか（受け取っていなければ、まだ生成している）
     note = ""  # 会話に伝える、自分から話した発話。答え直すときも伝える。
     context = 0  # 最後に Claude に送った文脈のトークン数
-    markup = WithoutMarkup()
+    markup = WithoutMarkup(aside)
     try:
         # 会話の無い要求（relay の起動時の確認）は、保存しない Claude Code で答える。予備を使うと、確認のセッションが
         # 保存され、find_session と prepare_latest が探すセッションに混ざる。
@@ -767,6 +792,8 @@ async def answer(system: str, prompt: str, model: str, conversation: str | None 
                             # 文を挟まずに続けて使うツールは、1 回の調査として 1 回だけ知らせる。
                             logger.info("research: started (%s)", event["content_block"].get("name"))
                             answered = researching = researched = True
+                            if aside:
+                                markup.opening = ""  # 調べたあとの最初の文にも、予告を書くことがある。
                             # 会話の無い要求（起動時の確認）には、続きを求める api がいないので、知らせずに続ける。
                             if conversation:
                                 yield RESEARCHING
@@ -806,7 +833,6 @@ async def answer(system: str, prompt: str, model: str, conversation: str | None 
         # 取り消されたときは、ここでの await も取り消されるので、閉じることと接続しておくことはタスクに任せる。
         if aside:
             asides.save()
-            mark(session, ASIDE_TAG)
             if client:
                 closing = asyncio.get_running_loop().create_future()
                 closing.set_result(client)

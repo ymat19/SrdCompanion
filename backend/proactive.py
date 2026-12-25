@@ -8,6 +8,7 @@ import re
 import sqlite3
 import xml.etree.ElementTree as ElementTree
 from datetime import datetime, timedelta, timezone
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 
 import httpx
@@ -31,13 +32,27 @@ PAST_DAYS, PAST_LIMIT = 7, 25
 # 全部の種類を全文で渡すと 1 万文字になり、使うトークンの半分を占める（2026-12-25）。同じ種類のものだけを、何の話だったかが
 # 分かる長さで渡す。
 PAST_HEAD_CHARS = 45
+# 感想はいつも最後の文にあり、先頭だけを渡すと、同じ感想を繰り返す。直近のものだけ、終わりの部分も渡す。
+PAST_TAIL_COUNT, PAST_TAIL_CHARS = 8, 25
+# 同じ話題になりうる種類。クリスマスは今日が何の日かとニュースの両方に、技術の話は会話の話題とニュースの両方に出る。
+PAST_GROUPS = [{"proactive_news", "proactive_talk", "proactive_day", "summaries"}]
 # どの話にも付く決まった文。話題が分からなくなるので、先頭を取る前に除く。
-PAST_BOILERPLATE = re.compile(r"おかえり。|さっきまで[^。]*。|、?(?:ちょっと)?(?:調べて|見て)みるね。?")
+PAST_BOILERPLATE = re.compile(r"おかえり。|さっきまで[^。]*。|(?:今日|きのう|おととい|この前)、?(?=[^。]*話)|、?(?:ちょっと)?(?:調べて|見て|探して|読んで)みるね。?")
 # 利用者の発言のうち、すべての合図に付ける範囲。自発的な発話は会話と別のセッションで作るので、渡さないと、頼まれた呼び方や話し方に
 # ならない。長く残る希望は、1 日ごとの記憶の整理が記憶に残すので、それまでの 2 日分でよい。
 RECENT_HOURS, RECENT_LIMIT, RECENT_CHARS = 48, 20, 60
-TALK_DAYS, TALK_SAMPLES, TALK_MIN_CHARS = 30, 12, 10
+TALK_DAYS, TALK_SAMPLES, TALK_MIN_CHARS = 30, 5, 10
+# 話しかけ方への頼み。会話の話題の材料がこれだけのときに渡すと、LLM が話題にせず、何も話さない（2026-12-25 の再生で 1 件）。
+SELF_TALK_REQUEST = re.compile("話しかけ|そっとして|静かに|黙って")
+# 「回数は元に戻して」のように、発言だけでは分からない頼みは、返事の決まった言い方（wishes.py の describe）で分かる。
+SELF_TALK_REPLY = re.compile("話しかけ|自分から|いつもどおり")
 STOCK_INTERVAL_SEC = 30 * 60
+# 話した文の語（漢字、カタカナ、英数字の並び）のうち、ニュースの行にもあるものがこの割合以上なら、同じ出来事を話したとみなす。2026-12-25 の
+# 再生では、話したニュースの行は 0.6 以上、続報は 0.5 以上、別のニュースは 0.38 以下だった。
+WORDS = re.compile("[一-龥々]{2,}|[ァ-ヶー]{2,}|[A-Za-z0-9]{2,}")
+TOLD_SHARE = 0.5
+# だれでも知っている日。由来を話しても、利用者が知らなかったことにならない。
+KNOWN_DAYS = re.compile("クリスマス|元日|大晦日|節分|バレンタイン|ひな祭り|七夕|ハロウィ")
 # 発話の種類を残す件数と、合図を受けてから話し終えるまでの最長の時間。アプリは要求を 30 秒で打ち切る。
 LOG_LIMIT, KIND_WINDOW = 300, timedelta(minutes=1)
 
@@ -73,7 +88,7 @@ TOPIC_TEMPLATES = {name: read(name) for name in TOPIC_INTERVALS}
 # 利用者が断った種類（wishes.py のツールの avoid の語）と、選ばない話題。渡して LLM に判断させると、話せる話題が残っていても黙る。
 AVOIDED_TOPICS = {
     "豆知識": {"proactive_doing", "proactive_day"},
-    "ニュース": {"proactive_news"},
+    "ニュース": {"proactive_news", "summaries"},
     "天気": {"proactive_weather"},
     "予定": {"proactive_reminder"},
 }
@@ -96,50 +111,94 @@ ACTIVITY_LINES = {
     "kitchen_window": "キッチンの窓を拭いていた",
     "doze": "うとうとしていた",
 }
-# していた行動の話し方と、そのときに渡す行動の制約。同じ行動が続くと、LLM は毎回「さっきまで〜していたよ」で始め、「前と違う文で始める」
-# と指示しても変えない（2026-12-23 に 80 件、12-25 に 59 件を生成して確認）ので、コードで順番に選ぶ。
-DOING_SPOKEN = "さっきまで、{doing}。話しかけるためにやめたので、過去のこととして話す。"
-DOING_STYLES = {
-    "最初の文で、さっきまでしていたことを短く話し、続けて、次の事実を話す。": DOING_SPOKEN,
-    "最初の文から、次の事実を話し始める。そのあとの短い文で、さっきまでそれをしていたと話す。": DOING_SPOKEN,
-    "さっきまでしていたことは言わずに、最初の文から、次の事実だけを話す。": "直前まで何をしていたかには、触れない。",
-}
+# していた行動と豆知識のつなげ方。していた行動に触れずに豆知識だけを話すと、なぜ今その話をするのかが分からない（2026-12-25 の
+# レビューで、そう聞こえた 9 件はすべてこの場合）。同じ行動が続くと、LLM は毎回「さっきまで〜していたよ」で始め、「前と違う文で
+# 始める」と指示しても変えないので、コードで順番に選ぶ。
+DOING_STYLES = [
+    "最初の文で、さっきまでしていたことを短く話し、続けて、それにまつわる事実を話す。",
+    "最初の文から、事実を話し始める。最後に、さっきまでそれをしていたと、短い文で付ける。「この話をした」とは言わない。",
+    "していたことと事実を、最初の 1 文の中でつなげる（例:「さっきまで使っていたノートパソコンは、〜」「さっき寝ていたベッドは、〜」）。",
+]
+DOING_SPOKEN = "さっきまで、{doing}。話しかけるためにやめたので、過去のこととして話す。記事の題名の物を、実際に使った、食べた、読んだとは言わない。"
+# 前に利用者と話した物事を、いま話す理由の言い方。例を 1 つだけ見せると、LLM は毎回それをまねる（2026-12-25 の再生で、118 件中
+# 51 件が「〇〇のこと、ちょっと見てみるね」）ので、コードで順番に選ぶ。
+TALK_OPENINGS = [
+    "【いつ】〇〇の話をしていたから、新しいことが出ていないか見てみるね",
+    "【いつ】話してくれた〇〇のことで、知らせたいことがないか探してみるね",
+    "【いつ】〇〇の話が出たから、もう少し調べてみるね",
+    "〇〇の話、【いつ】聞かせてくれたから、続きを調べてみるね",
+]
+# 前に利用者と話した物事について、調べて話す内容。豆知識を断られている間も TALK_WANTED のままにすると、物の由来や作り方を話す
+# （2026-12-25 の再生で、4 件中 2 件）。
+TALK_WANTED = "新しい情報か、あまり知られていない事実"
+TALK_WANTED_NEWS = "、この 1 年に発表された新しい情報（製品、更新、催し、調査の結果など）だけ（由来、歴史、作り方、仕組み、昔の話は、利用者が断った豆知識なので話さない）"
+# ニュースを調べる前の一言。同じ理由で、順番に選ぶ。
+NEWS_OPENINGS = [
+    "〇〇のニュース、ちょっと見てみるね",
+    "〇〇の話題が出ているみたい。詳しく見てみるね",
+    "〇〇っていう見出しが出ているよ。中を読んでみるね",
+]
+# 調べずに話すニュースの、最初の文。
+NEWS_STARTS = [
+    "「〇〇のニュースだけど」のように、何のニュースかを言ってから話す。",
+    "最初の文は、「きのう」のように、行の最初の言い方から始める。",
+    "最初の文は、そのニュースの主役（人、会社、場所、物）の名前から始める。",
+]
+# 事実の文末。指示しないと、半分の発話が「〜なんだって」で終わる（2026-12-25 のレビューで、118 件中 56 件）。
+ENDINGS = [
+    "事実は「〜だよ」「〜なんだ」と言い切る。「〜なんだって」「〜らしいよ」は使わない。",
+    "事実は「〜したよ」「〜しているよ」「〜なんだよ」と話す。「〜なんだって」「〜らしいよ」は使わない。",
+    "最初の事実だけを「〜したんだって」か「〜らしいよ」と話し、ほかの文は「〜だよ」と言い切る。",
+]
 # 行動の報告に添える豆知識のもとにする、日本語の Wikipedia の記事。行動だけを渡すと、話せるのは気分だけになり、中身の無い発話になる
 # （2026-12-23〜25 の本番の発話 16 件すべて）。立っているだけ（stand）は、話すことが無いので載せない。
 SLEEP_ARTICLES = ["睡眠", "夢", "枕", "布団", "ベッド", "いびき", "あくび", "寝言", "昼寝", "目覚まし時計", "抱き枕", "毛布"]
 COFFEE_ARTICLES = ["コーヒー", "コーヒー豆", "コーヒーミル", "コーヒーノキ", "インスタントコーヒー", "エスプレッソ", "カフェ・オ・レ", "喫茶店", "やかん"]
 ACTIVITY_ARTICLES = {
-    "work": ["ノートパソコン", "キーボード (コンピュータ)", "QWERTY配列", "マウス (コンピュータ)", "ユニバーサル・シリアル・バス", "机", "スクリーンセーバー", "デバッグ", "バグ"],
+    "work": ["ノートパソコン", "キーボード (コンピュータ)", "コピー・アンド・ペースト", "マウス (コンピュータ)", "ユニバーサル・シリアル・バス", "机", "スクリーンセーバー", "デバッグ", "バグ"],
     "drink": ["チューハイ", "レモン", "焼酎", "炭酸水", "イージーオープンエンド", "居酒屋", "乾杯", "缶"],
     "phone": ["スマートフォン", "携帯電話", "絵文字", "自撮り", "QRコード", "タッチパネル", "顔文字", "着信メロディ", "フリック入力"],
     "sleep": SLEEP_ARTICLES,
     "doze": SLEEP_ARTICLES,
-    "read": ["本", "文庫本", "栞", "図書館", "読書", "推理小説", "書店", "神田神保町", "積読", "活版印刷", "絵本", "速読術"],
-    "snack": ["菓子", "駄菓子", "スナック菓子", "ポテトチップス", "チョコレート", "クッキー", "煎餅", "グミ", "ポップコーン", "キャラメル", "おやつ", "綿菓子"],
-    "game": ["携帯型ゲーム", "ゲームボーイ", "ゲーム&ウオッチ", "コンピュータゲーム", "テトリス", "十字キー", "ニンテンドーDS", "ドット絵", "チップチューン", "イースターエッグ (隠し要素)"],
+    "read": ["本", "文庫本", "栞", "図書館", "推理小説", "書店", "神田神保町", "積読", "活版印刷", "絵本", "速読術"],
+    "snack": ["駄菓子", "スナック菓子", "ポテトチップス", "チョコレート", "クッキー", "煎餅", "グミ", "ポップコーン", "キャラメル", "おやつ", "綿菓子"],
+    "game": ["コンピュータRPG", "ゲームボーイ", "ゲーム&ウオッチ", "コンピュータゲーム", "テトリス", "十字キー", "ニンテンドーDS", "ドット絵", "チップチューン", "イースターエッグ (隠し要素)"],
     "kitchen_coffee": COFFEE_ARTICLES,
     "kitchen_drink": COFFEE_ARTICLES,
     "kitchen_sweep": ["箒", "掃除", "塵取り", "掃除機", "モップ"],
     "kitchen_window": ["窓", "ガラス", "結露", "カーテン", "雑巾", "ステンドグラス"],
 }
-# Yahoo!ニュースのトピックスの RSS（https://news.yahoo.co.jp/rss）の分野。None は、見出しを渡さず、利用者の好みから選ばせる。好みだけから
-# 選ばせると、2026-12-22〜25 の 11 件が、全部 IT とセキュリティになった。
-NEWS_GENRES = {
-    None: "", "domestic": "国内", "world": "国際", "business": "経済", "entertainment": "エンタメ",
-    "sports": "スポーツ", "it": "IT", "science": "科学", "local": "地域",
-}
-NEWS_EXCLUDED = "事件、事故、災害、訃報と、暴力や犯罪や不祥事の話は選ばない。"
-NEWS_FROM_TASTE = "記憶に残っている利用者の好みと、最近の会話から、利用者が関心を持ちそうな時事の話題を 1 つ選ぶ。好みが分からなければ、日本の時事から選ぶ。" + NEWS_EXCLUDED
+# NHK ニュースの RSS（https://www.nhk.or.jp/toppage/rss/index.html 。個人の利用に限って提供されている）の分野。要約と日時が入って
+# いるので、Web で調べずに話せる。
+NEWS_SUMMARIES = {"cat1": "社会", "cat2": "文化とエンタメ", "cat3": "科学と医療", "cat5": "経済", "cat6": "国際", "cat7": "スポーツ"}
+# NHK に無い分野は、Yahoo!ニュースのトピックスの RSS（https://news.yahoo.co.jp/rss）から見出しだけを取り、Web で調べて話す。記事のページは、
+# robots.txt が自動の読み取りを断っているので読まない。None は、見出しを渡さず、利用者の好みから選ばせる。好みだけから選ばせると、
+# 2026-12-22〜25 の 11 件が、全部 IT とセキュリティになった。
+NEWS_HEADLINES = {None: "", "it": "IT", "local": "地域"}
+NEWS_DAYS, NEWS_MAX_CHARS = 3, 600
+# 世間話に合わないニュースと記事の段落の語。LLM にも同じことを指示するが、候補のほとんどが暗い話だと、選ぶ途中の考えをそのまま話すことがある
+# （2026-12-25 の再生で、「選べるのは、〜あたりです」と話した）ので、先に除く。
+GRIM = re.compile("事件|自殺|追悼|事故|逮捕|容疑|捜査|告発|起訴|裁判|判決|違反|処分|指導|不正|虐待|暴力|被害|死亡|死去|死者|遺体|火災|火事|地震|津波|災害|大雪|警報|障害|戦争|停戦|攻撃|ミサイル|軍|感染|倒産")
+NEWS_EXCLUDED = "事件、事故、災害、訃報、暴力、犯罪、不祥事、行政処分の話は選ばない。"
+NEWS_SEARCH = """
+選んだら、一言（今回の言い方:「[anim:research]{opening}{example}」。〇〇は、「AI のニュース」のような分野の名前ではなく、具体的な話題にする）を話して、Web で調べてから話す。ここ 3 日以内のニュースだけを話す。日は、検索の結果に書いてある日のとおりに話し、分からなければ言わない。"""
+NEWS_FROM_TASTE = "あなたが覚えている利用者の好みから、利用者が関心を持ちそうな時事の話題を 1 つ選ぶ。好みが分からなければ、日本の時事から選ぶ。" + NEWS_EXCLUDED + NEWS_SEARCH + "3 日以内の記事が無ければ、一言で言った話題の、いちばん新しい出来事を、いつのことかを付けて話す。3 日以内の記事が無かったことは言わない。"
 NEWS_FROM_HEADLINES = """次は、{genre}のニュースの、いまの見出しである。
 <headlines>
 {headlines}
 </headlines>
-この中から、机の上の相棒が世間話として話すのに合うものを 1 つ選ぶ。""" + NEWS_EXCLUDED + """どれも合わなければ、同じ分野のほかのニュースを選ぶ。記憶は読まない。"""
+この中から、机の上の相棒が世間話として話すのに合うものを 1 つ選ぶ。""" + NEWS_EXCLUDED + "どれも合わなければ、同じ分野のほかのニュースを選ぶ。" + NEWS_SEARCH + "見出しと違う出来事の記事しか無ければ、見出しに書いてあることだけを話す。"
+NEWS_FROM_SUMMARIES = """次は、{genre}のニュースの、日と見出しと要約である。
+<news>
+{summaries}
+</news>
+この中から、机の上の相棒が世間話として話すのに合うものを 1 つ選び、書いてあることだけを、行の最初の言い方で、いつのことかを話す。""" + NEWS_EXCLUDED + "どれも合わなければ、いちばん身近なものを選ぶ。Web では調べない。{start}"
 # 開いた直後のあいさつに添える話。時刻だけを渡すと、時刻を読み上げて「あたたかくしてね」で終わる。
 STARTUP_EXTRAS = {
     "proactive_reminder": "あいさつに続けて、利用者が登録した、これから来るリマインダーを 1 つ、時刻と内容が分かるように伝える: {facts}",
-    "proactive_weather": "最初に、短いあいさつを書く。そのあとに、これからの時間の天気を 1 文で伝える。気象庁の予報は次のとおり。利用者の住んでいる場所が会話か記憶で分かれば、そこにいちばん近い都市を、分からなければ全国のおおまかな様子を話す。一覧に無いことは足さない。\n<facts>\n{facts}\n</facts>",
-    "proactive_day": "あいさつに続けて、今日が何の日かを 1 つ、1 文で伝える。今日の日付の記念日と年中行事は、次のとおり（出典: ウィキペディア日本語版）。一覧に無いことは足さない。\n<facts>\n{facts}\n</facts>",
+    "proactive_weather": "最初に、短いあいさつを書く。そのあとに、これからの時間の天気を 1 文で伝える。気象庁の予報は次のとおり。覚えていることから利用者の住んでいる場所が分かれば、そこにいちばん近い都市を、分からなければ全国のおおまかな様子を話す。一覧に無いことは足さない。\n<facts>\n{facts}\n</facts>",
+    "summaries": "あいさつに続けて、次のニュースから、事件、事故、災害、訃報、暴力、犯罪、不祥事、行政処分ではないものを 1 つ選び、いつ何があったかを、知らない人にも分かる 1 文で伝える。書いてあることだけを話し、Web では調べない。\n<news>\n{facts}\n</news>",
+    "proactive_day": "あいさつに続けて、今日が何の日かを 1 つ、由来と一緒に 1 文で伝える。今日の日付の記念日と年中行事は、次のとおり（出典: ウィキペディア日本語版）。一覧に無いことは足さない。\n<facts>\n{facts}\n</facts>",
 }
 STARTUP_ONLY_GREETING = "短いあいさつを 1 文だけ話す。"
 # 長い間隔の発話で頼むこと。どれも、アプリで本当にできることにする。頼むことを LLM に決めさせると、ほぼ毎回「ちょっとだけおしゃべりして」になる。
@@ -172,6 +231,20 @@ def describe_elapsed(delta: timedelta) -> str:
 
 def describe_time(at: datetime) -> str:
     return f"{at:%Y年%m月%d日}（{'月火水木金土日'[at.weekday()]}曜日）{at:%H:%M}"
+
+
+def greeting_line(last: datetime | None, now: datetime) -> str:
+    """アプリを開いたときのあいさつで、前の会話からの時間に触れるか。LLM に決めさせると、日数を間違えて、話しながら言い直す。"""
+    days = (now.date() - last.date()).days if last else 0
+    if not last or now - last < timedelta(days=1):
+        return "前に話してからの時間には触れない。"
+    return f"「{'一日' if days == 1 else f'{days}日'}ぶりだね」と短く付ける。"
+
+
+def describe_day(at: datetime, now: datetime) -> str:
+    """話した日の言い方。LLM に日付から数えさせると間違えるので、コードで決める。"""
+    days = (now.date() - at.date()).days
+    return ("今日", "きのう", "おととい")[days] if days < 3 else "この前"
 
 
 def presence_line(present: int | None, absent: int | None, welcomed: bool = False) -> str:
@@ -239,16 +312,21 @@ class Past:
                 self.last_user_at = self.last_user_at or at
                 if not request.startswith("$") and now - at < timedelta(hours=RECENT_HOURS) and len(self.recent) < RECENT_LIMIT:
                     self.recent.append(f"- {at:%m/%d %H:%M} {' '.join(request.split())[:RECENT_CHARS]}")
-                if not request.startswith("$") and len(request) >= TALK_MIN_CHARS:
-                    self.talks.append(f"{at:%m/%d} {request[:80]}")
+                if not request.startswith("$") and len(request) >= TALK_MIN_CHARS and not SELF_TALK_REQUEST.search(request) and not SELF_TALK_REPLY.search(response or ""):
+                    self.talks.append(f"{describe_day(at, now)}: {request[:80]} → あなたの返事: {' '.join((response or '').split())[:60]}")
 
     def manners(self) -> str:
         return RECENT_TEMPLATE.format(recent="\n".join(self.recent)) if self.recent else ""
 
     def rule(self, kind: str) -> str:
-        """同じ種類の、前に話したこと。種類の分からない、種類を残す前の発話も含める。"""
-        texts = [PAST_BOILERPLATE.sub("", text).strip() for past_kind, text in self.speeches if past_kind in (kind, "")][:PAST_LIMIT]
-        return PAST_TEMPLATE.format(speeches="\n".join(f"- {text[:PAST_HEAD_CHARS]}" for text in texts)) if texts else ""
+        """同じ話題になりうる種類の、前に話したこと。種類の分からない、種類を残す前の発話も含める。"""
+        if kind == "proactive_weather":
+            # 予報は同じ内容になりうるので、渡すと、話したあとに「すでに話していたので、見直します」と続ける（2026-12-25 の再生）。
+            return ""
+        kinds = next((kinds for kinds in PAST_GROUPS if kind in kinds), {kind}) | {""}
+        texts = [PAST_BOILERPLATE.sub("", text).strip() for past_kind, text in self.speeches if past_kind in kinds][:PAST_LIMIT]
+        return PAST_TEMPLATE.format(speeches="\n".join(
+            f"- {text[:PAST_HEAD_CHARS]}" + (f"…{text[-PAST_TAIL_CHARS:]}" if index < PAST_TAIL_COUNT else "") for index, text in enumerate(texts))) if texts else ""
 
 
 class State:
@@ -300,7 +378,8 @@ async def day_facts(now: datetime) -> str:
     response = await get(WIKIPEDIA_API, action="parse", page=f"{now.month}月{now.day}日", prop="text", disableeditsection="1", format="json", formatversion="2")
     section = re.search(r'<h2 id="記念日・年中行事".*?</h2>(.*?)(?=<h2|\Z)', response.json()["parse"]["text"], re.S).group(1)
     days = [re.sub(r"<style.*?</style>|<sup.*?</sup>|<[^>]+>", "", day, flags=re.S) for day in section.split("</dl>")]
-    return "\n".join(re.sub(r"\s*\n\s*", ": ", html.unescape(day).strip()) for day in days if day.strip())
+    # 名前だけの記念日を渡すと、LLM が由来を自分の知識で足す。
+    return "\n".join(re.sub(r"\s*\n\s*", ": ", html.unescape(day).strip()) for day in days if "\n" in day.strip())
 
 
 async def weather_facts(now: datetime) -> str:
@@ -328,7 +407,45 @@ async def weather_facts(now: datetime) -> str:
 async def headlines(genre: str) -> str:
     response = await get(f"https://news.yahoo.co.jp/rss/topics/{genre}.xml")
     items = ElementTree.fromstring(response.content).iter("item")
-    return "\n".join(f"- {item.findtext('title')}" for item in items)
+    return "\n".join(f"- {title}" for item in items if not GRIM.search(title := item.findtext("title")))
+
+
+async def news_summaries(genre: str) -> str:
+    now = datetime.now(JST)
+    response = await get(f"https://news.web.nhk/n-data/conf/na/rss/{genre}.xml")
+    lines = []
+    for item in ElementTree.fromstring(response.content).iter("item"):
+        at = parsedate_to_datetime(item.findtext("pubDate")).astimezone(JST)
+        text = f"{item.findtext('title')}: {' '.join((item.findtext('description') or '').split())}"
+        if now - at < timedelta(days=NEWS_DAYS) and not GRIM.search(text):
+            lines.append(f"- {at.month}月{at.day}日 {text}")
+    return "\n".join(lines)
+
+
+def with_days(summaries: str, now: datetime) -> str:
+    """news_summaries の行の日に、「きのう」のような言い方を付ける。LLM に数えさせると、話しながら日を言い直す。取得したまま日付が
+    変わることがあるので、渡すときに付ける。"""
+    for days in range(NEWS_DAYS + 1):
+        at = now - timedelta(days=days)
+        date = f"{at.month}月{at.day}日"
+        summaries = summaries.replace(f"- {date} ", f"- {describe_day(at, now) if days < 3 else date}: ")
+    return summaries
+
+
+def new_days(facts: str, past: "Past") -> str:
+    """前に話した日と、だれでも知っている日を除く。残して「選ばない」と指示すると、話し始めてから気づき、「別の日を選ぶね」と話す。"""
+    def told(line: str) -> bool:
+        # 「終い天神・納め天神」を「終い天神、納め天神」と話すので、名前を分けて探す。
+        names = re.split("[・/]", re.match(r"[^（(:]+", line).group().strip())
+        return any(len(name) > 2 and name in text for name in names for _, text in past.speeches)
+    return "\n".join(line for line in facts.splitlines() if not KNOWN_DAYS.match(line) and not told(line))
+
+
+def new_news(summaries: str, past: "Past") -> str:
+    """前に話した出来事を除く。残すと、話し始めてから気づき、「さっき言ったばかりだから外すね」と話す。"""
+    speeches = [words for _, text in past.speeches if len(words := set(WORDS.findall(text))) > 2]
+    return "\n".join(line for line in summaries.splitlines()
+                     if not any(sum(word in line for word in words) >= len(words) * TOLD_SHARE for words in speeches))
 
 
 def some_lines(text: str, limit: int) -> str:
@@ -346,6 +463,8 @@ async def article(title: str) -> str:
     """記事の冒頭と、本文から乱数で選んだ一続きの段落。いつも冒頭だけを渡すと、同じ事実ばかりを話す。"""
     response = await get(WIKIPEDIA_API, action="query", prop="extracts", explaintext="1", redirects="1", titles=title, format="json", formatversion="2")
     paragraphs = [line for line in response.json()["query"]["pages"][0]["extract"].split("\n") if len(line) > 40]
+    # スマートフォンの記事から、自撮り中の死亡事故を話した（2026-12-25 の再生）。
+    paragraphs[1:] = [line for line in paragraphs[1:] if not GRIM.search(line)]
     start = random.randrange(1, max(len(paragraphs), 2))
     return f"「{title}」\n" + "\n".join([paragraphs[0][:200], *paragraphs[start:]])[:ARTICLE_MAX_CHARS]
 
@@ -362,7 +481,17 @@ class Stock:
 
     def __init__(self, state: State) -> None:
         self.state = state
-        self.texts: dict[str, str] = {}
+        # デプロイのたびに Wikipedia の記事を取得し直すと、Wikimedia が 429 で断り、30 分の間、行動の話ができなくなる（2026-12-25）。
+        self.path = state.path.with_name("stock.json")
+        try:
+            self.texts: dict[str, str] = json.loads(self.path.read_text())
+        except (OSError, ValueError):
+            self.texts = {}
+
+    def save(self) -> None:
+        temporary = self.path.with_suffix(".tmp")
+        temporary.write_text(json.dumps({k: v for k, v in self.texts.items() if k.startswith(("article:", "day:"))}, ensure_ascii=False))
+        temporary.replace(self.path)
 
     async def fetch(self, key: str, source) -> str:
         try:
@@ -371,6 +500,7 @@ class Stock:
             # 外部のサービスの障害や内容の変更で、自発的な発話を失敗させない。呼び出し元は、材料が無ければ別の話題を選ぶ。
             logger.warning("proactive: %s の材料を取得できない: %r", key.split(":")[0], e)
             self.texts.pop(key, None)
+        self.save()
         return self.texts.get(key, "")
 
     async def day(self, now: datetime) -> str:
@@ -384,6 +514,9 @@ class Stock:
 
     async def news(self, genre: str) -> str:
         return self.texts.get(f"news:{genre}") or await self.fetch(f"news:{genre}", headlines(genre))
+
+    async def summaries(self, genre: str) -> str:
+        return self.texts.get(f"summaries:{genre}") or await self.fetch(f"summaries:{genre}", news_summaries(genre))
 
     async def article(self, activity: str) -> str:
         key = f"article:{activity}"
@@ -404,8 +537,10 @@ class Stock:
             del self.texts[key]
         await self.day(now)
         await self.fetch(f"weather:{now.date()}", weather_facts(now))
-        for genre in filter(None, NEWS_GENRES):
+        for genre in filter(None, NEWS_HEADLINES):
             await self.fetch(f"news:{genre}", headlines(genre))
+        for genre in NEWS_SUMMARIES:
+            await self.fetch(f"summaries:{genre}", news_summaries(genre))
         for activity in ACTIVITY_ARTICLES:
             if f"article:{activity}" not in self.texts:
                 # 続けて要求すると、Wikimedia が 429 で断る。
@@ -426,33 +561,44 @@ class Proactive:
         self.state = State(Path(db_path).with_name("proactive.json"))
         self.stock = Stock(self.state)
 
-    async def material(self, name: str, user_id: str, past: Past, activity: str, now: datetime) -> dict[str, str] | None:
+    def in_turn(self, user_id: str, prefix: str, options: list[str], now: datetime) -> str:
+        """options から、しばらく選んでいないものを 1 つ選ぶ。"""
+        option = self.state.least_recent(user_id, prefix, options)
+        self.state.use(user_id, prefix + option, now)
+        return option
+
+    async def material(self, name: str, user_id: str, past: Past, activity: str, now: datetime, opening: str) -> dict[str, str] | None:
         """話題のテンプレートに埋める材料。無ければ None を返し、その話題を選ばない。"""
         if name == "proactive_news":
-            genre = random.choice(list(NEWS_GENRES))
-            titles = await self.stock.news(genre) if genre else ""
-            return {"choice": NEWS_FROM_HEADLINES.format(genre=NEWS_GENRES[genre], headlines=titles) if titles else NEWS_FROM_TASTE}
+            genre = random.choice([*NEWS_SUMMARIES, *NEWS_HEADLINES])
+            if genre in NEWS_SUMMARIES and (texts := new_news(await self.stock.summaries(genre), past)):
+                return {"choice": NEWS_FROM_SUMMARIES.format(genre=NEWS_SUMMARIES[genre], summaries=with_days(some_lines(texts, NEWS_MAX_CHARS), now), start=self.in_turn(user_id, "news_start:", NEWS_STARTS, now))}
+            values = {"opening": opening, "example": self.in_turn(user_id, "news:", NEWS_OPENINGS, now)}
+            titles = await self.stock.news(genre) if genre in NEWS_HEADLINES and genre else ""
+            return {"choice": NEWS_FROM_HEADLINES.format(genre=NEWS_HEADLINES[genre], headlines=titles, **values) if titles else NEWS_FROM_TASTE.format(**values)}
+        if name == "summaries":
+            texts = new_news(await self.stock.summaries(random.choice(list(NEWS_SUMMARIES))), past)
+            return {"facts": with_days(some_lines(texts, NEWS_MAX_CHARS), now)} if texts else None
         if name == "proactive_doing":
             text = await self.stock.article(activity) if activity else ""
             if not text:
                 return None
-            style = self.state.least_recent(user_id, "doing:", list(DOING_STYLES))
-            self.state.use(user_id, f"doing:{style}", now)
             doing = ACTIVITY_LINES[activity]
-            return {"doing": doing, "facts": text, "style": style, "truth": DOING_STYLES[style].format(doing=doing)}
+            return {"doing": doing, "facts": text, "style": self.in_turn(user_id, "doing:", DOING_STYLES, now), "truth": DOING_SPOKEN.format(doing=doing)}
         if name == "proactive_talk":
             talks = random.sample(past.talks, min(len(past.talks), TALK_SAMPLES))
-            return {"talks": "\n".join(f"- {talk}" for talk in talks)} if talks else None
+            return {"talks": "\n".join(f"- {talk}" for talk in talks), "example": self.in_turn(user_id, "talk:", TALK_OPENINGS, now)} if talks else None
         source = {"proactive_day": self.stock.day, "proactive_weather": self.stock.weather, "proactive_reminder": self.reminders}[name]
         text = await source(now)
         if name == "proactive_day":
-            text = some_lines(text, DAY_MAX_CHARS)
-        return {"facts": text} if text else None
+            text = some_lines(new_days(text, past), DAY_MAX_CHARS)
+        # 天気は、近い予定の話とつなげられるように、最近の会話も渡す。
+        return {"facts": text, "talks": "\n".join(f"- {talk}" for talk in past.talks[:TALK_SAMPLES])} if text else None
 
-    async def choose(self, names: list[str], user_id: str, past: Past, activity: str, now: datetime) -> tuple[str, dict[str, str]] | None:
+    async def choose(self, names: list[str], user_id: str, past: Past, activity: str, now: datetime, opening: str = "") -> tuple[str, dict[str, str]] | None:
         for name in names:
-            if self.state.due(user_id, name, TOPIC_INTERVALS[name], now):
-                values = await self.material(name, user_id, past, activity, now)
+            if self.state.due(user_id, name, TOPIC_INTERVALS.get(name, timedelta(0)), now):
+                values = await self.material(name, user_id, past, activity, now, opening)
                 if values:
                     self.state.use(user_id, name, now)
                     return name, values
@@ -482,29 +628,29 @@ class Proactive:
             "current_time": describe_time(now),
             "elapsed_line": f"利用者が最後に話したのは {describe_time(past.last_user_at)} で、それから{describe_elapsed(now - past.last_user_at)}が経っている。" if past.last_user_at else "",
             "presence_line": presence_line(params.get("present"), params.get("absent"), welcomed),
+            "wanted": TALK_WANTED_NEWS if "豆知識" in [*avoid, *resting] else TALK_WANTED,
             # 調べる前の一言の例。迎えないときにも「おかえり」の入った例を見せると、それをまねて迎える。
             "opening": "おかえり。" if params.get("present", ARRIVED_WITHIN_SECONDS) < ARRIVED_WITHIN_SECONDS and not welcomed else "",
         }
         if signal == "_long":
             words = [*avoid, *(["なぞなぞ"] if "クイズ" in avoid else [])]
-            plea = self.state.least_recent(user_id, "plea:", [p for p in PLEAS if not any(word in p for word in words)])
-            self.state.use(user_id, f"plea:{plea}", now)
+            plea = self.in_turn(user_id, "plea:", [p for p in PLEAS if not any(word in p for word in words)], now)
             self.state.log(user_id, "proactive_long", now)
             logger.info("proactive のプロンプト: proactive_long")
             return LONG_TEMPLATE.format(**values, unreplied=past.unreplied + 1, plea=plea) + own_facts() + past.rule("proactive_long") + closing
         if signal == "_startup":
-            topics = [] if quiet else [name for name in ("proactive_reminder", "proactive_weather", "proactive_day") if name not in avoided]
+            topics = [] if quiet else [name for name in ("proactive_reminder", "proactive_weather", "proactive_day", "summaries") if name not in avoided]
             chosen = await self.choose(topics, user_id, past, "", now)
             self.state.log(user_id, chosen[0] if chosen else "proactive_startup", now)
             logger.info("proactive のプロンプト: proactive_startup（%s）", chosen[0] if chosen else "あいさつだけ")
             extra = STARTUP_EXTRAS[chosen[0]].format(**chosen[1]) if chosen else STARTUP_ONLY_GREETING
-            return STARTUP_TEMPLATE.format(**values, extra=extra) + own_facts() + past.rule(chosen[0] if chosen else "proactive_startup") + closing
+            return STARTUP_TEMPLATE.format(**values, greeting=greeting_line(past.last_user_at, now), extra=extra) + own_facts() + past.rule(chosen[0] if chosen else "proactive_startup") + "\n" + self.in_turn(user_id, "ending:", ENDINGS, now) + closing
         # 直前と同じ話題は、ほかの話題の材料がどれも無いときだけ選ぶ。
         last = next((name for name in reversed(self.state.used_at(user_id)) if name in TOPIC_INTERVALS), None)
         names = [name for name in TOPIC_INTERVALS if name not in avoided]
         random.shuffle(names)
         names.sort(key=lambda name: name == last)
-        chosen = await self.choose(names, user_id, past, activity_of(arguments), now)
+        chosen = await self.choose(names, user_id, past, activity_of(arguments), now, values["opening"])
         if not chosen:
             logger.info("proactive: 話せる話題が無いので話さない")
             return SILENT
@@ -514,4 +660,4 @@ class Proactive:
         logger.info("proactive のプロンプト: %s", name)
         # していた行動は、それを話すときだけ渡す。何の日と天気にも渡すと、LLM が 2 つをつなげて「スマートフォンを見ていて知った」
         # のような作り話をする（2026-12-23 に 32 件を生成して確認）。
-        return TOPIC_TEMPLATES[name].format(**values, **material) + own_facts(material.get("truth", "")) + past.rule(name) + closing
+        return TOPIC_TEMPLATES[name].format(**values, **material) + own_facts(material.get("truth", "")) + past.rule(name) + "\n" + self.in_turn(user_id, "ending:", ENDINGS, now) + closing
