@@ -2115,6 +2115,7 @@ namespace SrdCompanion.Editor
             var wallMesh = Soft("Wall", 48, 32, (u, v) => (new Vector3((u - 0.5f) * WallWidth, v * WallHeight, 0f), 1f));
             wallMesh.SetUVs(0, wallMesh.vertices.Select(p => new Vector2(p.x, p.y) / DotPitch).ToArray());
             wallMesh.SetColors(wallMesh.vertices.Select(p => WallColor(p.x / WallWidth, p.y / WallHeight)).ToArray());
+            EditorUtility.SetDirty(wallMesh);
             var panel = Glow("Wall", Color.white, Dots());
             var wall = Add("DanceWall", wallMesh, panel, new Vector3(0f, 0f, WallDepth), Quaternion.identity, Vector3.one);
             // prefab は、このプロジェクトに無いスクリプト（PropActivator）と照明を含むので、紙吹雪の ParticleSystem だけを使う。
