@@ -52,6 +52,8 @@ STOCK_INTERVAL_SEC = 30 * 60
 # 再生では、話したニュースの行は 0.6 以上、続報は 0.5 以上、別のニュースは 0.38 以下だった。
 WORDS = re.compile("[一-龥々]{2,}|[ァ-ヶー]{2,}|[A-Za-z0-9]{2,}")
 TOLD_SHARE = 0.5
+# 調べる前の一言から、物の名前を取り出す。
+TALK_THING = re.compile(r"(?:(?:今日|きのう|おととい|この前|先週|先月|\d+日前|最近)[、に]?)?(?:話してくれた)?(.{2,20}?)(?:の話|のこと)")
 # どの物事の話にも出るので、同じ話かを見分けるのに使わない語。
 COMMON_WORDS = {"今日", "昨日", "明日", "最近", "情報", "話題", "自分", "時間", "仕事"}
 # だれでも知っている日。由来を話しても、利用者が知らなかったことにならない。
@@ -187,7 +189,7 @@ UNREADABLE = re.compile("[ぁ-ん][a-z][ぁ-ん]")
 NEWS_EXCLUDED = "事件、事故、災害、訃報、暴力、犯罪、不祥事、行政処分の話は選ばない。"
 NEWS_SEARCH = """
 選んだら、一言（今回の言い方:「[anim:research]{opening}{example}」。〇〇は、「AI のニュース」のような分野の名前ではなく、具体的な話題にする）を話して、Web で調べてから話す。ここ 3 日以内のニュースだけを話す。日は、検索の結果に書いてある日のとおりに話し、分からなければ言わない。"""
-NEWS_FROM_TASTE = "あなたが覚えている利用者の好みから、利用者が関心を持ちそうな時事の話題を 1 つ選ぶ。好みが分からなければ、日本の時事から選ぶ。" + NEWS_EXCLUDED + NEWS_SEARCH + "3 日以内の記事が無ければ、一言で言った話題の、いちばん新しい出来事を、いつのことかを付けて話す。3 日以内の記事が無かったことは言わない。"
+NEWS_FROM_TASTE = "あなたが覚えている利用者の好みから、利用者が関心を持ちそうな時事の話題を 1 つ選ぶ。好みが分からなければ、日本の時事から選ぶ。" + NEWS_EXCLUDED + NEWS_SEARCH + "3 日以内の記事が無ければ、一言で言った話題の、いちばん新しい出来事を、いつのことかを付けて話す。3 か月より前のことを「新しい」「出たばかり」と言わない。3 日以内の記事が無かったことは言わない。"
 NEWS_FROM_HEADLINES = """次は、{genre}のニュースの、いまの見出しである。
 <headlines>
 {headlines}
@@ -453,12 +455,24 @@ def new_news(summaries: str, past: "Past") -> str:
                      if not any(sum(word in line for word in words) >= len(words) * TOLD_SHARE for words in speeches))
 
 
+def told_words(speech: str) -> set[str]:
+    """前に調べて話した物事を表す語。調べる前の一言（TALK_OPENINGS）の、「〇〇の話」「〇〇のこと」の〇〇から作る。"""
+    opening = speech.removeprefix("おかえり。").split("。")[0]
+    thing = TALK_THING.match(opening)
+    name = thing.group(1) if thing else ""
+    words = set(WORDS.findall(opening))
+    if not WORDS.search(name):
+        # 「ゆず湯」「うどん」のような名前は、一部で比べる。短くしすぎると、別の物に一致する。
+        size = 2 if len(name) <= 3 else 3
+        words |= {name[at:at + size] for at in range(len(name) - size + 1)}
+    return words - COMMON_WORDS
+
+
 def new_talks(past: "Past") -> list[str]:
     """前に調べて話した物事を除く。「すでに取り上げた物事は選ばない」と指示しても、会話の材料が少ないと、同じ物の話を 5 日間に 3〜4 回する。"""
-    # 調べる前の一言（TALK_OPENINGS）が、何の話かを表す。
-    told = {word for kind, text in past.speeches if kind == "proactive_talk"
-            for word in WORDS.findall(text.removeprefix("おかえり。").split("。")[0])} - COMMON_WORDS
-    return [talk for talk in past.talks if not told & set(WORDS.findall(talk.split(" → あなたの返事: ")[0]))]
+    told = {word for kind, text in past.speeches if kind == "proactive_talk" for word in told_words(text)}
+    # 物の名前が、あなたの返事にだけ出ることもある。
+    return [talk for talk in past.talks if not any(word in talk.split(": ", 1)[1] for word in told)]
 
 
 def some_lines(text: str, limit: int) -> str:
