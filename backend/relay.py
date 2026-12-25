@@ -322,6 +322,20 @@ async def connect(system: str, model: str, resume: str | None = None, persist: b
     return client
 
 
+async def wait_for_tools(client: ClaudeSDKClient) -> None:
+    """MCP サーバーがつながるまで待つ。
+
+    connect は、Exa につながる前に戻る（2026-12-25 の計測で 0.5〜0.6 秒早い）。その間に要求を送ると、Claude は検索のツールが
+    無いまま「調べものの道具がつながらない」と答える。Exa が止まっていても会話は続けられるよう、2 秒で待つのをやめる。
+    """
+    try:
+        async with asyncio.timeout(2):
+            while any(server["status"] == "pending" for server in (await client.get_mcp_status())["mcpServers"]):
+                await asyncio.sleep(0.1)
+    except TimeoutError:
+        logger.warning("research: MCP servers are still pending")
+
+
 class Pool:
     """起動済みの Claude Code を 1 つ控えに置き、リクエストが来たら渡して次を起こしておく。
 
@@ -499,6 +513,7 @@ class Conversations:
                     self.compacting = None
             mark(session, conversation)
             prepared = await connect(system, model, resume=session)
+            await wait_for_tools(prepared)
             logger.info("conversation: compaction %s (%.1fs)", result, time.monotonic() - started)
             return prepared
         self.hold((conversation, system, model), asyncio.create_task(run()), True)
