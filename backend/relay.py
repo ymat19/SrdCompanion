@@ -359,6 +359,8 @@ PARTIAL_SOURCES = re.compile(r"(?<=\n)[ \t]*\**(?:S(?:o(?:u(?:r(?:c(?:es?)?)?)?)
 PLAN = re.compile(r"^((?:\s*\[[^\]]*\])*)\s*[^。！？!?\n\]]*(?:伝える|話す|選ぶ|選ぶね|(?:話|話題|ニュース)にする[よね]?|添える|触れる|合いそう)。\s*")
 # 予告かを見分けるために、最初の文を残しておく長さ。api は 50 文字を超えると読点でも区切って音声にするので、それより短くする。
 PLAN_CHARS = 40
+# 話の前の段落にある考えは、「電気料金のニュースを選びます。」「一覧では今日が最後の縁日とある。」のように、キャラの口調でない文で終わる。
+THOUGHT = re.compile(r"\s*(?:\[[^\]]*\]\s*)*[^。！？!?\n\]]*(?:[るたいぶ]|(?<!ございま)(?<!で)す|(?<!ん)だ)。\s*")
 # 会話でも、ツールを使う前に、手順を「まず現在の登録を確認せず、解除するために登録します。」と書くことがある（2026-12-25 の再生で、頼みへの
 # 返事約 250 件に 1 件）。「self_talk_set を先に使って登録する。」と書くこともある（2026-12-26 の再生で 3 件）。踊りの話では、「聞かれただけ
 # なので、タグは付けずに答える。」と書くことがある（同じ日の再生で 76 件に 1 件）。「〜を確認します。」だけで一致させると、敬語の言い方を聞かれたときの返事が欠ける。
@@ -417,6 +419,50 @@ class Manner:
             self.asked = False
 
 
+# PLAN_CHARS では、「12月25日が納め天神の年もあるが、…とある。」の途中で話し始める。api が読点で区切る 50 文字までは、待っても話し始めは変わらない。
+THOUGHT_CHARS = 50
+
+
+class WithoutThoughts:
+    """自発的な発話から、選ぶ途中の考えを書いた段落を除く。
+
+    「ただ、この話題はもう話したばかりだね。」のように、考えの言い方は決まっていないので、言葉の規則では除けない。考えは、空行で分けた別の段落に書く
+    （2026-12-27 の再生で 324 件に 3 件。空行のある発話は、この 3 件だけ）。
+    """
+
+    def __init__(self):
+        self.held, self.said, self.ended = "", 0, False
+
+    def feed(self, text: str) -> str:
+        if self.ended:
+            return ""
+        text, self.held = self.held + text, ""
+        if not self.said:
+            thought = THOUGHT.match(text)
+            # 最初の文の終わりと、次の段落があるかを見てから決める。
+            if thought and thought.end() == len(text) or not re.search(r"[。！？!?\n]", text) and len(CONTROL_TAG.sub("", text)) < THOUGHT_CHARS:
+                self.held = text
+                return ""
+            if thought and "\n" in thought[0].rstrip(" \t").partition("。")[2]:
+                text = "".join(CONTROL_TAG.findall(thought[0])) + text[thought.end():]
+        for gap in re.finditer(r"\n[ \t]*\n", text):
+            # 「おはよう。」のようなあいさつだけの段落のあとには、話が続く。
+            if self.said + len(CONTROL_TAG.sub("", text[:gap.start()])) > PLAN_CHARS:
+                self.ended = True
+                text = text[:gap.start()]
+                break
+        kept = text.rstrip() if "\n" in text[len(text.rstrip()):] else text
+        if not self.ended:
+            self.held = text[len(kept):]
+        self.said += len(CONTROL_TAG.sub("", kept).strip())
+        return kept
+
+    def flush(self) -> str:
+        held = self.held
+        self.__init__()
+        return held
+
+
 class WithoutMarkup:
     """流れてくる文からタグを除く。タグの途中かもしれない末尾だけを次まで残し、ほかの文は待たせない。最初の文からは、opening_rule に合う部分も除く。"""
 
@@ -425,6 +471,7 @@ class WithoutMarkup:
         self.before, self.held = "\n", ""  # before は、最後に渡した 2 文字。文の終わりか、行の先頭かを見分ける。
         self.ended = False  # 話さない部分に入ったか
         self.searched = False  # この返答で調べたか
+        self.thoughts = WithoutThoughts() if aside else None
         self.watch_opening(PLAN if aside else STEPS)
 
     def watch_opening(self, pattern: re.Pattern) -> None:
@@ -442,7 +489,8 @@ class WithoutMarkup:
             text = text[:len(text) - len(self.held)]
         text = OFFERED_DANCE.sub("", MARKUP.sub("", text))[len(self.before):]
         self.before = (self.before + text)[-2:]
-        return self.without_opening(text)
+        text = self.without_opening(text)
+        return self.thoughts.feed(text) if self.thoughts else text
 
     def flush(self) -> str:
         # 閉じないまま終わったタグ（"</parameter" など）も出さない。
@@ -450,7 +498,7 @@ class WithoutMarkup:
         self.before, self.held, self.ended = "\n", "", False
         if self.opening:
             held, self.opening = self.opening + held, None
-        return held
+        return self.thoughts.feed(held) + self.thoughts.flush() if self.thoughts else held
 
     def without_opening(self, text: str) -> str:
         if self.opening is None:
