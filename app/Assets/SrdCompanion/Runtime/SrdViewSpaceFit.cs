@@ -1151,6 +1151,9 @@ namespace SrdCompanion
             NotifyViewModified(before);
         }
 
+        // 見る人の位置（世界の座標）。
+        public Vector3 Eye => watcher.position;
+
         public float Zoom
         {
             get => zoom;

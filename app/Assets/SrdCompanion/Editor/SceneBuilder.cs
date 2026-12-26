@@ -185,7 +185,7 @@ namespace SrdCompanion.Editor
             var danceCloth = avatar.AddComponent<DanceCloth>();
             Set(danceCloth, ("profile", settings.Profile), ("dance", dance), ("body", danceArms), ("activity", activity));
             UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, danceCloth.Setup);
-            UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, AddDanceStage(dance, roomChange).Setup);
+            UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, AddDanceStage(dance, fit, roomChange).Setup);
             Set(screen, ("fit", fit), ("displaySwitch", srdSwitch), ("service", avatar.GetComponent<AIAvatarKitService>()));
             var seat = AddSeat(seatParts, activity);
             // アクティビティの家具の木（VRSuya の Working、Sleeping など）。アバターのルートの直下に置き、同期レイヤーで動かす。
@@ -2076,7 +2076,7 @@ namespace SrdCompanion.Editor
                 ?? throw new InvalidOperationException($"{DanceDirectory}/{file} が無い（素材リポジトリの dance/ を見る。取得は tools/audio/dance.py）");
 
         // 踊る間の舞台。原点はアバターの足元で、+Z がアバターの正面。
-        static DanceStage AddDanceStage(AvatarDance dance, RoomChange roomChange)
+        static DanceStage AddDanceStage(AvatarDance dance, SrdViewSpaceFit fit, RoomChange roomChange)
         {
             // 端に向かって透けるメッシュ。頂点の透明度で描くので、テクスチャは要らない。
             // paint は、アセットを作る前に、メッシュに模様を付ける。作ったあとに付けると、同じプロセスの 2 回目のビルドで、SetDirty を呼んでも
@@ -2093,6 +2093,9 @@ namespace SrdCompanion.Editor
                 AssetDatabase.CreateAsset(mesh, $"{GeneratedDirectory}/Dance{name}.asset");
                 return mesh;
             }
+            // 半透明の面は、範囲の中心がカメラから遠い順に描かれる。画面の外まで延ばした面の範囲を、画面に入る分の中心のまわりに取り、
+            // 壁、光の筋、紙吹雪の順を保つ。
+            Bounds SortedAt(Vector3 center, Bounds all) => new Bounds(center, 2f * Vector3.Max(all.max - center, center - all.min));
             Material Glow(string name, Color color, Texture texture = null)
             {
                 var material = new Material(Shader.Find("Sprites/Default")) { color = color, mainTexture = texture };
@@ -2140,27 +2143,34 @@ namespace SrdCompanion.Editor
             }
             // unitychan-crs の Light Beam を使わないのは、シェーダーが、頂点のローカル座標からカメラのワールド座標を引いて光の筋の縁を決めるので、
             // 部屋の大きさに縮めて下へ向けると、筋にならず、先の楕円だけが浮いて出るためである。
+            // 筋の始まりは、ズームアウトすると画面に入るので、同じ長さだけ上へ延ばす。
             const float BeamLength = 2.9f;
-            var beamMesh = Soft("Beam", 16, 12, (u, v) => (new Vector3((u - 0.5f) * Mathf.Lerp(0.10f, 1.0f, v), -BeamLength * v, 0f), Mathf.Pow(Mathf.Sin(Mathf.PI * u), 2f) * Mathf.Pow(1f - v, 0.7f)));
+            var beamMesh = Soft("Beam", 16, 24, (u, row) =>
+            {
+                var v = row * 2f - 1f;
+                return (new Vector3((u - 0.5f) * Mathf.Lerp(0.10f, 1.0f, v), -BeamLength * v, 0f), Mathf.Pow(Mathf.Sin(Mathf.PI * u), 2f) * Mathf.Pow(1f - Mathf.Max(v, 0f), 0.7f));
+            }, mesh => mesh.bounds = SortedAt(new Vector3(0f, -BeamLength / 2f, 0f), mesh.bounds));
             var beams = new[] { (x: -0.75f, z: -0.70f, tilt: 20f, color: new Color(0.35f, 0.75f, 1f, 0.55f)), (x: 0.75f, z: -0.72f, tilt: -20f, color: new Color(0.45f, 0.6f, 1f, 0.55f)), (x: 0f, z: -0.68f, tilt: 0f, color: new Color(0.75f, 0.9f, 1f, 0.35f)) }.Select((b, i) =>
                 Add($"DanceBeam{i}", beamMesh, Glow($"Beam{i}", b.color), new Vector3(b.x, 2.6f, b.z), Quaternion.Euler(0f, 0f, b.tilt), Vector3.one)).ToArray();
             var pool = Add("DancePool", Soft("Pool", 48, 8, (u, v) => (Quaternion.AngleAxis(u * 360f, Vector3.up) * Vector3.forward * (0.75f * v), Mathf.Pow(1f - v, 1.2f))), Glow("Pool", new Color(0.5f, 0.75f, 1f, 0.55f)), new Vector3(0f, 0.0145f, 0f), Quaternion.identity, Vector3.one);
             // ラグの色と、部屋の家具の影を隠す、暗い舞台の床。壁の足元で終わらせる。描く順番を番号で決めるのは、半透明の面は中心の遠い順に描かれ、
             // 広い床が、上に重ねる光を後から覆うためである。
-            const float WallDepth = -0.78f;
-            var floor = Add("DanceFloor", Soft("Floor", 1, 1, (u, v) => (new Vector3((u - 0.5f) * 3.6f, 0f, Mathf.Lerp(WallDepth, 1.3f, v)), 1f)), Glow("Floor", new Color(0.02f, 0.04f, 0.12f, 0.93f)), new Vector3(0f, 0.0125f, 0f), Quaternion.identity, Vector3.one);
+            const float WallDepth = -0.78f, WallWidth = 3.6f, WallHeight = 2.7f, DotPitch = 0.028f;
+            // 壁と床を、最大のズームアウトと、移動の端を重ねても、端が画面に入らない大きさまで広げる倍率。
+            const int WallSpan = 4, WallRise = 2;
+            var floor = Add("DanceFloor", Soft("Floor", 1, 1, (u, v) => (new Vector3((u - 0.5f) * WallWidth * WallSpan, 0f, Mathf.Lerp(WallDepth, 1.3f, v)), 1f)), Glow("Floor", new Color(0.02f, 0.04f, 0.12f, 0.93f)), new Vector3(0f, 0.0125f, 0f), Quaternion.identity, Vector3.one);
             floor.sortingOrder = -1;
             // unitychan-crs の床の輪（Ring Fx）を使わないのは、模様の無い一様な線で、操作の目印に見えるためである。
             var emblem = Glow("Circle", new Color(0.55f, 0.85f, 1f, 0.9f), LoadDance<Texture2D>("circle.png"));
             var circle = Add("DanceCircle", Quad(), emblem, new Vector3(0f, 0.0165f, 0f), Quaternion.Euler(90f, 0f, 0f), Vector3.one * 0.92f);
             // 部屋の家具と窓を隠す、LED パネルの壁（Gatebox の DigitalFigureBox のライブの画面と同じ）。点の並びと光の帯だけなので、テクスチャは 1 点分で足りる。
-            const float WallWidth = 3.6f, WallHeight = 2.7f, DotPitch = 0.028f;
-            Mesh WallMesh(string name, float width, float height) => Soft(name, 48, 32, (u, v) => (new Vector3((u - 0.5f) * width, v * height, 0f), 1f), mesh =>
+            Mesh WallMesh(string name, float height) => Soft(name, 48 * WallSpan, 32 * WallRise, (u, v) => (new Vector3((u - 0.5f) * WallWidth * WallSpan, v * WallHeight * WallRise, 0f), 1f), mesh =>
             {
                 mesh.SetUVs(0, mesh.vertices.Select(p => new Vector2(p.x, p.y) / DotPitch).ToArray());
                 mesh.SetColors(mesh.vertices.Select(p => WallColor(p.x / WallWidth, p.y / height)).ToArray());
+                mesh.bounds = SortedAt(new Vector3(0f, WallHeight / 2f, 0f), mesh.bounds);
             });
-            var wallMesh = WallMesh("Wall", WallWidth, WallHeight);
+            var wallMesh = WallMesh("Wall", WallHeight);
             var panel = Glow("Wall", Color.white, Dots());
             var wall = Add("DanceWall", wallMesh, panel, new Vector3(0f, 0f, WallDepth), Quaternion.identity, Vector3.one);
             // prefab は、このプロジェクトに無いスクリプト（PropActivator）と照明を含むので、紙吹雪の ParticleSystem だけを使う。
@@ -2184,9 +2194,9 @@ namespace SrdCompanion.Editor
                 var renderers = UnityEngine.Object.FindObjectsByType<Transform>(FindObjectsInactive.Include, FindObjectsSortMode.None).Where(t => t.name == name).SelectMany(t => t.GetComponentsInChildren<Renderer>(true)).ToArray();
                 return renderers.Length > 0 ? renderers : throw new InvalidOperationException($"部屋に {name} が無い");
             }).ToArray();
-            Set(stage, ("covered", covered), ("dance", dance), ("roomChange", roomChange), ("daylight", UnityEngine.Object.FindFirstObjectByType<TimeOfDayLight>() ?? throw new InvalidOperationException("TimeOfDayLight が無い")), ("parts", parts.gameObject),
+            Set(stage, ("covered", covered), ("dance", dance), ("fit", fit), ("roomChange", roomChange), ("daylight", UnityEngine.Object.FindFirstObjectByType<TimeOfDayLight>() ?? throw new InvalidOperationException("TimeOfDayLight が無い")), ("parts", parts.gameObject),
                 ("beams", beams.Select(b => b.transform).ToArray()), ("glows", beams.Append(pool).Append(circle).Append(wall).Append(floor).ToArray()), ("confetti", confetti),
-                ("floor", floor.transform), ("wall", wall.GetComponent<MeshFilter>()), ("wallMesh", wallMesh), ("wideWallMesh", WallMesh("WallWide", WallWidth * DanceStage.WideWidth, WallHeight * DanceStage.WideHeight)));
+                ("wall", wall.GetComponent<MeshFilter>()), ("wallMesh", wallMesh), ("wideWallMesh", WallMesh("WallWide", WallHeight * DanceStage.WideHeight)));
             return stage;
         }
 
