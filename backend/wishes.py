@@ -301,10 +301,14 @@ SAID_DAY_ALONE = re.compile(rf"{SAID_DAY}|来週|週末")
 # 「昼寝」「夜ごはん」「夜更かし」は、時間帯ではない。
 SAID_PART_ALONE = re.compile(rf"(?:{SAID_PART}|午前|早朝|明け方)(?!寝|休み|ご|食|更|間)")
 PART_HOURS = [("午前", 5, 11), ("朝", 5, 11), ("明け方", 3, 6), ("午後", 12, 18), ("昼", 11, 16), ("夕方", 15, 19), ("夜中", 0, 4), ("深夜", 0, 4), ("夜", 18, 23), ("晩", 18, 23)]
-SAID_WHEN = re.compile(rf"(?:({SAID_DAY_ALONE.pattern})[のは、]?)?({SAID_PART_ALONE.pattern})|({SAID_DAY_ALONE.pattern})")
+# 「明日は朝が早いから」と「明日は朝からバイトだから」の朝は、頼みの時刻を決めない。
+SAID_WHEN = re.compile(rf"(?:({SAID_DAY_ALONE.pattern})[のは、]?)?({SAID_PART_ALONE.pattern})(?!(?:が|は)?早|から)|({SAID_DAY_ALONE.pattern})")
 SAID_FOR_HOURS = re.compile(rf"{SAID_CLOCK}(?:から(?:の|、)?\d{{1,2}}(?:時間|分)|台)")
 SAID_FROM_NOW = re.compile(rf"(?:やっぱり?|今日は?|今夜は?|今から|いまから|これから|[、\s])*{SAID_TIME.pattern}")
 SAID_LATER = re.compile("[ただ]ら|[のた](?:あと|後)|次第")
+# 家で人と話すか、人が来る用事。この用事の日の「3 時から 4 時まで」は、用事の間の頼みである。一覧に無い用事には、c2f44ef と同じ、時刻を並べる文を
+# 添える。どの用事にも両方の日の計算を添えると、「明日は遠足だから、7 時から 9 時まで」を、明日の朝に登録しやすい（2026-12-26 の再生）。
+BUSY_AT_HOME = re.compile(r"会議|打ち?合わ?せ|商談|来客|客が|客さん|来る|来て|訪問|通話|電話|配信|授業|レッスン|オンライン|リモート|ズーム|取材|点検|工事|歯医者|病院|診察|美容院")
 # 頼みとは別の節で言う、用事の日か時間帯。
 SAID_ERRAND_WHEN = re.compile(rf"(?!今日|今夜)(?:{SAID_DAY_ALONE.pattern})|{SAID_PART_ALONE.pattern}")
 # 理由と文の切れ目。
@@ -661,8 +665,10 @@ def checked_note() -> str:
     day, part = said_when(rest)
     asked_day, asked_part = next(((time[1] or time[4], time[2] or time[5]) for time in SAID_TIME.finditer(clause)), (None, None))
     if not asked_day and not SAID_EVERY.search(heard) and (day and day != "今日" or part in ("今夜", "今晩")):
-        if asked_part and asked_part != part and (note := both_note(clause, day, asked_part, now)) or not part and (note := both_note(clause, day, "", now)):
+        if asked_part and asked_part != part and (note := both_note(clause, day, asked_part, now)):
             return note
+        if not part and not asked_part and SAID_ANY_RANGE.search(clause):
+            return BUSY_AT_HOME.search(rest) and both_note(clause, day, "", now) or listed_note()
         if part and asked_part in (None, part) and in_part(clause, part):
             return both_note(heard, day, part, now) or listed_note()
     note = computed_note()
