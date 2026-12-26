@@ -651,7 +651,7 @@ LISTED_CLOCK = re.compile(r"(?<!\d)((2[0-4]|1\d|\d)\s*(?::([0-5]\d)|時(?!間)(?
 LISTED_WHICH = re.compile(r"(?:朝|昼|夕方|夜|晩|夜中|深夜|午前|午後|明日|あした|明後日|あさって|翌日|曜日?|\d日)[のは、]?\s*\Z")
 
 
-def listed_note(written: str = "日付と 24 時間制の時刻（YYYY-MM-DD HH:MM）で書く。") -> str:
+def listed_note() -> str:
     """いまの時刻と、言われた時刻が次に来る時刻を並べる文。どれが頼みの時刻かは、Claude が決める。
 
     c2f44ef の処理のままにする。書き直したときに、もう始まっている「〇時から」の分岐が抜けて、「8 時から映画を見てるから、10 時まで」の話し始めが
@@ -691,7 +691,7 @@ def listed_note(written: str = "日付と 24 時間制の時刻（YYYY-MM-DD HH:
                  "ほかは、次に来る時刻で、迷わず、すぐに登録する。")
     # 発言の言葉を書き写させると、用事の日を選んでも、次に来る時刻で登録される。時刻を言葉に戻す分、話し始めも遅れる（2026-12-26 の再生）。
     if not all(which for *_, which in clocks):
-        text += f"この頼みでは、quiet_from と quiet_until を、発言の言葉ではなく、{written}"
+        text += "この頼みでは、quiet_from と quiet_until を、発言の言葉ではなく、日付と 24 時間制の時刻（YYYY-MM-DD HH:MM）で書く。"
     return text
 
 
@@ -710,8 +710,10 @@ def during_errand(errand: str, last: str) -> bool:
 SAID_READYING = re.compile(r"[。、][^。、]*(?:(?<!ていう)(?<!くれ)(?<!あ)(?<!い)(?<!な)(?<!困)(?<!かか)(?<!始ま)(?<!終わ)(?<!入)(?<!来)(?<!でき)(?<!つづ)(?<!続)(?<![てでれ])(?<!ちゃ)(?<!じゃ)[うくぐすつぬぶむる]|して(?:い)?る)(?:から|ので)(?=、?[^。、\d]{0,6}\d)")
 
 
-# 次の日の支度を頼むことが多くなる時刻。
+# 夜に「明日は 6 時に起きるから、10 時まで」と言う頼みは、いまからである。用事の間の期間も並べると、話し始めが約 1 秒遅れる。「明日の 9 時に会議があるから」
+# 「明日の 10 時に検査なの。心配だから」のような、続いている用事の頼みは、夜でもどちらとも取れる（2026-12-27 の再生）。
 EVENING = 18
+SAID_HELD = re.compile(r"があ[るっ]|[。、][^。、]*だから")
 
 
 # 「寝かしつけてから 11 時まで」のように、すぐ終わる頼みで、いつ始まるかを考えさせると、話し始めが約 1 秒遅れる。「夕飯を食べてから 9 時まで」と朝に言う頼みでは、
@@ -728,12 +730,9 @@ def until_note(heard: str, last: str, errand: str, now: datetime) -> str:
     「今日から明日の 18 時まで」のように誤る（2026-12-27 の再生で 42 件に 8 件）。
     """
     until = meant(last, now, now)
-    if SAID_READYING.search(heard):
+    if SAID_READYING.search(heard) or now.hour >= EVENING and not SAID_HELD.search(heard.partition(errand)[2]):
         return (f"いまは {now:%H:%M}。「{last}まで」は、次に来る{read(until, now)} まで。いまからの頼みなら、quiet_until には {last} と書き、"
                 "quiet_from は省く。すぐに登録する。")
-    if now.hour >= EVENING:
-        # 夜に「明日は 6 時に起きるから、10 時まで」と言う頼みは、いまからである。両方を並べると、話し始めが約 1 秒遅れる（同じ再生）。
-        return listed_note("24 時間制の時刻（HH:MM）で書く。次に来るその時刻より先の日のことなら、日付も付ける（YYYY-MM-DD HH:MM）。")
     begins = errand_start(errand, now)
     length = (until.hour * 60 + until.minute - begins.hour * 60 - begins.minute) % 720
     ends = begins + timedelta(minutes=length)
