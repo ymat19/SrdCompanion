@@ -795,6 +795,9 @@ def checked_note() -> str:
     if "quiet_from は省く" in note and "前の頼み" not in note and not SAID_FROM_NOW.match(clause):
         return listed_note()
     if not left_out(heard, clause, note):
+        if "は、もう始まっていて" in note and "夜の頼みなら" not in note:
+            # 始まりの時刻を省かせる文では、「おはよう」のあとの話し始めが約 0.35 秒遅れる（2026-12-27 の再生）。
+            return listed_note()
         # 計算が正しくても、「明日」に触れないと、「明日テストだから、8 時から 10 時まで」を、明日の朝に登録する（2026-12-26 の再生）。
         errand = any(day[0] not in in_words(note) and day[0] not in ("今日", "今夜") for day in SAID_DAY_ALONE.finditer(heard))
         return note + ("「明日は早起きだから」の「明日」は用事の日で、時刻の日ではない。次に来る時刻で、迷わず、すぐに登録する。" if errand and "1 回だけの頼み" in note and "夜の頼みなら" not in note else "")
