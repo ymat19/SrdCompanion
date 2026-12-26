@@ -190,7 +190,7 @@ unity.sh pull-start は、unityci/editor を、mirror.gcr.io（Google が提供�
 
 ## バックエンドが自宅のホストにデプロイされるまで
 
-backend/ を変更して main にプッシュすると、[backend-image.yml](../.github/workflows/backend-image.yml) がイメージをビルドし、GHCR（公開）にプッシュする。タグは、`latest`、コミットの SHA、および backend/ の内容から決まる `tree-<ハッシュ>` の 3 つである。イメージにシークレットは含めない。自宅のホストは、2 分ごとに main の backend/ だけを取得する。同じハッシュの `tree-` のイメージを pull できたときだけ、compose とイメージを同時に切り替える。deploy.sh は、pull の前に `docker buildx imagetools inspect` でタグを GHCR に問い合わせる。応答が `<参照>: not found`（タグがまだ無い）なら、いまのまま次の回を待ち、成功で終わる。それ以外の問い合わせの失敗（認証、名前解決など）と、pull の失敗では、Docker のエラーを出力して exit 1 で終わる。systemd の unit は failed になり、journal にエラーが残る。timer は、失敗のあとも次の回を実行する。pull のエラーで判断しないのは、エラーの文がデーモンのイメージストアで変わるためである。ホストの Docker 29.10.2 は、新しくインストールしたので containerd image store を使い、無いタグの pull で `manifest unknown` を返さない（docker:29.10.2-dind で確認した）。buildx の問い合わせはデーモンを通らないので、イメージストアの影響を受けない。compose には、そのタグを `BACKEND_TAG` で渡す。`latest` は、ホストでは使わない。イメージができる前に新しい compose を取得して、古いイメージで動作してしまうことを防ぐためである。プッシュから新しいバージョンが動き始めるまでの時間は、約 2 分 15 秒である（CI が約 40 秒で、残りは timer の待ち時間）。動作中のバージョンは、`/health` の `revision` で確認できる。バックエンドの詳細は [backend.md](backend.md) に書いている。
+backend/ を変更して main にプッシュすると、[backend-image.yml](../.github/workflows/backend-image.yml) がイメージをビルドし、コミットの SHA のタグで GHCR（公開）にプッシュする。続けて [backend/check_image.sh](../backend/check_image.sh) を実行し、すべて通ったときだけ、`latest` と、backend/ の内容から決まる `tree-<ハッシュ>` のタグを付ける。イメージにシークレットは含めない。自宅のホストは、2 分ごとに main の backend/ だけを取得する。同じハッシュの `tree-` のイメージを pull できたときだけ、compose とイメージを同時に切り替える。deploy.sh は、pull の前に `docker buildx imagetools inspect` でタグを GHCR に問い合わせる。応答が `<参照>: not found`（タグがまだ無い）なら、いまのまま次の回を待ち、成功で終わる。それ以外の問い合わせの失敗（認証、名前解決など）と、pull の失敗では、Docker のエラーを出力して exit 1 で終わる。systemd の unit は failed になり、journal にエラーが残る。timer は、失敗のあとも次の回を実行する。pull のエラーで判断しないのは、エラーの文がデーモンのイメージストアで変わるためである。ホストの Docker 29.10.2 は、新しくインストールしたので containerd image store を使い、無いタグの pull で `manifest unknown` を返さない（docker:29.10.2-dind で確認した）。buildx の問い合わせはデーモンを通らないので、イメージストアの影響を受けない。compose には、そのタグを `BACKEND_TAG` で渡す。`latest` は、ホストでは使わない。イメージができる前に新しい compose を取得して、古いイメージで動作してしまうことを防ぐためである。プッシュから新しいバージョンが動き始めるまでの時間は、約 2 分 15 秒である（CI が約 40 秒で、残りは timer の待ち時間）。動作中のバージョンは、`/health` の `revision` で確認できる。バックエンドの詳細は [backend.md](backend.md) に書いている。
 
 ```mermaid
 sequenceDiagram
@@ -202,7 +202,9 @@ sequenceDiagram
   participant H as 自宅のバックエンド用ホスト
   D->>G: backend/ を変えて push
   G->>A: backend-image.yml をトリガー
-  A->>R: イメージを push（latest、SHA、tree-<ハッシュ>）
+  A->>R: イメージを push（SHA）
+  A->>A: イメージを pull して backend/check_image.sh を実行
+  A->>R: 通ったら、latest と tree-<ハッシュ> のタグを付ける
   loop 2 分ごと（systemd timer）
     H->>G: main の backend/ を git fetch（認証なし）
     H->>R: 同じハッシュの tree- のイメージを pull（認証なし）

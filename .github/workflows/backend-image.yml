@@ -15,6 +15,8 @@ permissions:
 jobs:
   image:
     runs-on: ubuntu-26.04
+    env:
+      IMAGE: ghcr.io/ymat19/srdcompanion-backend
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       # 自宅のホストは、backend/ の中身から決まるこのタグのイメージを取れるまで、新しい compose に切り替えない。
@@ -31,13 +33,15 @@ jobs:
           context: backend
           push: true
           build-args: REVISION=${{ github.sha }}
-          tags: |
-            ghcr.io/ymat19/srdcompanion-backend:latest
-            ghcr.io/ymat19/srdcompanion-backend:${{ github.sha }}
-            ghcr.io/ymat19/srdcompanion-backend:tree-${{ steps.tree.outputs.hash }}
+          # 自宅のホストが読む tree- のタグは、check_image.sh が通ってから付ける。
+          tags: ghcr.io/ymat19/srdcompanion-backend:${{ github.sha }}
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
           # torch と Claude Code で 1.5GB あり、依存の層を毎回インストールし直すと配備が数分遅れる。
           cache-from: type=gha
           cache-to: type=gha,mode=max
+      - run: docker pull --quiet "$IMAGE:$GITHUB_SHA"
+      - run: backend/check_image.sh "$GITHUB_SHA"
+      - if: github.ref == 'refs/heads/main'
+        run: docker buildx imagetools create -t "$IMAGE:latest" -t "$IMAGE:tree-${{ steps.tree.outputs.hash }}" "$IMAGE:$GITHUB_SHA"

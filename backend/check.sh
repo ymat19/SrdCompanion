@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# バックエンドを変更したら、プッシュの前に実行する。本番と同じ compose.yaml と Dockerfile で relay を起動し、会話と自発的な発話の
-# 要求を送る。1 つでも返答が無いか、例外がログに出れば、失敗で終わる。返答の本文は表示しない。
+# バックエンドを変更したら、プッシュの前に実行する。check_image.sh のあとに、本番と同じ compose.yaml と Dockerfile で relay を起動し、
+# 会話と自発的な発話の要求を送る。返答が 30 秒以内に終わらないか、検索が失敗するか、例外がログに出れば、失敗で終わる。返答の本文は表示しない。
 # Claude と Yahoo に本物の要求を送るので、CI では実行しない。
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -12,6 +12,7 @@ log=$(mktemp)
 compose() { nice -n 19 docker compose -p "$project" "$@"; }
 finish() {
   compose down -v --timeout 5 >/dev/null 2>&1 || true
+  docker network rm "$project-moved" >/dev/null 2>&1 || true
   docker rmi "ghcr.io/ymat19/srdcompanion-backend:$BACKEND_TAG" >/dev/null 2>&1 || true
   rm -rf "$SECRETS_DIR" "$log"
 }
@@ -23,7 +24,8 @@ trap finish EXIT
    | (cd "$root" && OP_SERVICE_ACCOUNT_TOKEN=$(cat ~/.config/op/srdcompanion-service-account-token) mise exec -- op inject) > "$SECRETS_DIR/relay.env")
 
 compose build --quiet api
-compose up -d --no-build relay searxng >/dev/null 2>&1
+./check_image.sh "$BACKEND_TAG"
+compose --progress quiet up -d --no-build relay searxng
 
 ask() {
   compose exec -T relay python - "$@" <<'PY'
@@ -35,9 +37,13 @@ import httpx
 SYSTEM = Path("character.md").read_text()
 # server.py が送る合図と同じ書き出しにする。違う文にすると、relay が利用者の発言として扱う。
 SIGNAL = "（これは利用者の発言ではない。確認用の合図である。いまの気分を、一言だけ話す。）"
+APP_TIMEOUT_SEC = 30  # アプリが /chat を打ち切る秒数
+REGISTERED = {"リマインダーの登録": ("/reminders", None), "やることの登録": ("/work", "todos")}
 STEPS = {
     "start": [("新しい会話", "おはよう。", False), ("会話の続き", "コーヒーって好き？", False), ("自発的な発話", SIGNAL, True),
-              ("自発的な発話のあとの会話", "そうなんだ。", False), ("検索", "明日の東京の天気は？", False), ("自発的な発話 2 回目", SIGNAL, True)],
+              ("自発的な発話のあとの会話", "そうなんだ。", False), ("検索", "明日の東京の天気は？", False), ("自発的な発話 2 回目", SIGNAL, True),
+              ("リマインダーの登録", "10分後に、お茶の時間だよって教えて。", False), ("やることの登録", "やることに、洗濯を足して。", False)],
+    "moved": [("接続が途中で通らなくなった会話", "いま何してるの？", False)],
     "restart": [("再起動のあとの会話", "ただいま。", False), ("再起動のあとの自発的な発話", SIGNAL, True)],
 }
 
@@ -63,7 +69,7 @@ def ask(client, text, aside):
 
 
 failed = False
-with httpx.Client(base_url="http://127.0.0.1:8001", timeout=60) as client:
+with httpx.Client(base_url="http://127.0.0.1:8001", timeout=APP_TIMEOUT_SEC) as client:
     until = time.monotonic() + 60
     while True:
         try:
@@ -81,8 +87,17 @@ with httpx.Client(base_url="http://127.0.0.1:8001", timeout=60) as client:
             chars, error = ask(client, text, aside), ""
         except httpx.HTTPError as e:
             chars, error = 0, type(e).__name__
-        failed |= not chars
-        print(f"{'ok' if chars else '失敗'}  {name}（{chars} 文字、{time.monotonic() - started:.1f} 秒{'、' + error if error else ''}）", flush=True)
+        took = time.monotonic() - started
+        ok = chars and took < APP_TIMEOUT_SEC
+        if name == "接続が途中で通らなくなった会話" and took < 3:
+            ok, error = False, "接続が通らなくなっていないので、確認できていない"
+        if name in REGISTERED:
+            path, key = REGISTERED[name]
+            registered = client.get(path).json()
+            if not (registered[key] if key else registered):
+                ok, error = False, "登録されていない"
+        failed |= not ok
+        print(f"{'ok' if ok else '失敗'}  {name}（{chars} 文字、{took:.1f} 秒{'、' + error if error else ''}）", flush=True)
 sys.exit(failed)
 PY
 }
@@ -90,6 +105,13 @@ PY
 status=0
 conversation=$(cat /proc/sys/kernel/random/uuid)
 ask start "$conversation" || status=1
+# ネットワークを付け替えると、開いている接続のパケットは、エラーにならずに失われる。新しい接続は通る。
+docker network create "$project-moved" >/dev/null
+relay=$(compose ps -q relay)
+docker network connect "$project-moved" "$relay"
+docker network disconnect "${project}_default" "$relay"
+ask moved "$conversation" || status=1
+docker network connect "${project}_default" "$relay"
 compose restart relay >/dev/null 2>&1
 ask restart "$conversation" || status=1
 compose logs --no-color relay > "$log" 2>&1
@@ -97,6 +119,12 @@ if grep -qE 'Traceback|ERROR' "$log"; then
   status=1
   echo "失敗  relay のログに例外がある"
   grep -E '^[^|]*\| *([A-Za-z_.]*(Error|Exception)\b|.*ERROR)' "$log" | cut -c1-200 | sort | uniq -c | head -20
+fi
+# 検索が失敗しても、Claude は「調べられなかった」と返答する。
+if ! grep -qE 'research: (yahoo|bing) answered' "$log"; then
+  status=1
+  echo "失敗  検索の結果が返っていない"
+  grep -oE 'research: .*failed.*' "$log" | sort | uniq -c
 fi
 # 会話の鍵が relay に渡らないと、どの要求も同じ 1 回きりの接続で答え、自発的な発話の接続を通らないまま返答する。
 if ! grep -q 'uses the kept Claude Code' "$log"; then
