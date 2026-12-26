@@ -61,11 +61,12 @@ namespace SrdCompanion.Editor
         // 窓を見下ろすカメラでは、寝室と同じ大きさの空の絵だと、窓の下半分が、雲の帯より下の単色だけになる。雲の帯が窓の下まで届くように、大きくして下げる。
         const float KitchenSkyTile = 3.6f, KitchenSkyTop = 1.75f;
         // 昼の光は、カーテンの窓の前に置き、窓から離れるほど暗くする。寝室のように部屋の手前から照らすと、部屋全体が同じ明るさになり、平らに映る。
-        static readonly Vector3 KitchenDaylight = new Vector3(-3.1f, 2.1f, -3.8f);
+        // 窓の壁に寄せる（z を -3.8 にする）と、窓枠と調理台の天板が白く飛ぶ。
+        static readonly Vector3 KitchenDaylight = new Vector3(-3.4f, 2f, -3f);
         const float KitchenDaylightIntensity = 2.4f, KitchenDaylightRange = 5f, KitchenAmbient = 0.3f;
         // 調理台と窓の間の、手元の灯り。昼も弱く点ける（消すと、窓から離れた調理台の壁が、一様な暗さになる）。
         static readonly Vector3 KitchenLamp = new Vector3(-1.5f, 2.1f, -3.8f);
-        const float KitchenLampIntensity = 2.6f, KitchenLampRange = 5f, KitchenLampByDay = 0.3f;
+        const float KitchenLampIntensity = 1.6f, KitchenLampRange = 5f, KitchenLampByDay = 0.2f;
 
         static RoomInterior AddKitchen(RoomFaces room, Dictionary<Material, Material> warm, Material[] skies)
         {
