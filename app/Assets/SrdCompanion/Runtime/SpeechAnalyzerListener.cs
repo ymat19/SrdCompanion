@@ -250,6 +250,8 @@ namespace SrdCompanion
 
         // VAD が発話区間の中にある。
         public bool UserSpeaking => vadStartPosition != null;
+        // いまの発話が、返答か一言の再生か、そのエコーと重なる。turn の NativeEventReceived の時点では、その turn の値である。
+        public bool UtteranceNearReply => utteranceNearReply || replyPlaying || InEchoTail || NearInterjection;
         // AEC が適応し、鳴らした音声のエコーを消せる。
         public bool EchoCancelled => aecPassesReply;
         // 相槌か一言を鳴らしてよい（聞き取っていて、ほかの音声が鳴っておらず、アプリの出力が止まっていない）。

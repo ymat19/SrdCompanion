@@ -426,16 +426,17 @@ final class SrdSpeech: @unchecked Sendable {
     // ChatdollKit の値が続けて変わっても、最後の値の VAD が最後に入れ替わる。
     private let vadQueue = DispatchQueue(label: "com.ymat19.srdcompanion.vad")
     private var vad: SherpaOnnxVoiceActivityDetectorWrapper?
-    // silero-vad v6.3。v6.2.1（vad）は、雑音を渡し続けたあとの短い声と小さい声を検出しにくい。v6.3 だけにしないのは、返答と
-    // 一言のエコーで開始を返す回数が v6.2.1 の約 5 倍に増え、返答の途中でエコーを SpeechAnalyzer に渡すため。エコーが届く間は
-    // vad を使う。v6.3 が検出しない発話を vad が検出したときも、vad の結果をその場で使う。
-    private var fineVad: SherpaOnnxVoiceActivityDetectorWrapper?
-    private var baseSpeaking = false
+    // silero-vad v6.3。v6.2.1（vad）は、雑音を渡し続けたあとの短い声と小さい声を検出しにくいので、どちらかが検出すれば、
+    // 利用者が話していると C# に知らせる（vadStart、vadEnd）。返答と一言のエコーが届く間は、v6.3 の開始が v6.2.1 の 5〜6 倍に増えるので、
+    // vad だけを使う。発話を区切る処理にも v6.3 を使わない。v6.3 の区間の終わりで区切ると、話の途中の間で発話が分かれる回数が増えるため。
+    private var fineVad: SrdFineVad?
+    private var musicLevel = MusicLevel()
     private var fineSpeaking = false
-    // vad のいまの区間を、fineVad も検出した。
-    private var baseCovered = false
-    // モデルごとの開始の位置。区切った行で、2 つの検出を比べるために使う。
-    private var baseStarts: [Double] = []
+    // fineVad のいまの区間を、利用者の声とみなしている。
+    private var fineAccepted = false
+    // C# に知らせている状態。vadSpeaking は vad だけの状態で、区切る処理が使う。
+    private var userSpeaking = false
+    // 区切った行で、vadStarts と比べるために使う。
     private var fineStarts: [Double] = []
     // Item 94: 相槌とうなずきの時点の検出。vadLock の中で使う。SrdSpeech は shared の 1 つだけなので、解放しない。
     private let backchannel = srdBackchannelCreate()
@@ -446,7 +447,7 @@ final class SrdSpeech: @unchecked Sendable {
     private var vadSegmentSeq = 0
     private var vadSpeaking = false
     private var vadResetReason: String?
-    private var vadTime = (calls: 0, samples: 0, totalMs: 0.0, maxMs: 0.0)
+    private var vadTime = (calls: 0, samples: 0, totalMs: 0.0, maxMs: 0.0, fineMs: 0.0, fineMaxMs: 0.0)
     private var vadMaxSpeechReachedSeconds = 0.0
     // VAD が「開始」を返した位置（直近の分だけ）。発話ごとに、VAD が一度でも検出したかを見る。
     private var vadStarts: [Double] = []
@@ -2909,7 +2910,7 @@ final class SrdSpeech: @unchecked Sendable {
         // Item 36: AEC が適応したあとは、返答の再生中も SpeechAnalyzer に渡す。lock と同時に取らないよう、先に読む。
         let echoPassesReply = echo.passesReply
         // SrdEcho の process が返すログの行と、渡してよいかの変化。lock の外で知らせる。
-        var echoNote: (line: String?, passes: Bool?, info: [String], delayMs: Double?) = (nil, nil, [], nil)
+        var echoNote: (line: String?, passes: Bool?, info: [String], delayMs: Double?, referenceDb: Double?) = (nil, nil, [], nil, nil)
         // 変換と、渡すか溜めるかを lock の中でまとめて行う。区切りのあとに溜めた音声を新しい解析器に先に渡す処理
         // （startPipeline）と、順番が入れ替わらないようにするため。
         var tailNote: String?
@@ -2959,7 +2960,7 @@ final class SrdSpeech: @unchecked Sendable {
             if let raw = try timeline.convert(buffer) {
                 // Item 36: SpeechAnalyzer、VAD、SoundAnalysis には、AEC を通した音声を渡す。AEC を通さない間は raw のまま。
                 let processed = echo.process(raw.buffer, talkingOverReply: vadSpeaking && replyPlayingSince != nil, position: timeline.position)
-                echoNote = (processed.line, processed.passesChanged, processed.info, processed.delayMs)
+                echoNote = (processed.line, processed.passesChanged, processed.info, processed.delayMs, processed.referenceDb)
                 let item = (buffer: processed.buffer, startFrame: raw.startFrame)
                 converted = item
                 peak = max(peak, bufferPeak)
@@ -3039,7 +3040,7 @@ final class SrdSpeech: @unchecked Sendable {
             emit("obsLevel", "\(line)。保持している音声 \(Self.seconds(retainedNow)) 秒")
         }
         if let converted {
-            observeVad(converted.buffer, startFrame: converted.startFrame, userOnly: soundItem?.outsideReply == true && !inputIsZero, nearReply: nearReply)
+            observeVad(converted.buffer, startFrame: converted.startFrame, userOnly: soundItem?.outsideReply == true && !inputIsZero, nearReply: nearReply, referenceDb: echoNote.referenceDb)
         }
     }
 
@@ -3096,11 +3097,13 @@ final class SrdSpeech: @unchecked Sendable {
     }
 
     private func createVad(_ values: (silence: Double, minSpeech: Double)) {
-        // 先に fineVad を作り、2 つを同時に入れ替える。作れなければ nil のままで、vad だけで検出する。
-        let fine = makeVad("silero_vad_v6.3.onnx", values)
-        guard let base = makeVad("silero_vad.onnx", values) else { return }
+        guard let base = makeVad(values) else { return }
+        let path = Bundle.main.bundleURL.appendingPathComponent("Data/Raw/Vad/silero_vad_v6.3.onnx").path
+        // 読み込みを待たない。使えるようになるまでと、使えないときは、vad だけで検出する。
+        let fine = SrdFineVad(path: path, silence: values.silence, minSpeech: values.minSpeech, maxSpeech: Self.vadMaxSpeechSeconds,
+                              bufferSeconds: Self.vadBufferSeconds) { [weak self] in self?.emit("vadFine", $0) }
         vadLock.lock()
-        let wasSpeaking = vadSpeaking
+        let wasSpeaking = userSpeaking
         vad = base
         fineVad = fine
         vadOriginFrame = nil
@@ -3118,13 +3121,13 @@ final class SrdSpeech: @unchecked Sendable {
     // vadLock の中で呼ぶ。
     private func clearVadSpeaking() {
         vadSpeaking = false
-        baseSpeaking = false
         fineSpeaking = false
-        baseCovered = false
+        userSpeaking = false
+        fineAccepted = false
     }
 
-    private func makeVad(_ file: String, _ values: (silence: Double, minSpeech: Double)) -> SherpaOnnxVoiceActivityDetectorWrapper? {
-        let path = Bundle.main.bundleURL.appendingPathComponent("Data/Raw/Vad/\(file)").path
+    private func makeVad(_ values: (silence: Double, minSpeech: Double)) -> SherpaOnnxVoiceActivityDetectorWrapper? {
+        let path = Bundle.main.bundleURL.appendingPathComponent("Data/Raw/Vad/silero_vad.onnx").path
         let silero = sherpaOnnxSileroVadModelConfig(model: path, minSilenceDuration: Float(values.silence),
                                                     minSpeechDuration: Float(values.minSpeech), maxSpeechDuration: Self.vadMaxSpeechSeconds)
         let settings = "threshold \(silero.threshold)、無音 \(silero.min_silence_duration) 秒、最短の発話 \(silero.min_speech_duration) 秒、"
@@ -3143,18 +3146,40 @@ final class SrdSpeech: @unchecked Sendable {
     // 止めている間も渡す。512 サンプルずつ渡すのは、sherpa-onnx が、1 回の呼び出しに含まれる窓を OR でまとめ、区間の終わりを
     // 呼び出しの末尾から数えるため。
     // userOnly は、聞き取っていて、返答が鳴っていないか。nearReply は、返答か一言のエコーが届きうるか。
-    private func observeVad(_ buffer: AVAudioPCMBuffer, startFrame: Int64, userOnly: Bool, nearReply: Bool) {
+    private func observeVad(_ buffer: AVAudioPCMBuffer, startFrame: Int64, userOnly: Bool, nearReply: Bool, referenceDb: Double?) {
         var lines: [(kind: String, text: String)] = []
         var ends: [Double] = []
+        let count = Int(buffer.frameLength)
+        var samples = [Float](repeating: 0, count: count)
+        if let ints = buffer.int16ChannelData?[0] {
+            vDSP.convertElements(of: UnsafeBufferPointer(start: ints, count: count), to: &samples)
+            samples = vDSP.multiply(1 / 32768, samples)
+        } else if let floats = buffer.floatChannelData?[0] {
+            samples = Array(UnsafeBufferPointer(start: floats, count: count))
+        } else {
+            return
+        }
+        let chunks = stride(from: 0, to: count, by: Self.vadChunk).map { Array(samples[$0..<min($0 + Self.vadChunk, count)]) }
+        vadLock.lock()
+        let fineVad = self.fineVad
+        let resetting = vadResetReason != nil
+        vadLock.unlock()
+        // vadLock の外で待つ。中で待つと、処理が戻らないときに、vadLock を使うメインスレッドも止まる。
+        var fineResults: [Bool]?
+        let fineStarted = ProcessInfo.processInfo.systemUptime
+        if let fineVad, buffer.format.sampleRate == Self.vadSampleRate, buffer.format.channelCount == 1 {
+            if resetting { fineVad.reset() }
+            fineResults = fineVad.detect(chunks)
+        }
+        let fineMs = (ProcessInfo.processInfo.systemUptime - fineStarted) * 1000
         vadLock.lock()
         guard let vad else {
             vadLock.unlock()
             return
         }
-        let count = Int(buffer.frameLength)
         guard buffer.format.sampleRate == Self.vadSampleRate, buffer.format.channelCount == 1 else {
             // VAD に渡さない間は、発話を検出していないものとする（checkTurn を止めたままにしない）。
-            let wasSpeaking = vadSpeaking
+            let wasSpeaking = userSpeaking
             clearVadSpeaking()
             if vadOriginFrame != nil, vadResetReason == nil {
                 vadResetReason = "形式の変更（\(Int(buffer.format.sampleRate))Hz \(buffer.format.channelCount)ch）"
@@ -3165,16 +3190,6 @@ final class SrdSpeech: @unchecked Sendable {
             }
             return
         }
-        var samples = [Float](repeating: 0, count: count)
-        if let ints = buffer.int16ChannelData?[0] {
-            vDSP.convertElements(of: UnsafeBufferPointer(start: ints, count: count), to: &samples)
-            samples = vDSP.multiply(1 / 32768, samples)
-        } else if let floats = buffer.floatChannelData?[0] {
-            samples = Array(UnsafeBufferPointer(start: floats, count: count))
-        } else {
-            vadLock.unlock()
-            return
-        }
         if userOnly {
             let timing = srdBackchannelPush(backchannel, samples, Int32(count))
             if timing & 1 != 0 { lines.append(("backchannel", "cue")) }
@@ -3183,18 +3198,13 @@ final class SrdSpeech: @unchecked Sendable {
         }
         if let reason = vadResetReason {
             vadResetReason = nil
-            var flushed = 0
-            let detectors: [(SherpaOnnxVoiceActivityDetectorWrapper?, Bool)] = [(vad, nearReply || !baseCovered), (fineVad, !nearReply)]
-            for (detector, used) in detectors {
-                guard let detector else { continue }
-                detector.flush()
-                flushed += drainVad(detector, used: used, into: &lines).count
-                detector.reset()
-            }
+            vad.flush()
+            let flushed = drainVad(vad, into: &lines).count
+            vad.reset()
             vadOriginFrame = nil
             vadPassed = 0
             vadLastEnd = nil
-            if vadSpeaking {
+            if userSpeaking {
                 lines.append(("vadEnd", ""))
             }
             clearVadSpeaking()
@@ -3203,11 +3213,12 @@ final class SrdSpeech: @unchecked Sendable {
         if vadOriginFrame == nil {
             vadOriginFrame = startFrame
         }
-        for offset in stride(from: 0, to: count, by: Self.vadChunk) {
-            let chunk = Array(samples[offset..<min(offset + Self.vadChunk, count)])
+        if let referenceDb {
+            musicLevel.addReference(referenceDb, at: Double((vadOriginFrame ?? 0) + vadPassed) / Self.vadSampleRate)
+        }
+        for (index, chunk) in chunks.enumerated() {
             let started = ProcessInfo.processInfo.systemUptime
             vad.acceptWaveform(samples: chunk)
-            fineVad?.acceptWaveform(samples: chunk)
             let elapsedMs = (ProcessInfo.processInfo.systemUptime - started) * 1000
             vadTime.calls += 1
             vadTime.totalMs += elapsedMs
@@ -3215,41 +3226,35 @@ final class SrdSpeech: @unchecked Sendable {
             vadPassed += Int64(chunk.count)
             let position = Double((vadOriginFrame ?? 0) + vadPassed) / Self.vadSampleRate
             let base = vad.isSpeechDetected()
-            let fine = fineVad?.isSpeechDetected() ?? false
-            if base, !baseSpeaking {
-                baseCovered = false
-                Self.keepStart(position, in: &baseStarts)
-            }
-            if fine {
-                baseCovered = true
-                if !fineSpeaking {
-                    Self.keepStart(position, in: &fineStarts)
-                }
-            } else if nearReply {
-                // エコーの間に fineVad が検出して終わった区間で、vad が検出し続けている利用者の声を打ち切らない。
-                baseCovered = false
-            }
-            baseSpeaking = base
-            fineSpeaking = fine
-            let speaking = nearReply ? base : fine || (base && !baseCovered)
-            if speaking, !vadSpeaking {
+            let fine = fineResults?[index] ?? false
+            musicLevel.addMicrophone(10 * log10(Double(vDSP.meanSquare(chunk)) + 1e-10), at: position)
+            if base, !vadSpeaking {
                 Self.keepStart(position, in: &vadStarts)
-                lines.append(("obsVad", "開始: 位置 \(Self.seconds(position)) 秒（\(fine && !nearReply ? "v6.3" : "v6.2.1")）"))
+            }
+            if fine, !fineSpeaking {
+                Self.keepStart(position, in: &fineStarts)
+            }
+            fineAccepted = fine && !nearReply && (fineAccepted || musicLevel.exceeded)
+            vadSpeaking = base
+            fineSpeaking = fine
+            let speaking = base || fineAccepted
+            if speaking, !userSpeaking {
+                lines.append(("obsVad", "開始: 位置 \(Self.seconds(position)) 秒（\(base ? "v6.2.1" : "v6.3")）"))
                 lines.append(("vadStart", ""))
-            } else if !speaking, vadSpeaking {
+            } else if !speaking, userSpeaking {
                 lines.append(("vadEnd", ""))
             }
-            vadSpeaking = speaking
-            ends += drainVad(vad, used: nearReply || !baseCovered, into: &lines)
-            if let fineVad {
-                ends += drainVad(fineVad, used: !nearReply, into: &lines)
-            }
+            userSpeaking = speaking
+            ends += drainVad(vad, into: &lines)
         }
         vadTime.samples += count
+        vadTime.fineMs += fineMs
+        vadTime.fineMaxMs = max(vadTime.fineMaxMs, fineMs)
         if Double(vadTime.samples) >= Self.vadSampleRate {
             lines.append(("obsVadTime", "acceptWaveform \(vadTime.calls) 回、音声 \(Self.seconds(Double(vadTime.samples) / Self.vadSampleRate)) 秒、"
-                + "推論の合計 \(Self.seconds(vadTime.totalMs)) ms、最大 \(Self.seconds(vadTime.maxMs)) ms"))
-            vadTime = (0, 0, 0, 0)
+                + "推論の合計 \(Self.seconds(vadTime.totalMs)) ms、最大 \(Self.seconds(vadTime.maxMs)) ms、"
+                + "v6.3 の待ちの合計 \(Self.seconds(vadTime.fineMs)) ms、最大 \(Self.seconds(vadTime.fineMaxMs)) ms"))
+            vadTime = (0, 0, 0, 0, 0, 0)
         }
         vadLock.unlock()
         for line in lines {
@@ -3268,15 +3273,10 @@ final class SrdSpeech: @unchecked Sendable {
     }
 
     // vadLock の中で呼ぶ。確定した区間を取り出し、obsVad の行を lines に足す。取り出した区間の終わり（秒）を返す。
-    // used が false なら、取り出すだけにする（もう一方の VAD で区切るため）。
-    private func drainVad(_ vad: SherpaOnnxVoiceActivityDetectorWrapper, used: Bool, into lines: inout [(kind: String, text: String)]) -> [Double] {
+    private func drainVad(_ vad: SherpaOnnxVoiceActivityDetectorWrapper, into lines: inout [(kind: String, text: String)]) -> [Double] {
         let origin = vadOriginFrame ?? 0
         var ends: [Double] = []
         while !vad.isEmpty() {
-            guard used else {
-                vad.pop()
-                continue
-            }
             let segment = vad.front()
             vad.pop()
             vadSegmentSeq += 1
@@ -3572,7 +3572,7 @@ final class SrdSpeech: @unchecked Sendable {
             }
             bargeInFeeding = false
             if since != nil {
-                // 最短の無音を足すのは、fineVad がエコーで始めた区間が、エコーが終わってからその秒だけ続くため。
+                // 最短の無音を足すのは、fineVad がエコーで検出した区間が、エコーが終わってからその秒だけ続くため。
                 echoEndPosition = timeline.position + echoDelaySeconds + Self.echoTailMarginSeconds + (silenceSeconds ?? 0)
             }
             if since != nil, let baseline = noisePeakBaseline {
@@ -4233,7 +4233,7 @@ final class SrdSpeech: @unchecked Sendable {
 
         vadLock.lock()
         let vadStarts = self.vadStarts
-        let modelStarts = (fine: fineStarts, base: baseStarts)
+        let fineStarts = self.fineStarts
         vadLock.unlock()
         // 解析器を失ったときだけ、受け取った確定を送る前の確認（chooseAfterLost）に使う。
         var vadSpeaking = false
@@ -4283,7 +4283,7 @@ final class SrdSpeech: @unchecked Sendable {
             + "語の終わりの取り方: audioTimeRange \(wordEndFromAttribute) 件、Result.range \(wordEndFromRange) 件。"
             + "確定させたら無音が足りず、次の解析器につないだ回数 \(cancelledCandidates)。前の区切りより前の範囲で破棄した結果 \(lateResults) 件。"
             + "比べた無音 \(Self.seconds(threshold)) 秒、この発話で VAD が開始を返した回数 \(countDetections(vadStarts))"
-            + "（v6.3 \(countDetections(modelStarts.fine))、v6.2.1 \(countDetections(modelStarts.base))）。\(levelNote(words))"
+            + "（v6.2.1。区切りに使わない v6.3 は \(countDetections(fineStarts))）。\(levelNote(words))"
         let shownChars = shownText.count
         // 終えた解析器が、前の区切りで渡し直した区間を解析した解析器なので、その区間の結果はここで出そろっている。
         let carriedNote = takeCarriedReport(stale ? "区切りの途中で聞き取りを切り替えた" : "解析器を終えた")

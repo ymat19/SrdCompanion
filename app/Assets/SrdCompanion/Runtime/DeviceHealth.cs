@@ -270,7 +270,8 @@ namespace SrdCompanion
                             undelivered++;
                             undeliveredLength = length;
                         }
-                        if (hearing && !vadSinceTurn && e.text.Length >= MissedVoiceLength)
+                        // 返答と重なる発話は、返答のエコーから認識した語のことがあり（ビルド 798）、VAD が検出しなかった証拠にならない。
+                        if (hearing && !vadSinceTurn && !listener.UtteranceNearReply && e.text.Length >= MissedVoiceLength)
                         {
                             missedVoiceLength = e.text.Length;
                             var points = now - lastSpeechAt > SpeechNearSeconds ? 1 : missedVoiceLength < LongMissedVoiceLength ? 2 : 3;

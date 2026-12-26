@@ -50,6 +50,7 @@ FILES = {
     APP + "Plugins/iOS/SrdMicProbe.swift": ANY,
     APP + "Plugins/iOS/SpeechPipeline.swift": ["speechRecognition", "turnEnd"],
     APP + "Plugins/iOS/SrdEcho.swift": HEARING,
+    APP + "Plugins/iOS/SrdFineVad.swift": HEARING,
     APP + "Plugins/iOS/SrdApm.mm": HEARING,
     APP + "Plugins/iOS/SrdEchoJudge.mm": HEARING,
     APP + "Plugins/iOS/SrdScreenDisplay.mm": ["stereoDisplay"],
