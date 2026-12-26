@@ -307,6 +307,8 @@ SAID_WHEN = re.compile(rf"(?:({SAID_DAY_ALONE.pattern})[のは、]?)?({SAID_PART
 SAID_FOR_HOURS = re.compile(rf"{SAID_CLOCK}(?:から(?:の|、)?\d{{1,2}}(?:時間|分)|台)")
 SAID_FROM_NOW = re.compile(rf"(?:やっぱり?|今日は?|今夜は?|今から|いまから|これから|[、\s])*{SAID_TIME.pattern}")
 # 「そのあと作業する」「そしたら寝る」「7 時になったら話していいよ」は、静かにし始める出来事ではない。
+# 「30 分後に会議だから、5 時まで」の 30 分後は、静かにし始める時刻ではないので、終わりの時刻が続くときだけにする。
+SAID_IN_A_WHILE = re.compile(rf"(?:あと|今から|いまから)?\s*(?=\d)(?:(\d+)時間(半)?)?(?:(\d+)分)?(?:くらい|ぐらい|ほど)?(?:(?:し|たっ|経っ)(?:たら|てから)|後(?:から|に)?)[、\s]*({SAID_LAST})まで")
 SAID_LATER = re.compile(r"(?<!そし)(?<!時になっ)[ただ]ら|(?<!そ)[のた](?:あと|後)|次第")
 # 頼みとは別の節で言う、用事の日か時間帯。
 SAID_PAST_WHEN = re.compile(rf"(?:昨日|きのう|おととい|一昨日|昨|先週)の?{SAID_PART_ALONE.pattern}")
@@ -483,8 +485,8 @@ def asks_quiet(heard: str) -> bool:
 
 def event_note(began: str, last: str, now: datetime) -> str:
     """始まりの時刻を計算できない範囲に添える、いまからではないことと、書き方。"""
-    # 「7 時えっとから 9 時まで」の始まりは、出来事ではなく 7 時である。
-    if re.search(SAID_CLOCK, began):
+    # 「7 時えっとから 9 時まで」と「2 時間後から 5 時まで」の始まりは、出来事ではない。
+    if re.search(rf"{SAID_CLOCK}|\d(?:時間|分)", began):
         return ""
     return (f"いまは {now:%H:%M}。1 回だけの頼みなら、「{began}から」なので、いまからではない。quiet_from には、それがふつう始まる時刻を、数字で書き、"
             f"quiet_until には {last} とだけ書き、「朝の」などを足さない。始まりのあとに来る{last}まで登録される。")
@@ -665,6 +667,12 @@ def checked_note() -> str:
     others = [part for part in clauses(heard) if part != clause and not re.search(QUIET_WORDS, part)]
     # 「昼から 3 時まで会議で、3 時に起こして。それまで静かにしてて」の「それまで」は、どの時刻かが決まらない。
     times = len(SAID_ANY_RANGE.findall(heard)) + len(SAID_TIME.findall(SAID_ANY_RANGE.sub("。", heard)))
+    if len(SAID_TIME.findall(heard)) == 1 and asks_quiet(heard) and not SAID_EVERY.search(heard) and (found := SAID_IN_A_WHILE.search(heard)):
+        hours, half, minutes, last = found.groups()
+        start = now + timedelta(hours=int(hours or 0), minutes=int(minutes or 0) + (30 if half else 0))
+        until = meant(last, start, now)
+        return (f"いまは {now:%H:%M}。1 回だけの頼みなら、「{found[0].strip()}」は、{read(start, now)} から {read(until, now)} まで。"
+                f"quiet_from には {written(start)}、quiet_until には {written(until)} と書く。")
     if clause == heard and re.search("それまで|その間", heard) and times > 1:
         return listed_note()
     rest = "。".join(others)
@@ -694,6 +702,8 @@ def checked_note() -> str:
         return note
     # 「荷物が届いたら、6 時まで」に c2f44ef の文を添えると、「できごとをきっかけにはできない」と断ることがある。始まりをいまからと決める文では、
     # 「お昼ごはんを食べたら」もいまからになる（2026-12-26 の再生）。
+    if "quiet_from は省く" in note and "前の頼み" not in note and SAID_IN_A_WHILE.search(heard):
+        return listed_note()
     if "quiet_from は省く" in note and "前の頼み" not in note and SAID_LATER.search(heard):
         # 「いまから」と言い切ると、「あと 1 時間したら」でも、いまから登録するように読める。
         note = note.replace("は、いまから、次に来る", "は、次に来る").replace("と書き、quiet_from は省く。", "と書く。")
