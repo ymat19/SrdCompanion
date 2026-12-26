@@ -23,28 +23,36 @@ final class SrdFineVad: @unchecked Sendable {
     private let lock = NSLock()
     private var state = State.loading
     private var slowReported = false
-    // 読み込みで 1 度だけ書き、state が ready になってからは queue の中だけで触る。
-    private var detector: OpaquePointer?
-    // しきい値を下げた v6.2.1。v6.3 が声と判定した音楽と、声を分けるために使う。sherpa-onnx の C API が声の確率を返さないので、VAD をもう 1 つ作る。
-    private var hint: OpaquePointer?
-    // v6.3 が音楽を声と判定した 38 回（シミュレーション）で、v6.2.1 が返した声の確率は 0.19 以下だった。
-    private static let hintThreshold: Float = 0.2
-    private static let hintSeconds: (minSpeech: Float, silence: Float) = (0.03, 0.1)
-    // しきい値を下げた v6.3。声が終わったように見えても、小さい声が続いていることを見つけるために使う。音量で見つける方法を採らないのは、
-    // 録音に入る息や響きの尾まで声とみなし、話し終えたあとの区切りが遅くなるため（シミュレーション）。
-    private var maybe: OpaquePointer?
-    private var faint: OpaquePointer?
-    // 2 つに分けるのは、1 つのしきい値では、途中で区切る回数と、区切りの速さの両方を保てないため（シミュレーション）。
-    private static let maybeThreshold: Float = 0.25
-    private static let faintThreshold: Float = 0.2
-    private static let weakSeconds: (minSpeech: Float, silence: Float) = (0.03, 0.03)
+    // 読み込みで 1 度だけ書き、state が ready になってからは queue の中だけで触る。並びは Kind の順。
+    // sherpa-onnx の C API が声の確率を返さないので、しきい値と最短の無音の組み合わせごとに VAD を作る。
+    private var detectors: [OpaquePointer] = []
+    private enum Kind: Int, CaseIterable {
+        case speaking, hinted, steady, maybe, faint
+
+        // minSpeech と silence は、speaking の値。
+        func values(minSpeech: Double, silence: Double) -> (threshold: Float, minSpeech: Float, silence: Float) {
+            switch self {
+            case .speaking: (0.5, Float(minSpeech), Float(silence))
+            // v6.3 が音楽を声と判定した 38 回（シミュレーション）で、v6.2.1 が返した声の確率は 0.19 以下だった。
+            case .hinted: (0.2, 0.03, 0.1)
+            case .steady: (0.4, 0.03, 0.1)
+            // maybe と faint に分けるのは、1 つのしきい値では、途中で区切る回数と、区切りの速さの両方を保てないため（シミュレーション）。
+            case .maybe: (0.25, 0.03, 0.03)
+            case .faint: (0.2, 0.03, 0.03)
+            }
+        }
+    }
 
     struct Voice {
         // v6.3 が、発話区間の中と判定した。
         var speaking = false
-        // しきい値を下げた v6.2.1 も、声に反応した。
+        // しきい値を下げた v6.2.1 も、声に反応した。v6.3 が声と判定した音楽と、声を分けるために使う。
         var hinted = false
+        // speaking より短い無音で終わる v6.3 が、声に反応している。声が終わったことを、speaking より早く見つけるために使う。
+        var steady = false
         // しきい値を下げた v6.3 が、声に反応している。音楽や返答のエコーにも反応する。faint のほうが、小さい声に反応する。
+        // 声が終わったように見えても、小さい声が続いていることを見つけるために使う。音量で見つける方法を採らないのは、録音に入る息や響きの尾まで
+        // 声とみなし、話し終えたあとの区切りが遅くなるため（シミュレーション）。
         var maybe = false
         var faint = false
     }
@@ -63,7 +71,7 @@ final class SrdFineVad: @unchecked Sendable {
     }
 
     deinit {
-        for vad in [detector, hint, maybe, faint].compactMap({ $0 }) {
+        for vad in detectors {
             SherpaOnnxDestroyVoiceActivityDetector(vad)
         }
     }
@@ -74,19 +82,14 @@ final class SrdFineVad: @unchecked Sendable {
         let marker = LoadMarker()
         guard !marker.blocked else { return fail("読み込みの途中でアプリが終了することが \(marker.count) 回続いた。最後の終了から 1 日たつまで読み込まない") }
         marker.begin()
-        let made = make(sherpaOnnxSileroVadModelConfig(model: path, minSilenceDuration: Float(silence), minSpeechDuration: Float(minSpeech), maxSpeechDuration: maxSpeech), bufferSeconds)
-        let madeHint = make(sherpaOnnxSileroVadModelConfig(model: hintPath, threshold: Self.hintThreshold, minSilenceDuration: Self.hintSeconds.silence,
-                                                           minSpeechDuration: Self.hintSeconds.minSpeech, maxSpeechDuration: maxSpeech), bufferSeconds)
-        let weak = [Self.maybeThreshold, Self.faintThreshold].map {
-            make(sherpaOnnxSileroVadModelConfig(model: path, threshold: $0, minSilenceDuration: Self.weakSeconds.silence,
-                                                minSpeechDuration: Self.weakSeconds.minSpeech, maxSpeechDuration: maxSpeech), bufferSeconds)
+        let made = Kind.allCases.map { kind in
+            let values = kind.values(minSpeech: minSpeech, silence: silence)
+            return make(sherpaOnnxSileroVadModelConfig(model: kind == .hinted ? hintPath : path, threshold: values.threshold, minSilenceDuration: values.silence,
+                                                       minSpeechDuration: values.minSpeech, maxSpeechDuration: maxSpeech), bufferSeconds)
         }
         marker.end()
-        detector = made
-        hint = madeHint
-        maybe = weak[0]
-        faint = weak[1]
-        guard made != nil, madeHint != nil, maybe != nil, faint != nil else { return fail("モデルを読み込めない: \(madeHint == nil ? hintPath : path)") }
+        detectors = made.compactMap { $0 }
+        guard detectors.count == made.count else { return fail("モデルを読み込めない: \(made[Kind.hinted.rawValue] == nil ? hintPath : path)") }
         lock.lock()
         if state == .loading { state = .ready }
         lock.unlock()
@@ -123,9 +126,20 @@ final class SrdFineVad: @unchecked Sendable {
         guard now == .ready else { return nil }
         let result = Result()
         queue.async { [self] in
-            guard let detector, let hint, let maybe, let faint else { return result.finish([]) }
-            result.finish(chunks.map {
-                Voice(speaking: Self.accept($0, detector), hinted: Self.accept($0, hint), maybe: Self.accept($0, maybe), faint: Self.accept($0, faint))
+            // 検出器どうしは独立なので、同時に動かして、マイクの処理の待ちを短くする。
+            let count = chunks.count
+            var flags = [Bool](repeating: false, count: detectors.count * count)
+            flags.withUnsafeMutableBufferPointer { buffer in
+                nonisolated(unsafe) let buffer = buffer
+                DispatchQueue.concurrentPerform(iterations: detectors.count) { index in
+                    for (offset, chunk) in chunks.enumerated() {
+                        buffer[index * count + offset] = Self.accept(chunk, detectors[index])
+                    }
+                }
+            }
+            result.finish((0..<count).map { offset in
+                let on = { (kind: Kind) in flags[kind.rawValue * count + offset] }
+                return Voice(speaking: on(.speaking), hinted: on(.hinted), steady: on(.steady), maybe: on(.maybe), faint: on(.faint))
             })
         }
         if let values = result.wait(Self.waitSeconds) {
@@ -154,7 +168,7 @@ final class SrdFineVad: @unchecked Sendable {
         lock.unlock()
         guard ready else { return }
         queue.async { [self] in
-            for vad in [detector, hint, maybe, faint].compactMap({ $0 }) { SherpaOnnxVoiceActivityDetectorReset(vad) }
+            for vad in detectors { SherpaOnnxVoiceActivityDetectorReset(vad) }
         }
     }
 
@@ -262,6 +276,7 @@ struct SoundLevel {
 struct MusicLevel {
     // 音楽から見積もった音量を、bandsNeeded 個以上の帯域でこれだけ超えれば、ほかの音がある。
     private static let marginDb = 4.0
+    private static let nowMarginDb = 3.0
     private static let bandsNeeded = 2
     private static let audibleDb = -70.0
     // エコーの遅れ（約 0.27 秒）と、部屋の響きを含む秒。
@@ -326,13 +341,24 @@ struct MusicLevel {
     // 音楽か環境音が、マイクに届きうる音量で鳴っている。
     var audible: Bool { reference != nil }
 
+    // 音楽と環境音だけでは説明できない音が、直近の microphoneSeconds にある。
     var exceeded: Bool {
-        guard let reference else { return true }
         // 測り終えるまで既定の値で比べる方法を採らないのは、実際の値と違うと、鳴り始めの音楽を声とみなすため。
-        guard gains.count >= Self.gainsNeeded else { return false }
-        let level = Self.loudest(microphone)
+        louderBands(Self.loudest(microphone), marginDb: Self.marginDb).map { $0 >= Self.bandsNeeded } ?? false
+    }
+
+    // いまの音に、音楽と環境音より大きい音が少しでもある。声が終わったことをすぐに見つけるため、exceeded より短い音と小さい差で比べる。
+    // 測り終えるまでは、声が続いている可能性があるものとして true を返す。
+    var exceededNow: Bool {
+        guard let last = microphone.last else { return true }
+        return louderBands(last.level, marginDb: Self.nowMarginDb).map { $0 > 0 } ?? true
+    }
+
+    // 音楽から見積もった音量を marginDb より大きく超える帯域の数。音楽が鳴っていなければ、すべての帯域を数える。測り終えるまでは nil。
+    private func louderBands(_ level: SoundLevel, marginDb: Double) -> Int? {
+        guard let reference else { return level.bands.count }
+        guard gains.count >= Self.gainsNeeded else { return nil }
         // 音楽の音がほとんど無い帯域では、マイクの雑音のほうが大きい。雑音の音量を下限にしないと、その雑音を、ほかの音とみなす。
-        let louder = level.bands.indices.filter { level.bands[$0] > max(reference.bands[$0] + gain[$0], floor[$0]) + Self.marginDb }
-        return louder.count >= Self.bandsNeeded
+        return level.bands.indices.filter { level.bands[$0] > max(reference.bands[$0] + gain[$0], floor[$0]) + marginDb }.count
     }
 }
