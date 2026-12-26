@@ -3429,7 +3429,7 @@ final class SrdSpeech: @unchecked Sendable {
     // from から to までの音量（dBFS）。最大を使わないのは、1 窓だけの大きい音で変わるため。
     private func loudness(from: Double, to: Double) -> Int {
         levelLock.lock()
-        let found = recentLevels.reversed().prefix { $0.at > from }.filter { $0.at <= to }.map(\.rms).sorted()
+        let found = recentLevels.suffix(Self.recentLevelsKept).reversed().prefix { $0.at > from }.filter { $0.at <= to }.map(\.rms).sorted()
         levelLock.unlock()
         return found.isEmpty ? -99 : found[found.count * 9 / 10]
     }
