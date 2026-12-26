@@ -318,6 +318,7 @@ SAID_PAST_WHEN = re.compile(rf"(?:昨日|きのう|おととい|一昨日|昨|�
 SAID_ERRAND_WHEN = re.compile(rf"(?!今日|今夜)(?:{SAID_DAY_ALONE.pattern})|{SAID_PART_ALONE.pattern}")
 # 理由と文の切れ目。
 SAID_BREAK = re.compile(r"から|ので(?![ぁ-ん])|けど|んだ(?=[、。よねけし])|なの|[。！!？?\n]")
+SAID_BETWEEN = re.compile(rf"({SAID_CLOCK}から)([^。！!？?\n\d]{{1,12}})({SAID_CLOCK}まで)")
 # 時刻のあとの「まで」。「3 時ちょっと過ぎまで」のように、あいだに言葉が入ることがある。
 SAID_TO = re.compile(r"(?:(?!から)[^、。\d]){0,8}?まで")
 # 「9 時ちょうどぐらいから」「9 時からなんだけど」のように、始まりを言う「から」。「9 時に起きたから」「夜遅かったから」は、理由である。どちらか
@@ -330,6 +331,7 @@ SAID_WAKE_AT = re.compile(r"(?<!\d)(?<!夕方)(?<!夕方の)(?<!午後)(?<!午�
 # 「疲れたから」のように、理由を言う「から」の前。
 SAID_REASON = re.compile(r"(?:[うくぐすつぬぶむるたいだ]|いま|今|これ|さっき)\Z")
 SAID_EVERY = re.compile("毎|いつも|ずっと|平日|普段|ふだん")
+SAID_SPLIT = re.compile("|".join([SAID_BREAK.pattern, SAID_EVERY.pattern, SAID_DAY, SAID_PART, "[日曜]"]))
 SAID_EVERY_DAY = re.compile("毎|いつも|平日|普段|ふだん")
 SAID_TOMORROW = re.compile("(?:明日|あした)(?:の.{0,6}(?:\\d|朝|昼|夕方|夜)|[、は]?(?:朝|昼|夕方|夜).{0,3}(?:から|まで)|は.{0,3}(?:一日|1日|ずっと|静か))")
 SAID_WHOLE_TOMORROW = re.compile("\\A(?!.*(?:まで|\\d\\s*時)).*(?:明日|あした)は.{0,3}(?:一日|1日)", re.S)
@@ -447,6 +449,9 @@ def in_part(clause: str, part: str) -> bool:
 
 def both_note(heard: str, day: str, part: str, now: datetime) -> str:
     """「明日の夜は飲み会だから、8 時から 10 時まで」のように、用事の日の頼みとも、次に来る時刻の頼みとも取れる範囲に、両方の計算を添える。"""
+    # 「明日の朝なんだけど、9 時からえっと 11 時まで」にも、間に言葉が無いときと同じ計算を添える。
+    if part:
+        heard = SAID_BETWEEN.sub(lambda match: match[0] if SAID_SPLIT.search(match[2]) else match[1] + match[3], heard)
     found = SAID_ANY_RANGE.search(heard)
     if not found or found[1] or SAID_EVERY.search(heard) or len(SAID_TIME.findall(heard)) != 2 or day and not re.fullmatch(SAID_DAY, day):
         return ""
