@@ -482,6 +482,9 @@ def left_out(heard: str, clause: str, note: str) -> bool:
         # 「明日の 5 時に会議があるから、5 時まで」に「明日の 5 時」だけを計算しても、頼みの 5 時は使っていない。
         return bool(re.search(rf"(?<!\d){'(?<!の)' if alone else ''}{re.escape(word)}", note))
 
+    # 「あと 1 時間したら、5 時まで」は、いまからではない。
+    if re.search(r"\d", SAID_TIME.sub("", clause)):
+        return True
     times = list(SAID_TIME.finditer(clause))
     for time in times:
         days = [day[0] for day in SAID_DAY_ALONE.finditer(clauses(clause[:time.end()])[-1])]
@@ -569,6 +572,10 @@ def checked_note() -> str:
     heard, now = heard_plainly(), datetime.now(JST)
     clause = request_clause(heard)
     others = [part for part in clauses(heard) if part != clause and not re.search(QUIET_WORDS, part)]
+    # 「昼から 3 時まで会議で、3 時に起こして。それまで静かにしてて」の「それまで」は、どの時刻かが決まらない。
+    times = len(SAID_ANY_RANGE.findall(heard)) + len(SAID_TIME.findall(SAID_ANY_RANGE.sub("。", heard)))
+    if clause == heard and re.search("それまで|その間", heard) and times > 1:
+        return listed_note()
     if any(SAID_ERRAND_WHEN.search(SAID_TIME.sub("", part) if clause == heard else part) for part in others):
         return listed_note()
     note = computed_note()
