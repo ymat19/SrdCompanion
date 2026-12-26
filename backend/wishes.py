@@ -185,6 +185,14 @@ def cycle(day: str | int | tuple | None, part: str | None) -> timedelta:
     return timedelta(days=7) if isinstance(day, int) else timedelta(hours=24 if part else 12)
 
 
+def exactly(text: str) -> datetime | None:
+    """「2026-12-28 02:00」のように、日付と 24 時間制で書いた日時。"""
+    try:
+        return datetime.strptime(normalized(str(text)).strip(), FORMAT).replace(tzinfo=JST)
+    except ValueError:
+        return None
+
+
 def meant(text: str, after: datetime, now: datetime) -> datetime:
     """Claude が書き写した「10時」「朝の7時」「明日の昼の1時」が指す、after のあとの日時。
 
@@ -224,7 +232,14 @@ def meant(text: str, after: datetime, now: datetime) -> datetime:
 
 def coming(quiet_from: str, quiet_until: str | None, now: datetime) -> datetime | None:
     """静かにし始める日時。もう始まっている範囲なら None。"""
+    exact, ends = exactly(quiet_from), exactly(quiet_until or "")
+    if exact and exact <= now and exact.hour >= 12:
+        return None  # 13 時 10 分に書いた「2026-12-27 13:00」は、次の日の 1 時ではなく、もう始まっている。
     start = meant(quiet_from, now, now)
+    # 18 時に「明日は会議だから、1 時から 3 時まで」と頼まれた Claude は、次に来る 01:00 から 03:00 までと書くことがあるので、始まりの 1〜5 時は、昼とみなす。
+    # 「明日の 5 時に起きるの。8 時まで」の 05:00 から 08:00 までは、昼とみなすと、始まりが終わりを追い越す。
+    if exact and ends and now < exact < ends < start and ends.hour > 5:
+        return exact
     day, part, hour, _ = spoken(quiet_from)
     # 「1 時から 3 時まで会議だから」を 13 時半に聞くと、次に来る 1 時は、夜中の 1 時である。1 つ前の 1 時から数えて、まだ終わっていなければ、
     # その途中である。
@@ -1035,7 +1050,8 @@ def add_quiet(data: dict, args: dict, now: datetime) -> None:
     if args.get("quiet_minutes"):
         until = begin + timedelta(minutes=int(args["quiet_minutes"]))
     elif args.get("quiet_until"):
-        until = meant(args["quiet_until"], begin, now)
+        # 「28 日の 2 時」は昼の 2 時だが、23 時から「2026-12-28 02:00」までの終わりは、夜中の 2 時である。
+        until = ends if (ends := exactly(args["quiet_until"])) and ends > begin else meant(args["quiet_until"], begin, now)
     else:
         until = open_end(begin) if start else end_of_day(begin)
     start, until = begin.strftime(FORMAT), until.strftime(FORMAT)
