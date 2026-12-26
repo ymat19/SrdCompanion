@@ -714,10 +714,13 @@ SAID_READYING = re.compile(r"[。、][^。、]*(?:(?<!ていう)(?<!くれ)(?<!�
 # 「明日の 10 時に検査なの。心配だから」のような、続いている用事の頼みは、夜でもどちらとも取れる（2026-12-27 の再生）。
 EVENING = 18
 SAID_HELD = re.compile(r"があ[るっ]|[。、][^。、]*だから")
+# 「明日の 5 時に起きるの。9 時まで支度するから」は用事の日の頼みで、「明日は 8 時集合なんだ。11 時まで準備するから」は今夜の頼みである。
+SAID_WHILE = re.compile(r"まで[^。、]+[うくぐすつぬぶむる](?:から|ので)")
 
 
 # 「寝かしつけてから 11 時まで」のように、すぐ終わる頼みで、いつ始まるかを考えさせると、話し始めが約 1 秒遅れる。「夕飯を食べてから 9 時まで」と朝に言う頼みでは、
-# 考えさせないと、朝から静かにする（2026-12-27 の再生で、c2f44ef は 72 件に 49 件）。
+# 考えさせないと、朝から静かにする（2026-12-27 の再生で、c2f44ef は 72 件に 49 件）。朝の 9 時に言う「夕飯を食べてから 10 時まで」は、1 時間後の 10 時ではないので、
+# 午前には、いつも考えさせる。
 SAID_AFTER = re.compile(rf"[てで]から[^。、]{{0,3}}?({SAID_CLOCK})まで")
 SOON = timedelta(hours=5)
 
@@ -730,11 +733,18 @@ def until_note(heard: str, last: str, errand: str, now: datetime) -> str:
     「今日から明日の 18 時まで」のように誤る（2026-12-27 の再生で 42 件に 8 件）。
     """
     until = meant(last, now, now)
-    if SAID_READYING.search(heard) or now.hour >= EVENING and not SAID_HELD.search(heard.partition(errand)[2]):
+    told = heard.partition(errand)[2]
+    tonight = now.hour >= EVENING and until - now <= SOON and not SAID_HELD.search(told)
+    if tonight and SAID_WHILE.search(told):
+        return listed_note()
+    if SAID_READYING.search(heard) or tonight:
         return (f"いまは {now:%H:%M}。「{last}まで」は、次に来る{read(until, now)} まで。いまからの頼みなら、quiet_until には {last} と書き、"
                 "quiet_from は省く。すぐに登録する。")
     begins = errand_start(errand, now)
     length = (until.hour * 60 + until.minute - begins.hour * 60 - begins.minute) % 720
+    if (until - timedelta(minutes=length)).date() == begins.date():
+        # 夜に言う「明日の 5 時に起きるの。8 時まで」は、明日の朝の 5 時からである。
+        begins = until - timedelta(minutes=length)
     ends = begins + timedelta(minutes=length)
     return (f"いまは {now:%H:%M}。用事の間の頼みなら、{read(begins, now)} から {read(ends, now)} まで（quiet_from は {begins:%Y-%m-%d %H:%M}、"
             f"quiet_until は {ends:%Y-%m-%d %H:%M}）。いまからの頼みなら、{read(until, now)} まで（quiet_until は {last}、quiet_from は省く）。"
@@ -833,7 +843,7 @@ def checked_note() -> str:
         until = meant(last, now, now)
         return (f"いまは {now:%H:%M}。この頼みは、いまから、次に来る{read(until, now)} まで。用事のある{read(meant(in_digits(errand), now, now), now)} までではない。"
                 f"quiet_until には {until.strftime(FORMAT)} と書き、quiet_from は省く。")
-    if (after := SAID_AFTER.search(clause)) and meant(after[1], now, now) - now <= SOON:
+    if now.hour >= 12 and (after := SAID_AFTER.search(clause)) and meant(after[1], now, now) - now <= SOON:
         return (f"いまは {now:%H:%M}。「{after[1]}まで」は、次に来る{read(meant(after[1], now, now), now)} まで。quiet_until には {after[1]} と書き、"
                 "quiet_from は省く。すぐに登録する。")
     if not re.search(r"の \d\d:\d\d", note):
