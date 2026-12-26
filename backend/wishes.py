@@ -685,6 +685,24 @@ def during_errand(errand: str, last: str) -> bool:
     return 0 < (last_hour * 60 + last_minute - hour * 60 - minute) % 720 <= 360
 
 
+# 用事を言い終えてから言う、「勉強するから」「資料を作るから」のような、いまからすることの理由。「大事な会議だから」と、「長くなるから」のような様子の動詞は、
+# 用事の間のことなので除く。「明日の 6 時に起きるの。9 時まで支度するから」のように、時刻より後ろで言う理由は、起きたあとのことなので、見ない。
+# 除ききれない動詞があると、話し始めが遅れる。
+SAID_READYING = re.compile(r"[。、][^。、]*(?:(?<!ていう)(?<!くれ)(?<!あ)(?<!い)(?<!な)(?<!困)(?<!かか)(?<!始ま)(?<!終わ)(?<!入)(?<!来)(?<!でき)(?<!つづ)(?<!続)[うくぐすつぬぶむる]|して(?:い)?る)(?:から|ので)(?=、?[^。、\d]{0,6}\d)")
+
+
+def until_note(heard: str, last: str, now: datetime) -> str:
+    """終わりが用事の時刻のあとにある頼みに添える文。
+
+    用事の間の頼みとも取れるので、いまからと決めない。決めると、「明日の 2 時に会議があるの。大事な会議だから 3 時まで」の話し始めが約 3 秒遅れ、今日の頼みとして
+    登録することもある。時刻を並べる文だけでは、「金曜の 3 時に試験なの。勉強するから 5 時まで」の話し始めが約 0.5 秒遅れる（2026-12-26 の再生）。
+    """
+    if not SAID_READYING.search(heard):
+        return listed_note()
+    return (f"いまは {now:%H:%M}。「{last}まで」は、次に来る{read(meant(last, now, now), now)} まで。いまからの頼みなら、quiet_until には {last} と書き、"
+            "quiet_from は省く。すぐに登録する。")
+
+
 def checked_note() -> str:
     """計算の結果が正しいと決まるときだけ、それを添える。決まらないときは、どれが頼みの時刻かを書かずに、時刻を並べる。
 
@@ -744,8 +762,10 @@ def checked_note() -> str:
     if "発言の時刻を計算" in note and clause != heard and not asked_part and asked_day in (None, "", "今日") and len(SAID_TIME.findall(clause)) == 1:
         last = next(time[3] for time in SAID_TIME.finditer(clause))
         errand = next((time[0] for time in SAID_TIME.finditer(rest) if time[1] and time[3]), "")
-        if not last or not errand or asked_day != "今日" and during_errand(errand, last):
+        if not last or not errand:
             return listed_note()
+        if asked_day != "今日" and during_errand(errand, last):
+            return until_note(heard, last, now)
         until = meant(last, now, now)
         return (f"いまは {now:%H:%M}。この頼みは、いまから、次に来る{read(until, now)} まで。用事のある{read(meant(in_digits(errand), now, now), now)} までではない。"
                 f"quiet_until には {until.strftime(FORMAT)} と書き、quiet_from は省く。")
@@ -764,8 +784,10 @@ def checked_note() -> str:
         # 話し始めが 1 秒以上遅れる（2026-12-26 の再生）。
         last, dated = SAID_UNTIL.findall(clause)[-1:], SAID_DATE.search(rest)
         errand = dated[0] if dated and dated[1] else next((time[0] for time in SAID_TIME.finditer(rest) if time[1] and time[1] != "今日" and time[3]), None)
-        if dated and not errand or errand and last and during_errand(errand, last[0]):
+        if dated and not errand:
             return listed_note()
+        if errand and last and during_errand(errand, last[0]):
+            return until_note(heard, last[0], now)
     # 始まりの言い方は数えきれないので、時刻の前に何も無いときだけ、いまからとみなす。
     if "quiet_from は省く" in note and "前の頼み" not in note and not SAID_FROM_NOW.match(clause):
         return listed_note()
