@@ -893,9 +893,13 @@ namespace SrdCompanion.Editor
             void Hold(string path, string hand)
             {
                 var source = Load(path);
+                var closed = string.IsNullOrEmpty(activity.closedFingers) ? source : Load(activity.closedFingers);
                 foreach (var binding in AnimationUtility.GetCurveBindings(source).Where(b => b.path == "" && b.propertyName.StartsWith(Right)))
+                {
+                    float Value(AnimationClip from) => (AnimationUtility.GetEditorCurve(from, binding) ?? throw new InvalidOperationException($"{from.name} に {binding.propertyName} が無い")).Evaluate(0f);
                     AnimationUtility.SetEditorCurve(copy, EditorCurveBinding.FloatCurve("", typeof(Animator), hand + binding.propertyName.Substring(Right.Length)),
-                        AnimationCurve.Constant(0f, clip.length, AnimationUtility.GetEditorCurve(source, binding).Evaluate(0f)));
+                        AnimationCurve.Constant(0f, clip.length, Mathf.Lerp(Value(source), Value(closed), activity.closedFingersWeight)));
+                }
             }
             if (!activity.fingersOfRightOnly) Hold(activity.fingers, "LeftHand.");
             Hold(string.IsNullOrEmpty(activity.rightFingers) ? activity.fingers : activity.rightFingers, Right);

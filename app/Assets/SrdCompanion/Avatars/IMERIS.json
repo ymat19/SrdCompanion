@@ -566,7 +566,9 @@
     {
       "id": "kitchen_sweep",
       "loop": "Assets/SrdCompanion/Avatars/Kitchen_Sweep.anim",
-      "fingers": "Assets/SrdCompanion/Avatars/SnackEat_Candy.anim",
+      "fingers": "Assets/Kinako'sBox/Kirisame_AFK001/Animator/Kirisame_AFK001.anim",
+      "closedFingers": "Assets/SrdCompanion/Avatars/SnackEat_Candy.anim",
+      "closedFingersWeight": 0.2,
       "prefab": "Assets/SrdCompanion/Room/Props/Broom/Broom.prefab",
       "props": ["Broom"],
       "splitProp": "Broom",
@@ -577,16 +579,16 @@
         {
           "path": "Broom",
           "bone": "LeftHand",
-          "positionOffset": { "x": -0.07, "y": -0.03, "z": 0.0 },
+          "positionOffset": { "x": -0.060, "y": -0.026, "z": 0 },
           "rotationOffset": { "x": 0.0, "y": 0.0, "z": 0.0 },
           "otherBone": "RightHand",
-          "otherOffset": { "x": 0.07, "y": -0.03, "z": 0 },
+          "otherOffset": { "x": 0.062, "y": -0.028, "z": 0 },
           "length": 1.05,
-          "shaftAxis": { "x": 0.5, "y": 0, "z": 0.87 },
-          "otherShaftAxis": { "x": 0.2, "y": 0, "z": 0.98 },
+          "shaftAxis": { "x": 0, "y": 0.17, "z": 0.98 },
+          "otherShaftAxis": { "x": 0.17, "y": 0.17, "z": 0.97 },
           "active": true,
-          "scale": 1.04,
-          "source": "CMU の録画 13_23、13_24 を IMERIS に当て、左手の握る点から柄に沿った、床までの長さ（0.66〜0.91 m）より長い値。穂先が必ず床に着く。scale は、柄の上端が頭に当たらない範囲で、床から上の手（柄に沿って 0.90〜1.11 m）まで届く時間が最も長い値"
+          "scale": 1.09,
+          "source": "CMU の録画 13_23、13_24 を IMERIS に当て、左手の握る点から柄に沿った、床までの長さ（0.66〜0.91 m）より長い値。穂先が必ず床に着く。握る点と軸は、手のメッシュで、手のひらと曲げた指の間の空洞を柄が通る値。scale は、柄の上端が頭に当たらない範囲で、床から上の手（柄に沿って 0.90〜1.11 m）まで届く時間が最も長い値"
         }
       ],
       "transitions": {

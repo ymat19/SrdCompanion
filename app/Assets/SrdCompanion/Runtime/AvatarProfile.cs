@@ -71,6 +71,11 @@ namespace SrdCompanion
             public bool fingersOfRightOnly;
             // 右手だけ別の物を持つとき、右手の指に使うクリップ。
             public string rightFingers;
+            // 太い柄を握るときの、指の閉じ方。fingers の値を、closedFingers のクリップの値へ、closedFingersWeight の割合だけ寄せる。省くと寄せない。
+            // 1 つのクリップの値をそのまま使わないのは、導入済みのクリップに、直径 2.3 cm の柄に沿う指の値が無いため。
+            // 指を動かすクリップを全部読み、柄が通る空洞の半径を測った。輪が柄より小さい（SnackEat_*）か、指が開いている（Kirisame_AFK001 など）かのどちらかだった。
+            public string closedFingers;
+            public float closedFingersWeight;
             public string introObject;
             // introObject に足す差分のクリップ（AnimatorBuilder.Fitted）。空なら introObject のまま。
             public string introObjectFit;
