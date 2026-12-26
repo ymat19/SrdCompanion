@@ -248,13 +248,16 @@ def conversation_options(aside: bool) -> dict:
     options = {k: v for k, v in RESEARCH_OPTIONS.items() if k != "max_turns"}
     if search.TOOL in options.get("allowed_tools", []):
         options["mcp_servers"] = {search.SERVER_NAME: search.server(ASIDE_SEARCH_RESULTS, ASIDE_RESULT_CHARS) if aside else search.server()}
+    # 要求を送った接続が途中で通らなくなると、Claude Code は既定で 70 秒以上待つので、アプリが先に打ち切る。
+    # 新しい接続で送り直せばすぐに応答が来る。10 秒は、Claude Code が受け付ける最小の値である。
+    options["env"] = {**options.get("env", {}), "CLAUDE_STREAM_FIRST_BYTE_TIMEOUT_MS": "10000"}
     if aside:
         # Sonnet 5.5 以降は thinking を無効にできず（Claude Code の文書の「Where you can't turn thinking off」）、話し始めが
         # 1 秒ほど遅れる。減らすには effort を下げる。
         options["effort"] = "low"
         # サブスクリプションで使う Claude Code は、キャッシュを 1 時間保持し、書き込みの重みが 2 倍になる。1 回で終わるセッションは
         # 読み直さないので、重みが 1.25 倍の 5 分にする。
-        options["env"] = {**options.get("env", {}), "CLAUDE_CODE_PROMPT_CACHE_TTL": "5m"}
+        options["env"]["CLAUDE_CODE_PROMPT_CACHE_TTL"] = "5m"
         return options
     options["tools"] = [*options.get("tools", []), *MEMORY_TOOLS]
     options["allowed_tools"] = [*options.get("allowed_tools", []), *MEMORY_ALLOWED, *DIARY_ALLOWED, *reminders.TOOL_NAMES, *work.TOOL_NAMES, *wishes.TOOL_NAMES]
@@ -563,9 +566,6 @@ async def connect(system: str, model: str, resume: str | None = None, persist: b
         include_partial_messages=True,
         # 利用者の発言が / で始まっても、Claude Code のコマンドとして実行させない。コマンドを送る接続（compact）だけ外す。
         verbatim_prompts=not commands,
-        # 要求を送った接続が途中で通らなくなると、Claude Code は既定で 70 秒以上待つので、アプリが先に打ち切る。
-        # 新しい接続で送り直せばすぐに応答が来る。10 秒は、Claude Code が受け付ける最小の値である。
-        env={"CLAUDE_STREAM_FIRST_BYTE_TIMEOUT_MS": "10000"},
         cwd=workdir,
         **persistence,
     ))
