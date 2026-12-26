@@ -412,7 +412,9 @@ def range_note(words: str, first: str, last: str, now: datetime, once: str = "1 
     """
     start = coming(first, last, now)
     when = f"次に来る{read(start, now)} から {read(meant(last, start, now), now)} まで" if start else f"もう始まっていて、{read(meant(last, now, now), now)} まで"
-    return f"いまは {now:%H:%M}。{once}なら、「{words}」は、{when}。quiet_from には {first}、quiet_until には {last} と書く。"
+    # 過ぎた時刻を書かせると、話し始めが約 0.3 秒遅れる（2026-12-26 の再生）。
+    write = f"quiet_from には {first}、" if start else "quiet_from は省き、"
+    return f"いまは {now:%H:%M}。{once}なら、「{words}」は、{when}。{write}quiet_until には {last} と書く。"
 
 
 def errand_note(words: str, first: str, last: str, errand: str, now: datetime) -> str:
