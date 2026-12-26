@@ -731,6 +731,18 @@ namespace SrdCompanion
             public string reason;
         }
 
+        // その部屋にいる間だけ、MToon のリム（縁の光）の強さに掛ける倍率。room は Room.name。
+        public RoomRim[] roomRims = Array.Empty<RoomRim>();
+
+        [Serializable]
+        public sealed class RoomRim
+        {
+            public string room;
+            public string material;
+            public float scale;
+            public string reason;
+        }
+
         // 膝を深く曲げている間だけ、膝の裏の布の上に出る輪郭線を隠す（FoldedOutline）。
         public FoldedOutlineArea foldedOutline = new();
 

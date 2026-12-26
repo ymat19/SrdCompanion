@@ -27,6 +27,7 @@ namespace SrdCompanion
         Transform avatar;
         RoomFaces[] rooms;
         RoomInterior[] interiors;
+        TimeOfDayLight timeOfDay;
         // アバターが持つ物と、その元の大きさ。
         (Transform node, Vector3 scale)[] held;
         HemCollider hem;
@@ -49,6 +50,7 @@ namespace SrdCompanion
             settings = AvatarProfile.Parse(profile.text);
             rooms = FindObjectsByType<RoomFaces>(FindObjectsInactive.Include, FindObjectsSortMode.None);
             interiors = rooms.SelectMany(r => r.GetComponentsInChildren<RoomInterior>(true)).ToArray();
+            timeOfDay = FindFirstObjectByType<TimeOfDayLight>();
             held = interiors.SelectMany(i => i.HeldNames).SelectMany(names => names).Distinct().Select(name => avatar.Find(name)).Where(node => node != null).Select(node => (node, node.localScale)).ToArray();
             var animator = instance.GetComponent<Animator>();
             // IMERIS にはつま先の骨が無いので、足首の骨に付いて動く、足の裏の前寄りの点で代える。ここでは、まだ T ポーズで立っている。
@@ -103,6 +105,7 @@ namespace SrdCompanion
                     here = wanted.room;
                     foreach (var room in rooms) room.Enter(here, placement.StandingPose().position);
                     hem.Show(here.name != "");
+                    timeOfDay.SetRoomRims(settings.roomRims.Where(r => r.room == here.name).ToArray());
                     enteredAt = Time.unscaledTime;
                     Debug.Log($"[RoomChange] {(here.name == "" ? "寝室" : here.name)}へ移った。{wanted.id} を始める");
                     moving = false;

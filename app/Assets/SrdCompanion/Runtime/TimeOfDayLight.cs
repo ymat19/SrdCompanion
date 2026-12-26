@@ -74,6 +74,14 @@ namespace SrdCompanion
         // 見る人を向いた胸と袖までまだらに明るくなった。アバターの全部をもう 1 回描くことにもなる。
         // 幅と強さは、マテリアルの値（AvatarProfile.materials）のままにし、色だけを時刻で変える。
         readonly List<(Material material, float strength)> rims = new();
+        AvatarProfile.RoomRim[] roomRims = System.Array.Empty<AvatarProfile.RoomRim>();
+
+        // いまの部屋で、縁の光の強さを変えるマテリアル。
+        public void SetRoomRims(AvatarProfile.RoomRim[] value)
+        {
+            roomRims = value;
+            nextAt = 0f;
+        }
 
         // AvatarBootstrap.AvatarReady から受ける。リムの無いマテリアル（顔など）には足さない。
         public void SetupAvatar(GameObject avatar)
@@ -150,7 +158,7 @@ namespace SrdCompanion
             sun.color = Color.Lerp(sun.color, StageSun, stage);
             sun.intensity = Mathf.Lerp(sun.intensity, StageSunIntensity, stage);
             var rim = Color.Lerp(Color.Lerp(from.rim * from.rimIntensity, to.rim * to.rimIntensity, t), StageRim * StageRimIntensity, stage);
-            foreach (var (material, strength) in rims) material.SetColor(MToon.Utils.PropRimColor, rim * strength);
+            foreach (var (material, strength) in rims) material.SetColor(MToon.Utils.PropRimColor, rim * strength * (roomRims.FirstOrDefault(r => r.material == material.name)?.scale ?? 1f));
             RenderSettings.ambientIntensity = Mathf.Lerp(from.ambientIntensity, to.ambientIntensity, t) * Mathf.Lerp(1f, RainAmbient, overcast);
             RenderSettings.ambientIntensity = Mathf.Lerp(RenderSettings.ambientIntensity, StageAmbient, stage);
             var tint = Color.Lerp(from.roomTint, to.roomTint, t) * Color.Lerp(Color.white, RainTint, overcast);
