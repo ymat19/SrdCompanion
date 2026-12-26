@@ -714,8 +714,9 @@ SAID_READYING = re.compile(r"[。、][^。、]*(?:(?<!ていう)(?<!くれ)(?<!�
 # 「明日の 10 時に検査なの。心配だから」のような、続いている用事の頼みは、夜でもどちらとも取れる（2026-12-27 の再生）。
 EVENING = 18
 SAID_HELD = re.compile(r"があ[るっ]|[。、][^。、]*だから")
-# 「明日の 5 時に起きるの。9 時まで支度するから」は用事の日の頼みで、「明日は 8 時集合なんだ。11 時まで準備するから」は今夜の頼みである。
-SAID_WHILE = re.compile(r"まで[^。、]+[うくぐすつぬぶむる](?:から|ので)")
+# 「明日の 5 時に起きるの。9 時まで支度するから」は用事の日の頼みで、「明日は 8 時集合なんだ。11 時まで準備するから」と「29 日の 6 時に打ち合わせがあるから、
+# 7 時まで資料を直すね」は今日の頼みである。
+SAID_WHILE = re.compile(r"まで(?!静か|話しかけ)[^。、]+[うくぐすつぬぶむる](?:から|ので|ね|よ)")
 
 
 # 「寝かしつけてから 11 時まで」のように、すぐ終わる頼みで、いつ始まるかを考えさせると、話し始めが約 1 秒遅れる。「夕飯を食べてから 9 時まで」と朝に言う頼みでは、
@@ -734,9 +735,9 @@ def until_note(heard: str, last: str, errand: str, now: datetime) -> str:
     """
     until = meant(last, now, now)
     told = heard.partition(errand)[2]
-    tonight = now.hour >= EVENING and until - now <= SOON and not SAID_HELD.search(told)
-    if tonight and SAID_WHILE.search(told):
+    if until.date() == now.date() and SAID_WHILE.search(told):
         return listed_note()
+    tonight = now.hour >= EVENING and until - now <= SOON and not SAID_HELD.search(told)
     if SAID_READYING.search(heard) or tonight:
         return (f"いまは {now:%H:%M}。「{last}まで」は、次に来る{read(until, now)} まで。いまからの頼みなら、quiet_until には {last} と書き、"
                 "quiet_from は省く。すぐに登録する。")
