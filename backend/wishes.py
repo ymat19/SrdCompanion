@@ -749,7 +749,8 @@ def checked_note() -> str:
         return note + ("「明日は早起きだから」の「明日」は用事の日で、時刻の日ではない。次に来る時刻で、迷わず、すぐに登録する。" if errand and "1 回だけの頼み" in note and "夜の頼みなら" not in note else "")
     joined = joined_note(heard, clause, now)
     if joined and not left_out(heard, clause, joined):
-        return joined
+        # 「2 時からゲームしてて、7 時まで」に計算の文を添えると、いつから登録するかを考えて、話し始めが約 0.4 秒遅れる（2026-12-26 の再生）。
+        return listed_note() if "もう始まっていて" in joined else joined
     # 「明日の朝なんだけど、9 時から 11 時まで」
     day, part = said_when(SAID_TIME.sub("", heard))
     return (both_note(heard, day, part, now) if (day or part) and in_part(clause, part) else "") or listed_note()
