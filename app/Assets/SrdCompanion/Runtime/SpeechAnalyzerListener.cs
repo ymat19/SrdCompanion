@@ -901,7 +901,8 @@ namespace SrdCompanion
                     // 0.25 秒ごとに届くので、CompanionScreen が 5 秒ごとにまとめて出す。
                     break;
                 case "vadStart":
-                    // 同じ位置を obsVad の「開始」の行に出している。
+                case "vadBase":
+                    // 同じ位置を obsVad の行に出している。
                     break;
                 case "backchannel":
                     // 1 分に 20〜30 回届く。反応したときに、ListeningReactions がログに出す。

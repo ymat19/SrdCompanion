@@ -98,7 +98,9 @@ namespace SrdCompanion
         float analyzerWaited;
         bool inputSounded, zeroSeen;
         bool recognized, vadStarted, vadModelMissing, turned, speakerHeard;
-        // 前の turn のあとに、VAD が発話区間の開始か終わりを返したか。
+        // v6.2.1 が最後に検出したあとに、v6.3 だけが検出した回数。
+        int fineStarts;
+        // 前の turn のあとに、v6.2.1 が発話区間の開始か終わりを返したか。
         bool vadSinceTurn;
         float lastVadStartAt = float.MinValue, lastSpeechAt = float.MinValue, lastPartialAt;
         int missedVoiceLength, partials, unfinished;
@@ -154,7 +156,7 @@ namespace SrdCompanion
                     // SpeechAnalyzer は VAD と別に音声を受け取るので、turn を、VAD が発話を検出するはずだった証拠に使う。
                     // device-health.py は、「文字」も「モデル」も無い ng を、partial の回数で判断していたビルドの結果とみなす。
                     Name = "voiceDetection", GraceSeconds = 0,
-                    Detail = next => next != State.Ng ? Route : vadModelMissing ? $"{Route} モデルが無い" : $"{Route} 最後の発話は {missedVoiceLength} 文字",
+                    Detail = next => next != State.Ng ? Route : vadModelMissing ? $"{Route} モデルが無い" : $"{Route} 最後の発話は {missedVoiceLength} 文字。v6.3 は {fineStarts} 回検出した",
                     Expected = () => missedVoice.Count >= MissedVoicePoints,
                     Observed = () => Take(ref vadStarted),
                     Failed = () => vadModelMissing,
@@ -236,12 +238,17 @@ namespace SrdCompanion
                     vadModelMissing = e.text.StartsWith("ファイルが無い");
                     break;
                 case "vadStart":
-                    vadStarted = vadSinceTurn = true;
-                    missedVoice.Clear();
+                    if (e.text == "v6.3") fineStarts++;
                     if (hearing) lastVadStartAt = now;
                     break;
-                case "vadEnd":
+                // vadStart で判断しないのは、silero-vad v6.3 の開始だけでも来るため。割り込みは v6.2.1 だけで検出するので、v6.2.1 が動いて
+                // いないことを、v6.3 の結果で隠さない。
+                case "vadBase":
                     vadSinceTurn = true;
+                    if (e.text != "start") break;
+                    vadStarted = true;
+                    fineStarts = 0;
+                    missedVoice.Clear();
                     break;
                 case "obsSound":
                     if (!hearing || e.text.Contains("返答の再生と重なる")) break;
