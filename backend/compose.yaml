@@ -39,7 +39,7 @@ services:
       # 会話の transcript（Claude Code のセッション）の置き場。resume で読むので、ボリュームに置く。
       CLAUDE_CONFIG_DIR: /data/claude
       RELAY_WORKDIR: /data/workdir
-      # Web を調べる方式（relay.py の RESEARCH_MODES。Item 63）。free は、登録も費用も要らない検索を使う。
+      # Web を調べる方式（relay.py の RESEARCH_MODES。Item 63）。free は、登録も費用も要らない検索（search.py）を使う。
       RELAY_RESEARCH: free
       # Claude Code は、プロセスのローカルの日付だけ（時刻とタイムゾーンは無し）を今日の日付として Claude に渡す。
       # コンテナの既定は UTC なので、日本時間の 0〜9 時に、Claude は前日を今日として答えていた（Item 63）。
@@ -49,6 +49,33 @@ services:
         format: raw
     volumes:
       - sessions:/data
+
+  # relay の検索のツールが使う。止まっていても relay は動き、Bing の RSS で調べるので、depends_on に書かない。
+  searxng:
+    image: searxng/searxng:2026.12.25-9d6818d9a@sha256:a49d5072fcdf5a5b3e907815e65103e44a155be986a8d92d617a5f6f38b39cf2
+    restart: unless-stopped
+    logging:
+      driver: local
+    mem_limit: 300m
+    # 設定は、環境変数で渡してファイルに書く。configs やファイルのマウントでは、設定だけを変えたときに、Compose がコンテナを作り直さない。
+    # SEARXNG_SECRET が無いと起動しない。署名付きの URL に使う値で、ここでは使う機能が無いので、起動するたびに作る。
+    entrypoint:
+      - sh
+      - -c
+      - |
+        printenv SETTINGS > /etc/searxng/settings.yml
+        export SEARXNG_SECRET=$$(head -c 24 /dev/urandom | base64)
+        exec /usr/local/searxng/entrypoint.sh
+    environment:
+      SETTINGS: |
+        use_default_settings:
+          engines:
+            keep_only: [yahoo]
+        search:
+          formats: [json]
+        engines:
+          - name: yahoo
+            disabled: false
 
 volumes:
   history:

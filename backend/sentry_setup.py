@@ -27,6 +27,9 @@ def init_sentry(service: str, propagate_to: list[str]) -> str:
             # envelope が network_error として破棄された（2026-12-17 に backend-api-1 の中で実験した。300 秒までは成功した）。
             # 秒数は SDK の KEEP_ALIVE_SOCKET_OPTIONS（45 秒ごと）のまま使い、socket_options で自分では決めない。
             keep_alive=True,
+            # httpx の連携は、外向きの要求の URL を breadcrumb に残す。検索の文と、読んだページの URL が入るので、残さない。
+            # 連携ごと外すと、api から relay へのトレースのヘッダも付かなくなる。
+            before_breadcrumb=lambda crumb, hint: None if crumb.get("type") == "http" else crumb,
             # 既定は要求の本文、IP、例外の所のローカル変数、LLM の入出力まで送る。どれも会話の中身か個人の情報になる。
             data_collection={
                 "user_info": False,

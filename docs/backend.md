@@ -4,7 +4,7 @@
 
 ## 形
 
-compose で、api と relay の 2 つのサービスを動かす。どちらも同じイメージ（ghcr.io/ymat19/srdcompanion-backend）を使い、実行するコマンドだけが異なる。イメージを分けない理由は、次のとおりである。GHCR に新しいパッケージを作成すると、最初は非公開になる。そうなると、自宅のバックエンド用ホストが、認証なしで pull できなくなる。
+compose で、api、relay、searxng の 3 つのサービスを動かす。searxng は、relay の検索のツールが使うメタ検索エンジンで、公開されているイメージ（searxng/searxng）をバージョンを固定して使う（「費用のかからない検索」）。api と relay は同じイメージ（ghcr.io/ymat19/srdcompanion-backend）を使い、実行するコマンドだけが異なる。イメージを分けない理由は、次のとおりである。GHCR に新しいパッケージを作成すると、最初は非公開になる。そうなると、自宅のバックエンド用ホストが、認証なしで pull できなくなる。
 
 ```mermaid
 flowchart LR
@@ -39,7 +39,7 @@ flowchart LR
 | [backend/diary.py](../backend/diary.py)、[backend/diary.md](../backend/diary.md)、[backend/diary_check.md](../backend/diary_check.md) | 日記の生成と保存、日記を書かせるプロンプト、会話と照らすプロンプト。relay が使う（「日記」） |
 | [backend/wishes.py](../backend/wishes.py) | 自分から話すことへの利用者の頼みの保存（「自分から話すことへの頼み」） |
 | [backend/work.py](../backend/work.py)、[backend/todo_done.md](../backend/todo_done.md) | やることリストと集中した時間の保存、項目を終えたときの合図の本文（「やることリストと集中した時間」） |
-| [backend/compose.yaml](../backend/compose.yaml) | 2 サービスとボリュームの定義。ホストの deploy.sh がこれを実行する |
+| [backend/compose.yaml](../backend/compose.yaml) | 3 サービスとボリュームの定義。searxng の設定も書いている。ホストの deploy.sh がこれを実行する |
 | [backend/logging.json](../backend/logging.json) | uvicorn のログの書式。api と relay のログの各行に、タイムゾーン付きの時刻を付ける |
 | [backend/sentry_setup.py](../backend/sentry_setup.py) | api と relay が起動時に呼び出す、Sentry の Python SDK の初期化処理 |
 
@@ -279,7 +279,7 @@ API のエラーで答え直さない理由は、次のとおりである。
 
 ### Web を調べる（Item 63）
 
-relay は、Claude Code に、relay の search.py で実装した検索のツール web_search を渡す（compose.yaml の RELAY_RESEARCH=free）。web_search は、Exa と Parallel の MCP サーバーを、API キーを付けずに使う。先に Exa で調べ、上限のエラーが返るか 3 秒で応答しなければ、Parallel で調べる。両方とも使えないときだけ、Claude Code の WebSearch で調べる。この方式を採用した理由と実測値は、下の「費用のかからない検索」に書いている。RELAY_RESEARCH を websearch にすると、WebSearch だけで調べる。空にすると、Web を調べない。
+relay は、Claude Code に、relay の search.py で実装した検索のツール web_search を渡す（compose.yaml の RELAY_RESEARCH=free）。web_search は、compose のサービス searxng（メタ検索エンジンの SearXNG）を通して Yahoo（search.yahoo.com）で検索し、上位のページの本文を読んで返す。Yahoo が使えないときは、Bing の RSS で検索する。両方とも使えないときだけ、Claude Code の WebSearch で調べる。この方式を採用した理由と実測値は、下の「費用のかからない検索」に書いている。RELAY_RESEARCH を websearch にすると、WebSearch だけで調べる。空にすると、Web を調べない。
 
 アプリが調査中かを知れるよう、relay は、Claude Code がツールを使い始めたら、OpenAI の function calling と同じく、`web_research` の tool_calls で応答を終える。Claude Code の返答の generator は、閉じずに残しておく。api（server.py）は、AIAvatarKit の `llm.tool` で `web_research` を登録している。AIAvatarKit は、tool_call のイベントを /chat の SSE でアプリに送り（ChatdollKit の AIAvatarKitService.HandleToolCall で受け取れる）、`web_research` を実行して、結果を足した messages で relay に続きを求める。relay は、最後のメッセージが tool の結果なら、残しておいた返答の続きを流す。tool_call の前の文（「ちょっと調べてみるね」）は、調べ終わるのを待たずにアプリに届く。
 
@@ -409,38 +409,35 @@ C2 は、20 回とも web_search_exa を 1 回だけ使って答え、WebFetch �
 
 #### 費用のかからない検索
 
-2026-12-18 から、API キーを付けた Exa の無料枠（毎月 10 ドル）で調べていた。2026-12-25 に無料枠を使い切り、検索が 402 で失敗して、IMERIS が利用者にチャージを頼んだ。オーナーの指示（「他を手段探せ 無料の方式を考えろ」）で、費用のかからない方式を比べた。
+2026-12-18 から、Exa で検索していた。2026-12-25 に API キーの無料枠（毎月 10 ドル）を使い切り、検索が 402 で失敗して、IMERIS が利用者にチャージを頼んだ。同じ日に、キーなしの Exa と Parallel を順に使う方式に替えたが、キーなしの Exa にも 1 日約 200 回の上限があった。オーナーの指示（「exa使い物にならん。他の方式にしろ」）で、2026-12-26 に、Exa を使わない方式に替えた。
 
-2026-12-25 13:52〜14:04 JST に、ローカルで、同じ 20 問（天気、株価、為替、ニュース、スポーツなど）を relay に送った。返答が正しいかは、公式の発表などで調べた事実と照らして、別の Claude（opus）が判定した。「一部だけ」は、古い情報だと断ったうえで、いまの情報が見つからないと伝えた返答などである。どの方式でも、話し始めの中央値は 0.7〜0.9 秒だった。
+2026-12-26 17:15〜17:42 JST に、ローカルで、同じ 26 問（天気、気温、ニュース、記念日、株価、為替、価格、営業時間、競馬など）を relay に送って比べた。返答が正しいかは、気象庁や国立天文台などで調べた事実と照らして、別の Claude（opus）が判定した。「一部だけ」は、古い情報だと断ったうえで、いまの情報が見つからないと伝えた返答などである。話し始めの中央値は、どの方式も 0.71〜0.78 秒だった。
 
-| 方式 | 正しい | 一部だけ | 誤り、古い情報 | 答えられない | 話し終わり（調べた回の中央値） |
-|---|---|---|---|---|---|
-| Exa（キーなし）から Parallel（キーなし）に切り替える | 20 | 0 | 0 | 0 | 5.0 秒 |
-| Parallel から Exa に切り替える | 20 | 0 | 0 | 0 | 5.0 秒 |
-| Exa（キーなし）だけ（2 回） | 20、19 | 0 | 0 | 0、1 | 4.5、4.8 秒 |
-| Parallel（キーなし）だけ（2 回） | 20、17 | 0、2 | 0 | 0、1 | 4.6、5.1 秒 |
-| ddgs で検索し、ページを読む | 18 | 1 | 1 | 0 | 10.3 秒 |
-| SearXNG で検索し、ページを読む | 17 | 3 | 0 | 0 | 6.3 秒 |
-| Bing の RSS で検索し、ページを読む | 16 | 4 | 0 | 0 | 6.3 秒 |
-| WebSearch（2 回） | 13、12 | 7、6 | 0 | 0 | 10.5、10.2 秒 |
-| WebSearch の結果のページを読み、公開日を足す | 12 | 5 | 2 | 1 | 11.6 秒 |
-
-- WebSearch の 2 回目は、18 問だけを判定した。
-- Tavily と Firecrawl は、キーなしでは上限か利用不可のエラーを返し、比べられなかった（3 問ずつ）。
-- 上限の回数は、Exa も Parallel も文書で公表していない。Exa が公開しているソースの既定値は、1 秒 2 回、1 日 50 回だが、実際の上限とは合わない。2026-12-25 は、同じ IP アドレスから約 200 回検索したところで、Exa が 1 日の上限に達した。解除は、翌日の 9:00 JST（0:00 UTC）である。Exa には、1 秒あたりの上限もある。Parallel は、検索が集中すると約 1 分続けて上限のエラーを返したが、1 日の上限には達しなかった（100 回以上）。
-- 本番の検索は、2026-12-19〜25 で 1 日 3〜10 回、最大は 12 月 18 日の 66 回である。
-- 切り替えずに Exa だけを使うと、上限に達したときに、課金に触れる発話が 1 件あった。切り替える方式では 0 件だった。
-- 上限は IP アドレスごとなので、自宅のマシンから Exa と Parallel を使う再生は、本番と同じ上限を使う。
-
-main に入れた実装でも、同じ 20 問を送った。Exa と Parallel の両方が上限のエラーを返す状態でも、20 問を送った。
-
-| 状態 | 正しい | 一部だけ | 誤り | 答えられない | 課金に触れた発話 | 話し終わり（中央値） |
+| 方式 | 問 | 正しい | 一部だけ | 誤り、古い情報 | 答えられない | 話し終わり（中央値） |
 |---|---|---|---|---|---|---|
-| 通常 | 19 | 1 | 0 | 0 | 0 | 4.7 秒 |
-| 両方が上限（WebSearch で調べる） | 11 | 4 | 1 | 4 | 0 | 11.2 秒 |
-| 両方が応答しない（WebSearch で調べる） | 10 | 7 | 2 | 1 | 0 | 16.4 秒（最大 19.2 秒） |
+| SearXNG の yahoo で検索し、上位 4 件を 0.4 秒まで読む（採用） | 26 | 26 | 0 | 0 | 0 | 4.4 秒 |
+| SearXNG の yahoo で検索し、全件を 1 秒まで読む（4 回） | 104 | 98 | 3 | 2 | 1 | 4.4〜5.1 秒 |
+| SearXNG の yahoo の抜粋だけを使う（2 回） | 52 | 49 | 3 | 0 | 0 | 3.9、4.3 秒 |
+| SearXNG の google cse で検索し、ページを読む | 13 | 13 | 0 | 0 | 0 | 4.1 秒 |
+| Bing の RSS で検索し、ページを読む（2 回） | 52 | 39 | 12 | 0 | 1 | 4.4、4.9 秒 |
+| ddgs で検索し、ページを読む | 13 | 13 | 0 | 0 | 0 | 8.3 秒 |
+| WebSearch | 26 | 15 | 7 | 2 | 2 | 8.9 秒 |
 
-検索の質問の文は、Exa と、Exa が使えないときは Parallel に送られる。
+- Exa は、上限があるので呼ばず、応答の速さ（0.44 秒）だけを再現した。同じ質問で、話し終わりの中央値は 3.5 秒と 3.6 秒だった。採用した方式は、これより約 0.8 秒遅い。前の日に本物の Exa で計測した値は、別の質問で 4.2〜4.7 秒である。
+- google cse は、約 35 回検索したところで Google に「通常と異なるトラフィック」として拒否され、3 分空けても続いた。そのため、残りの 13 問は計測していない。
+- Yahoo は、約 30 分で約 300 回検索しても、拒否されなかった。SearXNG のタイムアウトが 1 回あった。上限の回数は公表されていない。本番の検索は 1 日 3〜10 回、最大は 12 月 18 日の 66 回である。
+- 抜粋だけを使うと、天気や金の価格のように、数値が抜粋に無い質問で細部が欠けた。WebFetch で読み直した回は 10 秒前後かかった。
+- Yahoo の検索ページも Bing の RSS も、API として公開されたものではない。相手の変更や拒否で、予告なく止まることがある。
+
+main に入れた実装で、提供元が止まったときの動作を確認した。
+
+| 状態 | 問 | 話し始め | 話し終わり |
+|---|---|---|---|
+| 通常 | 8 | 0.7 秒 | 中央値 4.2 秒 |
+| SearXNG が応答しない（Bing の RSS で調べる） | 8 | 0.7 秒 | 中央値 7.2 秒（最大 20.7 秒） |
+| SearXNG と Bing の両方が応答しない（WebSearch で調べる） | 4 | 0.7 秒 | 14.2〜21.2 秒 |
+
+検索の質問の文は、Yahoo と、Yahoo が使えないときは Bing に送られる。読むページのサイトには、質問の文は送られない。
 
 #### 調べる時間の上限
 
@@ -621,7 +618,7 @@ api の `GET /health` は、認証なしで呼び出せ、起動時の確認結�
 
 docker の既定のドライバ json-file は、ログをローテーションしないため、ホストのディスクを消費し続ける。そこで、Docker の推奨に従って local にしている。
 
-Sentry の Python SDK（sentry-sdk 3.1.0）は、既定では、要求の本文、要求元の IP、例外が発生した箇所のローカル変数、LLM の入出力まで送信する。どれも会話の内容か個人情報に当たるため、sentry_setup.py の data_collection で送信しないようにしている。ヘッダーは、名前に auth や token を含むもの（Authorization など）を、SDK が `[Filtered]` に置き換える。アクセスログ（uvicorn.access）の行には要求元の IP が含まれるため、Sentry のログにも、イベントのブレッドクラム（breadcrumb）にも含めない。AIAvatarKit は、会話の文を INFO のログに出力する。ただし、そのロガーはルートロガーの WARNING に従うため、INFO は出力されず、Sentry にも送信されない。ルートロガーのレベルを INFO に変更すると、会話が Sentry に送信される。例外が 1 つある。aiavatar 0.9.2 の LLMService.remove_control_tags（sts/llm/base.py）は、返答の文に `<face`、`<animation`、`<language` などで始まり `>` で閉じない部分があると、その部分を WARNING で出力する（「Incomplete control tag omitted from voice text」）。この行は docker のログと Sentry のログに出る。character.md が指示するタグは `[face:名前]` の書式なので、この行が出るのは、Claude が `<face` などの書式で書いた場合だけである。
+Sentry の Python SDK（sentry-sdk 3.1.0）は、既定では、要求の本文、要求元の IP、例外が発生した箇所のローカル変数、LLM の入出力まで送信する。どれも会話の内容か個人情報に当たるため、sentry_setup.py の data_collection で送信しないようにしている。ヘッダーは、名前に auth や token を含むもの（Authorization など）を、SDK が `[Filtered]` に置き換える。アクセスログ（uvicorn.access）の行には要求元の IP が含まれるため、Sentry のログにも、イベントのブレッドクラム（breadcrumb）にも含めない。外向きの HTTP の要求も、URL に検索の質問の文が入るため、ブレッドクラムに含めない。AIAvatarKit は、会話の文を INFO のログに出力する。ただし、そのロガーはルートロガーの WARNING に従うため、INFO は出力されず、Sentry にも送信されない。ルートロガーのレベルを INFO に変更すると、会話が Sentry に送信される。例外が 1 つある。aiavatar 0.9.2 の LLMService.remove_control_tags（sts/llm/base.py）は、返答の文に `<face`、`<animation`、`<language` などで始まり `>` で閉じない部分があると、その部分を WARNING で出力する（「Incomplete control tag omitted from voice text」）。この行は docker のログと Sentry のログに出る。character.md が指示するタグは `[face:名前]` の書式なので、この行が出るのは、Claude が `<face` などの書式で書いた場合だけである。
 
 sentry_setup.py は、sentry_sdk.init に keep_alive=True を渡している（Item 40）。SDK は、Sentry への HTTPS 接続を再利用する。既定のままでは、無通信が 360 秒以上続いた接続を再利用した送信が、応答の無いまま 30 秒（HttpTransport.TIMEOUT）でタイムアウトした。SDK はこの envelope を network_error として破棄する（Sentry の stats_v2 で、client_discard の reason が network_error になる）。2026-12-17 に backend-api-1 の中で ingest への接続を実験した。keep_alive なしでは 300 秒までの無通信は成功し、360 秒以上は失敗した。keep_alive ありでは 420 秒と 620 秒も成功した。keep_alive=True にすると、SDK は KEEP_ALIVE_SOCKET_OPTIONS の値（TCP_KEEPIDLE 45 秒、TCP_KEEPINTVL 10 秒、TCP_KEEPCNT 6）をソケットに設定し、無通信の間も 45 秒ごとに TCP keepalive のプローブを送る。値は SDK の既定のまま使い、socket_options で指定しない。効くのは api と relay から Sentry への接続だけで、relay、Aniwaffle、Claude への接続は変わらない。
 
