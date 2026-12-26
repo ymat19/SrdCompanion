@@ -2093,9 +2093,6 @@ namespace SrdCompanion.Editor
                 AssetDatabase.CreateAsset(mesh, $"{GeneratedDirectory}/Dance{name}.asset");
                 return mesh;
             }
-            // 半透明の面は、範囲の中心がカメラから遠い順に描かれる。画面の外まで延ばした面の範囲を、画面に入る分の中心のまわりに取り、
-            // 壁、光の筋、紙吹雪の順を保つ。
-            Bounds SortedAt(Vector3 center, Bounds all) => new Bounds(center, 2f * Vector3.Max(all.max - center, center - all.min));
             Material Glow(string name, Color color, Texture texture = null)
             {
                 var material = new Material(Shader.Find("Sprites/Default")) { color = color, mainTexture = texture };
@@ -2149,7 +2146,7 @@ namespace SrdCompanion.Editor
             {
                 var v = row * 2f - 1f;
                 return (new Vector3((u - 0.5f) * Mathf.Lerp(0.10f, 1.0f, v), -BeamLength * v, 0f), Mathf.Pow(Mathf.Sin(Mathf.PI * u), 2f) * Mathf.Pow(1f - Mathf.Max(v, 0f), 0.7f));
-            }, mesh => mesh.bounds = SortedAt(new Vector3(0f, -BeamLength / 2f, 0f), mesh.bounds));
+            });
             var beams = new[] { (x: -0.75f, z: -0.70f, tilt: 20f, color: new Color(0.35f, 0.75f, 1f, 0.55f)), (x: 0.75f, z: -0.72f, tilt: -20f, color: new Color(0.45f, 0.6f, 1f, 0.55f)), (x: 0f, z: -0.68f, tilt: 0f, color: new Color(0.75f, 0.9f, 1f, 0.35f)) }.Select((b, i) =>
                 Add($"DanceBeam{i}", beamMesh, Glow($"Beam{i}", b.color), new Vector3(b.x, 2.6f, b.z), Quaternion.Euler(0f, 0f, b.tilt), Vector3.one)).ToArray();
             var pool = Add("DancePool", Soft("Pool", 48, 8, (u, v) => (Quaternion.AngleAxis(u * 360f, Vector3.up) * Vector3.forward * (0.75f * v), Mathf.Pow(1f - v, 1.2f))), Glow("Pool", new Color(0.5f, 0.75f, 1f, 0.55f)), new Vector3(0f, 0.0145f, 0f), Quaternion.identity, Vector3.one);
@@ -2168,7 +2165,10 @@ namespace SrdCompanion.Editor
             {
                 mesh.SetUVs(0, mesh.vertices.Select(p => new Vector2(p.x, p.y) / DotPitch).ToArray());
                 mesh.SetColors(mesh.vertices.Select(p => WallColor(p.x / WallWidth, p.y / height)).ToArray());
-                mesh.bounds = SortedAt(new Vector3(0f, WallHeight / 2f, 0f), mesh.bounds);
+                // 半透明の面は、範囲の中心がカメラから遠い順に描かれる。画面の外まで延ばした壁の範囲を、画面に入る分の中心のまわりに取り、
+                // 壁、紙吹雪の順を保つ。
+                var center = new Vector3(0f, WallHeight / 2f, 0f);
+                mesh.bounds = new Bounds(center, 2f * Vector3.Max(mesh.bounds.max - center, center - mesh.bounds.min));
             });
             var wallMesh = WallMesh("Wall", WallHeight);
             var panel = Glow("Wall", Color.white, Dots());
@@ -2236,8 +2236,12 @@ namespace SrdCompanion.Editor
                 for (var i = 0; i < values.Length; i++) property.GetArrayElementAtIndex(i).animationCurveValue = values[i];
             }
             SetCurves("mouthCurves", curves);
-            SetCurves("travelCurves", DanceTravel.Solve(motion, humanScale, danceTracks, false));
-            SetCurves("wideTravelCurves", DanceTravel.Solve(motion, humanScale, danceTracks, true));
+            SetCurves("travelCurves", DanceTravel.Solve(motion, humanScale, danceTracks, false).travel);
+            var wide = DanceTravel.Solve(motion, humanScale, danceTracks, true);
+            SetCurves("wideTravelCurves", wide.travel);
+            var pulls = serialized.FindProperty("widePulls");
+            pulls.arraySize = wide.pulls.Length;
+            for (var i = 0; i < wide.pulls.Length; i++) pulls.GetArrayElementAtIndex(i).vector2Value = wide.pulls[i];
             serialized.ApplyModifiedPropertiesWithoutUndo();
             Debug.Log($"[SceneBuilder] 踊る曲 {clips.Length} 個、モーション {lipSync.length:F1} 秒分の口の動き");
         }

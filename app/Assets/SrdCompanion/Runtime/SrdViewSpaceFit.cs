@@ -42,8 +42,8 @@ namespace SrdCompanion
         const float Headroom = 0.1f;
         // CinemachineGroupFraming の `public float Damping = 2f;`（Tooltip "How aggressively the camera tries to frame the group."）。
         const float Damping = 2f;
-        // 踊り始める前の、立つ構図へ動く時間。踊りは構図が止まってから始めるので（Settled）、待つ時間を短くする。
-        const float DanceDamping = 1f;
+        // 踊り始める前の、立つ構図へ動く時間と、踊る間に引く時間。踊りは構図が止まってから始めるので（Settled）、待つ時間を短くする。
+        public const float DanceDamping = 1f;
         // 構図が目標に着いたとみなす差（m と、倍率の比）。
         const float SettledDistance = 0.001f;
         // 端末の画面のカメラの描く範囲の手前と奥（世界の m。倍率が 1 のとき）。箱の中だけを描くので、Unity の Camera の既定値
@@ -509,7 +509,7 @@ namespace SrdCompanion
             var whole = auto;
             auto = Framing(index);
             // 利用者がズームアウトを重ねても、部屋を用意してある範囲（MinZoom）より引かない。
-            if (routine.PerformingWide) auto = PullBack(auto, Mathf.Max(AvatarDance.WideZoom, MinZoom / zoom), centerZ, nearestZ);
+            if (routine.PerformingWide) auto = PullBack(auto, Mathf.Max(routine.PerformingShare, MinZoom / zoom), centerZ, nearestZ);
             // 回している間は、回した角度に応じて、全身の構図へ線形に近づける（設計書 item91 の 6.2）。寄った構図は、頭が上の辺の近くにあり、
             // 見下ろす角度が浅いので、回すと体の手前の部分が頭を隠した。t は 0 から連続して増えるので、回し始めに構図は跳ばない。
             // 45 度で全身の構図になる。45 度は試作で決めた値で、出典の数値は無い。全身の構図の方が寄っているときは、自動の構図のまま。
@@ -1151,8 +1151,8 @@ namespace SrdCompanion
             NotifyViewModified(before);
         }
 
-        // 見る人の位置（世界の座標）。
-        public Vector3 Eye => watcher.position;
+        // 構図の中心（箱の底）から、見る人の目へのベクトル（世界の座標）。視点の操作と構図が止まっている間は変わらない。
+        public Vector3 EyeFromCenter => watcher.position - target.position;
 
         public float Zoom
         {

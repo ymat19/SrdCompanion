@@ -85,6 +85,8 @@ namespace SrdCompanion
         const string WideKey = "SrdCompanion.DanceWide";
         // 引いた構図の、立つ構図に対する大きさ。ELF-MN1 の画面の幅に、最も広げた両手が収まる上限は 0.646 倍である。
         public const float WideZoom = 0.64f;
+        // 引いた構図で、両足を付けたまま腕を左右に大きく振る間（widePulls）の大きさ。この大きさなら、体をほとんど滑らせずに手が収まる。
+        const float PulledZoom = 0.54f;
 
         // 踊りをやめる言葉。「仕事をやめて」「電車が止まって」のように、別の物事をやめる話では止めないよう、前に来る言葉を限る。
         // 一致しない言い方では、返答のタグ（dance_stop）で止まる。
@@ -134,6 +136,8 @@ namespace SrdCompanion
         [SerializeField] AnimationCurve[] travelCurves;
         // 同じ値の、引いた構図の分。
         [SerializeField] AnimationCurve[] wideTravelCurves;
+        // 引いた構図で、カメラをさらに引く間。モーションの時刻の、始まりと終わり（SceneBuilder の DanceTravel）。
+        [SerializeField] Vector2[] widePulls;
         [SerializeField] AmbientAudio ambience;
         [SerializeField] AvatarActivity activity;
         [SerializeField] SrdViewSpaceFit fit;
@@ -160,6 +164,7 @@ namespace SrdCompanion
         Song playing;
         // 曲の時刻（秒）。始まる前は負。
         float time;
+        float motionTime;
         float weight;
         bool stopping;
         bool wide;
@@ -196,6 +201,9 @@ namespace SrdCompanion
         }
         // 引いた構図で映す間。
         public bool Wide => wide && Moving && Active;
+        // 引いた構図の、いまの大きさ。
+        public float WideShare => WideZoomAt(widePulls, motionTime);
+        public static float WideZoomAt(Vector2[] pulls, float at) => Array.Exists(pulls, p => at >= p.x && at < p.y) ? PulledZoom : WideZoom;
         public Song Current => requested ?? playing;
         public IEnumerable<string> Tags => songs.Select(s => s.tag).Append(StopTag);
 
@@ -360,7 +368,7 @@ namespace SrdCompanion
             Place(0, section, blend);
             Place(1, playing.sections[Mathf.Max(0, index - 1)], 1f - blend);
             output.SetWeight(Mathf.SmoothStep(0f, 1f, weight));
-            var at = MotionTime(section);
+            var at = motionTime = MotionTime(section);
             // 返答の声が鳴り始めてから返答が終わるまでは、文の間も、返答の口の形だけにする。
             replying = speechController.AudioSource.isPlaying || replying && Speaking;
             UpdateFace();

@@ -11,6 +11,10 @@ namespace SrdCompanion
         // 光の筋を振る角度（度）と、1 往復の秒。
         const float SwayDegrees = 9f;
         const float SwaySeconds = 6f;
+        // 見る人の目が、構図の中心からこの長さ（m）より前に無ければ、壁を消す。目と壁の面の距離で決めないのは、回した視点が踊る顔を追って
+        // 前後に最大 0.75 m 動き、面の近くで止めたときに、壁が点いたり消えたりするためである。
+        const float WallHideReach = 0.1f;
+        const float WallFadeSeconds = 0.4f;
         // 引いた構図で、光の帯、光の筋、紙吹雪を上へ広げる倍率。
         public const float WideHeight = 1.35f;
         static readonly int ColorId = Shader.PropertyToID("_Color");
@@ -38,6 +42,7 @@ namespace SrdCompanion
         bool wide;
         MaterialPropertyBlock block;
         float level;
+        float wallLevel = 1f;
         bool on;
 
         // AvatarBootstrap.AvatarReady から受ける。
@@ -65,6 +70,17 @@ namespace SrdCompanion
             confetti.transform.localPosition = new Vector3(at.x, confettiHeight * height, at.z);
         }
 
+        // 半透明の面は、範囲の中心が目から遠い順に描かれる。筋のメッシュの範囲のままだと、筋の揺れ、左右の目の位置、回した角度によって、
+        // 壁が筋を後から覆い、筋が消える。筋の範囲を、壁の範囲の真正面に置くと、壁より前にあるどの目からも、筋の方が近くなる。
+        // sortingOrder で順を決めないのは、筋より手前の紙吹雪とアバターの半透明の部分まで、筋が覆うためである。
+        void SortBeams()
+        {
+            var bounds = wallRenderer.bounds;
+            var front = wall.transform.forward;
+            foreach (var beam in beams)
+                beam.GetComponent<Renderer>().bounds = new Bounds(bounds.center + front * Vector3.Dot(beam.position - wall.transform.position, front), bounds.size);
+        }
+
         void LateUpdate()
         {
             if (avatar == null) return;
@@ -77,6 +93,7 @@ namespace SrdCompanion
                 {
                     transform.SetPositionAndRotation(avatar.position, avatar.rotation);
                     parts.SetActive(true);
+                    SortBeams();
                 }
             }
             if (!parts.activeSelf) return;
@@ -91,13 +108,14 @@ namespace SrdCompanion
             // enabled は、部屋の側が切り替えることがあるので使わない。
             foreach (var renderer in covered) renderer.forceRenderingOff = level > 0.5f;
             // 後ろへ回した視点では、壁がアバターを隠す。
-            wallRenderer.forceRenderingOff = wall.transform.InverseTransformPoint(fit.Eye).z < 0f;
+            wallLevel = Mathf.MoveTowards(wallLevel, Vector3.Dot(fit.EyeFromCenter, wall.transform.forward) > WallHideReach ? 1f : 0f, Time.deltaTime / WallFadeSeconds);
+            wallRenderer.forceRenderingOff = wallLevel <= 0f;
             var emission = confetti.emission;
             emission.enabled = on && dance.Celebrating;
             for (var i = 0; i < glows.Length; i++)
             {
                 var color = glowColors[i];
-                color.a *= level;
+                color.a *= glows[i] == wallRenderer ? level * wallLevel : level;
                 glows[i].GetPropertyBlock(block);
                 block.SetColor(ColorId, color);
                 glows[i].SetPropertyBlock(block);

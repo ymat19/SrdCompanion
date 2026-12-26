@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using UnityEditor;
 using UnityEngine;
@@ -42,6 +43,11 @@ namespace SrdCompanion.Editor
         // PanelWidth は、画面の面での幅の、足元での幅に対する割合。
         const float EyeShift = 0.0911f;
         const float PanelWidth = 0.93f;
+        // 引いた構図でも、両足を床に付けたまま、広げた腕を左右に振る場面では、手を画面に収めるために、体ごとこの幅（m）より大きく滑ることがある。
+        // その間だけ、カメラをさらに引く（AvatarDance.PulledZoom）。曲の全体で引くと、アバターが 16% 小さくなる。
+        const float PullSlide = 0.05f;
+        // カメラは DanceDamping で遅れて動くので、この秒だけ早く引き始める。
+        const float PullLead = 1.5f;
         // 前後は、体を立つ位置からこの幅に収める。
         const float HalfDepth = 0.12f;
         // 足がこれより前へ出ると、画面の下の端で切れる。
@@ -81,13 +87,12 @@ namespace SrdCompanion.Editor
 
         static int Count(AnimationClip motion) => Mathf.CeilToInt(motion.length * Rate) + 1;
 
-        // 引く量（Humanoid の体の座標）の、X と Z の曲線。
-        public static AnimationCurve[] Solve(AnimationClip motion, float humanScale, Vector3[][] tracks, bool wide)
+        // 引く量（Humanoid の体の座標）の、X と Z の曲線と、カメラをさらに引く間（モーションの時刻の、始まりと終わり）。
+        public static (AnimationCurve[] travel, Vector2[] pulls) Solve(AnimationClip motion, float humanScale, Vector3[][] tracks, bool wide)
         {
-            // 引くと、目までの距離が延びるので、1 m ごとに狭くなる割合は小さくなる。
-            var zoom = wide ? AvatarDance.WideZoom : 1f;
-            var (halfWidth, shrinkPerHeight, shrinkPerDepth) = (HalfWidth / zoom, ShrinkPerHeight * zoom, ShrinkPerDepth * zoom);
             var count = Count(motion);
+            // フレームごとの、立つ構図に対する大きさ。
+            var zoom = Enumerable.Repeat(wide ? AvatarDance.WideZoom : 1f, count).ToArray();
             float[] Curve(string name)
             {
                 var curve = AnimationUtility.GetEditorCurve(motion, EditorCurveBinding.FloatCurve("", typeof(Animator), name))
@@ -117,23 +122,55 @@ namespace SrdCompanion.Editor
                 Debug.Log($"[DanceTravel] {(wide ? "引いた構図" : "いまの大きさ")} {"xyz"[axis]}: 足の滑り 元のモーション {before:F2} m、引いたあと {Slide(feet, contacts, axis, i => offset[i]):F2} m、引く量 {offset.Min():F2}〜{offset.Max():F2} m");
                 return offset;
             }
-            // 画面に映る幅の、足元での幅に対する割合。
-            float Share(int b, int i, double back) => 1f - shrinkPerHeight * tracks[b][i].y - shrinkPerDepth * (tracks[b][i].z + (float)back);
-            float EyeMargin(float share) => wide ? EyeShift * Mathf.Abs(share - PanelWidth) / new Vector2(shrinkPerHeight, shrinkPerDepth).magnitude : 0f;
+            // 画面に映る幅の、足元での幅に対する割合。引くと、目までの距離が延びるので、1 m ごとに狭くなる割合は小さくなる。
+            float Share(int b, int i, double back) => 1f - zoom[i] * (ShrinkPerHeight * tracks[b][i].y + ShrinkPerDepth * (tracks[b][i].z + (float)back));
+            float EyeMargin(float share, int i) => wide ? EyeShift * Mathf.Abs(share - PanelWidth) / (new Vector2(ShrinkPerHeight, ShrinkPerDepth).magnitude * zoom[i]) : 0f;
             // 点の表面が画面の端に付く、横の位置。
-            float Edge(int b, int i, double back) => halfWidth * Share(b, i, back) - Points[b].radius - EyeMargin(Share(b, i, back));
+            float Edge(int b, int i, double back) => HalfWidth / zoom[i] * Share(b, i, back) - Points[b].radius - EyeMargin(Share(b, i, back), i);
             var all = Enumerable.Range(0, wide ? Points.Length : Points.Length - HandPoints).ToArray();
             // 横の位置をどこに寄せても体が画面の幅に収まらないフレームは、足りない幅の分だけ後ろへ下げる。
-            float Retreat(int i) => Mathf.Max(0f, all.Max(b => -Edge(b, i, 0) - tracks[b][i].x) - all.Min(b => Edge(b, i, 0) - tracks[b][i].x)) / (2f * halfWidth * shrinkPerDepth);
-            var retreats = Enumerable.Range(0, count).Select(Retreat).ToArray();
-            var z = Along(2, new (Vector3[], Func<int, float>, Func<int, float>, float)[]
+            float Retreat(int i) => Mathf.Max(0f, all.Max(b => -Edge(b, i, 0) - tracks[b][i].x) - all.Min(b => Edge(b, i, 0) - tracks[b][i].x)) / (2f * HalfWidth * ShrinkPerDepth);
+            double[] Depth()
             {
-                (body, _ => -HalfDepth, _ => HalfDepth, FrameWeight),
-                (body, _ => float.NegativeInfinity, i => retreats[i] > 0f ? body[i].z - retreats[i] : float.PositiveInfinity, EdgeWeight),
-                (feet[0], _ => float.NegativeInfinity, _ => FootFront, EdgeWeight), (feet[1], _ => float.NegativeInfinity, _ => FootFront, EdgeWeight),
-            });
+                var retreats = Enumerable.Range(0, count).Select(Retreat).ToArray();
+                return Along(2, new (Vector3[], Func<int, float>, Func<int, float>, float)[]
+                {
+                    (body, _ => -HalfDepth, _ => HalfDepth, FrameWeight),
+                    (body, _ => float.NegativeInfinity, i => retreats[i] > 0f ? body[i].z - retreats[i] : float.PositiveInfinity, EdgeWeight),
+                    (feet[0], _ => float.NegativeInfinity, _ => FootFront, EdgeWeight), (feet[1], _ => float.NegativeInfinity, _ => FootFront, EdgeWeight),
+                });
+            }
+            // 両足が付いている間に、体を画面に収めるために足が滑る幅の下限が、PullSlide を超える間。
+            IEnumerable<Vector2> Pulls(double[] back)
+            {
+                for (var (i, from) = (0, 0); i <= count; i++)
+                {
+                    if (i < count && contacts[0][i] && contacts[1][i]) continue;
+                    if (i > from)
+                    {
+                        var span = Enumerable.Range(from, i - from).ToArray();
+                        float Foot(int k) => (feet[0][k].x + feet[1][k].x) / 2f;
+                        var slide = span.Max(k => all.Max(b => -Edge(b, k, back[k]) - tracks[b][k].x) + Foot(k)) - span.Min(k => all.Min(b => Edge(b, k, back[k]) - tracks[b][k].x) + Foot(k));
+                        if (slide > PullSlide) yield return new Vector2(from / Rate - PullLead, i / Rate);
+                    }
+                    from = i + 1;
+                }
+            }
+            var z = Depth();
+            var pulls = wide ? Pulls(z).ToArray() : Array.Empty<Vector2>();
+            if (pulls.Length > 0)
+            {
+                Debug.Log($"[DanceTravel] カメラをさらに引く間（秒）: {string.Join("、", pulls.Select(p => $"{p.x:F2}〜{p.y:F2}"))}");
+                var (scale, velocity) = (1f / zoom[0], 0f);
+                for (var i = 0; i < count; i++)
+                {
+                    scale = Mathf.SmoothDamp(scale, 1f / AvatarDance.WideZoomAt(pulls, i / Rate), ref velocity, SrdViewSpaceFit.DanceDamping, float.PositiveInfinity, 1f / Rate);
+                    zoom[i] = 1f / scale;
+                }
+                z = Depth();
+            }
             var x = Along(0, all.Select(b => (tracks[b], (Func<int, float>)(i => -Edge(b, i, z[i])), (Func<int, float>)(i => Edge(b, i, z[i])), EdgeWeight)).ToArray());
-            return new[] { ToCurve(x, humanScale), ToCurve(z, humanScale) };
+            return (new[] { ToCurve(x, humanScale), ToCurve(z, humanScale) }, pulls);
         }
 
         static AnimationCurve ToCurve(double[] offset, float humanScale)
