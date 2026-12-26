@@ -577,7 +577,7 @@ def request_clause(heard: str) -> str:
 
 def in_words(note: str) -> str:
     """note から、発言の言葉ではない日を除いたもの。「「9時」に「明日」は付いていない」と、計算の結果の「明日の 21:00」は、発言の「明日」を使ったことにならない。"""
-    return re.sub(r"「[^」]*」に「.*?付いていない。|(?:今日|明日|あさって|\d+月\d+日)の \d\d:\d\d", "", note)
+    return re.sub(r"「[^」]*」に「.*?付いていない。|「[^」]*」は用事の日で、時刻の日ではない。|(?:今日|明日|あさって|\d+月\d+日)の \d\d:\d\d", "", note)
 
 
 def left_out(heard: str, clause: str, note: str) -> bool:
@@ -925,8 +925,13 @@ def computed_note() -> str:
         # 「9 時まで寝かせて」の 9 時は、起きる時刻である。昼寝のこともあるので、朝とは決めない。
         return (f"いまは {now:%H:%M}。quiet_until に {word} と書くと、次に来る今日の {at:%H:%M} まで、朝の{word} と書くと、次の朝まで登録される。"
                 f"利用者がいまから寝て、朝のその時刻に起きる頼みのときだけ、朝の{word} と書く。quiet_from は省く。")
-    text = f"いまは {now:%H:%M}。利用者の言う「{word}まで」は、いまから、次に来る{'今日' if at.date() == now.date() else '明日'}の {at:%H:%M} まで。quiet_until には {word} と書き、quiet_from は省く。"
-    if other := SAID_OTHER_DAY.search(heard):
+    other = SAID_OTHER_DAY.search(heard)
+    # 曜日の用事では、曜日が付いていないと書くと、曜日のことかを考えて、「おはよう」のあとの話し始めが約 1 秒遅れる（2026-12-27 の再生）。
+    weekday = other and "曜" in other[0]
+    text = f"いまは {now:%H:%M}。{'' if weekday else '利用者の言う'}「{word}まで」は、いまから、次に来る{'今日' if at.date() == now.date() else '明日'}の {at:%H:%M} まで。quiet_until には {word} と書き、quiet_from は省く。"
+    if weekday:
+        text += f"「{other[0]}」は用事の日で、時刻の日ではない。迷わず、すぐに登録する。"
+    elif other:
         text += f"「{word}」に「{other[0]}」や「朝」は付いていない。"
     if SAID_SLEEP.search(heard) and word[0].isdigit() and not nap:
         text += f"朝まで寝る頼みなら、朝の{word} と書く。"
