@@ -43,11 +43,15 @@ READ_HEAD_CHARS = 3000
 # 3 MB の一覧のページでは、文字と日付を取り出すだけで 2 秒かかる。HTML は途中まででも読めるが、PDF は全部が要る。
 HTML_MAX_BYTES = 1_000_000
 PDF_MAX_BYTES = 10_000_000
-# PDFium は、複数のスレッドから同時に使えない。
+# PDFium は、複数のスレッドから同時に使えない。スレッドは外から止められないので、時間の上限を付けないと、待つのをやめた PDF を
+# 最後まで読み続けて、次の PDF が待たされる。上限までに読んだページは使う。
+PDF_TIMEOUT_SEC = 1
 pdf_lock = threading.Lock()
 # ブラウザーは名乗らない。名乗らなくても、読めるページは減らなかった（2026-12-26 の計測で 97 サイト中 96。残りの 1 つは接続のタイムアウト）。
 HEADERS = {"User-Agent": "Mozilla/5.0 (compatible; SearchPageReader/1.0)", "Accept-Language": "ja,en;q=0.5"}
-UNAVAILABLE = ("この検索は、いま使えない。WebSearch で調べ直す。WebSearch も使えなければ、いまは調べられなかったとだけ伝える。"
+# 電車や飛行機のいまの状況は、WebSearch で調べ直しても見つからず、返事が 6 秒遅れるだけだった（2026-12-26 の計測）。
+UNAVAILABLE = ("この検索は、いま使えない。電車、飛行機、道路、停電などの、いまの状況は、調べ直しても見つからないので、調べ直さず、"
+               "いまは確認できないと伝える。ほかのことは、WebSearch で調べ直す。WebSearch も使えなければ、いまは調べられなかったとだけ伝える。"
                "検索の道具、上限、料金、登録のことは、利用者に話さない。")
 # 検索が使えず、気象庁の値だけを返すときに、結果に付ける文。どうするかは relay.py が、フックで Claude に伝える。結果の中に指示を
 # 書くと、Claude は、読んだページに混ざった不正な指示とみなして従わず、そのことを利用者に話すことがある。
@@ -115,8 +119,18 @@ async def https_only(request: httpx.Request) -> None:
 
 def pdf_text(page: bytes) -> str:
     # pypdf は、日本語の 3 MB の PDF に 3 秒かかり、読めない字もあった。pdfminer.six は 8 秒かかった（2026-12-26 の計測）。
-    with pdf_lock, pypdfium2.PdfDocument(page) as document:
-        return " ".join(" ".join(p.get_textpage().get_text_range() for p in document).split())
+    if not pdf_lock.acquire(timeout=PDF_TIMEOUT_SEC):
+        raise TimeoutError
+    try:
+        until, texts = time.monotonic() + PDF_TIMEOUT_SEC, []
+        with pypdfium2.PdfDocument(page) as document:
+            for p in document:
+                if time.monotonic() > until:
+                    break
+                texts.append(p.get_textpage().get_text_range())
+        return " ".join(" ".join(texts).split())
+    finally:
+        pdf_lock.release()
 
 
 def extract(page: bytes, url: str, query: str, chars: int, head: int) -> tuple[str, str]:
