@@ -74,8 +74,12 @@ async def connects(aside):
             if time.monotonic() > until:
                 raise RuntimeError(f"ツールの MCP サーバーにつながらない（{servers}）")
             await asyncio.sleep(0.2)
-        if "API_TIMEOUT_MS" not in client.options.env:
-            raise RuntimeError("応答が来ない要求を送り直す設定が無い")
+        # API_TIMEOUT_MS は毎回の要求を打ち切るので、Claude の応答が遅いだけで返答できなくなる。
+        env = client.options.env
+        if env.get("CLAUDE_STREAM_FIRST_BYTE_TIMEOUT_MS") != "10000" or "API_TIMEOUT_MS" in env:
+            raise RuntimeError(f"応答が来ない要求を送り直す設定が違う（{env}）")
+        if int(Path("/proc/sys/net/ipv4/tcp_retries2").read_text()) > 4:
+            raise RuntimeError("通らない接続を切る設定（tcp_retries2）が無い")
     finally:
         await client.disconnect()
 

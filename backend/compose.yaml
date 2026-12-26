@@ -44,6 +44,10 @@ services:
       # Claude Code は、プロセスのローカルの日付だけ（時刻とタイムゾーンは無し）を今日の日付として Claude に渡す。
       # コンテナの既定は UTC なので、日本時間の 0〜9 時に、Claude は前日を今日として答えていた（Item 63）。
       TZ: Asia/Tokyo
+    # 相手から ACK が返らない接続を、約 6 秒で切る。既定の 15 では 15 分以上切れず、その間、Claude Code が要求を送り続ける。
+    # 時間の上限では、通らない接続と、Claude の応答が遅いだけの接続を区別できない。3 にすると、4 秒の途切れでも切れて、返答が遅れた。
+    sysctls:
+      net.ipv4.tcp_retries2: 4
     env_file:
       - path: ${SECRETS_DIR:?}/relay.env
         format: raw

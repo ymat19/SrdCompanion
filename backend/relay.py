@@ -248,10 +248,10 @@ def conversation_options(aside: bool) -> dict:
     options = {k: v for k, v in RESEARCH_OPTIONS.items() if k != "max_turns"}
     if search.TOOL in options.get("allowed_tools", []):
         options["mcp_servers"] = {search.SERVER_NAME: search.server(ASIDE_SEARCH_RESULTS, ASIDE_RESULT_CHARS) if aside else search.server()}
-    # 要求を送った接続が途中で通らなくなると、Claude Code は既定で 70 秒以上待つので、アプリが先に打ち切る。送り直しても、残っている
-    # 別の接続で送り、また応答が来ないことがある。応答の開始だけの期限（CLAUDE_STREAM_FIRST_BYTE_TIMEOUT_MS）は、10 秒より短くできず、
-    # 送り直した要求には付かないので、返答が 45 秒待っても来なかった。API_TIMEOUT_MS は、送り直した要求にも毎回付く（2026-12-27 の計測）。
-    options["env"] = {**options.get("env", {}), "API_TIMEOUT_MS": "6000"}
+    # 要求が届いたあとで接続が通らなくなると、Claude Code は既定で 70 秒以上待つので、アプリが先に打ち切る。10 秒で 1 回だけ送り直す。
+    # 毎回の要求に付く API_TIMEOUT_MS は使わない。6 秒にすると、応答が毎回 7 秒遅いだけで、送り直しを繰り返して返答できなかった
+    # （2026-12-27 の計測）。送り直した要求を古い接続で送った場合は、compose.yaml の tcp_retries2 で切れる。
+    options["env"] = {**options.get("env", {}), "CLAUDE_STREAM_FIRST_BYTE_TIMEOUT_MS": "10000"}
     if aside:
         # Sonnet 5.5 以降は thinking を無効にできず（Claude Code の文書の「Where you can't turn thinking off」）、話し始めが
         # 1 秒ほど遅れる。減らすには effort を下げる。
