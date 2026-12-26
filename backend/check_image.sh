@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # イメージが動くことを、デプロイの前に確認する。使い方: backend/check_image.sh <イメージのタグ>
-# 本番と同じ compose.yaml で api と relay を起動し、アプリと同じ /chat に要求を送る。シークレットは使わず、外部とも通信しない。
-# Claude の API と SearXNG は、決まった応答を返すスタブで代える。Claude Code は本物を使う。
+# 本番と同じ compose.yaml で起動し、アプリと同じ入口（api の /chat など）に要求を送る。シークレットは使わず、外部とも通信しない。
+# Claude の API、SearXNG、Aniwaffle は、決まった応答を返すスタブで代える。Claude Code と claude-gateway は本物を使う。
 # ヘルスチェック（Compose の --wait）は、uvicorn が応答することしか分からず、返答だけが失敗する誤りを見つけられない。
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -9,34 +9,60 @@ export BACKEND_TAG=$1 SECRETS_DIR
 SECRETS_DIR=$(mktemp -d)
 compose() { docker compose -p "srdc-image-$$" -f compose.yaml -f "$SECRETS_DIR/offline.yaml" "$@"; }
 trap 'compose down -v --timeout 1 >/dev/null 2>&1 || true; rm -rf "$SECRETS_DIR"' EXIT
-echo 'APP_TOKEN=check' > "$SECRETS_DIR/api.env"
-printf '%s\n' ANTHROPIC_BASE_URL=http://searxng:8080 CLAUDE_CODE_OAUTH_TOKEN=check > "$SECRETS_DIR/relay.env"
+printf '%s\n' APP_TOKEN=check ANIWAFFLE_API_KEY=check ANIWAFFLE_URL=http://searxng:8080/v1 > "$SECRETS_DIR/api.env"
+printf '%s\n' CLAUDE_CODE_OAUTH_TOKEN=check NODE_EXTRA_CA_CERTS=/stub.pem SSL_CERT_FILE=/stub.pem > "$SECRETS_DIR/relay.env"
+docker run --rm --network none --entrypoint openssl "ghcr.io/ymat19/srdcompanion-backend:$BACKEND_TAG" req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes \
+  -days 2 -subj /CN=stub -addext subjectAltName=DNS:api.anthropic.com -keyout /dev/stdout -out /dev/stdout 2>/dev/null > "$SECRETS_DIR/stub.pem"
 cat > "$SECRETS_DIR/stub.py" <<'PY'
-import http.server, json, re
+import http.server, json, re, ssl, threading, uuid
 
 TITLE = "確認用の結果"
 SEARCH = "mcp__web__web_search"
+# 要求に含まれていれば、返答に書く。記憶と前の会話が Claude に届いたことを確認する。
+MARKS = ["合成の記憶", "おはよう。"]
 
 
-def reply(body):
-    """(HTTP の状態, content block)。検索のツールがあれば 1 回呼び、結果が届いたら文を返す。"""
+def answer(tools, schema, messages):
+    """content block。結果が届いたら文を返す。利用者の文に <call> があれば、そのツールを呼ぶ。無ければ、検索のツールを呼ぶ。"""
+    last = next(m["content"] for m in reversed(messages) if m["role"] == "user")
+    results = [b for b in last if b["type"] == "tool_result"] if isinstance(last, list) else []
+    asked = re.search(r"<call>(\w+) (.*?)</call>", last if isinstance(last, str) else "".join(b.get("text", "") for b in last))
+    if not results and "StructuredOutput" in tools:
+        # 日記を書く要求と、日記を会話と照らす要求。
+        return "StructuredOutput", {"title": "題", "body": "確認の日記。"} if "title" in schema else {"problems": []}
+    if not results and asked and asked[1] in tools:
+        return asked[1], json.loads(asked[2])
+    if not results and SEARCH in tools:
+        return SEARCH, {"query": "確認"}
+    names = {b["id"]: b["name"] for m in messages if isinstance(m["content"], list) for b in m["content"] if b["type"] == "tool_use"}
+    for result in results:
+        if result.get("is_error") or (names[result["tool_use_id"]] == SEARCH and TITLE not in json.dumps(result, ensure_ascii=False)):
+            raise ValueError(f"{names[result['tool_use_id']]} が失敗した")
+    return None, "確認の返答。" + "".join(mark for mark in MARKS if mark in json.dumps(messages, ensure_ascii=False))
+
+
+def reply(headers, body):
+    """(HTTP の状態, content block)"""
     if not re.fullmatch(r"claude-(opus|sonnet|haiku|fable)-[\w.-]+", body["model"]):
         return 404, f"model: {body['model']}"
+    if "x-claude-1p-request-class" not in headers:
+        # 接続先が api.anthropic.com でないと扱うと、Claude Code はツールの渡し方を変え、返答の速さが変わる。
+        return 400, "接続先が api.anthropic.com として扱われていない"
     if re.search(r"\$(proactive|pomodoro|reminder|touch|todo_done)", json.dumps(body["messages"])):
         return 400, "合図が、文に置き換わらずに Claude に届いた"
-    last = next(m["content"] for m in reversed(body["messages"]) if m["role"] == "user")
-    results = [b for b in last if b["type"] == "tool_result"] if isinstance(last, list) else []
-    if results and TITLE not in json.dumps(results, ensure_ascii=False):
-        return 400, "検索の結果が返らない"
-    if not results and SEARCH in [t["name"] for t in body.get("tools") or []]:
-        return 200, {"type": "tool_use", "id": "toolu_check", "name": SEARCH, "input": {"query": "確認"}}
-    return 200, {"type": "text", "text": "確認の返答。"}
+    tools = {t["name"]: t for t in body.get("tools") or []}
+    try:
+        tool, content = answer(tools, json.dumps(tools.get("StructuredOutput")), body["messages"])
+    except ValueError as e:
+        return 400, str(e)
+    return 200, {"type": "tool_use", "id": f"toolu_{uuid.uuid4().hex}", "name": tool, "input": content} if tool else {"type": "text", "text": content}
 
 
 def events(model, block):
+    # ID が同じだと、Claude Code は別々の返答を 1 つにまとめる。
     tool = block["type"] == "tool_use"
     delta = {"type": "input_json_delta", "partial_json": json.dumps(block["input"])} if tool else {"type": "text_delta", "text": block["text"]}
-    yield {"type": "message_start", "message": {"id": "msg_check", "type": "message", "role": "assistant", "model": model, "content": [],
+    yield {"type": "message_start", "message": {"id": f"msg_{uuid.uuid4().hex}", "type": "message", "role": "assistant", "model": model, "content": [],
                                                 "stop_reason": None, "stop_sequence": None, "usage": {"input_tokens": 1, "output_tokens": 1}}}
     yield {"type": "content_block_start", "index": 0, "content_block": {**block, "input": {}} if tool else {"type": "text", "text": ""}}
     yield {"type": "content_block_delta", "index": 0, "delta": delta}
@@ -53,15 +79,25 @@ class Stub(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def do_HEAD(self):
+        self.send(200, "application/json", b"")
+
     def do_GET(self):
+        if self.path == "/v1/voices":
+            return self.send(200, "application/json", b"[]")
+        if self.server.server_port == 443:
+            # Claude Code が起動するときの問い合わせ。検索の結果を返すと、読めずに送り直し、起動が 5 秒遅れる。
+            return self.send(404, "application/json", b"{}")
         found = {"unresponsive_engines": [], "results": [{"title": TITLE, "url": "https://localhost/", "content": "本文"}]}
         self.send(200, "application/json", json.dumps(found).encode())
 
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        if self.path == "/v1/audio/speech":
+            return self.send(200, "audio/wav", b"RIFF" + body["input"].encode())
         if not self.path.startswith("/v1/messages?") or not body.get("stream"):
             return self.send(404, "application/json", b"{}")
-        status, block = reply(body)
+        status, block = reply(self.headers, body)
         if status != 200:
             print(f"スタブが断った要求: {block}", flush=True)
             error = {"type": "error", "error": {"type": "invalid_request_error", "message": block}}
@@ -72,6 +108,12 @@ class Stub(http.server.BaseHTTPRequestHandler):
         pass
 
 
+claude = http.server.ThreadingHTTPServer(("", 443), Stub)
+context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+context.load_cert_chain("/stub.pem")
+# ハンドシェイクは、接続ごとのスレッドで行う。受け付けるスレッドで行うと、送らない接続が、ほかの接続を待たせる。
+claude.socket = context.wrap_socket(claude.socket, server_side=True, do_handshake_on_connect=False)
+threading.Thread(target=claude.serve_forever, daemon=True).start()
 http.server.ThreadingHTTPServer(("", 8080), Stub).serve_forever()
 PY
 cat > "$SECRETS_DIR/offline.yaml" <<'YAML'
@@ -79,114 +121,216 @@ services:
   api:
     ports: !reset []
   relay:
-    # 起動時の確認が、スタブより先に要求を送ると、Claude Code のリトライを待つ。
+    volumes:
+      - ${SECRETS_DIR}/stub.pem:/stub.pem:ro
+  claude-gateway:
+    # Envoy は、起動したときに名前を引けないと、次に引くまで中継しない。
     depends_on:
       searxng:
         condition: service_healthy
+    volumes:
+      - ${SECRETS_DIR}/stub.pem:/etc/ssl/certs/ca-certificates.crt:ro
   searxng:
     image: ghcr.io/ymat19/srdcompanion-backend:${BACKEND_TAG}
     entrypoint: [python, /stub.py]
     volumes:
       - ${SECRETS_DIR}/stub.py:/stub.py:ro
+      - ${SECRETS_DIR}/stub.pem:/stub.pem:ro
     healthcheck:
-      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/')"]
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/search')"]
       interval: 30s
       start_period: 30s
       start_interval: 0.3s
+    networks:
+      default:
+        aliases: [api.anthropic.com]
 networks:
   default:
     internal: true
 YAML
-compose --progress quiet up -d --no-build --pull never
-
-status=0
-compose exec -T relay python - <<'PY' || status=1
-import asyncio, json, os, sys, time, traceback, uuid
+cat > "$SECRETS_DIR/check.py" <<'PY'
+import asyncio, json, logging, os, re, shutil, sys, time, traceback, uuid
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import httpx
 
-context = {}  # 2 回目からは、アプリと同じく、前の返答の context_id を送る
+DATA = Path("/data")
+STATE = DATA / "check.json"  # 再起動の前後で、会話の鍵を引き継ぐ
+context = json.loads(STATE.read_text()) if STATE.exists() else {}
+
+
+async def until(done, seconds, message):
+    limit = time.monotonic() + seconds
+    while not await done():
+        if time.monotonic() > limit:
+            raise RuntimeError(message())
+        await asyncio.sleep(0.2)
 
 
 async def started():
     # /health の claude は、api が relay に問い合わせた結果である。relay は、起動時に Claude の返答を確認する。
-    until = time.monotonic() + 60
-    async with httpx.AsyncClient(timeout=5) as client:
-        while True:
-            try:
+    claude = ""
+
+    async def ok():
+        nonlocal claude
+        try:
+            async with httpx.AsyncClient(timeout=5) as client:
                 claude = (await client.get("http://api:8000/health")).json()["claude"]
-            except httpx.TransportError as e:
-                claude = f"unreachable: {e!r}"
-            if claude == "ok":
-                return
-            if claude.startswith(("failed", "empty")) or time.monotonic() > until:
-                raise RuntimeError(f"起動時の確認が終わらない（{claude}）")
-            await asyncio.sleep(0.3)
+        except httpx.TransportError as e:
+            claude = f"unreachable: {e!r}"
+        if claude.startswith(("failed", "empty")):
+            raise RuntimeError(f"起動時の確認が失敗した（{claude}）")
+        return claude == "ok"
+    await until(ok, 60, lambda: f"起動時の確認が終わらない（{claude}）")
 
 
-async def chat(text, **metadata):
+async def call(method, path, body=None):
+    async with httpx.AsyncClient(timeout=30, base_url="http://api:8000", headers={"Authorization": "Bearer check"}) as client:
+        response = await client.request(method, path, json=body)
+    response.raise_for_status()
+    return response
+
+
+async def chat(text, expected=("確認の返答", "合成の記憶"), **metadata):
     # 同じ session_id の要求は、3 秒以内に続くと AIAvatarKit が 1 つにつなぐので、毎回変える。
     body = {"type": "start", "session_id": str(uuid.uuid4()), "user_id": "check", "text": text, "metadata": metadata, **context}
-    said, last = "", None
-    async with httpx.AsyncClient(timeout=30, headers={"Authorization": "Bearer check"}) as client:
-        async with client.stream("POST", "http://api:8000/chat", json=body) as response:
-            response.raise_for_status()
-            async for line in response.aiter_lines():
-                if line.startswith("data: "):
-                    last = json.loads(line[6:])
-                    if last["type"] == "chunk":
-                        said += last.get("text") or ""
-    if "確認の返答" not in said or last["type"] != "final":
-        raise RuntimeError(f"返答が届かない（最後のイベントは {last and last['type']}）")
-    context["context_id"] = last["context_id"]
+    events = [json.loads(line[6:]) for line in (await call("POST", "/chat", body)).text.splitlines() if line.startswith("data: ")]
+    said = "".join(e.get("text") or "" for e in events if e["type"] == "chunk")
+    if events[-1]["type"] != "final" or any(word not in said for word in expected):
+        raise RuntimeError(f"返答が届かないか、記憶か前の会話が Claude に届いていない（最後のイベントは {events[-1]['type']}、{len(said)} 文字）")
+    context["context_id"] = events[-1]["context_id"]
+    STATE.write_text(json.dumps(context))
 
 
-async def models():
-    # 日記は 1 日 1 回しか書かないので、モデル名の誤りに気づくのが遅れる。
+async def talk():
+    # 本番には記憶がある。記憶が無いと、読み込む処理が途中で戻る。
+    (DATA / "files/memory/check.md").write_text("合成の記憶")
+    await chat("おはよう。")
+
+
+async def registers():
+    for tool, arguments in (("mcp__reminders__reminder_add", {"text": "確認", "in_minutes": 10}), ("mcp__reminders__reminder_list", {}),
+                            ("mcp__todos__todo_add", {"title": "確認"}), ("mcp__todos__todo_start", {"title": "確認"}),
+                            ("mcp__wishes__self_talk_set", {"interval_minutes": 60})):
+        await chat(f"<call>{tool} {json.dumps(arguments, ensure_ascii=False)}</call>", ["わかった" if "self_talk" in tool else "確認の返答"])
+
+
+async def screens():
+    reminder = (await call("GET", "/reminders")).json()[0]
+    todo = (await call("GET", "/work")).json()["todos"][0]["id"]
+    await call("GET", "/proactive?user_id=check")
+    await call("POST", "/work/current", {"todo": str(todo)})
+    await call("POST", "/work/focus", {"started_at": int(time.time()) - 60, "seconds": 60, "todo": str(todo)})
+    await chat(f"$reminder id={reminder['id']} due={reminder['next_at']}")
+    if (await call("GET", "/reminders")).json():
+        raise RuntimeError("話したリマインダーが残っている")
+    for path in ("done", "reopen"):
+        await call("POST", f"/work/todos/{todo}/{path}")
+    await chat(f"$todo_done id={todo}")
+    await call("DELETE", f"/work/todos/{todo}")
+
+
+async def speaks():
+    voice = (await call("POST", "/synthesize", {"text": "確認", "language": "ja-JP", "style_info": {"styled_text": "[face:Joy]"}})).content
+    if "確認".encode() not in voice:
+        raise RuntimeError("音声が返らない")
+
+
+async def compacts():
+    # 本番では、文脈が COMPACT_TOKENS を超え、60 秒の間、次の要求が無いときに始まる。待たずに、同じ処理を呼ぶ。
     import relay
-    async for _ in relay.answer("", "確認", os.environ["DIARY_MODEL"]):
-        pass
+    logs = []
+    handler = logging.Handler()
+    handler.emit = lambda record: logs.append(record.getMessage())
+    relay.logger.addHandler(handler)
+    relay.logger.setLevel("INFO")
+    relay.COMPACT_TOKENS, relay.COMPACT_IDLE_SEC = 0, 0
+    conversation = str(uuid.uuid4())
+    for text in ("おはよう。", "それでね。"):
+        said = "".join([t async for t in relay.answer("", text, os.environ["LLM_MODEL"], conversation) if isinstance(t, str)])
+        if "確認の返答" not in said:
+            raise RuntimeError("圧縮のあとの会話で、返答が届かない")
+        await relay.conversations.kept[1]
+    if sum("compaction done" in line for line in logs) != 2:
+        raise RuntimeError(f"圧縮が終わらない（{[line for line in logs if 'compact' in line]}）")
 
 
 async def tools(aside):
     import relay
     client = await relay.connect(Path("character.md").read_text(), os.environ["LLM_MODEL"], persist=not aside, aside=aside)
     try:
-        until = time.monotonic() + 10
-        while True:
+        servers = {}
+
+        async def connected():
+            nonlocal servers
             # connect の直後は、一覧がまだ空である。
             servers = {s["name"]: s["status"] for s in (await client.get_mcp_status())["mcpServers"]}
-            if servers == dict.fromkeys(client.options.mcp_servers, "connected"):
-                break
-            if time.monotonic() > until:
-                raise RuntimeError(f"ツールの MCP サーバーにつながらない（{servers}）")
-            await asyncio.sleep(0.2)
-        # API_TIMEOUT_MS は毎回の要求を打ち切るので、Claude の応答が遅いだけで返答できなくなる。スタブはすぐに応答するので、値を読む。
+            return servers == dict.fromkeys(client.options.mcp_servers, "connected")
+        await until(connected, 10, lambda: f"ツールの MCP サーバーにつながらない（{servers}）")
+        # Claude Code の期限は、要求を捨てて送り直すので、Claude の応答が遅いだけで返答できなくなる。スタブはすぐに応答するので、値を読む。
         env = {**os.environ, **client.options.env}
-        if env.get("CLAUDE_STREAM_FIRST_BYTE_TIMEOUT_MS") != "10000" or "API_TIMEOUT_MS" in env:
+        direct = env.get("CLAUDE_STREAM_FIRST_BYTE_TIMEOUT_MS")
+        if "API_TIMEOUT_MS" in env or (direct is not None if "ANTHROPIC_BASE_URL" in env else direct != "10000"):
             raise RuntimeError("応答が来ない要求を送り直す設定が違う")
+        if ("ANTHROPIC_BASE_URL" in env) != (sys.argv[1] == "first"):
+            raise RuntimeError("claude-gateway を使っていない" if sys.argv[1] == "first" else "止まっている claude-gateway を使っている")
         if Path("/proc/sys/net/ipv4/tcp_retries2").read_text().strip() != "4":
             raise RuntimeError("通らない接続を切る設定（tcp_retries2）が違う")
     finally:
         await client.disconnect()
 
 
+async def age():
+    # 日記は終わった日の会話から、記憶の整理は 1 日ごとに実行される。前の日の会話と、2 日前の整理があったことにして、再起動で実行させる。
+    yesterday = lambda m: (datetime.fromisoformat(m[1]) - timedelta(days=1)).isoformat()
+    for file in list((DATA / "claude/projects").glob("*/*.jsonl")):
+        copy = file.with_name(f"{uuid.uuid4()}.jsonl")
+        copy.write_text(re.sub(r'(?<="timestamp":")([^"]+)(?=")', yesterday, file.read_text()))
+        os.utime(copy, (time.time() - 3600,) * 2)
+    shutil.rmtree(DATA / "diary")
+    (DATA / "diary").mkdir()
+    (DATA / "memory-state.json").write_text(json.dumps({"last": int((time.time() - 2 * 86400) * 1000)}))
+
+
+async def nightly():
+    async def written():
+        return (await call("GET", "/diary")).json()
+
+    async def tidied():
+        return json.loads((DATA / "memory-state.json").read_text())["last"] > (time.time() - 86400) * 1000
+    await until(written, 20, lambda: "日記が書かれない")
+    await until(tidied, 20, lambda: "記憶の整理が終わらない")
+
+
 SIGNALS = ["$proactive", "$proactive_long", "$proactive_startup", "$pomodoro_start", "$pomodoro_break", "$pomodoro_long_break",
            "$pomodoro_focus", "$pomodoro_stop", "$reminder id=check due=1", "$touch_head", "$touch_body", "$todo_done id=1"]
-CHECKS = [
-    ("api と relay の起動", started),
-    ("会話", lambda: chat("おはよう。")),
-    ("返答を遮ったあとの会話", lambda: chat("それでね。", heard_reply="確認の", unanswered_request="あのね。")),
-    *((f"アプリの合図 {signal.split()[0]}", lambda signal=signal: chat(signal)) for signal in SIGNALS),
-    ("日記のモデル", models),
-    ("会話のツールと期限", lambda: tools(False)),
-    ("自発的な発話のツールと期限", lambda: tools(True)),
-]
+CHECKS = {
+    "first": [
+        ("api と relay の起動", started),
+        ("会話", talk),
+        ("返答を遮ったあとの会話", lambda: chat("それでね。", heard_reply="確認の", unanswered_request="あのね。")),
+        *((f"アプリの合図 {signal.split()[0]}", lambda signal=signal: chat(signal)) for signal in SIGNALS),
+        ("リマインダー、やること、頼みの登録", registers),
+        ("リマインダーとやることの画面", screens),
+        ("音声合成", speaks),
+        ("会話のツールと期限", lambda: tools(False)),
+        ("自発的な発話のツールと期限", lambda: tools(True)),
+        ("会話の圧縮", compacts),
+        ("前の日の用意", age),
+    ],
+    # relay を再起動し、claude-gateway を止めたあと。
+    "second": [
+        ("再起動", started),
+        ("会話の再開", lambda: chat("ただいま。", ["確認の返答", "合成の記憶", "おはよう。"])),
+        ("日記と、記憶の整理", nightly),
+        ("中継が止まったときのツールと期限", lambda: tools(False)),
+    ],
+}
 
 
 async def main():
-    for name, check in CHECKS:
+    for name, check in CHECKS[sys.argv[1]]:
         since = time.monotonic()
         try:
             await check()
@@ -198,6 +342,16 @@ async def main():
 
 asyncio.run(main())
 PY
+check() { compose exec -T relay python -W ignore - "$1" < "$SECRETS_DIR/check.py"; }
+compose --progress quiet up -d --no-build --pull missing
+
+status=0
+check first || status=1
+if [ $status = 0 ]; then
+  compose --progress quiet stop --timeout 1 claude-gateway
+  compose --progress quiet restart --timeout 5 --no-deps relay
+  check second || status=1
+fi
 # 返答を送り終えたあとの例外は、返答からは分からない。
 if compose logs --no-color api relay | grep -q Traceback; then
   status=1

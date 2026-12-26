@@ -44,15 +44,85 @@ services:
       # Claude Code は、プロセスのローカルの日付だけ（時刻とタイムゾーンは無し）を今日の日付として Claude に渡す。
       # コンテナの既定は UTC なので、日本時間の 0〜9 時に、Claude は前日を今日として答えていた（Item 63）。
       TZ: Asia/Tokyo
-    # 相手から ACK が返らない接続を、約 6 秒で切る。既定の 15 では 15 分以上切れず、その間、Claude Code が要求を送り続ける。
-    # 時間の上限では、通らない接続と、Claude の応答が遅いだけの接続を区別できない。3 にすると、4 秒の途切れでも切れて、返答が遅れた。
+      # Claude の API への要求を中継する先。動いていなければ、relay は api.anthropic.com に直接つなぐ。
+      CLAUDE_GATEWAY: http://claude-gateway:8080
+    # claude-gateway を通さずにつなぐときのための設定。相手から ACK が返らない接続を、約 6 秒で切る。既定の 15 では 15 分以上切れず、
+    # その間、Claude Code が要求を送り続ける。
     sysctls:
       net.ipv4.tcp_retries2: 4
+    depends_on:
+      - claude-gateway
     env_file:
       - path: ${SECRETS_DIR:?}/relay.env
         format: raw
     volumes:
       - sessions:/data
+
+  # Claude の API への要求を中継し、5 秒で応答が始まらなければ、元の要求を残したまま 2 本目を送って、先に始まった応答を使う（Envoy の
+  # hedge_on_per_try_timeout）。元の要求を捨てないので、Claude の応答が遅いだけのときも返答できる。
+  claude-gateway:
+    image: envoyproxy/envoy:distroless-v1.38.9@sha256:92a08e5ffc45e64c435d921218081a23da47958ced81148227957f2f4ee56e09
+    restart: unless-stopped
+    logging:
+      driver: local
+    mem_limit: 200m
+    # 再送と接続のやり直しの間隔は、失敗のたびに 2 倍になる。途切れが終わったら、1 秒以内に送れるようにする。
+    sysctls:
+      net.ipv4.tcp_rto_max_ms: 1000
+    # 設定はコマンドで渡す。ファイルのマウントでは、設定だけを変えたときに、Compose がコンテナを作り直さない。
+    command:
+      - --concurrency
+      - "1"
+      - --log-level
+      - warning
+      - --config-yaml
+      - |
+        static_resources:
+          listeners:
+            - address: {socket_address: {address: 0.0.0.0, port_value: 8080}}
+              per_connection_buffer_limit_bytes: 33554432  # 既定の 1 MB を超える要求は、送り直せない
+              filter_chains:
+                - filters:
+                    - name: envoy.filters.network.http_connection_manager
+                      typed_config:
+                        "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
+                        stat_prefix: claude
+                        http_filters:
+                          - name: envoy.filters.http.router
+                            typed_config:
+                              "@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
+                              suppress_envoy_headers: true
+                        route_config:
+                          virtual_hosts:
+                            - name: claude
+                              domains: ["*"]
+                              routes:
+                                - match: {prefix: /}
+                                  route:
+                                    cluster: claude
+                                    host_rewrite_literal: api.anthropic.com
+                                    timeout: 0s
+                                    retry_policy: {retry_on: "connect-failure,reset", num_retries: 3, per_try_timeout: 5s}
+                                    hedge_policy: {hedge_on_per_try_timeout: true}
+          clusters:
+            - name: claude
+              type: STRICT_DNS
+              dns_lookup_family: V4_ONLY
+              connect_timeout: 15s  # 短くすると、途切れている間に、num_retries を接続の失敗だけで使い切る
+              per_connection_buffer_limit_bytes: 33554432
+              load_assignment:
+                cluster_name: claude
+                endpoints: [{lb_endpoints: [{endpoint: {address: {socket_address: {address: api.anthropic.com, port_value: 443}}}}]}]
+              upstream_connection_options: {tcp_keepalive: {keepalive_time: 5, keepalive_interval: 1, keepalive_probes: 2}}
+              transport_socket:
+                name: envoy.transport_sockets.tls
+                typed_config:
+                  "@type": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.UpstreamTlsContext
+                  sni: api.anthropic.com
+                  common_tls_context:
+                    validation_context:
+                      trusted_ca: {filename: /etc/ssl/certs/ca-certificates.crt}
+                      match_typed_subject_alt_names: [{san_type: DNS, matcher: {exact: api.anthropic.com}}]
 
   # relay の検索のツールが使う。止まっていても relay は動き、Bing の RSS で調べるので、depends_on に書かない。
   searxng:

@@ -25,7 +25,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from proactive import JST, SELF_CONTAINED_RULE, SILENT, Proactive, describe_elapsed, describe_time, presence_line, truth_rule
 from sentry_setup import init_sentry
 
-ANIWAFFLE_URL = "https://jp.aniwaffle.com/v1"
+ANIWAFFLE_URL = os.environ.get("ANIWAFFLE_URL", "https://jp.aniwaffle.com/v1")
 VOICE_ID = "builtin_voice_062"  # Nagi。アプリが声を指定しないときの声。
 # アプリの設定で選べる声（Aniwaffle の内蔵の声。オーナーの求めで、女性の声だけ）。アプリは、選んだ声の ID を
 # /synthesize の style_info の "voice" に入れて送る。ここに無い ID は、VOICE_ID の声になる。
