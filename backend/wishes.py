@@ -738,9 +738,10 @@ def checked_note() -> str:
     足していない言い方で同じ誤りが残る（2026-12-26 の 7 回のレビュー）。
     """
     heard, now = heard_plainly(), datetime.now(JST)
-    # 時刻を並べる文を添えても、お礼の 128 件に 11 件を登録する。何も添えないと 0 件になる（2026-12-27 の再生）。
+    # お礼や質問 43 種を 4 回ずつ話すと、時刻を並べる文では 26 件、この文では 17 件を、頼みとして登録した。何も添えないと 18 件で、話し始めが
+    # この文より遅い（2026-12-27 の再生）。
     if SAID_QUIET.search(heard) and not SAID_ASKING.search(heard):
-        return ""
+        return f"いまは {now:%H:%M}。静かにすることを頼まれたのでなければ、登録せずに、すぐに答える。頼まれたのなら、すぐに登録する。" if SAID_TIME.search(heard) else ""
     # 「3 日後の 2 時から」を「3 日の 2 時」と読むと、次の月の 3 日を添える。
     if found := re.search(rf"{SAID_DAYS_AFTER.pattern}の(?:{SAID_PART}の?)?\s*{SAID_CLOCK}", heard):
         at = now + timedelta(days=int(found[1]) * (7 if found[2] == "週間" else 1))
