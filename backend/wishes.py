@@ -640,8 +640,13 @@ def listed_note() -> str:
         elif step < timedelta(days=1):
             line = f"次に来る「{word}」は{'今日' if at.date() == now.date() else '明日'}の {at:%H:%M}。"
             text += line if line not in text else ""
-    return text + ("「明日は早起きだから」の「明日」は用事の日で、時刻の日ではない。「9 時まで寝かせて」のように朝だと分かるときは、朝にする。"
-                   "ほかは、次に来る時刻で、迷わず、すぐに登録する。" if "次に来る" in text else "")
+    if "次に来る" in text:
+        text += ("「明日は早起きだから」の「明日」は用事の日で、時刻の日ではない。「9 時まで寝かせて」のように朝だと分かるときは、朝にする。"
+                 "ほかは、次に来る時刻で、迷わず、すぐに登録する。")
+    # 発言の言葉を書き写させると、用事の日を選んでも、次に来る時刻で登録される。時刻を言葉に戻す分、話し始めも遅れる（2026-12-26 の再生）。
+    if not all(which for *_, which in clocks):
+        text += "この頼みでは、quiet_from と quiet_until を、発言の言葉ではなく、日付と 24 時間制の時刻（YYYY-MM-DD HH:MM）で書く。"
+    return text
 
 
 def checked_note() -> str:
@@ -669,8 +674,8 @@ def checked_note() -> str:
             return note
         if not part and not asked_part and SAID_ANY_RANGE.search(clause):
             # 用事の間の頼みか、準備の頼みかを、用事の語で分けると、一覧に無い語（「ミーティング」）と、一覧の語を含む準備（「友だちが来るから、掃除するね」）で
-            # 誤る。言葉を書き写させると、正しい日を選んでも、次に来る時刻で登録されるので、選んだ日時をそのまま書かせる（2026-12-26 のレビューと再生）。
-            return listed_note() + "この頼みでは、quiet_from と quiet_until を、発言の言葉ではなく、日付と 24 時間制の時刻（YYYY-MM-DD HH:MM）で書く。"
+            # 誤る（2026-12-26 のレビュー）。
+            return listed_note()
         if part and asked_part in (None, part) and in_part(clause, part):
             return both_note(heard, day, part, now) or listed_note()
     note = computed_note()
