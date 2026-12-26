@@ -308,6 +308,7 @@ SAID_FROM_NOW = re.compile(rf"(?:やっぱり?|今日は?|今夜は?|今から|�
 # 「そのあと作業する」「そしたら寝る」「7 時になったら話していいよ」は、静かにし始める出来事ではない。
 SAID_LATER = re.compile(r"(?<!そし)(?<!時になっ)[ただ]ら|(?<!そ)[のた](?:あと|後)|次第")
 # 頼みとは別の節で言う、用事の日か時間帯。
+SAID_PAST_WHEN = re.compile(rf"(?:昨日|きのう|おととい|一昨日|昨|先週)の?{SAID_PART_ALONE.pattern}")
 SAID_ERRAND_WHEN = re.compile(rf"(?!今日|今夜)(?:{SAID_DAY_ALONE.pattern})|{SAID_PART_ALONE.pattern}")
 # 理由と文の切れ目。
 SAID_BREAK = re.compile(r"から|ので(?![ぁ-ん])|けど|んだ(?=[、。よねけし])|なの|[。！!？?\n]")
@@ -426,7 +427,7 @@ def errand_note(words: str, first: str, last: str, errand: str, now: datetime) -
 
 def said_when(words: str) -> tuple[str, str]:
     """最後に言った日と時間帯。「昨日の夜は遅かったの。明日の朝は会議だから」の日と時間帯は、明日の朝である。"""
-    *_, last = [(match[1] or match[3] or "", match[2] or "") for match in SAID_WHEN.finditer(words)] or [("", "")]
+    *_, last = [(match[1] or match[3] or "", match[2] or "") for match in SAID_WHEN.finditer(SAID_PAST_WHEN.sub("", words))] or [("", "")]
     return last
 
 
@@ -662,7 +663,8 @@ def checked_note() -> str:
         return listed_note()
     day, part = said_when(rest)
     asked_day, asked_part = next(((time[1] or time[4], time[2] or time[5]) for time in SAID_TIME.finditer(clause)), (None, None))
-    if not asked_day and not SAID_EVERY.search(heard) and (day and day != "今日" or part):
+    # 「朝から働いてたから、明日の夜は 8 時から 10 時まで」のように、頼みの節が日や時間帯を言えば、前の節の日や時間帯は、頼みの時刻のことではない。
+    if not asked_day and not any(said_when(SAID_TIME.sub("", clause))) and not SAID_EVERY.search(heard) and (day and day != "今日" or part):
         if asked_part and asked_part != part and (note := both_note(clause, day, asked_part, now)):
             return note
         if not part and not asked_part and SAID_ANY_RANGE.search(clause):
