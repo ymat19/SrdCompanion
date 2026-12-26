@@ -23,13 +23,14 @@ SEARCH = "mcp__web__web_search"
 MARKS = ["合成の記憶", "おはよう。"]
 cuts = [True] * 3
 slow = []  # <slow> の要求が届いた時刻
+stale = []  # <stale> の要求が、使い回された接続で届いたか
 # Claude Code に書かれているモデル名。本物の API に問い合わせずに、存在しないモデル名を見つける。要求の途中で読むと、ほかの応答が止まる。
 CLAUDE_CODE = glob.glob("/usr/local/lib/python3*/site-packages/claude_agent_sdk/_bundled/claude")[0]
 MODELS = {name.decode().strip("-") for name in re.findall(rb"claude-(?:opus|sonnet|haiku|fable)-[\d-]+", open(CLAUDE_CODE, "rb").read())}
 
 
 def stall(messages, reused):
-    """利用者の文が <stale> なら、使い回された接続の要求に応答しない。<slow> なら、7 秒待ってから応答する。<cut> なら、3 本目までの
+    """利用者の文が <stale> なら、1 本目と、使い回された接続の要求に応答しない。<slow> なら、7 秒待ってから応答する。<cut> なら、3 本目までの
     要求に応答せずに切断する（真を返す）。relay は 3 本で諦めて 502 を返すので、Claude Code の送り直しも確認する。"""
     last = next(m["content"] for m in reversed(messages) if m["role"] == "user")
     # 日記と合図の要求にも、会話の写しとして同じ文が入るので、文の全体で比べる。
@@ -37,7 +38,10 @@ def stall(messages, reused):
     if "<slow>" in said:
         slow.append(time.monotonic())
         time.sleep(7)
-    if "<stale>" in said and reused:
+    if "<stale>" in said:
+        stale.append(reused)
+    # 空いている接続が無ければ、1 本目も新しい接続で届く。
+    if "<stale>" in said and (reused or len(stale) == 1):
         time.sleep(60)
     return "<cut>" in said and cuts and cuts.pop()
 

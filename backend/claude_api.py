@@ -29,6 +29,7 @@ ENV = {"ANTHROPIC_BASE_URL": f"http://127.0.0.1:8001{PREFIX}", "_CLAUDE_CODE_ASS
 HEDGE_SEC = 5
 SLOW_HEDGE_SEC = 15  # 接続が通っていても、その先で失われていることがあるので、アプリが打ち切る 30 秒の半分で送る
 TCP_ESTABLISHED = 1  # Linux の値。socket モジュールには無い
+SILENT_SEC = 3  # 接続か ACK をこれより長く待っていれば、接続が通らないとみなす
 MAX_REQUESTS = 3  # 増やすと、Claude が遅い時間帯に使用量がその分増える
 # 接続ごとのヘッダー（RFC 9110 の 7.6.1）と、httpx と uvicorn が付け直すもの。
 OWN_HEADERS = {b"host", b"connection", b"keep-alive", b"transfer-encoding", b"content-length", b"date", b"server"}
@@ -45,7 +46,7 @@ def client(reuse: bool) -> httpx.AsyncClient:
 
 # 2 本目からは、必ず新しい接続を使う。残っている接続は、1 本目と同じ理由で通らないことがある。
 kept, fresh = client(True), client(False)
-connecting: set[int] = set()  # 接続を始めて、まだつながっていない要求
+connecting: dict[int, float] = {}  # 接続を始めて、まだつながっていない要求と、始めた時刻
 connections: list[socket.socket] = []
 
 
@@ -53,9 +54,9 @@ def watch(request: object):
     """要求が開く接続を、connecting と connections に書く httpx の trace。"""
     async def trace(event: str, info: dict) -> None:
         if event == "connection.connect_tcp.started":
-            connecting.add(id(request))
+            connecting[id(request)] = time.monotonic()
         elif event.startswith("connection.connect_tcp."):
-            connecting.discard(id(request))
+            connecting.pop(id(request), None)
             if event.endswith(".complete"):
                 connections[:] = [s for s in connections if s.fileno() >= 0] + [info["return_value"].get_extra_info("socket")]
     return trace
@@ -66,8 +67,8 @@ def is_broken() -> bool:
     def silent(connection: socket.socket) -> bool:
         info = struct.unpack("=8B13I", connection.getsockopt(socket.IPPROTO_TCP, socket.TCP_INFO, 60))  # linux/tcp.h の tcp_info
         state, last_ack_recv_ms = info[0], info[20]
-        return state == TCP_ESTABLISHED and last_ack_recv_ms > 3000
-    return bool(connecting) or any(silent(s) for s in connections if s.fileno() >= 0)
+        return state == TCP_ESTABLISHED and last_ack_recv_ms > 1000 * SILENT_SEC
+    return any(time.monotonic() - since > SILENT_SEC for since in connecting.values()) or any(silent(s) for s in connections if s.fileno() >= 0)
 
 
 @router.api_route(PREFIX + "/{path:path}", methods=["GET", "HEAD", "POST"])
@@ -82,7 +83,7 @@ async def forward(request: Request):
             return await connection.send(connection.build_request(
                 request.method, url, headers=headers, content=body, extensions={"trace": watch(key)}), stream=True)
         finally:
-            connecting.discard(id(key))
+            connecting.pop(id(key), None)
 
     gone = asyncio.create_task(request.receive())  # 本文を読み終えたあとは、相手が切ったときに終わる
     sent: list[asyncio.Task[httpx.Response]] = []
