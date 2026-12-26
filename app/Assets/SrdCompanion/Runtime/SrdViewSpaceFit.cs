@@ -1151,8 +1151,10 @@ namespace SrdCompanion
             NotifyViewModified(before);
         }
 
-        // 構図の中心（箱の底）から、見る人の目へのベクトル（世界の座標）。視点の操作と構図が止まっている間は変わらない。
-        public Vector3 EyeFromCenter => watcher.position - target.position;
+        // 見る人の目の位置（世界の座標）。
+        public Vector3 Eye => watcher.position;
+        // 移動の操作をする前の構図の中心（箱の底）から、見る人の目へのベクトル（世界の座標）。視点の操作と構図が止まっている間は変わらない。
+        public Vector3 EyeFromCenter => watcher.position - target.position + presence.right * panX;
 
         public float Zoom
         {

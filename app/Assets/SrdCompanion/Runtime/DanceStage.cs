@@ -43,6 +43,8 @@ namespace SrdCompanion
         MaterialPropertyBlock block;
         float level;
         float wallLevel = 1f;
+        // 前のフレームの、壁の面から目までの長さ（m）。
+        float wallDistance = 1f;
         bool on;
 
         // AvatarBootstrap.AvatarReady から受ける。
@@ -72,7 +74,7 @@ namespace SrdCompanion
 
         // 半透明の面は、範囲の中心が目から遠い順に描かれる。筋のメッシュの範囲のままだと、筋の揺れ、左右の目の位置、回した角度によって、
         // 壁が筋を後から覆い、筋が消える。筋の範囲を、壁の範囲の真正面に置くと、壁より前にあるどの目からも、筋の方が近くなる。
-        // sortingOrder で順を決めないのは、筋より手前の紙吹雪とアバターの半透明の部分まで、筋が覆うためである。
+        // sortingOrder で順を決めないのは、アバターの半透明の部分のうち、深度を書かない眼鏡のレンズとエモートの記号まで、筋が覆うためである。
         void SortBeams()
         {
             var bounds = wallRenderer.bounds;
@@ -108,7 +110,13 @@ namespace SrdCompanion
             // enabled は、部屋の側が切り替えることがあるので使わない。
             foreach (var renderer in covered) renderer.forceRenderingOff = level > 0.5f;
             // 後ろへ回した視点では、壁がアバターを隠す。
-            wallLevel = Mathf.MoveTowards(wallLevel, Vector3.Dot(fit.EyeFromCenter, wall.transform.forward) > WallHideReach ? 1f : 0f, Time.deltaTime / WallFadeSeconds);
+            var show = Vector3.Dot(fit.EyeFromCenter, wall.transform.forward) > WallHideReach;
+            var distance = wall.transform.InverseTransformPoint(fit.Eye).z;
+            var faded = Mathf.MoveTowards(wallLevel, show ? 1f : 0f, Time.deltaTime / WallFadeSeconds);
+            // 時間だけで薄くすると、速く回したときに、消え終わる前に目が壁の裏へ回り、残った壁がアバターに重なる。面までの距離が縮んだ割合でも
+            // 薄くし、面に着くときに消し終える。裏へ回ったときに一度に消すと、画面の端に残っていた壁が急に消える。
+            wallLevel = show ? faded : Mathf.Min(faded, wallLevel * Mathf.Clamp01(distance / wallDistance));
+            wallDistance = Mathf.Max(distance, 0.001f);
             wallRenderer.forceRenderingOff = wallLevel <= 0f;
             var emission = confetti.emission;
             emission.enabled = on && dance.Celebrating;
