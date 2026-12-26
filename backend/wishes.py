@@ -306,10 +306,7 @@ SAID_WHEN = re.compile(rf"(?:({SAID_DAY_ALONE.pattern})[のは、]?)?({SAID_PART
 SAID_FOR_HOURS = re.compile(rf"{SAID_CLOCK}(?:から(?:の|、)?\d{{1,2}}(?:時間|分)|台)")
 SAID_FROM_NOW = re.compile(rf"(?:やっぱり?|今日は?|今夜は?|今から|いまから|これから|[、\s])*{SAID_TIME.pattern}")
 # 「そのあと作業する」「そしたら寝る」「7 時になったら話していいよ」は、静かにし始める出来事ではない。
-SAID_LATER = re.compile(r"(?<!そし)(?<!\d時になっ)[ただ]ら|(?<!そ)[のた](?:あと|後)|次第")
-# 家で人と話すか、人が来る用事。この用事の日の「3 時から 4 時まで」は、用事の間の頼みなので、両方の日の計算を添える。ほかの用事には、次に来る時刻の
-# 計算だけを添える。どの用事にも両方を添えると、「明日は遠足だから、7 時から 9 時まで」を、明日の朝に登録しやすい（2026-12-26 の再生）。
-BUSY_AT_HOME = re.compile(r"会議|打ち?合わ?せ|商談|面接|面談|相談|来客|客が|客さん|来る|来て|来ます|呼[ぶんば]|訪問|集ま|飲み会|会食|食事会|通話|電話|配信|収録|撮[るりっ影]|演奏|授業|レッスン|オンライン|リモート|ズーム|取材|点検|工事|歯医者|病院|診察|美容院")
+SAID_LATER = re.compile(r"(?<!そし)(?<!時になっ)[ただ]ら|(?<!そ)[のた](?:あと|後)|次第")
 # 頼みとは別の節で言う、用事の日か時間帯。
 SAID_ERRAND_WHEN = re.compile(rf"(?!今日|今夜)(?:{SAID_DAY_ALONE.pattern})|{SAID_PART_ALONE.pattern}")
 # 理由と文の切れ目。
@@ -455,7 +452,7 @@ def both_note(heard: str, day: str, part: str, now: datetime) -> str:
     start, near = coming(that, last, now), coming(first, last, now)
     if not start:
         return ""
-    if start == near or not near and not day:
+    if start == near:
         return range_note(found[0], that, last, now)
     soon = f"{read(near, now)} から {read(meant(last, near, now), now)} まで（quiet_from {first}、quiet_until {last}）" if near else f"もう始まっていて、{read(meant(last, now, now), now)} まで（quiet_from は省き、quiet_until {last}）"
     if not day or day == "今日":
@@ -665,16 +662,13 @@ def checked_note() -> str:
         return listed_note()
     day, part = said_when(rest)
     asked_day, asked_part = next(((time[1] or time[4], time[2] or time[5]) for time in SAID_TIME.finditer(clause)), (None, None))
-    if not asked_day and not SAID_EVERY.search(heard) and (day and day != "今日" or part in ("今夜", "今晩")):
+    if not asked_day and not SAID_EVERY.search(heard) and (day and day != "今日" or part):
         if asked_part and asked_part != part and (note := both_note(clause, day, asked_part, now)):
             return note
-        if not part and not asked_part and (found := SAID_ANY_RANGE.search(clause)):
-            if BUSY_AT_HOME.search(rest) and (note := both_note(clause, day, "", now)):
-                return note
-            # 「明日は誕生日会をするから、1 時から 3 時まで」の用事は、一覧に無くても、用事の間の頼みである。昼の時刻に今日の計算だけを添えると、
-            # c2f44ef の文より遅く、誤りも多い（2026-12-26 の再生で 14 件ずつ）。準備や早寝の頼みは、夜の時刻が多い。
-            if (start := coming(found[2], found[3], now)) and start.date() == now.date() and start.hour < 17:
-                return listed_note()
+        if not part and not asked_part and SAID_ANY_RANGE.search(clause):
+            # 用事の間の頼みか、準備の頼みかを、用事の語で分けると、一覧に無い語（「ミーティング」）と、一覧の語を含む準備（「友だちが来るから、掃除するね」）で
+            # 誤る。言葉を書き写させると、正しい日を選んでも、次に来る時刻で登録されるので、選んだ日時をそのまま書かせる（2026-12-26 のレビューと再生）。
+            return listed_note() + "この頼みでは、quiet_from と quiet_until を、発言の言葉ではなく、日付と 24 時間制の時刻（YYYY-MM-DD HH:MM）で書く。"
         if part and asked_part in (None, part) and in_part(clause, part):
             return both_note(heard, day, part, now) or listed_note()
     note = computed_note()
@@ -918,7 +912,7 @@ def change(args: dict) -> dict:
         "quiet": {"type": "string", "enum": ["on", "resume", "cancel_daily", "cancel_later"], "description":
                   "on: 静かにする期間か時間帯を足す。resume: 「もう話していいよ」「いまは話していい」。いま静かにしているのをやめる。「今夜だけは話していい」のように、毎日の時間帯を 1 回だけ飛ばすときも使う。毎日の時間帯は、その次の回から戻る。"
                   "cancel_daily: 毎日の時間帯を、これからずっとやめる。いくつかあるうちの 1 つだけなら、その始まりの時刻を quiet_from に渡す（ほかの時間帯は残る）。cancel_later: 明日からの分など、まだ始まっていない期間をやめる。"},
-        "quiet_until": {"type": "string", "description": "話すのを再開する時刻。発言の「〇時まで」の時刻を、すぐ前に付いた言葉ごと書き写す。「10 時まで」なら 10時、「朝の 7 時半まで」なら 朝の7時半、「明日の昼の 1 時まで」なら 明日の昼の1時。付いていない言葉を足さない。「明日は早起きだから、10 時まで」も、10時。どの日の、午前か午後かは、いまの時刻から登録のときに決まるので、考えず、聞き返さず、すぐに登録する。「明日は休みだから、9 時まで寝かせて」のように、朝に起きる時刻なら 朝の9時。「7 時に起きるから、それまで」なら 7時、「日付が変わるまで」は 0時。「明日の朝まで」「夕方まで」「晩ごはんまで」のように数字が無ければ、明日の朝の7時、夕方の5時、夜の7時 のように、ふつうその言葉が指す時刻にして書く。利用者が終わりの時刻を決めたときだけ渡す。「しばらく」「いまは」「今日は」「明日は一日」のように決めていなければ省く。省くと、その日が終わって朝になるまで。"},
+        "quiet_until": {"type": "string", "description": "話すのを再開する時刻。発言に添えた文に、日付と時刻で書くとあれば、YYYY-MM-DD HH:MM で書く。ほかは、発言の「〇時まで」の時刻を、すぐ前に付いた言葉ごと書き写す。「10 時まで」なら 10時、「朝の 7 時半まで」なら 朝の7時半、「明日の昼の 1 時まで」なら 明日の昼の1時。付いていない言葉を足さない。「明日は早起きだから、10 時まで」も、10時。どの日の、午前か午後かは、いまの時刻から登録のときに決まるので、考えず、聞き返さず、すぐに登録する。「明日は休みだから、9 時まで寝かせて」のように、朝に起きる時刻なら 朝の9時。「7 時に起きるから、それまで」なら 7時、「日付が変わるまで」は 0時。「明日の朝まで」「夕方まで」「晩ごはんまで」のように数字が無ければ、明日の朝の7時、夕方の5時、夜の7時 のように、ふつうその言葉が指す時刻にして書く。利用者が終わりの時刻を決めたときだけ渡す。「しばらく」「いまは」「今日は」「明日は一日」のように決めていなければ省く。省くと、その日が終わって朝になるまで。"},
         "quiet_minutes": {"type": "integer", "description": "「3 時間くらい」のように、長さで言われたとき、いまから何分間か。quiet_until の代わりに渡す。「ちょっと」「少し」「もう少し」のように、短い間だと言われたら 60。"},
         "quiet_from": {"type": "string", "description": "いまからでないときの、静かにし始める時刻。quiet_until と同じように、発言の「〇時から」を書き写す。「月曜の 9 時から 11 時まで」なら 月曜の9時。「明日は一日」なら 明日の0時。「3 時に電話があるから、4 時まで」のように、用事の時刻を言われただけなら、いまからなので省く。"},
         "daily": {"type": "boolean", "description": "「夜の 10 時から朝の 7 時までは話しかけないで」のように、毎日同じ時間帯なら true。quiet_from と quiet_until は、日を付けずに、夜の10時、朝の7時のように、言われていなくても、朝、昼、夜のどれかを付けて書く。「毎日」「毎晩」「いつも」と言われたか、理由を言わずに「10 時から 7 時までは」と決まりのように言われたときに使う。「寝るから」「仕事だから」「会議だから」のように、いまの理由を言われた範囲は、1 回だけなので使わない。"},
