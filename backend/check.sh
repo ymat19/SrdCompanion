@@ -29,7 +29,7 @@ compose --progress quiet up -d --no-build relay searxng
 
 ask() {
   compose exec -T relay python - "$@" <<'PY'
-import json, sys, time
+import json, os, sys, time
 from pathlib import Path
 
 import httpx
@@ -53,7 +53,7 @@ def ask(client, text, aside):
     chars = 0
     while True:
         call = None
-        body = {"model": "sonnet", "stream": True, "messages": messages, "metadata": {"context_id": sys.argv[2], **({"aside": "1"} if aside else {})}}
+        body = {"model": os.environ["LLM_MODEL"], "stream": True, "messages": messages, "metadata": {"context_id": sys.argv[2], **({"aside": "1"} if aside else {})}}
         with client.stream("POST", "/v1/chat/completions", json=body) as response:
             response.raise_for_status()
             for line in response.iter_lines():
@@ -103,6 +103,11 @@ PY
 }
 
 status=0
+# check_image.sh のスタブは、モデル名の書式しか確認できない。会話と起動時の確認のモデルは、下の要求で確認する。
+if compose exec -T relay python -W ignore -c 'import asyncio, os, relay
+async def main():
+    async for _ in relay.answer("", "OK とだけ答えて。", os.environ["DIARY_MODEL"]): pass
+asyncio.run(main())' >/dev/null 2>&1; then echo "ok  日記のモデル"; else status=1; echo "失敗  日記のモデル"; fi
 conversation=$(cat /proc/sys/kernel/random/uuid)
 ask start "$conversation" || status=1
 # ネットワークを付け替えると、開いている接続のパケットは、エラーにならずに失われる。新しい接続は通る。
