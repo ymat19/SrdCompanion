@@ -739,6 +739,16 @@ def checked_note() -> str:
         return listed if ("まで" in heard or len(SAID_TIME.findall(heard)) > 1) and re.search("次に来る「|もう始まっている", listed) or SAID_FOR_HOURS.search(heard) else ""
     if "発言の時刻を計算" in note and SAID_WAKE_AT.search(heard):
         return listed_note()
+    # 「明日の 8 時に出かけるから準備するね。8 時ぴったりまで」に、用事の時刻も並べて書き方を添えるか、日時で書かせると、用事の時刻まで登録する
+    # （2026-12-26 の再生）。
+    if "発言の時刻を計算" in note and clause != heard and not asked_part and asked_day in (None, "", "今日") and len(SAID_TIME.findall(clause)) == 1:
+        last = next(time[3] for time in SAID_TIME.finditer(clause))
+        errand = next((time[0] for time in SAID_TIME.finditer(rest) if time[1] and time[3]), "")
+        if not last or not errand or asked_day != "今日" and during_errand(errand, last):
+            return listed_note()
+        until = meant(last, now, now)
+        return (f"いまは {now:%H:%M}。この頼みは、いまから、次に来る{read(until, now)} まで。用事のある{read(meant(in_digits(errand), now, now), now)} までではない。"
+                f"quiet_until には {until.strftime(FORMAT)} と書き、quiet_from は省く。")
     if not re.search(r"の \d\d:\d\d", note):
         return note
     # 「荷物が届いたら、6 時まで」に c2f44ef の文を添えると、「できごとをきっかけにはできない」と断ることがある。始まりをいまからと決める文では、
