@@ -126,19 +126,10 @@ final class SrdFineVad: @unchecked Sendable {
         guard now == .ready else { return nil }
         let result = Result()
         queue.async { [self] in
-            // 検出器どうしは独立なので、同時に動かして、マイクの処理の待ちを短くする。
-            let count = chunks.count
-            var flags = [Bool](repeating: false, count: detectors.count * count)
-            flags.withUnsafeMutableBufferPointer { buffer in
-                nonisolated(unsafe) let buffer = buffer
-                DispatchQueue.concurrentPerform(iterations: detectors.count) { index in
-                    for (offset, chunk) in chunks.enumerated() {
-                        buffer[index * count + offset] = Self.accept(chunk, detectors[index])
-                    }
-                }
-            }
-            result.finish((0..<count).map { offset in
-                let on = { (kind: Kind) in flags[kind.rawValue * count + offset] }
+            // 検出器を同時に動かさないのは、待ちは約 1.5 ms 短くなるが、CPU 時間が約 2 倍になるため（ローカルの計測）。
+            result.finish(chunks.map { chunk in
+                let flags = detectors.map { Self.accept(chunk, $0) }
+                let on = { (kind: Kind) in flags[kind.rawValue] }
                 return Voice(speaking: on(.speaking), hinted: on(.hinted), steady: on(.steady), maybe: on(.maybe), faint: on(.faint))
             })
         }
@@ -347,6 +338,9 @@ struct MusicLevel {
         louderBands(Self.loudest(microphone), marginDb: Self.marginDb).map { $0 >= Self.bandsNeeded } ?? false
     }
 
+    // 音楽の音量を測り終えたか。鳴り始めてから、約 gainsNeeded 秒かかる。
+    var measured: Bool { gains.count >= Self.gainsNeeded }
+
     // いまの音に、音楽と環境音より大きい音が少しでもある。声が終わったことをすぐに見つけるため、exceeded より短い音と小さい差で比べる。
     // 測り終えるまでは、声が続いている可能性があるものとして true を返す。
     var exceededNow: Bool {
@@ -357,7 +351,7 @@ struct MusicLevel {
     // 音楽から見積もった音量を marginDb より大きく超える帯域の数。音楽が鳴っていなければ、すべての帯域を数える。測り終えるまでは nil。
     private func louderBands(_ level: SoundLevel, marginDb: Double) -> Int? {
         guard let reference else { return level.bands.count }
-        guard gains.count >= Self.gainsNeeded else { return nil }
+        guard measured else { return nil }
         // 音楽の音がほとんど無い帯域では、マイクの雑音のほうが大きい。雑音の音量を下限にしないと、その雑音を、ほかの音とみなす。
         return level.bands.indices.filter { level.bands[$0] > max(reference.bands[$0] + gain[$0], floor[$0]) + marginDb }.count
     }
