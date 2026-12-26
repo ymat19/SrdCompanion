@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # イメージが動くことを、デプロイの前に確認する。使い方: backend/check_image.sh <イメージのタグ>
 # 本番と同じ compose.yaml で起動し、アプリと同じ入口（api の /chat など）に要求を送る。シークレットは使わず、外部とも通信しない。
-# Claude の API、SearXNG、Aniwaffle は、決まった応答を返すスタブで代える。Claude Code と claude-gateway は本物を使う。
+# Claude の API、SearXNG、Aniwaffle は、決まった応答を返すスタブで代える。Claude Code は本物を使う。
 # ヘルスチェック（Compose の --wait）は、uvicorn が応答することしか分からず、返答だけが失敗する誤りを見つけられない。
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -14,12 +14,28 @@ printf '%s\n' CLAUDE_CODE_OAUTH_TOKEN=check NODE_EXTRA_CA_CERTS=/stub.pem SSL_CE
 docker run --rm --network none --entrypoint openssl "ghcr.io/ymat19/srdcompanion-backend:$BACKEND_TAG" req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes \
   -days 2 -subj /CN=stub -addext subjectAltName=DNS:api.anthropic.com -keyout /dev/stdout -out /dev/stdout 2>/dev/null > "$SECRETS_DIR/stub.pem"
 cat > "$SECRETS_DIR/stub.py" <<'PY'
-import http.server, json, re, ssl, threading, uuid
+import http.server, json, re, ssl, threading, time, uuid
 
 TITLE = "確認用の結果"
 SEARCH = "mcp__web__web_search"
 # 要求に含まれていれば、返答に書く。記憶と前の会話が Claude に届いたことを確認する。
 MARKS = ["合成の記憶", "おはよう。"]
+cuts = [True] * 3
+lost = [True]
+
+
+def stall(messages):
+    """利用者の文が <lost> なら 1 本目の要求に応答しない。<slow> なら、どの要求にも 7 秒待ってから応答する。<cut> なら、3 本目までの
+    要求に応答せずに切断する（真を返す）。relay は 3 本で諦めて 502 を返すので、Claude Code の送り直しも確認する。"""
+    last = next(m["content"] for m in reversed(messages) if m["role"] == "user")
+    # 日記と合図の要求にも、会話の写しとして同じ文が入るので、文の全体で比べる。
+    said = [last] if isinstance(last, str) else [b.get("text") for b in last]
+    if "<slow>" in said:
+        time.sleep(7)
+    if "<lost>" in said and lost:
+        lost.pop()
+        time.sleep(60)
+    return "<cut>" in said and cuts and cuts.pop()
 
 
 def answer(tools, schema, messages):
@@ -34,10 +50,14 @@ def answer(tools, schema, messages):
         return asked[1], json.loads(asked[2])
     if not results and SEARCH in tools:
         return SEARCH, {"query": "確認"}
-    names = {b["id"]: b["name"] for m in messages if isinstance(m["content"], list) for b in m["content"] if b["type"] == "tool_use"}
+    calls = {b["id"]: b for m in messages if isinstance(m["content"], list) for b in m["content"] if b["type"] == "tool_use"}
     for result in results:
-        if result.get("is_error") or (names[result["tool_use_id"]] == SEARCH and TITLE not in json.dumps(result, ensure_ascii=False)):
-            raise ValueError(f"{names[result['tool_use_id']]} が失敗した")
+        call = calls[result["tool_use_id"]]
+        if "denied" in json.dumps(call["input"]):
+            if not result.get("is_error"):
+                raise ValueError(f"許可していない {call['name']} が実行された")
+        elif result.get("is_error") or (call["name"] == SEARCH and TITLE not in json.dumps(result, ensure_ascii=False)):
+            raise ValueError(f"{call['name']} が失敗した")
     return None, "確認の返答。" + "".join(mark for mark in MARKS if mark in json.dumps(messages, ensure_ascii=False))
 
 
@@ -97,6 +117,9 @@ class Stub(http.server.BaseHTTPRequestHandler):
             return self.send(200, "audio/wav", b"RIFF" + body["input"].encode())
         if not self.path.startswith("/v1/messages?") or not body.get("stream"):
             return self.send(404, "application/json", b"{}")
+        if stall(body["messages"]):
+            self.close_connection = True
+            return
         status, block = reply(self.headers, body)
         if status != 200:
             print(f"スタブが断った要求: {block}", flush=True)
@@ -123,13 +146,6 @@ services:
   relay:
     volumes:
       - ${SECRETS_DIR}/stub.pem:/stub.pem:ro
-  claude-gateway:
-    # Envoy は、起動したときに名前を引けないと、次に引くまで中継しない。
-    depends_on:
-      searxng:
-        condition: service_healthy
-    volumes:
-      - ${SECRETS_DIR}/stub.pem:/etc/ssl/certs/ca-certificates.crt:ro
   searxng:
     image: ghcr.io/ymat19/srdcompanion-backend:${BACKEND_TAG}
     entrypoint: [python, /stub.py]
@@ -192,7 +208,7 @@ async def call(method, path, body=None):
     return response
 
 
-async def chat(text, expected=("確認の返答", "合成の記憶"), **metadata):
+async def chat(text, expected=("確認の返答", "合成の記憶"), context=context, **metadata):
     # 同じ session_id の要求は、3 秒以内に続くと AIAvatarKit が 1 つにつなぐので、毎回変える。
     body = {"type": "start", "session_id": str(uuid.uuid4()), "user_id": "check", "text": text, "metadata": metadata, **context}
     events = [json.loads(line[6:]) for line in (await call("POST", "/chat", body)).text.splitlines() if line.startswith("data: ")]
@@ -209,11 +225,39 @@ async def talk():
     await chat("おはよう。")
 
 
+SAME = ["確認の返答", "合成の記憶", "おはよう。"]  # 前の発言も Claude に届いている
+
+
+async def stalls():
+    # 会話の途中で、応答が来なくなった場合、毎回遅いだけの場合、切断された場合。
+    async def later(text, least, most):
+        own = {}
+        await chat("おはよう。", context=own)
+        since = time.monotonic()
+        await chat(text, SAME, context=own)
+        if not least < time.monotonic() - since < most:
+            raise RuntimeError(f"{text} の返答に {time.monotonic() - since:.1f} 秒かかった")
+    await asyncio.gather(later("<lost>", 5, 9), later("<slow>", 7, 12), later("<cut>", 0, 5))
+
+
 async def registers():
     for tool, arguments in (("mcp__reminders__reminder_add", {"text": "確認", "in_minutes": 10}), ("mcp__reminders__reminder_list", {}),
                             ("mcp__todos__todo_add", {"title": "確認"}), ("mcp__todos__todo_start", {"title": "確認"}),
                             ("mcp__wishes__self_talk_set", {"interval_minutes": 60})):
         await chat(f"<call>{tool} {json.dumps(arguments, ensure_ascii=False)}</call>", ["わかった" if "self_talk" in tool else "確認の返答"])
+
+
+async def remembers():
+    # Claude が、記憶のファイルを書き、読み、消す。記憶のディレクトリの外を消すコマンドは、拒否される。
+    file, outside = DATA / "files/memory/written.md", DATA / "files/denied.md"
+    outside.write_text("確認")
+    await chat(f"<call>Bash {json.dumps({'command': f'rm {outside}', 'description': '消す'}, ensure_ascii=False)}</call>", ["確認の返答"])
+    outside.unlink()
+    for tool, arguments, exists in (("Write", {"file_path": str(file), "content": "確認"}, True), ("Read", {"file_path": str(file)}, True),
+                                    ("Bash", {"command": f"rm {file}", "description": "消す"}, False)):
+        await chat(f"<call>{tool} {json.dumps(arguments, ensure_ascii=False)}</call>", ["確認の返答"])
+        if file.exists() != exists:
+            raise RuntimeError(f"{tool} のあとの記憶のファイルが違う")
 
 
 async def screens():
@@ -268,15 +312,12 @@ async def tools(aside):
             servers = {s["name"]: s["status"] for s in (await client.get_mcp_status())["mcpServers"]}
             return servers == dict.fromkeys(client.options.mcp_servers, "connected")
         await until(connected, 10, lambda: f"ツールの MCP サーバーにつながらない（{servers}）")
-        # Claude Code の期限は、要求を捨てて送り直すので、Claude の応答が遅いだけで返答できなくなる。スタブはすぐに応答するので、値を読む。
+        # Claude Code の期限は、要求を捨てて送り直すので、Claude の応答が遅いだけで返答できなくなる。
         env = {**os.environ, **client.options.env}
-        direct = env.get("CLAUDE_STREAM_FIRST_BYTE_TIMEOUT_MS")
-        if "API_TIMEOUT_MS" in env or (direct is not None if "ANTHROPIC_BASE_URL" in env else direct != "10000"):
-            raise RuntimeError("応答が来ない要求を送り直す設定が違う")
-        if ("ANTHROPIC_BASE_URL" in env) != (sys.argv[1] == "first"):
-            raise RuntimeError("claude-gateway を使っていない" if sys.argv[1] == "first" else "止まっている claude-gateway を使っている")
-        if Path("/proc/sys/net/ipv4/tcp_retries2").read_text().strip() != "4":
-            raise RuntimeError("通らない接続を切る設定（tcp_retries2）が違う")
+        if "API_TIMEOUT_MS" in env or "CLAUDE_STREAM_FIRST_BYTE_TIMEOUT_MS" in env:
+            raise RuntimeError("Claude Code の期限で要求を送り直す設定になっている")
+        if Path("/proc/sys/net/ipv4/tcp_rto_max_ms").read_text().strip() != "1000":
+            raise RuntimeError("途切れのあとの再送の間隔（tcp_rto_max_ms）が違う")
     finally:
         await client.disconnect()
 
@@ -310,8 +351,10 @@ CHECKS = {
         ("api と relay の起動", started),
         ("会話", talk),
         ("返答を遮ったあとの会話", lambda: chat("それでね。", heard_reply="確認の", unanswered_request="あのね。")),
+        ("会話の途中で、Claude の応答が来ないとき、遅いとき、切断されたとき", stalls),
         *((f"アプリの合図 {signal.split()[0]}", lambda signal=signal: chat(signal)) for signal in SIGNALS),
         ("リマインダー、やること、頼みの登録", registers),
+        ("記憶のファイルの読み書き", remembers),
         ("リマインダーとやることの画面", screens),
         ("音声合成", speaks),
         ("会話のツールと期限", lambda: tools(False)),
@@ -319,12 +362,16 @@ CHECKS = {
         ("会話の圧縮", compacts),
         ("前の日の用意", age),
     ],
-    # relay を再起動し、claude-gateway を止めたあと。
+    "down": [("会話の途中で、Claude の API が止まったとき", lambda: chat("それでね。", SAME))],
+    "frozen": [("会話の途中で、Claude の API が固まったとき", lambda: chat("それでね。", SAME))],
+    # api のコンテナで実行する。relay のコンテナでは、relay と一緒に固まる。
+    "other": [("api からの会話", lambda: chat("おはよう。"))],
+    "held": [("会話の途中で、relay が固まったとき", lambda: chat("それでね。", SAME))],
+    # relay を再起動したあと。
     "second": [
         ("再起動", started),
-        ("会話の再開", lambda: chat("ただいま。", ["確認の返答", "合成の記憶", "おはよう。"])),
+        ("会話の再開", lambda: chat("ただいま。", SAME)),
         ("日記と、記憶の整理", nightly),
-        ("中継が止まったときのツールと期限", lambda: tools(False)),
     ],
 }
 
@@ -333,7 +380,8 @@ async def main():
     for name, check in CHECKS[sys.argv[1]]:
         since = time.monotonic()
         try:
-            await check()
+            async with asyncio.timeout(45):
+                await check()
         except Exception as e:
             # 残りは実行しない。返答が終わらない誤りでは、要求ごとに 30 秒待つ。
             sys.exit(f"失敗  {name}: {''.join(traceback.format_exception_only(e)).strip()}")
@@ -342,18 +390,29 @@ async def main():
 
 asyncio.run(main())
 PY
-check() { compose exec -T relay python -W ignore - "$1" < "$SECRETS_DIR/check.py"; }
+check() { compose exec -T "${2:-relay}" python -W ignore - "$1" < "$SECRETS_DIR/check.py"; }
 compose --progress quiet up -d --no-build --pull missing
 
 status=0
 check first || status=1
 if [ $status = 0 ]; then
-  compose --progress quiet stop --timeout 1 claude-gateway
+  check other api || status=1
+  # 会話の途中で、Claude の API のスタブか relay を 3 秒間止める。
+  for how in "searxng stop down start relay" "searxng pause frozen unpause relay" "relay pause held unpause api"; do
+    read -r service begin name end from <<< "$how"
+    compose --progress quiet "$begin" "$service"
+    { sleep 3; compose --progress quiet "$end" "$service"; } &
+    check "$name" "$from" || status=1
+    wait $!
+  done
+fi
+if [ $status = 0 ]; then
   compose --progress quiet restart --timeout 5 --no-deps relay
   check second || status=1
 fi
 # 返答を送り終えたあとの例外は、返答からは分からない。
-if compose logs --no-color api relay | grep -q Traceback; then
+# grep -q は、見つけるとすぐに終わる。compose logs が書き込みに失敗し、pipefail で「無い」と扱われる。
+if compose logs --no-color api relay | grep Traceback > /dev/null; then
   status=1
   echo "失敗  ログに例外がある"
 fi

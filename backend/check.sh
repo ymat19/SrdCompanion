@@ -9,7 +9,7 @@ project=srdc-check-$$
 export BACKEND_TAG=check-$$ SECRETS_DIR
 SECRETS_DIR=$(mktemp -d "/run/user/$(id -u)/$project.XXXX")
 log=$(mktemp)
-compose() { nice -n 19 docker compose -p "$project" -f compose.yaml -f "$SECRETS_DIR/inner.yaml" "$@"; }
+compose() { nice -n 19 docker compose -p "$project" -f compose.yaml "$@"; }
 finish() {
   compose down -v --timeout 5 >/dev/null 2>&1 || true
   docker network rm "$project-moved" >/dev/null 2>&1 || true
@@ -22,23 +22,6 @@ trap finish EXIT
 (umask 077; touch "$SECRETS_DIR/api.env"
  grep '^CLAUDE_CODE_OAUTH_TOKEN=' "$root/secrets.op.env" \
    | (cd "$root" && OP_SERVICE_ACCOUNT_TOKEN=$(cat ~/.config/op/srdcompanion-service-account-token) mise exec -- op inject) > "$SECRETS_DIR/relay.env")
-
-# relay と claude-gateway の間は、別のネットワークにする。claude-gateway から外への接続だけを、途中で通らなくするためである。
-cat > "$SECRETS_DIR/inner.yaml" <<'YAML'
-services:
-  relay:
-    environment:
-      CLAUDE_GATEWAY: http://gateway-inner:8080
-    networks: [default, inner]
-  claude-gateway:
-    networks:
-      default:
-      inner:
-        aliases: [gateway-inner]
-networks:
-  inner:
-    internal: true
-YAML
 
 compose build --quiet api
 ./check_image.sh "$BACKEND_TAG"
@@ -127,11 +110,11 @@ async def main():
 asyncio.run(main())' >/dev/null 2>&1; then echo "ok  日記のモデル"; else status=1; echo "失敗  日記のモデル"; fi
 conversation=$(cat /proc/sys/kernel/random/uuid)
 ask start "$conversation" || status=1
-# claude-gateway の外側のネットワークを付け替えると、開いている接続のパケットは、エラーにならずに失われる。新しい接続は通る。
+# relay のネットワークを付け替えると、開いている接続のパケットは、エラーにならずに失われる。新しい接続は通る。
 docker network create "$project-moved" >/dev/null
-gateway=$(compose ps -q claude-gateway)
-docker network connect "$project-moved" "$gateway"
-docker network disconnect "${project}_default" "$gateway"
+relay=$(compose ps -q relay)
+docker network connect "$project-moved" "$relay"
+docker network disconnect "${project}_default" "$relay"
 ask moved "$conversation" || status=1
 compose restart relay >/dev/null 2>&1
 ask restart "$conversation" || status=1
@@ -141,9 +124,9 @@ if grep -qE 'Traceback|ERROR' "$log"; then
   echo "失敗  relay のログに例外がある"
   grep -E '^[^|]*\| *([A-Za-z_.]*(Error|Exception)\b|.*ERROR)' "$log" | cut -c1-200 | sort | uniq -c | head -20
 fi
-if grep -q 'connects directly' "$log"; then
+if ! grep -q 'claude: sends the request again' "$log"; then
   status=1
-  echo "失敗  claude-gateway を通っていない"
+  echo "失敗  応答が来ない要求の 2 本目を送っていない"
 fi
 # 検索が失敗しても、Claude は「調べられなかった」と返答する。
 if ! grep -qE 'research: (yahoo|bing) answered' "$log"; then

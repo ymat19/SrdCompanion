@@ -17,9 +17,9 @@ from claude_agent_sdk import (
 )
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import StreamingResponse
-import httpx
 from pydantic import BaseModel
 
+import claude_api
 import diary
 import reminders
 import search
@@ -52,7 +52,6 @@ if research_mode not in RESEARCH_MODES:
     logger.error("RELAY_RESEARCH=%r is not in RESEARCH_MODES; does not research", research_mode)
     research_mode = ""
 RESEARCH_OPTIONS = RESEARCH_MODES[research_mode]
-CLAUDE_GATEWAY = os.environ.get("CLAUDE_GATEWAY", "")
 # 会話をまたぐ記憶（Item 78）。OpenCode の home-memory（sst/opencode の packages/core/src/plugin/home-memory.ts、5ea46b1）と
 # 同じ方式で、記憶は Markdown のファイルとして置く。DB や埋め込みは使わず、読み込みも自動ではしない。システムプロンプトに
 # ディレクトリと使い方を書き、Claude が必要なときに自分で読み書きする。ボリューム（/data）の下に置いて再起動をまたぐ。
@@ -466,30 +465,6 @@ def loaded_memory(use: str = "") -> str:
     return f"あなたが利用者について覚えていること:\n{text[:MEMORY_CHARS]}{cut}" + (f"\n{use}" if use else "")
 
 
-async def claude_env() -> dict[str, str]:
-    """Claude の API につなぐ設定。compose.yaml の claude-gateway を通す。中継できないときは、直接つなぐ。
-
-    要求か応答が回線で失われたのか、Claude の応答が遅いだけなのかは、待っている側から区別できない。claude-gateway は、5 秒で応答が
-    始まらなければ、元の要求を残したまま 2 本目を送り、先に始まった応答を使う。Claude Code の期限（API_TIMEOUT_MS と
-    CLAUDE_STREAM_FIRST_BYTE_TIMEOUT_MS）は、元の要求を捨てて送り直すので、応答が毎回期限より遅いと返答できない。
-    """
-    if CLAUDE_GATEWAY:
-        try:
-            async with httpx.AsyncClient(timeout=1) as client:
-                status = (await client.get(CLAUDE_GATEWAY)).status_code  # Claude の API まで届けば 404、中継できなければ 503 になる。
-        except httpx.ReadTimeout:
-            status = 0  # 中継は動いているが、Claude の API から応答が無い。直接つないでも届かないので、中継を使う。
-        except httpx.HTTPError as e:
-            status = repr(e)
-        if isinstance(status, int) and status < 500:
-            # 接続先が api.anthropic.com でないと、Claude Code はツールの渡し方と、裏の要求のモデルを変える。中継の先は
-            # api.anthropic.com なので、直接つなぐときと同じ要求を送らせる。文書に無い変数なので、check_image.sh で効果を確認する。
-            return {"ANTHROPIC_BASE_URL": CLAUDE_GATEWAY, "_CLAUDE_CODE_ASSUME_FIRST_PARTY_BASE_URL": "1"}
-        logger.warning("claude-gateway is not available (%s); connects directly", status)
-    # 10 秒は、指定できる最小の値である。ACK が返らない接続は、compose.yaml の tcp_retries2 で約 6 秒で切れる。
-    return {"CLAUDE_STREAM_FIRST_BYTE_TIMEOUT_MS": "10000"}
-
-
 async def connect(system: str, model: str, resume: str | None = None, persist: bool = False,
                   commands: bool = False, aside: bool = False) -> ClaudeSDKClient:
     asked_at = [time.monotonic()]
@@ -568,7 +543,7 @@ async def connect(system: str, model: str, resume: str | None = None, persist: b
     else:
         persistence = {"extra_args": {"no-session-persistence": None}}
     options = conversation_options(aside)
-    options["env"] |= await claude_env()
+    options["env"] |= claude_api.ENV
     client = ClaudeSDKClient(ClaudeAgentOptions(
         # 既定の snapshot（CLI の --system-prompt-snapshot on）では、セッションの最初の要求で送ったシステムプロンプトを
         # transcript に保存し、resume しても保存したものを送るので、character.md を変更しても、変更前に始めた会話では
@@ -1204,6 +1179,7 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(lifespan=lifespan)
+app.include_router(claude_api.router)
 
 
 # 調べ始めたところで止めた返答。会話の context_id → (tool_call_id, answer の generator)。
