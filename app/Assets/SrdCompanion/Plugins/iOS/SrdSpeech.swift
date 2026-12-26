@@ -433,6 +433,14 @@ final class SrdSpeech: @unchecked Sendable {
     // （シミュレーション）。v6.2.1 が検出した発話は、両方が無音になったら区切る（pendingEnd）。v6.3 だけが検出した発話は、認識結果でも無音のときに
     // 区切る（checkTurn）。
     private var fineVad: SrdFineVad?
+    // 区切りの規則の候補。比べるためのブランチだけに置く。
+    enum TurnRule: String, CaseIterable {
+        // v6.2.1 の区間の終わりだけ（0b2e0cf）、どちらかの区間の終わり（ff7d14c）、v6.2.1 が検出しない発話だけ v6.3 の区間の終わり、両方の無音、両方の無音と認識結果
+        case base, either, fineAlone, both, bothAndWords
+        var waitsForFine: Bool { self == .either || self == .both || self == .bothAndWords }
+        var usesWords: Bool { self == .bothAndWords }
+    }
+    static var turnRule = TurnRule.bothAndWords
     private var musicLevel = MusicLevel()
     // fineVad のいまの区間を、利用者の声とみなしている。
     private var fineAccepted = false
@@ -3275,7 +3283,10 @@ final class SrdSpeech: @unchecked Sendable {
             if let end = drainVad(vad, into: &lines).last {
                 pendingEnd = end
             }
-            if let end = pendingEnd, !base, !fineAccepted || position - end >= Self.pendingEndSeconds {
+            if Self.turnRule == .either || Self.turnRule == .fineAlone && !vadStarts.contains(where: { $0 >= turnStart }), wasAccepted, !fine.speaking, !base, let fineEnd, fineEnd > turnStart {
+                pendingEnd = max(pendingEnd ?? 0, fineEnd)
+            }
+            if let end = pendingEnd, !base, !fineAccepted || !Self.turnRule.waitsForFine || Self.turnRule != .either && position - end >= Self.pendingEndSeconds {
                 ends.append(end)
                 pendingEnd = nil
             }
@@ -3306,7 +3317,7 @@ final class SrdSpeech: @unchecked Sendable {
     // fineVad だけが検出した発話で、語がまだ 1 つも無ければ区切る。語があれば checkTurn が区切る。
     private func finishTurnWithoutWords(segmentEnd: Double, vadStarts: [Double], fineStarts: [Double]) {
         lock.lock()
-        let ready = lastWordEnd == nil && carriedAt == nil && replyPlayingSince == nil && segmentEnd > max(turnStart, lastFinishTarget)
+        let ready = Self.turnRule.usesWords && lastWordEnd == nil && carriedAt == nil && replyPlayingSince == nil && segmentEnd > max(turnStart, lastFinishTarget)
             && countDetections(vadStarts) == 0 && countDetections(fineStarts) > 0 && voiceIsClear()
         lock.unlock()
         if ready {
@@ -4000,7 +4011,7 @@ final class SrdSpeech: @unchecked Sendable {
         let detections = countDetections(vadStarts)
         let fineDetections = countDetections(fineStarts)
         let threshold = detections > 0 ? silence
-            : max(silence, fineDetections > 0 && fineQuiet && voiceIsClear() ? Self.silenceWithFineSeconds : Self.silenceWithoutVadSeconds)
+            : max(silence, Self.turnRule.usesWords && fineDetections > 0 && fineQuiet && voiceIsClear() ? Self.silenceWithFineSeconds : Self.silenceWithoutVadSeconds)
         let awaiting = carriedAt.map { target - $0 < Self.firstResultAfterCarrySeconds } ?? false
         let values = (silence: silence, threshold: threshold, detections: detections, fine: fineDetections, awaiting: awaiting, withheld: withheldGap)
         guard target - wordEnd - withheldGap >= threshold, !vadSpeaking, !pending, !awaiting, targetFrame > 0 else {
