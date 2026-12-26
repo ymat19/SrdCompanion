@@ -269,7 +269,8 @@ SAID_NO_END = re.compile(rf"(?<!\d){SAID_START}から[、\s]*(?:ずっと(?![^�
 # 「3 時から仕事が終わるまで」「6 時から晩ごはんまで」。「2 時から夕方まで」は、言葉のとおりに登録できる。
 SAID_EVENT_END = re.compile(rf"(?<!\d){SAID_START}から[、\s]*((?:(?!から|{SAID_PART}まで|起き|日付|寝|それ)[^、。\d]){{2,12}})まで")
 SAID_IN_THREE_DAYS = re.compile("しあさって|明々後日|明明後日")
-SAID_PAST_RANGE = re.compile(rf"(?:昨日の?)?{SAID_PART}から[、\s]*{SAID_CLOCK}まで[^、。]{{0,8}}?(?:(?<!あし)た(?:から|の|ん|し|けど)|てて?疲)")
+# 「朝から働いてたから、」の「朝から」も、頼みの始まりではない。
+SAID_PAST_RANGE = re.compile(rf"(?:昨日の?)?{SAID_PART}から(?:[、\s]*{SAID_CLOCK}まで[^、。]{{0,8}}?(?:(?<!あし)た(?:から|の|ん|し|けど)|てて?疲)|[^、。\d]{{1,8}}?て(?:い)?た(?:から|ので|んだ|の|し|けど)[、。])")
 SAID_DATED = re.compile(rf"(?<!\d)(?:{SAID_DAY}[のは、]?)?(?:{SAID_PART}の?)?(?:{SAID_CLOCK}|正午)(?!間)")
 # 「疲れたから 9 時まで」「仕込むから 7 時まで」の「から」は、理由である。
 SAID_UNKNOWN_START = re.compile(rf"(?<!\d時)(?<!\d\s時)(?<!時半)(?<!\d分)(?<!いま)(?<!今)(?<!これ)(?<!さっき)(?:(?<=[くぐ]らい)|(?<![うくぐすつぬぶむるたいだ]))から[、\s]*(?:{SAID_DAY}の?)?(?:{SAID_PART}の?)?{SAID_CLOCK}まで\Z")
@@ -669,7 +670,8 @@ def checked_note() -> str:
     day, part = said_when(rest)
     asked_day, asked_part = next(((time[1] or time[4], time[2] or time[5]) for time in SAID_TIME.finditer(clause)), (None, None))
     # 「朝から働いてたから、明日の夜は 8 時から 10 時まで」のように、頼みの節が日や時間帯を言えば、前の節の日や時間帯は、頼みの時刻のことではない。
-    if not asked_day and not any(said_when(SAID_TIME.sub("", clause))) and not SAID_EVERY.search(heard) and (day and day != "今日" or part):
+    asks = "。".join(part for part in clauses(heard) if part == clause or re.search(QUIET_WORDS, part))
+    if not asked_day and not any(said_when(SAID_TIME.sub("", asks))) and not SAID_EVERY.search(heard) and (day and day != "今日" or part):
         if asked_part and asked_part != part and (note := both_note(clause, day, asked_part, now)):
             return note
         if not part and not asked_part and SAID_ANY_RANGE.search(clause):
@@ -699,7 +701,7 @@ def checked_note() -> str:
     if not left_out(heard, clause, note):
         # 計算が正しくても、「明日」に触れないと、「明日テストだから、8 時から 10 時まで」を、明日の朝に登録する（2026-12-26 の再生）。
         errand = any(day[0] not in in_words(note) and day[0] not in ("今日", "今夜") for day in SAID_DAY_ALONE.finditer(heard))
-        return note + ("「明日は早起きだから」の「明日」は用事の日で、時刻の日ではない。次に来る時刻で、迷わず、すぐに登録する。" if errand and "1 回だけの頼み" in note else "")
+        return note + ("「明日は早起きだから」の「明日」は用事の日で、時刻の日ではない。次に来る時刻で、迷わず、すぐに登録する。" if errand and "1 回だけの頼み" in note and "夜の頼みなら" not in note else "")
     joined = joined_note(heard, clause, now)
     if joined and not left_out(heard, clause, joined):
         return joined
