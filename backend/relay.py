@@ -42,6 +42,7 @@ RESEARCH_MODES = {
     "websearch": {"tools": ["WebSearch", "WebFetch"], "allowed_tools": ["WebSearch", "WebFetch"]},
     # search.py のツール。Claude Code の WebSearch は、結果のタイトルと URL だけを Claude に返し、本文と公開日を返さない。
     # search.py が使う提供元は、結果ごとに本文と公開日を返す。WebSearch は、提供元がどちらも使えないときのために渡す。
+    # WebFetch は、limit_research が止めて、search.py がページを読む。
     "free": {"tools": ["WebSearch", "WebFetch"], "allowed_tools": ["WebSearch", "WebFetch", search.TOOL]},
 }
 research_mode = os.environ.get("RELAY_RESEARCH", "")
@@ -481,6 +482,16 @@ async def connect(system: str, model: str, resume: str | None = None, persist: b
                     "hookEventName": "PreToolUse",
                     "permissionDecision": "deny",
                     "permissionDecisionReason": f"WebSearch ではなく、{search.TOOL} で調べる。",
+                }}
+            if hook_input["tool_name"] == "WebFetch" and research_mode == "free":
+                # WebFetch は、ページを別のモデルに要約させるので 25 秒ほどかかり、アプリが /chat を打ち切る 30 秒を超えることが
+                # ある（2026-12-26 の計測で 30.9 秒と 35.4 秒）。WebFetch を渡さずに、ページを読むツールを search.py に足すと、
+                # Claude が調べる前の一言を書く割合が変わり、話し始めの中央値が 0.8 秒から 1.1 秒に遅れた。
+                page = hook_input["tool_input"]
+                return {"hookSpecificOutput": {
+                    "hookEventName": "PreToolUse",
+                    "permissionDecision": "deny",
+                    "permissionDecisionReason": await search.read_page(page.get("url", ""), page.get("prompt", "")),
                 }}
             return {}
         logger.info("research: denied %s at %.1fs", hook_input["tool_name"], elapsed)
