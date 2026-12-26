@@ -568,7 +568,7 @@
       "loop": "Assets/SrdCompanion/Avatars/Kitchen_Sweep.anim",
       "fingers": "Assets/Kinako'sBox/Kirisame_AFK001/Animator/Kirisame_AFK001.anim",
       "closedFingers": "Assets/SrdCompanion/Avatars/SnackEat_Candy.anim",
-      "closedFingersWeight": 0.2,
+      "closedFingersWeight": 0.5,
       "prefab": "Assets/SrdCompanion/Room/Props/Broom/Broom.prefab",
       "props": ["Broom"],
       "splitProp": "Broom",
@@ -617,11 +617,11 @@
         {
           "path": "Dustcloth",
           "bone": "RightHand",
-          "positionOffset": { "x": 0.085, "y": -0.03, "z": 0.0 },
-          "rotationOffset": { "x": 0.0, "y": 90.0, "z": 0.0 },
+          "positionOffset": { "x": 0.0837, "y": -0.0438, "z": 0.001 },
+          "rotationOffset": { "x": 6.8, "y": 89.7, "z": -5.3 },
           "active": true,
           "scale": 1,
-          "source": "布の面を、右の手のひらに合わせた"
+          "source": "布の面を、右の手のひらと指の、すべての頂点の外側に合わせた"
         }
       ],
       "transitions": {
