@@ -2155,11 +2155,12 @@ namespace SrdCompanion.Editor
             var circle = Add("DanceCircle", Quad(), emblem, new Vector3(0f, 0.0165f, 0f), Quaternion.Euler(90f, 0f, 0f), Vector3.one * 0.92f);
             // 部屋の家具と窓を隠す、LED パネルの壁（Gatebox の DigitalFigureBox のライブの画面と同じ）。点の並びと光の帯だけなので、テクスチャは 1 点分で足りる。
             const float WallWidth = 3.6f, WallHeight = 2.7f, DotPitch = 0.028f;
-            var wallMesh = Soft("Wall", 48, 32, (u, v) => (new Vector3((u - 0.5f) * WallWidth, v * WallHeight, 0f), 1f), mesh =>
+            Mesh WallMesh(string name, float width, float height) => Soft(name, 48, 32, (u, v) => (new Vector3((u - 0.5f) * width, v * height, 0f), 1f), mesh =>
             {
                 mesh.SetUVs(0, mesh.vertices.Select(p => new Vector2(p.x, p.y) / DotPitch).ToArray());
-                mesh.SetColors(mesh.vertices.Select(p => WallColor(p.x / WallWidth, p.y / WallHeight)).ToArray());
+                mesh.SetColors(mesh.vertices.Select(p => WallColor(p.x / WallWidth, p.y / height)).ToArray());
             });
+            var wallMesh = WallMesh("Wall", WallWidth, WallHeight);
             var panel = Glow("Wall", Color.white, Dots());
             var wall = Add("DanceWall", wallMesh, panel, new Vector3(0f, 0f, WallDepth), Quaternion.identity, Vector3.one);
             // prefab は、このプロジェクトに無いスクリプト（PropActivator）と照明を含むので、紙吹雪の ParticleSystem だけを使う。
@@ -2184,7 +2185,8 @@ namespace SrdCompanion.Editor
                 return renderers.Length > 0 ? renderers : throw new InvalidOperationException($"部屋に {name} が無い");
             }).ToArray();
             Set(stage, ("covered", covered), ("dance", dance), ("roomChange", roomChange), ("daylight", UnityEngine.Object.FindFirstObjectByType<TimeOfDayLight>() ?? throw new InvalidOperationException("TimeOfDayLight が無い")), ("parts", parts.gameObject),
-                ("beams", beams.Select(b => b.transform).ToArray()), ("glows", beams.Append(pool).Append(circle).Append(wall).Append(floor).ToArray()), ("confetti", confetti));
+                ("beams", beams.Select(b => b.transform).ToArray()), ("glows", beams.Append(pool).Append(circle).Append(wall).Append(floor).ToArray()), ("confetti", confetti),
+                ("floor", floor.transform), ("wall", wall.GetComponent<MeshFilter>()), ("wallMesh", wallMesh), ("wideWallMesh", WallMesh("WallWide", WallWidth * DanceStage.WideWidth, WallHeight * DanceStage.WideHeight)));
             return stage;
         }
 
@@ -2224,7 +2226,8 @@ namespace SrdCompanion.Editor
                 for (var i = 0; i < values.Length; i++) property.GetArrayElementAtIndex(i).animationCurveValue = values[i];
             }
             SetCurves("mouthCurves", curves);
-            SetCurves("travelCurves", DanceTravel.Solve(motion, humanScale, danceTracks));
+            SetCurves("travelCurves", DanceTravel.Solve(motion, humanScale, danceTracks, false));
+            SetCurves("wideTravelCurves", DanceTravel.Solve(motion, humanScale, danceTracks, true));
             serialized.ApplyModifiedPropertiesWithoutUndo();
             Debug.Log($"[SceneBuilder] 踊る曲 {clips.Length} 個、モーション {lipSync.length:F1} 秒分の口の動き");
         }

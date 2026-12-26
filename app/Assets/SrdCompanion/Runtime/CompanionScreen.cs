@@ -1610,6 +1610,18 @@ namespace SrdCompanion
                 tracks.Add(row);
             }
             list.Add(tracks);
+            // 声と服装の一覧と同じく、RadioGroup と Radio で 1 つ選ぶ。
+            var framing = new RadioGroup();
+            foreach (var (label, wide) in new[] { ("いまの大きさ", false), ("引いた構図", true) })
+            {
+                var radio = new Radio { label = label, key = label };
+                radio.clickable.clicked += () => AvatarDance.WideOn = wide;
+                framing.Add(radio);
+            }
+            framing.SetValueWithoutNotify(AvatarDance.WideOn ? "引いた構図" : "いまの大きさ");
+            list.Add(new Divider());
+            list.Add(new Heading("踊る間の構図") { size = HeadingSize.XS });
+            list.Add(framing);
             // ユニティちゃんライセンスの素材には、ライセンスのロゴを表示する。
             var logo = new Image { image = danceLicenseLogo, scaleMode = ScaleMode.ScaleToFit, pickingMode = PickingMode.Ignore };
             logo.AddToClassList("companion-license-logo");

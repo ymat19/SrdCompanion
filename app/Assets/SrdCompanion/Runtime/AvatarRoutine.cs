@@ -112,6 +112,8 @@ namespace SrdCompanion
         public bool Dancing => dance.Active || dance.Moving;
         // 踊る動きが姿勢を決めている間。
         public bool Performing => dance.Moving;
+        // 踊る間の構図を、立つ構図より引く間。
+        public bool PerformingWide => dance.Wide;
         // いまのフェーズと、その終わりまでの秒（画面の表示が読む）。
         public PhaseKind PomodoroPhase => phaseKind;
         public float PomodoroSecondsLeft => phaseLeft;

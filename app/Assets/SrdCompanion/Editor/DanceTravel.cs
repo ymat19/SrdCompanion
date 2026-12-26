@@ -7,7 +7,8 @@ namespace SrdCompanion.Editor
 {
     // 踊る体の横と前後の移動のうち、引く分を決める。モーションは舞台の上を 1 m 以上移動するので、そのままでは画面から出る。
     // 一定の窓でならした移動を引くと、床に付いた足まで動いて滑る。足が付いている間は引く量を変えず、体の移動は足が離れている間に引き、
-    // 頭、胴、腰、脚、足が画面の幅から出る分だけ、体を中ほどへ寄せる。腕を広げた手は、体を寄せても収まらないので、条件に入れない。その 3 つの重みつき最小二乗を、曲の全部のフレームについて 1 度に解く。
+    // 頭、胴、腰、脚、足が画面の幅から出る分だけ、体を中ほどへ寄せる。腕を広げた手は、いまの大きさの構図では
+    // 体を寄せても収まらないので、引いた構図だけで条件に入れる。その 3 つの重みつき最小二乗を、曲の全部のフレームについて 1 度に解く。
     // Unity のアニメーションのインポートの設定（Root Transform Position の Bake Into Pose と Center of Mass）は、全部を残すか全部を引くかしか
     // 選べない。Timeline の Match Offsets は、クリップの始まりだけを合わせる。
     static class DanceTravel
@@ -27,7 +28,15 @@ namespace SrdCompanion.Editor
             (HumanBodyBones.LeftLowerLeg, 0f, 0.08f), (HumanBodyBones.RightLowerLeg, 0f, 0.08f),
             (HumanBodyBones.LeftFoot, 0f, 0.115f), (HumanBodyBones.RightFoot, 0f, 0.115f),
             (HumanBodyBones.LeftFoot, 0.17f, 0.05f), (HumanBodyBones.RightFoot, 0.17f, 0.05f),
+            // ここから HandPoints 個は、引いた構図だけで収める。
+            (HumanBodyBones.LeftLowerArm, 0f, 0.09f), (HumanBodyBones.RightLowerArm, 0f, 0.09f),
+            (HumanBodyBones.LeftHand, 0f, 0.06f), (HumanBodyBones.RightHand, 0f, 0.06f),
+            (HumanBodyBones.LeftThumbDistal, 0f, 0.055f), (HumanBodyBones.RightThumbDistal, 0f, 0.055f),
+            (HumanBodyBones.LeftIndexDistal, 0f, 0.055f), (HumanBodyBones.RightIndexDistal, 0f, 0.055f),
+            (HumanBodyBones.LeftMiddleDistal, 0f, 0.055f), (HumanBodyBones.RightMiddleDistal, 0f, 0.055f),
+            (HumanBodyBones.LeftLittleDistal, 0f, 0.055f), (HumanBodyBones.RightLittleDistal, 0f, 0.055f),
         };
+        const int HandPoints = 12;
         // 前後は、体を立つ位置からこの幅に収める。
         const float HalfDepth = 0.12f;
         // 足がこれより前へ出ると、画面の下の端で切れる。
@@ -68,8 +77,9 @@ namespace SrdCompanion.Editor
         static int Count(AnimationClip motion) => Mathf.CeilToInt(motion.length * Rate) + 1;
 
         // 引く量（Humanoid の体の座標）の、X と Z の曲線。
-        public static AnimationCurve[] Solve(AnimationClip motion, float humanScale, Vector3[][] tracks)
+        public static AnimationCurve[] Solve(AnimationClip motion, float humanScale, Vector3[][] tracks, bool wide)
         {
+            var halfWidth = wide ? HalfWidth / AvatarDance.WideZoom : HalfWidth;
             var count = Count(motion);
             float[] Curve(string name)
             {
@@ -97,14 +107,14 @@ namespace SrdCompanion.Editor
                 var offset = Minimize(count, feet.Select(f => f.Select(p => (double)p[axis]).ToArray()).ToArray(), contacts,
                     bounds.Select(b => (b.points.Select(p => (double)p[axis]).ToArray(), Enumerable.Range(0, count).Select(i => (double)b.low(i)).ToArray(), Enumerable.Range(0, count).Select(i => (double)b.high(i)).ToArray(), (double)b.weight)).ToArray());
                 var before = Slide(feet, contacts, axis, i => 0.0);
-                Debug.Log($"[DanceTravel] {"xyz"[axis]}: 足の滑り 元のモーション {before:F2} m、引いたあと {Slide(feet, contacts, axis, i => offset[i]):F2} m、引く量 {offset.Min():F2}〜{offset.Max():F2} m");
+                Debug.Log($"[DanceTravel] {(wide ? "引いた構図" : "いまの大きさ")} {"xyz"[axis]}: 足の滑り 元のモーション {before:F2} m、引いたあと {Slide(feet, contacts, axis, i => offset[i]):F2} m、引く量 {offset.Min():F2}〜{offset.Max():F2} m");
                 return offset;
             }
             // 点の表面が画面の端に付く、横の位置。
-            float Edge(int b, int i, double back) => HalfWidth * (1f - ShrinkPerHeight * tracks[b][i].y - ShrinkPerDepth * (tracks[b][i].z + (float)back)) - Points[b].radius;
-            var all = Enumerable.Range(0, Points.Length).ToArray();
+            float Edge(int b, int i, double back) => halfWidth * (1f - ShrinkPerHeight * tracks[b][i].y - ShrinkPerDepth * (tracks[b][i].z + (float)back)) - Points[b].radius;
+            var all = Enumerable.Range(0, wide ? Points.Length : Points.Length - HandPoints).ToArray();
             // 横の位置をどこに寄せても体が画面の幅に収まらないフレームは、足りない幅の分だけ後ろへ下げる。
-            float Retreat(int i) => Mathf.Max(0f, all.Max(b => -Edge(b, i, 0) - tracks[b][i].x) - all.Min(b => Edge(b, i, 0) - tracks[b][i].x)) / (2f * HalfWidth * ShrinkPerDepth);
+            float Retreat(int i) => Mathf.Max(0f, all.Max(b => -Edge(b, i, 0) - tracks[b][i].x) - all.Min(b => Edge(b, i, 0) - tracks[b][i].x)) / (2f * halfWidth * ShrinkPerDepth);
             var retreats = Enumerable.Range(0, count).Select(Retreat).ToArray();
             var z = Along(2, new (Vector3[], Func<int, float>, Func<int, float>, float)[]
             {

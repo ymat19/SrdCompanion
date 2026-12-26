@@ -508,6 +508,8 @@ namespace SrdCompanion
             // 上の auto は、全身の構図で、回したときに引く先になる。自動の構図は、姿勢ごとに 1 つに固定する（Framing）。
             var whole = auto;
             auto = Framing(index);
+            // 利用者がズームアウトを重ねても、部屋を用意してある範囲（MinZoom）より引かない。
+            if (routine.PerformingWide) auto = PullBack(auto, Mathf.Max(AvatarDance.WideZoom, MinZoom / zoom), centerZ, nearestZ);
             // 回している間は、回した角度に応じて、全身の構図へ線形に近づける（設計書 item91 の 6.2）。寄った構図は、頭が上の辺の近くにあり、
             // 見下ろす角度が浅いので、回すと体の手前の部分が頭を隠した。t は 0 から連続して増えるので、回し始めに構図は跳ばない。
             // 45 度で全身の構図になる。45 度は試作で決めた値で、出典の数値は無い。全身の構図の方が寄っているときは、自動の構図のまま。
@@ -765,6 +767,13 @@ namespace SrdCompanion
             return (boxStandingScale, new Vector3(0f, standGround, centerZ));
         }
 
+        // 床を箱の底（部屋の床）に置いたまま、箱を 1 / share 倍に大きくする。
+        (float scale, Vector3 feet) PullBack((float scale, Vector3 feet) auto, float share, float centerZ, float nearestZ)
+        {
+            var s = auto.scale / share;
+            return (s, new Vector3(auto.feet.x, standGround, BoxCenterZ(s, centerZ, nearestZ)));
+        }
+
         // 自動の構図に、ズームと移動を当てる（Item 89）。zoom が 1 より大きいときは、顔の中心（頭の骨の実際の位置から求める）へ向けて寄り、
         // 顔の全体が、パネルの上下左右に切れずに収まるようにする。箱の床を上げる高さと、箱の横の位置を、顔の位置から決める。
         // 立つ、座る、寝るなど、姿勢で顔のパネル上の高さが違い、自動の構図の高さのまま大きくすると、顔が上か下で切れた。
@@ -786,13 +795,7 @@ namespace SrdCompanion
                 // 箱の床を、部屋の床より下げない（下げると床の下が映る。設計書 3.4.1。オーナーの「床だけは常にelfの底面と一致させろ」）。
                 f.y = Mathf.Max(f.y, standGround);
             }
-            else
-            {
-                f.y = standGround;
-                f.z = centerZ;
-                var front = f.z - boxSize.z * s / 2f;
-                if (nearestZ < front) f.z -= front - nearestZ;
-            }
+            else (s, f) = PullBack(auto, zoom, centerZ, nearestZ);
             f.x += panX;
             f.y += panY;
             return (s, f);

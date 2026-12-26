@@ -82,6 +82,9 @@ namespace SrdCompanion
         const float HemStiffness = 3.5f;
         const float HemDrag = 1f;
         const string StopTag = "dance_stop";
+        const string WideKey = "SrdCompanion.DanceWide";
+        // 引いた構図の、立つ構図に対する大きさ。ELF-MN1 の画面の幅に、最も広げた両手が収まる上限は 0.646 倍である。
+        public const float WideZoom = 0.64f;
 
         // 踊りをやめる言葉。「仕事をやめて」「電車が止まって」のように、別の物事をやめる話では止めないよう、前に来る言葉を限る。
         // 一致しない言い方では、返答のタグ（dance_stop）で止まる。
@@ -129,6 +132,8 @@ namespace SrdCompanion
         [SerializeField] AnimationCurve[] mouthCurves;
         // モーションの時刻ごとの、体の移動のうち引く分（X と Z。Humanoid の体の座標。SceneBuilder の DanceTravel）。
         [SerializeField] AnimationCurve[] travelCurves;
+        // 同じ値の、引いた構図の分。
+        [SerializeField] AnimationCurve[] wideTravelCurves;
         [SerializeField] AmbientAudio ambience;
         [SerializeField] AvatarActivity activity;
         [SerializeField] SrdViewSpaceFit fit;
@@ -157,6 +162,7 @@ namespace SrdCompanion
         float time;
         float weight;
         bool stopping;
+        bool wide;
         // 返答の声が鳴り始めてから、返答が終わるまで。
         bool replying;
         string face;
@@ -188,8 +194,22 @@ namespace SrdCompanion
                 return false;
             }
         }
+        // 引いた構図で映す間。
+        public bool Wide => wide && Moving && Active;
         public Song Current => requested ?? playing;
         public IEnumerable<string> Tags => songs.Select(s => s.tag).Append(StopTag);
+
+        // 踊る間の構図の設定。体の横の移動も構図ごとに違い、途中で替えると体が横に飛ぶので、次に踊り始めるときから使う。
+        public static bool WideOn
+        {
+            get => PlayerPrefs.GetInt(WideKey, 0) == 1;
+            set
+            {
+                PlayerPrefs.SetInt(WideKey, value ? 1 : 0);
+                PlayerPrefs.Save();
+                Debug.Log($"[AvatarDance] 踊る間の構図: {(value ? "引いた構図" : "いまの大きさ")}");
+            }
+        }
 
         public static IEnumerable<string> ClipNames(string catalogJson) => JsonUtility.FromJson<Catalog>(catalogJson).songs.Select(s => s.id);
 
@@ -296,6 +316,7 @@ namespace SrdCompanion
         {
             (playing, requested) = (requested, null);
             (time, weight, stopping, replying, face) = (-LeadIn, 0f, false, false, null);
+            wide = WideOn;
             ambience.PrepareSong(clips.First(c => c.name == playing.id));
             graph = PlayableGraph.Create(nameof(AvatarDance));
             output = AnimationPlayableOutput.Create(graph, nameof(AvatarDance), animator);
@@ -311,7 +332,7 @@ namespace SrdCompanion
             output.SetWeight(0f);
             graph.Play();
             foreach (var (spring, _, _) in hems) (spring.m_stiffnessForce, spring.m_dragForce) = (HemStiffness, HemDrag);
-            Debug.Log($"[AvatarDance] 踊り始めた: {playing.id}");
+            Debug.Log($"[AvatarDance] 踊り始めた: {playing.id}{(wide ? "（引いた構図）" : "")}");
             Changed?.Invoke();
         }
 
@@ -387,10 +408,11 @@ namespace SrdCompanion
             EaseLegs();
             if (playing == null) return;
             var travel = Vector3.zero;
+            var curves = wide ? wideTravelCurves : travelCurves;
             for (var i = 0; i < sections.Length; i++)
             {
                 var at = (float)sections[i].GetTime();
-                travel += new Vector3(travelCurves[0].Evaluate(at), 0f, travelCurves[1].Evaluate(at)) * mixer.GetInputWeight(i);
+                travel += new Vector3(curves[0].Evaluate(at), 0f, curves[1].Evaluate(at)) * mixer.GetInputWeight(i);
             }
             hips.position -= animator.transform.TransformVector(travel * (animator.humanScale * output.GetWeight()));
         }
