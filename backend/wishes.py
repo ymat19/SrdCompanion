@@ -193,6 +193,9 @@ def meant(text: str, after: datetime, now: datetime) -> datetime:
     計算した時刻を書かせると、話し始めが遅れ、付いていない「明日の朝」を足す（2026-12-26 の再生で 24 件中 13 件）。
     """
     day, part, hour, minute = spoken(text)
+    if isinstance(day, tuple) and day[1] == now.day and (day[0] or now.month) == now.month:
+        # 27 日の 16 時に言う「27 日の 8 時」は、過ぎた朝ではなく、今夜の 8 時である。
+        day = "今日"
     if day not in (None, "今日") and not part:
         part, hour = "day", hour + 12 if hour <= 5 else hour
     step = cycle(day, part)
