@@ -491,6 +491,7 @@ def both_note(heard: str, day: str, part: str, now: datetime) -> str:
 
 ASKING_TAIL = (r"(?:[ねよなーぇぁっ〜]*(?:[。、！!？?\s\d]|\Z)|(?:は)?[ねよ]|ほし|欲し|くれ(?:る|ない(?!の|ん)|ま|れ|よ|たら|ると|ん|[。、！!？?]|\Z)|もら(?:え|い(?:た|ま)|って(?:も)?(?:い|大))"
                r"|ちょうだい|頂戴|くだ|下さ|お願い|おねがい|いただ|頂|よろしく|頼む)")
+SAID_DAYS_AFTER = re.compile(r"(?<!\d)(\d{1,2})(日|週間)後")
 # 静かにする頼みの言い方。「9 時まで静かにしててくれてありがとう」「10 時まで話しかけていいよ」「静かにしてたの、えらいね」のような、頼みではない言い方を
 # 1 つずつ除くと、挙げていない言い方に登録の計算を添える。頼みの言い方は少ないので、そちらを書く。
 SAID_ASKING = re.compile("|".join([
@@ -720,6 +721,14 @@ def until_note(heard: str, last: str, now: datetime) -> str:
             "quiet_from は省く。すぐに登録する。")
 
 
+def gone(date: re.Match, now: datetime) -> bool:
+    """「31 日の夜から寝てなくて」のように、次に来る日より、過ぎた日のほうが近いか。"""
+    found = re.match(r"(?:(\d{1,2})月)?(\d{1,2})日", date[0])
+    days = [now.date() + timedelta(days=n) for n in range(-40, 41)]
+    near = [abs((day - now.date()).days) * (1 if day >= now.date() else -1) for day in days if day.day == int(found[2]) and int(found[1] or day.month) == day.month]
+    return bool(near) and min(near, key=abs) < 0
+
+
 def checked_note() -> str:
     """計算の結果が正しいと決まるときだけ、それを添える。決まらないときは、どれが頼みの時刻かを書かずに、時刻を並べる。
 
@@ -731,6 +740,13 @@ def checked_note() -> str:
     # 時刻を並べる文を添えても、お礼の 128 件に 11 件を登録する。何も添えないと 0 件になる（2026-12-27 の再生）。
     if SAID_QUIET.search(heard) and not SAID_ASKING.search(heard):
         return ""
+    # 「3 日後の 2 時から」を「3 日の 2 時」と読むと、次の月の 3 日を添える。
+    if found := re.search(rf"{SAID_DAYS_AFTER.pattern}の(?:{SAID_PART}の?)?\s*{SAID_CLOCK}", heard):
+        at = now + timedelta(days=int(found[1]) * (7 if found[2] == "週間" else 1))
+        return f"いまは {now:%H:%M}。「{found[1]}{found[2]}後」は、{at.month}月{at.day}日（{'月火水木金土日'[at.weekday()]}曜）のこと。頼みの時刻に付いていれば、{at.month}月{at.day}日の を付けて書く。"
+    # 曜日ごとの繰り返しは登録できない。過ぎた日付は、頼みの時刻ではない。
+    if "毎週" in heard or any(gone(match, now) and re.match(rf"[のは、]?(?:{SAID_PART}の?)?(?:{SAID_CLOCK})?から(?![^。]*まで)", heard[match.end():]) for match in SAID_DATE.finditer(heard)):
+        return listed_note()
     clause = request_clause(heard)
     others = [part for part in clauses(heard) if part != clause and not re.search(QUIET_WORDS, part)]
     # 「昼から 3 時まで会議で、3 時に起こして。それまで静かにしてて」の「それまで」は、どの時刻かが決まらない。
