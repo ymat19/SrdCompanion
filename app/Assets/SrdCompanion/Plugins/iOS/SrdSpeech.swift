@@ -459,9 +459,12 @@ final class SrdSpeech: @unchecked Sendable {
     private static let soundDb = 3
     // 音楽が鳴っている間は、音楽より大きい音がこの秒だけ無く、無音の短い v6.3（Voice.steady）も反応していなければ、待つのをやめる。
     private static let pendingQuietInMusicSeconds = 0.1
+    // pendingQuietInMusicSeconds で待つのをやめるときは、雑音より soundDb 以上大きい音も、この秒だけ無いことを条件に加える。音楽が弱い間は、
+    // 音楽より小さくても雑音より大きい声が残っていることがあり、条件にしないと文の途中で区切る（シミュレーション）。
+    private static let briefQuietSeconds = 0.06
     // 音楽が鳴っている間に待つのをやめるには、hintedEnd からこの秒もたっている必要がある。音楽より大きい音だけで決めないのは、音楽に重なる声が
-    // 文の途中で小さくなると、発話が分かれるため。0.03 では分かれる回数が減らず、0.1 では区切りが遅い発話が増える（シミュレーション）。
-    private static let hintedQuietInMusicSeconds = 0.05
+    // 文の途中で小さくなると、発話が分かれるため。0.05 では分かれる文が残り、0.1 では区切りが遅い発話が増える（シミュレーション）。
+    private static let hintedQuietInMusicSeconds = 0.08
     // fineVad の最短の無音を、vad より短くする秒。同じ値では、v6.3 の区間のほうが少し遅く終わり、両方の無音を待つと区切りが 0.03 秒遅れる。
     private static let fineSilenceLeadSeconds = 0.05
     private var fineSilenceSeconds = 0.0
@@ -473,10 +476,11 @@ final class SrdSpeech: @unchecked Sendable {
     // 長くすると区切りが遅くなり、無くすと小さい声の文が途中で分かれやすくなる（シミュレーション）。
     private static let maybeQuietSeconds = 0.04
     private static let faintQuietSeconds = 0.3
-    private static let aboveMusicQuietSeconds = 0.8
-    // 音楽が鳴っていて、maybeVoiceEnd からこの秒がたっていない間は、silenceWithoutWordsSeconds の代わりに silenceWithoutWordsInMusicSeconds を使う。
+    private static let aboveMusicQuietSeconds = 0.6
+    // 音楽が鳴っていて、faintVoiceEnd からこの秒がたっていない間は、silenceWithoutWordsSeconds の代わりに silenceWithoutWordsInMusicSeconds を使う。
     // 音楽より小さい声は、fineVad が検出しても fineAccepted にならないことがあるため。音楽への反応が続いても、区切りが止まらないようにする。
-    private static let maybeQuietInMusicSeconds = 0.3
+    // maybeVoiceEnd を使わないのは、AEC3 が音楽と一緒に弱めた声に反応せず、文の途中で区切る回数が増えるため（シミュレーション）。
+    private static let faintQuietInMusicSeconds = 0.6
     private static let silenceWithoutWordsInMusicSeconds = 2.4
     // fineVad だけが検出した発話で、語が 1 つも届かないときに、結果を待たずに区切るまでの無音（区間の終わりから）。
     private static let silenceWithoutWordsSeconds = 1.2
@@ -3321,7 +3325,7 @@ final class SrdSpeech: @unchecked Sendable {
             }
         }
         let fedTo = Double((vadOriginFrame ?? 0) + vadPassed) / Self.vadSampleRate
-        let wordless = musicLevel.audible && fedTo - maybeVoiceEnd < Self.maybeQuietInMusicSeconds ? Self.silenceWithoutWordsInMusicSeconds : Self.silenceWithoutWordsSeconds
+        let wordless = musicLevel.audible && fedTo - faintVoiceEnd < Self.faintQuietInMusicSeconds ? Self.silenceWithoutWordsInMusicSeconds : Self.silenceWithoutWordsSeconds
         let quietSince = vadSpeaking || fineAccepted || pendingEnd != nil ? nil : fineEnd.flatMap { fedTo - $0 >= wordless ? $0 : nil }
         let startsNow = (base: vadStarts, fine: fineStarts)
         vadTime.samples += count
@@ -3367,8 +3371,9 @@ final class SrdSpeech: @unchecked Sendable {
         guard musicLevel.audible else { return quietSeconds(until: position) >= Self.pendingQuietSeconds }
         guard position - hintedEnd >= Self.hintedQuietInMusicSeconds else { return false }
         let belowMusic = position - aboveMusicEnd
-        return !steady && belowMusic >= Self.pendingQuietInMusicSeconds
-            || belowMusic >= Self.pendingQuietSeconds && quietSeconds(until: position) >= Self.pendingQuietSeconds
+        let quiet = quietSeconds(until: position)
+        return !steady && belowMusic >= Self.pendingQuietInMusicSeconds && quiet >= Self.briefQuietSeconds
+            || belowMusic >= Self.pendingQuietSeconds && quiet >= Self.pendingQuietSeconds
     }
 
     // 雑音より soundDb 以上大きい音が無い状態が、position までに続いた秒。
