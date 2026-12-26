@@ -517,11 +517,19 @@ def asks_quiet(heard: str) -> bool:
     return any(SAID_QUIET.search(part) and ("ないで" in part or not SAID_TOLD.search(part)) for part in re.split("(?<=[。！!？?\n])", heard))
 
 
+# 出来事が何時に始まるかを、考えなくてよい頼みの長さ。
+SOON = timedelta(hours=5)
+
+
 def event_note(began: str, last: str, now: datetime) -> str:
     """始まりの時刻を計算できない範囲に添える、いまからではないことと、書き方。"""
     # 「7 時えっとから 9 時まで」と「2 時間後から 5 時まで」の始まりは、出来事ではない。
     if re.search(rf"{SAID_CLOCK}|\d(?:時間|分)", began):
         return ""
+    # 「寝かしつけてから 11 時まで」のように、すぐ終わる頼みで、いつ始まるかを考えさせると、話し始めが約 1 秒遅れる。「夕飯を食べてから 9 時まで」と朝に
+    # 言う頼みでは、考えさせないと、朝から静かにする（2026-12-27 の再生で、c2f44ef は 72 件に 49 件）。
+    if re.search(r"[てで]\Z", began) and meant(last, now, now) - now <= SOON:
+        return listed_note()
     return (f"いまは {now:%H:%M}。1 回だけの頼みなら、「{began}から」なので、いまからではない。quiet_from には、それがふつう始まる時刻を、数字で書き、"
             f"quiet_until には {last} とだけ書き、「朝の」などを足さない。始まりのあとに来る{last}まで登録される。")
 
