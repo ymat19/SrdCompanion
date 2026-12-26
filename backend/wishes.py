@@ -263,6 +263,7 @@ SAID_PART_LOOSE = re.compile(rf"(?:({SAID_DAY})[のは、]?)?({SAID_PART})から
 # 「7 時から 8 時までと、10 時から 11 時まで」のように、いくつかの範囲を 1 度に頼むこともある。
 SAID_START = rf"(?:(?:({SAID_DAY})[のは、]?)?((?:{SAID_PART}の?)?{SAID_CLOCK}|{SAID_PART}))"
 SAID_ANY_RANGE = re.compile(rf"(?<!\d){SAID_START}から[、\s]*((?:{SAID_DAY}の?)?(?:{SAID_PART}の?)?{SAID_CLOCK})まで")
+SAID_PART_UNTIL = re.compile(rf"({SAID_PART}の?{SAID_CLOCK})まで")
 # 終わりの時刻を言わない範囲。「9 時からずっと働いてる」は、頼む範囲ではない。
 SAID_NO_END = re.compile(rf"(?<!\d){SAID_START}から[、\s]*(?:ずっと(?![^。]*(?:まで|て(?:る|いる|た)|た(?:から|の|ん)))|[^、。]{{0,6}}寝るまで)")
 # 「3 時から仕事が終わるまで」「6 時から晩ごはんまで」。「2 時から夕方まで」は、言葉のとおりに登録できる。
@@ -299,8 +300,15 @@ SAID_TIME = re.compile(rf"(?:({SAID_DAY})[のは、]?\s*)?(?:({SAID_PART})の?\s
 SAID_DAY_ALONE = re.compile(rf"{SAID_DAY}|来週|週末")
 # 「昼寝」「夜ごはん」「夜更かし」は、時間帯ではない。
 SAID_PART_ALONE = re.compile(rf"(?:{SAID_PART}|午前|早朝|明け方)(?!寝|休み|ご|食|更|間)")
-SAID_FROM_NOW = re.compile(rf"(?:今日は?|今夜は?|今から|いまから|これから|[、\s])*{SAID_TIME.pattern}")
+PART_HOURS = [("午前", 5, 11), ("朝", 5, 11), ("明け方", 3, 6), ("午後", 12, 18), ("昼", 11, 16), ("夕方", 15, 19), ("夜中", 0, 4), ("深夜", 0, 4), ("夜", 18, 23), ("晩", 18, 23)]
+SAID_WHEN = re.compile(rf"(?:({SAID_DAY_ALONE.pattern})[のは、]?)?({SAID_PART_ALONE.pattern})|({SAID_DAY_ALONE.pattern})")
+SAID_FOR_HOURS = re.compile(rf"{SAID_CLOCK}(?:から(?:の|、)?\d{{1,2}}(?:時間|分)|台)")
+SAID_FROM_NOW = re.compile(rf"(?:やっぱり?|今日は?|今夜は?|今から|いまから|これから|[、\s])*{SAID_TIME.pattern}")
 SAID_LATER = re.compile("[ただ]ら|[のた](?:あと|後)|次第")
+# 前の日に、準備や早寝をする用事。「その日のことか、次に来る時刻か」を並べる文だけでは、Claude は、その日の朝に登録しやすい（2026-12-26 の再生で
+# 17 件中 14 件）。ほかの用事は、どちらのことかを決められないので、両方を計算して添える。
+RISES_EARLY = re.compile(r"早起き|朝(?:が|は)?早|早く(?:起き|出|家を)|始発|早朝|朝イチ|時起き")
+PREPARED = re.compile(r"試験|テスト|模試|受験|締め?切|本番|プレゼン|検定|発表|旅行|出張|遠足|引っ?越し|健康診断|人間ドック|手術|大会|飛行機|フライト")
 # 頼みとは別の節で言う、用事の日か時間帯。
 SAID_ERRAND_WHEN = re.compile(rf"(?!今日|今夜)(?:{SAID_DAY_ALONE.pattern})|{SAID_PART_ALONE.pattern}")
 # 理由と文の切れ目。
@@ -309,7 +317,7 @@ SAID_BREAK = re.compile(r"から|ので(?![ぁ-ん])|けど|んだ(?=[、。よ�
 SAID_TO = re.compile(r"(?:(?!から)[^、。\d]){0,8}?まで")
 # 「9 時ちょうどぐらいから」「9 時からなんだけど」のように、始まりを言う「から」。「9 時に起きたから」「夜遅かったから」は、理由である。どちらか
 # 決まらないときは、始まりとみなす。節が長くなり、使っていない時刻が残るので、期間を断定しない。
-SAID_START_FROM = re.compile(rf"(?:{SAID_CLOCK}(?![にがを]|まで)(?:(?!から)[^、。]){{0,8}}?|(?:{SAID_PART_ALONE.pattern})(?:(?!から)[^にがはをでのへと、。]){{0,8}}?)(?<![っいてしき]た)から(?:(?:なん)?だ?けど|なんだ|なので)?\Z|(?:{SAID_DAY}|{SAID_PART}|午前)中?(?:の(?:こと|話))?(?:なんだ|だ|です)?(?:けど)?\Z")
+SAID_START_FROM = re.compile(rf"(?:{SAID_CLOCK}(?![にがを]|まで)(?:(?!から)[^、。]){{0,8}}?|(?:{SAID_PART_ALONE.pattern})(?:(?!から)[^にがはをでのへと、。]){{0,8}}?)(?<![っいてしき]た)(?<![早遅しなむたさ]い)から(?:(?:なん)?だ?けど|なんだ|なので)?\Z|(?:{SAID_DAY}|{SAID_PART}|午前)中?(?:の(?:こと|話))?(?:なんだ|だ|です)?(?:けど)?\Z")
 SAID_QUIET_FROM = re.compile(rf"から(?:は|、)*(?:{SAID_LAST}まで)?(?:は|、)*(?:静かに|話しかけ|黙)")
 SAID_OTHER_START = re.compile(rf"{SAID_QUIET_FROM.pattern}|から(?!(?:(?!から)[^、。！!？?\n])*(?:た|てて)|[、\s]*{SAID_LAST}まで)")
 # 「明日 5 時起きだから」の 5 時は、次に来る 17 時ではなく、朝である。
@@ -356,12 +364,15 @@ def revision_note(word: str, now: datetime) -> str:
     start = meant(written(datetime.strptime(last["from"], TIME_FORMAT), day=False), now, now) if daily else datetime.strptime(last["from"], FORMAT).replace(tzinfo=JST)
     until = meant(written(datetime.strptime(last["until"], TIME_FORMAT), day=False), start, now) if daily else datetime.strptime(last["until"], FORMAT).replace(tzinfo=JST)
     morning = now.replace(hour=DAY_STARTS_AT, minute=0, second=0, microsecond=0)
-    if start <= now and until <= (morning if now < morning else morning + timedelta(days=1)):
-        return ""  # 今夜までに終わるなら、言い直しでも、次に来る時刻である。
+    # 「朝まで」は、5:00 までと登録することがある。
+    tonight = start <= now and until < (morning if now < morning else morning + timedelta(days=1))
     _, part, hour, minute = spoken(word)
     near = [until.replace(hour=hour, minute=minute) + n * cycle(None, part) for n in range(-2, 3)]
-    # 言い直した終わりは、前の終わりにいちばん近い、その時刻とみなす。
-    again = min((at for at in near if at > max(start, now)), key=lambda at: (abs(at - until), -at.timestamp()))
+    # 言い直した終わりは、前の終わりにいちばん近い、その時刻とみなす。今夜までの頼みなら、今日のうちの時刻から選ぶ。
+    near = [at for at in near if at > max(start, now) and (not tonight or at.date() == now.date())]
+    if not near:
+        return ""
+    again = min(near, key=lambda at: (abs(at - until), -at.timestamp()))
     new = meant(word, now, now)
     if start <= now and again == new:
         return ""
@@ -378,6 +389,15 @@ def revision_note(word: str, now: datetime) -> str:
             f"いまから静かにする、別の新しい頼みなら、quiet_until を {word} にして、quiet_from は省く。{read(new, now)} まで登録される。")
 
 
+def errand_day(heard: str, found: re.Match) -> str | None:
+    """「明日は休みだから、朝の 9 時まで」の「明日」のように、時刻に付けずに、前の節で言った用事の日。「明日、話しかけないで。」の日は、頼みの日である。"""
+    *before, last = re.split("から|ので|けど|んだ|なの|[。！!？?\n]", heard[:found.start()])
+    if SAID_OTHER_DAY.search(last + heard[found.start():]):
+        return None
+    clause = next((part for part in before if SAID_OTHER_DAY.search(part)), "")
+    return SAID_OTHER_DAY.search(clause)[0] if clause and not SAID_QUIET.search(clause) else None
+
+
 def range_note(words: str, first: str, last: str, now: datetime, once: str = "1 回だけの頼み") -> str:
     """範囲を言う 1 回だけの頼みに添える、登録される始まりと終わり。
 
@@ -386,6 +406,62 @@ def range_note(words: str, first: str, last: str, now: datetime, once: str = "1 
     start = coming(first, last, now)
     when = f"次に来る{read(start, now)} から {read(meant(last, start, now), now)} まで" if start else f"もう始まっていて、{read(meant(last, now, now), now)} まで"
     return f"いまは {now:%H:%M}。{once}なら、「{words}」は、{when}。quiet_from には {first}、quiet_until には {last} と書く。"
+
+
+def errand_note(words: str, first: str, last: str, errand: str, now: datetime) -> str:
+    """用事の日を言ってから、朝か夜かだけを付けて範囲を頼む発言に添える文。
+
+    「明日テストだから、夜の 7 時から 10 時まで」は今日の頼みで、「明日は面接だから、昼の 2 時から 4 時まで」は明日の頼みである。昼の頼みに今日の計算だけを
+    添えると、今日に登録することがあり、夜の頼みに両方の日の計算を添えると、明日に登録することがある（2026-12-26 の再生）。昼の頼みがどちらの日かは、
+    Claude が決める。
+    """
+    if re.match(r"(?:夕方|夜|晩|今夜|今晩)の?\d", first):
+        return range_note(words, first, last, now)
+    first = in_digits(first)
+
+    def span(first: str) -> str:
+        start = coming(first, last, now) or now
+        return f"{read(start, now)} から {read(meant(last, start, now), now)} まで（quiet_from {first}、quiet_until {last}）"
+
+    return f"いまは {now:%H:%M}。「{words}」は、次に来る時刻なら {span(first)}、{errand}のことなら {span(f'{errand}の{first}')}。"
+
+
+def said_when(words: str) -> tuple[str, str]:
+    """最後に言った日と時間帯。「昨日の夜は遅かったの。明日の朝は会議だから」の日と時間帯は、明日の朝である。"""
+    *_, last = [(match[1] or match[3] or "", match[2] or "") for match in SAID_WHEN.finditer(words)] or [("", "")]
+    return last
+
+
+def in_part(clause: str, part: str) -> bool:
+    """「明日は朝が早いから、2 時から 5 時まで」の 2 時は、朝の時刻ではないので、朝のことを頼んでいない。"""
+    first, last = next(((low, high) for name, low, high in PART_HOURS if part and name in part), (0, 24))
+    clock = next((time[3] for time in SAID_TIME.finditer(clause) if time[3]), "")
+    hour = re.match(r"\d+", clock)
+    return not hour or any(first <= (int(hour[0]) + noon) % 24 <= last for noon in ((0, 12) if int(hour[0]) <= 12 else (0,)))
+
+
+def both_note(heard: str, day: str, part: str, now: datetime) -> str:
+    """「明日の夜は飲み会だから、8 時から 10 時まで」のように、用事の日の頼みとも、次に来る時刻の頼みとも取れる範囲に、両方の計算を添える。"""
+    found = SAID_ANY_RANGE.search(heard)
+    if not found or found[1] or SAID_EVERY.search(heard) or len(SAID_TIME.findall(heard)) != 2 or day and not re.fullmatch(SAID_DAY, day):
+        return ""
+    first, last = found.groups()[1:]
+    clock = re.sub(rf"\A{SAID_PART}の?", "", first)
+    if not clock or clock != first and part not in first:
+        return ""
+    when = "の".join(filter(None, ["" if day == "今日" else day, part]))
+    that = "の".join(filter(None, ["" if day == "今日" else day, {"午前": "朝", "早朝": "朝", "明け方": "朝"}.get(part, part), clock]))
+    start, near = coming(that, last, now), coming(first, last, now)
+    if not start:
+        return ""
+    if start == near or not near and not day:
+        return range_note(found[0], that, last, now)
+    soon = f"{read(near, now)} から {read(meant(last, near, now), now)} まで（quiet_from {first}、quiet_until {last}）" if near else f"もう始まっていて、{read(meant(last, now, now), now)} まで（quiet_from は省き、quiet_until {last}）"
+    if not day or day == "今日":
+        return f"いまは {now:%H:%M}。「{found[0]}」は、{when}のことなら {read(start, now)} から {read(meant(last, start, now), now)} まで（quiet_from {that}、quiet_until {last}）、次に来る時刻なら {soon}。"
+    then = f"{read(start, now)} から {read(meant(last, start, now), now)} まで（quiet_from {that}、quiet_until {last}）"
+    return (f"いまは {now:%H:%M}。「{found[0]}」は、早起き、試験、発表、旅行、引っ越し、健康診断のように、前の日に準備したり、早く休んだりする用事なら {soon}。"
+            f"会議、来客、通話、飲み会のように、その間に話しかけられると困る用事なら {then}。")
 
 
 def heard_plainly() -> str:
@@ -484,7 +560,7 @@ def left_out(heard: str, clause: str, note: str) -> bool:
         # 「明日の 5 時に会議があるから、5 時まで」に「明日の 5 時」だけを計算しても、頼みの 5 時は使っていない。
         return bool(re.search(rf"(?<!\d){'(?<!の)' if alone else ''}{re.escape(word)}", note))
 
-    # 「あと 1 時間したら、5 時まで」は、いまからではない。
+    # 「明日の 10 時から 3 時間」の 3 が残る。
     if re.search(r"\d", SAID_TIME.sub("", clause)):
         return True
     times = list(SAID_TIME.finditer(clause))
@@ -578,21 +654,40 @@ def checked_note() -> str:
     times = len(SAID_ANY_RANGE.findall(heard)) + len(SAID_TIME.findall(SAID_ANY_RANGE.sub("。", heard)))
     if clause == heard and re.search("それまで|その間", heard) and times > 1:
         return listed_note()
-    if any(SAID_ERRAND_WHEN.search(SAID_TIME.sub("", part) if clause == heard else part) for part in others):
+    rest = "。".join(others)
+    if clause == heard and SAID_ERRAND_WHEN.search(SAID_TIME.sub("", rest)):
         return listed_note()
+    day, part = said_when(rest)
+    asked_day, asked_part = next(((time[1] or time[4], time[2] or time[5]) for time in SAID_TIME.finditer(clause)), (None, None))
+    today = RISES_EARLY.search(rest) or not part and PREPARED.search(rest)
+    if not today and not asked_day and not SAID_EVERY.search(heard) and (day and day != "今日" or part in ("今夜", "今晩")):
+        if asked_part and asked_part != part and (note := both_note(clause, day, asked_part, now)) or not part and (note := both_note(clause, day, "", now)):
+            return note
+        if part and asked_part in (None, part) and in_part(clause, part):
+            return both_note(heard, day, part, now) or listed_note()
     note = computed_note()
-    if not note or "発言の時刻を計算" in note and SAID_WAKE_AT.search(heard):
+    if not note:
+        listed = listed_note() if (asks_quiet(heard) or not SAID_TOLD.search(heard)) and not SAID_EVERY_DAY.search(heard) else ""
+        # 日付だけの文は、書き写せば済む頼みの話し始めを遅らせる。「夜の 9 時から 1 時間」「3 時台は」には、無いと、毎日の頼みとして登録する。
+        return listed if ("まで" in heard or len(SAID_TIME.findall(heard)) > 1) and re.search("次に来る「|もう始まっている", listed) or SAID_FOR_HOURS.search(heard) else ""
+    if "発言の時刻を計算" in note and SAID_WAKE_AT.search(heard):
         return listed_note()
     if not re.search(r"の \d\d:\d\d", note):
         return note
     # 「夜ご飯のあと、10 時まで」と「仕事が終わったら、9 時まで」は、いまからではない。始まりの言い方は数えきれないので、時刻の前に何も無い
     # ときだけ、いまからとみなす。
-    if "quiet_from は省く" in note and (not SAID_FROM_NOW.match(clause) or SAID_LATER.search(heard)):
+    if "quiet_from は省く" in note and "前の頼み" not in note and (not SAID_FROM_NOW.match(clause) or SAID_LATER.search(heard)):
         return listed_note()
     if not left_out(heard, clause, note):
-        return note
+        # 計算が正しくても、「明日」に触れないと、「明日テストだから、8 時から 10 時まで」を、明日の朝に登録する（2026-12-26 の再生）。
+        errand = any(day[0] not in in_words(note) and day[0] not in ("今日", "今夜") for day in SAID_DAY_ALONE.finditer(heard))
+        return note + ("「明日は早起きだから」の「明日」は用事の日で、時刻の日ではない。次に来る時刻で、迷わず、すぐに登録する。" if errand and "1 回だけの頼み" in note else "")
     joined = joined_note(heard, clause, now)
-    return joined if joined and not left_out(heard, clause, joined) else listed_note()
+    if joined and not left_out(heard, clause, joined):
+        return joined
+    # 「明日の朝なんだけど、9 時から 11 時まで」
+    day, part = said_when(SAID_TIME.sub("", heard))
+    return (both_note(heard, day, part, now) if (day or part) and in_part(clause, part) else "") or listed_note()
 
 
 def clock_note() -> str:
@@ -643,8 +738,11 @@ def computed_note() -> str:
             start = coming(in_digits(part), None, now)
             until = meant(last, start, now)
             return f"毎日の頼みなら、「{from_part[0]}」は、{start:%H:%M} から {until:%H:%M} まで。quiet_from には {written(start, day=False)}、quiet_until には {written(until, day=False)} と書く。"
-        if SAID_EVERY.search(heard) or not day and SAID_OTHER_DAY.search(heard[:from_part.start()] + heard[from_part.end():]):
+        errand = errand_day(heard, from_part)
+        if SAID_EVERY.search(heard) or not day and not errand and SAID_OTHER_DAY.search(heard[:from_part.start()] + heard[from_part.end():]):
             return ""
+        if errand:
+            return errand_note(from_part[0], part, last, errand, now)
         return range_note(from_part[0], in_digits(f"{day}の{part}" if day else part), last, now)
     # 書き方の例に「夜の7時」と書くと、「日が暮れてから」も 19 時から登録する。「夕方の5時」と書くと、「お風呂に入ってから」が 17 時からになる
     # （2026-12-26 の再生で 2 件中 2 件）。
@@ -681,13 +779,21 @@ def computed_note() -> str:
             return note
         if asked and lone and (found := SAID_ANY_RANGE.search(heard)) and not found[1] and re.match(SAID_PART, found[2]) \
                 and not re.search("(?:[のは]|曜)\\Z", heard[:found.start()]) and not SAID_EVERY.search(heard) \
-                and not SAID_OTHER_DAY.search(heard):
+                and (errand_day(heard, found) or not SAID_OTHER_DAY.search(heard)):
             # 書き写すだけで決まるが、添えないと、「夜の 8 時から 10 時まで」を毎日の頼みとして登録する（2026-12-26 の再生で 6 件中 6 件）。
+            if errand := errand_day(heard, found):
+                return errand_note(found[0], found[2], found[3], errand, now)
             return range_note(found[0], found[2], found[3], now)
         if not asked or SAID_EVERY_DAY.search(heard):
             return ""
         if note := times_note(heard, now):
             return note
+        if lone and (found := SAID_PART_UNTIL.search(heard)) and not SAID_ANY_RANGE.search(heard) and (day := errand_day(heard, found)):
+            # 「朝の」が付けば書き写すだけで決まるが、添えないと、「明日は休みだから、朝の 9 時まで」を、明日の 0 時から登録する（2026-12-26 の
+            # 再生で 24 件中 9 件）。
+            word = in_digits(found[1])
+            return (f"いまは {now:%H:%M}。利用者の言う「{found[0]}」は、いまから、{read(meant(word, now, now), now)} まで。"
+                    f"quiet_until には {word} と書き、quiet_from は省く。「{found[1]}」に「{day}」は付いていない。")
         return ""
     word = clocks[-1][0]
     if (asked or SAID_AGAIN.search(heard) and not SAID_TOLD.search(heard)) and (note := revision_note(word, now)):
@@ -702,6 +808,8 @@ def computed_note() -> str:
         return (f"いまは {now:%H:%M}。quiet_until に {word} と書くと、次に来る今日の {at:%H:%M} まで、朝の{word} と書くと、次の朝まで登録される。"
                 f"利用者がいまから寝て、朝のその時刻に起きる頼みのときだけ、朝の{word} と書く。quiet_from は省く。")
     text = f"いまは {now:%H:%M}。利用者の言う「{word}まで」は、いまから、次に来る{'今日' if at.date() == now.date() else '明日'}の {at:%H:%M} まで。quiet_until には {word} と書き、quiet_from は省く。"
+    if other := SAID_OTHER_DAY.search(heard):
+        text += f"「{word}」に「{other[0]}」や「朝」は付いていない。"
     if SAID_SLEEP.search(heard) and word[0].isdigit() and not nap:
         text += f"朝まで寝る頼みなら、朝の{word} と書く。"
     return text
