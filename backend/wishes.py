@@ -290,7 +290,7 @@ PLAINLY = [(re.compile(pattern), plain) for pattern, plain in [
     # 「明日は静かにしてて。9 時から 11 時まで」の 9 時は、明日のことである。
     (rf"(?:\A|(?<=[、。\s]))({SAID_DAY})[は、]*((?:静かに|話しかけ|黙)[^、。\d]*?[、。]?)\s*(?={SAID_START}(?:から|まで))(?!{SAID_DAY})", r"\2\1の"),
     (rf"((?:{SAID_DAY}の?)?(?:{SAID_PART}の?)?{SAID_CLOCK}から)、?((?:静かに|話しかけ|黙)[^、。]*[、。])\s*(?={SAID_LAST}まで)", r"\2\1"),
-    (rf"((?:{SAID_CLOCK}|{SAID_PART})から{SAID_LAST})(?=は|と(?=\d)|、|静かに|話しかけ|黙|\Z)", r"\1まで"),
+    (rf"((?:{SAID_CLOCK}|{SAID_PART})から{SAID_LAST})(?=は|[とや][、\s]*{SAID_LAST}|、|静かに|話しかけ|黙|\Z)", r"\1まで"),
     (rf"(から{SAID_LAST})の(?:間|あいだ)", r"\1まで"),
     (r"まで(?:ずっと|の間)", "まで"),
     (r"からずっと(?=\d+(?:時間|分))", "から"),
