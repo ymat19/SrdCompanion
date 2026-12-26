@@ -11,7 +11,7 @@ namespace SrdCompanion
         // 光の筋を振る角度（度）と、1 往復の秒。
         const float SwayDegrees = 9f;
         const float SwaySeconds = 6f;
-        // 見る人の目が、構図の中心からこの長さ（m）より前に無ければ、壁を消す。目と壁の面の距離で決めないのは、回した視点が踊る顔を追って
+        // 見る人の目が、移動の操作をする前の構図の中心からこの長さ（m）より前に無ければ、壁を消す。目と壁の面の距離で決めないのは、回した視点が踊る顔を追って
         // 前後に最大 0.75 m 動き、面の近くで止めたときに、壁が点いたり消えたりするためである。
         const float WallHideReach = 0.1f;
         const float WallFadeSeconds = 0.4f;
@@ -111,9 +111,10 @@ namespace SrdCompanion
             foreach (var renderer in covered) renderer.forceRenderingOff = level > 0.5f;
             // 後ろへ回した視点では、壁がアバターを隠す。
             // 左右の目のうち、壁に近い方で決める。ELF-MN1 用の画面では世界の寸法で左右に約 0.8 m 離れていて、真横からは、片方の目が先に壁の裏へ回る。
-            var (left, right) = (wall.transform.InverseTransformPoint(fit.Eyes.left).z, wall.transform.InverseTransformPoint(fit.Eyes.right).z);
-            var distance = Mathf.Min(left, right);
-            var show = distance > 0f && Vector3.Dot(fit.EyeFromCenter, wall.transform.forward) - Mathf.Abs(left - right) / 2f > WallHideReach;
+            var (left, right) = fit.Eyes;
+            float Nearest(Vector3 from) => Mathf.Min(Vector3.Dot(left - from, wall.transform.forward), Vector3.Dot(right - from, wall.transform.forward));
+            var show = Nearest(fit.ViewCenter) > WallHideReach;
+            var distance = Nearest(wall.transform.position);
             var faded = Mathf.MoveTowards(wallLevel, show ? 1f : 0f, Time.deltaTime / WallFadeSeconds);
             // 時間だけで薄くすると、速く回したときに、消え終わる前に目が壁の裏へ回り、残った壁がアバターに重なる。面までの距離が縮んだ割合でも
             // 薄くし、面に着くときに消し終える。裏へ回ったときに一度に消すと、画面の端に残っていた壁が急に消える。
