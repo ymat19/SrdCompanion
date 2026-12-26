@@ -305,7 +305,8 @@ PART_HOURS = [("午前", 5, 11), ("朝", 5, 11), ("明け方", 3, 6), ("午後",
 SAID_WHEN = re.compile(rf"(?:({SAID_DAY_ALONE.pattern})[のは、]?)?({SAID_PART_ALONE.pattern})(?!(?:が|は)?早|から)|({SAID_DAY_ALONE.pattern})")
 SAID_FOR_HOURS = re.compile(rf"{SAID_CLOCK}(?:から(?:の|、)?\d{{1,2}}(?:時間|分)|台)")
 SAID_FROM_NOW = re.compile(rf"(?:やっぱり?|今日は?|今夜は?|今から|いまから|これから|[、\s])*{SAID_TIME.pattern}")
-SAID_LATER = re.compile("[ただ]ら|[のた](?:あと|後)|次第")
+# 「そのあと作業する」「そしたら寝る」「7 時になったら話していいよ」は、静かにし始める出来事ではない。
+SAID_LATER = re.compile(r"(?<!そし)(?<!\d時になっ)[ただ]ら|(?<!そ)[のた](?:あと|後)|次第")
 # 家で人と話すか、人が来る用事。この用事の日の「3 時から 4 時まで」は、用事の間の頼みなので、両方の日の計算を添える。ほかの用事には、次に来る時刻の
 # 計算だけを添える。どの用事にも両方を添えると、「明日は遠足だから、7 時から 9 時まで」を、明日の朝に登録しやすい（2026-12-26 の再生）。
 BUSY_AT_HOME = re.compile(r"会議|打ち?合わ?せ|商談|面接|面談|相談|来客|客が|客さん|来る|来て|来ます|呼[ぶんば]|訪問|集ま|飲み会|会食|食事会|通話|電話|配信|収録|撮[るりっ影]|演奏|授業|レッスン|オンライン|リモート|ズーム|取材|点検|工事|歯医者|病院|診察|美容院")
@@ -685,9 +686,14 @@ def checked_note() -> str:
         return listed_note()
     if not re.search(r"の \d\d:\d\d", note):
         return note
-    # 「夜ご飯のあと、10 時まで」と「仕事が終わったら、9 時まで」は、いまからではない。始まりの言い方は数えきれないので、時刻の前に何も無い
-    # ときだけ、いまからとみなす。
-    if "quiet_from は省く" in note and "前の頼み" not in note and (not SAID_FROM_NOW.match(clause) or SAID_LATER.search(heard)):
+    # 「荷物が届いたら、6 時まで」に c2f44ef の文を添えると、「できごとをきっかけにはできない」と断ることがある。始まりをいまからと決める文では、
+    # 「お昼ごはんを食べたら」もいまからになる（2026-12-26 の再生）。
+    if "quiet_from は省く" in note and "前の頼み" not in note and SAID_LATER.search(heard):
+        # 「いまから」と言い切ると、「あと 1 時間したら」でも、いまから登録するように読める。
+        note = note.replace("は、いまから、次に来る", "は、次に来る").replace("と書き、quiet_from は省く。", "と書く。")
+        return note + "始まりが「〜たら」「〜のあと」のように、出来事で言われていて、それがふつう何時ごろか分かるときだけ、quiet_from に、その時刻を数字で書く。分からなければ、quiet_from は省いて、いまからにする。聞き返さずに、すぐに登録する。"
+    # 始まりの言い方は数えきれないので、時刻の前に何も無いときだけ、いまからとみなす。
+    if "quiet_from は省く" in note and "前の頼み" not in note and not SAID_FROM_NOW.match(clause):
         return listed_note()
     if not left_out(heard, clause, note):
         # 計算が正しくても、「明日」に触れないと、「明日テストだから、8 時から 10 時まで」を、明日の朝に登録する（2026-12-26 の再生）。
