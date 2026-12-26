@@ -43,7 +43,7 @@ namespace SrdCompanion
         MaterialPropertyBlock block;
         float level;
         float wallLevel = 1f;
-        // 前のフレームの、壁の面から目までの長さ（m）。
+        // 前のフレームの、壁の面から、近い方の目までの長さ（m）。
         float wallDistance = 1f;
         bool on;
 
@@ -110,8 +110,10 @@ namespace SrdCompanion
             // enabled は、部屋の側が切り替えることがあるので使わない。
             foreach (var renderer in covered) renderer.forceRenderingOff = level > 0.5f;
             // 後ろへ回した視点では、壁がアバターを隠す。
-            var show = Vector3.Dot(fit.EyeFromCenter, wall.transform.forward) > WallHideReach;
-            var distance = wall.transform.InverseTransformPoint(fit.Eye).z;
+            // 左右の目のうち、壁に近い方で決める。ELF-MN1 用の画面では世界の寸法で左右に約 0.8 m 離れていて、真横からは、片方の目が先に壁の裏へ回る。
+            var (left, right) = (wall.transform.InverseTransformPoint(fit.Eyes.left).z, wall.transform.InverseTransformPoint(fit.Eyes.right).z);
+            var distance = Mathf.Min(left, right);
+            var show = distance > 0f && Vector3.Dot(fit.EyeFromCenter, wall.transform.forward) - Mathf.Abs(left - right) / 2f > WallHideReach;
             var faded = Mathf.MoveTowards(wallLevel, show ? 1f : 0f, Time.deltaTime / WallFadeSeconds);
             // 時間だけで薄くすると、速く回したときに、消え終わる前に目が壁の裏へ回り、残った壁がアバターに重なる。面までの距離が縮んだ割合でも
             // 薄くし、面に着くときに消し終える。裏へ回ったときに一度に消すと、画面の端に残っていた壁が急に消える。

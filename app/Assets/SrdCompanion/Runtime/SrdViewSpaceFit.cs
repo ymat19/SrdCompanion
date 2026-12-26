@@ -1151,8 +1151,9 @@ namespace SrdCompanion
             NotifyViewModified(before);
         }
 
-        // 見る人の目の位置（世界の座標）。
-        public Vector3 Eye => watcher.position;
+        // 描くのに使う左右の目の位置（世界の座標）。端末の画面では、どちらも見る人の位置。
+        public (Vector3 left, Vector3 right) Eyes => connected
+            ? (srdCameras.LeftEyeCamera.transform.position, srdCameras.RightEyeCamera.transform.position) : (watcher.position, watcher.position);
         // 移動の操作をする前の構図の中心（箱の底）から、見る人の目へのベクトル（世界の座標）。視点の操作と構図が止まっている間は変わらない。
         public Vector3 EyeFromCenter => watcher.position - target.position + presence.right * panX;
 
