@@ -30,6 +30,10 @@ namespace SrdCompanion
         // アバターが持つ物と、その元の大きさ。
         (Transform node, Vector3 scale)[] held;
         HemCollider hem;
+        // 足首の骨と、その座標での、足の裏の前寄りの点と足の向き。
+        (Transform ankle, Vector3 ball, Vector3 forward)[] feet;
+        // 足首から、足の裏の前寄りの点までの距離（m）。
+        const float BallAhead = 0.1f;
         // どのカメラからも、画面の外と判断されない大きさの板。
         Mesh screen;
         AvatarProfile.Activity wanted;
@@ -46,6 +50,13 @@ namespace SrdCompanion
             rooms = FindObjectsByType<RoomFaces>(FindObjectsInactive.Include, FindObjectsSortMode.None);
             interiors = rooms.SelectMany(r => r.GetComponentsInChildren<RoomInterior>(true)).ToArray();
             held = interiors.SelectMany(i => i.HeldNames).SelectMany(names => names).Distinct().Select(name => avatar.Find(name)).Where(node => node != null).Select(node => (node, node.localScale)).ToArray();
+            var animator = instance.GetComponent<Animator>();
+            // IMERIS にはつま先の骨が無いので、足首の骨に付いて動く、足の裏の前寄りの点で代える。ここでは、まだ T ポーズで立っている。
+            feet = new[] { HumanBodyBones.LeftFoot, HumanBodyBones.RightFoot }.Select(animator.GetBoneTransform).Select(ankle =>
+            {
+                var at = avatar.InverseTransformPoint(ankle.position);
+                return (ankle, ankle.InverseTransformPoint(avatar.TransformPoint(at.x, 0f, at.z + BallAhead)), ankle.InverseTransformDirection(avatar.forward));
+            }).ToArray();
             hem = HemCollider.Create(instance, settings.jacket);
             screen = new Mesh { vertices = new[] { new Vector3(-0.5f, -0.5f), new Vector3(-0.5f, 0.5f), new Vector3(0.5f, 0.5f), new Vector3(0.5f, -0.5f) }, triangles = new[] { 0, 1, 2, 0, 2, 3 } };
             screen.bounds = new Bounds(Vector3.zero, Vector3.one * 1e5f);
@@ -124,7 +135,11 @@ namespace SrdCompanion
         void LateUpdate()
         {
             if (rooms == null) return;
-            foreach (var interior in interiors) if (interior.gameObject.activeSelf) interior.ShowResting(prop => Mathf.Clamp01(1f - 2f * HeldWeight(prop)));
+            foreach (var interior in interiors) if (interior.gameObject.activeSelf)
+            {
+                interior.ShowResting(prop => Mathf.Clamp01(1f - 2f * HeldWeight(prop)));
+                interior.PlaceFootShadows(System.Array.ConvertAll(feet, foot => (foot.ankle.TransformPoint(foot.ball), foot.ankle.TransformDirection(foot.forward))));
+            }
             foreach (var (node, scale) in held) node.localScale = scale * Mathf.Clamp01(2f * HeldWeight(node.name) - 1f);
             if (darkness <= 0f) return;
             fade.SetFloat(Level, 1f - Mathf.SmoothStep(0f, 1f, darkness));

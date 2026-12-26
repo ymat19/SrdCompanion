@@ -15,8 +15,15 @@ namespace SrdCompanion
         [SerializeField] float wallZ;
         // 昼の点光源の位置（同じ座標）。
         [SerializeField] Vector3 daylight;
+        // 部屋の環境光に掛ける倍率。1 より小さくすると、窓の光の当たる所と当たらない所の差が大きくなる。
+        [SerializeField] float ambient = 1f;
+        // 昼の点光源の強さと届く距離（m）。furnitureLit が true なら、家具と床にも当てる。
+        [SerializeField] float daylightIntensity = 0.75f, daylightRange = 9f;
+        [SerializeField] bool furnitureLit;
         // ランプの電球の位置。夜のランプの光は、ここから出す。
         [SerializeField] Transform lampSource;
+        // ランプの光の強さと届く距離（m）と、昼も点けておく割合（0 なら、昼は消す）。
+        [SerializeField] float lampIntensity = 1.2f, lampRange = 2.2f, lampByDay;
         // ランプのほかに、灯りの強さに合わせて光らせる物（窓の電球の飾り）と、そのまわりのにじむ光。
         [SerializeField] Renderer[] bulbs = System.Array.Empty<Renderer>();
         [SerializeField] Renderer[] halos = System.Array.Empty<Renderer>();
@@ -26,6 +33,14 @@ namespace SrdCompanion
         // アバターが持つ物（アバターのルートの下のノードの名前。コンマで区切る）と、使っていない間に部屋に置いてある同じ物。
         [SerializeField] string[] heldProps = System.Array.Empty<string>();
         [SerializeField] GameObject[] restingProps = System.Array.Empty<GameObject>();
+        // 左右の足の下に敷く、丸くぼけた影の板（空なら出さない）。部屋の床は、sun の影を受けないので、足が床から浮いて見える。
+        [SerializeField] Renderer[] footShadows = System.Array.Empty<Renderer>();
+        // 板を置く高さ（m）。見えている床とラグの面は、アバターが立つ高さ（anchor）より上にあるので、anchor に置くと隠れる。
+        [SerializeField] float footShadowY;
+        // 影の濃さが 0 になる、足の裏の高さ（m）。
+        const float FootShadowFade = 0.12f;
+        static readonly int ShadowColor = Shader.PropertyToID("_Color");
+        MaterialPropertyBlock footBlock;
         string[][] heldNames;
         Vector3[] restingScales;
 
@@ -33,7 +48,14 @@ namespace SrdCompanion
         public Vector3 Anchor => anchor;
         public float WallZ => wallZ;
         public Vector3 Daylight => daylight;
+        public float Ambient => ambient;
+        public float DaylightIntensity => daylightIntensity;
+        public float DaylightRange => daylightRange;
+        public bool FurnitureLit => furnitureLit;
         public Transform LampSource => lampSource;
+        public float LampIntensity => lampIntensity;
+        public float LampRange => lampRange;
+        public float LampByDay => lampByDay;
         public Renderer[] Bulbs => bulbs;
         public Renderer[] Halos => halos;
         public Renderer WindowSky => windowSky;
@@ -50,6 +72,24 @@ namespace SrdCompanion
                 foreach (var name in HeldNames[i]) size = Mathf.Min(size, free(name));
                 restingProps[i].SetActive(size > 0f);
                 restingProps[i].transform.localScale = restingScales[i] * size;
+            }
+        }
+
+        // balls は、左右の足の裏の前寄りの点と、足の向き（世界の座標）。
+        public void PlaceFootShadows((Vector3 position, Vector3 forward)[] balls)
+        {
+            footBlock ??= new MaterialPropertyBlock();
+            for (var i = 0; i < footShadows.Length; i++)
+            {
+                var shadow = footShadows[i];
+                var (ball, along) = (transform.InverseTransformPoint(balls[i].position), transform.InverseTransformDirection(balls[i].forward));
+                along = new Vector3(along.x, 0f, along.z).normalized;
+                shadow.transform.localPosition = new Vector3(ball.x, footShadowY, ball.z) - along * 0.03f;
+                if (along != Vector3.zero) shadow.transform.localRotation = Quaternion.LookRotation(Vector3.down, along);
+                var color = shadow.sharedMaterial.color;
+                color.a *= Mathf.Clamp01(1f - Mathf.Max(0f, ball.y - anchor.y) / FootShadowFade);
+                footBlock.SetColor(ShadowColor, color);
+                shadow.SetPropertyBlock(footBlock);
             }
         }
 

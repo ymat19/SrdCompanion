@@ -707,7 +707,7 @@ namespace SrdCompanion.Editor
         const float SkyDistance = 5f, SkyTile = 2.4f, SkyTop = 1.45f;
         const int SkyRepeat = 3;
 
-        static Renderer AddWindowSky(Transform cabin, float centerX, float outerZ)
+        static Renderer AddWindowSky(Transform cabin, float centerX, float outerZ, float tile = SkyTile, float top = SkyTop)
         {
             var count = SkySides.Length * SkyRepeat;
             var positions = new System.Collections.Generic.List<Vector3>();
@@ -719,10 +719,10 @@ namespace SrdCompanion.Editor
             {
                 var at = positions.Count;
                 // 見る人は -z を向くので、右が -x になる。
-                var left = centerX + (count / 2f - i) * SkyTile;
+                var left = centerX + (count / 2f - i) * tile;
                 foreach (var (x, v) in new[] { (0f, -Extend), (1f, -Extend), (1f, 1f + Extend), (0f, 1f + Extend) })
                 {
-                    positions.Add(new Vector3(left - x * SkyTile, SkyTop - (1f - v) * SkyTile, 0f));
+                    positions.Add(new Vector3(left - x * tile, top - (1f - v) * tile, 0f));
                     uvs.Add(new Vector2(x, v));
                 }
                 triangles[i % SkySides.Length].AddRange(new[] { at, at + 2, at + 1, at, at + 3, at + 2 });
@@ -1605,7 +1605,7 @@ namespace SrdCompanion.Editor
         // （Unity の Standard Assets の Blob Shadow と同じ方式。Projector は受ける面をもう 1 回描くので使わない）。
         const float ContactShadowAlpha = 0.45f, ContactShadowSpread = 1.4f;
 
-        static Material ContactShadowMaterial()
+        static Material ContactShadowMaterial(string name = "ContactShadow", float alpha = ContactShadowAlpha)
         {
             // 物の底の範囲は同じ濃さにし、その外側だけをぼかす。
             const int size = 64;
@@ -1616,9 +1616,9 @@ namespace SrdCompanion.Editor
                 return new Color(1f, 1f, 1f, Mathf.SmoothStep(1f, 0f, Mathf.InverseLerp(0.35f, 1f, radius)));
             }).ToArray());
             texture.Apply();
-            AssetDatabase.CreateAsset(texture, $"{GeneratedDirectory}/ContactShadowTexture.asset");
-            var material = new Material(Shader.Find("Sprites/Default")) { mainTexture = texture, color = new Color(0f, 0f, 0f, ContactShadowAlpha) };
-            AssetDatabase.CreateAsset(material, $"{GeneratedDirectory}/ContactShadow.mat");
+            AssetDatabase.CreateAsset(texture, $"{GeneratedDirectory}/{name}Texture.asset");
+            var material = new Material(Shader.Find("Sprites/Default")) { mainTexture = texture, color = new Color(0f, 0f, 0f, alpha) };
+            AssetDatabase.CreateAsset(material, $"{GeneratedDirectory}/{name}.mat");
             return material;
         }
 

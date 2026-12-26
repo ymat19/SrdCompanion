@@ -304,7 +304,9 @@ namespace SrdCompanion
             var presence = 1f;
             if (yields != null && Interior?.LampSource != null)
                 foreach (var yield in yields) if (Interior.LampSource.IsChildOf(yield.Item)) presence = yield.Presence;
-            lamp.intensity = lampLevel * lampIntensity * presence;
+            // dayLevel を掛けるのは、踊る間に、昼も点けておく灯りを消すため。
+            var level = Interior != null ? Mathf.Max(lampLevel, Interior.LampByDay * dayLevel) : lampLevel;
+            lamp.intensity = level * (Interior != null ? Interior.LampIntensity : lampIntensity) * presence;
         }
 
         static Bounds FootprintOf(Transform item)
@@ -456,7 +458,7 @@ namespace SrdCompanion
             lampLevel = level;
             dayLevel = day;
             ApplyLamp();
-            if (daylight != null) daylight.intensity = (1f - level) * day * DaylightIntensity;
+            if (daylight != null) daylight.intensity = (1f - level) * day * Interior.DaylightIntensity;
             LightShade();
         }
 
@@ -535,7 +537,7 @@ namespace SrdCompanion
             if (Interior?.LampSource != null)
             {
                 PlaceLampAtSource();
-                lamp.range = 2.2f;
+                lamp.range = Interior.LampRange;
             }
             else
             {
@@ -548,7 +550,6 @@ namespace SrdCompanion
         // 昼の寝室の壁と床を照らす点光源。寝室のモデルに付いている天井の照明の代わり。天井の照明は、ピクセル単位で当たるか頂点単位で当たるかが
         // メッシュごとに変わり、寝室の壁と外へ続けた壁の境目に段差が出たので、SceneBuilder が外している。環境光を上げる方法は、壁が
         // ほとんど明るくならず、sun も当たるラグだけが白くなったので採らなかった。位置は内装ごとに決める（RoomInterior.Daylight）。
-        const float DaylightIntensity = 0.75f, DaylightRange = 9f;
         Light daylight;
 
         void PlaceDaylight()
@@ -560,13 +561,13 @@ namespace SrdCompanion
                 holder.transform.SetParent(transform, false);
                 daylight = holder.AddComponent<Light>();
                 daylight.type = LightType.Point;
-                daylight.range = DaylightRange;
                 daylight.shadows = LightShadows.None;
                 daylight.renderMode = LightRenderMode.ForcePixel;
-                daylight.cullingMask = 1 << transform.Find("Back").gameObject.layer;
             }
+            daylight.range = Interior.DaylightRange;
+            daylight.cullingMask = 1 << transform.Find("Back").gameObject.layer | (Interior.FurnitureLit ? 1 << transform.Find("Floor").gameObject.layer : 0);
             daylight.transform.position = cabin.TransformPoint(Interior.Daylight);
-            daylight.intensity = (1f - lampLevel) * dayLevel * DaylightIntensity;
+            daylight.intensity = (1f - lampLevel) * dayLevel * Interior.DaylightIntensity;
         }
 
         // 床の環境光。壁の暖かい白の色を、シーンの既定の環境光（Skybox）の明るさにそろえる。
@@ -596,8 +597,9 @@ namespace SrdCompanion
         {
             if (!furniture.Contains(lit)) furniture.Add(lit);
             var block = new MaterialPropertyBlock();
-            var ambient = FloorAmbient(roomAmbient * tint);
-            var furnitureAmbient = FloorAmbient(roomAmbient * tint, FurnitureAmbient);
+            var level = lit == cabin ? Interior.Ambient : 1f;
+            var ambient = FloorAmbient(roomAmbient * tint, Color.white * level);
+            var furnitureAmbient = FloorAmbient(roomAmbient * tint, FurnitureAmbient * level);
             var shell = transform.Find("Back").gameObject.layer;
             // VRSuya の抱き枕やノート PC などの lilToon は、sun と環境光の和を _LightMaxLimit（1）で、色ごとに頭打ちにする。和が 1 を超えると、
             // 夕方は赤と緑が 1 に張り付いて青だけが下がり、白い物が黄緑に寄るので、和が 1 に収まる環境光を渡す。

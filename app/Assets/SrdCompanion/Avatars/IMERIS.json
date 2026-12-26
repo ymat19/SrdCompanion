@@ -628,7 +628,7 @@
         "enter": 0.5,
         "introExitTime": 1,
         "introToLoop": 1,
-        "loopToOutro": 0.25,
+        "loopToOutro": 0.5,
         "outroExitTime": 0.85,
         "outroBlendOut": 0.5,
         "outroToNextIntro": 0.5

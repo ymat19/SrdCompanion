@@ -58,6 +58,15 @@ namespace SrdCompanion.Editor
             ("Dustcloth", "Dustcloth", new Vector3(1.28f, KitchenTop, -4.42f), new Vector3(0f, 25f, 0f), 1.2f),
         };
 
+        // 窓を見下ろすカメラでは、寝室と同じ大きさの空の絵だと、窓の下半分が、雲の帯より下の単色だけになる。雲の帯が窓の下まで届くように、大きくして下げる。
+        const float KitchenSkyTile = 3.6f, KitchenSkyTop = 1.75f;
+        // 昼の光は、カーテンの窓の前に置き、窓から離れるほど暗くする。寝室のように部屋の手前から照らすと、部屋全体が同じ明るさになり、平らに映る。
+        static readonly Vector3 KitchenDaylight = new Vector3(-3.1f, 2.1f, -3.8f);
+        const float KitchenDaylightIntensity = 2.4f, KitchenDaylightRange = 5f, KitchenAmbient = 0.3f;
+        // 調理台と窓の間の、手元の灯り。昼も弱く点ける（消すと、窓から離れた調理台の壁が、一様な暗さになる）。
+        static readonly Vector3 KitchenLamp = new Vector3(-1.5f, 2.1f, -3.8f);
+        const float KitchenLampIntensity = 2.6f, KitchenLampRange = 5f, KitchenLampByDay = 0.3f;
+
         static RoomInterior AddKitchen(RoomFaces room, Dictionary<Material, Material> warm, Material[] skies)
         {
             var roomLayer = LayerMask.NameToLayer(RoomLayer);
@@ -162,16 +171,43 @@ namespace SrdCompanion.Editor
             kitchen.SetParent(room.transform, false);
             warmCount++;
             const float Center = -1.2f, Width = 9f;
-            var windowSky = AddWindowSky(kitchen, Center, KitchenWallOuterZ);
+            var windowSky = AddWindowSky(kitchen, Center, KitchenWallOuterZ, KitchenSkyTile, KitchenSkyTop);
             windowSky.sharedMaterials = skies.Take(SkySides.Length).ToArray();
             AttachFades(shell, kitchen, null);
+            // 部屋（端末の画面用と ELF-MN1 用）ごとに名前を分ける。同じ名前で作ると、先に作った部屋の参照が切れる。
+            var footMaterial = ContactShadowMaterial("KitchenFootShadow" + warmCount, 0.6f);
+            var footShadows = new[] { "LeftFootShadow", "RightFootShadow" }.Select(name =>
+            {
+                var shadow = GameObject.CreatePrimitive(PrimitiveType.Quad);
+                shadow.name = name;
+                UnityEngine.Object.DestroyImmediate(shadow.GetComponent<Collider>());
+                shadow.layer = roomLayer;
+                shadow.transform.SetParent(kitchen, false);
+                shadow.transform.localScale = new Vector3(0.24f, 0.44f, 1f);
+                var renderer = shadow.GetComponent<MeshRenderer>();
+                (renderer.sharedMaterial, renderer.shadowCastingMode, renderer.receiveShadows) = (footMaterial, UnityEngine.Rendering.ShadowCastingMode.Off, false);
+                return (Renderer)renderer;
+            }).ToArray();
             AddWindowRain(room, kitchen, Center, KitchenWallOuterZ, Width);
+            var lamp = new GameObject("KitchenLamp").transform;
+            lamp.SetParent(kitchen, false);
+            lamp.localPosition = KitchenLamp;
             var interior = kitchen.gameObject.AddComponent<RoomInterior>();
             Set(interior,
                 ("id", KitchenName),
                 ("anchor", new Vector3(0f, CabinFloorY, KitchenWallZ)),
                 ("wallZ", KitchenWallZ),
-                ("daylight", new Vector3(-0.6f, 2.6f, -1.9f)),
+                ("daylight", KitchenDaylight),
+                ("daylightIntensity", KitchenDaylightIntensity),
+                ("daylightRange", KitchenDaylightRange),
+                ("furnitureLit", true),
+                ("lampSource", lamp),
+                ("lampIntensity", KitchenLampIntensity),
+                ("lampRange", KitchenLampRange),
+                ("lampByDay", KitchenLampByDay),
+                ("ambient", KitchenAmbient),
+                ("footShadows", footShadows),
+                ("footShadowY", BedroomFloorY + 0.008f),
                 ("bulbs", BulbRenderers(kitchen, false)),
                 ("halos", BulbRenderers(kitchen, true)),
                 ("windowSky", windowSky),
