@@ -512,13 +512,17 @@ async def connect(system: str, model: str, resume: str | None = None, persist: b
         return {}
 
     async def note_preamble(hook_input, tool_use_id, context) -> dict:
+        unavailable = ""
         if hook_input["tool_name"] == search.TOOL:
-            search_unavailable[0] = search.UNAVAILABLE in json.dumps(hook_input.get("tool_response"), ensure_ascii=False)
+            response = json.dumps(hook_input.get("tool_response"), ensure_ascii=False)
+            if search.ONLY_WEATHER in response:
+                unavailable = f"\n気象庁の値だけで、質問の全部に答えられるなら、調べ直さずに答える。答えられないなら、次のとおりにする。{search.UNAVAILABLE}"
+            search_unavailable[0] = bool(unavailable) or search.UNAVAILABLE in response
         # Claude Code が Claude に渡すのは今日の日付だけで、時刻が無いと、取引中の株価を終値として話す（2026-12-25 に、記録した検索の
         # 結果で再生すると、15 問中 7 問）。取引が終わったあとも、今日の行の「終値」の列に途中の値を載せる株価の一覧表があり、
         # 表のとおりに終値として話す（同じく 12 問中 8 問）。
         now = f"{datetime.now(diary.JST):いまは %Y年%m月%d日 %H時%M分（日本時間）。}まだ続いている取引や試合の途中の値を、終わったものとして話さない。終わったあとは、値の時刻か記事の公開の時刻が、終わった時刻以降なら、最終の値として話す。どちらも無ければ、一覧表の今日の行の「終値」も途中の値かもしれないので、何時ごろの値かを添え、最終の値は確認できていないと伝える。"
-        return {"hookSpecificOutput": {"hookEventName": hook_input["hook_event_name"], "additionalContext": f"{PREAMBLE_SPOKEN}\n{now}"}}
+        return {"hookSpecificOutput": {"hookEventName": hook_input["hook_event_name"], "additionalContext": f"{PREAMBLE_SPOKEN}\n{now}{unavailable}"}}
 
     async def attach_notes(hook_input, tool_use_id, context) -> dict:
         # 要求の文に足すと、日記と記憶の整理が、利用者の発言として読む。

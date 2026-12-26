@@ -6,6 +6,7 @@ Open-Meteo は、数値モデルの値を返し、8 都市の実測と比べて�
 import asyncio
 import re
 from datetime import datetime, timedelta, timezone
+from typing import NamedTuple
 
 import httpx
 
@@ -16,9 +17,28 @@ WEATHER = re.compile(r"天気|気温|気象|予報|何度|雨|雪|寒|暑|weathe
 SKY = {"1": "晴れ", "2": "くもり", "3": "雨", "4": "雪"}
 # 予報が、隣の区域のファイルに入っている区域（十勝と奄美）。
 OFFICES = {"014030": "014100", "460040": "460100"}
-MAX_PLACES = 2
-# 地点の名前 → (アメダスの番号, 予報の府県のコード, 予報の区域のコード)
-places: dict[str, tuple[str, str, str]] = {}
+# 府県予報区の名前が、都道府県の名前と違う県。
+PREFECTURES = {"鹿児島県": "460100", "沖縄県": "471000"}
+MAX_PLACES = 6
+# 地点の名前の前後に続いてよい語。ほかの漢字が続く名前は、別の土地（高田馬場など）なので使わない。
+BEFORE = re.compile(r"(?<![一-龥々])|(?<=[都道府県市郡区日今朝夜])")
+AFTER = re.compile(r"(?![一-龥々])|今|明|昨|来週|週|現在|本日|当日|午前|午後|朝|昼|夜|夕|天気|天候|気温|気象|予報|最高|最低|平均|降水|降雪|積雪|"
+                   r"大雪|大雨|雨|雪|台風|寒|暑|地方|周辺|付近|市内|市街|都心|駅|空港|港|城")
+# 1 文字の地点（津、呉など）は、ほかの語の一部に当たるので、1 語のときだけ使う。
+ALONE = re.compile(r"(?<!\S).(?=の|\s|$)")
+
+
+class Place(NamedTuple):
+    prefecture: str  # 都道府県の番号
+    station: str  # アメダスの番号
+    station_name: str
+    office: str  # 予報の府県のコード
+    area: str  # 予報の区域のコード
+
+
+# 名前 → 同じ名前の土地。町村には、別の県に同じ名前がある。
+places: dict[str, list[Place]] = {}
+prefectures: dict[str, str] = {}  # 都道府県の番号 → 名前
 
 
 async def load(client: httpx.AsyncClient, path: str):
@@ -28,29 +48,105 @@ async def load(client: httpx.AsyncClient, path: str):
 
 
 async def load_places(client: httpx.AsyncClient) -> None:
-    stations, offices = [r.json() for r in await asyncio.gather(
-        load(client, "amedas/const/amedastable.json"), load(client, "forecast/const/forecast_area.json"))]
-    for office, areas in offices.items():
-        for area in areas:
-            for code in area["amedas"]:
-                if code in stations:
-                    places[stations[code]["kjName"]] = (code, OFFICES.get(office, office), area["class10"])
+    stations, offices, areas = [r.json() for r in await asyncio.gather(
+        load(client, "amedas/const/amedastable.json"), load(client, "forecast/const/forecast_area.json"),
+        load(client, "common/const/area.json"))]
+    points: dict[str, list[Place]] = {}  # 予報の区域 → 気温の予報がある地点
+    for office, items in offices.items():
+        for item in items:
+            points[item["class10"]] = [Place(item["class20"][:2], code, stations[code]["kjName"], OFFICES.get(office, office), item["class10"])
+                                       for code in item["amedas"] if code in stations]
+    found: dict[str, dict[tuple, Place]] = {}
+
+    def add(name: str, place: Place) -> None:
+        found.setdefault(name, {})[place.prefecture, place.area] = place
+
+    towns: dict[str, set[str]] = {}
+    for code, town in areas["class20s"].items():
+        # 「神戸市北区」「横浜市北部」「佐世保市（宇久地域）」のように、市町村を分けた区域がある。
+        name = re.match(r".+?市(?=.*区$)|.+[市町村区]$|.+?[市町村]", town["name"])[0]
+        towns.setdefault(name, set()).add(code[:2])
+        near = points[areas["class15s"][town["parent"]]["parent"]]
+        place = next((p for p in near if p.station_name == name[:-1]), near[0])._replace(prefecture=code[:2])
+        # 予報の区域が 2 つに分かれた市は、市の名前の地点がある区域にする。
+        if place.station_name == name[:-1] or not any(p.prefecture == code[:2] for p in found.get(name, {}).values()):
+            found[name] = {k: p for k, p in found.get(name, {}).items() if p.prefecture != code[:2]}
+            add(name, place)
+    for name in list(found):
+        # 町と村は、昭和、平和のように、ふつうの語と同じ名前が多いので、市だけを「市」なしでも引く。
+        if name.endswith("市"):
+            for place in found[name].values():
+                add(name[:-1], place)
+    for near in points.values():
+        for place in near:
+            name = place.station_name
+            own = any(town[:-1] == name and place.prefecture in where for town, where in towns.items())
+            # 上野（三重県）、古川（宮城県）のように、別の県の市町村の名前と重なる地点は、名前だけでは決められない。
+            if own or not any(name in town and where - {place.prefecture} for town, where in towns.items()):
+                found[name] = {(place.prefecture, place.area): place}
+    for code, office in [*((c, o["name"]) for c, o in areas["offices"].items()), *((c, n) for n, c in PREFECTURES.items())]:
+        if office[-1] in "都府県":
+            prefectures[code[:2]] = office
+            inside = [p for near in points.values() for p in near if p.prefecture == code[:2]]
+            add(office, next((p for p in inside if p.station_name == office[:-1]), points[areas["offices"][code]["children"][0]][0]))
+    prefectures["01"] = "北海道"
+    places.update({name: list(same.values()) for name, same in found.items()})
 
 
-def find_places(query: str) -> list[str]:
-    # 長い名前から先に当て、当てた文字は使い終える。「東京都」を京都としない。
-    # 1 文字の地点（津、呉、萩）は、ほかの語の一部に当たるので、語の先頭だけで探す。
-    names = [name if len(name) > 1 else rf"(?<!\S){name}(?=市|の|\s|$)" for name in sorted(places, key=len, reverse=True)]
-    return list(dict.fromkeys(re.findall("|".join(names), query)))[:MAX_PLACES]
+def fits(query: str, start: int, end: int) -> bool:
+    """文のその位置が、別の語の一部ではなく、地点の名前か。"""
+    if end - start == 1:
+        return bool(ALONE.match(query, start))
+    if not BEFORE.match(query, start) or query[start - 1:start] == "市" and query[end - 1] == "区":
+        return False
+    return query[end - 1] in "都府県市町村区" or bool(AFTER.match(query, end))
+
+
+def find_places(query: str) -> dict[str, Place]:
+    # 長い名前から先に当て、当てた文字は使い終える。「東松山」を松山、「東京都」を京都としない。
+    # 全部の名前を 1 つの正規表現にすると、作るのに 5 秒かかり、その間は relay が止まる。
+    longest = max(map(len, places))
+    names: list[str] = []
+    at = 0
+    while at < len(query):
+        for end in range(min(len(query), at + longest), at, -1):
+            name = query[at:end]
+            if name in places and fits(query, at, end):
+                names.append(name)
+                at = end
+                break
+        else:
+            at += 1
+    found: dict[str, Place] = {}
+    for name in names:
+        same = places[name]
+        if len(same) > 1:
+            same = [p for p in same if prefectures[p.prefecture].removesuffix("県").removesuffix("府").removesuffix("都") in query.replace(name, "")]
+        if len(same) == 1:
+            found[name] = same[0]
+    # 一覧の区は東京だけなので、「大阪市 北区」の北区を、東京の北区にしない。
+    if any(p.prefecture != "13" for p in found.values()):
+        found = {name: p for name, p in found.items() if not name.endswith("区")}
+    towns = {p.prefecture for name, p in found.items() if name not in prefectures.values()}
+    chosen: dict[str, Place] = {}
+    for name, place in found.items():
+        # 「兵庫県 加古川市」の兵庫県は、場所を絞るための語なので、県の代表の地点の値は添えない。
+        if not (name in prefectures.values() and place.prefecture in towns) and place not in chosen.values():
+            chosen[name] = place
+    return dict(list(chosen.items())[:MAX_PLACES])
 
 
 def day(at: datetime) -> str:
     return f"{at.month}月{at.day}日（{'月火水木金土日'[at.weekday()]}）"
 
 
-def observed(points: dict) -> str:
+def observed(points: dict, station: str) -> str:
     at, latest = max(points.items())
     at = datetime.strptime(at, "%Y%m%d%H%M%S")
+    until = f"{at.hour}時{at.minute:02d}分"
+    if at.hour == at.minute == 0:
+        # 0 時 0 分の最高と最低は、終わった日の値である。
+        at, until = at - timedelta(days=1), "24時"
     values = []
     for label, key in (("最高", "maxTemp"), ("最低", "minTemp"), ("いま", "temp")):
         # 2 つ目の値は品質の情報で、0 が正常。
@@ -60,18 +156,18 @@ def observed(points: dict) -> str:
         # 最高と最低の時刻は UTC で書かれている。
         when = latest.get(f"{key}Time")
         values.append(f"{label} {value}度" + (f"（{(when['hour'] + 9) % 24}時{when['minute']:02d}分）" if when else ""))
-    return f"観測した気温（{day(at)}の0時から{at.hour}時{at.minute:02d}分まで）: " + "、".join(values)
+    return f"{station}で観測した気温（{day(at)}の0時から{until}まで）: " + "、".join(values)
 
 
 def pick(areas: list[dict], code: str) -> tuple[dict, str]:
-    """区域か地点の値と、別の区域か地点の値で代えたときの、その名前。"""
+    """区域か地点の値と、別の区域の値で代えたときの、その名前。"""
     for area in areas:
         if area["area"]["code"] == code:
             return area, ""
     return areas[0], f"（{areas[0]['area']['name']}の値）" if len(areas) > 1 or "tempsMax" in areas[0] else ""
 
 
-def forecast(parts: list[dict], station: str, area: str, today) -> str:
+def forecast(parts: list[dict], name: str, place: Place, today) -> str:
     days: dict = {}
     # parts は、短期の予報、週間予報の順に並ぶ。後に読む短期の予報で、週間予報の値を上書きする。
     for part in reversed(parts):
@@ -79,7 +175,12 @@ def forecast(parts: list[dict], station: str, area: str, today) -> str:
         rain: dict = {}
         for series in part["timeSeries"]:
             areas = series["areas"]
-            values, other = pick(areas, station if areas[0].keys() & {"temps", "tempsMax"} else area)
+            if areas[0].keys() & {"temps", "tempsMax"}:
+                values, other = pick(areas, place.station)
+                if place.station_name not in name:
+                    other = f"（{values['area']['name']}の値）"
+            else:
+                values, other = pick(areas, place.area)
             for i, at in enumerate(map(datetime.fromisoformat, series["timeDefines"])):
                 date = at.date()
                 texts = days.setdefault(date, {})
@@ -105,16 +206,16 @@ def forecast(parts: list[dict], station: str, area: str, today) -> str:
                      for date, texts in sorted(days.items()) if date >= today)
 
 
-async def read_place(client: httpx.AsyncClient, name: str, latest: datetime) -> str:
-    station, office, area = places[name]
+async def read_place(client: httpx.AsyncClient, name: str, place: Place, latest: datetime) -> str:
+    station, office = place.station, place.office
     points, parts = await asyncio.gather(
         load(client, f"amedas/data/point/{station}/{latest:%Y%m%d}_{latest.hour // 3 * 3:02d}.json"),
         load(client, f"forecast/data/forecast/{office}.json"))
     parts = parts.json()
     reported = datetime.fromisoformat(parts[0]["reportDatetime"])
-    lines = forecast(parts, station, area, datetime.now(JST).date())
+    lines = forecast(parts, name, place, datetime.now(JST).date())
     return (f"Title: 気象庁の観測と予報 {name}（{parts[0]['publishingOffice']}、{day(reported)}{reported.hour}時発表）\nURL: {BASE}forecast/#area_type=offices&area_code={office}\n"
-            f"Published: {latest:%Y-%m-%d}\n{observed(points.json())}\n{lines}")
+            f"Published: {latest:%Y-%m-%d}\n{observed(points.json(), place.station_name)}\n{lines}")
 
 
 async def weather(client: httpx.AsyncClient, query: str) -> str:
@@ -126,4 +227,4 @@ async def weather(client: httpx.AsyncClient, query: str) -> str:
     if not (names := find_places(query)):
         return ""
     latest = datetime.fromisoformat((await load(client, "amedas/data/latest_time.txt")).text.strip())
-    return "\n\n".join(await asyncio.gather(*(read_place(client, name, latest) for name in names)))
+    return "\n\n".join(await asyncio.gather(*(read_place(client, name, place, latest) for name, place in names.items())))

@@ -3,11 +3,13 @@ import asyncio
 import logging
 import os
 import re
+import threading
 import time
 from urllib.parse import parse_qs, urlsplit
 
 import feedparser
 import httpx
+import pypdfium2
 from claude_agent_sdk import create_sdk_mcp_server, tool
 from htmldate import find_date
 from rank_bm25 import BM25Plus
@@ -36,11 +38,20 @@ PAGE_TIMEOUT_SEC = 0.4
 SLOW_SITES = ("wikipedia.org", "kakaku.com", "asahi.com", "kantei.go.jp")
 READ_TIMEOUT_SEC = 3
 READ_CHARS = 5000
-PAGE_MAX_BYTES = 3_000_000
+# リリースの一覧のように、似た行が長く続くページでは、質問に合う部分が古い行になる。最新の行がある先頭も、必ず渡す。
+READ_HEAD_CHARS = 3000
+# 3 MB の一覧のページでは、文字と日付を取り出すだけで 2 秒かかる。HTML は途中まででも読めるが、PDF は全部が要る。
+HTML_MAX_BYTES = 1_000_000
+PDF_MAX_BYTES = 10_000_000
+# PDFium は、複数のスレッドから同時に使えない。
+pdf_lock = threading.Lock()
 # ブラウザーは名乗らない。名乗らなくても、読めるページは減らなかった（2026-12-26 の計測で 97 サイト中 96。残りの 1 つは接続のタイムアウト）。
 HEADERS = {"User-Agent": "Mozilla/5.0 (compatible; SearchPageReader/1.0)", "Accept-Language": "ja,en;q=0.5"}
 UNAVAILABLE = ("この検索は、いま使えない。WebSearch で調べ直す。WebSearch も使えなければ、いまは調べられなかったとだけ伝える。"
                "検索の道具、上限、料金、登録のことは、利用者に話さない。")
+# 検索が使えず、気象庁の値だけを返すときに、結果に付ける文。どうするかは relay.py が、フックで Claude に伝える。結果の中に指示を
+# 書くと、Claude は、読んだページに混ざった不正な指示とみなして従わず、そのことを利用者に話すことがある。
+ONLY_WEATHER = "（検索サイトは応答しなかった。この結果は、気象庁の値だけである。）"
 
 
 async def yahoo(client: httpx.AsyncClient, query: str) -> list[dict]:
@@ -98,31 +109,47 @@ def excerpt(text: str, query: str, chars: int) -> str:
 
 async def https_only(request: httpx.Request) -> None:
     # 検索の結果やリダイレクトの先が、api や自宅のネットワークの機器を指していても読まない。どれも、正しい証明書の https では応答しない。
-    if request.url.scheme != "https":
-        raise httpx.UnsupportedProtocol("not https")
+    # http の URL も、同じサイトの https で読む。Claude Code の WebFetch も同じである。
+    request.url = request.url.copy_with(scheme="https")
 
 
-def extract(page: bytes, url: str, query: str, chars: int) -> tuple[str, str]:
-    # trafilatura の extract は本文だけを選ぶので、天気や株価の表が落ちる。html2txt はページの文字を全部返し、処理も速い。
-    text = " ".join((html2txt(page) or "").split())
-    return find_date(page, url=url, extensive_search=False) or "", excerpt(text, query, chars)
+def pdf_text(page: bytes) -> str:
+    # pypdf は、日本語の 3 MB の PDF に 3 秒かかり、読めない字もあった。pdfminer.six は 8 秒かかった（2026-12-26 の計測）。
+    with pdf_lock, pypdfium2.PdfDocument(page) as document:
+        return " ".join(" ".join(p.get_textpage().get_text_range() for p in document).split())
+
+
+def extract(page: bytes, url: str, query: str, chars: int, head: int) -> tuple[str, str]:
+    if page.startswith(b"%PDF"):
+        text, date = pdf_text(page), ""
+    else:
+        # trafilatura の extract は本文だけを選ぶので、天気や株価の表が落ちる。html2txt はページの文字を全部返し、処理も速い。
+        text = " ".join((html2txt(page) or "").split())
+        date = find_date(page, url=url, extensive_search=False) or ""
+    if not text:
+        raise ValueError("no text")
+    if len(text) <= head + chars:
+        return date, text
+    return date, "\n[…]\n".join(filter(None, [text[:head], excerpt(text[head:], query, chars)]))
 
 
 def page_client(timeout: float) -> httpx.AsyncClient:
     return httpx.AsyncClient(headers=HEADERS, follow_redirects=True, timeout=timeout, event_hooks={"request": [https_only]})
 
 
-async def read(client: httpx.AsyncClient, url: str, query: str, chars: int) -> tuple[str, str]:
+async def read(client: httpx.AsyncClient, url: str, query: str, chars: int, head: int = 0) -> tuple[str, str]:
     async with client.stream("GET", url) as response:
         response.raise_for_status()
-        if "html" not in response.headers.get("content-type", ""):
-            raise ValueError("not html")
+        kind = re.search("html|pdf", response.headers.get("content-type", ""))
+        if not kind:
+            raise ValueError("not html or pdf")
+        limit = PDF_MAX_BYTES if kind[0] == "pdf" else HTML_MAX_BYTES
         page = bytearray()
         async for chunk in response.aiter_bytes():
             page += chunk
-            if len(page) > PAGE_MAX_BYTES:
+            if len(page) > limit:
                 break
-    return await asyncio.to_thread(extract, bytes(page), url, query, chars)
+    return await asyncio.to_thread(extract, bytes(page), url, query, chars, head)
 
 
 async def search(query: str, provider, results: int, chars: int) -> str:
@@ -162,7 +189,7 @@ async def read_page(url: str, question: str) -> str:
     started = time.monotonic()
     try:
         async with asyncio.timeout(READ_TIMEOUT_SEC), page_client(READ_TIMEOUT_SEC) as client:
-            date, text = await read(client, url, question, READ_CHARS)
+            date, text = await read(client, url, question, READ_CHARS, READ_HEAD_CHARS)
         logger.info("research: page read (%.1fs)", time.monotonic() - started)
         return f"ページは、WebFetch の代わりに relay が読んだ。同じページを読み直さず、次の本文で答える。\nPublished: {date or 'N/A'}\n{text}"
     except Exception as e:
@@ -199,6 +226,9 @@ def server(results: int = 8, chars: int = 1800):
                 # エラー文には検索の文が入りうるので、上の関数が作った理由のほかは、種類だけをログに出す。
                 reason = str(e) if type(e) is RuntimeError else type(e).__name__
                 logger.warning("research: %s failed (%.1fs): %s", provider.__name__, time.monotonic() - started, reason)
-        return {"content": [{"type": "text", "text": await weather or UNAVAILABLE}]}
+        text = UNAVAILABLE
+        if found := await weather:
+            text = f"{found}\n\n{ONLY_WEATHER}"
+        return {"content": [{"type": "text", "text": text}]}
 
     return create_sdk_mcp_server(SERVER_NAME, tools=[web_search])
