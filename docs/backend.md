@@ -791,7 +791,7 @@ WebSocket では、最初のチャンクを、文の長さによらず 0.4〜0.6
 
 ### プッシュの前に必ず実行する確認
 
-バックエンドを変更したら、プッシュの前に [backend/check.sh](../backend/check.sh) を実行する。本番と同じ compose.yaml と Dockerfile を使い、次を確認する。1 つでも失敗するか、例外がログに出れば、失敗で終わる。約 1 分かかる。
+バックエンドを変更したら、プッシュの前に [backend/check.sh](../backend/check.sh) を実行する。本番と同じ compose.yaml と Dockerfile を使い、次を確認する。1 つでも失敗するか、例外がログに出れば、失敗で終わる。1 分から 1 分 10 秒ほどかかる。
 
 - [backend/check_image.sh](../backend/check_image.sh) の確認（次の節）
 - 会話と自発的な発話の返答が、アプリが打ち切る 30 秒以内に終わること。relay を再起動したあとも含む
