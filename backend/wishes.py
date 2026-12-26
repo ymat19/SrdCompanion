@@ -483,6 +483,9 @@ def asks_quiet(heard: str) -> bool:
 
 def event_note(began: str, last: str, now: datetime) -> str:
     """始まりの時刻を計算できない範囲に添える、いまからではないことと、書き方。"""
+    # 「7 時えっとから 9 時まで」の始まりは、出来事ではなく 7 時である。
+    if re.search(SAID_CLOCK, began):
+        return ""
     return (f"いまは {now:%H:%M}。1 回だけの頼みなら、「{began}から」なので、いまからではない。quiet_from には、それがふつう始まる時刻を、数字で書き、"
             f"quiet_until には {last} とだけ書き、「朝の」などを足さない。始まりのあとに来る{last}まで登録される。")
 
