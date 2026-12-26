@@ -441,12 +441,16 @@ final class SrdSpeech: @unchecked Sendable {
     // fineVad の区間を利用者の声とみなした位置（vadStarts と同じく、直近の分だけ）と、最後の区間の終わり。
     private var fineStarts: [Double] = []
     private var fineEnd: Double?
+    // しきい値を下げた fineVad（SrdFineVad.Voice の maybe と faint）が、最後に声に反応していた位置。fineAccepted と違い、音楽や返答のエコーへの反応も含む。
+    private var maybeVoiceEnd = -Double.infinity
+    private var faintVoiceEnd = -Double.infinity
     // vad の区間の終わり。fineVad が発話区間の中なので、区切るのを待っている。
     private var pendingEnd: Double?
     // 待つ最長の秒（vad の区間の終わりから）。音楽を声と判定した v6.3 の区間が続いても、区切りが止まらないようにする。
     private static let pendingEndSeconds = 1.2
     // 待っている間に、雑音より soundDb 以上大きい音がこの秒だけ無ければ、fineVad の無音を待たずに区切る。fineVad が、声の終わりより長く声と判定する
-    // ことがあるため。soundDb を大きくすると、小さい声の途中で区切る回数が増える（シミュレーション）。
+    // ことがあるため。soundDb を大きくすると、小さい声の途中で区切る回数が増える（シミュレーション）。音楽が鳴っている間は使わない。音楽を雑音に
+    // 数えるので、音楽より小さい声を、音が無いとみなすため。
     private static let pendingQuietSeconds = 0.4
     private static let soundDb = 3
     // fineVad の最短の無音を、vad より短くする秒。同じ値では、v6.3 の区間のほうが少し遅く終わり、両方の無音を待つと区切りが 0.03 秒遅れる。
@@ -454,6 +458,14 @@ final class SrdSpeech: @unchecked Sendable {
     private var fineSilenceSeconds = 0.0
     // fineVad だけが検出した発話で、(b) に使う無音の最短。silenceWithoutVadSeconds より短くできるのは、fineVad も無音と判定しているため。
     private static let silenceWithFineSeconds = 0.4
+    // silenceWithFineSeconds で区切るには maybeVoiceEnd から、carry のあとの待ちを短くするには faintVoiceEnd から、この秒がたっている必要がある。
+    // 長くすると区切りが遅くなり、無くすと小さい声の文が途中で分かれやすくなる（シミュレーション）。
+    private static let maybeQuietSeconds = 0.04
+    private static let faintQuietSeconds = 0.3
+    // 音楽が鳴っていて、maybeVoiceEnd からこの秒がたっていない間は、silenceWithoutWordsSeconds の代わりに silenceWithoutWordsInMusicSeconds を使う。
+    // 音楽より小さい声は、fineVad が検出しても fineAccepted にならないことがあるため。音楽への反応が続いても、区切りが止まらないようにする。
+    private static let maybeQuietInMusicSeconds = 0.3
+    private static let silenceWithoutWordsInMusicSeconds = 2.4
     // fineVad だけが検出した発話で、語が 1 つも届かないときに、結果を待たずに区切るまでの無音（区間の終わりから）。
     private static let silenceWithoutWordsSeconds = 1.2
     // fineVad だけが検出した発話を早く区切るのは、声がこれだけ雑音より大きいときに限る。雑音に近い声では、fineVad の区間が声の途中で途切れ、
@@ -543,8 +555,9 @@ final class SrdSpeech: @unchecked Sendable {
     //   checkTurn の間隔 0.25 秒、解析器を終える API を呼んでから結果の列の終わりまで最大 0.16 秒（ビルド 399）、タップのバッファー
     //   最大約 0.09 秒。
     //   carry したあとに話し終えた場合: 約 2.2 秒。0.8 秒は、上限の 1.7 秒に含まれる。
-    // fineVad だけが検出した発話では、fineVad の区間の終わりと最後の語の終わりの両方から silenceWithoutVadSeconds の無音が続けば、上限を待たずに (b) を
-    // 判断する。この発話は 0.4 秒の無音で確定させるので、carry が増える。carry のたびに上限まで待つと、0.8 秒の無音を待つ場合より遅くなる。
+    // fineVad だけが検出した発話では、fineVad の区間の終わりと最後の語の終わりの両方から silenceWithoutVadSeconds の無音が続き、しきい値を下げた fineVad も
+    // 反応していなければ、上限を待たずに (b) を判断する（音楽が鳴っている間を除く）。この発話は 0.4 秒の無音で確定させるので、carry が増える。
+    // carry のたびに上限まで待つと、0.8 秒の無音を待つ場合より遅くなる。
     private static let firstResultAfterCarrySeconds = 1.7
     // VAD がその発話を一度も検出していないときに (b) で使う無音時間。VAD を追加する前の main（SceneBuilder）の値。VAD が
     // 検出しない発話では、(b) は認識結果の遅れだけで成り立つ（ビルド 414 で、声が続いている間に 0.40 秒と 0.50 秒で成立した）。
@@ -3150,6 +3163,8 @@ final class SrdSpeech: @unchecked Sendable {
         userSpeaking = false
         fineAccepted = false
         fineEnd = nil
+        maybeVoiceEnd = -.infinity
+        faintVoiceEnd = -.infinity
         pendingEnd = nil
     }
 
@@ -3272,6 +3287,8 @@ final class SrdSpeech: @unchecked Sendable {
             } else if wasAccepted, !fine.speaking {
                 fineEnd = position - fineSilenceSeconds
             }
+            if fine.maybe { maybeVoiceEnd = position }
+            if fine.faint { faintVoiceEnd = position }
             vadSpeaking = base
             let speaking = base || fineAccepted
             if speaking != userSpeaking {
@@ -3282,13 +3299,15 @@ final class SrdSpeech: @unchecked Sendable {
                 pendingEnd = end
             }
             if let end = pendingEnd, !base,
-               !fineAccepted || position - end >= Self.pendingEndSeconds || quietSeconds(until: position) >= Self.pendingQuietSeconds {
+               !fineAccepted || position - end >= Self.pendingEndSeconds
+                || !musicLevel.audible && quietSeconds(until: position) >= Self.pendingQuietSeconds {
                 ends.append(end)
                 pendingEnd = nil
             }
         }
         let fedTo = Double((vadOriginFrame ?? 0) + vadPassed) / Self.vadSampleRate
-        let quietSince = vadSpeaking || fineAccepted || pendingEnd != nil ? nil : fineEnd.flatMap { fedTo - $0 >= Self.silenceWithoutWordsSeconds ? $0 : nil }
+        let wordless = musicLevel.audible && fedTo - maybeVoiceEnd < Self.maybeQuietInMusicSeconds ? Self.silenceWithoutWordsInMusicSeconds : Self.silenceWithoutWordsSeconds
+        let quietSince = vadSpeaking || fineAccepted || pendingEnd != nil ? nil : fineEnd.flatMap { fedTo - $0 >= wordless ? $0 : nil }
         let startsNow = (base: vadStarts, fine: fineStarts)
         vadTime.samples += count
         vadTime.fineMs += fineMs
@@ -4002,6 +4021,9 @@ final class SrdSpeech: @unchecked Sendable {
         let fineStarts = self.fineStarts
         let fineQuiet = !fineAccepted
         let fineEnd = self.fineEnd
+        let maybeVoiceEnd = self.maybeVoiceEnd
+        let faintVoiceEnd = self.faintVoiceEnd
+        let inMusic = musicLevel.audible
         // vad の区間の終わりで区切るのを待っている間は、observeVad が区切る。
         let pending = pendingEnd != nil
         vadLock.unlock()
@@ -4020,9 +4042,12 @@ final class SrdSpeech: @unchecked Sendable {
         let detections = countDetections(vadStarts)
         let fineDetections = countDetections(fineStarts)
         let onlyFine = detections == 0 && fineDetections > 0 && fineQuiet && voiceIsClear()
-        let threshold = detections > 0 ? silence : max(silence, onlyFine ? Self.silenceWithFineSeconds : Self.silenceWithoutVadSeconds)
-        // fineAccepted でない間は、fineEnd より後に v6.3 の声が無い。
-        let quiet = onlyFine ? fineEnd.map { min(target - $0, target - wordEnd - withheldGap) } ?? 0 : 0
+        let threshold = detections > 0 ? silence
+            : max(silence, onlyFine && (inMusic || target - maybeVoiceEnd >= Self.maybeQuietSeconds) ? Self.silenceWithFineSeconds : Self.silenceWithoutVadSeconds)
+        // fineEnd だけで無音とみなさないのは、小さい声を fineVad が検出しないことがあるため。返答のエコーが届く間は、検出しても fineAccepted にしない。
+        // 音楽が鳴っている間に使わないのは、fineAccepted にならない小さい声と、音楽への反応を、分けられないため。
+        let quiet = onlyFine && !inMusic && target - faintVoiceEnd >= Self.faintQuietSeconds
+            ? fineEnd.map { min(target - $0, target - wordEnd - withheldGap) } ?? 0 : 0
         let awaiting = quiet < Self.silenceWithoutVadSeconds && carriedAt.map { target - $0 < Self.firstResultAfterCarrySeconds } ?? false
         let values = (silence: silence, threshold: threshold, detections: detections, fine: fineDetections, awaiting: awaiting, withheld: withheldGap)
         guard target - wordEnd - withheldGap >= threshold, !vadSpeaking, !pending, !awaiting, targetFrame > 0 else {

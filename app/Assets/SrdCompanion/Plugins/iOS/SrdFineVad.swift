@@ -6,7 +6,7 @@ import SherpaOnnxC
 // silero-vad v6.3 を、マイクの処理と別のキューで動かす。読み込めないときと、処理が戻らないときも、マイクの処理は v6.2.1 で続ける。
 // SherpaOnnxVoiceActivityDetectorWrapper を使わないのは、読み込みに失敗すると fatalError でアプリを終了させるため。C の関数は nil を返す。
 final class SrdFineVad: @unchecked Sendable {
-    // 1 回の処理を待つ最長の秒。実機の処理は、音声 1 秒あたり約 10 ms である。
+    // 1 回の処理を待つ最長の秒。実機の処理は、検出器 1 つで、音声 1 秒あたり約 10 ms である。
     private static let waitSeconds = 0.5
     private static let slowLoadSeconds = 3.0
     // 処理が戻らなかった回数の、作り直しをやめる上限。戻らないスレッドを増やし続けないため。
@@ -30,12 +30,23 @@ final class SrdFineVad: @unchecked Sendable {
     // v6.3 が音楽を声と判定した 38 回（シミュレーション）で、v6.2.1 が返した声の確率は 0.19 以下だった。
     private static let hintThreshold: Float = 0.2
     private static let hintSeconds: (minSpeech: Float, silence: Float) = (0.03, 0.1)
+    // しきい値を下げた v6.3。声が終わったように見えても、小さい声が続いていることを見つけるために使う。音量で見つける方法を採らないのは、
+    // 録音に入る息や響きの尾まで声とみなし、話し終えたあとの区切りが遅くなるため（シミュレーション）。
+    private var maybe: OpaquePointer?
+    private var faint: OpaquePointer?
+    // 2 つに分けるのは、1 つのしきい値では、途中で区切る回数と、区切りの速さの両方を保てないため（シミュレーション）。
+    private static let maybeThreshold: Float = 0.25
+    private static let faintThreshold: Float = 0.2
+    private static let weakSeconds: (minSpeech: Float, silence: Float) = (0.03, 0.03)
 
     struct Voice {
         // v6.3 が、発話区間の中と判定した。
         var speaking = false
         // しきい値を下げた v6.2.1 も、声に反応した。
         var hinted = false
+        // しきい値を下げた v6.3 が、声に反応している。音楽や返答のエコーにも反応する。faint のほうが、小さい声に反応する。
+        var maybe = false
+        var faint = false
     }
 
     init(path: String, hintPath: String, silence: Double, minSpeech: Double, maxSpeech: Float, bufferSeconds: Float, report: @escaping (String) -> Void) {
@@ -52,7 +63,7 @@ final class SrdFineVad: @unchecked Sendable {
     }
 
     deinit {
-        for vad in [detector, hint].compactMap({ $0 }) {
+        for vad in [detector, hint, maybe, faint].compactMap({ $0 }) {
             SherpaOnnxDestroyVoiceActivityDetector(vad)
         }
     }
@@ -66,10 +77,16 @@ final class SrdFineVad: @unchecked Sendable {
         let made = make(sherpaOnnxSileroVadModelConfig(model: path, minSilenceDuration: Float(silence), minSpeechDuration: Float(minSpeech), maxSpeechDuration: maxSpeech), bufferSeconds)
         let madeHint = make(sherpaOnnxSileroVadModelConfig(model: hintPath, threshold: Self.hintThreshold, minSilenceDuration: Self.hintSeconds.silence,
                                                            minSpeechDuration: Self.hintSeconds.minSpeech, maxSpeechDuration: maxSpeech), bufferSeconds)
+        let weak = [Self.maybeThreshold, Self.faintThreshold].map {
+            make(sherpaOnnxSileroVadModelConfig(model: path, threshold: $0, minSilenceDuration: Self.weakSeconds.silence,
+                                                minSpeechDuration: Self.weakSeconds.minSpeech, maxSpeechDuration: maxSpeech), bufferSeconds)
+        }
         marker.end()
         detector = made
         hint = madeHint
-        guard made != nil, madeHint != nil else { return fail("モデルを読み込めない: \(made == nil ? path : hintPath)") }
+        maybe = weak[0]
+        faint = weak[1]
+        guard made != nil, madeHint != nil, maybe != nil, faint != nil else { return fail("モデルを読み込めない: \(madeHint == nil ? hintPath : path)") }
         lock.lock()
         if state == .loading { state = .ready }
         lock.unlock()
@@ -106,8 +123,10 @@ final class SrdFineVad: @unchecked Sendable {
         guard now == .ready else { return nil }
         let result = Result()
         queue.async { [self] in
-            guard let detector, let hint else { return result.finish([]) }
-            result.finish(chunks.map { Voice(speaking: Self.accept($0, detector), hinted: Self.accept($0, hint)) })
+            guard let detector, let hint, let maybe, let faint else { return result.finish([]) }
+            result.finish(chunks.map {
+                Voice(speaking: Self.accept($0, detector), hinted: Self.accept($0, hint), maybe: Self.accept($0, maybe), faint: Self.accept($0, faint))
+            })
         }
         if let values = result.wait(Self.waitSeconds) {
             return values.count == chunks.count ? values : nil
@@ -135,7 +154,7 @@ final class SrdFineVad: @unchecked Sendable {
         lock.unlock()
         guard ready else { return }
         queue.async { [self] in
-            for vad in [detector, hint].compactMap({ $0 }) { SherpaOnnxVoiceActivityDetectorReset(vad) }
+            for vad in [detector, hint, maybe, faint].compactMap({ $0 }) { SherpaOnnxVoiceActivityDetectorReset(vad) }
         }
     }
 
@@ -303,6 +322,9 @@ struct MusicLevel {
         let level = Self.loudest(references)
         return level.whole > Self.audibleDb ? level : nil
     }
+
+    // 音楽か環境音が、マイクに届きうる音量で鳴っている。
+    var audible: Bool { reference != nil }
 
     var exceeded: Bool {
         guard let reference else { return true }
