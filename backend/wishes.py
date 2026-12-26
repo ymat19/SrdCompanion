@@ -305,8 +305,8 @@ PLAINLY = [(re.compile(pattern), plain) for pattern, plain in [
 # 発言の中の、日、時間帯、時刻。
 SAID_TIME = re.compile(rf"(?:({SAID_DAY})[のは、]?\s*)?(?:({SAID_PART})の?\s*)?({SAID_CLOCK}|正午)(?![間〇一二三四五六七八九十])|(?:({SAID_DAY})[のは、]?)?({SAID_PART})(?=から|まで)")
 SAID_DAY_ALONE = re.compile(rf"{SAID_DAY}|来週|週末")
-# 「昼寝」「夜ごはん」「夜更かし」は、時間帯ではない。
-SAID_PART_ALONE = re.compile(rf"(?:{SAID_PART}|午前|早朝|明け方)(?!寝|休み|ご|食|更|間)")
+# 「昼寝」「夜ごはん」「夜更かし」「夜勤明け」は、時間帯ではない。
+SAID_PART_ALONE = re.compile(rf"(?:{SAID_PART}|午前|早朝|明け方)(?!寝|休み|ご|食|更|間|勤)")
 PART_HOURS = [("午前", 5, 11), ("朝", 5, 11), ("明け方", 3, 6), ("午後", 12, 18), ("昼", 11, 16), ("夕方", 15, 19), ("夜中", 0, 4), ("深夜", 0, 4), ("夜", 18, 23), ("晩", 18, 23)]
 # 「明日は朝が早いから」と「明日は朝からバイトだから」の朝は、頼みの時刻を決めない。
 SAID_WHEN = re.compile(rf"(?:({SAID_DAY_ALONE.pattern})[のは、]?)?({SAID_PART_ALONE.pattern})(?!(?:が|は)?早|から)|({SAID_DAY_ALONE.pattern})")
@@ -459,7 +459,7 @@ def both_note(heard: str, day: str, part: str, now: datetime) -> str:
     if part:
         heard = SAID_BETWEEN.sub(lambda match: match[0] if SAID_SPLIT.search(match[2]) else match[1] + match[3], heard)
     found = SAID_ANY_RANGE.search(heard)
-    if not found or found[1] or SAID_EVERY.search(heard) or len(SAID_TIME.findall(heard)) != 2 or day and not re.fullmatch(SAID_DAY, day):
+    if not found or found[1] and (found[1] != "今日" or day not in (None, "", "今日")) or SAID_EVERY.search(heard) or len(SAID_TIME.findall(heard)) != 2 or day and not re.fullmatch(SAID_DAY, day):
         return ""
     first, last = found.groups()[1:]
     clock = re.sub(rf"\A{SAID_PART}の?", "", first)
@@ -673,6 +673,9 @@ def listed_note() -> str:
         at = now.replace(hour=int(hour) % 24, minute=30 if half else int(colon or minute or 0), second=0, microsecond=0) - timedelta(days=1)
         while at <= now:
             at += step
+        # 「10 時から朝の 6 時まで」の 6 時を今日の 18 時とみなすと、「10 時から」はもう始まっていると添える。
+        if at.hour >= 12 and re.search(r"(?:朝|午前)の?\s*\Z", heard[:match.start()]):
+            at += step
         # 「明日の 1 時から 3 時まで」の 3 時も、明日のことである。
         which = bool(LISTED_WHICH.search(heard[:match.start()])) or bool(clocks and clocks[-1][1] == "から" and clocks[-1][4])
         clocks.append((word, particle, at, step, which))
@@ -722,7 +725,7 @@ SAID_WHILE = re.compile(r"まで(?!静か|話しかけ)[^。、]+[うくぐす�
 # 「寝かしつけてから 11 時まで」のように、すぐ終わる頼みで、いつ始まるかを考えさせると、話し始めが約 1 秒遅れる。「夕飯を食べてから 9 時まで」と朝に言う頼みでは、
 # 考えさせないと、朝から静かにする（2026-12-27 の再生で、c2f44ef は 72 件に 49 件）。朝の 9 時に言う「夕飯を食べてから 10 時まで」は、1 時間後の 10 時ではないので、
 # 午前には、いつも考えさせる。
-SAID_AFTER = re.compile(rf"[てで]から[^。、]{{0,3}}?({SAID_CLOCK})まで")
+SAID_AFTER = re.compile(rf"[てで]から[^。、]{{0,3}}?((?:{SAID_PART}の?)?{SAID_CLOCK})まで")
 SOON = timedelta(hours=5)
 
 
@@ -805,7 +808,9 @@ def checked_note() -> str:
     asked_day, asked_part = next(((time[1] or time[4], time[2] or time[5]) for time in SAID_TIME.finditer(clause)), (None, None))
     # 「朝から働いてたから、明日の夜は 8 時から 10 時まで」のように、頼みの節が日や時間帯を言えば、前の節の日や時間帯は、頼みの時刻のことではない。
     asks = "。".join(part for part in clauses(heard) if part == clause or re.search(QUIET_WORDS, part))
-    if not asked_day and not any(said_when(SAID_TIME.sub("", asks))) and not SAID_EVERY.search(heard) and (day and day != "今日" or part):
+    # 「夜に通話するの。今日の 8 時から 10 時まで」の「今日」は、朝か夜かを決めない。
+    same_day = not asked_day or asked_day == "今日" and part and day in (None, "", "今日")
+    if same_day and not any(said_when(SAID_TIME.sub("", asks))) and not SAID_EVERY.search(heard) and (day and day != "今日" or part):
         if asked_part and asked_part != part and (note := both_note(clause, day, asked_part, now)):
             return note
         if not part and not asked_part and SAID_ANY_RANGE.search(clause):
