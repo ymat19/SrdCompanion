@@ -517,7 +517,7 @@ namespace SrdCompanion.Editor
             (BedMaterial, new Color(0.88f, 0.84f, 0.80f)),
         };
 
-        const string ShelfProp = "Shelf", PlantProp = "Plant";
+        const string ShelfProp = "Shelf", PlantProp = "Plant", WallShelfProp = "WallShelf";
 
         // tools/modeling で作った小物の置き場所（小屋の座標、Y の回転、大きさ）。サイドテーブルの天板は y 0.62、床は y 0.12。
         // 壁に付ける物（WallShelf、額）の下端は、壁ぎわに出すベッドの枕と掛け布団の上端（y 0.81）より上にする。
@@ -527,7 +527,7 @@ namespace SrdCompanion.Editor
             ("Books", new Vector3(0.02f, 0.622f, -8.95f), 80f, 1f),
             (PlantProp, new Vector3(1.48f, 0.12f, -9.11f), 100f, 1f),
             (ShelfProp, new Vector3(2.07f, 0.12f, -9.335f), 0f, 1f),
-            ("WallShelf", new Vector3(2.07f, 0.86f, -9.335f), 0f, 1f),
+            (WallShelfProp, new Vector3(2.07f, 0.86f, -9.335f), 0f, 1f),
             ("Pothos", new Vector3(2.22f, 1.142f, -9.24f), 30f, 0.8f),
             ("PictureMountain", new Vector3(0.82f, 1.033f, -9.474f), 0f, 0.77f),
             ("PictureLeaf", new Vector3(0.42f, 1.033f, -9.474f), 0f, 0.77f),
@@ -2138,6 +2138,8 @@ namespace SrdCompanion.Editor
                 renderer.receiveShadows = false;
                 return renderer;
             }
+            // 踊る体は、手足と上着の裾まで含めて、立つ位置から最大 0.98 m 後ろへ動く。部屋の壁とカーテンは 1.05 m より後ろにある。
+            const float WallDepth = -1.04f;
             // unitychan-crs の Light Beam を使わないのは、シェーダーが、頂点のローカル座標からカメラのワールド座標を引いて光の筋の縁を決めるので、
             // 部屋の大きさに縮めて下へ向けると、筋にならず、先の楕円だけが浮いて出るためである。
             // 筋の始まりは、ズームアウトすると画面に入るので、同じ長さだけ上へ延ばす。
@@ -2147,12 +2149,12 @@ namespace SrdCompanion.Editor
                 var v = row * 2f - 1f;
                 return (new Vector3((u - 0.5f) * Mathf.Lerp(0.10f, 1.0f, v), -BeamLength * v, 0f), Mathf.Pow(Mathf.Sin(Mathf.PI * u), 2f) * Mathf.Pow(1f - Mathf.Max(v, 0f), 0.7f));
             });
-            var beams = new[] { (x: -0.75f, z: -0.70f, tilt: 20f, color: new Color(0.35f, 0.75f, 1f, 0.55f)), (x: 0.75f, z: -0.72f, tilt: -20f, color: new Color(0.45f, 0.6f, 1f, 0.55f)), (x: 0f, z: -0.68f, tilt: 0f, color: new Color(0.75f, 0.9f, 1f, 0.35f)) }.Select((b, i) =>
+            var beams = new[] { (x: -0.75f, z: WallDepth + 0.08f, tilt: 20f, color: new Color(0.35f, 0.75f, 1f, 0.55f)), (x: 0.75f, z: WallDepth + 0.06f, tilt: -20f, color: new Color(0.45f, 0.6f, 1f, 0.55f)), (x: 0f, z: WallDepth + 0.10f, tilt: 0f, color: new Color(0.75f, 0.9f, 1f, 0.35f)) }.Select((b, i) =>
                 Add($"DanceBeam{i}", beamMesh, Glow($"Beam{i}", b.color), new Vector3(b.x, 2.6f, b.z), Quaternion.Euler(0f, 0f, b.tilt), Vector3.one)).ToArray();
             var pool = Add("DancePool", Soft("Pool", 48, 8, (u, v) => (Quaternion.AngleAxis(u * 360f, Vector3.up) * Vector3.forward * (0.75f * v), Mathf.Pow(1f - v, 1.2f))), Glow("Pool", new Color(0.5f, 0.75f, 1f, 0.55f)), new Vector3(0f, 0.0145f, 0f), Quaternion.identity, Vector3.one);
             // ラグの色と、部屋の家具の影を隠す、暗い舞台の床。壁の足元で終わらせる。描く順番を番号で決めるのは、半透明の面は中心の遠い順に描かれ、
             // 広い床が、上に重ねる光を後から覆うためである。
-            const float WallDepth = -0.78f, WallWidth = 3.6f, WallHeight = 2.7f, DotPitch = 0.028f;
+            const float WallWidth = 3.6f, WallHeight = 2.7f, DotPitch = 0.028f;
             // 壁と床を、最大のズームアウトと、移動の端を重ねても、端が画面に入らない大きさまで広げる倍率。
             const int WallSpan = 4, WallRise = 2;
             var floor = Add("DanceFloor", Soft("Floor", 1, 1, (u, v) => (new Vector3((u - 0.5f) * WallWidth * WallSpan, 0f, Mathf.Lerp(WallDepth, 1.3f, v)), 1f)), Glow("Floor", new Color(0.02f, 0.04f, 0.12f, 0.93f)), new Vector3(0f, 0.0125f, 0f), Quaternion.identity, Vector3.one);
@@ -2189,13 +2191,14 @@ namespace SrdCompanion.Editor
             (emission.enabled, emission.rateOverTime) = (false, 40f);
             parts.gameObject.SetActive(false);
             // LED パネルの壁より前へ出る家具。
-            var covered = new[] { PlantProp, Bedside, SofaProp }.SelectMany(name =>
+            var covered = new[] { PlantProp, Bedside, SofaProp, ShelfProp, WallShelfProp, MoonLamp }.SelectMany(name =>
             {
                 var renderers = UnityEngine.Object.FindObjectsByType<Transform>(FindObjectsInactive.Include, FindObjectsSortMode.None).Where(t => t.name == name).SelectMany(t => t.GetComponentsInChildren<Renderer>(true)).ToArray();
                 return renderers.Length > 0 ? renderers : throw new InvalidOperationException($"部屋に {name} が無い");
             }).ToArray();
             Set(stage, ("covered", covered), ("dance", dance), ("fit", fit), ("roomChange", roomChange), ("daylight", UnityEngine.Object.FindFirstObjectByType<TimeOfDayLight>() ?? throw new InvalidOperationException("TimeOfDayLight が無い")), ("parts", parts.gameObject),
                 ("beams", beams.Select(b => b.transform).ToArray()), ("glows", beams.Append(pool).Append(circle).Append(wall).Append(floor).ToArray()), ("confetti", confetti),
+                ("rooms", UnityEngine.Object.FindObjectsByType<RoomFaces>(FindObjectsInactive.Include, FindObjectsSortMode.None)),
                 ("wall", wall.GetComponent<MeshFilter>()), ("wallMesh", wallMesh), ("wideWallMesh", WallMesh("WallWide", WallHeight * DanceStage.WideHeight)));
             return stage;
         }

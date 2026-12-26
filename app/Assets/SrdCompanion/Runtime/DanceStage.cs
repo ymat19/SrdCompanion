@@ -14,7 +14,13 @@ namespace SrdCompanion
         // 見る人の目が、移動の操作をする前の構図の中心からこの長さ（m）より前に無ければ、壁を消す。目と壁の面の距離で決めないのは、回した視点が踊る顔を追って
         // 前後に最大 0.75 m 動き、面の近くで止めたときに、壁が点いたり消えたりするためである。
         const float WallHideReach = 0.1f;
+        // 消した壁は、この長さより前へ戻るまで出さない。同じ長さで出すと、境の角度で視点を止めたときに、頭の小さい揺れで壁が点滅する。
+        // ELF-MN1 用の画面では、引いた構図で頭が左右に 15 mm ずつ揺れると、目は世界の寸法で約 0.6 m 動く。
+        const float WallShowReach = 0.8f;
         const float WallFadeSeconds = 0.4f;
+        // 踊る間に、舞台と寝室を下げる長さ（m）。アバターは、寝室の床とラグに足の裏が沈む高さに立つ。舞台の床はラグより上に置くので、下げないと、
+        // 足の裏から約 1 cm が隠れる。アバターを上げないのは、画面の中の位置が変わるためである。
+        const float GroundSink = 0.017f;
         // 引いた構図で、光の帯、光の筋、紙吹雪を上へ広げる倍率。
         public const float WideHeight = 1.35f;
         static readonly int ColorId = Shader.PropertyToID("_Color");
@@ -26,6 +32,7 @@ namespace SrdCompanion
         [SerializeField] GameObject parts;
         [SerializeField] Transform[] beams;
         [SerializeField] Renderer[] glows;
+        [SerializeField] RoomFaces[] rooms;
         [SerializeField] MeshFilter wall;
         // 壁のメッシュ。いまの大きさの構図の分と、引いた構図の分。大きさは同じで、光の帯の高さが違う。
         [SerializeField] Mesh wallMesh;
@@ -45,6 +52,7 @@ namespace SrdCompanion
         float wallLevel = 1f;
         // 前のフレームの、壁の面から、近い方の目までの長さ（m）。
         float wallDistance = 1f;
+        bool wallShown = true;
         bool on;
 
         // AvatarBootstrap.AvatarReady から受ける。
@@ -95,6 +103,7 @@ namespace SrdCompanion
                 {
                     transform.SetPositionAndRotation(avatar.position, avatar.rotation);
                     parts.SetActive(true);
+                    wallShown = true;
                     SortBeams();
                 }
             }
@@ -107,18 +116,20 @@ namespace SrdCompanion
                 level = 0f;
                 confetti.Clear();
             }
+            parts.transform.localPosition = Vector3.down * (GroundSink * level);
+            foreach (var room in rooms) room.Sink = GroundSink * level;
             // enabled は、部屋の側が切り替えることがあるので使わない。
             foreach (var renderer in covered) renderer.forceRenderingOff = level > 0.5f;
             // 後ろへ回した視点では、壁がアバターを隠す。
             // 左右の目のうち、壁に近い方で決める。ELF-MN1 用の画面では世界の寸法で左右に約 0.8 m 離れていて、真横からは、片方の目が先に壁の裏へ回る。
             var (left, right) = fit.Eyes;
             float Nearest(Vector3 from) => Mathf.Min(Vector3.Dot(left - from, wall.transform.forward), Vector3.Dot(right - from, wall.transform.forward));
-            var show = Nearest(fit.ViewCenter) > WallHideReach;
+            wallShown = Nearest(fit.ViewCenter) > (wallShown ? WallHideReach : WallShowReach);
             var distance = Nearest(wall.transform.position);
-            var faded = Mathf.MoveTowards(wallLevel, show ? 1f : 0f, Time.deltaTime / WallFadeSeconds);
+            var faded = Mathf.MoveTowards(wallLevel, wallShown ? 1f : 0f, Time.deltaTime / WallFadeSeconds);
             // 時間だけで薄くすると、速く回したときに、消え終わる前に目が壁の裏へ回り、残った壁がアバターに重なる。面までの距離が縮んだ割合でも
             // 薄くし、面に着くときに消し終える。裏へ回ったときに一度に消すと、画面の端に残っていた壁が急に消える。
-            wallLevel = show ? faded : Mathf.Min(faded, wallLevel * Mathf.Clamp01(distance / wallDistance));
+            wallLevel = wallShown ? faded : Mathf.Min(faded, wallLevel * Mathf.Clamp01(distance / wallDistance));
             wallDistance = Mathf.Max(distance, 0.001f);
             wallRenderer.forceRenderingOff = wallLevel <= 0f;
             var emission = confetti.emission;

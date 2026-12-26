@@ -55,6 +55,16 @@ namespace SrdCompanion
             }
         }
         Transform cabin => Interior != null ? Interior.transform : null;
+        // 踊る間に、内装を下げる長さ（部屋の根の座標、m）。
+        float sink;
+        public float Sink
+        {
+            set
+            {
+                if (cabin != null) cabin.localPosition += Vector3.up * (sink - value);
+                sink = value;
+            }
+        }
         bool InBedroom => Interior == null || Interior == interiors[0];
 
         // 内装を替える。寝室のほかは、アバターの立つ位置 standing（世界の座標）から測って置く。手がガラスに届く距離が、
@@ -335,7 +345,7 @@ namespace SrdCompanion
             cabin.localRotation = rotation;
             cabin.localScale = Vector3.one * cabinScale;
             var at = InBedroom ? wall : transform.InverseTransformPoint(standingAt + transform.forward * wallDistance);
-            cabin.localPosition = new Vector3(at.x, wall.y, at.z) - rotation * (anchor * cabinScale);
+            cabin.localPosition = new Vector3(at.x, wall.y - sink, at.z) - rotation * (anchor * cabinScale);
             FrontClipPoint = new Vector3(wall.x, (litMin.y + litMax.y) / 2f, wall.z - cabinDepth * cabinScale);
             HasFrontClip = true;
         }
