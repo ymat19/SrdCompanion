@@ -762,6 +762,8 @@ namespace SrdCompanion
         // Utils.GetMToonParametersFromMaterial と SetMToonParametersToMaterial で当てる。
         public MaterialMode[] materials = Array.Empty<MaterialMode>();
 
+        public const string FacingShader = "SrdCompanion/MToonFacing";
+
         [Serializable]
         public sealed class MaterialMode
         {
@@ -780,6 +782,8 @@ namespace SrdCompanion
             // lilToon の変換が持ち越す影の色（0.87、0.92、0.99）は白に近く、環境光を足すと、影の側も上限に張り付いて、肩と袖が白く飛ぶ。
             public bool adjustShade;
             public float shadeColorScale;
+            // true なら、法線を面の表裏で反転する（MToonFacing.shader）。
+            public bool facingNormals;
             // なぜ作者の値から変えるか。読む人のためだけの欄で、コードは使わない。
             public string reason;
         }
@@ -838,6 +842,15 @@ namespace SrdCompanion
                         parameters.Rim.RimFresnelPowerValue = setting.rimFresnelPower;
                     }
                     MToon.Utils.SetMToonParametersToMaterial(material, parameters);
+                    var facing = setting.facingNormals ? Shader.Find(FacingShader) : null;
+                    if (setting.facingNormals && facing == null) Debug.LogWarning($"[AvatarProfile] {FacingShader} のシェーダーが無い");
+                    if (facing != null)
+                    {
+                        // シェーダーを替えると、renderQueue がシェーダーの既定値に戻ることがある。
+                        var queue = material.renderQueue;
+                        material.shader = facing;
+                        material.renderQueue = queue;
+                    }
                     Debug.Log($"[AvatarProfile] {material.name}: {setting.renderMode} renderQueue={material.renderQueue} _ZWrite={material.GetInt("_ZWrite")} keywords={string.Join(",", material.shaderKeywords)}");
                 }
             }

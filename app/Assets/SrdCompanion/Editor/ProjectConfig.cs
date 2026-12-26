@@ -111,8 +111,8 @@ namespace SrdCompanion.Editor
             settings.ApplyModifiedPropertiesWithoutUndo();
         }
 
-        // AvatarProfile.nearestLayerNodes と foldedOutline の Renderer に使う。
-        static readonly string[] AvatarShaderPaths = { "Assets/SrdCompanion/Avatars/NearestLayer.shader", "Assets/SrdCompanion/Avatars/FoldedOutline.shader" };
+        // AvatarProfile の nearestLayerNodes、foldedOutline、facingNormals に使う。
+        static readonly string[] AvatarShaderPaths = { "Assets/SrdCompanion/Avatars/NearestLayer.shader", "Assets/SrdCompanion/Avatars/FoldedOutline.shader", "Assets/SrdCompanion/Avatars/MToonFacing.shader" };
 
         // VRM を実行時に読み込むと、UniVRM はシェーダーを Shader.Find で探すので、ビルドに必ず含める。
         static void IncludeVrmShaders()

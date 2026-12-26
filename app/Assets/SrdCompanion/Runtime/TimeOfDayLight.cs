@@ -86,7 +86,7 @@ namespace SrdCompanion
         // 色違いの服のマテリアルは、着たときに複製される（AvatarProfile.Wear）ので、着替えるたびに集める。
         void CollectRims(GameObject avatar)
         {
-            foreach (var material in avatar.GetComponentsInChildren<Renderer>(true).SelectMany(r => r.sharedMaterials).Where(m => m != null && m.shader.name == MToon.Utils.ShaderName).Distinct())
+            foreach (var material in avatar.GetComponentsInChildren<Renderer>(true).SelectMany(r => r.sharedMaterials).Where(m => m != null && m.shader.name is MToon.Utils.ShaderName or AvatarProfile.FacingShader).Distinct())
             {
                 if (rims.Any(r => r.material == material)) continue;
                 // 複製の色は、時刻で書き換えたあとの値なので、強さは、同じ名前の複製元のものを使う。
