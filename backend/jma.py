@@ -20,7 +20,6 @@ OFFICES = {"014030": "014100", "460040": "460100"}
 # 府県予報区の名前が、都道府県の名前と違う県。
 PREFECTURES = {"鹿児島県": "460100", "沖縄県": "471000"}
 MAX_PLACES = 6
-MAX_SAME = 3
 # 地点の名前の前後に続いてよい語。ほかの漢字が続く名前は、別の土地（高田馬場など）なので使わない。
 BEFORE = re.compile(r"(?<![一-龥々])|(?<=[都道府県市郡区日今朝夜])")
 AFTER = re.compile(r"(?![一-龥々])|今|明|昨|来週|週|現在|本日|当日|午前|午後|朝|昼|夜|夕|天気|天候|気温|気象|予報|最高|最低|平均|降水|降雪|積雪|"
@@ -145,18 +144,25 @@ def find_places(query: str) -> list[Place]:
             # どの土地のことか、文だけでは決められないときは、県の名前を付けて並べ、Claude が質問に合わせて選ぶ。
             same = [p for p in places[name] if re.sub("[都府県]$", "", prefectures[p.prefecture]) in rest] or places[name]
             same = sorted(same, key=lambda p: not p.name.endswith("市"))
-        if len(same) <= MAX_SAME:
+        if same:
             found[name] = same
     # 一覧の区は東京だけなので、「大阪市 北区」の北区を、東京の北区にしない。
     if any(p.prefecture != "13" for same in found.values() for p in same):
         found = {name: same for name, same in found.items() if not name.endswith("区")}
     towns = {p.prefecture for name, same in found.items() if name not in prefectures.values() for p in same}
     chosen: dict[tuple, Place] = {}
-    for name, same in found.items():
-        for place in same:
-            # 「兵庫県 加古川市」の兵庫県は、場所を絞るための語なので、県の代表の地点の値は添えない。
-            if not (name in prefectures.values() and place.prefecture in towns):
-                chosen.setdefault((place.station, place.area), place)
+    # 名前ごとに 1 件ずつ選んでから、残りの枠に、同じ名前の別の土地を足す。名前の順に全部を選ぶと、後ろの都市の枠が無くなる。
+    for name, place in ((name, same[i]) for i in range(MAX_PLACES) for name, same in found.items() if i < len(same)):
+        # 「兵庫県 加古川市」の兵庫県は、場所を絞るための語なので、県の代表の地点の値は添えない。
+        if name in prefectures.values() and place.prefecture in towns:
+            continue
+        # 川崎市と大和市のように、天気も気温も同じ値になる土地は、名前を並べて 1 件にする。
+        key = place.station, place.area
+        if (other := chosen.get(key)) and place.name not in other.name.split("、"):
+            place = place._replace(name=f"{other.name}、{place.name}", substitute=other.substitute and place.substitute)
+        elif other:
+            continue
+        chosen[key] = place
     return list(chosen.values())[:MAX_PLACES]
 
 
