@@ -617,11 +617,11 @@
         {
           "path": "Dustcloth",
           "bone": "RightHand",
-          "positionOffset": { "x": 0.0837, "y": -0.0438, "z": 0.001 },
-          "rotationOffset": { "x": 6.8, "y": 89.7, "z": -5.3 },
+          "positionOffset": { "x": 0.0842, "y": -0.0400, "z": 0.0007 },
+          "rotationOffset": { "x": 10.8, "y": 90.0, "z": 3.7 },
           "active": true,
           "scale": 1,
-          "source": "布の面を、右の手のひらと指の、すべての頂点の外側に合わせた"
+          "source": "布の手前の面を、右の手のひらと指に合わせた。手が布に沈む深さは 4 mm までで、触れる広さが最大になる角度"
         }
       ],
       "transitions": {

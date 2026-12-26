@@ -30,7 +30,7 @@ namespace SrdCompanion.Editor
             // そのままだと、前腕と手が体に入る。1 つだけ書くと、全部の区間に使う。省くと足さない。
             // 腕だけを体の外へ動かす IK を使わないのは、フレームごとに量が変わり、記録の動きと別物になるため。
             public (string muscle, float degrees)[][] offsets;
-            // 区間ごとに、立つ位置を動かす量（m。x は横、y は前後）。体と持ち物が画面に映る範囲を、区間の間でそろえる。省くと 0。
+            // 区間ごとに、立つ位置を動かす量（m。x は横、y は前後）。体と持ち物が画面に映る範囲と、つなぎの前後で足が着く位置を、区間の間でそろえる。省くと 0。
             public Vector2[] shift;
             // 1 度だけ見せる動作は、最後を最初につながない。
             public bool once;
@@ -40,24 +40,24 @@ namespace SrdCompanion.Editor
             public (float lift, Vector3 turn)[] propKeys;
         }
 
-        // ほうきが足と頭に入らないずれ。CMU の記録の人と IMERIS で脚と腕の長さが違い、柄を両手に通すだけだと、穂が足に入る。体の動きは変えない。
+        // ほうきが足と頭に入らず、上の手が柄の上端から出ないずれ。CMU の記録の人と IMERIS で脚と腕の長さが違い、柄を両手に通すだけだと、穂が足に入る。体の動きは変えない。
         static readonly (float lift, Vector3 turn)[] BroomKeys =
         {
-            (0.000f, new Vector3(-0.1f, 16.3f, -2.5f)), (0.000f, new Vector3(-0.4f, 2.0f, -2.1f)), (0.000f, new Vector3(-1.4f, -7.7f, -0.1f)), (0.000f, new Vector3(-1.0f, -7.7f, 0.0f)),
-            (0.000f, new Vector3(0.3f, 0.0f, 0.6f)), (0.000f, new Vector3(2.1f, -9.8f, 0.9f)), (0.000f, new Vector3(-2.6f, -36.1f, 1.1f)), (0.000f, new Vector3(2.9f, -70.6f, 0.1f)),
-            (0.000f, new Vector3(3.3f, -82.9f, 0.0f)), (0.000f, new Vector3(2.2f, -56.1f, -1.5f)), (0.000f, new Vector3(2.2f, -25.0f, -3.2f)), (0.000f, new Vector3(2.8f, -9.4f, -0.4f)),
-            (0.000f, new Vector3(3.5f, -15.3f, 0.0f)), (0.000f, new Vector3(3.2f, -9.9f, -1.5f)), (0.001f, new Vector3(3.1f, -43.9f, 0.7f)), (0.001f, new Vector3(2.9f, -75.5f, -1.0f)),
-            (0.000f, new Vector3(-1.1f, -41.7f, -2.9f)), (0.000f, new Vector3(-1.7f, -11.0f, 2.0f)), (0.000f, new Vector3(2.3f, -44.2f, 1.9f)), (0.000f, new Vector3(2.4f, -10.2f, -1.8f)),
-            (0.000f, new Vector3(-0.0f, 7.0f, -2.8f)), (0.000f, new Vector3(-2.6f, 2.2f, -1.1f)), (0.001f, new Vector3(-0.9f, -0.1f, 0.8f)), (0.000f, new Vector3(0.0f, -0.1f, 0.0f)),
-            (0.000f, new Vector3(0.0f, -0.0f, -0.0f)), (0.000f, new Vector3(-0.0f, 0.0f, -0.0f)), (0.000f, new Vector3(-0.0f, 0.0f, 0.0f)), (0.000f, new Vector3(-0.0f, 0.0f, -0.0f)),
-            (0.000f, new Vector3(0.0f, 0.0f, -0.0f)), (0.000f, new Vector3(-0.0f, 0.0f, 0.0f)), (0.001f, new Vector3(-0.1f, -0.1f, 0.3f)), (0.000f, new Vector3(3.6f, -1.3f, -2.2f)),
-            (0.001f, new Vector3(-0.4f, 9.8f, -3.8f)), (0.000f, new Vector3(-3.8f, -22.5f, 3.8f)), (0.036f, new Vector3(-2.5f, 4.4f, 1.4f)), (0.039f, new Vector3(-0.6f, -24.4f, -1.7f)),
-            (0.000f, new Vector3(3.2f, -39.8f, 1.3f)), (0.022f, new Vector3(3.1f, -76.0f, -2.1f)), (0.000f, new Vector3(-3.9f, -37.5f, 3.8f)), (0.001f, new Vector3(-1.3f, 3.6f, -3.8f)),
-            (0.000f, new Vector3(-0.6f, 41.1f, 3.0f)), (0.000f, new Vector3(3.4f, 60.8f, 3.2f)), (0.001f, new Vector3(0.1f, 20.7f, -3.7f)), (0.000f, new Vector3(-1.4f, -19.2f, 2.4f)),
-            (0.000f, new Vector3(2.2f, -55.9f, -2.8f)), (0.000f, new Vector3(-1.7f, -28.6f, -2.7f)), (0.001f, new Vector3(0.3f, 0.2f, 2.6f)), (0.000f, new Vector3(-2.4f, 0.2f, 1.4f)),
-            (0.000f, new Vector3(-0.3f, 3.3f, 3.8f)), (0.000f, new Vector3(-3.2f, -31.6f, -3.1f)), (0.001f, new Vector3(3.7f, -67.3f, 1.1f)), (0.001f, new Vector3(3.8f, -79.6f, 3.2f)),
-            (0.001f, new Vector3(-1.8f, -53.8f, -3.7f)), (0.000f, new Vector3(3.7f, -18.0f, 3.7f)), (0.000f, new Vector3(3.8f, -44.9f, 3.8f)), (0.001f, new Vector3(2.9f, -78.6f, 0.3f)),
-            (0.000f, new Vector3(2.9f, -62.0f, -0.3f)), (0.000f, new Vector3(0.5f, -28.4f, -2.5f)), (0.000f, new Vector3(1.9f, 5.5f, -1.8f)), (0.000f, new Vector3(1.3f, 33.4f, -2.7f)),
+            (0.000f, new Vector3(2.9f, 16.3f, 0.1f)), (0.005f, new Vector3(-1.8f, 3.3f, -1.5f)), (0.000f, new Vector3(0.2f, -2.9f, -0.1f)), (0.001f, new Vector3(-2.4f, 1.1f, -0.6f)),
+            (0.000f, new Vector3(-3.9f, 10.5f, -3.8f)), (0.010f, new Vector3(3.6f, -0.0f, 3.6f)), (0.050f, new Vector3(-2.0f, -25.6f, 1.1f)), (0.002f, new Vector3(3.8f, -59.8f, -3.9f)),
+            (0.001f, new Vector3(2.7f, -72.3f, 3.9f)), (0.000f, new Vector3(3.7f, -45.9f, 3.0f)), (0.000f, new Vector3(-0.8f, -15.7f, -3.2f)), (0.000f, new Vector3(2.8f, -4.4f, -0.6f)),
+            (0.000f, new Vector3(2.0f, -15.3f, 1.3f)), (0.000f, new Vector3(3.2f, -13.9f, -1.6f)), (0.001f, new Vector3(0.1f, -48.8f, 0.7f)), (0.001f, new Vector3(2.8f, -80.1f, 3.5f)),
+            (0.000f, new Vector3(-2.6f, -46.6f, 3.9f)), (0.009f, new Vector3(-0.2f, -15.9f, 1.6f)), (0.020f, new Vector3(3.9f, -48.6f, -1.1f)), (0.000f, new Vector3(3.1f, -15.0f, -3.9f)),
+            (0.010f, new Vector3(1.5f, 2.6f, -3.5f)), (0.000f, new Vector3(-1.1f, 0.9f, -3.8f)), (0.001f, new Vector3(-3.8f, 3.2f, 3.7f)), (0.000f, new Vector3(0.1f, 7.2f, -0.0f)),
+            (0.000f, new Vector3(0.0f, 8.4f, -0.0f)), (0.000f, new Vector3(0.0f, 8.2f, -0.0f)), (0.000f, new Vector3(-0.0f, 8.6f, 0.0f)), (0.000f, new Vector3(0.0f, 8.7f, -0.0f)),
+            (0.000f, new Vector3(-3.0f, 8.9f, -3.0f)), (0.001f, new Vector3(1.6f, 6.7f, -0.0f)), (0.001f, new Vector3(-0.0f, 2.9f, 3.3f)), (0.010f, new Vector3(3.7f, -2.1f, 0.8f)),
+            (0.000f, new Vector3(-2.0f, 7.1f, 3.9f)), (0.056f, new Vector3(-3.9f, -25.1f, 3.8f)), (0.041f, new Vector3(-2.2f, 1.8f, -0.1f)), (0.045f, new Vector3(-2.1f, -27.1f, 0.2f)),
+            (0.001f, new Vector3(3.8f, -42.4f, 3.4f)), (0.001f, new Vector3(3.1f, -78.8f, 2.5f)), (0.000f, new Vector3(-3.8f, -39.6f, 3.8f)), (0.001f, new Vector3(-1.3f, 3.2f, -3.8f)),
+            (0.000f, new Vector3(-0.6f, 42.6f, 3.0f)), (0.000f, new Vector3(3.4f, 63.6f, 3.2f)), (0.001f, new Vector3(-2.9f, 23.9f, -3.7f)), (0.000f, new Vector3(-1.4f, -16.1f, 2.4f)),
+            (0.000f, new Vector3(0.7f, -53.1f, -2.8f)), (0.001f, new Vector3(-0.2f, -25.6f, -2.7f)), (0.001f, new Vector3(0.3f, 2.9f, 2.6f)), (0.001f, new Vector3(-3.6f, 2.5f, -3.1f)),
+            (0.000f, new Vector3(3.9f, 4.7f, 3.9f)), (0.020f, new Vector3(-0.7f, -31.2f, -3.1f)), (0.017f, new Vector3(3.7f, -67.3f, 1.1f)), (0.000f, new Vector3(3.8f, -79.6f, 0.8f)),
+            (0.001f, new Vector3(-2.4f, -53.8f, 3.9f)), (0.000f, new Vector3(3.7f, -18.0f, 3.7f)), (0.000f, new Vector3(3.8f, -44.9f, 3.8f)), (0.001f, new Vector3(1.4f, -78.6f, 0.3f)),
+            (0.001f, new Vector3(2.9f, -62.0f, -2.6f)), (0.000f, new Vector3(2.0f, -28.4f, 1.8f)), (0.010f, new Vector3(3.9f, 5.5f, 0.3f)), (0.000f, new Vector3(3.9f, 33.5f, -2.7f)),
         };
 
         public static readonly Take[] Takes =
@@ -70,13 +70,13 @@ namespace SrdCompanion.Editor
             // 重なる 0.8 秒は、両方が録画の同じ時刻なので、つなぎ目で動きは変わらない。shift は、分ける前と同じ位置に立つ値である。
             new() { name = "Kitchen_Drink", parts = new[] { ("137_26", 6.80f, 9.90f, -145f, new Vector3(0.372f, 0.448f, 0.813f), 0f), ("137_21", 8.50f, 11.40f, -115f, new Vector3(0.364f, 0.921f, 0.141f), 0f), ("137_21", 10.60f, 15.50f, -115f, new Vector3(0.364f, 0.921f, 0.141f), 0f), ("137_17", 7.00f, 14.50f, -140f, new Vector3(0.26f, 0.11f, 0.96f), 25f), ("79_41", 1.70f, 8.10f, -3f, new Vector3(0.470f, 0.337f, 0.816f), 5f) }, shift = new Vector2[] { new(-0.02f, 0f), new(-0.027f, 0f), new(0.004f, 0.001f), new(-0.05f, 0f), new(-0.055f, 0f) }, drop = 0.050f, offsets = new[]
             {
-                new[] { ("Left Arm Down-Up", 7.0f), ("Left Arm Front-Back", -3.5f), ("Left Arm Twist In-Out", -10.5f), ("Left Forearm Stretch", 8.1f), ("Left Forearm Twist In-Out", 12.0f), ("Left Hand In-Out", -1.7f) },
+                new[] { ("Left Arm Down-Up", 14.0f), ("Left Arm Front-Back", -3.5f), ("Left Arm Twist In-Out", -10.5f), ("Left Forearm Stretch", 8.1f), ("Left Forearm Twist In-Out", 12.0f), ("Left Hand In-Out", -1.7f) },
                 new (string, float)[0],
                 new[] { ("Left Arm Down-Up", 28.6f), ("Left Arm Front-Back", -1.0f), ("Left Arm Twist In-Out", -4.4f), ("Left Forearm Twist In-Out", 11.7f), ("Left Hand Down-Up", 13.0f), ("Left Hand In-Out", 3.5f) },
-                new[] { ("Right Arm Down-Up", 12.7f), ("Right Arm Front-Back", -1.9f), ("Right Arm Twist In-Out", 3.6f), ("Right Forearm Stretch", 6.8f), ("Right Forearm Twist In-Out", 20.2f), ("Right Hand Down-Up", -17.7f), ("Right Hand In-Out", -4.2f), ("Left Arm Down-Up", 6.6f), ("Left Arm Front-Back", 9.6f), ("Left Arm Twist In-Out", -12.1f), ("Left Forearm Stretch", -9.8f), ("Left Forearm Twist In-Out", 9.0f), ("Left Hand Down-Up", 1.3f), ("Left Hand In-Out", 5.9f) },
-                new[] { ("Right Arm Down-Up", 15.0f), ("Right Arm Front-Back", 3.3f), ("Right Arm Twist In-Out", -3.1f), ("Right Forearm Twist In-Out", 9.4f), ("Right Hand Down-Up", 5.9f), ("Right Hand In-Out", -8.8f), ("Left Arm Down-Up", 9.2f), ("Left Arm Twist In-Out", -1.8f), ("Left Forearm Stretch", 1.4f), ("Left Forearm Twist In-Out", 3.2f), ("Left Hand Down-Up", -1.5f) },
+                new[] { ("Right Arm Down-Up", 12.7f), ("Right Arm Front-Back", -1.9f), ("Right Arm Twist In-Out", 3.6f), ("Right Forearm Stretch", 6.8f), ("Right Forearm Twist In-Out", 20.2f), ("Right Hand Down-Up", -17.7f), ("Right Hand In-Out", -4.2f), ("Left Arm Down-Up", 13.6f), ("Left Arm Front-Back", 9.6f), ("Left Arm Twist In-Out", -12.1f), ("Left Forearm Stretch", -9.8f), ("Left Forearm Twist In-Out", 9.0f), ("Left Hand Down-Up", 1.3f), ("Left Hand In-Out", 5.9f) },
+                new[] { ("Right Arm Down-Up", 15.0f), ("Right Arm Front-Back", 3.3f), ("Right Arm Twist In-Out", -3.1f), ("Right Forearm Twist In-Out", 9.4f), ("Right Hand Down-Up", 5.9f), ("Right Hand In-Out", -8.8f), ("Left Arm Down-Up", 18.2f), ("Left Arm Twist In-Out", -1.8f), ("Left Forearm Stretch", 1.4f), ("Left Forearm Twist In-Out", 3.2f), ("Left Hand Down-Up", -1.5f) },
             } },
-            new() { name = "Kitchen_Sweep", parts = new[] { ("13_23", 11.45f, 14.05f, 310f, Vector3.zero, 0f), ("13_23", 0.72f, 3.55f, 278f, Vector3.zero, 0f), ("13_24", 22.83f, 25.25f, 204f, Vector3.zero, 0f), ("13_23", 15.18f, 17.78f, 330f, Vector3.zero, 0f), ("13_23", 5.00f, 7.45f, 200f, Vector3.zero, 0f), ("13_23", 8.05f, 11.65f, 263f, Vector3.zero, 0f) }, shift = new Vector2[] { new(-0.002f, 0f), new(0.001f, -0.01f), new(-0.019f, -0.25f), new(0.005f, -0.18f), new(0.094f, -0.27f), new(0.108f, -0.21f) }, drop = 0.070f, prop = "Broom", propKeys = BroomKeys, offsets = new[]
+            new() { name = "Kitchen_Sweep", parts = new[] { ("13_23", 11.45f, 14.05f, 320.3f, Vector3.zero, 0f), ("13_23", 0.72f, 3.55f, 273.3f, Vector3.zero, 0f), ("13_24", 22.83f, 25.25f, 212.7f, Vector3.zero, 0f), ("13_23", 15.18f, 17.78f, 327.3f, Vector3.zero, 0f), ("13_23", 5.00f, 7.45f, 203f, Vector3.zero, 0f), ("13_23", 8.05f, 11.65f, 263f, Vector3.zero, 0f) }, shift = new Vector2[] { new(0.02f, -0.045f), new(-0.014f, -0.111f), new(0.006f, -0.238f), new(-0.01f, -0.205f), new(0.096f, -0.271f), new(0.108f, -0.215f) }, drop = 0.070f, prop = "Broom", propKeys = BroomKeys, offsets = new[]
             {
                 new[] { ("Right Arm Down-Up", 31.4f), ("Right Arm Front-Back", -37.3f), ("Right Arm Twist In-Out", 18.7f), ("Right Forearm Stretch", 36.3f), ("Right Forearm Twist In-Out", 37.2f), ("Right Hand Down-Up", 15.4f), ("Right Hand In-Out", -12.2f), ("Left Arm Down-Up", 14.4f), ("Left Arm Front-Back", -3.1f), ("Left Arm Twist In-Out", 1.8f), ("Left Forearm Stretch", -8.4f), ("Left Forearm Twist In-Out", 31.0f), ("Left Hand Down-Up", -7.5f), ("Left Hand In-Out", 19.4f) },
                 new[] { ("Right Arm Down-Up", 34.3f), ("Right Arm Front-Back", -39.4f), ("Right Arm Twist In-Out", 18.0f), ("Right Forearm Stretch", 38.2f), ("Right Forearm Twist In-Out", 37.8f), ("Right Hand Down-Up", 8.1f), ("Right Hand In-Out", 10.8f), ("Left Arm Down-Up", 20.6f), ("Left Arm Front-Back", 3.0f), ("Left Arm Twist In-Out", -2.2f), ("Left Forearm Stretch", -24.9f), ("Left Forearm Twist In-Out", 8.7f), ("Left Hand Down-Up", 14.5f), ("Left Hand In-Out", -38.7f) },
