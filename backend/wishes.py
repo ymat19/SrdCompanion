@@ -605,6 +605,12 @@ def left_out(heard: str, clause: str, note: str) -> bool:
     return False
 
 
+def part_note(heard: str, clause: str, now: datetime) -> str:
+    """「明日の朝なんだけど、9 時から 11 時まで」のように、時刻とは離れて言う日と時間帯に、両方の計算を添える。"""
+    day, part = said_when(SAID_TIME.sub("", heard))
+    return both_note(heard, day, part, now) if (day or part) and in_part(clause, part) else ""
+
+
 def joined_note(heard: str, clause: str, now: datetime) -> str:
     """「9 時からえっと 11 時まで」のように、始まりと終わりのあいだに、ほかの言葉がある範囲に添える文。"""
     times = list(SAID_TIME.finditer(clause))
@@ -713,6 +719,9 @@ def checked_note() -> str:
             return listed_note()
         if part and asked_part in (None, part) and in_part(clause, part):
             return both_note(heard, day, part, now) or listed_note()
+    # 「明日の朝なんだけど、9 時からえっと 11 時まで」は、終わりの時刻だけの計算になる。
+    if SAID_BETWEEN.search(heard) and asks_quiet(heard) and (note := part_note(heard, clause, now)):
+        return note
     note = computed_note()
     if not note:
         if SAID_EVERY_DAY.search(heard) and asks_quiet(heard) and (blurred := SAID_BLURRED.search(heard)):
@@ -756,9 +765,7 @@ def checked_note() -> str:
     if joined and not left_out(heard, clause, joined):
         # 「2 時からゲームしてて、7 時まで」に計算の文を添えると、いつから登録するかを考えて、話し始めが約 0.4 秒遅れる（2026-12-26 の再生）。
         return listed_note() if "もう始まっていて" in joined else joined
-    # 「明日の朝なんだけど、9 時から 11 時まで」
-    day, part = said_when(SAID_TIME.sub("", heard))
-    return (both_note(heard, day, part, now) if (day or part) and in_part(clause, part) else "") or listed_note()
+    return part_note(heard, clause, now) or listed_note()
 
 
 def clock_note() -> str:
