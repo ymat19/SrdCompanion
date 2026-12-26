@@ -563,6 +563,9 @@ async def connect(system: str, model: str, resume: str | None = None, persist: b
         include_partial_messages=True,
         # 利用者の発言が / で始まっても、Claude Code のコマンドとして実行させない。コマンドを送る接続（compact）だけ外す。
         verbatim_prompts=not commands,
+        # 要求を送った接続が途中で通らなくなると、Claude Code は既定で 70 秒以上待つので、アプリが先に打ち切る。
+        # 新しい接続で送り直せばすぐに応答が来る。10 秒は、Claude Code が受け付ける最小の値である。
+        env={"CLAUDE_STREAM_FIRST_BYTE_TIMEOUT_MS": "10000"},
         cwd=workdir,
         **persistence,
     ))
@@ -837,6 +840,9 @@ async def answer(system: str, prompt: str, model: str, conversation: str | None 
     spoken_aside = asides.start(conversation) if aside else None
     client = None
     session = None
+    began = time.monotonic()
+    asked = None  # Claude に要求を送った時刻
+    responded = False  # Claude の応答が始まったか
     completed = False
     finished = False  # ResultMessage を受け取ったか（受け取っていなければ、まだ生成している）
     note = ""  # 会話に伝える、自分から話した発話。答え直すときも伝える。
@@ -866,7 +872,7 @@ async def answer(system: str, prompt: str, model: str, conversation: str | None 
                     break
                 running.querying = True
             try:
-                client.asked_at[0] = time.monotonic()
+                client.asked_at[0] = asked = time.monotonic()
                 note = note or "\n".join(filter(None, [asides.take(conversation), wishes.clock_note()] if running else []))
                 if note:
                     client.notes.append(note)
@@ -879,9 +885,17 @@ async def answer(system: str, prompt: str, model: str, conversation: str | None 
                         for server in (message.data or {}).get("mcp_servers") or []:
                             if server.get("status") != "connected":
                                 logger.warning("research: MCP server %s is %s", server.get("name"), server.get("status"))
+                    if isinstance(message, SystemMessage) and message.subtype == "api_retry":
+                        logger.warning("conversation: Claude API retry %s (status %s, %s) %.1fs after the request",
+                                       message.data.get("attempt"), message.data.get("error_status"),
+                                       message.data.get("error"), time.monotonic() - asked)
                     if isinstance(message, StreamEvent):
                         event = message.event
                         if event.get("type") == "message_start":
+                            if not responded:
+                                responded = True
+                                logger.info("conversation: Claude responded in %.2fs (Claude Code ready in %.2fs)",
+                                            time.monotonic() - asked, asked - began)
                             usage = event["message"].get("usage") or {}
                             context = sum(usage.get(key) or 0 for key in (
                                 "input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"))
@@ -957,6 +971,9 @@ async def answer(system: str, prompt: str, model: str, conversation: str | None 
                 await asyncio.shield(client.disconnect())
                 client = await pool.take(system, model)
     finally:
+        if not responded:
+            logger.info("conversation: ended without a response, %.1fs after %s", time.monotonic() - (asked or began),
+                        "the request to Claude" if asked else "starting to wait for Claude Code")
         # 途中で切れた（アプリが取り消した、失敗した）プロセスは、続きの応答が残りうるので、そのままは使い回さない。
         # 取り消されたときは、ここでの await も取り消されるので、閉じることと接続しておくことはタスクに任せる。
         if aside:
