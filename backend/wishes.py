@@ -517,19 +517,11 @@ def asks_quiet(heard: str) -> bool:
     return any(SAID_QUIET.search(part) and ("ないで" in part or not SAID_TOLD.search(part)) for part in re.split("(?<=[。！!？?\n])", heard))
 
 
-# 出来事が何時に始まるかを、考えなくてよい頼みの長さ。
-SOON = timedelta(hours=5)
-
-
 def event_note(began: str, last: str, now: datetime) -> str:
     """始まりの時刻を計算できない範囲に添える、いまからではないことと、書き方。"""
     # 「7 時えっとから 9 時まで」と「2 時間後から 5 時まで」の始まりは、出来事ではない。
     if re.search(rf"{SAID_CLOCK}|\d(?:時間|分)", began):
         return ""
-    # 「寝かしつけてから 11 時まで」のように、すぐ終わる頼みで、いつ始まるかを考えさせると、話し始めが約 1 秒遅れる。「夕飯を食べてから 9 時まで」と朝に
-    # 言う頼みでは、考えさせないと、朝から静かにする（2026-12-27 の再生で、c2f44ef は 72 件に 49 件）。
-    if re.search(r"[てで]\Z", began) and meant(last, now, now) - now <= SOON:
-        return listed_note()
     return (f"いまは {now:%H:%M}。1 回だけの頼みなら、「{began}から」なので、いまからではない。quiet_from には、それがふつう始まる時刻を、数字で書き、"
             f"quiet_until には {last} とだけ書き、「朝の」などを足さない。始まりのあとに来る{last}まで登録される。")
 
@@ -718,17 +710,43 @@ def during_errand(errand: str, last: str) -> bool:
 SAID_READYING = re.compile(r"[。、][^。、]*(?:(?<!ていう)(?<!くれ)(?<!あ)(?<!い)(?<!な)(?<!困)(?<!かか)(?<!始ま)(?<!終わ)(?<!入)(?<!来)(?<!でき)(?<!つづ)(?<!続)(?<![てでれ])(?<!ちゃ)(?<!じゃ)[うくぐすつぬぶむる]|して(?:い)?る)(?:から|ので)(?=、?[^。、\d]{0,6}\d)")
 
 
-def until_note(heard: str, last: str, now: datetime) -> str:
+# 次の日の支度を頼むことが多くなる時刻。
+EVENING = 18
+
+
+# 「寝かしつけてから 11 時まで」のように、すぐ終わる頼みで、いつ始まるかを考えさせると、話し始めが約 1 秒遅れる。「夕飯を食べてから 9 時まで」と朝に言う頼みでは、
+# 考えさせないと、朝から静かにする（2026-12-27 の再生で、c2f44ef は 72 件に 49 件）。
+SAID_AFTER = re.compile(rf"[てで]から[^。、]{{0,3}}?({SAID_CLOCK})まで")
+SOON = timedelta(hours=5)
+
+
+def until_note(heard: str, last: str, errand: str, now: datetime) -> str:
     """終わりが用事の時刻のあとにある頼みに添える文。
 
-    用事の間の頼みとも取れるので、いまからと決めない。決めると、「明日の 2 時に会議があるの。大事な会議だから 3 時まで」の話し始めが約 3 秒遅れ、今日の頼みとして
-    登録することもある。時刻を並べる文だけでは、「金曜の 3 時に試験なの。勉強するから 5 時まで」の話し始めが約 0.5 秒遅れる（2026-12-26 の再生）。
+    用事の間の頼みとも、いまからの頼みとも取れるので、両方の期間を計算して並べ、Claude に選ばせる。いまからと決めると、「明日の 2 時に会議があるの。大事な会議だから
+    3 時まで」の話し始めが約 3 秒遅れ、今日の頼みとして登録することもある。言われた時刻を並べるだけでは、Claude が用事の日の期間を計算し、会話の最初で、
+    「今日から明日の 18 時まで」のように誤る（2026-12-27 の再生で 42 件に 8 件）。
     """
-    if not SAID_READYING.search(heard):
-        # 日付も書くよう指示すると、いまからの頼みでも日付を考えて、「明日の 2 時に会議があるの。大事な会議だから 3 時まで」の話し始めが約 1 秒遅れる（2026-12-27 の再生）。
+    until = meant(last, now, now)
+    if SAID_READYING.search(heard):
+        return (f"いまは {now:%H:%M}。「{last}まで」は、次に来る{read(until, now)} まで。いまからの頼みなら、quiet_until には {last} と書き、"
+                "quiet_from は省く。すぐに登録する。")
+    if now.hour >= EVENING:
+        # 夜に「明日は 6 時に起きるから、10 時まで」と言う頼みは、いまからである。両方を並べると、話し始めが約 1 秒遅れる（同じ再生）。
         return listed_note("24 時間制の時刻（HH:MM）で書く。次に来るその時刻より先の日のことなら、日付も付ける（YYYY-MM-DD HH:MM）。")
-    return (f"いまは {now:%H:%M}。「{last}まで」は、次に来る{read(meant(last, now, now), now)} まで。いまからの頼みなら、quiet_until には {last} と書き、"
-            "quiet_from は省く。すぐに登録する。")
+    begins = errand_start(errand, now)
+    length = (until.hour * 60 + until.minute - begins.hour * 60 - begins.minute) % 720
+    ends = begins + timedelta(minutes=length)
+    return (f"いまは {now:%H:%M}。用事の間の頼みなら、{read(begins, now)} から {read(ends, now)} まで（quiet_from は {begins:%Y-%m-%d %H:%M}、"
+            f"quiet_until は {ends:%Y-%m-%d %H:%M}）。いまからの頼みなら、{read(until, now)} まで（quiet_until は {last}、quiet_from は省く）。"
+            "どちらかを選び、迷わず、すぐに登録する。")
+
+
+def errand_start(errand: str, now: datetime) -> datetime:
+    """「明日の 7 時に忘年会」のような、用事の始まる日時。朝か夜かを言わなければ、8 時から 11 時までは午前、ほかは午後とみなす。"""
+    at = meant(errand, now, now)
+    _, part, hour, _ = spoken(errand)
+    return at if part or not 1 <= hour <= 12 else at.replace(hour=hour if 8 <= hour <= 11 else hour % 12 + 12)
 
 
 def gone(date: re.Match, now: datetime) -> bool:
@@ -812,10 +830,13 @@ def checked_note() -> str:
         if not last or not errand:
             return listed_note()
         if asked_day != "今日" and during_errand(errand, last):
-            return until_note(heard, last, now)
+            return until_note(heard, last, errand, now)
         until = meant(last, now, now)
         return (f"いまは {now:%H:%M}。この頼みは、いまから、次に来る{read(until, now)} まで。用事のある{read(meant(in_digits(errand), now, now), now)} までではない。"
                 f"quiet_until には {until.strftime(FORMAT)} と書き、quiet_from は省く。")
+    if (after := SAID_AFTER.search(clause)) and meant(after[1], now, now) - now <= SOON:
+        return (f"いまは {now:%H:%M}。「{after[1]}まで」は、次に来る{read(meant(after[1], now, now), now)} まで。quiet_until には {after[1]} と書き、"
+                "quiet_from は省く。すぐに登録する。")
     if not re.search(r"の \d\d:\d\d", note):
         return note
     # 「荷物が届いたら、6 時まで」に c2f44ef の文を添えると、「できごとをきっかけにはできない」と断ることがある。始まりをいまからと決める文では、
@@ -834,7 +855,7 @@ def checked_note() -> str:
         if dated and not errand:
             return listed_note()
         if errand and last and during_errand(errand, last[0]):
-            return until_note(heard, last[0], now)
+            return until_note(heard, last[0], errand, now)
     # 始まりの言い方は数えきれないので、時刻の前に何も無いときだけ、いまからとみなす。
     if "quiet_from は省く" in note and "前の頼み" not in note and not SAID_FROM_NOW.match(clause):
         return listed_note()
