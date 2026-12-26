@@ -445,6 +445,10 @@ final class SrdSpeech: @unchecked Sendable {
     private var pendingEnd: Double?
     // 待つ最長の秒（vad の区間の終わりから）。音楽を声と判定した v6.3 の区間が続いても、区切りが止まらないようにする。
     private static let pendingEndSeconds = 1.2
+    // 待っている間に、雑音より soundDb 以上大きい音がこの秒だけ無ければ、fineVad の無音を待たずに区切る。fineVad が、声の終わりより長く声と判定する
+    // ことがあるため。soundDb を大きくすると、小さい声の途中で区切る回数が増える（シミュレーション）。
+    private static let pendingQuietSeconds = 0.4
+    private static let soundDb = 3
     // fineVad の最短の無音を、vad より短くする秒。同じ値では、v6.3 の区間のほうが少し遅く終わり、両方の無音を待つと区切りが 0.03 秒遅れる。
     private static let fineSilenceLeadSeconds = 0.05
     private var fineSilenceSeconds = 0.0
@@ -539,6 +543,8 @@ final class SrdSpeech: @unchecked Sendable {
     //   checkTurn の間隔 0.25 秒、解析器を終える API を呼んでから結果の列の終わりまで最大 0.16 秒（ビルド 399）、タップのバッファー
     //   最大約 0.09 秒。
     //   carry したあとに話し終えた場合: 約 2.2 秒。0.8 秒は、上限の 1.7 秒に含まれる。
+    // fineVad だけが検出した発話では、fineVad の区間の終わりと最後の語の終わりの両方から silenceWithoutVadSeconds の無音が続けば、上限を待たずに (b) を
+    // 判断する。この発話は 0.4 秒の無音で確定させるので、carry が増える。carry のたびに上限まで待つと、0.8 秒の無音を待つ場合より遅くなる。
     private static let firstResultAfterCarrySeconds = 1.7
     // VAD がその発話を一度も検出していないときに (b) で使う無音時間。VAD を追加する前の main（SceneBuilder）の値。VAD が
     // 検出しない発話では、(b) は認識結果の遅れだけで成り立つ（ビルド 414 で、声が続いている間に 0.40 秒と 0.50 秒で成立した）。
@@ -2927,7 +2933,7 @@ final class SrdSpeech: @unchecked Sendable {
         // Item 36: AEC が適応したあとは、返答の再生中も SpeechAnalyzer に渡す。lock と同時に取らないよう、先に読む。
         let echoPassesReply = echo.passesReply
         // SrdEcho の process が返すログの行と、渡してよいかの変化。lock の外で知らせる。
-        var echoNote: (line: String?, passes: Bool?, info: [String], delayMs: Double?, referenceDb: Double?) = (nil, nil, [], nil, nil)
+        var echoNote: (line: String?, passes: Bool?, info: [String], delayMs: Double?, reference: SoundLevel?) = (nil, nil, [], nil, nil)
         // 変換と、渡すか溜めるかを lock の中でまとめて行う。区切りのあとに溜めた音声を新しい解析器に先に渡す処理
         // （startPipeline）と、順番が入れ替わらないようにするため。
         var tailNote: String?
@@ -2977,7 +2983,7 @@ final class SrdSpeech: @unchecked Sendable {
             if let raw = try timeline.convert(buffer) {
                 // Item 36: SpeechAnalyzer、VAD、SoundAnalysis には、AEC を通した音声を渡す。AEC を通さない間は raw のまま。
                 let processed = echo.process(raw.buffer, talkingOverReply: vadSpeaking && replyPlayingSince != nil, position: timeline.position)
-                echoNote = (processed.line, processed.passesChanged, processed.info, processed.delayMs, processed.referenceDb)
+                echoNote = (processed.line, processed.passesChanged, processed.info, processed.delayMs, processed.reference)
                 let item = (buffer: processed.buffer, startFrame: raw.startFrame)
                 converted = item
                 peak = max(peak, bufferPeak)
@@ -3057,7 +3063,7 @@ final class SrdSpeech: @unchecked Sendable {
             emit("obsLevel", "\(line)。保持している音声 \(Self.seconds(retainedNow)) 秒")
         }
         if let converted {
-            observeVad(converted.buffer, startFrame: converted.startFrame, userOnly: soundItem?.outsideReply == true && !inputIsZero, nearReply: nearReply, referenceDb: echoNote.referenceDb)
+            observeVad(converted.buffer, startFrame: converted.startFrame, userOnly: soundItem?.outsideReply == true && !inputIsZero, nearReply: nearReply, reference: echoNote.reference)
         }
     }
 
@@ -3167,7 +3173,7 @@ final class SrdSpeech: @unchecked Sendable {
     // 止めている間も渡す。512 サンプルずつ渡すのは、sherpa-onnx が、1 回の呼び出しに含まれる窓を OR でまとめ、区間の終わりを
     // 呼び出しの末尾から数えるため。
     // userOnly は、聞き取っていて、返答が鳴っていないか。nearReply は、返答か一言のエコーが届きうるか。
-    private func observeVad(_ buffer: AVAudioPCMBuffer, startFrame: Int64, userOnly: Bool, nearReply: Bool, referenceDb: Double?) {
+    private func observeVad(_ buffer: AVAudioPCMBuffer, startFrame: Int64, userOnly: Bool, nearReply: Bool, reference: SoundLevel?) {
         var lines: [(kind: String, text: String)] = []
         var ends: [Double] = []
         let count = Int(buffer.frameLength)
@@ -3234,8 +3240,8 @@ final class SrdSpeech: @unchecked Sendable {
         if vadOriginFrame == nil {
             vadOriginFrame = startFrame
         }
-        if let referenceDb {
-            musicLevel.addReference(referenceDb, at: Double((vadOriginFrame ?? 0) + vadPassed) / Self.vadSampleRate)
+        if let reference {
+            musicLevel.addReference(reference, at: Double((vadOriginFrame ?? 0) + vadPassed) / Self.vadSampleRate)
         }
         for (index, chunk) in chunks.enumerated() {
             let started = ProcessInfo.processInfo.systemUptime
@@ -3248,7 +3254,7 @@ final class SrdSpeech: @unchecked Sendable {
             let position = Double((vadOriginFrame ?? 0) + vadPassed) / Self.vadSampleRate
             let base = vad.isSpeechDetected()
             let fine = fineResults?[index] ?? SrdFineVad.Voice()
-            musicLevel.addMicrophone(10 * log10(Double(vDSP.meanSquare(chunk)) + 1e-10), at: position)
+            musicLevel.addMicrophone(SoundLevel(chunk), at: position)
             if base, !vadSpeaking {
                 Self.keepStart(position, in: &vadStarts)
                 pendingEnd = nil
@@ -3275,7 +3281,8 @@ final class SrdSpeech: @unchecked Sendable {
             if let end = drainVad(vad, into: &lines).last {
                 pendingEnd = end
             }
-            if let end = pendingEnd, !base, !fineAccepted || position - end >= Self.pendingEndSeconds {
+            if let end = pendingEnd, !base,
+               !fineAccepted || position - end >= Self.pendingEndSeconds || quietSeconds(until: position) >= Self.pendingQuietSeconds {
                 ends.append(end)
                 pendingEnd = nil
             }
@@ -3316,13 +3323,25 @@ final class SrdSpeech: @unchecked Sendable {
 
     // lock の中で呼ぶ。いまの発話に、雑音より clearVoiceDb 以上大きい音があるか。雑音の音量は、直近の約 32 秒の 20 パーセンタイル。
     private func voiceIsClear() -> Bool {
+        let (levels, noise) = levelsAndNoise()
+        guard let noise, let loudest = levels.filter({ $0.at >= turnStart }).map(\.rms).max() else { return false }
+        return loudest >= noise + Self.clearVoiceDb
+    }
+
+    // 雑音より soundDb 以上大きい音が無い状態が、position までに続いた秒。
+    private func quietSeconds(until position: Double) -> Double {
+        let (levels, noise) = levelsAndNoise()
+        guard let noise, let first = levels.first else { return 0 }
+        return position - (levels.last { $0.rms >= noise + Self.soundDb } ?? first).at
+    }
+
+    private func levelsAndNoise() -> (levels: ArraySlice<(at: Double, peak: Int, rms: Int)>, noise: Int?) {
         levelLock.lock()
         let levels = recentLevels.suffix(Self.recentLevelsKept)
         levelLock.unlock()
         // 0 のサンプルだけの区間（-99）は、雑音の音量に数えない。
         let heard = levels.map(\.rms).filter { $0 > -99 }.sorted()
-        guard !heard.isEmpty, let loudest = levels.filter({ $0.at >= turnStart }).map(\.rms).max() else { return false }
-        return loudest >= heard[heard.count / 5] + Self.clearVoiceDb
+        return (levels, heard.isEmpty ? nil : heard[heard.count / 5])
     }
 
     private static func keepStart(_ position: Double, in starts: inout [Double]) {
@@ -3982,6 +4001,7 @@ final class SrdSpeech: @unchecked Sendable {
         let vadStarts = self.vadStarts
         let fineStarts = self.fineStarts
         let fineQuiet = !fineAccepted
+        let fineEnd = self.fineEnd
         // vad の区間の終わりで区切るのを待っている間は、observeVad が区切る。
         let pending = pendingEnd != nil
         vadLock.unlock()
@@ -3999,9 +4019,11 @@ final class SrdSpeech: @unchecked Sendable {
         let ends = (displayFinal: displayFinalWordEnd, volatile: volatileWordEnd, body: bodyWordEnd)
         let detections = countDetections(vadStarts)
         let fineDetections = countDetections(fineStarts)
-        let threshold = detections > 0 ? silence
-            : max(silence, fineDetections > 0 && fineQuiet && voiceIsClear() ? Self.silenceWithFineSeconds : Self.silenceWithoutVadSeconds)
-        let awaiting = carriedAt.map { target - $0 < Self.firstResultAfterCarrySeconds } ?? false
+        let onlyFine = detections == 0 && fineDetections > 0 && fineQuiet && voiceIsClear()
+        let threshold = detections > 0 ? silence : max(silence, onlyFine ? Self.silenceWithFineSeconds : Self.silenceWithoutVadSeconds)
+        // fineAccepted でない間は、fineEnd より後に v6.3 の声が無い。
+        let quiet = onlyFine ? fineEnd.map { min(target - $0, target - wordEnd - withheldGap) } ?? 0 : 0
+        let awaiting = quiet < Self.silenceWithoutVadSeconds && carriedAt.map { target - $0 < Self.firstResultAfterCarrySeconds } ?? false
         let values = (silence: silence, threshold: threshold, detections: detections, fine: fineDetections, awaiting: awaiting, withheld: withheldGap)
         guard target - wordEnd - withheldGap >= threshold, !vadSpeaking, !pending, !awaiting, targetFrame > 0 else {
             lock.unlock()

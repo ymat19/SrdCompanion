@@ -352,7 +352,7 @@ final class SrdEcho: @unchecked Sendable {
     // feed のスレッドから、16000Hz、1ch に変換した音声を通す。feed は、SrdSpeech の lock を持ったまま呼ぶ。そのため、ログの行と、
     // 渡してよいかが変わったことは返すだけにし、呼んだ側が lock の外で知らせる。AEC を通さない間（voice processing が有効、形式が違う）は、受けたバッファーを
     // そのまま返す。通すときは、新しく確保したバッファーに書く（タップのバッファーを書き換えない）。
-    func process(_ buffer: AVAudioPCMBuffer, talkingOverReply: Bool, position: Double) -> (buffer: AVAudioPCMBuffer, line: String?, passesChanged: Bool?, info: [String], delayMs: Double?, referenceDb: Double?) {
+    func process(_ buffer: AVAudioPCMBuffer, talkingOverReply: Bool, position: Double) -> (buffer: AVAudioPCMBuffer, line: String?, passesChanged: Bool?, info: [String], delayMs: Double?, reference: SoundLevel?) {
         let count = Int(buffer.frameLength)
         guard count > 0, buffer.format.sampleRate == Self.sampleRate, buffer.format.channelCount == 1 else { return (buffer, nil, nil, [], nil, nil) }
         var input = [Int16](repeating: 0, count: count)
@@ -398,9 +398,10 @@ final class SrdEcho: @unchecked Sendable {
         refLock.unlock()
         stats.filledSamples += needed - take
         refs.append(contentsOf: [Int16](repeating: 0, count: needed - take))
-        // 32 ms ごとの RMS の最大。MusicLevel が、マイクに入る音楽の音量を見積もるために使う。
-        let referenceDb = stride(from: 0, to: refs.count, by: 512)
-            .map { Self.db(Self.power(Array(refs[$0..<min($0 + 512, refs.count)]))) }.max()
+        // 32 ms ごとの音量の最大。MusicLevel が、マイクに入る音楽の音量を見積もるために使う。
+        let reference = refs.isEmpty ? nil : stride(from: 0, to: refs.count, by: 512)
+            .map { SoundLevel(refs[$0..<min($0 + 512, refs.count)].map { Float($0) / 32768 }) }
+            .reduce(SoundLevel.silent) { $0.louder($1) }
         voices.append(contentsOf: repeatElement(Voice(playing: false, audible: false), count: needed - take))
         var offset = 0
         var out = [Int16](repeating: 0, count: Self.frame)
@@ -497,8 +498,8 @@ final class SrdEcho: @unchecked Sendable {
         let changed = updatePasses()
         let usesOutput = useOutput
         stateLock.unlock()
-        guard usesOutput else { return (buffer, line, changed, info, delayMs, referenceDb) }
-        guard let result = AVAudioPCMBuffer(pcmFormat: buffer.format, frameCapacity: buffer.frameLength) else { return (buffer, line, changed, info, delayMs, referenceDb) }
+        guard usesOutput else { return (buffer, line, changed, info, delayMs, reference) }
+        guard let result = AVAudioPCMBuffer(pcmFormat: buffer.format, frameCapacity: buffer.frameLength) else { return (buffer, line, changed, info, delayMs, reference) }
         result.frameLength = buffer.frameLength
         if let ints = result.int16ChannelData?[0] {
             output.withUnsafeBufferPointer { ints.update(from: $0.baseAddress!, count: count) }
@@ -507,7 +508,7 @@ final class SrdEcho: @unchecked Sendable {
                 floats[i] = Float(output[i]) / 32768
             }
         }
-        return (result, line, changed, info, delayMs, referenceDb)
+        return (result, line, changed, info, delayMs, reference)
     }
 
     // stateLock の中で呼ぶ。1 行（約 1 秒）の集計から、obsAec の行を作る。

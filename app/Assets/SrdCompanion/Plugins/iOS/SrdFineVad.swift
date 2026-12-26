@@ -1,3 +1,4 @@
+import Accelerate
 import Foundation
 import SherpaOnnx
 import SherpaOnnxC
@@ -194,53 +195,122 @@ final class SrdFineVad: @unchecked Sendable {
     }
 }
 
+// 音の大きさ（dBFS）。bands は、声の成分がある 100〜7500 Hz を 7 つに分けた帯域ごとの値。
+struct SoundLevel {
+    static let silent = SoundLevel(whole: -100, bands: [Double](repeating: -100, count: edges.count - 1))
+    private static let edges = [100, 300, 600, 1000, 1700, 2800, 4500, 7500]
+    private static let size = 512
+    private static let sampleRate = 16000
+    private static let transform = try? vDSP.DiscreteFourierTransform(count: size, direction: .forward, transformType: .complexComplex, ofType: Float.self)
+    private static let window = vDSP.window(ofType: Float.self, usingSequence: .hanningDenormalized, count: size, isHalfWindow: false)
+
+    var whole: Double
+    var bands: [Double]
+
+    private init(whole: Double, bands: [Double]) {
+        self.whole = whole
+        self.bands = bands
+    }
+
+    // samples は、16000 Hz の、512 サンプル以下の音声。
+    init(_ samples: [Float]) {
+        self = .silent
+        guard !samples.isEmpty, samples.count <= Self.size, let transform = Self.transform else { return }
+        whole = Self.db(vDSP.meanSquare(samples))
+        let padded = samples + [Float](repeating: 0, count: Self.size - samples.count)
+        let (real, imaginary) = transform.transform(real: vDSP.multiply(padded, Self.window), imaginary: [Float](repeating: 0, count: Self.size))
+        let power = zip(real, imaginary).map { (re: Float, im: Float) -> Float in re * re + im * im }
+        let scale = 2 / (Float(Self.size) * vDSP.sumOfSquares(Self.window))
+        bands = zip(Self.edges, Self.edges.dropFirst()).map { low, high in
+            let bins = low * Self.size / Self.sampleRate..<high * Self.size / Self.sampleRate
+            return Self.db(power[bins].reduce(0, +) * scale)
+        }
+    }
+
+    func louder(_ other: SoundLevel) -> SoundLevel {
+        SoundLevel(whole: max(whole, other.whole), bands: zip(bands, other.bands).map { max($0, $1) })
+    }
+
+    private static func db(_ power: Float) -> Double {
+        10 * log10(Double(power) + 1e-10)
+    }
+}
+
 // マイクに入った音が、アプリの鳴らしている音楽と環境音だけで説明できる音量かを調べる。
 // 部屋の響きと雑音が加わった音楽を、v6.3 は声と判定することがある。曲そのものは声と判定しないので、参照信号に VAD を掛ける方法では分けられない。
+// 全体の音量 1 つで比べないのは、曲の途中で高い音と低い音の割合が変わると、見積もりがずれるため。シミュレーションでは、盛り上がった曲を声とみなし、
+// 音楽に重なる小さい声も見逃した。
 struct MusicLevel {
-    // 音楽から見積もった音量を、これだけ超えれば、ほかの音がある。大きくすると、音楽に重なる小さい声の検出が減る。この値でも、音楽が大きいほど減る
-    // （シミュレーションで、-50 dBFS の音楽に重なる -45 dBFS の声は、条件なしの 195 回から 140 回）。音楽だけの開始は、Voice.hinted とあわせて、
-    // 33 回から 2 回に減った（28 音、-62〜-38 dBFS、待機中と会話中の合計。33 回は、Voice.hinted を使わず、測る前の値を -21 dB と仮定した場合）。
-    private static let marginDb = 3.0
+    // 音楽から見積もった音量を、bandsNeeded 個以上の帯域でこれだけ超えれば、ほかの音がある。
+    private static let marginDb = 4.0
+    private static let bandsNeeded = 2
     private static let audibleDb = -70.0
     // エコーの遅れ（約 0.27 秒）と、部屋の響きを含む秒。
     private static let referenceSeconds = 1.0
     private static let microphoneSeconds = 0.4
-    private static let gainsKept = 30
+    private static let secondsKept = 30
     private static let gainsNeeded = 5
 
-    private var references: [(at: Double, db: Double)] = []
-    private var microphone: [(at: Double, db: Double)] = []
-    private var gains: [Double] = []
+    private var references: [(at: Double, level: SoundLevel)] = []
+    private var microphone: [(at: Double, level: SoundLevel)] = []
+    // 1 秒ごとの、マイクの最大と、参照信号の最大との差。
+    private var gains: [[Double]] = []
+    // 1 秒ごとの、マイクの最大。
+    private var peaks: [[Double]] = []
+    private var gain: [Double] = []
+    private var floor: [Double] = []
     private var secondStart = 0.0
-    private var secondPeak = -Double.infinity
+    private var secondPeak = SoundLevel.silent
 
-    mutating func addReference(_ db: Double, at position: Double) {
-        references.append((position, db))
+    mutating func addReference(_ level: SoundLevel, at position: Double) {
+        references.append((position, level))
     }
 
-    mutating func addMicrophone(_ db: Double, at position: Double) {
-        microphone.append((position, db))
+    mutating func addMicrophone(_ level: SoundLevel, at position: Double) {
+        microphone.append((position, level))
         microphone.removeAll { $0.at < position - Self.microphoneSeconds }
         references.removeAll { $0.at < position - Self.referenceSeconds }
-        secondPeak = max(secondPeak, db)
+        secondPeak = secondPeak.louder(level)
         guard position - secondStart >= 1 else { return }
-        if let reference {
-            gains.append(secondPeak - reference)
-            if gains.count > Self.gainsKept { gains.removeFirst() }
+        // 0 のサンプルだけの 1 秒（マイクを切り替えた直後など）は、雑音の音量に数えない。
+        if secondPeak.whole > SoundLevel.silent.whole + 1 {
+            Self.keep(secondPeak.bands, in: &peaks)
+            floor = Self.perBand(peaks) { $0[0] }
+            if let reference {
+                Self.keep(zip(secondPeak.bands, reference.bands).map { $0 - $1 }, in: &gains)
+                // 中央値にするのは、利用者が話していた秒の値を除くため。
+                gain = Self.perBand(gains) { $0[$0.count / 2] }
+            }
         }
         secondStart = position
-        secondPeak = -.infinity
+        secondPeak = .silent
     }
 
-    private var reference: Double? {
-        references.map(\.db).max().flatMap { $0 > Self.audibleDb ? $0 : nil }
+    private static func keep(_ values: [Double], in list: inout [[Double]]) {
+        list.append(values)
+        if list.count > secondsKept { list.removeFirst() }
+    }
+
+    private static func perBand(_ list: [[Double]], _ pick: ([Double]) -> Double) -> [Double] {
+        list[0].indices.map { band in pick(list.map { $0[band] }.sorted()) }
+    }
+
+    private static func loudest(_ list: [(at: Double, level: SoundLevel)]) -> SoundLevel {
+        list.reduce(.silent) { $0.louder($1.level) }
+    }
+
+    private var reference: SoundLevel? {
+        let level = Self.loudest(references)
+        return level.whole > Self.audibleDb ? level : nil
     }
 
     var exceeded: Bool {
-        guard let reference, let level = microphone.map(\.db).max() else { return true }
+        guard let reference else { return true }
         // 測り終えるまで既定の値で比べる方法を採らないのは、実際の値と違うと、鳴り始めの音楽を声とみなすため。
         guard gains.count >= Self.gainsNeeded else { return false }
-        // 中央値にするのは、利用者が話していた秒の値を除くため。
-        return level > reference + gains.sorted()[gains.count / 2] + Self.marginDb
+        let level = Self.loudest(microphone)
+        // 音楽の音がほとんど無い帯域では、マイクの雑音のほうが大きい。雑音の音量を下限にしないと、その雑音を、ほかの音とみなす。
+        let louder = level.bands.indices.filter { level.bands[$0] > max(reference.bands[$0] + gain[$0], floor[$0]) + Self.marginDb }
+        return louder.count >= Self.bandsNeeded
     }
 }
