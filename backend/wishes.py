@@ -271,6 +271,7 @@ SAID_EVENT_END = re.compile(rf"(?<!\d){SAID_START}から[、\s]*((?:(?!から|{S
 SAID_IN_THREE_DAYS = re.compile("しあさって|明々後日|明明後日")
 # 「朝から働いてたから、」の「朝から」も、頼みの始まりではない。
 SAID_PAST_RANGE = re.compile(rf"(?:昨日の?)?{SAID_PART}から(?:[、\s]*{SAID_CLOCK}まで[^、。]{{0,8}}?(?:(?<!あし)た(?:から|の|ん|し|けど)|てて?疲)|[^、。\d]{{1,8}}?て(?:い)?た(?:から|ので|んだ|の|し|けど)[、。])")
+SAID_DATE = re.compile(rf"(?<!\d)(?:\d{{1,2}}月)?\d{{1,2}}日(?!間|前|後|目|ぶり)([のは、]?(?:{SAID_PART}の?)?{SAID_CLOCK}(?!まで|から))?")
 SAID_DATED = re.compile(rf"(?<!\d)(?:{SAID_DAY}[のは、]?)?(?:{SAID_PART}の?)?(?:{SAID_CLOCK}|正午)(?!間)")
 # 「疲れたから 9 時まで」「仕込むから 7 時まで」の「から」は、理由である。
 SAID_UNKNOWN_START = re.compile(rf"(?<!\d時)(?<!\d\s時)(?<!時半)(?<!\d分)(?<!いま)(?<!今)(?<!これ)(?<!さっき)(?:(?<=[くぐ]らい)|(?<![うくぐすつぬぶむるたいだ]))から[、\s]*(?:{SAID_DAY}の?)?(?:{SAID_PART}の?)?{SAID_CLOCK}まで\Z")
@@ -462,8 +463,13 @@ def both_note(heard: str, day: str, part: str, now: datetime) -> str:
     if not day or day == "今日":
         return f"いまは {now:%H:%M}。「{found[0]}」は、{when}のことなら {read(start, now)} から {read(meant(last, start, now), now)} まで（quiet_from {that}、quiet_until {last}）、次に来る時刻なら {soon}。"
     then = f"{read(start, now)} から {read(meant(last, start, now), now)} まで（quiet_from {that}、quiet_until {last}）"
-    # 並べるだけだと、「明日は商談だから、夜の 7 時から」で、どちらかを考えて話し始めが約 1 秒遅れるので、基本と例外に分けて書く。基本を次に来る時刻に
-    # すると、「明日は早番だから、8 時から」を明日の 8:00 から登録しやすい。用事の日にすると、夜の時刻の頼みで遅い（2026-12-26 の再生）。
+    if first != clock and near:
+        # 夜の時刻は、言葉を書き写させると、書き方を考えて、備える頼み（「明日は受験だから、夜の 7 時から」）の話し始めが遅れる（2026-12-26 の再生）。
+        soon, then = [f"{read(at, now)} から {read(end, now)} まで（quiet_from {at.strftime(FORMAT)}、quiet_until {end.strftime(FORMAT)}）"
+                      for at in (near, start) for end in [meant(last, at, now)]]
+        return f"いまは {now:%H:%M}。1 回だけの頼みなら、「{found[0]}」は {soon}。{when}の用事の間に静かにする頼みなら {then}。迷わず選び、すぐに登録する。"
+    # 並べるだけだと、どちらかを考えて話し始めが約 1 秒遅れるので、基本と例外に分けて書く。基本を次に来る時刻にすると、「明日は早番だから、8 時から」を
+    # 明日の 8:00 から登録しやすい（2026-12-26 の再生）。
     if first == clock:
         choice = f"{then}。ただし、早起き、試験、荷造りのように、{when}に備えて早く寝たり、準備したりする頼みなら、{soon}。"
     else:
@@ -708,6 +714,16 @@ def checked_note() -> str:
         # 「いまから」と言い切ると、「あと 1 時間したら」でも、いまから登録するように読める。
         note = note.replace("は、いまから、次に来る", "は、次に来る").replace("と書き、quiet_from は省く。", "と書く。")
         return note + "始まりが「〜たら」「〜のあと」のように、出来事で言われていて、それがふつう何時ごろか分かるときだけ、quiet_from に、その時刻を数字で書く。分からなければ、quiet_from は省いて、いまからにする。聞き返さずに、すぐに登録する。"
+    if "quiet_from は省く" in note and "前の頼み" not in note and (dated := SAID_DATE.search(rest)):
+        # 「31 日の 3 時に電話があるから、4 時まで」は、いまからの頼みとも、用事の間の頼みとも取れる。いまからと決めて添えると、Claude の読み方と
+        # 食い違い、話し始めが約 1.3 秒遅れる。「明日の 5 時に会議があるから、5 時まで準備する」に両方を添えると、いまからの頼みを明日まで登録しやすい
+        # ので、日付だけにする（2026-12-26 の再生）。
+        last = SAID_UNTIL.findall(clause)[-1:]
+        start = coming(dated[0], last[0], now) if last and dated[1] else None
+        if not start:
+            return listed_note()
+        return (f"いまは {now:%H:%M}。「{last[0]}まで」は、いまからの頼みなら {read(meant(last[0], now, now), now)} まで（quiet_from は省き、quiet_until {last[0]}）、"
+                f"その用事の間の頼みなら {read(start, now)} から {read(meant(last[0], start, now), now)} まで（quiet_from {dated[0]}、quiet_until {last[0]}）。")
     # 始まりの言い方は数えきれないので、時刻の前に何も無いときだけ、いまからとみなす。
     if "quiet_from は省く" in note and "前の頼み" not in note and not SAID_FROM_NOW.match(clause):
         return listed_note()
