@@ -395,15 +395,21 @@ def range_note(words: str, first: str, last: str, now: datetime, once: str = "1 
     return f"いまは {now:%H:%M}。{once}なら、「{words}」は、{when}。quiet_from には {first}、quiet_until には {last} と書く。"
 
 
-def either_note(words: str, first: str, last: str, errand: str, now: datetime) -> str:
-    """用事の日を言ってから、朝か夜かだけを付けて範囲を頼む発言に添える、両方の日の計算。
+def errand_note(words: str, first: str, last: str, errand: str, now: datetime) -> str:
+    """用事の日を言ってから、朝か夜かだけを付けて範囲を頼む発言に添える文。
 
-    「明日テストだから、夜の 7 時から 10 時まで」は今日の頼みで、「明日は面接だから、昼の 2 時から 4 時まで」は明日の頼みである。今日の計算だけを
-    添えると、明日の頼みを今日に登録することがあり、話し始めも遅れた（2026-12-26 の再生）。どちらの日かは、Claude が決める。
+    「明日テストだから、夜の 7 時から 10 時まで」は今日の頼みで、「明日は面接だから、昼の 2 時から 4 時まで」は明日の頼みである。昼の頼みに今日の計算だけを
+    添えると、今日に登録することがあり、夜の頼みに両方の日の計算を添えると、明日に登録することがある（2026-12-26 の再生）。昼の頼みがどちらの日かは、
+    Claude が決める。
     """
+    if re.match(r"(?:夕方|夜|晩|今夜|今晩)の?\d", first):
+        return range_note(words, first, last, now)
+    first = in_digits(first)
+
     def span(first: str) -> str:
         start = coming(first, last, now) or now
         return f"{read(start, now)} から {read(meant(last, start, now), now)} まで（quiet_from {first}、quiet_until {last}）"
+
     return f"いまは {now:%H:%M}。「{words}」は、次に来る時刻なら {span(first)}、{errand}のことなら {span(f'{errand}の{first}')}。"
 
 
@@ -632,7 +638,7 @@ def computed_note() -> str:
         if SAID_EVERY.search(heard) or not day and not errand and SAID_OTHER_DAY.search(heard[:from_part.start()] + heard[from_part.end():]):
             return ""
         if errand:
-            return either_note(from_part[0], in_digits(part), last, errand, now)
+            return errand_note(from_part[0], part, last, errand, now)
         return range_note(from_part[0], in_digits(f"{day}の{part}" if day else part), last, now)
     # 書き方の例に「夜の7時」と書くと、「日が暮れてから」も 19 時から登録する。「夕方の5時」と書くと、「お風呂に入ってから」が 17 時からになる
     # （2026-12-26 の再生で 2 件中 2 件）。
@@ -672,7 +678,7 @@ def computed_note() -> str:
                 and (errand_day(heard, found) or not SAID_OTHER_DAY.search(heard)):
             # 書き写すだけで決まるが、添えないと、「夜の 8 時から 10 時まで」を毎日の頼みとして登録する（2026-12-26 の再生で 6 件中 6 件）。
             if errand := errand_day(heard, found):
-                return either_note(found[0], found[2], found[3], errand, now)
+                return errand_note(found[0], found[2], found[3], errand, now)
             return range_note(found[0], found[2], found[3], now)
         if not asked or SAID_EVERY_DAY.search(heard):
             return ""
