@@ -305,10 +305,6 @@ SAID_WHEN = re.compile(rf"(?:({SAID_DAY_ALONE.pattern})[のは、]?)?({SAID_PART
 SAID_FOR_HOURS = re.compile(rf"{SAID_CLOCK}(?:から(?:の|、)?\d{{1,2}}(?:時間|分)|台)")
 SAID_FROM_NOW = re.compile(rf"(?:やっぱり?|今日は?|今夜は?|今から|いまから|これから|[、\s])*{SAID_TIME.pattern}")
 SAID_LATER = re.compile("[ただ]ら|[のた](?:あと|後)|次第")
-# 前の日に、準備や早寝をする用事。「その日のことか、次に来る時刻か」を並べる文だけでは、Claude は、その日の朝に登録しやすい（2026-12-26 の再生で
-# 17 件中 14 件）。ほかの用事は、どちらのことかを決められないので、両方を計算して添える。
-RISES_EARLY = re.compile(r"早起き|朝(?:が|は)?早|早く(?:起き|出|家を)|始発|早朝|朝イチ|時起き")
-PREPARED = re.compile(r"試験|テスト|模試|受験|締め?切|本番|プレゼン|検定|発表|旅行|出張|遠足|引っ?越し|健康診断|人間ドック|手術|大会|飛行機|フライト")
 # 頼みとは別の節で言う、用事の日か時間帯。
 SAID_ERRAND_WHEN = re.compile(rf"(?!今日|今夜)(?:{SAID_DAY_ALONE.pattern})|{SAID_PART_ALONE.pattern}")
 # 理由と文の切れ目。
@@ -460,8 +456,13 @@ def both_note(heard: str, day: str, part: str, now: datetime) -> str:
     if not day or day == "今日":
         return f"いまは {now:%H:%M}。「{found[0]}」は、{when}のことなら {read(start, now)} から {read(meant(last, start, now), now)} まで（quiet_from {that}、quiet_until {last}）、次に来る時刻なら {soon}。"
     then = f"{read(start, now)} から {read(meant(last, start, now), now)} まで（quiet_from {that}、quiet_until {last}）"
-    return (f"いまは {now:%H:%M}。「{found[0]}」は、早起き、試験、発表、旅行、引っ越し、健康診断のように、前の日に準備したり、早く休んだりする用事なら {soon}。"
-            f"会議、来客、通話、飲み会のように、その間に話しかけられると困る用事なら {then}。")
+    # 並べるだけだと、「明日は商談だから、夜の 7 時から」で、どちらかを考えて話し始めが約 1 秒遅れるので、基本と例外に分けて書く。基本を次に来る時刻に
+    # すると、「明日は早番だから、8 時から」を明日の 8:00 から登録しやすい。用事の日にすると、夜の時刻の頼みで遅い（2026-12-26 の再生）。
+    if first == clock:
+        choice = f"{then}。ただし、早起き、試験、荷造りのように、{when}に備えて早く寝たり、準備したりする頼みなら、{soon}。"
+    else:
+        choice = f"{soon}。ただし、会議、来客、通話、集まりのように、{when}の用事の間に静かにする頼みなら、{then}。"
+    return f"いまは {now:%H:%M}。「{found[0]}」は、{choice}どちらかを迷わず選び、すぐに登録する。"
 
 
 def heard_plainly() -> str:
@@ -659,8 +660,7 @@ def checked_note() -> str:
         return listed_note()
     day, part = said_when(rest)
     asked_day, asked_part = next(((time[1] or time[4], time[2] or time[5]) for time in SAID_TIME.finditer(clause)), (None, None))
-    today = RISES_EARLY.search(rest) or not part and PREPARED.search(rest)
-    if not today and not asked_day and not SAID_EVERY.search(heard) and (day and day != "今日" or part in ("今夜", "今晩")):
+    if not asked_day and not SAID_EVERY.search(heard) and (day and day != "今日" or part in ("今夜", "今晩")):
         if asked_part and asked_part != part and (note := both_note(clause, day, asked_part, now)) or not part and (note := both_note(clause, day, "", now)):
             return note
         if part and asked_part in (None, part) and in_part(clause, part):
