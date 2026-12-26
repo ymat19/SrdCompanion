@@ -47,6 +47,13 @@ services:
     # 再送と接続のやり直しの間隔は、失敗のたびに 2 倍になる。途切れが終わったら、1 秒以内に送れるようにする（Linux 6.15 から）。
     sysctls:
       net.ipv4.tcp_rto_max_ms: 1000
+    # 固まった relay を終了させ、restart で起動し直す（healthcheck.py）。固まってから 20〜30 秒で終了させる。
+    init: true
+    healthcheck:
+      test: [CMD, python, healthcheck.py, "${HEALTHCHECK_SEC:-10}"]
+      interval: 10s
+      timeout: 25s
+      retries: 1
     env_file:
       - path: ${SECRETS_DIR:?}/relay.env
         format: raw

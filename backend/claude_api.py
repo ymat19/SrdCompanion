@@ -1,6 +1,6 @@
-"""Claude Code の要求を api.anthropic.com に送る。5 秒で応答が始まらなければ、元の要求を残したまま 2 本目を送り、先に始まった応答を返す。
+"""Claude Code の要求を api.anthropic.com に送る。応答が始まらなければ、元の要求を残したまま 2 本目を送り、先に始まった応答を返す。
 
-要求か応答が回線で失われたのか、Claude の応答が遅いだけなのかは、待っている側から区別できない。Claude Code の期限（API_TIMEOUT_MS と
+接続が通らなくなっていれば 5 秒で、通っていれば（Claude の応答が遅いだけとみて）15 秒で送る。Claude Code の期限（API_TIMEOUT_MS と
 CLAUDE_STREAM_FIRST_BYTE_TIMEOUT_MS）は、元の要求を捨てて送り直すので、応答が毎回期限より遅いと返答できない。
 
 同じ機能は Envoy（hedge_on_per_try_timeout）にあるが、使わない。別のコンテナかプロセスになり、それだけが止まるか固まると、Claude Code が
@@ -10,6 +10,8 @@ CLAUDE_STREAM_FIRST_BYTE_TIMEOUT_MS）は、元の要求を捨てて送り直す
 import asyncio
 import logging
 import socket
+import struct
+import time
 
 from fastapi import APIRouter, Request, Response
 from fastapi.responses import StreamingResponse
@@ -25,15 +27,17 @@ PREFIX = "/claude"
 ENV = {"ANTHROPIC_BASE_URL": f"http://127.0.0.1:8001{PREFIX}", "_CLAUDE_CODE_ASSUME_FIRST_PARTY_BASE_URL": "1"}
 
 HEDGE_SEC = 5
+SLOW_HEDGE_SEC = 15  # 接続が通っていても、その先で失われていることがあるので、アプリが打ち切る 30 秒の半分で送る
+TCP_ESTABLISHED = 1  # Linux の値。socket モジュールには無い
 MAX_REQUESTS = 3  # 増やすと、Claude が遅い時間帯に使用量がその分増える
 # 接続ごとのヘッダー（RFC 9110 の 7.6.1）と、httpx と uvicorn が付け直すもの。
 OWN_HEADERS = {b"host", b"connection", b"keep-alive", b"transfer-encoding", b"content-length", b"date", b"server"}
 
 
 def client(reuse: bool) -> httpx.AsyncClient:
-    # 使っていない間に通らなくなった接続を、7 秒で捨てる。
-    keepalive = [(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1), (socket.IPPROTO_TCP, socket.TCP_KEEPIDLE, 5),
-                 (socket.IPPROTO_TCP, socket.TCP_KEEPINTVL, 1), (socket.IPPROTO_TCP, socket.TCP_KEEPCNT, 2),
+    # 通信の無い間も 2 秒ごとに ACK を求め、is_broken で読む。ACK が 3 回続けて返らない接続は、5 秒で切れる。
+    keepalive = [(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1), (socket.IPPROTO_TCP, socket.TCP_KEEPIDLE, 2),
+                 (socket.IPPROTO_TCP, socket.TCP_KEEPINTVL, 1), (socket.IPPROTO_TCP, socket.TCP_KEEPCNT, 3),
                  (socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)]
     limits = httpx.Limits(max_keepalive_connections=20 if reuse else 0, keepalive_expiry=300)
     return httpx.AsyncClient(transport=httpx.AsyncHTTPTransport(limits=limits, socket_options=keepalive), timeout=None)
@@ -41,6 +45,29 @@ def client(reuse: bool) -> httpx.AsyncClient:
 
 # 2 本目からは、必ず新しい接続を使う。残っている接続は、1 本目と同じ理由で通らないことがある。
 kept, fresh = client(True), client(False)
+connecting: set[int] = set()  # 接続を始めて、まだつながっていない要求
+connections: list[socket.socket] = []
+
+
+def watch(request: object):
+    """要求が開く接続を、connecting と connections に書く httpx の trace。"""
+    async def trace(event: str, info: dict) -> None:
+        if event == "connection.connect_tcp.started":
+            connecting.add(id(request))
+        elif event.startswith("connection.connect_tcp."):
+            connecting.discard(id(request))
+            if event.endswith(".complete"):
+                connections[:] = [s for s in connections if s.fileno() >= 0] + [info["return_value"].get_extra_info("socket")]
+    return trace
+
+
+def is_broken() -> bool:
+    """通らない接続があるか。どの要求がどの接続を使っているかは httpx から分からないので、開いている接続を全部見る。"""
+    def silent(connection: socket.socket) -> bool:
+        info = struct.unpack("=8B13I", connection.getsockopt(socket.IPPROTO_TCP, socket.TCP_INFO, 60))  # linux/tcp.h の tcp_info
+        state, last_ack_recv_ms = info[0], info[20]
+        return state == TCP_ESTABLISHED and last_ack_recv_ms > 3000
+    return bool(connecting) or any(silent(s) for s in connections if s.fileno() >= 0)
 
 
 @router.api_route(PREFIX + "/{path:path}", methods=["GET", "HEAD", "POST"])
@@ -50,14 +77,22 @@ async def forward(request: Request):
     headers = [(k, v) for k, v in request.headers.raw if k not in OWN_HEADERS]
 
     async def send(connection: httpx.AsyncClient) -> httpx.Response:
-        return await connection.send(connection.build_request(request.method, url, headers=headers, content=body), stream=True)
+        key = object()
+        try:
+            return await connection.send(connection.build_request(
+                request.method, url, headers=headers, content=body, extensions={"trace": watch(key)}), stream=True)
+        finally:
+            connecting.discard(id(key))
 
     gone = asyncio.create_task(request.receive())  # 本文を読み終えたあとは、相手が切ったときに終わる
     sent: list[asyncio.Task[httpx.Response]] = []
     response = None
+    sent_at = 0.0
     try:
         while not response and not gone.done():
-            if len(sent) < MAX_REQUESTS:
+            waited = time.monotonic() - sent_at
+            if len(sent) < MAX_REQUESTS and (not sent or sent[-1].done() or waited >= (HEDGE_SEC if is_broken() else SLOW_HEDGE_SEC)):
+                sent_at = time.monotonic()
                 sent.append(asyncio.create_task(send(fresh if sent else kept)))
                 if len(sent) > 1:
                     logger.warning("claude: sends the request again (%d)", len(sent))
@@ -65,7 +100,7 @@ async def forward(request: Request):
             if not waiting:
                 logger.warning("claude: every request failed (%r)", sent[-1].exception())
                 return Response(status_code=502)  # Claude Code が、間隔を空けて送り直す。
-            done, _ = await asyncio.wait([gone, *waiting], timeout=HEDGE_SEC if len(sent) < MAX_REQUESTS else None,
+            done, _ = await asyncio.wait([gone, *waiting], timeout=0.5 if len(sent) < MAX_REQUESTS else None,
                                          return_when=asyncio.FIRST_COMPLETED)
             response = next((task.result() for task in done if task is not gone and not task.exception()), None)
     finally:

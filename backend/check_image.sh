@@ -7,6 +7,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 export BACKEND_TAG=$1 SECRETS_DIR
 SECRETS_DIR=$(mktemp -d)
+export HEALTHCHECK_SEC=3  # 固まった relay を待つ時間を短くする
 compose() { docker compose -p "srdc-image-$$" -f compose.yaml -f "$SECRETS_DIR/offline.yaml" "$@"; }
 trap 'compose down -v --timeout 1 >/dev/null 2>&1 || true; rm -rf "$SECRETS_DIR"' EXIT
 printf '%s\n' APP_TOKEN=check ANIWAFFLE_API_KEY=check ANIWAFFLE_URL=http://searxng:8080/v1 > "$SECRETS_DIR/api.env"
@@ -14,26 +15,29 @@ printf '%s\n' CLAUDE_CODE_OAUTH_TOKEN=check NODE_EXTRA_CA_CERTS=/stub.pem SSL_CE
 docker run --rm --network none --entrypoint openssl "ghcr.io/ymat19/srdcompanion-backend:$BACKEND_TAG" req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes \
   -days 2 -subj /CN=stub -addext subjectAltName=DNS:api.anthropic.com -keyout /dev/stdout -out /dev/stdout 2>/dev/null > "$SECRETS_DIR/stub.pem"
 cat > "$SECRETS_DIR/stub.py" <<'PY'
-import http.server, json, re, ssl, threading, time, uuid
+import glob, http.server, json, re, ssl, threading, time, uuid
 
 TITLE = "確認用の結果"
 SEARCH = "mcp__web__web_search"
 # 要求に含まれていれば、返答に書く。記憶と前の会話が Claude に届いたことを確認する。
 MARKS = ["合成の記憶", "おはよう。"]
 cuts = [True] * 3
-lost = [True]
+slow = []  # <slow> の要求が届いた時刻
+# Claude Code に書かれているモデル名。本物の API に問い合わせずに、存在しないモデル名を見つける。要求の途中で読むと、ほかの応答が止まる。
+CLAUDE_CODE = glob.glob("/usr/local/lib/python3*/site-packages/claude_agent_sdk/_bundled/claude")[0]
+MODELS = {name.decode().strip("-") for name in re.findall(rb"claude-(?:opus|sonnet|haiku|fable)-[\d-]+", open(CLAUDE_CODE, "rb").read())}
 
 
-def stall(messages):
-    """利用者の文が <lost> なら 1 本目の要求に応答しない。<slow> なら、どの要求にも 7 秒待ってから応答する。<cut> なら、3 本目までの
+def stall(messages, reused):
+    """利用者の文が <stale> なら、使い回された接続の要求に応答しない。<slow> なら、7 秒待ってから応答する。<cut> なら、3 本目までの
     要求に応答せずに切断する（真を返す）。relay は 3 本で諦めて 502 を返すので、Claude Code の送り直しも確認する。"""
     last = next(m["content"] for m in reversed(messages) if m["role"] == "user")
     # 日記と合図の要求にも、会話の写しとして同じ文が入るので、文の全体で比べる。
     said = [last] if isinstance(last, str) else [b.get("text") for b in last]
     if "<slow>" in said:
+        slow.append(time.monotonic())
         time.sleep(7)
-    if "<lost>" in said and lost:
-        lost.pop()
+    if "<stale>" in said and reused:
         time.sleep(60)
     return "<cut>" in said and cuts and cuts.pop()
 
@@ -48,7 +52,8 @@ def answer(tools, schema, messages):
         return "StructuredOutput", {"title": "題", "body": "確認の日記。"} if "title" in schema else {"problems": []}
     if not results and asked and asked[1] in tools:
         return asked[1], json.loads(asked[2])
-    if not results and SEARCH in tools:
+    # <stale> の返答は 15 秒を過ぎてから始まり、relay がツールを止める 14 秒を超える。
+    if not results and SEARCH in tools and "<stale>" not in str(last):
         return SEARCH, {"query": "確認"}
     calls = {b["id"]: b for m in messages if isinstance(m["content"], list) for b in m["content"] if b["type"] == "tool_use"}
     for result in results:
@@ -63,7 +68,7 @@ def answer(tools, schema, messages):
 
 def reply(headers, body):
     """(HTTP の状態, content block)"""
-    if not re.fullmatch(r"claude-(opus|sonnet|haiku|fable)-[\w.-]+", body["model"]):
+    if body["model"] not in MODELS:
         return 404, f"model: {body['model']}"
     if "x-claude-1p-request-class" not in headers:
         # 接続先が api.anthropic.com でないと扱うと、Claude Code はツールの渡し方を変え、返答の速さが変わる。
@@ -92,6 +97,13 @@ def events(model, block):
 
 
 class Stub(http.server.BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"  # 本物と同じく、接続を使い回す
+    requests = 0  # インスタンスは、接続ごとに 1 つ作られる
+
+    def parse_request(self):
+        self.requests += 1
+        return super().parse_request()
+
     def send(self, status, kind, body):
         self.send_response(status)
         self.send_header("Content-Type", kind)
@@ -103,6 +115,8 @@ class Stub(http.server.BaseHTTPRequestHandler):
         self.send(200, "application/json", b"")
 
     def do_GET(self):
+        if self.path == "/slow":
+            return self.send(200, "application/json", json.dumps(len(slow)).encode())
         if self.path == "/v1/voices":
             return self.send(200, "application/json", b"[]")
         if self.server.server_port == 443:
@@ -117,7 +131,7 @@ class Stub(http.server.BaseHTTPRequestHandler):
             return self.send(200, "audio/wav", b"RIFF" + body["input"].encode())
         if not self.path.startswith("/v1/messages?") or not body.get("stream"):
             return self.send(404, "application/json", b"{}")
-        if stall(body["messages"]):
+        if stall(body["messages"], self.requests > 1):
             self.close_connection = True
             return
         status, block = reply(self.headers, body)
@@ -144,6 +158,9 @@ services:
   api:
     ports: !reset []
   relay:
+    networks: [default, moved]
+    healthcheck:
+      interval: 1s
     volumes:
       - ${SECRETS_DIR}/stub.pem:/stub.pem:ro
   searxng:
@@ -162,6 +179,8 @@ services:
         aliases: [api.anthropic.com]
 networks:
   default:
+    internal: true
+  moved:
     internal: true
 YAML
 cat > "$SECRETS_DIR/check.py" <<'PY'
@@ -228,16 +247,28 @@ async def talk():
 SAME = ["確認の返答", "合成の記憶", "おはよう。"]  # 前の発言も Claude に届いている
 
 
+async def within(text, least, most, context):
+    since = time.monotonic()
+    await chat(text, SAME, context=context)
+    if not least < time.monotonic() - since < most:
+        raise RuntimeError(f"{text} の返答に {time.monotonic() - since:.1f} 秒かかった")
+
+
 async def stalls():
-    # 会話の途中で、応答が来なくなった場合、毎回遅いだけの場合、切断された場合。
-    async def later(text, least, most):
-        own = {}
-        await chat("おはよう。", context=own)
-        since = time.monotonic()
-        await chat(text, SAME, context=own)
-        if not least < time.monotonic() - since < most:
-            raise RuntimeError(f"{text} の返答に {time.monotonic() - since:.1f} 秒かかった")
-    await asyncio.gather(later("<lost>", 5, 9), later("<slow>", 7, 12), later("<cut>", 0, 5))
+    # 会話の途中で、応答が遅いだけの場合、切断された場合、接続は通るのに応答が来ない場合。最後の 1 つは 15 秒かかるので、ほかの確認と
+    # 同時に進め、answered で待つ。
+    global stale
+    own = [{}, {}, {}]
+    await asyncio.gather(*(chat("おはよう。", context=c) for c in own))
+    stale = asyncio.create_task(within("<stale>", 14, 20, own[0]))
+    await asyncio.gather(within("<slow>", 7, 12, own[1]), within("<cut>", 0, 5, own[2]))
+    async with httpx.AsyncClient() as client:
+        if (sent := (await client.get("http://searxng:8080/slow")).json()) != 1:
+            raise RuntimeError(f"Claude の応答が遅いだけなのに、同じ要求を {sent} 本送った")
+
+
+async def answered():
+    await stale
 
 
 async def registers():
@@ -351,7 +382,7 @@ CHECKS = {
         ("api と relay の起動", started),
         ("会話", talk),
         ("返答を遮ったあとの会話", lambda: chat("それでね。", heard_reply="確認の", unanswered_request="あのね。")),
-        ("会話の途中で、Claude の応答が来ないとき、遅いとき、切断されたとき", stalls),
+        ("会話の途中で、Claude の応答が遅いとき、切断されたとき", stalls),
         *((f"アプリの合図 {signal.split()[0]}", lambda signal=signal: chat(signal)) for signal in SIGNALS),
         ("リマインダー、やること、頼みの登録", registers),
         ("記憶のファイルの読み書き", remembers),
@@ -360,14 +391,13 @@ CHECKS = {
         ("会話のツールと期限", lambda: tools(False)),
         ("自発的な発話のツールと期限", lambda: tools(True)),
         ("会話の圧縮", compacts),
+        ("会話の途中で、Claude の応答が来ないとき", answered),
         ("前の日の用意", age),
     ],
     "down": [("会話の途中で、Claude の API が止まったとき", lambda: chat("それでね。", SAME))],
     "frozen": [("会話の途中で、Claude の API が固まったとき", lambda: chat("それでね。", SAME))],
-    # api のコンテナで実行する。relay のコンテナでは、relay と一緒に固まる。
-    "other": [("api からの会話", lambda: chat("おはよう。"))],
-    "held": [("会話の途中で、relay が固まったとき", lambda: chat("それでね。", SAME))],
-    # relay を再起動したあと。
+    "moved": [("会話の途中で、接続が通らなくなったとき", lambda: within("それでね。", 5, 9, context))],
+    # 固まった relay を起動し直したあと。
     "second": [
         ("再起動", started),
         ("会話の再開", lambda: chat("ただいま。", SAME)),
@@ -390,25 +420,44 @@ async def main():
 
 asyncio.run(main())
 PY
-check() { compose exec -T "${2:-relay}" python -W ignore - "$1" < "$SECRETS_DIR/check.py"; }
+check() { compose exec -T relay python -W ignore - "$1" < "$SECRETS_DIR/check.py"; }
 compose --progress quiet up -d --no-build --pull missing
 
 status=0
 check first || status=1
 if [ $status = 0 ]; then
-  check other api || status=1
-  # 会話の途中で、Claude の API のスタブか relay を 3 秒間止める。
-  for how in "searxng stop down start relay" "searxng pause frozen unpause relay" "relay pause held unpause api"; do
-    read -r service begin name end from <<< "$how"
-    compose --progress quiet "$begin" "$service"
-    { sleep 3; compose --progress quiet "$end" "$service"; } &
-    check "$name" "$from" || status=1
+  # 会話の途中で、Claude の API のスタブを 3 秒間止める。
+  for how in "stop down start" "pause frozen unpause"; do
+    read -r begin name end <<< "$how"
+    compose --progress quiet "$begin" searxng
+    { sleep 3; compose --progress quiet "$end" searxng; } &
+    check "$name" || status=1
     wait $!
   done
+  # スタブのネットワークを付け替えると、開いている接続のパケットは、エラーにならずに失われる。新しい接続は通る。
+  stub=$(compose ps -q searxng)
+  docker network connect --alias api.anthropic.com --alias searxng "srdc-image-$$_moved" "$stub"
+  docker network disconnect "srdc-image-$$_default" "$stub"
+  check moved || status=1
 fi
 if [ $status = 0 ]; then
-  compose --progress quiet restart --timeout 5 --no-deps relay
-  check second || status=1
+  relay=$(compose ps -q relay)
+  restarts() { docker inspect -f '{{.RestartCount}}' "$relay"; }
+  if [ "$(restarts)" != 0 ]; then
+    status=1
+    echo "失敗  固まっていない relay を起動し直した"
+  fi
+  # 固まった relay を、healthcheck.py が終了させ、Docker が起動し直す。
+  compose exec -T relay python -c 'import os; os.kill(int(open("/proc/1/task/1/children").read().split()[0]), 19)'
+  since=$SECONDS
+  until [ "$(restarts)" != 0 ] || [ $((SECONDS - since)) -gt 30 ]; do sleep 0.3; done
+  if [ "$(restarts)" = 0 ]; then
+    status=1
+    echo "失敗  固まった relay を起動し直さない"
+  else
+    echo "ok  固まった relay の起動し直し（$((SECONDS - since)) 秒）"
+    check second || status=1
+  fi
 fi
 # 返答を送り終えたあとの例外は、返答からは分からない。
 # grep -q は、見つけるとすぐに終わる。compose logs が書き込みに失敗し、pipefail で「無い」と扱われる。

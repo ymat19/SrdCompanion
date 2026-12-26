@@ -91,6 +91,8 @@ with httpx.Client(base_url="http://127.0.0.1:8001", timeout=APP_TIMEOUT_SEC) as 
         ok = chars and took < APP_TIMEOUT_SEC
         if name == "接続が途中で通らなくなった会話" and took < 3:
             ok, error = False, "接続が通らなくなっていないので、確認できていない"
+        if name == "接続が途中で通らなくなった会話" and took > 12:
+            ok, error = False, "2 本目が遅い"
         if name in REGISTERED:
             path, key = REGISTERED[name]
             registered = client.get(path).json()
