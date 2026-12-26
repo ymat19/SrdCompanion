@@ -299,6 +299,8 @@ SAID_TIME = re.compile(rf"(?:({SAID_DAY})[のは、]?\s*)?(?:({SAID_PART})の?\s
 SAID_DAY_ALONE = re.compile(rf"{SAID_DAY}|来週|週末")
 # 「昼寝」「夜ごはん」「夜更かし」は、時間帯ではない。
 SAID_PART_ALONE = re.compile(rf"(?:{SAID_PART}|午前|早朝|明け方)(?!寝|休み|ご|食|更|間)")
+SAID_FROM_NOW = re.compile(rf"(?:今日は?|今夜は?|今から|いまから|これから|[、\s])*{SAID_TIME.pattern}")
+SAID_LATER = re.compile("[ただ]ら|[のた](?:あと|後)|次第")
 # 頼みとは別の節で言う、用事の日か時間帯。
 SAID_ERRAND_WHEN = re.compile(rf"(?!今日|今夜)(?:{SAID_DAY_ALONE.pattern})|{SAID_PART_ALONE.pattern}")
 # 理由と文の切れ目。
@@ -581,7 +583,13 @@ def checked_note() -> str:
     note = computed_note()
     if not note or "発言の時刻を計算" in note and SAID_WAKE_AT.search(heard):
         return listed_note()
-    if not re.search(r"の \d\d:\d\d", note) or not left_out(heard, clause, note):
+    if not re.search(r"の \d\d:\d\d", note):
+        return note
+    # 「夜ご飯のあと、10 時まで」と「仕事が終わったら、9 時まで」は、いまからではない。始まりの言い方は数えきれないので、時刻の前に何も無い
+    # ときだけ、いまからとみなす。
+    if "quiet_from は省く" in note and (not SAID_FROM_NOW.match(clause) or SAID_LATER.search(heard)):
+        return listed_note()
+    if not left_out(heard, clause, note):
         return note
     joined = joined_note(heard, clause, now)
     return joined if joined and not left_out(heard, clause, joined) else listed_note()
