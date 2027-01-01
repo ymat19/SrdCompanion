@@ -73,7 +73,9 @@ docker exec backend-api-1 python -c "import sqlite3; print(sqlite3.connect('/dat
 
 /synthesize は、AIAvatarKit の SynthesizeRequest の定義どおり、text、language、style_info を受け取る。アプリは、返答の [face:名前] を `{"styled_text": "[face:Joy]"}` の形式で style_info に設定する。server.py の aniwaffle_synthesizer は、AIAvatarKit の create_instant_synthesizer で、Aniwaffle の `POST /v1/tts` を `"realtime": true` を付けて呼び出す（選んだ理由は「realtime の料金と採否」）。応答は 48 kHz の 16 bit モノラルの PCM なので、AIAvatarKit の `AudioConverter.pcm_to_wave` で WAV ヘッダーを付けて返す。文には感情タグを付ける。parse_style で style_mapper（`[face:Joy]` → happy、`[face:Sorrow]` → sad、`[face:Angry]` → angry）を参照し、文を `<happy>…</happy>` のように、閉じタグまで付けて囲む（Aniwaffle は、閉じていないタグを 400 で拒否する）。次の 2 つの場合は、タグなしで合成する。1 つは、style_info が無い要求である（ビルド 349 以前。style_info を送るのは、e07ecd6 を含む最初のビルド 350 からである）。もう 1 つは、対応表に無い名前である（Neutral、Fun、今後追加する表情）。
 
-合成のたびに、`Aniwaffle input: <happy>…</happy>`（タグが無ければ `untagged`）を DEBUG レベルで出力する（logging.json で、server のロガーだけを DEBUG まで出力する設定にしている）。会話の文は出力しない。Sentry の LoggingIntegration は、INFO 以上だけを Sentry のログとブレッドクラムにする。そのため、この行は Sentry に送信されない。server のロガーの ERROR と、合成時の例外（Aniwaffle に接続できない、など）は、従来どおり Sentry に送信される。
+server.py の make_request が、文ごとにモデルを選ぶ。感情タグを付ける文は Waffle Mono（`waffle:0.1-preview`）、タグなしで合成する文は Waffle Flash（`waffle:0.1-flash-preview`）で合成する（選んだ理由は「Mono と Flash の使い分け」）。
+
+合成のたびに、`Aniwaffle input: <happy>…</happy> model=waffle:0.1-preview`（タグが無ければ `untagged model=waffle:0.1-flash-preview`）を DEBUG レベルで出力する（logging.json で、server のロガーだけを DEBUG まで出力する設定にしている）。会話の文は出力しない。Sentry の LoggingIntegration は、INFO 以上だけを Sentry のログとブレッドクラムにする。そのため、この行は Sentry に送信されない。server のロガーの ERROR と、合成時の例外（Aniwaffle に接続できない、など）は、従来どおり Sentry に送信される。
 
 合成が成功するたびに、`Aniwaffle cost: usd=0.000462 billed_ms=4160` を INFO レベルで出力する。値は、Aniwaffle の応答のヘッダー X-Cost-Usd（その合成の料金、米ドル）と X-Billed-Audio-Ms（課金の対象になった音声の長さ、ミリ秒）で、ヘッダーが無ければ `None` になる。Aniwaffle にはアカウント全体の残高や利用量を返す API が無いため（2027-01-02 に [openapi.json](https://aniwaffle.com/openapi.json) 1.16.0 で確認）、消費の増加は、この行を合計して調べる。コンテナのログはデプロイで消えるので、Sentry に残す。会話の文は含まない。直近の行は、次のコマンドで読む。このコマンドは、行が欠けても成功で終わるので、合計には使わない。合計するときは、[device-health.py](../.github/scripts/ios/device-health.py) の fetch と同じく、Sentry の events API で期間を固定して全部の行を読む。
 
@@ -886,6 +888,36 @@ WebSocket では、最初のチャンクを、文の長さによらず 0.4〜0.6
 | 長めの文 | /v1/tts、realtime あり | 0.847 秒、0.872 秒 | 1.045 秒、1.693 秒 | $0.000773 |
 
 同じ組どうしの差（全部を受信するまで、realtime から OpenAI 互換を引いた値）の中央値は、短い文で +0.013 秒、長めの文で −0.123 秒だった。8 組では、長めの文が速くなったとは断定できない。Aniwaffle が混雑している時間帯の効果は、測定していない。
+
+#### Mono と Flash の使い分け
+
+2027-01-02 に、オーナーが選択肢「感情タグの文だけMono」を選んだ（プロジェクト ELF にあるスレッド「FlashとMonoの使い分けを設計」）。感情タグを付ける文は Mono、タグなしの文は Flash で合成する。それまでは、すべての文を Mono で合成していた。
+
+選ぶ前に、会話の 4 場面、16 文を、本番と同じ呼び方（`/v1/tts`、realtime、48 kHz、Nagi、感情タグ）で、Mono と Flash の両方で 1 回ずつ合成した。クレジットの単価は、Aniwaffle の料金のページ（2027-01-02）で、Mono が 1 分 1,000 クレジット、Flash が 1 分 500 クレジットである。
+
+| 項目 | Mono | Flash | 分かったこと |
+|---|---|---|---|
+| 全部を受信するまで（16 文の中央値） | 0.73 秒 | 0.71 秒 | 差は無い。どちらも、16 回中 2 回が 1.4 秒を超えた |
+| 課金の対象になった音声の長さ（16 文の合計） | 51.88 秒 | 56.84 秒 | Flash が 9.6% 長い |
+| 前後の無音を除いた長さ（合計） | 43.62 秒 | 43.42 秒 | 話す速さは同じである |
+| 文末の無音（平均） | 0.50 秒 | 0.79 秒 | Flash の音声が長い理由は、文末の無音である |
+| F0 の中央値（タグなしの 8 文で平均） | 26.2 半音 | 25.2 半音 | Flash が約 1 半音低い（基準 55 Hz）。happy のタグによる上昇は、Mono が約 4.5 半音、Flash が約 3.6 半音だった |
+| 有声区間の RMS（Mono との差を 16 文で平均） | — | +0.8 dB | Flash が少し大きい。Mono どうしでも、文によって最大 2.2 dB の差がある |
+| 同じ文字数の文のクレジット | 1 | 0.55 | 単価が半分で、課金の対象になる音声が 9.6% 長い |
+
+本番の返答（2026-12-13〜2027-01-02、約 5 万 3 千文字）を、いまの対応表で分けると、感情タグを付ける文が 45%、自発的な発話（request_text が `$` で始まる）が 38%、返答の 1 文目が 26% だった。比べた使い分けと、その期間の文字数から換算した月のクレジットを示す。
+
+| 使い分け | 月のクレジット | モデルが替わる箇所 | 採否 |
+|---|---|---|---|
+| すべて Mono | 約 29 万 | 無い | 変更前。Starter（月 36 万クレジット）の上限に近い |
+| 感情タグを付ける文は Mono、ほかは Flash | 約 22 万 | 感情タグが替わる文の境目 | 採用。モデルが替わる箇所は、タグで声色が変わる箇所と重なる。server.py の変更だけで済む |
+| 自発的な発話は Flash、会話の返答は Mono | 約 24 万 | 返答の途中では替わらない | 次点。/synthesize は場面を知らないので、アプリが style_info で場面を送る変更が要る |
+| 返答の 1 文目は Mono、2 文目以降は Flash | 約 19 万 | 毎回、1 文目と 2 文目の間 | 不採用。合成の速さに差が無く、1 文目だけを Mono にする理由が無い |
+| すべて Flash | 約 16 万 | 無い | 不採用。文の間が約 0.3 秒ずつ長くなる |
+
+声がつながって聞こえるかは、数値（F0、RMS）でしか確認していない。Claude は音声を聴いていない。切り替え方ごとにつなげた音声は、Artifact「凪の声 MonoとFlashの使い分けの聴き比べ」にして、同じスレッドに添付した。計測は 1 文につき 1 回ずつで、Aniwaffle が混雑している時間帯の速さは測定していない。
+
+計測した声は Nagi だけである。ほかの声は、Flash が要求を受け付けることだけを確認した。2027-01-02 に、server.py の VOICE_IDS の 11 人それぞれで、タグなしの短い文を本物の Aniwaffle の Flash（`/v1/tts`、realtime、48 kHz）に 1 回ずつ送信し、11 回とも 200 と音声が返った。Nagi 以外の声で、Mono と Flash の声がつながって聞こえるかは確認していない。
 
 ## ローカルで確認する手順
 

@@ -173,10 +173,10 @@ class Stub(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         if self.path == "/v1/tts":
-            # realtime を指定していない要求は断る。要求の文を、PCM の代わりに返す。
+            # realtime を指定していない要求は断る。要求のモデルと文を、PCM の代わりに返す。
             if body.get("realtime") is not True:
                 return self.send(400, "application/json", b"{}")
-            return self.send(200, "audio/pcm", body["text"].encode(), {"X-Cost-Usd": "0.000462", "X-Billed-Audio-Ms": "4160"})
+            return self.send(200, "audio/pcm", f"{body['model']}|{body['text']}".encode(), {"X-Cost-Usd": "0.000462", "X-Billed-Audio-Ms": "4160"})
         if not self.path.startswith("/v1/messages?") or not body.get("stream"):
             return self.send(404, "application/json", b"{}")
         if stall(body["messages"], self.requests > 1):
@@ -447,9 +447,11 @@ async def screens():
 
 
 async def speaks():
-    voice = (await call("POST", "/synthesize", {"text": "確認", "language": "ja-JP", "style_info": {"styled_text": "[face:Joy]"}})).content
-    if not voice.startswith(b"RIFF") or not voice.endswith("<happy>確認</happy>".encode()):
-        raise RuntimeError("音声が返らない")
+    # 感情タグを付ける文は Mono、付けない文（対応表に無い表情と、表情なし）は Flash で合成する。
+    for style, expected in [({"styled_text": "[face:Joy]"}, "waffle:0.1-preview|<happy>確認</happy>"), ({"styled_text": "[face:Neutral]"}, "waffle:0.1-flash-preview|確認"), ({"voice": "builtin_voice_053"}, "waffle:0.1-flash-preview|確認"), (None, "waffle:0.1-flash-preview|確認")]:
+        voice = (await call("POST", "/synthesize", {"text": "確認", "language": "ja-JP", **({"style_info": style} if style else {})})).content
+        if not voice.startswith(b"RIFF") or not voice.endswith(expected.encode()):
+            raise RuntimeError(f"音声が返らないか、モデルか感情タグが違う: {style}")
 
 
 async def compacts():
