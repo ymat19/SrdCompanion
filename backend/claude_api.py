@@ -119,7 +119,12 @@ def already_said(body: bytes) -> str:
 
 
 def repeats(text: str, said: str) -> bool:
-    """text が、said の中のどれかの文の始めからと同じか。"""
+    """text が、said の中のどれかの文の始めからと同じか。
+
+    「豆を焙煎して」を「種を焙煎して」に替えただけの文は除かない（2027-01-01 に、本物の Claude で 53 件中 1 件）。似た文を除くと、「朝の 7 時に
+    登録したよ」のあとの「朝の 8 時に登録したよ」のような、話すべき文も消える。システムプロンプトで次の文から始めるよう指示しても、
+    言い直しは減らず、「二文目からいくね」と話し、ふだんの返答の表情も変わった（40 件ずつの比較）。
+    """
     return any(said[start:].lstrip().startswith(text) for start in (0, *(end.end() for end in SENTENCE_END.finditer(said))))
 
 
@@ -137,6 +142,7 @@ async def events(response: httpx.Response, said: str = ""):
     speaking = None  # まだ閉じていない、文の content block の index。Claude Code に文を渡すまでは None。
     waiting, last = "", {}  # まだ渡していない文と、それを含む最後のイベント
     repeated = ""  # 渡さなかった、話し終えた文
+    begun = ""  # 話し終えた文と同じだが、まだ文の終わりまで届いていない分
 
     def delta(text: str) -> bytes:
         event = {**last, "delta": {**last["delta"], "text": text}}
@@ -155,8 +161,10 @@ async def events(response: httpx.Response, said: str = ""):
                         text, waiting = waiting[:end], waiting[end:]
                         if said and not text.strip():
                             continue
+                        # 長い文は途中で渡すので、前半だけで決めると、後半だけを話す。文の終わりまで同じか、違う所が出るまで待つ。
+                        text, begun = begun + text, ""
                         if bare(text) and said and repeats(bare(text), said):
-                            repeated = text
+                            repeated, begun = text, "" if SENTENCE_END.search(text) else text
                             continue
                         said = repeated = ""
                         yield delta(text)
@@ -164,7 +172,7 @@ async def events(response: httpx.Response, said: str = ""):
                     continue
                 if data.get("type") == "content_block_stop" and repeated:
                     # 同じ文だけで終わった。空の文は、次の要求で Claude の API に断られるので、渡しておく。
-                    waiting, repeated = waiting or repeated, ""
+                    waiting, repeated, begun = begun + waiting or repeated, "", ""
                 if waiting and data.get("type") not in ("ping", "error"):
                     yield delta(waiting)
                     waiting = ""
