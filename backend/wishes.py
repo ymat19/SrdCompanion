@@ -636,6 +636,22 @@ SAID_SAME = re.compile(rf"(?:({SAID_CLOCK})から)?((?:{SAID_PART}の?)?{SAID_CL
                        r"(?:[ねよなー〜]|です|します|いたします|ください|(?:お願い|おねがい)|できる|できます|か)*[。！!？?\s]*(?:おやすみ(?:なさい)?|じゃあね|またね)?[。！!？?\s]*\Z", re.S)
 
 
+# 「10 時まで話しかけていいよ」。
+SAID_ALLOWED = re.compile(rf"((?:{SAID_PART}の?)?{SAID_CLOCK})まで(?:は|なら|に)?[、\s]*(?:話し|話しかけ|はなしかけ|声.?かけ)て")
+
+
+def allowed_note(heard: str, now: datetime) -> str:
+    """静かにしている途中で、話してよい時間を言われたときに添える、いまの登録を中断する書き方。
+
+    何も添えないと、「10 時までは話しかけるね」と答えるのに、登録が残るので話さない（2027-01-02 の再生で 4 件中 4 件）。
+    """
+    if not (found := SAID_ALLOWED.search(heard)) or not only_tale(heard) or not active(current(now), now):
+        return ""
+    until = meant(found[1], now, now)
+    return (f"いまは {now:%H:%M}。静かにする登録の途中なので、このままでは自分から話せない。{read(until, now)} まで話してよいと言われたので、返事の前に、quiet に resume、"
+            f"quiet_until に {until.strftime(FORMAT)} と書いて登録する。そのあとは、いまの登録に戻る。")
+
+
 def said_same(heard: str) -> re.Match | None:
     found = SAID_SAME.search(heard)
     if not found or found[3] == "今日" or not SAID_THANKS.search(heard):
@@ -1093,7 +1109,7 @@ def checked_note() -> str:
     足していない言い方で同じ誤りが残る（2026-12-26 の 7 回のレビュー）。
     """
     heard, now = heard_plainly(), datetime.now(JST)
-    if note := same_note(heard, now):
+    if note := allowed_note(heard, now) or same_note(heard, now):
         return note
     # お礼や質問 43 種を 4 回ずつ話すと、時刻を並べる文では 26 件、この文では 17 件を、頼みとして登録した。何も添えないと 18 件で、話し始めが
     # この文より遅い（2026-12-27 の再生）。
@@ -1389,16 +1405,18 @@ def add_quiet(data: dict, args: dict, now: datetime) -> None:
     data["talk_until"] = None
 
 
-def resume(data: dict, now: datetime) -> None:
-    """いま静かにしている期間を終える。毎日の時間帯は 1 回だけ飛ばす。いま静かにしていなければ、「今夜は話していいよ」のように、次の回のことである。"""
+def resume(data: dict, now: datetime, until: datetime | None = None) -> None:
+    """いま静かにしている期間を終える。until があれば、その時刻まで中断する。毎日の時間帯は 1 回だけ飛ばす。いま静かにしていなければ、「今夜は話していいよ」のように、次の回のことである。"""
     at = now.strftime(FORMAT)
     quiet = active(data, now)
-    data["periods"] = [p for p in data["periods"] if p["from"] > at]
+    back = until.strftime(FORMAT) if until else None
+    data["periods"] = [p if p["from"] > at else {**p, "from": back} for p in data["periods"] if p["from"] > at or back and p["until"] > back]
     for window in data["daily"]:
         if window in quiet or not quiet:
             hour, minute = map(int, window["until"].split(":"))
             end = now.replace(hour=hour, minute=minute)
-            data["talk_until"] = max(data["talk_until"] or "", (end if end > now else end + timedelta(days=1)).strftime(FORMAT))
+            end = end if end > now else end + timedelta(days=1)
+            data["talk_until"] = max(data["talk_until"] or "", min(end, until or end).strftime(FORMAT))
 
 
 def change(args: dict) -> dict:
@@ -1411,7 +1429,8 @@ def change(args: dict) -> dict:
         if quiet == "on":
             add_quiet(data, args, now)
         elif quiet == "resume":
-            resume(data, now)
+            until = args.get("quiet_until")
+            resume(data, now, (exactly(until) or meant(until, now, now)) if until else None)
         elif quiet == "cancel_daily":
             # 1 つだけやめるときに、全部を消して残りを登録し直すと、「夜の分も消えてしまったから、入れ直した」と話す。
             at = meant(args["quiet_from"], now, now).strftime(TIME_FORMAT) if args.get("quiet_from") else None
@@ -1457,7 +1476,7 @@ async def self_talk_set(args: dict) -> dict:
         # お礼に添える文を変えても、20 件中 18 件を登録し、話し始めも遅れた（2026-12-27 の再生）。登録を断ると、お礼に似た頼みを落とす。1 回目だけ
         # 聞き返し、頼みだと考えた Claude の 2 回目は登録する。
         period = {key: value for key, value in args.items() if key.startswith("quiet") or key in ("daily", "no_greeting")}
-        if (args.get("quiet") == "on" or args.get("quiet_until") or args.get("quiet_minutes")) and doubtful():
+        if args.get("quiet") in (None, "on") and (args.get("quiet") or args.get("quiet_until") or args.get("quiet_minutes")) and doubtful():
             if doubted[0] is not said:
                 doubted = said, []
             # 2 つの登録を同時に呼ばれたら、どちらも保留する。
