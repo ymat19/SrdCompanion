@@ -4,9 +4,16 @@
 x-backend: &backend
   image: ghcr.io/ymat19/srdcompanion-backend:${BACKEND_TAG:-latest}
   restart: unless-stopped
+  init: true
   # 既定の json-file はログをローテーションせず、ホストのディスクを埋めていく。local は 20MB×5 でローテーションする。
   logging:
     driver: local
+
+# 固まったプロセスを終了させ、restart で起動し直す（healthcheck.py）。固まってから 20〜30 秒、起動の途中なら 60〜70 秒で終了させる。
+x-healthcheck: &healthcheck
+  interval: 10s
+  timeout: 90s
+  retries: 1
 
 services:
   api:
@@ -18,6 +25,10 @@ services:
       RELAY_URL: http://relay:8001
       DB_PATH: /data/aiavatar.db
       LLM_MODEL: &llm_model sonnet
+    # /health は relay に問い合わせる。relay が固まったときに api まで終了させないよう、api だけで応答するパスを読む。
+    healthcheck:
+      <<: *healthcheck
+      test: [CMD, python, healthcheck.py, "http://127.0.0.1:8000/openapi.json", "${HEALTHCHECK_SEC:-10}"]
     env_file:
       - path: ${SECRETS_DIR:?}/api.env
         format: raw
@@ -47,13 +58,9 @@ services:
     # 再送と接続のやり直しの間隔は、失敗のたびに 2 倍になる。途切れが終わったら、1 秒以内に送れるようにする（Linux 6.15 から）。
     sysctls:
       net.ipv4.tcp_rto_max_ms: 1000
-    # 固まった relay を終了させ、restart で起動し直す（healthcheck.py）。固まってから 20〜30 秒で終了させる。
-    init: true
     healthcheck:
-      test: [CMD, python, healthcheck.py, "${HEALTHCHECK_SEC:-10}"]
-      interval: 10s
-      timeout: 25s
-      retries: 1
+      <<: *healthcheck
+      test: [CMD, python, healthcheck.py, "http://127.0.0.1:8001/health", "${HEALTHCHECK_SEC:-10}"]
     env_file:
       - path: ${SECRETS_DIR:?}/relay.env
         format: raw
