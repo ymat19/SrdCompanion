@@ -16,10 +16,13 @@ namespace SrdCompanion
         [SerializeField] Material[] fades;
         [SerializeField] bool isWall;
 
+        const int StageQueueOffset = 100;
+
         Material[] instances;
         float alpha = 1f;
         float presence = 1f;
         float stageLevel;
+        bool uncovered;
         float shown = 1f;
 
         // 出し入れの間、アバターより先に描くか（RoomFaces.SetBedPresence）。カメラを遮るときは、アバターの手前に重ねるので使わない。
@@ -27,6 +30,8 @@ namespace SrdCompanion
 
         public bool IsWall => isWall;
         public float Alpha => alpha;
+        // いま、半透明の材質に替えているか、描いていない。
+        public bool Translucent => shown < 1f;
         public Bounds Bounds => target.bounds;
 
         public void Setup(Renderer renderer, Material[] original, Material[] fade, bool wall)
@@ -50,10 +55,10 @@ namespace SrdCompanion
         }
 
         // 踊る間の舞台の不透明度（DanceStage）。舞台は、元の材質の家具には上から重なる（StageCover.shader）が、半透明に替えた家具は舞台のあとに描くので、
-        // 半透明の間だけ、舞台が現れるにつれて薄くする。
-        public void SetStageLevel(float value)
+        // 半透明の間だけ、舞台が現れるにつれて薄くする。fade が true の間は、元の材質の家具も半透明に替えて薄くする。
+        public void SetStageLevel(float value, bool fade)
         {
-            stageLevel = Mathf.Clamp01(value);
+            (stageLevel, uncovered) = (Mathf.Clamp01(value), fade);
             Show();
         }
 
@@ -61,7 +66,7 @@ namespace SrdCompanion
         void Show()
         {
             var a = alpha * presence;
-            if (a < 1f) a *= 1f - stageLevel;
+            if (a < 1f || uncovered) a *= 1f - stageLevel;
             if (Mathf.Approximately(a, shown) && target.enabled == (a > 0f)) return;
             shown = a;
             target.enabled = a > 0f;
@@ -75,12 +80,15 @@ namespace SrdCompanion
                 instances = new Material[fades.Length];
                 for (var i = 0; i < fades.Length; i++) instances[i] = new Material(fades[i]);
             }
+            // 家具はデプスを書くので、舞台の光の筋より先に描くと、光の筋が家具の形に欠けて、家具が薄くなったあとも暗い破片が残る。舞台が出ている間は、
+            // ほかの半透明の物のあとに描く。
+            var transparent = (int)UnityEngine.Rendering.RenderQueue.Transparent + (stageLevel > 0f ? StageQueueOffset : 0);
             foreach (var material in instances)
             {
                 var color = material.color;
                 color.a = a;
                 material.color = color;
-                material.renderQueue = (int)(beforeAvatar ? UnityEngine.Rendering.RenderQueue.AlphaTest : UnityEngine.Rendering.RenderQueue.Transparent);
+                material.renderQueue = beforeAvatar ? (int)UnityEngine.Rendering.RenderQueue.AlphaTest : transparent;
             }
             target.sharedMaterials = instances;
         }

@@ -108,6 +108,8 @@ namespace SrdCompanion
                 if (on)
                 {
                     transform.SetPositionAndRotation(avatar.position, avatar.rotation);
+                    // 前の踊りを横か後ろから見終えると、壁は消えたままで終わる。
+                    if (!parts.activeSelf) wallLevel = 1f;
                     parts.SetActive(true);
                     wallShown = true;
                     SortBeams();
@@ -124,13 +126,6 @@ namespace SrdCompanion
             }
             parts.transform.localPosition = Vector3.down * (GroundSink * level);
             foreach (var room in rooms) (room.Sink, room.StageLevel) = (GroundSink * level, level);
-            // 家具は、舞台が覆い切るまで、元の材質のまま描く。enabled は、部屋の側が切り替えることがあるので使わない。
-            foreach (var renderer in covered)
-            {
-                renderer.forceRenderingOff = level >= 1f;
-                if (renderer.TryGetComponent<CabinFade>(out var fade)) fade.SetStageLevel(level);
-            }
-            foreach (var renderer in covers) renderer.enabled = level > 0f && level < 1f;
             // 後ろへ回した視点では、壁がアバターを隠す。
             // 左右の目のうち、壁に近い方で決める。ELF-MN1 用の画面では世界の寸法で左右に約 0.8 m 離れていて、真横からは、片方の目が先に壁の裏へ回る。
             var front = wall.transform.forward;
@@ -144,6 +139,16 @@ namespace SrdCompanion
             wallLevel = wallShown ? Mathf.Min(faded, Mathf.Clamp01(distance / WallNearFade)) : Mathf.Min(faded, wallLevel * Mathf.Clamp01(distance / wallDistance));
             wallDistance = Mathf.Max(distance, 0.001f);
             wallRenderer.forceRenderingOff = wallLevel <= 0f;
+            // 家具は、舞台が覆い切るまで、元の材質のまま描く。横か後ろから見て壁を消している間は、覆う物が無いので、CabinFade で薄くする。
+            // enabled は、部屋の側が切り替えることがあるので使わない。
+            foreach (var renderer in covered)
+            {
+                renderer.forceRenderingOff = level >= 1f;
+                if (renderer.TryGetComponent<CabinFade>(out var fade)) fade.SetStageLevel(level, wallLevel < 1f);
+            }
+            // 半透明に替えた家具では使わない。家具越しに映るアバターのデプスまで戻し、舞台の床と光の筋がアバターに重なるためである。
+            foreach (var renderer in covers)
+                renderer.enabled = level > 0f && level < 1f && !(renderer.transform.parent.TryGetComponent<CabinFade>(out var fade) && fade.Translucent);
             var emission = confetti.emission;
             emission.enabled = on && dance.Celebrating;
             for (var i = 0; i < glows.Length; i++)
