@@ -141,16 +141,18 @@ def rephrases(text: str, said: str) -> bool:
     ふだんの返答の表情も変わった（40 件ずつの比較）。
     """
     before, next_sentence = unsaid
-    if len(text) < 10 or len(next_sentence) < 3 or not said.endswith(before) or alike(next_sentence, text[:len(next_sentence)]) >= 0.6:
+    if len(text) < 10 or len(next_sentence) < 3 or not before or not said.endswith(before) or alike(next_sentence, text[:len(next_sentence)]) >= 0.6:
         return False
     whole = SENTENCE_END.search(text)
-    for sentence in SENTENCE_END.split(said):
+    *ended, unfinished = SENTENCE_END.split(said)
+    # 長い文の途中で切れたときは、最後まで届いた文を除くと、話していない残りも消える。
+    for sentence in ended if whole else [*ended, unfinished]:
         sentence = sentence.strip()
         other = text[:whole.start()] if whole else text
         if not whole:
             sentence = sentence[:len(text)]  # 長い文は、途中までで比べる（events）。
         if (sentence[:4] == other[:4] and NUMBER.findall(sentence) == NUMBER.findall(other)
-                and alike(sentence, other) >= 0.85):
+                and alike(sentence, other) >= 0.95):
             return True
     return False
 
