@@ -24,6 +24,9 @@ namespace SrdCompanion
         float stageLevel;
         float shown = 1f;
         bool solid = true;
+        // 踊る間の視点の向きと、家具を最後に薄くしたときの向き。
+        Vector3 view, occludedView;
+        const float SameViewDegrees = 10f;
 
         // 出し入れの間、アバターより先に描くか（RoomFaces.SetBedPresence）。カメラを遮るときは、アバターの手前に重ねるので使わない。
         bool beforeAvatar;
@@ -58,9 +61,9 @@ namespace SrdCompanion
 
         // 踊る間の舞台の不透明度（DanceStage）。舞台は、元の材質の家具には上から重なる（StageCover.shader）が、半透明に替えた家具は舞台のあとに描くので、
         // 半透明の間だけ、舞台が現れるにつれて薄くする。
-        public void SetStageLevel(float value)
+        public void SetStageLevel(float value, Vector3 viewDirection)
         {
-            stageLevel = Mathf.Clamp01(value);
+            (stageLevel, view) = (Mathf.Clamp01(value), viewDirection);
             Show();
         }
 
@@ -69,7 +72,11 @@ namespace SrdCompanion
         {
             var a = alpha * presence;
             // 舞台が現れる間と消える間は、材質を替えない。替えると、そのフレームで、画素を間引いた家具と半透明の家具が入れ替わる。
-            if (stageLevel <= 0f || stageLevel >= 1f) solid = a >= 1f;
+            // 家具がアバターを遮る視点でも、踊って動いている間は、遮らなくなって不透明度が 1 に戻る。踊り終えると、また薄くなるので、視点が変わるまで、
+            // 半透明の材質で消える。
+            if (a < 1f) occludedView = view;
+            if (stageLevel <= 0f) solid = a >= 1f;
+            else if (stageLevel >= 1f) solid = a >= 1f && (solid || Vector3.Angle(view, occludedView) > SameViewDegrees);
             Kept = solid ? a : 1f;
             if (!solid) a *= 1f - stageLevel;
             else if (a > 0f) a = 1f;
