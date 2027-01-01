@@ -920,6 +920,12 @@ def instead_of_claude(prompt: str, limited: bool, metadata: dict) -> str | None:
     return limits.sentence(polite) if metadata.get("limit_notice") else SILENCE
 
 
+def remember_instead(conversation: str, text: str) -> None:
+    """合図に代わりの文で答えたことを、次に会話へ伝える。合図の本文は会話に残るので、伝えないと、Claude がもう一度話すことがある。"""
+    asides.start(conversation)["text"] = text
+    asides.save()
+
+
 # 合図の要求で、話し始めないままこの秒数が過ぎたら、Claude を待たずに代わりの文を話す。Claude Code は、API の障害のときに約 3 分リトライするが、
 # アプリは 30 秒で打ち切るので、待つとリマインダーが届かない。
 FALLBACK_SEC = 15
@@ -1000,6 +1006,7 @@ async def answer(system: str, prompt: str, model: str, conversation: str | None 
                             continue
                         logger.warning("conversation: Claude does not respond; speaks without it")
                         # finally が、リトライしている Claude Code を interrupt して残す。
+                        remember_instead(conversation, instead_of_claude(prompt, False, metadata))
                         yield instead_of_claude(prompt, False, metadata)
                         return
                     session = getattr(message, "session_id", None) or session
@@ -1087,11 +1094,13 @@ async def answer(system: str, prompt: str, model: str, conversation: str | None 
                                 instead = instead_of_claude(prompt, limited, metadata or {}) if conversation else None
                                 if instead and (limited or not said):
                                     logger.warning("conversation: speaks without Claude (usage limit: %s)", limited)
-                                    if spoken_aside:
-                                        spoken_aside["text"] += instead
                                     # 返答は終わるが、completed にはしない。finally が、同じセッションを接続し直す。
                                     if running:
                                         mark(session, conversation)
+                                    if spoken_aside:
+                                        spoken_aside["text"] += instead
+                                    elif prompt.lstrip().startswith(SIGNAL_PREFIX):
+                                        remember_instead(conversation, instead)
                                     yield instead
                                     return
                             raise RuntimeError(

@@ -110,13 +110,23 @@ async def events(response: httpx.Response):
         now = time.monotonic()
         breaks[:] = [at for at in breaks if now - at < 30] + [now]
         if len(breaks) > CONTINUES:
-            # 閉じなければ、Claude Code は間隔を空けて、この続きの要求だけを送り直す。
-            logger.warning("claude: the response keeps breaking (%s)", broken or "ended early")
-            return
+            # 閉じずに接続ごと切れば、Claude Code は間隔を空けて、この続きの要求だけを送り直す。普通に終えると、送り直しは 1 回だけで、次は
+            # ストリーミングなしの要求に切り替え、relay がその返答を受け取れない。
+            raise httpx.RemoteProtocolError("the response keeps breaking")
         logger.warning("claude: the response broke in the middle of the text (%s); Claude Code continues it", broken or "ended early")
         yield f"event: content_block_stop\ndata: {json.dumps({'type': 'content_block_stop', 'index': speaking})}\n\n".encode()
     elif held:
         yield held
+
+
+class Stream(StreamingResponse):
+    """途中で切れたら、終わりを知らせずに接続を切る。例外のままにすると、想定内の途切れでも、uvicorn がスタックトレースを出す。"""
+
+    async def __call__(self, scope, receive, send) -> None:
+        try:
+            await super().__call__(scope, receive, send)
+        except httpx.TransportError as e:
+            logger.warning("claude: the response broke (%s); Claude Code sends the request again", e or type(e).__name__)
 
 
 @router.api_route(PREFIX + "/{path:path}", methods=["GET", "HEAD", "POST"])
@@ -171,6 +181,6 @@ async def forward(request: Request):
         finally:
             await asyncio.shield(response.aclose())
 
-    reply = StreamingResponse(stream(), response.status_code)
+    reply = Stream(stream(), response.status_code)
     reply.raw_headers = [(k.lower(), v) for k, v in response.headers.raw if k.lower() not in OWN_HEADERS]
     return reply

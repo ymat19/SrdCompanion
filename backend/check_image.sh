@@ -24,6 +24,7 @@ MARKS = ["合成の記憶", "おはよう。", "答えられなかった発言",
 cuts = [True] * 3
 state = "ok"  # limited なら利用上限、down なら障害
 compactions = 0
+breaking = 0  # これから、文の途中で切る要求の数
 slow = []  # <slow> の要求が届いた時刻
 stale = []  # <stale> の要求が、使い回された接続で届いたか
 # Claude Code に書かれているモデル名。本物の API に問い合わせずに、存在しないモデル名を見つける。要求の途中で読むと、ほかの応答が止まる。
@@ -145,9 +146,13 @@ class Stub(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path == "/slow":
             return self.send(200, "application/json", json.dumps(len(slow)).encode())
+        if self.path == "/compactions":
+            return self.send(200, "application/json", json.dumps(compactions).encode())
         if self.path.startswith("/state/"):
             global state
+            global breaking
             state = self.path.removeprefix("/state/")
+            breaking = 6 if state == "breaking" else 0
             return self.send(200, "application/json", b"{}")
         if self.path == "/v1/voices":
             return self.send(200, "application/json", b"[]")
@@ -170,12 +175,16 @@ class Stub(http.server.BaseHTTPRequestHandler):
             return self.refuse()
         if state == "down":
             return self.send(529, "application/json", b'{"type": "error", "error": {"type": "overloaded_error", "message": "down"}}')
-        global compactions
-        if "detailed summary" in str(body["messages"][-1]):
+        last = next(m["content"] for m in reversed(body["messages"]) if m["role"] == "user")
+        global compactions, breaking
+        if breaking:
+            breaking -= 1
+            return self.break_off(body["model"])
+        if "create a detailed summary" in str(last):
+            # 圧縮の要約の、1 本目だけを途中で切る。
             compactions += 1
             if compactions == 1:
                 return self.break_off(body["model"])
-        last = next(m["content"] for m in reversed(body["messages"]) if m["role"] == "user")
         if "<broken>" in ([last] if isinstance(last, str) else [b.get("text") for b in last]):
             return self.break_off(body["model"])
         status, block = reply(self.headers, body)
@@ -336,6 +345,15 @@ async def broken():
         raise RuntimeError("途切れる前の文が、最初に届かない")
 
 
+async def breaking():
+    # 続きの応答も続けて切れたら、間隔を空けて送り直し、最後まで話す。
+    async with httpx.AsyncClient() as client:
+        await client.get("http://searxng:8080/state/breaking")
+        await chat("途切れが続く。", ["途切れる前の文。", "確認の返答"])
+        if (await client.get("http://searxng:8080/compactions")).json() < 3:
+            raise RuntimeError("圧縮の途中の途切れを、確認できていない")
+
+
 async def limited():
     # 利用上限に達している間は、そのことと解ける時刻を話し、自分からは話さない。リマインダーなど、利用者が頼んだ合図は、Claude なしで話す。
     await chat('<call>mcp__reminders__reminder_add {"text": "上限の確認", "in_minutes": 10}</call>')
@@ -492,6 +510,7 @@ CHECKS = {
         ("自発的な発話のツールと期限", lambda: tools(True)),
         ("会話の圧縮", compacts),
         ("会話の途中で、Claude の応答が来ないとき", answered),
+        ("返答が、続けて途中で切れたとき", breaking),
         ("Claude の利用上限に達したとき", limited),
         ("Claude の障害の間のリマインダー", reminds),
         ("前の日の用意", age),

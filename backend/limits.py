@@ -57,8 +57,8 @@ def describe(at: datetime, now: datetime) -> str:
 def sentence(polite: bool = False) -> str:
     when = f"{describe(until, datetime.now(JST))}ごろ" if until and known else "しばらくしたら"
     if polite:
-        return f"[face:Sorrow]ごめんなさい。クロードの利用上限に達していて、いまはお返事ができません。{when}、またお話しできるようになります。"
-    return f"[face:Sorrow]ごめんね、クロードの利用上限に達していて、いまは返事ができないんだ。{when}、また話せるようになるよ。"
+        return f"[face:Sorrow]ごめんなさい。クロードの利用上限に達していて、いまは、お返事も、頼まれたこともできません。{when}、またお話しできるようになるので、そのときに、もう一度お願いします。"
+    return f"[face:Sorrow]ごめんね、クロードの利用上限に達していて、いまは返事も、頼まれたこともできないんだ。{when}、また話せるようになるから、そのときに、もう一度言ってね。"
 
 
 def note(transcript: Path | None) -> str:
@@ -76,4 +76,4 @@ def note(transcript: Path | None) -> str:
     if not limited:
         return ""
     return ("最後の発言より前に、Claude の利用上限に達していて答えられなかった発言や合図が残っている。もう過ぎた話なので、それらには答えず、"
-            "最後の発言にだけ答える。利用者がそのときのことに触れたら、それを踏まえて話す。")
+            "最後の発言にだけ答える。その中に、登録などの頼みごとがあれば、まだ何もしていないので、答えたあとに、いまも必要かを短く尋ねる。")
