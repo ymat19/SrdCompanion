@@ -77,7 +77,7 @@ server.py の make_request が、文ごとにモデルを選ぶ。感情タグ�
 
 合成のたびに、`Aniwaffle input: <happy>…</happy> model=waffle:0.1-preview`（タグが無ければ `untagged model=waffle:0.1-flash-preview`）を DEBUG レベルで出力する（logging.json で、server のロガーだけを DEBUG まで出力する設定にしている）。会話の文は出力しない。Sentry の LoggingIntegration は、INFO 以上だけを Sentry のログとブレッドクラムにする。そのため、この行は Sentry に送信されない。server のロガーの ERROR と、合成時の例外（Aniwaffle に接続できない、など）は、従来どおり Sentry に送信される。
 
-合成が成功するたびに、`Aniwaffle cost: usd=0.000462 billed_ms=4160` を INFO レベルで出力する。値は、Aniwaffle の応答のヘッダー X-Cost-Usd（その合成の料金、米ドル）と X-Billed-Audio-Ms（課金の対象になった音声の長さ、ミリ秒）で、ヘッダーが無ければ `None` になる。Aniwaffle にはアカウント全体の残高や利用量を返す API が無いため（2027-01-02 に [openapi.json](https://aniwaffle.com/openapi.json) 1.16.0 で確認）、消費の増加は、この行を合計して調べる。コンテナのログはデプロイで消えるので、Sentry に残す。会話の文は含まない。直近の行は、次のコマンドで読む。このコマンドは、行が欠けても成功で終わるので、合計には使わない。合計するときは、[device-health.py](../.github/scripts/ios/device-health.py) の fetch と同じく、Sentry の events API で期間を固定して全部の行を読む。
+合成が成功するたびに、`Aniwaffle cost: usd=0.000462 billed_ms=4160 model=waffle:0.1-preview` を INFO レベルで出力する。値は、Aniwaffle の応答のヘッダー X-Cost-Usd（その合成の料金、米ドル）と X-Billed-Audio-Ms（課金の対象になった音声の長さ、ミリ秒）で、ヘッダーが無ければ `None` になる。model は、要求に指定したモデルである。Aniwaffle にはアカウント全体の残高や利用量を返す API が無いため（2027-01-02 に [openapi.json](https://aniwaffle.com/openapi.json) 1.16.0 で確認）、消費の増加は、この行を合計して調べる。コンテナのログはデプロイで消えるので、Sentry に残す。会話の文は含まない。直近の行は、次のコマンドで読む。このコマンドは、行が欠けても成功で終わるので、合計には使わない。合計するときは、[device-health.py](../.github/scripts/ios/device-health.py) の fetch と同じく、Sentry の events API で期間を固定して全部の行を読む。
 
 ```sh
 mise exec -- sentry log list tmp-on/srdcompanion-backend --limit 50 -q '"Aniwaffle cost"'
