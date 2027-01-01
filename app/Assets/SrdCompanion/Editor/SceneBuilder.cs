@@ -231,6 +231,7 @@ namespace SrdCompanion.Editor
                 UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, bite.Setup);
             }
             UnityEventTools.AddPersistentListener(srdSwitch.DeviceModelUnreadable, screen.OnDeviceModelUnreadable);
+            UnityEventTools.AddPersistentListener(srdSwitch.LowResolutionChanged, screen.OnLowResolutionChanged);
             Set(new GameObject(nameof(DeviceHealth)).AddComponent<DeviceHealth>(),
                 ("buildInfo", settings.BuildInfo), ("manager", srdManager), ("listener", listener), ("screen", screen));
             Set(new GameObject(nameof(FrameRateLog)).AddComponent<FrameRateLog>(), ("activity", activity), ("fit", fit));
