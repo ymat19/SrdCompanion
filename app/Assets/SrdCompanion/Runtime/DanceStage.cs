@@ -103,7 +103,10 @@ namespace SrdCompanion
         // 舞台が覆い切ったら描かない。enabled は、部屋の側が切り替えることがあるので使わない。
         void CoverFurniture()
         {
-            var kept = Mathf.Lerp(1f - level, 1f, wallLevel);
+            // 壁が薄い間は、舞台を重ねた家具も、壁越しと、床と部屋の壁の隙間で見える。level が 1 になって描くのを止めるときに残っていると、急に消えるので、
+            // その前に、描く画素を 0 にする。
+            var kept = wallLevel >= 1f ? 1f : Mathf.Min(1f, (1f - level) / (1f - wallLevel));
+            var coveredRate = kept - (1f - wallLevel) * (1f - level);
             foreach (var renderer in covered)
             {
                 renderer.forceRenderingOff = level >= 1f;
@@ -114,7 +117,7 @@ namespace SrdCompanion
             foreach (var renderer in covers)
             {
                 var fade = renderer.transform.parent.GetComponent<CabinFade>();
-                SetKept(renderer, kept, wallLevel * (fade == null ? 1f : fade.Kept));
+                SetKept(renderer, kept, coveredRate * (fade == null ? 1f : fade.Kept));
                 // 半透明に替えた家具では使わない。家具越しに映るアバターのデプスまで戻し、舞台の床がアバターに重なるためである。
                 renderer.enabled = level > 0f && level < 1f && (fade == null || !fade.Translucent);
             }
