@@ -170,8 +170,11 @@ class Stub(http.server.BaseHTTPRequestHandler):
 
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-        if self.path == "/v1/audio/speech":
-            return self.send(200, "audio/wav", b"RIFF" + body["input"].encode())
+        if self.path == "/v1/tts":
+            # realtime を指定していない要求は断る。要求の文を、PCM の代わりに返す。
+            if body.get("realtime") is not True:
+                return self.send(400, "application/json", b"{}")
+            return self.send(200, "audio/pcm", body["text"].encode())
         if not self.path.startswith("/v1/messages?") or not body.get("stream"):
             return self.send(404, "application/json", b"{}")
         if stall(body["messages"], self.requests > 1):
@@ -443,7 +446,7 @@ async def screens():
 
 async def speaks():
     voice = (await call("POST", "/synthesize", {"text": "確認", "language": "ja-JP", "style_info": {"styled_text": "[face:Joy]"}})).content
-    if "確認".encode() not in voice:
+    if not voice.startswith(b"RIFF") or not voice.endswith("<happy>確認</happy>".encode()):
         raise RuntimeError("音声が返らない")
 
 
