@@ -139,7 +139,7 @@ proactive = Proactive(DB_PATH, coming_reminders, current_wishes)
 logger = logging.getLogger("server")
 
 
-# Aniwaffle の realtime（混雑時に優先して処理する。料金は通常の生成と同じ）は、OpenAI 互換の /v1/audio/speech では指定できず、
+# Aniwaffle の realtime（要求を優先して処理する。料金は通常の生成と同じ）は、OpenAI 互換の /v1/audio/speech では指定できず、
 # /v1/tts で指定する。AIAvatarKit に Aniwaffle のクラスは無いので、任意の HTTP の API を呼ぶ create_instant_synthesizer で呼ぶ。
 # これは 2xx 以外の応答で例外を出すので、/synthesize は Aniwaffle のエラーの本文を音声として返さない（SRDCOMPANION-APP-A）。
 def aniwaffle_synthesizer(voice: str) -> SpeechSynthesizer:

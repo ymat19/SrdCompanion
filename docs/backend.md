@@ -864,12 +864,22 @@ WebSocket では、最初のチャンクを、文の長さによらず 0.4〜0.6
 | 項目 | Aniwaffle の文書の記載 |
 |---|---|
 | 料金 | 「リアルタイム生成の料金は通常の生成と同じです」（[API リファレンス](https://aniwaffle.com/docs/ja/api-reference#billing)）。WebSocket も同じ |
+| 優先処理 | realtime の要求は、追加料金なしで先に処理される。混雑時は、同じ種類の要求の中で、プランの Pro、Creator、Starter、Free の順に優先される（[モデル](https://aniwaffle.com/docs/ja/models)） |
 | 優先度と料金 | 「Request realtime priority on any Waffle model at the standard rate.」（[openapi.json](https://aniwaffle.com/openapi.json) の realtime の説明） |
 | 指定できるエンドポイント | `/v1/tts`、`/v1/tts/jobs`、WebSocket の start。OpenAI 互換の `/v1/audio/speech` の要求には、realtime の項目が無い |
 
-料金が同じになったので、2027-01-02 に、オーナーの指示で realtime を使うことにした。OpenAI 互換の `/v1/audio/speech` では realtime を指定できないため、エンドポイントを `/v1/tts` に替えた。realtime は、混雑時に優先して処理する機能で、混雑していないときに速くするものではない。切り替える前に、2 つの呼び方を交互に測定した。
+料金が同じになったので、2027-01-02 に、オーナーの指示で realtime を使うことにした。OpenAI 互換の `/v1/audio/speech` では realtime を指定できないため、エンドポイントを `/v1/tts` に替えた。
 
-測定の結果は、次のとおりである。（記入中）
+切り替える前に、2 つの呼び方を本物の Aniwaffle で交互に測定した（2027-01-02 00:50〜00:51、8 組。Nagi、Waffle Mono、48 kHz）。遅くはならず、応答のヘッダー X-Cost-Usd の費用と、音声の長さは同じだった。
+
+| 文 | 呼び方 | 最初のデータまで（中央値、最大） | 全部を受信するまで（中央値、最大） | 費用 |
+|---|---|---|---|---|
+| 短い文（音声 4.16 秒） | OpenAI 互換 | 0.613 秒、0.646 秒 | 0.716 秒、0.813 秒 | $0.000462 |
+| 短い文 | /v1/tts、realtime あり | 0.617 秒、0.793 秒 | 0.703 秒、1.015 秒 | $0.000462 |
+| 長めの文（音声 6.96 秒） | OpenAI 互換 | 0.917 秒、1.345 秒 | 1.463 秒、2.185 秒 | $0.000773 |
+| 長めの文 | /v1/tts、realtime あり | 0.847 秒、0.872 秒 | 1.045 秒、1.693 秒 | $0.000773 |
+
+同じ組どうしの差（全部を受信するまで、realtime から OpenAI 互換を引いた値）の中央値は、短い文で +0.013 秒、長めの文で −0.123 秒だった。8 組では、長めの文が速くなったとは断定できない。Aniwaffle が混雑している時間帯の効果は、測定していない。
 
 ## ローカルで確認する手順
 
