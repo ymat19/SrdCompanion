@@ -1510,6 +1510,13 @@ def post_reminder_fired(reminder_id: str, body: Fired) -> dict:
     return {"recorded": reminders.fired(reminder_id, body.due)}
 
 
+@app.post("/reminders/{reminder_id}/untold")
+def post_reminder_untold(reminder_id: str, body: Fired) -> dict:
+    if not reminders.untold(reminder_id, body.due):
+        raise HTTPException(404, "no such reminder")
+    return {"ok": True}
+
+
 @app.get("/wishes")
 def get_wishes() -> dict:
     return {**wishes.view(), "limited": limits.reached()}
