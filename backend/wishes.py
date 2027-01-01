@@ -443,7 +443,8 @@ def revision_note(word: str, now: datetime) -> str:
         return ""
     again = min(near, key=lambda at: (abs(at - until), -at.timestamp()))
     new = meant(word, now, now)
-    if start <= now and again == new:
+    # 中断した期間も、いま続いている期間と同じである。別の頼みの書き方も添えると、「わかった。」のあとに約 4 秒の間が空いた（2027-01-02 の再生）。
+    if (start <= now or last.get("paused")) and again == new:
         return ""
     if daily:
         how = f"daily を true、quiet_from を {written(start, day=False)}、quiet_until を {written(again, day=False)} にする。毎日 {start:%H:%M} から {again:%H:%M} まで登録される"
@@ -986,7 +987,8 @@ SAID_THEN_SLEEPS = re.compile(r"[、。\s]*(?:明日|あした|あす)(?!(?:(?!�
 def settled(spans: tuple[datetime, datetime, datetime, datetime]) -> tuple[str, datetime, datetime] | None:
     """either_span の期間のうち、発言から 1 つに決まるものと、その理由。"""
     heard = heard_plainly()
-    if reason := day_reason(heard):
+    # 「明日会議だから、2 時から 7 時まで」のように長い頼みは、寝る間のこともあるので、Claude に選ばせる。
+    if (reason := day_reason(heard)) and spans[1] - spans[0] < timedelta(hours=5):
         return f"「{reason}」", *spans[:2]
     return ("睡眠", *spans[2:]) if asks_quiet(heard) and SAID_THEN_SLEEPS.fullmatch(heard) else None
 
@@ -1001,10 +1003,10 @@ def register_at_once() -> str:
     if not accepts_at_once():
         return ""
     now = datetime.now(JST)
+    before = current(now)
     if not (spans := either_span(now)) or not (one := settled(spans)):
         return ""
     reason, start, until = one
-    before = current(now)
     # 同じ日にほかの登録があると、言い直しか、別の頼みかが決まらない。
     if any(p["from"][:10] == start.strftime(FORMAT)[:10] and p["from"] > now.strftime(FORMAT) for p in before["periods"]):
         return ""
@@ -1023,17 +1025,25 @@ def take_back() -> str:
 
     「…2 時から 4 時まで静かにして」のあと、3 秒以内に「って妻に言われたの」「やっぱりいいや」と続くと、AIAvatarKit か server.py が、前の発言とつないだ 1 つの要求にする。
     """
-    global at_once
-    if not at_once or said == at_once[0] or at_once[0].strip() not in said:
+    # 発言をつなぐときは、改行を挟む。「『…静かにして』って、さっき頼んだよね？」のような質問では、戻さない。
+    if not at_once or said == at_once[0] or f"{at_once[0].strip()}\n" not in said or not undo():
         return ""
+    return "前の要求で登録した静かにする期間は、発話の続きが届いたので、登録する前に戻した。続きまで読んで、いまも静かにする頼みなら、登録し直す。"
+
+
+def undo() -> bool:
+    """register_at_once の登録を元に戻す。そのあとに変わっていれば、戻さない。"""
+    global at_once
+    if not at_once:
+        return False
     _, before, after = at_once
     at_once = None
     with lock:
         data = load()
         if data["periods"] != after["periods"]:
-            return ""
+            return False
         save({**data, "periods": before["periods"], "talk_until": before["talk_until"]})
-    return "前の要求で登録した静かにする期間は、発話の続きが届いたので、登録する前に戻した。続きまで読んで、いまも静かにする頼みなら、登録し直す。"
+    return True
 
 
 def either_note(now: datetime) -> str:

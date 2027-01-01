@@ -1053,6 +1053,8 @@ async def answer(system: str, prompt: str, model: str, conversation: str | None 
                         logger.warning("conversation: Claude does not respond; speaks without it")
                         # finally が、リトライしている Claude Code を interrupt し、この合図を会話から外して接続し直す。
                         replaced = True
+                        if registered:
+                            wishes.undo()  # 代わりの返事は、頼まれたことはできないと話す。
                         remember_instead(conversation, instead_of_claude(prompt, False, metadata))
                         yield instead_of_claude(prompt, False, metadata)
                         return
@@ -1169,6 +1171,8 @@ async def answer(system: str, prompt: str, model: str, conversation: str | None 
                                     health["claude"] = f"usage limit until {limits.until:%Y-%m-%d %H:%M} JST"
                                 instead = instead_of_claude(prompt, limited, metadata or {}) if conversation else None
                                 if instead and (limited or not said):
+                                    if registered:
+                                        wishes.undo()
                                     logger.warning("conversation: speaks without Claude (usage limit: %s)", limited)
                                     # 返答は終わるが、completed にはしない。finally が、同じセッションを接続し直す。
                                     if running:
@@ -1190,6 +1194,8 @@ async def answer(system: str, prompt: str, model: str, conversation: str | None 
                 # resume したセッションが、最初の文の前に失敗したら、予備のプロセスで新しいセッションとして 1 回だけ
                 # 答え直す。答え直したセッションにタグを付けるので、list_sessions（新しい順）で次から先に見つかる。
                 if not retry or answered or (running and running.handed):
+                    if registered and not said and not running.handed:
+                        wishes.undo()  # 返事をしないまま、登録だけを残さない。
                     raise
                 logger.exception("conversation: the resumed session failed; answers with a new session")
                 retry, session, finished = False, None, False
