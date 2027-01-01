@@ -17,13 +17,11 @@ namespace SrdCompanion
         [SerializeField] bool isWall;
 
         const int StageQueueOffset = 100;
-        static readonly int ZWrite = Shader.PropertyToID("_ZWrite");
 
         Material[] instances;
         float alpha = 1f;
         float presence = 1f;
         float stageLevel;
-        bool uncovered;
         float shown = 1f;
 
         // 出し入れの間、アバターより先に描くか（RoomFaces.SetBedPresence）。カメラを遮るときは、アバターの手前に重ねるので使わない。
@@ -56,10 +54,10 @@ namespace SrdCompanion
         }
 
         // 踊る間の舞台の不透明度（DanceStage）。舞台は、元の材質の家具には上から重なる（StageCover.shader）が、半透明に替えた家具は舞台のあとに描くので、
-        // 半透明の間だけ、舞台が現れるにつれて薄くする。fade が true の間は、元の材質の家具も半透明に替えて薄くする。
-        public void SetStageLevel(float value, bool fade)
+        // 半透明の間だけ、舞台が現れるにつれて薄くする。
+        public void SetStageLevel(float value)
         {
-            (stageLevel, uncovered) = (Mathf.Clamp01(value), fade);
+            stageLevel = Mathf.Clamp01(value);
             Show();
         }
 
@@ -67,7 +65,7 @@ namespace SrdCompanion
         void Show()
         {
             var a = alpha * presence;
-            if (a < 1f || uncovered) a *= 1f - stageLevel;
+            if (a < 1f) a *= 1f - stageLevel;
             if (Mathf.Approximately(a, shown) && target.enabled == (a > 0f)) return;
             shown = a;
             target.enabled = a > 0f;
@@ -84,12 +82,8 @@ namespace SrdCompanion
             // 家具はデプスを書くので、舞台の光の筋より先に描くと、光の筋が家具の形に欠けて、家具が薄くなったあとも暗い破片が残る。舞台が出ている間は、
             // ほかの半透明の物のあとに描く。
             var transparent = (int)UnityEngine.Rendering.RenderQueue.Transparent + (stageLevel > 0f ? StageQueueOffset : 0);
-            for (var i = 0; i < instances.Length; i++)
+            foreach (var material in instances)
             {
-                var material = instances[i];
-                // 壁に掛けた物の半透明の材質は、デプスを書かない。舞台が出ている間は、不透明に近いまま半透明に替えるので、書かないと、棚の内側の面と、
-                // 後ろの家具が手前に描かれる。
-                material.SetFloat(ZWrite, stageLevel > 0f ? 1f : fades[i].GetFloat(ZWrite));
                 var color = material.color;
                 color.a = a;
                 material.color = color;

@@ -1,0 +1,27 @@
+#ifndef SRDCOMPANION_STAGE_DITHER_INCLUDED
+#define SRDCOMPANION_STAGE_DITHER_INCLUDED
+
+// 舞台が現れる間と消える間に、家具を画素ごとに間引いて薄くする（DanceStage）。半透明の材質で薄くすると、家具が影を受けなくなり、替えた
+// フレームで明るさが変わる。Unity の UNITY_APPLY_DITHER_CROSSFADE を使わないのは、unity_LODFade を LODGroup が決めるので、スクリプトから不透明度を
+// 渡せず、段階も 16 しか無いためである。模様は Jorge Jimenez の Interleaved Gradient Noise（SIGGRAPH 2014）。
+
+// 描く画素の割合（0〜1）と、そのうち、舞台を重ねる画素の割合（0〜1）。
+float _StageKept;
+float _StageCovered;
+
+float StageNoise(float2 pixel)
+{
+    return frac(52.9829189 * frac(dot(floor(pixel), float2(0.06711056, 0.00583715)))) * 0.998 + 0.001;
+}
+
+void ClipStageKept(float2 pixel)
+{
+    clip(_StageKept - StageNoise(pixel));
+}
+
+void ClipStageCovered(float2 pixel)
+{
+    clip(_StageCovered - StageNoise(pixel.yx + float2(47, 17)));
+}
+
+#endif

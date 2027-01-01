@@ -492,10 +492,10 @@ namespace SrdCompanion
             LightShade();
         }
 
-        // 窓の外の空。index は TimeOfDayLight.skies の番号。
-        public void SetSky(int index)
+        // 窓の外の空。index と next は TimeOfDayLight.skies の番号で、blend は next を混ぜる割合。
+        public void SetSky(int index, int next, float blend)
         {
-            foreach (var i in interiors) i.SetSky(index);
+            foreach (var i in interiors) i.SetSky(index, next, blend);
         }
 
         // TimeOfDayLight.skies の数。

@@ -1,5 +1,5 @@
 // Unity の Standard シェーダーと同じ描き方で、箱の手前の面より手前だけを描かない（SceneBuilder.ClipAtFront）。Standard のプロパティと
-// パスの設定は変えず、フラグメントの関数の前に clip を足す。Standard には任意の平面で切る設定が無く、SRD プラグインの Spatial Clipping は、
+// パスの設定は変えず、フラグメントの関数の前に clip を足す。踊る間の舞台が覆う家具は、端末の画面の部屋でも、StageDither のために使う。Standard には任意の平面で切る設定が無く、SRD プラグインの Spatial Clipping は、
 // カメラの射影で切るので、アバターも切れる。
 Shader "SrdCompanion/RoomStandard"
 {
@@ -32,6 +32,7 @@ Shader "SrdCompanion/RoomStandard"
         [HideInInspector] _SrcBlend("__src", Float) = 1.0
         [HideInInspector] _DstBlend("__dst", Float) = 0.0
         [HideInInspector] _ZWrite("__zw", Float) = 1.0
+        [HideInInspector] _StageKept("__kept", Float) = 1.0
     }
 
     // UnityStandardCoreForward.cginc を使わないのは、Graphics Tier の Tier 1 で定義される UNITY_NO_FULL_STANDARD_SHADER のときに、
@@ -70,10 +71,12 @@ Shader "SrdCompanion/RoomStandard"
             #pragma fragment Fragment
             #include "UnityStandardCore.cginc"
             #include "RoomFront.cginc"
+            #include "StageDither.cginc"
 
             half4 Fragment(VertexOutputForwardBase i) : SV_Target
             {
                 ClipAtRoomFront(IN_WORLDPOS(i));
+                ClipStageKept(i.pos.xy);
                 return fragForwardBaseInternal(i);
             }
             ENDCG
@@ -103,10 +106,12 @@ Shader "SrdCompanion/RoomStandard"
             #pragma fragment Fragment
             #include "UnityStandardCore.cginc"
             #include "RoomFront.cginc"
+            #include "StageDither.cginc"
 
             half4 Fragment(VertexOutputForwardAdd i) : SV_Target
             {
                 ClipAtRoomFront(IN_WORLDPOS_FWDADD(i));
+                ClipStageKept(i.pos.xy);
                 return fragForwardAddInternal(i);
             }
             ENDCG

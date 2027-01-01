@@ -93,13 +93,26 @@ namespace SrdCompanion
             }
         }
 
-        // index は TimeOfDayLight.skies の番号。
-        public void SetSky(int index)
+        static readonly int NextTex = Shader.PropertyToID("_NextTex"), NextTexST = Shader.PropertyToID("_NextTex_ST"), Blend = Shader.PropertyToID("_Blend");
+        MaterialPropertyBlock skyBlock;
+
+        // index と next は TimeOfDayLight.skies の番号で、blend は next を混ぜる割合。
+        public void SetSky(int index, int next, float blend)
         {
             var count = windowSkies.Length / RoomFaces.SkyCount;
             var materials = new Material[count];
             System.Array.Copy(windowSkies, index * count, materials, 0, count);
             windowSky.sharedMaterials = materials;
+            skyBlock ??= new MaterialPropertyBlock();
+            for (var i = 0; i < count; i++)
+            {
+                var material = windowSkies[next * count + i];
+                var (scale, offset) = (material.mainTextureScale, material.mainTextureOffset);
+                skyBlock.SetTexture(NextTex, material.mainTexture);
+                skyBlock.SetVector(NextTexST, new Vector4(scale.x, scale.y, offset.x, offset.y));
+                skyBlock.SetFloat(Blend, blend);
+                windowSky.SetPropertyBlock(skyBlock, i);
+            }
         }
     }
 }

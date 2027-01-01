@@ -749,7 +749,8 @@ namespace SrdCompanion.Editor
             return SkyNames.SelectMany((name, index) => SkySides.Select(side =>
             {
                 var path = $"{SkyDirectory}{name}/Textures/CloudyCrown_{name.Substring(3)}_{side}.png";
-                var material = new Material(Shader.Find("Unlit/Texture")) { mainTextureOffset = Vector2.up * SkyShifts[index], mainTexture = AssetDatabase.LoadAssetAtPath<Texture2D>(path) ?? throw new InvalidOperationException($"空の絵 {path} を読めない") };
+                // Unlit/Texture は、踊る間に夜の空と混ぜられない。
+                var material = new Material(Shader.Find("SrdCompanion/RoomUnlit") ?? throw new InvalidOperationException("SrdCompanion/RoomUnlit のシェーダーを読めない")) { mainTextureOffset = Vector2.up * SkyShifts[index], mainTexture = AssetDatabase.LoadAssetAtPath<Texture2D>(path) ?? throw new InvalidOperationException($"空の絵 {path} を読めない") };
                 AssetDatabase.CreateAsset(material, $"{GeneratedDirectory}/WindowSky{warmCount}_{name}_{side}.mat");
                 return material;
             })).ToArray();
@@ -1157,7 +1158,7 @@ namespace SrdCompanion.Editor
             var copies = new System.Collections.Generic.Dictionary<Material, Material>();
             Material Clipped(Material source)
             {
-                if (source.shader.name is "SrdCompanion/DepthReset" or "SrdCompanion/StageCover") return source;
+                if (source.shader.name is "SrdCompanion/DepthReset" or "SrdCompanion/StageCover" or "SrdCompanion/RoomUnlit") return source;
                 if (copies.TryGetValue(source, out var existing)) return existing;
                 var standard = source.shader.name == "Standard";
                 var sprite = source.shader.name == "Sprites/Default";
@@ -1273,7 +1274,11 @@ namespace SrdCompanion.Editor
             var rooms = UnityEngine.Object.FindObjectsByType<RoomFaces>(FindObjectsInactive.Include, FindObjectsSortMode.None);
             foreach (var skybox in skyboxes) Set(skybox.gameObject.AddComponent<SkyBeforeBed>(), ("rooms", rooms));
             var timeOfDay = sun.gameObject.AddComponent<TimeOfDayLight>();
-            Set(timeOfDay, ("sun", sun), ("skyboxes", skyboxes), ("skies", skies), ("screen", UnityEngine.Object.FindFirstObjectByType<CompanionScreen>(FindObjectsInactive.Include) ?? throw new InvalidOperationException("CompanionScreen が無い")));
+            // SkyBlend は、面ごとに 2 つの絵を混ぜるので、向きの違う空は混ぜられない。
+            if (skies.Any(s => s.GetFloat("_Rotation") != skies[0].GetFloat("_Rotation"))) throw new InvalidOperationException("空のマテリアルの _Rotation が揃っていない");
+            var skyBlend = new Material(Shader.Find("SrdCompanion/SkyBlend") ?? throw new InvalidOperationException("SrdCompanion/SkyBlend のシェーダーを読めない"));
+            AssetDatabase.CreateAsset(skyBlend, $"{GeneratedDirectory}/SkyBlend.mat");
+            Set(timeOfDay, ("skyBlend", skyBlend), ("sun", sun), ("skyboxes", skyboxes), ("skies", skies), ("screen", UnityEngine.Object.FindFirstObjectByType<CompanionScreen>(FindObjectsInactive.Include) ?? throw new InvalidOperationException("CompanionScreen が無い")));
             UnityEventTools.AddPersistentListener(UnityEngine.Object.FindFirstObjectByType<AvatarBootstrap>().AvatarReady, timeOfDay.SetupAvatar);
         }
 
@@ -2196,6 +2201,27 @@ namespace SrdCompanion.Editor
                 var renderers = UnityEngine.Object.FindObjectsByType<Transform>(FindObjectsInactive.Include, FindObjectsSortMode.None).Where(t => t.name == name).SelectMany(t => t.GetComponentsInChildren<Renderer>(true)).ToArray();
                 return renderers.Length > 0 ? renderers : throw new InvalidOperationException($"部屋に {name} が無い");
             }).ToArray();
+            // 端末の画面の部屋の家具も、画素を間引ける材質（StageDither.cginc）にする。ELF-MN1 の部屋の家具は、ClipAtFront が替えてある。
+            var dithered = new System.Collections.Generic.Dictionary<Material, Material>();
+            Material Dithered(Material source)
+            {
+                if (source.shader.name == "SrdCompanion/RoomStandard") return source;
+                if (source.shader.name != "Standard") throw new InvalidOperationException($"舞台が覆う家具の材質 {source.name} のシェーダー {source.shader.name} は、画素を間引けない");
+                if (dithered.TryGetValue(source, out var existing)) return existing;
+                var copy = new Material(source) { shader = Shader.Find("SrdCompanion/RoomStandard"), renderQueue = source.renderQueue };
+                AssetDatabase.CreateAsset(copy, $"{GeneratedDirectory}/DanceFurniture{dithered.Count}.mat");
+                return dithered[source] = copy;
+            }
+            foreach (var renderer in covered.Where(r => !IsHalo(r)))
+            {
+                renderer.sharedMaterials = renderer.sharedMaterials.Select(Dithered).ToArray();
+                // 初めから描かない家具には、CabinFade が無い（AttachFades）。
+                if (!renderer.TryGetComponent<CabinFade>(out var fade)) continue;
+                var serialized = new SerializedObject(fade);
+                var originals = serialized.FindProperty("originals");
+                for (var i = 0; i < originals.arraySize; i++) originals.GetArrayElementAtIndex(i).objectReferenceValue = renderer.sharedMaterials[i];
+                serialized.ApplyModifiedPropertiesWithoutUndo();
+            }
             var coverMaterial = new Material(Shader.Find("SrdCompanion/StageCover") ?? throw new InvalidOperationException("SrdCompanion/StageCover のシェーダーを読めない"));
             AssetDatabase.CreateAsset(coverMaterial, $"{GeneratedDirectory}/DanceStageCover.mat");
             var covers = covered.Where(r => !IsHalo(r)).Select(source =>

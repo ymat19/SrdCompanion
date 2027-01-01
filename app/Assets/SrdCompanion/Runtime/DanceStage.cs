@@ -28,6 +28,7 @@ namespace SrdCompanion
         // 引いた構図で、光の帯、光の筋、紙吹雪を上へ広げる倍率。
         public const float WideHeight = 1.35f;
         static readonly int ColorId = Shader.PropertyToID("_Color");
+        static readonly int KeptId = Shader.PropertyToID("_StageKept"), CoveredId = Shader.PropertyToID("_StageCovered");
 
         [SerializeField] AvatarDance dance;
         [SerializeField] SrdViewSpaceFit fit;
@@ -97,6 +98,40 @@ namespace SrdCompanion
                 beam.GetComponent<Renderer>().bounds = new Bounds(bounds.center + front * Vector3.Dot(beam.position - wall.transform.position, front), bounds.size);
         }
 
+        // 家具は、舞台が覆い切るまで、元の材質のまま描き、舞台を上から重ねる。横か後ろから見て壁を消している間は、覆う物が無いので、画素を間引いて薄くする。
+        // 壁の濃さに応じて 2 つを混ぜるのは、途中で視点を回したときに、家具の明るさが急に変わらないようにするためである。
+        // 舞台が覆い切ったら描かない。enabled は、部屋の側が切り替えることがあるので使わない。
+        void CoverFurniture()
+        {
+            var kept = Mathf.Lerp(1f - level, 1f, wallLevel);
+            foreach (var renderer in covered)
+            {
+                renderer.forceRenderingOff = level >= 1f;
+                var translucent = false;
+                if (renderer.TryGetComponent<CabinFade>(out var fade))
+                {
+                    fade.SetStageLevel(level);
+                    translucent = fade.Translucent;
+                }
+                // 半透明に替えた家具は、CabinFade が薄くする。
+                SetKept(renderer, translucent ? 1f : kept);
+            }
+            foreach (var renderer in covers)
+            {
+                SetKept(renderer, kept);
+                // 半透明に替えた家具では使わない。家具越しに映るアバターのデプスまで戻し、舞台の床がアバターに重なるためである。
+                renderer.enabled = level > 0f && level < 1f && !(renderer.transform.parent.TryGetComponent<CabinFade>(out var fade) && fade.Translucent);
+            }
+        }
+
+        void SetKept(Renderer renderer, float kept)
+        {
+            renderer.GetPropertyBlock(block);
+            block.SetFloat(KeptId, kept);
+            block.SetFloat(CoveredId, wallLevel);
+            renderer.SetPropertyBlock(block);
+        }
+
         void LateUpdate()
         {
             if (avatar == null) return;
@@ -139,22 +174,14 @@ namespace SrdCompanion
             wallLevel = wallShown ? Mathf.Min(faded, Mathf.Clamp01(distance / WallNearFade)) : Mathf.Min(faded, wallLevel * Mathf.Clamp01(distance / wallDistance));
             wallDistance = Mathf.Max(distance, 0.001f);
             wallRenderer.forceRenderingOff = wallLevel <= 0f;
-            // 家具は、舞台が覆い切るまで、元の材質のまま描く。横か後ろから見て壁を消している間は、覆う物が無いので、CabinFade で薄くする。
-            // enabled は、部屋の側が切り替えることがあるので使わない。
-            foreach (var renderer in covered)
-            {
-                renderer.forceRenderingOff = level >= 1f;
-                if (renderer.TryGetComponent<CabinFade>(out var fade)) fade.SetStageLevel(level, wallLevel < 1f);
-            }
-            // 半透明に替えた家具では使わない。家具越しに映るアバターのデプスまで戻し、舞台の床と光の筋がアバターに重なるためである。
-            foreach (var renderer in covers)
-                renderer.enabled = level > 0f && level < 1f && !(renderer.transform.parent.TryGetComponent<CabinFade>(out var fade) && fade.Translucent);
+            CoverFurniture();
             var emission = confetti.emission;
             emission.enabled = on && dance.Celebrating;
             for (var i = 0; i < glows.Length; i++)
             {
                 var color = glowColors[i];
-                color.a *= glows[i] == wallRenderer ? level * wallLevel : level;
+                // glows の先頭は光の筋。壁の前に立つので、後ろから見ると、カメラとアバターの間に入って、アバターに重なる。壁と一緒に消す。
+                color.a *= i < beams.Length || glows[i] == wallRenderer ? level * wallLevel : level;
                 glows[i].GetPropertyBlock(block);
                 block.SetColor(ColorId, color);
                 glows[i].SetPropertyBlock(block);

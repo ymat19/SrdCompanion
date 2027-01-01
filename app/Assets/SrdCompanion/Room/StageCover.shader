@@ -5,6 +5,12 @@
 // 映っている範囲を先にステンシルに書く。
 Shader "SrdCompanion/StageCover"
 {
+    Properties
+    {
+        [HideInInspector] _StageKept("__kept", Float) = 1
+        [HideInInspector] _StageCovered("__covered", Float) = 1
+    }
+
     SubShader
     {
         Tags { "Queue" = "Transparent" "IgnoreProjector" = "True" "DisableBatching" = "True" }
@@ -13,6 +19,7 @@ Shader "SrdCompanion/StageCover"
         CGINCLUDE
         #include "UnityCG.cginc"
         #include "RoomFront.cginc"
+        #include "StageDither.cginc"
 
         struct Varyings
         {
@@ -42,6 +49,9 @@ Shader "SrdCompanion/StageCover"
         fixed4 Fragment(Varyings i) : SV_Target
         {
             ClipAtRoomFront(i.world);
+            // 家具を間引いた画素では、家具越しに映るアバターのデプスを残す。
+            ClipStageKept(i.position.xy);
+            ClipStageCovered(i.position.xy);
             return 0;
         }
         ENDCG
