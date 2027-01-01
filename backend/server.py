@@ -142,6 +142,12 @@ logger = logging.getLogger("server")
 # Aniwaffle の realtime（要求を優先して処理する。料金は通常の生成と同じ）は、OpenAI 互換の /v1/audio/speech では指定できず、
 # /v1/tts で指定する。AIAvatarKit に Aniwaffle のクラスは無いので、任意の HTTP の API を呼ぶ create_instant_synthesizer で呼ぶ。
 # これは 2xx 以外の応答で例外を出すので、/synthesize は Aniwaffle のエラーの本文を音声として返さない（SRDCOMPANION-APP-A）。
+# 感情タグを付ける文は Waffle Mono、付けない文は Waffle Flash で合成する（2027-01-02 にオーナーが選んだ使い分け。計測は docs/backend.md の
+# 「Mono と Flash の使い分け」）。同じ長さの音声で、Flash は Mono の半分のクレジットを消費する。合成の速さは変わらない。
+MODEL_TAGGED = "waffle:0.1-preview"
+MODEL_UNTAGGED = "waffle:0.1-flash-preview"
+
+
 def aniwaffle_synthesizer(voice: str) -> SpeechSynthesizer:
     # Aniwaffle の声色は、文の中の感情タグで決まる。create_instant_synthesizer は style_info を request_maker に渡すだけなので、
     # parse_style が返すタグで文を包む（Aniwaffle は閉じていないタグを 400 で断る）。
@@ -151,7 +157,8 @@ def aniwaffle_synthesizer(voice: str) -> SpeechSynthesizer:
             text = f"<{tag}>{text}</{tag}>"
         # 会話の文は出さず、text の形だけを残す。文ごとに出るので、Sentry の LoggingIntegration の下限（INFO）より
         # 下の DEBUG にして、Sentry には残さない（logging.json で server だけ DEBUG まで出す）。
-        logger.debug("Aniwaffle input: %s", f"<{tag}>…</{tag}>" if tag else "untagged")
+        model = MODEL_TAGGED if tag else MODEL_UNTAGGED
+        logger.debug("Aniwaffle input: %s model=%s", f"<{tag}>…</{tag}>" if tag else "untagged", model)
         return httpx.Request(
             "POST",
             f"{ANIWAFFLE_URL}/tts",
@@ -159,7 +166,7 @@ def aniwaffle_synthesizer(voice: str) -> SpeechSynthesizer:
             json={
                 "text": text,
                 "voice_id": voice,
-                "model": "waffle:0.1-preview",
+                "model": model,
                 "output_format": f"pcm_{SAMPLE_RATE}",
                 "realtime": True,
             },
@@ -171,7 +178,9 @@ def aniwaffle_synthesizer(voice: str) -> SpeechSynthesizer:
     async def parse_response(response: httpx.Response) -> bytes:
         # Aniwaffle にアカウント全体の利用量を返す API は無く（openapi.json 1.16.0）、/v1/tts の費用は応答のヘッダーでしか分からない。コンテナのログは
         # デプロイで消えるので、INFO で Sentry に残し、消費の増加を後から集計できるようにする。会話の文は含めない。
-        logger.info("Aniwaffle cost: usd=%s billed_ms=%s", response.headers.get("X-Cost-Usd"), response.headers.get("X-Billed-Audio-Ms"))
+        # モデルで単価が違うので、要求のモデル名も含める。応答のヘッダーにモデル名は無い。
+        logger.info("Aniwaffle cost: usd=%s billed_ms=%s model=%s", response.headers.get("X-Cost-Usd"), response.headers.get("X-Billed-Audio-Ms"),
+                    json.loads(response.request.content)["model"])
         return await converter.pcm_to_wave(response)
 
     synthesizer = create_instant_synthesizer(

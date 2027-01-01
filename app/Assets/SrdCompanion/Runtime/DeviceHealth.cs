@@ -141,7 +141,7 @@ namespace SrdCompanion
             Func<State, string> route = _ => Route;
             microphone = new Signal
             {
-                // Swift が、最初に入力を開くまで画面の接続を 8 秒まで待ち、音が 3 秒続くまで inputSound を true にしない。
+                // Swift は、音が 3 秒続くまで inputSound を true にしない。入力が 0 のときは、画面の接続を 8 秒まで待ってから、音を戻す操作を始める。
                 Name = "microphone", GraceSeconds = 20,
                 // エディタでは Swift のプラグインが動かない。
                 Expected = () => !Application.isEditor && !(level != null && level.inputZero && level.zeroIsNormal),
@@ -270,8 +270,8 @@ namespace SrdCompanion
                     if (e.kind == "turn")
                     {
                         turned = true;
-                        // AIAvatar は、句読点だけの発話では会話を始めない。708 では、物音から 1 文字の発話が 3 回来て、会話は始まらなかった。
-                        var length = avatar.IgnoreWords.Aggregate(e.text, (text, word) => text.Replace(word, "")).Trim().Length;
+                        // SpeechAnalyzerListener は、句読点だけの発話を AIAvatar に渡さない。708 では、物音から 1 文字の発話が 3 回来て、会話は始まらなかった。
+                        var length = SpeechAnalyzerListener.WordLength(e.text);
                         if (hearing && length > 0)
                         {
                             undelivered++;
