@@ -7,6 +7,22 @@ image=ghcr.io/ymat19/srdcompanion-backend
 src=/var/lib/srdcompanion/repo
 run=/run/srdcompanion
 
+# pause のままのコンテナを再開する。pause の間は healthcheck が動かず、docker compose up -d も失敗するので、ほかの処理では戻らない。
+# 前の回（2 分前）にも pause だったコンテナだけを再開し、確認のための短い pause は邪魔しない。意図して長く止めるときは、
+# systemctl stop srdcompanion-deploy.timer で、この処理ごと止める。取得やデプロイが失敗する間も再開できるよう、最初に行う。
+install -d -m 0700 "$run"
+seen=""
+paused=$(docker ps --quiet --no-trunc --filter status=paused --filter "label=com.docker.compose.project.working_dir=$src/backend")
+for id in $paused; do
+  # 1 つが失敗しても、残りの再開とデプロイを続ける。
+  if grep -qxF "$id" "$run/paused" 2>/dev/null && docker unpause "$id" > /dev/null; then
+    echo "pause のままだったコンテナ $id を再開した"
+  else
+    seen+="$id"$'\n'
+  fi
+done
+echo -n "$seen" > "$run/paused"
+
 if [ ! -d "$src/.git" ]; then
   git clone --depth 1 --filter=blob:none --sparse "https://github.com/$repo.git" "$src"
   git -C "$src" sparse-checkout set backend
@@ -31,7 +47,6 @@ docker pull --quiet "$ref" > /dev/null
 git -C "$src" reset --hard FETCH_HEAD
 
 # backend-secrets.yml が、このホストの公開鍵だけを受け手にして置いた暗号文。メモリ上にだけ復号する。
-install -d -m 0700 "$run"
 # compose.yaml が、サービスごとのファイルを env_file（format: raw）で読む。
 for svc in api relay; do
   curl -fsSL -o "$run/$svc.env.age" "https://github.com/$repo/releases/download/backend-secrets/$svc.env.age"
