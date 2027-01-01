@@ -1041,7 +1041,7 @@ async def answer(system: str, prompt: str, model: str, conversation: str | None 
                     returned = wishes.take_back()
                     registered = wishes.register_at_once()
                     # 答えられなかった発言が残るのは、失敗したあとか起動のあとに、resume で接続したプロセスだけである。
-                    note = "\n".join(filter(None, [asides.take(conversation), registered or returned + wishes.clock_note(),
+                    note = "\n".join(filter(None, [asides.take(conversation), registered or (returned if returned and wishes.doubtful() else returned + wishes.clock_note()),
                                                    limits.note(transcript_of(client.options.resume), client.last) if retry else ""]))
                 if note:
                     client.notes.append(note)
