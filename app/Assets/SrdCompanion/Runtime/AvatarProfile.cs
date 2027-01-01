@@ -381,7 +381,7 @@ namespace SrdCompanion
         {
             // activities の id。ids があるときは、候補の名前（pomodoro の一覧にも、この名前で書く）。
             public string id;
-            // 空でなければ、この候補が選ばれるたびに、ここに書いた activities の id から、同じ確率で 1 つを引く（読書の 6 つのポーズ）。
+            // 空でなければ、この候補が選ばれるたびに、ここに書いた activities の id から、同じ確率で 1 つを引く（読書の 5 つのポーズ）。
             public string[] ids = Array.Empty<string>();
             public float dayWeight;
             public float nightWeight;
