@@ -319,6 +319,17 @@
     background-color: rgba(0, 0, 0, 0.55);
 }
 
+/* 1 つ選ぶ一覧（聞き取り方、声）の行の文字。App UI の Radio は、size を変えても文字の大きさが変わらず、14px のままになる（Radio.uss に
+   font-size が無い）。iPhone の設定の行と同じ大きさに近い、App UI の本文のトークンを当てる。 */
+.companion-choices .appui-radio__label {
+    font-size: var(--appui-font-sizes-body-xl);
+}
+
+.companion-choices__note {
+    white-space: normal;
+    margin-top: var(--appui-spacing-100);
+}
+
 /* 有効にしたボタン（ミュート中、スピーカーオフ）は、地を白、記号を黒にする（iOS の電話の通話中の画面で、オンのボタンの地の色を反転する）。 */
 .companion-dock__on {
     background-color: var(--appui-color-white);
