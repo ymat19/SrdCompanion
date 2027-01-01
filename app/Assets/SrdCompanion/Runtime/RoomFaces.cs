@@ -518,10 +518,11 @@ namespace SrdCompanion
                     Glow(renderer, "_EmissionColor", Color.Lerp(LampColor, Color.white, 0.35f) * lampLevel);
             var level = Mathf.Lerp(DayBulbLevel, 1f, lampLevel);
             foreach (var bulb in Interior.Bulbs) Glow(bulb, "_EmissionColor", Color.white * level);
-            // にじむ光は、暗い部屋でだけ目立たせる。壁を消している間は、壁と一緒に消す。
+            // にじむ光は、暗い部屋でだけ目立たせる。壁を消している間は、壁と一緒に消す。踊る間は、光る物と一緒に薄くする。
             foreach (var halo in Interior.Halos)
             {
-                Glow(halo, "_Color", new Color(1f, 0.74f, 0.42f, Mathf.Lerp(0.18f, 0.75f, lampLevel) * wallAlpha));
+                var source = halo.transform.parent.GetComponentInChildren<CabinFade>(true);
+                Glow(halo, "_Color", new Color(1f, 0.74f, 0.42f, Mathf.Lerp(0.18f, 0.75f, lampLevel) * wallAlpha * source.Uncovered));
                 halo.enabled = wallAlpha > 0f;
             }
         }

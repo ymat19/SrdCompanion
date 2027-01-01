@@ -150,7 +150,8 @@ namespace SrdCompanion
 
             var sky = 0;
             foreach (var (since, index) in SkyHours) if (hour >= since) sky = index;
-            if (stage > 0.5f) sky = NightSky;
+            // 舞台の壁が窓を覆い切ってから替える。
+            if (stage >= 1f) sky = NightSky;
             foreach (var skybox in skyboxes) if (skybox != null) skybox.material = skies[sky];
 
             sun.color = Color.Lerp(from.sun, to.sun, t);

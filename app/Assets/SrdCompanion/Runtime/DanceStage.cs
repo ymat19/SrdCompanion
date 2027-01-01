@@ -122,8 +122,10 @@ namespace SrdCompanion
             }
             parts.transform.localPosition = Vector3.down * (GroundSink * level);
             foreach (var room in rooms) room.Sink = GroundSink * level;
-            // enabled は、部屋の側が切り替えることがあるので使わない。
-            foreach (var renderer in covered) renderer.forceRenderingOff = level > 0.5f;
+            // CabinFade の無い物（月のランプのにじむ光）は、RoomFaces.LightShade が薄くする。enabled は RoomFaces が切り替えるので使わない。
+            foreach (var renderer in covered)
+                if (renderer.TryGetComponent<CabinFade>(out var fade)) fade.SetUncovered(1f - level);
+                else renderer.forceRenderingOff = level >= 1f;
             // 後ろへ回した視点では、壁がアバターを隠す。
             // 左右の目のうち、壁に近い方で決める。ELF-MN1 用の画面では世界の寸法で左右に約 0.8 m 離れていて、真横からは、片方の目が先に壁の裏へ回る。
             var front = wall.transform.forward;
