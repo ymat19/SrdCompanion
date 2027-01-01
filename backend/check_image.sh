@@ -170,6 +170,9 @@ services:
       file: ${PWD}/compose.yaml
       service: relay
     command: [sleep, infinity]
+    # ほかのコンテナと同じネットワークに置くと、起動し直したときに、下で切り離すスタブの IP アドレスを取り、接続が「通らない」ではなく
+    # 「拒否される」になる。
+    network_mode: none
     healthcheck:
       interval: 1s
   relay:
