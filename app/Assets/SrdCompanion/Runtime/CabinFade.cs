@@ -23,6 +23,7 @@ namespace SrdCompanion
         float presence = 1f;
         float stageLevel;
         float shown = 1f;
+        bool solid = true;
 
         // 出し入れの間、アバターより先に描くか（RoomFaces.SetBedPresence）。カメラを遮るときは、アバターの手前に重ねるので使わない。
         bool beforeAvatar;
@@ -31,6 +32,8 @@ namespace SrdCompanion
         public float Alpha => alpha;
         // いま、半透明の材質に替えているか、描いていない。
         public bool Translucent => shown < 1f;
+        // 元の材質のまま薄くする間の、描く画素の割合（StageDither.cginc）。
+        public float Kept { get; private set; } = 1f;
         public Bounds Bounds => target.bounds;
 
         public void Setup(Renderer renderer, Material[] original, Material[] fade, bool wall)
@@ -65,7 +68,11 @@ namespace SrdCompanion
         void Show()
         {
             var a = alpha * presence;
-            if (a < 1f) a *= 1f - stageLevel;
+            // 舞台が現れる間と消える間は、材質を替えない。替えると、そのフレームで、画素を間引いた家具と半透明の家具が入れ替わる。
+            if (stageLevel <= 0f || stageLevel >= 1f) solid = a >= 1f;
+            Kept = solid ? a : 1f;
+            if (!solid) a *= 1f - stageLevel;
+            else if (a > 0f) a = 1f;
             if (Mathf.Approximately(a, shown) && target.enabled == (a > 0f)) return;
             shown = a;
             target.enabled = a > 0f;

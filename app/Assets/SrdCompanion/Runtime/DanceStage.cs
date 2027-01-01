@@ -107,28 +107,24 @@ namespace SrdCompanion
             foreach (var renderer in covered)
             {
                 renderer.forceRenderingOff = level >= 1f;
-                var translucent = false;
-                if (renderer.TryGetComponent<CabinFade>(out var fade))
-                {
-                    fade.SetStageLevel(level);
-                    translucent = fade.Translucent;
-                }
+                if (renderer.TryGetComponent<CabinFade>(out var fade)) fade.SetStageLevel(level);
                 // 半透明に替えた家具は、CabinFade が薄くする。
-                SetKept(renderer, translucent ? 1f : kept);
+                SetKept(renderer, fade == null ? kept : fade.Translucent ? 1f : kept * fade.Kept);
             }
             foreach (var renderer in covers)
             {
-                SetKept(renderer, kept);
+                var fade = renderer.transform.parent.GetComponent<CabinFade>();
+                SetKept(renderer, kept, wallLevel * (fade == null ? 1f : fade.Kept));
                 // 半透明に替えた家具では使わない。家具越しに映るアバターのデプスまで戻し、舞台の床がアバターに重なるためである。
-                renderer.enabled = level > 0f && level < 1f && !(renderer.transform.parent.TryGetComponent<CabinFade>(out var fade) && fade.Translucent);
+                renderer.enabled = level > 0f && level < 1f && (fade == null || !fade.Translucent);
             }
         }
 
-        void SetKept(Renderer renderer, float kept)
+        void SetKept(Renderer renderer, float kept, float coveredRate = 0f)
         {
             renderer.GetPropertyBlock(block);
             block.SetFloat(KeptId, kept);
-            block.SetFloat(CoveredId, wallLevel);
+            block.SetFloat(CoveredId, coveredRate);
             renderer.SetPropertyBlock(block);
         }
 

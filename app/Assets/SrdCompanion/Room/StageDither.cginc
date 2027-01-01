@@ -5,7 +5,7 @@
 // フレームで明るさが変わる。Unity の UNITY_APPLY_DITHER_CROSSFADE を使わないのは、unity_LODFade を LODGroup が決めるので、スクリプトから不透明度を
 // 渡せず、段階も 16 しか無いためである。模様は Jorge Jimenez の Interleaved Gradient Noise（SIGGRAPH 2014）。
 
-// 描く画素の割合（0〜1）と、そのうち、舞台を重ねる画素の割合（0〜1）。
+// 家具を描く画素の割合（0〜1）と、舞台を重ねる画素の割合（0〜_StageKept）。同じ模様で決めるので、舞台を重ねる画素には、必ず家具がある。
 float _StageKept;
 float _StageCovered;
 
@@ -21,7 +21,7 @@ void ClipStageKept(float2 pixel)
 
 void ClipStageCovered(float2 pixel)
 {
-    clip(_StageCovered - StageNoise(pixel.yx + float2(47, 17)));
+    clip(_StageCovered - StageNoise(pixel));
 }
 
 #endif
