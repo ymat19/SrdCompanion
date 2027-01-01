@@ -18,6 +18,7 @@ cat > "$SECRETS_DIR/stub.py" <<'PY'
 import glob, http.server, json, mmap, re, ssl, threading, time, uuid
 
 TITLE = "確認用の結果"
+LONG = "コーヒーは木の豆をじっくりと焙煎してから細かく挽いてお湯で淹れる飲み物で、紅茶は茶の木の葉をしっかり発酵させてからお湯で淹れる飲み物だよ。"
 SEARCH = "mcp__web__web_search"
 # 要求に含まれていれば、返答に書く。記憶と前の会話が Claude に届いたことを確認する。
 MARKS = ["合成の記憶", "おはよう。", "答えられなかった発言", "途切れる前の文。"]
@@ -116,9 +117,11 @@ class Stub(http.server.BaseHTTPRequestHandler):
         self.requests += 1
         return super().parse_request()
 
-    def send(self, status, kind, body):
+    def send(self, status, kind, body, headers={}):
         self.send_response(status)
         self.send_header("Content-Type", kind)
+        for name, value in headers.items():
+            self.send_header(name, value)
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
@@ -169,8 +172,11 @@ class Stub(http.server.BaseHTTPRequestHandler):
 
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-        if self.path == "/v1/audio/speech":
-            return self.send(200, "audio/wav", b"RIFF" + body["input"].encode())
+        if self.path == "/v1/tts":
+            # realtime を指定していない要求は断る。要求の文を、PCM の代わりに返す。
+            if body.get("realtime") is not True:
+                return self.send(400, "application/json", b"{}")
+            return self.send(200, "audio/pcm", body["text"].encode(), {"X-Cost-Usd": "0.000462", "X-Billed-Audio-Ms": "4160"})
         if not self.path.startswith("/v1/messages?") or not body.get("stream"):
             return self.send(404, "application/json", b"{}")
         if stall(body["messages"], self.requests > 1):
@@ -187,15 +193,18 @@ class Stub(http.server.BaseHTTPRequestHandler):
             return self.break_off(body["model"], "途切れる前の文。" if breaking == 5 else f"{breaking} 回目の続き。")
         if "cut off mid-stream" in str(last):
             # 続きを、話し終えた文から始める。
-            text = {"type": "text", "text": "途切れる前の文。確認の返答。"}
-            return self.send(200, "text/event-stream", "".join(f"event: {e['type']}\ndata: {json.dumps(e)}\n\n" for e in events(body["model"], text)).encode())
+            text = {"type": "text", "text": "途切れる前の文。" + LONG + "確認の返答。"}
+            started, block, whole, *ended = events(body["model"], text)
+            # 本物と同じく、文を少しずつ送る。
+            parts = [{**whole, "delta": {"type": "text_delta", "text": text["text"][i:i + 4]}} for i in range(0, len(text["text"]), 4)]
+            return self.send(200, "text/event-stream", "".join(f"event: {e['type']}\ndata: {json.dumps(e)}\n\n" for e in [started, block, *parts, *ended]).encode())
         if "create a detailed summary" in str(last):
             # 圧縮の要約の、1 本目だけを途中で切る。
             compactions += 1
             if compactions == 1:
                 return self.break_off(body["model"])
         if "<broken>" in ([last] if isinstance(last, str) else [b.get("text") for b in last]):
-            return self.break_off(body["model"])
+            return self.break_off(body["model"], "途切れる前の文。" + LONG)
         status, block = reply(self.headers, body)
         if status != 200:
             print(f"スタブが断った要求: {block}", flush=True)
@@ -354,7 +363,7 @@ async def broken():
         raise RuntimeError("途切れる前の文が、最初に届かない")
     if "書きかけ" in said:
         raise RuntimeError("書きかけの文が残る")
-    if said.count("途切れる前の文。") > 1:
+    if said.count("途切れる前の文。") > 1 or said.count("飲み物だよ。") > 1:
         raise RuntimeError("話し終えた文を繰り返す")
 
 
@@ -439,7 +448,7 @@ async def screens():
 
 async def speaks():
     voice = (await call("POST", "/synthesize", {"text": "確認", "language": "ja-JP", "style_info": {"styled_text": "[face:Joy]"}})).content
-    if "確認".encode() not in voice:
+    if not voice.startswith(b"RIFF") or not voice.endswith("<happy>確認</happy>".encode()):
         raise RuntimeError("音声が返らない")
 
 
@@ -613,6 +622,10 @@ fi
 if compose logs --no-color api relay | grep Traceback > /dev/null; then
   status=1
   echo "失敗  ログに例外がある"
+fi
+if ! compose logs --no-color api | grep "Aniwaffle cost: usd=0.000462 billed_ms=4160" > /dev/null; then
+  status=1
+  echo "失敗  音声合成の費用がログに出ない"
 fi
 if [ $status = 0 ]; then
   echo "イメージの確認は、すべて通った"

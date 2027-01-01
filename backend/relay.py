@@ -392,6 +392,9 @@ THOUGHT = re.compile(r"\s*(?:\[[^\]]*\]\s*)*(?=[^。\n]{10})[^。！？!?\n\]]*(
 STEPS = re.compile(r"^((?:\s*\[[^\]]*\])*)\s*[^。！？!?\n\]「]*(?:現在の登録[^。！？!?\n\]「]*します|self_talk_set[^。！？!?\n\]「]*(?:する|します)|タグは付けず[^。！？!?\n\]「]*(?:答える|返す))。\s*")
 # relay が「わかった。」と話したあとの文の、同じ返事。「もう聞こえている」と伝えても、23 件に 10 件ほど残る（2026-12-25 の再生）。
 ACCEPTED_AGAIN = re.compile(r"^((?:\s*\[[^\]]*\])*)\s*(?:(?:わかった|わかりました|承知しました|かしこまりました|了解しました|了解|うん|はい|オッケー|OK)(?:よ|ね|だよ)?[、。！]\s*)+")
+# ツールの使用を待たずに「わかった。」と話したときは、登録の前に書く手順の文も、最初の文ではなくなる。
+LEADING_TAGS = r"^((?:\s*\[[^\]]*\])*)\s*"
+ACCEPTED_STEPS = re.compile(rf"{LEADING_TAGS}(?:{ACCEPTED_AGAIN.pattern.removeprefix(LEADING_TAGS)}|{STEPS.pattern.removeprefix(LEADING_TAGS)})+")
 
 # 敬語で終わる文と、敬語でない口調で終わる文。「お疲れさま」「1、2、3」のように、どちらでもない文もある。引用した敬語は数えない。
 POLITE = re.compile(r"(?:です|ます|ました|ません|ませ|でした|でしょう|ましょう|ください)(?:か|ね|よ)*\Z")
@@ -532,6 +535,10 @@ class WithoutMarkup:
         if len(CONTROL_TAG.sub("", self.opening)) < PLAN_CHARS and not re.search(r"[。！？!?\n]", self.opening):
             return ""
         text, self.opening = self.opening_rule.sub(r"\1", self.opening), None
+        if self.opening_rule is ACCEPTED_STEPS and not CONTROL_TAG.sub("", text).strip():
+            # 手順の文と「わかった。」が続くことがあるので、除いた文の次の文も見る。
+            self.opening = text.rstrip()
+            return ""
         return text
 
 
@@ -992,6 +999,12 @@ async def answer(system: str, prompt: str, model: str, conversation: str | None 
     began = time.monotonic()
     asked = None  # Claude に要求を送った時刻
     responded = False  # Claude の応答が始まったか
+    accepted = False  # ツールの使用を待たずに「わかった。」と話したか。最初の文の前に失敗して答え直しても、2 回は話さない。
+    # 先に「わかった。」と話したあと、ツールを使う前の文。「撮影は用事だから、明日の 15 時からで登録するね。」のように、登録したあとの返事と
+    # 重なる（2027-01-02 の再生で 6 件中 2 件）ので、登録のツールを使ったら話さない。None は、ためない。
+    withheld = None
+    dropped = ""  # 登録のツールを使ったので、話さなかった文
+    registered = ""  # Claude に渡す前に登録した、静かにする頼みの結果
     completed = False
     finished = False  # ResultMessage を受け取ったか（受け取っていなければ、まだ生成している）
     note = ""  # 会話に伝える、自分から話した発話。答え直すときも伝える。
@@ -1006,13 +1019,13 @@ async def answer(system: str, prompt: str, model: str, conversation: str | None 
         if aside:
             client, retry = await aside_pool.take(system, model), False
         elif conversation:
-            wishes.said = prompt
             conversations.manner.heard(conversation, prompt)
             client, retry = await conversations.take(conversation, system, model, previous)
+            wishes.said = prompt  # 前の要求を止め終わるまでは、前の要求のツールが、前の発言を読む。
         else:
             client, retry = await connect(system, model), False
         while True:
-            answered = accepting = False
+            answered = accepting = greeted = False  # greeted は、この接続で最初の message_start を処理したか
             researching = researched = False
             memory_started = None  # 記憶のツールを使い始めた時刻。次の文までの遅れをログに出す。
             if running:
@@ -1024,19 +1037,24 @@ async def answer(system: str, prompt: str, model: str, conversation: str | None 
                 running.querying = True
             try:
                 client.asked_at[0] = asked = time.monotonic()
-                # 答えられなかった発言が残るのは、失敗したあとか起動のあとに、resume で接続したプロセスだけである。
-                note = note or "\n".join(filter(None, [asides.take(conversation), wishes.clock_note(),
-                                                       limits.note(transcript_of(client.options.resume), client.last) if retry else ""] if running else []))
+                if running and not note:
+                    returned = wishes.take_back()
+                    registered = wishes.register_at_once()
+                    # 答えられなかった発言が残るのは、失敗したあとか起動のあとに、resume で接続したプロセスだけである。
+                    note = "\n".join(filter(None, [asides.take(conversation), registered or (returned if returned and wishes.doubtful() else returned + wishes.clock_note()),
+                                                   limits.note(transcript_of(client.options.resume), client.last) if retry else ""]))
                 if note:
                     client.notes.append(note)
                 await client.query(prompt)
                 async for message in with_deadline(client.receive_response(), FALLBACK_SEC if fallback else None):
                     if message is None:
-                        if said or answered:
+                        if said or answered or withheld:
                             continue
                         logger.warning("conversation: Claude does not respond; speaks without it")
                         # finally が、リトライしている Claude Code を interrupt し、この合図を会話から外して接続し直す。
                         replaced = True
+                        if registered:
+                            wishes.undo()  # 代わりの返事は、頼まれたことはできないと話す。
                         remember_instead(conversation, instead_of_claude(prompt, False, metadata))
                         yield instead_of_claude(prompt, False, metadata)
                         return
@@ -1060,39 +1078,63 @@ async def answer(system: str, prompt: str, model: str, conversation: str | None 
                                 responded = True
                                 logger.info("conversation: Claude responded in %.2fs (Claude Code ready in %.2fs)",
                                             time.monotonic() - asked, asked - began)
+                            # 後の要求に引き継いだあとは、wishes.said が後の発言になっている。
+                            if not greeted and running and not running.handed and (accepted or wishes.accepts_at_once()):
+                                markup.watch_opening(ACCEPTED_STEPS)
+                                withheld = None if registered else ""
+                                if not accepted:
+                                    accepted = True
+                                    yield wishes.opening(conversations.manner.polite)
+                            greeted = True
                             usage = event["message"].get("usage") or {}
                             context = sum(usage.get(key) or 0 for key in (
                                 "input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"))
+                        tool = event["content_block"].get("name") if event.get("type") == "content_block_start" and event["content_block"].get("type") in ("tool_use", "server_tool_use") else None
+                        if withheld is not None and (tool or event.get("type") == "message_stop"):
+                            text, withheld = withheld, None
+                            if tool in wishes.TOOL_NAMES:
+                                dropped = text
+                            elif text:
+                                answered = True
+                                said += text
+                                yield text
                         if event.get("type") == "content_block_delta" and event["delta"].get("type") == "text_delta":
-                            answered = True
+                            answered = answered or withheld is None  # ためた文は、まだ聞こえていないので、失敗したら答え直せる。
                             researching = False
                             if memory_started:
                                 logger.info("memory: the next text came %.1fs after the tool started",
                                             time.monotonic() - memory_started)
                                 memory_started = None
                             if text := markup.feed(event["delta"]["text"]):
-                                said += text
+                                said += text if withheld is None else ""
                                 if spoken_aside:
                                     spoken_aside["text"] += text
-                                yield text
+                                if withheld is None:
+                                    yield text
+                                else:
+                                    withheld += text
                         elif event.get("type") == "content_block_stop":
                             if text := markup.flush():
-                                said += text
+                                said += text if withheld is None else ""
                                 if spoken_aside:
                                     spoken_aside["text"] += text
-                                yield text
+                                if withheld is None:
+                                    yield text
+                                else:
+                                    withheld += text
                         elif (event.get("type") == "content_block_start" and event["content_block"].get("type") == "tool_use"
                               and event["content_block"].get("name") in LOCAL_TOOLS):
                             # 記憶とリマインダーのツールは、調べ物ではないので、身振りと前置きを出さない。
                             memory_started = time.monotonic()
                             logger.info("memory: started (%s)", event["content_block"].get("name"))
-                            accepting = event["content_block"]["name"] in wishes.TOOL_NAMES and not answered
+                            accepting = event["content_block"]["name"] in wishes.TOOL_NAMES and (accepted or not answered)
                         elif (event.get("type") == "content_block_delta" and accepting
                               and '"' in event["delta"].get("partial_json", "")):
                             # 引数の無い呼び出しは、いまの登録を聞かれたときの確認なので、「わかった」とは答えない。
                             accepting, answered = False, True
                             markup.watch_opening(ACCEPTED_AGAIN)
-                            yield wishes.ACCEPTED_POLITELY if conversations.manner.polite else wishes.ACCEPTED
+                            if not accepted:
+                                yield wishes.opening(conversations.manner.polite)
                         elif (event.get("type") == "content_block_start" and not researching
                               and event["content_block"].get("type") in ("tool_use", "server_tool_use")):
                             # 文を挟まずに続けて使うツールは、1 回の調査として 1 回だけ知らせる。
@@ -1105,6 +1147,11 @@ async def answer(system: str, prompt: str, model: str, conversation: str | None 
                                 yield RESEARCHING
                     elif isinstance(message, ResultMessage):
                         finished = True
+                        # ツールを使ったあとに何も書かなければ、ツールの前の文が返事である。
+                        if not message.is_error and (text := withheld or ("" if said else dropped)):
+                            withheld, dropped = None, ""
+                            said += text
+                            yield text
                         if researched:
                             logger.info("research: finished (%s, %d turns, %.1fs)",
                                         message.subtype, message.num_turns, message.duration_ms / 1000)
@@ -1124,6 +1171,8 @@ async def answer(system: str, prompt: str, model: str, conversation: str | None 
                                     health["claude"] = f"usage limit until {limits.until:%Y-%m-%d %H:%M} JST"
                                 instead = instead_of_claude(prompt, limited, metadata or {}) if conversation else None
                                 if instead and (limited or not said):
+                                    if registered:
+                                        wishes.undo()
                                     logger.warning("conversation: speaks without Claude (usage limit: %s)", limited)
                                     # 返答は終わるが、completed にはしない。finally が、同じセッションを接続し直す。
                                     if running:
@@ -1145,6 +1194,8 @@ async def answer(system: str, prompt: str, model: str, conversation: str | None 
                 # resume したセッションが、最初の文の前に失敗したら、予備のプロセスで新しいセッションとして 1 回だけ
                 # 答え直す。答え直したセッションにタグを付けるので、list_sessions（新しい順）で次から先に見つかる。
                 if not retry or answered or (running and running.handed):
+                    if registered and not said and not running.handed:
+                        wishes.undo()  # 返事をしないまま、登録だけを残さない。
                     raise
                 logger.exception("conversation: the resumed session failed; answers with a new session")
                 retry, session, finished = False, None, False
