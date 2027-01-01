@@ -994,7 +994,7 @@ async def answer(system: str, prompt: str, model: str, conversation: str | None 
                             # 引数の無い呼び出しは、いまの登録を聞かれたときの確認なので、「わかった」とは答えない。
                             accepting, answered = False, True
                             markup.watch_opening(ACCEPTED_AGAIN)
-                            yield wishes.ACCEPTED_POLITELY if conversations.manner.polite else wishes.ACCEPTED
+                            yield wishes.opening(conversations.manner.polite)
                         elif (event.get("type") == "content_block_start" and not researching
                               and event["content_block"].get("type") in ("tool_use", "server_tool_use")):
                             # 文を挟まずに続けて使うツールは、1 回の調査として 1 回だけ知らせる。
