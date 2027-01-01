@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using UnityEngine;
 
 namespace SrdCompanion
@@ -7,6 +8,10 @@ namespace SrdCompanion
     // Sentry の Unity SDK（io.sentry.unity）の C# のコードには、フレームレートを送る機能が見つからなかった。CPU と GPU の時間は、Unity の
     // FrameTimingManager で読む。
     // fps だけにしないのは、iOS の上限の 30 fps に届いている間は、負荷が増えても値が変わらないため。
+    // 踊っている間は、アクティビティが stand のままなので、AvatarDance を見て、別の区間として dance の名前で出す。
+    // 端末の熱の状態と使えるメモリは、区間の終わりの値を出す。区間の始まりの値は、前の区間の行で分かる。Unity の Adaptive Performance の
+    // Apple のプロバイダー（com.unity.adaptiveperformance.apple）も thermalState を読むが、マニュアルに、使えるメモリを読む機能の
+    // 記載が無いため、Apple の API を SrdDeviceLoad.mm で読む。
     public sealed class FrameRateLog : MonoBehaviour
     {
         // sleep は 1 時間以上続くので、終わりを待たずに出す。
@@ -19,6 +24,7 @@ namespace SrdCompanion
 
         [SerializeField] AvatarActivity activity;
         [SerializeField] SrdViewSpaceFit fit;
+        [SerializeField] AvatarDance dance;
 
         struct Load
         {
@@ -41,7 +47,7 @@ namespace SrdCompanion
 
         void Update()
         {
-            var id = activity.Current?.id;
+            var id = dance.Moving ? "dance" : activity.Current?.id;
             if (id != current || fit.OnElf != onElf || plain.seconds + flattened.seconds >= ReportSeconds)
             {
                 Report();
@@ -76,8 +82,26 @@ namespace SrdCompanion
         void Report()
         {
             if (plain.seconds + flattened.seconds >= MinSeconds)
-                Debug.Log($"[Frame] {current} {(onElf ? "ELF-MN1" : "端末の画面")} 平らに描かない間: {plain} / 平らに描く間: {flattened}");
+                Debug.Log($"[Frame] {current} {(onElf ? "ELF-MN1" : "端末の画面")} 平らに描かない間: {plain} / 平らに描く間: {flattened} / {DeviceLoad()}");
             (plain, flattened) = (default, default);
         }
+
+        static string DeviceLoad()
+        {
+#if UNITY_IOS && !UNITY_EDITOR
+            var thermal = SrdDeviceLoad_ThermalState() switch { 0 => "nominal", 1 => "fair", 2 => "serious", 3 => "critical", _ => "unknown" };
+            return $"thermalState {thermal}、使えるメモリ {SrdDeviceLoad_AvailableMemoryMB()} MB";
+#else
+            return "thermalState と使えるメモリは、iOS の実機だけで読む";
+#endif
+        }
+
+#if UNITY_IOS && !UNITY_EDITOR
+        [DllImport("__Internal")]
+        static extern int SrdDeviceLoad_ThermalState();
+
+        [DllImport("__Internal")]
+        static extern int SrdDeviceLoad_AvailableMemoryMB();
+#endif
     }
 }

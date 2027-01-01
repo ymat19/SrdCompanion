@@ -234,7 +234,7 @@ namespace SrdCompanion.Editor
             UnityEventTools.AddPersistentListener(srdSwitch.LowResolutionChanged, screen.OnLowResolutionChanged);
             Set(new GameObject(nameof(DeviceHealth)).AddComponent<DeviceHealth>(),
                 ("buildInfo", settings.BuildInfo), ("manager", srdManager), ("listener", listener), ("screen", screen));
-            Set(new GameObject(nameof(FrameRateLog)).AddComponent<FrameRateLog>(), ("activity", activity), ("fit", fit));
+            Set(new GameObject(nameof(FrameRateLog)).AddComponent<FrameRateLog>(), ("activity", activity), ("fit", fit), ("dance", dance));
             var lookAt = AddLookAt(camera, srdManager, settings, activity);
             var gestures = avatar.AddComponent<AvatarGestures>();
             Set(gestures, ("profile", settings.Profile), ("modelController", modelController), ("dialogProcessor", dialogProcessor), ("activity", activity), ("routine", routine), ("dance", dance));
