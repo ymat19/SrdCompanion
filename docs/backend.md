@@ -19,7 +19,7 @@ flowchart LR
     SES[("ボリューム sessions<br/>/data/claude（Claude Code のセッション）")]:::stock
   end
   CL["Claude（サブスクの OAuth トークン）"]:::stock
-  AW["Aniwaffle 日本リージョン<br/>OpenAI 互換の /v1/audio/speech"]:::stock
+  AW["Aniwaffle 日本リージョン<br/>/v1/tts（realtime）"]:::stock
   APP -->|"POST /chat（SSE、文ごと）<br/>Bearer APP_TOKEN"| API
   APP -->|"POST /synthesize（1 文 → WAV）"| API
   API -->|"OpenAI 互換の /v1/chat/completions<br/>トークン単位のストリーム"| RELAY
@@ -31,7 +31,7 @@ flowchart LR
 
 | ファイル | 役割 |
 |---|---|
-| [backend/server.py](../backend/server.py) | api。AIAvatarKit の STSPipeline（ChatGPTService と OpenAISpeechSynthesizer）と AIAvatarHttpServer を組み合わせ、エンドポイント POST /chat、POST /synthesize、GET /health を提供する |
+| [backend/server.py](../backend/server.py) | api。AIAvatarKit の STSPipeline（ChatGPTService と、create_instant_synthesizer で作る Aniwaffle の音声合成）と AIAvatarHttpServer を組み合わせ、エンドポイント POST /chat、POST /synthesize、GET /health を提供する |
 | [backend/character.md](../backend/character.md) | キャラクター定義。api がシステムプロンプトとして relay に渡す |
 | [backend/character_aside.md](../backend/character_aside.md) | 自発的な発話に共通の決まり。relay が、自発的な発話を作るセッションのシステムプロンプトにだけ足す |
 | [backend/face_emotions.json](../backend/face_emotions.json) | アバターに固有の表情 [face:名前] と、Aniwaffle の感情タグとの対応表。VRM の標準プリセット（Joy、Sorrow、Angry）の対応は、server.py に定義している |
@@ -71,19 +71,17 @@ aiavatar を更新するときは、update_previous_request の引数と、SQLit
 docker exec backend-api-1 python -c "import sqlite3; print(sqlite3.connect('/data/aiavatar.db').execute(\"select count(*), sum(serialized_data like '%\$Previous user''s request and your response have been canceled%') from chat_histories where created_at >= '<デプロイの時刻（UTC。例 2026-12-17 09:00:00）>'\").fetchone())"
 ```
 
-/synthesize は、AIAvatarKit の SynthesizeRequest の定義どおり、text、language、style_info を受け取る。アプリは、返答の [face:名前] を `{"styled_text": "[face:Joy]"}` の形式で style_info に設定する。server.py の AniwaffleSpeechSynthesizer は、AIAvatarKit の OpenAISpeechSynthesizer を継承している。parse_style で style_mapper（`[face:Joy]` → happy、`[face:Sorrow]` → sad、`[face:Angry]` → angry）を参照し、文を `<happy>…</happy>` のように、閉じタグまで付けて囲む（Aniwaffle は、閉じていないタグを 400 で拒否する）。次の 2 つの場合は、タグなしで合成する。1 つは、style_info が無い要求である（ビルド 349 以前。style_info を送るのは、e07ecd6 を含む最初のビルド 350 からである）。もう 1 つは、対応表に無い名前である（Neutral、Fun、今後追加する表情）。
+/synthesize は、AIAvatarKit の SynthesizeRequest の定義どおり、text、language、style_info を受け取る。アプリは、返答の [face:名前] を `{"styled_text": "[face:Joy]"}` の形式で style_info に設定する。server.py の aniwaffle_synthesizer は、AIAvatarKit の create_instant_synthesizer で、Aniwaffle の `POST /v1/tts` を `"realtime": true` を付けて呼び出す（選んだ理由は「realtime の料金と採否」）。応答は 48 kHz の 16 bit モノラルの PCM なので、AIAvatarKit の `AudioConverter.pcm_to_wave` で WAV ヘッダーを付けて返す。文には感情タグを付ける。parse_style で style_mapper（`[face:Joy]` → happy、`[face:Sorrow]` → sad、`[face:Angry]` → angry）を参照し、文を `<happy>…</happy>` のように、閉じタグまで付けて囲む（Aniwaffle は、閉じていないタグを 400 で拒否する）。次の 2 つの場合は、タグなしで合成する。1 つは、style_info が無い要求である（ビルド 349 以前。style_info を送るのは、e07ecd6 を含む最初のビルド 350 からである）。もう 1 つは、対応表に無い名前である（Neutral、Fun、今後追加する表情）。
 
 合成のたびに、`Aniwaffle input: <happy>…</happy>`（タグが無ければ `untagged`）を DEBUG レベルで出力する（logging.json で、server のロガーだけを DEBUG まで出力する設定にしている）。会話の文は出力しない。Sentry の LoggingIntegration は、INFO 以上だけを Sentry のログとブレッドクラムにする。そのため、この行は Sentry に送信されず、通常の /synthesize は、エラーが無ければ Sentry に何も残さない。server のロガーの ERROR と、合成時の例外（Aniwaffle に接続できない、など）は、従来どおり Sentry に送信される。
 
 2026-12-14 に、ローカルで次の確認をした。Sentry のエンドポイントのスタブを起動し、Aniwaffle のホスト名を 127.0.0.1 に向けて、/synthesize を失敗させた。その結果、例外のイベント（httpx.ConnectError）と、uvicorn.error の ERROR ログは、スタブに届いた。DEBUG の行と、合成する文は届かなかった。
 
-Aniwaffle が 2xx 以外（400、429、500 など）を返した場合、/synthesize は 500 を返す。AIAvatarKit 0.9.2 の OpenAISpeechSynthesizer.generate は、ステータスを確認せずに応答の本文を返す。そのため、変更前の /synthesize は、Aniwaffle のエラーの JSON を 200 の audio/wav として返していた。アプリの ChatdollKit は、その JSON を WAV として読もうとして、FMOD のエラーを出力していた（Sentry の SRDCOMPANION-APP-A。返答の文が `</assistant>` で終わり、Aniwaffle が 400 を返した）。server.py は、AniwaffleSpeechSynthesizer の http_client に、httpx のドキュメント「Event Hooks」の例（`raise_on_4xx_5xx`）をそのまま登録している。httpx の raise_for_status は 2xx 以外のすべてで例外を送出するので、3xx も 500 になる（http_client は follow_redirects=False）。generate を上書きしないのは、AIAvatarKit の非公開のメソッド `_build_request` に依存しないためである。アプリの画面の表示（「声を作れませんでした。…」）は変わらない。アプリのログには、ChatdollKit の `Error occured while processing AIAvatarKit text-to-speech` が出力され、api の Sentry には HTTPStatusError のイベント（ステータスと URL）が届く。
+Aniwaffle が 2xx 以外（400、429、500 など）を返した場合、/synthesize は 500 を返す。create_instant_synthesizer の generate が、応答に httpx の raise_for_status を呼ぶためである。raise_for_status は 2xx 以外のすべてで例外を送出するので、3xx も 500 になる（http_client は follow_redirects=False）。アプリの画面には「声を作れませんでした。…」が表示される。アプリのログには、ChatdollKit の `Error occured while processing AIAvatarKit text-to-speech` が出力され、api の Sentry には HTTPStatusError のイベント（ステータスと URL）が届く。
 
-このフックは、AIAvatarKit の SpeechSynthesizer.set_config("timeout") が http_client を再生成すると消え、変更前の 200 audio/wav の動作に戻る。消えても例外は出ない。set_config を呼ぶのは AIAvatarKit の admin_legacy のルーターだけで、server.py は組み込んでいない。httpx 0.29.0 では、set_config("timeout") は再生成する前に AttributeError（`_follow_redirects`）で止まり、フックは残る。AIAvatarKit を更新するときは、次の段落と同じ方法で、/synthesize が 500 を返すことを確認する。
+2027-01-01 までは、OpenAISpeechSynthesizer を継承したクラスで `/v1/audio/speech` を呼び出していた。OpenAISpeechSynthesizer.generate はステータスを確認しないので、2026-12-16 までの /synthesize は、Aniwaffle のエラーの JSON を 200 の audio/wav として返していた。アプリの ChatdollKit は、その JSON を WAV として読もうとして、FMOD のエラーを出力していた（Sentry の SRDCOMPANION-APP-A。返答の文が `</assistant>` で終わり、Aniwaffle が 400 を返した）。2026-12-16 に httpx の Event Hooks で例外にするよう直し、14:25 UTC に `sentry issue resolve` で APP-A を Resolved にした。create_instant_synthesizer には raise_for_status があるので、Event Hooks は削除した。
 
-フックが消えたかどうかは、Aniwaffle が 2xx 以外を返したときの、アプリの Sentry と api の docker logs を照合して判断する。フックが消えていれば、/synthesize は変更前と同じく、Aniwaffle のエラーの JSON を 200 audio/wav で返す。アプリの Sentry には、SRDCOMPANION-APP-A と同じ FMOD のエラーが届く（同じ Issue にまとまらず、新しい Issue になる場合もある）。フックが有効なら、同じ時刻に、api の docker logs（`docker logs backend-api-1`）に `httpx.HTTPStatusError` の行が出力される。したがって、アプリの Sentry に FMOD のエラーが届き、その時刻に api の docker logs に `httpx.HTTPStatusError` が無ければ、フックが消えている。判断には、api の Sentry のイベントを使わない。api の Sentry は、初期化に失敗した場合（GET /health の sentry が ok でない場合）や送信に失敗した場合にもイベントを送らないので、イベントが無いことだけでは、フックが消えたと判断できない。docker logs はローテーションで古い行が消えるので（後述の表）、照合は FMOD のエラーが届いてから早いうちに行う。f91d9f1 を含むイメージ（9eb505c）を本番のホストにデプロイしたあと、2026-12-16 14:25 UTC に、`sentry issue resolve` で APP-A を Resolved にした。Sentry は、Resolved の Issue に新しいイベントが届くと Regressed にする。そのため、これ以後に FMOD のエラーが APP-A にまとまれば、APP-A は Regressed になる。
-
-2026-12-16 に、ローカルで次の確認をした。ghcr.io/ymat19/srdcompanion-backend:latest（aiavatar 0.9.2、httpx 0.29.0、sentry-sdk 3.1.0）に変更後の server.py をマウントし、ネットワークを切ったコンテナで実行した。Aniwaffle のスタブを 127.0.0.1 で起動し、AniwaffleSpeechSynthesizer の 11 個のインスタンスについて、base_url をスタブに向けて、uvicorn を logging.json で起動した。
+2026-12-16 に、ローカルで次の確認をした。ghcr.io/ymat19/srdcompanion-backend:latest（aiavatar 0.9.2、httpx 0.29.0、sentry-sdk 3.1.0）に当時の server.py をマウントし、ネットワークを切ったコンテナで実行した。Aniwaffle のスタブを 127.0.0.1 で起動し、当時の AniwaffleSpeechSynthesizer の 11 個のインスタンスについて、base_url をスタブに向けて、uvicorn を logging.json で起動した。
 
 | スタブが返したステータス | /synthesize |
 |---|---|
@@ -96,7 +94,7 @@ Aniwaffle が 2xx 以外（400、429、500 など）を返した場合、/synthe
 
 声は、/synthesize の要求ごとに選択できる。アプリが style_info の `voice` に声の ID（例 `builtin_voice_053`）を設定すると、その声で合成する。`voice` が無い場合、空の場合、文字列でない場合、一覧に無い ID の場合は、従来と同じ Nagi（VOICE_ID）で合成する。一覧は server.py の VOICE_IDS である。Aniwaffle に内蔵された声のうち、オーナーの要望により、女性の声の 11 人だけを登録している（Nagi 062、Poppy 053、Shiho 069、Indie 063、Yukino 065、Reika 066、Kohana 068、Ritsuka 048、Chinatsu 070、Maki 051、Miharu 067。番号は、builtin_voice_ に続く部分である）。声の ID を送らないアプリも、そのまま動作する。
 
-AIAvatarKit には、/synthesize の要求にも、音声合成クラスにも、声の ID を指定する項目が無い。声は、音声合成クラスのインスタンスごとに決まる。そこで、声ごとに AniwaffleSpeechSynthesizer のインスタンスを 1 つずつ生成し、AIAvatarKit の SpeechSynthesizerRouter に登録している。要求ごとの選択は、route 関数（style_info の `voice` を読み、一覧にある ID だけを返す数行）で行う。声は、その要求の `voice` だけで決まり、サーバーは選択された声を保持しない。感情タグは、どの声でも同じ対応で付く。声の ID と名前の一覧を返すエンドポイントは AIAvatarKit に無いため、追加していない。アプリは、一覧を自身の設定として保持する。
+AIAvatarKit には、/synthesize の要求にも、音声合成クラスにも、声の ID を指定する項目が無い。声は、音声合成クラスのインスタンスごとに決まる。そこで、aniwaffle_synthesizer で、声ごとに音声合成クラスのインスタンスを 1 つずつ生成し、AIAvatarKit の SpeechSynthesizerRouter に登録している。要求ごとの選択は、route 関数（style_info の `voice` を読み、一覧にある ID だけを返す数行）で行う。声は、その要求の `voice` だけで決まり、サーバーは選択された声を保持しない。感情タグは、どの声でも同じ対応で付く。声の ID と名前の一覧を返すエンドポイントは AIAvatarKit に無いため、追加していない。アプリは、一覧を自身の設定として保持する。
 
 2026-12-15 に、ローカルで、Aniwaffle への送信だけを、送信内容をログに出す処理に置き換えて、/synthesize を呼び出した。次のことを確認した。11 人それぞれの ID を指定すると、その ID の voice が送信される。`voice` なし、未知の ID、一覧に無い男性の声の ID、空、数値、配列、null では、Nagi の voice が送信される。声を指定しても、[face:Joy] で happy のタグが付く。実際の Aniwaffle でも、11 人とも 200 で音声が返った。
 
@@ -836,18 +834,18 @@ sentry_setup.py は、sentry_sdk.init に keep_alive=True を渡している（I
 
 ### Aniwaffle の呼び方の比較
 
-Aniwaffle には、全文を送信して音声を一括で受信するエンドポイントが 2 つある（OpenAI 互換の `/v1/audio/speech` と、独自の `/v1/tts`）。このほかに、文を送信しながら音声のチャンクを順に受信する、WebSocket のエンドポイント `/v1/tts/stream` がある。`/v1/tts` は、`"realtime": true` を指定すると、処理の優先度を上げられる（料金は、測定した 2026-12-13 の時点では 1.2 倍。2027-01-01 に読んだ Aniwaffle の文書では、通常の生成と同じ。下の「realtime の料金と採否」）。WebSocket は、測定した時点の Aniwaffle の文書では、常に realtime として扱われた（2027-01-01 の文書では、start の realtime で指定し、既定値は false である）。現在使っている OpenAI 互換のエンドポイントを含む 4 通りを、api と同じイメージの中から呼び出して比較した。条件は、日本リージョン、Nagi、Waffle Mono、48 kHz の 16 bit モノラルにそろえた。
+Aniwaffle には、全文を送信して音声を一括で受信するエンドポイントが 2 つある（OpenAI 互換の `/v1/audio/speech` と、独自の `/v1/tts`）。このほかに、文を送信しながら音声のチャンクを順に受信する、WebSocket のエンドポイント `/v1/tts/stream` がある。`/v1/tts` は、`"realtime": true` を指定すると、処理の優先度を上げられる（料金は、測定した 2026-12-13 の時点では 1.2 倍。2027-01-01 に読んだ Aniwaffle の文書では、通常の生成と同じ。下の「realtime の料金と採否」）。WebSocket は、測定した時点の Aniwaffle の文書では、常に realtime として扱われた（2027-01-01 の文書では、start の realtime で指定し、既定値は false である）。測定した時点で使っていた OpenAI 互換のエンドポイントを含む 4 通りを、api と同じイメージの中から呼び出して比較した。条件は、日本リージョン、Nagi、Waffle Mono、48 kHz の 16 bit モノラルにそろえた。
 
-一括の 3 通りは、AIAvatarKit の音声合成クラスから呼び出した。`/v1/audio/speech` は、api と同じ OpenAISpeechSynthesizer で呼び出した。独自の `/v1/tts` は、`create_instant_synthesizer` でラップし、返ってくる PCM に `AudioConverter.pcm_to_wave` で WAV ヘッダーを付けた。3 通りとも、同じサイズの WAV が返った。接続を確立する最初の 1 回は結果から除外し、10 回とも、毎回順番を入れ替えて交互に呼び出した。WebSocket は、Python の websockets で直接接続し、毎回新しい接続で start、text、stop を送信した。WebSocket の「再生を始められるまで」は、start を送信してから、最初のチャンクを受信するまでの時間である。接続にかかる時間（下の表では、別の行に示す）は、あらかじめ接続しておけば、応答時間から除外できる。
+一括の 3 通りは、AIAvatarKit の音声合成クラスから呼び出した。`/v1/audio/speech` は、当時の api と同じ OpenAISpeechSynthesizer で呼び出した。独自の `/v1/tts` は、`create_instant_synthesizer` でラップし、返ってくる PCM に `AudioConverter.pcm_to_wave` で WAV ヘッダーを付けた。3 通りとも、同じサイズの WAV が返った。接続を確立する最初の 1 回は結果から除外し、10 回とも、毎回順番を入れ替えて交互に呼び出した。WebSocket は、Python の websockets で直接接続し、毎回新しい接続で start、text、stop を送信した。WebSocket の「再生を始められるまで」は、start を送信してから、最初のチャンクを受信するまでの時間である。接続にかかる時間（下の表では、別の行に示す）は、あらかじめ接続しておけば、応答時間から除外できる。
 
 | 文 | 呼び方 | 再生を始められるまで（10 回） | 全部を受信するまで（中央値） |
 |---|---|---|---|
-| 短い文（音声 3.2 秒） | OpenAI 互換（いま） | 中央値 0.62 秒、0.57〜0.91 秒 | 0.62 秒 |
+| 短い文（音声 3.2 秒） | OpenAI 互換（測定した時点の方式） | 中央値 0.62 秒、0.57〜0.91 秒 | 0.62 秒 |
 | 短い文 | /v1/tts、realtime なし | 中央値 0.76 秒、0.61〜1.21 秒 | 0.76 秒 |
 | 短い文 | /v1/tts、realtime あり | 中央値 0.63 秒、0.58〜0.91 秒 | 0.63 秒 |
 | 短い文 | WebSocket | 中央値 0.47 秒、0.42〜0.48 秒 | 2.24 秒 |
 | 短い文 | WebSocket、接続から数えた場合 | 中央値 0.59 秒、0.55〜5.56 秒 | — |
-| 長い文（音声 14.8 秒） | OpenAI 互換（いま） | 中央値 1.59 秒、1.13〜2.06 秒 | 1.59 秒 |
+| 長い文（音声 14.8 秒） | OpenAI 互換（測定した時点の方式） | 中央値 1.59 秒、1.13〜2.06 秒 | 1.59 秒 |
 | 長い文 | /v1/tts、realtime なし | 中央値 1.49 秒、1.13〜2.04 秒 | 1.49 秒 |
 | 長い文 | /v1/tts、realtime あり | 中央値 1.45 秒、1.08〜2.10 秒 | 1.45 秒 |
 | 長い文 | WebSocket | 中央値 0.55 秒、0.52〜0.64 秒 | 12.99 秒 |
@@ -857,7 +855,7 @@ Aniwaffle には、全文を送信して音声を一括で受信するエンド�
 
 WebSocket では、最初のチャンクを、文の長さによらず 0.4〜0.6 秒で受信でき、ばらつきも小さい。その代わり、全体を受信し終えるまでには、音声の長さに近い時間がかかる。チャンクは、音声の 1.44 倍（短い文）、1.14 倍（長い文）の速度で受信できるため、平均では再生に追い越されない。ただし、チャンクごとの間隔は測定しておらず、途中で音声が途切れないかは確認していない。接続は、22 回中 20 回が 0.08〜0.17 秒で、0.50 秒と 5.09 秒が 1 回ずつあった。接続したまま 5 秒、30 秒待ってから start を送信しても成功したため、次の文のために、あらかじめ接続しておける。ただし、1 つの接続で処理できる要求は 1 回だけで、finish のあとはサーバーが接続を閉じる。
 
-会話の 1 文目は、ここまでの /chat の実測では、音声にして 1.3〜6.7 秒の長さだった。現在の方式との差は、短い文（音声 3.2 秒）で 0.15 秒、長い文（音声 14.8 秒）で 1.04 秒である（どちらも中央値どうしの差で、あらかじめ接続しておいた場合）。通常の 1 文目では、0.2〜0.5 秒ほど短縮されると見ている（中間の長さは測定しておらず、推測である）。
+会話の 1 文目は、ここまでの /chat の実測では、音声にして 1.3〜6.7 秒の長さだった。測定した時点の方式（OpenAI 互換）との差は、短い文（音声 3.2 秒）で 0.15 秒、長い文（音声 14.8 秒）で 1.04 秒である（どちらも中央値どうしの差で、あらかじめ接続しておいた場合）。通常の 1 文目では、0.2〜0.5 秒ほど短縮されると見ている（中間の長さは測定しておらず、推測である）。
 
 #### realtime の料金と採否
 
@@ -869,7 +867,9 @@ WebSocket では、最初のチャンクを、文の長さによらず 0.4〜0.6
 | 優先度と料金 | 「Request realtime priority on any Waffle model at the standard rate.」（[openapi.json](https://aniwaffle.com/openapi.json) の realtime の説明） |
 | 指定できるエンドポイント | `/v1/tts`、`/v1/tts/jobs`、WebSocket の start。OpenAI 互換の `/v1/audio/speech` の要求には、realtime の項目が無い |
 
-料金の差は、realtime を使わない理由にならなくなった。それでも、OpenAI 互換の `/v1/audio/speech` を使い続ける。上の測定では、realtime を指定しても OpenAI 互換より速くならなかったためである。`/v1/tts` は、AIAvatarKit の `create_instant_synthesizer` で呼び出せるが、切り替えるには、AniwaffleSpeechSynthesizer が行う感情タグの付与を request_maker に実装し、応答の PCM に WAV ヘッダーを付ける処理を response_parser に指定する必要がある。Aniwaffle が混雑している時間帯の効果は、測定していない。
+料金が同じになったので、2027-01-02 に、オーナーの指示で realtime を使うことにした。OpenAI 互換の `/v1/audio/speech` では realtime を指定できないため、エンドポイントを `/v1/tts` に替えた。realtime は、混雑時に優先して処理する機能で、混雑していないときに速くするものではない。切り替える前に、2 つの呼び方を交互に測定した。
+
+測定の結果は、次のとおりである。（記入中）
 
 ## ローカルで確認する手順
 
