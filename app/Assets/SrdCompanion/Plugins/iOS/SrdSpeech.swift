@@ -481,7 +481,7 @@ final class SrdSpeech: @unchecked Sendable {
     private static let pendingEndInMusicSeconds = 2.4
     // ほかの声が続いている間（othersSpeaking）は、vad の区間の途中と pendingEnd の間も、最後の語から silenceWithoutVadSeconds がたち、音が
     // voicePeak より belowPeakDb を超えて小さい状態が belowPeakSeconds 続けば、checkTurn が区切る。vad と fineVad がほかの声を拾い続けて、
-    // 話し終えても無音にならないため。observeVad で区切らないのは、確定させて続きの語が見つかったときに、carry にするため。
+    // 話し終えても無音にならないため。
     private static let belowPeakDb = 3
     private static let belowPeakSeconds = 0.4
     // 最後の語から unheardSeconds がたっても voicePeak に近い音があり、いまの音も発話の外のほかの声（outsideLoudness の 90 パーセンタイル）より
@@ -4417,7 +4417,7 @@ final class SrdSpeech: @unchecked Sendable {
         let endedAmongVoices = target - (user?.peakEnd ?? .infinity) >= (unheard ? Self.unheardQuietSeconds : Self.belowPeakSeconds)
             && target - wordEnd - withheldGap >= Self.silenceWithoutVadSeconds
         // fineVad がまだ発話区間の中なら、小さい語も利用者の声の可能性があるので、carry するかを語の大きさで判断しない。
-        let wordUser = endedAmongVoices || !fineAccepted ? user : nil
+        let wordUser = endedAmongVoices || fineQuiet ? user : nil
         let threshold = endedAmongVoices ? Self.silenceWithoutVadSeconds : detections > 0 ? silence
             : max(silence, onlyFine && voiceEnded ? Self.silenceWithFineSeconds : Self.silenceWithoutVadSeconds)
         // fineEnd だけで無音とみなさないのは、小さい声を fineVad が検出しないことがあるため。返答のエコーが届く間は、検出しても fineAccepted にしない。
@@ -4480,7 +4480,8 @@ final class SrdSpeech: @unchecked Sendable {
         }
         let target = timeline.seconds(targetFrame)
         let unfed = timeline.seconds(timeline.framePosition - targetFrame)
-        let mayCarry = user != nil && self.mayCarry(user, inMusic: true)
+        // 返答の再生中は checkTurn が判断しないので、carry すると、再生が終わるまで送れない。
+        let mayCarry = user != nil && replyPlayingSince == nil && self.mayCarry(user, inMusic: true)
         let begun = beginFinishing(pipeline, target: target, compared: silence, vadEnd: segmentEnd)
         lock.unlock()
         emit("turnInfo", "VAD が発話区間の終わり（\(Self.seconds(segmentEnd)) 秒）を返したので、finalizeAndFinishThroughEndOfInput() を呼ぶ: 区切りの位置 \(Self.seconds(target)) 秒、変換し終えた位置との差 \(Self.seconds(unfed)) 秒")
@@ -4828,6 +4829,20 @@ final class SrdSpeech: @unchecked Sendable {
             carriedTargets.append(target)
             boundary = target
             carriedAt = target
+            // VAD の区間は利用者の語の途中でも終わるので、最後の語のあとの音声を、区切って送る場合と同じく渡し直す。
+            if vadEnd != nil, let wordEnd = lastWordEnd {
+                let head = retainedTail(after: wordEnd)
+                if let first = head.first {
+                    let start = timeline.seconds(first.startFrame)
+                    let oldWords = bodyWords.filter { $0.upperBound > start && $0.lowerBound < target }
+                    let oldChars = bodyPieces.filter { $0.end > start && $0.start < target }.reduce(0) { $0 + $1.chars }
+                    carried = (start, target, oldWords, oldChars, [], 0)
+                    boundary = start
+                }
+                retained = head
+                headCount = head.count
+                pending = head + pending
+            }
             // 発話は区切れていないので、vad の区間の終わりが carry より前でも、finishTurnByVad で区切れるようにする。
             lastFinishTarget = finishTargetBefore
             // 終えた解析器の volatile は、もう置き換わらないので、表示の確定側に移す（次の解析器の volatile で、
@@ -4838,7 +4853,7 @@ final class SrdSpeech: @unchecked Sendable {
                 displayFinalWordEnd = max(displayFinalWordEnd ?? end, end)
             }
             volatileWordEnd = nil
-            info += "。保持している音声 \(Self.seconds(retainedSeconds)) 秒（区切らないので、渡し直さない）"
+            info += "。保持している音声 \(Self.seconds(retainedSeconds)) 秒（\(vadEnd == nil ? "渡し直さない" : "渡し直す")）"
         case .failed, .empty, .short, .send:
             if outcome == .send {
                 lastTurnAt = target
