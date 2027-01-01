@@ -138,17 +138,17 @@ Shader "SrdCompanion/RoomStandard"
             #include "UnityStandardShadow.cginc"
             #include "StageDither.cginc"
 
-            half4 Fragment(UNITY_POSITION(vpos)
+            half4 Fragment(VertexOutput input
             #ifdef UNITY_STANDARD_USE_SHADOW_OUTPUT_STRUCT
                 , VertexOutputShadowCaster i
             #endif
             ) : SV_Target
             {
-                ClipStageKept(vpos.xy);
+                ClipStageKept(input.pos.xy);
                 #ifdef UNITY_STANDARD_USE_SHADOW_OUTPUT_STRUCT
-                return fragShadowCaster(vpos, i);
+                return fragShadowCaster(input, i);
                 #else
-                return fragShadowCaster(vpos);
+                return fragShadowCaster(input);
                 #endif
             }
             ENDCG
