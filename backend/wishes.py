@@ -117,7 +117,7 @@ def describe(data: dict) -> str:
 
 # いま返事をしている発言。relay が書く。
 said = ""
-# お礼か頼みかを聞き返した発言と、そのときの引数。同じ言葉の別の発言と分けるために、値ではなく、オブジェクトで比べる。
+# 新しい頼みかを聞き返した発言と、そのときの引数。同じ言葉の別の発言と分けるために、値ではなく、オブジェクトで比べる。
 doubted: tuple[str, list[dict]] = "", []
 SAID_NO_GREETING = re.compile(r"挨拶|あいさつ|開い|起動|(?:何|なに|一言|ひとこと|ひと言)も|完全|全部|いらない|要らない|声")
 # Claude が書き写した時刻の言葉。
@@ -590,6 +590,15 @@ def only_thanks(heard: str) -> bool:
     if SAID_MORE.search(after) or short:
         return False
     return all((kept := SAID_KEPT.search(part)) and not re.search(rf"{SAID_ASKING.pattern}|{SAID_CLOCK}まで|[？?]", part[kept.end():]) for part in about)
+
+
+# ほかの人に言われたこと、しないといけないこと、前の頼みの確認。「会議中は 5 時まで黙ってないといけないの」は、遠回しの頼みのこともあるので、聞き返すだけにする。
+SAID_TALE = re.compile(r"[^。、！!？?\n]*(?:(?:って|と|ように)[^。、]{0,6}(?:言われ|頼まれ|注意され|怒られ)|(?:って|と)(?:言った|いった|頼んだ|お願いした)(?:の|よね|っけ|こと)|(?:ない|なきゃ|なくちゃ|ねば)と?(?:いけな|ならな|だめ|ダメ)|約束(?:だった|してた|したよね))(?:(?!から|ので|けど|のに)[^。、！!？?\n])*")
+
+
+def only_tale(heard: str) -> bool:
+    rest = SAID_TALE.sub("", heard)
+    return bool(SAID_TALE.search(heard)) and not SAID_QUIET.search(rest) and not re.search(rf"{SAID_CLOCK}まで", rest) and not SAID_ANEW.search(heard) and not SAID_MORE.search(rest)
 
 
 def event_note(began: str, last: str, now: datetime) -> str:
@@ -1349,7 +1358,7 @@ async def self_talk_set(args: dict) -> dict:
         # お礼に添える文を変えても、20 件中 18 件を登録し、話し始めも遅れた（2026-12-27 の再生）。登録を断ると、お礼に似た頼みを落とす。1 回目だけ
         # 聞き返し、頼みだと考えた Claude の 2 回目は登録する。
         period = {key: value for key, value in args.items() if key.startswith("quiet") or key in ("daily", "no_greeting")}
-        if (args.get("quiet") == "on" or args.get("quiet_until") or args.get("quiet_minutes")) and only_thanks(heard_plainly()):
+        if (args.get("quiet") == "on" or args.get("quiet_until") or args.get("quiet_minutes")) and (only_thanks(heard := heard_plainly()) or only_tale(heard)):
             if doubted[0] is not said:
                 doubted = said, []
             # 2 つの登録を同時に呼ばれたら、どちらも保留する。
@@ -1357,8 +1366,10 @@ async def self_talk_set(args: dict) -> dict:
                 doubted[1].append(period)
                 if rest := {key: value for key, value in args.items() if key not in period}:
                     change(rest)
-                return reply("まだ登録していない。この発言は、静かにしていることへのお礼か感想で、新しい頼みではないようだ。お礼なら、もう登録せず、静かにする約束もせずに、"
-                             f"お礼への返事だけを話す。これから静かにする新しい頼みだと言えるときだけ、同じ引数で、もう一度使う。{registered(load())}")
+                data = load()
+                none = "" if data["periods"] or data["daily"] else "静かにする登録は、いまは無い。利用者が、これから静かにしてもらえると思っているようなら、まだ登録していないと伝え、静かにするかを聞く。"
+                return reply("まだ登録していない。この発言は、静かにしていることへのお礼や感想か、ほかの人の話か、前の頼みの確認で、新しい頼みではないようだ。そうなら、もう登録せず、静かにする約束もせずに、"
+                             f"発言への返事だけを話す。これから静かにする新しい頼みだと言えるときだけ、同じ引数で、もう一度使う。{none}{registered(data)}")
         data = change(args) if args else load()
         text = describe(data)
         until = None if args.get("daily") else args.get("quiet_until")
