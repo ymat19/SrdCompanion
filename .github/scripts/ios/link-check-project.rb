@@ -4,7 +4,7 @@
 require "xcodeproj"
 
 work, ios, postprocess = ARGV
-url, version = File.read(postprocess).match(/AddRemotePackageReferenceAtVersion\("([^"]+sherpa-onnx[^"]*)", "([^"]+)"\)/)&.captures
+url, version = File.read(postprocess, encoding: "UTF-8").match(/AddRemotePackageReferenceAtVersion\("([^"]+sherpa-onnx[^"]*)", "([^"]+)"\)/)&.captures
 abort "XcodePostprocess.cs から、sherpa-onnx のバージョンを読み取れなかった" unless version
 
 project = Xcodeproj::Project.new(File.join(work, "Unity-iPhone.xcodeproj"))
