@@ -1249,8 +1249,9 @@ final class SrdSpeech: @unchecked Sendable {
         stopInputUnitIfNeeded(session, reason)
         guard !waitForUSBInput(session, reason) else { return }
         guard !inputRunning, ProcessInfo.processInfo.systemUptime >= engineHoldUntil else { return }
-        guard !waitsForElfDisplay(session, reason) else { return }
+        // カテゴリが Ambient の間は、使える入力が空になりうる。ELF-MN1 が無いとみなして画面を待たずに開かないよう、先に直す。
         repairCategoryIfChanged(session, reason)
+        guard !waitsForElfDisplay(session, reason) else { return }
         // 開始すると、すぐに音声が来て更新されることがあるので、先に読む。
         lock.lock()
         let previousInputAt = lastInputAt
@@ -2705,7 +2706,8 @@ final class SrdSpeech: @unchecked Sendable {
                 }
                 // 有効にできなければ、restartEngineIfStopped がリトライする。
                 _ = self.activateSession(session, "became active")
-                // ほかのアプリがカテゴリを変えていると、有効にするまで使える入力が空のことがあるので、有効にしたあとに呼ぶ。
+                // カテゴリが Ambient の間は、使える入力が空になりうるので、直してから ELF-MN1 の有無を調べる。
+                if !self.inputRunning { self.repairCategoryIfChanged(session, "フォアグラウンドへの復帰") }
                 self.beginDisplayWait(session)
                 self.endAudioIdle()
                 if !self.inputRunning {
