@@ -230,6 +230,20 @@ def meant(text: str, after: datetime, now: datetime) -> datetime:
     return at
 
 
+# 朝早くか夜中のことだと分かる言葉。「昼寝」は除く。
+SAID_EARLY = re.compile("起き|起こ|(?<!昼)寝|眠|朝|午前|夜中|深夜|未明|明け方|早[いく番出]|始発|日の出")
+
+
+def by_day(heard: str, now: datetime) -> bool:
+    """「明日は撮影だから、3 時から 6 時まで」のように、別の日の用事を言う頼みか。この頼みの 1〜5 時は、昼とみなす。
+
+    次に来る時刻とみなすと、22 時には朝の 3 時からの登録になり、用事の間に話しかける（2026-12-27 のレビューで 4 件中 4 件）。日付が変わってからの
+    「1 時から 6 時まで」は、これから寝る間のこともあるので、次に来る時刻のままにする。
+    """
+    dated = any(int(re.search(r"(\d+)日", found[0])[1]) != now.day for found in SAID_DATE.finditer(heard))
+    return now.hour >= DAY_STARTS_AT and (dated or bool(SAID_OTHER_DAY.search(heard))) and not SAID_EARLY.search(heard)
+
+
 def coming(quiet_from: str, quiet_until: str | None, now: datetime) -> datetime | None:
     """静かにし始める日時。もう始まっている範囲なら None。"""
     exact, ends = exactly(quiet_from), exactly(quiet_until or "")
@@ -238,7 +252,7 @@ def coming(quiet_from: str, quiet_until: str | None, now: datetime) -> datetime 
     start = meant(quiet_from, now, now)
     # 18 時に「明日は会議だから、1 時から 3 時まで」と頼まれた Claude は、次に来る 01:00 から 03:00 までと書くことがあるので、始まりの 1〜5 時は、昼とみなす。
     # 「明日の 5 時に起きるの。8 時まで」の 05:00 から 08:00 までは、昼とみなすと、始まりが終わりを追い越す。
-    if exact and ends and now < exact < ends < start and ends.hour > 5:
+    if exact and ends and now < exact < ends < start and ends.hour > 5 and not by_day(normalized(said), now):
         return exact
     day, part, hour, _ = spoken(quiet_from)
     # 「1 時から 3 時まで会議だから」を 13 時半に聞くと、次に来る 1 時は、夜中の 1 時である。1 つ前の 1 時から数えて、まだ終わっていなければ、
@@ -666,6 +680,20 @@ LISTED_CLOCK = re.compile(r"(?<!\d)((2[0-4]|1\d|\d)\s*(?::([0-5]\d)|時(?!間)(?
 LISTED_WHICH = re.compile(r"(?:朝|昼|夕方|夜|晩|夜中|深夜|午前|午後|明日|あした|明後日|あさって|翌日|曜日?|\d日)[のは、]?\s*\Z")
 
 
+def errand_span(heard: str, clocks: list[tuple], now: datetime) -> str:
+    """夜に言う「明日は撮影だから、3 時から 6 時まで」に添える、用事の日の昼の範囲。夜中の時刻を並べると、Claude はそのとおりに登録する。"""
+    if len(clocks) != 2 or not by_day(heard, now):
+        return ""
+    (first, since, at, _, which), (last, to, ends, _, last_which) = clocks
+    days = {found[0] for found in re.finditer(SAID_DAY, heard)} - {"今日"}
+    if (since, to) != ("から", "まで") or which or last_which or not 1 <= at.hour <= 5 or ends < at or len(days) != 1:
+        return ""
+    start = meant(f"{days.pop()}の{first}", now, now)
+    until = meant(last, start, now)
+    return (f"「{first}から{last}まで」は、夜中ではなく、用事のある{read(start, now)} から {read(until, now)} まで。"
+            f"quiet_from には {start.strftime(FORMAT)}、quiet_until には {until.strftime(FORMAT)} と書き、迷わず、すぐに登録する。")
+
+
 def listed_note() -> str:
     """いまの時刻と、言われた時刻が次に来る時刻を並べる文。どれが頼みの時刻かは、Claude が決める。
 
@@ -694,6 +722,8 @@ def listed_note() -> str:
         # 「明日の 1 時から 3 時まで」の 3 時も、明日のことである。
         which = bool(LISTED_WHICH.search(heard[:match.start()])) or bool(clocks and clocks[-1][1] == "から" and clocks[-1][4])
         clocks.append((word, particle, at, step, which))
+    if span := errand_span(heard, clocks, now):
+        return text + span
     for index, (word, particle, at, step, which) in enumerate(clocks):
         until = next((clock[2] for clock in clocks[index + 1:] if clock[1] == "まで"), None)
         if which:
@@ -761,8 +791,8 @@ def until_note(heard: str, last: str, errand: str, now: datetime) -> str:
                 "quiet_from は省く。すぐに登録する。")
     begins = errand_start(errand, now)
     length = (until.hour * 60 + until.minute - begins.hour * 60 - begins.minute) % 720
-    if (until - timedelta(minutes=length)).date() == begins.date():
-        # 夜に言う「明日の 5 時に起きるの。8 時まで」は、明日の朝の 5 時からである。
+    if (until - timedelta(minutes=length)).date() == begins.date() and not (1 <= spoken(errand)[2] <= 5 and by_day(heard, now)):
+        # 「明日の 4 時に来客があるから、7 時まで」は、16 時からである。夜に言う「明日の 5 時に起きるの。8 時まで」は、明日の朝の 5 時からである。
         begins = until - timedelta(minutes=length)
     ends = begins + timedelta(minutes=length)
     return (f"いまは {now:%H:%M}。用事の間の頼みなら、{read(begins, now)} から {read(ends, now)} まで（quiet_from は {begins:%Y-%m-%d %H:%M}、"
@@ -1051,7 +1081,10 @@ def add_quiet(data: dict, args: dict, now: datetime) -> None:
         until = begin + timedelta(minutes=int(args["quiet_minutes"]))
     elif args.get("quiet_until"):
         # 「28 日の 2 時」は昼の 2 時だが、23 時から「2026-12-28 02:00」までの終わりは、夜中の 2 時である。
-        until = ends if (ends := exactly(args["quiet_until"])) and ends > begin else meant(args["quiet_until"], begin, now)
+        ends, exact = exactly(args["quiet_until"]), exactly(args.get("quiet_from") or "")
+        if exact and ends and exact < ends <= begin == exact + timedelta(hours=12):
+            ends += timedelta(hours=12)  # 03:00 から 06:00 までの始まりを昼とみなしたら、終わりも 18:00 である。次に来る 6 時は、翌朝になる。
+        until = ends if ends and ends > begin else meant(args["quiet_until"], begin, now)
     else:
         until = open_end(begin) if start else end_of_day(begin)
     start, until = begin.strftime(FORMAT), until.strftime(FORMAT)
