@@ -630,13 +630,20 @@ def opening(polite: bool) -> str:
     return ACCEPTED_POLITELY if polite else ACCEPTED
 
 
+# 静かにする頼みで終わる発言。「静かにしてほしいんだけど、どうしたらいい？」「3 時から 6 時まで歌って」に「わかった」と話さないよう、終わりまで見る。
+# 「隣の人に静かにしてほしいな」は、ほかの人のことである。
+SAID_QUIET_LAST = re.compile(r"(?:(?:静かに|しずかに)し|黙っ|そっと[^。、！!？?]{0,4}?|(?:話しかけ|声.?かけ|邪魔し)ない)[てで]"
+                             r"(?:て|おいて|いて|ね|ください|くれる|くれない|もらえる|もらえない|ほしい(?:な|の)?|[よなー])*[。！!？?\s]*(?:おやすみ(?:なさい)?[。！!\s]*)?\Z")
+SAID_TO_OTHERS = re.compile(r"(?:人|子|さん|ちゃん|くん|君|たち|達|みんな)に(?:は|も)?[^。、！!？?]*(?:静かに|しずかに|黙っ)")
+
+
 def accepts_at_once() -> bool:
     """Claude の応答が始まったら、ツールの使用を待たずに opening を話してよいか。静かにする頼みで、夜中か昼かだけを Claude が選ぶ発言である。
 
     「明日は寝かしつけのあと会議だから 2 時から 4 時まで」は、期間を 1 つだけ添えても、ツールを使う前に 10 件中 10 件で思考し、話し始めが中央値 2.2 秒だった。
     読点と時刻だけが違う文は思考せず、0.8 秒だった（2027-01-02 の再生）。添える文では、思考するかどうかを決められない。
     """
-    if len(said) > MAX_CHARS or doubtful() or not asks_quiet(heard_plainly()):
+    if len(said) > MAX_CHARS or doubtful() or not asks_quiet(heard := heard_plainly()) or not SAID_QUIET_LAST.search(heard) or SAID_TO_OTHERS.search(heard):
         return False
     return bool(note := clock_note()) and note == either_note(datetime.now(JST))
 
@@ -660,7 +667,8 @@ def allowed_note(heard: str, now: datetime) -> str:
     if not (found := SAID_ALLOWED.search(heard)):
         return ""
     data, until = current(now), meant(found[1], now, now)
-    if not active(data, now) and not active(data, until - timedelta(minutes=1)):
+    minutes = int((until - now).total_seconds() // 60)
+    if not any(active(data, now + timedelta(minutes=n)) for n in range(minutes)):
         # 登録するかを考えて、話し始めまで中央値 3.9 秒かかった（2027-01-02 の再生）。
         return f"いまは {now:%H:%M}。{read(until, now)} までに静かにする登録は無く、もともと自分から話せる。登録は要らないので、ツールを使わず、迷わず、すぐに答える。"
     return (f"いまは {now:%H:%M}。静かにする登録があるので、このままでは自分から話せない。{read(until, now)} まで話してよいと言われたので、返事の前に、quiet に resume、"

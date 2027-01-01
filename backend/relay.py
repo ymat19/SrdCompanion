@@ -368,6 +368,9 @@ THOUGHT = re.compile(r"\s*(?:\[[^\]]*\]\s*)*(?=[^。\n]{10})[^。！？!?\n\]]*(
 STEPS = re.compile(r"^((?:\s*\[[^\]]*\])*)\s*[^。！？!?\n\]「]*(?:現在の登録[^。！？!?\n\]「]*します|self_talk_set[^。！？!?\n\]「]*(?:する|します)|タグは付けず[^。！？!?\n\]「]*(?:答える|返す))。\s*")
 # relay が「わかった。」と話したあとの文の、同じ返事。「もう聞こえている」と伝えても、23 件に 10 件ほど残る（2026-12-25 の再生）。
 ACCEPTED_AGAIN = re.compile(r"^((?:\s*\[[^\]]*\])*)\s*(?:(?:わかった|わかりました|承知しました|かしこまりました|了解しました|了解|うん|はい|オッケー|OK)(?:よ|ね|だよ)?[、。！]\s*)+")
+# ツールの使用を待たずに「わかった。」と話したときは、登録の前に書く手順の文も、最初の文ではなくなる。
+LEADING_TAGS = r"^((?:\s*\[[^\]]*\])*)\s*"
+ACCEPTED_STEPS = re.compile(rf"{LEADING_TAGS}(?:{ACCEPTED_AGAIN.pattern.removeprefix(LEADING_TAGS)}|{STEPS.pattern.removeprefix(LEADING_TAGS)})+")
 
 # 敬語で終わる文と、敬語でない口調で終わる文。「お疲れさま」「1、2、3」のように、どちらでもない文もある。引用した敬語は数えない。
 POLITE = re.compile(r"(?:です|ます|ました|ません|ませ|でした|でしょう|ましょう|ください)(?:か|ね|よ)*\Z")
@@ -909,6 +912,7 @@ async def answer(system: str, prompt: str, model: str, conversation: str | None 
     began = time.monotonic()
     asked = None  # Claude に要求を送った時刻
     responded = False  # Claude の応答が始まったか
+    accepted = False  # ツールの使用を待たずに「わかった。」と話したか。最初の文の前に失敗して答え直しても、2 回は話さない。
     completed = False
     finished = False  # ResultMessage を受け取ったか（受け取っていなければ、まだ生成している）
     note = ""  # 会話に伝える、自分から話した発話。答え直すときも伝える。
@@ -927,7 +931,7 @@ async def answer(system: str, prompt: str, model: str, conversation: str | None 
         else:
             client, retry = await connect(system, model), False
         while True:
-            answered = accepting = False
+            answered = accepting = greeted = False  # greeted は、この接続で最初の message_start を処理したか
             researching = researched = False
             memory_started = None  # 記憶のツールを使い始めた時刻。次の文までの遅れをログに出す。
             if running:
@@ -962,10 +966,13 @@ async def answer(system: str, prompt: str, model: str, conversation: str | None 
                                 responded = True
                                 logger.info("conversation: Claude responded in %.2fs (Claude Code ready in %.2fs)",
                                             time.monotonic() - asked, asked - began)
-                                if running and not answered and wishes.accepts_at_once():
-                                    answered = True
-                                    markup.watch_opening(ACCEPTED_AGAIN)
+                            # 後の要求に引き継いだあとは、wishes.said が後の発言になっている。
+                            if not greeted and running and not running.handed and (accepted or wishes.accepts_at_once()):
+                                markup.watch_opening(ACCEPTED_STEPS)
+                                if not accepted:
+                                    accepted = True
                                     yield wishes.opening(conversations.manner.polite)
+                            greeted = True
                             usage = event["message"].get("usage") or {}
                             context = sum(usage.get(key) or 0 for key in (
                                 "input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"))
@@ -992,13 +999,14 @@ async def answer(system: str, prompt: str, model: str, conversation: str | None 
                             # 記憶とリマインダーのツールは、調べ物ではないので、身振りと前置きを出さない。
                             memory_started = time.monotonic()
                             logger.info("memory: started (%s)", event["content_block"].get("name"))
-                            accepting = event["content_block"]["name"] in wishes.TOOL_NAMES and not answered
+                            accepting = event["content_block"]["name"] in wishes.TOOL_NAMES and (accepted or not answered)
                         elif (event.get("type") == "content_block_delta" and accepting
                               and '"' in event["delta"].get("partial_json", "")):
                             # 引数の無い呼び出しは、いまの登録を聞かれたときの確認なので、「わかった」とは答えない。
                             accepting, answered = False, True
                             markup.watch_opening(ACCEPTED_AGAIN)
-                            yield wishes.opening(conversations.manner.polite)
+                            if not accepted:
+                                yield wishes.opening(conversations.manner.polite)
                         elif (event.get("type") == "content_block_start" and not researching
                               and event["content_block"].get("type") in ("tool_use", "server_tool_use")):
                             # 文を挟まずに続けて使うツールは、1 回の調査として 1 回だけ知らせる。
