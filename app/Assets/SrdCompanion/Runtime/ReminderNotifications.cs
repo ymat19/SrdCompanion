@@ -16,6 +16,7 @@ namespace SrdCompanion
     public static class ReminderNotifications
     {
         const string Prefix = "reminder.";
+        const string NowSuffix = ".now";
 
         public static bool Supported => Application.platform == RuntimePlatform.IPhonePlayer;
 
@@ -31,11 +32,12 @@ namespace SrdCompanion
             Debug.Log($"[ReminderNotifications] 通知の許可を求めた。結果 {(request.Granted ? "許可" : "拒否")}");
         }
 
-        // 取得した一覧に合わせて、リマインダーのローカル通知を全部取り消してから予約し直す。
+        // 取得した一覧に合わせて、リマインダーのローカル通知を全部取り消してから予約し直す。NotifyNow の通知は、1 秒後に出るまでの間に
+        // 取り消さないよう、残す。
         public static void Reschedule(IEnumerable<ReminderClock.Reminder> reminders, string title)
         {
             if (!Supported) return;
-            foreach (var scheduled in iOSNotificationCenter.GetScheduledNotifications().Where(n => n.Identifier.StartsWith(Prefix)))
+            foreach (var scheduled in iOSNotificationCenter.GetScheduledNotifications().Where(n => n.Identifier.StartsWith(Prefix) && !n.Identifier.EndsWith(NowSuffix)))
             {
                 iOSNotificationCenter.RemoveScheduledNotification(scheduled.Identifier);
             }
@@ -64,7 +66,7 @@ namespace SrdCompanion
         public static void NotifyNow(string id, string title, string body)
         {
             if (!Supported) return;
-            Schedule($"{Prefix}{id}.now", title, body, new iOSNotificationTimeIntervalTrigger { TimeInterval = TimeSpan.FromSeconds(1), Repeats = false }, showInForeground: true);
+            Schedule($"{Prefix}{id}{NowSuffix}", title, body, new iOSNotificationTimeIntervalTrigger { TimeInterval = TimeSpan.FromSeconds(1), Repeats = false }, showInForeground: true);
         }
 
         // キャラが話したあと、通知センターに残った分を削除する。

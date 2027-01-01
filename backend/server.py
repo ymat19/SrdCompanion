@@ -345,7 +345,7 @@ async def reminder_prompt(params: dict[str, int]) -> str:
             if found.status_code != 404:
                 found.raise_for_status()
                 item = found.json()
-            # 保存してから LLM に渡すので、同じ回を 2 回話さない。人が戻ったときの再通知（repeat=1）は、同じ回なので保存しない。
+            # 保存してから LLM に渡すので、同じ回を 2 回話さない。返答の声が鳴らなかったときは、アプリが POST /reminders/{id}/untold で、まだ話していない回に戻す。人が戻ったときの再通知（repeat=1）は、同じ回なので保存しない。
             if item and not params.get("repeat"):
                 (await client.post(f"{RELAY_URL}/reminders/{reminder_id}/fired", json={"due": due})).raise_for_status()
     except httpx.HTTPError as e:
@@ -547,6 +547,12 @@ async def from_relay(path: str, method: str = "GET", body: dict | None = None):
 async def get_reminders() -> list[dict]:
     # アプリが、時刻のチェックと、ローカル通知の予約のために取得する。
     return await from_relay("/reminders")
+
+
+@app.post("/reminders/{reminder_id}/untold", dependencies=[Depends(require_app_token)])
+async def post_reminder_untold(reminder_id: int, body: dict) -> dict:
+    """アプリの ReminderClock が、合図の返答の声が鳴らなかったことを知らせる。"""
+    return await from_relay(f"/reminders/{reminder_id}/untold", "POST", body)
 
 
 @app.get("/proactive", dependencies=[Depends(require_app_token)])
