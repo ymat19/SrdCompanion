@@ -2212,8 +2212,21 @@ namespace SrdCompanion.Editor
                 renderer.sortingOrder = -2;
                 renderer.enabled = false;
                 return (Renderer)renderer;
-            }).ToArray();
-            Set(stage, ("covered", covered), ("covers", covers), ("dance", dance), ("fit", fit), ("roomChange", roomChange), ("daylight", UnityEngine.Object.FindFirstObjectByType<TimeOfDayLight>() ?? throw new InvalidOperationException("TimeOfDayLight が無い")), ("parts", parts.gameObject),
+            }).ToList();
+            // デプスを戻した範囲では、光の筋の、床より下へ延びる部分が隠れない。部屋の床の高さに、透明な面でデプスを書き直す。高さを舞台の床より下げるのは、
+            // アバターの足の裏の半透明の部分を隠さないためである。
+            var floorDepth = new Material(Shader.Find("Hidden/Internal-Colored") ?? throw new InvalidOperationException("Hidden/Internal-Colored のシェーダーを読めない"))
+                { color = Color.clear, renderQueue = (int)UnityEngine.Rendering.RenderQueue.Transparent };
+            floorDepth.SetInt("_SrcBlend", (int)UnityEngine.Rendering.BlendMode.SrcAlpha);
+            floorDepth.SetInt("_DstBlend", (int)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
+            floorDepth.SetInt("_ZWrite", 1);
+            floorDepth.SetInt("_Cull", (int)UnityEngine.Rendering.CullMode.Off);
+            AssetDatabase.CreateAsset(floorDepth, $"{GeneratedDirectory}/DanceFloorDepth.mat");
+            var floorCover = Add("DanceFloorDepth", floor.GetComponent<MeshFilter>().sharedMesh, floorDepth, new Vector3(0f, 0.0025f, 0f), Quaternion.identity, Vector3.one);
+            floorCover.sortingOrder = -1;
+            floorCover.enabled = false;
+            covers.Add(floorCover);
+            Set(stage, ("covered", covered), ("covers", covers.ToArray()), ("dance", dance), ("fit", fit), ("roomChange", roomChange), ("daylight", UnityEngine.Object.FindFirstObjectByType<TimeOfDayLight>() ?? throw new InvalidOperationException("TimeOfDayLight が無い")), ("parts", parts.gameObject),
                 ("beams", beams.Select(b => b.transform).ToArray()), ("glows", beams.Append(pool).Append(circle).Append(wall).Append(floor).ToArray()), ("confetti", confetti),
                 ("rooms", UnityEngine.Object.FindObjectsByType<RoomFaces>(FindObjectsInactive.Include, FindObjectsSortMode.None)),
                 ("wall", wall.GetComponent<MeshFilter>()), ("wallMesh", wallMesh), ("wideWallMesh", WallMesh("WallWide", WallHeight * DanceStage.WideHeight)));

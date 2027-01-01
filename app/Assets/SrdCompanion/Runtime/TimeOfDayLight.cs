@@ -123,7 +123,7 @@ namespace SrdCompanion
         void Update()
         {
             stage = Mathf.MoveTowards(stage, stageTarget, Time.deltaTime / StageSeconds);
-            if (stage != appliedStage && (stage == stageTarget || Mathf.Abs(stage - appliedStage) >= RainStep)) nextAt = 0f;
+            if (stage != appliedStage && (stage == stageTarget || appliedStage == 1f || Mathf.Abs(stage - appliedStage) >= RainStep)) nextAt = 0f;
             rain = Mathf.MoveTowards(rain, rainTarget, Time.deltaTime / WindowRain.FadeSeconds);
             if (rain != appliedRain && (rain == rainTarget || Mathf.Abs(rain - appliedRain) >= RainStep)) nextAt = 0f;
             if (Time.unscaledTime < nextAt) return;

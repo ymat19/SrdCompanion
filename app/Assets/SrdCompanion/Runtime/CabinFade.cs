@@ -19,6 +19,7 @@ namespace SrdCompanion
         Material[] instances;
         float alpha = 1f;
         float presence = 1f;
+        float stageLevel;
         float shown = 1f;
 
         // 出し入れの間、アバターより先に描くか（RoomFaces.SetBedPresence）。カメラを遮るときは、アバターの手前に重ねるので使わない。
@@ -37,7 +38,7 @@ namespace SrdCompanion
         public void SetAlpha(float value)
         {
             alpha = Mathf.Clamp01(value);
-            Show(alpha * presence);
+            Show();
         }
 
         // 出し入れする家具の不透明度（RoomFaces.UpdateYields）。遮るときの不透明度に掛ける。
@@ -45,12 +46,22 @@ namespace SrdCompanion
         {
             beforeAvatar = drawBeforeAvatar;
             presence = Mathf.Clamp01(value);
-            Show(alpha * presence);
+            Show();
+        }
+
+        // 踊る間の舞台の不透明度（DanceStage）。舞台は、元の材質の家具には上から重なる（StageCover.shader）が、半透明に替えた家具は舞台のあとに描くので、
+        // 半透明の間だけ、舞台が現れるにつれて薄くする。
+        public void SetStageLevel(float value)
+        {
+            stageLevel = Mathf.Clamp01(value);
+            Show();
         }
 
         // 1 で元の（不透明の）材質。1 より小さいとき、Fade モードの複製に替えて、色の不透明度を a にする。0 で描かない。
-        void Show(float a)
+        void Show()
         {
+            var a = alpha * presence;
+            if (a < 1f) a *= 1f - stageLevel;
             if (Mathf.Approximately(a, shown) && target.enabled == (a > 0f)) return;
             shown = a;
             target.enabled = a > 0f;

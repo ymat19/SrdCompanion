@@ -44,7 +44,7 @@ namespace SrdCompanion
         [SerializeField] ParticleSystem confetti;
         // 舞台を出す間だけ描かない、部屋の物。
         [SerializeField] Renderer[] covered;
-        // covered と同じ形で、舞台が現れる間と消える間だけ、家具のデプスを戻す Renderer（StageCover.shader）。
+        // covered と同じ形で、舞台が現れる間と消える間だけ、家具のデプスを戻す Renderer（StageCover.shader）と、床のデプスを書き直す Renderer。
         [SerializeField] Renderer[] covers;
 
         Transform avatar;
@@ -125,7 +125,11 @@ namespace SrdCompanion
             parts.transform.localPosition = Vector3.down * (GroundSink * level);
             foreach (var room in rooms) (room.Sink, room.StageLevel) = (GroundSink * level, level);
             // 家具は、舞台が覆い切るまで、元の材質のまま描く。enabled は、部屋の側が切り替えることがあるので使わない。
-            foreach (var renderer in covered) renderer.forceRenderingOff = level >= 1f;
+            foreach (var renderer in covered)
+            {
+                renderer.forceRenderingOff = level >= 1f;
+                if (renderer.TryGetComponent<CabinFade>(out var fade)) fade.SetStageLevel(level);
+            }
             foreach (var renderer in covers) renderer.enabled = level > 0f && level < 1f;
             // 後ろへ回した視点では、壁がアバターを隠す。
             // 左右の目のうち、壁に近い方で決める。ELF-MN1 用の画面では世界の寸法で左右に約 0.8 m 離れていて、真横からは、片方の目が先に壁の裏へ回る。
