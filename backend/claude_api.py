@@ -1,6 +1,6 @@
 """Claude Code の要求を api.anthropic.com に送る。応答が始まらなければ、元の要求を残したまま 2 本目を送り、先に始まった応答を返す。
 
-接続が通らなくなっていれば 5 秒で、通っていれば（Claude の応答が遅いだけとみて）15 秒で送る。Claude Code の期限（API_TIMEOUT_MS と
+接続が通らなくなっていれば 5 秒で、通っていれば（Claude の応答が遅いだけとみて）10 秒で送る。Claude Code の期限（API_TIMEOUT_MS と
 CLAUDE_STREAM_FIRST_BYTE_TIMEOUT_MS）は、元の要求を捨てて送り直すので、応答が毎回期限より遅いと返答できない。
 
 同じ機能は Envoy（hedge_on_per_try_timeout）にあるが、使わない。別のコンテナかプロセスになり、それだけが止まるか固まると、Claude Code が
@@ -27,7 +27,7 @@ PREFIX = "/claude"
 ENV = {"ANTHROPIC_BASE_URL": f"http://127.0.0.1:8001{PREFIX}", "_CLAUDE_CODE_ASSUME_FIRST_PARTY_BASE_URL": "1"}
 
 HEDGE_SEC = 5
-SLOW_HEDGE_SEC = 15  # 接続が通っていても、その先で失われていることがあるので、アプリが打ち切る 30 秒の半分で送る
+SLOW_HEDGE_SEC = 10  # 接続が通っていても、その先で失われていることがある。relay は 14 秒でツールを止めるので、検索が間に合う値にする
 TCP_ESTABLISHED = 1  # Linux の値。socket モジュールには無い
 SILENT_SEC = 3  # 接続か ACK をこれより長く待っていれば、接続が通らないとみなす
 MAX_REQUESTS = 3  # 増やすと、Claude が遅い時間帯に使用量がその分増える
@@ -36,9 +36,10 @@ OWN_HEADERS = {b"host", b"connection", b"keep-alive", b"transfer-encoding", b"co
 
 
 def client(reuse: bool) -> httpx.AsyncClient:
-    # 通信の無い間も 2 秒ごとに ACK を求め、is_broken で読む。ACK が 3 回続けて返らない接続は、5 秒で切れる。
+    # 通信の無い間も 2 秒ごとに ACK を求め、is_broken で読む。ACK が 5 回続けて返らない接続は、7 秒で切れる。
+    # 短くすると、返答の途中の短い途切れでも切れ、Claude Code が返答を最初から送り直すので、同じ話を 2 回話す。
     keepalive = [(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1), (socket.IPPROTO_TCP, socket.TCP_KEEPIDLE, 2),
-                 (socket.IPPROTO_TCP, socket.TCP_KEEPINTVL, 1), (socket.IPPROTO_TCP, socket.TCP_KEEPCNT, 3),
+                 (socket.IPPROTO_TCP, socket.TCP_KEEPINTVL, 1), (socket.IPPROTO_TCP, socket.TCP_KEEPCNT, 5),
                  (socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)]
     limits = httpx.Limits(max_keepalive_connections=20 if reuse else 0, keepalive_expiry=300)
     return httpx.AsyncClient(transport=httpx.AsyncHTTPTransport(limits=limits, socket_options=keepalive), timeout=None)
@@ -94,7 +95,7 @@ async def forward(request: Request):
             waited = time.monotonic() - sent_at
             if len(sent) < MAX_REQUESTS and (not sent or sent[-1].done() or waited >= (HEDGE_SEC if is_broken() else SLOW_HEDGE_SEC)):
                 sent_at = time.monotonic()
-                sent.append(asyncio.create_task(send(fresh if sent else kept)))
+                sent.append(asyncio.create_task(send(fresh if sent or is_broken() else kept)))
                 if len(sent) > 1:
                     logger.warning("claude: sends the request again (%d)", len(sent))
             waiting = [task for task in sent if not task.done()]

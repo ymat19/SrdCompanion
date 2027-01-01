@@ -7,7 +7,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 export BACKEND_TAG=$1 SECRETS_DIR
 SECRETS_DIR=$(mktemp -d)
-export HEALTHCHECK_SEC=3  # 固まった relay を待つ時間を短くする
+export HEALTHCHECK_SEC=3  # 固まったプロセスを待つ時間を短くする
 compose() { docker compose -p "srdc-image-$$" -f compose.yaml -f "$SECRETS_DIR/offline.yaml" "$@"; }
 trap 'compose down -v --timeout 1 >/dev/null 2>&1 || true; rm -rf "$SECRETS_DIR"' EXIT
 printf '%s\n' APP_TOKEN=check ANIWAFFLE_API_KEY=check ANIWAFFLE_URL=http://searxng:8080/v1 > "$SECRETS_DIR/api.env"
@@ -56,8 +56,7 @@ def answer(tools, schema, messages):
         return "StructuredOutput", {"title": "題", "body": "確認の日記。"} if "title" in schema else {"problems": []}
     if not results and asked and asked[1] in tools:
         return asked[1], json.loads(asked[2])
-    # <stale> の返答は 15 秒を過ぎてから始まり、relay がツールを止める 14 秒を超える。
-    if not results and SEARCH in tools and "<stale>" not in str(last):
+    if not results and SEARCH in tools:
         return SEARCH, {"query": "確認"}
     calls = {b["id"]: b for m in messages if isinstance(m["content"], list) for b in m["content"] if b["type"] == "tool_use"}
     for result in results:
@@ -161,6 +160,16 @@ cat > "$SECRETS_DIR/offline.yaml" <<'YAML'
 services:
   api:
     ports: !reset []
+    healthcheck:
+      interval: 1s
+  # 要求を受け付ける前に固まった relay。ほかの確認の間に、healthcheck.py が終了させる。
+  stuck:
+    extends:
+      file: ${PWD}/compose.yaml
+      service: relay
+    command: [sleep, infinity]
+    healthcheck:
+      interval: 1s
   relay:
     networks: [default, moved]
     healthcheck:
@@ -259,12 +268,12 @@ async def within(text, least, most, context):
 
 
 async def stalls():
-    # 会話の途中で、応答が遅いだけの場合、切断された場合、接続は通るのに応答が来ない場合。最後の 1 つは 15 秒かかるので、ほかの確認と
+    # 会話の途中で、応答が遅いだけの場合、切断された場合、接続は通るのに応答が来ない場合。最後の 1 つは 10 秒かかるので、ほかの確認と
     # 同時に進め、answered で待つ。
     global stale
     own = [{}, {}, {}]
     await asyncio.gather(*(chat("おはよう。", context=c) for c in own))
-    stale = asyncio.create_task(within("<stale>", 14, 20, own[0]))
+    stale = asyncio.create_task(within("<stale>", 9, 14, own[0]))
     await asyncio.gather(within("<slow>", 7, 12, own[1]), within("<cut>", 0, 5, own[2]))
     async with httpx.AsyncClient() as client:
         if (sent := (await client.get("http://searxng:8080/slow")).json()) != 1:
@@ -401,7 +410,7 @@ CHECKS = {
     "down": [("会話の途中で、Claude の API が止まったとき", lambda: chat("それでね。", SAME))],
     "frozen": [("会話の途中で、Claude の API が固まったとき", lambda: chat("それでね。", SAME))],
     "moved": [("会話の途中で、接続が通らなくなったとき", lambda: within("それでね。", 5, 9, context))],
-    # 固まった relay を起動し直したあと。
+    # 固まった relay と api を起動し直したあと。
     "second": [
         ("再起動", started),
         ("会話の再開", lambda: chat("ただいま。", SAME)),
@@ -445,21 +454,35 @@ if [ $status = 0 ]; then
   check moved || status=1
 fi
 if [ $status = 0 ]; then
-  relay=$(compose ps -q relay)
-  restarts() { docker inspect -f '{{.RestartCount}}' "$relay"; }
-  if [ "$(restarts)" != 0 ]; then
-    status=1
-    echo "失敗  固まっていない relay を起動し直した"
-  fi
-  # 固まった relay を、healthcheck.py が終了させ、Docker が起動し直す。
-  compose exec -T relay python -c 'import os; os.kill(int(open("/proc/1/task/1/children").read().split()[0]), 19)'
-  since=$SECONDS
-  until [ "$(restarts)" != 0 ] || [ $((SECONDS - since)) -gt 30 ]; do sleep 0.3; done
-  if [ "$(restarts)" = 0 ]; then
-    status=1
-    echo "失敗  固まった relay を起動し直さない"
-  else
-    echo "ok  固まった relay の起動し直し（$((SECONDS - since)) 秒）"
+  restarts() { docker inspect -f '{{.RestartCount}}' "$(compose ps -q "$1")"; }
+  # healthcheck.py が終了させ、Docker が起動し直す。
+  freeze() { compose exec -T "$1" python -c 'import os; os.kill(int(open("/proc/1/task/1/children").read().split()[0]), 19)'; }
+  restarted() {
+    local since=$SECONDS
+    until [ "$(restarts "$1")" != 0 ]; do
+      if [ $((SECONDS - since)) -gt 30 ]; then
+        status=1
+        echo "失敗  固まった $1 を起動し直さない"
+        return
+      fi
+      sleep 0.3
+    done
+    echo "ok  固まった $1 の起動し直し（$((SECONDS - since)) 秒）"
+  }
+  untouched() {
+    if [ "$(restarts "$1")" != 0 ]; then
+      status=1
+      echo "失敗  固まっていない $1 を起動し直した"
+    fi
+  }
+  restarted stuck
+  untouched relay
+  freeze relay
+  restarted relay
+  untouched api  # relay が固まっている間も含む
+  freeze api
+  restarted api
+  if [ $status = 0 ]; then
     check second || status=1
   fi
 fi
