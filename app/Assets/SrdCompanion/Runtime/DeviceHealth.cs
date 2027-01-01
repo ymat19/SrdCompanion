@@ -226,8 +226,8 @@ namespace SrdCompanion
 
         void OnNativeEvent(SrdSpeechEvent e)
         {
-            // 返答の再生中と、聞き取りを止めている間の音声は、SpeechAnalyzer に渡らない。
-            var hearing = listener.IsEnabled && !replyAudio.isPlaying;
+            // 返答の再生中と、聞き取りを止めている間と、ウェイクワードを待っている間の音声は、SpeechAnalyzer に渡らない。
+            var hearing = listener.IsEnabled && !listener.WaitingForWakeWord && !replyAudio.isPlaying;
             var now = Time.realtimeSinceStartup;
             switch (e.kind)
             {

@@ -10,6 +10,8 @@ on:
       - "app/ProjectSettings/ProjectVersion.txt"
       - ".github/workflows/ios-plugins.yml"
       - ".github/scripts/ios/plugin-check.sh"
+      - ".github/scripts/ios/wake-word.sh"
+      - ".github/scripts/ios/wake-word.env"
       - ".github/scripts/ios/webrtc-apm.sh"
       - ".github/scripts/ios/webrtc-apm.env"
   workflow_dispatch:

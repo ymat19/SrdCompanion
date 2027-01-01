@@ -522,6 +522,19 @@ namespace SrdCompanion
             public float radius;
         }
 
+        // ウェイクワード。phrase は利用者に見せる呼びかけの言葉、model は StreamingAssets/WakeWord/<model>.onnx の名前、threshold は検出と
+        // みなすスコア（0〜1）。起動語を替えるときは、tools/wake-word で学習したモデルを素材リポジトリに置き、この 3 つを書き換える。
+        // model が空なら、聞き取り方は選べない。
+        public WakeWord wakeWord = new();
+
+        [Serializable]
+        public sealed class WakeWord
+        {
+            public string phrase;
+            public string model;
+            public float threshold = 0.5f;
+        }
+
         // 服装（Item 60）。1 つの VRM に全部の服を入れ、選んだ服のノードだけを描画する。VRM を読み直さないので、切り替えは
         // その場で終わる。outfits が無いか、VRM にノードが全部ある服が 1 着以下なら、服装は選べない。
         public string defaultOutfit;

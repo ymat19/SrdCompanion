@@ -206,6 +206,7 @@ namespace SrdCompanion
             };
             State.Changed += Render;
             listener.NativeEventReceived += Receive;
+            listener.WaitingForWakeWordChanged += Render;
             // Item 84: 返答を止めたら、聞いた範囲と取り消した発言を、次の要求の metadata でバックエンドに知らせる。
             listener.ReplyStopping += State.NoteReplyStopped;
             var previousPayloads = aiAvatar.GetPayloads;
@@ -245,6 +246,7 @@ namespace SrdCompanion
         void OnDestroy()
         {
             listener.NativeEventReceived -= Receive;
+            listener.WaitingForWakeWordChanged -= Render;
             listener.ReplyStopping -= State.NoteReplyStopped;
             if (fit != null) fit.ViewModifiedChanged -= RefreshViewReset;
         }
@@ -428,6 +430,9 @@ namespace SrdCompanion
                     break;
                 case "final":
                     SetHearing("");
+                    break;
+                case "wakeFailed":
+                    State.RaiseError("呼びかけを聞き取れないので、いつも聞き取る設定で動いています。", $"SrdWakeWord: {e.text}");
                     break;
                 case "error":
                     State.RaiseError("声を聞き取れませんでした。もう一度話しかけてください。", $"SpeechAnalyzer: {e.text}");
@@ -824,6 +829,8 @@ namespace SrdCompanion
             // 声を作れなかったときは、返答の文を吹き出しに出すので、エラーの文に替えず、ミュートと同じ状態の文字で知らせる。
             status.text = muted ? "ミュートしています" : microphoneSilent ? "マイクから音が入っていません" : VoiceFailed ? "声を作れませんでした" : State.Current switch
             {
+                // iOS の Siri の案内と同じく、呼びかけの言葉をそのまま見せる。
+                CompanionState.Phase.Listening when listener.WaitingForWakeWord => $"「{listener.WakePhrase}」と呼んでください",
                 CompanionState.Phase.Listening => "聞いています…",
                 CompanionState.Phase.Thinking => "考えています…",
                 CompanionState.Phase.Speaking => "話しています…",
@@ -1451,6 +1458,7 @@ namespace SrdCompanion
             menu.AddAction(7, "やることと成長", "list-checks", _ => ShowInTray(new WorkView(work, panel, ColumnMaxWidth)));
             menu.AddAction(6, "日記", "book-open", _ => OpenDiary());
             menu.AddAction(1, "声", "user-sound", _ => OpenVoices());
+            if (listener.WakeWordAvailable) menu.AddAction(8, "聞き取り方", "microphone", _ => OpenListeningMode());
             if (outfits.Length >= 2) menu.AddAction(2, "服装", "t-shirt", _ => OpenOutfits());
             menu.AddAction(4, "音楽と環境音", "music-notes", _ => OpenAmbience());
             menu.AddAction(7, dance.Active ? "ダンスをやめる" : "ダンス", "person-arms-spread", _ => { if (dance.Active) dance.Stop("メニュー"); else OpenDance(); });
@@ -1700,6 +1708,26 @@ namespace SrdCompanion
                 group.Add(radio);
             }
             group.SetValueWithoutNotify(synthesizer.VoiceId);
+            list.Add(group);
+            ShowInTray(list);
+        }
+
+        // 聞き取り方の一覧。iPhone の設定 > Siri の、呼びかけ方を縦の一覧から 1 つ選ぶ画面と同じ型で、声の一覧と同じ部品で出す。
+        void OpenListeningMode()
+        {
+            var list = new ScrollView(ScrollViewMode.Vertical) { horizontalScrollerVisibility = ScrollerVisibility.Hidden, verticalScrollerVisibility = ScrollerVisibility.Hidden };
+            list.contentContainer.AddToClassList("companion-messages");
+            var group = new RadioGroup();
+            foreach (var (key, label, wakeWord) in new[] { ("always", "いつも聞き取る", false), ("wakeWord", $"「{listener.WakePhrase}」と呼んだら聞き取る", true) })
+            {
+                var radio = new Radio { label = label, key = key };
+                radio.clickable.clicked += () =>
+                {
+                    if (listener.WakeWordMode != wakeWord) listener.SetWakeWordMode(wakeWord);
+                };
+                group.Add(radio);
+            }
+            group.SetValueWithoutNotify(listener.WakeWordMode ? "wakeWord" : "always");
             list.Add(group);
             ShowInTray(list);
         }
