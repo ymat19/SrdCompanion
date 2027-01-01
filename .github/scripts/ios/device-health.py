@@ -53,7 +53,6 @@ FILES = {
     APP + "Plugins/iOS/SrdScreenDisplay.mm": ["stereoDisplay"],
     APP + "Plugins/iOS/SrdAlert.mm": ANY,
     APP + "Plugins/iOS/SrdBackchannel.mm": ANY,
-    APP + "Plugins/iOS/SrdLaunchReason.mm": ANY,
     APP + "Plugins/iOS/SrdNativeLog.mm": ANY,
     APP + "Plugins/iOS/SrdScreenLog.mm": ANY,
     APP + "Plugins/iOS/SrdSentryFlush.mm": ANY,
