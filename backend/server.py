@@ -150,7 +150,7 @@ def aniwaffle_synthesizer(voice: str) -> SpeechSynthesizer:
         if tag:
             text = f"<{tag}>{text}</{tag}>"
         # 会話の文は出さず、text の形だけを残す。文ごとに出るので、Sentry の LoggingIntegration の下限（INFO）より
-        # 下の DEBUG にして、エラーが無ければ Sentry に何も残さない、を保つ（logging.json で server だけ DEBUG まで出す）。
+        # 下の DEBUG にして、Sentry には残さない（logging.json で server だけ DEBUG まで出す）。
         logger.debug("Aniwaffle input: %s", f"<{tag}>…</{tag}>" if tag else "untagged")
         return httpx.Request(
             "POST",
@@ -165,10 +165,18 @@ def aniwaffle_synthesizer(voice: str) -> SpeechSynthesizer:
             },
         )
 
+    converter = AudioConverter(input_sample_rate=SAMPLE_RATE)
+
     # /v1/tts は WAV を返さない。アプリは WAV を受け取るので、PCM に WAV ヘッダーを付ける。
+    async def parse_response(response: httpx.Response) -> bytes:
+        # Aniwaffle に利用量を返す API は無く（openapi.json 1.16.0）、費用は応答のヘッダーでしか分からない。コンテナのログは
+        # デプロイで消えるので、INFO で Sentry に残し、消費の増加を後から集計できるようにする。会話の文は含めない。
+        logger.info("Aniwaffle cost: usd=%s billed_ms=%s", response.headers.get("X-Cost-Usd"), response.headers.get("X-Billed-Audio-Ms"))
+        return await converter.pcm_to_wave(response)
+
     synthesizer = create_instant_synthesizer(
         request_maker=make_request,
-        response_parser=AudioConverter(input_sample_rate=SAMPLE_RATE).pcm_to_wave,
+        response_parser=parse_response,
         style_mapper=FACE_TO_EMOTION_TAG,
     )
     return synthesizer

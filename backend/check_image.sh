@@ -117,9 +117,11 @@ class Stub(http.server.BaseHTTPRequestHandler):
         self.requests += 1
         return super().parse_request()
 
-    def send(self, status, kind, body):
+    def send(self, status, kind, body, headers={}):
         self.send_response(status)
         self.send_header("Content-Type", kind)
+        for name, value in headers.items():
+            self.send_header(name, value)
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
@@ -174,7 +176,7 @@ class Stub(http.server.BaseHTTPRequestHandler):
             # realtime を指定していない要求は断る。要求の文を、PCM の代わりに返す。
             if body.get("realtime") is not True:
                 return self.send(400, "application/json", b"{}")
-            return self.send(200, "audio/pcm", body["text"].encode())
+            return self.send(200, "audio/pcm", body["text"].encode(), {"X-Cost-Usd": "0.000462", "X-Billed-Audio-Ms": "4160"})
         if not self.path.startswith("/v1/messages?") or not body.get("stream"):
             return self.send(404, "application/json", b"{}")
         if stall(body["messages"], self.requests > 1):
@@ -620,6 +622,10 @@ fi
 if compose logs --no-color api relay | grep Traceback > /dev/null; then
   status=1
   echo "失敗  ログに例外がある"
+fi
+if ! compose logs --no-color api | grep "Aniwaffle cost: usd=0.000462 billed_ms=4160" > /dev/null; then
+  status=1
+  echo "失敗  音声合成の費用がログに出ない"
 fi
 if [ $status = 0 ]; then
   echo "イメージの確認は、すべて通った"
