@@ -2317,9 +2317,6 @@ namespace SrdCompanion.Editor
             shadowed.SetFloat(ShaderUtilities.ID_UnderlayDilate, 0.2f);
             shadowed.SetFloat(ShaderUtilities.ID_UnderlaySoftness, 0.6f);
             AssetDatabase.CreateAsset(shadowed, $"{GeneratedDirectory}/ElfInfoClock.mat");
-            // 字幕だけ ZTest を変える（ElfInfo.Awake）ので、時計とタイマーのマテリアルと分ける。
-            var captionMaterial = new Material(font.material) { name = "ElfInfoCaption" };
-            AssetDatabase.CreateAsset(captionMaterial, $"{GeneratedDirectory}/ElfInfoCaption.mat");
             var pillMaterial = new Material(Shader.Find("UI/Default"));
             AssetDatabase.CreateAsset(pillMaterial, $"{GeneratedDirectory}/ElfInfoPillMaterial.mat");
 
@@ -2349,13 +2346,11 @@ namespace SrdCompanion.Editor
                 Plain(label.GetComponent<MeshRenderer>(), 2);
                 return label;
             }
-            var discMaterial = new Material(Shader.Find("Sprites/Default"));
-            AssetDatabase.CreateAsset(discMaterial, $"{GeneratedDirectory}/ElfInfoTimer.mat");
             MeshFilter Shape(string name, Transform parent, int order)
             {
                 var shape = new GameObject(name).AddComponent<MeshFilter>();
                 shape.transform.SetParent(parent, false);
-                Plain(shape.gameObject.AddComponent<MeshRenderer>(), order).sharedMaterial = discMaterial;
+                Plain(shape.gameObject.AddComponent<MeshRenderer>(), order).sharedMaterial = pillMaterial;
                 return shape;
             }
 
@@ -2365,7 +2360,7 @@ namespace SrdCompanion.Editor
             var dateTime = Group("DateTime", clock, new Vector3(-0.24f, -0.1f, 0f));
             var date = Label("Date", dateTime, new Vector3(-0.185f, 0.065f, 0f), 0.05f, TextAlignmentOptions.Left, new Vector2(0.5f, 0.07f), shadowed);
             var time = Label("Time", dateTime, new Vector3(-0.19f, -0.025f, 0f), 0.15f, TextAlignmentOptions.Left, new Vector2(0.5f, 0.2f), shadowed);
-            // 髪より手前に出す。パネルの面に置くと、項目名が髪に隠れる。手前に出すほど、頭を左へ動かしたときに右へずれ、パネルの端で切れやすい。
+            // 髪に重なっても奥行きが食い違いにくいよう、パネルの面より手前に出す。手前に出すほど、頭を左へ動かしたときに右へずれ、パネルの端で切れやすい。
             var timer = Group("Timer", clock, new Vector3(0.3f, -0.137f, -0.05f));
             var disc = Shape("Disc", timer, 0);
             var track = Shape("Track", timer, 1);
@@ -2374,13 +2369,13 @@ namespace SrdCompanion.Editor
             var left = Label("Left", timer, Vector3.zero, 0.072f, TextAlignmentOptions.Center, new Vector2(0.24f, 0.09f), font.material);
             var phase = Label("Phase", timer, new Vector3(0f, -0.062f, 0f), 0.036f, TextAlignmentOptions.Center, new Vector2(0.2f, 0.05f), font.material);
             // 取り組む項目の名前。2 行にすると、仕事をするアバターの髪に重なるので、1 行に収まらない名前は末尾を省く。
-            // 円の中心より右へずらして、髪を避ける。これより右へ広げると、頭を横へ動かしたときに、地の右端がパネルの端で切れる。
+            // 円の中心より右へずらして、髪に重なる量を減らす。これより右へ広げると、頭を横へ動かしたときに、地の右端がパネルの端で切れる。
             var todo = Label("Todo", timer, new Vector3(0.021f, -0.225f, 0f), 0.036f, TextAlignmentOptions.Top, new Vector2(0.217f, 0.12f), font.material);
             (todo.overflowMode, todo.textWrappingMode) = (TextOverflowModes.Ellipsis, TextWrappingModes.NoWrap);
             timer.gameObject.SetActive(false);
 
             var caption = Group("Caption", root.transform, Vector3.zero);
-            var text = Label("Text", caption, Vector3.zero, 0.058f, TextAlignmentOptions.Center, new Vector2(0.86f, 0.16f), captionMaterial);
+            var text = Label("Text", caption, Vector3.zero, 0.058f, TextAlignmentOptions.Center, new Vector2(0.86f, 0.16f), font.material);
             // 2 行ずつに分けて出す。
             (text.textWrappingMode, text.overflowMode, text.lineSpacing) = (TextWrappingModes.Normal, TextOverflowModes.Page, -20f);
             var rounded = RoundedSprite();

@@ -96,6 +96,7 @@ namespace SrdCompanion
             timerDisc.mesh = Ring(0f, RingOuter, 1f, new Color(0f, 0f, 0f, 0.5f));
             timerTrack.mesh = Ring(RingInner, RingOuter, 1f, new Color(1f, 1f, 1f, 0.25f));
             timerRing.mesh = new Mesh();
+            DrawOnTop(clockRoot.GetComponentsInChildren<Renderer>(true));
             // UniBudouX のモデルと、字幕の 3 つの書体（SceneBuilder の AddElfInfo）は、最初に使うときの準備で描画が止まる。会話の途中に
             // 止まらないよう、どの書体も 1 字ずつ使って、接続したときに済ませる。
             captionRoot.gameObject.SetActive(true);
@@ -197,6 +198,7 @@ namespace SrdCompanion
         {
             timerTodo.text = todo;
             timerTodo.ForceMeshUpdate();
+            DrawOnTop(timerTodo.GetComponentsInChildren<Renderer>(true));
             var bounds = timerTodo.textBounds;
             timerTodoPill.enabled = todo != "";
             timerTodoPill.color = TodoPillColor;
@@ -252,13 +254,18 @@ namespace SrdCompanion
             captionText.text = BreakLines(caption.Text);
             captionText.pageToDisplay = 1;
             captionText.ForceMeshUpdate();
-            // フォールバックの書体の字は、TextMesh Pro が、子に足した別の Renderer とマテリアルで描く。
             captionRenderers = captionRoot.GetComponentsInChildren<Renderer>(true);
-            // 面を越えて平らに描いた足（SrdFrontView）に、字幕の文字が隠れないようにする。TMP_Text.isOverlay は、TextMeshPro（3D）では ZTest を
-            // 変えない。シェーダーが宣言していないプロパティで、アセットに保存できないので、ここで設定する。
-            foreach (var part in captionRenderers)
-                if (part.sharedMaterial != null) part.sharedMaterial.SetInt(ShaderUtilities.ShaderTag_ZTestMode, (int)UnityEngine.Rendering.CompareFunction.Always);
+            DrawOnTop(captionRenderers);
             ShowPage(1);
+        }
+
+        // 時計とタイマーがアバターの髪や体に、字幕が面を越えて平らに描いた足（SrdFrontView）に隠れないよう、奥行きに関係なく手前に描く。
+        // TMP_Text.isOverlay は、TextMeshPro（3D）では ZTest を変えない。シェーダーが宣言していないプロパティで、アセットに保存できないので、
+        // ここで設定する。フォールバックの書体の字は、TextMesh Pro が、子に足した別の Renderer とマテリアルで描くので、文を替えるたびに呼ぶ。
+        static void DrawOnTop(Renderer[] parts)
+        {
+            foreach (var part in parts)
+                if (part.sharedMaterial != null) part.sharedMaterial.SetInt(ShaderUtilities.ShaderTag_ZTestMode, (int)UnityEngine.Rendering.CompareFunction.Always);
         }
 
         // 文節の間で改行する。TextMesh Pro の改行は、日本語では禁則だけを見て、単語の途中でも折り返す。
