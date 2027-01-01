@@ -448,7 +448,7 @@ async def screens():
 
 async def speaks():
     # 感情タグを付ける文は Mono、付けない文（対応表に無い表情と、表情なし）は Flash で合成する。
-    for style, expected in [({"styled_text": "[face:Joy]"}, "waffle:0.1-preview|<happy>確認</happy>"), ({"styled_text": "[face:Neutral]"}, "waffle:0.1-flash-preview|確認"), (None, "waffle:0.1-flash-preview|確認")]:
+    for style, expected in [({"styled_text": "[face:Joy]"}, "waffle:0.1-preview|<happy>確認</happy>"), ({"styled_text": "[face:Neutral]"}, "waffle:0.1-flash-preview|確認"), ({"voice": "builtin_voice_053"}, "waffle:0.1-flash-preview|確認"), (None, "waffle:0.1-flash-preview|確認")]:
         voice = (await call("POST", "/synthesize", {"text": "確認", "language": "ja-JP", **({"style_info": style} if style else {})})).content
         if not voice.startswith(b"RIFF") or not voice.endswith(expected.encode()):
             raise RuntimeError(f"音声が返らないか、モデルか感情タグが違う: {style}")
