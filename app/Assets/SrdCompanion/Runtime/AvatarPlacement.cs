@@ -105,8 +105,8 @@ namespace SrdCompanion
         // 寝る遷移で立っている間、布団の盛り上がりが靴の先を隠さないよう、ベッドをさらに下げる量（m）。
         const float BedStandClearance = 0.08f;
         // 布団の折り返しは、それでも床の上に出る。全部が隠れるまで下げると、膝をつくときに体がベッドから浮くので、ベッドが
-        // BedHiddenRise から BedVisibleRise の割合まで上がる間に、不透明度を 0 から 1 にする。0 から上げ始めると、薄く残る布団のへこんだ部分が
-        // ラグの下に沈み、床に四角い斑点が出る。
+        // BedHiddenRise から BedVisibleRise の割合まで上がる間に、不透明度の目標を 0 から 1 にする。表示は、RoomFaces.UpdateYields が目標を追うので、
+        // 最大 0.35 秒遅れる。割合 0 から上げ始めると、消えるときに、まだ薄く見える布団のへこんだ部分がラグの下に沈み、床に四角い斑点が出る。
         const float BedHiddenRise = 0.15f, BedVisibleRise = 0.4f;
 
         public bool BedShown => shownBed.inUse || shownBed.presence > 0f;
