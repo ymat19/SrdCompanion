@@ -17,11 +17,11 @@ stateDiagram-v2
 | 項目 | 動作 | 実装 |
 |---|---|---|
 | 待機中の音声 | エコーを消したあとの 16000 Hz の音声を、端末上の LiveKit WakeWord にだけ渡す。SpeechAnalyzer には渡さないので、文字にも要求にもならない | SrdSpeech.swift の feed、SrdWakeWord.swift |
-| 検出したとき | 直前の 1.7 秒（ウェイクワード約 1.2 秒 + その前の 0.5 秒）から、SpeechAnalyzer に渡す。「ねえ、イメリス、明日の天気は？」と続けて話せる。ウェイクワードだけを言ったときも、その文に返答する | SrdSpeech.swift の wake |
+| 検出したとき | 直前の 1.7 秒（ウェイクワード約 1.2 秒 + その前の 0.5 秒）から、SpeechAnalyzer に渡す。「イメリス、明日の天気は？」と続けて話せる。ウェイクワードだけを言ったときも、その文に返答する | SrdSpeech.swift の wake |
 | 返答の再生中 | 待機中に検出したら、返答を止めて聞き取る | SpeechAnalyzerListener.cs の OnWake |
 | 会話の継続 | ChatdollKit の AIAvatar の Mode が Conversation の間（返答のあと 10 秒。conversationTimeout の既定値）は、もう一度呼ばなくてよい。時間切れの直前に話し始めた発話は、最後まで聞き取る | SpeechAnalyzerListener.cs の WatchWakeWord |
 | アプリから話す発話 | 自発的な発話とリマインダーは、待機中も行うが、待機を解除しない。返事をするには、ウェイクワードを言う。利用者が話している間は、待機中も、自発的な発話を始めない。リマインダーは、話している間でも始める | SpeechAnalyzerListener.cs の WatchWakeWord、ProactiveSpeech.cs の Update |
-| 合図 | アバターがうなずき、状態の文字が「「ねえ、イメリス」と呼んでください」から「聞いています…」に変わる。音は鳴らさない | ListeningReactions.cs、CompanionScreen.cs |
+| 合図 | アバターがうなずき、状態の文字が「「イメリス」と呼んでください」から「聞いています…」に変わる。音は鳴らさない | ListeningReactions.cs、CompanionScreen.cs |
 | ミュート | ミュート中は、ウェイクワードも検出しない | SrdSpeech.swift の setListening |
 | 検出器が動かないとき | モデルの読み込みか推論に失敗したら、いつも聞き取るモードに戻し、利用者に知らせる。次の起動で、もう一度読み込む | SpeechAnalyzerListener.cs の wakeFailed |
 
@@ -71,20 +71,21 @@ sherpa-onnx を更新するときは、[wake-word.env](../.github/scripts/ios/wa
 
 学習には、LiveKit Cloud のアカウント（音声合成に使う）と、CUDA の GPU か Apple シリコンの Mac が要る。[LiveKit の README](https://github.com/livekit/livekit-wakeword) によると、音声合成の費用は、評価用の音声を含めて 1 語あたり約 2.75 ドルである。コード、学習の元になるエンコーダー、重みは Apache-2.0 で、学習したモデルは学習した人のものになる（[LiveKit の記事](https://livekit.com/blog/livekit-wakeword-2)）。
 
-ウェイクワードは「ねえ、イメリス」とする。日本語では、似た言葉が自動では追加されないので、`--hard-negative` で指定する。
+ウェイクワードは「イメリス」とする（オーナーの指定）。日本語では、似た言葉が自動では追加されないので、`--hard-negative` で指定する。
 
 ```sh
 lk cloud auth      # ブラウザでログインする
 lk app env -w      # LIVEKIT_URL、LIVEKIT_API_KEY、LIVEKIT_API_SECRET を .env.local に書く。コミットしない
 set -a && source .env.local && set +a
 uv venv --python 3.12 && source .venv/bin/activate && uv pip install "livekit-wakeword[train]==2.2.0"
-livekit-wakeword setup --wakeword "ねえ、イメリス" --language ja --eval \
-  --hard-negative "ねえ、イリス" --hard-negative "ねえ、エメリス" --hard-negative "ねえ、アマリリス" --hard-negative "イメリス" --hard-negative "ねえ、いめ"
-livekit-wakeword train --wakeword "ねえ、イメリス" --type standard
-livekit-wakeword eval --wakeword "ねえ、イメリス"
+livekit-wakeword setup --wakeword "イメリス" --language ja --eval \
+  --hard-negative "イギリス" --hard-negative "アイリス" --hard-negative "アマリリス" --hard-negative "クラリス" \
+  --hard-negative "イメージ" --hard-negative "エリス" --hard-negative "メリット" --hard-negative "メリークリスマス"
+livekit-wakeword train --wakeword "イメリス" --type standard
+livekit-wakeword eval --wakeword "イメリス"
 ```
 
-出力のファイル名は、ウェイクワードの文字列になる。アプリに入れるときは、ASCII の名前（nee_imeris.onnx）にする。スコアのキーは、読み込んだファイルの名前から決まる。
+出力のファイル名は、ウェイクワードの文字列になる。アプリに入れるときは、ASCII の名前（imeris.onnx）にする。スコアのキーは、読み込んだファイルの名前から決まる。
 
 学習したモデルは、素材リポジトリの wake-word/ に置き、[assets.txt](../.github/scripts/ios/assets.txt) と、アバターの設定（IMERIS.json の wakeWord の phrase、model、threshold）に書く。model が空のアバターでは、メニューに「聞き取り方」を出さない。
 

@@ -590,7 +590,7 @@ final class SrdSpeech: @unchecked Sendable {
     private var waitingForWakeWord = false
     private var wakeWord: SrdWakeWord?
     private var wakeAudio: [(buffer: AVAudioPCMBuffer, startFrame: Int64)] = []
-    // 検出したときに、さかのぼって SpeechAnalyzer に渡す秒。「ねえ、イメリス、明日の天気は？」と続けて話したときに、用件の頭を失わない
+    // 検出したときに、さかのぼって SpeechAnalyzer に渡す秒。「イメリス、明日の天気は？」と続けて話したときに、用件の頭を失わない
     // ためと、呼びかけだけのときにも発話として返答するためである。0.5 秒は、Alexa Voice Service が要求するウェイクワードの前の音声の長さ
     // （Enable Cloud-Based Wake Word Verification の「500 milliseconds of pre-roll」）。1.2 秒は、ウェイクワードを言う長さの見積もり
     // （自前で決めた値）。
