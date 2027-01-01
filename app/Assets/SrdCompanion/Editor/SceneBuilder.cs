@@ -271,7 +271,7 @@ namespace SrdCompanion.Editor
             Set(toggles, ("screen", screen));
             UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, toggles.Setup);
             var bust = avatar.AddComponent<BustSize>();
-            Set(bust, ("profile", settings.Profile), ("screen", screen));
+            Set(bust, ("profile", settings.Profile), ("screen", screen), ("arms", danceArms));
             UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, bust.Setup);
             Set(lookAt, ("fit", fit), ("dance", dance));
             UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, lookAt.Setup);

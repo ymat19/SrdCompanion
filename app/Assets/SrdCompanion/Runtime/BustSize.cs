@@ -1,5 +1,6 @@
 using System.Linq;
 using UnityEngine;
+using VRM;
 
 namespace SrdCompanion
 {
@@ -14,8 +15,10 @@ namespace SrdCompanion
 
         [SerializeField] TextAsset profile;
         [SerializeField] CompanionScreen screen;
+        [SerializeField] DanceArms arms;
 
         Transform[] bones = System.Array.Empty<Transform>();
+        VRMSpringBone[] springs = System.Array.Empty<VRMSpringBone>();
 
         public float Min { get; private set; }
         public float Max { get; private set; }
@@ -28,7 +31,9 @@ namespace SrdCompanion
             bones = avatar.GetComponentsInChildren<Transform>(true).Where(t => bust.bones.Contains(t.name)).ToArray();
             if (bones.Length == 0) return;
             (Min, Max) = (bust.min, bust.max);
+            springs = avatar.GetComponentsInChildren<VRMSpringBone>(true).Where(s => s.RootBones.Any(bones.Contains)).ToArray();
             Set(PlayerPrefs.GetFloat(PrefsKey, 1f));
+            if (Value != 1f) Refit();
             screen.Bust = this;
             Debug.Log($"[BustSize] 胸の大きさ {Value:F2}（{Min:F2}〜{Max:F2}）");
         }
@@ -39,8 +44,18 @@ namespace SrdCompanion
             foreach (var bone in bones) bone.localScale = Vector3.one * Value;
         }
 
+        // 揺れ骨の長さと、踊る間に手を外へ出す体の表面を、いまの大きさに合わせる。VRMSpringBone は長さを Awake で決めるので、計算し直さないと、
+        // 腕との当たり判定が見た目の位置からずれる。
+        void Refit()
+        {
+            foreach (var spring in springs) spring.Setup();
+            arms.Resize(bones.Select(b => b.name).ToArray(), Value);
+        }
+
+        // スライダーから指を離したときに呼ぶ。
         public void Save()
         {
+            Refit();
             PlayerPrefs.SetFloat(PrefsKey, Value);
             PlayerPrefs.Save();
             Debug.Log($"[BustSize] 胸の大きさを保存した: {Value:F2}");

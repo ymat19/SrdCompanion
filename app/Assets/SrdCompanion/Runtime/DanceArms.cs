@@ -34,10 +34,15 @@ namespace SrdCompanion
         Arm[] arms = System.Array.Empty<Arm>();
         MeshCollider[] body = System.Array.Empty<MeshCollider>();
         Transform hips, neck;
+        GameObject avatar;
+        // 大きさを変えた骨と、その倍率（BustSize）。
+        string[] resized = System.Array.Empty<string>();
+        float size = 1f;
 
         // AvatarBootstrap.AvatarReady から受ける。
-        public void Setup(GameObject avatar)
+        public void Setup(GameObject avatarObject)
         {
+            avatar = avatarObject;
             var animator = avatar.GetComponent<Animator>();
             (hips, neck) = (animator.GetBoneTransform(HumanBodyBones.Hips), animator.GetBoneTransform(HumanBodyBones.Neck));
             arms = new[] { true, false }.Select(left =>
@@ -49,11 +54,24 @@ namespace SrdCompanion
                 var ends = Enumerable.Range(0, 5).Select(i => animator.GetBoneTransform((left ? HumanBodyBones.LeftThumbDistal : HumanBodyBones.RightThumbDistal) + i * 3)).Where(t => t != null).ToArray();
                 return new Arm { Shoulder = upper, Hand = hand, Points = bones, Ends = ends };
             }).ToArray();
-            BuildBody(avatar, animator);
+            BuildBody(animator);
+        }
+
+        // 骨の大きさが変わったときに、体の表面を作り直す。BustSize が呼ぶ。
+        public void Resize(string[] bones, float value)
+        {
+            if (avatar == null || Mathf.Approximately(size, value)) return;
+            (resized, size) = (bones, value);
+            foreach (var part in body)
+            {
+                Destroy(part.sharedMesh);
+                Destroy(part.gameObject);
+            }
+            BuildBody(avatar.GetComponent<Animator>());
         }
 
         // 胴と太ももの表面。骨ごとの頂点の凸包にする（Unreal Engine の Physics Asset の Single Convex Hull と同じ）。
-        void BuildBody(GameObject avatar, Animator animator)
+        void BuildBody(Animator animator)
         {
             Transform[] Bones(params HumanBodyBones[] ids) => ids.Select(animator.GetBoneTransform).Where(t => t != null).ToArray();
             var parts = Bones(HumanBodyBones.Hips, HumanBodyBones.Spine, HumanBodyBones.Chest, HumanBodyBones.UpperChest, HumanBodyBones.LeftUpperLeg, HumanBodyBones.RightUpperLeg);
@@ -72,6 +90,7 @@ namespace SrdCompanion
             var skin = avatar.GetComponentsInChildren<SkinnedMeshRenderer>(true).Where(r => r.sharedMesh != null)
                 .OrderByDescending(r => r.sharedMesh.boneWeights.Count(w => hands.Any(h => r.bones[w.boneIndex0] != null && r.bones[w.boneIndex0].IsChildOf(h)))).First();
             var (vertices, weights, bones) = (skin.sharedMesh.vertices, skin.sharedMesh.boneWeights, skin.bones);
+            if (size != 1f) Scale(vertices, weights, bones, skin.sharedMesh.bindposes);
             var partOfBone = bones.Select(b => b == null ? null : PartOf(b)).ToArray();
             var points = parts.ToDictionary(p => p, _ => new List<Vector3>());
             for (var i = 0; i < vertices.Length; i++)
@@ -90,6 +109,26 @@ namespace SrdCompanion
                 return collider;
             }).ToArray();
             Debug.Log($"[DanceArms] 体の表面 {string.Join("、", body.Select(b => $"{b.sharedMesh.name} {b.sharedMesh.vertexCount}"))}");
+        }
+
+        // 元の姿勢の頂点を、resized の骨を size 倍にしたときの位置に動かす。
+        void Scale(Vector3[] vertices, BoneWeight[] weights, Transform[] bones, Matrix4x4[] bindposes)
+        {
+            var origins = bones.Select(bone =>
+            {
+                for (var b = bone; b != null; b = b.parent)
+                {
+                    var i = resized.Contains(b.name) ? System.Array.IndexOf(bones, b) : -1;
+                    if (i >= 0) return bindposes[i].inverse.MultiplyPoint3x4(Vector3.zero);
+                }
+                return (Vector3?)null;
+            }).ToArray();
+            for (var i = 0; i < vertices.Length; i++)
+            {
+                var (v, w) = (vertices[i], weights[i]);
+                Vector3 Move(int bone, float weight) => origins[bone] is { } origin ? (v - origin) * ((size - 1f) * weight) : Vector3.zero;
+                vertices[i] = v + Move(w.boneIndex0, w.weight0) + Move(w.boneIndex1, w.weight1) + Move(w.boneIndex2, w.weight2) + Move(w.boneIndex3, w.weight3);
+            }
         }
 
         void LateUpdate()
