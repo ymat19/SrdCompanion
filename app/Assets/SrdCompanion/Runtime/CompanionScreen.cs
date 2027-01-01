@@ -128,8 +128,9 @@ namespace SrdCompanion
         VisualElement listFade;
         Text status;
         Icon voiceIcon;
-        // 開いている Tray の数。閉じる途中に次の Tray を開いても、下の欄を早く戻さない。
-        int openTrays;
+        // 開いている Tray。閉じる途中に次の Tray を開いても、下の欄を早く戻さない。数ではなく集合にするのは、App UI 2.3.3 の Tray は、
+        // 閉じる途中にもう一度外側を押すと Dismiss が 2 回実行され、dismissed が 2 回届くおそれがあるため。
+        readonly HashSet<Tray> openTrays = new();
         Icon muteIcon;
         Text muteLabel;
         Icon soundIcon;
@@ -1740,12 +1741,13 @@ namespace SrdCompanion
             var tray = Tray.Build(panel, list);
             // 一覧の高さによって、波形や丸いボタンが Tray の端で切れて見えるので、開いている間は下の欄を隠す（ChatGPT の、シートの周りに
             // 操作のボタンが出ない画面）。visibility なので場所は残り、上の GeometryChangedEvent も変わらず届く。
-            openTrays++;
+            openTrays.Add(tray);
             dock.style.visibility = Visibility.Hidden;
             tray.dismissed += (_, _) =>
             {
                 dock.UnregisterCallback(repad);
-                if (--openTrays == 0) dock.style.visibility = StyleKeyword.Null;
+                openTrays.Remove(tray);
+                if (openTrays.Count == 0) dock.style.visibility = StyleKeyword.Null;
             };
             tray.Show();
             return tray;
