@@ -90,10 +90,11 @@ found = [d["udid"] for name, ds in json.load(sys.stdin)["devices"].items() if "i
 print(found[-1])')
   build -destination "id=$device"
   xcrun simctl bootstatus "$device" -b > /dev/null
-  xcrun simctl install "$device" "$work/derived/Build/Products/Release-iphonesimulator/Unity-iPhone.app"
-  xcrun simctl launch --console-pty "$device" com.example.linkcheck | tee "$work/result.txt"
+  # アプリとして起動（simctl launch）せず、コマンドとして実行（simctl spawn）する。launch は、確認の結果を出さずに終わることがあった
+  # （run 53194738596、53216400423。起動の時間切れか、出力の取りこぼしかは、ログから区別できない）。main.swift は画面を出さないので、
+  # アプリとして起動する必要が無い。spawn は、起動の時間の制限を受けず、プロセスの終了コードを返す。
+  xcrun simctl spawn "$device" "$work/derived/Build/Products/Release-iphonesimulator/Unity-iPhone.app/Unity-iPhone"
   xcrun simctl shutdown "$device"
-  grep -q "LINKCHECK ok" "$work/result.txt"
 }
 
 case "$1" in
