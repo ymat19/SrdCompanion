@@ -135,6 +135,7 @@ namespace SrdCompanion
                 hasLastUserSpeech = true;
             }
             listener.NativeEventReceived += OnNativeEvent;
+            listener.TurnAccepted += OnTurn;
             srdManager.OnFaceTrackStateEvent ??= new SRDManagerBase.SRDFaceTrackStateEvent();
             srdManager.OnFaceTrackStateEvent.AddListener(OnFaceTrackState);
             Debug.Log($"[ProactiveSpeech] {interval:F0} 秒の無音で話す。最後の発話から {sleepAfter:F0} 秒で止める。長い間隔は {nextLong:HH:mm:ss}。話さない時間帯 {(quietEnabled ? $"{quietStartHour}:00 {quietStartOffset:+0;-0}分 〜 {quietEndHour}:00 {quietEndOffset:+0;-0}分" : "なし")}");
@@ -167,7 +168,11 @@ namespace SrdCompanion
 
         void OnDestroy()
         {
-            if (listener != null) listener.NativeEventReceived -= OnNativeEvent;
+            if (listener != null)
+            {
+                listener.NativeEventReceived -= OnNativeEvent;
+                listener.TurnAccepted -= OnTurn;
+            }
             if (srdManager != null && srdManager.OnFaceTrackStateEvent != null) srdManager.OnFaceTrackStateEvent.RemoveListener(OnFaceTrackState);
         }
 
@@ -213,14 +218,19 @@ namespace SrdCompanion
             return quietEnabled && QuietHours.Contains(now, quietStartHour, quietEndHour, quietStartOffset, quietEndOffset);
         }
 
-        // 利用者の発話は、SpeechAnalyzer の途中結果（partial）と、話し終えたとみなした文（turn）で見る。空の partial は区切りの合図。
-        // 句読点だけの文は、物音から認識したものなので、発話とみなさない（ビルド 825 で、深夜に止めていた自発的な発話が、物音の「。」で再開した）。
-        // partial は、話している間に合図を送らないためだけに使い、止めた発話の再開と、最後の発話の時刻は、話し終えた文だけで決める。
+        // 利用者が話している間に合図を送らないよう、SpeechAnalyzer の途中結果（partial）と、話し終えたとみなした文（turn）を見る。
+        // 空の partial は区切りの合図。句読点だけの文は、物音から認識したものなので、発話とみなさない（ビルド 825 で、深夜に止めていた
+        // 自発的な発話が、物音から認識した句読点で再開した）。
         void OnNativeEvent(SrdSpeechEvent e)
         {
-            if ((e.kind != "partial" && e.kind != "turn") || listener.WordLength(e.text) == 0) return;
+            if ((e.kind != "partial" && e.kind != "turn") || SpeechAnalyzerListener.WordLength(e.text) == 0) return;
             lastPartial = idleSince = Time.unscaledTime;
-            if (e.kind != "turn") return;
+        }
+
+        // 止めた発話の再開と、最後の発話の時刻は、返答のエコーを除き、AIAvatar に渡した文だけで決める。
+        void OnTurn(string text)
+        {
+            if (SpeechAnalyzerListener.WordLength(text) == 0) return;
             var wasSleeping = Time.unscaledTime - lastUserSpeech >= sleepAfter;
             lastUserSpeech = Time.unscaledTime;
             lastUserSpeechUtc = DateTime.UtcNow;

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 using ChatdollKit;
@@ -55,14 +56,9 @@ namespace SrdCompanion
         public event Action<string> PartialHeard;
         public event Action<string> TurnAccepted;
 
-        // 認識した文から、AIAvatar.IgnoreWords（句読点など）を除いた文字数。SpeechAnalyzer は、物音から句読点だけの文を認識することがある。
-        // AIAvatar は、その文では会話を始めないので、利用者の発話があったかを見る側も、0 の文を発話とみなさない。
-        public int WordLength(string text)
-        {
-            if (string.IsNullOrEmpty(text)) return 0;
-            foreach (var word in aiAvatar.IgnoreWords) text = text.Replace(word, "");
-            return text.Trim().Length;
-        }
+        // 認識した文の、句読点や記号を除いた文字数。SpeechAnalyzer は、物音から句読点だけの文を認識することがある。
+        // AIAvatar.IgnoreWords（。、？！）は、待機中にしか使われず、「…」などを含まないので、ここで数える。
+        public static int WordLength(string text) => string.IsNullOrEmpty(text) ? 0 : text.Count(char.IsLetterOrDigit);
 
         delegate void NativeEvent(IntPtr json);
         static readonly ConcurrentQueue<SrdSpeechEvent> events = new();
@@ -842,7 +838,7 @@ namespace SrdCompanion
                 switch (e.kind)
                 {
                     case "turn":
-                        // 返答の文のエコーだけの発話は、保留した割り込みも確定せず、AIAvatar に渡さない。
+                        // 句読点だけの発話と、返答の文のエコーだけの発話は、保留した割り込みも確定せず、AIAvatar に渡さない。
                         if (FilterTurn(e.text, e.runs))
                         {
                             EndHold(true);
@@ -948,6 +944,12 @@ namespace SrdCompanion
         {
             var near = utteranceNearReply || replyPlaying || InEchoTail || NearInterjection;
             utteranceNearReply = false;
+            // 会話の直後（AIAvatar の Mode が Conversation）は、句読点だけの文でも AIAvatar が LLM に送るので、渡さない。
+            if (!string.IsNullOrEmpty(text) && WordLength(text) == 0)
+            {
+                Debug.Log($"[SpeechAnalyzerListener] turn の判定: 句読点だけなので破棄した。turn {text.Length} 文字 [位置 {latestPosition:F2} 秒]");
+                return false;
+            }
             if (!near || string.IsNullOrEmpty(text)) return true;
             var heard = ParseTurnTiming(text, runs);
             if (IsInterjectionEcho(text, heard))

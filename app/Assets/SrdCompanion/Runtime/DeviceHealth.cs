@@ -270,8 +270,8 @@ namespace SrdCompanion
                     if (e.kind == "turn")
                     {
                         turned = true;
-                        // AIAvatar は、句読点だけの発話では会話を始めない。708 では、物音から 1 文字の発話が 3 回来て、会話は始まらなかった。
-                        var length = listener.WordLength(e.text);
+                        // SpeechAnalyzerListener は、句読点だけの発話を AIAvatar に渡さない。708 では、物音から 1 文字の発話が 3 回来て、会話は始まらなかった。
+                        var length = SpeechAnalyzerListener.WordLength(e.text);
                         if (hearing && length > 0)
                         {
                             undelivered++;

@@ -20,19 +20,19 @@ namespace SrdCompanion
         void OnEnable()
         {
             touch.Touched += OnTouched;
-            listener.NativeEventReceived += OnNativeEvent;
+            listener.TurnAccepted += OnTurn;
         }
 
-        // 利用者が声で話したら、タッチの返答のために続けていたアクティビティを、いままでどおり出る（ProactiveSpeech が利用者の発話とみなす turn と同じ条件）。
-        void OnNativeEvent(SrdSpeechEvent e)
+        // 利用者が声で話したら、タッチの返答のために続けていたアクティビティを、いままでどおり出る（ProactiveSpeech が利用者の発話とみなす文と同じ条件）。
+        void OnTurn(string text)
         {
-            if (e.kind == "turn" && listener.WordLength(e.text) > 0) routine.ReleaseKeptActivity();
+            if (SpeechAnalyzerListener.WordLength(text) > 0) routine.ReleaseKeptActivity();
         }
 
         void OnDisable()
         {
             if (touch != null) touch.Touched -= OnTouched;
-            if (listener != null) listener.NativeEventReceived -= OnNativeEvent;
+            if (listener != null) listener.TurnAccepted -= OnTurn;
         }
 
         void OnTouched(bool head, string state)
