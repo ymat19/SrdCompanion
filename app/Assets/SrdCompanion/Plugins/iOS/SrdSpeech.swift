@@ -629,6 +629,8 @@ final class SrdSpeech: @unchecked Sendable {
     private static let firstResultAfterCarrySeconds = 1.7
     // 音楽だけが鳴っている間に VAD の区切りで carry したあと、exceededEnd からこの秒がたっていれば、最初の結果を待つのをやめる。aboveMusicEnd を使うと、
     // 小さい音にも反応して待ちが延び、長くすると、話し終えた発話の区切りが遅れる（シミュレーション）。
+    // carry のあとに音楽が終わったか、carry のときに鳴っていたのが返答や一言の音声なら、musicLevel.audible は約 1 秒で false になる。参照信号が無い間は、
+    // exceededEnd が進み続けて無音にならないので、代わりに faintVoiceEnd から faintQuietSeconds がたっているかで判断する。
     private static let endedAfterVadSeconds = 0.4
     // VAD がその発話を一度も検出していないときに (b) で使う無音時間。VAD を追加する前の main（SceneBuilder）の値。VAD が
     // 検出しない発話では、(b) は認識結果の遅れだけで成り立つ（ビルド 414 で、声が続いている間に 0.40 秒と 0.50 秒で成立した）。
@@ -4304,7 +4306,8 @@ final class SrdSpeech: @unchecked Sendable {
             ? fineEnd.map { min(target - $0, target - wordEnd - withheldGap) } ?? 0 : 0
         // VAD の区切りの carry は、話し終えていることのほうが多いので、音楽よりはっきり大きい音が無ければ、最初の結果を待たない。ほかの声が続いている間に
         // 使わないのは、ほかの声の語の carry が増え、話の途中でも区切るため。
-        let endedAfterVad = carriedByVad && inMusic && user == nil && fineQuiet && target - exceededEnd >= Self.endedAfterVadSeconds
+        let endedAfterVad = carriedByVad && user == nil && fineQuiet
+            && (inMusic ? target - exceededEnd >= Self.endedAfterVadSeconds : target - faintVoiceEnd >= Self.faintQuietSeconds)
         let awaiting = !endedAfterVad && quiet < Self.silenceWithoutVadSeconds && carriedAt.map { target - $0 < Self.firstResultAfterCarrySeconds } ?? false
         let values = (silence: silence, threshold: threshold, detections: detections, fine: fineDetections, awaiting: awaiting, withheld: withheldGap, ended: endedAmongVoices)
         guard target - wordEnd - withheldGap >= threshold, endedAmongVoices || !vadSpeaking && !pending, !awaiting, targetFrame > 0 else {
