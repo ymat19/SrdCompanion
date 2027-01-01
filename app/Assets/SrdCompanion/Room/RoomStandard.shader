@@ -117,6 +117,41 @@ Shader "SrdCompanion/RoomStandard"
             ENDCG
         }
 
-        UsePass "Standard/SHADOWCASTER"
+        // 家具を間引いた分だけ、影も薄くする。Standard の同じ名前のパスに、clip だけを足す。
+        Pass
+        {
+            Name "ShadowCaster"
+            Tags { "LightMode" = "ShadowCaster" }
+            ZWrite On
+            ZTest LEqual
+
+            CGPROGRAM
+            #pragma target 3.0
+            #pragma shader_feature_local _ _ALPHATEST_ON _ALPHABLEND_ON _ALPHAPREMULTIPLY_ON
+            #pragma shader_feature_local _METALLICGLOSSMAP
+            #pragma shader_feature_local _SMOOTHNESS_TEXTURE_ALBEDO_CHANNEL_A
+            #pragma shader_feature_local _PARALLAXMAP
+            #pragma multi_compile_shadowcaster
+            #pragma multi_compile_instancing
+            #pragma vertex vertShadowCaster
+            #pragma fragment Fragment
+            #include "UnityStandardShadow.cginc"
+            #include "StageDither.cginc"
+
+            half4 Fragment(UNITY_POSITION(vpos)
+            #ifdef UNITY_STANDARD_USE_SHADOW_OUTPUT_STRUCT
+                , VertexOutputShadowCaster i
+            #endif
+            ) : SV_Target
+            {
+                ClipStageKept(vpos.xy);
+                #ifdef UNITY_STANDARD_USE_SHADOW_OUTPUT_STRUCT
+                return fragShadowCaster(vpos, i);
+                #else
+                return fragShadowCaster(vpos);
+                #endif
+            }
+            ENDCG
+        }
     }
 }

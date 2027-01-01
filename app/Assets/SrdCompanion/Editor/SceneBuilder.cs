@@ -1106,18 +1106,24 @@ namespace SrdCompanion.Editor
                 fadeMaterials[(source, writeDepth)] = copy;
                 return copy;
             }
-            void Attach(Renderer renderer, bool wall, int queueOffset = 0)
+            void Attach(Renderer renderer, bool wall, int queueOffset = 0, bool? writeDepth = null)
             {
                 var originals = renderer.sharedMaterials;
                 var fades = new Material[originals.Length];
-                for (var i = 0; i < originals.Length; i++) fades[i] = FadeOf(originals[i], !wall);
+                for (var i = 0; i < originals.Length; i++) fades[i] = FadeOf(originals[i], writeDepth ?? !wall);
                 renderer.gameObject.AddComponent<CabinFade>().Setup(renderer, originals, fades, wall, queueOffset);
             }
             foreach (var renderer in shell.GetComponentsInChildren<Renderer>(true))
             {
-                if (renderer.name == "CabinFloorBehind") renderer.sharedMaterials = renderer.sharedMaterials.Select(Dithered).ToArray();
+                if (renderer.name == "CabinFloorBehind")
+                {
+                    // 半透明の間はデプスを書かない。書くと、床より奥にある雨の霧が、床の裏に隠れる。
+                    Attach(renderer, false, writeDepth: false);
+                    renderer.sortingOrder = -5;
+                }
                 if (renderer.transform == shell || !renderer.enabled || renderer.name == "CabinExtension" || renderer.name == "CabinFloorBehind") continue;
-                Attach(renderer, true);
+                // カーテンは、壁の面より手前にある。
+                Attach(renderer, true, renderer.GetComponentsInParent<Transform>(true).Any(t => t.name.StartsWith("PFB_Curtain")) ? 1 : 0);
             }
             foreach (var renderer in cabin.GetComponentsInChildren<Renderer>(true))
             {
@@ -1174,7 +1180,7 @@ namespace SrdCompanion.Editor
             var copies = new System.Collections.Generic.Dictionary<Material, Material>();
             Material Clipped(Material source)
             {
-                if (source.shader.name is "SrdCompanion/DepthReset" or "SrdCompanion/StageCover" or "SrdCompanion/RoomUnlit" or "SrdCompanion/RoomStandard") return source;
+                if (source.shader.name is "SrdCompanion/DepthReset" or "SrdCompanion/StageCover" or "SrdCompanion/RoomUnlit") return source;
                 if (copies.TryGetValue(source, out var existing)) return existing;
                 var standard = source.shader.name == "Standard";
                 var sprite = source.shader.name == "Sprites/Default";

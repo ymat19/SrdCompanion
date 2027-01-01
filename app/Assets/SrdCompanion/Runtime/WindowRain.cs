@@ -14,6 +14,7 @@ namespace SrdCompanion
         const float BeadsPerSecond = 950f, RunsPerSecond = 24f;
         // 霧は、空の雲の形が少し残る濃さにする。色は、昼の雨雲と、夜の空に合わせる。
         const float MistAlpha = 0.9f;
+        const int FadeOrder = -4;
         static readonly Color DayMist = new Color(0.64f, 0.67f, 0.71f);
         static readonly Color NightMist = new Color(0.07f, 0.09f, 0.15f);
         static readonly Color DayDrop = new Color(0.95f, 0.97f, 1f, 0.75f);
@@ -54,8 +55,13 @@ namespace SrdCompanion
         // Update で替えないのは、視点が壁の裏へ動いたフレーム（SrdViewSpaceFit の LateUpdate）だけ、雨が消えるため。
         void LateUpdate()
         {
+            // 正面へ戻って壁が現れる間は、空の板も半透明なので、空（RoomInterior）と壁（CabinFade）の間に描く。
+            var fading = !room.EyeBehindWall && room.WallAlpha < 1f;
+            const int transparent = (int)UnityEngine.Rendering.RenderQueue.Transparent;
+            var first = materials.Min(m => m.queue);
             foreach (var (material, queue) in materials)
-                material.renderQueue = room.EyeBehindWall ? (int)UnityEngine.Rendering.RenderQueue.Transparent : queue;
+                material.renderQueue = room.EyeBehindWall ? transparent : fading ? transparent + queue - first : queue;
+            foreach (var renderer in new[] { mist, dropRenderer, beadRenderer, runRenderer }) renderer.sortingOrder = fading ? FadeOrder : 0;
         }
 
         // 内装を替えて有効になったときに、降っている雨を 0 から出し直さない。
