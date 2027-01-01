@@ -76,23 +76,40 @@ enum SrdElfDevice {
 // 自分のプロセスの統合ログのうち、iOS の音声のフレームワークが出した行を読む。SrdNativeLog.mm は、subsystem のある行を転記しない。
 enum SrdAudioLog {
     private static let lineLimit = 60
+    // 音声の入出力の開始、停止、経路、エラーの行。通知を受けたことだけを示す行が多く、先頭から出すと、入力を開いた行が上限に入らなかった
+    // （ビルド 699 では 355 件のうち、先頭の 60 件だけを出した）。
+    private static let important = "aurioc|AURemoteIO|IOThread|HAL|USB|error|fail|Activated|Deactivat|RouteChangeNotification|CategoryDidChange|sample rate"
 
     static func read(from: Date, to: Date, _ done: @escaping @Sendable ([String]) -> Void) {
         DispatchQueue.global(qos: .utility).async {
             do {
                 let store = try OSLogStore(scope: .currentProcessIdentifier)
-                var lines: [String] = []
-                var count = 0
-                for entry in try store.getEntries(at: store.position(date: from)) {
-                    if entry.date > to { break }
-                    guard let log = entry as? OSLogEntryLog, log.subsystem.hasPrefix("com.apple."),
+                var found: [(date: Date, text: String, important: Bool)] = []
+                var scanned = 0
+                var first: Date?
+                var last: Date?
+                // 読み始める位置は正確ではなく、範囲より前の行も返る（ビルド 699）。日時が前後する行で読み終えると、残りを読めないので、
+                // 範囲を大きく過ぎるまで読む。
+                for entry in try store.getEntries(at: store.position(date: from.addingTimeInterval(-10))) {
+                    scanned += 1
+                    first = first ?? entry.date
+                    last = entry.date
+                    if entry.date > to.addingTimeInterval(10) { break }
+                    guard entry.date >= from, entry.date <= to, let log = entry as? OSLogEntryLog, log.subsystem.hasPrefix("com.apple."),
                           log.subsystem.range(of: "audio|avf|coremedia", options: [.regularExpression, .caseInsensitive]) != nil else { continue }
-                    count += 1
-                    guard lines.count < lineLimit else { continue }
-                    let offset = String(format: "%+.3f", log.date.timeIntervalSince(from))
-                    lines.append("\(offset) 秒 \(log.subsystem) \(log.category): \(SrdElfDevice.maskLongNumbers(log.composedMessage).prefix(300))")
+                    let message = log.composedMessage
+                    let matches = log.level == .error || log.level == .fault
+                        || "\(log.category) \(message)".range(of: important, options: [.regularExpression, .caseInsensitive]) != nil
+                    found.append((log.date, "\(log.subsystem) \(log.category): \(SrdElfDevice.maskLongNumbers(message).prefix(300))", matches))
                 }
-                done(["iOS の音声のログ \(count) 件（出したのは \(lines.count) 件。時刻は、読んだ範囲の先頭から）"] + lines)
+                // 入力を開いた時点に近い行を残すため、範囲の中央に近い順に選び、時刻の順に出す。
+                let middle = from.addingTimeInterval(to.timeIntervalSince(from) / 2)
+                let chosen = found.sorted {
+                    $0.important != $1.important ? $0.important : abs($0.date.timeIntervalSince(middle)) < abs($1.date.timeIntervalSince(middle))
+                }.prefix(lineLimit).sorted { $0.date < $1.date }
+                func offset(_ date: Date?) -> String { date.map { String(format: "%+.3f 秒", $0.timeIntervalSince(from)) } ?? "なし" }
+                done(["iOS の音声のログ \(found.count) 件（出したのは \(chosen.count) 件。時刻は、読んだ範囲の先頭から。調べた行 \(scanned) 件、\(offset(first)) から \(offset(last)) まで）"]
+                    + chosen.map { "\(offset($0.date)) \($0.text)" })
             } catch {
                 done(["iOS の音声のログを読めなかった: \(error)"])
             }
