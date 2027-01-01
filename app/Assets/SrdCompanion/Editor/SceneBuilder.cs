@@ -752,6 +752,14 @@ namespace SrdCompanion.Editor
             return SkyNames.SelectMany((name, index) => SkySides.Select(side =>
             {
                 var path = $"{SkyDirectory}{name}/Textures/CloudyCrown_{name.Substring(3)}_{side}.png";
+                // 遠くまで続く板を斜めから見ると、既定（1）では、遠い所ほど粗いミップマップに替わり、その境目が縦の段に見える。
+                const int SkyAniso = 16;
+                var importer = AssetImporter.GetAtPath(path) as TextureImporter ?? throw new InvalidOperationException($"空の絵 {path} を読めない");
+                if (importer.anisoLevel != SkyAniso)
+                {
+                    importer.anisoLevel = SkyAniso;
+                    importer.SaveAndReimport();
+                }
                 // Unlit/Texture は、踊る間に夜の空と混ぜられない。
                 var material = new Material(Shader.Find("SrdCompanion/RoomUnlit") ?? throw new InvalidOperationException("SrdCompanion/RoomUnlit のシェーダーを読めない")) { mainTextureOffset = Vector2.up * SkyShifts[index], mainTexture = AssetDatabase.LoadAssetAtPath<Texture2D>(path) ?? throw new InvalidOperationException($"空の絵 {path} を読めない") };
                 AssetDatabase.CreateAsset(material, $"{GeneratedDirectory}/WindowSky{warmCount}_{name}_{side}.mat");
@@ -1071,14 +1079,14 @@ namespace SrdCompanion.Editor
         static readonly string[] WallProps = { "Picture", StringLightsProp, "WallShelf", "Pothos" };
 
         // Standard シェーダーの Fade モード（StandardShaderGUI の SetupMaterialWithBlendMode の Fade と同じ設定）の複製。
-        static Material FadeMaterial(Material source, string name, bool writeDepth)
+        static Material FadeMaterial(Material source, string name)
         {
             var copy = new Material(source) { name = name };
             copy.SetFloat("_Mode", 2f);
             copy.SetOverrideTag("RenderType", "Transparent");
             copy.SetInt("_SrcBlend", (int)UnityEngine.Rendering.BlendMode.SrcAlpha);
             copy.SetInt("_DstBlend", (int)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
-            copy.SetInt("_ZWrite", writeDepth ? 1 : 0);
+            copy.SetInt("_ZWrite", 0);
             copy.DisableKeyword("_ALPHATEST_ON");
             copy.EnableKeyword("_ALPHABLEND_ON");
             copy.DisableKeyword("_ALPHAPREMULTIPLY_ON");
@@ -1104,20 +1112,20 @@ namespace SrdCompanion.Editor
         // プレイヤーのビルドで、Standard シェーダーの _ALPHABLEND_ON の種類（variant）が含まれない。壁は、寝室の外へ続けた床と、壁の裏の床を除く。
         static void AttachFades(Transform shell, Transform cabin, GameObject bed)
         {
-            var fadeMaterials = new System.Collections.Generic.Dictionary<(Material, bool), Material>();
-            Material FadeOf(Material source, bool writeDepth)
+            var fadeMaterials = new System.Collections.Generic.Dictionary<Material, Material>();
+            Material FadeOf(Material source)
             {
-                if (fadeMaterials.TryGetValue((source, writeDepth), out var existing)) return existing;
-                var copy = FadeMaterial(source, "CabinFade" + bedroomCount + "_" + fadeMaterials.Count, writeDepth);
-                fadeMaterials[(source, writeDepth)] = copy;
+                if (fadeMaterials.TryGetValue(source, out var existing)) return existing;
+                var copy = FadeMaterial(source, "CabinFade" + bedroomCount + "_" + fadeMaterials.Count);
+                fadeMaterials[source] = copy;
                 return copy;
             }
             void Attach(Renderer renderer, bool wall, int queueOffset = 0, bool? writeDepth = null)
             {
                 var originals = renderer.sharedMaterials;
                 var fades = new Material[originals.Length];
-                for (var i = 0; i < originals.Length; i++) fades[i] = FadeOf(originals[i], writeDepth ?? !wall);
-                renderer.gameObject.AddComponent<CabinFade>().Setup(renderer, originals, fades, wall, queueOffset);
+                for (var i = 0; i < originals.Length; i++) fades[i] = FadeOf(originals[i]);
+                renderer.gameObject.AddComponent<CabinFade>().Setup(renderer, originals, fades, wall, queueOffset, writeDepth ?? !wall);
             }
             foreach (var renderer in shell.GetComponentsInChildren<Renderer>(true))
             {
@@ -1552,7 +1560,7 @@ namespace SrdCompanion.Editor
             foreach (var part in bowl.GetComponentsInChildren<Renderer>(true))
             {
                 var original = part.sharedMaterials;
-                part.gameObject.AddComponent<CabinFade>().Setup(part, original, original.Select(m => m == renderer.sharedMaterial ? fade : FadeMaterial(m, "SnackBowlFade", true)).ToArray(), false, 0);
+                part.gameObject.AddComponent<CabinFade>().Setup(part, original, original.Select(m => m == renderer.sharedMaterial ? fade : FadeMaterial(m, "SnackBowlFade")).ToArray(), false, 0, true);
             }
         }
 
