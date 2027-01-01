@@ -384,11 +384,11 @@ SrdEcho の出力を使う基準（15 dB）は、AEC3 では、雑音を引い�
 | 行 | 出力する値 | 出力する時点 |
 |---|---|---|
 | soundModel | 作成の結果、knownClassifications の件数、speech を含むか、windowDuration と overlapFactor の既定値、SNAudioStreamAnalyzer の format、変換前の format | 最初の SNAudioStreamAnalyzer を作るとき（リクエストの作成に失敗したときは、アプリの開始時） |
-| obsSound | 結果の timeRange（全体の時間軸の秒）と speech の confidence。SNAudioStreamAnalyzer ごとの最初の結果には、timeRange の value と timescale、解析器の原点も付ける | 結果が届くたび。返答の再生中にかかる結果には「返答の再生と重なる」を付ける |
+| obsSound | 結果の timeRange（全体の時間軸の秒）と speech の confidence。SNAudioStreamAnalyzer ごとの最初の結果には、timeRange の value と timescale、解析器の原点も付ける | confidence が 0.1 以上の結果、返答の再生と重なる結果、SNAudioStreamAnalyzer ごとの最初の結果は、届くたびに 1 行。返答の再生中にかかる結果には「返答の再生と重なる」を付ける。0.1 未満の結果は、約 10 秒ごとに、区間、件数、confidence の最大値を 1 行にまとめる（2026-12-22 から 12-27 のログで、97.8% が 0.05 未満だったため） |
 | obsSoundTime | analyze の回数、渡した音声の秒、推論の合計と最大のミリ秒、feed の中の変換の回数と合計と最大のミリ秒、滞留で破棄した音声の秒、format の不一致で渡さなかった回数、返答の再生と重なった結果の件数、作り直した回数と直近の理由 | 渡した音声約 1 秒ごと |
 | soundError | 失敗した呼び出しと、エラーの domain と code | 失敗したとき 1 回 |
 
-送る量: obsSound は、聞き取り中の音声 1 時間あたり数千行（返答の再生中も聞き取り中に含まれるので、Item 36 で返答の再生と重なる結果を出しても、この見込みは変わらない）、obsSoundTime は最大 3,600 行の見込みである（仮説。overlapFactor の既定値は 0.5 で、windowDuration の既定値は文書に無い）。デプロイ後に、Sentry の利用量で確認する。
+送る量: obsSound は、声の無い間は 1 時間あたり約 360 行、obsSoundTime は最大 3,600 行の見込みである（仮説。overlapFactor の既定値は 0.5 で、windowDuration の既定値は文書に無い）。デプロイ後に、Sentry の利用量で確認する。
 
 ```mermaid
 sequenceDiagram
