@@ -410,7 +410,11 @@ namespace SrdCompanion
             var target = EyeBehindWall ? 0f : 1f;
             if (Mathf.Approximately(wallAlpha, target)) return;
             wallAlpha = Mathf.MoveTowards(wallAlpha, target, Time.deltaTime / CutawayFadeSeconds);
-            foreach (var wall in walls) wall.SetAlpha(wallAlpha);
+            foreach (var wall in walls)
+            {
+                wall.SetBehindAvatar(!EyeBehindWall);
+                wall.SetAlpha(wallAlpha);
+            }
             ShowWallParts();
         }
 

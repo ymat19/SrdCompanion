@@ -112,7 +112,7 @@ namespace SrdCompanion
                 renderer.forceRenderingOff = level >= 1f;
                 if (renderer.TryGetComponent<CabinFade>(out var fade)) fade.SetStageLevel(level, view, roomChange.InBedroom);
                 // 半透明に替えた家具は、CabinFade が薄くする。
-                SetKept(renderer, fade == null ? kept : fade.Translucent ? 1f : kept * fade.Kept);
+                SetKept(renderer, fade == null ? kept : fade.Translucent ? fade.Kept : kept * fade.Kept);
             }
             foreach (var renderer in covers)
             {

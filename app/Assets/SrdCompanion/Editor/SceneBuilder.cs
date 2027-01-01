@@ -2222,8 +2222,12 @@ namespace SrdCompanion.Editor
                 // 初めから描かない家具には、CabinFade が無い（AttachFades）。
                 if (!renderer.TryGetComponent<CabinFade>(out var fade)) continue;
                 var serialized = new SerializedObject(fade);
-                var originals = serialized.FindProperty("originals");
-                for (var i = 0; i < originals.arraySize; i++) originals.GetArrayElementAtIndex(i).objectReferenceValue = renderer.sharedMaterials[i];
+                foreach (var property in new[] { "originals", "fades" }.Select(serialized.FindProperty))
+                    for (var i = 0; i < property.arraySize; i++)
+                    {
+                        var element = property.GetArrayElementAtIndex(i);
+                        element.objectReferenceValue = Dithered((Material)element.objectReferenceValue);
+                    }
                 serialized.ApplyModifiedPropertiesWithoutUndo();
             }
             var coverMaterial = new Material(Shader.Find("SrdCompanion/StageCover") ?? throw new InvalidOperationException("SrdCompanion/StageCover のシェーダーを読めない"));

@@ -29,6 +29,12 @@ namespace SrdCompanion
         // 踊る間の視点の向きと、家具を最後に薄くしたときの向き。
         Vector3 view, occludedView;
         bool rising;
+        float settledAlpha = -1f;
+        // 元の材質で間引いた家具を、半透明の材質に移す途中の、間引きの割合（1 から 0 へ）。
+        float grain;
+        const float GrainSeconds = 0.25f;
+        // 壁と壁に掛けた物を、アバターの後ろに描くか。
+        bool behindAvatar;
         const float SameViewDegrees = 3f;
 
         // 出し入れの間、アバターより先に描くか（RoomFaces.SetBedPresence）。カメラを遮るときは、アバターの手前に重ねるので使わない。
@@ -48,6 +54,10 @@ namespace SrdCompanion
         {
             (target, originals, fades, isWall, queueOffset) = (renderer, original, fade, wall, offset);
         }
+
+        // 壁と壁に掛けた物が、アバターより奥にあるか。奥にあるときは、舞台のために家具のデプスを戻す前（StageCover.shader）に描く。あとに描くと、半透明の
+        // 壁が、手前の家具を塗りつぶす。描く順は、不透明度を変えるときに反映する。
+        public void SetBehindAvatar(bool value) => behindAvatar = value;
 
         // カメラを遮るときの不透明度。
         public void SetAlpha(float value)
@@ -74,8 +84,14 @@ namespace SrdCompanion
             (stageLevel, view) = (Mathf.Clamp01(value), viewDirection);
             // 途中で ELF-MN1 をつなぐか外すと、映らなくなった部屋の不透明度は、途中の値で止まる。
             Settling = inBedroom && target.gameObject.activeInHierarchy && (Settling || stageLevel > 0f);
+            // 家具がアバターを遮って薄いまま止まったら、網目が残らないように、半透明の材質へ徐々に移す。
+            var resting = alpha * presence;
+            if (stageLevel > 0f || !Settling) grain = 0f;
+            else if (grain > 0f) grain = Mathf.MoveTowards(grain, 0f, Time.deltaTime / GrainSeconds);
+            else if (solid && !isWall && resting > 0f && resting < 1f && resting == settledAlpha) (solid, grain) = (false, 1f);
+            settledAlpha = resting;
             Show();
-            if (stageLevel <= 0f && !(solid && Kept < 1f)) Settling = false;
+            if (stageLevel <= 0f && !(solid && Kept < 1f) && grain <= 0f) Settling = false;
         }
 
         // 1 で元の（不透明の）材質。1 より小さいとき、Fade モードの複製に替えて、色の不透明度を a にする。0 で描かない。
@@ -95,11 +111,19 @@ namespace SrdCompanion
             // 舞台が現れるか消える間に視点を回して、遮らなくなったら、家具がまだ薄いうちに元の材質へ戻す。濃くなってから戻すと、影が急に現れる。
             else if (rising && Vector3.Angle(view, occludedView) > SameViewDegrees) solid = true;
             Kept = solid ? a : 1f;
-            if (!solid) a *= 1f - stageLevel;
+            if (!solid && grain > 0f && a > 0f)
+            {
+                // 描く画素を増やしながら、その分だけ画素を薄くする。平均の濃さは変わらない。
+                Kept = Mathf.Lerp(1f, a, grain);
+                a /= Kept;
+            }
+            else if (!solid) a *= 1f - stageLevel;
             else if (a > 0f) a = 1f;
             if (Mathf.Approximately(a, shown) && target.enabled == (a > 0f)) return;
             shown = a;
             target.enabled = a > 0f;
+            // 舞台の StageCover（-2）より先。
+            if (isWall) target.sortingOrder = behindAvatar && a < 1f ? -3 : 0;
             if (a >= 1f)
             {
                 target.sharedMaterials = originals;
