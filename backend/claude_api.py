@@ -8,6 +8,7 @@ CLAUDE_STREAM_FIRST_BYTE_TIMEOUT_MS）は、元の要求を捨てて送り直す
 使わないときと同じ量になる。PyPI には、応答を流しながら 2 本目を送る httpx 用のライブラリが見つからなかった。
 """
 import asyncio
+import difflib
 import json
 import logging
 import re
@@ -59,6 +60,9 @@ breaks: list[float] = []  # 文の途中で切れた時刻
 SENTENCE_END = re.compile(r"[。！？!?\n]+")
 LONG = 50
 TAG = re.compile(r"\[(?:face|anim):[^\]]*\]")
+OPEN_TAG = re.compile(r"\[[^\]]*\Z")
+NUMBER = re.compile(r"[0-9０-９一二三四五六七八九十百千]")
+unsaid = ("", "")  # 最後に途切れた返答で、渡した文と、渡さなかった書きかけの文
 CONTINUE = b"cut off mid-stream"  # Claude Code が、途切れた返答の続きを頼む文の一部
 CONTINUES = 3  # Claude Code は、続きを 3 回まで、間隔を空けずに頼み、次に切れると失敗にする
 
@@ -119,13 +123,38 @@ def already_said(body: bytes) -> str:
 
 
 def repeats(text: str, said: str) -> bool:
-    """text が、said の中のどれかの文の始めからと同じか。
-
-    「豆を焙煎して」を「種を焙煎して」に替えただけの文は除かない（2027-01-01 に、本物の Claude で 53 件中 1 件）。似た文を除くと、「朝の 7 時に
-    登録したよ」のあとの「朝の 8 時に登録したよ」のような、話すべき文も消える。システムプロンプトで次の文から始めるよう指示しても、
-    言い直しは減らず、「二文目からいくね」と話し、ふだんの返答の表情も変わった（40 件ずつの比較）。
-    """
+    """text が、said の中のどれかの文の始めからと同じか。"""
     return any(said[start:].lstrip().startswith(text) for start in (0, *(end.end() for end in SENTENCE_END.finditer(said))))
+
+
+def alike(a: str, b: str) -> float:
+    return difflib.SequenceMatcher(None, a, b, autojunk=False).ratio()
+
+
+def rephrases(text: str, said: str) -> bool:
+    """text が、said の中のどれかの文を、少しだけ変えて言い直した文か。
+
+    「豆を焙煎して」を「種を焙煎して」に替えただけの文を、もう一度話すことがある（2027-01-01 に、本物の Claude で約 60 件中 1 件）。似ている
+    だけで除くと、「朝の 7 時に登録したよ」のあとの「朝の 8 時に登録したよ」のような、話すべき文も消える。そこで、途切れる前に Claude が
+    書きかけていた次の文（unsaid）を見る。text がその文の続きなら話すべき文で、書き出しが違えば言い直しである。書きかけが短くて
+    分からないときは除かない。次の文から始めるようシステムプロンプトで指示しても、言い直しは減らず、「二文目からいくね」と話し、
+    ふだんの返答の表情も変わった（40 件ずつの比較）。
+    """
+    before, next_sentence = unsaid
+    if len(text) < 10 or len(next_sentence) < 3 or not before or not said.endswith(before) or alike(next_sentence, text[:len(next_sentence)]) >= 0.6:
+        return False
+    whole = SENTENCE_END.search(text)
+    *ended, unfinished = SENTENCE_END.split(said)
+    # 長い文の途中で切れたときは、最後まで届いた文を除くと、話していない残りも消える。
+    for sentence in ended if whole else [*ended, unfinished]:
+        sentence = sentence.strip()
+        other = text[:whole.start()] if whole else text
+        if not whole:
+            sentence = sentence[:len(text)]  # 長い文は、途中までで比べる（events）。
+        if (sentence[:4] == other[:4] and NUMBER.findall(sentence) == NUMBER.findall(other)
+                and alike(sentence, other) >= 0.95):
+            return True
+    return False
 
 
 async def events(response: httpx.Response, said: str = ""):
@@ -136,12 +165,13 @@ async def events(response: httpx.Response, said: str = ""):
 
     単語や表情のタグの途中で閉じると、Claude は「わあ、久[face:Joy]ってことだね」のように、続きをうまくつなげない（2027-01-01 に、本物の
     Claude で 4 件中 2 件）。文の終わりまでそろってから渡す。続きを、話し終えた文から始めることもあるので（同じく 7 件中 1 件）、続きの
-    始めにある、said（途切れる前に話した文）と同じ文は渡さない。
+    始めにある、said（途切れる前に話した文）と同じ文と、少しだけ変えて言い直した文は渡さない。
     """
     held = b""
     speaking = None  # まだ閉じていない、文の content block の index。Claude Code に文を渡すまでは None。
     waiting, last = "", {}  # まだ渡していない文と、それを含む最後のイベント
     repeated = ""  # 渡さなかった、話し終えた文
+    spoken = ""  # 渡した文
     begun = ""  # 話し終えた文と同じだが、まだ文の終わりまで届いていない分
 
     def delta(text: str) -> bytes:
@@ -163,11 +193,14 @@ async def events(response: httpx.Response, said: str = ""):
                             continue
                         # 長い文は途中で渡すので、前半だけで決めると、後半だけを話す。文の終わりまで同じか、違う所が出るまで待つ。
                         text, begun = begun + text, ""
-                        if bare(text) and said and repeats(bare(text), said):
+                        if bare(text) and said and (repeats(bare(text), said) or rephrases(bare(text), said)):
                             repeated, begun = text, "" if SENTENCE_END.search(text) else text
+                            if not begun:
+                                logger.info("claude: the continuation repeated a sentence; skips it")
                             continue
                         said = repeated = ""
                         yield delta(text)
+                        spoken += text
                         speaking = data["index"]
                     continue
                 if data.get("type") == "content_block_stop" and repeated:
@@ -191,6 +224,8 @@ async def events(response: httpx.Response, said: str = ""):
             raise
         broken = type(e).__name__
     if speaking is not None:
+        global unsaid
+        unsaid = (bare(spoken), OPEN_TAG.sub("", bare(waiting)))
         now = time.monotonic()
         breaks[:] = [at for at in breaks if now - at < 30] + [now]
         if len(breaks) > CONTINUES:
