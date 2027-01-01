@@ -15,6 +15,8 @@ namespace SrdCompanion
         [SerializeField] Material[] originals;
         [SerializeField] Material[] fades;
         [SerializeField] bool isWall;
+        // 半透明の間に、ほかの半透明の物より後ろへずらす描画の順。
+        [SerializeField] int queueOffset;
 
         const int StageQueueOffset = 100;
 
@@ -42,9 +44,9 @@ namespace SrdCompanion
         public bool Settling { get; private set; }
         public Bounds Bounds => target.bounds;
 
-        public void Setup(Renderer renderer, Material[] original, Material[] fade, bool wall)
+        public void Setup(Renderer renderer, Material[] original, Material[] fade, bool wall, int offset)
         {
-            (target, originals, fades, isWall) = (renderer, original, fade, wall);
+            (target, originals, fades, isWall, queueOffset) = (renderer, original, fade, wall, offset);
         }
 
         // カメラを遮るときの不透明度。
@@ -110,7 +112,7 @@ namespace SrdCompanion
             }
             // 家具はデプスを書くので、舞台の光の筋より先に描くと、光の筋が家具の形に欠けて、家具が薄くなったあとも暗い破片が残る。舞台が出ている間は、
             // ほかの半透明の物のあとに描く。
-            var transparent = (int)UnityEngine.Rendering.RenderQueue.Transparent + (stageLevel > 0f ? StageQueueOffset : 0);
+            var transparent = (int)UnityEngine.Rendering.RenderQueue.Transparent + (stageLevel > 0f ? StageQueueOffset : 0) + queueOffset;
             foreach (var material in instances)
             {
                 var color = material.color;

@@ -369,6 +369,8 @@ namespace SrdCompanion
         readonly System.Collections.Generic.List<CabinFade> walls = new();
         readonly System.Collections.Generic.List<CabinFade> occluders = new();
         Renderer floorBehind;
+        static readonly int KeptId = Shader.PropertyToID("_StageKept");
+        MaterialPropertyBlock floorBlock;
 
         void PrepareFades()
         {
@@ -386,7 +388,13 @@ namespace SrdCompanion
             LightShade();
             Interior.SetSkyKept(wallAlpha);
             // 壁が薄くなる間は、壁の裏の床を出しておく（壁を透かして、床が見える）。
-            if (floorBehind != null) floorBehind.enabled = wallAlpha < 1f;
+            // 見下ろす視点では、窓の外の空の板より手前に映るので、空の板が描かない画素だけを描いて、空と入れ替える。
+            if (floorBehind == null) return;
+            floorBehind.enabled = wallAlpha < 1f;
+            floorBlock ??= new MaterialPropertyBlock();
+            floorBehind.GetPropertyBlock(floorBlock);
+            floorBlock.SetFloat(KeptId, 2f - wallAlpha);
+            floorBehind.SetPropertyBlock(floorBlock);
         }
 
         // カメラ（見る人）が、奥の壁の裏にある。
