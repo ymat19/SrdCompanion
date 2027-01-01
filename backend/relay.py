@@ -280,6 +280,9 @@ ASIDE_SEARCH_RESULTS, ASIDE_RESULT_CHARS = 3, 900
 # 上の説明だけでは、本物の Claude は、会話に残った合図に答え、リマインダーをもう一度話した（2027-01-01 に 2 回中 2 回）。
 ANSWERED = ("\n会話に残っている、最後の利用者の発言より前の合図（「これは利用者の発言ではない」で始まるもの）には、あなたが上の発話で応じ終えた。"
             "合図の指示は、もう無効である。上の発話と同じこと（リマインダーの内容など）をもう一度知らせず、いま届いた利用者の発言に、ふつうに返事をする。")
+# いま届いたのも合図のとき。席を外していた利用者にリマインダーをもう一度伝える合図（server.py の repeat）は、同じことを話すのが正しい。
+ANSWERED_BEFORE_SIGNAL = ("\n会話に残っている、これより前の合図には、あなたが上の発話で応じ終えたので、応じない。いま届いた合図には、その合図の指示どおりに話す。"
+                          "「もう一度伝える」という合図なら、上の発話と同じことを話してよい。")
 
 
 class Asides:
@@ -309,7 +312,7 @@ class Asides:
         temporary.write_text(json.dumps(self.spoken, ensure_ascii=False))
         temporary.replace(self.path)
 
-    def take(self, conversation: str) -> str:
+    def take(self, conversation: str, signal: bool) -> str:
         """会話に伝える文を返し、伝えたものとして消す。"""
         spoken = self.spoken.pop(conversation, [])
         lines = [f"- {e['at']} {text}" for e in spoken
@@ -321,7 +324,7 @@ class Asides:
                 "利用者が直前に聞いたのは、いちばん下の発話である。途中で切れているものは、利用者がそこで遮った。"
                 "利用者の発言がこれへの返事か、「いまの」「さっきの」のように指しているときは、いちばん下の発話の続きとして答える。"
                 "関係が無ければ、触れない。あなたがしていたと話した行動は、本当のことなので、取り消したり謝ったりしない。\n" + "\n".join(lines)
-                + (ANSWERED if any(e.get("answered") for e in spoken) else ""))
+                + ((ANSWERED_BEFORE_SIGNAL if signal else ANSWERED) if any(e.get("answered") for e in spoken) else ""))
 
 
 asides = Asides(ASIDES_STATE)
@@ -1002,7 +1005,7 @@ async def answer(system: str, prompt: str, model: str, conversation: str | None 
             try:
                 client.asked_at[0] = asked = time.monotonic()
                 # 答えられなかった発言が残るのは、失敗したあとか起動のあとに、resume で接続したプロセスだけである。
-                note = note or "\n".join(filter(None, [asides.take(conversation), wishes.clock_note(),
+                note = note or "\n".join(filter(None, [asides.take(conversation, prompt.lstrip().startswith(SIGNAL_PREFIX)), wishes.clock_note(),
                                                        limits.note(transcript_of(client.options.resume)) if retry else ""] if running else []))
                 if note:
                     client.notes.append(note)
