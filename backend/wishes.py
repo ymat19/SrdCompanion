@@ -133,8 +133,13 @@ def describe(data: dict) -> str:
 said = ""
 # 新しい頼みかを聞き返した発言と、そのときの引数。同じ言葉の別の発言と分けるために、値ではなく、オブジェクトで比べる。
 doubted: tuple[str, list[dict]] = "", []
-# Claude に渡す前に登録した発言と、その前と後の登録。
-at_once: tuple[str, dict, dict] | None = None
+# 静かにする登録を最後に変えた発言と、その前と後の登録と、変えた時刻。
+at_once: tuple[str, dict, dict, datetime] | None = None
+# これより後の、同じ言葉で始まる発言は、続きではない。つなぐのは、3 秒以内に続けたときと、返事を聞く前に話したときである。
+SAID_ON_WITHIN = timedelta(minutes=1)
+# 頼みを変えない続き。「って言ったの、覚えてる？」で戻すと、Claude が登録し直さず、3 件中 2 件で登録が消えた（2027-01-02 の再生）。
+SAID_ON_SAME = re.compile(r"(?:ありがと[うー]*(?:ございます)?ね?|助かる(?:よ|ね)?|うん|ごめんね?|じゃあね|(?:お願い|おねがい)(?:ね|します|いたします)?|よろしく(?:ね|お願いします)?|おやすみ(?:なさい)?|頼[むん](?:ね|だ|だよ)?|[、。！!\s])*"
+                          r"|[、。\s]*って(?:さっき)?(?:言った|いった|頼んだ|お願いした)(?:んだ|の)?(?:よね|っけ|(?:の|こと|んだけど|けど)(?:は|を)?[、\s]*(?:ちゃんと)?(?:(?:覚えて|おぼえて)(?:い)?(?:る|ます)|聞いて(?:い)?た|聞こえ(?:て(?:い)?)?た)(?:か|よね|の)?)[。！!？?\s]*")
 SAID_NO_GREETING = re.compile(r"挨拶|あいさつ|開い|起動|(?:何|なに|一言|ひとこと|ひと言)も|完全|全部|いらない|要らない|声")
 # Claude が書き写した時刻の言葉。
 SPOKEN_CLOCK = re.compile(r"(?<!\d)(2[0-4]|1\d|0?\d)(?::([0-5]\d)|\s*時(?:(半)|\s*([0-5]?\d)\s*分)?)")
@@ -154,8 +159,15 @@ MINUTES_BEFORE = re.compile(r"(?<!\d)(\d{1,2})\s*時の?\s*(\d{1,2})\s*分前")
 KANJI_NUMBERS = {(["", "十", "二十", "三十", "四十", "五十"][n // 10] + "零一二三四五六七八九"[n % 10]).removesuffix("零") or "零": str(n) for n in range(60)}
 
 
+# AIAvatarKit（merge_request_prefix）と server.py（HEARD_REPLY_NOTE）が、利用者の発言の前に付ける文。遮った返事の引用には、時刻が入ることがある。
+NOT_SAID = re.compile(r"\A\s*(?:（直前のあなたの返答は、利用者が「.*?」まで聞いたところで遮った。[^\n]*\n)?\s*(?:\$Previous user's request and your response have been canceled\.[^\n]*\n\s*)?", re.S)
+# 「…静かにして」のすぐあとに続けた「って妻に言われたの」。改行でつないだ 1 つの要求になるので、続けて言ったときと同じ 1 文に直す。
+SAID_ON = re.compile(r"[。、]?\s*\n\s*(?=って|んだって|と(?:言|い)(?:われ|って)|と(?:頼|注意|怒)[^\n]{0,4}れ)")
+
+
 def normalized(text: str) -> str:
     """全角、漢数字、ひらがなの時刻を直し、「5 時 15 分前」を 4:45 にする。直さないと、5:15 と読む。"""
+    text = SAID_ON.sub("", NOT_SAID.sub("", text))
     words = KANJI_CLOCK.sub(lambda match: KANJI_NUMBERS.get(match[0], match[0]), HIRAGANA_HOUR.sub("時", unicodedata.normalize("NFKC", text)))
     words = HIRAGANA_PART.sub(lambda match: HIRAGANA[match[1] or match[2]], words)
     return MINUTES_BEFORE.sub(lambda match: f"{(int(match[1]) - 1) % 24 or 12}:{60 - int(match[2]):02d}" if 0 < int(match[2]) < 60 else match[0], words)
@@ -968,7 +980,7 @@ SAID_THEN = re.compile(r"(?:明日|あした|あす|あさって|明後日|[月�
                        r"((?:(?!徹夜|更かし|ふかし|寝|眠|休み|早|朝|夜|晩|始発|オール|おやすみ|ゲーム|作業|勉強|準備|練習|資料|家事)[^、。\d]){1,10}?)(?:だから|なので|があるから|が来るから)")
 # 理由に続く頼み。「4 時起きで、2 時から 4 時まで寝るから静かにして」「静かにしなくていいよ」「静かにしてって言ったっけ？」は除く。頼みのあとの「おやすみ」は、あいさつで、
 # 理由ではない。
-THEN_ASKED = re.compile(r"[、。\s]*\d[^。、ま]*まで(?:は|に)?[、\s]*(?![^。]*(?:[てで]って|っけ|なくて))(?:静かに|しずかに|黙|そっと|話しかけ|声.?かけ|邪魔)[^。、]*[。！!\s]*(?:おやすみ(?:なさい)?[。！!\s]*)?\Z")
+THEN_ASKED = re.compile(r"[、。\s]*\d[^。、ま]*まで(?:は|に)?[、\s]*(?![^。]*(?:[てで]って|っけ|なくて))(?:静かに|しずかに|黙|そっと|話しかけ|声.?かけ|邪魔)[^。、\n]*[。！!\s]*(?:おやすみ(?:なさい)?[。！!\s]*)?\Z")
 
 
 # 昼にすると決められる用事。「寝かしつけのあと映画だから」「飲み会だから」「海外と会議だから」は、夜中のこともあり、「明日仕事だから」は、寝るためのこともあるので、
@@ -986,7 +998,7 @@ def day_reason(heard: str) -> str | None:
 # 「明日は寝かしつけのあと会議だからおやすみ。3 時から 6 時まで静かにして」だけの発言。両方の期間を添えると、6 件中 1 件を昼に登録し、「わかった。」のあとに
 # 4〜8 秒の間が空いた（2027-01-02 の再生）。「明日は午後から会議だからおやすみ」「日曜は来客だからおやすみ」「3 時から 6 時まで会議だから静かにして」は、昼のこともあるので除く。
 SAID_THEN_SLEEPS = re.compile(r"[、。\s]*(?:明日|あした|あす)(?!(?:(?!おやすみ)[^。])*(?:昼|午後|夕方|ランチ|曜|\d))[^。、！!？?]*(?:から|ので)[、\s]*(?:もう|先に)?おやすみ(?:なさい)?[。、！!\s]*"
-                              r"\d[^。ま]*まで(?:は|に)?[、\s]*(?:静かに|しずかに|黙|そっと|話しかけ|声.?かけ|邪魔)[^。、]*[。！!\s]*")
+                              r"\d[^。ま]*まで(?:は|に)?[、\s]*(?:静かに|しずかに|黙|そっと|話しかけ|声.?かけ|邪魔)[^。、\n]*[。！!\s]*")
 
 
 # 「明日は寝かしつけのあと映画だから、1 時から 3 時まで」の夜中は、今夜ではなく、明日の夜が明ける前である。
@@ -1017,42 +1029,60 @@ def register_at_once() -> str:
     if not (spans := either_span(now)) or not (one := settled(spans)):
         return ""
     reason, start, until = one
+    same = any((p["from"], p["until"]) == (start.strftime(FORMAT), until.strftime(FORMAT)) for p in before["periods"])
     # 同じ日にほかの登録があると、言い直しか、別の頼みかが決まらない。
-    if any(p["from"][:10] == start.strftime(FORMAT)[:10] and p["from"] > now.strftime(FORMAT) for p in before["periods"]):
+    if not same and any(p["from"][:10] == start.strftime(FORMAT)[:10] and p["from"] > now.strftime(FORMAT) for p in before["periods"]):
         return ""
-    try:
-        data = change({"quiet": "on", "quiet_from": start.strftime(FORMAT), "quiet_until": until.strftime(FORMAT)})
-    except (OSError, ValueError) as e:
-        logger.error("wishes: failed to register a request at once (%s)", type(e).__name__)
-        return ""
-    at_once = said, before, data
+    if same:
+        # 「おやすみ」と続いたか、同じ頼みをくり返した。
+        at_once, data = at_once if at_once and at_once[0] is said else None, before
+    else:
+        try:
+            data = change({"quiet": "on", "quiet_from": start.strftime(FORMAT), "quiet_until": until.strftime(FORMAT)})
+        except (OSError, ValueError) as e:
+            logger.error("wishes: failed to register a request at once (%s)", type(e).__name__)
+            return ""
+        at_once = said, before, data, now
     return (f"いまは {now:%H:%M}。この頼みは、{reason}の間のこととして、{read(start, now)} から {read(until, now)} まで、正しく登録した。"
             f"ツールは使わず、確かめず、登録したことを一言で伝える。{describe(data)}")
 
 
 def take_back() -> str:
-    """register_at_once で登録した発言に、続きの発話がつながったら、登録を元に戻し、そのことを伝える文を返す。
+    """静かにする登録を変えた発言に、続きの発話がつながったら、登録を元に戻し、そのことを伝える文を返す。
 
     「…2 時から 4 時まで静かにして」のあと、3 秒以内に「って妻に言われたの」「やっぱりいいや」と続くと、AIAvatarKit か server.py が、前の発言とつないだ 1 つの要求にする。
     """
     # 発言をつなぐときは、改行を挟む。「『…静かにして』って、さっき頼んだよね？」のような質問では、戻さない。
-    if not at_once or said == at_once[0] or f"{at_once[0].strip()}\n" not in said or not undo():
+    global at_once
+    if not at_once or said == at_once[0] or datetime.now(JST) - at_once[3] > SAID_ON_WITHIN:
         return ""
-    return "前の要求で登録した静かにする期間は、発話の続きが届いたので、登録する前に戻した。続きまで読んで、いまも静かにする頼みなら、登録し直す。"
+    first, words = (NOT_SAID.sub("", text) for text in (at_once[0], said))
+    if not words.startswith(f"{first.strip()}\n"):
+        return ""
+    if SAID_ON_SAME.fullmatch(words.removeprefix(first.strip())):
+        at_once = said, *at_once[1:]  # このあとの続きで、最初に変える前に戻せるようにする。
+        return ""
+    if not undo():
+        return ""
+    if doubtful():
+        # 時刻と登録の書き方も添えると、登録するかを考えて、話し始めまで中央値 3.7 秒かかり、5 件中 2 件で登録の経緯を話した（2027-01-02 の再生）。
+        return (f"いまは {datetime.now(JST):%H:%M}。発話の続きから、人に言われた話などで、利用者の頼みではないようだと分かったので、静かにする登録を、前の発言の前に戻した。"
+                f"ツールを使わず、迷わず、すぐに答える。話に一言こたえて、{'いまも静かにする時間なので、話しかけてよいか' if view()['quiet'] else '静かにしたほうがよいか'}を聞く。登録したことや戻したことは話さない。")
+    return "前の要求で変えた静かにする登録は、発話の続きが届いたので、変える前に戻した。続きまで読んで、いまも頼まれているなら、登録し直す。"
 
 
 def undo() -> bool:
-    """register_at_once の登録を元に戻す。そのあとに変わっていれば、戻さない。"""
+    """静かにする登録を、at_once の発言の前に戻す。そのあとに変わっていれば、戻さない。"""
     global at_once
     if not at_once:
         return False
-    _, before, after = at_once
+    _, before, after, _ = at_once
     at_once = None
     with lock:
         data = load()
-        if data["periods"] != after["periods"]:
+        if any(data[key] != after[key] for key in ("periods", "daily", "talk_until")):
             return False
-        save({**data, "periods": before["periods"], "talk_until": before["talk_until"]})
+        save({**data, **{key: before[key] for key in ("periods", "daily", "talk_until")}})
     return True
 
 
@@ -1593,7 +1623,7 @@ def change(args: dict) -> dict:
     }},
 )
 async def self_talk_set(args: dict) -> dict:
-    global doubted
+    global doubted, at_once
     try:
         # お礼に添える文を変えても、20 件中 18 件を登録し、話し始めも遅れた（2026-12-27 の再生）。登録を断ると、お礼に似た頼みを落とす。1 回目だけ
         # 聞き返し、頼みだと考えた Claude の 2 回目は登録する。
@@ -1610,7 +1640,11 @@ async def self_talk_set(args: dict) -> dict:
                 missing = "いまの登録に無い時刻のことを頼まれたと思えるなら、まだ登録していないと伝え、静かにするかを聞く。" if data["periods"] or data["daily"] else "静かにする登録は、いまは無い。利用者が、これから静かにしてもらえると思っているようなら、まだ登録していないと伝え、静かにするかを聞く。"
                 return reply("まだ登録していない。この発言は、静かにしていることへのお礼や感想か、ほかの人の話か、前の頼みの確認か、話してよい時間の話で、新しい頼みではないようだ。そうなら、もう登録せず、静かにする約束もせずに、"
                              f"発言に返事をする。これから静かにする新しい頼みだと言えるときだけ、同じ引数で、もう一度使う。{missing}{registered(data)}")
-        data = change(args) if args else current(datetime.now(JST))
+        before = current(datetime.now(JST))
+        data = change(args) if args else before
+        if period:
+            # 1 つの発言で何度か変えたときは、最初に変える前に戻す。
+            at_once = said, at_once[1] if at_once and at_once[0] is said else before, data, datetime.now(JST)
         text = describe(data)
         until = None if args.get("daily") or args.get("quiet") == "resume" else args.get("quiet_until")
         if until and spoken(until)[:2] == (None, None) and data["periods"]:
