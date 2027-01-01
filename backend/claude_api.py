@@ -10,6 +10,7 @@ CLAUDE_STREAM_FIRST_BYTE_TIMEOUT_MS）は、元の要求を捨てて送り直す
 import asyncio
 import json
 import logging
+import re
 import socket
 import struct
 import time
@@ -53,7 +54,12 @@ kept, fresh = client(True), client(False)
 connecting: dict[int, float] = {}  # 接続を始めて、まだつながっていない要求と、始めた時刻
 connections: list[socket.socket] = []
 breaks: list[float] = []  # 文の途中で切れた時刻
-LONG = 50  # 文がこれより長ければ、途中の「、」でも渡す。AIAvatarKit が音声にする単位（split_chars、option_split_threshold の既定値）に合わせる
+# AIAvatarKit は、文の終わりか、タグを除いて 50 文字を超えたときの最後の「、」で区切って音声にする（split_chars と option_split_threshold の
+# 既定値）。同じ所まで渡せば、話し始めは遅れない。
+SENTENCE_END = re.compile(r"[。！？!?\n]+")
+LONG = 50
+TAG = re.compile(r"\[(?:face|anim):[^\]]*\]")
+CONTINUE = b"cut off mid-stream"  # Claude Code が、途切れた返答の続きを頼む文の一部
 CONTINUES = 3  # Claude Code は、続きを 3 回まで、間隔を空けずに頼み、次に切れると失敗にする
 
 
@@ -78,27 +84,49 @@ def is_broken() -> bool:
     return any(time.monotonic() - since > SILENT_SEC for since in connecting.values()) or any(silent(s) for s in connections if s.fileno() >= 0)
 
 
+def bare(text: str) -> str:
+    return TAG.sub("", text).strip()
+
+
 def ready(text: str) -> int:
     """text のうち、Claude Code に渡す長さ。文の終わりまでにする。"""
-    end = max(text.rfind(c) for c in "。！？!?\n") + 1
-    if not end and len(text) > LONG:
-        opened = text.rfind("[")
-        end = text.rfind("、") + 1 or (opened if opened > 0 and "]" not in text[opened:] else len(text))
-    return end
+    if end := SENTENCE_END.search(text):
+        return end.end()
+    if len(bare(text)) <= LONG:
+        return 0
+    opened = text.rfind("[")
+    return opened if opened > 0 and "]" not in text[opened:] else len(text)
 
 
-async def events(response: httpx.Response):
+def already_said(body: bytes) -> str:
+    """途切れた返答の続きを頼む要求なら、途切れる前に話した文。"""
+    if CONTINUE not in body:
+        return ""
+    said = []
+    for message in reversed(json.loads(body)["messages"]):
+        content = message["content"]
+        text = content if isinstance(content, str) else "".join(block.get("text", "") for block in content)
+        if message["role"] == "assistant":
+            said.append(text)
+        elif message["role"] == "user" and CONTINUE.decode() not in text:
+            break  # この返答を頼んだ発言。続きを頼む要求でなければ、ここまでに assistant の文は無い。
+    return bare("".join(reversed(said)))
+
+
+async def events(response: httpx.Response, said: str = ""):
     """SSE のイベントを、そのまま流す。文の途中で応答が切れたら、そこで文の content block を閉じてから終える。
 
     Claude Code は、応答が切れたとき、終わった content block が 1 つも無ければ、要求を最初から送り直すので、同じ話を 2 回話す。1 つでもあれば、
     それを会話に残し、「途切れた所から続けて」と Claude に頼む（2.1.346 で確認した）。
 
     単語や表情のタグの途中で閉じると、Claude は「わあ、久[face:Joy]ってことだね」のように、続きをうまくつなげない（2027-01-01 に、本物の
-    Claude で 4 件中 2 件）。文の終わりまでそろってから渡す。AIAvatarKit も、文の終わりまで待ってから音声にするので、話し始めは遅れない。
+    Claude で 4 件中 2 件）。文の終わりまでそろってから渡す。続きを、話し終えた文から始めることもあるので（同じく 7 件中 1 件）、続きの
+    始めにある、said（途切れる前に話した文）と同じ文は渡さない。
     """
     held = b""
     speaking = None  # まだ閉じていない、文の content block の index。Claude Code に文を渡すまでは None。
     waiting, last = "", {}  # まだ渡していない文と、それを含む最後のイベント
+    repeated = ""  # 渡さなかった、話し終えた文
 
     def delta(text: str) -> bytes:
         event = {**last, "delta": {**last["delta"], "text": text}}
@@ -113,10 +141,18 @@ async def events(response: httpx.Response):
                 data = json.loads(event.partition(b"data:")[2] or b"{}")
                 if data.get("type") == "content_block_delta" and data["delta"].get("type") == "text_delta":
                     waiting, last = waiting + data["delta"]["text"], data
-                    if end := ready(waiting):
-                        yield delta(waiting[:end])
-                        speaking, waiting = data["index"], waiting[end:]
+                    while end := ready(waiting):
+                        text, waiting = waiting[:end], waiting[end:]
+                        if bare(text) and bare(text) in said:
+                            repeated = text
+                            continue
+                        said = repeated = ""
+                        yield delta(text)
+                        speaking = data["index"]
                     continue
+                if data.get("type") == "content_block_stop" and repeated:
+                    # 同じ文だけで終わった。空の文は、次の要求で Claude の API に断られるので、渡しておく。
+                    waiting, repeated = waiting or repeated, ""
                 if waiting and data.get("type") not in ("ping", "error"):
                     yield delta(waiting)
                     waiting = ""
@@ -207,7 +243,7 @@ async def forward(request: Request):
 
     async def stream():
         try:
-            async for part in events(response) if not whole and response.headers.get("content-type", "").startswith("text/event-stream") else response.aiter_raw():
+            async for part in events(response, already_said(body)) if not whole and response.headers.get("content-type", "").startswith("text/event-stream") else response.aiter_raw():
                 yield part
         finally:
             await asyncio.shield(response.aclose())

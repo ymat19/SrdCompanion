@@ -123,9 +123,9 @@ class Stub(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def break_off(self, model):
+    def break_off(self, model, text="途切れる前の文。"):
         """文の途中まで送って、切断する。"""
-        started = list(events(model, {"type": "text", "text": "途切れる前の文。"}))[:3]
+        started = list(events(model, {"type": "text", "text": text}))[:3]
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.send_header("Content-Length", "100000")
@@ -184,7 +184,11 @@ class Stub(http.server.BaseHTTPRequestHandler):
         global compactions, breaking
         if breaking:
             breaking -= 1
-            return self.break_off(body["model"])
+            return self.break_off(body["model"], "途切れる前の文。" if breaking == 5 else f"{breaking} 回目の続き。")
+        if "cut off mid-stream" in str(last):
+            # 続きを、話し終えた文から始める。
+            text = {"type": "text", "text": "途切れる前の文。確認の返答。"}
+            return self.send(200, "text/event-stream", "".join(f"event: {e['type']}\ndata: {json.dumps(e)}\n\n" for e in events(body["model"], text)).encode())
         if "create a detailed summary" in str(last):
             # 圧縮の要約の、1 本目だけを途中で切る。
             compactions += 1
@@ -350,6 +354,8 @@ async def broken():
         raise RuntimeError("途切れる前の文が、最初に届かない")
     if "書きかけ" in said:
         raise RuntimeError("書きかけの文が残る")
+    if said.count("途切れる前の文。") > 1:
+        raise RuntimeError("話し終えた文を繰り返す")
 
 
 async def breaking():
