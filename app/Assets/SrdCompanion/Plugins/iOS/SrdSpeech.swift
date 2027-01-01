@@ -4451,9 +4451,10 @@ final class SrdSpeech: @unchecked Sendable {
 
     // VAD の区間の終わりで carry したあとに返答の再生が始まったら、確定した文を送る。checkTurn は再生中に判断しないので、送らないと再生が終わるまで
     // 待つため。解析器は終えない。まだ確定していない音声の結果は、次の発話になる（carry せずに区切った場合と同じ）。
+    // 返答を待つ間の一言では送らない。一言は短く、終われば checkTurn が判断するため。
     private func sendCarriedBeforeReply() {
         lock.lock()
-        guard carriedByVad, listening, replyPlayingSince != nil, !switching, !restarting, let target = carriedTargets.last, let wordEnd = bodyWordEnd else {
+        guard carriedByVad, listening, replyPlayingSince != nil, interjection == nil, !switching, !restarting, let target = carriedTargets.last, let wordEnd = bodyWordEnd else {
             lock.unlock()
             return
         }
@@ -4467,7 +4468,9 @@ final class SrdSpeech: @unchecked Sendable {
             lastTurnWordEnd = wordEnd
         }
         lastFinishTarget = target
-        resetUtterance(boundary: max(boundary, wordEnd))
+        // 新しい解析器で本文用の確定だけが先に届いていても、同じ範囲の表示用の確定を、次の発話の表示に入れない。
+        let finalized = bodyPieces.map(\.end).filter { $0 > target }.max() ?? wordEnd
+        resetUtterance(boundary: max(boundary, wordEnd, finalized))
         lock.unlock()
         emit("partial", "")
         emit("turnInfo", "carry したあとに返答の再生が始まったので、確定した文を\(sends ? "送る" : "送らない")。carry \(carries) 回、最後の carry の位置 \(Self.seconds(target)) 秒、"
