@@ -835,7 +835,7 @@ sentry_setup.py は、sentry_sdk.init に keep_alive=True を渡している（I
 
 ### Aniwaffle の呼び方の比較
 
-Aniwaffle には、全文を送信して音声を一括で受信するエンドポイントが 2 つある（OpenAI 互換の `/v1/audio/speech` と、独自の `/v1/tts`）。このほかに、文を送信しながら音声のチャンクを順に受信する、WebSocket のエンドポイント `/v1/tts/stream` がある。`/v1/tts` は、`"realtime": true` を指定すると、処理の優先度を上げられる（料金は 1.2 倍）。WebSocket は、常に realtime として扱われる。現在使っている OpenAI 互換のエンドポイントを含む 4 通りを、api と同じイメージの中から呼び出して比較した。条件は、日本リージョン、Nagi、Waffle Mono、48 kHz の 16 bit モノラルにそろえた。
+Aniwaffle には、全文を送信して音声を一括で受信するエンドポイントが 2 つある（OpenAI 互換の `/v1/audio/speech` と、独自の `/v1/tts`）。このほかに、文を送信しながら音声のチャンクを順に受信する、WebSocket のエンドポイント `/v1/tts/stream` がある。`/v1/tts` は、`"realtime": true` を指定すると、処理の優先度を上げられる（料金は、測定した 2026-12-13 の時点では 1.2 倍。2027-01-01 に読んだ Aniwaffle の文書では、通常の生成と同じ。下の「realtime の料金と採否」）。WebSocket は、測定した時点の Aniwaffle の文書では、常に realtime として扱われた（2027-01-01 の文書では、start の realtime で指定し、既定値は false である）。現在使っている OpenAI 互換のエンドポイントを含む 4 通りを、api と同じイメージの中から呼び出して比較した。条件は、日本リージョン、Nagi、Waffle Mono、48 kHz の 16 bit モノラルにそろえた。
 
 一括の 3 通りは、AIAvatarKit の音声合成クラスから呼び出した。`/v1/audio/speech` は、api と同じ OpenAISpeechSynthesizer で呼び出した。独自の `/v1/tts` は、`create_instant_synthesizer` でラップし、返ってくる PCM に `AudioConverter.pcm_to_wave` で WAV ヘッダーを付けた。3 通りとも、同じサイズの WAV が返った。接続を確立する最初の 1 回は結果から除外し、10 回とも、毎回順番を入れ替えて交互に呼び出した。WebSocket は、Python の websockets で直接接続し、毎回新しい接続で start、text、stop を送信した。WebSocket の「再生を始められるまで」は、start を送信してから、最初のチャンクを受信するまでの時間である。接続にかかる時間（下の表では、別の行に示す）は、あらかじめ接続しておけば、応答時間から除外できる。
 
@@ -857,6 +857,18 @@ Aniwaffle には、全文を送信して音声を一括で受信するエンド�
 WebSocket では、最初のチャンクを、文の長さによらず 0.4〜0.6 秒で受信でき、ばらつきも小さい。その代わり、全体を受信し終えるまでには、音声の長さに近い時間がかかる。チャンクは、音声の 1.44 倍（短い文）、1.14 倍（長い文）の速度で受信できるため、平均では再生に追い越されない。ただし、チャンクごとの間隔は測定しておらず、途中で音声が途切れないかは確認していない。接続は、22 回中 20 回が 0.08〜0.17 秒で、0.50 秒と 5.09 秒が 1 回ずつあった。接続したまま 5 秒、30 秒待ってから start を送信しても成功したため、次の文のために、あらかじめ接続しておける。ただし、1 つの接続で処理できる要求は 1 回だけで、finish のあとはサーバーが接続を閉じる。
 
 会話の 1 文目は、ここまでの /chat の実測では、音声にして 1.3〜6.7 秒の長さだった。現在の方式との差は、短い文（音声 3.2 秒）で 0.15 秒、長い文（音声 14.8 秒）で 1.04 秒である（どちらも中央値どうしの差で、あらかじめ接続しておいた場合）。通常の 1 文目では、0.2〜0.5 秒ほど短縮されると見ている（中間の長さは測定しておらず、推測である）。
+
+#### realtime の料金と採否
+
+2027-01-01 に、Aniwaffle の文書で次のことを確認した。
+
+| 項目 | Aniwaffle の文書の記載 |
+|---|---|
+| 料金 | 「リアルタイム生成の料金は通常の生成と同じです」（[API リファレンス](https://aniwaffle.com/docs/ja/api-reference#billing)）。WebSocket も同じ |
+| 優先度と料金 | 「Request realtime priority on any Waffle model at the standard rate.」（[openapi.json](https://aniwaffle.com/openapi.json) の realtime の説明） |
+| 指定できるエンドポイント | `/v1/tts`、`/v1/tts/jobs`、WebSocket の start。OpenAI 互換の `/v1/audio/speech` の要求には、realtime の項目が無い |
+
+料金の差は、realtime を使わない理由にならなくなった。それでも、OpenAI 互換の `/v1/audio/speech` を使い続ける。上の測定では、realtime を指定しても OpenAI 互換より速くならなかったためである。`/v1/tts` は、AIAvatarKit の `create_instant_synthesizer` で呼び出せるが、切り替えるには、AniwaffleSpeechSynthesizer が行う感情タグの付与を request_maker に実装し、応答の PCM に WAV ヘッダーを付ける処理を response_parser に指定する必要がある。Aniwaffle が混雑している時間帯の効果は、測定していない。
 
 ## ローカルで確認する手順
 
