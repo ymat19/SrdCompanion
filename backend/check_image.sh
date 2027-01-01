@@ -18,6 +18,7 @@ cat > "$SECRETS_DIR/stub.py" <<'PY'
 import glob, http.server, json, mmap, re, ssl, threading, time, uuid
 
 TITLE = "確認用の結果"
+LONG = "コーヒーは木の豆をじっくりと焙煎してから細かく挽いてお湯で淹れる飲み物で、紅茶は茶の木の葉をしっかり発酵させてからお湯で淹れる飲み物だよ。"
 SEARCH = "mcp__web__web_search"
 # 要求に含まれていれば、返答に書く。記憶と前の会話が Claude に届いたことを確認する。
 MARKS = ["合成の記憶", "おはよう。", "答えられなかった発言", "途切れる前の文。"]
@@ -187,15 +188,18 @@ class Stub(http.server.BaseHTTPRequestHandler):
             return self.break_off(body["model"], "途切れる前の文。" if breaking == 5 else f"{breaking} 回目の続き。")
         if "cut off mid-stream" in str(last):
             # 続きを、話し終えた文から始める。
-            text = {"type": "text", "text": "途切れる前の文。確認の返答。"}
-            return self.send(200, "text/event-stream", "".join(f"event: {e['type']}\ndata: {json.dumps(e)}\n\n" for e in events(body["model"], text)).encode())
+            text = {"type": "text", "text": "途切れる前の文。" + LONG + "確認の返答。"}
+            started, block, whole, *ended = events(body["model"], text)
+            # 本物と同じく、文を少しずつ送る。
+            parts = [{**whole, "delta": {"type": "text_delta", "text": text["text"][i:i + 4]}} for i in range(0, len(text["text"]), 4)]
+            return self.send(200, "text/event-stream", "".join(f"event: {e['type']}\ndata: {json.dumps(e)}\n\n" for e in [started, block, *parts, *ended]).encode())
         if "create a detailed summary" in str(last):
             # 圧縮の要約の、1 本目だけを途中で切る。
             compactions += 1
             if compactions == 1:
                 return self.break_off(body["model"])
         if "<broken>" in ([last] if isinstance(last, str) else [b.get("text") for b in last]):
-            return self.break_off(body["model"])
+            return self.break_off(body["model"], "途切れる前の文。" + LONG)
         status, block = reply(self.headers, body)
         if status != 200:
             print(f"スタブが断った要求: {block}", flush=True)
@@ -354,7 +358,7 @@ async def broken():
         raise RuntimeError("途切れる前の文が、最初に届かない")
     if "書きかけ" in said:
         raise RuntimeError("書きかけの文が残る")
-    if said.count("途切れる前の文。") > 1:
+    if said.count("途切れる前の文。") > 1 or said.count("飲み物だよ。") > 1:
         raise RuntimeError("話し終えた文を繰り返す")
 
 
