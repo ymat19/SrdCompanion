@@ -916,13 +916,12 @@ SAID_READYING_NOW = re.compile(rf"(?:{SAID_DAY}|元日|大晦日|\d日後|週間
 # 「明日は寝かしつけのあと会議だから」の理由。「寝」を、睡眠の間の頼みと読み違えるおそれのある言い方だけに使う。
 SAID_THEN = re.compile(r"(?:明日|あした|あす|あさって|明後日|[月火水木金土日]曜日?|\d日)[はにも、]?[^、。]{0,6}?(?:寝かしつけ|寝かせ|昼寝)[^、。]{0,4}(?:あと|後|てから)[にはで、]*"
                        r"((?:(?!徹夜|更かし|ふかし|寝|眠|休み|早|朝|夜|晩|始発|オール|おやすみ|ゲーム|作業|勉強|準備|練習|資料|家事)[^、。\d]){1,10}?)(?:だから|なので|があるから|が来るから)")
-SAID_TONIGHT = re.compile("おやすみ|(?<!早)寝(?!る前)|眠|横にな|夜更|夜ふ|徹夜|今夜|今晩|今日|いまから|今から|これから|このあと")
 
 
 def day_reason(heard: str) -> str | None:
-    """用事の間の頼みだと決まるときの、その用事。いまから寝るか、今夜のことも言う頼みは、Claude に選ばせる。"""
+    """用事の間の頼みだと決まるときの、その用事。「会議だから、もう布団に入るね」のように、ほかの話もある発言は、Claude に選ばせる。"""
     then = SAID_THEN.search(heard)
-    return then[1] if then and asks_quiet(heard) and not SAID_TONIGHT.search(heard[:then.start()] + heard[then.end():]) else None
+    return then[1] if then and asks_quiet(heard) and re.fullmatch(r"[、。\s]*", heard[:then.start()]) and re.match(r"[、。\s]*\d[^。]*まで[^。、]*[。！!\s]*\Z", heard[then.end():]) else None
 
 
 def either_note(now: datetime) -> str:
