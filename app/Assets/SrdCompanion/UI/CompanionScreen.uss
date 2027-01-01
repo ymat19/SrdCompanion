@@ -325,8 +325,11 @@
     font-size: var(--appui-font-sizes-body-xl);
 }
 
+/* 説明の文は、iPhone の設定と同じく、行の文字より薄くする。Text の primary を false にしても色は変わらない（Text.uss に指定が無い）ので、
+   App UI の補助の文字の色のトークンを当てる。 */
 .companion-choices__note {
     white-space: normal;
+    color: var(--appui-foregrounds-50);
     margin-top: var(--appui-spacing-100);
 }
 
