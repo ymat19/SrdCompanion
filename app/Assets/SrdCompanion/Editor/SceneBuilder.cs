@@ -1534,7 +1534,7 @@ namespace SrdCompanion.Editor
             foreach (var part in bowl.GetComponentsInChildren<Renderer>(true))
             {
                 var original = part.sharedMaterials;
-                part.gameObject.AddComponent<CabinFade>().Setup(part, original, original.Select(m => m == renderer.sharedMaterial ? fade : FadeMaterial(m, "SnackBowlFade", true)).ToArray(), false);
+                part.gameObject.AddComponent<CabinFade>().Setup(part, original, original.Select(m => m == renderer.sharedMaterial ? fade : FadeMaterial(m, "SnackBowlFade", true)).ToArray(), false, 0);
             }
         }
 
