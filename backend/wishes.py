@@ -133,8 +133,12 @@ def describe(data: dict) -> str:
 said = ""
 # 新しい頼みかを聞き返した発言と、そのときの引数。同じ言葉の別の発言と分けるために、値ではなく、オブジェクトで比べる。
 doubted: tuple[str, list[dict]] = "", []
-# 静かにする登録を最後に変えた発言と、その前と後の登録。
-at_once: tuple[str, dict, dict] | None = None
+# 静かにする登録を最後に変えた発言と、その前と後の登録と、変えた時刻。
+at_once: tuple[str, dict, dict, datetime] | None = None
+# これより後の、同じ言葉で始まる発言は、続きではない。つなぐのは、3 秒以内に続けたときと、返事を聞く前に話したときである。
+SAID_ON_WITHIN = timedelta(minutes=1)
+# 頼みを変えない続き。
+SAID_ON_SAME = re.compile(r"(?:ありがと[うー]*(?:ございます)?|(?:お願い|おねがい)(?:ね|します|いたします)?|よろしく(?:ね|お願いします)?|おやすみ(?:なさい)?|頼[むん](?:ね|だ|だよ)?|[、。！!\s])*")
 SAID_NO_GREETING = re.compile(r"挨拶|あいさつ|開い|起動|(?:何|なに|一言|ひとこと|ひと言)も|完全|全部|いらない|要らない|声")
 # Claude が書き写した時刻の言葉。
 SPOKEN_CLOCK = re.compile(r"(?<!\d)(2[0-4]|1\d|0?\d)(?::([0-5]\d)|\s*時(?:(半)|\s*([0-5]?\d)\s*分)?)")
@@ -1032,7 +1036,7 @@ def register_at_once() -> str:
     except (OSError, ValueError) as e:
         logger.error("wishes: failed to register a request at once (%s)", type(e).__name__)
         return ""
-    at_once = said, before, data
+    at_once = said, before, data, now
     return (f"いまは {now:%H:%M}。この頼みは、{reason}の間のこととして、{read(start, now)} から {read(until, now)} まで、正しく登録した。"
             f"ツールは使わず、確かめず、登録したことを一言で伝える。{describe(data)}")
 
@@ -1043,7 +1047,16 @@ def take_back() -> str:
     「…2 時から 4 時まで静かにして」のあと、3 秒以内に「って妻に言われたの」「やっぱりいいや」と続くと、AIAvatarKit か server.py が、前の発言とつないだ 1 つの要求にする。
     """
     # 発言をつなぐときは、改行を挟む。「『…静かにして』って、さっき頼んだよね？」のような質問では、戻さない。
-    if not at_once or said == at_once[0] or f"{NOT_SAID.sub('', at_once[0]).strip()}\n" not in said or not undo():
+    global at_once
+    if not at_once or said == at_once[0] or datetime.now(JST) - at_once[3] > SAID_ON_WITHIN:
+        return ""
+    first, words = (NOT_SAID.sub("", text) for text in (at_once[0], said))
+    if not words.startswith(f"{first.strip()}\n"):
+        return ""
+    if SAID_ON_SAME.fullmatch(words.removeprefix(first.strip())):
+        at_once = said, *at_once[1:]  # このあとの続きで、最初に変える前に戻せるようにする。
+        return ""
+    if not undo():
         return ""
     return "前の要求で変えた静かにする登録は、発話の続きが届いたので、変える前に戻した。続きまで読んで、いまも頼まれているなら、登録し直す。"
 
@@ -1053,7 +1066,7 @@ def undo() -> bool:
     global at_once
     if not at_once:
         return False
-    _, before, after = at_once
+    _, before, after, _ = at_once
     at_once = None
     with lock:
         data = load()
@@ -1621,7 +1634,7 @@ async def self_talk_set(args: dict) -> dict:
         data = change(args) if args else before
         if period:
             # 1 つの発言で何度か変えたときは、最初に変える前に戻す。
-            at_once = said, at_once[1] if at_once and at_once[0] is said else before, data
+            at_once = said, at_once[1] if at_once and at_once[0] is said else before, data, datetime.now(JST)
         text = describe(data)
         until = None if args.get("daily") or args.get("quiet") == "resume" else args.get("quiet_until")
         if until and spoken(until)[:2] == (None, None) and data["periods"]:

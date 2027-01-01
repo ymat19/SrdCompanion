@@ -1019,9 +1019,9 @@ async def answer(system: str, prompt: str, model: str, conversation: str | None 
         if aside:
             client, retry = await aside_pool.take(system, model), False
         elif conversation:
-            wishes.said = prompt
             conversations.manner.heard(conversation, prompt)
             client, retry = await conversations.take(conversation, system, model, previous)
+            wishes.said = prompt  # 前の要求を止め終わるまでは、前の要求のツールが、前の発言を読む。
         else:
             client, retry = await connect(system, model), False
         while True:
