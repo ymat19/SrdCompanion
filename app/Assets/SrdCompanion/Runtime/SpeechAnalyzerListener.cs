@@ -57,7 +57,7 @@ namespace SrdCompanion
         public event Action<string> TurnAccepted;
 
         // 認識した文の、句読点や記号を除いた文字数。SpeechAnalyzer は、物音から句読点だけの文を認識することがある。
-        // AIAvatar.IgnoreWords（。、？！）は、待機中にしか使われず、「…」などを含まないので、ここで数える。
+        // AIAvatar.IgnoreWords（。、？！）は、会話を始めるかの判断では待機中にしか使われず、「…」などを含まないので、ここで数える。
         public static int WordLength(string text) => string.IsNullOrEmpty(text) ? 0 : text.Count(char.IsLetterOrDigit);
 
         delegate void NativeEvent(IntPtr json);
