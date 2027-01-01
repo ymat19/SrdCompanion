@@ -78,15 +78,43 @@ lk cloud auth      # ブラウザでログインする
 lk app env -w      # LIVEKIT_URL、LIVEKIT_API_KEY、LIVEKIT_API_SECRET を .env.local に書く。コミットしない
 set -a && source .env.local && set +a
 uv venv --python 3.12 && source .venv/bin/activate && uv pip install "livekit-wakeword[train]==2.2.0"
-livekit-wakeword setup --wakeword "イメリス" --language ja --eval \
+python lkw.py setup --yes --wakeword "イメリス" --language ja --eval \
   --hard-negative "イギリス" --hard-negative "アイリス" --hard-negative "アマリリス" --hard-negative "クラリス" \
   --hard-negative "イメージ" --hard-negative "エリス" --hard-negative "メリット" --hard-negative "メリークリスマス"
-livekit-wakeword train --wakeword "イメリス" --type standard
-livekit-wakeword eval --wakeword "イメリス"
+python lkw.py train --wakeword "イメリス" --type standard
+python lkw.py eval --wakeword "イメリス" --json
 ```
+
+lkw.py は、livekit-wakeword の CLI に、使う音声合成のモデルの指定だけを足す。既定の 3 つのうち cartesia/sonic-3 は、30 声の大半が「イメリス」を別の読みで話したので外す。livekit-wakeword 2.2.0 の CLI と設定には、音声合成のモデルを選ぶ項目が無いため、非公開の関数を置き換えている。
+
+```python
+import json
+from livekit.wakeword_train import cli, pipeline
+original = pipeline._knobs
+pipeline._knobs = lambda *a, **k: {**original(*a, **k), "tts__models": json.dumps(["inworld/inworld-tts-2", "xai/tts-1"])}
+cli.app()
+```
+
+imeris.onnx は、2027-01-02 に、音声合成の 1,650 件（36 声）で学習した。学習は GTX 1660 SUPER で約 14 分、音声合成の費用の見積もりは約 0.72 ドルである。
 
 出力のファイル名は、ウェイクワードの文字列になる。アプリに入れるときは、ASCII の名前（imeris.onnx）にする。スコアのキーは、読み込んだファイルの名前から決まる。
 
 学習したモデルは、素材リポジトリの wake-word/ に置き、[assets.txt](../.github/scripts/ios/assets.txt) と、アバターの設定（IMERIS.json の wakeWord の phrase、model、threshold）に書く。model が空のアバターでは、メニューに「聞き取り方」を出さない。
+
+### 測定の結果
+
+閾値は 0.7 とする。学習に使っていない声の検出率（%）と、日本語の録音 8.88 時間（FLEURS、ほかの日本語の音声データ 2 種、テレビの声や雑音を混ぜて合成した音声）での誤起動の回数を示す。検出のあと 10 秒は、次の検出を数えない。
+
+| 閾値 | 誤起動 | 静か | 生活音 5 dB | テレビの声 10 dB | テレビの声 5 dB |
+|---|---|---|---|---|---|
+| 0.5 | 15 回（1.69 回/時） | 100 | 100 | 86 | 67 |
+| 0.6 | 6 回（0.68 回/時） | 100 | 100 | 85 | 60 |
+| 0.7 | 1 回（0.11 回/時） | 100 | 97 | 83 | 50 |
+| 0.8 | 0 回 | 97 | 92 | 67 | 39 |
+
+- 検出率は、VOICEVOX の 24 話者が「イメリス」とだけ言った 72 件の値である。dB は、声と、混ぜた音の大きさの差（SNR）である。「イメリス、明日の天気は？」のように続けて話した 144 件では、閾値 0.7 で、静かなとき 99%、テレビの声 5 dB で 59% だった。
+- 似た言葉だけを言ったとき、閾値 0.7 で、「イメージ」は 79 件のうち 3 件、「クラリス」は 57 件のうち 2 件、「アマリリス」は 60 件のうち 1 件を誤って検出した。「イギリス」「アイリス」「エリス」は検出しなかった。
+- 誤起動の 1 回は少ないので、実際の率は 0.6 回/時ほどになりうる（ポアソン分布の 95% 区間の上限）。閾値も同じ録音で選んだ。
+- スコアの最大は約 0.87 なので、閾値を 0.9 以上にすると検出しない。
 
 音声合成だけで測った検出率は、実際の利用者の検出率を保証しない（wakeword-bench の README）。実機での検出漏れと誤起動は、オーナーの利用時のログで確認する。
