@@ -1505,21 +1505,23 @@ namespace SrdCompanion
             row.style.minHeight = 40;
             var name = new Text("胸の大きさ") { size = TextSize.M };
             name.AddToClassList("companion-sound__name");
-            var slider = new SliderFloat { lowValue = Bust.Min, highValue = Bust.Max, track = TrackDisplayType.On };
+            var slider = new SliderFloat { lowValue = Percent(Bust.Min), highValue = Percent(Bust.Max), track = TrackDisplayType.On };
             slider.AddToClassList("companion-sound__slider");
-            // 元の大きさ（100%）にちょうど戻せるよう、値を刻む。
-            (slider.step, slider.restrictedValues) = (0.05f, RestrictedValuesPolicy.Step);
-            (slider.displayValueLabel, slider.formatFunction) = (ValueDisplayMode.Auto, v => $"{Mathf.RoundToInt(v * 100f)}%");
-            slider.SetValueWithoutNotify(Bust.Value);
-            slider.RegisterValueChangingCallback(e => Bust.Set(e.newValue));
+            // 元の大きさ（100%）にちょうど戻せるよう、値を刻む。倍率のまま刻むと、float の誤差で、SliderFloat が最後の刻みを落とす。
+            (slider.step, slider.restrictedValues) = (5f, RestrictedValuesPolicy.Step);
+            (slider.displayValueLabel, slider.formatFunction) = (ValueDisplayMode.Auto, v => $"{Mathf.RoundToInt(v)}%");
+            slider.SetValueWithoutNotify(Percent(Bust.Value));
+            slider.RegisterValueChangingCallback(e => Bust.Set(e.newValue / 100f));
             slider.RegisterValueChangedCallback(e =>
             {
-                Bust.Set(e.newValue);
+                Bust.Set(e.newValue / 100f);
                 Bust.Save();
             });
             row.Add(name);
             row.Add(slider);
             return row;
+
+            static float Percent(float size) => Mathf.Round(size * 100f);
         }
 
         // 音楽と環境音。上に、Spirit City の画面の下のプレーヤー（曲名と作者、前へ、再生と一時停止、次へ、音量）、下に、Chill with You の

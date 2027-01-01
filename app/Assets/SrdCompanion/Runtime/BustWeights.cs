@@ -9,8 +9,8 @@ namespace SrdCompanion
     // ルームウェアのインナーの、胸の揺れ骨の重みを、胸を小さくするときだけ、肌の重みに合わせる。素材の重みは、ブレンドシェイプ innna_.big を当てる前の小さい形に
     // 合わせてあり、胸の下の布には胸の骨の重みが無い。そのまま胸の骨を縮めると、胸の下の布だけが元の大きさで残って垂れる。
     // innna_.big を 100 より下げて縮めると、肌が布の前に出る。Unity と UniVRM に、重みを別のメッシュからコピーする機能は無い。
-    // VRM を変えない理由は、JacketWeights と同じである。等倍以上では、素材の重みのまま使う。肌に合わせた重みでは、腕に押された胸が大きく
-    // 振れたとき（listen の身振り）に、胸の下の内側で、肌が布の前に出る。
+    // VRM を変えない理由は、JacketWeights と同じである。等倍以上では、素材の重みのまま使い、いままでの
+    // 見た目を変えない。
     sealed class BustWeights
     {
         const int Influences = 4;
@@ -19,10 +19,13 @@ namespace SrdCompanion
         // 胸の下の、肌から離れた布は、重みをならす。ならさないと、胸と腹の境目の布だけが伸びて、模様が引き伸ばされる。
         // 胸の前までならすと、大きくしたときに肌が布の前に出る。
         const int Smoothing = 40;
+        // 中央の布は、反対側の胸の骨に付けない。付けると、片方の胸だけが腕に押されたとき（listen の身振り）に、もう片方の布まで引かれて、肌が
+        // 布の前に出る。中央（x = 0）から、反対側へこの長さだけ入った所で、重みを 0 にする。
+        const float SideFrom = -0.02f, SideTo = 0.01f;
         const float Near = 0.006f, Far = 0.02f, SmoothBelow = 0.96f, KeepAbove = 1f;
 
         // この倍率で、肌に合わせた重みに替わり終える。1 との間は、割合で混ぜる。
-        const float FittedBelow = 0.8f;
+        const float FittedBelow = 0.7f;
 
         readonly List<(Mesh mesh, BoneWeight[] original, BoneWeight[] small)> cloths = new();
         readonly GameObject avatar;
@@ -56,6 +59,9 @@ namespace SrdCompanion
                 return;
             }
             var soft = body.bones.Where(b => bust.bones.Any(name => IsUnder(b, name))).ToArray();
+            var bindposes = body.sharedMesh.bindposes;
+            // 骨が中央のどちら側にあるか（x の符号）。
+            var sides = soft.Select(s => Mathf.Sign(bindposes[System.Array.IndexOf(body.bones, s)].inverse.m03)).ToArray();
             var skin = Skin(body, soft);
             // 色違いの服は、同じ形と骨のメッシュである。
             var done = new List<(Vector3[] vertices, Transform[] bones, BoneWeight[] weights)>();
@@ -71,7 +77,7 @@ namespace SrdCompanion
                 var (mesh, bones) = (renderer.sharedMesh, renderer.bones);
                 var vertices = mesh.vertices;
                 var weights = done.FirstOrDefault(d => d.vertices.SequenceEqual(vertices) && d.bones.SequenceEqual(bones)).weights;
-                if (weights == null) done.Add((vertices, bones, weights = Fit(mesh, vertices, morph, bones, soft, skin)));
+                if (weights == null) done.Add((vertices, bones, weights = Fit(mesh, vertices, morph, bones, soft, sides, skin)));
                 cloths.Add((mesh, mesh.boneWeights, weights));
             }
             Debug.Log($"[BustWeights] {string.Join("、", bust.cloths)} の、肌に合わせた重みを求めた（{watch.ElapsedMilliseconds} ms）");
@@ -113,7 +119,7 @@ namespace SrdCompanion
             return skin.ToArray();
         }
 
-        static BoneWeight[] Fit(Mesh mesh, Vector3[] vertices, int morph, Transform[] bones, Transform[] soft, Triangle[] skin)
+        static BoneWeight[] Fit(Mesh mesh, Vector3[] vertices, int morph, Transform[] bones, Transform[] soft, float[] sides, Triangle[] skin)
         {
             var deltas = new Vector3[vertices.Length];
             mesh.GetBlendShapeFrameVertices(morph, mesh.GetBlendShapeFrameCount(morph) - 1, deltas, null, null);
@@ -134,6 +140,8 @@ namespace SrdCompanion
                 amounts[i] = JacketWeights.Ramp(Near, Far, distance) * (1f - JacketWeights.Ramp(SmoothBelow, KeepAbove, p.y));
             }
             Smooth(weights, amounts, JacketWeights.Neighbors(mesh.triangles, point, positions.Length));
+            for (var i = 0; i < positions.Length; i++)
+                for (var b = 0; b < soft.Length; b++) weights[i][b] *= 1f - JacketWeights.Ramp(SideFrom, SideTo, -sides[b] * positions[i].x);
 
             var at = soft.Select(s => System.Array.IndexOf(bones, s)).ToArray();
             var source = mesh.boneWeights;
