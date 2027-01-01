@@ -706,22 +706,22 @@ namespace SrdCompanion.Editor
         // 値は寝室の座標（m）。面の順は、隣り合う端の画素が一致する並び。
         static readonly string[] SkySides = { "Front", "Left", "Back", "Right" };
         const float SkyDistance = 5f, SkyTile = 2.4f, SkyTop = 1.45f;
-        const int SkyRepeat = 3;
 
         static Renderer AddWindowSky(Transform cabin, float centerX, float outerZ, float tile = SkyTile, float top = SkyTop)
         {
-            var count = SkySides.Length * SkyRepeat;
+            // 壁と同じ幅まで並べる。狭いと、半透明の壁越しに、板の端が見える。奇数回にするのは、窓の正面に来る絵を変えないため。
+            var count = SkySides.Length * (Mathf.CeilToInt(2f * BedroomReach / (SkySides.Length * tile)) | 1);
             var positions = new System.Collections.Generic.List<Vector3>();
             var uvs = new System.Collections.Generic.List<Vector2>();
             var triangles = SkySides.Select(_ => new System.Collections.Generic.List<int>()).ToArray();
             // 絵の上と下は単色なので、端の画素を伸ばして、窓のどの高さから見ても空で埋める。
-            const float Extend = 4f;
+            var extend = BedroomReach / tile;
             for (var i = 0; i < count; i++)
             {
                 var at = positions.Count;
                 // 見る人は -z を向くので、右が -x になる。
                 var left = centerX + (count / 2f - i) * tile;
-                foreach (var (x, v) in new[] { (0f, -Extend), (1f, -Extend), (1f, 1f + Extend), (0f, 1f + Extend) })
+                foreach (var (x, v) in new[] { (0f, -extend), (1f, -extend), (1f, 1f + extend), (0f, 1f + extend) })
                 {
                     positions.Add(new Vector3(left - x * tile, top - (1f - v) * tile, 0f));
                     uvs.Add(new Vector2(x, v));
@@ -783,7 +783,8 @@ namespace SrdCompanion.Editor
             var dropMaterial = new Material(Shader.Find("Sprites/Default")) { mainTexture = streak, renderQueue = DropQueue };
             AssetDatabase.CreateAsset(dropMaterial, $"{GeneratedDirectory}/WindowRain{warmCount}.mat");
             var mistMesh = new Mesh { name = "WindowMist" };
-            mistMesh.SetVertices(new[] { new Vector3(-15f, -9f), new Vector3(-15f, 11f), new Vector3(15f, 11f), new Vector3(15f, -9f) });
+            // 空の板と同じく、壁と同じ幅まで広げる。
+            mistMesh.SetVertices(new[] { new Vector3(-BedroomReach, -BedroomReach), new Vector3(-BedroomReach, BedroomReach), new Vector3(BedroomReach, BedroomReach), new Vector3(BedroomReach, -BedroomReach) });
             mistMesh.SetUVs(0, new[] { Vector2.zero, Vector2.up, Vector2.one, Vector2.right });
             mistMesh.SetColors(Enumerable.Repeat(Color.white, 4).ToArray());
             mistMesh.SetTriangles(new[] { 0, 1, 2, 0, 2, 3 }, 0);
@@ -1008,9 +1009,12 @@ namespace SrdCompanion.Editor
             // 床: 寝室の床の外の 3 つの矩形（左、右、手前）。x と z の範囲。
             void FloorRect(float x0, float x1, float z0, float z1) =>
                 grid.Floor(x0, x1, z0, z1, BedroomFloorY - BedroomFloorBelow, floorTriangles);
-            FloorRect(BedroomLeft - BedroomReach, BedroomLeft + BedroomOverlap, BedroomWallInnerZ - BedroomWallBehind, BedroomFront + BedroomReach);
-            FloorRect(BedroomRight - BedroomOverlap, BedroomRight + BedroomReach, BedroomWallInnerZ - BedroomWallBehind, BedroomFront + BedroomReach);
-            FloorRect(BedroomLeft, BedroomRight, BedroomFront - BedroomOverlap, BedroomFront + BedroomReach);
+            // 寝室の床の左端は、斜めに欠けている所がある。左の床をその下まで延ばさないと、すき間に空が映る。手前の床は、左右の床と同じ高さなので、
+            // 重ねない（重ねると、横縞が出る）。
+            const float FloorLeft = BedroomLeft + 2f * BedroomOverlap, FloorRight = BedroomRight - BedroomOverlap;
+            FloorRect(BedroomLeft - BedroomReach, FloorLeft, BedroomWallInnerZ - BedroomWallBehind, BedroomFront + BedroomReach);
+            FloorRect(FloorRight, BedroomRight + BedroomReach, BedroomWallInnerZ - BedroomWallBehind, BedroomFront + BedroomReach);
+            FloorRect(FloorLeft, FloorRight, BedroomFront - BedroomOverlap, BedroomFront + BedroomReach);
             // 壁: 寝室の奥の壁の左右。x と y の範囲。表は +z。
             void WallRect(float x0, float x1, float y0, float y1, bool right) =>
                 grid.Wall(x0, x1, y0, y1, BedroomWallInnerZ - BedroomWallBehind, right, wallTriangles);
@@ -1122,6 +1126,12 @@ namespace SrdCompanion.Editor
                     renderer.sortingOrder = -5;
                 }
                 if (renderer.transform == shell || !renderer.enabled || renderer.name == "CabinExtension" || renderer.name == "CabinFloorBehind") continue;
+                // 窓とタイルのある壁は、外へ続けた壁と端が重なる。先にデプスを書いて描かないと、半透明の間、重なった所だけ二重に塗られて、縦の帯が出る。
+                if (renderer.name is "CabinBedroomWall" or "KitchenWindows" or "KitchenTiles")
+                {
+                    Attach(renderer, true, -1, true);
+                    continue;
+                }
                 // カーテンは、壁の面より手前にある。
                 Attach(renderer, true, renderer.GetComponentsInParent<Transform>(true).Any(t => t.name.StartsWith("PFB_Curtain")) ? 1 : 0);
             }
@@ -2182,7 +2192,8 @@ namespace SrdCompanion.Editor
             const float WallWidth = 3.6f, WallHeight = 2.7f, DotPitch = 0.028f;
             // 壁と床を、最大のズームアウトと、移動の端を重ねても、端が画面に入らない大きさまで広げる倍率。
             const int WallSpan = 4, WallRise = 2;
-            var floor = Add("DanceFloor", Soft("Floor", 1, 1, (u, v) => (new Vector3((u - 0.5f) * WallWidth * WallSpan, 0f, Mathf.Lerp(WallDepth, 1.3f, v)), 1f)), Glow("Floor", new Color(0.02f, 0.04f, 0.12f, 0.93f)), new Vector3(0f, 0.0125f, 0f), Quaternion.identity, Vector3.one);
+            const float StageFloorY = 0.0125f;
+            var floor = Add("DanceFloor", Soft("Floor", 1, 1, (u, v) => (new Vector3((u - 0.5f) * WallWidth * WallSpan, 0f, Mathf.Lerp(WallDepth, 1.3f, v)), 1f)), Glow("Floor", new Color(0.02f, 0.04f, 0.12f, 0.93f)), new Vector3(0f, StageFloorY, 0f), Quaternion.identity, Vector3.one);
             floor.sortingOrder = -1;
             // unitychan-crs の床の輪（Ring Fx）を使わないのは、模様の無い一様な線で、操作の目印に見えるためである。
             var emblem = Glow("Circle", new Color(0.55f, 0.85f, 1f, 0.9f), LoadDance<Texture2D>("circle.png"));
@@ -2199,7 +2210,8 @@ namespace SrdCompanion.Editor
             });
             var wallMesh = WallMesh("Wall", WallHeight);
             var panel = Glow("Wall", Color.white, Dots());
-            var wall = Add("DanceWall", wallMesh, panel, new Vector3(0f, 0f, WallDepth), Quaternion.identity, Vector3.one);
+            // 下端を舞台の床の高さに合わせる。床より下まで描くと、上から見たときに、床と二重に重なった所が黒い線になる。
+            var wall = Add("DanceWall", wallMesh, panel, new Vector3(0f, StageFloorY, WallDepth), Quaternion.identity, Vector3.one);
             // prefab は、このプロジェクトに無いスクリプト（PropActivator）と照明を含むので、紙吹雪の ParticleSystem だけを使う。
             var source = LoadDance<GameObject>("confetti.prefab", "confetti").GetComponentInChildren<ParticleSystem>(true).gameObject;
             var confetti = UnityEngine.Object.Instantiate(source, parts).GetComponent<ParticleSystem>();
