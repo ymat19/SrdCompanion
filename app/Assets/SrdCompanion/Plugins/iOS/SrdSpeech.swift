@@ -595,6 +595,8 @@ final class SrdSpeech: @unchecked Sendable {
     private var wordEndFromRange = 0
     // いまの発話で、finalize のあとに語が見つかって区切らなかった（carry した）位置。
     private var carriedTargets: [Double] = []
+    // いまの発話を、VAD の区間の終わりで区切らずに carry した。
+    private var carriedByVad = false
     // 前の区切りより前の範囲で、区切ったあとに結果ストリームに出て破棄した結果の件数。
     private var lateResults = 0
     // 直前の区切りの位置と、そのときの最後の語の終わり。次の発話の始まりまでの間をログに出すのに使う。
@@ -4162,6 +4164,7 @@ final class SrdSpeech: @unchecked Sendable {
         wordEndFromAttribute = 0
         wordEndFromRange = 0
         carriedTargets = []
+        carriedByVad = false
         lateResults = 0
         utteranceStart = nil
         bodyFinalizedThrough = nil
@@ -4388,6 +4391,7 @@ final class SrdSpeech: @unchecked Sendable {
         // vad の区間の終わりで区切るのを待っている間は、observeVad が区切る。
         let pending = pendingEnd != nil
         vadLock.unlock()
+        sendCarriedBeforeReply()
         lock.lock()
         // 返答の音声が鳴っている間は、SpeechAnalyzer に音声を渡していないので判断しない。
         guard let pipeline, listening, replyPlayingSince == nil, !switching, !restarting, let silence = silenceSeconds, let wordEnd = lastWordEnd,
@@ -4443,6 +4447,34 @@ final class SrdSpeech: @unchecked Sendable {
         // finalizeAndFinishThroughEndOfInput() が確定させる範囲（閉じた入力の終わり）と一致させるため。
         emit("turnInfo", "checkTurn が成り立ったので、finalizeAndFinishThroughEndOfInput() を呼ぶ: 区切りの位置 \(Self.seconds(target)) 秒、最後の語の終わりから \(Self.seconds(measured)) 秒の無音、変換し終えた位置との差 \(Self.seconds(unfed)) 秒")
         Task { await finishTurn(pipeline, target: target, silence: silence, compared: threshold, minSpeech: begun.minSpeech, generation: begun.generation, vadEnd: nil, mayCarry: mayCarry, user: wordUser) }
+    }
+
+    // VAD の区間の終わりで carry したあとに返答の再生が始まったら、確定した文を送る。checkTurn は再生中に判断しないので、送らないと再生が終わるまで
+    // 待つため。解析器は終えない。まだ確定していない音声の結果は、次の発話になる（carry せずに区切った場合と同じ）。
+    private func sendCarriedBeforeReply() {
+        lock.lock()
+        guard carriedByVad, listening, replyPlayingSince != nil, !switching, !restarting, let target = carriedTargets.last, let wordEnd = bodyWordEnd else {
+            lock.unlock()
+            return
+        }
+        let text = bodyTexts.joined().trimmingCharacters(in: .whitespacesAndNewlines)
+        let runs = bodyRuns()
+        let speech = speechSeconds
+        let sends = !text.isEmpty && (speech ?? 0) >= minSpeechSeconds
+        let carries = carriedTargets.count
+        if sends {
+            lastTurnAt = target
+            lastTurnWordEnd = wordEnd
+        }
+        lastFinishTarget = target
+        resetUtterance(boundary: max(boundary, wordEnd))
+        lock.unlock()
+        emit("partial", "")
+        emit("turnInfo", "carry したあとに返答の再生が始まったので、確定した文を\(sends ? "送る" : "送らない")。carry \(carries) 回、最後の carry の位置 \(Self.seconds(target)) 秒、"
+            + "最後の語の終わり \(Self.seconds(wordEnd)) 秒、発話の長さ \(Self.speechNote(speech))、確定 \(text.count) 文字")
+        if sends {
+            emit(NativeEvent(kind: "turn", text: text, runs: runs))
+        }
     }
 
     // lock の中で呼ぶ。ここから後の音声は、次の解析器に渡すまで pending にためる（feed）。
@@ -4830,6 +4862,7 @@ final class SrdSpeech: @unchecked Sendable {
             carriedAt = target
             // VAD の区間は利用者の語の途中でも終わるので、最後の語のあとの音声を、区切って送る場合と同じく渡し直す。
             if vadEnd != nil, let wordEnd = lastWordEnd {
+                carriedByVad = true
                 let head = retainedTail(after: wordEnd)
                 if let first = head.first {
                     let start = timeline.seconds(first.startFrame)
