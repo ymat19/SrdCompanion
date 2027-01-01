@@ -98,32 +98,48 @@ namespace SrdCompanion
                 beam.GetComponent<Renderer>().bounds = new Bounds(bounds.center + front * Vector3.Dot(beam.position - wall.transform.position, front), bounds.size);
         }
 
+        CabinFade[] coveredFades, coverFades;
+        // 舞台が消えたあとも、家具の画素を間引いているか。
+        bool settling;
+
         // 家具は、舞台が覆い切るまで、元の材質のまま描き、舞台を上から重ねる。横か後ろから見て壁を消している間は、覆う物が無いので、画素を間引いて薄くする。
         // 壁の濃さに応じて 2 つを混ぜるのは、途中で視点を回したときに、家具の明るさが急に変わらないようにするためである。
         // 舞台が覆い切ったら描かない。enabled は、部屋の側が切り替えることがあるので使わない。
         void CoverFurniture()
         {
+            coveredFades ??= System.Array.ConvertAll(covered, FadeOf);
+            coverFades ??= System.Array.ConvertAll(covers, r => FadeOf(r.transform.parent));
             // 壁が薄い間は、舞台を重ねた家具も、壁越しと、床と部屋の壁の隙間で見える。level が 1 になって描くのを止めるときに残っていると、急に消えるので、
             // その前に、描く画素を 0 にする。
             var kept = wallLevel >= 1f ? 1f : (1f - level) / (1f - level * wallLevel);
             var coveredRate = kept - (1f - wallLevel) * (1f - level);
-            foreach (var renderer in covered)
+            settling = false;
+            for (var i = 0; i < covered.Length; i++)
             {
+                var (renderer, fade) = (covered[i], coveredFades[i]);
                 renderer.forceRenderingOff = level >= 1f;
-                // CabinFade が無いのは、ランプの光のにじみ。StageCover（-2）が家具のデプスを戻したあとに描くと、ランプの手前に重なって、ランプの色が変わる。
-                if (!renderer.TryGetComponent<CabinFade>(out var fade)) renderer.sortingOrder = level > 0f && level < 1f ? -3 : 0;
-                else fade.SetStageLevel(level, fit.OrbitDirection, fit.OrbitFraming, roomChange.InBedroom);
+                if (fade == null)
+                {
+                    // CabinFade が無いのは、ランプの光のにじみ。StageCover（-2）が家具のデプスを戻したあとに描くと、ランプの手前に重なって、ランプの色が変わる。
+                    renderer.sortingOrder = level > 0f && level < 1f ? -3 : 0;
+                    SetKept(renderer, kept, 0f);
+                    continue;
+                }
+                fade.SetStageLevel(level, fit.OrbitDirection, fit.OrbitFraming, roomChange.InBedroom);
+                settling |= fade.Settling;
                 // 半透明に替えた家具は、CabinFade が薄くする。
-                SetKept(renderer, fade == null ? kept : fade.Translucent ? fade.Kept : kept * fade.Kept, 0f, fade == null ? 1f : fade.Kept);
+                SetKept(renderer, fade.Translucent ? fade.Kept : kept * fade.Kept, 0f, fade.Kept);
             }
-            foreach (var renderer in covers)
+            for (var i = 0; i < covers.Length; i++)
             {
-                var fade = renderer.transform.parent.GetComponent<CabinFade>();
+                var (renderer, fade) = (covers[i], coverFades[i]);
                 SetKept(renderer, kept, coveredRate * (fade == null ? 1f : fade.Kept));
                 // 半透明に替えた家具では使わない。家具越しに映るアバターのデプスまで戻し、舞台の床がアバターに重なるためである。
                 renderer.enabled = level > 0f && level < 1f && (fade == null || !fade.Translucent);
             }
         }
+
+        static CabinFade FadeOf(Component owner) => owner.TryGetComponent<CabinFade>(out var fade) ? fade : null;
 
         void SetKept(Renderer renderer, float kept, float coveredRate, float shadowKept = 1f)
         {
@@ -191,7 +207,7 @@ namespace SrdCompanion
             var phase = Time.time / SwaySeconds * 2f * Mathf.PI;
             for (var i = 0; i < beams.Length; i++)
                 beams[i].localRotation = Quaternion.AngleAxis(Mathf.Sin(phase + i * 1.3f) * SwayDegrees, Vector3.forward) * beamRotations[i];
-            if (!on && level <= 0f && confetti.particleCount == 0 && !System.Array.Exists(covered, r => r.TryGetComponent<CabinFade>(out var fade) && fade.Settling)) parts.SetActive(false);
+            if (!on && level <= 0f && confetti.particleCount == 0 && !settling) parts.SetActive(false);
         }
     }
 }

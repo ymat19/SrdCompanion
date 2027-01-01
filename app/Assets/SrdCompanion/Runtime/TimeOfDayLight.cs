@@ -135,7 +135,7 @@ namespace SrdCompanion
             Apply(hourOverride >= 0f ? hourOverride : now.Hour + now.Minute / 60f);
         }
 
-        static readonly string[] SkySides = { "Front", "Back", "Left", "Right", "Up", "Down" };
+        static readonly (int from, int to)[] SkyTextures = new[] { "Front", "Back", "Left", "Right", "Up", "Down" }.Select(side => (Shader.PropertyToID($"_{side}Tex"), Shader.PropertyToID($"_Next{side}Tex"))).ToArray();
         Material blendedSky;
         RoomFaces[] rooms;
         int sky;
@@ -155,10 +155,10 @@ namespace SrdCompanion
         Material BlendedSky(Material from, Material to, float blend)
         {
             if (blendedSky == null) blendedSky = new Material(skyBlend);
-            foreach (var side in SkySides)
+            foreach (var (shown, next) in SkyTextures)
             {
-                blendedSky.SetTexture($"_{side}Tex", from.GetTexture($"_{side}Tex"));
-                blendedSky.SetTexture($"_Next{side}Tex", to.GetTexture($"_{side}Tex"));
+                blendedSky.SetTexture(shown, from.GetTexture(shown));
+                blendedSky.SetTexture(next, to.GetTexture(shown));
             }
             blendedSky.SetColor("_Tint", from.GetColor("_Tint"));
             blendedSky.SetFloat("_Exposure", from.GetFloat("_Exposure"));

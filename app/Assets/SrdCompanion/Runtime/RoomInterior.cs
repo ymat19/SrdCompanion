@@ -97,6 +97,7 @@ namespace SrdCompanion
         const int SkyFadeOrder = -6;
         readonly System.Collections.Generic.Dictionary<Material, Material> skyFades = new();
         MaterialPropertyBlock skyBlock;
+        Material[] skyShown;
         (int index, int next, float blend) sky;
         float skyAlpha = 1f;
 
@@ -120,10 +121,13 @@ namespace SrdCompanion
             windowSky.enabled = skyAlpha > 0f;
             windowSky.sortingOrder = skyAlpha < 1f ? SkyFadeOrder : 0;
             var count = windowSkies.Length / RoomFaces.SkyCount;
-            var materials = new Material[count];
-            System.Array.Copy(windowSkies, sky.index * count, materials, 0, count);
-            if (skyAlpha < 1f) materials = System.Array.ConvertAll(materials, SkyFade);
-            windowSky.sharedMaterials = materials;
+            skyShown ??= new Material[count];
+            for (var i = 0; i < count; i++)
+            {
+                var material = windowSkies[sky.index * count + i];
+                skyShown[i] = skyAlpha < 1f ? SkyFade(material) : material;
+            }
+            windowSky.sharedMaterials = skyShown;
             skyBlock ??= new MaterialPropertyBlock();
             for (var i = 0; i < count; i++)
             {

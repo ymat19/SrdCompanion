@@ -78,24 +78,26 @@ Shader "SrdCompanion/SkyBlend"
 
         // 面の境目で mip が飛んで線が出ないように、uv の変化の量を、向きの変化の量から求める。
         #define SAMPLE_SIDE(side) { float3 p = side##Side(d), px = side##Side(dx), py = side##Side(dy); float2 at = p.xy / p.z; \
-            return DecodeHDR(tex2Dgrad(_Next##side##Tex, at * 0.5 + 0.5, (px.xy - at * px.z) / p.z * 0.5, (py.xy - at * py.z) / p.z * 0.5), _Next##side##Tex_HDR); }
+            color = DecodeHDR(tex2Dgrad(_Next##side##Tex, at * 0.5 + 0.5, (px.xy - at * px.z) / p.z * 0.5, (py.xy - at * py.z) / p.z * 0.5), _Next##side##Tex_HDR); }
 
         half3 NextSky(float3 d)
         {
             float3 dx = ddx(d), dy = ddy(d), size = abs(d);
+            half3 color = 0;
             UNITY_BRANCH
             if (size.y >= size.x && size.y >= size.z)
             {
-                if (d.y > 0) SAMPLE_SIDE(Up)
-                SAMPLE_SIDE(Down)
+                if (d.y > 0) SAMPLE_SIDE(Up) else SAMPLE_SIDE(Down)
             }
-            if (size.z >= size.x)
+            else if (size.z >= size.x)
             {
-                if (d.z > 0) SAMPLE_SIDE(Front)
-                SAMPLE_SIDE(Back)
+                if (d.z > 0) SAMPLE_SIDE(Front) else SAMPLE_SIDE(Back)
             }
-            if (d.x > 0) SAMPLE_SIDE(Left)
-            SAMPLE_SIDE(Right)
+            else
+            {
+                if (d.x > 0) SAMPLE_SIDE(Left) else SAMPLE_SIDE(Right)
+            }
+            return color;
         }
 
         half4 Mixed(half4 from, half4 fromDecode, float3 next)

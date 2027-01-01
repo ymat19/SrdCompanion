@@ -369,6 +369,7 @@ namespace SrdCompanion
         readonly System.Collections.Generic.List<CabinFade> walls = new();
         readonly System.Collections.Generic.List<CabinFade> occluders = new();
         CabinFade floorBehind;
+        float floorAlpha;
 
         void PrepareFades()
         {
@@ -386,7 +387,7 @@ namespace SrdCompanion
             LightShade();
             Interior.SetSkyAlpha(wallAlpha);
             // 壁が薄くなる間は、壁の裏の床を出しておく（壁を透かして、床が見える）。見下ろす視点では、床が窓の外の空より手前に映るので、徐々に入れ替える。
-            if (floorBehind != null) floorBehind.SetAlpha(1f - wallAlpha);
+            if (floorBehind != null) floorBehind.SetAlpha(floorAlpha);
         }
 
         // カメラ（見る人）が、奥の壁の裏にある。
@@ -400,7 +401,10 @@ namespace SrdCompanion
             var normal = cabin.TransformDirection(Vector3.forward);
             EyeBehindWall = Vector3.Dot(eye - plane, normal) < 0f;
             var target = EyeBehindWall ? 0f : 1f;
-            if (Mathf.Approximately(wallAlpha, target)) return;
+            // 壁は裏から見ると描かれないので、床は、裏へ回ったらすぐに出す。
+            var floor = EyeBehindWall ? 1f : Mathf.MoveTowards(floorAlpha, 0f, Time.deltaTime / CutawayFadeSeconds);
+            if (Mathf.Approximately(wallAlpha, target) && Mathf.Approximately(floorAlpha, floor)) return;
+            floorAlpha = floor;
             wallAlpha = Mathf.MoveTowards(wallAlpha, target, Time.deltaTime / CutawayFadeSeconds);
             foreach (var wall in walls)
             {

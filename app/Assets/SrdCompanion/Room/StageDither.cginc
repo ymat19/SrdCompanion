@@ -23,7 +23,8 @@ void ClipStageKept(float2 pixel)
 
 void ClipShadowKept(float2 pixel, float alpha)
 {
-    clip(_ShadowKept * alpha - StageNoise(pixel));
+    // アバターを遮る家具は、不透明度 0.2（RoomFaces.OccludedAlpha）で止まる。そこで影が 0 になるようにし、点々の影を残さない。
+    clip((_ShadowKept * alpha - 0.2) / 0.8 - StageNoise(pixel));
 }
 
 void ClipStageCovered(float2 pixel)
