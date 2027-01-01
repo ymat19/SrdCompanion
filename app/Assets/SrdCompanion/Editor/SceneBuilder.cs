@@ -1275,8 +1275,6 @@ namespace SrdCompanion.Editor
             var rooms = UnityEngine.Object.FindObjectsByType<RoomFaces>(FindObjectsInactive.Include, FindObjectsSortMode.None);
             foreach (var skybox in skyboxes) Set(skybox.gameObject.AddComponent<SkyBeforeBed>(), ("rooms", rooms));
             var timeOfDay = sun.gameObject.AddComponent<TimeOfDayLight>();
-            // SkyBlend は、面ごとに 2 つの絵を混ぜるので、向きの違う空は混ぜられない。
-            if (skies.Any(s => s.GetFloat("_Rotation") != skies[0].GetFloat("_Rotation"))) throw new InvalidOperationException("空のマテリアルの _Rotation が揃っていない");
             var skyBlend = new Material(Shader.Find("SrdCompanion/SkyBlend") ?? throw new InvalidOperationException("SrdCompanion/SkyBlend のシェーダーを読めない"));
             AssetDatabase.CreateAsset(skyBlend, $"{GeneratedDirectory}/SkyBlend.mat");
             Set(timeOfDay, ("skyBlend", skyBlend), ("sun", sun), ("skyboxes", skyboxes), ("skies", skies), ("screen", UnityEngine.Object.FindFirstObjectByType<CompanionScreen>(FindObjectsInactive.Include) ?? throw new InvalidOperationException("CompanionScreen が無い")));

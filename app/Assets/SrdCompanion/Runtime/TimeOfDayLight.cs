@@ -165,6 +165,7 @@ namespace SrdCompanion
             blendedSky.SetFloat("_Rotation", from.GetFloat("_Rotation"));
             blendedSky.SetColor("_NextTint", to.GetColor("_Tint"));
             blendedSky.SetFloat("_NextExposure", to.GetFloat("_Exposure"));
+            blendedSky.SetFloat("_NextRotation", to.GetFloat("_Rotation"));
             blendedSky.SetFloat("_Blend", blend);
             return blendedSky;
         }
