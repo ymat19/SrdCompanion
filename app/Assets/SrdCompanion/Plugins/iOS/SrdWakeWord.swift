@@ -89,7 +89,7 @@ final class SrdWakeWord: @unchecked Sendable {
         time.best = max(time.best, score)
         let seconds = Double(time.samples) / Self.sampleRate
         guard seconds >= 60 else { return }
-        report("obsWake", String(format: "音声 %.0f 秒、推論 %d 回、音声 1 秒あたり %.2f ms、最大 %.2f ms、スコアの最大 %.3f", seconds, time.chunks, time.totalMs / seconds, time.maxMs, time.best))
+        report("obsWake", String(format: "音声 %.0f 秒、predict %d 回、音声 1 秒あたり %.2f ms、1 回の最大 %.2f ms、スコアの最大 %.3f", seconds, time.chunks, time.totalMs / seconds, time.maxMs, time.best))
         time = (0, 0, 0, 0, 0)
     }
 }

@@ -1712,7 +1712,8 @@ namespace SrdCompanion
             ShowInTray(list);
         }
 
-        // 聞き取り方の一覧。iPhone の設定 > Siri の、呼びかけ方を縦の一覧から 1 つ選ぶ画面と同じ型で、声の一覧と同じ部品で出す。
+        // 聞き取り方の一覧。iPhone の設定 > Siri の、呼びかけ方を縦の一覧から 1 つ選ぶパターンを、声の一覧（OpenVoices）と
+        // 同じ Tray、RadioGroup、Radio で出す。
         void OpenListeningMode()
         {
             var list = new ScrollView(ScrollViewMode.Vertical) { horizontalScrollerVisibility = ScrollerVisibility.Hidden, verticalScrollerVisibility = ScrollerVisibility.Hidden };

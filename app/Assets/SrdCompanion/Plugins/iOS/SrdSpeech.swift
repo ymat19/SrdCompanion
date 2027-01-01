@@ -4248,6 +4248,8 @@ final class SrdSpeech: @unchecked Sendable {
 
     // lock の中で呼ぶ。
     private func keepWakeAudio(_ item: (buffer: AVAudioPCMBuffer, startFrame: Int64)) {
+        // 解析器を作り直して形式が変わったら、前の形式の音声は新しい解析器に渡せない。
+        if let last = wakeAudio.last, last.buffer.format != item.buffer.format { wakeAudio = [] }
         wakeAudio.append(item)
         let oldest = item.startFrame + Int64(item.buffer.frameLength) - timeline.frame(Self.wakeKeepSeconds)
         wakeAudio.removeAll { $0.startFrame + Int64($0.buffer.frameLength) <= oldest }

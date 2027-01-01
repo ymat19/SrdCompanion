@@ -334,6 +334,7 @@ namespace SrdCompanion
                 idleSince = now;
                 return;
             }
+            if (listener.SpeakingInWakeWordMode) lastPartial = idleSince = now;
             // 利用者が話している間は送らない。
             if (now - lastPartial < 3f) return;
             if (!avatarReady) return;

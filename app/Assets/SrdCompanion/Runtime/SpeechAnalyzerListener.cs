@@ -208,6 +208,8 @@ namespace SrdCompanion
         const float WakeWaitSeconds = 10f;
         // 途中経過か文が届いてから、AIAvatar の Mode が Conversation に変わるまでの余裕の秒（自前で決めた値）。
         const float WakeHandoffSeconds = 1f;
+        // 待つ状態に戻す時点で話している途中なら、話し終えたあと、途中経過が届くまで待つ秒（自前で決めた値）。
+        const float WakeResultSeconds = 2f;
         [SerializeField] TextAsset profile;
         AvatarProfile.WakeWord wakeWord = new();
         bool wakeWordMode;
@@ -216,6 +218,11 @@ namespace SrdCompanion
         bool partialShown;
         float wokenAt = float.MinValue;
         float heardAt = float.MinValue;
+        // 待つ状態に戻すのを、話している途中の発話のために延ばしている間の値。closingAt は延ばし始めた時刻、closingVoice はその時点の
+        // 発話区間の開始、closeAt は戻す時刻。
+        float? closingAt;
+        double? closingVoice;
+        float closeAt;
 
         // このアバターに、ウェイクワードのモデルがある。
         public bool WakeWordAvailable => !string.IsNullOrEmpty(wakeWord.model);
@@ -223,6 +230,8 @@ namespace SrdCompanion
         public bool WakeWordMode => wakeWordMode;
         // ウェイクワードを待っていて、音声を認識していない。
         public bool WaitingForWakeWord => waitingForWakeWord;
+        // ウェイクワードのモードで、利用者が話している。途中経過は、待っている間は届かず、検出した直後は遅れて届くので、VAD で判断する。
+        public bool SpeakingInWakeWordMode => wakeWordMode && ShouldListen && UserSpeaking && !UtteranceNearReply;
         public event Action WaitingForWakeWordChanged;
 
         // CompanionScreen の「聞き取り方」から呼ぶ。
@@ -248,16 +257,39 @@ namespace SrdCompanion
         // conversationTimeout の間は Conversation のまま）。自分から話す発話とリマインダーは、待つ状態を変えない。
         void WatchWakeWord()
         {
-            var now = Time.realtimeSinceStartup;
-            var waiting = wakeWordMode && (waitingForWakeWord
-                || !partialShown && now - wokenAt >= WakeWaitSeconds && now - heardAt >= WakeHandoffSeconds
-                && (aiAvatar == null || aiAvatar.Mode < AIAvatar.AvatarMode.Conversation));
+            var waiting = wakeWordMode && (waitingForWakeWord || ConversationOver());
             if (waiting == waitingForWakeWord) return;
             waitingForWakeWord = waiting;
 #if UNITY_IOS && !UNITY_EDITOR
             SrdSpeech_WaitForWakeWord(waiting ? 1 : 0);
 #endif
             WaitingForWakeWordChanged?.Invoke();
+        }
+
+        bool ConversationOver()
+        {
+            var now = Time.realtimeSinceStartup;
+            // 途中経過は、区切りの文も空の途中経過も届かずに終わることがあるので、更新が止まったら、話しているとみなさない。
+            var hearing = now - heardAt < (partialShown ? WakeWaitSeconds : WakeHandoffSeconds);
+            if (hearing || now - wokenAt < WakeWaitSeconds || (aiAvatar != null && aiAvatar.Mode >= AIAvatar.AvatarMode.Conversation))
+            {
+                closingAt = null;
+                return false;
+            }
+            // 時間切れの直前に話し始め、途中経過がまだ届いていない発話を破棄しない。延ばすのは、時間切れの時点の発話区間だけにする。
+            // 後続の区間でも延ばすと、テレビの声が続く間、戻らない。
+            if (closingAt == null)
+            {
+                closingAt = closeAt = now;
+                closingVoice = UserSpeaking ? vadStartPosition : null;
+            }
+            if (closingVoice != null && UserSpeaking && vadStartPosition == closingVoice && now - closingAt < WakeWaitSeconds)
+            {
+                closeAt = now + WakeResultSeconds;
+            }
+            if (now < closeAt) return false;
+            closingAt = null;
+            return true;
         }
 
         // Swift は、検出した時点で待つのをやめ、直前の音声から SpeechAnalyzer に渡し始めている。
@@ -311,6 +343,8 @@ namespace SrdCompanion
             if (listening == IsRecording) return;
             IsRecording = listening;
             if (listening) listeningResumedPosition = latestPosition;
+            // Swift は、止めたときに途中経過を破棄し、空の途中経過を送らない。
+            else partialShown = false;
             Debug.Log($"[SpeechAnalyzerListener] {(listening ? "聞き取りに戻した" : "聞き取りを止めた")}: {reason}（ミュート {muted}、試し聞き {previewing}）");
 #if UNITY_IOS && !UNITY_EDITOR
             SrdSpeech_SetListening(listening ? 1 : 0);
