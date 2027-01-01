@@ -110,7 +110,9 @@ namespace SrdCompanion
             foreach (var renderer in covered)
             {
                 renderer.forceRenderingOff = level >= 1f;
-                if (renderer.TryGetComponent<CabinFade>(out var fade)) fade.SetStageLevel(level, fit.OrbitDirection, fit.OrbitFraming, roomChange.InBedroom);
+                // CabinFade が無いのは、ランプの光のにじみ。StageCover（-2）が家具のデプスを戻したあとに描くと、ランプの手前に重なって、ランプの色が変わる。
+                if (!renderer.TryGetComponent<CabinFade>(out var fade)) renderer.sortingOrder = level > 0f && level < 1f ? -3 : 0;
+                else fade.SetStageLevel(level, fit.OrbitDirection, fit.OrbitFraming, roomChange.InBedroom);
                 // 半透明に替えた家具は、CabinFade が薄くする。
                 SetKept(renderer, fade == null ? kept : fade.Translucent ? fade.Kept : kept * fade.Kept, 0f, fade == null ? 1f : fade.Kept);
             }
