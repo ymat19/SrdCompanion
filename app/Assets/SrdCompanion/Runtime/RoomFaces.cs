@@ -368,7 +368,8 @@ namespace SrdCompanion
         float wallAlpha = 1f;
         readonly System.Collections.Generic.List<CabinFade> walls = new();
         readonly System.Collections.Generic.List<CabinFade> occluders = new();
-        Renderer floorBehind;
+        CabinFade floorBehind;
+        float floorAlpha;
 
         void PrepareFades()
         {
@@ -376,17 +377,17 @@ namespace SrdCompanion
             cutawayFor = Interior;
             walls.Clear();
             occluders.Clear();
-            foreach (var fade in cabin.GetComponentsInChildren<CabinFade>(true)) (fade.IsWall ? walls : occluders).Add(fade);
+            floorBehind = System.Array.Find(cabin.GetComponentsInChildren<CabinFade>(true), f => f.name == "CabinFloorBehind");
+            foreach (var fade in cabin.GetComponentsInChildren<CabinFade>(true)) if (fade != floorBehind) (fade.IsWall ? walls : occluders).Add(fade);
             if (InBedroom) occluders.AddRange(sleepBed.GetComponentsInChildren<CabinFade>(true));
-            floorBehind = System.Array.Find(cabin.GetComponentsInChildren<Renderer>(true), r => r.name == "CabinFloorBehind");
         }
 
         void ShowWallParts()
         {
             LightShade();
-            if (Interior.WindowSky != null) Interior.WindowSky.enabled = wallAlpha > 0f;
-            // 壁が薄くなる間は、壁の裏の床を出しておく（壁を透かして、床が見える）。
-            if (floorBehind != null) floorBehind.enabled = wallAlpha < 1f;
+            Interior.SetSkyAlpha(wallAlpha);
+            // 壁が薄くなる間は、壁の裏の床を出しておく（壁を透かして、床が見える）。見下ろす視点では、床が窓の外の空より手前に映るので、徐々に入れ替える。
+            if (floorBehind != null) floorBehind.SetAlpha(floorAlpha);
         }
 
         // カメラ（見る人）が、奥の壁の裏にある。
@@ -400,9 +401,16 @@ namespace SrdCompanion
             var normal = cabin.TransformDirection(Vector3.forward);
             EyeBehindWall = Vector3.Dot(eye - plane, normal) < 0f;
             var target = EyeBehindWall ? 0f : 1f;
-            if (Mathf.Approximately(wallAlpha, target)) return;
+            // 壁は裏から見ると描かれないので、床は、裏へ回ったらすぐに出す。
+            var floor = EyeBehindWall ? 1f : Mathf.MoveTowards(floorAlpha, 0f, Time.deltaTime / CutawayFadeSeconds);
+            if (Mathf.Approximately(wallAlpha, target) && Mathf.Approximately(floorAlpha, floor)) return;
+            floorAlpha = floor;
             wallAlpha = Mathf.MoveTowards(wallAlpha, target, Time.deltaTime / CutawayFadeSeconds);
-            foreach (var wall in walls) wall.SetAlpha(wallAlpha);
+            foreach (var wall in walls)
+            {
+                wall.SetBehindAvatar(!EyeBehindWall);
+                wall.SetAlpha(wallAlpha);
+            }
             ShowWallParts();
         }
 
@@ -492,10 +500,10 @@ namespace SrdCompanion
             LightShade();
         }
 
-        // 窓の外の空。index は TimeOfDayLight.skies の番号。
-        public void SetSky(int index)
+        // 窓の外の空。index と next は TimeOfDayLight.skies の番号で、blend は next を混ぜる割合。
+        public void SetSky(int index, int next, float blend)
         {
-            foreach (var i in interiors) i.SetSky(index);
+            foreach (var i in interiors) i.SetSky(index, next, blend);
         }
 
         // TimeOfDayLight.skies の数。
