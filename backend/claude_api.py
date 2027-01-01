@@ -53,7 +53,7 @@ kept, fresh = client(True), client(False)
 connecting: dict[int, float] = {}  # 接続を始めて、まだつながっていない要求と、始めた時刻
 connections: list[socket.socket] = []
 breaks: list[float] = []  # 文の途中で切れた時刻
-TAG_CHARS = 60  # 「[」のあと、これだけ待っても閉じなければ、表情や身振りのタグではない（いちばん長いタグは 43 文字）
+LONG = 50  # 文がこれより長ければ、途中の「、」でも渡す。AIAvatarKit が音声にする単位（split_chars、option_split_threshold の既定値）に合わせる
 CONTINUES = 3  # Claude Code は、続きを 3 回まで、間隔を空けずに頼み、次に切れると失敗にする
 
 
@@ -78,15 +78,32 @@ def is_broken() -> bool:
     return any(time.monotonic() - since > SILENT_SEC for since in connecting.values()) or any(silent(s) for s in connections if s.fileno() >= 0)
 
 
+def ready(text: str) -> int:
+    """text のうち、Claude Code に渡す長さ。文の終わりまでにする。"""
+    end = max(text.rfind(c) for c in "。！？!?\n") + 1
+    if not end and len(text) > LONG:
+        opened = text.rfind("[")
+        end = text.rfind("、") + 1 or (opened if opened > 0 and "]" not in text[opened:] else len(text))
+    return end
+
+
 async def events(response: httpx.Response):
     """SSE のイベントを、そのまま流す。文の途中で応答が切れたら、そこで文の content block を閉じてから終える。
 
     Claude Code は、応答が切れたとき、終わった content block が 1 つも無ければ、要求を最初から送り直すので、同じ話を 2 回話す。1 つでもあれば、
     それを会話に残し、「途切れた所から続けて」と Claude に頼む（2.1.346 で確認した）。
+
+    単語や表情のタグの途中で閉じると、Claude は「わあ、久[face:Joy]ってことだね」のように、続きをうまくつなげない（2027-01-01 に、本物の
+    Claude で 4 件中 2 件）。文の終わりまでそろってから渡す。AIAvatarKit も、文の終わりまで待ってから音声にするので、話し始めは遅れない。
     """
     held = b""
     speaking = None  # まだ閉じていない、文の content block の index。Claude Code に文を渡すまでは None。
-    tail, tags = "", []  # 渡した文の終わりと、書きかけのタグを含むイベント
+    waiting, last = "", {}  # まだ渡していない文と、それを含む最後のイベント
+
+    def delta(text: str) -> bytes:
+        event = {**last, "delta": {**last["delta"], "text": text}}
+        return f"event: content_block_delta\ndata: {json.dumps(event, ensure_ascii=False)}\n\n".encode()
+
     broken = ""
     try:
         async for part in response.aiter_raw():
@@ -95,21 +112,21 @@ async def events(response: httpx.Response):
             for event in complete:
                 data = json.loads(event.partition(b"data:")[2] or b"{}")
                 if data.get("type") == "content_block_delta" and data["delta"].get("type") == "text_delta":
-                    # 「[face:Smile]」の途中で閉じると、Claude はタグを始めから書き直し、「[」が余分に残る。タグが閉じるまで渡さない。
-                    tail = (tail + data["delta"]["text"])[-TAG_CHARS:]
-                    if "[" in tail[tail.rfind("]") + 1:]:
-                        tags.append(event)
-                        continue
-                    speaking = data["index"]
-                if data.get("type") not in ("ping", "error"):
-                    for tag in tags:
-                        yield tag + b"\n\n"
-                    tags = []
+                    waiting, last = waiting + data["delta"]["text"], data
+                    if end := ready(waiting):
+                        yield delta(waiting[:end])
+                        speaking, waiting = data["index"], waiting[end:]
+                    continue
+                if waiting and data.get("type") not in ("ping", "error"):
+                    yield delta(waiting)
+                    waiting = ""
                 if data.get("type") == "content_block_stop":
-                    speaking, tail = None, ""
+                    speaking = None
                 elif data.get("type") == "error" and speaking is not None:
                     broken = data["error"].get("type", "error")  # Claude の側の失敗も、切れたときと同じ扱いにする。
                     break
+                elif data.get("type") == "error":
+                    waiting = ""
                 yield event + b"\n\n"
             if broken:
                 break
@@ -126,6 +143,9 @@ async def events(response: httpx.Response):
             raise httpx.RemoteProtocolError("the response keeps breaking")
         logger.warning("claude: the response broke in the middle of the text (%s); Claude Code continues it", broken or "ended early")
         yield f"event: content_block_stop\ndata: {json.dumps({'type': 'content_block_stop', 'index': speaking})}\n\n".encode()
+    elif waiting:
+        # まだ何も渡していないので、上と同じく接続ごと切り、始めから送り直させる。
+        raise httpx.RemoteProtocolError("the response ended early")
     elif held:
         yield held
 

@@ -130,7 +130,7 @@ class Stub(http.server.BaseHTTPRequestHandler):
         self.send_header("Content-Type", "text/event-stream")
         self.send_header("Content-Length", "100000")
         self.end_headers()
-        started.append({**started[-1], "delta": {"type": "text_delta", "text": "[face:"}})
+        started.append({**started[-1], "delta": {"type": "text_delta", "text": "書きかけの[face:"}})
         self.wfile.write("".join(f"event: {e['type']}\ndata: {json.dumps(e)}\n\n" for e in started).encode() + b"event: content_bl")
         self.close_connection = True
 
@@ -348,8 +348,8 @@ async def broken():
     said = await chat("<broken>", ["途切れる前の文。", "確認の返答"])
     if not said.startswith("途切れる前の文。"):
         raise RuntimeError("途切れる前の文が、最初に届かない")
-    if "[face:" in said:
-        raise RuntimeError("書きかけのタグが残る")
+    if "書きかけ" in said:
+        raise RuntimeError("書きかけの文が残る")
 
 
 async def breaking():

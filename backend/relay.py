@@ -627,8 +627,7 @@ async def connect(system: str, model: str, resume: str | None = None, persist: b
     # どちらも無ければ保存しない（起動時の確認）。
     dropped, last = await asyncio.to_thread(unanswered_signals, resume) if resume else (False, None)
     if dropped and last:
-        # Claude Agent SDK（TypeScript）の resumeSessionAt と同じ。Python の SDK には無いので、Claude Code の引数で渡す。
-        persistence = {"resume": resume, "extra_args": {"resume-session-at": last}}
+        persistence = {"resume": resume, "resume_session_at": last}
     elif resume and not dropped:
         persistence = {"resume": resume}
     elif persist or dropped:
