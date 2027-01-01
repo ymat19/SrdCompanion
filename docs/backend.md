@@ -75,7 +75,7 @@ docker exec backend-api-1 python -c "import sqlite3; print(sqlite3.connect('/dat
 
 合成のたびに、`Aniwaffle input: <happy>…</happy>`（タグが無ければ `untagged`）を DEBUG レベルで出力する（logging.json で、server のロガーだけを DEBUG まで出力する設定にしている）。会話の文は出力しない。Sentry の LoggingIntegration は、INFO 以上だけを Sentry のログとブレッドクラムにする。そのため、この行は Sentry に送信されない。server のロガーの ERROR と、合成時の例外（Aniwaffle に接続できない、など）は、従来どおり Sentry に送信される。
 
-合成が成功するたびに、`Aniwaffle cost: usd=0.000462 billed_ms=4160` を INFO レベルで出力する。値は、Aniwaffle の応答のヘッダー X-Cost-Usd（その合成の料金、米ドル）と X-Billed-Audio-Ms（課金の対象になった音声の長さ、ミリ秒）で、ヘッダーが無ければ `None` になる。Aniwaffle には残高や利用量を返す API が無いため（2027-01-02 に [openapi.json](https://aniwaffle.com/openapi.json) 1.16.0 で確認）、消費の増加は、この行を合計して調べる。コンテナのログはデプロイで消えるので、Sentry に残す。会話の文は含まない。次のコマンドで読む。
+合成が成功するたびに、`Aniwaffle cost: usd=0.000462 billed_ms=4160` を INFO レベルで出力する。値は、Aniwaffle の応答のヘッダー X-Cost-Usd（その合成の料金、米ドル）と X-Billed-Audio-Ms（課金の対象になった音声の長さ、ミリ秒）で、ヘッダーが無ければ `None` になる。Aniwaffle にはアカウント全体の残高や利用量を返す API が無いため（2027-01-02 に [openapi.json](https://aniwaffle.com/openapi.json) 1.16.0 で確認）、消費の増加は、この行を合計して調べる。コンテナのログはデプロイで消えるので、Sentry に残す。会話の文は含まない。直近の行は、次のコマンドで読む。このコマンドは、行が欠けても成功で終わるので、合計には使わない。合計するときは、[device-health.py](../.github/scripts/ios/device-health.py) の fetch と同じく、Sentry の events API で期間を固定して全部の行を読む。
 
 ```sh
 mise exec -- sentry log list tmp-on/srdcompanion-backend --limit 50 -q '"Aniwaffle cost"'
@@ -826,7 +826,7 @@ sentry_setup.py は、sentry_sdk.init に keep_alive=True を渡している（I
 
 実際の Sentry では、自宅のホストが起動時に出力したログが保存された。また、ローカルから同じ設定の SDK で送信した例外とエラーのログ（環境 dev-check）が、引き継いだ trace_id のまま保存された。
 
-通常の /chat と /synthesize は、エラーが無ければ Sentry に何も残さない（アクセスログは送信せず、AIAvatarKit の INFO は出力されない）。スパンは、アプリがそのトレースをサンプリングすると決定していれば、SDK が送信する。しかし、実際の Sentry では、ホストの分もローカルの分も、3 分待ってもトレースの一覧に表示されなかった。SDK 3.x はスパンを span という新しい形式で送信しており、このプロジェクトではそれがインジェストされていないと見ている（推測）。そのため、アプリのトレースを表示する図には、バックエンドのスパンは表示されない。
+通常の /chat は、エラーが無ければ Sentry に何も残さない。/synthesize は、合成の費用の 1 行（`Aniwaffle cost`）だけを残す（アクセスログは送信せず、AIAvatarKit の INFO は出力されない）。スパンは、アプリがそのトレースをサンプリングすると決定していれば、SDK が送信する。しかし、実際の Sentry では、ホストの分もローカルの分も、3 分待ってもトレースの一覧に表示されなかった。SDK 3.x はスパンを span という新しい形式で送信しており、このプロジェクトではそれがインジェストされていないと見ている（推測）。そのため、アプリのトレースを表示する図には、バックエンドのスパンは表示されない。
 
 ## 実測（2026-12-13）
 

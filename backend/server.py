@@ -169,7 +169,7 @@ def aniwaffle_synthesizer(voice: str) -> SpeechSynthesizer:
 
     # /v1/tts は WAV を返さない。アプリは WAV を受け取るので、PCM に WAV ヘッダーを付ける。
     async def parse_response(response: httpx.Response) -> bytes:
-        # Aniwaffle に利用量を返す API は無く（openapi.json 1.16.0）、費用は応答のヘッダーでしか分からない。コンテナのログは
+        # Aniwaffle にアカウント全体の利用量を返す API は無く（openapi.json 1.16.0）、/v1/tts の費用は応答のヘッダーでしか分からない。コンテナのログは
         # デプロイで消えるので、INFO で Sentry に残し、消費の増加を後から集計できるようにする。会話の文は含めない。
         logger.info("Aniwaffle cost: usd=%s billed_ms=%s", response.headers.get("X-Cost-Usd"), response.headers.get("X-Billed-Audio-Ms"))
         return await converter.pcm_to_wave(response)
