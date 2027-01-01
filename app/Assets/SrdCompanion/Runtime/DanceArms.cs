@@ -19,7 +19,8 @@ namespace SrdCompanion
         const float RayLength = 0.6f;
         // 腕を回す角度（度）の上限。これより深く入った手は、残りが体に入ったままになる。
         const float TurnLimit = 8f;
-        // 骨を大きくしたときに、上限に足す角度（度）。倍率が 1 増えるごとの値。
+        // 骨を大きくしたときに、上限に足す角度（度）。倍率が 1 増えるごとの値。1.2 倍では、胸の表面が約 3 cm
+        // 前に出て、肩から手までの約 0.4 m の先をその分だけ動かすのに、約 5 度が要る。
         const float TurnPerSize = 30f;
         const float TurnSmoothTime = 0.08f;
 
@@ -66,12 +67,15 @@ namespace SrdCompanion
         {
             if (avatar == null || Mathf.Approximately(size, value)) return;
             (resized, size) = (bones, value);
+            var on = body.Length > 0 && body[0].enabled;
             foreach (var part in body)
             {
                 Destroy(part.sharedMesh);
                 Destroy(part.gameObject);
             }
             BuildBody(avatar.GetComponent<Animator>());
+            // 踊っている途中なら、そのまま続ける。切っておくと、LateUpdate が踊り始めとみなして、外へ出した腕を戻す。
+            foreach (var part in body) part.enabled = on;
         }
 
         // 胴と太ももの表面。骨ごとの頂点の凸包にする（Unreal Engine の Physics Asset の Single Convex Hull と同じ）。

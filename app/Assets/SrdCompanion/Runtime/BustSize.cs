@@ -21,6 +21,9 @@ namespace SrdCompanion
         BustWeights weights;
         VRMSpringBone[] springs = System.Array.Empty<VRMSpringBone>();
 
+        // 保存と Refit を済ませた値。
+        float saved = 1f;
+
         public float Min { get; private set; }
         public float Max { get; private set; }
         public float Value { get; private set; } = 1f;
@@ -36,18 +39,19 @@ namespace SrdCompanion
             springs = avatar.GetComponentsInChildren<VRMSpringBone>(true).Where(s => s.RootBones.Any(bones.Contains)).ToArray();
             Set(PlayerPrefs.GetFloat(PrefsKey, 1f));
             if (Value != 1f) Refit();
+            saved = Value;
             screen.Bust = this;
             Debug.Log($"[BustSize] 胸の大きさ {Value:F2}（{Min:F2}〜{Max:F2}）");
         }
 
         public void Set(float value)
         {
-            Value = Mathf.Clamp(value, Min, Max);
+            Value = Mathf.Clamp(Mathf.Round(value * 100f) / 100f, Min, Max);
             foreach (var bone in bones) bone.localScale = Vector3.one * Value;
             weights?.Apply(Value);
         }
 
-        // 揺れ骨の長さと、踊る間に手を外へ出す体の表面を、いまの大きさに合わせる。VRMSpringBone は長さを Awake で決めるので、計算し直さないと、
+        // 揺れ骨の長さと、踊る間に手を外へ出す体の表面を、いまの大きさに合わせる。VRMSpringBone は長さを Setup のときだけ計算するので、呼び直さないと、
         // 腕との当たり判定が見た目の位置からずれる。
         void Refit()
         {
@@ -55,9 +59,11 @@ namespace SrdCompanion
             arms.Resize(bones.Select(b => b.name).ToArray(), Value);
         }
 
-        // スライダーから指を離したときに呼ぶ。
+        // スライダーから指を離したときと、設定の画面を閉じたときに呼ぶ。
         public void Save()
         {
+            if (Value == saved) return;
+            saved = Value;
             Refit();
             PlayerPrefs.SetFloat(PrefsKey, Value);
             PlayerPrefs.Save();

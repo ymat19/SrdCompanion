@@ -270,6 +270,7 @@ namespace SrdCompanion.Editor
             var toggles = avatar.AddComponent<OutfitToggles>();
             Set(toggles, ("screen", screen));
             UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, toggles.Setup);
+            // danceArms.Setup のあと、揺れ骨の長さを決める seat.Setup の前に、大きさを当てる。
             var bust = avatar.AddComponent<BustSize>();
             Set(bust, ("profile", settings.Profile), ("screen", screen), ("arms", danceArms));
             UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, bust.Setup);

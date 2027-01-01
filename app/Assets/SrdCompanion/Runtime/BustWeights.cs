@@ -24,7 +24,10 @@ namespace SrdCompanion
         // この倍率で、肌に合わせた重みに替わり終える。1 との間は、割合で混ぜる。
         const float FittedBelow = 0.8f;
 
-        readonly List<(Mesh mesh, BoneWeight[] original, BoneWeight[] fitted)> cloths = new();
+        readonly List<(Mesh mesh, BoneWeight[] original, BoneWeight[] small)> cloths = new();
+        readonly GameObject avatar;
+        readonly AvatarProfile.Bust bust;
+        bool fitted;
         float share;
 
         // size は、胸の骨の倍率。
@@ -33,12 +36,17 @@ namespace SrdCompanion
             var next = Mathf.InverseLerp(1f, FittedBelow, size);
             if (next == share) return;
             share = next;
-            foreach (var (mesh, original, fitted) in cloths)
-                mesh.boneWeights = share <= 0f ? original : share >= 1f ? fitted : original.Select((w, i) => Mix(w, fitted[i], share)).ToArray();
+            // 起動を延ばさないよう、重みは、初めて小さくするときに求める。
+            if (!fitted) Fit();
+            foreach (var (mesh, original, small) in cloths)
+                mesh.boneWeights = share <= 0f ? original : share >= 1f ? small : original.Select((w, i) => Mix(w, small[i], share)).ToArray();
         }
 
-        public BustWeights(GameObject avatar, AvatarProfile.Bust bust)
+        public BustWeights(GameObject avatar, AvatarProfile.Bust bust) => (this.avatar, this.bust) = (avatar, bust);
+
+        void Fit()
         {
+            fitted = true;
             var watch = Stopwatch.StartNew();
             var renderers = avatar.GetComponentsInChildren<SkinnedMeshRenderer>(true);
             var body = renderers.FirstOrDefault(r => r.name == bust.body);

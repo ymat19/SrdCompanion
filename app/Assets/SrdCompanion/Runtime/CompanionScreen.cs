@@ -1444,6 +1444,7 @@ namespace SrdCompanion
         // 服の一覧。声の一覧と同じく、Tray に RadioGroup と Radio で出す。行を押したら、その場で着せ替えて保存する。
         // 服の表示を変えるだけで音声に関わらないので、返答と聞き取りは止めない。ルームウェアを着ている間は、一覧の下に、見た目の
         // スイッチ（へそ出し、短パンおろし、メガネ。OutfitToggles）を、App UI の Toggle で出す（iOS の設定の、一覧とスイッチを並べる形）。
+        // いちばん下に、胸の大きさ（BustSize）のスライダーを出す。
         void OpenOutfits()
         {
             var list = new ScrollView(ScrollViewMode.Vertical) { horizontalScrollerVisibility = ScrollerVisibility.Hidden, verticalScrollerVisibility = ScrollerVisibility.Hidden };
@@ -1485,15 +1486,18 @@ namespace SrdCompanion
             list.Add(group);
             list.Add(switches);
             RebuildSwitches();
-            if (Bust != null)
+            if (Bust == null)
             {
-                list.Add(new Divider());
-                list.Add(BustRow());
+                ShowInTray(list);
+                return;
             }
-            ShowInTray(list);
+            list.Add(new Divider());
+            list.Add(BustRow());
+            // スライダーの上から一覧をスクロールしたときなど、SliderFloat が ChangeEvent を送らずに値だけを変えることがあるので、閉じたときにも保存する。
+            ShowInTray(list).dismissed += (_, _) => Bust.Save();
         }
 
-        // 名前とスライダーの行。音楽と環境音の、環境音の行（OpenAmbience。Chill with You の「環境」）と同じ並べ方にする。
+        // 名前とスライダーの行。音楽と環境音の、環境音の行（OpenAmbience。Chill with You の「環境」）と同じレイアウトにする。
         VisualElement BustRow()
         {
             var row = new VisualElement();
@@ -1503,6 +1507,9 @@ namespace SrdCompanion
             name.AddToClassList("companion-sound__name");
             var slider = new SliderFloat { lowValue = Bust.Min, highValue = Bust.Max, track = TrackDisplayType.On };
             slider.AddToClassList("companion-sound__slider");
+            // 元の大きさ（100%）にちょうど戻せるよう、値を刻む。
+            (slider.step, slider.restrictedValues) = (0.05f, RestrictedValuesPolicy.Step);
+            (slider.displayValueLabel, slider.formatFunction) = (ValueDisplayMode.Auto, v => $"{Mathf.RoundToInt(v * 100f)}%");
             slider.SetValueWithoutNotify(Bust.Value);
             slider.RegisterValueChangingCallback(e => Bust.Set(e.newValue));
             slider.RegisterValueChangedCallback(e =>
