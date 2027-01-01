@@ -593,12 +593,12 @@ def only_thanks(heard: str) -> bool:
 
 
 # ほかの人に言われたこと、しないといけないこと、前の頼みの確認。「会議中は 5 時まで黙ってないといけないの」は、遠回しの頼みのこともあるので、聞き返すだけにする。
-SAID_TALE = re.compile(r"[^。、！!？?\n]*(?:(?:って|と|ように)[^。、]{0,6}(?:言われ|頼まれ|注意され|怒られ)|(?:って|と)(?:言った|いった|頼んだ|お願いした)(?:の|よね|っけ|こと)|(?:ない|なきゃ|なくちゃ|ねば)と?(?:いけな|ならな|だめ|ダメ)|約束(?:だった|してた|したよね))(?:(?!から|ので|けど|のに)[^。、！!？?\n])*")
+SAID_TALE = re.compile(r"[^。、！!？?\n]*(?:(?:って|と|ように)[^。、]{0,6}(?:言われ|頼まれ|注意され|怒られ)|(?:って|と)(?:言った|いった|頼んだ|お願いした)(?:の(?!に)|よね|っけ|こと)|(?:ない|なきゃ|なくちゃ|ねば)と?(?:いけな|ならな|だめ|ダメ)|約束(?:だった|してた|したよね))(?:(?!から|ので|けど|のに)[^。、！!？?\n])*")
 
 
 def only_tale(heard: str) -> bool:
     rest = SAID_TALE.sub("", heard)
-    return bool(SAID_TALE.search(heard)) and not SAID_QUIET.search(rest) and not re.search(rf"{SAID_CLOCK}まで", rest) and not SAID_ANEW.search(heard) and not SAID_MORE.search(rest)
+    return bool(SAID_TALE.search(heard)) and not SAID_QUIET.search(rest) and not re.search(rf"{SAID_CLOCK}まで", rest) and not SAID_ANEW.search(rest) and not SAID_MORE.search(rest)
 
 
 def event_note(began: str, last: str, now: datetime) -> str:
@@ -1358,7 +1358,7 @@ async def self_talk_set(args: dict) -> dict:
         # お礼に添える文を変えても、20 件中 18 件を登録し、話し始めも遅れた（2026-12-27 の再生）。登録を断ると、お礼に似た頼みを落とす。1 回目だけ
         # 聞き返し、頼みだと考えた Claude の 2 回目は登録する。
         period = {key: value for key, value in args.items() if key.startswith("quiet") or key in ("daily", "no_greeting")}
-        if (args.get("quiet") == "on" or args.get("quiet_until") or args.get("quiet_minutes")) and (only_thanks(heard := heard_plainly()) or only_tale(heard)):
+        if (args.get("quiet") == "on" or args.get("quiet_until") or args.get("quiet_minutes")) and len(said) <= MAX_CHARS and (only_thanks(heard := heard_plainly()) or only_tale(heard)):
             if doubted[0] is not said:
                 doubted = said, []
             # 2 つの登録を同時に呼ばれたら、どちらも保留する。
