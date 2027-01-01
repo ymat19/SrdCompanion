@@ -58,7 +58,6 @@ namespace SrdCompanion
         public float LampByDay => lampByDay;
         public Renderer[] Bulbs => bulbs;
         public Renderer[] Halos => halos;
-        public Renderer WindowSky => windowSky;
 
         public string[][] HeldNames => heldNames ??= System.Array.ConvertAll(heldProps, names => names.Split(','));
 
@@ -93,8 +92,23 @@ namespace SrdCompanion
             }
         }
 
-        static readonly int NextTex = Shader.PropertyToID("_NextTex"), NextTexST = Shader.PropertyToID("_NextTex_ST"), Blend = Shader.PropertyToID("_Blend");
+        static readonly int NextTex = Shader.PropertyToID("_NextTex"), NextTexST = Shader.PropertyToID("_NextTex_ST"), Blend = Shader.PropertyToID("_Blend"), KeptId = Shader.PropertyToID("_StageKept");
         MaterialPropertyBlock skyBlock;
+        float skyKept = 1f;
+
+        // 奥の壁と一緒に、窓の外の空の板を薄くする（0〜1）。板は不透明なので、描く画素を間引く（StageDither.cginc）。
+        public void SetSkyKept(float value)
+        {
+            if (windowSky == null) return;
+            (skyKept, windowSky.enabled) = (value, value > 0f);
+            skyBlock ??= new MaterialPropertyBlock();
+            for (var i = 0; i < windowSky.sharedMaterials.Length; i++)
+            {
+                windowSky.GetPropertyBlock(skyBlock, i);
+                skyBlock.SetFloat(KeptId, skyKept);
+                windowSky.SetPropertyBlock(skyBlock, i);
+            }
+        }
 
         // index と next は TimeOfDayLight.skies の番号で、blend は next を混ぜる割合。
         public void SetSky(int index, int next, float blend)
@@ -111,6 +125,7 @@ namespace SrdCompanion
                 skyBlock.SetTexture(NextTex, material.mainTexture);
                 skyBlock.SetVector(NextTexST, new Vector4(scale.x, scale.y, offset.x, offset.y));
                 skyBlock.SetFloat(Blend, blend);
+                skyBlock.SetFloat(KeptId, skyKept);
                 windowSky.SetPropertyBlock(skyBlock, i);
             }
         }

@@ -3,7 +3,7 @@
 
 // 舞台が現れる間と消える間に、家具を画素ごとに間引いて薄くする（DanceStage）。半透明の材質で薄くすると、家具が影を受けなくなり、替えた
 // フレームで明るさが変わる。Unity の UNITY_APPLY_DITHER_CROSSFADE を使わないのは、unity_LODFade を LODGroup が決めるので、スクリプトから不透明度を
-// 渡せず、段階も 16 しか無いためである。模様は Jorge Jimenez の Interleaved Gradient Noise（SIGGRAPH 2014）。
+// 渡せず、段階も 16 しか無いためである。窓の外の空の板（RoomInterior.SetSkyKept）も、同じ方法で薄くする。模様は Jorge Jimenez の Interleaved Gradient Noise（SIGGRAPH 2014）。
 
 // 家具を描く画素の割合（0〜1）と、舞台を重ねる画素の割合（0〜_StageKept）。同じ模様で決めるので、舞台を重ねる画素には、必ず家具がある。
 float _StageKept;

@@ -384,7 +384,7 @@ namespace SrdCompanion
         void ShowWallParts()
         {
             LightShade();
-            if (Interior.WindowSky != null) Interior.WindowSky.enabled = wallAlpha > 0f;
+            Interior.SetSkyKept(wallAlpha);
             // 壁が薄くなる間は、壁の裏の床を出しておく（壁を透かして、床が見える）。
             if (floorBehind != null) floorBehind.enabled = wallAlpha < 1f;
         }

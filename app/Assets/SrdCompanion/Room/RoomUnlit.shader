@@ -13,6 +13,7 @@ Shader "SrdCompanion/RoomUnlit"
         _DstBlend("Destination", Float) = 0
         _ZWrite("ZWrite", Float) = 1
         _Cull("Cull", Float) = 2
+        [HideInInspector] _StageKept("__kept", Float) = 1
     }
 
     SubShader
@@ -28,6 +29,7 @@ Shader "SrdCompanion/RoomUnlit"
             #pragma fragment Fragment
             #include "UnityCG.cginc"
             #include "RoomFront.cginc"
+            #include "StageDither.cginc"
 
             sampler2D _MainTex;
             float4 _MainTex_ST;
@@ -60,6 +62,7 @@ Shader "SrdCompanion/RoomUnlit"
             fixed4 Fragment(Varyings i) : SV_Target
             {
                 ClipAtRoomFront(i.world);
+                ClipStageKept(i.position.xy);
                 fixed4 color = tex2D(_MainTex, i.uv);
                 if (_Tinted == 0) return fixed4(lerp(color.rgb, tex2D(_NextTex, i.next).rgb, _Blend), 1);
                 color *= i.color;
