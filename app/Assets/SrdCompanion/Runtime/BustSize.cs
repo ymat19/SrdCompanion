@@ -9,6 +9,9 @@ namespace SrdCompanion
     // IMERIS の作者のブレンドシェイプ Breast_big を使わないのは、VRM では効かないため。頂点が、はじめから大きい形になっていて、Breast_big は、
     // Imeris_body では胸の骨に付いた頂点を 1 つも動かさず、M_main ではどの頂点も動かさない（IMERIS_outfits.vrm のモーフの差分を読んで
     // 確認した）。ルームウェアの innna_.big は服だけの形なので、肌の大きさは変わらない。
+    // LateUpdate（BustSkin）は、VRMSpringBone（11000）と DanceCloth（11002）が、このフレームの揺れ骨の向きを決めたあとに実行する。先に実行すると、
+    // 前のフレームの向きを読み、胸が急に曲がったフレームで、肌が布の前に出る。
+    [DefaultExecutionOrder(11003)]
     public sealed class BustSize : MonoBehaviour
     {
         const string PrefsKey = "SrdCompanion.BustSize";
