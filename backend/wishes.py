@@ -920,14 +920,17 @@ SAID_THEN = re.compile(r"(?<!今日は)(?<!今夜は)(?<!今日、)(?<!いまか
 def either_note(now: datetime) -> str:
     if not (spans := either_span(now)):
         return ""
+    if then := SAID_THEN.search(heard_plainly()):
+        # 両方の期間を添えると、どちらの間かを考えて、話し始めまで 3〜5 秒かかった。用事の間だと書き足しても、2.5 秒までしか縮まらない（2027-01-01 の再生）。
+        start, until, *_ = spans
+        return (f"いまは {now:%H:%M}。この頼みは、「{then[1]}」の間のことなので、{read(start, now)} から {read(until, now)} まで。"
+                f"quiet_from には {start.strftime(FORMAT)}、quiet_until には {until.strftime(FORMAT)} と書く。迷わず、すぐに登録する。")
     day, night = [f"{read(start, now)} から {read(until, now)} まで（quiet_from は {start.strftime(FORMAT)}、quiet_until は {until.strftime(FORMAT)}）"
                   for start, until in (spans[:2], spans[2:])]
     # 「用事に備えた準備や勉強」も夜中とすると書き足すと、「明日は寝かしつけのあと会議だから」の 10 件中 4 件を夜中に登録した（2027-01-01 の再生）。
     return (f"いまは {now:%H:%M}。会議、仕事、外出、来客のような用事の間の頼みなら、{day}。夜更かし、睡眠、早起きのように、夜中か早朝の間の頼みなら、{night}。"
             "「明日会議だからおやすみ」「明日仕事だから横になるね」のように、用事に備えて、いまから寝ると言って頼むなら、用事の間ではなく、睡眠の間とする。"
             "「寝る前に頼んでおくね。明日来客だから」は、用事の間である。"
-            # 「寝かしつけ」と「会議」のどちらの間かを考えて、話し始めまで 3〜5 秒かかった（2027-01-01 の再生）。
-            + (f"この頼みの理由は「{then[1]}」なので、用事の間とする。" if (then := SAID_THEN.search(heard_plainly())) else "")
             + ("「明日の試験の勉強をするから」「明日発表だから練習する」のように、用事に備えて、いまからすることの間の頼みなら、用事の間ではなく、夜中とする。" if SAID_READYING_NOW.search(heard_plainly()) else "") +
             "静かにする理由で選び、関係の無い話では決めない。どちらか分からなければ、用事の間とする。迷わず、すぐに登録する。")
 
