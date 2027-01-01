@@ -444,7 +444,7 @@ def revision_note(word: str, now: datetime) -> str:
     again = min(near, key=lambda at: (abs(at - until), -at.timestamp()))
     new = meant(word, now, now)
     # 中断した期間への「やっぱり 11 時まで静かにして」も、いまからの頼みである。別の頼みの書き方も添えると、「わかった。」のあとに約 4 秒の間が空いた（2027-01-02 の再生）。
-    if (start <= now or last.get("paused") and asks_quiet(heard_plainly())) and again == new:
+    if (start <= now or last.get("paused") and re.search(QUIET_WORDS, heard_plainly())) and again == new:
         return ""
     if daily:
         how = f"daily を true、quiet_from を {written(start, day=False)}、quiet_until を {written(again, day=False)} にする。毎日 {start:%H:%M} から {again:%H:%M} まで登録される"
