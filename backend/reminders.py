@@ -89,9 +89,13 @@ def next_after(rule: str, moment: datetime) -> datetime:
     return parse_rrule(rule, moment).after(moment)
 
 
-def describe(item: dict) -> str:
-    at = datetime.fromtimestamp(item["next_at"], JST).strftime("%Y-%m-%d %H:%M")
-    return f"id={item['id']} 次は {at}" + (f" 繰り返し {item['rrule']}" if item.get("rrule") else "")
+def describe(item: dict, now: datetime | None = None) -> str:
+    """Claude に返す、登録の時刻の文。予定を過ぎてまだ話していないことを書かないと、Claude は過ぎた時刻を、これからの予定として答える。"""
+    seen = view(item, now)
+    times = [f"{datetime.fromtimestamp(seen['due_at'], JST):%Y-%m-%d %H:%M} の予定を過ぎたが、まだ知らせていない"] if seen["due_at"] else []
+    if seen["upcoming"]:
+        times.append(f"次は {datetime.fromtimestamp(seen['upcoming'][0], JST):%Y-%m-%d %H:%M}")
+    return f"id={item['id']} {'。'.join(times)}" + (f" 繰り返し {item['rrule']}" if item.get("rrule") else "")
 
 
 def add(text: str, in_minutes: int | None, at: str | None, rrule: str | None, now: datetime | None = None) -> dict:
@@ -165,6 +169,21 @@ def fired(reminder_id: str, due: int, now: datetime | None = None) -> bool:
             item["last_fired_at"] = due
             save(kept(items, now))
     logger.info("reminder: fired %s due=%s", reminder_id, due)
+    return True
+
+
+def untold(reminder_id: str, due: int) -> bool:
+    """話したと保存した due の回を、まだ話していない回に戻す。合図を受けた時点で保存するので、声が鳴る前に止まったときにアプリが知らせる。
+    登録が無ければ False を返す。"""
+    with lock:
+        items = load()
+        item = next((i for i in items if i["id"] == reminder_id), None)
+        if item is None:
+            return False
+        if item["last_fired_at"] == due:
+            item["last_fired_at"], item["next_at"] = None, due
+            save(items)
+    logger.info("reminder: untold %s due=%s", reminder_id, due)
     return True
 
 
