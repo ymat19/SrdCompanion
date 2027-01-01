@@ -239,7 +239,6 @@ Unity が再生する音声に効果があるかどうかは、Apple の文書�
 | obsResult | 表示用と本文用の結果ごとに、通し番号、isFinal、range、語の数、最初の語の始まり、最後の語の終わり、文字数、resultsFinalizationTime、語ごとの始まりと終わり | 結果ストリームから結果を読むたび。使うかどうかを判断する前に出力する |
 | obsWords | obsResult の語が 64 件を超えたときの、65 件目以降の語ごとの始まりと終わり（64 件ずつ）。obsResult と同じ通し番号を付ける | 64 件を超えた obsResult の直後 |
 | obsCheck | 区切りを判断する処理（checkTurn）が見た位置、最後の語の終わり（表示用の確定、表示用の volatile、本文用で別々に）、語の無い長さ、ChatdollKit の無音時間、VAD が発話を検出中か、成り立ったか、(b) の無音時間、その発話で VAD が開始を返した回数、carry したあと最初の結果を待っているか | 発話の途中（最後の語の終わりがある間）の 250ms ごと。成り立たなかった回も出力する |
-| obsVolatile | SpeechAnalyzer.setVolatileRangeChangedHandler(_:) の range（全体の時間軸の秒に変換した値）、changedStart、changedEnd | ハンドラーが呼ばれるたび |
 
 - SpeechAnalyzerListener は、error を除く全部の行に、末尾へ 2 つの値を付ける。Swift で emit を呼んだ時刻（systemUptime、ミリ秒）と、その時点までに変換し終えた音声の、時間軸の位置（秒）である。聞き取りを止めている間と、区切りで解析器が替わる間の、解析器に渡していない音声も数える。C# のログの時刻は、メインスレッドに渡ってからの時刻なので、順序はこの 2 つで並べ直す。error の行に付けないのは、Sentry が error の行を issue にまとめるためである。行ごとに違う値を付けると、issue が分かれる。
 - 音声を扱うスレッドの負荷: feed は、obsLevel を集計し、行の文字列を作る処理を、lock を外したあとに行う。位置は別の positionLock で守るので、emit は既存の lock を取らない。
