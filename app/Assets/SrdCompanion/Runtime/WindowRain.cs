@@ -14,6 +14,7 @@ namespace SrdCompanion
         const float BeadsPerSecond = 950f, RunsPerSecond = 24f;
         // 霧は、空の雲の形が少し残る濃さにする。色は、昼の雨雲と、夜の空に合わせる。
         const float MistAlpha = 0.9f;
+        const int FadeOrder = -4;
         static readonly Color DayMist = new Color(0.64f, 0.67f, 0.71f);
         static readonly Color NightMist = new Color(0.07f, 0.09f, 0.15f);
         static readonly Color DayDrop = new Color(0.95f, 0.97f, 1f, 0.75f);
@@ -29,7 +30,9 @@ namespace SrdCompanion
 
         ParticleSystemRenderer dropRenderer, beadRenderer, runRenderer;
         MaterialPropertyBlock block;
+        Renderer[] renderers;
         (Material material, int queue)[] materials;
+        int firstQueue;
         float target;
         float amount;
 
@@ -41,7 +44,9 @@ namespace SrdCompanion
             beadRenderer = beads.GetComponent<ParticleSystemRenderer>();
             runRenderer = runs.GetComponent<ParticleSystemRenderer>();
             block = new MaterialPropertyBlock();
-            materials = new[] { mist, dropRenderer, beadRenderer, runRenderer }.SelectMany(r => r.materials).Where(m => m != null).Select(m => (m, m.renderQueue)).ToArray();
+            renderers = new[] { mist, dropRenderer, beadRenderer, runRenderer };
+            materials = renderers.SelectMany(r => r.materials).Where(m => m != null).Select(m => (m, m.renderQueue)).ToArray();
+            firstQueue = materials.Min(m => m.queue);
         }
 
         void OnDestroy()
@@ -54,8 +59,12 @@ namespace SrdCompanion
         // Update で替えないのは、視点が壁の裏へ動いたフレーム（SrdViewSpaceFit の LateUpdate）だけ、雨が消えるため。
         void LateUpdate()
         {
+            // 正面へ戻って壁が現れる間は、空の板も半透明なので、空（RoomInterior）と壁（CabinFade）の間に描く。
+            var fading = !room.EyeBehindWall && room.WallAlpha < 1f;
+            const int transparent = (int)UnityEngine.Rendering.RenderQueue.Transparent;
             foreach (var (material, queue) in materials)
-                material.renderQueue = room.EyeBehindWall ? (int)UnityEngine.Rendering.RenderQueue.Transparent : queue;
+                material.renderQueue = room.EyeBehindWall ? transparent : fading ? transparent + queue - firstQueue : queue;
+            foreach (var renderer in renderers) renderer.sortingOrder = fading ? FadeOrder : 0;
         }
 
         // 内装を替えて有効になったときに、降っている雨を 0 から出し直さない。

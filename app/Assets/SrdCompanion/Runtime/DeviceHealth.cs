@@ -97,6 +97,7 @@ namespace SrdCompanion
         SrdSpeechEvent level;
         float analyzerWaited;
         bool inputSounded, zeroSeen;
+        bool wakeWordRan, wakeWordFailed;
         bool recognized, vadStarted, vadModelMissing, turned, speakerHeard;
         // v6.2.1 が最後に検出したあとに、v6.3 だけが検出した回数。
         int fineStarts;
@@ -215,6 +216,14 @@ namespace SrdCompanion
                     Expected = () => SRDApplicationContext.ConnectedDeviceCount > 0 || OnElf,
                     Observed = () => manager.IsConnectionActive && manager.gameObject.activeSelf,
                 },
+                new()
+                {
+                    // ウェイクワードを待つ間だけ見る。推論が動いていれば、音声 60 秒ごとに obsWake が届く（SrdWakeWord.swift）。
+                    Name = "wakeWord", GraceSeconds = 150, Cumulative = true, Detail = route,
+                    Expected = () => listener.WaitingForWakeWord && listener.IsEnabled && microphone.State == State.Ok,
+                    Observed = () => Take(ref wakeWordRan),
+                    Failed = () => Take(ref wakeWordFailed),
+                },
             };
             listener.NativeEventReceived += OnNativeEvent;
         }
@@ -226,13 +235,20 @@ namespace SrdCompanion
 
         void OnNativeEvent(SrdSpeechEvent e)
         {
-            // 返答の再生中と、聞き取りを止めている間の音声は、SpeechAnalyzer に渡らない。
-            var hearing = listener.IsEnabled && !replyAudio.isPlaying;
+            // 返答の再生中と、聞き取りを止めている間と、ウェイクワードを待っている間の音声は、SpeechAnalyzer に渡らない。
+            var hearing = listener.IsEnabled && !listener.WaitingForWakeWord && !replyAudio.isPlaying;
             var now = Time.realtimeSinceStartup;
             switch (e.kind)
             {
                 case "level":
                     OnLevel(e);
+                    break;
+                case "wake":
+                case "obsWake":
+                    wakeWordRan = true;
+                    break;
+                case "wakeFailed":
+                    wakeWordFailed = true;
                     break;
                 case "vadModel":
                     vadModelMissing = e.text.StartsWith("ファイルが無い");
