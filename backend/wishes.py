@@ -91,7 +91,7 @@ def view() -> dict:
     }
 
 
-def describe(data: dict) -> str:
+def registered(data: dict) -> str:
     at = datetime.now(JST).strftime(FORMAT)
     quiet = [(f"{p['from']} から {p['until']} まで", p) for p in data["periods"]] + [(f"毎日 {w['from']} から {w['until']} まで", w) for w in data["daily"]]
     lines = [f"{when}、自分からは話さない" + ("" if p["greeting"] and GREETING not in data["avoid"] else "（アプリを開いたときも、何も話さない）") for when, p in quiet]
@@ -103,15 +103,22 @@ def describe(data: dict) -> str:
         lines.append(f"話さない種類: {'、'.join(data['avoid'])}")
     if data["less"]:
         lines.append(f"減らす種類: {'、'.join(f'{word}は {LESS_HOURS[word]} 時間に 1 回まで' for word in data['less'])}")
+    return f"いまの登録: {'。'.join(lines) or '無し（ふつうに話す）'}。"
+
+
+def describe(data: dict) -> str:
+    quiet = [*data["periods"], *data["daily"]]
     kept = ""
     if quiet:
-        greeting = "アプリを開いたときの短いあいさつと、" if all(p["greeting"] for _, p in quiet) and GREETING not in data["avoid"] else ""
+        greeting = "アプリを開いたときの短いあいさつと、" if all(p["greeting"] for p in quiet) and GREETING not in data["avoid"] else ""
         kept = f"{greeting}リマインダーと、ポモドーロの知らせは、いつもどおりする（静かにする頼みへの返事では、これも一言で伝える）。"
-    return f"利用者には「わかった」か「わかりました」と、もう聞こえている。繰り返さず、どうするかから話す。いまの登録: {'。'.join(lines) or '無し（ふつうに話す）'}。{kept}ポモドーロの集中の間は、もともと自分からは話さない。"
+    return f"利用者には「わかった」か「わかりました」と、もう聞こえている。繰り返さず、どうするかから話す。{registered(data)}{kept}ポモドーロの集中の間は、もともと自分からは話さない。"
 
 
 # いま返事をしている発言。relay が書く。
 said = ""
+# 新しい頼みかを聞き返した発言と、そのときの引数。同じ言葉の別の発言と分けるために、値ではなく、オブジェクトで比べる。
+doubted: tuple[str, list[dict]] = "", []
 SAID_NO_GREETING = re.compile(r"挨拶|あいさつ|開い|起動|(?:何|なに|一言|ひとこと|ひと言)も|完全|全部|いらない|要らない|声")
 # Claude が書き写した時刻の言葉。
 SPOKEN_CLOCK = re.compile(r"(?<!\d)(2[0-4]|1\d|0?\d)(?::([0-5]\d)|\s*時(?:(半)|\s*([0-5]?\d)\s*分)?)")
@@ -560,6 +567,41 @@ def asks_quiet(heard: str) -> bool:
     return any(SAID_QUIET.search(part) and ("ないで" in part or not SAID_TOLD.search(part)) for part in re.split("(?<=[。！!？?\n])", heard))
 
 
+# 静かにしていることへの、お礼や感想。「静かにしててくれると助かる」は頼みである。
+SAID_THANKS = re.compile("ありがと|ありがた|有難|有り難|サンキュ|感謝|感動|助か|たすか|[嬉うれ]し|えら[いか]|偉い|優し|やさし|さすが|すご[いく]|ナイス|どうも|おかげ|いい子|よかった|良かった|快適|落ち着[くい]|ほっと[すし]|安心|最高|好き|気が利|集中でき|おつかれ|お疲れ|進んだ|終わった|捗|はかど")
+SAID_KEPT = re.compile(r"(?:くれ|くださっ|下さっ)て(?!ほし|も|ね|いい|良い|大丈夫|[いる]*(?:と|たら|ば))|(?:もらっ|もらえ)て(?=[^。]*(?:ありがと|た))(?!も|いい|良い|大丈夫|から)|くださり"
+                       r"|(?:くれ|もらっ|もらえ|くださっ|下さっ)(?:た(?:の(?!が)|から|ん|こと|お|よ?ね)|る(?:の(?!が)|から|んだ(?!った)|なんて|ところ))|いただ(?:き|いて)(?!ま[すせ]|たい|け|も|いい|よろし)"
+                       r"|(?<!くれ)[てで](?:い)?(?:た|る)(?:の(?!が|を)|から|ん)|[てで](?=[、\s]*(?:ありがと|サンキュ|えら[いか]))|なかった(?:の|から|ね)|おかげ")
+# お礼に続けて、新しく頼む言い方。これがあれば聞き返さない。
+SAID_ANEW = re.compile(r"[今本]日も|今夜|今晩|明日|あした|あす|毎日|毎晩|毎朝|いまから|今から|これから|あと\d|もう(?:少し|しばらく|ちょっと)|延長|そのまま|そうして|そのように|同じ|みたいに|ほう|方が|けど|頼[むん]|よろしく|(?:お願い|おねがい)(?!どおり|通り|した)")
+
+# お礼のあとにあるときだけ、新しい頼みとみなす言い方。「いつも静かにしてくれてありがとう」は、お礼である。
+SAID_MORE = re.compile(r"続け|つづけ|変え|変更|[延伸の]ば|もうちょい|すこし|少し|ほど|あと[半\d一二三四五六七八九十少]|もう[\d一二三四五六七八九十]|また(?:し|や|お)|こうして|いつも|ずっと|平日|曜も|来週|(?:午前|午後|朝|昼|夜|夕方|次)も|次回|引き続き|ひきつづき|このまま|もっと|まだ|じゃあ|しばらく|[そこ]れで|がいい|\d\s*時(?:ね|に?して|が|で)|\d\s*(?:分|時間)")
+
+
+def only_thanks(heard: str) -> bool:
+    """静かにすることを言う文が、どれもお礼か感想か。「昨日はありがとう。今日も 3 時まで静かにしてね」は、2 文目が頼みなので違う。"""
+    about = [part for part in re.split("(?<=[。！!？?\n])", heard) if SAID_QUIET.search(part) or re.search(rf"{SAID_CLOCK}(?:まで|も)", part) and not SAID_TOLD.search(part)]
+    if not about or not SAID_THANKS.search(heard) or SAID_ANEW.search(heard):
+        return False
+    after = heard[found.end():] if (found := SAID_KEPT.search(heard)) else ""
+    # 「静かにしてくれて助かる。会議の間もね」のような、お礼に続く短い文は、お礼か、過ぎたことでなければ、新しい頼みとみなす。
+    short = any(len(part) <= 12 and re.search(r"(?:も|で|て|だけ|時間|分|まで|これで)[ねよ]?[！!\s]*\Z", part) and not SAID_THANKS.search(part) and not SAID_TOLD.search(part) for part in re.split("[。、！!？?\n]", after)[1:])
+    if SAID_MORE.search(after) or short:
+        return False
+    return all((kept := SAID_KEPT.search(part)) and not re.search(rf"{SAID_ASKING.pattern}|{SAID_CLOCK}まで|[？?]", part[kept.end():]) for part in about)
+
+
+# ほかの人に言われたこと、しないといけないこと、前の頼みの確認、「10 時まで話しかけていいよ」のような話してよい時間。「会議中は 5 時まで黙ってないといけないの」は、遠回しの頼みのこともあるので、聞き返すだけにする。
+SAID_TALE = re.compile(r"[^。、！!？?\n]*(?:(?:って|と|ように)[^。、]{0,6}(?:言われ|頼まれ|注意され|怒られ)|(?:って|と)(?:言った|いった|頼んだ|お願いした)(?:の(?!に)|よね|っけ|こと)|(?<!もらわ)(?<!くれ)(?:ない|なきゃ|なくちゃ|ねば)と?(?:いけな|ならな|だめ|ダメ)|約束(?:だった|してた|したよね)|まで(?:は|なら|に)?[、\s]*(?:話し|話しかけ|はなしかけ|声.?かけ)て(?:も)?(?:いい|良い|大丈夫|平気|OK|オッケー)(?:から[ねさ]?(?=[。、！!\s]|\Z))?)(?:(?!から|ので|けど|のに)[^。、！!？?\n])*")
+
+
+def only_tale(heard: str) -> bool:
+    """ほかの文が、覚えているかを聞く文か、過ぎたことのときだけ、話とみなす。「言われたの。だから話さないで」「約束したよね。守ってね」は、頼みである。"""
+    rest = re.split("[。、！!？?\n]|(?<=の)よ|けど", SAID_TALE.sub("。", heard))
+    return bool(SAID_TALE.search(heard)) and all(not part.strip() or not SAID_QUIET.search(part) and (re.search("覚えて(?:る|い|ない)", part) or SAID_TOLD.search(part)) for part in rest)
+
+
 def event_note(began: str, last: str, now: datetime) -> str:
     """始まりの時刻を計算できない範囲に添える、いまからではないことと、書き方。"""
     # 「7 時えっとから 9 時まで」と「2 時間後から 5 時まで」の始まりは、出来事ではない。
@@ -695,8 +737,51 @@ LISTED_WHICH = re.compile(r"(?:朝|昼|夕方|夜|晩|夜中|深夜|午前|午�
 
 
 # 「3 日後」「2 日間」「あと 5 日」「1 日中」は、日付ではない。「この前の土曜」は過ぎた日で、「明日の深夜」は夜中と決まっている。
-EITHER_DAY = re.compile(rf"(?<!この前の)(?<!こないだの)(?<!先週の)(?<!\d)(?!\d+日(?:間|前|後|目|ぶり|中|寝|\d食)|(?<=あと)\d){SAID_DAY}(?!(?<=曜)日)"
+EITHER_DAY = re.compile(rf"(?<!この前の)(?<!こないだの)(?<!先週の)(?<!\d)(?!\d+日(?:間|前|後|目|ぶり|中|寝|\d食|あと)|(?<=あと)\d)(?:\d{{1,2}}月)?{SAID_DAY}(?!(?<=曜)日)"
                         r"(?![のは、]?(?:深夜|夜中|(?:夜|晩)(?![通勤明更遅ご食会行景])))")
+
+# 「4 時起き」「4 時に起きる」「4 時に目覚まし」の時刻は、静かにする範囲ではない。
+SAID_WAKING = re.compile(r"\s*(?:くらい|ぐらい|ごろ|ころ|頃)?に?(?:は|も)?(?:起き|起こ|起床|早起き|目覚|アラーム)")
+
+# 「3 日後に試験だったけど延期になったから」には、用事が無い。
+SAID_CALLED_OFF = re.compile(rf"だったけど(?:(?!{SAID_DAY})[^。])*?(?:延期|中止|キャンセル|[な無]くな)(?:に?なっ)?(?:し?[たて])?(?:から|ので|んだ|の)?[、。\s]*(?=\d)")
+SAID_TO_DO = re.compile(r"\d\s*(?:時半?|分)まで[^。]*?(?:ミュート|サイレント|スリープ|大人しく|おとなしく|しゃべ|喋|(?<![もにと])話さ|よろしく|(?:お願い|おねがい)(?!され|した))"
+                        rf"|(?:から|ので)[、\s]*{SAID_CLOCK}から[、\s]*{SAID_CLOCK}まで[。！!\s]*\Z")
+
+# 「元旦那」「地元日野」「あすみ」は、日ではない。後ろに助詞、漢字、読点が続くものだけを日とみなす。「退院の 3 日後」「ワクチンの翌日」は、いつから数えるかが
+# 分からず、「去年の大晦日」は過ぎた日である。
+AS_DAY = r"(?=[はもにのがで、。\s]|だ|な(?:の|ん)|から(?![^。]*(?:て(?:い)?な|熱|続))|まで|\Z)"
+DAYS_AFTER = r"(\d{1,2})(日|週間)(?:後|あと(?=[にのはで、]))"
+SAID_DATES = [(re.compile(pattern), plain) for pattern, plain in [
+    (r"(?<!去年の)(?<!昨年の)(?<!前の)(?:大晦日|大みそか|おおみそか)(?!の話)(?!みたい|っぽ|並|から[^。]*(?:て(?:い)?な|熱|続))", "12月31日"),
+    (rf"(?<!去年の)(?<!昨年の)(?<![一-龥])(?:元日|元旦)(?:{AS_DAY}|(?=撮影|会議|仕事|出勤|来客|親戚|旅行|用事|朝|午後))", "1月1日"),
+    (rf"(?:(?<![ぁ-んァ-ヶ])|(?<=ねえ)|(?<=でも)|(?<=じゃあ)|(?<=えっと)|(?<=実は)|(?<=影が)|(?<=議が)|(?<=事が)|(?<=験が)|(?<=のが))あす(?:{AS_DAY}|(?=(?![美香菜奈花華])[一-龥\d]))", "明日"),
+    (r"(?:(?<=また)|(?<![のた]))(?:翌日|次の日)(?!曜|配送|に残)", "明日"),
+]]
+KANJI_DAYS = re.compile(r"(?<![一-龥])[一二三四五六七八九十]+(?=日(?:後|あと)|週間(?:後|あと)|月の?[一二三四五六七八九十\d]+日)|(?:(?<=月)|(?<=月の))[一二三四五六七八九十]+(?=日)"
+                        r"|(?<![一-龥])[二三]?十[一二三四五六七八九]?(?=日(?:[はが]|に(?!一|1)))")
+
+
+def days_later(count: str, unit: str, base: datetime) -> str:
+    at = base + timedelta(days=int(count) * (7 if unit == "週間" else 1))
+    return f"{at.month}月{at.day}日"
+
+
+def joined_days(heard: str, now: datetime) -> str:
+    """「2 月の 15 日」「明日の翌日」「土曜の 3 日後」を、1 つの日に直す。分けて読むと、「15 日」「明日」「土曜」が用事の日になる。"""
+    heard = KANJI_DAYS.sub(lambda match: KANJI_NUMBERS.get(match[0], match[0]), heard)
+    heard = re.sub(r"(\d{1,2}月)の(?=\d{1,2}日)", r"\1", heard)
+    after = rf"(?={DAYS_AFTER}|翌日|次の日(?!曜))"
+    heard = re.sub(rf"(?:大晦日|大みそか)の{after}", "12月31日の", re.sub(rf"(?:元日|元旦)の{after}", "1月1日の", heard))
+    heard = re.sub(rf"(?<!この前の)(?<!先週の)((?:\d{{1,2}}月)?{SAID_DAY})の(?:翌日|次の日)(?!曜)", r"\1の1日後", heard)
+    return re.sub(rf"((?:\d{{1,2}}月)?{SAID_DAY})の{DAYS_AFTER}", lambda match: days_later(match[2], match[3], meant(f"{match[1]}の12時", now, now)), heard)
+
+
+def dated(heard: str, now: datetime) -> str:
+    """「3 日後」「2 週間後」「大晦日」「元日」「あす」を、日付か「明日」に直す。"""
+    for pattern, plain in SAID_DATES:
+        heard = pattern.sub(plain, heard)
+    return re.sub(rf"(?:(?<=また)|(?<=今度の)|(?<![のた\d])){DAYS_AFTER}", lambda match: days_later(match[1], match[2], now), heard)
 
 
 def either_span(now: datetime) -> tuple[datetime, datetime, datetime, datetime] | None:
@@ -706,21 +791,45 @@ def either_span(now: datetime) -> tuple[datetime, datetime, datetime, datetime] 
     「今夜はありがとう。明日は撮影だから」「昨日は眠れなくて疲れた。明日は会議だから」を夜中に登録し、並べていない「おやすみ」「オールする」が残った
     （2027-01-01 のレビュー）。
     """
-    heard = heard_plainly()
-    clocks = list(LISTED_CLOCK.finditer(heard))
-    days = {found[0] for found in EITHER_DAY.finditer(heard)} - {"今日", f"{now.day}日"}
-    if now.hour < DAY_STARTS_AT or len(clocks) != 2 or [clock[6] for clock in clocks] != ["から", "まで"] or len(days) != 1:
+    def days_in(text: str) -> set[str]:
+        # 「12 月 27 日は」を 28 日に言うと、過ぎた日のことである。「27 日は」は、来月のこともある。
+        found = [day for day in EITHER_DAY.finditer(text) if not ("月" in day[0] and "日" in day[0] and SAID_DATE.match(day[0]) and gone(day, now))]
+        return {day[0] for day in found} - {"今日", f"{now.day}日", f"{now.month}月{now.day}日"}
+
+    try:
+        heard = joined_days(heard_plainly(), now)
+    except ValueError:
         return None
-    if SAID_EVERY_DAY.search(heard.replace("毎週", "")) or any(gone(date, now) and re.match(r"[^。]*?(?:だった|た(?:[のしよね。、]|から|けど|ん))", heard[date.end():]) for date in SAID_DATE.finditer(heard)):
+    # 「3 日後に試験だから明日は模試」の用事の日は、明日である。
+    if not days_in(heard):
+        heard = dated(heard, now)
+    clocks = [clock for clock in LISTED_CLOCK.finditer(heard) if clock[6] or not SAID_WAKING.match(heard, clock.end())]
+    days = days_in(heard)
+    if now.hour < DAY_STARTS_AT or len(clocks) != 2 or [clock[6] for clock in clocks] != ["から", "まで"] or not days:
+        return None
+    if SAID_EVERY_DAY.search(heard.replace("毎週", "")) or SAID_CALLED_OFF.search(heard) or any(gone(date, now) and re.match(r"[^。]*?(?:だった|た(?:[のしよね。、]|から|けど|ん))", heard[date.end():]) for date in SAID_DATE.finditer(heard)):
         return None
     if not 1 <= int(clocks[0][2]) <= 5 or any(LISTED_WHICH.search(heard[:clock.start()]) for clock in clocks):
         return None
-    first, last, day = clocks[0][1], clocks[1][1], days.pop()
+    first, last = clocks[0][1], clocks[1][1]
     night = meant(first, now, now)
-    start = meant(f"{day}の{first}", now, now)
+    try:
+        starts = {meant(f"{day}の{first}", now, now) for day in days}
+    except ValueError:
+        return None  # 「45 日」のような、無い日付である。
+    if len(starts) != 1:
+        return None
+    start = starts.pop()
     if night.hour > 5 or start.date() == now.date() or now.hour >= 12 and meant(last, now, now) < night:
         return None  # 昼に言う「3 時から」は、次に来る 15 時である。「3 時から 6 時まで」を 16 時に言うと、もう始まっている。
     return start, meant(last, start, now), night, meant(last, night, now)
+
+
+# 「明日の試験の勉強をするから」「明日プレゼンだから資料を作る」の、いまからする準備。「明日の勉強会があるから」「明日は勉強するから」「明日は大掃除だから」は、
+# 明日することなので、勉強や準備の語だけでは決めない。
+READYING = r"(?:(?:勉強|準備|支度|用意|練習|予習|復習|暗記|宿題|課題|仕上げ|掃除|片付け|片づけ|荷造り|資料|原稿)[^、。も]{0,3}?(?:する|やる|しなきゃ|しないと|してる|している|したい|作る|作って|書く|書いて)(?!けど)|(?:仕上げ|片付け|片づけ|書き上げ)る(?!けど))"
+SAID_READYING_NOW = re.compile(rf"(?:{SAID_DAY}|元日|大晦日|\d日後|週間後)(?:まで)?の(?:(?!午前|午後|[朝昼夕晩夜])[^、。の]{{1,8}}の{READYING}|(?:準備|支度|用意|予習|資料|原稿|宿題)を?(?:する|やる|してる|している|しなきゃ|しないと|作る|書く))"
+                               rf"|(?<!休み)(?<!休日)(?<!祝日)(?<!有給)(?<!代休)(?:だから|なので|なんだ|なの|があるから|が来るから)[、。\s]*(?:今夜|今晩|いま|今)?[はも、]?(?:(?!明日|あした)[^、。]){{0,4}}?{READYING}")
 
 
 def either_note(now: datetime) -> str:
@@ -728,7 +837,11 @@ def either_note(now: datetime) -> str:
         return ""
     day, night = [f"{read(start, now)} から {read(until, now)} まで（quiet_from は {start.strftime(FORMAT)}、quiet_until は {until.strftime(FORMAT)}）"
                   for start, until in (spans[:2], spans[2:])]
+    # 「用事に備えた準備や勉強」も夜中とすると書き足すと、「明日は寝かしつけのあと会議だから」の 10 件中 4 件を夜中に登録した（2027-01-01 の再生）。
     return (f"いまは {now:%H:%M}。会議、仕事、外出、来客のような用事の間の頼みなら、{day}。夜更かし、睡眠、早起きのように、夜中か早朝の間の頼みなら、{night}。"
+            "「明日会議だからおやすみ」「明日仕事だから横になるね」のように、用事に備えて、いまから寝ると言って頼むなら、用事の間ではなく、睡眠の間とする。"
+            "「寝る前に頼んでおくね。明日来客だから」は、用事の間である。"
+            + ("「明日の試験の勉強をするから」「明日発表だから練習する」のように、用事に備えて、いまからすることの間の頼みなら、用事の間ではなく、夜中とする。" if SAID_READYING_NOW.search(heard_plainly()) else "") +
             "静かにする理由で選び、関係の無い話では決めない。どちらか分からなければ、用事の間とする。迷わず、すぐに登録する。")
 
 
@@ -931,6 +1044,10 @@ def checked_note() -> str:
         return note
     note = computed_note()
     if not note:
+        # 「3 時から 6 時までミュートで」のような、asks_quiet が頼みと分からない言い方。「明日は 3 時から 6 時までバイトなの」のような話には添えない。
+        # 「あす」「3 日後」のような日と、「4 時起きだから」には、添えないと、時刻を並べる文も添わない。
+        if (SAID_TO_DO.search(heard) or not EITHER_DAY.search(heard) or any(SAID_WAKING.match(heard, clock.end()) for clock in LISTED_CLOCK.finditer(heard))) and (either := either_note(now)):
+            return "静かにすることを頼まれたのでなければ、登録せずに、すぐに答える。" + either
         if SAID_EVERY_DAY.search(heard) and asks_quiet(heard) and (blurred := SAID_BLURRED.search(heard)):
             # 添えないと「聞き取れなかった」と聞き返す。「夜ドラマから」「夜勤から」のような出来事と、言いよどみは、言葉では分けられないので、両方の書き方を添える。
             part, *words, last = blurred[1], blurred[2], blurred[4], blurred[3]
@@ -1237,7 +1354,23 @@ def change(args: dict) -> dict:
     }},
 )
 async def self_talk_set(args: dict) -> dict:
+    global doubted
     try:
+        # お礼に添える文を変えても、20 件中 18 件を登録し、話し始めも遅れた（2026-12-27 の再生）。登録を断ると、お礼に似た頼みを落とす。1 回目だけ
+        # 聞き返し、頼みだと考えた Claude の 2 回目は登録する。
+        period = {key: value for key, value in args.items() if key.startswith("quiet") or key in ("daily", "no_greeting")}
+        if (args.get("quiet") == "on" or args.get("quiet_until") or args.get("quiet_minutes")) and len(said) <= MAX_CHARS and (only_thanks(heard := heard_plainly()) or only_tale(heard)):
+            if doubted[0] is not said:
+                doubted = said, []
+            # 2 つの登録を同時に呼ばれたら、どちらも保留する。
+            if period not in doubted[1] and len(doubted[1]) < 2:
+                doubted[1].append(period)
+                if rest := {key: value for key, value in args.items() if key not in period}:
+                    change(rest)
+                data = load()
+                missing = "いまの登録に無い時刻のことを頼まれたと思えるなら、まだ登録していないと伝え、静かにするかを聞く。" if data["periods"] or data["daily"] else "静かにする登録は、いまは無い。利用者が、これから静かにしてもらえると思っているようなら、まだ登録していないと伝え、静かにするかを聞く。"
+                return reply("まだ登録していない。この発言は、静かにしていることへのお礼や感想か、ほかの人の話か、前の頼みの確認か、話してよい時間の話で、新しい頼みではないようだ。そうなら、もう登録せず、静かにする約束もせずに、"
+                             f"発言に返事をする。これから静かにする新しい頼みだと言えるときだけ、同じ引数で、もう一度使う。{missing}{registered(data)}")
         data = change(args) if args else load()
         text = describe(data)
         until = None if args.get("daily") else args.get("quiet_until")
