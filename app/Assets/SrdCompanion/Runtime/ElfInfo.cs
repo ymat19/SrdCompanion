@@ -336,7 +336,13 @@ namespace SrdCompanion
         // 頭を横へ動かすと大きくずれ、パネルの端で切れる。そのため、中心はパネルの面に置く（Place）。
         public void FaceClock(Vector3 viewer)
         {
-            void Face(Transform part) => part.rotation = Quaternion.LookRotation(part.position - viewer, clockRoot.up);
+            // 上の向きをパネルの横の向きから求め、どこから見ても、字の並びがパネルの横の辺と平行に見えるようにする。clockRoot.up を使うと、
+            // 頭を横へ動かしたときに、字の並びが傾く。
+            void Face(Transform part)
+            {
+                var forward = part.position - viewer;
+                part.rotation = Quaternion.LookRotation(forward, Vector3.Cross(forward, clockRoot.right));
+            }
             Face(dateTimeRoot);
             Face(timerRoot.transform);
         }
