@@ -138,7 +138,7 @@ at_once: tuple[str, dict, dict, datetime] | None = None
 # これより後の、同じ言葉で始まる発言は、続きではない。つなぐのは、3 秒以内に続けたときと、返事を聞く前に話したときである。
 SAID_ON_WITHIN = timedelta(minutes=1)
 # 頼みを変えない続き。
-SAID_ON_SAME = re.compile(r"(?:ありがと[うー]*(?:ございます)?|(?:お願い|おねがい)(?:ね|します|いたします)?|よろしく(?:ね|お願いします)?|おやすみ(?:なさい)?|頼[むん](?:ね|だ|だよ)?|[、。！!\s])*")
+SAID_ON_SAME = re.compile(r"(?:ありがと[うー]*(?:ございます)?ね?|助かる(?:よ|ね)?|うん|ごめんね?|じゃあね|(?:お願い|おねがい)(?:ね|します|いたします)?|よろしく(?:ね|お願いします)?|おやすみ(?:なさい)?|頼[むん](?:ね|だ|だよ)?|[、。！!\s])*")
 SAID_NO_GREETING = re.compile(r"挨拶|あいさつ|開い|起動|(?:何|なに|一言|ひとこと|ひと言)も|完全|全部|いらない|要らない|声")
 # Claude が書き写した時刻の言葉。
 SPOKEN_CLOCK = re.compile(r"(?<!\d)(2[0-4]|1\d|0?\d)(?::([0-5]\d)|\s*時(?:(半)|\s*([0-5]?\d)\s*分)?)")
@@ -1028,15 +1028,20 @@ def register_at_once() -> str:
     if not (spans := either_span(now)) or not (one := settled(spans)):
         return ""
     reason, start, until = one
+    same = any((p["from"], p["until"]) == (start.strftime(FORMAT), until.strftime(FORMAT)) for p in before["periods"])
     # 同じ日にほかの登録があると、言い直しか、別の頼みかが決まらない。
-    if any(p["from"][:10] == start.strftime(FORMAT)[:10] and p["from"] > now.strftime(FORMAT) for p in before["periods"]):
+    if not same and any(p["from"][:10] == start.strftime(FORMAT)[:10] and p["from"] > now.strftime(FORMAT) for p in before["periods"]):
         return ""
-    try:
-        data = change({"quiet": "on", "quiet_from": start.strftime(FORMAT), "quiet_until": until.strftime(FORMAT)})
-    except (OSError, ValueError) as e:
-        logger.error("wishes: failed to register a request at once (%s)", type(e).__name__)
-        return ""
-    at_once = said, before, data, now
+    if same:
+        # 「おやすみ」と続いたか、同じ頼みをくり返した。
+        at_once, data = at_once if at_once and at_once[0] is said else None, before
+    else:
+        try:
+            data = change({"quiet": "on", "quiet_from": start.strftime(FORMAT), "quiet_until": until.strftime(FORMAT)})
+        except (OSError, ValueError) as e:
+            logger.error("wishes: failed to register a request at once (%s)", type(e).__name__)
+            return ""
+        at_once = said, before, data, now
     return (f"いまは {now:%H:%M}。この頼みは、{reason}の間のこととして、{read(start, now)} から {read(until, now)} まで、正しく登録した。"
             f"ツールは使わず、確かめず、登録したことを一言で伝える。{describe(data)}")
 
