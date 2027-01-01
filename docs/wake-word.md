@@ -1,0 +1,122 @@
+# ウェイクワード
+
+利用者は、メニューの「聞き取り方」で、いつも聞き取るモードと、ウェイクワードを言ったら聞き取るモードを切り替える。既定は、いつも聞き取るモードである。この文書には、ウェイクワードのモードの動作、検出エンジンの選定、モデルの学習手順を書く。
+
+## 動作
+
+```mermaid
+stateDiagram-v2
+  [*] --> 待機: ウェイクワードのモードを選ぶ
+  待機 --> 聞き取り: LiveKit WakeWord が検出<br/>（直前の 1.7 秒から SpeechAnalyzer に渡す）
+  聞き取り --> 会話: 文が確定し、AIAvatar が返答を始める
+  会話 --> 会話: 返答のあと 10 秒以内に話す
+  聞き取り --> 待機: 10 秒話さない
+  会話 --> 待機: 返答のあと 10 秒話さない
+```
+
+| 項目 | 動作 | 実装 |
+|---|---|---|
+| 待機中の音声 | エコーを消したあとの 16000 Hz の音声を、端末上の LiveKit WakeWord にだけ渡す。SpeechAnalyzer には渡さないので、文字にも要求にもならない | SrdSpeech.swift の feed、SrdWakeWord.swift |
+| 検出したとき | 直前の 1.7 秒（ウェイクワード約 1.2 秒 + その前の 0.5 秒）から、SpeechAnalyzer に渡す。「イメリス、明日の天気は？」と続けて話せる。ウェイクワードだけを言ったときも、その文に返答する | SrdSpeech.swift の wake |
+| 返答の再生中 | 待機中に検出したら、返答を止めて聞き取る | SpeechAnalyzerListener.cs の OnWake |
+| 会話の継続 | ChatdollKit の AIAvatar の Mode が Conversation の間（返答のあと 10 秒。conversationTimeout の既定値）は、もう一度呼ばなくてよい。時間切れの直前に話し始めた発話は、最後まで聞き取る | SpeechAnalyzerListener.cs の WatchWakeWord |
+| アプリから話す発話 | 自発的な発話とリマインダーは、待機中も行うが、待機を解除しない。返事をするには、ウェイクワードを言う。利用者が話している間は、待機中も、自発的な発話を始めない。リマインダーは、話し終わるまで、最長 30 秒待ってから始める | SpeechAnalyzerListener.cs の WatchWakeWord、ProactiveSpeech.cs の Update、ReminderClock.cs の HoldForUser |
+| 合図 | アバターがうなずき、状態の文字が「「イメリス」と呼んでください」から「聞いています…」に変わり、待機中は隠していた波形を出す。音は鳴らさない | ListeningReactions.cs、CompanionScreen.cs |
+| ミュート | ミュート中は、ウェイクワードも検出しない | SrdSpeech.swift の setListening |
+| 検出器が動かないとき | モデルの読み込みか推論に失敗したら、いつも聞き取るモードに戻し、利用者に知らせる。次の起動で、もう一度読み込む | SpeechAnalyzerListener.cs の wakeFailed |
+
+動作を決めるときに参照した、主要な製品の仕様を次に示す。
+
+| 製品 | 仕様 | 採用した点 |
+|---|---|---|
+| [Google Home の Continued Conversation、Gemini Live](https://support.google.com/googlenest/answer/7685981) | 返答のあと、約 10 秒（Gemini Live は最大 15 秒）は、もう一度呼ばずに話せる | 返答のあとの 10 秒 |
+| [Alexa Voice Service の Cloud-Based Wake Word Verification](https://developer.amazon.com/docs/alexa-voice-service/enable-cloud-based-wake-word-verification.html) | ウェイクワードの前の 500 ミリ秒の音声を含めて渡す | さかのぼる 0.5 秒 |
+| [Alexa Voice Service の UX Attention System](https://developer.amazon.com/docs/alexa-voice-service/ux-design-attention.html) | 聞き取りの状態を必ず示す。視覚の手がかりが強い製品では、音の合図の既定をオフにしてよい | うなずきと状態の文字で示し、音は鳴らさない |
+| [Apple の Hey Siri](https://machinelearning.apple.com/research/hey-siri) | 省電力のプロセッサの小さい検出器と、メインのプロセッサの大きい検出器の 2 段で検出する | 採用できない。省電力のプロセッサは、サードパーティのアプリから使えない |
+
+## 検出エンジンの選定
+
+音声認識の文字列をウェイクワードと照合する方式（ChatdollKit の AIAvatar の WakeWords など）は使わない。待機中もすべての発話を認識し続けることになり、音声からウェイクワードを検出するように学習したモデルでもないためである。2026-12 から 2027-01 に、次の候補を調べた。
+
+| 候補 | 日本語 | iOS | 精度、料金、ライセンス | 結論 |
+|---|---|---|---|---|
+| [LiveKit WakeWord](https://github.com/livekit/livekit-wakeword) v2.2.0 | 学習できる | Swift のクライアントがある | 0.5 回/時の誤起動で検出率 89%（英語の「hey livekit」、LiveKit の測定）。Apache-2.0。使用料は無い | 採用 |
+| [Porcupine](https://github.com/Picovoice/porcupine) | ある | ある | 無料枠の AccessKey は 2026-06-30 に無効になった（[issue 1574](https://github.com/Picovoice/porcupine/issues/1574)）。有料契約が要る | 不採用 |
+| [openWakeWord](https://github.com/dscripka/openWakeWord) | 無い（英語だけ） | 公式のクライアントが無い | 同じ測定で 46% | 不採用 |
+| [sherpa-onnx の Keyword Spotting](https://github.com/k2-fsa/sherpa-onnx) | モデルが無い（[issue 1250](https://github.com/k2-fsa/sherpa-onnx/issues/1250)） | ある | 無料 | 不採用 |
+| [microWakeWord](https://github.com/OHF-Voice/micro-wake-word) | 学習が要る | ESP32 向け | 同じ測定で 0% | 不採用 |
+
+Apple が、サードパーティのアプリに、任意のウェイクワードを検出する API を提供しているという記載は、Apple のドキュメントの検索では見つからなかった。
+
+LiveKit WakeWord の数値は、LiveKit が英語で測った値である。日本語の精度は公表されていないので、学習したモデルごとに測る（「モデルの学習と測定」）。
+
+### 電池と発熱
+
+LiveKit の測定では、音声 1 秒あたりの CPU 時間は 16.5 ミリ秒である。CPU の 1 コアの約 2% に当たる。待機中は SpeechAnalyzer に音声を渡さないので、音声認識の処理は減る。VAD とエコーキャンセルは、どちらのモードでも動く。Apple の Hey Siri と違い、アプリが前面にある間だけ検出し、省電力のプロセッサは使わない。
+
+iPhone での電池と発熱は測っていない。SrdWakeWord.swift は、推論の時間を 60 秒ごとに obsWake の行に出力するので、実機のログで確認する。
+
+### 音楽、テレビ、アバターの声
+
+- アバターの声と、アプリの音楽: 検出器には、SrdEcho.swift がエコーを消したあとの音声を渡す。[Amazon の研究](https://arxiv.org/abs/1808.00563)によると、エコーキャンセルのあとに残る音も、検出漏れを増やす。音楽とテレビの音を混ぜて学習すると、再生中の検出漏れが 30〜45% 減った。LiveKit WakeWord の学習も、雑音、残響、ほかの人の声を混ぜる。
+- テレビの声: 待機中は、ウェイクワードに似た音でだけ誤起動する。ただし、返答のあとの 10 秒は、いつも聞き取るモードと同じく、テレビの声も発話とみなす。
+
+## ONNX Runtime
+
+LiveKit WakeWord と sherpa-onnx（VAD）は、どちらも ONNX Runtime を静的ライブラリの onnxruntime.framework で使う。同じ名前のフレームワークは、1 つのアプリに 2 つリンクできない。[wake-word.sh](../.github/scripts/ios/wake-word.sh) が、LiveKit WakeWord の依存先を、sherpa-onnx と同じ ONNX Runtime に替えた Swift Package を作る。[link-check.sh](../.github/scripts/ios/link-check.sh) は、両方を最小のアプリにリンクし、シミュレーターで両方のモデルを動かす（ios-plugins の link ジョブ）。
+
+sherpa-onnx を更新するときは、[wake-word.env](../.github/scripts/ios/wake-word.env) の ORT_LIBS_VERSION も、sherpa-onnx が指定するバージョンに合わせる。
+
+## モデルの学習と測定
+
+学習には、LiveKit Cloud のアカウント（音声合成に使う）と、CUDA の GPU か Apple シリコンの Mac が要る。[LiveKit の README](https://github.com/livekit/livekit-wakeword) によると、音声合成の費用は、評価用の音声を含めて 1 語あたり約 2.75 ドルである。コード、学習の元になるエンコーダー、重みは Apache-2.0 で、学習したモデルは学習した人のものになる（[LiveKit の記事](https://livekit.com/blog/livekit-wakeword-2)）。
+
+ウェイクワードは「イメリス」とする（オーナーの指定）。日本語では、似た言葉が自動では追加されないので、`--hard-negative` で指定する。
+
+```sh
+lk cloud auth      # ブラウザでログインする
+lk app env -w      # LIVEKIT_URL、LIVEKIT_API_KEY、LIVEKIT_API_SECRET を .env.local に書く。コミットしない
+set -a && source .env.local && set +a
+uv venv --python 3.12 && source .venv/bin/activate && uv pip install "livekit-wakeword[train]==2.2.0"
+python lkw.py setup --yes --wakeword "イメリス" --language ja --eval \
+  --hard-negative "イギリス" --hard-negative "アイリス" --hard-negative "アマリリス" --hard-negative "クラリス" \
+  --hard-negative "イメージ" --hard-negative "エリス" --hard-negative "メリット" --hard-negative "メリークリスマス"
+python lkw.py train --wakeword "イメリス" --type standard
+python lkw.py eval --wakeword "イメリス" --json
+```
+
+lkw.py は、livekit-wakeword の CLI に、使う音声合成のモデルの指定だけを足す。既定の 3 つのうち cartesia/sonic-3 は、30 声の大半が「イメリス」を別の読みで話したので外す。livekit-wakeword 2.2.0 の CLI と設定には、音声合成のモデルを選ぶ項目が無いため、非公開の関数を置き換えている。
+
+```python
+import json
+from livekit.wakeword_train import cli, pipeline
+original = pipeline._knobs
+pipeline._knobs = lambda *a, **k: {**original(*a, **k), "tts__models": json.dumps(["inworld/inworld-tts-2", "xai/tts-1"])}
+cli.app()
+```
+
+imeris.onnx は、2027-01-02 に、音声合成の 1,650 件（36 声）で学習した。学習は GTX 1660 SUPER で約 14 分、音声合成の費用の見積もりは、評価用の 1,150 件を含めて約 0.72 ドルである。
+
+出力のファイル名は、ウェイクワードの文字列になる。アプリに入れるときは、ASCII の名前（imeris.onnx）にする。スコアのキーは、読み込んだファイルの名前から決まる。
+
+学習したモデルは、素材リポジトリの wake-word/ に置き、[assets.txt](../.github/scripts/ios/assets.txt) と、アバターの設定（IMERIS.json の wakeWord の phrase、model、threshold）に書く。model が空のアバターでは、メニューに「聞き取り方」を出さない。
+
+### 測定の結果
+
+閾値は 0.7 とする。学習に使っていない声の検出率（%）と、日本語の録音 8.88 時間（内訳は下に書く）での誤起動の回数を示す。検出のあと 10 秒は、次の検出を数えない。
+
+| 閾値 | 誤起動 | 静か | 生活音 5 dB | テレビの声 10 dB | テレビの声 5 dB |
+|---|---|---|---|---|---|
+| 0.5 | 15 回（1.69 回/時） | 100 | 100 | 86 | 67 |
+| 0.6 | 6 回（0.68 回/時） | 100 | 100 | 85 | 60 |
+| 0.7 | 1 回（0.11 回/時） | 100 | 97 | 83 | 50 |
+| 0.8 | 0 回 | 97 | 92 | 67 | 39 |
+
+- 検出率は、VOICEVOX の 24 話者が「イメリス」とだけ言った 72 件の値である。dB は、声と、混ぜた音の大きさの差（SNR）である。生活音は、学習の雑音と同じデータセット（DEMAND）なので、実際より高い可能性がある。テレビの声は ReazonSpeech の放送の声で、学習に使っていない。「イメリス、明日の天気は？」のように続けて話した 144 件では、閾値 0.7 で、静かなとき 99%、テレビの声 5 dB で 59% だった。
+- 似た言葉だけを言ったとき、閾値 0.7 で、「イメージ」は 79 件のうち 3 件、「クラリス」は 57 件のうち 2 件、「アマリリス」は 60 件のうち 1 件を誤って検出した。「イギリス」「アイリス」「エリス」は検出しなかった。
+- 誤起動を数えた音声の 7.15 時間は、FLEURS の朗読に、別の朗読の声（テレビの声の代わり）、雑音、アプリの音楽を重ねて作った。残りは、FLEURS の朗読 0.98 時間、Common Voice 0.44 時間、ReazonSpeech の放送の声 0.30 時間である。実際のテレビの声は ReazonSpeech だけで、閾値 0.5 で 4 回、0.6 で 2 回、0.7 で 0 回だった。
+- livekit-wakeword は、スコアの校正に FLEURS の validation（dev）を使う。誤起動を数えた音声にも FLEURS の dev が含まれるので、FLEURS と、FLEURS から作った 7.15 時間の結果は、実際よりよい可能性がある。
+- 誤起動の 1 回は少ないので、実際の率は 0.6 回/時ほどになりうる（ポアソン分布の 95% 区間の上限）。閾値も同じ録音で選んだ。
+- スコアの最大は約 0.87 なので、閾値を 0.9 以上にすると検出しない。
+
+音声合成だけで測った検出率は、実際の利用者の検出率を保証しない（wakeword-bench の README）。実機での検出漏れと誤起動は、オーナーの利用時のログで確認する。

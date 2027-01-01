@@ -241,6 +241,9 @@ namespace SrdCompanion
         public void Setup(GameObject avatar)
         {
             animator = avatar.GetComponent<Animator>();
+            // dance.fbx のモーションには、unitychan-crs のイベント（OnCallMusicPlay）が入っている。このアプリには
+            // イベントを受け取るクラスが無く、踊るたびに「has no receiver」のエラーがログと Sentry に出るので、イベントを送らない。
+            animator.fireEvents = false;
             hips = animator.GetBoneTransform(HumanBodyBones.Hips);
             mouthShape = new float[mouthCurves.Length];
             legs = new[] { HumanBodyBones.LeftUpperLeg, HumanBodyBones.LeftLowerLeg, HumanBodyBones.LeftFoot, HumanBodyBones.RightUpperLeg, HumanBodyBones.RightLowerLeg, HumanBodyBones.RightFoot }
