@@ -185,7 +185,7 @@ Input.touches の position は、画面のピクセルで、原点が左下で�
 
 | ログ | 判断 |
 |---|---|
-| クラスが PointerUpEvent で、position が touch の Panel の座標と一致する | タッチによる操作。利用者のタップか、意図しない接触（ELF-MN1 のケーブルを挿すときの指や手のひら）か、iOS が送った実体の無いタッチである |
+| クラスが PointerUpEvent で、position が touch の Panel の座標と一致する | タッチによる操作。利用者のタップか、意図しない接触（ELF-MN1 のケーブルを挿すときの指や手のひら）か、iOS が送った実体の無いタッチである。レイアウトの変化（ELF-MN1 の接続か起動直後に、押している間にボタンが指の下へ移動した）の可能性もある。この行だけでは、押し始めた時点のボタンの位置が分からないので、区別できない |
 | 上のうち、Input.touchCount が 2 以上か、radius が大きい | 意図しない接触の可能性が高い（推定） |
 | クラスが PointerUpEvent で、position が touch の Panel の座標と一致しない | 座標の換算のずれ（画面の Activate の間） |
 | クラスが KeyUpEvent | 機器が送ったキー（Return、KeypadEnter、Space のどれかを keyCode で出す） |

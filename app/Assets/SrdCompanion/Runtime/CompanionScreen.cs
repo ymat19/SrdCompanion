@@ -708,8 +708,8 @@ namespace SrdCompanion
         // Item 58: 利用者がタップしていないのにミュートになった（ビルド 454）。App UI 2.3.3 の Pressable が clicked を
         // 呼ぶ経路は、ボタンの中の PointerUp と、フォーカス中の KeyUp（Return、KeypadEnter、Space）の 2 つなので、
         // clicked のたびに、どちらの経路か、そのときの入力と画面の状態を 1 行出す。
-        // キーは、Pressable が clicked を呼ぶ Return、KeypadEnter、Space（IsSubmitType）のときだけ keyCode を出し、ほかは
-        // keyCode も character も出さない。ボタンにフォーカスが残っている間に外部のキーボードで打ったキーが Sentry に送られるため。
+        // App UI 2.3.3 の Pressable が clicked を呼ぶキーは Return、KeypadEnter、Space（IsSubmitType）だけだが、App UI の更新で変わっても、
+        // 外部のキーボードで打ったほかのキーを Sentry に送らないよう、IsSubmitType のときだけ keyCode を出す。
         void LogMuteButtonClicks(FloatingActionButton button)
         {
             button.clickable.clickedWithEventInfo += evt =>
