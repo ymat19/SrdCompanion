@@ -252,6 +252,8 @@ namespace SrdCompanion
         {
             State.SetPhase(PhaseOf(aiAvatar.DialogProcessor.Status));
             ApplySafeArea();
+            // 声を止めている間に、字幕のページだけが先に進まないようにする。
+            if (listener.AudioOutputPaused) captionClipStartedAt += Time.deltaTime;
             UpdateCaption();
             UpdatePomodoroWidget();
             UpdateTwoFingerPan();

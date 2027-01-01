@@ -141,7 +141,7 @@ namespace SrdCompanion
             Func<State, string> route = _ => Route;
             microphone = new Signal
             {
-                // Swift が、最初に入力を開くまで画面の接続を 8 秒まで待ち、音が 3 秒続くまで inputSound を true にしない。
+                // Swift は、音が 3 秒続くまで inputSound を true にしない。入力が 0 のときは、画面の接続を 8 秒まで待ってから、音を戻す操作を始める。
                 Name = "microphone", GraceSeconds = 20,
                 // エディタでは Swift のプラグインが動かない。
                 Expected = () => !Application.isEditor && !(level != null && level.inputZero && level.zeroIsNormal),
