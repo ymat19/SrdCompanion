@@ -337,7 +337,7 @@ namespace SrdCompanion
         }
 
         // 日時とタイマーを、頭の位置へ向ける。弧に沿わせて曲げると、端の文字ほど斜めになって横に縮み、縮み方が左右の目でも違うので、
-        // 日時は歪み、タイマーの円は細長い楕円に見える。置く場所は変えないので、奥行きは残る。
+        // 日時は歪み、タイマーの円は細長い楕円に見える。どちらも中心は弧の上から動かさない。
         public void FaceClock(Vector3 viewer)
         {
             void Face(Transform part) => part.rotation = Quaternion.LookRotation(part.position - viewer, clockRoot.up);
