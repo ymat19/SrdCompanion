@@ -19,7 +19,7 @@ flowchart LR
     SES[("ボリューム sessions<br/>/data/claude（Claude Code のセッション）")]:::stock
   end
   CL["Claude（サブスクの OAuth トークン）"]:::stock
-  AW["Aniwaffle 日本リージョン<br/>OpenAI 互換の /v1/audio/speech"]:::stock
+  AW["Aniwaffle 日本リージョン<br/>/v1/tts（realtime）"]:::stock
   APP -->|"POST /chat（SSE、文ごと）<br/>Bearer APP_TOKEN"| API
   APP -->|"POST /synthesize（1 文 → WAV）"| API
   API -->|"OpenAI 互換の /v1/chat/completions<br/>トークン単位のストリーム"| RELAY
@@ -31,12 +31,13 @@ flowchart LR
 
 | ファイル | 役割 |
 |---|---|
-| [backend/server.py](../backend/server.py) | api。AIAvatarKit の STSPipeline（ChatGPTService と OpenAISpeechSynthesizer）と AIAvatarHttpServer を組み合わせ、エンドポイント POST /chat、POST /synthesize、GET /health を提供する |
+| [backend/server.py](../backend/server.py) | api。AIAvatarKit の STSPipeline（ChatGPTService と、create_instant_synthesizer で作る Aniwaffle の音声合成）と AIAvatarHttpServer を組み合わせ、エンドポイント POST /chat、POST /synthesize、GET /health を提供する |
 | [backend/character.md](../backend/character.md) | キャラクター定義。api がシステムプロンプトとして relay に渡す |
 | [backend/character_aside.md](../backend/character_aside.md) | 自発的な発話に共通の決まり。relay が、自発的な発話を作るセッションのシステムプロンプトにだけ足す |
 | [backend/face_emotions.json](../backend/face_emotions.json) | アバターに固有の表情 [face:名前] と、Aniwaffle の感情タグとの対応表。VRM の標準プリセット（Joy、Sorrow、Angry）の対応は、server.py に定義している |
 | [backend/relay.py](../backend/relay.py) | relay。OpenAI 互換のエンドポイント POST /v1/chat/completions で要求を受け、Claude Code の返答をトークン単位でストリーミングする |
 | [backend/diary.py](../backend/diary.py)、[backend/diary.md](../backend/diary.md)、[backend/diary_check.md](../backend/diary_check.md) | 日記の生成と保存、日記を書かせるプロンプト、会話と照らすプロンプト。relay が使う（「日記」） |
+| [backend/limits.py](../backend/limits.py) | Claude の利用上限に達している間の状態と、代わりに話す文（「Claude の利用上限」） |
 | [backend/wishes.py](../backend/wishes.py) | 自分から話すことへの利用者の頼みの保存（「自分から話すことへの頼み」） |
 | [backend/work.py](../backend/work.py)、[backend/todo_done.md](../backend/todo_done.md) | やることリストと集中した時間の保存、項目を終えたときの合図の本文（「やることリストと集中した時間」） |
 | [backend/compose.yaml](../backend/compose.yaml) | 3 サービスとボリュームの定義。searxng の設定も書いている。ホストの deploy.sh がこれを実行する |
@@ -70,19 +71,25 @@ aiavatar を更新するときは、update_previous_request の引数と、SQLit
 docker exec backend-api-1 python -c "import sqlite3; print(sqlite3.connect('/data/aiavatar.db').execute(\"select count(*), sum(serialized_data like '%\$Previous user''s request and your response have been canceled%') from chat_histories where created_at >= '<デプロイの時刻（UTC。例 2026-12-17 09:00:00）>'\").fetchone())"
 ```
 
-/synthesize は、AIAvatarKit の SynthesizeRequest の定義どおり、text、language、style_info を受け取る。アプリは、返答の [face:名前] を `{"styled_text": "[face:Joy]"}` の形式で style_info に設定する。server.py の AniwaffleSpeechSynthesizer は、AIAvatarKit の OpenAISpeechSynthesizer を継承している。parse_style で style_mapper（`[face:Joy]` → happy、`[face:Sorrow]` → sad、`[face:Angry]` → angry）を参照し、文を `<happy>…</happy>` のように、閉じタグまで付けて囲む（Aniwaffle は、閉じていないタグを 400 で拒否する）。次の 2 つの場合は、タグなしで合成する。1 つは、style_info が無い要求である（ビルド 349 以前。style_info を送るのは、e07ecd6 を含む最初のビルド 350 からである）。もう 1 つは、対応表に無い名前である（Neutral、Fun、今後追加する表情）。
+/synthesize は、AIAvatarKit の SynthesizeRequest の定義どおり、text、language、style_info を受け取る。アプリは、返答の [face:名前] を `{"styled_text": "[face:Joy]"}` の形式で style_info に設定する。server.py の aniwaffle_synthesizer は、AIAvatarKit の create_instant_synthesizer で、Aniwaffle の `POST /v1/tts` を `"realtime": true` を付けて呼び出す（選んだ理由は「realtime の料金と採否」）。応答は 48 kHz の 16 bit モノラルの PCM なので、AIAvatarKit の `AudioConverter.pcm_to_wave` で WAV ヘッダーを付けて返す。文には感情タグを付ける。parse_style で style_mapper（`[face:Joy]` → happy、`[face:Sorrow]` → sad、`[face:Angry]` → angry）を参照し、文を `<happy>…</happy>` のように、閉じタグまで付けて囲む（Aniwaffle は、閉じていないタグを 400 で拒否する）。次の 2 つの場合は、タグなしで合成する。1 つは、style_info が無い要求である（ビルド 349 以前。style_info を送るのは、e07ecd6 を含む最初のビルド 350 からである）。もう 1 つは、対応表に無い名前である（Neutral、Fun、今後追加する表情）。
 
-合成のたびに、`Aniwaffle input: <happy>…</happy>`（タグが無ければ `untagged`）を DEBUG レベルで出力する（logging.json で、server のロガーだけを DEBUG まで出力する設定にしている）。会話の文は出力しない。Sentry の LoggingIntegration は、INFO 以上だけを Sentry のログとブレッドクラムにする。そのため、この行は Sentry に送信されず、通常の /synthesize は、エラーが無ければ Sentry に何も残さない。server のロガーの ERROR と、合成時の例外（Aniwaffle に接続できない、など）は、従来どおり Sentry に送信される。
+server.py の make_request が、文ごとにモデルを選ぶ。感情タグを付ける文は Waffle Mono（`waffle:0.1-preview`）、タグなしで合成する文は Waffle Flash（`waffle:0.1-flash-preview`）で合成する（選んだ理由は「Mono と Flash の使い分け」）。
+
+合成のたびに、`Aniwaffle input: <happy>…</happy> model=waffle:0.1-preview`（タグが無ければ `untagged model=waffle:0.1-flash-preview`）を DEBUG レベルで出力する（logging.json で、server のロガーだけを DEBUG まで出力する設定にしている）。会話の文は出力しない。Sentry の LoggingIntegration は、INFO 以上だけを Sentry のログとブレッドクラムにする。そのため、この行は Sentry に送信されない。server のロガーの ERROR と、合成時の例外（Aniwaffle に接続できない、など）は、従来どおり Sentry に送信される。
+
+合成が成功するたびに、`Aniwaffle cost: usd=0.000462 billed_ms=4160 model=waffle:0.1-preview` を INFO レベルで出力する。値は、Aniwaffle の応答のヘッダー X-Cost-Usd（その合成の料金、米ドル）と X-Billed-Audio-Ms（課金の対象になった音声の長さ、ミリ秒）で、ヘッダーが無ければ `None` になる。model は、要求に指定したモデルである。Aniwaffle にはアカウント全体の残高や利用量を返す API が無いため（2027-01-02 に [openapi.json](https://aniwaffle.com/openapi.json) 1.16.0 で確認）、消費の増加は、この行を合計して調べる。コンテナのログはデプロイで消えるので、Sentry に残す。会話の文は含まない。直近の行は、次のコマンドで読む。このコマンドは、行が欠けても成功で終わるので、合計には使わない。合計するときは、[device-health.py](../.github/scripts/ios/device-health.py) の fetch と同じく、Sentry の events API で期間を固定して全部の行を読む。
+
+```sh
+mise exec -- sentry log list tmp-on/srdcompanion-backend --limit 50 -q '"Aniwaffle cost"'
+```
 
 2026-12-14 に、ローカルで次の確認をした。Sentry のエンドポイントのスタブを起動し、Aniwaffle のホスト名を 127.0.0.1 に向けて、/synthesize を失敗させた。その結果、例外のイベント（httpx.ConnectError）と、uvicorn.error の ERROR ログは、スタブに届いた。DEBUG の行と、合成する文は届かなかった。
 
-Aniwaffle が 2xx 以外（400、429、500 など）を返した場合、/synthesize は 500 を返す。AIAvatarKit 0.9.2 の OpenAISpeechSynthesizer.generate は、ステータスを確認せずに応答の本文を返す。そのため、変更前の /synthesize は、Aniwaffle のエラーの JSON を 200 の audio/wav として返していた。アプリの ChatdollKit は、その JSON を WAV として読もうとして、FMOD のエラーを出力していた（Sentry の SRDCOMPANION-APP-A。返答の文が `</assistant>` で終わり、Aniwaffle が 400 を返した）。server.py は、AniwaffleSpeechSynthesizer の http_client に、httpx のドキュメント「Event Hooks」の例（`raise_on_4xx_5xx`）をそのまま登録している。httpx の raise_for_status は 2xx 以外のすべてで例外を送出するので、3xx も 500 になる（http_client は follow_redirects=False）。generate を上書きしないのは、AIAvatarKit の非公開のメソッド `_build_request` に依存しないためである。アプリの画面の表示（「声を作れませんでした。…」）は変わらない。アプリのログには、ChatdollKit の `Error occured while processing AIAvatarKit text-to-speech` が出力され、api の Sentry には HTTPStatusError のイベント（ステータスと URL）が届く。
+Aniwaffle が 2xx 以外（400、429、500 など）を返した場合、/synthesize は 500 を返す。create_instant_synthesizer の generate が、応答に httpx の raise_for_status を呼ぶためである。raise_for_status は 2xx 以外のすべてで例外を送出するので、3xx も 500 になる（http_client は follow_redirects=False）。アプリの画面には「声を作れませんでした。…」が表示される。アプリのログには、ChatdollKit の `Error occured while processing AIAvatarKit text-to-speech` が出力され、api の Sentry には HTTPStatusError のイベント（ステータスと URL）が届く。
 
-このフックは、AIAvatarKit の SpeechSynthesizer.set_config("timeout") が http_client を再生成すると消え、変更前の 200 audio/wav の動作に戻る。消えても例外は出ない。set_config を呼ぶのは AIAvatarKit の admin_legacy のルーターだけで、server.py は組み込んでいない。httpx 0.29.0 では、set_config("timeout") は再生成する前に AttributeError（`_follow_redirects`）で止まり、フックは残る。AIAvatarKit を更新するときは、次の段落と同じ方法で、/synthesize が 500 を返すことを確認する。
+2027-01-01 までは、OpenAISpeechSynthesizer を継承したクラスで `/v1/audio/speech` を呼び出していた。OpenAISpeechSynthesizer.generate はステータスを確認しないので、2026-12-16 までの /synthesize は、Aniwaffle のエラーの JSON を 200 の audio/wav として返していた。アプリの ChatdollKit は、その JSON を WAV として読もうとして、FMOD のエラーを出力していた（Sentry の SRDCOMPANION-APP-A。返答の文が `</assistant>` で終わり、Aniwaffle が 400 を返した）。2026-12-16 に httpx の Event Hooks で例外にするよう直し、14:25 UTC に `sentry issue resolve` で APP-A を Resolved にした。create_instant_synthesizer には raise_for_status があるので、Event Hooks は削除した。
 
-フックが消えたかどうかは、Aniwaffle が 2xx 以外を返したときの、アプリの Sentry と api の docker logs を照合して判断する。フックが消えていれば、/synthesize は変更前と同じく、Aniwaffle のエラーの JSON を 200 audio/wav で返す。アプリの Sentry には、SRDCOMPANION-APP-A と同じ FMOD のエラーが届く（同じ Issue にまとまらず、新しい Issue になる場合もある）。フックが有効なら、同じ時刻に、api の docker logs（`docker logs backend-api-1`）に `httpx.HTTPStatusError` の行が出力される。したがって、アプリの Sentry に FMOD のエラーが届き、その時刻に api の docker logs に `httpx.HTTPStatusError` が無ければ、フックが消えている。判断には、api の Sentry のイベントを使わない。api の Sentry は、初期化に失敗した場合（GET /health の sentry が ok でない場合）や送信に失敗した場合にもイベントを送らないので、イベントが無いことだけでは、フックが消えたと判断できない。docker logs はローテーションで古い行が消えるので（後述の表）、照合は FMOD のエラーが届いてから早いうちに行う。f91d9f1 を含むイメージ（9eb505c）を本番のホストにデプロイしたあと、2026-12-16 14:25 UTC に、`sentry issue resolve` で APP-A を Resolved にした。Sentry は、Resolved の Issue に新しいイベントが届くと Regressed にする。そのため、これ以後に FMOD のエラーが APP-A にまとまれば、APP-A は Regressed になる。
-
-2026-12-16 に、ローカルで次の確認をした。ghcr.io/ymat19/srdcompanion-backend:latest（aiavatar 0.9.2、httpx 0.29.0、sentry-sdk 3.1.0）に変更後の server.py をマウントし、ネットワークを切ったコンテナで実行した。Aniwaffle のスタブを 127.0.0.1 で起動し、AniwaffleSpeechSynthesizer の 11 個のインスタンスについて、base_url をスタブに向けて、uvicorn を logging.json で起動した。
+2026-12-16 に、ローカルで次の確認をした。ghcr.io/ymat19/srdcompanion-backend:latest（aiavatar 0.9.2、httpx 0.29.0、sentry-sdk 3.1.0）に当時の server.py をマウントし、ネットワークを切ったコンテナで実行した。Aniwaffle のスタブを 127.0.0.1 で起動し、当時の AniwaffleSpeechSynthesizer の 11 個のインスタンスについて、base_url をスタブに向けて、uvicorn を logging.json で起動した。
 
 | スタブが返したステータス | /synthesize |
 |---|---|
@@ -95,7 +102,7 @@ Aniwaffle が 2xx 以外（400、429、500 など）を返した場合、/synthe
 
 声は、/synthesize の要求ごとに選択できる。アプリが style_info の `voice` に声の ID（例 `builtin_voice_053`）を設定すると、その声で合成する。`voice` が無い場合、空の場合、文字列でない場合、一覧に無い ID の場合は、従来と同じ Nagi（VOICE_ID）で合成する。一覧は server.py の VOICE_IDS である。Aniwaffle に内蔵された声のうち、オーナーの要望により、女性の声の 11 人だけを登録している（Nagi 062、Poppy 053、Shiho 069、Indie 063、Yukino 065、Reika 066、Kohana 068、Ritsuka 048、Chinatsu 070、Maki 051、Miharu 067。番号は、builtin_voice_ に続く部分である）。声の ID を送らないアプリも、そのまま動作する。
 
-AIAvatarKit には、/synthesize の要求にも、音声合成クラスにも、声の ID を指定する項目が無い。声は、音声合成クラスのインスタンスごとに決まる。そこで、声ごとに AniwaffleSpeechSynthesizer のインスタンスを 1 つずつ生成し、AIAvatarKit の SpeechSynthesizerRouter に登録している。要求ごとの選択は、route 関数（style_info の `voice` を読み、一覧にある ID だけを返す数行）で行う。声は、その要求の `voice` だけで決まり、サーバーは選択された声を保持しない。感情タグは、どの声でも同じ対応で付く。声の ID と名前の一覧を返すエンドポイントは AIAvatarKit に無いため、追加していない。アプリは、一覧を自身の設定として保持する。
+AIAvatarKit には、/synthesize の要求にも、音声合成クラスにも、声の ID を指定する項目が無い。声は、音声合成クラスのインスタンスごとに決まる。そこで、aniwaffle_synthesizer で、声ごとに音声合成クラスのインスタンスを 1 つずつ生成し、AIAvatarKit の SpeechSynthesizerRouter に登録している。要求ごとの選択は、route 関数（style_info の `voice` を読み、一覧にある ID だけを返す数行）で行う。声は、その要求の `voice` だけで決まり、サーバーは選択された声を保持しない。感情タグは、どの声でも同じ対応で付く。声の ID と名前の一覧を返すエンドポイントは AIAvatarKit に無いため、追加していない。アプリは、一覧を自身の設定として保持する。
 
 2026-12-15 に、ローカルで、Aniwaffle への送信だけを、送信内容をログに出す処理に置き換えて、/synthesize を呼び出した。次のことを確認した。11 人それぞれの ID を指定すると、その ID の voice が送信される。`voice` なし、未知の ID、一覧に無い男性の声の ID、空、数値、配列、null では、Nagi の voice が送信される。声を指定しても、[face:Joy] で happy のタグが付く。実際の Aniwaffle でも、11 人とも 200 で音声が返った。
 
@@ -229,7 +236,7 @@ healthcheck は、relay では /health を、api では /openapi.json を読む�
 | relay と api を 26 秒間 pause し、再開する | 起動し直さない |
 | relay だけが 32 秒間応答しない | api は起動し直さない |
 
-コンテナが pause のままなら、healthcheck も実行されないので、起動し直さない。Docker は自分では pause しない。pause したまま放置すると、`docker compose up -d` が失敗し、デプロイも止まる。
+コンテナが pause のままなら、healthcheck も実行されず、`docker compose up -d` も失敗する。自宅のホストでは、2 分ごとに実行される [deploy.sh](../deploy/host/deploy.sh) が、2 回続けて pause だったコンテナを再開する。Docker は自分では pause しないので、誰かが pause したあとに戻し忘れた場合に当たる。意図して長く止めるときは、`systemctl stop srdcompanion-deploy.timer` で deploy.sh を止めてから pause する。timer が動いている間は、deploy.sh が `docker compose stop` で止めたコンテナも起動するので、止め方は同じになる。
 
 ### Claude の応答が来ないときは、2 本目を送る
 
@@ -254,13 +261,22 @@ relay は、応答が始まらなければ、元の要求を残したまま 2 �
 | 10 秒（採用） | 10.8 秒 | 成功 | 1、2、2 |
 | 15 秒（7be599f） | 15.8 秒 | 拒否 | 1、1、2 |
 
-ACK が返らない接続は、7 秒で切断する。返答の途中で切断すると、Claude Code が要求を送り直し、同じ話を最初から話す。
+ACK が返らない接続は、7 秒で切断する。切断するまでの時間は、次の比較で決めた。
 
 | 切断するまでの時間 | 5 秒か 6 秒の途切れ | 8 秒の途切れ | 接続が切れたまま戻らない |
 |---|---|---|---|
-| 5 秒（7be599f） | 最初から話す | 最初から話す | 6.5 秒空いて、最初から話す |
-| 7 秒（採用。abe88de と同じ） | 続きを話す | 最初から話す | 8.5 秒空いて、最初から話す |
-| 10 秒 | 続きを話す | 続きを話す | 11.6 秒空いて、最初から話す |
+| 5 秒（7be599f） | 切断する | 切断する | 6.5 秒空く |
+| 7 秒（採用。abe88de と同じ） | 切断せずに、そのまま話す | 切断する | 8.5 秒空く |
+| 10 秒 | 切断せずに、そのまま話す | 切断せずに、そのまま話す | 11.6 秒空く |
+
+返答の途中で応答が切れたとき、Claude Code 2.1.346 の動作は、終わった content block（文やツールの呼び出しの 1 まとまり）があるかで変わる（スタブで確認した）。
+
+| 切れるまでに届いた content block | Claude Code の動作 |
+|---|---|
+| 1 つも終わっていない | 要求を最初から送り直す。利用者は、同じ話を 2 回聞く |
+| 1 つ以上終わっている | 終わった分を会話に残し、「Your response above was cut off mid-stream. Resume directly from where it stops」と Claude に頼む |
+
+話の途中で切れると、文の content block は終わっていないので、以前は最初から話し直した。relay は、応答が文の途中で切れたら、その content block を閉じるイベント（content_block_stop）を足してから応答を終える（claude_api.py の events）。単語や表情のタグの途中で閉じると、続きがうまくつながらないので、文の終わりまでそろってから Claude Code に渡す。1 文目の途中で切れたときは、まだ何も話していないので、始めから送り直す。続きの始めが、話し終えた文と同じなら、その文は渡さない。少しだけ変えて言い直した文は、途切れる前に Claude が書きかけていた次の文と書き出しが違うときだけ、言い直しとみて渡さない。Claude Code は、下の行の動作になり、切れた所から続ける。Claude の側が応答の途中で返すエラー（SSE の error イベント）も、同じ扱いにする。Claude Code が続きを頼むのは、3 回までである。30 秒の間に 4 回目が切れたら、閉じずに接続ごと切り、その続きの要求だけを送り直させる。会話の圧縮は、途切れた要約の続きを頼めずに失敗するので、この処理を通さず、最初から送り直させる。続きは Claude が新しく書くので、切れなかった場合と同じ文になるとは限らない。
 
 Claude Code の要求は、同じコンテナの relay（`ANTHROPIC_BASE_URL`）を通って api.anthropic.com に届く。会話の処理と同じプロセスなので、この処理だけが止まることは無い。222a8e9 では、同じ機能を持つ Envoy（`hedge_on_per_try_timeout`）を別のコンテナで使っていた。Claude Code は接続先を起動時にしか決めないので、会話の途中で Envoy が止まるか固まると、返答が戻らなかった。
 
@@ -297,6 +313,25 @@ Claude Code の要求は、同じコンテナの relay（`ANTHROPIC_BASE_URL`）
 | `conversation: Claude API retry …` | Claude Code が要求を送り直した |
 | `conversation: ended without a response, <秒> after …` | 応答が始まる前に要求が終わった。Claude Code の用意を待っていたか、Claude の応答を待っていたかが分かる |
 
+### Claude の利用上限
+
+サブスクリプションには、5 時間の上限と、週の上限がある。達すると、解ける時刻まで、どの要求も 429 になる。2026-12-27 10:15 に週の上限に達し、2027-01-01 の 0 時に解けるまで、返答できなかった。その間の要求は 42 回（利用者の発言 39 回、自発的な発話 3 回）で、どれも失敗し、アプリは「通信の状態を確認して、もう一度話しかけてください」と表示した。
+
+Claude Code は、上限に達すると、解ける時刻を RateLimitEvent で知らせ、リトライせずに 1 秒以内に失敗を返す。relay は、これを読んで、次のように動く（[limits.py](../backend/limits.py)）。
+
+| 要求 | 上限に達している間の動作 |
+|---|---|
+| 利用者の発言 | 「ごめんね、クロードの利用上限に達していて、いまは返事も、頼まれたこともできないんだ。1月1日の午前0時ごろ、また話せるようになるから、そのときに、もう一度言ってね。」のように、解ける時刻を話す |
+| アプリを開いたときの合図 | 同じ内容を話す。利用者はまだ何も言っていないので、「もう一度言ってね」は付けない |
+| リマインダー、ポモドーロ、やることを終えた合図 | Claude を使わない決まった文で知らせる（server.py の fallback_of）。上限でなくても、Claude が 15 秒以内に話し始めなければ、この文を話す。障害のとき、Claude Code は約 3 分リトライし、アプリは 30 秒で打ち切るためである |
+| 自発的な発話、触れられたときの合図 | 話さない。アプリが合図の前に読む /proactive も false を返すので、キャラは行動をやめない |
+
+- 上限に達している間も、利用者の発言は、毎回 Claude に送る。失敗した要求は使用量にならず、予定より早く解けたときに、すぐ戻れる。
+- 答えられなかった発言は、transcript に残り、次の発言と 1 つのメッセージになって Claude に届く。最初に成功する要求には、「それらには答えず、最後の発言にだけ答える。頼みごとがあれば、いまも必要かを尋ねる」と添える。失敗した要求に添えた注記も会話に残るので、上限の間は 1 回だけ添え、解ける時刻を過ぎた最初の発言には、もう一度添える。
+- Claude が答えなかった合図は、会話から外す（relay.py の unanswered_signals）。残すと、Claude は次の発言より合図に答え、リマインダーをもう一度話す。「応じ終えた」と添えても、本物の Claude で 12 件中 10 件に起きた。外すには、Claude Agent SDK の `resume_session_at` で、合図の前のメッセージから会話を続ける。代わりに話した文は、自分から話した文として、次の発言に添える。
+- 短い間に要求が多すぎるときの 429 は、利用上限とは別で、Claude Code がリトライする。
+- /health の `claude` は、上限に達している間は `usage limit until <時刻>` になる。
+
 ### Claude の API のエラーでは、セッションを替えない
 
 | resume したプロセスの失敗 | relay の処理 |
@@ -306,6 +341,8 @@ Claude Code の要求は、同じコンテナの relay（`ANTHROPIC_BASE_URL`）
 | ResultMessage の is_error で、subtype が success、api_error_status が 400 か 413 | 同上 |
 | ResultMessage の is_error で、subtype が success、api_error_status がそれ以外か None | 答え直さずに、要求を失敗させる。セッションは替えない。ログに `conversation: Claude API failed (status <番号>); keeps the session` を出す |
 | query と receive_response が上げる、そのほかの例外（プロセスの終了など） | 予備のプロセスで、新しいセッションとして答え直す |
+
+利用上限だけは、失敗にせず、代わりの文を話す（下の「Claude の利用上限」）。
 
 要求を失敗させたあとは、answer の finally が、失敗したプロセスを閉じ、同じセッションを resume で接続しておく。次の要求は、そのプロセスで答えるので、会話の内容が残る。答え終えて残したプロセス（Conversations.keep）が失敗したときは、以前から、この処理だった。
 
@@ -711,7 +748,7 @@ Claude Code の自動圧縮は、文脈が上限に近づいたときに、次�
 
 | 頼み | 動作 |
 |---|---|
-| 静かにする | 決めた時刻まで話さない。時刻を決めていなければ翌朝 5 時まで、「ちょっと」なら 1 時間、話さない。「8 時まで」のように、午前か午後かを言われなければ、次に来る 8 時までとする。ただし、夜に「明日は撮影だから、3 時から 6 時まで」のように、別の日の話と 1〜5 時からの範囲を言われたら、用事の間（翌日の 15〜18 時）か、夜更かしや睡眠の間（3〜6 時）かを、Claude が頼みの理由から選ぶ。用事の日は、「3 日後」「あす」「大晦日」「元日」のような言い方でも計算する。静かにしていることへのお礼や感想、ほかの人に言われた話、前の頼みの確認、話してよい時間の話とみなした発言では、1 回目の登録を保留して Claude に聞き返し、Claude がもう一度使えば登録する。毎日の時間帯も登録できる |
+| 静かにする | 決めた時刻まで話さない。時刻を決めていなければ翌朝 5 時まで、「ちょっと」なら 1 時間、話さない。「8 時まで」のように、午前か午後かを言われなければ、次に来る 8 時までとする。ただし、夜に「明日は撮影だから、3 時から 6 時まで」のように、別の日の話と 1〜5 時からの範囲を言われたら、用事の間（翌日の 15〜18 時）か、夜更かしや睡眠の間（3〜6 時）かを、Claude が頼みの理由から選ぶ。用事の日は、「3 日後」「あす」「大晦日」「元日」のような言い方でも計算する。静かにしていることへのお礼や感想、ほかの人に言われた話、前の頼みの確認、話してよい時間の話とみなした発言では、1 回目の登録を保留して Claude に聞き返し、Claude がもう一度使えば登録する。「昨日は 3 時まで静かにしててくれてありがとう。明日もよろしく」のように、前と同じ時刻を頼まれたら、3 日前までに終わった期間から計算し、無ければ Claude が時刻を聞く。「明日は寝かしつけのあと会議だから」や「明日会議だからおやすみ」のように、どちらの間かが決まる頼みは、relay が計算した期間を登録してから、Claude に返事をさせる。静かにする間に「10 時まで話しかけていいよ」と言われたら、その時刻まで中断し、そのあと元の登録に戻る。毎日の時間帯も登録できる |
 | 回数を減らす | 前に自分から話してから、登録した時間が過ぎるまで話さない。「減らして」は 1 時間、「たまに」は 3 時間とする |
 | 話の種類を断る、減らす | 断った種類の話題は、取り消すまで選ばない。減らす種類は、豆知識とニュースを 3 時間に 1 回、天気と予定を 1 日に 1 回までにする |
 | アプリを開いたときのあいさつを断る | アプリを開いても話さない。断られていなければ、静かにする間も、開いた直後だけは短くあいさつする |
@@ -791,7 +828,7 @@ sentry_setup.py は、sentry_sdk.init に keep_alive=True を渡している（I
 
 実際の Sentry では、自宅のホストが起動時に出力したログが保存された。また、ローカルから同じ設定の SDK で送信した例外とエラーのログ（環境 dev-check）が、引き継いだ trace_id のまま保存された。
 
-通常の /chat と /synthesize は、エラーが無ければ Sentry に何も残さない（アクセスログは送信せず、AIAvatarKit の INFO は出力されない）。スパンは、アプリがそのトレースをサンプリングすると決定していれば、SDK が送信する。しかし、実際の Sentry では、ホストの分もローカルの分も、3 分待ってもトレースの一覧に表示されなかった。SDK 3.x はスパンを span という新しい形式で送信しており、このプロジェクトではそれがインジェストされていないと見ている（推測）。そのため、アプリのトレースを表示する図には、バックエンドのスパンは表示されない。
+通常の /chat は、エラーが無ければ Sentry に何も残さない。/synthesize は、合成の費用の 1 行（`Aniwaffle cost`）だけを残す（アクセスログは送信せず、AIAvatarKit の INFO は出力されない）。スパンは、アプリがそのトレースをサンプリングすると決定していれば、SDK が送信する。しかし、実際の Sentry では、ホストの分もローカルの分も、3 分待ってもトレースの一覧に表示されなかった。SDK 3.x はスパンを span という新しい形式で送信しており、このプロジェクトではそれがインジェストされていないと見ている（推測）。そのため、アプリのトレースを表示する図には、バックエンドのスパンは表示されない。
 
 ## 実測（2026-12-13）
 
@@ -805,18 +842,18 @@ sentry_setup.py は、sentry_sdk.init に keep_alive=True を渡している（I
 
 ### Aniwaffle の呼び方の比較
 
-Aniwaffle には、全文を送信して音声を一括で受信するエンドポイントが 2 つある（OpenAI 互換の `/v1/audio/speech` と、独自の `/v1/tts`）。このほかに、文を送信しながら音声のチャンクを順に受信する、WebSocket のエンドポイント `/v1/tts/stream` がある。`/v1/tts` は、`"realtime": true` を指定すると、処理の優先度を上げられる（料金は、測定した 2026-12-13 の時点では 1.2 倍。2027-01-01 に読んだ Aniwaffle の文書では、通常の生成と同じ。下の「realtime の料金と採否」）。WebSocket は、測定した時点の Aniwaffle の文書では、常に realtime として扱われた（2027-01-01 の文書では、start の realtime で指定し、既定値は false である）。現在使っている OpenAI 互換のエンドポイントを含む 4 通りを、api と同じイメージの中から呼び出して比較した。条件は、日本リージョン、Nagi、Waffle Mono、48 kHz の 16 bit モノラルにそろえた。
+Aniwaffle には、全文を送信して音声を一括で受信するエンドポイントが 2 つある（OpenAI 互換の `/v1/audio/speech` と、独自の `/v1/tts`）。このほかに、文を送信しながら音声のチャンクを順に受信する、WebSocket のエンドポイント `/v1/tts/stream` がある。`/v1/tts` は、`"realtime": true` を指定すると、処理の優先度を上げられる（料金は、測定した 2026-12-13 の時点では 1.2 倍。2027-01-01 に読んだ Aniwaffle の文書では、通常の生成と同じ。下の「realtime の料金と採否」）。WebSocket は、測定した時点の Aniwaffle の文書では、常に realtime として扱われた（2027-01-01 の文書では、start の realtime で指定し、既定値は false である）。測定した時点で使っていた OpenAI 互換のエンドポイントを含む 4 通りを、api と同じイメージの中から呼び出して比較した。条件は、日本リージョン、Nagi、Waffle Mono、48 kHz の 16 bit モノラルにそろえた。
 
-一括の 3 通りは、AIAvatarKit の音声合成クラスから呼び出した。`/v1/audio/speech` は、api と同じ OpenAISpeechSynthesizer で呼び出した。独自の `/v1/tts` は、`create_instant_synthesizer` でラップし、返ってくる PCM に `AudioConverter.pcm_to_wave` で WAV ヘッダーを付けた。3 通りとも、同じサイズの WAV が返った。接続を確立する最初の 1 回は結果から除外し、10 回とも、毎回順番を入れ替えて交互に呼び出した。WebSocket は、Python の websockets で直接接続し、毎回新しい接続で start、text、stop を送信した。WebSocket の「再生を始められるまで」は、start を送信してから、最初のチャンクを受信するまでの時間である。接続にかかる時間（下の表では、別の行に示す）は、あらかじめ接続しておけば、応答時間から除外できる。
+一括の 3 通りは、AIAvatarKit の音声合成クラスから呼び出した。`/v1/audio/speech` は、当時の api と同じ OpenAISpeechSynthesizer で呼び出した。独自の `/v1/tts` は、`create_instant_synthesizer` でラップし、返ってくる PCM に `AudioConverter.pcm_to_wave` で WAV ヘッダーを付けた。3 通りとも、同じサイズの WAV が返った。接続を確立する最初の 1 回は結果から除外し、10 回とも、毎回順番を入れ替えて交互に呼び出した。WebSocket は、Python の websockets で直接接続し、毎回新しい接続で start、text、stop を送信した。WebSocket の「再生を始められるまで」は、start を送信してから、最初のチャンクを受信するまでの時間である。接続にかかる時間（下の表では、別の行に示す）は、あらかじめ接続しておけば、応答時間から除外できる。
 
 | 文 | 呼び方 | 再生を始められるまで（10 回） | 全部を受信するまで（中央値） |
 |---|---|---|---|
-| 短い文（音声 3.2 秒） | OpenAI 互換（いま） | 中央値 0.62 秒、0.57〜0.91 秒 | 0.62 秒 |
+| 短い文（音声 3.2 秒） | OpenAI 互換（測定した時点の方式） | 中央値 0.62 秒、0.57〜0.91 秒 | 0.62 秒 |
 | 短い文 | /v1/tts、realtime なし | 中央値 0.76 秒、0.61〜1.21 秒 | 0.76 秒 |
 | 短い文 | /v1/tts、realtime あり | 中央値 0.63 秒、0.58〜0.91 秒 | 0.63 秒 |
 | 短い文 | WebSocket | 中央値 0.47 秒、0.42〜0.48 秒 | 2.24 秒 |
 | 短い文 | WebSocket、接続から数えた場合 | 中央値 0.59 秒、0.55〜5.56 秒 | — |
-| 長い文（音声 14.8 秒） | OpenAI 互換（いま） | 中央値 1.59 秒、1.13〜2.06 秒 | 1.59 秒 |
+| 長い文（音声 14.8 秒） | OpenAI 互換（測定した時点の方式） | 中央値 1.59 秒、1.13〜2.06 秒 | 1.59 秒 |
 | 長い文 | /v1/tts、realtime なし | 中央値 1.49 秒、1.13〜2.04 秒 | 1.49 秒 |
 | 長い文 | /v1/tts、realtime あり | 中央値 1.45 秒、1.08〜2.10 秒 | 1.45 秒 |
 | 長い文 | WebSocket | 中央値 0.55 秒、0.52〜0.64 秒 | 12.99 秒 |
@@ -826,7 +863,7 @@ Aniwaffle には、全文を送信して音声を一括で受信するエンド�
 
 WebSocket では、最初のチャンクを、文の長さによらず 0.4〜0.6 秒で受信でき、ばらつきも小さい。その代わり、全体を受信し終えるまでには、音声の長さに近い時間がかかる。チャンクは、音声の 1.44 倍（短い文）、1.14 倍（長い文）の速度で受信できるため、平均では再生に追い越されない。ただし、チャンクごとの間隔は測定しておらず、途中で音声が途切れないかは確認していない。接続は、22 回中 20 回が 0.08〜0.17 秒で、0.50 秒と 5.09 秒が 1 回ずつあった。接続したまま 5 秒、30 秒待ってから start を送信しても成功したため、次の文のために、あらかじめ接続しておける。ただし、1 つの接続で処理できる要求は 1 回だけで、finish のあとはサーバーが接続を閉じる。
 
-会話の 1 文目は、ここまでの /chat の実測では、音声にして 1.3〜6.7 秒の長さだった。現在の方式との差は、短い文（音声 3.2 秒）で 0.15 秒、長い文（音声 14.8 秒）で 1.04 秒である（どちらも中央値どうしの差で、あらかじめ接続しておいた場合）。通常の 1 文目では、0.2〜0.5 秒ほど短縮されると見ている（中間の長さは測定しておらず、推測である）。
+会話の 1 文目は、ここまでの /chat の実測では、音声にして 1.3〜6.7 秒の長さだった。測定した時点の方式（OpenAI 互換）との差は、短い文（音声 3.2 秒）で 0.15 秒、長い文（音声 14.8 秒）で 1.04 秒である（どちらも中央値どうしの差で、あらかじめ接続しておいた場合）。通常の 1 文目では、0.2〜0.5 秒ほど短縮されると見ている（中間の長さは測定しておらず、推測である）。
 
 #### realtime の料金と採否
 
@@ -835,10 +872,52 @@ WebSocket では、最初のチャンクを、文の長さによらず 0.4〜0.6
 | 項目 | Aniwaffle の文書の記載 |
 |---|---|
 | 料金 | 「リアルタイム生成の料金は通常の生成と同じです」（[API リファレンス](https://aniwaffle.com/docs/ja/api-reference#billing)）。WebSocket も同じ |
+| 優先処理 | realtime の要求は、追加料金なしで先に処理される。混雑時は、同じ種類の要求の中で、プランの Pro、Creator、Starter、Free の順に優先される（[モデル](https://aniwaffle.com/docs/ja/models)） |
 | 優先度と料金 | 「Request realtime priority on any Waffle model at the standard rate.」（[openapi.json](https://aniwaffle.com/openapi.json) の realtime の説明） |
 | 指定できるエンドポイント | `/v1/tts`、`/v1/tts/jobs`、WebSocket の start。OpenAI 互換の `/v1/audio/speech` の要求には、realtime の項目が無い |
 
-料金の差は、realtime を使わない理由にならなくなった。それでも、OpenAI 互換の `/v1/audio/speech` を使い続ける。上の測定では、realtime を指定しても OpenAI 互換より速くならなかったためである。`/v1/tts` は、AIAvatarKit の `create_instant_synthesizer` で呼び出せるが、切り替えるには、AniwaffleSpeechSynthesizer が行う感情タグの付与を request_maker に実装し、応答の PCM に WAV ヘッダーを付ける処理を response_parser に指定する必要がある。Aniwaffle が混雑している時間帯の効果は、測定していない。
+料金が同じになったので、2027-01-02 に、オーナーの指示で realtime を使うことにした。OpenAI 互換の `/v1/audio/speech` では realtime を指定できないため、エンドポイントを `/v1/tts` に替えた。
+
+切り替える前に、2 つの呼び方を本物の Aniwaffle で交互に測定した（2027-01-02 00:50〜00:51、8 組。Nagi、Waffle Mono、48 kHz）。速さに、はっきりした差は無かった。応答のヘッダー X-Cost-Usd の費用と、音声の長さは同じだった。
+
+| 文 | 呼び方 | 最初のデータまで（中央値、最大） | 全部を受信するまで（中央値、最大） | 費用 |
+|---|---|---|---|---|
+| 短い文（音声 4.16 秒） | OpenAI 互換 | 0.613 秒、0.646 秒 | 0.716 秒、0.813 秒 | $0.000462 |
+| 短い文 | /v1/tts、realtime あり | 0.617 秒、0.793 秒 | 0.703 秒、1.015 秒 | $0.000462 |
+| 長めの文（音声 6.96 秒） | OpenAI 互換 | 0.917 秒、1.345 秒 | 1.463 秒、2.185 秒 | $0.000773 |
+| 長めの文 | /v1/tts、realtime あり | 0.847 秒、0.872 秒 | 1.045 秒、1.693 秒 | $0.000773 |
+
+同じ組どうしの差（全部を受信するまで、realtime から OpenAI 互換を引いた値）の中央値は、短い文で +0.013 秒、長めの文で −0.123 秒だった。8 組では、長めの文が速くなったとは断定できない。Aniwaffle が混雑している時間帯の効果は、測定していない。
+
+#### Mono と Flash の使い分け
+
+2027-01-02 に、オーナーが選択肢「感情タグの文だけMono」を選んだ（プロジェクト ELF にあるスレッド「FlashとMonoの使い分けを設計」）。感情タグを付ける文は Mono、タグなしの文は Flash で合成する。それまでは、すべての文を Mono で合成していた。
+
+選ぶ前に、会話の 4 場面、16 文を、本番と同じ呼び方（`/v1/tts`、realtime、48 kHz、Nagi、感情タグ）で、Mono と Flash の両方で 1 回ずつ合成した。クレジットの単価は、Aniwaffle の料金のページ（2027-01-02）で、Mono が 1 分 1,000 クレジット、Flash が 1 分 500 クレジットである。
+
+| 項目 | Mono | Flash | 分かったこと |
+|---|---|---|---|
+| 全部を受信するまで（16 文の中央値） | 0.73 秒 | 0.71 秒 | 差は無い。どちらも、16 回中 2 回が 1.4 秒を超えた |
+| 課金の対象になった音声の長さ（16 文の合計） | 51.88 秒 | 56.84 秒 | Flash が 9.6% 長い |
+| 前後の無音を除いた長さ（合計） | 43.62 秒 | 43.42 秒 | 話す速さは同じである |
+| 文末の無音（平均） | 0.50 秒 | 0.79 秒 | Flash の音声が長い理由は、文末の無音である |
+| F0 の中央値（タグなしの 8 文で平均） | 26.2 半音 | 25.2 半音 | Flash が約 1 半音低い（基準 55 Hz）。happy のタグによる上昇は、Mono が約 4.5 半音、Flash が約 3.6 半音だった |
+| 有声区間の RMS（Mono との差を 16 文で平均） | — | +0.8 dB | Flash が少し大きい。Mono どうしでも、文によって最大 2.2 dB の差がある |
+| 同じ文字数の文のクレジット | 1 | 0.55 | 単価が半分で、課金の対象になる音声が 9.6% 長い |
+
+本番の返答（2026-12-13〜2027-01-02、約 5 万 3 千文字）を、いまの対応表で分けると、感情タグを付ける文が 45%、自発的な発話（request_text が `$` で始まる）が 38%、返答の 1 文目が 26% だった。比べた使い分けと、その期間の文字数から換算した月のクレジットを示す。
+
+| 使い分け | 月のクレジット | モデルが替わる箇所 | 採否 |
+|---|---|---|---|
+| すべて Mono | 約 29 万 | 無い | 変更前。Starter（月 36 万クレジット）の上限に近い |
+| 感情タグを付ける文は Mono、ほかは Flash | 約 22 万 | 感情タグが替わる文の境目 | 採用。モデルが替わる箇所は、タグで声色が変わる箇所と重なる。server.py の変更だけで済む |
+| 自発的な発話は Flash、会話の返答は Mono | 約 24 万 | 返答の途中では替わらない | 次点。/synthesize は場面を知らないので、アプリが style_info で場面を送る変更が要る |
+| 返答の 1 文目は Mono、2 文目以降は Flash | 約 19 万 | 毎回、1 文目と 2 文目の間 | 不採用。合成の速さに差が無く、1 文目だけを Mono にする理由が無い |
+| すべて Flash | 約 16 万 | 無い | 不採用。文の間が約 0.3 秒ずつ長くなる |
+
+声がつながって聞こえるかは、数値（F0、RMS）でしか確認していない。Claude は音声を聴いていない。切り替え方ごとにつなげた音声は、Artifact「凪の声 MonoとFlashの使い分けの聴き比べ」にして、同じスレッドに添付した。計測は 1 文につき 1 回ずつで、Aniwaffle が混雑している時間帯の速さは測定していない。
+
+計測した声は Nagi だけである。ほかの声は、Flash が要求を受け付けることだけを確認した。2027-01-02 に、server.py の VOICE_IDS の 11 人それぞれで、タグなしの短い文を本物の Aniwaffle の Flash（`/v1/tts`、realtime、48 kHz）に 1 回ずつ送信し、11 回とも 200 と音声が返った。Nagi 以外の声で、Mono と Flash の声がつながって聞こえるかは確認していない。
 
 ## ローカルで確認する手順
 
@@ -864,7 +943,7 @@ check.sh の実行を忘れても、動かないイメージがデプロイさ�
 外部と通信できないネットワークで起動し、次を確認する。Claude の API、SearXNG、Aniwaffle は、決まった応答を返すスタブで代え、Claude Code は本物を使う。シークレットは使わない。
 
 - アプリと同じ /chat に、会話、割り込んだあとの会話、アプリが送る 12 種類の合図を送り、返答が最後まで届くこと。合成の記憶を 1 件置き、記憶が Claude に届いたことも見る
-- リマインダー、やること、自分から話すことへの頼みを、会話から登録できること。アプリが使う /reminders、/proactive、/work、/diary、/synthesize が応答すること
+- リマインダー、やること、自分から話すことへの頼みを、会話から登録できること。アプリが使う /reminders、/proactive、/work、/diary、/synthesize が応答すること。音声合成の費用が、ログに出ること
 - 会話の圧縮、日記、記憶の整理が終わること
 - 会話の途中で、Claude の API が次の状態になっても、同じ会話で返答すること
   - 1 本目と、前から開いている接続の要求に、応答しない。新しい接続で 2 本目を送らなければ、返答は届かない
@@ -873,6 +952,8 @@ check.sh の実行を忘れても、動かないイメージがデプロイさ�
   - 3 本続けて、応答せずに切断する
   - 3 秒間止まる
   - 3 秒間固まる
+- 返答が文の途中で切れても、切れた所から続けること
+- Claude の利用上限に達している間は、解ける時刻を話し、自分からは話さず、リマインダーを知らせること。解けたあとは、前の会話の続きで返答すること
 - 固まった relay と api が起動し直され、前の会話の続きで返答すること。要求を受け付ける前に固まった relay も、起動し直されること。固まっていない relay と api は、起動し直されないこと
 - Claude が、記憶のファイルを書き、読み、消せること。記憶のディレクトリの外を消すコマンドは、拒否されること
 - compose.yaml の 3 つのモデル名が、Claude Code の実行ファイルに書かれていること

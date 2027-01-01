@@ -18,10 +18,15 @@ cat > "$SECRETS_DIR/stub.py" <<'PY'
 import glob, http.server, json, mmap, re, ssl, threading, time, uuid
 
 TITLE = "確認用の結果"
+LONG = "コーヒーは木の豆をじっくりと焙煎してから細かく挽いてお湯で淹れる飲み物で、紅茶は茶の木の葉をしっかり発酵させてからお湯で淹れる飲み物だよ。"
+SHORT = "コーヒーは木の豆を焙煎して作って、紅茶は茶の木の葉を発酵させて作るよ。"
 SEARCH = "mcp__web__web_search"
 # 要求に含まれていれば、返答に書く。記憶と前の会話が Claude に届いたことを確認する。
-MARKS = ["合成の記憶", "おはよう。"]
+MARKS = ["合成の記憶", "おはよう。", "答えられなかった発言", "途切れる前の文。"]
 cuts = [True] * 3
+state = "ok"  # limited なら利用上限、down なら障害
+compactions = 0
+breaking = 0  # これから、文の途中で切る要求の数
 slow = []  # <slow> の要求が届いた時刻
 stale = []  # <stale> の要求が、使い回された接続で届いたか
 # Claude Code に書かれているモデル名。本物の API に問い合わせずに、存在しないモデル名を見つける。要求の途中で読むと、ほかの応答が止まる。
@@ -68,7 +73,11 @@ def answer(tools, schema, messages):
                 raise ValueError(f"許可していない {call['name']} が実行された")
         elif result.get("is_error") or (call["name"] == SEARCH and TITLE not in json.dumps(result, ensure_ascii=False)):
             raise ValueError(f"{call['name']} が失敗した")
-    return None, "確認の返答。" + "".join(mark for mark in MARKS if mark in json.dumps(messages, ensure_ascii=False))
+    sent = json.dumps(messages, ensure_ascii=False)
+    notes = sent.count("答えられなかった発言や合図")
+    if re.search("リマインダーの内容は「(上限|障害)の確認」", sent):
+        return None, "代わりの文で答えた合図が、会話に残っている。"
+    return None, "確認の返答。" + "".join(mark for mark in MARKS if mark in sent) + (f"注記は {notes} 回。" if notes else "")
 
 
 def reply(headers, body):
@@ -109,9 +118,35 @@ class Stub(http.server.BaseHTTPRequestHandler):
         self.requests += 1
         return super().parse_request()
 
-    def send(self, status, kind, body):
+    def send(self, status, kind, body, headers={}):
         self.send_response(status)
         self.send_header("Content-Type", kind)
+        for name, value in headers.items():
+            self.send_header(name, value)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def break_off(self, model, text="途切れる前の文。", rest="途切れる前の文。" + LONG + SHORT.replace("豆", "種")):
+        """文の途中まで送って、切断する。rest は、そのあとに頼まれる続き。"""
+        global continued
+        continued = rest
+        started = list(events(model, {"type": "text", "text": text}))[:3]
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Content-Length", "100000")
+        self.end_headers()
+        started.append({**started[-1], "delta": {"type": "text_delta", "text": "書きかけの[face:"}})
+        self.wfile.write("".join(f"event: {e['type']}\ndata: {json.dumps(e)}\n\n" for e in started).encode() + b"event: content_bl")
+        self.close_connection = True
+
+    def refuse(self):
+        reset = int(time.time()) + 7200
+        body = json.dumps({"type": "error", "error": {"type": "rate_limit_error", "message": "limit"}}).encode()
+        self.send_response(429)
+        for name, value in (("status", "rejected"), ("reset", reset), ("representative-claim", "seven_day"), ("7d-status", "rejected"), ("7d-reset", reset), ("7d-utilization", "1.0")):
+            self.send_header(f"anthropic-ratelimit-unified-{name}", str(value))
+        self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
@@ -122,6 +157,14 @@ class Stub(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path == "/slow":
             return self.send(200, "application/json", json.dumps(len(slow)).encode())
+        if self.path == "/compactions":
+            return self.send(200, "application/json", json.dumps(compactions).encode())
+        if self.path.startswith("/state/"):
+            global state
+            global breaking
+            state = self.path.removeprefix("/state/")
+            breaking = 6 if state == "breaking" else 0
+            return self.send(200, "application/json", b"{}")
         if self.path == "/v1/voices":
             return self.send(200, "application/json", b"[]")
         if self.server.server_port == 443:
@@ -132,13 +175,41 @@ class Stub(http.server.BaseHTTPRequestHandler):
 
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-        if self.path == "/v1/audio/speech":
-            return self.send(200, "audio/wav", b"RIFF" + body["input"].encode())
+        if self.path == "/v1/tts":
+            # realtime を指定していない要求は断る。要求のモデルと文を、PCM の代わりに返す。
+            if body.get("realtime") is not True:
+                return self.send(400, "application/json", b"{}")
+            return self.send(200, "audio/pcm", f"{body['model']}|{body['text']}".encode(), {"X-Cost-Usd": "0.000462", "X-Billed-Audio-Ms": "4160"})
         if not self.path.startswith("/v1/messages?") or not body.get("stream"):
             return self.send(404, "application/json", b"{}")
         if stall(body["messages"], self.requests > 1):
             self.close_connection = True
             return
+        if state == "limited":
+            return self.refuse()
+        if state == "down":
+            return self.send(529, "application/json", b'{"type": "error", "error": {"type": "overloaded_error", "message": "down"}}')
+        last = next(m["content"] for m in reversed(body["messages"]) if m["role"] == "user")
+        global compactions, breaking
+        if breaking:
+            breaking -= 1
+            return self.break_off(body["model"], "途切れる前の文。" if breaking == 5 else f"{breaking} 回目の続き。")
+        if "cut off mid-stream" in str(last):
+            # 続きを、話し終えた文から始める。
+            text = {"type": "text", "text": continued + "確認の返答。"}
+            started, block, whole, *ended = events(body["model"], text)
+            # 本物と同じく、文を少しずつ送る。
+            parts = [{**whole, "delta": {"type": "text_delta", "text": text["text"][i:i + 4]}} for i in range(0, len(text["text"]), 4)]
+            return self.send(200, "text/event-stream", "".join(f"event: {e['type']}\ndata: {json.dumps(e)}\n\n" for e in [started, block, *parts, *ended]).encode())
+        if "create a detailed summary" in str(last):
+            # 圧縮の要約の、1 本目だけを途中で切る。
+            compactions += 1
+            if compactions == 1:
+                return self.break_off(body["model"])
+        if "<halfway>" in ([last] if isinstance(last, str) else [b.get("text") for b in last]):
+            return self.break_off(body["model"], LONG[:-8], LONG)
+        if "<broken>" in ([last] if isinstance(last, str) else [b.get("text") for b in last]):
+            return self.break_off(body["model"], "途切れる前の文。" + LONG + SHORT)
         status, block = reply(self.headers, body)
         if status != 200:
             print(f"スタブが断った要求: {block}", flush=True)
@@ -254,6 +325,7 @@ async def chat(text, expected=("確認の返答", "合成の記憶"), context=co
         raise RuntimeError(f"返答が届かないか、記憶か前の会話が Claude に届いていない（最後のイベントは {events[-1]['type']}、{len(said)} 文字）")
     context["context_id"] = events[-1]["context_id"]
     STATE.write_text(json.dumps(context))
+    return said
 
 
 async def talk():
@@ -287,6 +359,63 @@ async def stalls():
 
 async def answered():
     await stale
+
+
+async def broken():
+    # 文の途中で切れたら、Claude Code が、それまでの文を会話に残して、続きを頼む。最初から送り直すと、stub はもう一度切断するので、返答が終わらない。
+    said = await chat("<broken>", ["途切れる前の文。", "確認の返答"])
+    if not said.startswith("途切れる前の文。"):
+        raise RuntimeError("途切れる前の文が、最初に届かない")
+    if "書きかけ" in said:
+        raise RuntimeError("書きかけの文が残る")
+    if said.count("途切れる前の文。") > 1 or said.count("飲み物だよ。") > 1 or said.count("作るよ。") > 1:
+        raise RuntimeError("話し終えた文を繰り返す")
+    # 長い文の途中で切れ、続きが同じ文を始めから話しても、残りが消えない。
+    await chat("<halfway>", ["お湯で淹れる飲み物だよ。", "確認の返答"])
+
+
+async def breaking():
+    # 続きの応答も続けて切れたら、間隔を空けて送り直し、最後まで話す。
+    async with httpx.AsyncClient() as client:
+        await client.get("http://searxng:8080/state/breaking")
+        await chat("途切れが続く。", ["途切れる前の文。", "確認の返答"])
+        if (await client.get("http://searxng:8080/compactions")).json() < 3:
+            raise RuntimeError("圧縮の途中の途切れを、確認できていない")
+
+
+async def limited():
+    # 利用上限に達している間は、そのことと解ける時刻を話し、自分からは話さない。リマインダーなど、利用者が頼んだ合図は、Claude なしで話す。
+    await chat('<call>mcp__reminders__reminder_add {"text": "上限の確認", "in_minutes": 10}</call>')
+    reminder = (await call("GET", "/reminders")).json()[0]
+    async with httpx.AsyncClient() as client:
+        await client.get("http://searxng:8080/state/limited")
+        try:
+            await chat("上限の間の発言。", ["利用上限", "時", "ごろ、また話せる", "もう一度言ってね"])
+            if "もう一度" in await chat("$proactive_startup", ["利用上限", "時", "ごろ、また話せる"]):
+                raise RuntimeError("アプリを開いただけの利用者に、もう一度言うように頼む")
+            if (await call("GET", "/proactive?user_id=check")).json()["speaks"]:
+                raise RuntimeError("利用上限の間に、自分から話そうとする")
+            for signal in ("$touch_head", "$proactive", "$proactive_long"):
+                if re.sub(r"\[.*?\]", "", await chat(signal, [])).strip():
+                    raise RuntimeError(f"利用上限の間に、{signal} で話す")
+            await chat("$pomodoro_break", ["休憩しよう"])
+            await chat(f"$reminder id={reminder['id']} due={reminder['next_at']}", ["「上限の確認」"])
+        finally:
+            await client.get("http://searxng:8080/state/ok")
+    await chat("上限が解けたあとの発言。", [*SAME, "答えられなかった発言", "注記は 1 回。"])
+
+
+async def reminds():
+    # Claude の API の障害が続いても、アプリが打ち切る 30 秒より前に、リマインダーを知らせる。
+    await chat('<call>mcp__reminders__reminder_add {"text": "障害の確認", "in_minutes": 10}</call>')
+    reminder = (await call("GET", "/reminders")).json()[0]
+    async with httpx.AsyncClient() as client:
+        await client.get("http://searxng:8080/state/down")
+        try:
+            await chat(f"$reminder id={reminder['id']} due={reminder['next_at']}", ["お知らせだよ。「障害の確認」"])
+        finally:
+            await client.get("http://searxng:8080/state/ok")
+    await chat("障害のあとの発言。", SAME)
 
 
 async def registers():
@@ -325,9 +454,11 @@ async def screens():
 
 
 async def speaks():
-    voice = (await call("POST", "/synthesize", {"text": "確認", "language": "ja-JP", "style_info": {"styled_text": "[face:Joy]"}})).content
-    if "確認".encode() not in voice:
-        raise RuntimeError("音声が返らない")
+    # 感情タグを付ける文は Mono、付けない文（対応表に無い表情と、表情なし）は Flash で合成する。
+    for style, expected in [({"styled_text": "[face:Joy]"}, "waffle:0.1-preview|<happy>確認</happy>"), ({"styled_text": "[face:Neutral]"}, "waffle:0.1-flash-preview|確認"), ({"voice": "builtin_voice_053"}, "waffle:0.1-flash-preview|確認"), (None, "waffle:0.1-flash-preview|確認")]:
+        voice = (await call("POST", "/synthesize", {"text": "確認", "language": "ja-JP", **({"style_info": style} if style else {})})).content
+        if not voice.startswith(b"RIFF") or not voice.endswith(expected.encode()):
+            raise RuntimeError(f"音声が返らないか、モデルか感情タグが違う: {style}")
 
 
 async def compacts():
@@ -402,6 +533,7 @@ CHECKS = {
         ("返答を遮ったあとの会話", lambda: chat("それでね。", heard_reply="確認の", unanswered_request="あのね。")),
         ("会話の途中で、Claude の応答が遅いとき、切断されたとき", stalls),
         *((f"アプリの合図 {signal.split()[0]}", lambda signal=signal: chat(signal)) for signal in SIGNALS),
+        ("返答が、文の途中で切れたとき", broken),
         ("リマインダー、やること、頼みの登録", registers),
         ("記憶のファイルの読み書き", remembers),
         ("リマインダーとやることの画面", screens),
@@ -410,6 +542,9 @@ CHECKS = {
         ("自発的な発話のツールと期限", lambda: tools(True)),
         ("会話の圧縮", compacts),
         ("会話の途中で、Claude の応答が来ないとき", answered),
+        ("返答が、続けて途中で切れたとき", breaking),
+        ("Claude の利用上限に達したとき", limited),
+        ("Claude の障害の間のリマインダー", reminds),
         ("前の日の用意", age),
     ],
     "down": [("会話の途中で、Claude の API が止まったとき", lambda: chat("それでね。", SAME))],
@@ -497,6 +632,12 @@ if compose logs --no-color api relay | grep Traceback > /dev/null; then
   status=1
   echo "失敗  ログに例外がある"
 fi
+for model in waffle:0.1-preview waffle:0.1-flash-preview; do
+  if ! compose logs --no-color api | grep "Aniwaffle cost: usd=0.000462 billed_ms=4160 model=$model\$" > /dev/null; then
+    status=1
+    echo "失敗  $model の音声合成の費用がログに出ない"
+  fi
+done
 if [ $status = 0 ]; then
   echo "イメージの確認は、すべて通った"
 else

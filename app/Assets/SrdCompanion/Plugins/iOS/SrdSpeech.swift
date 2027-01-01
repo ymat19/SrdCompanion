@@ -16,8 +16,8 @@ public typealias SrdSpeechCallback = @convention(c) (UnsafePointer<CChar>?) -> V
 // kind は permission、session、model、format、app、listening（listening に状態）、engine（engineRunning に状態）、
 // level（levelDb と engineRunning）、partial（聞き取っている発話の、表示用の確定と volatile をつないだ文。区切ったら空）、
 // turn（話し終えたとみなした発話の、確定だけの全文）、turnInfo（区切りの理由と数。文字は含めない）、pipeline（解析の
-// セッションを新しく作ったこと）、voiceProcessing（エンジンを付け直すたびの voice processing の状態と、無効なら理由）、discarded（聞き取りを止めていた間に
-// 破棄した結果の件数と文字数、その間の level の最大）、replyLevel（返答の再生中の入力の level の最大と再生の長さ）、
+// セッションを新しく作ったこと）、voiceProcessing（エンジンを付け直すたびの voice processing の状態と、無効なら理由）、
+// replyLevel（返答の再生中の入力の level の最大と再生の長さ）、
 // display（待たせていた ELF-MN1 への接続を、始めてよい。Item 92）、
 // audioOutput（listening が false なら Unity の出力を止め、true なら始める。Item 92）、
 // inputCheck（入力を開いた直後と経路が変わった直後に、0 のサンプルが来た長さと、起動からの回数。Item 92）、
@@ -26,8 +26,7 @@ public typealias SrdSpeechCallback = @convention(c) (UnsafePointer<CChar>?) -> V
 // inputOpen（入力を開いた時点の、画面の数、経路が変わってからの秒など）、
 // echoCancelledInput、error、観測（Item 46）の obsLevel（512 サンプルごとの peak と RMS を約 1 秒ごとに 1 行）、
 // obsResult（表示用と本文用の結果ごとの range、語ごとの始まりと終わり、文字数、isFinal、resultsFinalizationTime。
-// 64 語を超えた分は obsWords に続ける）、obsCheck（発話の途中の 250ms ごとの区切りの判定の値）、obsVolatile
-// （volatileRange の変化）。どの出来事にも swiftMs と position を付ける。
+// 64 語を超えた分は obsWords に続ける）、obsCheck（発話の途中の 250ms ごとの区切りの判定の値）。どの出来事にも swiftMs と position を付ける。
 // Item 47 の vadModel（VAD がモデルを読み込んだ結果と設定値）、obsVad（sherpa-onnx の VAD が確定した区間と、
 // 発話区間の開始）、obsVadTime（約 1 秒ごとの推論時間）、vadReset（VAD のリセット）。VAD が返した発話区間の終わりでも区切る。
 // backchannel（利用者が話している間に、うなずきと相槌を返してよい時点。SrdBackchannel.mm。text は、うなずく時点が cue、相槌を打つ時点が、
@@ -343,8 +342,6 @@ final class SrdSpeech: @unchecked Sendable {
     private var finalizationTrimLogged = false
     // いまの発話で、語が無く VAD が発話を検出していないので vadMaxSpeechSeconds より古い保持を破棄したことを、ログに出したか。
     private var idleTrimLogged = false
-    // 聞き取りを止めたときに破棄した、retained の秒（聞き取りに戻すときの discarded の行に出す）。
-    private var droppedRetainedSeconds: Double = 0
     // 渡し直した区間（全体の時間軸の秒）と、その区間に前の解析器と新しい解析器が出した語と文字数。同じ音声を別の
     // SpeechAnalyzer に渡し直したときの扱いは、文書に書かれていない（AnalyzerInput の「must not overlap」は 1 つの入力の
     // 中の制約）ので、新しい解析器を終えたときにログで比べる。
@@ -394,8 +391,6 @@ final class SrdSpeech: @unchecked Sendable {
     // ダウンロードの進み具合と、それが最後に変わった時刻。
     private var downloadFraction: Double?
     private var downloadMovedAt: TimeInterval = 0
-    // 聞き取りを止めたときに破棄した、ためていた音声の秒（聞き取りに戻すときの discarded の行に出す）。
-    private var droppedPendingSeconds: Double = 0
     private var peak: Float = 0
     private var feedError: String?
     // 観測（Item 46）: 解析器の形式に変換し終えた音声の位置（timeline.position。解析器に渡していない音声も数える）。
@@ -458,8 +453,6 @@ final class SrdSpeech: @unchecked Sendable {
     private var voicePeak = -99
     private var voicePeakTurnStart = -Double.infinity
     private var nearPeakEnd = Double.infinity
-    // 音が voicePeak に近いか、発話の外のほかの声（outsideLoudness）より大きかった、最後の位置。
-    private var aboveOthersEnd = Double.infinity
     // 発話の外の loudness（steadyOutsideTurn と同じ窓）。
     private var outsideLoudness: [Int] = []
     // 利用者の声が終わって区切ったあとも、ほかの声で vad の区間が続いている間の、区切った発話の voicePeak。
@@ -470,6 +463,10 @@ final class SrdSpeech: @unchecked Sendable {
     private static let outsideTurnNeeded = 62
     // これより大きくすると、小さいテレビの声を見落とし、区切りが遅れる（シミュレーション）。
     private static let othersSpeakingShare = 0.1
+    // steadyOutsideTurn から、ほかの声が続いていると判断しているか。いちど判断したら、割合が othersGoneShare を下回るまで変えない。初めから小さい割合で
+    // 判断しないのは、音楽だけのときに v6.3 が音楽に反応して、ほかの声と取り違えるため（シミュレーション）。
+    private var othersHeard = false
+    private static let othersGoneShare = 0.03
     // vad の区間の終わり。fineVad が発話区間の中なので、区切るのを待っている。
     private var pendingEnd: Double?
     // 待つ最長の秒（vad の区間の終わりから）。音楽を声と判定した v6.3 の区間が続いても、区切りが止まらないようにする。
@@ -479,17 +476,24 @@ final class SrdSpeech: @unchecked Sendable {
     private static let pendingEndInMusicSeconds = 2.4
     // ほかの声が続いている間（othersSpeaking）は、vad の区間の途中と pendingEnd の間も、最後の語から silenceWithoutVadSeconds がたち、音が
     // voicePeak より belowPeakDb を超えて小さい状態が belowPeakSeconds 続けば、checkTurn が区切る。vad と fineVad がほかの声を拾い続けて、
-    // 話し終えても無音にならないため。observeVad で区切らないのは、確定させて続きの語が見つかったときに、carry にするため。
+    // 話し終えても無音にならないため。
     private static let belowPeakDb = 3
     private static let belowPeakSeconds = 0.4
-    // 音が、発話の外のほかの声の大きさ（outsideLoudness の 90 パーセンタイル）より belowOthersDb 以上小さくなければ、小さくなった利用者の声の
-    // 可能性があるので、belowPeakSeconds を数え始めるのを stillLoudSeconds まで待つ。
+    // 最後の語から unheardSeconds がたっても voicePeak に近い音があり、いまの音も発話の外のほかの声（outsideLoudness の 90 パーセンタイル）より
+    // belowOthersDb 以上小さくなければ、利用者の声が語として認識されていない可能性があるので、belowPeakSeconds の代わりに unheardQuietSeconds を使う。
+    // 語の有無によらず長く待つと、語が届いている発話の区切りも遅れる（シミュレーション）。
+    private static let unheardSeconds = 0.8
+    private static let unheardQuietSeconds = 0.6
     private static let belowOthersDb = 2
-    private static let stillLoudSeconds = 1.2
-    // ほかの声が語として認識され続けると、確定させるたびに続きの語が見つかり、carry が終わらない。1 つの発話の carry がこの回数に達したら、
-    // 次は carry せずに区切る。利用者の声が小さくなったあとの carry は、少ない回数で終える。利用者の話だけでは、この回数に達しない（シミュレーション）。
-    private static let carriesAmongVoices = 5
+    // ほかの声が語として認識され続けると、確定させるたびに続きの語が見つかり、carry が終わらない。音楽が鳴っている間は、1 つの発話の carry が
+    // carriesInMusic に達したら、次は carry せずに区切る。利用者の声が小さくなったあとの carry は、carriesBelowPeak で終える。othersSpeaking の間に
+    // 限らないのは、発話の途中で othersSpeaking が false になると、上限が働かず、10 秒を超えて待つため（シミュレーション）。
+    private static let carriesInMusic = 5
     private static let carriesBelowPeak = 2
+    // ほかの声が続いている間に carry するのは、voicePeak との差がこの dB 以内の語が続いているときだけにする。小さくすると、利用者の声が小さくなったときに
+    // 発話が分かれ、大きくすると、ほかの声の語で carry が続く（シミュレーション）。区切ったあとに、利用者がまた話し始めたとみなす大きさ（endedVoicePeak）にも
+    // 使う。belowPeakDb では、前より少し小さい声で話し始めたときに、UserSpeaking が最大 10 秒以上 false のままになるため（シミュレーション）。
+    private static let userWordDb = 7
     // ほかの声が続いている間は、vad と fineVad の両方が無音でも、音が続いていて利用者の声より maybeVoiceDb を超えて小さくなければ、
     // vad の区間の終わりからこの秒まで待つ。文が途中で分かれる回数を減らすため（シミュレーション）。
     private static let holdNearVoiceSeconds = 0.7
@@ -587,6 +591,8 @@ final class SrdSpeech: @unchecked Sendable {
     private var wordEndFromRange = 0
     // いまの発話で、finalize のあとに語が見つかって区切らなかった（carry した）位置。
     private var carriedTargets: [Double] = []
+    // いまの発話を、VAD の区間の終わりで区切らずに carry した。
+    private var carriedByVad = false
     // 前の区切りより前の範囲で、区切ったあとに結果ストリームに出て破棄した結果の件数。
     private var lateResults = 0
     // 直前の区切りの位置と、そのときの最後の語の終わり。次の発話の始まりまでの間をログに出すのに使う。
@@ -626,15 +632,6 @@ final class SrdSpeech: @unchecked Sendable {
     private static let silenceWithoutVadSeconds = 0.8
     // 区切ってから quickNextUtteranceSeconds 以内に次の発話が始まった回数（起動してからの累計）。
     private var quickNextUtterances = 0
-    // 聞き取りを止めていた間（listening が false）に破棄した結果と、その間の level の最大。聞き取りに戻すときに 1 行で出す。
-    // 止めていた間の音声は渡さないので、ここに数えるのは、止める前の音声の結果が遅れて届いたもの。
-    private var discardedDisplay = 0
-    private var discardedBody = 0
-    private var discardedBodyChars = 0
-    // 聞き取りを止めたときに、区切る前だった発話（本文用の確定の文字数と、表示していた文字数）。
-    private var droppedBodyChars = 0
-    private var droppedShownChars = 0
-    private var maxLevelWhileStopped: Float = -160
     // 返答の音声の再生が始まった時刻（SrdSpeech_SetReplyPlaying）と、それから入力の peak の最大。lock の中で触る。
     private var replyPlayingSince: TimeInterval?
     private var replyPeak: Float = 0
@@ -850,12 +847,13 @@ final class SrdSpeech: @unchecked Sendable {
     // ほかの操作に進まない。
     private var provenStepRuns = 0
     private static let provenStepMaxRuns = 2
-    // 対話が始まって provenStep をやめた回数。
-    private var provenStepAborts = 0
-    // これだけやめたら、次の回は返答の声が鳴り始めるのを待たせる。待たせないと、文字での会話が続く間、マイクが戻らない。
-    private static let provenStepMaxAborts = 2
-    private static let voiceDelayMaxSeconds: TimeInterval = 5
-    private static let voiceDelayListenSeconds: TimeInterval = 1
+    // provenStep は、対話の間も行う。終わるのを待つと、起動直後の声が続いたときに、25 秒聞き取れなかった（ビルド 825）。止めた声は、出力を
+    // 始めると続きから鳴る。音が voiceDelayListenSeconds 続いたら普段の開き方に戻し、対話の間は、始めてから voiceDelayMaxSeconds で打ち切る。
+    // 1 秒で戻しても音が残るかは、実機で確認していない（699 と 825 は 5 秒）。戻したあとに 0 なら、2 回目からは 5 秒聞いてから戻す。
+    private var voiceDelayListenSeconds: TimeInterval { provenStepRuns == 0 ? 1 : Self.trialListenSeconds }
+    private var voiceDelayMaxSeconds: TimeInterval { provenStepRuns == 0 ? 8 : 10 }
+    // 対話の間に、0 のサンプルがこれだけ続いたら、provenStep をやめる。0 が約 1.7 秒続いてから音が入った回がある（ビルド 591）。
+    private static let voiceDelayZeroSeconds: TimeInterval = 3
     // provenStep で音が戻ったことがあるか。戻ってもすぐに 0 になる端末では、ほかの操作だけを順に試すと、その間ずっと聞き取れないので、
     // ほかの操作と交互に行う。
     private var provenStepWorked = false
@@ -880,7 +878,6 @@ final class SrdSpeech: @unchecked Sendable {
     private func resetProvenStep() {
         provenStepTried = false
         provenStepRuns = 0
-        provenStepAborts = 0
         provenStepWorked = false
         stepVoiceAborts = 0
         replugReopened = false
@@ -993,7 +990,7 @@ final class SrdSpeech: @unchecked Sendable {
         var undoAt: TimeInterval?
         var probe: SrdMicProbe?
         var voiceWaitStartedAt: TimeInterval?
-        // この時刻までは、対話が始まってもやめない。
+        // この時刻までは、対話の間もやめない。
         var delaysVoiceUntil: TimeInterval?
     }
     private enum ZeroOutcome {
@@ -1038,7 +1035,8 @@ final class SrdSpeech: @unchecked Sendable {
     private static let quietMaxWaitSeconds: TimeInterval = 8
     private let observer = SrdInputObserver()
     // アプリを開いて最初に入力を開くときに、ELF-MN1 への SRD の接続を待たせるか。0 のサンプルが続いているときは、openModes を順に使う。
-    // 待たせないときは、waitsForElfDisplay が画面の接続を待ってから開く。メインスレッドだけが触る。
+    // 画面の接続を待ってから開いても 0 になり（ビルド 825）、待つ間は聞き取れないので、待たせないときは、画面を待たずに開く。画面の接続の
+    // 前に RemoteIO で開き、接続のあとに開き直した回は、結果の分かる 7 回（735〜821）のどれも音が入った。メインスレッドだけが触る。
     private enum OpenMode: String {
         case normal = "SRD の接続を待たせない"
         // 音が 0 に変わる時点が、SRD の接続の開始とほぼ同時だった。アプリに戻ったときは、SRD の接続がもう閉じているので、つなぎ直すのを
@@ -1071,11 +1069,10 @@ final class SrdSpeech: @unchecked Sendable {
     private var firstOpen: (mode: OpenMode, previous: String)?
     private var firstOpenDone = false
     private var routeChangedAt: TimeInterval = 0
-    // 以下の 3 つは、inputOpen の行に出すためだけに使う。connectionChangedAt は、画面の接続か経路が変わった通知の時刻で、routeChangedAt と
+    // 以下の 2 つは、inputOpen の行に出すためだけに使う。connectionChangedAt は、画面の接続か経路が変わった通知の時刻で、routeChangedAt と
     // 違い、アプリを開いた時刻では更新しない。
     private var connectionChangedAt: TimeInterval = 0
     private var activeAt: TimeInterval = 0
-    private var lastDisplayWaitSeconds: TimeInterval = 0
     private static let lastExitKey = "SrdSpeech.lastExit"
     // SrdSpeech_SetVoiceActive の値。lock の中で触る。
     private var voiceActive = false
@@ -1090,21 +1087,11 @@ final class SrdSpeech: @unchecked Sendable {
     // iOS が RemoteIO を止めたあと、開き直すまでの秒。0 になった回（ビルド 644、646、658）は、止まってから約 10 ミリ秒で開始し直して
     // いた。Linux の snd-usb-audio も、USB のインターフェースを設定するたびに 50 ms 待つ設定（iface_delay）を持つ。
     private static let inputRestartDelaySeconds: TimeInterval = 0.5
-    // waitsForElfDisplay が待った秒の合計と、最後に待った時刻。USB の着脱が続いてもマイクを開かないままにしないよう、着脱では 0 に
-    // 戻さない。メインスレッドだけが触る。
-    private var displayWaitSeconds: TimeInterval = 0
-    private var displayWaitedAt: TimeInterval = 0
-    // 画面がつながらないまま待ち終えて、入力を開いたか。開いたあとの挿し直しでは、もう一度待つ。
-    private var openedAfterDisplayWait = false
-    // マイクを開いてから画面がつながるまでの、ログにある最長の 5.7 秒（ビルド 797）より長く、superviseInput の 10 秒より短くする。
-    private static let displayWaitMaxSeconds: TimeInterval = 8
     // 画面がつながる前に開いた入力の 0 で、アプリの声を止める操作を始めるまで、画面の接続を待つ秒。
-    private static let zeroDisplayWaitSeconds: TimeInterval = 30
+    // マイクを開いてから画面がつながるまでの、起動直後の最長は 5.7 秒だった（ビルド 797）。
+    private static let zeroDisplayWaitSeconds: TimeInterval = 8
     // その待ちを終える時刻。操作のたびに待ち直さないよう、音が戻るか、前面に戻るか、USB が無くなるまで残す。
     private var zeroDisplayWaitUntil: TimeInterval?
-    // superviseInput を最後に呼んだ時刻。
-    private var supervisedAt: TimeInterval = 0
-    private var waitingForElfDisplay: Bool { ProcessInfo.processInfo.systemUptime - displayWaitedAt < 1 }
     // いまの入力を、ELF-MN1 の画面がつながる前に開いたか。メインスレッドだけが触る。
     private var inputOpenedBeforeDisplay = false
     // 有効にできなかった理由が前と同じなら、250ms ごとに同じ行を出さない。メインスレッドだけが触る。
@@ -1165,7 +1152,6 @@ final class SrdSpeech: @unchecked Sendable {
         // 有効にし直すのは、前面に戻ったとき（didBecomeActive）と、前面にいて割り込みの最中でない間の restartEngineIfStopped。
         let activated = await MainActor.run {
             let activated = activateSession(session, "起動")
-            beginDisplayWait(session)
             activeAt = activeAt > 0 || UIApplication.shared.applicationState != .active ? activeAt : ProcessInfo.processInfo.systemUptime
             beginFirstOpen("起動")
             return activated
@@ -1200,9 +1186,6 @@ final class SrdSpeech: @unchecked Sendable {
             lock.lock()
             let level = peak > 0 ? 20 * log10(peak) : -160
             let error = feedError
-            if !listening {
-                maxLevelWhileStopped = max(maxLevelWhileStopped, level)
-            }
             peak = 0
             feedError = nil
             lock.unlock()
@@ -1249,9 +1232,7 @@ final class SrdSpeech: @unchecked Sendable {
         stopInputUnitIfNeeded(session, reason)
         guard !waitForUSBInput(session, reason) else { return }
         guard !inputRunning, ProcessInfo.processInfo.systemUptime >= engineHoldUntil else { return }
-        // カテゴリが Ambient の間は、使える入力が空になりうる。ELF-MN1 が無いとみなして画面を待たずに開かないよう、先に直す。
         repairCategoryIfChanged(session, reason)
-        guard !waitsForElfDisplay(session, reason) else { return }
         // 開始すると、すぐに音声が来て更新されることがあるので、先に読む。
         lock.lock()
         let previousInputAt = lastInputAt
@@ -1361,12 +1342,10 @@ final class SrdSpeech: @unchecked Sendable {
         // 直後に始まった（ビルド 658）。同じ状態が起きたときに、開いた時点の条件を比べる。
         // 時刻は systemUptime なので、iPad のスリープの間は進まない。
         func since(_ time: TimeInterval) -> String { time > 0 ? "\(String(format: "%.3f", inputOpenedAt - time)) 秒" : "通知なし" }
-        emit("inputOpen", "方式 \(inputUnit != nil ? "RemoteIO" : "AVAudioEngine")、DeviceState \(deviceState)、画面 \(UIScreen.screens.count) 個、画面か経路が最後に変わってから \(since(connectionChangedAt))、前面に出てから \(since(activeAt))、最後に音声が来てから \(previousInputAt > 0 ? since(previousInputAt) : "まだ来ていない")、画面を待った \(Self.seconds(lastDisplayWaitSeconds)) 秒、画面なしの使用を覚えている \(UserDefaults.standard.bool(forKey: Self.displayAbsentKey))、connectionID \(SrdElfDevice.compareConnectionID())、ほかのアプリの音 \(session.isOtherAudioPlaying)、前の入力が 0 \(zeroStateSaved)、時計 \(Date().formatted(.iso8601))（\(reason)）: \(Self.describe(session))")
-        lastDisplayWaitSeconds = 0
+        emit("inputOpen", "方式 \(inputUnit != nil ? "RemoteIO" : "AVAudioEngine")、DeviceState \(deviceState)、画面 \(UIScreen.screens.count) 個、画面か経路が最後に変わってから \(since(connectionChangedAt))、前面に出てから \(since(activeAt))、最後に音声が来てから \(previousInputAt > 0 ? since(previousInputAt) : "まだ来ていない")、connectionID \(SrdElfDevice.compareConnectionID())、ほかのアプリの音 \(session.isOtherAudioPlaying)、前の入力が 0 \(zeroStateSaved)、時計 \(Date().formatted(.iso8601))（\(reason)）: \(Self.describe(session))")
         inputOpensInGap += 1
         inputOpenedWithUnit = inputUnit != nil
         inputOpenedBeforeDisplay = UIScreen.screens.count < 2 && Self.elfInputAvailable(session)
-        openedAfterDisplayWait = displayWaitSeconds >= Self.displayWaitMaxSeconds
         firstOpenDone = true
         lock.lock()
         soundInputSeconds = 0
@@ -1436,66 +1415,6 @@ final class SrdSpeech: @unchecked Sendable {
         return true
     }
 
-    // ELF-MN1 のマイクを、ELF-MN1 の画面がつながる前に開かない。待っている間は true（Item 92）。
-    // 画面の接続による経路の変更より 5.6 秒と 5.7 秒早く開いた 2 回（ビルド 797、12-26 17:24 と 17:25）は、どちらも最初の 5.12 秒が
-    // 0 のサンプルだけだった。変更の 0.5 秒前か、それよりあとに開いた 6 回のうち、0 になったのは 699 だけだった。
-    // 2 回とも ELF-MN1 の DeviceState は 1 だったので、機器の準備が終わる前に開いたことが原因という仮説である。
-    // Apple と Sony の文書に、画面と USB のマイクの順序の記載は見つからなかったので、画面は UIScreen で調べる。
-    private func waitsForElfDisplay(_ session: AVAudioSession, _ reason: String) -> Bool {
-        // 操作を試している間と、SRD の接続を待たせて開く間は、結果を比べられなくなるので待たない。
-        guard trial == nil, !holdsDisplay, Self.elfInputAvailable(session) else {
-            displayWaitedAt = 0
-            return false
-        }
-        let now = ProcessInfo.processInfo.systemUptime
-        let ready = isQuiet(now, for: Self.inputRestartDelaySeconds)
-        if ready || displayWaitSeconds >= Self.displayWaitMaxSeconds {
-            if displayWaitedAt > 0 {
-                let result = ready ? "つながった" : UIScreen.screens.count < 2 ? "つながらないので、そのまま開く" : "経路の変更が続くので、そのまま開く"
-                emit("session", "ELF-MN1 の画面の接続を待つのを終えた（合計 \(Self.seconds(displayWaitSeconds)) 秒、\(result)、\(reason)）: \(Self.describe(session))")
-                displayWaitedAt = 0
-                lastDisplayWaitSeconds = displayWaitSeconds
-            }
-            // 画面がつながらないまま使う間、開き直すたびに待たないよう、待ち終えた合計は残す。
-            if ready {
-                displayWaitSeconds = 0
-                rememberDisplay(absent: false)
-            } else if UIScreen.screens.count < 2 {
-                rememberDisplay(absent: true)
-            }
-            return false
-        }
-        if waitingForElfDisplay {
-            displayWaitSeconds += now - displayWaitedAt
-        } else {
-            emit("session", "ELF-MN1 の画面の接続を待ってから、マイクを開く（画面 \(UIScreen.screens.count) 個、\(reason)）: \(Self.describe(session))")
-        }
-        displayWaitedAt = now
-        return true
-    }
-
-    // 前回、画面がつながらないまま待ち終えていたら、ELF-MN1 の USB だけをつないで使っているとみなし、アプリを開いたときに待たない。
-    // 毎回待つと、聞き取りの開始が 8 秒遅れる。画面があとからつながり、入力が 0 なら、reopenInputIfZero が開き直す。
-    private static let displayAbsentKey = "SrdSpeech.displayAbsent"
-
-    private func rememberDisplay(absent: Bool) {
-        guard UserDefaults.standard.bool(forKey: Self.displayAbsentKey) != absent else { return }
-        UserDefaults.standard.set(absent, forKey: Self.displayAbsentKey)
-        emit("session", absent ? "ELF-MN1 の画面がつながらなかったので、次にアプリを開いたときは待たない" : "ELF-MN1 の画面がつながったので、次にアプリを開いたときも、つながるまで待つ")
-    }
-
-    private func beginDisplayWait(_ session: AVAudioSession) {
-        resetDisplayWait()
-        // ELF-MN1 をつながずに開いたときは、途中でつないだときに待つよう、合計を 0 のままにする。
-        if Self.elfInputAvailable(session), UserDefaults.standard.bool(forKey: Self.displayAbsentKey) { displayWaitSeconds = Self.displayWaitMaxSeconds }
-    }
-
-    private func resetDisplayWait() {
-        displayWaitSeconds = 0
-        displayWaitedAt = 0
-        openedAfterDisplayWait = false
-    }
-
     private func finishUSBWait(_ session: AVAudioSession, _ reason: String) {
         guard let started = usbWaitStartedAt else { return }
         usbWaitStartedAt = nil
@@ -1510,11 +1429,6 @@ final class SrdSpeech: @unchecked Sendable {
             return
         }
         let now = ProcessInfo.processInfo.systemUptime
-        // 画面を待つ間にメインスレッドが止まっていたら、その間は音が来ない時間に数えない。待っていないときは数える。入力の開始に
-        // 毎回 1 秒以上かかって失敗する場合に、回復が始まらなくなるため。
-        let stalled = now - supervisedAt
-        supervisedAt = now
-        if stalled > 1, displayWaitedAt > 0, let started = inputGapStartedAt { inputGapStartedAt = min(started + stalled, now) }
         lock.lock()
         let arriving = now - lastInputAt < 1
         let zero = zeroInputSeconds > 0 && !voiceProcessingActive
@@ -1523,15 +1437,7 @@ final class SrdSpeech: @unchecked Sendable {
         let settling = arriving && !zero && now - inputOpenedAt < Self.soundReturnedSeconds
         if arriving, !zero, !settling {
             inputOpenedBeforeDisplay = false
-            // 待っている途中で USB を抜き、内蔵マイクで聞き取れたら、次に挿したときは初めから待つ。
-            if displayWaitSeconds > 0, !openedAfterDisplayWait, !Self.usbAudioAvailable(AVAudioSession.sharedInstance()) { resetDisplayWait() }
             finishInputGap(now)
-            return
-        }
-        // 画面の接続を待っている間は、故障とみなさない。開いた直後に回復を始めないよう、待った分だけ遅らせる。
-        if waitingForElfDisplay {
-            if !inputGapReported { inputGapStartedAt = now }
-            postponeRecovery(until: now)
             return
         }
         let started = inputGapStartedAt ?? now
@@ -1605,7 +1511,6 @@ final class SrdSpeech: @unchecked Sendable {
         voiceDropReason = nil
         voiceEnabledFor = nil
         routeWaitStartedAt = nil
-        displayWaitedAt = 0
         emit(NativeEvent(kind: "engine", text: "セッションとエンジンを作り直す（\(reason)）: \(Self.describe(session))", engineRunning: false))
         // すでに止めている間は、advanceAudioIdle が有効にするのをリトライしている。
         guard !audioIdle else { return }
@@ -1723,7 +1628,7 @@ final class SrdSpeech: @unchecked Sendable {
         let sounds = zeroInputSeconds == 0 && now - lastInputAt < 1
         lock.unlock()
         // 入力を開かないのが正しい間は、数えない。
-        let waits = UIApplication.shared.applicationState != .active || interruption != .none || audioIdle || trial != nil || waitingForElfDisplay
+        let waits = UIApplication.shared.applicationState != .active || interruption != .none || audioIdle || trial != nil
         if sounds || waits {
             preferredEngineSoundAt = now
             return
@@ -1901,9 +1806,10 @@ final class SrdSpeech: @unchecked Sendable {
         }
         let voiceStuck = voiceActive && now - max(voiceActiveSince, provenStepEndedAt) >= Self.zeroVoiceWaitSeconds
         if voiceStuck { provenStepTried = false }
-        if !provenStepTried, !voiceActive || voiceStuck, zeroReopened || !reopensFirst {
+        // 対話の間に行うのは、provenStepMaxRuns 回まで。効かない端末で、声を止め続けないため。
+        if !provenStepTried, !voiceActive || voiceStuck || provenStepRuns < Self.provenStepMaxRuns, zeroReopened || !reopensFirst {
             provenStepTried = true
-            startTrial(Self.provenStep, ZeroProgress.load(), session, now, delaysVoice: voiceStuck)
+            startTrial(Self.provenStep, ZeroProgress.load(), session, now)
             return
         }
         if !zeroReopened {
@@ -1980,16 +1886,16 @@ final class SrdSpeech: @unchecked Sendable {
         return true
     }
 
-    private func startTrial(_ step: ZeroStep, _ progress: ZeroProgress, _ session: AVAudioSession, _ now: TimeInterval, delaysVoice: Bool = false) {
+    private func startTrial(_ step: ZeroStep, _ progress: ZeroProgress, _ session: AVAudioSession, _ now: TimeInterval) {
         if let reason = step.usesEngine && inputUnitGivenUp ? "すでに AVAudioEngine で開いている" : step.unavailable?(session) {
             emit("zeroTrial", "操作の結果: \(step.title): 実行できない（\(reason)）")
             return
         }
         var trial = ZeroTrial(step: step, progress: progress, startedAt: now, connectionID: SrdElfDevice.connectionID, routeChanges: routeChangeCount, phase: .listening, openedAt: now)
         lastStepWasProven = step.number == Self.provenStep.number
-        if lastStepWasProven { provenStepWorked = false }
-        if delaysVoice || lastStepWasProven && provenStepAborts >= Self.provenStepMaxAborts {
-            trial.delaysVoiceUntil = now + Self.voiceDelayMaxSeconds
+        if lastStepWasProven {
+            provenStepWorked = false
+            trial.delaysVoiceUntil = now + voiceDelayMaxSeconds
         }
         keptCategory = nil
         lastZeroAction = step.title
@@ -2044,23 +1950,22 @@ final class SrdSpeech: @unchecked Sendable {
         let meter = trialMeter ?? TrialMeter()
         let voiceActive = self.voiceActive
         lock.unlock()
+        // 経路が切り替わる途中の、内蔵マイクの音では、戻ったと判断しない。
+        let provenSound = trial.delaysVoiceUntil != nil && meter.soundRun >= voiceDelayListenSeconds
+            && session.currentRoute.inputs.contains { $0.portType == .usbAudio }
         // 声が鳴る前に、出力を戻す。
         if voiceActive, trial.outputStopped {
             guard let limit = trial.delaysVoiceUntil else {
-                if trial.step.number == Self.provenStep.number {
-                    provenStepAborts += 1
-                } else {
-                    stepVoiceAborts += 1
-                }
+                stepVoiceAborts += 1
                 abortTrial("対話が始まった")
                 return
             }
-            if meter.soundRun >= Self.voiceDelayListenSeconds {
+            if provenSound {
                 finishTrial(.sound)
                 return
             }
-            if now >= limit || meter.zeroRun >= Self.voiceDelayListenSeconds {
-                finishTrial(.other("対話が始まったので打ち切った"))
+            if now >= limit || meter.zeroRun >= Self.voiceDelayZeroSeconds {
+                finishTrial(.other("対話の間なので打ち切った"))
                 return
             }
         }
@@ -2088,7 +1993,7 @@ final class SrdSpeech: @unchecked Sendable {
                 guard now - waiting >= Self.recoveryVoiceWaitSeconds else { return }
             }
             let quiet = now - max(trial.openedAt, routeChangedAt) >= Self.trialListenSeconds
-            if quiet, meter.soundRun >= Self.trialListenSeconds {
+            if quiet && meter.soundRun >= Self.trialListenSeconds || provenSound {
                 finishTrial(.sound)
             } else if quiet, meter.zeroRun >= Self.trialListenSeconds {
                 finishTrial(.zero)
@@ -2187,6 +2092,8 @@ final class SrdSpeech: @unchecked Sendable {
             if trial.step.number == Self.provenStep.number {
                 provenStepRuns += 1
                 provenStepEndedAt = now
+                // 5 秒聞いても 0 だったときだけ、先にほかの操作を試す。
+                if case .zero = outcome {} else { allowProvenStep() }
             } else {
                 stepVoiceAborts = 0
                 if provenStepWorked { provenStepTried = false }
@@ -2706,9 +2613,6 @@ final class SrdSpeech: @unchecked Sendable {
                 }
                 // 有効にできなければ、restartEngineIfStopped がリトライする。
                 _ = self.activateSession(session, "became active")
-                // カテゴリが Ambient の間は、使える入力が空になりうるので、直してから ELF-MN1 の有無を調べる。
-                if !self.inputRunning { self.repairCategoryIfChanged(session, "フォアグラウンドへの復帰") }
-                self.beginDisplayWait(session)
                 self.endAudioIdle()
                 if !self.inputRunning {
                     self.beginFirstOpen("フォアグラウンドへの復帰")
@@ -2721,9 +2625,6 @@ final class SrdSpeech: @unchecked Sendable {
                 self?.routeChangedAt = ProcessInfo.processInfo.systemUptime
                 self?.connectionChangedAt = ProcessInfo.processInfo.systemUptime
                 self?.routeChangeCount += 1
-                // 待っている途中では戻さない。画面の接続と切断が短い間隔で続くと、マイクを開かないままになるため。
-                if self?.openedAfterDisplayWait == true { self?.resetDisplayWait() }
-                if name == UIScreen.didConnectNotification { self?.rememberDisplay(absent: false) }
             }
         }
         center.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
@@ -2777,7 +2678,6 @@ final class SrdSpeech: @unchecked Sendable {
                     self.emit("session", "14 番の操作の間に、割り込みが始まった")
                 case .began:
                     self.abortTrial("割り込みが始まった")
-                    self.displayWaitedAt = 0
                     // 文書（interruptionNotification）: began のとき「the system interrupted your app's audio session and
                     // it's no longer active」。
                     self.sessionActive = false
@@ -2825,9 +2725,6 @@ final class SrdSpeech: @unchecked Sendable {
             if inputRunning, Self.usbAudioAvailable(session) {
                 routeChangesWhileRunning += 1
                 beginInputCheck("経路の変更（理由 \(reason)）を、入力を止めずに越えたあと")
-            }
-            if openedAfterDisplayWait, !Self.usbAudioAvailable(session) {
-                resetDisplayWait()
             }
             if change == .newDeviceAvailable || change == .oldDeviceUnavailable {
                 voiceDropReason = nil
@@ -3393,7 +3290,6 @@ final class SrdSpeech: @unchecked Sendable {
         exceededEnd = -.infinity
         voicePeak = -99
         nearPeakEnd = .infinity
-        aboveOthersEnd = .infinity
         endedVoicePeak = nil
         pendingEnd = nil
     }
@@ -3539,16 +3435,15 @@ final class SrdSpeech: @unchecked Sendable {
             let loudnessNow = loudness(from: position - Self.voiceWindowSeconds, to: position)
             voicePeak = max(voicePeak, loudnessNow)
             if voicePeak - loudnessNow <= Self.belowPeakDb { nearPeakEnd = position }
-            if voicePeak - loudnessNow <= Self.belowPeakDb || loudnessNow > othersLoudness - Self.belowOthersDb && position - nearPeakEnd < Self.stillLoudSeconds {
-                aboveOthersEnd = position
-            }
-            if let peak = endedVoicePeak, !base && !fineAccepted || peak - loudnessNow <= Self.belowPeakDb {
+            if let peak = endedVoicePeak, !base && !fineAccepted || peak - loudnessNow <= Self.userWordDb {
                 endedVoicePeak = nil
                 lines.append(("othersVoice", "end"))
             }
             if !base, !nearReply, (vadStarts.last ?? -.infinity) <= turnStart, (fineStarts.last ?? -.infinity) <= turnStart {
                 steadyOutsideTurn.append(fine.steady)
                 if steadyOutsideTurn.count > Self.outsideTurnKept { steadyOutsideTurn.removeFirst() }
+                othersHeard = steadyOutsideTurn.count >= Self.outsideTurnNeeded && Double(steadyOutsideTurn.filter { $0 }.count)
+                    >= (othersHeard ? Self.othersGoneShare : Self.othersSpeakingShare) * Double(steadyOutsideTurn.count)
                 outsideLoudness.append(loudnessNow)
                 if outsideLoudness.count > Self.outsideTurnKept { outsideLoudness.removeFirst() }
             }
@@ -3572,6 +3467,7 @@ final class SrdSpeech: @unchecked Sendable {
         let wordless = silenceWithoutWords(at: fedTo)
         let quietSince = vadSpeaking || fineAccepted || pendingEnd != nil ? nil : fineEnd.flatMap { fedTo - $0 >= wordless ? $0 : nil }
         let startsNow = (base: vadStarts, fine: fineStarts)
+        let userNow = userAmongVoices
         vadTime.samples += count
         vadTime.fineMs += fineMs
         vadTime.fineMaxMs = max(vadTime.fineMaxMs, fineMs)
@@ -3587,20 +3483,20 @@ final class SrdSpeech: @unchecked Sendable {
             emit(line.kind, line.text)
         }
         if let end = ends.last {
-            finishTurnByVad(segmentEnd: end)
+            finishTurnByVad(segmentEnd: end, user: userNow)
         } else if let quietSince {
-            finishTurnWithoutWords(segmentEnd: quietSince, vadStarts: startsNow.base, fineStarts: startsNow.fine)
+            finishTurnWithoutWords(segmentEnd: quietSince, vadStarts: startsNow.base, fineStarts: startsNow.fine, user: userNow)
         }
     }
 
     // fineVad だけが検出した発話で、語がまだ 1 つも無ければ区切る。語があれば checkTurn が区切る。
-    private func finishTurnWithoutWords(segmentEnd: Double, vadStarts: [Double], fineStarts: [Double]) {
+    private func finishTurnWithoutWords(segmentEnd: Double, vadStarts: [Double], fineStarts: [Double], user: UserVoice?) {
         lock.lock()
         let ready = lastWordEnd == nil && carriedAt == nil && replyPlayingSince == nil && segmentEnd > max(turnStart, lastFinishTarget)
             && countDetections(vadStarts) == 0 && countDetections(fineStarts) > 0 && voiceIsClear()
         lock.unlock()
         if ready {
-            finishTurnByVad(segmentEnd: segmentEnd)
+            finishTurnByVad(segmentEnd: segmentEnd, user: user)
         }
     }
 
@@ -3622,8 +3518,27 @@ final class SrdSpeech: @unchecked Sendable {
 
     // vadLock の中で呼ぶ。音楽が鳴っていて、テレビなど、利用者のほかの声も続いているか。
     private var othersSpeaking: Bool {
-        musicLevel.audible && steadyOutsideTurn.count >= Self.outsideTurnNeeded
-            && Double(steadyOutsideTurn.filter { $0 }.count) >= Self.othersSpeakingShare * Double(steadyOutsideTurn.count)
+        musicLevel.audible && othersHeard
+    }
+
+    // ほかの声が続いている間の、利用者の声の大きさ（voicePeak）と、それに近い音があった最後の位置（nearPeakEnd）。
+    private typealias UserVoice = (peak: Int, peakEnd: Double)
+
+    // vadLock の中で呼ぶ。ほかの声が続いていなければ nil。
+    private var userAmongVoices: UserVoice? {
+        othersSpeaking ? (voicePeak, nearPeakEnd) : nil
+    }
+
+    // lock の中で呼ぶ。確定させて続きの語が見つかったときに、carry してよいか。
+    private func mayCarry(_ user: UserVoice?, inMusic: Bool) -> Bool {
+        if inMusic, carriedTargets.count >= Self.carriesInMusic { return false }
+        guard let user else { return true }
+        return carriedTargets.filter { $0 - user.peakEnd >= Self.belowPeakSeconds }.count < Self.carriesBelowPeak
+    }
+
+    // ほかの声が続いている間に認識した語を、利用者の声とみなせるか。
+    private func isUserWord(_ word: ClosedRange<Double>, _ user: UserVoice) -> Bool {
+        user.peak - loudness(from: word.lowerBound, to: word.upperBound) <= Self.userWordDb
     }
 
     // vadLock の中で呼ぶ。発話の外の音の大きさ（dBFS）。まだ無ければ、どの音も下回る値。
@@ -4074,14 +3989,12 @@ final class SrdSpeech: @unchecked Sendable {
         lock.lock()
         let now = timeline.position
         let wasListening = listening
+        var stoppedNote = ""
         if wasListening, !value {
-            droppedBodyChars = bodyTexts.joined().count
-            droppedShownChars = shownText.count
             // 聞き取りを止めたので、解析器が無い間にためていた音声も、次の発話に混ぜない。
-            droppedPendingSeconds = timeline.seconds(pending.reduce(0) { $0 + Int64($1.buffer.frameLength) })
             pending = []
             // 止める前の音声は、次の発話に混ぜない（区切りで渡し直さない）。
-            droppedRetainedSeconds = retainedSeconds
+            stoppedNote = "。保持していた音声 \(Self.seconds(retainedSeconds)) 秒を破棄した"
             retained = []
             headCount = 0
             // Item 36: 返答の再生中に保持していた音声も、止める前の音声なので、次の発話に混ぜない。
@@ -4090,27 +4003,12 @@ final class SrdSpeech: @unchecked Sendable {
             interjection = nil
         }
         let carriedNote = wasListening && !value ? takeCarriedReport("新しい解析器の途中で聞き取りを止めた") : nil
-        let discarded = "表示用 \(discardedDisplay) 件、本文用 \(discardedBody) 件 \(discardedBodyChars) 文字（止める前の音声の結果が遅れて届いたもの）、止めたときに区切る前だった発話: 確定 \(droppedBodyChars) 文字・表示 \(droppedShownChars) 文字、解析器が無い間にためていた音声 \(Self.seconds(droppedPendingSeconds)) 秒、解析器に渡して保持していた音声 \(Self.seconds(droppedRetainedSeconds)) 秒、level の最大 \(Int(maxLevelWhileStopped.rounded())) dB"
-        let stoppedNote = wasListening && !value ? "。保持していた音声 \(Self.seconds(droppedRetainedSeconds)) 秒を破棄した" : ""
-        if !wasListening, value {
-            droppedPendingSeconds = 0
-            droppedRetainedSeconds = 0
-            discardedDisplay = 0
-            discardedBody = 0
-            discardedBodyChars = 0
-            droppedBodyChars = 0
-            droppedShownChars = 0
-            maxLevelWhileStopped = -160
-        }
         listening = value
         generation += 1
         // 止めている間の音声は解析器に渡さないので、戻したあとの結果は、戻した位置より後の音声のもの。止める前の発話は、
         // 聞き取りを止めたので次の発話に混ぜない。
         resetUtterance(boundary: now)
         lock.unlock()
-        if value, !wasListening {
-            emit("discarded", "聞き取りを止めていた間に破棄した結果: \(discarded)")
-        }
         if let carriedNote {
             emit("turnInfo", carriedNote)
         }
@@ -4136,6 +4034,7 @@ final class SrdSpeech: @unchecked Sendable {
         wordEndFromAttribute = 0
         wordEndFromRange = 0
         carriedTargets = []
+        carriedByVad = false
         lateResults = 0
         utteranceStart = nil
         bodyFinalizedThrough = nil
@@ -4238,7 +4137,6 @@ final class SrdSpeech: @unchecked Sendable {
             return
         }
         guard listening else {
-            discardedDisplay += 1
             lock.unlock()
             return
         }
@@ -4291,8 +4189,6 @@ final class SrdSpeech: @unchecked Sendable {
             return
         }
         guard listening else {
-            discardedBody += 1
-            discardedBodyChars += piece.text.count
             lock.unlock()
             emit("bodyResult", "\(received)（聞き取りを止めているので使わない）")
             return
@@ -4355,13 +4251,14 @@ final class SrdSpeech: @unchecked Sendable {
         let steadyEnd = self.steadyEnd
         let exceededEnd = self.exceededEnd
         let othersSpeaking = self.othersSpeaking
-        let nearPeakEnd = othersSpeaking ? self.nearPeakEnd : .infinity
-        let aboveOthersEnd = othersSpeaking ? self.aboveOthersEnd : .infinity
+        let user = userAmongVoices
+        let outsideNow = othersLoudness
         let inMusic = musicLevel.audible
         let musicMeasured = musicLevel.measured
         // vad の区間の終わりで区切るのを待っている間は、observeVad が区切る。
         let pending = pendingEnd != nil
         vadLock.unlock()
+        sendCarriedBeforeReply()
         lock.lock()
         // 返答の音声が鳴っている間は、SpeechAnalyzer に音声を渡していないので判断しない。
         guard let pipeline, listening, replyPlayingSince == nil, !switching, !restarting, let silence = silenceSeconds, let wordEnd = lastWordEnd,
@@ -4384,7 +4281,13 @@ final class SrdSpeech: @unchecked Sendable {
         let voiceEnded = inMusic ? !musicMeasured || quietAmongVoices || target - aboveMusicEnd >= Self.aboveMusicQuietSeconds
             : target - maybeVoiceEnd >= Self.maybeQuietSeconds
         // ほかの声より大きかった利用者の声が、終わったとみなせるか。
-        let endedAmongVoices = target - aboveOthersEnd >= Self.belowPeakSeconds && target - wordEnd - withheldGap >= Self.silenceWithoutVadSeconds
+        let unheard = user.map {
+            $0.peakEnd - wordEnd >= Self.unheardSeconds && loudness(from: target - Self.belowPeakSeconds, to: target) > outsideNow - Self.belowOthersDb
+        } ?? false
+        let endedAmongVoices = target - (user?.peakEnd ?? .infinity) >= (unheard ? Self.unheardQuietSeconds : Self.belowPeakSeconds)
+            && target - wordEnd - withheldGap >= Self.silenceWithoutVadSeconds
+        // fineVad がまだ発話区間の中なら、小さい語も利用者の声の可能性があるので、carry するかを語の大きさで判断しない。
+        let wordUser = endedAmongVoices || fineQuiet ? user : nil
         let threshold = endedAmongVoices ? Self.silenceWithoutVadSeconds : detections > 0 ? silence
             : max(silence, onlyFine && voiceEnded ? Self.silenceWithFineSeconds : Self.silenceWithoutVadSeconds)
         // fineEnd だけで無音とみなさないのは、小さい声を fineVad が検出しないことがあるため。返答のエコーが届く間は、検出しても fineAccepted にしない。
@@ -4402,8 +4305,7 @@ final class SrdSpeech: @unchecked Sendable {
             emit("obsCheck", Self.observeCheck(target: target, wordEnd: wordEnd, ends: ends, values: values, vadSpeaking: vadSpeaking, met: false))
             return
         }
-        let mayCarry = !othersSpeaking || carriedTargets.count < Self.carriesAmongVoices
-            && carriedTargets.filter { $0 - nearPeakEnd >= Self.belowPeakSeconds }.count < Self.carriesBelowPeak
+        let mayCarry = self.mayCarry(user, inMusic: inMusic)
         let begun = beginFinishing(pipeline, target: target, compared: threshold, vadEnd: nil)
         let measured = target - wordEnd - withheldGap
         lock.unlock()
@@ -4411,7 +4313,38 @@ final class SrdSpeech: @unchecked Sendable {
         // 区切りの位置を、変換し終えた位置（framePosition）ではなく、いまの解析器に渡し終えた位置にするのは、
         // finalizeAndFinishThroughEndOfInput() が確定させる範囲（閉じた入力の終わり）と一致させるため。
         emit("turnInfo", "checkTurn が成り立ったので、finalizeAndFinishThroughEndOfInput() を呼ぶ: 区切りの位置 \(Self.seconds(target)) 秒、最後の語の終わりから \(Self.seconds(measured)) 秒の無音、変換し終えた位置との差 \(Self.seconds(unfed)) 秒")
-        Task { await finishTurn(pipeline, target: target, silence: silence, compared: threshold, minSpeech: begun.minSpeech, generation: begun.generation, vadEnd: nil, mayCarry: mayCarry) }
+        Task { await finishTurn(pipeline, target: target, silence: silence, compared: threshold, minSpeech: begun.minSpeech, generation: begun.generation, vadEnd: nil, mayCarry: mayCarry, user: wordUser) }
+    }
+
+    // VAD の区間の終わりで carry したあとに返答の再生が始まったら、確定した文を送る。checkTurn は再生中に判断しないので、送らないと再生が終わるまで
+    // 待つため。解析器は終えない。まだ確定していない音声の結果は、次の発話になる（carry せずに区切った場合と同じ）。
+    // 返答を待つ間の一言では送らない。一言は短く、終われば checkTurn が判断するため。
+    private func sendCarriedBeforeReply() {
+        lock.lock()
+        guard carriedByVad, listening, replyPlayingSince != nil, interjection == nil, !switching, !restarting, let target = carriedTargets.last, let wordEnd = bodyWordEnd else {
+            lock.unlock()
+            return
+        }
+        let text = bodyTexts.joined().trimmingCharacters(in: .whitespacesAndNewlines)
+        let runs = bodyRuns()
+        let speech = speechSeconds
+        let sends = !text.isEmpty && (speech ?? 0) >= minSpeechSeconds
+        let carries = carriedTargets.count
+        if sends {
+            lastTurnAt = target
+            lastTurnWordEnd = wordEnd
+        }
+        lastFinishTarget = target
+        // 新しい解析器で本文用の確定だけが先に届いていても、同じ範囲の表示用の確定を、次の発話の表示に入れない。
+        let finalized = bodyPieces.map(\.end).filter { $0 > target }.max() ?? wordEnd
+        resetUtterance(boundary: max(boundary, wordEnd, finalized))
+        lock.unlock()
+        emit("partial", "")
+        emit("turnInfo", "carry したあとに返答の再生が始まったので、確定した文を\(sends ? "送る" : "送らない")。carry \(carries) 回、最後の carry の位置 \(Self.seconds(target)) 秒、"
+            + "最後の語の終わり \(Self.seconds(wordEnd)) 秒、発話の長さ \(Self.speechNote(speech))、確定 \(text.count) 文字")
+        if sends {
+            emit(NativeEvent(kind: "turn", text: text, runs: runs))
+        }
     }
 
     // lock の中で呼ぶ。ここから後の音声は、次の解析器に渡すまで pending にためる（feed）。
@@ -4434,7 +4367,9 @@ final class SrdSpeech: @unchecked Sendable {
     // VAD が発話区間の終わりを返したら、その時点まで渡した音声で解析器を終える。区切る位置と、次の
     // 解析器に渡し直す音声は、checkTurn で区切る場合と同じにする。前に区切りを始めた位置より前に終わった区間では区切らない
     // （同じ発話を、checkTurn と VAD で 2 回区切らないため）。
-    private func finishTurnByVad(segmentEnd: Double) {
+    // ほかの声が続いている間（user がある間）は、利用者が話していても VAD の区間が終わることがあるので、続きの語が見つかれば carry する。語の音量で
+    // 利用者の語かを判断しない（finishTurn に user を渡さない）のは、利用者の声が小さくなったときに、VAD の区間が終わることが多いため（シミュレーション）。
+    private func finishTurnByVad(segmentEnd: Double, user: UserVoice?) {
         lock.lock()
         // 区切りの位置は、返答の音声が鳴っているかによらず、いまの解析器に渡し終えた位置にする。鳴っているかで位置を
         // 選ぶと、feed が lock を外してからここに来るまでに setReplyPlaying(false) が入った場合に、渡していない位置で区切る
@@ -4446,10 +4381,12 @@ final class SrdSpeech: @unchecked Sendable {
         }
         let target = timeline.seconds(targetFrame)
         let unfed = timeline.seconds(timeline.framePosition - targetFrame)
+        // 返答の再生中は checkTurn が判断しないので、carry すると、再生が終わるまで送れない。
+        let mayCarry = user != nil && replyPlayingSince == nil && self.mayCarry(user, inMusic: true)
         let begun = beginFinishing(pipeline, target: target, compared: silence, vadEnd: segmentEnd)
         lock.unlock()
         emit("turnInfo", "VAD が発話区間の終わり（\(Self.seconds(segmentEnd)) 秒）を返したので、finalizeAndFinishThroughEndOfInput() を呼ぶ: 区切りの位置 \(Self.seconds(target)) 秒、変換し終えた位置との差 \(Self.seconds(unfed)) 秒")
-        Task { await finishTurn(pipeline, target: target, silence: silence, compared: silence, minSpeech: begun.minSpeech, generation: begun.generation, vadEnd: segmentEnd, mayCarry: false) }
+        Task { await finishTurn(pipeline, target: target, silence: silence, compared: silence, minSpeech: begun.minSpeech, generation: begun.generation, vadEnd: segmentEnd, mayCarry: mayCarry, user: nil) }
     }
 
     private static func observeCheck(target: Double, wordEnd: Double, ends: (displayFinal: Double?, volatile: Double?, body: Double?),
@@ -4680,12 +4617,12 @@ final class SrdSpeech: @unchecked Sendable {
     // 終わったら、次の発話のために新しい解析器を作る。silence と minSpeech は、候補にした時点の ChatdollKit の値。
     // ending は finish の中で解析器と module を解放するので、そのあとに作る新しい解析器と同時には持たない（手放した場合は、
     // 戻らない解析器を解放できないので、同時に持つ）。
-    // vadEnd は、VAD が返した発話区間の終わり（VAD で区切ったとき）。VAD が音声で無音を確認しているので、carry の判断をしない。
+    // vadEnd は、VAD が返した発話区間の終わり（VAD で区切ったとき）。VAD が音声で無音を確認しているので、ほかの声が続いている間のほかは、carry の判断をしない。
     // 語が 1 つも無い区間（咳、物音）では、渡し直す起点を、最後の語の終わりから vadEnd に替える。区間が終わったあとの
     // 音声を、終えた解析器にだけ渡して破棄しないため。
-    // mayCarry が false なら、確定させて続きの語が見つかっても carry しない。
+    // mayCarry が false なら、確定させて続きの語が見つかっても carry しない。user があれば、利用者の声とみなせる語が続いているときだけ carry する。
     private func finishTurn(_ ending: SpeechPipeline, target: Double, silence chatdollKitSilence: Double, compared threshold: Double, minSpeech: Double, generation started: Int,
-                            vadEnd: Double?, mayCarry: Bool) async {
+                            vadEnd: Double?, mayCarry: Bool, user: UserVoice?) async {
         let finishStarted = ProcessInfo.processInfo.systemUptime
         var failure: String?
         do {
@@ -4737,6 +4674,12 @@ final class SrdSpeech: @unchecked Sendable {
             maxGap = max(maxGap ?? gap, gap)
             if gap >= Self.longGapSeconds { longGaps += 1 }
         }
+        // 語の時刻が無い結果だけなら、利用者の語かを判断できないので、最後の語の終わりだけで決める。
+        let wordsContinue = if let user, !words.isEmpty {
+            words.contains { target - $0.upperBound - withheldSeconds(from: $0.upperBound, to: target) < threshold && isUserWord($0, user) }
+        } else {
+            silence < threshold
+        }
         // 発話の長さは、本文用の確定の最初の語の始まりから最後の語の終わりまで。ChatdollKit の RecordingSession が最短と比べる
         // 長さ（録音の始まりから止めるまでの長さから、最後の無音を引いたもの）に当たる。
         let speech = speechSeconds
@@ -4766,7 +4709,7 @@ final class SrdSpeech: @unchecked Sendable {
             case .end:
                 outcome = .failed
             }
-        } else if mayCarry, silence < threshold {
+        } else if mayCarry, wordsContinue {
             outcome = .carry
         } else if text.isEmpty {
             outcome = .empty
@@ -4787,6 +4730,21 @@ final class SrdSpeech: @unchecked Sendable {
             carriedTargets.append(target)
             boundary = target
             carriedAt = target
+            // VAD の区間は利用者の語の途中でも終わるので、最後の語のあとの音声を、区切って送る場合と同じく渡し直す。
+            if vadEnd != nil, let wordEnd = lastWordEnd {
+                carriedByVad = true
+                let head = retainedTail(after: wordEnd)
+                if let first = head.first {
+                    let start = timeline.seconds(first.startFrame)
+                    let oldWords = bodyWords.filter { $0.upperBound > start && $0.lowerBound < target }
+                    let oldChars = bodyPieces.filter { $0.end > start && $0.start < target }.reduce(0) { $0 + $1.chars }
+                    carried = (start, target, oldWords, oldChars, [], 0)
+                    boundary = start
+                }
+                retained = head
+                headCount = head.count
+                pending = head + pending
+            }
             // 発話は区切れていないので、vad の区間の終わりが carry より前でも、finishTurnByVad で区切れるようにする。
             lastFinishTarget = finishTargetBefore
             // 終えた解析器の volatile は、もう置き換わらないので、表示の確定側に移す（次の解析器の volatile で、
@@ -4797,7 +4755,7 @@ final class SrdSpeech: @unchecked Sendable {
                 displayFinalWordEnd = max(displayFinalWordEnd ?? end, end)
             }
             volatileWordEnd = nil
-            info += "。保持している音声 \(Self.seconds(retainedSeconds)) 秒（区切らないので、渡し直さない）"
+            info += "。保持している音声 \(Self.seconds(retainedSeconds)) 秒（\(vadEnd == nil ? "渡し直さない" : "渡し直す")）"
         case .failed, .empty, .short, .send:
             if outcome == .send {
                 lastTurnAt = target

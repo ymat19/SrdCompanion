@@ -43,9 +43,10 @@ PAST_BOILERPLATE = re.compile(r"おかえり。|さっきまで[^。]*。|(?:今
 RECENT_HOURS, RECENT_LIMIT, RECENT_CHARS = 48, 20, 60
 TALK_DAYS, TALK_SAMPLES, TALK_MIN_CHARS = 30, 5, 10
 # 話しかけ方への頼み。会話の話題の材料がこれだけのときに渡すと、LLM が話題にせず、何も話さない（2026-12-25 の再生で 1 件）。
-SELF_TALK_REQUEST = re.compile("話しかけ|そっとして|静かに|黙って")
+SELF_TALK_REQUEST = re.compile("話しかけ|そっとして|静かに|黙って|寝かせて|邪魔|声.?かけ")
 # 「豆知識はもういらない」「回数は元に戻して」のように、発言だけでは分からない頼みは、返事で分かる。relay は、頼みを登録するときに必ず
 # 「わかった。」か「わかりました。」（wishes.py の ACCEPTED）から話す。
+# お礼などで登録を保留するときの「うん。」「はい。」は、ほかの返事にも多いので含めない。そのときの発言は、上の語を含む。
 SELF_TALK_REPLY = re.compile(r"^\s*(?:わかった|わかりました)。|話しかけ|自分から|いつもどおり")
 STOCK_INTERVAL_SEC = 30 * 60
 # 話した文の語（漢字、カタカナ、英数字の並び）のうち、ニュースの行にもあるものがこの割合以上なら、同じ出来事を話したとみなす。2026-12-25 の
@@ -617,7 +618,10 @@ class Stock:
 
 
 def held_back(wishes: dict, past: Past, now: datetime) -> bool:
-    """利用者の頼みで、いまは話さないか。"""
+    """利用者の頼みか、Claude の利用上限で、いまは話さないか。"""
+    if wishes.get("limited"):
+        logger.info("proactive: Claude の利用上限に達しているので話さない")
+        return True
     interval = timedelta(minutes=wishes.get("interval_minutes", 0))
     if not wishes.get("quiet") and not (past.spoke_at and now - past.spoke_at < interval):
         return False

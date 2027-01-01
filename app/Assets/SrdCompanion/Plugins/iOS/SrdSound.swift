@@ -9,6 +9,8 @@ import SoundAnalysis
 // 返答の再生中の音声も渡し続ける。返答の終わりで作り直すと、窓がたまり直すまでの間、返答の直後の発話が判定されないため。
 // 返答の再生と重なる結果も出し、行に「返答の再生と重なる」を付ける（Item 36。返答を再生している間に割り込む条件に使えるかを、返答の声だけが鳴る
 // 間の値と、利用者が話した間の値を比べるため）。
+// speech が quietConfidence 未満で、返答の再生と重ならない結果は、1 件ずつではなく、quietInterval ごとに件数と最大値をまとめて出す。
+// 実機のログ（2026-12-22 から 12-27 の 114,415 行）で、obsSound の 97.8% が 0.05 未満だったため。
 // 行は soundModel（作った結果と既定値）、obsSound、obsSoundTime（約 1 秒ごとの推論と変換の時間、破棄した音声の秒と作り直した回数）、
 // soundError（失敗。このアプリの実行の間は判定を止める。音声認識には影響させない）。
 final class SrdSound: @unchecked Sendable {
@@ -181,6 +183,7 @@ final class SrdSound: @unchecked Sendable {
         let isStopped = stopped
         stateLock.unlock()
         guard !isStopped else {
+            observer?.flushQuiet()
             analyzer = nil
             observer = nil
             return
@@ -188,6 +191,9 @@ final class SrdSound: @unchecked Sendable {
         if let reset, let old = analyzer {
             // 窓に満たない音声の結果が出た場合も、観測側が、ほかの結果と同じ規則で扱う。
             old.completeAnalysis()
+            // SNAudioStreamAnalyzer は observer を弱参照で持ち、requestDidComplete が completeAnalysis の中で呼ばれるとは文書に無いので、
+            // 手放す前に、まとめている途中の結果をここで出す。
+            observer?.flushQuiet()
             analyzer = nil
             observer = nil
             stats.recreated += 1
@@ -273,6 +279,7 @@ final class SrdSound: @unchecked Sendable {
         let detail = ns.domain == "SrdSound" ? "（\(ns.localizedDescription)）" : ""
         report("soundError", "\(what) が失敗した: domain \(ns.domain) code \(ns.code)\(detail)。このアプリの実行の間は音の判定を止める（音声認識は続ける）")
         queue.async { [self] in
+            observer?.flushQuiet()
             analyzer = nil
             observer = nil
         }
@@ -301,6 +308,12 @@ final class SrdSoundObserver: NSObject, SNResultsObserving, @unchecked Sendable 
     private let lock = NSLock()
     private var replyRanges: [(start: Double, end: Double)] = []
     private var firstReported = false
+    // DeviceHealth.cs の SpeechConfidence と同じ値。これ以上の結果は、DeviceHealth が 1 件ずつ使う。DeviceHealth は行の小数点以下 3 桁の値で
+    // 比べるので、同じ桁に丸めてから比べる。
+    private static let quietConfidence = 0.1
+    private static let quietInterval = 10.0
+    // まとめている間の結果。時刻は、この解析器の時間軸の秒。
+    private var quiet: (count: Int, start: Double, end: Double, maxConfidence: Double)?
 
     fileprivate init(owner: SrdSound, originSeconds: Double) {
         self.owner = owner
@@ -329,12 +342,24 @@ final class SrdSoundObserver: NSObject, SNResultsObserving, @unchecked Sendable 
         if first {
             firstReported = true
         }
+        // speech 以外のラベルは読まない。
+        let confidence = result.classification(forIdentifier: "speech")?.confidence
+        var quietLine: String?
+        if !first, !overlapsReply, let confidence, (confidence * 1000).rounded() / 1000 < Self.quietConfidence {
+            let previous = quiet ?? (0, start, end, confidence)
+            quiet = (previous.count + 1, previous.start, end, max(previous.maxConfidence, confidence))
+            if end - previous.start >= Self.quietInterval { quietLine = takeQuiet() }
+            lock.unlock()
+            if let quietLine { owner?.emit("obsSound", quietLine) }
+            return
+        }
+        quietLine = takeQuiet()
         lock.unlock()
+        if let quietLine { owner?.emit("obsSound", quietLine) }
         if overlapsReply {
             owner?.countReplyResult()
         }
-        // speech 以外のラベルは読まない。
-        let speech = result.classification(forIdentifier: "speech").map { String(format: "%.3f", $0.confidence) } ?? "なし"
+        let speech = confidence.map { String(format: "%.3f", $0) } ?? "なし"
         var text = "区間 \(SrdSound.seconds(originSeconds + start))〜\(SrdSound.seconds(originSeconds + end)) 秒、speech \(speech)"
         if overlapsReply {
             text += "、返答の再生と重なる"
@@ -345,6 +370,22 @@ final class SrdSoundObserver: NSObject, SNResultsObserving, @unchecked Sendable 
                 + "解析器の原点 \(SrdSound.seconds(originSeconds)) 秒"
         }
         owner?.emit("obsSound", text)
+    }
+
+    // lock の中で呼ぶ。まとめた結果の行を作り、空に戻す。
+    private func takeQuiet() -> String? {
+        guard let current = quiet else { return nil }
+        quiet = nil
+        return "区間 \(SrdSound.seconds(originSeconds + current.start))〜\(SrdSound.seconds(originSeconds + current.end)) 秒、"
+            + "\(Self.quietConfidence) 未満の confidence の結果 \(current.count) 件、confidence の最大 \(String(format: "%.3f", current.maxConfidence))"
+    }
+
+    // まとめている途中の結果を出す。無ければ何もしない。
+    fileprivate func flushQuiet() {
+        lock.lock()
+        let line = takeQuiet()
+        lock.unlock()
+        if let line { owner?.emit("obsSound", line) }
     }
 
     func request(_ request: SNRequest, didFailWithError error: Error) {

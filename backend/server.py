@@ -16,7 +16,8 @@ from aiavatar.sts.llm.context_manager import SQLiteContextManager
 from aiavatar.sts.pipeline import STSPipeline
 from aiavatar.sts.session_state_manager import SessionState, SQLiteSessionStateManager
 from aiavatar.sts.stt.base import SpeechRecognizerDummy
-from aiavatar.sts.tts.openai import OpenAISpeechSynthesizer
+from aiavatar.sts.tts import SpeechSynthesizer, create_instant_synthesizer
+from aiavatar.sts.tts.converter import AudioConverter
 from aiavatar.sts.tts.router import SpeechSynthesizerRouter
 from aiavatar.sts.vad import SpeechDetectorDummy
 from fastapi import Depends, FastAPI, HTTPException
@@ -26,6 +27,7 @@ from proactive import JST, SELF_CONTAINED_RULE, SILENT, Proactive, describe_elap
 from sentry_setup import init_sentry
 
 ANIWAFFLE_URL = os.environ.get("ANIWAFFLE_URL", "https://jp.aniwaffle.com/v1")
+SAMPLE_RATE = 48000  # Aniwaffle に求め、アプリに返す音声のサンプリング周波数。
 VOICE_ID = "builtin_voice_062"  # Nagi。アプリが声を指定しないときの声。
 # アプリの設定で選べる声（Aniwaffle の内蔵の声。オーナーの求めで、女性の声だけ）。アプリは、選んだ声の ID を
 # /synthesize の style_info の "voice" に入れて送る。ここに無い ID は、VOICE_ID の声になる。
@@ -137,31 +139,57 @@ proactive = Proactive(DB_PATH, coming_reminders, current_wishes)
 logger = logging.getLogger("server")
 
 
-async def raise_on_4xx_5xx(response: httpx.Response) -> None:
-    response.raise_for_status()
+# Aniwaffle の realtime（要求を優先して処理する。料金は通常の生成と同じ）は、OpenAI 互換の /v1/audio/speech では指定できず、
+# /v1/tts で指定する。AIAvatarKit に Aniwaffle のクラスは無いので、任意の HTTP の API を呼ぶ create_instant_synthesizer で呼ぶ。
+# これは 2xx 以外の応答で例外を出すので、/synthesize は Aniwaffle のエラーの本文を音声として返さない（SRDCOMPANION-APP-A）。
+# 感情タグを付ける文は Waffle Mono、付けない文は Waffle Flash で合成する（2027-01-02 にオーナーが選んだ使い分け。計測は docs/backend.md の
+# 「Mono と Flash の使い分け」）。同じ長さの音声で、Flash は Mono の半分のクレジットを消費する。合成の速さは変わらない。
+MODEL_TAGGED = "waffle:0.1-preview"
+MODEL_UNTAGGED = "waffle:0.1-flash-preview"
 
 
-class AniwaffleSpeechSynthesizer(OpenAISpeechSynthesizer):
-    def __init__(self, **kwargs):
-        super().__init__(**kwargs)
-        # aiavatar 0.9.2 の OpenAISpeechSynthesizer.generate はステータスを見ずに本文を返し、/synthesize は Aniwaffle の
-        # エラーの JSON を 200 audio/wav で返してしまう（SRDCOMPANION-APP-A）。generate を上書きすると aiavatar の非公開の
-        # _build_request に頼ることになるので、httpx の Event Hooks の例（raise_on_4xx_5xx）で、合成用のクライアントだけを
-        # 2xx 以外で例外にする。aiavatar の set_config("timeout") は http_client を作り直す実装で、作り直せばこのフックは
-        # 消える（httpx 0.29.0 では作り直す前に AttributeError で止まる）。server.py は、それを呼ぶ admin のルーターを組み込んでいない。
-        self.http_client.event_hooks["response"] = [raise_on_4xx_5xx]
-
-    # Aniwaffle は speed と instructions を無視し、声色は input の中の感情タグで決まる。aiavatar の
-    # OpenAISpeechSynthesizer は style_info を受けても使わないので、VoicevoxSpeechSynthesizer が parse_style で
-    # 話者を替えるのと同じ形で、parse_style が返すタグで文を包む（Aniwaffle は閉じていないタグを 400 で断る）。
-    async def generate(self, text: str, style_info: dict = None, language: str = None) -> bytes:
-        tag = self.parse_style(style_info)
+def aniwaffle_synthesizer(voice: str) -> SpeechSynthesizer:
+    # Aniwaffle の声色は、文の中の感情タグで決まる。create_instant_synthesizer は style_info を request_maker に渡すだけなので、
+    # parse_style が返すタグで文を包む（Aniwaffle は閉じていないタグを 400 で断る）。
+    def make_request(text: str, style_info: dict | None, language: str | None) -> httpx.Request:
+        tag = synthesizer.parse_style(style_info)
         if tag:
             text = f"<{tag}>{text}</{tag}>"
-        # 会話の文は出さず、input の形だけを残す。文ごとに出るので、Sentry の LoggingIntegration の下限（INFO）より
-        # 下の DEBUG にして、エラーが無ければ Sentry に何も残さない、を保つ（logging.json で server だけ DEBUG まで出す）。
-        logger.debug("Aniwaffle input: %s", f"<{tag}>…</{tag}>" if tag else "untagged")
-        return await super().generate(text, style_info, language)
+        # 会話の文は出さず、text の形だけを残す。文ごとに出るので、Sentry の LoggingIntegration の下限（INFO）より
+        # 下の DEBUG にして、Sentry には残さない（logging.json で server だけ DEBUG まで出す）。
+        model = MODEL_TAGGED if tag else MODEL_UNTAGGED
+        logger.debug("Aniwaffle input: %s model=%s", f"<{tag}>…</{tag}>" if tag else "untagged", model)
+        return httpx.Request(
+            "POST",
+            f"{ANIWAFFLE_URL}/tts",
+            headers={"Authorization": f"Bearer {os.environ.get('ANIWAFFLE_API_KEY', '')}"},
+            json={
+                "text": text,
+                "voice_id": voice,
+                "model": model,
+                "output_format": f"pcm_{SAMPLE_RATE}",
+                "realtime": True,
+            },
+        )
+
+    converter = AudioConverter(input_sample_rate=SAMPLE_RATE)
+
+    # /v1/tts は WAV を返さない。アプリは WAV を受け取るので、PCM に WAV ヘッダーを付ける。
+    async def parse_response(response: httpx.Response) -> bytes:
+        # Aniwaffle にアカウント全体の利用量を返す API は無く（openapi.json 1.16.0）、/v1/tts の費用は応答のヘッダーでしか分からない。コンテナのログは
+        # デプロイで消えるので、INFO で Sentry に残し、消費の増加を後から集計できるようにする。会話の文は含めない。
+        # モデルで単価が違うので、要求のモデル名も含める。応答のヘッダーにモデル名は無い。
+        logger.info("Aniwaffle cost: usd=%s billed_ms=%s model=%s", response.headers.get("X-Cost-Usd"), response.headers.get("X-Billed-Audio-Ms"),
+                    json.loads(response.request.content)["model"])
+        return await converter.pcm_to_wave(response)
+
+    synthesizer = create_instant_synthesizer(
+        request_maker=make_request,
+        response_parser=parse_response,
+        style_mapper=FACE_TO_EMOTION_TAG,
+    )
+    return synthesizer
+
 
 checks = {"app_token": "ok", "aniwaffle": "checking", "sentry": init_sentry("api", propagate_to=[RELAY_URL])}
 app_token = os.environ.get("APP_TOKEN")
@@ -173,17 +201,7 @@ if not app_token:
 # AIAvatarKit の /synthesize の要求にも、合成のクラスにも、声の ID の欄が無い（声は合成のインスタンスごとに決まる）。
 # 声ごとにインスタンスを作り、AIAvatarKit の SpeechSynthesizerRouter に、要求ごとに選ばせる。
 tts = SpeechSynthesizerRouter(
-    {
-        voice: AniwaffleSpeechSynthesizer(
-            openai_api_key=os.environ.get("ANIWAFFLE_API_KEY", ""),
-            base_url=ANIWAFFLE_URL,
-            speaker=voice,
-            model="waffle:0.1-preview",
-            audio_format="wav",
-            style_mapper=FACE_TO_EMOTION_TAG,
-        )
-        for voice in VOICE_IDS
-    },
+    {voice: aniwaffle_synthesizer(voice) for voice in VOICE_IDS},
     default=VOICE_ID,
 )
 
@@ -206,6 +224,10 @@ llm = ChatGPTService(
 )
 
 
+# 合図の本文 → Claude が答えられないときの動作（relay の instead_of_claude）。本文は合図のたびに作るので、最後の 1 つだけを残す。
+fallbacks: dict[str, dict[str, str]] = {}
+
+
 @llm.edit_chat_completion_params
 def pass_context_id(params: dict, context_id: str, user_id: str) -> None:
     # relay は、会話を Claude Code のセッション（context_id と同じ ID）に保存し、次の要求で resume する。
@@ -213,7 +235,8 @@ def pass_context_id(params: dict, context_id: str, user_id: str) -> None:
     # 自発的な発話の要求は、relay が別のセッションで答える。
     content = params["messages"][-1].get("content") or ""
     text = content if isinstance(content, str) else "".join(part.get("text", "") for part in content)
-    params["metadata"] = {"context_id": context_id, **({"silent": "1"} if text == SILENT else {"aside": "1"} if proactive.owns(text) else {})}
+    params["metadata"] = {"context_id": context_id, **({"silent": "1"} if text == SILENT else {"aside": "1"} if proactive.owns(text) else {}),
+                          **fallbacks.get(text, {})}
 
 
 @llm.tool({
@@ -397,6 +420,34 @@ async def pomodoro_prompt(name: str, arguments: str) -> str:
     ) + truth_rule(POMODORO_DOING_LINES[name]) + ("" if asks else SELF_CONTAINED_RULE)
 
 
+async def fallback_of(signal: re.Match) -> tuple[str, str]:
+    """Claude が利用上限や障害で答えられないときに、合図の代わりに話す文と、その敬語の文。利用者が時刻や操作で頼んだことは、Claude が
+    止まっていても伝える。"""
+    _, pomodoro, reminder, _, todo_done, arguments = signal.groups()
+    params = {k: int(v) for k, v in re.findall(r"(\w+)=(\d+)\b", arguments)}
+    if reminder:
+        try:
+            async with httpx.AsyncClient(timeout=3) as client:
+                found = await client.get(f"{RELAY_URL}/reminders/{params.get('id', '')}")
+            found.raise_for_status()
+        except httpx.HTTPError:
+            return "", ""
+        due = datetime.fromtimestamp(params.get("due", 0), JST)
+        when = f"{due.hour}時{f'{due.minute}分' if due.minute else ''}の" if params.get("repeat") or params.get("late", 0) >= REMINDER_LATE_SECONDS else ""
+        text = found.json()["text"]
+        return f"{when}お知らせだよ。「{text}」。", f"{when}お知らせです。「{text}」。"
+    if todo_done:
+        return "お疲れさま。", "お疲れさまでした。"
+    focus, rest = params.get("focus", 25), params.get("rest", 5)
+    return {
+        "pomodoro_start": (f"集中を始めるね。{focus}分、がんばろう。", f"集中を始めます。{focus}分、がんばりましょう。"),
+        "pomodoro_focus": ("休憩はおしまい。集中の時間だよ。", "休憩はおしまいです。集中の時間ですよ。"),
+        "pomodoro_break": (f"お疲れさま。{rest}分、休憩しよう。", f"お疲れさまでした。{rest}分、休憩しましょう。"),
+        "pomodoro_long_break": ("お疲れさま。長めに休憩しよう。", "お疲れさまでした。長めに休憩しましょう。"),
+        "pomodoro_stop": ("お疲れさま。", "お疲れさまでした。"),
+    }.get(pomodoro, ("", ""))
+
+
 async def signal_prompt(signal: re.Match, user_id: str) -> str:
     kind, pomodoro, reminder, touch, todo_done, arguments = signal.groups()
     if pomodoro:
@@ -429,6 +480,12 @@ async def replace_proactive_signal(request) -> None:
         # （ポモドーロ、リマインダー、項目を終えた）は、どれも話す。自発的な発話とタッチへの反応だけなら、最後のものだけを話す。
         told = [s for s in signals if s.group(2) or s.group(3) or s.group(5)]
         request.text = "\n\n".join([await signal_prompt(s, request.user_id) for s in told or signals[-1:]])
+        fallbacks.clear()
+        plain, polite = ("".join(texts) for texts in zip(*[await fallback_of(s) for s in told], strict=True)) if told else ("", "")
+        if plain:
+            fallbacks[request.text] = {"fallback": plain, "fallback_polite": polite}
+        elif signals[-1].group(1) == "_startup":
+            fallbacks[request.text] = {"limit_notice": "1"}  # アプリを開いた利用者に、返事ができないことと、いつ戻るかを伝える。
         return
     # 合図以外は利用者の要求。合図の直後（merge_request_threshold の 3.0 秒以内）に利用者が話すと、前の要求の文と
     # つながって合図が残るので、除いて利用者の発話だけを渡す。

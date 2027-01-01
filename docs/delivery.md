@@ -219,6 +219,8 @@ sequenceDiagram
 
 ホストは、Proxmox 上の LXC（Debian 13、nesting 有効、2 コア、2GB）である。ローカルマシンから [deploy/host/create.sh](../deploy/host/create.sh) を `create.sh <Proxmox の ssh 先> <VMID> <ホスト名>` と実行すると作成できる。VMID が既に存在する場合は、作成をスキップし、スクリプトの配置と setup.sh の実行だけをやり直す。そのため、deploy/host/ のスクリプトを変更したときも、同じように実行する。Docker は、Debian のパッケージではなく、Docker 公式の apt リポジトリから、setup.sh に書いたバージョンでインストールする。Debian 13 の docker-compose（2.26）は、env_file の format: raw（Compose 2.30 から）に対応していないためである。format: raw は、シークレットのファイルを展開せずに渡すための指定である。ホスト名は avahi で LAN 内に広告され、iPhone の Safari から `/health` を開ける。ホストに置くものは、次の表のとおりである。
 
+deploy.sh は、取得の前に、2 回続けて pause だったコンテナを再開する（[backend.md](backend.md) の「固まった relay と api は、起動し直す」）。
+
 | 置き場所 | 置いているもの | 権限 |
 |---|---|---|
 | /etc/srdcompanion/age-key.txt | setup.sh がホストの中で生成した age のプライベートキー。ローカルマシンや GitHub には置かない。Proxmox の vzdump のバックアップ（Proxmox の local）には含まれる（下の「ホストのバックアップ」） | root だけが読める |

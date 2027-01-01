@@ -134,10 +134,8 @@ final class AnalyzerTimeline {
 // 全体の時間軸（AnalyzerTimeline）の位置を originFrame に持ち、渡すときは引き、結果の時刻には足して、全体の時間軸に直す。区切りのほかで結果の列が終わるか失敗したら、onEnded で知らせ、SrdSpeech が
 // 新しく作る（文書の SpeechAnalyzer「Respond to errors」: … create a new analyzer to continue working）。
 final class SpeechPipeline: @unchecked Sendable {
-    // 状態の知らせ（種類, 文字）。種類は model、error、obsVolatile（観測。volatileRange の変化）。
+    // 状態の知らせ（種類, 文字）。種類は model、error。
     private let report: @Sendable (String, String) -> Void
-    // 約 10 件 / 秒の obsVolatile を、1 秒ごとの 1 件にまとめる。
-    private let volatileSummary = VolatileSummary()
     private var input: AsyncStream<AnalyzerInput>.Continuation?
     private var analyzer: SpeechAnalyzer?
     private var progressObservation: NSKeyValueObservation?
@@ -175,7 +173,7 @@ final class SpeechPipeline: @unchecked Sendable {
     private static let startStepNames = [
         "SpeechPipeline.start の最初の処理", "SpeechTranscriber.supportedLocale(equivalentTo:)", "AssetInventory.assetInstallationRequest(supporting:)",
         "AssetInventory のモデルのダウンロード（downloadAndInstall()）", "SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith:)",
-        "SpeechAnalyzer.prepareToAnalyze(in:)", "SpeechAnalyzer.setVolatileRangeChangedHandler(_:)", "SpeechAnalyzer.start(inputSequence:)",
+        "SpeechAnalyzer.prepareToAnalyze(in:)", "SpeechAnalyzer.start(inputSequence:)",
     ]
     private static let downloadStep = 3
     // モデルのダウンロードの進み具合。ダウンロードしている間だけ入れる。
@@ -287,16 +285,9 @@ final class SpeechPipeline: @unchecked Sendable {
         startStep.store(5, ordering: .relaxed)
         try await analyzer.prepareToAnalyze(in: format)
 
-        // 観測（Item 46）。volatileRange の変化をログに出すだけで、判定には使わない。文書の
-        // setVolatileRangeChangedHandler(_:): changedStart は「prior results have been finalized」、changedEnd は
-        // 「analysis of that time has started」。
-        startStep.store(6, ordering: .relaxed)
-        await analyzer.setVolatileRangeChangedHandler { [weak self, report] _, changedStart, changedEnd in
-            self?.volatileSummary.add(changedStart: changedStart, changedEnd: changedEnd, report: report)
-        }
         displayTask = consume(display.results, name: "表示用") { [weak self] in self?.onDisplay?($0) }
         bodyTask = consume(body.results, name: "本文用") { [weak self] in self?.onBody?($0) }
-        startStep.store(7, ordering: .relaxed)
+        startStep.store(6, ordering: .relaxed)
         try await analyzer.start(inputSequence: sequence)
     }
 
@@ -467,37 +458,4 @@ final class SpeechPipeline: @unchecked Sendable {
 struct PipelineError: Error, CustomStringConvertible {
     let description: String
     init(_ description: String) { self.description = description }
-}
-
-
-// setVolatileRangeChangedHandler は 1 秒に約 10 回呼ばれ、Sentry のログの 66% を占めていた。1 秒ごとに、呼ばれた回数と、
-// changedStart、changedEnd（どちらも Bool）が true だった回数を 1 件で出す。ハンドラーは解析のスレッドから呼ばれるので、
-// NSLock で守る。
-final class VolatileSummary: @unchecked Sendable {
-    private let lock = NSLock()
-    private var count = 0
-    private var startTrue = 0
-    private var endTrue = 0
-    private var since: TimeInterval?
-
-    func add(changedStart: Bool, changedEnd: Bool, report: @Sendable (String, String) -> Void) {
-        lock.lock()
-        let now = ProcessInfo.processInfo.systemUptime
-        count += 1
-        if changedStart { startTrue += 1 }
-        if changedEnd { endTrue += 1 }
-        let first = since ?? now
-        since = first
-        guard now - first >= 1 else {
-            lock.unlock()
-            return
-        }
-        let line = "volatileRange の変化 \(count) 回、changedStart が true だった回数 \(startTrue)、changedEnd が true だった回数 \(endTrue)"
-        count = 0
-        startTrue = 0
-        endTrue = 0
-        since = nil
-        lock.unlock()
-        report("obsVolatile", line)
-    }
 }
