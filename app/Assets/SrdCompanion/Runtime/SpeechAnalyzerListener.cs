@@ -148,6 +148,8 @@ namespace SrdCompanion
         bool feedingReply;
         // VAD が発話区間に入った位置（Swift の時間軸の秒）。区間の外では null。
         double? vadStartPosition;
+        // 利用者が話し終え、テレビなどほかの声だけで発話区間が続いている。
+        bool othersVoice;
         // 最後に受け取った出来事の、Swift の時間軸の位置。
         double latestPosition;
         float latestPositionAt;
@@ -248,8 +250,8 @@ namespace SrdCompanion
         // 割り込みを保留して返答を一時停止している間も含む。
         public bool AudioOutputPaused => audioOutputStopped || holdingReply;
 
-        // VAD が発話区間の中にある。
-        public bool UserSpeaking => vadStartPosition != null;
+        // VAD が発話区間の中にあり、ほかの声だけの区間ではない。
+        public bool UserSpeaking => vadStartPosition != null && !othersVoice;
         // いまの発話が、返答か一言の再生か、そのエコーと重なる。turn の NativeEventReceived の時点では、その turn の値である。
         public bool UtteranceNearReply => utteranceNearReply || replyPlaying || InEchoTail || NearInterjection;
         // AEC が適応し、鳴らした音声のエコーを消せる。
@@ -870,8 +872,13 @@ namespace SrdCompanion
                         // Swift が SrdSpeech_SetReplyPlaying(1) を受けた時点の、時間軸の位置。いま鳴る文の再生の開始とみなす。
                         if (playingSentence != null && playingSentence.PlayStart == null) playingSentence.PlayStart = e.position;
                         break;
+                    case "othersVoice":
+                        // vadStartPosition を null にしないのは、割り込みの判定（CheckVadBargeIn）が、この区間の長さを使うため。
+                        othersVoice = e.text == "start";
+                        break;
                     case "vadEnd":
                         vadStartPosition = null;
+                        othersVoice = false;
                         break;
                     case "interjectionUser":
                         interjections.Stop();
