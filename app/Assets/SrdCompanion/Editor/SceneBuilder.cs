@@ -2361,7 +2361,8 @@ namespace SrdCompanion.Editor
 
             var clock = Group("Clock", root.transform, Vector3.zero);
             // 頭へ向けて回すので（ElfInfo.FaceClock）、日付と時刻を、両方の中ほどを原点にして 1 つにまとめる。
-            var dateTime = Group("DateTime", clock, new Vector3(-0.265f, -0.1f, 0f));
+            // 左の余白は、頭を右へ 25 cm 動かしても、日付の左端がパネルの端で切れない大きさにする。
+            var dateTime = Group("DateTime", clock, new Vector3(-0.24f, -0.1f, 0f));
             var date = Label("Date", dateTime, new Vector3(-0.185f, 0.065f, 0f), 0.05f, TextAlignmentOptions.Left, new Vector2(0.5f, 0.07f), shadowed);
             var time = Label("Time", dateTime, new Vector3(-0.19f, -0.025f, 0f), 0.15f, TextAlignmentOptions.Left, new Vector2(0.5f, 0.2f), shadowed);
             var timer = Group("Timer", clock, new Vector3(0.32f, -0.135f, 0f));

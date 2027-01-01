@@ -7,17 +7,14 @@ using UnityEngine;
 namespace SrdCompanion
 {
     // ELF-MN1 の中に立体で置く、時計、ポモドーロのタイマー、字幕。端末の画面には、CompanionScreen の UI があるので出さない。
-    // 配置は Chill with You（左上に日付と時刻、右上に円形のタイマー、下に字幕）、日時とタイマーをアバターを囲む弧の上に置くのは CHARA³ CLOCK
-    // （note.com/yorimiya/n/n5d0bd50064a0）、字幕の暗い半透明の地は、Fenestra と端末の画面の字幕に倣う。
+    // 配置は Chill with You（左上に日付と時刻、右上に円形のタイマー、下に字幕）、字幕の暗い半透明の地は、Fenestra と端末の画面の字幕に倣う。
     // アバターではなくパネルに対して置く。アクティビティが替わっても、いつも同じ場所で読めるようにするためである。
     // 座標の単位は、パネルの幅を 1 とする。
     public sealed class ElfInfo : MonoBehaviour
     {
         const string ClockKey = "SrdCompanion.ElfClock";
         const string CaptionKey = "SrdCompanion.ElfCaption";
-        // 時計の弧の半径。
-        const float ArcRadius = 0.62f;
-        // 時計の弧の上端と、字幕の中ほどの高さ（パネルの下の辺が 0、上の辺が 1）。
+        // 時計の上端と、字幕の中ほどの高さ（パネルの下の辺が 0、上の辺が 1）。
         const float ClockTop = 0.975f;
         const float CaptionHeight = 0.105f;
         // 壁と、壁に掛けた物から離す長さ（世界の m）。
@@ -96,8 +93,6 @@ namespace SrdCompanion
 
         void Awake()
         {
-            dateTimeRoot.localPosition = OnArc(dateTimeRoot.localPosition);
-            timerRoot.transform.localPosition = OnArc(timerRoot.transform.localPosition);
             timerDisc.mesh = Ring(0f, RingOuter, 1f, new Color(0f, 0f, 0f, 0.5f));
             timerTrack.mesh = Ring(RingInner, RingOuter, 1f, new Color(1f, 1f, 1f, 0.25f));
             timerRing.mesh = new Mesh();
@@ -336,17 +331,15 @@ namespace SrdCompanion
             captionRoot.localScale = new Vector3(Vector3.Distance(left, right), up.magnitude / (2f * Half * panelHeight), 1f);
         }
 
-        // 日時とタイマーを、頭の位置へ向ける。弧に沿わせて曲げると、端の文字ほど斜めになって横に縮み、縮み方が左右の目でも違うので、
-        // 日時は歪み、タイマーの円は細長い楕円に見える。どちらも中心は弧の上から動かさない。
+        // 日時とタイマーを、頭の位置へ向ける。アバターを囲む弧（CHARA³ CLOCK。note.com/yorimiya/n/n5d0bd50064a0）に沿わせて曲げると、
+        // 端の文字ほど横に縮み、縮み方が左右の目でも違うので、歪んで見えた。曲げずに弧の上に置くだけでも、パネルの面より手前に出るので、
+        // 頭を横へ動かすと大きくずれ、パネルの端で切れる。そのため、中心はパネルの面に置く（Place）。
         public void FaceClock(Vector3 viewer)
         {
             void Face(Transform part) => part.rotation = Quaternion.LookRotation(part.position - viewer, clockRoot.up);
             Face(dateTimeRoot);
             Face(timerRoot.transform);
         }
-
-        // 時計の面の点を、アバターを囲む弧の上へ移す。
-        static Vector3 OnArc(Vector3 p) => new Vector3(ArcRadius * Mathf.Sin(p.x / ArcRadius), p.y, p.z - ArcRadius * (1f - Mathf.Cos(p.x / ArcRadius)));
 
         // 12 時から時計回りに share だけ進んだ輪。UI の Image（Filled）は Canvas が要り、SrdFrontView が描く物を選ぶ Renderer にならないので使わない。
         static Mesh Ring(float inner, float outer, float share, Color color)
