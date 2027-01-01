@@ -20,7 +20,7 @@ stateDiagram-v2
 | 検出したとき | 直前の 1.7 秒（ウェイクワード約 1.2 秒 + その前の 0.5 秒）から、SpeechAnalyzer に渡す。「イメリス、明日の天気は？」と続けて話せる。ウェイクワードだけを言ったときも、その文に返答する | SrdSpeech.swift の wake |
 | 返答の再生中 | 待機中に検出したら、返答を止めて聞き取る | SpeechAnalyzerListener.cs の OnWake |
 | 会話の継続 | ChatdollKit の AIAvatar の Mode が Conversation の間（返答のあと 10 秒。conversationTimeout の既定値）は、もう一度呼ばなくてよい。時間切れの直前に話し始めた発話は、最後まで聞き取る | SpeechAnalyzerListener.cs の WatchWakeWord |
-| アプリから話す発話 | 自発的な発話とリマインダーは、待機中も行うが、待機を解除しない。返事をするには、ウェイクワードを言う。利用者が話している間は、待機中も、自発的な発話を始めない。リマインダーは、話している間でも始める | SpeechAnalyzerListener.cs の WatchWakeWord、ProactiveSpeech.cs の Update |
+| アプリから話す発話 | 自発的な発話とリマインダーは、待機中も行うが、待機を解除しない。返事をするには、ウェイクワードを言う。利用者が話している間は、待機中も、自発的な発話を始めない。リマインダーは、話し終わるまで、最長 30 秒待ってから始める | SpeechAnalyzerListener.cs の WatchWakeWord、ProactiveSpeech.cs の Update、ReminderClock.cs の HoldForUser |
 | 合図 | アバターがうなずき、状態の文字が「「イメリス」と呼んでください」から「聞いています…」に変わり、待機中は隠していた波形を出す。音は鳴らさない | ListeningReactions.cs、CompanionScreen.cs |
 | ミュート | ミュート中は、ウェイクワードも検出しない | SrdSpeech.swift の setListening |
 | 検出器が動かないとき | モデルの読み込みか推論に失敗したら、いつも聞き取るモードに戻し、利用者に知らせる。次の起動で、もう一度読み込む | SpeechAnalyzerListener.cs の wakeFailed |
