@@ -632,10 +632,12 @@ if compose logs --no-color api relay | grep Traceback > /dev/null; then
   status=1
   echo "失敗  ログに例外がある"
 fi
-if ! compose logs --no-color api | grep "Aniwaffle cost: usd=0.000462 billed_ms=4160" > /dev/null; then
-  status=1
-  echo "失敗  音声合成の費用がログに出ない"
-fi
+for model in waffle:0.1-preview waffle:0.1-flash-preview; do
+  if ! compose logs --no-color api | grep "Aniwaffle cost: usd=0.000462 billed_ms=4160 model=$model\$" > /dev/null; then
+    status=1
+    echo "失敗  $model の音声合成の費用がログに出ない"
+  fi
+done
 if [ $status = 0 ]; then
   echo "イメージの確認は、すべて通った"
 else
