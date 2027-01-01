@@ -230,8 +230,10 @@ def meant(text: str, after: datetime, now: datetime) -> datetime:
     return at
 
 
+# 日付が変わるころまで起きているか、いまから休むことだと分かる言葉。「明日は休みだから夜更かしする。2 時から 6 時まで」は、用事の日の昼ではなく、夜中のことである。
+SAID_UP_LATE = re.compile("(?<!昼)寝|眠|夜更かし|夜ふかし|夜通し|徹夜|今夜|今晩|(?:もう|そろそろ)休[むみ]|(?:ベッド|布団|ふとん)に(?:入|はい|行|い)")
 # 朝早くか夜中のことだと分かる言葉。「昼寝」は除く。
-SAID_EARLY = re.compile("起き|起こ|(?<!昼)寝|眠|朝|午前|夜中|深夜|未明|明け方|早[いく番出]|始発|日の出")
+SAID_EARLY = re.compile(f"起き|起こ|朝|午前|夜中|深夜|未明|明け方|早[いく番出]|始発|日の出|{SAID_UP_LATE.pattern}")
 
 
 def by_day(heard: str, now: datetime) -> bool:
@@ -252,7 +254,8 @@ def coming(quiet_from: str, quiet_until: str | None, now: datetime) -> datetime 
     start = meant(quiet_from, now, now)
     # 18 時に「明日は会議だから、1 時から 3 時まで」と頼まれた Claude は、次に来る 01:00 から 03:00 までと書くことがあるので、始まりの 1〜5 時は、昼とみなす。
     # 「明日の 5 時に起きるの。8 時まで」の 05:00 から 08:00 までは、昼とみなすと、始まりが終わりを追い越す。
-    if exact and ends and now < exact < ends < start and ends.hour > 5 and not by_day(normalized(said), now):
+    heard = normalized(said)
+    if exact and ends and now < exact < ends < start and (ends.hour > 5 and not by_day(heard, now) or SAID_UP_LATE.search(heard)):
         return exact
     day, part, hour, _ = spoken(quiet_from)
     # 「1 時から 3 時まで会議だから」を 13 時半に聞くと、次に来る 1 時は、夜中の 1 時である。1 つ前の 1 時から数えて、まだ終わっていなければ、
