@@ -27,7 +27,7 @@ namespace SrdCompanion
         // 踊る間の視点の向きと、家具を最後に薄くしたときの向き。
         Vector3 view, occludedView;
         bool rising;
-        const float SameViewDegrees = 10f;
+        const float SameViewDegrees = 3f;
 
         // 出し入れの間、アバターより先に描くか（RoomFaces.SetBedPresence）。カメラを遮るときは、アバターの手前に重ねるので使わない。
         bool beforeAvatar;
@@ -38,7 +38,7 @@ namespace SrdCompanion
         public bool Translucent => shown < 1f;
         // 元の材質のまま薄くする間の、描く画素の割合（StageDither.cginc）。
         public float Kept { get; private set; } = 1f;
-        // 舞台が消えたあとも、画素を間引いているか。壁に掛けた物は、不透明度が 0 か 1 で止まるので、舞台が消えるときに途中の値でも、着くまで間引く。
+        // 舞台が消えたあとも、画素を間引いているか。消えるときに不透明度が途中の値なら、材質を替えると急に変わるので、0 か 1 に着くまで間引く。
         public bool Settling { get; private set; }
         public Bounds Bounds => target.bounds;
 
@@ -67,8 +67,11 @@ namespace SrdCompanion
         // 半透明の間だけ、舞台が現れるにつれて薄くする。
         public void SetStageLevel(float value, Vector3 viewDirection, bool inBedroom)
         {
+            // 向きは踊る間だけ分かる。視点を回した直後で、元の濃さへ戻る途中に踊り始めたら、遮る向きは分からないので、いまの向きではないことにする。
+            if (stageLevel <= 0f && value > 0f && rising) occludedView = -viewDirection;
             (stageLevel, view) = (Mathf.Clamp01(value), viewDirection);
-            Settling = inBedroom && (Settling || stageLevel > 0f);
+            // 途中で ELF-MN1 をつなぐか外すと、映らなくなった部屋の不透明度は、途中の値で止まる。
+            Settling = inBedroom && target.gameObject.activeInHierarchy && (Settling || stageLevel > 0f);
             Show();
             if (stageLevel <= 0f && !(solid && Kept < 1f)) Settling = false;
         }
@@ -83,10 +86,12 @@ namespace SrdCompanion
             // 元の濃さへ戻る途中は、もう遮っていないので、向きを覚えない。
             if (a < 1f && !rising) occludedView = view;
             // 描いていない間に元の材質へ戻すのは、半透明の材質で再び現れると、影を受けず、ランプの光で白く見えるためである。
-            if (stageLevel <= 0f) solid = a >= 1f || (Settling && isWall && solid && a > 0f);
+            if (stageLevel <= 0f) solid = a >= 1f || (Settling && solid && a > 0f);
             // 壁に掛けた物の不透明度は、視点だけで決まるので、踊りの間に元の材質へ戻してよい。
             else if (a <= 0f || (isWall && stageLevel >= 1f)) solid = true;
             else if (stageLevel >= 1f) solid = a >= 1f && (solid || Vector3.Angle(view, occludedView) > SameViewDegrees);
+            // 舞台が現れるか消える間に視点を回して、遮らなくなったら、家具がまだ薄いうちに元の材質へ戻す。濃くなってから戻すと、影が急に現れる。
+            else if (rising && Vector3.Angle(view, occludedView) > SameViewDegrees) solid = true;
             Kept = solid ? a : 1f;
             if (!solid) a *= 1f - stageLevel;
             else if (a > 0f) a = 1f;
