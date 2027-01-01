@@ -513,7 +513,7 @@ class WithoutMarkup:
         text, self.opening = self.opening_rule.sub(r"\1", self.opening), None
         if self.opening_rule is ACCEPTED_STEPS and not CONTROL_TAG.sub("", text).strip():
             # 手順の文と「わかった。」が続くことがあるので、除いた文の次の文も見る。
-            self.opening = text
+            self.opening = text.rstrip()
             return ""
         return text
 

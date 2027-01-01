@@ -963,6 +963,11 @@ def day_reason(heard: str) -> str | None:
     return then[1] if then and asks_quiet(heard) and re.fullmatch(r"[、。\s]*", heard[:then.start()]) and re.match(r"[、。\s]*\d[^。]*まで[^。、]*[。！!\s]*\Z", heard[then.end():]) else None
 
 
+# 「明日は寝かしつけのあと会議だからおやすみ。3 時から 6 時まで静かにして」だけの発言。両方の期間を添えると、6 件中 1 件を昼に登録し、「わかった。」のあとに
+# 4〜8 秒の間が空いた（2027-01-02 の再生）。
+SAID_THEN_SLEEPS = re.compile(r"[、。\s]*(?![^。]*昼寝)[^。、！!？?]*(?:から|ので)[、\s]*(?:もう|先に)?おやすみ(?:なさい)?[。、！!\s]*\d[^。]*まで[^。、]*[。！!\s]*")
+
+
 def either_note(now: datetime) -> str:
     if not (spans := either_span(now)):
         return ""
@@ -970,6 +975,10 @@ def either_note(now: datetime) -> str:
         # 両方の期間を添えると、どちらの間かを考えて、話し始めまで 3〜5 秒かかった。用事の間だと書き足しても、2.5 秒までしか縮まらない（2027-01-01 の再生）。
         start, until, *_ = spans
         return (f"いまは {now:%H:%M}。この頼みは、「{reason}」の間のことなので、{read(start, now)} から {read(until, now)} まで。"
+                f"quiet_from には {start.strftime(FORMAT)}、quiet_until には {until.strftime(FORMAT)} と書く。迷わず、すぐに登録する。")
+    if asks_quiet(heard_plainly()) and SAID_THEN_SLEEPS.fullmatch(heard_plainly()):
+        *_, start, until = spans
+        return (f"いまは {now:%H:%M}。この頼みは、いまから寝る間のことなので、{read(start, now)} から {read(until, now)} まで。"
                 f"quiet_from には {start.strftime(FORMAT)}、quiet_until には {until.strftime(FORMAT)} と書く。迷わず、すぐに登録する。")
     day, night = [f"{read(start, now)} から {read(until, now)} まで（quiet_from は {start.strftime(FORMAT)}、quiet_until は {until.strftime(FORMAT)}）"
                   for start, until in (spans[:2], spans[2:])]
