@@ -37,6 +37,8 @@ namespace SrdCompanion
         public bool Translucent => shown < 1f;
         // 元の材質のまま薄くする間の、描く画素の割合（StageDither.cginc）。
         public float Kept { get; private set; } = 1f;
+        // 舞台が消えたあとも、画素を間引いているか。壁に掛けた物は、不透明度が 0 か 1 で止まるので、舞台が消えるときに途中の値でも、着くまで間引く。
+        public bool Settling { get; private set; }
         public Bounds Bounds => target.bounds;
 
         public void Setup(Renderer renderer, Material[] original, Material[] fade, bool wall)
@@ -61,10 +63,12 @@ namespace SrdCompanion
 
         // 踊る間の舞台の不透明度（DanceStage）。舞台は、元の材質の家具には上から重なる（StageCover.shader）が、半透明に替えた家具は舞台のあとに描くので、
         // 半透明の間だけ、舞台が現れるにつれて薄くする。
-        public void SetStageLevel(float value, Vector3 viewDirection)
+        public void SetStageLevel(float value, Vector3 viewDirection, bool inBedroom)
         {
             (stageLevel, view) = (Mathf.Clamp01(value), viewDirection);
+            Settling = inBedroom && (Settling || stageLevel > 0f);
             Show();
+            if (stageLevel <= 0f && !(solid && Kept < 1f)) Settling = false;
         }
 
         // 1 で元の（不透明の）材質。1 より小さいとき、Fade モードの複製に替えて、色の不透明度を a にする。0 で描かない。
@@ -75,7 +79,9 @@ namespace SrdCompanion
             // 家具がアバターを遮る視点でも、踊って動いている間は、遮らなくなって不透明度が 1 に戻る。踊り終えると、また薄くなるので、視点が変わるまで、
             // 半透明の材質で消える。
             if (a < 1f) occludedView = view;
-            if (stageLevel <= 0f) solid = a >= 1f;
+            // 描いていない間に元の材質へ戻すのは、半透明の材質で再び現れると、影を受けず、ランプの光で白く見えるためである。
+            if (stageLevel <= 0f) solid = a >= 1f || (Settling && isWall && solid && a > 0f);
+            else if (a <= 0f) solid = true;
             else if (stageLevel >= 1f) solid = a >= 1f && (solid || Vector3.Angle(view, occludedView) > SameViewDegrees);
             Kept = solid ? a : 1f;
             if (!solid) a *= 1f - stageLevel;

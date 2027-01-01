@@ -110,7 +110,7 @@ namespace SrdCompanion
             foreach (var renderer in covered)
             {
                 renderer.forceRenderingOff = level >= 1f;
-                if (renderer.TryGetComponent<CabinFade>(out var fade)) fade.SetStageLevel(level, view);
+                if (renderer.TryGetComponent<CabinFade>(out var fade)) fade.SetStageLevel(level, view, roomChange.InBedroom);
                 // 半透明に替えた家具は、CabinFade が薄くする。
                 SetKept(renderer, fade == null ? kept : fade.Translucent ? 1f : kept * fade.Kept);
             }
@@ -188,7 +188,7 @@ namespace SrdCompanion
             var phase = Time.time / SwaySeconds * 2f * Mathf.PI;
             for (var i = 0; i < beams.Length; i++)
                 beams[i].localRotation = Quaternion.AngleAxis(Mathf.Sin(phase + i * 1.3f) * SwayDegrees, Vector3.forward) * beamRotations[i];
-            if (!on && level <= 0f && confetti.particleCount == 0) parts.SetActive(false);
+            if (!on && level <= 0f && confetti.particleCount == 0 && !System.Array.Exists(covered, r => r.TryGetComponent<CabinFade>(out var fade) && fade.Settling)) parts.SetActive(false);
         }
     }
 }
