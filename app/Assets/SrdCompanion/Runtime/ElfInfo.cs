@@ -28,7 +28,7 @@ namespace SrdCompanion
         // 声の無い文（エラーと、声を作れなかった返答）を出す時間。日本の映画の字幕の目安の、1 秒に 4 文字。
         const float SilentCharactersPerSecond = 4f;
         const float PillMarginX = 0.035f, PillMarginY = 0.02f;
-        const float TodoMarginX = 0.018f, TodoMarginY = 0.013f;
+        const float TodoMarginX = 0.014f, TodoMarginY = 0.013f;
         static readonly Color PillColor = new Color(0f, 0f, 0f, 0.6f);
         // 利用者の発話は、字幕の色で話者を分ける。
         static readonly Color UserColor = new Color(0.72f, 0.88f, 1f);

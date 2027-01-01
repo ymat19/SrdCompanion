@@ -2409,8 +2409,8 @@ namespace SrdCompanion.Editor
             var left = Label("Left", timer, Vector3.zero, 0.072f, TextAlignmentOptions.Center, new Vector2(0.24f, 0.09f), font.material);
             var phase = Label("Phase", timer, new Vector3(0f, -0.062f, 0f), 0.036f, TextAlignmentOptions.Center, new Vector2(0.2f, 0.05f), font.material);
             // 取り組む項目の名前。2 行にすると、仕事をするアバターの髪に重なるので、1 行に収まらない名前は末尾を省く。
-            // 円の中心より右へずらして、髪に重なる量を減らす。これより右へ広げると、頭を横へ動かしたときに、地の右端がパネルの端で切れる。
-            var todo = Label("Todo", timer, new Vector3(0.021f, -0.225f, 0f), 0.036f, TextAlignmentOptions.Top, new Vector2(0.217f, 0.12f), font.material);
+            // 左へ広げると、左下から見たときに、立ち姿のアバターの目に重なる。右へ広げると、頭を横へ動かしたときに、地の右端がパネルの端で切れる。幅は全角 5 字分。
+            var todo = Label("Todo", timer, new Vector3(0.042f, -0.225f, 0f), 0.036f, TextAlignmentOptions.Top, new Vector2(0.182f, 0.12f), font.material);
             (todo.overflowMode, todo.textWrappingMode) = (TextOverflowModes.Ellipsis, TextWrappingModes.NoWrap);
             timer.gameObject.SetActive(false);
 
