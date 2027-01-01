@@ -617,7 +617,10 @@ class Stock:
 
 
 def held_back(wishes: dict, past: Past, now: datetime) -> bool:
-    """利用者の頼みで、いまは話さないか。"""
+    """利用者の頼みか、Claude の利用上限で、いまは話さないか。"""
+    if wishes.get("limited"):
+        logger.info("proactive: Claude の利用上限に達しているので話さない")
+        return True
     interval = timedelta(minutes=wishes.get("interval_minutes", 0))
     if not wishes.get("quiet") and not (past.spoke_at and now - past.spoke_at < interval):
         return False

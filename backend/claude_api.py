@@ -8,6 +8,7 @@ CLAUDE_STREAM_FIRST_BYTE_TIMEOUT_MS）は、元の要求を捨てて送り直す
 使わないときと同じ量になる。PyPI には、応答を流しながら 2 本目を送る httpx 用のライブラリが見つからなかった。
 """
 import asyncio
+import json
 import logging
 import socket
 import struct
@@ -37,7 +38,7 @@ OWN_HEADERS = {b"host", b"connection", b"keep-alive", b"transfer-encoding", b"co
 
 def client(reuse: bool) -> httpx.AsyncClient:
     # 通信の無い間も 2 秒ごとに ACK を求め、is_broken で読む。ACK が 5 回続けて返らない接続は、7 秒で切れる。
-    # 短くすると、返答の途中の短い途切れでも切れ、Claude Code が返答を最初から送り直すので、同じ話を 2 回話す。
+    # 短くすると、短い途切れでも切れて、続きを頼み直す（events）ので、話が途中で変わりやすくなる。
     keepalive = [(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1), (socket.IPPROTO_TCP, socket.TCP_KEEPIDLE, 2),
                  (socket.IPPROTO_TCP, socket.TCP_KEEPINTVL, 1), (socket.IPPROTO_TCP, socket.TCP_KEEPCNT, 5),
                  (socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)]
@@ -72,11 +73,48 @@ def is_broken() -> bool:
     return any(time.monotonic() - since > SILENT_SEC for since in connecting.values()) or any(silent(s) for s in connections if s.fileno() >= 0)
 
 
+async def events(response: httpx.Response):
+    """SSE のイベントを、そのまま流す。文の途中で応答が切れたら、そこで文の content block を閉じてから終える。
+
+    Claude Code は、応答が切れたとき、終わった content block が 1 つも無ければ、要求を最初から送り直すので、同じ話を 2 回話す。1 つでもあれば、
+    それを会話に残し、「途切れた所から続けて」と Claude に頼む（2.1.346 で確認した）。
+    """
+    held = b""
+    speaking = None  # まだ閉じていない、文の content block の index
+    broken = ""
+    try:
+        async for part in response.aiter_raw():
+            # イベントの途中で切れると、そのあとに閉じるイベントを足せないので、1 つずつ、そろってから流す。
+            *complete, held = (held + part).split(b"\n\n")
+            for event in complete:
+                data = json.loads(event.partition(b"data:")[2] or b"{}")
+                if data.get("type") == "content_block_delta" and data["delta"].get("type") == "text_delta":
+                    speaking = data["index"]
+                elif data.get("type") == "content_block_stop":
+                    speaking = None
+                elif data.get("type") == "error" and speaking is not None:
+                    broken = data["error"].get("type", "error")  # Claude の側の失敗も、切れたときと同じ扱いにする。
+                    break
+                yield event + b"\n\n"
+            if broken:
+                break
+    except httpx.TransportError as e:
+        if speaking is None:
+            raise
+        broken = type(e).__name__
+    if speaking is not None:
+        logger.warning("claude: the response broke in the middle of the text (%s); Claude Code continues it", broken or "ended early")
+        yield f"event: content_block_stop\ndata: {json.dumps({'type': 'content_block_stop', 'index': speaking})}\n\n".encode()
+    elif held:
+        yield held
+
+
 @router.api_route(PREFIX + "/{path:path}", methods=["GET", "HEAD", "POST"])
 async def forward(request: Request):
     body = await request.body()
     url = httpx.URL(URL + request.url.path.removeprefix(PREFIX), query=request.url.query.encode())
-    headers = [(k, v) for k, v in request.headers.raw if k not in OWN_HEADERS]
+    # 圧縮されると、events が読めない。
+    headers = [(k, v) for k, v in request.headers.raw if k not in OWN_HEADERS and k != b"accept-encoding"] + [(b"accept-encoding", b"identity")]
 
     async def send(connection: httpx.AsyncClient) -> httpx.Response:
         key = object()
@@ -117,7 +155,7 @@ async def forward(request: Request):
 
     async def stream():
         try:
-            async for part in response.aiter_raw():
+            async for part in events(response) if response.headers.get("content-type", "").startswith("text/event-stream") else response.aiter_raw():
                 yield part
         finally:
             await asyncio.shield(response.aclose())

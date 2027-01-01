@@ -12,8 +12,8 @@ import time
 import uuid
 
 from claude_agent_sdk import (
-    ClaudeAgentOptions, ClaudeSDKClient, HookMatcher, ResultMessage, StreamEvent, SystemMessage, get_session_info,
-    list_sessions, tag_session,
+    ClaudeAgentOptions, ClaudeSDKClient, HookMatcher, RateLimitEvent, ResultMessage, StreamEvent, SystemMessage, get_session_info,
+    list_sessions, project_key_for_directory, tag_session,
 )
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import StreamingResponse
@@ -21,6 +21,7 @@ from pydantic import BaseModel
 
 import claude_api
 import diary
+import limits
 import reminders
 import search
 import wishes
@@ -152,7 +153,8 @@ class ChatRequest(BaseModel):
     messages: list[dict]
     stream: bool = False
     # api（server.py）が、aiavatar の会話の context_id を {"context_id": ...} で、自発的な発話の要求なら "aside": "1" も、話さない合図なら
-    # "silent": "1" も入れる。
+    # "silent": "1" も入れる。合図の要求には、Claude が答えられないときに代わりに話す文を "fallback" で、利用上限を伝える合図なら
+    # "limit_notice": "1" を入れる。
     metadata: dict | None = None
 
 
@@ -899,7 +901,23 @@ def chunk(completion_id: str, model: str, delta: dict, finish: str | None = None
     return f"data: {json.dumps(body, ensure_ascii=False)}\n\n"
 
 
-async def answer(system: str, prompt: str, model: str, conversation: str | None = None, aside: bool = False):
+def transcript_of(session: str | None) -> Path | None:
+    config = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
+    return config / "projects" / project_key_for_directory(workdir) / f"{session}.jsonl" if session else None
+
+
+def instead_of_claude(prompt: str, limited: bool, metadata: dict) -> str | None:
+    """Claude の API が失敗したときに、代わりに話す文。None なら、失敗として返す。"""
+    if not prompt.lstrip().startswith(SIGNAL_PREFIX):
+        return limits.sentence(conversations.manner.polite) if limited else None
+    if fallback := metadata.get("fallback"):
+        return fallback
+    if not limited:
+        return None
+    return limits.sentence() if metadata.get("limit_notice") else SILENCE
+
+
+async def answer(system: str, prompt: str, model: str, conversation: str | None = None, aside: bool = False, metadata: dict | None = None):
     """aside は、自発的な発話の要求か。利用者の会話とは別のセッションで作り、話した文だけを Asides に残す。"""
     # take も try の中に置く。take の途中で取り消されても、finally で done を知らせ、後の要求の待ちを終わらせる。
     running, previous = conversations.start(conversation) if conversation and not aside else (None, None)
@@ -939,7 +957,9 @@ async def answer(system: str, prompt: str, model: str, conversation: str | None 
                 running.querying = True
             try:
                 client.asked_at[0] = asked = time.monotonic()
-                note = note or "\n".join(filter(None, [asides.take(conversation), wishes.clock_note()] if running else []))
+                # 答えられなかった発言が残るのは、失敗したあとか起動のあとに、resume で接続したプロセスだけである。
+                note = note or "\n".join(filter(None, [asides.take(conversation), wishes.clock_note(),
+                                                       limits.note(transcript_of(client.options.resume)) if retry else ""] if running else []))
                 if note:
                     client.notes.append(note)
                 await client.query(prompt)
@@ -955,6 +975,8 @@ async def answer(system: str, prompt: str, model: str, conversation: str | None 
                         logger.warning("conversation: Claude API retry %s (status %s, %s) %.1fs after the request",
                                        message.data.get("attempt"), message.data.get("error_status"),
                                        message.data.get("error"), time.monotonic() - asked)
+                    if isinstance(message, RateLimitEvent):
+                        limits.learn(message.rate_limit_info)
                     if isinstance(message, StreamEvent):
                         event = message.event
                         if event.get("type") == "message_start":
@@ -1021,9 +1043,25 @@ async def answer(system: str, prompt: str, model: str, conversation: str | None 
                                 retry = False
                                 logger.warning("conversation: Claude API failed (status %s); keeps the session",
                                                message.api_error_status)
+                                limited = limits.hit(message)
+                                if limited:
+                                    health["claude"] = f"usage limit until {limits.until:%Y-%m-%d %H:%M} JST"
+                                instead = instead_of_claude(prompt, limited, metadata or {}) if conversation else None
+                                if instead and (limited or not said):
+                                    logger.warning("conversation: speaks without Claude (usage limit: %s)", limited)
+                                    if spoken_aside:
+                                        spoken_aside["text"] += instead
+                                    # 返答は終わるが、completed にはしない。finally が、同じセッションを接続し直す。
+                                    if running:
+                                        mark(session, conversation)
+                                    yield instead
+                                    return
                             raise RuntimeError(
                                 f"Claude Code failed: {message.subtype} {message.api_error_status} {message.result}")
                 completed = True
+                if conversation:
+                    limits.clear()
+                    health["claude"] = "ok"
                 break
             except Exception:
                 # resume したセッションが、最初の文の前に失敗したら、予備のプロセスで新しいセッションとして 1 回だけ
@@ -1247,13 +1285,14 @@ app = FastAPI(lifespan=lifespan)
 app.include_router(claude_api.router)
 
 
+SILENCE = "[face:Neutral]"  # 話す文の無い応答
 # 調べ始めたところで止めた返答。会話の context_id → (tool_call_id, answer の generator)。
 parked: dict[str, tuple[str, AsyncGenerator]] = {}
 
 
 async def silence():
     """話さない合図への応答。AIAvatarKit には、フックから要求を取り消す手段が無く、必ず LLM を呼ぶので、話す文の無い応答を返す。"""
-    yield "[face:Neutral]"
+    yield SILENCE
 
 
 @app.post("/v1/chat/completions")
@@ -1275,7 +1314,7 @@ async def chat_completions(request: ChatRequest):
     else:
         system, prompt = to_prompt(request.messages)
         metadata = request.metadata or {}
-        texts = silence() if metadata.get("silent") else answer(system, prompt, request.model, conversation, bool(conversation and metadata.get("aside")))
+        texts = silence() if metadata.get("silent") else answer(system, prompt, request.model, conversation, bool(conversation and metadata.get("aside")), metadata)
     completion_id = f"chatcmpl-{uuid.uuid4().hex}"
 
     async def stream():
@@ -1342,7 +1381,7 @@ def post_reminder_fired(reminder_id: str, body: Fired) -> dict:
 
 @app.get("/wishes")
 def get_wishes() -> dict:
-    return wishes.view()
+    return {**wishes.view(), "limited": limits.reached()}
 
 
 @app.get("/work")

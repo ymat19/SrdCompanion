@@ -37,6 +37,7 @@ flowchart LR
 | [backend/face_emotions.json](../backend/face_emotions.json) | アバターに固有の表情 [face:名前] と、Aniwaffle の感情タグとの対応表。VRM の標準プリセット（Joy、Sorrow、Angry）の対応は、server.py に定義している |
 | [backend/relay.py](../backend/relay.py) | relay。OpenAI 互換のエンドポイント POST /v1/chat/completions で要求を受け、Claude Code の返答をトークン単位でストリーミングする |
 | [backend/diary.py](../backend/diary.py)、[backend/diary.md](../backend/diary.md)、[backend/diary_check.md](../backend/diary_check.md) | 日記の生成と保存、日記を書かせるプロンプト、会話と照らすプロンプト。relay が使う（「日記」） |
+| [backend/limits.py](../backend/limits.py) | Claude の利用上限に達している間の状態と、代わりに話す文（「Claude の利用上限」） |
 | [backend/wishes.py](../backend/wishes.py) | 自分から話すことへの利用者の頼みの保存（「自分から話すことへの頼み」） |
 | [backend/work.py](../backend/work.py)、[backend/todo_done.md](../backend/todo_done.md) | やることリストと集中した時間の保存、項目を終えたときの合図の本文（「やることリストと集中した時間」） |
 | [backend/compose.yaml](../backend/compose.yaml) | 3 サービスとボリュームの定義。searxng の設定も書いている。ホストの deploy.sh がこれを実行する |
@@ -229,7 +230,7 @@ healthcheck は、relay では /health を、api では /openapi.json を読む�
 | relay と api を 26 秒間 pause し、再開する | 起動し直さない |
 | relay だけが 32 秒間応答しない | api は起動し直さない |
 
-コンテナが pause のままなら、healthcheck も実行されないので、起動し直さない。Docker は自分では pause しない。pause したまま放置すると、`docker compose up -d` が失敗し、デプロイも止まる。
+コンテナが pause のままなら、healthcheck も実行されず、`docker compose up -d` も失敗する。自宅のホストでは、2 分ごとに実行される [deploy.sh](../deploy/host/deploy.sh) が、2 回続けて pause だったコンテナを再開する。Docker は自分では pause しないので、誰かが pause したあとに戻し忘れた場合に当たる。意図して長く止めるときは、`systemctl stop srdcompanion-deploy.timer` で deploy.sh を止めてから pause する。timer が動いている間は、deploy.sh が `docker compose stop` で止めたコンテナも起動するので、止め方は同じになる。
 
 ### Claude の応答が来ないときは、2 本目を送る
 
@@ -254,13 +255,22 @@ relay は、応答が始まらなければ、元の要求を残したまま 2 �
 | 10 秒（採用） | 10.8 秒 | 成功 | 1、2、2 |
 | 15 秒（7be599f） | 15.8 秒 | 拒否 | 1、1、2 |
 
-ACK が返らない接続は、7 秒で切断する。返答の途中で切断すると、Claude Code が要求を送り直し、同じ話を最初から話す。
+ACK が返らない接続は、7 秒で切断する。切断するまでの時間は、次の比較で決めた。
 
 | 切断するまでの時間 | 5 秒か 6 秒の途切れ | 8 秒の途切れ | 接続が切れたまま戻らない |
 |---|---|---|---|
-| 5 秒（7be599f） | 最初から話す | 最初から話す | 6.5 秒空いて、最初から話す |
-| 7 秒（採用。abe88de と同じ） | 続きを話す | 最初から話す | 8.5 秒空いて、最初から話す |
-| 10 秒 | 続きを話す | 続きを話す | 11.6 秒空いて、最初から話す |
+| 5 秒（7be599f） | 切断する | 切断する | 6.5 秒空く |
+| 7 秒（採用。abe88de と同じ） | 切断せずに、そのまま話す | 切断する | 8.5 秒空く |
+| 10 秒 | 切断せずに、そのまま話す | 切断せずに、そのまま話す | 11.6 秒空く |
+
+返答の途中で応答が切れたとき、Claude Code 2.1.346 の動作は、終わった content block（文やツールの呼び出しの 1 まとまり）があるかで変わる（スタブで確認した）。
+
+| 切れるまでに届いた content block | Claude Code の動作 |
+|---|---|
+| 1 つも終わっていない | 要求を最初から送り直す。利用者は、同じ話を 2 回聞く |
+| 1 つ以上終わっている | 終わった分を会話に残し、「Your response above was cut off mid-stream. Resume directly from where it stops」と Claude に頼む |
+
+話の途中で切れると、文の content block は終わっていないので、以前は最初から話し直した。relay は、応答が文の途中で切れたら、その content block を閉じるイベント（content_block_stop）を足してから応答を終える（claude_api.py の events）。Claude Code は、下の行の動作になり、切れた所から続ける。Claude の側が応答の途中で返すエラー（SSE の error イベント）も、同じ扱いにする。続きは Claude が新しく書くので、切れなかった場合と同じ文になるとは限らない。
 
 Claude Code の要求は、同じコンテナの relay（`ANTHROPIC_BASE_URL`）を通って api.anthropic.com に届く。会話の処理と同じプロセスなので、この処理だけが止まることは無い。222a8e9 では、同じ機能を持つ Envoy（`hedge_on_per_try_timeout`）を別のコンテナで使っていた。Claude Code は接続先を起動時にしか決めないので、会話の途中で Envoy が止まるか固まると、返答が戻らなかった。
 
@@ -297,6 +307,24 @@ Claude Code の要求は、同じコンテナの relay（`ANTHROPIC_BASE_URL`）
 | `conversation: Claude API retry …` | Claude Code が要求を送り直した |
 | `conversation: ended without a response, <秒> after …` | 応答が始まる前に要求が終わった。Claude Code の用意を待っていたか、Claude の応答を待っていたかが分かる |
 
+### Claude の利用上限
+
+サブスクリプションには、5 時間の上限と、週の上限がある。達すると、解ける時刻まで、どの要求も 429 になる。2026-12-27 10:15 に週の上限に達し、2027-01-01 の 0 時に解けるまで、返答できなかった。その間の要求は 42 回（利用者の発言 39 回、自発的な発話 3 回）で、どれも失敗し、アプリは「通信の状態を確認して、もう一度話しかけてください」と表示した。
+
+Claude Code は、上限に達すると、解ける時刻を RateLimitEvent で知らせ、リトライせずに 1 秒以内に失敗を返す。relay は、これを読んで、次のように動く（[limits.py](../backend/limits.py)）。
+
+| 要求 | 上限に達している間の動作 |
+|---|---|
+| 利用者の発言 | 「ごめんね、クロードの利用上限に達していて、いまは返事ができないんだ。1月1日の午前0時ごろ、また話せるようになるよ。」のように、解ける時刻を話す |
+| アプリを開いたときの合図 | 同上 |
+| リマインダー、ポモドーロ、やることを終えた合図 | Claude を使わない決まった文で知らせる（server.py の fallback_of）。Claude の API の障害のときも、この文を話す |
+| 自発的な発話、触れられたときの合図 | 話さない。アプリが合図の前に読む /proactive も false を返すので、キャラは行動をやめない |
+
+- 上限に達している間も、利用者の発言は、毎回 Claude に送る。失敗した要求は使用量にならず、予定より早く解けたときに、すぐ戻れる。
+- 答えられなかった発言は、transcript に残り、次の発言と 1 つのメッセージになって Claude に届く。最初に成功する要求には、「それらには答えず、最後の発言にだけ答える」と添える。
+- 短い間に要求が多すぎるときの 429 は、利用上限とは別で、Claude Code がリトライする。
+- /health の `claude` は、上限に達している間は `usage limit until <時刻>` になる。
+
 ### Claude の API のエラーでは、セッションを替えない
 
 | resume したプロセスの失敗 | relay の処理 |
@@ -306,6 +334,8 @@ Claude Code の要求は、同じコンテナの relay（`ANTHROPIC_BASE_URL`）
 | ResultMessage の is_error で、subtype が success、api_error_status が 400 か 413 | 同上 |
 | ResultMessage の is_error で、subtype が success、api_error_status がそれ以外か None | 答え直さずに、要求を失敗させる。セッションは替えない。ログに `conversation: Claude API failed (status <番号>); keeps the session` を出す |
 | query と receive_response が上げる、そのほかの例外（プロセスの終了など） | 予備のプロセスで、新しいセッションとして答え直す |
+
+利用上限だけは、失敗にせず、代わりの文を話す（下の「Claude の利用上限」）。
 
 要求を失敗させたあとは、answer の finally が、失敗したプロセスを閉じ、同じセッションを resume で接続しておく。次の要求は、そのプロセスで答えるので、会話の内容が残る。答え終えて残したプロセス（Conversations.keep）が失敗したときは、以前から、この処理だった。
 
@@ -861,6 +891,8 @@ check.sh の実行を忘れても、動かないイメージがデプロイさ�
   - 3 本続けて、応答せずに切断する
   - 3 秒間止まる
   - 3 秒間固まる
+- 返答が文の途中で切れても、切れた所から続けること
+- Claude の利用上限に達している間は、解ける時刻を話し、自分からは話さず、リマインダーを知らせること。解けたあとは、前の会話の続きで返答すること
 - 固まった relay と api が起動し直され、前の会話の続きで返答すること。要求を受け付ける前に固まった relay も、起動し直されること。固まっていない relay と api は、起動し直されないこと
 - Claude が、記憶のファイルを書き、読み、消せること。記憶のディレクトリの外を消すコマンドは、拒否されること
 - compose.yaml の 3 つのモデル名が、Claude Code の実行ファイルに書かれていること
