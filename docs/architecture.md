@@ -239,7 +239,6 @@ Unity が再生する音声に効果があるかどうかは、Apple の文書�
 | obsResult | 表示用と本文用の結果ごとに、通し番号、isFinal、range、語の数、最初の語の始まり、最後の語の終わり、文字数、resultsFinalizationTime、語ごとの始まりと終わり | 結果ストリームから結果を読むたび。使うかどうかを判断する前に出力する |
 | obsWords | obsResult の語が 64 件を超えたときの、65 件目以降の語ごとの始まりと終わり（64 件ずつ）。obsResult と同じ通し番号を付ける | 64 件を超えた obsResult の直後 |
 | obsCheck | 区切りを判断する処理（checkTurn）が見た位置、最後の語の終わり（表示用の確定、表示用の volatile、本文用で別々に）、語の無い長さ、ChatdollKit の無音時間、VAD が発話を検出中か、成り立ったか、(b) の無音時間、その発話で VAD が開始を返した回数、carry したあと最初の結果を待っているか | 発話の途中（最後の語の終わりがある間）の 250ms ごと。成り立たなかった回も出力する |
-| obsVolatile | SpeechAnalyzer.setVolatileRangeChangedHandler(_:) の range（全体の時間軸の秒に変換した値）、changedStart、changedEnd | ハンドラーが呼ばれるたび |
 
 - SpeechAnalyzerListener は、error を除く全部の行に、末尾へ 2 つの値を付ける。Swift で emit を呼んだ時刻（systemUptime、ミリ秒）と、その時点までに変換し終えた音声の、時間軸の位置（秒）である。聞き取りを止めている間と、区切りで解析器が替わる間の、解析器に渡していない音声も数える。C# のログの時刻は、メインスレッドに渡ってからの時刻なので、順序はこの 2 つで並べ直す。error の行に付けないのは、Sentry が error の行を issue にまとめるためである。行ごとに違う値を付けると、issue が分かれる。
 - 音声を扱うスレッドの負荷: feed は、obsLevel を集計し、行の文字列を作る処理を、lock を外したあとに行う。位置は別の positionLock で守るので、emit は既存の lock を取らない。
@@ -371,7 +370,7 @@ SrdEcho の出力を使う基準（15 dB）は、AEC3 では、雑音を引い�
 
 - 比べる値は 2 つである。1 つ目は、オーナーの発話（本文用の確定の range）の区間で、声を検出した割合である。2 つ目は、返答の声だけが鳴っている間に、声と判断した回数（誤検出）である。どちらも、ふだんの使用のログで数える。
 
-**音の判定のログ（Item 58）**: SpeechTranscriber も VAD も反応しない区間の音が、取りこぼした声か、声ではない音かを、ログで判断するために出力する。区切り、送信、表示は変えない。判定のしきい値はアプリに置かず、ログを集計する側で判断する。実装は SrdSound.swift にある。
+**音の判定のログ（Item 58）**: SpeechTranscriber も VAD も反応しない区間の音が、取りこぼした声か、声ではない音かを、ログで判断するために出力する。区切り、送信、表示は変えない。声かどうかは、ログを集計する側で判断する。アプリにある 0.1 は、行をまとめるかどうかと、DeviceHealth の集計だけに使う。実装は SrdSound.swift にある。
 
 - SrdSpeech.swift の feed は、聞き取り中（listening が true）の変換後の音声を SrdSound に渡す。ミュート中と試し聞き中は渡さない。返答の再生中も渡し、その音声にかかる結果（timeRange が返答の再生中の音声と重なる結果）には「返答の再生と重なる」を付けて出力する（Item 36。下の「返答を再生している間に割り込む条件の候補」）。返答の終わりで SNAudioStreamAnalyzer を作り直すと、窓がたまり直すまで、返答の直後の発話が判定されないためである。
 - SrdSound は、変換後の音声を、AVAudioConverter の `convert(to:from:)` で `AVAudioFormat(standardFormatWithSampleRate: 16000, channels: 1)`（Float32）に変換する。変換は、タップのコールバックが戻る前に、新しく確保したバッファーに書き込む。変換後の音声は、入力の format が変換先と同じとき、タップのバッファーそのもの（AnalyzerTimeline.convert）なので、解析キューには渡さない。入力と出力の format が同じでも、変換を省かない。SNAudioStreamAnalyzer は、常にこの format で作る。Int16 のままで渡さないのは、SNAudioStreamAnalyzer が Int16 を受け付けるかが文書に無く、format の不一致は Swift で受けられない NSException になりうるためである。
@@ -385,11 +384,11 @@ SrdEcho の出力を使う基準（15 dB）は、AEC3 では、雑音を引い�
 | 行 | 出力する値 | 出力する時点 |
 |---|---|---|
 | soundModel | 作成の結果、knownClassifications の件数、speech を含むか、windowDuration と overlapFactor の既定値、SNAudioStreamAnalyzer の format、変換前の format | 最初の SNAudioStreamAnalyzer を作るとき（リクエストの作成に失敗したときは、アプリの開始時） |
-| obsSound | 結果の timeRange（全体の時間軸の秒）と speech の confidence。SNAudioStreamAnalyzer ごとの最初の結果には、timeRange の value と timescale、解析器の原点も付ける | 結果が届くたび。返答の再生中にかかる結果には「返答の再生と重なる」を付ける |
+| obsSound | 結果の timeRange（全体の時間軸の秒）と speech の confidence。SNAudioStreamAnalyzer ごとの最初の結果には、timeRange の value と timescale、解析器の原点も付ける | confidence が 0.1 以上の結果、返答の再生と重なる結果、SNAudioStreamAnalyzer ごとの最初の結果は、届くたびに 1 行。返答の再生中にかかる結果には「返答の再生と重なる」を付ける。それ以外の結果は、約 10 秒ごとに、区間、件数、confidence の最大値を 1 行にまとめる。1 件ずつ出す結果が届いたときと、解析器を作り直すときは、10 秒を待たずに出す。まとめた結果の 1 件ずつの値は、ログから分からない（2026-12-22 から 12-27 のログで、97.8% が 0.05 未満だったため） |
 | obsSoundTime | analyze の回数、渡した音声の秒、推論の合計と最大のミリ秒、feed の中の変換の回数と合計と最大のミリ秒、滞留で破棄した音声の秒、format の不一致で渡さなかった回数、返答の再生と重なった結果の件数、作り直した回数と直近の理由 | 渡した音声約 1 秒ごと |
 | soundError | 失敗した呼び出しと、エラーの domain と code | 失敗したとき 1 回 |
 
-送る量: obsSound は、聞き取り中の音声 1 時間あたり数千行（返答の再生中も聞き取り中に含まれるので、Item 36 で返答の再生と重なる結果を出しても、この見込みは変わらない）、obsSoundTime は最大 3,600 行の見込みである（仮説。overlapFactor の既定値は 0.5 で、windowDuration の既定値は文書に無い）。デプロイ後に、Sentry の利用量で確認する。
+送る量: obsSound は、声の無い間は 1 時間あたり約 360 行、obsSoundTime は最大 3,600 行の見込みである（仮説。overlapFactor の既定値は 0.5 で、windowDuration の既定値は文書に無い）。デプロイ後に、Sentry の利用量で確認する。
 
 ```mermaid
 sequenceDiagram

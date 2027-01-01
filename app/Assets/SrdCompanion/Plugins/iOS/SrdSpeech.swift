@@ -26,8 +26,7 @@ public typealias SrdSpeechCallback = @convention(c) (UnsafePointer<CChar>?) -> V
 // inputOpen（入力を開いた時点の、画面の数、経路が変わってからの秒など）、
 // echoCancelledInput、error、観測（Item 46）の obsLevel（512 サンプルごとの peak と RMS を約 1 秒ごとに 1 行）、
 // obsResult（表示用と本文用の結果ごとの range、語ごとの始まりと終わり、文字数、isFinal、resultsFinalizationTime。
-// 64 語を超えた分は obsWords に続ける）、obsCheck（発話の途中の 250ms ごとの区切りの判定の値）、obsVolatile
-// （volatileRange の変化）。どの出来事にも swiftMs と position を付ける。
+// 64 語を超えた分は obsWords に続ける）、obsCheck（発話の途中の 250ms ごとの区切りの判定の値）。どの出来事にも swiftMs と position を付ける。
 // Item 47 の vadModel（VAD がモデルを読み込んだ結果と設定値）、obsVad（sherpa-onnx の VAD が確定した区間と、
 // 発話区間の開始）、obsVadTime（約 1 秒ごとの推論時間）、vadReset（VAD のリセット）。VAD が返した発話区間の終わりでも区切る。
 // backchannel（利用者が話している間に、うなずきと相槌を返してよい時点。SrdBackchannel.mm。text は、うなずく時点が cue、相槌を打つ時点が、
