@@ -886,7 +886,7 @@ def checked_note() -> str:
     # お礼や質問 43 種を 4 回ずつ話すと、時刻を並べる文では 26 件、この文では 17 件を、頼みとして登録した。何も添えないと 18 件で、話し始めが
     # この文より遅い（2026-12-27 の再生）。
     if SAID_QUIET.search(heard) and not SAID_ASKING.search(heard):
-        return f"いまは {now:%H:%M}。静かにすることを頼まれたのでなければ、登録せずに、すぐに答える。頼まれたのなら、すぐに登録する。" if SAID_TIME.search(heard) else ""
+        return f"いまは {now:%H:%M}。静かにすることを頼まれたのでなければ、登録せずに、すぐに答える。頼まれたのなら、すぐに登録する。" + either_note(now) if SAID_TIME.search(heard) else ""
     if asks_quiet(heard) and (note := either_note(now)):
         return note
     # 「3 日後の 2 時から」を「3 日の 2 時」と読むと、次の月の 3 日を添える。
