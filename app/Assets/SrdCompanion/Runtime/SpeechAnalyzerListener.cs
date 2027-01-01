@@ -210,6 +210,8 @@ namespace SrdCompanion
         const float WakeHandoffSeconds = 1f;
         // 待つ状態に戻す時点で話している途中なら、話し終えたあと、途中経過が届くまで待つ秒（自前で決めた値）。
         const float WakeResultSeconds = 2f;
+        // VAD が発話の開始を知らせるまでの遅れを見込んで、待つ状態に戻す前に置く秒（自前で決めた値）。
+        const float WakeVoiceStartSeconds = 0.5f;
         [SerializeField] TextAsset profile;
         AvatarProfile.WakeWord wakeWord = new();
         bool wakeWordMode;
@@ -223,6 +225,7 @@ namespace SrdCompanion
         float? closingAt;
         double? closingVoice;
         float closeAt;
+        float voiceEndedAt = float.MinValue;
 
         // このアバターに、ウェイクワードのモデルがある。
         public bool WakeWordAvailable => !string.IsNullOrEmpty(wakeWord.model);
@@ -231,7 +234,8 @@ namespace SrdCompanion
         // ウェイクワードを待っていて、音声を認識していない。
         public bool WaitingForWakeWord => waitingForWakeWord;
         // ウェイクワードのモードで、利用者が話している。途中経過は、待っている間は届かず、検出した直後は遅れて届くので、VAD で判断する。
-        public bool SpeakingInWakeWordMode => wakeWordMode && ShouldListen && UserSpeaking && !UtteranceNearReply;
+        // UtteranceNearReply を使わないのは、turn が届くまで true のまま残るためで、待っている間は turn が届かない。
+        public bool SpeakingInWakeWordMode => wakeWordMode && ShouldListen && UserSpeaking && !(replyPlaying || InEchoTail || NearInterjection);
         public event Action WaitingForWakeWordChanged;
 
         // CompanionScreen の「聞き取り方」から呼ぶ。
@@ -276,13 +280,15 @@ namespace SrdCompanion
                 closingAt = null;
                 return false;
             }
-            // 時間切れの直前に話し始め、途中経過がまだ届いていない発話を破棄しない。延ばすのは、時間切れの時点の発話区間だけにする。
+            // 時間切れの直前に話し始め、途中経過がまだ届いていない発話を破棄しない。延ばすのは、1 つの発話区間だけにする。
             // 後続の区間でも延ばすと、テレビの声が続く間、戻らない。
             if (closingAt == null)
             {
-                closingAt = closeAt = now;
-                closingVoice = UserSpeaking ? vadStartPosition : null;
+                closingAt = now;
+                closeAt = Mathf.Max(now + WakeVoiceStartSeconds, voiceEndedAt + WakeResultSeconds);
+                closingVoice = null;
             }
+            if (closingVoice == null && UserSpeaking) closingVoice = vadStartPosition;
             if (closingVoice != null && UserSpeaking && vadStartPosition == closingVoice && now - closingAt < WakeWaitSeconds)
             {
                 closeAt = now + WakeResultSeconds;
@@ -1007,8 +1013,10 @@ namespace SrdCompanion
                     case "othersVoice":
                         // vadStartPosition を null にしないのは、割り込みの判定（CheckVadBargeIn）が、この区間の長さを使うため。
                         othersVoice = e.text == "start";
+                        if (othersVoice) voiceEndedAt = Time.realtimeSinceStartup;
                         break;
                     case "vadEnd":
+                        if (UserSpeaking) voiceEndedAt = Time.realtimeSinceStartup;
                         vadStartPosition = null;
                         othersVoice = false;
                         break;

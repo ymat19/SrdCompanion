@@ -4210,9 +4210,12 @@ final class SrdSpeech: @unchecked Sendable {
         } else {
             wakeWord?.disarm()
         }
+        let shown = !shownText.isEmpty
         generation += 1
         resetUtterance(boundary: timeline.position)
         lock.unlock()
+        // 途中経過を出したままにしない。待っている間は、次の途中経過が届かない。
+        if shown { emit("partial", "") }
         emit("turnInfo", value ? "ウェイクワードを待つ" : "ウェイクワードを待つのをやめた")
     }
 

@@ -14,8 +14,8 @@ work=$2
 target=$(awk '/iOSTargetOSVersionString:/ {print $2}' "$root/app/ProjectSettings/ProjectSettings.asset")
 
 project() {
-mkdir -p "$work/Framework" "$work/App/Resources"
-cat > "$work/Framework/LinkCheck.swift" <<'SWIFT'
+  mkdir -p "$work/Framework" "$work/App/Resources"
+  cat > "$work/Framework/LinkCheck.swift" <<'SWIFT'
 import Foundation
 import LiveKitWakeWord
 import SherpaOnnx
@@ -59,7 +59,7 @@ import SherpaOnnx
     }
 }
 SWIFT
-cat > "$work/App/main.swift" <<'SWIFT'
+  cat > "$work/App/main.swift" <<'SWIFT'
 import Foundation
 import UnityFramework
 
@@ -67,16 +67,16 @@ setvbuf(stdout, nil, _IONBF, 0)
 exit(LinkCheck.run())
 SWIFT
 
-# sherpa-onnx の VAD が使うモデルは、非公開の素材リポジトリのものと同じ版を、配布元から取得する。
-curl -fsSL -o "$work/App/Resources/silero_vad.onnx" https://raw.githubusercontent.com/snakers4/silero-vad/v6.2.1/src/silero_vad/data/silero_vad.onnx
-curl -fsSL -o "$work/App/Resources/hey_livekit.onnx" "https://raw.githubusercontent.com/livekit/livekit-wakeword/$WAKE_WORD_COMMIT/models/hey_livekit.onnx"
-for name in positive negative; do
-  curl -fsSL -o "$work/$name.wav" "https://raw.githubusercontent.com/livekit/livekit-wakeword/$WAKE_WORD_COMMIT/client/python/tests/fixtures/$name.wav"
-  python3 -I -c 'import sys, wave; w = wave.open(sys.argv[1]); open(sys.argv[2], "wb").write(w.readframes(w.getnframes()))' "$work/$name.wav" "$work/App/Resources/$name.pcm"
-done
+  # sherpa-onnx の VAD が使うモデルは、非公開の素材リポジトリのものと同じ版を、配布元から取得する。
+  curl -fsSL -o "$work/App/Resources/silero_vad.onnx" https://raw.githubusercontent.com/snakers4/silero-vad/v6.2.1/src/silero_vad/data/silero_vad.onnx
+  curl -fsSL -o "$work/App/Resources/hey_livekit.onnx" "https://raw.githubusercontent.com/livekit/livekit-wakeword/$WAKE_WORD_COMMIT/models/hey_livekit.onnx"
+  for name in positive negative; do
+    curl -fsSL -o "$work/$name.wav" "https://raw.githubusercontent.com/livekit/livekit-wakeword/$WAKE_WORD_COMMIT/client/python/tests/fixtures/$name.wav"
+    python3 -I -c 'import sys, wave; w = wave.open(sys.argv[1]); open(sys.argv[2], "wb").write(w.readframes(w.getnframes()))' "$work/$name.wav" "$work/App/Resources/$name.pcm"
+  done
 
-bundle exec ruby "$here/link-check-project.rb" "$work" "$target" "$root/app/Assets/SrdCompanion/Editor/XcodePostprocess.cs"
-"$here/wake-word.sh" install "$work"
+  bundle exec ruby "$here/link-check-project.rb" "$work" "$target" "$root/app/Assets/SrdCompanion/Editor/XcodePostprocess.cs"
+  "$here/wake-word.sh" install "$work"
 }
 
 build() {
