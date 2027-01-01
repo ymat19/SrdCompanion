@@ -272,7 +272,7 @@ def coming(quiet_from: str, quiet_until: str | None, now: datetime) -> datetime 
     exact, ends = exactly(quiet_from), exactly(quiet_until or "")
     if exact and exact <= now and exact.hour >= 12:
         return None  # 13 時 10 分に書いた「2026-12-27 13:00」は、次の日の 1 時ではなく、もう始まっている。
-    if exact and (spans := either_span(now)) and exact in (spans[0], spans[2]):
+    if exact and (spans := either_span(now)) and (exact == spans[0] or now < exact <= spans[2] and exact.time() == spans[2].time()):
         return exact  # 両方の範囲を添えて、Claude が選んだ日時である。
     if exact and (same := same_span(now)) and exact == same[0]:
         return exact  # 前の期間から計算して添えた日時である。
@@ -948,7 +948,12 @@ def either_span(now: datetime) -> tuple[datetime, datetime, datetime, datetime] 
     start = starts.pop()
     if night.hour > 5 or start.date() == now.date() or now.hour >= 12 and meant(last, now, now) < night:
         return None  # 昼に言う「3 時から」は、次に来る 15 時である。「3 時から 6 時まで」を 16 時に言うと、もう始まっている。
-    return start, meant(last, start, now), night, meant(last, night, now)
+    dawn = meant(last, night, now)
+    if SAID_TOMORROW_NIGHT.search(said_plainly := heard_plainly()) and not SAID_THEN_SLEEPS.fullmatch(said_plainly):
+        # 用事の日の夜が明ける前のこと。今夜の期間を添えると、日付を直そうとして登録を 5〜7 回くり返し、「わかった。」のあとに 13 秒の間が空いた（2027-01-02 の再生）。
+        later = start.date() + timedelta(days=1) - night.date()
+        night, dawn = night + later, dawn + later
+    return start, meant(last, start, now), night, dawn
 
 
 # 「明日の試験の勉強をするから」「明日プレゼンだから資料を作る」の、いまからする準備。「明日の勉強会があるから」「明日は勉強するから」「明日は大掃除だから」は、
@@ -1059,10 +1064,6 @@ def either_note(now: datetime) -> str:
         reason, start, until = one
         return (f"いまは {now:%H:%M}。この頼みは、{reason}の間のことなので、{read(start, now)} から {read(until, now)} まで。"
                 f"quiet_from には {start.strftime(FORMAT)}、quiet_until には {until.strftime(FORMAT)} と書く。迷わず、すぐに登録する。")
-    if SAID_TOMORROW_NIGHT.search(heard_plainly()):
-        # 用事の日の夜が明ける前のこと。今夜の期間を添えると、日付を直そうとして登録を 5〜7 回くり返し、「わかった。」のあとに 13 秒の間が空いた（2027-01-02 の再生）。
-        later = spans[0].date() + timedelta(days=1) - spans[2].date()
-        spans = *spans[:2], spans[2] + later, spans[3] + later
     day, night = [f"{read(start, now)} から {read(until, now)} まで（quiet_from は {start.strftime(FORMAT)}、quiet_until は {until.strftime(FORMAT)}）"
                   for start, until in (spans[:2], spans[2:])]
     # 「用事に備えた準備や勉強」も夜中とすると書き足すと、「明日は寝かしつけのあと会議だから」の 10 件中 4 件を夜中に登録した（2027-01-01 の再生）。
