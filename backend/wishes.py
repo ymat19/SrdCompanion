@@ -955,12 +955,14 @@ SAID_READYING_NOW = re.compile(rf"(?:{SAID_DAY}|元日|大晦日|\d日後|週間
 # 「明日は寝かしつけのあと会議だから」の理由。「寝」を、睡眠の間の頼みと読み違えるおそれのある言い方だけに使う。
 SAID_THEN = re.compile(r"(?:明日|あした|あす|あさって|明後日|[月火水木金土日]曜日?|\d日)[はにも、]?[^、。]{0,6}?(?:寝かしつけ|寝かせ|昼寝)[^、。]{0,4}(?:あと|後|てから)[にはで、]*"
                        r"((?:(?!徹夜|更かし|ふかし|寝|眠|休み|早|朝|夜|晩|始発|オール|おやすみ|ゲーム|作業|勉強|準備|練習|資料|家事)[^、。\d]){1,10}?)(?:だから|なので|があるから|が来るから)")
+# 頼みのあとの「おやすみ」は、あいさつで、理由ではない。
+THEN_ASKED = re.compile(r"[、。\s]*\d[^。]*まで[^。、]*[。！!\s]*(?:おやすみ(?:なさい)?[。！!\s]*)?\Z")
 
 
 def day_reason(heard: str) -> str | None:
     """用事の間の頼みだと決まるときの、その用事。「会議だから、もう布団に入るね」のように、ほかの話もある発言は、Claude に選ばせる。"""
     then = SAID_THEN.search(heard)
-    return then[1] if then and asks_quiet(heard) and re.fullmatch(r"[、。\s]*", heard[:then.start()]) and re.match(r"[、。\s]*\d[^。]*まで[^。、]*[。！!\s]*\Z", heard[then.end():]) else None
+    return then[1] if then and asks_quiet(heard) and re.fullmatch(r"[、。\s]*", heard[:then.start()]) and THEN_ASKED.match(heard[then.end():]) else None
 
 
 # 「明日は寝かしつけのあと会議だからおやすみ。3 時から 6 時まで静かにして」だけの発言。両方の期間を添えると、6 件中 1 件を昼に登録し、「わかった。」のあとに
@@ -969,17 +971,42 @@ SAID_THEN_SLEEPS = re.compile(r"[、。\s]*(?:明日|あした|あす)(?!(?:(?!�
                               r"\d[^。ま]*まで(?:は|に)?[、\s]*(?:静かに|しずかに|黙|そっと|話しかけ|声.?かけ|邪魔)[^。、]*[。！!\s]*")
 
 
+def settled(spans: tuple[datetime, datetime, datetime, datetime]) -> tuple[str, datetime, datetime] | None:
+    """either_span の期間のうち、発言から 1 つに決まるものと、その理由。"""
+    heard = heard_plainly()
+    if reason := day_reason(heard):
+        return f"「{reason}」", *spans[:2]
+    return ("睡眠", *spans[2:]) if asks_quiet(heard) and SAID_THEN_SLEEPS.fullmatch(heard) else None
+
+
+def register_at_once() -> str:
+    """期間が 1 つに決まる頼みを、Claude に渡す前に登録し、登録したことを伝える文を返す。決まらなければ、何もしない。
+
+    期間を 1 つだけ添えて Claude に登録させると、ツールを使う前に思考して、「わかった。」のあとに 3〜10 秒の間が空き、6 件中 1 件は、添えた 13 時ではなく
+    1 時に登録した（2027-01-02 の再生）。
+    """
+    if not accepts_at_once():
+        return ""
+    now = datetime.now(JST)
+    if not (one := settled(either_span(now))):
+        return ""
+    reason, start, until = one
+    try:
+        data = change({"quiet": "on", "quiet_from": start.strftime(FORMAT), "quiet_until": until.strftime(FORMAT)})
+    except (OSError, ValueError) as e:
+        logger.error("wishes: failed to register a request at once (%s)", type(e).__name__)
+        return ""
+    return (f"いまは {now:%H:%M}。この頼みは、{reason}の間のこととして、{read(start, now)} から {read(until, now)} まで、正しく登録した。"
+            f"ツールは使わず、確かめず、登録したことを一言で伝える。{describe(data)}")
+
+
 def either_note(now: datetime) -> str:
     if not (spans := either_span(now)):
         return ""
-    if reason := day_reason(heard_plainly()):
+    if one := settled(spans):
         # 両方の期間を添えると、どちらの間かを考えて、話し始めまで 3〜5 秒かかった。用事の間だと書き足しても、2.5 秒までしか縮まらない（2027-01-01 の再生）。
-        start, until, *_ = spans
-        return (f"いまは {now:%H:%M}。この頼みは、「{reason}」の間のことなので、{read(start, now)} から {read(until, now)} まで。"
-                f"quiet_from には {start.strftime(FORMAT)}、quiet_until には {until.strftime(FORMAT)} と書く。迷わず、すぐに登録する。")
-    if asks_quiet(heard_plainly()) and SAID_THEN_SLEEPS.fullmatch(heard_plainly()):
-        *_, start, until = spans
-        return (f"いまは {now:%H:%M}。この頼みは、いまから寝る間のことなので、{read(start, now)} から {read(until, now)} まで。"
+        reason, start, until = one
+        return (f"いまは {now:%H:%M}。この頼みは、{reason}の間のことなので、{read(start, now)} から {read(until, now)} まで。"
                 f"quiet_from には {start.strftime(FORMAT)}、quiet_until には {until.strftime(FORMAT)} と書く。迷わず、すぐに登録する。")
     day, night = [f"{read(start, now)} から {read(until, now)} まで（quiet_from は {start.strftime(FORMAT)}、quiet_until は {until.strftime(FORMAT)}）"
                   for start, until in (spans[:2], spans[2:])]

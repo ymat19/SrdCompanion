@@ -917,6 +917,10 @@ async def answer(system: str, prompt: str, model: str, conversation: str | None 
     asked = None  # Claude に要求を送った時刻
     responded = False  # Claude の応答が始まったか
     accepted = False  # ツールの使用を待たずに「わかった。」と話したか。最初の文の前に失敗して答え直しても、2 回は話さない。
+    # 先に「わかった。」と話したあと、ツールを使う前の文。「撮影は用事だから、明日の 15 時からで登録するね。」のように、登録したあとの返事と
+    # 重なる（2027-01-02 の再生で 6 件中 2 件）ので、登録のツールを使ったら話さない。None は、ためない。
+    withheld = None
+    registered = ""  # Claude に渡す前に登録した、静かにする頼みの結果
     completed = False
     finished = False  # ResultMessage を受け取ったか（受け取っていなければ、まだ生成している）
     note = ""  # 会話に伝える、自分から話した発話。答え直すときも伝える。
@@ -947,7 +951,9 @@ async def answer(system: str, prompt: str, model: str, conversation: str | None 
                 running.querying = True
             try:
                 client.asked_at[0] = asked = time.monotonic()
-                note = note or "\n".join(filter(None, [asides.take(conversation), wishes.clock_note()] if running else []))
+                if running and not note:
+                    registered = wishes.register_at_once()
+                    note = "\n".join(filter(None, [asides.take(conversation), registered or wishes.clock_note()]))
                 if note:
                     client.notes.append(note)
                 await client.query(prompt)
@@ -973,6 +979,7 @@ async def answer(system: str, prompt: str, model: str, conversation: str | None 
                             # 後の要求に引き継いだあとは、wishes.said が後の発言になっている。
                             if not greeted and running and not running.handed and (accepted or wishes.accepts_at_once()):
                                 markup.watch_opening(ACCEPTED_STEPS)
+                                withheld = None if registered else ""
                                 if not accepted:
                                     accepted = True
                                     yield wishes.opening(conversations.manner.polite)
@@ -980,6 +987,12 @@ async def answer(system: str, prompt: str, model: str, conversation: str | None 
                             usage = event["message"].get("usage") or {}
                             context = sum(usage.get(key) or 0 for key in (
                                 "input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"))
+                        tool = event["content_block"].get("name") if event.get("type") == "content_block_start" and event["content_block"].get("type") in ("tool_use", "server_tool_use") else None
+                        if withheld is not None and (tool or event.get("type") == "message_stop"):
+                            text, withheld = "" if tool in wishes.TOOL_NAMES else withheld, None
+                            if text:
+                                said += text
+                                yield text
                         if event.get("type") == "content_block_delta" and event["delta"].get("type") == "text_delta":
                             answered = True
                             researching = False
@@ -988,16 +1001,22 @@ async def answer(system: str, prompt: str, model: str, conversation: str | None 
                                             time.monotonic() - memory_started)
                                 memory_started = None
                             if text := markup.feed(event["delta"]["text"]):
-                                said += text
+                                said += text if withheld is None else ""
                                 if spoken_aside:
                                     spoken_aside["text"] += text
-                                yield text
+                                if withheld is None:
+                                    yield text
+                                else:
+                                    withheld += text
                         elif event.get("type") == "content_block_stop":
                             if text := markup.flush():
-                                said += text
+                                said += text if withheld is None else ""
                                 if spoken_aside:
                                     spoken_aside["text"] += text
-                                yield text
+                                if withheld is None:
+                                    yield text
+                                else:
+                                    withheld += text
                         elif (event.get("type") == "content_block_start" and event["content_block"].get("type") == "tool_use"
                               and event["content_block"].get("name") in LOCAL_TOOLS):
                             # 記憶とリマインダーのツールは、調べ物ではないので、身振りと前置きを出さない。
@@ -1023,6 +1042,10 @@ async def answer(system: str, prompt: str, model: str, conversation: str | None 
                                 yield RESEARCHING
                     elif isinstance(message, ResultMessage):
                         finished = True
+                        if withheld:
+                            text, withheld = withheld, None
+                            said += text
+                            yield text
                         if researched:
                             logger.info("research: finished (%s, %d turns, %.1fs)",
                                         message.subtype, message.num_turns, message.duration_ms / 1000)
