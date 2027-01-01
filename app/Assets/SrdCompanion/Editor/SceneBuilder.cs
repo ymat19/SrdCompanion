@@ -125,7 +125,7 @@ namespace SrdCompanion.Editor
                 ("voiceSamples", VoiceSamples(voices)));
             var interjections = AddInterjections(avatar, mouth, speechController, synthesizer, voices);
             Set(screen, ("interjections", interjections));
-            Set(listener, ("interjections", interjections));
+            Set(listener, ("interjections", interjections), ("profile", settings.Profile));
             Set(avatar.AddComponent<WaitingVoice>(), ("dialogProcessor", dialogProcessor), ("contentProcessor", contentProcessor), ("listener", listener), ("voice", interjections));
             var bootstrap = avatar.AddComponent<AvatarBootstrap>();
             Set(bootstrap,
@@ -758,7 +758,8 @@ namespace SrdCompanion.Editor
             return SkyNames.SelectMany((name, index) => SkySides.Select(side =>
             {
                 var path = $"{SkyDirectory}{name}/Textures/CloudyCrown_{name.Substring(3)}_{side}.png";
-                var material = new Material(Shader.Find("Unlit/Texture")) { mainTextureOffset = Vector2.up * SkyShifts[index], mainTexture = AssetDatabase.LoadAssetAtPath<Texture2D>(path) ?? throw new InvalidOperationException($"空の絵 {path} を読めない") };
+                // Unlit/Texture は、踊る間に夜の空と混ぜられない。
+                var material = new Material(Shader.Find("SrdCompanion/RoomUnlit") ?? throw new InvalidOperationException("SrdCompanion/RoomUnlit のシェーダーを読めない")) { mainTextureOffset = Vector2.up * SkyShifts[index], mainTexture = AssetDatabase.LoadAssetAtPath<Texture2D>(path) ?? throw new InvalidOperationException($"空の絵 {path} を読めない") };
                 AssetDatabase.CreateAsset(material, $"{GeneratedDirectory}/WindowSky{warmCount}_{name}_{side}.mat");
                 return material;
             })).ToArray();
@@ -1088,6 +1089,19 @@ namespace SrdCompanion.Editor
             return copy;
         }
 
+        // 画素を間引ける材質（StageDither.cginc）の複製。
+        static readonly System.Collections.Generic.Dictionary<Material, Material> ditheredMaterials = new();
+        static Material Dithered(Material source)
+        {
+            if (source.shader.name == "SrdCompanion/RoomStandard") return source;
+            if (source.shader.name != "Standard") throw new InvalidOperationException($"部屋の材質 {source.name} のシェーダー {source.shader.name} は、画素を間引けない");
+            if (ditheredMaterials.TryGetValue(source, out var existing) && existing != null) return existing;
+            // シェーダーを替えると、材質の renderQueue は残らない。
+            var copy = new Material(source) { shader = Shader.Find("SrdCompanion/RoomStandard"), renderQueue = source.renderQueue };
+            AssetDatabase.CreateAsset(copy, AssetDatabase.GenerateUniqueAssetPath($"{GeneratedDirectory}/Dithered.mat"));
+            return ditheredMaterials[source] = copy;
+        }
+
         // 壁と家具の Renderer に、フェード用の CabinFade を付ける。Fade モードの材質の複製は、材質アセットとして作る。実行時に作ると、
         // プレイヤーのビルドで、Standard シェーダーの _ALPHABLEND_ON の種類（variant）が含まれない。壁は、寝室の外へ続けた床と、壁の裏の床を除く。
         static void AttachFades(Transform shell, Transform cabin, GameObject bed)
@@ -1100,17 +1114,24 @@ namespace SrdCompanion.Editor
                 fadeMaterials[(source, writeDepth)] = copy;
                 return copy;
             }
-            void Attach(Renderer renderer, bool wall)
+            void Attach(Renderer renderer, bool wall, int queueOffset = 0, bool? writeDepth = null)
             {
                 var originals = renderer.sharedMaterials;
                 var fades = new Material[originals.Length];
-                for (var i = 0; i < originals.Length; i++) fades[i] = FadeOf(originals[i], !wall);
-                renderer.gameObject.AddComponent<CabinFade>().Setup(renderer, originals, fades, wall);
+                for (var i = 0; i < originals.Length; i++) fades[i] = FadeOf(originals[i], writeDepth ?? !wall);
+                renderer.gameObject.AddComponent<CabinFade>().Setup(renderer, originals, fades, wall, queueOffset);
             }
             foreach (var renderer in shell.GetComponentsInChildren<Renderer>(true))
             {
+                if (renderer.name == "CabinFloorBehind")
+                {
+                    // 半透明の間はデプスを書かない。書くと、床より奥にある雨の霧が、床の裏に隠れる。
+                    Attach(renderer, false, writeDepth: false);
+                    renderer.sortingOrder = -5;
+                }
                 if (renderer.transform == shell || !renderer.enabled || renderer.name == "CabinExtension" || renderer.name == "CabinFloorBehind") continue;
-                Attach(renderer, true);
+                // カーテンは、壁の面より手前にある。
+                Attach(renderer, true, renderer.GetComponentsInParent<Transform>(true).Any(t => t.name.StartsWith("PFB_Curtain")) ? 1 : 0);
             }
             foreach (var renderer in cabin.GetComponentsInChildren<Renderer>(true))
             {
@@ -1118,7 +1139,8 @@ namespace SrdCompanion.Editor
                 // 壁に掛けた物は、壁と一緒に消す。sun は壁の裏から差し、壁は影を落とさないので、額や棚だけの影がベッドに落ちないように切る。
                 var onWall = WallProps.Any(renderer.transform.name.StartsWith);
                 if (onWall) renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-                Attach(renderer, onWall);
+                // 壁は、半透明の間はデプスを書かないので、壁より先に描くと、壁に塗られて見えない。
+                Attach(renderer, onWall, onWall ? 1 : 0);
             }
             // 家具は、Fade モードの既定（デプスを書かない）だと、フェードの間に内側の面が透ける（布団の下の白いマットレスなど）ので、デプスを書く。
             // ベッドは、外側の布団から順に描く。アバターの半透明の服（ニーソックスと靴）が、ベッドのデプスで消えないように、服のあとに描く。
@@ -1166,7 +1188,7 @@ namespace SrdCompanion.Editor
             var copies = new System.Collections.Generic.Dictionary<Material, Material>();
             Material Clipped(Material source)
             {
-                if (source.shader.name is "SrdCompanion/DepthReset" or "SrdCompanion/StageCover") return source;
+                if (source.shader.name is "SrdCompanion/DepthReset" or "SrdCompanion/StageCover" or "SrdCompanion/RoomUnlit") return source;
                 if (copies.TryGetValue(source, out var existing)) return existing;
                 var standard = source.shader.name == "Standard";
                 var sprite = source.shader.name == "Sprites/Default";
@@ -1282,7 +1304,9 @@ namespace SrdCompanion.Editor
             var rooms = UnityEngine.Object.FindObjectsByType<RoomFaces>(FindObjectsInactive.Include, FindObjectsSortMode.None);
             foreach (var skybox in skyboxes) Set(skybox.gameObject.AddComponent<SkyBeforeBed>(), ("rooms", rooms));
             var timeOfDay = sun.gameObject.AddComponent<TimeOfDayLight>();
-            Set(timeOfDay, ("sun", sun), ("skyboxes", skyboxes), ("skies", skies), ("screen", UnityEngine.Object.FindFirstObjectByType<CompanionScreen>(FindObjectsInactive.Include) ?? throw new InvalidOperationException("CompanionScreen が無い")));
+            var skyBlend = new Material(Shader.Find("SrdCompanion/SkyBlend") ?? throw new InvalidOperationException("SrdCompanion/SkyBlend のシェーダーを読めない"));
+            AssetDatabase.CreateAsset(skyBlend, $"{GeneratedDirectory}/SkyBlend.mat");
+            Set(timeOfDay, ("skyBlend", skyBlend), ("sun", sun), ("skyboxes", skyboxes), ("skies", skies), ("screen", UnityEngine.Object.FindFirstObjectByType<CompanionScreen>(FindObjectsInactive.Include) ?? throw new InvalidOperationException("CompanionScreen が無い")));
             UnityEventTools.AddPersistentListener(UnityEngine.Object.FindFirstObjectByType<AvatarBootstrap>().AvatarReady, timeOfDay.SetupAvatar);
         }
 
@@ -1524,7 +1548,7 @@ namespace SrdCompanion.Editor
             foreach (var part in bowl.GetComponentsInChildren<Renderer>(true))
             {
                 var original = part.sharedMaterials;
-                part.gameObject.AddComponent<CabinFade>().Setup(part, original, original.Select(m => m == renderer.sharedMaterial ? fade : FadeMaterial(m, "SnackBowlFade", true)).ToArray(), false);
+                part.gameObject.AddComponent<CabinFade>().Setup(part, original, original.Select(m => m == renderer.sharedMaterial ? fade : FadeMaterial(m, "SnackBowlFade", true)).ToArray(), false, 0);
             }
         }
 
@@ -2208,6 +2232,21 @@ namespace SrdCompanion.Editor
                 var renderers = UnityEngine.Object.FindObjectsByType<Transform>(FindObjectsInactive.Include, FindObjectsSortMode.None).Where(t => t.name == name).SelectMany(t => t.GetComponentsInChildren<Renderer>(true)).ToArray();
                 return renderers.Length > 0 ? renderers : throw new InvalidOperationException($"部屋に {name} が無い");
             }).ToArray();
+            // 端末の画面の部屋の家具も、画素を間引ける材質にする。ELF-MN1 の部屋の家具は、ClipAtFront が替えてある。
+            foreach (var renderer in covered.Where(r => !IsHalo(r)))
+            {
+                renderer.sharedMaterials = renderer.sharedMaterials.Select(Dithered).ToArray();
+                // 初めから描かない家具には、CabinFade が無い（AttachFades）。
+                if (!renderer.TryGetComponent<CabinFade>(out var fade)) continue;
+                var serialized = new SerializedObject(fade);
+                foreach (var property in new[] { "originals", "fades" }.Select(serialized.FindProperty))
+                    for (var i = 0; i < property.arraySize; i++)
+                    {
+                        var element = property.GetArrayElementAtIndex(i);
+                        element.objectReferenceValue = Dithered((Material)element.objectReferenceValue);
+                    }
+                serialized.ApplyModifiedPropertiesWithoutUndo();
+            }
             var coverMaterial = new Material(Shader.Find("SrdCompanion/StageCover") ?? throw new InvalidOperationException("SrdCompanion/StageCover のシェーダーを読めない"));
             AssetDatabase.CreateAsset(coverMaterial, $"{GeneratedDirectory}/DanceStageCover.mat");
             var covers = covered.Where(r => !IsHalo(r) && r.name != ContactShadow).Select(source =>

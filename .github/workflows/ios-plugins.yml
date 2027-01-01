@@ -10,6 +10,8 @@ on:
       - "app/ProjectSettings/ProjectVersion.txt"
       - ".github/workflows/ios-plugins.yml"
       - ".github/scripts/ios/plugin-check.sh"
+      - ".github/scripts/ios/wake-word*"
+      - ".github/scripts/ios/link-check*"
       - ".github/scripts/ios/webrtc-apm.sh"
       - ".github/scripts/ios/webrtc-apm.env"
   workflow_dispatch:
@@ -68,3 +70,17 @@ jobs:
         run: $ios/plugin-check.sh objc .trampoline/Classes "$($ios/webrtc-apm.sh headers .webrtc-apm)"
       - if: steps.trampoline.outputs.cache-hit != 'true'
         run: echo "::warning::trampoline のヘッダーがキャッシュに無いので、ObjC++ はコンパイルしなかった"
+
+  # sherpa-onnx と LiveKit WakeWord が、同じ ONNX Runtime を使って 1 つのアプリにリンクでき、両方のモデルが動くか。
+  link:
+    runs-on: macos-26-intel
+    timeout-minutes: 30
+    steps:
+      - run: sudo xcode-select -s /Applications/Xcode_26.6.app
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1.349.0
+        with:
+          bundler-cache: true
+      - run: $ios/link-check.sh project "$RUNNER_TEMP/link-check"
+      - run: $ios/link-check.sh device "$RUNNER_TEMP/link-check"
+      - run: $ios/link-check.sh simulator "$RUNNER_TEMP/link-check"

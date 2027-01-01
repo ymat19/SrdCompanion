@@ -1,5 +1,5 @@
 // Unity の Standard シェーダーと同じ描き方で、箱の手前の面より手前だけを描かない（SceneBuilder.ClipAtFront）。Standard のプロパティと
-// パスの設定は変えず、フラグメントの関数の前に clip を足す。Standard には任意の平面で切る設定が無く、SRD プラグインの Spatial Clipping は、
+// パスの設定は変えず、フラグメントの関数の前に clip を足す。踊る間の舞台が覆う家具は、端末の画面の部屋でも、StageDither のために使う。Standard には任意の平面で切る設定が無く、SRD プラグインの Spatial Clipping は、
 // カメラの射影で切るので、アバターも切れる。
 Shader "SrdCompanion/RoomStandard"
 {
@@ -32,6 +32,8 @@ Shader "SrdCompanion/RoomStandard"
         [HideInInspector] _SrcBlend("__src", Float) = 1.0
         [HideInInspector] _DstBlend("__dst", Float) = 0.0
         [HideInInspector] _ZWrite("__zw", Float) = 1.0
+        [HideInInspector] _StageKept("__kept", Float) = 1.0
+        [HideInInspector] _ShadowKept("__shadowKept", Float) = 1.0
     }
 
     // UnityStandardCoreForward.cginc を使わないのは、Graphics Tier の Tier 1 で定義される UNITY_NO_FULL_STANDARD_SHADER のときに、
@@ -70,10 +72,12 @@ Shader "SrdCompanion/RoomStandard"
             #pragma fragment Fragment
             #include "UnityStandardCore.cginc"
             #include "RoomFront.cginc"
+            #include "StageDither.cginc"
 
             half4 Fragment(VertexOutputForwardBase i) : SV_Target
             {
                 ClipAtRoomFront(IN_WORLDPOS(i));
+                ClipStageKept(i.pos.xy);
                 return fragForwardBaseInternal(i);
             }
             ENDCG
@@ -103,15 +107,62 @@ Shader "SrdCompanion/RoomStandard"
             #pragma fragment Fragment
             #include "UnityStandardCore.cginc"
             #include "RoomFront.cginc"
+            #include "StageDither.cginc"
 
             half4 Fragment(VertexOutputForwardAdd i) : SV_Target
             {
                 ClipAtRoomFront(IN_WORLDPOS_FWDADD(i));
+                ClipStageKept(i.pos.xy);
                 return fragForwardAddInternal(i);
             }
             ENDCG
         }
 
-        UsePass "Standard/SHADOWCASTER"
+        // アバターを遮る家具を間引いた分だけ、影も薄くする。Standard の同じ名前のパスに、clip だけを足す。
+        Pass
+        {
+            Name "ShadowCaster"
+            Tags { "LightMode" = "ShadowCaster" }
+            ZWrite On
+            ZTest LEqual
+
+            CGPROGRAM
+            #pragma target 3.0
+            #pragma shader_feature_local _ _ALPHATEST_ON _ALPHABLEND_ON _ALPHAPREMULTIPLY_ON
+            #pragma shader_feature_local _METALLICGLOSSMAP
+            #pragma shader_feature_local _SMOOTHNESS_TEXTURE_ALBEDO_CHANNEL_A
+            #pragma shader_feature_local _PARALLAXMAP
+            #pragma multi_compile_shadowcaster
+            #pragma multi_compile_instancing
+            #pragma vertex vertShadowCaster
+            #pragma fragment Fragment
+            // Standard は、半透明の材質の影を、Graphics Tier の Semitransparent Shadows が無効だと、不透明度が _Cutoff を下回ったときに一度に消す。
+            // 家具の影が急に消えないように、設定に関わらず、不透明度の分だけ画素を間引く。
+            #ifdef _ALPHABLEND_ON
+            #undef _ALPHABLEND_ON
+            #define ROOM_FADE
+            #endif
+            #include "UnityStandardShadow.cginc"
+            #include "StageDither.cginc"
+
+            half4 Fragment(VertexOutput input
+            #ifdef UNITY_STANDARD_USE_SHADOW_OUTPUT_STRUCT
+                , VertexOutputShadowCaster i
+            #endif
+            ) : SV_Target
+            {
+                #ifdef ROOM_FADE
+                ClipShadowKept(input.pos.xy, _Color.a);
+                #else
+                ClipShadowKept(input.pos.xy, 1);
+                #endif
+                #ifdef UNITY_STANDARD_USE_SHADOW_OUTPUT_STRUCT
+                return fragShadowCaster(input, i);
+                #else
+                return fragShadowCaster(input);
+                #endif
+            }
+            ENDCG
+        }
     }
 }

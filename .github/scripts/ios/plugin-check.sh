@@ -14,6 +14,8 @@ case "$1" in
     pkg="$RUNNER_TEMP/plugin-check"
     mkdir -p "$pkg/Sources/SrdPlugins"
     cp "$plugins"/*.swift "$pkg/Sources/SrdPlugins/"
+    # ウェイクワードの検出（SrdWakeWord.swift）が import する。ship と同じスクリプトで作る。
+    "$root/.github/scripts/ios/wake-word.sh" package "$pkg"
     python3 -I - "$root/app/Assets/SrdCompanion/Editor/XcodePostprocess.cs" "$target" > "$pkg/Package.swift" <<'PY'
 import re, sys
 src = open(sys.argv[1]).read()
@@ -31,8 +33,9 @@ let package = Package(
   platforms: [.iOS("{sys.argv[2]}")],
   products: [.library(name: "SrdPlugins", targets: ["SrdPlugins"])],
   dependencies: [
-{deps}  ],
-  targets: [.target(name: "SrdPlugins", dependencies: [{prods}])],
+{deps}    .package(path: "LiveKitWakeWord"),
+  ],
+  targets: [.target(name: "SrdPlugins", dependencies: [{prods}, .product(name: "LiveKitWakeWord", package: "LiveKitWakeWord")])],
   swiftLanguageModes: [.v{swift.group(1)}]
 )''')
 PY
