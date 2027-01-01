@@ -1421,7 +1421,10 @@ final class SrdSpeech: @unchecked Sendable {
     // Apple と Sony の文書に、画面と USB のマイクの順序の記載は見つからなかったので、画面は UIScreen で調べる。
     private func waitsForElfDisplay(_ session: AVAudioSession, _ reason: String) -> Bool {
         // 操作を試している間と、SRD の接続を待たせて開く間は、結果を比べられなくなるので待たない。
-        guard trial == nil, !holdsDisplay, Self.elfInputAvailable(session) else { return false }
+        guard trial == nil, !holdsDisplay, Self.elfInputAvailable(session) else {
+            displayWaitedAt = 0
+            return false
+        }
         let now = ProcessInfo.processInfo.systemUptime
         let ready = isQuiet(now, for: Self.inputRestartDelaySeconds)
         if ready || displayWaitSeconds >= Self.displayWaitMaxSeconds {
@@ -1463,10 +1466,11 @@ final class SrdSpeech: @unchecked Sendable {
             return
         }
         let now = ProcessInfo.processInfo.systemUptime
-        // メインスレッドが止まっていた間は、入力を開けないので、音が来ない時間に数えない。
+        // 画面を待つ間にメインスレッドが止まっていたら、その間は音が来ない時間に数えない。待っていないときは数える。入力の開始に
+        // 毎回 1 秒以上かかって失敗する場合に、回復が始まらなくなるため。
         let stalled = now - supervisedAt
         supervisedAt = now
-        if stalled > 1, let started = inputGapStartedAt { inputGapStartedAt = min(started + stalled, now) }
+        if stalled > 1, displayWaitedAt > 0, let started = inputGapStartedAt { inputGapStartedAt = min(started + stalled, now) }
         lock.lock()
         let arriving = now - lastInputAt < 1
         let zero = zeroInputSeconds > 0 && !voiceProcessingActive
@@ -1475,7 +1479,6 @@ final class SrdSpeech: @unchecked Sendable {
         let settling = arriving && !zero && now - inputOpenedAt < Self.soundReturnedSeconds
         if arriving, !zero, !settling {
             inputOpenedBeforeDisplay = false
-            zeroDisplayWaitUntil = nil
             // 待っている途中で USB を抜き、内蔵マイクで聞き取れたら、次に挿したときは初めから待つ。
             if displayWaitSeconds > 0, !openedAfterDisplayWait, !Self.usbAudioAvailable(AVAudioSession.sharedInstance()) { resetDisplayWait() }
             finishInputGap(now)
@@ -1781,6 +1784,7 @@ final class SrdSpeech: @unchecked Sendable {
             progress.zero = false
             progress.save()
             zeroSettlePending = true
+            zeroDisplayWaitUntil = nil
             if lastStepWasProven { provenStepWorked = true }
             if provenStepWorked, progress.roundFinished {
                 provenStepTried = false
@@ -2766,9 +2770,8 @@ final class SrdSpeech: @unchecked Sendable {
                 routeChangesWhileRunning += 1
                 beginInputCheck("経路の変更（理由 \(reason)）を、入力を止めずに越えたあと")
             }
-            if !Self.usbAudioAvailable(session) {
-                zeroDisplayWaitUntil = nil
-                if openedAfterDisplayWait { resetDisplayWait() }
+            if openedAfterDisplayWait, !Self.usbAudioAvailable(session) {
+                resetDisplayWait()
             }
             if change == .newDeviceAvailable || change == .oldDeviceUnavailable {
                 voiceDropReason = nil
@@ -2782,6 +2785,7 @@ final class SrdSpeech: @unchecked Sendable {
                 // 0 のサンプルが来ていたときは戻す。入力は開いていたので、止まることの繰り返しではない。
                 let resetsUnit = inputRecoveries == 0 || zeroInputOngoing
                 noteReplug()
+                zeroDisplayWaitUntil = nil
                 zeroInputOngoing = false
                 if lastZeroAction != nil {
                     lastZeroAction = "USB の挿しなおし"
