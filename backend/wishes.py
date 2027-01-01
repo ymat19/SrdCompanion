@@ -576,7 +576,7 @@ SAID_KEPT = re.compile(r"(?:くれ|くださっ|下さっ)て(?!ほし|も|ね|�
 SAID_ANEW = re.compile(r"[今本]日も|今夜|今晩|明日|あした|あす|毎日|毎晩|毎朝|いまから|今から|これから|あと\d|もう(?:少し|しばらく|ちょっと)|延長|そのまま|そうして|そのように|同じ|みたいに|ほう|方が|けど|頼[むん]|よろしく|(?:お願い|おねがい)(?!どおり|通り|した)")
 
 # お礼のあとにあるときだけ、新しい頼みとみなす言い方。「いつも静かにしてくれてありがとう」は、お礼である。
-SAID_MORE = re.compile(r"続け|つづけ|変え|変更|[延伸の]ば|もうちょい|あと[\d一二三四五六七八九十少]|もう[\d一二三四五六七八九十]|また(?:し|や|お)|こうして|いつも|ずっと|平日|曜も|来週|(?:午前|午後|朝|昼|夜|夕方|次)も|次回|引き続き|ひきつづき|このまま|もっと|まだ|じゃあ|しばらく")
+SAID_MORE = re.compile(r"続け|つづけ|変え|変更|[延伸の]ば|もうちょい|すこし|少し|ほど|あと[半\d一二三四五六七八九十少]|もう[\d一二三四五六七八九十]|また(?:し|や|お)|こうして|いつも|ずっと|平日|曜も|来週|(?:午前|午後|朝|昼|夜|夕方|次)も|次回|引き続き|ひきつづき|このまま|もっと|まだ|じゃあ|しばらく")
 
 
 def only_thanks(heard: str) -> bool:
@@ -584,7 +584,10 @@ def only_thanks(heard: str) -> bool:
     about = [part for part in re.split("(?<=[。！!？?\n])", heard) if SAID_QUIET.search(part) or re.search(rf"{SAID_CLOCK}(?:まで|も)", part) and not SAID_TOLD.search(part)]
     if not about or not SAID_THANKS.search(heard) or SAID_ANEW.search(heard):
         return False
-    if SAID_MORE.search(heard, SAID_KEPT.search(heard).end() if SAID_KEPT.search(heard) else 0):
+    after = heard[found.end():] if (found := SAID_KEPT.search(heard)) else ""
+    # 「静かにしてくれて助かる。会議の間もね」のような、お礼に続く短い文は、お礼か、過ぎたことでなければ、新しい頼みとみなす。
+    short = any(len(part) <= 12 and re.search(r"(?:も|で|て|だけ|時間|分|まで|これで)[ねよ]?[！!\s]*\Z", part) and not SAID_THANKS.search(part) and not SAID_TOLD.search(part) for part in re.split("[。、！!？?\n]", after)[1:])
+    if SAID_MORE.search(after) or short:
         return False
     return all((kept := SAID_KEPT.search(part)) and not re.search(rf"{SAID_ASKING.pattern}|{SAID_CLOCK}まで|[？?]", part[kept.end():]) for part in about)
 
@@ -732,7 +735,7 @@ SAID_WAKING = re.compile(r"\s*(?:くらい|ぐらい|ごろ|ころ|頃)?に?(?:�
 
 # 「3 日後に試験だったけど延期になったから」には、用事が無い。
 SAID_CALLED_OFF = re.compile(rf"だったけど(?:(?!{SAID_DAY})[^。])*?(?:延期|中止|キャンセル|[な無]くな)(?:に?なっ)?(?:し?[たて])?(?:から|ので|んだ|の)?[、。\s]*(?=\d)")
-SAID_TO_DO = re.compile(r"\d\s*(?:時半?|分)まで[^。、？?]{0,14}?(?:(?<![るただい]っ)[てで](?:ね|よ)?|くださ[いる]|下さい|くれ(?:る|ない)|もらえ(?:る|ない)|ほしい|欲しい|(?:お願い|おねがい)(?:ね|します|できる)?|よろしく|禁止|ミュート|サイレント)(?:ね|な|よ|かな|でいいよ)?[。！!？?\s]*\Z"
+SAID_TO_DO = re.compile(r"\d\s*(?:時半?|分)まで[^。]*?(?:ミュート|サイレント|スリープ|大人しく|おとなしく|しゃべ|喋|(?<![もにと])話さ|よろしく|(?:お願い|おねがい)(?!され|した))"
                         rf"|(?:から|ので)[、\s]*{SAID_CLOCK}から[、\s]*{SAID_CLOCK}まで[。！!\s]*\Z")
 
 # 「元旦那」「地元日野」「あすみ」は、日ではない。後ろに助詞、漢字、読点が続くものだけを日とみなす。「退院の 3 日後」「ワクチンの翌日」は、いつから数えるかが
@@ -812,9 +815,11 @@ def either_span(now: datetime) -> tuple[datetime, datetime, datetime, datetime] 
     return start, meant(last, start, now), night, meant(last, night, now)
 
 
-READYING = "勉強|準備|支度|用意|練習|予習|復習|暗記|宿題|課題|追い込み|仕上げ|掃除|片付け|片づけ|荷造り|作[るっりら]|書[くいき]"
-# 「明日の試験の勉強をするから」「明日プレゼンだから資料を作る」の、いまからする準備。「明日は勉強するから」は、明日することなので除く。
-SAID_READYING_NOW = re.compile(rf"\A(?!.*(?:{SAID_DAY})(?:の[朝昼晩夕夜]|(?!の))[はにも、]?(?:(?!から|ので|なの|けど)[^、。]){{0,8}}?(?:{READYING})).*(?:{READYING})", re.S)
+# 「明日の試験の勉強をするから」「明日プレゼンだから資料を作る」の、いまからする準備。「明日の勉強会があるから」「明日は勉強するから」「明日は大掃除だから」は、
+# 明日することなので、勉強や準備の語だけでは決めない。
+READYING = r"(?:(?:勉強|準備|支度|用意|練習|予習|復習|暗記|宿題|課題|仕上げ|掃除|片付け|片づけ|荷造り|資料|原稿)[^、。も]{0,3}?(?:する|やる|しなきゃ|しないと|してる|している|したい|作る|作って|書く|書いて)(?!けど)|(?:仕上げ|片付け|片づけ|書き上げ)る(?!けど))"
+SAID_READYING_NOW = re.compile(rf"(?:{SAID_DAY}|元日|大晦日|\d日後|週間後)(?:まで)?の(?:(?!午前|午後|[朝昼夕晩夜])[^、。の]{{1,8}}の{READYING}|(?:準備|支度|用意|予習|資料|原稿|宿題)を?(?:する|やる|してる|している|しなきゃ|しないと|作る|書く))"
+                               rf"|(?<!休み)(?:だから|なので|なんだ|なの|があるから|が来るから)[、。\s]*(?:今夜|今晩|いま|今)?[はも、]?(?:(?!明日|あした)[^、。]){{0,4}}?{READYING}")
 
 
 def either_note(now: datetime) -> str:
@@ -1029,8 +1034,9 @@ def checked_note() -> str:
         return note
     note = computed_note()
     if not note:
-        # 「3 時から 6 時までミュートで」のような、asks_quiet が頼みと分からない言い方。「3 時から 6 時までバイトなの」のような話には添えない。
-        if SAID_TO_DO.search(heard) and (either := either_note(now)):
+        # 「3 時から 6 時までミュートで」のような、asks_quiet が頼みと分からない言い方。「明日は 3 時から 6 時までバイトなの」のような話には添えない。
+        # 「あす」「3 日後」のような日と、「4 時起きだから」には、添えないと、時刻を並べる文も添わない。
+        if (SAID_TO_DO.search(heard) or not EITHER_DAY.search(heard) or any(SAID_WAKING.match(heard, clock.end()) for clock in LISTED_CLOCK.finditer(heard))) and (either := either_note(now)):
             return "静かにすることを頼まれたのでなければ、登録せずに、すぐに答える。" + either
         if SAID_EVERY_DAY.search(heard) and asks_quiet(heard) and (blurred := SAID_BLURRED.search(heard)):
             # 添えないと「聞き取れなかった」と聞き返す。「夜ドラマから」「夜勤から」のような出来事と、言いよどみは、言葉では分けられないので、両方の書き方を添える。
