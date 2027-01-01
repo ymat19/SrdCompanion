@@ -985,7 +985,8 @@ SAID_THEN_SLEEPS = re.compile(r"[、。\s]*(?:明日|あした|あす)(?!(?:(?!�
 
 
 # 「明日は寝かしつけのあと映画だから、1 時から 3 時まで」の夜中は、今夜ではなく、明日の夜が明ける前である。
-SAID_TOMORROW_NIGHT = re.compile(r"(?:明日|あした|あす|あさって|明後日|[月火水木金土日]曜日?|\d日)[はのにも、]?[^、。]{0,6}?(?:寝かしつけ|寝かせ)[^、。]{0,4}(?:あと|後|てから)")
+# 「明日は休みだから寝かしつけのあと映画を見る」の寝かしつけは、今夜のことなので、日の語との間には、子どもを指す語だけを許す。
+SAID_TOMORROW_NIGHT = re.compile(r"(?:明日|あした|あす|あさって|明後日|[月火水木金土日]曜日?|\d日)[はのにも、]?(?:(?:子ども|子供|こども|息子|娘|赤ちゃん|[上下]の子)(?:たち)?[のを])?(?:寝かしつけ|寝かせ)[^、。]{0,4}(?:あと|後|てから)")
 
 
 def settled(spans: tuple[datetime, datetime, datetime, datetime]) -> tuple[str, datetime, datetime] | None:
@@ -1060,7 +1061,8 @@ def either_note(now: datetime) -> str:
                 f"quiet_from には {start.strftime(FORMAT)}、quiet_until には {until.strftime(FORMAT)} と書く。迷わず、すぐに登録する。")
     if SAID_TOMORROW_NIGHT.search(heard_plainly()):
         # 用事の日の夜が明ける前のこと。今夜の期間を添えると、日付を直そうとして登録を 5〜7 回くり返し、「わかった。」のあとに 13 秒の間が空いた（2027-01-02 の再生）。
-        spans = *spans[:2], spans[0] + timedelta(hours=12), spans[1] + timedelta(hours=12)
+        later = spans[0].date() + timedelta(days=1) - spans[2].date()
+        spans = *spans[:2], spans[2] + later, spans[3] + later
     day, night = [f"{read(start, now)} から {read(until, now)} まで（quiet_from は {start.strftime(FORMAT)}、quiet_until は {until.strftime(FORMAT)}）"
                   for start, until in (spans[:2], spans[2:])]
     # 「用事に備えた準備や勉強」も夜中とすると書き足すと、「明日は寝かしつけのあと会議だから」の 10 件中 4 件を夜中に登録した（2027-01-01 の再生）。
