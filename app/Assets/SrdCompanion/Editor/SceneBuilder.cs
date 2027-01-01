@@ -568,7 +568,7 @@ namespace SrdCompanion.Editor
             var shellObject = Place("PFB_Building_Base", Vector3.zero, 0f);
             TrimShell(shellObject.GetComponent<MeshFilter>());
             Place("PFB_BedsideTable", new Vector3(0.17f, 0.11f, -9.08f), 0f);
-            Place(SofaProp, new Vector3(3.4f, 0.13f, -8.83f), 57f);
+            Place(SofaProp, new Vector3(3.4f, BedroomFloorY, -8.83f), 57f);
             foreach (var (name, position, yaw, scale) in RoomProps)
             {
                 var prop = (GameObject)PrefabUtility.InstantiatePrefab(LoadRoomProp(name), cabin);
