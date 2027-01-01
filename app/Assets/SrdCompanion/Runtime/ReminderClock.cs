@@ -79,6 +79,8 @@ namespace SrdCompanion
         Telling telling;
         // 合図を送った回数（キーは sent と同じ）。
         readonly Dictionary<string, int> attempts = new();
+        // まだ話していない登録に、戻している途中の回。
+        readonly List<Telling> reopening = new();
         float? heldSince;
         bool arrived;
         // 通知の許可を求める時機。システムが覚えているので、求めるのはこの起動で 1 回だけにする（許可済みや拒否済みなら、何も出ない）。
@@ -107,8 +109,16 @@ namespace SrdCompanion
         void OnApplicationPause(bool paused)
         {
             if (!paused) RefreshAsync().Forget();
-            // 声が鳴る前にバックグラウンドへ移ると、そのまま終了することがあるので、通知センターに残す。
-            else if (telling != null) ReminderNotifications.NotifyNow(telling.Reminder.Id, notificationTitle, telling.Reminder.Text);
+            else NotifyPending();
+        }
+
+        // 時刻が来たのに声がまだ鳴っていない回を、通知センターに残す。時刻を過ぎた回はローカル通知の予約に入らないので、バックグラウンドへ移ると、
+        // 声も通知も出ない。あとで話せたときは、Tell が通知を消す。
+        void NotifyPending()
+        {
+            var pending = reminders.Where(IsDue).Concat(reopening.Select(t => t.Reminder));
+            if (telling != null) pending = pending.Append(telling.Reminder);
+            foreach (var reminder in pending.ToArray()) ReminderNotifications.NotifyNow(reminder.Id, notificationTitle, reminder.Text);
         }
 
         void OnArrived() => arrived = true;
@@ -142,18 +152,20 @@ namespace SrdCompanion
         }
 
         // 一覧を取得して、ローカル通知を予約し直す。登録の直後を拾うため、キャラが話し終えるたびにも呼ぶ。
-        async UniTask RefreshAsync()
+        async UniTask<bool> RefreshAsync()
         {
-            if (busy) return;
+            if (busy) return false;
             busy = true;
             try
             {
                 Apply(await FetchAsync());
+                return true;
             }
             catch (Exception e)
             {
                 // 通信できないときは、前に取得した一覧のまま続ける。会話の文は含まないので、メッセージをそのまま出す。
                 Debug.LogWarning($"[ReminderClock] 一覧を取得できなかった: {e.Message}");
+                return false;
             }
             finally
             {
@@ -189,6 +201,7 @@ namespace SrdCompanion
                 RefreshAsync().Forget();
             }
             wasIdling = idling;
+            if (!idling) heldSince = null;
             if (telling != null) Watch(idling);
             if (telling != null || !idling || !presence.Ready || busy || Time.unscaledTime < retryAt) return;
             if (authorizationPending)
@@ -213,7 +226,11 @@ namespace SrdCompanion
         // 利用者が話している途中に送ると、返答が利用者の声に重なるか、返答の前に止まる。
         bool HoldForUser()
         {
-            if (!presence.HeardRecently) return false;
+            if (!presence.HeardRecently)
+            {
+                heldSince = null;
+                return false;
+            }
             heldSince ??= Time.unscaledTime;
             return Time.unscaledTime - heldSince < HoldSeconds;
         }
@@ -240,7 +257,6 @@ namespace SrdCompanion
             var current = reminders.FirstOrDefault(r => r.Id == due.Id && IsDue(r));
             // 確認している間に、会話が始まっていたら、会話が終わってから送る。
             if (current == null || dialogProcessor.Status != DialogProcessor.DialogStatus.Idling || HoldForUser()) return;
-            heldSince = null;
             var dueAt = DueNow(current).Value;
             sent.Add(Key(current.Id, dueAt));
             Tell(new Telling { Reminder = current, Due = dueAt });
@@ -303,6 +319,7 @@ namespace SrdCompanion
             }
             else
             {
+                reopening.Add(target);
                 ReopenAsync(target).Forget();
             }
         }
@@ -327,6 +344,7 @@ namespace SrdCompanion
                 catch (UnityWebRequestException e) when (e.ResponseCode == 404)
                 {
                     // 止めたあとの会話で、取り消された。
+                    reopening.Remove(target);
                     return;
                 }
                 catch (UnityWebRequestException e)
@@ -337,7 +355,8 @@ namespace SrdCompanion
             }
             await UniTask.WaitWhile(() => busy, cancellationToken: destroyCancellationToken);
             sent.Remove(Key(target.Reminder.Id, target.Due));
-            await RefreshAsync();
+            while (!await RefreshAsync()) await UniTask.Delay(TimeSpan.FromSeconds(30), ignoreTimeScale: true, cancellationToken: destroyCancellationToken);
+            reopening.Remove(target);
         }
 
         void Speak(string signal)
