@@ -127,6 +127,10 @@ namespace SrdCompanion
         ScrollView conversation;
         VisualElement listFade;
         Text status;
+        Icon voiceIcon;
+        // 開いている Tray。閉じる途中に次の Tray を開いても、下の欄を早く戻さない。数ではなく集合にするのは、App UI 2.3.3 の Tray は、
+        // 閉じる途中にもう一度外側を押すと Dismiss が 2 回実行され、dismissed が 2 回届くおそれがあるため。
+        readonly HashSet<Tray> openTrays = new();
         Icon muteIcon;
         Text muteLabel;
         Icon soundIcon;
@@ -205,6 +209,7 @@ namespace SrdCompanion
             };
             State.Changed += Render;
             listener.NativeEventReceived += Receive;
+            listener.WaitingForWakeWordChanged += Render;
             // Item 84: 返答を止めたら、聞いた範囲と取り消した発言を、次の要求の metadata でバックエンドに知らせる。
             listener.ReplyStopping += State.NoteReplyStopped;
             var previousPayloads = aiAvatar.GetPayloads;
@@ -244,6 +249,7 @@ namespace SrdCompanion
         void OnDestroy()
         {
             listener.NativeEventReceived -= Receive;
+            listener.WaitingForWakeWordChanged -= Render;
             listener.ReplyStopping -= State.NoteReplyStopped;
             if (fit != null) fit.ViewModifiedChanged -= RefreshViewReset;
         }
@@ -430,6 +436,9 @@ namespace SrdCompanion
                 case "final":
                     SetHearing("");
                     break;
+                case "wakeFailed":
+                    State.RaiseError("呼びかけを聞き取れないので、いつも聞き取る設定で動いています。", $"SrdWakeWord: {e.text}");
+                    break;
                 case "error":
                     State.RaiseError("声を聞き取れませんでした。もう一度話しかけてください。", $"SpeechAnalyzer: {e.text}");
                     break;
@@ -609,9 +618,9 @@ namespace SrdCompanion
             status.AddToClassList("companion-dock__status");
             // 波形の記号は、押すボタンにせず、状態の文字の上の中央に置く（replika-2 の、下の中央の波形の記号）。
             // 押すボタンが 3 つ（ミュート、スピーカー、止める）の行には、中央に置けない。
-            var voice = new Icon { iconName = "waveform" };
-            voice.AddToClassList("companion-dock__voice");
-            dock.Add(voice);
+            voiceIcon = new Icon { iconName = "waveform" };
+            voiceIcon.AddToClassList("companion-dock__voice");
+            dock.Add(voiceIcon);
             dock.Add(status);
             var row = new VisualElement();
             row.AddToClassList("companion-dock__row");
@@ -803,11 +812,18 @@ namespace SrdCompanion
             // 声を作れなかったときは、返答の文を吹き出しに出すので、エラーの文に替えず、ミュートと同じ状態の文字で知らせる。
             status.text = muted ? "ミュートしています" : microphoneSilent ? "マイクから音が入っていません" : VoiceFailed ? "声を作れませんでした" : State.Current switch
             {
+                // iOS の Siri の案内と同じく、呼びかけの言葉をそのまま見せる。
+                CompanionState.Phase.Listening when listener.WaitingForWakeWord => $"「{listener.WakePhrase}」と呼んでください",
                 CompanionState.Phase.Listening => "聞いています…",
                 CompanionState.Phase.Thinking => "考えています…",
                 CompanionState.Phase.Speaking => "話しています…",
                 _ => "準備しています…",
             };
+            // 呼びかけを待つ間は、波形を出さない。波形は聞き取り中の合図なので、呼ばずに話しかけてしまう（iPhone の Siri も、
+            // 待機中は何も出さず、呼ばれてから聞き取りの表示を出す）。呼ばれたときに下の欄の位置が動かないよう、場所は残す。
+            var waiting = State.Current == CompanionState.Phase.Listening && listener.WaitingForWakeWord && !muted && !microphoneSilent && !VoiceFailed;
+            // Visible ではなく Null にする。Visible を書くと、親の dock を隠しても（ShowInTray）、波形だけが残る。
+            voiceIcon.style.visibility = waiting ? Visibility.Hidden : StyleKeyword.Null;
             var list = displayConnected;
             // 接続中は、avatarView は絵を持たない透明な操作面になる（ResizeAvatarTexture）。
             avatarView.style.display = DisplayStyle.Flex;
@@ -1430,6 +1446,7 @@ namespace SrdCompanion
             menu.AddAction(7, "やることと成長", "list-checks", _ => ShowInTray(new WorkView(work, panel, ColumnMaxWidth)));
             menu.AddAction(6, "日記", "book-open", _ => OpenDiary());
             menu.AddAction(1, "声", "user-sound", _ => OpenVoices());
+            if (listener.WakeWordAvailable) menu.AddAction(8, "聞き取り方", "ear", _ => OpenListeningMode());
             if (outfits.Length >= 2) menu.AddAction(2, "服装", "t-shirt", _ => OpenOutfits());
             menu.AddAction(4, "音楽と環境音", "music-notes", _ => OpenAmbience());
             menu.AddAction(7, dance.Active ? "ダンスをやめる" : "ダンス", "person-arms-spread", _ => { if (dance.Active) dance.Stop("メニュー"); else OpenDance(); });
@@ -1670,16 +1687,44 @@ namespace SrdCompanion
             var list = new ScrollView(ScrollViewMode.Vertical) { horizontalScrollerVisibility = ScrollerVisibility.Hidden, verticalScrollerVisibility = ScrollerVisibility.Hidden };
             // 左右の余白と、縦のスクロールバーを出さないことは、履歴の Tray と同じ（App UI の sizing のトークン）。
             list.contentContainer.AddToClassList("companion-messages");
+            list.Add(new Heading("声") { size = HeadingSize.M });
             var group = new RadioGroup();
+            group.AddToClassList("companion-choices");
             foreach (var voice in voiceList.voices)
             {
-                var radio = new Radio { label = voice.name, key = voice.id };
+                var radio = new Radio { label = voice.name, key = voice.id, size = Size.L };
                 // 選んでいる行をもう一度押しても値は変わらず ChangeEvent が来ないので、押すたびの知らせで試し聞きする。
                 radio.clickable.clicked += () => SelectVoice(voice);
                 group.Add(radio);
             }
             group.SetValueWithoutNotify(synthesizer.VoiceId);
             list.Add(group);
+            ShowInTray(list);
+        }
+
+        // 聞き取り方の一覧。iPhone の設定 > Siri > リクエストの、題名、縦の一覧から 1 つ選ぶ行、下の説明の並びを、声の一覧（OpenVoices）と
+        // 同じ Tray、RadioGroup、Radio で出す（https://support.apple.com/ja-jp/105037）。
+        void OpenListeningMode()
+        {
+            var list = new ScrollView(ScrollViewMode.Vertical) { horizontalScrollerVisibility = ScrollerVisibility.Hidden, verticalScrollerVisibility = ScrollerVisibility.Hidden };
+            list.contentContainer.AddToClassList("companion-messages");
+            list.Add(new Heading("聞き取り方") { size = HeadingSize.M });
+            var group = new RadioGroup();
+            group.AddToClassList("companion-choices");
+            foreach (var (key, label, wakeWord) in new[] { ("always", "いつも聞き取る", false), ("wakeWord", $"「{listener.WakePhrase}」と呼んだら聞き取る", true) })
+            {
+                var radio = new Radio { label = label, key = key, size = Size.L };
+                radio.clickable.clicked += () =>
+                {
+                    if (listener.WakeWordMode != wakeWord) listener.SetWakeWordMode(wakeWord);
+                };
+                group.Add(radio);
+            }
+            group.SetValueWithoutNotify(listener.WakeWordMode ? "wakeWord" : "always");
+            list.Add(group);
+            var note = new Text("一度呼ぶと、会話が続く間は呼ばずに話せます。") { size = TextSize.M, primary = false };
+            note.AddToClassList("companion-choices__note");
+            list.Add(note);
             ShowInTray(list);
         }
 
@@ -1694,7 +1739,16 @@ namespace SrdCompanion
             PadForSafeArea(list);
             dock.RegisterCallback(repad);
             var tray = Tray.Build(panel, list);
-            tray.dismissed += (_, _) => dock.UnregisterCallback(repad);
+            // 一覧の高さによって、波形や丸いボタンが Tray の端で切れて見えるので、開いている間は下の欄を隠す（ChatGPT の、シートの周りに
+            // 操作のボタンが出ない画面）。visibility なので場所は残り、上の GeometryChangedEvent も変わらず届く。
+            openTrays.Add(tray);
+            dock.style.visibility = Visibility.Hidden;
+            tray.dismissed += (_, _) =>
+            {
+                dock.UnregisterCallback(repad);
+                openTrays.Remove(tray);
+                if (openTrays.Count == 0) dock.style.visibility = StyleKeyword.Null;
+            };
             tray.Show();
             return tray;
         }

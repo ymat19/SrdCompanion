@@ -20,6 +20,7 @@ mise で管理していないのは、Docker、git、Unity Hub と Unity エデ�
 | CI の fastlane | [Gemfile.lock](../Gemfile.lock)（`mise install ruby` のあと `mise exec -- bundle lock` で生成する） |
 | CI の pyjwt と urllib3 | [.github/scripts/ios/asc-requirements.txt](../.github/scripts/ios/asc-requirements.txt) |
 | CI でビルドする webrtc-audio-processing（AEC3） | [.github/scripts/ios/webrtc-apm.env](../.github/scripts/ios/webrtc-apm.env)（タグとコミットのハッシュ。ソースはリポジトリにコピーしない） |
+| CI で取得する LiveKit WakeWord と、ONNX Runtime の Objective-C のバインディング | [.github/scripts/ios/wake-word.env](../.github/scripts/ios/wake-word.env)（タグとコミットのハッシュ。ソースはリポジトリにコピーしない） |
 | CI のランナー、Xcode、Action、ccache | ワークフローと .github/scripts/ios/（一覧は [delivery.md](delivery.md#ci-のバージョンの固定)） |
 
 ## シークレットを読む

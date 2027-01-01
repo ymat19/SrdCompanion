@@ -312,11 +312,26 @@
 
 /* 中央の波形の記号（replika-2 の下の中央）。状態の文字の上に置く。大きさは丸いボタンと揃え、色は白い服と明るい空の上で読める App UI の文字の色。 */
 .companion-dock__voice {
+    margin-bottom: var(--appui-spacing-100);
     width: var(--appui-sizing-800);
     height: var(--appui-sizing-800);
     --unity-image-tint-color: var(--appui-color-white);
     border-radius: var(--appui-sizing-800);
     background-color: rgba(0, 0, 0, 0.55);
+}
+
+/* 1 つ選ぶ一覧（聞き取り方、声）の行の文字。App UI の Radio は、size を変えても文字の大きさが変わらず、14px のままになる（Radio.uss に
+   font-size が無い）。iPhone の設定の行と同じ大きさに近い、App UI の本文のトークンを当てる。 */
+.companion-choices .appui-radio__label {
+    font-size: var(--appui-font-sizes-body-xl);
+}
+
+/* 説明の文は、iPhone の設定と同じく、行の文字より薄くする。Text の primary を false にしても色は変わらない（Text.uss に指定が無い）ので、
+   App UI の補助の文字の色のトークンを当てる。 */
+.companion-choices__note {
+    white-space: normal;
+    color: var(--appui-foregrounds-50);
+    margin-top: var(--appui-spacing-100);
 }
 
 /* 有効にしたボタン（ミュート中、スピーカーオフ）は、地を白、記号を黒にする（iOS の電話の通話中の画面で、オンのボタンの地の色を反転する）。 */
