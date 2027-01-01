@@ -26,7 +26,7 @@ namespace SrdCompanion
         // 利用者が声で話したら、タッチの返答のために続けていたアクティビティを、いままでどおり出る（ProactiveSpeech が利用者の発話とみなす turn と同じ条件）。
         void OnNativeEvent(SrdSpeechEvent e)
         {
-            if (e.kind == "turn" && !string.IsNullOrEmpty(e.text)) routine.ReleaseKeptActivity();
+            if (e.kind == "turn" && listener.WordLength(e.text) > 0) routine.ReleaseKeptActivity();
         }
 
         void OnDisable()

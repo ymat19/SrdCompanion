@@ -55,6 +55,15 @@ namespace SrdCompanion
         public event Action<string> PartialHeard;
         public event Action<string> TurnAccepted;
 
+        // 認識した文から、AIAvatar.IgnoreWords（句読点など）を除いた文字数。SpeechAnalyzer は、物音から句読点だけの文を認識することがある。
+        // AIAvatar は、その文では会話を始めないので、利用者の発話があったかを見る側も、0 の文を発話とみなさない。
+        public int WordLength(string text)
+        {
+            if (string.IsNullOrEmpty(text)) return 0;
+            foreach (var word in aiAvatar.IgnoreWords) text = text.Replace(word, "");
+            return text.Trim().Length;
+        }
+
         delegate void NativeEvent(IntPtr json);
         static readonly ConcurrentQueue<SrdSpeechEvent> events = new();
 

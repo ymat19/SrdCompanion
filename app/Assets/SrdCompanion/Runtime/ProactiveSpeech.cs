@@ -214,15 +214,19 @@ namespace SrdCompanion
         }
 
         // 利用者の発話は、SpeechAnalyzer の途中結果（partial）と、話し終えたとみなした文（turn）で見る。空の partial は区切りの合図。
+        // 句読点だけの文は、物音から認識したものなので、発話とみなさない（ビルド 825 で、深夜に止めていた自発的な発話が、物音の「。」で再開した）。
+        // partial は、話している間に合図を送らないためだけに使い、止めた発話の再開と、最後の発話の時刻は、話し終えた文だけで決める。
         void OnNativeEvent(SrdSpeechEvent e)
         {
-            if ((e.kind != "partial" && e.kind != "turn") || string.IsNullOrEmpty(e.text)) return;
+            if ((e.kind != "partial" && e.kind != "turn") || listener.WordLength(e.text) == 0) return;
+            lastPartial = idleSince = Time.unscaledTime;
+            if (e.kind != "turn") return;
             var wasSleeping = Time.unscaledTime - lastUserSpeech >= sleepAfter;
-            lastUserSpeech = lastPartial = idleSince = Time.unscaledTime;
+            lastUserSpeech = Time.unscaledTime;
             lastUserSpeechUtc = DateTime.UtcNow;
             hasLastUserSpeech = true;
             // 話し終えた文（turn）の時点でも保存する。強制終了で OnApplicationPause が来ないことがあるため。
-            if (e.kind == "turn") SaveLastUserSpeech();
+            SaveLastUserSpeech();
             sleepAfter = UnityEngine.Random.Range(sleepAfterMin, sleepAfterMax);
             if (wasSleeping) Debug.Log("[ProactiveSpeech] 利用者が話したので、自発的な発話を再開する");
         }
