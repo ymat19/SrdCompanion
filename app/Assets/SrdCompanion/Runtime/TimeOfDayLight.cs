@@ -123,7 +123,7 @@ namespace SrdCompanion
         void Update()
         {
             stage = Mathf.MoveTowards(stage, stageTarget, Time.deltaTime / StageSeconds);
-            if (stage != appliedStage && (stage == stageTarget || Mathf.Abs(stage - appliedStage) >= RainStep)) nextAt = 0f;
+            if (stage != appliedStage && (stage == stageTarget || appliedStage == 1f || Mathf.Abs(stage - appliedStage) >= RainStep)) nextAt = 0f;
             rain = Mathf.MoveTowards(rain, rainTarget, Time.deltaTime / WindowRain.FadeSeconds);
             if (rain != appliedRain && (rain == rainTarget || Mathf.Abs(rain - appliedRain) >= RainStep)) nextAt = 0f;
             if (Time.unscaledTime < nextAt) return;
@@ -150,7 +150,8 @@ namespace SrdCompanion
 
             var sky = 0;
             foreach (var (since, index) in SkyHours) if (hour >= since) sky = index;
-            if (stage > 0.5f) sky = NightSky;
+            // 舞台の壁が窓を覆い切ってから替える。
+            if (stage >= 1f) sky = NightSky;
             foreach (var skybox in skyboxes) if (skybox != null) skybox.material = skies[sky];
 
             sun.color = Color.Lerp(from.sun, to.sun, t);

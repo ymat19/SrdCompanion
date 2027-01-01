@@ -450,6 +450,8 @@ namespace SrdCompanion
 
         // 壁の不透明度と、窓の外の夜の度合い。窓の外の雨（WindowRain）が合わせる。
         public float WallAlpha => wallAlpha;
+        // 踊る間の舞台の不透明度（DanceStage）。舞台の光が変わる間、TimeOfDayLight が SetLamp を続けて呼ぶので、そのたびに LightShade が読む。
+        public float StageLevel { private get; set; }
         public float NightLevel { get; private set; }
 
         // 時刻による部屋の環境光の色（TimeOfDayLight）。壁、床、家具に当てる。
@@ -518,10 +520,11 @@ namespace SrdCompanion
                     Glow(renderer, "_EmissionColor", Color.Lerp(LampColor, Color.white, 0.35f) * lampLevel);
             var level = Mathf.Lerp(DayBulbLevel, 1f, lampLevel);
             foreach (var bulb in Interior.Bulbs) Glow(bulb, "_EmissionColor", Color.white * level);
-            // にじむ光は、暗い部屋でだけ目立たせる。壁を消している間は、壁と一緒に消す。
+            // にじむ光は、暗い部屋でだけ目立たせる。壁を消している間は、壁と一緒に消す。踊る間は、舞台の壁より手前にある物の光が
+            // 残らないように、舞台が現れるにつれて薄くする。
             foreach (var halo in Interior.Halos)
             {
-                Glow(halo, "_Color", new Color(1f, 0.74f, 0.42f, Mathf.Lerp(0.18f, 0.75f, lampLevel) * wallAlpha));
+                Glow(halo, "_Color", new Color(1f, 0.74f, 0.42f, Mathf.Lerp(0.18f, 0.75f, lampLevel) * wallAlpha * (1f - StageLevel)));
                 halo.enabled = wallAlpha > 0f;
             }
         }
