@@ -191,7 +191,7 @@ namespace SrdCompanion
                 // アプリを開き直しても、同じフェーズから続く。同じフェーズなら、引いたアクティビティも続ける。
                 var saved = PlayerPrefs.GetString(PomodoroPickKey, "").Split(':');
                 var index = UpdatePhase();
-                if (saved.Length == 2 && long.TryParse(saved[0], out var savedIndex) && savedIndex == index && settings.activities.Any(a => a.id == saved[1]))
+                if (saved.Length == 2 && long.TryParse(saved[0], out var savedIndex) && savedIndex == index && Candidate(saved[1]) != null)
                 {
                     current = phaseActivity = saved[1];
                     phaseIndex = index;
@@ -680,12 +680,13 @@ namespace SrdCompanion
 
         long SavedPhase => PomodoroActive ? phaseIndex : -1;
 
-        // 順にする動作の途中でアプリを閉じたとき、残りの動作も続ける。別のフェーズで保存した値なら、戻さない。
+        // 順にする動作の途中でアプリを閉じたとき、残りの動作も続ける。別のフェーズで保存した値か、everyday の候補に無い id なら、戻さない
+        // （候補から外した read_stand を、更新前のアプリが保存していることがある）。
         bool RestoreLine()
         {
             var saved = PlayerPrefs.GetString(LineKey, "").Split(',');
             var id = PlayerPrefs.GetString(ActivityKey, "");
-            if (saved.Length < 3 || !long.TryParse(saved[0], out var phase) || phase != SavedPhase || saved.Skip(3).Append(id).Any(x => settings.activities.All(a => a.id != x))) return false;
+            if (saved.Length < 3 || !long.TryParse(saved[0], out var phase) || phase != SavedPhase || saved.Skip(3).Append(id).Any(x => Candidate(x) == null)) return false;
             errand = saved[1] == "1";
             float.TryParse(saved[2], NumberStyles.Float, CultureInfo.InvariantCulture, out stepSeconds);
             foreach (var next in saved.Skip(3)) upcoming.Enqueue(next);

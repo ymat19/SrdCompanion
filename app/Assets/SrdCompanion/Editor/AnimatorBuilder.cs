@@ -388,7 +388,7 @@ namespace SrdCompanion.Editor
         // 表情のクリップから、まばたきの BlendShape の曲線を外し、名前を置き換えた複製を作る。
         static AnimationClip FacialCopy(AnimationClip clip, AvatarProfile.Activity activity)
         {
-            // 読書の 5 つのアクティビティは同じクリップを使うので、複製を 1 つだけ作る。
+            // 読書の 6 つのアクティビティは同じクリップを使うので、複製を 1 つだけ作る。
             var key = $"facial:{AssetDatabase.GetAssetPath(clip)}:{string.Join(",", activity.facialRenames.Select(r => r.before + ">" + r.after))}";
             if (copies.TryGetValue(key, out var cached)) return cached;
             var copy = UnityEngine.Object.Instantiate(clip);
