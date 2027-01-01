@@ -2360,8 +2360,10 @@ namespace SrdCompanion.Editor
             }
 
             var clock = Group("Clock", root.transform, Vector3.zero);
-            var date = Label("Date", clock, new Vector3(-0.45f, -0.035f, 0f), 0.05f, TextAlignmentOptions.Left, new Vector2(0.5f, 0.07f), shadowed);
-            var time = Label("Time", clock, new Vector3(-0.455f, -0.125f, 0f), 0.15f, TextAlignmentOptions.Left, new Vector2(0.5f, 0.2f), shadowed);
+            // 頭へ向けて回すので（ElfInfo.FaceClock）、日付と時刻を、両方の中ほどを原点にして 1 つにまとめる。
+            var dateTime = Group("DateTime", clock, new Vector3(-0.265f, -0.1f, 0f));
+            var date = Label("Date", dateTime, new Vector3(-0.185f, 0.065f, 0f), 0.05f, TextAlignmentOptions.Left, new Vector2(0.5f, 0.07f), shadowed);
+            var time = Label("Time", dateTime, new Vector3(-0.19f, -0.025f, 0f), 0.15f, TextAlignmentOptions.Left, new Vector2(0.5f, 0.2f), shadowed);
             var timer = Group("Timer", clock, new Vector3(0.32f, -0.135f, 0f));
             var disc = Shape("Disc", timer, 0);
             var track = Shape("Track", timer, 1);
@@ -2394,7 +2396,7 @@ namespace SrdCompanion.Editor
             caption.gameObject.SetActive(false);
             root.SetActive(false);
             var info = root.AddComponent<ElfInfo>();
-            Set(info, ("clockRoot", clock), ("date", date), ("time", time), ("timerRoot", timer.gameObject),
+            Set(info, ("clockRoot", clock), ("dateTimeRoot", dateTime), ("date", date), ("time", time), ("timerRoot", timer.gameObject),
                 ("timerCycle", cycle), ("timerLeft", left), ("timerPhase", phase), ("timerTodo", todo), ("timerTodoPill", todoPill), ("timerDisc", disc), ("timerTrack", track), ("timerRing", ring),
                 ("captionRoot", caption), ("captionText", text), ("captionPill", pill));
             System.IO.Directory.CreateDirectory($"{GeneratedDirectory}/Resources");
