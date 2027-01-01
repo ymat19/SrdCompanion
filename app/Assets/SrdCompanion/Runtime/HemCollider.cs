@@ -4,16 +4,21 @@ using VRM;
 
 namespace SrdCompanion
 {
-    // 上着の裾を、腰と太ももの球で外へ押す。窓を拭く、ベッドや椅子から立つなど、腰を速く動かす動作では、裾の揺れ骨が遅れ、短パンが裾の外に出る
+    // 上着の裾を、腰と太ももの球で外へ押す。窓を拭く動きは、後ろ姿で腰を左右に大きく振るので、裾の揺れ骨が遅れ、短パンが裾の外に出る
     // （球が無いと、窓を拭く 14.7 秒の 441 フレームのうち 201 フレーム）。VRM は、裾の揺れ骨に体のコライダーを付けていない。
-    // 動作ごとに付け外しすると、外した直後に裾が動き、付けない動作では突き抜けが残るので、いつも付ける。立つ姿勢と座る姿勢の裾は、1〜3 cm 広がる。
-    public static class HemCollider
+    // いつも付けないのは、立つ姿勢の裾が 1〜2 cm 広がり、寝室の、座る姿勢と寝る姿勢の裾も変わるため。
+    public sealed class HemCollider : MonoBehaviour
     {
-        public static void Attach(GameObject avatar, AvatarProfile.Garment jacket)
+        VRMSpringBone[] springs = System.Array.Empty<VRMSpringBone>();
+        VRMSpringBoneColliderGroup[] groups = System.Array.Empty<VRMSpringBoneColliderGroup>();
+        bool shown;
+
+        public static HemCollider Create(GameObject avatar, AvatarProfile.Garment jacket)
         {
-            if (string.IsNullOrEmpty(jacket.hemBone) || jacket.hipSphere.radius <= 0f) return;
+            var hem = avatar.AddComponent<HemCollider>();
+            if (string.IsNullOrEmpty(jacket.hemBone) || jacket.hipSphere.radius <= 0f) return hem;
             var animator = avatar.GetComponent<Animator>();
-            var springs = avatar.GetComponentsInChildren<VRMSpringBone>(true).Where(s => s.RootBones.Any(b => b != null && b.name.StartsWith(jacket.hemBone))).ToArray();
+            hem.springs = avatar.GetComponentsInChildren<VRMSpringBone>(true).Where(s => s.RootBones.Any(b => b != null && b.name.StartsWith(jacket.hemBone))).ToArray();
             VRMSpringBoneColliderGroup Group(HumanBodyBones bone, params (Vector3 offset, float radius)[] spheres)
             {
                 var group = new GameObject("HemCollider").AddComponent<VRMSpringBoneColliderGroup>();
@@ -23,14 +28,24 @@ namespace SrdCompanion
             }
             var (hip, leg) = (jacket.hipSphere, jacket.legSphere);
             static Vector3 Mirror(Vector3 v) => new(-v.x, v.y, v.z);
-            var groups = new[]
+            hem.groups = new[]
             {
                 Group(HumanBodyBones.Hips, (hip.offset, hip.radius), (Mirror(hip.offset), hip.radius)),
                 Group(HumanBodyBones.RightUpperLeg, (leg.offset, leg.radius)),
                 Group(HumanBodyBones.LeftUpperLeg, (Mirror(leg.offset), leg.radius)),
             };
+            return hem;
+        }
+
+        public void Show(bool value)
+        {
+            if (shown == value) return;
+            shown = value;
             foreach (var spring in springs)
-                spring.ColliderGroups = (spring.ColliderGroups ?? System.Array.Empty<VRMSpringBoneColliderGroup>()).Concat(groups).ToArray();
+            {
+                var others = (spring.ColliderGroups ?? System.Array.Empty<VRMSpringBoneColliderGroup>()).Except(groups);
+                spring.ColliderGroups = (value ? others.Concat(groups) : others).ToArray();
+            }
         }
     }
 }
