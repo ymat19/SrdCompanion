@@ -28,6 +28,7 @@ SIGNALS = {
     "voiceOutput": "声の再生",
     "speaker": "スピーカーの音",
     "stereoDisplay": "立体表示",
+    "wakeWord": "ウェイクワードの検出",
 }
 # 専用の信号が無いファイルに書く。信号を付けない理由を書く欄は設けない。理由だけで確認の対象から外せてしまうためで、
 # 代わりに、変えたら全部の信号を未確認とみなす。
@@ -48,6 +49,7 @@ FILES = {
     APP + "Plugins/iOS/SpeechPipeline.swift": ["speechRecognition", "turnEnd"],
     APP + "Plugins/iOS/SrdEcho.swift": HEARING,
     APP + "Plugins/iOS/SrdFineVad.swift": HEARING,
+    APP + "Plugins/iOS/SrdWakeWord.swift": ["wakeWord"],
     APP + "Plugins/iOS/SrdApm.mm": HEARING,
     APP + "Plugins/iOS/SrdEchoJudge.mm": HEARING,
     APP + "Plugins/iOS/SrdScreenDisplay.mm": ["stereoDisplay"],
