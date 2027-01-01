@@ -624,10 +624,21 @@ def doubtful() -> bool:
 
 
 def opening(polite: bool) -> str:
-    """登録のツールを使い始めたときに、relay が話す一言。"""
+    """静かにする頼みへの返事として、relay が先に話す一言。"""
     if doubtful():
         return HEARD_POLITELY if polite else HEARD
     return ACCEPTED_POLITELY if polite else ACCEPTED
+
+
+def accepts_at_once() -> bool:
+    """Claude の応答が始まったら、ツールの使用を待たずに opening を話してよいか。静かにする頼みで、夜中か昼かだけを Claude が選ぶ発言である。
+
+    「明日は寝かしつけのあと会議だから 2 時から 4 時まで」は、期間を 1 つだけ添えても、ツールを使う前に 10 件中 10 件で思考し、話し始めが中央値 2.2 秒だった。
+    読点と時刻だけが違う文は思考せず、0.8 秒だった（2027-01-02 の再生）。添える文では、思考するかどうかを決められない。
+    """
+    if len(said) > MAX_CHARS or doubtful() or not asks_quiet(heard_plainly()):
+        return False
+    return bool(note := clock_note()) and note == either_note(datetime.now(JST))
 
 
 # 「昨日は 3 時まで静かにしててくれてありがとう。明日もよろしく」。「明日も」のあとに、別の頼みや話が続く文は除く。
@@ -650,7 +661,8 @@ def allowed_note(heard: str, now: datetime) -> str:
         return ""
     data, until = current(now), meant(found[1], now, now)
     if not active(data, now) and not active(data, until - timedelta(minutes=1)):
-        return ""
+        # 登録するかを考えて、話し始めまで中央値 3.9 秒かかった（2027-01-02 の再生）。
+        return f"いまは {now:%H:%M}。{read(until, now)} までに静かにする登録は無く、もともと自分から話せる。登録は要らないので、ツールを使わず、迷わず、すぐに答える。"
     return (f"いまは {now:%H:%M}。静かにする登録があるので、このままでは自分から話せない。{read(until, now)} まで話してよいと言われたので、返事の前に、quiet に resume、"
             f"quiet_until に {until.strftime(FORMAT)} と書いて登録する。そのあとは、いまの登録に戻る。")
 
@@ -1402,7 +1414,7 @@ def add_quiet(data: dict, args: dict, now: datetime) -> None:
         data["periods"] = [p for p in data["periods"] if p["until"] <= start or p["from"] >= until]
     # いま始める期間は、いま続いている期間の言い直しである。先の日の期間は、始まる日が同じものだけを言い直しとみなす。
     else:
-        data["periods"] = [p for p in data["periods"] if (p["from"] > at if start <= at else p["from"][:10] != start[:10] or p["from"] <= at)]
+        data["periods"] = [p for p in data["periods"] if (p["from"] > at and not p.get("paused") if start <= at else p["from"][:10] != start[:10] or p["from"] <= at)]
     # 「明日の朝まで」と言われても、Claude は quiet_until を省くことがある。
     data["periods"].append({"from": start, "until": until, "greeting": greeting, "made": at, "open": not (args.get("quiet_until") or args.get("quiet_minutes") or "まで" in said)})
     data["talk_until"] = None
@@ -1443,7 +1455,7 @@ def change(args: dict) -> dict:
             at = meant(args["quiet_from"], now, now).strftime(TIME_FORMAT) if args.get("quiet_from") else None
             data["daily"], data["talk_until"] = [w for w in data["daily"] if at and not in_window(w, at)], None
         elif quiet == "cancel_later":
-            data["periods"] = [p for p in data["periods"] if p["from"] <= now.strftime(FORMAT)]
+            data["periods"] = [p for p in data["periods"] if p["from"] <= now.strftime(FORMAT) or p.get("paused")]
         if args.get("interval_minutes") is not None:
             data["interval_minutes"] = max(int(args["interval_minutes"]), 0)
         data["avoid"] = [t for t in dict.fromkeys([*data["avoid"], *args.get("avoid", [])]) if t not in [*args.get("allow", []), *args.get("less", [])]]

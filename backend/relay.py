@@ -962,6 +962,10 @@ async def answer(system: str, prompt: str, model: str, conversation: str | None 
                                 responded = True
                                 logger.info("conversation: Claude responded in %.2fs (Claude Code ready in %.2fs)",
                                             time.monotonic() - asked, asked - began)
+                                if running and not answered and wishes.accepts_at_once():
+                                    answered = True
+                                    markup.watch_opening(ACCEPTED_AGAIN)
+                                    yield wishes.opening(conversations.manner.polite)
                             usage = event["message"].get("usage") or {}
                             context = sum(usage.get(key) or 0 for key in (
                                 "input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"))
