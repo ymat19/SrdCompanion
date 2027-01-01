@@ -697,8 +697,6 @@ LISTED_WHICH = re.compile(r"(?:朝|昼|夕方|夜|晩|夜中|深夜|午前|午�
 # 「3 日後」「2 日間」「あと 5 日」「1 日中」は、日付ではない。「この前の土曜」は過ぎた日で、「明日の深夜」は夜中と決まっている。
 EITHER_DAY = re.compile(rf"(?<!この前の)(?<!こないだの)(?<!先週の)(?<!\d)(?!\d+日(?:間|前|後|目|ぶり|中|寝|\d食)|(?<=あと)\d){SAID_DAY}(?!(?<=曜)日)"
                         r"(?![のは、]?(?:深夜|夜中|(?:夜|晩)(?![通勤明更遅ご食会行景])))")
-# 静かにする言葉が無くても、頼みだと分かる語尾。「3 時から 6 時までバイトなの」には、期間を添えない。
-SAID_PLEASE = re.compile("ないで|願い|ねがい|頼|てて|くれ|静かめ|ミュート|して(?![るたいき])")
 
 
 def either_span(now: datetime) -> tuple[datetime, datetime, datetime, datetime] | None:
@@ -714,8 +712,6 @@ def either_span(now: datetime) -> tuple[datetime, datetime, datetime, datetime] 
     if now.hour < DAY_STARTS_AT or len(clocks) != 2 or [clock[6] for clock in clocks] != ["から", "まで"] or len(days) != 1:
         return None
     if SAID_EVERY_DAY.search(heard.replace("毎週", "")) or any(gone(date, now) and re.match(r"[^。]*?(?:だった|た(?:[のしよね。、]|から|けど|ん))", heard[date.end():]) for date in SAID_DATE.finditer(heard)):
-        return None
-    if not asks_quiet(heard) and (SAID_TOLD.search(heard) or not SAID_PLEASE.search(heard)):
         return None
     if not 1 <= int(clocks[0][2]) <= 5 or any(LISTED_WHICH.search(heard[:clock.start()]) for clock in clocks):
         return None
@@ -764,6 +760,9 @@ def listed_note() -> str:
         # 「明日の 1 時から 3 時まで」の 3 時も、明日のことである。
         which = bool(LISTED_WHICH.search(heard[:match.start()])) or bool(clocks and clocks[-1][1] == "から" and clocks[-1][4])
         clocks.append((word, particle, at, step, which))
+    # 「〜まで話さないで」「〜までよろしく」のように、asks_quiet が頼みと分からない言い方。
+    if note := either_note(now):
+        return note
     for index, (word, particle, at, step, which) in enumerate(clocks):
         until = next((clock[2] for clock in clocks[index + 1:] if clock[1] == "まで"), None)
         if which:
@@ -888,7 +887,7 @@ def checked_note() -> str:
     # この文より遅い（2026-12-27 の再生）。
     if SAID_QUIET.search(heard) and not SAID_ASKING.search(heard):
         return f"いまは {now:%H:%M}。静かにすることを頼まれたのでなければ、登録せずに、すぐに答える。頼まれたのなら、すぐに登録する。" if SAID_TIME.search(heard) else ""
-    if note := either_note(now):
+    if asks_quiet(heard) and (note := either_note(now)):
         return note
     # 「3 日後の 2 時から」を「3 日の 2 時」と読むと、次の月の 3 日を添える。
     if found := re.search(rf"{SAID_DAYS_AFTER.pattern}の(?:{SAID_PART}の?)?\s*{SAID_CLOCK}", heard):
