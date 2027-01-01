@@ -6,13 +6,10 @@
   device-health.py report [--backend <URL>]
       ローカルマシンで使う。オーナーの実機での信号と、実機でまだ動いていない変更を Sentry のログから出す。
       終了コードは、0 = 問題なし、1 = 動いていない信号か、オーナーに渡っていないデプロイがある、2 = 実機で未確認の変更か結果がある、3 = 集計できなかった。
-  device-health.py wake <状態のファイル> [--backend <URL>]
-      オートメーションの precheck で使う。知らせる問題があるときだけ、内容を出して 0 で終わる。解決していない問題は、
-      REMIND の間隔で繰り返し知らせる。
 
 --backend には、アプリが接続するバックエンドの URL を渡す。オーナーが話す前に、応答しないことを検出する。
 """
-import argparse, concurrent.futures, datetime, fnmatch, http.client, json, os, pathlib, re, shutil, socket, struct, subprocess, sys, tempfile, time, urllib.error, urllib.parse, urllib.request
+import argparse, concurrent.futures, datetime, fnmatch, http.client, json, os, pathlib, re, socket, struct, subprocess, sys, tempfile, time, urllib.error, urllib.parse, urllib.request
 
 ROOT = pathlib.Path(__file__).resolve().parents[3]
 SELF = ".github/scripts/ios/device-health.py"
@@ -106,22 +103,10 @@ ALIVE = re.compile(r"^\[Health\] alive (前面) (\d+) 秒 microphone=(\w+) .*?" 
 CHECK = re.compile(r"inputCheck: .*方式 (\w+)、受け取った音声 ([0-9.]+) 秒、.*最初の音まで (なし|[0-9.]+)")
 # 最初の alive の行（前面 15 秒）と、Sentry の SDK がログを送るまでの 5 秒に、余裕を足した値。
 SETTLE = datetime.timedelta(minutes=3)
-REMIND = {"broken": datetime.timedelta(hours=3), "missing": datetime.timedelta(hours=3), "deploy": datetime.timedelta(hours=3), "failed": datetime.timedelta(hours=3),
-          # 直ったあとも残るので、1 件につき 1 回だけ知らせる。
-          "unstable": datetime.timedelta.max, "startup": datetime.timedelta.max, "stopped": datetime.timedelta.max}
-# 故障のあとに、その機能を変えたコミットが使えるビルドに入ったときの間隔。次に開かれるまで結果は変わらないが、その変更が修正とは限らない。
-REMIND_CHANGED = datetime.timedelta(hours=12)
-# SrdDev に渡せなかった知らせを、やり直す間隔。見張りのたびにやり直すと、利用の上限で止まっている間、同じ依頼がチャットにたまる。
-RETRY = datetime.timedelta(minutes=15)
-UNDELIVERED = {"dispatch_failed", "skipped_precheck", "skipped_missed", "skipped_unavailable", "skipped_needs_interactive_auth"}
 # バックエンドのデプロイでは、コンテナを入れ替える約 7 秒の間だけ応答が無い。
 BACKEND_SECONDS = 9
-# wake の中の外部コマンドを終える期限。オートメーションの precheck は 120 秒で止められ、止められた回は何も知らせない。残りの 40 秒は、
-# 前の git pull と、期限のあとに backend_state がかける約 15 秒に使う。
-WAKE_SECONDS = 80
 # 2026-12-23 までに成功した 20 回のうち 19 回は、キューの待ちを含めて 77 分以内に終わった。
 DEPLOY_WAIT = datetime.timedelta(minutes=90)
-FAILURES_BEFORE_WAKE = 3
 # 声の経路が、これだけの間 ELF-MN1 に戻らなければ、「ELF-MN1 から出ていない」とする。音を戻す操作の途中では、数秒だけ変わる（699 では 6 秒）。
 ROUTE_SETTLE = datetime.timedelta(minutes=1)
 PERIOD = datetime.timedelta(days=14)
@@ -138,12 +123,7 @@ BUILDS_LIMIT = datetime.timedelta(hours=1)
 STARTUP = "バックエンドの起動時の確認が失敗した: {}。起動し直すまで残る結果なので、いま返答が動くかは、返答の結果とバックエンドのログで判断する"
 
 
-deadline = None
-
-
 def run(*command, timeout=20, env=None):
-    if deadline:
-        timeout = max(0, min(timeout, deadline - time.monotonic()))
     return subprocess.run(command, cwd=ROOT, check=True, capture_output=True, text=True, timeout=timeout, env=env).stdout
 
 
@@ -330,7 +310,7 @@ def read_usable_builds():
     refs = dict(re.findall(r"^(ASC_\w+)=(op://\S+)$", (ROOT / "secrets.op.env").read_text(), re.M))
     token = (pathlib.Path.home() / ".config/op/srdcompanion-service-account-token").read_text().strip()
     # op run は、環境変数の op:// の参照を値に替えて、コマンドにだけ渡す。値は、このプロセスにもファイルにも残らない。
-    # Orca のオートメーションから実行すると SSL_CERT_FILE が無く、uv の Python は NixOS の /etc/ssl/certs から CA を見つけられない。
+    # SSL_CERT_FILE が無い環境から実行すると、uv の Python は NixOS の /etc/ssl/certs から CA を見つけられない。
     env = {"SSL_CERT_FILE": "/etc/ssl/certs/ca-certificates.crt", **os.environ, **refs, "OP_SERVICE_ACCOUNT_TOKEN": token}
     return json.loads(run("mise", "exec", "--", "op", "run", "--", "uv", "run", "-q", "--no-project", "--no-python-downloads",
                           "--with-requirements", ".github/scripts/ios/asc-requirements.txt", "python", "-I", SELF, "usable-builds",
@@ -340,7 +320,7 @@ def read_usable_builds():
 def usable_builds(newest):
     """TestFlight で使えるビルドの番号。成功した run だけで判断すると、不具合のために期限切れにしたビルドを、最新として案内する。
 
-    毎回読まないのは、1Password の読み取りに 1 日 1,000 回の上限があり、見張りだけで 288 回動くため。新しいビルドが増えたら、すぐ読む。"""
+    毎回読まないのは、1Password の読み取りに、アカウント全体で 1 日 1,000 回の上限があるため。新しいビルドが増えたら、すぐ読む。"""
     path = pathlib.Path(git("rev-parse", "--path-format=absolute", "--git-common-dir").strip()) / "device-health" / "builds.json"
     now = datetime.datetime.now(datetime.timezone.utc)
     try:
@@ -567,7 +547,7 @@ def judge(target_starts, starts, rows, alive, runs, usable, down, startup):
     broken, pending, missing = [], [], []
     if down:
         out.append(down)
-        broken.append({"name": "backend", "label": "バックエンド", "build": 0, "fallback": False, "fixes": []})
+        broken.append("backend")
     if startup:
         out.append(STARTUP.format(startup))
     stuck = stuck_deploys(runs)
@@ -581,7 +561,7 @@ def judge(target_starts, starts, rows, alive, runs, usable, down, startup):
     closed = since[-1] if since else None
     now_at = datetime.datetime.now(datetime.timezone.utc)
     latest = [r for r in rows if r["device"] == device and r["build"] == opened["build"] and r["at"] >= opened["at"]]
-    limit, stopped_at = alive_limit(opened["sha"]), None
+    limit = alive_limit(opened["sha"])
     silent = has_health and (not closed or closed["microphone"] != "ok")
     if not closed:
         if has_health and now_at - opened["at"] > SETTLE:
@@ -591,8 +571,7 @@ def judge(target_starts, starts, rows, alive, runs, usable, down, startup):
     else:
         out.append(f"最後に開いてから、前面にいた時間: {closed['seconds']} 秒以上")
         if has_health and cut_off(closed, limit, now_at):
-            stopped_at = closed["at"]
-            out.append(f"前面にいたまま、{stopped_at.astimezone():%m-%d %H:%M} のあとの行が無い。アプリが落ちたか固まったか、iPad の電源かネットワークが切れた")
+            out.append(f"前面にいたまま、{closed['at'].astimezone():%m-%d %H:%M} のあとの行が無い。アプリが落ちたか固まったか、iPad の電源かネットワークが切れた")
         if silent:
             out.append("最後に開いたときは、マイクに音が入っていることを確認する前に閉じたか、音が入っていない")
     # アプリは、経路が変わるたびにマイクの結果を出し直す。最後の経路が ELF-MN1 でなければ、声は ELF-MN1 から出ていない。
@@ -605,11 +584,10 @@ def judge(target_starts, starts, rows, alive, runs, usable, down, startup):
                 and (limit or "ほか" in routed[-1]["detail"].split()) and any(r["name"] == "stereoDisplay" for r in latest))
     if lost:
         out.append(f"声が ELF-MN1 から出ていない（{away['at'].astimezone():%H:%M:%S} から、{away['detail']}）。下の結果のうち、ELF-MN1 で動いたものは、その前のもの")
-        broken.append({"name": "voiceRoute", "label": "声の経路", "build": opened["build"], "fallback": False, "fixes": changes("microphone", opened["sha"], until[1]) if known(opened["sha"]) else []})
+        broken.append("voiceRoute")
     elif away:
         out.append(f"最後の音声の経路は、ELF-MN1 ではない（{away['at'].astimezone():%H:%M:%S} から、{routed[-1]['detail']}）")
     sounded = lost and any(r["name"] == "microphone" and r["ok"] for r in routed[routed.index(away):])
-    unstable = []
     for name, label in SIGNALS.items():
         mine = [r for r in rows if r["name"] == name and r["place"] == TARGET]
         good = [r for r in mine if r["ok"] and (name != "microphone" or r["detail"].startswith(EXPECTED_METHOD))]
@@ -619,8 +597,6 @@ def judge(target_starts, starts, rows, alive, runs, usable, down, startup):
         # 別の経路で音が入ったなら、前の経路で 0 だった結果を、いまの故障として出さない。
         moved = name == "microphone" and sounded or lost and name in ("voiceOutput", "speaker")
         stopped = sum(1 for r in mine if not r["ok"] and not r["weak"] and last and r["build"] == last["build"])
-        if last and last["ok"] and stopped:
-            unstable.append(f"{name} {last['build']} {[r for r in mine if not r['ok'] and not r['weak']][-1]['at']:%Y-%m-%dT%H:%M:%S}")
         if weak:
             text = f"動いたと確認できない（ビルド {last['build']}、{last['at'].astimezone():%m-%d %H:%M}）。{'音量が小さいか、周囲がうるさい' if name in WEAK else MISCOUNTED[name]}可能性がある"
         elif last and moved and not last["ok"] and name == "microphone":
@@ -628,8 +604,7 @@ def judge(target_starts, starts, rows, alive, runs, usable, down, startup):
         elif last and last not in good:
             what = "動いていない" if not last["ok"] else "新しい方式が動かず、前の方式で動いている"
             text = f"{what}（ビルド {last['build']}、{last['detail'] or '詳細なし'}、{last['at'].astimezone():%m-%d %H:%M}）"
-            broken.append({"name": name, "label": label, "build": last["build"], "fallback": last["ok"],
-                           "fixes": changes(name, last["sha"], until[1]) if known(last["sha"]) else []})
+            broken.append(name)
         elif last:
             text = f"動いた（ビルド {last['build']}）" + (f"。その前に {stopped} 回、動いていない" if stopped else "")
         else:
@@ -654,17 +629,14 @@ def judge(target_starts, starts, rows, alive, runs, usable, down, startup):
             if mine and not mine[-1]["ok"] and not mine[-1]["weak"]:
                 last = mine[-1]
                 out.append(f"- {other} の {name}（{label}）: 動いていない（ビルド {last['build']}、{last['detail'] or '詳細なし'}）")
-                broken.append({"name": f"{other} {name}", "label": f"{other}の{label}", "build": last["build"], "fallback": False,
-                               "fixes": changes(name, last["sha"], until[1]) if known(last["sha"]) else []})
+                broken.append(f"{other} {name}")
     # 前に開いたビルドからにする。最後に開いたビルドからにすると、開いただけで、確認した事実が無いまま一覧から消える。
     older = [s for s in target_starts if s["build"] < opened["build"] and known(s["sha"])]
     loose = without_signal(older[-1]["sha"], until[1]) if older else []
     if loose:
         out += [f"- 信号の無い変更（ビルド {older[-1]['build']} のあと）: 画面や動きを見て確認する", *(f"  {c}" for c in loose[:15])]
         out += [f"  ほか {len(loose) - 15} 件"] if len(loose) > 15 else []
-    return {"opened": opened["build"], "available": until[0], "broken": broken, "pending": pending, "missing": missing, "stuck": len(stuck),
-            "startup": startup, "unstable": unstable, "stopped": f"{opened['build']} {stopped_at:%Y-%m-%dT%H:%M:%S}" if stopped_at else None,
-            "text": "\n".join(out)}
+    return {"broken": broken, "pending": pending, "missing": missing, "stuck": len(stuck), "startup": startup, "text": "\n".join(out)}
 
 
 def report(backend):
@@ -677,120 +649,16 @@ def report(backend):
     return 1 if result["broken"] or result["missing"] or result["stuck"] or result["startup"] else 2 if result["pending"] else 0
 
 
-def run_history(path):
-    """この見張りのオートメーションの、最近の実行。Orca が SrdDev に渡せたかは、ここにだけ残る。"""
-    orca = os.environ.get("ORCA_CLI_COMMAND") or shutil.which("orca-ide") or str(pathlib.Path.home() / ".config/orca/linux-orca-cli-shim/orca-ide")
-    mine = [a["id"] for a in json.loads(run(orca, "automations", "list", "--json"))["result"]["automations"] if str(path) in ((a.get("precheck") or {}).get("command") or "")]
-    runs = [r for i in mine for r in json.loads(run(orca, "automations", "runs", "--id", i, "--limit", "100", "--json"))["result"]["runs"]]
-    return sorted(((r["precheckResult"] or r)["startedAt"] / 1000, r["status"]) for r in runs if (r["precheckResult"] or r)["startedAt"])
-
-
-def delivery(at, runs):
-    """at に出した知らせを、SrdDev に渡せたか。True は渡せた、False は渡せなかった、None は実行中。履歴に無ければ、渡せなかったとみなす。"""
-    near = [status for begun, status in runs if 0 <= at.timestamp() - begun < 600]
-    status = near[-1] if near else "skipped_missed"
-    return status == "completed" or (False if status in UNDELIVERED else None)
-
-
-def read_state(path):
-    """知らせた問題（時刻と、SrdDev に渡せたか）と、続けて失敗した回数と、前の回でバックエンドに接続できなかったかと、動いていない機能と未確認の機能の名前（SrdDev の返答の検査が読む）。壊れたファイルで見張りが止まり続けないよう、読めなければ空とする。"""
-    try:
-        state = json.loads(path.read_text())
-        return {k: (datetime.datetime.fromisoformat(at).astimezone(), delivered is True) for k, (at, delivered) in state["told"].items() if k.split()[0] in REMIND}, int(state["failures"]), state.get("unreachable") is True, {k: list(state.get(k, [])) for k in ("broken", "unproven")}
-    except (OSError, ValueError, AttributeError, TypeError, LookupError):
-        return {}, 0, False, {"broken": [], "unproven": []}
-
-
-def wake(path, backend):
-    global deadline
-    deadline = time.monotonic() + WAKE_SECONDS
-    path = pathlib.Path(path)
-    now = datetime.datetime.now(datetime.timezone.utc)
-    told, failures, unreachable, labels = read_state(path)
-
-    def save(failures):
-        replace(path, {"told": {k: [at.isoformat(), delivered] for k, (at, delivered) in told.items()}, "failures": failures, "unreachable": unreachable, **labels, "last": now.isoformat()})
-
-    # 先に失敗を数えて保存する。precheck の制限時間で止められると、あとの処理が実行されないため。
-    failures += 1
-    save(failures)
-    waiting = {}
-    if any(not delivered for _, delivered in told.values()):
-        try:
-            runs = run_history(path)
-        except Exception as e:
-            print(f"前の知らせを SrdDev に渡せたかを、Orca の履歴から読めない: {type(e).__name__}")
-            runs = []
-        waiting = {k: delivery(at, runs) for k, (at, delivered) in told.items() if not delivered}
-        told.update({k: (told[k][0], True) for k, done in waiting.items() if done})
-    changed = set()
-    current, lost_sight = [], failures > FAILURES_BEFORE_WAKE and "failed collect"
-
-    def is_due(key):
-        if key not in told:
-            return True
-        if waiting.get(key) is False:
-            return now - told[key][0] >= RETRY
-        return now - told[key][0] >= (REMIND_CHANGED if key in changed else REMIND[key.split()[0]])
-
-    try:
-        if lost_sight and is_due(lost_sight):
-            # 集計が制限時間で止められ続けているときも知らせられるよう、集計しない。
-            raise RuntimeError("続けて失敗しているので、この回は集計しない")
-        result = collect(backend)
-    except Exception as e:
-        expired = time.monotonic() >= deadline
-        # backend_state は git を実行する。期限を残すと、期限切れのあとに例外で終わり、バックエンドの障害を知らせられない。
-        deadline = None
-        # Sentry か GitHub が使えない間も、バックエンドの障害は知らせる。
-        down, startup = backend_state(backend)
-        current = ["broken backend"] * bool(down) + [f"startup {startup}"] * bool(startup) + [lost_sight] * bool(lost_sight)
-        # 期限で止めた外部コマンドの失敗は、呼び出し元の例外（App Store Connect を読めない、など）になるので、相手の障害と区別できるようにする。
-        cut = f"期限の {WAKE_SECONDS} 秒を過ぎて打ち切った。次のエラーは、打ち切りで起きたことがある。" if expired else ""
-        text = f"集計できなかった（続けて {failures} 回目）: {cut}{type(e).__name__}: {e}"
-        text += f"\n{down}" if down else ""
-        text += "\n" + STARTUP.format(startup) if startup else ""
-        text += "\n実機の結果を見張れていない。report を実行して原因を直す" if lost_sight else ""
-    else:
-        failures = 0
-        current = [f"broken {b['name']} {b['build']}" if b["build"] else f"broken {b['name']}" for b in result["broken"]] + [f"missing {b}" for b in result["missing"]]
-        current += [f"startup {result['startup']}"] * bool(result["startup"])
-        current += [f"stopped {result['stopped']}"] * bool(result["stopped"])
-        # 見張りの間隔より短い間に動かなくなって直ると、broken には 1 度も出ない。
-        current += [f"unstable {u}" for u in result["unstable"]]
-        # 未確認の変更だけでは知らせない。知らせると、SrdDev がオーナーに、アプリを開くように繰り返し頼む（2026-12-24）。
-        current += [f"deploy {result['available']}"] * bool(result["stuck"])
-        changed = {f"broken {b['name']} {b['build']}" for b in result["broken"] if b["fixes"]}
-        text = result["text"]
-        labels = {"broken": sorted({b["label"] for b in result["broken"]} | {SIGNALS[u.split()[0]] for u in result["unstable"]}), "unproven": sorted(set(result["pending"]))}
-        told = {k: v for k, v in told.items() if k in current}
-    # このマシンのネットワークが数十秒だけ切れることがある（2026-12-24）ので、次の回でも接続できないときに知らせる。
-    before, unreachable = unreachable, UNREACHABLE.split("{}")[0] in text
-    if unreachable and not before:
-        current = [k for k in current if k != "broken backend"]
-        text += "\n接続できないのは、この回が最初。次の回でも接続できなければ知らせる"
-    # 渡せなかった知らせは、1 回の依頼にまとめる。
-    due = [k for k in current if is_due(k)]
-    due += [k for k in current if due and k not in due and waiting.get(k) is False]
-    told.update({k: (now, False) for k in due})
-    save(failures)
-    print(f"{text}\n知らせる問題: {'、'.join(due) or 'なし'}")
-    return 0 if due else 1
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("check")
-    sub.add_parser("usable-builds", help="report と wake が内部で使う")
-    reporter, waker = sub.add_parser("report"), sub.add_parser("wake")
-    waker.add_argument("state")
-    for p in (reporter, waker):
-        p.add_argument("--backend")
+    sub.add_parser("usable-builds", help="report が内部で使う")
+    sub.add_parser("report").add_argument("--backend")
     args = parser.parse_args()
     if args.command == "usable-builds":
         return print_usable_builds()
-    return check() if args.command == "check" else report(args.backend) if args.command == "report" else wake(args.state, args.backend)
+    return check() if args.command == "check" else report(args.backend)
 
 
 if __name__ == "__main__":
