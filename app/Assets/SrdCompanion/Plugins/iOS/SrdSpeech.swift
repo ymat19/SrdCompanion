@@ -1093,6 +1093,10 @@ final class SrdSpeech: @unchecked Sendable {
     private static let displayWaitMaxSeconds: TimeInterval = 8
     // 画面がつながる前に開いた入力の 0 で、アプリの声を止める操作を始めるまで、画面の接続を待つ秒。
     private static let zeroDisplayWaitSeconds: TimeInterval = 30
+    // その待ちを終える時刻。操作のたびに待ち直さないよう、音が戻るか、前面に戻るか、USB が無くなるまで残す。
+    private var zeroDisplayWaitUntil: TimeInterval?
+    // superviseInput を最後に呼んだ時刻。
+    private var supervisedAt: TimeInterval = 0
     private var waitingForElfDisplay: Bool { ProcessInfo.processInfo.systemUptime - displayWaitedAt < 1 }
     // いまの入力を、ELF-MN1 の画面がつながる前に開いたか。メインスレッドだけが触る。
     private var inputOpenedBeforeDisplay = false
@@ -1459,6 +1463,10 @@ final class SrdSpeech: @unchecked Sendable {
             return
         }
         let now = ProcessInfo.processInfo.systemUptime
+        // メインスレッドが止まっていた間は、入力を開けないので、音が来ない時間に数えない。
+        let stalled = now - supervisedAt
+        supervisedAt = now
+        if stalled > 1, let started = inputGapStartedAt { inputGapStartedAt = min(started + stalled, now) }
         lock.lock()
         let arriving = now - lastInputAt < 1
         let zero = zeroInputSeconds > 0 && !voiceProcessingActive
@@ -1467,6 +1475,9 @@ final class SrdSpeech: @unchecked Sendable {
         let settling = arriving && !zero && now - inputOpenedAt < Self.soundReturnedSeconds
         if arriving, !zero, !settling {
             inputOpenedBeforeDisplay = false
+            zeroDisplayWaitUntil = nil
+            // 待っている途中で USB を抜き、内蔵マイクで聞き取れたら、次に挿したときは初めから待つ。
+            if displayWaitSeconds > 0, !openedAfterDisplayWait, !Self.usbAudioAvailable(AVAudioSession.sharedInstance()) { resetDisplayWait() }
             finishInputGap(now)
             return
         }
@@ -1824,7 +1835,11 @@ final class SrdSpeech: @unchecked Sendable {
         guard !holdsDisplay else { return }
         // 画面がつながる前に開いた入力の 0 は、つながったあとに開き直すと戻った（ビルド 797、12-26 17:25）。アプリの声を止めずに済むので、
         // 声を止める操作より先に、対話の間も行う。
-        if inputOpenedBeforeDisplay, !isQuiet(now, for: Self.inputRestartDelaySeconds), now - inputOpenedAt < Self.zeroDisplayWaitSeconds { return }
+        if inputOpenedBeforeDisplay, !isQuiet(now, for: Self.inputRestartDelaySeconds) {
+            let until = zeroDisplayWaitUntil ?? now + Self.zeroDisplayWaitSeconds
+            zeroDisplayWaitUntil = until
+            if now < until { return }
+        }
         if inputOpenedBeforeDisplay, isQuiet(now, for: Self.inputRestartDelaySeconds) {
             inputOpenedBeforeDisplay = false
             lastStepWasProven = false
@@ -2616,6 +2631,7 @@ final class SrdSpeech: @unchecked Sendable {
                 // バックグラウンドにいる間も入力は閉じているので、さらに待たない。
                 self.engineHoldUntil = 0
                 self.resetDisplayWait()
+                self.zeroDisplayWaitUntil = nil
                 self.zeroReopened = false
                 self.soundStateLogged = false
                 if self.lastZeroAction != nil {
@@ -2647,7 +2663,8 @@ final class SrdSpeech: @unchecked Sendable {
             center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 self?.routeChangedAt = ProcessInfo.processInfo.systemUptime
                 self?.routeChangeCount += 1
-                self?.resetDisplayWait()
+                // 待っている途中では戻さない。画面の接続と切断が短い間隔で続くと、マイクを開かないままになるため。
+                if self?.openedAfterDisplayWait == true { self?.resetDisplayWait() }
             }
         }
         center.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
@@ -2749,8 +2766,9 @@ final class SrdSpeech: @unchecked Sendable {
                 routeChangesWhileRunning += 1
                 beginInputCheck("経路の変更（理由 \(reason)）を、入力を止めずに越えたあと")
             }
-            if openedAfterDisplayWait, !Self.usbAudioAvailable(session) {
-                resetDisplayWait()
+            if !Self.usbAudioAvailable(session) {
+                zeroDisplayWaitUntil = nil
+                if openedAfterDisplayWait { resetDisplayWait() }
             }
             if change == .newDeviceAvailable || change == .oldDeviceUnavailable {
                 voiceDropReason = nil
