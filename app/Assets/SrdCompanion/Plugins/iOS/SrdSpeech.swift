@@ -457,6 +457,8 @@ final class SrdSpeech: @unchecked Sendable {
     private var outsideLoudness: [Int] = []
     // 利用者の声が終わって区切ったあとも、ほかの声で vad の区間が続いている間の、区切った発話の voicePeak。
     private var endedVoicePeak: Int?
+    // endedVoicePeak がある間に、othersLoudness より speakingAgainDb を超えて小さい音が、最後にあった位置。
+    private var belowOthersEnd = 0.0
     // 利用者の発話でも返答の再生中でもない間に、steady が声に反応したか（窓ごと）。テレビの声などが続いているかを othersSpeaking で判断する。
     private var steadyOutsideTurn: [Bool] = []
     private static let outsideTurnKept = 312
@@ -494,6 +496,11 @@ final class SrdSpeech: @unchecked Sendable {
     // 発話が分かれ、大きくすると、ほかの声の語で carry が続く（シミュレーション）。区切ったあとに、利用者がまた話し始めたとみなす大きさ（endedVoicePeak）にも
     // 使う。belowPeakDb では、前より少し小さい声で話し始めたときに、UserSpeaking が最大 10 秒以上 false のままになるため（シミュレーション）。
     private static let userWordDb = 7
+    // 前よりさらに小さい声で話し始めたときのために、othersLoudness との差がこの dB 以内か、それより大きい音が speakingAgainSeconds 続いた場合も、
+    // 利用者がまた話し始めたとみなす。userWordDb を大きくしないのは、ほかの声でも UserSpeaking が true に戻り、話し終えてから false になるまでが
+    // 延びるため。userWordDb を小さくして補うと、新しく 3 秒以上遅れる発話が出る（シミュレーション）。
+    private static let speakingAgainDb = 3
+    private static let speakingAgainSeconds = 0.3
     // ほかの声が続いている間は、vad と fineVad の両方が無音でも、音が続いていて利用者の声より maybeVoiceDb を超えて小さくなければ、
     // vad の区間の終わりからこの秒まで待つ。文が途中で分かれる回数を減らすため（シミュレーション）。
     private static let holdNearVoiceSeconds = 0.7
@@ -3430,6 +3437,7 @@ final class SrdSpeech: @unchecked Sendable {
             if exceeded { exceededEnd = position }
             if voicePeakTurnStart != turnStart, base || fineAccepted, othersSpeaking, position - nearPeakEnd >= Self.belowPeakSeconds {
                 endedVoicePeak = voicePeak
+                belowOthersEnd = position
                 lines.append(("othersVoice", "start"))
             }
             // 返答のエコーを、利用者の声の大きさに数えない。
@@ -3440,7 +3448,9 @@ final class SrdSpeech: @unchecked Sendable {
             let loudnessNow = loudness(from: position - Self.voiceWindowSeconds, to: position)
             voicePeak = max(voicePeak, loudnessNow)
             if voicePeak - loudnessNow <= Self.belowPeakDb { nearPeakEnd = position }
-            if let peak = endedVoicePeak, !base && !fineAccepted || peak - loudnessNow <= Self.userWordDb {
+            if endedVoicePeak != nil, loudnessNow < othersLoudness - Self.speakingAgainDb { belowOthersEnd = position }
+            if let peak = endedVoicePeak, !base && !fineAccepted || peak - loudnessNow <= Self.userWordDb
+                || position - belowOthersEnd >= Self.speakingAgainSeconds {
                 endedVoicePeak = nil
                 lines.append(("othersVoice", "end"))
             }
