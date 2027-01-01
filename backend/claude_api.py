@@ -159,7 +159,7 @@ async def events(response: httpx.Response, said: str = ""):
                     waiting, last = waiting + data["delta"]["text"], data
                     while end := ready(waiting):
                         text, waiting = waiting[:end], waiting[end:]
-                        if said and not text.strip():
+                        if said and not begun and not text.strip():
                             continue
                         # 長い文は途中で渡すので、前半だけで決めると、後半だけを話す。文の終わりまで同じか、違う所が出るまで待つ。
                         text, begun = begun + text, ""
