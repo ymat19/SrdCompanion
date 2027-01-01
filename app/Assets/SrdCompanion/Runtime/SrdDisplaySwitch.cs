@@ -72,7 +72,9 @@ namespace SrdCompanion
         // この回数続いたら、利用者に挿し直しを知らせる（最初の失敗から約 7 秒）。挿し直すと、画面の増減の知らせから自動でつなぐ。
         const int LowResolutionFailuresToNotify = 4;
         // モードを選び直す回数の上限。選び直しが画面の増減を起こして、接続と失敗を際限なく繰り返すのを防ぐ。
+        // 選び直しで台数が 0 になることもありうるので、0 に戻すのは、接続の成功だけである。
         const int MaxModeRenewals = 6;
+        int modeRenewals;
         bool lowResolutionNotified;
         bool screenModeChanged;
         float disconnectedSeconds;
@@ -362,7 +364,7 @@ namespace SrdCompanion
         void OnLowResolutionFailure()
         {
             lowResolutionFailures++;
-            if (lowResolutionFailures <= MaxModeRenewals)
+            if (modeRenewals++ < MaxModeRenewals)
                 Debug.Log($"[SRD] ELF-MN1 の画面の解像度が低い（連続 {lowResolutionFailures} 回目）。モードを選び直す: {RenewScreenMode()}");
             if (lowResolutionFailures < LowResolutionFailuresToNotify || lowResolutionNotified) return;
             lowResolutionNotified = true;
@@ -448,6 +450,10 @@ namespace SrdCompanion
         {
             connections++;
             discardFailures = 0;
+            modeRenewals = 0;
+            // 解像度が直ってつながったときだけ、Unity が古い解像度で描いていないかを見る。
+            if (lowResolutionFailures > 0 && Display.displays.Length >= 2)
+                Debug.Log($"[SRD] 低い解像度から直ってつながった。Unity の描画 {Display.displays[1].renderingWidth}x{Display.displays[1].renderingHeight}");
             ClearLowResolution();
             blackForLock = false;
             // OnReady は ConnectAsync の中で、初期化を待ったあとに呼ばれる。その間に ELF-MN1 が抜けて Release したあとでも

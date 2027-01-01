@@ -791,7 +791,7 @@ namespace SrdCompanion
             const string title = "ELF-MN1 に接続できません";
             const string message = "ELF-MN1 に接続できませんでした。アプリを終了して、開きなおしてください。";
 #if UNITY_IOS && !UNITY_EDITOR
-            SrdAlert_Show(title, message);
+            SrdAlert_Show(title, message, 0);
             Debug.Log("[CompanionScreen] ELF-MN1 に接続できないことを、UIAlertController で知らせた");
 #else
             Debug.Log($"[CompanionScreen] ELF-MN1 に接続できない（UIAlertController は iOS だけで出す）: {title} / {message}");
@@ -804,14 +804,14 @@ namespace SrdCompanion
         {
             Debug.Log($"[CompanionScreen] ELF-MN1 のケーブルの挿し直しの知らせを{(low ? "出す" : "閉じる")}");
 #if UNITY_IOS && !UNITY_EDITOR
-            if (low) SrdAlert_Show("ELF-MN1 に接続できません", "ELF-MN1 のケーブルを、挿し直してください。アプリは、開いたままで接続し直します。");
+            if (low) SrdAlert_Show("ELF-MN1 に接続できません", "ELF-MN1 のケーブルを、挿し直してください。アプリは、開いたままで接続し直します。", 1);
             else SrdAlert_Hide();
 #endif
         }
 
 #if UNITY_IOS && !UNITY_EDITOR
         [System.Runtime.InteropServices.DllImport("__Internal")]
-        static extern void SrdAlert_Show(string title, string message);
+        static extern void SrdAlert_Show(string title, string message, int closable);
 
         [System.Runtime.InteropServices.DllImport("__Internal")]
         static extern void SrdAlert_Hide();

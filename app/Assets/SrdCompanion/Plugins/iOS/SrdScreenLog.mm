@@ -111,7 +111,9 @@ extern "C" const char* SrdScreen_RenewMode()
     screen.currentMode = other;
     // 次のリトライ（最短で 1 秒後）までに戻す。
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        if ([UIScreen.screens containsObject: screen]) screen.currentMode = screen.preferredMode;
+        // この間に、対応するモードが選ばれていたら、上書きしない。
+        if ([UIScreen.screens containsObject: screen] && CGSizeEqualToSize(screen.currentMode.size, other.size))
+            screen.currentMode = screen.preferredMode;
     });
     return strdup([NSString stringWithFormat: @"%@ に替えて、0.3 秒後に既定のモードへ戻す", SrdScreen_Size(other)].UTF8String);
 }

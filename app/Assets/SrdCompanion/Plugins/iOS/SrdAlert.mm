@@ -6,9 +6,10 @@
 // （幅がほぼ全幅、題の下の区切り線、右下の小さな OK）、外観の値を USS で変えると自作になるためである。
 // UIAlertController は UIKit が描画するので、Linux の Unity Editor の再生モードには出ない。
 
-static __weak UIAlertController* srdShownAlert;
+// SrdAlert_Hide で閉じるアラート。機種の情報を読めないときのアラートは閉じないので、入れない。
+static UIAlertController* srdClosableAlert;
 
-extern "C" void SrdAlert_Show(const char* title, const char* message)
+extern "C" void SrdAlert_Show(const char* title, const char* message, int closable)
 {
     NSString* titleText = [NSString stringWithUTF8String: title];
     NSString* messageText = [NSString stringWithUTF8String: message];
@@ -19,8 +20,13 @@ extern "C" void SrdAlert_Show(const char* title, const char* message)
         UIViewController* presenter = UnityGetGLViewController();
         while (presenter.presentedViewController != nil)
             presenter = presenter.presentedViewController;
-        [presenter presentViewController: alert animated: YES completion: nil];
-        srdShownAlert = alert;
+        if (closable)
+            srdClosableAlert = alert;
+        [presenter presentViewController: alert animated: YES completion: ^{
+            // 出している途中で SrdAlert_Hide が呼ばれていた。
+            if (closable && srdClosableAlert != alert)
+                [alert dismissViewControllerAnimated: YES completion: nil];
+        }];
     });
 }
 
@@ -28,7 +34,10 @@ extern "C" void SrdAlert_Show(const char* title, const char* message)
 extern "C" void SrdAlert_Hide()
 {
     dispatch_async(dispatch_get_main_queue(), ^{
-        [srdShownAlert.presentingViewController dismissViewControllerAnimated: YES completion: nil];
-        srdShownAlert = nil;
+        UIAlertController* alert = srdClosableAlert;
+        srdClosableAlert = nil;
+        // OK で閉じたあとは presentingViewController が nil になり、何もしない。上に別のアラートがあるときは、それも閉じてしまうので残す。
+        if (alert.presentingViewController != nil && !alert.isBeingPresented && alert.presentedViewController == nil)
+            [alert.presentingViewController dismissViewControllerAnimated: YES completion: nil];
     });
 }
