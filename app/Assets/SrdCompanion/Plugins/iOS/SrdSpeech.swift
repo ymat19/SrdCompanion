@@ -1561,6 +1561,7 @@ final class SrdSpeech: @unchecked Sendable {
         voiceDropReason = nil
         voiceEnabledFor = nil
         routeWaitStartedAt = nil
+        displayWaitedAt = 0
         emit(NativeEvent(kind: "engine", text: "セッションとエンジンを作り直す（\(reason)）: \(Self.describe(session))", engineRunning: false))
         // すでに止めている間は、advanceAudioIdle が有効にするのをリトライしている。
         guard !audioIdle else { return }
