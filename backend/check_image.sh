@@ -22,7 +22,8 @@ SEARCH = "mcp__web__web_search"
 # 要求に含まれていれば、返答に書く。記憶と前の会話が Claude に届いたことを確認する。
 MARKS = ["合成の記憶", "おはよう。", "答えられなかった発言", "途切れる前の文。"]
 cuts = [True] * 3
-limited = False  # 利用上限に達したことにするか
+state = "ok"  # limited なら利用上限、down なら障害
+compactions = 0
 slow = []  # <slow> の要求が届いた時刻
 stale = []  # <stale> の要求が、使い回された接続で届いたか
 # Claude Code に書かれているモデル名。本物の API に問い合わせずに、存在しないモデル名を見つける。要求の途中で読むと、ほかの応答が止まる。
@@ -144,9 +145,9 @@ class Stub(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path == "/slow":
             return self.send(200, "application/json", json.dumps(len(slow)).encode())
-        if self.path.startswith("/limited/"):
-            global limited
-            limited = self.path.endswith("/on")
+        if self.path.startswith("/state/"):
+            global state
+            state = self.path.removeprefix("/state/")
             return self.send(200, "application/json", b"{}")
         if self.path == "/v1/voices":
             return self.send(200, "application/json", b"[]")
@@ -165,8 +166,15 @@ class Stub(http.server.BaseHTTPRequestHandler):
         if stall(body["messages"], self.requests > 1):
             self.close_connection = True
             return
-        if limited:
+        if state == "limited":
             return self.refuse()
+        if state == "down":
+            return self.send(529, "application/json", b'{"type": "error", "error": {"type": "overloaded_error", "message": "down"}}')
+        global compactions
+        if "detailed summary" in str(body["messages"][-1]):
+            compactions += 1
+            if compactions == 1:
+                return self.break_off(body["model"])
         last = next(m["content"] for m in reversed(body["messages"]) if m["role"] == "user")
         if "<broken>" in ([last] if isinstance(last, str) else [b.get("text") for b in last]):
             return self.break_off(body["model"])
@@ -333,7 +341,7 @@ async def limited():
     await chat('<call>mcp__reminders__reminder_add {"text": "上限の確認", "in_minutes": 10}</call>')
     reminder = (await call("GET", "/reminders")).json()[0]
     async with httpx.AsyncClient() as client:
-        await client.get("http://searxng:8080/limited/on")
+        await client.get("http://searxng:8080/state/limited")
         try:
             for text in ("上限の間の発言。", "$proactive_startup"):
                 await chat(text, ["利用上限", "時", "ごろ、また話せる"])
@@ -345,8 +353,21 @@ async def limited():
             await chat("$pomodoro_break", ["休憩しよう"])
             await chat(f"$reminder id={reminder['id']} due={reminder['next_at']}", ["「上限の確認」"])
         finally:
-            await client.get("http://searxng:8080/limited/off")
+            await client.get("http://searxng:8080/state/ok")
     await chat("上限が解けたあとの発言。", [*SAME, "答えられなかった発言"])
+
+
+async def reminds():
+    # Claude の API の障害が続いても、アプリが打ち切る 30 秒より前に、リマインダーを知らせる。
+    await chat('<call>mcp__reminders__reminder_add {"text": "障害の確認", "in_minutes": 10}</call>')
+    reminder = (await call("GET", "/reminders")).json()[0]
+    async with httpx.AsyncClient() as client:
+        await client.get("http://searxng:8080/state/down")
+        try:
+            await chat(f"$reminder id={reminder['id']} due={reminder['next_at']}", ["お知らせだよ。「障害の確認」"])
+        finally:
+            await client.get("http://searxng:8080/state/ok")
+    await chat("障害のあとの発言。", SAME)
 
 
 async def registers():
@@ -472,6 +493,7 @@ CHECKS = {
         ("会話の圧縮", compacts),
         ("会話の途中で、Claude の応答が来ないとき", answered),
         ("Claude の利用上限に達したとき", limited),
+        ("Claude の障害の間のリマインダー", reminds),
         ("前の日の用意", age),
     ],
     "down": [("会話の途中で、Claude の API が止まったとき", lambda: chat("それでね。", SAME))],

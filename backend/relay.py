@@ -153,7 +153,7 @@ class ChatRequest(BaseModel):
     messages: list[dict]
     stream: bool = False
     # api（server.py）が、aiavatar の会話の context_id を {"context_id": ...} で、自発的な発話の要求なら "aside": "1" も、話さない合図なら
-    # "silent": "1" も入れる。合図の要求には、Claude が答えられないときに代わりに話す文を "fallback" で、利用上限を伝える合図なら
+    # "silent": "1" も入れる。合図の要求には、Claude が答えられないときに代わりに話す文を "fallback"（敬語なら "fallback_polite"）で、利用上限を伝える合図なら
     # "limit_notice": "1" を入れる。
     metadata: dict | None = None
 
@@ -611,6 +611,8 @@ async def connect(system: str, model: str, resume: str | None = None, persist: b
         persistence = {"extra_args": {"no-session-persistence": None}}
     options = conversation_options(aside)
     options["env"] |= claude_api.ENV
+    if commands:
+        options["env"]["ANTHROPIC_BASE_URL"] = options["env"]["ANTHROPIC_BASE_URL"].replace(claude_api.PREFIX, claude_api.WHOLE)
     client = ClaudeSDKClient(ClaudeAgentOptions(
         # 既定の snapshot（CLI の --system-prompt-snapshot on）では、セッションの最初の要求で送ったシステムプロンプトを
         # transcript に保存し、resume しても保存したものを送るので、character.md を変更しても、変更前に始めた会話では
@@ -910,11 +912,39 @@ def instead_of_claude(prompt: str, limited: bool, metadata: dict) -> str | None:
     """Claude の API が失敗したときに、代わりに話す文。None なら、失敗として返す。"""
     if not prompt.lstrip().startswith(SIGNAL_PREFIX):
         return limits.sentence(conversations.manner.polite) if limited else None
-    if fallback := metadata.get("fallback"):
+    polite = conversations.manner.polite
+    if fallback := metadata.get("fallback_polite" if polite else "fallback"):
         return fallback
     if not limited:
         return None
-    return limits.sentence() if metadata.get("limit_notice") else SILENCE
+    return limits.sentence(polite) if metadata.get("limit_notice") else SILENCE
+
+
+# 合図の要求で、話し始めないままこの秒数が過ぎたら、Claude を待たずに代わりの文を話す。Claude Code は、API の障害のときに約 3 分リトライするが、
+# アプリは 30 秒で打ち切るので、待つとリマインダーが届かない。
+FALLBACK_SEC = 15
+
+
+async def with_deadline(messages: AsyncGenerator, seconds: float | None):
+    """messages を流す。seconds が過ぎても終わっていなければ、None を 1 回だけ挟む。"""
+    limit = time.monotonic() + seconds if seconds else None
+    following = None
+    try:
+        while True:
+            following = asyncio.ensure_future(anext(messages))
+            if limit:
+                done, _ = await asyncio.wait([following], timeout=max(0, limit - time.monotonic()))
+                if not done:
+                    limit = None
+                    yield None
+            try:
+                message = await following
+            except StopAsyncIteration:
+                return
+            yield message
+    finally:
+        if following and not following.done():
+            following.cancel()
 
 
 async def answer(system: str, prompt: str, model: str, conversation: str | None = None, aside: bool = False, metadata: dict | None = None):
@@ -933,6 +963,7 @@ async def answer(system: str, prompt: str, model: str, conversation: str | None 
     context = 0  # 最後に Claude に送った文脈のトークン数
     markup = WithoutMarkup(aside)
     said = ""
+    fallback = bool(conversation and (metadata or {}).get("fallback"))
     try:
         # 会話の無い要求（relay の起動時の確認）は、保存しない Claude Code で答える。予備を使うと、確認のセッションが
         # 保存され、find_session と prepare_latest が探すセッションに混ざる。
@@ -963,7 +994,14 @@ async def answer(system: str, prompt: str, model: str, conversation: str | None 
                 if note:
                     client.notes.append(note)
                 await client.query(prompt)
-                async for message in client.receive_response():
+                async for message in with_deadline(client.receive_response(), FALLBACK_SEC if fallback else None):
+                    if message is None:
+                        if said or answered:
+                            continue
+                        logger.warning("conversation: Claude does not respond; speaks without it")
+                        # finally が、リトライしている Claude Code を interrupt して残す。
+                        yield instead_of_claude(prompt, False, metadata)
+                        return
                     session = getattr(message, "session_id", None) or session
                     # 起動時の確認（会話の無い要求）は、接続の直後に送るので、接続中の pending を数えない。
                     if conversation and isinstance(message, SystemMessage) and message.subtype == "init":
@@ -1120,7 +1158,7 @@ def text_blocks(content) -> str:
 # メッセージになるので、そのまま渡すと、利用者が言ったこととして記憶に残りうる。
 SIGNAL_PREFIX = "（これは利用者の発言ではない。"
 # Claude Code は、relay が送った /compact とその結果も、user のメッセージとして transcript に残す。
-COMMAND_PREFIXES = ("<command-name>", "<local-command-stdout>")
+COMMAND_PREFIXES = ("<command-name>", "<local-command-stdout>", "<local-command-stderr>")
 
 
 def line_of(speaker: str, content) -> str:
@@ -1249,6 +1287,8 @@ async def check_claude() -> None:
         reply = "".join([t async for t in answer("", "OK とだけ答えて。", os.environ["RELAY_CHECK_MODEL"])])
         health["claude"] = "ok" if reply else "empty reply"
     except Exception as e:
+        if limits.reached():
+            return  # answer が、上限が解ける時刻を health に書いている。
         health["claude"] = f"failed: {e}"
         logger.exception("Claude check failed")
 

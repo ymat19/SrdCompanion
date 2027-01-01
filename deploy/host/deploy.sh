@@ -11,14 +11,17 @@ run=/run/srdcompanion
 # 前の回（2 分前）にも pause だったコンテナだけを再開し、確認のための短い pause は邪魔しない。意図して長く止めるときは、
 # systemctl stop srdcompanion-deploy.timer で、この処理ごと止める。取得やデプロイが失敗する間も再開できるよう、最初に行う。
 install -d -m 0700 "$run"
+seen=""
 paused=$(docker ps --quiet --no-trunc --filter status=paused --filter "label=com.docker.compose.project.working_dir=$src/backend")
 for id in $paused; do
-  if grep -qxF "$id" "$run/paused" 2>/dev/null; then
-    # 1 つが失敗しても、残りの再開とデプロイを続ける。
-    docker unpause "$id" > /dev/null && echo "pause のままだった $(docker inspect --format '{{.Name}}' "$id") を再開した" || true
+  # 1 つが失敗しても、残りの再開とデプロイを続ける。
+  if grep -qxF "$id" "$run/paused" 2>/dev/null && docker unpause "$id" > /dev/null; then
+    echo "pause のままだったコンテナ $id を再開した"
+  else
+    seen+="$id"$'\n'
   fi
 done
-echo "$paused" > "$run/paused"
+echo -n "$seen" > "$run/paused"
 
 if [ ! -d "$src/.git" ]; then
   git clone --depth 1 --filter=blob:none --sparse "https://github.com/$repo.git" "$src"

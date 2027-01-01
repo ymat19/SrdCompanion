@@ -402,8 +402,9 @@ async def pomodoro_prompt(name: str, arguments: str) -> str:
     ) + truth_rule(POMODORO_DOING_LINES[name]) + ("" if asks else SELF_CONTAINED_RULE)
 
 
-async def fallback_of(signal: re.Match) -> str:
-    """Claude が利用上限や障害で答えられないときに、合図の代わりに話す文。利用者が時刻や操作で頼んだことは、Claude が止まっていても伝える。"""
+async def fallback_of(signal: re.Match) -> tuple[str, str]:
+    """Claude が利用上限や障害で答えられないときに、合図の代わりに話す文と、その敬語の文。利用者が時刻や操作で頼んだことは、Claude が
+    止まっていても伝える。"""
     _, pomodoro, reminder, _, todo_done, arguments = signal.groups()
     params = {k: int(v) for k, v in re.findall(r"(\w+)=(\d+)\b", arguments)}
     if reminder:
@@ -412,19 +413,21 @@ async def fallback_of(signal: re.Match) -> str:
                 found = await client.get(f"{RELAY_URL}/reminders/{params.get('id', '')}")
             found.raise_for_status()
         except httpx.HTTPError:
-            return ""
+            return "", ""
         due = datetime.fromtimestamp(params.get("due", 0), JST)
         when = f"{due.hour}時{f'{due.minute}分' if due.minute else ''}の" if params.get("repeat") or params.get("late", 0) >= REMINDER_LATE_SECONDS else ""
-        return f"{when}お知らせだよ。「{found.json()['text']}」。"
+        text = found.json()["text"]
+        return f"{when}お知らせだよ。「{text}」。", f"{when}お知らせです。「{text}」。"
     if todo_done:
-        return "[face:Joy]お疲れさま。"
+        return "お疲れさま。", "お疲れさまでした。"
+    focus, rest = params.get("focus", 25), params.get("rest", 5)
     return {
-        "pomodoro_start": f"集中を始めるね。{params.get('focus', 25)}分、がんばろう。",
-        "pomodoro_focus": "休憩はおしまい。集中の時間だよ。",
-        "pomodoro_break": f"お疲れさま。{params.get('rest', 5)}分、休憩しよう。",
-        "pomodoro_long_break": "お疲れさま。長めに休憩しよう。",
-        "pomodoro_stop": "お疲れさま。",
-    }.get(pomodoro, "")
+        "pomodoro_start": (f"集中を始めるね。{focus}分、がんばろう。", f"集中を始めます。{focus}分、がんばりましょう。"),
+        "pomodoro_focus": ("休憩はおしまい。集中の時間だよ。", "休憩はおしまいです。集中の時間ですよ。"),
+        "pomodoro_break": (f"お疲れさま。{rest}分、休憩しよう。", f"お疲れさまでした。{rest}分、休憩しましょう。"),
+        "pomodoro_long_break": ("お疲れさま。長めに休憩しよう。", "お疲れさまでした。長めに休憩しましょう。"),
+        "pomodoro_stop": ("お疲れさま。", "お疲れさまでした。"),
+    }.get(pomodoro, ("", ""))
 
 
 async def signal_prompt(signal: re.Match, user_id: str) -> str:
@@ -460,8 +463,9 @@ async def replace_proactive_signal(request) -> None:
         told = [s for s in signals if s.group(2) or s.group(3) or s.group(5)]
         request.text = "\n\n".join([await signal_prompt(s, request.user_id) for s in told or signals[-1:]])
         fallbacks.clear()
-        if fallback := "".join([await fallback_of(s) for s in told]):
-            fallbacks[request.text] = {"fallback": fallback}
+        plain, polite = ("".join(texts) for texts in zip(*[await fallback_of(s) for s in told], strict=True)) if told else ("", "")
+        if plain:
+            fallbacks[request.text] = {"fallback": plain, "fallback_polite": polite}
         elif signals[-1].group(1) == "_startup":
             fallbacks[request.text] = {"limit_notice": "1"}  # アプリを開いた利用者に、返事ができないことと、いつ戻るかを伝える。
         return

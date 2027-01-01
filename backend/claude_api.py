@@ -23,6 +23,8 @@ router = APIRouter()
 
 URL = "https://api.anthropic.com"
 PREFIX = "/claude"
+# 会話の圧縮では、Claude Code は途切れた要約の続きを頼まずに失敗する。この接続先の要求は、途切れたら最初から送り直させる（events を通さない）。
+WHOLE = PREFIX + "/whole"
 # 接続先が api.anthropic.com でないと、Claude Code はツールの渡し方と、裏の要求のモデルを変える。送り先は api.anthropic.com なので、
 # 直接つなぐときと同じ要求を送らせる。文書に無い変数なので、check_image.sh で効果を確認する。
 ENV = {"ANTHROPIC_BASE_URL": f"http://127.0.0.1:8001{PREFIX}", "_CLAUDE_CODE_ASSUME_FIRST_PARTY_BASE_URL": "1"}
@@ -50,6 +52,8 @@ def client(reuse: bool) -> httpx.AsyncClient:
 kept, fresh = client(True), client(False)
 connecting: dict[int, float] = {}  # 接続を始めて、まだつながっていない要求と、始めた時刻
 connections: list[socket.socket] = []
+breaks: list[float] = []  # 文の途中で切れた時刻
+CONTINUES = 3  # Claude Code は、続きを 3 回まで、間隔を空けずに頼み、次に切れると失敗にする
 
 
 def watch(request: object):
@@ -103,6 +107,12 @@ async def events(response: httpx.Response):
             raise
         broken = type(e).__name__
     if speaking is not None:
+        now = time.monotonic()
+        breaks[:] = [at for at in breaks if now - at < 30] + [now]
+        if len(breaks) > CONTINUES:
+            # 閉じなければ、Claude Code は間隔を空けて、この続きの要求だけを送り直す。
+            logger.warning("claude: the response keeps breaking (%s)", broken or "ended early")
+            return
         logger.warning("claude: the response broke in the middle of the text (%s); Claude Code continues it", broken or "ended early")
         yield f"event: content_block_stop\ndata: {json.dumps({'type': 'content_block_stop', 'index': speaking})}\n\n".encode()
     elif held:
@@ -112,7 +122,8 @@ async def events(response: httpx.Response):
 @router.api_route(PREFIX + "/{path:path}", methods=["GET", "HEAD", "POST"])
 async def forward(request: Request):
     body = await request.body()
-    url = httpx.URL(URL + request.url.path.removeprefix(PREFIX), query=request.url.query.encode())
+    whole = request.url.path.startswith(WHOLE + "/")
+    url = httpx.URL(URL + request.url.path.removeprefix(WHOLE if whole else PREFIX), query=request.url.query.encode())
     # 圧縮されると、events が読めない。
     headers = [(k, v) for k, v in request.headers.raw if k not in OWN_HEADERS and k != b"accept-encoding"] + [(b"accept-encoding", b"identity")]
 
@@ -155,7 +166,7 @@ async def forward(request: Request):
 
     async def stream():
         try:
-            async for part in events(response) if response.headers.get("content-type", "").startswith("text/event-stream") else response.aiter_raw():
+            async for part in events(response) if not whole and response.headers.get("content-type", "").startswith("text/event-stream") else response.aiter_raw():
                 yield part
         finally:
             await asyncio.shield(response.aclose())
