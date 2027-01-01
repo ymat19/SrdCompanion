@@ -627,8 +627,6 @@ namespace SrdCompanion.Editor
             var sofaShadow = AddContactShadow(cabin.Find(SofaProp), ContactShadowMaterial("SofaContactShadow" + bedroomCount));
             var under = cabin.InverseTransformPoint(sofaShadow.transform.position);
             sofaShadow.transform.position = cabin.TransformPoint(new Vector3(under.x, BedroomFloorY + 0.008f, under.z));
-            // 踊る舞台の床（-1）より先に描き、舞台が現れるにつれて隠す。
-            sofaShadow.sortingOrder = -2;
             AddWindowRain(room, cabin, CabinAnchorX, BedroomWallOuterZ, 6f);
             var bedroom = cabin.gameObject.AddComponent<RoomInterior>();
             Set(bedroom,
@@ -2233,7 +2231,9 @@ namespace SrdCompanion.Editor
                 return renderers.Length > 0 ? renderers : throw new InvalidOperationException($"部屋に {name} が無い");
             }).ToArray();
             // 端末の画面の部屋の家具も、画素を間引ける材質にする。ELF-MN1 の部屋の家具は、ClipAtFront が替えてある。
-            foreach (var renderer in covered.Where(r => !IsHalo(r)))
+            // 光のにじみと影の板は、半透明の板で、画素を間引く材質もデプスも持たない（DanceStage.CoverFurniture）。
+            var solid = covered.Where(r => !IsHalo(r) && r.name != ContactShadow).ToArray();
+            foreach (var renderer in solid)
             {
                 renderer.sharedMaterials = renderer.sharedMaterials.Select(Dithered).ToArray();
                 // 初めから描かない家具には、CabinFade が無い（AttachFades）。
@@ -2249,7 +2249,7 @@ namespace SrdCompanion.Editor
             }
             var coverMaterial = new Material(Shader.Find("SrdCompanion/StageCover") ?? throw new InvalidOperationException("SrdCompanion/StageCover のシェーダーを読めない"));
             AssetDatabase.CreateAsset(coverMaterial, $"{GeneratedDirectory}/DanceStageCover.mat");
-            var covers = covered.Where(r => !IsHalo(r) && r.name != ContactShadow).Select(source =>
+            var covers = solid.Select(source =>
             {
                 var child = new GameObject("StageCover") { layer = source.gameObject.layer };
                 child.transform.SetParent(source.transform, false);
