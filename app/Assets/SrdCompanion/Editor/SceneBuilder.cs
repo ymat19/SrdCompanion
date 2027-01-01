@@ -516,6 +516,8 @@ namespace SrdCompanion.Editor
             ("BuildingA_MAT", new Color(1.20f, 1.00f, 0.85f)),
             ("Rug_Curtains_MAT", new Color(0.72f, 0.60f, 0.53f)),
             (BedMaterial, new Color(0.88f, 0.84f, 0.80f)),
+            // 椅子（SofaProp）。色もテクスチャもほぼ白なので、昼は日光と家具の環境光の和が 1 を超えて、布の模様が白く飛ぶ。
+            ("Chairs_MAT", new Color(0.85f, 0.85f, 0.85f)),
         };
 
         const string ShelfProp = "Shelf", PlantProp = "Plant", WallShelfProp = "WallShelf";
