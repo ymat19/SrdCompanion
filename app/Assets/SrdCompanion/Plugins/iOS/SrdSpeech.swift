@@ -1071,10 +1071,11 @@ final class SrdSpeech: @unchecked Sendable {
     private var firstOpen: (mode: OpenMode, previous: String)?
     private var firstOpenDone = false
     private var routeChangedAt: TimeInterval = 0
-    // 画面の接続か経路が、実際に変わった時刻。routeChangedAt と違い、アプリを開いた時刻では更新しない。画面がつながったままアプリに
-    // 戻ったときに、待たずに開くため。
+    // 以下の 3 つは、inputOpen の行に出すためだけに使う。connectionChangedAt は、画面の接続か経路が変わった通知の時刻で、routeChangedAt と
+    // 違い、アプリを開いた時刻では更新しない。
     private var connectionChangedAt: TimeInterval = 0
     private var activeAt: TimeInterval = 0
+    private var lastDisplayWaitSeconds: TimeInterval = 0
     private static let lastExitKey = "SrdSpeech.lastExit"
     // SrdSpeech_SetVoiceActive の値。lock の中で触る。
     private var voiceActive = false
@@ -1164,7 +1165,8 @@ final class SrdSpeech: @unchecked Sendable {
         // 有効にし直すのは、前面に戻ったとき（didBecomeActive）と、前面にいて割り込みの最中でない間の restartEngineIfStopped。
         let activated = await MainActor.run {
             let activated = activateSession(session, "起動")
-            beginDisplayWait()
+            beginDisplayWait(session)
+            activeAt = activeAt > 0 || UIApplication.shared.applicationState != .active ? activeAt : ProcessInfo.processInfo.systemUptime
             beginFirstOpen("起動")
             return activated
         }
@@ -1249,6 +1251,11 @@ final class SrdSpeech: @unchecked Sendable {
         guard !inputRunning, ProcessInfo.processInfo.systemUptime >= engineHoldUntil else { return }
         guard !waitsForElfDisplay(session, reason) else { return }
         repairCategoryIfChanged(session, reason)
+        // 開始すると、すぐに音声が来て更新されることがあるので、先に読む。
+        lock.lock()
+        let previousInputAt = lastInputAt
+        lock.unlock()
+        let deviceState = SrdElfDevice.state
         var node = engine.inputNode
         node.removeTap(onBus: 0)
         vadLock.lock()
@@ -1350,11 +1357,10 @@ final class SrdSpeech: @unchecked Sendable {
         inputOpenedAt = ProcessInfo.processInfo.systemUptime
         // 12-23 10:08 に始まり、アプリを開き直しても 0 が続いた状態は、画面がつながる 0.8 秒前に入力を開き、画面の接続から 9 ミリ秒後に開き直した
         // 直後に始まった（ビルド 658）。同じ状態が起きたときに、開いた時点の条件を比べる。
-        lock.lock()
-        let lastInputAt = self.lastInputAt
-        lock.unlock()
-        func since(_ time: TimeInterval) -> String { time > 0 ? "\(String(format: "%.3f", inputOpenedAt - time)) 秒" : "なし" }
-        emit("inputOpen", "画面 \(UIScreen.screens.count) 個、画面か経路が最後に変わってから \(since(connectionChangedAt))、最後に音声が来てから \(since(lastInputAt))、前面に出てから \(since(activeAt))、ほかのアプリの音 \(session.isOtherAudioPlaying ? "あり" : "なし")、前の入力が 0 \(zeroStateSaved ? "だった" : "ではない")、時計 \(Date().formatted(.iso8601))（\(reason)）: \(Self.describe(session))")
+        // 時刻は systemUptime なので、iPad のスリープの間は進まない。
+        func since(_ time: TimeInterval) -> String { time > 0 ? "\(String(format: "%.3f", inputOpenedAt - time)) 秒" : "通知なし" }
+        emit("inputOpen", "方式 \(inputUnit != nil ? "RemoteIO" : "AVAudioEngine")、DeviceState \(deviceState)、画面 \(UIScreen.screens.count) 個、画面か経路が最後に変わってから \(since(connectionChangedAt))、前面に出てから \(since(activeAt))、最後に音声が来てから \(previousInputAt > 0 ? since(previousInputAt) : "まだ来ていない")、画面を待った \(Self.seconds(lastDisplayWaitSeconds)) 秒、画面なしの使用を覚えている \(UserDefaults.standard.bool(forKey: Self.displayAbsentKey))、connectionID \(SrdElfDevice.compareConnectionID())、ほかのアプリの音 \(session.isOtherAudioPlaying)、前の入力が 0 \(zeroStateSaved)、時計 \(Date().formatted(.iso8601))（\(reason)）: \(Self.describe(session))")
+        lastDisplayWaitSeconds = 0
         inputOpensInGap += 1
         inputOpenedWithUnit = inputUnit != nil
         inputOpenedBeforeDisplay = UIScreen.screens.count < 2 && Self.elfInputAvailable(session)
@@ -1440,12 +1446,13 @@ final class SrdSpeech: @unchecked Sendable {
             return false
         }
         let now = ProcessInfo.processInfo.systemUptime
-        let ready = elfDisplaySettled(now)
+        let ready = isQuiet(now, for: Self.inputRestartDelaySeconds)
         if ready || displayWaitSeconds >= Self.displayWaitMaxSeconds {
             if displayWaitedAt > 0 {
                 let result = ready ? "つながった" : UIScreen.screens.count < 2 ? "つながらないので、そのまま開く" : "経路の変更が続くので、そのまま開く"
                 emit("session", "ELF-MN1 の画面の接続を待つのを終えた（合計 \(Self.seconds(displayWaitSeconds)) 秒、\(result)、\(reason)）: \(Self.describe(session))")
                 displayWaitedAt = 0
+                lastDisplayWaitSeconds = displayWaitSeconds
             }
             // 画面がつながらないまま使う間、開き直すたびに待たないよう、待ち終えた合計は残す。
             if ready {
@@ -1465,10 +1472,6 @@ final class SrdSpeech: @unchecked Sendable {
         return true
     }
 
-    private func elfDisplaySettled(_ now: TimeInterval) -> Bool {
-        UIScreen.screens.count >= 2 && now - connectionChangedAt >= Self.inputRestartDelaySeconds
-    }
-
     // 前回、画面がつながらないまま待ち終えていたら、ELF-MN1 の USB だけをつないで使っているとみなし、アプリを開いたときに待たない。
     // 毎回待つと、聞き取りの開始が 8 秒遅れる。画面があとからつながり、入力が 0 なら、reopenInputIfZero が開き直す。
     private static let displayAbsentKey = "SrdSpeech.displayAbsent"
@@ -1479,9 +1482,10 @@ final class SrdSpeech: @unchecked Sendable {
         emit("session", absent ? "ELF-MN1 の画面がつながらなかったので、次にアプリを開いたときは待たない" : "ELF-MN1 の画面がつながったので、次にアプリを開いたときも、つながるまで待つ")
     }
 
-    private func beginDisplayWait() {
+    private func beginDisplayWait(_ session: AVAudioSession) {
         resetDisplayWait()
-        if UserDefaults.standard.bool(forKey: Self.displayAbsentKey) { displayWaitSeconds = Self.displayWaitMaxSeconds }
+        // ELF-MN1 をつながずに開いたときは、途中でつないだときに待つよう、合計を 0 のままにする。
+        if Self.elfInputAvailable(session), UserDefaults.standard.bool(forKey: Self.displayAbsentKey) { displayWaitSeconds = Self.displayWaitMaxSeconds }
     }
 
     private func resetDisplayWait() {
@@ -1878,12 +1882,12 @@ final class SrdSpeech: @unchecked Sendable {
         guard !holdsDisplay else { return }
         // 画面がつながる前に開いた入力の 0 は、つながったあとに開き直すと戻った（ビルド 797、12-26 17:25）。アプリの声を止めずに済むので、
         // 声を止める操作より先に、対話の間も行う。
-        if inputOpenedBeforeDisplay, !elfDisplaySettled(now) {
+        if inputOpenedBeforeDisplay, !isQuiet(now, for: Self.inputRestartDelaySeconds) {
             let until = zeroDisplayWaitUntil ?? now + Self.zeroDisplayWaitSeconds
             zeroDisplayWaitUntil = until
             if now < until { return }
         }
-        if inputOpenedBeforeDisplay, elfDisplaySettled(now) {
+        if inputOpenedBeforeDisplay, isQuiet(now, for: Self.inputRestartDelaySeconds) {
             inputOpenedBeforeDisplay = false
             lastStepWasProven = false
             lastZeroAction = Self.displayReopenName
@@ -2679,7 +2683,7 @@ final class SrdSpeech: @unchecked Sendable {
                 self.lastCategoryRepair = nil
                 // バックグラウンドにいる間も入力は閉じているので、さらに待たない。
                 self.engineHoldUntil = 0
-                self.beginDisplayWait()
+                self.beginDisplayWait(session)
                 self.zeroDisplayWaitUntil = nil
                 self.zeroReopened = false
                 self.soundStateLogged = false

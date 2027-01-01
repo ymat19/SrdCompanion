@@ -19,7 +19,8 @@ enum SrdElfDevice {
     private static let unresponsiveSeconds: TimeInterval = 1
     private static var unresponsive = false
 
-    static var isConnected: Bool { srdXrGetDeviceState(0) == inUse }
+    static var state: Int32 { srdXrGetDeviceState(0) }
+    static var isConnected: Bool { state == inUse }
 
     // 音量を変えないので、返答の声の大きさは変わらない。
     static func rewriteVolume() -> String {
@@ -55,6 +56,13 @@ enum SrdElfDevice {
     // connectionID は、USB を挿し直すと変わる（Apple の文書の EAAccessory.connectionID）。
     static var connectionID: Int? { accessory?.connectionID }
 
+    // describeConnection が覚えた値と比べる。値は更新しない。
+    static func compareConnectionID() -> String {
+        guard let connectionID else { return "読めない" }
+        guard let before = UserDefaults.standard.string(forKey: "SrdSpeech.connectionID") else { return "初回" }
+        return before == "\(connectionID)" ? "前回と同じ" : "前回から変わった"
+    }
+
     private static var accessory: EAAccessory? {
         EAAccessoryManager.shared().connectedAccessories.first { !$0.protocolStrings.isEmpty }
     }
@@ -78,11 +86,21 @@ enum SrdAudioLog {
     private static let lineLimit = 60
     // 音声の入出力の開始、停止、経路、エラーの行。通知を受けたことだけを示す行が多く、先頭から出すと、入力を開いた行が上限に入らなかった
     // （ビルド 699 では 355 件のうち、先頭の 60 件だけを出した）。
-    private static let important = "aurioc|AURemoteIO|IOThread|HAL|USB|error|fail|Activated|Deactivat|RouteChangeNotification|CategoryDidChange|sample rate"
+    private static let important = #"aurioc|AURemoteIO|IOThread|\bHAL|USB|\berr(or)?\b[ :=]+-?[1-9]|fail|Activated|Deactivat|RouteChangeNotification|CategoryDidChange|sample rate"#
+
+    // USB の機器の uid は、シリアル番号を含むことがある。
+    private static func mask(_ text: String, _ uids: [String]) -> String {
+        let hidden = uids.reduce(text) { $0.replacingOccurrences(of: $1, with: "#") }
+            .replacingOccurrences(of: #"AppleUSBAudioEngine:[^,\]\)"'>]*|[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}"#, with: "#", options: .regularExpression)
+        return SrdElfDevice.maskLongNumbers(hidden)
+    }
 
     static func read(from: Date, to: Date, _ done: @escaping @Sendable ([String]) -> Void) {
         DispatchQueue.global(qos: .utility).async {
             do {
+                let session = AVAudioSession.sharedInstance()
+                let ports = (session.availableInputs ?? []) + session.currentRoute.inputs + session.currentRoute.outputs
+                let uids = Set(ports.map(\.uid)).filter { $0.count >= 8 }.sorted { $0.count > $1.count }
                 let store = try OSLogStore(scope: .currentProcessIdentifier)
                 var found: [(date: Date, text: String, important: Bool)] = []
                 var scanned = 0
@@ -100,7 +118,7 @@ enum SrdAudioLog {
                     let message = log.composedMessage
                     let matches = log.level == .error || log.level == .fault
                         || "\(log.category) \(message)".range(of: important, options: [.regularExpression, .caseInsensitive]) != nil
-                    found.append((log.date, "\(log.subsystem) \(log.category): \(SrdElfDevice.maskLongNumbers(message).prefix(300))", matches))
+                    found.append((log.date, "\(log.subsystem) \(log.category): \(mask(message, uids).prefix(300))", matches))
                 }
                 // 入力を開いた時点に近い行を残すため、範囲の中央に近い順に選び、時刻の順に出す。
                 let middle = from.addingTimeInterval(to.timeIntervalSince(from) / 2)
