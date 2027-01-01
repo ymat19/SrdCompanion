@@ -19,6 +19,7 @@ namespace SrdCompanion
         [SerializeField] int queueOffset;
 
         const int StageQueueOffset = 100;
+        static readonly int ZWrite = Shader.PropertyToID("_ZWrite");
 
         Material[] instances;
         float alpha = 1f;
@@ -141,8 +142,11 @@ namespace SrdCompanion
             // 家具はデプスを書くので、舞台の光の筋より先に描くと、光の筋が家具の形に欠けて、家具が薄くなったあとも暗い破片が残る。舞台が出ている間は、
             // ほかの半透明の物のあとに描く。
             var transparent = (int)UnityEngine.Rendering.RenderQueue.Transparent + (stageLevel > 0f ? StageQueueOffset : 0) + queueOffset;
-            foreach (var material in instances)
+            for (var i = 0; i < instances.Length; i++)
             {
+                var material = instances[i];
+                // 壁の裏から見る間、窓枠はアバターの手前にある。デプスを書くと、あとに描くアバターの半透明の服が、窓枠の形に欠ける。
+                if (isWall) material.SetFloat(ZWrite, behindAvatar ? fades[i].GetFloat(ZWrite) : 0f);
                 var color = material.color;
                 color.a = a;
                 material.color = color;

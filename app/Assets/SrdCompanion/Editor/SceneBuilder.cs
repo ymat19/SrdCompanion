@@ -706,11 +706,13 @@ namespace SrdCompanion.Editor
         // 値は寝室の座標（m）。面の順は、隣り合う端の画素が一致する並び。
         static readonly string[] SkySides = { "Front", "Left", "Back", "Right" };
         const float SkyDistance = 5f, SkyTile = 2.4f, SkyTop = 1.45f;
+        // 空の板を左右へ広げる長さ（m）。板は壁より奥にあるので、壁と同じ幅だと、斜めから見たときに壁の端まで届かない。
+        const float SkyReach = 3f * BedroomReach;
 
         static Renderer AddWindowSky(Transform cabin, float centerX, float outerZ, float tile = SkyTile, float top = SkyTop)
         {
-            // 壁と同じ幅まで並べる。狭いと、半透明の壁越しに、板の端が見える。奇数回にするのは、窓の正面に来る絵を変えないため。
-            var count = SkySides.Length * (Mathf.CeilToInt(2f * BedroomReach / (SkySides.Length * tile)) | 1);
+            // 板の端が、半透明の壁越しに見えない幅まで並べる。奇数回にするのは、窓の正面に来る絵を変えないため。
+            var count = SkySides.Length * (Mathf.CeilToInt(2f * SkyReach / (SkySides.Length * tile)) | 1);
             var positions = new System.Collections.Generic.List<Vector3>();
             var uvs = new System.Collections.Generic.List<Vector2>();
             var triangles = SkySides.Select(_ => new System.Collections.Generic.List<int>()).ToArray();
@@ -783,8 +785,8 @@ namespace SrdCompanion.Editor
             var dropMaterial = new Material(Shader.Find("Sprites/Default")) { mainTexture = streak, renderQueue = DropQueue };
             AssetDatabase.CreateAsset(dropMaterial, $"{GeneratedDirectory}/WindowRain{warmCount}.mat");
             var mistMesh = new Mesh { name = "WindowMist" };
-            // 空の板と同じく、壁と同じ幅まで広げる。
-            mistMesh.SetVertices(new[] { new Vector3(-BedroomReach, -BedroomReach), new Vector3(-BedroomReach, BedroomReach), new Vector3(BedroomReach, BedroomReach), new Vector3(BedroomReach, -BedroomReach) });
+            // 空の板と同じ幅まで広げる。
+            mistMesh.SetVertices(new[] { new Vector3(-SkyReach, -BedroomReach), new Vector3(-SkyReach, BedroomReach), new Vector3(SkyReach, BedroomReach), new Vector3(SkyReach, -BedroomReach) });
             mistMesh.SetUVs(0, new[] { Vector2.zero, Vector2.up, Vector2.one, Vector2.right });
             mistMesh.SetColors(Enumerable.Repeat(Color.white, 4).ToArray());
             mistMesh.SetTriangles(new[] { 0, 1, 2, 0, 2, 3 }, 0);
