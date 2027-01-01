@@ -636,8 +636,9 @@ SAID_SAME = re.compile(rf"(?:({SAID_CLOCK})から)?((?:{SAID_PART}の?)?{SAID_CL
                        r"(?:[ねよなー〜]|です|します|いたします|ください|(?:お願い|おねがい)|できる|できます|か)*[。！!？?\s]*(?:おやすみ(?:なさい)?|じゃあね|またね)?[。！!？?\s]*\Z", re.S)
 
 
-# 「10 時まで話しかけていいよ」。
-SAID_ALLOWED = re.compile(rf"((?:{SAID_PART}の?)?{SAID_CLOCK})まで(?:は|なら|に)?[、\s]*(?:話し|話しかけ|はなしかけ|声.?かけ)て")
+# 「10 時まで話しかけていいよ」だけの発言。「明日は」「毎日」「妻に言われた」が付く文は、いまのことではない。
+SAID_ALLOWED = re.compile(rf"\A(?:(?:うん|ねえ|じゃあ|今日は|今夜は|いまは|今は|あと)[、。\s]*)*((?:{SAID_PART}の?)?{SAID_CLOCK})まで(?:は|なら|に)?[、\s]*"
+                          r"(?:話し|話しかけ|はなしかけ|声.?かけ)て(?:も)?(?:いい|良い|大丈夫|平気|OK|オッケー)(?:んだ|です|だ|から|[よねさ])*[。！!\s]*\Z")
 
 
 def allowed_note(heard: str, now: datetime) -> str:
@@ -645,10 +646,12 @@ def allowed_note(heard: str, now: datetime) -> str:
 
     何も添えないと、「10 時までは話しかけるね」と答えるのに、登録が残るので話さない（2027-01-02 の再生で 4 件中 4 件）。
     """
-    if not (found := SAID_ALLOWED.search(heard)) or not only_tale(heard) or not active(current(now), now):
+    if not (found := SAID_ALLOWED.search(heard)):
         return ""
-    until = meant(found[1], now, now)
-    return (f"いまは {now:%H:%M}。静かにする登録の途中なので、このままでは自分から話せない。{read(until, now)} まで話してよいと言われたので、返事の前に、quiet に resume、"
+    data, until = current(now), meant(found[1], now, now)
+    if not active(data, now) and not active(data, until - timedelta(minutes=1)):
+        return ""
+    return (f"いまは {now:%H:%M}。静かにする登録があるので、このままでは自分から話せない。{read(until, now)} まで話してよいと言われたので、返事の前に、quiet に resume、"
             f"quiet_until に {until.strftime(FORMAT)} と書いて登録する。そのあとは、いまの登録に戻る。")
 
 
@@ -1409,14 +1412,18 @@ def resume(data: dict, now: datetime, until: datetime | None = None) -> None:
     """いま静かにしている期間を終える。until があれば、その時刻まで中断する。毎日の時間帯は 1 回だけ飛ばす。いま静かにしていなければ、「今夜は話していいよ」のように、次の回のことである。"""
     at = now.strftime(FORMAT)
     quiet = active(data, now)
-    back = until.strftime(FORMAT) if until else None
-    data["periods"] = [p if p["from"] > at else {**p, "from": back} for p in data["periods"] if p["from"] > at or back and p["until"] > back]
+    if until and until > now:
+        back = until.strftime(FORMAT)
+        data["periods"] = [{**p, "from": back, "paused": True} if p["from"] < back else p for p in data["periods"] if p["until"] > back]
+        data["talk_until"] = max(data["talk_until"] or "", back) if data["daily"] else None
+        return
+    # 中断した期間は、まだ始まっていなくても、いまの期間の続きである。
+    data["periods"] = [p for p in data["periods"] if p["from"] > at and not p.get("paused")]
     for window in data["daily"]:
         if window in quiet or not quiet:
             hour, minute = map(int, window["until"].split(":"))
             end = now.replace(hour=hour, minute=minute)
-            end = end if end > now else end + timedelta(days=1)
-            data["talk_until"] = max(data["talk_until"] or "", min(end, until or end).strftime(FORMAT))
+            data["talk_until"] = max(data["talk_until"] or "", (end if end > now else end + timedelta(days=1)).strftime(FORMAT))
 
 
 def change(args: dict) -> dict:
@@ -1490,7 +1497,7 @@ async def self_talk_set(args: dict) -> dict:
                              f"発言に返事をする。これから静かにする新しい頼みだと言えるときだけ、同じ引数で、もう一度使う。{missing}{registered(data)}")
         data = change(args) if args else current(datetime.now(JST))
         text = describe(data)
-        until = None if args.get("daily") else args.get("quiet_until")
+        until = None if args.get("daily") or args.get("quiet") == "resume" else args.get("quiet_until")
         if until and spoken(until)[:2] == (None, None) and data["periods"]:
             # 伝えないと、「明日」が用事の日の頼みで、明日の朝のことだったと考えて登録し直す（2026-12-26 の再生で 36 件中 13 件）。
             text = f"「{until}まで」は、次に来る {data['periods'][-1]['until']} までのこととして、正しく登録した。登録し直さず、この時刻を伝える。" + text
