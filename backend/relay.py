@@ -12,7 +12,7 @@ import time
 import uuid
 
 from claude_agent_sdk import (
-    ClaudeAgentOptions, ClaudeSDKClient, HookMatcher, RateLimitEvent, ResultMessage, StreamEvent, SystemMessage, get_session_info,
+    ClaudeAgentOptions, ClaudeSDKClient, HookMatcher, RateLimitEvent, ResultMessage, StreamEvent, SystemMessage, get_session_info, get_session_messages,
     list_sessions, project_key_for_directory, tag_session,
 )
 from fastapi import FastAPI, HTTPException
@@ -211,6 +211,28 @@ def find_session(conversation: str) -> str | None:
     return None
 
 
+def unanswered_signals(session: str) -> tuple[bool, str | None]:
+    """会話の最後に、Claude が答えなかった合図が残っているか。残っていれば、その前のメッセージの ID（無ければ None）も返す。
+
+    利用上限や障害の間の合図には、relay が代わりの文で答える。合図を会話に残すと、Claude は次の発言より合図に答え、リマインダーを
+    もう一度話す（2027-01-01 に、「応じ終えた」と添えても 12 件中 10 件）。resume するときに、この ID までの会話にする。
+    """
+    messages = get_session_messages(session, directory=workdir)
+    end = len(messages)
+    for index in range(len(messages) - 1, -1, -1):
+        message = messages[index].message
+        text = text_blocks(message.get("content")).strip()
+        if messages[index].type == "assistant":
+            # 失敗を知らせる文は、Claude Code が <synthetic> というモデル名で残す。
+            if text and message.get("model") != "<synthetic>":
+                break
+        elif text.startswith(SIGNAL_PREFIX):
+            end = index
+        elif text and not text.startswith("[Request interrupted"):
+            break
+    return end < len(messages), messages[end - 1].uuid if end else None
+
+
 def mark(session: str | None, conversation: str) -> None:
     """セッションに、会話の context_id をタグとして付ける。
 
@@ -277,14 +299,6 @@ ASIDE_TAG = "aside"
 ASIDE_SEARCH_RESULTS, ASIDE_RESULT_CHARS = 3, 900
 
 
-# 上の説明だけでは、本物の Claude は、会話に残った合図に答え、リマインダーをもう一度話した（2027-01-01 に 2 回中 2 回）。
-ANSWERED = ("\n会話に残っている、最後の利用者の発言より前の合図（「これは利用者の発言ではない」で始まるもの）には、あなたが上の発話で応じ終えた。"
-            "合図の指示は、もう無効である。上の発話と同じこと（リマインダーの内容など）をもう一度知らせず、いま届いた利用者の発言に、ふつうに返事をする。")
-# いま届いたのも合図のとき。席を外していた利用者にリマインダーをもう一度伝える合図（server.py の repeat）は、同じことを話すのが正しい。
-ANSWERED_BEFORE_SIGNAL = ("\n会話に残っている、これより前の合図には、あなたが上の発話で応じ終えたので、応じない。いま届いた合図には、その合図の指示どおりに話す。"
-                          "「もう一度伝える」という合図なら、上の発話と同じことを話してよい。")
-
-
 class Asides:
     """自分から話した発話のうち、利用者の会話にまだ伝えていないもの。
 
@@ -312,10 +326,9 @@ class Asides:
         temporary.write_text(json.dumps(self.spoken, ensure_ascii=False))
         temporary.replace(self.path)
 
-    def take(self, conversation: str, signal: bool) -> str:
+    def take(self, conversation: str) -> str:
         """会話に伝える文を返し、伝えたものとして消す。"""
-        spoken = self.spoken.pop(conversation, [])
-        lines = [f"- {e['at']} {text}" for e in spoken
+        lines = [f"- {e['at']} {text}" for e in self.spoken.pop(conversation, [])
                  if (text := " ".join(CONTROL_TAG.sub("", e["text"]).split()))]
         if not lines:
             return ""
@@ -323,8 +336,7 @@ class Asides:
         return ("利用者が前に話してから今までに、あなたは自分から次のことを話した（古い順）。利用者には聞こえている。"
                 "利用者が直前に聞いたのは、いちばん下の発話である。途中で切れているものは、利用者がそこで遮った。"
                 "利用者の発言がこれへの返事か、「いまの」「さっきの」のように指しているときは、いちばん下の発話の続きとして答える。"
-                "関係が無ければ、触れない。あなたがしていたと話した行動は、本当のことなので、取り消したり謝ったりしない。\n" + "\n".join(lines)
-                + ((ANSWERED_BEFORE_SIGNAL if signal else ANSWERED) if any(e.get("answered") for e in spoken) else ""))
+                "関係が無ければ、触れない。あなたがしていたと話した行動は、本当のことなので、取り消したり謝ったりしない。\n" + "\n".join(lines))
 
 
 asides = Asides(ASIDES_STATE)
@@ -613,9 +625,13 @@ async def connect(system: str, model: str, resume: str | None = None, persist: b
 
     # resume があれば、そのセッションの続きにする。persist なら、保存する新しいセッション（ID は Claude Code が付ける）、
     # どちらも無ければ保存しない（起動時の確認）。
-    if resume:
+    dropped, last = await asyncio.to_thread(unanswered_signals, resume) if resume else (False, None)
+    if dropped and last:
+        # Claude Agent SDK（TypeScript）の resumeSessionAt と同じ。Python の SDK には無いので、Claude Code の引数で渡す。
+        persistence = {"resume": resume, "extra_args": {"resume-session-at": last}}
+    elif resume and not dropped:
         persistence = {"resume": resume}
-    elif persist:
+    elif persist or dropped:
         persistence = {}
     else:
         persistence = {"extra_args": {"no-session-persistence": None}}
@@ -652,6 +668,7 @@ async def connect(system: str, model: str, resume: str | None = None, persist: b
     # フックは Claude Code のプロセスごとに呼ばれるので、そのプロセスへの要求を受けた時刻を、answer がここに書く。
     client.asked_at = asked_at
     client.notes = notes
+    client.last = last if dropped else None
     await client.connect()
     return client
 
@@ -856,13 +873,15 @@ class Conversations:
         self.compacting = requested
 
     def prepare(self, conversation: str, system: str, model: str, resume: str | None = None,
-                after: ClaudeSDKClient | None = None, interrupted: bool = False, sent: bool = False) -> None:
+                after: ClaudeSDKClient | None = None, interrupted: bool = False, sent: bool = False,
+                again: bool = False) -> None:
         """次の要求の前に、この会話の Claude Code を用意しておく。
 
         interrupted なら、after の生成を interrupt で止め、そのまま使う。sent なら、後の要求が interrupt を送ったので、
         ResultMessage まで読むだけにする。止めずに閉じると、SDK の disconnect は、
         プロセスが応答を書き終えて終了するのを最長 5 秒待つ（ローカルで 4.4〜4.6 秒かかった）。
-        そうでなければ、after を閉じてから resume で接続する（同じセッションに 2 つのプロセスが書かない）。
+        そうでなければ、after を閉じてから resume で接続する（同じセッションに 2 つのプロセスが書かない）。again なら、止めたあとも接続し
+        直す。答えなかった合図は、resume するときにしか会話から外せない（unanswered_signals）。
         """
         async def run() -> ClaudeSDKClient:
             started = time.monotonic()
@@ -873,8 +892,9 @@ class Conversations:
                     async for message in after.receive_response():
                         if isinstance(message, ResultMessage):
                             mark(message.session_id, conversation)
-                    logger.info("conversation: interrupted and kept the Claude Code (%.2fs)", time.monotonic() - started)
-                    return after
+                    if not again:
+                        logger.info("conversation: interrupted and kept the Claude Code (%.2fs)", time.monotonic() - started)
+                        return after
                 except Exception:
                     logger.exception("failed to interrupt a Claude Code; connects again")
             if after:
@@ -931,8 +951,8 @@ def instead_of_claude(prompt: str, limited: bool, metadata: dict) -> str | None:
 
 
 def remember_instead(conversation: str, text: str) -> None:
-    """合図に代わりの文で答えたことを、次に会話へ伝える。合図の本文は会話に残るので、伝えないと、Claude がもう一度話すことがある。"""
-    asides.start(conversation).update(text=text, answered=True)
+    """合図に代わりの文で答えたことを、次に会話へ伝える。合図は会話から外す（unanswered_signals）ので、伝えないと、利用者が「ありがとう」と答えたときに、何のことか分からない。"""
+    asides.start(conversation)["text"] = text
     asides.save()
 
 
@@ -979,6 +999,7 @@ async def answer(system: str, prompt: str, model: str, conversation: str | None 
     context = 0  # 最後に Claude に送った文脈のトークン数
     markup = WithoutMarkup(aside)
     said = ""
+    replaced = False  # Claude が話し始めないので、代わりの文を話したか
     fallback = bool(conversation and (metadata or {}).get("fallback"))
     try:
         # 会話の無い要求（relay の起動時の確認）は、保存しない Claude Code で答える。予備を使うと、確認のセッションが
@@ -1005,8 +1026,8 @@ async def answer(system: str, prompt: str, model: str, conversation: str | None 
             try:
                 client.asked_at[0] = asked = time.monotonic()
                 # 答えられなかった発言が残るのは、失敗したあとか起動のあとに、resume で接続したプロセスだけである。
-                note = note or "\n".join(filter(None, [asides.take(conversation, prompt.lstrip().startswith(SIGNAL_PREFIX)), wishes.clock_note(),
-                                                       limits.note(transcript_of(client.options.resume)) if retry else ""] if running else []))
+                note = note or "\n".join(filter(None, [asides.take(conversation), wishes.clock_note(),
+                                                       limits.note(transcript_of(client.options.resume), client.last) if retry else ""] if running else []))
                 if note:
                     client.notes.append(note)
                 await client.query(prompt)
@@ -1015,7 +1036,8 @@ async def answer(system: str, prompt: str, model: str, conversation: str | None 
                         if said or answered:
                             continue
                         logger.warning("conversation: Claude does not respond; speaks without it")
-                        # finally が、リトライしている Claude Code を interrupt して残す。
+                        # finally が、リトライしている Claude Code を interrupt し、この合図を会話から外して接続し直す。
+                        replaced = True
                         remember_instead(conversation, instead_of_claude(prompt, False, metadata))
                         yield instead_of_claude(prompt, False, metadata)
                         return
@@ -1154,7 +1176,7 @@ async def answer(system: str, prompt: str, model: str, conversation: str | None 
                 conversations.keep(conversation, system, model, client)
         elif conversation and client:
             conversations.prepare(conversation, system, model, resume=session, after=client, interrupted=not finished,
-                                  sent=running.interrupted)
+                                  sent=running.interrupted, again=replaced)
         elif client:
             await asyncio.shield(client.disconnect())
         if running:

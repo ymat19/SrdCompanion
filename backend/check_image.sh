@@ -73,6 +73,8 @@ def answer(tools, schema, messages):
             raise ValueError(f"{call['name']} が失敗した")
     sent = json.dumps(messages, ensure_ascii=False)
     notes = sent.count("答えられなかった発言や合図")
+    if re.search("リマインダーの内容は「(上限|障害)の確認」", sent):
+        return None, "代わりの文で答えた合図が、会話に残っている。"
     return None, "確認の返答。" + "".join(mark for mark in MARKS if mark in sent) + (f"注記は {notes} 回。" if notes else "")
 
 

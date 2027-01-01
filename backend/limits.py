@@ -68,8 +68,10 @@ NOTE = ("最後に届いた発言か合図より前に、Claude の利用上限�
         "最後に届いたものにだけ答える。答えられなかった発言の中に、登録などの頼みごとがあれば、まだ何もしていないので、答えたあとに、いまも必要かを短く尋ねる。")
 
 
-def note(transcript: Path | None) -> str:
-    """答えられなかった発言は、transcript に残り、次の発言と 1 つのメッセージになって Claude に届く。伝えないと、全部に答え始める。"""
+def note(transcript: Path | None, last: str | None = None) -> str:
+    """答えられなかった発言は、transcript に残り、次の発言と 1 つのメッセージになって Claude に届く。伝えないと、全部に答え始める。
+
+    last があれば、その ID のメッセージより後は、会話から外してある。"""
     limited = False  # transcript の最後の返答が、利用上限の失敗か
     told = False  # 最後に答えられたあとに、NOTE を伝えたか。失敗した要求に添えた NOTE も会話に残る。
     if transcript and transcript.exists():
@@ -84,5 +86,7 @@ def note(transcript: Path | None) -> str:
                     told = told and limited
                 elif NOTE in json.dumps(entry, ensure_ascii=False):
                     told = True
+                if last and entry.get("uuid") == last:
+                    break
     # 上限の間の要求は、ほとんどが失敗する。毎回添えると、話しかけた数だけ会話にたまる。解ける時刻を過ぎたら、答える発言のすぐそばに添える。
     return NOTE if limited and not (told and reached()) else ""
