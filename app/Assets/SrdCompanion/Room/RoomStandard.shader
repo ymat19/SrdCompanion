@@ -33,6 +33,7 @@ Shader "SrdCompanion/RoomStandard"
         [HideInInspector] _DstBlend("__dst", Float) = 0.0
         [HideInInspector] _ZWrite("__zw", Float) = 1.0
         [HideInInspector] _StageKept("__kept", Float) = 1.0
+        [HideInInspector] _ShadowKept("__shadowKept", Float) = 1.0
     }
 
     // UnityStandardCoreForward.cginc を使わないのは、Graphics Tier の Tier 1 で定義される UNITY_NO_FULL_STANDARD_SHADER のときに、
@@ -117,7 +118,7 @@ Shader "SrdCompanion/RoomStandard"
             ENDCG
         }
 
-        // 家具を間引いた分だけ、影も薄くする。Standard の同じ名前のパスに、clip だけを足す。
+        // アバターを遮る家具を間引いた分だけ、影も薄くする。Standard の同じ名前のパスに、clip だけを足す。
         Pass
         {
             Name "ShadowCaster"
@@ -144,7 +145,7 @@ Shader "SrdCompanion/RoomStandard"
             #endif
             ) : SV_Target
             {
-                ClipStageKept(input.pos.xy);
+                ClipShadowKept(input.pos.xy);
                 #ifdef UNITY_STANDARD_USE_SHADOW_OUTPUT_STRUCT
                 return fragShadowCaster(input, i);
                 #else

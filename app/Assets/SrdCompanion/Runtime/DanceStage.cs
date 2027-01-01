@@ -28,7 +28,7 @@ namespace SrdCompanion
         // 引いた構図で、光の帯、光の筋、紙吹雪を上へ広げる倍率。
         public const float WideHeight = 1.35f;
         static readonly int ColorId = Shader.PropertyToID("_Color");
-        static readonly int KeptId = Shader.PropertyToID("_StageKept"), CoveredId = Shader.PropertyToID("_StageCovered");
+        static readonly int KeptId = Shader.PropertyToID("_StageKept"), CoveredId = Shader.PropertyToID("_StageCovered"), ShadowKeptId = Shader.PropertyToID("_ShadowKept");
 
         [SerializeField] AvatarDance dance;
         [SerializeField] SrdViewSpaceFit fit;
@@ -112,7 +112,7 @@ namespace SrdCompanion
                 renderer.forceRenderingOff = level >= 1f;
                 if (renderer.TryGetComponent<CabinFade>(out var fade)) fade.SetStageLevel(level, view, roomChange.InBedroom);
                 // 半透明に替えた家具は、CabinFade が薄くする。
-                SetKept(renderer, fade == null ? kept : fade.Translucent ? fade.Kept : kept * fade.Kept);
+                SetKept(renderer, fade == null ? kept : fade.Translucent ? fade.Kept : kept * fade.Kept, 0f, fade == null ? 1f : fade.Kept);
             }
             foreach (var renderer in covers)
             {
@@ -123,11 +123,12 @@ namespace SrdCompanion
             }
         }
 
-        void SetKept(Renderer renderer, float kept, float coveredRate = 0f)
+        void SetKept(Renderer renderer, float kept, float coveredRate, float shadowKept = 1f)
         {
             renderer.GetPropertyBlock(block);
             block.SetFloat(KeptId, kept);
             block.SetFloat(CoveredId, coveredRate);
+            block.SetFloat(ShadowKeptId, shadowKept);
             renderer.SetPropertyBlock(block);
         }
 

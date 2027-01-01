@@ -7,6 +7,8 @@
 
 // 家具を描く画素の割合（0〜1）と、舞台を重ねる画素の割合（0〜_StageKept）。同じ模様で決めるので、舞台を重ねる画素には、必ず家具がある。
 float _StageKept;
+// 影の割合。舞台のために間引く間は、影を薄くしない。影は舞台の床が覆うので、間引いて、まだらの影を見せる必要が無い。
+float _ShadowKept;
 float _StageCovered;
 
 float StageNoise(float2 pixel)
@@ -17,6 +19,11 @@ float StageNoise(float2 pixel)
 void ClipStageKept(float2 pixel)
 {
     clip(_StageKept - StageNoise(pixel));
+}
+
+void ClipShadowKept(float2 pixel)
+{
+    clip(_ShadowKept - StageNoise(pixel));
 }
 
 void ClipStageCovered(float2 pixel)
