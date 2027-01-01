@@ -15,7 +15,7 @@ printf '%s\n' CLAUDE_CODE_OAUTH_TOKEN=check NODE_EXTRA_CA_CERTS=/stub.pem SSL_CE
 docker run --rm --network none --entrypoint openssl "ghcr.io/ymat19/srdcompanion-backend:$BACKEND_TAG" req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes \
   -days 2 -subj /CN=stub -addext subjectAltName=DNS:api.anthropic.com -keyout /dev/stdout -out /dev/stdout 2>/dev/null > "$SECRETS_DIR/stub.pem"
 cat > "$SECRETS_DIR/stub.py" <<'PY'
-import glob, http.server, json, re, ssl, threading, time, uuid
+import glob, http.server, json, mmap, re, ssl, threading, time, uuid
 
 TITLE = "確認用の結果"
 SEARCH = "mcp__web__web_search"
@@ -25,8 +25,10 @@ cuts = [True] * 3
 slow = []  # <slow> の要求が届いた時刻
 stale = []  # <stale> の要求が、使い回された接続で届いたか
 # Claude Code に書かれているモデル名。本物の API に問い合わせずに、存在しないモデル名を見つける。要求の途中で読むと、ほかの応答が止まる。
+# 300MB を超えるので、全体をメモリーに読むと、スワップの無いホストでは mem_limit で終了させられる。
 CLAUDE_CODE = glob.glob("/usr/local/lib/python3*/site-packages/claude_agent_sdk/_bundled/claude")[0]
-MODELS = {name.decode().strip("-") for name in re.findall(rb"claude-(?:opus|sonnet|haiku|fable)-[\d-]+", open(CLAUDE_CODE, "rb").read())}
+with open(CLAUDE_CODE, "rb") as file, mmap.mmap(file.fileno(), 0, access=mmap.ACCESS_READ) as code:
+    MODELS = {name.decode().strip("-") for name in re.findall(rb"claude-(?:opus|sonnet|haiku|fable)-[\d-]+", code)}
 
 
 def stall(messages, reused):
