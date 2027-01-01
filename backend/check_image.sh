@@ -19,6 +19,7 @@ import glob, http.server, json, mmap, re, ssl, threading, time, uuid
 
 TITLE = "確認用の結果"
 LONG = "コーヒーは木の豆をじっくりと焙煎してから細かく挽いてお湯で淹れる飲み物で、紅茶は茶の木の葉をしっかり発酵させてからお湯で淹れる飲み物だよ。"
+SHORT = "コーヒーは木の豆を焙煎して作って、紅茶は茶の木の葉を発酵させて作るよ。"
 SEARCH = "mcp__web__web_search"
 # 要求に含まれていれば、返答に書く。記憶と前の会話が Claude に届いたことを確認する。
 MARKS = ["合成の記憶", "おはよう。", "答えられなかった発言", "途切れる前の文。"]
@@ -126,8 +127,10 @@ class Stub(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def break_off(self, model, text="途切れる前の文。"):
-        """文の途中まで送って、切断する。"""
+    def break_off(self, model, text="途切れる前の文。", rest="途切れる前の文。" + LONG + SHORT.replace("豆", "種")):
+        """文の途中まで送って、切断する。rest は、そのあとに頼まれる続き。"""
+        global continued
+        continued = rest
         started = list(events(model, {"type": "text", "text": text}))[:3]
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
@@ -193,7 +196,7 @@ class Stub(http.server.BaseHTTPRequestHandler):
             return self.break_off(body["model"], "途切れる前の文。" if breaking == 5 else f"{breaking} 回目の続き。")
         if "cut off mid-stream" in str(last):
             # 続きを、話し終えた文から始める。
-            text = {"type": "text", "text": "途切れる前の文。" + LONG + "確認の返答。"}
+            text = {"type": "text", "text": continued + "確認の返答。"}
             started, block, whole, *ended = events(body["model"], text)
             # 本物と同じく、文を少しずつ送る。
             parts = [{**whole, "delta": {"type": "text_delta", "text": text["text"][i:i + 4]}} for i in range(0, len(text["text"]), 4)]
@@ -203,8 +206,10 @@ class Stub(http.server.BaseHTTPRequestHandler):
             compactions += 1
             if compactions == 1:
                 return self.break_off(body["model"])
+        if "<halfway>" in ([last] if isinstance(last, str) else [b.get("text") for b in last]):
+            return self.break_off(body["model"], LONG[:-8], LONG)
         if "<broken>" in ([last] if isinstance(last, str) else [b.get("text") for b in last]):
-            return self.break_off(body["model"], "途切れる前の文。" + LONG)
+            return self.break_off(body["model"], "途切れる前の文。" + LONG + SHORT)
         status, block = reply(self.headers, body)
         if status != 200:
             print(f"スタブが断った要求: {block}", flush=True)
@@ -363,8 +368,10 @@ async def broken():
         raise RuntimeError("途切れる前の文が、最初に届かない")
     if "書きかけ" in said:
         raise RuntimeError("書きかけの文が残る")
-    if said.count("途切れる前の文。") > 1 or said.count("飲み物だよ。") > 1:
+    if said.count("途切れる前の文。") > 1 or said.count("飲み物だよ。") > 1 or said.count("作るよ。") > 1:
         raise RuntimeError("話し終えた文を繰り返す")
+    # 長い文の途中で切れ、続きが同じ文を始めから話しても、残りが消えない。
+    await chat("<halfway>", ["お湯で淹れる飲み物だよ。", "確認の返答"])
 
 
 async def breaking():
