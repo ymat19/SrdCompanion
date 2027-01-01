@@ -523,7 +523,8 @@ namespace SrdCompanion
         }
 
         // ウェイクワード。phrase は利用者に見せる呼びかけの言葉、model は StreamingAssets/WakeWord/<model>.onnx の名前、threshold は検出と
-        // みなすスコア（0〜1）。起動語を替えるときは、tools/wake-word で学習したモデルを素材リポジトリに置き、この 3 つを書き換える。
+        // みなすスコア（0〜1）。ウェイクワードを替えるときは、docs/wake-word.md の手順で学習したモデルを
+        // 素材リポジトリに置き、この 3 つを書き換える。
         // model が空なら、聞き取り方は選べない。
         public WakeWord wakeWord = new();
 
