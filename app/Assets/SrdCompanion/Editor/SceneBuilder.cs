@@ -2361,7 +2361,7 @@ namespace SrdCompanion.Editor
 
             var clock = Group("Clock", root.transform, Vector3.zero);
             // 頭へ向けて回すので（ElfInfo.FaceClock）、日付と時刻を、両方の中ほどを原点にして 1 つにまとめる。
-            // 左の余白は、頭を右へ 25 cm 動かしても、日付の左端がパネルの端で切れない大きさにする。
+            // 左の余白は、既定の距離で頭を左右へ 25 cm 動かしても、日時の左端がパネルの端で切れない大きさにする。
             var dateTime = Group("DateTime", clock, new Vector3(-0.24f, -0.1f, 0f));
             var date = Label("Date", dateTime, new Vector3(-0.185f, 0.065f, 0f), 0.05f, TextAlignmentOptions.Left, new Vector2(0.5f, 0.07f), shadowed);
             var time = Label("Time", dateTime, new Vector3(-0.19f, -0.025f, 0f), 0.15f, TextAlignmentOptions.Left, new Vector2(0.5f, 0.2f), shadowed);
@@ -2373,7 +2373,8 @@ namespace SrdCompanion.Editor
             var left = Label("Left", timer, Vector3.zero, 0.072f, TextAlignmentOptions.Center, new Vector2(0.24f, 0.09f), font.material);
             var phase = Label("Phase", timer, new Vector3(0f, -0.062f, 0f), 0.036f, TextAlignmentOptions.Center, new Vector2(0.2f, 0.05f), font.material);
             // 取り組む項目の名前。2 行にすると、仕事をするアバターの髪に重なるので、1 行に収まらない名前は末尾を省く。
-            var todo = Label("Todo", timer, new Vector3(0.03f, -0.225f, 0f), 0.036f, TextAlignmentOptions.Top, new Vector2(0.22f, 0.12f), font.material);
+            // 円の真下に置く。右へずらすと、頭を横へ動かしたときに、地の右端がパネルの端で切れる。
+            var todo = Label("Todo", timer, new Vector3(0f, -0.225f, 0f), 0.036f, TextAlignmentOptions.Top, new Vector2(0.22f, 0.12f), font.material);
             (todo.overflowMode, todo.textWrappingMode) = (TextOverflowModes.Ellipsis, TextWrappingModes.NoWrap);
             timer.gameObject.SetActive(false);
 

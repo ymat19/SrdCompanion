@@ -312,7 +312,7 @@ namespace SrdCompanion
                 var reach = plane.GetDistanceToPoint(eye) - plane.GetDistanceToPoint(top);
                 if (room > 0f && reach > 0f) nearer = Mathf.Min(nearer, room / reach);
             }
-            clockRoot.SetPositionAndRotation(eye + (top - eye) * nearer, Quaternion.LookRotation(top - eye, upperLeft - lowerLeft));
+            clockRoot.SetPositionAndRotation(eye + (top - eye) * nearer, Quaternion.LookRotation(Vector3.Cross(lowerRight - lowerLeft, upperLeft - lowerLeft), upperLeft - lowerLeft));
             clockRoot.localScale = Vector3.one * (width * nearer);
 
             // 字幕は、箱の手前の面に置く。それより奥では、手前の物に重ねて描いたときに、奥行きと重なりの順が食い違う。
