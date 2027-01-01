@@ -11,12 +11,16 @@ namespace SrdCompanion
         // 光の筋を振る角度（度）と、1 往復の秒。
         const float SwayDegrees = 9f;
         const float SwaySeconds = 6f;
-        // 見る人の目が、移動の操作をする前の構図の中心からこの長さ（m）より前に無ければ、壁を消す。目と壁の面の距離で決めないのは、回した視点が踊る顔を追って
-        // 前後に最大 0.75 m 動き、面の近くで止めたときに、壁が点いたり消えたりするためである。
-        const float WallHideReach = 0.1f;
+        // 見る人の目が、構図の中心からこの長さより前に無ければ、壁を消す。長さは、傾ける操作を戻した目の位置（SrdViewSpaceFit.LevelEyes）で、ELF-MN1 の
+        // 実寸の m で数える。世界の寸法の固定値で決めると、ズームインか見下ろす操作で、正面から見ても長さが足りず、消した壁が戻らなかった。
+        // 目と壁の面の距離で決めないのは、回した視点が踊る顔を追って前後に最大 0.75 m 動き、面の近くで止めたときに、壁が点いたり消えたりするためである。
+        const float WallHideReach = 0.008f;
         // 消した壁は、この長さより前へ戻るまで出さない。同じ長さで出すと、境の角度で視点を止めたときに、頭の小さい揺れで壁が点滅する。
-        // ELF-MN1 用の画面では、引いた構図で頭が左右に 15 mm ずつ揺れると、目は世界の寸法で約 0.6 m 動く。
-        const float WallShowReach = 0.8f;
+        // WallHideReach との差は、頭が左右に 20 mm ずつ揺れたときの目の動き（40 mm）より大きくする。
+        const float WallShowReach = 0.0625f;
+        // 近い方の目が、壁の面からこの長さ（世界の m）より近づいたら、近づいた割合で壁を薄くし、面に着くときに消し終える。高い位置から覗き込んで
+        // 大きく見下ろすと、正面を向いたまま、目が頭の上を越えて壁の裏へ回ることがある。
+        const float WallNearFade = 0.3f;
         const float WallFadeSeconds = 0.4f;
         // 踊る間に、舞台と寝室を下げる長さ（m）。アバターは、寝室の床とラグに足の裏が沈む高さに立つ。舞台の床はラグより上に置くので、下げないと、
         // 足の裏から約 1 cm が隠れる。アバターを上げないのは、画面の中の位置が変わるためである。
@@ -122,14 +126,15 @@ namespace SrdCompanion
             foreach (var renderer in covered) renderer.forceRenderingOff = level > 0.5f;
             // 後ろへ回した視点では、壁がアバターを隠す。
             // 左右の目のうち、壁に近い方で決める。ELF-MN1 用の画面では世界の寸法で左右に約 0.8 m 離れていて、真横からは、片方の目が先に壁の裏へ回る。
+            var front = wall.transform.forward;
+            var (levelLeft, levelRight) = fit.LevelEyes;
+            wallShown = Mathf.Min(Vector3.Dot(levelLeft, front), Vector3.Dot(levelRight, front)) > (wallShown ? WallHideReach : WallShowReach);
             var (left, right) = fit.Eyes;
-            float Nearest(Vector3 from) => Mathf.Min(Vector3.Dot(left - from, wall.transform.forward), Vector3.Dot(right - from, wall.transform.forward));
-            wallShown = Nearest(fit.ViewCenter) > (wallShown ? WallHideReach : WallShowReach);
-            var distance = Nearest(wall.transform.position);
+            var distance = Mathf.Min(Vector3.Dot(left - wall.transform.position, front), Vector3.Dot(right - wall.transform.position, front));
             var faded = Mathf.MoveTowards(wallLevel, wallShown ? 1f : 0f, Time.deltaTime / WallFadeSeconds);
             // 時間だけで薄くすると、速く回したときに、消え終わる前に目が壁の裏へ回り、残った壁がアバターに重なる。面までの距離が縮んだ割合でも
             // 薄くし、面に着くときに消し終える。裏へ回ったときに一度に消すと、画面の端に残っていた壁が急に消える。
-            wallLevel = wallShown ? faded : Mathf.Min(faded, wallLevel * Mathf.Clamp01(distance / wallDistance));
+            wallLevel = wallShown ? Mathf.Min(faded, Mathf.Clamp01(distance / WallNearFade)) : Mathf.Min(faded, wallLevel * Mathf.Clamp01(distance / wallDistance));
             wallDistance = Mathf.Max(distance, 0.001f);
             wallRenderer.forceRenderingOff = wallLevel <= 0f;
             var emission = confetti.emission;
