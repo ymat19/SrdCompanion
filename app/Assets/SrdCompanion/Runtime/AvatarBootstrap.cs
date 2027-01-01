@@ -71,7 +71,7 @@ namespace SrdCompanion
         static void AddPropConstraints(Transform root, AvatarProfile profile)
         {
             var animator = root.GetComponent<Animator>();
-            // 読書の 6 つのアクティビティは同じ本のノードを使い、同じ Constraint を持つので、ノードごとに 1 つだけ付ける。
+            // 読書の 5 つのアクティビティは同じ本のノードを使い、同じ Constraint を持つので、ノードごとに 1 つだけ付ける。
             foreach (var c in profile.Sequences.SelectMany(a => a.constraints).GroupBy(c => c.path).Select(g => g.First()))
             {
                 var node = root.Find(c.path);

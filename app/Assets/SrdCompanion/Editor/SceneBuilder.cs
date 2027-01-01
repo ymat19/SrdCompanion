@@ -197,7 +197,7 @@ namespace SrdCompanion.Editor
             {
                 foreach (var root in withProp.props)
                 {
-                    // 読書の 6 つのアクティビティは、同じ本の木を使う。
+                    // 読書の 5 つのアクティビティは、同じ本の木を使う。
                     if (!placed.Add(withProp.prefab + "|" + root)) continue;
                     var prop = AddProp(settings.AvatarName, LayerMask.NameToLayer(FurnitureLayer), root, withProp.prefab, withProp.PropStartsActive, withProp.SplitsProp);
                     props.Add(prop.transform);

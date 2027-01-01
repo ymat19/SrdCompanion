@@ -349,10 +349,9 @@ unitypackage asset-store/FarlandSkiesCloudyCrown.unitypackage Assets/FarlandSkie
 unitypackage asset-store/FarlandSkiesCloudyCrown.unitypackage Assets/FarlandSkies/Skyboxes/CloudyCrown_05_Daybreak/Textures/CloudyCrown_Daybreak_Right.png
 unitypackage asset-store/FarlandSkiesCloudyCrown.unitypackage Assets/FarlandSkies/Skyboxes/CloudyCrown_05_Daybreak/Textures/CloudyCrown_Daybreak_Up.png
 # 3D箱の「読書中エモートセット【６モーション】」（BOOTH 8090468。素材リポジトリの booth/SOURCE.md。Item 86）。
-# モーション 6 本（Motion001〜006。体と本の骨を 1 本のクリップが動かす）、表情、本のプレハブ（Book_Red）と、それが参照する物。
+# 6 本のうち、立って読む Motion001 を除くモーション 5 本（Motion002〜006。体と本の骨を 1 本のクリップが動かす）、表情、本のプレハブ（Book_Red）と、それが参照する物。
 # 本の色は 7 色のマテリアルから入るたびに引くので、7 色のマテリアルとテクスチャをコピーする。ほかの色のプレハブ、VRChat のメニュー、
 # Animator Controller は使わない。
-unitypackage booth/3DHacoya_ReadingBook_Fullset.unitypackage Assets/3DHacoya/ReadingBookMotion/Motion/Motion001.anim
 unitypackage booth/3DHacoya_ReadingBook_Fullset.unitypackage Assets/3DHacoya/ReadingBookMotion/Motion/Motion002.anim
 unitypackage booth/3DHacoya_ReadingBook_Fullset.unitypackage Assets/3DHacoya/ReadingBookMotion/Motion/Motion003.anim
 unitypackage booth/3DHacoya_ReadingBook_Fullset.unitypackage Assets/3DHacoya/ReadingBookMotion/Motion/Motion004.anim

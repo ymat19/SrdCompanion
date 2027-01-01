@@ -378,7 +378,7 @@ namespace SrdCompanion
         // 昼の Deep で WakeUp を再生している。終わったら、アクティビティを終える。
         bool endAfterWake;
 
-        // activities の id から、それを含む候補を引く（読書の 6 つのポーズは、1 つの候補 read）。
+        // activities の id から、それを含む候補を引く（読書の 5 つのポーズは、1 つの候補 read）。
         AvatarProfile.Everyday Candidate(string id) => settings.everyday.FirstOrDefault(e => e.Includes(id));
 
         // ふだんの抽選。直前と同じアクティビティを除いた候補から、重みに比例した確率で 1 つを引き、長さを引く。

@@ -152,43 +152,6 @@
       }
     },
     {
-      "id": "read_stand",
-      "posture": "stand",
-      "loop": "Assets/3DHacoya/ReadingBookMotion/Motion/Motion001.anim",
-      "loopFacial": "Assets/3DHacoya/ReadingBookMotion/Motion/Face_Reading.anim",
-      "prefab": "Assets/3DHacoya/ReadingBookMotion/Book_Red.prefab",
-      "props": ["ReadingBook"],
-      "splitProp": "ReadingBook",
-      "splitRoot": "Book_AdjustPosition/Book",
-      "materialSets": [
-        {
-          "renderer": "ReadingBook/Book_AdjustPosition/Book/Book",
-          "materials": ["Assets/SrdCompanion/Room/Props/BookCover/BookCover_Navy.mat", "Assets/SrdCompanion/Room/Props/BookCover/BookCover_Slate.mat", "Assets/SrdCompanion/Room/Props/BookCover/BookCover_Cream.mat", "Assets/SrdCompanion/Room/Props/BookCover/BookCover_Rust.mat", "Assets/SrdCompanion/Room/Props/BookCover/BookCover_Sage.mat", "Assets/SrdCompanion/Room/Props/BookCover/BookCover_Tan.mat", "Assets/SrdCompanion/Room/Props/BookCover/BookCover_Gray.mat"]
-        }
-      ],
-      "releaseLookAt": true,
-      "constraints": [
-        {
-          "path": "ReadingBook",
-          "bone": "LeftHand",
-          "positionOffset": { "x": 0, "y": 0, "z": 0 },
-          "rotationOffset": { "x": 270, "y": 90, "z": 0 },
-          "active": true,
-          "source": "Book_Red.prefab の根（3D箱の読書中エモートセットの Modular Avatar の MA Bone Proxy。boneReference 17 は HumanBodyBones.LeftHand、attachmentMode は AsChildAtRoot で、根の位置と向きを骨に合わせる）。位置は 0。向きは、IMERIS.fbx の Hand_L の束縛姿勢の向き (-0.5, 0.5, 0.5, 0.5) の eulerAngles（IMERIS_ver1.05.zip）で、VRM の LeftHand は束縛姿勢で向きが単位なので、B × 単位にした。Book_AdjustPosition の位置と向きは、プレハブのまま（Hand_L の軸で書かれている）"
-        }
-      ],
-      "transitions": {
-        "enter": 0.25,
-        "introExitTime": 1.0,
-        "introToLoop": 0.25,
-        "loopToOutro": 0.25,
-        "outroExitTime": 0,
-        "outroBlendOut": 0.25,
-        "outroToNextIntro": 0.25
-      }
-    }
-,
-    {
       "id": "read_sit",
       "posture": "sit_bed",
       "loop": "Assets/3DHacoya/ReadingBookMotion/Motion/Motion002.anim",
@@ -641,7 +604,7 @@
     { "id": "work", "dayWeight": 2, "nightWeight": 0, "minMinutes": 12.5, "maxMinutes": 37.5 },
     { "id": "drink", "dayWeight": 1, "nightWeight": 1, "minMinutes": 2.5, "maxMinutes": 7.5 },
     { "id": "sleep", "dayWeight": 0.3, "nightWeight": 8, "minMinutes": 15, "maxMinutes": 30, "nightMinMinutes": 60, "nightMaxMinutes": 120, "finishOnWake": true },
-    { "id": "read", "ids": ["read_stand", "read_sit", "read_cross", "read_swing", "read_seiza", "read_knees"], "dayWeight": 2, "nightWeight": 1, "minMinutes": 10, "maxMinutes": 25 },
+    { "id": "read", "ids": ["read_sit", "read_cross", "read_swing", "read_seiza", "read_knees"], "dayWeight": 2, "nightWeight": 1, "minMinutes": 10, "maxMinutes": 25 },
     { "id": "snack", "dayWeight": 1, "nightWeight": 0.3, "minMinutes": 2.5, "maxMinutes": 7.5 },
     { "id": "game", "dayWeight": 1, "nightWeight": 2, "minMinutes": 10, "maxMinutes": 20 },
     { "id": "kitchen", "ids": ["kitchen_coffee", "kitchen_drink", "kitchen_sweep", "kitchen_window"], "inOrder": true, "dayWeight": 1, "nightWeight": 0.3, "minMinutes": 3.5, "maxMinutes": 6 }
