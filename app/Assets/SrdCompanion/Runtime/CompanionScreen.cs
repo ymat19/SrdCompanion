@@ -1497,7 +1497,8 @@ namespace SrdCompanion
             ShowInTray(list).dismissed += (_, _) => Bust.Save();
         }
 
-        // 名前とスライダーの行。音楽と環境音の、環境音の行（OpenAmbience。Chill with You の「環境」）と同じレイアウトにする。
+        // 名前とスライダーの行。音楽と環境音の、環境音の行（OpenAmbience。Chill with You の「環境」）と同じ、名前が左、スライダーが右のレイアウトにする。
+        // 環境音の行と違って、左にアイコンのボタンが無いので、名前の左の余白を無くし、区切り線とスイッチのある左端にそろえる。
         VisualElement BustRow()
         {
             var row = new VisualElement();
@@ -1505,6 +1506,7 @@ namespace SrdCompanion
             row.style.minHeight = 40;
             var name = new Text("胸の大きさ") { size = TextSize.M };
             name.AddToClassList("companion-sound__name");
+            name.style.marginLeft = 0;
             var slider = new SliderFloat { lowValue = Percent(Bust.Min), highValue = Percent(Bust.Max), track = TrackDisplayType.On };
             slider.AddToClassList("companion-sound__slider");
             // 元の大きさ（100%）にちょうど戻せるよう、値を刻む。倍率のまま刻むと、float の誤差で、SliderFloat が最後の刻みを落とす。

@@ -1,0 +1,170 @@
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Linq;
+using UnityEngine;
+using Debug = UnityEngine.Debug;
+
+namespace SrdCompanion
+{
+    // 胸の大きさを変えている間、ルームウェアのインナーに隠れた胸の肌を、内側へ引っ込める。引っ込めないと、胸が揺れたときに肌が布の前に出る
+    // （listen の身振りの 0.8 倍と、踊る間の 1.15 倍で出た）。服に隠れる肌を引っ込めるブレンドシェイプは、VRChat 用のアバターで使われる方法だが、
+    // IMERIS_outfits.vrm の Imeris_body には、胸のものが無い。Unity と UniVRM にも、作る機能は無い。
+    sealed class BustSkin
+    {
+        const string Shape = "SrdCompanion.BustSkin";
+        // 引っ込める深さ（m）。0.02 では、listen の身振りの 0.9 倍で、胸の間の肌が残る。
+        const float Depth = 0.03f;
+        // 服から出ている肌から、この距離（m）をかけて深くする。短くすると、胸元と布の間にすき間が見える。
+        const float Fade = 0.045f;
+        // 引っ込める範囲（m）。背の高さと、中心からの幅。下と横の端は、段が付かないよう、Blend と Side の幅をかけて 0 にする。
+        const float Bottom = 0.9f, Top = 1.24f, Blend = 0.03f, SideFrom = 0.1f, SideTo = 0.14f, Reach = 0.2f;
+        // 肌が布に隠れているかを調べる距離（m）。Skin は法線の向き、Front は正面の向き。胸の間では、布が肌から離れて張るので、正面の向きにも調べる。
+        const float Inside = 0.003f, Skin = 0.025f, Front = 0.12f;
+        // この倍率だけ 1 から離れたときに、引っ込め終える。1 では、いままでの見た目を変えない。
+        const float FullAt = 0.05f;
+
+        readonly GameObject avatar;
+        readonly AvatarProfile.Bust bust;
+        SkinnedMeshRenderer body;
+        SkinnedMeshRenderer[] cloths;
+        int shape = -1;
+        float amount, applied;
+
+        public BustSkin(GameObject avatar, AvatarProfile.Bust bust) => (this.avatar, this.bust) = (avatar, bust);
+
+        // size は、胸の骨の倍率。
+        public void Apply(float size)
+        {
+            amount = 100f * Mathf.Clamp01(Mathf.Abs(size - 1f) / FullAt);
+            // 起動を延ばさないよう、形は、初めて大きさを変えるときに求める。
+            if (amount > 0f && cloths == null) Build();
+            Update();
+        }
+
+        // 着替えは、服のメッシュの表示を切り替えるだけなので、毎フレーム、インナーが見えているかを調べる。
+        public void Update()
+        {
+            if (shape < 0) return;
+            var worn = false;
+            foreach (var cloth in cloths) worn |= cloth.enabled && cloth.gameObject.activeInHierarchy;
+            var next = worn ? amount : 0f;
+            if (next == applied) return;
+            applied = next;
+            body.SetBlendShapeWeight(shape, next);
+        }
+
+        void Build()
+        {
+            var watch = Stopwatch.StartNew();
+            var renderers = avatar.GetComponentsInChildren<SkinnedMeshRenderer>(true);
+            cloths = renderers.Where(r => bust.cloths.Contains(r.name)).ToArray();
+            body = renderers.FirstOrDefault(r => r.name == bust.body);
+            // 色違いのインナーは、同じ形のメッシュである。
+            var morph = cloths.Length > 0 ? cloths[0].sharedMesh.GetBlendShapeIndex(bust.clothMorph) : -1;
+            if (body == null || morph < 0)
+            {
+                Debug.LogWarning($"[BustSkin] メッシュ {bust.body} か、{string.Join("、", bust.cloths)} のブレンドシェイプ {bust.clothMorph} が見つからない");
+                return;
+            }
+            var mesh = body.sharedMesh;
+            shape = mesh.GetBlendShapeIndex(Shape);
+            if (shape < 0)
+            {
+                // メッシュを付け直して、足したブレンドシェイプを SkinnedMeshRenderer に反映する。表情の値は、付け直したあとに戻す。
+                var weights = Enumerable.Range(0, mesh.blendShapeCount).Select(body.GetBlendShapeWeight).ToArray();
+                mesh.AddBlendShapeFrame(Shape, 100f, Deltas(mesh, new Cloth(cloths[0].sharedMesh, morph)), null, null);
+                body.sharedMesh = mesh;
+                for (var i = 0; i < weights.Length; i++) body.SetBlendShapeWeight(i, weights[i]);
+                shape = mesh.GetBlendShapeIndex(Shape);
+            }
+            Debug.Log($"[BustSkin] インナーに隠れた肌を引っ込める形を求めた（{watch.ElapsedMilliseconds} ms）");
+        }
+
+        static Vector3[] Deltas(Mesh mesh, Cloth cloth)
+        {
+            var (vertices, normals) = (mesh.vertices, mesh.normals);
+            var deltas = new Vector3[vertices.Length];
+            var covered = new List<int>();
+            var open = new List<Vector3>();
+            for (var i = 0; i < vertices.Length; i++)
+            {
+                var (v, n) = (vertices[i], normals[i]);
+                if (v.y < Bottom || v.y > Top || Mathf.Abs(v.x) > Reach) continue;
+                if (cloth.Hit(v - n * Inside, n, Inside + Skin) || cloth.Hit(v, Vector3.forward, Front)) covered.Add(i);
+                else open.Add(v);
+            }
+            foreach (var i in covered)
+            {
+                var v = vertices[i];
+                var nearest = Fade * Fade;
+                foreach (var p in open) nearest = Mathf.Min(nearest, (p - v).sqrMagnitude);
+                var share = JacketWeights.Ramp(0f, Fade, Mathf.Sqrt(nearest)) * JacketWeights.Ramp(Bottom, Bottom + Blend, v.y)
+                    * (1f - JacketWeights.Ramp(SideFrom, SideTo, Mathf.Abs(v.x)));
+                deltas[i] = normals[i] * (-Depth * share);
+            }
+            return deltas;
+        }
+
+        // インナーの面。正面から見た升目（1 辺 Cell）ごとに分けておき、線分の通る升目の面だけを調べる。
+        sealed class Cloth
+        {
+            const float Cell = 0.01f;
+
+            readonly Dictionary<(int x, int y), List<int>> cells = new();
+            readonly Vector3[] vertices;
+            readonly int[] triangles;
+
+            public Cloth(Mesh mesh, int morph)
+            {
+                (vertices, triangles) = (mesh.vertices, mesh.triangles);
+                var deltas = new Vector3[vertices.Length];
+                mesh.GetBlendShapeFrameVertices(morph, mesh.GetBlendShapeFrameCount(morph) - 1, deltas, null, null);
+                for (var i = 0; i < vertices.Length; i++) vertices[i] += deltas[i];
+                for (var t = 0; t < triangles.Length; t += 3)
+                {
+                    var (a, b, c) = (vertices[triangles[t]], vertices[triangles[t + 1]], vertices[triangles[t + 2]]);
+                    var (min, max) = (Vector3.Min(a, Vector3.Min(b, c)), Vector3.Max(a, Vector3.Max(b, c)));
+                    for (var x = At(min.x); x <= At(max.x); x++)
+                        for (var y = At(min.y); y <= At(max.y); y++)
+                        {
+                            if (!cells.TryGetValue((x, y), out var list)) cells[(x, y)] = list = new List<int>();
+                            list.Add(t);
+                        }
+                }
+            }
+
+            static int At(float value) => Mathf.FloorToInt(value / Cell);
+
+            public bool Hit(Vector3 origin, Vector3 direction, float length)
+            {
+                var end = origin + direction * length;
+                var (min, max) = (Vector3.Min(origin, end), Vector3.Max(origin, end));
+                for (var x = At(min.x); x <= At(max.x); x++)
+                    for (var y = At(min.y); y <= At(max.y); y++)
+                    {
+                        if (!cells.TryGetValue((x, y), out var list)) continue;
+                        foreach (var t in list)
+                            if (Hit(origin, direction, length, vertices[triangles[t]], vertices[triangles[t + 1]], vertices[triangles[t + 2]])) return true;
+                    }
+                return false;
+            }
+
+            // 線分と三角形の交差（Möller と Trumbore の方法）。表と裏を区別しない。
+            static bool Hit(Vector3 origin, Vector3 direction, float length, Vector3 a, Vector3 b, Vector3 c)
+            {
+                var (ab, ac) = (b - a, c - a);
+                var p = Vector3.Cross(direction, ac);
+                var det = Vector3.Dot(ab, p);
+                if (det == 0f) return false;
+                var s = origin - a;
+                var u = Vector3.Dot(s, p) / det;
+                if (u < 0f || u > 1f) return false;
+                var q = Vector3.Cross(s, ab);
+                var v = Vector3.Dot(direction, q) / det;
+                if (v < 0f || u + v > 1f) return false;
+                var distance = Vector3.Dot(ac, q) / det;
+                return distance >= 0f && distance <= length;
+            }
+        }
+    }
+}

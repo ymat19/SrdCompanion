@@ -19,6 +19,7 @@ namespace SrdCompanion
 
         Transform[] bones = System.Array.Empty<Transform>();
         BustWeights weights;
+        BustSkin skin;
         VRMSpringBone[] springs = System.Array.Empty<VRMSpringBone>();
 
         // 保存と Refit を済ませた値。
@@ -36,6 +37,7 @@ namespace SrdCompanion
             if (bones.Length == 0) return;
             (Min, Max) = (bust.min, bust.max);
             weights = new BustWeights(avatar, bust);
+            skin = new BustSkin(avatar, bust);
             springs = avatar.GetComponentsInChildren<VRMSpringBone>(true).Where(s => s.RootBones.Any(bones.Contains)).ToArray();
             Set(PlayerPrefs.GetFloat(PrefsKey, 1f));
             if (Value != 1f) Refit();
@@ -49,7 +51,10 @@ namespace SrdCompanion
             Value = Mathf.Clamp(Mathf.Round(value * 100f) / 100f, Min, Max);
             foreach (var bone in bones) bone.localScale = Vector3.one * Value;
             weights?.Apply(Value);
+            skin?.Apply(Value);
         }
+
+        void LateUpdate() => skin?.Update();
 
         // 揺れ骨の長さと、踊る間に手を外へ出す体の表面を、いまの大きさに合わせる。VRMSpringBone は長さを Setup のときだけ計算するので、呼び直さないと、
         // 腕との当たり判定が見た目の位置からずれる。

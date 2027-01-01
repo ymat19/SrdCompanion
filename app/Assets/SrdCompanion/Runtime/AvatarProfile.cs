@@ -518,7 +518,7 @@ namespace SrdCompanion
             public float max = 1f;
             // 両端の値の理由。読む人のためだけの欄で、コードは使わない。
             public string reason;
-            // 肌のメッシュと、小さくするときに胸の骨の重みを肌に合わせる服（BustWeights）。clothMorph は、その服を着ている間 100 にするブレンドシェイプ。
+            // 肌のメッシュと、小さくするときに胸の骨の重みを肌に合わせ（BustWeights）、着ている間は下の肌を引っ込める（BustSkin）服。clothMorph は、その服を着ている間 100 にするブレンドシェイプ。
             public string body;
             public string[] cloths = Array.Empty<string>();
             public string clothMorph;
