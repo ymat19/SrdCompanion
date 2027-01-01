@@ -103,14 +103,24 @@ def already_said(body: bytes) -> str:
     if CONTINUE not in body:
         return ""
     said = []
-    for message in reversed(json.loads(body)["messages"]):
-        content = message["content"]
+    messages = json.loads(body)["messages"]
+    # 続きを待つ間に利用者が割り込むと、続きを頼む文と新しい発言が 1 つのメッセージになるので、最後の文だけを見る。
+    asked = next(m["content"] for m in reversed(messages) if m["role"] == "user")
+    if CONTINUE.decode() not in (asked if isinstance(asked, str) else asked[-1].get("text", "")):
+        return ""
+    for message in reversed(messages):
+        content = message["content"] or ""
         text = content if isinstance(content, str) else "".join(block.get("text", "") for block in content)
         if message["role"] == "assistant":
             said.append(text)
         elif message["role"] == "user" and CONTINUE.decode() not in text:
             break  # この返答を頼んだ発言。続きを頼む要求でなければ、ここまでに assistant の文は無い。
     return bare("".join(reversed(said)))
+
+
+def repeats(text: str, said: str) -> bool:
+    """text が、said の中のどれかの文の始めからと同じか。"""
+    return any(said[start:].lstrip().startswith(text) for start in (0, *(end.end() for end in SENTENCE_END.finditer(said))))
 
 
 async def events(response: httpx.Response, said: str = ""):
@@ -143,7 +153,9 @@ async def events(response: httpx.Response, said: str = ""):
                     waiting, last = waiting + data["delta"]["text"], data
                     while end := ready(waiting):
                         text, waiting = waiting[:end], waiting[end:]
-                        if bare(text) and bare(text) in said:
+                        if said and not text.strip():
+                            continue
+                        if bare(text) and said and repeats(bare(text), said):
                             repeated = text
                             continue
                         said = repeated = ""
@@ -179,7 +191,7 @@ async def events(response: httpx.Response, said: str = ""):
             raise httpx.RemoteProtocolError("the response keeps breaking")
         logger.warning("claude: the response broke in the middle of the text (%s); Claude Code continues it", broken or "ended early")
         yield f"event: content_block_stop\ndata: {json.dumps({'type': 'content_block_stop', 'index': speaking})}\n\n".encode()
-    elif waiting:
+    elif waiting or repeated:
         # まだ何も渡していないので、上と同じく接続ごと切り、始めから送り直させる。
         raise httpx.RemoteProtocolError("the response ended early")
     elif held:
