@@ -805,7 +805,7 @@ sentry_setup.py は、sentry_sdk.init に keep_alive=True を渡している（I
 
 ### Aniwaffle の呼び方の比較
 
-Aniwaffle には、全文を送信して音声を一括で受信するエンドポイントが 2 つある（OpenAI 互換の `/v1/audio/speech` と、独自の `/v1/tts`）。このほかに、文を送信しながら音声のチャンクを順に受信する、WebSocket のエンドポイント `/v1/tts/stream` がある。`/v1/tts` は、`"realtime": true` を指定すると、処理の優先度を上げられる（料金は、測定した 2026-12-13 の時点では 1.2 倍。2027-01-01 に読んだ Aniwaffle の文書では、通常の生成と同じ。下の「realtime の料金と採否」）。WebSocket は、常に realtime として扱われる。現在使っている OpenAI 互換のエンドポイントを含む 4 通りを、api と同じイメージの中から呼び出して比較した。条件は、日本リージョン、Nagi、Waffle Mono、48 kHz の 16 bit モノラルにそろえた。
+Aniwaffle には、全文を送信して音声を一括で受信するエンドポイントが 2 つある（OpenAI 互換の `/v1/audio/speech` と、独自の `/v1/tts`）。このほかに、文を送信しながら音声のチャンクを順に受信する、WebSocket のエンドポイント `/v1/tts/stream` がある。`/v1/tts` は、`"realtime": true` を指定すると、処理の優先度を上げられる（料金は、測定した 2026-12-13 の時点では 1.2 倍。2027-01-01 に読んだ Aniwaffle の文書では、通常の生成と同じ。下の「realtime の料金と採否」）。WebSocket は、測定した時点の Aniwaffle の文書では、常に realtime として扱われた（2027-01-01 の文書では、start の realtime で指定し、既定値は false である）。現在使っている OpenAI 互換のエンドポイントを含む 4 通りを、api と同じイメージの中から呼び出して比較した。条件は、日本リージョン、Nagi、Waffle Mono、48 kHz の 16 bit モノラルにそろえた。
 
 一括の 3 通りは、AIAvatarKit の音声合成クラスから呼び出した。`/v1/audio/speech` は、api と同じ OpenAISpeechSynthesizer で呼び出した。独自の `/v1/tts` は、`create_instant_synthesizer` でラップし、返ってくる PCM に `AudioConverter.pcm_to_wave` で WAV ヘッダーを付けた。3 通りとも、同じサイズの WAV が返った。接続を確立する最初の 1 回は結果から除外し、10 回とも、毎回順番を入れ替えて交互に呼び出した。WebSocket は、Python の websockets で直接接続し、毎回新しい接続で start、text、stop を送信した。WebSocket の「再生を始められるまで」は、start を送信してから、最初のチャンクを受信するまでの時間である。接続にかかる時間（下の表では、別の行に示す）は、あらかじめ接続しておけば、応答時間から除外できる。
 
@@ -835,10 +835,10 @@ WebSocket では、最初のチャンクを、文の長さによらず 0.4〜0.6
 | 項目 | Aniwaffle の文書の記載 |
 |---|---|
 | 料金 | 「リアルタイム生成の料金は通常の生成と同じです」（[API リファレンス](https://aniwaffle.com/docs/ja/api-reference#billing)）。WebSocket も同じ |
-| 効果 | 「Request realtime priority on any Waffle model at the standard rate.」（[openapi.json](https://aniwaffle.com/openapi.json) の realtime の説明） |
+| 優先度と料金 | 「Request realtime priority on any Waffle model at the standard rate.」（[openapi.json](https://aniwaffle.com/openapi.json) の realtime の説明） |
 | 指定できるエンドポイント | `/v1/tts`、`/v1/tts/jobs`、WebSocket の start。OpenAI 互換の `/v1/audio/speech` の要求には、realtime の項目が無い |
 
-料金の差は、realtime を使わない理由にならなくなった。それでも、OpenAI 互換の `/v1/audio/speech` を使い続ける。realtime を使うには、`/v1/tts` を呼ぶ音声合成クラスを自前で実装する必要があり、上の測定では、realtime を指定しても OpenAI 互換より速くならなかったためである。Aniwaffle が混雑している時間帯の効果は、測定していない。
+料金の差は、realtime を使わない理由にならなくなった。それでも、OpenAI 互換の `/v1/audio/speech` を使い続ける。上の測定では、realtime を指定しても OpenAI 互換より速くならなかったためである。`/v1/tts` は、AIAvatarKit の `create_instant_synthesizer` で呼び出せるが、切り替えるには、AniwaffleSpeechSynthesizer が行う感情タグの付与と、2xx 以外の応答を例外にする処理を、`/v1/tts` の呼び出しにも実装する必要がある。Aniwaffle が混雑している時間帯の効果は、測定していない。
 
 ## ローカルで確認する手順
 
