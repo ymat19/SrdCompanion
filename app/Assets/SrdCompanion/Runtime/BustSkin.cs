@@ -6,7 +6,7 @@ using Debug = UnityEngine.Debug;
 
 namespace SrdCompanion
 {
-    // 胸の大きさを変えている間、ルームウェアのインナーに隠れた胸の肌を、内側へ引っ込める。引っ込めないと、胸が揺れたときに肌が布の前に出る
+    // 胸の大きさを変えている間、ルームウェアのインナーに隠れた、胸とその周りの肌を、内側へ引っ込める。引っ込めないと、胸が揺れたときに肌が布の前に出る
     // （listen の身振りの 0.8 倍と、踊る間の 1.15 倍で出た）。服に隠れる肌を引っ込めるブレンドシェイプは、VRChat 用のアバターで使われる方法だが、
     // IMERIS_outfits.vrm の Imeris_body には、胸のものが無い。Unity と UniVRM にも、作る機能は無い。
     sealed class BustSkin
@@ -16,9 +16,10 @@ namespace SrdCompanion
         const float Depth = 0.03f;
         // 服から出ている肌から、この距離（m）をかけて深くする。短くすると、胸元と布の間にすき間が見える。
         const float Fade = 0.045f;
-        // 引っ込める範囲（m）。背の高さと、中心からの幅。下と横の端は、段が付かないよう、Blend と Side の幅をかけて 0 にする。
+        // 引っ込める範囲（m）。背の高さと、中心からの幅。端は、段が付かないよう、Blend と Side の幅をかけて 0 にする。
         const float Bottom = 0.9f, Top = 1.24f, Blend = 0.03f, SideFrom = 0.1f, SideTo = 0.14f, Reach = 0.2f;
-        // 肌が布に隠れているかを調べる距離（m）。Skin は法線の向き、Front は正面の向き。胸の間では、布が肌から離れて張るので、正面の向きにも調べる。
+        // 肌が布に隠れているかを調べる距離（m）。Skin は法線の向き、Front は正面の向き。胸の間では、布が肌から離れて張るので、
+        // 前を向いた肌は、正面の向きにも調べる。背中の肌を正面の向きに調べると、体を突き抜けて胸の布に当たる。
         const float Inside = 0.003f, Skin = 0.025f, Front = 0.12f;
         // この倍率だけ 1 から離れたときに、引っ込め終える。1 では、いままでの見た目を変えない。
         const float FullAt = 0.05f;
@@ -72,7 +73,10 @@ namespace SrdCompanion
             {
                 // メッシュを付け直して、足したブレンドシェイプを SkinnedMeshRenderer に反映する。表情の値は、付け直したあとに戻す。
                 var weights = Enumerable.Range(0, mesh.blendShapeCount).Select(body.GetBlendShapeWeight).ToArray();
-                mesh.AddBlendShapeFrame(Shape, 100f, Deltas(mesh, new Cloth(cloths[0].sharedMesh, morph)), null, null);
+                // へそ出しと、肩紐のずれのブレンドシェイプは、布を動かして肌を出す。どれを当てても布に隠れる肌だけを引っ込める。
+                var cloth = cloths[0].sharedMesh;
+                var worn = Enumerable.Range(0, cloth.blendShapeCount).Select(i => new Cloth(cloth, morph, i)).ToArray();
+                mesh.AddBlendShapeFrame(Shape, 100f, Deltas(mesh, worn), null, null);
                 body.sharedMesh = mesh;
                 for (var i = 0; i < weights.Length; i++) body.SetBlendShapeWeight(i, weights[i]);
                 shape = mesh.GetBlendShapeIndex(Shape);
@@ -80,7 +84,7 @@ namespace SrdCompanion
             Debug.Log($"[BustSkin] インナーに隠れた肌を引っ込める形を求めた（{watch.ElapsedMilliseconds} ms）");
         }
 
-        static Vector3[] Deltas(Mesh mesh, Cloth cloth)
+        static Vector3[] Deltas(Mesh mesh, Cloth[] worn)
         {
             var (vertices, normals) = (mesh.vertices, mesh.normals);
             var deltas = new Vector3[vertices.Length];
@@ -90,7 +94,7 @@ namespace SrdCompanion
             {
                 var (v, n) = (vertices[i], normals[i]);
                 if (v.y < Bottom || v.y > Top || Mathf.Abs(v.x) > Reach) continue;
-                if (cloth.Hit(v - n * Inside, n, Inside + Skin) || cloth.Hit(v, Vector3.forward, Front)) covered.Add(i);
+                if (worn.All(c => c.Hit(v - n * Inside, n, Inside + Skin) || (n.z > 0f && c.Hit(v, Vector3.forward, Front)))) covered.Add(i);
                 else open.Add(v);
             }
             foreach (var i in covered)
@@ -99,6 +103,7 @@ namespace SrdCompanion
                 var nearest = Fade * Fade;
                 foreach (var p in open) nearest = Mathf.Min(nearest, (p - v).sqrMagnitude);
                 var share = JacketWeights.Ramp(0f, Fade, Mathf.Sqrt(nearest)) * JacketWeights.Ramp(Bottom, Bottom + Blend, v.y)
+                    * (1f - JacketWeights.Ramp(Top - Blend, Top, v.y))
                     * (1f - JacketWeights.Ramp(SideFrom, SideTo, Mathf.Abs(v.x)));
                 deltas[i] = normals[i] * (-Depth * share);
             }
@@ -114,12 +119,16 @@ namespace SrdCompanion
             readonly Vector3[] vertices;
             readonly int[] triangles;
 
-            public Cloth(Mesh mesh, int morph)
+            // morph は、着ている間いつも当てるブレンドシェイプ。other は、足して当てるもの（morph と同じなら、morph だけ）。
+            public Cloth(Mesh mesh, int morph, int other)
             {
                 (vertices, triangles) = (mesh.vertices, mesh.triangles);
                 var deltas = new Vector3[vertices.Length];
-                mesh.GetBlendShapeFrameVertices(morph, mesh.GetBlendShapeFrameCount(morph) - 1, deltas, null, null);
-                for (var i = 0; i < vertices.Length; i++) vertices[i] += deltas[i];
+                foreach (var shape in new[] { morph, other }.Distinct())
+                {
+                    mesh.GetBlendShapeFrameVertices(shape, mesh.GetBlendShapeFrameCount(shape) - 1, deltas, null, null);
+                    for (var i = 0; i < vertices.Length; i++) vertices[i] += deltas[i];
+                }
                 for (var t = 0; t < triangles.Length; t += 3)
                 {
                     var (a, b, c) = (vertices[triangles[t]], vertices[triangles[t + 1]], vertices[triangles[t + 2]]);
