@@ -101,6 +101,8 @@ namespace SrdCompanion
         public event System.Action<AvatarProfile.Outfit> OutfitWorn;
         // 着ている服のスイッチ（OutfitToggles が、AvatarReady で自分を入れる）。
         public OutfitToggles Toggles { get; set; }
+        // 胸の大きさ（BustSize が、AvatarReady で自分を入れる）。
+        public BustSize Bust { get; set; }
 
         public CompanionState State { get; } = new();
 
@@ -1483,7 +1485,34 @@ namespace SrdCompanion
             list.Add(group);
             list.Add(switches);
             RebuildSwitches();
+            if (Bust != null)
+            {
+                list.Add(new Divider());
+                list.Add(BustRow());
+            }
             ShowInTray(list);
+        }
+
+        // 名前とスライダーの行。音楽と環境音の、環境音の行（OpenAmbience。Chill with You の「環境」）と同じ並べ方にする。
+        VisualElement BustRow()
+        {
+            var row = new VisualElement();
+            row.AddToClassList("companion-sound");
+            row.style.minHeight = 40;
+            var name = new Text("胸の大きさ") { size = TextSize.M };
+            name.AddToClassList("companion-sound__name");
+            var slider = new SliderFloat { lowValue = Bust.Min, highValue = Bust.Max, track = TrackDisplayType.On };
+            slider.AddToClassList("companion-sound__slider");
+            slider.SetValueWithoutNotify(Bust.Value);
+            slider.RegisterValueChangingCallback(e => Bust.Set(e.newValue));
+            slider.RegisterValueChangedCallback(e =>
+            {
+                Bust.Set(e.newValue);
+                Bust.Save();
+            });
+            row.Add(name);
+            row.Add(slider);
+            return row;
         }
 
         // 音楽と環境音。上に、Spirit City の画面の下のプレーヤー（曲名と作者、前へ、再生と一時停止、次へ、音量）、下に、Chill with You の

@@ -802,6 +802,15 @@
     "hemBone": "Skirt_"
   },
   "danceSoftBones": ["Breast_L", "Breast_R", "Butt_L", "Butt_R"],
+  "bust": {
+    "bones": ["Breast_L", "Breast_R"],
+    "min": 0.6,
+    "max": 1.3,
+    "reason": "この範囲では、3 種類の服とも、立ち姿で肌が服の外に出ない。0.5 では、ルームウェアの胸元の縁に肌の小片が出る。",
+    "body": "Imeris_body",
+    "cloths": ["innna", "innna_white", "innna_black"],
+    "clothMorph": "innna_.big"
+  },
   "hiddenNodes": [
     {
       "name": "Imeris_demon",
