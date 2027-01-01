@@ -9,9 +9,9 @@ namespace SrdCompanion
     // FrameTimingManager で読む。
     // fps だけにしないのは、iOS の上限の 30 fps に届いている間は、負荷が増えても値が変わらないため。
     // 踊っている間は、アクティビティが stand のままなので、AvatarDance を見て、別の区間として dance の名前で出す。
-    // 端末の熱の状態と使えるメモリは、区間の終わりの値を出す。区間の始まりの値は、前の区間の行で分かる。Unity の Adaptive Performance の
-    // Apple のプロバイダー（com.unity.adaptiveperformance.apple）も thermalState を読むが、マニュアルに、使えるメモリを読む機能の
-    // 記載が無いため、Apple の API を SrdDeviceLoad.mm で読む。
+    // 端末の熱の状態と使えるメモリは、区間の始まりと終わりの値を出す。Unity の Adaptive Performance の
+    // Apple のプロバイダー（com.unity.adaptiveperformance.apple）も thermalState を読むが、同じパッケージの 6.0 のマニュアルの
+    // 目次と Requirements のページには、使えるメモリを読む機能の記載が無い。そのため、Apple の API を SrdDeviceLoad.mm で読む。
     public sealed class FrameRateLog : MonoBehaviour
     {
         // sleep は 1 時間以上続くので、終わりを待たずに出す。
@@ -42,7 +42,7 @@ namespace SrdCompanion
 
         readonly FrameTiming[] timings = new FrameTiming[1];
         Load plain, flattened;
-        string current;
+        string current, started;
         bool onElf, resumed;
 
         void Update()
@@ -58,6 +58,7 @@ namespace SrdCompanion
             if (current == null) resumed = true;
             if (current == null || !Application.isFocused || resumed && step > MaxFrameSeconds) return;
             resumed = false;
+            if (plain.frames + flattened.frames == 0) started = DeviceLoad();
             Add(ref fit.FrontViews.Showing ? ref flattened : ref plain, step);
         }
 
@@ -82,7 +83,7 @@ namespace SrdCompanion
         void Report()
         {
             if (plain.seconds + flattened.seconds >= MinSeconds)
-                Debug.Log($"[Frame] {current} {(onElf ? "ELF-MN1" : "端末の画面")} 平らに描かない間: {plain} / 平らに描く間: {flattened} / {DeviceLoad()}");
+                Debug.Log($"[Frame] {current} {(onElf ? "ELF-MN1" : "端末の画面")} 平らに描かない間: {plain} / 平らに描く間: {flattened} / 始まり: {started} / 終わり: {DeviceLoad()}");
             (plain, flattened) = (default, default);
         }
 
