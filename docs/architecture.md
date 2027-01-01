@@ -370,7 +370,7 @@ SrdEcho の出力を使う基準（15 dB）は、AEC3 では、雑音を引い�
 
 - 比べる値は 2 つである。1 つ目は、オーナーの発話（本文用の確定の range）の区間で、声を検出した割合である。2 つ目は、返答の声だけが鳴っている間に、声と判断した回数（誤検出）である。どちらも、ふだんの使用のログで数える。
 
-**音の判定のログ（Item 58）**: SpeechTranscriber も VAD も反応しない区間の音が、取りこぼした声か、声ではない音かを、ログで判断するために出力する。区切り、送信、表示は変えない。判定のしきい値はアプリに置かず、ログを集計する側で判断する。実装は SrdSound.swift にある。
+**音の判定のログ（Item 58）**: SpeechTranscriber も VAD も反応しない区間の音が、取りこぼした声か、声ではない音かを、ログで判断するために出力する。区切り、送信、表示は変えない。声かどうかは、ログを集計する側で判断する。アプリにある 0.1 は、行をまとめるかどうかと、DeviceHealth の集計だけに使う。実装は SrdSound.swift にある。
 
 - SrdSpeech.swift の feed は、聞き取り中（listening が true）の変換後の音声を SrdSound に渡す。ミュート中と試し聞き中は渡さない。返答の再生中も渡し、その音声にかかる結果（timeRange が返答の再生中の音声と重なる結果）には「返答の再生と重なる」を付けて出力する（Item 36。下の「返答を再生している間に割り込む条件の候補」）。返答の終わりで SNAudioStreamAnalyzer を作り直すと、窓がたまり直すまで、返答の直後の発話が判定されないためである。
 - SrdSound は、変換後の音声を、AVAudioConverter の `convert(to:from:)` で `AVAudioFormat(standardFormatWithSampleRate: 16000, channels: 1)`（Float32）に変換する。変換は、タップのコールバックが戻る前に、新しく確保したバッファーに書き込む。変換後の音声は、入力の format が変換先と同じとき、タップのバッファーそのもの（AnalyzerTimeline.convert）なので、解析キューには渡さない。入力と出力の format が同じでも、変換を省かない。SNAudioStreamAnalyzer は、常にこの format で作る。Int16 のままで渡さないのは、SNAudioStreamAnalyzer が Int16 を受け付けるかが文書に無く、format の不一致は Swift で受けられない NSException になりうるためである。
@@ -384,7 +384,7 @@ SrdEcho の出力を使う基準（15 dB）は、AEC3 では、雑音を引い�
 | 行 | 出力する値 | 出力する時点 |
 |---|---|---|
 | soundModel | 作成の結果、knownClassifications の件数、speech を含むか、windowDuration と overlapFactor の既定値、SNAudioStreamAnalyzer の format、変換前の format | 最初の SNAudioStreamAnalyzer を作るとき（リクエストの作成に失敗したときは、アプリの開始時） |
-| obsSound | 結果の timeRange（全体の時間軸の秒）と speech の confidence。SNAudioStreamAnalyzer ごとの最初の結果には、timeRange の value と timescale、解析器の原点も付ける | confidence が 0.1 以上の結果、返答の再生と重なる結果、SNAudioStreamAnalyzer ごとの最初の結果は、届くたびに 1 行。返答の再生中にかかる結果には「返答の再生と重なる」を付ける。0.1 未満の結果は、約 10 秒ごとに、区間、件数、confidence の最大値を 1 行にまとめる（2026-12-22 から 12-27 のログで、97.8% が 0.05 未満だったため） |
+| obsSound | 結果の timeRange（全体の時間軸の秒）と speech の confidence。SNAudioStreamAnalyzer ごとの最初の結果には、timeRange の value と timescale、解析器の原点も付ける | confidence が 0.1 以上の結果、返答の再生と重なる結果、SNAudioStreamAnalyzer ごとの最初の結果は、届くたびに 1 行。返答の再生中にかかる結果には「返答の再生と重なる」を付ける。それ以外の結果は、約 10 秒ごとに、区間、件数、confidence の最大値を 1 行にまとめる。1 件ずつ出す結果が届いたときと、解析器を作り直すときは、10 秒を待たずに出す。まとめた結果の 1 件ずつの値は、ログから分からない（2026-12-22 から 12-27 のログで、97.8% が 0.05 未満だったため） |
 | obsSoundTime | analyze の回数、渡した音声の秒、推論の合計と最大のミリ秒、feed の中の変換の回数と合計と最大のミリ秒、滞留で破棄した音声の秒、format の不一致で渡さなかった回数、返答の再生と重なった結果の件数、作り直した回数と直近の理由 | 渡した音声約 1 秒ごと |
 | soundError | 失敗した呼び出しと、エラーの domain と code | 失敗したとき 1 回 |
 
