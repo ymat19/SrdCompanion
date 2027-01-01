@@ -695,7 +695,7 @@ LISTED_WHICH = re.compile(r"(?:朝|昼|夕方|夜|晩|夜中|深夜|午前|午�
 
 
 # 「3 日後」「2 日間」「あと 5 日」「1 日中」は、日付ではない。「この前の土曜」は過ぎた日で、「明日の深夜」は夜中と決まっている。
-EITHER_DAY = re.compile(rf"(?<!あと)(?<!この前の)(?<!こないだの)(?<!先週の)(?<!\d){SAID_DAY}(?!間|前|後|目|ぶり|中|寝|\d食|[のは、]?(?:深夜|夜中|夜|晩))")
+EITHER_DAY = re.compile(rf"(?<!あと)(?<!この前の)(?<!こないだの)(?<!先週の)(?<!\d){SAID_DAY}(?!間|前|後|目|ぶり|中|寝|\d食|[のは、]?(?:深夜|夜中|(?:夜|晩)(?![通勤明更遅ご食])))")
 
 
 def either_span(now: datetime) -> tuple[datetime, datetime, datetime, datetime] | None:
