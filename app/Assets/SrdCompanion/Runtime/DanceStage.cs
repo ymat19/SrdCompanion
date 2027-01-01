@@ -105,7 +105,7 @@ namespace SrdCompanion
         {
             // 壁が薄い間は、舞台を重ねた家具も、壁越しと、床と部屋の壁の隙間で見える。level が 1 になって描くのを止めるときに残っていると、急に消えるので、
             // その前に、描く画素を 0 にする。
-            var kept = wallLevel >= 1f ? 1f : Mathf.Min(1f, (1f - level) / (1f - wallLevel));
+            var kept = wallLevel >= 1f ? 1f : (1f - level) / (1f - level * wallLevel);
             var coveredRate = kept - (1f - wallLevel) * (1f - level);
             foreach (var renderer in covered)
             {
