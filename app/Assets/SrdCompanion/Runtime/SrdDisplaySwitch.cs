@@ -24,6 +24,9 @@ namespace SrdCompanion
         // Item 68: ELF-MN1 の機種の情報を読めず、失敗したセッションを破棄しても接続できないときに、1 回だけ通知する。
         public UnityEvent DeviceModelUnreadable = new();
 
+        // ELF-MN1 の画面が低い解像度でつながり、リトライでも直らないときに true、つながったか、抜かれたときに false を通知する。
+        public UnityEvent<bool> LowResolutionChanged = new();
+
         // Item 68: SRD プラグイン v3.0.0.11040 の SRDSession.LoadDeviceModel が LogError に出す文字列。GetDeviceInfo の
         // 結果コードは internal で読めず、失敗を知る公開の API が無いので、ログの文字列で検出する。プラグインを
         // 更新したら、文字列を読み直す（変わると検出できず、リトライに戻る）。
@@ -63,6 +66,17 @@ namespace SrdCompanion
         // 端末の画面に SRD のカメラが描くため。最初の値は、RetryDelays の最長より長くする。
         static readonly float[] SlowRetryDelays = { 40, 60, 120, 300 };
         int slowRetry;
+        // ELF-MN1 の画面が、プラグインの対応する解像度（1920x1080 と 3840x2160）でつながらずに失敗した回数。ビルド 591 と 797 では、
+        // 画面が 1280x800 までのモードしか返さず、アプリを開き直すまでリトライが全部失敗した。0 に戻すのは、接続の成功と、台数 0 の知らせだけである。
+        int lowResolutionFailures;
+        // この回数続いたら、利用者に挿し直しを知らせる（最初の失敗から約 7 秒）。挿し直すと、画面の増減の知らせから自動でつなぐ。
+        const int LowResolutionFailuresToNotify = 4;
+        // モードを選び直す回数の上限。選び直しが画面の増減を起こして、接続と失敗を際限なく繰り返すのを防ぐ。
+        // 選び直しで台数が 0 になることもありうるので、0 に戻すのは、接続の成功だけである。
+        const int MaxModeRenewals = 6;
+        int modeRenewals;
+        bool lowResolutionNotified;
+        bool screenModeChanged;
         float disconnectedSeconds;
         // Item 42: ELF-MN1 の表示モードを Normal に戻せなかった回数。retry とは別に数える。retry は Release と画面の増減で
         // 0 に戻るので、Disconnect が画面の増減を起こすと、接続と Normal の失敗を際限なく繰り返しうるため。
@@ -105,6 +119,7 @@ namespace SrdCompanion
             protectedDataDidBecomeAvailable,
             UIScreenDidConnect,
             UIScreenDidDisconnect,
+            UIScreenModeDidChange,
         }
 
         // UIKit の UIApplicationState と同じ値。
@@ -187,6 +202,7 @@ namespace SrdCompanion
                 normalFailures = 0;
                 discardFailures = 0;
                 slowRetry = 0;
+                ClearLowResolution();
                 Release("機器がなくなった");
                 return;
             }
@@ -294,6 +310,7 @@ namespace SrdCompanion
                     + $"この試行の間に知らされたエラー: {errorInAttempt?.ToString() ?? "なし"}、GetRuntimeVersion: {runtime}（{runtimeVersion}）、"
                     + $"Display.displays の active: [{active}]、この起動の接続 {connections} 回、{DescribeScreens()}");
                 Release("接続できなかった");
+                if (retryable && IsLowResolution()) OnLowResolutionFailure();
                 if (retryable && attemptRetry < RetryDelays.Length) RetryAfterDelay(attemptRetry + 1, failedAt);
                 // 破棄のあとは、短い間隔ではリトライしない（ELF-MN1 が応答しない状態は、短い時間では消えなかった）。
                 // ELF-MN1 の再接続（機器の台数 0 から 1）、画面の増減、WatchConnection が、再び接続を試す。
@@ -342,6 +359,33 @@ namespace SrdCompanion
                 Debug.LogWarning($"[SRD] 失敗したセッションの破棄で例外: {e.GetType().Name}: {e.Message}");
                 return false;
             }
+        }
+
+        void OnLowResolutionFailure()
+        {
+            lowResolutionFailures++;
+            if (modeRenewals++ < MaxModeRenewals)
+                Debug.Log($"[SRD] ELF-MN1 の画面の解像度が低い（連続 {lowResolutionFailures} 回目）。モードを選び直す: {RenewScreenMode()}");
+            if (lowResolutionFailures < LowResolutionFailuresToNotify || lowResolutionNotified) return;
+            lowResolutionNotified = true;
+            LowResolutionChanged.Invoke(true);
+        }
+
+        void ClearLowResolution()
+        {
+            lowResolutionFailures = 0;
+            if (!lowResolutionNotified) return;
+            lowResolutionNotified = false;
+            LowResolutionChanged.Invoke(false);
+        }
+
+        // Unity は画面のモードの変更を受けない（Trampoline の DisplayManager.mm）ので、つながったまま解像度が直ったら、ここでつなぐ。
+        void ReconnectAfterModeChange()
+        {
+            screenModeChanged = false;
+            if (lowResolutionFailures == 0 || connecting || manager.IsConnectionActive || IsLowResolution()) return;
+            StopRetrying();
+            TryConnect("画面の解像度が直った");
         }
 
         async void RetryAfterDelay(int next, float failedAt)
@@ -406,6 +450,11 @@ namespace SrdCompanion
         {
             connections++;
             discardFailures = 0;
+            modeRenewals = 0;
+            // 解像度が直ってつながったときだけ、Unity が古い解像度で描いていないかを見る。
+            if (lowResolutionFailures > 0 && Display.displays.Length >= 2)
+                Debug.Log($"[SRD] 低い解像度から直ってつながった。Unity の描画 {Display.displays[1].renderingWidth}x{Display.displays[1].renderingHeight}");
+            ClearLowResolution();
             blackForLock = false;
             // OnReady は ConnectAsync の中で、初期化を待ったあとに呼ばれる。その間に ELF-MN1 が抜けて Release したあとでも
             // 呼ばれるので、台数を見直す（プラグインの PortraitSRDManager.OnUpdate も、台数 0 で Disconnect する）。
@@ -554,6 +603,9 @@ namespace SrdCompanion
                 case Notice.protectedDataDidBecomeAvailable:
                     locked = false;
                     break;
+                case Notice.UIScreenModeDidChange:
+                    screenModeChanged = true;
+                    break;
             }
             // ロック中に didEnterBackground が来た場合も、iOS が既定で行う表示に戻すため、Normal を送る。
             if (blackForLock && notice is Notice.protectedDataDidBecomeAvailable or Notice.didEnterBackground
@@ -650,6 +702,7 @@ namespace SrdCompanion
             // 前面に戻ったときに Session が無ければ、つなぎ直す。つなげない状態（ELF-MN1 が無いなど）なら、
             // バックグラウンドで Disconnect したまま残っている「つないでいる」状態の UI を、端末の画面に戻す。
             if (foregroundCheckPending) ReconnectInForeground();
+            if (screenModeChanged) ReconnectAfterModeChange();
             WatchConnection();
         }
 
@@ -742,9 +795,33 @@ namespace SrdCompanion
 #endif
         }
 
+        static bool IsLowResolution()
+        {
+#if UNITY_IOS && !UNITY_EDITOR
+            return SrdScreen_IsLowResolution() != 0;
+#else
+            return false;
+#endif
+        }
+
+        static string RenewScreenMode()
+        {
+#if UNITY_IOS && !UNITY_EDITOR
+            return SrdScreen_RenewMode();
+#else
+            return "iOS の実機でだけ選び直す";
+#endif
+        }
+
 #if UNITY_IOS && !UNITY_EDITOR
         [DllImport("__Internal")]
         static extern int SrdSpeech_HoldsDisplay();
+
+        [DllImport("__Internal")]
+        static extern int SrdScreen_IsLowResolution();
+
+        [DllImport("__Internal")]
+        static extern string SrdScreen_RenewMode();
 
         [DllImport("__Internal")]
         static extern void SrdScreen_BeginAttempt();

@@ -25,6 +25,7 @@ enum
     kSrdNoticeProtectedDataDidBecomeAvailable,
     kSrdNoticeScreenDidConnect,
     kSrdNoticeScreenDidDisconnect,
+    kSrdNoticeScreenModeDidChange,
 };
 
 // 読み書きは、どれもメインスレッドで行う（通知の observer、メインキュー、Unity の C#）。
@@ -60,6 +61,7 @@ static void SrdScreenDisplayNotify(int32_t kind)
         UIApplicationProtectedDataDidBecomeAvailable: @(kSrdNoticeProtectedDataDidBecomeAvailable),
         UIScreenDidConnectNotification: @(kSrdNoticeScreenDidConnect),
         UIScreenDidDisconnectNotification: @(kSrdNoticeScreenDidDisconnect),
+        UIScreenModeDidChangeNotification: @(kSrdNoticeScreenModeDidChange),
     };
     for (NSNotificationName name in notices)
     {
