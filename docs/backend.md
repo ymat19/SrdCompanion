@@ -735,10 +735,10 @@ Claude Code の自動圧縮は、文脈が上限に近づいたときに、次�
 | 保存場所 | relay のボリューム sessions の /data/reminders.json。一時ファイルに書いて置き換える |
 | 件数 | 有効な登録は 10 件まで。ChatGPT Tasks は有効なタスクを 3〜15 件に限り、iOS は保留できるローカル通知を 64 件に限るので、収まる件数にした |
 | ツール | どのモード（RELAY_RESEARCH）でも渡す。調べ物の身振りと前置きは、記憶のツールと同じく出さない |
-| relay のエンドポイント | GET /reminders（有効な登録の一覧）、GET /reminders/{id}（話し終えた 1 回きりの登録も、24 時間は返す）、POST /reminders/{id}/fired（話した回を保存し、1 回きりなら一覧から外し、繰り返しなら次の回へ進める。同じ回が 2 回来ても何もしない）。api だけが呼ぶ |
-| api のエンドポイント | GET /reminders。relay の GET /reminders を中継する。認証は app_token（Bearer） |
+| relay のエンドポイント | GET /reminders（有効な登録の一覧）、GET /reminders/{id}（話し終えた 1 回きりの登録も、24 時間は返す）、POST /reminders/{id}/fired（話した回を保存し、1 回きりなら一覧から外し、繰り返しなら次の回へ進める。同じ回が 2 回来ても何もしない）、POST /reminders/{id}/untold（声が鳴らなかった回を、まだ話していない回に戻す。登録が無ければ 404）。api だけが呼ぶ |
+| api のエンドポイント | GET /reminders と POST /reminders/{id}/untold。relay の同じパスに中継する。認証は app_token（Bearer） |
 | 合図 | `$reminder id=<ID> due=<予定の時刻の epoch 秒> late=<遅れた秒>`。人の状態は `$proactive` と同じ present と absent で付き、人がいないときは away=1 が付く。人が戻ったときの再通知は repeat=1 で、保存しない。server.py の replace_proactive_signal が、reminder.md の本文に置き換え、relay の fired を呼んでから LLM に渡す |
-| 予定を過ぎた登録 | reminder_list は、予定を過ぎてまだ話していない登録に、そのことを添えて返す。添えないと、Claude は過ぎた時刻を、これからの予定として答える |
+| 予定を過ぎた登録 | reminder_list は、予定を過ぎてまだ話していない登録に、予定を過ぎたことと、まだ知らせていないことを添えて返す。添えないと、Claude は過ぎた時刻を、これからの予定として答える |
 | 取り消し済みの合図 | AIAvatarKit の on_before_llm には要求を取り消す手段が無い。アプリが送る直前に一覧を取得し直して送らない。確認の直後に取り消された場合だけ、api が「取り消されている」と LLM に伝える |
 
 ログには、ID、next_at、rrule だけを出す。リマインダーの内容は、ログにも Sentry にも出さない。

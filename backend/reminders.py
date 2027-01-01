@@ -172,6 +172,21 @@ def fired(reminder_id: str, due: int, now: datetime | None = None) -> bool:
     return True
 
 
+def untold(reminder_id: str, due: int) -> bool:
+    """話したと保存した due の回を、まだ話していない回に戻す。合図を受けた時点で保存するので、声が鳴る前に止まったときにアプリが知らせる。
+    登録が無ければ False を返す。"""
+    with lock:
+        items = load()
+        item = next((i for i in items if i["id"] == reminder_id), None)
+        if item is None:
+            return False
+        if item["last_fired_at"] == due:
+            item["last_fired_at"], item["next_at"] = None, due
+            save(items)
+    logger.info("reminder: untold %s due=%s", reminder_id, due)
+    return True
+
+
 def reply(text: str, error: bool = False) -> dict:
     return {"content": [{"type": "text", "text": text}], **({"is_error": True} if error else {})}
 

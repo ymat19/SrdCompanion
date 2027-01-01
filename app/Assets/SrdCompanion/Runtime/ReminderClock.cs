@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text;
 using ChatdollKit;
 using ChatdollKit.Dialog;
 using ChatdollKit.LLM.AIAvatarKit;
@@ -39,8 +40,8 @@ namespace SrdCompanion
             public Reminder Reminder;
             public long Due;
             public bool Repeat;
-            public int Attempts;
-            // 合図を送ったときの、吹き出しの数と時刻。
+            public string Signal;
+            // 合図を送った時点の、吹き出しの数と時刻。
             public int Messages;
             public float SentAt;
             public bool Started;
@@ -49,6 +50,8 @@ namespace SrdCompanion
         // 伝えられなかった回を話し直すまでの秒と、合図を送る回数の上限。上限に達したら、通知センターに残す。
         const float RetellSeconds = 10f;
         const int MaxAttempts = 3;
+        // 利用者が話している間は合図を待つ。テレビの声が続いても鳴るよう、待つのは長くてもこの秒数にする。
+        const float HoldSeconds = 30f;
 
         [SerializeField] AIAvatar aiAvatar;
         [SerializeField] DialogProcessor dialogProcessor;
@@ -72,11 +75,11 @@ namespace SrdCompanion
         readonly HashSet<string> sent = new();
         // 人がいない間に過ぎて、話した回。人が来たときに、もう 1 回だけ話す。
         readonly Queue<Telling> missed = new();
-        // 合図を送って、返答の最初の文が鳴り始めるのを待っている回。
+        // 合図を送って、返答の声が鳴り始めるのを待っている回。
         Telling telling;
-        // 最初の文が鳴る前に、利用者が話したか失敗して、伝えられなかった回。バックエンドは、合図を受けた時点で話したと保存するので、
-        // 一覧からは消えている。
-        readonly Queue<Telling> untold = new();
+        // 合図を送った回数（キーは sent と同じ）。
+        readonly Dictionary<string, int> attempts = new();
+        float? heldSince;
         bool arrived;
         // 通知の許可を求める時機。システムが覚えているので、求めるのはこの起動で 1 回だけにする（許可済みや拒否済みなら、何も出ない）。
         bool authorizationPending;
@@ -85,6 +88,13 @@ namespace SrdCompanion
         void Start()
         {
             presence.Arrived += OnArrived;
+            // AIAvatar が Awake で入れた処理は残したまま重ねる（WaitingVoice と同じ）。
+            var previousRequest = dialogProcessor.OnRequestRecievedAsync;
+            dialogProcessor.OnRequestRecievedAsync = (text, payloads, token) =>
+            {
+                if (telling != null && text != telling.Signal) NoteUntold("ほかの要求が始まった");
+                return previousRequest?.Invoke(text, payloads, token) ?? UniTask.CompletedTask;
+            };
             RefreshAsync().Forget();
         }
 
@@ -97,6 +107,8 @@ namespace SrdCompanion
         void OnApplicationPause(bool paused)
         {
             if (!paused) RefreshAsync().Forget();
+            // 声が鳴る前にバックグラウンドへ移ると、そのまま終了することがあるので、通知センターに残す。
+            else if (telling != null) ReminderNotifications.NotifyNow(telling.Reminder.Id, notificationTitle, telling.Reminder.Text);
         }
 
         void OnArrived() => arrived = true;
@@ -193,15 +205,17 @@ namespace SrdCompanion
                 return;
             }
             if (missed.Count == 0) arrived = false;
-            if (untold.Count > 0)
-            {
-                var again = untold.Dequeue();
-                // 繰り返しの登録は、止まったあとの会話で取り消されていたら話さない。1 回きりの登録は、話したと保存済みで、取り消せない。
-                if (string.IsNullOrEmpty(again.Reminder.Rrule) || reminders.Any(r => r.Id == again.Reminder.Id)) Tell(again);
-                return;
-            }
             var due = reminders.FirstOrDefault(IsDue);
-            if (due != null) SpeakDueAsync(due).Forget();
+            if (due == null) heldSince = null;
+            else if (!HoldForUser()) SpeakDueAsync(due).Forget();
+        }
+
+        // 利用者が話している途中に送ると、返答が利用者の声に重なるか、返答の前に止まる。
+        bool HoldForUser()
+        {
+            if (!presence.HeardRecently) return false;
+            heldSince ??= Time.unscaledTime;
+            return Time.unscaledTime - heldSince < HoldSeconds;
         }
 
         async UniTask SpeakDueAsync(Reminder due)
@@ -225,7 +239,8 @@ namespace SrdCompanion
             }
             var current = reminders.FirstOrDefault(r => r.Id == due.Id && IsDue(r));
             // 確認している間に、会話が始まっていたら、会話が終わってから送る。
-            if (current == null || dialogProcessor.Status != DialogProcessor.DialogStatus.Idling) return;
+            if (current == null || dialogProcessor.Status != DialogProcessor.DialogStatus.Idling || HoldForUser()) return;
+            heldSince = null;
             var dueAt = DueNow(current).Value;
             sent.Add(Key(current.Id, dueAt));
             Tell(new Telling { Reminder = current, Due = dueAt });
@@ -236,11 +251,10 @@ namespace SrdCompanion
             var id = target.Reminder.Id;
             var away = !target.Repeat && presence.Absent;
             var late = Math.Max(0, DateTimeOffset.UtcNow.ToUnixTimeSeconds() - target.Due);
-            target.Attempts++;
+            target.Signal = $"$reminder id={id} due={target.Due} {(target.Repeat ? "repeat=1" : $"late={late}")}{(away ? " away=1" : "")}{presence.PresenceArguments}";
             target.Messages = screen.State.Conversation.Count;
             target.SentAt = Time.unscaledTime;
             target.Started = false;
-            Speak($"$reminder id={id} due={target.Due} {(target.Repeat ? "repeat=1" : $"late={late}")}{(away ? " away=1" : "")}{presence.PresenceArguments}");
             if (away)
             {
                 // 人がいないので、通知センターに残し、人が来たときにもう 1 回話す。もう 1 回話すので、いまの回が鳴ったかは確認しない。
@@ -252,22 +266,21 @@ namespace SrdCompanion
                 telling = target;
                 ReminderNotifications.RemoveDelivered(id);
             }
+            Speak(target.Signal);
         }
 
-        // 送った合図の返答が、1 文でも鳴ったかを確認する。吹き出しは、返答なら文が鳴り始めたとき、利用者の発言なら要求を送るときに増えるので、
-        // 合図のあとの最初の吹き出しが返答なら伝わっている。
+        // 送った合図の返答の声が鳴ったかを確認する。ChatdollKit の SpeechController.Say は、吹き出しを増やす OnSayStart を音声合成の前に呼ぶので、
+        // 吹き出しが増えただけでは、鳴ったとみなさない。
         void Watch(bool idling)
         {
-            var conversation = screen.State.Conversation;
-            if (conversation.Count > telling.Messages)
+            if (screen.State.Conversation.Count > telling.Messages && aiAvatar.ModelController.SpeechController.AudioSource.isPlaying)
             {
-                if (conversation[telling.Messages].Speaker == CompanionState.Speaker.Avatar) telling = null;
-                else NoteUntold("利用者が話した");
+                telling = null;
                 return;
             }
             // Chat を呼んだ直後の数フレームは、DialogProcessor がまだ Idling のことがある（AvatarRoutine と同じ）。
             if (!idling) telling.Started = true;
-            else if (telling.Started || Time.unscaledTime - telling.SentAt > RetellSeconds) NoteUntold("返答が鳴らずに終わった");
+            else if (telling.Started || Time.unscaledTime - telling.SentAt > RetellSeconds) NoteUntold("返答の声が鳴らずに終わった");
         }
 
         void NoteUntold(string reason)
@@ -275,10 +288,56 @@ namespace SrdCompanion
             var target = telling;
             telling = null;
             retryAt = Time.unscaledTime + RetellSeconds;
-            var again = target.Attempts < MaxAttempts;
-            Debug.LogWarning($"[ReminderClock] 伝える前に止まった（{reason}、{target.Attempts} 回目）。{(again ? "話し直す" : "通知センターに残す")}: id={target.Reminder.Id} due={target.Due}");
-            if (again) untold.Enqueue(target);
-            else ReminderNotifications.NotifyNow(target.Reminder.Id, notificationTitle, target.Reminder.Text);
+            var key = $"{Key(target.Reminder.Id, target.Due)}{(target.Repeat ? ":repeat" : "")}";
+            var count = attempts[key] = attempts.GetValueOrDefault(key) + 1;
+            Debug.LogWarning($"[ReminderClock] 伝える前に止まった（{reason}、{count} 回目）。{(count < MaxAttempts ? "話し直す" : "通知センターに残す")}: id={target.Reminder.Id} due={target.Due}");
+            if (count >= MaxAttempts)
+            {
+                ReminderNotifications.NotifyNow(target.Reminder.Id, notificationTitle, target.Reminder.Text);
+            }
+            else if (target.Repeat)
+            {
+                // 人がいる間に、もう一度話す。
+                missed.Enqueue(target);
+                arrived = true;
+            }
+            else
+            {
+                ReopenAsync(target).Forget();
+            }
+        }
+
+        // バックエンドは、合図を受けた時点で話したと保存する。声が鳴らなかったことを伝えて、まだ話していない登録に戻してもらう。
+        // 戻した登録は、一覧に出て、取り消しもでき、アプリを開き直しても残る。
+        async UniTask ReopenAsync(Telling target)
+        {
+            // 止めた合図の保存より先に届かないよう、少し待つ。
+            await UniTask.Delay(TimeSpan.FromSeconds(1), ignoreTimeScale: true, cancellationToken: destroyCancellationToken);
+            while (true)
+            {
+                try
+                {
+                    using var request = new UnityWebRequest($"{service.BaseUrl.TrimEnd('/')}/reminders/{target.Reminder.Id}/untold", "POST", new DownloadHandlerBuffer(), new UploadHandlerRaw(Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(new { due = target.Due }))));
+                    request.SetRequestHeader("Content-Type", "application/json");
+                    request.SetRequestHeader("Authorization", $"Bearer {service.ApiKey}");
+                    request.timeout = Mathf.CeilToInt(requestTimeoutSeconds);
+                    await request.SendWebRequest().WithCancellation(destroyCancellationToken);
+                    break;
+                }
+                catch (UnityWebRequestException e) when (e.ResponseCode == 404)
+                {
+                    // 止めたあとの会話で、取り消された。
+                    return;
+                }
+                catch (UnityWebRequestException e)
+                {
+                    Debug.LogWarning($"[ReminderClock] 伝えていないことを保存できなかった。30 秒後にやり直す: {e.Message}");
+                }
+                await UniTask.Delay(TimeSpan.FromSeconds(30), ignoreTimeScale: true, cancellationToken: destroyCancellationToken);
+            }
+            await UniTask.WaitWhile(() => busy, cancellationToken: destroyCancellationToken);
+            sent.Remove(Key(target.Reminder.Id, target.Due));
+            await RefreshAsync();
         }
 
         void Speak(string signal)
