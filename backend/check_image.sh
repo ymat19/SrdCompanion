@@ -71,7 +71,9 @@ def answer(tools, schema, messages):
                 raise ValueError(f"許可していない {call['name']} が実行された")
         elif result.get("is_error") or (call["name"] == SEARCH and TITLE not in json.dumps(result, ensure_ascii=False)):
             raise ValueError(f"{call['name']} が失敗した")
-    return None, "確認の返答。" + "".join(mark for mark in MARKS if mark in json.dumps(messages, ensure_ascii=False))
+    sent = json.dumps(messages, ensure_ascii=False)
+    notes = sent.count("答えられなかった発言や合図")
+    return None, "確認の返答。" + "".join(mark for mark in MARKS if mark in sent) + (f"注記は {notes} 回。" if notes else "")
 
 
 def reply(headers, body):
@@ -126,6 +128,7 @@ class Stub(http.server.BaseHTTPRequestHandler):
         self.send_header("Content-Type", "text/event-stream")
         self.send_header("Content-Length", "100000")
         self.end_headers()
+        started.append({**started[-1], "delta": {"type": "text_delta", "text": "[face:"}})
         self.wfile.write("".join(f"event: {e['type']}\ndata: {json.dumps(e)}\n\n" for e in started).encode() + b"event: content_bl")
         self.close_connection = True
 
@@ -343,6 +346,8 @@ async def broken():
     said = await chat("<broken>", ["途切れる前の文。", "確認の返答"])
     if not said.startswith("途切れる前の文。"):
         raise RuntimeError("途切れる前の文が、最初に届かない")
+    if "[face:" in said:
+        raise RuntimeError("書きかけのタグが残る")
 
 
 async def breaking():
@@ -361,8 +366,9 @@ async def limited():
     async with httpx.AsyncClient() as client:
         await client.get("http://searxng:8080/state/limited")
         try:
-            for text in ("上限の間の発言。", "$proactive_startup"):
-                await chat(text, ["利用上限", "時", "ごろ、また話せる"])
+            await chat("上限の間の発言。", ["利用上限", "時", "ごろ、また話せる", "もう一度言ってね"])
+            if "もう一度" in await chat("$proactive_startup", ["利用上限", "時", "ごろ、また話せる"]):
+                raise RuntimeError("アプリを開いただけの利用者に、もう一度言うように頼む")
             if (await call("GET", "/proactive?user_id=check")).json()["speaks"]:
                 raise RuntimeError("利用上限の間に、自分から話そうとする")
             for signal in ("$touch_head", "$proactive", "$proactive_long"):
@@ -372,7 +378,7 @@ async def limited():
             await chat(f"$reminder id={reminder['id']} due={reminder['next_at']}", ["「上限の確認」"])
         finally:
             await client.get("http://searxng:8080/state/ok")
-    await chat("上限が解けたあとの発言。", [*SAME, "答えられなかった発言"])
+    await chat("上限が解けたあとの発言。", [*SAME, "答えられなかった発言", "注記は 1 回。"])
 
 
 async def reminds():

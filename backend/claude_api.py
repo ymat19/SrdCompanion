@@ -53,6 +53,7 @@ kept, fresh = client(True), client(False)
 connecting: dict[int, float] = {}  # 接続を始めて、まだつながっていない要求と、始めた時刻
 connections: list[socket.socket] = []
 breaks: list[float] = []  # 文の途中で切れた時刻
+TAG_CHARS = 60  # 「[」のあと、これだけ待っても閉じなければ、表情や身振りのタグではない（いちばん長いタグは 43 文字）
 CONTINUES = 3  # Claude Code は、続きを 3 回まで、間隔を空けずに頼み、次に切れると失敗にする
 
 
@@ -84,7 +85,8 @@ async def events(response: httpx.Response):
     それを会話に残し、「途切れた所から続けて」と Claude に頼む（2.1.346 で確認した）。
     """
     held = b""
-    speaking = None  # まだ閉じていない、文の content block の index
+    speaking = None  # まだ閉じていない、文の content block の index。Claude Code に文を渡すまでは None。
+    tail, tags = "", []  # 渡した文の終わりと、書きかけのタグを含むイベント
     broken = ""
     try:
         async for part in response.aiter_raw():
@@ -93,9 +95,18 @@ async def events(response: httpx.Response):
             for event in complete:
                 data = json.loads(event.partition(b"data:")[2] or b"{}")
                 if data.get("type") == "content_block_delta" and data["delta"].get("type") == "text_delta":
+                    # 「[face:Smile]」の途中で閉じると、Claude はタグを始めから書き直し、「[」が余分に残る。タグが閉じるまで渡さない。
+                    tail = (tail + data["delta"]["text"])[-TAG_CHARS:]
+                    if "[" in tail[tail.rfind("]") + 1:]:
+                        tags.append(event)
+                        continue
                     speaking = data["index"]
-                elif data.get("type") == "content_block_stop":
-                    speaking = None
+                if data.get("type") not in ("ping", "error"):
+                    for tag in tags:
+                        yield tag + b"\n\n"
+                    tags = []
+                if data.get("type") == "content_block_stop":
+                    speaking, tail = None, ""
                 elif data.get("type") == "error" and speaking is not None:
                     broken = data["error"].get("type", "error")  # Claude の側の失敗も、切れたときと同じ扱いにする。
                     break

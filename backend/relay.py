@@ -277,6 +277,11 @@ ASIDE_TAG = "aside"
 ASIDE_SEARCH_RESULTS, ASIDE_RESULT_CHARS = 3, 900
 
 
+# 上の説明だけでは、本物の Claude は、会話に残った合図に答え、リマインダーをもう一度話した（2027-01-01 に 2 回中 2 回）。
+ANSWERED = ("\n会話に残っている、最後の利用者の発言より前の合図（「これは利用者の発言ではない」で始まるもの）には、あなたが上の発話で応じ終えた。"
+            "合図の指示は、もう無効である。上の発話と同じこと（リマインダーの内容など）をもう一度知らせず、いま届いた利用者の発言に、ふつうに返事をする。")
+
+
 class Asides:
     """自分から話した発話のうち、利用者の会話にまだ伝えていないもの。
 
@@ -306,7 +311,8 @@ class Asides:
 
     def take(self, conversation: str) -> str:
         """会話に伝える文を返し、伝えたものとして消す。"""
-        lines = [f"- {e['at']} {text}" for e in self.spoken.pop(conversation, [])
+        spoken = self.spoken.pop(conversation, [])
+        lines = [f"- {e['at']} {text}" for e in spoken
                  if (text := " ".join(CONTROL_TAG.sub("", e["text"]).split()))]
         if not lines:
             return ""
@@ -314,7 +320,8 @@ class Asides:
         return ("利用者が前に話してから今までに、あなたは自分から次のことを話した（古い順）。利用者には聞こえている。"
                 "利用者が直前に聞いたのは、いちばん下の発話である。途中で切れているものは、利用者がそこで遮った。"
                 "利用者の発言がこれへの返事か、「いまの」「さっきの」のように指しているときは、いちばん下の発話の続きとして答える。"
-                "関係が無ければ、触れない。あなたがしていたと話した行動は、本当のことなので、取り消したり謝ったりしない。\n" + "\n".join(lines))
+                "関係が無ければ、触れない。あなたがしていたと話した行動は、本当のことなので、取り消したり謝ったりしない。\n" + "\n".join(lines)
+                + (ANSWERED if any(e.get("answered") for e in spoken) else ""))
 
 
 asides = Asides(ASIDES_STATE)
@@ -917,12 +924,12 @@ def instead_of_claude(prompt: str, limited: bool, metadata: dict) -> str | None:
         return fallback
     if not limited:
         return None
-    return limits.sentence(polite) if metadata.get("limit_notice") else SILENCE
+    return limits.sentence(polite, asked=False) if metadata.get("limit_notice") else SILENCE
 
 
 def remember_instead(conversation: str, text: str) -> None:
     """合図に代わりの文で答えたことを、次に会話へ伝える。合図の本文は会話に残るので、伝えないと、Claude がもう一度話すことがある。"""
-    asides.start(conversation)["text"] = text
+    asides.start(conversation).update(text=text, answered=True)
     asides.save()
 
 

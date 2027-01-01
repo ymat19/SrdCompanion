@@ -54,16 +54,24 @@ def describe(at: datetime, now: datetime) -> str:
     return f"{day}の{'午前' if at.hour < 12 else '午後'}{at.hour % 12}時{f'{at.minute}分' if at.minute else ''}"
 
 
-def sentence(polite: bool = False) -> str:
+def sentence(polite: bool = False, asked: bool = True) -> str:
+    """asked は、利用者の発言への返事か。アプリを開いたときの合図では、利用者はまだ何も言っていない。"""
     when = f"{describe(until, datetime.now(JST))}ごろ" if until and known else "しばらくしたら"
     if polite:
-        return f"[face:Sorrow]ごめんなさい。クロードの利用上限に達していて、いまは、お返事も、頼まれたこともできません。{when}、またお話しできるようになるので、そのときに、もう一度お願いします。"
-    return f"[face:Sorrow]ごめんね、クロードの利用上限に達していて、いまは返事も、頼まれたこともできないんだ。{when}、また話せるようになるから、そのときに、もう一度言ってね。"
+        again = "またお話しできるようになるので、そのときに、もう一度お願いします。" if asked else "またお話しできるようになります。"
+        return f"[face:Sorrow]ごめんなさい。クロードの利用上限に達していて、いまは、お返事も、頼まれたこともできません。{when}、{again}"
+    again = "また話せるようになるから、そのときに、もう一度言ってね。" if asked else "また話せるようになるよ。"
+    return f"[face:Sorrow]ごめんね、クロードの利用上限に達していて、いまは返事も、頼まれたこともできないんだ。{when}、{again}"
+
+
+NOTE = ("最後の発言より前に、Claude の利用上限に達していて答えられなかった発言や合図が残っている。もう過ぎた話なので、それらには答えず、"
+        "最後の発言にだけ答える。その中に、登録などの頼みごとがあれば、まだ何もしていないので、答えたあとに、いまも必要かを短く尋ねる。")
 
 
 def note(transcript: Path | None) -> str:
     """答えられなかった発言は、transcript に残り、次の発言と 1 つのメッセージになって Claude に届く。伝えないと、全部に答え始める。"""
     limited = False  # transcript の最後の返答が、利用上限の失敗か
+    told = False  # 最後に答えられたあとに、NOTE を伝えたか。失敗した要求に添えた NOTE も会話に残る。
     if transcript and transcript.exists():
         with transcript.open() as opened:
             for raw in opened:
@@ -73,7 +81,8 @@ def note(transcript: Path | None) -> str:
                     continue
                 if entry.get("type") == "assistant" and not entry.get("isSidechain"):
                     limited = bool(entry.get("isApiErrorMessage") and entry.get("apiErrorStatus") == 429)
-    if not limited:
-        return ""
-    return ("最後の発言より前に、Claude の利用上限に達していて答えられなかった発言や合図が残っている。もう過ぎた話なので、それらには答えず、"
-            "最後の発言にだけ答える。その中に、登録などの頼みごとがあれば、まだ何もしていないので、答えたあとに、いまも必要かを短く尋ねる。")
+                    told = told and limited
+                elif NOTE in json.dumps(entry, ensure_ascii=False):
+                    told = True
+    # 上限の間の要求は、ほとんどが失敗する。毎回添えると、話しかけた数だけ会話にたまる。解ける時刻を過ぎたら、答える発言のすぐそばに添える。
+    return NOTE if limited and not (told and reached()) else ""
