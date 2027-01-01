@@ -456,6 +456,12 @@ final class SrdSpeech: @unchecked Sendable {
     private var voicePeak = -99
     private var voicePeakTurnStart = -Double.infinity
     private var nearPeakEnd = Double.infinity
+    // voicePeak と nearPeakEnd と同じ値を、sustainedWindowSeconds の区間で測ったもの。語が届き続けていても区切る判断に使う。
+    private var sustainedPeak = -99
+    private var nearSustainedEnd = Double.infinity
+    private var recentSustained: [(at: Double, level: Int)] = []
+    // ほかの声が続いている間に利用者の発話を区切ったあと、この音量以下なら、vad か fineVad が反応し続けていても、利用者が話していると C# に知らせない。
+    private var othersLevel: Int?
     // 利用者の発話でも返答の再生中でもない間に、steady が声に反応したか（窓ごと）。テレビの声などが続いているかを othersSpeaking で判断する。
     private var steadyOutsideTurn: [Bool] = []
     private static let outsideTurnKept = 312
@@ -474,6 +480,12 @@ final class SrdSpeech: @unchecked Sendable {
     // 話し終えても無音にならないため。observeVad で区切らないのは、確定させて続きの語が見つかったときに、carry にするため。
     private static let belowPeakDb = 3
     private static let belowPeakSeconds = 0.4
+    // ほかの声の語が認識され続けると、上の条件は成り立たず、区切りを待つ秒に上限が無い。そこで、音が sustainedPeak より belowPeakDb を超えて小さい状態が
+    // この秒だけ続けば、語が届いていても区切る。belowPeakSeconds より長い区間で測るのは、物音 1 つを利用者の声の大きさとみなすと、話の途中で区切るため。
+    private static let amongVoicesLimitSeconds = 4.0
+    private static let sustainedWindowSeconds = 1.0
+    // 語が届く前の音は、直近のこの秒だけを見る。話し始める前のほかの声や物音を、利用者の声の大きさとみなさないため。
+    private static let sustainedBeforeWordsSeconds = 3.0
     // ほかの声が続いている間は、vad と fineVad の両方が無音でも、音が続いていて利用者の声より maybeVoiceDb を超えて小さくなければ、
     // vad の区間の終わりからこの秒まで待つ。文が途中で分かれる回数を減らすため（シミュレーション）。
     private static let holdNearVoiceSeconds = 0.7
@@ -3217,6 +3229,10 @@ final class SrdSpeech: @unchecked Sendable {
         exceededEnd = -.infinity
         voicePeak = -99
         nearPeakEnd = .infinity
+        sustainedPeak = -99
+        nearSustainedEnd = .infinity
+        recentSustained = []
+        othersLevel = nil
         pendingEnd = nil
     }
 
@@ -3268,6 +3284,7 @@ final class SrdSpeech: @unchecked Sendable {
         let fineMs = (ProcessInfo.processInfo.systemUptime - fineStarted) * 1000
         lock.lock()
         let turnStart = self.turnStart
+        let hasWords = lastWordEnd != nil
         lock.unlock()
         vadLock.lock()
         guard let vad else {
@@ -3352,17 +3369,37 @@ final class SrdSpeech: @unchecked Sendable {
             // 返答のエコーを、利用者の声の大きさに数えない。
             if nearReply || voicePeakTurnStart != turnStart {
                 voicePeak = -99
+                sustainedPeak = -99
+                recentSustained = []
                 voicePeakTurnStart = turnStart
             }
             let loudnessNow = loudness(from: position - Self.voiceWindowSeconds, to: position)
             voicePeak = max(voicePeak, loudnessNow)
             if voicePeak - loudnessNow <= Self.belowPeakDb { nearPeakEnd = position }
+            // 区間が前の発話と重なる間は測らない。
+            if position - turnStart >= Self.sustainedWindowSeconds {
+                let sustained = loudness(from: position - Self.sustainedWindowSeconds, to: position)
+                if hasWords {
+                    sustainedPeak = max(sustainedPeak, sustained)
+                    if sustainedPeak - sustained <= Self.belowPeakDb { nearSustainedEnd = position }
+                } else {
+                    recentSustained.append((position, sustained))
+                    recentSustained.removeAll { $0.at < position - Self.sustainedBeforeWordsSeconds }
+                    let loudest = recentSustained.map(\.level).max() ?? sustained
+                    sustainedPeak = loudest
+                    nearSustainedEnd = recentSustained.last { loudest - $0.level <= Self.belowPeakDb }?.at ?? position
+                }
+            } else {
+                nearSustainedEnd = position
+            }
             if !base, !nearReply, (vadStarts.last ?? -.infinity) <= turnStart, (fineStarts.last ?? -.infinity) <= turnStart {
                 steadyOutsideTurn.append(fine.steady)
                 if steadyOutsideTurn.count > Self.outsideTurnKept { steadyOutsideTurn.removeFirst() }
             }
             vadSpeaking = base
-            let speaking = base || fineAccepted
+            if let level = othersLevel, !base && !fineAccepted || loudnessNow > level { othersLevel = nil }
+            // 返答か一言が鳴っている間は、割り込みの判断に使うので、そのまま知らせる。
+            let speaking = (base || fineAccepted) && (othersLevel == nil || nearReply)
             if speaking != userSpeaking {
                 lines.append(speaking ? ("vadStart", base ? "v6.2.1" : "v6.3") : ("vadEnd", ""))
             }
@@ -3833,7 +3870,7 @@ final class SrdSpeech: @unchecked Sendable {
     // 中にある、区切りの途中）なら進めない。
     func dialogEnded() {
         vadLock.lock()
-        let vadSpeaking = vad != nil && userSpeaking
+        let vadSpeaking = vad != nil && (self.vadSpeaking || fineAccepted)
         let vadStarts = self.vadStarts
         vadLock.unlock()
         lock.lock()
@@ -4150,6 +4187,7 @@ final class SrdSpeech: @unchecked Sendable {
         let exceededEnd = self.exceededEnd
         let othersSpeaking = self.othersSpeaking
         let nearPeakEnd = othersSpeaking ? self.nearPeakEnd : .infinity
+        let nearSustainedEnd = othersSpeaking ? self.nearSustainedEnd : .infinity
         let inMusic = musicLevel.audible
         let musicMeasured = musicLevel.measured
         // vad の区間の終わりで区切るのを待っている間は、observeVad が区切る。
@@ -4177,8 +4215,11 @@ final class SrdSpeech: @unchecked Sendable {
         let voiceEnded = inMusic ? !musicMeasured || quietAmongVoices || target - aboveMusicEnd >= Self.aboveMusicQuietSeconds
             : target - maybeVoiceEnd >= Self.maybeQuietSeconds
         // ほかの声より大きかった利用者の声が、終わったとみなせるか。
-        let endedAmongVoices = target - nearPeakEnd >= Self.belowPeakSeconds && target - wordEnd - withheldGap >= Self.silenceWithoutVadSeconds
-        let threshold = endedAmongVoices ? Self.silenceWithoutVadSeconds : detections > 0 ? silence
+        // 語が届き続けていても、ほかの声の語とみなして区切る。threshold を 0 にするのは、確定させて見つかった語で carry しないため。
+        let overdue = target - nearSustainedEnd >= Self.amongVoicesLimitSeconds
+        let endedAmongVoices = overdue
+            || target - nearPeakEnd >= Self.belowPeakSeconds && target - wordEnd - withheldGap >= Self.silenceWithoutVadSeconds
+        let threshold = overdue ? 0 : endedAmongVoices ? Self.silenceWithoutVadSeconds : detections > 0 ? silence
             : max(silence, onlyFine && voiceEnded ? Self.silenceWithFineSeconds : Self.silenceWithoutVadSeconds)
         // fineEnd だけで無音とみなさないのは、小さい声を fineVad が検出しないことがあるため。返答のエコーが届く間は、検出しても fineAccepted にしない。
         // 音楽が鳴っている間に faintVoiceEnd を使わないのは、fineAccepted にならない小さい声と、音楽への反応を、分けられないため。
@@ -4188,7 +4229,7 @@ final class SrdSpeech: @unchecked Sendable {
             : target - faintVoiceEnd >= Self.faintQuietSeconds
         let quiet = onlyFine && quietAfterCarry
             ? fineEnd.map { min(target - $0, target - wordEnd - withheldGap) } ?? 0 : 0
-        let awaiting = quiet < Self.silenceWithoutVadSeconds && carriedAt.map { target - $0 < Self.firstResultAfterCarrySeconds } ?? false
+        let awaiting = !overdue && quiet < Self.silenceWithoutVadSeconds && carriedAt.map { target - $0 < Self.firstResultAfterCarrySeconds } ?? false
         let values = (silence: silence, threshold: threshold, detections: detections, fine: fineDetections, awaiting: awaiting, withheld: withheldGap, ended: endedAmongVoices)
         guard target - wordEnd - withheldGap >= threshold, endedAmongVoices || !vadSpeaking && !pending, !awaiting, targetFrame > 0 else {
             lock.unlock()
@@ -4202,7 +4243,8 @@ final class SrdSpeech: @unchecked Sendable {
         // 区切りの位置を、変換し終えた位置（framePosition）ではなく、いまの解析器に渡し終えた位置にするのは、
         // finalizeAndFinishThroughEndOfInput() が確定させる範囲（閉じた入力の終わり）と一致させるため。
         emit("turnInfo", "checkTurn が成り立ったので、finalizeAndFinishThroughEndOfInput() を呼ぶ: 区切りの位置 \(Self.seconds(target)) 秒、最後の語の終わりから \(Self.seconds(measured)) 秒の無音、変換し終えた位置との差 \(Self.seconds(unfed)) 秒")
-        Task { await finishTurn(pipeline, target: target, silence: silence, compared: threshold, minSpeech: begun.minSpeech, generation: begun.generation, vadEnd: nil) }
+        Task { await finishTurn(pipeline, target: target, silence: silence, compared: threshold, minSpeech: begun.minSpeech, generation: begun.generation, vadEnd: nil,
+                                endedAt: endedAmongVoices ? min(nearPeakEnd, target) : nil) }
     }
 
     // lock の中で呼ぶ。ここから後の音声は、次の解析器に渡すまで pending にためる（feed）。
@@ -4475,7 +4517,7 @@ final class SrdSpeech: @unchecked Sendable {
     // 語が 1 つも無い区間（咳、物音）では、渡し直す起点を、最後の語の終わりから vadEnd に替える。区間が終わったあとの
     // 音声を、終えた解析器にだけ渡して破棄しないため。
     private func finishTurn(_ ending: SpeechPipeline, target: Double, silence chatdollKitSilence: Double, compared threshold: Double, minSpeech: Double, generation started: Int,
-                            vadEnd: Double?) async {
+                            vadEnd: Double?, endedAt: Double? = nil) async {
         let finishStarted = ProcessInfo.processInfo.systemUptime
         var failure: String?
         do {
@@ -4617,6 +4659,12 @@ final class SrdSpeech: @unchecked Sendable {
         }
         lock.unlock()
 
+        switch outcome {
+        case .empty, .short, .send:
+            if let endedAt { ignoreOthers(from: endedAt, to: target) }
+        default:
+            break
+        }
         if let carriedNote {
             emit("turnInfo", carriedNote)
         }
@@ -4657,6 +4705,13 @@ final class SrdSpeech: @unchecked Sendable {
             emit(NativeEvent(kind: "turn", text: text, runs: runs))
         }
         await startPipeline(announce: false, round: round, worker: 1, first: next)
+    }
+
+    // from から to までは、利用者の声が終わって、ほかの声だけが続いていた。次に利用者が話し始めるまで、話していると C# に知らせない。
+    private func ignoreOthers(from: Double, to: Double) {
+        vadLock.lock()
+        if vadSpeaking || fineAccepted { othersLevel = loudness(from: from, to: to) + Self.belowPeakDb }
+        vadLock.unlock()
     }
 
     private static func peakDb(_ peak: Float) -> Int {
