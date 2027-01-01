@@ -91,7 +91,7 @@ print(found[-1])')
   build -destination "id=$device"
   xcrun simctl bootstatus "$device" -b > /dev/null
   # アプリとして起動（simctl launch）せず、コマンドとして実行（simctl spawn）する。launch は、確認の結果を出さずに終わることがあった
-  # （run 53194738596、53216400423。起動の時間切れか、出力の取りこぼしかは、ログから区別できない）。main.swift は画面を出さないので、
+  # （run 53194738596、53216400423。起動の時間切れか、出力の取りこぼしか、異常終了かは、ログから区別できない）。main.swift は画面を出さないので、
   # アプリとして起動する必要が無い。spawn は、起動の時間の制限を受けず、プロセスの終了コードを返す。
   xcrun simctl spawn "$device" "$work/derived/Build/Products/Release-iphonesimulator/Unity-iPhone.app/Unity-iPhone"
   xcrun simctl shutdown "$device"
