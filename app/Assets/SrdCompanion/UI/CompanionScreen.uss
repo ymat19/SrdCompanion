@@ -312,6 +312,7 @@
 
 /* 中央の波形の記号（replika-2 の下の中央）。状態の文字の上に置く。大きさは丸いボタンと揃え、色は白い服と明るい空の上で読める App UI の文字の色。 */
 .companion-dock__voice {
+    margin-bottom: var(--appui-spacing-100);
     width: var(--appui-sizing-800);
     height: var(--appui-sizing-800);
     --unity-image-tint-color: var(--appui-color-white);

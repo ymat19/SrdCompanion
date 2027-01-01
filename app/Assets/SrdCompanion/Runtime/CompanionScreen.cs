@@ -128,6 +128,8 @@ namespace SrdCompanion
         VisualElement listFade;
         Text status;
         Icon voiceIcon;
+        // 開いている Tray の数。閉じる途中に次の Tray を開いても、下の欄を早く戻さない。
+        int openTrays;
         Icon muteIcon;
         Text muteLabel;
         Icon soundIcon;
@@ -819,7 +821,8 @@ namespace SrdCompanion
             // 呼びかけを待つ間は、波形を出さない。波形は聞き取り中の合図なので、呼ばずに話しかけてしまう（iPhone の Siri も、
             // 待機中は何も出さず、呼ばれてから聞き取りの表示を出す）。呼ばれたときに下の欄の位置が動かないよう、場所は残す。
             var waiting = State.Current == CompanionState.Phase.Listening && listener.WaitingForWakeWord && !muted && !microphoneSilent && !VoiceFailed;
-            voiceIcon.style.visibility = waiting ? Visibility.Hidden : Visibility.Visible;
+            // Visible ではなく Null にする。Visible を書くと、親の dock を隠しても（ShowInTray）、波形だけが残る。
+            voiceIcon.style.visibility = waiting ? Visibility.Hidden : StyleKeyword.Null;
             var list = displayConnected;
             // 接続中は、avatarView は絵を持たない透明な操作面になる（ResizeAvatarTexture）。
             avatarView.style.display = DisplayStyle.Flex;
@@ -1718,7 +1721,7 @@ namespace SrdCompanion
             }
             group.SetValueWithoutNotify(listener.WakeWordMode ? "wakeWord" : "always");
             list.Add(group);
-            var note = new Text($"「{listener.WakePhrase}」と呼んだあとは、会話が続いている間、もう一度呼ばずに話せます。") { size = TextSize.M, primary = false };
+            var note = new Text("一度呼ぶと、会話が続く間は呼ばずに話せます。") { size = TextSize.M, primary = false };
             note.AddToClassList("companion-choices__note");
             list.Add(note);
             ShowInTray(list);
@@ -1735,7 +1738,15 @@ namespace SrdCompanion
             PadForSafeArea(list);
             dock.RegisterCallback(repad);
             var tray = Tray.Build(panel, list);
-            tray.dismissed += (_, _) => dock.UnregisterCallback(repad);
+            // 一覧の高さによって、波形や丸いボタンが Tray の端で切れて見えるので、開いている間は下の欄を隠す（ChatGPT の、シートの周りに
+            // 操作のボタンが出ない画面）。visibility なので場所は残り、上の GeometryChangedEvent も変わらず届く。
+            openTrays++;
+            dock.style.visibility = Visibility.Hidden;
+            tray.dismissed += (_, _) =>
+            {
+                dock.UnregisterCallback(repad);
+                if (--openTrays == 0) dock.style.visibility = StyleKeyword.Null;
+            };
             tray.Show();
             return tray;
         }
