@@ -206,6 +206,10 @@ llm = ChatGPTService(
 )
 
 
+# 合図の本文 → Claude が答えられないときの動作（relay の instead_of_claude）。本文は合図のたびに作るので、最後の 1 つだけを残す。
+fallbacks: dict[str, dict[str, str]] = {}
+
+
 @llm.edit_chat_completion_params
 def pass_context_id(params: dict, context_id: str, user_id: str) -> None:
     # relay は、会話を Claude Code のセッション（context_id と同じ ID）に保存し、次の要求で resume する。
@@ -213,7 +217,8 @@ def pass_context_id(params: dict, context_id: str, user_id: str) -> None:
     # 自発的な発話の要求は、relay が別のセッションで答える。
     content = params["messages"][-1].get("content") or ""
     text = content if isinstance(content, str) else "".join(part.get("text", "") for part in content)
-    params["metadata"] = {"context_id": context_id, **({"silent": "1"} if text == SILENT else {"aside": "1"} if proactive.owns(text) else {})}
+    params["metadata"] = {"context_id": context_id, **({"silent": "1"} if text == SILENT else {"aside": "1"} if proactive.owns(text) else {}),
+                          **fallbacks.get(text, {})}
 
 
 @llm.tool({
@@ -397,6 +402,34 @@ async def pomodoro_prompt(name: str, arguments: str) -> str:
     ) + truth_rule(POMODORO_DOING_LINES[name]) + ("" if asks else SELF_CONTAINED_RULE)
 
 
+async def fallback_of(signal: re.Match) -> tuple[str, str]:
+    """Claude が利用上限や障害で答えられないときに、合図の代わりに話す文と、その敬語の文。利用者が時刻や操作で頼んだことは、Claude が
+    止まっていても伝える。"""
+    _, pomodoro, reminder, _, todo_done, arguments = signal.groups()
+    params = {k: int(v) for k, v in re.findall(r"(\w+)=(\d+)\b", arguments)}
+    if reminder:
+        try:
+            async with httpx.AsyncClient(timeout=3) as client:
+                found = await client.get(f"{RELAY_URL}/reminders/{params.get('id', '')}")
+            found.raise_for_status()
+        except httpx.HTTPError:
+            return "", ""
+        due = datetime.fromtimestamp(params.get("due", 0), JST)
+        when = f"{due.hour}時{f'{due.minute}分' if due.minute else ''}の" if params.get("repeat") or params.get("late", 0) >= REMINDER_LATE_SECONDS else ""
+        text = found.json()["text"]
+        return f"{when}お知らせだよ。「{text}」。", f"{when}お知らせです。「{text}」。"
+    if todo_done:
+        return "お疲れさま。", "お疲れさまでした。"
+    focus, rest = params.get("focus", 25), params.get("rest", 5)
+    return {
+        "pomodoro_start": (f"集中を始めるね。{focus}分、がんばろう。", f"集中を始めます。{focus}分、がんばりましょう。"),
+        "pomodoro_focus": ("休憩はおしまい。集中の時間だよ。", "休憩はおしまいです。集中の時間ですよ。"),
+        "pomodoro_break": (f"お疲れさま。{rest}分、休憩しよう。", f"お疲れさまでした。{rest}分、休憩しましょう。"),
+        "pomodoro_long_break": ("お疲れさま。長めに休憩しよう。", "お疲れさまでした。長めに休憩しましょう。"),
+        "pomodoro_stop": ("お疲れさま。", "お疲れさまでした。"),
+    }.get(pomodoro, ("", ""))
+
+
 async def signal_prompt(signal: re.Match, user_id: str) -> str:
     kind, pomodoro, reminder, touch, todo_done, arguments = signal.groups()
     if pomodoro:
@@ -429,6 +462,12 @@ async def replace_proactive_signal(request) -> None:
         # （ポモドーロ、リマインダー、項目を終えた）は、どれも話す。自発的な発話とタッチへの反応だけなら、最後のものだけを話す。
         told = [s for s in signals if s.group(2) or s.group(3) or s.group(5)]
         request.text = "\n\n".join([await signal_prompt(s, request.user_id) for s in told or signals[-1:]])
+        fallbacks.clear()
+        plain, polite = ("".join(texts) for texts in zip(*[await fallback_of(s) for s in told], strict=True)) if told else ("", "")
+        if plain:
+            fallbacks[request.text] = {"fallback": plain, "fallback_polite": polite}
+        elif signals[-1].group(1) == "_startup":
+            fallbacks[request.text] = {"limit_notice": "1"}  # アプリを開いた利用者に、返事ができないことと、いつ戻るかを伝える。
         return
     # 合図以外は利用者の要求。合図の直後（merge_request_threshold の 3.0 秒以内）に利用者が話すと、前の要求の文と
     # つながって合図が残るので、除いて利用者の発話だけを渡す。
