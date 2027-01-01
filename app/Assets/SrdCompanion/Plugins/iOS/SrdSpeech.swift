@@ -1255,7 +1255,8 @@ final class SrdSpeech: @unchecked Sendable {
         lock.lock()
         let previousInputAt = lastInputAt
         lock.unlock()
-        let deviceState = SrdElfDevice.state
+        // ELF-MN1 をつないでいない端末で SRD プラグインの関数を呼んだときの動作は分からないので、呼ばない。
+        let deviceState = Self.elfInputAvailable(session) ? "\(SrdElfDevice.state)" : "ELF-MN1 の入力なし"
         var node = engine.inputNode
         node.removeTap(onBus: 0)
         vadLock.lock()
@@ -2683,7 +2684,6 @@ final class SrdSpeech: @unchecked Sendable {
                 self.lastCategoryRepair = nil
                 // バックグラウンドにいる間も入力は閉じているので、さらに待たない。
                 self.engineHoldUntil = 0
-                self.beginDisplayWait(session)
                 self.zeroDisplayWaitUntil = nil
                 self.zeroReopened = false
                 self.soundStateLogged = false
@@ -2705,6 +2705,8 @@ final class SrdSpeech: @unchecked Sendable {
                 }
                 // 有効にできなければ、restartEngineIfStopped がリトライする。
                 _ = self.activateSession(session, "became active")
+                // ほかのアプリがカテゴリを変えていると、有効にするまで使える入力が空のことがあるので、有効にしたあとに呼ぶ。
+                self.beginDisplayWait(session)
                 self.endAudioIdle()
                 if !self.inputRunning {
                     self.beginFirstOpen("フォアグラウンドへの復帰")

@@ -100,7 +100,8 @@ enum SrdAudioLog {
             do {
                 let session = AVAudioSession.sharedInstance()
                 let ports = (session.availableInputs ?? []) + session.currentRoute.inputs + session.currentRoute.outputs
-                let uids = Set(ports.map(\.uid)).filter { $0.count >= 8 }.sorted { $0.count > $1.count }
+                let builtIn: [AVAudioSession.Port] = [.builtInMic, .builtInSpeaker, .builtInReceiver]
+                let uids = Set(ports.filter { !builtIn.contains($0.portType) }.map(\.uid)).filter { $0.count >= 8 }.sorted { $0.count > $1.count }
                 let store = try OSLogStore(scope: .currentProcessIdentifier)
                 var found: [(date: Date, text: String, important: Bool)] = []
                 var scanned = 0
