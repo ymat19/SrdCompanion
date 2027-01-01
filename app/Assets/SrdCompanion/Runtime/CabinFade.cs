@@ -19,7 +19,6 @@ namespace SrdCompanion
         Material[] instances;
         float alpha = 1f;
         float presence = 1f;
-        float uncovered = 1f;
         float shown = 1f;
 
         // 出し入れの間、アバターより先に描くか（RoomFaces.SetBedPresence）。カメラを遮るときは、アバターの手前に重ねるので使わない。
@@ -27,7 +26,6 @@ namespace SrdCompanion
 
         public bool IsWall => isWall;
         public float Alpha => alpha;
-        public float Uncovered => uncovered;
         public Bounds Bounds => target.bounds;
 
         public void Setup(Renderer renderer, Material[] original, Material[] fade, bool wall)
@@ -39,7 +37,7 @@ namespace SrdCompanion
         public void SetAlpha(float value)
         {
             alpha = Mathf.Clamp01(value);
-            Show();
+            Show(alpha * presence);
         }
 
         // 出し入れする家具の不透明度（RoomFaces.UpdateYields）。遮るときの不透明度に掛ける。
@@ -47,20 +45,12 @@ namespace SrdCompanion
         {
             beforeAvatar = drawBeforeAvatar;
             presence = Mathf.Clamp01(value);
-            Show();
-        }
-
-        // 踊る間に、舞台の壁が覆う物の不透明度（DanceStage）。遮るときと出し入れの不透明度は、踊る間も RoomFaces が変えるので、別に持って掛ける。
-        public void SetUncovered(float value)
-        {
-            uncovered = Mathf.Clamp01(value);
-            Show();
+            Show(alpha * presence);
         }
 
         // 1 で元の（不透明の）材質。1 より小さいとき、Fade モードの複製に替えて、色の不透明度を a にする。0 で描かない。
-        void Show()
+        void Show(float a)
         {
-            var a = alpha * presence * uncovered;
             if (Mathf.Approximately(a, shown) && target.enabled == (a > 0f)) return;
             shown = a;
             target.enabled = a > 0f;

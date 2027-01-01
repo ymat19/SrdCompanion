@@ -1157,7 +1157,7 @@ namespace SrdCompanion.Editor
             var copies = new System.Collections.Generic.Dictionary<Material, Material>();
             Material Clipped(Material source)
             {
-                if (source.shader.name == "SrdCompanion/DepthReset") return source;
+                if (source.shader.name is "SrdCompanion/DepthReset" or "SrdCompanion/StageCover") return source;
                 if (copies.TryGetValue(source, out var existing)) return existing;
                 var standard = source.shader.name == "Standard";
                 var sprite = source.shader.name == "Sprites/Default";
@@ -2196,7 +2196,24 @@ namespace SrdCompanion.Editor
                 var renderers = UnityEngine.Object.FindObjectsByType<Transform>(FindObjectsInactive.Include, FindObjectsSortMode.None).Where(t => t.name == name).SelectMany(t => t.GetComponentsInChildren<Renderer>(true)).ToArray();
                 return renderers.Length > 0 ? renderers : throw new InvalidOperationException($"部屋に {name} が無い");
             }).ToArray();
-            Set(stage, ("covered", covered), ("dance", dance), ("fit", fit), ("roomChange", roomChange), ("daylight", UnityEngine.Object.FindFirstObjectByType<TimeOfDayLight>() ?? throw new InvalidOperationException("TimeOfDayLight が無い")), ("parts", parts.gameObject),
+            var coverMaterial = new Material(Shader.Find("SrdCompanion/StageCover") ?? throw new InvalidOperationException("SrdCompanion/StageCover のシェーダーを読めない"));
+            AssetDatabase.CreateAsset(coverMaterial, $"{GeneratedDirectory}/DanceStageCover.mat");
+            var covers = covered.Where(r => !IsHalo(r)).Select(source =>
+            {
+                var child = new GameObject("StageCover") { layer = source.gameObject.layer };
+                child.transform.SetParent(source.transform, false);
+                var mesh = source.GetComponent<MeshFilter>().sharedMesh;
+                child.AddComponent<MeshFilter>().sharedMesh = mesh;
+                var renderer = child.AddComponent<MeshRenderer>();
+                renderer.sharedMaterials = Enumerable.Repeat(coverMaterial, mesh.subMeshCount).ToArray();
+                renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                renderer.receiveShadows = false;
+                // 舞台の床（-1）より先に描く。
+                renderer.sortingOrder = -2;
+                renderer.enabled = false;
+                return (Renderer)renderer;
+            }).ToArray();
+            Set(stage, ("covered", covered), ("covers", covers), ("dance", dance), ("fit", fit), ("roomChange", roomChange), ("daylight", UnityEngine.Object.FindFirstObjectByType<TimeOfDayLight>() ?? throw new InvalidOperationException("TimeOfDayLight が無い")), ("parts", parts.gameObject),
                 ("beams", beams.Select(b => b.transform).ToArray()), ("glows", beams.Append(pool).Append(circle).Append(wall).Append(floor).ToArray()), ("confetti", confetti),
                 ("rooms", UnityEngine.Object.FindObjectsByType<RoomFaces>(FindObjectsInactive.Include, FindObjectsSortMode.None)),
                 ("wall", wall.GetComponent<MeshFilter>()), ("wallMesh", wallMesh), ("wideWallMesh", WallMesh("WallWide", WallHeight * DanceStage.WideHeight)));
