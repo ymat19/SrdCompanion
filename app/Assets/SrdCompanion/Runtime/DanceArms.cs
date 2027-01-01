@@ -35,6 +35,8 @@ namespace SrdCompanion
         MeshCollider[] body = System.Array.Empty<MeshCollider>();
         Transform hips, neck;
         GameObject avatar;
+        // 手の皮膚を持つメッシュを、体の皮膚とみなす。
+        SkinnedMeshRenderer skin;
         // 大きさを変えた骨と、その倍率（BustSize）。
         string[] resized = System.Array.Empty<string>();
         float size = 1f;
@@ -76,7 +78,6 @@ namespace SrdCompanion
             Transform[] Bones(params HumanBodyBones[] ids) => ids.Select(animator.GetBoneTransform).Where(t => t != null).ToArray();
             var parts = Bones(HumanBodyBones.Hips, HumanBodyBones.Spine, HumanBodyBones.Chest, HumanBodyBones.UpperChest, HumanBodyBones.LeftUpperLeg, HumanBodyBones.RightUpperLeg);
             var ends = Bones(HumanBodyBones.LeftShoulder, HumanBodyBones.RightShoulder, HumanBodyBones.Neck, HumanBodyBones.LeftLowerLeg, HumanBodyBones.RightLowerLeg);
-            var hands = arms.Select(a => a.Hand).ToArray();
             Transform PartOf(Transform bone)
             {
                 for (; bone != null; bone = bone.parent)
@@ -86,9 +87,7 @@ namespace SrdCompanion
                 }
                 return null;
             }
-            // 手の皮膚を持つメッシュを、体の皮膚とみなす。
-            var skin = avatar.GetComponentsInChildren<SkinnedMeshRenderer>(true).Where(r => r.sharedMesh != null)
-                .OrderByDescending(r => r.sharedMesh.boneWeights.Count(w => hands.Any(h => r.bones[w.boneIndex0] != null && r.bones[w.boneIndex0].IsChildOf(h)))).First();
+            if (skin == null) skin = avatar.GetComponentsInChildren<SkinnedMeshRenderer>(true).Where(r => r.sharedMesh != null).OrderByDescending(HandVertices).First();
             var (vertices, weights, bones) = (skin.sharedMesh.vertices, skin.sharedMesh.boneWeights, skin.bones);
             if (size != 1f) Scale(vertices, weights, bones, skin.sharedMesh.bindposes);
             var partOfBone = bones.Select(b => b == null ? null : PartOf(b)).ToArray();
@@ -109,6 +108,13 @@ namespace SrdCompanion
                 return collider;
             }).ToArray();
             Debug.Log($"[DanceArms] 体の表面 {string.Join("、", body.Select(b => $"{b.sharedMesh.name} {b.sharedMesh.vertexCount}"))}");
+        }
+
+        // 手の骨に付いた頂点の数。SkinnedMeshRenderer.bones は読むたびに配列を作るので、頂点ごとに読まない。
+        int HandVertices(SkinnedMeshRenderer renderer)
+        {
+            var hand = renderer.bones.Select(b => b != null && arms.Any(a => b.IsChildOf(a.Hand))).ToArray();
+            return renderer.sharedMesh.boneWeights.Count(w => hand.Length > 0 && hand[w.boneIndex0]);
         }
 
         // 元の姿勢の頂点を、resized の骨を size 倍にしたときの位置に動かす。
