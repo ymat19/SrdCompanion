@@ -30,7 +30,9 @@ namespace SrdCompanion
 
         ParticleSystemRenderer dropRenderer, beadRenderer, runRenderer;
         MaterialPropertyBlock block;
+        Renderer[] renderers;
         (Material material, int queue)[] materials;
+        int firstQueue;
         float target;
         float amount;
 
@@ -42,7 +44,9 @@ namespace SrdCompanion
             beadRenderer = beads.GetComponent<ParticleSystemRenderer>();
             runRenderer = runs.GetComponent<ParticleSystemRenderer>();
             block = new MaterialPropertyBlock();
-            materials = new[] { mist, dropRenderer, beadRenderer, runRenderer }.SelectMany(r => r.materials).Where(m => m != null).Select(m => (m, m.renderQueue)).ToArray();
+            renderers = new[] { mist, dropRenderer, beadRenderer, runRenderer };
+            materials = renderers.SelectMany(r => r.materials).Where(m => m != null).Select(m => (m, m.renderQueue)).ToArray();
+            firstQueue = materials.Min(m => m.queue);
         }
 
         void OnDestroy()
@@ -58,10 +62,9 @@ namespace SrdCompanion
             // 正面へ戻って壁が現れる間は、空の板も半透明なので、空（RoomInterior）と壁（CabinFade）の間に描く。
             var fading = !room.EyeBehindWall && room.WallAlpha < 1f;
             const int transparent = (int)UnityEngine.Rendering.RenderQueue.Transparent;
-            var first = materials.Min(m => m.queue);
             foreach (var (material, queue) in materials)
-                material.renderQueue = room.EyeBehindWall ? transparent : fading ? transparent + queue - first : queue;
-            foreach (var renderer in new[] { mist, dropRenderer, beadRenderer, runRenderer }) renderer.sortingOrder = fading ? FadeOrder : 0;
+                material.renderQueue = room.EyeBehindWall ? transparent : fading ? transparent + queue - firstQueue : queue;
+            foreach (var renderer in renderers) renderer.sortingOrder = fading ? FadeOrder : 0;
         }
 
         // 内装を替えて有効になったときに、降っている雨を 0 から出し直さない。

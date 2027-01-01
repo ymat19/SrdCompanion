@@ -21,9 +21,9 @@ void ClipStageKept(float2 pixel)
     clip(_StageKept - StageNoise(pixel));
 }
 
-void ClipShadowKept(float2 pixel)
+void ClipShadowKept(float2 pixel, float alpha)
 {
-    clip(_ShadowKept - StageNoise(pixel));
+    clip(_ShadowKept * alpha - StageNoise(pixel));
 }
 
 void ClipStageCovered(float2 pixel)

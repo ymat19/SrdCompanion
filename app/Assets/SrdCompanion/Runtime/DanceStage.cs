@@ -101,7 +101,7 @@ namespace SrdCompanion
         // 家具は、舞台が覆い切るまで、元の材質のまま描き、舞台を上から重ねる。横か後ろから見て壁を消している間は、覆う物が無いので、画素を間引いて薄くする。
         // 壁の濃さに応じて 2 つを混ぜるのは、途中で視点を回したときに、家具の明るさが急に変わらないようにするためである。
         // 舞台が覆い切ったら描かない。enabled は、部屋の側が切り替えることがあるので使わない。
-        void CoverFurniture(Vector3 view)
+        void CoverFurniture()
         {
             // 壁が薄い間は、舞台を重ねた家具も、壁越しと、床と部屋の壁の隙間で見える。level が 1 になって描くのを止めるときに残っていると、急に消えるので、
             // その前に、描く画素を 0 にする。
@@ -110,7 +110,7 @@ namespace SrdCompanion
             foreach (var renderer in covered)
             {
                 renderer.forceRenderingOff = level >= 1f;
-                if (renderer.TryGetComponent<CabinFade>(out var fade)) fade.SetStageLevel(level, view, roomChange.InBedroom);
+                if (renderer.TryGetComponent<CabinFade>(out var fade)) fade.SetStageLevel(level, fit.OrbitDirection, fit.OrbitFraming, roomChange.InBedroom);
                 // 半透明に替えた家具は、CabinFade が薄くする。
                 SetKept(renderer, fade == null ? kept : fade.Translucent ? fade.Kept : kept * fade.Kept, 0f, fade == null ? 1f : fade.Kept);
             }
@@ -174,7 +174,7 @@ namespace SrdCompanion
             wallLevel = wallShown ? Mathf.Min(faded, Mathf.Clamp01(distance / WallNearFade)) : Mathf.Min(faded, wallLevel * Mathf.Clamp01(distance / wallDistance));
             wallDistance = Mathf.Max(distance, 0.001f);
             wallRenderer.forceRenderingOff = wallLevel <= 0f;
-            CoverFurniture(fit.OrbitDirection);
+            CoverFurniture();
             var emission = confetti.emission;
             emission.enabled = on && dance.Celebrating;
             for (var i = 0; i < glows.Length; i++)

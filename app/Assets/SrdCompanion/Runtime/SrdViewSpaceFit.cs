@@ -1156,6 +1156,8 @@ namespace SrdCompanion
             ? (srdCameras.LeftEyeCamera.transform.position, srdCameras.RightEyeCamera.transform.position) : (watcher.position, watcher.position);
         // 操作で回した視点の向き。見る人の頭の動きと、踊る顔を追う動きでは変わらない。
         public Vector3 OrbitDirection => Quaternion.AngleAxis(orbitYaw, Vector3.up) * Quaternion.AngleAxis(orbitPitch, Vector3.right) * Vector3.forward;
+        // 操作で決めたズームと移動。
+        public Vector3 OrbitFraming => new Vector3(zoom, panX, panY);
 
         // 構図の中心（箱の底）から左右の目までの、世界の向きのベクトル。上下に傾ける操作（orbitPitch）と移動の操作（panX）を戻し、ELF-MN1 の実寸の m で
         // 返す。左右に回した角度と、見る人の頭の位置だけで決まり、ズーム、傾き、構図の大きさ、踊る顔を追う動きでは変わらない。

@@ -136,6 +136,12 @@ Shader "SrdCompanion/RoomStandard"
             #pragma multi_compile_instancing
             #pragma vertex vertShadowCaster
             #pragma fragment Fragment
+            // Standard は、半透明の材質の影を、Graphics Tier の Semitransparent Shadows が無効だと、不透明度が _Cutoff を下回ったときに一度に消す。
+            // 家具の影が急に消えないように、設定に関わらず、不透明度の分だけ画素を間引く。
+            #ifdef _ALPHABLEND_ON
+            #undef _ALPHABLEND_ON
+            #define ROOM_FADE
+            #endif
             #include "UnityStandardShadow.cginc"
             #include "StageDither.cginc"
 
@@ -145,7 +151,11 @@ Shader "SrdCompanion/RoomStandard"
             #endif
             ) : SV_Target
             {
-                ClipShadowKept(input.pos.xy);
+                #ifdef ROOM_FADE
+                ClipShadowKept(input.pos.xy, _Color.a);
+                #else
+                ClipShadowKept(input.pos.xy, 1);
+                #endif
                 #ifdef UNITY_STANDARD_USE_SHADOW_OUTPUT_STRUCT
                 return fragShadowCaster(input, i);
                 #else

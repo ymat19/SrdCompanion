@@ -144,6 +144,8 @@ namespace SrdCompanion
             fade = new Material(source) { renderQueue = (int)UnityEngine.Rendering.RenderQueue.Transparent };
             fade.SetFloat("_SrcBlend", (float)UnityEngine.Rendering.BlendMode.SrcAlpha);
             fade.SetFloat("_DstBlend", (float)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
+            // デプスを書くと、空の板より遠い床が、あとから描けない。
+            fade.SetFloat("_ZWrite", 0f);
             return skyFades[source] = fade;
         }
 
