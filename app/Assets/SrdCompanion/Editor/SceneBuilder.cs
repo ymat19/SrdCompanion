@@ -2365,7 +2365,8 @@ namespace SrdCompanion.Editor
             var dateTime = Group("DateTime", clock, new Vector3(-0.24f, -0.1f, 0f));
             var date = Label("Date", dateTime, new Vector3(-0.185f, 0.065f, 0f), 0.05f, TextAlignmentOptions.Left, new Vector2(0.5f, 0.07f), shadowed);
             var time = Label("Time", dateTime, new Vector3(-0.19f, -0.025f, 0f), 0.15f, TextAlignmentOptions.Left, new Vector2(0.5f, 0.2f), shadowed);
-            var timer = Group("Timer", clock, new Vector3(0.32f, -0.135f, 0f));
+            // 髪より手前に出す。パネルの面に置くと、項目名が髪に隠れる。手前に出すほど、頭を左へ動かしたときに右へずれ、パネルの端で切れやすい。
+            var timer = Group("Timer", clock, new Vector3(0.3f, -0.137f, -0.05f));
             var disc = Shape("Disc", timer, 0);
             var track = Shape("Track", timer, 1);
             var ring = Shape("Ring", timer, 2);
@@ -2373,8 +2374,8 @@ namespace SrdCompanion.Editor
             var left = Label("Left", timer, Vector3.zero, 0.072f, TextAlignmentOptions.Center, new Vector2(0.24f, 0.09f), font.material);
             var phase = Label("Phase", timer, new Vector3(0f, -0.062f, 0f), 0.036f, TextAlignmentOptions.Center, new Vector2(0.2f, 0.05f), font.material);
             // 取り組む項目の名前。2 行にすると、仕事をするアバターの髪に重なるので、1 行に収まらない名前は末尾を省く。
-            // 円の真下に置く。右へずらすと、頭を横へ動かしたときに、地の右端がパネルの端で切れる。
-            var todo = Label("Todo", timer, new Vector3(0f, -0.225f, 0f), 0.036f, TextAlignmentOptions.Top, new Vector2(0.22f, 0.12f), font.material);
+            // 円の中心より右へずらして、髪を避ける。これより右へ広げると、頭を横へ動かしたときに、地の右端がパネルの端で切れる。
+            var todo = Label("Todo", timer, new Vector3(0.021f, -0.225f, 0f), 0.036f, TextAlignmentOptions.Top, new Vector2(0.217f, 0.12f), font.material);
             (todo.overflowMode, todo.textWrappingMode) = (TextOverflowModes.Ellipsis, TextWrappingModes.NoWrap);
             timer.gameObject.SetActive(false);
 

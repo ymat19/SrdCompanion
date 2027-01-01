@@ -28,7 +28,7 @@ namespace SrdCompanion
         // 声の無い文（エラーと、声を作れなかった返答）を出す時間。日本の映画の字幕の目安の、1 秒に 4 文字。
         const float SilentCharactersPerSecond = 4f;
         const float PillMarginX = 0.035f, PillMarginY = 0.02f;
-        const float TodoMarginX = 0.022f, TodoMarginY = 0.013f;
+        const float TodoMarginX = 0.018f, TodoMarginY = 0.013f;
         static readonly Color PillColor = new Color(0f, 0f, 0f, 0.6f);
         // 利用者の発話は、字幕の色で話者を分ける。
         static readonly Color UserColor = new Color(0.72f, 0.88f, 1f);
@@ -333,7 +333,7 @@ namespace SrdCompanion
 
         // 日時とタイマーを、頭の位置へ向ける。アバターを囲む弧（CHARA³ CLOCK。note.com/yorimiya/n/n5d0bd50064a0）に沿わせて曲げると、
         // 端の文字ほど横に縮み、縮み方が左右の目でも違うので、歪んで見えた。曲げずに弧の上に置くだけでも、パネルの面より手前に出るので、
-        // 頭を横へ動かすと大きくずれ、パネルの端で切れる。そのため、中心はパネルの面に置く（Place）。
+        // 頭を横へ動かすと大きくずれ、パネルの端で切れる。そのため、日時はパネルの面に置く（Place）。
         public void FaceClock(Vector3 viewer)
         {
             // 上の向きをパネルの横の向きから求め、どこから見ても、字の並びがパネルの横の辺と平行に見えるようにする。clockRoot.up を使うと、
