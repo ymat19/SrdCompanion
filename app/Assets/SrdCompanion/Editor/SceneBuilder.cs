@@ -125,7 +125,7 @@ namespace SrdCompanion.Editor
                 ("voiceSamples", VoiceSamples(voices)));
             var interjections = AddInterjections(avatar, mouth, speechController, synthesizer, voices);
             Set(screen, ("interjections", interjections));
-            Set(listener, ("interjections", interjections));
+            Set(listener, ("interjections", interjections), ("profile", settings.Profile));
             Set(avatar.AddComponent<WaitingVoice>(), ("dialogProcessor", dialogProcessor), ("contentProcessor", contentProcessor), ("listener", listener), ("voice", interjections));
             var bootstrap = avatar.AddComponent<AvatarBootstrap>();
             Set(bootstrap,

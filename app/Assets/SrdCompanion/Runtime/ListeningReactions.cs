@@ -54,6 +54,11 @@ namespace SrdCompanion
                     partialLength = 0;
                     voiceDue = false;
                     break;
+                case "wake":
+                    // 呼ばれたことに気づいたと、身振りで知らせる。音で知らせないのは、Alexa Voice Service の UX Attention System が、
+                    // 視覚の手がかりが強い製品では、音の既定をオフにしてよいとしているため。
+                    if (animator != null && !activity.Is("sleep")) Nod();
+                    break;
                 case "backchannel":
                     OnBackchannel(e.text);
                     break;

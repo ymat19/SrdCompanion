@@ -226,6 +226,8 @@ jobs:
           path: .webrtc-apm
           key: ${{ steps.apm.outputs.cache-primary-key }}
       - run: $ios/webrtc-apm.sh install .webrtc-apm "$RUNNER_TEMP/xcode"
+      # ウェイクワードの検出（LiveKit WakeWord）の Swift Package を作り、UnityFramework にリンクする。
+      - run: $ios/wake-word.sh install "$RUNNER_TEMP/xcode"
       - working-directory: app
         env:
           XCODE_PROJECT_DIR: ${{ runner.temp }}/xcode

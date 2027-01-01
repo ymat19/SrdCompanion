@@ -33,6 +33,8 @@ public typealias SrdSpeechCallback = @convention(c) (UnsafePointer<CChar>?) -> V
 // 利用者の声が途切れていれば pause、話していれば speech）。
 // vadStart と vadEnd（VAD が発話区間に入った、出た。C# が返答の再生中の割り込みに使う。text は空）。
 // othersVoice（利用者が話し終えたあとも、ほかの声で発話区間が続いている間に入った、出た。text は start か end）。
+// wake（ウェイクワードを検出した）、wakeModel（モデルを読み込んだ）、wakeFailed（検出器を使えない）、obsWake（60 秒ごとの推論時間とスコア。
+// SrdWakeWord.swift）。
 // Item 58 の soundModel、obsSound、obsSoundTime、soundError（SrdSound.swift。SoundAnalysis の speech の confidence）。
 // text は人が読む説明か、認識した文字で、状態を見るのには使わない。final は C# に送らない。
 // CompanionScreen が final で表示を消すので、partial に確定もつないで送る。
@@ -128,6 +130,19 @@ public func SrdSpeech_Reading(_ text: UnsafePointer<CChar>, _ out: UnsafeMutable
     }
     out[bytes.count] = 0
     return Int32(bytes.count)
+}
+
+// ウェイクワードのモデル（StreamingAssets からのパス）と、検出とみなすスコアを渡す。モデルのファイルが無ければ 0 を返す。
+@_cdecl("SrdSpeech_LoadWakeWord")
+public func SrdSpeech_LoadWakeWord(_ path: UnsafePointer<CChar>, _ threshold: Float) -> Int32 {
+    SrdSpeech.shared.loadWakeWord(path: String(cString: path), threshold: threshold) ? 1 : 0
+}
+
+// 1 なら、ウェイクワードを検出するまで、音声を SpeechAnalyzer に渡さない。検出したら、自分で解除して wake の出来事を送る。0 なら、
+// 検出を待たずに渡す。
+@_cdecl("SrdSpeech_WaitForWakeWord")
+public func SrdSpeech_WaitForWakeWord(_ waiting: Int32) {
+    SrdSpeech.shared.waitForWakeWord(waiting != 0)
 }
 
 // ChatdollKit の DialogProcessor.OnEndAsync（対話ごとに 1 回）で呼ぶ。SpeechAnalyzerListener が、聞き取っている間だけ呼ぶ。
@@ -570,6 +585,16 @@ final class SrdSpeech: @unchecked Sendable {
     private static let vadTwoWindowsSeconds = 2 * 576 / 16000.0
     // 話し終えたかの判定。秒は解析器の時間軸の上の位置。
     private var listening = true
+    // ウェイクワードを待っている間は true。その間の音声は、SpeechAnalyzer ではなく wakeWord に渡し、直近の wakeKeepSeconds だけを
+    // wakeAudio に残す。
+    private var waitingForWakeWord = false
+    private var wakeWord: SrdWakeWord?
+    private var wakeAudio: [(buffer: AVAudioPCMBuffer, startFrame: Int64)] = []
+    // 検出したときに、さかのぼって SpeechAnalyzer に渡す秒。「イメリス、明日の天気は？」と続けて話したときに、用件の頭を失わない
+    // ためと、呼びかけだけのときにも発話として返答するためである。0.5 秒は、Alexa Voice Service が要求するウェイクワードの前の音声の長さ
+    // （Enable Cloud-Based Wake Word Verification の「500 milliseconds of pre-roll」）。1.2 秒は、ウェイクワードを言う長さの見積もり
+    // （自前で決めた値）。
+    private static let wakeKeepSeconds = 0.5 + 1.2
     // ChatdollKit の値（SrdSpeech_SetTurnConfig）。受け取るまでは区切らない（こちらで既定の値を持たない）。
     private var silenceSeconds: Double?
     private var minSpeechSeconds: Double = 0
@@ -3131,7 +3156,10 @@ final class SrdSpeech: @unchecked Sendable {
                 let item = (buffer: processed.buffer, startFrame: raw.startFrame)
                 converted = item
                 peak = max(peak, bufferPeak)
-                if listening {
+                if listening, waitingForWakeWord {
+                    wakeWord?.feed(item.buffer)
+                    keepWakeAudio(item)
+                } else if listening {
                     soundItem = (item.buffer, item.startFrame, replyPlayingSince == nil)
                     if replyPlayingSince != nil || interjection != nil, !bargeInFeeding, !echoPassesReply {
                         // setListening(false) と違い、区切る前の発話は破棄しない。
@@ -4017,7 +4045,10 @@ final class SrdSpeech: @unchecked Sendable {
             withheldAudio = []
             bargeInFeeding = false
             interjection = nil
+            wakeAudio = []
         }
+        // 止めている間は検出器にも渡さないので、戻すときに、止める前の音声を忘れさせる。
+        if !wasListening, value, waitingForWakeWord { wakeWord?.arm() }
         let carriedNote = wasListening && !value ? takeCarriedReport("新しい解析器の途中で聞き取りを止めた") : nil
         listening = value
         generation += 1
@@ -4029,6 +4060,88 @@ final class SrdSpeech: @unchecked Sendable {
             emit("turnInfo", carriedNote)
         }
         emit(NativeEvent(kind: "listening", text: "\(value ? "聞き取りに戻した" : "聞き取りを止めた"): \(Self.describe(AVAudioSession.sharedInstance()))\(stoppedNote)", listening: value))
+    }
+
+    func loadWakeWord(path: String, threshold: Float) -> Bool {
+        let file = Bundle.main.bundleURL.appendingPathComponent("Data/Raw/\(path)").path
+        guard FileManager.default.fileExists(atPath: file) else {
+            emit("wakeFailed", "ファイルが無い: \(path)")
+            return false
+        }
+        let detector = SrdWakeWord(path: file, threshold: threshold, detected: { [weak self] in self?.wake(score: $0) },
+                                   report: { [weak self] in self?.emit($0, $1) })
+        lock.lock()
+        wakeWord = detector
+        if waitingForWakeWord { detector.arm() }
+        lock.unlock()
+        return true
+    }
+
+    func waitForWakeWord(_ value: Bool) {
+        lock.lock()
+        guard value != waitingForWakeWord else {
+            lock.unlock()
+            return
+        }
+        waitingForWakeWord = value
+        wakeAudio = []
+        if value {
+            // 待つ前の音声は、検出したあとの発話に混ぜない（setListening と同じ）。
+            pending = []
+            retained = []
+            headCount = 0
+            withheldAudio = []
+            bargeInFeeding = false
+            wakeWord?.arm()
+        } else {
+            wakeWord?.disarm()
+        }
+        let shown = !shownText.isEmpty
+        generation += 1
+        resetUtterance(boundary: timeline.position)
+        lock.unlock()
+        // 途中経過を出したままにしない。待っている間は、次の途中経過が届かない。
+        if shown { emit("partial", "") }
+        emit("turnInfo", value ? "ウェイクワードを待つ" : "ウェイクワードを待つのをやめた")
+    }
+
+    // SrdWakeWord が、検出したときに呼ぶ。
+    private func wake(score: Float) {
+        lock.lock()
+        guard waitingForWakeWord, listening else {
+            // 検出器は、検出すると止まる。聞き取りを止めている間に届いたら、待ち直す。
+            if waitingForWakeWord { wakeWord?.arm() }
+            lock.unlock()
+            return
+        }
+        waitingForWakeWord = false
+        let kept = wakeAudio
+        wakeAudio = []
+        generation += 1
+        let start = kept.first.map { timeline.seconds($0.startFrame) } ?? timeline.position
+        resetUtterance(boundary: start)
+        for item in kept {
+            if let pipeline {
+                pipeline.feed(item.buffer, startFrame: item.startFrame)
+                retained.append(item)
+                pipelineFedEnd = item.startFrame + Int64(item.buffer.frameLength)
+            } else {
+                pending.append(item)
+            }
+        }
+        // 返答の再生中に呼ばれたら、C# が返答を止める。止まるまでの間の音声も渡す。
+        bargeInFeeding = replyPlayingSince != nil
+        lock.unlock()
+        emit("wake", String(format: "スコア %.3f、さかのぼって渡した位置 %.2f 秒から", score, start))
+    }
+
+    // lock の中で呼ぶ。
+    private func keepWakeAudio(_ item: (buffer: AVAudioPCMBuffer, startFrame: Int64)) {
+        // 解析器を作り直して形式が変わったら、前の形式の音声は新しい解析器に渡せない。
+        if let last = wakeAudio.last, last.buffer.format != item.buffer.format { wakeAudio = [] }
+        wakeAudio.append(item)
+        let oldest = item.startFrame + Int64(item.buffer.frameLength) - timeline.frame(Self.wakeKeepSeconds)
+        wakeAudio.removeAll { $0.startFrame + Int64($0.buffer.frameLength) <= oldest }
     }
 
     // lock の中で呼ぶ。
@@ -4394,7 +4507,7 @@ final class SrdSpeech: @unchecked Sendable {
         // 区切りの位置は、返答の音声が鳴っているかによらず、いまの解析器に渡し終えた位置にする。鳴っているかで位置を
         // 選ぶと、feed が lock を外してからここに来るまでに setReplyPlaying(false) が入った場合に、渡していない位置で区切る
         // （ビルド 448 で、区切りで終えた解析器が戻らなかった。これが原因という仮説）。
-        guard let pipeline, listening, !switching, !restarting, let silence = silenceSeconds, segmentEnd > lastFinishTarget,
+        guard let pipeline, listening, !waitingForWakeWord, !switching, !restarting, let silence = silenceSeconds, segmentEnd > lastFinishTarget,
               let targetFrame = pipelineFedEnd, targetFrame > 0 else {
             lock.unlock()
             return

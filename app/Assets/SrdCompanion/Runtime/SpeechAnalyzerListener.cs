@@ -200,6 +200,122 @@ namespace SrdCompanion
             Debug.Log("[SpeechAnalyzerListener] StopListening が呼ばれた（聞き取りの状態は変えない）");
         }
 
+        // ウェイクワードのモード。オンの間は、検出するまで、Swift が音声を SpeechAnalyzer に渡さない（SrdWakeWord.swift）。既定はオフで、
+        // いつも聞き取る。
+        const string WakeWordPrefsKey = "listening.wakeWord";
+        // 検出してから、話し始めるのを待つ秒。会話のあとに、もう一度呼ばずに話せる秒（ChatdollKit の AIAvatar の conversationTimeout の
+        // 既定値）と同じにする。Google Home の Continued Conversation も約 10 秒である（docs/wake-word.md）。
+        const float WakeWaitSeconds = 10f;
+        // 途中経過か文が届いてから、AIAvatar の Mode が Conversation に変わるまでの余裕の秒（自前で決めた値）。
+        const float WakeHandoffSeconds = 1f;
+        // 待つ状態に戻す時点で話している途中なら、話し終えたあと、途中経過が届くまで待つ秒（自前で決めた値）。
+        const float WakeResultSeconds = 2f;
+        // VAD が発話の開始を知らせるまでの遅れを見込んで、待つ状態に戻す前に置く秒（自前で決めた値）。
+        const float WakeVoiceStartSeconds = 0.5f;
+        [SerializeField] TextAsset profile;
+        AvatarProfile.WakeWord wakeWord = new();
+        bool wakeWordMode;
+        bool wakeWordLoaded;
+        bool waitingForWakeWord;
+        bool partialShown;
+        float wokenAt = float.MinValue;
+        float heardAt = float.MinValue;
+        // 待つ状態に戻すのを、話している途中の発話のために延ばしている間の値。closingAt は延ばし始めた時刻、closingVoice はその時点の
+        // 発話区間の開始、closeAt は戻す時刻。
+        float? closingAt;
+        double? closingVoice;
+        float closeAt;
+        float voiceEndedAt = float.MinValue;
+
+        // このアバターに、ウェイクワードのモデルがある。
+        public bool WakeWordAvailable => !string.IsNullOrEmpty(wakeWord.model);
+        public string WakePhrase => wakeWord.phrase;
+        public bool WakeWordMode => wakeWordMode;
+        // ウェイクワードを待っていて、音声を認識していない。
+        public bool WaitingForWakeWord => waitingForWakeWord;
+        // ウェイクワードのモードで、利用者が話している。途中経過は、待っている間は届かず、検出した直後は遅れて届くので、VAD で判断する。
+        // UtteranceNearReply を使わないのは、turn が届くまで true のまま残るためで、待っている間は turn が届かない。
+        public bool SpeakingInWakeWordMode => wakeWordMode && ShouldListen && UserSpeaking && !(replyPlaying || InEchoTail || NearInterjection);
+        public event Action WaitingForWakeWordChanged;
+
+        // CompanionScreen の「聞き取り方」から呼ぶ。
+        public void SetWakeWordMode(bool value)
+        {
+            PlayerPrefs.SetInt(WakeWordPrefsKey, value ? 1 : 0);
+            PlayerPrefs.Save();
+            ApplyWakeWordMode(value, "利用者が選んだ");
+        }
+
+        void ApplyWakeWordMode(bool value, string reason)
+        {
+            wakeWordMode = value && WakeWordAvailable;
+            Debug.Log($"[WakeWord] {(wakeWordMode ? "ウェイクワードで聞き取る" : "いつも聞き取る")}: {reason}");
+#if UNITY_IOS && !UNITY_EDITOR
+            // モデルは、初めてオンにしたときに読み込む。失敗は wakeFailed の出来事で届く。
+            if (wakeWordMode && !wakeWordLoaded) wakeWordLoaded = SrdSpeech_LoadWakeWord($"WakeWord/{wakeWord.model}.onnx", wakeWord.threshold) != 0;
+#endif
+            WatchWakeWord();
+        }
+
+        // 会話が終わったら、ウェイクワードを待つ状態に戻す。会話が続いているかは、ChatdollKit の AIAvatar の Mode で決める（返答のあと
+        // conversationTimeout の間は Conversation のまま）。自分から話す発話とリマインダーは、待つ状態を変えない。
+        void WatchWakeWord()
+        {
+            var waiting = wakeWordMode && (waitingForWakeWord || ConversationOver());
+            if (waiting == waitingForWakeWord) return;
+            waitingForWakeWord = waiting;
+#if UNITY_IOS && !UNITY_EDITOR
+            SrdSpeech_WaitForWakeWord(waiting ? 1 : 0);
+#endif
+            WaitingForWakeWordChanged?.Invoke();
+        }
+
+        bool ConversationOver()
+        {
+            var now = Time.realtimeSinceStartup;
+            // 途中経過は、区切りの文も空の途中経過も届かずに終わることがあるので、更新が止まったら、話しているとみなさない。
+            var hearing = now - heardAt < (partialShown ? WakeWaitSeconds : WakeHandoffSeconds);
+            if (hearing || now - wokenAt < WakeWaitSeconds || (aiAvatar != null && aiAvatar.Mode >= AIAvatar.AvatarMode.Conversation))
+            {
+                closingAt = null;
+                return false;
+            }
+            // 時間切れの直前に話し始め、途中経過がまだ届いていない発話を破棄しない。延ばすのは、1 つの発話区間だけにする。
+            // 後続の区間でも延ばすと、テレビの声が続く間、戻らない。
+            if (closingAt == null)
+            {
+                closingAt = now;
+                closeAt = Mathf.Max(now + WakeVoiceStartSeconds, voiceEndedAt + WakeResultSeconds);
+                closingVoice = null;
+            }
+            if (closingVoice == null && UserSpeaking) closingVoice = vadStartPosition;
+            if (closingVoice != null && UserSpeaking && vadStartPosition == closingVoice && now - closingAt < WakeWaitSeconds)
+            {
+                closeAt = now + WakeResultSeconds;
+            }
+            if (now < closeAt) return false;
+            closingAt = null;
+            return true;
+        }
+
+        // Swift は、検出した時点で待つのをやめ、直前の音声から SpeechAnalyzer に渡し始めている。
+        void OnWake()
+        {
+            if (!waitingForWakeWord) return;
+            waitingForWakeWord = false;
+            wokenAt = Time.realtimeSinceStartup;
+            interjections.Stop();
+            // 返答の途中で呼ばれたら、すぐに止める。ウェイクワードは返答の文のエコーではないので、途中経過を待って確かめない。
+            if (AIAvatarStopsReply())
+            {
+                partialBargeInTriggered = true;
+                Debug.Log($"[SpeechAnalyzerListener] OnBargeIn を呼んだ: 条件 ウェイクワード、{DescribeDialog()} [位置 {latestPosition:F2} 秒]");
+                ReplyStopping?.Invoke();
+                OnBargeIn?.Invoke();
+            }
+            WaitingForWakeWordChanged?.Invoke();
+        }
+
         // CompanionScreen のミュートのボタンから呼ぶ。
         public void SetMuted(bool value)
         {
@@ -233,6 +349,8 @@ namespace SrdCompanion
             if (listening == IsRecording) return;
             IsRecording = listening;
             if (listening) listeningResumedPosition = latestPosition;
+            // Swift は、止めたときに途中経過を破棄し、空の途中経過を送らない。
+            else partialShown = false;
             Debug.Log($"[SpeechAnalyzerListener] {(listening ? "聞き取りに戻した" : "聞き取りを止めた")}: {reason}（ミュート {muted}、試し聞き {previewing}）");
 #if UNITY_IOS && !UNITY_EDITOR
             SrdSpeech_SetListening(listening ? 1 : 0);
@@ -725,7 +843,7 @@ namespace SrdCompanion
             if (aecPassesReply) return;
             // 返答を待つ間の一言は、エコーと利用者の声を Swift が音で分ける（interjectionUser の出来事）。
             if (sound == Sound.Waiting) return;
-            if (!ShouldListen || !replyPlaying || vadBargeInTriggered || vadStartPosition is not double segmentStart) return;
+            if (!ShouldListen || waitingForWakeWord || !replyPlaying || vadBargeInTriggered || vadStartPosition is not double segmentStart) return;
             var start = Math.Max(Math.Max(segmentStart, listeningResumedPosition), replyAfterInterjectionPosition);
             var duration = (float)(latestPosition - start);
             var shouldBargeIn = BargeInCondition != null
@@ -763,6 +881,8 @@ namespace SrdCompanion
         string DescribeDialog() => aiAvatar == null
             ? "AIAvatar なし"
             : $"AIAvatar の Mode {aiAvatar.Mode}、DialogProcessor.Status {aiAvatar.DialogProcessor.Status}";
+
+        void Awake() => wakeWord = AvatarProfile.Parse(profile.text).wakeWord;
 
         void Start()
         {
@@ -812,6 +932,7 @@ namespace SrdCompanion
 #else
             events.Enqueue(new SrdSpeechEvent { kind = "model", text = "エディタでは動かない（Swift のプラグインは iOS の実機だけ）" });
 #endif
+            ApplyWakeWordMode(PlayerPrefs.GetInt(WakeWordPrefsKey, 0) == 1, "保存した設定");
         }
 
         // abb1735 で StartListening が SrdSpeech_SetListening(1) を呼んでいた時点と条件（ミュート中と試し聞き中は呼ばない）に合わせる。
@@ -837,7 +958,17 @@ namespace SrdCompanion
                 NativeEventReceived?.Invoke(e);
                 switch (e.kind)
                 {
+                    case "wake":
+                        OnWake();
+                        break;
+                    case "wakeFailed":
+                        // 何を言っても反応しない状態にしないよう、いつも聞き取る。設定は消さず、次の起動でもう一度試す。
+                        wakeWordLoaded = false;
+                        ApplyWakeWordMode(false, "検出器を使えない");
+                        break;
                     case "turn":
+                        partialShown = false;
+                        heardAt = Time.realtimeSinceStartup;
                         // 句読点だけの発話と、返答の文のエコーだけの発話は、保留した割り込みも確定せず、AIAvatar に渡さない。
                         if (FilterTurn(e.text, e.runs))
                         {
@@ -850,6 +981,8 @@ namespace SrdCompanion
                         }
                         break;
                     case "partial":
+                        partialShown = !string.IsNullOrEmpty(e.text);
+                        if (partialShown) heardAt = Time.realtimeSinceStartup;
                         CheckPartialBargeIn(e.text, e.heardEnd);
                         if (ShouldListen && !utteranceNearReply && !string.IsNullOrEmpty(e.text)) PartialHeard?.Invoke(e.text);
                         break;
@@ -880,8 +1013,10 @@ namespace SrdCompanion
                     case "othersVoice":
                         // vadStartPosition を null にしないのは、割り込みの判定（CheckVadBargeIn）が、この区間の長さを使うため。
                         othersVoice = e.text == "start";
+                        if (othersVoice) voiceEndedAt = Time.realtimeSinceStartup;
                         break;
                     case "vadEnd":
+                        if (UserSpeaking) voiceEndedAt = Time.realtimeSinceStartup;
                         vadStartPosition = null;
                         othersVoice = false;
                         break;
@@ -895,6 +1030,7 @@ namespace SrdCompanion
             RetryAudioOutput();
             if (holdingReply && (!aecPassesReply || Time.realtimeSinceStartup >= holdDeadline)) EndHold(false);
             CheckVadBargeIn();
+            WatchWakeWord();
         }
 
         static void Log(SrdSpeechEvent e)
@@ -928,6 +1064,7 @@ namespace SrdCompanion
                 case "engine":
                     Debug.Log($"[SpeechAnalyzer] engine: {(e.engineRunning ? "running" : "stopped")} {e.text}{at}");
                     break;
+                case "wakeFailed":
                 case "error":
                     Debug.LogError($"[SpeechAnalyzer] {e.text}");
                     break;
@@ -1008,6 +1145,12 @@ namespace SrdCompanion
 
         [DllImport("__Internal")]
         static extern void SrdSpeech_BargeIn(double position);
+
+        [DllImport("__Internal")]
+        static extern int SrdSpeech_LoadWakeWord(string path, float threshold);
+
+        [DllImport("__Internal")]
+        static extern void SrdSpeech_WaitForWakeWord(int waiting);
 
         [DllImport("__Internal")]
         static extern int SrdSpeech_UseProvenInput();
