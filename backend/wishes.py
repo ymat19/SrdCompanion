@@ -632,14 +632,19 @@ def opening(polite: bool) -> str:
 
 # 「昨日は 3 時まで静かにしててくれてありがとう。明日もよろしく」。「明日も」のあとに、別の頼みや話が続く文は除く。
 SAID_SAME = re.compile(rf"(?:({SAID_CLOCK})から)?((?:{SAID_PART}の?)?{SAID_CLOCK})まで(?=[^。]*(?:{SAID_KEPT.pattern})).*?(?:({SAID_DAY})|あす)も[、\s]*"
-                       r"(?:(?:また|同じ(?:時間|時刻)?(?:で|に|ように)?|そう|静かに)*[、\s]*(?:よろしく|(?:お願い|おねがい)|頼む|頼んだ|して(?:て|ほしい|欲しい|くれる)?))?(?:[ねよなー〜]|します|いたします|ください)*[。！!？?\s]*\Z", re.S)
+                       r"(?:(?:また|同じ(?:時間|時刻)?(?:で|に|ように)?|そう|静かに|どうぞ|どうか)*[、\s]*(?:よろしく|(?:お願い|おねがい)|頼む|頼んだ|頼みます|して(?:て)?(?:ほしい|欲しい|くれる)?))?"
+                       r"(?:[ねよなー〜]|です|します|いたします|ください|(?:お願い|おねがい)|できる|できます|か)*[。！!？?\s]*(?:おやすみ(?:なさい)?|じゃあね|またね)?[。！!？?\s]*\Z", re.S)
 
 
 def said_same(heard: str) -> re.Match | None:
     found = SAID_SAME.search(heard)
     if not found or found[3] == "今日" or not SAID_THANKS.search(heard):
         return None
-    return found if SAID_QUIET.search(heard[:SAID_KEPT.search(heard, found.end(2)).end()]) else None
+    thanks = SAID_KEPT.search(heard, found.end(2))
+    # 「話しかけてくれてありがとう」と、「明日も」の前に別の頼みがある「いまから 5 時まで静かにして。明日もよろしく」を除く。
+    between = heard[thanks.end():found.start(3) if found[3] else heard.rfind("あすも")]
+    quiet = re.search("静か|黙|そっと|(?:話しかけ|話さ|声.?かけ|邪魔し|起こさ)ない", heard[:thanks.end()])
+    return found if quiet and not re.search(rf"{SAID_CLOCK}|{SAID_ASKING.pattern}|{QUIET_WORDS}|今日|今夜|いまから|今から", between) else None
 
 
 def same_span(now: datetime) -> tuple[datetime, datetime, dict] | None:
@@ -909,7 +914,7 @@ SAID_READYING_NOW = re.compile(rf"(?:{SAID_DAY}|元日|大晦日|\d日後|週間
 
 
 # 「寝かしつけのあと会議だから」の理由。「寝」を、睡眠の間の頼みと読み違えるおそれのある言い方だけに使う。
-SAID_THEN = re.compile(r"(?:寝かしつけ|寝かせ|昼寝)[^、。]{0,4}(?:あと|後|てから)[にはで、]*((?:(?!徹夜|更かし|ふかし|寝|眠|休み|早|朝|夜|晩|始発|オール|おやすみ|ゲーム|作業)[^、。\d]){1,10}?)(?:だから|なので|があるから|が来るから)")
+SAID_THEN = re.compile(r"(?<!今日は)(?<!今夜は)(?<!今日、)(?<!いまから)(?<!今から)(?:寝かしつけ|寝かせ|昼寝)[^、。]{0,4}(?:あと|後|てから)[にはで、]*((?:(?!徹夜|更かし|ふかし|寝|眠|休み|早|朝|夜|晩|始発|オール|おやすみ|ゲーム|作業)[^、。\d]){1,10}?)(?:だから|なので|があるから|が来るから)")
 
 
 def either_note(now: datetime) -> str:
