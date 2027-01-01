@@ -2382,7 +2382,7 @@ namespace SrdCompanion.Editor
                 (label.font, label.fontSharedMaterial, label.alignment, label.color) = (font, material, alignment, Color.white);
                 // 3D の TextMesh Pro では、fontSize の 10 が、1 の高さになる。
                 (label.fontSize, label.richText, label.textWrappingMode) = (size * 10f, false, TextWrappingModes.NoWrap);
-                Plain(label.GetComponent<MeshRenderer>(), 2);
+                Plain(label.GetComponent<MeshRenderer>(), 3);
                 return label;
             }
             MeshFilter Shape(string name, Transform parent, int order)
@@ -2401,9 +2401,10 @@ namespace SrdCompanion.Editor
             var time = Label("Time", dateTime, new Vector3(-0.19f, -0.025f, 0f), 0.15f, TextAlignmentOptions.Left, new Vector2(0.5f, 0.2f), shadowed);
             // 髪に重なっても奥行きが食い違いにくいよう、パネルの面より手前に出す。手前に出すほど、頭を左へ動かしたときに右へずれ、パネルの端で切れやすい。
             var timer = Group("Timer", clock, new Vector3(0.3f, -0.137f, -0.05f));
-            var disc = Shape("Disc", timer, 0);
-            var track = Shape("Track", timer, 1);
-            var ring = Shape("Ring", timer, 2);
+            // アバターの表情の記号（sortingOrder 0）より手前に描く。
+            var disc = Shape("Disc", timer, 1);
+            var track = Shape("Track", timer, 2);
+            var ring = Shape("Ring", timer, 3);
             var cycle = Label("Cycle", timer, new Vector3(0f, 0.062f, 0f), 0.036f, TextAlignmentOptions.Center, new Vector2(0.2f, 0.05f), font.material);
             var left = Label("Left", timer, Vector3.zero, 0.072f, TextAlignmentOptions.Center, new Vector2(0.24f, 0.09f), font.material);
             var phase = Label("Phase", timer, new Vector3(0f, -0.062f, 0f), 0.036f, TextAlignmentOptions.Center, new Vector2(0.2f, 0.05f), font.material);
@@ -2427,7 +2428,7 @@ namespace SrdCompanion.Editor
                 return pill;
             }
             var pill = Pill("Pill", caption, 10);
-            var todoPill = Pill("TodoPill", timer, 1);
+            var todoPill = Pill("TodoPill", timer, 2);
             todoPill.enabled = false;
             text.GetComponent<MeshRenderer>().sortingOrder = 11;
             caption.gameObject.SetActive(false);

@@ -45,7 +45,7 @@ namespace SrdCompanion
         CompanionScreen screen;
         AvatarRoutine routine;
         WorkLog work;
-        string timeShown, timerShown;
+        string timeShown, timerShown, todoShown;
         int ringShown = -1;
         (int id, CompanionScreen.CaptionKind kind, string text) shown;
         bool hearing;
@@ -106,7 +106,11 @@ namespace SrdCompanion
 
         void Apply(string key)
         {
-            if (key == ClockKey) clockRoot.gameObject.SetActive(ClockOn);
+            if (key == ClockKey)
+            {
+                clockRoot.gameObject.SetActive(ClockOn);
+                ResetTimerText();
+            }
             else StartCaption();
         }
 
@@ -172,7 +176,11 @@ namespace SrdCompanion
                 time.text = timeShown = text;
                 date.text = $"{now.Month}月{now.Day}日({"日月火水木金土"[(int)now.DayOfWeek]})";
             }
-            if (timerRoot.activeSelf != routine.PomodoroActive) timerRoot.SetActive(routine.PomodoroActive);
+            if (timerRoot.activeSelf != routine.PomodoroActive)
+            {
+                timerRoot.SetActive(routine.PomodoroActive);
+                ResetTimerText();
+            }
             if (!routine.PomodoroActive) return;
             var left = Mathf.CeilToInt(routine.PomodoroSecondsLeft);
             var phase = CompanionScreen.PomodoroLabel(routine);
@@ -184,7 +192,7 @@ namespace SrdCompanion
                 timerCycle.text = $"{routine.PomodoroCycle}/{routine.PomodoroCycles}";
                 timerLeft.text = $"{left / 60}:{left % 60:00}";
                 timerPhase.text = phase;
-                if (timerTodo.text != todo) ShowTodo(todo);
+                if (todoShown != todo) ShowTodo(todo);
             }
             // 円は 1 周を 360 に分け、進んだときだけ作り直す。
             var step = Mathf.RoundToInt(routine.PomodoroProgress * 360f);
@@ -194,9 +202,12 @@ namespace SrdCompanion
             timerRing.sharedMesh = Ring(RingInner, RingOuter, step / 360f, Color.white);
         }
 
+        // TextMesh Pro は、非表示にするとフォールバックの書体のマテリアルを破棄することがある。表示し直したときに、DrawOnTop をもう一度呼ばせる。
+        void ResetTimerText() => (timerShown, todoShown) = (null, null);
+
         void ShowTodo(string todo)
         {
-            timerTodo.text = todo;
+            timerTodo.text = todoShown = todo;
             timerTodo.ForceMeshUpdate();
             DrawOnTop(timerTodo.GetComponentsInChildren<Renderer>(true));
             var bounds = timerTodo.textBounds;
