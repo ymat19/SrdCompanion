@@ -6,16 +6,17 @@ using Debug = UnityEngine.Debug;
 
 namespace SrdCompanion
 {
-    // 胸の大きさを変えている間、ルームウェアのインナーに隠れた、胸とその周りの肌を、内側へ引っ込める。引っ込めないと、胸が揺れたときに肌が布の前に出る
-    // （listen の身振りの 0.8 倍と、踊る間の 1.15 倍で出た）。服に隠れる肌を引っ込めるブレンドシェイプは、VRChat 用のアバターで使われる方法だが、
+    // 胸の大きさを変えている間、胸が大きく揺れたときだけ、ルームウェアのインナーに隠れた、胸とその周りの肌を、内側へ引っ込める。引っ込めないと、肌が布の前に出る
+    // （listen の身振りの 0.8 倍と、踊る間の 1.15 倍で出た）。揺れていないときは引っ込めない。上から見下ろしたときに、胸元の
+    // 布と肌の間が開いて見えるため。服に隠れる肌を引っ込めるブレンドシェイプは、VRChat 用のアバターで使われる方法だが、
     // IMERIS_outfits.vrm の Imeris_body には、胸のものが無い。Unity と UniVRM にも、作る機能は無い。
     sealed class BustSkin
     {
         const string Shape = "SrdCompanion.BustSkin";
         // 引っ込める深さ（m）。0.02 では、listen の身振りの 0.9 倍で、胸の間の肌が残る。
         const float Depth = 0.03f;
-        // 服から出ている肌から、この距離（m）をかけて深くする。短くすると、胸元と布の間にすき間が見える。
-        const float Fade = 0.045f;
+        // 服から出ている肌から、この距離（m）をかけて深くする。0.045 では、上から見下ろしたときに、胸元の布と肌の間が大きく開く。
+        const float Fade = 0.08f;
         // 引っ込める範囲（m）。背の高さと、中心からの幅。端は、段が付かないよう、Blend と Side の幅をかけて 0 にする。
         const float Bottom = 0.9f, Top = 1.24f, Blend = 0.03f, SideFrom = 0.1f, SideTo = 0.14f, Reach = 0.2f;
         // 肌が布に隠れているかを調べる距離（m）。Skin は法線の向き、Front は正面の向き。胸の間では、布が肌から離れて張るので、
@@ -23,15 +24,25 @@ namespace SrdCompanion
         const float Inside = 0.003f, Skin = 0.025f, Front = 0.12f;
         // この倍率だけ 1 から離れたときに、引っ込め終える。1 では、いままでの見た目を変えない。
         const float FullAt = 0.05f;
+        // 引っ込め始める揺れと、引っ込め終える揺れ（度）。片方の胸の揺れ骨の、起動したときの向きからの角度を、根元から先まで足した値。立ち姿では
+        // 4 度、listen の身振りでは約 60 度、踊りで肌が出た場面では 36〜57 度である。
+        const float SwingFrom = 10f, SwingTo = 30f;
 
         readonly GameObject avatar;
         readonly AvatarProfile.Bust bust;
+        // 左右の胸ごとの、揺れ骨と、起動したときの向き。
+        readonly (Transform bone, Quaternion rest)[][] sides;
         SkinnedMeshRenderer body;
         SkinnedMeshRenderer[] cloths;
         int shape = -1;
         float amount, applied;
 
-        public BustSkin(GameObject avatar, AvatarProfile.Bust bust) => (this.avatar, this.bust) = (avatar, bust);
+        public BustSkin(GameObject avatar, AvatarProfile.Bust bust)
+        {
+            (this.avatar, this.bust) = (avatar, bust);
+            sides = avatar.GetComponentsInChildren<Transform>(true).Where(t => bust.bones.Contains(t.name))
+                .Select(root => root.GetComponentsInChildren<Transform>(true).Select(b => (b, b.localRotation)).ToArray()).ToArray();
+        }
 
         // size は、胸の骨の倍率。
         public void Apply(float size)
@@ -42,16 +53,28 @@ namespace SrdCompanion
             Update();
         }
 
-        // 着替えは、服のメッシュの表示を切り替えるだけなので、毎フレーム、インナーが見えているかを調べる。
+        // 着替えは、服のメッシュの表示を切り替えるだけなので、インナーが見えているかも、毎フレーム調べる。
         public void Update()
         {
             if (shape < 0) return;
             var worn = false;
             foreach (var cloth in cloths) worn |= cloth.enabled && cloth.gameObject.activeInHierarchy;
-            var next = worn ? amount : 0f;
+            var next = worn && amount > 0f ? Mathf.Round(amount * JacketWeights.Ramp(SwingFrom, SwingTo, Swing())) : 0f;
             if (next == applied) return;
             applied = next;
             body.SetBlendShapeWeight(shape, next);
+        }
+
+        float Swing()
+        {
+            var largest = 0f;
+            foreach (var side in sides)
+            {
+                var sum = 0f;
+                foreach (var (bone, rest) in side) sum += Quaternion.Angle(rest, bone.localRotation);
+                largest = Mathf.Max(largest, sum);
+            }
+            return largest;
         }
 
         void Build()
