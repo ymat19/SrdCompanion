@@ -19,6 +19,8 @@ namespace SrdCompanion
         const float RayLength = 0.6f;
         // 腕を回す角度（度）の上限。これより深く入った手は、残りが体に入ったままになる。
         const float TurnLimit = 8f;
+        // 骨を大きくしたときに、上限に足す角度（度）。倍率が 1 増えるごとの値。
+        const float TurnPerSize = 30f;
         const float TurnSmoothTime = 0.08f;
 
         [SerializeField] AvatarDance dance;
@@ -183,7 +185,8 @@ namespace SrdCompanion
             // 肩から手への向きに垂直な成分だけが、回して動かせる分である。
             var reach = center - arm.Shoulder.position;
             var axis = Vector3.Cross(reach, outward);
-            var turn = axis * Mathf.Min(depth * Mathf.Rad2Deg / Mathf.Max(axis.sqrMagnitude, 1e-4f), TurnLimit / Mathf.Max(axis.magnitude, 1e-4f));
+            var limit = TurnLimit + TurnPerSize * Mathf.Max(0f, size - 1f);
+            var turn = axis * Mathf.Min(depth * Mathf.Rad2Deg / Mathf.Max(axis.sqrMagnitude, 1e-4f), limit / Mathf.Max(axis.magnitude, 1e-4f));
             arm.Turn = Vector3.SmoothDamp(arm.Turn, turn, ref arm.TurnVelocity, TurnSmoothTime);
             var angle = arm.Turn.magnitude * share;
             if (angle > 0.01f) arm.Shoulder.rotation = Quaternion.AngleAxis(angle, arm.Turn) * arm.Shoulder.rotation;

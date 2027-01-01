@@ -6,11 +6,12 @@ using Debug = UnityEngine.Debug;
 
 namespace SrdCompanion
 {
-    // ルームウェアのインナーの、胸の揺れ骨の重みを、肌の重みに合わせる。素材の重みは、ブレンドシェイプ innna_.big を当てる前の小さい形に
+    // ルームウェアのインナーの、胸の揺れ骨の重みを、胸を小さくするときだけ、肌の重みに合わせる。素材の重みは、ブレンドシェイプ innna_.big を当てる前の小さい形に
     // 合わせてあり、胸の下の布には胸の骨の重みが無い。そのまま胸の骨を縮めると、胸の下の布だけが元の大きさで残って垂れる。
     // innna_.big を 100 より下げて縮めると、肌が布の前に出る。Unity と UniVRM に、重みを別のメッシュからコピーする機能は無い。
-    // VRM を変えない理由は、JacketWeights と同じである。
-    static class BustWeights
+    // VRM を変えない理由は、JacketWeights と同じである。等倍以上では、素材の重みのまま使う。肌に合わせた重みでは、腕に押された胸が大きく
+    // 振れたとき（listen の身振り）に、胸の下の内側で、肌が布の前に出る。
+    sealed class BustWeights
     {
         const int Influences = 4;
         // 肌の重みをコピーする範囲（m）。背の高さと、中心からの幅。
@@ -20,7 +21,23 @@ namespace SrdCompanion
         const int Smoothing = 40;
         const float Near = 0.006f, Far = 0.02f, SmoothBelow = 0.96f, KeepAbove = 1f;
 
-        public static void Fit(GameObject avatar, AvatarProfile.Bust bust)
+        // この倍率で、肌に合わせた重みに替わり終える。1 との間は、割合で混ぜる。
+        const float FittedBelow = 0.8f;
+
+        readonly List<(Mesh mesh, BoneWeight[] original, BoneWeight[] fitted)> cloths = new();
+        float share;
+
+        // size は、胸の骨の倍率。
+        public void Apply(float size)
+        {
+            var next = Mathf.InverseLerp(1f, FittedBelow, size);
+            if (next == share) return;
+            share = next;
+            foreach (var (mesh, original, fitted) in cloths)
+                mesh.boneWeights = share <= 0f ? original : share >= 1f ? fitted : original.Select((w, i) => Mix(w, fitted[i], share)).ToArray();
+        }
+
+        public BustWeights(GameObject avatar, AvatarProfile.Bust bust)
         {
             var watch = Stopwatch.StartNew();
             var renderers = avatar.GetComponentsInChildren<SkinnedMeshRenderer>(true);
@@ -47,9 +64,9 @@ namespace SrdCompanion
                 var vertices = mesh.vertices;
                 var weights = done.FirstOrDefault(d => d.vertices.SequenceEqual(vertices) && d.bones.SequenceEqual(bones)).weights;
                 if (weights == null) done.Add((vertices, bones, weights = Fit(mesh, vertices, morph, bones, soft, skin)));
-                mesh.boneWeights = weights;
+                cloths.Add((mesh, mesh.boneWeights, weights));
             }
-            Debug.Log($"[BustWeights] {string.Join("、", bust.cloths)} の重みを肌に合わせた（{watch.ElapsedMilliseconds} ms）");
+            Debug.Log($"[BustWeights] {string.Join("、", bust.cloths)} の、肌に合わせた重みを求めた（{watch.ElapsedMilliseconds} ms）");
         }
 
         static bool IsUnder(Transform bone, string root)
@@ -99,38 +116,52 @@ namespace SrdCompanion
             var positions = index.Keys.ToArray();
             var weights = new float[positions.Length][];
             var amounts = new float[positions.Length];
+            var nearest = 0;
             for (var i = 0; i < positions.Length; i++)
             {
                 var p = positions[i];
                 weights[i] = new float[soft.Length];
                 if (p.y < Bottom || p.y > Top) continue;
-                var distance = Nearest(p, skin, weights[i]);
+                var distance = Nearest(p, skin, ref nearest, weights[i]);
                 amounts[i] = JacketWeights.Ramp(Near, Far, distance) * (1f - JacketWeights.Ramp(SmoothBelow, KeepAbove, p.y));
             }
             Smooth(weights, amounts, JacketWeights.Neighbors(mesh.triangles, point, positions.Length));
 
             var at = soft.Select(s => System.Array.IndexOf(bones, s)).ToArray();
             var source = mesh.boneWeights;
-            return source.Select((w, i) => Write(JacketWeights.Read(w, bones.Length), at, weights[point[i]], w)).ToArray();
+            return source.Select((w, i) => Write(w, at, weights[point[i]])).ToArray();
         }
 
-        // 最も近い肌の面の、いちばん近い点の重みを into に書き、そこまでの距離を返す。
-        static float Nearest(Vector3 p, Triangle[] skin, float[] into)
+        // 最も近い肌の面の、いちばん近い点の重みを into に書き、そこまでの距離を返す。続けて調べる点は近くにあるので、前の点で見つけた面
+        // （found）から始めて、ほとんどの面を、囲む箱までの距離だけで除く。
+        static float Nearest(Vector3 p, Triangle[] skin, ref int found, float[] into)
         {
+            if (skin.Length == 0) return 0f;
             var best = float.PositiveInfinity;
-            var (found, weight) = (0, Vector3.zero);
-            for (var i = 0; i < skin.Length; i++)
+            var weight = Vector3.zero;
+            var first = found;
+            for (var n = -1; n < skin.Length; n++)
             {
+                var i = n < 0 ? first : n;
                 ref var t = ref skin[i];
-                if ((Vector3.Max(Vector3.Max(t.min - p, p - t.max), Vector3.zero)).sqrMagnitude >= best) continue;
+                var y = Outside(p.y, t.min.y, t.max.y);
+                if (y >= best) continue;
+                var x = y + Outside(p.x, t.min.x, t.max.x);
+                if (x >= best || x + Outside(p.z, t.min.z, t.max.z) >= best) continue;
                 var bary = Closest(p, t.a, t.b, t.c);
                 var d = (t.a * bary.x + t.b * bary.y + t.c * bary.z - p).sqrMagnitude;
                 if (d < best) (best, found, weight) = (d, i, bary);
             }
-            if (float.IsInfinity(best)) return 0f;
             var near = skin[found];
             for (var b = 0; b < into.Length; b++) into[b] = near.wa[b] * weight.x + near.wb[b] * weight.y + near.wc[b] * weight.z;
             return Mathf.Sqrt(best);
+        }
+
+        // 範囲の外にはみ出た長さの 2 乗。
+        static float Outside(float value, float min, float max)
+        {
+            var d = value < min ? min - value : value > max ? value - max : 0f;
+            return d * d;
         }
 
         // 三角形の中で p に最も近い点の、重心座標（Christer Ericson「Real-Time Collision Detection」5.1.5）。
@@ -176,26 +207,79 @@ namespace SrdCompanion
             }
         }
 
-        // 胸の骨の重みを置き換え、ほかの骨の重みは、残りの割合に縮める。胸の骨だけに付いていた頂点は、置き換える前のままにする。
-        static BoneWeight Write(float[] all, int[] soft, float[] weights, BoneWeight original)
+        // 2 つの重みを混ぜ、大きい順に 4 本を残す。
+        static BoneWeight Mix(BoneWeight a, BoneWeight b, float share)
         {
-            foreach (var b in soft) if (b >= 0) all[b] = 0f;
-            var rest = all.Sum();
-            if (rest <= 0f) return original;
-            var share = 1f - weights.Sum();
-            for (var b = 0; b < all.Length; b++) all[b] *= share / rest;
-            for (var s = 0; s < soft.Length; s++) if (soft[s] >= 0) all[soft[s]] = weights[s];
-            var kept = Enumerable.Range(0, all.Length).Where(b => all[b] > 0f).OrderByDescending(b => all[b]).Take(Influences).ToList();
-            var total = kept.Sum(b => all[b]);
-            (int bone, float weight) At(int n) => n < kept.Count ? (kept[n], all[kept[n]] / total) : (0, 0f);
-            var (w0, w1, w2, w3) = (At(0), At(1), At(2), At(3));
+            if (a == b) return a;
+            System.Span<int> bones = stackalloc int[2 * Influences];
+            System.Span<float> weights = stackalloc float[2 * Influences];
+            var count = 0;
+            Add(bones, weights, ref count, a, 1f - share);
+            Add(bones, weights, ref count, b, share);
+            return Largest(bones, weights, count);
+        }
+
+        static void Add(System.Span<int> bones, System.Span<float> weights, ref int count, BoneWeight w, float scale)
+        {
+            for (var n = 0; n < Influences; n++)
+            {
+                var (bone, weight) = n switch
+                {
+                    0 => (w.boneIndex0, w.weight0),
+                    1 => (w.boneIndex1, w.weight1),
+                    2 => (w.boneIndex2, w.weight2),
+                    _ => (w.boneIndex3, w.weight3),
+                };
+                if (weight <= 0f) continue;
+                var at = 0;
+                while (at < count && bones[at] != bone) at++;
+                if (at == count) (bones[count], weights[count++]) = (bone, 0f);
+                weights[at] += weight * scale;
+            }
+        }
+
+        static BoneWeight Largest(System.Span<int> bones, System.Span<float> weights, int count)
+        {
+            var kept = Mathf.Min(count, Influences);
+            var total = 0f;
+            for (var n = 0; n < kept; n++)
+            {
+                var largest = n;
+                for (var i = n + 1; i < count; i++) if (weights[i] > weights[largest]) largest = i;
+                (bones[n], bones[largest]) = (bones[largest], bones[n]);
+                (weights[n], weights[largest]) = (weights[largest], weights[n]);
+                total += weights[n];
+            }
             return new BoneWeight
             {
-                boneIndex0 = w0.bone, weight0 = w0.weight,
-                boneIndex1 = w1.bone, weight1 = w1.weight,
-                boneIndex2 = w2.bone, weight2 = w2.weight,
-                boneIndex3 = w3.bone, weight3 = w3.weight,
+                boneIndex0 = bones[0], weight0 = weights[0] / total,
+                boneIndex1 = kept > 1 ? bones[1] : 0, weight1 = kept > 1 ? weights[1] / total : 0f,
+                boneIndex2 = kept > 2 ? bones[2] : 0, weight2 = kept > 2 ? weights[2] / total : 0f,
+                boneIndex3 = kept > 3 ? bones[3] : 0, weight3 = kept > 3 ? weights[3] / total : 0f,
             };
+        }
+
+        // 胸の骨の重みを置き換え、ほかの骨の重みは、残りの割合に縮める。胸の骨だけに付いていた頂点は、置き換える前のままにする。
+        static BoneWeight Write(BoneWeight original, int[] soft, float[] weights)
+        {
+            System.Span<int> bones = stackalloc int[Influences + soft.Length];
+            System.Span<float> all = stackalloc float[Influences + soft.Length];
+            var count = 0;
+            Add(bones, all, ref count, original, 1f);
+            var rest = 0f;
+            for (var i = 0; i < count; i++)
+            {
+                if (System.Array.IndexOf(soft, bones[i]) >= 0) all[i] = 0f;
+                rest += all[i];
+            }
+            if (rest <= 0f) return original;
+            var bust = 0f;
+            foreach (var w in weights) bust += w;
+            if (bust <= 0f && rest >= 0.9999f) return original;
+            for (var i = 0; i < count; i++) all[i] *= (1f - bust) / rest;
+            for (var s = 0; s < soft.Length; s++)
+                if (soft[s] >= 0 && weights[s] > 0f) (bones[count], all[count++]) = (soft[s], weights[s]);
+            return Largest(bones, all, count);
         }
     }
 }

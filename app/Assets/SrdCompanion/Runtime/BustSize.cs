@@ -18,6 +18,7 @@ namespace SrdCompanion
         [SerializeField] DanceArms arms;
 
         Transform[] bones = System.Array.Empty<Transform>();
+        BustWeights weights;
         VRMSpringBone[] springs = System.Array.Empty<VRMSpringBone>();
 
         public float Min { get; private set; }
@@ -31,6 +32,7 @@ namespace SrdCompanion
             bones = avatar.GetComponentsInChildren<Transform>(true).Where(t => bust.bones.Contains(t.name)).ToArray();
             if (bones.Length == 0) return;
             (Min, Max) = (bust.min, bust.max);
+            weights = new BustWeights(avatar, bust);
             springs = avatar.GetComponentsInChildren<VRMSpringBone>(true).Where(s => s.RootBones.Any(bones.Contains)).ToArray();
             Set(PlayerPrefs.GetFloat(PrefsKey, 1f));
             if (Value != 1f) Refit();
@@ -42,6 +44,7 @@ namespace SrdCompanion
         {
             Value = Mathf.Clamp(value, Min, Max);
             foreach (var bone in bones) bone.localScale = Vector3.one * Value;
+            weights?.Apply(Value);
         }
 
         // 揺れ骨の長さと、踊る間に手を外へ出す体の表面を、いまの大きさに合わせる。VRMSpringBone は長さを Awake で決めるので、計算し直さないと、
