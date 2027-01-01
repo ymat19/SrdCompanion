@@ -72,3 +72,46 @@ extern "C" const char* SrdScreen_Describe()
         (unsigned long)screens.count, [bounds componentsJoinedByString: @"、"], notices];
     return strdup(text.UTF8String);
 }
+
+static BOOL SrdScreen_Supported(CGSize size)
+{
+    return CGSizeEqualToSize(size, CGSizeMake(1920, 1080)) || CGSizeEqualToSize(size, CGSizeMake(3840, 2160));
+}
+
+// SrdXrInit が 8 を返す条件と同じ。
+extern "C" int SrdScreen_IsLowResolution()
+{
+    NSArray<UIScreen*>* screens = UIScreen.screens;
+    return screens.count >= 2 && !SrdScreen_Supported(screens[1].nativeBounds.size) ? 1 : 0;
+}
+
+// 画面のモードを選び直す。ビルド 591 と 797 で、ELF-MN1 が 1280x800 までのモードしか返さず、リトライでは直らなかった。
+// iOS に、外部の画面との接続をやり直す公開の API は無い（UIScreen と UIWindowScene の文書）。アプリが画面に働きかけられるのは
+// currentMode だけなので、別のモードに替えて戻し、iOS に画面の設定をやり直させる。これで直るかは分からない（実機で再現できない）ので、
+// 前後の値を「接続の失敗の詳細」の行で比べる。対応するモードが一覧にあれば、それを選ぶ。
+// 戻り値は、C# のマーシャラーが free で解放する。
+extern "C" const char* SrdScreen_RenewMode()
+{
+    NSArray<UIScreen*>* screens = UIScreen.screens;
+    if (screens.count < 2) return strdup("画面が無い");
+    UIScreen* screen = screens[1];
+    UIScreenMode* supported = nil;
+    UIScreenMode* other = nil;
+    for (UIScreenMode* mode in screen.availableModes)
+    {
+        if (SrdScreen_Supported(mode.size) && (supported == nil || mode.size.width > supported.size.width)) supported = mode;
+        if (!CGSizeEqualToSize(mode.size, screen.currentMode.size)) other = mode;
+    }
+    if (supported != nil)
+    {
+        screen.currentMode = supported;
+        return strdup([NSString stringWithFormat: @"対応するモード %@ を選んだ", SrdScreen_Size(supported)].UTF8String);
+    }
+    if (other == nil) return strdup("ほかのモードが無い");
+    screen.currentMode = other;
+    // 次のリトライ（最短で 1 秒後）までに戻す。
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if ([UIScreen.screens containsObject: screen]) screen.currentMode = screen.preferredMode;
+    });
+    return strdup([NSString stringWithFormat: @"%@ に替えて、0.3 秒後に既定のモードへ戻す", SrdScreen_Size(other)].UTF8String);
+}

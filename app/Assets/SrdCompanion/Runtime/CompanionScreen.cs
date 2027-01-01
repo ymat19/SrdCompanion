@@ -798,9 +798,23 @@ namespace SrdCompanion
 #endif
         }
 
+        // ELF-MN1 の画面が低い解像度でつながり、リトライでも直らないときに、挿し直しを知らせる（SrdDisplaySwitch.LowResolutionChanged から受ける）。
+        // 抜いたか、つながったら閉じる。
+        public void OnLowResolutionChanged(bool low)
+        {
+            Debug.Log($"[CompanionScreen] ELF-MN1 のケーブルの挿し直しの知らせを{(low ? "出す" : "閉じる")}");
+#if UNITY_IOS && !UNITY_EDITOR
+            if (low) SrdAlert_Show("ELF-MN1 に接続できません", "ELF-MN1 のケーブルを、挿し直してください。アプリは、開いたままで接続し直します。");
+            else SrdAlert_Hide();
+#endif
+        }
+
 #if UNITY_IOS && !UNITY_EDITOR
         [System.Runtime.InteropServices.DllImport("__Internal")]
         static extern void SrdAlert_Show(string title, string message);
+
+        [System.Runtime.InteropServices.DllImport("__Internal")]
+        static extern void SrdAlert_Hide();
 #endif
 
         void Render()

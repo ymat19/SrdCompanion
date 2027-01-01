@@ -6,6 +6,8 @@
 // （幅がほぼ全幅、題の下の区切り線、右下の小さな OK）、外観の値を USS で変えると自作になるためである。
 // UIAlertController は UIKit が描画するので、Linux の Unity Editor の再生モードには出ない。
 
+static __weak UIAlertController* srdShownAlert;
+
 extern "C" void SrdAlert_Show(const char* title, const char* message)
 {
     NSString* titleText = [NSString stringWithUTF8String: title];
@@ -18,5 +20,15 @@ extern "C" void SrdAlert_Show(const char* title, const char* message)
         while (presenter.presentedViewController != nil)
             presenter = presenter.presentedViewController;
         [presenter presentViewController: alert animated: YES completion: nil];
+        srdShownAlert = alert;
+    });
+}
+
+// 原因が無くなったときに、OK を待たずに閉じる。
+extern "C" void SrdAlert_Hide()
+{
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [srdShownAlert.presentingViewController dismissViewControllerAnimated: YES completion: nil];
+        srdShownAlert = nil;
     });
 }
