@@ -16,8 +16,8 @@ public typealias SrdSpeechCallback = @convention(c) (UnsafePointer<CChar>?) -> V
 // kind は permission、session、model、format、app、listening（listening に状態）、engine（engineRunning に状態）、
 // level（levelDb と engineRunning）、partial（聞き取っている発話の、表示用の確定と volatile をつないだ文。区切ったら空）、
 // turn（話し終えたとみなした発話の、確定だけの全文）、turnInfo（区切りの理由と数。文字は含めない）、pipeline（解析の
-// セッションを新しく作ったこと）、voiceProcessing（エンジンを付け直すたびの voice processing の状態と、無効なら理由）、discarded（聞き取りを止めていた間に
-// 破棄した結果の件数と文字数、その間の level の最大）、replyLevel（返答の再生中の入力の level の最大と再生の長さ）、
+// セッションを新しく作ったこと）、voiceProcessing（エンジンを付け直すたびの voice processing の状態と、無効なら理由）、
+// replyLevel（返答の再生中の入力の level の最大と再生の長さ）、
 // display（待たせていた ELF-MN1 への接続を、始めてよい。Item 92）、
 // audioOutput（listening が false なら Unity の出力を止め、true なら始める。Item 92）、
 // inputCheck（入力を開いた直後と経路が変わった直後に、0 のサンプルが来た長さと、起動からの回数。Item 92）、
@@ -342,8 +342,6 @@ final class SrdSpeech: @unchecked Sendable {
     private var finalizationTrimLogged = false
     // いまの発話で、語が無く VAD が発話を検出していないので vadMaxSpeechSeconds より古い保持を破棄したことを、ログに出したか。
     private var idleTrimLogged = false
-    // 聞き取りを止めたときに破棄した、retained の秒（聞き取りに戻すときの discarded の行に出す）。
-    private var droppedRetainedSeconds: Double = 0
     // 渡し直した区間（全体の時間軸の秒）と、その区間に前の解析器と新しい解析器が出した語と文字数。同じ音声を別の
     // SpeechAnalyzer に渡し直したときの扱いは、文書に書かれていない（AnalyzerInput の「must not overlap」は 1 つの入力の
     // 中の制約）ので、新しい解析器を終えたときにログで比べる。
@@ -393,8 +391,6 @@ final class SrdSpeech: @unchecked Sendable {
     // ダウンロードの進み具合と、それが最後に変わった時刻。
     private var downloadFraction: Double?
     private var downloadMovedAt: TimeInterval = 0
-    // 聞き取りを止めたときに破棄した、ためていた音声の秒（聞き取りに戻すときの discarded の行に出す）。
-    private var droppedPendingSeconds: Double = 0
     private var peak: Float = 0
     private var feedError: String?
     // 観測（Item 46）: 解析器の形式に変換し終えた音声の位置（timeline.position。解析器に渡していない音声も数える）。
@@ -636,15 +632,6 @@ final class SrdSpeech: @unchecked Sendable {
     private static let silenceWithoutVadSeconds = 0.8
     // 区切ってから quickNextUtteranceSeconds 以内に次の発話が始まった回数（起動してからの累計）。
     private var quickNextUtterances = 0
-    // 聞き取りを止めていた間（listening が false）に破棄した結果と、その間の level の最大。聞き取りに戻すときに 1 行で出す。
-    // 止めていた間の音声は渡さないので、ここに数えるのは、止める前の音声の結果が遅れて届いたもの。
-    private var discardedDisplay = 0
-    private var discardedBody = 0
-    private var discardedBodyChars = 0
-    // 聞き取りを止めたときに、区切る前だった発話（本文用の確定の文字数と、表示していた文字数）。
-    private var droppedBodyChars = 0
-    private var droppedShownChars = 0
-    private var maxLevelWhileStopped: Float = -160
     // 返答の音声の再生が始まった時刻（SrdSpeech_SetReplyPlaying）と、それから入力の peak の最大。lock の中で触る。
     private var replyPlayingSince: TimeInterval?
     private var replyPeak: Float = 0
@@ -1210,9 +1197,6 @@ final class SrdSpeech: @unchecked Sendable {
             lock.lock()
             let level = peak > 0 ? 20 * log10(peak) : -160
             let error = feedError
-            if !listening {
-                maxLevelWhileStopped = max(maxLevelWhileStopped, level)
-            }
             peak = 0
             feedError = nil
             lock.unlock()
@@ -4102,14 +4086,12 @@ final class SrdSpeech: @unchecked Sendable {
         lock.lock()
         let now = timeline.position
         let wasListening = listening
+        var stoppedNote = ""
         if wasListening, !value {
-            droppedBodyChars = bodyTexts.joined().count
-            droppedShownChars = shownText.count
             // 聞き取りを止めたので、解析器が無い間にためていた音声も、次の発話に混ぜない。
-            droppedPendingSeconds = timeline.seconds(pending.reduce(0) { $0 + Int64($1.buffer.frameLength) })
             pending = []
             // 止める前の音声は、次の発話に混ぜない（区切りで渡し直さない）。
-            droppedRetainedSeconds = retainedSeconds
+            stoppedNote = "。保持していた音声 \(Self.seconds(retainedSeconds)) 秒を破棄した"
             retained = []
             headCount = 0
             // Item 36: 返答の再生中に保持していた音声も、止める前の音声なので、次の発話に混ぜない。
@@ -4118,27 +4100,12 @@ final class SrdSpeech: @unchecked Sendable {
             interjection = nil
         }
         let carriedNote = wasListening && !value ? takeCarriedReport("新しい解析器の途中で聞き取りを止めた") : nil
-        let discarded = "表示用 \(discardedDisplay) 件、本文用 \(discardedBody) 件 \(discardedBodyChars) 文字（止める前の音声の結果が遅れて届いたもの）、止めたときに区切る前だった発話: 確定 \(droppedBodyChars) 文字・表示 \(droppedShownChars) 文字、解析器が無い間にためていた音声 \(Self.seconds(droppedPendingSeconds)) 秒、解析器に渡して保持していた音声 \(Self.seconds(droppedRetainedSeconds)) 秒、level の最大 \(Int(maxLevelWhileStopped.rounded())) dB"
-        let stoppedNote = wasListening && !value ? "。保持していた音声 \(Self.seconds(droppedRetainedSeconds)) 秒を破棄した" : ""
-        if !wasListening, value {
-            droppedPendingSeconds = 0
-            droppedRetainedSeconds = 0
-            discardedDisplay = 0
-            discardedBody = 0
-            discardedBodyChars = 0
-            droppedBodyChars = 0
-            droppedShownChars = 0
-            maxLevelWhileStopped = -160
-        }
         listening = value
         generation += 1
         // 止めている間の音声は解析器に渡さないので、戻したあとの結果は、戻した位置より後の音声のもの。止める前の発話は、
         // 聞き取りを止めたので次の発話に混ぜない。
         resetUtterance(boundary: now)
         lock.unlock()
-        if value, !wasListening {
-            emit("discarded", "聞き取りを止めていた間に破棄した結果: \(discarded)")
-        }
         if let carriedNote {
             emit("turnInfo", carriedNote)
         }
@@ -4267,7 +4234,6 @@ final class SrdSpeech: @unchecked Sendable {
             return
         }
         guard listening else {
-            discardedDisplay += 1
             lock.unlock()
             return
         }
@@ -4320,8 +4286,6 @@ final class SrdSpeech: @unchecked Sendable {
             return
         }
         guard listening else {
-            discardedBody += 1
-            discardedBodyChars += piece.text.count
             lock.unlock()
             emit("bodyResult", "\(received)（聞き取りを止めているので使わない）")
             return

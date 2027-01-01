@@ -157,7 +157,6 @@ namespace SrdCompanion
         // 指を置いてから、2 本目の指を置いたか。置いたなら、指を離したときにタップとして扱わない。
         bool multiTouchSinceDown;
         bool muted;
-        float lastMutePointerDownAt = -1;
         // 会話の一覧が最下部に追従している間は true。利用者がスクロールを終えたときだけ変える（iOS のメッセージ系のアプリや
         // SwiftUI の defaultScrollAnchor(.bottom) と同じ）。吹き出しの高さは Render のあとにも変わる（FitToText、折り返し）ので、
         // Render の時点の位置では判断しない（Item 84）。
@@ -619,7 +618,7 @@ namespace SrdCompanion
             muteLabel = mute.Q<Text>();
             muteButton = mute.Q<FloatingActionButton>();
             muteButton.EnableInClassList(OnClass, muted);
-            LogMuteButtonEvents(mute.Q<FloatingActionButton>());
+            LogMuteButtonClicks(mute.Q<FloatingActionButton>());
             row.Add(mute);
             var sound = DockButton(soundOff ? "speaker-slash" : "speaker-high", soundOff ? "スピーカーオフ" : "スピーカー", ToggleSoundOff, false);
             soundIcon = sound.Q<Icon>();
@@ -708,42 +707,20 @@ namespace SrdCompanion
 
         // Item 58: 利用者がタップしていないのにミュートになった（ビルド 454）。App UI 2.3.3 の Pressable が clicked を
         // 呼ぶ経路は、ボタンの中の PointerUp と、フォーカス中の KeyUp（Return、KeypadEnter、Space）の 2 つなので、
-        // ミュートのボタンで起きた入力のイベントを 1 行ずつ出す。子の Icon が対象のイベントも拾えるよう TrickleDown で登録する。
-        // キーは、Pressable が clicked を呼ぶ Return、KeypadEnter、Space（IsSubmitType）のときだけ keyCode を出し、ほかは
-        // keyCode も character も出さない。ボタンにフォーカスが残っている間に外部のキーボードで打ったキーが Sentry に送られるため。
-        void LogMuteButtonEvents(FloatingActionButton button)
+        // clicked のたびに、どちらの経路か、そのときの入力と画面の状態を 1 行出す。
+        // App UI 2.3.3 の Pressable が clicked を呼ぶキーは Return、KeypadEnter、Space（IsSubmitType）だけだが、App UI の更新で変わっても、
+        // 外部のキーボードで打ったほかのキーを Sentry に送らないよう、IsSubmitType のときだけ keyCode を出す。
+        void LogMuteButtonClicks(FloatingActionButton button)
         {
             button.clickable.clickedWithEventInfo += evt =>
                 Debug.Log($"[CompanionScreen] ミュートのボタンの clicked: {evt.GetType().Name}、ミュート {muted}、接続 {displayConnected}、"
                     + $"{DescribeInput(evt)}、{DescribeScreen(button)}");
-            button.RegisterCallback<PointerDownEvent>(evt =>
-            {
-                // 経過時間は、前回の PointerDown からの値を出すので、出したあとで時刻を更新する。
-                Debug.Log($"[CompanionScreen] ミュートのボタンの PointerDown: {DescribeInput(evt)}、{DescribeScreen(button)}");
-                lastMutePointerDownAt = Time.realtimeSinceStartup;
-            }, TrickleDown.TrickleDown);
-            button.RegisterCallback<PointerUpEvent>(evt =>
-                Debug.Log($"[CompanionScreen] ミュートのボタンの PointerUp: {DescribeInput(evt)}、{DescribeScreen(button)}"), TrickleDown.TrickleDown);
-            button.RegisterCallback<PointerCancelEvent>(evt =>
-                Debug.Log($"[CompanionScreen] ミュートのボタンの PointerCancel: {DescribeInput(evt)}、{DescribeScreen(button)}"), TrickleDown.TrickleDown);
-            button.RegisterCallback<KeyDownEvent>(evt =>
-                Debug.Log($"[CompanionScreen] ミュートのボタンの KeyDown: {DescribeInput(evt)}"), TrickleDown.TrickleDown);
-            button.RegisterCallback<KeyUpEvent>(evt =>
-                Debug.Log($"[CompanionScreen] ミュートのボタンの KeyUp: {DescribeInput(evt)}"), TrickleDown.TrickleDown);
-            button.RegisterCallback<FocusInEvent>(_ =>
-                Debug.Log($"[CompanionScreen] ミュートのボタンの FocusIn: {SincePointerDown()}"), TrickleDown.TrickleDown);
-            button.RegisterCallback<FocusOutEvent>(_ =>
-                Debug.Log($"[CompanionScreen] ミュートのボタンの FocusOut: {SincePointerDown()}"), TrickleDown.TrickleDown);
         }
-
-        string SincePointerDown() => lastMutePointerDownAt < 0
-            ? "この起動で PointerDown なし"
-            : $"PointerDown から {(Time.realtimeSinceStartup - lastMutePointerDownAt) * 1000:F0} ms";
 
         string DescribeInput(EventBase evt) => evt switch
         {
             IPointerEvent p => $"pointerId {p.pointerId}、pointerType {p.pointerType}、position {p.position}、localPosition {p.localPosition}、"
-                + $"clickCount {p.clickCount}、pressure {p.pressure:F2}、radius {p.radius}、{SincePointerDown()}",
+                + $"clickCount {p.clickCount}、pressure {p.pressure:F2}、radius {p.radius}",
             IKeyboardEvent k => k.keyCode.IsSubmitType() ? $"keyCode {k.keyCode}、modifiers {k.modifiers}" : "submit 以外のキー",
             _ => "",
         };
