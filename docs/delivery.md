@@ -331,5 +331,5 @@ ChatdollKit の .cs は変更しないため、ChatdollKit が返答の文を含
 |---|---|
 | AIAvatarKitService の `Deserialize error: …`（SSE の行が分かれたとき） | SentryFilter が SetBeforeSendLog で送信しない |
 | AIAvatarKitService の `Error in AIAvatarKit: …`（aiavatar が error の応答を返したとき。JSON に context_id と session_id を含む） | SentryFilter が SetBeforeSend でイベントのメッセージを `Error in AIAvatarKit` に置き換え、SetBeforeSendLog で構造化ログを送信しない |
-| Unity の `Animator.GotoState on Synchronize layer …`（ChatdollKit の ModelController.ResetLayers が、同期レイヤーにも CrossFadeInFixedTime を呼んだとき） | SentryFilter が SetBeforeSendLog で送信しない。返答の文は含まないが、約 7 秒ごとに出て、ほかの警告が埋もれるため |
+| Unity の `Calling Animator.GotoState on Synchronize layer …`（ChatdollKit の ModelController.ResetLayers が、同期レイヤーにも CrossFadeInFixedTime を呼んだとき） | SentryFilter が SetBeforeSendLog で送信しない。返答の文は含まないが、約 7 秒ごとに出て、ほかの警告が埋もれるため |
 | SpeechSynthesizerBase の `Download task ends with no cache: …` と `Download task for … timed out.`（キャッシュのキーを含む） | ReportingSpeechSynthesizer.GetCacheKey が、キーを HMAC-SHA256 の 16 進にする。警告は送信するが、返答の文は含まない |

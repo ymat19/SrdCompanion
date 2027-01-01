@@ -33,7 +33,7 @@ namespace SrdCompanion
         // CrossFadeInFixedTime を呼ぶ。AnimatorBuilder が作る 2 つの同期レイヤー（家具と表情）は、ベースのレイヤーの状態に従い、
         // 自分の状態へは遷移できないので、Unity がそのたびにこの警告を 2 件出す（ビルド 825 では、約 2 時間で 972 件）。
         // ResetLayers は private で、レイヤーを除く手段が無い。ほかの警告が埋もれないように、この警告だけを送らない。
-        const string SyncedLayer = "Animator.GotoState on Synchronize layer";
+        const string SyncedLayer = "Calling Animator.GotoState on Synchronize layer";
 
         public override void Configure(SentryUnityOptions options)
         {
