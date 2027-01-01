@@ -812,6 +812,11 @@ def either_span(now: datetime) -> tuple[datetime, datetime, datetime, datetime] 
     return start, meant(last, start, now), night, meant(last, night, now)
 
 
+READYING = "勉強|準備|支度|用意|練習|予習|復習|暗記|宿題|課題|追い込み|仕上げ|掃除|片付け|片づけ|荷造り|作[るっりら]|書[くいき]"
+# 「明日の試験の勉強をするから」「明日プレゼンだから資料を作る」の、いまからする準備。「明日は勉強するから」は、明日することなので除く。
+SAID_READYING_NOW = re.compile(rf"\A(?!.*(?:{SAID_DAY})(?:の[朝昼晩夕夜]|(?!の))[はにも、]?(?:(?!から|ので|なの|けど)[^、。]){{0,8}}?(?:{READYING})).*(?:{READYING})", re.S)
+
+
 def either_note(now: datetime) -> str:
     if not (spans := either_span(now)):
         return ""
@@ -821,6 +826,7 @@ def either_note(now: datetime) -> str:
     return (f"いまは {now:%H:%M}。会議、仕事、外出、来客のような用事の間の頼みなら、{day}。夜更かし、睡眠、早起きのように、夜中か早朝の間の頼みなら、{night}。"
             "「明日会議だからおやすみ」「明日仕事だから横になるね」のように、用事に備えて、いまから寝ると言って頼むなら、用事の間ではなく、睡眠の間とする。"
             "「寝る前に頼んでおくね。明日来客だから」は、用事の間である。"
+            + ("「明日の試験の勉強をするから」「明日発表だから練習する」のように、用事に備えて、いまからすることの間の頼みなら、用事の間ではなく、夜中とする。" if SAID_READYING_NOW.search(heard_plainly()) else "") +
             "静かにする理由で選び、関係の無い話では決めない。どちらか分からなければ、用事の間とする。迷わず、すぐに登録する。")
 
 
