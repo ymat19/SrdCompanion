@@ -920,6 +920,7 @@ async def answer(system: str, prompt: str, model: str, conversation: str | None 
     # 先に「わかった。」と話したあと、ツールを使う前の文。「撮影は用事だから、明日の 15 時からで登録するね。」のように、登録したあとの返事と
     # 重なる（2027-01-02 の再生で 6 件中 2 件）ので、登録のツールを使ったら話さない。None は、ためない。
     withheld = None
+    dropped = ""  # 登録のツールを使ったので、話さなかった文
     registered = ""  # Claude に渡す前に登録した、静かにする頼みの結果
     completed = False
     finished = False  # ResultMessage を受け取ったか（受け取っていなければ、まだ生成している）
@@ -952,8 +953,9 @@ async def answer(system: str, prompt: str, model: str, conversation: str | None 
             try:
                 client.asked_at[0] = asked = time.monotonic()
                 if running and not note:
+                    returned = wishes.take_back()
                     registered = wishes.register_at_once()
-                    note = "\n".join(filter(None, [asides.take(conversation), registered or wishes.clock_note()]))
+                    note = "\n".join(filter(None, [asides.take(conversation), registered or returned + wishes.clock_note()]))
                 if note:
                     client.notes.append(note)
                 await client.query(prompt)
@@ -989,12 +991,15 @@ async def answer(system: str, prompt: str, model: str, conversation: str | None 
                                 "input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"))
                         tool = event["content_block"].get("name") if event.get("type") == "content_block_start" and event["content_block"].get("type") in ("tool_use", "server_tool_use") else None
                         if withheld is not None and (tool or event.get("type") == "message_stop"):
-                            text, withheld = "" if tool in wishes.TOOL_NAMES else withheld, None
-                            if text:
+                            text, withheld = withheld, None
+                            if tool in wishes.TOOL_NAMES:
+                                dropped = text
+                            elif text:
+                                answered = True
                                 said += text
                                 yield text
                         if event.get("type") == "content_block_delta" and event["delta"].get("type") == "text_delta":
-                            answered = True
+                            answered = answered or withheld is None  # ためた文は、まだ聞こえていないので、失敗したら答え直せる。
                             researching = False
                             if memory_started:
                                 logger.info("memory: the next text came %.1fs after the tool started",
@@ -1042,8 +1047,9 @@ async def answer(system: str, prompt: str, model: str, conversation: str | None 
                                 yield RESEARCHING
                     elif isinstance(message, ResultMessage):
                         finished = True
-                        if withheld:
-                            text, withheld = withheld, None
+                        # ツールを使ったあとに何も書かなければ、ツールの前の文が返事である。
+                        if text := withheld or ("" if said else dropped):
+                            withheld, dropped = None, ""
                             said += text
                             yield text
                         if researched:

@@ -133,6 +133,8 @@ def describe(data: dict) -> str:
 said = ""
 # 新しい頼みかを聞き返した発言と、そのときの引数。同じ言葉の別の発言と分けるために、値ではなく、オブジェクトで比べる。
 doubted: tuple[str, list[dict]] = "", []
+# Claude に渡す前に登録した発言と、その前と後の登録。
+at_once: tuple[str, dict, dict] | None = None
 SAID_NO_GREETING = re.compile(r"挨拶|あいさつ|開い|起動|(?:何|なに|一言|ひとこと|ひと言)も|完全|全部|いらない|要らない|声")
 # Claude が書き写した時刻の言葉。
 SPOKEN_CLOCK = re.compile(r"(?<!\d)(2[0-4]|1\d|0?\d)(?::([0-5]\d)|\s*時(?:(半)|\s*([0-5]?\d)\s*分)?)")
@@ -645,6 +647,9 @@ def accepts_at_once() -> bool:
     """
     if len(said) > MAX_CHARS or doubtful() or not asks_quiet(heard := heard_plainly()) or not SAID_QUIET_LAST.search(heard) or SAID_TO_OTHERS.search(heard):
         return False
+    # 中断した期間が残っているときの「やっぱり 11 時まで静かにして」も、話し始めが中央値 4.5 秒だった（2027-01-02 の再生）。
+    if SAID_FROM_NOW.match(heard) and not re.search(r"[。！!\n]", heard.rstrip("。！! \n")):
+        return True
     return bool(note := clock_note()) and note == either_note(datetime.now(JST))
 
 
@@ -955,14 +960,21 @@ SAID_READYING_NOW = re.compile(rf"(?:{SAID_DAY}|元日|大晦日|\d日後|週間
 # 「明日は寝かしつけのあと会議だから」の理由。「寝」を、睡眠の間の頼みと読み違えるおそれのある言い方だけに使う。
 SAID_THEN = re.compile(r"(?:明日|あした|あす|あさって|明後日|[月火水木金土日]曜日?|\d日)[はにも、]?[^、。]{0,6}?(?:寝かしつけ|寝かせ|昼寝)[^、。]{0,4}(?:あと|後|てから)[にはで、]*"
                        r"((?:(?!徹夜|更かし|ふかし|寝|眠|休み|早|朝|夜|晩|始発|オール|おやすみ|ゲーム|作業|勉強|準備|練習|資料|家事)[^、。\d]){1,10}?)(?:だから|なので|があるから|が来るから)")
-# 頼みのあとの「おやすみ」は、あいさつで、理由ではない。
-THEN_ASKED = re.compile(r"[、。\s]*\d[^。]*まで[^。、]*[。！!\s]*(?:おやすみ(?:なさい)?[。！!\s]*)?\Z")
+# 理由に続く頼み。「4 時起きで、2 時から 4 時まで寝るから静かにして」「静かにしなくていいよ」「静かにしてって言ったっけ？」は除く。頼みのあとの「おやすみ」は、あいさつで、
+# 理由ではない。
+THEN_ASKED = re.compile(r"[、。\s]*\d[^。、ま]*まで(?:は|に)?[、\s]*(?![^。]*(?:[てで]って|っけ|なくて))(?:静かに|しずかに|黙|そっと|話しかけ|声.?かけ|邪魔)[^。、]*[。！!\s]*(?:おやすみ(?:なさい)?[。！!\s]*)?\Z")
+
+
+# 昼にすると決められる用事。「寝かしつけのあと映画だから」「飲み会だから」「海外と会議だから」は、夜中のこともあり、「明日仕事だから」は、寝るためのこともあるので、
+# Claude に選ばせる。
+BY_DAY = (r"(?:大事な|大切な|オンライン|オンラインで|リモート|リモートで|Web|ウェブ|ビデオ)*(?:会議|ミーティング|打ち合わせ|打合せ|商談|来客|お?客さん?|面接|面談|病院|診察|歯医者|健診|検診|検査|撮影|取材|工事|点検|レッスン)")
+SAID_MEETING = re.compile(rf"(?:明日|あした|あす|あさって|明後日|[月火水木金土日]曜日?|\d日)[はにも、]*({BY_DAY})(?:だから|なので|があるから|が来るから)")
 
 
 def day_reason(heard: str) -> str | None:
     """用事の間の頼みだと決まるときの、その用事。「会議だから、もう布団に入るね」のように、ほかの話もある発言は、Claude に選ばせる。"""
-    then = SAID_THEN.search(heard)
-    return then[1] if then and asks_quiet(heard) and re.fullmatch(r"[、。\s]*", heard[:then.start()]) and THEN_ASKED.match(heard[then.end():]) else None
+    then = SAID_THEN.search(heard) or SAID_MEETING.search(heard)
+    return then[1] if then and re.fullmatch(BY_DAY, then[1]) and asks_quiet(heard) and re.fullmatch(r"[、。\s]*", heard[:then.start()]) and THEN_ASKED.match(heard[then.end():]) else None
 
 
 # 「明日は寝かしつけのあと会議だからおやすみ。3 時から 6 時まで静かにして」だけの発言。両方の期間を添えると、6 件中 1 件を昼に登録し、「わかった。」のあとに
@@ -985,19 +997,43 @@ def register_at_once() -> str:
     期間を 1 つだけ添えて Claude に登録させると、ツールを使う前に思考して、「わかった。」のあとに 3〜10 秒の間が空き、6 件中 1 件は、添えた 13 時ではなく
     1 時に登録した（2027-01-02 の再生）。
     """
+    global at_once
     if not accepts_at_once():
         return ""
     now = datetime.now(JST)
-    if not (one := settled(either_span(now))):
+    if not (spans := either_span(now)) or not (one := settled(spans)):
         return ""
     reason, start, until = one
+    before = current(now)
+    # 同じ日にほかの登録があると、言い直しか、別の頼みかが決まらない。
+    if any(p["from"][:10] == start.strftime(FORMAT)[:10] and p["from"] > now.strftime(FORMAT) for p in before["periods"]):
+        return ""
     try:
         data = change({"quiet": "on", "quiet_from": start.strftime(FORMAT), "quiet_until": until.strftime(FORMAT)})
     except (OSError, ValueError) as e:
         logger.error("wishes: failed to register a request at once (%s)", type(e).__name__)
         return ""
+    at_once = said, before, data
     return (f"いまは {now:%H:%M}。この頼みは、{reason}の間のこととして、{read(start, now)} から {read(until, now)} まで、正しく登録した。"
             f"ツールは使わず、確かめず、登録したことを一言で伝える。{describe(data)}")
+
+
+def take_back() -> str:
+    """register_at_once で登録した発言に、続きの発話がつながったら、登録を元に戻し、そのことを伝える文を返す。
+
+    「…2 時から 4 時まで静かにして」のあと、3 秒以内に「って妻に言われたの」「やっぱりいいや」と続くと、AIAvatarKit か server.py が、前の発言とつないだ 1 つの要求にする。
+    """
+    global at_once
+    if not at_once or said == at_once[0] or at_once[0].strip() not in said:
+        return ""
+    _, before, after = at_once
+    at_once = None
+    with lock:
+        data = load()
+        if data["periods"] != after["periods"]:
+            return ""
+        save({**data, "periods": before["periods"], "talk_until": before["talk_until"]})
+    return "前の要求で登録した静かにする期間は、発話の続きが届いたので、登録する前に戻した。続きまで読んで、いまも静かにする頼みなら、登録し直す。"
 
 
 def either_note(now: datetime) -> str:
@@ -1015,6 +1051,8 @@ def either_note(now: datetime) -> str:
             "「明日会議だからおやすみ」「明日仕事だから横になるね」のように、用事に備えて、いまから寝ると言って頼むなら、用事の間ではなく、睡眠の間とする。"
             "「寝る前に頼んでおくね。明日来客だから」は、用事の間である。"
             + ("「明日の試験の勉強をするから」「明日発表だから練習する」のように、用事に備えて、いまからすることの間の頼みなら、用事の間ではなく、夜中とする。" if SAID_READYING_NOW.search(heard_plainly()) else "") +
+            # 添えないと、「明日会議だから 2 時から 4 時まで静かにして。おやすみ」の 14 件中 2 件を夜中に登録した（2027-01-02 の再生）。
+            ("頼みのあとの「おやすみ」は、あいさつなので、理由にしない。" if re.search(r"[。！!\n]\s*(?:じゃあ|それじゃあ?)?[、\s]*おやすみ(?:なさい)?[。！!\s]*\Z", heard_plainly()) else "") +
             "静かにする理由で選び、関係の無い話では決めない。どちらか分からなければ、用事の間とする。迷わず、すぐに登録する。")
 
 
