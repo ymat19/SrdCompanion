@@ -838,7 +838,7 @@ WebSocket では、最初のチャンクを、文の長さによらず 0.4〜0.6
 | 優先度と料金 | 「Request realtime priority on any Waffle model at the standard rate.」（[openapi.json](https://aniwaffle.com/openapi.json) の realtime の説明） |
 | 指定できるエンドポイント | `/v1/tts`、`/v1/tts/jobs`、WebSocket の start。OpenAI 互換の `/v1/audio/speech` の要求には、realtime の項目が無い |
 
-料金の差は、realtime を使わない理由にならなくなった。それでも、OpenAI 互換の `/v1/audio/speech` を使い続ける。上の測定では、realtime を指定しても OpenAI 互換より速くならなかったためである。`/v1/tts` は、AIAvatarKit の `create_instant_synthesizer` で呼び出せるが、切り替えるには、AniwaffleSpeechSynthesizer が行う感情タグの付与と、2xx 以外の応答を例外にする処理を、`/v1/tts` の呼び出しにも実装する必要がある。Aniwaffle が混雑している時間帯の効果は、測定していない。
+料金の差は、realtime を使わない理由にならなくなった。それでも、OpenAI 互換の `/v1/audio/speech` を使い続ける。上の測定では、realtime を指定しても OpenAI 互換より速くならなかったためである。`/v1/tts` は、AIAvatarKit の `create_instant_synthesizer` で呼び出せるが、切り替えるには、AniwaffleSpeechSynthesizer が行う感情タグの付与を request_maker に実装し、応答の PCM に WAV ヘッダーを付ける処理を response_parser に指定する必要がある。Aniwaffle が混雑している時間帯の効果は、測定していない。
 
 ## ローカルで確認する手順
 
