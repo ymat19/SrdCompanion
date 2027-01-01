@@ -851,9 +851,11 @@ final class SrdSpeech: @unchecked Sendable {
     private static let provenStepMaxRuns = 2
     // provenStep は、対話の間も行う。終わるのを待つと、起動直後の声が続いたときに、25 秒聞き取れなかった（ビルド 825）。止めた声は、出力を
     // 始めると続きから鳴る。音が voiceDelayListenSeconds 続いたら普段の開き方に戻し、対話の間は、始めてから voiceDelayMaxSeconds で打ち切る。
-    // 1 秒で戻しても音が残るかは、実機で確認していない（699 と 825 は 5 秒）。戻したあとに 0 なら、2 回目は 5 秒聞いてから戻す。
-    private var voiceDelayListenSeconds: TimeInterval { provenStepRuns == 1 ? Self.trialListenSeconds : 1 }
-    private var voiceDelayMaxSeconds: TimeInterval { voiceDelayListenSeconds + 5 }
+    // 1 秒で戻しても音が残るかは、実機で確認していない（699 と 825 は 5 秒）。戻したあとに 0 なら、2 回目からは 5 秒聞いてから戻す。
+    private var voiceDelayListenSeconds: TimeInterval { provenStepRuns == 0 ? 1 : Self.trialListenSeconds }
+    private var voiceDelayMaxSeconds: TimeInterval { provenStepRuns == 0 ? 8 : 10 }
+    // 対話の間に、0 のサンプルがこれだけ続いたら、provenStep をやめる。0 が約 1.7 秒続いてから音が入った回がある（ビルド 591）。
+    private static let voiceDelayZeroSeconds: TimeInterval = 3
     // provenStep で音が戻ったことがあるか。戻ってもすぐに 0 になる端末では、ほかの操作だけを順に試すと、その間ずっと聞き取れないので、
     // ほかの操作と交互に行う。
     private var provenStepWorked = false
@@ -1953,6 +1955,9 @@ final class SrdSpeech: @unchecked Sendable {
         let meter = trialMeter ?? TrialMeter()
         let voiceActive = self.voiceActive
         lock.unlock()
+        // 経路が切り替わる途中の、内蔵マイクの音では、戻ったと判断しない。
+        let provenSound = trial.delaysVoiceUntil != nil && meter.soundRun >= voiceDelayListenSeconds
+            && session.currentRoute.inputs.contains { $0.portType == .usbAudio }
         // 声が鳴る前に、出力を戻す。
         if voiceActive, trial.outputStopped {
             guard let limit = trial.delaysVoiceUntil else {
@@ -1960,12 +1965,12 @@ final class SrdSpeech: @unchecked Sendable {
                 abortTrial("対話が始まった")
                 return
             }
-            if meter.soundRun >= voiceDelayListenSeconds {
+            if provenSound {
                 finishTrial(.sound)
                 return
             }
-            if now >= limit || meter.zeroRun >= voiceDelayListenSeconds {
-                finishTrial(.other("対話が始まったので打ち切った"))
+            if now >= limit || meter.zeroRun >= Self.voiceDelayZeroSeconds {
+                finishTrial(.other("対話の間なので打ち切った"))
                 return
             }
         }
@@ -1993,7 +1998,7 @@ final class SrdSpeech: @unchecked Sendable {
                 guard now - waiting >= Self.recoveryVoiceWaitSeconds else { return }
             }
             let quiet = now - max(trial.openedAt, routeChangedAt) >= Self.trialListenSeconds
-            if quiet && meter.soundRun >= Self.trialListenSeconds || trial.delaysVoiceUntil != nil && meter.soundRun >= voiceDelayListenSeconds {
+            if quiet && meter.soundRun >= Self.trialListenSeconds || provenSound {
                 finishTrial(.sound)
             } else if quiet, meter.zeroRun >= Self.trialListenSeconds {
                 finishTrial(.zero)
@@ -2092,7 +2097,8 @@ final class SrdSpeech: @unchecked Sendable {
             if trial.step.number == Self.provenStep.number {
                 provenStepRuns += 1
                 provenStepEndedAt = now
-                if case .sound = outcome, usbInput { allowProvenStep() }
+                // 5 秒聞いても 0 だったときだけ、先にほかの操作を試す。
+                if case .zero = outcome {} else { allowProvenStep() }
             } else {
                 stepVoiceAborts = 0
                 if provenStepWorked { provenStepTried = false }
