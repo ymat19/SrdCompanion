@@ -103,6 +103,12 @@ def add(text: str, in_minutes: int | None, at: str | None, rrule: str | None, no
         return _add(text, in_minutes, at, rrule, now)
 
 
+def with_minute(rule: str, at: datetime | None) -> str:
+    """BYHOUR だけの RRULE に、BYMINUTE を足す。足さないと、dateutil は登録した時点の分で補い、「毎朝 8 時」を 7:37 に登録すると 8:37 になる。"""
+    keys = {p.split("=", 1)[0] for p in rule.strip().removeprefix("RRULE:").split(";")}
+    return f"{rule.strip().rstrip(';')};BYMINUTE={at.minute if at else 0}" if "BYHOUR" in keys and "BYMINUTE" not in keys else rule
+
+
 def _add(text: str, in_minutes: int | None, at: str | None, rrule: str | None, now: datetime | None) -> dict:
     now = now or datetime.now(JST)
     if not text.strip():
@@ -118,12 +124,14 @@ def _add(text: str, in_minutes: int | None, at: str | None, rrule: str | None, n
         due = datetime.fromisoformat(at)
         due = due.replace(tzinfo=JST) if due.tzinfo is None else due.astimezone(JST)
         if rrule:
+            rrule = with_minute(rrule, due)
             # at が rrule に合うなら at 自身が初回。at がすでに過ぎていれば、今より後の最初の回にする。
             rule = parse_rrule(rrule, due)
             due = rule.after(due, inc=True)
             if due <= now:
                 due = rule.after(now)
     elif rrule:
+        rrule = with_minute(rrule, None)
         due = next_after(rrule, now)
     else:
         raise ValueError("in_minutes か at か rrule のどれかを指定する。")

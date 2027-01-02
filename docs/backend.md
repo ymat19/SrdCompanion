@@ -745,7 +745,7 @@ Claude Code の自動圧縮は、文脈が上限に近づいたときに、次�
 
 ### リマインダーとタイマー（Item 85）
 
-登録、一覧、取り消しは、relay の Claude のツール reminder_add、reminder_list、reminder_cancel（Claude Agent SDK の `create_sdk_mcp_server` と `@tool`）で行う。時刻の計算は Claude にさせず、ツールが relay の時計（TZ=Asia/Tokyo）で行う。繰り返しは、RFC 5545 の RRULE のうち、FREQ=DAILY と FREQ=WEEKLY に、BYDAY、BYHOUR、BYMINUTE を付けたものに限り、次の時刻を python-dateutil の `rrule` で計算する。ChatGPT Tasks の daily と weekly に倣う。
+登録、一覧、取り消しは、relay の Claude のツール reminder_add、reminder_list、reminder_cancel（Claude Agent SDK の `create_sdk_mcp_server` と `@tool`）で行う。時刻の計算は Claude にさせず、ツールが relay の時計（TZ=Asia/Tokyo）で行う。繰り返しは、RFC 5545 の RRULE のうち、FREQ=DAILY と FREQ=WEEKLY に、BYDAY、BYHOUR、BYMINUTE を付けたものに限り、次の時刻を python-dateutil の `rrule` で計算する。BYHOUR だけで BYMINUTE が無ければ、0 分（at があれば at の分）を足す。ChatGPT Tasks の daily と weekly に倣う。
 
 | 項目 | 設定 |
 |---|---|

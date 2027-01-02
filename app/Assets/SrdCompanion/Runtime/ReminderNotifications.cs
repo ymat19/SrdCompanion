@@ -98,7 +98,8 @@ namespace SrdCompanion
         public static void RemoveDelivered(string id) { }
 #endif
 
-        // FREQ=DAILY;BYHOUR=h;BYMINUTE=m（日本時間）を、UTC の時刻にする。それ以外の繰り返しは false。
+        // FREQ=DAILY;BYHOUR=h;BYMINUTE=m（日本時間）を、UTC の時刻にする。それ以外の繰り返しは false。次の回が 1 日より先なら、まだ始まって
+        // いない登録で、毎日の通知にすると始まる前から出るので、false にする。
         static bool TryDaily(ReminderClock.Reminder reminder, out DateTime utc)
         {
             utc = default;
@@ -106,7 +107,8 @@ namespace SrdCompanion
             var parts = reminder.Rrule.Split(';').Select(p => p.Split('=')).Where(p => p.Length == 2).ToDictionary(p => p[0], p => p[1]);
             if (parts.GetValueOrDefault("FREQ") != "DAILY" || parts.ContainsKey("BYDAY")) return false;
             if (!int.TryParse(parts.GetValueOrDefault("BYHOUR"), out var hour)) return false;
-            int.TryParse(parts.GetValueOrDefault("BYMINUTE"), out var minute);
+            if (!int.TryParse(parts.GetValueOrDefault("BYMINUTE"), out var minute)) return false;
+            if (reminder.Upcoming.Count == 0 || reminder.Upcoming[0] - DateTimeOffset.UtcNow.ToUnixTimeSeconds() > 24 * 60 * 60) return false;
             utc = new DateTime(2000, 1, 1, hour, minute, 0, DateTimeKind.Utc).AddHours(-9);
             return true;
         }
