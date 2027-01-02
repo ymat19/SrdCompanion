@@ -516,6 +516,8 @@ namespace SrdCompanion.Editor
             ("BuildingA_MAT", new Color(1.20f, 1.00f, 0.85f)),
             ("Rug_Curtains_MAT", new Color(0.72f, 0.60f, 0.53f)),
             (BedMaterial, new Color(0.88f, 0.84f, 0.80f)),
+            // 椅子（SofaProp）。色もテクスチャもほぼ白なので、昼は日光と家具の環境光の和が 1 を超えて、布の模様が白く飛ぶ。
+            ("Chairs_MAT", new Color(0.85f, 0.85f, 0.85f)),
         };
 
         const string ShelfProp = "Shelf", PlantProp = "Plant", WallShelfProp = "WallShelf";
@@ -566,7 +568,7 @@ namespace SrdCompanion.Editor
             var shellObject = Place("PFB_Building_Base", Vector3.zero, 0f);
             TrimShell(shellObject.GetComponent<MeshFilter>());
             Place("PFB_BedsideTable", new Vector3(0.17f, 0.11f, -9.08f), 0f);
-            Place(SofaProp, new Vector3(3.4f, 0.13f, -8.83f), 57f);
+            Place(SofaProp, new Vector3(3.4f, BedroomFloorY, -8.83f), 57f);
             foreach (var (name, position, yaw, scale) in RoomProps)
             {
                 var prop = (GameObject)PrefabUtility.InstantiatePrefab(LoadRoomProp(name), cabin);
@@ -621,6 +623,10 @@ namespace SrdCompanion.Editor
             var skies = SkyMaterials();
             windowSky.sharedMaterials = skies.Take(SkySides.Length).ToArray();
             AttachFades(shellObject.transform, cabin, bed);
+            // 床は sun を受けないレイヤーなので、椅子の影が出ず、浮いて見える。CabinFade は材質の不透明度を上書きするので、AttachFades のあとに足す。
+            var sofaShadow = AddContactShadow(cabin.Find(SofaProp), ContactShadowMaterial("SofaContactShadow" + bedroomCount));
+            var under = cabin.InverseTransformPoint(sofaShadow.transform.position);
+            sofaShadow.transform.position = cabin.TransformPoint(new Vector3(under.x, BedroomFloorY + 0.008f, under.z));
             AddWindowRain(room, cabin, CabinAnchorX, BedroomWallOuterZ, 6f);
             var bedroom = cabin.gameObject.AddComponent<RoomInterior>();
             Set(bedroom,
@@ -1646,6 +1652,8 @@ namespace SrdCompanion.Editor
             ("duck", "RubberDuck", -0.15f, 0.17f, 0f, 0.25f),
         };
 
+        const string ContactShadow = "Contact";
+
         // sun の影は斜めに落ち、強さも 0.4（SunShadowStrength）なので、小さな物は机から浮いて見える。物の真下に、丸くぼけた影の板を敷く
         // （Unity の Standard Assets の Blob Shadow と同じ方式。Projector は受ける面をもう 1 回描くので使わない）。
         const float ContactShadowAlpha = 0.45f, ContactShadowSpread = 1.4f;
@@ -1667,10 +1675,10 @@ namespace SrdCompanion.Editor
             return material;
         }
 
-        static void AddContactShadow(Transform item, Material material)
+        static Renderer AddContactShadow(Transform item, Material material)
         {
             var body = item.GetComponentsInChildren<MeshFilter>(true).Select(f => f.sharedMesh.bounds).OrderByDescending(b => b.size.y).First();
-            var shadow = new GameObject("Contact", typeof(MeshFilter), typeof(MeshRenderer)) { layer = item.GetComponentInChildren<Renderer>(true).gameObject.layer };
+            var shadow = new GameObject(ContactShadow, typeof(MeshFilter), typeof(MeshRenderer)) { layer = item.GetComponentInChildren<Renderer>(true).gameObject.layer };
             shadow.transform.SetParent(item, false);
             // 机の面と重なってちらつかないよう、1 mm 浮かせる。
             shadow.transform.localPosition = new Vector3(body.center.x, 0.001f / item.localScale.y, body.center.z);
@@ -1679,6 +1687,7 @@ namespace SrdCompanion.Editor
             shadow.GetComponent<MeshFilter>().sharedMesh = Resources.GetBuiltinResource<Mesh>("Quad.fbx");
             var renderer = shadow.GetComponent<MeshRenderer>();
             (renderer.sharedMaterial, renderer.shadowCastingMode, renderer.receiveShadows) = (material, UnityEngine.Rendering.ShadowCastingMode.Off, false);
+            return renderer;
         }
 
         static IEnumerable<Transform> AddDeskItems(GameObject workProp)
@@ -2244,7 +2253,9 @@ namespace SrdCompanion.Editor
                 return renderers.Length > 0 ? renderers : throw new InvalidOperationException($"部屋に {name} が無い");
             }).ToArray();
             // 端末の画面の部屋の家具も、画素を間引ける材質にする。ELF-MN1 の部屋の家具は、ClipAtFront が替えてある。
-            foreach (var renderer in covered.Where(r => !IsHalo(r)))
+            // 光のにじみと影の板は、半透明の板で、画素を間引く材質もデプスも持たない（DanceStage.CoverFurniture）。
+            var solid = covered.Where(r => !IsHalo(r) && r.name != ContactShadow).ToArray();
+            foreach (var renderer in solid)
             {
                 renderer.sharedMaterials = renderer.sharedMaterials.Select(Dithered).ToArray();
                 // 初めから描かない家具には、CabinFade が無い（AttachFades）。
@@ -2260,7 +2271,7 @@ namespace SrdCompanion.Editor
             }
             var coverMaterial = new Material(Shader.Find("SrdCompanion/StageCover") ?? throw new InvalidOperationException("SrdCompanion/StageCover のシェーダーを読めない"));
             AssetDatabase.CreateAsset(coverMaterial, $"{GeneratedDirectory}/DanceStageCover.mat");
-            var covers = covered.Where(r => !IsHalo(r)).Select(source =>
+            var covers = solid.Select(source =>
             {
                 var child = new GameObject("StageCover") { layer = source.gameObject.layer };
                 child.transform.SetParent(source.transform, false);
