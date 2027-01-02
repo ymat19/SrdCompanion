@@ -98,8 +98,8 @@ namespace SrdCompanion
         public static void RemoveDelivered(string id) { }
 #endif
 
-        // FREQ=DAILY;BYHOUR=h;BYMINUTE=m（日本時間）を、UTC の時刻にする。それ以外の繰り返しは false。次の回が 1 日より先なら、まだ始まって
-        // いない登録で、毎日の通知にすると始まる前から出るので、false にする。
+        // FREQ=DAILY;BYHOUR=h;BYMINUTE=m（日本時間）を、UTC の時刻にする。それ以外の繰り返しは false。
+        // 次の回が 24 時間より先の登録は、まだ始まっていない。毎日の通知にすると開始前から出るので、false を返す。
         static bool TryDaily(ReminderClock.Reminder reminder, out DateTime utc)
         {
             utc = default;
