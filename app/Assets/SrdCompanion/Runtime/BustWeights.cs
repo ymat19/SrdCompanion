@@ -21,6 +21,7 @@ namespace SrdCompanion
         const int Smoothing = 40;
         // 中央の布は、反対側の胸の骨に付けない。付けると、片方の胸だけが腕に押されたとき（listen の身振り）に、もう片方の布まで引かれて、肌が
         // 布の前に出る。骨と同じ側の、中央（x = 0）から 2 cm の位置で減らし始め、反対側へ 1 cm 入った位置で 0 にする。
+        // 減らした分は、残りの胸の骨の重みに足す。足さないと、中央の布だけが胸と一緒に縮まず、踊りで胸の下の中央が四角く突き出る。
         const float SideFrom = -0.02f, SideTo = 0.01f;
         const float Near = 0.006f, Far = 0.02f, SmoothBelow = 0.96f, KeepAbove = 1f;
 
@@ -141,7 +142,13 @@ namespace SrdCompanion
             }
             Smooth(weights, amounts, JacketWeights.Neighbors(mesh.triangles, point, positions.Length));
             for (var i = 0; i < positions.Length; i++)
+            {
+                var total = weights[i].Sum();
                 for (var b = 0; b < soft.Length; b++) weights[i][b] *= 1f - JacketWeights.Ramp(SideFrom, SideTo, -sides[b] * positions[i].x);
+                var rest = weights[i].Sum();
+                if (rest < 1e-6f) continue;
+                for (var b = 0; b < soft.Length; b++) weights[i][b] *= total / rest;
+            }
 
             var at = soft.Select(s => System.Array.IndexOf(bones, s)).ToArray();
             var source = mesh.boneWeights;
