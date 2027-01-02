@@ -5,7 +5,7 @@ using VRM;
 
 namespace SrdCompanion
 {
-    // 踊る間と、ベッドで横になる間、服が裂けたり、肌が服の外へ出たりしないように、揺れ骨の動きを直す。上着の裾は、列をとなりの列とそろえる。VRMSpringBone は列ごとに独立して計算し、列どうしをつなぐ設定が無いので
+    // 服が裂けたり、肌が服の外へ出たりしないように、揺れ骨の動きを直す。胸の揺れ骨はいつも、腰の揺れ骨は踊る間と横になる間、上着の裾とスカートは踊る間だけ直す。上着の裾は、列をとなりの列とそろえる。VRMSpringBone は列ごとに独立して計算し、列どうしをつなぐ設定が無いので
     // （UniVRM の VRMSpringBone の設定は、硬さ、重力、減衰、当たり判定だけ）、速い動きでは列が離れて、裾が裂ける。
     // 揺れ骨（11000）が決めた回転を、そのフレームの表示だけ直す。揺れ骨は毎フレーム元の向きから計算し直すので、結果は次のフレームに残らない。
     [DefaultExecutionOrder(11002)]
@@ -139,7 +139,7 @@ namespace SrdCompanion
             {
                 var angle = Quaternion.Angle(rest, bone.localRotation);
                 if (angle <= EverydayFrom) continue;
-                var range = limit - EverydayFrom;
+                var range = Mathf.Max(0.1f, limit - EverydayFrom);
                 var limited = EverydayFrom + range * (1f - Mathf.Exp((EverydayFrom - angle) / range));
                 bone.localRotation = Quaternion.Slerp(bone.localRotation, Quaternion.Slerp(rest, bone.localRotation, limited / angle), share);
             }

@@ -20,7 +20,8 @@ namespace SrdCompanion
         const float RayLength = 0.6f;
         // 腕を回す角度（度）の上限。これより深く入った手は、残りが体に入ったままになる。
         const float TurnLimit = 8f;
-        // 前腕の骨から離す長さ。前腕の半径（VRMSpringBone の当たり判定は 0.032）より短くする。0.03 にして上限を 16 度にすると、踊りの 2.6 秒で、
+        // 前腕の骨から離す長さ。前腕の半径（VRMSpringBone の当たり判定は 0.032）より短くする。0.03 にして上限を 16 度にすると、UNITE IN THE SKY の
+        // 2.6 秒で、
         // 胸の前の手が口と眼鏡に重なる。
         const float ForearmRadius = 0.02f;
         // 前腕を外へ出すために、手の分とあわせて腕を回す角度（度）の上限。前腕は手より肩に近いので、同じ深さでも、大きく回さないと出ない。
@@ -30,10 +31,12 @@ namespace SrdCompanion
         // 骨を大きくしたときに、上限に足す角度（度）。倍率が 1 増えるごとの値。1.2 倍なら、胸の表面が約 3 cm
         // 前に出て、肩から手までの約 0.4 m の先をその分だけ動かすのに、約 5 度が要る。
         const float TurnPerSize = 30f;
-        // 骨を大きくしたときに、手を体の表面から余分に離す長さ（m）。倍率が 1 増えるごとの値。大きい胸は、手に押されて、体の表面の凸包より
+        // 骨を大きくしたときに、手と前腕を体の表面から余分に離す長さ（m）。倍率が 1 増えるごとの値。大きい胸は、手に押されて、体の表面の凸包より
         // 外へ盛り上がり、親指が埋まる。
         const float BulgePerSize = 0.1f;
         const float TurnSmoothTime = 0.08f;
+        // clearArms の身振りの重みの、1 秒あたりの変化の上限。Animator の遷移が別の遷移に割り込まれると、重みが 1 フレームで変わり、腕が跳ぶ。
+        const float GestureSpeed = 3f;
 
         [SerializeField] TextAsset profile;
         [SerializeField] AvatarDance dance;
@@ -54,6 +57,7 @@ namespace SrdCompanion
         Animator animator;
         // 腕を外へ出す身振りの、Animator のステート。
         HashSet<int> gestures = new();
+        float gesture;
         Transform hips, neck;
         GameObject avatar;
         // 手の皮膚を持つメッシュを、体の皮膚とみなす。
@@ -100,7 +104,6 @@ namespace SrdCompanion
             foreach (var part in body) part.enabled = on;
         }
 
-        // IgnoreRaycastLayer に置くのは、身振りの間も当たり判定を有効にするので、体に触れた反応（AvatarTouch の Physics.Raycast）をさえぎらないためである。
         // 胴と太ももの表面。骨ごとの頂点の凸包にする（Unreal Engine の Physics Asset の Single Convex Hull と同じ）。
         void BuildBody(Animator animator)
         {
@@ -131,7 +134,8 @@ namespace SrdCompanion
                 var toBone = skin.sharedMesh.bindposes[System.Array.IndexOf(bones, p.Key)];
                 var local = p.Value.Select(toBone.MultiplyPoint3x4).ToArray();
                 var mesh = new Mesh { name = p.Key.name, vertices = local, triangles = Enumerable.Range(0, local.Length / 3 * 3).ToArray() };
-                var collider = new GameObject("DanceBody") { layer = Physics.IgnoreRaycastLayer }.AddComponent<MeshCollider>();
+                // listen の間も有効にするので、体に触れたかを調べる Raycast（AvatarTouch）をさえぎらないレイヤーに置く。
+                var collider = new GameObject("DanceBody") { layer = LayerMask.NameToLayer("Ignore Raycast") }.AddComponent<MeshCollider>();
                 collider.transform.SetParent(p.Key, false);
                 (collider.convex, collider.isTrigger, collider.sharedMesh, collider.enabled) = (true, true, mesh, false);
                 return collider;
@@ -168,7 +172,7 @@ namespace SrdCompanion
 
         void LateUpdate()
         {
-            var gesture = GestureWeight();
+            gesture = Mathf.MoveTowards(gesture, GestureWeight(), GestureSpeed * Time.deltaTime);
             var on = (dance.Moving || gesture > 0f) && body.Length > 0;
             if (body.Length > 0 && body[0].enabled != on)
             {
@@ -225,7 +229,7 @@ namespace SrdCompanion
             foreach (var t in ForearmPoints)
             {
                 var point = Vector3.Lerp(elbow, hand, t);
-                var depth = Depth(point, outward, ForearmRadius);
+                var depth = Depth(point, outward, ForearmRadius + BulgePerSize * (size - 1f));
                 if (depth <= 0f) continue;
                 var axis = Vector3.Cross(point - arm.Shoulder.position, outward);
                 var wanted = axis * (depth * Mathf.Rad2Deg / Mathf.Max(axis.sqrMagnitude, 1e-4f));
@@ -235,7 +239,7 @@ namespace SrdCompanion
             var direction = need.normalized;
             var lacking = need.magnitude - Vector3.Dot(turn, direction);
             if (lacking <= 0f) return turn;
-            return Vector3.ClampMagnitude(turn + direction * lacking, Mathf.Max(turn.magnitude, ForearmTurnLimit));
+            return Vector3.ClampMagnitude(turn + direction * lacking, Mathf.Max(turn.magnitude, ForearmTurnLimit + TurnPerSize * (size - 1f)));
         }
 
         // 手を、体の軸から水平に外へ動かす。ComputePenetration の向きを使わないのは、骨ごとの凸包のいちばん近い面が、隣の骨との境目（体の中）に
