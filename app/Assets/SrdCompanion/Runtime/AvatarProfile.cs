@@ -138,7 +138,11 @@ namespace SrdCompanion
             public string loopFace;
             // true なら、横になる動き。SceneBuilder が、Loop の範囲を頭の側の端から膝までにする（脚の先は窓の横へ出る）。
             public bool lying;
-            // true なら、この動きの間、手の位置と向きを変えずに、体に入った肘と前腕を外へ出す（DanceArms）。
+            // 胸の揺れ骨の、元の向きからの角度（度）の上限。0 なら DanceCloth の EverydayLimit。肘を外へ出さない（clearElbows が false の）読書では、
+            // EverydayLimit だと、布が腕をよけきれず、前腕が布に入る。
+            public float bustLimit;
+            // true なら、この動きの間、手の位置と向きを変えずに、体に入った肘と前腕を外へ出す（DanceArms）。read_sit、read_cross、read_seiza で
+            // 使わないのは、右腕を胸の前に回したときに、外へ出した上腕が、ルームウェアの右の肩紐に重なり、紐が途切れて見えるためである。
             public bool clearElbows;
             // Loop の間の倍率を求める枠（SrdViewSpaceFit.Solve の widthFraming と topLimit）。0 のままなら、SrdViewSpaceFit の既定の枠。
             public Framing framing;

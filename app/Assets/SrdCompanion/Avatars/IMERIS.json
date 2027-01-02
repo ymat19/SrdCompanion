@@ -191,7 +191,7 @@
 ,
     {
       "id": "read_sit",
-      "clearElbows": true,
+      "bustLimit": 30,
       "posture": "sit_bed",
       "loop": "Assets/3DHacoya/ReadingBookMotion/Motion/Motion002.anim",
       "loopFacial": "Assets/3DHacoya/ReadingBookMotion/Motion/Face_Reading.anim",
@@ -233,7 +233,7 @@
 ,
     {
       "id": "read_cross",
-      "clearElbows": true,
+      "bustLimit": 30,
       "posture": "sit_bed",
       "loop": "Assets/3DHacoya/ReadingBookMotion/Motion/Motion003.anim",
       "loopFacial": "Assets/3DHacoya/ReadingBookMotion/Motion/Face_Reading.anim",
@@ -317,7 +317,7 @@
 ,
     {
       "id": "read_seiza",
-      "clearElbows": true,
+      "bustLimit": 30,
       "loop": "Assets/3DHacoya/ReadingBookMotion/Motion/Motion005.anim",
       "loopFacial": "Assets/3DHacoya/ReadingBookMotion/Motion/Face_Reading.anim",
       "prefab": "Assets/3DHacoya/ReadingBookMotion/Book_Red.prefab",
