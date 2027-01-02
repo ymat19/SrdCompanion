@@ -41,6 +41,9 @@ namespace SrdCompanion
         Vector3[] rights;
         Quaternion[] kept;
         bool hasKept;
+        // kept を、覚えた分ではなく、Probe で求めたか。
+        bool probed;
+        bool probing;
         bool releasingNow;
         float keepWeight;
         // LookAtIK がほぼ全部かかっているとみなす重み。
@@ -69,13 +72,13 @@ namespace SrdCompanion
             controller.weight = releasing ? 0f : 1f;
             // LookAtIK の重みがほぼ 1 なら、足す分（AfterIk の 1 - weight）がまだ小さいので、すぐ全部残す。別の身振りのあとで重みが下がっている
             // ときは、1 フレームで頭が動かないように、weightSmoothTime 秒かけて増やす。
-            if (keeping.Contains(additive) && !clipOnly && hasKept)
+            if (keeping.Contains(additive) && !clipOnly)
                 keepWeight = ik.solver.IKPositionWeight >= FullWeight ? 1f : Mathf.MoveTowards(keepWeight, 1f, Time.deltaTime / controller.weightSmoothTime);
             // 残さない身振りかアクティビティに移ったら、残した分を weightSmoothTime 秒で 0 に戻す。
             else if (releasing) keepWeight = Mathf.MoveTowards(keepWeight, 0f, Time.deltaTime / controller.weightSmoothTime);
             // 視線が戻り切るまでは残す（足す割合は AfterIk が、戻った分だけ減らす）。
             else if (ik.solver.IKPositionWeight >= 1f) keepWeight = 0f;
-            // アクティビティと踊りのあとは、体の姿勢が変わっているので、前に覚えた分を使わない。うなずきなど、ほかの身振りのあとは使う。
+            // アクティビティと踊りのあとは、体の姿勢が変わっているので、前に覚えた分を使わず、Probe で求める。うなずきなど、ほかの身振りのあとは使う。
             if (clipOnly && keepWeight == 0f) hasKept = false;
             releasingNow = releasing;
             if (srdManager.IsConnectionActive)
@@ -93,6 +96,7 @@ namespace SrdCompanion
 
         void BeforeIk()
         {
+            if (probing) return;
             for (var i = 0; i < bones.Length; i++)
             {
                 beforeIk[i] = bones[i].localRotation;
@@ -103,19 +107,43 @@ namespace SrdCompanion
 
         void AfterIk()
         {
+            if (probing) return;
             var weight = ik.solver.IKPositionWeight;
             // 視線がほぼ全部かかっている間だけ、LookAtIK が回した分を覚える。身振りへ移る途中も覚えるのは、前の待機や身振りの姿勢が残っている
             // 間の分を使うと、移ったあとの姿勢で上下がずれるためである。
             if (!releasingNow && keepWeight == 0f && weight >= FullWeight)
             {
                 for (var i = 0; i < bones.Length; i++) kept[i] = Pitch(Quaternion.Inverse(beforeIk[i]) * bones[i].localRotation, rights[i]);
-                hasKept = true;
+                (hasKept, probed) = (true, false);
             }
             if (keepWeight == 0f) return;
+            // 視線が戻り切る前に始まった身振り（座る動作や踊りの直後）では、覚えた分が無い。ベースのレイヤーが遷移している間は、姿勢が変わり続けるので、
+            // 求め直す。
+            if (!hasKept || (probed && animator.IsInTransition(0))) Probe();
             // LookAtIK の重みが下がった分だけ、覚えた回転を足す。重みが 1 なら足さず、0 なら全部足すので、外すときも戻すときも、向きが
             // 1 フレームで変わらない（頭に対する効きは重みに比例しないので、途中で少しずれる）。
             for (var i = 0; i < bones.Length; i++)
                 bones[i].localRotation *= Quaternion.Slerp(Quaternion.identity, kept[i], keepWeight * (1f - weight));
+        }
+
+        // いまの姿勢から、LookAtIK が全部かかったときに回す分を求める。骨と重みは元に戻す。
+        void Probe()
+        {
+            var (weight, position) = (ik.solver.IKPositionWeight, ik.solver.IKPosition);
+            var solved = bones.Select(b => b.localRotation).ToArray();
+            for (var i = 0; i < bones.Length; i++) bones[i].localRotation = beforeIk[i];
+            // LookAtController は、重みが 0 の間は IKPosition を更新しない。
+            (ik.solver.IKPositionWeight, ik.solver.IKPosition) = (1f, target.position);
+            probing = true;
+            ik.solver.Update();
+            probing = false;
+            for (var i = 0; i < bones.Length; i++)
+            {
+                kept[i] = Pitch(Quaternion.Inverse(beforeIk[i]) * bones[i].localRotation, rights[i]);
+                bones[i].localRotation = solved[i];
+            }
+            (ik.solver.IKPositionWeight, ik.solver.IKPosition) = (weight, position);
+            (hasKept, probed) = (true, true);
         }
 
         // 回転のうち、axis まわりの分だけを返す（上下の向きだけを残す）。左右の分を残すと、身振りへ移る途中に LookAtIK が首振りを戻していた分が
@@ -144,7 +172,7 @@ namespace SrdCompanion
             beforeIk = new Quaternion[bones.Length];
             rights = new Vector3[bones.Length];
             kept = new Quaternion[bones.Length];
-            hasKept = releasingNow = false;
+            hasKept = probed = probing = releasingNow = false;
             keepWeight = 0f;
             ik.solver.OnPreUpdate += BeforeIk;
             ik.solver.OnPostUpdate += AfterIk;
