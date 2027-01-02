@@ -9,8 +9,7 @@ namespace SrdCompanion
     // ルームウェアのインナーの、胸の揺れ骨の重みを、胸を小さくするときだけ、肌の重みに合わせる。素材の重みは、ブレンドシェイプ innna_.big を当てる前の小さい形に
     // 合わせてあり、胸の下の布には胸の骨の重みが無い。そのまま胸の骨を縮めると、胸の下の布だけが元の大きさで残って垂れる。
     // innna_.big を 100 より下げて縮めると、肌が布の前に出る。Unity と UniVRM に、重みを別のメッシュからコピーする機能は無い。
-    // VRM を変えない理由は、JacketWeights と同じである。等倍以上では、素材の重みのまま使い、いままでの
-    // 見た目を変えない。
+    // VRM を変えない理由は、JacketWeights と同じである。等倍以上では、BustCollar が直した重みのまま使う。
     sealed class BustWeights
     {
         const int Influences = 4;
@@ -22,6 +21,7 @@ namespace SrdCompanion
         // 中央の布は、反対側の胸の骨に付けない。付けると、片方の胸だけが腕に押されたとき（listen の身振り）に、もう片方の布まで引かれて、肌が
         // 布の前に出る。骨と同じ側の、中央（x = 0）から 2 cm の位置で減らし始め、反対側へ 1 cm 入った位置で 0 にする。
         // 減らした分は、残りの胸の骨の重みに足す。足さないと、中央の布だけが胸と一緒に縮まず、踊りで胸の下の中央が四角く突き出る。
+        // 前側の、胸の下より上の布は、このあと BustCollar が、左右の割合だけをなだらかに直す。
         const float SideFrom = -0.02f, SideTo = 0.01f;
         const float Near = 0.006f, Far = 0.02f, SmoothBelow = 0.96f, KeepAbove = 1f;
 
@@ -79,13 +79,13 @@ namespace SrdCompanion
                 var (mesh, bones) = (renderer.sharedMesh, renderer.bones);
                 var vertices = mesh.vertices;
                 var weights = done.FirstOrDefault(d => d.vertices.SequenceEqual(vertices) && d.bones.SequenceEqual(bones)).weights;
-                if (weights == null) done.Add((vertices, bones, weights = Fit(mesh, vertices, morph, bones, soft, sides, skin)));
+                if (weights == null) done.Add((vertices, bones, weights = BustCollar.Blended(mesh, morph, bones, bust, Fit(mesh, vertices, morph, bones, soft, sides, skin))));
                 cloths.Add((mesh, mesh.boneWeights, weights));
             }
             Debug.Log($"[BustWeights] {string.Join("、", bust.cloths)} の、肌に合わせた重みを求めた（{watch.ElapsedMilliseconds} ms）");
         }
 
-        static bool IsUnder(Transform bone, string root)
+        internal static bool IsUnder(Transform bone, string root)
         {
             for (var b = bone; b != null; b = b.parent) if (b.name == root) return true;
             return false;
@@ -284,7 +284,7 @@ namespace SrdCompanion
         }
 
         // 胸の骨の重みを置き換え、ほかの骨の重みは、残りの割合に縮める。胸の骨だけに付いていた頂点は、置き換える前のままにする。
-        static BoneWeight Write(BoneWeight original, int[] soft, float[] weights)
+        internal static BoneWeight Write(BoneWeight original, int[] soft, float[] weights)
         {
             System.Span<int> bones = stackalloc int[Influences + soft.Length];
             System.Span<float> all = stackalloc float[Influences + soft.Length];
