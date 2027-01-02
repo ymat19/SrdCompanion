@@ -15,7 +15,9 @@ namespace SrdCompanion
     // Apple のプロバイダー（com.unity.adaptiveperformance.apple）も thermalState を読むが、同じパッケージの 6.0 のマニュアルの
     // 目次と Requirements のページには、使えるメモリを読む機能の記載が無い。そのため、Apple の API を SrdDeviceLoad.mm で読む。
     // 区間の終わりには、メモリの内訳も出す。使えるメモリが減り続けたときに、C#、描画、音声、そのほかのどれが増えたかを分けるためである。
-    // Unity の ProfilerRecorder（リリースビルドでも読めるカウンター）で読む。
+    // Unity の ProfilerRecorder で、リリースビルドでも読めるカウンター（Profiler counters reference の Availability in release players）を読む。
+    // 描画の Gfx Used Memory はリリースビルドで読めないので、Metal の MTLDevice.currentAllocatedSize を SrdDeviceLoad.mm で読む。
+    // System Used Memory は常駐メモリで、iOS が上限と比べる値（phys_footprint）とは違う。上限までの残りは「使えるメモリ」で読む。
     public sealed class FrameRateLog : MonoBehaviour
     {
         // sleep は 1 時間以上続くので、終わりを待たずに出す。
@@ -30,8 +32,8 @@ namespace SrdCompanion
         const float LowMemorySeconds = 60f;
         static readonly (string counter, string label)[] MemoryCounters =
         {
-            ("System Used Memory", "アプリ"), ("Total Used Memory", "Unity"), ("GC Used Memory", "C#"), ("GC Reserved Memory", "C# の確保"),
-            ("Gfx Used Memory", "描画"), ("Audio Used Memory", "音声"),
+            ("System Used Memory", "常駐"), ("Total Used Memory", "Unity"), ("GC Used Memory", "C#"), ("GC Reserved Memory", "C# の確保"),
+            ("Audio Used Memory", "音声"),
         };
 
         [SerializeField] AvatarActivity activity;
@@ -78,7 +80,16 @@ namespace SrdCompanion
             Debug.Log($"[Frame] メモリ不足の通知: {current} {DeviceLoad()}、{Memory()}");
         }
 
-        string Memory() => "内訳 " + string.Join("、", MemoryCounters.Select((c, i) => $"{c.label} {(memory[i].Valid ? $"{memory[i].LastValue / (1024 * 1024)} MB" : "取得できない")}"));
+        string Memory() => "内訳 " + string.Join("、", MemoryCounters.Select((c, i) => $"{c.label} {(memory[i].Valid ? $"{memory[i].LastValue / (1024 * 1024)} MB" : "取得できない")}")) + Graphics();
+
+        static string Graphics()
+        {
+#if UNITY_IOS && !UNITY_EDITOR
+            return $"、描画 {SrdDeviceLoad_GraphicsMemoryMB()} MB";
+#else
+            return "";
+#endif
+        }
 
         void Update()
         {
@@ -138,6 +149,9 @@ namespace SrdCompanion
 
         [DllImport("__Internal")]
         static extern int SrdDeviceLoad_AvailableMemoryMB();
+
+        [DllImport("__Internal")]
+        static extern int SrdDeviceLoad_GraphicsMemoryMB();
 #endif
     }
 }
