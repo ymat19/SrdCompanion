@@ -217,9 +217,6 @@ namespace SrdCompanion
         const float WakeResultSeconds = 2f;
         // VAD が発話の開始を知らせるまでの遅れを見込んで、待つ状態に戻す前に置く秒（自前で決めた値）。
         const float WakeVoiceStartSeconds = 0.5f;
-        // 呼びかけだけの文とみなす、ウェイクワードの前の文字数の上限（自前で決めた値）。「ねえ」を付けた呼びかけまでを含める。
-        // ウェイクワードが別の表記で認識された文では、短い用件と区別しにくいので、文全体がウェイクワードの文字数までのときに限る。
-        const int WakeOnlyLeadLetters = 2;
         [SerializeField] TextAsset profile;
         AvatarProfile.WakeWord wakeWord = new();
         bool wakeWordMode;
@@ -343,7 +340,8 @@ namespace SrdCompanion
         // ウェイクワードだけの文でも StartDialogAsync を呼ぶ）ので、ここで判断する。
         // 呼びかけは別の表記で認識されることがあるので、文字の一致ではなく、検出した位置よりあとに始まる語が無いことで判断する。
         // 検出はウェイクワードの終わりより遅れることがあり、すぐ続けた短い用件（「止めて」「何時」など）の語が、検出した位置より前に
-        // 始まりうるので、文字数と、ウェイクワードの後ろに文字が無いことも見る。語の時刻が無い文は、判断できないので渡す。
+        // 始まりうるので、ウェイクワードの前後に文字が無いことも見る。「ねえ」などが前に付いた文は、用件（「何時、イメリス」）と区別できないので渡す。
+        // ウェイクワードが別の表記で認識された文は、文全体がウェイクワードの文字数までのときに限る。語の時刻が無い文は、判断できないので渡す。
         // 句読点にも時刻が付くことがあるので（SpeechPipeline.swift の piece）、文字を含まない部分の時刻は比べない。語尾の「ー」「っ」だけの部分も同じ。
         bool IsWakeOnly(SrdSpeechEvent e)
         {
@@ -354,7 +352,7 @@ namespace SrdCompanion
                 .Select(run => run.start - woken).ToList();
             var wakeOnly = starts.Count > 0 && starts.TrueForAll(start => start < 0)
                 && (phrase < 0 ? WordLength(e.text) <= WordLength(wakeWord.phrase)
-                    : WordLength(e.text[..phrase]) <= WakeOnlyLeadLetters && TailLength(e.text[(phrase + wakeWord.phrase.Length)..]) == 0);
+                    : WordLength(e.text[..phrase]) == 0 && TailLength(e.text[(phrase + wakeWord.phrase.Length)..]) == 0);
             // 認識した文字は話した内容なので出さない。
             Debug.Log($"[WakeWord] 検出のあとの最初の文: 呼びかけだけ {wakeOnly}、{WordLength(e.text)} 文字、ウェイクワードの表記 {(phrase >= 0 ? "あり" : "なし")}、"
                 + $"検出から語の始まりまでの秒 {string.Join("、", starts.Select(start => $"{start:F2}"))} [位置 {latestPosition:F2} 秒]");
