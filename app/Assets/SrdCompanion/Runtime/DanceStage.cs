@@ -164,7 +164,6 @@ namespace SrdCompanion
 
         // 舞台を、見えない濃さで 1 フレームだけ描き、シェーダーと描画パイプラインを先に作らせる。初めて描くときに作ると、踊り始めに画面が止まる
         // （ビルド 845 の iPad で 0.8 秒）。描画先の形式が違うので、端末の画面と ELF-MN1 のそれぞれで行う。
-        // 紙吹雪は含まない。PC の Unity で、このフレームに出した 1 枚が描かれなかった。
         // Unity の GraphicsStateCollection を使わないのは、組み合わせを iPad の実機で記録したファイルが要り、ビルドする CI で作れず、実験的な API で
         // あるためである。ShaderVariantCollection は、描画先の形式と頂点の並びを指定できない。
         bool Warm()
@@ -172,7 +171,10 @@ namespace SrdCompanion
             if (warmFrame > 0)
             {
                 if (warmFrame == WarmFrames)
+                {
+                    confetti.Clear();
                     foreach (var cover in covers) cover.ResetBounds();
+                }
                 warmLongest = Mathf.Max(warmLongest, Time.unscaledDeltaTime);
                 if (--warmFrame == 0) Debug.Log($"[DanceStage] 舞台の描画を準備した（{(fit.OnElf ? "ELF-MN1" : "端末の画面")}、最長のフレーム {warmLongest * 1000f:F0} ms）");
             }
@@ -185,6 +187,9 @@ namespace SrdCompanion
             (warmed[screen], warmFrame, warmLongest) = (true, WarmFrames, 0f);
             transform.SetPositionAndRotation(avatar.position, avatar.rotation);
             (wallLevel, wallShown) = (1f, true);
+            // 紙吹雪は、1 枚を、見えない大きさで、画面に入る高さに出す。舞台を有効にしたあとに出すと、次のフレームまで描かれない（PC の Unity で確認）。
+            var at = avatar.position + Vector3.up;
+            confetti.Emit(new ParticleSystem.EmitParams { position = confetti.main.simulationSpace == ParticleSystemSimulationSpace.World ? at : confetti.transform.InverseTransformPoint(at), startSize = 1e-4f, velocity = Vector3.zero }, 1);
             parts.SetActive(true);
             SortBeams();
             // 家具が画面の外にあっても、覆いを描かせる。
