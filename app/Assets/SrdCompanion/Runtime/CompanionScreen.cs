@@ -1528,16 +1528,27 @@ namespace SrdCompanion
             slider.AddToClassList("companion-sound__slider");
             // 元の大きさ（100%）にちょうど戻せるよう、値を刻む。倍率のまま刻むと、float の誤差で、SliderFloat が最後の刻みを落とす。
             (slider.step, slider.restrictedValues) = (5f, RestrictedValuesPolicy.Step);
-            (slider.displayValueLabel, slider.formatFunction) = (ValueDisplayMode.Auto, v => $"{Mathf.RoundToInt(v)}%");
+            // いまの値は、いつも行の右端に出す（ChatGPT の設定の行、Amazon Music の再生位置と同じ）。つまみの吹き出しだけでは、指を離すと値が消え、
+            // 元の 100% に戻したかが分からない。
+            var value = new Text { size = TextSize.M };
+            (value.style.minWidth, value.style.unityTextAlign, value.style.flexShrink) = (56, TextAnchor.MiddleRight, 0);
+            void Show() => value.text = $"{Percent(Bust.Value):F0}%";
+            Show();
             slider.SetValueWithoutNotify(Percent(Bust.Value));
-            slider.RegisterValueChangingCallback(e => Bust.Set(e.newValue / 100f));
+            slider.RegisterValueChangingCallback(e =>
+            {
+                Bust.Set(e.newValue / 100f);
+                Show();
+            });
             slider.RegisterValueChangedCallback(e =>
             {
                 Bust.Set(e.newValue / 100f);
+                Show();
                 Bust.Save();
             });
             row.Add(name);
             row.Add(slider);
+            row.Add(value);
             return row;
 
             static float Percent(float size) => Mathf.Round(size * 100f);

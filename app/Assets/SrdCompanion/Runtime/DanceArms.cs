@@ -22,6 +22,9 @@ namespace SrdCompanion
         // 骨を大きくしたときに、上限に足す角度（度）。倍率が 1 増えるごとの値。1.2 倍なら、胸の表面が約 3 cm
         // 前に出て、肩から手までの約 0.4 m の先をその分だけ動かすのに、約 5 度が要る。
         const float TurnPerSize = 30f;
+        // 骨を大きくしたときに、手を胸の表面から余分に離す長さ（m）。倍率が 1 増えるごとの値。大きい胸は、手に押されて、体の表面の凸包より
+        // 外へ盛り上がり、親指が埋まる。
+        const float BulgePerSize = 0.1f;
         const float TurnSmoothTime = 0.08f;
 
         [SerializeField] AvatarDance dance;
@@ -62,9 +65,11 @@ namespace SrdCompanion
             BuildBody(animator);
         }
 
-        // 骨の大きさが変わったときに、体の表面を作り直す。BustSize が呼ぶ。
+        // 骨の大きさが変わったときに、体の表面を作り直す。BustSize が呼ぶ。1 より小さくしても、体の表面は 1 のままにする。表面に合わせて手を
+        // 近づけると、振り付けの途中で、手がもう片方の腕に入る。
         public void Resize(string[] bones, float value)
         {
+            value = Mathf.Max(1f, value);
             if (avatar == null || Mathf.Approximately(size, value)) return;
             (resized, size) = (bones, value);
             var on = body.Length > 0 && body[0].enabled;
@@ -185,11 +190,11 @@ namespace SrdCompanion
             for (var i = 0; i < count; i++) center += PointOf(arm, i) / count;
             var outward = Outward(center);
             var depth = 0f;
-            for (var i = 0; i < count; i++) depth = Mathf.Max(depth, Depth(PointOf(arm, i), outward, FingerRadius));
+            for (var i = 0; i < count; i++) depth = Mathf.Max(depth, Depth(PointOf(arm, i), outward, FingerRadius + BulgePerSize * (size - 1f)));
             // 肩から手への向きに垂直な成分だけが、回して動かせる分である。
             var reach = center - arm.Shoulder.position;
             var axis = Vector3.Cross(reach, outward);
-            var limit = TurnLimit + TurnPerSize * Mathf.Max(0f, size - 1f);
+            var limit = TurnLimit + TurnPerSize * (size - 1f);
             var turn = axis * Mathf.Min(depth * Mathf.Rad2Deg / Mathf.Max(axis.sqrMagnitude, 1e-4f), limit / Mathf.Max(axis.magnitude, 1e-4f));
             arm.Turn = Vector3.SmoothDamp(arm.Turn, turn, ref arm.TurnVelocity, TurnSmoothTime);
             var angle = arm.Turn.magnitude * share;

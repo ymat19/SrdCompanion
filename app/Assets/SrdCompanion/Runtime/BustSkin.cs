@@ -19,7 +19,8 @@ namespace SrdCompanion
         // 肌の間が大きく開く。胸の間を前側と同じ値にすると、listen の身振りの 0.8 倍と 0.9 倍で、斜めから見たときに肌が残る。
         const float Depth = 0.03f, Fade = 0.08f, CleftDepth = 0.04f, CleftFade = 0.06f;
         // 引っ込める範囲（m）。背の高さと、中心からの幅。端は、段が付かないよう、Blend と Side の幅をかけて 0 にする。
-        const float Bottom = 0.9f, Top = 1.24f, Blend = 0.03f, SideFrom = 0.1f, SideTo = 0.14f, Reach = 0.2f;
+        // 脇は、外側を向く度合い（法線の左右の成分）でも減らす。脇まで引っ込めると、腕を上げたときに、服と体の間が開いて見える。
+        const float Bottom = 0.9f, Top = 1.24f, Blend = 0.03f, SideFrom = 0.08f, SideTo = 0.11f, OutwardFrom = 0.3f, OutwardTo = 0.7f, Reach = 0.2f;
         // 肌が布に隠れているかを調べる距離（m）。Skin は法線の向き、Front は正面の向き。胸の間では、布が肌から離れて張るので、
         // 前を向いた肌は、正面の向きにも調べる。背中の肌を正面の向きに調べると、体を突き抜けて胸の布に当たる。
         const float Inside = 0.003f, Skin = 0.025f, Front = 0.12f;
@@ -139,9 +140,10 @@ namespace SrdCompanion
                 var nearest = Fade * Fade;
                 foreach (var p in open) nearest = Mathf.Min(nearest, (p - v).sqrMagnitude);
                 nearest = Mathf.Sqrt(nearest);
+                var outward = Mathf.Sign(v.x) * normals[i].x;
                 var share = JacketWeights.Ramp(Bottom, Bottom + Blend, v.y) * (1f - JacketWeights.Ramp(Top - Blend, Top, v.y))
-                    * (1f - JacketWeights.Ramp(SideFrom, SideTo, Mathf.Abs(v.x)));
-                var between = Mathf.Max(JacketWeights.Ramp(FacingFrom, FacingTo, -Mathf.Sign(v.x) * normals[i].x),
+                    * (1f - JacketWeights.Ramp(SideFrom, SideTo, Mathf.Abs(v.x))) * (1f - JacketWeights.Ramp(OutwardFrom, OutwardTo, outward));
+                var between = Mathf.Max(JacketWeights.Ramp(FacingFrom, FacingTo, -outward),
                     1f - JacketWeights.Ramp(MiddleFrom, MiddleTo, Mathf.Abs(v.x)));
                 outer[i] = normals[i] * (-Depth * JacketWeights.Ramp(0f, Fade, nearest) * share * (1f - between));
                 cleft[i] = normals[i] * (-CleftDepth * JacketWeights.Ramp(0f, CleftFade, nearest) * share * between);
