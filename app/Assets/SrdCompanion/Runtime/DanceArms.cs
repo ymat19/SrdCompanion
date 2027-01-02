@@ -6,7 +6,9 @@ namespace SrdCompanion
 {
     // 踊る間と、IMERIS.json の clearArms の身振りの間、体に入った手と前腕を、腕の全体を肩からわずかに回して外へ出す。モーションは別の体型の
     // ために作られていて、腰や胸に当てた手と、胸の前で曲げた前腕が体に入る。
-    // 肘と手首の角度は変えない。IK（Final IK の LimbIK）で手首を動かすと、肘の面が元の動きと変わり、肘が飛んで手首が折れる。
+    // それでも前腕が体に入る分は、手の位置と向きを変えずに、肘だけを肩と手首を結ぶ軸のまわりに回して外へ出す。IMERIS.json の clearElbows の
+    // 動き（本を持つので、手を動かせない）では、肘だけを回す。
+    // 手首の位置は IK で動かさない。Final IK の LimbIK で手首を動かすと、肘の面が元の動きと変わり、肘が飛んで手首が折れる。
     // Final IK 2.5.0 の PenetrationAvoidance を使わないのは、FullBodyBipedIK の全身の計算が要り、1 本の Raycast で 1 点しか調べないので、
     // 指が体に入る分を求められないためである。Unity の Humanoid のリターゲットにも、手と体の表面を離す機能は無い（AnimationClipPlayable、
     // HumanPoseHandler、ModelImporter の文書を見た）。
@@ -35,11 +37,22 @@ namespace SrdCompanion
         // 外へ盛り上がり、親指が埋まる。
         const float BulgePerSize = 0.1f;
         const float TurnSmoothTime = 0.08f;
-        // clearArms の身振りの重みの、1 秒あたりの変化の上限。Animator の遷移が別の遷移に割り込まれると、重みが 1 フレームで変わり、腕が跳ぶ。
-        const float GestureSpeed = 3f;
+        // 肘を、肩と手首を結ぶ軸のまわりに回す角度（度）の上限。手の向きは変えないので、手首がこの角度だけねじれる。
+        const float ElbowTurnLimit = 20f;
+        // 前腕の点を外へ動かせる長さ（肘を 1 ラジアン回したときの m）がこれより短いほど、回す角度を減らす。腕が伸びると、回しても外へ出ない。
+        const float ElbowReach = 0.04f;
+        // 肘を戻すときの、SmoothDamp の時間。TurnSmoothTime で戻すと、踊る間に、肘が 0.5 秒以内に振れて戻る動きが何十回も出る。
+        const float ElbowReleaseTime = 0.5f;
+        // clearArms の身振りで、前腕の深さを何秒先まで見込むか。手を上げ始めた前腕は 0.05 秒ほどで胸に入るので、入ってから回すと間に合わない。
+        const float ElbowLead = 0.12f;
+        // 前腕の点が体に入る前から、深さを測る範囲（m）。
+        const float ElbowRange = 0.08f;
+        // clearArms の身振りの重みの、1 秒あたりの変化。0 と 1 をすぐに切り替えると、腕が跳ぶ。
+        const float GestureIn = 6f, GestureOut = 2f;
 
         [SerializeField] TextAsset profile;
         [SerializeField] AvatarDance dance;
+        [SerializeField] AvatarActivity activity;
 
         sealed class Arm
         {
@@ -47,10 +60,17 @@ namespace SrdCompanion
             public Transform[] Points, Ends;
             // 肩から回す向きと角度（度）。
             public Vector3 Turn, TurnVelocity;
+            // 肩と手首を結ぶ軸のまわりに、肘を回す角度（度）。
+            public float ElbowTurn, ElbowVelocity;
+            // 前のフレームの、ForearmPoints の深さ（m）。体の外なら負。
+            public readonly float[] Depths = new float[ForearmPoints.Length];
+            public bool Measured;
         }
 
         Arm[] arms = System.Array.Empty<Arm>();
         MeshCollider[] body = System.Array.Empty<MeshCollider>();
+        // body のうち、太ももを除いたもの。膝を立てて読む間は、前腕が膝の内側にあるだけで、太ももに深く入ったことになる。
+        MeshCollider[] torso = System.Array.Empty<MeshCollider>();
         // 肘から手首までのうち、体に入ったかを調べる位置の割合。
         static readonly float[] ForearmPoints = { 0f, 0.25f, 0.5f, 0.75f };
 
@@ -140,6 +160,8 @@ namespace SrdCompanion
                 (collider.convex, collider.isTrigger, collider.sharedMesh, collider.enabled) = (true, true, mesh, false);
                 return collider;
             }).ToArray();
+            var legs = Bones(HumanBodyBones.LeftUpperLeg, HumanBodyBones.RightUpperLeg);
+            torso = body.Where(b => !legs.Contains(b.transform.parent)).ToArray();
             Debug.Log($"[DanceArms] 体の表面 {string.Join("、", body.Select(b => $"{b.sharedMesh.name} {b.sharedMesh.vertexCount}"))}");
         }
 
@@ -172,27 +194,32 @@ namespace SrdCompanion
 
         void LateUpdate()
         {
-            gesture = Mathf.MoveTowards(gesture, GestureWeight(), GestureSpeed * Time.deltaTime);
-            var on = (dance.Moving || gesture > 0f) && body.Length > 0;
+            var playing = GesturePlaying();
+            gesture = Mathf.MoveTowards(gesture, playing ? 1f : 0f, (playing ? GestureIn : GestureOut) * Time.deltaTime);
+            var elbows = 0f;
+            foreach (var (a, weight) in activity.Weights)
+                if (a.clearElbows) elbows += weight;
+            var on = (dance.Moving || gesture > 0f || elbows > 0f) && body.Length > 0;
             if (body.Length > 0 && body[0].enabled != on)
             {
                 foreach (var part in body) part.enabled = on;
-                foreach (var arm in arms) (arm.Turn, arm.TurnVelocity) = (Vector3.zero, Vector3.zero);
+                foreach (var arm in arms) (arm.Turn, arm.TurnVelocity, arm.ElbowTurn, arm.ElbowVelocity, arm.Measured) = (Vector3.zero, Vector3.zero, 0f, 0f, false);
             }
             if (!on) return;
             Physics.SyncTransforms();
-            for (var i = 0; i < arms.Length; i++) KeepOutOfBody(arms[i], arms[1 - i], Mathf.Max(dance.Share, gesture));
+            var share = Mathf.Max(dance.Share, gesture);
+            for (var i = 0; i < arms.Length; i++)
+            {
+                if (dance.Moving || gesture > 0f) KeepOutOfBody(arms[i], arms[1 - i], share);
+                else (arms[i].Turn, arms[i].TurnVelocity) = (Vector3.zero, Vector3.zero);
+                TurnElbow(arms[i], Mathf.Max(share, Mathf.Clamp01(elbows)));
+            }
         }
 
-        // clearArms の身振りのステートの重み。
-        float GestureWeight()
-        {
-            if (gestures.Count == 0) return 0f;
-            var blend = animator.IsInTransition(0) ? animator.GetAnimatorTransitionInfo(0).normalizedTime : 0f;
-            var weight = gestures.Contains(animator.GetCurrentAnimatorStateInfo(0).shortNameHash) ? 1f - blend : 0f;
-            if (blend > 0f && gestures.Contains(animator.GetNextAnimatorStateInfo(0).shortNameHash)) weight += blend;
-            return Mathf.Clamp01(weight);
-        }
+        // clearArms の身振りの間と、その前後の遷移の間か。遷移の重みに合わせて補正を強めると、手を上げ始めた腕が胸を通る間に足りない。
+        bool GesturePlaying() =>
+            gestures.Count > 0 && (gestures.Contains(animator.GetCurrentAnimatorStateInfo(0).shortNameHash)
+                || animator.IsInTransition(0) && gestures.Contains(animator.GetNextAnimatorStateInfo(0).shortNameHash));
 
         // 手首、指の関節、指先。指先の骨は無いので、第 1 関節から、その手前の骨と同じ長さだけ先とみなす。
         static Vector3 PointOf(Arm arm, int i) =>
@@ -206,10 +233,12 @@ namespace SrdCompanion
         }
 
         // 点を outward の向きに動かして、体の表面から margin だけ離すのに要る長さ。
-        public float Depth(Vector3 point, Vector3 outward, float margin)
+        public float Depth(Vector3 point, Vector3 outward, float margin) => Depth(body, point, outward, margin);
+
+        static float Depth(MeshCollider[] parts, Vector3 point, Vector3 outward, float margin)
         {
             var depth = 0f;
-            foreach (var part in body)
+            foreach (var part in parts)
                 if (part.Raycast(new Ray(point + outward * RayLength, -outward), out var hit, RayLength + margin)) depth = Mathf.Max(depth, RayLength + margin - hit.distance);
             return depth;
         }
@@ -240,6 +269,38 @@ namespace SrdCompanion
             var lacking = need.magnitude - Vector3.Dot(turn, direction);
             if (lacking <= 0f) return turn;
             return Vector3.ClampMagnitude(turn + direction * lacking, Mathf.Max(turn.magnitude, ForearmTurnLimit));
+        }
+
+        // 体に入った前腕が外へ出るように、肘を、肩と手首を結ぶ軸のまわりに回す。手の位置と向きは変わらない。
+        // いちばん深い点だけで角度を決めると、その点が入れ替わるたびに角度が跳ぶので、入った点の全部から、深さを重みにした最小二乗で求める。
+        void TurnElbow(Arm arm, float share)
+        {
+            var (shoulder, elbow, hand) = (arm.Shoulder.position, arm.Elbow.position, arm.Hand.position);
+            var axis = (hand - shoulder).normalized;
+            var outward = Outward((elbow + hand) * 0.5f);
+            var (up, down) = (0f, 0f);
+            for (var i = 0; i < ForearmPoints.Length; i++)
+            {
+                var point = Vector3.Lerp(elbow, hand, ForearmPoints[i]);
+                var depth = Depth(torso, point, outward, ForearmRadius + ElbowRange) - ElbowRange;
+                var rate = arm.Measured && Time.deltaTime > 0f ? (depth - arm.Depths[i]) / Time.deltaTime : 0f;
+                arm.Depths[i] = depth;
+                depth += Mathf.Clamp(rate * ElbowLead, 0f, ElbowRange) * gesture;
+                if (depth <= 0f) continue;
+                var reach = Vector3.Dot(Vector3.Cross(axis, point - shoulder), outward);
+                up += depth * depth * reach;
+                down += depth * (reach * reach + ElbowReach * ElbowReach);
+            }
+            arm.Measured = true;
+            var turn = down > 0f ? Mathf.Clamp(up / down * Mathf.Rad2Deg, -ElbowTurnLimit, ElbowTurnLimit) : 0f;
+            // 逆の向きに回すときは、ゆっくり戻すと、その間は肘を体の中へ押すので、速い方にする。
+            var release = turn * arm.ElbowTurn >= 0f && Mathf.Abs(turn) < Mathf.Abs(arm.ElbowTurn);
+            arm.ElbowTurn = Mathf.SmoothDamp(arm.ElbowTurn, turn, ref arm.ElbowVelocity, release ? ElbowReleaseTime : TurnSmoothTime);
+            var angle = arm.ElbowTurn * share;
+            if (Mathf.Abs(angle) < 0.01f) return;
+            var rotation = arm.Hand.rotation;
+            arm.Shoulder.rotation = Quaternion.AngleAxis(angle, axis) * arm.Shoulder.rotation;
+            arm.Hand.rotation = rotation;
         }
 
         // 手を、体の軸から水平に外へ動かす。ComputePenetration の向きを使わないのは、骨ごとの凸包のいちばん近い面が、隣の骨との境目（体の中）に
