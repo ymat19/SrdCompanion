@@ -36,9 +36,9 @@ namespace SrdCompanion
         // 見る人の高さより下を向いているので、残さないと、首を振る間と振り終わったあとに、うつむいて見える。Final IK の LookAtController と
         // LookAtIK には、重みを下げたあとの姿勢を選ぶ設定が無い（2.5.0 のソースで確認した）。
         int[] keeping;
-        static readonly int defaultState = Animator.StringToHash("Default");
         Transform[] bones;
         Quaternion[] beforeIk;
+        Vector3[] rights;
         Quaternion[] kept;
         bool hasKept;
         bool releasingNow;
@@ -93,19 +93,22 @@ namespace SrdCompanion
 
         void BeforeIk()
         {
-            for (var i = 0; i < bones.Length; i++) beforeIk[i] = bones[i].localRotation;
+            for (var i = 0; i < bones.Length; i++)
+            {
+                beforeIk[i] = bones[i].localRotation;
+                // アバターの右を、骨のローカルで表した軸。LookAtIK のあとの骨で求めると、見る人が横にいるときに、頭が横へ傾いて残る。
+                rights[i] = Quaternion.Inverse(bones[i].rotation) * ik.transform.right;
+            }
         }
 
         void AfterIk()
         {
             var weight = ik.solver.IKPositionWeight;
-            // 視線がほぼ全部かかっていて、加算レイヤーの身振りがまだ始まっていない間だけ、LookAtIK が回した分を覚える。身振りへ移る途中も
-            // 覚えるのは、ベースのレイヤーが同時に別の待機から idle へ移ることがあり、移る前の姿勢の分では上下がずれるためである。
-            if (!releasingNow && keepWeight == 0f && weight >= FullWeight
-                && animator.GetCurrentAnimatorStateInfo(additiveLayer).shortNameHash == defaultState)
+            // 視線がほぼ全部かかっている間だけ、LookAtIK が回した分を覚える。身振りへ移る途中も覚えるのは、前の待機や身振りの姿勢が残っている
+            // 間の分を使うと、移ったあとの姿勢で上下がずれるためである。
+            if (!releasingNow && keepWeight == 0f && weight >= FullWeight)
             {
-                for (var i = 0; i < bones.Length; i++)
-                    kept[i] = Pitch(Quaternion.Inverse(beforeIk[i]) * bones[i].localRotation, Quaternion.Inverse(bones[i].rotation) * ik.transform.right);
+                for (var i = 0; i < bones.Length; i++) kept[i] = Pitch(Quaternion.Inverse(beforeIk[i]) * bones[i].localRotation, rights[i]);
                 hasKept = true;
             }
             if (keepWeight == 0f) return;
@@ -139,6 +142,7 @@ namespace SrdCompanion
 
             bones = spine.Append(ik.solver.head.transform).ToArray();
             beforeIk = new Quaternion[bones.Length];
+            rights = new Vector3[bones.Length];
             kept = new Quaternion[bones.Length];
             hasKept = releasingNow = false;
             keepWeight = 0f;
