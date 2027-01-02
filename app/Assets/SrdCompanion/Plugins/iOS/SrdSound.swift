@@ -286,6 +286,13 @@ final class SrdSound: @unchecked Sendable {
         return covered >= end ? overlapping.map(\.confidence).max() : nil
     }
 
+    // start から end までに重なる結果のうち、limit までに終わった窓だけの speech の最大。limit より後の返答のエコーを含めない。
+    func maxSpeech(from start: Double, to end: Double, endedBy limit: Double) -> Double? {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return recent.filter { $0.start < end && start < $0.end && $0.end <= limit }.map(\.confidence).max()
+    }
+
     fileprivate func countReplyResult() {
         stateLock.lock()
         replyResults += 1
