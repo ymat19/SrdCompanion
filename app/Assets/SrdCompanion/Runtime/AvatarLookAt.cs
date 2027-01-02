@@ -42,6 +42,8 @@ namespace SrdCompanion
         bool hasKept;
         bool releasingNow;
         float keepWeight;
+        // LookAtIK がほぼ全部かかっているとみなす重み。
+        const float FullWeight = 0.95f;
 
         // 見る人の位置。ELF-MN1 につないでいる間は見る人の目、つながっていないときは画面のカメラ。アバターの見る先と違って、利用者が視点を
         // 回したあとの位置である。
@@ -64,12 +66,16 @@ namespace SrdCompanion
                 || dance.Moving;
             var releasing = clipOnly || releasingAdditive.Contains(additive);
             controller.weight = releasing ? 0f : 1f;
-            if (keeping.Contains(additive) && !clipOnly && hasKept) keepWeight = 1f;
-            // 残さない身振りかアクティビティに移ったら、LookAtController の重みと同じ長さで、残した分を 0 に戻す。
+            // LookAtIK の重みがほぼ 1 なら、足す分（AfterIk の 1 - weight）がまだ小さいので、すぐ全部残す。別の身振りのあとで重みが下がっている
+            // ときは、1 フレームで頭が動かないように、weightSmoothTime 秒かけて増やす。
+            if (keeping.Contains(additive) && !clipOnly && hasKept)
+                keepWeight = ik.solver.IKPositionWeight >= FullWeight ? 1f : Mathf.MoveTowards(keepWeight, 1f, Time.deltaTime / controller.weightSmoothTime);
+            // 残さない身振りかアクティビティに移ったら、残した分を weightSmoothTime 秒で 0 に戻す。
             else if (releasing) keepWeight = Mathf.MoveTowards(keepWeight, 0f, Time.deltaTime / controller.weightSmoothTime);
-            // 視線が戻り切るまでは残す（残す割合は AfterIk が、戻った分だけ減らす）。
+            // 視線が戻り切るまでは残す（足す割合は AfterIk が、戻った分だけ減らす）。
             else if (ik.solver.IKPositionWeight >= 1f) keepWeight = 0f;
-            if (releasing && keepWeight == 0f) hasKept = false;
+            // アクティビティと踊りのあとは、体の姿勢が変わっているので、前に覚えた分を使わない。うなずきなど、ほかの身振りのあとは使う。
+            if (clipOnly && keepWeight == 0f) hasKept = false;
             releasingNow = releasing;
             if (srdManager.IsConnectionActive)
             {
@@ -93,13 +99,14 @@ namespace SrdCompanion
         {
             var weight = ik.solver.IKPositionWeight;
             // 視線がほぼ全部かかっている間だけ、LookAtIK が回した分を覚える。
-            if (!releasingNow && keepWeight == 0f && weight >= 0.95f)
+            if (!releasingNow && keepWeight == 0f && weight >= FullWeight)
             {
                 for (var i = 0; i < bones.Length; i++) kept[i] = Quaternion.Inverse(beforeIk[i]) * bones[i].localRotation;
                 hasKept = true;
             }
             if (keepWeight == 0f) return;
-            // LookAtIK の重みが下がった分だけ、覚えた回転を足す。重みが 1 なら足さず、0 なら全部足すので、外すときも戻すときも頭が跳ねない。
+            // LookAtIK の重みが下がった分だけ、覚えた回転を足す。重みが 1 なら足さず、0 なら全部足すので、外すときも戻すときも、向きが
+            // 1 フレームで変わらない（頭に対する効きは重みに比例しないので、途中で少しずれる）。
             for (var i = 0; i < bones.Length; i++)
                 bones[i].localRotation *= Quaternion.Slerp(Quaternion.identity, kept[i], keepWeight * (1f - weight));
         }
@@ -121,6 +128,8 @@ namespace SrdCompanion
             bones = spine.Append(ik.solver.head.transform).ToArray();
             beforeIk = new Quaternion[bones.Length];
             kept = new Quaternion[bones.Length];
+            hasKept = releasingNow = false;
+            keepWeight = 0f;
             ik.solver.OnPreUpdate += BeforeIk;
             ik.solver.OnPostUpdate += AfterIk;
 
