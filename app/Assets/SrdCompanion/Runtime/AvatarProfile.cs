@@ -489,6 +489,11 @@ namespace SrdCompanion
         // 目を閉じている間だけ出す、眠りの記号の BlendShape の名前（SleepMark）。
         public string sleepMark = "";
 
+        // 髪と腕と頭から落ちる影を受けないノード（glTF のノード名）。MToon は、受けた影を明るい側と影の色の境目にもう一度かけるので、柔らかい影でも、
+        // 肌に硬い線が出る。_ReceiveShadowRate を 0 にしても影は 1 回かかり、線が残る。服は半透明の順番で描くので、はじめから影を受けていない。
+        // 面の向きで付く陰は、そのまま残る。
+        public string[] unshadowedNodes = Array.Empty<string>();
+
         // 描画しないノード（glTF のノード名。UniVRM は同じ名前の GameObject を作る）。
         public HiddenNode[] hiddenNodes = Array.Empty<HiddenNode>();
 
@@ -830,8 +835,6 @@ namespace SrdCompanion
             // 環境光で、この点では約 0.40〜0.50）を足し、min(col, lit) で上限を明るい側の色にする（MToonCore.cginc の 217〜221 行）。
             // lilToon の変換が持ち越す影の色（0.87、0.92、0.99）は白に近く、環境光を足すと、影の側も上限に張り付いて、肩と袖が白く飛ぶ。
             public bool adjustShade;
-            // 0 より大きければ、MToon の _ReceiveShadowRate（頭や腕から受ける影で、明るい側から影の色に替わる度合い）を、この値にする。0 なら作者の値のまま。
-            public float receiveShadow;
             public float shadeColorScale;
             // true なら、法線を面の表裏で反転する（MToonFacing.shader）。
             public bool facingNormals;
@@ -851,6 +854,16 @@ namespace SrdCompanion
             AddNearestLayers(avatar);
             HideOutlines(avatar);
             if (jacket.meshes.Length > 0) JacketWeights.Fit(avatar, jacket);
+            foreach (var name in unshadowedNodes)
+            {
+                var node = Find(avatar.transform, name);
+                if (node == null)
+                {
+                    Debug.LogWarning($"[AvatarProfile] 影を受けないようにするノード {name} が見つからない");
+                    continue;
+                }
+                foreach (var renderer in node.GetComponentsInChildren<Renderer>(true)) renderer.receiveShadows = false;
+            }
             foreach (var hidden in hiddenNodes)
             {
                 var node = Find(avatar.transform, hidden.name);
@@ -882,7 +895,6 @@ namespace SrdCompanion
                     var parameters = MToon.Utils.GetMToonParametersFromMaterial(material);
                     parameters.Rendering.RenderMode = (MToon.RenderMode)Enum.Parse(typeof(MToon.RenderMode), setting.renderMode);
                     parameters.Rendering.RenderQueueOffsetNumber = setting.renderQueueOffset;
-                    if (setting.receiveShadow > 0f) parameters.Lighting.LitAndShadeMixing.ShadowReceiveMultiplierValue = setting.receiveShadow;
                     if (setting.adjustShade)
                     {
                         var shade = parameters.Color.ShadeColor;

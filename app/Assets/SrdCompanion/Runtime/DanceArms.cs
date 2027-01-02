@@ -21,9 +21,9 @@ namespace SrdCompanion
         // 腕を回す角度（度）の上限。これより深く入った手は、残りが体に入ったままになる。
         const float TurnLimit = 8f;
         // 前腕の骨から、袖と肌の表面までの長さ。IMERIS の VRMSpringBone の、前腕の当たり判定の半径は 0.032 である。
-        internal static float ForearmRadius = 0.03f;
+        internal static float ForearmRadius = 0.02f;
         // 前腕を外へ出すために、手の分とあわせて腕を回す角度（度）の上限。前腕は手より肩に近いので、同じ深さでも、大きく回さないと出ない。
-        internal static float ForearmTurnLimit = 16f;
+        internal static float ForearmTurnLimit = 12f;
         // 手がもう片方の腕にこの距離（m）まで近づいたら、前腕のための回転を減らし始め、やめ終える。もう片方の腕をつかむ手が、腕から離れて見えるため。
         internal static float GripFrom = 0.14f, GripTo = 0.08f;
         // 骨を大きくしたときに、上限に足す角度（度）。倍率が 1 増えるごとの値。1.2 倍なら、胸の表面が約 3 cm
