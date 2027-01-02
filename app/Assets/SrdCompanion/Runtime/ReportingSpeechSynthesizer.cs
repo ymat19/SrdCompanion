@@ -1,9 +1,12 @@
 using System;
 using System.Collections.Generic;
+using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
 using ChatdollKit.Dialog;
+using ChatdollKit.LLM;
+using ChatdollKit.Model;
 using ChatdollKit.SpeechSynthesizer;
 using Cysharp.Threading.Tasks;
 using Newtonsoft.Json;
@@ -34,6 +37,9 @@ namespace SrdCompanion
         // audioDownloadTasks でしか使わないので、起動ごとに値が変わっても動作は同じである。
         readonly HMACSHA256 cacheKeyHash = new HMACSHA256(NewKey());
         bool pendingRelease;
+
+        // 返答の文の TTSConfig.Params から、その返答を取り消したかを調べる。
+        readonly ConditionalWeakTable<Dictionary<string, object>, StrongBox<CancellationToken>> replies = new ConditionalWeakTable<Dictionary<string, object>, StrongBox<CancellationToken>>();
 
         static byte[] NewKey()
         {
@@ -71,6 +77,32 @@ namespace SrdCompanion
                 if (pendingRelease && !token.IsCancellationRequested) ReleaseAudioCache();
                 if (previousOnEnd != null) await previousOnEnd(endConversation, token);
             };
+            SkipStoppedReplies();
+        }
+
+        // ChatdollKit の SpeechController.PrefetchVoices は、渡された CancellationToken を使わずに文をキューに積み、キューを空にする
+        // 手段も無い。返答を止めても、残りの文を 1 つずつ合成し続け、鳴らない声の費用がかかり、次の返答の 2 文目から先の先読みが待たされる。
+        // キューは SpeechSynthesizerFunc に文の TTSConfig.Params をそのまま渡すので、Params ごとに返答の CancellationToken を覚え、
+        // 取り消した返答の文は合成しない。合成中の 1 文は止めない。次の返答に同じ文があると、ChatdollKit がその合成の完了を待って
+        // 使うので、止めるとその文の声が出なくなるためである。
+        void SkipStoppedReplies()
+        {
+            var contentProcessor = GetComponent<LLMContentProcessor>();
+            var previousProcess = contentProcessor.ProcessContentItemAsync;
+            contentProcessor.ProcessContentItemAsync = async (item, token) =>
+            {
+                if (item.Data is AnimatedVoiceRequest request)
+                {
+                    foreach (var animated in request.AnimatedVoices)
+                        foreach (var voice in animated.Voices)
+                            if (voice.TTSConfig != null) replies.GetValue(voice.TTSConfig.Params, _ => new StrongBox<CancellationToken>()).Value = token;
+                }
+                if (previousProcess != null) await previousProcess(item, token);
+            };
+            var speechController = GetComponent<SpeechController>();
+            var synthesize = speechController.SpeechSynthesizerFunc;
+            speechController.SpeechSynthesizerFunc = async (text, parameters, token) =>
+                replies.TryGetValue(parameters, out var reply) && reply.Value.IsCancellationRequested ? null : await synthesize(text, parameters, token);
         }
 
         void OnLowMemory()
