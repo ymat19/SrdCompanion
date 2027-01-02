@@ -11,7 +11,7 @@ namespace SrdCompanion
     // FrameTimingManager で読む。
     // fps だけにしないのは、iOS の上限の 30 fps に届いている間は、負荷が増えても値が変わらないため。
     // 踊っている間は、アクティビティが stand のままなので、AvatarDance を見て、別の区間として dance の名前で出す。
-    // 端末の熱の状態と使えるメモリは、区間の始まりと終わりの値を出す。Unity の Adaptive Performance の
+    // 端末の熱の状態、使えるメモリ、電池の残量は、区間の始まりと終わりの値を出す。Unity の Adaptive Performance の
     // Apple のプロバイダー（com.unity.adaptiveperformance.apple）も thermalState を読むが、同じパッケージの 6.0 のマニュアルの
     // 目次と Requirements のページには、使えるメモリを読む機能の記載が無い。そのため、Apple の API を SrdDeviceLoad.mm で読む。
     // 区間の終わりには、メモリの内訳も出す。使えるメモリが減り続けたときに、C#、描画、音声、そのほかのどれが増えたかを分けるためである。
@@ -133,13 +133,17 @@ namespace SrdCompanion
             (plain, flattened) = (default, default);
         }
 
+        // 電池の減りは、聞き取り方（いつも聞き取るか、ウェイクワードで聞き取るか）ごとに比べる。充電中は比べられないので、状態も出す。
+        // batteryLevel は、残量を取得できないとき -1 を返す。
+        static string Battery() => SystemInfo.batteryLevel < 0f ? "電池 取得できない" : $"電池 {SystemInfo.batteryLevel * 100f:F0}%（{SystemInfo.batteryStatus}）";
+
         static string DeviceLoad()
         {
 #if UNITY_IOS && !UNITY_EDITOR
             var thermal = SrdDeviceLoad_ThermalState() switch { 0 => "nominal", 1 => "fair", 2 => "serious", 3 => "critical", _ => "unknown" };
-            return $"thermalState {thermal}、使えるメモリ {SrdDeviceLoad_AvailableMemoryMB()} MB";
+            return $"thermalState {thermal}、使えるメモリ {SrdDeviceLoad_AvailableMemoryMB()} MB、{Battery()}";
 #else
-            return "thermalState と使えるメモリは、iOS の実機だけで読む";
+            return "thermalState、使えるメモリ、電池は、iOS の実機だけで読む";
 #endif
         }
 
