@@ -122,6 +122,14 @@ namespace SrdCompanion
         // 踊る間の舞台の光（0 か 1）。
         public void SetStage(bool on) => stageTarget = on ? 1f : 0f;
 
+        // 踊る間の空を、見えない濃さで 1 フレームだけ描く（DanceStage.Warm）。次の Update が元へ戻す。
+        public void WarmStage()
+        {
+            if (stage > 0f) return;
+            stage = 0.001f;
+            ShowSky();
+        }
+
         void Update()
         {
             stage = Mathf.MoveTowards(stage, stageTarget, Time.deltaTime / StageSeconds);

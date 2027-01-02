@@ -30,13 +30,15 @@ namespace SrdCompanion
         {
             public int frames, late, timed;
             public float seconds, longest;
+            // 最長のフレームの、区間の始まりからの秒。
+            public float longestAt;
             public double cpu, gpu;
 
             // 取得できない値は 0 になる。
             readonly string Average(double total) => total > 0 ? $"{total / timed:F1} ms" : "取得できない";
 
             public override readonly string ToString() => frames == 0 ? "0 秒"
-                : $"{seconds:F0} 秒 {frames / seconds:F1} fps、50 ms を超えたフレーム {late}、最長 {longest * 1000f:F0} ms、"
+                : $"{seconds:F0} 秒 {frames / seconds:F1} fps、50 ms を超えたフレーム {late}、最長 {longest * 1000f:F0} ms（{longestAt:F1} 秒目）、"
                     + $"CPU {Average(cpu)}、GPU {Average(gpu)}";
         }
 
@@ -66,7 +68,7 @@ namespace SrdCompanion
         {
             load.frames++;
             load.seconds += step;
-            load.longest = Mathf.Max(load.longest, step);
+            if (step > load.longest) (load.longest, load.longestAt) = (step, plain.seconds + flattened.seconds);
             if (step > 0.05f) load.late++;
             if (FrameTimingManager.GetLatestTimings(1, timings) == 0) return;
             load.timed++;
