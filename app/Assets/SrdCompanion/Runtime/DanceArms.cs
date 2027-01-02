@@ -12,6 +12,7 @@ namespace SrdCompanion
     // Final IK 2.5.0 の PenetrationAvoidance を使わないのは、FullBodyBipedIK の全身の計算が要り、1 本の Raycast で 1 点しか調べないので、
     // 指が体に入る分を求められないためである。Unity の Humanoid のリターゲットにも、手と体の表面を離す機能は無い（AnimationClipPlayable、
     // HumanPoseHandler、ModelImporter の文書を見た）。
+    // 踊りで前腕どうしが重なるときは、両腕を離す（SeparateForearms）。
     // 腕を広げた手が画面の外に出るのは、そのままにする。画面に収めるために腕を動かすと、振り付けが別の動きに変わる。
     // 体の位置と構図が決まったあと、足の IK（9997）より先に動かす。
     [DefaultExecutionOrder(9000)]
@@ -53,6 +54,17 @@ namespace SrdCompanion
         const float ElbowGripCloser = 0.01f;
         // 手が離れたあとに、減らした回転を戻す速さ（1 秒あたりの重み）。すぐに戻すと、肘が 1 フレームで 4 度ほど跳ぶ。
         const float ElbowGripRelease = 3f;
+        // 前腕の、肘と手首での半径（m）。踊りで前腕どうしが重なったときに、両腕を離す。途中の太さは、この 2 つの間とみなす。
+        // 撮影の記録では、39.9 秒の交差は、軸の距離が約 0.047 で皮膚が離れる。2 つの和の 0.053 は、それより少し大きい。
+        // Physics.ComputePenetration を使わないのは、CapsuleCollider の半径が 1 つで、細い手首まで肘の太さになり、つかむ手を離すためである。
+        const float ElbowRadius = 0.031f, WristRadius = 0.022f;
+        // 重なった前腕を離すために、それぞれの腕を肩から回す角度（度）の上限。
+        const float CrossTurnLimit = 6f;
+        // 同じ角度の、増やす速さと戻す速さ（度/秒）の上限。腕は 0.1 秒ほどですれ違うので、増やす方を速くする。
+        const float CrossTurnIn = 150f, CrossTurnOut = 60f;
+        // 重なった位置の割合（肘が 0、手首が 1）がこれより肘に近いと、離さない。肘の近くでは、大きく回さないと離れず、UNITE IN THE SKY の
+        // 54.0 秒では、手前と奥が途中で入れ替わって、腕が跳ぶ。
+        const float CrossNone = 0.2f, CrossFull = 0.35f;
         // 前腕の点が体に入る前から、深さを測る範囲（m）。
         const float ElbowRange = 0.08f;
         // clearArms の身振りの重みの、1 秒あたりの変化。0 と 1 をすぐに切り替えると、腕が跳ぶ。
@@ -68,6 +80,8 @@ namespace SrdCompanion
             public Transform[] Points, Ends;
             // 肩から回す向きと角度（度）。
             public Vector3 Turn, TurnVelocity;
+            // 重なった前腕を離すために、肩から回す向きと角度（度）。
+            public Vector3 Cross;
             // 肩と手首を結ぶ軸のまわりに、肘を回す角度（度）。
             public float ElbowTurn, ElbowVelocity;
             // もう片方の手が近い間に、肘の回転を減らす重み。
@@ -213,7 +227,7 @@ namespace SrdCompanion
             if (body.Length > 0 && body[0].enabled != on)
             {
                 foreach (var part in body) part.enabled = on;
-                foreach (var arm in arms) (arm.Turn, arm.TurnVelocity, arm.ElbowTurn, arm.ElbowVelocity, arm.Near, arm.Measured) = (Vector3.zero, Vector3.zero, 0f, 0f, 1f, false);
+                foreach (var arm in arms) (arm.Turn, arm.TurnVelocity, arm.Cross, arm.ElbowTurn, arm.ElbowVelocity, arm.Near, arm.Measured) = (Vector3.zero, Vector3.zero, Vector3.zero, 0f, 0f, 1f, false);
             }
             if (!on) return;
             Physics.SyncTransforms();
@@ -223,6 +237,7 @@ namespace SrdCompanion
                 if (dance.Moving || gesture > 0f) KeepOutOfBody(arms[i], arms[1 - i], share);
                 else (arms[i].Turn, arms[i].TurnVelocity) = (Vector3.zero, Vector3.zero);
             }
+            if (dance.Share > 0f) SeparateForearms(arms[0], arms[1], dance.Share);
             // 両腕の手の位置が決まってから回す。TurnElbow は手の位置を変えないので、左右の順番で結果が変わらない。
             for (var i = 0; i < arms.Length; i++) TurnElbow(arms[i], arms[1 - i], Mathf.Max(share, Mathf.Clamp01(elbows)));
         }
@@ -288,6 +303,42 @@ namespace SrdCompanion
             var lacking = need.magnitude - Vector3.Dot(turn, direction);
             if (lacking <= 0f) return turn;
             return Vector3.ClampMagnitude(turn + direction * lacking, Mathf.Max(turn.magnitude, ForearmTurnLimit));
+        }
+
+        // 前腕どうしが重なる分を、両腕に半分ずつ分け、肩から回して離す。
+        void SeparateForearms(Arm a, Arm b, float share)
+        {
+            var (ta, tb) = ClosestOnSegments(a.Elbow.position, a.Hand.position, b.Elbow.position, b.Hand.position);
+            var (pa, pb) = (Vector3.Lerp(a.Elbow.position, a.Hand.position, ta), Vector3.Lerp(b.Elbow.position, b.Hand.position, tb));
+            var gap = Vector3.Distance(pa, pb);
+            var overlap = Mathf.Max(0f, Mathf.Lerp(ElbowRadius, WristRadius, ta) + Mathf.Lerp(ElbowRadius, WristRadius, tb) - gap);
+            var push = gap < 1e-3f ? Vector3.zero : (pa - pb) / gap * (overlap * 0.5f * Mathf.InverseLerp(CrossNone, CrossFull, Mathf.Min(ta, tb)));
+            Push(a, pa, push, share);
+            Push(b, pb, -push, share);
+        }
+
+        // point が push（m）だけ動くように、腕を肩から回す。
+        static void Push(Arm arm, Vector3 point, Vector3 push, float share)
+        {
+            var reach = point - arm.Shoulder.position;
+            var (axis, square) = (Vector3.Cross(reach, push), push.sqrMagnitude);
+            // 腕の向きと斜めに押すときも、push の向きに push の長さだけ動く角度にする。
+            var turn = Vector3.ClampMagnitude(axis * (square * Mathf.Rad2Deg / Mathf.Max(axis.sqrMagnitude, 0.0025f * square, 1e-12f)), CrossTurnLimit);
+            arm.Cross = Vector3.MoveTowards(arm.Cross, turn, (turn.sqrMagnitude > arm.Cross.sqrMagnitude ? CrossTurnIn : CrossTurnOut) * Time.deltaTime);
+            arm.Shoulder.rotation = Quaternion.AngleAxis(arm.Cross.magnitude * share, arm.Cross) * arm.Shoulder.rotation;
+        }
+
+        // 2 本の線分の、いちばん近い点の位置の割合。片方の最近点からもう片方の最近点を求めるのをくり返す。線分は凸なので、最短に近づく。
+        static (float, float) ClosestOnSegments(Vector3 a0, Vector3 a1, Vector3 b0, Vector3 b1)
+        {
+            static float On(Vector3 p, Vector3 from, Vector3 to) => Mathf.Clamp01(Vector3.Dot(p - from, to - from) / Mathf.Max((to - from).sqrMagnitude, 1e-6f));
+            var (ta, tb) = (0.5f, 0.5f);
+            for (var i = 0; i < 24; i++)
+            {
+                tb = On(Vector3.Lerp(a0, a1, ta), b0, b1);
+                ta = On(Vector3.Lerp(b0, b1, tb), a0, a1);
+            }
+            return (ta, tb);
         }
 
         // 体に入った前腕が外へ出るように、肘を、肩と手首を結ぶ軸のまわりに回す。手の位置と向きは変わらない。
