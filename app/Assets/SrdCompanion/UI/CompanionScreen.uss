@@ -911,3 +911,10 @@
 .companion-small .companion-dock__voice {
     display: none;
 }
+
+/* 幅 320 の縦向きでは、左上の時刻と中央の名前の地が重なるので、左右の余白を減らす。 */
+.companion-small .companion-header__clock,
+.companion-small .companion-header__name {
+    padding-left: var(--appui-spacing-200);
+    padding-right: var(--appui-spacing-200);
+}
