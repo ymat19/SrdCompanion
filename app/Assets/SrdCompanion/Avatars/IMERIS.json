@@ -191,6 +191,7 @@
 ,
     {
       "id": "read_sit",
+      "bustLimit": 30,
       "posture": "sit_bed",
       "loop": "Assets/3DHacoya/ReadingBookMotion/Motion/Motion002.anim",
       "loopFacial": "Assets/3DHacoya/ReadingBookMotion/Motion/Face_Reading.anim",
@@ -232,6 +233,7 @@
 ,
     {
       "id": "read_cross",
+      "bustLimit": 30,
       "posture": "sit_bed",
       "loop": "Assets/3DHacoya/ReadingBookMotion/Motion/Motion003.anim",
       "loopFacial": "Assets/3DHacoya/ReadingBookMotion/Motion/Face_Reading.anim",
@@ -273,6 +275,7 @@
 ,
     {
       "id": "read_swing",
+      "bustLimit": 30,
       "posture": "sit_bed",
       "loop": "Assets/3DHacoya/ReadingBookMotion/Motion/Motion004.anim",
       "loopFacial": "Assets/3DHacoya/ReadingBookMotion/Motion/Face_Reading.anim",
@@ -314,6 +317,7 @@
 ,
     {
       "id": "read_seiza",
+      "bustLimit": 30,
       "loop": "Assets/3DHacoya/ReadingBookMotion/Motion/Motion005.anim",
       "loopFacial": "Assets/3DHacoya/ReadingBookMotion/Motion/Face_Reading.anim",
       "prefab": "Assets/3DHacoya/ReadingBookMotion/Book_Red.prefab",
@@ -351,6 +355,7 @@
 ,
     {
       "id": "read_knees",
+      "bustLimit": 30,
       "loop": "Assets/3DHacoya/ReadingBookMotion/Motion/Motion006.anim",
       "loopFacial": "Assets/3DHacoya/ReadingBookMotion/Motion/Face_Reading.anim",
       "prefab": "Assets/3DHacoya/ReadingBookMotion/Book_Red.prefab",
@@ -2877,7 +2882,8 @@
     }
   ],
   "unshadowedNodes": [
-    "Imeris_body"
+    "Imeris_body",
+    "Body"
   ],
   "nearestLayerNodes": [
     "socks",
