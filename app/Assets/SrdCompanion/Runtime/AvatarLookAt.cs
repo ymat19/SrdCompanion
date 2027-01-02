@@ -32,6 +32,16 @@ namespace SrdCompanion
         int additiveLayer;
         int[] releasingAdditive;
         int[] releasingBase;
+        // 視線を外す間も、外す直前に LookAtIK が頭と背骨を回していた分を残す身振り（AvatarProfile.Motion.keepLookAt）。待機のクリップの頭は
+        // 見る人の高さより下を向いているので、残さないと、首を振る間と振り終わったあとに、うつむいて見える。Final IK の LookAtController と
+        // LookAtIK には、重みを下げたあとの姿勢を選ぶ設定が無い（2.5.0 のソースで確認した）。
+        int[] keeping;
+        Transform[] bones;
+        Quaternion[] beforeIk;
+        Quaternion[] kept;
+        bool hasKept;
+        bool releasingNow;
+        float keepWeight;
 
         // 見る人の位置。ELF-MN1 につないでいる間は見る人の目、つながっていないときは画面のカメラ。アバターの見る先と違って、利用者が視点を
         // 回したあとの位置である。
@@ -48,11 +58,19 @@ namespace SrdCompanion
             // うなずき、首振り（加算のレイヤー）と、頭と背骨をクリップのままにするアクティビティ（activities の releaseLookAt。
             // Item 74）の間だけ、LookAtController の weight を 0 にする。上げ下げは LookAtController が weightSmoothTime で
             // 滑らかにする（Final IK の LookAtController の「blend in/out of LookAtIK weight」）。
-            var releasing = releasingAdditive.Contains(animator.GetCurrentAnimatorStateInfo(additiveLayer).shortNameHash)
-                || releasingBase.Contains(animator.GetCurrentAnimatorStateInfo(0).shortNameHash)
+            var additive = animator.GetCurrentAnimatorStateInfo(additiveLayer).shortNameHash;
+            var clipOnly = releasingBase.Contains(animator.GetCurrentAnimatorStateInfo(0).shortNameHash)
                 || activity.Current.releaseLookAt
                 || dance.Moving;
+            var releasing = clipOnly || releasingAdditive.Contains(additive);
             controller.weight = releasing ? 0f : 1f;
+            if (keeping.Contains(additive) && !clipOnly && hasKept) keepWeight = 1f;
+            // 残さない身振りかアクティビティに移ったら、LookAtController の重みと同じ長さで、残した分を 0 に戻す。
+            else if (releasing) keepWeight = Mathf.MoveTowards(keepWeight, 0f, Time.deltaTime / controller.weightSmoothTime);
+            // 視線が戻り切るまでは残す（残す割合は AfterIk が、戻った分だけ減らす）。
+            else if (ik.solver.IKPositionWeight >= 1f) keepWeight = 0f;
+            if (releasing && keepWeight == 0f) hasKept = false;
+            releasingNow = releasing;
             if (srdManager.IsConnectionActive)
             {
                 srdCameras ??= new SRDCameras(srdManager);
@@ -64,6 +82,26 @@ namespace SrdCompanion
                 Viewpoint = screenCamera.transform.position;
             }
             target.position = fit.NeutralViewpoint(Viewpoint);
+        }
+
+        void BeforeIk()
+        {
+            for (var i = 0; i < bones.Length; i++) beforeIk[i] = bones[i].localRotation;
+        }
+
+        void AfterIk()
+        {
+            var weight = ik.solver.IKPositionWeight;
+            // 視線がほぼ全部かかっている間だけ、LookAtIK が回した分を覚える。
+            if (!releasingNow && keepWeight == 0f && weight >= 0.95f)
+            {
+                for (var i = 0; i < bones.Length; i++) kept[i] = Quaternion.Inverse(beforeIk[i]) * bones[i].localRotation;
+                hasKept = true;
+            }
+            if (keepWeight == 0f) return;
+            // LookAtIK の重みが下がった分だけ、覚えた回転を足す。重みが 1 なら足さず、0 なら全部足すので、外すときも戻すときも頭が跳ねない。
+            for (var i = 0; i < bones.Length; i++)
+                bones[i].localRotation *= Quaternion.Slerp(Quaternion.identity, kept[i], keepWeight * (1f - weight));
         }
 
         public void Setup(GameObject avatar)
@@ -80,12 +118,19 @@ namespace SrdCompanion
             controller.ik = ik;
             controller.target = target;
 
+            bones = spine.Append(ik.solver.head.transform).ToArray();
+            beforeIk = new Quaternion[bones.Length];
+            kept = new Quaternion[bones.Length];
+            ik.solver.OnPreUpdate += BeforeIk;
+            ik.solver.OnPostUpdate += AfterIk;
+
             avatar.GetComponent<VRMLookAtHead>().Target = target;
             this.animator = animator;
             additiveLayer = animator.GetLayerIndex(AnimatorBuilderNames.AdditiveLayerName);
             var gestures = AvatarProfile.Parse(profile.text).gestures;
             releasingAdditive = gestures.Where(g => g.layer && g.releaseLookAt).Select(g => Animator.StringToHash(g.name)).ToArray();
             releasingBase = gestures.Where(g => !g.layer && g.releaseLookAt).Select(g => Animator.StringToHash(g.name)).ToArray();
+            keeping = gestures.Where(g => g.layer && g.releaseLookAt && g.keepLookAt).Select(g => Animator.StringToHash(g.name)).ToArray();
             Debug.Log($"[LookAt] LookAtIK を組んだ: 背骨 {spine.Length} 本、頭 {ik.solver.head.transform.name}");
         }
     }

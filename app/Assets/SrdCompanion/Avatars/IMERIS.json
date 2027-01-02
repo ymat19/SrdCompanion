@@ -695,7 +695,8 @@
       "name": "shake_head",
       "clip": "Assets/AnimeGirlIdleAnimations/Animations/02_Layers/AGIA_Layer_shake_head_01.fbx",
       "layer": true,
-      "releaseLookAt": true
+      "releaseLookAt": true,
+      "keepLookAt": true
     },
     {
       "name": "tilt_neck",
