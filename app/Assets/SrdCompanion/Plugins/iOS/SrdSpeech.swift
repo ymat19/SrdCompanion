@@ -905,10 +905,12 @@ final class SrdSpeech: @unchecked Sendable {
     private var provenStepRuns = 0
     private static let provenStepMaxRuns = 2
     // provenStep は、対話の間も行う。終わるのを待つと、起動直後の声が続いたときに、25 秒聞き取れなかった（ビルド 825）。止めた声は、出力を
-    // 始めると続きから鳴る。音が voiceDelayListenSeconds 続いたら普段の開き方に戻し、対話の間は、始めてから voiceDelayMaxSeconds で打ち切る。
+    // 始めると続きから鳴る。音が voiceDelayListenSeconds 続いたら普段の開き方に戻し、対話の間は、入力を開いてから voiceDelayMaxSeconds で
+    // 打ち切る。操作を始めた時点から数えると、セッションを有効にするのに時間がかかったとき（ビルド 683 では、起動時に約 4 秒）に、音を聞く前に
+    // 打ち切る。
     // 1 秒で戻しても音が残るかは、実機で確認していない（699 と 825 は 5 秒）。戻したあとに 0 なら、2 回目からは 5 秒聞いてから戻す。
     private var voiceDelayListenSeconds: TimeInterval { provenStepRuns == 0 ? 1 : Self.trialListenSeconds }
-    private var voiceDelayMaxSeconds: TimeInterval { provenStepRuns == 0 ? 8 : 10 }
+    private var voiceDelayMaxSeconds: TimeInterval { provenStepRuns == 0 ? 6.5 : 8.5 }
     // 対話の間に、0 のサンプルがこれだけ続いたら、provenStep をやめる。0 が約 1.7 秒続いてから音が入った回がある（ビルド 591）。
     private static let voiceDelayZeroSeconds: TimeInterval = 3
     // provenStep で音が戻ったことがあるか。戻ってもすぐに 0 になる端末では、ほかの操作だけを順に試すと、その間ずっと聞き取れないので、
@@ -1952,7 +1954,8 @@ final class SrdSpeech: @unchecked Sendable {
         lastStepWasProven = step.number == Self.provenStep.number
         if lastStepWasProven {
             provenStepWorked = false
-            trial.delaysVoiceUntil = now + voiceDelayMaxSeconds
+            // 入力を開けないまま、声を止め続けないための上限。開いたら、openForTrial が数え直す。
+            trial.delaysVoiceUntil = now + Self.audioOutputSettleSeconds + step.closedSeconds + voiceDelayMaxSeconds
         }
         keptCategory = nil
         lastZeroAction = step.title
@@ -2071,19 +2074,22 @@ final class SrdSpeech: @unchecked Sendable {
                 return
             }
         }
+        // setActive(true) は、戻るまでに数秒かかることがある。その時間を、聞いた時間に数えない。
+        let openedAt = ProcessInfo.processInfo.systemUptime
         // 返答の声が出ない方法の間は、出力を止めたままにする。
         if trial?.outputStopped == true, !step.temporary {
             trial?.outputStopped = false
             emit(NativeEvent(kind: "audioOutput", text: "Unity の出力を始める", listening: true))
-            engineHoldUntil = now + Self.audioOutputSettleSeconds
+            engineHoldUntil = openedAt + Self.audioOutputSettleSeconds
         } else {
-            engineHoldUntil = now
+            engineHoldUntil = openedAt
         }
         lock.lock()
         trialMeter = TrialMeter()
         lock.unlock()
         if step.usesEngine { giveUpInputUnit("0 のサンプルが RemoteIO だけで来るかを確認する") }
-        trial?.openedAt = now
+        trial?.openedAt = openedAt
+        if trial?.delaysVoiceUntil != nil { trial?.delaysVoiceUntil = openedAt + voiceDelayMaxSeconds }
         trial?.phase = .listening
         guard let kind = step.probe else { return }
         let probe = kind.make()
