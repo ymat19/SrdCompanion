@@ -5,6 +5,18 @@
 #endif
 #include "Packages/com.vrmc.univrm/MToon/Shaders/MToonSM3.cginc"
 
+// 明るくする範囲（UV の最小と最大）と、明るくする上限の明るさ、上限より暗い差を残す割合。範囲の幅が 0 なら、何もしない。
+float4 _LiftArea;
+float _LiftBelow, _LiftKeep;
+
+// テクスチャに描かれた濃い陰を、_LiftArea の中だけ、薄くする倍率。色みは変えない。
+float Lift(float2 uv)
+{
+    float light = dot(tex2D(_MainTex, uv).rgb, 1.0 / 3.0);
+    if (any(uv < _LiftArea.xy) || any(uv > _LiftArea.zw)) return 1;
+    return light < _LiftBelow ? (_LiftBelow - (_LiftBelow - light) * _LiftKeep) / max(light, 0.02) : 1;
+}
+
 float4 Fragment(v2f i, float side : VFACE) : SV_Target
 {
     float3 view = normalize(lerp(_WorldSpaceCameraPos.xyz - i.posWorld.xyz, UNITY_MATRIX_V[2].xyz, unity_OrthoParams.w));
@@ -24,14 +36,15 @@ float4 Fragment(v2f i, float side : VFACE) : SV_Target
     i.tspace1.z = normal.y;
     i.tspace2.z = normal.z;
     float4 color = frag_forward(i);
-    if (side >= 0) return color;
+    float2 uv = TRANSFORM_TEX(i.uv0, _MainTex);
+    float lift = Lift(uv);
+    if (side >= 0) return float4(color.rgb * lift, color.a);
     // 裏の面は、影の色で描く。法線を視線の側へ向けるので、そのままだと、胸の下や谷間のすき間に見える布の裏が、光の当たった白い小片になる。
     // MToon（UniVRM 0.127.2 の Properties と MToonCore.cginc）に、裏の面だけの色や影の設定は無い。裏の面を描かない（_CullMode 2）と、襟と脇から後ろが透けて見える。明るい側の色より明るくしないのは、MToonCore.cginc と同じ。
-    float2 uv = TRANSFORM_TEX(i.uv0, _MainTex);
-    float3 lit = _Color.rgb * tex2D(_MainTex, uv).rgb;
-    float3 shade = _ShadeColor.rgb * tex2D(_ShadeTexture, uv).rgb;
+    float3 lit = _Color.rgb * tex2D(_MainTex, uv).rgb * lift;
+    float3 shade = _ShadeColor.rgb * tex2D(_ShadeTexture, uv).rgb * lift;
 #ifdef MTOON_FORWARD_ADD
-    return float4(color.rgb * saturate(shade / max(lit, 0.001)), color.a);
+    return float4(color.rgb * lift * saturate(shade / max(lit, 0.001)), color.a);
 #else
     float3 ambient = 0.5 * (ShadeSH9(half4(0, 1, 0, 1)) + ShadeSH9(half4(0, -1, 0, 1)));
     return float4(min(shade * _LightColor0.rgb + ambient * lit, lit), color.a);

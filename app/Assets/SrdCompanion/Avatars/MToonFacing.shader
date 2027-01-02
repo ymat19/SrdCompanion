@@ -1,4 +1,5 @@
-// 法線を、面の表裏で反転する MToon。色と影の計算は、表の面では MToonCore.cginc の frag_forward をそのまま使い、裏の面は影の色で描く。
+// 法線を、面の表裏で反転する MToon。色と影の計算は、表の面では MToonCore.cginc の frag_forward をそのまま使い、裏の面は影の色で描く。_LiftArea の中では、
+// テクスチャに描かれた濃い陰を薄くする。
 // MToon は、法線と視線の内積が負の画素で法線を反転する（MToonCore.cginc の「flip if projection matrix is flipped」の行）。前かがみの裾のように、
 // 布が視線とほぼ平行になると、表の面でも、法線マップの編み目が傾いた画素だけが反転し、陰影が逆になって、布がぎざぎざに欠けて見える。
 // MToon の Properties に、この反転を切る設定は無い。法線マップを切ると、編み目が消えるうえに、頂点の法線が反転する部分のむらが残る。
@@ -39,6 +40,10 @@ Shader "SrdCompanion/MToonFacing"
         _UvAnimScrollX ("UV Animation Scroll X", Float) = 0
         _UvAnimScrollY ("UV Animation Scroll Y", Float) = 0
         _UvAnimRotation ("UV Animation Rotation", Float) = 0
+
+        _LiftArea ("Lift Area (UV min, max)", Vector) = (0,0,0,0)
+        _LiftBelow ("Lift Below", Range(0, 1)) = 0
+        _LiftKeep ("Lift Keep", Range(0, 1)) = 1
 
         [HideInInspector] _MToonVersion ("_MToonVersion", Float) = 39
         [HideInInspector] _DebugMode ("_DebugMode", Float) = 0.0

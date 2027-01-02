@@ -848,6 +848,11 @@ namespace SrdCompanion
             // true なら、法線を面の表裏で反転する（MToonFacing.shader）。
             // 裏の面は、影の色で描く（MToonFacing.cginc）。
             public bool facingNormals;
+            // テクスチャに描かれた濃い陰を薄くする範囲（facingNormals のときだけ）。範囲の中の、明るさ（RGB の平均、0〜1）が liftBelow より暗い
+            // 画素を、差が liftKeep 倍になるまで明るくする。MToon（UniVRM 0.127.2 の Properties）に、テクスチャの一部の明るさを変える設定は無い。
+            public Area liftArea = new();
+            public float liftBelow;
+            public float liftKeep = 1f;
             // なぜ作者の値から変えるか。読む人のためだけの欄で、コードは使わない。
             public string reason;
         }
@@ -924,6 +929,10 @@ namespace SrdCompanion
                         var queue = material.renderQueue;
                         material.shader = facing;
                         material.renderQueue = queue;
+                        var (min, max) = (setting.liftArea.min, setting.liftArea.max);
+                        material.SetVector("_LiftArea", new Vector4(min.x, min.y, max.x, max.y));
+                        material.SetFloat("_LiftBelow", setting.liftBelow);
+                        material.SetFloat("_LiftKeep", setting.liftKeep);
                     }
                     Debug.Log($"[AvatarProfile] {material.name}: {setting.renderMode} renderQueue={material.renderQueue} _ZWrite={material.GetInt("_ZWrite")} keywords={string.Join(",", material.shaderKeywords)}");
                 }
