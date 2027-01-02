@@ -29,7 +29,7 @@ namespace SrdCompanion
         // （Anime Girl Idle Animations の Readme の「Animation Layers in additive mode」の使い方）。
         public Motion[] gestures = Array.Empty<Motion>();
 
-        // 状態が遷移する間だけ、腕を体から離す量（TransitionArms）。同じ遷移に合うものが複数あれば、全部を足す。
+        // 状態が遷移する間か、状態の中の決まった秒の間だけ、腕を体から離す量（TransitionArms）。同じ遷移に合うものが複数あれば、全部を足す。
         public ArmArc[] armArcs = Array.Empty<ArmArc>();
 
         [Serializable]
@@ -40,11 +40,16 @@ namespace SrdCompanion
             public string to;
             // 量がいちばん大きくなる、遷移の進み（0〜1）。手が遷移の終わり近くで体に入るときは、後ろへずらす。
             public float peak = 0.5f;
+            // 書くと、遷移の間ではなく、この名前の状態の start から end まで（秒）の間だけ回す。量は、両端の ramp 秒で変える。from、to、peak は使わない。
+            public string state;
+            public float start;
+            public float end;
+            public float ramp = 0.3f;
             public ArmTurn left = new ArmTurn();
             public ArmTurn right = new ArmTurn();
         }
 
-        // 遷移の中ほどで回す角度（度）。open は肩から体の横へ、forward は肩から体の前へ、elbow は手の位置を変えずに肘だけを外へ。
+        // 量がいちばん大きいときに回す角度（度）。open は肩から体の横へ、forward は肩から体の前へ、elbow は手の位置を変えずに肘だけを外へ。
         [Serializable]
         public sealed class ArmTurn
         {
