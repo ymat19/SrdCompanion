@@ -799,7 +799,9 @@
     ],
     "hemBone": "cardigan_",
     "hipSphere": { "offset": { "x": 0.06, "y": -0.1, "z": -0.03 }, "radius": 0.105 },
-    "legSphere": { "offset": { "x": 0.018, "y": -0.076, "z": -0.02 }, "radius": 0.11 }
+    "legSphere": { "offset": { "x": 0.018, "y": -0.076, "z": -0.02 }, "radius": 0.11 },
+    "withoutHipSphere": ["sleep"],
+    "withoutLegSphere": ["work", "phone", "game", "snack", "read_sit", "read_cross", "read_swing", "read_seiza", "read_knees", "sleep"]
   },
   "skirt": {
     "meshes": [

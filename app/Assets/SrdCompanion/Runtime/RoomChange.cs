@@ -30,7 +30,6 @@ namespace SrdCompanion
         TimeOfDayLight timeOfDay;
         // アバターが持つ物と、その元の大きさ。
         (Transform node, Vector3 scale)[] held;
-        HemCollider hem;
         // 足首の骨と、その座標での、足の裏の前寄りの点と足の向き。
         (Transform ankle, Vector3 ball, Vector3 forward)[] feet;
         // 足首から、足の裏の前寄りの点までの距離（m）。
@@ -59,7 +58,7 @@ namespace SrdCompanion
                 var at = avatar.InverseTransformPoint(ankle.position);
                 return (ankle, ankle.InverseTransformPoint(avatar.TransformPoint(at.x, 0f, at.z + BallAhead)), ankle.InverseTransformDirection(avatar.forward));
             }).ToArray();
-            hem = HemCollider.Create(instance, settings.jacket);
+            HemCollider.Create(instance, settings.jacket);
             screen = new Mesh { vertices = new[] { new Vector3(-0.5f, -0.5f), new Vector3(-0.5f, 0.5f), new Vector3(0.5f, 0.5f), new Vector3(0.5f, -0.5f) }, triangles = new[] { 0, 1, 2, 0, 2, 3 } };
             screen.bounds = new Bounds(Vector3.zero, Vector3.one * 1e5f);
         }
@@ -104,7 +103,6 @@ namespace SrdCompanion
                 {
                     here = wanted.room;
                     foreach (var room in rooms) room.Enter(here, placement.StandingPose().position);
-                    hem.Show(here.name != "");
                     timeOfDay.SetRoomRims(settings.roomRims.Where(r => r.room == here.name).ToArray());
                     enteredAt = Time.unscaledTime;
                     Debug.Log($"[RoomChange] {(here.name == "" ? "寝室" : here.name)}へ移った。{wanted.id} を始める");
