@@ -104,6 +104,12 @@ public func SrdSpeech_SetVoiceActive(_ active: Int32) {
     SrdSpeech.shared.setVoiceActive(active != 0)
 }
 
+// 音楽、踊りの曲、環境音が鳴っている間は 1。SpeechAnalyzerListener が、変わったときに呼ぶ。
+@_cdecl("SrdSpeech_SetMusicPlaying")
+public func SrdSpeech_SetMusicPlaying(_ playing: Int32) {
+    SrdSpeech.shared.setMusicPlaying(playing != 0)
+}
+
 // Item 36。Unity の AudioListener の OnAudioFilterRead（オーディオスレッド）から、鳴らした音声の最終のミックスを渡す。
 // data はインターリーブの float で、count はサンプルの数（フレーム数 × チャンネル数）。AEC の参照信号に使う。
 @_cdecl("SrdSpeech_PushReference")
@@ -918,8 +924,16 @@ final class SrdSpeech: @unchecked Sendable {
     private var provenStepWorked = false
     private var lastStepWasProven = false
     private var provenStepEndedAt: TimeInterval = 0
-    // すべて試し終えて zeroRoundIntervalSeconds を待つ間も、この間隔で provenStep を行う。
+    // どれかの操作を最後に終えた時刻と、曲の再生中に、そこから次の操作まで空ける秒。provenStep で音が戻ったことがあるときは、
+    // provenStepRetrySeconds にする。
+    private var stepEndedAt: TimeInterval = 0
+    private static let musicStepIntervalSeconds: TimeInterval = 300
+    // すべて試し終えて zeroRoundIntervalSeconds を待つ間も、provenStep を行う。間隔は、この秒から始めて、行うたびに倍にし、
+    // provenStepRetryMaxSeconds まで延ばす。対話が終わった直後は、話しかけられる見込みがあるので、この秒が過ぎていれば行う。
     private static let provenStepRetrySeconds: TimeInterval = 60
+    private static let provenStepRetryMaxSeconds: TimeInterval = 300
+    private var provenStepRetries = 0
+    private var provenStepRetryInterval: TimeInterval { min(Self.provenStepRetrySeconds * pow(2, Double(provenStepRetries)), Self.provenStepRetryMaxSeconds) }
     // 対話が始まって、provenStep 以外の操作を続けてやめた回数。
     private var stepVoiceAborts = 0
     private static let stepMaxVoiceAborts = 2
@@ -937,6 +951,7 @@ final class SrdSpeech: @unchecked Sendable {
     private func resetProvenStep() {
         provenStepTried = false
         provenStepRuns = 0
+        provenStepRetries = 0
         provenStepWorked = false
         stepVoiceAborts = 0
         replugReopened = false
@@ -988,7 +1003,8 @@ final class SrdSpeech: @unchecked Sendable {
     }
 
     // 0 のまますべて試し終えたあと、最初から試し直すまでの秒。やめたままにすると、フォアグラウンドに戻すか挿し直すまで、何もしない。
-    private static let zeroRoundIntervalSeconds: TimeInterval = 600
+    // 短くしないのは、操作のたびに入力を開き直し、ログを出すため。音が戻った実績のある provenStep は、待つ間も行う。
+    private static let zeroRoundIntervalSeconds: TimeInterval = 3600
     private var zeroRoundFinishedAt: TimeInterval?
 
     private static func requestBuffer(_ seconds: TimeInterval, _ session: AVAudioSession) throws -> (text: String, undo: (() -> Void)?) {
@@ -1063,6 +1079,10 @@ final class SrdSpeech: @unchecked Sendable {
     private var routeChangeCount = 0
     private var soundStateLogged = false
     private var soundFrameworkLogged = false
+    // 0 になったときの iOS の音声のログは、この間隔を空けて読む。音が戻ってはまた 0 になる状態が続くと、0 になるたびに、最大 60 行を出し続けるため。
+    // アプリを開いた直後の 0 は、原因を比べるのに必要なので、前面に戻って入力を開くときに nil に戻す。
+    private var zeroFrameworkLoggedAt: TimeInterval?
+    private static let zeroFrameworkIntervalSeconds: TimeInterval = 600
     // 操作のあとに聞いた音声の集計。lock の中で触る。
     private struct TrialMeter {
         var seconds = 0.0
@@ -1136,6 +1156,9 @@ final class SrdSpeech: @unchecked Sendable {
     // SrdSpeech_SetVoiceActive の値。lock の中で触る。
     private var voiceActive = false
     private var voiceActiveSince: TimeInterval = 0
+    private var voiceEndedAt: TimeInterval = 0
+    // SrdSpeech_SetMusicPlaying の値。lock の中で触る。
+    private var musicPlaying = false
     // superviseInput の回復で、アプリの音声をすべて止めている間は true。メインスレッドだけが触る。
     private var audioIdle = false
     private static let activationWaitSeconds: TimeInterval = 3
@@ -1778,7 +1801,9 @@ final class SrdSpeech: @unchecked Sendable {
         let zeroSeconds = zeroInputSeconds
         let soundSeconds = soundInputSeconds
         let voiceActive = self.voiceActive
+        let voiceEndedAt = self.voiceEndedAt
         let voiceActiveSince = self.voiceActiveSince
+        let musicPlaying = self.musicPlaying
         lock.unlock()
         let session = AVAudioSession.sharedInstance()
         let now = ProcessInfo.processInfo.systemUptime
@@ -1835,7 +1860,12 @@ final class SrdSpeech: @unchecked Sendable {
             zeroStateSaved = true
             emit(NativeEvent(kind: "engine", text: "入力が 0 のサンプルだけになった（\(Self.seconds(zeroSeconds)) 秒）: \(Self.describe(session))", engineRunning: true))
             logInputState("0 を検出したとき", session)
-            logAudioFramework("0 を検出したとき", changedAt: Date(timeIntervalSinceNow: -zeroSeconds))
+            if zeroFrameworkLoggedAt.map({ now - $0 >= Self.zeroFrameworkIntervalSeconds }) ?? true {
+                zeroFrameworkLoggedAt = now
+                logAudioFramework("0 を検出したとき", changedAt: Date(timeIntervalSinceNow: -zeroSeconds))
+            } else {
+                emit("inputState", "0 を検出したとき: iOS の音声のログは読まない（前に読んでから \(Int(Self.zeroFrameworkIntervalSeconds)) 秒以内）")
+            }
         }
         // 操作の途中で挿し直されると、経路の変更の通知では分からない。挿し直した直後の 0 は、1 秒閉じる開き直しで戻るので、先に行う。
         let connectionID = SrdElfDevice.connectionID
@@ -1865,8 +1895,13 @@ final class SrdSpeech: @unchecked Sendable {
         }
         let voiceStuck = voiceActive && now - max(voiceActiveSince, provenStepEndedAt) >= Self.zeroVoiceWaitSeconds
         if voiceStuck { provenStepTried = false }
-        // 対話の間に行うのは、provenStepMaxRuns 回まで。効かない端末で、声を止め続けないため。
-        if !provenStepTried, !voiceActive || voiceStuck || provenStepRuns < Self.provenStepMaxRuns, zeroReopened || !reopensFirst {
+        // 曲の再生中は、操作のたびに曲が数秒途切れるので、間隔を空ける。止めないままにしないのは、環境音を流し続けると、音が戻らないため。
+        let musicWait = provenStepWorked ? Self.provenStepRetrySeconds : Self.musicStepIntervalSeconds
+        let canInterrupt = !voiceActive && (!musicPlaying || now - stepEndedAt >= musicWait)
+        // 間隔を空けるとほかの操作を試し終えるまでに数時間かかるので、音が戻った実績のある provenStep と交互に行う。
+        if musicPlaying, canInterrupt, !lastStepWasProven { provenStepTried = false }
+        // 対話の間と曲の再生中も、provenStepMaxRuns 回までは待たずに行う。上限を付けるのは、効かない端末で、声と曲を止め続けないため。
+        if !provenStepTried, canInterrupt || voiceStuck || provenStepRuns < Self.provenStepMaxRuns, zeroReopened || !reopensFirst {
             provenStepTried = true
             startTrial(Self.provenStep, ZeroProgress.load(), session, now)
             return
@@ -1881,13 +1916,13 @@ final class SrdSpeech: @unchecked Sendable {
             postponeRecovery(until: engineHoldUntil)
             return
         }
-        // 返答の声を途切れさせないよう、対話が終わるのを待つ。
-        guard !voiceActive else { return }
+        // 返答の声を途切れさせないよう、対話が終わるのを待つ。曲の再生中は、間隔が空くのを待つ。
+        guard canInterrupt else { return }
         var progress = ZeroProgress.load()
         let before = progress
         guard !progress.roundFinished else {
             if zeroRoundFinishedAt == nil {
-                emit("zeroTrial", "使用中に行う操作をすべて試しても、0 のサンプルだけが来る。\(Int(Self.zeroRoundIntervalSeconds)) 秒後に、最初から試す。それまでは \(Int(Self.provenStepRetrySeconds)) 秒ごとに \(Self.provenStep.number) 番を行う")
+                emit("zeroTrial", "使用中に行う操作をすべて試しても、0 のサンプルだけが来る。\(Int(Self.zeroRoundIntervalSeconds)) 秒後に、最初から試す。それまでは、\(Int(Self.provenStepRetrySeconds)) 秒から \(Int(Self.provenStepRetryMaxSeconds)) 秒まで間隔を延ばしながら \(Self.provenStep.number) 番を行う")
             }
             let finishedAt = zeroRoundFinishedAt ?? now
             zeroRoundFinishedAt = finishedAt
@@ -1898,8 +1933,9 @@ final class SrdSpeech: @unchecked Sendable {
                 progress.engineTried = false
                 progress.tried = 0
                 progress.save()
-            } else if now - provenStepEndedAt >= Self.provenStepRetrySeconds {
+            } else if now - provenStepEndedAt >= (voiceEndedAt > provenStepEndedAt ? Self.provenStepRetrySeconds : provenStepRetryInterval) {
                 provenStepTried = false
+                provenStepRetries += 1
             }
             return
         }
@@ -2152,6 +2188,7 @@ final class SrdSpeech: @unchecked Sendable {
             if trial.step.number == Self.provenStep.number { provenStepTried = false }
         } else {
             replugReopened = false
+            stepEndedAt = now
             if trial.step.number == Self.provenStep.number {
                 provenStepRuns += 1
                 provenStepEndedAt = now
@@ -2274,6 +2311,7 @@ final class SrdSpeech: @unchecked Sendable {
     private func beginFirstOpen(_ trigger: String) {
         // 起動の直後にも didBecomeActive が来ることがある。まだ開いていなければ、開き方を切り替えない。
         guard firstOpen == nil || firstOpenDone else { return }
+        zeroFrameworkLoggedAt = nil
         resetProvenStep()
         firstOpen = (nextOpenMode ?? .normal, "\(trigger)、前回離れたとき \(UserDefaults.standard.string(forKey: Self.lastExitKey) ?? "不明")")
         nextOpenMode = nil
@@ -3953,6 +3991,7 @@ final class SrdSpeech: @unchecked Sendable {
     func setVoiceActive(_ value: Bool) {
         lock.lock()
         if value, !voiceActive { voiceActiveSince = ProcessInfo.processInfo.systemUptime }
+        if !value, voiceActive { voiceEndedAt = ProcessInfo.processInfo.systemUptime }
         voiceActive = value
         lock.unlock()
         // 声が鳴り始める前に、止めている出力を戻す。250 ms ごとの確認を待たない。
@@ -3962,6 +4001,12 @@ final class SrdSpeech: @unchecked Sendable {
                 self?.advanceTrial()
             }
         }
+    }
+
+    func setMusicPlaying(_ value: Bool) {
+        lock.lock()
+        musicPlaying = value
+        lock.unlock()
     }
 
     // 返答の音声を再生している間を、入力の peak の最大を測る区間にする。終わったら、区間の最大と長さを 1 行で出す。

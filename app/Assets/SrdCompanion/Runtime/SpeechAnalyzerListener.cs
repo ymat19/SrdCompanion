@@ -458,6 +458,18 @@ namespace SrdCompanion
 #endif
         }
 
+        bool musicPlaying;
+
+        // 音楽、踊りの曲、環境音が鳴っている間は、0 のマイクから音を戻す操作（アプリの出力を数秒止める）を、Swift が繰り返さないようにする。
+        public void SetMusicPlaying(bool playing)
+        {
+            if (playing == musicPlaying) return;
+            musicPlaying = playing;
+#if UNITY_IOS && !UNITY_EDITOR
+            SrdSpeech_SetMusicPlaying(playing ? 1 : 0);
+#endif
+        }
+
         // StartAudioOutput は結果を返さず、始まらなければ返答の声が鳴らないので、始まるまでリトライする。回数でやめると、セッションを
         // 有効にできない状態がそれより長く続いたときに、アプリの音声が戻らない。
         const float AudioOutputRetrySeconds = 1f;
@@ -1222,6 +1234,9 @@ namespace SrdCompanion
 
         [DllImport("__Internal")]
         static extern void SrdSpeech_SetVoiceActive(int active);
+
+        [DllImport("__Internal")]
+        static extern void SrdSpeech_SetMusicPlaying(int playing);
 
         [DllImport("__Internal")]
         static extern void SrdSpeech_DialogEnded();

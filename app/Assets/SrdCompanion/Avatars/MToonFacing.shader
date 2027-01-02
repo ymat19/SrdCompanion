@@ -1,4 +1,4 @@
-// 法線を、面の表裏で反転する MToon。色と影の計算は、MToonCore.cginc の frag_forward をそのまま使う。
+// 法線を、面の表裏で反転する MToon。色と影の計算は、表の面では MToonCore.cginc の frag_forward をそのまま使い、裏の面は影の色で描く。
 // MToon は、法線と視線の内積が負の画素で法線を反転する（MToonCore.cginc の「flip if projection matrix is flipped」の行）。前かがみの裾のように、
 // 布が視線とほぼ平行になると、表の面でも、法線マップの編み目が傾いた画素だけが反転し、陰影が逆になって、布がぎざぎざに欠けて見える。
 // MToon の Properties に、この反転を切る設定は無い。法線マップを切ると、編み目が消えるうえに、頂点の法線が反転する部分のむらが残る。

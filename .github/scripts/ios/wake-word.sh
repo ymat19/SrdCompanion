@@ -11,8 +11,14 @@ here=$(cd "$(dirname "$0")" && pwd)
 source "$here/wake-word.env"
 
 fetch() {
-  git -c advice.detachedHead=false clone --quiet --depth 1 --branch "$2" "$1" "$4"
-  local actual
+  local actual try
+  # CI のランナーから github.com に接続できず、1 回で失敗したことがある（ios-plugins の 53261676008）。git clone には、接続をリトライする
+  # オプションが無い。失敗した clone は、作りかけのディレクトリを自分で消す。
+  for try in 1 2 3; do
+    git -c advice.detachedHead=false clone --quiet --depth 1 --branch "$2" "$1" "$4" && break
+    [ "$try" -lt 3 ] || { echo "$1 を 3 回 clone できなかった" >&2; exit 1; }
+    sleep $((try * 10))
+  done
   actual=$(git -C "$4" rev-parse HEAD)
   [ "$actual" = "$3" ] || { echo "$1 のタグ $2 のコミットが $actual で、wake-word.env の $3 と違う" >&2; exit 1; }
 }

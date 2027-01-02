@@ -23,5 +23,17 @@ float4 Fragment(v2f i, float side : VFACE) : SV_Target
     i.tspace0.z = normal.x;
     i.tspace1.z = normal.y;
     i.tspace2.z = normal.z;
-    return frag_forward(i);
+    float4 color = frag_forward(i);
+    if (side >= 0) return color;
+    // 裏の面は、影の色で描く。法線を視線の側へ向けるので、そのままだと、胸の下や谷間のすき間に見える布の裏が、光の当たった白い小片になる。
+    // MToon（UniVRM 0.127.2 の Properties と MToonCore.cginc）に、裏の面だけの色や影の設定は無い。裏の面を描かない（_CullMode 2）と、襟と脇から後ろが透けて見える。明るい側の色より明るくしないのは、MToonCore.cginc と同じ。
+    float2 uv = TRANSFORM_TEX(i.uv0, _MainTex);
+    float3 lit = _Color.rgb * tex2D(_MainTex, uv).rgb;
+    float3 shade = _ShadeColor.rgb * tex2D(_ShadeTexture, uv).rgb;
+#ifdef MTOON_FORWARD_ADD
+    return float4(color.rgb * saturate(shade / max(lit, 0.001)), color.a);
+#else
+    float3 ambient = 0.5 * (ShadeSH9(half4(0, 1, 0, 1)) + ShadeSH9(half4(0, -1, 0, 1)));
+    return float4(min(shade * _LightColor0.rgb + ambient * lit, lit), color.a);
+#endif
 }
