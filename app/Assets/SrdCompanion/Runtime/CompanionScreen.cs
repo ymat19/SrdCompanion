@@ -37,6 +37,8 @@ namespace SrdCompanion
         // 描画の上の会話の欄に使う .frame(maxWidth: 350) と同じ。iPad で画面の幅の約 3 分の 1 になり、replika-ipad-1 の
         // 吹き出しの最大の幅（画面の約 4 分の 1〜3 分の 1）に収まる。
         const float BubbleMaxWidth = 350f;
+        // 横向きの iPhone の字幕の幅の上限。返事を受け取れなかったときのエラーの文が 2 行に収まる。
+        const float CompactCaptionMaxWidth = 420f;
         // 接続中の一覧の段の幅の上限（吹き出し 2 本分）。
         const float ColumnMaxWidth = BubbleMaxWidth * 2;
 
@@ -124,6 +126,8 @@ namespace SrdCompanion
         Text pomodoroTime;
         Text pomodoroTodo;
         string pomodoroShown;
+        VisualElement body;
+        VisualElement content;
         VisualElement captions;
         ExVisualElement captionPill;
         Text captionText;
@@ -482,6 +486,7 @@ namespace SrdCompanion
             // safeArea は画面いっぱいに重なるので、既定のままだと、アバターへのタップを safeArea が受けて avatarView に届かない。
             // 子（ボタン、一覧）は、それぞれ自分で受ける。
             safeArea.pickingMode = PickingMode.Ignore;
+            safeArea.RegisterCallback<GeometryChangedEvent>(_ => LayOut());
             panel.Add(safeArea);
 
             // 上の中央に白い名前、右に「…」（その他）のボタン（characterai-2 の上の欄）。「…」から、これまでの会話、声、服装を開く。
@@ -551,6 +556,14 @@ namespace SrdCompanion
             header.Add(rightColumn);
             safeArea.Add(header);
 
+            // 見出しの下。縦長の画面と iPad では、字幕か一覧の下に操作の欄を並べ、iPhone の横向きでは横に並べる（LayOut）。
+            body = new VisualElement { pickingMode = PickingMode.Ignore };
+            body.AddToClassList("companion-body");
+            content = new VisualElement { pickingMode = PickingMode.Ignore };
+            content.AddToClassList("companion-content");
+            body.Add(content);
+            safeArea.Add(body);
+
             // アバターがいるとき: 顔の上を空け、字幕を下に寄せる（replika-1 の、胸から下の吹き出しの帯）。
             captions = new VisualElement();
             captions.AddToClassList("companion-messages");
@@ -570,7 +583,7 @@ namespace SrdCompanion
             captionText.RegisterCallback<GeometryChangedEvent>(_ => FitToText(captionText));
             captionPill.Add(captionText);
             captions.Add(captionPill);
-            safeArea.Add(captions);
+            content.Add(captions);
 
             // ELF-MN1 につないでいるとき: 会話の一覧（ChatGPT の音声会話画面（Talk it out anytime）の、相手は地の文字、利用者は右の青い吹き出し）。
             // iPad では、カラムの幅を吹き出し 2 本分（ColumnMaxWidth）までにして中央に寄せる。スクロールバーは出さない。
@@ -593,7 +606,7 @@ namespace SrdCompanion
             listFade.AddToClassList("companion-conversation__fade");
             listArea.Add(listFade);
             listArea.RegisterCallback<GeometryChangedEvent>(_ => PaintListFade());
-            safeArea.Add(listArea);
+            content.Add(listArea);
 
             // 下の欄。characterai-2 の最下段と同じく、中央の上に状態の文字（「Listening...」）、中央に波形の付いた丸
             // （波形の付いた小さなアバター。ChatGPT の音声会話画面（Talk it out anytime）の下の中央の声の球の位置）、左右に文字のラベル付きの丸いボタン
@@ -631,7 +644,37 @@ namespace SrdCompanion
                 aiAvatar.StopChat();
             }, true));
             dock.Add(row);
-            safeArea.Add(dock);
+            body.Add(dock);
+        }
+
+        // iPhone の横向き（iOS の高さの size class が compact の向き）では、操作のボタンを右端に縦に並べ、状態の文字を字幕の下に移す。縦向きと同じに
+        // 下へ積むと、下の欄だけで高さの半分を超え、字幕の 2 行が切れる。並びは、Stream の通話の画面の横向き
+        // （@stream-io/video-react-native-sdk 1.0.0 の CallContent が row、CallControls が column-reverse）をリファレンスにした。
+        void LayOut()
+        {
+            var size = safeArea.layout.size;
+            var compact = size.x > size.y && size.y < CompactHeight;
+            if (safeArea.ClassListContains(CompactClass) == compact) return;
+            safeArea.EnableInClassList(CompactClass, compact);
+            if (compact) content.Add(status);
+            else dock.Insert(dock.IndexOf(voiceIcon) + 1, status);
+        }
+
+        // iPhone の横向きの高さ（320〜440pt）より大きく、iPad の横向きの高さ（744pt 以上）より小さい値。
+        const float CompactHeight = 500f;
+        const string CompactClass = "companion-compact";
+
+        // 吹き出しと字幕の幅の上限。iPhone の横向きの字幕だけ、幅を広げて 2 行に収める。
+        static float BubbleLimit(VisualElement bubble, float width)
+        {
+            if (bubble.ClassListContains("companion-caption"))
+            {
+                for (var e = bubble.parent; e != null; e = e.parent)
+                {
+                    if (e.ClassListContains(CompactClass)) return Mathf.Min(width, CompactCaptionMaxWidth);
+                }
+            }
+            return Mathf.Min(width * BubbleMaxWidthRatio, BubbleMaxWidth);
         }
 
         static VisualElement DockButton(string icon, string label, System.Action clicked, bool accent)
@@ -741,7 +784,7 @@ namespace SrdCompanion
         {
             displayConnected = connected;
             // 接続している間、avatarView は、会話の一覧の上に重ねる透明な操作面にする（Apple TV Remote が iPhone の画面を操作面にして、
-            // テレビを操作するのと同じ）。見出しより下で、下の欄より上の領域全体になる。
+            // テレビを操作するのと同じ）。見出しより下の、会話の一覧の領域全体になる。
             if (avatarView != null)
             {
                 if (connected) listArea.Add(avatarView);
@@ -889,7 +932,7 @@ namespace SrdCompanion
             if (string.IsNullOrEmpty(source)) return;
             var width = captions.contentRect.width;
             if (width <= 0) return;
-            var limit = Mathf.Min(width * BubbleMaxWidthRatio, BubbleMaxWidth);
+            var limit = BubbleLimit(captionPill, width);
             var inner = limit - captionPill.resolvedStyle.paddingLeft - captionPill.resolvedStyle.paddingRight;
             string shown;
             if (caption.Kind == CaptionKind.Avatar)
@@ -1086,7 +1129,7 @@ namespace SrdCompanion
             // Patch は、レイアウトの前（display: none から戻した直後）にも呼ぶ。幅が 0 の間は計算せず、そのあとの
             // GeometryChangedEvent で計算する。
             if (column == null || column.contentRect.width <= 0) return;
-            var limit = Mathf.Min(column.contentRect.width * BubbleMaxWidthRatio, BubbleMaxWidth);
+            var limit = BubbleLimit(bubble, column.contentRect.width);
             var plain = bubble.userData == null && column.ClassListContains("companion-conversation__column");
             if (!plain && !Mathf.Approximately(bubble.resolvedStyle.maxWidth.value, limit)) bubble.style.maxWidth = limit;
             var inner = limit - bubble.resolvedStyle.paddingLeft - bubble.resolvedStyle.paddingRight;
@@ -1843,12 +1886,12 @@ namespace SrdCompanion
             // 一覧の高さによって、波形や丸いボタンが Tray の端で切れて見えるので、開いている間は下の欄を隠す（ChatGPT の、シートの周りに
             // 操作のボタンが出ない画面）。visibility なので場所は残り、上の GeometryChangedEvent も変わらず届く。
             openTrays.Add(tray);
-            dock.style.visibility = Visibility.Hidden;
+            dock.style.visibility = status.style.visibility = Visibility.Hidden;
             tray.dismissed += (_, _) =>
             {
                 dock.UnregisterCallback(repad);
                 openTrays.Remove(tray);
-                if (openTrays.Count == 0) dock.style.visibility = StyleKeyword.Null;
+                if (openTrays.Count == 0) dock.style.visibility = status.style.visibility = StyleKeyword.Null;
             };
             tray.Show();
             return tray;

@@ -776,3 +776,89 @@
 .companion--connected .appui-tray__tray {
     background-color: var(--appui-backgrounds-200);
 }
+
+/* 見出しの下の、字幕か会話の一覧を置く領域（content）と、操作の欄（dock）。 */
+.companion-body,
+.companion-content {
+    flex-grow: 1;
+    flex-shrink: 1;
+    flex-basis: 0;
+    align-items: stretch;
+}
+
+/* iPhone の横向き（CompanionScreen.LayOut）。ボタンを右端に縦に並べ、左に同じ幅を空けて、字幕を画面の中央（人物の位置）にそろえる。
+   dock の padding-left は、ボタンの列の中心を、右上の「…」の中心にそろえる値。 */
+.companion-compact .companion-body {
+    flex-direction: row;
+}
+
+.companion-compact .companion-dock {
+    width: 140px;
+    justify-content: flex-end;
+    padding: 0 0 0 52px;
+}
+
+.companion-compact .companion-content {
+    margin-left: 140px;
+}
+
+.companion-compact .companion-dock__voice {
+    display: none;
+}
+
+.companion-compact .companion-dock__row {
+    flex-direction: column;
+    padding: 0;
+}
+
+.companion-compact .companion-dock__action {
+    align-self: stretch;
+    flex-grow: 0;
+    flex-basis: auto;
+    margin-bottom: var(--appui-spacing-150);
+}
+
+/* 縦に 3 つ並べると、ラベルの暗い地がボタンと同じ大きさの塊に見えるので、地を外し、影だけで読めるようにする。 */
+.companion-compact .companion-dock__action .appui-text {
+    margin-top: var(--appui-spacing-50);
+    padding: 0;
+    background-color: rgba(0, 0, 0, 0);
+    font-size: 12px;
+    text-shadow: 0 1px 4px rgba(0, 0, 0, 0.8);
+}
+
+.companion-compact .companion-dock__action .appui-fab {
+    width: var(--appui-sizing-600);
+    height: var(--appui-sizing-600);
+    flex-shrink: 0;
+}
+
+.companion-compact .companion-dock__status {
+    align-self: center;
+    flex-shrink: 0;
+}
+
+/* 右端はボタンが使うので、ポモドーロのタイマーは、左上の時刻の下に置く。 */
+.companion-compact .companion-status {
+    right: auto;
+    left: var(--appui-sizing-300);
+}
+
+/* タイマーの幅を、左に空けた 140px に収める。はみ出すと、会話の一覧の操作面が上に重なり、押せない。 */
+.companion-compact .companion-pomodoro__todo {
+    max-width: 76px;
+}
+
+/* 一覧の高さが低いので、既定のフェードでは、最新の質問の 1 行目まで薄くなる。 */
+.companion-compact .companion-conversation__fade {
+    height: var(--appui-sizing-200);
+}
+
+/* 名前の下に接続先の行が付いても、時刻と「…」を名前の高さにそろえる。 */
+.companion--connected .companion-compact .companion-header {
+    align-items: flex-start;
+}
+
+.companion--connected .companion-compact .companion-header__clock {
+    margin-top: 4px;
+}
