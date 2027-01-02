@@ -55,7 +55,6 @@ namespace SrdCompanion
             Value = Mathf.Clamp(Mathf.Round(value * 100f) / 100f, Min, Max);
             foreach (var bone in bones) bone.localScale = Vector3.one * Value;
             weights?.Apply(Value);
-            skin?.Apply(Value);
         }
 
         void LateUpdate() => skin?.Update();
