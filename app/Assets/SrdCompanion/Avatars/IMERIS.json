@@ -1014,7 +1014,8 @@
     },
     {
       "id": "roomwear_nocardigan",
-      "label": "ルームウェア（グレー・カーディガンなし）",
+      "label": "ルームウェア（グレー）",
+      "note": "カーディガンなし",
       "nodes": [
         "innna",
         "pants",
@@ -1314,7 +1315,8 @@
     },
     {
       "id": "roomwear_white_nocardigan",
-      "label": "ルームウェア（ホワイト・カーディガンなし）",
+      "label": "ルームウェア（ホワイト）",
+      "note": "カーディガンなし",
       "nodes": [
         "innna_white",
         "pants_white",
@@ -1614,7 +1616,8 @@
     },
     {
       "id": "roomwear_black_nocardigan",
-      "label": "ルームウェア（ブラック・カーディガンなし）",
+      "label": "ルームウェア（ブラック）",
+      "note": "カーディガンなし",
       "nodes": [
         "innna_black",
         "pants_black",
