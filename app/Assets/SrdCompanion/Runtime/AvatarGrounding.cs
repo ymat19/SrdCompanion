@@ -31,7 +31,7 @@ namespace SrdCompanion
         [SerializeField] PropGrounding propGrounding;
         // placement.lift を負にして下げている間は、床の高さがその分だけルートの原点より上になる（Item 86。床や座面に座るポーズ）。
         [SerializeField] AvatarPlacement placement;
-        // 靴のほかに、体と服のメッシュ（VRM のメッシュのうち、髪、メガネなど、頭の骨に付く頂点が半分を超えるものを除く）の最低点も、床に合わせる。
+        // 靴のほかに、体と服のメッシュ（VRM のメッシュのうち、上着と、髪、メガネなど頭の骨に付く頂点が半分を超えるものを除く）の最低点も、床に合わせる。
         // 横になっている間（Activity.lying）は全部の頂点を、それ以外は、脚と足の骨に付く頂点だけを見る（スカートとエプロンは、座るとき
         // 床へ垂れてよいので数えない）。靴だけを基準にすると、寝る間に頭と体が床へ 0.2 m 入り、座る途中と立ち上がる途中に、靴下と
         // 素足が 6〜10 cm 入った（Item 82。オーナーの「足が埋まってる」）。
@@ -49,7 +49,7 @@ namespace SrdCompanion
             // 頂点ごとに、いちばん重みの大きい骨が、左手と右手（手首から先。指を含む）の骨か。
             public bool[] HandLeft;
             public bool[] HandRight;
-            // 頂点ごとに、床と比べない BlendShape（AvatarProfile.groundIgnoreShapes）が動かす頂点か。空なら全部 false。
+            // 頂点ごとに、床と比べない BlendShape（AvatarProfile.groundIgnoreShapes）が動かす頂点か、スカートの裾の頂点か。
             public bool[] Ignore;
             // 脚と足の頂点があるか、手の頂点があるか。どちらも無い Part（顔、袖など）は、横になる遷移と Loop 以外では測らない。
             public bool HasLeg;
@@ -175,13 +175,24 @@ namespace SrdCompanion
                 // VRM のメッシュは、Humanoid の骨に付く。家具（クッション、抱き枕、机と椅子）の骨は Humanoid ではない。
                 if (!renderer.bones.Any(humanBones.Contains)) continue;
                 if (tops.Length > 0 && tops.Count(t => t == headBone) > 0.5f * tops.Length && !withHead.Contains(renderer.name)) continue;
+                // 上着は、髪と同じく、床とベッドに広がってよいので、高さを測らない。測ると、横になる途中に、遅れて付いてくる布がベッドの面より下へ
+                // 出た分だけ Hips が上がり、腰が 11 cm 上がってから 15 cm 落ちた（2027-01-02 の PC の計測）。bounds だけは、ほかの服と同じにする。
+                if (settings.jacket.meshes.Contains(renderer.name))
+                {
+                    renderer.updateWhenOffscreen = true;
+                    continue;
+                }
+                // スカートの裾も、遅れて付いてくる布なので、高さを測らない。スカートは胴と同じメッシュなので、揺れ骨に付く頂点だけを外す。
+                var ignore = IgnoredVertices(renderer.sharedMesh, settings.groundIgnoreShapes);
+                if (!string.IsNullOrEmpty(settings.skirt.hemBone))
+                    for (var i = 0; i < ignore.Length; i++) ignore[i] |= tops[i] != null && tops[i].name.StartsWith(settings.skirt.hemBone);
                 others.Add(new Part
                 {
                     Renderer = renderer,
                     Leg = tops.Select(t => t != null && legBones.Contains(t)).ToArray(),
                     HandLeft = tops.Select(t => t != null && leftHand != null && t.IsChildOf(leftHand)).ToArray(),
                     HandRight = tops.Select(t => t != null && rightHand != null && t.IsChildOf(rightHand)).ToArray(),
-                    Ignore = IgnoredVertices(renderer.sharedMesh, settings.groundIgnoreShapes),
+                    Ignore = ignore,
                 });
                 var added = others[others.Count - 1];
                 added.HasLeg = added.Leg.Any(x => x);
