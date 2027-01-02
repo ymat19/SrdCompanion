@@ -399,6 +399,12 @@ namespace SrdCompanion
                     QualitySettings.shadowDistance = shadowDistancePerScale * targetScale;
                 }
             }
+            if (connected && Seated && TargetIndex == arrangedIndex)
+            {
+                // 机が出る前に着くよう、手前の面だけは、中ほどと倍率より先に、座る構図の位置へ動かす（KeepShoesInView と同じ LeadDamping）。
+                var lead = Front(targetFeet, targetScale) + feet.z - Front(feet, scale);
+                if (lead < feet.z) (feet.z, feetVelocity.z) = (Mathf.SmoothDamp(feet.z, lead, ref leadVelocity, LeadDamping), 0f);
+            }
             clipping = Seated && TargetIndex == arrangedIndex && (clipping || Mathf.Abs(Front(feet, scale) - Front(targetFeet, targetScale)) < ClipDistance);
             manager.IsSpatialClippingActive = clipping;
             // 回している間も動かすと、回転の中心（頭）が揺れる飲むモードで、箱が前後に行き来した。
