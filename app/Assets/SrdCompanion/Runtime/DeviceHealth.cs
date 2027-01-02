@@ -131,11 +131,11 @@ namespace SrdCompanion
                 replyFailed = true;
                 if (previousError != null) await previousError(text, payloads, error, token);
             };
-            // 例外にならない失敗（返答が空のまま終わるなど）は、OnErrorAsync に来ない。
+            // 例外にならない失敗（返答が空のまま終わるなど）は、OnErrorAsync に来ない。返事をするかを Claude に選ばせた文では、無言は正常な動作である。
             var previousEnd = dialog.OnEndAsync;
             dialog.OnEndAsync = async (endConversation, token) =>
             {
-                if (!token.IsCancellationRequested && LastSpeaker() == CompanionState.Speaker.User) replyFailed = true;
+                if (!token.IsCancellationRequested && !listener.TurnReplyOptional && LastSpeaker() == CompanionState.Speaker.User) replyFailed = true;
                 if (previousEnd != null) await previousEnd(endConversation, token);
             };
             // 内蔵マイクやイヤホンで動いた結果を、ELF-MN1 で動いたと集計しないよう、経路を付ける。
