@@ -74,6 +74,8 @@ namespace SrdCompanion
         float playingUntil;
         // 返答の 1 つ目の項目に身振りがあり、後の項目の身振りに替わっていないか。
         bool firstGesture;
+        // 会話が終わっても残した、1 つ目の項目の身振りの BaseParam の値。次の要求が来たら、待機に戻す。
+        int? keptBaseParam;
         int lastBaseParam = int.MinValue;
         // Outro の最中に research を受けた会話の、tag のアクティビティの id。会話が終わっても、その Intro を最後まで再生するまで待機に戻さない。
         string pendingTagIntro;
@@ -161,8 +163,23 @@ namespace SrdCompanion
                 var keepFirst = firstGesture && !token.IsCancellationRequested;
                 firstGesture = false;
                 var keepGesture = (keepFirst || now < playingUntil || extending.Any(e => !e.toTag && now < e.deadline));
+                // extending の身振りは、待機に戻すと一度も再生されないことがあるので、次の要求が来ても残す。
+                if (keepFirst && now >= playingUntil && !extending.Any(e => !e.toTag && now < e.deadline)) keptBaseParam = animator.GetInteger(AnimatorBuilderNames.ParameterName);
                 if (keepGesture) Debug.Log("[AvatarGestures] 身振りが再生を終えるまで、会話が終わっても待機に戻さない");
                 else modelController.StartIdling();
+            };
+            // 会話が終わったあとも残した身振りは、次の要求が来たら待機に戻す。戻さないと、返答を待つ間も手を振り続ける。身振りの長さが尽きて、もう
+            // 待機に戻っていれば（BaseParam が変わっている）、何もしない。加算レイヤーの身振りは BaseParam が 0 なので、対象にしない。
+            var previousRequest = dialogProcessor.OnRequestRecievedAsync;
+            dialogProcessor.OnRequestRecievedAsync = (text, payloads, requestToken) =>
+            {
+                if (keptBaseParam is int kept && kept != 0 && animator.GetInteger(AnimatorBuilderNames.ParameterName) == kept)
+                {
+                    Debug.Log("[AvatarGestures] 次の要求が来たので、残していた身振りを待機に戻す");
+                    modelController.StartIdling();
+                }
+                keptBaseParam = null;
+                return previousRequest != null ? previousRequest(text, payloads, requestToken) : Cysharp.Threading.Tasks.UniTask.CompletedTask;
             };
             // 返答のストリームで、タグだけが先に届くと（例: 「[anim:wave_hand]」のあとに「[face:Joy]おかえり！」）、
             // LLMContentProcessor はそれを声の無い 1 つ目の項目に切り分け、AIAvatar はその項目に StartIdlingOnEnd を立てる。
