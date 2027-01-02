@@ -813,6 +813,20 @@ namespace SrdCompanion
             public string reason;
         }
 
+        // テクスチャに描かれた濃い陰を薄くする設定。node のメッシュの、明るさ（0〜1）が below より暗い差を、keep 倍にする。
+        // MToon（UniVRM 0.127.2 の Properties）に、テクスチャの一部の明るさを変える設定は無い。
+        [Serializable]
+        public sealed class ShadeLift
+        {
+            // 対象の Renderer の名前。空なら何もしない。
+            public string node;
+            public float below;
+            public float keep = 1f;
+            // 効き始める位置と、全部効く位置。メッシュの座標（m）で、x は体の中心からの左右の距離、y は高さ。
+            public Vector2 from;
+            public Vector2 full;
+        }
+
         // Rect を使わないのは、JsonUtility が、x、y、width、height で書いた Rect を読み込まず、空のままにするため。
         [Serializable]
         public sealed class Area
@@ -848,13 +862,8 @@ namespace SrdCompanion
             // true なら、法線を面の表裏で反転する（MToonFacing.shader）。
             // 裏の面は、影の色で描く（MToonFacing.cginc）。
             public bool facingNormals;
-            // テクスチャに描かれた濃い陰を薄くする範囲（facingNormals のときだけ）。範囲の中の、明るさ（RGB の平均、0〜1）が liftBelow より暗い
-            // 画素を、差が liftKeep 倍になるまで明るくする。MToon（UniVRM 0.127.2 の Properties）に、テクスチャの一部の明るさを変える設定は無い。
-            public Area liftArea = new();
-            public float liftBelow;
-            public float liftKeep = 1f;
-            // 範囲の U の最小の側で、効き始めをなだらかにする幅（UV）。
-            public float liftFade;
+            // テクスチャに描かれた濃い陰を薄くする設定（facingNormals のときだけ）。
+            public ShadeLift lift = new();
             // なぜ作者の値から変えるか。読む人のためだけの欄で、コードは使わない。
             public string reason;
         }
@@ -931,15 +940,23 @@ namespace SrdCompanion
                         var queue = material.renderQueue;
                         material.shader = facing;
                         material.renderQueue = queue;
-                        var (min, max) = (setting.liftArea.min, setting.liftArea.max);
-                        material.SetVector("_LiftArea", new Vector4(min.x, min.y, max.x, max.y));
-                        material.SetFloat("_LiftBelow", setting.liftBelow);
-                        material.SetFloat("_LiftKeep", setting.liftKeep);
-                        material.SetFloat("_LiftFade", setting.liftFade);
+                        LiftShade(avatar, material, setting.lift);
                     }
                     Debug.Log($"[AvatarProfile] {material.name}: {setting.renderMode} renderQueue={material.renderQueue} _ZWrite={material.GetInt("_ZWrite")} keywords={string.Join(",", material.shaderKeywords)}");
                 }
             }
+        }
+
+        // 陰を薄くする割合を、頂点カラーの赤に入れる。UV の範囲で決めないのは、袖と身頃がテクスチャの別の場所にあり、境に段が出るためである。
+        static void LiftShade(GameObject avatar, Material material, ShadeLift lift)
+        {
+            if (string.IsNullOrEmpty(lift.node)) return;
+            var meshes = avatar.GetComponentsInChildren<SkinnedMeshRenderer>(true).Where(r => r.name == lift.node && r.sharedMaterials.Contains(material)).Select(r => r.sharedMesh).Distinct().ToArray();
+            if (meshes.Length == 0) Debug.LogWarning($"[AvatarProfile] 陰を薄くするメッシュ {lift.node} が見つからない");
+            foreach (var mesh in meshes)
+                mesh.colors = mesh.vertices.Select(p => new Color(1f - JacketWeights.Ramp(lift.from.x, lift.full.x, Mathf.Abs(p.x)) * JacketWeights.Ramp(lift.from.y, lift.full.y, p.y), 1f, 1f)).ToArray();
+            material.SetFloat("_LiftBelow", lift.below);
+            material.SetFloat("_LiftKeep", lift.keep);
         }
 
         void HideOutlines(GameObject avatar)
