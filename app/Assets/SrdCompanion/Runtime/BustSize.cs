@@ -41,6 +41,7 @@ namespace SrdCompanion
             if (bones.Length == 0) return;
             (Min, Max) = (bust.min, bust.max);
             BustStraps.Tuck(avatar, bust);
+            BustCollar.Blend(avatar, bust);
             weights = new BustWeights(avatar, bust);
             skin = new BustSkin(avatar, bust, lookAt);
             springs = avatar.GetComponentsInChildren<VRMSpringBone>(true).Where(s => s.RootBones.Any(bones.Contains)).ToArray();
