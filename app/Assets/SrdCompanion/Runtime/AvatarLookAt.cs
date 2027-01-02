@@ -132,11 +132,14 @@ namespace SrdCompanion
             var (weight, position) = (ik.solver.IKPositionWeight, ik.solver.IKPosition);
             var solved = bones.Select(b => b.localRotation).ToArray();
             for (var i = 0; i < bones.Length; i++) bones[i].localRotation = beforeIk[i];
-            // LookAtController は、重みが 0 の間は IKPosition を更新しない。
-            (ik.solver.IKPositionWeight, ik.solver.IKPosition) = (1f, target.position);
+            // LookAtController は、重みが 0 の間は IKPosition を更新しないので、目標の位置を渡す。近い目標は、LookAtController の ApplyMinDistance と
+            // 同じく、ルートから minDistance まで離す。
+            var pivot = ik.transform.position + ik.transform.rotation * controller.pivotOffsetFromRoot;
+            var toTarget = target.position - pivot;
+            (ik.solver.IKPositionWeight, ik.solver.IKPosition) = (1f, pivot + toTarget.normalized * Mathf.Max(toTarget.magnitude, controller.minDistance));
             probing = true;
-            ik.solver.Update();
-            probing = false;
+            try { ik.solver.Update(); }
+            finally { probing = false; }
             for (var i = 0; i < bones.Length; i++)
             {
                 kept[i] = Pitch(Quaternion.Inverse(beforeIk[i]) * bones[i].localRotation, rights[i]);
