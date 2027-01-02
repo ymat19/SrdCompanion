@@ -74,6 +74,8 @@ namespace SrdCompanion
         float playingUntil;
         // 返答の 1 つ目の項目に身振りがあり、後の項目の身振りに替わっていないか。
         bool firstGesture;
+        // その身振りの BaseParam の値（加算レイヤーの身振りなら 0）。
+        int firstBaseParam;
         // 会話が終わっても残した、1 つ目の項目の身振りの BaseParam の値。次の要求が来たら、待機に戻す。
         int? keptBaseParam;
         int lastBaseParam = int.MinValue;
@@ -164,16 +166,17 @@ namespace SrdCompanion
                 firstGesture = false;
                 var keepGesture = (keepFirst || now < playingUntil || extending.Any(e => !e.toTag && now < e.deadline));
                 // extending の身振りは、待機に戻すと一度も再生されないことがあるので、次の要求が来ても残す。
-                if (keepFirst && now >= playingUntil && !extending.Any(e => !e.toTag && now < e.deadline)) keptBaseParam = animator.GetInteger(AnimatorBuilderNames.ParameterName);
+                if (keepFirst && now >= playingUntil && !extending.Any(e => !e.toTag && now < e.deadline)) keptBaseParam = firstBaseParam;
                 if (keepGesture) Debug.Log("[AvatarGestures] 身振りが再生を終えるまで、会話が終わっても待機に戻さない");
                 else modelController.StartIdling();
             };
             // 会話が終わったあとも残した身振りは、次の要求が来たら待機に戻す。戻さないと、返答を待つ間も手を振り続ける。身振りの長さが尽きて、もう
             // 待機に戻っていれば（BaseParam が変わっている）、何もしない。加算レイヤーの身振りは BaseParam が 0 なので、対象にしない。
+            // 触れたときの合図では戻さない。AvatarTouch が、合図を送る直前に反応の身振りを登録しているので、戻すと、その身振りが取り消される。
             var previousRequest = dialogProcessor.OnRequestRecievedAsync;
             dialogProcessor.OnRequestRecievedAsync = (text, payloads, requestToken) =>
             {
-                if (keptBaseParam is int kept && kept != 0 && animator.GetInteger(AnimatorBuilderNames.ParameterName) == kept)
+                if (keptBaseParam is int kept && kept != 0 && !(text ?? "").StartsWith("$touch_") && animator.GetInteger(AnimatorBuilderNames.ParameterName) == kept)
                 {
                     Debug.Log("[AvatarGestures] 次の要求が来たので、残していた身振りを待機に戻す");
                     modelController.StartIdling();
@@ -222,6 +225,7 @@ namespace SrdCompanion
                 {
                     // 調べ物の research は holdSec の長さなので、最後まで待つと、話し終えても机に座り続ける。
                     firstGesture = item.IsFirstItem && !gesturing.AnimatedVoices.SelectMany(v => v.Animations).Any(a => held.Contains(NameOf(a)));
+                    firstBaseParam = gesturing.AnimatedVoices.SelectMany(v => v.Animations).Last().ParameterValue;
                     gesturing.StartIdlingOnEnd = false;
                 }
                 // 会話が終わると踊り始めるので、身振りは残さない。
