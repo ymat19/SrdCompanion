@@ -6,7 +6,8 @@
       "clips": [
         {
           "name": "idle",
-          "clip": "Assets/AnimeGirlIdleAnimations/Animations/01_Idles/AGIA_Idle_calm_02_hands_on_front.fbx"
+          "clip": "Assets/AnimeGirlIdleAnimations/Animations/01_Idles/AGIA_Idle_calm_02_hands_on_front.fbx",
+          "fit": "Assets/SrdCompanion/Avatars/IdleFit.anim"
         },
         {
           "name": "idle_waist",
@@ -678,6 +679,19 @@
     "deepMaxMinutes": 3,
     "face": "Doze"
   },
+  "armArcs": [
+    { "from": "idle", "to": "idle_waist", "left": { "open": 14 } },
+    { "from": "idle_waist", "to": "idle", "left": { "open": 12 } },
+    { "from": "idle", "to": "idle_chest", "right": { "open": 10, "forward": 18, "elbow": 6 } },
+    { "from": "idle_chest", "to": "idle", "right": { "open": 10, "forward": 12 } },
+    { "from": "idle", "to": "listen", "right": { "open": 24, "forward": 18 } },
+    { "from": "listen", "to": "idle", "right": { "open": 22 } },
+    { "from": "idle", "to": "drink_intro", "right": { "open": 12 } },
+    { "from": "idle", "to": "read_sit_intro", "peak": 0.65, "right": { "forward": -10 } },
+    { "from": "idle", "to": "read_sit_intro", "peak": 0.85, "right": { "forward": 18 } },
+    { "from": "idle", "to": "read_swing_intro", "peak": 0.65, "right": { "forward": -10 } },
+    { "from": "idle", "to": "read_swing_intro", "peak": 0.85, "right": { "forward": 18 } }
+  ],
   "gestures": [
     {
       "name": "nod",
