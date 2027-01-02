@@ -45,6 +45,14 @@ namespace SrdCompanion
         const float ElbowReleaseTime = 0.5f;
         // clearArms の身振りで、前腕の深さを何秒先まで見込むか。手を上げ始めた前腕は 0.05 秒ほどで胸に入るので、入ってから回すと間に合わない。
         const float ElbowLead = 0.12f;
+        // もう片方の手がこの腕にこの距離（m）まで近づいたら、肘の回転を減らし始め、やめ終える。UNITE IN THE SKY の 39.9 秒で、左肘を外へ回すと、
+        // 左の前腕が、すぐ前を通る右手に埋まる。39.5 秒では、左手が右腕から 0.148 m にあり、右肘の回転が要る。
+        // 踊る間だけにする。本を読む間は、両手がいつも近くにあるので、肘を回せなくなる。
+        const float ElbowGripFrom = 0.15f, ElbowGripTo = 0.11f;
+        // 肘を回すと手に近づく長さ（m）がこれ以上なら、上の割合のとおりに減らす。
+        const float ElbowGripCloser = 0.01f;
+        // 手が離れたあとに、減らした回転を戻す速さ（1 秒あたりの重み）。すぐに戻すと、肘が 1 フレームで 4 度ほど跳ぶ。
+        const float ElbowGripRelease = 3f;
         // 前腕の点が体に入る前から、深さを測る範囲（m）。
         const float ElbowRange = 0.08f;
         // clearArms の身振りの重みの、1 秒あたりの変化。0 と 1 をすぐに切り替えると、腕が跳ぶ。
@@ -62,6 +70,8 @@ namespace SrdCompanion
             public Vector3 Turn, TurnVelocity;
             // 肩と手首を結ぶ軸のまわりに、肘を回す角度（度）。
             public float ElbowTurn, ElbowVelocity;
+            // もう片方の手が近い間に、肘の回転を減らす重み。
+            public float Near = 1f;
             // 前のフレームの、ForearmPoints の深さ（m）。体の外なら負。
             public readonly float[] Depths = new float[ForearmPoints.Length];
             public bool Measured;
@@ -203,7 +213,7 @@ namespace SrdCompanion
             if (body.Length > 0 && body[0].enabled != on)
             {
                 foreach (var part in body) part.enabled = on;
-                foreach (var arm in arms) (arm.Turn, arm.TurnVelocity, arm.ElbowTurn, arm.ElbowVelocity, arm.Measured) = (Vector3.zero, Vector3.zero, 0f, 0f, false);
+                foreach (var arm in arms) (arm.Turn, arm.TurnVelocity, arm.ElbowTurn, arm.ElbowVelocity, arm.Near, arm.Measured) = (Vector3.zero, Vector3.zero, 0f, 0f, 1f, false);
             }
             if (!on) return;
             Physics.SyncTransforms();
@@ -212,8 +222,9 @@ namespace SrdCompanion
             {
                 if (dance.Moving || gesture > 0f) KeepOutOfBody(arms[i], arms[1 - i], share);
                 else (arms[i].Turn, arms[i].TurnVelocity) = (Vector3.zero, Vector3.zero);
-                TurnElbow(arms[i], Mathf.Max(share, Mathf.Clamp01(elbows)));
             }
+            // 両腕の手の位置が決まってから回す。TurnElbow は手の位置を変えないので、左右の順番で結果が変わらない。
+            for (var i = 0; i < arms.Length; i++) TurnElbow(arms[i], arms[1 - i], Mathf.Max(share, Mathf.Clamp01(elbows)));
         }
 
         // clearArms の身振りの間と、その前後の遷移の間か。遷移の重みに合わせて補正を強めると、手を上げ始めた腕が胸を通る間に足りない。
@@ -224,6 +235,14 @@ namespace SrdCompanion
         // 手首、指の関節、指先。指先の骨は無いので、第 1 関節から、その手前の骨と同じ長さだけ先とみなす。
         static Vector3 PointOf(Arm arm, int i) =>
             i < arm.Points.Length ? arm.Points[i].position : arm.Ends[i - arm.Points.Length].position * 2f - arm.Ends[i - arm.Points.Length].parent.position;
+
+        static Vector3 CenterOf(Arm arm)
+        {
+            var count = arm.Points.Length + arm.Ends.Length;
+            var center = Vector3.zero;
+            for (var i = 0; i < count; i++) center += PointOf(arm, i) / count;
+            return center;
+        }
 
         // 体の軸から点への、水平の向き。
         public Vector3 Outward(Vector3 point)
@@ -273,7 +292,7 @@ namespace SrdCompanion
 
         // 体に入った前腕が外へ出るように、肘を、肩と手首を結ぶ軸のまわりに回す。手の位置と向きは変わらない。
         // いちばん深い点だけで角度を決めると、その点が入れ替わるたびに角度が跳ぶので、入った点の全部から、深さを重みにした最小二乗で求める。
-        void TurnElbow(Arm arm, float share)
+        void TurnElbow(Arm arm, Arm other, float share)
         {
             var (shoulder, elbow, hand) = (arm.Shoulder.position, arm.Elbow.position, arm.Hand.position);
             var axis = (hand - shoulder).normalized;
@@ -296,7 +315,15 @@ namespace SrdCompanion
             // 逆の向きに回すときは、ゆっくり戻すと、その間は肘を体の中へ押すので、速い方にする。
             var release = turn * arm.ElbowTurn >= 0f && Mathf.Abs(turn) < Mathf.Abs(arm.ElbowTurn);
             arm.ElbowTurn = Mathf.SmoothDamp(arm.ElbowTurn, turn, ref arm.ElbowVelocity, release ? ElbowReleaseTime : TurnSmoothTime);
-            var angle = arm.ElbowTurn * share;
+            var near = CenterOf(other);
+            float Gap(Vector3 middle) => Mathf.Min(ToSegment(near, shoulder, middle), ToSegment(near, middle, hand));
+            var gap = Gap(elbow);
+            // 回すと手に近づく分。近づかないなら、手がそばを通っても減らさない。減らすと、手が速く通り過ぎる 69.6 秒で、肘が振れる。
+            var closer = gap - Gap(shoulder + Quaternion.AngleAxis(arm.ElbowTurn * share, axis) * (elbow - shoulder));
+            var block = Mathf.InverseLerp(ElbowGripFrom, ElbowGripTo, gap) * Mathf.InverseLerp(0f, ElbowGripCloser, closer);
+            var weight = 1f - block * dance.Share;
+            arm.Near = Mathf.Min(weight, arm.Near + ElbowGripRelease * Time.deltaTime);
+            var angle = arm.ElbowTurn * share * arm.Near;
             if (Mathf.Abs(angle) < 0.01f) return;
             var rotation = arm.Hand.rotation;
             arm.Shoulder.rotation = Quaternion.AngleAxis(angle, axis) * arm.Shoulder.rotation;
@@ -308,8 +335,7 @@ namespace SrdCompanion
         void KeepOutOfBody(Arm arm, Arm other, float share)
         {
             var count = arm.Points.Length + arm.Ends.Length;
-            var center = Vector3.zero;
-            for (var i = 0; i < count; i++) center += PointOf(arm, i) / count;
+            var center = CenterOf(arm);
             var outward = Outward(center);
             var depth = 0f;
             for (var i = 0; i < count; i++) depth = Mathf.Max(depth, Depth(PointOf(arm, i), outward, FingerRadius + BulgePerSize * (size - 1f)));
