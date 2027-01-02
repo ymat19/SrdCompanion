@@ -139,8 +139,8 @@ AVAudioSession の設定か有効化（setCategory か setActive(true)）に失�
   - 鳴り始めた時点で発話の途中だった場合は、その発話を続ける。鳴っている間に VAD が発話区間の終わりを返したら、(a) と同じく区切る。区切る位置は、鳴っていない間と同じく、SpeechAnalyzer に渡し終えた位置である。
   - (b) の checkTurn は、鳴っている間は、次の「再生の直前に話し終えた文」を除いて判断しない。最後の語の終わりからの無音には、鳴っていて渡さなかった区間を数えない。AIAvatarKit の VAD は、cancel_echo で渡されなかった間の音声を無音に数えないので、それに合わせる。obsCheck の行に、その秒を出力する。返答を止める割り込みなどで渡した区間は、渡さなかった区間から外すので、鳴っていない間と同じく数える。
   - **再生の直前に話し終えた文**: 返答の最初の文が鳴り始める前に最後の語が終わり、VAD（v6.2.1 と v6.3）が 1 回も開始を返していない文は、最後の語の終わりから 4.5 秒たてば、鳴っている間も checkTurn で区切って送る。送らないと、返答の再生が終わるまで待つためである。無音には、鳴っていて渡さなかった区間も数える。carry はしない。送った文は、割り込みと同じく再生中の返答を止める。SpeechAnalyzerListener は、途中まで聞いた返答（heard_reply）をバックエンドに伝えるため、文を AIAvatar に渡す前に ReplyStopping を呼ぶ。呼ぶのは、返答が鳴り始めたあとで、その返答でまだ呼んでいないときだけである。次の文は対象にしない。
-    - 物音から認識した疑いのある文と、SoundAnalysis の結果がそろっていない文。送ると、物音で返答が止まるためである。
-    - 返答の文と文の間に認識した文。返答のエコーの可能性があるためである。
+    - SoundAnalysis の結果のうち、文に重なり、返答が鳴り始める前に終わったものに、speech が 0.1 以上の結果が無い文。物音から認識した文を送ると、返答が止まるためである。短い文では、声でもこの結果が無く、再生が終わるまで待つことがある。
+    - 返答の文と文の間に認識した文。返答のエコーの可能性があるためである。文と文の間がエコーの残りより長いときは、対象にする。
     - 返答の再生が始まるまでに、語が 1 つも認識されていない文。鳴っている間は音声を SpeechAnalyzer に渡さないので、再生が終わるまで待つ。
   - VAD には、鳴っている間も音声を渡す。返答の再生中の割り込みに使うためである（「返答の処理中と再生中の発話」）。
   - 返答を止める割り込み（Item 36）: 鳴っている間に渡さなかった音声は、最大 20 秒（vadMaxSpeechSeconds）保持する。ChatdollKit の SpeechController.Say は文ごとに鳴らすので、保持は文を鳴らし始めるときと鳴らし終わるときに空にする。ミュートと試し聞きで聞き取りを止めたときにも空にする。鳴っている間に VAD の条件で OnBargeIn を呼び、AIAvatar が返答を止める条件（StopResponseOnBargeIn が true、Mode が Conversation 以上、DialogProcessor.Status が Responding。ChatdollKit v0.8.16 の AIAvatar.OnBargeIn と同じ値）に当たれば、SpeechAnalyzerListener が SrdSpeech_BargeIn を呼ぶ。SrdSpeech.swift は、保持した音声のうち、発話区間を数え始めた位置から遡った位置より後を SpeechAnalyzer に渡し、返答が鳴り終わるまでも新しい音声を渡す。遡る秒は、sherpa-onnx が開始を返すまでの遅れ（ChatdollKit の最短の録音時間と 2 窓分）に、ChatdollKit の SpeechListenerBase の MaxPrerollDuration の既定値 0.2 秒を足した値である。ChatdollKit の SpeechListenerBase は、割り込んだ録音（RecordingSession）を破棄せず、最後まで認識に使う。それと同じく、割り込んだ発話を送るためである。ビルド 503 では、返答は止まったが、止める前の声を SpeechAnalyzer に渡していなかったので、確定が空になり、要求を送らなかった。

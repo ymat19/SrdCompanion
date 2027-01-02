@@ -4502,19 +4502,21 @@ final class SrdSpeech: @unchecked Sendable {
         }
         // 再生中に carry すると、再生が終わるまで送れない（finishTurnByVad と同じ）。
         let mayCarry = !duringReply && self.mayCarry(user, inMusic: inMusic)
-        let begun = beginFinishing(pipeline, target: fed, compared: threshold, vadEnd: nil)
+        // finishTurn と chooseAfterLost は、無音を fed まで数える。数えない分を引かないと、解析器を失ったときに、送らずに作り直し続ける。
+        let compared = max(0, threshold - (target - fed))
+        let begun = beginFinishing(pipeline, target: fed, compared: compared, vadEnd: nil)
         let measured = target - wordEnd - withheldGap
         lock.unlock()
         emit("obsCheck", Self.observeCheck(target: target, wordEnd: wordEnd, ends: ends, values: values, vadSpeaking: vadSpeaking, met: true))
         // 区切りの位置を、変換し終えた位置（framePosition）ではなく、いまの解析器に渡し終えた位置にするのは、
         // finalizeAndFinishThroughEndOfInput() が確定させる範囲（閉じた入力の終わり）と一致させるため。
         emit("turnInfo", "checkTurn が成り立ったので、finalizeAndFinishThroughEndOfInput() を呼ぶ\(duringReply ? "（返答の再生の前に話し終えた文）" : ""): 区切りの位置 \(Self.seconds(fed)) 秒、最後の語の終わりから \(Self.seconds(measured)) 秒の無音、変換し終えた位置との差 \(Self.seconds(unfed)) 秒")
-        Task { await finishTurn(pipeline, target: fed, silence: silence, compared: threshold, minSpeech: begun.minSpeech, generation: begun.generation, vadEnd: nil, mayCarry: mayCarry, user: wordUser) }
+        Task { await finishTurn(pipeline, target: fed, silence: silence, compared: compared, minSpeech: begun.minSpeech, generation: begun.generation, vadEnd: nil, mayCarry: mayCarry, user: wordUser) }
     }
 
     // 返答の再生の直前に話し終え、VAD が 1 回も開始を返していない文なら、最後の語の終わりを返す。送らないと、再生が終わるまで待つため。
     // VAD が開始を返した文を含めないのは、finishTurnByVad が再生中も区切るため。fineVad の開始を再生の前だけ数えるのは、再生中は返答のエコーを
-    // 検出するため。物音の文を送ると返答が止まるので、speech の結果が無い文も送らない。SrdSound の lock と同時に取らないよう、checkTurn の lock の外で呼ぶ。
+    // 検出するため。物音の文を送ると返答が止まるので、返答の再生の前に終わった speech の結果が無い文も送らない。SrdSound の lock と同時に取らないよう、checkTurn の lock の外で呼ぶ。
     private func wordEndBeforeReply(vadStarts: [Double], fineStarts: [Double]) -> Double? {
         lock.lock()
         guard replyPlayingSince != nil, interjection == nil, !bargeInFeeding, let wordEnd = lastWordEnd, wordEnd <= replyStartPosition,
@@ -4524,12 +4526,14 @@ final class SrdSpeech: @unchecked Sendable {
             return nil
         }
         let start = utteranceStart ?? wordEnd - Self.heardBeforeReplySeconds
+        let replyStart = replyStartPosition
         lock.unlock()
-        guard let speech = sound.maxSpeech(from: start, to: wordEnd), speech >= Self.noiseConfidence else { return nil }
+        // 声があったことを確かめる判断なので、文の全体の結果はそろわなくてよい。
+        guard let speech = sound.maxSpeech(from: start, to: wordEnd, endedBy: replyStart), speech >= Self.noiseConfidence else { return nil }
         return wordEnd
     }
 
-    // VAD の区間の終わりで carry したあとに返答の再生が始まったら、確定した文を送る。checkTurn は再生中に判断しないので、送らないと再生が終わるまで
+    // VAD の区間の終わりで carry したあとに返答の再生が始まったら、確定した文を送る。checkTurn は、VAD が検出した文を再生中に判断しないので、送らないと再生が終わるまで
     // 待つため。解析器は終えない。まだ確定していない音声の結果は、次の発話になる（carry せずに区切った場合と同じ）。
     // 返答を待つ間の一言では送らない。一言は短く、終われば checkTurn が判断するため。
     private func sendCarriedBeforeReply() {
