@@ -99,7 +99,8 @@ EXPECTED_METHOD = "RemoteIO"
 
 START = re.compile(r"^\[App\] start .*\((\d+)\) \S+\s+([0-9a-f]{7,}) / .* / (\S+)$")
 TAIL = r" / (\S+) / .*\((\d+)\) \S+\s+([0-9a-f]{7,})"
-LINE = re.compile(r"^\[Health\] (\w+)=(ok|ng) \[(.*?)\] .*?" + TAIL)
+# unknown は、ng の原因が無くなったが、動いたことを確認できていないときに、DeviceHealth.cs が出す（voiceOutput の Recovered）。
+LINE = re.compile(r"^\[Health\] (\w+)=(ok|ng|unknown) \[(.*?)\] .*?" + TAIL)
 FIRST_ALIVE_SECONDS = 15
 ALIVE = re.compile(r"^\[Health\] alive (前面) (\d+) 秒 microphone=(\w+) .*?" + TAIL)
 # DeviceHealth を含まないビルド（684 まで）で、マイクの音が入ったかを読む行。SrdSpeech.swift の reportInputCheck が出す。
@@ -504,7 +505,7 @@ def collect(backend=None):
     rows = []
     for at, text, _ in health_rows:
         if m := LINE.match(text):
-            rows.append({"at": at, "name": m[1], "ok": m[2] == "ok", "detail": m[3], "device": m[4], "build": int(m[5]), "sha": m[6]})
+            rows.append({"at": at, "name": m[1], "ok": m[2] == "ok", "unknown": m[2] == "unknown", "detail": m[3], "device": m[4], "build": int(m[5]), "sha": m[6]})
     measured = {(r["build"], r["device"]) for r in rows}
     for at, text, trace in check_rows:
         start = by_trace.get(trace)
@@ -518,7 +519,7 @@ def collect(backend=None):
         r["place"] = place(r)
         # 文字数を出さない古いビルドの「発話の受け渡し」は、会話を始めないのが正しい発話も数える。「発話の検出」は、物音からの短い認識と、
         # 検出した長い発話も数える（どちらも 708 で確かめた）。
-        r["weak"] = not r["ok"] and (r["name"] in WEAK or r["name"] in MISCOUNTED and not re.search("文字|モデル", r["detail"]))
+        r["weak"] = not r["ok"] and (r.get("unknown") or r["name"] in WEAK or r["name"] in MISCOUNTED and not re.search("文字|モデル", r["detail"]))
     return judge(target_starts, starts, rows, alive, runs, usable, down, startup)
 
 
@@ -601,7 +602,8 @@ def judge(target_starts, starts, rows, alive, runs, usable, down, startup):
         moved = name == "microphone" and sounded or lost and name in ("voiceOutput", "speaker")
         stopped = sum(1 for r in mine if not r["ok"] and not r["weak"] and last and r["build"] == last["build"])
         if weak:
-            text = f"動いたと確認できない（ビルド {last['build']}、{last['at'].astimezone():%m-%d %H:%M}）。{'音量が小さいか、周囲がうるさい' if name in WEAK else MISCOUNTED[name]}可能性がある"
+            why = "失敗の原因は無くなったが、そのあと動いたことを確認できていない" if last.get("unknown") else f"{'音量が小さいか、周囲がうるさい' if name in WEAK else MISCOUNTED[name]}可能性がある"
+            text = f"動いたと確認できない（ビルド {last['build']}、{last['at'].astimezone():%m-%d %H:%M}）。{why}"
         elif last and moved and not last["ok"] and name == "microphone":
             text = f"ELF-MN1 では動いていない（ビルド {last['build']}、{last['detail']}、{last['at'].astimezone():%m-%d %H:%M}）。そのあと、{away['detail']} で音が入った"
         elif last and last not in good:
