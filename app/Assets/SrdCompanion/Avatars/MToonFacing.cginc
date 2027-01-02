@@ -5,8 +5,6 @@
 #endif
 #include "Packages/com.vrmc.univrm/MToon/Shaders/MToonSM3.cginc"
 
-float _BackBrightness;
-
 float4 Fragment(v2f i, float side : VFACE) : SV_Target
 {
     float3 view = normalize(lerp(_WorldSpaceCameraPos.xyz - i.posWorld.xyz, UNITY_MATRIX_V[2].xyz, unity_OrthoParams.w));
@@ -25,8 +23,5 @@ float4 Fragment(v2f i, float side : VFACE) : SV_Target
     i.tspace0.z = normal.x;
     i.tspace1.z = normal.y;
     i.tspace2.z = normal.z;
-    float4 color = frag_forward(i);
-    // 服の内側は、布と体に囲まれて光が届きにくいが、MToon は裏の面も表と同じ明るさにする。胸の下の布が折れて裏の面がのぞくと、白い小片に見える。
-    if (side < 0) color.rgb *= _BackBrightness;
-    return color;
+    return frag_forward(i);
 }

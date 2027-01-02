@@ -2848,8 +2848,7 @@
       "rimFresnelPower": 9.0,
       "adjustShade": true,
       "shadeColorScale": 0.5,
-      "facingNormals": true,
-      "backBrightness": 0.6
+      "facingNormals": true
     },
     {
       "name": "white_mtoon",
@@ -2861,8 +2860,7 @@
       "rimFresnelPower": 9.0,
       "adjustShade": true,
       "shadeColorScale": 0.5,
-      "facingNormals": true,
-      "backBrightness": 0.6
+      "facingNormals": true
     },
     {
       "name": "black_mtoon",
@@ -2874,8 +2872,7 @@
       "rimFresnelPower": 9.0,
       "adjustShade": true,
       "shadeColorScale": 0.6,
-      "facingNormals": true,
-      "backBrightness": 0.6
+      "facingNormals": true
     },
     {
       "name": "_glass_mtoon",

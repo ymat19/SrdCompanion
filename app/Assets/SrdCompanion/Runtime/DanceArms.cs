@@ -25,13 +25,14 @@ namespace SrdCompanion
         // 胸の前の手が口と眼鏡に重なる。
         const float ForearmRadius = 0.02f;
         // 前腕を外へ出すために、手の分とあわせて腕を回す角度（度）の上限。前腕は手より肩に近いので、同じ深さでも、大きく回さないと出ない。
+        // 胸の大きさに合わせて増やさないのは、115% で 15 度まで回すと、同じ 2.6 秒で、手が口と眼鏡に重なるためである。
         const float ForearmTurnLimit = 12f;
         // 手がもう片方の腕にこの距離（m）まで近づいたら、前腕のための回転を減らし始め、やめ終える。もう片方の腕をつかむ手が、腕から離れて見えるため。
         const float GripFrom = 0.14f, GripTo = 0.08f;
         // 骨を大きくしたときに、上限に足す角度（度）。倍率が 1 増えるごとの値。1.2 倍なら、胸の表面が約 3 cm
         // 前に出て、肩から手までの約 0.4 m の先をその分だけ動かすのに、約 5 度が要る。
         const float TurnPerSize = 30f;
-        // 骨を大きくしたときに、手と前腕を体の表面から余分に離す長さ（m）。倍率が 1 増えるごとの値。大きい胸は、手に押されて、体の表面の凸包より
+        // 骨を大きくしたときに、手を体の表面から余分に離す長さ（m）。倍率が 1 増えるごとの値。大きい胸は、手に押されて、体の表面の凸包より
         // 外へ盛り上がり、親指が埋まる。
         const float BulgePerSize = 0.1f;
         const float TurnSmoothTime = 0.08f;
@@ -229,7 +230,7 @@ namespace SrdCompanion
             foreach (var t in ForearmPoints)
             {
                 var point = Vector3.Lerp(elbow, hand, t);
-                var depth = Depth(point, outward, ForearmRadius + BulgePerSize * (size - 1f));
+                var depth = Depth(point, outward, ForearmRadius);
                 if (depth <= 0f) continue;
                 var axis = Vector3.Cross(point - arm.Shoulder.position, outward);
                 var wanted = axis * (depth * Mathf.Rad2Deg / Mathf.Max(axis.sqrMagnitude, 1e-4f));
@@ -239,7 +240,7 @@ namespace SrdCompanion
             var direction = need.normalized;
             var lacking = need.magnitude - Vector3.Dot(turn, direction);
             if (lacking <= 0f) return turn;
-            return Vector3.ClampMagnitude(turn + direction * lacking, Mathf.Max(turn.magnitude, ForearmTurnLimit + TurnPerSize * (size - 1f)));
+            return Vector3.ClampMagnitude(turn + direction * lacking, Mathf.Max(turn.magnitude, ForearmTurnLimit));
         }
 
         // 手を、体の軸から水平に外へ動かす。ComputePenetration の向きを使わないのは、骨ごとの凸包のいちばん近い面が、隣の骨との境目（体の中）に

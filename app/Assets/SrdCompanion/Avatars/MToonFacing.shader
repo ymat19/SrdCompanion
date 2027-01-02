@@ -40,8 +40,6 @@ Shader "SrdCompanion/MToonFacing"
         _UvAnimScrollY ("UV Animation Scroll Y", Float) = 0
         _UvAnimRotation ("UV Animation Rotation", Float) = 0
 
-        _BackBrightness ("Back Face Brightness", Range(0, 1)) = 1
-
         [HideInInspector] _MToonVersion ("_MToonVersion", Float) = 39
         [HideInInspector] _DebugMode ("_DebugMode", Float) = 0.0
         [HideInInspector] _BlendMode ("_BlendMode", Float) = 0.0

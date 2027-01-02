@@ -840,8 +840,6 @@ namespace SrdCompanion
             public float shadeColorScale;
             // true なら、法線を面の表裏で反転する（MToonFacing.shader）。
             public bool facingNormals;
-            // facingNormals のときの、裏の面の明るさ（表を 1 とする）。0 なら 1 とみなす。
-            public float backBrightness;
             // なぜ作者の値から変えるか。読む人のためだけの欄で、コードは使わない。
             public string reason;
         }
@@ -918,7 +916,6 @@ namespace SrdCompanion
                         var queue = material.renderQueue;
                         material.shader = facing;
                         material.renderQueue = queue;
-                        if (setting.backBrightness > 0f) material.SetFloat("_BackBrightness", setting.backBrightness);
                     }
                     Debug.Log($"[AvatarProfile] {material.name}: {setting.renderMode} renderQueue={material.renderQueue} _ZWrite={material.GetInt("_ZWrite")} keywords={string.Join(",", material.shaderKeywords)}");
                 }
