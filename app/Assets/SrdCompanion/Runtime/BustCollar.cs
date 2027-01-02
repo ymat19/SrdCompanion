@@ -12,6 +12,7 @@ namespace SrdCompanion
     // 谷が深く開く。VRM を変えない理由は、JacketWeights と同じである。Unity と UniVRM に、重みをならす機能は無い。
     static class BustCollar
     {
+        const int Influences = 4;
         // 移す幅（m）。中央（x = 0）からの距離。0.045 にすると、胸が 1.2 倍に曲がったときに、襟元が 3 mm 重なる。
         const float Width = 0.06f;
         // 前側の、胸の下より上の布だけに当てる（m）。
@@ -68,25 +69,24 @@ namespace SrdCompanion
                     ratio /= Sum(now, sides, side);
                     next[b] = Mathf.Lerp(now[b], total * JacketWeights.Ramp(-Width, Width, sides[b] * p.x) * ratio, amount);
                 }
-                return Keep(BustWeights.Write(w, at, next), at, total);
+                Limit(next, sides, Influences - all.Where((weight, bone) => weight > 0f && System.Array.IndexOf(at, bone) < 0).Count());
+                return BustWeights.Write(w, at, next);
             }).ToArray();
         }
 
-        // 1 頂点の重みは 4 本までで、小さい重みは Write が捨てて、残りに割り振る。胸の骨の合計が減ると、小さくしたときに、中央の布が縮まずに突き出るので、
-        // 合計を total に戻す。
-        static BoneWeight Keep(BoneWeight w, int[] soft, float total)
+        // 1 頂点に付けられる骨は 4 本まで（iOS の品質設定 Medium も 4 本）なので、胸の骨を、残りの room 本に収める。最も小さい重みを、同じ側の、
+        // 最も大きい胸の骨に足す。同じ側に無ければ、反対側に足す。Write の切り詰めに任せると、胸の骨の合計と左右の割合がずれて、段が残り、小さくした
+        // ときに、胸の下の中央の布が最大 3.9 mm 前へ出る。
+        static void Limit(float[] weights, float[] sides, int room)
         {
-            bool Soft(int bone) => System.Array.IndexOf(soft, bone) >= 0;
-            var sum = (Soft(w.boneIndex0) ? w.weight0 : 0f) + (Soft(w.boneIndex1) ? w.weight1 : 0f)
-                + (Soft(w.boneIndex2) ? w.weight2 : 0f) + (Soft(w.boneIndex3) ? w.weight3 : 0f);
-            // 胸の骨か、ほかの骨だけが残った点は、割り振り直せない。
-            if (sum < 1e-6f || sum > 1f - 1e-6f) return w;
-            var (inside, outside) = (total / sum, (1f - total) / (1f - sum));
-            w.weight0 *= Soft(w.boneIndex0) ? inside : outside;
-            w.weight1 *= Soft(w.boneIndex1) ? inside : outside;
-            w.weight2 *= Soft(w.boneIndex2) ? inside : outside;
-            w.weight3 *= Soft(w.boneIndex3) ? inside : outside;
-            return w;
+            while (weights.Count(w => w > 0f) > Mathf.Max(room, 1))
+            {
+                var used = Enumerable.Range(0, weights.Length).Where(b => weights[b] > 0f).OrderBy(b => weights[b]).ToArray();
+                var least = used[0];
+                var into = used.Skip(1).OrderByDescending(b => sides[b] == sides[least]).ThenByDescending(b => weights[b]).First();
+                weights[into] += weights[least];
+                weights[least] = 0f;
+            }
         }
 
         static float Sum(float[] weights, float[] sides, float side)
