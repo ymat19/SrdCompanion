@@ -344,13 +344,13 @@ namespace SrdCompanion
         // 呼びかけは別の表記で認識されることがあるので、文字の一致ではなく、検出した位置よりあとに始まる語が無いことで判断する。
         // 検出はウェイクワードの終わりより遅れることがあり、すぐ続けた短い用件（「止めて」「何時」など）の語が、検出した位置より前に
         // 始まりうるので、文字数と、ウェイクワードの後ろに文字が無いことも見る。語の時刻が無い文は、判断できないので渡す。
-        // 句読点にも時刻が付くことがあるので（SpeechPipeline.swift の piece）、文字を含まない部分の時刻は比べない。
+        // 句読点にも時刻が付くことがあるので（SpeechPipeline.swift の piece）、文字を含まない部分の時刻は比べない。語尾の「ー」「っ」だけの部分も同じ。
         bool IsWakeOnly(SrdSpeechEvent e)
         {
             if (!wakeWordMode || !ShouldListen || wokenPosition is not { } woken) return false;
             var phrase = e.text.IndexOf(wakeWord.phrase, StringComparison.Ordinal);
             var runs = ParseTurnTiming(e.text, e.runs).Runs;
-            var starts = runs.Where((run, i) => WordLength(e.text[Math.Min(run.offset, e.text.Length)..(i + 1 < runs.Count ? Math.Min(runs[i + 1].offset, e.text.Length) : e.text.Length)]) > 0)
+            var starts = runs.Where((run, i) => TailLength(e.text[Math.Min(run.offset, e.text.Length)..(i + 1 < runs.Count ? Math.Min(runs[i + 1].offset, e.text.Length) : e.text.Length)]) > 0)
                 .Select(run => run.start - woken).ToList();
             var wakeOnly = starts.Count > 0 && starts.TrueForAll(start => start < 0)
                 && (phrase < 0 ? WordLength(e.text) <= WordLength(wakeWord.phrase)
@@ -361,7 +361,7 @@ namespace SrdCompanion
             return wakeOnly;
         }
 
-        // 呼びかけの語尾を伸ばすか詰めた文字（「イメリスー」「イメリスっ」）は、用件の文字と数えない。
+        // 文字数から、呼びかけの語尾を伸ばすか詰めた文字（「イメリスー」「イメリスっ」）を除く。用件の文字と数えないため。
         static int TailLength(string text) => WordLength(text) - text.Count(c => c is 'ー' or 'っ' or 'ッ');
 
         // 用件を話し始めるまでの WakeWaitSeconds を、ここから数え直す。過ぎたら、WatchWakeWord がウェイクワードを待つ状態に戻す。
