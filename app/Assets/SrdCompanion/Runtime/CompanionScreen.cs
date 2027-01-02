@@ -705,7 +705,7 @@ namespace SrdCompanion
             else button.AddToClassList("appui--dark");
             button.Add(new Icon { iconName = icon });
             column.Add(button);
-            column.Add(new Text(label) { size = TextSize.M });
+            column.Add(new Text(label) { size = TextSize.S });
             return column;
         }
 

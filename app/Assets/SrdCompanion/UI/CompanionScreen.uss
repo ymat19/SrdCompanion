@@ -332,7 +332,7 @@
     flex-direction: row;
     align-self: stretch;
     align-items: flex-start;
-    padding: 0 var(--appui-spacing-500);
+    padding: 0 var(--appui-spacing-200);
 }
 
 /* 文字のラベル付きの丸いボタン（characterai-2 の「Mute」「End」）。大きさは characterai-2 の丸いボタンに近い sizing-800。 */
@@ -359,10 +359,13 @@
     --unity-image-tint-color: var(--appui-color-white);
 }
 
+/* いちばん長い「スピーカーオフ」も 1 行に収める（iOS の電話の通話中の画面のラベルも、どれも 1 行）。幅 320 の画面（iPhone の拡大表示）の
+   列の幅 96 に、地ごと収める。 */
 .companion-dock__action .appui-text {
+    white-space: nowrap;
     color: var(--appui-color-white);
-    padding: var(--appui-spacing-50) var(--appui-spacing-200);
-    /* 高さ（約 28px）の半分を超えないトークン（.companion-header__clock と同じ理由）。 */
+    padding: var(--appui-spacing-50);
+    /* 高さ（約 26px）の半分を超えないトークン（.companion-header__clock と同じ理由）。 */
     border-radius: var(--appui-sizing-160);
     background-color: rgba(0, 0, 0, 0.55);
     margin-top: var(--appui-spacing-100);
@@ -846,12 +849,13 @@
     margin-bottom: var(--appui-spacing-150);
 }
 
-/* 縦に 3 つ並べると、ラベルの暗い地がボタンと同じ大きさの塊に見えるので、地を外し、影だけで読めるようにする。 */
+/* 縦に 3 つ並べると、ラベルの暗い地がボタンと同じ大きさの塊に見えるので、地を外し、影だけで読めるようにする。
+   文字の大きさは、セーフエリアの無い幅 568 の画面で、「スピーカーオフ」が画面の右端に付かない値にする。 */
 .companion-compact .companion-dock__action .appui-text {
     margin-top: var(--appui-spacing-50);
     padding: 0;
     background-color: rgba(0, 0, 0, 0);
-    font-size: 12px;
+    font-size: 11px;
     text-shadow: 0 1px 4px rgba(0, 0, 0, 0.8);
 }
 
