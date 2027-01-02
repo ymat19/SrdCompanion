@@ -5007,8 +5007,11 @@ final class SrdSpeech: @unchecked Sendable {
             emit("turnInfo", "区切ったが、発話が ChatdollKit の最短に満たないので送らない。\(info)")
         case .send:
             emit("partial", "")
-            let noise = isLikelyNoise(undetected: undetected, start: spoken.start, end: spoken.end)
-            emit("turnInfo", "区切った: \(info)。物音から認識した疑い \(noise)。\(noiseNote(confidences, start: spoken.start, end: spoken.end))")
+            // 1 回だけ読む。疑いの有無と、ログに出す値が食い違わないようにする。
+            var heard: Double?
+            if let start = spoken.start, let end = spoken.end { heard = sound.maxSpeech(from: start, to: end) }
+            let noise = isLikelyNoise(undetected: undetected, speech: heard)
+            emit("turnInfo", "区切った: \(info)。物音から認識した疑い \(noise)。\(noiseNote(confidences, speech: heard, start: spoken.start, end: spoken.end))")
             emit(NativeEvent(kind: "turn", text: text, runs: runs, likelyNoise: noise))
         }
         await startPipeline(announce: false, round: round, worker: 1, first: next)
@@ -5019,22 +5022,21 @@ final class SrdSpeech: @unchecked Sendable {
     // 60 秒に別の文があり、言い直した利用者の声が VAD に届いていない場合と区別できなかったため。
     private static let noiseConfidence = 0.1 // DeviceHealth.cs の SpeechConfidence と同じ値
 
-    private func isLikelyNoise(undetected: Bool, start: Double?, end: Double?) -> Bool {
-        guard undetected, let start, let end, let speech = sound.maxSpeech(from: start, to: end) else { return false }
+    private func isLikelyNoise(undetected: Bool, speech: Double?) -> Bool {
+        guard undetected, let speech else { return false }
         return speech < Self.noiseConfidence
     }
 
     // 物音から認識した疑いがある文を、利用者の小さい声と見分けられるかを、実機のログで調べるための値。
-    private func noiseNote(_ confidences: [Double], start: Double?, end: Double?) -> String {
+    private func noiseNote(_ confidences: [Double], speech: Double?, start: Double?, end: Double?) -> String {
         let confidence = confidences.isEmpty ? "なし"
             : "平均 \(Self.seconds(confidences.reduce(0, +) / Double(confidences.count)))、最小 \(Self.seconds(confidences.min() ?? 0))（\(confidences.count) 件）"
         guard let start, let end else { return "認識の確からしさ \(confidence)" }
-        let speech = sound.maxSpeech(from: start, to: end).map { String(format: "%.3f", $0) } ?? "なし"
         vadLock.lock()
         let voices = recentFine.filter { $0.at >= start && $0.at <= end + Self.vadChunkSeconds }.map(\.voice)
         vadLock.unlock()
         let share = { (on: (SrdFineVad.Voice) -> Bool) in Self.seconds(Double(voices.filter(on).count) * Self.vadChunkSeconds) }
-        return "認識の確からしさ \(confidence)、speech の最大 \(speech)、語の区間 \(Self.seconds(end - start)) 秒のうち、しきい値を下げた VAD が反応した秒: "
+        return "認識の確からしさ \(confidence)、speech の最大 \(speech.map { String(format: "%.3f", $0) } ?? "なし")、語の区間 \(Self.seconds(end - start)) 秒のうち、しきい値を下げた VAD が反応した秒: "
             + "v6.3 の 0.4 は \(share(\.steady))、0.25 は \(share(\.maybe))、0.2 は \(share(\.faint))、v6.2.1 の 0.2 は \(share(\.hinted))（判定 \(voices.count) 回）"
     }
 
