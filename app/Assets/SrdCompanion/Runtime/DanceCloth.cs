@@ -17,7 +17,7 @@ namespace SrdCompanion
         const float Margin = 0.035f;
         // そろえてから体の外へ出すのを、くり返す回数。
         const int Rounds = 3;
-        // 胸と腰の揺れ骨の、元の向きからの角度（度）の上限。胸は、交差した腕に押されると 7〜10 cm 動いて、キャミソールが伸びる。腰は、踊る速さで
+        // 胸と腰の揺れ骨の、1 本ごとの、元の向きからの角度（度）の上限。胸は、交差した腕に押されると 7〜10 cm 動いて、キャミソールが伸びる。腰は、踊る速さで
         // 振れて、上着を突き抜ける。
         const float SoftLimit = 18f;
         // 踊る間と横になる間のほかの、胸の揺れ骨の、同じ角度（度）の上限。EverydayFrom までは変えないので、ふだんの揺れは元のままである。
@@ -57,16 +57,20 @@ namespace SrdCompanion
 
         Hem[] hems = System.Array.Empty<Hem>();
 
+        // danceSoftBones の骨（roots）と、その先の骨を含むもの（soft）。先の骨も根元と別に曲がるので、根元だけを抑えても、布は大きくずれる。
+        (Transform bone, Quaternion rest)[] roots = System.Array.Empty<(Transform, Quaternion)>();
         (Transform bone, Quaternion rest)[] soft = System.Array.Empty<(Transform, Quaternion)>();
-        // soft のうち、胸の骨。
+        // soft のうち、胸の骨と、その先の骨。
         (Transform bone, Quaternion rest)[] bust = System.Array.Empty<(Transform, Quaternion)>();
 
         // AvatarBootstrap.AvatarReady から受ける。
         public void Setup(GameObject avatar)
         {
             var settings = AvatarProfile.Parse(profile.text);
-            soft = avatar.GetComponentsInChildren<Transform>(true).Where(t => settings.danceSoftBones.Contains(t.name)).Select(t => (t, t.localRotation)).ToArray();
-            bust = soft.Where(s => settings.bust.bones.Contains(s.bone.name)).ToArray();
+            (Transform, Quaternion)[] Chain(IEnumerable<Transform> heads) => heads.SelectMany(h => h.GetComponentsInChildren<Transform>(true)).Where(t => t.childCount > 0).Select(t => (t, t.localRotation)).ToArray();
+            roots = avatar.GetComponentsInChildren<Transform>(true).Where(t => settings.danceSoftBones.Contains(t.name)).Select(t => (t, t.localRotation)).ToArray();
+            soft = Chain(roots.Select(r => r.bone));
+            bust = Chain(roots.Select(r => r.bone).Where(b => settings.bust.bones.Contains(b.name)));
             hems = new[] { FindHem(avatar, settings.jacket, true), FindHem(avatar, settings.skirt, false) }.Where(h => h != null).ToArray();
         }
 
@@ -101,10 +105,10 @@ namespace SrdCompanion
         {
             var lying = 0f;
             foreach (var (a, weight) in activity.Weights) if (a.lying) lying += weight;
-            if (lying > 0f) LimitSoft(LyingLimit, lying);
+            if (lying > 0f) LimitSoft(roots, LyingLimit, lying);
             LimitBust((1f - Mathf.Clamp01(lying)) * (1f - dance.Share));
             if (!dance.Moving) return;
-            LimitSoft(SoftLimit, dance.Share);
+            LimitSoft(soft, SoftLimit, dance.Share);
             Physics.SyncTransforms();
             foreach (var hem in hems)
             {
@@ -117,9 +121,9 @@ namespace SrdCompanion
             }
         }
 
-        void LimitSoft(float limit, float share)
+        static void LimitSoft((Transform bone, Quaternion rest)[] bones, float limit, float share)
         {
-            foreach (var (bone, rest) in soft)
+            foreach (var (bone, rest) in bones)
                 bone.localRotation = Quaternion.Slerp(bone.localRotation, Limit(rest, bone.localRotation, limit), share);
         }
 
