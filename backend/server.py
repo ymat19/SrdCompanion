@@ -142,7 +142,7 @@ logger = logging.getLogger("server")
 # Aniwaffle の realtime（要求を優先して処理する。料金は通常の生成と同じ）は、OpenAI 互換の /v1/audio/speech では指定できず、
 # /v1/tts で指定する。AIAvatarKit に Aniwaffle のクラスは無いので、任意の HTTP の API を呼ぶ create_instant_synthesizer で呼ぶ。
 # これは 2xx 以外の応答で例外を出すので、/synthesize は Aniwaffle のエラーの本文を音声として返さない（SRDCOMPANION-APP-A）。
-# 感情タグを付ける文は Waffle Mono、付けない文は Waffle Flash で合成する（2027-01-02 にオーナーが選んだ使い分け。計測は docs/backend.md の
+# 感情タグを付ける要求は Waffle Mono、付けない要求は Waffle Flash で合成する（2027-01-02 にオーナーが選んだ使い分け。計測は docs/backend.md の
 # 「Mono と Flash の使い分け」）。同じ長さの音声で、Flash は Mono の半分のクレジットを消費する。合成の速さは変わらない。
 MODEL_TAGGED = "waffle:0.1-preview"
 MODEL_UNTAGGED = "waffle:0.1-flash-preview"
