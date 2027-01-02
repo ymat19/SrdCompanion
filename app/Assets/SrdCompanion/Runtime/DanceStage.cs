@@ -27,6 +27,14 @@ namespace SrdCompanion
         const float GroundSink = 0.017f;
         // 引いた構図で、光の帯、光の筋、紙吹雪を上へ広げる倍率。
         public const float WideHeight = 1.35f;
+        // 家具の覆い（StageCover.shader）の GameObject の名前。
+        public const string CoverName = "StageCover";
+        // 描画の準備に使う、舞台の濃さ。画面の 8 bit の色では、変化が出ない。
+        const float WarmLevel = 0.001f;
+        // 起動と接続の読み込みで止まっているフレームと重ねないよう、この秒より短いフレームのあとに準備する。
+        const float WarmAfterFrame = 0.1f;
+        // 準備したあとに、止まった長さを数えるフレーム数。描画スレッドの待ちは、次のフレームより後に出ることがある。
+        const int WarmFrames = 3;
         static readonly int ColorId = Shader.PropertyToID("_Color");
         static readonly int KeptId = Shader.PropertyToID("_StageKept"), CoveredId = Shader.PropertyToID("_StageCovered"), ShadowKeptId = Shader.PropertyToID("_ShadowKept");
 
@@ -61,6 +69,10 @@ namespace SrdCompanion
         float wallDistance = 1f;
         bool wallShown = true;
         bool on;
+        // 端末の画面と ELF-MN1 のそれぞれで、描画の準備を済ませたか。
+        readonly bool[] warmed = new bool[2];
+        int warmFrame;
+        float warmLongest;
 
         // AvatarBootstrap.AvatarReady から受ける。
         public void Setup(GameObject value)
@@ -150,6 +162,37 @@ namespace SrdCompanion
             renderer.SetPropertyBlock(block);
         }
 
+        // 舞台を、見えない濃さで 1 フレームだけ描き、シェーダーと描画パイプラインを先に作らせる。初めて描くときに作ると、踊り始めに画面が止まる
+        // （ビルド 845 の iPad で 0.8 秒）。描画先の形式が違うので、端末の画面と ELF-MN1 のそれぞれで行う。
+        // 紙吹雪は含まない。PC の Unity で、このフレームに出した 1 枚が描かれなかった。
+        // Unity の GraphicsStateCollection を使わないのは、組み合わせを iPad の実機で記録したファイルが要り、ビルドする CI で作れず、実験的な API で
+        // あるためである。ShaderVariantCollection は、描画先の形式と頂点の並びを指定できない。
+        bool Warm()
+        {
+            if (warmFrame > 0)
+            {
+                if (warmFrame == WarmFrames)
+                    foreach (var cover in covers) cover.ResetBounds();
+                warmLongest = Mathf.Max(warmLongest, Time.unscaledDeltaTime);
+                if (--warmFrame == 0) Debug.Log($"[DanceStage] 舞台の描画を準備した（{(fit.OnElf ? "ELF-MN1" : "端末の画面")}、最長のフレーム {warmLongest * 1000f:F0} ms）");
+            }
+            var screen = fit.OnElf ? 1 : 0;
+            if (on || warmed[screen] || !roomChange.InBedroom || roomChange.Dark || Time.unscaledDeltaTime > WarmAfterFrame) return false;
+            // 舞台が消え終わるのと、薄くした家具が元の濃さへ戻り終わるのを待つ。戻る途中で舞台を出すと、家具が網目に替わる（CabinFade.SetStageLevel）。
+            // 表示していない部屋の家具は、途中の濃さで止まるので、待たない。
+            coveredFades ??= System.Array.ConvertAll(covered, FadeOf);
+            if (parts.activeSelf || System.Array.Exists(coveredFades, f => f != null && f.isActiveAndEnabled && f.Returning)) return false;
+            (warmed[screen], warmFrame, warmLongest) = (true, WarmFrames, 0f);
+            transform.SetPositionAndRotation(avatar.position, avatar.rotation);
+            (wallLevel, wallShown) = (1f, true);
+            parts.SetActive(true);
+            SortBeams();
+            // 家具が画面の外にあっても、覆いを描かせる。
+            foreach (var cover in covers) cover.bounds = wallRenderer.bounds;
+            daylight.WarmStage();
+            return true;
+        }
+
         void LateUpdate()
         {
             if (avatar == null) return;
@@ -168,17 +211,21 @@ namespace SrdCompanion
                     SortBeams();
                 }
             }
+            var warming = Warm();
             if (!parts.activeSelf) return;
             if (on && dance.Wide != wide) Resize(dance.Wide);
             level = Mathf.MoveTowards(level, on ? 1f : 0f, Time.deltaTime / FadeSeconds);
+            if (warming) level = WarmLevel;
             // 踊り終えてすぐにキッチンへ移ると、消える途中の光と、落ちる途中の紙吹雪が、キッチンに出る。
             if (!roomChange.InBedroom)
             {
                 level = 0f;
                 confetti.Clear();
             }
-            parts.transform.localPosition = Vector3.down * (GroundSink * level);
-            foreach (var room in rooms) (room.Sink, room.StageLevel) = (GroundSink * level, level);
+            // 準備のフレームでは下げない。0.02 mm でも、画素の境目にある水平な縁の線が、1 フレームだけ変わる。
+            var sink = warming ? 0f : GroundSink * level;
+            parts.transform.localPosition = Vector3.down * sink;
+            foreach (var room in rooms) (room.Sink, room.StageLevel) = (sink, level);
             // 後ろへ回した視点では、壁がアバターを隠す。
             // 左右の目のうち、壁に近い方で決める。ELF-MN1 用の画面では世界の寸法で左右に約 0.8 m 離れていて、真横からは、片方の目が先に壁の裏へ回る。
             var front = wall.transform.forward;

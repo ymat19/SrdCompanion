@@ -81,7 +81,7 @@ file vad/silero_vad.onnx Assets/StreamingAssets/Vad/silero_vad.onnx
 # v6.3 のタグにある、同じパスのファイル（MIT）。返答のエコーが届く間のほかで使う。
 file vad/silero_vad_v6.3.onnx Assets/StreamingAssets/Vad/silero_vad_v6.3.onnx
 # ウェイクワード「イメリス」を検出する LiveKit WakeWord のモデル。学習の手順と測定の結果は docs/wake-word.md に書く。
-file wake-word/imeris.onnx Assets/StreamingAssets/WakeWord/imeris.onnx
+file wake-word/imeris_2.onnx Assets/StreamingAssets/WakeWord/imeris_2.onnx
 # VRSuya の「VRChat AFK 3種セット」（BOOTH 4197129。素材リポジトリの booth/SOURCE.md）。調べ物の身振り（research）の作業のクリップ
 # （アバターの Action と、家具の Object）と、アバター別の配置のプレハブ（机、椅子、ノートパソコン）と、それらが参照する物（Item 64）。
 # 一覧は、プレハブと作業のクリップから GUID の参照をたどり、使わない物を外した。外したのは、表情のクリップ、VRChat のメニュー、

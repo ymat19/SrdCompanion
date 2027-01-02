@@ -321,7 +321,8 @@ namespace SrdCompanion
 
         static Bounds FootprintOf(Transform item)
         {
-            var renderers = item.GetComponentsInChildren<Renderer>();
+            // 舞台の覆いは、準備のフレームで範囲を広げる（DanceStage.Warm）ので、除く。
+            var renderers = System.Array.FindAll(item.GetComponentsInChildren<Renderer>(), r => r.name != DanceStage.CoverName);
             var bounds = renderers[0].bounds;
             foreach (var renderer in renderers) bounds.Encapsulate(renderer.bounds);
             // 寝る遷移の間はベッドが床の下から上がるので、高さは見ない。
@@ -480,6 +481,12 @@ namespace SrdCompanion
             ApplyLamp();
             if (daylight != null) daylight.intensity = (1f - level) * day * Interior.DaylightIntensity;
             LightShade();
+        }
+
+        // 昼に消えているランプの光を、見えない強さで出す（DanceStage.Warm）。光が 1 つ増えると、家具を描くシェーダーの種類も増える。次の SetLamp で戻る。
+        public void WarmLamp()
+        {
+            if (lamp != null) lamp.intensity = Mathf.Max(lamp.intensity, 0.004f);
         }
 
         void ApplyAmbient()

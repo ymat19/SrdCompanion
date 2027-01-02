@@ -1,5 +1,5 @@
 {
-  "wakeWord": { "phrase": "イメリス", "model": "imeris", "threshold": 0.75 },
+  "wakeWord": { "phrase": "イメリス", "model": "imeris_2", "threshold": 0.57 },
   "activities": [
     {
       "id": "stand",
