@@ -183,6 +183,7 @@ namespace SrdCompanion
         float captionClipStartedAt;
         string pagedText;
         float pagedWidth;
+        float pagedFontSize;
         List<string> pages = new();
 
         void Start()
@@ -685,7 +686,8 @@ namespace SrdCompanion
         const string SmallClass = "companion-small";
         const string BarClass = "companion-status--bar";
 
-        // 吹き出しと字幕の幅の上限。iPhone の横向きの字幕だけ、幅を広げて 2 行に収める。
+        // 吹き出しと字幕の幅の上限。iPhone の横向きの字幕だけ、幅を広げて 2 行に収める。幅 320 の縦向きの字幕は、欄の幅まで
+        // 広げ、長いエラーの文が、右上のタイマーに重ならない高さにする。
         static float BubbleLimit(VisualElement bubble, float width)
         {
             if (bubble.ClassListContains("companion-caption"))
@@ -693,6 +695,7 @@ namespace SrdCompanion
                 for (var e = bubble.parent; e != null; e = e.parent)
                 {
                     if (e.ClassListContains(CompactClass)) return Mathf.Min(width, CompactCaptionMaxWidth);
+                    if (e.ClassListContains(SmallClass)) return width;
                 }
             }
             return Mathf.Min(width * BubbleMaxWidthRatio, BubbleMaxWidth);
@@ -959,11 +962,12 @@ namespace SrdCompanion
             string shown;
             if (caption.Kind == CaptionKind.Avatar)
             {
-                if (pagedText != source || !Mathf.Approximately(pagedWidth, inner))
+                if (pagedText != source || !Mathf.Approximately(pagedWidth, inner) || !Mathf.Approximately(pagedFontSize, captionText.resolvedStyle.fontSize))
                 {
                     pages = SplitPages(source, inner);
                     pagedText = source;
                     pagedWidth = inner;
+                    pagedFontSize = captionText.resolvedStyle.fontSize;
                 }
                 var page = 0;
                 if (pages.Count > 1 && captionClipLength > 0f)
