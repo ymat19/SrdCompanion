@@ -73,8 +73,13 @@ namespace SrdCompanion
         bool wasIdling = true;
         // この起動で合図を送った回（id:予定の時刻）。バックエンドが保存に失敗しても、同じ回を送り続けない。
         readonly HashSet<string> sent = new();
-        // 人がいない間に過ぎて、話した回。人が来たときに、もう 1 回だけ話す。
-        readonly Queue<Telling> missed = new();
+        // 人がいない間に過ぎて、話した回。人が来たときに、もう 1 回だけ話す。戻る前にアプリを開き直しても話せるよう、PlayerPrefs に残す。
+        List<Telling> missed = new();
+        // この起動で、一覧を取得できたか。
+        bool fetchedOnce;
+        const string MissedKey = "SrdCompanion.MissedReminders";
+        // バックエンドが、話し終えた 1 回きりの登録を残す秒数（reminders.py の FIRED_KEEP_SECONDS）。過ぎると、話す内容を取得できない。
+        const long MissedKeepSeconds = 24 * 60 * 60;
         // 合図を送って、返答の声が鳴り始めるのを待っている回。
         Telling telling;
         // 合図を送った回数（キーは sent と同じ）。
@@ -90,6 +95,16 @@ namespace SrdCompanion
         void Start()
         {
             presence.Arrived += OnArrived;
+            try
+            {
+                missed = JsonConvert.DeserializeObject<List<Telling>>(PlayerPrefs.GetString(MissedKey, "[]")) ?? missed;
+            }
+            catch (JsonException e)
+            {
+                Debug.LogWarning($"[ReminderClock] 保存した再通知を読めなかった: {e.GetType().Name}");
+            }
+            // アプリを開き直してから最初に顔を追跡できたときは、Arrived が発生しないので、Absent が false なら話す。
+            arrived = missed.Count > 0;
             // AIAvatar が Awake で入れた処理は残したまま重ねる（WaitingVoice と同じ）。
             var previousRequest = dialogProcessor.OnRequestRecievedAsync;
             dialogProcessor.OnRequestRecievedAsync = (text, payloads, token) =>
@@ -177,6 +192,7 @@ namespace SrdCompanion
         void Apply(List<Reminder> fetched)
         {
             reminders = fetched;
+            fetchedOnce = true;
             Debug.Log($"[ReminderClock] 一覧を取得した（{fetched.Count} 件、期限の過ぎた分 {fetched.Count(IsDue)} 件）");
             ReminderNotifications.Reschedule(fetched, notificationTitle);
             // 許可は、1 件以上が返ったときに求める。アプリを開いた直後には求めない（Update が、キャラが話し終えたあとに求める）。
@@ -210,11 +226,20 @@ namespace SrdCompanion
                 return;
             }
             // 人が来たとき、人がいなくて話した分を、「さっきの件」としてもう 1 回だけ話す。
-            if (arrived && missed.Count > 0 && !presence.Absent)
+            // 同じ登録の新しい回の時刻が来ていたら、先にそれを話す（Tell が、古い回を消す）。
+            if (arrived && missed.Count > 0 && !presence.Absent && !reminders.Any(r => IsDue(r) && missed.Any(t => t.Reminder.Id == r.Id)))
             {
-                var again = missed.Dequeue();
+                var again = missed[0];
+                missed.RemoveAt(0);
                 if (missed.Count == 0) arrived = false;
-                Tell(again);
+                // 繰り返しの登録が一覧に無ければ、取り消されている。1 回きりの登録は、話したあと一覧に出ないので、確認できない。
+                var cancelled = fetchedOnce && !string.IsNullOrEmpty(again.Reminder.Rrule) && reminders.All(r => r.Id != again.Reminder.Id);
+                if (!cancelled && DateTimeOffset.UtcNow.ToUnixTimeSeconds() - again.Due < MissedKeepSeconds) Tell(again);
+                else
+                {
+                    if (cancelled) ReminderNotifications.RemoveDelivered(again.Reminder.Id);
+                    SaveMissed();
+                }
                 return;
             }
             if (missed.Count == 0) arrived = false;
@@ -271,10 +296,13 @@ namespace SrdCompanion
             target.Messages = screen.State.Conversation.Count;
             target.SentAt = Time.unscaledTime;
             target.Started = false;
+            // 同じ登録の予定の時刻が 2 回以上過ぎたら、最後の回だけを話す。
+            if (!target.Repeat && missed.RemoveAll(t => t.Reminder.Id == id) > 0) SaveMissed();
             if (away)
             {
                 // 人がいないので、通知センターに残し、人が来たときにもう 1 回話す。もう 1 回話すので、いまの回が鳴ったかは確認しない。
-                missed.Enqueue(new Telling { Reminder = target.Reminder, Due = target.Due, Repeat = true });
+                missed.Add(new Telling { Reminder = target.Reminder, Due = target.Due, Repeat = true });
+                SaveMissed();
                 ReminderNotifications.NotifyNow(id, notificationTitle, target.Reminder.Text);
             }
             else
@@ -285,13 +313,22 @@ namespace SrdCompanion
             Speak(target.Signal);
         }
 
+        // 合図を送った再通知は、返答の声が鳴るまで PlayerPrefs から消さない。
+        void SaveMissed()
+        {
+            PlayerPrefs.SetString(MissedKey, JsonConvert.SerializeObject(telling is { Repeat: true } ? missed.Prepend(telling) : missed));
+            PlayerPrefs.Save();
+        }
+
         // 送った合図の返答の声が鳴ったかを確認する。ChatdollKit の SpeechController.Say は、吹き出しを増やす OnSayStart を音声合成の前に呼ぶので、
         // 吹き出しが増えただけでは、鳴ったとみなさない。
         void Watch(bool idling)
         {
             if (screen.State.Conversation.Count > telling.Messages && aiAvatar.ModelController.SpeechController.AudioSource.isPlaying)
             {
+                var repeated = telling.Repeat;
                 telling = null;
+                if (repeated) SaveMissed();
                 return;
             }
             // Chat を呼んだ直後の数フレームは、DialogProcessor がまだ Idling のことがある（AvatarRoutine と同じ）。
@@ -310,11 +347,12 @@ namespace SrdCompanion
             if (count >= MaxAttempts)
             {
                 ReminderNotifications.NotifyNow(target.Reminder.Id, notificationTitle, target.Reminder.Text);
+                if (target.Repeat) SaveMissed();
             }
             else if (target.Repeat)
             {
                 // 人がいる間に、もう一度話す。
-                missed.Enqueue(target);
+                missed.Add(target);
                 arrived = true;
             }
             else

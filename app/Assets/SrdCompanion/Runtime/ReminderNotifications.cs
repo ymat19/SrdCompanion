@@ -99,6 +99,7 @@ namespace SrdCompanion
 #endif
 
         // FREQ=DAILY;BYHOUR=h;BYMINUTE=m（日本時間）を、UTC の時刻にする。それ以外の繰り返しは false。
+        // 次の回が 24 時間より先の登録は、まだ始まっていない。毎日の通知にすると開始前から出るので、false を返す。
         static bool TryDaily(ReminderClock.Reminder reminder, out DateTime utc)
         {
             utc = default;
@@ -106,7 +107,8 @@ namespace SrdCompanion
             var parts = reminder.Rrule.Split(';').Select(p => p.Split('=')).Where(p => p.Length == 2).ToDictionary(p => p[0], p => p[1]);
             if (parts.GetValueOrDefault("FREQ") != "DAILY" || parts.ContainsKey("BYDAY")) return false;
             if (!int.TryParse(parts.GetValueOrDefault("BYHOUR"), out var hour)) return false;
-            int.TryParse(parts.GetValueOrDefault("BYMINUTE"), out var minute);
+            if (!int.TryParse(parts.GetValueOrDefault("BYMINUTE"), out var minute)) return false;
+            if (reminder.Upcoming.Count == 0 || reminder.Upcoming[0] - DateTimeOffset.UtcNow.ToUnixTimeSeconds() > 24 * 60 * 60) return false;
             utc = new DateTime(2000, 1, 1, hour, minute, 0, DateTimeKind.Utc).AddHours(-9);
             return true;
         }

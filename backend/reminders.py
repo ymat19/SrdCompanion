@@ -103,6 +103,15 @@ def add(text: str, in_minutes: int | None, at: str | None, rrule: str | None, no
         return _add(text, in_minutes, at, rrule, now)
 
 
+def with_minute(rule: str, at: datetime | None) -> str:
+    """BYHOUR だけの RRULE に、BYMINUTE を足す。足さないと、dateutil は登録した時点の分で補い、「毎朝 8 時」を 7:37 に登録すると 8:37 になる。"""
+    parts = dict(p.split("=", 1) for p in rule.strip().removeprefix("RRULE:").split(";") if "=" in p)
+    if "BYHOUR" not in parts or "BYMINUTE" in parts:
+        return rule
+    minute = at.minute if at and str(at.hour) in [h.strip().lstrip("0") or "0" for h in parts["BYHOUR"].split(",")] else 0
+    return f"{rule.strip().rstrip(';')};BYMINUTE={minute}"
+
+
 def _add(text: str, in_minutes: int | None, at: str | None, rrule: str | None, now: datetime | None) -> dict:
     now = now or datetime.now(JST)
     if not text.strip():
@@ -118,12 +127,14 @@ def _add(text: str, in_minutes: int | None, at: str | None, rrule: str | None, n
         due = datetime.fromisoformat(at)
         due = due.replace(tzinfo=JST) if due.tzinfo is None else due.astimezone(JST)
         if rrule:
+            rrule = with_minute(rrule, due)
             # at が rrule に合うなら at 自身が初回。at がすでに過ぎていれば、今より後の最初の回にする。
             rule = parse_rrule(rrule, due)
             due = rule.after(due, inc=True)
             if due <= now:
                 due = rule.after(now)
     elif rrule:
+        rrule = with_minute(rrule, None)
         due = next_after(rrule, now)
     else:
         raise ValueError("in_minutes か at か rrule のどれかを指定する。")
@@ -163,7 +174,9 @@ def fired(reminder_id: str, due: int, now: datetime | None = None) -> bool:
         if item["rrule"]:
             # 何回も過ぎていても、まとめて 1 回として扱い、今より後の次の回へ進める。
             item["last_fired_at"] = due
-            item["next_at"] = int(next_after(item["rrule"], max(now, datetime.fromtimestamp(due, JST))).timestamp())
+            # RRULE に無い時、分、曜日は、起点の値で補われる。今を起点にすると、遅れて話した時刻や曜日に、次の回からずれる。
+            rule = parse_rrule(item["rrule"], datetime.fromtimestamp(item["next_at"], JST))
+            item["next_at"] = int(rule.after(max(now, datetime.fromtimestamp(due, JST))).timestamp())
             save(items)
         else:
             item["last_fired_at"] = due
