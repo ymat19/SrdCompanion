@@ -103,6 +103,8 @@ namespace SrdCompanion
         public event System.Action<AvatarProfile.Outfit> OutfitWorn;
         // 着ている服のスイッチ（OutfitToggles が、AvatarReady で自分を入れる）。
         public OutfitToggles Toggles { get; set; }
+        // 胸の大きさ（BustSize が、AvatarReady で自分を入れる）。
+        public BustSize Bust { get; set; }
 
         public CompanionState State { get; } = new();
 
@@ -1477,6 +1479,7 @@ namespace SrdCompanion
         // 服の一覧。声の一覧と同じく、Tray に RadioGroup と Radio で出す。行を押したら、その場で着せ替えて保存する。
         // 服の表示を変えるだけで音声に関わらないので、返答と聞き取りは止めない。ルームウェアを着ている間は、一覧の下に、見た目の
         // スイッチ（へそ出し、短パンおろし、メガネ。OutfitToggles）を、App UI の Toggle で出す（iOS の設定の、一覧とスイッチを並べる形）。
+        // いちばん下に、胸の大きさ（BustSize）のスライダーを出す。
         void OpenOutfits()
         {
             var list = new ScrollView(ScrollViewMode.Vertical) { horizontalScrollerVisibility = ScrollerVisibility.Hidden, verticalScrollerVisibility = ScrollerVisibility.Hidden };
@@ -1523,7 +1526,57 @@ namespace SrdCompanion
             list.Add(group);
             list.Add(switches);
             RebuildSwitches();
-            ShowInTray(list);
+            if (Bust == null)
+            {
+                ShowInTray(list);
+                return;
+            }
+            list.Add(new Divider());
+            list.Add(BustRow());
+            // スライダーの上から一覧をスクロールしたときなど、SliderFloat が ChangeEvent を送らずに値だけを変えることがあるので、閉じたときにも保存する。
+            ShowInTray(list).dismissed += (_, _) => Bust.Save();
+        }
+
+        // 名前とスライダーの行。音楽と環境音の、環境音の行（OpenAmbience。Chill with You の「環境」）と同じ、名前が左、スライダーが右のレイアウトにする。
+        // 環境音の行と違って、左にアイコンのボタンが無いので、名前の左の余白を無くし、区切り線とスイッチのある左端にそろえる。
+        VisualElement BustRow()
+        {
+            var row = new VisualElement();
+            row.AddToClassList("companion-sound");
+            row.style.minHeight = 40;
+            var name = new Text("胸の大きさ") { size = TextSize.M };
+            name.AddToClassList("companion-sound__name");
+            name.style.marginLeft = 0;
+            var slider = new SliderFloat { lowValue = Percent(Bust.Min), highValue = Percent(Bust.Max), track = TrackDisplayType.On };
+            slider.AddToClassList("companion-sound__slider");
+            // 元の大きさ（100%）にちょうど戻せるよう、値を刻む。倍率のまま刻むと、float の誤差で、SliderFloat が最後の刻みを落とす。
+            (slider.step, slider.restrictedValues) = (5f, RestrictedValuesPolicy.Step);
+            // いまの値は、いつも行の右端に出す（ChatGPT の設定の行、Amazon Music の再生位置と同じ）。つまみの吹き出しだけでは、指を離すと値が消え、
+            // 元の 100% に戻したかが分からない。
+            var value = new Text { size = TextSize.M };
+            // 幅は、2 桁と 3 桁で文字の幅が変わっても、操作中にスライダーが伸び縮みしない値にする。companion-setting__value は、右に Stepper が
+            // 続く行のもので、右の余白が付き、値が行の右端からずれるので使わない。
+            (value.style.minWidth, value.style.unityTextAlign, value.style.flexShrink) = (56, TextAnchor.MiddleRight, 0);
+            void Show() => value.text = $"{Percent(Bust.Value):F0}%";
+            Show();
+            slider.SetValueWithoutNotify(Percent(Bust.Value));
+            slider.RegisterValueChangingCallback(e =>
+            {
+                Bust.Set(e.newValue / 100f);
+                Show();
+            });
+            slider.RegisterValueChangedCallback(e =>
+            {
+                Bust.Set(e.newValue / 100f);
+                Show();
+                Bust.Save();
+            });
+            row.Add(name);
+            row.Add(slider);
+            row.Add(value);
+            return row;
+
+            static float Percent(float size) => Mathf.Round(size * 100f);
         }
 
         // 音楽と環境音。上に、Spirit City の画面の下のプレーヤー（曲名と作者、前へ、再生と一時停止、次へ、音量）、下に、Chill with You の

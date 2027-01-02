@@ -326,10 +326,11 @@
     background-color: rgba(0, 0, 0, 0.55);
 }
 
-/* 1 つ選ぶ一覧（聞き取り方、声、服装、踊る間の構図）の行と、服装の一覧に並ぶスイッチの名前の文字。
+/* 1 つ選ぶ一覧（聞き取り方、声、服装、踊る間の構図）の行と、服装の一覧に並ぶスイッチの名前と、胸の大きさの名前と値の文字。
    App UI の Radio は、size を変えても文字の大きさが変わらず、14px のままになる（Radio.uss に font-size が無い）。iPhone の設定の行と同じ大きさに近い、App UI の本文のトークンを当てる。 */
 .companion-choices .appui-radio__label,
-.companion-choices .appui-toggle__label {
+.companion-choices .appui-toggle__label,
+.companion-choices .companion-sound > .appui-text {
     font-size: var(--appui-font-sizes-body-xl);
 }
 

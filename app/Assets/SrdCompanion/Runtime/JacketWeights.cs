@@ -130,7 +130,7 @@ namespace SrdCompanion
             }
         }
 
-        static int[][] Neighbors(int[] triangles, int[] point, int count)
+        internal static int[][] Neighbors(int[] triangles, int[] point, int count)
         {
             var neighbors = Enumerable.Range(0, count).Select(_ => new HashSet<int>()).ToArray();
             for (var i = 0; i < triangles.Length; i++)
@@ -143,7 +143,7 @@ namespace SrdCompanion
             return neighbors.Select(n => n.ToArray()).ToArray();
         }
 
-        static float[] Read(BoneWeight w, int bones)
+        internal static float[] Read(BoneWeight w, int bones)
         {
             var weights = new float[bones];
             weights[w.boneIndex0] += w.weight0;
@@ -184,6 +184,6 @@ namespace SrdCompanion
             return sum;
         }
 
-        static float Ramp(float from, float to, float value) => Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(from, to, value));
+        internal static float Ramp(float from, float to, float value) => Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(from, to, value));
     }
 }

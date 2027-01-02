@@ -33,6 +33,10 @@ namespace SrdCompanion
         int[] releasingAdditive;
         int[] releasingBase;
 
+        // 見る人の位置。ELF-MN1 につないでいる間は見る人の目、つながっていないときは画面のカメラ。アバターの見る先と違って、利用者が視点を
+        // 回したあとの位置である。
+        public Vector3 Viewpoint { get; private set; }
+
         void Awake()
         {
             target = new GameObject("LookAtTarget").transform;
@@ -52,13 +56,14 @@ namespace SrdCompanion
             if (srdManager.IsConnectionActive)
             {
                 srdCameras ??= new SRDCameras(srdManager);
-                target.position = fit.NeutralViewpoint(srdCameras.WatcherCameraObject.transform.position);
+                Viewpoint = srdCameras.WatcherCameraObject.transform.position;
             }
             else
             {
                 srdCameras = null;
-                target.position = fit.NeutralViewpoint(screenCamera.transform.position);
+                Viewpoint = screenCamera.transform.position;
             }
+            target.position = fit.NeutralViewpoint(Viewpoint);
         }
 
         public void Setup(GameObject avatar)
