@@ -275,7 +275,7 @@
 ,
     {
       "id": "read_swing",
-      "bustLimit": -1,
+      "clearElbows": true,
       "posture": "sit_bed",
       "loop": "Assets/3DHacoya/ReadingBookMotion/Motion/Motion004.anim",
       "loopFacial": "Assets/3DHacoya/ReadingBookMotion/Motion/Face_Reading.anim",
@@ -355,7 +355,7 @@
 ,
     {
       "id": "read_knees",
-      "bustLimit": -1,
+      "clearElbows": true,
       "loop": "Assets/3DHacoya/ReadingBookMotion/Motion/Motion006.anim",
       "loopFacial": "Assets/3DHacoya/ReadingBookMotion/Motion/Face_Reading.anim",
       "prefab": "Assets/3DHacoya/ReadingBookMotion/Book_Red.prefab",

@@ -138,9 +138,12 @@ namespace SrdCompanion
             public string loopFace;
             // true なら、横になる動き。SceneBuilder が、Loop の範囲を頭の側の端から膝までにする（脚の先は窓の横へ出る）。
             public bool lying;
-            // 胸の揺れ骨の、元の向きからの角度（度）の上限。0 なら DanceCloth の EverydayLimit。負の値なら抑えない。
-            // read_knees は、30 度でも 40 度でも、胸の布が右肘に食い込む。read_swing は、抑える前と比べていない。
+            // 胸の揺れ骨の、元の向きからの角度（度）の上限。0 なら DanceCloth の EverydayLimit。肘を外へ出さない（clearElbows が false の）読書では、
+            // EverydayLimit だと、布が腕をよけきれず、前腕が布に入る。
             public float bustLimit;
+            // true なら、この動きの間、手の位置と向きを変えずに、体に入った肘と前腕を外へ出す（DanceArms）。read_sit、read_cross、read_seiza で
+            // 使わないのは、右腕を胸の前に回したときに、外へ出した上腕が、ルームウェアの右の肩紐に重なり、紐が途切れて見えるためである。
+            public bool clearElbows;
             // Loop の間の倍率を求める枠（SrdViewSpaceFit.Solve の widthFraming と topLimit）。0 のままなら、SrdViewSpaceFit の既定の枠。
             public Framing framing;
             // true なら、Loop の間、顔と手ではなく、体と服の左右の端を中央に置く（SrdViewSpaceFit.SolvePosture）。
@@ -493,7 +496,7 @@ namespace SrdCompanion
         public string sleepMark = "";
 
         // ほかの物（髪、腕、頭、家具など）から落ちる影を受けないノード（glTF のノード名）。MToon は、受けた影を明るい側と影の色の境目にもう一度かけるので、柔らかい影でも、
-        // 肌に硬い線が出る。_ReceiveShadowRate を 0 にしても影は 1 回かかり、線が残る。ルームウェアとメイド服は半透明の順番で描くので、はじめから影を受けていない。
+        // 肌と服に硬い線が出る。_ReceiveShadowRate を 0 にしても影は 1 回かかり、線が残る。ルームウェアとメイド服は半透明の順番で描くので、はじめから影を受けていない。
         // 面の向きで付く陰は、そのまま残る。
         public string[] unshadowedNodes = Array.Empty<string>();
 
@@ -528,7 +531,7 @@ namespace SrdCompanion
             public float max = 1f;
             // 両端の値の理由。読む人のためだけの欄で、コードは使わない。
             public string reason;
-            // 肌のメッシュと、小さくするときに胸の骨の重みを肌に合わせ（BustWeights）、着ている間は下の肌を引っ込める（BustSkin）服。clothMorph は、その服を着ている間 100 にするブレンドシェイプ。
+            // 肌のメッシュと、小さくするときに胸の骨の重みを肌に合わせ（BustWeights）、着ている間は下の肌を引っ込め（BustSkin）、布に隠れた紐の端を内側へ動かす（BustStraps）服。clothMorph は、その服を着ている間 100 にするブレンドシェイプ。
             public string body;
             public string[] cloths = Array.Empty<string>();
             public string clothMorph;
