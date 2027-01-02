@@ -351,6 +351,11 @@ final class SrdSpeech: @unchecked Sendable {
     private var retained: [(buffer: AVAudioPCMBuffer, startFrame: Int64)] = []
     // pending の先頭に置いた、retained から渡し直す分の件数。startPipeline が、ためた分と分けてログに出す。
     private var headCount = 0
+    // メモリ不足の通知のうち、まだログに出していない件数と、破棄した音声の秒数（handleMemoryWarning）。
+    @MainActor private var memoryWarnings = 0
+    @MainActor private var memoryWarningDroppedSeconds: Double = 0
+    @MainActor private var memoryWarningReporting = false
+    private static let memoryWarningReportSeconds: Double = 60
     // いまの発話の、本文用の module の resultsFinalizationTime（全体の時間軸の秒）。
     private var bodyFinalizedThrough: Double?
     // いまの発話で、語が出る前に resultsFinalizationTime で retained を破棄した位置（秒）。発話ごとに最初の 1 回と、区切りの
@@ -2614,6 +2619,43 @@ final class SrdSpeech: @unchecked Sendable {
         emit(NativeEvent(kind: "engine", text: "\(problem)（\(reason)）", engineRunning: false))
     }
 
+    // retained は、無音の間は trimRetained が vadMaxSpeechSeconds までに抑える。発話の途中は抑えないので、iOS がメモリ不足を
+    // 知らせたとき（UIApplication.didReceiveMemoryWarningNotification）に、vadMaxSpeechSeconds より古い分を破棄する。全部を破棄しないのは、
+    // 20 秒分は約 0.64 MB で、破棄してもメモリはほとんど減らず、次の区切りで渡し直す発話の冒頭だけが欠けるためである。通知は、毎フレーム
+    // 続くことがある（ビルド 825 で、約 2 分に 1,740 件）。retained は、マイクのスレッド（feed）と区切りの Task（finishTurn、startPipeline）
+    // からも触るが、どれも lock の中だけで触るので、ここでも lock を取る。pending（解析器が無い間にためた音声）は破棄しない。
+    @MainActor private func handleMemoryWarning() {
+        lock.lock()
+        let before = retainedSeconds
+        let frame = timeline.frame(timeline.position - Double(Self.vadMaxSpeechSeconds))
+        retained.removeFirst(retained.prefix(while: { $0.startFrame + Int64($0.buffer.frameLength) <= frame }).count)
+        let dropped = before - retainedSeconds
+        lock.unlock()
+        memoryWarnings += 1
+        memoryWarningDroppedSeconds += dropped
+        guard !memoryWarningReporting else { return }
+        memoryWarningReporting = true
+        reportMemoryWarnings()
+        // 1 件目はすぐにログに出し、続く通知は memoryWarningReportSeconds ごとに件数をまとめて 1 行にする。
+        Task { @MainActor [weak self] in
+            while true {
+                try? await Task.sleep(for: .seconds(Self.memoryWarningReportSeconds))
+                guard let self else { return }
+                guard memoryWarnings > 0 else {
+                    memoryWarningReporting = false
+                    return
+                }
+                reportMemoryWarnings()
+            }
+        }
+    }
+
+    @MainActor private func reportMemoryWarnings() {
+        emit("app", "メモリ不足の通知 \(memoryWarnings) 件。\(Self.deviceState())。保持していた音声のうち、\(Self.seconds(Double(Self.vadMaxSpeechSeconds))) 秒より古い \(Self.seconds(memoryWarningDroppedSeconds)) 秒を破棄した")
+        memoryWarnings = 0
+        memoryWarningDroppedSeconds = 0
+    }
+
     // 通知はログに出し、付け直しの規則（restartEngineIfStopped）を次の確認を待たずに呼ぶだけにする。
     private func observe(_ session: AVAudioSession) {
         let center = NotificationCenter.default
@@ -2691,17 +2733,9 @@ final class SrdSpeech: @unchecked Sendable {
             // Item 58: 前面に戻ったときの Ambient が、どの時点で起きたかを読むため、セッションの状態も出す。
             emit("app", "バックグラウンドに回った: \(Self.describe(session))")
         }
-        // retained は、無音の間は trimRetained が vadMaxSpeechSeconds までに抑える。発話の途中は抑えないので、iOS がメモリ不足を
-        // 知らせたとき（UIApplication.didReceiveMemoryWarningNotification）にも破棄する。retained は、
-        // マイクのスレッド（feed）と区切りの Task（finishTurn、startPipeline）からも触るが、どれも lock の中だけで触るので、
-        // ここでも lock を取ってから破棄する。pending（解析器が無い間にためた音声）は破棄しない。
         center.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main) { [weak self] _ in
             guard let self else { return }
-            lock.lock()
-            let seconds = retainedSeconds
-            retained = []
-            lock.unlock()
-            emit("app", "メモリ不足の通知で、保持していた音声 \(Self.seconds(seconds)) 秒を破棄した（次の区切りで、後半の冒頭を渡し直せない場合がある）")
+            MainActor.assumeIsolated { self.handleMemoryWarning() }
         }
         center.addObserver(forName: AVAudioSession.interruptionNotification, object: session, queue: .main) { [weak self] note in
             guard let self else { return }
