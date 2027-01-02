@@ -7,12 +7,13 @@ using Debug = UnityEngine.Debug;
 namespace SrdCompanion
 {
     // 胸の大きさを変えている間、胸の揺れ骨が大きく曲がったときだけ、ルームウェアのインナーに隠れた、胸とその周りの肌を、内側へ引っ込める。引っ込めないと、肌が布の前に出る
-    // （listen の身振りの 0.8 倍と、踊る間の 1.15 倍で出た）。いつも引っ込めないのと、上体の上側から見ている間は引っ込めないのは、上から見下ろしたときに、胸元の
+    // （listen の身振りの 0.8 倍と、踊る間の 1.15 倍で出た）。いつも引っ込めないのと、上体の上側から見ている間は胸の間を引っ込めないのは、上から見下ろしたときに、胸元の
     // 布と肌の間が開いて見えるため。服に隠れる肌を引っ込めるブレンドシェイプは、VRChat 用のアバターで使われる方法だが、
     // IMERIS_outfits.vrm の Imeris_body には、胸のものが無い。Unity と UniVRM にも、作る機能は無い。
     sealed class BustSkin
     {
-        const string Shape = "SrdCompanion.BustSkin";
+        // 胸の前側などと、胸の間（左右の胸の向かい合う面と、そのあいだ）を、別に引っ込める。
+        const string OuterShape = "SrdCompanion.BustSkin.Outer", CleftShape = "SrdCompanion.BustSkin.Cleft";
         // 引っ込める深さ（m）。0.02 では、listen の身振りの 0.9 倍で、胸の間の肌が残る。
         const float Depth = 0.03f;
         // 服から出ている肌から、この距離（m）をかけて深くする。0.045 では、上から見下ろしたときに、胸元の布と肌の間が大きく開く。
@@ -22,14 +23,15 @@ namespace SrdCompanion
         // 肌が布に隠れているかを調べる距離（m）。Skin は法線の向き、Front は正面の向き。胸の間では、布が肌から離れて張るので、
         // 前を向いた肌は、正面の向きにも調べる。背中の肌を正面の向きに調べると、体を突き抜けて胸の布に当たる。
         const float Inside = 0.003f, Skin = 0.025f, Front = 0.12f;
+        // 胸の間とみなす範囲。中央の側を向く度合い（法線の左右の成分）と、中央からの幅（m）。
+        const float FacingFrom = 0.2f, FacingTo = 0.6f, MiddleFrom = 0.005f, MiddleTo = 0.02f;
         // この倍率だけ 1 から離れたときに、引っ込め終える。1 では、いままでの見た目を変えない。
         const float FullAt = 0.05f;
         // 引っ込め始める曲がりと、引っ込め終える曲がり（度）。片方の胸の揺れ骨の、起動したときの向きからの角度を、根元から先まで足した値。立ち姿では
         // 数度、listen の身振りでは約 60 度、踊りで肌が出た場面では 36〜57 度である。
         const float SwingFrom = 10f, SwingTo = 30f;
-
-        // 見る人が、胸から見て、上体の上側にこの角度（度）だけ回ったら、引っ込めるのをやめ始め、やめ終える。アプリの視点は、70 度まで見下ろせる。
-        // 上から見ると、布の前に出る肌は、胸の上側に隠れて見えない。
+        // 見る人が、胸から見て、上体の上側にこの角度（度）だけ回ったら、胸の間を引っ込めるのをやめ始め、やめ終える。アプリの視点は、70 度まで
+        // 見下ろせる。引っ込めたまま上から見ると、胸の間が開いて、へそや服の裏側が見える。前側は、上から見ても肌が布の前に出るので、引っ込めたままにする。
         const float AboveFrom = 20f, AboveTo = 35f;
 
         readonly GameObject avatar;
@@ -39,8 +41,8 @@ namespace SrdCompanion
         readonly (Transform bone, Quaternion rest)[][] sides;
         SkinnedMeshRenderer body;
         SkinnedMeshRenderer[] cloths;
-        int shape = -1;
-        float amount, applied;
+        int outer = -1, cleft = -1;
+        float amount, outerWeight, cleftWeight;
 
         public BustSkin(GameObject avatar, AvatarProfile.Bust bust, AvatarLookAt lookAt)
         {
@@ -61,13 +63,20 @@ namespace SrdCompanion
         // 着替えは、服のメッシュの表示を切り替えるだけなので、インナーが見えているかも、毎フレーム調べる。
         public void Update()
         {
-            if (shape < 0) return;
+            if (outer < 0) return;
             var worn = false;
             foreach (var cloth in cloths) worn |= cloth.enabled && cloth.gameObject.activeInHierarchy;
-            var next = worn && amount > 0f ? Mathf.Round(amount * JacketWeights.Ramp(SwingFrom, SwingTo, Swing()) * (1f - JacketWeights.Ramp(AboveFrom, AboveTo, Above()))) : 0f;
-            if (next == applied) return;
-            applied = next;
-            body.SetBlendShapeWeight(shape, next);
+            var next = worn && amount > 0f ? amount * JacketWeights.Ramp(SwingFrom, SwingTo, Swing()) : 0f;
+            Write(outer, next, ref outerWeight);
+            Write(cleft, next > 0f ? next * (1f - JacketWeights.Ramp(AboveFrom, AboveTo, Above())) : 0f, ref cleftWeight);
+        }
+
+        void Write(int shape, float weight, ref float written)
+        {
+            weight = Mathf.Round(weight);
+            if (weight == written) return;
+            written = weight;
+            body.SetBlendShapeWeight(shape, weight);
         }
 
         // 胸の中央から見た、見る人の仰角（度）。上は、胸の揺れ骨の親（上体の骨）の上の向き。横になっている間は、真上から見ても、上体の正面になる。
@@ -104,26 +113,27 @@ namespace SrdCompanion
                 return;
             }
             var mesh = body.sharedMesh;
-            shape = mesh.GetBlendShapeIndex(Shape);
-            if (shape < 0)
+            if (mesh.GetBlendShapeIndex(OuterShape) < 0)
             {
                 // メッシュを付け直して、足したブレンドシェイプを SkinnedMeshRenderer に反映する。表情の値は、付け直したあとに戻す。
                 var weights = Enumerable.Range(0, mesh.blendShapeCount).Select(body.GetBlendShapeWeight).ToArray();
                 // へそ出しと、肩紐のずれのブレンドシェイプは、布を動かして肌を出す。どれを当てても布に隠れる肌だけを引っ込める。
                 var cloth = cloths[0].sharedMesh;
                 var worn = Enumerable.Range(0, cloth.blendShapeCount).Select(i => new Cloth(cloth, morph, i)).ToArray();
-                mesh.AddBlendShapeFrame(Shape, 100f, Deltas(mesh, worn), null, null);
+                var (front, middle) = Deltas(mesh, worn);
+                mesh.AddBlendShapeFrame(OuterShape, 100f, front, null, null);
+                mesh.AddBlendShapeFrame(CleftShape, 100f, middle, null, null);
                 body.sharedMesh = mesh;
                 for (var i = 0; i < weights.Length; i++) body.SetBlendShapeWeight(i, weights[i]);
-                shape = mesh.GetBlendShapeIndex(Shape);
             }
+            (outer, cleft) = (mesh.GetBlendShapeIndex(OuterShape), mesh.GetBlendShapeIndex(CleftShape));
             Debug.Log($"[BustSkin] インナーに隠れた肌を引っ込める形を求めた（{watch.ElapsedMilliseconds} ms）");
         }
 
-        static Vector3[] Deltas(Mesh mesh, Cloth[] worn)
+        static (Vector3[] outer, Vector3[] cleft) Deltas(Mesh mesh, Cloth[] worn)
         {
             var (vertices, normals) = (mesh.vertices, mesh.normals);
-            var deltas = new Vector3[vertices.Length];
+            var (outer, cleft) = (new Vector3[vertices.Length], new Vector3[vertices.Length]);
             var covered = new List<int>();
             var open = new List<Vector3>();
             for (var i = 0; i < vertices.Length; i++)
@@ -141,9 +151,12 @@ namespace SrdCompanion
                 var share = JacketWeights.Ramp(0f, Fade, Mathf.Sqrt(nearest)) * JacketWeights.Ramp(Bottom, Bottom + Blend, v.y)
                     * (1f - JacketWeights.Ramp(Top - Blend, Top, v.y))
                     * (1f - JacketWeights.Ramp(SideFrom, SideTo, Mathf.Abs(v.x)));
-                deltas[i] = normals[i] * (-Depth * share);
+                var between = Mathf.Max(JacketWeights.Ramp(FacingFrom, FacingTo, -Mathf.Sign(v.x) * normals[i].x),
+                    1f - JacketWeights.Ramp(MiddleFrom, MiddleTo, Mathf.Abs(v.x)));
+                outer[i] = normals[i] * (-Depth * share * (1f - between));
+                cleft[i] = normals[i] * (-Depth * share * between);
             }
-            return deltas;
+            return (outer, cleft);
         }
 
         // インナーの面。正面から見た升目（1 辺 Cell）ごとに分けておき、線分の通る升目の面だけを調べる。
