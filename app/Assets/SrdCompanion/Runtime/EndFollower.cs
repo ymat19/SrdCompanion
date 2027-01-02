@@ -14,6 +14,8 @@ namespace SrdCompanion
         bool following = true;
         // 指が触れている間は、following が true でも動かさない。読み返すために動かしている途中で、増えた会話に引き戻される。
         bool touching;
+        // 指を置いたときのスクロール位置。動かさずに離したら、触れている間に会話が増えていても、追従を続ける。
+        float pressedAt;
         IVisualElementScheduledItem watch;
 
         public EndFollower(ScrollView list)
@@ -23,10 +25,14 @@ namespace SrdCompanion
             // 内容が伸びたときにも呼ばれ、追従中なのに false になるため。
             list.contentContainer.RegisterCallback<GeometryChangedEvent>(_ => Follow());
             list.contentViewport.RegisterCallback<GeometryChangedEvent>(_ => Follow());
-            list.RegisterCallback<PointerDownEvent>(_ => touching = true, TrickleDown.TrickleDown);
+            list.RegisterCallback<PointerDownEvent>(_ => (touching, pressedAt) = (true, list.verticalScroller.value), TrickleDown.TrickleDown);
             list.RegisterCallback<PointerUpEvent>(_ => WatchScroll(), TrickleDown.TrickleDown);
             list.RegisterCallback<PointerCancelEvent>(_ => WatchScroll(), TrickleDown.TrickleDown);
-            list.RegisterCallback<WheelEvent>(_ => WatchScroll(), TrickleDown.TrickleDown);
+            list.RegisterCallback<WheelEvent>(_ =>
+            {
+                pressedAt = float.NaN;
+                WatchScroll();
+            }, TrickleDown.TrickleDown);
         }
 
         // 一覧を出し直したとき。隠れている間は、吹き出しの位置で最下部を見ているかを判断できない。
@@ -53,8 +59,9 @@ namespace SrdCompanion
             var still = 0;
             watch = list.schedule.Execute(() =>
             {
-                following = IsAtEnd();
                 var value = list.verticalScroller.value;
+                if (Mathf.Approximately(value, pressedAt)) Follow();
+                else following = IsAtEnd();
                 still = Mathf.Approximately(value, last) ? still + 1 : 0;
                 last = value;
             }).Every(50).Until(() => still >= 3);
