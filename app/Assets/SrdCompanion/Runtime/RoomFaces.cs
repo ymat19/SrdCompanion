@@ -483,6 +483,9 @@ namespace SrdCompanion
             LightShade();
         }
 
+        // 昼に消えているランプの光を、見えない強さで出す（DanceStage.Warm）。光が 1 つ増えると、家具を描くシェーダーの種類も増える。次の SetLamp で戻る。
+        public void WarmLamp() => lamp.intensity = Mathf.Max(lamp.intensity, 0.004f);
+
         void ApplyAmbient()
         {
             var wallAmbient = new SphericalHarmonicsL2();
