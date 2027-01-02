@@ -122,6 +122,10 @@ namespace SrdCompanion
             // Loop のクリップの曲線のパスは、このノード（splitProp の木の中）をアバターのルートとして書かれている。空なら splitProp の直下。
             // 本のプレハブ（Book_Red）は、本の FBX（Armature と Book のメッシュ）を Book_AdjustPosition/Book に置いている。
             public string splitRoot;
+            // 0 より大きければ、PropReveal が、splitProp の木を、アクティビティへ移る遷移が終わってからこの秒数で大きさを 0 から広げて出し、
+            // Outro に入るとこの秒数で縮めて隠す。同じ splitProp のアクティビティどうしの遷移では、出したままにする。Loop から Outro への遷移
+            // （loopToOutro）より短くする。0 なら、始めの遷移と同時に出し、終わりの遷移のあとに隠す。
+            public float propGrowSec;
             // 家具のクリップ（introObject など）の、from のノードの m_IsActive の曲線だけを、to のノードの曲線に付け替えた複製を使う
             // （食べるお菓子が、VRSuya の飲むモードの缶の表示の時刻を使う）。
             public PropRename[] objectRenames = Array.Empty<PropRename>();

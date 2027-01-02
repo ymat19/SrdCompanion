@@ -221,6 +221,7 @@ namespace SrdCompanion.Editor
                         AddSeatCollider(prop);
                     }
                     if (withProp.introScales) ApplyIntroScales(prop, root, withProp);
+                    if (withProp.propGrowSec > 0f) Set(prop.AddComponent<PropReveal>(), ("activity", activity), ("prop", withProp.splitProp), ("seconds", withProp.propGrowSec));
                 }
             }
             Set(bootstrap, ("props", props.ToArray()));
