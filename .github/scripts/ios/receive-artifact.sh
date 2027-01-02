@@ -20,8 +20,8 @@ gh_try() {
   if gh "$@" > "$out" 2> "$err"; then rm -f "$err"; return 0; fi
   local line
   line=$(head -n 1 "$err" | tr -d '\r')
-  # 判定は、gh が出す「HTTP 5xx」「HTTP 429」と、接続の失敗の文言で行う。
-  if grep -Eqi 'HTTP (5[0-9]{2}|429)|server is currently available|connection|timed out|timeout|EOF|TLS|no such host|could not resolve' "$err"; then
+  # 判定は、gh が出す「HTTP 5xx」「HTTP 429」と、接続の失敗の文言で行う。呼び出し側が also_retry に書いた番号も、一時的なエラーとして数える。
+  if grep -Eqi "HTTP (5[0-9]{2}|429${also_retry:+|$also_retry})|server is currently available|connection|timed out|timeout|EOF|TLS|no such host|could not resolve" "$err"; then
     log "gh $1 が一時的なエラー: ${line}"
     rm -f "$err"; return 2
   fi
@@ -78,7 +78,8 @@ while :; do
 done
 log "成果物が見つかった（id ${id}、$polls 回目の確認）。ダウンロードを始める"
 zip="$RUNNER_TEMP/$artifact.zip"
-gh_retry "$zip" api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" &
+# 一覧に出た直後の成果物は、ダウンロードの要求に 404 が返ることがある（run 53268797188。一覧に出た 1 秒以内）。ここだけ 404 もやり直す。
+also_retry=404 gh_retry "$zip" api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" &
 download=$!
 # ダウンロードの間、10 秒ごとにファイルのサイズを出す。サイズが進まなければ、ダウンロードの途中で止まっている。
 # stat は macOS（BSD）と Linux（GNU）で書式が違うので、wc で読む。
