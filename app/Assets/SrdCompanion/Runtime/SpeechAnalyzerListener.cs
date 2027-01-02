@@ -259,6 +259,8 @@ namespace SrdCompanion
         public event Action WaitingForWakeWordChanged;
         // 呼びかけだけの発話を AIAvatar に渡さず、用件を待ち始めた。その発話の NativeEventReceived のあとに呼ぶ。
         public event Action RequestAwaited;
+        // 返答を待つ間の、物音から認識した疑いのある短い文を、AIAvatar に渡さず破棄した。その文の NativeEventReceived のあとに呼ぶ。
+        public event Action NoiseTurnDropped;
 
         // CompanionScreen の「聞き取り方」から呼ぶ。
         public void SetWakeWordMode(bool value)
@@ -1149,6 +1151,7 @@ namespace SrdCompanion
             if (likelyNoise && !WakeWordMode && WordLength(text) < BargeInMinTextLength && aiAvatar.DialogProcessor.Status != DialogProcessor.DialogStatus.Idling)
             {
                 Debug.Log($"[SpeechAnalyzerListener] turn の判定: 返答を待つ間の、物音から認識した疑いのある短い文なので破棄した。turn {text.Length} 文字 [位置 {latestPosition:F2} 秒]");
+                NoiseTurnDropped?.Invoke();
                 return false;
             }
             if (!near || string.IsNullOrEmpty(text)) return true;

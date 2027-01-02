@@ -226,18 +226,20 @@ namespace SrdCompanion
                 },
             };
             listener.NativeEventReceived += OnNativeEvent;
-            listener.RequestAwaited += OnRequestAwaited;
+            listener.RequestAwaited += OnTurnKept;
+            listener.NoiseTurnDropped += OnTurnKept;
         }
 
         void OnDestroy()
         {
             if (listener == null) return;
             listener.NativeEventReceived -= OnNativeEvent;
-            listener.RequestAwaited -= OnRequestAwaited;
+            listener.RequestAwaited -= OnTurnKept;
+            listener.NoiseTurnDropped -= OnTurnKept;
         }
 
-        // 呼びかけだけの発話は、AIAvatar に渡さないのが正常な動作なので、OnNativeEvent が数えた分を戻す。
-        void OnRequestAwaited() => undelivered = Mathf.Max(0, undelivered - 1);
+        // 呼びかけだけの発話と、返答を待つ間の物音の文は、AIAvatar に渡さないのが正常な動作なので、OnNativeEvent が数えた分を戻す。
+        void OnTurnKept() => undelivered = Mathf.Max(0, undelivered - 1);
 
         void OnNativeEvent(SrdSpeechEvent e)
         {
