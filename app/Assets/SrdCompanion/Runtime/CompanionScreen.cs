@@ -81,6 +81,8 @@ namespace SrdCompanion
         {
             public string id;
             public string name;
+            // 声の特徴。Aniwaffle の声の一覧（https://aniwaffle.com/ja/voices）の説明から、声についての部分を抜き出したもの。
+            public string description;
             public string sample;
         }
 
@@ -113,7 +115,7 @@ namespace SrdCompanion
         Text subtitle;
         // ポモドーロの間だけ、右上に出す（Item 82）。円の進捗、何回目か、フェーズ、残り時間。
         VisualElement pomodoroWidget;
-        // 右上の欄。上に時刻（ポモドーロの間でなくても出す）、その下にポモドーロの表示。
+        // 左上の時刻。ポモドーロの間でなくても出す。
         Text clock;
         string clockShown;
         CircularProgress pomodoroRing;
@@ -390,7 +392,7 @@ namespace SrdCompanion
             if (PlayerPrefs.GetString(OutfitDefaultPrefsKey, "") != profile.defaultOutfit) saved = "";
             var chosen = outfits.FirstOrDefault(o => o.id == saved) ?? outfits.FirstOrDefault(o => o.id == profile.defaultOutfit) ?? outfits[0];
             Wear(chosen);
-            Debug.Log($"[Outfit] 着ている服: {chosen.id}（{chosen.label}）{(saved == chosen.id ? "" : "。保存が無いか選べないので既定")}。選べる服 {outfits.Length} 着");
+            Debug.Log($"[Outfit] 着ている服: {chosen.id}（{chosen.label}{chosen.note}）{(saved == chosen.id ? "" : "。保存が無いか選べないので既定")}。選べる服 {outfits.Length} 着");
         }
 
         void Wear(AvatarProfile.Outfit chosen)
@@ -512,13 +514,14 @@ namespace SrdCompanion
             header.Add(actions);
             // ポモドーロの表示。Chill with You と同じ、右上の円形のタイマー（円の進捗、「1/2」、「Working」、「00:05:58」）。「その他」の下に置く。
             // 会話の一覧を出す接続中の端末の画面にも出す。ELF-MN1 の中の時計とタイマーは、ElfInfo が出す。色は App UI のテーマの色のまま。
-            // 右上の欄（「その他」の下）。時刻を上に、ポモドーロの表示をその下に置く（Chill with You の左上の日付と時刻、Spirit City の右下の
-            // 時刻に倣い、状態の表示とまとめる）。
+            // 時刻は左上、ポモドーロの残り時間は右上に分けて置く（Chill with You の、左上の時刻と右上の円形のタイマー。ELF-MN1 の中の時計
+            // （ElfInfo）と、iPhone のステータスバーの時刻も左上）。右上の欄に縦に並べると、下地の形を直しても、同じ白い数字が 2 つ続き、
+            // 違いが「集中」の文字だけになった。
+            clock = new Text { size = TextSize.L };
+            clock.AddToClassList("companion-header__clock");
+            header.Add(clock);
             var rightColumn = new VisualElement();
             rightColumn.AddToClassList("companion-status");
-            clock = new Text { size = TextSize.M };
-            clock.AddToClassList("companion-status__clock");
-            rightColumn.Add(clock);
             pomodoroWidget = new VisualElement();
             pomodoroWidget.AddToClassList("companion-pomodoro");
             // タップすると、一時停止（再開）と終了を選ぶメニューを開く（Chill with You の一時停止と停止のボタンを、会話の画面の型に合わせてメニューにまとめる）。
@@ -527,7 +530,10 @@ namespace SrdCompanion
             // 円の中に「1/4」を重ねるので、円と同じ大きさの入れ物に、円と文字を重ねて置く。
             var ringBox = new VisualElement();
             ringBox.AddToClassList("companion-pomodoro__ring");
-            pomodoroRing = new CircularProgress { variant = Unity.AppUI.UI.Progress.Variant.Determinate, size = Size.L };
+            // 進捗の下に、薄い全周の線を出す（iPhone の「時計」のタイマーの円）。無いと、始めた直後は白い点しか見えず、円形のタイマーに見えない。
+            // 線は App UI の Progress の buffer（値の下に描く帯）を全周にして描く。既定の
+            // 濃さ（0.1）は、半透明の黒い地との差が小さいので、濃くする。
+            pomodoroRing = new CircularProgress { variant = Unity.AppUI.UI.Progress.Variant.Determinate, size = Size.L, bufferValue = 1f, bufferOpacity = 0.3f };
             pomodoroRing.AddToClassList("companion-pomodoro__fill");
             pomodoroCycle = new Text { size = TextSize.S };
             pomodoroCycle.AddToClassList("companion-pomodoro__fill");
@@ -1443,18 +1449,30 @@ namespace SrdCompanion
         void OpenMenu(VisualElement anchor)
         {
             var menu = MenuBuilder.Build(anchor);
+            // 関連する項目ごとに区切り線で分ける（Apple の HIG の Menus の Organization と、iPhone の「メモ」の「…」のメニュー。区切りは App UI の
+            // MenuDivider）。上から、読み返すもの、一緒に過ごすもの、設定。
             // 接続中の会話の一覧は、触れても動かさず最新に追従するので、過去の会話は、ここから開く。
             menu.AddAction(0, "これまでの会話", "chat-circle-text", _ => OpenHistory());
-            menu.AddAction(7, "やることと成長", "list-checks", _ => ShowInTray(new WorkView(work, panel, ColumnMaxWidth)));
             menu.AddAction(6, "日記", "book-open", _ => OpenDiary());
+            menu.AddAction(7, "やることと成長", "list-checks", _ => ShowInTray(new WorkView(work, panel, ColumnMaxWidth)));
+            menu.AddDivider();
+            menu.AddAction(4, "音楽と環境音", "music-notes", _ => OpenAmbience());
+            menu.AddAction(7, dance.Active ? "ダンスをやめる" : "ダンス", "person-arms-spread", _ => { if (dance.Active) dance.Stop("メニュー"); else OpenDance(); });
+            // 始めるのも終えるのも利用者（VPet-Simulator の WorkTimer.Start と Stop、Focus Friend の「Focus!」と同じ）。モードの間は、同じ位置の項目を替える。
+            if (routine != null) menu.AddAction(3, routine.PomodoroActive ? "ポモドーロを終える" : "ポモドーロを始める", "timer", _ => { if (routine.PomodoroActive) routine.TogglePomodoro(); else OpenPomodoroSettings(); });
+            menu.AddDivider();
             menu.AddAction(1, "声", "user-sound", _ => OpenVoices());
             if (listener.WakeWordAvailable) menu.AddAction(8, "聞き取り方", "ear", _ => OpenListeningMode());
             if (outfits.Length >= 2) menu.AddAction(2, "服装", "t-shirt", _ => OpenOutfits());
-            menu.AddAction(4, "音楽と環境音", "music-notes", _ => OpenAmbience());
-            menu.AddAction(7, dance.Active ? "ダンスをやめる" : "ダンス", "person-arms-spread", _ => { if (dance.Active) dance.Stop("メニュー"); else OpenDance(); });
             menu.AddAction(5, "ELF-MN1 の時計と字幕", "clock", _ => OpenElfInfo());
-            // 始めるのも終えるのも利用者（VPet-Simulator の WorkTimer.Start と Stop、Focus Friend の「Focus!」と同じ）。モードの間は、同じ位置の項目を替える。
-            if (routine != null) menu.AddAction(3, routine.PomodoroActive ? "ポモドーロを終える" : "ポモドーロを始める", "timer", _ => { if (routine.PomodoroActive) routine.TogglePomodoro(); else OpenPomodoroSettings(); });
+            // App UI の Menu は高さの上限を持たず、iPhone を横向きにすると、下の項目が画面の外に出る。中身は ScrollView なので、ボタンの下から
+            // セーフエリアの下端までに収め、残りはスクロールで出す。引く値は、Popover と Menu の余白（上下で 24px）と、端との間隔。開いている
+            // 間に端末を回したときも計算し直す（合図を dock で受ける理由は ShowInTray に書いた）。
+            void Fit() => menu.currentMenu.style.maxHeight = safeArea.worldBound.yMax - safeArea.resolvedStyle.paddingBottom - anchor.worldBound.yMax - 32f;
+            EventCallback<GeometryChangedEvent> refit = _ => Fit();
+            Fit();
+            dock.RegisterCallback(refit);
+            menu.dismissed += (_, _) => dock.UnregisterCallback(refit);
             menu.Show();
         }
 
@@ -1466,6 +1484,9 @@ namespace SrdCompanion
         {
             var list = new ScrollView(ScrollViewMode.Vertical) { horizontalScrollerVisibility = ScrollerVisibility.Hidden, verticalScrollerVisibility = ScrollerVisibility.Hidden };
             list.contentContainer.AddToClassList("companion-messages");
+            // 子孫セレクターの照合は VisualElement.parent でたどり、一覧に足した要素の parent は contentContainer ではなく ScrollView になるので、
+            // ScrollView に付ける。
+            list.AddToClassList("companion-choices");
             var switches = new VisualElement();
             void RebuildSwitches()
             {
@@ -1485,12 +1506,14 @@ namespace SrdCompanion
                     switches.Add(toggle);
                 }
             }
+            // 行が多いので、Tray が高くなりすぎないよう、行の高さは Radio の既定（Size.M、40px）にする。
             var group = new RadioGroup();
             foreach (var item in outfits)
             {
                 var unlock = string.IsNullOrEmpty(item.unlock) ? null : WorkLevel.Find(item.unlock);
                 var locked = unlock != null && unlock.Level > work.Level;
-                var radio = new Radio { label = locked ? $"{item.label}　レベル {unlock.Level} で使えます" : item.label, key = item.id };
+                var note = string.Join("　", new[] { item.note, locked ? $"レベル {unlock.Level} で使えます" : null }.Where(n => !string.IsNullOrEmpty(n)));
+                var radio = ChoiceRow(item.label, item.id, note, Size.M);
                 radio.SetEnabled(!locked);
                 radio.clickable.clicked += () =>
                 {
@@ -1675,9 +1698,10 @@ namespace SrdCompanion
             list.Add(tracks);
             // 声と服装の一覧と同じく、RadioGroup と Radio で 1 つ選ぶ。
             var framing = new RadioGroup();
+            framing.AddToClassList("companion-choices");
             foreach (var (label, wide) in new[] { ("いまの大きさ", false), ("引いた構図", true) })
             {
-                var radio = new Radio { label = label, key = label };
+                var radio = ChoiceRow(label, label);
                 radio.clickable.clicked += () => AvatarDance.WideOn = wide;
                 framing.Add(radio);
             }
@@ -1730,7 +1754,7 @@ namespace SrdCompanion
             PlayerPrefs.SetString(OutfitPrefsKey, chosen.id);
             PlayerPrefs.SetString(OutfitDefaultPrefsKey, avatarProfile.defaultOutfit);
             PlayerPrefs.Save();
-            Debug.Log($"[Outfit] 服を選んだ: {chosen.id}（{chosen.label}）");
+            Debug.Log($"[Outfit] 服を選んだ: {chosen.id}（{chosen.label}{chosen.note}）");
         }
 
         // 声の一覧（ChatGPT の Settings > Voice、iPhone の設定 > Siri > 声 の、縦の一覧から 1 つ選ぶ型）を、履歴と同じ Tray に、
@@ -1745,7 +1769,7 @@ namespace SrdCompanion
             group.AddToClassList("companion-choices");
             foreach (var voice in voiceList.voices)
             {
-                var radio = new Radio { label = voice.name, key = voice.id, size = Size.L };
+                var radio = ChoiceRow(voice.name, voice.id, voice.description);
                 // 選んでいる行をもう一度押しても値は変わらず ChangeEvent が来ないので、押すたびの知らせで試し聞きする。
                 radio.clickable.clicked += () => SelectVoice(voice);
                 group.Add(radio);
@@ -1753,6 +1777,22 @@ namespace SrdCompanion
             group.SetValueWithoutNotify(synthesizer.VoiceId);
             list.Add(group);
             ShowInTray(list);
+        }
+
+        // 1 つ選ぶ一覧の行。note があれば、iOS の一覧の行（UIListContentConfiguration.subtitleCell。題名の下に小さい説明）と同じく、label の
+        // 下に出す。App UI の Radio には label しか無い（ListViewItem には title と subtitle があるが、選択の印が無い）ので、Radio の中で
+        // label の下に Text を足す。
+        static Radio ChoiceRow(string label, string key, string note = null, Size size = Size.L)
+        {
+            var radio = new Radio { label = label, key = key, size = size };
+            if (string.IsNullOrEmpty(note)) return radio;
+            radio.AddToClassList("companion-choices__row--note");
+            var titles = new VisualElement { pickingMode = PickingMode.Ignore };
+            titles.AddToClassList("companion-choices__titles");
+            titles.Add(radio.Q(Radio.labelUssClassName));
+            titles.Add(new Text(note) { size = TextSize.M, pickingMode = PickingMode.Ignore });
+            radio.hierarchy.Add(titles);
+            return radio;
         }
 
         // 聞き取り方の一覧。iPhone の設定 > Siri > リクエストの、題名、縦の一覧から 1 つ選ぶ行、下の説明の並びを、声の一覧（OpenVoices）と
