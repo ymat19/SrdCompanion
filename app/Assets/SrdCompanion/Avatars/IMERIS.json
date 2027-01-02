@@ -803,6 +803,15 @@
     "hemBone": "Skirt_"
   },
   "danceSoftBones": ["Breast_L", "Breast_R", "Butt_L", "Butt_R"],
+  "bust": {
+    "bones": ["Breast_L", "Breast_R"],
+    "min": 0.7,
+    "max": 1.15,
+    "reason": "0.6 では、listen の身振りで、胸の下の布が尖り、胸の輪郭が角ばる。1.2 では、キッチンで持つマグの縁が胸に隠れる。",
+    "body": "Imeris_body",
+    "cloths": ["innna", "innna_white", "innna_black"],
+    "clothMorph": "innna_.big"
+  },
   "hiddenNodes": [
     {
       "name": "Imeris_demon",

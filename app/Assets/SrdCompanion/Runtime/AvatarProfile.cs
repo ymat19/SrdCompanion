@@ -505,6 +505,25 @@ namespace SrdCompanion
         // 踊る間に、動く角度を抑える揺れ骨の名前。
         public string[] danceSoftBones = Array.Empty<string>();
 
+        // 胸の大きさ（BustSize）。bones が空なら、スライダーを出さない。
+        public Bust bust = new();
+
+        [Serializable]
+        public sealed class Bust
+        {
+            // 大きさを変える骨の名前。
+            public string[] bones = Array.Empty<string>();
+            // スライダーの両端。1 が、VRM のままの大きさ。
+            public float min = 1f;
+            public float max = 1f;
+            // 両端の値の理由。読む人のためだけの欄で、コードは使わない。
+            public string reason;
+            // 肌のメッシュと、小さくするときに胸の骨の重みを肌に合わせ（BustWeights）、着ている間は下の肌を引っ込める（BustSkin）服。clothMorph は、その服を着ている間 100 にするブレンドシェイプ。
+            public string body;
+            public string[] cloths = Array.Empty<string>();
+            public string clothMorph;
+        }
+
         [Serializable]
         public sealed class Garment
         {
