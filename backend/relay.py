@@ -239,6 +239,7 @@ class Unanswered(NamedTuple):
     prompt: str
     asides: list[dict]  # その発言に添えた、自発的な発話の写し
     memory: bool  # その発言に、記憶を添えたか。添えていなければ、記憶は前の発言に添えてあり、会話に残る。
+    unsent: str = ""  # prompt のうち、Claude に送っていない発言。transcript に無いので、外す前の会話にも戻らない。
 
 
 def before_unanswered(session: str, prompt: str) -> tuple[bool, str | None]:
@@ -784,9 +785,10 @@ def discard(task: asyncio.Future[ClaudeSDKClient] | None) -> None:
 def pass_on(client: ClaudeSDKClient, prompt: str) -> None:
     """Claude に送らないまま終わる発言を、次の要求に渡す。"""
     if client.unanswered:
-        client.unanswered = client.unanswered._replace(prompt=with_unanswered(client.unanswered.prompt, prompt))
+        client.unanswered = client.unanswered._replace(prompt=with_unanswered(client.unanswered.prompt, prompt),
+                                                       unsent=with_unanswered(client.unanswered.unsent, prompt))
     else:
-        client.unanswered = Unanswered(prompt, [], client.load_memory[0])
+        client.unanswered = Unanswered(prompt, [], client.load_memory[0], prompt)
 
 
 async def passing_on(task: asyncio.Future[ClaudeSDKClient], prompt: str) -> ClaudeSDKClient:
@@ -876,11 +878,15 @@ class Conversations:
                     else:
                         self.kept = key, task if signal else asyncio.create_task(passing_on(task, prompt)), resumed
                     raise
-                if not (signal and client.unanswered):
+                if not signal or not client.unanswered or client.unanswered.prompt == client.unanswered.unsent:
                     return client, resumed
+                unsent = client.unanswered.unsent
                 await client.disconnect()
                 session = await asyncio.to_thread(find_session, conversation)
-                return await connect(system, model, resume=session, persist=True), True
+                client = await connect(system, model, resume=session, persist=True)
+                if unsent:
+                    pass_on(client, unsent)
+                return client, True
             except Exception:
                 logger.exception("conversation: the prepared Claude Code failed; starts a new session")
                 return await pool.take(system, model), False
@@ -977,10 +983,13 @@ class Conversations:
                 try:
                     if not sent:
                         await after.interrupt()
-                    async for message in after.receive_response():
-                        if isinstance(message, ResultMessage):
-                            session = message.session_id or session
-                            mark(session, conversation)
+                    # Claude Code が要求を読む前に interrupt すると、ResultMessage が届かない。待ち続けると、次の要求も答えられない。本番の
+                    # interrupt は最長 0.40 秒で終わっている（2026-12-16〜2027-01-02 の 30 件）。
+                    async with asyncio.timeout(3):
+                        async for message in after.receive_response():
+                            if isinstance(message, ResultMessage):
+                                session = message.session_id or session
+                                mark(session, conversation)
                     if not again and not unanswered:
                         logger.info("conversation: interrupted and kept the Claude Code (%.2fs)", time.monotonic() - started)
                         return after
@@ -1117,7 +1126,7 @@ async def answer(system: str, prompt: str, model: str, conversation: str | None 
             conversations.manner.heard(conversation, prompt)
             signal = prompt.lstrip().startswith(SIGNAL_PREFIX)
             client, retry = await conversations.take(conversation, system, model, previous, prompt)
-            if client.unanswered:
+            if client.unanswered and not signal:  # 合図なら、次の利用者の発言まで残す。
                 prompt = with_unanswered(client.unanswered.prompt, prompt)
                 asides.put_back(conversation, client.unanswered.asides)
                 client.unanswered = None
