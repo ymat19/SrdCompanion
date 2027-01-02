@@ -56,6 +56,8 @@ struct NativeEvent: Encodable {
     var heardEnd = -1.0
     // turn の出来事だけに入れる。確定の語ごとの、text の中の文字の位置と start（秒）を「位置:start;位置:start」でつないだ文字列。
     var runs = ""
+    // turn の出来事だけに入れる。物音から認識した疑いがある（isLikelyNoise）。
+    var likelyNoise = false
     // level の出来事だけに入れる。DeviceHealth が、どの方式と経路で音が入ったかと、入らない理由を区別するために使う。
     var inputMethod = ""
     var inputRoute = ""
@@ -4769,6 +4771,7 @@ final class SrdSpeech: @unchecked Sendable {
         let vadStarts = self.vadStarts
         let fineStarts = self.fineStarts
         let others = (speaking: othersSpeaking, loudness: outsideLoudness.isEmpty ? nil : othersLoudness, peak: voicePeak, peakEnd: nearPeakEnd)
+        let vadRuns = vad != nil
         vadLock.unlock()
         // 解析器を失ったときだけ、受け取った確定を送る前の確認（chooseAfterLost）に使う。
         var vadSpeaking = false
@@ -4827,6 +4830,8 @@ final class SrdSpeech: @unchecked Sendable {
             + "（v6.2.1。v6.3 は \(countDetections(fineStarts))）。\(levelNote(words))。"
             + othersNote(words, speaking: others.speaking, loudness: others.loudness, peak: others.peak, peakEnd: others.peakEnd, target: target)
         let shownChars = shownText.count
+        let undetected = vadRuns && countDetections(vadStarts) == 0 && countDetections(fineStarts) == 0
+        let spoken = (start: utteranceStart, end: bodyWordEnd)
         // 終えた解析器が、前の区切りで渡し直した区間を解析した解析器なので、その区間の結果はここで出そろっている。
         let carriedNote = takeCarriedReport(stale ? "区切りの途中で聞き取りを切り替えた" : "解析器を終えた")
         enum Outcome { case stale, lost, failed, carry, empty, short, send }
@@ -4956,10 +4961,21 @@ final class SrdSpeech: @unchecked Sendable {
             emit("turnInfo", "区切ったが、発話が ChatdollKit の最短に満たないので送らない。\(info)")
         case .send:
             emit("partial", "")
-            emit("turnInfo", "区切った: \(info)")
-            emit(NativeEvent(kind: "turn", text: text, runs: runs))
+            let noise = isLikelyNoise(undetected: undetected, start: spoken.start, end: spoken.end)
+            emit("turnInfo", "区切った: \(info)。物音から認識した疑い \(noise)")
+            emit(NativeEvent(kind: "turn", text: text, runs: runs, likelyNoise: noise))
         }
         await startPipeline(announce: false, round: round, worker: 1, first: next)
+    }
+
+    // 物音から認識した疑いがある文か。VAD が 1 回も開始を返さず、文の全体で speech の confidence が低い。
+    // この値で文を破棄しないのは、実機のログ（2026-12-19 から 2027-01-02、VAD が 0 回の文 135 件）で、0.1 未満の 107 件のうち 55 件の前後
+    // 60 秒に別の文があり、言い直した利用者の声が VAD に届いていない場合と区別できなかったため。
+    private static let noiseConfidence = 0.1 // DeviceHealth.cs の SpeechConfidence と同じ値
+
+    private func isLikelyNoise(undetected: Bool, start: Double?, end: Double?) -> Bool {
+        guard undetected, let start, let end, let speech = sound.maxSpeech(from: start, to: end) else { return false }
+        return speech < Self.noiseConfidence
     }
 
     private static func peakDb(_ peak: Float) -> Int {
