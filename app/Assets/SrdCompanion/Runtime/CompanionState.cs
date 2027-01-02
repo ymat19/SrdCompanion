@@ -26,6 +26,8 @@ namespace SrdCompanion
         {
             public Speaker Speaker;
             public string Text;
+            // 発言か、返答の最初の文が来た時刻。
+            public readonly DateTime At = DateTime.Now;
         }
 
         public Phase Current { get; private set; } = Phase.Starting;

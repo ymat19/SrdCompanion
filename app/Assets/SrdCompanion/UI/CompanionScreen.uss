@@ -210,6 +210,12 @@
     background-color: var(--appui-destructive-100);
 }
 
+.companion-bubble--time {
+    padding: 0;
+    border-width: 0;
+    background-color: rgba(0, 0, 0, 0);
+}
+
 .companion-bubble__text {
     white-space: normal;
     color: var(--appui-color-black);
@@ -221,6 +227,29 @@
 
 .companion-bubble--error .companion-bubble__text {
     color: var(--appui-color-white);
+}
+
+/* 日付と時刻（iPhone の「メッセージ」の、中央の灰色の文字）。 */
+.companion-bubble--time .companion-bubble__text {
+    color: var(--appui-foregrounds-200);
+}
+
+/* 見出しと閉じるボタンのあるシート（CompanionScreen.ShowInTray）。 */
+.companion-sheet {
+    flex-shrink: 1;
+}
+
+.companion-sheet__header {
+    flex-shrink: 0;
+    flex-direction: row;
+    justify-content: center;
+    align-items: center;
+    min-height: var(--appui-sizing-600);
+}
+
+.companion-sheet__close {
+    position: absolute;
+    right: var(--appui-sizing-300);
 }
 
 /* 接続中の一覧の相手の返答は、吹き出しにせず地の文字（ChatGPT の音声会話画面（Talk it out anytime））。 */
@@ -453,7 +482,7 @@
     margin-left: var(--appui-spacing-200);
 }
 
-/* 日記の 1 日分（「エルフの時間」の日記帳の、紙のカード）。シートの地（backgrounds-200）と同じ色ではカードが見えないので、
+/* 日記の 1 日分（「エルフの時間」の日記帳の、紙のカード）。シートの地（明るいテーマは白、接続中は backgrounds-200）と同じ色ではカードが見えないので、
    App UI のテーマの、シートと差が付く色を使う。 */
 .companion-diary {
     margin-top: var(--appui-spacing-300);
@@ -680,4 +709,70 @@
 /* 開始のダイアログの「やること」。 */
 .companion-setting__choice {
     width: 60%;
+}
+
+/* メニューの「これまでの会話」のシート（ShowInTray）。白い地に、相手は灰色、利用者は薄い紫の、枠線の無い吹き出し（iPhone の「メッセージ」の、
+   白い地に灰色の相手の吹き出し）。接続中は、同じ並びをダークのテーマの灰色と紫にする。 */
+.companion-sheet .appui-divider {
+    padding: 0;
+}
+
+.companion-sheet__header .appui-heading {
+    -unity-font-style: bold;
+}
+
+.companion-sheet .companion-bubble {
+    padding: var(--appui-spacing-125) var(--appui-spacing-200);
+    border-width: 0;
+    margin: var(--appui-spacing-100) 0;
+    background-color: var(--appui-color-light-gray-1300);
+}
+
+.companion-sheet .companion-bubble--user {
+    background-color: var(--appui-color-purple-1300);
+}
+
+.companion-sheet .companion-bubble--error {
+    background-color: var(--appui-destructive-100);
+}
+
+.companion-sheet .companion-bubble--time {
+    padding: 0;
+    background-color: rgba(0, 0, 0, 0);
+}
+
+.companion-sheet .companion-bubble--time .companion-bubble__text {
+    color: var(--appui-color-light-gray-500);
+}
+
+.companion--connected .companion-sheet .companion-bubble {
+    padding: var(--appui-spacing-125) var(--appui-spacing-200);
+    background-color: var(--appui-color-dark-gray-600);
+}
+
+.companion--connected .companion-sheet .companion-bubble--user {
+    background-color: var(--appui-color-purple-400);
+}
+
+.companion--connected .companion-sheet .companion-bubble--error {
+    background-color: var(--appui-destructive-100);
+}
+
+.companion--connected .companion-sheet .companion-bubble--time {
+    padding: 0;
+    background-color: rgba(0, 0, 0, 0);
+}
+
+.companion--connected .companion-sheet .companion-bubble--time .companion-bubble__text {
+    color: var(--appui-color-dark-gray-1200);
+}
+
+/* 下から出るシートの地。App UI の既定の灰色では、灰色の吹き出しとカードの境目が分かりにくいので、白にする。
+   接続中（ダークのテーマ）は、App UI の既定と同じトークンに戻す。 */
+.appui-tray__tray {
+    background-color: var(--appui-color-white);
+}
+
+.companion--connected .appui-tray__tray {
+    background-color: var(--appui-backgrounds-200);
 }
