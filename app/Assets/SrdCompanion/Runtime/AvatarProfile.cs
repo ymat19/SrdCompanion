@@ -545,6 +545,9 @@ namespace SrdCompanion
             // 裾を外へ押す球（HemCollider）。位置は、Hips と RightUpperLeg の座標（m）。左は、左右を反転して使う。
             public Sphere hipSphere;
             public Sphere legSphere;
+            // その姿勢の間（Intro と Loop）、hipSphere か legSphere を外すアクティビティ。
+            public string[] withoutHipSphere = Array.Empty<string>();
+            public string[] withoutLegSphere = Array.Empty<string>();
         }
 
         [Serializable]
