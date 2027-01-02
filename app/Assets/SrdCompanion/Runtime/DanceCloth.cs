@@ -5,8 +5,8 @@ using VRM;
 
 namespace SrdCompanion
 {
-    // 服が裂けたり、肌が服の外へ出たりしないように、揺れ骨の動きを直す。胸の揺れ骨はいつも、腰の揺れ骨は踊る間と横になる間、上着の裾とスカートは踊る間だけ直す。上着の裾は、列をとなりの列とそろえる。VRMSpringBone は列ごとに独立して計算し、列どうしをつなぐ設定が無いので
-    // （UniVRM の VRMSpringBone の設定は、硬さ、重力、減衰、当たり判定だけ）、速い動きでは列が離れて、裾が裂ける。
+    // 服が裂けたり、肌が服の外へ出たりしないように、揺れ骨の動きを直す。胸の揺れ骨はいつも、腰の揺れ骨は踊る間と横になる間、上着の裾とスカートは踊る間だけ直す（上着の裾は、スマホのビーズクッションから立つ間も、列をそろえる）。上着の裾は、列をとなりの列とそろえる。VRMSpringBone は列ごとに独立して計算し、列どうしをつなぐ設定が無いので
+    // （UniVRM 0.127.2 の VRMSpringBone.cs）、速い動きでは列が離れて、裾が裂ける。
     // 揺れ骨（11000）が決めた回転を、そのフレームの表示だけ直す。揺れ骨は毎フレーム元の向きから計算し直すので、結果は次のフレームに残らない。
     [DefaultExecutionOrder(11002)]
     public sealed class DanceCloth : MonoBehaviour
@@ -30,6 +30,9 @@ namespace SrdCompanion
         const float LyingLimit = 50f;
         // 上着の裾の、元の向きからの角度（度）の上限。回る踊りでは、前の端の列が真横まで振れて、裾の角が突き出す。
         const float HemLimit = 35f;
+
+        // 踊り以外で、裾の列をそろえる割合を、0 と 1 の間で変える秒数。
+        const float EvenSeconds = 0.4f;
 
         [SerializeField] TextAsset profile;
         [SerializeField] AvatarDance dance;
@@ -56,6 +59,10 @@ namespace SrdCompanion
         }
 
         Hem[] hems = System.Array.Empty<Hem>();
+        // Outro の間、上着の裾の列をそろえるアクティビティ（スマホ）。腰が速く上がって、前の裾の列が別々にひねられ、ポケットの内側の暗い面が
+        // 外側の面より前に出て、黒い穴のように見えるため（2027-01-03 に、PC の Unity で、黒い画素の面を調べた）。
+        string[] evenIds = System.Array.Empty<string>();
+        float evenShare;
 
         // danceSoftBones の骨（roots）と、その先の骨を含むもの（soft）。先の骨も根元と別に曲がるので、根元だけを抑えても、布は大きくずれる。
         (Transform bone, Quaternion rest)[] roots = System.Array.Empty<(Transform, Quaternion)>();
@@ -71,6 +78,7 @@ namespace SrdCompanion
             roots = avatar.GetComponentsInChildren<Transform>(true).Where(t => settings.danceSoftBones.Contains(t.name)).Select(t => (t, t.localRotation)).ToArray();
             soft = Chain(roots.Select(r => r.bone));
             bust = Chain(roots.Select(r => r.bone).Where(b => settings.bust.bones.Contains(b.name)));
+            evenIds = settings.jacket.evenInOutro;
             hems = new[] { FindHem(avatar, settings.jacket, true), FindHem(avatar, settings.skirt, false) }.Where(h => h != null).ToArray();
         }
 
@@ -112,6 +120,10 @@ namespace SrdCompanion
             }
             if (lying > 0f) LimitSoft(roots, LyingLimit, lying);
             LimitBust(limit, (1f - Mathf.Clamp01(lying)) * (1f - dance.Share));
+            var rising = !dance.Moving && activity.Ready && activity.CurrentPhase == AvatarActivity.Phase.Outro && evenIds.Contains(activity.Current.id);
+            evenShare = Mathf.MoveTowards(evenShare, rising ? 1f : 0f, Time.deltaTime / EvenSeconds);
+            // 立った直後に踊りが始まっても、割合が 0 に戻るまでかける。途中でやめると、裾が 1 フレームで跳ぶ。
+            if (evenShare > 0f) foreach (var hem in hems) if (hem.Even && Worn(hem.Cloths)) Even(hem.Rows, evenShare);
             if (!dance.Moving) return;
             LimitSoft(soft, SoftLimit, dance.Share);
             Physics.SyncTransforms();
@@ -120,7 +132,7 @@ namespace SrdCompanion
                 if (!Worn(hem.Cloths)) continue;
                 for (var round = 0; round < Rounds; round++)
                 {
-                    if (hem.Even) Even(hem.Rows);
+                    if (hem.Even) Even(hem.Rows, dance.Share);
                     KeepOutOfBody(hem.Columns);
                 }
             }
@@ -159,7 +171,7 @@ namespace SrdCompanion
             return false;
         }
 
-        void Even(Joint[][] rows)
+        static void Even(Joint[][] rows, float share)
         {
             foreach (var row in rows)
             {
@@ -177,7 +189,7 @@ namespace SrdCompanion
                 foreach (var joint in row)
                 {
                     var even = Quaternion.Inverse(joint.Parent) * joint.Swing * joint.Parent * joint.Rest;
-                    joint.Bone.localRotation = Quaternion.Slerp(joint.Bone.localRotation, even, dance.Share);
+                    joint.Bone.localRotation = Quaternion.Slerp(joint.Bone.localRotation, even, share);
                 }
             }
         }

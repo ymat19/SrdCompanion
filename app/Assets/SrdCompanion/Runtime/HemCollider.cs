@@ -50,6 +50,7 @@ namespace SrdCompanion
             };
             foreach (var spring in springs)
                 spring.ColliderGroups = (spring.ColliderGroups ?? System.Array.Empty<VRMSpringBoneColliderGroup>()).Concat(groups).ToArray();
+            HemCenter.Create(avatar, groups[0].transform.parent, springs);
             hem.hips = groups[0].Colliders;
             hem.legs = groups.Skip(1).SelectMany(g => g.Colliders).ToArray();
             hem.pelvis = animator.GetBoneTransform(HumanBodyBones.Hips);
