@@ -252,6 +252,8 @@ namespace SrdCompanion
         public event Action WaitingForWakeWordChanged;
         // 呼びかけだけの発話を AIAvatar に渡さず、用件を待ち始めた。その発話の NativeEventReceived のあとに呼ぶ。
         public event Action RequestAwaited;
+        // 返答を待つ間の、物音から認識した疑いのある短い文を、AIAvatar に渡さず破棄した。その文の NativeEventReceived のあとに呼ぶ。
+        public event Action NoiseTurnDropped;
 
         // CompanionScreen の「聞き取り方」から呼ぶ。
         public void SetWakeWordMode(bool value)
@@ -1013,7 +1015,7 @@ namespace SrdCompanion
                         partialShown = false;
                         heardAt = Time.realtimeSinceStartup;
                         // 句読点だけの発話と、返答の文のエコーだけの発話は、保留した割り込みも確定せず、AIAvatar に渡さない。
-                        if (FilterTurn(e.text, e.runs))
+                        if (FilterTurn(e.text, e.runs, e.likelyNoise))
                         {
                             EndHold(true);
                             if (IsWakeOnly(e)) AwaitRequest();
@@ -1126,7 +1128,7 @@ namespace SrdCompanion
         // Item 36: 返答の再生中か、再生が終わってからエコーの残りの間に始まった発話の turn は、返答の文に含まれない文字が
         // BargeInMinTextLength 未満なら、AIAvatar に渡さない。含まれない文字が足りていれば、返答の文に含まれる部分も削らずに渡す
         // （利用者が返答の言葉を繰り返したときに、発話を変えないため）。本文は出さず、文字数だけをログに出す。渡すなら true。
-        bool FilterTurn(string text, string runs)
+        bool FilterTurn(string text, string runs, bool likelyNoise)
         {
             var near = utteranceNearReply || replyPlaying || InEchoTail || NearInterjection;
             utteranceNearReply = false;
@@ -1134,6 +1136,13 @@ namespace SrdCompanion
             if (!string.IsNullOrEmpty(text) && WordLength(text) == 0)
             {
                 Debug.Log($"[SpeechAnalyzerListener] turn の判定: 句読点だけなので破棄した。turn {text.Length} 文字 [位置 {latestPosition:F2} 秒]");
+                return false;
+            }
+            // 渡すと、AIAvatar が、返答を待っている前の要求を取り消す。返答の再生中と同じく、BargeInMinTextLength 未満では取り消さない。
+            if (likelyNoise && !WakeWordMode && WordLength(text) < BargeInMinTextLength && aiAvatar.DialogProcessor.Status != DialogProcessor.DialogStatus.Idling)
+            {
+                Debug.Log($"[SpeechAnalyzerListener] turn の判定: 返答を待つ間の、物音から認識した疑いのある短い文なので破棄した。turn {text.Length} 文字 [位置 {latestPosition:F2} 秒]");
+                NoiseTurnDropped?.Invoke();
                 return false;
             }
             if (!near || string.IsNullOrEmpty(text)) return true;
