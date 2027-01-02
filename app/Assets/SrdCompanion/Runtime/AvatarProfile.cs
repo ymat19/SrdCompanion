@@ -577,6 +577,8 @@ namespace SrdCompanion
             public string[] withoutLegSphere = Array.Empty<string>();
             // withoutLegSphere のうち、Outro に入っても、座っている間は太ももの球を付けない動作の id。
             public string[] withoutLegSphereUntilStanding = Array.Empty<string>();
+            // Outro の間、裾の列をとなりの列とそろえる動作の id（DanceCloth）。
+            public string[] evenInOutro = Array.Empty<string>();
         }
 
         [Serializable]
