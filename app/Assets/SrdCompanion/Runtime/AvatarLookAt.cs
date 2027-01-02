@@ -98,8 +98,9 @@ namespace SrdCompanion
         void AfterIk()
         {
             var weight = ik.solver.IKPositionWeight;
-            // 視線がほぼ全部かかっている間だけ、LookAtIK が回した分を覚える。
-            if (!releasingNow && keepWeight == 0f && weight >= FullWeight)
+            // 視線がほぼ全部かかっていて、身振りへ移る途中でない間だけ、LookAtIK が回した分を覚える。移る途中は、身振りが横へ向けた頭を
+            // LookAtIK が戻しているので、その分まで覚えると、振り終わったあとに頭が約 6 度横を向いたまま残った。
+            if (!releasingNow && keepWeight == 0f && weight >= FullWeight && !animator.IsInTransition(additiveLayer))
             {
                 for (var i = 0; i < bones.Length; i++) kept[i] = Quaternion.Inverse(beforeIk[i]) * bones[i].localRotation;
                 hasKept = true;
