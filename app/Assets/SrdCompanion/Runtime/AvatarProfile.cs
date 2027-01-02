@@ -575,6 +575,8 @@ namespace SrdCompanion
             // その姿勢の間（Intro と Loop）、hipSphere か legSphere を外すアクティビティ。
             public string[] withoutHipSphere = Array.Empty<string>();
             public string[] withoutLegSphere = Array.Empty<string>();
+            // withoutLegSphere のうち、Outro に入っても、座っている間は太ももの球を付けない動作の id。
+            public string[] withoutLegSphereUntilStanding = Array.Empty<string>();
         }
 
         [Serializable]
