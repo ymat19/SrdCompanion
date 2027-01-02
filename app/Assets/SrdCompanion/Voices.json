@@ -1,16 +1,16 @@
 {
   "defaultVoice": "builtin_voice_062",
   "voices": [
-    { "id": "builtin_voice_062", "name": "Nagi", "sample": "062_Nagi.wav" },
-    { "id": "builtin_voice_053", "name": "Poppy", "sample": "053_Poppy.wav" },
-    { "id": "builtin_voice_069", "name": "Shiho", "sample": "069_Shiho.wav" },
-    { "id": "builtin_voice_063", "name": "Indie", "sample": "063_Indie.wav" },
-    { "id": "builtin_voice_065", "name": "Yukino", "sample": "065_Yukino.wav" },
-    { "id": "builtin_voice_066", "name": "Reika", "sample": "066_Reika.wav" },
-    { "id": "builtin_voice_068", "name": "Kohana", "sample": "068_Kohana.wav" },
-    { "id": "builtin_voice_048", "name": "Ritsuka", "sample": "048_Ritsuka.wav" },
-    { "id": "builtin_voice_070", "name": "Chinatsu", "sample": "070_Chinatsu.wav" },
-    { "id": "builtin_voice_051", "name": "Maki", "sample": "051_Maki.wav" },
-    { "id": "builtin_voice_067", "name": "Miharu", "sample": "067_Miharu.wav" }
+    { "id": "builtin_voice_062", "name": "Nagi", "description": "低く落ち着いた声の奥に、静かな温かさ", "sample": "062_Nagi.wav" },
+    { "id": "builtin_voice_053", "name": "Poppy", "description": "温かく穏やかな声", "sample": "053_Poppy.wav" },
+    { "id": "builtin_voice_069", "name": "Shiho", "description": "落ち着いた声。言葉の間に少し間を置く", "sample": "069_Shiho.wav" },
+    { "id": "builtin_voice_063", "name": "Indie", "description": "柔らかく息づかいのある声に、いたずらっぽさ", "sample": "063_Indie.wav" },
+    { "id": "builtin_voice_065", "name": "Yukino", "description": "柔らかく息まじりの声", "sample": "065_Yukino.wav" },
+    { "id": "builtin_voice_066", "name": "Reika", "description": "なめらかで大人びた声", "sample": "066_Reika.wav" },
+    { "id": "builtin_voice_068", "name": "Kohana", "description": "軽やかで澄んだ声", "sample": "068_Kohana.wav" },
+    { "id": "builtin_voice_048", "name": "Ritsuka", "description": "高く澄んだ声。打ち解けると茶目っ気が出る", "sample": "048_Ritsuka.wav" },
+    { "id": "builtin_voice_070", "name": "Chinatsu", "description": "クールで澄んだ声。うれしいことがあると弾む", "sample": "070_Chinatsu.wav" },
+    { "id": "builtin_voice_051", "name": "Maki", "description": "明るく生き生きとした声", "sample": "051_Maki.wav" },
+    { "id": "builtin_voice_067", "name": "Miharu", "description": "明るく弾むような声", "sample": "067_Miharu.wav" }
   ]
 }

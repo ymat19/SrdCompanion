@@ -7,8 +7,8 @@ using Debug = UnityEngine.Debug;
 namespace SrdCompanion
 {
     // 胸の揺れ骨が大きく曲がったときだけ、ルームウェアのインナーに隠れた、胸とその周りの肌を、内側へ引っ込める。引っ込めないと、肌が布の前に
-    // 出る（listen の身振りでは、もとの大きさでも出る。大きさを変えると、踊る間にも出た）。いつも引っ込めないのと、上体の上側から見ている間は
-    // 胸の間を引っ込めないのは、上から見下ろしたときに、胸元の布と肌の間が開いて見えるため。
+    // 出る（listen の身振りでは、もとの大きさでも出る。大きさを変えると、踊る間にも出た）。常に引っ込めたままにはしないのと、見る向きによって
+    // 胸の間を引っ込めないのは、上から見下ろしたときなどに、胸元の布と肌の間が開いて見えるため。
     // 服に隠れる肌を引っ込めるブレンドシェイプは、VRChat 用のアバターで使われる方法だが、IMERIS_outfits.vrm の Imeris_body には、胸のものが
     // 無い。Unity と UniVRM にも、作る機能は無い。
     sealed class BustSkin
@@ -32,6 +32,10 @@ namespace SrdCompanion
         // 見る人が、胸から見て、上体の上側にこの角度（度）だけ回ったら、胸の間を引っ込めるのをやめ始め、やめ終える。アプリの視点は、70 度まで
         // 見下ろせる。引っ込めたまま上から見ると、胸の間が開いて、へそや服の裏側が見える。前側は、上から見ても肌が布の前に出るので、引っ込めたままにする。
         const float AboveFrom = 35f, AboveTo = 48f;
+        // イメリスの左の斜め横から見ている間も、胸の間を引っ込めるのをやめる。踊りで胸が曲がった場面を左へ 45〜57 度の向きから見ると、引っ込めた所が
+        // 暗い穴に見える。上体の正面から左への、やめ始める角度と、やめ終える角度（度）。右の斜め横からは、引っ込めないと、listen の身振りで肌が布の
+        // 前に出るので、やめない。左からは、引っ込めなくても出ない。
+        const float LeftFrom = 25f, LeftTo = 38f;
 
         readonly GameObject avatar;
         readonly AvatarProfile.Bust bust;
@@ -59,7 +63,7 @@ namespace SrdCompanion
             foreach (var cloth in cloths) worn |= cloth.enabled && cloth.gameObject.activeInHierarchy;
             var next = worn ? 100f * JacketWeights.Ramp(SwingFrom, SwingTo, Swing()) : 0f;
             Write(outer, next, ref outerWeight);
-            Write(cleft, next > 0f ? next * (1f - JacketWeights.Ramp(AboveFrom, AboveTo, Above())) : 0f, ref cleftWeight);
+            Write(cleft, next > 0f ? next * CleftShare() : 0f, ref cleftWeight);
         }
 
         void Write(int shape, float weight, ref float written)
@@ -70,12 +74,17 @@ namespace SrdCompanion
             body.SetBlendShapeWeight(shape, weight);
         }
 
-        // 胸の中央から見た、見る人の仰角（度）。上は、胸の揺れ骨の親（上体の骨）の上の向き。横になっている間は、真上から見ても、上体の正面になる。
-        float Above()
+        // 胸の間を引っ込める割合。見る人の向きは、胸の中央から見た、上体の骨（胸の揺れ骨の親）の向きで測る。横になっている間は、真上から見ても、
+        // 上体の正面になる。
+        float CleftShare()
         {
             var center = Vector3.zero;
             foreach (var side in sides) center += side[0].bone.position / sides.Length;
-            return 90f - Vector3.Angle(sides[0][0].bone.parent.up, lookAt.Viewpoint - center);
+            var torso = sides[0][0].bone.parent;
+            var view = lookAt.Viewpoint - center;
+            var above = 90f - Vector3.Angle(torso.up, view);
+            var left = Mathf.Atan2(-Vector3.Dot(torso.right, view), Vector3.Dot(torso.forward, view)) * Mathf.Rad2Deg;
+            return (1f - JacketWeights.Ramp(AboveFrom, AboveTo, above)) * (1f - JacketWeights.Ramp(LeftFrom, LeftTo, left));
         }
 
         float Swing()

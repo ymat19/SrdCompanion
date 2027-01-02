@@ -568,6 +568,8 @@ namespace SrdCompanion
             public string id;
             // メニューの一覧に出す名前。
             public string label;
+            // 名前の下に小さく出す説明（色が同じ服の違い）。名前に入れると、iPhone の幅で 1 行に収まらない。
+            public string note;
             // この服のノード（glTF のノード名）。ほかの服を着ている間は隠す。
             public string[] nodes = Array.Empty<string>();
             // この服を着ている間だけ当てるモーフ。ほかの服のときは 0 に戻す。
