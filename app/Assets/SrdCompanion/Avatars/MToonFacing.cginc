@@ -47,7 +47,8 @@ float4 Fragment(v2f i, float side : VFACE) : SV_Target
     float3 lift = Lift(uv, 1 - i.color.r, 0.7 * i.color.g);
     if (side >= 0)
     {
-        // リムには掛けない。掛けると、腕の縁の光が強くなり、黄みに寄る。MToonCore.cginc は、リムの前の色の上限を、_Color とテクスチャの積にする。
+        // リムに掛かる分を減らす。掛けると、腕の縁の光が強くなり、黄みに寄る。MToonCore.cginc（ForwardBase）は、リムの前の色の上限を、_Color と
+        // テクスチャの積にする。上限を超えた分は、リムである。影の側では、色が上限より暗く、その差の分だけ、リムにも掛かる。
         float3 base = min(color.rgb, _Color.rgb * tex2D(_MainTex, uv).rgb);
         return float4(base * lift + color.rgb - base, color.a);
     }
