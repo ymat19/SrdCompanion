@@ -1063,6 +1063,10 @@ final class SrdSpeech: @unchecked Sendable {
     private var routeChangeCount = 0
     private var soundStateLogged = false
     private var soundFrameworkLogged = false
+    // 0 になったときの iOS の音声のログは、この間隔を空けて読む。音が戻ってはまた 0 になる状態が続くと、0 になるたびに、最大 60 行を出し続けるため。
+    // アプリを開いた直後の 0 は、原因を比べるのに必要なので、前面に戻って入力を開くときに nil に戻す。
+    private var zeroFrameworkLoggedAt: TimeInterval?
+    private static let zeroFrameworkIntervalSeconds: TimeInterval = 600
     // 操作のあとに聞いた音声の集計。lock の中で触る。
     private struct TrialMeter {
         var seconds = 0.0
@@ -1835,7 +1839,12 @@ final class SrdSpeech: @unchecked Sendable {
             zeroStateSaved = true
             emit(NativeEvent(kind: "engine", text: "入力が 0 のサンプルだけになった（\(Self.seconds(zeroSeconds)) 秒）: \(Self.describe(session))", engineRunning: true))
             logInputState("0 を検出したとき", session)
-            logAudioFramework("0 を検出したとき", changedAt: Date(timeIntervalSinceNow: -zeroSeconds))
+            if zeroFrameworkLoggedAt.map({ now - $0 >= Self.zeroFrameworkIntervalSeconds }) ?? true {
+                zeroFrameworkLoggedAt = now
+                logAudioFramework("0 を検出したとき", changedAt: Date(timeIntervalSinceNow: -zeroSeconds))
+            } else {
+                emit("inputState", "0 を検出したとき: iOS の音声のログは読まない（前に読んでから \(Int(Self.zeroFrameworkIntervalSeconds)) 秒以内）")
+            }
         }
         // 操作の途中で挿し直されると、経路の変更の通知では分からない。挿し直した直後の 0 は、1 秒閉じる開き直しで戻るので、先に行う。
         let connectionID = SrdElfDevice.connectionID
@@ -2274,6 +2283,7 @@ final class SrdSpeech: @unchecked Sendable {
     private func beginFirstOpen(_ trigger: String) {
         // 起動の直後にも didBecomeActive が来ることがある。まだ開いていなければ、開き方を切り替えない。
         guard firstOpen == nil || firstOpenDone else { return }
+        zeroFrameworkLoggedAt = nil
         resetProvenStep()
         firstOpen = (nextOpenMode ?? .normal, "\(trigger)、前回離れたとき \(UserDefaults.standard.string(forKey: Self.lastExitKey) ?? "不明")")
         nextOpenMode = nil
