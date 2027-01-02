@@ -1531,9 +1531,9 @@ namespace SrdCompanion
             // いまの値は、いつも行の右端に出す（ChatGPT の設定の行、Amazon Music の再生位置と同じ）。つまみの吹き出しだけでは、指を離すと値が消え、
             // 元の 100% に戻したかが分からない。
             var value = new Text { size = TextSize.M };
-            value.AddToClassList("companion-setting__value");
-            // 2 桁と 3 桁で文字の幅が変わり、操作中にスライダーが伸び縮みするのを防ぐ。
-            (value.style.minWidth, value.style.flexShrink) = (56, 0);
+            // 幅は、2 桁と 3 桁で文字の幅が変わっても、操作中にスライダーが伸び縮みしない値にする。companion-setting__value は、右に Stepper が
+            // 続く行のもので、右の余白が付き、値が行の右端からずれるので使わない。
+            (value.style.minWidth, value.style.unityTextAlign, value.style.flexShrink) = (56, TextAnchor.MiddleRight, 0);
             void Show() => value.text = $"{Percent(Bust.Value):F0}%";
             Show();
             slider.SetValueWithoutNotify(Percent(Bust.Value));
