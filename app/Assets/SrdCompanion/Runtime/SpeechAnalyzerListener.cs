@@ -217,9 +217,9 @@ namespace SrdCompanion
         const float WakeResultSeconds = 2f;
         // VAD が発話の開始を知らせるまでの遅れを見込んで、待つ状態に戻す前に置く秒（自前で決めた値）。
         const float WakeVoiceStartSeconds = 0.5f;
-        // 呼びかけだけの文とみなす文字数の、ウェイクワードの文字数からの超過の上限（自前で決めた値）。「ねえ」を付けた呼びかけまでを含める。
-        // ウェイクワードが別の表記で認識された文では、短い用件が続いていても区別できないので、超過を認めない。
-        const int WakeOnlyExtraLetters = 2;
+        // 呼びかけだけの文とみなす、ウェイクワードの前の文字数の上限（自前で決めた値）。「ねえ」を付けた呼びかけまでを含める。
+        // ウェイクワードが別の表記で認識された文では、短い用件と区別しにくいので、文全体がウェイクワードの文字数までのときに限る。
+        const int WakeOnlyLeadLetters = 2;
         [SerializeField] TextAsset profile;
         AvatarProfile.WakeWord wakeWord = new();
         bool wakeWordMode;
@@ -353,8 +353,8 @@ namespace SrdCompanion
             var starts = runs.Where((run, i) => WordLength(e.text[Math.Min(run.offset, e.text.Length)..(i + 1 < runs.Count ? Math.Min(runs[i + 1].offset, e.text.Length) : e.text.Length)]) > 0)
                 .Select(run => run.start - woken).ToList();
             var wakeOnly = starts.Count > 0 && starts.TrueForAll(start => start < 0)
-                && (phrase < 0 || CallLength(e.text[(phrase + wakeWord.phrase.Length)..]) == 0)
-                && CallLength(e.text) <= CallLength(wakeWord.phrase) + (phrase >= 0 ? WakeOnlyExtraLetters : 0);
+                && (phrase < 0 ? WordLength(e.text) <= WordLength(wakeWord.phrase)
+                    : WordLength(e.text[..phrase]) <= WakeOnlyLeadLetters && TailLength(e.text[(phrase + wakeWord.phrase.Length)..]) == 0);
             // 認識した文字は話した内容なので出さない。
             Debug.Log($"[WakeWord] 検出のあとの最初の文: 呼びかけだけ {wakeOnly}、{WordLength(e.text)} 文字、ウェイクワードの表記 {(phrase >= 0 ? "あり" : "なし")}、"
                 + $"検出から語の始まりまでの秒 {string.Join("、", starts.Select(start => $"{start:F2}"))} [位置 {latestPosition:F2} 秒]");
@@ -362,7 +362,7 @@ namespace SrdCompanion
         }
 
         // 呼びかけの語尾を伸ばすか詰めた文字（「イメリスー」「イメリスっ」）は、用件の文字と数えない。
-        static int CallLength(string text) => WordLength(text) - text.Count(c => c is 'ー' or 'っ' or 'ッ');
+        static int TailLength(string text) => WordLength(text) - text.Count(c => c is 'ー' or 'っ' or 'ッ');
 
         // 用件を話し始めるまでの WakeWaitSeconds を、ここから数え直す。過ぎたら、WatchWakeWord がウェイクワードを待つ状態に戻す。
         void AwaitRequest()
