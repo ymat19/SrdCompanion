@@ -44,14 +44,18 @@
     --unity-image-tint-color: var(--appui-color-white);
 }
 
-.companion-status__clock {
+/* 左上の時刻（Chill with You の左上の時刻）。UI Toolkit は、角丸の半径が高さの半分を超えると、円弧ではなく、つぶれた楕円を描く。
+   そのため、上下の余白を見出しの名前と同じにし、半径は高さ（約 31px）の半分にいちばん近いトークンにする。 */
+.companion-header__clock {
+    position: absolute;
+    left: var(--appui-sizing-300);
     color: var(--appui-color-white);
-    padding: 0 var(--appui-spacing-200);
-    border-radius: var(--appui-sizing-275);
+    padding: var(--appui-spacing-50) var(--appui-spacing-300);
+    border-radius: var(--appui-sizing-200);
     background-color: rgba(0, 0, 0, 0.55);
 }
 
-/* 右上の欄。「その他」の下に、時刻と、その下にポモドーロの円形のタイマーを置く。 */
+/* 右上の欄。「その他」の下に、ポモドーロの円形のタイマーを置く。 */
 .companion-status {
     position: absolute;
     right: var(--appui-sizing-300);
@@ -75,11 +79,11 @@
     --progress-color: var(--appui-color-white);
 }
 
-/* 円は、CircularProgress の既定では大きさが 0 になるので、入れ物に大きさを与え、円と「1/4」を重ねる。
-   Chill with You の円形のタイマーに倣った経験値で、出典の数値は無い。 */
+/* 円と「1/4」を absolute で重ねるので、入れ物に大きさを与える。大きさは、App UI の CircularProgress の円（sizing-650）と同じにする。
+   違うと、円と「1/4」の中心がずれる。 */
 .companion-pomodoro__ring {
-    width: 56px;
-    height: 56px;
+    width: var(--appui-sizing-650);
+    height: var(--appui-sizing-650);
 }
 
 .companion-pomodoro__fill {
@@ -267,7 +271,8 @@
     color: var(--appui-color-white);
     margin-bottom: var(--appui-spacing-200);
     padding: var(--appui-spacing-50) var(--appui-spacing-300);
-    border-radius: var(--appui-sizing-275);
+    /* 高さ（約 34px）の半分を超えないトークン（.companion-header__clock と同じ理由）。 */
+    border-radius: var(--appui-sizing-200);
     background-color: rgba(0, 0, 0, 0.55);
 }
 
@@ -299,8 +304,9 @@
 
 .companion-dock__action .appui-text {
     color: var(--appui-color-white);
-    padding: 0 var(--appui-spacing-200);
-    border-radius: var(--appui-sizing-275);
+    padding: var(--appui-spacing-50) var(--appui-spacing-200);
+    /* 高さ（約 28px）の半分を超えないトークン（.companion-header__clock と同じ理由）。 */
+    border-radius: var(--appui-sizing-160);
     background-color: rgba(0, 0, 0, 0.55);
     margin-top: var(--appui-spacing-100);
 }
@@ -320,9 +326,53 @@
     background-color: rgba(0, 0, 0, 0.55);
 }
 
-/* 1 つ選ぶ一覧（聞き取り方、声）の行の文字。App UI の Radio は、size を変えても文字の大きさが変わらず、14px のままになる（Radio.uss に
-   font-size が無い）。iPhone の設定の行と同じ大きさに近い、App UI の本文のトークンを当てる。 */
-.companion-choices .appui-radio__label {
+/* 1 つ選ぶ一覧（聞き取り方、声、服装、踊る間の構図）の行と、服装の一覧に並ぶスイッチの名前の文字。
+   App UI の Radio は、size を変えても文字の大きさが変わらず、14px のままになる（Radio.uss に font-size が無い）。iPhone の設定の行と同じ大きさに近い、App UI の本文のトークンを当てる。 */
+.companion-choices .appui-radio__label,
+.companion-choices .appui-toggle__label {
+    font-size: var(--appui-font-sizes-body-xl);
+}
+
+/* 名前が 1 行に収まらない幅の端末や、名前の下に説明がある行でも、上下の行に重ならないよう、Radio の固定の高さ（L は 48px、M は 40px）を
+   下限に変える。App UI の Radio は、名前が長いと、名前ではなく丸い印が縮んでつぶれるので、印を縮めず、名前を折り返す。 */
+.companion-choices .appui-radio--size-l {
+    height: auto;
+    min-height: var(--appui-sizing-600);
+}
+
+.companion-choices .appui-radio--size-m {
+    height: auto;
+    min-height: var(--appui-sizing-500);
+}
+
+.companion-choices .appui-radio__button {
+    flex-shrink: 0;
+}
+
+.companion-choices .appui-radio > .appui-radio__label {
+    flex-shrink: 1;
+}
+
+.companion-choices .companion-choices__row--note {
+    padding: var(--appui-spacing-50) 0;
+}
+
+.companion-choices__titles {
+    flex-grow: 1;
+    flex-shrink: 1;
+}
+
+/* 説明の左端を名前にそろえる（名前の左の余白は App UI の Radio.uss）。使えない服の行でも、使えるようになるレベルを読めるよう、説明の
+   色は薄くしない。 */
+.companion-choices__titles > .appui-text {
+    margin-left: var(--appui-alias-control-gap-md);
+    white-space: normal;
+    color: var(--appui-foregrounds-50);
+}
+
+/* メニュー（「その他」と、ポモドーロの一時停止）の行の文字。App UI の MenuItem は size を持たず、文字は 14px のままなので、上の一覧と同じトークンを当てる
+   （iOS のメニューの文字は 17pt）。 */
+.appui-menuitem__label {
     font-size: var(--appui-font-sizes-body-xl);
 }
 
