@@ -1423,13 +1423,14 @@ namespace SrdCompanion
             name.AddToClassList("companion-setting__name");
             var number = new Text(initial.ToString()) { size = TextSize.M };
             number.AddToClassList("companion-setting__value");
-            var stepper = new Stepper { value = initial };
+            // App UI の Stepper の value は、いまの値ではなく、押した向き（増やすなら 1、減らすなら -1）なので、いまの値はここで数える。
+            var current = initial;
+            var stepper = new Stepper();
             stepper.RegisterValueChangedCallback(evt =>
             {
-                var clamped = Mathf.Clamp(evt.newValue, range.min, range.max);
-                stepper.SetValueWithoutNotify(clamped);
-                number.text = clamped.ToString();
-                onChanged(clamped);
+                current = Mathf.Clamp(current + evt.newValue, range.min, range.max);
+                number.text = current.ToString();
+                onChanged(current);
             });
             row.Add(name);
             row.Add(number);
