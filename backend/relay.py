@@ -235,7 +235,7 @@ def unanswered_signals(session: str) -> tuple[bool, str | None]:
 
 
 class Unanswered(NamedTuple):
-    """文もツールも出ないうちに取り消され、会話から外した利用者の発言。"""
+    """文もツールも出ないうちか、Claude に送る前に取り消され、会話に無い利用者の発言。"""
     prompt: str
     asides: list[dict]  # その発言に添えた、自発的な発話の写し
     memory: bool  # その発言に、記憶を添えたか。添えていなければ、記憶は前の発言に添えてあり、会話に残る。
@@ -781,6 +781,20 @@ def discard(task: asyncio.Future[ClaudeSDKClient] | None) -> None:
         asyncio.create_task(close())
 
 
+def pass_on(client: ClaudeSDKClient, prompt: str) -> None:
+    """Claude に送らないまま終わる発言を、次の要求に渡す。"""
+    if client.unanswered:
+        client.unanswered = client.unanswered._replace(prompt=with_unanswered(client.unanswered.prompt, prompt))
+    else:
+        client.unanswered = Unanswered(prompt, [], client.load_memory[0])
+
+
+async def passing_on(task: asyncio.Future[ClaudeSDKClient], prompt: str) -> ClaudeSDKClient:
+    client = await task
+    pass_on(client, prompt)
+    return client
+
+
 class Running:
     """生成中の要求。同じ会話の後の要求が、この要求の Claude Code を引き継ぐのに使う。"""
 
@@ -823,7 +837,7 @@ class Conversations:
             self.running = None
 
     async def take(self, conversation: str, system: str, model: str,
-                   previous: Running | None = None, signal: bool = False) -> tuple[ClaudeSDKClient, bool]:
+                   previous: Running | None = None, prompt: str = "") -> tuple[ClaudeSDKClient, bool]:
         """会話の Claude Code と、それがまだこの relay で答えていない resume のプロセスかを返す。
 
         同じ会話の前の要求が生成中なら、その生成を interrupt で止め、前の要求が keep したプロセスを引き継ぐ。
@@ -831,7 +845,8 @@ class Conversations:
         前の要求の終わりは、自前の秒数で打ち切らずに待つ。打ち切ると、2 つのプロセスが書く経路に戻るため。
         resume の接続が失敗したら、予備のプロセスで新しく始める。同じセッションを探して同じ失敗を繰り返さないため
         （アプリは、起動してから最初の返事を受け取るまで、保存した context_id を毎回付ける）。
-        signal（合図の要求）なら、外した発言（Unanswered）を合図の文につなげないので、外す前の会話で接続し直す。
+        prompt は、この要求の文。合図なら、外した発言（Unanswered）をつなげないので、外す前の会話で接続し直す。利用者の発言なら、接続を待つ間に
+        取り消されたときに、次の要求に渡す。
         """
         if previous:
             logger.info("conversation: a request for the same conversation is still running; interrupts it")
@@ -846,12 +861,21 @@ class Conversations:
             except Exception:
                 logger.exception("conversation: failed to interrupt the running request; does not wait for it")
         if self.kept and self.kept[0] == (conversation, system, model):
-            _, task, resumed = self.kept
+            key, task, resumed = self.kept
+            signal = prompt.lstrip().startswith(SIGNAL_PREFIX)
             self.kept = None
             self.stop_compacting()
             logger.info("conversation: uses the kept Claude Code (ready: %s)", task.done())
             try:
-                client = await task
+                try:
+                    client = await asyncio.shield(task)
+                except asyncio.CancelledError:
+                    # 用意しているプロセスは止めずに、次の要求で使う。
+                    if self.kept:
+                        discard(task)
+                    else:
+                        self.kept = key, task if signal else asyncio.create_task(passing_on(task, prompt)), resumed
+                    raise
                 if not (signal and client.unanswered):
                     return client, resumed
                 await client.disconnect()
@@ -1092,7 +1116,7 @@ async def answer(system: str, prompt: str, model: str, conversation: str | None 
         elif conversation:
             conversations.manner.heard(conversation, prompt)
             signal = prompt.lstrip().startswith(SIGNAL_PREFIX)
-            client, retry = await conversations.take(conversation, system, model, previous, signal)
+            client, retry = await conversations.take(conversation, system, model, previous, prompt)
             if client.unanswered:
                 prompt = with_unanswered(client.unanswered.prompt, prompt)
                 asides.put_back(conversation, client.unanswered.asides)
@@ -1108,6 +1132,8 @@ async def answer(system: str, prompt: str, model: str, conversation: str | None 
                 running.client = client
                 if running.handed:
                     # 後の要求が、このプロセスをそのまま使う。
+                    if not signal:
+                        pass_on(client, prompt)
                     completed = True
                     break
                 running.querying = True
@@ -1285,6 +1311,8 @@ async def answer(system: str, prompt: str, model: str, conversation: str | None 
                     running.client, running.querying = None, False
                 await asyncio.shield(client.disconnect())
                 client = await pool.take(system, model)
+                # 新しい会話には、記憶も、この発言に添える。
+                unanswered = unanswered and unanswered._replace(memory=True)
     finally:
         if not responded:
             logger.info("conversation: ended without a response, %.1fs after %s", time.monotonic() - (asked or began),
