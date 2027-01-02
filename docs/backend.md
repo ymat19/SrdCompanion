@@ -73,9 +73,9 @@ docker exec backend-api-1 python -c "import sqlite3; print(sqlite3.connect('/dat
 
 /synthesize は、AIAvatarKit の SynthesizeRequest の定義どおり、text、language、style_info を受け取る。アプリは、返答の [face:名前] を `{"styled_text": "[face:Joy]"}` の形式で style_info に設定する。server.py の aniwaffle_synthesizer は、AIAvatarKit の create_instant_synthesizer で、Aniwaffle の `POST /v1/tts` を `"realtime": true` を付けて呼び出す（選んだ理由は「realtime の料金と採否」）。応答は 48 kHz の 16 bit モノラルの PCM なので、AIAvatarKit の `AudioConverter.pcm_to_wave` で WAV ヘッダーを付けて返す。文には感情タグを付ける。parse_style で style_mapper（`[face:Joy]` → happy、`[face:Sorrow]` → sad、`[face:Angry]` → angry）を参照し、文を `<happy>…</happy>` のように、閉じタグまで付けて囲む（Aniwaffle は、閉じていないタグを 400 で拒否する）。次の 2 つの場合は、タグなしで合成する。1 つは、style_info が無い要求である（ビルド 349 以前。style_info を送るのは、e07ecd6 を含む最初のビルド 350 からである）。もう 1 つは、対応表に無い名前である（Neutral、Fun、今後追加する表情）。
 
-server.py の make_request が、文ごとにモデルを選ぶ。感情タグを付ける文は Waffle Mono（`waffle:0.1-preview`）、タグなしで合成する文は Waffle Flash（`waffle:0.1-flash-preview`）で合成する（選んだ理由は「Mono と Flash の使い分け」）。
+server.py の make_request が、/synthesize の要求ごとにモデルを選ぶ。感情タグを付ける要求は Waffle Mono（`waffle:0.1-preview`）、タグなしの要求は Waffle Flash（`waffle:0.1-flash-preview`）で合成する（選んだ理由は「Mono と Flash の使い分け」）。アプリは、返答を「。」「！」「？」「!」「?」、改行、「、」で区切って 1 つずつ /synthesize に送信し、style_info の styled_text には、その区切りの中にある [face:名前] だけを設定する。同じ文の後続の区切りには、アプリの ReportingSpeechSynthesizer が、その表情を style_info の `sentence_styled_text`（例 `"[face:Joy]"`）で設定する。make_request は、styled_text か sentence_styled_text のどちらかが対応表の感情タグになる要求を Mono で合成する。感情タグで文を囲むのは、従来どおり styled_text の分だけである。sentence_styled_text を送信しないビルド（PR 224 を含まないビルド）では、[face:名前] が入っている区切りだけが Mono になる。
 
-合成のたびに、`Aniwaffle input: <happy>…</happy> model=waffle:0.1-preview`（タグが無ければ `untagged model=waffle:0.1-flash-preview`）を DEBUG レベルで出力する（logging.json で、server のロガーだけを DEBUG まで出力する設定にしている）。会話の文は出力しない。Sentry の LoggingIntegration は、INFO 以上だけを Sentry のログとブレッドクラムにする。そのため、この行は Sentry に送信されない。server のロガーの ERROR と、合成時の例外（Aniwaffle に接続できない、など）は、従来どおり Sentry に送信される。
+合成のたびに、`Aniwaffle input: <happy>…</happy> model=waffle:0.1-preview`（タグが無ければ `untagged model=waffle:0.1-flash-preview`。感情タグのある文の後続の区切りは、タグを付けずに Mono で合成するので `untagged(sentence) model=waffle:0.1-preview`）を DEBUG レベルで出力する（logging.json で、server のロガーだけを DEBUG まで出力する設定にしている）。会話の文は出力しない。Sentry の LoggingIntegration は、INFO 以上だけを Sentry のログとブレッドクラムにする。そのため、この行は Sentry に送信されない。server のロガーの ERROR と、合成時の例外（Aniwaffle に接続できない、など）は、従来どおり Sentry に送信される。
 
 合成が成功するたびに、`Aniwaffle cost: usd=0.000462 billed_ms=4160 model=waffle:0.1-preview` を INFO レベルで出力する。値は、Aniwaffle の応答のヘッダー X-Cost-Usd（その合成の料金、米ドル）と X-Billed-Audio-Ms（課金の対象になった音声の長さ、ミリ秒）で、ヘッダーが無ければ `None` になる。model は、要求に指定したモデルである。Aniwaffle にはアカウント全体の残高や利用量を返す API が無いため（2027-01-02 に [openapi.json](https://aniwaffle.com/openapi.json) 1.16.0 で確認）、消費の増加は、この行を合計して調べる。コンテナのログはデプロイで消えるので、Sentry に残す。会話の文は含まない。直近の行は、次のコマンドで読む。このコマンドは、行が欠けても成功で終わるので、合計には使わない。合計するときは、[device-health.py](../.github/scripts/ios/device-health.py) の fetch と同じく、Sentry の events API で期間を固定して全部の行を読む。
 
@@ -906,19 +906,28 @@ WebSocket では、最初のチャンクを、文の長さによらず 0.4〜0.6
 | 有声区間の RMS（Mono との差を 16 文で平均） | — | +0.8 dB | Flash が少し大きい。Mono どうしでも、文によって最大 2.2 dB の差がある |
 | 同じ文字数の文のクレジット | 1 | 0.55 | 単価が半分で、課金の対象になる音声が 9.6% 長い |
 
-本番の返答（2026-12-13〜2027-01-02、約 5 万 3 千文字）を、いまの対応表で分けると、感情タグを付ける文が 45%、自発的な発話（request_text が `$` で始まる）が 38%、返答の 1 文目が 26% だった。比べた使い分けと、その期間の文字数から換算した月のクレジットを示す。
+アプリが /synthesize に送信する単位は、文ではない。ChatdollKit の LLMContentProcessor は、返答を「。」「！」「？」のほかに「、」でも区切る（OptionalSplitChars。MaxLengthBeforeOptionalSplit が既定値の 0 なので、長さによらず区切る）。ModelController.ToAnimatedVoiceRequest は、区切りごとに新しい TTSConfiguration を生成するので、[face:名前] は後続の区切りに引き継がれない。「[face:Joy]おかえり、今日もおつかれさま。」では、「おかえり、」だけに happy のタグが付く。
+
+2027-01-02 01:28 JST に反映した最初の実装（PR 205）は、styled_text だけでモデルを選んだ。そのため、Mono になるのは [face:名前] が入っている区切りだけで、文の途中の読点でモデルが替わった。オーナーが選んだのは「感情タグのある文は Mono」なので、同じ日に、文の終わりまで Mono にする sentence_styled_text を追加した。
+
+本番の返答（2026-12-13〜2027-01-02、775 件、約 5 万 3 千文字）を、いまの対応表で分けた。[face:名前] が入っていて感情タグが付く文は、2,445 文のうち 578 文で、文字数では 22%（52,894 文字のうち 11,713 文字）だった。区切りの単位では、感情タグが付く区切りは、4,696 個のうち 614 個で、文字数では 8.5%（52,911 文字のうち 4,485 文字）だった。自発的な発話（request_text が `$` で始まる）は 38%、返答で最初の区切りは 10% だった。比べた使い分けと、その期間の文字数から換算した月のクレジットを示す。すべて Mono の約 29 万は、文の単位で合成した計測値（1 文字 0.227 秒）から換算した値で、読点で区切った場合の文末の無音は含んでいない。
+
+2027-01-02 の朝までは、この節に「感情タグを付ける文が 45%」「採用した使い分けで月に約 22 万クレジット」と書いていた。Claude が、アプリの区切り方を確認せずに、表情が次の [face:名前] まで文をまたいで続くと仮定して集計した値で、誤りである。
 
 | 使い分け | 月のクレジット | モデルが替わる箇所 | 採否 |
 |---|---|---|---|
 | すべて Mono | 約 29 万 | 無い | 変更前。Starter（月 36 万クレジット）の上限に近い |
-| 感情タグを付ける文は Mono、ほかは Flash | 約 22 万 | 感情タグが替わる文の境目 | 採用。モデルが替わる箇所は、タグで声色が変わる箇所と重なる。server.py の変更だけで済む |
+| 感情タグのある文は Mono、ほかは Flash | 約 19 万 | 感情タグのある文の前後。[face:名前] が文の途中にあれば、その区切りの前 | 採用。文字数の 22% を Mono として換算した。[face:名前] より前の区切りは Flash なので、実際はこれより少ない |
+| 感情タグを付ける区切りだけ Mono、ほかは Flash | 約 17 万 | [face:名前] が入っている区切りの前後。文の途中の読点でも替わる | PR 205 の実装。オーナーが選んだ使い分けと違うので、置き換えた |
 | 自発的な発話は Flash、会話の返答は Mono | 約 24 万 | 返答の途中では替わらない | 次点。/synthesize は場面を知らないので、アプリが style_info で場面を送る変更が要る |
-| 返答の 1 文目は Mono、2 文目以降は Flash | 約 19 万 | 毎回、1 文目と 2 文目の間 | 不採用。合成の速さに差が無く、1 文目だけを Mono にする理由が無い |
+| 返答で最初の区切りは Mono、後続は Flash | 約 17 万 | 毎回、最初の区切りの直後 | 不採用。合成の速さに差が無く、最初の区切りだけを Mono にする理由が無い |
 | すべて Flash | 約 16 万 | 無い | 不採用。文の間が約 0.3 秒ずつ長くなる |
 
-声がつながって聞こえるかは、数値（F0、RMS）でしか確認していない。Claude は音声を聴いていない。切り替え方ごとにつなげた音声は、Artifact「凪の声 MonoとFlashの使い分けの聴き比べ」にして、同じスレッドに添付した。計測は 1 文につき 1 回ずつで、Aniwaffle が混雑している時間帯の速さは測定していない。
+声がつながって聞こえるかは、数値（F0、RMS）でしか確認していない。Claude は音声を聴いていない。切り替え方ごとにつなげた音声は、Artifact「凪の声 MonoとFlashの使い分けの聴き比べ」にして、同じスレッドに添付した。この音声は、文の単位でモデルを切り替えたもので、読点でも切り替わる本番の動作を再現していない。オーナーは、この音声と「感情タグを付ける文が 45%」の説明をもとに選んだ。誤りは、2027-01-02 の朝に同じスレッドでオーナーに報告した。計測は 1 文につき 1 回ずつで、Aniwaffle が混雑している時間帯の速さは測定していない。
 
 計測した声は Nagi だけである。ほかの声は、Flash が要求を受け付けることだけを確認した。2027-01-02 に、server.py の VOICE_IDS の 11 人それぞれで、タグなしの短い文を本物の Aniwaffle の Flash（`/v1/tts`、realtime、48 kHz）に 1 回ずつ送信し、11 回とも 200 と音声が返った。Nagi 以外の声で、Mono と Flash の声がつながって聞こえるかは確認していない。
+
+PR 205 を本番に反映したあとのログ（2027-01-02 01:28〜10:01 JST、/synthesize が 373 回。[face:名前] が入っている区切りだけが Mono になる実装）では、Mono が 27 回（7.2%）、Flash が 346 回で、タグとモデルの組み合わせが違う行と、合成の例外は 0 件だった。05:29 JST 以降の 181 回で、`Aniwaffle input` の行から `Aniwaffle cost` の行までの時間は、Flash が中央値 0.84 秒（167 回）、Mono が中央値 1.26 秒（9 回）だった。Mono は回数が少なく、速さの差は判断できない。
 
 ## ローカルで確認する手順
 

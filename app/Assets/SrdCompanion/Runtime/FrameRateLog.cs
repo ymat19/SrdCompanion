@@ -1,4 +1,6 @@
+using System.Linq;
 using System.Runtime.InteropServices;
+using Unity.Profiling;
 using UnityEngine;
 
 namespace SrdCompanion
@@ -9,9 +11,13 @@ namespace SrdCompanion
     // FrameTimingManager で読む。
     // fps だけにしないのは、iOS の上限の 30 fps に届いている間は、負荷が増えても値が変わらないため。
     // 踊っている間は、アクティビティが stand のままなので、AvatarDance を見て、別の区間として dance の名前で出す。
-    // 端末の熱の状態と使えるメモリは、区間の始まりと終わりの値を出す。Unity の Adaptive Performance の
+    // 端末の熱の状態、使えるメモリ、電池の残量は、区間の始まりと終わりの値を出す。Unity の Adaptive Performance の
     // Apple のプロバイダー（com.unity.adaptiveperformance.apple）も thermalState を読むが、同じパッケージの 6.0 のマニュアルの
     // 目次と Requirements のページには、使えるメモリを読む機能の記載が無い。そのため、Apple の API を SrdDeviceLoad.mm で読む。
+    // 区間の終わりには、メモリの内訳も出す。使えるメモリが減り続けたときに、C#、描画、音声、そのほかのどれが増えたかを分けるためである。
+    // Unity の ProfilerRecorder で、リリースビルドでも読めるカウンター（Profiler counters reference の Availability in release players）を読む。
+    // 描画の Gfx Used Memory はリリースビルドで読めないので、Metal の MTLDevice.currentAllocatedSize を SrdDeviceLoad.mm で読む。
+    // System Used Memory は常駐メモリで、iOS が上限と比べる値（phys_footprint）とは違う。上限までの残りは「使えるメモリ」で読む。
     public sealed class FrameRateLog : MonoBehaviour
     {
         // sleep は 1 時間以上続くので、終わりを待たずに出す。
@@ -21,6 +27,14 @@ namespace SrdCompanion
         // バックグラウンドにいた時間と、アプリを開いたときの読み込みの時間は、次に数えるフレームの長さに入るので数えない。そのあとの停止は、
         // これより長くても数える。
         const float MaxFrameSeconds = 1f;
+
+        // メモリ不足の通知は、毎フレーム続くことがある（ビルド 825）ので、内訳はこの間隔より詰めて出さない。
+        const float LowMemorySeconds = 60f;
+        static readonly (string counter, string label)[] MemoryCounters =
+        {
+            ("System Used Memory", "常駐"), ("Total Used Memory", "Unity"), ("GC Used Memory", "C#"), ("GC Reserved Memory", "C# の確保"),
+            ("Audio Used Memory", "音声"),
+        };
 
         [SerializeField] AvatarActivity activity;
         [SerializeField] SrdViewSpaceFit fit;
@@ -44,6 +58,38 @@ namespace SrdCompanion
         Load plain, flattened;
         string current, started;
         bool onElf, resumed;
+        ProfilerRecorder[] memory;
+        float lowMemoryAt = float.NegativeInfinity;
+
+        void OnEnable()
+        {
+            memory = MemoryCounters.Select(c => ProfilerRecorder.StartNew(ProfilerCategory.Memory, c.counter)).ToArray();
+            Application.lowMemory += OnLowMemory;
+        }
+
+        void OnDisable()
+        {
+            Application.lowMemory -= OnLowMemory;
+            foreach (var recorder in memory) recorder.Dispose();
+        }
+
+        void OnLowMemory()
+        {
+            if (Time.unscaledTime - lowMemoryAt < LowMemorySeconds) return;
+            lowMemoryAt = Time.unscaledTime;
+            Debug.Log($"[Frame] メモリ不足の通知: {current} {DeviceLoad()}、{Memory()}");
+        }
+
+        string Memory() => "内訳 " + string.Join("、", MemoryCounters.Select((c, i) => $"{c.label} {(memory[i].Valid ? $"{memory[i].LastValue / (1024 * 1024)} MB" : "取得できない")}")) + Graphics();
+
+        static string Graphics()
+        {
+#if UNITY_IOS && !UNITY_EDITOR
+            return $"、描画 {SrdDeviceLoad_GraphicsMemoryMB()} MB";
+#else
+            return "";
+#endif
+        }
 
         void Update()
         {
@@ -83,17 +129,21 @@ namespace SrdCompanion
         void Report()
         {
             if (plain.seconds + flattened.seconds >= MinSeconds)
-                Debug.Log($"[Frame] {current} {(onElf ? "ELF-MN1" : "端末の画面")} 平らに描かない間: {plain} / 平らに描く間: {flattened} / 始まり: {started} / 終わり: {DeviceLoad()}");
+                Debug.Log($"[Frame] {current} {(onElf ? "ELF-MN1" : "端末の画面")} 平らに描かない間: {plain} / 平らに描く間: {flattened} / 始まり: {started} / 終わり: {DeviceLoad()}、{Memory()}");
             (plain, flattened) = (default, default);
         }
+
+        // 電池の減りは、聞き取り方（いつも聞き取るか、ウェイクワードで聞き取るか）ごとに比べる。充電中は比べられないので、状態も出す。
+        // batteryLevel は、残量を取得できないとき -1 を返す。
+        static string Battery() => SystemInfo.batteryLevel < 0f ? "電池 取得できない" : $"電池 {SystemInfo.batteryLevel * 100f:F0}%（{SystemInfo.batteryStatus}）";
 
         static string DeviceLoad()
         {
 #if UNITY_IOS && !UNITY_EDITOR
             var thermal = SrdDeviceLoad_ThermalState() switch { 0 => "nominal", 1 => "fair", 2 => "serious", 3 => "critical", _ => "unknown" };
-            return $"thermalState {thermal}、使えるメモリ {SrdDeviceLoad_AvailableMemoryMB()} MB";
+            return $"thermalState {thermal}、使えるメモリ {SrdDeviceLoad_AvailableMemoryMB()} MB、{Battery()}";
 #else
-            return "thermalState と使えるメモリは、iOS の実機だけで読む";
+            return "thermalState、使えるメモリ、電池は、iOS の実機だけで読む";
 #endif
         }
 
@@ -103,6 +153,9 @@ namespace SrdCompanion
 
         [DllImport("__Internal")]
         static extern int SrdDeviceLoad_AvailableMemoryMB();
+
+        [DllImport("__Internal")]
+        static extern int SrdDeviceLoad_GraphicsMemoryMB();
 #endif
     }
 }
