@@ -983,9 +983,18 @@ namespace SrdCompanion
             return captionText.MeasureTextSize("あ", inner, VisualElement.MeasureMode.AtMost, 0, VisualElement.MeasureMode.Undefined).y;
         }
 
+        // MeasureTextSize は、行の頭に置けない文字かどうかを、前に測った別の文の文字で判断することがある（Unity 6000.3.30f1 の
+        // TextGenerator.CalculatePreferredValues が、まだ書いていない次の文字を読む）。描くときより行が少なくなり、文の上下が切れる。
+        // 同じ文を先に 1 度測ると、次の文字が正しくなる。
+        static Vector2 Measure(TextElement element, string text, float width, VisualElement.MeasureMode mode)
+        {
+            element.MeasureTextSize(text, 0, VisualElement.MeasureMode.Undefined, 0, VisualElement.MeasureMode.Undefined);
+            return element.MeasureTextSize(text, width, mode, 0, VisualElement.MeasureMode.Undefined);
+        }
+
         bool FitsInTwoLines(string text, float inner)
         {
-            var height = captionText.MeasureTextSize(text, inner, VisualElement.MeasureMode.AtMost, 0, VisualElement.MeasureMode.Undefined).y;
+            var height = Measure(captionText, text, inner, VisualElement.MeasureMode.AtMost).y;
             return height <= CaptionHeight(inner);
         }
 
@@ -1133,8 +1142,10 @@ namespace SrdCompanion
             var plain = bubble.userData == null && column.ClassListContains("companion-conversation__column");
             if (!plain && !Mathf.Approximately(bubble.resolvedStyle.maxWidth.value, limit)) bubble.style.maxWidth = limit;
             var inner = limit - bubble.resolvedStyle.paddingLeft - bubble.resolvedStyle.paddingRight;
-            var measured = message.MeasureTextSize(message.text, inner, VisualElement.MeasureMode.AtMost, 0, VisualElement.MeasureMode.Undefined).x;
+            var measured = Measure(message, message.text, inner, VisualElement.MeasureMode.AtMost).x;
             var width = Mathf.Min(measured + 1f / message.scaledPixelsPerPoint, inner);
+            // レイアウトの計算も Measure に書いた誤りを含むので、高さの下限を渡す。
+            message.style.minHeight = Measure(message, message.text, width, VisualElement.MeasureMode.Exactly).y;
             if (Mathf.Approximately(message.resolvedStyle.minWidth.value, width)) return;
             message.style.minWidth = width;
         }
