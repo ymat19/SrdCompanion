@@ -1138,14 +1138,15 @@ namespace SrdCompanion
             // Patch は、レイアウトの前（display: none から戻した直後）にも呼ぶ。幅が 0 の間は計算せず、そのあとの
             // GeometryChangedEvent で計算する。
             if (column == null || column.contentRect.width <= 0) return;
-            var limit = BubbleLimit(bubble, column.contentRect.width);
+            // 接続中の一覧の相手の返答は、吹き出しの上限を当てず、欄の幅いっぱいで折り返す。
             var plain = bubble.userData == null && column.ClassListContains("companion-conversation__column");
+            var limit = plain ? column.contentRect.width : BubbleLimit(bubble, column.contentRect.width);
             if (!plain && !Mathf.Approximately(bubble.resolvedStyle.maxWidth.value, limit)) bubble.style.maxWidth = limit;
             var inner = limit - bubble.resolvedStyle.paddingLeft - bubble.resolvedStyle.paddingRight;
             var measured = Measure(message, message.text, inner, VisualElement.MeasureMode.AtMost).x;
             var width = Mathf.Min(measured + 1f / message.scaledPixelsPerPoint, inner);
-            // レイアウトの計算も Measure に書いた誤りを含むので、高さの下限を渡す。
-            message.style.minHeight = Measure(message, message.text, width, VisualElement.MeasureMode.Exactly).y;
+            // レイアウトの計算も Measure に書いた誤りを含むので、高さの下限を渡す。同じ文を測った直後なので、1 度でよい。
+            message.style.minHeight = message.MeasureTextSize(message.text, width, VisualElement.MeasureMode.Exactly, 0, VisualElement.MeasureMode.Undefined).y;
             if (Mathf.Approximately(message.resolvedStyle.minWidth.value, width)) return;
             message.style.minWidth = width;
         }
