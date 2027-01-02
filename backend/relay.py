@@ -825,6 +825,8 @@ class Conversations:
         # 圧縮を待つ間と、圧縮している間だけ入る。やめさせるときに立てる。
         self.compacting: asyncio.Event | None = None
         self.manner = Manner()
+        # (会話の鍵, 合図の次の、利用者の発言まで残す発言)。合図に答える間に、プロセスが圧縮や失敗で替わっても残るよう、プロセスには付けない。
+        self.held: tuple[str, Unanswered] | None = None
 
     def start(self, conversation: str) -> tuple[Running, Running | None]:
         """要求を生成中として登録し、同じ会話でまだ終わっていない前の要求を返す。"""
@@ -880,13 +882,11 @@ class Conversations:
                     raise
                 if not signal or not client.unanswered or client.unanswered.prompt == client.unanswered.unsent:
                     return client, resumed
-                unsent = client.unanswered.unsent
+                if unsent := client.unanswered.unsent:
+                    self.held = conversation, Unanswered(unsent, [], False, unsent)
                 await client.disconnect()
                 session = await asyncio.to_thread(find_session, conversation)
-                client = await connect(system, model, resume=session, persist=True)
-                if unsent:
-                    pass_on(client, unsent)
-                return client, True
+                return await connect(system, model, resume=session, persist=True), True
             except Exception:
                 logger.exception("conversation: the prepared Claude Code failed; starts a new session")
                 return await pool.take(system, model), False
@@ -1126,10 +1126,14 @@ async def answer(system: str, prompt: str, model: str, conversation: str | None 
             conversations.manner.heard(conversation, prompt)
             signal = prompt.lstrip().startswith(SIGNAL_PREFIX)
             client, retry = await conversations.take(conversation, system, model, previous, prompt)
-            if client.unanswered and not signal:  # 合図なら、次の利用者の発言まで残す。
-                prompt = with_unanswered(client.unanswered.prompt, prompt)
-                asides.put_back(conversation, client.unanswered.asides)
-                client.unanswered = None
+            if signal and client.unanswered:
+                conversations.held, client.unanswered = (conversation, client.unanswered), None
+            elif not signal:
+                held = conversations.held[1] if conversations.held and conversations.held[0] == conversation else None
+                for unanswered_before in filter(None, (client.unanswered, held)):  # held のほうが古い。
+                    prompt = with_unanswered(unanswered_before.prompt, prompt)
+                    asides.put_back(conversation, unanswered_before.asides)
+                conversations.held = client.unanswered = None
             wishes.said = prompt  # 前の要求を止め終わるまでは、前の要求のツールが、前の発言を読む。
         else:
             client, retry = await connect(system, model), False
