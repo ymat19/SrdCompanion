@@ -680,8 +680,13 @@
     "face": "Doze"
   },
   "armArcs": [
-    { "from": "idle", "to": "idle_waist", "left": { "open": 14 } },
-    { "from": "idle_waist", "to": "idle", "left": { "open": 12 } },
+    { "state": "idle_waist", "jacket": "with", "left": { "open": 10, "forward": 6 } },
+    { "state": "wave_hand", "jacket": "with", "left": { "open": 14 } },
+    { "state": "rub_neck", "jacket": "with", "left": { "open": 16 } },
+    { "from": "idle", "to": "idle_waist", "jacket": "with", "left": { "open": 8, "forward": 8 } },
+    { "from": "idle_waist", "to": "idle", "jacket": "with", "left": { "open": 8, "forward": 8 } },
+    { "from": "idle", "to": "idle_waist", "jacket": "without", "left": { "open": 14 } },
+    { "from": "idle_waist", "to": "idle", "jacket": "without", "left": { "open": 12 } },
     { "from": "idle", "to": "idle_chest", "right": { "open": 10, "forward": 18, "elbow": 6 } },
     { "from": "idle_chest", "to": "idle", "right": { "open": 10, "forward": 12 } },
     { "from": "idle", "to": "listen", "right": { "open": 24, "forward": 18 } },

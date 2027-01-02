@@ -29,7 +29,7 @@ namespace SrdCompanion
         // （Anime Girl Idle Animations の Readme の「Animation Layers in additive mode」の使い方）。
         public Motion[] gestures = Array.Empty<Motion>();
 
-        // 状態が遷移する間だけ、腕を体から離す量（TransitionArms）。同じ遷移に合うものが複数あれば、全部を足す。
+        // 状態が遷移する間か、ある状態の間だけ、腕を体から離す量（TransitionArms）。合うものが複数あれば、全部を足す。
         public ArmArc[] armArcs = Array.Empty<ArmArc>();
 
         [Serializable]
@@ -38,13 +38,18 @@ namespace SrdCompanion
             // 遷移元と遷移先の、Animator の状態の名前。空なら、どの状態でも合う。
             public string from;
             public string to;
+            // 空でなければ、遷移の間ではなく、この状態の間ずっと回す。遷移の間は、この状態の重みの分だけ回す。
+            public string state;
+            // 上着（jacket.meshes）を着ている間だけ（with）、着ていない間だけ（without）、空ならどちらでも。上着は体から離れて垂れるので、
+            // 手と前腕が当たる位置が、上着の無い服と違う。
+            public string jacket;
             // 量がいちばん大きくなる、遷移の進み（0〜1）。手が遷移の終わり近くで体に入るときは、後ろへずらす。
             public float peak = 0.5f;
             public ArmTurn left = new ArmTurn();
             public ArmTurn right = new ArmTurn();
         }
 
-        // 遷移の中ほどで回す角度（度）。open は肩から体の横へ、forward は肩から体の前へ、elbow は手の位置を変えずに肘だけを外へ。
+        // 回す角度（度）。遷移では、量がいちばん大きいときの角度。open は肩から体の横へ、forward は肩から体の前へ、elbow は手の位置を変えずに肘だけを外へ。
         [Serializable]
         public sealed class ArmTurn
         {

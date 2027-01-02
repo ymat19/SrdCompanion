@@ -3,13 +3,14 @@ using UnityEngine;
 
 namespace SrdCompanion
 {
-    // ベースのレイヤーの状態が遷移する間だけ、IMERIS.json の armArcs に書いた腕を、体の横と前へわずかに回す。遷移は 2 つの姿勢をまっすぐ混ぜるので、
+    // ベースのレイヤーの状態が遷移する間か、ある状態の間だけ、IMERIS.json の armArcs に書いた腕を、体の横と前へわずかに回す。遷移は 2 つの姿勢をまっすぐ混ぜるので、
     // 体の前で重ねた手を腰や胸に移す途中で、手と前腕が胴を通る。
-    // 回す量は sin²(π × 遷移の進み) で、遷移の両端では 0 なので、遷移元と遷移先の姿勢は変わらない。量の山の位置は、進みを累乗してずらす（peak）。
+    // 遷移の行で回す量は sin²(π × 遷移の進み) で、遷移の両端では 0 なので、遷移元と遷移先の姿勢は変わらない。量の山の位置は、進みを累乗してずらす（peak）。
     // 山を後ろへずらすと、下がり方が Speed の上限に掛かり、遷移のあとも 0.1 秒ほど量が残る。
     // 差分のクリップ（AnimatorBuilder.Fitted）にしないのは、待機はループするので、始めの差分が毎周期に出て、途中から別の状態へ移るときには
     // 効かないためである。DanceArms で直さないのは、体に入ってから回すので、0.5 秒の遷移に間に合わないためである。Animator の遷移には、
     // 重みの曲線も、途中の姿勢も指定できない（AnimatorStateTransition の文書を見た）。
+    // 状態の間ずっと回す行（state）も、差分のクリップにしない。上着を着ているときだけ回すので、服で切り替わらないクリップでは作れないためである。
     // DanceArms（9000）が体に入った深さを測る前に回す。
     [DefaultExecutionOrder(8999)]
     public sealed class TransitionArms : MonoBehaviour
@@ -25,7 +26,7 @@ namespace SrdCompanion
 
         sealed class Arc
         {
-            public int From, To;
+            public int From, To, State;
             public AvatarProfile.ArmArc Setting;
             public float Amount;
         }
@@ -33,13 +34,16 @@ namespace SrdCompanion
         Animator animator;
         Arc[] arcs = System.Array.Empty<Arc>();
         (Transform upper, Transform lower, Transform hand)[] arms;
+        SkinnedMeshRenderer[] jackets = System.Array.Empty<SkinnedMeshRenderer>();
 
         // AvatarBootstrap.AvatarReady から受ける。
         public void Setup(GameObject avatar)
         {
             animator = avatar.GetComponent<Animator>();
             static int Hash(string state) => string.IsNullOrEmpty(state) ? 0 : Animator.StringToHash(state);
-            arcs = AvatarProfile.Parse(profile.text).armArcs.Select(a => new Arc { From = Hash(a.from), To = Hash(a.to), Setting = a }).ToArray();
+            var settings = AvatarProfile.Parse(profile.text);
+            arcs = settings.armArcs.Select(a => new Arc { From = Hash(a.from), To = Hash(a.to), State = Hash(a.state), Setting = a }).ToArray();
+            jackets = avatar.GetComponentsInChildren<SkinnedMeshRenderer>(true).Where(r => settings.jacket.meshes.Contains(r.name)).ToArray();
             arms = new[]
             {
                 (animator.GetBoneTransform(HumanBodyBones.LeftUpperArm), animator.GetBoneTransform(HumanBodyBones.LeftLowerArm), animator.GetBoneTransform(HumanBodyBones.LeftHand)),
@@ -51,11 +55,16 @@ namespace SrdCompanion
         {
             if (animator == null || arcs.Length == 0) return;
             var moving = animator.IsInTransition(0);
-            var (from, to, progress) = moving ? (animator.GetCurrentAnimatorStateInfo(0).shortNameHash, animator.GetNextAnimatorStateInfo(0).shortNameHash, Mathf.Clamp01(animator.GetAnimatorTransitionInfo(0).normalizedTime)) : (0, 0, 0f);
+            var now = animator.GetCurrentAnimatorStateInfo(0).shortNameHash;
+            var (from, to, progress) = moving ? (now, animator.GetNextAnimatorStateInfo(0).shortNameHash, Mathf.Clamp01(animator.GetAnimatorTransitionInfo(0).normalizedTime)) : (0, 0, 0f);
+            var jacket = false;
+            foreach (var cloth in jackets) jacket |= cloth.enabled && cloth.gameObject.activeInHierarchy;
             foreach (var arc in arcs)
             {
                 var wanted = 0f;
-                if (moving && (arc.From == 0 || arc.From == from) && (arc.To == 0 || arc.To == to))
+                if (!string.IsNullOrEmpty(arc.Setting.jacket) && (arc.Setting.jacket == "with") != jacket) wanted = 0f;
+                else if (arc.State != 0) wanted = (now == arc.State ? 1f - progress : 0f) + (moving && to == arc.State ? progress : 0f);
+                else if (moving && (arc.From == 0 || arc.From == from) && (arc.To == 0 || arc.To == to))
                 {
                     var wave = Mathf.Sin(Mathf.PI * Mathf.Pow(progress, Mathf.Log(0.5f) / Mathf.Log(arc.Setting.peak)));
                     wanted = wave * wave;
