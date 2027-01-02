@@ -261,6 +261,7 @@ CI で使うツールのバージョンは、ランナーのイメージの更�
 | pyjwt、cryptography、urllib3 | [asc-requirements.txt](../.github/scripts/ios/asc-requirements.txt)（ハッシュつき） | 2.15.1、51.0.1、2.8.0 |
 | ccache | [ccache-toolchain.sh](../.github/scripts/ios/ccache-toolchain.sh)（GitHub の ccache/ccache の Releases から macOS 用のバイナリを取得し、ハッシュで検証する） | 4.14.4 |
 | webrtc-audio-processing（AEC3）と、ビルドに使う meson、ninja | [webrtc-apm.env](../.github/scripts/ios/webrtc-apm.env)（タグとコミットのハッシュで固定する。abseil は、webrtc-audio-processing の wrap がハッシュつきで取得する） | v2.1、meson 1.7.0、ninja 1.11.1.3 |
+| LiveKit WakeWord と、ONNX Runtime の Objective-C のバインディング | [wake-word.env](../.github/scripts/ios/wake-word.env)（タグとコミットのハッシュで固定する） | v2.2.0、1.24.2（ONNX Runtime の本体は sherpa-onnx と同じ 1.28.2） |
 | Unity のイメージ | [app/ProjectSettings/ProjectVersion.txt](../app/ProjectSettings/ProjectVersion.txt) | 6000.3.30f1 |
 | 1Password の CLI | 各ワークフローの install-cli-action の version | 2.42.0 |
 | ios-testflight と backend-secrets の age | [mise.toml](../mise.toml)（jdx/mise-action が age だけをインストールする） | 1.4.0 |
@@ -331,4 +332,5 @@ ChatdollKit の .cs は変更しないため、ChatdollKit が返答の文を含
 |---|---|
 | AIAvatarKitService の `Deserialize error: …`（SSE の行が分かれたとき） | SentryFilter が SetBeforeSendLog で送信しない |
 | AIAvatarKitService の `Error in AIAvatarKit: …`（aiavatar が error の応答を返したとき。JSON に context_id と session_id を含む） | SentryFilter が SetBeforeSend でイベントのメッセージを `Error in AIAvatarKit` に置き換え、SetBeforeSendLog で構造化ログを送信しない |
+| Unity の `Calling Animator.GotoState on Synchronize layer …`（ChatdollKit の ModelController.ResetLayers が、同期レイヤーにも CrossFadeInFixedTime を呼んだとき） | SentryFilter が SetBeforeSendLog で送信しない。返答の文は含まないが、約 7 秒ごとに出て、ほかの警告が埋もれるため |
 | SpeechSynthesizerBase の `Download task ends with no cache: …` と `Download task for … timed out.`（キャッシュのキーを含む） | ReportingSpeechSynthesizer.GetCacheKey が、キーを HMAC-SHA256 の 16 進にする。警告は送信するが、返答の文は含まない |

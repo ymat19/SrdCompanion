@@ -381,7 +381,7 @@ namespace SrdCompanion
         {
             // activities の id。ids があるときは、候補の名前（pomodoro の一覧にも、この名前で書く）。
             public string id;
-            // 空でなければ、この候補が選ばれるたびに、ここに書いた activities の id から、同じ確率で 1 つを引く（読書の 6 つのポーズ）。
+            // 空でなければ、この候補が選ばれるたびに、ここに書いた activities の id から、同じ確率で 1 つを引く（読書の 5 つのポーズ）。
             public string[] ids = Array.Empty<string>();
             public float dayWeight;
             public float nightWeight;
@@ -520,6 +520,20 @@ namespace SrdCompanion
         {
             public Vector3 offset;
             public float radius;
+        }
+
+        // ウェイクワード。phrase は利用者に見せる呼びかけの言葉、model は StreamingAssets/WakeWord/<model>.onnx の名前、threshold は検出と
+        // みなすスコア（0〜1）。ウェイクワードを替えるときは、docs/wake-word.md の手順で学習したモデルを
+        // 素材リポジトリに置き、この 3 つを書き換える。
+        // model が空なら、聞き取り方は選べない。
+        public WakeWord wakeWord = new();
+
+        [Serializable]
+        public sealed class WakeWord
+        {
+            public string phrase;
+            public string model;
+            public float threshold = 0.5f;
         }
 
         // 服装（Item 60）。1 つの VRM に全部の服を入れ、選んだ服のノードだけを描画する。VRM を読み直さないので、切り替えは

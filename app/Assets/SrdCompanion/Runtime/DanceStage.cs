@@ -28,6 +28,7 @@ namespace SrdCompanion
         // 引いた構図で、光の帯、光の筋、紙吹雪を上へ広げる倍率。
         public const float WideHeight = 1.35f;
         static readonly int ColorId = Shader.PropertyToID("_Color");
+        static readonly int KeptId = Shader.PropertyToID("_StageKept"), CoveredId = Shader.PropertyToID("_StageCovered"), ShadowKeptId = Shader.PropertyToID("_ShadowKept");
 
         [SerializeField] AvatarDance dance;
         [SerializeField] SrdViewSpaceFit fit;
@@ -97,6 +98,58 @@ namespace SrdCompanion
                 beam.GetComponent<Renderer>().bounds = new Bounds(bounds.center + front * Vector3.Dot(beam.position - wall.transform.position, front), bounds.size);
         }
 
+        CabinFade[] coveredFades, coverFades;
+        // 舞台が消えたあとも、家具の画素を間引いているか。
+        bool settling;
+
+        // 家具は、舞台が覆い切るまで、元の材質のまま描き、舞台を上から重ねる。横か後ろから見て壁を消している間は、覆う物が無いので、画素を間引いて薄くする。
+        // 壁の濃さに応じて 2 つを混ぜるのは、途中で視点を回したときに、家具の明るさが急に変わらないようにするためである。
+        // 舞台が覆い切ったら描かない。enabled は、部屋の側が切り替えることがあるので使わない。
+        void CoverFurniture()
+        {
+            coveredFades ??= System.Array.ConvertAll(covered, FadeOf);
+            coverFades ??= System.Array.ConvertAll(covers, r => FadeOf(r.transform.parent));
+            // 壁が薄い間は、舞台を重ねた家具も、壁越しと、床と部屋の壁の隙間で見える。level が 1 になって描くのを止めるときに残っていると、急に消えるので、
+            // その前に、描く画素を 0 にする。
+            var kept = wallLevel >= 1f ? 1f : (1f - level) / (1f - level * wallLevel);
+            var coveredRate = kept - (1f - wallLevel) * (1f - level);
+            settling = false;
+            for (var i = 0; i < covered.Length; i++)
+            {
+                var (renderer, fade) = (covered[i], coveredFades[i]);
+                renderer.forceRenderingOff = level >= 1f;
+                if (fade == null)
+                {
+                    // CabinFade が無いのは、ランプの光のにじみと、椅子の下の影。StageCover（-2）が家具のデプスを戻したあとに描くと、家具の手前に重なって、家具の色が変わる。
+                    renderer.sortingOrder = level > 0f && level < 1f ? -3 : 0;
+                    SetKept(renderer, kept, 0f);
+                    continue;
+                }
+                fade.SetStageLevel(level, fit.OrbitDirection, fit.OrbitFraming, roomChange.InBedroom);
+                settling |= fade.Settling;
+                // 半透明に替えた家具は、CabinFade が薄くする。
+                SetKept(renderer, fade.Translucent ? fade.Kept : kept * fade.Kept, 0f, fade.Kept);
+            }
+            for (var i = 0; i < covers.Length; i++)
+            {
+                var (renderer, fade) = (covers[i], coverFades[i]);
+                SetKept(renderer, kept, coveredRate * (fade == null ? 1f : fade.Kept));
+                // 半透明に替えた家具では使わない。家具越しに映るアバターのデプスまで戻し、舞台の床がアバターに重なるためである。
+                renderer.enabled = level > 0f && level < 1f && (fade == null || !fade.Translucent);
+            }
+        }
+
+        static CabinFade FadeOf(Component owner) => owner.TryGetComponent<CabinFade>(out var fade) ? fade : null;
+
+        void SetKept(Renderer renderer, float kept, float coveredRate, float shadowKept = 1f)
+        {
+            renderer.GetPropertyBlock(block);
+            block.SetFloat(KeptId, kept);
+            block.SetFloat(CoveredId, coveredRate);
+            block.SetFloat(ShadowKeptId, shadowKept);
+            renderer.SetPropertyBlock(block);
+        }
+
         void LateUpdate()
         {
             if (avatar == null) return;
@@ -108,6 +161,8 @@ namespace SrdCompanion
                 if (on)
                 {
                     transform.SetPositionAndRotation(avatar.position, avatar.rotation);
+                    // 前の踊りを横か後ろから見終えると、壁は消えたままで終わる。
+                    if (!parts.activeSelf) wallLevel = 1f;
                     parts.SetActive(true);
                     wallShown = true;
                     SortBeams();
@@ -124,13 +179,6 @@ namespace SrdCompanion
             }
             parts.transform.localPosition = Vector3.down * (GroundSink * level);
             foreach (var room in rooms) (room.Sink, room.StageLevel) = (GroundSink * level, level);
-            // 家具は、舞台が覆い切るまで、元の材質のまま描く。enabled は、部屋の側が切り替えることがあるので使わない。
-            foreach (var renderer in covered)
-            {
-                renderer.forceRenderingOff = level >= 1f;
-                if (renderer.TryGetComponent<CabinFade>(out var fade)) fade.SetStageLevel(level);
-            }
-            foreach (var renderer in covers) renderer.enabled = level > 0f && level < 1f;
             // 後ろへ回した視点では、壁がアバターを隠す。
             // 左右の目のうち、壁に近い方で決める。ELF-MN1 用の画面では世界の寸法で左右に約 0.8 m 離れていて、真横からは、片方の目が先に壁の裏へ回る。
             var front = wall.transform.forward;
@@ -144,12 +192,14 @@ namespace SrdCompanion
             wallLevel = wallShown ? Mathf.Min(faded, Mathf.Clamp01(distance / WallNearFade)) : Mathf.Min(faded, wallLevel * Mathf.Clamp01(distance / wallDistance));
             wallDistance = Mathf.Max(distance, 0.001f);
             wallRenderer.forceRenderingOff = wallLevel <= 0f;
+            CoverFurniture();
             var emission = confetti.emission;
             emission.enabled = on && dance.Celebrating;
             for (var i = 0; i < glows.Length; i++)
             {
                 var color = glowColors[i];
-                color.a *= glows[i] == wallRenderer ? level * wallLevel : level;
+                // glows の先頭は光の筋。壁の前に立つので、後ろから見ると、カメラとアバターの間に入って、アバターに重なる。壁と一緒に消す。
+                color.a *= i < beams.Length || glows[i] == wallRenderer ? level * wallLevel : level;
                 glows[i].GetPropertyBlock(block);
                 block.SetColor(ColorId, color);
                 glows[i].SetPropertyBlock(block);
@@ -157,7 +207,7 @@ namespace SrdCompanion
             var phase = Time.time / SwaySeconds * 2f * Mathf.PI;
             for (var i = 0; i < beams.Length; i++)
                 beams[i].localRotation = Quaternion.AngleAxis(Mathf.Sin(phase + i * 1.3f) * SwayDegrees, Vector3.forward) * beamRotations[i];
-            if (!on && level <= 0f && confetti.particleCount == 0) parts.SetActive(false);
+            if (!on && level <= 0f && confetti.particleCount == 0 && !settling) parts.SetActive(false);
         }
     }
 }

@@ -103,6 +103,8 @@ namespace SrdCompanion
         public bool Absent { get; private set; }
         // 人が来た（顔の追跡が arrivalAbsence 以上途切れて戻った）。ReminderClock が、人がいない間に過ぎたリマインダーの再通知に使う。
         public event Action Arrived;
+        // 利用者の発話の途中結果を、直前まで受けていたか。
+        public bool HeardRecently => Time.unscaledTime - lastPartial < 3f;
         bool connectedNow;
         float connectedAt;
         // 最後に人がいると分かって（ELF-MN1 が顔を見つけたか、話したか、触れて）からの秒。接続していない間は、離席が分からないので 0。
@@ -334,6 +336,7 @@ namespace SrdCompanion
                 idleSince = now;
                 return;
             }
+            if (listener.SpeakingInWakeWordMode) lastPartial = idleSince = now;
             // 利用者が話している間は送らない。
             if (now - lastPartial < 3f) return;
             if (!avatarReady) return;

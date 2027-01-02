@@ -1,4 +1,5 @@
 {
+  "wakeWord": { "phrase": "イメリス", "model": "imeris", "threshold": 0.75 },
   "activities": [
     {
       "id": "stand",
@@ -641,7 +642,7 @@
     { "id": "work", "dayWeight": 2, "nightWeight": 0, "minMinutes": 12.5, "maxMinutes": 37.5 },
     { "id": "drink", "dayWeight": 1, "nightWeight": 1, "minMinutes": 2.5, "maxMinutes": 7.5 },
     { "id": "sleep", "dayWeight": 0.3, "nightWeight": 8, "minMinutes": 15, "maxMinutes": 30, "nightMinMinutes": 60, "nightMaxMinutes": 120, "finishOnWake": true },
-    { "id": "read", "ids": ["read_stand", "read_sit", "read_cross", "read_swing", "read_seiza", "read_knees"], "dayWeight": 2, "nightWeight": 1, "minMinutes": 10, "maxMinutes": 25 },
+    { "id": "read", "ids": ["read_sit", "read_cross", "read_swing", "read_seiza", "read_knees"], "dayWeight": 2, "nightWeight": 1, "minMinutes": 10, "maxMinutes": 25 },
     { "id": "snack", "dayWeight": 1, "nightWeight": 0.3, "minMinutes": 2.5, "maxMinutes": 7.5 },
     { "id": "game", "dayWeight": 1, "nightWeight": 2, "minMinutes": 10, "maxMinutes": 20 },
     { "id": "kitchen", "ids": ["kitchen_coffee", "kitchen_drink", "kitchen_sweep", "kitchen_window"], "inOrder": true, "dayWeight": 1, "nightWeight": 0.3, "minMinutes": 3.5, "maxMinutes": 6 }

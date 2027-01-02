@@ -29,6 +29,8 @@ namespace SrdCompanion
         // 窓の外の空。並びは SceneBuilder.SkyNames（Midday、Midnight、Sunset、Daybreak）。skyboxes は、背景を空にするカメラの Skybox。
         [SerializeField] Material[] skies;
         [SerializeField] Skybox[] skyboxes;
+        // 2 つの空を混ぜるマテリアル（SkyBlend.shader）。
+        [SerializeField] Material skyBlend;
         // 夜の sun は、月明かりの青ではなく、部屋の灯りの暖色にする。青だと顔が沈み、暗い部屋に埋もれる。夜の青は、輪郭の rim で出す。
         // アバターを部屋より明るくするときは、ここの sun を上げ、部屋の側は SceneBuilder.WarmColors で下げる（sun は壁に当たらない）。
         // 時刻は 0〜24 で、最後の設定から最初の設定へ日をまたいで補間する。
@@ -46,7 +48,7 @@ namespace SrdCompanion
 
         static Preset Night(float hour) => new Preset { hour = hour, sun = new Color(1.00f, 0.82f, 0.70f), sunIntensity = 0.85f, rim = new Color(0.55f, 0.66f, 1.00f), rimIntensity = 0.70f, roomTint = new Color(0.42f, 0.36f, 0.52f), ambientIntensity = 0.55f, lamp = 1f };
 
-        // 空を切り替える時刻と、skies の番号。6 面の絵は補間できないので、区切りで切り替える。
+        // 空を切り替える時刻と、skies の番号。区切りで切り替える。
         static readonly (float from, int sky)[] SkyHours = { (0f, 1), (5f, 3), (7.5f, 0), (16.5f, 3), (18.25f, 2), (19.25f, 1) };
 
         // 部屋の面と家具の環境光は、時刻が変わるたびではなく、値が目に見えて変わる間隔で書き直す。
@@ -124,12 +126,53 @@ namespace SrdCompanion
         {
             stage = Mathf.MoveTowards(stage, stageTarget, Time.deltaTime / StageSeconds);
             if (stage != appliedStage && (stage == stageTarget || appliedStage == 1f || Mathf.Abs(stage - appliedStage) >= RainStep)) nextAt = 0f;
+            if (stage != shownStage) ShowSky();
             rain = Mathf.MoveTowards(rain, rainTarget, Time.deltaTime / WindowRain.FadeSeconds);
             if (rain != appliedRain && (rain == rainTarget || Mathf.Abs(rain - appliedRain) >= RainStep)) nextAt = 0f;
             if (Time.unscaledTime < nextAt) return;
             nextAt = Time.unscaledTime + UpdateIntervalSeconds;
             var now = System.DateTime.Now;
             Apply(hourOverride >= 0f ? hourOverride : now.Hour + now.Minute / 60f);
+        }
+
+        static readonly (int from, int to)[] SkyTextures = new[] { "Front", "Back", "Left", "Right", "Up", "Down" }.Select(side => (Shader.PropertyToID($"_{side}Tex"), Shader.PropertyToID($"_Next{side}Tex"))).ToArray();
+        Material blendedSky;
+        RoomFaces[] rooms;
+        int sky;
+        float shownStage;
+
+        // 踊る間は、舞台に合わせて夜の空へ徐々に替える。横から見ると、舞台の壁は窓を覆わない。部屋の光（Apply）と違い、毎フレーム書き直す。
+        void ShowSky()
+        {
+            shownStage = stage;
+            var shown = stage >= 1f ? skies[NightSky] : stage > 0f && sky != NightSky ? BlendedSky(skies[sky], skies[NightSky], stage) : skies[sky];
+            foreach (var skybox in skyboxes) if (skybox != null) skybox.material = shown;
+            // 端末の画面の部屋（無効の間もある）と ELF-MN1 の部屋の両方に当てる。どちらも、初めからシーンにある。
+            rooms ??= FindObjectsByType<RoomFaces>(FindObjectsInactive.Include, FindObjectsSortMode.None);
+            foreach (var room in rooms) room.SetSky(sky, NightSky, stage);
+        }
+
+        Material BlendedSky(Material from, Material to, float blend)
+        {
+            if (blendedSky == null) blendedSky = new Material(skyBlend);
+            foreach (var (shown, next) in SkyTextures)
+            {
+                blendedSky.SetTexture(shown, from.GetTexture(shown));
+                blendedSky.SetTexture(next, to.GetTexture(shown));
+            }
+            blendedSky.SetColor("_Tint", from.GetColor("_Tint"));
+            blendedSky.SetFloat("_Exposure", from.GetFloat("_Exposure"));
+            blendedSky.SetFloat("_Rotation", from.GetFloat("_Rotation"));
+            blendedSky.SetColor("_NextTint", to.GetColor("_Tint"));
+            blendedSky.SetFloat("_NextExposure", to.GetFloat("_Exposure"));
+            blendedSky.SetFloat("_NextRotation", to.GetFloat("_Rotation"));
+            blendedSky.SetFloat("_Blend", blend);
+            return blendedSky;
+        }
+
+        void OnDestroy()
+        {
+            if (blendedSky != null) Destroy(blendedSky);
         }
 
         void Apply(float hour)
@@ -148,11 +191,9 @@ namespace SrdCompanion
             var lamp = Mathf.Lerp(Mathf.Lerp(from.lamp, to.lamp, t), StageLamp, stage);
             var overcast = rain * (1f - lamp);
 
-            var sky = 0;
+            sky = 0;
             foreach (var (since, index) in SkyHours) if (hour >= since) sky = index;
-            // 舞台の壁が窓を覆い切ってから替える。
-            if (stage >= 1f) sky = NightSky;
-            foreach (var skybox in skyboxes) if (skybox != null) skybox.material = skies[sky];
+            ShowSky();
 
             sun.color = Color.Lerp(from.sun, to.sun, t);
             sun.intensity = Mathf.Lerp(from.sunIntensity, to.sunIntensity, t) * Mathf.Lerp(1f, RainSun, overcast);
@@ -164,12 +205,10 @@ namespace SrdCompanion
             RenderSettings.ambientIntensity = Mathf.Lerp(RenderSettings.ambientIntensity, StageAmbient, stage);
             var tint = Color.Lerp(from.roomTint, to.roomTint, t) * Color.Lerp(Color.white, RainTint, overcast);
             tint = Color.Lerp(tint, StageRoom, stage);
-            // 端末の画面の部屋（無効の間もある）と ELF-MN1 の部屋の両方に当てる。
-            foreach (var room in FindObjectsByType<RoomFaces>(FindObjectsInactive.Include, FindObjectsSortMode.None))
+            foreach (var room in rooms)
             {
                 room.SetTint(tint, sun.color * sun.intensity);
                 room.SetLamp(lamp, Mathf.Lerp(1f, RainDaylight, overcast) * (1f - stage), Mathf.Max(lamp, stage));
-                room.SetSky(sky);
             }
             if (rain != rainTarget || stage != stageTarget) return;
             Debug.Log($"[TimeOfDayLight] {hour:F1} 時: sun {sun.color} {sun.intensity:F2}、輪郭 {rim}、空 {sky}、環境光 {RenderSettings.ambientIntensity:F2}、部屋 {tint}、ランプ {lamp:F2}、雨 {rain:F2}");

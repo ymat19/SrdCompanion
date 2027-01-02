@@ -58,7 +58,6 @@ namespace SrdCompanion
         public float LampByDay => lampByDay;
         public Renderer[] Bulbs => bulbs;
         public Renderer[] Halos => halos;
-        public Renderer WindowSky => windowSky;
 
         public string[][] HeldNames => heldNames ??= System.Array.ConvertAll(heldProps, names => names.Split(','));
 
@@ -93,13 +92,70 @@ namespace SrdCompanion
             }
         }
 
-        // index は TimeOfDayLight.skies の番号。
-        public void SetSky(int index)
+        static readonly int NextTex = Shader.PropertyToID("_NextTex"), NextTexST = Shader.PropertyToID("_NextTex_ST"), Blend = Shader.PropertyToID("_Blend"), SkyAlpha = Shader.PropertyToID("_SkyAlpha");
+        // 空の板、壁の裏の床（SceneBuilder.AttachFades）、雨（WindowRain）、壁（CabinFade）の順に重ねる。
+        const int SkyFadeOrder = -6;
+        readonly System.Collections.Generic.Dictionary<Material, Material> skyFades = new();
+        MaterialPropertyBlock skyBlock;
+        Material[] skyShown;
+        (int index, int next, float blend) sky;
+        float skyAlpha = 1f;
+
+        // index と next は TimeOfDayLight.skies の番号で、blend は next を混ぜる割合。
+        public void SetSky(int index, int next, float blend)
         {
+            sky = (index, next, blend);
+            ShowSky();
+        }
+
+        // 奥の壁と一緒に、窓の外の空の板を薄くする（0〜1）。
+        public void SetSkyAlpha(float value)
+        {
+            skyAlpha = value;
+            ShowSky();
+        }
+
+        void ShowSky()
+        {
+            if (windowSky == null) return;
+            windowSky.enabled = skyAlpha > 0f;
+            windowSky.sortingOrder = skyAlpha < 1f ? SkyFadeOrder : 0;
             var count = windowSkies.Length / RoomFaces.SkyCount;
-            var materials = new Material[count];
-            System.Array.Copy(windowSkies, index * count, materials, 0, count);
-            windowSky.sharedMaterials = materials;
+            skyShown ??= new Material[count];
+            for (var i = 0; i < count; i++)
+            {
+                var material = windowSkies[sky.index * count + i];
+                skyShown[i] = skyAlpha < 1f ? SkyFade(material) : material;
+            }
+            windowSky.sharedMaterials = skyShown;
+            skyBlock ??= new MaterialPropertyBlock();
+            for (var i = 0; i < count; i++)
+            {
+                var material = windowSkies[sky.next * count + i];
+                var (scale, offset) = (material.mainTextureScale, material.mainTextureOffset);
+                skyBlock.SetTexture(NextTex, material.mainTexture);
+                skyBlock.SetVector(NextTexST, new Vector4(scale.x, scale.y, offset.x, offset.y));
+                skyBlock.SetFloat(Blend, sky.blend);
+                skyBlock.SetFloat(SkyAlpha, skyAlpha);
+                windowSky.SetPropertyBlock(skyBlock, i);
+            }
+        }
+
+        // 空の板の、半透明の複製。カメラのスカイボックスに重ねるので、スカイボックスのあとに描く。
+        Material SkyFade(Material source)
+        {
+            if (skyFades.TryGetValue(source, out var fade)) return fade;
+            fade = new Material(source) { renderQueue = (int)UnityEngine.Rendering.RenderQueue.Transparent };
+            fade.SetFloat("_SrcBlend", (float)UnityEngine.Rendering.BlendMode.SrcAlpha);
+            fade.SetFloat("_DstBlend", (float)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
+            // デプスを書くと、空の板より遠い床が、あとから描けない。
+            fade.SetFloat("_ZWrite", 0f);
+            return skyFades[source] = fade;
+        }
+
+        void OnDestroy()
+        {
+            foreach (var fade in skyFades.Values) Destroy(fade);
         }
     }
 }

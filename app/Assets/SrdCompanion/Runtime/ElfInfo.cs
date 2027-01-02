@@ -7,17 +7,14 @@ using UnityEngine;
 namespace SrdCompanion
 {
     // ELF-MN1 の中に立体で置く、時計、ポモドーロのタイマー、字幕。端末の画面には、CompanionScreen の UI があるので出さない。
-    // 配置は Chill with You（左上に日付と時刻、右上に円形のタイマー、下に字幕）、文字をアバターを囲む弧に沿わせるのは CHARA³ CLOCK
-    // （note.com/yorimiya/n/n5d0bd50064a0。平らに置くと板が浮いて見えるため）、字幕の暗い半透明の地は、Fenestra と端末の画面の字幕に倣う。
+    // 配置は Chill with You（左上に日付と時刻、右上に円形のタイマー、下に字幕）、字幕の暗い半透明の地は、Fenestra と端末の画面の字幕に倣う。
     // アバターではなくパネルに対して置く。アクティビティが替わっても、いつも同じ場所で読めるようにするためである。
     // 座標の単位は、パネルの幅を 1 とする。
     public sealed class ElfInfo : MonoBehaviour
     {
         const string ClockKey = "SrdCompanion.ElfClock";
         const string CaptionKey = "SrdCompanion.ElfCaption";
-        // 時計の弧の半径。
-        const float ArcRadius = 0.62f;
-        // 時計の弧の上端と、字幕の中ほどの高さ（パネルの下の辺が 0、上の辺が 1）。
+        // 時計の上端と、字幕の中ほどの高さ（パネルの下の辺が 0、上の辺が 1）。
         const float ClockTop = 0.975f;
         const float CaptionHeight = 0.105f;
         // 壁と、壁に掛けた物から離す長さ（世界の m）。
@@ -31,12 +28,12 @@ namespace SrdCompanion
         // 声の無い文（エラーと、声を作れなかった返答）を出す時間。日本の映画の字幕の目安の、1 秒に 4 文字。
         const float SilentCharactersPerSecond = 4f;
         const float PillMarginX = 0.035f, PillMarginY = 0.02f;
-        const float TodoMarginX = 0.022f, TodoMarginY = 0.013f;
+        const float TodoMarginX = 0.013f, TodoMarginY = 0.013f;
         static readonly Color PillColor = new Color(0f, 0f, 0f, 0.6f);
         // 利用者の発話は、字幕の色で話者を分ける。
         static readonly Color UserColor = new Color(0.72f, 0.88f, 1f);
 
-        [SerializeField] Transform clockRoot;
+        [SerializeField] Transform clockRoot, dateTimeRoot;
         [SerializeField] TextMeshPro date, time;
         [SerializeField] GameObject timerRoot;
         [SerializeField] TextMeshPro timerCycle, timerLeft, timerPhase, timerTodo;
@@ -48,7 +45,7 @@ namespace SrdCompanion
         CompanionScreen screen;
         AvatarRoutine routine;
         WorkLog work;
-        string timeShown, timerShown;
+        string timeShown, timerShown, todoShown;
         int ringShown = -1;
         (int id, CompanionScreen.CaptionKind kind, string text) shown;
         bool hearing;
@@ -96,11 +93,10 @@ namespace SrdCompanion
 
         void Awake()
         {
-            foreach (var label in new[] { date, time }) label.OnPreRenderText += Bend;
-            timerRoot.transform.localPosition = OnArc(timerRoot.transform.localPosition);
             timerDisc.mesh = Ring(0f, RingOuter, 1f, new Color(0f, 0f, 0f, 0.5f));
             timerTrack.mesh = Ring(RingInner, RingOuter, 1f, new Color(1f, 1f, 1f, 0.25f));
             timerRing.mesh = new Mesh();
+            DrawOnTop(clockRoot.GetComponentsInChildren<Renderer>(true));
             // UniBudouX のモデルと、字幕の 3 つの書体（SceneBuilder の AddElfInfo）は、最初に使うときの準備で描画が止まる。会話の途中に
             // 止まらないよう、どの書体も 1 字ずつ使って、接続したときに済ませる。
             captionRoot.gameObject.SetActive(true);
@@ -110,7 +106,11 @@ namespace SrdCompanion
 
         void Apply(string key)
         {
-            if (key == ClockKey) clockRoot.gameObject.SetActive(ClockOn);
+            if (key == ClockKey)
+            {
+                clockRoot.gameObject.SetActive(ClockOn);
+                ResetTimerText();
+            }
             else StartCaption();
         }
 
@@ -176,7 +176,11 @@ namespace SrdCompanion
                 time.text = timeShown = text;
                 date.text = $"{now.Month}月{now.Day}日({"日月火水木金土"[(int)now.DayOfWeek]})";
             }
-            if (timerRoot.activeSelf != routine.PomodoroActive) timerRoot.SetActive(routine.PomodoroActive);
+            if (timerRoot.activeSelf != routine.PomodoroActive)
+            {
+                timerRoot.SetActive(routine.PomodoroActive);
+                ResetTimerText();
+            }
             if (!routine.PomodoroActive) return;
             var left = Mathf.CeilToInt(routine.PomodoroSecondsLeft);
             var phase = CompanionScreen.PomodoroLabel(routine);
@@ -188,7 +192,7 @@ namespace SrdCompanion
                 timerCycle.text = $"{routine.PomodoroCycle}/{routine.PomodoroCycles}";
                 timerLeft.text = $"{left / 60}:{left % 60:00}";
                 timerPhase.text = phase;
-                if (timerTodo.text != todo) ShowTodo(todo);
+                if (todoShown != todo) ShowTodo(todo);
             }
             // 円は 1 周を 360 に分け、進んだときだけ作り直す。
             var step = Mathf.RoundToInt(routine.PomodoroProgress * 360f);
@@ -198,10 +202,14 @@ namespace SrdCompanion
             timerRing.sharedMesh = Ring(RingInner, RingOuter, step / 360f, Color.white);
         }
 
+        // TextMesh Pro は、非表示にするとフォールバックの書体のマテリアルを破棄することがある。表示し直したときに、DrawOnTop をもう一度呼ばせる。
+        void ResetTimerText() => (timerShown, todoShown) = (null, null);
+
         void ShowTodo(string todo)
         {
-            timerTodo.text = todo;
+            timerTodo.text = todoShown = todo;
             timerTodo.ForceMeshUpdate();
+            DrawOnTop(timerTodo.GetComponentsInChildren<Renderer>(true));
             var bounds = timerTodo.textBounds;
             timerTodoPill.enabled = todo != "";
             timerTodoPill.color = TodoPillColor;
@@ -257,13 +265,18 @@ namespace SrdCompanion
             captionText.text = BreakLines(caption.Text);
             captionText.pageToDisplay = 1;
             captionText.ForceMeshUpdate();
-            // フォールバックの書体の字は、TextMesh Pro が、子に足した別の Renderer とマテリアルで描く。
             captionRenderers = captionRoot.GetComponentsInChildren<Renderer>(true);
-            // 面を越えて平らに描いた足（SrdFrontView）に、字幕の文字が隠れないようにする。TMP_Text.isOverlay は、TextMeshPro（3D）では ZTest を
-            // 変えない。シェーダーが宣言していないプロパティで、アセットに保存できないので、ここで設定する。
-            foreach (var part in captionRenderers)
-                if (part.sharedMaterial != null) part.sharedMaterial.SetInt(ShaderUtilities.ShaderTag_ZTestMode, (int)UnityEngine.Rendering.CompareFunction.Always);
+            DrawOnTop(captionRenderers);
             ShowPage(1);
+        }
+
+        // 時計とタイマーがアバターの髪や体に、字幕が面を越えて平らに描いた足（SrdFrontView）に隠れないよう、奥行きに関係なく手前に描く。
+        // TMP_Text.isOverlay は、TextMeshPro（3D）では ZTest を変えない。シェーダーが宣言していないプロパティで、アセットに保存できないので、
+        // ここで設定する。フォールバックの書体の字は、TextMesh Pro が、子に足した別の Renderer とマテリアルで描くので、文を替えるたびに呼ぶ。
+        static void DrawOnTop(Renderer[] parts)
+        {
+            foreach (var part in parts)
+                if (part.sharedMaterial != null) part.sharedMaterial.SetInt(ShaderUtilities.ShaderTag_ZTestMode, (int)UnityEngine.Rendering.CompareFunction.Always);
         }
 
         // 文節の間で改行する。TextMesh Pro の改行は、日本語では禁則だけを見て、単語の途中でも折り返す。
@@ -317,7 +330,7 @@ namespace SrdCompanion
                 var reach = plane.GetDistanceToPoint(eye) - plane.GetDistanceToPoint(top);
                 if (room > 0f && reach > 0f) nearer = Mathf.Min(nearer, room / reach);
             }
-            clockRoot.SetPositionAndRotation(eye + (top - eye) * nearer, Quaternion.LookRotation(top - eye, upperLeft - lowerLeft));
+            clockRoot.SetPositionAndRotation(eye + (top - eye) * nearer, Quaternion.LookRotation(Vector3.Cross(lowerRight - lowerLeft, upperLeft - lowerLeft), upperLeft - lowerLeft));
             clockRoot.localScale = Vector3.one * (width * nearer);
 
             // 字幕は、箱の手前の面に置く。それより奥では、手前の物に重ねて描いたときに、奥行きと重なりの順が食い違う。
@@ -336,24 +349,20 @@ namespace SrdCompanion
             captionRoot.localScale = new Vector3(Vector3.Distance(left, right), up.magnitude / (2f * Half * panelHeight), 1f);
         }
 
-        // タイマーの円を、頭の位置へ向ける。弧に沿わせると、頭を横へ動かしたときに、細長い楕円に見える。置く場所は変えないので、奥行きは残る。
-        public void FaceTimer(Vector3 viewer)
+        // 日時とタイマーを、頭の位置へ向ける。アバターを囲む弧（CHARA³ CLOCK。note.com/yorimiya/n/n5d0bd50064a0）に沿わせて曲げると、
+        // 端の文字ほど横に縮み、縮み方が左右の目でも違うので、歪んで見えた。曲げずに弧の上に置くだけでも、パネルの面より手前に出るので、
+        // 頭を横へ動かすと大きくずれ、パネルの端で切れる。そのため、日時はパネルの面に置く（Place）。
+        public void FaceClock(Vector3 viewer)
         {
-            var timer = timerRoot.transform;
-            timer.rotation = Quaternion.LookRotation(timer.position - viewer, clockRoot.up);
-        }
-
-        // 時計の面の点を、アバターを囲む弧の上へ移す。
-        static Vector3 OnArc(Vector3 p) => new Vector3(ArcRadius * Mathf.Sin(p.x / ArcRadius), p.y, p.z - ArcRadius * (1f - Mathf.Cos(p.x / ArcRadius)));
-
-        void Bend(TMP_TextInfo info)
-        {
-            var offset = info.textComponent.transform.localPosition;
-            for (var m = 0; m < info.materialCount; m++)
+            // 上の向きをパネルの横の向きから求め、どこから見ても、字の並びがパネルの横の辺と平行に見えるようにする。clockRoot.up を使うと、
+            // 頭を横へ動かしたときに、字の並びが傾く。
+            void Face(Transform part)
             {
-                var vertices = info.meshInfo[m].vertices;
-                for (var i = 0; i < info.meshInfo[m].vertexCount; i++) vertices[i] = OnArc(vertices[i] + offset) - offset;
+                var forward = part.position - viewer;
+                part.rotation = Quaternion.LookRotation(forward, Vector3.Cross(forward, clockRoot.right));
             }
+            Face(dateTimeRoot);
+            Face(timerRoot.transform);
         }
 
         // 12 時から時計回りに share だけ進んだ輪。UI の Image（Filled）は Canvas が要り、SrdFrontView が描く物を選ぶ Renderer にならないので使わない。
