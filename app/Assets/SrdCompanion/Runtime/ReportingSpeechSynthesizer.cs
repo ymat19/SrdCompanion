@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
@@ -55,7 +56,12 @@ namespace SrdCompanion
             return BitConverter.ToString(hash).Replace("-", "");
         }
 
-        // ChatdollKit は audioCache の AudioClip を解放しないので、iOS がメモリ不足を通知したときに解放する。
+        // audioCache に残す音声の長さの合計の上限。48 kHz・1ch・Int16 で約 29 MB になる。返答の文は毎回違い、会話をまたいで使い回せるのは
+        // 短い文だけなので、上限を超えたら全部を解放する。
+        const float MaxCachedSeconds = 300f;
+
+        // ChatdollKit は audioCache の AudioClip を解放しないので、合計が MaxCachedSeconds を超えたときと、iOS がメモリ不足を通知したときに
+        // 解放する。通知だけを待つと、長く起動している間、話すたびにメモリが増え続ける。
         // 会話の途中で解放すると、先読みした文が鳴らなくなる。そのため、会話をしていないとき（Idling か、取り消されずに
         // 最後まで終わった会話の OnEndAsync）まで待つ。取り消された会話の OnEndAsync では、割り込んだ次の会話が
         // 始まっている場合がある。
@@ -68,7 +74,7 @@ namespace SrdCompanion
             var previousOnEnd = dialogProcessor.OnEndAsync;
             dialogProcessor.OnEndAsync = async (endConversation, token) =>
             {
-                if (pendingRelease && !token.IsCancellationRequested) ReleaseAudioCache();
+                if ((pendingRelease || audioCache.Values.Sum(c => c.length) > MaxCachedSeconds) && !token.IsCancellationRequested) ReleaseAudioCache();
                 if (previousOnEnd != null) await previousOnEnd(endConversation, token);
             };
         }
