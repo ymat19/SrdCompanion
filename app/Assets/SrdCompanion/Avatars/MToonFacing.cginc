@@ -8,15 +8,15 @@
 // テクスチャに描かれた濃い陰を、薄くする設定。_LiftBelow より暗い差を、_LiftKeep 倍にする。_LiftBelow が 0 なら、何もしない。
 float _LiftBelow, _LiftKeep;
 
-// 陰を薄くする倍率。amount は効かせる割合（0〜1）。編み目としわの濃淡を残すよう、編み目より大きくぼかした色（8 画素の平均）から倍率を求める。
+// 陰を薄くする倍率。amount は効かせる割合（0〜1）、blur はぼかした色を使う割合。編み目としわの濃淡を残すよう、編み目より大きくぼかした色（8 画素の平均）から倍率を求める。
 // 赤、緑、青を別々に求めるのは、陰の青みを残さないためである。
-float3 Lift(float2 uv, float amount)
+float3 Lift(float2 uv, float amount, float blur)
 {
     float3 sharp = tex2D(_MainTex, uv).rgb;
     float3 soft = tex2Dlod(_MainTex, float4(uv, 0, 3)).rgb;
     if (_LiftBelow <= 0 || amount <= 0) return float3(1, 1, 1);
-    // テクスチャの継ぎ目では、ぼかした色に外の白が混ざり、陰が明るく見積もられる。もとの明るさの 1.2 倍までに抑える。
-    float3 shadow = max(lerp(sharp, soft * min(1, 1.2 * dot(sharp, 1) / max(dot(soft, 1), 0.01)), 0.7), 0.02);
+    // テクスチャの端では、ぼかした色に外の白が混ざり、陰が明るく見積もられる。もとの明るさの 1.2 倍までに抑える。
+    float3 shadow = max(lerp(sharp, soft * min(1, 1.2 * dot(sharp, 1) / max(dot(soft, 1), 0.01)), blur), 0.02);
     float3 lifted = _LiftBelow - (_LiftBelow - shadow) * _LiftKeep;
     return lerp(float3(1, 1, 1), max(1, lifted / shadow), amount * step(shadow, _LiftBelow));
 }
@@ -41,9 +41,17 @@ float4 Fragment(v2f i, float side : VFACE) : SV_Target
     i.tspace2.z = normal.z;
     float4 color = frag_forward(i);
     float2 uv = TRANSFORM_TEX(i.uv0, _MainTex);
-    // 割合は、AvatarProfile.cs の LiftShade が頂点カラーの赤に入れる（1 から引いた値）。頂点カラーの無いメッシュは白なので、0 になる。MToonCore.cginc は、頂点カラーを使わない。
-    float3 lift = Lift(uv, 1 - i.color.r);
-    if (side >= 0) return float4(color.rgb * lift, color.a);
+    // 割合は、AvatarProfile.cs の LiftShade が頂点カラーの赤に入れる（1 から引いた値）。頂点カラーの無いメッシュは白なので、0 になる。
+    // 緑は、テクスチャの継ぎ目で 0、ほかで 1。継ぎ目でもぼかした色を使うと、外の白が混ざって陰が薄くならず、袖の下に細い暗い線が残る。
+    // MToonCore.cginc は、頂点カラーを使わない。
+    float3 lift = Lift(uv, 1 - i.color.r, 0.7 * i.color.g);
+    if (side >= 0)
+    {
+        // リムに掛かる分を減らす。掛けると、腕の縁の光が強くなり、黄みに寄る。MToonCore.cginc（ForwardBase）は、リムの前の色の上限を、_Color と
+        // テクスチャの積にする。上限を超えた分は、リムである。影の側では、色が上限より暗く、その差の分だけ、リムにも掛かる。
+        float3 base = min(color.rgb, _Color.rgb * tex2D(_MainTex, uv).rgb);
+        return float4(base * lift + color.rgb - base, color.a);
+    }
     // 裏の面は、影の色で描く。法線を視線の側へ向けるので、そのままだと、胸の下や谷間のすき間に見える布の裏が、光の当たった白い小片になる。
     // MToon（UniVRM 0.127.2 の Properties と MToonCore.cginc）に、裏の面だけの色や影の設定は無い。裏の面を描かない（_CullMode 2）と、襟と脇から後ろが透けて見える。明るい側の色より明るくしないのは、MToonCore.cginc と同じ。
     float3 lit = _Color.rgb * tex2D(_MainTex, uv).rgb * lift;
