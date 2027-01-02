@@ -10,6 +10,8 @@ namespace SrdCompanion
     // 差分のクリップ（AnimatorBuilder.Fitted）にしないのは、待機はループするので、始めの差分が毎周期に出て、途中から別の状態へ移るときには
     // 効かないためである。DanceArms で直さないのは、体に入ってから回すので、0.5 秒の遷移に間に合わないためである。Animator の遷移には、
     // 重みの曲線も、途中の姿勢も指定できない（AnimatorStateTransition の文書を見た）。
+    // state を書いたものは、遷移の間ではなく、その状態の start から end までの秒の間だけ回す。素材のクリップの中で、手が服を通る区間に使う
+    // （飲み物の Intro で、腰に当てる左手の指がカーディガンを抜ける）。1 回だけ再生する状態で使う。
     // DanceArms（9000）が体に入った深さを測る前に回す。
     [DefaultExecutionOrder(8999)]
     public sealed class TransitionArms : MonoBehaviour
@@ -25,7 +27,7 @@ namespace SrdCompanion
 
         sealed class Arc
         {
-            public int From, To;
+            public int From, To, State;
             public AvatarProfile.ArmArc Setting;
             public float Amount;
         }
@@ -39,7 +41,7 @@ namespace SrdCompanion
         {
             animator = avatar.GetComponent<Animator>();
             static int Hash(string state) => string.IsNullOrEmpty(state) ? 0 : Animator.StringToHash(state);
-            arcs = AvatarProfile.Parse(profile.text).armArcs.Select(a => new Arc { From = Hash(a.from), To = Hash(a.to), Setting = a }).ToArray();
+            arcs = AvatarProfile.Parse(profile.text).armArcs.Select(a => new Arc { From = Hash(a.from), To = Hash(a.to), State = Hash(a.state), Setting = a }).ToArray();
             arms = new[]
             {
                 (animator.GetBoneTransform(HumanBodyBones.LeftUpperArm), animator.GetBoneTransform(HumanBodyBones.LeftLowerArm), animator.GetBoneTransform(HumanBodyBones.LeftHand)),
@@ -52,10 +54,18 @@ namespace SrdCompanion
             if (animator == null || arcs.Length == 0) return;
             var moving = animator.IsInTransition(0);
             var (from, to, progress) = moving ? (animator.GetCurrentAnimatorStateInfo(0).shortNameHash, animator.GetNextAnimatorStateInfo(0).shortNameHash, Mathf.Clamp01(animator.GetAnimatorTransitionInfo(0).normalizedTime)) : (0, 0, 0f);
+            var current = animator.GetCurrentAnimatorStateInfo(0);
+            var seconds = current.normalizedTime * current.length;
             foreach (var arc in arcs)
             {
                 var wanted = 0f;
-                if (moving && (arc.From == 0 || arc.From == from) && (arc.To == 0 || arc.To == to))
+                if (arc.State != 0)
+                {
+                    // start と end の内側の ramp 秒で、0 から 1 へ、1 から 0 へなめらかに変える。
+                    if (current.shortNameHash == arc.State)
+                        wanted = Mathf.SmoothStep(0f, 1f, Mathf.Min(seconds - arc.Setting.start, arc.Setting.end - seconds) / arc.Setting.ramp);
+                }
+                else if (moving && (arc.From == 0 || arc.From == from) && (arc.To == 0 || arc.To == to))
                 {
                     var wave = Mathf.Sin(Mathf.PI * Mathf.Pow(progress, Mathf.Log(0.5f) / Mathf.Log(arc.Setting.peak)));
                     wanted = wave * wave;

@@ -687,6 +687,7 @@
     { "from": "idle", "to": "listen", "right": { "open": 24, "forward": 18 } },
     { "from": "listen", "to": "idle", "right": { "open": 22 } },
     { "from": "idle", "to": "drink_intro", "right": { "open": 12 } },
+    { "state": "drink_intro", "start": 3.2, "end": 5.1, "ramp": 0.35, "left": { "open": 7 } },
     { "from": "idle", "to": "read_sit_intro", "peak": 0.65, "right": { "forward": -10 } },
     { "from": "idle", "to": "read_sit_intro", "peak": 0.85, "right": { "forward": 18 } },
     { "from": "idle", "to": "read_swing_intro", "peak": 0.65, "right": { "forward": -10 } },
