@@ -492,7 +492,7 @@ namespace SrdCompanion
         public string sleepMark = "";
 
         // 髪と腕と頭から落ちる影を受けないノード（glTF のノード名）。MToon は、受けた影を明るい側と影の色の境目にもう一度かけるので、柔らかい影でも、
-        // 肌に硬い線が出る。_ReceiveShadowRate を 0 にしても影は 1 回かかり、線が残る。服は半透明の順番で描くので、はじめから影を受けていない。
+        // 肌に硬い線が出る。_ReceiveShadowRate を 0 にしても影は 1 回かかり、線が残る。ルームウェアとメイド服は半透明の順番で描くので、はじめから影を受けていない。
         // 面の向きで付く陰は、そのまま残る。
         public string[] unshadowedNodes = Array.Empty<string>();
 

@@ -20,12 +20,13 @@ namespace SrdCompanion
         const float RayLength = 0.6f;
         // 腕を回す角度（度）の上限。これより深く入った手は、残りが体に入ったままになる。
         const float TurnLimit = 8f;
-        // 前腕の骨から、袖と肌の表面までの長さ。IMERIS の VRMSpringBone の、前腕の当たり判定の半径は 0.032 である。
-        internal static float ForearmRadius = 0.02f;
+        // 前腕の骨から離す長さ。前腕の半径（VRMSpringBone の当たり判定は 0.032）より短くする。0.03 にして上限を 16 度にすると、踊りの 2.6 秒で、
+        // 胸の前の手が口と眼鏡に重なる。
+        const float ForearmRadius = 0.02f;
         // 前腕を外へ出すために、手の分とあわせて腕を回す角度（度）の上限。前腕は手より肩に近いので、同じ深さでも、大きく回さないと出ない。
-        internal static float ForearmTurnLimit = 12f;
+        const float ForearmTurnLimit = 12f;
         // 手がもう片方の腕にこの距離（m）まで近づいたら、前腕のための回転を減らし始め、やめ終える。もう片方の腕をつかむ手が、腕から離れて見えるため。
-        internal static float GripFrom = 0.14f, GripTo = 0.08f;
+        const float GripFrom = 0.14f, GripTo = 0.08f;
         // 骨を大きくしたときに、上限に足す角度（度）。倍率が 1 増えるごとの値。1.2 倍なら、胸の表面が約 3 cm
         // 前に出て、肩から手までの約 0.4 m の先をその分だけ動かすのに、約 5 度が要る。
         const float TurnPerSize = 30f;
@@ -99,6 +100,7 @@ namespace SrdCompanion
             foreach (var part in body) part.enabled = on;
         }
 
+        // IgnoreRaycastLayer に置くのは、身振りの間も当たり判定を有効にするので、体に触れた反応（AvatarTouch の Physics.Raycast）をさえぎらないためである。
         // 胴と太ももの表面。骨ごとの頂点の凸包にする（Unreal Engine の Physics Asset の Single Convex Hull と同じ）。
         void BuildBody(Animator animator)
         {
@@ -129,7 +131,7 @@ namespace SrdCompanion
                 var toBone = skin.sharedMesh.bindposes[System.Array.IndexOf(bones, p.Key)];
                 var local = p.Value.Select(toBone.MultiplyPoint3x4).ToArray();
                 var mesh = new Mesh { name = p.Key.name, vertices = local, triangles = Enumerable.Range(0, local.Length / 3 * 3).ToArray() };
-                var collider = new GameObject("DanceBody").AddComponent<MeshCollider>();
+                var collider = new GameObject("DanceBody") { layer = Physics.IgnoreRaycastLayer }.AddComponent<MeshCollider>();
                 collider.transform.SetParent(p.Key, false);
                 (collider.convex, collider.isTrigger, collider.sharedMesh, collider.enabled) = (true, true, mesh, false);
                 return collider;
