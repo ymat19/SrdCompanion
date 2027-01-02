@@ -297,15 +297,20 @@ namespace SrdCompanion
         {
             music.Target = setting.playing && !performing ? GainOf(setting.volume) : 0f;
             if (song.Target > 0f) song.Target = GainOf(setting.volume);
+            var ambient = false;
             for (var i = 0; i < players.Length; i++)
             {
                 var sound = items.sounds[i];
                 var heard = !performing && IsOn(sound) && (string.IsNullOrEmpty(sound.activity) || Working(sound.activity));
                 players[i].Target = heard ? GainOf(VolumeOf(sound)) : 0f;
+                ambient |= players[i].Target > 0f && string.IsNullOrEmpty(sound.activity);
             }
             var total = music.Target * music.Target + song.Target * song.Target;
             foreach (var player in players) total += player.Target * player.Target;
             var scale = screen.SoundOff ? 0f : total > MaxGain * MaxGain ? MaxGain / Mathf.Sqrt(total) : 1f;
+
+            // 作業中のキーボードの音は、数秒ごとに鳴ったり止まったりするので、数えない。
+            listener.SetMusicPlaying(!screen.SoundOff && (performing || music.Target > 0f || ambient));
 
             var now = Time.realtimeSinceStartup;
             if (listener.UserSpeaking || listener.VoiceActive) voiceAt = now;
