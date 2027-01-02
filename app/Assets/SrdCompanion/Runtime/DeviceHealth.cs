@@ -79,6 +79,8 @@ namespace SrdCompanion
             public Func<bool> Observed;
             // 待たずに ng にする条件。
             public Func<bool> Failed = () => false;
+            // ng の原因が無くなったが、動いたことは確認できていないときに true を返す。true なら、ng を unknown に戻す。
+            public Func<bool> Recovered = () => false;
             public Func<State, string> Detail = _ => "";
             public State State;
             public string Reported;
@@ -112,6 +114,9 @@ namespace SrdCompanion
         bool delivered, replied;
         double outputTime;
         float outputStopped;
+        Signal voiceOutput;
+        // voiceOutput を ng にした原因が、POST /synthesize の失敗だけか。アプリの出力が止まった ng と、音が出なかった ng には使わない。
+        bool voiceNgBySynthesis;
         float foregroundSeconds;
         float nextAliveSeconds = FirstAliveSeconds;
 
@@ -191,14 +196,21 @@ namespace SrdCompanion
                     Observed = () => Take(ref replied),
                     Failed = () => replyFailed,
                 },
-                new()
+                (voiceOutput = new()
                 {
                     Name = "voiceOutput", GraceSeconds = 3, Detail = route,
                     Expected = () => replyAudio.isPlaying && !screen.SoundOff && !listener.AudioOutputPaused,
                     Observed = OutputSounds,
                     // 返答の再生中だけ見ると、マイクが動かず返答が無い間に、アプリの音声が止まったままでも分からない。
-                    Failed = () => outputStopped >= OutputStoppedSeconds || screen.State.ErrorMessage != null && screen.State.ErrorKeepsReply,
-                },
+                    Failed = () => outputStopped >= OutputStoppedSeconds || SynthesisFailed,
+                    // スピーカーオフの間は、声の音が出ないので、Observed が true にならない。POST /synthesize の失敗で ng にしたあと、
+                    // スピーカーオフのまま次の返答の合成が成功しても、ng が残っていた（ビルド 845 で、2027-01-02 11:28 の失敗から、
+                    // 17:54 に 4 文の合成が成功したあとの 18:54 まで）。
+                    // 次の発話が始まり（SynthesisFailed が false）、SpeechController が AudioClip を再生していれば、失敗した合成の
+                    // あとに再生できる文がある。音が出たことは確認できていないので、ok ではなく unknown に戻す。キャッシュにある文と、
+                    // 試し聞きに使うアプリ同梱の音声の再生でも unknown に戻る。後続の文の合成が失敗すれば、ng に戻る。
+                    Recovered = () => voiceNgBySynthesis && replyAudio.isPlaying,
+                }),
                 new()
                 {
                     // voiceOutput は Unity のミキサーの値なので、iOS の出力の経路の故障が分からない。ELF-MN1 のマイクに声が届いたことを見る。
@@ -363,6 +375,8 @@ namespace SrdCompanion
                 if (partials >= PartialsPerUtterance) unfinished++;
                 partials = 0;
             }
+            if (voiceOutput.State != State.Ng) voiceNgBySynthesis = SynthesisFailed && outputStopped < OutputStoppedSeconds;
+            else if (outputStopped >= OutputStoppedSeconds) voiceNgBySynthesis = false;
             foreach (var signal in signals)
             {
                 if (signal.Failed())
@@ -374,6 +388,11 @@ namespace SrdCompanion
                 {
                     signal.Waited = 0;
                     Change(signal, State.Ok);
+                }
+                else if (signal.State == State.Ng && signal.Recovered())
+                {
+                    signal.Waited = 0;
+                    Change(signal, State.Unknown);
                 }
                 else if (signal.Expected())
                 {
@@ -416,7 +435,7 @@ namespace SrdCompanion
             signal.State = next;
             signal.Reported = detail;
             // 形式は device-health.py が読む。
-            Debug.Log($"[Health] {signal.Name}={(next == State.Ok ? "ok" : "ng")} [{detail}] 起動から {Time.realtimeSinceStartup:F1} 秒 / {SystemInfo.deviceModel} / {buildInfo}");
+            Debug.Log($"[Health] {signal.Name}={next.ToString().ToLowerInvariant()} [{detail}] 起動から {Time.realtimeSinceStartup:F1} 秒 / {SystemInfo.deviceModel} / {buildInfo}");
             if (!changed) return;
             // Sentry が 1 つの issue にまとめるよう、値を入れない。
             if (next == State.Ng) Debug.LogError($"[Health] {signal.Name} の信号が来ない");
@@ -444,6 +463,9 @@ namespace SrdCompanion
             }
             return LastSpeaker() == CompanionState.Speaker.User && dialog.Status != DialogProcessor.DialogStatus.Idling;
         }
+
+        // 返答の文の合成（POST /synthesize）が失敗し、次の発話がまだ始まっていない（ReportingSpeechSynthesizer.DownloadAudioClipAsync）。
+        bool SynthesisFailed => screen.State.ErrorMessage != null && screen.State.ErrorKeepsReply;
 
         bool OutputSounds() => replyAudio.isPlaying && VoiceSignal.HeardWithin(0.3f);
 
