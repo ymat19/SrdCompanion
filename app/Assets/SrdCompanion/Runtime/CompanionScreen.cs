@@ -574,13 +574,7 @@ namespace SrdCompanion
             captions.style.width = Length.Percent(100);
             captions.style.alignSelf = Align.Center;
             captions.pickingMode = PickingMode.Ignore;
-            // 端末を回しても文が変わらない字幕（エラーの文）は、文字の大きさも変わらず、captionText の GeometryChangedEvent が来ない。
-            // 欄の幅が変わったときに、文字の幅も計算し直す。
-            captions.RegisterCallback<GeometryChangedEvent>(_ =>
-            {
-                UpdateCaption();
-                FitToText(captionText);
-            });
+            captions.RegisterCallback<GeometryChangedEvent>(_ => UpdateCaption());
             // Tolan の字幕の吹き出し（暗い半透明のピル、白い文字）1 本だけ。2 行を超える文はページに分けるので、高さは伸びない。
             captionPill = new ExVisualElement { pickingMode = PickingMode.Ignore };
             captionPill.AddToClassList("companion-caption");
