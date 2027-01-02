@@ -23,7 +23,7 @@ namespace SrdCompanion
         // 踊る間と横になる間のほかの、胸の揺れ骨の、同じ角度（度）の上限。EverydayFrom までは変えないので、ふだんの揺れは元のままである。
         // 曲げた腕に押されると、listen の身振りで 55 度、座って読む間で 43 度まで曲がり、左右の胸の布が中央で段違いに重なって、布と紐が
         // 腕の下から突き出る。
-        const float EverydayFrom = 8f, EverydayLimit = 18f;
+        internal static float EverydayFrom = 8f, EverydayLimit = 18f;
         // ベッドで横になる間の、同じ角度の上限。左を下にして寝るので、左の胸が左腕に下から押されて 50 度ほど曲がり、肌が服の外へ出る。
         // SoftLimit を使わないのは、胸が元の向きに近いほど、下にある左腕が服の手前に出て見えるため。40 度では、メイド服の胸の布から、
         // 下の布と肌の小片が出る。60 度では、白い服の胸に肌の筋が残る。
@@ -134,8 +134,8 @@ namespace SrdCompanion
             {
                 var angle = Quaternion.Angle(rest, bone.localRotation);
                 if (angle <= EverydayFrom) continue;
-                const float Range = EverydayLimit - EverydayFrom;
-                var limited = EverydayFrom + Range * (1f - Mathf.Exp((EverydayFrom - angle) / Range));
+                var range = EverydayLimit - EverydayFrom;
+                var limited = EverydayFrom + range * (1f - Mathf.Exp((EverydayFrom - angle) / range));
                 bone.localRotation = Quaternion.Slerp(bone.localRotation, Quaternion.Slerp(rest, bone.localRotation, limited / angle), share);
             }
         }

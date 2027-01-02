@@ -21,9 +21,11 @@ namespace SrdCompanion
         // 腕を回す角度（度）の上限。これより深く入った手は、残りが体に入ったままになる。
         const float TurnLimit = 8f;
         // 前腕の骨から、袖と肌の表面までの長さ。IMERIS の VRMSpringBone の、前腕の当たり判定の半径は 0.032 である。
-        const float ForearmRadius = 0.03f;
+        internal static float ForearmRadius = 0.03f;
         // 前腕を外へ出すために、手の分とあわせて腕を回す角度（度）の上限。前腕は手より肩に近いので、同じ深さでも、大きく回さないと出ない。
-        const float ForearmTurnLimit = 16f;
+        internal static float ForearmTurnLimit = 16f;
+        // 手がもう片方の腕にこの距離（m）まで近づいたら、前腕のための回転を減らし始め、やめ終える。もう片方の腕をつかむ手が、腕から離れて見えるため。
+        internal static float GripFrom = 0.14f, GripTo = 0.08f;
         // 骨を大きくしたときに、上限に足す角度（度）。倍率が 1 増えるごとの値。1.2 倍なら、胸の表面が約 3 cm
         // 前に出て、肩から手までの約 0.4 m の先をその分だけ動かすのに、約 5 度が要る。
         const float TurnPerSize = 30f;
@@ -173,7 +175,7 @@ namespace SrdCompanion
             }
             if (!on) return;
             Physics.SyncTransforms();
-            foreach (var arm in arms) KeepOutOfBody(arm, Mathf.Max(dance.Share, gesture));
+            for (var i = 0; i < arms.Length; i++) KeepOutOfBody(arms[i], arms[1 - i], Mathf.Max(dance.Share, gesture));
         }
 
         // clearArms の身振りのステートの重み。
@@ -206,6 +208,12 @@ namespace SrdCompanion
             return depth;
         }
 
+        static float ToSegment(Vector3 p, Vector3 a, Vector3 b)
+        {
+            var ab = b - a;
+            return Vector3.Distance(p, a + ab * Mathf.Clamp01(Vector3.Dot(p - a, ab) / Mathf.Max(ab.sqrMagnitude, 1e-6f)));
+        }
+
         // 手を外へ出す回転（turn）で足りない分だけ、前腕を外へ出す回転を足す。
         Vector3 TurnForearm(Arm arm, Vector3 turn)
         {
@@ -230,7 +238,7 @@ namespace SrdCompanion
 
         // 手を、体の軸から水平に外へ動かす。ComputePenetration の向きを使わないのは、骨ごとの凸包のいちばん近い面が、隣の骨との境目（体の中）に
         // なることがあり、腰に当てた手が脇の下まで上がるためである。
-        void KeepOutOfBody(Arm arm, float share)
+        void KeepOutOfBody(Arm arm, Arm other, float share)
         {
             var count = arm.Points.Length + arm.Ends.Length;
             var center = Vector3.zero;
@@ -243,7 +251,8 @@ namespace SrdCompanion
             var axis = Vector3.Cross(reach, outward);
             var limit = TurnLimit + TurnPerSize * (size - 1f);
             var turn = axis * Mathf.Min(depth * Mathf.Rad2Deg / Mathf.Max(axis.sqrMagnitude, 1e-4f), limit / Mathf.Max(axis.magnitude, 1e-4f));
-            turn = TurnForearm(arm, turn);
+            var grip = Mathf.Min(ToSegment(center, other.Shoulder.position, other.Elbow.position), ToSegment(center, other.Elbow.position, other.Hand.position));
+            turn = Vector3.Lerp(turn, TurnForearm(arm, turn), Mathf.InverseLerp(GripTo, GripFrom, grip));
             arm.Turn = Vector3.SmoothDamp(arm.Turn, turn, ref arm.TurnVelocity, TurnSmoothTime);
             var angle = arm.Turn.magnitude * share;
             if (angle > 0.01f) arm.Shoulder.rotation = Quaternion.AngleAxis(angle, arm.Turn) * arm.Shoulder.rotation;
