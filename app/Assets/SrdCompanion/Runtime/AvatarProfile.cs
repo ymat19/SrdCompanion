@@ -843,6 +843,7 @@ namespace SrdCompanion
             public bool adjustShade;
             public float shadeColorScale;
             // true なら、法線を面の表裏で反転する（MToonFacing.shader）。
+            // 裏の面は、影の色で描く（MToonFacing.cginc）。
             public bool facingNormals;
             // なぜ作者の値から変えるか。読む人のためだけの欄で、コードは使わない。
             public string reason;
