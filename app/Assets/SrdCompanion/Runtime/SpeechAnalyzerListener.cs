@@ -61,6 +61,12 @@ namespace SrdCompanion
         // モードの文は、呼ばれたあとの文なので、疑わない。
         public bool TurnLikelyNoise { get; private set; }
 
+        // 最後に渡した文に返事をするかを、Claude に選ばせるか。物音の疑いがある文のうち、ReplyOptionalMaxLength 以下の文だけにする。14 日間の実機ログで、
+        // VAD が検出した文の 109 件中 102 件は 4 文字以上、物音とみられる文の 40 件中 39 件は 3 文字以下だった。前の要求の返答を待つ間の文は
+        // 含めない。Claude が無言を選ぶと、取り消された前の要求にも返事をしないまま終わるため。
+        public bool TurnReplyOptional { get; private set; }
+        const int ReplyOptionalMaxLength = 3;
+
         // 認識した文の、句読点や記号を除いた文字数。SpeechAnalyzer は、物音から句読点だけの文を認識することがある。
         // AIAvatar.IgnoreWords（。、？！）は、会話を始めるかの判断では待機中にしか使われず、「…」などを含まないので、ここで数える。
         public static int WordLength(string text) => string.IsNullOrEmpty(text) ? 0 : text.Count(char.IsLetterOrDigit);
@@ -1021,6 +1027,8 @@ namespace SrdCompanion
                             else
                             {
                                 TurnLikelyNoise = e.likelyNoise && !WakeWordMode;
+                                TurnReplyOptional = TurnLikelyNoise && WordLength(e.text) <= ReplyOptionalMaxLength
+                                    && aiAvatar.DialogProcessor.Status == DialogProcessor.DialogStatus.Idling;
                                 Deliver(e.text);
                             }
                         }

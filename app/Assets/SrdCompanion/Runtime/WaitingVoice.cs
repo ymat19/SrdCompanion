@@ -101,7 +101,7 @@ namespace SrdCompanion
             // $ で始まる要求は、アプリが送る合図（ProactiveSpeech、TouchSpeech、ReminderClock）で、利用者は返答を待っていない。
             // 物音から認識した疑いのある文には、Claude が無言を選ぶことがあるので、先に一言を鳴らさない。
             var waiting = !string.IsNullOrEmpty(text) && !text.StartsWith("$");
-            unsure = waiting && listener.TurnLikelyNoise;
+            unsure = waiting && listener.TurnReplyOptional;
             active = waiting && !unsure;
             if (!waiting) return;
             textLength = text.Length;
