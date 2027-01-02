@@ -7,8 +7,8 @@ using Debug = UnityEngine.Debug;
 namespace SrdCompanion
 {
     // 胸の揺れ骨が大きく曲がったときだけ、ルームウェアのインナーに隠れた、胸とその周りの肌を、内側へ引っ込める。引っ込めないと、肌が布の前に
-    // 出る（listen の身振りでは、もとの大きさでも出る。大きさを変えると、踊る間にも出た）。いつも引っ込めないのと、上体の上側から見ている間は
-    // 胸の間を引っ込めないのは、上から見下ろしたときに、胸元の布と肌の間が開いて見えるため。
+    // 出る（listen の身振りでは、もとの大きさでも出る。大きさを変えると、踊る間にも出た）。いつも引っ込めないのと、見る向きによって
+    // 胸の間を引っ込めないのは、上から見下ろしたときなどに、胸元の布と肌の間が開いて見えるため。
     // 服に隠れる肌を引っ込めるブレンドシェイプは、VRChat 用のアバターで使われる方法だが、IMERIS_outfits.vrm の Imeris_body には、胸のものが
     // 無い。Unity と UniVRM にも、作る機能は無い。
     sealed class BustSkin
@@ -32,10 +32,10 @@ namespace SrdCompanion
         // 見る人が、胸から見て、上体の上側にこの角度（度）だけ回ったら、胸の間を引っ込めるのをやめ始め、やめ終える。アプリの視点は、70 度まで
         // 見下ろせる。引っ込めたまま上から見ると、胸の間が開いて、へそや服の裏側が見える。前側は、上から見ても肌が布の前に出るので、引っ込めたままにする。
         const float AboveFrom = 35f, AboveTo = 48f;
-        // 胸を小さくしたときは、斜め横から見ている間も、胸の間を引っ込めるのをやめる。胸の間が広がるので、踊りで胸が曲がった場面（曲がりは約 44 度）を
-        // 斜め横（約 57 度）から見ると、引っ込めた所が暗い穴に見える。Small は大きさの倍率、Aside は上体の正面から左右への角度（度）。曲がりが Deep の
-        // 範囲（度）を超える listen の身振り（約 60 度）では、斜め横から見ても、引っ込めないと肌が布の前に出るので、やめない。
-        const float SmallFrom = 0.85f, SmallTo = 1f, AsideFrom = 37f, AsideTo = 50f, DeepFrom = 48f, DeepTo = 58f;
+        // 1 倍より小さくしたときは、イメリスの左の斜め横から見ている間も、胸の間を引っ込めるのをやめる。胸の間が広がるので、踊りで胸が曲がった場面
+        // （曲がりは約 44 度）を左へ約 57 度の向きから見ると、引っ込めた所が暗い穴に見える。Aside は上体の正面から左への角度（度）。右の斜め横からは、
+        // 引っ込めないと、listen の身振りで肌が布の前に出る。曲がりが Deep の範囲（度）を超える間も、肌が出やすいので、引っ込めたままにする。
+        const float AsideFrom = 37f, AsideTo = 50f, DeepFrom = 48f, DeepTo = 58f;
 
         readonly GameObject avatar;
         readonly AvatarProfile.Bust bust;
@@ -84,10 +84,10 @@ namespace SrdCompanion
             var torso = sides[0][0].bone.parent;
             var view = lookAt.Viewpoint - center;
             var above = 90f - Vector3.Angle(torso.up, view);
-            var aside = Vector3.Angle(torso.forward, Vector3.ProjectOnPlane(view, torso.up));
-            var small = 1f - JacketWeights.Ramp(SmallFrom, SmallTo, sides[0][0].bone.localScale.x);
-            return (1f - JacketWeights.Ramp(AboveFrom, AboveTo, above))
-                * (1f - small * JacketWeights.Ramp(AsideFrom, AsideTo, aside) * (1f - JacketWeights.Ramp(DeepFrom, DeepTo, swing)));
+            var share = 1f - JacketWeights.Ramp(AboveFrom, AboveTo, above);
+            if (sides[0][0].bone.localScale.x > 0.99f) return share;
+            var left = Mathf.Atan2(-Vector3.Dot(torso.right, view), Vector3.Dot(torso.forward, view)) * Mathf.Rad2Deg;
+            return share * (1f - JacketWeights.Ramp(AsideFrom, AsideTo, left) * (1f - JacketWeights.Ramp(DeepFrom, DeepTo, swing)));
         }
 
         float Swing()
