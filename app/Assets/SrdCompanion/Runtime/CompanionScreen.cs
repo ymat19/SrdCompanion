@@ -574,7 +574,12 @@ namespace SrdCompanion
             captions.style.width = Length.Percent(100);
             captions.style.alignSelf = Align.Center;
             captions.pickingMode = PickingMode.Ignore;
-            captions.RegisterCallback<GeometryChangedEvent>(_ => UpdateCaption());
+            captions.RegisterCallback<GeometryChangedEvent>(_ =>
+            {
+                UpdateCaption();
+                // 文字の高さを固定しているので、回して幅が変わっても、文が同じなら captionText の GeometryChangedEvent は来ない。
+                FitToText(captionText);
+            });
             // Tolan の字幕の吹き出し（暗い半透明のピル、白い文字）1 本だけ。2 行を超える文はページに分けるので、高さは伸びない。
             captionPill = new ExVisualElement { pickingMode = PickingMode.Ignore };
             captionPill.AddToClassList("companion-caption");
@@ -983,9 +988,18 @@ namespace SrdCompanion
             return captionText.MeasureTextSize("あ", inner, VisualElement.MeasureMode.AtMost, 0, VisualElement.MeasureMode.Undefined).y;
         }
 
+        // MeasureTextSize は、行の頭に置けない文字かどうかを、前に測った別の文の文字で判断することがある（Unity 6000.3.30f1 の
+        // TextGenerator.CalculatePreferredValues が、まだ書いていない次の文字を読む）。描くときより行が少なくなり、文の上下が切れる。
+        // 同じ文を先に 1 度測ると、次の文字が正しくなる。
+        static Vector2 Measure(TextElement element, string text, float width, VisualElement.MeasureMode mode)
+        {
+            element.MeasureTextSize(text, 0, VisualElement.MeasureMode.Undefined, 0, VisualElement.MeasureMode.Undefined);
+            return element.MeasureTextSize(text, width, mode, 0, VisualElement.MeasureMode.Undefined);
+        }
+
         bool FitsInTwoLines(string text, float inner)
         {
-            var height = captionText.MeasureTextSize(text, inner, VisualElement.MeasureMode.AtMost, 0, VisualElement.MeasureMode.Undefined).y;
+            var height = Measure(captionText, text, inner, VisualElement.MeasureMode.AtMost).y;
             return height <= CaptionHeight(inner);
         }
 
@@ -1129,12 +1143,15 @@ namespace SrdCompanion
             // Patch は、レイアウトの前（display: none から戻した直後）にも呼ぶ。幅が 0 の間は計算せず、そのあとの
             // GeometryChangedEvent で計算する。
             if (column == null || column.contentRect.width <= 0) return;
-            var limit = BubbleLimit(bubble, column.contentRect.width);
+            // 接続中の一覧の相手の返答は、吹き出しの上限を当てず、欄の幅いっぱいで折り返す。
             var plain = bubble.userData == null && column.ClassListContains("companion-conversation__column");
+            var limit = plain ? column.contentRect.width : BubbleLimit(bubble, column.contentRect.width);
             if (!plain && !Mathf.Approximately(bubble.resolvedStyle.maxWidth.value, limit)) bubble.style.maxWidth = limit;
             var inner = limit - bubble.resolvedStyle.paddingLeft - bubble.resolvedStyle.paddingRight;
-            var measured = message.MeasureTextSize(message.text, inner, VisualElement.MeasureMode.AtMost, 0, VisualElement.MeasureMode.Undefined).x;
-            var width = Mathf.Min(measured + 1f / message.scaledPixelsPerPoint, inner);
+            var measured = Measure(message, message.text, inner, VisualElement.MeasureMode.AtMost);
+            var width = Mathf.Min(measured.x + 1f / message.scaledPixelsPerPoint, inner);
+            // レイアウトの計算も Measure に書いた誤りを含み、行を多く数えることも少なく数えることもあるので、高さを決めて渡す。
+            message.style.height = measured.y;
             if (Mathf.Approximately(message.resolvedStyle.minWidth.value, width)) return;
             message.style.minWidth = width;
         }
