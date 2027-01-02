@@ -42,6 +42,9 @@ namespace SrdCompanion
         Transform root;
         float blanketWeight;
 
+        // 手と足を掛け布団の上へ持ち上げる割合（0〜1）。FootGrounding も使う。
+        public float OverBlanket { get; private set; }
+
         // AvatarBootstrap.AvatarReady から受ける。
         public void Setup(GameObject avatar)
         {
@@ -101,6 +104,7 @@ namespace SrdCompanion
             if (overBed) Physics.SyncTransforms();
             var looping = overBed && (activity.CurrentPhase == AvatarActivity.Phase.Loop || activity.EnteringLoop || activity.LeavingLoop);
             blanketWeight = Mathf.MoveTowards(blanketWeight, looping ? 0f : 1f, Time.deltaTime / BlanketFadeSeconds);
+            OverBlanket = overBed ? blanketWeight * lying : 0f;
             foreach (var side in sides)
             {
                 var lowest = side.Left ? grounding.HandLeftLowest : grounding.HandRightLowest;
@@ -109,10 +113,10 @@ namespace SrdCompanion
                 // Hips を下げたせいで床に入った分。下げる量は少しずつ変わるので、そのまま持ち上げても手首は跳ねない。SmoothTime で遅らせると、
                 // 床に付いた手が、その間だけ床に入る。
                 var lowered = Mathf.Min(lift, Mathf.Max(0f, -grounding.HipsLift));
-                if (overBed && !float.IsInfinity(lowest)) lowered = Mathf.Max(lowered, AboveBlanket(side, lowest + grounding.HipsLift) * blanketWeight * lying);
+                if (overBed && !float.IsInfinity(lowest)) lowered = Mathf.Max(lowered, placement.AboveBlanket(side.Bones, lowest + grounding.HipsLift) * OverBlanket);
                 lift = Mathf.Max(lift, lowered);
                 side.Weight = Mathf.SmoothDamp(side.Weight, lift > lowered ? 1f : 0f, ref side.Velocity, SmoothTime);
-                side.ElbowWeight = overBed ? blanketWeight * lying : 0f;
+                side.ElbowWeight = OverBlanket;
                 var (ik, other) = lying > 0f ? (side.LyingIk, side.Ik) : (side.Ik, side.LyingIk);
                 other.solver.IKPositionWeight = 0f;
                 // 手が布団より上にあっても、肘だけが沈むフレームがあるので、ベッドで寝る間は、手首を上げないときも解く。
@@ -147,21 +151,6 @@ namespace SrdCompanion
             // 起き上がりで腕が布団を離れるときに、要る角度が 1 フレームで 0 に落ちるので、なめらかに変える。
             side.ElbowAngle = Mathf.SmoothDamp(side.ElbowAngle, angle, ref side.ElbowVelocity, SmoothTime);
             solver.bendNormal = Quaternion.AngleAxis(side.ElbowAngle, axis) * solver.bendNormal;
-        }
-
-        // 手（最低点の高さ lowest。ルートの座標）を、掛け布団の表面まで上げる量。AvatarGrounding.Floor を使わないのは、寝る間の Floor が
-        // 布団の表面より 5〜6.5 cm 低く、手が布団に隠れるため。布団は枕の側が高いので、最も高い面に手の最低点をそろえると、手が 2 cm
-        // 浮いた。骨ごとに表面との差を求め、骨から皮膚までの厚みは、最も低い骨の値を使う。
-        float AboveBlanket(Side side, float lowest)
-        {
-            var (sunk, lowestBone) = (float.NegativeInfinity, float.PositiveInfinity);
-            foreach (var bone in side.Bones)
-            {
-                var position = bone.position;
-                lowestBone = Mathf.Min(lowestBone, position.y);
-                if (placement.TryGetBlanketHeight(position, out var height)) sunk = Mathf.Max(sunk, height - position.y);
-            }
-            return float.IsInfinity(sunk) ? 0f : Mathf.Max(0f, (sunk + lowestBone - root.position.y) / root.lossyScale.y - lowest);
         }
     }
 }

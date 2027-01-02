@@ -109,6 +109,9 @@ namespace SrdCompanion
         // 最大 0.35 秒遅れる。割合 0 から上げ始めると、消えるときに、まだ薄く見える布団のへこんだ部分がラグの下に沈み、床に四角い斑点が出る。
         const float BedHiddenRise = 0.15f, BedVisibleRise = 0.4f;
 
+        // ベッドの面を、床の高さから寝る高さまで上げた割合（0〜1）。
+        public float BedRaised { get; private set; }
+
         public bool BedShown => shownBed.inUse || shownBed.presence > 0f;
 
         // 部屋は 2 つあるので、表示中の部屋のうち、高いほうを使う。
@@ -121,6 +124,21 @@ namespace SrdCompanion
             return !float.IsInfinity(height);
         }
 
+        // bones の手か足（皮膚の最低点の高さ lowest。ルートの座標）を、掛け布団の表面まで上げる量（ルートの座標）。AvatarGrounding.Floor を
+        // 使わないのは、寝る間の Floor が布団の表面より 5〜6.5 cm 低く、手が布団に隠れるため。布団は枕の側が高いので、最も高い面に手の最低点を
+        // そろえると、手が 2 cm 浮いた。骨ごとに表面との差を求め、骨から皮膚までの厚みは、最も低い骨の値を使う。
+        public float AboveBlanket(Transform[] bones, float lowest)
+        {
+            var (sunk, lowestBone) = (float.NegativeInfinity, float.PositiveInfinity);
+            foreach (var bone in bones)
+            {
+                var position = bone.position;
+                lowestBone = Mathf.Min(lowestBone, position.y);
+                if (TryGetBlanketHeight(position, out var height)) sunk = Mathf.Max(sunk, height - position.y);
+            }
+            return float.IsInfinity(sunk) ? 0f : Mathf.Max(0f, (sunk + lowestBone - root.position.y) / root.lossyScale.y - lowest);
+        }
+
         // ベッドを出すのは、寝るアクティビティ（bedActivityId。SceneBuilder が測った値）と、placement.bed を持つアクティビティ（Item 86。
         // 読書の座り読みが、ベッドの縁に座る）の間。
         // 寝る（lift が正）遷移の間は、ベッドの面を、体の足と同じ高さまで下げておき、重みに比例して上げる。ベッドを最初から全部の高さで出すと、
@@ -129,7 +147,8 @@ namespace SrdCompanion
         void UpdateBed(AvatarProfile.Placement placement, AvatarProfile.Activity owner, float weight, float presence)
         {
             (Vector3, float, float)? pose = null;
-            var drop = placement != null && placement.lift > 0f ? (placement.lift + BedStandClearance) * (1f - weight * BedRise(owner)) : 0f;
+            BedRaised = placement != null && placement.lift > 0f ? weight * BedRise(owner) : 0f;
+            var drop = placement != null && placement.lift > 0f ? (placement.lift + BedStandClearance) * (1f - BedRaised) : 0f;
             if (placement != null && placement.bed != null && placement.bed.enabled) pose = (new Vector3(placement.bed.x, 0f, placement.bed.z), placement.bed.yaw, drop);
             else if (placement != null && !string.IsNullOrEmpty(bedActivityId) && owner.id == bedActivityId) pose = (bedCenter, bedYaw, drop);
             ShowBed(pose ?? shownBed.pose, pose.HasValue && !activity.Leaving && weight > 0f, presence);
