@@ -918,3 +918,13 @@
     padding-left: var(--appui-spacing-200);
     padding-right: var(--appui-spacing-200);
 }
+
+/* 幅 320 の縦向きの字幕は、文字を 1 段小さくし（拡大表示なので、実物の大きさは、拡大しない画面の 16px に近い）、地の余白を減らす。
+   元の大きさでは、長いエラーの文が、右上のタイマーに重なる。 */
+.companion-small .companion-caption {
+    padding: var(--appui-spacing-100) var(--appui-spacing-200);
+}
+
+.companion-small .companion-caption__text {
+    font-size: var(--appui-font-sizes-body-md);
+}
