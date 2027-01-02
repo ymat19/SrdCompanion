@@ -482,7 +482,7 @@
     margin-left: var(--appui-spacing-200);
 }
 
-/* 日記の 1 日分（「エルフの時間」の日記帳の、紙のカード）。シートの地（backgrounds-200）と同じ色ではカードが見えないので、
+/* 日記の 1 日分（「エルフの時間」の日記帳の、紙のカード）。シートの地（明るいテーマは白、接続中は backgrounds-200）と同じ色ではカードが見えないので、
    App UI のテーマの、シートと差が付く色を使う。 */
 .companion-diary {
     margin-top: var(--appui-spacing-300);
