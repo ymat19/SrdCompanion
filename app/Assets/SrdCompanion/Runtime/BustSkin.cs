@@ -14,10 +14,9 @@ namespace SrdCompanion
     {
         // 胸の前側などと、胸の間（左右の胸の向かい合う面と、そのあいだ）を、別に引っ込める。
         const string OuterShape = "SrdCompanion.BustSkin.Outer", CleftShape = "SrdCompanion.BustSkin.Cleft";
-        // 引っ込める深さ（m）。0.02 では、listen の身振りの 0.9 倍で、胸の間の肌が残る。
-        const float Depth = 0.03f;
-        // 服から出ている肌から、この距離（m）をかけて深くする。0.045 では、上から見下ろしたときに、胸元の布と肌の間が大きく開く。
-        const float Fade = 0.08f;
+        // 引っ込める深さ（m）と、服から出ている肌からその深さになるまでの距離（m）。Fade を 0.045 にすると、上から見下ろしたときに、胸元の布と
+        // 肌の間が大きく開く。胸の間を前側と同じ値にすると、listen の身振りの 0.8 倍と 0.9 倍で、斜めから見たときに肌が残る。
+        const float Depth = 0.03f, Fade = 0.08f, CleftDepth = 0.04f, CleftFade = 0.06f;
         // 引っ込める範囲（m）。背の高さと、中心からの幅。端は、段が付かないよう、Blend と Side の幅をかけて 0 にする。
         const float Bottom = 0.9f, Top = 1.24f, Blend = 0.03f, SideFrom = 0.1f, SideTo = 0.14f, Reach = 0.2f;
         // 肌が布に隠れているかを調べる距離（m）。Skin は法線の向き、Front は正面の向き。胸の間では、布が肌から離れて張るので、
@@ -32,7 +31,7 @@ namespace SrdCompanion
         const float SwingFrom = 10f, SwingTo = 30f;
         // 見る人が、胸から見て、上体の上側にこの角度（度）だけ回ったら、胸の間を引っ込めるのをやめ始め、やめ終える。アプリの視点は、70 度まで
         // 見下ろせる。引っ込めたまま上から見ると、胸の間が開いて、へそや服の裏側が見える。前側は、上から見ても肌が布の前に出るので、引っ込めたままにする。
-        const float AboveFrom = 20f, AboveTo = 35f;
+        const float AboveFrom = 35f, AboveTo = 48f;
 
         readonly GameObject avatar;
         readonly AvatarProfile.Bust bust;
@@ -148,13 +147,13 @@ namespace SrdCompanion
                 var v = vertices[i];
                 var nearest = Fade * Fade;
                 foreach (var p in open) nearest = Mathf.Min(nearest, (p - v).sqrMagnitude);
-                var share = JacketWeights.Ramp(0f, Fade, Mathf.Sqrt(nearest)) * JacketWeights.Ramp(Bottom, Bottom + Blend, v.y)
-                    * (1f - JacketWeights.Ramp(Top - Blend, Top, v.y))
+                nearest = Mathf.Sqrt(nearest);
+                var share = JacketWeights.Ramp(Bottom, Bottom + Blend, v.y) * (1f - JacketWeights.Ramp(Top - Blend, Top, v.y))
                     * (1f - JacketWeights.Ramp(SideFrom, SideTo, Mathf.Abs(v.x)));
                 var between = Mathf.Max(JacketWeights.Ramp(FacingFrom, FacingTo, -Mathf.Sign(v.x) * normals[i].x),
                     1f - JacketWeights.Ramp(MiddleFrom, MiddleTo, Mathf.Abs(v.x)));
-                outer[i] = normals[i] * (-Depth * share * (1f - between));
-                cleft[i] = normals[i] * (-Depth * share * between);
+                outer[i] = normals[i] * (-Depth * JacketWeights.Ramp(0f, Fade, nearest) * share * (1f - between));
+                cleft[i] = normals[i] * (-CleftDepth * JacketWeights.Ramp(0f, CleftFade, nearest) * share * between);
             }
             return (outer, cleft);
         }
