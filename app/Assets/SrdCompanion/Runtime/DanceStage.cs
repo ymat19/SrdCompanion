@@ -217,8 +217,10 @@ namespace SrdCompanion
                 level = 0f;
                 confetti.Clear();
             }
-            parts.transform.localPosition = Vector3.down * (GroundSink * level);
-            foreach (var room in rooms) (room.Sink, room.StageLevel) = (GroundSink * level, level);
+            // 準備のフレームでは下げない。0.02 mm でも、画素の境目にある水平な縁の線が、1 フレームだけ変わる。
+            var sink = warming ? 0f : GroundSink * level;
+            parts.transform.localPosition = Vector3.down * sink;
+            foreach (var room in rooms) (room.Sink, room.StageLevel) = (sink, level);
             // 後ろへ回した視点では、壁がアバターを隠す。
             // 左右の目のうち、壁に近い方で決める。ELF-MN1 用の画面では世界の寸法で左右に約 0.8 m 離れていて、真横からは、片方の目が先に壁の裏へ回る。
             var front = wall.transform.forward;
