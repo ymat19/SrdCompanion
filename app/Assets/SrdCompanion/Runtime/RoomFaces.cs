@@ -322,7 +322,7 @@ namespace SrdCompanion
         static Bounds FootprintOf(Transform item)
         {
             // 舞台の覆いは、準備のフレームで範囲を広げる（DanceStage.Warm）ので、除く。
-            var renderers = item.GetComponentsInChildren<Renderer>().Where(r => r.name != DanceStage.CoverName).ToArray();
+            var renderers = System.Array.FindAll(item.GetComponentsInChildren<Renderer>(), r => r.name != DanceStage.CoverName);
             var bounds = renderers[0].bounds;
             foreach (var renderer in renderers) bounds.Encapsulate(renderer.bounds);
             // 寝る遷移の間はベッドが床の下から上がるので、高さは見ない。
