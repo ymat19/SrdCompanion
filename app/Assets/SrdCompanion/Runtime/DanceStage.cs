@@ -120,7 +120,7 @@ namespace SrdCompanion
                 renderer.forceRenderingOff = level >= 1f;
                 if (fade == null)
                 {
-                    // CabinFade が無いのは、ランプの光のにじみ。StageCover（-2）が家具のデプスを戻したあとに描くと、ランプの手前に重なって、ランプの色が変わる。
+                    // CabinFade が無いのは、ランプの光のにじみと、椅子の下の影。StageCover（-2）が家具のデプスを戻したあとに描くと、家具の手前に重なって、家具の色が変わる。
                     renderer.sortingOrder = level > 0f && level < 1f ? -3 : 0;
                     SetKept(renderer, kept, 0f);
                     continue;
