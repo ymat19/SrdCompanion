@@ -128,6 +128,10 @@ namespace SrdCompanion
             if (stage > 0f) return;
             stage = 0.001f;
             ShowSky();
+            // 夜の間は、空を混ぜないので、混ぜるシェーダーが描かれない。準備したあと、昼まで開いたままのときのために、同じ空どうしを混ぜて描く。
+            if (sky != NightSky) return;
+            var blended = BlendedSky(skies[sky], skies[NightSky], stage);
+            foreach (var skybox in skyboxes) if (skybox != null) skybox.material = blended;
         }
 
         void Update()
