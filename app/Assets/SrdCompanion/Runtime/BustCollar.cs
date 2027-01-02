@@ -81,9 +81,10 @@ namespace SrdCompanion
         {
             while (weights.Count(w => w > 0f) > Mathf.Max(room, 1))
             {
-                var used = Enumerable.Range(0, weights.Length).Where(b => weights[b] > 0f).OrderBy(b => weights[b]).ToArray();
-                var least = used[0];
-                var into = used.Skip(1).OrderByDescending(b => sides[b] == sides[least]).ThenByDescending(b => weights[b]).First();
+                var used = Enumerable.Range(0, weights.Length).Where(b => weights[b] > 0f).ToArray();
+                // 片側に 1 本だけ残った骨を反対側に足すと、左右の割合が変わるので、同じ側に 2 本以上ある骨を先にまとめる。
+                var least = used.OrderByDescending(b => used.Any(o => o != b && sides[o] == sides[b])).ThenBy(b => weights[b]).First();
+                var into = used.Where(b => b != least).OrderByDescending(b => sides[b] == sides[least]).ThenByDescending(b => weights[b]).First();
                 weights[into] += weights[least];
                 weights[least] = 0f;
             }
