@@ -226,12 +226,18 @@ namespace SrdCompanion
                 },
             };
             listener.NativeEventReceived += OnNativeEvent;
+            listener.RequestAwaited += OnRequestAwaited;
         }
 
         void OnDestroy()
         {
-            if (listener != null) listener.NativeEventReceived -= OnNativeEvent;
+            if (listener == null) return;
+            listener.NativeEventReceived -= OnNativeEvent;
+            listener.RequestAwaited -= OnRequestAwaited;
         }
+
+        // 呼びかけだけの発話は、AIAvatar に渡さないのが正常な動作なので、OnNativeEvent が数えた分を戻す。
+        void OnRequestAwaited() => undelivered = Mathf.Max(0, undelivered - 1);
 
         void OnNativeEvent(SrdSpeechEvent e)
         {
