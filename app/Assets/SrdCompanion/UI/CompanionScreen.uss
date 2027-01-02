@@ -63,6 +63,27 @@
     align-items: center;
 }
 
+/* ELF-MN1 に接続中は、見出しと会話の一覧の間に、タイマーを 1 行で置く（CompanionScreen.LayOut）。 */
+.companion-status--bar {
+    position: relative;
+    right: auto;
+    top: auto;
+    flex-shrink: 0;
+}
+
+.companion-status--bar .companion-pomodoro {
+    flex-direction: row;
+    margin-bottom: var(--appui-spacing-100);
+}
+
+.companion-status--bar .companion-pomodoro .appui-text {
+    margin-left: var(--appui-spacing-150);
+}
+
+.companion-status--bar .companion-pomodoro .companion-pomodoro__cycle {
+    margin-left: 0;
+}
+
 .companion-pomodoro {
     align-items: center;
     margin-top: var(--appui-spacing-100);
