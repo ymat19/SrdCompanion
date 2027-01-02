@@ -161,7 +161,7 @@ def aniwaffle_synthesizer(voice: str) -> SpeechSynthesizer:
         sentence = (style_info or {}).get("sentence_styled_text")
         in_tagged_sentence = tag or (isinstance(sentence, str) and synthesizer.parse_style({"styled_text": sentence}))
         model = MODEL_TAGGED if in_tagged_sentence else MODEL_UNTAGGED
-        logger.debug("Aniwaffle input: %s model=%s", f"<{tag}>…</{tag}>" if tag else "untagged", model)
+        logger.debug("Aniwaffle input: %s model=%s", f"<{tag}>…</{tag}>" if tag else "untagged(sentence)" if in_tagged_sentence else "untagged", model)
         return httpx.Request(
             "POST",
             f"{ANIWAFFLE_URL}/tts",
