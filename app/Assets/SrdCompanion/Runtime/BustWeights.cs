@@ -189,7 +189,7 @@ namespace SrdCompanion
         }
 
         // 三角形の中で p に最も近い点の、重心座標（Christer Ericson「Real-Time Collision Detection」5.1.5）。
-        static Vector3 Closest(Vector3 p, Vector3 a, Vector3 b, Vector3 c)
+        internal static Vector3 Closest(Vector3 p, Vector3 a, Vector3 b, Vector3 c)
         {
             var (ab, ac, ap) = (b - a, c - a, p - a);
             var (d1, d2) = (Vector3.Dot(ab, ap), Vector3.Dot(ac, ap));
