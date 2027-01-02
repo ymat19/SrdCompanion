@@ -330,7 +330,6 @@ namespace SrdCompanion
             (time, weight, stopping, replying, face) = (-LeadIn, 0f, false, false, null);
             wide = WideOn;
             ambience.PrepareSong(clips.First(c => c.name == playing.id));
-            if (graph.IsValid()) graph.Destroy();
             graph = PlayableGraph.Create(nameof(AvatarDance));
             output = AnimationPlayableOutput.Create(graph, nameof(AvatarDance), animator);
             mixer = AnimationMixerPlayable.Create(graph, sections.Length);

@@ -13,7 +13,8 @@ namespace SrdCompanion
         // 高さは、足したあとにも変わる（FitToText、折り返し）ので、足した時点の位置では判断しない（Item 84）。
         bool following = true;
         // 指が触れている間は、following が true でも動かさない。読み返すために動かしている途中で、増えた会話に引き戻される。
-        bool touching;
+        // 一覧を動かすのは、最初に置いた指だけなので、その指の番号を持つ。
+        int? finger;
         // 指を置いたときのスクロール位置。動かさずに離したら、触れている間に会話が増えていても、追従を続ける。
         float pressedAt;
         IVisualElementScheduledItem watch;
@@ -25,9 +26,12 @@ namespace SrdCompanion
             // 内容が伸びたときにも呼ばれ、追従中なのに false になるため。
             list.contentContainer.RegisterCallback<GeometryChangedEvent>(_ => Follow());
             list.contentViewport.RegisterCallback<GeometryChangedEvent>(_ => Follow());
-            list.RegisterCallback<PointerDownEvent>(_ => (touching, pressedAt) = (true, list.verticalScroller.value), TrickleDown.TrickleDown);
-            list.RegisterCallback<PointerUpEvent>(_ => WatchScroll(), TrickleDown.TrickleDown);
-            list.RegisterCallback<PointerCancelEvent>(_ => WatchScroll(), TrickleDown.TrickleDown);
+            list.RegisterCallback<PointerDownEvent>(e =>
+            {
+                if (finger == null || finger == e.pointerId) (finger, pressedAt) = (e.pointerId, list.verticalScroller.value);
+            }, TrickleDown.TrickleDown);
+            list.RegisterCallback<PointerUpEvent>(e => Release(e.pointerId), TrickleDown.TrickleDown);
+            list.RegisterCallback<PointerCancelEvent>(e => Release(e.pointerId), TrickleDown.TrickleDown);
             list.RegisterCallback<WheelEvent>(_ =>
             {
                 pressedAt = float.NaN;
@@ -38,14 +42,21 @@ namespace SrdCompanion
         // 一覧を出し直したとき。隠れている間は、吹き出しの位置で最下部を見ているかを判断できない。
         public void Restart()
         {
-            (following, touching) = (true, false);
+            (following, finger) = (true, null);
             list.schedule.Execute(Follow);
+        }
+
+        void Release(int pointer)
+        {
+            if (finger != pointer) return;
+            finger = null;
+            WatchScroll();
         }
 
         void Follow()
         {
             var column = list.contentContainer;
-            if (following && !touching && column.childCount > 0) list.ScrollTo(column[column.childCount - 1]);
+            if (following && finger == null && column.childCount > 0) list.ScrollTo(column[column.childCount - 1]);
         }
 
         // 指を離した瞬間はまだ最下部にいて、フリックの慣性で上へ動くのは、そのあとである。following を離した瞬間の位置だけで
@@ -53,7 +64,6 @@ namespace SrdCompanion
         // verticalScroller.valueChanged は、吹き出しの再生成で値が丸められる分でも呼ばれるので、利用者の操作と区別できない。
         void WatchScroll()
         {
-            touching = false;
             watch?.Pause();
             var last = float.NaN;
             var still = 0;

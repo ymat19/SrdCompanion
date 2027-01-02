@@ -168,19 +168,26 @@ namespace SrdCompanion
         {
             if (warmFrame > 0)
             {
-                if (warmFrame == WarmFrames) confetti.Clear();
+                if (warmFrame == WarmFrames)
+                {
+                    confetti.Clear();
+                    foreach (var cover in covers) cover.ResetBounds();
+                }
                 warmLongest = Mathf.Max(warmLongest, Time.unscaledDeltaTime);
                 if (--warmFrame == 0) Debug.Log($"[DanceStage] 舞台の描画を準備した（{(fit.OnElf ? "ELF-MN1" : "端末の画面")}、最長のフレーム {warmLongest * 1000f:F0} ms）");
             }
             var screen = fit.OnElf ? 1 : 0;
             if (on || warmed[screen] || !roomChange.InBedroom || roomChange.Dark || Time.unscaledDeltaTime > WarmAfterFrame) return false;
+            // 舞台が消え終わるのと、薄くした家具が元の濃さへ戻り終わるのを待つ。戻る途中で舞台を出すと、家具が網目に替わる（CabinFade.SetStageLevel）。
+            coveredFades ??= System.Array.ConvertAll(covered, FadeOf);
+            if (parts.activeSelf || System.Array.Exists(coveredFades, f => f != null && f.Returning)) return false;
             (warmed[screen], warmFrame, warmLongest) = (true, WarmFrames, 0f);
-            // 踊りが消える途中なら、もう描いている。
-            if (parts.activeSelf) return false;
             transform.SetPositionAndRotation(avatar.position, avatar.rotation);
             (wallLevel, wallShown) = (1f, true);
             parts.SetActive(true);
             SortBeams();
+            // 家具が画面の外にあっても、覆いを描かせる。
+            foreach (var cover in covers) cover.bounds = wallRenderer.bounds;
             daylight.WarmStage();
             // 紙吹雪は、1 枚を、見えない大きさで、画面に入る高さに出す。
             var at = avatar.position + Vector3.up;

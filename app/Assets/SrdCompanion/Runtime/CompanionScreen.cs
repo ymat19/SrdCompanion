@@ -1059,8 +1059,8 @@ namespace SrdCompanion
         static void FitToText(TextElement message)
         {
             var bubble = message.parent;
-            // 欄は bubble.parent ではなく hierarchy.parent で読む。履歴は ScrollView に Add するので、parent（論理的な親）は
-            // ScrollView 自身になり、欄（contentContainer）の左右の padding を含まない幅になる（iPhone 14 Plus の履歴で、
+            // 欄は bubble.parent ではなく hierarchy.parent で読む。ScrollView の中の要素の parent（論理的な親）は、
+            // ScrollView 自身になることがあり、欄（contentContainer）の左右の padding を含まない幅になる（iPhone 14 Plus の履歴で、
             // 上限が欄の幅 364pt の 8 割ではなく、428pt の 8 割になった）。
             var column = bubble.hierarchy.parent;
             // Patch は、レイアウトの前（display: none から戻した直後）にも呼ぶ。幅が 0 の間は計算せず、そのあとの
@@ -1841,6 +1841,7 @@ namespace SrdCompanion
             list.contentContainer.AddToClassList("companion-messages");
             list.contentContainer.RegisterCallback<GeometryChangedEvent>(evt => RefitOnWidthChange(evt, list.contentContainer));
             // 開いたときは最新の会話を見せ、開いている間に増えた会話も足す（ChatGPT の会話の画面と同じ）。
+            // 認識の途中の文と失敗の文も、接続中の一覧と同じに出す。
             _ = new EndFollower(list);
             history = list;
             Render();

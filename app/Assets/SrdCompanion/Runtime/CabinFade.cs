@@ -51,6 +51,8 @@ namespace SrdCompanion
         public float Alpha => alpha;
         // いま、半透明の材質に替えているか、描いていない。
         public bool Translucent => shown < 1f;
+        // 半透明から、元の濃さへ戻る途中か。
+        public bool Returning => rising && Translucent;
         // 元の材質のまま薄くする間の、描く画素の割合（StageDither.cginc）。
         public float Kept { get; private set; } = 1f;
         // 舞台が消えたあとも、画素を間引いているか。消えるときに不透明度が途中の値なら、材質を替えると急に変わるので、0 か 1 に着くまで間引く。

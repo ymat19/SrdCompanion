@@ -44,7 +44,7 @@ namespace SrdCompanion
         {
             public int frames, late, timed;
             public float seconds, longest;
-            // 最長のフレームの、区間の始まりからの秒。
+            // 最長のフレームが終わった時刻。数えたフレームだけを足した、区間の始まりからの秒。
             public float longestAt;
             public double cpu, gpu;
 
