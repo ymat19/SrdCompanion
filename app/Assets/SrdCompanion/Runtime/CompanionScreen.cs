@@ -165,10 +165,11 @@ namespace SrdCompanion
         // 指を置いてから、2 本目の指を置いたか。置いたなら、指を離したときにタップとして扱わない。
         bool multiTouchSinceDown;
         bool muted;
-        // 接続中の会話の一覧を、最下部に合わせ続ける。
-        EndFollower conversationEnd;
-        // 開いている「これまでの会話」の一覧。
-        ScrollView history;
+        // 会話の一覧が最下部に追従している間は true。利用者がスクロールを終えたときだけ変える（iOS のメッセージ系のアプリや
+        // SwiftUI の defaultScrollAnchor(.bottom) と同じ）。吹き出しの高さは Render のあとにも変わる（FitToText、折り返し）ので、
+        // Render の時点の位置では判断しない（Item 84）。
+        bool followEnd = true;
+        IVisualElementScheduledItem scrollWatch;
         string hearingText = "";
         // 字幕に出す最後の文（利用者の確定した発話か、返答でいま鳴っている文）。返答の文かどうかと、その音声の長さも持つ。
         string captionSource = "";
@@ -586,7 +587,28 @@ namespace SrdCompanion
             conversation.contentContainer.AddToClassList("companion-conversation__column");
             conversation.contentContainer.style.maxWidth = ColumnMaxWidth;
             conversation.contentContainer.RegisterCallback<GeometryChangedEvent>(evt => RefitOnWidthChange(evt, conversation.contentContainer));
-            conversationEnd = new EndFollower(conversation);
+            // 内容の大きさが変わるたびに、追従中なら最下部へ戻す。verticalScroller.valueChanged では followEnd を更新しない。
+            // 内容が伸びたときにも呼ばれ、追従中なのに false になるため。
+            conversation.contentContainer.RegisterCallback<GeometryChangedEvent>(_ => { if (followEnd) ScrollToEnd(); });
+            // 指を離した瞬間はまだ最下部にいて、フリックの慣性で上へ動くのは、そのあとである。followEnd を離した瞬間の位置だけで
+            // 決めると true のままになり、次の吹き出しで最下部へ戻される。そのため、スクロール位置が止まるまで、位置を見続ける。
+            // verticalScroller.valueChanged は、吹き出しの再生成で値が丸められる分でも呼ばれるので、利用者の操作と区別できない。
+            EventCallback<EventBase> userScrolled = _ =>
+            {
+                scrollWatch?.Pause();
+                var lastValue = float.NaN;
+                var still = 0;
+                scrollWatch = conversation.schedule.Execute(() =>
+                {
+                    followEnd = IsAtEnd();
+                    var value = conversation.verticalScroller.value;
+                    still = Mathf.Approximately(value, lastValue) ? still + 1 : 0;
+                    lastValue = value;
+                }).Every(50).Until(() => still >= 3);
+            };
+            conversation.RegisterCallback<PointerUpEvent>(e => userScrolled(e), TrickleDown.TrickleDown);
+            conversation.RegisterCallback<PointerCancelEvent>(e => userScrolled(e), TrickleDown.TrickleDown);
+            conversation.RegisterCallback<WheelEvent>(e => userScrolled(e), TrickleDown.TrickleDown);
             listArea.Add(conversation);
             // 一覧の上端は、見出しの下で地の色に溶かす（ChatGPT の音声会話画面（Talk it out anytime）の上端。切れた吹き出しの断片を見せない）。
             listFade = new VisualElement();
@@ -747,8 +769,10 @@ namespace SrdCompanion
                 if (connected) listArea.Add(avatarView);
                 else panel.Insert(0, avatarView);
             }
+            // つないでいない間は一覧を display: none にしているので、吹き出しの位置で最下部を見ているかを判断できない。
+            if (connected) followEnd = true;
             Render();
-            if (connected) conversationEnd?.Restart();
+            if (connected) conversation.schedule.Execute(ScrollToEnd);
             // 接続の有無で、カメラの描く範囲の縦横比（ELF-MN1 のパネルか、端末の画面の既定の箱）が替わる。
             // CompanionScreen.Start の前に、SrdDisplaySwitch が切断を知らせることがあるので、組み立ての前は何もしない。
             avatarView?.schedule.Execute(ResizeAvatarTexture);
@@ -824,11 +848,10 @@ namespace SrdCompanion
             var rows = State.Conversation.Select(m => (isUser: m.Speaker == CompanionState.Speaker.User, text: m.Text)).ToList();
             if (!string.IsNullOrEmpty(hearingText)) rows.Add((true, hearingText));
 
-            if (history != null) Patch(history.contentContainer, rows);
             if (list)
             {
                 var column = conversation.contentContainer;
-                // 最下部への追従は、column の GeometryChangedEvent（EndFollower）が行う。
+                // 最下部への追従は、column の GeometryChangedEvent（followEnd）が行う。
                 Patch(column, rows);
             }
             else
@@ -1033,6 +1056,23 @@ namespace SrdCompanion
             return changed;
         }
 
+        void ScrollToEnd()
+        {
+            var column = conversation.contentContainer;
+            if (column.childCount > 0) conversation.ScrollTo(column[column.childCount - 1]);
+        }
+
+        // ScrollView の scrollOffset の最大値では判断しない。最後の吹き出しには下の margin があり、ScrollTo は吹き出しの
+        // 下端に合わせるので、ScrollTo したあとも scrollOffset は最大値に届かない。1 画素の許容は、UI Toolkit が位置を
+        // 画素の格子に丸める分（FitToText と同じ）。
+        bool IsAtEnd()
+        {
+            var column = conversation.contentContainer;
+            if (column.childCount == 0) return true;
+            var last = column[column.childCount - 1];
+            return last.worldBound.yMax <= conversation.contentViewport.worldBound.yMax + 1f / conversation.scaledPixelsPerPoint;
+        }
+
         // 吹き出し 1 本（見た目は UI/CompanionScreen.uss の companion-bubble とその変種 --user、--error）。
         // 並べ方は replika-1 の、相手が左、利用者が右。
         static VisualElement Bubble(string text, string variant, bool isUser)
@@ -1061,8 +1101,8 @@ namespace SrdCompanion
         static void FitToText(TextElement message)
         {
             var bubble = message.parent;
-            // 欄は bubble.parent ではなく hierarchy.parent で読む。ScrollView の中の要素の parent（論理的な親）は、
-            // ScrollView 自身になることがあり、欄（contentContainer）の左右の padding を含まない幅になる（iPhone 14 Plus の履歴で、
+            // 欄は bubble.parent ではなく hierarchy.parent で読む。履歴は ScrollView に Add するので、parent（論理的な親）は
+            // ScrollView 自身になり、欄（contentContainer）の左右の padding を含まない幅になる（iPhone 14 Plus の履歴で、
             // 上限が欄の幅 364pt の 8 割ではなく、428pt の 8 割になった）。
             var column = bubble.hierarchy.parent;
             // Patch は、レイアウトの前（display: none から戻した直後）にも呼ぶ。幅が 0 の間は計算せず、そのあとの
@@ -1896,12 +1936,9 @@ namespace SrdCompanion
             var list = new ScrollView(ScrollViewMode.Vertical) { horizontalScrollerVisibility = ScrollerVisibility.Hidden, verticalScrollerVisibility = ScrollerVisibility.Hidden };
             list.contentContainer.AddToClassList("companion-messages");
             list.contentContainer.RegisterCallback<GeometryChangedEvent>(evt => RefitOnWidthChange(evt, list.contentContainer));
-            // 開いたときは最新の会話を見せ、開いている間に増えた会話も足す（ChatGPT の会話の画面と同じ）。
-            // 認識の途中の文と失敗の文も、接続中の一覧と同じに出す。
-            _ = new EndFollower(list);
-            history = list;
-            Render();
-            ShowInTray(list).dismissed += (_, _) => { if (history == list) history = null; };
+            foreach (var m in State.Conversation)
+                list.Add(Bubble(m.Text, m.Speaker == CompanionState.Speaker.User ? "user" : null, m.Speaker == CompanionState.Speaker.User));
+            ShowInTray(list);
         }
 
         void OpenDiary()
