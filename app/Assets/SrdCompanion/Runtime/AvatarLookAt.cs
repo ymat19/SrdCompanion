@@ -32,10 +32,11 @@ namespace SrdCompanion
         int additiveLayer;
         int[] releasingAdditive;
         int[] releasingBase;
-        // 視線を外す間も、外す直前に LookAtIK が頭と背骨を回していた分を残す身振り（AvatarProfile.Motion.keepLookAt）。待機のクリップの頭は
+        // 視線を外す間も、外す直前に LookAtIK が頭と背骨を上下に回していた分を残す身振り（AvatarProfile.Motion.keepLookAt）。待機のクリップの頭は
         // 見る人の高さより下を向いているので、残さないと、首を振る間と振り終わったあとに、うつむいて見える。Final IK の LookAtController と
         // LookAtIK には、重みを下げたあとの姿勢を選ぶ設定が無い（2.5.0 のソースで確認した）。
         int[] keeping;
+        static readonly int defaultState = Animator.StringToHash("Default");
         Transform[] bones;
         Quaternion[] beforeIk;
         Quaternion[] kept;
@@ -98,11 +99,13 @@ namespace SrdCompanion
         void AfterIk()
         {
             var weight = ik.solver.IKPositionWeight;
-            // 視線がほぼ全部かかっていて、身振りへ移る途中でない間だけ、LookAtIK が回した分を覚える。移る途中は、身振りが横へ向けた頭を
-            // LookAtIK が戻しているので、その分まで覚えると、振り終わったあとに頭が約 6 度横を向いたまま残った。
-            if (!releasingNow && keepWeight == 0f && weight >= FullWeight && !animator.IsInTransition(additiveLayer))
+            // 視線がほぼ全部かかっていて、加算レイヤーの身振りがまだ始まっていない間だけ、LookAtIK が回した分を覚える。身振りへ移る途中も
+            // 覚えるのは、ベースのレイヤーが同時に別の待機から idle へ移ることがあり、移る前の姿勢の分では上下がずれるためである。
+            if (!releasingNow && keepWeight == 0f && weight >= FullWeight
+                && animator.GetCurrentAnimatorStateInfo(additiveLayer).shortNameHash == defaultState)
             {
-                for (var i = 0; i < bones.Length; i++) kept[i] = Quaternion.Inverse(beforeIk[i]) * bones[i].localRotation;
+                for (var i = 0; i < bones.Length; i++)
+                    kept[i] = Pitch(Quaternion.Inverse(beforeIk[i]) * bones[i].localRotation, Quaternion.Inverse(bones[i].rotation) * ik.transform.right);
                 hasKept = true;
             }
             if (keepWeight == 0f) return;
@@ -110,6 +113,14 @@ namespace SrdCompanion
             // 1 フレームで変わらない（頭に対する効きは重みに比例しないので、途中で少しずれる）。
             for (var i = 0; i < bones.Length; i++)
                 bones[i].localRotation *= Quaternion.Slerp(Quaternion.identity, kept[i], keepWeight * (1f - weight));
+        }
+
+        // 回転のうち、axis まわりの分だけを返す（上下の向きだけを残す）。左右の分を残すと、身振りへ移る途中に LookAtIK が首振りを戻していた分が
+        // 混ざり、振り終わったあとに頭が約 6 度横を向いたまま残った。
+        static Quaternion Pitch(Quaternion rotation, Vector3 axis)
+        {
+            var along = Vector3.Project(new Vector3(rotation.x, rotation.y, rotation.z), axis);
+            return new Quaternion(along.x, along.y, along.z, rotation.w).normalized;
         }
 
         public void Setup(GameObject avatar)
