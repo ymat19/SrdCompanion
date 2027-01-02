@@ -138,9 +138,8 @@ namespace SrdCompanion
             public string loopFace;
             // true なら、横になる動き。SceneBuilder が、Loop の範囲を頭の側の端から膝までにする（脚の先は窓の横へ出る）。
             public bool lying;
-            // 胸の揺れ骨の、元の向きからの角度（度）の上限。0 なら DanceCloth の EverydayLimit。負の値なら抑えない。
-            // read_knees は、30 度でも 40 度でも、胸の布が右肘に食い込む。read_swing は、抑える前と比べていない。
-            public float bustLimit;
+            // true なら、この動きの間、手の位置と向きを変えずに、体に入った肘と前腕を外へ出す（DanceArms）。
+            public bool clearElbows;
             // Loop の間の倍率を求める枠（SrdViewSpaceFit.Solve の widthFraming と topLimit）。0 のままなら、SrdViewSpaceFit の既定の枠。
             public Framing framing;
             // true なら、Loop の間、顔と手ではなく、体と服の左右の端を中央に置く（SrdViewSpaceFit.SolvePosture）。
@@ -493,7 +492,7 @@ namespace SrdCompanion
         public string sleepMark = "";
 
         // ほかの物（髪、腕、頭、家具など）から落ちる影を受けないノード（glTF のノード名）。MToon は、受けた影を明るい側と影の色の境目にもう一度かけるので、柔らかい影でも、
-        // 肌に硬い線が出る。_ReceiveShadowRate を 0 にしても影は 1 回かかり、線が残る。ルームウェアとメイド服は半透明の順番で描くので、はじめから影を受けていない。
+        // 肌と服に硬い線が出る。_ReceiveShadowRate を 0 にしても影は 1 回かかり、線が残る。ルームウェアとメイド服は半透明の順番で描くので、はじめから影を受けていない。
         // 面の向きで付く陰は、そのまま残る。
         public string[] unshadowedNodes = Array.Empty<string>();
 

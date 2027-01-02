@@ -103,16 +103,13 @@ namespace SrdCompanion
 
         void LateUpdate()
         {
-            float lying = 0f, free = 0f;
-            var limit = EverydayLimit;
+            var lying = 0f;
             foreach (var (a, weight) in activity.Weights)
             {
                 if (a.lying) lying += weight;
-                if (a.bustLimit > 0f) limit += weight * (a.bustLimit - EverydayLimit);
-                else if (a.bustLimit < 0f) free += weight;
             }
             if (lying > 0f) LimitSoft(roots, LyingLimit, lying);
-            LimitBust(limit, (1f - Mathf.Clamp01(lying + free)) * (1f - dance.Share));
+            LimitBust((1f - Mathf.Clamp01(lying)) * (1f - dance.Share));
             if (!dance.Moving) return;
             LimitSoft(soft, SoftLimit, dance.Share);
             Physics.SyncTransforms();
@@ -133,14 +130,14 @@ namespace SrdCompanion
                 bone.localRotation = Quaternion.Slerp(bone.localRotation, Limit(rest, bone.localRotation, limit), share);
         }
 
-        void LimitBust(float limit, float share)
+        void LimitBust(float share)
         {
             if (share <= 0f) return;
             foreach (var (bone, rest) in bust)
             {
                 var angle = Quaternion.Angle(rest, bone.localRotation);
                 if (angle <= EverydayFrom) continue;
-                var range = Mathf.Max(0.1f, limit - EverydayFrom);
+                const float range = EverydayLimit - EverydayFrom;
                 var limited = EverydayFrom + range * (1f - Mathf.Exp((EverydayFrom - angle) / range));
                 bone.localRotation = Quaternion.Slerp(bone.localRotation, Quaternion.Slerp(rest, bone.localRotation, limited / angle), share);
             }

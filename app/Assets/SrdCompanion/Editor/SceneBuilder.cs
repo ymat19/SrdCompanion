@@ -180,7 +180,7 @@ namespace SrdCompanion.Editor
             SetupDance(dance, settings, ambience, activity, dialogProcessor, speechController, modelController, listener, mouth);
             Set(dance, ("fit", fit), ("roomChange", roomChange));
             var danceArms = avatar.AddComponent<DanceArms>();
-            Set(danceArms, ("profile", settings.Profile), ("dance", dance));
+            Set(danceArms, ("profile", settings.Profile), ("dance", dance), ("activity", activity));
             UnityEventTools.AddPersistentListener(bootstrap.AvatarReady, danceArms.Setup);
             var danceCloth = avatar.AddComponent<DanceCloth>();
             Set(danceCloth, ("profile", settings.Profile), ("dance", dance), ("body", danceArms), ("activity", activity));
