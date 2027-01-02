@@ -230,12 +230,12 @@ namespace SrdCompanion
         }
 
         // 止めた発話の再開と、最後の発話の時刻は、返答のエコーを除き、AIAvatar に渡した文だけで決める。止めている間は、物音から認識した疑いの
-        // ある文でも再開しない（ビルド 825 で、深夜に物音の文で再開した）。ウェイクワードのモードの文は、呼ばれたあとの文なので、疑わない。
+        // ある文でも再開しない（ビルド 825 で、深夜に物音の文で再開した）。
         void OnTurn(string text)
         {
             if (SpeechAnalyzerListener.WordLength(text) == 0) return;
             var wasSleeping = Time.unscaledTime - lastUserSpeech >= sleepAfter;
-            if (wasSleeping && listener.TurnLikelyNoise && !listener.WakeWordMode)
+            if (wasSleeping && listener.TurnLikelyNoise)
             {
                 Debug.Log("[ProactiveSpeech] 物音から認識した疑いのある文なので、自発的な発話を再開しない");
                 return;

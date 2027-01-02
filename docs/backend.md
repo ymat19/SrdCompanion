@@ -126,6 +126,8 @@ character.md には、返答に付けるタグ（表情の [face:名前] と身�
 
 利用者が返答を遮ったときは、アプリが次の要求の metadata で、利用者が聞いた範囲（`heard_reply`）と、返答を聞く前に取り消した発言（`unanswered_request`）を知らせる。api は、取り消した発言を次の発言と 1 つの要求にし、聞いた範囲を要求の先頭の注記にして、Claude に渡す。aiavatar.db の chat_histories は、聞いた範囲に切り詰めない。
 
+物音から認識した疑いのある文（VAD が 1 回も検出せず、SoundAnalysis の speech の confidence が 0.1 未満。[architecture.md](architecture.md) の「自発的な発話」）には、アプリが metadata の `likely_noise` を付ける。api は、物音かもしれないという注記（server.py の LIKELY_NOISE_NOTE）を要求の先頭に付け、返事をするかを Claude に選ばせる。Claude が話す文の無い応答（`[face:Neutral]`）を返せば、アプリは何も話さない。アプリで文を破棄しないのは、利用者の小さい声と区別できないためである。取り消した発言とつないだ要求には、注記を付けない。
+
 履歴の有効期限は、無効にしている。AIAvatarKit の既定では、1 時間より古い行を LLM に渡さない（SQLiteContextManager の context_timeout=3600）。server.py は、context_timeout=0 を指定した SQLiteContextManager を ChatGPTService に渡している（0 以下を指定すると、期限の条件が付かない）。これは、アプリを開き直しても前の会話を続けられるようにする変更の 1 つ目である。アプリが context_id を保存し、次回の起動時に付与する変更は、1aa1335 の ConversationContextStore で行った（[architecture.md](architecture.md)）。
 
 2026-12-15 に、ローカルで、Claude を呼び出さないスタブの relay（受け取った messages の件数を返す）を起動して確認した。行の時刻を 2 時間前にすると、変更前は、system と今回の発言の 2 件だけが渡った。変更後は、履歴のすべてが渡った。変更前のコードで作成した DB も、そのまま読み込めた。

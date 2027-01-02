@@ -78,6 +78,11 @@ FACE_TO_EMOTION_TAG = {
 PROACTIVE_SIGNAL_PATTERN = re.compile(r"\$(?:proactive(_long|_startup)?|(pomodoro_(?:start|break|long_break|focus|stop))|(reminder)|(touch_(?:head|body))|(todo_done))((?: [a-z]+=[a-z0-9_]+)*)")
 # 返答の途中で利用者が割り込んだときに、要求の先頭に付ける注記（attach_interruption_context）。
 HEARD_REPLY_NOTE = "（直前のあなたの返答は、利用者が「{heard}」まで聞いたところで遮った。それより後は、利用者は聞いていない。）\n"
+# アプリが、物音から認識した疑いを metadata の likely_noise で知らせた要求に付ける注記。利用者の小さい声のこともあるので、アプリでは破棄せず、
+# 文の意味と会話の流れが分かる Claude に選ばせる。relay の SILENCE と同じ、話す文の無い応答なら、アプリは何も話さない。
+LIKELY_NOISE_NOTE = ("（次の文は、マイクに入った物音を、声と間違えて認識したものかもしれない。利用者の小さい声のこともある。呼びかけ、返事、頼み、質問、"
+                     "あいさつ、会話の流れに合う言葉なら、いつもどおり返事をし、この注記には触れない。意味の無い音や、会話の流れと関係の無い言葉の切れ端なら、"
+                     "聞き返さず、何も話さずに、[face:Neutral] とだけ書く。）\n")
 # ポモドーロの集中の間の行動は、IMERIS.json の pomodoro.focus の work に決まっている。
 POMODORO_DOING_LINES = {
     "pomodoro_start": "これからの集中の間、あなたは机に座って、ノートパソコンを使う。",
@@ -333,6 +338,10 @@ def attach_interruption_context(request) -> None:
         request.text = f"{unanswered.strip()}\n{request.text}"
     if isinstance(heard, str) and heard.strip():
         request.text = HEARD_REPLY_NOTE.format(heard=heard.strip()) + request.text
+    # 取り消した発言とつないだ要求には付けない。前の発言まで、物音とみなされるため。
+    if metadata.get("likely_noise") and not unanswered and sts.merge_request_prefix not in request.text:
+        request.text = LIKELY_NOISE_NOTE + request.text
+        logger.info("likely noise: asks Claude whether to answer")
     if unanswered or heard:
         logger.info(f"interruption context: unanswered {len(unanswered or '')} chars, heard {len(heard or '')} chars")
 

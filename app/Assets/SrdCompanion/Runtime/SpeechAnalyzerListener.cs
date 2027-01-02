@@ -57,7 +57,8 @@ namespace SrdCompanion
         // 返答の声のエコーではありえない途中経過と、AIAvatar に渡す文。
         public event Action<string> PartialHeard;
         public event Action<string> TurnAccepted;
-        // TurnAccepted で渡している文が、物音から認識した疑いがあるか。利用者の小さい声のこともあるので、文は破棄しない。
+        // 最後に TurnAccepted で渡した文が、物音から認識した疑いがあるか。利用者の小さい声のこともあるので、文は破棄しない。ウェイクワードの
+        // モードの文は、呼ばれたあとの文なので、疑わない。
         public bool TurnLikelyNoise { get; private set; }
 
         // 認識した文の、句読点や記号を除いた文字数。SpeechAnalyzer は、物音から句読点だけの文を認識することがある。
@@ -1019,7 +1020,7 @@ namespace SrdCompanion
                             if (IsWakeOnly(e)) AwaitRequest();
                             else
                             {
-                                TurnLikelyNoise = e.likelyNoise;
+                                TurnLikelyNoise = e.likelyNoise && !WakeWordMode;
                                 Deliver(e.text);
                             }
                         }
