@@ -326,6 +326,13 @@
     height: var(--appui-sizing-800);
 }
 
+/* ミュートしていないときのマイク。App UI 2.3.3 の microphone には受けの弧が無く、ミュート中の microphone-slash と対にならない（太さ違いも無い）。
+   App UI のアイコンの元の Phosphor Icons（@phosphor-icons/core 2.1.1、MIT）の regular/microphone.svg を、ほかのアイコンと同じ 64x64 の白い PNG に
+   して使う。足し方は、App UI の文書 custom-icons のとおり。 */
+.appui-icon--mic--regular {
+    --unity-image: url("/Assets/SrdCompanion/UI/Icons/Mic.png");
+}
+
 /* 終了のボタンの中の記号は白（characterai-2 の「End」）。ミュートは App UI の FloatingActionButton の既定の色のまま。 */
 .companion-dock__end .appui-icon {
     --unity-image-tint-color: var(--appui-color-white);

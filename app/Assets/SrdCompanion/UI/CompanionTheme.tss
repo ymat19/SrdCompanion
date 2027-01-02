@@ -2,7 +2,7 @@
 @import url("/Packages/com.unity.dt.app-ui/PackageResources/Styles/Themes/App UI.tss");
 /* 画面の並べ方（CompanionScreen）。 */
 @import url("/Assets/SrdCompanion/UI/CompanionScreen.uss");
-/* 既定のテーマに無いアイコン（microphone、microphone-slash、waveform、chat-circle-text）。App UI の全アイコンの USS。 */
+/* 既定のテーマに無いアイコン（microphone-slash、waveform、chat-circle-text）。App UI の全アイコンの USS。 */
 @import url("/Packages/com.unity.dt.app-ui/PackageResources/Icons/Icons.uss");
 
 :root {
