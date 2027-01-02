@@ -50,6 +50,8 @@ namespace SrdCompanion
         // 踊る間だけにするのは、両手で本を持つ間は、手がいつも近くにあり、listen では、
         // もう片方の手が近づかないためである。
         const float ElbowGripFrom = 0.15f, ElbowGripTo = 0.11f;
+        // 肘を回すと手に近づく長さ（m）がこれ以上なら、上の割合のとおりに減らす。
+        const float ElbowGripCloser = 0.01f;
         // 手が離れたあとに、減らした回転を戻す速さ（1 秒あたりの重み）。すぐに戻すと、肘が 1 フレームで 4 度ほど跳ぶ。
         const float ElbowGripRelease = 3f;
         // 前腕の点が体に入る前から、深さを測る範囲（m）。
@@ -315,8 +317,12 @@ namespace SrdCompanion
             var release = turn * arm.ElbowTurn >= 0f && Mathf.Abs(turn) < Mathf.Abs(arm.ElbowTurn);
             arm.ElbowTurn = Mathf.SmoothDamp(arm.ElbowTurn, turn, ref arm.ElbowVelocity, release ? ElbowReleaseTime : TurnSmoothTime);
             var near = CenterOf(other);
-            var grip = Mathf.Min(ToSegment(near, shoulder, elbow), ToSegment(near, elbow, hand));
-            var weight = Mathf.Lerp(1f, Mathf.InverseLerp(ElbowGripTo, ElbowGripFrom, grip), dance.Share);
+            float Gap(Vector3 middle) => Mathf.Min(ToSegment(near, shoulder, middle), ToSegment(near, middle, hand));
+            var gap = Gap(elbow);
+            // 回すと手に近づく分。近づかないなら、手がそばを通っても減らさない。減らすと、手が速く通り過ぎる 69.6 秒で、肘が振れる。
+            var closer = gap - Gap(shoulder + Quaternion.AngleAxis(arm.ElbowTurn * share, axis) * (elbow - shoulder));
+            var block = Mathf.InverseLerp(ElbowGripFrom, ElbowGripTo, gap) * Mathf.InverseLerp(0f, ElbowGripCloser, closer);
+            var weight = 1f - block * dance.Share;
             arm.Near = Mathf.Min(weight, arm.Near + ElbowGripRelease * Time.deltaTime);
             var angle = arm.ElbowTurn * share * arm.Near;
             if (Mathf.Abs(angle) < 0.01f) return;
