@@ -4,8 +4,7 @@ using UnityEngine;
 
 namespace SrdCompanion
 {
-    // 踊る間と、IMERIS.json の clearArms の身振りの間、体に入った手と前腕を、腕の全体を肩からわずかに回して外へ出す。モーションは別の体型の
-    // ために作られていて、腰や胸に当てた手と、胸の前で曲げた前腕が体に入る。
+    // 踊る間、体に入った手を、腕の全体を肩からわずかに回して外へ出す。モーションは別の体型のために作られていて、腰や胸に当てた手が体に入る。
     // 肘と手首の角度は変えない。IK（Final IK の LimbIK）で手首を動かすと、肘の面が元の動きと変わり、肘が飛んで手首が折れる。
     // Final IK 2.5.0 の PenetrationAvoidance を使わないのは、FullBodyBipedIK の全身の計算が要り、1 本の Raycast で 1 点しか調べないので、
     // 指が体に入る分を求められないためである。Unity の Humanoid のリターゲットにも、手と体の表面を離す機能は無い（AnimationClipPlayable、
@@ -20,12 +19,6 @@ namespace SrdCompanion
         const float RayLength = 0.6f;
         // 腕を回す角度（度）の上限。これより深く入った手は、残りが体に入ったままになる。
         const float TurnLimit = 8f;
-        // 前腕の骨から、袖と肌の表面までの長さ。IMERIS の VRMSpringBone の、前腕の当たり判定の半径は 0.032 である。
-        internal static float ForearmRadius = 0.02f;
-        // 前腕を外へ出すために、手の分とあわせて腕を回す角度（度）の上限。前腕は手より肩に近いので、同じ深さでも、大きく回さないと出ない。
-        internal static float ForearmTurnLimit = 12f;
-        // 手がもう片方の腕にこの距離（m）まで近づいたら、前腕のための回転を減らし始め、やめ終える。もう片方の腕をつかむ手が、腕から離れて見えるため。
-        internal static float GripFrom = 0.14f, GripTo = 0.08f;
         // 骨を大きくしたときに、上限に足す角度（度）。倍率が 1 増えるごとの値。1.2 倍なら、胸の表面が約 3 cm
         // 前に出て、肩から手までの約 0.4 m の先をその分だけ動かすのに、約 5 度が要る。
         const float TurnPerSize = 30f;
@@ -34,12 +27,11 @@ namespace SrdCompanion
         const float BulgePerSize = 0.1f;
         const float TurnSmoothTime = 0.08f;
 
-        [SerializeField] TextAsset profile;
         [SerializeField] AvatarDance dance;
 
         sealed class Arm
         {
-            public Transform Shoulder, Elbow, Hand;
+            public Transform Shoulder, Hand;
             public Transform[] Points, Ends;
             // 肩から回す向きと角度（度）。
             public Vector3 Turn, TurnVelocity;
@@ -47,12 +39,6 @@ namespace SrdCompanion
 
         Arm[] arms = System.Array.Empty<Arm>();
         MeshCollider[] body = System.Array.Empty<MeshCollider>();
-        // 肘から手首までのうち、体に入ったかを調べる位置の割合。
-        static readonly float[] ForearmPoints = { 0f, 0.25f, 0.5f, 0.75f };
-
-        Animator animator;
-        // 腕を外へ出す身振りの、Animator のステート。
-        HashSet<int> gestures = new();
         Transform hips, neck;
         GameObject avatar;
         // 手の皮膚を持つメッシュを、体の皮膚とみなす。
@@ -65,8 +51,7 @@ namespace SrdCompanion
         public void Setup(GameObject avatarObject)
         {
             avatar = avatarObject;
-            animator = avatar.GetComponent<Animator>();
-            gestures = AvatarProfile.Parse(profile.text).gestures.Where(g => g.clearArms).Select(g => Animator.StringToHash(g.name)).ToHashSet();
+            var animator = avatar.GetComponent<Animator>();
             (hips, neck) = (animator.GetBoneTransform(HumanBodyBones.Hips), animator.GetBoneTransform(HumanBodyBones.Neck));
             arms = new[] { true, false }.Select(left =>
             {
@@ -75,8 +60,7 @@ namespace SrdCompanion
                 var bones = Enumerable.Range((int)(left ? HumanBodyBones.LeftThumbProximal : HumanBodyBones.RightThumbProximal), 15)
                     .Select(i => animator.GetBoneTransform((HumanBodyBones)i)).Where(t => t != null).Prepend(hand).ToArray();
                 var ends = Enumerable.Range(0, 5).Select(i => animator.GetBoneTransform((left ? HumanBodyBones.LeftThumbDistal : HumanBodyBones.RightThumbDistal) + i * 3)).Where(t => t != null).ToArray();
-                var elbow = animator.GetBoneTransform(left ? HumanBodyBones.LeftLowerArm : HumanBodyBones.RightLowerArm);
-                return new Arm { Shoulder = upper, Elbow = elbow, Hand = hand, Points = bones, Ends = ends };
+                return new Arm { Shoulder = upper, Hand = hand, Points = bones, Ends = ends };
             }).ToArray();
             BuildBody(animator);
         }
@@ -166,8 +150,7 @@ namespace SrdCompanion
 
         void LateUpdate()
         {
-            var gesture = GestureWeight();
-            var on = (dance.Moving || gesture > 0f) && body.Length > 0;
+            var on = dance.Moving && body.Length > 0;
             if (body.Length > 0 && body[0].enabled != on)
             {
                 foreach (var part in body) part.enabled = on;
@@ -175,17 +158,7 @@ namespace SrdCompanion
             }
             if (!on) return;
             Physics.SyncTransforms();
-            for (var i = 0; i < arms.Length; i++) KeepOutOfBody(arms[i], arms[1 - i], Mathf.Max(dance.Share, gesture));
-        }
-
-        // clearArms の身振りのステートの重み。
-        float GestureWeight()
-        {
-            if (gestures.Count == 0) return 0f;
-            var blend = animator.IsInTransition(0) ? animator.GetAnimatorTransitionInfo(0).normalizedTime : 0f;
-            var weight = gestures.Contains(animator.GetCurrentAnimatorStateInfo(0).shortNameHash) ? 1f - blend : 0f;
-            if (blend > 0f && gestures.Contains(animator.GetNextAnimatorStateInfo(0).shortNameHash)) weight += blend;
-            return Mathf.Clamp01(weight);
+            foreach (var arm in arms) KeepOutOfBody(arm, dance.Share);
         }
 
         // 手首、指の関節、指先。指先の骨は無いので、第 1 関節から、その手前の骨と同じ長さだけ先とみなす。
@@ -208,37 +181,9 @@ namespace SrdCompanion
             return depth;
         }
 
-        static float ToSegment(Vector3 p, Vector3 a, Vector3 b)
-        {
-            var ab = b - a;
-            return Vector3.Distance(p, a + ab * Mathf.Clamp01(Vector3.Dot(p - a, ab) / Mathf.Max(ab.sqrMagnitude, 1e-6f)));
-        }
-
-        // 手を外へ出す回転（turn）で足りない分だけ、前腕を外へ出す回転を足す。
-        Vector3 TurnForearm(Arm arm, Vector3 turn)
-        {
-            var (elbow, hand) = (arm.Elbow.position, arm.Hand.position);
-            var outward = Outward((elbow + hand) * 0.5f);
-            var need = Vector3.zero;
-            foreach (var t in ForearmPoints)
-            {
-                var point = Vector3.Lerp(elbow, hand, t);
-                var depth = Depth(point, outward, ForearmRadius);
-                if (depth <= 0f) continue;
-                var axis = Vector3.Cross(point - arm.Shoulder.position, outward);
-                var wanted = axis * (depth * Mathf.Rad2Deg / Mathf.Max(axis.sqrMagnitude, 1e-4f));
-                if (wanted.sqrMagnitude > need.sqrMagnitude) need = wanted;
-            }
-            if (need == Vector3.zero) return turn;
-            var direction = need.normalized;
-            var lacking = need.magnitude - Vector3.Dot(turn, direction);
-            if (lacking <= 0f) return turn;
-            return Vector3.ClampMagnitude(turn + direction * lacking, Mathf.Max(turn.magnitude, ForearmTurnLimit));
-        }
-
         // 手を、体の軸から水平に外へ動かす。ComputePenetration の向きを使わないのは、骨ごとの凸包のいちばん近い面が、隣の骨との境目（体の中）に
         // なることがあり、腰に当てた手が脇の下まで上がるためである。
-        void KeepOutOfBody(Arm arm, Arm other, float share)
+        void KeepOutOfBody(Arm arm, float share)
         {
             var count = arm.Points.Length + arm.Ends.Length;
             var center = Vector3.zero;
@@ -251,8 +196,6 @@ namespace SrdCompanion
             var axis = Vector3.Cross(reach, outward);
             var limit = TurnLimit + TurnPerSize * (size - 1f);
             var turn = axis * Mathf.Min(depth * Mathf.Rad2Deg / Mathf.Max(axis.sqrMagnitude, 1e-4f), limit / Mathf.Max(axis.magnitude, 1e-4f));
-            var grip = Mathf.Min(ToSegment(center, other.Shoulder.position, other.Elbow.position), ToSegment(center, other.Elbow.position, other.Hand.position));
-            turn = Vector3.Lerp(turn, TurnForearm(arm, turn), Mathf.InverseLerp(GripTo, GripFrom, grip));
             arm.Turn = Vector3.SmoothDamp(arm.Turn, turn, ref arm.TurnVelocity, TurnSmoothTime);
             var angle = arm.Turn.magnitude * share;
             if (angle > 0.01f) arm.Shoulder.rotation = Quaternion.AngleAxis(angle, arm.Turn) * arm.Shoulder.rotation;
