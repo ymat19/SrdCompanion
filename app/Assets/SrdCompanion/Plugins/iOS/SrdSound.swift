@@ -6,6 +6,7 @@ import SoundAnalysis
 // 観測（Item 58）。SrdSpeech の feed が、聞き取り中（listening が true）の変換後の音声を渡す。SoundAnalysis の
 // SNAudioStreamAnalyzer で、組み込みの分類器（.version1、既定の設定）にかけ、結果のうち speech の confidence だけを
 // obsSound の行に出す。ほかのラベルは、名前も confidence も読まない（家庭内の音の種類を端末の外に出さないため）。
+// SrdSpeech は、区切った文が物音から認識したものかの判断にも使う（maxSpeech）。
 // 返答の再生中の音声も渡し続ける。返答の終わりで作り直すと、窓がたまり直すまでの間、返答の直後の発話が判定されないため。
 // 返答の再生と重なる結果も出し、行に「返答の再生と重なる」を付ける（Item 36。返答を再生している間に割り込む条件に使えるかを、返答の声だけが鳴る
 // 間の値と、利用者が話した間の値を比べるため）。
@@ -36,6 +37,9 @@ final class SrdSound: @unchecked Sendable {
     private var dropping = false
     private var droppedFrames: Int64 = 0
     private var replyResults = 0
+    // maxSpeech が使う、直近の結果。時刻は全体の時間軸の秒。
+    private static let recentSeconds = 120.0
+    private var recent: [(start: Double, end: Double, confidence: Double)] = []
     // 次に作り直す理由。次に解析キューに渡す音声で作り直す。
     private var resetReason: String?
     // 前に受け取った音声の終わりと形式。飛んだら（聞き取りを止めていた間）、作り直す。
@@ -262,6 +266,26 @@ final class SrdSound: @unchecked Sendable {
         return true
     }
 
+    fileprivate func note(start: Double, end: Double, confidence: Double) {
+        stateLock.lock()
+        recent.append((start, end, confidence))
+        recent.removeAll { $0.end < end - Self.recentSeconds }
+        stateLock.unlock()
+    }
+
+    // 指定した範囲（全体の時間軸の秒）と重なる結果の、speech の confidence の最大。範囲の全体の結果がそろっていなければ nil。
+    // 届いた分だけの最大を返さないのは、まだ結果の無い部分で話していた発話を、物音とみなさないため。
+    func maxSpeech(from start: Double, to end: Double) -> Double? {
+        stateLock.lock()
+        let overlapping = recent.filter { $0.start < end && start < $0.end }.sorted { $0.start < $1.start }
+        stateLock.unlock()
+        var covered = start
+        for result in overlapping where result.start <= covered {
+            covered = max(covered, result.end)
+        }
+        return covered >= end ? overlapping.map(\.confidence).max() : nil
+    }
+
     fileprivate func countReplyResult() {
         stateLock.lock()
         replyResults += 1
@@ -335,6 +359,11 @@ final class SrdSoundObserver: NSObject, SNResultsObserving, @unchecked Sendable 
         let range = result.timeRange
         let start = range.start.seconds
         let end = CMTimeRangeGetEnd(range).seconds
+        // speech 以外のラベルは読まない。
+        let confidence = result.classification(forIdentifier: "speech")?.confidence
+        if let confidence {
+            owner?.note(start: originSeconds + start, end: originSeconds + end, confidence: confidence)
+        }
         lock.lock()
         replyRanges.removeAll { $0.end <= start }
         let overlapsReply = replyRanges.contains { $0.start < end && start < $0.end }
@@ -342,8 +371,6 @@ final class SrdSoundObserver: NSObject, SNResultsObserving, @unchecked Sendable 
         if first {
             firstReported = true
         }
-        // speech 以外のラベルは読まない。
-        let confidence = result.classification(forIdentifier: "speech")?.confidence
         var quietLine: String?
         if !first, !overlapsReply, let confidence, (confidence * 1000).rounded() / 1000 < Self.quietConfidence {
             let previous = quiet ?? (0, start, end, confidence)

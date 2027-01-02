@@ -142,8 +142,9 @@ logger = logging.getLogger("server")
 # Aniwaffle の realtime（要求を優先して処理する。料金は通常の生成と同じ）は、OpenAI 互換の /v1/audio/speech では指定できず、
 # /v1/tts で指定する。AIAvatarKit に Aniwaffle のクラスは無いので、任意の HTTP の API を呼ぶ create_instant_synthesizer で呼ぶ。
 # これは 2xx 以外の応答で例外を出すので、/synthesize は Aniwaffle のエラーの本文を音声として返さない（SRDCOMPANION-APP-A）。
-# 感情タグを付ける文は Waffle Mono、付けない文は Waffle Flash で合成する（2027-01-02 にオーナーが選んだ使い分け。計測は docs/backend.md の
-# 「Mono と Flash の使い分け」）。同じ長さの音声で、Flash は Mono の半分のクレジットを消費する。合成の速さは変わらない。
+# 感情タグのある文は Waffle Mono、無い文は Waffle Flash で合成する（2027-01-02 にオーナーが選んだ使い分け。計測は docs/backend.md の
+# 「Mono と Flash の使い分け」）。アプリは返答を読点でも区切って送信し、[face:名前] は、それが入っている区切りの styled_text にしか付かない。
+# 同じ文の後続の区切りには、アプリがその表情を sentence_styled_text で付けるので、文の終わりまで Mono にする。感情タグは付けない。同じ長さの音声で、Flash は Mono の半分のクレジットを消費する。合成の速さは変わらない。
 MODEL_TAGGED = "waffle:0.1-preview"
 MODEL_UNTAGGED = "waffle:0.1-flash-preview"
 
@@ -157,8 +158,10 @@ def aniwaffle_synthesizer(voice: str) -> SpeechSynthesizer:
             text = f"<{tag}>{text}</{tag}>"
         # 会話の文は出さず、text の形だけを残す。文ごとに出るので、Sentry の LoggingIntegration の下限（INFO）より
         # 下の DEBUG にして、Sentry には残さない（logging.json で server だけ DEBUG まで出す）。
-        model = MODEL_TAGGED if tag else MODEL_UNTAGGED
-        logger.debug("Aniwaffle input: %s model=%s", f"<{tag}>…</{tag}>" if tag else "untagged", model)
+        sentence = (style_info or {}).get("sentence_styled_text")
+        in_tagged_sentence = tag or (isinstance(sentence, str) and synthesizer.parse_style({"styled_text": sentence}))
+        model = MODEL_TAGGED if in_tagged_sentence else MODEL_UNTAGGED
+        logger.debug("Aniwaffle input: %s model=%s", f"<{tag}>…</{tag}>" if tag else "untagged(sentence)" if in_tagged_sentence else "untagged", model)
         return httpx.Request(
             "POST",
             f"{ANIWAFFLE_URL}/tts",

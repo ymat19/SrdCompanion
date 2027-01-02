@@ -25,6 +25,11 @@ namespace SrdCompanion
     // 足して組み直し、送信は基底の protected な DownloadAudioClipAsync(url, data, headers, token) に任せる。
     // styled_text は、AIAvatarKit の STSPipeline が LLM の返答の文をそのまま渡すのと同じ [face:名前] の形にする。
     //
+    // LLMContentProcessor は返答を読点でも区切り、ModelController.ToAnimatedVoiceRequest は区切りごとに TTSConfiguration を作るので、
+    // [face:名前] の style は、その区切りにしか付かない。バックエンドは、感情タグのある文を文の終わりまで Waffle Mono で合成する
+    // （オーナーが選んだ使い分け。docs/backend.md の「Mono と Flash の使い分け」）。/synthesize の要求は区切りごとに独立していて、
+    // バックエンドは文のつながりを知らないので、同じ文の後続の区切りに、その文の表情を style_info の sentence_styled_text で付ける。
+    //
     // バックエンドは選んだ声を覚えないので、文ごとの要求の全部に、いま選んでいる声の ID を style_info の voice で付ける。
     public sealed class ReportingSpeechSynthesizer : AIAvatarKitSpeechSynthesizer
     {
@@ -33,6 +38,9 @@ namespace SrdCompanion
 
         // 声の ID（Aniwaffle の builtin_voice_NNN）。空なら voice を付けず、バックエンドの既定の声で合成される。
         public string VoiceId { get; set; }
+
+        // 同じ文の前の区切りにあった表情を入れる、TTSConfig.Params のキー。ChatdollKit が使う "style" とは別にして、声色のタグは変えない。
+        const string SentenceStyleKey = "sentenceStyle";
 
         // HMAC の鍵は起動ごとに RandomNumberGenerator で生成し、保存もログ出力もしない。キャッシュのキーは audioCache と
         // audioDownloadTasks でしか使わないので、起動ごとに値が変わっても動作は同じである。
@@ -58,7 +66,8 @@ namespace SrdCompanion
         // 異なる文が同じキーになり、別の文の音声が鳴る確率を無視できないためである。
         protected override string GetCacheKey(string text, Dictionary<string, object> parameters)
         {
-            var hash = cacheKeyHash.ComputeHash(Encoding.UTF8.GetBytes($"{base.GetCacheKey(text, parameters)}_{VoiceId}"));
+            // 同じ区切りの文でも、感情タグのある文の続きかどうかで、バックエンドが選ぶモデルが違うので、その表情もキーに足す。
+            var hash = cacheKeyHash.ComputeHash(Encoding.UTF8.GetBytes($"{base.GetCacheKey(text, parameters)}_{VoiceId}_{SentenceStyle(parameters)}"));
             return BitConverter.ToString(hash).Replace("-", "");
         }
 
@@ -84,6 +93,37 @@ namespace SrdCompanion
                 if (previousOnEnd != null) await previousOnEnd(endConversation, token);
             };
             SkipStoppedReplies();
+            MarkTaggedSentences();
+        }
+
+        static string SentenceStyle(Dictionary<string, object> parameters) =>
+            parameters.TryGetValue(SentenceStyleKey, out var style) ? style as string : null;
+
+        // 区切りは、LLMContentProcessor が返答の順に 1 つずつ HandleSplittedText に渡す。表情のある区切りから、文を終える区切り
+        // （LLMContentProcessor の SplitChars か改行で終わる）までの、表情の無い区切りに、その表情を付ける。返答が替わったら引き継がない。
+        void MarkTaggedSentences()
+        {
+            var contentProcessor = GetComponent<LLMContentProcessor>();
+            // AIAvatar が Awake で設定した HandleSplittedText（区切りを AnimatedVoiceRequest にする）のあとに重ねる（AvatarGestures と同じ）。
+            var previousSplit = contentProcessor.HandleSplittedText;
+            string sentenceStyle = null;
+            contentProcessor.HandleSplittedText = item =>
+            {
+                previousSplit?.Invoke(item);
+                if (item.IsFirstItem) sentenceStyle = null;
+                if (item.Data is AnimatedVoiceRequest request)
+                {
+                    foreach (var animated in request.AnimatedVoices)
+                        foreach (var voice in animated.Voices)
+                        {
+                            if (voice.TTSConfig == null) continue;
+                            if (voice.TTSConfig.Params.TryGetValue("style", out var style) && !string.IsNullOrEmpty(style as string)) sentenceStyle = style as string;
+                            else if (sentenceStyle != null) voice.TTSConfig.Params[SentenceStyleKey] = sentenceStyle;
+                        }
+                }
+                var text = item.Text.TrimEnd(' ');
+                if (text.EndsWith("\n", StringComparison.Ordinal) || contentProcessor.SplitChars.Exists(c => text.EndsWith(c.Trim(), StringComparison.Ordinal))) sentenceStyle = null;
+            };
         }
 
         // ChatdollKit の SpeechController.PrefetchVoices は、渡された CancellationToken を使わずに文をキューに積み、キューを空にする
@@ -167,6 +207,10 @@ namespace SrdCompanion
             if (parameters.TryGetValue("style", out var style) && !string.IsNullOrEmpty(style as string))
             {
                 styleInfo["styled_text"] = $"[face:{style}]";
+            }
+            else if (!string.IsNullOrEmpty(SentenceStyle(parameters)))
+            {
+                styleInfo["sentence_styled_text"] = $"[face:{SentenceStyle(parameters)}]";
             }
             if (!string.IsNullOrEmpty(voiceId)) styleInfo["voice"] = voiceId;
             if (styleInfo.Count > 0) data["style_info"] = styleInfo;
