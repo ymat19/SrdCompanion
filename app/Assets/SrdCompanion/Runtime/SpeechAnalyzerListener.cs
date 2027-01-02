@@ -212,6 +212,8 @@ namespace SrdCompanion
         const float WakeResultSeconds = 2f;
         // VAD が発話の開始を知らせるまでの遅れを見込んで、待つ状態に戻す前に置く秒（自前で決めた値）。
         const float WakeVoiceStartSeconds = 0.5f;
+        // 呼びかけだけの文とみなす文字数の、ウェイクワードの文字数からの超過の上限（自前で決めた値）。「ねえ」を付けた呼びかけまでを含める。
+        const int WakeOnlyExtraLetters = 2;
         [SerializeField] TextAsset profile;
         AvatarProfile.WakeWord wakeWord = new();
         bool wakeWordMode;
@@ -220,6 +222,10 @@ namespace SrdCompanion
         bool partialShown;
         float wokenAt = float.MinValue;
         float heardAt = float.MinValue;
+        // 検出した時点の、時間軸の位置。検出のあとの最初の文が届くまで入れておく。
+        double? wokenPosition;
+        // 呼びかけだけを聞いたので、用件を待っている。
+        bool awaitingRequest;
         // 待つ状態に戻すのを、話している途中の発話のために延ばしている間の値。closingAt は延ばし始めた時刻、closingVoice はその時点の
         // 発話区間の開始、closeAt は戻す時刻。
         float? closingAt;
@@ -235,7 +241,10 @@ namespace SrdCompanion
         public bool WaitingForWakeWord => waitingForWakeWord;
         // ウェイクワードのモードで、利用者が話している。途中経過は、待っている間は届かず、検出した直後は遅れて届くので、VAD で判断する。
         // UtteranceNearReply を使わないのは、turn が届くまで true のまま残るためで、待っている間は turn が届かない。
-        public bool SpeakingInWakeWordMode => wakeWordMode && ShouldListen && UserSpeaking && !(replyPlaying || InEchoTail || NearInterjection);
+        // 呼びかけだけを聞いて用件を待つ間も、話しているとみなす。その間に、自発的な発話とリマインダーを始めないためである。
+        public bool SpeakingInWakeWordMode => wakeWordMode && ShouldListen
+            && (AwaitingRequest || UserSpeaking && !(replyPlaying || InEchoTail || NearInterjection));
+        bool AwaitingRequest => awaitingRequest && !waitingForWakeWord && Time.realtimeSinceStartup - wokenAt < WakeWaitSeconds;
         public event Action WaitingForWakeWordChanged;
 
         // CompanionScreen の「聞き取り方」から呼ぶ。
@@ -299,11 +308,13 @@ namespace SrdCompanion
         }
 
         // Swift は、検出した時点で待つのをやめ、直前の音声から SpeechAnalyzer に渡し始めている。
-        void OnWake()
+        void OnWake(double position)
         {
             if (!waitingForWakeWord) return;
             waitingForWakeWord = false;
             wokenAt = Time.realtimeSinceStartup;
+            wokenPosition = position;
+            awaitingRequest = false;
             interjections.Stop();
             // 返答の途中で呼ばれたら、すぐに止める。ウェイクワードは返答の文のエコーではないので、途中経過を待って確かめない。
             if (AIAvatarStopsReply())
@@ -314,6 +325,29 @@ namespace SrdCompanion
                 OnBargeIn?.Invoke();
             }
             WaitingForWakeWordChanged?.Invoke();
+        }
+
+        // 検出のあとの最初の文が、呼びかけだけか。呼びかけだけなら AIAvatar に渡さず、用件を待つ。Alexa Voice Service の UX Attention System も、
+        // ウェイクワードのあとは、利用者の要求を待つ状態（Start Listening）になり、要求が無ければ待機に戻る（docs/wake-word.md）。
+        // ChatdollKit の AIAvatar には、ウェイクワードだけを聞いたときに返答を作らない設定が無い（OnSpeechListenerRecognized は、必ず
+        // StartDialogAsync を呼ぶ）ので、ここで判断する。
+        // 文字を比べないのは、呼びかけが別の表記で認識されることがあるため。検出した位置よりあとに始まる語が無いことで判断する。
+        // 検出はウェイクワードの終わりより遅れることがあり、すぐ続けた短い用件（「止めて」など）の語が、検出した位置より前に始まりうるので、
+        // 文字数も見る。語の時刻が無い文は、判断できないので渡す。
+        bool IsWakeOnly(SrdSpeechEvent e)
+        {
+            if (!wakeWordMode || wokenPosition is not { } woken) return false;
+            var runs = ParseTurnTiming(e.text, e.runs).Runs;
+            return runs.Count > 0 && runs.TrueForAll(run => run.start < woken)
+                && WordLength(e.text) <= WordLength(wakeWord.phrase) + WakeOnlyExtraLetters;
+        }
+
+        // 用件を話し始めるまでの WakeWaitSeconds を、ここから数え直す。過ぎたら、WatchWakeWord がウェイクワードを待つ状態に戻す。
+        void AwaitRequest()
+        {
+            awaitingRequest = true;
+            wokenAt = Time.realtimeSinceStartup;
+            Debug.Log($"[WakeWord] 呼びかけだけを聞いたので、返答を作らずに用件を待つ [位置 {latestPosition:F2} 秒]");
         }
 
         // CompanionScreen のミュートのボタンから呼ぶ。
@@ -959,7 +993,7 @@ namespace SrdCompanion
                 switch (e.kind)
                 {
                     case "wake":
-                        OnWake();
+                        OnWake(e.position);
                         break;
                     case "wakeFailed":
                         // 何を言っても反応しない状態にしないよう、いつも聞き取る。設定は消さず、次の起動でもう一度試す。
@@ -973,12 +1007,14 @@ namespace SrdCompanion
                         if (FilterTurn(e.text, e.runs))
                         {
                             EndHold(true);
-                            Deliver(e.text);
+                            if (IsWakeOnly(e)) AwaitRequest();
+                            else Deliver(e.text);
                         }
                         else
                         {
                             EndHold(false);
                         }
+                        wokenPosition = null;
                         break;
                     case "partial":
                         partialShown = !string.IsNullOrEmpty(e.text);
@@ -1113,6 +1149,7 @@ namespace SrdCompanion
                 Debug.Log($"[SpeechAnalyzerListener] 聞き取りを止めている間にキューに入った発話（{text.Length} 文字）を破棄した（ミュート {muted}、試し聞き {previewing}）");
                 return;
             }
+            awaitingRequest = false;
             TurnAccepted?.Invoke(text);
             OnRecognized(text).Forget();
         }
