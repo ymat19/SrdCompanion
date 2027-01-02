@@ -312,6 +312,7 @@ namespace SrdCompanion
         void Update()
         {
             if (animator == null) return;
+            if (playing == null && graph.IsValid() && !animator.IsInTransition(0)) graph.Destroy();
             if (requested != null && playing == null)
             {
                 var standing = activity.Is("stand") && !animator.IsInTransition(0) && roomChange.InBedroom && !roomChange.Dark;
@@ -329,6 +330,7 @@ namespace SrdCompanion
             (time, weight, stopping, replying, face) = (-LeadIn, 0f, false, false, null);
             wide = WideOn;
             ambience.PrepareSong(clips.First(c => c.name == playing.id));
+            if (graph.IsValid()) graph.Destroy();
             graph = PlayableGraph.Create(nameof(AvatarDance));
             output = AnimationPlayableOutput.Create(graph, nameof(AvatarDance), animator);
             mixer = AnimationMixerPlayable.Create(graph, sections.Length);
@@ -451,9 +453,12 @@ namespace SrdCompanion
             else time += gap * Mathf.Min(1f, Time.deltaTime * 4f);
         }
 
+        // 待機の遷移の途中では、PlayableGraph を破棄しない。遷移が別の遷移に割り込まれた間は、Animator は、割り込まれた時点の姿勢から混ぜる。
+        // そこで破棄すると、その姿勢が失われ、全部のマッスルが 0 の姿勢（膝を曲げてしゃがみ、足が浮く）が、遷移が終わるまで混ざる。重みを 0 にして残し、
+        // 遷移が終わってから Update で破棄する。踊り始めるのも、遷移していないときだけである（Update の standing）。
         void End()
         {
-            graph.Destroy();
+            output.SetWeight(0f);
             foreach (var (spring, stiffness, drag) in hems) (spring.m_stiffnessForce, spring.m_dragForce) = (stiffness, drag);
             ambience.StopSong();
             mouth.SetSong(null);
