@@ -20,6 +20,7 @@ namespace SrdCompanion
         public static void Blend(GameObject avatar, AvatarProfile.Bust bust)
         {
             var watch = Stopwatch.StartNew();
+            var changed = 0;
             // 色違いのインナーは、同じ形と重みのメッシュなので、結果を使い回す。
             (Vector3[] vertices, BoneWeight[] weights, Transform[] bones, BoneWeight[] blended) last = default;
             foreach (var renderer in avatar.GetComponentsInChildren<SkinnedMeshRenderer>(true).Where(r => bust.cloths.Contains(r.name)))
@@ -31,9 +32,10 @@ namespace SrdCompanion
                 var (vertices, weights, bones) = (mesh.vertices, mesh.boneWeights, renderer.bones);
                 if (last.vertices == null || !last.vertices.SequenceEqual(vertices) || !last.weights.SequenceEqual(weights) || !last.bones.SequenceEqual(bones))
                     last = (vertices, weights, bones, Blended(mesh, morph, bones, bust, weights));
+                changed = weights.Zip(last.blended, (a, b) => a != b).Count(d => d);
                 mesh.boneWeights = last.blended;
             }
-            Debug.Log($"[BustCollar] 胸の中央の布の重みを、左右でなだらかにした（{watch.ElapsedMilliseconds} ms）");
+            Debug.Log($"[BustCollar] 胸の中央の布の重みを、左右でなだらかにした（{changed} 頂点、{watch.ElapsedMilliseconds} ms）");
         }
 
         // weights は、mesh の頂点ごとの重み。BustWeights が求めた、小さくするときの重みにも使う。
@@ -66,8 +68,25 @@ namespace SrdCompanion
                     ratio /= Sum(now, sides, side);
                     next[b] = Mathf.Lerp(now[b], total * JacketWeights.Ramp(-Width, Width, sides[b] * p.x) * ratio, amount);
                 }
-                return BustWeights.Write(w, at, next);
+                return Keep(BustWeights.Write(w, at, next), at, total);
             }).ToArray();
+        }
+
+        // 1 頂点の重みは 4 本までで、小さい重みは Write が捨てて、残りに割り振る。胸の骨の合計が減ると、小さくしたときに、中央の布が縮まずに突き出るので、
+        // 合計を total に戻す。
+        static BoneWeight Keep(BoneWeight w, int[] soft, float total)
+        {
+            bool Soft(int bone) => System.Array.IndexOf(soft, bone) >= 0;
+            var sum = (Soft(w.boneIndex0) ? w.weight0 : 0f) + (Soft(w.boneIndex1) ? w.weight1 : 0f)
+                + (Soft(w.boneIndex2) ? w.weight2 : 0f) + (Soft(w.boneIndex3) ? w.weight3 : 0f);
+            // 胸の骨か、ほかの骨だけが残った点は、割り振り直せない。
+            if (sum < 1e-6f || sum > 1f - 1e-6f) return w;
+            var (inside, outside) = (total / sum, (1f - total) / (1f - sum));
+            w.weight0 *= Soft(w.boneIndex0) ? inside : outside;
+            w.weight1 *= Soft(w.boneIndex1) ? inside : outside;
+            w.weight2 *= Soft(w.boneIndex2) ? inside : outside;
+            w.weight3 *= Soft(w.boneIndex3) ? inside : outside;
+            return w;
         }
 
         static float Sum(float[] weights, float[] sides, float side)

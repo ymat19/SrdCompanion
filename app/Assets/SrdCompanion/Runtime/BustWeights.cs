@@ -9,8 +9,7 @@ namespace SrdCompanion
     // ルームウェアのインナーの、胸の揺れ骨の重みを、胸を小さくするときだけ、肌の重みに合わせる。素材の重みは、ブレンドシェイプ innna_.big を当てる前の小さい形に
     // 合わせてあり、胸の下の布には胸の骨の重みが無い。そのまま胸の骨を縮めると、胸の下の布だけが元の大きさで残って垂れる。
     // innna_.big を 100 より下げて縮めると、肌が布の前に出る。Unity と UniVRM に、重みを別のメッシュからコピーする機能は無い。
-    // VRM を変えない理由は、JacketWeights と同じである。等倍以上では、
-    // BustCollar が直した重みのまま使う。
+    // VRM を変えない理由は、JacketWeights と同じである。等倍以上では、BustCollar が直した重みのまま使う。
     sealed class BustWeights
     {
         const int Influences = 4;
