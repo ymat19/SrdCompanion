@@ -2883,7 +2883,9 @@
   ],
   "unshadowedNodes": [
     "Imeris_body",
-    "Body"
+    "Body",
+    "Imeris_costume_main",
+    "Imeris_costume_top"
   ],
   "nearestLayerNodes": [
     "socks",
