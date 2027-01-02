@@ -1400,7 +1400,8 @@ namespace SrdCompanion
         void OpenPomodoroMenu()
         {
             if (routine == null || !routine.PomodoroActive) return;
-            var menu = MenuBuilder.Build(pomodoroWidget);
+            // 右端をそろえる理由は、OpenMenu と同じ。
+            var menu = MenuBuilder.Build(pomodoroWidget).SetPlacement(PopoverPlacement.BottomEnd);
             menu.AddAction(0, routine.PomodoroPaused ? "再開" : "一時停止", routine.PomodoroPaused ? "play" : "pause", _ => routine.TogglePause());
             menu.AddAction(1, "ポモドーロを終える", "stop", _ => routine.TogglePomodoro());
             menu.Show();
@@ -1408,7 +1409,9 @@ namespace SrdCompanion
 
         void OpenMenu(VisualElement anchor)
         {
-            var menu = MenuBuilder.Build(anchor);
+            // メニューの右端を「…」のボタンの右端にそろえる。App UI の既定の配置（ボタンの左端から右へ広げ、画面の端の
+            // 8px 手前に収める）は、セーフエリアを見ないので、iPhone の横向きで、メニューの右端のスクロールバーが Dynamic Island に隠れる。
+            var menu = MenuBuilder.Build(anchor).SetPlacement(PopoverPlacement.BottomEnd);
             // 関連する項目ごとに区切り線で分ける（Apple の HIG の Menus の Organization と、iPhone の「メモ」の「…」のメニュー。区切りは App UI の
             // MenuDivider）。上から、読み返すもの、一緒に過ごすもの、設定。
             // 接続中の会話の一覧は、触れても動かさず最新に追従するので、過去の会話は、ここから開く。

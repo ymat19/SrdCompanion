@@ -104,6 +104,7 @@ namespace SrdCompanion
         float? replyStartedAt;
         // 割り込みを保留して、返答を一時停止している間 true。
         bool holdingReply;
+        bool replyStopNotified;
         float holdDeadline;
         // Item 36: 返答の文のエコーの判定（item36-echo-1220-design.md の 4.2）。ChatdollKit が鳴らした文（SpeechController.Say に渡る
         // Voice の Text）を、鳴らし終わってから EchoSentenceKeepSeconds（遅れが長いときは EchoTailSeconds）の間残し、認識した文字との
@@ -329,7 +330,7 @@ namespace SrdCompanion
             {
                 partialBargeInTriggered = true;
                 Debug.Log($"[SpeechAnalyzerListener] OnBargeIn を呼んだ: 条件 ウェイクワード、{DescribeDialog()} [位置 {latestPosition:F2} 秒]");
-                ReplyStopping?.Invoke();
+                NotifyReplyStopping();
                 OnBargeIn?.Invoke();
             }
             WaitingForWakeWordChanged?.Invoke();
@@ -841,7 +842,7 @@ namespace SrdCompanion
             partialBargeInTriggered = true;
             interjections.Stop();
             Debug.Log($"[SpeechAnalyzerListener] OnBargeIn を呼んだ: 条件 途中経過のうち返答の文に含まれない文字、判定 止めた。途中経過 {text.Length} 文字、返答の文に含まれた {compared.matched} 文字、含まれなかった {compared.unmatched} 文字、比べた文 {compared.sentences} 文、{compared.matches}、{DescribeReplyTiming()}、VAD の区間の開始 {DescribeVadStart()}、AEC が適応済み {aecPassesReply}、{DescribeDialog()} [位置 {latestPosition:F2} 秒]");
-            if (AIAvatarStopsReply()) ReplyStopping?.Invoke();
+            NotifyReplyStopping();
             OnBargeIn?.Invoke();
         }
 
@@ -867,7 +868,7 @@ namespace SrdCompanion
             Debug.Log($"[SpeechAnalyzerListener] 保留した割り込みを{(confirmed ? "確定した（返答を止める）" : "取り消して返答を再開した（確定の文字が来なかった）")}、{DescribeDialog()} [位置 {latestPosition:F2} 秒]");
             if (!confirmed) return;
             partialBargeInTriggered = true;
-            if (AIAvatarStopsReply()) ReplyStopping?.Invoke();
+            NotifyReplyStopping();
             OnBargeIn?.Invoke();
         }
 
@@ -921,6 +922,15 @@ namespace SrdCompanion
             && aiAvatar.StopResponseOnBargeIn
             && aiAvatar.Mode >= AIAvatar.AvatarMode.Conversation
             && aiAvatar.DialogProcessor.Status == DialogProcessor.DialogStatus.Responding;
+
+        // 1 つの返答で 1 回だけ呼ぶ。割り込みのあと、Status が変わる前に turn が届いて 2 回呼ぶと、CompanionState が、続けて取り消された発言を
+        // つないだ値を、最後の発言だけで上書きする。
+        void NotifyReplyStopping()
+        {
+            if (replyStopNotified || !AIAvatarStopsReply()) return;
+            replyStopNotified = true;
+            ReplyStopping?.Invoke();
+        }
 
         // AIAvatar.OnBargeIn は、Mode が Conversation 以上で DialogProcessor.Status が Responding のときだけ返答を止める。
         string DescribeDialog() => aiAvatar == null
@@ -1080,6 +1090,7 @@ namespace SrdCompanion
             WatchVoiceActive();
             RetryAudioOutput();
             if (holdingReply && (!aecPassesReply || Time.realtimeSinceStartup >= holdDeadline)) EndHold(false);
+            if (aiAvatar != null && aiAvatar.DialogProcessor.Status != DialogProcessor.DialogStatus.Responding) replyStopNotified = false;
             CheckVadBargeIn();
             WatchWakeWord();
         }
@@ -1171,6 +1182,9 @@ namespace SrdCompanion
                 Debug.Log($"[SpeechAnalyzerListener] 聞き取りを止めている間にキューに入った発話（{text.Length} 文字）を破棄した（ミュート {muted}、試し聞き {previewing}）");
                 return;
             }
+            // Swift が返答の再生中に区切った文は、割り込みを経ずに返答を止める。返答が鳴り始める前に呼ばないのは、Status は最初の文の前から
+            // Responding なので、返答を待つ間の短い文でも、取り消した発言の記録（CompanionState の unansweredRequest）が変わるため。
+            if (replyStartedAt != null) NotifyReplyStopping();
             awaitingRequest = false;
             TurnAccepted?.Invoke(text);
             OnRecognized(text).Forget();
