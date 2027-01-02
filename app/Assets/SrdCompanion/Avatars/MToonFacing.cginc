@@ -5,16 +5,19 @@
 #endif
 #include "Packages/com.vrmc.univrm/MToon/Shaders/MToonSM3.cginc"
 
-// 明るくする範囲（UV の最小と最大）と、明るくする上限の明るさ、上限より暗い差を残す割合。範囲の幅が 0 なら、何もしない。
+// 明るくする範囲（UV の最小と最大）、明るくする上限の明るさ、上限より暗い差を残す割合、範囲の U の最小の側で効き始めをなだらかにする幅。
+// _LiftBelow が 0 なら、何もしない。
 float4 _LiftArea;
-float _LiftBelow, _LiftKeep;
+float _LiftBelow, _LiftKeep, _LiftFade;
 
 // テクスチャに描かれた濃い陰を、_LiftArea の中だけ、薄くする倍率。色みは変えない。
 float Lift(float2 uv)
 {
     float light = dot(tex2D(_MainTex, uv).rgb, 1.0 / 3.0);
     if (any(uv < _LiftArea.xy) || any(uv > _LiftArea.zw)) return 1;
-    return light < _LiftBelow ? (_LiftBelow - (_LiftBelow - light) * _LiftKeep) / max(light, 0.02) : 1;
+    if (light >= _LiftBelow) return 1;
+    float lifted = (_LiftBelow - (_LiftBelow - light) * _LiftKeep) / max(light, 0.02);
+    return lerp(1, lifted, smoothstep(0, max(_LiftFade, 0.0001), uv.x - _LiftArea.x));
 }
 
 float4 Fragment(v2f i, float side : VFACE) : SV_Target

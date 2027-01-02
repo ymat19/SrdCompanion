@@ -44,6 +44,7 @@ Shader "SrdCompanion/MToonFacing"
         _LiftArea ("Lift Area (UV min, max)", Vector) = (0,0,0,0)
         _LiftBelow ("Lift Below", Range(0, 1)) = 0
         _LiftKeep ("Lift Keep", Range(0, 1)) = 1
+        _LiftFade ("Lift Fade (U)", Range(0, 1)) = 0
 
         [HideInInspector] _MToonVersion ("_MToonVersion", Float) = 39
         [HideInInspector] _DebugMode ("_DebugMode", Float) = 0.0

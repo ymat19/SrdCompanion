@@ -853,6 +853,8 @@ namespace SrdCompanion
             public Area liftArea = new();
             public float liftBelow;
             public float liftKeep = 1f;
+            // 範囲の U の最小の側で、効き始めをなだらかにする幅（UV）。
+            public float liftFade;
             // なぜ作者の値から変えるか。読む人のためだけの欄で、コードは使わない。
             public string reason;
         }
@@ -933,6 +935,7 @@ namespace SrdCompanion
                         material.SetVector("_LiftArea", new Vector4(min.x, min.y, max.x, max.y));
                         material.SetFloat("_LiftBelow", setting.liftBelow);
                         material.SetFloat("_LiftKeep", setting.liftKeep);
+                        material.SetFloat("_LiftFade", setting.liftFade);
                     }
                     Debug.Log($"[AvatarProfile] {material.name}: {setting.renderMode} renderQueue={material.renderQueue} _ZWrite={material.GetInt("_ZWrite")} keywords={string.Join(",", material.shaderKeywords)}");
                 }
