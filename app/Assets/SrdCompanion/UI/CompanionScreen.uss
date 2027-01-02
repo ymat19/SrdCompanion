@@ -865,7 +865,12 @@
     flex-shrink: 0;
 }
 
+/* いちばん長い「マイクから音が入っていません」も、幅 568 の画面で 1 行に収める。2 行になると、長いエラーの文の上下が切れる。 */
 .companion-compact .companion-dock__status {
+    white-space: nowrap;
+    font-size: 16px;
+    padding-left: var(--appui-spacing-200);
+    padding-right: var(--appui-spacing-200);
     align-self: center;
     flex-shrink: 0;
 }
@@ -893,4 +898,16 @@
 
 .companion--connected .companion-compact .companion-header__clock {
     margin-top: 4px;
+}
+
+/* 横向きの字幕の左右は、ボタンとタイマーの欄がすでに空けているので、端からの余白を減らす。長いエラーの文の行が減り、幅 693 の画面
+   （iPhone の拡大表示）でも赤い地に収まる。 */
+.companion-compact .companion-captions {
+    padding-left: var(--appui-spacing-100);
+    padding-right: var(--appui-spacing-100);
+}
+
+/* 幅 320 の縦向き（iPhone の拡大表示）では、波形の記号を出さず、いちばん長いエラーの文も赤い地に収める。状態は、下の文字で分かる。 */
+.companion-small .companion-dock__voice {
+    display: none;
 }

@@ -670,6 +670,7 @@ namespace SrdCompanion
                 if (bar) safeArea.Insert(safeArea.IndexOf(headerView) + 1, pomodoroColumn);
                 else headerView.Add(pomodoroColumn);
             }
+            safeArea.EnableInClassList(SmallClass, !compact && size.x < SmallWidth);
             if (safeArea.ClassListContains(CompactClass) == compact) return;
             safeArea.EnableInClassList(CompactClass, compact);
             if (compact) content.Add(status);
@@ -679,6 +680,9 @@ namespace SrdCompanion
         // iPhone の横向きの高さ（320〜440pt）より大きく、iPad の横向きの高さ（744pt 以上）より小さい値。
         const float CompactHeight = 500f;
         const string CompactClass = "companion-compact";
+        // iPhone の拡大表示の縦向きの幅（320pt）より大きく、拡大しない幅（375pt 以上）より小さい値。
+        const float SmallWidth = 360f;
+        const string SmallClass = "companion-small";
         const string BarClass = "companion-status--bar";
 
         // 吹き出しと字幕の幅の上限。iPhone の横向きの字幕だけ、幅を広げて 2 行に収める。
