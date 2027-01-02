@@ -160,7 +160,7 @@ KANJI_NUMBERS = {(["", "十", "二十", "三十", "四十", "五十"][n // 10] +
 
 
 # AIAvatarKit（merge_request_prefix）と server.py（LIKELY_NOISE_NOTE、HEARD_REPLY_NOTE）が、利用者の発言の前に付ける文。遮った返事の引用には、時刻が入ることがある。
-NOT_SAID = re.compile(r"\A\s*(?:（次の文は、マイクに入った物音を[^\n]*\n)?\s*(?:（直前のあなたの返答は、利用者が「.*?」まで聞いたところで遮った。[^\n]*\n)?\s*(?:\$Previous user's request and your response have been canceled\.[^\n]*\n\s*)?", re.S)
+NOT_SAID = re.compile(r"\A\s*(?:（直前のあなたの返答は、利用者が「.*?」まで聞いたところで遮った。[^\n]*\n)?\s*(?:（次の文は、利用者の小さい声か、[^\n]*\n)?\s*(?:\$Previous user's request and your response have been canceled\.[^\n]*\n\s*)?", re.S)
 # 「…静かにして」のすぐあとに続けた「って妻に言われたの」。改行でつないだ 1 つの要求になるので、続けて言ったときと同じ 1 文に直す。
 SAID_ON = re.compile(r"[。、]?\s*\n\s*(?=って|んだって|と(?:言|い)(?:われ|って)|と(?:頼|注意|怒)[^\n]{0,4}れ)")
 

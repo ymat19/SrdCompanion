@@ -37,6 +37,7 @@ namespace SrdCompanion
         [SerializeField] InterjectionVoice voice;
 
         bool active;
+        bool unsure;  // Claude が無言を選ぶことのある要求で、まだ返答の文が届いていないか。
         // 要求か、直前の文を話し終えた時刻。
         float waitingSince;
         float nextAt;
@@ -63,6 +64,9 @@ namespace SrdCompanion
                 // タグだけの項目は音声が無いので、数えない。
                 if (!HasVoice(item)) return;
                 parsed++;
+                // 返答の文が届けば、Claude は話すと決めているので、途中の間は、ほかの要求と同じように扱う。
+                if (unsure) active = true;
+                unsure = false;
                 voice.TrailOff();
             };
             var previousShow = contentProcessor.ShowContentItemAsync;
@@ -96,13 +100,15 @@ namespace SrdCompanion
             parsed = shown = 0;
             // $ で始まる要求は、アプリが送る合図（ProactiveSpeech、TouchSpeech、ReminderClock）で、利用者は返答を待っていない。
             // 物音から認識した疑いのある文には、Claude が無言を選ぶことがあるので、先に一言を鳴らさない。
-            active = !string.IsNullOrEmpty(text) && !text.StartsWith("$") && !listener.TurnLikelyNoise;
-            if (!active) return;
+            var waiting = !string.IsNullOrEmpty(text) && !text.StartsWith("$");
+            unsure = waiting && listener.TurnLikelyNoise;
+            active = waiting && !unsure;
+            if (!waiting) return;
             textLength = text.Length;
             var trimmed = text.TrimEnd('。', ' ', '、');
             question = trimmed.EndsWith("？") || trimmed.EndsWith("?") || trimmed.EndsWith("か") || trimmed.EndsWith("かな") || trimmed.EndsWith("っけ");
             waitingSince = Time.realtimeSinceStartup;
-            var acknowledge = textLength >= MinTextLength && waitingSince - voice.LastEndedAt > AfterBackchannelSeconds && !voice.Playing;
+            var acknowledge = active && textLength >= MinTextLength && waitingSince - voice.LastEndedAt > AfterBackchannelSeconds && !voice.Playing;
             step = acknowledge ? 0 : 1;
             nextAt = waitingSince + (acknowledge ? AcknowledgeSeconds : ThinkSeconds);
         }

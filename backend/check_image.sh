@@ -532,6 +532,7 @@ CHECKS = {
         ("api と relay の起動", started),
         ("会話", talk),
         ("返答を遮ったあとの会話", lambda: chat("それでね。", heard_reply="確認の", unanswered_request="あのね。")),
+        ("物音から認識した疑いのある文", lambda: chat("それでね。", heard_reply="確認の", likely_noise="1")),
         ("会話の途中で、Claude の応答が遅いとき、切断されたとき", stalls),
         *((f"アプリの合図 {signal.split()[0]}", lambda signal=signal: chat(signal)) for signal in SIGNALS),
         ("返答が、文の途中で切れたとき", broken),

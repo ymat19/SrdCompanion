@@ -1019,9 +1019,10 @@ async def answer(system: str, prompt: str, model: str, conversation: str | None 
         if aside:
             client, retry = await aside_pool.take(system, model), False
         elif conversation:
-            conversations.manner.heard(conversation, prompt)
+            words = wishes.NOT_SAID.sub("", prompt)  # 注記の言葉を、利用者の発言として判定しない。
+            conversations.manner.heard(conversation, words)
             client, retry = await conversations.take(conversation, system, model, previous)
-            wishes.said = prompt  # 前の要求を止め終わるまでは、前の要求のツールが、前の発言を読む。
+            wishes.said = words  # 前の要求を止め終わるまでは、前の要求のツールが、前の発言を読む。
         else:
             client, retry = await connect(system, model), False
         while True:
@@ -1217,7 +1218,8 @@ async def answer(system: str, prompt: str, model: str, conversation: str | None 
                 discard(closing)
         elif conversation and completed:
             mark(session, conversation)
-            conversations.manner.spoke(said)
+            if spoken(said):  # 話さなかった応答では、口調は分からない。
+                conversations.manner.spoke(said)
             # 後の要求に引き継いだプロセスは、すぐに使われるので圧縮しない。
             if context > COMPACT_TOKENS and session and not running.handed:
                 logger.info("conversation: compacts the context (%d tokens)", context)
