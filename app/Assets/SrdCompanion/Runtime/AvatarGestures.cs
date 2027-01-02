@@ -72,6 +72,8 @@ namespace SrdCompanion
         readonly System.Collections.Generic.List<(ChatdollKit.Model.Animation animation, float baseDuration, bool toTag, float parsedAt, float deadline)> extending = new();
         // 延ばした身振りの再生が終わる実時間。会話が終わっても、それまでは待機に戻さない（OnEndAsync）。
         float playingUntil;
+        // 返答の 1 つ目の項目に身振りがあり、後の項目の身振りに替わっていないか。
+        bool firstGesture;
         int lastBaseParam = int.MinValue;
         // Outro の最中に research を受けた会話の、tag のアクティビティの id。会話が終わっても、その Intro を最後まで再生するまで待機に戻さない。
         string pendingTagIntro;
@@ -155,8 +157,11 @@ namespace SrdCompanion
                 // （最後の文が持つ身振り）。ModelController は、身振りの長さが尽きると自分で待機に戻る（GetQueuedAnimation が空を返し、
                 // UpdateAnimation が StartIdling(false) を呼ぶ）ので、待たずに会話を終える。
                 var now = Time.realtimeSinceStartup;
-                var keepGesture = (now < playingUntil || extending.Any(e => !e.toTag && now < e.deadline));
-                if (keepGesture) Debug.Log("[AvatarGestures] 延ばした身振りが再生を終えるまで、会話が終わっても待機に戻さない");
+                // 1 つ目の項目の身振りは、話し終えたところで切らずに、最後まで再生する。取り消された返答では、次の要求を待つ間に残さない。
+                var keepFirst = firstGesture && !token.IsCancellationRequested;
+                firstGesture = false;
+                var keepGesture = (keepFirst || now < playingUntil || extending.Any(e => !e.toTag && now < e.deadline));
+                if (keepGesture) Debug.Log("[AvatarGestures] 身振りが再生を終えるまで、会話が終わっても待機に戻さない");
                 else modelController.StartIdling();
             };
             // 返答のストリームで、タグだけが先に届くと（例: 「[anim:wave_hand]」のあとに「[face:Joy]おかえり！」）、
@@ -183,13 +188,27 @@ namespace SrdCompanion
                     var anims = shown.AnimatedVoices.SelectMany(v => v.Animations).Select(NameOf).ToArray();
                     if (faces.Length + anims.Length > 0) Debug.Log($"[AvatarGestures] 表情: {(faces.Length > 0 ? string.Join("、", faces) : "-")}  身振り: {(anims.Length > 0 ? string.Join("、", anims) : "-")}");
                 }
+                var danceTags = 0;
                 if (item.Data is AnimatedVoiceRequest dancing)
                     foreach (var voice in dancing.AnimatedVoices)
                     {
-                        voice.Animations.RemoveAll(a => dance.Handle(a.LayeredAnimationName));
+                        danceTags += voice.Animations.RemoveAll(a => dance.Handle(a.LayeredAnimationName));
                         // 踊る間に全身の身振りを受けると、家具を出すアクティビティ（research）に移ることがある。
                         if (dance.Active) voice.Animations.RemoveAll(a => string.IsNullOrEmpty(a.LayeredAnimationName));
                     }
+                // AIAvatar は、返答の 1 つ目の項目に StartIdlingOnEnd を立てる。立てたままだと、ModelController.AnimatedSay が、話し終えたあと、身振りの
+                // 残りの長さだけ待つので、次の文まで無音が続く（ビルド 845 の wave_hand で 4〜6 秒）。身振りのある項目では下ろす。待機への
+                // 戻りは、次の身振り、上の OnEndAsync、登録した長さのどれかが受け持つ。ChatdollKit には、待たせない設定が無い
+                // （AIAvatar.cs と ModelController.cs を読んだ）。
+                if (item.IsFirstItem) firstGesture = false;
+                if (item.Data is AnimatedVoiceRequest gesturing && gesturing.AnimatedVoices.Any(v => v.Animations.Count > 0))
+                {
+                    // 調べ物の research は holdSec の長さなので、最後まで待つと、話し終えても机に座り続ける。
+                    firstGesture = item.IsFirstItem && !gesturing.AnimatedVoices.SelectMany(v => v.Animations).Any(a => held.Contains(NameOf(a)));
+                    gesturing.StartIdlingOnEnd = false;
+                }
+                // 会話が終わると踊り始めるので、身振りは残さない。
+                if (danceTags > 0) firstGesture = false;
                 // 項目の文は「 [anim:wave_hand]」のように先頭に空白があり、ToAnimatedVoiceRequest はその空白を空の声として足すので、
                 // 声の文が空かで見る。
                 if (item.Data is AnimatedVoiceRequest request && request.AnimatedVoices.All(v => v.Voices.All(voice => string.IsNullOrWhiteSpace(voice.Text))))
