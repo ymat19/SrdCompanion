@@ -17,8 +17,11 @@ namespace SrdCompanion
         [SerializeField] bool isWall;
         // 半透明の間に、ほかの半透明の物より後ろへずらす描画の順。
         [SerializeField] int queueOffset;
+        // 半透明の間に、デプスを書くか。材質アセットの _ZWrite に頼らないのは、エディターが Standard シェーダーの材質を読み込むときに、Fade モードの既定（0）へ戻すため。
+        [SerializeField] bool writeDepth;
 
         const int StageQueueOffset = 100;
+        static readonly int ZWrite = Shader.PropertyToID("_ZWrite");
 
         Material[] instances;
         float alpha = 1f;
@@ -54,9 +57,9 @@ namespace SrdCompanion
         public bool Settling { get; private set; }
         public Bounds Bounds => target.bounds;
 
-        public void Setup(Renderer renderer, Material[] original, Material[] fade, bool wall, int offset)
+        public void Setup(Renderer renderer, Material[] original, Material[] fade, bool wall, int offset, bool depth)
         {
-            (target, originals, fades, isWall, queueOffset) = (renderer, original, fade, wall, offset);
+            (target, originals, fades, isWall, queueOffset, writeDepth) = (renderer, original, fade, wall, offset, depth);
         }
 
         // 壁と壁に掛けた物が、アバターより奥にあるか。奥にあるときは、舞台のために家具のデプスを戻す前（StageCover.shader）に描く。あとに描くと、半透明の
@@ -143,6 +146,8 @@ namespace SrdCompanion
             var transparent = (int)UnityEngine.Rendering.RenderQueue.Transparent + (stageLevel > 0f ? StageQueueOffset : 0) + queueOffset;
             foreach (var material in instances)
             {
+                // 壁の裏から見る間、窓枠はアバターの手前にある。デプスを書くと、あとに描くアバターの半透明の服が、窓枠の形に欠ける。
+                material.SetFloat(ZWrite, writeDepth && (!isWall || behindAvatar) ? 1f : 0f);
                 var color = material.color;
                 color.a = a;
                 material.color = color;
