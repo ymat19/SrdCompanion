@@ -32,6 +32,10 @@ namespace SrdCompanion
         // 見る人が、胸から見て、上体の上側にこの角度（度）だけ回ったら、胸の間を引っ込めるのをやめ始め、やめ終える。アプリの視点は、70 度まで
         // 見下ろせる。引っ込めたまま上から見ると、胸の間が開いて、へそや服の裏側が見える。前側は、上から見ても肌が布の前に出るので、引っ込めたままにする。
         const float AboveFrom = 35f, AboveTo = 48f;
+        // 胸を小さくしたときは、斜め横から見ている間も、胸の間を引っ込めるのをやめる。胸の間が広がるので、踊りで胸が曲がった場面（曲がりは約 44 度）を
+        // 斜め横（約 57 度）から見ると、引っ込めた所が暗い穴に見える。Small は大きさの倍率、Aside は上体の正面から左右への角度（度）。曲がりが Deep の
+        // 範囲（度）を超える listen の身振り（約 60 度）では、斜め横から見ても、引っ込めないと肌が布の前に出るので、やめない。
+        const float SmallFrom = 0.85f, SmallTo = 1f, AsideFrom = 37f, AsideTo = 50f, DeepFrom = 48f, DeepTo = 58f;
 
         readonly GameObject avatar;
         readonly AvatarProfile.Bust bust;
@@ -57,9 +61,10 @@ namespace SrdCompanion
             if (outer < 0) return;
             var worn = false;
             foreach (var cloth in cloths) worn |= cloth.enabled && cloth.gameObject.activeInHierarchy;
-            var next = worn ? 100f * JacketWeights.Ramp(SwingFrom, SwingTo, Swing()) : 0f;
+            var swing = worn ? Swing() : 0f;
+            var next = 100f * JacketWeights.Ramp(SwingFrom, SwingTo, swing);
             Write(outer, next, ref outerWeight);
-            Write(cleft, next > 0f ? next * (1f - JacketWeights.Ramp(AboveFrom, AboveTo, Above())) : 0f, ref cleftWeight);
+            Write(cleft, next > 0f ? next * CleftShare(swing) : 0f, ref cleftWeight);
         }
 
         void Write(int shape, float weight, ref float written)
@@ -70,12 +75,19 @@ namespace SrdCompanion
             body.SetBlendShapeWeight(shape, weight);
         }
 
-        // 胸の中央から見た、見る人の仰角（度）。上は、胸の揺れ骨の親（上体の骨）の上の向き。横になっている間は、真上から見ても、上体の正面になる。
-        float Above()
+        // 胸の間を引っ込める割合。見る人の向きは、胸の中央から見た、上体の骨（胸の揺れ骨の親）の向きで測る。横になっている間は、真上から見ても、
+        // 上体の正面になる。
+        float CleftShare(float swing)
         {
             var center = Vector3.zero;
             foreach (var side in sides) center += side[0].bone.position / sides.Length;
-            return 90f - Vector3.Angle(sides[0][0].bone.parent.up, lookAt.Viewpoint - center);
+            var torso = sides[0][0].bone.parent;
+            var view = lookAt.Viewpoint - center;
+            var above = 90f - Vector3.Angle(torso.up, view);
+            var aside = Vector3.Angle(torso.forward, Vector3.ProjectOnPlane(view, torso.up));
+            var small = 1f - JacketWeights.Ramp(SmallFrom, SmallTo, sides[0][0].bone.localScale.x);
+            return (1f - JacketWeights.Ramp(AboveFrom, AboveTo, above))
+                * (1f - small * JacketWeights.Ramp(AsideFrom, AsideTo, aside) * (1f - JacketWeights.Ramp(DeepFrom, DeepTo, swing)));
         }
 
         float Swing()
