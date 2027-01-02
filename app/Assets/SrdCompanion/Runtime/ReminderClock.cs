@@ -235,7 +235,11 @@ namespace SrdCompanion
                 // 繰り返しの登録が一覧に無ければ、取り消されている。1 回きりの登録は、話したあと一覧に出ないので、確認できない。
                 var cancelled = fetchedOnce && !string.IsNullOrEmpty(again.Reminder.Rrule) && reminders.All(r => r.Id != again.Reminder.Id);
                 if (!cancelled && DateTimeOffset.UtcNow.ToUnixTimeSeconds() - again.Due < MissedKeepSeconds) Tell(again);
-                else SaveMissed();
+                else
+                {
+                    if (cancelled) ReminderNotifications.RemoveDelivered(again.Reminder.Id);
+                    SaveMissed();
+                }
                 return;
             }
             if (missed.Count == 0) arrived = false;
