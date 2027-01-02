@@ -27,6 +27,8 @@ namespace SrdCompanion
         const float GroundSink = 0.017f;
         // 引いた構図で、光の帯、光の筋、紙吹雪を上へ広げる倍率。
         public const float WideHeight = 1.35f;
+        // 家具の覆い（StageCover.shader）の GameObject の名前。
+        public const string CoverName = "StageCover";
         // 描画の準備に使う、舞台の濃さ。画面の 8 bit の色では、変化が出ない。
         const float WarmLevel = 0.001f;
         // 起動と接続の読み込みで止まっているフレームと重ねないよう、この秒より短いフレームのあとに準備する。
@@ -179,8 +181,9 @@ namespace SrdCompanion
             var screen = fit.OnElf ? 1 : 0;
             if (on || warmed[screen] || !roomChange.InBedroom || roomChange.Dark || Time.unscaledDeltaTime > WarmAfterFrame) return false;
             // 舞台が消え終わるのと、薄くした家具が元の濃さへ戻り終わるのを待つ。戻る途中で舞台を出すと、家具が網目に替わる（CabinFade.SetStageLevel）。
+            // 表示していない部屋の家具は、途中の濃さで止まるので、待たない。
             coveredFades ??= System.Array.ConvertAll(covered, FadeOf);
-            if (parts.activeSelf || System.Array.Exists(coveredFades, f => f != null && f.Returning)) return false;
+            if (parts.activeSelf || System.Array.Exists(coveredFades, f => f != null && f.isActiveAndEnabled && f.Returning)) return false;
             (warmed[screen], warmFrame, warmLongest) = (true, WarmFrames, 0f);
             transform.SetPositionAndRotation(avatar.position, avatar.rotation);
             (wallLevel, wallShown) = (1f, true);

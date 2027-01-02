@@ -2277,7 +2277,7 @@ namespace SrdCompanion.Editor
             AssetDatabase.CreateAsset(coverMaterial, $"{GeneratedDirectory}/DanceStageCover.mat");
             var covers = solid.Select(source =>
             {
-                var child = new GameObject("StageCover") { layer = source.gameObject.layer };
+                var child = new GameObject(DanceStage.CoverName) { layer = source.gameObject.layer };
                 child.transform.SetParent(source.transform, false);
                 var mesh = source.GetComponent<MeshFilter>().sharedMesh;
                 child.AddComponent<MeshFilter>().sharedMesh = mesh;
