@@ -218,7 +218,8 @@ namespace SrdCompanion
                 var payloads = previousPayloads?.Invoke();
                 var metadata = State.TakeRequestMetadata();
                 // 物音から認識した疑いのある文は、返事をするかをバックエンドの Claude に選ばせる。GetPayloads は、利用者の発話の要求だけで呼ばれる。
-                if (listener.TurnLikelyNoise) (metadata ??= new Dictionary<string, string>())["likely_noise"] = "1";
+                // 前の要求の返答を待っている間は付けない。Claude が無言を選ぶと、取り消された前の要求にも返事をしないまま終わるため。
+                if (listener.TurnLikelyNoise && aiAvatar.DialogProcessor.Status == DialogProcessor.DialogStatus.Idling) (metadata ??= new Dictionary<string, string>())["likely_noise"] = "1";
                 if (metadata == null) return payloads;
                 payloads ??= new Dictionary<string, object>();
                 payloads["Metadata"] = metadata;

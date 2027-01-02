@@ -95,7 +95,8 @@ namespace SrdCompanion
             dialog++;
             parsed = shown = 0;
             // $ で始まる要求は、アプリが送る合図（ProactiveSpeech、TouchSpeech、ReminderClock）で、利用者は返答を待っていない。
-            active = !string.IsNullOrEmpty(text) && !text.StartsWith("$");
+            // 物音から認識した疑いのある文には、Claude が無言を選ぶことがあるので、先に一言を鳴らさない。
+            active = !string.IsNullOrEmpty(text) && !text.StartsWith("$") && !listener.TurnLikelyNoise;
             if (!active) return;
             textLength = text.Length;
             var trimmed = text.TrimEnd('。', ' ', '、');
