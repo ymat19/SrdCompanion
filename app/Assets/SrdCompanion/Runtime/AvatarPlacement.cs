@@ -86,7 +86,7 @@ namespace SrdCompanion
                 if (placement == null) continue;
                 // 重みが 0 でも見る。ベッドのアクティビティどうしの遷移の最初のフレームは、入るほうの重みが 0 である。
                 var hasBed = placement.bed != null && placement.bed.enabled || !string.IsNullOrEmpty(bedActivityId) && a.id == bedActivityId;
-                if (hasBed) bedPresence += weight * Mathf.Clamp01(BedRise(a) / BedVisibleRise);
+                if (hasBed) bedPresence += weight * Mathf.InverseLerp(BedHiddenRise, BedVisibleRise, BedRise(a));
                 if (hasBed && a == activity.Current) bedPlacement = placement;
                 target += new Vector4(placement.x, placement.lift * BedRise(a), placement.z, placement.yaw) * weight;
             }
@@ -104,9 +104,10 @@ namespace SrdCompanion
         // 体の遷移とずれて、ベッドが出る前に腰が下り切り、立ち切る前に消えた（Item 95）。
         // 寝る遷移で立っている間、布団の盛り上がりが靴の先を隠さないよう、ベッドをさらに下げる量（m）。
         const float BedStandClearance = 0.08f;
-        // 布団の折り返しは、それでも床の上に出る。全部が隠れるまで下げると、膝をつくときに体がベッドから浮くので、ベッドがこの割合まで
-        // 上がる間に、不透明度を 0 から 1 にする。
-        const float BedVisibleRise = 0.25f;
+        // 布団の折り返しは、それでも床の上に出る。全部が隠れるまで下げると、膝をつくときに体がベッドから浮くので、ベッドが
+        // BedHiddenRise から BedVisibleRise の割合まで上がる間に、不透明度の目標を 0 から 1 にする。表示は、RoomFaces.UpdateYields が目標を追うので、
+        // 最大 0.35 秒遅れる。割合 0 から上げ始めると、消えるときに、まだ薄く見える布団のへこんだ部分がラグの下に沈み、床に四角い斑点が出る。
+        const float BedHiddenRise = 0.15f, BedVisibleRise = 0.4f;
 
         public bool BedShown => shownBed.inUse || shownBed.presence > 0f;
 
