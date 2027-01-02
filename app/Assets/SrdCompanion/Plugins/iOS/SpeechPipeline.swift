@@ -14,6 +14,8 @@ struct TranscriptPiece: Sendable {
     let words: [ClosedRange<Double>]
     // words の各要素の、text の中の文字の位置（Character の数）。Item 36: 認識した語の時刻を、返答の文と比べる位置に対応づけるため。
     let wordOffsets: [Int]
+    // 認識の確からしさ（transcriptionConfidence、0 から 1）。付いていない結果では空。
+    let confidences: [Double]
     // この結果のあと、この module の結果が確定している位置（文書: resultsFinalizationTime）。
     let finalizedThrough: Double
 }
@@ -243,11 +245,12 @@ final class SpeechPipeline: @unchecked Sendable {
         // 同じ。Apple のサンプルは volatileResults だけだが、サンプルと同じ指定のビルド 318 では、約 11.5 秒おきに途中経過と確定が
         // まとめて届いた。body も fastResults をそろえるのは、文書の SpeechTranscriber「Several transcriber instances can
         // share the same backing engine instances and models, so long as the transcribers are configured similarly」に寄せるため。
-        // audioTimeRange は、最後の語の終わりを測るために付ける（SrdSpeech の区切り）。
+        // audioTimeRange は、最後の語の終わりを測るために付ける（SrdSpeech の区切り）。transcriptionConfidence は、物音から認識した文を
+        // 見分けられるかを調べるために付ける。2 つの module の指定をそろえる。
         let display = SpeechTranscriber(
-            locale: locale, transcriptionOptions: [], reportingOptions: [.volatileResults, .fastResults], attributeOptions: [.audioTimeRange])
+            locale: locale, transcriptionOptions: [], reportingOptions: [.volatileResults, .fastResults], attributeOptions: [.audioTimeRange, .transcriptionConfidence])
         let body = SpeechTranscriber(
-            locale: locale, transcriptionOptions: [], reportingOptions: [.fastResults], attributeOptions: [.audioTimeRange])
+            locale: locale, transcriptionOptions: [], reportingOptions: [.fastResults], attributeOptions: [.audioTimeRange, .transcriptionConfidence])
         let analyzer = SpeechAnalyzer(modules: [display, body])
         endLock.lock()
         self.analyzer = analyzer
@@ -322,10 +325,11 @@ final class SpeechPipeline: @unchecked Sendable {
         var words: [ClosedRange<Double>] = []
         var offsets: [Int] = []
         var consumed = 0
-        for run in result.text.runs {
+        // audioTimeRange だけで区切る。transcriptionConfidence の違いで、1 つの語が 2 つに分かれないようにする。
+        for (timeRange, textRange) in result.text.runs[\.audioTimeRange] {
             let location = consumed
-            consumed += String(result.text[run.range].characters).count
-            guard let range = run.audioTimeRange else { continue }
+            consumed += String(result.text[textRange].characters).count
+            guard let range = timeRange else { continue }
             let start = range.start.seconds
             let end = range.end.seconds
             guard start.isFinite, end.isFinite, end >= start else { continue }
@@ -335,7 +339,7 @@ final class SpeechPipeline: @unchecked Sendable {
         return TranscriptPiece(
             isFinal: result.isFinal, text: String(result.text.characters),
             start: result.range.start.seconds + offset, end: result.range.end.seconds + offset,
-            words: words, wordOffsets: offsets, finalizedThrough: result.resultsFinalizationTime.seconds + offset)
+            words: words, wordOffsets: offsets, confidences: result.text.runs.compactMap(\.transcriptionConfidence), finalizedThrough: result.resultsFinalizationTime.seconds + offset)
     }
 
     // 変換済みの音声を、時間軸の位置を付けて解析器に渡す。返答の間の音声を解析させて結果を破棄する実装にしないのは、

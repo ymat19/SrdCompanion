@@ -474,6 +474,9 @@ final class SrdSpeech: @unchecked Sendable {
     // いまの発話の、いちばん大きい音（voiceWindowSeconds の区間の loudness）と、それを測り始めた発話の turnStart、音がそれに近かった最後の位置。
     private var voicePeak = -99
     private var voicePeakTurnStart = -Double.infinity
+    // 計測用。しきい値を下げた VAD の、直近 recentFineKept 回（約 1 分）の判定。vadLock で守る。
+    private var recentFine: [(at: Double, voice: SrdFineVad.Voice)] = []
+    private static let recentFineKept = 2000
     private var nearPeakEnd = Double.infinity
     // 発話の外の loudness（steadyOutsideTurn と同じ窓）。
     private var outsideLoudness: [Int] = []
@@ -587,6 +590,7 @@ final class SrdSpeech: @unchecked Sendable {
     private static let vadBufferSeconds: Float = 60
     private static let vadSampleRate = 16000.0
     private static let vadChunk = 512
+    private static let vadChunkSeconds = Double(vadChunk) / vadSampleRate
     // 区間の始まりより前にバッファに残る分のうち、2 窓（silero-vad v5 以降は 512 + 64 サンプル）の秒。区間の長さが
     // 「maxSpeechDuration − この秒 − minSpeechDuration」に達すると、sherpa-onnx は、しきい値と最短の無音を差し替えている可能性がある。
     private static let vadTwoWindowsSeconds = 2 * 576 / 16000.0
@@ -616,6 +620,7 @@ final class SrdSpeech: @unchecked Sendable {
     private var shownText = ""
     private var bodyTexts: [String] = []
     private var bodyWords: [ClosedRange<Double>] = []
+    private var bodyConfidences: [Double] = []
     // Item 36（設計書 4.2.1）。bodyWords の各要素の、bodyTexts.joined() の中の文字の位置。
     private var bodyWordOffsets: [Int] = []
     // 表示用の最新の結果の range の end。partial に付ける。resetUtterance で -1 に戻す。lock の中で触る。
@@ -3493,6 +3498,10 @@ final class SrdSpeech: @unchecked Sendable {
             } else if wasAccepted, !fine.speaking {
                 fineEnd = position - fineSilenceSeconds
             }
+            if fineResults != nil {
+                recentFine.append((position, fine))
+                if recentFine.count > 2 * Self.recentFineKept { recentFine.removeFirst(recentFine.count - Self.recentFineKept) }
+            }
             if fine.maybe { maybeVoiceEnd = position }
             if fine.faint { faintVoiceEnd = position }
             if musicLevel.exceededNow { aboveMusicEnd = position }
@@ -4191,6 +4200,7 @@ final class SrdSpeech: @unchecked Sendable {
         shownText = ""
         bodyTexts = []
         bodyWords = []
+        bodyConfidences = []
         bodyWordOffsets = []
         displayRangeEnd = -1
         displayFinalWordEnd = nil
@@ -4375,6 +4385,7 @@ final class SrdSpeech: @unchecked Sendable {
             let base = bodyTexts.joined().count
             bodyTexts.append(piece.text)
             bodyWords += piece.words
+            bodyConfidences += piece.confidences
             bodyWordOffsets += piece.wordOffsets.map { $0 + base }
             bodyWordEnd = max(bodyWordEnd ?? span.end, span.end)
             bodyPieces.append((piece.start, piece.end, piece.text.count))
@@ -4866,6 +4877,7 @@ final class SrdSpeech: @unchecked Sendable {
         let shownChars = shownText.count
         let undetected = vadRuns && countDetections(vadStarts) == 0 && countDetections(fineStarts) == 0
         let spoken = (start: utteranceStart, end: bodyWordEnd)
+        let confidences = bodyConfidences
         // 終えた解析器が、前の区切りで渡し直した区間を解析した解析器なので、その区間の結果はここで出そろっている。
         let carriedNote = takeCarriedReport(stale ? "区切りの途中で聞き取りを切り替えた" : "解析器を終えた")
         enum Outcome { case stale, lost, failed, carry, empty, short, send }
@@ -4996,7 +5008,7 @@ final class SrdSpeech: @unchecked Sendable {
         case .send:
             emit("partial", "")
             let noise = isLikelyNoise(undetected: undetected, start: spoken.start, end: spoken.end)
-            emit("turnInfo", "区切った: \(info)。物音から認識した疑い \(noise)")
+            emit("turnInfo", "区切った: \(info)。物音から認識した疑い \(noise)。\(noiseNote(confidences, start: spoken.start, end: spoken.end))")
             emit(NativeEvent(kind: "turn", text: text, runs: runs, likelyNoise: noise))
         }
         await startPipeline(announce: false, round: round, worker: 1, first: next)
@@ -5010,6 +5022,20 @@ final class SrdSpeech: @unchecked Sendable {
     private func isLikelyNoise(undetected: Bool, start: Double?, end: Double?) -> Bool {
         guard undetected, let start, let end, let speech = sound.maxSpeech(from: start, to: end) else { return false }
         return speech < Self.noiseConfidence
+    }
+
+    // 物音から認識した疑いがある文を、利用者の小さい声と見分けられるかを、実機のログで調べるための値。
+    private func noiseNote(_ confidences: [Double], start: Double?, end: Double?) -> String {
+        let confidence = confidences.isEmpty ? "なし"
+            : "平均 \(Self.seconds(confidences.reduce(0, +) / Double(confidences.count)))、最小 \(Self.seconds(confidences.min() ?? 0))（\(confidences.count) 件）"
+        guard let start, let end else { return "認識の確からしさ \(confidence)" }
+        let speech = sound.maxSpeech(from: start, to: end).map { String(format: "%.3f", $0) } ?? "なし"
+        vadLock.lock()
+        let voices = recentFine.filter { $0.at >= start && $0.at <= end + Self.vadChunkSeconds }.map(\.voice)
+        vadLock.unlock()
+        let share = { (on: (SrdFineVad.Voice) -> Bool) in Self.seconds(Double(voices.filter(on).count) * Self.vadChunkSeconds) }
+        return "認識の確からしさ \(confidence)、speech の最大 \(speech)、語の区間 \(Self.seconds(end - start)) 秒のうち、しきい値を下げた VAD が反応した秒: "
+            + "v6.3 の 0.4 は \(share(\.steady))、0.25 は \(share(\.maybe))、0.2 は \(share(\.faint))、v6.2.1 の 0.2 は \(share(\.hinted))（判定 \(voices.count) 回）"
     }
 
     private static func peakDb(_ peak: Float) -> Int {
