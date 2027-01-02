@@ -971,14 +971,19 @@ namespace SrdCompanion
             }
         }
 
-        // 陰を薄くする割合を、頂点カラーの赤に入れる。UV の範囲で決めないのは、袖と身頃がテクスチャの別の場所にあり、境に段が出るためである。
+        // 陰を薄くする割合を、頂点カラーの赤に、テクスチャの継ぎ目を、緑に入れる（MToonFacing.cginc）。UV の範囲で決めないのは、袖と身頃がテクスチャの別の場所にあり、境に段が出るためである。
         static void LiftShade(GameObject avatar, Material material, ShadeLift lift)
         {
             if (string.IsNullOrEmpty(lift.node)) return;
             var meshes = avatar.GetComponentsInChildren<SkinnedMeshRenderer>(true).Where(r => r.name == lift.node && r.sharedMaterials.Contains(material)).Select(r => r.sharedMesh).Distinct().ToArray();
             if (meshes.Length == 0) Debug.LogWarning($"[AvatarProfile] 陰を薄くするメッシュ {lift.node} が見つからない");
             foreach (var mesh in meshes)
-                mesh.colors = mesh.vertices.Select(p => new Color(1f - JacketWeights.Ramp(lift.from.x, lift.full.x, Mathf.Abs(p.x)) * JacketWeights.Ramp(lift.from.y, lift.full.y, p.y), 1f, 1f)).ToArray();
+            {
+                var (vertices, uv) = (mesh.vertices, mesh.uv);
+                // 同じ位置で、UV が離れている頂点。
+                var seams = Enumerable.Range(0, vertices.Length).GroupBy(i => vertices[i]).Where(g => g.Any(i => (uv[i] - uv[g.First()]).sqrMagnitude > 1e-6f)).SelectMany(g => g).ToHashSet();
+                mesh.colors = vertices.Select((p, i) => new Color(1f - JacketWeights.Ramp(lift.from.x, lift.full.x, Mathf.Abs(p.x)) * JacketWeights.Ramp(lift.from.y, lift.full.y, p.y), seams.Contains(i) ? 0f : 1f, 1f)).ToArray();
+            }
             material.SetFloat("_LiftBelow", lift.below);
             material.SetFloat("_LiftKeep", lift.keep);
         }
