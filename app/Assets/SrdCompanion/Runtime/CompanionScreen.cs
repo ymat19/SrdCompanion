@@ -1423,13 +1423,14 @@ namespace SrdCompanion
             name.AddToClassList("companion-setting__name");
             var number = new Text(initial.ToString()) { size = TextSize.M };
             number.AddToClassList("companion-setting__value");
-            var stepper = new Stepper { value = initial };
+            // App UI の Stepper の value は、いまの値ではなく、押した向き（増やすなら 1、減らすなら -1）なので、いまの値はここで数える。
+            var current = initial;
+            var stepper = new Stepper();
             stepper.RegisterValueChangedCallback(evt =>
             {
-                var clamped = Mathf.Clamp(evt.newValue, range.min, range.max);
-                stepper.SetValueWithoutNotify(clamped);
-                number.text = clamped.ToString();
-                onChanged(clamped);
+                current = Mathf.Clamp(current + evt.newValue, range.min, range.max);
+                number.text = current.ToString();
+                onChanged(current);
             });
             row.Add(name);
             row.Add(number);
@@ -1831,9 +1832,6 @@ namespace SrdCompanion
         // この出来事が出ないため（エディタで 21pt → 34pt に変えて、safeArea は 0 回、その下端の dock は 1 回）。
         Tray ShowInTray(ScrollView list)
         {
-            EventCallback<GeometryChangedEvent> repad = _ => PadForSafeArea(list);
-            PadForSafeArea(list);
-            dock.RegisterCallback(repad);
             // App UI の Tray は、指を置いた時点でポインターを確保し、自分のドラッグ（下へ引いて閉じる）に使う。そのため、先にポインターを確保する行
             // （Radio など）の上を除いて、指の動きが一覧に届かず、スクロールできない（PC の Unity で、「これまでの会話」と服装の一覧の余白で確認）。
             // 一覧の中に置いた指は、Tray に伝えない。
@@ -1843,6 +1841,9 @@ namespace SrdCompanion
                 if (list.verticalScroller.highValue > 0f) e.StopPropagation();
             });
             var tray = Tray.Build(panel, list);
+            EventCallback<GeometryChangedEvent> repad = _ => FitToSafeArea(tray, list);
+            FitToSafeArea(tray, list);
+            dock.RegisterCallback(repad);
             // 一覧の高さによって、波形や丸いボタンが Tray の端で切れて見えるので、開いている間は下の欄を隠す（ChatGPT の、シートの周りに
             // 操作のボタンが出ない画面）。visibility なので場所は残り、上の GeometryChangedEvent も変わらず届く。
             openTrays.Add(tray);
@@ -1857,9 +1858,12 @@ namespace SrdCompanion
             return tray;
         }
 
-        void PadForSafeArea(ScrollView list)
+        // 高さの上限も、セーフエリアの上端までにする。App UI の既定は画面の高さの 100% なので、長い一覧の上端とつまみが Dynamic Island に隠れる。
+        // Tray と Popup の公開のメソッドに、高さの設定は無い（App UI 2.3.3 のソースで確認）。SetContainerView は、外側の暗い幕まで小さくなる。
+        void FitToSafeArea(Tray tray, ScrollView list)
         {
             list.contentContainer.style.paddingBottom = safeArea.resolvedStyle.paddingBottom;
+            tray.view.Q(className: "appui-tray__tray").style.maxHeight = safeArea.layout.height - safeArea.resolvedStyle.paddingTop;
         }
 
         void SelectVoice(Voice voice)
