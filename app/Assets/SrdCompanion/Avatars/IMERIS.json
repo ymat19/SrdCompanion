@@ -750,7 +750,8 @@
     {
       "name": "listen",
       "clip": "Assets/AnimeGirlIdleAnimations/Animations/01_Idles/AGIA_Idle_concern_01_right_hand_front.fbx",
-      "layer": false
+      "layer": false,
+      "clearArms": true
     },
     {
       "name": "giggle",

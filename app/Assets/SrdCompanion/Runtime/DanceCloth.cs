@@ -20,6 +20,10 @@ namespace SrdCompanion
         // 胸と腰の揺れ骨の、元の向きからの角度（度）の上限。胸は、交差した腕に押されると 7〜10 cm 動いて、キャミソールが伸びる。腰は、踊る速さで
         // 振れて、上着を突き抜ける。
         const float SoftLimit = 18f;
+        // 踊る間と横になる間のほかの、胸の揺れ骨の、同じ角度（度）の上限。EverydayFrom までは変えないので、ふだんの揺れは元のままである。
+        // 曲げた腕に押されると、listen の身振りで 55 度、座って読む間で 43 度まで曲がり、左右の胸の布が中央で段違いに重なって、布と紐が
+        // 腕の下から突き出る。
+        const float EverydayFrom = 8f, EverydayLimit = 18f;
         // ベッドで横になる間の、同じ角度の上限。左を下にして寝るので、左の胸が左腕に下から押されて 50 度ほど曲がり、肌が服の外へ出る。
         // SoftLimit を使わないのは、胸が元の向きに近いほど、下にある左腕が服の手前に出て見えるため。40 度では、メイド服の胸の布から、
         // 下の布と肌の小片が出る。60 度では、白い服の胸に肌の筋が残る。
@@ -54,12 +58,15 @@ namespace SrdCompanion
         Hem[] hems = System.Array.Empty<Hem>();
 
         (Transform bone, Quaternion rest)[] soft = System.Array.Empty<(Transform, Quaternion)>();
+        // soft のうち、胸の骨。
+        (Transform bone, Quaternion rest)[] bust = System.Array.Empty<(Transform, Quaternion)>();
 
         // AvatarBootstrap.AvatarReady から受ける。
         public void Setup(GameObject avatar)
         {
             var settings = AvatarProfile.Parse(profile.text);
             soft = avatar.GetComponentsInChildren<Transform>(true).Where(t => settings.danceSoftBones.Contains(t.name)).Select(t => (t, t.localRotation)).ToArray();
+            bust = soft.Where(s => settings.bust.bones.Contains(s.bone.name)).ToArray();
             hems = new[] { FindHem(avatar, settings.jacket, true), FindHem(avatar, settings.skirt, false) }.Where(h => h != null).ToArray();
         }
 
@@ -95,6 +102,7 @@ namespace SrdCompanion
             var lying = 0f;
             foreach (var (a, weight) in activity.Weights) if (a.lying) lying += weight;
             if (lying > 0f) LimitSoft(LyingLimit, lying);
+            LimitBust((1f - Mathf.Clamp01(lying)) * (1f - dance.Share));
             if (!dance.Moving) return;
             LimitSoft(SoftLimit, dance.Share);
             Physics.SyncTransforms();
@@ -113,6 +121,19 @@ namespace SrdCompanion
         {
             foreach (var (bone, rest) in soft)
                 bone.localRotation = Quaternion.Slerp(bone.localRotation, Limit(rest, bone.localRotation, limit), share);
+        }
+
+        void LimitBust(float share)
+        {
+            if (share <= 0f) return;
+            foreach (var (bone, rest) in bust)
+            {
+                var angle = Quaternion.Angle(rest, bone.localRotation);
+                if (angle <= EverydayFrom) continue;
+                const float Range = EverydayLimit - EverydayFrom;
+                var limited = EverydayFrom + Range * (1f - Mathf.Exp((EverydayFrom - angle) / Range));
+                bone.localRotation = Quaternion.Slerp(bone.localRotation, Quaternion.Slerp(rest, bone.localRotation, limited / angle), share);
+            }
         }
 
         // rest からの角度を、limit に近づくように縮める。

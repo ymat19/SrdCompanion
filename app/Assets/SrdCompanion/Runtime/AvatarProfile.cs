@@ -46,6 +46,8 @@ namespace SrdCompanion
             // 返答の身振りで、ループするクリップを続ける秒。0 なら、ChatdollKit が表情に使う既定の長さ（AvatarGestures.Register）。
             // 1 つの姿勢で止まるクリップは、既定の長さでは止まって見えるので、短くする。
             public float seconds;
+            // true なら、この身振りの間、体に入った腕を外へ出す（DanceArms）。加算でない身振りだけで使う。
+            public bool clearArms;
         }
 
         [Serializable]
@@ -826,6 +828,8 @@ namespace SrdCompanion
             // 環境光で、この点では約 0.40〜0.50）を足し、min(col, lit) で上限を明るい側の色にする（MToonCore.cginc の 217〜221 行）。
             // lilToon の変換が持ち越す影の色（0.87、0.92、0.99）は白に近く、環境光を足すと、影の側も上限に張り付いて、肩と袖が白く飛ぶ。
             public bool adjustShade;
+            // 0 より大きければ、MToon の _ReceiveShadowRate（頭や腕から受ける影で、明るい側から影の色に替わる度合い）を、この値にする。0 なら作者の値のまま。
+            public float receiveShadow;
             public float shadeColorScale;
             // true なら、法線を面の表裏で反転する（MToonFacing.shader）。
             public bool facingNormals;
@@ -876,6 +880,7 @@ namespace SrdCompanion
                     var parameters = MToon.Utils.GetMToonParametersFromMaterial(material);
                     parameters.Rendering.RenderMode = (MToon.RenderMode)Enum.Parse(typeof(MToon.RenderMode), setting.renderMode);
                     parameters.Rendering.RenderQueueOffsetNumber = setting.renderQueueOffset;
+                    if (setting.receiveShadow > 0f) parameters.Lighting.LitAndShadeMixing.ShadowReceiveMultiplierValue = setting.receiveShadow;
                     if (setting.adjustShade)
                     {
                         var shade = parameters.Color.ShadeColor;
