@@ -628,7 +628,7 @@ namespace SrdCompanion
             dock.Add(status);
             var row = new VisualElement();
             row.AddToClassList("companion-dock__row");
-            var mute = DockButton("microphone", "ミュート", ToggleMute, false);
+            var mute = DockButton("mic", "ミュート", ToggleMute, false);
             muteIcon = mute.Q<Icon>();
             muteLabel = mute.Q<Text>();
             muteButton = mute.Q<FloatingActionButton>();
@@ -703,7 +703,7 @@ namespace SrdCompanion
         {
             muted = !muted;
             listener.SetMuted(muted);
-            muteIcon.iconName = muted ? "microphone-slash" : "microphone";
+            muteIcon.iconName = muted ? "microphone-slash" : "mic";
             muteLabel.text = muted ? "ミュート中" : "ミュート";
             muteButton.EnableInClassList(OnClass, muted);
             Render();
