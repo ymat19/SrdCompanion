@@ -152,9 +152,10 @@ MODEL_UNTAGGED = "waffle:0.1-flash-preview"
 
 # Aniwaffle は、Waffle のタグではない <名前> や </名前> が 1 つでも文にあると、その要求を 400 で断る（2027-01-02 に、Flash と Mono の両方で
 # 確認した。返答に混ざった </result> で、/synthesize が 500 になった）。アプリが送信する文に Waffle のタグは無く、感情タグは make_request が
-# あとから付けるので、届いた文にある山括弧のタグは、AIAvatarKit の PatternMatchPreprocessor ですべて除く。返答の最後に混ざる閉じタグは
-# relay.py の MARKUP が先に除くので、ここで除くのは、それ以外の位置に残ったタグである。
-UNSPEAKABLE_TAG = re.compile(r"</?[A-Za-z][^<>]{0,200}>")
+# あとから付けるので、届いた文にある山括弧のタグは、AIAvatarKit の PatternMatchPreprocessor で除く。閉じないまま文が終わる閉じタグ
+# （"</result"）も、Aniwaffle が 400 で断るので除く。返答の最後に混ざる閉じタグは relay.py の MARKUP が先に除くので、ここで除くのは、
+# それ以外の位置に残ったタグである（「うん、</result>」は relay.py が残し、アプリが読点で区切って、タグだけを送信する）。
+UNSPEAKABLE_TAG = re.compile(r"</?[A-Za-z][^<>]{0,200}>|</[A-Za-z][^<>]{0,200}\Z")
 
 
 def aniwaffle_synthesizer(voice: str) -> SpeechSynthesizer:
@@ -200,6 +201,19 @@ def aniwaffle_synthesizer(voice: str) -> SpeechSynthesizer:
         style_mapper=FACE_TO_EMOTION_TAG,
         preprocessors=[PatternMatchPreprocessor(patterns=[(UNSPEAKABLE_TAG, "")])],
     )
+
+    # タグだけの区切りは、タグを除くと空になる。AIAvatarKit の synthesize が空の文を確認するのは preprocessors の前だけで、
+    # create_instant_synthesizer に、空の文で API を呼ばない設定は無い。Aniwaffle は空の文も 400 で断る（2027-01-02 に確認）ので、
+    # 呼ばずに 0.1 秒の無音を返す。空の応答にしないのは、アプリが、音声にならない応答を合成の失敗として画面に出すためである。
+    generate = synthesizer.generate
+
+    async def generate_speakable(text: str, style_info: dict | None = None, language: str | None = None) -> bytes:
+        if text.strip():
+            return await generate(text, style_info, language)
+        logger.debug("Aniwaffle input: empty after removing tags")
+        return await converter.pcm_to_wave(httpx.Response(200, content=bytes(SAMPLE_RATE // 10 * 2)))
+
+    synthesizer.generate = generate_speakable
     return synthesizer
 
 

@@ -397,7 +397,8 @@ ASIDE_INSTRUCTIONS = (Path(__file__).parent / "character_aside.md").read_text().
 # 混ざるのは、文の終わりか行の先頭だけである。「改行には </br> タグを使うよ」のように、文の途中にあるものは、そのタグについての返事なので残す。
 # ツールのタグのほかにも、</result> や </assistant> のような閉じタグだけを最後に書くことがある（本番の返答 842 件中 3 件。2027-01-02 の
 # </result> は、アプリが 1 つの区切りとして /synthesize に送信し、Aniwaffle が「Waffle のタグではない」と 400 で断った）。名前は決まって
-# いないので、文の終わりか行の先頭にある閉じタグは、名前を問わずに除く。
+# いないので、文の終わりか行の先頭にある閉じタグは、名前が小文字と「:」「_」の 24 文字以内なら、どの名前でも除く（PARTIAL が保留する範囲と
+# 同じ）。ほかの位置や名前のタグは残り、声にするときに server.py の UNSPEAKABLE_TAG が除く。
 TOOL_TAG = r"(?:antml:)?(?:parameter|invoke|function_calls|function_results?)"
 MARKUP = re.compile(rf"""(?:(?<=[。！？!?\n\]>…♪〜])|(?<=[。！？!?\]][ \t]))(?:</?{TOOL_TAG}(?:\s[^<>]{{0,200}})?>|</[a-z][a-z:_]{{0,23}}>)(?![ \t]*(?:[はがをもとのにでっ、，」』`"']|じゃな))""")
 UNCLOSED_MARKUP = re.compile(rf"""(?<![「『`"'])</?{TOOL_TAG}(?:\s[^<>]*)?\Z""")
