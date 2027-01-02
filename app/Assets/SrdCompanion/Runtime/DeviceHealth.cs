@@ -204,9 +204,11 @@ namespace SrdCompanion
                     // 返答の再生中だけ見ると、マイクが動かず返答が無い間に、アプリの音声が止まったままでも分からない。
                     Failed = () => outputStopped >= OutputStoppedSeconds || SynthesisFailed,
                     // スピーカーオフの間は、声の音が出ないので、Observed が true にならない。POST /synthesize の失敗で ng にしたあと、
-                    // スピーカーオフのまま次の返答の合成が成功しても、ng が残っていた（ビルド 845 で、11:28 の失敗から 8 時間以上）。
-                    // 合成した AudioClip を SpeechController が再生していれば、失敗の原因は無くなっている。音が出たことは
-                    // 確認できていないので、ok ではなく unknown に戻す。
+                    // スピーカーオフのまま次の返答の合成が成功しても、ng が残っていた（ビルド 845 で、2027-01-02 11:28 の失敗から、
+                    // 17:54 に 4 文の合成が成功したあとの 18:54 まで）。
+                    // 次の発話が始まり（SynthesisFailed が false）、SpeechController が AudioClip を再生していれば、失敗した合成の
+                    // あとに再生できる文がある。音が出たことは確認できていないので、ok ではなく unknown に戻す。キャッシュにある文と、
+                    // 試し聞きに使うアプリ同梱の音声の再生でも unknown に戻る。後続の文の合成が失敗すれば、ng に戻る。
                     Recovered = () => voiceNgBySynthesis && replyAudio.isPlaying,
                 }),
                 new()
