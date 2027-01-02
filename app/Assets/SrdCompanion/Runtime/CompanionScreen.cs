@@ -1143,10 +1143,10 @@ namespace SrdCompanion
             var limit = plain ? column.contentRect.width : BubbleLimit(bubble, column.contentRect.width);
             if (!plain && !Mathf.Approximately(bubble.resolvedStyle.maxWidth.value, limit)) bubble.style.maxWidth = limit;
             var inner = limit - bubble.resolvedStyle.paddingLeft - bubble.resolvedStyle.paddingRight;
-            var measured = Measure(message, message.text, inner, VisualElement.MeasureMode.AtMost).x;
-            var width = Mathf.Min(measured + 1f / message.scaledPixelsPerPoint, inner);
-            // レイアウトの計算も Measure に書いた誤りを含むので、高さの下限を渡す。同じ文を測った直後なので、1 度でよい。
-            message.style.minHeight = message.MeasureTextSize(message.text, width, VisualElement.MeasureMode.Exactly, 0, VisualElement.MeasureMode.Undefined).y;
+            var measured = Measure(message, message.text, inner, VisualElement.MeasureMode.AtMost);
+            var width = Mathf.Min(measured.x + 1f / message.scaledPixelsPerPoint, inner);
+            // レイアウトの計算も Measure に書いた誤りを含み、行を多く数えることも少なく数えることもあるので、高さを決めて渡す。
+            message.style.height = measured.y;
             if (Mathf.Approximately(message.resolvedStyle.minWidth.value, width)) return;
             message.style.minWidth = width;
         }
