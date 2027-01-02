@@ -25,8 +25,9 @@ namespace SrdCompanion
         const float SideFrom = -0.02f, SideTo = 0.01f;
         const float Near = 0.006f, Far = 0.02f, SmoothBelow = 0.96f, KeepAbove = 1f;
 
-        // この倍率で、肌に合わせた重みに替わり終える。1 との間は、割合で混ぜる。
-        const float FittedBelow = 0.7f;
+        // この倍率で、肌に合わせた重みに替わり終える。1 との間は、割合で混ぜる。0.7 にすると、0.8 と 0.9 でも素材の重みが残り、踊りで、
+        // 胸の下の中央に小さい角が残る。
+        const float FittedBelow = 0.9f;
 
         readonly List<(Mesh mesh, BoneWeight[] original, BoneWeight[] small)> cloths = new();
         readonly GameObject avatar;
