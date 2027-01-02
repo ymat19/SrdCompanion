@@ -26,9 +26,8 @@ namespace SrdCompanion
     // Loop で表示する物の最も手前の点に合わせる（Sony の文書の Spatial Clipping）。遷移の途中でそれより前へ出る物は、箱を動かさずに
     // 面の上に平らに描く（KeepShoesInView、SrdFrontViews）。対象は箱の横の
     // 中ほどに置き、箱の底はいつも部屋の床に置く（オーナーの「床だけは常にelfの底面と一致させろ」）。倍率と中ほどは
-    // Mathf.SmoothDamp で変え、smoothTime は Cinemachine の CinemachineGroupFraming の Damping の既定値を使う。アバターが椅子と
-    // 立っていた位置の間を移ったフレームだけは、中ほどを同じだけ移す（Cinemachine の OnTargetObjectWarped の "make the camera also
-    // warp seamlessly" と同じ扱い）。
+    // Mathf.SmoothDamp で変え、smoothTime は Cinemachine の CinemachineGroupFraming の Damping の既定値を使う。座る、立つフレームも
+    // 同じである。SeatPoint を立っていた位置に重ねてあり（Arrange）、ルートの位置は動かないので、中ほどを 1 フレームで移すと、部屋だけがずれて見える。
     // 端末の画面（ELF-MN1 を接続していない間）にも、同じ計算で ELF-MN1 と同じ内容を映す（Item 74 の設計の 5 節。オーナーの
     // 「スマホモードもelfと同じ内容を表示するようにできないのか」）。対象は、接続しているときは PortraitSRDManager、接続していない
     // ときは端末の画面の部屋（screenPresence。Sony のプラグインの Portrait の既定の箱の寸法）である。端末の画面のカメラは、
@@ -364,12 +363,8 @@ namespace SrdCompanion
             var index = CurrentIndex();
             if (index != arrangedIndex)
             {
-                var wasSeated = arrangedIndex >= 0 && activitySeated[arrangedIndex];
                 arrangedIndex = index;
-                var nowSeated = index >= 0 && activitySeated[index];
-                if (furniture != null && nowSeated) furniture.gameObject.SetActive(true);
-                // アバターが椅子と立っていた位置の間を移ったフレームは、箱の中ほども同じだけ移す（クラスのコメント）。
-                if (wasSeated != nowSeated) (feet, feetVelocity) = (TargetFeet(), Vector3.zero);
+                if (furniture != null && Seated) furniture.gameObject.SetActive(true);
                 QualitySettings.shadowDistance = shadowDistancePerScale * Mathf.Max(scale, TargetScale());
                 LightProp();
             }
@@ -404,7 +399,14 @@ namespace SrdCompanion
                     QualitySettings.shadowDistance = shadowDistancePerScale * targetScale;
                 }
             }
-            manager.IsSpatialClippingActive = Seated;
+            if (connected && Seated && TargetIndex == arrangedIndex)
+            {
+                // 机が出る前に着くよう、手前の面だけは、中ほどと倍率より先に、座る構図の位置へ動かす（KeepShoesInView と同じ LeadDamping）。
+                var lead = Front(targetFeet, targetScale) + feet.z - Front(feet, scale);
+                if (lead < feet.z) (feet.z, feetVelocity.z) = (Mathf.SmoothDamp(feet.z, lead, ref leadVelocity, LeadDamping), 0f);
+            }
+            clipping = Seated && TargetIndex == arrangedIndex && (clipping || Mathf.Abs(Front(feet, scale) - Front(targetFeet, targetScale)) < ClipDistance);
+            manager.IsSpatialClippingActive = clipping;
             // 回している間も動かすと、回転の中心（頭）が揺れる飲むモードで、箱が前後に行き来した。
             // 踊る間は、体と足が画面に収まるように動きの側を合わせてある（AvatarDance）。振り付けの手足を追うと、部屋が左右に揺れる。
             if (!routine.Performing && connected && !Seated && zoom <= 1f && panX == 0f && panY == 0f && orbitYaw == 0f && orbitPitch == 0f) KeepShoesInView();
@@ -421,6 +423,13 @@ namespace SrdCompanion
             && (feet - TargetFeet()).magnitude < SettledDistance && Mathf.Abs(scale / TargetScale() - 1f) < SettledDistance;
 
         bool Seated => arrangedIndex >= 0 && activitySeated[arrangedIndex];
+
+        // 座る間、手前の面より前を切るか。箱が座る構図に着いてから切る。座り始めから切ると、箱が着くまで（約 6 秒）のうち始めの
+        // 約 3 秒、手前の面より前にある机の脚と天板が切れて見える。着くまでと、立ち始めてからは、ほかの動作と同じく、SrdFrontViews が面の上に平らに描く。
+        bool clipping;
+        // 箱の手前の面が、座る構図の位置からこの距離（m）まで近づいたら、着いたとみなす。
+        const float ClipDistance = 0.005f;
+        float Front(Vector3 center, float size) => center.z - boxSize.z * size / 2f;
 
         // 構図が向かう先のアクティビティの番号。Outro の間は、次のアクティビティ。
         int TargetIndex => arrangedIndex >= 0 && (activity.Leaving || activity.CurrentPhase == AvatarActivity.Phase.Outro)
@@ -620,7 +629,7 @@ namespace SrdCompanion
         // 手前の面より前へ出たアバターと、持っている物は、切らずに見せる。箱を手前へ出して全部を収める方法を採らないのは、本を持って立つだけで
         // 部屋とアバターが動き、飲むモードでは表示する範囲が行き来したため。部屋と家具は、飛び出しが長く続かないよう、手前の面で切る（SceneBuilder.ClipAtFront）。
         // 手前へ出た部分は、SrdFrontView が面の上に平らに描く。IsSpatialClippingActive をオンにするのは、机が見る人の目の前まで飛ぶ、
-        // 座るアクティビティだけである。
+        // 座るアクティビティで、箱が着いたあとだけである。
         // 測った靴の位置だけを追うと、箱が足と同じ速さで急に動くので、入るときは、Loop の靴の位置へ LeadDamping で先に動かす。
         // 足が出る前に着くよう、Damping より短くする。
         const float LeadDamping = 0.3f;
@@ -1048,10 +1057,10 @@ namespace SrdCompanion
             if (connected)
             {
                 PlaceEyeNear();
-                FrontViews.Place(front, Seated);
+                FrontViews.Place(front, clipping);
                 if (info == null) return;
                 info.Place(watcher.position, presence.TransformPoint(boxMin), presence.TransformPoint(new Vector3(boxMax.x, boxMin.y, boxMin.z)),
-                    presence.TransformPoint(new Vector3(boxMin.x, boxMax.y, boxMax.z)), front, Seated,
+                    presence.TransformPoint(new Vector3(boxMin.x, boxMax.y, boxMax.z)), front, clipping,
                     new Plane(frame * Vector3.back, frame * roomMax), new Plane(frame * Vector3.up, frame * roomMin));
                 info.FaceClock((srdCameras.LeftEyeCamera.transform.position + srdCameras.RightEyeCamera.transform.position) / 2f);
             }
