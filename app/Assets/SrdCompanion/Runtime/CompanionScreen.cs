@@ -1134,8 +1134,8 @@ namespace SrdCompanion
         static VisualElement Bubble(string text, string variant)
         {
             // 影は付けない。App UI の elevation の影は角丸に沿わず、明るい地の上で四角い帯に見える。
-            // App UI の ExVisualElement を使わないのは、影と縁取りを使わなくても、1 つにつき 1 枚の RenderTexture を確保し、パネルから外すまで
-            // 解放しないため。接続中の一覧は、件数に上限が無く、隠しても外さないので、話すたびに描画のメモリが増え続けた（PC のエディターで、
+            // App UI の ExVisualElement は使わない。影と縁取りを使わなくても、1 つにつき 1 枚の RenderTexture を確保し、パネルから外すまで
+            // 解放しないためである。接続中の一覧は、件数に上限が無く、隠しても外さないので、話すたびに描画のメモリが増え続けた（PC のエディターで、
             // 会話 1 回に約 0.9 MB）。角丸、地の色、縁は、UI Toolkit の標準のスタイルだけで描ける。
             var bubble = new VisualElement { userData = variant };
             bubble.AddToClassList("companion-bubble");
