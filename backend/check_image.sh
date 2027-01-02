@@ -460,6 +460,10 @@ async def speaks():
         voice = (await call("POST", "/synthesize", {"text": "確認", "language": "ja-JP", **({"style_info": style} if style else {})})).content
         if not voice.startswith(b"RIFF") or not voice.endswith(expected.encode()):
             raise RuntimeError(f"音声が返らないか、モデルか感情タグが違う: {style}")
+    # Aniwaffle は Waffle のタグではない山括弧のタグを 400 で断るので、届いた文から除いて合成する。
+    voice = (await call("POST", "/synthesize", {"text": "<result>確認</result>", "language": "ja-JP", "style_info": {"styled_text": "[face:Joy]"}})).content
+    if not voice.endswith("waffle:0.1-preview|<happy>確認</happy>".encode()):
+        raise RuntimeError("山括弧のタグを除いていない")
 
 
 async def compacts():

@@ -18,6 +18,7 @@ from aiavatar.sts.session_state_manager import SessionState, SQLiteSessionStateM
 from aiavatar.sts.stt.base import SpeechRecognizerDummy
 from aiavatar.sts.tts import SpeechSynthesizer, create_instant_synthesizer
 from aiavatar.sts.tts.converter import AudioConverter
+from aiavatar.sts.tts.preprocessor.patternmatch import PatternMatchPreprocessor
 from aiavatar.sts.tts.router import SpeechSynthesizerRouter
 from aiavatar.sts.vad import SpeechDetectorDummy
 from fastapi import Depends, FastAPI, HTTPException
@@ -149,6 +150,13 @@ MODEL_TAGGED = "waffle:0.1-preview"
 MODEL_UNTAGGED = "waffle:0.1-flash-preview"
 
 
+# Aniwaffle は、Waffle のタグではない <名前> や </名前> が 1 つでも文にあると、その要求を 400 で断る（2027-01-02 に、Flash と Mono の両方で
+# 確認した。返答に混ざった </result> で、/synthesize が 500 になった）。アプリが送信する文に Waffle のタグは無く、感情タグは make_request が
+# あとから付けるので、届いた文にある山括弧のタグは、AIAvatarKit の PatternMatchPreprocessor ですべて除く。返答の最後に混ざる閉じタグは
+# relay.py の MARKUP が先に除くので、ここで除くのは、それ以外の位置に残ったタグである。
+UNSPEAKABLE_TAG = re.compile(r"</?[A-Za-z][^<>]{0,200}>")
+
+
 def aniwaffle_synthesizer(voice: str) -> SpeechSynthesizer:
     # Aniwaffle の声色は、文の中の感情タグで決まる。create_instant_synthesizer は style_info を request_maker に渡すだけなので、
     # parse_style が返すタグで文を包む（Aniwaffle は閉じていないタグを 400 で断る）。
@@ -190,6 +198,7 @@ def aniwaffle_synthesizer(voice: str) -> SpeechSynthesizer:
         request_maker=make_request,
         response_parser=parse_response,
         style_mapper=FACE_TO_EMOTION_TAG,
+        preprocessors=[PatternMatchPreprocessor(patterns=[(UNSPEAKABLE_TAG, "")])],
     )
     return synthesizer
 
