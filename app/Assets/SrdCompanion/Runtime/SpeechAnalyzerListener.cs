@@ -454,7 +454,8 @@ namespace SrdCompanion
         const float AudioOutputRetrySeconds = 1f;
         const int AudioOutputFastRetries = 10;
         const float AudioOutputSlowRetrySeconds = 3f;
-        // Swift が始める指示を出さなくても、この秒で始める。Swift が止める最長の約 22 秒より長くする。
+        // Swift が始める指示を出さなくても、この秒で始める。Swift が止める最長の約 22 秒（最後の setActive(true) に
+        // かかる時間を除く）より長くする。
         const float AudioOutputStopLimitSeconds = 25f;
         // 始まるのを待っている間の、StartAudioOutput を呼んだ回数。待っていなければ 0。
         int audioOutputStarts;

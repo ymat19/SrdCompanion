@@ -905,8 +905,8 @@ final class SrdSpeech: @unchecked Sendable {
     private var provenStepRuns = 0
     private static let provenStepMaxRuns = 2
     // provenStep は、対話の間も行う。終わるのを待つと、起動直後の声が続いたときに、25 秒聞き取れなかった（ビルド 825）。止めた声は、出力を
-    // 始めると続きから鳴る。音が voiceDelayListenSeconds 続いたら普段の開き方に戻し、対話の間は、入力を開いてから voiceDelayMaxSeconds で
-    // 打ち切る。操作を始めた時点から数えると、セッションを有効にするのに時間がかかったとき（ビルド 683 では、起動時に約 4 秒）に、音を聞く前に
+    // 始めると続きから鳴る。音が voiceDelayListenSeconds 続いたら普段の開き方に戻し、対話の間は、入力を開くためにセッションを有効に
+    // してから voiceDelayMaxSeconds で打ち切る。操作を始めた時点から数えると、セッションを有効にするのに時間がかかったとき（ビルド 683 では、起動時に約 4 秒）に、音を聞く前に
     // 打ち切る。
     // 1 秒で戻しても音が残るかは、実機で確認していない（699 と 825 は 5 秒）。戻したあとに 0 なら、2 回目からは 5 秒聞いてから戻す。
     private var voiceDelayListenSeconds: TimeInterval { provenStepRuns == 0 ? 1 : Self.trialListenSeconds }
@@ -1954,7 +1954,7 @@ final class SrdSpeech: @unchecked Sendable {
         lastStepWasProven = step.number == Self.provenStep.number
         if lastStepWasProven {
             provenStepWorked = false
-            // 入力を開けないまま、声を止め続けないための上限。開いたら、openForTrial が数え直す。
+            // 入力を開けないまま、声を止め続けないための上限。セッションを有効にできたら、openForTrial が数え直す。
             trial.delaysVoiceUntil = now + Self.audioOutputSettleSeconds + step.closedSeconds + voiceDelayMaxSeconds
         }
         keptCategory = nil
