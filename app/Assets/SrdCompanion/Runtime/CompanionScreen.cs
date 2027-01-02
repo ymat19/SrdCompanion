@@ -1836,7 +1836,11 @@ namespace SrdCompanion
             dock.RegisterCallback(repad);
             // App UI の Tray は、指を置いた時点でポインターを確保し、自分のドラッグ（下へ引いて閉じる）に使う。そのあとの指の動きが一覧に届かず、
             // スクロールできない（PC の Unity で、本物と同じ経路のタッチで確認）。一覧の中に置いた指は、Tray に伝えない。
-            list.RegisterCallback<PointerDownEvent>(e => e.StopPropagation());
+            // 全部が見えていてスクロールの要らない一覧では伝え、一覧を下へ引いて閉じる操作を残す（iOS のシートと同じ）。
+            list.RegisterCallback<PointerDownEvent>(e =>
+            {
+                if (list.verticalScroller.highValue > 0f) e.StopPropagation();
+            });
             var tray = Tray.Build(panel, list);
             // 一覧の高さによって、波形や丸いボタンが Tray の端で切れて見えるので、開いている間は下の欄を隠す（ChatGPT の、シートの周りに
             // 操作のボタンが出ない画面）。visibility なので場所は残り、上の GeometryChangedEvent も変わらず届く。
