@@ -84,7 +84,7 @@ enum SrdElfDevice {
 // 自分のプロセスの統合ログのうち、iOS の音声のフレームワークが出した行を読む。SrdNativeLog.mm は、subsystem のある行を転記しない。
 enum SrdAudioLog {
     private static let lineLimit = 60
-    // 数字だけが違う行を、1 回に出す件数。ビルド 845 では、60 件のうち 56 件が「Endpoint Value Converter failed to find a match」で、ほかの
+    // 数字だけが違う行を、ほかの行より先に選ぶ件数。ビルド 845 では、60 件のうち 56 件が「Endpoint Value Converter failed to find a match」で、ほかの
     // 行が上限に入らなかった。
     private static let sameLineLimit = 3
     // 音声の入出力の開始、停止、経路、エラーの行。通知を受けたことだけを示す行が多く、先頭から出すと、入力を開いた行が上限に入らなかった
@@ -127,16 +127,20 @@ enum SrdAudioLog {
                 // 入力を開いた時点に近い行を残すため、範囲の中央に近い順に選び、時刻の順に出す。
                 let middle = from.addingTimeInterval(to.timeIntervalSince(from) / 2)
                 var counts: [String: Int] = [:]
+                var repeated: [(date: Date, text: String, important: Bool)] = []
                 let kept = found.sorted {
                     $0.important != $1.important ? $0.important : abs($0.date.timeIntervalSince(middle)) < abs($1.date.timeIntervalSince(middle))
                 }.filter { line in
                     let key = line.text.replacingOccurrences(of: "0x[0-9a-fA-F]+|[0-9]+", with: "", options: .regularExpression)
                     counts[key, default: 0] += 1
-                    return counts[key, default: 0] <= sameLineLimit
+                    if counts[key, default: 0] <= sameLineLimit { return true }
+                    repeated.append(line)
+                    return false
                 }
-                let chosen = kept.prefix(lineLimit).sorted { $0.date < $1.date }
+                // エラーコードだけが違う行もあるので、上限に空きがあれば出す。
+                let chosen = (kept + repeated).prefix(lineLimit).sorted { $0.date < $1.date }
                 func offset(_ date: Date?) -> String { date.map { String(format: "%+.3f 秒", $0.timeIntervalSince(from)) } ?? "なし" }
-                done(["iOS の音声のログ \(found.count) 件（出したのは \(chosen.count) 件。同じ内容が \(sameLineLimit) 件を超えて省いたのは \(found.count - kept.count) 件。時刻は、読んだ範囲の先頭から。調べた行 \(scanned) 件、\(offset(first)) から \(offset(last)) まで）"]
+                done(["iOS の音声のログ \(found.count) 件（出したのは \(chosen.count) 件。数字だけが違う行の \(sameLineLimit + 1) 件目からは \(repeated.count) 件。時刻は、読んだ範囲の先頭から。調べた行 \(scanned) 件、\(offset(first)) から \(offset(last)) まで）"]
                     + chosen.map { "\(offset($0.date)) \($0.text)" })
             } catch {
                 done(["iOS の音声のログを読めなかった: \(error)"])
