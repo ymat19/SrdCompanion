@@ -18,7 +18,7 @@ stateDiagram-v2
 |---|---|---|
 | 待機中の音声 | エコーを消したあとの 16000 Hz の音声を、端末上の LiveKit WakeWord にだけ渡す。SpeechAnalyzer には渡さないので、文字にも要求にもならない | SrdSpeech.swift の feed、SrdWakeWord.swift |
 | 検出したとき | 直前の 1.7 秒（ウェイクワード約 1.2 秒 + その前の 0.5 秒）から、SpeechAnalyzer に渡す。「イメリス、明日の天気は？」と続けて話せる | SrdSpeech.swift の wake |
-| 呼びかけだけを言ったとき | 返答を作らず、うなずきと「聞いています…」で示し、用件を 10 秒待つ。10 秒話さなければ、待機に戻る。用件を待つ間は、自発的な発話を始めない。検出した位置よりあとに始まる語が無く、文字数が「イメリス」より 2 文字多いまでの文を、呼びかけだけとみなす。待つ間に、もう一度「イメリス」とだけ言ったときは、その文に返答する | SpeechAnalyzerListener.cs の IsWakeOnly |
+| 呼びかけだけを言ったとき | 返答を作らず、うなずき（睡眠中はうなずかない）と「聞いています…」で示し、用件を 10 秒待つ。10 秒話さなければ、待機に戻る。用件を待つ間は、自発的な発話とリマインダーを始めない（リマインダーが待つのは最長 30 秒）。次の 3 つをすべて満たす文を、呼びかけだけとみなす。検出した位置よりあとに始まる語が無い。文字数が「イメリス」より 2 文字多いまでである。「イメリス」の後ろに文字が無い。待つ間に、もう一度「イメリス」とだけ言ったときは、その文に返答する | SpeechAnalyzerListener.cs の IsWakeOnly |
 | 返答の再生中 | 待機中に検出したら、返答を止めて聞き取る | SpeechAnalyzerListener.cs の OnWake |
 | 会話の継続 | ChatdollKit の AIAvatar の Mode が Conversation の間（返答のあと 10 秒。conversationTimeout の既定値）は、もう一度呼ばなくてよい。時間切れの直前に話し始めた発話は、最後まで聞き取る | SpeechAnalyzerListener.cs の WatchWakeWord |
 | アプリから話す発話 | 自発的な発話とリマインダーは、待機中も行うが、待機を解除しない。返事をするには、ウェイクワードを言う。利用者が話している間は、待機中も、自発的な発話を始めない。リマインダーは、話し終わるまで、最長 30 秒待ってから始める | SpeechAnalyzerListener.cs の WatchWakeWord、ProactiveSpeech.cs の Update、ReminderClock.cs の HoldForUser |

@@ -246,6 +246,8 @@ namespace SrdCompanion
             && (AwaitingRequest || UserSpeaking && !(replyPlaying || InEchoTail || NearInterjection));
         bool AwaitingRequest => awaitingRequest && !waitingForWakeWord && Time.realtimeSinceStartup - wokenAt < WakeWaitSeconds;
         public event Action WaitingForWakeWordChanged;
+        // 呼びかけだけの発話を AIAvatar に渡さず、用件を待ち始めた。その発話の NativeEventReceived のあとに呼ぶ。
+        public event Action RequestAwaited;
 
         // CompanionScreen の「聞き取り方」から呼ぶ。
         public void SetWakeWordMode(bool value)
@@ -329,14 +331,16 @@ namespace SrdCompanion
 
         // 検出のあとの最初の文が、呼びかけだけか。呼びかけだけなら AIAvatar に渡さず、用件を待つ。Alexa Voice Service の UX Attention System も、
         // ウェイクワードのあとは、利用者の要求を待つ状態（Start Listening）になり、要求が無ければ待機に戻る（docs/wake-word.md）。
-        // ChatdollKit の AIAvatar には、ウェイクワードだけを聞いたときに返答を作らない設定が無い（OnSpeechListenerRecognized は、必ず
-        // StartDialogAsync を呼ぶ）ので、ここで判断する。
-        // 文字を比べないのは、呼びかけが別の表記で認識されることがあるため。検出した位置よりあとに始まる語が無いことで判断する。
-        // 検出はウェイクワードの終わりより遅れることがあり、すぐ続けた短い用件（「止めて」など）の語が、検出した位置より前に始まりうるので、
-        // 文字数も見る。語の時刻が無い文は、判断できないので渡す。
+        // ChatdollKit の AIAvatar には、ウェイクワードだけを聞いたときに返答を作らない設定が無い（OnSpeechListenerRecognized は、
+        // ウェイクワードだけの文でも StartDialogAsync を呼ぶ）ので、ここで判断する。
+        // 呼びかけは別の表記で認識されることがあるので、文字の一致ではなく、検出した位置よりあとに始まる語が無いことで判断する。
+        // 検出はウェイクワードの終わりより遅れることがあり、すぐ続けた短い用件（「止めて」「何時」など）の語が、検出した位置より前に
+        // 始まりうるので、文字数と、ウェイクワードの後ろに文字が無いことも見る。語の時刻が無い文は、判断できないので渡す。
         bool IsWakeOnly(SrdSpeechEvent e)
         {
-            if (!wakeWordMode || wokenPosition is not { } woken) return false;
+            if (!wakeWordMode || !ShouldListen || wokenPosition is not { } woken) return false;
+            var phrase = e.text.IndexOf(wakeWord.phrase, StringComparison.Ordinal);
+            if (phrase >= 0 && WordLength(e.text[(phrase + wakeWord.phrase.Length)..]) > 0) return false;
             var runs = ParseTurnTiming(e.text, e.runs).Runs;
             return runs.Count > 0 && runs.TrueForAll(run => run.start < woken)
                 && WordLength(e.text) <= WordLength(wakeWord.phrase) + WakeOnlyExtraLetters;
@@ -348,6 +352,7 @@ namespace SrdCompanion
             awaitingRequest = true;
             wokenAt = Time.realtimeSinceStartup;
             Debug.Log($"[WakeWord] 呼びかけだけを聞いたので、返答を作らずに用件を待つ [位置 {latestPosition:F2} 秒]");
+            RequestAwaited?.Invoke();
         }
 
         // CompanionScreen のミュートのボタンから呼ぶ。
