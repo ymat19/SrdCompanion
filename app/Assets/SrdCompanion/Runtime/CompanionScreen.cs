@@ -1834,8 +1834,9 @@ namespace SrdCompanion
             EventCallback<GeometryChangedEvent> repad = _ => PadForSafeArea(list);
             PadForSafeArea(list);
             dock.RegisterCallback(repad);
-            // App UI の Tray は、指を置いた時点でポインターを確保し、自分のドラッグ（下へ引いて閉じる）に使う。そのあとの指の動きが一覧に届かず、
-            // スクロールできない（PC の Unity で、本物と同じ経路のタッチで確認）。一覧の中に置いた指は、Tray に伝えない。
+            // App UI の Tray は、指を置いた時点でポインターを確保し、自分のドラッグ（下へ引いて閉じる）に使う。そのため、先にポインターを確保する行
+            // （Radio など）の上を除いて、指の動きが一覧に届かず、スクロールできない（PC の Unity で、「これまでの会話」と服装の一覧の余白で確認）。
+            // 一覧の中に置いた指は、Tray に伝えない。
             // 全部が見えていてスクロールの要らない一覧では伝え、一覧を下へ引いて閉じる操作を残す（iOS のシートと同じ）。
             list.RegisterCallback<PointerDownEvent>(e =>
             {
