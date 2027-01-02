@@ -30,6 +30,8 @@ namespace SrdCompanion
         public double heardEnd;
         // turn の出来事だけに入る。確定の語ごとの、text の中の文字の位置と start（秒）を「位置:start;位置:start」でつないだ文字列。
         public string runs;
+        // turn の出来事だけに入る。VAD が 1 回も検出せず、SoundAnalysis の speech の confidence も低い、物音から認識した疑いのある文。
+        public bool likelyNoise;
         // level の出来事だけに入る。入力の方式（RemoteIO、AVAudioEngine）、経路（ELF-MN1、内蔵、ほか）、解析器に渡す前の入力に音が
         // あるか、0 のサンプルだけが来ているか、それが異常ではないか（voice processing）、Swift が音を戻す操作をすべて試し終えたか。
         public string inputMethod;
@@ -55,6 +57,8 @@ namespace SrdCompanion
         // 返答の声のエコーではありえない途中経過と、AIAvatar に渡す文。
         public event Action<string> PartialHeard;
         public event Action<string> TurnAccepted;
+        // TurnAccepted で渡している文が、物音から認識した疑いがあるか。利用者の小さい声のこともあるので、文は破棄しない。
+        public bool TurnLikelyNoise { get; private set; }
 
         // 認識した文の、句読点や記号を除いた文字数。SpeechAnalyzer は、物音から句読点だけの文を認識することがある。
         // AIAvatar.IgnoreWords（。、？！）は、会話を始めるかの判断では待機中にしか使われず、「…」などを含まないので、ここで数える。
@@ -1013,7 +1017,11 @@ namespace SrdCompanion
                         {
                             EndHold(true);
                             if (IsWakeOnly(e)) AwaitRequest();
-                            else Deliver(e.text);
+                            else
+                            {
+                                TurnLikelyNoise = e.likelyNoise;
+                                Deliver(e.text);
+                            }
                         }
                         else
                         {
