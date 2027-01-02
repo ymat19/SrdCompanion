@@ -138,7 +138,8 @@ namespace SrdCompanion
             public string loopFace;
             // true なら、横になる動き。SceneBuilder が、Loop の範囲を頭の側の端から膝までにする（脚の先は窓の横へ出る）。
             public bool lying;
-            // 胸の揺れ骨の、元の向きからの角度（度）の上限。0 なら DanceCloth の EverydayLimit。
+            // 胸の揺れ骨の、元の向きからの角度（度）の上限。0 なら DanceCloth の EverydayLimit。負の値なら抑えない。
+            // read_knees は、30 度でも 40 度でも、胸の布が右肘に食い込む。read_swing は、抑える前と比べていない。
             public float bustLimit;
             // Loop の間の倍率を求める枠（SrdViewSpaceFit.Solve の widthFraming と topLimit）。0 のままなら、SrdViewSpaceFit の既定の枠。
             public Framing framing;

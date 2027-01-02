@@ -103,15 +103,16 @@ namespace SrdCompanion
 
         void LateUpdate()
         {
-            var lying = 0f;
+            float lying = 0f, free = 0f;
             var limit = EverydayLimit;
             foreach (var (a, weight) in activity.Weights)
             {
                 if (a.lying) lying += weight;
                 if (a.bustLimit > 0f) limit += weight * (a.bustLimit - EverydayLimit);
+                else if (a.bustLimit < 0f) free += weight;
             }
             if (lying > 0f) LimitSoft(roots, LyingLimit, lying);
-            LimitBust(limit, (1f - Mathf.Clamp01(lying)) * (1f - dance.Share));
+            LimitBust(limit, (1f - Mathf.Clamp01(lying + free)) * (1f - dance.Share));
             if (!dance.Moving) return;
             LimitSoft(soft, SoftLimit, dance.Share);
             Physics.SyncTransforms();
