@@ -29,6 +29,8 @@ namespace SrdCompanion
         const float SilentCharactersPerSecond = 4f;
         const float PillMarginX = 0.035f, PillMarginY = 0.02f;
         const float TodoMarginX = 0.014f, TodoMarginY = 0.013f;
+        // 項目名の地を、円の中心からこれより左へ広げない。広げると、左下から見たときに、立ち姿のアバターの目に重なる。
+        const float TodoLeft = 0.063f;
         static readonly Color PillColor = new Color(0f, 0f, 0f, 0.6f);
         // 利用者の発話は、字幕の色で話者を分ける。
         static readonly Color UserColor = new Color(0.72f, 0.88f, 1f);
@@ -214,6 +216,9 @@ namespace SrdCompanion
             timerTodoPill.enabled = todo != "";
             timerTodoPill.color = TodoPillColor;
             timerTodoPill.size = new Vector2(bounds.size.x + TodoMarginX * 2f, bounds.size.y + TodoMarginY * 2f);
+            // 短い名前は円の真下に置き、長い名前は右へずらす。
+            var position = timerTodo.transform.localPosition;
+            timerTodo.transform.localPosition = new Vector3(Mathf.Max(0f, timerTodoPill.size.x / 2f - TodoLeft), position.y, position.z);
             timerTodoPill.transform.localPosition = timerTodo.transform.localPosition + bounds.center;
         }
 
