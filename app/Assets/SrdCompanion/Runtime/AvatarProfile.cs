@@ -46,6 +46,8 @@ namespace SrdCompanion
             // 返答の身振りで、ループするクリップを続ける秒。0 なら、ChatdollKit が表情に使う既定の長さ（AvatarGestures.Register）。
             // 1 つの姿勢で止まるクリップは、既定の長さでは止まって見えるので、短くする。
             public float seconds;
+            // true なら、この身振りの間、体に入った腕を外へ出す（DanceArms）。加算でない身振りだけで使う。
+            public bool clearArms;
         }
 
         [Serializable]
@@ -136,6 +138,9 @@ namespace SrdCompanion
             public string loopFace;
             // true なら、横になる動き。SceneBuilder が、Loop の範囲を頭の側の端から膝までにする（脚の先は窓の横へ出る）。
             public bool lying;
+            // 胸の揺れ骨の、元の向きからの角度（度）の上限。0 なら DanceCloth の EverydayLimit。負の値なら抑えない。
+            // read_knees は、30 度でも 40 度でも、胸の布が右肘に食い込む。read_swing は、抑える前と比べていない。
+            public float bustLimit;
             // Loop の間の倍率を求める枠（SrdViewSpaceFit.Solve の widthFraming と topLimit）。0 のままなら、SrdViewSpaceFit の既定の枠。
             public Framing framing;
             // true なら、Loop の間、顔と手ではなく、体と服の左右の端を中央に置く（SrdViewSpaceFit.SolvePosture）。
@@ -487,6 +492,11 @@ namespace SrdCompanion
         // 目を閉じている間だけ出す、眠りの記号の BlendShape の名前（SleepMark）。
         public string sleepMark = "";
 
+        // ほかの物（髪、腕、頭、家具など）から落ちる影を受けないノード（glTF のノード名）。MToon は、受けた影を明るい側と影の色の境目にもう一度かけるので、柔らかい影でも、
+        // 肌に硬い線が出る。_ReceiveShadowRate を 0 にしても影は 1 回かかり、線が残る。ルームウェアとメイド服は半透明の順番で描くので、はじめから影を受けていない。
+        // 面の向きで付く陰は、そのまま残る。
+        public string[] unshadowedNodes = Array.Empty<string>();
+
         // 描画しないノード（glTF のノード名。UniVRM は同じ名前の GameObject を作る）。
         public HiddenNode[] hiddenNodes = Array.Empty<HiddenNode>();
 
@@ -502,7 +512,7 @@ namespace SrdCompanion
         public Garment jacket = new();
         // 踊る間、DanceCloth が体の外へ出すスカート。meshes はスカートのメッシュのノード名、hemBone は揺れ骨の名前の先頭。
         public Garment skirt = new();
-        // 踊る間に、動く角度を抑える揺れ骨の名前。
+        // 動く角度を抑える揺れ骨の、根元の名前（DanceCloth）。踊る間と横になる間に抑える。bust.bones にもある骨は、ほかの間も抑える。
         public string[] danceSoftBones = Array.Empty<string>();
 
         // 胸の大きさ（BustSize）。bones が空なら、スライダーを出さない。
@@ -847,6 +857,16 @@ namespace SrdCompanion
             AddNearestLayers(avatar);
             HideOutlines(avatar);
             if (jacket.meshes.Length > 0) JacketWeights.Fit(avatar, jacket);
+            foreach (var name in unshadowedNodes)
+            {
+                var node = Find(avatar.transform, name);
+                if (node == null)
+                {
+                    Debug.LogWarning($"[AvatarProfile] 影を受けないようにするノード {name} が見つからない");
+                    continue;
+                }
+                foreach (var renderer in node.GetComponentsInChildren<Renderer>(true)) renderer.receiveShadows = false;
+            }
             foreach (var hidden in hiddenNodes)
             {
                 var node = Find(avatar.transform, hidden.name);
