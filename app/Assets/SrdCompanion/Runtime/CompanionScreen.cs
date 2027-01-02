@@ -117,6 +117,7 @@ namespace SrdCompanion
         Text subtitle;
         // ポモドーロの間だけ、右上に出す（Item 82）。円の進捗、何回目か、フェーズ、残り時間。
         VisualElement pomodoroWidget;
+        VisualElement pomodoroColumn;
         // 左上の時刻。ポモドーロの間でなくても出す。
         Text clock;
         string clockShown;
@@ -554,6 +555,7 @@ namespace SrdCompanion
             pomodoroWidget.Add(pomodoroTodo);
             rightColumn.Add(pomodoroWidget);
             header.Add(rightColumn);
+            pomodoroColumn = rightColumn;
             safeArea.Add(header);
 
             // 見出しの下。縦長の画面と iPad では、字幕か一覧の下に操作の欄を並べ、iPhone の横向きでは横に並べる（LayOut）。
@@ -659,6 +661,15 @@ namespace SrdCompanion
         {
             var size = safeArea.layout.size;
             var compact = size.x > size.y && size.y < CompactHeight;
+            // 接続中の縦向きと iPad では、会話の一覧が見出しのすぐ下から始まるので、タイマーを右上に重ねず、見出しと一覧の間に横長に置く
+            // （iPhone のロック画面の、タイマーのライブアクティビティの 1 行）。
+            var bar = displayConnected && !compact;
+            if (pomodoroColumn.ClassListContains(BarClass) != bar)
+            {
+                pomodoroColumn.EnableInClassList(BarClass, bar);
+                if (bar) safeArea.Insert(safeArea.IndexOf(headerView) + 1, pomodoroColumn);
+                else headerView.Add(pomodoroColumn);
+            }
             if (safeArea.ClassListContains(CompactClass) == compact) return;
             safeArea.EnableInClassList(CompactClass, compact);
             if (compact) content.Add(status);
@@ -668,6 +679,7 @@ namespace SrdCompanion
         // iPhone の横向きの高さ（320〜440pt）より大きく、iPad の横向きの高さ（744pt 以上）より小さい値。
         const float CompactHeight = 500f;
         const string CompactClass = "companion-compact";
+        const string BarClass = "companion-status--bar";
 
         // 吹き出しと字幕の幅の上限。iPhone の横向きの字幕だけ、幅を広げて 2 行に収める。
         static float BubbleLimit(VisualElement bubble, float width)
@@ -795,6 +807,7 @@ namespace SrdCompanion
                 if (connected) listArea.Add(avatarView);
                 else panel.Insert(0, avatarView);
             }
+            if (safeArea != null) LayOut();
             Render();
             if (connected) conversationEnd?.Restart();
             // 接続の有無で、カメラの描く範囲の縦横比（ELF-MN1 のパネルか、端末の画面の既定の箱）が替わる。
