@@ -19,6 +19,7 @@ namespace SrdCompanion
         [SerializeField] TextAsset profile;
         [SerializeField] CompanionScreen screen;
         [SerializeField] DanceArms arms;
+        [SerializeField] AvatarLookAt lookAt;
 
         Transform[] bones = System.Array.Empty<Transform>();
         BustWeights weights;
@@ -40,7 +41,7 @@ namespace SrdCompanion
             if (bones.Length == 0) return;
             (Min, Max) = (bust.min, bust.max);
             weights = new BustWeights(avatar, bust);
-            skin = new BustSkin(avatar, bust);
+            skin = new BustSkin(avatar, bust, lookAt);
             springs = avatar.GetComponentsInChildren<VRMSpringBone>(true).Where(s => s.RootBones.Any(bones.Contains)).ToArray();
             Set(PlayerPrefs.GetFloat(PrefsKey, 1f));
             if (Value != 1f) Refit();

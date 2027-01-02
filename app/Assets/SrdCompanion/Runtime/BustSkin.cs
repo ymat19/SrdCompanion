@@ -7,7 +7,7 @@ using Debug = UnityEngine.Debug;
 namespace SrdCompanion
 {
     // 胸の大きさを変えている間、胸の揺れ骨が大きく曲がったときだけ、ルームウェアのインナーに隠れた、胸とその周りの肌を、内側へ引っ込める。引っ込めないと、肌が布の前に出る
-    // （listen の身振りの 0.8 倍と、踊る間の 1.15 倍で出た）。いつも引っ込めないのは、上から見下ろしたときに、胸元の
+    // （listen の身振りの 0.8 倍と、踊る間の 1.15 倍で出た）。いつも引っ込めないのと、上体の上側から見ている間は引っ込めないのは、上から見下ろしたときに、胸元の
     // 布と肌の間が開いて見えるため。服に隠れる肌を引っ込めるブレンドシェイプは、VRChat 用のアバターで使われる方法だが、
     // IMERIS_outfits.vrm の Imeris_body には、胸のものが無い。Unity と UniVRM にも、作る機能は無い。
     sealed class BustSkin
@@ -28,8 +28,13 @@ namespace SrdCompanion
         // 数度、listen の身振りでは約 60 度、踊りで肌が出た場面では 36〜57 度である。
         const float SwingFrom = 10f, SwingTo = 30f;
 
+        // 見る人が、胸から見て、上体の上側にこの角度（度）だけ回ったら、引っ込めるのをやめ始め、やめ終える。アプリの視点は、70 度まで見下ろせる。
+        // 上から見ると、布の前に出る肌は、胸の上側に隠れて見えない。
+        const float AboveFrom = 20f, AboveTo = 35f;
+
         readonly GameObject avatar;
         readonly AvatarProfile.Bust bust;
+        readonly AvatarLookAt lookAt;
         // 左右の胸ごとの、揺れ骨と、起動したときの向き。
         readonly (Transform bone, Quaternion rest)[][] sides;
         SkinnedMeshRenderer body;
@@ -37,9 +42,9 @@ namespace SrdCompanion
         int shape = -1;
         float amount, applied;
 
-        public BustSkin(GameObject avatar, AvatarProfile.Bust bust)
+        public BustSkin(GameObject avatar, AvatarProfile.Bust bust, AvatarLookAt lookAt)
         {
-            (this.avatar, this.bust) = (avatar, bust);
+            (this.avatar, this.bust, this.lookAt) = (avatar, bust, lookAt);
             sides = avatar.GetComponentsInChildren<Transform>(true).Where(t => bust.bones.Contains(t.name))
                 .Select(root => root.GetComponentsInChildren<Transform>(true).Select(b => (b, b.localRotation)).ToArray()).ToArray();
         }
@@ -59,10 +64,18 @@ namespace SrdCompanion
             if (shape < 0) return;
             var worn = false;
             foreach (var cloth in cloths) worn |= cloth.enabled && cloth.gameObject.activeInHierarchy;
-            var next = worn && amount > 0f ? Mathf.Round(amount * JacketWeights.Ramp(SwingFrom, SwingTo, Swing())) : 0f;
+            var next = worn && amount > 0f ? Mathf.Round(amount * JacketWeights.Ramp(SwingFrom, SwingTo, Swing()) * (1f - JacketWeights.Ramp(AboveFrom, AboveTo, Above()))) : 0f;
             if (next == applied) return;
             applied = next;
             body.SetBlendShapeWeight(shape, next);
+        }
+
+        // 胸の中央から見た、見る人の仰角（度）。上は、胸の揺れ骨の親（上体の骨）の上の向き。横になっている間は、真上から見ても、上体の正面になる。
+        float Above()
+        {
+            var center = Vector3.zero;
+            foreach (var side in sides) center += side[0].bone.position / sides.Length;
+            return 90f - Vector3.Angle(sides[0][0].bone.parent.up, lookAt.Viewpoint - center);
         }
 
         float Swing()
